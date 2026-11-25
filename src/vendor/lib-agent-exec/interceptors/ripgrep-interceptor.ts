@@ -1,5 +1,4 @@
 // @ts-nocheck
-import fs from 'node:fs';
 import path from 'node:path';
 import {
   RG_VALUE_FLAGS,
@@ -15,6 +14,7 @@ import {
 import { emitInterceptBanner, resolveNativeBinary } from '../utils.js';
 import { normalizeRipgrepInvocation } from './ripgrep-flag-normalize.js';
 import { healRipgrepPatternShape, readRipgrepSearchFlags } from './ripgrep-pattern-heal.js';
+import { statPathKindOnDisk } from './search-path-utils.js';
 import { type ExecutionContext } from './types.js';
 
 const RG_NON_PATH_VALUE_FLAGS = new Set([
@@ -225,8 +225,9 @@ function resolveRgHostCwd(ctx: ExecutionContext): string | null {
   const raw = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0 ? ctx.payload.cwd : ctx.cwd;
   if (raw === undefined || raw.length === 0) return process.cwd();
   if (process.platform === 'win32') {
-    if ((raw.startsWith('/') && !/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(raw)) || raw.startsWith('~')) return null;
-    if (/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(raw)) return path.resolve(convertToWindowsPath(raw));
+    const isMnt = WIN_MNT_PREFIX_RE.test(raw);
+    if ((raw.startsWith('/') && !isMnt) || raw.startsWith('~')) return null;
+    if (isMnt) return path.resolve(convertToWindowsPath(raw));
   }
   return path.resolve(raw);
 }
@@ -243,7 +244,8 @@ function pruneNonExistentMultiTargets(
 ): void {
   if (ctx.payload.target === 'wsl2' || (hasHelpOrVersion && !hasFiles)) return;
   const hostCwd = resolveRgHostCwd(ctx);
-  if (hostCwd === null || !fs.existsSync(hostCwd)) return;
+  const kindCache = new Map<string, 'dir' | 'file' | 'none'>();
+  if (hostCwd === null || statPathKindOnDisk(hostCwd, undefined, kindCache) === 'none') return;
   const posIndices = getPositionalArgIndices('rg', ctx.args);
   const targetIndices = (hasPatternFlag || hasFiles) ? posIndices : posIndices.slice(1);
   if (targetIndices.length < 2) return;
@@ -253,9 +255,8 @@ function pruneNonExistentMultiTargets(
     const target = ctx.args[idx];
     if (target === undefined || target.length === 0) continue;
     if (target.includes('*') || target.includes('?') || target === '~' || target.startsWith('~/')) continue;
-    if (process.platform === 'win32' && target.startsWith('/') && !/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(target)) continue;
-    const candidate = path.isAbsolute(target) ? path.normalize(target) : path.resolve(hostCwd, target);
-    if (fs.existsSync(candidate)) existingCount += 1;
+    if (process.platform === 'win32' && target.startsWith('/') && !WIN_MNT_PREFIX_RE.test(target)) continue;
+    if (statPathKindOnDisk(target, hostCwd, kindCache) !== 'none') existingCount += 1;
     else missingIndices.push(idx);
   }
   if (existingCount === 0 || missingIndices.length === 0) return;

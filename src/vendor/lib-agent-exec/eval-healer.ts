@@ -47,8 +47,9 @@ function classifyShellPsAndJs(code: string): { isShell: boolean; isPs: boolean; 
   for (const rawLine of code.split('\n')) {
     const trimmedLine = rawLine.trim();
     if (trimmedLine.length > 0 && !trimmedLine.startsWith('//') && !trimmedLine.startsWith('/*')) {
-      const firstNonWs = offset + rawLine.search(/\S/);
-      if (rawLine[rawLine.search(/\S/)] === '#' || !isIndexInSpans(spans, firstNonWs)) activeLines.push(trimmedLine);
+      const nonWsIdx = rawLine.search(/\S/);
+      const firstNonWs = offset + nonWsIdx;
+      if (rawLine[nonWsIdx] === '#' || !isIndexInSpans(spans, firstNonWs)) activeLines.push(trimmedLine);
     }
     offset += rawLine.length + 1;
   }
@@ -112,6 +113,8 @@ export function hasTopLevelReturn(code: string): boolean {
   return false;
 }
 
+const STATIC_IMPORT_CONT_RE = /^(?:with|assert|from|type|\*|\{)\b|^[*{]/;
+
 function findStaticImportEnd(code: string, start: number): number | null {
   const prev = start === 0 ? '\n' : (code[start - 1] ?? '');
   if (start > 0 && !/[\s;]/.test(prev)) return null;
@@ -144,9 +147,10 @@ function findStaticImportEnd(code: string, start: number): number | null {
     else if (ch === ')' && paren > 0) paren--;
     else if (ch === '[') bracket++;
     else if (ch === ']' && bracket > 0) bracket--;
-    if (brace === 0 && paren === 0 && bracket === 0 && sawSpec) {
-      if (ch === ';') return j + 1;
-      if (ch === '\n' && !/^(?:with|assert)\s*\{/.test(code.slice(j + 1, j + 32).trimStart())) return j;
+    if (brace === 0 && paren === 0 && bracket === 0) {
+      if (ch === ';') return sawSpec ? j + 1 : null;
+      if (ch === '\n' && !sawSpec && !STATIC_IMPORT_CONT_RE.test(code.slice(j + 1, j + 32).trimStart())) return null;
+      if (sawSpec && ch === '\n' && !/^(?:with|assert)\s*\{/.test(code.slice(j + 1, j + 32).trimStart())) return j;
     }
   }
   return sawSpec ? code.length : null;
@@ -308,6 +312,7 @@ export function healStrippedSqlTemplateLiterals(code: string, deferredLogs?: str
   let healedCount = 0;
   const scanState = createCodeScanState();
 
+  const lastCloseParenIdx = code.lastIndexOf(')');
   for (let i = 0; i < code.length; i++) {
     const nextScanIdx = stepCodeScanState(code, i, scanState);
     if (nextScanIdx !== null) {
@@ -315,6 +320,7 @@ export function healStrippedSqlTemplateLiterals(code: string, deferredLogs?: str
       continue;
     }
     if (code[i] !== '.') continue;
+    if (lastCloseParenIdx <= i) break;
     const healedCall = tryHealSqlCallAt(code, i);
     if (healedCall === null) continue;
     result += code.slice(lastCopied, healedCall.openParenIdx + 1) + healedCall.sqlLiteral;

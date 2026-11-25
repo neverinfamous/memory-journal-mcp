@@ -339,7 +339,7 @@ function extractWrapperScriptBody(baseNoExt: string, args: readonly string[]): s
     if (baseNoExt === 'sudo' && isSudoInteractiveFlag(a)) return 'bash';
     if ((valueFlags !== undefined && valueFlags.has(a)) || (baseNoExt === 'sudo' && isSudoConsumingShortCluster(a))) { i++; continue; }
     if (a.startsWith('-') || a.includes('=')) continue;
-    if (!skippedWrapperPositional && (baseNoExt === 'timeout' || (baseNoExt === 'su' && hasPreDashSuCommand(args.slice(i + 1))))) { skippedWrapperPositional = true; continue; }
+    if (!skippedWrapperPositional && (baseNoExt === 'timeout' || (baseNoExt === 'su' && hasPreDashSuCommand(args, false, i + 1)))) { skippedWrapperPositional = true; continue; }
     return baseNoExt === 'su' ? (sawSuHelp ? null : 'bash') : joinArgvPreservingQuotes(args.slice(i));
   }
   return baseNoExt === 'su' && !sawSuHelp ? 'bash' : null;

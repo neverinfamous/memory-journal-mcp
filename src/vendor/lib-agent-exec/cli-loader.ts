@@ -16,7 +16,11 @@ export function isPathContainedInRoot(candidatePath: string, rootPath: string): 
     const realCandidate = process.platform === 'win32' ? realCandidateRaw.toLowerCase() : realCandidateRaw;
     const rel = path.relative(realRoot, realCandidate);
     return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !rel.startsWith('../') && !path.isAbsolute(rel));
-  } catch {
+  } catch (err: unknown) {
+    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+      console.error(`⚠️ Root containment realpath warning (${candidatePath}): ${err instanceof Error ? err.message : String(err)}`);
+    }
     return false;
   }
 }

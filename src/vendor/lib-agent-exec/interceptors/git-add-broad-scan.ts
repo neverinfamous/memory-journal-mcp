@@ -40,8 +40,12 @@ export function matchesGitLongOpt(arg: string, fullFlag: string, minLen: number)
   return arg.length >= minLen && arg.length <= fullFlag.length && fullFlag.startsWith(arg);
 }
 
+const PATHSPEC_OUTER_QUOTES_RE = /^['"]|['"]$/g;
+const PATHSPEC_BSLASH_RE = /\\/g;
+const PATHSPEC_LEAD_SLASH_RE = /^\/+/;
+
 export function stripGitPathspecMagic(rawSpec: string): { isTopRooted: boolean; isExcluded: boolean; hasNonLiteralMagic: boolean; cleaned: string } {
-  let s = rawSpec.trim().replace(/^['"]|['"]$/g, '');
+  let s = rawSpec.trim().replace(PATHSPEC_OUTER_QUOTES_RE, '');
   let isTopRooted = false;
   let isExcluded = false;
   let hasNonLiteralMagic = false;
@@ -66,8 +70,8 @@ export function stripGitPathspecMagic(rawSpec: string): { isTopRooted: boolean; 
     if (idx < s.length && s[idx] === ':') idx++;
     s = s.slice(idx);
   }
-  const norm = s.replace(/\\/g, '/');
-  const trimmedLeading = isTopRooted ? norm.replace(/^\/+/, '') : norm;
+  const norm = s.replace(PATHSPEC_BSLASH_RE, '/');
+  const trimmedLeading = isTopRooted ? norm.replace(PATHSPEC_LEAD_SLASH_RE, '') : norm;
   return { isTopRooted, isExcluded, hasNonLiteralMagic, cleaned: trimmedLeading.length > 0 ? trimmedLeading : '.' };
 }
 

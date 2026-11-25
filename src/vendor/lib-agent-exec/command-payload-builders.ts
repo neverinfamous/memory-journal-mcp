@@ -402,7 +402,7 @@ export function buildEvalPayload(
 ): BuiltPayloadCommand {
   const uniqueId = crypto.randomUUID();
   const scratchDir = path.join(os.tmpdir(), 'agent-exec-scratch');
-  if (!fs.existsSync(scratchDir)) fs.mkdirSync(scratchDir, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(scratchDir, { recursive: true, mode: 0o700 });
   const { effectiveInterpreter, ext } = resolveEvalExecutionTarget(p);
   let effectiveEvalCwd = cwd;
   if (p.target !== 'wsl2' && typeof p.cwd === 'string' && p.cwd.trim().length > 0) {

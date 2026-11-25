@@ -150,9 +150,11 @@ function isRegularNonSymlinkFile(filePath: string): boolean {
   return st !== undefined && !st.isSymbolicLink() && st.isFile();
 }
 
-function isValidGitDir(dirPath: string): boolean {
-  const dirStat = fs.lstatSync(dirPath, { throwIfNoEntry: false });
-  if (dirStat === undefined || dirStat.isSymbolicLink() || !dirStat.isDirectory()) return false;
+function isValidGitDir(dirPath: string, dirConfirmed = false): boolean {
+  if (!dirConfirmed) {
+    const dirStat = fs.lstatSync(dirPath, { throwIfNoEntry: false });
+    if (dirStat === undefined || dirStat.isSymbolicLink() || !dirStat.isDirectory()) return false;
+  }
   return isRegularNonSymlinkFile(path.join(dirPath, 'HEAD'));
 }
 
@@ -161,7 +163,7 @@ export function resolveGitIndexLockPath(lockRoot: string): string | null {
   const dotGitStat = fs.lstatSync(dotGitPath, { throwIfNoEntry: false });
   if (dotGitStat === undefined || dotGitStat.isSymbolicLink()) return null;
   if (dotGitStat.isDirectory()) {
-    return isValidGitDir(dotGitPath) ? path.join(dotGitPath, 'index.lock') : null;
+    return isValidGitDir(dotGitPath, true) ? path.join(dotGitPath, 'index.lock') : null;
   }
   if (dotGitStat.isFile() && dotGitStat.size <= MAX_DOT_GIT_FILE_BYTES) {
     try {

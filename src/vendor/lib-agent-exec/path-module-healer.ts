@@ -12,6 +12,7 @@ export interface HealModuleImportOptions {
   skipValidFileRewrite?: boolean;
   interpreter?: string;
   deferredLogs?: string[];
+  probeCache?: PathProbeCache;
 }
 
 type NonCodeSpans = ReturnType<typeof buildNonCodeSpans>;
@@ -214,7 +215,7 @@ export function healModuleImports(code: string, cwd: string, target?: HealTarget
   if (!code.includes("'.") && !code.includes('".')) return code;
   let spans = buildNonCodeSpans(code);
   const state: ModuleHealState = { routineRelocated: 0, healedRequires: [], healedImports: [] };
-  const detailCache: ModuleDetailCache = { details: new Map(), probeCache: createPathProbeCache() };
+  const detailCache: ModuleDetailCache = { details: new Map(), probeCache: options?.probeCache ?? createPathProbeCache() };
   const skipValid = options?.skipValidFileRewrite === true;
   let updated = healRequireCalls(code, cwd, target, skipValid, state, spans, detailCache);
   if (updated !== code) spans = buildNonCodeSpans(updated);

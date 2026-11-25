@@ -13,14 +13,16 @@ function hasKey<K extends string>(obj: object, key: K): obj is object & Record<K
   return Object.hasOwn(obj, key);
 }
 
+const INTEGRATION_CONTEXT_RE = /\{\{integrationContext(?:\.([a-zA-Z0-9_.]+))?\}\}/g;
+
 /**
  * [INTENT]: Interpolate `{{integrationContext}}` and dotted field placeholders in strings.
  */
 export function replaceIntegrationContext(str: string, payload: ExecPayload): string {
-  if (!('integrationContext' in payload) || !payload.integrationContext) return str;
-  const contextStr = JSON.stringify(payload.integrationContext);
-  return str.replace(/\{\{integrationContext(?:\.([a-zA-Z0-9_.]+))?\}\}/g, (match: string, pathStr: string | undefined) => {
-    if (!pathStr) return contextStr;
+  if (!('integrationContext' in payload) || !payload.integrationContext || !str.includes('{{integrationContext')) return str;
+  let contextStr: string | undefined;
+  return str.replace(INTEGRATION_CONTEXT_RE, (match: string, pathStr: string | undefined) => {
+    if (!pathStr) return (contextStr ??= JSON.stringify(payload.integrationContext));
     let current: unknown = payload.integrationContext;
     const keys = pathStr.split('.');
     for (const key of keys) {

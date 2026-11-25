@@ -44,7 +44,7 @@ const PROMPT_PATTERNS: readonly RegExp[] = [
   /press enter to [^\r\n]*$/i,
   /^(?:hint:\s*)?waiting for (?:your editor|vi|nano|vim|emacs|notepad|code)/i,
   // Y/N and Multiple Choice
-  /\(?(?:yes|y)\s*\/\s*(?:no|n)\)?\s*[?:]?\s*$/i,
+  /\(?(?:yes|y)\s*\/\s*(?:no|n)\)?[ \t]*[?:]?[ \t]*$/i,
   /(?:^|\n)[ \t]*(?:enter|select|choose) [^:\n]*:\s*$/i,
   /\[y\]\s*yes.*\[n\]\s*no/i,
   /\(default is ".*"\):/i,
@@ -64,7 +64,7 @@ const PROMPT_PATTERNS: readonly RegExp[] = [
   /(?:password|passphrase|username|login|email)\s*:\s*$/i,
   /enter passphrase/i,
   /are you sure you want to continue connecting\s*\(yes\/no(?:\/\[fingerprint\])?\)\?\s*$/i,
-  /enter.*gpg.*passphrase/i,
+  /enter[^\r\n]*gpg[^\r\n]*passphrase/i,
   /\[sudo\][ \t]*password[ \t]*(?:for[ \t]+\S+)?[ \t]*:[ \t]*$/i,
   /(?:one-time password|otp|2fa|two.factor).*:\s*$/i,
   /password for '.*?':\s*$/i,

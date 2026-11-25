@@ -50,18 +50,6 @@ export function resolvePackageProjectDir(args: readonly string[], defaultDir: st
   return defaultDir;
 }
 
-function pushFlagBeforeDash(args: string[], flag: string): void {
-  const ddIdx = args.indexOf('--');
-  if (ddIdx !== -1) args.splice(ddIdx, 0, flag);
-  else args.push(flag);
-}
-
-function hasFlagBeforeDash(args: readonly string[], flag: string): boolean {
-  const ddIdx = args.indexOf('--');
-  const slice = ddIdx === -1 ? args : args.slice(0, ddIdx);
-  return slice.includes(flag);
-}
-
 function translateToBunArgs(args: string[], subCmd: string | undefined, firstPosIdx: number, isNpm: boolean, isYarn: boolean): void {
   const flagScanLimit = firstPosIdx === -1 ? args.length : firstPosIdx;
   for (let i = 0; i < flagScanLimit; i++) {
@@ -76,7 +64,12 @@ function translateToBunArgs(args: string[], subCmd: string | undefined, firstPos
   if (isNpm && subCmd === 'uninstall' && firstPosIdx !== -1) args[firstPosIdx] = 'remove';
   if (isNpm && subCmd === 'ci' && firstPosIdx !== -1) {
     args[firstPosIdx] = 'install';
-    if (!hasFlagBeforeDash(args, '--frozen-lockfile')) pushFlagBeforeDash(args, '--frozen-lockfile');
+    const ddIdx = args.indexOf('--');
+    const preDd = ddIdx === -1 ? args : args.slice(0, ddIdx);
+    if (!preDd.includes('--frozen-lockfile')) {
+      if (ddIdx !== -1) args.splice(ddIdx, 0, '--frozen-lockfile');
+      else args.push('--frozen-lockfile');
+    }
   }
   if (isYarn && !subCmd && args.length === 0) args.push('install');
 }
@@ -117,7 +110,9 @@ function applyNpmOrYarnToPnpm(
     else if (subCmd !== undefined && PNPM_COMPAT_SUBCMD_SET.has(subCmd)) converted = true;
     else if (subCmd === 'ci' && firstPosIdx !== -1) {
       args[firstPosIdx] = 'install';
-      if (!hasFlagBeforeDash(args, '--frozen-lockfile')) pushFlagBeforeDash(args, '--frozen-lockfile');
+      const ddIdx = args.indexOf('--');
+      const end = ddIdx === -1 ? args.length : ddIdx;
+      if (!args.slice(0, end).includes('--frozen-lockfile')) args.splice(end, 0, '--frozen-lockfile');
       converted = true;
     }
   } else if (isYarn) {

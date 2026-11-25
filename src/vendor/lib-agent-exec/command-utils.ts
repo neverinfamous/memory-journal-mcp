@@ -194,10 +194,9 @@ export function applyTemplateOverride(templateOverride: string, baseCmd: string,
 }
 
 function tryFallbackLstatFile(candidate: string): boolean {
-  try {
-    const lst = fs.lstatSync(candidate, { throwIfNoEntry: false });
-    return lst !== undefined && !lst.isDirectory();
-  } catch {
+  try { const lst = fs.lstatSync(candidate, { throwIfNoEntry: false }); return lst !== undefined && !lst.isDirectory(); } catch (err: unknown) {
+    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES') console.error(`⚠️ lstat fallback warning (${candidate}): ${err instanceof Error ? err.message : String(err)}`);
     return false;
   }
 }
@@ -205,12 +204,11 @@ function tryFallbackLstatFile(candidate: string): boolean {
 function isExistingWindowsCommandFile(candidate: string): boolean {
   try {
     const st = fs.statSync(candidate, { throwIfNoEntry: false });
-    if (st !== undefined) return st.isFile();
-    return false;
+    return st !== undefined && st.isFile();
   } catch (err: unknown) {
-    // Windows Store AppExecLinks (WindowsApps\pwsh.exe) raise EACCES on stat(); check via lstatSync.
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code === 'EACCES' || code === 'EPERM') return tryFallbackLstatFile(candidate);
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') console.error(`⚠️ Command stat warning (${candidate}): ${err instanceof Error ? err.message : String(err)}`);
     return false;
   }
 }

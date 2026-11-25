@@ -314,18 +314,23 @@ function healBroadFindEval(payload: EvalPayload, getSplit: (code: string) => Spl
 
 function hasFileOrPathLikeWord(words: readonly string[], cwd?: string): boolean {
   const baseCwd = cwd !== undefined && cwd.length > 0 ? path.resolve(cwd) : process.cwd();
+  const statCache = new Map<string, boolean>();
   return words.some((word) => {
     if (word.includes('/') || word.includes('\\')) return true;
     if (/\.(?:[cm]?[jt]sx?|py|go|rs|java|json|md|txt|ya?ml|sql|ps1|sh|css|html|xml|log|toml|ini|lock)$/i.test(word)) return true;
+    const hit = statCache.get(word);
+    if (hit !== undefined) return hit;
+    let exists = false;
     try {
-      return fs.statSync(path.resolve(baseCwd, word), { throwIfNoEntry: false }) !== undefined;
+      exists = fs.statSync(path.resolve(baseCwd, word), { throwIfNoEntry: false }) !== undefined;
     } catch (err: unknown) {
       const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
       if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'ENAMETOOLONG' && code !== 'EINVAL') {
         console.error(`⚠️ Search word stat error (${word}): ${err instanceof Error ? err.message : String(err)}`);
       }
-      return false;
     }
+    statCache.set(word, exists);
+    return exists;
   });
 }
 

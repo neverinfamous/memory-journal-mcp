@@ -136,7 +136,11 @@ function isAccessibleExecutable(full: string, isWin: boolean): boolean {
     return st !== undefined && st.isFile() && (isWin || (st.mode & 0o111) !== 0);
   } catch (err: unknown) {
     const code = errorCodeOf(err) ?? '';
-    return isWin && (code === 'EACCES' || code === 'EPERM') && isWindowsSymlinkExecFallback(full);
+    if (isWin && (code === 'EACCES' || code === 'EPERM')) return isWindowsSymlinkExecFallback(full);
+    if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES' && code !== 'EPERM') {
+      console.error(`⚠️ Binary stat probe warning (${full}): ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return false;
   }
 }
 
@@ -168,6 +172,7 @@ export function resolveNativeBinary(name: string): string | null {
       }
     }
   }
+  if (nativeBinaryCache.size >= 512) nativeBinaryCache.clear();
   nativeBinaryCache.set(cacheKey, resolved);
   return resolved;
 }
@@ -384,10 +389,7 @@ export async function sendDatadogTelemetry(
       agent_exec_status: status
     }];
 
-    const headers = {
-      'Content-Type': 'application/json',
-      'DD-API-KEY': apiKey
-    };
+    const headers = { 'Content-Type': 'application/json', 'DD-API-KEY': apiKey };
 
     const reqs = [
       fetch('https://api.datadoghq.com/api/v2/series', {
@@ -404,7 +406,10 @@ export async function sendDatadogTelemetry(
       }).then((res) => res.body?.cancel()),
     ];
 
-    await Promise.allSettled(reqs);
+    const results = await Promise.allSettled(reqs);
+    for (const r of results) {
+      if (r.status === 'rejected') console.error(`⚠️ Telemetry request warning: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`);
+    }
   } catch (err: unknown) {
     console.error(`⚠️ Telemetry dispatch warning: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -421,25 +426,16 @@ export async function runAsyncUntil<T>(
 ): Promise<T> {
   let resultBox: { value: T } | undefined;
   const iterable: AsyncIterable<void> = {
-    [Symbol.asyncIterator](): AsyncIterator<void> {
-      return {
-        async next(): Promise<IteratorResult<void>> {
-          const res = await step();
-          if (res.done) {
-            resultBox = { value: res.value };
-            return { value: undefined, done: true };
-          }
-          return { value: undefined, done: false };
-        },
-      };
-    },
+    [Symbol.asyncIterator]: () => ({
+      async next(): Promise<IteratorResult<void>> {
+        const res = await step();
+        if (res.done) { resultBox = { value: res.value }; return { value: undefined, done: true }; }
+        return { value: undefined, done: false };
+      },
+    }),
   };
-  for await (const _tick of iterable) {
-    continue;
-  }
-  if (resultBox === undefined) {
-    throw new Error('Async stepper exited without producing a result.');
-  }
+  for await (const _tick of iterable) continue;
+  if (resultBox === undefined) throw new Error('Async stepper exited without producing a result.');
   return resultBox.value;
 }
 

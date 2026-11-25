@@ -110,17 +110,19 @@ export function blockUnsafePipes(derived: SystemCommandDerived): void {
   process.exit(1);
 }
 
+const SHELL_SHORT_FLAG_ALPHA_RE = /^-[a-z]+$/i;
+
 function argumentHasUnsafeShell(arg: string, index: number, args: string[], isShell: boolean, isPkgMgr: boolean, cmdLower: string, posixBodyIdx = -1): boolean {
   if (index === posixBodyIdx) return false;
   const previous = index > 0 ? args[index - 1] : undefined;
   if (previous !== undefined) {
     const prevLower = previous.toLowerCase();
     if (INLINE_FLAG_SET.has(prevLower)) return false;
-    if (isShell && /^-[a-z]+$/i.test(previous) && prevLower.includes('c')) return false;
+    if (isShell && SHELL_SHORT_FLAG_ALPHA_RE.test(previous) && prevLower.includes('c')) return false;
     if (TEXT_DATA_FLAG_SET.has(prevLower)) return false;
   }
   const twoBack = index > 1 ? args[index - 2] : undefined;
-  if (isShell && twoBack !== undefined && /^-[a-z]+$/i.test(twoBack)) {
+  if (isShell && twoBack !== undefined && SHELL_SHORT_FLAG_ALPHA_RE.test(twoBack)) {
     const twoBackLower = twoBack.toLowerCase();
     if (twoBackLower.includes('c') && twoBackLower.includes('o')) return false;
   }

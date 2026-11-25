@@ -41,6 +41,8 @@ export function collectGitPathspecs(afterArgs: readonly string[]): Array<{ offse
  * [INTENT]: Query git's index in one batched call to detect deleted files that are already staged as `D`.
  */
 const STAGED_DEL_GLOB_META_RE = /[*?[\]]/;
+const STAGED_DEL_QUOTES_RE = /^['"]|['"]$/g;
+const STAGED_DEL_BSLASH_RE = /\\/g;
 
 export function findAlreadyStagedGitDeletions(
   gitCwd: string,
@@ -51,13 +53,13 @@ export function findAlreadyStagedGitDeletions(
   const stagedDeletions = new Set<string>();
   const missingTargets: Array<{ original: string; relPosix: string }> = [];
   for (const rawPathspec of rawPathspecs) {
-    const cleaned = rawPathspec.trim().replace(/^['"]|['"]$/g, '');
+    const cleaned = rawPathspec.trim().replace(STAGED_DEL_QUOTES_RE, '');
     if (cleaned.length === 0 || cleaned === '.' || cleaned === '..' || cleaned.startsWith(':') || STAGED_DEL_GLOB_META_RE.test(cleaned)) continue;
     const absPath = path.resolve(gitCwd, cleaned);
     if (fs.lstatSync(absPath, { throwIfNoEntry: false }) !== undefined) continue;
     const rel = path.relative(gitCwd, absPath);
     if (rel === '' || rel === '.' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) continue;
-    missingTargets.push({ original: rawPathspec, relPosix: rel.replace(/\\/g, '/') });
+    missingTargets.push({ original: rawPathspec, relPosix: rel.replace(STAGED_DEL_BSLASH_RE, '/') });
   }
   if (missingTargets.length === 0) return stagedDeletions;
   const fold = (s: string): string => (process.platform === 'win32' ? s.toLowerCase() : s);

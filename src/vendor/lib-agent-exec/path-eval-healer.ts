@@ -412,12 +412,12 @@ function healEvalPathFlag(code: string, cwd: string, target: HealTarget | undefi
 
 export function healEvalCodePathHallucinations(code: string, cwd: string, target?: HealTarget, options?: HealModuleImportOptions): string {
   const deferredLogs = options?.deferredLogs;
+  const probeCache = options?.probeCache ?? createPathProbeCache();
   let updated = healEvalMcpConfig(code, deferredLogs);
-  updated = healModuleImports(updated, cwd, target, options);
+  updated = healModuleImports(updated, cwd, target, options !== undefined ? { ...options, probeCache } : { probeCache });
   if (options?.interpreter !== undefined && !SHELL_EVAL_INTERPRETER_RE.test(path.basename(options.interpreter.trim()))) {
     return updated;
   }
-  const probeCache = createPathProbeCache();
   let cachedCode: string | null = null;
   let cachedSpans: NonCodeSpans | null = null;
   const getSpans = (): NonCodeSpans => {

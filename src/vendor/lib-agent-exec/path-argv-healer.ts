@@ -29,6 +29,7 @@ import {
   SEARCH_TOOLS,
   applyHeal,
   buildResolvedArgArray,
+  buildResolvedArgCounts,
   findBarrelName,
   hasGrepRecurse,
   resolveArgForCompare,
@@ -99,7 +100,7 @@ function healMcpConfigPaths(args: string[], skip: ReadonlySet<number>, cwd: stri
   }
 }
 
-function healModularDirectory(args: string[], base: string, index: number, arg: string, rawPath: string, isWslPath: boolean, cwd: string, skip: ReadonlySet<number>, syncArgs: () => void, duplicateIndices?: Set<number>, cache?: PathProbeCache, resolvedArgs?: string[], grepHasRecurse?: boolean): { handled: boolean; needsRecurse: boolean } {
+function healModularDirectory(args: string[], base: string, index: number, arg: string, rawPath: string, isWslPath: boolean, cwd: string, skip: ReadonlySet<number>, syncArgs: () => void, duplicateIndices?: Set<number>, cache?: PathProbeCache, resolvedArgs?: string[], grepHasRecurse?: boolean, resolvedCounts?: Map<string, number>): { handled: boolean; needsRecurse: boolean } {
   const extMatch = rawPath.match(ARGV_CODE_EXT_RE);
   if (extMatch === null) return { handled: false, needsRecurse: false };
   const withoutExt = rawPath.slice(0, -extMatch[0].length);
@@ -108,22 +109,22 @@ function healModularDirectory(args: string[], base: string, index: number, arg: 
   const resolvedWithoutExt = path.isAbsolute(normalizedWithoutExt) ? path.normalize(normalizedWithoutExt) : path.resolve(cwd, normalizedWithoutExt);
   if (!isDirectoryPath(resolvedWithoutExt, cache)) return { handled: false, needsRecurse: false };
   if (SEARCH_TOOLS.has(base)) {
-    return { handled: true, needsRecurse: healSearchDirectory(args, base, index, arg, withoutExt, cwd, skip, syncArgs, duplicateIndices, resolvedArgs, grepHasRecurse) };
+    return { handled: true, needsRecurse: healSearchDirectory(args, base, index, arg, withoutExt, cwd, skip, syncArgs, duplicateIndices, resolvedArgs, grepHasRecurse, resolvedCounts) };
   }
   const foundBarrel = findBarrelName(resolvedWithoutExt, cache);
   if (foundBarrel === null) return { handled: false, needsRecurse: false };
   const sep = withoutExt.includes('\\') ? '\\' : '/';
   const healedBarrel = preserveQuotes(arg, `${withoutExt}${sep}${foundBarrel}`);
-  if (applyHeal(args, index, healedBarrel, cwd, skip, resolvedArgs) === 'healed') {
+  if (applyHeal(args, index, healedBarrel, cwd, skip, resolvedArgs, resolvedCounts) === 'healed') {
     syncArgs();
     logPathHeal(`File '${arg}' not found on disk, but directory '${withoutExt}' exists with entrypoint '${foundBarrel}'.`, `Auto-correcting path to '${healedBarrel}'... (Frictionless Recovery)`);
   }
   return { handled: true, needsRecurse: false };
 }
 
-function healSearchDirectory(args: string[], base: string, index: number, arg: string, withoutExt: string, cwd: string, skip: ReadonlySet<number>, syncArgs: () => void, duplicateIndices?: Set<number>, resolvedArgs?: string[], grepHasRecurse?: boolean): boolean {
+function healSearchDirectory(args: string[], base: string, index: number, arg: string, withoutExt: string, cwd: string, skip: ReadonlySet<number>, syncArgs: () => void, duplicateIndices?: Set<number>, resolvedArgs?: string[], grepHasRecurse?: boolean, resolvedCounts?: Map<string, number>): boolean {
   const healedDir = preserveQuotes(arg, withoutExt);
-  const outcome = applyHeal(args, index, healedDir, cwd, skip, resolvedArgs);
+  const outcome = applyHeal(args, index, healedDir, cwd, skip, resolvedArgs, resolvedCounts);
   if (outcome === 'healed') {
     syncArgs();
     logPathHeal(`File '${arg}' not found, but modular directory '${withoutExt}' exists.`, `Auto-correcting path to '${healedDir}'... (Frictionless Recovery)`);
@@ -135,14 +136,14 @@ function healSearchDirectory(args: string[], base: string, index: number, arg: s
   return false;
 }
 
-function healAddedExtension(args: string[], index: number, arg: string, resolved: string, hadTrailingSlash: boolean, cwd: string, isWslPath: boolean, isSearchOrListTool: boolean, skip: ReadonlySet<number>, syncArgs: () => void, duplicateIndices?: Set<number>, cache?: PathProbeCache, resolvedArgs?: string[]): 'healed' | 'blocked' | 'none' {
+function healAddedExtension(args: string[], index: number, arg: string, resolved: string, hadTrailingSlash: boolean, cwd: string, isWslPath: boolean, isSearchOrListTool: boolean, skip: ReadonlySet<number>, syncArgs: () => void, duplicateIndices?: Set<number>, cache?: PathProbeCache, resolvedArgs?: string[], resolvedCounts?: Map<string, number>): 'healed' | 'blocked' | 'none' {
   const cleanResolved = resolved.replace(/[\\/]+$/, '');
   for (const ext of CANDIDATE_EXTENSIONS) {
     if (hadTrailingSlash && !CODE_MODULE_EXTENSIONS.has(ext)) continue;
     const candidate = cleanResolved + ext;
     if (!isFilePath(candidate, cache)) continue;
     const healedArg = formatHealedPath(arg, candidate, cwd, isWslPath);
-    const outcome = applyHeal(args, index, healedArg, cwd, skip, resolvedArgs);
+    const outcome = applyHeal(args, index, healedArg, cwd, skip, resolvedArgs, resolvedCounts);
     if (outcome !== 'healed') {
       if (outcome === 'duplicate' && isSearchOrListTool && duplicateIndices !== undefined) {
         duplicateIndices.add(index);
@@ -156,7 +157,7 @@ function healAddedExtension(args: string[], index: number, arg: string, resolved
   return 'none';
 }
 
-function healNeighborArg(args: string[], base: string, index: number, arg: string, rawPath: string, resolved: string, hadTrailingSlash: boolean, cwd: string, isWslPath: boolean, skip: ReadonlySet<number>, syncArgs: () => void, duplicateIndices?: Set<number>, cache?: PathProbeCache, resolvedArgs?: string[], grepHasRecurse?: boolean): boolean {
+function healNeighborArg(args: string[], base: string, index: number, arg: string, rawPath: string, resolved: string, hadTrailingSlash: boolean, cwd: string, isWslPath: boolean, skip: ReadonlySet<number>, syncArgs: () => void, duplicateIndices?: Set<number>, cache?: PathProbeCache, resolvedArgs?: string[], grepHasRecurse?: boolean, resolvedCounts?: Map<string, number>): boolean {
   const isSearchOrListTool = SEARCH_OR_LIST.has(base);
   if (!isSearchOrListTool && !rawPath.includes('/') && !rawPath.includes('\\')) return false;
   const candidatePath = resolvePathWithDirectorySynonyms(resolved, isSearchOrListTool, cache)
@@ -166,7 +167,7 @@ function healNeighborArg(args: string[], base: string, index: number, arg: strin
   const isDir = isDirectoryPath(candidatePath, cache);
   if (hadTrailingSlash && !isDir) return false;
   const healedArg = formatHealedPath(arg, candidatePath, cwd, isWslPath);
-  const outcome = applyHeal(args, index, healedArg, cwd, skip, resolvedArgs);
+  const outcome = applyHeal(args, index, healedArg, cwd, skip, resolvedArgs, resolvedCounts);
   if (outcome !== 'healed') {
     if (outcome === 'duplicate' && isSearchOrListTool && duplicateIndices !== undefined) {
       duplicateIndices.add(index);
@@ -179,6 +180,38 @@ function healNeighborArg(args: string[], base: string, index: number, arg: strin
   return isDir && GREP_TOOLS.has(base) && grepHasRecurse !== true;
 }
 
+function trySplitMultiTargetArg(
+  args: string[],
+  resolvedArgs: string[],
+  resolvedCounts: Map<string, number>,
+  skip: Set<number>,
+  index: number,
+  arg: string,
+  cwd: string,
+  syncArgs: () => void,
+  probeCache: PathProbeCache,
+): boolean {
+  const splitParts = splitJoinedFileArg(arg, cwd, probeCache);
+  if (splitParts === null) return false;
+  const oldResolved = resolvedArgs[index];
+  if (oldResolved !== undefined && oldResolved.length > 0) {
+    resolvedCounts.set(oldResolved, Math.max(0, (resolvedCounts.get(oldResolved) ?? 0) - 1));
+  }
+  const newResolved = splitParts.map((part) => (part.startsWith('-') ? '' : resolveArgForCompare(part, cwd)));
+  for (const nr of newResolved) {
+    if (nr.length > 0) resolvedCounts.set(nr, (resolvedCounts.get(nr) ?? 0) + 1);
+  }
+  args.splice(index, 1, ...splitParts);
+  resolvedArgs.splice(index, 1, ...newResolved);
+  shiftSkipIndices(skip, index, splitParts.length - 1);
+  syncArgs();
+  logPathHeal(
+    `Single argument '${arg.slice(0, 80)}${arg.length > 80 ? '...' : ''}' contains ${splitParts.length} space-separated paths.`,
+    `Splitting into ${splitParts.length} individual path arguments... (Frictionless Recovery)`,
+  );
+  return true;
+}
+
 function healFileToolArgs(args: string[], base: string, cwd: string, skip: Set<number>, syncArgs: () => void, probeCache: PathProbeCache): void {
   let recurseDirArg: string | null = null;
   let pendingGrepRecurse = false;
@@ -187,6 +220,7 @@ function healFileToolArgs(args: string[], base: string, cwd: string, skip: Set<n
   const isSearchOrListTool = SEARCH_OR_LIST.has(base);
   const duplicateIndices = new Set<number>();
   const resolvedArgs = buildResolvedArgArray(args, cwd);
+  const resolvedCounts = buildResolvedArgCounts(resolvedArgs, skip);
   for (let index = 0; index < args.length; index += 1) {
     if (skip.has(index)) continue;
     const arg = args[index];
@@ -204,29 +238,18 @@ function healFileToolArgs(args: string[], base: string, cwd: string, skip: Set<n
       }
       continue;
     }
-    if (MULTI_TARGET_FILE_TOOLS.has(base)) {
-      const splitParts = splitJoinedFileArg(arg, cwd, probeCache);
-      if (splitParts !== null) {
-        args.splice(index, 1, ...splitParts);
-        resolvedArgs.splice(index, 1, ...splitParts.map((part) => (part.startsWith('-') ? '' : resolveArgForCompare(part, cwd))));
-        shiftSkipIndices(skip, index, splitParts.length - 1);
-        syncArgs();
-        logPathHeal(
-          `Single argument '${arg.slice(0, 80)}${arg.length > 80 ? '...' : ''}' contains ${splitParts.length} space-separated paths.`,
-          `Splitting into ${splitParts.length} individual path arguments... (Frictionless Recovery)`,
-        );
-        index -= 1;
-        continue;
-      }
+    if (MULTI_TARGET_FILE_TOOLS.has(base) && trySplitMultiTargetArg(args, resolvedArgs, resolvedCounts, skip, index, arg, cwd, syncArgs, probeCache)) {
+      index -= 1;
+      continue;
     }
-    const modularResult = healModularDirectory(args, base, index, arg, rawPath, isWslPath, cwd, skip, syncArgs, duplicateIndices, probeCache, resolvedArgs, grepHasRecurse);
+    const modularResult = healModularDirectory(args, base, index, arg, rawPath, isWslPath, cwd, skip, syncArgs, duplicateIndices, probeCache, resolvedArgs, grepHasRecurse, resolvedCounts);
     if (modularResult.handled) {
       if (modularResult.needsRecurse) pendingGrepRecurse = true;
       continue;
     }
-    const extensionResult = healAddedExtension(args, index, arg, resolved, hadTrailingSlash, cwd, isWslPath, isSearchOrListTool, skip, syncArgs, duplicateIndices, probeCache, resolvedArgs);
+    const extensionResult = healAddedExtension(args, index, arg, resolved, hadTrailingSlash, cwd, isWslPath, isSearchOrListTool, skip, syncArgs, duplicateIndices, probeCache, resolvedArgs, resolvedCounts);
     if (extensionResult !== 'none') continue;
-    if (healNeighborArg(args, base, index, arg, rawPath, resolved, hadTrailingSlash, cwd, isWslPath, skip, syncArgs, duplicateIndices, probeCache, resolvedArgs, grepHasRecurse)) {
+    if (healNeighborArg(args, base, index, arg, rawPath, resolved, hadTrailingSlash, cwd, isWslPath, skip, syncArgs, duplicateIndices, probeCache, resolvedArgs, grepHasRecurse, resolvedCounts)) {
       pendingGrepRecurse = true;
     }
   }

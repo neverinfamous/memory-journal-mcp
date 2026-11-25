@@ -149,7 +149,15 @@ export function resolveValidationScopeKey(projectDir: string): { scopeKey: strin
     hostTarget = `${mntMatch[1].toUpperCase()}:\\${(mntMatch[2] ?? '').replace(/\//g, '\\')}`;
   }
   let resolved: string;
-  try { resolved = fs.realpathSync.native(hostTarget); } catch { resolved = path.resolve(hostTarget); }
+  try {
+    resolved = fs.realpathSync.native(hostTarget);
+  } catch (err: unknown) {
+    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES') {
+      console.error(`⚠️ Validation scope realpath warning (${hostTarget}): ${err instanceof Error ? err.message : String(err)}`);
+    }
+    resolved = path.resolve(hostTarget);
+  }
   const root = path.parse(resolved).root;
   let trimmed = resolved;
   while (trimmed.length > root.length && (trimmed.endsWith('\\') || trimmed.endsWith('/'))) trimmed = trimmed.slice(0, -1);

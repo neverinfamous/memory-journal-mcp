@@ -48,13 +48,17 @@ function stripLeadingComments(content: string): { commentFree: string; spans: Re
   let offset = 0;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? '';
-    if (/^\s*\/\//.test(line) && !isIndexInSpans(spans, offset + line.indexOf('//'))) {
+    if (SLASH_COMMENT_LINE_RE.test(line) && !isIndexInSpans(spans, offset + line.indexOf('//'))) {
       lines[i] = ' '.repeat(line.length);
     }
     offset += line.length + 1;
   }
   return { commentFree: lines.join('\n'), spans };
 }
+
+const SLASH_COMMENT_LINE_RE = /^\s*\/\//;
+const SHELL_VAR_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const SHELL_SUBCMD_VAR_RE = /^[A-Za-z_][A-Za-z0-9_]*=["']?(?:\$\(|`)([^\s`()]+)/;
 
 function extractShellCommandHeads(scriptContent: string): Array<{ head: string; segment: string }> {
   const { commentFree, spans } = stripLeadingComments(scriptContent);
@@ -81,8 +85,8 @@ function extractShellCommandHeads(scriptContent: string): Array<{ head: string; 
         idx++;
         continue;
       }
-      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(tok)) {
-        const subCmdMatch = tok.match(/^[A-Za-z_][A-Za-z0-9_]*=["']?(?:\$\(|`)([^\s`()]+)/);
+      if (SHELL_VAR_ASSIGN_RE.test(tok)) {
+        const subCmdMatch = tok.match(SHELL_SUBCMD_VAR_RE);
         if (subCmdMatch?.[1] !== undefined) {
           out.push({ head: subCmdMatch[1].toLowerCase(), segment });
           break;

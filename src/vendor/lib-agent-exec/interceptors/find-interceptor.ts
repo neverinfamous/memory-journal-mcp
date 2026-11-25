@@ -47,6 +47,13 @@ function syncFindPayloadArgs(ctx: ExecutionContext): void {
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
 }
 
+const FIND_TYPE_SPEC_RE = /^[bcdpflsD](?:,[bcdpflsD])*$/;
+const FIND_OPT_LEVEL_RE = /^-O[0-3]?$/;
+const FIND_OUTER_QUOTES_RE = /^['"`]|['"`]$/g;
+const FIND_BSLASH_RE = /\\/g;
+const FIND_WIN_DRIVE_PREFIX_RE = /^[a-zA-Z]:[\\/]/;
+const FIND_PRUNE_SKIP_FLAGS: ReadonlySet<string> = new Set(['--help', '--version', '-prune', '-maxdepth', '-depth', '-delete']);
+
 function healFindTypeValues(ctx: ExecutionContext): void {
   for (let i = 0; i < ctx.args.length; i++) {
     const arg = ctx.args[i];
@@ -63,7 +70,7 @@ function healFindTypeValues(ctx: ExecutionContext): void {
       syncFindPayloadArgs(ctx);
       continue;
     }
-    if (typeVal !== undefined && !/^[bcdpflsD](?:,[bcdpflsD])*$/.test(typeVal)) {
+    if (typeVal !== undefined && !FIND_TYPE_SPEC_RE.test(typeVal)) {
       ctx.args[i] = '-name';
       syncFindPayloadArgs(ctx);
       console.error(`\n   🛠️ AUTONOMOUS HEALING: 'find -type ${typeVal}' is invalid. Rewriting to '-name ${typeVal}'... (Frictionless Recovery)\x1b[0m`);
@@ -114,7 +121,7 @@ interface FindTargetSplit {
 }
 
 function isFindPrePathOpt(arg: string): boolean {
-  return arg === '-H' || arg === '-L' || arg === '-P' || /^-O[0-3]?$/.test(arg);
+  return arg === '-H' || arg === '-L' || arg === '-P' || FIND_OPT_LEVEL_RE.test(arg);
 }
 
 function splitFindTargets(args: string[]): FindTargetSplit {
@@ -156,7 +163,7 @@ const FIND_PATH_PREDICATES = new Set(['-path', '-ipath', '-wholename', '-iwholen
 function collectExplicitFindTargetSegs(args: readonly string[], effectivePaths: readonly string[]): Set<string> {
   const segs = new Set<string>();
   const addSegs = (val: string): void => {
-    const cleaned = val.trim().replace(/^['"`]|['"`]$/g, '').replace(/\\/g, '/').toLowerCase();
+    const cleaned = val.trim().replace(FIND_OUTER_QUOTES_RE, '').replace(FIND_BSLASH_RE, '/').toLowerCase();
     for (const seg of cleaned.split('/')) {
       if (seg.length > 0) segs.add(seg);
     }
@@ -172,9 +179,9 @@ function collectExplicitFindTargetSegs(args: readonly string[], effectivePaths: 
 
 function isBroadFindSearch(effectivePaths: string[]): boolean {
   return effectivePaths.some((targetPath) => {
-    const norm = targetPath.replace(/\\/g, '/').trim();
+    const norm = targetPath.replace(FIND_BSLASH_RE, '/').trim();
     if (norm === '.' || norm === '..' || norm === '' || norm === './' || norm === '../') return true;
-    return /^[a-zA-Z]:[\\/]/.test(targetPath) || norm.startsWith('/mnt/') || norm.startsWith('/') || norm.startsWith('~');
+    return FIND_WIN_DRIVE_PREFIX_RE.test(targetPath) || norm.startsWith('/mnt/') || norm.startsWith('/') || norm.startsWith('~');
   });
 }
 
@@ -218,16 +225,7 @@ function applyBroadFindPrune(
 }
 
 function injectFindDirectoryPruning(ctx: ExecutionContext): void {
-  if (
-    ctx.args.includes('--help') ||
-    ctx.args.includes('--version') ||
-    ctx.args.includes('-prune') ||
-    ctx.args.includes('-maxdepth') ||
-    ctx.args.includes('-depth') ||
-    ctx.args.includes('-delete')
-  ) {
-    return;
-  }
+  if (ctx.args.some(arg => FIND_PRUNE_SKIP_FLAGS.has(arg))) return;
   const split = splitFindTargets(ctx.args);
   if (split.targetPaths.length > 0) {
     ctx.args = [...split.prePathOpts, ...split.effectivePaths, ...split.restOfArgs];

@@ -179,6 +179,16 @@ export function buildResolvedArgArray(args: readonly string[], cwd: string): str
   return args.map((a) => (a.startsWith('-') ? '' : resolveArgForCompare(a, cwd)));
 }
 
+export function buildResolvedArgCounts(resolvedArgs: readonly string[], skip?: ReadonlySet<number>): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (let i = 0; i < resolvedArgs.length; i++) {
+    if (skip?.has(i)) continue;
+    const norm = resolvedArgs[i];
+    if (norm !== undefined && norm.length > 0) counts.set(norm, (counts.get(norm) ?? 0) + 1);
+  }
+  return counts;
+}
+
 export function isDuplicateArg(
   args: string[],
   idx: number,
@@ -186,8 +196,14 @@ export function isDuplicateArg(
   cwd: string,
   skip?: ReadonlySet<number>,
   preResolved?: string[],
+  resolvedCounts?: Map<string, number>,
 ): boolean {
   const target = resolveArgForCompare(healed, cwd);
+  if (resolvedCounts !== undefined && preResolved !== undefined) {
+    const count = resolvedCounts.get(target) ?? 0;
+    const selfHit = preResolved[idx] === target ? 1 : 0;
+    return count - selfHit > 0;
+  }
   for (let otherIdx = 0; otherIdx < args.length; otherIdx += 1) {
     if (otherIdx === idx || (skip?.has(otherIdx) ?? false)) continue;
     const other = args[otherIdx];
@@ -208,11 +224,20 @@ export function applyHeal(
   cwd: string,
   skip?: ReadonlySet<number>,
   preResolved?: string[],
+  resolvedCounts?: Map<string, number>,
 ): ApplyHealOutcome {
   if (healed.replace(/^['"]|['"]$/g, '').trim().length === 0) return 'blank';
-  if (isDuplicateArg(args, idx, healed, cwd, skip, preResolved)) return 'duplicate';
+  if (isDuplicateArg(args, idx, healed, cwd, skip, preResolved, resolvedCounts)) return 'duplicate';
   args[idx] = healed;
-  if (preResolved !== undefined) preResolved[idx] = resolveArgForCompare(healed, cwd);
+  if (preResolved !== undefined) {
+    const prevNorm = preResolved[idx];
+    const nextNorm = resolveArgForCompare(healed, cwd);
+    preResolved[idx] = nextNorm;
+    if (resolvedCounts !== undefined) {
+      if (prevNorm !== undefined && prevNorm.length > 0) resolvedCounts.set(prevNorm, Math.max(0, (resolvedCounts.get(prevNorm) ?? 0) - 1));
+      if (nextNorm.length > 0) resolvedCounts.set(nextNorm, (resolvedCounts.get(nextNorm) ?? 0) + 1);
+    }
+  }
   return 'healed';
 }
 

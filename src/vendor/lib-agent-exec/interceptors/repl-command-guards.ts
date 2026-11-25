@@ -232,6 +232,8 @@ function stripNonSshInteractiveFlags(cmdBasename: string, args: string[]): void 
   }
 }
 
+const PY_SHORT_CM_EXEC_RE = /^-[a-bd-ln-zA-VY-Z]*[cm]/;
+
 function matchesAttachedRuntimeExec(low: string, execFlags: readonly string[], useColonBoundary = false): boolean {
   return execFlags.some((f) => {
     if (low === f) return true;
@@ -265,7 +267,7 @@ function hasRuntimeExecutionArg(
       continue;
     }
     const candidate = caseSensitiveShort ? arg : arg.toLowerCase();
-    if (valueFlags === PY_VALUE_FLAGS && !arg.startsWith('--') && /^-[a-bd-ln-zA-VY-Z]*[cm]/.test(arg)) return true;
+    if (valueFlags === PY_VALUE_FLAGS && !arg.startsWith('--') && PY_SHORT_CM_EXEC_RE.test(arg)) return true;
     if (matchesAttachedRuntimeExec(candidate, execFlags, useColonBoundary)) return true;
     if (
       !requireExecFlag &&

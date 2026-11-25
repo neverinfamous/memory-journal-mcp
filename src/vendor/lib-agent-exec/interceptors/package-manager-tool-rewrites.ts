@@ -220,8 +220,8 @@ export function rewriteToolBinary(
   return true;
 }
 
-function applySubcmdPrefixCwd(ctx: ExecutionContext, args: readonly string[]): string | undefined {
-  const subIdx = findFirstPkgSubcmdIndex(args);
+function applySubcmdPrefixCwd(ctx: ExecutionContext, args: readonly string[], preSubIdx?: number): { effectiveCwd: string | undefined; subIdx: number } {
+  const subIdx = preSubIdx ?? findFirstPkgSubcmdIndex(args);
   const rawPayloadCwd = ctx.payload.cwd;
   const isPosixWsl = ctx.payload.target === 'wsl2'
     && typeof rawPayloadCwd === 'string'
@@ -238,13 +238,15 @@ function applySubcmdPrefixCwd(ctx: ExecutionContext, args: readonly string[]): s
     }
   }
   const activeCwd = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0 ? ctx.payload.cwd : ctx.cwd;
+  let effectiveCwd = activeCwd;
   if (process.platform === 'win32' && activeCwd !== undefined) {
     if ((activeCwd.startsWith('/') && !PM_TOOL_MNT_DRIVE_RE.test(activeCwd)) || activeCwd.startsWith('~')) {
-      return ctx.cwd;
+      effectiveCwd = ctx.cwd;
+    } else if (PM_TOOL_MNT_DRIVE_RE.test(activeCwd)) {
+      effectiveCwd = convertToWindowsPath(activeCwd);
     }
-    if (PM_TOOL_MNT_DRIVE_RE.test(activeCwd)) return convertToWindowsPath(activeCwd);
   }
-  return activeCwd;
+  return { effectiveCwd, subIdx };
 }
 
 function handleAgentNativeToolSubcmd(
@@ -258,8 +260,7 @@ function handleAgentNativeToolSubcmd(
     return true;
   }
   if (subCmd === 'list_dir') {
-    applySubcmdPrefixCwd(ctx, args);
-    const subIdx = findFirstPkgSubcmdIndex(args);
+    const { subIdx } = applySubcmdPrefixCwd(ctx, args);
     const afterSub = subIdx !== -1 ? args.slice(subIdx + 1) : args;
     const pathArg = afterSub.find(a => !a.startsWith('-')) ?? '.';
     const isWin32 = process.platform === 'win32';
@@ -276,7 +277,7 @@ function handleAgentNativeToolSubcmd(
     const afterSub = subIdx !== -1 ? args.slice(subIdx + 1) : args;
     const fileArg = afterSub.find(a => !a.startsWith('-'));
     if (fileArg) {
-      applySubcmdPrefixCwd(ctx, args);
+      applySubcmdPrefixCwd(ctx, args, subIdx);
       const isWin32 = process.platform === 'win32';
       ctx.cmdBasename = 'cat';
       ctx.args = [isWin32 ? convertToWslPath(fileArg) : fileArg];
@@ -292,8 +293,7 @@ function handleAgentNativeToolSubcmd(
 }
 
 function translateGrepSearch(ctx: ExecutionContext, cmdBasename: string, args: string[], subCmd: string): void {
-  const effectiveCwd = applySubcmdPrefixCwd(ctx, args);
-  const subIdx = findFirstPkgSubcmdIndex(args);
+  const { effectiveCwd, subIdx } = applySubcmdPrefixCwd(ctx, args);
   const after = subIdx !== -1 ? args.slice(subIdx + 1) : args;
   const parsed = parseGrepSearchArgs(after, effectiveCwd);
   const finalPattern = parsed.pattern;

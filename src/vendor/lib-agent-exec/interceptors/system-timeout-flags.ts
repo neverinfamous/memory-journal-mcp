@@ -86,22 +86,49 @@ export function nestedAgentExec(args: readonly string[], startIdx = 0, outerCmdB
   return false;
 }
 
+const DOCKER_BIN_RE = /(?:docker|docker-compose|podman)/i;
+const DOCKER_SCOUT_RE = /scout/i;
+const DOCKER_BUILD_SUBCMD_RE = /^(?:build|pull|push|up|down|restart|recreate|load|save|import|export|prune)$/i;
+const DOCKER_ANY_BUILD_SUBCMD_RE = /^(?:build|scout|pull|push|up|down|restart|recreate|load|save|import|export|prune)$/i;
+const SEARCH_TOOL_WORD_RE = /\b(?:find|grep|rg|ls|tree)\b/i;
+const BACKUP_CONV_SCRIPT_RE = /backup-conversations\.ts/i;
+const KNOWN_DET_SCRIPT_RE = /(?:commit\.(?:ts|js)|get-git-history-json\.ts|backup-conversations\.ts)/i;
+const RECREATE_ECO_RE = /recreate-ecosystem/i;
+const PW_CYPRESS_BIN_RE = /(?:playwright|cypress)/i;
+const PW_CYPRESS_ARG_RE = /(?:playwright|cypress|\be2e\b|test:e2e|test-e2e)/i;
+const PW_CYPRESS_E2E_RE = /(?:playwright|cypress|\be2e\b)/i;
+const COVERAGE_WORD_RE = /coverage/i;
+const COVERAGE_ARG_RE = /(?:coverage|--coverage|test:coverage)/i;
+const COVERAGE_FLAG_RE = /(?:coverage|--coverage)/i;
+const QUALITY_SIGNAL_RE = /(?:typecheck|tsc|lint|check|build|test|vitest|jest)/i;
+const CODE_TARGET_EXT_RE = /\.(?:ts|js|tsx|jsx|json|mjs|cjs)$/i;
+const TEST_SPEC_FILE_RE = /\.(?:test|spec)\.[a-zA-Z0-9]+$/i;
+const LARGE_FILE_HINT_RE = /(?:api\.ts|codemode|bundle|generated)/i;
+const TEST_DIR_PATH_RE = /(?:^|[/\\])(?:tests?|__tests__)(?:[/\\][^\s.]*)?$/i;
+const FILE_EXT_TAIL_RE = /\.[a-zA-Z0-9_-]+$/i;
+const TEST_RUNNER_ARG_PAT_RE = /(?:vitest|jest|pytest|playwright|cypress|^test(?::.*|-.*)?$|^coverage(?::.*)?$)/i;
+const TEST_RUNNER_CMD_PAT_RE = /(?:vitest|jest|pytest|playwright|cypress)/i;
+const LINT_CHECK_RE = /(?:lint|check)/i;
+const WS_SPLIT_RE = /\s+/;
+const WIN_BIN_EXT_STRIP_RE = /\.(?:exe|cmd|bat)$/i;
+
 export function wslCommandProfile(
   cmdBasename: string,
   args: string[],
   underlyingScript: string,
   isNestedAgentExec: boolean,
 ): WslCommandProfile {
-  const isWslNonRunnerCli = NON_RUNNER_CLI_SET.has(cmdBasename.toLowerCase().replace(/\.(?:exe|cmd|bat)$/i, ''));
+  const isWslNonRunnerCli = NON_RUNNER_CLI_SET.has(cmdBasename.toLowerCase().replace(WIN_BIN_EXT_STRIP_RE, ''));
   const isKnownDeterministic = knownDeterministic(cmdBasename, args, isWslNonRunnerCli);
   const nonInlineArgs = stripInlineCodeArgs(cmdBasename, args);
-  const isDockerScout = /(?:docker|docker-compose|podman)/i.test(cmdBasename) && nonInlineArgs.some(arg => /scout/i.test(arg));
+  const isDockerBin = DOCKER_BIN_RE.test(cmdBasename);
+  const isDockerScout = isDockerBin && nonInlineArgs.some(arg => DOCKER_SCOUT_RE.test(arg));
   const isInfraOrchestration = infraOrchestration(cmdBasename, nonInlineArgs, underlyingScript, isKnownDeterministic, isWslNonRunnerCli);
-  const isDockerBuild = !isDockerScout && ((/(?:docker|docker-compose|podman)/i.test(cmdBasename) && nonInlineArgs.some(arg => /^(?:build|pull|push|up|down|restart|recreate|load|save|import|export|prune)$/i.test(arg))) || isInfraOrchestration);
+  const isDockerBuild = !isDockerScout && ((isDockerBin && nonInlineArgs.some(arg => DOCKER_BUILD_SUBCMD_RE.test(arg))) || isInfraOrchestration);
   const isPlaywright = !isKnownDeterministic && !isWslNonRunnerCli && playwrightSignal(cmdBasename, nonInlineArgs, underlyingScript);
   const isCoverage = !isKnownDeterministic && !isWslNonRunnerCli && coverageSignal(cmdBasename, nonInlineArgs, underlyingScript);
   const isQuality = !isNestedAgentExec && !isKnownDeterministic && !isWslNonRunnerCli && !isDockerScout && !isDockerBuild && qualitySignal(cmdBasename, nonInlineArgs, underlyingScript);
-  const isSearch = /\b(?:find|grep|rg|ls|tree)\b/i.test(cmdBasename) || nonInlineArgs.some(arg => /\b(?:find|grep|rg|ls|tree)\b/i.test(arg));
+  const isSearch = SEARCH_TOOL_WORD_RE.test(cmdBasename) || nonInlineArgs.some(arg => SEARCH_TOOL_WORD_RE.test(arg));
   return { isDockerScout, isPlaywright, isDockerBuild, isKnownDeterministic, isQuality, isSearch, isCoverage, nonInlineArgs };
 }
 
@@ -111,12 +138,12 @@ export function windowsCommandProfile(
   underlyingScript: string,
   isNestedAgentExec: boolean,
 ): WindowsCommandProfile {
-  const isWinNonRunnerCli = NON_RUNNER_CLI_SET.has(cmdBasename.toLowerCase().replace(/\.(?:exe|cmd|bat)$/i, ''));
+  const isWinNonRunnerCli = NON_RUNNER_CLI_SET.has(cmdBasename.toLowerCase().replace(WIN_BIN_EXT_STRIP_RE, ''));
   const isKnownDeterministic = knownDeterministic(cmdBasename, args, isWinNonRunnerCli);
-  const isBackupConversations = /backup-conversations\.ts/i.test(cmdBasename) || args.some(arg => /backup-conversations\.ts/i.test(arg));
+  const isBackupConversations = BACKUP_CONV_SCRIPT_RE.test(cmdBasename) || args.some(arg => BACKUP_CONV_SCRIPT_RE.test(arg));
   const nonInlineArgs = stripInlineCodeArgs(cmdBasename, args);
   const isInfraOrchestration = infraOrchestration(cmdBasename, nonInlineArgs, underlyingScript, isKnownDeterministic, isWinNonRunnerCli);
-  const isDocker = (/(?:docker|docker-compose|podman)/i.test(cmdBasename) && nonInlineArgs.some(arg => /^(?:build|scout|pull|push|up|down|restart|recreate|load|save|import|export|prune)$/i.test(arg))) || isInfraOrchestration;
+  const isDocker = (DOCKER_BIN_RE.test(cmdBasename) && nonInlineArgs.some(arg => DOCKER_ANY_BUILD_SUBCMD_RE.test(arg))) || isInfraOrchestration;
   const isPlaywright = !isKnownDeterministic && !isWinNonRunnerCli && playwrightSignal(cmdBasename, nonInlineArgs, underlyingScript);
   const isCoverage = !isKnownDeterministic && !isWinNonRunnerCli && coverageSignal(cmdBasename, nonInlineArgs, underlyingScript);
   const isQuality = !isNestedAgentExec && !isKnownDeterministic && !isWinNonRunnerCli && !isDocker && qualitySignal(cmdBasename, nonInlineArgs, underlyingScript);
@@ -158,8 +185,8 @@ export function windowsQualityTimeout(
 
 function knownDeterministic(cmdBasename: string, args: string[], isNonRunnerCli: boolean): boolean {
   if (isNonRunnerCli) return false;
-  if (/(?:commit\.(?:ts|js)|get-git-history-json\.ts|backup-conversations\.ts)/i.test(cmdBasename)) return true;
-  return args.some(arg => /(?:commit\.(?:ts|js)|get-git-history-json\.ts|backup-conversations\.ts)/i.test(arg));
+  if (KNOWN_DET_SCRIPT_RE.test(cmdBasename)) return true;
+  return args.some(arg => KNOWN_DET_SCRIPT_RE.test(arg));
 }
 
 function infraOrchestration(
@@ -170,27 +197,27 @@ function infraOrchestration(
   isNonRunnerCli: boolean,
 ): boolean {
   if (isKnownDeterministic || isNonRunnerCli) return false;
-  if (/recreate-ecosystem/i.test(cmdBasename)) return true;
-  if (nonInlineArgs.some(arg => /recreate-ecosystem/i.test(arg))) return true;
-  return /recreate-ecosystem/i.test(underlyingScript);
+  if (RECREATE_ECO_RE.test(cmdBasename)) return true;
+  if (nonInlineArgs.some(arg => RECREATE_ECO_RE.test(arg))) return true;
+  return RECREATE_ECO_RE.test(underlyingScript);
 }
 
 function playwrightSignal(cmdBasename: string, nonInlineArgs: string[], underlyingScript: string): boolean {
-  if (/(?:playwright|cypress)/i.test(cmdBasename)) return true;
-  if (nonInlineArgs.some(arg => /(?:playwright|cypress|\be2e\b|test:e2e|test-e2e)/i.test(arg))) return true;
-  return /(?:playwright|cypress|\be2e\b)/i.test(underlyingScript);
+  if (PW_CYPRESS_BIN_RE.test(cmdBasename)) return true;
+  if (nonInlineArgs.some(arg => PW_CYPRESS_ARG_RE.test(arg))) return true;
+  return PW_CYPRESS_E2E_RE.test(underlyingScript);
 }
 
 function coverageSignal(cmdBasename: string, nonInlineArgs: string[], underlyingScript: string): boolean {
-  if (/(?:coverage)/i.test(cmdBasename)) return true;
-  if (nonInlineArgs.some(arg => /(?:coverage|--coverage|test:coverage)/i.test(arg))) return true;
-  return /(?:coverage|--coverage)/i.test(underlyingScript);
+  if (COVERAGE_WORD_RE.test(cmdBasename)) return true;
+  if (nonInlineArgs.some(arg => COVERAGE_ARG_RE.test(arg))) return true;
+  return COVERAGE_FLAG_RE.test(underlyingScript);
 }
 
 function qualitySignal(cmdBasename: string, nonInlineArgs: string[], underlyingScript: string): boolean {
-  if (/(?:typecheck|tsc|lint|check|build|test|vitest|jest)/i.test(cmdBasename)) return true;
-  if (nonInlineArgs.some(arg => /(?:typecheck|tsc|lint|check|build|test|vitest|jest)/i.test(arg))) return true;
-  return /(?:typecheck|tsc|lint|check|build|test|vitest|jest)/i.test(underlyingScript);
+  if (QUALITY_SIGNAL_RE.test(cmdBasename)) return true;
+  if (nonInlineArgs.some(arg => QUALITY_SIGNAL_RE.test(arg))) return true;
+  return QUALITY_SIGNAL_RE.test(underlyingScript);
 }
 
 interface QualityGate {
@@ -233,9 +260,9 @@ function hasLintDirTargetArg(nonInlineArgs: readonly string[]): boolean {
 }
 
 function qualityGate(cmdBasename: string, nonInlineArgs: string[], underlyingScript: string): QualityGate {
-  const testFiles = nonInlineArgs.filter(arg => /\.(?:test|spec)\.[a-zA-Z0-9]+$/i.test(arg));
+  const testFiles = nonInlineArgs.filter(arg => TEST_SPEC_FILE_RE.test(arg));
   const testDirs = nonInlineArgs.filter(arg => isTestDirArg(arg));
-  const targetFiles = nonInlineArgs.filter(arg => !arg.startsWith('-') && /\.(?:ts|js|tsx|jsx|json|mjs|cjs)$/i.test(arg));
+  const targetFiles = nonInlineArgs.filter(arg => !arg.startsWith('-') && CODE_TARGET_EXT_RE.test(arg));
   const isTestRunner = isNamedTestRunner(cmdBasename, nonInlineArgs, underlyingScript);
   const isFullSuite = isTestRunner && testFiles.length === 0 && testDirs.length === 0;
   const isLintOrCheck = matchesLintOrCheck(cmdBasename, nonInlineArgs, underlyingScript);
@@ -244,7 +271,7 @@ function qualityGate(cmdBasename: string, nonInlineArgs: string[], underlyingScr
     testFiles,
     testDirs,
     targetFiles,
-    hasLargeFile: targetFiles.some(arg => /(?:api\.ts|codemode|bundle|generated)/i.test(arg)),
+    hasLargeFile: targetFiles.some(arg => LARGE_FILE_HINT_RE.test(arg)),
     isFullSuite,
     isFullLintOrCheck: isLintOrCheck && (targetFiles.length === 0 || hasLintDirTarget),
   };
@@ -252,20 +279,20 @@ function qualityGate(cmdBasename: string, nonInlineArgs: string[], underlyingScr
 
 function isTestDirArg(arg: string): boolean {
   if (arg.startsWith('-') || TEST_RUNNER_WORD_SET.has(arg.toLowerCase())) return false;
-  if (!/(?:^|[/\\])(?:tests?|__tests__)(?:[/\\][^\s.]*)?$/i.test(arg)) return false;
-  return !/\.[a-zA-Z0-9_-]+$/i.test(arg);
+  if (!TEST_DIR_PATH_RE.test(arg)) return false;
+  return !FILE_EXT_TAIL_RE.test(arg);
 }
 
 function isNamedTestRunner(cmdBasename: string, nonInlineArgs: string[], underlyingScript: string): boolean {
-  if (/(?:vitest|jest|pytest|playwright|cypress)/i.test(cmdBasename)) return true;
-  if (nonInlineArgs.some(arg => /(?:vitest|jest|pytest|playwright|cypress|^test(?::.*|-.*)?$|^coverage(?::.*)?$)/i.test(arg))) return true;
-  return /(?:vitest|jest|pytest|playwright|cypress)/i.test(underlyingScript);
+  if (TEST_RUNNER_CMD_PAT_RE.test(cmdBasename)) return true;
+  if (nonInlineArgs.some(arg => TEST_RUNNER_ARG_PAT_RE.test(arg))) return true;
+  return TEST_RUNNER_CMD_PAT_RE.test(underlyingScript);
 }
 
 function matchesLintOrCheck(cmdBasename: string, nonInlineArgs: string[], underlyingScript: string): boolean {
-  if (/(?:lint|check)/i.test(cmdBasename)) return true;
-  if (nonInlineArgs.some(arg => /(?:lint|check)/i.test(arg))) return true;
-  return /(?:lint|check)/i.test(underlyingScript);
+  if (LINT_CHECK_RE.test(cmdBasename)) return true;
+  if (nonInlineArgs.some(arg => LINT_CHECK_RE.test(arg))) return true;
+  return LINT_CHECK_RE.test(underlyingScript);
 }
 
 function isJoinedTestSplitTarget(cmdBasename: string, args: string[], underlyingScript: string): boolean {
@@ -290,11 +317,11 @@ function expandJoinedTestArgs(args: string[]): string[] | null {
 
 function splitTestTargetArg(arg: string): string[] | null {
   if (arg.startsWith('-') || !arg.includes(' ')) return null;
-  const parts = arg.trim().split(/\s+/);
+  const parts = arg.trim().split(WS_SPLIT_RE);
   if (parts.length <= 1) return null;
   const allTestTargets = parts.every(part =>
-    /\.(?:test|spec)\.[a-zA-Z0-9]+$/i.test(part) ||
-    /(?:^|[/\\])(?:tests?|__tests__)(?:[/\\][^\s.]*)?$/i.test(part),
+    TEST_SPEC_FILE_RE.test(part) ||
+    TEST_DIR_PATH_RE.test(part),
   );
   if (!allTestTargets) return null;
   return parts;

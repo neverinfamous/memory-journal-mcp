@@ -16,15 +16,15 @@ const PATTERN_FLAG_SET: ReadonlySet<string> = new Set(['-e', '--regexp', '-f', '
 const STANDALONE_REDIR_RE = /^(?:\d*>>?|\d*<<?|<&|>&|&>|&>>)$/;
 const SEGMENT_TOKEN_RE = /(?:[^\s"'`]|"[^"]*"|'[^']*'|`[^`]*`)+/g;
 
-const BUNDLED_SEARCH_FLAGS_REGEX = /(?:^|[;&|\s])(?:rg|ripgrep|grep|egrep|fgrep)\s+(["'])(-[^"'\r\n]+)\1/i;
-const BUNDLED_FLAG_TOK_RE = /^-[a-zA-Z0-9_-]+(?:\s+\d+(?=\s+\S))?/;
+const BUNDLED_SEARCH_FLAGS_REGEX = /(?:^|[;&|\s])(?:rg|ripgrep|grep|egrep|fgrep)\s+(["'])(-[^"'\r\n]+)\1/ig;
+const BUNDLED_FLAG_TOK_STICKY_RE = /-[a-zA-Z0-9_-]+(?:\s+\d+(?=\s+\S))?/y;
 
 function splitBundledFlagsAndPattern(inner: string): { flags: string; pattern: string } | null {
   let pos = 0;
   let flagsEnd = -1;
   while (pos < inner.length) {
-    const rest = inner.slice(pos);
-    const tokMatch = BUNDLED_FLAG_TOK_RE.exec(rest);
+    BUNDLED_FLAG_TOK_STICKY_RE.lastIndex = pos;
+    const tokMatch = BUNDLED_FLAG_TOK_STICKY_RE.exec(inner);
     if (tokMatch === null) break;
     const nextPos = pos + tokMatch[0].length;
     let wsEnd = nextPos;
@@ -40,29 +40,22 @@ function splitBundledFlagsAndPattern(inner: string): { flags: string; pattern: s
 
 export function unbundleQuotedSearchFlags(payload: EvalPayload): void {
   if (!isShellCommandScript(payload.code) && (isJavaScriptOrTypeScriptCode(payload.code) || isPythonCode(payload.code))) return;
+  let spans: ReturnType<typeof buildNonCodeSpans> | undefined;
+  let unbundled = false;
   BUNDLED_SEARCH_FLAGS_REGEX.lastIndex = 0;
-  const firstMatch = BUNDLED_SEARCH_FLAGS_REGEX.exec(payload.code);
-  if (firstMatch === null) return;
-  const spans = buildNonCodeSpans(payload.code, { includeHashComments: true });
-  if (isIndexInSpans(spans, firstMatch.index)) return;
-  const quote = firstMatch[1];
-  const inner = firstMatch[2];
-  const parsed = quote !== undefined && inner !== undefined ? splitBundledFlagsAndPattern(inner) : null;
-  if (quote === undefined || inner === undefined || parsed === null) return;
-  const quoted = `${quote}${inner}${quote}`;
-  const at = firstMatch[0].lastIndexOf(quoted);
-  if (at < 0) return;
-  const replacedHead = `${firstMatch[0].slice(0, at)}${parsed.flags} ${quote}${parsed.pattern}${quote}`;
-  let tail = payload.code.slice(firstMatch.index + firstMatch[0].length);
-  BUNDLED_SEARCH_FLAGS_REGEX.lastIndex = 0;
-  tail = tail.replace(BUNDLED_SEARCH_FLAGS_REGEX, (full: string, q: string, rawInner: string) => {
-    const nextParsed = splitBundledFlagsAndPattern(rawInner);
-    if (nextParsed === null) return full;
+  const updated = payload.code.replace(BUNDLED_SEARCH_FLAGS_REGEX, (full: string, q: string, rawInner: string, offset: number) => {
+    spans ??= buildNonCodeSpans(payload.code, { includeHashComments: true });
+    if (isIndexInSpans(spans, offset)) return full;
+    const parsed = splitBundledFlagsAndPattern(rawInner);
+    if (parsed === null) return full;
     const qStr = `${q}${rawInner}${q}`;
     const qAt = full.lastIndexOf(qStr);
-    return qAt < 0 ? full : `${full.slice(0, qAt)}${nextParsed.flags} ${q}${nextParsed.pattern}${q}`;
+    if (qAt < 0) return full;
+    unbundled = true;
+    return `${full.slice(0, qAt)}${parsed.flags} ${q}${parsed.pattern}${q}`;
   });
-  payload.code = `${payload.code.slice(0, firstMatch.index)}${replacedHead}${tail}`;
+  if (!unbundled) return;
+  payload.code = updated;
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected bundled search flags and pattern inside quotes in eval code. Unbundling flags... (Frictionless Recovery)\x1b[0m`);
 }
 

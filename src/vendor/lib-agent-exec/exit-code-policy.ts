@@ -182,6 +182,7 @@ const PWSH_WRAPPER_VALUE_FLAGS = new Set([
   '-executionpolicy', '-ep', '-workingdirectory', '-wd', '-inputformat', '-if',
   '-outputformat', '-of', '-configurationname', '-settingsfile', '-custompipename',
 ]);
+const PWSH_VERSION_VAL_RE = /^\d+(?:\.\d+)*$/;
 const WSL_VALUE_FLAGS = new Set(['-d', '--distribution', '-u', '--user', '--cd', '--shell-type']);
 
 function extractPosixShellScriptText(args: readonly string[]): string | null {
@@ -216,7 +217,7 @@ function extractPwshScriptText(args: readonly string[]): string | null {
     if (head === '--' || head === '-f' || head === '-file' || head === '-ec' || head === '-encodedcommand' || head === '-en') {
       return null;
     }
-    if (colonIdx === -1 && head === '-version' && /^\d+(?:\.\d+)*$/.test(args[i + 1] ?? '')) { i += 1; continue; }
+    if (colonIdx === -1 && head === '-version' && PWSH_VERSION_VAL_RE.test(args[i + 1] ?? '')) { i += 1; continue; }
     if (colonIdx === -1 && PWSH_WRAPPER_VALUE_FLAGS.has(head)) { i += 1; continue; }
     if (head === '-c' || head === '-command') {
       const rest = args.slice(i + 1).join(' ');

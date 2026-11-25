@@ -144,17 +144,33 @@ function isShortClusterConsumingNext(arg: string, chars: ReadonlySet<string>, mi
 export const isSshConsumingShortArg = (arg: string): boolean => isShortClusterConsumingNext(arg, SSH_SHORT_VALUE_CHARS, 2);
 export const isSudoConsumingShortCluster = (arg: string): boolean => isShortClusterConsumingNext(arg, SUDO_SHORT_VALUE_CHARS, 3);
 
+const SU_C_FLAG_RE = /^-[lmpt]*c([\s\S]*)$/;
+const ENV_S_FLAG_RE = /^-[i0v]*S([\s\S]*)$/;
+const WRAPPER_DIR_PREFIX_RE = /^.*[\\/]/;
+const PIPE_AMP_GLOBAL_RE = /\|&/g;
+const REDIR_AMP_GLOBAL_RE = /([<>])&/g;
+const SOLO_AMP_REDIR_RE = /(^|[\s;|&()])&(?=>)/g;
+const SEG_DELIM_SPLIT_RE = /(?:^|&&|\|\||[;\n|&{}()`])\s*([^;\n|&{}()`]+)/g;
+const WIN_BIN_EXT_RE = /\.(?:exe|cmd)$/i;
+const PYTHON_SHORT_WX_RE = /^-[a-zA-Z]*[WX]$/;
+const PYTHON_CMWX_RE = /[cmWX]/;
+const CMD_SWITCH_C_RE = /^\/c(?:$|[=:])/;
+const CMD_SWITCH_K_RE = /^\/k(?:$|[=:])/;
+const PY_SHORT_M_PDB_RE = /^-[a-bd-ln-zA-VY-Z]*mpdb$/;
+const PY_SHORT_M_ONLY_RE = /^-[a-bd-ln-zA-VY-Z]*m$/;
+const PY_SHORT_C_HEAD_RE = /^-[a-bd-ln-zA-VY-Z]*c/;
+
 export function parseSuCommandShortFlag(tok: string): { attached: string } | null {
-  const m = /^-[lmpt]*c([\s\S]*)$/.exec(tok);
+  const m = SU_C_FLAG_RE.exec(tok);
   return m !== null ? { attached: m[1] ?? '' } : null;
 }
 
 export function parseEnvSplitShortFlag(tok: string): { attached: string } | null {
-  const m = /^-[i0v]*S([\s\S]*)$/.exec(tok);
+  const m = ENV_S_FLAG_RE.exec(tok);
   return m !== null ? { attached: m[1] ?? '' } : null;
 }
 
-const wrapperBase = (tok: string): string => tok.replace(/^.*[\\/]/, '').toLowerCase();
+const wrapperBase = (tok: string): string => tok.replace(WRAPPER_DIR_PREFIX_RE, '').toLowerCase();
 
 export function hasPreDashSuCommand(tokens: readonly string[], allowHelp = false, startIdx = 0): boolean {
   const suFlags = SHELL_BODY_WRAPPER_VALUE_FLAGS['su'];
@@ -333,11 +349,9 @@ function hasInteractiveSuInTokens(rawTokens: readonly string[], cmdIdx: number):
 }
 
 export function findInteractiveDbOrSshInBody(body: string): string | null {
-  const cleanedBody = body.replace(/\|&/g, '|').replace(/([<>])&/g, '$1__amp__').replace(/(^|[\s;|&()])&(?=>)/g, '$1');
-  const segRe = /(?:^|&&|\|\||[;\n|&{}()`])\s*([^;\n|&{}()`]+)/g;
-  for (const m of cleanedBody.matchAll(segRe)) {
-    const rawMatch = m[0] ?? '';
-    const trimmedLead = rawMatch.trimStart();
+  const cleanedBody = body.replace(PIPE_AMP_GLOBAL_RE, '|').replace(REDIR_AMP_GLOBAL_RE, '$1__amp__').replace(SOLO_AMP_REDIR_RE, '$1');
+  for (const m of cleanedBody.matchAll(SEG_DELIM_SPLIT_RE)) {
+    const trimmedLead = (m[0] ?? '').trimStart();
     if (trimmedLead.startsWith('|') && !trimmedLead.startsWith('||')) continue;
     const seg = (m[1] ?? '').trim();
     if (seg.length === 0 || seg.includes('<')) continue;
@@ -347,16 +361,12 @@ export function findInteractiveDbOrSshInBody(body: string): string | null {
     if (hasInteractiveSuInTokens(rawTokens, cmdIdx)) return 'su';
     const rawCmd = rawTokens[cmdIdx];
     if (rawCmd === undefined) continue;
-    const base = rawCmd.replace(/^.*[\\/]/, '').toLowerCase().replace(/\.exe$/, '');
+    const base = rawCmd.replace(WRAPPER_DIR_PREFIX_RE, '').toLowerCase().replace(WIN_BIN_EXT_RE, '');
     const rawRest = rawTokens.slice(cmdIdx + 1);
     const rest = stripOutputRedirections(rawRest);
-    if (rest.some(a => a === '--help' || a === '--version' || a === '-help' || a === '-version' || a === '-V' || (base === 'redis-cli' && a === '-v'))) {
-      continue;
-    }
+    if (rest.some(a => a === '--help' || a === '--version' || a === '-help' || a === '-version' || a === '-V' || (base === 'redis-cli' && a === '-v'))) continue;
     if (DB_CLIENT_BASE_NAMES.has(base) && !isDbNonInteractive(base, rest)) return base;
-    if (SSH_CLIENT_BASE_NAMES.has(base)) {
-      if (base === 'ftp' || base === 'telnet' || (rawRest.length > 0 && collectSshPositionals(rest).length < 2)) return base;
-    }
+    if (SSH_CLIENT_BASE_NAMES.has(base) && (base === 'ftp' || base === 'telnet' || (rawRest.length > 0 && collectSshPositionals(rest).length < 2))) return base;
   }
   return null;
 }
@@ -375,7 +385,7 @@ export function findPwshCommandIndex(args: readonly string[]): { cmdIdx: number;
 }
 
 export function isPythonValueShortCluster(arg: string): boolean {
-  return !arg.startsWith('--') && /^-[a-zA-Z]*[WX]$/.test(arg) && !/[cmWX]/.test(arg.slice(1, -1));
+  return !arg.startsWith('--') && PYTHON_SHORT_WX_RE.test(arg) && !PYTHON_CMWX_RE.test(arg.slice(1, -1));
 }
 
 export const PY_VALUE_FLAGS: ReadonlySet<string> = new Set(['-W', '-X', '--check-hash-based-pycs']);
@@ -400,8 +410,8 @@ export function hasNodeDebuggerArg(args: readonly string[], allowInspectSubcmd =
 export function hasCmdInteractiveKSwitch(args: readonly string[]): boolean {
   for (const arg of args) {
     const low = arg.toLowerCase();
-    if (/^\/c(?:$|[=:])/.test(low)) return false;
-    if (/^\/k(?:$|[=:])/.test(low)) return true;
+    if (CMD_SWITCH_C_RE.test(low)) return false;
+    if (CMD_SWITCH_K_RE.test(low)) return true;
   }
   return false;
 }
@@ -409,8 +419,8 @@ export function hasCmdInteractiveKSwitch(args: readonly string[]): boolean {
 export function hasPythonPdbArg(args: readonly string[]): boolean {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === undefined || a === '--' || (!a.startsWith('--') && /^-[a-bd-ln-zA-VY-Z]*c/.test(a))) return false;
-    if (!a.startsWith('--') && (/^-[a-bd-ln-zA-VY-Z]*mpdb$/.test(a) || (/^-[a-bd-ln-zA-VY-Z]*m$/.test(a) && args[i + 1] === 'pdb'))) {
+    if (a === undefined || a === '--' || (!a.startsWith('--') && PY_SHORT_C_HEAD_RE.test(a))) return false;
+    if (!a.startsWith('--') && (PY_SHORT_M_PDB_RE.test(a) || (PY_SHORT_M_ONLY_RE.test(a) && args[i + 1] === 'pdb'))) {
       return true;
     }
     if (PY_VALUE_FLAGS.has(a) || isPythonValueShortCluster(a)) { i++; continue; }

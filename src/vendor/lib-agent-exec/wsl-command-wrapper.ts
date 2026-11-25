@@ -206,6 +206,11 @@ function escapeWslRegexLineEndings(localCmd: string, localArgs: string[], patter
 }
 
 const POSIX_INLINE_SHELLS = new Set(['sh', 'bash', 'zsh', 'ash', 'dash']);
+const WSL_O_CLUSTER_RE = /^[-+][a-zA-Z]*[oO][a-zA-Z]*$/;
+const WSL_SHORT_ALPHA_RE = /^-[a-zA-Z]+$/;
+const ATTACHED_REDIR_RE = /^([0-9]?>>?|[0-9]?<)(.+)$/;
+const DECIMAL_VER_TARGET_RE = /^\d+\.\d+(?:\.\d+)*(?:-[A-Za-z0-9.]+)?$/;
+const FD_REDIR_TARGET_RE = /^&(?:\d+|-)$/;
 
 export function findWslShellInlineScriptIndex(cmdName: string, cmdArgs: readonly string[]): number {
   const base = path.basename(cmdName).toLowerCase().replace(/\.exe$/, '');
@@ -213,16 +218,12 @@ export function findWslShellInlineScriptIndex(cmdName: string, cmdArgs: readonly
   for (let i = 0; i < cmdArgs.length; i++) {
     const a = cmdArgs[i];
     if (a === undefined || a === '--') break;
-    if (!a.startsWith('--') && /^[-+][a-zA-Z]*[oO][a-zA-Z]*$/.test(a)) {
-      if (a.startsWith('-') && a.slice(1).includes('c')) {
-        return i + 2 < cmdArgs.length ? i + 2 : -1;
-      }
+    if (!a.startsWith('--') && WSL_O_CLUSTER_RE.test(a)) {
+      if (a.startsWith('-') && a.slice(1).includes('c')) return i + 2 < cmdArgs.length ? i + 2 : -1;
       i += 1;
       continue;
     }
-    if (a === '-c' || (/^-[a-zA-Z]+$/.test(a) && a.includes('c'))) {
-      return i + 1 < cmdArgs.length ? i + 1 : -1;
-    }
+    if (a === '-c' || (WSL_SHORT_ALPHA_RE.test(a) && a.includes('c'))) return i + 1 < cmdArgs.length ? i + 1 : -1;
     if (!a.startsWith('-') && !a.startsWith('+')) break;
   }
   return -1;
@@ -252,9 +253,7 @@ export function normalizeWslCommandArgs(cmd: string, args: string[]): { cmd: str
   const lowerCmd = wslCmd.toLowerCase();
   const baseCmd = path.basename(lowerCmd);
   if (baseCmd === 'diff' || baseCmd === 'diff.exe') {
-    if (!wslArgs.includes('--strip-trailing-cr')) {
-      wslArgs.unshift('--strip-trailing-cr');
-    }
+    if (!wslArgs.includes('--strip-trailing-cr')) wslArgs.unshift('--strip-trailing-cr');
   } else if (SEARCH_BASENAMES.has(baseCmd)) {
     finalCmd = escapeWslRegexLineEndings(wslCmd, wslArgs, patternExprIdx);
   }
@@ -270,11 +269,11 @@ const SHELL_OP_VALUE_FLAGS = new Set([
 ]);
 
 function matchAttachedRedirection(trimmed: string): RegExpMatchArray | null {
-  const m = trimmed.match(/^([0-9]?>>?|[0-9]?<)(.+)$/);
+  const m = trimmed.match(ATTACHED_REDIR_RE);
   if (m === null || m[1] === undefined || m[2] === undefined) return null;
   const target = m[2];
   if (target.startsWith('=') || target.startsWith('<') || target.startsWith('>') || target.includes('>')) return null;
-  if ((m[1] === '>' || m[1] === '<') && /^\d+\.\d+(?:\.\d+)*(?:-[A-Za-z0-9.]+)?$/.test(target)) return null;
+  if ((m[1] === '>' || m[1] === '<') && DECIMAL_VER_TARGET_RE.test(target)) return null;
   return m;
 }
 
@@ -326,7 +325,7 @@ export function wrapBuiltinOrShellCommand(
     if (!skipOp && SHELL_OPERATORS_SET.has(trimmed)) return trimmed;
     const redir = !skipOp ? matchAttachedRedirection(trimmed) : null;
     if (redir?.[1] !== undefined && redir[2] !== undefined) {
-      return /^&(?:\d+|-)$/.test(redir[2]) ? trimmed : `${redir[1]}${escapeUnixArg(redir[2], false)}`;
+      return FD_REDIR_TARGET_RE.test(redir[2]) ? trimmed : `${redir[1]}${escapeUnixArg(redir[2], false)}`;
     }
     return escapeUnixArg(a, false);
   });

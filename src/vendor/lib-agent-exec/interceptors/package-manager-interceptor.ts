@@ -3,7 +3,6 @@ import path from 'node:path';
 import { convertToWindowsPath } from '../command-utils.js';
 import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
 import { type ExecutionContext } from './types.js';
-import { findFirstPkgSubcmdIndex } from './utils.js';
 import { resolvePackageProjectDir, rewriteJsPackageManager, stripScopedInteractiveFlags } from './package-manager-js-rewrites.js';
 import { applyPackageManagerTimeouts } from './package-manager-timeouts.js';
 import {
@@ -136,8 +135,8 @@ function applySystemPackageFlags(ctx: ExecutionContext, cmdBasename: string, arg
   if (CONDA_CLI_SET.has(cmdBasename)) {
     const preDd = preDashSlice(args);
     if (!preDd.includes('-y') && !preDd.includes('--yes')) {
-      const subCmd = getCorePmPositionals(cmdBasename, args)[0];
-      if (subCmd && CONDA_INTERACTIVE_SUBCMDS.has(subCmd)) {
+      const subCmd = getCorePmPositionals(cmdBasename, args).positionals[0];
+      if (subCmd !== undefined && CONDA_INTERACTIVE_SUBCMDS.has(subCmd)) {
         pushFlagBeforeDoubleDash(args, '-y');
         syncPmPayloadArgs(ctx, args);
         console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into ${cmdBasename} ${subCmd} command to prevent prompt hanging.... (Frictionless Recovery)`);
@@ -187,10 +186,11 @@ const CORE_PM_VALUE_FLAGS = new Set([
 const CONDA_VALUE_FLAGS = new Set(['-n', '--name', '-p', '--prefix']);
 const BUN_EVAL_VALUE_FLAGS = new Set(['-e', '--eval', '-p', '--print']);
 
-function getCorePmPositionals(cmdBasename: string, args: readonly string[]): string[] {
+function getCorePmPositionals(cmdBasename: string, args: readonly string[]): { positionals: string[]; firstPosIdx: number } {
   const isBun = cmdBasename.startsWith('bun');
   const isConda = cmdBasename.startsWith('conda') || cmdBasename.startsWith('mamba');
   const out: string[] = [];
+  let firstPosIdx = -1;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
@@ -199,9 +199,10 @@ function getCorePmPositionals(cmdBasename: string, args: readonly string[]): str
       continue;
     }
     if (a.startsWith('-')) continue;
+    if (firstPosIdx === -1) firstPosIdx = i;
     out.push(a);
   }
-  return out;
+  return { positionals: out, firstPosIdx };
 }
 
 const TEST_SUBCMD_RE = /^(?:vitest|jest|pytest|playwright|cypress|test(?::.*|-.*)?|coverage(?::.*)?)$/i;
@@ -218,7 +219,7 @@ function handleCoreJsPm(ctx: ExecutionContext, rawCmd: string, args: string[], p
   ctx.envOverrides['PNPM_INTERACTIVE'] = 'false';
 
   const isYarnOrPnpm = isYarn || isPnpm || cmdBasename.includes('yarn') || cmdBasename.includes('pnpm');
-  const initialPositionals = getCorePmPositionals(cmdBasename, args);
+  const { positionals: initialPositionals, firstPosIdx } = getCorePmPositionals(cmdBasename, args);
   stripScopedInteractiveFlags(args, cmdBasename, isYarnOrPnpm, ctx, initialPositionals);
 
   const nonFlagArgs = initialPositionals;
@@ -259,8 +260,7 @@ function handleCoreJsPm(ctx: ExecutionContext, rawCmd: string, args: string[], p
     ? subCmd
     : ((subCmd === 'exec' || subCmd === 'run') && (nonFlagArgs[1] === 'tsx' || nonFlagArgs[1] === 'ts-node') ? nonFlagArgs[1] : undefined);
   if (tsxBin !== undefined) {
-    const firstSubIdx = findFirstPkgSubcmdIndex(args);
-    const tsxIdx = firstSubIdx === -1 ? -1 : (args[firstSubIdx] === tsxBin ? firstSubIdx : args.indexOf(tsxBin, firstSubIdx + 1));
+    const tsxIdx = firstPosIdx === -1 ? -1 : (args[firstPosIdx] === tsxBin ? firstPosIdx : args.indexOf(tsxBin, firstPosIdx + 1));
     if (tsxIdx !== -1) rewriteTsxInvocation(ctx, tsxBin, args, tsxIdx + 1, hostEffectiveDir);
   }
 

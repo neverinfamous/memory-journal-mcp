@@ -57,7 +57,8 @@ function normalizeCloudBaseCmd(cmdBasename: string): string {
 }
 
 function handleCloudAndPackageAuth(cmdBasename: string, baseCmd: string, args: string[], onSync?: () => void): void {
-  const preDd = sliceBeforeDoubleDash(args);
+  const ddIdx = args.indexOf('--');
+  const preDd = ddIdx === -1 ? args : args.slice(0, ddIdx);
   if (CLOUD_CLI_BASE_CMDS.has(baseCmd)) {
     const cloudPos = collectCliSubcommands(args, CLOUD_VALUE_FLAGS);
     const sub0 = cloudPos[0] ?? '';
@@ -65,7 +66,6 @@ function handleCloudAndPackageAuth(cmdBasename: string, baseCmd: string, args: s
       exitBlocked(`'${cmdBasename} ${sub0 || 'login'}' is highly interactive and will hang. Use API tokens via environment variables instead.`);
     }
     if (CLOUD_INTERACTIVE_INIT_SET.has(sub0) && !preDd.includes('-y') && !preDd.includes('--yes')) {
-      const ddIdx = args.indexOf('--');
       if (ddIdx !== -1) args.splice(ddIdx, 0, '-y');
       else args.push('-y');
       onSync?.();

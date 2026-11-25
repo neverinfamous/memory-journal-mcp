@@ -193,9 +193,10 @@ export function scanJqFromFiles(args: readonly string[]): { hasFromFile: boolean
 const INLINE_CMD_BASE_DIR_RE = /^.*[\\/]/;
 const INLINE_WIN_EXT_RE = /\.(?:exe|cmd|bat)$/i;
 const INLINE_EXEC_MARKER_RE = /agent-exec-inline-/i;
+const INLINE_CMD_ALL_EXT_RE = /\.(?:exe|cmd|bat|com|ps1)$/i;
 
 export function stripInlineCodeArgs(cmdBasename: string, args: readonly string[]): string[] {
-  const base = cmdBasename.replace(/\.(?:exe|cmd|bat|com|ps1)$/i, '').toLowerCase();
+  const base = cmdBasename.replace(INLINE_CMD_ALL_EXT_RE, '').toLowerCase();
   let activeInterp: 'js' | 'py' | null = JS_INTERPRETERS.has(base) ? 'js' : (PY_INTERPRETERS.has(base) ? 'py' : null);
   const filtered: string[] = [];
 
