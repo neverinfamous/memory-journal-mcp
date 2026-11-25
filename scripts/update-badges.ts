@@ -132,67 +132,76 @@ export function getBadgeColor(percentage: number): string {
     return 'red'
 }
 
-function applyCoverageBadge(
+function replaceAllRegexSinglePass(
     content: string,
-    coverageBadge: string
-): { content: string; changed: boolean; missingAnchor: boolean } {
-    COVERAGE_BADGE_RE.lastIndex = 0
-    if (COVERAGE_BADGE_RE.test(content)) {
-        COVERAGE_BADGE_RE.lastIndex = 0
-        return { content: content.replace(COVERAGE_BADGE_RE, coverageBadge), changed: true, missingAnchor: false }
+    re: RegExp,
+    replacement: string
+): { content: string; matched: boolean; changed: boolean } {
+    re.lastIndex = 0
+    let matched = false
+    let out = ''
+    let lastPos = 0
+    let match = re.exec(content)
+    while (match !== null) {
+        matched = true
+        if (match[0] !== replacement) {
+            out += content.slice(lastPos, match.index) + replacement
+            lastPos = match.index + match[0].length
+        }
+        if (match[0].length === 0) re.lastIndex += 1
+        match = re.exec(content)
     }
-    if (LICENSE_ANCHOR_RE.test(content)) {
+    if (lastPos === 0) return { content, matched, changed: false }
+    return { content: out + content.slice(lastPos), matched, changed: true }
+}
+
+function insertAfterIndex(content: string, insertAt: number, badge: string): string {
+    return `${content.slice(0, insertAt)} ${badge}${content.slice(insertAt)}`
+}
+
+function applySingleBadge(
+    content: string,
+    re: RegExp,
+    badge: string,
+    afterBadge?: string
+): { content: string; missingAnchor: boolean } {
+    const existing = replaceAllRegexSinglePass(content, re, badge)
+    if (existing.matched) return { content: existing.content, missingAnchor: false }
+    if (afterBadge !== undefined && afterBadge.length > 0) {
+        const idx = content.indexOf(afterBadge)
+        if (idx !== -1) {
+            return {
+                content: insertAfterIndex(content, idx + afterBadge.length, badge),
+                missingAnchor: false,
+            }
+        }
+    }
+    const anchorMatch = LICENSE_ANCHOR_RE.exec(content)
+    if (anchorMatch !== null) {
         return {
-            content: content.replace(LICENSE_ANCHOR_RE, `$1 ${coverageBadge}`),
-            changed: true,
+            content: insertAfterIndex(content, anchorMatch.index + anchorMatch[0].length, badge),
             missingAnchor: false,
         }
     }
-    return { content, changed: false, missingAnchor: true }
-}
-
-function applyE2eBadge(
-    content: string,
-    e2eBadge: string,
-    coverageBadge: string | undefined
-): { content: string; changed: boolean } {
-    E2E_BADGE_RE.lastIndex = 0
-    if (E2E_BADGE_RE.test(content)) {
-        E2E_BADGE_RE.lastIndex = 0
-        return { content: content.replace(E2E_BADGE_RE, e2eBadge), changed: true }
-    }
-    if (coverageBadge && content.includes(coverageBadge)) {
-        return {
-            content: content.replace(coverageBadge, `${coverageBadge} ${e2eBadge}`),
-            changed: true,
-        }
-    }
-    if (LICENSE_ANCHOR_RE.test(content)) {
-        return {
-            content: content.replace(LICENSE_ANCHOR_RE, `$1 ${e2eBadge}`),
-            changed: true,
-        }
-    }
-    return { content, changed: false }
+    return { content, missingAnchor: true }
 }
 
 export function applyBadgesToContent(
     rawContent: string,
     options: BadgeApplyOptions
 ): BadgeApplyResult {
-    const originalNormalized = rawContent.replace(CRLF_RE, '\n')
+    const originalNormalized = rawContent.includes('\r') ? rawContent.replace(CRLF_RE, '\n') : rawContent
     let updated = originalNormalized
     let missingCoverageAnchor = false
 
     if (options.coverageBadge) {
-        const covRes = applyCoverageBadge(updated, options.coverageBadge)
+        const covRes = applySingleBadge(updated, COVERAGE_BADGE_RE, options.coverageBadge)
         updated = covRes.content
         missingCoverageAnchor = covRes.missingAnchor
     }
 
     if (options.e2eBadge) {
-        const e2eRes = applyE2eBadge(updated, options.e2eBadge, options.coverageBadge)
-        updated = e2eRes.content
+        updated = applySingleBadge(updated, E2E_BADGE_RE, options.e2eBadge, options.coverageBadge).content
     }
 
     return {
@@ -213,9 +222,8 @@ export function countE2eSpecFiles(e2eDir: string): number {
         const entries = fs.readdirSync(current, { withFileTypes: true })
         for (const entry of entries) {
             if (entry.isSymbolicLink()) continue
-            const fullPath = path.join(current, entry.name)
             if (entry.isDirectory()) {
-                stack.push(fullPath)
+                stack.push(path.join(current, entry.name))
             } else if (entry.isFile() && SPEC_FILE_EXT_RE.test(entry.name)) {
                 count += 1
             }
@@ -345,9 +353,11 @@ export function updateBadgeTargetFile(
         process.exitCode = 1
         return false
     }
-    const isStrict =
-        strictOverride ??
-        (Boolean(process.env['GITHUB_ACTIONS']) || process.argv.includes('--strict'))
+    if (!metrics.hasCoverage && !metrics.hasE2e) {
+        console.log(`Badges in ${file} are already up-to-date.`)
+        return false
+    }
+    const isStrict = strictOverride ?? (Boolean(process.env['GITHUB_ACTIONS']) || process.argv.includes('--strict'))
     try {
         const rawContent = fs.readFileSync(filePath, 'utf-8')
         const applied = applyBadgesToContent(rawContent, {

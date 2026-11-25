@@ -17,11 +17,10 @@ function hasNewerTsInDir(dirPath: string, targetMtimeMs: number): boolean {
     if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return true
     for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
         if (entry.isSymbolicLink()) return true
-        const fullPath = path.join(dirPath, entry.name)
         if (entry.isDirectory()) {
-            if (hasNewerTsInDir(fullPath, targetMtimeMs)) return true
+            if (hasNewerTsInDir(path.join(dirPath, entry.name), targetMtimeMs)) return true
         } else if (entry.isFile() && entry.name.endsWith('.ts')) {
-            const st = fs.lstatSync(fullPath, { throwIfNoEntry: false })
+            const st = fs.lstatSync(path.join(dirPath, entry.name), { throwIfNoEntry: false })
             if (st && st.mtimeMs > targetMtimeMs) return true
         }
     }
@@ -54,6 +53,10 @@ function isAbsentOrNonSymlinkDir(dirPath: string): boolean {
 
 function isCompiledCommitFresh(rootDir: string): boolean {
     try {
+        const compiledCommit = path.join(rootDir, 'dist', 'vendor', 'commit', 'commit.js')
+        const compiledStat = fs.lstatSync(compiledCommit, { throwIfNoEntry: false })
+        if (!compiledStat || compiledStat.isSymbolicLink() || !compiledStat.isFile()) return false
+
         const realRoot = fs.realpathSync.native(rootDir)
         if (
             !isNonSymlinkDir(path.join(rootDir, 'dist')) ||
@@ -65,9 +68,6 @@ function isCompiledCommitFresh(rootDir: string): boolean {
         ) {
             return false
         }
-        const compiledCommit = path.join(rootDir, 'dist', 'vendor', 'commit', 'commit.js')
-        const compiledStat = fs.lstatSync(compiledCommit, { throwIfNoEntry: false })
-        if (!compiledStat || compiledStat.isSymbolicLink() || !compiledStat.isFile()) return false
         if (!isContainedInRealRoot(compiledCommit, realRoot)) return false
 
         const commitScript = path.join(rootDir, 'scripts', 'commit.ts')
@@ -114,7 +114,7 @@ export function buildCommitInvocation(
 }
 
 function defaultExecRunner(cmd: string, args: readonly string[], cwd: string): void {
-    execFileSync(cmd, [...args], { stdio: 'inherit', cwd, windowsHide: true })
+    execFileSync(cmd, [...args], { stdio: ['ignore', 'inherit', 'inherit'], cwd, windowsHide: true })
 }
 
 export function autoCommitDirtyBadgeFiles(
@@ -137,18 +137,20 @@ export function autoCommitDirtyBadgeFiles(
         return true
     }
 
-    const remaining = filesToUpdate.filter((file) => !updatedFiles.includes(file))
+    const updatedSet = new Set(updatedFiles)
+    const remaining = filesToUpdate.filter((file) => !updatedSet.has(file))
     const gitModified = new Set<string>()
     if (remaining.length > 0) {
         try {
             const diff = execFileSync('git', ['ls-files', '-m', '--', ...remaining], {
                 cwd: rootDir,
                 encoding: 'utf-8',
+                stdio: ['ignore', 'pipe', 'pipe'],
                 windowsHide: true,
             }).trim()
             for (const line of diff.split(LINE_SPLIT_RE)) {
                 const trimmed = line.trim()
-                if (trimmed.length > 0) gitModified.add(trimmed.replace(/\\/g, '/'))
+                if (trimmed.length > 0) gitModified.add(trimmed.replaceAll('\\', '/'))
             }
         } catch (error: unknown) {
             console.error(
@@ -159,7 +161,7 @@ export function autoCommitDirtyBadgeFiles(
     }
 
     const dirtyFiles = filesToUpdate.filter(
-        (file) => updatedFiles.includes(file) || gitModified.has(file.replace(/\\/g, '/'))
+        (file) => updatedSet.has(file) || gitModified.has(file.replaceAll('\\', '/'))
     )
     if (dirtyFiles.length === 0) return true
 
