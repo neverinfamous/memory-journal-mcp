@@ -16,7 +16,9 @@ function isRustBraceEscapePrefix(pattern: string, braceIdx: number, pcre2 = fals
 }
 
 function escapeUnescapedLiteralBraces(pattern: string, pcre2 = false): string {
+  if (!pattern.includes('{')) return pattern;
   let out = '';
+  let lastCopied = 0;
   let escaped = false;
   let inCharClass = false;
   let inLiteralSpan = false;
@@ -25,33 +27,26 @@ function escapeUnescapedLiteralBraces(pattern: string, pcre2 = false): string {
     if (ch === undefined) continue;
     if (pcre2 && inLiteralSpan) {
       if (ch === '\\' && pattern[i + 1] === 'E') {
-        out += '\\E';
         inLiteralSpan = false;
         i++;
-        continue;
       }
-      out += ch;
       continue;
     }
     if (escaped) {
       if (pcre2 && ch === 'Q' && !inCharClass) inLiteralSpan = true;
-      out += ch;
       escaped = false;
       continue;
     }
     if (ch === '\\') {
-      out += ch;
       escaped = true;
       continue;
     }
     if (ch === '[' && !inCharClass) {
       inCharClass = true;
-      out += ch;
       continue;
     }
     if (ch === ']' && inCharClass) {
       inCharClass = false;
-      out += ch;
       continue;
     }
     if (ch === '{' && !inCharClass) {
@@ -64,13 +59,12 @@ function escapeUnescapedLiteralBraces(pattern: string, pcre2 = false): string {
         prevChar === undefined ||
         (NON_ATOM_PREV_CHARS.has(prevChar) && backslashes % 2 === 0);
       if (!isRustBraceEscapePrefix(pattern, i, pcre2) && (!isQuantifierSyntax || prevIsNonAtom)) {
-        out += '\\{';
-        continue;
+        out += pattern.slice(lastCopied, i) + '\\{';
+        lastCopied = i + 1;
       }
     }
-    out += ch;
   }
-  return out;
+  return lastCopied === 0 ? pattern : out + pattern.slice(lastCopied);
 }
 
 function collectUnclosedRegexIndices(pattern: string): Set<number> {
@@ -127,12 +121,15 @@ export interface RegexSanitizeOptions {
 }
 
 function toJsRegexValidationCopy(pattern: string, pcre2 = false): string {
+  if (!pcre2 && !pattern.includes('(?')) return pattern;
   // Normalize Rust/PCRE2 inline flag modifiers ((?i), (?-i), (?i:...), (?P<name>...), (?P=name)) before JS RegExp check.
-  let normalized = pattern
-    .replace(/\(\?P<([a-zA-Z_][a-zA-Z0-9_]*)>/g, '(?<$1>')
-    .replace(/\(\?P=([a-zA-Z_][a-zA-Z0-9_]*)\)/g, '\\k<$1>')
-    .replace(/\(\?[imsxUu-]+:/g, '(?:')
-    .replace(/\(\?[imsxUu-]+\)/g, '');
+  let normalized = pattern.includes('(?')
+    ? pattern
+        .replace(/\(\?P<([a-zA-Z_][a-zA-Z0-9_]*)>/g, '(?<$1>')
+        .replace(/\(\?P=([a-zA-Z_][a-zA-Z0-9_]*)\)/g, '\\k<$1>')
+        .replace(/\(\?[imsxUu-]+:/g, '(?:')
+        .replace(/\(\?[imsxUu-]+\)/g, '')
+    : pattern;
   if (pcre2) {
     normalized = normalized
       .replace(/(?<!\\)((?:\\\\)*)\\Q[\s\S]*?(?:\\E|$)/g, '$1q')
@@ -176,10 +173,10 @@ export function healRegexPattern(pattern: string, options?: RegexSanitizeOptions
 
 export function hasBalancedWrappingQuotes(value: string, quoteChar: '"' | "'"): boolean {
   if (value.length < 2 || !value.startsWith(quoteChar) || !value.endsWith(quoteChar)) return false;
-  const inner = value.slice(1, -1);
   let escaped = false;
-  for (let i = 0; i < inner.length; i++) {
-    const ch = inner[i];
+  const end = value.length - 1;
+  for (let i = 1; i < end; i++) {
+    const ch = value[i];
     if (escaped) {
       escaped = false;
       continue;
@@ -216,42 +213,38 @@ const VALID_RUST_ESCAPES = new Set([
 function healRustLetterEscapes(sanitized: string, pcre2 = false): string {
   // In Rust's regex engine (ripgrep), backslashes before unrecognized ASCII letters
   // (e.g. \R in \README.md or Windows path separators) cause syntax parse errors.
-  let healedEscapes = '';
+  if (!sanitized.includes('\\')) return sanitized;
+  let out = '';
+  let lastCopied = 0;
   let inLiteralSpan = false;
   for (let i = 0; i < sanitized.length; i++) {
     const ch = sanitized[i];
     if (pcre2 && inLiteralSpan) {
       if (ch === '\\' && sanitized[i + 1] === 'E') {
-        healedEscapes += '\\E';
         inLiteralSpan = false;
         i++;
-        continue;
       }
-      healedEscapes += ch;
       continue;
     }
     if (ch === '\\') {
       const next = sanitized[i + 1];
       if (next === '\\') {
-        healedEscapes += '\\\\';
         i++;
         continue;
       }
       if (pcre2 && next === 'Q') {
-        healedEscapes += '\\Q';
         inLiteralSpan = true;
         i++;
         continue;
       }
       const allowed = VALID_RUST_ESCAPES.has(next ?? '') || (pcre2 && PCRE2_EXTRA_ESCAPES.has(next ?? ''));
       if (next !== undefined && /[a-zA-Z]/.test(next) && !allowed) {
-        healedEscapes += '\\\\';
-        continue;
+        out += sanitized.slice(lastCopied, i) + '\\\\';
+        lastCopied = i + 1;
       }
     }
-    healedEscapes += ch;
   }
-  return healedEscapes;
+  return lastCopied === 0 ? sanitized : out + sanitized.slice(lastCopied);
 }
 
 export function sanitizeWslRegex(regexArg: string, options?: RegexSanitizeOptions): string {

@@ -38,6 +38,59 @@ function getGrepValueFlags(cmdBasename: string): { base: string; valueFlags: Rea
   return { base, valueFlags };
 }
 
+interface GrepArgScan {
+  hasHelpOrVersion: boolean;
+  hasPatternFlag: boolean;
+  isRecursive: boolean;
+  positionalArgs: string[];
+}
+
+function isGrepPatternFlagToken(
+  arg: string,
+  shortPrefix: string,
+  takesSeparateValue: boolean,
+): { isPattern: boolean; consumesNext: boolean } {
+  const isPattern =
+    arg === '-e' || (arg.startsWith('-e') && !arg.startsWith('--')) ||
+    arg === '--regexp' || arg.startsWith('--regexp=') ||
+    arg === '-f' || (arg.startsWith('-f') && !arg.startsWith('--')) ||
+    arg === '--file' || arg.startsWith('--file=') ||
+    (shortPrefix.length > 1 && (shortPrefix.endsWith('e') || shortPrefix.endsWith('f')));
+  return { isPattern, consumesNext: takesSeparateValue };
+}
+
+function scanGrepArgs(args: readonly string[], cmdBasename: string): GrepArgScan {
+  const { base, valueFlags } = getGrepValueFlags(cmdBasename);
+  const positionalArgs: string[] = [];
+  let hasPatternFlag = false;
+  let isRecursive = false;
+  let seenDoubleDash = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined) continue;
+    if (!seenDoubleDash && arg === '--') { seenDoubleDash = true; continue; }
+    if (!seenDoubleDash && arg.startsWith('-')) {
+      if (arg === '--help' || arg === '-V' || arg === '--version') {
+        return { hasHelpOrVersion: true, hasPatternFlag, isRecursive, positionalArgs };
+      }
+      const shortInfo = inspectCombinedShortFlag(base, arg, valueFlags);
+      if (!isRecursive) {
+        if (arg === '-r' || arg === '-R' || arg === '--recursive' || arg === '--dereference-recursive') {
+          isRecursive = true;
+        } else if (shortInfo.shortPrefix.length > 1 && (shortInfo.shortPrefix.includes('r') || shortInfo.shortPrefix.includes('R'))) {
+          isRecursive = true;
+        }
+      }
+      const pat = isGrepPatternFlagToken(arg, shortInfo.shortPrefix, shortInfo.takesSeparateValue);
+      if (pat.isPattern) hasPatternFlag = true;
+      if (pat.consumesNext || valueFlags.has(arg)) i++;
+      continue;
+    }
+    positionalArgs.push(arg);
+  }
+  return { hasHelpOrVersion: false, hasPatternFlag, isRecursive, positionalArgs };
+}
+
 function collectGrepPositionalIndices(cmdBasename: string, args: readonly string[]): number[] {
   const { base, valueFlags } = getGrepValueFlags(cmdBasename);
   const indices: number[] = [];
@@ -58,19 +111,6 @@ function collectGrepPositionalIndices(cmdBasename: string, args: readonly string
   return indices;
 }
 
-function hasGrepHelpOrVersion(args: readonly string[], cmdBasename: string): boolean {
-  const { base, valueFlags } = getGrepValueFlags(cmdBasename);
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === undefined || arg === '--') break;
-    if (arg === '--help' || arg === '-V' || arg === '--version') return true;
-    const shortPrefix = arg.startsWith('-') && !arg.startsWith('--') ? extractLeadingShortFlags(base, arg) : '';
-    const lastShort = shortPrefix.length > 1 ? `-${shortPrefix[shortPrefix.length - 1]}` : '';
-    if (valueFlags.has(arg) || (arg.length === shortPrefix.length && lastShort !== '' && valueFlags.has(lastShort))) i++;
-  }
-  return false;
-}
-
 function resolveGrepHostCwd(ctx: ExecutionContext): string | undefined {
   const raw = ctx.payload.cwd;
   if (raw !== undefined && raw.length > 0) {
@@ -83,27 +123,6 @@ function resolveGrepHostCwd(ctx: ExecutionContext): string | undefined {
     return raw;
   }
   return ctx.cwd;
-}
-
-function hasGrepPatternFlag(args: readonly string[], cmdBasename: string): boolean {
-  const { base, valueFlags } = getGrepValueFlags(cmdBasename);
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === undefined || arg === '--') break;
-    const shortInfo = inspectCombinedShortFlag(base, arg, valueFlags);
-    const shortPrefix = shortInfo.shortPrefix;
-    if (
-      arg === '-e' || (arg.startsWith('-e') && !arg.startsWith('--')) ||
-      arg === '--regexp' || arg.startsWith('--regexp=') ||
-      arg === '-f' || (arg.startsWith('-f') && !arg.startsWith('--')) ||
-      arg === '--file' || arg.startsWith('--file=') ||
-      (shortPrefix.length > 1 && (shortPrefix.endsWith('e') || shortPrefix.endsWith('f')))
-    ) {
-      return true;
-    }
-    if (shortInfo.takesSeparateValue) i++;
-  }
-  return false;
 }
 
 function replacePositionalSlice(ctx: ExecutionContext, replaceCount: number, combinedPattern: string): void {
@@ -199,29 +218,6 @@ function blockEmptyGrep(ctx: ExecutionContext, hasStdin: boolean, hasPatternFlag
   process.exit(1);
 }
 
-function isGrepShortValueCluster(base: string, arg: string, valueFlags: ReadonlySet<string>): { consumesNext: boolean; isRecursive: boolean } {
-  const shortPrefix = !arg.startsWith('--') && arg.startsWith('-') ? extractLeadingShortFlags(base, arg) : '';
-  if (shortPrefix.length <= 1) return { consumesNext: false, isRecursive: false };
-  const lastShort = `-${shortPrefix[shortPrefix.length - 1]}`;
-  return {
-    consumesNext: arg.length === shortPrefix.length && valueFlags.has(lastShort),
-    isRecursive: shortPrefix.includes('r') || shortPrefix.includes('R'),
-  };
-}
-
-function detectGrepRecursive(args: readonly string[], cmdBasename: string): boolean {
-  const { base, valueFlags } = getGrepValueFlags(cmdBasename);
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === undefined || arg === '--') break;
-    if (arg === '-r' || arg === '-R' || arg === '--recursive' || arg === '--dereference-recursive') return true;
-    const shortInfo = isGrepShortValueCluster(base, arg, valueFlags);
-    if (shortInfo.isRecursive) return true;
-    if (valueFlags.has(arg) || shortInfo.consumesNext) i++;
-  }
-  return false;
-}
-
 function grepCommandName(ctx: ExecutionContext): string {
   return ctx.cmdBasename.replace(/\.exe$/, '');
 }
@@ -249,8 +245,8 @@ function ensureGrepRecursiveSearch(
   hasPatternFlag: boolean,
   positionalArgs: string[],
   kindCache: Map<string, 'dir' | 'file' | 'none'>,
+  isRecursive: boolean,
 ): boolean {
-  const isRecursive = detectGrepRecursive(ctx.args, ctx.cmdBasename);
   if (hasStdin) return isRecursive;
   const targetFileArgs = hasPatternFlag ? positionalArgs : positionalArgs.slice(1);
   if (targetFileArgs.length === 0) return injectGrepMissingTarget(ctx, isRecursive, targetFileArgs.includes('.'));
@@ -272,6 +268,7 @@ function convertGrepPathsForWsl(ctx: ExecutionContext): void {
   for (let i = 0; i < ctx.args.length; i++) {
     const arg = ctx.args[i];
     if (arg === undefined || arg === '--') break;
+    if (!arg.startsWith('-')) continue;
     const shortInfo = inspectCombinedShortFlag(base, arg, valueFlags);
     const isPatternValueFlag = arg === '-e' || arg === '--regexp'
       || (shortInfo.takesSeparateValue && shortInfo.tailChar === 'e');
@@ -285,8 +282,17 @@ function convertGrepPathsForWsl(ctx: ExecutionContext): void {
       exempt.add(i);
     }
   }
-  ctx.args = ctx.args.map((arg, idx) => exempt.has(idx) ? arg : convertToWslPath(arg));
-  if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
+  let out: string[] | null = null;
+  for (let i = 0; i < ctx.args.length; i++) {
+    const arg = ctx.args[i] ?? '';
+    const converted = exempt.has(i) ? arg : convertToWslPath(arg);
+    if (converted !== arg && out === null) out = ctx.args.slice(0, i);
+    if (out !== null) out.push(converted);
+  }
+  if (out !== null) {
+    ctx.args = out;
+    if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
+  }
 }
 
 function applyRecursiveGrepGuards(ctx: ExecutionContext, isRecursive: boolean, targetPaths: readonly string[]): void {
@@ -307,15 +313,15 @@ function applyRecursiveGrepGuards(ctx: ExecutionContext, isRecursive: boolean, t
 export function handleGrepInterception(ctx: ExecutionContext, hasStdin: boolean): void {
   unbundleSearchCommandArgs(ctx);
   routeGrepToWsl(ctx, hasStdin);
-  if (hasGrepHelpOrVersion(ctx.args, ctx.cmdBasename)) return;
-  const hasPatternFlag = hasGrepPatternFlag(ctx.args, ctx.cmdBasename);
+  const scanned = scanGrepArgs(ctx.args, ctx.cmdBasename);
+  if (scanned.hasHelpOrVersion) return;
+  const { hasPatternFlag, isRecursive: preRecursive } = scanned;
   const kindCache = new Map<string, 'dir' | 'file' | 'none'>();
-  let positionalArgs = collectGrepPositionalIndices(ctx.cmdBasename, ctx.args).map(idx => ctx.args[idx] ?? '');
-  positionalArgs = recombineGrepStdinPattern(ctx, hasStdin, hasPatternFlag, positionalArgs);
+  let positionalArgs = recombineGrepStdinPattern(ctx, hasStdin, hasPatternFlag, scanned.positionalArgs);
   positionalArgs = recombineGrepMultiwordPattern(ctx, hasStdin, hasPatternFlag, positionalArgs, kindCache);
   positionalArgs = swapGrepReversedArgs(ctx, hasStdin, hasPatternFlag, positionalArgs, kindCache);
   blockEmptyGrep(ctx, hasStdin, hasPatternFlag, positionalArgs);
-  const isRecursive = ensureGrepRecursiveSearch(ctx, hasStdin, hasPatternFlag, positionalArgs, kindCache);
+  const isRecursive = ensureGrepRecursiveSearch(ctx, hasStdin, hasPatternFlag, positionalArgs, kindCache, preRecursive);
   convertGrepPathsForWsl(ctx);
   const targetPaths = hasPatternFlag ? positionalArgs : positionalArgs.slice(1);
   applyRecursiveGrepGuards(ctx, !hasStdin && isRecursive, targetPaths);

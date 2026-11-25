@@ -15,15 +15,52 @@ function hasInquirerPromptLine(text: string): boolean {
   return false;
 }
 
-const PROMPT_PREFILTER_SYMBOLS_RE = /[?:>#$%✔…=[\]|)]/;
+const PROMPT_PREFILTER_SYMBOLS_RE = /(?:(?:[:>?#$%›»\]]|\((?:pdb|gdb|lldb|cmd)\))[ \t]*(?:\r?\n|$)|(?:^|\n)[ \t]*[?✔]|[:?\]][ \t]*\(|…|\d+%\))/;
 const PROMPT_PREFILTER_WORDS_RE = /(?:enter|press|hit|type|choose|select|provide|input|password|passphrase|username|login|email|token|y\/n|yes|no|editor|vi|nano|vim|emacs|notepad|code|wait|continue|abort|quit|exit|override|overwrite|replace|sure|accept|proceed|would you like to|shall we|\b[yn]\b)/;
 
-const PROMPT_PATTERNS: readonly RegExp[] = [
+const PROMPT_PATTERNS_DEFAULT_RE = new RegExp([
   // Structured Prompts
-  /(?:^|\n)[ \t]*\+?(?:password|passphrase|username|email|token|prompt|choice|select|selection|question|confirm|answer|login|authentication|user|id|pass|y\/n|yes\/no|repository|author)[ \t]*[:>?][ \t]*$/i,
-  /(?:enter|provide|type|input)(?: \w+){0,3} (?:password|passphrase|username|email|token|user|id|pass|name|code|value|title|body)[ \t:]*$/i,
+  /(?:^|\n)[ \t]*\+?(?:password|passphrase|username|email|token|prompt|choice|select|selection|question|confirm|answer|login|authentication|user|id|pass|y\/n|yes\/no|repository|author)[ \t]*[:>?][ \t]*$/,
+  /(?:enter|provide|type|input)(?: \w+){0,3} (?:password|passphrase|username|email|token|user|id|pass|name|code|value|title|body)[ \t:]*$/,
+  // REPLs and Shells
+  /\((?:pdb|gdb|lldb|cmd)\)\s*$/,
+  // Action / Continue Prompts
+  /(?:please enter|press enter|press return|press any key|do you want to|are you sure|type "yes"|type yes|type y|continue\?|proceed\?|would you like to|shall we|do you accept|to proceed, type)/,
+  /(?:press|hit) (?:any key|enter|return) to (?:continue|exit|quit|abort)/,
+  /type 'yes' to confirm/,
+  /hit enter to proceed/,
+  /press enter to [^\r\n]*$/,
+  /^(?:hint:\s*)?waiting for (?:your editor|vi|nano|vim|emacs|notepad|code)/,
+  // Y/N and Multiple Choice
+  /\(?(?:yes|y)\s*\/\s*(?:no|n)\)?[ \t]*[?:]?[ \t]*$/,
+  /(?:^|\n)[ \t]*(?:enter|select|choose) [^:\n]*:\s*$/,
+  /\[y\]\s*yes.*\[n\]\s*no/,
+  /\(default is ".*"\):/,
+  /overwrite .*?\? \(y\/n(?:\[n\])?\)/,
+  /(?:overwrite|replace|override)\s*\??\s*$/,
+  /terminate batch job \(y\/n\)\??/,
+  /\[(?:yes|y)\s*\/\s*(?:no|n)\]\s*[?:]?\s*$/,
+  /\[[yn](?:\/[ynaqsl])+\][ \t:]*$/,
+  /\[[ynsal](?:es|o|ll)?\](?:[ \t]*\w+(?:[ \t]+\w+){0,2})?(?:[ \t]*\[[ynsal](?:es|o|ll)?\](?:[ \t]*\w+(?:[ \t]+\w+){0,2})?){0,5}[ \t]*(?:\(default is ".*?"\))?[ \t:]*$/,
+  /\[y\/n\]\s*$/,
+  // Auth and Inputs
+  /(?:choose an option|please type|pick an option|type in)[ \t:]*$/,
+  /(?:password|passphrase|username|token|login|title|body)(?: for .*)?[ \t]*[:>][ \t]*$/,
+  /(?:password|passphrase|username|login|email)\s*:\s*$/,
+  /enter passphrase/,
+  /are you sure you want to continue connecting\s*\(yes\/no(?:\/\[fingerprint\])?\)\?\s*$/,
+  /enter[^\r\n]*gpg[^\r\n]*passphrase/,
+  /\[sudo\][ \t]*password[ \t]*(?:for[ \t]+\S+)?[ \t]*:[ \t]*$/,
+  /(?:one-time password|otp|2fa|two.factor).*:\s*$/,
+  /password for '.*?':\s*$/,
+  /(?:enter|provide|type|input|select|choose)[ \t]+(?:your[ \t]+)?(?:name|option|value|choice|path|directory|file|url|key)[ \t]*[:>?][ \t]*$/,
+  // Pagers
+  /more\s*\(\d+%\)/,
+].map((r) => `(?:${r.source})`).join('|'));
+
+const PROMPT_PATTERNS_MULTILINE_RE = new RegExp([
   // Inquirer Prompts
-  /^[ \t]*\?[ \t]+(?:title|body|choose\b|select\b|what's next\b)[^\r\n]*$/im,
+  /^[ \t]*\?[ \t]+(?:title|body|choose\b|select\b|what's next\b)[^\r\n]*$/m,
   /^[ \t]*[?✔][ \t]*[^\r\n]{0,250}(?:…|\.\.\.)/m,
   // REPLs and Shells
   /(?:ba)?sh(?:-[\d.]+)?(?:\$|#)[ \t]*$/m,
@@ -31,74 +68,42 @@ const PROMPT_PATTERNS: readonly RegExp[] = [
   /^(?:node|bash|python|ruby)> [ \t]*$/m,
   /^(?:(?:~|\/[^/\r\n]*)[ \t]*)?(?:>>>|\.\.\.|>|\$|#)[ \t]*$/m,
   /(?:user|root)@.*?(?:\$|#|%)[ \t]*$/m,
-  /^\[?[a-zA-Z0-9_.-]+@.*?(?:\$|#|%)[ \t]*$/m,
+  /^\[?[a-z0-9_.-]+@.*?(?:\$|#|%)[ \t]*$/m,
   /^(?:postgres=#|mysql>|sqlite>)[ \t]*$/m,
-  /\((?:pdb|gdb|lldb|cmd)\)\s*$/i,
-  // Action / Continue Prompts
-  /(?:please enter|press enter|press return|press any key|do you want to|are you sure|type "yes"|type yes|type y|continue\?|proceed\?|would you like to|shall we|do you accept|to proceed, type)/i,
-  /(?:press|hit) (?:any key|enter|return) to (?:continue|exit|quit|abort)/i,
-  /are you sure you want to continue/i,
-  /press any key to continue/i,
-  /type 'yes' to confirm/i,
-  /hit enter to proceed/i,
-  /press enter to [^\r\n]*$/i,
-  /^(?:hint:\s*)?waiting for (?:your editor|vi|nano|vim|emacs|notepad|code)/i,
-  // Y/N and Multiple Choice
-  /\(?(?:yes|y)\s*\/\s*(?:no|n)\)?[ \t]*[?:]?[ \t]*$/i,
-  /(?:^|\n)[ \t]*(?:enter|select|choose) [^:\n]*:\s*$/i,
-  /\[y\]\s*yes.*\[n\]\s*no/i,
-  /\(default is ".*"\):/i,
-  /Overwrite .*?\? \(y\/n(?:\[n\])?\)/i,
-  /(?:overwrite|replace|override)\s*\??\s*$/i,
-  /terminate batch job \(y\/n\)\??/i,
-  /\((?:yes|y)\s*\/\s*(?:no|n)\)\s*[?:]?\s*$/i,
-  /\[(?:yes|y)\s*\/\s*(?:no|n)\]\s*[?:]?\s*$/i,
-  /\[[YyNn](?:\/[YyNnAaQqSsLl])+\][ \t:]*$/i,
-  /\[[YyNnSsAaLl](?:es|o|ll)?\](?:[ \t]*\w+(?:[ \t]+\w+){0,2})?(?:[ \t]*\[[YyNnSsAaLl](?:es|o|ll)?\](?:[ \t]*\w+(?:[ \t]+\w+){0,2})?){0,5}[ \t]*(?:\(default is ".*?"\))?[ \t:]*$/i,
-  /\[[Yy]\/[Nn]\]\s*$/i,
-  /\([Yy]\/[Nn]\)\s*$/i,
-  /\(yes\/no\)\s*\??\s*$/i,
   // Auth and Inputs
-  /(?:choose an option|please type|pick an option|type in)[ \t:]*$/i,
-  /(?:password|passphrase|username|token|login|title|body)(?: for .*)?[ \t]*[:>][ \t]*$/i,
-  /(?:password|passphrase|username|login|email)\s*:\s*$/i,
-  /enter passphrase/i,
-  /are you sure you want to continue connecting\s*\(yes\/no(?:\/\[fingerprint\])?\)\?\s*$/i,
-  /enter[^\r\n]*gpg[^\r\n]*passphrase/i,
-  /\[sudo\][ \t]*password[ \t]*(?:for[ \t]+\S+)?[ \t]*:[ \t]*$/i,
-  /(?:one-time password|otp|2fa|two.factor).*:\s*$/i,
-  /password for '.*?':\s*$/i,
-  /(?:enter|provide|type|input|select|choose)[ \t]+(?:your[ \t]+)?(?:name|option|value|choice|path|directory|file|url|key)[ \t]*[:>?][ \t]*$/i,
-  /^[ \t]*(?:package name|version|description|entry point|test command|git repository|keywords|license)[ \t]*(?::[ \t]*(?:\([^)\r\n]*\))?|\([^)\r\n]*\)[ \t]*:)[ \t]*$/im,
-  /^[ \t]*is this ok\?[ \t]*(?:\([^)\r\n]*\))?[ \t]*$/im,
-  // Pagers
-  /more\s*\(\d+%\)/i,
-];
+  /^[ \t]*(?:package name|version|description|entry point|test command|git repository|keywords|license)[ \t]*(?::[ \t]*(?:\([^)\r\n]*\))?|\([^)\r\n]*\)[ \t]*:)[ \t]*$/m,
+  /^[ \t]*is this ok\?[ \t]*(?:\([^)\r\n]*\))?[ \t]*$/m,
+].map((r) => `(?:${r.source})`).join('|'), 'm');
 
-export function checkPrompt(tail: string): boolean {
-  const lines = stripVTControlCharacters(tail).split('\n');
+function extractLastThreeNonEmptyLines(clean: string): string {
   let recentTail = '';
   let count = 0;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i];
-    if (line === undefined) continue;
-    if (line.trim() !== '' || i === lines.length - 1) {
-      recentTail = line + (recentTail ? '\n' + recentTail : '');
-      if (line.trim() !== '') count++;
+  let end = clean.length;
+  let isLast = true;
+  while (end >= 0) {
+    const nl = clean.lastIndexOf('\n', end - 1);
+    const line = clean.slice(nl + 1, end);
+    const hasNonWs = line.trim().length > 0;
+    if (hasNonWs || isLast) {
+      recentTail = recentTail.length > 0 ? `${line}\n${recentTail}` : line;
+      if (hasNonWs) count++;
       if (count >= 3) break;
     }
+    isLast = false;
+    if (nl <= 0) break;
+    end = nl;
   }
+  return recentTail;
+}
 
-  const lower = recentTail.toLowerCase();
+export function checkPrompt(tail: string): boolean {
+  const clean = tail.includes('\u001b') || tail.includes('\u009b') ? stripVTControlCharacters(tail) : tail;
+  const lower = extractLastThreeNonEmptyLines(clean).toLowerCase();
 
   if (!PROMPT_PREFILTER_SYMBOLS_RE.test(lower) && !lower.includes('...') && !PROMPT_PREFILTER_WORDS_RE.test(lower)) {
     return false;
   }
 
-  if (hasInquirerPromptLine(lower)) return true;
-  for (let i = 0; i < PROMPT_PATTERNS.length; i++) {
-    const pattern = PROMPT_PATTERNS[i];
-    if (pattern !== undefined && pattern.test(lower)) return true;
-  }
-  return false;
+  if (lower.includes('?') && hasInquirerPromptLine(lower)) return true;
+  return PROMPT_PATTERNS_DEFAULT_RE.test(lower) || PROMPT_PATTERNS_MULTILINE_RE.test(lower);
 }

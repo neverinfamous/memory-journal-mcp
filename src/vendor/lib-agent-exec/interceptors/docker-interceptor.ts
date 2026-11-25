@@ -43,17 +43,15 @@ function isLeadingDockerHelp(args: readonly string[], isComposeCmd: boolean): bo
   return false;
 }
 
-function walkSubcommands(args: readonly string[], startIdx: number, valueFlags: ReadonlySet<string>): { pos: string[]; idx: number } {
-  const pos: string[] = [];
+function walkSubcommands(args: readonly string[], startIdx: number, valueFlags: ReadonlySet<string>): { sub: string | undefined; idx: number } {
   for (let i = startIdx; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
     if (valueFlags.has(a)) { i++; continue; }
     if (a.startsWith('-')) continue;
-    pos.push(a);
-    return { pos, idx: i };
+    return { sub: a, idx: i };
   }
-  return { pos, idx: -1 };
+  return { sub: undefined, idx: -1 };
 }
 
 function findComposeProgressSpan(scanSlice: readonly string[]): { idx: number; count: number } | null {
@@ -225,6 +223,7 @@ function guardDockerComposeSubcmd(
       syncArgs();
       console.error(`\n   🛠️ AUTONOMOUS HEALING: 'docker compose up --watch' runs indefinitely and will cause a timeout. Automatically stripping '--watch / -w' flag... (Frictionless Recovery)`);
     }
+    return;
   }
   if (composeSubCmd === 'watch') {
     console.error(`\n   💡 AGENT HINT: 'docker compose watch' runs indefinitely.\n${AUTONOMOUS_HEALING_MSG}`);
@@ -232,18 +231,24 @@ function guardDockerComposeSubcmd(
     console.error(`   Please run this command manually in a separate terminal if you need live syncing.`);
     process.exit(1);
   }
-  const subDdIdx = args.indexOf('--', Math.max(0, composeSubIdx + 1));
-  const subScanEnd = subDdIdx === -1 ? args.length : subDdIdx;
-  const postSubArgs = composeSubIdx >= 0 ? args.slice(composeSubIdx + 1, subScanEnd) : args.slice(0, subScanEnd);
-  if (composeSubCmd === 'wait' || composeSubCmd === 'attach' || composeSubCmd === 'events' || (composeSubCmd === 'stats' && !postSubArgs.includes('--no-stream'))) {
+  if (composeSubCmd === 'wait' || composeSubCmd === 'attach' || composeSubCmd === 'events') {
     console.error(`\n   💡 AGENT HINT: 'docker compose ${composeSubCmd}' blocks or streams indefinitely. Blocking execution to prevent hanging.\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }
-  if (composeSubCmd === 'rm' && !postSubArgs.some(a => a === '--force' || SHORT_FOLLOW_CLUSTER_RE.test(a))) {
-    if (subDdIdx !== -1) args.splice(subDdIdx, 0, '-f');
-    else args.push('-f');
-    syncArgs();
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: 'docker compose rm' asks for confirmation. Automatically appending '-f' flag to prevent indefinite blocking... (Frictionless Recovery)`);
+  if (composeSubCmd === 'stats' || composeSubCmd === 'rm') {
+    const subDdIdx = args.indexOf('--', Math.max(0, composeSubIdx + 1));
+    const subScanEnd = subDdIdx === -1 ? args.length : subDdIdx;
+    const postSubArgs = composeSubIdx >= 0 ? args.slice(composeSubIdx + 1, subScanEnd) : args.slice(0, subScanEnd);
+    if (composeSubCmd === 'stats' && !postSubArgs.includes('--no-stream')) {
+      console.error(`\n   💡 AGENT HINT: 'docker compose stats' blocks or streams indefinitely. Blocking execution to prevent hanging.\n${AUTONOMOUS_HEALING_MSG}`);
+      process.exit(1);
+    }
+    if (composeSubCmd === 'rm' && !postSubArgs.some(a => a === '--force' || SHORT_FOLLOW_CLUSTER_RE.test(a))) {
+      if (subDdIdx !== -1) args.splice(subDdIdx, 0, '-f');
+      else args.push('-f');
+      syncArgs();
+      console.error(`\n   🛠️ AUTONOMOUS HEALING: 'docker compose rm' asks for confirmation. Automatically appending '-f' flag to prevent indefinite blocking... (Frictionless Recovery)`);
+    }
   }
 }
 
@@ -350,21 +355,21 @@ export function dockerInterceptor(ctx: ExecutionContext): void {
   if (isLeadingDockerHelp(args, isComposeCmd)) return;
 
   const firstInfo = walkSubcommands(args, 0, isComposeCmd ? COMPOSE_GLOBAL_VALUE_FLAGS : DOCKER_GLOBAL_VALUE_FLAGS);
-  const subCmd = isDockerCmd ? firstInfo.pos[0] : undefined;
+  const subCmd = isDockerCmd ? firstInfo.sub : undefined;
   const isComposePlugin = isDockerCmd && subCmd === 'compose';
   const isBuildxPlugin = isDockerCmd && subCmd === 'buildx';
 
   const composeInfo = isComposePlugin
     ? walkSubcommands(args, firstInfo.idx + 1, COMPOSE_GLOBAL_VALUE_FLAGS)
-    : (isComposeCmd ? firstInfo : { pos: [], idx: -1 });
-  const composeSubCmd = composeInfo.pos[0];
+    : (isComposeCmd ? firstInfo : { sub: undefined, idx: -1 });
+  const composeSubCmd = composeInfo.sub;
   const buildxSubCmd = isBuildxPlugin
-    ? walkSubcommands(args, firstInfo.idx + 1, BUILDX_VALUE_FLAG_SET).pos[0]
+    ? walkSubcommands(args, firstInfo.idx + 1, BUILDX_VALUE_FLAG_SET).sub
     : undefined;
   const secondInfo = (isDockerCmd && subCmd !== undefined && (PRUNE_CATEGORY_SET.has(subCmd) || subCmd === 'plugin'))
     ? walkSubcommands(args, firstInfo.idx + 1, EMPTY_DOCKER_FLAG_SET)
-    : { pos: [], idx: -1 };
-  const secondSubPos = secondInfo.pos[0];
+    : { sub: undefined, idx: -1 };
+  const secondSubPos = secondInfo.sub;
   const containerSubCmd = subCmd === 'container' ? secondSubPos : undefined;
 
   const isDockerBuild = (isDockerCmd && subCmd === 'build') ||

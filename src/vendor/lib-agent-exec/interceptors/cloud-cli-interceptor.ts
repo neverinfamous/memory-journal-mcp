@@ -41,20 +41,22 @@ const ALL_CLOUD_INTERCEPTOR_CMDS: ReadonlySet<string> = new Set([
   ...TRACKER_BASE_CMDS,
   'gh', 'az', 'ansible-vault', 'gcloud', 'terraform', 'tofu', 'cargo', 'aws',
 ]);
+const CLOUD_CMD_TO_BASE: ReadonlyMap<string, string> = new Map(
+  [...ALL_CLOUD_INTERCEPTOR_CMDS].flatMap((cmd) => [
+    [cmd, cmd],
+    [`${cmd}.exe`, cmd],
+    [`${cmd}.cmd`, cmd],
+  ]),
+);
 const CLOUD_INTERACTIVE_INIT_SET: ReadonlySet<string> = new Set(['init', 'create']);
 const TF_APPLY_DESTROY_SET: ReadonlySet<string> = new Set(['apply', 'destroy']);
 const AZ_IDENTITY_FLAGS: ReadonlySet<string> = new Set(['--service-principal', '--identity', '--managed-identity', '-i']);
 
-const CLOUD_CMD_EXT_RE = /\.(?:exe|cmd)$/i;
 const CLOUD_LOGIN_PREFIX_RE = /^login:/i;
 const TRACKER_TOKEN_FLAGS: readonly string[] = ['--token'];
 const ANSIBLE_SHORT_J_RE = /^-[v]*J[v]*$/;
 const ANSIBLE_VAULT_PASS_FLAGS: readonly string[] = ['--vault-password-file', '--vault-id'];
 const ANSIBLE_REKEY_PASS_FLAGS: readonly string[] = ['--new-vault-password-file', '--new-vault-id'];
-
-function normalizeCloudBaseCmd(cmdBasename: string): string {
-  return cmdBasename.toLowerCase().replace(CLOUD_CMD_EXT_RE, '');
-}
 
 function handleCloudAndPackageAuth(cmdBasename: string, baseCmd: string, args: string[], onSync?: () => void): void {
   const ddIdx = args.indexOf('--');
@@ -71,6 +73,7 @@ function handleCloudAndPackageAuth(cmdBasename: string, baseCmd: string, args: s
       onSync?.();
       console.error(`\n   🛠️ AUTONOMOUS HEALING: '${cmdBasename} ${sub0}' is highly interactive. Automatically injecting '-y' to prevent hanging... (Frictionless Recovery)`);
     }
+    return;
   }
 
   if (TRACKER_BASE_CMDS.has(baseCmd)) {
@@ -78,6 +81,7 @@ function handleCloudAndPackageAuth(cmdBasename: string, baseCmd: string, args: s
     if ((trackerPos[0] === 'login' || trackerPos[0] === 'auth') && !hasAnyFlagOrPrefix(preDd, TRACKER_TOKEN_FLAGS)) {
       exitBlocked(`'${cmdBasename} login/auth' is interactive. Blocking execution. Use '--token' to bypass.`);
     }
+    return;
   }
 
   if (baseCmd === 'cargo') {
@@ -85,6 +89,7 @@ function handleCloudAndPackageAuth(cmdBasename: string, baseCmd: string, args: s
     if (cargoPos[0] === 'login' || cargoPos[0] === 'publish') {
       exitBlocked(`'cargo login/publish' is interactive. Blocking execution.`);
     }
+    return;
   }
 
   if (baseCmd === 'aws') {
@@ -92,6 +97,7 @@ function handleCloudAndPackageAuth(cmdBasename: string, baseCmd: string, args: s
     if (awsPos[0] === 'configure') {
       exitBlocked(`'aws configure' is interactive. Use environment variables instead.`);
     }
+    return;
   }
 
   if (baseCmd === 'gcloud') {
@@ -100,6 +106,7 @@ function handleCloudAndPackageAuth(cmdBasename: string, baseCmd: string, args: s
     if (isInteractiveAuth) {
       exitBlocked(`'gcloud auth login' / 'application-default' is interactive. Use service accounts instead.`);
     }
+    return;
   }
 
   if (baseCmd === 'terraform' || baseCmd === 'tofu') {
@@ -229,25 +236,27 @@ function hasPreDashGhWebFlag(args: readonly string[], posArgs: readonly string[]
 }
 
 export function cloudCliInterceptor({ cmdBasename, args, envOverrides, payload }: ExecutionContext): void {
-  const baseCmd = normalizeCloudBaseCmd(cmdBasename);
-  if (!ALL_CLOUD_INTERCEPTOR_CMDS.has(baseCmd)) return;
+  const baseCmd = CLOUD_CMD_TO_BASE.get(cmdBasename.toLowerCase());
+  if (baseCmd === undefined) return;
   const safeArgs = args;
   const ghPosArgs = baseCmd === 'gh' ? collectCliSubcommands(safeArgs, GH_VALUE_FLAGS) : [];
   if (hasPreDashHelpFlag(safeArgs, resolveValueFlagsForHelp(baseCmd), ghPosArgs)) return;
   const syncArgs = (): void => { if (payload.type === 'command') payload.args = safeArgs; };
 
-  handleCloudAndPackageAuth(cmdBasename, baseCmd, safeArgs, syncArgs);
-
-  if (baseCmd === 'gh' && payload.type === 'command') {
-    envOverrides['GH_PROMPT_DISABLED'] = '1';
-    envOverrides['GH_NO_UPDATE_NOTIFIER'] = '1';
-    envOverrides['NO_COLOR'] = '1';
-    envOverrides['GH_PAGER'] = '';
-    if (hasPreDashGhWebFlag(safeArgs, ghPosArgs)) exitBlocked(`'gh ... --web/-w' attempts to open a browser window and will hang indefinitely. Blocking execution.`);
-    const jsonChangedPos = normalizeGhJsonAndJqArgs(safeArgs, syncArgs, ghPosArgs);
-    const activePosArgs = jsonChangedPos ? collectCliSubcommands(safeArgs, GH_VALUE_FLAGS) : ghPosArgs;
-    handleGhCommandGuards(safeArgs, activePosArgs, payload.stdin, syncArgs);
+  if (baseCmd === 'gh') {
+    if (payload.type === 'command') {
+      envOverrides['GH_PROMPT_DISABLED'] = '1';
+      envOverrides['GH_NO_UPDATE_NOTIFIER'] = '1';
+      envOverrides['NO_COLOR'] = '1';
+      envOverrides['GH_PAGER'] = '';
+      if (hasPreDashGhWebFlag(safeArgs, ghPosArgs)) exitBlocked(`'gh ... --web/-w' attempts to open a browser window and will hang indefinitely. Blocking execution.`);
+      const jsonChangedPos = normalizeGhJsonAndJqArgs(safeArgs, syncArgs, ghPosArgs);
+      const activePosArgs = jsonChangedPos ? collectCliSubcommands(safeArgs, GH_VALUE_FLAGS) : ghPosArgs;
+      handleGhCommandGuards(safeArgs, activePosArgs, payload.stdin, syncArgs);
+    }
+    return;
   }
 
+  handleCloudAndPackageAuth(cmdBasename, baseCmd, safeArgs, syncArgs);
   handleInfraAuthGuards(baseCmd, safeArgs, envOverrides);
 }

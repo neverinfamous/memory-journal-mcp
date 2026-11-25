@@ -280,30 +280,30 @@ function handleGhPrAndRepoCreateGuards(
   subCmd1: string | undefined,
   subCmd2: string | undefined,
   preArgs: readonly string[],
+  posArgs: readonly string[],
   hasFlagWithPrefix: (flags: ReadonlySet<string>) => boolean,
 ): boolean {
-  const subPos = [subCmd1, subCmd2].filter((s): s is string => s !== undefined);
   if (subCmd1 === 'pr' && subCmd2 === 'create') {
-    if (hasGhSubcmdFlag(preArgs, GH_EDITOR_FLAGS, 'truthy-bool', subPos)) exitBlockedGh(`'gh pr create -e/--editor' opens an interactive editor and will hang. Blocking execution.`);
-    const hasFill = hasGhSubcmdFlag(preArgs, GH_FILL_FLAGS, false, subPos);
+    if (hasGhSubcmdFlag(preArgs, GH_EDITOR_FLAGS, 'truthy-bool', posArgs)) exitBlockedGh(`'gh pr create -e/--editor' opens an interactive editor and will hang. Blocking execution.`);
+    const hasFill = hasGhSubcmdFlag(preArgs, GH_FILL_FLAGS, false, posArgs);
     if (!hasFill && !(hasFlagWithPrefix(GH_TITLE_FLAG_SET) && hasFlagWithPrefix(GH_BODY_FLAG_SET))) exitBlockedGh(`'gh pr create' is interactive without '--fill' ('-f'), or BOTH '--title' and '--body'. Blocking execution to prevent hanging.`);
     return true;
   }
   if (subCmd1 === 'pr' && subCmd2 === 'merge') {
-    if (!hasGhSubcmdFlag(preArgs, GH_MERGE_FLAGS, false, subPos)) exitBlockedGh(`'gh pr merge' requires a merge strategy (--merge, --squash, --rebase, --auto) to be non-interactive. Blocking execution.`);
+    if (!hasGhSubcmdFlag(preArgs, GH_MERGE_FLAGS, false, posArgs)) exitBlockedGh(`'gh pr merge' requires a merge strategy (--merge, --squash, --rebase, --auto) to be non-interactive. Blocking execution.`);
     return true;
   }
   if (subCmd1 === 'issue' && subCmd2 === 'create') {
-    if (hasGhSubcmdFlag(preArgs, GH_EDITOR_FLAGS, 'truthy-bool', subPos)) exitBlockedGh(`'gh issue create -e/--editor' opens an interactive editor and will hang. Blocking execution.`);
+    if (hasGhSubcmdFlag(preArgs, GH_EDITOR_FLAGS, 'truthy-bool', posArgs)) exitBlockedGh(`'gh issue create -e/--editor' opens an interactive editor and will hang. Blocking execution.`);
     if (!(hasFlagWithPrefix(GH_TITLE_FLAG_SET) && hasFlagWithPrefix(GH_BODY_FLAG_SET))) exitBlockedGh(`'gh issue create' is interactive without BOTH '--title' and '--body'. Blocking execution to prevent hanging.`);
     return true;
   }
   if (subCmd1 === 'repo' && subCmd2 === 'create') {
-    if (!hasGhSubcmdFlag(preArgs, GH_VISIBILITY_FLAGS, false, subPos)) exitBlockedGh(`'gh repo create' is interactive without visibility flags (--public/--private). Blocking execution.`);
+    if (!hasGhSubcmdFlag(preArgs, GH_VISIBILITY_FLAGS, false, posArgs)) exitBlockedGh(`'gh repo create' is interactive without visibility flags (--public/--private). Blocking execution.`);
     return true;
   }
   if (subCmd1 === 'pr' && subCmd2 === 'review') {
-    if (!hasGhSubcmdFlag(preArgs, GH_REVIEW_FLAGS, false, subPos)) exitBlockedGh(`'gh pr review' is interactive without a review type flag (--approve/--request-changes/--comment). Blocking execution.`);
+    if (!hasGhSubcmdFlag(preArgs, GH_REVIEW_FLAGS, false, posArgs)) exitBlockedGh(`'gh pr review' is interactive without a review type flag (--approve/--request-changes/--comment). Blocking execution.`);
     return true;
   }
   return false;
@@ -426,7 +426,7 @@ export function handleGhCommandGuards(args: string[], posArgs: string[], stdin: 
   const [subCmd1, subCmd2] = posArgs;
   const preArgs = preDashArgs(args);
   const hasFlagWithPrefix = (flags: ReadonlySet<string>): boolean => hasGhSubcmdFlag(preArgs, flags, true, posArgs);
-  if (handleGhPrAndRepoCreateGuards(subCmd1, subCmd2, preArgs, hasFlagWithPrefix)) return;
+  if (handleGhPrAndRepoCreateGuards(subCmd1, subCmd2, preArgs, posArgs, hasFlagWithPrefix)) return;
   if (handleGhReleaseRepoSecretGuards(subCmd1, subCmd2, preArgs, posArgs, stdin, hasFlagWithPrefix)) return;
   if (handleGhEditAndRunGuards(subCmd1, subCmd2, args, preArgs, posArgs, stdin, hasFlagWithPrefix, onSync)) return;
   handleGhReadJsonGuards(subCmd1, subCmd2, args, preArgs, posArgs, onSync);

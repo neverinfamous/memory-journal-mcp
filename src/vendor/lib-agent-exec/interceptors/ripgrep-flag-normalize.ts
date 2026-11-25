@@ -78,8 +78,7 @@ function shouldKeepBareRipgrepR(
 }
 
 function stripRipgrepRecursiveFlags(args: string[]): { args: string[]; stripped: boolean } {
-  let stripped = false;
-  const cleaned: string[] = [];
+  let cleaned: string[] | null = null;
   let cachedSummary: { count: number; hasPatternFlag: boolean } | undefined;
   const getPositionalSummary = (): { count: number; hasPatternFlag: boolean } => {
     cachedSummary ??= countRgNonValuePositionals(args);
@@ -89,29 +88,29 @@ function stripRipgrepRecursiveFlags(args: string[]): { args: string[]; stripped:
     const arg = args[idx];
     if (arg === undefined) continue;
     if (arg === '--') {
-      cleaned.push(...args.slice(idx));
+      if (cleaned !== null) cleaned.push(...args.slice(idx));
       break;
     }
     if (arg === '-r') {
       if (shouldKeepBareRipgrepR(args, idx, getPositionalSummary)) {
-        cleaned.push('-r', args[idx + 1] ?? '');
+        cleaned?.push('-r', args[idx + 1] ?? '');
         idx++;
       } else {
-        stripped = true;
+        cleaned ??= args.slice(0, idx);
       }
       continue;
     }
     if (RG_VALUE_FLAGS.has(arg) && idx + 1 < args.length) {
-      cleaned.push(arg, args[idx + 1] ?? '');
+      cleaned?.push(arg, args[idx + 1] ?? '');
       idx++;
       continue;
     }
     if (arg === '-R' || arg === '--recursive') {
-      stripped = true;
+      cleaned ??= args.slice(0, idx);
       continue;
     }
     if (!arg.startsWith('-') || arg.startsWith('--')) {
-      cleaned.push(arg);
+      cleaned?.push(arg);
       continue;
     }
     const shortPrefix = extractLeadingShortFlags('rg', arg);
@@ -121,19 +120,19 @@ function stripRipgrepRecursiveFlags(args: string[]): { args: string[]; stripped:
       && !arg.endsWith('r')
       && hasAllUniqueTailChars(arg);
     if (!hasAttachedOperand && RG_ALNUM_FLAG_RE.test(arg) && (shortPrefix.includes('R') || (shortPrefix.includes('r') && isRecursiveCluster))) {
-      stripped = true;
+      cleaned ??= args.slice(0, idx);
       const withoutR = arg.replace(/[Rr]/g, '');
       if (withoutR !== '-') cleaned.push(withoutR);
       continue;
     }
     if (arg.length === shortPrefix.length && shortPrefix.length > 1 && RG_VALUE_FLAGS.has(`-${shortPrefix[shortPrefix.length - 1]}`) && idx + 1 < args.length) {
-      cleaned.push(arg, args[idx + 1] ?? '');
+      cleaned?.push(arg, args[idx + 1] ?? '');
       idx++;
       continue;
     }
-    cleaned.push(arg);
+    cleaned?.push(arg);
   }
-  return { args: cleaned, stripped };
+  return cleaned === null ? { args, stripped: false } : { args: cleaned, stripped: true };
 }
 
 interface FlagStep {
@@ -194,8 +193,15 @@ export function splitRgExtendedCluster(arg: string): { leadFlags: string; hadAtt
   return null;
 }
 
+const UNTOUCHED_FLAG_STEP: FlagStep = {
+  handled: false,
+  convertedGlob: false,
+  convertedExtReason: null,
+  pushed: [],
+  extra: 0,
+};
+
 function translateGrepStyleArg(args: string[], index: number, arg: string): FlagStep {
-  const untouched: FlagStep = { handled: false, convertedGlob: false, convertedExtReason: null, pushed: [], extra: 0 };
   const eSplit = splitRgExtendedCluster(arg);
   if (eSplit !== null) {
     const step = translateExtendedRegex(args, index, eSplit.hadAttachedBoolSuffix);
@@ -211,7 +217,7 @@ function translateGrepStyleArg(args: string[], index: number, arg: string): Flag
   }
   if (arg === '--include' && index + 1 < args.length) {
     const nextArg = args[index + 1];
-    if (nextArg === undefined) return untouched;
+    if (nextArg === undefined) return UNTOUCHED_FLAG_STEP;
     return { handled: true, convertedGlob: true, convertedExtReason: null, pushed: ['-g', nextArg], extra: 1 };
   }
   if (arg.startsWith('--include=')) {
@@ -219,7 +225,7 @@ function translateGrepStyleArg(args: string[], index: number, arg: string): Flag
   }
   if (arg === '--exclude' && index + 1 < args.length) {
     const pattern = args[index + 1];
-    if (pattern === undefined) return untouched;
+    if (pattern === undefined) return UNTOUCHED_FLAG_STEP;
     return { handled: true, convertedGlob: true, convertedExtReason: null, pushed: ['-g', negatedGlob(pattern)], extra: 1 };
   }
   if (arg.startsWith('--exclude=')) {
@@ -228,43 +234,50 @@ function translateGrepStyleArg(args: string[], index: number, arg: string): Flag
   }
   if (arg === '--exclude-dir' && index + 1 < args.length) {
     const dir = args[index + 1];
-    if (dir === undefined) return untouched;
+    if (dir === undefined) return UNTOUCHED_FLAG_STEP;
     return { handled: true, convertedGlob: true, convertedExtReason: null, pushed: ['-g', `!${dir}/**`], extra: 1 };
   }
   if (arg.startsWith('--exclude-dir=')) {
     const dir = arg.slice('--exclude-dir='.length);
     return { handled: true, convertedGlob: true, convertedExtReason: null, pushed: [`-g=!${dir}/**`], extra: 0 };
   }
-  return untouched;
+  return UNTOUCHED_FLAG_STEP;
 }
 
 function normalizeRipgrepGrepStyleFlags(args: string[]): { args: string[]; convertedGlob: boolean; extReasons: Array<'strip' | 'pattern'> } {
-  const healedArgs: string[] = [];
+  let healedArgs: string[] | null = null;
   let convertedGlob = false;
   const extReasons: Array<'strip' | 'pattern'> = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined) continue;
     if (arg === '--') {
-      healedArgs.push(...args.slice(i));
+      if (healedArgs !== null) healedArgs.push(...args.slice(i));
       break;
+    }
+    if (!arg.startsWith('-')) {
+      if (healedArgs !== null) healedArgs.push(arg);
+      continue;
     }
     const step = translateGrepStyleArg(args, i, arg);
     if (!step.handled) {
-      healedArgs.push(arg);
+      if (healedArgs !== null) healedArgs.push(arg);
       continue;
     }
+    if (healedArgs === null) healedArgs = args.slice(0, i);
     if (step.convertedGlob) convertedGlob = true;
     if (step.convertedExtReason !== null) extReasons.push(step.convertedExtReason);
     healedArgs.push(...step.pushed);
     i += step.extra;
   }
-  return { args: healedArgs, convertedGlob, extReasons };
+  return { args: healedArgs ?? args, convertedGlob, extReasons };
 }
 
 export function normalizeRipgrepInvocation(ctx: ExecutionContext): boolean {
   const unbundledFlags = unbundleSearchCommandArgs(ctx);
-  reassembleRipgrepQuotes(ctx);
+  if (unbundledFlags || ctx.args.some(a => a.includes("'") || a.includes('"'))) {
+    reassembleRipgrepQuotes(ctx);
+  }
   const stripped = stripRipgrepRecursiveFlags(ctx.args);
   const healed = normalizeRipgrepGrepStyleFlags(stripped.args);
   ctx.args = healed.args;

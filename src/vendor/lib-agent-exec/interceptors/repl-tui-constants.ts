@@ -21,6 +21,13 @@ const BASE_TUI_COMMANDS = [
 ];
 
 export const TUI_COMMANDS: readonly string[] = [...BASE_TUI_COMMANDS, ...BASE_TUI_COMMANDS.map(c => `${c}.exe`)];
+export const TUI_BASE_SET: ReadonlySet<string> = new Set(BASE_TUI_COMMANDS.map(c => c.toLowerCase()));
+export const SHELL_CLI_BASE_SET: ReadonlySet<string> = new Set(['sh', 'bash', 'zsh', 'ash', 'dash', 'pwsh', 'powershell', 'cmd', 'wsl']);
+export const REPL_BASE_SET: ReadonlySet<string> = new Set(
+  REPL_COMMANDS
+    .map(c => c.toLowerCase().replace(/\.(?:exe|cmd)$/i, ''))
+    .filter(base => !DB_CLIENT_BASE_NAMES.has(base)),
+);
 
 export const PWSH_UI_CMDLETS: readonly string[] = ['Get-Credential', 'Show-Command', 'Out-GridView', 'Read-Host', 'PromptForChoice'];
 
@@ -30,18 +37,37 @@ const SU_WRAPPER_PREFIX = `(?:su[ \\t]+(?:-[^\\s]*[ \\t]+)*(?:[^\\s-][^\\s]*[ \\
 const ENV_SPLIT_PREFIX = `(?:env[ \\t]+(?:(?:-[i0v]*S[ \\t]*|--split-string(?:=[ \\t]*|[ \\t]+))(?:['"][ \\t]*)?)?)?`;
 export const CMD_PREFIX_SOURCE = `(?:^|[;\\n&|{\`]|\\$\\()\\s*(?:['"]\\s*)?${SHELL_WRAPPER_PREFIX}(?:(?:sudo|env|doas|time|timeout|stdbuf|nohup|exec)\\s+)*${ENV_SPLIT_PREFIX}${SU_WRAPPER_PREFIX}(?:su\\s+)?(?:['"]\\s*)?`;
 
-const REPL_PATTERN = REPL_COMMANDS
-  .filter(c => !DB_CLIENT_BASE_NAMES.has(c.toLowerCase().replace(/\.exe$/, '')))
-  .map((c) => {
-    const base = c.toLowerCase().replace(/\.exe$/, '');
-    if (['sh', 'bash', 'zsh', 'ash', 'dash', 'pwsh', 'powershell', 'cmd', 'wsl'].includes(base)) {
-      return `${c.replace('.', '\\.')}(?!\\s+(?:-c|-command|/c)\\b)`;
-    }
-    return c.replace('.', '\\.');
-  })
-  .join('|');
+const REPL_SHELL_CMD_LOOKAHEAD = `(?!\\s+(?:-c|-command|/c)\\b)`;
+const REPL_PATTERN = (() => {
+  const shellBases = new Set(['sh', 'bash', 'zsh', 'ash', 'dash', 'pwsh', 'powershell', 'cmd', 'wsl']);
+  const suffixGroups = new Map<string, Set<string>>();
+  for (const c of REPL_COMMANDS) {
+    const base = c.replace(/\.(?:exe|cmd)$/i, '');
+    const lowerBase = base.toLowerCase();
+    if (DB_CLIENT_BASE_NAMES.has(lowerBase)) continue;
+    let group = suffixGroups.get(base);
+    if (group === undefined) { group = new Set(); suffixGroups.set(base, group); }
+    const extMatch = /\.(exe|cmd)$/i.exec(c);
+    group.add(extMatch !== null ? extMatch[0].toLowerCase() : '');
+  }
+  const parts: string[] = [];
+  for (const [base, exts] of suffixGroups) {
+    const escaped = base.replace(/\./g, '\\.');
+    const hasExe = exts.has('.exe');
+    const hasCmd = exts.has('.cmd');
+    const suffix = hasExe && hasCmd ? '(?:\\.exe|\\.cmd)?' : (hasExe ? '(?:\\.exe)?' : (hasCmd ? '(?:\\.cmd)?' : ''));
+    parts.push(shellBases.has(base.toLowerCase()) ? `${escaped}${suffix}${REPL_SHELL_CMD_LOOKAHEAD}` : `${escaped}${suffix}`);
+  }
+  return parts.join('|');
+})();
 
-const TUI_PATTERN = TUI_COMMANDS.map((c) => c.replace(/\./g, '\\.')).join('|');
+export const TUI_FAST_REGEX = new RegExp(`\\b(?:${BASE_TUI_COMMANDS.map((c) => c.replace(/\./g, '\\.')).join('|')})\\b`, 'i');
+const REPL_FAST_NAMES = REPL_COMMANDS
+  .filter(c => !DB_CLIENT_BASE_NAMES.has(c.toLowerCase().replace(/\.exe$/, '')) && !c.includes('.') && c.length > 1)
+  .map(c => c.replace(/\./g, '\\.'));
+export const REPL_FAST_REGEX = new RegExp(`(?:--inspect|\\b(?:${REPL_FAST_NAMES.join('|')}|m?pdb|inspect)\\b|(?<![-/])\\b[qr]\\b)`, 'i');
+
+const TUI_PATTERN = `(?:${BASE_TUI_COMMANDS.map((c) => c.replace(/\./g, '\\.')).join('|')})(?:\\.exe)?`;
 const NON_FLAG_INTERACTIVE_PATTERN = `(?:--inspect(?:\\b(?![-_]))|--inspect-brk(?:\\b(?![-_]))|--inspect-wait(?:\\b(?![-_]))|-[a-zA-Z]*m\\s*pdb\\b)`;
 const SHELL_PY_INTERACTIVE = `(?:bash|sh|zsh|ash|dash|python3?)(?:\\.exe|\\.cmd)?`;
 const OPT_PRE_FLAGS = `(?:[ \\t]+(?!(?:-c|-e|-m|--command|--eval)\\b)-[a-zA-Z0-9_.-]+(?:=[^\\s;|&]+)?(?:[ \\t]+[^-\\s;|&][^\\s;|&]*)?)*`;
@@ -88,5 +114,91 @@ export const PWSH_NO_EXIT_REGEX = /\b(?:pwsh|powershell)(?:\.exe)?\s+[^\n;|&]*-n
 export const PWSH_UI_REGEX = /\b(?:Get-Credential|Show-Command|Out-GridView|Read-Host|PromptForChoice)\b/i;
 export const INLINE_SHELL_REGEX = new RegExp(`${CMD_PREFIX_SOURCE}(?:[^\\s;|&\`'"]*[\\\\/])?(?:(?:pwsh(?:\\.exe)?|powershell(?:\\.exe)?|bash(?:\\.exe)?|sh(?:\\.exe)?|cmd(?:\\.exe)?)(?:['"]|\\b)\\s+(?:-c|-command|/c|-ec|-encodedcommand|-en)|wsl(?:\\.exe)?(?:['"]|\\b)\\s+(?:-c|-command|/c|-e|--exec))\\b`, 'i');
 export const IMPLICIT_PWSH_REGEX = new RegExp(`${CMD_PREFIX_SOURCE}(?:[^\\s;|&\`'"]*[\\\\/])?(?:pwsh(?:\\.exe)?|powershell(?:\\.exe)?)(?:['"]|\\b)\\s+(?:-(?:nologo|noprofile|noninteractive|mta|sta|noexit|(?:executionpolicy|ep|workingdirectory|wd|inputformat|if|outputformat|of|configurationname|settingsfile|custompipename)\\s+\\S+|version\\s+\\d+(?:\\.\\d+)*)\\s+)*(?!-(?:nologo|noprofile|noninteractive|mta|sta|noexit|executionpolicy|ep|workingdirectory|wd|inputformat|if|outputformat|of|configurationname|settingsfile|custompipename|file|help|version|\\?|h|v)\\b|-(?:file|f)(?:\\s+\\S|:\\S)|--?(?:help|version)\\b)(?!\\/\\?)\\S+`, 'i');
+
+export interface ShellBodyBlockRule {
+  readonly re: RegExp;
+  readonly fastRe?: RegExp;
+  readonly hint: string;
+  readonly detail?: string;
+  readonly nonWslOnly?: boolean;
+  readonly useUnwrappedDb?: boolean;
+}
+
+const SHELL_WRAPPER_SEG_RE = /^(?:pwsh|powershell|bash|sh|zsh|ash|dash|cmd|wsl)(?:\.exe)?\s+(?:(?:-c|-command)(?:\s+|:)|\/c(?:\s+|[=:]))/i;
+const TRAILING_CMD_DELIMS_RE = /['")]+$/;
+const CMD_WIN_EXT_RE = /\.(?:exe|cmd)$/i;
+
+function matchSegmentHeadCmd(body: string, segStart: number, segEnd: number, mode: 'tui' | 'repl'): string | null {
+  if (mode === 'repl') {
+    let prevIdx = segStart - 1;
+    while (prevIdx >= 0 && (body.charCodeAt(prevIdx) === 32 || body.charCodeAt(prevIdx) === 9 || body.charCodeAt(prevIdx) === 13)) prevIdx--;
+    const prevCh = prevIdx >= 0 ? body[prevIdx] : '';
+    if ((prevCh === '|' && (prevIdx === 0 || body[prevIdx - 1] !== '|')) || prevCh === '<') return null;
+  }
+  let seg = body.slice(segStart, segEnd).trim();
+  if (seg.length === 0) return null;
+  const wrapMatch = SHELL_WRAPPER_SEG_RE.exec(seg);
+  if (wrapMatch !== null) seg = seg.slice(wrapMatch[0].length).trimStart();
+  while (seg.length > 0 && (seg[0] === "'" || seg[0] === '"')) seg = seg.slice(1).trimStart();
+  if (seg.length === 0) return null;
+  let wsIdx = 0;
+  while (wsIdx < seg.length) {
+    const c = seg.charCodeAt(wsIdx);
+    if (c === 32 || c === 9 || c === 13 || c === 10) break;
+    wsIdx++;
+  }
+  const rawTok = seg.slice(0, wsIdx);
+  const rest = seg.slice(wsIdx).trim();
+  const restEmpty = rest.length === 0 || rest === "'" || rest === '"' || rest === ')';
+  const cleanTok = rawTok.replace(TRAILING_CMD_DELIMS_RE, '');
+  const slash = Math.max(cleanTok.lastIndexOf('/'), cleanTok.lastIndexOf('\\'));
+  const base = (slash >= 0 ? cleanTok.slice(slash + 1) : cleanTok).replace(CMD_WIN_EXT_RE, '').toLowerCase();
+  if (mode === 'tui') return TUI_BASE_SET.has(base) ? base : null;
+  return restEmpty && REPL_BASE_SET.has(base) ? base : null;
+}
+
+export function findBlockedTuiOrReplInBody(body: string, mode: 'tui' | 'repl'): string | null {
+  const len = body.length;
+  let segStart = 0;
+  for (let i = 0; i <= len; i++) {
+    const ch = i < len ? body[i] : ';';
+    if (ch !== ';' && ch !== '\n' && ch !== '&' && ch !== '|' && ch !== '{' && ch !== '`' && !(ch === '$' && body[i + 1] === '(')) {
+      continue;
+    }
+    if (i > segStart) {
+      const hit = matchSegmentHeadCmd(body, segStart, i, mode);
+      if (hit !== null) return hit;
+    }
+    if (ch === '$' && body[i + 1] === '(') i++;
+    segStart = i + 1;
+  }
+  return null;
+}
+
+export interface ShellBodyBlockRule {
+  readonly re: RegExp;
+  readonly fastRe?: RegExp;
+  readonly hint: string;
+  readonly detail?: string;
+  readonly nonWslOnly?: boolean;
+  readonly useUnwrappedDb?: boolean;
+}
+
+export const SHELL_BODY_BLOCK_RULES: readonly ShellBodyBlockRule[] = [
+  { re: WATCH_REGEX, fastRe: /\bwatch\b/i, hint: "You passed 'watch' inside {label}.", detail: 'Continuous watch commands will hang indefinitely.' },
+  { re: TAIL_F_REGEX, fastRe: /\btail\b/i, hint: "You passed 'tail -f' inside {label}." },
+  { re: JOURNALCTL_FOLLOW_REGEX, fastRe: /journalctl/i, hint: "'journalctl -f' runs indefinitely. Blocking execution." },
+  { re: DOCKER_LOGS_REGEX, fastRe: /\blogs\b/i, hint: "'docker logs -f' runs indefinitely. Blocking execution." },
+  { re: NODE_WATCH_REGEX, fastRe: /--watch/i, hint: 'Node watch mode runs indefinitely. Blocking execution.' },
+  { re: WATCH_TOOL_REGEX, fastRe: /\b(?:nodemon|ts-node-dev)\b/i, hint: 'Node watch mode runs indefinitely. Blocking execution.' },
+  { re: TSX_WATCH_REGEX, fastRe: /\btsx\b/i, hint: 'Node watch mode runs indefinitely. Blocking execution.' },
+  { re: PM2_INTERACTIVE_REGEX, fastRe: /\bpm2\b/i, hint: "'pm2' is interactive/runs indefinitely. Blocking execution." },
+  { re: BUN_REPL_REGEX, fastRe: /\brepl\b/i, hint: "'bun repl' is interactive and will hang indefinitely. Blocking execution." },
+  { re: CMD_PAUSE_REGEX, fastRe: /\bpause\b/i, hint: "'pause' in cmd waits for a keypress and will hang indefinitely. Blocking execution." },
+  { re: PWSH_NO_EXIT_REGEX, fastRe: /-noexit\b/i, hint: 'PowerShell -NoExit or UI cmdlets will hang headlessly. Blocking execution.', nonWslOnly: true },
+  { re: PWSH_UI_REGEX, fastRe: /(?:get-credential|show-command|out-gridview|read-host|promptforchoice)/i, hint: 'PowerShell -NoExit or UI cmdlets will hang headlessly. Blocking execution.', nonWslOnly: true },
+  { re: INLINE_SHELL_REGEX, fastRe: /\b(?:pwsh|powershell|bash|sh|cmd|wsl)\b/i, hint: 'You attempted to run an inline shell command inside an eval/script payload. This is an agent hallucination.', detail: 'Please use the proper execution payloads (type: "command" or type: "eval" with target: "wsl2") instead of nesting shell wrappers.', nonWslOnly: true },
+  { re: IMPLICIT_PWSH_REGEX, fastRe: /\b(?:pwsh|powershell)\b/i, hint: 'You attempted to run an inline shell command implicitly via powershell.', detail: 'This bypasses the agent-exec robustness interceptors and risks hanging the process.', nonWslOnly: true, useUnwrappedDb: true },
+];
 
 

@@ -5,6 +5,11 @@ import { findPatternExprIndex } from './command-utils.js';
 import { resolveEvalExecutionTarget } from './eval-healer.js';
 import {
   CANDIDATE_EXTENSIONS,
+  CANDIDATE_EXTENSION_SET,
+  JS_MODULE_EXTS,
+  TS_MODULE_EXTS,
+  altModuleExtensions,
+  cachedDirentMap,
   createPathProbeCache,
   formatHealedPath,
   isDirectoryPath,
@@ -138,6 +143,13 @@ function healSearchDirectory(args: string[], base: string, index: number, arg: s
 
 function healAddedExtension(args: string[], index: number, arg: string, resolved: string, hadTrailingSlash: boolean, cwd: string, isWslPath: boolean, isSearchOrListTool: boolean, skip: ReadonlySet<number>, syncArgs: () => void, duplicateIndices?: Set<number>, cache?: PathProbeCache, resolvedArgs?: string[], resolvedCounts?: Map<string, number>): 'healed' | 'blocked' | 'none' {
   const cleanResolved = resolved.replace(/[\\/]+$/, '');
+  const existingExt = path.extname(cleanResolved).toLowerCase();
+  if (existingExt.length > 0 && (CANDIDATE_EXTENSION_SET.has(existingExt) || JS_MODULE_EXTS.has(existingExt) || TS_MODULE_EXTS.has(existingExt))) {
+    return 'none';
+  }
+  const parentDir = path.dirname(cleanResolved);
+  if (cache !== undefined && statPathKind(parentDir, cache) !== 'dir') return 'none';
+  if (cache !== undefined) cachedDirentMap(parentDir, cache);
   for (const ext of CANDIDATE_EXTENSIONS) {
     if (hadTrailingSlash && !CODE_MODULE_EXTENSIONS.has(ext)) continue;
     const candidate = cleanResolved + ext;
@@ -152,6 +164,27 @@ function healAddedExtension(args: string[], index: number, arg: string, resolved
     }
     syncArgs();
     logPathHeal(`Path '${arg}' not found on disk, but '${healedArg}' exists.`, `Auto-correcting path to '${healedArg}'... (Frictionless Recovery)`);
+    return 'healed';
+  }
+  return 'none';
+}
+
+function healSwappedExtension(args: string[], index: number, arg: string, resolved: string, hadTrailingSlash: boolean, cwd: string, isWslPath: boolean, isSearchOrListTool: boolean, skip: ReadonlySet<number>, syncArgs: () => void, duplicateIndices?: Set<number>, cache?: PathProbeCache, resolvedArgs?: string[], resolvedCounts?: Map<string, number>): 'healed' | 'blocked' | 'none' {
+  if (hadTrailingSlash) return 'none';
+  const baseExt = path.extname(resolved).toLowerCase();
+  const alts = altModuleExtensions(baseExt);
+  if (alts === null) return 'none';
+  for (const altExt of alts) {
+    const candidate = resolved.slice(0, -baseExt.length) + altExt;
+    if (!isFilePath(candidate, cache)) continue;
+    const healedArg = formatHealedPath(arg, candidate, cwd, isWslPath);
+    const outcome = applyHeal(args, index, healedArg, cwd, skip, resolvedArgs, resolvedCounts);
+    if (outcome !== 'healed') {
+      if (outcome === 'duplicate' && isSearchOrListTool && duplicateIndices !== undefined) duplicateIndices.add(index);
+      return 'blocked';
+    }
+    syncArgs();
+    logPathHeal(`File '${arg}' not found on disk, but '${healedArg}' exists.`, `Auto-correcting path to '${healedArg}'... (Frictionless Recovery)`);
     return 'healed';
   }
   return 'none';
@@ -219,8 +252,8 @@ function healFileToolArgs(args: string[], base: string, cwd: string, skip: Set<n
   const grepHasRecurse = isGrepTool && hasGrepRecurse(args);
   const isSearchOrListTool = SEARCH_OR_LIST.has(base);
   const duplicateIndices = new Set<number>();
-  const resolvedArgs = buildResolvedArgArray(args, cwd);
-  const resolvedCounts = buildResolvedArgCounts(resolvedArgs, skip);
+  let resolvedArgs: string[] | undefined;
+  let resolvedCounts: Map<string, number> | undefined;
   for (let index = 0; index < args.length; index += 1) {
     if (skip.has(index)) continue;
     const arg = args[index];
@@ -238,6 +271,10 @@ function healFileToolArgs(args: string[], base: string, cwd: string, skip: Set<n
       }
       continue;
     }
+    if (resolvedArgs === undefined || resolvedCounts === undefined) {
+      resolvedArgs = buildResolvedArgArray(args, cwd);
+      resolvedCounts = buildResolvedArgCounts(resolvedArgs, skip);
+    }
     if (MULTI_TARGET_FILE_TOOLS.has(base) && trySplitMultiTargetArg(args, resolvedArgs, resolvedCounts, skip, index, arg, cwd, syncArgs, probeCache)) {
       index -= 1;
       continue;
@@ -249,6 +286,8 @@ function healFileToolArgs(args: string[], base: string, cwd: string, skip: Set<n
     }
     const extensionResult = healAddedExtension(args, index, arg, resolved, hadTrailingSlash, cwd, isWslPath, isSearchOrListTool, skip, syncArgs, duplicateIndices, probeCache, resolvedArgs, resolvedCounts);
     if (extensionResult !== 'none') continue;
+    const swappedResult = healSwappedExtension(args, index, arg, resolved, hadTrailingSlash, cwd, isWslPath, isSearchOrListTool, skip, syncArgs, duplicateIndices, probeCache, resolvedArgs, resolvedCounts);
+    if (swappedResult !== 'none') continue;
     if (healNeighborArg(args, base, index, arg, rawPath, resolved, hadTrailingSlash, cwd, isWslPath, skip, syncArgs, duplicateIndices, probeCache, resolvedArgs, grepHasRecurse, resolvedCounts)) {
       pendingGrepRecurse = true;
     }

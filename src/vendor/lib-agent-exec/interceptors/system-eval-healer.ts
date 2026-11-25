@@ -31,6 +31,8 @@ function quoteShellWord(word: string): string {
   return `"${word.replace(/["\\$`]/g, (ch) => `\\${ch}`)}"`;
 }
 
+const EVAL_SHELL_FIRST_TOK_RE = /^(?:["'`])?([^\s"'`;|&()]+)/;
+
 export function healEvalPayload(payload: ExecPayload, baseCwd?: string): void {
   if (payload.type !== 'eval' || typeof payload.code !== 'string') return;
   const resolvedCwd = resolveEvalBaseCwd(payload, baseCwd);
@@ -38,14 +40,40 @@ export function healEvalPayload(payload: ExecPayload, baseCwd?: string): void {
   let cachedSplit: SplitSegment | undefined;
   const getSplit = (code: string): SplitSegment =>
     code === cachedSrc && cachedSplit !== undefined ? cachedSplit : (cachedSplit = splitFirstShellSegment(cachedSrc = code));
-  healEvalToolAliases(payload, payload.code.trim(), resolvedCwd);
-  healGitInspectEval(payload, payload.code, resolvedCwd, getSplit);
-  healFindMissingName(payload, payload.code, getSplit);
-  healBroadFindEval(payload, getSplit);
-  unbundleQuotedSearchFlags(payload);
-  healUnquotedRgPattern(payload, resolvedCwd, getSplit);
-  healEvalGrepSegment(payload, resolvedCwd, getSplit);
-  healEvalRgSegment(payload, resolvedCwd, getSplit);
+  const trimmedCode = payload.code.trim();
+  healEvalToolAliases(payload, trimmedCode, resolvedCwd);
+  const { firstSegment } = getSplit(payload.code);
+  const firstMatch = EVAL_SHELL_FIRST_TOK_RE.exec(firstSegment.trimStart());
+  const firstTok = firstMatch?.[1] !== undefined
+    ? path.basename(firstMatch[1].replace(/\\/g, '/')).toLowerCase().replace(/\.(?:exe|cmd|bat)$/i, '')
+    : '';
+  switch (firstTok) {
+    case 'git':
+      healGitInspectEval(payload, payload.code, resolvedCwd, getSplit);
+      break;
+    case 'find':
+      healFindMissingName(payload, payload.code, getSplit);
+      healBroadFindEval(payload, getSplit);
+      break;
+    case 'rg':
+      unbundleQuotedSearchFlags(payload);
+      healUnquotedRgPattern(payload, resolvedCwd, getSplit);
+      healEvalRgSegment(payload, resolvedCwd, getSplit);
+      break;
+    case 'grep':
+    case 'egrep':
+    case 'fgrep':
+      unbundleQuotedSearchFlags(payload);
+      healEvalGrepSegment(payload, resolvedCwd, getSplit);
+      break;
+    default:
+      if (payload.code.includes('grep') || payload.code.includes('rg')) {
+        unbundleQuotedSearchFlags(payload);
+        healEvalGrepSegment(payload, resolvedCwd, getSplit);
+        healEvalRgSegment(payload, resolvedCwd, getSplit);
+      }
+      break;
+  }
   blockNativeEvalTools(payload.code.trim());
 }
 

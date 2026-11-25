@@ -5,6 +5,9 @@ function hasKey<K extends PropertyKey>(obj: object, key: K): obj is Record<K, un
 
 function safeGet(obj: unknown, path: string): unknown {
   if (!path) return obj;
+  if (!path.includes('.')) {
+    return typeof obj === 'object' && obj !== null && hasKey(obj, path) ? obj[path] : undefined;
+  }
   let current = obj;
   for (const key of path.split('.')) {
     if (typeof current === 'object' && current !== null && hasKey(current, key)) {
@@ -77,6 +80,7 @@ function replaceAllPlaceholdersSinglePass(
 }
 
 function substituteTemplateString(node: string, integrationContext: unknown, vars: Record<string, unknown>): unknown {
+  if (!node.includes('{{')) return node;
   if (node === '{{envelope.data}}') return safeGet(vars['envData'], 'data') ?? null;
   if (node === '{{envelope.status}}') return safeGet(vars['envData'], 'status') ?? null;
   if (node === '{{stdout}}') return vars['stdout'] ?? '';
@@ -101,8 +105,10 @@ function walkTemplateNode(node: unknown, integrationContext: unknown, vars: Reco
   if (node !== null && typeof node === 'object') {
     const out: Record<string, unknown> = {};
     Object.setPrototypeOf(out, null);
-    for (const [k, v] of Object.entries(node)) {
-      out[k] = walkTemplateNode(v, integrationContext, vars);
+    for (const k of Object.keys(node)) {
+      if (hasKey(node, k)) {
+        out[k] = walkTemplateNode(node[k], integrationContext, vars);
+      }
     }
     return out;
   }
@@ -113,12 +119,53 @@ function renderFallbackTemplate(templateStr: string, integrationContext: unknown
   return replaceAllPlaceholdersSinglePass(templateStr, integrationContext, vars, true);
 }
 
+function hasUnquotedPlaceholderOrNonJson(str: string): boolean {
+  let i = 0;
+  while (i < str.length && (str[i] === ' ' || str[i] === '\t' || str[i] === '\r' || str[i] === '\n')) i += 1;
+  const first = str[i];
+  if (first !== '{' && first !== '[') return true;
+  let inString = false;
+  let escape = false;
+  for (; i < str.length; i += 1) {
+    const ch = str[i];
+    if (escape) { escape = false; continue; }
+    if (inString) {
+      if (ch === '\\') escape = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') { inString = true; continue; }
+    if (ch === '{' && str[i + 1] === '{') return true;
+  }
+  return false;
+}
+
+const TEMPLATE_AST_FALLBACK = Symbol('TEMPLATE_AST_FALLBACK');
+const MAX_TEMPLATE_AST_CACHE = 32;
+const templateAstCache = new Map<string, unknown>();
+
+function getParsedTemplateAst(templateStr: string): unknown {
+  if (templateAstCache.has(templateStr)) {
+    return templateAstCache.get(templateStr);
+  }
+  let parsed: unknown = TEMPLATE_AST_FALLBACK;
+  if (!hasUnquotedPlaceholderOrNonJson(templateStr)) {
+    try {
+      parsed = JSON.parse(templateStr);
+    } catch {
+      parsed = TEMPLATE_AST_FALLBACK;
+    }
+  }
+  if (templateAstCache.size >= MAX_TEMPLATE_AST_CACHE) templateAstCache.clear();
+  templateAstCache.set(templateStr, parsed);
+  return parsed;
+}
+
 export function renderWebhookTemplate(templateStr: string, integrationContext: unknown, vars: Record<string, unknown>): string {
-  try {
-    const obj: unknown = JSON.parse(templateStr);
-    return JSON.stringify(walkTemplateNode(obj, integrationContext, vars));
-  } catch {
+  const ast = getParsedTemplateAst(templateStr);
+  if (ast === TEMPLATE_AST_FALLBACK) {
     return renderFallbackTemplate(templateStr, integrationContext, vars);
   }
+  return JSON.stringify(walkTemplateNode(ast, integrationContext, vars));
 }
 

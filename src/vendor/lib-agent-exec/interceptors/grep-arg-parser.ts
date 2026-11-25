@@ -208,8 +208,6 @@ function scanGrepSearchFlags(normalizedArgs: string[]): GrepScanState {
 function isGrepParsePathLike(value: string, cwd?: string, kindCache?: Map<string, 'dir' | 'file' | 'none'>): boolean {
   if (!value || value.length === 0) return false;
   const clean = value.trim();
-  const cachedKind = kindCache?.get(clean);
-  if (cachedKind !== undefined) return cachedKind === 'dir';
   if (hasUriOrNonDriveColon(clean)) return false;
   if (/^[a-zA-Z]:[/\\]/.test(clean)) return true;
   if (/[()*+?[\]^$|{}]/.test(clean) || hasBackslashRegexEscape(clean, cwd, kindCache) || clean.includes('|')) {

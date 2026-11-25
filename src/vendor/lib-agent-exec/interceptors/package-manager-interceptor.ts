@@ -213,13 +213,22 @@ function hasTestRunnerInvocation(subCmd: string | undefined, nonFlagArgs: readon
   return (subCmd === 'exec' || subCmd === 'run') && nonFlagArgs[1] !== undefined && TEST_RUNNER_ARG_RE.test(nonFlagArgs[1]);
 }
 
-function handleCoreJsPm(ctx: ExecutionContext, rawCmd: string, args: string[], projectDir: string, preResolvedHostDir?: string): void {
-  const { cmdBasename, isYarn, isPnpm, hostEffectiveDir } = rewriteJsPackageManager(ctx, rawCmd, args, projectDir, preResolvedHostDir);
+function handleCoreJsPm(
+  ctx: ExecutionContext,
+  rawCmd: string,
+  args: string[],
+  projectDir: string,
+  preResolvedHostDir?: string,
+  isAgentExecSelfCall = false,
+): void {
+  const { cmdBasename, isYarn, isPnpm, hostEffectiveDir, nonFlagArgs: rewrittenNonFlagArgs, firstPosIdx: rewrittenFirstPosIdx } = rewriteJsPackageManager(ctx, rawCmd, args, projectDir, preResolvedHostDir);
   ctx.envOverrides['CI'] = '1';
   ctx.envOverrides['PNPM_INTERACTIVE'] = 'false';
 
   const isYarnOrPnpm = isYarn || isPnpm || cmdBasename.includes('yarn') || cmdBasename.includes('pnpm');
-  const { positionals: initialPositionals, firstPosIdx } = getCorePmPositionals(cmdBasename, args);
+  const { positionals: initialPositionals, firstPosIdx } = (!cmdBasename.startsWith('bun') && (rawCmd.startsWith('npm') || isYarn || isPnpm))
+    ? { positionals: rewrittenNonFlagArgs, firstPosIdx: rewrittenFirstPosIdx }
+    : getCorePmPositionals(cmdBasename, args);
   stripScopedInteractiveFlags(args, cmdBasename, isYarnOrPnpm, ctx, initialPositionals);
 
   const nonFlagArgs = initialPositionals;
@@ -241,15 +250,22 @@ function handleCoreJsPm(ctx: ExecutionContext, rawCmd: string, args: string[], p
     pushFlagBeforeDoubleDash(args, '-y');
     syncPmPayloadArgs(ctx, args);
     console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into ${cmdBasename} ${subCmd} command to prevent prompt hanging.... (Frictionless Recovery)`);
-  }
-  if (subCmd !== undefined && PM_INSTALL_UPGRADE_SET.has(subCmd) && cmdBasename.startsWith('npm')) {
+  } else if (subCmd !== undefined && PM_INSTALL_UPGRADE_SET.has(subCmd) && cmdBasename.startsWith('npm')) {
     let addedNpmFlag = false;
-    const npmPreDd = preDashSlice(args);
-    if (!npmPreDd.includes('--no-fund')) { pushFlagBeforeDoubleDash(args, '--no-fund'); addedNpmFlag = true; }
-    if (!npmPreDd.includes('--no-audit')) { pushFlagBeforeDoubleDash(args, '--no-audit'); addedNpmFlag = true; }
+    if (!preDd.includes('--no-fund')) { pushFlagBeforeDoubleDash(args, '--no-fund'); addedNpmFlag = true; }
+    if (!preDd.includes('--no-audit')) { pushFlagBeforeDoubleDash(args, '--no-audit'); addedNpmFlag = true; }
     if (addedNpmFlag) syncPmPayloadArgs(ctx, args);
   }
-  if (args.some(a => path.basename(a).toLowerCase() === 'agent-exec.ts')) return;
+  if (isAgentExecSelfCall) return;
+
+  if (subCmd !== undefined && PM_PUBLISH_AUTH_SET.has(subCmd)) {
+    const envObj = ctx.payload.env;
+    const hasPublishToken = Boolean(envObj?.['NPM_TOKEN'] || envObj?.['NODE_AUTH_TOKEN'] || process.env['NPM_TOKEN'] || process.env['NODE_AUTH_TOKEN']);
+    if (!(subCmd === 'publish' && hasPublishToken)) {
+      console.error(`\n   💡 AGENT HINT: '${cmdBasename} ${subCmd}' may be highly interactive (e.g., OTP prompts, auth) and will hang. Please configure token-based authentication non-interactively.\n${AUTONOMOUS_HEALING_MSG}`);
+      process.exit(1);
+    }
+  }
 
   if (hasTestRunnerInvocation(subCmd, nonFlagArgs)) {
     splitJoinedTestTargetArgs(ctx, args);
@@ -267,20 +283,7 @@ function handleCoreJsPm(ctx: ExecutionContext, rawCmd: string, args: string[], p
   const subCmdLower = subCmd !== undefined ? subCmd.toLowerCase() : (isYarn ? 'install' : '');
   const isPackageResolution = PM_PKG_RESOLUTION_SET.has(subCmdLower);
   const targetScript = (subCmd === 'run' || subCmd === 'exec') ? nonFlagArgs[1] : subCmd;
-  applyPackageManagerTimeouts(ctx, cmdBasename, args, isPackageResolution, targetScript);
-
-  if (subCmd !== undefined && PM_PUBLISH_AUTH_SET.has(subCmd)) {
-    const hasPublishToken = Boolean(
-      ctx.payload.env?.['NPM_TOKEN'] ||
-      ctx.payload.env?.['NODE_AUTH_TOKEN'] ||
-      process.env['NPM_TOKEN'] ||
-      process.env['NODE_AUTH_TOKEN']
-    );
-    if (!(subCmd === 'publish' && hasPublishToken)) {
-      console.error(`\n   💡 AGENT HINT: '${cmdBasename} ${subCmd}' may be highly interactive (e.g., OTP prompts, auth) and will hang. Please configure token-based authentication non-interactively.\n${AUTONOMOUS_HEALING_MSG}`);
-      process.exit(1);
-    }
-  }
+  applyPackageManagerTimeouts(ctx, cmdBasename, args, isPackageResolution, targetScript, subCmd, hostEffectiveDir);
 }
 
 const RUNNER_VALUE_FLAGS = new Set(['-p', '--package', '-c', '--call', '--userconfig', '--cwd']);
@@ -374,15 +377,14 @@ function handleRunnerPm(ctx: ExecutionContext, cmdBasename: string, args: string
     }
     ctx.envOverrides['CI'] = '1';
     const tsxStartIdx = prefixFlags.length + 2;
-    rewriteTsxInvocation(ctx, 'tsx', args, tsxStartIdx, preResolvedHostDir ?? toHostFsPathIfWin32(resolvePackageProjectDir(args, projectDir)));
-    applyPackageManagerTimeouts(ctx, ctx.cmdBasename, args, false, 'tsx');
+    const resolvedHostDir = preResolvedHostDir ?? toHostFsPathIfWin32(resolvePackageProjectDir(args, projectDir));
+    rewriteTsxInvocation(ctx, 'tsx', args, tsxStartIdx, resolvedHostDir);
+    applyPackageManagerTimeouts(ctx, ctx.cmdBasename, args, false, 'tsx', 'exec', resolvedHostDir);
     console.error(`\n   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'npx tsx' to 'pnpm exec tsx' to prevent interactive installation prompts... (Frictionless Recovery)`);
     return;
   }
   ctx.envOverrides['CI'] = '1';
-  if (runnerTarget !== undefined && TEST_RUNNER_ARG_RE.test(runnerTarget)) {
-    splitJoinedTestTargetArgs(ctx, args);
-  }
+  if (runnerTarget !== undefined && TEST_RUNNER_ARG_RE.test(runnerTarget)) splitJoinedTestTargetArgs(ctx, args);
   applyPackageManagerTimeouts(ctx, cmdBasename, args, false, undefined);
   const runnerPreDd = preDashSlice(args);
   const npxOwnFlags = firstNonFlagIdx !== -1 ? args.slice(0, firstNonFlagIdx) : runnerPreDd;
@@ -417,21 +419,25 @@ export function packageManagerInterceptor(ctx: ExecutionContext): void {
       : (ctx.cwd !== undefined && ctx.cwd.length > 0 ? path.resolve(ctx.cwd) : process.cwd());
 
   let targetProjectDir: string | undefined;
+  let isAgentExecSelfCall = false;
   if (ALL_JS_PM_CMDS.has(cmdBasename)) {
     targetProjectDir = toHostFsPathIfWin32(resolvePackageProjectDir(args, projectDir));
-    healMissingAgentScriptArgs(args, targetProjectDir, ctx.payload);
+    isAgentExecSelfCall = healMissingAgentScriptArgs(args, targetProjectDir, ctx.payload);
     if (tryAccelerateCommitForPm(ctx, cmdBasename, args, targetProjectDir)) return;
   }
 
   if (hasPackageManagerHelpFlag(args, cmdBasename)) return;
 
-  applySystemPackageFlags(ctx, cmdBasename, args, envOverrides);
-
   if (CORE_JS_PM_CMDS.has(cmdBasename)) {
-    handleCoreJsPm(ctx, cmdBasename, args, projectDir, targetProjectDir);
-  } else if (RUNNER_CMDS.has(cmdBasename)) {
-    handleRunnerPm(ctx, cmdBasename, args, projectDir, targetProjectDir);
+    handleCoreJsPm(ctx, cmdBasename, args, projectDir, targetProjectDir, isAgentExecSelfCall);
+    return;
   }
+  if (RUNNER_CMDS.has(cmdBasename)) {
+    handleRunnerPm(ctx, cmdBasename, args, projectDir, targetProjectDir);
+    return;
+  }
+
+  applySystemPackageFlags(ctx, cmdBasename, args, envOverrides);
 
   if (cmdBasename === 'corepack' || cmdBasename === 'corepack.cmd' || cmdBasename === 'corepack.exe') {
     envOverrides['COREPACK_ENABLE_DOWNLOAD_PROMPT'] = '0';

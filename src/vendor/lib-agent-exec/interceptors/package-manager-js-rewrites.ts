@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { convertToWindowsPath } from '../command-utils.js';
 import { type ExecutionContext } from './types.js';
-import { findFirstPkgSubcmdIndex, getPkgNonFlagArgs } from './utils.js';
+import { scanPkgPositionals } from './utils.js';
 
 const LOCKFILE_DIR_FLAGS = new Set(['--dir', '-C', '--cwd', '--prefix']);
 const NON_DIR_PKG_VALUE_FLAGS = new Set([
@@ -130,6 +130,26 @@ function toHostFsPath(p: string): string {
   return process.platform === 'win32' && MNT_DRIVE_RE.test(p) ? convertToWindowsPath(p) : p;
 }
 
+const BUN_LOCK_CACHE_TTL_MS = 2000;
+const MAX_BUN_LOCK_CACHE_SIZE = 64;
+const BUN_LOCK_CACHE = new Map<string, { value: boolean; ts: number }>();
+
+function isBunLockProject(hostEffectiveDir: string): boolean {
+  const bypassCache = process.env['BENCHMARK'] !== 'true' && (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test');
+  const cacheKey = process.platform === 'win32' ? hostEffectiveDir.toLowerCase() : hostEffectiveDir;
+  if (!bypassCache) {
+    const hit = BUN_LOCK_CACHE.get(cacheKey);
+    if (hit !== undefined && Date.now() - hit.ts < BUN_LOCK_CACHE_TTL_MS) return hit.value;
+  }
+  // [INVARIANT]: Detect both modern text lockfile ('bun.lock') and legacy binary lockfile ('bun.lockb').
+  const value = fs.existsSync(path.join(hostEffectiveDir, 'bun.lock')) || fs.existsSync(path.join(hostEffectiveDir, 'bun.lockb'));
+  if (!bypassCache) {
+    if (BUN_LOCK_CACHE.size >= MAX_BUN_LOCK_CACHE_SIZE) BUN_LOCK_CACHE.clear();
+    BUN_LOCK_CACHE.set(cacheKey, { value, ts: Date.now() });
+  }
+  return value;
+}
+
 export function rewriteJsPackageManager(
   ctx: ExecutionContext,
   cmdBasename: string,
@@ -153,12 +173,13 @@ export function rewriteJsPackageManager(
       firstPosIdx: preFirstPosIdx ?? -1,
     };
   }
-  // [INVARIANT]: Detect both modern text lockfile ('bun.lock') and legacy binary lockfile ('bun.lockb').
-  const isBunProject = fs.existsSync(path.join(hostEffectiveDir, 'bun.lock')) || fs.existsSync(path.join(hostEffectiveDir, 'bun.lockb'));
+  const isBunProject = isBunLockProject(hostEffectiveDir);
 
   let nextCmd = cmdBasename;
-  const nonFlagArgs = preNonFlagArgs ?? getPkgNonFlagArgs(args);
-  const firstPosIdx = preFirstPosIdx ?? findFirstPkgSubcmdIndex(args);
+  const scanned = (preNonFlagArgs !== undefined && preFirstPosIdx !== undefined)
+    ? { nonFlagArgs: preNonFlagArgs, firstPosIdx: preFirstPosIdx }
+    : scanPkgPositionals(args);
+  const { nonFlagArgs, firstPosIdx } = scanned;
   const subCmd = nonFlagArgs[0];
 
   if (!isBunProject && (isNpm || isYarn)) {
@@ -215,7 +236,7 @@ export function stripScopedInteractiveFlags(
   ctx?: ExecutionContext,
   preNonFlagArgs?: readonly string[],
 ): void {
-  const nonFlagArgs = preNonFlagArgs ?? getPkgNonFlagArgs(args);
+  const nonFlagArgs = preNonFlagArgs ?? scanPkgPositionals(args).nonFlagArgs;
   const subCmd = nonFlagArgs[0]?.toLowerCase() ?? '';
   if (!INTERACTIVE_STRIP_SUBCMDS.has(subCmd)) return;
 
@@ -228,15 +249,18 @@ export function stripScopedInteractiveFlags(
     }
   }
 
-  let changed = false;
-  const rewritten: string[] = [];
+  let rewritten: string[] | null = null;
   for (let i = 0; i < stopIdx; i++) {
     const orig = args[i] ?? '';
     const next = stripInteractiveArg(orig, isYarnOrPnpm);
-    if (next !== orig) changed = true;
-    if (next !== null) rewritten.push(next);
+    if (next !== orig) {
+      rewritten ??= args.slice(0, i);
+      if (next !== null) rewritten.push(next);
+    } else {
+      rewritten?.push(orig);
+    }
   }
-  if (!changed) return;
+  if (rewritten === null) return;
 
   args.splice(0, stopIdx, ...rewritten);
   if (ctx?.payload.type === 'command') ctx.payload.args = args;

@@ -85,27 +85,29 @@ function splitUnquotedOperators(segment: string, op: '||' | '&&' | '|', isWindow
 }
 
 function stripUnquotedHashComments(rawScript: string, isWindowsShell = false): string {
+  if (!rawScript.includes('#')) return rawScript;
   let out = '';
+  let lastCopied = 0;
   let quote: '"' | "'" | null = null;
   let escape = false;
   for (let i = 0; i < rawScript.length; i++) {
     const ch = rawScript[i];
     if (ch === undefined) continue;
-    if (escape) { out += ch; escape = false; continue; }
-    if (!isWindowsShell && ch === '\\' && quote !== "'") { out += ch; escape = true; continue; }
-    if ((ch === '"' || ch === "'") && quote === null) { quote = ch; out += ch; continue; }
-    if (ch === quote) { quote = null; out += ch; continue; }
+    if (escape) { escape = false; continue; }
+    if (!isWindowsShell && ch === '\\' && quote !== "'") { escape = true; continue; }
+    if ((ch === '"' || ch === "'") && quote === null) { quote = ch; continue; }
+    if (ch === quote) { quote = null; continue; }
     if (quote === null && ch === '#') {
       const prev = i === 0 ? '\n' : (rawScript[i - 1] ?? '');
       if (i === 0 || /[\s;|&()]/.test(prev)) {
+        out += rawScript.slice(lastCopied, i);
         while (i < rawScript.length && rawScript[i] !== '\n') i++;
-        if (rawScript[i] === '\n') out += '\n';
+        lastCopied = rawScript[i] === '\n' ? i : rawScript.length;
         continue;
       }
     }
-    out += ch;
   }
-  return out;
+  return lastCopied === 0 ? rawScript : out + rawScript.slice(lastCopied);
 }
 
 const PRIOR_EARLY_EXIT_RE = /\b(?:set\s+(?:-[a-zA-Z]*[eu]|-o\s+(?:errexit|pipefail|nounset))|exit|return|throw)\b|\$ErrorActionPreference\s*=\s*['"]?Stop['"]?/i;

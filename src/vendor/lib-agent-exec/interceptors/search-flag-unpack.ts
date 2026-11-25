@@ -32,6 +32,16 @@ function unpackBundledArg(arg: string, shortBase: 'rg' | 'grep', baseFlags: Read
 }
 
 export function unbundleSearchCommandArgs(ctx: ExecutionContext): boolean {
+  let hasCandidate = false;
+  for (let i = 0; i < ctx.args.length; i++) {
+    const a = ctx.args[i];
+    if (a === '--') break;
+    if (a !== undefined && a.startsWith('-') && a.includes(' ')) {
+      hasCandidate = true;
+      break;
+    }
+  }
+  if (!hasCandidate) return false;
   const unpackedArgs: string[] = [];
   const baseRaw = path.basename(ctx.cmdBasename).toLowerCase().replace(/\.exe$/, '');
   const shortBase = baseRaw === 'rg' || baseRaw === 'ripgrep' ? 'rg' : 'grep';

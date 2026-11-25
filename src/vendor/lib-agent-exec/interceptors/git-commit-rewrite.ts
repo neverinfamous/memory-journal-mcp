@@ -29,6 +29,14 @@ function isSameResolvedPath(a: string, b: string): boolean {
   return process.platform === 'win32' ? normA.toLowerCase() === normB.toLowerCase() : normA === normB;
 }
 
+const BUNDLED_COMMIT_FALLBACKS: readonly string[] = [
+  path.resolve(COMMIT_DIR, '../../commit.ts'),
+  path.resolve(COMMIT_DIR, '../../scripts/commit.ts'),
+  path.resolve(COMMIT_DIR, '../../commit/commit.ts'),
+  path.resolve(COMMIT_DIR, '../../commit/commit.js'),
+  path.resolve(COMMIT_DIR, '../commit/commit.js'),
+];
+
 function findAncestorRepoCommitScript(startDir: string): string | null {
   let current = path.resolve(startDir);
   for (let depth = 0; depth < MAX_ANCESTOR_WALK_DEPTH; depth++) {
@@ -62,29 +70,40 @@ function resolveCommitScript(targetCwd: string, rawCwd: string, spawnCwd: string
   const localScriptsDir = path.join(hostTarget, 'scripts');
   const localScriptsPath = path.join(localScriptsDir, 'commit.ts');
   const sameAsSpawnCwd = isSameResolvedPath(hostTarget, hostSpawn);
-  if (isNonSymlinkDir(localAgentsDir) && isNonSymlinkDir(localAgentsScriptsDir) && isRegularNonSymlinkFile(localAgentPath)) {
+  const hostHasAgents = isNonSymlinkDir(localAgentsDir);
+  if (hostHasAgents && isNonSymlinkDir(localAgentsScriptsDir) && isRegularNonSymlinkFile(localAgentPath)) {
     return sameAsSpawnCwd ? './.agents/scripts/commit.ts' : localAgentPath;
   }
   if (isNonSymlinkDir(localScriptsDir) && isRegularNonSymlinkFile(localScriptsPath)) {
     return sameAsSpawnCwd ? './scripts/commit.ts' : localScriptsPath;
   }
   const searchDirs: string[] = [];
+  const seenDirs = new Set<string>();
   const rawSearchDirs = hostExtra !== undefined ? [hostTarget, hostRaw, hostSpawn, hostExtra] : [hostTarget, hostRaw, hostSpawn];
   for (const dir of rawSearchDirs) {
-    if (!searchDirs.some((seen) => isSameResolvedPath(seen, dir))) searchDirs.push(dir);
+    const norm = path.resolve(dir);
+    const key = process.platform === 'win32' ? norm.toLowerCase() : norm;
+    if (!seenDirs.has(key)) {
+      seenDirs.add(key);
+      searchDirs.push(norm);
+    }
   }
+  const hostTargetNorm = path.resolve(hostTarget);
+  const hostTargetKey = process.platform === 'win32' ? hostTargetNorm.toLowerCase() : hostTargetNorm;
   for (const dir of searchDirs) {
+    const key = process.platform === 'win32' ? dir.toLowerCase() : dir;
+    if (key === hostTargetKey) {
+      if (fs.lstatSync(path.join(dir, '.git'), { throwIfNoEntry: false }) !== undefined) continue;
+      const parent = path.dirname(dir);
+      if (parent === dir) continue;
+      const found = (hostHasAgents ? null : findEcosystemScript(parent, 'commit.ts')) || findAncestorRepoCommitScript(parent);
+      if (found) return found;
+      continue;
+    }
     const found = findEcosystemScript(dir, 'commit.ts') || findAncestorRepoCommitScript(dir);
     if (found) return found;
   }
-  const bundledFallbacks = [
-    path.resolve(COMMIT_DIR, '../../commit.ts'),
-    path.resolve(COMMIT_DIR, '../../scripts/commit.ts'),
-    path.resolve(COMMIT_DIR, '../../commit/commit.ts'),
-    path.resolve(COMMIT_DIR, '../../commit/commit.js'),
-    path.resolve(COMMIT_DIR, '../commit/commit.js'),
-  ];
-  for (const candidate of bundledFallbacks) {
+  for (const candidate of BUNDLED_COMMIT_FALLBACKS) {
     if (isRegularNonSymlinkFile(candidate)) return candidate;
   }
   return null;

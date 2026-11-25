@@ -99,45 +99,45 @@ export function stripDockerTtyFlags(
   let stopStripping = false;
   let seenRunOrExec = false;
   let expectFlagValue = false;
-  const newArgs: string[] = [];
+  let newArgs: string[] | null = null;
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined) continue;
-    if (stopStripping) { newArgs.push(arg); continue; }
+    if (stopStripping) { newArgs?.push(arg); continue; }
     if (!seenRunOrExec) {
       if (runExecIdx !== undefined ? i === runExecIdx : (arg === 'run' || arg === 'exec')) seenRunOrExec = true;
-      newArgs.push(arg);
+      newArgs?.push(arg);
       continue;
     }
-    if (expectFlagValue) { expectFlagValue = false; newArgs.push(arg); continue; }
-    if (arg === '--' || !arg.startsWith('-')) { stopStripping = true; newArgs.push(arg); continue; }
-    if (DOCKER_VALUE_FLAG_SET.has(arg) || (arg.length === 2 && DOCKER_SHORT_VALUE_FLAG_SET.has(arg))) { expectFlagValue = true; newArgs.push(arg); continue; }
-    if (arg.length > 2 && DOCKER_SHORT_VALUE_FLAG_SET.has(arg.slice(0, 2))) { newArgs.push(arg); continue; }
+    if (expectFlagValue) { expectFlagValue = false; newArgs?.push(arg); continue; }
+    if (arg === '--' || !arg.startsWith('-')) { stopStripping = true; newArgs?.push(arg); continue; }
+    if (DOCKER_VALUE_FLAG_SET.has(arg) || (arg.length === 2 && DOCKER_SHORT_VALUE_FLAG_SET.has(arg))) { expectFlagValue = true; newArgs?.push(arg); continue; }
+    if (arg.length > 2 && DOCKER_SHORT_VALUE_FLAG_SET.has(arg.slice(0, 2))) { newArgs?.push(arg); continue; }
     const lowArg = arg.toLowerCase();
     const isFalsyEq = DOCKER_FALSY_EQ_SUFFIX_RE.test(lowArg);
-    if (arg === '--tty' || arg === '-t' || ((lowArg.startsWith('--tty=') || arg.startsWith('-t=')) && !isFalsyEq)) continue;
-    if (arg === '--interactive' || arg === '-i' || ((lowArg.startsWith('--interactive=') || arg.startsWith('-i=')) && !isFalsyEq)) {
-      if (hasStdin) newArgs.push(arg);
+    if (arg === '--tty' || arg === '-t' || ((lowArg.startsWith('--tty=') || arg.startsWith('-t=')) && !isFalsyEq)) {
+      newArgs ??= args.slice(0, i);
       continue;
     }
-    if (DOCKER_SHORT_CLUSTER_RE.test(arg)) {
-      const strippedShort = stripLeadingDockerTtyShortFlags(arg, hasStdin);
-      if (strippedShort !== null) {
-        if (strippedShort.length > 0) {
-          const kept = `-${strippedShort}`;
-          newArgs.push(kept);
-          expectFlagValue = (kept.length === 2 && DOCKER_SHORT_VALUE_FLAG_SET.has(kept)) || absorbsNextDockerShortValue(kept);
-        }
-        continue;
-      }
+    if (arg === '--interactive' || arg === '-i' || ((lowArg.startsWith('--interactive=') || arg.startsWith('-i=')) && !isFalsyEq)) {
+      if (hasStdin) newArgs?.push(arg);
+      else newArgs ??= args.slice(0, i);
+      continue;
     }
-    newArgs.push(arg);
+    const strippedShort = DOCKER_SHORT_CLUSTER_RE.test(arg) ? stripLeadingDockerTtyShortFlags(arg, hasStdin) : null;
+    if (strippedShort === '') { newArgs ??= args.slice(0, i); continue; }
+    if (strippedShort !== null) {
+      const kept = `-${strippedShort}`;
+      if (kept !== arg) { newArgs ??= args.slice(0, i); newArgs.push(kept); } else { newArgs?.push(arg); }
+      expectFlagValue = (kept.length === 2 && DOCKER_SHORT_VALUE_FLAG_SET.has(kept)) || absorbsNextDockerShortValue(kept);
+      continue;
+    }
+    newArgs?.push(arg);
     expectFlagValue = absorbsNextDockerShortValue(arg);
   }
 
-  const changed = newArgs.length !== args.length || newArgs.some((v, idx) => v !== args[idx]);
-  if (!changed) return;
+  if (newArgs === null) return;
 
   args.length = 0;
   args.push(...newArgs);
@@ -170,7 +170,7 @@ function collectNonConnDbPositionals(baseCmd: string, args: readonly string[]): 
 }
 
 export function absorbsNextDockerShortValue(arg: string): boolean {
-  if (arg.startsWith('--') || arg.length <= 2) return false;
+  if (!arg.startsWith('-') || arg.startsWith('--') || arg.length <= 2) return false;
   for (let j = 1; j < arg.length; j++) {
     if (DOCKER_SHORT_VALUE_FLAG_SET.has(`-${arg[j] ?? ''}`)) {
       return j === arg.length - 1;
@@ -234,9 +234,13 @@ export function extractDockerRunExecCommand(args: readonly string[], runExecIdx?
 }
 
 function matchesContainerFlagOrPrefix(arg: string, exactFlags: readonly string[], allowShortPrefix = true): boolean {
+  if (!arg.startsWith('-')) return false;
   for (const flag of exactFlags) {
-    if (arg === flag || arg.startsWith(`${flag}=`)) return true;
-    if (allowShortPrefix && flag.length === 2 && flag.startsWith('-') && !flag.startsWith('--') && arg.startsWith(flag) && arg.length > 2) return true;
+    if (arg === flag) return true;
+    if (arg.length > flag.length && arg.startsWith(flag)) {
+      if (arg[flag.length] === '=') return true;
+      if (allowShortPrefix && flag.length === 2 && !flag.startsWith('--')) return true;
+    }
   }
   return false;
 }

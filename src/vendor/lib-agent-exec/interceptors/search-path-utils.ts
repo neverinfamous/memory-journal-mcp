@@ -195,6 +195,7 @@ export function statPathKindOnDisk(arg: string, cwd?: string, cache?: Map<string
 export function isLikelyDirectoryArg(arg: string, cwd?: string, cache?: Map<string, 'dir' | 'file' | 'none'>): boolean {
   if (rejectsDirectoryCandidate(arg)) return false;
   if (process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/.test(arg)) return isWin32MntDirectory(arg, cache);
+  if (hasUnambiguousRegexMeta(arg) && !hasUnmistakableStructuredPathPrefix(arg)) return false;
 
   const existing = resolveExistingDirectory(arg, cwd, cache);
   if (existing !== undefined) return existing;

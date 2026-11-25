@@ -1,6 +1,7 @@
 // @ts-nocheck
 interface ScanState {
   out: string;
+  lastCopied: number;
   inString: boolean;
   isEscaped: boolean;
   index: number;
@@ -29,28 +30,23 @@ function unescapeStructuralPrefix(source: string): string {
 
 const VALID_JSON_ESCAPES = new Set(['"', '\\', '/', 'b', 'f', 'n', 'r', 't']);
 
-function appendOutsideString(state: ScanState, ch: string): void {
-  if (ch === '"') state.inString = true;
-  state.out += ch;
-}
-
 function appendEscapedChar(state: ScanState, source: string, ch: string): void {
   state.isEscaped = false;
   if (VALID_JSON_ESCAPES.has(ch)) {
-    state.out += '\\' + ch;
     return;
   }
   if (ch === 'u' && /^[0-9a-fA-F]{4}/.test(source.slice(state.index + 1, state.index + 5))) {
-    state.out += '\\u';
     return;
   }
   if (ch === 'x' && /^[0-9a-fA-F]{2}/.test(source.slice(state.index + 1, state.index + 3))) {
     const hex = source.slice(state.index + 1, state.index + 3);
-    state.out += hex === '00' ? '\\\\x00' : `\\u00${hex}`;
+    state.out += source.slice(state.lastCopied, state.index - 1) + (hex === '00' ? '\\\\x00' : `\\u00${hex}`);
     state.index += 2;
+    state.lastCopied = state.index + 1;
     return;
   }
-  state.out += '\\\\' + ch;
+  state.out += source.slice(state.lastCopied, state.index - 1) + '\\\\' + ch;
+  state.lastCopied = state.index + 1;
 }
 
 function appendPlainStringChar(state: ScanState, source: string, ch: string): void {
@@ -60,34 +56,37 @@ function appendPlainStringChar(state: ScanState, source: string, ch: string): vo
   }
   if (ch === '"') {
     state.inString = false;
-    state.out += ch;
     return;
   }
   if (ch === '\n') {
-    state.out += '\\n';
+    state.out += source.slice(state.lastCopied, state.index) + '\\n';
+    state.lastCopied = state.index + 1;
     return;
   }
   if (ch === '\r') {
-    if (source[state.index + 1] === '\n') state.index++;
-    state.out += '\\n';
+    const nextIsLf = source[state.index + 1] === '\n';
+    state.out += source.slice(state.lastCopied, state.index) + '\\n';
+    if (nextIsLf) state.index++;
+    state.lastCopied = state.index + 1;
     return;
   }
   if (ch === '\t') {
-    state.out += '\\t';
+    state.out += source.slice(state.lastCopied, state.index) + '\\t';
+    state.lastCopied = state.index + 1;
     return;
   }
-  state.out += ch;
 }
 
 export function stripTrailingCommasOutsideStrings(source: string): string {
+  if (!source.includes(',')) return source;
   let out = '';
+  let lastCopied = 0;
   let quote: '"' | "'" | null = null;
   let escaped = false;
   for (let i = 0; i < source.length; i++) {
     const ch = source[i];
     if (ch === undefined) continue;
     if (quote !== null) {
-      out += ch;
       if (escaped) escaped = false;
       else if (ch === '\\') escaped = true;
       else if (ch === quote) quote = null;
@@ -95,26 +94,31 @@ export function stripTrailingCommasOutsideStrings(source: string): string {
     }
     if (ch === '"' || ch === "'") {
       quote = ch;
-      out += ch;
       continue;
     }
     if (ch === ',') {
       let j = i + 1;
-      while (j < source.length && /\s/.test(source[j] ?? '')) j++;
-      if (source[j] === '}' || source[j] === ']') continue;
+      while (j < source.length) {
+        const c = source.charCodeAt(j);
+        if (c === 32 || c === 9 || c === 10 || c === 13) j++;
+        else break;
+      }
+      if (source[j] === '}' || source[j] === ']') {
+        out += source.slice(lastCopied, i);
+        lastCopied = i + 1;
+      }
     }
-    out += ch;
   }
-  return out;
+  return lastCopied === 0 ? source : out + source.slice(lastCopied);
 }
 
 function scanTokenAwareJson(source: string): string {
-  const state: ScanState = { out: '', inString: false, isEscaped: false, index: 0 };
+  const state: ScanState = { out: '', lastCopied: 0, inString: false, isEscaped: false, index: 0 };
   for (; state.index < source.length; state.index++) {
     const ch = source[state.index];
     if (ch === undefined) continue;
     if (!state.inString) {
-      appendOutsideString(state, ch);
+      if (ch === '"') state.inString = true;
       continue;
     }
     if (state.isEscaped) {
@@ -124,9 +128,11 @@ function scanTokenAwareJson(source: string): string {
     appendPlainStringChar(state, source, ch);
   }
   if (state.isEscaped) {
-    state.out += '\\\\';
+    state.out += source.slice(state.lastCopied, source.length - 1) + '\\\\';
+    state.lastCopied = source.length;
   }
-  return stripTrailingCommasOutsideStrings(state.out);
+  const healed = state.lastCopied === 0 ? source : state.out + source.slice(state.lastCopied);
+  return stripTrailingCommasOutsideStrings(healed);
 }
 
 export function tryTokenAwareJson(trimmed: string): unknown {

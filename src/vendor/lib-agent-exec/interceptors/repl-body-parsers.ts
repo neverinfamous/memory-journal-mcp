@@ -20,9 +20,7 @@ const SSH_CLIENT_BASE_NAMES = new Set(['ssh', 'sftp', 'ftp', 'telnet']);
 function matchesFlagOrPrefix(arg: string, exactFlags: readonly string[], allowShortPrefix = false): boolean {
   for (const flag of exactFlags) {
     if (arg === flag || arg.startsWith(`${flag}=`)) return true;
-    if (allowShortPrefix && flag.length === 2 && flag.startsWith('-') && !flag.startsWith('--') && arg.startsWith(flag) && arg.length > 2) {
-      return true;
-    }
+    if (allowShortPrefix && flag.length === 2 && flag.startsWith('-') && !flag.startsWith('--') && arg.startsWith(flag) && arg.length > 2) return true;
   }
   return false;
 }
@@ -34,10 +32,7 @@ function countSqlitePositionals(args: readonly string[]): number {
     const a = args[i];
     if (a === undefined) continue;
     if (!seenDoubleDash && a === '--') { seenDoubleDash = true; continue; }
-    if (!seenDoubleDash && a.startsWith('-')) {
-      if (SQLITE_VALUE_FLAGS.has(a)) i++;
-      continue;
-    }
+    if (!seenDoubleDash && a.startsWith('-')) { if (SQLITE_VALUE_FLAGS.has(a)) i++; continue; }
     count++;
   }
   return count;
@@ -48,7 +43,7 @@ const PSQL_NONINT_FLAGS = ['-c', '--command', '-f', '--file'] as const;
 const MYSQL_NONINT_FLAGS = ['-e', '--execute'] as const;
 const MONGO_NONINT_FLAGS = ['--eval', '-f', '--file'] as const;
 const REDIS_EVAL_FLAGS = ['--eval'] as const;
-const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
+export const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const REDIR_OP_ONLY_RE = /^(?:[0-9]*|&)?>>?$/;
 const REDIR_OP_ATTACHED_RE = /^(?:[0-9]*|&)?>>?.+/;
 
@@ -103,7 +98,7 @@ export function collectSshPositionals(args: readonly string[]): string[] {
 }
 
 const WSL_SESSION_VALUE_FLAGS: ReadonlySet<string> = new Set(['-d', '--distribution', '-u', '--user', '--cd', '--shell-type']);
-const SHELL_BODY_WRAPPERS = new Set(['sudo', 'env', 'su', 'doas', 'time', 'timeout', 'stdbuf', 'nohup', 'exec', 'wsl', 'wsl.exe']);
+export const SHELL_BODY_WRAPPERS: ReadonlySet<string> = new Set(['sudo', 'env', 'su', 'doas', 'time', 'timeout', 'stdbuf', 'nohup', 'exec', 'wsl', 'wsl.exe']);
 export const SHELL_BODY_WRAPPER_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
   sudo: new Set(['-u', '--user', '-g', '--group', '-h', '--host', '-p', '--prompt', '-r', '--role', '-t', '--type', '-C', '--close-from', '-D', '--chdir', '-T', '--command-timeout', '-U', '--other-user']),
   env: new Set(['-u', '--unset', '-C', '--chdir', '--argv0']),
@@ -170,7 +165,7 @@ export function parseEnvSplitShortFlag(tok: string): { attached: string } | null
   return m !== null ? { attached: m[1] ?? '' } : null;
 }
 
-const wrapperBase = (tok: string): string => tok.replace(WRAPPER_DIR_PREFIX_RE, '').toLowerCase();
+export const wrapperBase = (tok: string): string => (!tok.includes('/') && !tok.includes('\\') ? tok.toLowerCase() : tok.replace(WRAPPER_DIR_PREFIX_RE, '').toLowerCase());
 
 export function hasPreDashSuCommand(tokens: readonly string[], allowHelp = false, startIdx = 0): boolean {
   const suFlags = SHELL_BODY_WRAPPER_VALUE_FLAGS['su'];
@@ -283,48 +278,48 @@ export function isSuOrEnvCommandPrefix(tokens: readonly string[], lastTok: strin
   return (isSu || isEnv) && findUnwrappedBodyCmdIndex([...tokens, '__CMD__']) === tokens.length;
 }
 
-function stripOutputRedirections(tokens: readonly string[]): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < tokens.length; i++) {
+function stripOutputRedirections(tokens: readonly string[], startIdx = 0): readonly string[] {
+  let out: string[] | null = null;
+  for (let i = startIdx; i < tokens.length; i++) {
     const tok = tokens[i] ?? '';
-    if (REDIR_OP_ONLY_RE.test(tok)) {
-      i++;
-      continue;
-    }
-    if (REDIR_OP_ATTACHED_RE.test(tok)) continue;
-    out.push(tok);
+    if (REDIR_OP_ONLY_RE.test(tok)) { out ??= tokens.slice(startIdx, i); i++; continue; }
+    if (REDIR_OP_ATTACHED_RE.test(tok)) { out ??= tokens.slice(startIdx, i); continue; }
+    out?.push(tok);
   }
-  return out;
+  return out ?? (startIdx === 0 ? tokens : tokens.slice(startIdx));
 }
 
-export function expandAttachedWrapperTokens(tokens: readonly string[]): string[] {
-  const out: string[] = [];
+export function expandAttachedWrapperTokens(tokens: readonly string[]): readonly string[] {
+  let out: string[] | null = null;
   let isSuWrap = false;
   let isEnvWrap = false;
-  for (const tok of tokens) {
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i] ?? '';
     if (tok.startsWith('--command=') && tok.length > '--command='.length && isSuWrap) {
+      out ??= tokens.slice(0, i);
       out.push('--command', tok.slice('--command='.length));
     } else if (tok.startsWith('--split-string=') && tok.length > '--split-string='.length && isEnvWrap) {
+      out ??= tokens.slice(0, i);
       out.push('--split-string', tok.slice('--split-string='.length));
     } else {
       const suFlag = isSuWrap ? parseSuCommandShortFlag(tok) : null;
       const envFlag = isEnvWrap ? parseEnvSplitShortFlag(tok) : null;
-      if (suFlag !== null && suFlag.attached.length > 0) out.push('-c', suFlag.attached);
-      else if (envFlag !== null && envFlag.attached.length > 0) out.push('-S', envFlag.attached);
+      if (suFlag !== null && suFlag.attached.length > 0) { out ??= tokens.slice(0, i); out.push('-c', suFlag.attached); }
+      else if (envFlag !== null && envFlag.attached.length > 0) { out ??= tokens.slice(0, i); out.push('-S', envFlag.attached); }
       else {
-        out.push(tok);
+        out?.push(tok);
         const base = wrapperBase(tok);
         if (base === 'su') isSuWrap = true;
         else if (base === 'env') isEnvWrap = true;
       }
     }
   }
-  return out;
+  return out ?? tokens;
 }
 
-function hasInteractiveSudoInTokens(prefixTokens: readonly string[]): boolean {
+function hasInteractiveSudoInTokens(prefixTokens: readonly string[], limit = prefixTokens.length): boolean {
   let inSudo = false;
-  for (let i = 0; i < prefixTokens.length; i++) {
+  for (let i = 0; i < limit; i++) {
     const tok = prefixTokens[i] ?? '';
     if (!inSudo) {
       if (wrapperBase(tok) === 'sudo') inSudo = true;
@@ -348,7 +343,10 @@ function hasInteractiveSuInTokens(rawTokens: readonly string[], cmdIdx: number):
   return false;
 }
 
+const DB_SSH_SUDO_FAST_RE = /\b(?:sudo|su|mysql|psql|sqlite3?|redis-cli|mongosh?|ssh|sftp|ftp|telnet)\b/i;
+
 export function findInteractiveDbOrSshInBody(body: string): string | null {
+  if (!DB_SSH_SUDO_FAST_RE.test(body)) return null;
   const cleanedBody = body.replace(PIPE_AMP_GLOBAL_RE, '|').replace(REDIR_AMP_GLOBAL_RE, '$1__amp__').replace(SOLO_AMP_REDIR_RE, '$1');
   for (const m of cleanedBody.matchAll(SEG_DELIM_SPLIT_RE)) {
     const trimmedLead = (m[0] ?? '').trimStart();
@@ -357,16 +355,15 @@ export function findInteractiveDbOrSshInBody(body: string): string | null {
     if (seg.length === 0 || seg.includes('<')) continue;
     const rawTokens = expandAttachedWrapperTokens(seg.split(/\s+/).filter(Boolean));
     const cmdIdx = findUnwrappedBodyCmdIndex(rawTokens);
-    if (hasInteractiveSudoInTokens(rawTokens.slice(0, cmdIdx))) return 'sudo';
+    if (hasInteractiveSudoInTokens(rawTokens, cmdIdx)) return 'sudo';
     if (hasInteractiveSuInTokens(rawTokens, cmdIdx)) return 'su';
     const rawCmd = rawTokens[cmdIdx];
     if (rawCmd === undefined) continue;
     const base = rawCmd.replace(WRAPPER_DIR_PREFIX_RE, '').toLowerCase().replace(WIN_BIN_EXT_RE, '');
-    const rawRest = rawTokens.slice(cmdIdx + 1);
-    const rest = stripOutputRedirections(rawRest);
+    const rest = stripOutputRedirections(rawTokens, cmdIdx + 1);
     if (rest.some(a => a === '--help' || a === '--version' || a === '-help' || a === '-version' || a === '-V' || (base === 'redis-cli' && a === '-v'))) continue;
     if (DB_CLIENT_BASE_NAMES.has(base) && !isDbNonInteractive(base, rest)) return base;
-    if (SSH_CLIENT_BASE_NAMES.has(base) && (base === 'ftp' || base === 'telnet' || (rawRest.length > 0 && collectSshPositionals(rest).length < 2))) return base;
+    if (SSH_CLIENT_BASE_NAMES.has(base) && (base === 'ftp' || base === 'telnet' || (cmdIdx + 1 < rawTokens.length && collectSshPositionals(rest).length < 2))) return base;
   }
   return null;
 }

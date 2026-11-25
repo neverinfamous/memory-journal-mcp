@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { convertToWindowsPath, convertToWslPath, getPositionalArgIndices, getPositionalArgs } from '../command-utils.js';
+import { convertToWindowsPath, convertToWslPath, getPositionalArgIndices } from '../command-utils.js';
 import type { ExecutionContext } from './types.js';
 import { hasJqShortOrLongFlag, scanJqFromFiles } from './utils.js';
 
@@ -31,6 +31,14 @@ function registerJqTempFile(filePath: string): void {
 }
 
 function tryParseJson(text: string): boolean {
+  const first = text.charCodeAt(0);
+  // Fast-reject non-JSON leading tokens without throwing/capturing a SyntaxError stack.
+  if (
+    Number.isNaN(first) ||
+    (first !== 123 && first !== 91 && first !== 34 && first !== 45 && (first < 48 || first > 57) && first !== 116 && first !== 102 && first !== 110)
+  ) {
+    return false;
+  }
   try {
     JSON.parse(text);
     return true;
@@ -40,20 +48,31 @@ function tryParseJson(text: string): boolean {
   }
 }
 
+const JQ_PREAMBLE_FAST_RE = /```|\[WARNING:|<(?:[a-zA-Z0-9_-]+_)?output>/i;
+
 function isValidJsonOrJsonl(raw: string): boolean {
   const trimmed = raw.trim();
   if (trimmed.length === 0) return true;
-  if (tryParseJson(trimmed)) return true;
   const firstNl = trimmed.indexOf('\n');
-  if (firstNl === -1) return false;
+  if (firstNl === -1) return tryParseJson(trimmed);
   const firstLine = trimmed.slice(0, firstNl).trim();
-  if (firstLine.length > 0 && !tryParseJson(firstLine)) return false;
-  const lines = trimmed.split(/\r?\n/).filter(l => l.trim().length > 0);
-  if (lines.length <= 1) return false;
-  for (const line of lines) {
-    if (!tryParseJson(line)) return false;
+  const looksLikeJsonlFirst = firstLine.endsWith('}') || firstLine.endsWith(']');
+  if (looksLikeJsonlFirst && tryParseJson(firstLine)) {
+    let lineCount = 1;
+    let pos = firstNl + 1;
+    let allLinesValid = true;
+    while (pos < trimmed.length) {
+      const nlIdx = trimmed.indexOf('\n', pos);
+      const endIdx = nlIdx === -1 ? trimmed.length : nlIdx;
+      const line = trimmed.slice(pos, endIdx).trim();
+      pos = nlIdx === -1 ? trimmed.length : nlIdx + 1;
+      if (line.length === 0) continue;
+      lineCount += 1;
+      if (!tryParseJson(line)) { allLinesValid = false; break; }
+    }
+    if (allLinesValid && lineCount > 1) return true;
   }
-  return true;
+  return tryParseJson(trimmed);
 }
 
 interface SanitizedJqText {
@@ -65,31 +84,41 @@ interface SanitizedJqText {
 const MAX_TAG_CANDIDATE_ATTEMPTS = 16;
 
 function stripJqPreambleNoise(raw: string): SanitizedJqText {
+  if (!JQ_PREAMBLE_FAST_RE.test(raw)) {
+    return { cleaned: raw, reason: null };
+  }
+  const hasTag = raw.includes('<') && ((OPEN_OUTPUT_TAG_RE.lastIndex = 0), OPEN_OUTPUT_TAG_RE.test(raw));
   if (isValidJsonOrJsonl(raw)) {
     return { cleaned: raw, reason: null };
   }
-  OPEN_OUTPUT_TAG_RE.lastIndex = 0;
-  const lowerRaw = raw.toLowerCase();
-  const missingCloseTags = new Set<string>();
-  let tagAttempts = 0;
-  let openMatch: RegExpExecArray | null;
-  while ((openMatch = OPEN_OUTPUT_TAG_RE.exec(raw)) !== null) {
-    const tagName = openMatch[1];
-    if (tagName === undefined) continue;
-    const lowerTag = tagName.toLowerCase();
-    if (missingCloseTags.has(lowerTag)) continue;
-    const contentStart = openMatch.index + openMatch[0].length;
-    const closeIdx = lowerRaw.indexOf(`</${lowerTag}>`, contentStart);
-    if (closeIdx === -1) {
-      missingCloseTags.add(lowerTag);
-      continue;
-    }
-    const cand = raw.slice(contentStart, closeIdx).trim();
-    if (cand.length > 0 && cand !== raw) {
-      if (tagAttempts >= MAX_TAG_CANDIDATE_ATTEMPTS) break;
-      tagAttempts++;
-      if (isValidJsonOrJsonl(cand)) {
-        return { cleaned: cand, reason: 'tags', tagName };
+  if (hasTag) {
+    OPEN_OUTPUT_TAG_RE.lastIndex = 0;
+    let lowerRaw: string | undefined;
+    const missingCloseTags = new Set<string>();
+    let tagAttempts = 0;
+    let openMatch: RegExpExecArray | null;
+    while ((openMatch = OPEN_OUTPUT_TAG_RE.exec(raw)) !== null) {
+      const tagName = openMatch[1];
+      if (tagName === undefined) continue;
+      const lowerTag = tagName.toLowerCase();
+      if (missingCloseTags.has(lowerTag)) continue;
+      const contentStart = openMatch.index + openMatch[0].length;
+      let closeIdx = raw.indexOf(`</${tagName}>`, contentStart);
+      if (closeIdx === -1) {
+        lowerRaw ??= raw.toLowerCase();
+        closeIdx = lowerRaw.indexOf(`</${lowerTag}>`, contentStart);
+      }
+      if (closeIdx === -1) {
+        missingCloseTags.add(lowerTag);
+        continue;
+      }
+      const cand = raw.slice(contentStart, closeIdx).trim();
+      if (cand.length > 0 && cand !== raw) {
+        if (tagAttempts >= MAX_TAG_CANDIDATE_ATTEMPTS) break;
+        tagAttempts++;
+        if (isValidJsonOrJsonl(cand)) {
+          return { cleaned: cand, reason: 'tags', tagName };
+        }
       }
     }
   }
@@ -154,11 +183,13 @@ function resolveJqFileArg(fileArg: string, cwd: string): { isWslPath: boolean; r
 export function sanitizeJqInvocation(ctx: ExecutionContext, args: string[]): void {
   const hasStdin = ctx.payload.stdin !== undefined && ctx.payload.stdin.length > 0;
   const { hasFromFile: hasFilterFile } = scanJqFromFiles(args);
-  if (hasStdin && !hasFilterFile && getPositionalArgs('jq', args).length === 0) {
+  let posIndices = hasStdin && !hasFilterFile ? getPositionalArgIndices('jq', args) : null;
+  if (posIndices !== null && posIndices.length === 0) {
     ctx.args.push('.');
     if (ctx.payload.type === 'command') {
       ctx.payload.args = [...ctx.args];
     }
+    posIndices = null;
     console.error(`\n   💡 AGENT HINT: 'jq' requires a filter argument when reading from stdin.`);
     console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-injecting '.' filter... (Frictionless Recovery)\x1b[0m`);
   }
@@ -177,8 +208,8 @@ export function sanitizeJqInvocation(ctx: ExecutionContext, args: string[]): voi
   const cwd = normPayloadCwd !== undefined
     ? path.resolve(normPayloadCwd)
     : (hostCtxCwd !== undefined ? path.resolve(hostCtxCwd) : process.cwd());
-  const posIndices = getPositionalArgIndices('jq', ctx.args);
-  const fileIndices = hasFilterFile ? posIndices : posIndices.slice(1);
+  const finalPosIndices = posIndices ?? getPositionalArgIndices('jq', ctx.args);
+  const fileIndices = hasFilterFile ? finalPosIndices : finalPosIndices.slice(1);
 
   for (const argIdx of fileIndices) {
     const fileArg = ctx.args[argIdx];

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { convertToWslPath } from './command-utils.js';
 import { emitInterceptBanner } from './utils.js';
-import { BARREL_CANDIDATES, CANDIDATE_EXTENSIONS, createPathProbeCache, isFilePath, logPathHeal, normalizeMntPathForHost, statPathKind, type PathProbeCache } from './path-healer.js';
+import { BARREL_CANDIDATES, CANDIDATE_EXTENSIONS, cachedDirentMap, createPathProbeCache, isFilePath, logPathHeal, normalizeMntPathForHost, statPathKind, type PathProbeCache } from './path-healer.js';
 import { findNeighborFilePath } from './path-neighbor.js';
 import { resolveBuildSrcSwap } from './path-synonym.js';
 import { buildNonCodeSpans, isIndexInSpans } from './quote-spans.js';
@@ -27,6 +27,7 @@ interface ModuleHealState {
 type HealTarget = 'windows' | 'wsl2';
 
 function firstNonDirectoryBarrel(dirPath: string, cache?: PathProbeCache): string | null {
+  if (cache !== undefined) cachedDirentMap(dirPath, cache);
   for (const barrel of BARREL_CANDIDATES) {
     const barrelPath = path.join(dirPath, barrel);
     if (isFilePath(barrelPath, cache)) return barrelPath;
@@ -35,6 +36,7 @@ function firstNonDirectoryBarrel(dirPath: string, cache?: PathProbeCache): strin
 }
 
 function firstExtensionFile(targetPath: string, cache?: PathProbeCache): string | null {
+  if (cache !== undefined) cachedDirentMap(path.dirname(targetPath), cache);
   for (const ext of CANDIDATE_EXTENSIONS) {
     const candidate = targetPath + ext;
     if (isFilePath(candidate, cache)) return candidate;
@@ -43,6 +45,7 @@ function firstExtensionFile(targetPath: string, cache?: PathProbeCache): string 
 }
 
 function resolveMissingModule(targetPath: string, cache?: PathProbeCache): string {
+  if (cache !== undefined) cachedDirentMap(path.dirname(targetPath), cache);
   const asTs = targetPath.replace(/\.([mc]?)js$/i, '.$1ts');
   const asTsx = targetPath.replace(/\.([mc]?)js$/i, '.$1tsx');
   if (isFilePath(asTs, cache)) return asTs;
@@ -213,6 +216,7 @@ export function healModuleImports(code: string, cwd: string, target?: HealTarget
     if (!JS_TS_INTERPRETERS.has(baseInterp)) return code;
   }
   if (!code.includes("'.") && !code.includes('".')) return code;
+  if (!code.includes('require') && !code.includes('import') && !code.includes('export')) return code;
   let spans = buildNonCodeSpans(code);
   const state: ModuleHealState = { routineRelocated: 0, healedRequires: [], healedImports: [] };
   const detailCache: ModuleDetailCache = { details: new Map(), probeCache: options?.probeCache ?? createPathProbeCache() };

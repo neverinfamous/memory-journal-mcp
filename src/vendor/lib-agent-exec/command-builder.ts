@@ -12,7 +12,7 @@ import {
   systemInterceptor,
 } from './interceptors/index.js';
 import { BUILT_INS, replaceIntegrationContext, emitInterceptBanner, recordAgentIssue } from './utils.js';
-import { DEFAULT_ENV_VARS, IMMUTABLE_ENV_OVERRIDES } from './environment.js';
+import { DEFAULT_ENV_ENTRIES, DEFAULT_ENV_VARS, IMMUTABLE_ENV_OVERRIDES } from './environment.js';
 import {
   isCmd,
   isPwsh,
@@ -69,13 +69,9 @@ function expandIntegrationTemplates(
     case 'script': payload.scriptPath = replaceTemplates(payload.scriptPath); break;
     case 'eval': payload.code = replaceTemplates(payload.code); break;
   }
-  if (payload.templateOverride !== undefined && payload.templateOverride.length > 0) {
-    payload.templateOverride = replaceTemplates(payload.templateOverride);
-  }
+  if (payload.templateOverride !== undefined && payload.templateOverride.length > 0) payload.templateOverride = replaceTemplates(payload.templateOverride);
   if (payload.webhookHeaders !== undefined) {
-    payload.webhookHeaders = Object.fromEntries(
-      Object.entries(payload.webhookHeaders).map(([k, v]) => [k, replaceTemplates(v)]),
-    );
+    payload.webhookHeaders = Object.fromEntries(Object.entries(payload.webhookHeaders).map(([k, v]) => [k, replaceTemplates(v)]));
   }
 }
 
@@ -83,23 +79,22 @@ const BUILT_IN_SET: ReadonlySet<string> = new Set(BUILT_INS);
 const BUNX_NAMES = new Set(['bunx', 'bunx.cmd', 'bunx.exe']);
 const SHELL_RUNNER_BASES = new Set(['pwsh', 'powershell', 'sh', 'bash', 'cmd', 'wsl']);
 const WIN_BATCH_TOOLS = new Set(['pnpm', 'npm', 'yarn', 'npx', 'pnpx']);
-const CMD_RUNNERS = new Set([
-  'bun', 'bun.exe', 'node', 'node.exe', 'tsx', 'tsx.cmd', 'ts-node', 'ts-node.cmd',
-  'pnpm', 'pnpm.cmd', 'pnpm.exe', 'npm', 'npm.cmd', 'npm.exe', 'npx', 'npx.cmd', 'npx.exe', 'yarn', 'yarn.cmd', 'yarn.exe',
-  'bunx', 'bunx.cmd', 'bunx.exe', 'pnpx', 'pnpx.cmd', 'pnpx.exe',
-]);
+const CMD_RUNNERS = new Set(['bun', 'bun.exe', 'node', 'node.exe', 'tsx', 'tsx.cmd', 'ts-node', 'ts-node.cmd', 'pnpm', 'pnpm.cmd', 'pnpm.exe', 'npm', 'npm.cmd', 'npm.exe', 'npx', 'npx.cmd', 'npx.exe', 'yarn', 'yarn.cmd', 'yarn.exe', 'bunx', 'bunx.cmd', 'bunx.exe', 'pnpx', 'pnpx.cmd', 'pnpx.exe']);
 
 function splitEmbeddedCommandTokens(payload: ExecPayload, cwd: string): void {
   if (payload.type !== 'command') return;
   const c = payload.command.trim();
   if (c !== payload.command) payload.command = c;
-  const doubleQuoteMatch = c.match(/^"([^"]+)"(?:\s+(.*))?$/);
-  const singleQuoteMatch = c.match(/^'([^']+)'(?:\s+(.*))?$/);
-  const quoted = doubleQuoteMatch ?? singleQuoteMatch;
-  if (quoted !== null && quoted[1] !== undefined) {
-    payload.command = quoted[1];
-    if (quoted[2]) payload.args = [...tokenizeCommandLine(quoted[2]), ...(payload.args ?? [])];
-    return;
+  const firstCh = c[0];
+  if (c.length >= 2 && (firstCh === '"' || firstCh === "'")) {
+    const quoted = firstCh === '"'
+      ? c.match(/^"([^"]+)"(?:\s+(.*))?$/)
+      : c.match(/^'([^']+)'(?:\s+(.*))?$/);
+    if (quoted !== null && quoted[1] !== undefined) {
+      payload.command = quoted[1];
+      if (quoted[2]) payload.args = [...tokenizeCommandLine(quoted[2]), ...(payload.args ?? [])];
+      return;
+    }
   }
   if (!c.includes(' ')) return;
   const cmdProbe = process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(c) ? convertToWindowsPath(c) : c;
@@ -142,17 +137,31 @@ function buildDirectCommandPayload(
   return { cmd: localCmd, args: localArgs };
 }
 
+const CMD_EXT_STRIP_RE = /\.(exe|cmd|bat|com|ps1)$/i;
+
 function applyDefaultEnvOverrides(envOverrides: Record<string, string>, payloadEnv: ExecPayload['env']): void {
+  if (payloadEnv === undefined) {
+    const existingKeys = Object.keys(envOverrides);
+    if (existingKeys.length === 0) { Object.assign(envOverrides, DEFAULT_ENV_VARS); return; }
+    const prevNodeOpts = envOverrides['NODE_OPTIONS'];
+    const preserved: Array<[string, string]> = [];
+    for (const k of existingKeys) {
+      const val = envOverrides[k];
+      if (k !== 'NODE_OPTIONS' && val !== undefined) preserved.push([k, val]);
+    }
+    Object.assign(envOverrides, DEFAULT_ENV_VARS);
+    for (const [k, val] of preserved) envOverrides[k] = val;
+    if (prevNodeOpts !== undefined && prevNodeOpts.length > 0) {
+      const defNodeOpts = DEFAULT_ENV_VARS['NODE_OPTIONS'] ?? '';
+      envOverrides['NODE_OPTIONS'] = prevNodeOpts.includes(defNodeOpts) ? prevNodeOpts : `${defNodeOpts} ${prevNodeOpts}`;
+    }
+    return;
+  }
   const isWin = process.platform === 'win32';
   const explicitKeys = new Set<string>();
-  if (payloadEnv !== undefined) {
-    for (const [k, v] of Object.entries(payloadEnv)) {
-      if (v !== undefined) explicitKeys.add(isWin ? k.toUpperCase() : k);
-    }
-  }
-  for (const [k, v] of Object.entries(DEFAULT_ENV_VARS)) {
-    const normalized = isWin ? k.toUpperCase() : k;
-    const overriddenByPayload = explicitKeys.has(normalized) && !IMMUTABLE_ENV_OVERRIDES.has(k.toUpperCase());
+  for (const [k, v] of Object.entries(payloadEnv)) if (v !== undefined) explicitKeys.add(isWin ? k.toUpperCase() : k);
+  for (const [k, v, upper] of DEFAULT_ENV_ENTRIES) {
+    const overriddenByPayload = explicitKeys.has(isWin ? upper : k) && !IMMUTABLE_ENV_OVERRIDES.has(upper);
     if (k === 'NODE_OPTIONS' && envOverrides[k] !== undefined && envOverrides[k].length > 0) {
       if (!envOverrides[k].includes(v)) envOverrides[k] = `${v} ${envOverrides[k]}`;
     } else if (!overriddenByPayload && !(k in envOverrides)) {
@@ -168,7 +177,7 @@ function runCommandInterceptors(
   initialInterceptedBase: string,
 ): void {
   if (callerBypassed || isNestedAgentExec) return;
-  const currentBase = ctx.cmdBasename.replace(/\.(exe|cmd|bat|com|ps1)$/i, '');
+  const currentBase = ctx.cmdBasename.replace(CMD_EXT_STRIP_RE, '');
   if (ctx.payload.type === 'command' && currentBase !== initialInterceptedBase && !SHELL_RUNNER_SET.has(currentBase)) {
     systemInterceptor(ctx);
   }
@@ -199,6 +208,7 @@ function findPwshInlineScriptStartIndex(cmd: string, args: readonly string[]): n
 }
 
 export function stripRedundantArgQuotes(cmd: string, args: string[], payload?: ExecPayload): string[] {
+  if (!args.some((a) => a.length >= 2 && (a[0] === '"' || a[0] === "'"))) return args;
   const exemptArgJson = collectArgJsonValueIndices(cmd, args);
   const inlineScriptIdx = findWslShellInlineScriptIndex(cmd, args);
   const pwshInlineStart = findPwshInlineScriptStartIndex(cmd, args);
@@ -349,7 +359,7 @@ function finalizeBuiltCommand(params: FinalizedCommandParams): {
     isNestedAgentExecArgs(cmdBasename, args);
   runCommandInterceptors(ctx, callerBypassedInterceptors, isNestedAgentExec, initialInterceptedBase);
 
-  if (ctx.cmdBasename && ctx.cmdBasename !== path.basename(cmd).toLowerCase()) cmd = ctx.cmdBasename;
+  if (ctx.cmdBasename && ctx.cmdBasename !== cmdBasename) cmd = ctx.cmdBasename;
   if (cmd !== preInterceptorCmd || payload.target !== preInterceptorTarget) {
     if (payload.target !== 'wsl2' && !BUILT_IN_SET.has(cmd.toLowerCase()) && (cmd !== preInterceptorCmd || preInterceptorTarget === 'wsl2')) {
       if (BUNX_RUNNER_SET.has(path.basename(cmd).toLowerCase())) {

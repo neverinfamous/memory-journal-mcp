@@ -39,6 +39,8 @@ function splitBundledFlagsAndPattern(inner: string): { flags: string; pattern: s
 }
 
 export function unbundleQuotedSearchFlags(payload: EvalPayload): void {
+  BUNDLED_SEARCH_FLAGS_REGEX.lastIndex = 0;
+  if (!BUNDLED_SEARCH_FLAGS_REGEX.test(payload.code)) return;
   if (!isShellCommandScript(payload.code) && (isJavaScriptOrTypeScriptCode(payload.code) || isPythonCode(payload.code))) return;
   let spans: ReturnType<typeof buildNonCodeSpans> | undefined;
   let unbundled = false;
@@ -274,6 +276,21 @@ function stripTokenQuotes(token: string): string {
   return token.replace(/^['"`]|['"`]$/g, '');
 }
 
+function swapFirstAdjacentPair(segment: string, first: string, second: string): string | null {
+  let pos = 0;
+  while (pos <= segment.length - first.length) {
+    const firstIdx = segment.indexOf(first, pos);
+    if (firstIdx === -1) return null;
+    let wsIdx = firstIdx + first.length;
+    while (wsIdx < segment.length && /\s/.test(segment[wsIdx] ?? '')) wsIdx++;
+    if (wsIdx > firstIdx + first.length && segment.startsWith(second, wsIdx)) {
+      return `${segment.slice(0, firstIdx)}${second} ${first}${segment.slice(wsIdx + second.length)}`;
+    }
+    pos = firstIdx + 1;
+  }
+  return null;
+}
+
 function swapReversedDirAndPattern(
   segment: string,
   nonFlagTokens: string[],
@@ -298,18 +315,13 @@ function swapReversedDirAndPattern(
   if (rejectAbsolutePattern && second.startsWith('/')) {
     return { segment, nonFlagTokens };
   }
-  const regexSwap = new RegExp(`(${escapeRegExp(first)})\\s+(${escapeRegExp(second)})`);
-  const replaced = segment.replace(regexSwap, '$2 $1');
-  if (replaced === segment) {
+  const replaced = swapFirstAdjacentPair(segment, first, second);
+  if (replaced === null || replaced === segment) {
     return { segment, nonFlagTokens };
   }
   if (banners) banners.push(message);
   else console.error(message);
   return { segment: replaced, nonFlagTokens: [second, first] };
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function injectEvalGrepRecursive(
@@ -361,10 +373,10 @@ function isBroadGrepPath(clean: string): boolean {
 
 function injectMissingExcludeDirs(segment: string, targetPaths: readonly string[], banners: string[]): string {
   const targetSegments = collectTargetPathSegments(targetPaths);
+  const hasExcludeDir = segment.includes('--exclude-dir');
   const missingExcludes = GREP_EXCLUDE_DIRS.filter(
     dir => !targetSegments.has(dir.toLowerCase())
-      && !segment.includes(`--exclude-dir=${dir}`)
-      && !segment.includes(`--exclude-dir ${dir}`),
+      && (!hasExcludeDir || (!segment.includes(`--exclude-dir=${dir}`) && !segment.includes(`--exclude-dir ${dir}`))),
   );
   if (missingExcludes.length === 0) return segment;
   banners.push(

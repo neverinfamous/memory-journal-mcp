@@ -227,7 +227,7 @@ function applyBroadFindPrune(
 function injectFindDirectoryPruning(ctx: ExecutionContext): void {
   if (ctx.args.some(arg => FIND_PRUNE_SKIP_FLAGS.has(arg))) return;
   const split = splitFindTargets(ctx.args);
-  if (split.targetPaths.length > 0) {
+  if (split.banners.length > 0 && split.targetPaths.length > 0) {
     ctx.args = [...split.prePathOpts, ...split.effectivePaths, ...split.restOfArgs];
     syncFindPayloadArgs(ctx);
   }

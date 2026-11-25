@@ -115,15 +115,17 @@ function isAbsentOrNonSymlinkDir(dirPath: string): boolean {
   return st === undefined || (!st.isSymbolicLink() && st.isDirectory());
 }
 
-function hasNewerTsInDir(dirPath: string, targetMtimeMs: number): boolean {
-  const dirStat = fs.lstatSync(dirPath, { throwIfNoEntry: false });
-  if (dirStat === undefined) return false;
-  if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return true;
+function hasNewerTsInDir(dirPath: string, targetMtimeMs: number, skipDirLstat = false): boolean {
+  if (!skipDirLstat) {
+    const dirStat = fs.lstatSync(dirPath, { throwIfNoEntry: false });
+    if (dirStat === undefined) return false;
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return true;
+  }
   for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
     if (entry.isSymbolicLink()) return true;
     const fullPath = path.join(dirPath, entry.name);
     if (entry.isDirectory()) {
-      if (hasNewerTsInDir(fullPath, targetMtimeMs)) return true;
+      if (hasNewerTsInDir(fullPath, targetMtimeMs, true)) return true;
     } else if (entry.isFile() && entry.name.endsWith('.ts')) {
       const st = fs.lstatSync(fullPath, { throwIfNoEntry: false });
       if (st !== undefined && st.mtimeMs > targetMtimeMs) return true;
@@ -159,6 +161,15 @@ export function resolveFreshCompiledCommitBundle(
   }
   const compiledPath = path.join(repoRoot, 'dist', 'vendor', 'commit', 'commit.js');
   try {
+    const compiledStats = fs.lstatSync(compiledPath, { throwIfNoEntry: false });
+    if (compiledStats === undefined || compiledStats.isSymbolicLink() || !compiledStats.isFile()) {
+      return null;
+    }
+    const compiledMtime = compiledStats.mtimeMs;
+    const targetStats = fs.lstatSync(absScript, { throwIfNoEntry: false });
+    if (targetStats === undefined || targetStats.isSymbolicLink() || !targetStats.isFile() || targetStats.mtimeMs > compiledMtime) {
+      return null;
+    }
     const realRoot = tryRealpathNative(repoRoot);
     if (realRoot === null) return null;
     const absScriptDir = path.dirname(absScript);
@@ -177,16 +188,7 @@ export function resolveFreshCompiledCommitBundle(
     ) {
       return null;
     }
-    const compiledStats = fs.lstatSync(compiledPath, { throwIfNoEntry: false });
-    if (compiledStats === undefined || compiledStats.isSymbolicLink() || !compiledStats.isFile()) {
-      return null;
-    }
     if (!isContainedInRealRoot(compiledPath, realRoot)) {
-      return null;
-    }
-    const compiledMtime = compiledStats.mtimeMs;
-    const targetStats = fs.lstatSync(absScript, { throwIfNoEntry: false });
-    if (targetStats === undefined || targetStats.isSymbolicLink() || !targetStats.isFile() || targetStats.mtimeMs > compiledMtime) {
       return null;
     }
     if (!isContainedInRealRoot(absScript, realRoot)) {
@@ -213,24 +215,38 @@ export function resolveFreshCompiledCommitBundle(
   }
 }
 
+interface CachedPkgCommitScript {
+  mtimeMs: number;
+  size: number;
+  usesTsxCommit: boolean;
+}
+
+const PKG_COMMIT_SCRIPT_CACHE = new Map<string, CachedPkgCommitScript>();
+
 function packageUsesTsxCommitScript(projectDir: string): boolean {
   const pkgPath = path.join(projectDir, 'package.json');
   const st = fs.lstatSync(pkgPath, { throwIfNoEntry: false });
   if (st === undefined || st.isSymbolicLink() || !st.isFile() || st.size > MAX_PACKAGE_JSON_BYTES) {
     return false;
   }
+  const cached = PKG_COMMIT_SCRIPT_CACHE.get(pkgPath);
+  if (cached !== undefined && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+    return cached.usesTsxCommit;
+  }
   try {
     const rawContent = fs.readFileSync(pkgPath, 'utf8');
     const cleanContent = rawContent.charCodeAt(0) === 0xfeff ? rawContent.slice(1) : rawContent;
     const rawPkg: unknown = JSON.parse(cleanContent);
-    if (rawPkg === null || typeof rawPkg !== 'object' || !('scripts' in rawPkg)) {
-      return false;
+    let usesTsxCommit = false;
+    if (rawPkg !== null && typeof rawPkg === 'object' && 'scripts' in rawPkg) {
+      const scripts = rawPkg.scripts;
+      if (scripts !== null && typeof scripts === 'object' && 'commit' in scripts) {
+        usesTsxCommit = typeof scripts.commit === 'string' && TSX_COMMIT_SCRIPT_RE.test(scripts.commit);
+      }
     }
-    const scripts = rawPkg.scripts;
-    if (scripts === null || typeof scripts !== 'object' || !('commit' in scripts)) {
-      return false;
-    }
-    return typeof scripts.commit === 'string' && TSX_COMMIT_SCRIPT_RE.test(scripts.commit);
+    if (PKG_COMMIT_SCRIPT_CACHE.size >= 64) PKG_COMMIT_SCRIPT_CACHE.clear();
+    PKG_COMMIT_SCRIPT_CACHE.set(pkgPath, { mtimeMs: st.mtimeMs, size: st.size, usesTsxCommit });
+    return usesTsxCommit;
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'ENOTDIR') {
@@ -262,6 +278,7 @@ function findCommitTargetStart(args: readonly string[]): { idx: number; hasDirFl
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') return null;
+    if (!a.startsWith('-')) return { idx: i, hasDirFlag };
     if (PM_COMMIT_ABORT_FLAGS.has(a) || PM_COMMIT_ABORT_PREFIXES.some((prefix) => a.startsWith(prefix))) return null;
     if (PM_COMMIT_DIR_VALUE_FLAGS.has(a)) {
       const val = args[i + 1];
@@ -278,10 +295,7 @@ function findCommitTargetStart(args: readonly string[]): { idx: number; hasDirFl
     }
     if (PM_COMMIT_VALUE_FLAGS.has(a)) {
       i++;
-      continue;
     }
-    if (a.startsWith('-')) continue;
-    return { idx: i, hasDirFlag };
   }
   return null;
 }
@@ -316,10 +330,10 @@ export function tryAccelerateCompiledCommitScript(
   const firstToken = args[start.idx];
   const secondToken = args[start.idx + 1];
 
-  if ((firstToken === 'commit' || (firstToken === 'run' && secondToken === 'commit')) && packageUsesTsxCommitScript(projectDir)) {
-    const flagStart = firstToken === 'run' ? start.idx + 2 : start.idx + 1;
+  if (firstToken === 'commit' || (firstToken === 'run' && secondToken === 'commit')) {
     const compiledPath = resolveFreshCompiledCommitBundle('scripts/commit.ts', projectDir);
-    if (compiledPath !== null) {
+    if (compiledPath !== null && packageUsesTsxCommitScript(projectDir)) {
+      const flagStart = firstToken === 'run' ? start.idx + 2 : start.idx + 1;
       const rem = args.slice(flagStart);
       const unwrapped = rem[0] === '--' ? rem.slice(1) : rem;
       return {

@@ -375,32 +375,27 @@ export class ProcessController {
     if (!this.isJson) logGracefulExitReason(code, analysis);
   }
 
-  private async finishJsonMode(computedCode: number | null, signal: NodeJS.Signals | null, envData: Record<string, unknown> | null, analysis: ExitCodeAnalysis | null): Promise<never> {
+  private finishJsonMode(computedCode: number | null, signal: NodeJS.Signals | null, envData: Record<string, unknown> | null, analysis: ExitCodeAnalysis | null): never {
     const finalCode = analysis !== null && isGracefulExitAnalysis(analysis) ? 0 : computedCode;
-    await this.dispatchWebhook(finalCode !== 0 ? this.payload.onFailure : this.payload.onSuccess, finalCode, signal, finalCode === 0, envData);
     const jsonOut: Record<string, unknown> = { status: finalCode === 0 ? 'success' : 'error', code: finalCode, signal, stdout: this.ioController?.stdoutTail || '', stderr: this.ioController?.stderrTail || '', envData };
     if (this.spawnErrorMessage !== null) jsonOut['message'] = this.spawnErrorMessage;
     console.log(JSON.stringify(jsonOut));
     process.exit(finalCode === 0 ? 0 : (finalCode ?? 1));
   }
 
-  private async finishTextMode(code: number | null, signal: NodeJS.Signals | null, envData: Record<string, unknown> | null, isDaemon: boolean, analysis: ExitCodeAnalysis | null): Promise<never> {
+  private finishTextMode(code: number | null, _signal: NodeJS.Signals | null, _envData: Record<string, unknown> | null, isDaemon: boolean, analysis: ExitCodeAnalysis | null): never {
     if (code === 0) {
       if (!this.isJson) console.error(`\n✅ Command succeeded${isDaemon ? ' (background process detached)' : ''}.`);
-      await this.dispatchWebhook(this.payload.onSuccess, 0, signal, true, envData);
       process.exit(0);
     }
     if (code === null) {
-      await this.dispatchWebhook(this.payload.onFailure, code, signal, false, envData);
-      if (signal && !this.isJson) console.error(`\n${this.timedOut ? 'ℹ️' : '❌'} Command was terminated by signal ${signal}`);
+      if (_signal && !this.isJson) console.error(`\n${this.timedOut ? 'ℹ️' : '❌'} Command was terminated by signal ${_signal}`);
       process.exit(1);
     }
     if (analysis !== null && isGracefulExitAnalysis(analysis)) {
       this.logGracefulReason(code, analysis);
-      await this.dispatchWebhook(this.payload.onSuccess, 0, signal, true, envData);
       process.exit(0);
     }
-    await this.dispatchWebhook(this.payload.onFailure, code, signal, false, envData);
     const rawCmdBase = this.payload.type === 'command' && typeof this.payload.command === 'string'
       ? path.basename(this.payload.command).replace(/\.(cmd|exe)$/i, '').toLowerCase() : '';
     const suppressRedundantExit = ['pnpm', 'npm', 'bun', 'yarn', 'node'].includes(rawCmdBase);
@@ -428,8 +423,15 @@ export class ProcessController {
       const analysis = (!this.timedOut && !this.abortedInternally && signal === null && envData?.['status'] !== 'error' && computedCode === 1)
         ? analyzeExitCode1(this.payload, computedCode, this.ioController?.stdoutTail || '', this.ioController?.stderrTail || '')
         : null;
-      const telemetryCode = analysis !== null && isGracefulExitAnalysis(analysis) ? 0 : computedCode;
-      await sendDatadogTelemetry(this.payload, this.cwd, 'agent_exec.command.count', telemetryCode === 0 ? 'success' : 'error', computedCode, this.ioController?.stdoutTail || '', this.ioController?.stderrTail || '');
+      const isGraceful = analysis !== null && isGracefulExitAnalysis(analysis);
+      const telemetryCode = isGraceful ? 0 : computedCode;
+      const webhookSuccess = isGraceful || computedCode === 0;
+      const webhookTarget = webhookSuccess ? this.payload.onSuccess : this.payload.onFailure;
+      const webhookCode = isGraceful ? 0 : computedCode;
+      await Promise.allSettled([
+        sendDatadogTelemetry(this.payload, this.cwd, 'agent_exec.command.count', telemetryCode === 0 ? 'success' : 'error', computedCode, this.ioController?.stdoutTail || '', this.ioController?.stderrTail || ''),
+        this.dispatchWebhook(webhookTarget, webhookCode, signal, webhookSuccess, envData),
+      ]);
       return this.isJson ? this.finishJsonMode(computedCode, signal, envData, analysis) : this.finishTextMode(computedCode, signal, envData, isDaemon, analysis);
     };
     const finishPromise = this.ioController ? this.ioController.closeFileStreams().then(finalizeFinish, finalizeFinish) : finalizeFinish();

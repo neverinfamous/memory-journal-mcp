@@ -35,8 +35,11 @@ function blockWatchExecution(hint: string, details: readonly string[] = []): nev
 const PWSH_EVAL_EQ_RE = /^--(?:eval|print)=/;
 const SPACE_OR_TAB_RE = /[ \t]/;
 
-function scanRunnerWatchContext(baseNoExt: string, args: readonly string[]): { positionals: string[]; sawPreWatch: boolean } {
-  const positionals: string[] = [];
+function scanRunnerWatchContext(baseNoExt: string, args: readonly string[]): { pos0: string | undefined; pos1: string | undefined; sawPreWatch: boolean } {
+  let pos0: string | undefined;
+  let pos1: string | undefined;
+  let posCount = 0;
+  let hasTestFwd = false;
   let sawPreWatch = false;
   let pastDoubleDash = false;
   const isDirectTestRunner = baseNoExt === 'vitest' || baseNoExt === 'jest';
@@ -48,8 +51,7 @@ function scanRunnerWatchContext(baseNoExt: string, args: readonly string[]): { p
     if (a === undefined) continue;
     if (!pastDoubleDash && a === '--') { pastDoubleDash = true; continue; }
     if (pastDoubleDash) {
-      const canForward = isDirectTestRunner || isExecRunner || positionals.some(p => TEST_FWD_POS_SET.has(p.toLowerCase()));
-      if (!canForward) break;
+      if (!isDirectTestRunner && !isExecRunner && !hasTestFwd) break;
       const lowPost = a.toLowerCase();
       if (lowPost === '--watch' || lowPost === '--watch=true' || lowPost === '--watch-path' || lowPost.startsWith('--watch-path=')) {
         sawPreWatch = true;
@@ -64,12 +66,15 @@ function scanRunnerWatchContext(baseNoExt: string, args: readonly string[]): { p
       if (!a.includes('=') && (RUNNER_PRE_FLAGS.has(a) || (isPkgRunner && (a === '-p' || a === '--package')))) i++;
       continue;
     }
-    positionals.push(a);
+    if (posCount === 0) pos0 = a;
+    else if (posCount === 1) pos1 = a;
+    posCount++;
+    if (!hasTestFwd && TEST_FWD_POS_SET.has(a.toLowerCase())) hasTestFwd = true;
     const nextAfter = args[i + 1]?.toLowerCase();
     if (a.toLowerCase() === 'tsx' && (nextAfter === 'watch' || nextAfter === '--watch')) sawPreWatch = true;
-    if (baseNoExt === 'node' && positionals.length === 1) break;
+    if (baseNoExt === 'node' && posCount === 1) break;
   }
-  return { positionals, sawPreWatch };
+  return { pos0, pos1, sawPreWatch };
 }
 
 export function checkPriorityWatchAndShellGuards(ctx: ExecutionContext): void {
@@ -81,8 +86,7 @@ export function checkPriorityWatchAndShellGuards(ctx: ExecutionContext): void {
     blockWatchExecution(`'${cmdBasename}' runs indefinitely in watch mode. Blocking execution.`);
   }
   if (RUNNER_CMDS_FOR_WATCH.has(baseNoExt)) {
-    const { positionals, sawPreWatch } = scanRunnerWatchContext(baseNoExt, args);
-    const [pos0, pos1] = positionals;
+    const { pos0, pos1, sawPreWatch } = scanRunnerWatchContext(baseNoExt, args);
     if (baseNoExt === 'tsx' && (pos0 === 'watch' || sawPreWatch)) {
       blockWatchExecution(`'tsx ${sawPreWatch ? '--watch' : 'watch'}' runs indefinitely. Blocking execution.`);
     }
@@ -121,7 +125,7 @@ export function checkPriorityWatchAndShellGuards(ctx: ExecutionContext): void {
     if (cmdIdx !== -1) {
       const cmdTok = args[cmdIdx] ?? '';
       const inlineBody = cmdTok.includes(':') ? [cmdTok.slice(cmdTok.indexOf(':') + 1), ...args.slice(cmdIdx + 1)].join(' ') : args.slice(cmdIdx + 1).join(' ');
-      if (inlineBody.length > 0 && PWSH_UI_REGEX.test(stripCommentAndQuoteSpansForShellScan(inlineBody))) {
+      if (inlineBody.length > 0 && PWSH_UI_REGEX.test(inlineBody) && PWSH_UI_REGEX.test(stripCommentAndQuoteSpansForShellScan(inlineBody))) {
         blockWatchExecution(`PowerShell UI cmdlets like Get-Credential or Out-GridView will hang headlessly. Blocking execution.`);
       }
     }
@@ -133,7 +137,8 @@ export function encodeInlinePwshInvocation(ctx: ExecutionContext): void {
   if (payload.type !== 'command' || payload.target === 'wsl2') return;
   if (!PWSH_CLI_SET.has(cmdBasename.toLowerCase())) return;
 
-  const { cmdIdx: cIndex } = findPwshCommandIndex(args);
+  const { cmdIdx: cIndex, boundary: initialBoundary } = findPwshCommandIndex(args);
+  let flagBoundary = initialBoundary;
   const cmdTok = cIndex !== -1 ? (args[cIndex] ?? '') : '';
   const colonBody = cmdTok.includes(':') ? cmdTok.slice(cmdTok.indexOf(':') + 1) : '';
   const isStdinDashCommand = colonBody.length === 0 && args[cIndex + 1] === '-' && cIndex + 2 === args.length;
@@ -145,10 +150,9 @@ export function encodeInlinePwshInvocation(ctx: ExecutionContext): void {
     const encoded = Buffer.from(scriptContent, 'utf16le').toString('base64');
     args.splice(cIndex, args.length - cIndex, '-EncodedCommand', encoded);
     payload.args = args;
+    flagBoundary = cIndex;
     console.error(`\n   🛠️ AUTONOMOUS HEALING: Intercepted inline PowerShell command. Converting to Base64 -EncodedCommand to prevent quote parsing failures... (Frictionless Recovery)`);
   }
-
-  const { boundary: flagBoundary } = findPwshCommandIndex(args);
   const lowerHeads = args.slice(0, flagBoundary).map((a) => {
     const low = a.toLowerCase();
     return low.includes(':') ? low.slice(0, low.indexOf(':')) : low;

@@ -329,6 +329,8 @@ function reassembleFragment(first: string, rawMiddle: string[], lastArg: string,
   return `${first}"${[...rawMiddle, lastArg].join(' ')}"`;
 }
 
+const BACKSLASH_WORD_CHAIN_RE = /^[A-Za-z0-9_.-]+(?:\\[A-Za-z0-9_.-]+)*\\$/;
+
 function healBackslashFragments(currentArgs: string[], cwd?: string): void {
   const pathCache = new Map<string, boolean>();
   const checkIsPath = (candidate: string): boolean => {
@@ -342,7 +344,7 @@ function healBackslashFragments(currentArgs: string[], cwd?: string): void {
   let i = 0;
   while (i < currentArgs.length) {
     const current = currentArgs[i];
-    if (current === undefined || current.startsWith('-') || /^[A-Za-z0-9_.-]+(?:\\[A-Za-z0-9_.-]+)*\\$/.test(current) || !endsWithUnescapedBackslash(current) || checkIsPath(current)) {
+    if (current === undefined || current.startsWith('-') || !endsWithUnescapedBackslash(current) || BACKSLASH_WORD_CHAIN_RE.test(current) || checkIsPath(current)) {
       i++;
       continue;
     }

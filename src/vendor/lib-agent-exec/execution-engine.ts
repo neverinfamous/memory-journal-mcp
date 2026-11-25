@@ -73,11 +73,15 @@ function releaseMutexDir(mutexPath: string): void {
 
 function isLockFileStale(lPath: string, nowMs: number): boolean {
   const content = fs.readFileSync(lPath, 'utf8').trim();
-  const mtimeMs = fs.statSync(lPath).mtimeMs;
-  const ageMs = nowMs - mtimeMs;
   const lockPid = parsePositiveSafeInt(content);
+  if (lockPid !== null && !isPidAlive(lockPid)) {
+    return true;
+  }
+  const st = fs.statSync(lPath, { throwIfNoEntry: false });
+  if (st === undefined) return true;
+  const ageMs = nowMs - st.mtimeMs;
   if (lockPid !== null) {
-    return !isPidAlive(lockPid) || ageMs > 7_200_000;
+    return ageMs > 7_200_000;
   }
   return ageMs > 10_000;
 }

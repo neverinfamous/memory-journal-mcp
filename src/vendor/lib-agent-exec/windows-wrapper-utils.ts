@@ -276,6 +276,7 @@ export function handleWindowsUnixCommandWrappers(
 
   const cmdBasenameForGlob = path.basename(resolvedCmd).toLowerCase().replace(/\.exe$/, '');
   if (!UNIX_GLOB_UTILS.has(cmdBasenameForGlob)) return { cmd: resolvedCmd, args: resolvedArgs };
+  if (!resolvedArgs.some((a) => a.includes('*') || a.includes('?'))) return { cmd: resolvedCmd, args: resolvedArgs };
 
   const patternExprIdx = findPatternExprIndex(cmdBasenameForGlob, resolvedArgs);
   const exemptIndices = collectPatternOrFilterIndices(cmdBasenameForGlob, resolvedArgs, patternExprIdx);

@@ -19,6 +19,7 @@ export const SHELL_NAMES: readonly string[] = [
   'pwsh', 'pwsh.exe', 'powershell', 'powershell.exe', 'cmd', 'cmd.exe',
   'bash', 'bash.exe', 'sh', 'sh.exe', 'wsl', 'wsl.exe',
 ];
+export const SHELL_NAME_SET: ReadonlySet<string> = new Set(SHELL_NAMES);
 
 export const INLINE_FLAGS: readonly string[] = [
   '-c', '-command', '/c', '-ec', '-encodedcommand', '-en', '-e', '--eval', '--exec', '-execute', '--execute',
@@ -61,21 +62,47 @@ export function resolveOriginalCmd(payload: ExecPayload, cmd: string): string {
 
 export function buildSystemCommandContext(ctx: ExecutionContext): SystemCommandDerived {
   const { cmdBasename, payload, args } = ctx;
+  const cmd = cmdBasename.toLowerCase();
   const isCommand = payload.type === 'command';
   const payloadCmdTrim = 'command' in payload && typeof payload.command === 'string' ? payload.command.trim() : '';
   const isIntactExecutablePath = payloadCmdTrim.length > 0
-    && !payloadCmdTrim.toLowerCase().startsWith(`${cmdBasename.toLowerCase()} `)
-    && path.basename(payloadCmdTrim).toLowerCase() === cmdBasename.toLowerCase();
+    && !payloadCmdTrim.toLowerCase().startsWith(`${cmd} `)
+    && path.basename(payloadCmdTrim).toLowerCase() === cmd;
   const rawCmdStr = payloadCmdTrim.includes(' ') && !isIntactExecutablePath
     ? payloadCmdTrim
     : cmdBasename.trim();
   const embeddedArgs = rawCmdStr.includes(' ') && !isIntactExecutablePath ? rawCmdStr.split(/\s+/).slice(1) : [];
-  const combinedArgs = [...embeddedArgs, ...args];
-  const positionalArgs = getPositionalArgs(cmdBasename, combinedArgs);
+  const combinedArgs = embeddedArgs.length === 0 ? args : [...embeddedArgs, ...args];
   const hasStdin = !!payload.stdin;
-  const cmd = cmdBasename.toLowerCase();
   const originalCmd = resolveOriginalCmd(payload, cmd);
-  return { cmdBasename, payload, args, isCommand, embeddedArgs, positionalArgs, hasStdin, cmd, originalCmd };
+  let cachedArgsRef = combinedArgs;
+  let cachedCmdRef = cmdBasename;
+  let cachedPosArgs: string[] | undefined;
+  const derived: SystemCommandDerived = {
+    cmdBasename,
+    payload,
+    args,
+    isCommand,
+    embeddedArgs,
+    get positionalArgs(): string[] {
+      const activeCombined = derived.embeddedArgs.length === 0
+        ? derived.args
+        : (derived.args === args ? combinedArgs : [...derived.embeddedArgs, ...derived.args]);
+      if (cachedPosArgs === undefined || cachedArgsRef !== activeCombined || cachedCmdRef !== derived.cmdBasename) {
+        cachedArgsRef = activeCombined;
+        cachedCmdRef = derived.cmdBasename;
+        cachedPosArgs = getPositionalArgs(derived.cmdBasename, activeCombined);
+      }
+      return cachedPosArgs;
+    },
+    set positionalArgs(val: string[]) {
+      cachedPosArgs = val;
+    },
+    hasStdin,
+    cmd,
+    originalCmd,
+  };
+  return derived;
 }
 
 export function isPwshCommandFlag(head: string): boolean {

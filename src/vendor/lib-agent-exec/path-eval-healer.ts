@@ -392,8 +392,11 @@ function getReadOnlyPsPathMode(code: string, offset: number): 'dir' | 'file' | n
   return DIR_CAPABLE_PS_CMDLETS.has(name) ? 'dir' : 'file';
 }
 
-function healEvalPathFlag(code: string, cwd: string, target: HealTarget | undefined, getSpans: () => NonCodeSpans, deferredLogs?: string[], cache?: PathProbeCache): string {
-  if (target === 'wsl2' || FIND_STMT_RE.test(code)) return code;
+function healEvalPathFlag(code: string, cwd: string, target: HealTarget | undefined, getSpans: () => NonCodeSpans, deferredLogs?: string[], interpreter?: string, cache?: PathProbeCache): string {
+  if (target === 'wsl2') return code;
+  if (interpreter !== undefined && !PS_INTERP_BASENAME_RE.test(path.basename(interpreter.trim()))) return code;
+  if (!code.includes('-Path') && !code.includes('-path') && !/-path\s/i.test(code)) return code;
+  if (FIND_STMT_RE.test(code)) return code;
   let spans: NonCodeSpans | null = null;
   PATH_FLAG_RE.lastIndex = 0;
   return code.replace(PATH_FLAG_RE, (fullMatch: string, flagPrefix: string, qDouble: string | undefined, qSingle: string | undefined, unquoted: string | undefined, offset: number) => {
@@ -431,5 +434,5 @@ export function healEvalCodePathHallucinations(code: string, cwd: string, target
   updated = healEvalSearchTools(updated, cwd, target, getSpans, deferredLogs, probeCache);
   updated = healEvalPowerShell(updated, cwd, target, getSpans, deferredLogs, options?.interpreter, probeCache);
   updated = healEvalRunners(updated, cwd, target, getSpans, deferredLogs, probeCache);
-  return healEvalPathFlag(updated, cwd, target, getSpans, deferredLogs, probeCache);
+  return healEvalPathFlag(updated, cwd, target, getSpans, deferredLogs, options?.interpreter, probeCache);
 }

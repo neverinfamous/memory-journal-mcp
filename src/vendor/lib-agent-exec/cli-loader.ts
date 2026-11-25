@@ -2,10 +2,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildEnvironment, IMMUTABLE_ENV_OVERRIDES } from './environment.js';
+import { buildEnvironmentWithIndex, DEFAULT_ENV_VARS, IMMUTABLE_ENV_OVERRIDES } from './environment.js';
 import type { ExecPayload } from './schema.js';
-import { convertToWindowsPath } from './command-utils.js';
-import { customInterceptors } from './command-builder.js';
+import { convertToWindowsPath } from './path-convert.js';
 import type { ExecutionContext } from './interceptors/types.js';
 
 export function isPathContainedInRoot(candidatePath: string, rootPath: string): boolean {
@@ -29,7 +28,7 @@ function isUnknownArray(val: unknown): val is unknown[] {
   return Array.isArray(val);
 }
 
-function registerPluginExports(plugin: unknown): void {
+function registerPluginExports(plugin: unknown, customInterceptors: Array<(ctx: ExecutionContext) => void>): void {
   if (plugin === null || typeof plugin !== 'object') return;
   const interceptorsExport = 'interceptors' in plugin ? plugin.interceptors : undefined;
   const defaultExport = 'default' in plugin ? plugin.default : undefined;
@@ -57,6 +56,8 @@ export async function loadWorkspacePlugins(
   onContainmentError: (absPluginPath: string) => never,
   onLoadError?: (absPluginPath: string, err: unknown) => never,
 ): Promise<void> {
+  if (pluginPaths.length === 0) return;
+  const { customInterceptors } = await import('./command-builder.js');
   await pluginPaths.reduce<Promise<void>>(async (prevPromise, pluginPath) => {
     await prevPromise;
     const absPluginPath = path.resolve(pluginPath);
@@ -65,7 +66,7 @@ export async function loadWorkspacePlugins(
     }
     try {
       const plugin: unknown = await import(pathToFileURL(absPluginPath).href);
-      registerPluginExports(plugin);
+      registerPluginExports(plugin, customInterceptors);
     } catch (err: unknown) {
       if (onLoadError) {
         onLoadError(absPluginPath, err);
@@ -251,29 +252,25 @@ export function mergeFinalEnvironment(
   payloadEnv: ExecPayload['env'],
   envOverrides: Record<string, string> | undefined,
 ): Record<string, string | undefined> {
-  const finalEnv: Record<string, string | undefined> = {};
-  Object.setPrototypeOf(finalEnv, null);
-  Object.assign(finalEnv, buildEnvironment(payloadEnv));
+  const { env: finalEnv, upperKeysMap: upperKeyMap } = buildEnvironmentWithIndex(payloadEnv);
   if (!envOverrides) return finalEnv;
 
-  const explicitKeys = new Set(
-    Object.entries(payloadEnv ?? {})
-      .filter(([, v]) => v !== undefined)
-      .map(([k]) => (process.platform === 'win32' ? k.toUpperCase() : k))
-  );
-
-  let upperKeyMap: Map<string, string> | undefined;
-  if (process.platform === 'win32') {
-    upperKeyMap = new Map<string, string>();
-    for (const key of Object.keys(finalEnv)) {
-      upperKeyMap.set(key.toUpperCase(), key);
+  const isWin = process.platform === 'win32';
+  const explicitKeys = new Set<string>();
+  if (payloadEnv !== undefined) {
+    for (const [k, v] of Object.entries(payloadEnv)) {
+      if (v !== undefined) explicitKeys.add(isWin ? k.toUpperCase() : k);
     }
   }
 
   for (const [k, v] of Object.entries(envOverrides)) {
-    const normalized = process.platform === 'win32' ? k.toUpperCase() : k;
-    const isExplicitPayload = explicitKeys.has(normalized) && !IMMUTABLE_ENV_OVERRIDES.has(k.toUpperCase());
-    if (isExplicitPayload && k.toUpperCase() !== 'NODE_OPTIONS' && k.toUpperCase() !== 'NODE_PATH') {
+    if (Object.hasOwn(DEFAULT_ENV_VARS, k) && DEFAULT_ENV_VARS[k] === v) {
+      continue;
+    }
+    const upper = k.toUpperCase();
+    const normalized = isWin ? upper : k;
+    const isExplicitPayload = explicitKeys.has(normalized) && !IMMUTABLE_ENV_OVERRIDES.has(upper);
+    if (isExplicitPayload && upper !== 'NODE_OPTIONS' && upper !== 'NODE_PATH') {
       continue;
     }
     let targetKey = k;
@@ -285,7 +282,9 @@ export function mergeFinalEnvironment(
         upperKeyMap.set(normalized, k);
       }
     }
-    finalEnv[targetKey] = v;
+    if (finalEnv[targetKey] !== v) {
+      finalEnv[targetKey] = v;
+    }
   }
   return finalEnv;
 }

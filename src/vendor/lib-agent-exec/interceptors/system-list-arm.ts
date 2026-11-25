@@ -77,15 +77,18 @@ function rewriteRecursiveListToFind(ctx: ExecutionContext, isWindowsListCmd: boo
   const located = splitPatternPath(patternArg);
   if (located.pattern.length === 0 || located.pattern === '.' || located.pattern === '..') return false;
   const isGlobPattern = /[*?[\]]/.test(located.pattern);
-  const hostPattern = /^\/mnt\/[a-zA-Z](?:\/|$)/.test(patternArg) ? convertToWindowsPath(patternArg) : patternArg;
-  const rawCwd = ctx.payload.cwd ?? ctx.cwd ?? process.cwd();
-  const hostCwd = /^\/mnt\/[a-zA-Z](?:\/|$)/.test(rawCwd) ? convertToWindowsPath(rawCwd) : rawCwd;
-  const isWinNonHostPath = (val: string): boolean =>
-    process.platform === 'win32' && (val.startsWith('/') || val.startsWith('~'));
-  const isExistingDir = !(isWinNonHostPath(hostPattern) || isWinNonHostPath(hostCwd))
-    && fs.statSync(path.resolve(hostCwd, hostPattern), { throwIfNoEntry: false })?.isDirectory() === true;
-  const isWindowsDirFilePattern = isWindowsListCmd && !located.pattern.startsWith('.') && !isExistingDir && /\.[a-zA-Z0-9_-]+$/.test(located.pattern);
-  if (!isGlobPattern && !isWindowsDirFilePattern) return false;
+  const isCandidateDirFilePattern = !isGlobPattern && isWindowsListCmd && !located.pattern.startsWith('.') && /\.[a-zA-Z0-9_-]+$/.test(located.pattern);
+  if (!isGlobPattern && !isCandidateDirFilePattern) return false;
+  if (!isGlobPattern) {
+    const hostPattern = /^\/mnt\/[a-zA-Z](?:\/|$)/.test(patternArg) ? convertToWindowsPath(patternArg) : patternArg;
+    const rawCwd = ctx.payload.cwd ?? ctx.cwd ?? process.cwd();
+    const hostCwd = /^\/mnt\/[a-zA-Z](?:\/|$)/.test(rawCwd) ? convertToWindowsPath(rawCwd) : rawCwd;
+    const isWinNonHostPath = (val: string): boolean =>
+      process.platform === 'win32' && (val.startsWith('/') || val.startsWith('~'));
+    const isExistingDir = !(isWinNonHostPath(hostPattern) || isWinNonHostPath(hostCwd))
+      && fs.statSync(path.resolve(hostCwd, hostPattern), { throwIfNoEntry: false })?.isDirectory() === true;
+    if (isExistingDir) return false;
+  }
   applyFindRewrite(ctx, located.targetPath, located.pattern, false);
   return true;
 }

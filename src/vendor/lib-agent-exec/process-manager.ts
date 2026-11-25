@@ -18,6 +18,7 @@ export function isPidAlive(pid: number): boolean {
 }
 
 const isPidStillRunning = isPidAlive;
+const sweptWinChildren = new WeakSet<ChildProcess>();
 
 /**
  * [INTENT]: Enumerate Windows parent->children PID edges via CIM (`Win32_Process`) when `taskkill /T` fails
@@ -150,6 +151,7 @@ function killWslProcessGroup(spawnargs: readonly string[]): void {
 }
 
 function taskkillTree(pid: number): 'killed' | 'exited' | 'failed' {
+  if (!isPidStillRunning(pid)) return 'exited';
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const result = spawnSync('taskkill.exe', ['/pid', pid.toString(), '/t', '/f'], {
@@ -174,10 +176,19 @@ function killWindowsTree(child: ChildProcess, pid: number, parentGone: boolean):
   const spawnfile = child.spawnfile || '';
   const spawnargs: string[] = child.spawnargs;
   const baseSpawn = path.basename(spawnfile).toLowerCase().replace(/\.exe$/, '');
-  if (baseSpawn === 'wsl') killWslProcessGroup(spawnargs);
+  const alreadySwept = sweptWinChildren.has(child);
+  if (baseSpawn === 'wsl' && !alreadySwept) {
+    sweptWinChildren.add(child);
+    killWslProcessGroup(spawnargs);
+  }
   if (parentGone) {
-    if (child.killed || isPidStillRunning(pid)) killWindowsDescendantsFallback(pid);
+    const alive = isPidStillRunning(pid);
+    if (alive || (child.killed && !alreadySwept)) {
+      sweptWinChildren.add(child);
+      killWindowsDescendantsFallback(pid);
+    }
   } else {
+    sweptWinChildren.add(child);
     const tkStatus = taskkillTree(pid);
     if (tkStatus === 'failed') killWindowsDescendantsFallback(pid);
   }

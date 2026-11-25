@@ -47,7 +47,12 @@ export function rejectUnsafePosixPipes(payload: ExecPayload, isJson: boolean, ex
   );
   const args = payload.args ?? [];
   const hasPipeArg = !PIPE_EXEMPT_TOOLS.has(cmdBase) && args.some((a, idx) => {
-    if (!PIPE_OPERATOR_ARGS.has(a.trim())) return false;
+    if (a.length === 0) return false;
+    const first = a.charCodeAt(0);
+    const last = a.charCodeAt(a.length - 1);
+    if (a.length > 2 && first > 32 && last > 32) return false;
+    const trimmed = first <= 32 || last <= 32 ? a.trim() : a;
+    if (!PIPE_OPERATOR_ARGS.has(trimmed)) return false;
     const prev = idx > 0 ? args[idx - 1]?.toLowerCase() : undefined;
     return prev === undefined || !PIPE_DATA_PREV_FLAGS.has(prev);
   });
@@ -141,6 +146,8 @@ function formatScriptArgs(localCmd: string, scriptPath: string, rawArgs: readonl
 const WSL_LF_SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ash']);
 const WSL_SHELL_ALIAS_SET = new Set(['pwsh', 'powershell', 'cmd']);
 const WIN_JS_TS_INTERPRETERS = new Set(['node', 'nodejs', 'js', 'javascript', 'tsx', 'ts-node']);
+const CWD_MOD_RUNTIMES_SET: ReadonlySet<string> = new Set(['node', 'bun', 'tsx', 'ts-node']);
+const WSL_POSIX_SHELL_SET: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh']);
 
 export function buildScriptPayload(
   p: Extract<ExecPayload, { type: 'script' }>,
@@ -267,6 +274,7 @@ const WSL_REL_BACKSLASH_RE = /(^|[\s"'`=])(?:\.{1,2}|[a-zA-Z0-9_.-]+)\\[a-zA-Z0-
 const ESCAPED_DOT_DASH_SEG_RE = /^[a-zA-Z0-9_-]+\\[.-][a-zA-Z0-9_.-]*$/;
 
 function rewriteShCommentsOutsideHeredocsAndQuotes(code: string): string {
+  if (!code.includes('//')) return code;
   const lines = code.split('\n');
   const spans = buildNonCodeSpans(maskShHeredocBodies(lines), {
     includeHashComments: true,
@@ -366,28 +374,21 @@ function rewriteWslEvalPathsAndComments(codeToExecute: string, ext: string, cwd:
 }
 
 function prepareEvalCodeContent(
-  p: Extract<ExecPayload, { type: 'eval' }>,
-  cwd: string,
-  effectiveInterpreter: string,
-  ext: string, callerBypassedInterceptors: boolean,
+  p: Extract<ExecPayload, { type: 'eval' }>, cwd: string, effectiveInterpreter: string, ext: string, callerBypassedInterceptors: boolean, hasTopLevelReturnHint?: boolean,
 ): string {
-  let codeToExecute = p.code;
-  if (p.templateOverride) {
-    codeToExecute = p.templateOverride.includes('{{code}}') ? p.templateOverride.replace('{{code}}', () => p.code) : `${p.templateOverride}\n${p.code}`;
-  }
+  let codeToExecute = p.templateOverride
+    ? (p.templateOverride.includes('{{code}}') ? p.templateOverride.replace('{{code}}', () => p.code) : `${p.templateOverride}\n${p.code}`)
+    : p.code;
   const skipValidFileRewrite = p.target !== 'wsl2' && WIN_JS_TS_INTERPRETERS.has(effectiveInterpreter.toLowerCase());
-  if (!callerBypassedInterceptors && Boolean(p.templateOverride)) {
-    codeToExecute = healEvalCodePathHallucinations(codeToExecute, cwd, p.target, { skipValidFileRewrite, interpreter: effectiveInterpreter });
-  }
-  if (ext === '.ps1') {
-    return `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;\n$OutputEncoding = [System.Text.Encoding]::UTF8;\n$ErrorActionPreference = 'Stop';\n$ProgressPreference = 'SilentlyContinue';\n$ConfirmPreference = 'None';\n${codeToExecute}`;
-  }
+  if (!callerBypassedInterceptors && Boolean(p.templateOverride)) codeToExecute = healEvalCodePathHallucinations(codeToExecute, cwd, p.target, { skipValidFileRewrite, interpreter: effectiveInterpreter });
+  if (ext === '.ps1') return `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;\n$OutputEncoding = [System.Text.Encoding]::UTF8;\n$ErrorActionPreference = 'Stop';\n$ProgressPreference = 'SilentlyContinue';\n$ConfirmPreference = 'None';\n${codeToExecute}`;
   if (p.target === 'wsl2') codeToExecute = rewriteWslEvalPathsAndComments(codeToExecute, ext, cwd);
   if (ext === '.js' || ext === '.ts') {
     const deferredLogs: string[] = [];
     const healedLiterals = healStrippedStringRawLiterals(healStrippedSqlTemplateLiterals(codeToExecute, deferredLogs), deferredLogs);
-    if (healedLiterals !== codeToExecute) { codeToExecute = healedLiterals; p.code = codeToExecute; for (const line of deferredLogs) console.error(line); }
-    if (hasTopLevelReturn(codeToExecute)) {
+    const healedChanged = healedLiterals !== codeToExecute;
+    if (healedChanged) { codeToExecute = healedLiterals; p.code = codeToExecute; for (const line of deferredLogs) console.error(line); }
+    if (healedChanged ? hasTopLevelReturn(codeToExecute) : (hasTopLevelReturnHint ?? hasTopLevelReturn(codeToExecute))) {
       codeToExecute = wrapCodeInAsyncIife(codeToExecute);
       p.code = codeToExecute;
       console.error(`\n   💡 AGENT HINT: Code Mode style top-level 'return' detected in eval payload.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-wrapping code in async IIFE to capture returned output... (Frictionless Recovery)\x1b[0m`);
@@ -396,14 +397,24 @@ function prepareEvalCodeContent(
   return codeToExecute;
 }
 
+function writeScratchEvalFile(scriptFilePath: string, scratchDir: string, preparedCode: string, exitWithError: (message: string) => never): void {
+  try {
+    try { fs.writeFileSync(scriptFilePath, preparedCode, { encoding: 'utf-8', mode: 0o600 }); } catch (writeErr: unknown) {
+      if ((writeErr !== null && typeof writeErr === 'object' && 'code' in writeErr ? writeErr.code : undefined) !== 'ENOENT') throw writeErr;
+      fs.mkdirSync(scratchDir, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(scriptFilePath, preparedCode, { encoding: 'utf-8', mode: 0o600 });
+    }
+    trackTempPayloadScript(scriptFilePath);
+  } catch (err) {
+    exitWithError(`Failed to write eval code to temporary file ${scriptFilePath}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 export function buildEvalPayload(
-  p: Extract<ExecPayload, { type: 'eval' }>, cwd: string, envOverrides: Record<string, string>,
-  callerBypassedInterceptors: boolean, exitWithError: (message: string) => never,
+  p: Extract<ExecPayload, { type: 'eval' }>, cwd: string, envOverrides: Record<string, string>, callerBypassedInterceptors: boolean, exitWithError: (message: string) => never,
 ): BuiltPayloadCommand {
-  const uniqueId = crypto.randomUUID();
   const scratchDir = path.join(os.tmpdir(), 'agent-exec-scratch');
-  fs.mkdirSync(scratchDir, { recursive: true, mode: 0o700 });
-  const { effectiveInterpreter, ext } = resolveEvalExecutionTarget(p);
+  const { effectiveInterpreter, ext, hasTopLevelReturnHint } = resolveEvalExecutionTarget(p);
   let effectiveEvalCwd = cwd;
   if (p.target !== 'wsl2' && typeof p.cwd === 'string' && p.cwd.trim().length > 0) {
     const trimmedWinCwd = p.cwd.trim().replace(/^['"]|['"]$/g, '').trim();
@@ -415,25 +426,16 @@ export function buildEvalPayload(
       effectiveEvalCwd = candidateWinCwd;
     }
   }
-  const scriptFilePath = path.join(scratchDir, `agent-eval-${uniqueId}${ext}`);
-  try {
-    fs.writeFileSync(scriptFilePath, prepareEvalCodeContent(p, effectiveEvalCwd, effectiveInterpreter, ext, callerBypassedInterceptors), { encoding: 'utf-8', mode: 0o600 });
-    trackTempPayloadScript(scriptFilePath);
-  } catch (err) {
-    exitWithError(`Failed to write eval code to temporary file ${scriptFilePath}: ${err instanceof Error ? err.message : String(err)}`);
-  }
+  const scriptFilePath = path.join(scratchDir, `agent-eval-${crypto.randomUUID()}${ext}`);
+  writeScratchEvalFile(scriptFilePath, scratchDir, prepareEvalCodeContent(p, effectiveEvalCwd, effectiveInterpreter, ext, callerBypassedInterceptors, hasTopLevelReturnHint), exitWithError);
   const localCmd = resolveInterpreterAlias(effectiveInterpreter);
   const normalizedLocal = path.basename(localCmd).toLowerCase().replace(/\.exe$/i, '');
   const runtimeKey = normalizedLocal === 'nodejs' ? 'node' : normalizedLocal;
-  if (['node', 'bun', 'tsx', 'ts-node'].includes(runtimeKey)) configureCwdModuleResolution(envOverrides, effectiveEvalCwd, runtimeKey, p.target, p.env);
+  if (CWD_MOD_RUNTIMES_SET.has(runtimeKey)) configureCwdModuleResolution(envOverrides, effectiveEvalCwd, runtimeKey, p.target, p.env);
   const normalizedTemp = scriptFilePath.replace(/\\/g, '/');
   let localArgs: string[];
   if (isPwsh(normalizedLocal) || isCmd(normalizedLocal)) localArgs = formatScriptArgs(localCmd, scriptFilePath, p.args);
-  else if (process.platform === 'win32' && ['bash', 'sh', 'zsh'].includes(normalizedLocal)) {
-    const prefix = p.target === 'wsl2' ? '/mnt/' : '/';
-    localArgs = [normalizedTemp.replace(/^([a-zA-Z]):\//, (_m, drive: string) => `${prefix}${drive.toLowerCase()}/`), ...(p.args ?? [])];
-  } else {
-    localArgs = [normalizedTemp, ...(p.args ?? [])];
-  }
+  else if (process.platform === 'win32' && WSL_POSIX_SHELL_SET.has(normalizedLocal)) localArgs = [normalizedTemp.replace(/^([a-zA-Z]):\//, (_m, drive: string) => `${p.target === 'wsl2' ? '/mnt/' : '/'}${drive.toLowerCase()}/`), ...(p.args ?? [])];
+  else localArgs = [normalizedTemp, ...(p.args ?? [])];
   return { cmd: localCmd, args: localArgs, tempScriptPath: scriptFilePath };
 }

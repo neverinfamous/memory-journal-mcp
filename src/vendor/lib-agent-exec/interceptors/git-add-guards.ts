@@ -119,37 +119,40 @@ function isSameFsPath(a: string, b: string): boolean {
 }
 
 const REGEX_META_ESCAPE_RE = /[.+^${}()|\\]/;
+const GLOB_SEG_REGEX_CACHE = new Map<string, RegExp | null>();
+const MAX_GLOB_SEG_CACHE_SIZE = 64;
 
-function globSegmentMatches(targetName: string, seg: string): boolean {
-  if (!GLOB_META_RE.test(seg)) return seg.toLowerCase() === targetName.toLowerCase();
+function compileGlobSegmentRegex(seg: string): RegExp | null {
+  const cached = GLOB_SEG_REGEX_CACHE.get(seg);
+  if (cached !== undefined) return cached;
   let regexSrc = '^';
   for (let i = 0; i < seg.length; i++) {
     const ch = seg[i] ?? '';
-    if (ch === '*') {
-      if (!regexSrc.endsWith('.*')) regexSrc += '.*';
-    } else if (ch === '?') regexSrc += '.';
+    if (ch === '*') { if (!regexSrc.endsWith('.*')) regexSrc += '.*'; }
+    else if (ch === '?') regexSrc += '.';
     else if (ch === '[') {
       const close = seg.indexOf(']', i + 1);
       if (close !== -1) {
         const inner = seg.slice(i + 1, close);
-        const regexInner = inner.startsWith('!') ? `^${inner.slice(1)}` : inner;
-        regexSrc += `[${regexInner}]`;
+        regexSrc += `[${inner.startsWith('!') ? `^${inner.slice(1)}` : inner}]`;
         i = close;
         continue;
       }
       regexSrc += '\\[';
-    } else if (REGEX_META_ESCAPE_RE.test(ch)) {
-      regexSrc += `\\${ch}`;
-    } else {
-      regexSrc += ch;
-    }
+    } else regexSrc += REGEX_META_ESCAPE_RE.test(ch) ? `\\${ch}` : ch;
   }
-  try {
-    return new RegExp(`${regexSrc}$`, 'i').test(targetName);
-  } catch (err: unknown) {
-    console.error(`⚠️ Invalid glob segment pattern '${seg}': ${err instanceof Error ? err.message : String(err)}`);
-    return true;
-  }
+  let compiled: RegExp | null = null;
+  try { compiled = new RegExp(`${regexSrc}$`, 'i'); }
+  catch (err: unknown) { console.error(`⚠️ Invalid glob segment pattern '${seg}': ${err instanceof Error ? err.message : String(err)}`); }
+  if (GLOB_SEG_REGEX_CACHE.size >= MAX_GLOB_SEG_CACHE_SIZE) GLOB_SEG_REGEX_CACHE.clear();
+  GLOB_SEG_REGEX_CACHE.set(seg, compiled);
+  return compiled;
+}
+
+function globSegmentMatches(targetName: string, seg: string): boolean {
+  if (!GLOB_META_RE.test(seg)) return seg.toLowerCase() === targetName.toLowerCase();
+  const re = compileGlobSegmentRegex(seg);
+  return re !== null ? re.test(targetName) : true;
 }
 
 function isWildcardTargetingAgents(posixRelFromRoot: string): boolean {
@@ -185,9 +188,9 @@ function probePrivateStateInDir(dirPath: string): 'missing' | 'clean' | 'private
   const baseName = path.basename(dirPath).toLowerCase();
   const agentsDir = baseName === '.agents' ? dirPath : path.join(dirPath, '.agents');
   try {
-    const entries = fs.readdirSync(agentsDir, { withFileTypes: true });
-    const hasPrivate = entries.some((entry) => {
-      const nameLower = entry.name.toLowerCase();
+    const entries = fs.readdirSync(agentsDir);
+    const hasPrivate = entries.some((entryName) => {
+      const nameLower = entryName.toLowerCase();
       return nameLower === 'scratch' || nameLower === 'cache' || nameLower.endsWith('issues.jsonl');
     });
     return hasPrivate ? 'private' : 'clean';
@@ -204,21 +207,26 @@ function guardBroadAgentsForceAdd(
   rawLabel: string,
   repoRoot: string,
   gitOverrideFlags: readonly string[] = [],
-  payloadEnv?: Record<string, string | undefined>
-): void {
+  payloadEnv?: Record<string, string | undefined>,
+  preProbes?: ReadonlyMap<string, GitIgnoreProbe>,
+): ReadonlyMap<string, GitIgnoreProbe> | undefined {
   const rootAgentsDir = path.resolve(repoRoot, '.agents');
   const stateProbe = probePrivateStateInDir(rootAgentsDir);
   if (stateProbe === 'private') {
     blockGitAdd(`Refusing to force-add broad directory '${rawLabel}': '.agents' contains scratch/cache directories or *issues.jsonl logs.`, `Remove '${rawLabel}' from 'git add -f'. Stage explicit tracked paths only.`);
   }
   if (stateProbe === 'clean') {
-    const probes = probeGitIgnoreBatch(repoRoot, ['.agents', '.agents/.gitignore'], gitOverrideFlags, payloadEnv);
+    const probes = preProbes !== undefined && preProbes.has('.agents')
+      ? preProbes
+      : probeGitIgnoreBatch(repoRoot, ['.agents', '.agents/.gitignore'], gitOverrideFlags, payloadEnv);
     const dirProbe = probes.get('.agents');
     const childProbe = (dirProbe !== undefined && dirProbe.ignored) ? dirProbe : probes.get('.agents/.gitignore');
     if (childProbe !== undefined && childProbe.ignored && isWholesaleAgentsIgnore(childProbe.pattern, childProbe.sourceFile)) {
       blockGitAdd(`Refusing to force-add broad directory '${rawLabel}': this repo ignores '.agents/' wholesale (${childProbe.pattern ?? '.agents/'}), so its agent tooling must stay out of git.`, `Remove '${rawLabel}' from 'git add -f'. Stage explicit tracked paths only.`);
     }
+    return probes;
   }
+  return undefined;
 }
 
 export function probeGitIgnoreBatch(
@@ -266,28 +274,36 @@ function evaluateAgentsIgnoreProbes(
   repoRoot: string,
   hasForce: boolean,
   gitOverrideFlags: readonly string[],
-  payloadEnv: Record<string, string | undefined> | undefined
+  payloadEnv: Record<string, string | undefined> | undefined,
+  preRootProbes?: ReadonlyMap<string, GitIgnoreProbe>,
 ): boolean {
+  if (agentsProbes.length === 0) return false;
   const probesByRoot = new Map<string, string[]>();
   for (const item of agentsProbes) {
+    if (item.probeRoot === repoRoot && preRootProbes !== undefined && (preRootProbes.has(item.probeTarget) || item.probeTarget === '.agents' || item.probeTarget === '.agents/.gitignore')) continue;
     const list = probesByRoot.get(item.probeRoot) ?? [];
     list.push(item.probeTarget);
     probesByRoot.set(item.probeRoot, list);
   }
   const probeResultsByRoot = new Map<string, Map<string, GitIgnoreProbe>>();
+  if (preRootProbes !== undefined) probeResultsByRoot.set(repoRoot, new Map(preRootProbes));
   for (const [probeRoot, targets] of probesByRoot) {
-    probeResultsByRoot.set(probeRoot, probeGitIgnoreBatch(probeRoot, targets, gitOverrideFlags, payloadEnv));
+    const batchMap = probeGitIgnoreBatch(probeRoot, targets, gitOverrideFlags, payloadEnv);
+    const existing = probeResultsByRoot.get(probeRoot);
+    if (existing !== undefined) { for (const [k, v] of batchMap) existing.set(k, v); }
+    else probeResultsByRoot.set(probeRoot, batchMap);
   }
   let anyIgnoredAgents = false;
   for (const item of agentsProbes) {
-    const probe = probeResultsByRoot.get(item.probeRoot)?.get(item.probeTarget) ?? { ignored: false, pattern: null, sourceFile: null };
+    const rootProbes = probeResultsByRoot.get(item.probeRoot);
+    const probe = rootProbes?.get(item.probeTarget) ?? { ignored: false, pattern: null, sourceFile: null };
     if (probe.ignored && isWholesaleAgentsIgnore(probe.pattern, probe.sourceFile)) {
       blockGitAdd(`Refusing to ${hasForce ? 'force-add' : 'add'} '${item.rawSpec}': this repo ignores '.agents/' wholesale (${probe.pattern ?? '.agents/'}), so its agent tooling must stay out of git.`, `Remove '${item.rawSpec}' from 'git add' (and drop -f). Stage explicit tracked paths only.`);
       return false;
     }
     if (probe.ignored) {
       if (!hasForce && item.isWildcardOrRootGlob) {
-        guardBroadAgentsForceAdd(item.rawSpec, repoRoot, gitOverrideFlags, payloadEnv);
+        guardBroadAgentsForceAdd(item.rawSpec, repoRoot, gitOverrideFlags, payloadEnv, item.probeRoot === repoRoot ? rootProbes : undefined);
         return false;
       }
       anyIgnoredAgents = true;
@@ -332,12 +348,13 @@ function processAddPathSpec(rawSpec: string, state: AddSpecScanState): void {
   if (isSensitiveSecretPath(rawSpec) || isSensitiveSecretPath(posixNorm) || isSensitiveSecretPath(absResolved) || (realResolved !== null && isSensitiveSecretPath(realResolved))) {
     blockGitAdd(`Refusing to ${state.hasForce ? 'force-add' : 'add'} '${rawSpec}': secrets/env/private key files must never be staged.`, `Remove '${rawSpec}' from 'git add'.`);
   }
-  const isDirTarget = state.getCachedIsDir(absResolved);
+  let cachedDirFlag: boolean | undefined;
+  const isDirTarget = (): boolean => (cachedDirFlag ??= realResolved !== null && state.getCachedIsDir(realResolved));
   const unquotedRawSpec = rawSpec.trim().replace(ADD_SPEC_QUOTES_RE, '');
   const normAbs = process.platform === 'win32' ? absResolved.toLowerCase() : absResolved;
   if (isSameFsPath(absResolved, state.repoRoot) || isContainedInNormalizedBase(state.repoRoot, normAbs)) {
     state.hasFullRepoScan = true;
-  } else if (GLOB_META_RE.test(magic.cleaned) || isDirTarget || magic.hasNonLiteralMagic) {
+  } else if (!state.hasFullRepoScan && (GLOB_META_RE.test(magic.cleaned) || magic.hasNonLiteralMagic || isDirTarget())) {
     state.broadScanTargets.push(magic.hasNonLiteralMagic ? unquotedRawSpec : (magic.isTopRooted ? `:/${magic.cleaned}` : magic.cleaned));
   }
   const normRel = posixNorm.replace(TRAILING_SLASHES_RE, '');
@@ -346,7 +363,7 @@ function processAddPathSpec(rawSpec: string, state: AddSpecScanState): void {
   const isAgentsDir = isSameFsPath(absResolved, state.rootAgentsDir) || (realResolved !== null && isSameFsPath(realResolved, state.rootAgentsDir));
   const inAgentsDir = isContainedInNormalizedBase(absResolved, state.normRootAgentsDir) || (realResolved !== null && isContainedInNormalizedBase(realResolved, state.normRootAgentsDir));
   const isWildcardOrRootGlob = BROAD_ADD_GLOBS.has(normRel) || BROAD_ADD_GLOBS.has(posixNorm) || isWildcardAgents;
-  const isBroadOrWildcard = isWildcardOrRootGlob || isSameFsPath(absResolved, state.repoRoot) || isAgentsDir || isContainedInNormalizedBase(state.rootAgentsDir, normAbs) || (isDirTarget && inAgentsDir);
+  const isBroadOrWildcard = isWildcardOrRootGlob || isSameFsPath(absResolved, state.repoRoot) || isAgentsDir || isContainedInNormalizedBase(state.rootAgentsDir, normAbs) || (inAgentsDir && isDirTarget());
   if (isBroadOrWildcard) state.anyBroadOrWildcard = true;
   if (state.hasForce && isBroadOrWildcard) state.ensureAgentsForceGuarded(rawSpec);
   const isAgents = AGENTS_PATH_RE.test(rawSpec) || AGENTS_PATH_RE.test(posixNorm) || inAgentsDir || isWildcardAgents;
@@ -374,10 +391,11 @@ export function healGitAddForceFlag(
   const hasBroadAll = hasBroadAllAddFlag(afterAdd);
   const hasUpdateFlag = preDdAdd.some(a => matchesGitLongOpt(a, '--update', 4) || matchesGitLongOpt(a, '--renormalize', 5) || UPDATE_ADD_FLAG_RE.test(a));
   let agentsForceGuarded = false;
+  let cachedRootForceProbes: ReadonlyMap<string, GitIgnoreProbe> | undefined;
   const ensureAgentsForceGuarded = (label: string): void => {
     if (agentsForceGuarded) return;
     agentsForceGuarded = true;
-    guardBroadAgentsForceAdd(label, repoRoot, gitOverrideFlags, ctx.payload.env);
+    cachedRootForceProbes = guardBroadAgentsForceAdd(label, repoRoot, gitOverrideFlags, ctx.payload.env);
   };
   if (hasForce && hasBroadAll) ensureAgentsForceGuarded('-A');
   const paths = (preCollectedPathspecs ?? collectGitPathspecs(afterAdd)).map(s => s.value);
@@ -388,33 +406,28 @@ export function healGitAddForceFlag(
     normRootAgentsDir: process.platform === 'win32' ? rootAgentsDir.toLowerCase() : rootAgentsDir,
     hasForce,
     getCachedRealpath: (p: string): string | null => {
-      const hit = realpathCache.get(p);
-      if (hit !== undefined) return hit;
-      const val = tryRealpath(p);
-      realpathCache.set(p, val);
+      let val = realpathCache.get(p);
+      if (val === undefined) { val = tryRealpath(p); realpathCache.set(p, val); }
       return val;
     },
     getCachedIsDir: (p: string): boolean => {
-      const hit = isDirCache.get(p);
-      if (hit !== undefined) return hit;
-      const val = fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() === true;
-      isDirCache.set(p, val);
+      let val = isDirCache.get(p);
+      if (val === undefined) { val = fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() === true; isDirCache.set(p, val); }
       return val;
     },
-    ensureAgentsForceGuarded,
-    broadScanTargets: [], agentsProbes: [],
+    ensureAgentsForceGuarded, broadScanTargets: [], agentsProbes: [],
     hasFullRepoScan: hasBroadAll || hasUpdateFlag, anyBroadOrWildcard: false, hasNonAgentsPath: false, hasPositivePath: false, hasExcludedPath: false,
   };
   for (const rawSpec of paths) processAddPathSpec(rawSpec, state);
   if (state.hasExcludedPath && !state.hasPositivePath) {
     state.anyBroadOrWildcard = true;
-    state.broadScanTargets.push(...paths.map(p => p.trim().replace(/^['"]|['"]$/g, '')));
+    state.broadScanTargets.push(...paths.map(p => p.trim().replace(ADD_SPEC_QUOTES_RE, '')));
     if (hasForce) ensureAgentsForceGuarded(paths[0] ?? ':!');
   }
   if (state.hasFullRepoScan || state.broadScanTargets.length > 0) {
     scanBroadGitAddForBlockedPaths({ gitCwd, repoRoot, targets: state.broadScanTargets, hasFullRepoScan: state.hasFullRepoScan, hasForce, isUpdateOnly: !hasBroadAll && hasUpdateFlag, gitOverrideFlags, hasGitOverride, payloadEnv: ctx.payload.env });
   }
-  const anyIgnoredAgents = evaluateAgentsIgnoreProbes(state.agentsProbes, repoRoot, hasForce, gitOverrideFlags, ctx.payload.env);
+  const anyIgnoredAgents = evaluateAgentsIgnoreProbes(state.agentsProbes, repoRoot, hasForce, gitOverrideFlags, ctx.payload.env, cachedRootForceProbes);
   if (paths.length > 0 && !hasForce && !state.hasNonAgentsPath && anyIgnoredAgents && !state.anyBroadOrWildcard) {
     ctx.args.splice(addIdx + 1, 0, '-f');
     syncGitPayloadArgs(ctx);
@@ -425,23 +438,13 @@ export function healGitAddForceFlag(
 export function validateNonHostWslAddPaths(gitCwd: string, afterAdd: readonly string[]): void {
   guardPathspecFromFile(afterAdd);
   const normCwd = path.posix.normalize(gitCwd.replace(/\\/g, '/'));
-  const blockMsg = (target: string): void => blockGitAdd(
-    `Refusing to add '${target}': scratch/cache directories and *issues.jsonl logs are private runtime state.`,
-    `Remove '${target}' from 'git add'. Stage explicit tracked paths only.`,
-  );
+  const blockMsg = (target: string): void => blockGitAdd(`Refusing to add '${target}': scratch/cache directories and *issues.jsonl logs are private runtime state.`, `Remove '${target}' from 'git add'. Stage explicit tracked paths only.`);
   if (isPrivateRuntimePath(gitCwd) || isPrivateRuntimePath(normCwd)) return blockMsg(gitCwd);
   for (const spec of collectGitPathspecs(afterAdd)) {
     const magic = stripGitPathspecMagic(spec.value);
     if (magic.isExcluded) continue;
     const normArg = path.posix.normalize(magic.cleaned);
-    if (isPrivateRuntimePath(spec.value) || isPrivateRuntimePath(normArg) || isPrivateRuntimePath(path.posix.resolve(normCwd, normArg))) {
-      return blockMsg(spec.value);
-    }
-    if (isSensitiveSecretPath(spec.value) || isSensitiveSecretPath(normArg)) {
-      return blockGitAdd(
-        `Refusing to add '${spec.value}': secrets/env/private key files must never be staged.`,
-        `Remove '${spec.value}' from 'git add'.`
-      );
-    }
+    if (isPrivateRuntimePath(spec.value) || isPrivateRuntimePath(normArg) || isPrivateRuntimePath(path.posix.resolve(normCwd, normArg))) return blockMsg(spec.value);
+    if (isSensitiveSecretPath(spec.value) || isSensitiveSecretPath(normArg)) return blockGitAdd(`Refusing to add '${spec.value}': secrets/env/private key files must never be staged.`, `Remove '${spec.value}' from 'git add'.`);
   }
 }

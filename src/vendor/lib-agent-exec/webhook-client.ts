@@ -24,10 +24,14 @@ export function replaceIntegrationContext(str: string, payload: ExecPayload): st
   return str.replace(INTEGRATION_CONTEXT_RE, (match: string, pathStr: string | undefined) => {
     if (!pathStr) return (contextStr ??= JSON.stringify(payload.integrationContext));
     let current: unknown = payload.integrationContext;
-    const keys = pathStr.split('.');
-    for (const key of keys) {
-      if (current === null || current === undefined || typeof current !== 'object' || !hasKey(current, key)) return match;
-      current = current[key];
+    if (!pathStr.includes('.')) {
+      if (current === null || current === undefined || typeof current !== 'object' || !hasKey(current, pathStr)) return match;
+      current = current[pathStr];
+    } else {
+      for (const key of pathStr.split('.')) {
+        if (current === null || current === undefined || typeof current !== 'object' || !hasKey(current, key)) return match;
+        current = current[key];
+      }
     }
     return typeof current === 'string'
       ? current

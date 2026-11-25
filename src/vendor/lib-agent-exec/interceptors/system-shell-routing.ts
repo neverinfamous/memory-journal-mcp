@@ -44,6 +44,7 @@ function stripLeadingComments(content: string): { commentFree: string; spans: Re
   hashChunks.push(content.slice(cursor));
   // Strip full-line `//` comments outside strings/heredocs while preserving URLs (`https://...`) and globs (`/tmp/*`).
   const partiallyClean = hashChunks.length > 1 ? hashChunks.join('') : content;
+  if (!partiallyClean.includes('//')) return { commentFree: partiallyClean, spans };
   const lines = partiallyClean.split('\n');
   let offset = 0;
   for (let i = 0; i < lines.length; i++) {
@@ -173,6 +174,17 @@ function normalizeWinPathIfMnt(p: string): string {
   return process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/.test(p) ? convertToWindowsPath(p) : p;
 }
 
+const SCRIPT_BODY_BY_PAYLOAD = new WeakMap<ExecPayload, { key: string; body: string | null }>();
+
+export function getCachedPayloadScriptBody(payload: ExecPayload, key: string): string | null | undefined {
+  const cached = SCRIPT_BODY_BY_PAYLOAD.get(payload);
+  return cached !== undefined && cached.key === key ? cached.body : undefined;
+}
+
+export function setCachedPayloadScriptBody(payload: ExecPayload, key: string, body: string | null): void {
+  SCRIPT_BODY_BY_PAYLOAD.set(payload, { key, body });
+}
+
 function readShellScriptContent(payload: ExecPayload, baseCwd?: string): string {
   if (payload.type === 'eval') return payload.code;
   if (payload.type === 'script' && typeof payload.scriptPath === 'string') {
@@ -186,11 +198,13 @@ function readShellScriptContent(payload: ExecPayload, baseCwd?: string): string 
       ? normPayloadCwd
       : (baseCwd !== undefined && baseCwd.length > 0 ? normalizeWinPathIfMnt(baseCwd) : process.cwd());
     const resolved = path.resolve(rawCwd, normScript);
+    const cached = getCachedPayloadScriptBody(payload, resolved);
+    if (cached !== undefined) return cached ?? '';
     try {
       const st = fs.statSync(resolved, { throwIfNoEntry: false });
-      if (st !== undefined && st.isFile() && st.size <= 512 * 1024) {
-        return fs.readFileSync(resolved, 'utf8');
-      }
+      const body = st !== undefined && st.isFile() && st.size <= 512 * 1024 ? fs.readFileSync(resolved, 'utf8') : null;
+      setCachedPayloadScriptBody(payload, resolved, body);
+      return body ?? '';
     } catch (err: unknown) {
       const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
       if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES') {

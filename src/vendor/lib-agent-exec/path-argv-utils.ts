@@ -3,6 +3,7 @@ import path from 'node:path';
 import { RG_VALUE_FLAGS, inspectCombinedShortFlag } from './command-utils.js';
 import {
   BARREL_CANDIDATES,
+  cachedDirentMap,
   isFilePath,
   normalizeMntPathForHost,
   WSL_DRIVE_MNT_RE,
@@ -197,8 +198,9 @@ export function isDuplicateArg(
   skip?: ReadonlySet<number>,
   preResolved?: string[],
   resolvedCounts?: Map<string, number>,
+  precomputedTarget?: string,
 ): boolean {
-  const target = resolveArgForCompare(healed, cwd);
+  const target = precomputedTarget ?? resolveArgForCompare(healed, cwd);
   if (resolvedCounts !== undefined && preResolved !== undefined) {
     const count = resolvedCounts.get(target) ?? 0;
     const selfHit = preResolved[idx] === target ? 1 : 0;
@@ -227,11 +229,11 @@ export function applyHeal(
   resolvedCounts?: Map<string, number>,
 ): ApplyHealOutcome {
   if (healed.replace(/^['"]|['"]$/g, '').trim().length === 0) return 'blank';
-  if (isDuplicateArg(args, idx, healed, cwd, skip, preResolved, resolvedCounts)) return 'duplicate';
+  const nextNorm = resolveArgForCompare(healed, cwd);
+  if (isDuplicateArg(args, idx, healed, cwd, skip, preResolved, resolvedCounts, nextNorm)) return 'duplicate';
   args[idx] = healed;
   if (preResolved !== undefined) {
     const prevNorm = preResolved[idx];
-    const nextNorm = resolveArgForCompare(healed, cwd);
     preResolved[idx] = nextNorm;
     if (resolvedCounts !== undefined) {
       if (prevNorm !== undefined && prevNorm.length > 0) resolvedCounts.set(prevNorm, Math.max(0, (resolvedCounts.get(prevNorm) ?? 0) - 1));
@@ -279,6 +281,7 @@ export function hasGrepRecurse(args: readonly string[]): boolean {
 }
 
 export function findBarrelName(dirPath: string, cache?: PathProbeCache): string | null {
+  if (cache !== undefined) cachedDirentMap(dirPath, cache);
   for (const barrel of BARREL_CANDIDATES) {
     if (isFilePath(path.join(dirPath, barrel), cache)) return barrel;
   }

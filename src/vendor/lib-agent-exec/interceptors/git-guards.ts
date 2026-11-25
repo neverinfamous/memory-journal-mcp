@@ -43,8 +43,14 @@ const SHORT_FLAG_RE_BY_CHARS: Readonly<Record<string, RegExp>> = {
   p: /^-[a-zA-Z]*p[a-zA-Z]*$/,
 };
 
+const EDIT_LONG_FLAG_LIST: readonly string[] = ['-e', '--edit'];
+const INTERACTIVE_FLAG_LIST: readonly string[] = ['--interactive'];
+const PATCH_FLAG_LIST: readonly string[] = ['--patch'];
+
 function matchesLongFlagOrPrefix(arg: string, longFlags: readonly string[], minPrefixLenOverride?: number): boolean {
-  if (!arg.startsWith('--') || arg.includes('=')) return longFlags.includes(arg);
+  if (!arg.startsWith('--') || arg.includes('=')) {
+    return longFlags === EDIT_LONG_FLAG_LIST && arg === '-e';
+  }
   for (const flag of longFlags) {
     if (!flag.startsWith('--')) continue;
     if (arg === flag) return true;
@@ -108,8 +114,8 @@ function hasGitSubcmdFlag(args: readonly string[], shortChars: string, longFlags
   for (let i = startIdx; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
-    if (isGitGuardValueFlag(a, booleanM, expectedCmd)) { i++; continue; }
     if (!a.startsWith('-')) continue;
+    if (isGitGuardValueFlag(a, booleanM, expectedCmd)) { i++; continue; }
     if (matchesLongFlagOrPrefix(a, longFlags)) return true;
     if (a.startsWith('--')) continue;
     const reqValIdx = a.search(booleanM ? INLINE_F_RE : (INLINE_VAL_RE_BY_CMD.get(expectedCmd ?? '') ?? INLINE_DEFAULT_MF_RE));
@@ -126,7 +132,7 @@ function hasGitSubcmdFlag(args: readonly string[], shortChars: string, longFlags
 
 function hasEditFlag(cmd: string | undefined, args: readonly string[]): boolean {
   if (cmd === undefined || !EDITOR_CAPABLE_GIT_SUBCMDS.has(cmd)) return false;
-  return hasGitSubcmdFlag(args, EDITOR_CAPABLE_SHORT_E_SUBCMDS.has(cmd) ? 'e' : '', ['-e', '--edit'], cmd);
+  return hasGitSubcmdFlag(args, EDITOR_CAPABLE_SHORT_E_SUBCMDS.has(cmd) ? 'e' : '', EDIT_LONG_FLAG_LIST, cmd);
 }
 
 function getStashSubaction(args: readonly string[]): { action: string | undefined; ref: string } {
@@ -190,7 +196,7 @@ function tagNeedsAnnotationMessage(args: readonly string[]): boolean {
 }
 
 function hasInteractiveFlag(args: readonly string[], expectedCmd?: string): boolean {
-  return hasGitSubcmdFlag(args, 'i', ['--interactive'], expectedCmd);
+  return hasGitSubcmdFlag(args, 'i', INTERACTIVE_FLAG_LIST, expectedCmd);
 }
 
 export function applyEarlyGitGuards(scope: GitScope): boolean {
@@ -245,7 +251,7 @@ export function applyInteractiveGitBlocks(scope: GitScope): boolean {
     console.error(`   Because 'agent-exec.ts' is non-interactive, this is blocked.`);
     process.exit(1);
   }
-  if (cmd !== undefined && PATCH_MODE_CMDS.has(cmd) && hasGitSubcmdFlag(args, 'p', ['--patch'], cmd)) {
+  if (cmd !== undefined && PATCH_MODE_CMDS.has(cmd) && hasGitSubcmdFlag(args, 'p', PATCH_FLAG_LIST, cmd)) {
     console.error(`\n   💡 AGENT HINT: 'git ${cmd} -p' (patch selection) is highly interactive and will hang indefinitely.\n${AUTONOMOUS_HEALING_MSG}`);
     console.error(`   Because 'agent-exec.ts' is non-interactive, this is blocked. Do not use patch mode for this command.`);
     process.exit(1);

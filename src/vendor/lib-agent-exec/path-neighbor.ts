@@ -3,8 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   CANDIDATE_EXTENSIONS,
+  cachedDirentMap,
   cachedReaddirSync,
-  isDirectoryPath,
   isFileSystemRoot,
   isIgnoredEntryName,
   isRepositoryRoot,
@@ -57,17 +57,17 @@ function collectChildMatches(rootDir: string, filename: string, allowDirectories
 }
 
 function matchInParent(parentDir: string, filename: string, allowDirectories: boolean, cache?: PathProbeCache): string | null {
-  if (!isDirectoryPath(parentDir, cache)) return null;
+  if (cachedDirentMap(parentDir, cache) === null) return null;
   return uniqueCandidate(getFileCandidates(parentDir, filename, allowDirectories, true, undefined, true, cache));
 }
 
 function matchInGrandparent(parentIsRoot: boolean, grandparentDir: string, filename: string, allowDirectories: boolean, cache?: PathProbeCache): string | null {
-  if (parentIsRoot || !isDirectoryPath(grandparentDir, cache)) return null;
+  if (parentIsRoot || cachedDirentMap(grandparentDir, cache) === null) return null;
   return uniqueCandidate(getFileCandidates(grandparentDir, filename, allowDirectories, true, undefined, true, cache));
 }
 
 function matchInParentSubdirs(parentDir: string, filename: string, allowDirectories: boolean, cache?: PathProbeCache): string | null {
-  if (isFileSystemRoot(parentDir) || isTempRoot(parentDir) || !isDirectoryPath(parentDir, cache)) return null;
+  if (isFileSystemRoot(parentDir) || isTempRoot(parentDir) || cachedReaddirSync(parentDir, cache) === null) return null;
   return pickUniqueMatch(collectChildMatches(parentDir, filename, allowDirectories, cache), filename);
 }
 
@@ -87,27 +87,19 @@ function matchCollapsedModule(grandparentDir: string, parentDir: string, filenam
 }
 
 function matchMissingParent(parentIsRoot: boolean, parentDir: string, grandparentDir: string, filename: string, allowDirectories: boolean, cache?: PathProbeCache): string | null {
-  if (parentIsRoot || statPathKind(parentDir, cache) !== null || !isDirectoryPath(grandparentDir, cache)) return null;
+  if (parentIsRoot || statPathKind(parentDir, cache) !== null || cachedReaddirSync(grandparentDir, cache) === null) return null;
   const collapsed = matchCollapsedModule(grandparentDir, parentDir, filename, cache);
   if (collapsed !== null) return collapsed;
   return pickUniqueMatch(collectChildMatches(grandparentDir, filename, allowDirectories, cache), filename);
-}
-
-function existingAllowedPath(candidate: string, allowDirectories: boolean, cache?: PathProbeCache): string | null {
-  const kind = statPathKind(candidate, cache);
-  if (kind === 'file' || (allowDirectories && kind === 'dir')) return candidate;
-  return null;
 }
 
 function matchNestedSubdir(subDir: string, filename: string, allowDirectories: boolean, cache?: PathProbeCache): string | null {
   return pickUniqueMatch(collectChildMatches(subDir, filename, allowDirectories, cache), filename);
 }
 
-function matchSiblingSubtree(siblingModuleDir: string, parentDir: string, filename: string, relFromGrandparent: string, allowDirectories: boolean, cache?: PathProbeCache): string | null {
-  const exactSubtree = existingAllowedPath(path.join(siblingModuleDir, relFromGrandparent), allowDirectories, cache);
-  if (exactSubtree !== null) return exactSubtree;
+function matchSiblingSubtree(siblingModuleDir: string, parentDir: string, filename: string, allowDirectories: boolean, cache?: PathProbeCache): string | null {
   const subDir = path.join(siblingModuleDir, path.basename(parentDir));
-  if (!isDirectoryPath(subDir, cache)) return null;
+  if (cachedDirentMap(subDir, cache) === null) return null;
   const subCandidate = uniqueCandidate(getFileCandidates(subDir, filename, allowDirectories, true, undefined, true, cache));
   if (subCandidate !== null) return subCandidate;
   return matchNestedSubdir(subDir, filename, allowDirectories, cache);
@@ -121,15 +113,14 @@ function matchSiblingDirect(siblingModuleDir: string, filename: string, allowDir
 }
 
 function matchGreatGrandparent(parentIsRoot: boolean, grandparentIsRoot: boolean, grandparentDir: string, greatGrandparentDir: string, resolved: string, filename: string, allowDirectories: boolean, cache?: PathProbeCache): string | null {
-  if (parentIsRoot || grandparentIsRoot || isFileSystemRoot(greatGrandparentDir) || isRepositoryRoot(greatGrandparentDir, cache) || !isDirectoryPath(greatGrandparentDir, cache)) {
-    return null;
-  }
+  if (parentIsRoot || grandparentIsRoot || isFileSystemRoot(greatGrandparentDir)) return null;
   if (isIgnoredEntryName(path.basename(grandparentDir), true) || isIgnoredEntryName(path.basename(greatGrandparentDir), true)) {
     return null;
   }
   const entries = cachedReaddirSync(greatGrandparentDir, cache);
-  if (entries === null) return null;
-  const relFromGrandparent = path.relative(grandparentDir, resolved);
+  if (entries === null || isRepositoryRoot(greatGrandparentDir, cache)) {
+    return null;
+  }
   const parentDir = parentDirFrom(resolved);
   const subtreeMatches: string[] = [];
   const directMatches: string[] = [];
@@ -140,7 +131,7 @@ function matchGreatGrandparent(parentIsRoot: boolean, grandparentIsRoot: boolean
       ? siblingModuleDir.toLowerCase() === grandparentDir.toLowerCase()
       : siblingModuleDir === grandparentDir;
     if (isSameParent) continue;
-    const subtreeFound = matchSiblingSubtree(siblingModuleDir, parentDir, filename, relFromGrandparent, allowDirectories, cache);
+    const subtreeFound = matchSiblingSubtree(siblingModuleDir, parentDir, filename, allowDirectories, cache);
     if (subtreeFound !== null) {
       subtreeMatches.push(subtreeFound);
       continue;
@@ -164,6 +155,13 @@ interface ShallowTargetMeta {
   candidateLowerNames: ReadonlySet<string>;
 }
 
+interface ShallowBudget {
+  visited: number;
+  readonly max: number;
+}
+
+const SHALLOW_MAX_DIRS = 48;
+
 function buildShallowTargetMeta(filename: string): ShallowTargetMeta {
   const loweredFile = filename.toLowerCase();
   const targetExt = path.extname(filename);
@@ -181,27 +179,30 @@ function buildShallowTargetMeta(filename: string): ShallowTargetMeta {
   };
 }
 
-function pushShallowFile(matches: string[], fullPath: string, entryName: string, meta: ShallowTargetMeta): void {
+function pushShallowFile(matches: string[], dir: string, entryName: string, meta: ShallowTargetMeta): void {
   const loweredName = entryName.toLowerCase();
   if (loweredName === meta.loweredFile || (meta.targetExt.length === 0 && meta.candidateLowerNames.has(loweredName))) {
-    matches.push(fullPath);
+    matches.push(path.join(dir, entryName));
     return;
   }
-  if (meta.targetExt.length > 0 && normalizedEntryKey(path.parse(entryName).name) === meta.targetNoExt && extensionAccepted(entryName, meta.filename)) {
-    matches.push(fullPath);
+  if (meta.targetExt.length > 0 && extensionAccepted(entryName, meta.filename, meta.targetExt)) {
+    const dot = entryName.lastIndexOf('.');
+    const stem = dot > 0 ? entryName.slice(0, dot) : entryName;
+    if (normalizedEntryKey(stem) === meta.targetNoExt) matches.push(path.join(dir, entryName));
   }
 }
 
-function scanShallow(dir: string, depth: number, meta: ShallowTargetMeta, allowDirectories: boolean, matches: string[], cache?: PathProbeCache, skipDir?: string): void {
-  if (depth > 2 || matches.length > 1) return;
+function scanShallow(dir: string, depth: number, meta: ShallowTargetMeta, allowDirectories: boolean, matches: string[], budget: ShallowBudget, cache?: PathProbeCache, skipDir?: string, skipFilesAtDepth0 = false): void {
+  if (depth > 2 || matches.length > 1 || budget.visited >= budget.max) return;
+  budget.visited += 1;
   const entries = cachedReaddirSync(dir, cache);
   if (entries === null) return;
   const skipNorm = skipDir !== undefined ? (process.platform === 'win32' ? skipDir.toLowerCase() : skipDir) : undefined;
   for (const entry of entries) {
-    if (matches.length > 1) return;
+    if (matches.length > 1 || budget.visited >= budget.max) return;
     if (isIgnoredEntryName(entry.name, true)) continue;
-    const fullPath = path.join(dir, entry.name);
     if (entry.isDirectory()) {
+      const fullPath = path.join(dir, entry.name);
       if (skipNorm !== undefined && (process.platform === 'win32' ? fullPath.toLowerCase() : fullPath) === skipNorm) {
         continue;
       }
@@ -209,10 +210,10 @@ function scanShallow(dir: string, depth: number, meta: ShallowTargetMeta, allowD
         matches.push(fullPath);
         if (matches.length > 1) return;
       }
-      scanShallow(fullPath, depth + 1, meta, allowDirectories, matches, cache);
+      scanShallow(fullPath, depth + 1, meta, allowDirectories, matches, budget, cache);
       continue;
     }
-    if (entry.isFile()) pushShallowFile(matches, fullPath, entry.name, meta);
+    if (!skipFilesAtDepth0 && entry.isFile()) pushShallowFile(matches, dir, entry.name, meta);
   }
 }
 
@@ -231,17 +232,18 @@ function isBoundaryRoot(dir: string, cache?: PathProbeCache): boolean {
 function shallowSearchRoots(parentDir: string, grandparentDir: string, parentIsRoot: boolean, grandparentIsRoot: boolean, cache?: PathProbeCache): string[] {
   // [INVARIANT]: Never climb out of a top-level directory (e.g., src/) across the repository root into sibling trees (e.g., test-server/).
   const pending = [parentDir, parentIsRoot || grandparentIsRoot ? null : grandparentDir];
-  return pending.filter((dir): dir is string => dir !== null && !isFileSystemRoot(dir) && !isTempRoot(dir) && !isIgnoredEntryName(path.basename(dir), true) && isDirectoryPath(dir, cache));
+  return pending.filter((dir): dir is string => dir !== null && !isFileSystemRoot(dir) && !isTempRoot(dir) && !isIgnoredEntryName(path.basename(dir), true) && cachedReaddirSync(dir, cache) !== null);
 }
 
 function matchShallowScan(parentDir: string, grandparentDir: string, parentIsRoot: boolean, grandparentIsRoot: boolean, filename: string, allowDirectories: boolean, cache?: PathProbeCache): string | null {
   const roots = shallowSearchRoots(parentDir, grandparentDir, parentIsRoot, grandparentIsRoot, cache);
   const scannedParent = roots.includes(parentDir);
   const meta = buildShallowTargetMeta(filename);
+  const budget: ShallowBudget = { visited: 0, max: SHALLOW_MAX_DIRS };
   for (const root of roots) {
     const matches: string[] = [];
     const skipDir = scannedParent && root === grandparentDir ? parentDir : undefined;
-    scanShallow(root, 0, meta, allowDirectories, matches, cache, skipDir);
+    scanShallow(root, 0, meta, allowDirectories, matches, budget, cache, skipDir, true);
     if (matches.length === 1) return matches[0] ?? null;
   }
   return null;
@@ -251,14 +253,16 @@ export function findNeighborFilePath(resolved: string, allowDirectories = false,
   const filename = path.basename(resolved);
   if (filename.length === 0 || filename === '.' || filename === '..') return null;
   const parentDir = path.dirname(resolved);
+  const inParent = matchInParent(parentDir, filename, allowDirectories, cache);
+  if (inParent !== null) return inParent;
   const grandparentDir = path.dirname(parentDir);
-  const greatGrandparentDir = path.dirname(grandparentDir);
   const parentIsRoot = isBoundaryRoot(parentDir, cache);
-  const grandparentIsRoot = isBoundaryRoot(grandparentDir, cache);
-  return matchInParent(parentDir, filename, allowDirectories, cache)
-    ?? matchInGrandparent(parentIsRoot, grandparentDir, filename, allowDirectories, cache)
+  const inGrandOrSub = matchInGrandparent(parentIsRoot, grandparentDir, filename, allowDirectories, cache)
     ?? matchInParentSubdirs(parentDir, filename, allowDirectories, cache)
-    ?? matchMissingParent(parentIsRoot, parentDir, grandparentDir, filename, allowDirectories, cache)
-    ?? (isTempRoot(greatGrandparentDir) ? null : matchGreatGrandparent(parentIsRoot, grandparentIsRoot, grandparentDir, greatGrandparentDir, resolved, filename, allowDirectories, cache))
+    ?? matchMissingParent(parentIsRoot, parentDir, grandparentDir, filename, allowDirectories, cache);
+  if (inGrandOrSub !== null) return inGrandOrSub;
+  const greatGrandparentDir = path.dirname(grandparentDir);
+  const grandparentIsRoot = parentIsRoot || isBoundaryRoot(grandparentDir, cache);
+  return (isTempRoot(greatGrandparentDir) ? null : matchGreatGrandparent(parentIsRoot, grandparentIsRoot, grandparentDir, greatGrandparentDir, resolved, filename, allowDirectories, cache))
     ?? matchShallowScan(parentDir, grandparentDir, parentIsRoot, grandparentIsRoot, filename, allowDirectories, cache);
 }

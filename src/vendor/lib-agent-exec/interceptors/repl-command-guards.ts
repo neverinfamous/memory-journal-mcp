@@ -175,57 +175,70 @@ function stripNonSshInteractiveFlags(cmdBasename: string, args: string[]): void 
   const isInteractiveTarget = INTERACTIVE_STRIP_TARGET_SET.has(lower);
   const isPosixShell = POSIX_SHELL_CLI_SET.has(lower);
   let stripped = false;
-  const newArgs: string[] = [];
+  let newArgs: string[] | null = null;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined) continue;
     if (isPosixShell && !arg.startsWith('--') && POSIX_O_CLUSTER_RE.test(arg) && i + 1 < args.length) {
       const hasInteractiveFlag = isInteractiveTarget && arg.startsWith('-') && SHORT_TI_FLAGS_RE.test(arg);
-      const outFlag = hasInteractiveFlag ? arg.replace(SHORT_TI_FLAGS_GLOBAL_RE, '') : arg;
-      if (hasInteractiveFlag) stripped = true;
-      if (outFlag !== '-') newArgs.push(outFlag);
-      newArgs.push(args[++i] ?? '');
+      if (hasInteractiveFlag) {
+        stripped = true;
+        newArgs ??= args.slice(0, i);
+        const outFlag = arg.replace(SHORT_TI_FLAGS_GLOBAL_RE, '');
+        if (outFlag !== '-') newArgs.push(outFlag);
+        newArgs.push(args[++i] ?? '');
+      } else {
+        const nextVal = args[++i] ?? '';
+        if (newArgs !== null) newArgs.push(arg, nextVal);
+      }
       if (arg.startsWith('-') && arg.slice(1).includes('c')) {
-        newArgs.push(...args.slice(i + 1));
+        if (newArgs !== null) newArgs.push(...args.slice(i + 1));
         break;
       }
       continue;
     }
     if (isStopFlagForRuntime(lower, isPosixShell, arg)) {
-      newArgs.push(...args.slice(i));
+      if (newArgs !== null) newArgs.push(...args.slice(i));
       break;
     }
     if (arg === '-i' || arg === '--interactive' || ((lower === 'php' || lower === 'php.exe') && arg === '-a')) {
+      newArgs ??= args.slice(0, i);
       stripped = true;
       continue;
     }
     if (lower.startsWith('python') && arg.startsWith('-') && !arg.startsWith('--') && arg.length > 1) {
       const pyRes = stripPythonShortFlag(arg);
-      if (pyRes.stripped) stripped = true;
-      if (pyRes.nextArg !== null) newArgs.push(pyRes.nextArg);
+      if (pyRes.stripped) {
+        newArgs ??= args.slice(0, i);
+        stripped = true;
+        if (pyRes.nextArg !== null) newArgs.push(pyRes.nextArg);
+      } else if (newArgs !== null) {
+        newArgs.push(arg);
+      }
       if (pyRes.stopAfter) {
-        newArgs.push(...args.slice(i + 1));
+        if (newArgs !== null) newArgs.push(...args.slice(i + 1));
         break;
       }
       if (pyRes.consumesNext && i + 1 < args.length) {
         const valArg = args[++i];
-        if (valArg !== undefined) newArgs.push(valArg);
+        if (valArg !== undefined && newArgs !== null) newArgs.push(valArg);
       }
       continue;
     }
     if (isInteractiveTarget && usesPosixShortFlags && SHORT_TI_CLUSTER_RE.test(arg)) {
+      newArgs ??= args.slice(0, i);
       const nextArg = arg.replace(SHORT_TI_FLAGS_GLOBAL_RE, '');
       if (nextArg !== '-') newArgs.push(nextArg);
       stripped = true;
       continue;
     }
-    newArgs.push(arg);
+    if (newArgs !== null) newArgs.push(arg);
     if (!arg.startsWith('-') || !INTERP_VALUE_FLAGS_STRIP.has(arg) || i + 1 >= args.length) continue;
     const valArg = args[i + 1];
-    if (valArg !== undefined) newArgs.push(valArg);
+    if (valArg !== undefined && newArgs !== null) newArgs.push(valArg);
     i++;
   }
-  if (stripped) {
+  if (stripped && newArgs !== null) {
     args.length = 0;
     args.push(...newArgs);
     console.error(`\n   💡 AGENT HINT: Stripping interactive/TTY flags from ${cmdBasename} to prevent hanging... (Frictionless Recovery)`);
@@ -294,58 +307,53 @@ const RUBY_PERL_EXEC_FLAGS = ['-e', '-E'] as const;
 const PHP_EXEC_FLAGS = ['-r'] as const;
 const CMD_EXEC_FLAGS = ['/c'] as const;
 
-function getReplBlockReason(cmdBasename: string, args: readonly string[]): string | null {
+function getReplBlockReason(cmdBasename: string, args: readonly string[], skipDebuggerCheck = false): string | null {
   if (args.length === 0) return 'without arguments or stdin';
   const lower = cmdBasename.toLowerCase();
-  const helpOrVer = isHelpOrVersion(cmdBasename, args);
   if (DEBUGGABLE_JS_CLI_SET.has(lower)) {
-    if (hasNodeDebuggerArg(args, lower.startsWith('node'))) return 'with a debugging flag';
-    return !helpOrVer && !hasRuntimeExecutionArg(args, NODE_VALUE_FLAGS, NODE_EXEC_FLAGS)
-      ? 'with only flags and no script execution flags'
-      : null;
+    if (!skipDebuggerCheck && hasNodeDebuggerArg(args, lower.startsWith('node'))) return 'with a debugging flag';
+    if (hasRuntimeExecutionArg(args, NODE_VALUE_FLAGS, NODE_EXEC_FLAGS)) return null;
+    return isHelpOrVersion(cmdBasename, args) ? null : 'with only flags and no script execution flags';
   }
   if (DB_CLIENTS.has(lower)) {
-    return !helpOrVer && !isDbNonInteractive(lower, args) ? 'as a DB client without execution flags' : null;
+    if (isDbNonInteractive(lower, args)) return null;
+    return isHelpOrVersion(cmdBasename, args) ? null : 'as a DB client without execution flags';
   }
   if (SSH_CLIENT_SET.has(lower)) {
-    return !helpOrVer && collectSshPositionals(args).length < 2 ? 'as a naked shell/connection without commands' : null;
+    if (collectSshPositionals(args).length >= 2) return null;
+    return isHelpOrVersion(cmdBasename, args) ? null : 'as a naked shell/connection without commands';
   }
   if (FTP_TELNET_CLI_SET.has(lower)) {
-    return !helpOrVer ? 'as a naked shell/connection without commands' : null;
+    return isHelpOrVersion(cmdBasename, args) ? null : 'as a naked shell/connection without commands';
   }
   if (PYTHON_CLI_SET.has(lower)) {
-    return !helpOrVer && !hasRuntimeExecutionArg(args, PY_VALUE_FLAGS, PY_EXEC_FLAGS)
-      ? 'with only flags and no script execution flags'
-      : null;
+    if (hasRuntimeExecutionArg(args, PY_VALUE_FLAGS, PY_EXEC_FLAGS)) return null;
+    return isHelpOrVersion(cmdBasename, args) ? null : 'with only flags and no script execution flags';
   }
   if (POSIX_SHELL_CLI_SET.has(lower)) {
-    return !helpOrVer && !hasRuntimeExecutionArg(args, SHELL_VALUE_FLAGS, SHELL_EXEC_FLAGS, { caseSensitiveShort: true })
-      ? 'with only flags and no script execution flags'
-      : null;
+    if (hasRuntimeExecutionArg(args, SHELL_VALUE_FLAGS, SHELL_EXEC_FLAGS, { caseSensitiveShort: true })) return null;
+    return isHelpOrVersion(cmdBasename, args) ? null : 'with only flags and no script execution flags';
   }
   if (PWSH_CLI_SET.has(lower)) {
-    return !helpOrVer && !hasRuntimeExecutionArg(args, PWSH_EXEC_FLAGS, PWSH_EXEC_ARG_FLAGS, { useColonBoundary: true })
-      ? 'with only flags and no script execution flags'
-      : null;
+    if (hasRuntimeExecutionArg(args, PWSH_EXEC_FLAGS, PWSH_EXEC_ARG_FLAGS, { useColonBoundary: true })) return null;
+    return isHelpOrVersion(cmdBasename, args) ? null : 'with only flags and no script execution flags';
   }
   if (RUBY_PERL_CLI_SET.has(lower)) {
-    return !helpOrVer && !hasRuntimeExecutionArg(args, RUBY_PERL_VALUE_FLAGS, RUBY_PERL_EXEC_FLAGS, { caseSensitiveShort: true })
-      ? 'with only flags and no script execution flags'
-      : null;
+    if (hasRuntimeExecutionArg(args, RUBY_PERL_VALUE_FLAGS, RUBY_PERL_EXEC_FLAGS, { caseSensitiveShort: true })) return null;
+    return isHelpOrVersion(cmdBasename, args) ? null : 'with only flags and no script execution flags';
   }
   if (lower === 'php' || lower === 'php.exe') {
-    return !helpOrVer && !hasRuntimeExecutionArg(args, PHP_VALUE_FLAGS, PHP_EXEC_FLAGS, { caseSensitiveShort: true })
-      ? 'with only flags and no script execution flags'
-      : null;
+    if (hasRuntimeExecutionArg(args, PHP_VALUE_FLAGS, PHP_EXEC_FLAGS, { caseSensitiveShort: true })) return null;
+    return isHelpOrVersion(cmdBasename, args) ? null : 'with only flags and no script execution flags';
   }
   if (lower === 'cmd' || lower === 'cmd.exe') {
-    if (!helpOrVer && hasCmdInteractiveKSwitch(args)) return 'with interactive /k switch';
-    return !helpOrVer && !hasRuntimeExecutionArg(args, EMPTY_STRING_SET, CMD_EXEC_FLAGS, { isSlashSwitch: true, useColonBoundary: true, requireExecFlag: true })
-      ? 'with only flags and no script execution flags'
-      : null;
+    if (hasCmdInteractiveKSwitch(args)) return isHelpOrVersion(cmdBasename, args) ? null : 'with interactive /k switch';
+    if (hasRuntimeExecutionArg(args, EMPTY_STRING_SET, CMD_EXEC_FLAGS, { isSlashSwitch: true, useColonBoundary: true, requireExecFlag: true })) return null;
+    return isHelpOrVersion(cmdBasename, args) ? null : 'with only flags and no script execution flags';
   }
   if (lower === 'wsl' || lower === 'wsl.exe') {
-    return !helpOrVer && !isWslNonInteractive(args) ? 'with only session flags and no command' : null;
+    if (isWslNonInteractive(args)) return null;
+    return isHelpOrVersion(cmdBasename, args) ? null : 'with only session flags and no command';
   }
   return null;
 }
@@ -355,7 +363,7 @@ export function guardDirectCommandMode(ctx: ExecutionContext): void {
   const { cmdBasename, args, payload } = ctx;
   const lowerCmd = cmdBasename.toLowerCase();
 
-  if (TUI_COMMAND_SET.has(cmdBasename) || TUI_COMMAND_SET.has(lowerCmd)) {
+  if (TUI_COMMAND_SET.has(lowerCmd)) {
     blockExecution(`You attempted to start an interactive TUI application (${cmdBasename}).`, [
       `Because 'agent-exec.ts' is non-interactive, this will hang indefinitely.`,
       `Please use standard terminal commands (e.g. cat, grep, list_dir, view_file) instead.`,
@@ -367,12 +375,12 @@ export function guardDirectCommandMode(ctx: ExecutionContext): void {
   if (payload.type === 'command' && PYTHON_CLI_SET.has(lowerCmd) && hasPythonPdbArg(args)) {
     blockExecution(`You attempted to start Python with a debugger (-m pdb).`, [`Because 'agent-exec.ts' is non-interactive, this will hang indefinitely.`]);
   }
-  const isReplCmd = REPL_COMMAND_SET.has(cmdBasename) || REPL_COMMAND_SET.has(lowerCmd);
+  const isReplCmd = REPL_COMMAND_SET.has(lowerCmd);
   if (payload.type !== 'command' || payload.stdin || !isReplCmd) return;
 
   stripNonSshInteractiveFlags(cmdBasename, args);
   payload.args = args;
-  const blockReason = getReplBlockReason(cmdBasename, args);
+  const blockReason = getReplBlockReason(cmdBasename, args, true);
   if (blockReason !== null) {
     blockExecution(`You attempted to start an interactive REPL (${cmdBasename} ${blockReason}).`, [
       `Because 'agent-exec.ts' is non-interactive, this will hang indefinitely.`,

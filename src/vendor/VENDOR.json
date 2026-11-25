@@ -24,8 +24,8 @@
         "uncommitted.ts",
         "AGENT_README.md"
       ],
-      "syncedAt": "2026-11-25T14:07:32.402Z",
-      "syncedFromCommit": "fb3d870c3420884a2c2c0d8ee894ceceeef6f21e"
+      "syncedAt": "2026-11-25T23:50:58.725Z",
+      "syncedFromCommit": "88f57c5f13c761fb2241fdbd708ad19b5c24bd9a"
     },
     "lib-agent-exec": {
       "source": ".agents/scripts/lib-agent-exec",
@@ -128,8 +128,8 @@
         "windows-wrapper-utils.ts",
         "wsl-command-wrapper.ts"
       ],
-      "syncedAt": "2026-11-25T14:07:32.402Z",
-      "syncedFromCommit": "fb3d870c3420884a2c2c0d8ee894ceceeef6f21e"
+      "syncedAt": "2026-11-25T23:50:58.725Z",
+      "syncedFromCommit": "88f57c5f13c761fb2241fdbd708ad19b5c24bd9a"
     },
     "commit": {
       "source": ".agents/scripts",
@@ -143,8 +143,8 @@
         "commit-journal-config.ts",
         "commit-security.ts"
       ],
-      "syncedAt": "2026-11-25T14:07:32.402Z",
-      "syncedFromCommit": "fb3d870c3420884a2c2c0d8ee894ceceeef6f21e"
+      "syncedAt": "2026-11-25T23:50:58.725Z",
+      "syncedFromCommit": "88f57c5f13c761fb2241fdbd708ad19b5c24bd9a"
     }
   }
 }

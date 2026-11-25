@@ -3,13 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { match, P } from 'ts-pattern';
-import { executeCommand } from './execution-engine.js';
-import { buildCommand } from './command-builder.js';
-import { PayloadSchema, agentExecCliArgsSchema, normalizeTarget } from './schema.js';
-import { showHelp, showUsageError } from './help.js';
 import { decodePayloadBuffer } from './utils.js';
-import { tryHealJsonPayload } from './command-utils.js';
 import { AGENT_EXEC_README_URL } from './interceptors/utils.js';
 import {
   hasTopLevelCliFlag,
@@ -66,6 +60,7 @@ function unwrapQuotedJsonInput(rawArg: string): string {
 interface ReadPayloadResult {
   content: string;
   isFileOnDisk: boolean;
+  preParsed?: Record<string, unknown>;
 }
 
 function readPayloadInput(rawArg: string): ReadPayloadResult {
@@ -101,7 +96,7 @@ function readPayloadInput(rawArg: string): ReadPayloadResult {
       fatalError(`Payload file not found: ${rawArg}`);
     }
     console.error(`\n   💡 AGENT HINT: You passed a raw command directly to agent-exec.ts instead of a payload file.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-wrapping command into JSON payload... (Frictionless Recovery)\x1b[0m`);
-    return { content: JSON.stringify({ type: 'command', target: 'windows', command: positionals[0], args: positionals.slice(1) }), isFileOnDisk: false };
+    return { content: '', isFileOnDisk: false, preParsed: { type: 'command', target: 'windows', command: positionals[0], args: positionals.slice(1) } };
   }
   if (!stats.isFile()) fatalError(`Payload path must be a regular file.`);
   if (stats.size > maxPayloadSize) fatalError(`Payload file exceeds ${maxPayloadSize} bytes limit.`);
@@ -159,6 +154,17 @@ try {
     ? (validTimeoutMs === undefined ? rawTimeoutMs : (hasInvalidSecondaryTimeout ? rawTimeout : rawTimeoutMs))
     : (typeof rawTimeout === 'string' ? rawTimeout : undefined);
 
+  if (typeof values['version'] === 'string' || values['version'] === true) {
+    if (values['version'] === true) {
+      console.log(isJson ? JSON.stringify({ version: '1.0.0' }) : '1.0.0');
+      process.exit(0);
+    }
+  }
+  if (values['help'] === true) {
+    const { showHelp } = await import('./help.js');
+    showHelp(Boolean(values['json']) || isJson);
+  }
+  const { agentExecCliArgsSchema } = await import('./schema.js');
   if (typeof values['base64'] === 'string' && values['base64'].trim().length === 0) {
     fatalError('Invalid --base64 value: must not be empty.');
   }
@@ -172,26 +178,21 @@ try {
   const isJsonStart = /^['"]?\s*(?:\{|```)/.test(firstPos);
   const posInput = positionals.length > 0 ? (isJsonStart ? positionals.join(' ') : positionals[0]) : undefined;
   const resolvedInput = rawBase64 ?? parsedArgs.payload ?? parsedArgs.payloadPath ?? posInput;
-  const result = match({ help: parsedArgs.help, version: parsedArgs.version, resolvedInput })
-    .with({ version: true }, () => {
-      console.log(isJson ? JSON.stringify({ version: '1.0.0' }) : '1.0.0');
-      return process.exit(0);
-    })
-    .with({ help: true }, () => showHelp(Boolean(parsedArgs.json)))
-    .with({ resolvedInput: P.string }, ({ resolvedInput: validInput }) => {
-      if (validInput.trim().length === 0) showUsageError('Missing payload JSON file path.', isJson);
-      const interceptors: string[] = Array.isArray(parsedArgs.interceptors)
-        ? [...parsedArgs.interceptors]
-        : (typeof parsedArgs.interceptors === 'string' ? [parsedArgs.interceptors] : []);
-      if (typeof parsedArgs.plugin === 'string') interceptors.push(parsedArgs.plugin);
-      return { path: validInput.trim(), interceptors, explicitPayload: parsedArgs.payload !== undefined || parsedArgs.payloadPath !== undefined };
-    })
-    .otherwise(() => showUsageError('Missing payload JSON file path.', isJson));
+  if (typeof resolvedInput !== 'string' || resolvedInput.trim().length === 0) {
+    const { showUsageError } = await import('./help.js');
+    showUsageError('Missing payload JSON file path.', isJson);
+    process.exit(1);
+  }
+  const interceptors: string[] = Array.isArray(parsedArgs.interceptors)
+    ? [...parsedArgs.interceptors]
+    : (typeof parsedArgs.interceptors === 'string' ? [parsedArgs.interceptors] : []);
+  if (typeof parsedArgs.plugin === 'string') interceptors.push(parsedArgs.plugin);
 
-  payloadPath = result.path;
-  hasExplicitPayloadFlag = result.explicitPayload;
-  interceptorsPaths = result.interceptors;
+  payloadPath = typeof resolvedInput === 'string' ? resolvedInput.trim() : '';
+  hasExplicitPayloadFlag = parsedArgs.payload !== undefined || parsedArgs.payloadPath !== undefined;
+  interceptorsPaths = interceptors;
 } catch (err: unknown) {
+  const { showUsageError } = await import('./help.js');
   showUsageError(err instanceof Error ? err.message : String(err), isJson);
 }
 
@@ -204,21 +205,34 @@ try {
     (resolvedPath, err) => fatalError(`Failed to load interceptor plugin at ${resolvedPath}: ${err instanceof Error ? err.message : String(err)}`),
   );
 
-  const { content: payloadStr, isFileOnDisk: isFile } = readPayloadInput(payloadPath);
+  const { content: payloadStr, isFileOnDisk: isFile, preParsed } = readPayloadInput(payloadPath);
   const absPayloadForExt = isFile ? path.resolve(payloadPath) : '';
   let rawPayload: unknown;
-  try {
-    rawPayload = JSON.parse(payloadStr);
-  } catch (parseErr) {
-    const ext = isFile ? path.extname(absPayloadForExt).toLowerCase() : '';
-    const healed = (!isFile || ext !== '.json') ? tryHealJsonPayload(payloadStr) : null;
-    if (healed !== null && healed !== undefined) {
-      console.error(`\n   💡 AGENT HINT: Malformed JSON payload detected.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-healed malformed JSON payload string... (Frictionless Recovery)\x1b[0m`);
-      rawPayload = healed;
-    } else {
-      throw parseErr;
+  if (preParsed !== undefined) {
+    rawPayload = preParsed;
+  } else {
+    try {
+      rawPayload = JSON.parse(payloadStr);
+    } catch (parseErr) {
+      const ext = isFile ? path.extname(absPayloadForExt).toLowerCase() : '';
+      let healed: unknown = null;
+      if (!isFile || ext !== '.json') {
+        const { tryHealJsonPayload } = await import('./command-utils.js');
+        healed = tryHealJsonPayload(payloadStr);
+      }
+      if (healed !== null && healed !== undefined) {
+        console.error(`\n   💡 AGENT HINT: Malformed JSON payload detected.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-healed malformed JSON payload string... (Frictionless Recovery)\x1b[0m`);
+        rawPayload = healed;
+      } else {
+        throw parseErr;
+      }
     }
   }
+  const [{ PayloadSchema, normalizeTarget }, { buildCommand }, { executeCommand }] = await Promise.all([
+    import('./schema.js'),
+    import('./command-builder.js'),
+    import('./execution-engine.js'),
+  ]);
   const parseResult = PayloadSchema.safeParse(rawPayload);
   if (!parseResult.success) {
     const details = parseResult.error.issues.map(err => `${err.path.length > 0 ? err.path.join('.') : 'root'}: ${err.message}`);
@@ -243,18 +257,19 @@ try {
     payload.timeoutMs = parsedTimeout;
   }
 
-  const absPayloadPath = path.resolve(payloadPath);
-  process.once('exit', () => {
-    if (payload.keepPayload === true || path.extname(absPayloadPath).toLowerCase() !== '.json') return;
-    try {
-      fs.unlinkSync(absPayloadPath);
-    } catch (err: unknown) {
-      const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-      if (code !== 'ENOENT') {
-        console.error(`⚠️ Temp payload cleanup warning: ${err instanceof Error ? err.message : String(err)}`);
+  if (isFile && payload.keepPayload !== true && path.extname(absPayloadForExt).toLowerCase() === '.json') {
+    process.once('exit', () => {
+      if (payload.keepPayload === true) return;
+      try {
+        fs.unlinkSync(absPayloadForExt);
+      } catch (err: unknown) {
+        const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+        if (code !== 'ENOENT') {
+          console.error(`⚠️ Temp payload cleanup warning: ${err instanceof Error ? err.message : String(err)}`);
+        }
       }
-    }
-  });
+    });
+  }
 
   const cwd = resolveAndValidateCwd(payload, (badCwd) => fatalError(`The provided cwd '${badCwd}' does not exist or is not a directory.`));
   const { cmd, args, tempScriptPath, envOverrides, resolvedCwd } = buildCommand(payload, cwd, isJson);

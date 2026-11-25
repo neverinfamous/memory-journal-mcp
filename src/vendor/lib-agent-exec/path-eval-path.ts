@@ -5,6 +5,7 @@ import {
   BARREL_CANDIDATES,
   CANDIDATE_EXTENSIONS,
   altModuleExtensions,
+  cachedDirentMap,
   createPathProbeCache,
   formatHealedPath,
   isDirectoryPath,
@@ -73,6 +74,7 @@ function healExistingEvalPath(ctx: EvalPathContext): string | null | undefined {
 }
 
 function firstBarrelDisplay(ctx: EvalPathContext, resolvedWithoutExt: string, withoutExt: string): string | null {
+  cachedDirentMap(resolvedWithoutExt, ctx.cache);
   for (const barrel of BARREL_CANDIDATES) {
     const barrelFile = path.join(resolvedWithoutExt, barrel);
     if (!isFilePath(barrelFile, ctx.cache)) continue;
@@ -98,6 +100,7 @@ function healEvalAddedExtension(ctx: EvalPathContext): string | null {
   if (ctx.allowDirs && EVAL_TRAIL_CHAR_RE.test(ctx.rawFilePath)) return null;
   const clean = cleanRaw(ctx.rawFilePath);
   const cleanResolved = ctx.resolvedPath.replace(EVAL_TRAIL_SEP_RE, '');
+  cachedDirentMap(path.dirname(cleanResolved), ctx.cache);
   for (const ext of CANDIDATE_EXTENSIONS) {
     const candidate = cleanResolved + ext;
     if (!isFilePath(candidate, ctx.cache)) continue;
@@ -112,6 +115,7 @@ function healEvalSwappedExtension(ctx: EvalPathContext): string | null {
   const baseExt = path.extname(ctx.rawFilePath).toLowerCase();
   const alts = altModuleExtensions(baseExt);
   if (alts === null) return null;
+  cachedDirentMap(path.dirname(ctx.resolvedPath), ctx.cache);
   for (const altExt of alts) {
     const candidate = ctx.resolvedPath.slice(0, -baseExt.length) + altExt;
     if (!isFilePath(candidate, ctx.cache)) continue;

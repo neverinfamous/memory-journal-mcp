@@ -26,8 +26,8 @@ export function healMissingAgentScriptArgs(
   args: string[],
   projectDir: string,
   payload: ExecutionContext['payload'],
-): void {
-  if (args.some((a) => path.basename(a).toLowerCase() === 'agent-exec.ts')) return;
+): boolean {
+  if (args.some((a) => path.basename(a).toLowerCase() === 'agent-exec.ts')) return true;
   for (let i = 0; i < args.length; i++) {
     const rawArg = args[i];
     if (rawArg === undefined || rawArg === '--') break;
@@ -46,6 +46,7 @@ export function healMissingAgentScriptArgs(
     if (HEAL_PM_WRAPPER_TOKENS.has(rawArg.toLowerCase())) continue;
     break;
   }
+  return false;
 }
 
 export function tryAccelerateCommitForPm(
@@ -82,17 +83,25 @@ const EXTERNAL_TS_EXT_RE = /\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/i;
 const JOINED_TEST_EXT_RE = /\.(?:test|spec)\.[a-zA-Z0-9]+$/i;
 const JOINED_TEST_DIR_RE = /(?:^|[/\\])(?:tests?|__tests__)(?:[/\\][^\s.]*)?$/i;
 
-function isExternalTsScriptArg(arg: string, projectDir: string): boolean {
+function isExternalTsScriptWithBases(arg: string, projectDir: string, normProj: string, normTmp: string): boolean {
   if (!EXTERNAL_TS_EXT_RE.test(arg)) return false;
   const resolvedArg = path.resolve(projectDir, arg);
-  const normProj = process.platform === 'win32' ? projectDir.toLowerCase() : projectDir;
   const normArg = process.platform === 'win32' ? resolvedArg.toLowerCase() : resolvedArg;
   const rel = path.relative(normProj, normArg);
   const outsideProj = rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
-  const normTmp = process.platform === 'win32' ? os.tmpdir().toLowerCase() : os.tmpdir();
+  if (outsideProj) return true;
   const relTmp = path.relative(normTmp, normArg);
-  const inTmp = relTmp === '' || (relTmp !== '..' && !relTmp.startsWith(`..${path.sep}`) && !path.isAbsolute(relTmp));
-  return outsideProj || inTmp;
+  return relTmp === '' || (relTmp !== '..' && !relTmp.startsWith(`..${path.sep}`) && !path.isAbsolute(relTmp));
+}
+
+function hasExternalTsScriptArg(args: readonly string[], projectDir: string): boolean {
+  const normProj = process.platform === 'win32' ? projectDir.toLowerCase() : projectDir;
+  const normTmp = process.platform === 'win32' ? os.tmpdir().toLowerCase() : os.tmpdir();
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a !== undefined && isExternalTsScriptWithBases(a, projectDir, normProj, normTmp)) return true;
+  }
+  return false;
 }
 
 export function rewriteTsxInvocation(
@@ -116,7 +125,7 @@ export function rewriteTsxInvocation(
   });
   if (rewritten !== null && 'command' in ctx.payload) {
     ctx.payload.args = ctx.args;
-  } else if (rewritten === null && args.some((a) => isExternalTsScriptArg(a, projectDir))) {
+  } else if (rewritten === null && hasExternalTsScriptArg(args, projectDir)) {
     configureCwdModuleResolution(ctx.envOverrides, projectDir, tsxBin, ctx.payload.target, ctx.payload.env);
   }
 }
@@ -124,23 +133,24 @@ export function rewriteTsxInvocation(
 const JOINED_TEST_WS_SPLIT_RE = /\s+/;
 
 export function splitJoinedTestTargetArgs(ctx: ExecutionContext, args: string[]): void {
-  let didSplit = false;
-  const expandedArgs: string[] = [];
-  for (const a of args) {
+  let expandedArgs: string[] | null = null;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined) continue;
     if (!a.startsWith('-') && a.includes(' ')) {
       const parts = a.trim().split(JOINED_TEST_WS_SPLIT_RE);
       const allTestTargets = parts.length > 1 && parts.every(p =>
         JOINED_TEST_EXT_RE.test(p) || JOINED_TEST_DIR_RE.test(p)
       );
       if (allTestTargets) {
+        expandedArgs ??= args.slice(0, i);
         expandedArgs.push(...parts);
-        didSplit = true;
         continue;
       }
     }
-    expandedArgs.push(a);
+    expandedArgs?.push(a);
   }
-  if (!didSplit) return;
+  if (expandedArgs === null) return;
   args.splice(0, args.length, ...expandedArgs);
   if ('command' in ctx.payload) ctx.payload.args = args;
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected space-separated test file paths in a single argument. Splitting into individual arguments... (Frictionless Recovery)`);

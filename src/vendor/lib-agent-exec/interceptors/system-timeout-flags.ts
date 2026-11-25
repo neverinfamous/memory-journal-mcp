@@ -21,7 +21,7 @@ export interface WslCommandProfile {
   isQuality: boolean;
   isSearch: boolean;
   isCoverage: boolean;
-  nonInlineArgs: string[];
+  nonInlineArgs: readonly string[];
 }
 
 export interface WindowsCommandProfile {
@@ -32,7 +32,7 @@ export interface WindowsCommandProfile {
   isBackupConversations: boolean;
   isQuality: boolean;
   isCoverage: boolean;
-  nonInlineArgs: string[];
+  nonInlineArgs: readonly string[];
 }
 
 export function maybeSplitJoinedTestArgs(
@@ -112,24 +112,43 @@ const LINT_CHECK_RE = /(?:lint|check)/i;
 const WS_SPLIT_RE = /\s+/;
 const WIN_BIN_EXT_STRIP_RE = /\.(?:exe|cmd|bat)$/i;
 
+export function isNonRunnerCli(cmdBasename: string): boolean {
+  return NON_RUNNER_CLI_SET.has(cmdBasename.toLowerCase().replace(WIN_BIN_EXT_STRIP_RE, ''));
+}
+
 export function wslCommandProfile(
   cmdBasename: string,
   args: string[],
   underlyingScript: string,
   isNestedAgentExec: boolean,
+  precomputedNonRunner?: boolean,
 ): WslCommandProfile {
-  const isWslNonRunnerCli = NON_RUNNER_CLI_SET.has(cmdBasename.toLowerCase().replace(WIN_BIN_EXT_STRIP_RE, ''));
-  const isKnownDeterministic = knownDeterministic(cmdBasename, args, isWslNonRunnerCli);
+  const isWslNonRunnerCli = precomputedNonRunner ?? isNonRunnerCli(cmdBasename);
+  if (isWslNonRunnerCli) {
+    const isSearch = SEARCH_TOOL_WORD_RE.test(cmdBasename) || args.some(arg => SEARCH_TOOL_WORD_RE.test(arg));
+    return {
+      isDockerScout: false, isPlaywright: false, isDockerBuild: false,
+      isKnownDeterministic: false, isQuality: false, isSearch, isCoverage: false, nonInlineArgs: args,
+    };
+  }
+  const isKnownDeterministic = knownDeterministic(cmdBasename, args, false);
   const nonInlineArgs = stripInlineCodeArgs(cmdBasename, args);
   const isDockerBin = DOCKER_BIN_RE.test(cmdBasename);
-  const isDockerScout = isDockerBin && nonInlineArgs.some(arg => DOCKER_SCOUT_RE.test(arg));
-  const isInfraOrchestration = infraOrchestration(cmdBasename, nonInlineArgs, underlyingScript, isKnownDeterministic, isWslNonRunnerCli);
-  const isDockerBuild = !isDockerScout && ((isDockerBin && nonInlineArgs.some(arg => DOCKER_BUILD_SUBCMD_RE.test(arg))) || isInfraOrchestration);
-  const isPlaywright = !isKnownDeterministic && !isWslNonRunnerCli && playwrightSignal(cmdBasename, nonInlineArgs, underlyingScript);
-  const isCoverage = !isKnownDeterministic && !isWslNonRunnerCli && coverageSignal(cmdBasename, nonInlineArgs, underlyingScript);
-  const isQuality = !isNestedAgentExec && !isKnownDeterministic && !isWslNonRunnerCli && !isDockerScout && !isDockerBuild && qualitySignal(cmdBasename, nonInlineArgs, underlyingScript);
-  const isSearch = SEARCH_TOOL_WORD_RE.test(cmdBasename) || nonInlineArgs.some(arg => SEARCH_TOOL_WORD_RE.test(arg));
-  return { isDockerScout, isPlaywright, isDockerBuild, isKnownDeterministic, isQuality, isSearch, isCoverage, nonInlineArgs };
+  let hasDockerScoutArg = false;
+  let hasDockerBuildArg = false;
+  let hasSearchArg = SEARCH_TOOL_WORD_RE.test(cmdBasename);
+  for (const arg of nonInlineArgs) {
+    if (isDockerBin && !hasDockerScoutArg && DOCKER_SCOUT_RE.test(arg)) hasDockerScoutArg = true;
+    if (isDockerBin && !hasDockerBuildArg && DOCKER_BUILD_SUBCMD_RE.test(arg)) hasDockerBuildArg = true;
+    if (!hasSearchArg && SEARCH_TOOL_WORD_RE.test(arg)) hasSearchArg = true;
+  }
+  const isDockerScout = isDockerBin && hasDockerScoutArg;
+  const isInfraOrchestration = infraOrchestration(cmdBasename, nonInlineArgs, underlyingScript, isKnownDeterministic, false);
+  const isDockerBuild = !isDockerScout && ((isDockerBin && hasDockerBuildArg) || isInfraOrchestration);
+  const isPlaywright = !isKnownDeterministic && playwrightSignal(cmdBasename, nonInlineArgs, underlyingScript);
+  const isCoverage = !isKnownDeterministic && coverageSignal(cmdBasename, nonInlineArgs, underlyingScript);
+  const isQuality = !isNestedAgentExec && !isKnownDeterministic && !isDockerScout && !isDockerBuild && qualitySignal(cmdBasename, nonInlineArgs, underlyingScript);
+  return { isDockerScout, isPlaywright, isDockerBuild, isKnownDeterministic, isQuality, isSearch: hasSearchArg, isCoverage, nonInlineArgs };
 }
 
 export function windowsCommandProfile(
@@ -137,49 +156,56 @@ export function windowsCommandProfile(
   args: string[],
   underlyingScript: string,
   isNestedAgentExec: boolean,
+  precomputedNonRunner?: boolean,
 ): WindowsCommandProfile {
-  const isWinNonRunnerCli = NON_RUNNER_CLI_SET.has(cmdBasename.toLowerCase().replace(WIN_BIN_EXT_STRIP_RE, ''));
-  const isKnownDeterministic = knownDeterministic(cmdBasename, args, isWinNonRunnerCli);
+  if (precomputedNonRunner ?? isNonRunnerCli(cmdBasename)) {
+    return {
+      isPlaywright: false, isDocker: false, isInfraOrchestration: false,
+      isKnownDeterministic: false, isBackupConversations: false, isQuality: false, isCoverage: false, nonInlineArgs: args,
+    };
+  }
   const isBackupConversations = BACKUP_CONV_SCRIPT_RE.test(cmdBasename) || args.some(arg => BACKUP_CONV_SCRIPT_RE.test(arg));
+  const isKnownDeterministic = knownDeterministic(cmdBasename, args, false);
   const nonInlineArgs = stripInlineCodeArgs(cmdBasename, args);
-  const isInfraOrchestration = infraOrchestration(cmdBasename, nonInlineArgs, underlyingScript, isKnownDeterministic, isWinNonRunnerCli);
-  const isDocker = (DOCKER_BIN_RE.test(cmdBasename) && nonInlineArgs.some(arg => DOCKER_ANY_BUILD_SUBCMD_RE.test(arg))) || isInfraOrchestration;
-  const isPlaywright = !isKnownDeterministic && !isWinNonRunnerCli && playwrightSignal(cmdBasename, nonInlineArgs, underlyingScript);
-  const isCoverage = !isKnownDeterministic && !isWinNonRunnerCli && coverageSignal(cmdBasename, nonInlineArgs, underlyingScript);
-  const isQuality = !isNestedAgentExec && !isKnownDeterministic && !isWinNonRunnerCli && !isDocker && qualitySignal(cmdBasename, nonInlineArgs, underlyingScript);
+  const isInfraOrchestration = infraOrchestration(cmdBasename, nonInlineArgs, underlyingScript, isKnownDeterministic, false);
+  const isDockerBin = DOCKER_BIN_RE.test(cmdBasename);
+  const isDocker = (isDockerBin && nonInlineArgs.some(arg => DOCKER_ANY_BUILD_SUBCMD_RE.test(arg))) || isInfraOrchestration;
+  const isPlaywright = !isKnownDeterministic && playwrightSignal(cmdBasename, nonInlineArgs, underlyingScript);
+  const isCoverage = !isKnownDeterministic && coverageSignal(cmdBasename, nonInlineArgs, underlyingScript);
+  const isQuality = !isNestedAgentExec && !isKnownDeterministic && !isDocker && qualitySignal(cmdBasename, nonInlineArgs, underlyingScript);
   return { isPlaywright, isDocker, isInfraOrchestration, isKnownDeterministic, isBackupConversations, isQuality, isCoverage, nonInlineArgs };
 }
 
 export function wslQualityTimeout(
   cmdBasename: string,
-  nonInlineArgs: string[],
+  nonInlineArgs: readonly string[],
   underlyingScript: string,
   isCoverage: boolean,
   isBuildCommand = false,
 ): number {
   const gate = qualityGate(cmdBasename, nonInlineArgs, underlyingScript);
-  const isLargeTestBatch = gate.testDirs.length > 1 || (gate.testDirs.length >= 1 && gate.testFiles.length + gate.testDirs.length > 1) || gate.testFiles.length >= 5;
+  const isLargeTestBatch = gate.testDirCount > 1 || (gate.testDirCount >= 1 && gate.testFileCount + gate.testDirCount > 1) || gate.testFileCount >= 5;
   if (gate.isFullLintOrCheck || gate.hasLargeFile || isBuildCommand) return 360000;
   if (isCoverage || isLargeTestBatch) return 300000;
-  if (gate.testFiles.length > 1 || gate.testDirs.length > 0 || gate.isFullSuite) return 180000;
+  if (gate.testFileCount > 1 || gate.testDirCount > 0 || gate.isFullSuite) return 180000;
   return 90000;
 }
 
 export function windowsQualityTimeout(
   cmdBasename: string,
   args: string[],
-  nonInlineArgs: string[],
+  nonInlineArgs: readonly string[],
   underlyingScript: string,
   isCoverage: boolean,
   isBuildCommand = false,
 ): number {
   const gate = qualityGate(cmdBasename, nonInlineArgs, underlyingScript);
-  const isLargeTestBatch = gate.testDirs.length > 1 || (gate.testDirs.length >= 1 && gate.testFiles.length + gate.testDirs.length > 1) || gate.testFiles.length >= 5;
+  const isLargeTestBatch = gate.testDirCount > 1 || (gate.testDirCount >= 1 && gate.testFileCount + gate.testDirCount > 1) || gate.testFileCount >= 5;
   const isIsolatedFullSuite = gate.isFullSuite && (args.includes('--isolate') || /--isolate\b/.test(underlyingScript));
   if (gate.isFullLintOrCheck || gate.hasLargeFile || isIsolatedFullSuite || isCoverage || gate.isFullSuite || isBuildCommand) return 600000;
   if (isLargeTestBatch) return 480000;
-  if (gate.testDirs.length > 0) return 360000;
-  if (gate.testFiles.length > 1 || gate.targetFiles.length > 1) return 300000;
+  if (gate.testDirCount > 0) return 360000;
+  if (gate.testFileCount > 1 || gate.targetFileCount > 1) return 300000;
   return 240000;
 }
 
@@ -191,7 +217,7 @@ function knownDeterministic(cmdBasename: string, args: string[], isNonRunnerCli:
 
 function infraOrchestration(
   cmdBasename: string,
-  nonInlineArgs: string[],
+  nonInlineArgs: readonly string[],
   underlyingScript: string,
   isKnownDeterministic: boolean,
   isNonRunnerCli: boolean,
@@ -202,28 +228,28 @@ function infraOrchestration(
   return RECREATE_ECO_RE.test(underlyingScript);
 }
 
-function playwrightSignal(cmdBasename: string, nonInlineArgs: string[], underlyingScript: string): boolean {
+function playwrightSignal(cmdBasename: string, nonInlineArgs: readonly string[], underlyingScript: string): boolean {
   if (PW_CYPRESS_BIN_RE.test(cmdBasename)) return true;
   if (nonInlineArgs.some(arg => PW_CYPRESS_ARG_RE.test(arg))) return true;
   return PW_CYPRESS_E2E_RE.test(underlyingScript);
 }
 
-function coverageSignal(cmdBasename: string, nonInlineArgs: string[], underlyingScript: string): boolean {
+function coverageSignal(cmdBasename: string, nonInlineArgs: readonly string[], underlyingScript: string): boolean {
   if (COVERAGE_WORD_RE.test(cmdBasename)) return true;
   if (nonInlineArgs.some(arg => COVERAGE_ARG_RE.test(arg))) return true;
   return COVERAGE_FLAG_RE.test(underlyingScript);
 }
 
-function qualitySignal(cmdBasename: string, nonInlineArgs: string[], underlyingScript: string): boolean {
+function qualitySignal(cmdBasename: string, nonInlineArgs: readonly string[], underlyingScript: string): boolean {
   if (QUALITY_SIGNAL_RE.test(cmdBasename)) return true;
   if (nonInlineArgs.some(arg => QUALITY_SIGNAL_RE.test(arg))) return true;
   return QUALITY_SIGNAL_RE.test(underlyingScript);
 }
 
 interface QualityGate {
-  testFiles: string[];
-  testDirs: string[];
-  targetFiles: string[];
+  testFileCount: number;
+  testDirCount: number;
+  targetFileCount: number;
   hasLargeFile: boolean;
   isFullSuite: boolean;
   isFullLintOrCheck: boolean;
@@ -259,21 +285,30 @@ function hasLintDirTargetArg(nonInlineArgs: readonly string[]): boolean {
   return false;
 }
 
-function qualityGate(cmdBasename: string, nonInlineArgs: string[], underlyingScript: string): QualityGate {
-  const testFiles = nonInlineArgs.filter(arg => TEST_SPEC_FILE_RE.test(arg));
-  const testDirs = nonInlineArgs.filter(arg => isTestDirArg(arg));
-  const targetFiles = nonInlineArgs.filter(arg => !arg.startsWith('-') && CODE_TARGET_EXT_RE.test(arg));
+function qualityGate(cmdBasename: string, nonInlineArgs: readonly string[], underlyingScript: string): QualityGate {
+  let testFileCount = 0;
+  let testDirCount = 0;
+  let targetFileCount = 0;
+  let hasLargeFile = false;
+  for (const arg of nonInlineArgs) {
+    if (TEST_SPEC_FILE_RE.test(arg)) testFileCount++;
+    if (isTestDirArg(arg)) testDirCount++;
+    if (!arg.startsWith('-') && CODE_TARGET_EXT_RE.test(arg)) {
+      targetFileCount++;
+      if (!hasLargeFile && LARGE_FILE_HINT_RE.test(arg)) hasLargeFile = true;
+    }
+  }
   const isTestRunner = isNamedTestRunner(cmdBasename, nonInlineArgs, underlyingScript);
-  const isFullSuite = isTestRunner && testFiles.length === 0 && testDirs.length === 0;
+  const isFullSuite = isTestRunner && testFileCount === 0 && testDirCount === 0;
   const isLintOrCheck = matchesLintOrCheck(cmdBasename, nonInlineArgs, underlyingScript);
   const hasLintDirTarget = isLintOrCheck && hasLintDirTargetArg(nonInlineArgs);
   return {
-    testFiles,
-    testDirs,
-    targetFiles,
-    hasLargeFile: targetFiles.some(arg => LARGE_FILE_HINT_RE.test(arg)),
+    testFileCount,
+    testDirCount,
+    targetFileCount,
+    hasLargeFile,
     isFullSuite,
-    isFullLintOrCheck: isLintOrCheck && (targetFiles.length === 0 || hasLintDirTarget),
+    isFullLintOrCheck: isLintOrCheck && (targetFileCount === 0 || hasLintDirTarget),
   };
 }
 
@@ -283,13 +318,13 @@ function isTestDirArg(arg: string): boolean {
   return !FILE_EXT_TAIL_RE.test(arg);
 }
 
-function isNamedTestRunner(cmdBasename: string, nonInlineArgs: string[], underlyingScript: string): boolean {
+function isNamedTestRunner(cmdBasename: string, nonInlineArgs: readonly string[], underlyingScript: string): boolean {
   if (TEST_RUNNER_CMD_PAT_RE.test(cmdBasename)) return true;
   if (nonInlineArgs.some(arg => TEST_RUNNER_ARG_PAT_RE.test(arg))) return true;
   return TEST_RUNNER_CMD_PAT_RE.test(underlyingScript);
 }
 
-function matchesLintOrCheck(cmdBasename: string, nonInlineArgs: string[], underlyingScript: string): boolean {
+function matchesLintOrCheck(cmdBasename: string, nonInlineArgs: readonly string[], underlyingScript: string): boolean {
   if (LINT_CHECK_RE.test(cmdBasename)) return true;
   if (nonInlineArgs.some(arg => LINT_CHECK_RE.test(arg))) return true;
   return LINT_CHECK_RE.test(underlyingScript);

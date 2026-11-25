@@ -1,13 +1,22 @@
 // @ts-nocheck
 import path from 'node:path';
-import { BUILD_TO_SRC_SWAPS, DIRECTORY_SYNONYMS, isDirectoryPath, statPathKind, type PathProbeCache } from './path-healer.js';
-import { findNeighborFilePath } from './path-neighbor.js';
+import { BUILD_TO_SRC_SWAPS, DIRECTORY_SYNONYMS, cachedDirentMap, isDirectoryPath, statPathKind, type PathProbeCache } from './path-healer.js';
+import { getFileCandidates } from './path-neighbor-candidates.js';
 
 const BUILD_OUTPUT_DIRS: ReadonlySet<string> = new Set(['dist', 'build', 'out']);
 
 function isExistingAllowed(targetPath: string, allowDirectories: boolean, cache?: PathProbeCache): boolean {
   const kind = statPathKind(targetPath, cache);
   return kind === 'file' || (allowDirectories && kind === 'dir');
+}
+
+function uniqueDirectNeighbor(targetPath: string, allowDirectories: boolean, cache?: PathProbeCache): string | null {
+  const dir = path.dirname(targetPath);
+  const base = path.basename(targetPath);
+  if (base.length === 0 || base === '.' || base === '..') return null;
+  if (cachedDirentMap(dir, cache) === null) return null;
+  const candidates = getFileCandidates(dir, base, allowDirectories, true, undefined, true, cache);
+  return candidates.length === 1 ? (candidates[0] ?? null) : null;
 }
 
 function exactSynonymHit(current: string, syn: string, remaining: string[], allowDirectories: boolean, cache?: PathProbeCache): { baseIsDir: boolean; hit: string | null } {
@@ -22,10 +31,11 @@ function nestedSynonymHit(current: string, syn: string, remaining: string[], all
   if (remaining.length === 0) return null;
   const candidateFull = path.join(current, syn, ...remaining);
   return resolvePathWithDirectorySynonyms(candidateFull, allowDirectories, cache)
-    ?? findNeighborFilePath(candidateFull, allowDirectories, cache);
+    ?? uniqueDirectNeighbor(candidateFull, allowDirectories, cache);
 }
 
 function resolveSegmentSynonyms(current: string, synonyms: readonly string[], remaining: string[], allowDirectories: boolean, cache?: PathProbeCache): string | null {
+  if (cache !== undefined) cachedDirentMap(current, cache);
   const validSynDirs: string[] = [];
   for (const syn of synonyms) {
     const exact = exactSynonymHit(current, syn, remaining, allowDirectories, cache);
@@ -41,40 +51,47 @@ function resolveSegmentSynonyms(current: string, synonyms: readonly string[], re
 
 export function resolvePathWithDirectorySynonyms(resolvedPath: string, allowDirectories = false, cache?: PathProbeCache): string | null {
   if (isExistingAllowed(resolvedPath, allowDirectories, cache)) return resolvedPath;
+  if (!allowDirectories && statPathKind(path.dirname(resolvedPath), cache) !== null) return null;
   const root = path.parse(resolvedPath).root;
   const segments = resolvedPath.slice(root.length).split(/[\\/]/).filter(Boolean);
-  let current = root;
-  for (let idx = 0; idx < segments.length; idx += 1) {
-    const seg = segments[idx];
-    if (seg === undefined) break;
-    const nextPath = path.join(current, seg);
-    if (statPathKind(nextPath, cache) !== null) {
-      current = nextPath;
-      continue;
-    }
-    const lowerSeg = seg.toLowerCase();
-    const synonyms = Object.hasOwn(DIRECTORY_SYNONYMS, lowerSeg) ? DIRECTORY_SYNONYMS[lowerSeg] ?? [] : [];
-    const hit = resolveSegmentSynonyms(current, synonyms, segments.slice(idx + 1), allowDirectories, cache);
-    if (hit !== null) return hit;
-    break;
+  if (segments.length === 0) return null;
+  let missingCount = 1;
+  let current = path.dirname(resolvedPath);
+  while (current !== root && current.length > root.length) {
+    if (statPathKind(current, cache) !== null) break;
+    missingCount += 1;
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
   }
-  return null;
+  const idx = Math.max(0, segments.length - missingCount);
+  const seg = segments[idx];
+  if (seg === undefined) return null;
+  const remaining = segments.slice(idx + 1);
+  if (remaining.length === 0 && !allowDirectories) return null;
+  const lowerSeg = seg.toLowerCase();
+  const synonyms = Object.hasOwn(DIRECTORY_SYNONYMS, lowerSeg) ? DIRECTORY_SYNONYMS[lowerSeg] ?? [] : [];
+  if (synonyms.length === 0) return null;
+  return resolveSegmentSynonyms(current, synonyms, remaining, allowDirectories, cache);
 }
 
 const COMPILED_JS_EXT_RE = /\.(?:js|mjs|cjs)$/i;
 
-function firstSwapHit(resolvedPath: string, regex: RegExp, from: string, toList: readonly string[], sep1: string, sep2: string, allowDirectories: boolean, cache?: PathProbeCache): string | null {
+function firstSwapHit(resolvedPath: string, regex: RegExp, from: string, toList: readonly string[], sep1: string, sep2: string, matchIdx: number, allowDirectories: boolean, cache?: PathProbeCache): string | null {
   const isSrcToBuild = from.toLowerCase() === 'src';
   for (const to of toList) {
     const swapped = resolvedPath.replace(regex, `${sep1}${to}${sep2}`);
+    const swappedRoot = swapped.slice(0, matchIdx + sep1.length + to.length);
     if (isSrcToBuild && BUILD_OUTPUT_DIRS.has(to.toLowerCase())) {
       // [INVARIANT]: Never hijack missing src/ directories or TS source files to compiled dist/build/out output.
-      if (!allowDirectories && COMPILED_JS_EXT_RE.test(resolvedPath) && statPathKind(swapped, cache) === 'file') return swapped;
+      if (allowDirectories || !COMPILED_JS_EXT_RE.test(resolvedPath)) continue;
+      if (isDirectoryPath(swappedRoot, cache) && statPathKind(swapped, cache) === 'file') return swapped;
       continue;
     }
+    if (!isDirectoryPath(swappedRoot, cache)) continue;
     if (isExistingAllowed(swapped, allowDirectories, cache)) return swapped;
     if (isDirectoryPath(path.dirname(swapped), cache)) {
-      const neighbor = findNeighborFilePath(swapped, allowDirectories, cache);
+      const neighbor = uniqueDirectNeighbor(swapped, allowDirectories, cache);
       if (neighbor !== null) return neighbor;
     }
   }
@@ -97,8 +114,14 @@ export function resolveBuildSrcSwap(resolvedPath: string, allowDirectories = fal
     const matchResult = resolvedPath.match(regex);
     const sep1 = matchResult?.[1];
     const sep2 = matchResult?.[2];
-    if (sep1 === undefined || sep2 === undefined) continue;
-    const hit = firstSwapHit(resolvedPath, regex, from, toList, sep1, sep2, allowDirectories, cache);
+    if (sep1 === undefined || sep2 === undefined || matchResult?.index === undefined) continue;
+    if (cache !== undefined && matchResult.index > 0) {
+      const swapParent = resolvedPath.slice(0, matchResult.index);
+      if (swapParent.length > 0 && statPathKind(swapParent, cache) === 'dir') {
+        cachedDirentMap(swapParent, cache);
+      }
+    }
+    const hit = firstSwapHit(resolvedPath, regex, from, toList, sep1, sep2, matchResult.index, allowDirectories, cache);
     if (hit !== null) return hit;
   }
   return null;

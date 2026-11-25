@@ -10,20 +10,20 @@ export const AGENT_EXEC_README_URL = pathToFileURL(
  * Safely strips quoted parts linearly without per-character allocations.
  */
 export const getUnquoted = (str: string): string => {
+  if (!str.includes("'") && !str.includes('"')) return str;
   let inSingle = false;
   let inDouble = false;
   let isEscaped = false;
-  let unquoted = '';
+  let sliceStart = 0;
+  const chunks: string[] = [];
   for (let i = 0; i < str.length; i++) {
-    const ch = str[i] ?? '';
+    const ch = str[i];
     if (isEscaped) {
       isEscaped = false;
-      if (!inSingle && !inDouble) unquoted += ch;
       continue;
     }
     if (!inSingle && !inDouble && ch === '\\') {
       isEscaped = true;
-      unquoted += ch;
       continue;
     }
     if (inDouble && ch === '\\') {
@@ -31,18 +31,29 @@ export const getUnquoted = (str: string): string => {
       continue;
     }
     if (!inDouble && ch === "'") {
-      inSingle = !inSingle;
+      if (!inSingle) {
+        if (i > sliceStart) chunks.push(str.slice(sliceStart, i));
+        inSingle = true;
+      } else {
+        inSingle = false;
+        sliceStart = i + 1;
+      }
       continue;
     }
     if (!inSingle && ch === '"') {
-      inDouble = !inDouble;
-      continue;
-    }
-    if (!inSingle && !inDouble) {
-      unquoted += ch;
+      if (!inDouble) {
+        if (i > sliceStart) chunks.push(str.slice(sliceStart, i));
+        inDouble = true;
+      } else {
+        inDouble = false;
+        sliceStart = i + 1;
+      }
     }
   }
-  return unquoted;
+  if (!inSingle && !inDouble && str.length > sliceStart) {
+    chunks.push(str.slice(sliceStart));
+  }
+  return chunks.length === 0 ? '' : (chunks.length === 1 ? (chunks[0] ?? '') : chunks.join(''));
 };
 
 // [INTENT]: Splits a shell snippet at the first unquoted pipeline, chain, or newline operator so single-command heuristics do not bleed across piped stages.
@@ -138,51 +149,50 @@ export function hasJournalctlFollowFlag(args: readonly string[]): boolean {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
-    if (JOURNALCTL_VALUE_FLAGS.has(a)) {
-      i++;
-      continue;
-    }
+    if (JOURNALCTL_VALUE_FLAGS.has(a)) { i++; continue; }
     if (a === '-f' || a === '--follow') return true;
     if (!a.startsWith('--') && JOURNALCTL_SHORT_FOLLOW_RE.test(a)) return true;
   }
   return false;
 }
 
-export function scanJqFromFiles(args: readonly string[]): { hasFromFile: boolean; files: string[] } {
+function scanJqShortCluster(a: string, nextArg: string | undefined, files: string[], libraryPaths: string[]): { hasFromFile: boolean; skipNext: boolean } {
+  const fIdx = a.indexOf('f');
+  const lIdx = a.indexOf('L');
+  if (JQ_SHORT_L_ANY_RE.test(a) && (fIdx === -1 || lIdx < fIdx)) {
+    if (JQ_SHORT_L_EXACT_RE.test(a)) { if (nextArg !== undefined) libraryPaths.push(nextArg); return { hasFromFile: false, skipNext: true }; }
+    if (JQ_SHORT_L_ATTACHED_RE.test(a) && lIdx !== -1 && lIdx + 1 < a.length) libraryPaths.push(a.slice(lIdx + 1));
+    return { hasFromFile: false, skipNext: false };
+  }
+  if (JQ_SHORT_F_EXACT_RE.test(a)) { if (nextArg !== undefined) files.push(nextArg); return { hasFromFile: true, skipNext: true }; }
+  if (JQ_SHORT_F_ATTACHED_RE.test(a) && fIdx !== -1 && fIdx + 1 < a.length) { files.push(a.slice(fIdx + 1)); return { hasFromFile: true, skipNext: false }; }
+  return { hasFromFile: false, skipNext: false };
+}
+
+/** [INTENT]: Collect jq `-f`/`--from-file` and `-L`/`--library-path` arguments before `--` in a single pass. */
+export function scanJqExternalFlags(args: readonly string[]): { hasFromFile: boolean; files: string[]; libraryPaths: string[] } {
   const files: string[] = [];
+  const libraryPaths: string[] = [];
   let hasFromFile = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
-    if (JQ_TWO_ARG_FLAGS.has(a)) {
-      if (JQ_TWO_ARG_FILE_FLAGS.has(a)) {
-        const pathVal = args[i + 2];
-        if (pathVal !== undefined) files.push(pathVal);
-      }
-      i += 2;
-    } else if (JQ_ONE_ARG_FLAGS.has(a)) {
-      i++;
-    } else if (!a.startsWith('--') && JQ_SHORT_L_ANY_RE.test(a) && (!a.includes('f') || a.indexOf('L') < a.indexOf('f'))) {
-      if (JQ_SHORT_L_EXACT_RE.test(a)) i++;
-    } else if (a === '-f' || a === '--from-file') {
-      hasFromFile = true;
-      const next = args[i + 1];
-      if (next !== undefined) files.push(next);
-      i++;
-    } else if (a.startsWith('--from-file=')) {
-      hasFromFile = true;
-      files.push(a.slice('--from-file='.length));
-    } else if (!a.startsWith('--') && JQ_SHORT_F_EXACT_RE.test(a)) {
-      hasFromFile = true;
-      const next = args[i + 1];
-      if (next !== undefined) files.push(next);
-      i++;
-    } else if (!a.startsWith('--') && JQ_SHORT_F_ATTACHED_RE.test(a)) {
-      hasFromFile = true;
-      const idx = a.indexOf('f');
-      if (idx !== -1 && idx + 1 < a.length) files.push(a.slice(idx + 1));
-    }
+    if (JQ_TWO_ARG_FLAGS.has(a)) { const nf = args[i + 2]; if (JQ_TWO_ARG_FILE_FLAGS.has(a) && nf !== undefined) files.push(nf); i += 2; continue; }
+    if (a === '--indent') { i++; continue; }
+    if (a === '-L' || a === '--library-path') { const nl = args[i + 1]; if (nl !== undefined) libraryPaths.push(nl); i++; continue; }
+    if (a.startsWith('--library-path=')) { libraryPaths.push(a.slice('--library-path='.length)); continue; }
+    if (a === '-f' || a === '--from-file') { hasFromFile = true; const nf = args[i + 1]; if (nf !== undefined) files.push(nf); i++; continue; }
+    if (a.startsWith('--from-file=')) { hasFromFile = true; files.push(a.slice('--from-file='.length)); continue; }
+    if (a.startsWith('--')) continue;
+    const shortRes = scanJqShortCluster(a, args[i + 1], files, libraryPaths);
+    if (shortRes.hasFromFile) hasFromFile = true;
+    if (shortRes.skipNext) i++;
   }
+  return { hasFromFile, files, libraryPaths };
+}
+
+export function scanJqFromFiles(args: readonly string[]): { hasFromFile: boolean; files: string[] } {
+  const { hasFromFile, files } = scanJqExternalFlags(args);
   return { hasFromFile, files };
 }
 
@@ -195,40 +205,45 @@ const INLINE_WIN_EXT_RE = /\.(?:exe|cmd|bat)$/i;
 const INLINE_EXEC_MARKER_RE = /agent-exec-inline-/i;
 const INLINE_CMD_ALL_EXT_RE = /\.(?:exe|cmd|bat|com|ps1)$/i;
 
-export function stripInlineCodeArgs(cmdBasename: string, args: readonly string[]): string[] {
+export function stripInlineCodeArgs(cmdBasename: string, args: readonly string[]): readonly string[] {
   const base = cmdBasename.replace(INLINE_CMD_ALL_EXT_RE, '').toLowerCase();
   let activeInterp: 'js' | 'py' | null = JS_INTERPRETERS.has(base) ? 'js' : (PY_INTERPRETERS.has(base) ? 'py' : null);
-  const filtered: string[] = [];
+  let filtered: string[] | null = null;
 
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined) continue;
-    const baseName = a.replace(INLINE_CMD_BASE_DIR_RE, '').replace(INLINE_WIN_EXT_RE, '').toLowerCase();
-    if (!a.startsWith('-') && (JS_INTERPRETERS.has(baseName) || PY_INTERPRETERS.has(baseName))) {
-      activeInterp = JS_INTERPRETERS.has(baseName) ? 'js' : 'py';
-      filtered.push(a);
-      continue;
-    }
-    if (activeInterp !== null) {
+    const hasPathSep = a.includes('/') || a.includes('\\');
+    if (!a.startsWith('-')) {
+      const baseName = (hasPathSep ? a.replace(INLINE_CMD_BASE_DIR_RE, '') : a).replace(INLINE_WIN_EXT_RE, '').toLowerCase();
+      if (JS_INTERPRETERS.has(baseName) || PY_INTERPRETERS.has(baseName)) {
+        activeInterp = JS_INTERPRETERS.has(baseName) ? 'js' : 'py';
+        filtered?.push(a);
+        continue;
+      }
+      if (baseName.startsWith('.agent_inline_script_') || INLINE_EXEC_MARKER_RE.test(baseName)) {
+        filtered ??= args.slice(0, i);
+        continue;
+      }
+    } else if (activeInterp !== null) {
       const lower = a.toLowerCase();
       const flags = activeInterp === 'js' ? JS_INLINE_EVAL_FLAGS : PY_INLINE_EVAL_FLAGS;
       if (flags.has(lower)) {
+        filtered ??= args.slice(0, i);
         filtered.push(a);
         i++;
         continue;
       }
       const eqIdx = lower.indexOf('=');
       if (eqIdx > 0 && flags.has(lower.slice(0, eqIdx))) {
+        filtered ??= args.slice(0, i);
         continue;
       }
     }
-    if (baseName.startsWith('.agent_inline_script_') || INLINE_EXEC_MARKER_RE.test(baseName)) {
-      continue;
-    }
-    filtered.push(a);
+    filtered?.push(a);
   }
 
-  return filtered;
+  return filtered ?? args;
 }
 
 const PKG_VALUE_FLAGS = new Set([
@@ -267,6 +282,23 @@ export function collectJqLibraryPaths(args: readonly string[]): string[] {
     }
   }
   return libs;
+}
+
+export function scanPkgPositionals(args: readonly string[]): { nonFlagArgs: string[]; firstPosIdx: number } {
+  const nonFlagArgs: string[] = [];
+  let firstPosIdx = -1;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined || a === '--') break;
+    if (PKG_VALUE_FLAGS.has(a)) {
+      i++;
+      continue;
+    }
+    if (a.startsWith('-')) continue;
+    if (firstPosIdx === -1) firstPosIdx = i;
+    nonFlagArgs.push(a);
+  }
+  return { nonFlagArgs, firstPosIdx };
 }
 
 /** [INTENT]: Return the array index of the first non-flag package-manager subcommand (or `-1` if absent), skipping value-taking flags. */

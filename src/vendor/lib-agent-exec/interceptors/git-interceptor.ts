@@ -139,7 +139,7 @@ function hasGitHelpFlag(args: readonly string[]): boolean {
     if (a === '--help' || (!seenSubcmd && a === '-h')) return true;
     if (
       (!seenSubcmd && (a === '-C' || GIT_VALUE_FLAGS.has(a) || isLongValueFlagPrefix(a, GIT_TOP_LONG_VALUE_FLAGS))) ||
-      (seenSubcmd && (GIT_SUBCMD_VALUE_FLAGS.has(a) || SUBCMD_SHORT_VALUE_CLUSTER_RE.test(a) || isLongValueFlagPrefix(a, GIT_SUBCMD_LONG_VALUE_FLAGS)))
+      (seenSubcmd && (GIT_SUBCMD_VALUE_FLAGS.has(a) || (!a.startsWith('--') && SUBCMD_SHORT_VALUE_CLUSTER_RE.test(a)) || isLongValueFlagPrefix(a, GIT_SUBCMD_LONG_VALUE_FLAGS)))
     ) {
       i++;
       continue;
@@ -202,15 +202,20 @@ export function gitInterceptor(ctx: ExecutionContext): void {
     ctx.payload.cwd = targetCwd;
   }
 
-  if (!hasGlobalGitFlag(args, '--no-pager')) {
-    args.unshift('--no-pager');
-    syncGitPayloadArgs(ctx);
-  } else if (explicitCwd !== undefined) {
-    syncGitPayloadArgs(ctx);
-  }
   const gitSubCmd = findGitSubcommand(args);
   const scope = { cmd: gitSubCmd, args, ctx, targetCwd, rawCwd, explicitCwd };
-  if (applyEarlyGitGuards(scope)) return;
+  const earlyHandled = applyEarlyGitGuards(scope);
+  const stillGitLower = ctx.cmdBasename.toLowerCase();
+  const stillGit = stillGitLower === 'git' || stillGitLower === 'git.exe';
+  if (stillGit) {
+    if (!hasGlobalGitFlag(ctx.args, '--no-pager')) {
+      ctx.args.unshift('--no-pager');
+      syncGitPayloadArgs(ctx);
+    } else if (explicitCwd !== undefined) {
+      syncGitPayloadArgs(ctx);
+    }
+  }
+  if (earlyHandled) return;
   if (applyInteractiveGitBlocks(scope)) return;
   applyEditorGitHeals(scope);
 }

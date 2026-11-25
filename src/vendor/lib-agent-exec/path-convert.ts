@@ -40,6 +40,18 @@ export function formatForCmdExe(args: string[]): string[] {
   return ['/d', '/s', '/c', `"${commandLine}"`];
 }
 
+const WIN_DRIVE_PATH_RE = /^([a-zA-Z]):[/\\]+(.*)/;
+const DOUBLE_QUOTED_RE = /^"(.+)"$/;
+const SINGLE_QUOTED_RE = /^'(.+)'$/;
+const KV_PREFIX_RE = /^([a-zA-Z0-9_-]+[=:])(.+)$/;
+const SPECIAL_SHELL_META_RE = /[{}`;|"'<>:$()*?&!`]/;
+const ESCAPED_SHELL_META_RE = /\\[$()*?&!`]/;
+const WIN_DRIVE_PREFIX_RE = /^[a-zA-Z]:[/\\]/;
+
+function transformWinDriveToWsl(p: string): string {
+  return p.replace(WIN_DRIVE_PATH_RE, (_match, drive: string, rest: string) => `/mnt/${drive.toLowerCase()}/${rest.replace(/\\+/g, '/')}`);
+}
+
 export function convertToWslPath(winPath: string): string {
   if (!winPath || typeof winPath !== 'string') {
     return winPath ?? '';
@@ -49,51 +61,52 @@ export function convertToWslPath(winPath: string): string {
     return winPath;
   }
 
-  const transform = (p: string): string => {
-    return p.replace(/^([a-zA-Z]):[/\\]+(.*)/, (_match, drive: string, rest: string) => `/mnt/${drive.toLowerCase()}/${rest.replace(/\\+/g, '/')}`);
-  };
-
   if (path.win32.isAbsolute(winPath)) {
-    return transform(winPath);
+    return transformWinDriveToWsl(winPath);
   }
 
-  const doubleQuoteMatch = winPath.match(/^"(.+)"$/);
-  const singleQuoteMatch = winPath.match(/^'(.+)'$/);
-  if (doubleQuoteMatch?.[1] !== undefined && path.win32.isAbsolute(doubleQuoteMatch[1])) {
-    return `"${transform(doubleQuoteMatch[1])}"`;
-  }
-  if (singleQuoteMatch?.[1] !== undefined && path.win32.isAbsolute(singleQuoteMatch[1])) {
-    return `'${transform(singleQuoteMatch[1])}'`;
+  if (winPath.startsWith('"')) {
+    const doubleQuoteMatch = winPath.match(DOUBLE_QUOTED_RE);
+    if (doubleQuoteMatch?.[1] !== undefined && path.win32.isAbsolute(doubleQuoteMatch[1])) {
+      return `"${transformWinDriveToWsl(doubleQuoteMatch[1])}"`;
+    }
+  } else if (winPath.startsWith("'")) {
+    const singleQuoteMatch = winPath.match(SINGLE_QUOTED_RE);
+    if (singleQuoteMatch?.[1] !== undefined && path.win32.isAbsolute(singleQuoteMatch[1])) {
+      return `'${transformWinDriveToWsl(singleQuoteMatch[1])}'`;
+    }
   }
 
-  const kvMatch = winPath.match(/^([a-zA-Z0-9_-]+[=:])(.+)$/);
+  const kvMatch = winPath.match(KV_PREFIX_RE);
   if (kvMatch?.[1] !== undefined && kvMatch[2] !== undefined) {
     const prefix = kvMatch[1];
     const value = kvMatch[2];
 
-    const doubleQuoteMatchValue = value.match(/^"(.+)"$/);
-    const singleQuoteMatchValue = value.match(/^'(.+)'$/);
-
-    if (doubleQuoteMatchValue?.[1] !== undefined && path.win32.isAbsolute(doubleQuoteMatchValue[1])) {
-      return `${prefix}"${transform(doubleQuoteMatchValue[1])}"`;
-    }
-    if (singleQuoteMatchValue?.[1] !== undefined && path.win32.isAbsolute(singleQuoteMatchValue[1])) {
-      return `${prefix}'${transform(singleQuoteMatchValue[1])}'`;
+    if (value.startsWith('"')) {
+      const doubleQuoteMatchValue = value.match(DOUBLE_QUOTED_RE);
+      if (doubleQuoteMatchValue?.[1] !== undefined && path.win32.isAbsolute(doubleQuoteMatchValue[1])) {
+        return `${prefix}"${transformWinDriveToWsl(doubleQuoteMatchValue[1])}"`;
+      }
+    } else if (value.startsWith("'")) {
+      const singleQuoteMatchValue = value.match(SINGLE_QUOTED_RE);
+      if (singleQuoteMatchValue?.[1] !== undefined && path.win32.isAbsolute(singleQuoteMatchValue[1])) {
+        return `${prefix}'${transformWinDriveToWsl(singleQuoteMatchValue[1])}'`;
+      }
     }
     if (path.win32.isAbsolute(value)) {
-      return `${prefix}${transform(value)}`;
+      return `${prefix}${transformWinDriveToWsl(value)}`;
     }
     if (value.includes('\\')) {
-      if (/[{}`;|"'<>:$()*?&!`]/.test(value) || /\\[$()*?&!`]/.test(value)) return winPath;
+      if (SPECIAL_SHELL_META_RE.test(value) || ESCAPED_SHELL_META_RE.test(value)) return winPath;
       const trimmedVal = value.trim();
       if ((value.includes(' ') || trimmedVal.endsWith('\\')) && !fs.existsSync(trimmedVal)) return winPath;
-      if (prefix.endsWith(':') && !/^[a-zA-Z]:[/\\]/.test(trimmedVal)) return winPath;
+      if (prefix.endsWith(':') && !WIN_DRIVE_PREFIX_RE.test(trimmedVal)) return winPath;
       return `${prefix}${value.replace(/\\/g, '/')}`;
     }
   }
 
   if (!winPath.startsWith('-') && winPath.includes('\\')) {
-    if (/[{}`;|"'<>:$()*?&!`]/.test(winPath) || /\\[$()*?&!`]/.test(winPath)) return winPath;
+    if (SPECIAL_SHELL_META_RE.test(winPath) || ESCAPED_SHELL_META_RE.test(winPath)) return winPath;
     if ((winPath.includes(' ') || winPath.endsWith('\\')) && !fs.existsSync(winPath)) return winPath;
     return winPath.replace(/\\/g, '/');
   }

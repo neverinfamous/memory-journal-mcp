@@ -191,11 +191,9 @@ function isIgnorableLockFsError(err: unknown): boolean {
 }
 
 function probeLockState(lockPath: string, staleTtlMs: number, isPidAliveFn: (pid: number) => boolean): 'missing' | 'stale' | 'active' {
-  const stat = fs.statSync(lockPath, { throwIfNoEntry: false });
-  if (stat === undefined) return 'missing';
-  let record: ValidationLockRecord | null;
+  let rawText: string;
   try {
-    record = parseLockRecord(fs.readFileSync(lockPath, 'utf8'));
+    rawText = fs.readFileSync(lockPath, 'utf8');
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code === 'ENOENT') return 'missing';
@@ -204,11 +202,14 @@ function probeLockState(lockPath: string, staleTtlMs: number, isPidAliveFn: (pid
     }
     return 'active';
   }
+  const record = parseLockRecord(rawText);
   const now = Date.now();
-  const isStale = record === null
-    ? now - stat.mtimeMs > CORRUPT_LOCK_GRACE_MS
-    : !isPidAliveFn(record.pid) || now - record.acquiredAt > staleTtlMs;
-  return isStale ? 'stale' : 'active';
+  if (record === null) {
+    const stat = fs.statSync(lockPath, { throwIfNoEntry: false });
+    if (stat === undefined) return 'missing';
+    return now - stat.mtimeMs > CORRUPT_LOCK_GRACE_MS ? 'stale' : 'active';
+  }
+  return !isPidAliveFn(record.pid) || now - record.acquiredAt > staleTtlMs ? 'stale' : 'active';
 }
 
 function pruneStaleReclaimDir(reclaimDir: string): void {

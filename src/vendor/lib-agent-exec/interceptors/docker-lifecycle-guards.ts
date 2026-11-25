@@ -119,6 +119,22 @@ export function normalizeWslDockerBinaryName(ctx: ExecutionContext): void {
   if ('command' in ctx.payload) ctx.payload.command = normalized;
 }
 
+const DOCKER_PIPE_PROBE_TTL_MS = 2000;
+let cachedDockerPipeProbe: { value: boolean; ts: number } | undefined;
+
+function hasWindowsDockerEnginePipe(): boolean {
+  if (process.env['BENCHMARK'] !== 'true' && (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test')) {
+    return fs.existsSync('\\\\.\\pipe\\docker_engine');
+  }
+  const now = Date.now();
+  if (cachedDockerPipeProbe !== undefined && now - cachedDockerPipeProbe.ts < DOCKER_PIPE_PROBE_TTL_MS) {
+    return cachedDockerPipeProbe.value;
+  }
+  const value = fs.existsSync('\\\\.\\pipe\\docker_engine');
+  cachedDockerPipeProbe = { value, ts: now };
+  return value;
+}
+
 export function applyDockerWslRoutingAndTimeouts(
   ctx: ExecutionContext,
   isDockerBuild: boolean,
@@ -138,7 +154,7 @@ export function applyDockerWslRoutingAndTimeouts(
       console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Switching execution target to WSL2 with 1800s timeout... (Frictionless Recovery)\x1b[0m`);
       return;
     }
-    if (!hasExplicitDockerHost(args, payload.env) && !fs.existsSync('\\\\.\\pipe\\docker_engine')) {
+    if (!hasExplicitDockerHost(args, payload.env) && !hasWindowsDockerEnginePipe()) {
       emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Windows Docker Desktop pipe not found; routing Docker command to WSL2 engine...`);
       payload.target = 'wsl2';
       normalizeWslDockerBinaryName(ctx);
@@ -170,30 +186,31 @@ const DOCKER_TARGET_SPLIT_RE = /\s+/;
 export function splitDockerMultiTargets(args: string[], subCmd: string, ctx?: ExecutionContext, resolvedSubIdx?: number): void {
   const subCmdIdx = resolvedSubIdx !== undefined && resolvedSubIdx >= 0 ? resolvedSubIdx : args.indexOf(subCmd);
   if (subCmdIdx === -1) return;
-  const expandedArgs: string[] = args.slice(0, subCmdIdx + 1);
+  let expandedArgs: string[] | null = null;
   let skipNext = false;
   let splitCount = 0;
 
   for (let i = subCmdIdx + 1; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined) continue;
-    if (skipNext) { skipNext = false; expandedArgs.push(arg); continue; }
+    if (skipNext) { skipNext = false; if (expandedArgs !== null) expandedArgs.push(arg); continue; }
     if (arg.startsWith('-')) {
       if (MULTI_TARGET_VALUE_FLAGS.has(arg) || (subCmd === 'inspect' && arg === '-f')) skipNext = true;
-      expandedArgs.push(arg);
+      if (expandedArgs !== null) expandedArgs.push(arg);
       continue;
     }
     const unquoted = arg.replace(DOCKER_MULTI_TARGET_UNWRAP_RE, '$2').trim();
     if (DOCKER_TARGET_WS_RE.test(unquoted) && DOCKER_MULTI_TARGET_PARTS_RE.test(unquoted)) {
+      expandedArgs ??= args.slice(0, i);
       const parts = unquoted.split(DOCKER_TARGET_SPLIT_RE).filter(Boolean);
       expandedArgs.push(...parts);
       splitCount += parts.length;
       continue;
     }
-    expandedArgs.push(arg);
+    if (expandedArgs !== null) expandedArgs.push(arg);
   }
 
-  if (splitCount > 0) {
+  if (splitCount > 0 && expandedArgs !== null) {
     args.length = 0;
     args.push(...expandedArgs);
     if (ctx?.payload.type === 'command') ctx.payload.args = args;

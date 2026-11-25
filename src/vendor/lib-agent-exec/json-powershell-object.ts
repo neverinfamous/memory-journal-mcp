@@ -15,7 +15,6 @@ const isKeyStartCode = (c: number): boolean =>
 
 interface PairScan {
   content: string;
-  knownKeys: readonly string[];
   currentKey: string;
   inKey: boolean;
   valStart: number;
@@ -26,16 +25,8 @@ interface PairScan {
   index: number;
 }
 
-function keyRestStarts(rest: string, key: string): boolean {
-  return rest.startsWith(key + ':')
-    || rest.startsWith(`"${key}":`)
-    || rest.startsWith(`'${key}':`)
-    || rest.startsWith(`\\${key}\\`)
-    || rest.startsWith(`\\ ${key}\\`)
-    || rest.startsWith(`\\${key}:`)
-    || rest.startsWith(`\\ ${key}:`)
-    || rest.startsWith(`\\${key}\\:`);
-}
+const NEXT_KNOWN_KEY_STICKY_RE = /(?:\\ ?([A-Za-z]+)(?:\\:|\\|:)|"([A-Za-z]+)":|'([A-Za-z]+)':|([A-Za-z]+):)/y;
+const JSON_ARRAY_ELEM_START_RE = /^\[[ \t\r\n]*(?:["{[\-\d\]]|true\b|false\b|null\b)/;
 
 function handleBackslash(scan: PairScan): void {
   if (scan.inKey) return;
@@ -72,17 +63,15 @@ function consumeDepthChar(scan: PairScan, ch: string): boolean {
   return false;
 }
 
-const NEXT_KNOWN_KEY_RE = /^(?:\\ ?|"|')?([A-Za-z]+)(?:\\:|:|"|')/;
-
 function takePairAtComma(scan: PairScan, knownKeySet: ReadonlySet<string>): void {
   let k = scan.index + 1;
   const len = scan.content.length;
   while (k < len && isAsciiSpace(scan.content.charCodeAt(k))) k++;
   if (k >= len || !isKeyStartCode(scan.content.charCodeAt(k))) return;
-  const rest = scan.content.slice(k, k + 40);
-  const keyMatch = rest.match(NEXT_KNOWN_KEY_RE);
-  const candidateKey = keyMatch?.[1];
-  if (candidateKey === undefined || !knownKeySet.has(candidateKey) || !keyRestStarts(rest, candidateKey)) return;
+  NEXT_KNOWN_KEY_STICKY_RE.lastIndex = k;
+  const keyMatch = NEXT_KNOWN_KEY_STICKY_RE.exec(scan.content);
+  const candidateKey = keyMatch?.[1] ?? keyMatch?.[2] ?? keyMatch?.[3] ?? keyMatch?.[4];
+  if (candidateKey === undefined || !knownKeySet.has(candidateKey)) return;
   const rawVal = scan.content.slice(scan.valStart, scan.index).trim();
   scan.pairs.push({ key: scan.currentKey.replace(KEY_STRIP_RE, ''), rawVal });
   scan.currentKey = '';
@@ -104,11 +93,9 @@ function handleCommaRun(scan: PairScan, match: RegExpExecArray, knownKeySet: Rea
   return lastComma;
 }
 
-function scanPowershellPairs(content: string, knownKeys: readonly string[]): PowershellPair[] {
-  const knownKeySet = new Set(knownKeys);
+function scanPowershellPairs(content: string, knownKeySet: ReadonlySet<string>): PowershellPair[] {
   const scan: PairScan = {
     content,
-    knownKeys,
     currentKey: '',
     inKey: true,
     valStart: -1,
@@ -227,17 +214,29 @@ function coerceArray(cleanVal: string): string[] | null {
 function coerceScalar(cleanVal: string): unknown {
   if (cleanVal === 'true') return true;
   if (cleanVal === 'false') return false;
+  if (cleanVal === 'null') return null;
   const num = Number(cleanVal);
   if (cleanVal.trim() !== '' && Number.isFinite(num)) return num;
   return cleanVal;
 }
 
+function shouldTryJsonParse(cleanVal: string): boolean {
+  if (cleanVal.length < 2) return false;
+  const first = cleanVal.charCodeAt(0);
+  if (first === 34) return cleanVal.endsWith('"');
+  if (first === 123) return cleanVal.endsWith('}');
+  if (first === 91) return cleanVal.endsWith(']') && JSON_ARRAY_ELEM_START_RE.test(cleanVal);
+  return false;
+}
+
 function coercePowershellValue(rawVal: string): unknown {
   const cleanVal = stripWrappingBackslashes(rawVal);
-  try {
-    return JSON.parse(cleanVal);
-  } catch {
-    // Fall back to unwrapping quotes for malformed PowerShell values with unescaped backslashes
+  if (shouldTryJsonParse(cleanVal)) {
+    try {
+      return JSON.parse(cleanVal);
+    } catch {
+      // Fall back to unwrapping quotes/arrays for malformed PowerShell values
+    }
   }
   const quoted = unwrapQuotes(cleanVal);
   if (quoted !== null) return quoted;
@@ -252,10 +251,11 @@ function hasPayloadIdentity(pairs: readonly PowershellPair[]): boolean {
   );
 }
 
-export function tryPowershellObject(trimmed: string, knownKeys: readonly string[]): unknown {
+export function tryPowershellObject(trimmed: string, knownKeys: readonly string[] | ReadonlySet<string>): unknown {
   if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return undefined;
   try {
-    const pairs = scanPowershellPairs(trimmed.slice(1, -1).trim(), knownKeys);
+    const knownKeySet = knownKeys instanceof Set ? knownKeys : new Set(knownKeys);
+    const pairs = scanPowershellPairs(trimmed.slice(1, -1).trim(), knownKeySet);
     if (!hasPayloadIdentity(pairs)) return undefined;
     const result: Record<string, unknown> = {};
     for (const pair of pairs) {

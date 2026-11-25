@@ -3,9 +3,51 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { z } from 'zod';
-import { IMMUTABLE_ENV_OVERRIDES } from './environment.js';
+import { DEFAULT_ENV_ENTRIES, IMMUTABLE_ENV_OVERRIDES } from './environment.js';
 import { convertToWindowsPath, convertToWslPath } from './path-convert.js';
+
+const DEFAULT_WSL_ENV_PAIR_MAP: ReadonlyMap<string, { val: string; pair: string }> = new Map(
+  DEFAULT_ENV_ENTRIES.map(([k, v]) => {
+    const wslVal = v.includes(':') || v.includes('\\') ? convertToWslPath(v) : v;
+    return [k, { val: v, pair: `${k}=${wslVal}` }] as const;
+  }),
+);
+
+let cachedDefaultWslPathKey: string | undefined;
+let cachedDefaultWslPathVal: string | undefined;
+
+function getDefaultWslPathEnv(): string {
+  const wslUserRaw = process.env['WSL_USER'];
+  const appData = process.env['APPDATA'] ?? '';
+  const cacheKey = `${wslUserRaw ?? ''}\0${appData}`;
+  if (cachedDefaultWslPathKey === cacheKey && cachedDefaultWslPathVal !== undefined) {
+    return cachedDefaultWslPathVal;
+  }
+  const wslUser = (wslUserRaw ?? path.basename(os.homedir())).trim() || 'ubuntu';
+  const defaultWslPathsList = [
+    `/home/${wslUser}/.bun/bin`,
+    `/home/${wslUser}/.cargo/bin`,
+    `/home/${wslUser}/.local/bin`,
+    '/root/.bun/bin',
+    '/root/.cargo/bin',
+    '/root/.local/bin',
+    '/usr/local/sbin',
+    '/usr/local/bin',
+    '/usr/sbin',
+    '/usr/bin',
+    '/sbin',
+    '/bin',
+  ];
+  if (appData.length > 0) {
+    defaultWslPathsList.push(convertToWslPath(path.join(appData, 'npm')));
+  } else {
+    defaultWslPathsList.push(convertToWslPath(path.join(os.homedir(), 'AppData', 'Roaming', 'npm')));
+  }
+  const value = `PATH=${defaultWslPathsList.join(':')}`;
+  cachedDefaultWslPathKey = cacheKey;
+  cachedDefaultWslPathVal = value;
+  return value;
+}
 
 /**
  * [INTENT]: Build sanitized `KEY=VALUE` pairs for `wsl.exe env ...`, normalizing PATH and protecting immutable overrides.
@@ -30,9 +72,15 @@ export function buildWslEnvArgs(payloadEnv?: Record<string, unknown>, envOverrid
       wslEnvArgs.push(`PATH=${wslPathVal}`);
       continue;
     }
-    wslEnvArgs.push(`${k}=${convertToWslPath(strVal)}`);
+    const wslVal = strVal.includes(':') || strVal.includes('\\') ? convertToWslPath(strVal) : strVal;
+    wslEnvArgs.push(`${k}=${wslVal}`);
   }
   for (const [k, v] of Object.entries(envOverrides)) {
+    const defEntry = DEFAULT_WSL_ENV_PAIR_MAP.get(k);
+    if (defEntry !== undefined && defEntry.val === v) {
+      wslEnvArgs.push(defEntry.pair);
+      continue;
+    }
     const upperKey = k.toUpperCase();
     if (upperKey === 'PATH') {
       hasExplicitPath = true;
@@ -42,33 +90,12 @@ export function buildWslEnvArgs(payloadEnv?: Record<string, unknown>, envOverrid
       wslEnvArgs.push(`PATH=${wslPathVal}`);
       continue;
     }
-    wslEnvArgs.push(`${k}=${convertToWslPath(v)}`);
+    const wslVal = v.includes(':') || v.includes('\\') ? convertToWslPath(v) : v;
+    wslEnvArgs.push(`${k}=${wslVal}`);
   }
 
   if (!hasExplicitPath) {
-    const wslUser = (process.env['WSL_USER'] ?? path.basename(os.homedir())).trim() || 'ubuntu';
-    const defaultWslPathsList = [
-      `/home/${wslUser}/.bun/bin`,
-      `/home/${wslUser}/.cargo/bin`,
-      `/home/${wslUser}/.local/bin`,
-      '/root/.bun/bin',
-      '/root/.cargo/bin',
-      '/root/.local/bin',
-      '/usr/local/sbin',
-      '/usr/local/bin',
-      '/usr/sbin',
-      '/usr/bin',
-      '/sbin',
-      '/bin',
-    ];
-    const appData = process.env['APPDATA'];
-    if (appData !== undefined && appData.length > 0) {
-      defaultWslPathsList.push(convertToWslPath(path.join(appData, 'npm')));
-    } else {
-      defaultWslPathsList.push(convertToWslPath(path.join(os.homedir(), 'AppData', 'Roaming', 'npm')));
-    }
-    const defaultWslPaths = defaultWslPathsList.join(':');
-    wslEnvArgs.push(`PATH=${defaultWslPaths}`);
+    wslEnvArgs.push(getDefaultWslPathEnv());
   }
 
   return wslEnvArgs;
@@ -93,11 +120,72 @@ function resolvePkgScriptDir(payloadCwd: string | undefined, dirFlagVal: string 
   return path.isAbsolute(normFlag) ? path.normalize(normFlag) : path.resolve(baseCwd, normFlag);
 }
 
-const PackageScriptsSchema = z.object({
-  scripts: z.record(z.string(), z.unknown()).optional(),
-});
-
 const PKG_SCRIPT_MANAGERS = new Set(['pnpm', 'npm', 'bun', 'yarn']);
+
+interface CachedPkgScripts {
+  mtimeMs: number;
+  size: number;
+  checkedAt: number;
+  scripts: Map<string, string> | null;
+}
+
+const PKG_SCRIPTS_CACHE = new Map<string, CachedPkgScripts>();
+const PKG_SCRIPTS_CACHE_LIMIT = 64;
+const PKG_SCRIPTS_TTL_MS = 2000;
+
+function readCachedPkgScripts(pkgPath: string): Map<string, string> | null {
+  const bypassTtl = process.env['NODE_ENV'] === 'test' && process.env['BENCHMARK'] !== 'true';
+  const cached = PKG_SCRIPTS_CACHE.get(pkgPath);
+  const now = bypassTtl ? 0 : Date.now();
+  if (!bypassTtl && cached !== undefined && (now - cached.checkedAt) < PKG_SCRIPTS_TTL_MS) {
+    return cached.scripts;
+  }
+  const st = fs.statSync(pkgPath, { throwIfNoEntry: false });
+  if (st === undefined || !st.isFile()) {
+    if (!bypassTtl) {
+      if (PKG_SCRIPTS_CACHE.size >= PKG_SCRIPTS_CACHE_LIMIT) PKG_SCRIPTS_CACHE.clear();
+      PKG_SCRIPTS_CACHE.set(pkgPath, { mtimeMs: -1, size: -1, checkedAt: now, scripts: null });
+    }
+    return null;
+  }
+  if (cached !== undefined && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+    cached.checkedAt = now;
+    return cached.scripts;
+  }
+  const rawContent = fs.readFileSync(pkgPath, 'utf8');
+  const clean = rawContent.charCodeAt(0) === 0xfeff ? rawContent.slice(1) : rawContent;
+  const parsedPkg: unknown = JSON.parse(clean);
+  let scriptsMap: Map<string, string> | null = null;
+  if (parsedPkg !== null && typeof parsedPkg === 'object' && 'scripts' in parsedPkg) {
+    const scripts = parsedPkg.scripts;
+    if (scripts !== null && typeof scripts === 'object' && !Array.isArray(scripts)) {
+      scriptsMap = new Map();
+      for (const [k, v] of Object.entries(scripts)) {
+        if (typeof v === 'string') scriptsMap.set(k, v);
+      }
+    }
+  }
+  if (PKG_SCRIPTS_CACHE.size >= PKG_SCRIPTS_CACHE_LIMIT) PKG_SCRIPTS_CACHE.clear();
+  PKG_SCRIPTS_CACHE.set(pkgPath, { mtimeMs: st.mtimeMs, size: st.size, checkedAt: now, scripts: scriptsMap });
+  return scriptsMap;
+}
+
+/**
+ * [INTENT]: Look up a cached package.json script directly when the directory and script name are already resolved.
+ */
+export function lookupCachedPackageScript(baseDir: string, scriptName: string): string {
+  if (!scriptName) return '';
+  try {
+    const pkgPath = path.join(path.resolve(normalizePkgCwd(baseDir)), 'package.json');
+    return readCachedPkgScripts(pkgPath)?.get(scriptName) ?? '';
+  } catch (err: unknown) {
+    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EISDIR') {
+      console.error(`⚠️ package.json script lookup warning: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return '';
+  }
+}
 
 /**
  * [INTENT]: Look up the underlying command string for `npm|pnpm|bun|yarn` script invocations via `package.json`.
@@ -128,17 +216,136 @@ export function getUnderlyingPackageScript(cmdBasename: string, args: string[] |
   if (!scriptName) return '';
   try {
     const pkgPath = path.join(resolvePkgScriptDir(payloadCwd, dirFlagVal), 'package.json');
-    if (fs.statSync(pkgPath, { throwIfNoEntry: false })?.isFile() !== true) return '';
-    const parsedPkg = PackageScriptsSchema.safeParse(JSON.parse(fs.readFileSync(pkgPath, 'utf8')));
-    if (!parsedPkg.success || parsedPkg.data.scripts === undefined) return '';
-    const scripts = parsedPkg.data.scripts;
-    const val = Object.hasOwn(scripts, scriptName) ? scripts[scriptName] : undefined;
-    return typeof val === 'string' ? val : '';
+    return readCachedPkgScripts(pkgPath)?.get(scriptName) ?? '';
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-    if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+    if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EISDIR') {
       console.error(`⚠️ package.json script lookup warning: ${err instanceof Error ? err.message : String(err)}`);
     }
     return '';
   }
+}
+
+const WIN_CMD_SCRIPT_EXTS = new Set(['.exe', '.cmd', '.bat', '.com', '.ps1']);
+const WIN_RESOLVE_EXTS = ['.exe', '.cmd', '.bat', '.com', '.ps1'] as const;
+const WIN_REL_EXTS = ['.exe', '.cmd', '.bat', '.com'] as const;
+interface WindowsPathCacheEntry { dirs: string[]; cmds: Map<string, string>; }
+const WINDOWS_CMD_CACHE = new Map<string, WindowsPathCacheEntry>();
+const WINDOWS_PATH_CACHE_LIMIT = 32;
+const WINDOWS_CMD_PER_PATH_LIMIT = 256;
+const WINDOWS_REL_CMD_CACHE = new Map<string, string>();
+const WINDOWS_REL_CMD_CACHE_LIMIT = 256;
+let lastPathEnvKey: string | undefined;
+let lastPathCacheEntry: WindowsPathCacheEntry | undefined;
+
+function tryFallbackLstatFile(candidate: string): boolean {
+  try { const lst = fs.lstatSync(candidate, { throwIfNoEntry: false }); return lst !== undefined && !lst.isDirectory(); } catch (err: unknown) {
+    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES') console.error(`⚠️ lstat fallback warning (${candidate}): ${err instanceof Error ? err.message : String(err)}`);
+    return false;
+  }
+}
+
+export function isExistingWindowsCommandFile(candidate: string): boolean {
+  try {
+    const st = fs.statSync(candidate, { throwIfNoEntry: false });
+    return st !== undefined && st.isFile();
+  } catch (err: unknown) {
+    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (code === 'EACCES' || code === 'EPERM') return tryFallbackLstatFile(candidate);
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') console.error(`⚠️ Command stat warning (${candidate}): ${err instanceof Error ? err.message : String(err)}`);
+    return false;
+  }
+}
+
+function readCiPath(source: Record<string, unknown> | undefined): string | undefined {
+  if (!source) return undefined;
+  if (typeof source['PATH'] === 'string' && source['PATH'].length > 0) return source['PATH'];
+  if (typeof source['Path'] === 'string' && source['Path'].length > 0) return source['Path'];
+  for (const [k, v] of Object.entries(source)) {
+    if (k.toUpperCase() === 'PATH' && typeof v === 'string' && v.length > 0) return v;
+  }
+  return undefined;
+}
+
+function getWindowsPathCacheEntry(pathEnv: string): WindowsPathCacheEntry {
+  if (lastPathEnvKey === pathEnv && lastPathCacheEntry !== undefined) return lastPathCacheEntry;
+  const existing = WINDOWS_CMD_CACHE.get(pathEnv);
+  if (existing !== undefined) {
+    lastPathEnvKey = pathEnv;
+    lastPathCacheEntry = existing;
+    return existing;
+  }
+  const dirs: string[] = [];
+  const seenDirs = new Set<string>();
+  for (const rawDir of pathEnv.split(path.delimiter)) {
+    const p = rawDir.trim().replace(/^"|"$/g, '');
+    if (p.length === 0) continue;
+    const dirKey = p.toLowerCase();
+    if (seenDirs.has(dirKey)) continue;
+    seenDirs.add(dirKey);
+    if (fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() === true) dirs.push(p);
+  }
+  if (WINDOWS_CMD_CACHE.size >= WINDOWS_PATH_CACHE_LIMIT) WINDOWS_CMD_CACHE.clear();
+  const entry: WindowsPathCacheEntry = { dirs, cmds: new Map() };
+  WINDOWS_CMD_CACHE.set(pathEnv, entry);
+  lastPathEnvKey = pathEnv;
+  lastPathCacheEntry = entry;
+  return entry;
+}
+
+export function resolveWindowsCommand(cmd: string, cwd: string, payloadEnv?: Record<string, string | undefined>): string {
+  if (process.platform !== 'win32') return cmd;
+  if (cmd.includes('\\') || cmd.includes('/')) {
+    const useRelCache = process.env['BENCHMARK'] === 'true' || process.env['NODE_ENV'] !== 'test';
+    const resolvedRel = path.isAbsolute(cmd) ? cmd : path.resolve(cwd, cmd);
+    const relKey = resolvedRel.toLowerCase();
+    if (useRelCache) {
+      const cachedRel = WINDOWS_REL_CMD_CACHE.get(relKey);
+      if (cachedRel !== undefined) return cachedRel;
+    }
+    let resolvedOut = cmd;
+    if (!/\.(?:exe|cmd|bat|com|ps1)$/i.test(resolvedRel)) {
+      for (const ext of WIN_REL_EXTS) {
+        if (isExistingWindowsCommandFile(`${resolvedRel}${ext}`)) { resolvedOut = `${resolvedRel}${ext}`; break; }
+      }
+    }
+    if (resolvedOut === cmd && isExistingWindowsCommandFile(resolvedRel)) resolvedOut = resolvedRel;
+    if (useRelCache) {
+      if (WINDOWS_REL_CMD_CACHE.size >= WINDOWS_REL_CMD_CACHE_LIMIT) WINDOWS_REL_CMD_CACHE.clear();
+      WINDOWS_REL_CMD_CACHE.set(relKey, resolvedOut);
+    }
+    return resolvedOut;
+  }
+
+  const payloadPathEnv = readCiPath(payloadEnv) ?? '';
+  const processPathEnv = readCiPath(process.env) ?? '';
+  const pathEnv = payloadPathEnv.length > 0
+    ? (processPathEnv.length > 0 ? `${payloadPathEnv}${path.delimiter}${processPathEnv}` : payloadPathEnv)
+    : processPathEnv;
+  const cmdLower = cmd.toLowerCase();
+  const pathEntry = getWindowsPathCacheEntry(pathEnv);
+  const cached = pathEntry.cmds.get(cmdLower);
+  if (cached !== undefined) return cached;
+
+  const hasExt = WIN_CMD_SCRIPT_EXTS.has(path.extname(cmdLower));
+  let resolved = cmd;
+  let triedBunWhich = false;
+  if (!cmdLower.endsWith('.ps1') && typeof Bun !== 'undefined' && typeof Bun.which === 'function') {
+    triedBunWhich = true;
+    const bunHit = Bun.which(cmd, { PATH: pathEnv });
+    if (bunHit !== null && isExistingWindowsCommandFile(bunHit)) resolved = bunHit;
+  }
+  if (resolved === cmd) {
+    const extsToCheck: readonly string[] = hasExt ? [''] : (triedBunWhich ? ['.ps1'] : WIN_RESOLVE_EXTS);
+    outer: for (const p of pathEntry.dirs) {
+      for (const ext of extsToCheck) {
+        const fullPath = path.join(p, cmd + ext);
+        if (isExistingWindowsCommandFile(fullPath)) { resolved = fullPath; break outer; }
+      }
+    }
+  }
+  if (pathEntry.cmds.size >= WINDOWS_CMD_PER_PATH_LIMIT) pathEntry.cmds.clear();
+  pathEntry.cmds.set(cmdLower, resolved);
+  return resolved;
 }

@@ -8,6 +8,7 @@ export interface ExecutionContext {
   payload: ExecPayload;
   cwd?: string;
   evalInterpreterDefaulted?: boolean;
+  cachedScriptBody?: string | null;
 }
 
 export type Interceptor = (ctx: ExecutionContext) => void;

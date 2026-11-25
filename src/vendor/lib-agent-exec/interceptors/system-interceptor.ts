@@ -1,10 +1,9 @@
 // @ts-nocheck
-import { getPositionalArgs } from '../command-utils.js';
 import { healPathHallucinations } from '../path-argv-healer.js';
 import { runMutatingInterceptors } from './mutating-interceptors.js';
 import { runStructuralInterceptors } from './structural-interceptors.js';
 import { runSystemCommandArms } from './system-command-arms.js';
-import { buildSystemCommandContext, resolveInlineCommand } from './system-command-context.js';
+import { SHELL_NAME_SET, buildSystemCommandContext, resolveInlineCommand, type InlineCommand } from './system-command-context.js';
 import { healEvalPayload } from './system-eval-healer.js';
 import { rewriteInlineInterpreterScripts } from './system-inline-script.js';
 import { blockUnsafePipes } from './system-pipe-guard.js';
@@ -13,10 +12,12 @@ import { routeEmbeddedShellTools } from './system-shell-routing.js';
 import { extendPayloadTimeouts } from './system-timeouts.js';
 import type { ExecutionContext } from './types.js';
 
+const NO_INLINE_COMMAND: InlineCommand = { hasInlineCmd: false, inlineFlag: '', innerCmdStr: '' };
+
 interface DerivedSyncState {
   cmdBasename: string;
   ctxArgsRef: string[];
-  ctxArgsSnapshot: string[];
+  ctxArgsSnapshot: string[] | null;
 }
 
 function sameArgs(a: readonly string[], b: readonly string[]): boolean {
@@ -28,17 +29,20 @@ function sameArgs(a: readonly string[], b: readonly string[]): boolean {
 }
 
 function syncDerivedArgs(ctx: ExecutionContext, derived: ReturnType<typeof buildSystemCommandContext>, prev: DerivedSyncState): void {
-  if (ctx.cmdBasename === prev.cmdBasename && ctx.args === prev.ctxArgsRef && sameArgs(ctx.args, prev.ctxArgsSnapshot)) {
+  const hasEmbedded = derived.embeddedArgs.length > 0;
+  if (
+    ctx.cmdBasename === prev.cmdBasename &&
+    ctx.args === prev.ctxArgsRef &&
+    (!hasEmbedded || (prev.ctxArgsSnapshot !== null && sameArgs(ctx.args, prev.ctxArgsSnapshot)))
+  ) {
     return;
   }
   prev.cmdBasename = ctx.cmdBasename;
   prev.ctxArgsRef = ctx.args;
-  prev.ctxArgsSnapshot = [...ctx.args];
+  prev.ctxArgsSnapshot = hasEmbedded ? [...ctx.args] : null;
   derived.cmdBasename = ctx.cmdBasename;
   derived.cmd = ctx.cmdBasename.toLowerCase();
-  const combined = derived.embeddedArgs.length === 0 ? ctx.args : [...derived.embeddedArgs, ...ctx.args];
-  derived.args = combined;
-  derived.positionalArgs = getPositionalArgs(derived.cmdBasename, combined);
+  derived.args = hasEmbedded ? [...derived.embeddedArgs, ...ctx.args] : ctx.args;
 }
 
 export function systemInterceptor(ctx: ExecutionContext): void {
@@ -51,7 +55,7 @@ export function systemInterceptor(ctx: ExecutionContext): void {
   const syncState: DerivedSyncState = {
     cmdBasename: ctx.cmdBasename,
     ctxArgsRef: ctx.args,
-    ctxArgsSnapshot: [...ctx.args],
+    ctxArgsSnapshot: derived.embeddedArgs.length > 0 ? [...ctx.args] : null,
   };
   routeEmbeddedShellTools(derived.payload, resolvedCwd);
   extendPayloadTimeouts(derived, resolvedCwd);
@@ -62,12 +66,14 @@ export function systemInterceptor(ctx: ExecutionContext): void {
   runMutatingInterceptors(ctx, { cmd: derived.cmd, cmdBasename: derived.cmdBasename, args: derived.args });
   syncDerivedArgs(ctx, derived, syncState);
 
-  runSystemCommandArms(ctx, derived, derived.positionalArgs);
+  runSystemCommandArms(ctx, derived);
   syncDerivedArgs(ctx, derived, syncState);
 
   blockUnsafePipes(derived);
 
-  const inline = resolveInlineCommand(derived.args, derived.cmdBasename);
+  const inline = derived.isCommand && SHELL_NAME_SET.has(derived.originalCmd)
+    ? resolveInlineCommand(derived.args, derived.cmdBasename)
+    : NO_INLINE_COMMAND;
   runStructuralInterceptors(ctx, {
     cmd: derived.cmd,
     cmdBasename: derived.cmdBasename,
@@ -77,7 +83,7 @@ export function systemInterceptor(ctx: ExecutionContext): void {
     hasInlineCmd: inline.hasInlineCmd,
     inlineFlag: inline.inlineFlag,
     innerCmdStr: inline.innerCmdStr,
-    positionalArgs: derived.positionalArgs,
+    get positionalArgs() { return derived.positionalArgs; },
     hasStdin: derived.hasStdin,
   });
   rewriteInlineInterpreterScripts(ctx, derived.isCommand, derived.originalCmd);

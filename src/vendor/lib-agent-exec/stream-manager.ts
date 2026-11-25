@@ -77,6 +77,9 @@ export class StreamManager {
     if (!str.includes('\r') && !str.includes('\b') && !str.includes('\u001A')) {
       return str;
     }
+    if (!str.includes('\b') && !str.includes('\u001A') && str.indexOf('\r') === str.length - 1) {
+      return str.slice(0, -1);
+    }
 
     // Defensive boundary validation: prevent event loop blocking on massive lines
     if (str.length > MAX_SAFE_LINE_LENGTH) {
@@ -87,27 +90,39 @@ export class StreamManager {
 
     const chars: string[] = [];
     let cursor = 0;
-    
-    for (const char of str) {
-      if (char === '\r') {
+    const len = str.length;
+
+    for (let i = 0; i < len; i++) {
+      const code = str.charCodeAt(i);
+      if (code === 13) {
         cursor = 0;
-      } else if (char === '\b') {
+      } else if (code === 8) {
         if (cursor > 0) cursor--;
-      } else if (char === '\u001A') {
+      } else if (code === 26) {
         // Truncate the array to erase the rest of the line
         chars.length = cursor;
+      } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+        const nextCode = str.charCodeAt(i + 1);
+        if (nextCode >= 0xdc00 && nextCode <= 0xdfff) {
+          chars[cursor] = str.slice(i, i + 2);
+          cursor++;
+          i++;
+          continue;
+        }
+        chars[cursor] = str[i] ?? '';
+        cursor++;
       } else {
-        chars[cursor] = char;
+        chars[cursor] = str[i] ?? '';
         cursor++;
       }
     }
-    
+
     return chars.join('');
   }
 
-  private splitIncompleteAnsiSuffix(ansiBuffer: string): { safeStr: string; remainder: string } {
+  private splitIncompleteAnsiSuffix(ansiBuffer: string): { safeStr: string; remainder: string; hasEscape: boolean } {
     const lastEscapeIdx = Math.max(ansiBuffer.lastIndexOf('\u001b'), ansiBuffer.lastIndexOf('\u009b'));
-    if (lastEscapeIdx === -1) return { safeStr: ansiBuffer, remainder: '' };
+    if (lastEscapeIdx === -1) return { safeStr: ansiBuffer, remainder: '', hasEscape: false };
 
     const potentialSeq = ansiBuffer.substring(lastEscapeIdx);
     const isOsc = potentialSeq.startsWith('\u001b]') || potentialSeq.startsWith('\u009b]');
@@ -119,9 +134,9 @@ export class StreamManager {
       (!isOsc && !isCsi && !DCS_START_REGEX.test(potentialSeq) && !potentialSeq.startsWith('\u001b\\') && potentialSeq.length < 3);
 
     if (incomplete) {
-      return { safeStr: ansiBuffer.substring(0, lastEscapeIdx), remainder: potentialSeq };
+      return { safeStr: ansiBuffer.substring(0, lastEscapeIdx), remainder: potentialSeq, hasEscape: true };
     }
-    return { safeStr: ansiBuffer, remainder: '' };
+    return { safeStr: ansiBuffer, remainder: '', hasEscape: true };
   }
 
   private diffAgainstFlushed(resolved: string, flushed: string): string {
@@ -155,10 +170,10 @@ export class StreamManager {
       return '';
     }
     s.ansiBuffer += data;
-    const { safeStr, remainder } = this.splitIncompleteAnsiSuffix(s.ansiBuffer);
+    const { safeStr, remainder, hasEscape } = this.splitIncompleteAnsiSuffix(s.ansiBuffer);
     s.ansiBuffer = remainder;
 
-    const stripped = this.stripAnsi(safeStr);
+    const stripped = hasEscape ? this.stripAnsi(safeStr) : safeStr;
     if (stripped.length > 0) {
       s.lineBuffer += stripped;
       s.lineDirty = true;
@@ -168,6 +183,25 @@ export class StreamManager {
     }
     if (s.lineBuffer.length > DEFENSIVE_LINE_LIMIT) {
       s.lineBuffer += '\n';
+    }
+    const lastNl = s.lineBuffer.lastIndexOf('\n');
+    if (lastNl === -1) return '';
+    if (!s.flushedResolved) {
+      const isFull = lastNl === s.lineBuffer.length - 1;
+      const out = isFull ? s.lineBuffer : s.lineBuffer.slice(0, lastNl + 1);
+      if (!out.includes('\b') && !out.includes('\u001A')) {
+        if (!out.includes('\r')) {
+          s.lineBuffer = isFull ? '' : s.lineBuffer.slice(lastNl + 1);
+          s.lineDirty = s.lineBuffer.length > 0;
+          return out;
+        }
+        const norm = out.replaceAll('\r\n', '\n');
+        if (!norm.includes('\r')) {
+          s.lineBuffer = isFull ? '' : s.lineBuffer.slice(lastNl + 1);
+          s.lineDirty = s.lineBuffer.length > 0;
+          return norm;
+        }
+      }
     }
     const lines = s.lineBuffer.split('\n');
     s.lineBuffer = lines.pop() ?? '';

@@ -10,14 +10,7 @@ const KNOWN_PAYLOAD_KEYS = [
   'webhookPayloadTemplate', 'webhookTimeoutMs', 'target', 'scriptPath',
   'interpreter', 'code',
 ];
-
-interface RepairChain {
-  withoutTrailingCommas: () => unknown;
-  withQuotedKeys: () => unknown;
-  withSingleQuotes: () => unknown;
-  withHealedQuotedStrings: () => unknown;
-  withHealedQuotedStringsNoTrailingCommas: () => unknown;
-}
+const KNOWN_PAYLOAD_KEY_SET: ReadonlySet<string> = new Set(KNOWN_PAYLOAD_KEYS);
 
 function stripMarkdownFence(trimmed: string): string {
   if (!trimmed.startsWith('```')) return trimmed;
@@ -38,7 +31,7 @@ function tryUnescapeQuotes(trimmed: string): unknown {
   return tryParse(trimmed.replace(/\\"/g, '"'));
 }
 
-function scanQuotedString(source: string, start: number, quote: string): { chunk: string; nextIdx: number } {
+function skipQuotedString(source: string, start: number, quote: string): number {
   let i = start + 1;
   while (i < source.length) {
     const ch = source[i];
@@ -46,53 +39,47 @@ function scanQuotedString(source: string, start: number, quote: string): { chunk
       i += 2;
       continue;
     }
-    if (ch === quote) {
-      return { chunk: source.slice(start, i + 1), nextIdx: i };
-    }
+    if (ch === quote) return i;
     i += 1;
   }
-  return { chunk: source.slice(start), nextIdx: source.length - 1 };
+  return source.length - 1;
 }
 
 const UNQUOTED_KEY_STICKY_RE = /([a-zA-Z0-9_]+)(\s*:)/y;
 
 // [INVARIANT]: Only quote bare JS object keys outside quoted strings so embedded TS/Python syntax in `code` stays intact.
 function quoteUnquotedObjectKeys(source: string): string {
+  if (!source.includes('{') && !source.includes(',')) return source;
   let out = '';
+  let lastCopied = 0;
   let expectKey = false;
   for (let i = 0; i < source.length; i++) {
     const ch = source[i];
     if (ch === undefined) continue;
     if (ch === '"' || ch === "'") {
-      const scanned = scanQuotedString(source, i, ch);
-      out += scanned.chunk;
-      i = scanned.nextIdx;
+      i = skipQuotedString(source, i, ch);
       expectKey = false;
       continue;
     }
     if (ch === '{' || ch === ',') {
       expectKey = true;
-      out += ch;
       continue;
     }
-    if (/\s/.test(ch)) {
-      out += ch;
-      continue;
-    }
+    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') continue;
     if (expectKey) {
       UNQUOTED_KEY_STICKY_RE.lastIndex = i;
       const keyMatch = UNQUOTED_KEY_STICKY_RE.exec(source);
       if (keyMatch?.[1] !== undefined && keyMatch[2] !== undefined) {
-        out += `"${keyMatch[1]}"${keyMatch[2]}`;
-        i += keyMatch[0].length - 1;
+        out += `${source.slice(lastCopied, i)}"${keyMatch[1]}"${keyMatch[2]}`;
+        lastCopied = i + keyMatch[0].length;
+        i = lastCopied - 1;
         expectKey = false;
         continue;
       }
       expectKey = false;
     }
-    out += ch;
   }
-  return out;
+  return lastCopied === 0 ? source : out + source.slice(lastCopied);
 }
 
 function decodeSingleQuotedInterior(raw: string): string {
@@ -112,41 +99,11 @@ function decodeSingleQuotedInterior(raw: string): string {
 }
 
 function convertSingleQuotedTokens(source: string, stripCommas = true): string {
+  if (!source.includes("'")) return stripCommas ? stripTrailingCommasOutsideStrings(source) : source;
   const replaced = source.replace(/"([^"\\]*(?:\\.[^"\\]*)*)"|'([^'\\]*(?:\\.[^'\\]*)*)'/g, (match: string, _dq: string | undefined, sq: string | undefined) => (
     sq === undefined ? match : JSON.stringify(decodeSingleQuotedInterior(sq))
   ));
   return stripCommas ? stripTrailingCommasOutsideStrings(replaced) : replaced;
-}
-
-// [INVARIANT]: Each repair strategy derives from the immutable comma-stripped string rather than mutating shared state across strategies.
-function createRepairChain(trimmed: string): RepairChain {
-  let commaStripped: string | undefined;
-  let keyQuoted: string | undefined;
-  let healedQuotedStrings: string | undefined;
-  const getCommaStripped = (): string => {
-    commaStripped ??= stripTrailingCommasOutsideStrings(trimmed);
-    return commaStripped;
-  };
-  const getKeyQuoted = (): string => {
-    keyQuoted ??= quoteUnquotedObjectKeys(getCommaStripped());
-    return keyQuoted;
-  };
-  const getHealedQuotedStrings = (): string => {
-    healedQuotedStrings ??= healQuotedJsonStrings(trimmed);
-    return healedQuotedStrings;
-  };
-  return {
-    withoutTrailingCommas: () => tryParse(getCommaStripped()),
-    withQuotedKeys: () => tryParse(getKeyQuoted()),
-    withSingleQuotes: () => {
-      const kq = getKeyQuoted();
-      const cs = getCommaStripped();
-      return tryParse(convertSingleQuotedTokens(kq, false))
-        ?? (cs === kq ? undefined : tryParse(convertSingleQuotedTokens(cs, false)));
-    },
-    withHealedQuotedStrings: () => tryParse(getHealedQuotedStrings()),
-    withHealedQuotedStringsNoTrailingCommas: () => tryParse(stripTrailingCommasOutsideStrings(getHealedQuotedStrings())),
-  };
 }
 
 function healHexEscape(match: string, hex: string): string {
@@ -232,28 +189,73 @@ function tryHealTemplateBackticks(trimmed: string): unknown {
   }
 }
 
+const SINGLE_QUOTED_KEY_RE = /\{[ \t\r\n]*'/;
+
 export function tryHealJsonPayload(rawJson: string, depth = 0): unknown {
   const trimmed = stripMarkdownFence(rawJson.trim());
-  const chain = createRepairChain(trimmed);
-  const steps: Array<() => unknown> = [
-    () => tryParse(trimmed),
-    () => tryStripOuterQuotes(trimmed, depth),
-    () => tryUnescapeQuotes(trimmed),
-    () => chain.withoutTrailingCommas(),
-    () => chain.withQuotedKeys(),
-    () => chain.withSingleQuotes(),
-    () => chain.withHealedQuotedStrings(),
-    () => chain.withHealedQuotedStringsNoTrailingCommas(),
-    () => tryHealLooseEscapes(trimmed),
-    () => tryTokenAwareJson(trimmed),
-    () => tryPowershellStrippedQuotes(trimmed),
-    () => tryCloseTrailingBrace(trimmed),
-    () => tryHealTemplateBackticks(trimmed),
-    () => tryPowershellObject(trimmed, KNOWN_PAYLOAD_KEYS),
-  ];
-  for (const step of steps) {
-    const value = step();
+  let value = tryParse(trimmed);
+  if (typeof value === 'object' && value !== null && !Array.isArray(value)) return value;
+
+  value = tryStripOuterQuotes(trimmed, depth);
+  if (typeof value === 'object' && value !== null && !Array.isArray(value)) return value;
+
+  value = tryUnescapeQuotes(trimmed);
+  if (typeof value === 'object' && value !== null && !Array.isArray(value)) return value;
+
+  const commaStripped = stripTrailingCommasOutsideStrings(trimmed);
+  const hasSingleQuotedKey = commaStripped.includes("'") && SINGLE_QUOTED_KEY_RE.test(commaStripped);
+  if (commaStripped !== trimmed && !hasSingleQuotedKey) {
+    value = tryParse(commaStripped);
     if (typeof value === 'object' && value !== null && !Array.isArray(value)) return value;
   }
-  return null;
+
+  if (hasSingleQuotedKey) {
+    const sqFirst = convertSingleQuotedTokens(commaStripped, false);
+    if (sqFirst !== commaStripped) {
+      value = tryParse(sqFirst);
+      if (typeof value === 'object' && value !== null && !Array.isArray(value)) return value;
+    }
+  }
+
+  const keyQuoted = quoteUnquotedObjectKeys(commaStripped);
+  if (keyQuoted !== commaStripped) {
+    value = tryParse(keyQuoted);
+    if (typeof value === 'object' && value !== null && !Array.isArray(value)) return value;
+  }
+
+  if (!hasSingleQuotedKey && keyQuoted.includes("'")) {
+    const sqFromQuoted = convertSingleQuotedTokens(keyQuoted, false);
+    if (sqFromQuoted !== keyQuoted) {
+      value = tryParse(sqFromQuoted);
+      if (typeof value === 'object' && value !== null && !Array.isArray(value)) return value;
+    }
+    if (commaStripped !== keyQuoted && commaStripped.includes("'")) {
+      const sqFromStripped = convertSingleQuotedTokens(commaStripped, false);
+      if (sqFromStripped !== commaStripped && sqFromStripped !== sqFromQuoted) {
+        value = tryParse(sqFromStripped);
+        if (typeof value === 'object' && value !== null && !Array.isArray(value)) return value;
+      }
+    }
+  }
+
+  if (trimmed.includes('"')) {
+    const healedQuoted = healQuotedJsonStrings(trimmed);
+    if (healedQuoted !== trimmed) {
+      value = tryParse(healedQuoted);
+      if (typeof value === 'object' && value !== null && !Array.isArray(value)) return value;
+      const healedNoTrailing = stripTrailingCommasOutsideStrings(healedQuoted);
+      if (healedNoTrailing !== healedQuoted) {
+        value = tryParse(healedNoTrailing);
+        if (typeof value === 'object' && value !== null && !Array.isArray(value)) return value;
+      }
+    }
+  }
+
+  value = (trimmed.includes('\\') ? tryHealLooseEscapes(trimmed) : undefined)
+    ?? ((trimmed.includes('"') || trimmed.includes('\\')) ? tryTokenAwareJson(trimmed) : undefined)
+    ?? tryPowershellStrippedQuotes(trimmed)
+    ?? tryCloseTrailingBrace(trimmed)
+    ?? tryHealTemplateBackticks(trimmed)
+    ?? tryPowershellObject(trimmed, KNOWN_PAYLOAD_KEY_SET);
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : null;
 }

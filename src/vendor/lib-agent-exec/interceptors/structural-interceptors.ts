@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { AGENT_NATIVE_TOOL_SET, ECOSYSTEM_MCP_TOOL_SET, type ExecutionContext } from './types.js';
-import { FLAGS_WITH_ARG_BY_TOOL, convertToWslPath, findPatternExprIndex, inspectCombinedShortFlag } from '../command-utils.js';
+import { FLAGS_WITH_ARG_SET_BY_TOOL, convertToWslPath, findPatternExprIndex, inspectCombinedShortFlag } from '../command-utils.js';
 import { AGENT_EXEC_README_URL, getUnquoted, hasJournalctlFollowFlag, hasJqShortOrLongFlag, hasPreDoubleDashHelpOrVersion, hasSshKeygenNonInteractiveFlags, hasTailFollowFlag, hasXargsArgFile } from './utils.js';
 import { isGrepMissingInputTarget } from './grep-arg-parser.js';
 import { handleRipgrepInterception, parseGrepSearchArgs } from './search-interceptor.js';
@@ -52,7 +52,7 @@ function isAwkSedJqSafeWithoutMorePositionals(cmd: string, args: readonly string
   const ddIdx = args.indexOf('--');
   const flags = ddIdx === -1 ? args : args.slice(0, ddIdx);
   const isSedOrAwk = base === 'sed' || base === 'awk' || base === 'gawk';
-  const toolFlags = Object.hasOwn(FLAGS_WITH_ARG_BY_TOOL, base) ? FLAGS_WITH_ARG_BY_TOOL[base] : undefined;
+  const toolFlags = Object.hasOwn(FLAGS_WITH_ARG_SET_BY_TOOL, base) ? FLAGS_WITH_ARG_SET_BY_TOOL[base] : undefined;
   const hasExprOrFileFlag = flags.some((a) => {
     const short = inspectCombinedShortFlag(base, a, toolFlags).shortPrefix;
     if (short.length > 1 && (short.includes('f') || (isSedOrAwk && short.includes('e')))) return true;
@@ -392,28 +392,30 @@ function routeWin32AliasToWsl(ctx: ExecutionContext, originalCmd: string, isWin3
   if (!isWin32 || ctx.payload.target === 'wsl2') return false;
   if (STRUCTURAL_CURL_SET.has(originalCmd)) {
     routeWslWithMap(ctx, `\n   🛠️ AUTONOMOUS HEALING: Network request command '${originalCmd}' detected. Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`);
-    return true;
-  }
-  if (STRUCTURAL_GREP_EX_SET.has(originalCmd)) {
+  } else if (STRUCTURAL_GREP_EX_SET.has(originalCmd)) {
     if (hasPreDoubleDashHelpOrVersion(ctx.args)) return true;
     const patternIdx = findPatternExprIndex(originalCmd, ctx.args);
     routeWslWithMap(ctx, `\n   🛠️ AUTONOMOUS HEALING: Search command '${originalCmd}' detected. Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`, (a, idx) => idx === patternIdx ? a : convertToWslPath(a));
-    return true;
-  }
-  if (STRUCTURAL_LIST_SET.has(originalCmd)) {
+  } else if (STRUCTURAL_LIST_SET.has(originalCmd)) {
     routeWslWithMap(ctx, `\n   🛠️ AUTONOMOUS HEALING: Directory listing command '${originalCmd}' detected. Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`, a => a.toLowerCase() === '-recurse' ? '-R' : convertToWslPath(a));
-    return true;
-  }
-  if (STRUCTURAL_RM_SET.has(originalCmd)) {
+  } else if (STRUCTURAL_RM_SET.has(originalCmd)) {
     routeWslWithMap(ctx, `\n   🛠️ AUTONOMOUS HEALING: File removal command '${originalCmd}' detected on Windows. Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`);
-    return true;
+  } else {
+    return false;
   }
-  return false;
+  return true;
 }
+
+const STRUCTURAL_STDIN_AND_ROUTE_CANDIDATES: ReadonlySet<string> = new Set([
+  ...STRUCTURAL_STDIN_TOOLS_SET, 'xargs', 'xargs.exe', ...STRUCTURAL_AWK_SED_JQ_SET, ...STRUCTURAL_GREP_SET,
+  ...STRUCTURAL_CURL_SET, ...STRUCTURAL_GREP_EX_SET, ...STRUCTURAL_LIST_SET, ...STRUCTURAL_RM_SET,
+  ...AGENT_NATIVE_TOOL_SET, ...ECOSYSTEM_MCP_TOOL_SET,
+]);
 
 function guardStdinAndRoutingTools(ctx: ExecutionContext, derived: StructuralDerived): void {
   const { cmd, cmdBasename, originalCmd, args, isCommand, positionalArgs, hasStdin } = derived;
   const origBaseLower = originalCmd.toLowerCase().replace(/\.exe$/, '');
+  if (!STRUCTURAL_STDIN_AND_ROUTE_CANDIDATES.has(cmd) && !STRUCTURAL_STDIN_AND_ROUTE_CANDIDATES.has(originalCmd) && !STRUCTURAL_STDIN_AND_ROUTE_CANDIDATES.has(origBaseLower)) return;
   if (isCommand && !hasStdin && STRUCTURAL_STDIN_TOOLS_SET.has(cmd) && positionalArgs.length === 0) {
     if (hasPreDoubleDashHelpOrVersion(args, cmd)) return;
     const ddIdx = (cmd === 'gpg' || cmd === 'gpg.exe') ? args.indexOf('--') : -1;
@@ -433,9 +435,8 @@ function guardStdinAndRoutingTools(ctx: ExecutionContext, derived: StructuralDer
     process.exit(1);
   }
   if (isCommand && routeWin32AliasToWsl(ctx, originalCmd, process.platform === 'win32')) return;
-  if (AGENT_NATIVE_TOOL_SET.has(origBaseLower)) {
-    translateNativeToolInvocation(ctx, originalCmd, cmdBasename, args);
-  } else if (ECOSYSTEM_MCP_TOOL_SET.has(origBaseLower)) {
+  if (AGENT_NATIVE_TOOL_SET.has(origBaseLower)) translateNativeToolInvocation(ctx, originalCmd, cmdBasename, args);
+  else if (ECOSYSTEM_MCP_TOOL_SET.has(origBaseLower)) {
     console.error(`\n   💡 AGENT HINT: '${cmdBasename}' is an MCP tool, NOT a terminal CLI binary. Please call the '${cmdBasename}' MCP tool via call_mcp_tool instead of executing it via the terminal.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Call MCP tool. Ref: [AGENT_README.md](${AGENT_EXEC_README_URL})\x1b[0m`);
     process.exit(1);
   }

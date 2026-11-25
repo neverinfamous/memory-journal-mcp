@@ -3,12 +3,17 @@ import { z } from 'zod';
 
 const INT32_MAX = 2147483647;
 
+const UNSAFE_STRING_CHAR_RE = /[\0\r\uFEFF]/;
+
 // [BOUNDARY]: This Zod schema is the absolute system boundary for payload validation. 
 // [INVARIANT]: All downstream modules MUST trust these sanitized strings. DO NOT write secondary manual validation checks for null bytes or carriage returns in the execution engine.
 const noNullString = z.string().refine(val => !val.includes('\0'), "Must not contain null bytes");
-const safeString = noNullString
-  .refine(val => !val.includes('\r'), "Must not contain carriage returns")
-  .refine(val => !val.includes('\uFEFF'), "Must not contain BOMs");
+const safeString = z.string().superRefine((val, ctx) => {
+  if (!UNSAFE_STRING_CHAR_RE.test(val)) return;
+  if (val.includes('\0')) ctx.addIssue({ code: 'custom', message: 'Must not contain null bytes' });
+  if (val.includes('\r')) ctx.addIssue({ code: 'custom', message: 'Must not contain carriage returns' });
+  if (val.includes('\uFEFF')) ctx.addIssue({ code: 'custom', message: 'Must not contain BOMs' });
+});
 
 function isUnknownArray(val: unknown): val is unknown[] {
   return Array.isArray(val);
@@ -37,19 +42,19 @@ export const TARGET_WINDOWS_ALIASES = [
 const TARGET_WSL2_ALIAS_SET: ReadonlySet<string> = new Set(TARGET_WSL2_ALIASES);
 const TARGET_WINDOWS_ALIAS_SET: ReadonlySet<string> = new Set(TARGET_WINDOWS_ALIASES);
 
+export function normalizeTarget(raw: string): "windows" | "wsl2" | null {
+  const v = raw.trim().toLowerCase();
+  if (TARGET_WSL2_ALIAS_SET.has(v)) return 'wsl2';
+  if (TARGET_WINDOWS_ALIAS_SET.has(v)) return 'windows';
+  return null;
+}
+
 export const targetNormalizeSchema = z.preprocess(val => {
   if (typeof val === 'string') {
-    const v = val.trim().toLowerCase();
-    if (TARGET_WSL2_ALIAS_SET.has(v)) return 'wsl2';
-    if (TARGET_WINDOWS_ALIAS_SET.has(v)) return 'windows';
+    return normalizeTarget(val) ?? val;
   }
   return val;
 }, z.union([z.literal("windows"), z.literal("wsl2")]));
-
-export function normalizeTarget(raw: string): "windows" | "wsl2" | null {
-  const result = targetNormalizeSchema.safeParse(raw);
-  return result.success ? result.data : null;
-}
 
 const FORBIDDEN_ENV_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const UNSAFE_CONTEXT_CHARS_RE = /[\0\r\uFEFF]/;
@@ -166,8 +171,14 @@ const KNOWN_PAYLOAD_KEYS: ReadonlySet<string> = new Set([
   'webhookPayloadTemplate', 'webhookMethod', 'webhookTimeoutMs',
   'expectJsonEnvelope',
 ]);
-const METADATA_KEYS = ['session_id', 'sessionId', 'project_number', 'description', 'title', 'metadata', 'comment', 'timestamp', 'id'];
-const SEARCH_KEYS_TO_CLEAN = ['query', 'path', 'searchPath', 'search_path', 'searchPattern', 'search_pattern', 'pattern', 'regex', 'isRegex', 'case_insensitive', 'caseInsensitive', 'word', 'isWord', 'dir'];
+const METADATA_KEY_SET: ReadonlySet<string> = new Set([
+  'session_id', 'sessionId', 'project_number', 'description', 'title', 'metadata', 'comment', 'timestamp', 'id',
+]);
+const SEARCH_KEY_TRIGGER_SET: ReadonlySet<string> = new Set(['query', 'searchPattern', 'search_pattern', 'pattern']);
+const SEARCH_KEY_CLEAN_SET: ReadonlySet<string> = new Set([
+  'query', 'path', 'searchPath', 'search_path', 'searchPattern', 'search_pattern', 'pattern',
+  'regex', 'isRegex', 'case_insensitive', 'caseInsensitive', 'word', 'isWord', 'dir',
+]);
 const KNOWN_TYPES: ReadonlySet<string> = new Set(['command', 'script', 'eval']);
 const EXEC_TYPE_SYNONYMS: ReadonlySet<string> = new Set(['exec', 'execute', 'run', 'shell', 'cli', 'cmd']);
 const EVAL_TYPE_SYNONYMS: ReadonlySet<string> = new Set(['eval_code', 'evaluation', 'evaluate']);
@@ -185,9 +196,13 @@ function coerceScalarString(value: unknown, fallback = ''): string {
   return fallback;
 }
 
-function stripMetadataAndWarnArgs(obj: Record<string, unknown>): void {
-  for (const k of METADATA_KEYS) {
-    if (Object.hasOwn(obj, k) && !KNOWN_PAYLOAD_KEYS.has(k)) delete obj[k];
+function stripMetadataAndWarnArgs(obj: Record<string, unknown>, keys: readonly string[]): boolean {
+  let deleted = false;
+  for (const k of keys) {
+    if (METADATA_KEY_SET.has(k) && !KNOWN_PAYLOAD_KEYS.has(k)) {
+      delete obj[k];
+      deleted = true;
+    }
   }
   if (Object.hasOwn(obj, 'args') && isUnknownArray(obj['args'])) {
     const hasInvalidItem = obj['args'].some(
@@ -201,10 +216,16 @@ function stripMetadataAndWarnArgs(obj: Record<string, unknown>): void {
     const norm = normalizeTarget(obj['target']);
     if (norm !== null) obj['target'] = norm;
   }
+  return deleted;
 }
 
-function tryTranslateSearchPayload(obj: Record<string, unknown>): void {
-  const hasSearchKey = ['query', 'searchPattern', 'search_pattern', 'pattern'].some(k => Object.hasOwn(obj, k));
+function tryTranslateSearchPayload(obj: Record<string, unknown>, keys: readonly string[]): void {
+  let hasSearchKey = false;
+  let hasSearchCleanupKey = false;
+  for (const k of keys) {
+    if (SEARCH_KEY_TRIGGER_SET.has(k)) hasSearchKey = true;
+    if (SEARCH_KEY_CLEAN_SET.has(k)) hasSearchCleanupKey = true;
+  }
   const hasExplicitExec =
     (typeof obj['command'] === 'string' && obj['command'].length > 0) ||
     (typeof obj['code'] === 'string' && obj['code'].length > 0) ||
@@ -225,8 +246,10 @@ function tryTranslateSearchPayload(obj: Record<string, unknown>): void {
     console.error(`\n   💡 AGENT HINT: Search parameters passed directly as JSON payload.`);
     console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating search payload to ripgrep (rg) command... (Frictionless Recovery)\x1b[0m`);
   }
-  for (const sk of SEARCH_KEYS_TO_CLEAN) {
-    if (Object.hasOwn(obj, sk) && !KNOWN_PAYLOAD_KEYS.has(sk)) delete obj[sk];
+  if (hasSearchCleanupKey) {
+    for (const k of keys) {
+      if (SEARCH_KEY_CLEAN_SET.has(k) && !KNOWN_PAYLOAD_KEYS.has(k)) delete obj[k];
+    }
   }
 }
 
@@ -264,7 +287,7 @@ export function tokenizeCommandLine(input: string): string[] {
     }
     if ((ch === '"' || ch === "'") && quote === null) { quote = ch; hasToken = true; continue; }
     if (ch === quote) { quote = null; continue; }
-    if (/\s/.test(ch) && quote === null) {
+    if (quote === null && (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r')) {
       if (hasToken) { parts.push(current); current = ''; hasToken = false; }
       continue;
     }
@@ -279,18 +302,21 @@ function isUnsetField(obj: Record<string, unknown>, key: string): boolean {
   return !Object.hasOwn(obj, key) || obj[key] === undefined;
 }
 
-function moveSynonymKey(obj: Record<string, unknown>, from: string, to: string): void {
+function moveSynonymKey(obj: Record<string, unknown>, from: string, to: string): boolean {
   if (Object.hasOwn(obj, from) && isUnsetField(obj, to) && typeof obj[from] === 'string') {
     obj[to] = obj[from];
     delete obj[from];
+    return true;
   }
+  return false;
 }
 
-function normalizeFieldSynonyms(obj: Record<string, unknown>): void {
-  moveSynonymKey(obj, 'cmd', 'command');
-  moveSynonymKey(obj, 'script_path', 'scriptPath');
-  moveSynonymKey(obj, 'script_file', 'scriptPath');
-  moveSynonymKey(obj, 'scriptFile', 'scriptPath');
+function normalizeFieldSynonyms(obj: Record<string, unknown>): boolean {
+  let mutated = false;
+  if (moveSynonymKey(obj, 'cmd', 'command')) mutated = true;
+  if (moveSynonymKey(obj, 'script_path', 'scriptPath')) mutated = true;
+  if (moveSynonymKey(obj, 'script_file', 'scriptPath')) mutated = true;
+  if (moveSynonymKey(obj, 'scriptFile', 'scriptPath')) mutated = true;
   if (Object.hasOwn(obj, 'command_line') && isUnsetField(obj, 'command') && typeof obj['command_line'] === 'string') {
     const trimmed = obj['command_line'].trim();
     const parts = tokenizeCommandLine(trimmed);
@@ -300,14 +326,17 @@ function normalizeFieldSynonyms(obj: Record<string, unknown>): void {
       obj['args'] = [...parts.slice(1), ...existingArgs];
     }
     delete obj['command_line'];
+    mutated = true;
   }
-  moveSynonymKey(obj, 'script_code', 'code');
-  moveSynonymKey(obj, 'scriptCode', 'code');
+  if (moveSynonymKey(obj, 'script_code', 'code')) mutated = true;
+  if (moveSynonymKey(obj, 'scriptCode', 'code')) mutated = true;
   if (Object.hasOwn(obj, 'script') && isUnsetField(obj, 'scriptPath') && isUnsetField(obj, 'code') && typeof obj['script'] === 'string') {
     if (obj['script'].includes('\n') || obj['script'].includes(';')) obj['code'] = obj['script'];
     else obj['scriptPath'] = obj['script'];
     delete obj['script'];
+    mutated = true;
   }
+  return mutated;
 }
 
 function resolveTypeByFieldPresence(obj: Record<string, unknown>, defaultToCommandFrom?: string): boolean {
@@ -381,10 +410,12 @@ function finalizeTypedPayloadFields(obj: Record<string, unknown>): void {
 
 export const PayloadSchema = z.preprocess((val) => {
   if (typeof val !== 'object' || val === null || Array.isArray(val)) return val;
-  const obj: Record<string, unknown> = Object.fromEntries(Object.entries(val));
-  stripMetadataAndWarnArgs(obj);
-  normalizeFieldSynonyms(obj);
-  tryTranslateSearchPayload(obj);
+  const obj: Record<string, unknown> = {};
+  Object.assign(obj, val);
+  const initialKeys = Object.keys(obj);
+  const strippedChanged = stripMetadataAndWarnArgs(obj, initialKeys);
+  const synonymsChanged = normalizeFieldSynonyms(obj);
+  tryTranslateSearchPayload(obj, strippedChanged || synonymsChanged ? Object.keys(obj) : initialKeys);
   if (typeof obj['type'] === 'string') resolveExplicitTypeString(obj, obj['type']);
   else inferMissingPayloadType(obj);
   finalizeTypedPayloadFields(obj);

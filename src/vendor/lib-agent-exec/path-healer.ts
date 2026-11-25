@@ -122,17 +122,55 @@ export function isIgnoredEntryName(name: string, skipSkills = false): boolean {
 
 export interface PathProbeCache {
   dirents: Map<string, readonly fs.Dirent[] | null>;
+  direntMaps: Map<string, Map<string, fs.Dirent> | null>;
   kinds: Map<string, 'file' | 'dir' | null>;
 }
 
 export function createPathProbeCache(): PathProbeCache {
-  return { dirents: new Map(), kinds: new Map() };
+  return { dirents: new Map(), direntMaps: new Map(), kinds: new Map() };
+}
+
+export function cachedDirentMap(dirPath: string, cache?: PathProbeCache): Map<string, fs.Dirent> | null {
+  if (cache !== undefined) {
+    const cached = cache.direntMaps.get(dirPath);
+    if (cached !== undefined) return cached;
+  }
+  const entries = cachedReaddirSync(dirPath, cache);
+  if (entries === null) {
+    cache?.direntMaps.set(dirPath, null);
+    return null;
+  }
+  const map = new Map<string, fs.Dirent>();
+  const isWin = process.platform === 'win32';
+  for (const entry of entries) {
+    map.set(isWin ? entry.name.toLowerCase() : entry.name, entry);
+  }
+  cache?.direntMaps.set(dirPath, map);
+  return map;
+}
+
+function resolveKindFromDirentCache(targetPath: string, cache: PathProbeCache): 'file' | 'dir' | null | undefined {
+  const parentDir = path.dirname(targetPath);
+  if (parentDir === targetPath) return undefined;
+  const dirMap = cache.direntMaps.get(parentDir);
+  if (dirMap === null) return null;
+  if (dirMap === undefined) return undefined;
+  const base = path.basename(targetPath);
+  const entry = dirMap.get(process.platform === 'win32' ? base.toLowerCase() : base);
+  if (entry === undefined) return null;
+  if (entry.isSymbolicLink()) return undefined;
+  return entry.isDirectory() ? 'dir' : (entry.isFile() ? 'file' : null);
 }
 
 export function statPathKind(targetPath: string, cache?: PathProbeCache): 'file' | 'dir' | null {
   if (cache !== undefined) {
     const cached = cache.kinds.get(targetPath);
     if (cached !== undefined) return cached;
+    const direntHit = resolveKindFromDirentCache(targetPath, cache);
+    if (direntHit !== undefined) {
+      cache.kinds.set(targetPath, direntHit);
+      return direntHit;
+    }
   }
   let kind: 'file' | 'dir' | null = null;
   try {
@@ -156,8 +194,10 @@ export function cachedReaddirSync(dirPath: string, cache?: PathProbeCache): read
   let entries: readonly fs.Dirent[] | null = null;
   try {
     entries = fs.readdirSync(dirPath, { withFileTypes: true });
+    cache?.kinds.set(dirPath, 'dir');
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (code === 'ENOENT') cache?.kinds.set(dirPath, null);
     if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES' && code !== 'EPERM') {
       console.error(`⚠️ Directory read warning (${dirPath}): ${err instanceof Error ? err.message : String(err)}`);
     }

@@ -104,6 +104,7 @@ export class IOController {
   
   private stallTimer: NodeJS.Timeout | null = null;
   private promptStallTimer: NodeJS.Timeout | null = null;
+  private promptDebounceStage: 'idle' | 'debounce' | 'confirm' = 'idle';
   private stdoutFlushTimer: NodeJS.Timeout | null = null;
   private stderrFlushTimer: NodeJS.Timeout | null = null;
   
@@ -135,13 +136,8 @@ export class IOController {
   }
 
   private setupFileStreams(): void {
-    if (this.payload.stdoutFile) {
-      this.outStream = createConfiguredOutputStream('STDOUT', this.payload.stdoutFile, this.payload, this.cwd, this.isJson);
-    }
-    if (this.payload.stderrFile) {
-      this.errStream = createConfiguredOutputStream('STDERR', this.payload.stderrFile, this.payload, this.cwd, this.isJson);
-    }
-
+    if (this.payload.stdoutFile) this.outStream = createConfiguredOutputStream('STDOUT', this.payload.stdoutFile, this.payload, this.cwd, this.isJson);
+    if (this.payload.stderrFile) this.errStream = createConfiguredOutputStream('STDERR', this.payload.stderrFile, this.payload, this.cwd, this.isJson);
     if (this.outStream !== undefined || this.errStream !== undefined) {
       this.streamManager = new StreamManager(this.payload.truncateOutputLength, this.outStream, this.errStream, this.isJson);
     }
@@ -202,11 +198,14 @@ export class IOController {
   private resetStallTimer(): void {
     const currentStallTimeoutMs = this.payload.stallTimeoutMs ?? 0;
     if (currentStallTimeoutMs > 0) {
-      if (this.stallTimer) clearTimeout(this.stallTimer);
-      this.stallTimer = setTimeout(() => {
-        this.aborted = true;
-        this.onStall(`Execution stalled: No output received for ${currentStallTimeoutMs}ms.`);
-      }, currentStallTimeoutMs);
+      if (this.stallTimer !== null) {
+        this.stallTimer.refresh();
+      } else {
+        this.stallTimer = setTimeout(() => {
+          this.aborted = true;
+          this.onStall(`Execution stalled: No output received for ${currentStallTimeoutMs}ms.`);
+        }, currentStallTimeoutMs);
+      }
     }
   }
 
@@ -218,16 +217,20 @@ export class IOController {
       this.onStall('Execution stalled: Process attempted to enter an interactive alternate screen buffer or TUI.');
       return;
     }
-    if (this.promptStallTimer) { clearTimeout(this.promptStallTimer); this.promptStallTimer = null; }
+    if (this.promptDebounceStage === 'debounce' && this.promptStallTimer !== null) {
+      this.promptStallTimer.refresh(); return;
+    }
+    if (this.promptStallTimer) { clearTimeout(this.promptStallTimer); this.promptStallTimer = null; this.promptDebounceStage = 'idle'; }
+    this.promptDebounceStage = 'debounce';
     this.promptStallTimer = setTimeout(() => {
-      this.promptStallTimer = null;
+      this.promptStallTimer = null; this.promptDebounceStage = 'idle';
       if (this.aborted || (this.stdoutEnded && this.stderrEnded)) return;
       const isStdoutPrompt = checkPrompt(this._stdoutTail);
       const isStderrPrompt = !isStdoutPrompt && checkPrompt(this._stderrTail);
       if (isStdoutPrompt || isStderrPrompt) {
+        this.promptDebounceStage = 'confirm';
         this.promptStallTimer = setTimeout(() => {
-          this.promptStallTimer = null;
-          this.aborted = true;
+          this.promptStallTimer = null; this.promptDebounceStage = 'idle'; this.aborted = true;
           this.onStall(`Execution stalled: Process appears to be waiting for interactive input on ${isStdoutPrompt ? 'stdout' : 'stderr'}.`);
         }, PROMPT_STALL_TIMEOUT_MS - PROMPT_DEBOUNCE_MS);
       }
@@ -246,12 +249,24 @@ export class IOController {
         this.streamManager.addLength(isErr, str.length);
         if (!this.enforceBufferLimits()) return;
         const streamsToDrain = this.streamManager.writeData(isErr, str, this.payload.stdoutFile, this.payload.stderrFile);
-        const stream = isErr ? this.child.stderr : this.child.stdout;
-        pauseStreamUntilDrained(stream, streamsToDrain);
+        pauseStreamUntilDrained(isErr ? this.child.stderr : this.child.stdout, streamsToDrain);
       }
     }, FLUSH_TIMEOUT_MS);
     if (isErr) this.stderrFlushTimer = newTimer;
     else this.stdoutFlushTimer = newTimer;
+  }
+
+  private consumeCompletedEnvelopeLines(completed: string, clearLastEnvelope: () => void, outParts: string[]): void {
+    if (!completed.includes('{')) {
+      if (completed.trim().length > 0) clearLastEnvelope();
+      outParts.push(`${completed}\n`);
+      return;
+    }
+    for (const line of completed.split('\n')) {
+      if (this.tryConsumeEnvelopeLine(line)) continue;
+      if (line.trim().length > 0) clearLastEnvelope();
+      outParts.push(`${line}\n`);
+    }
   }
 
   private processEnvelopeStreaming(decoded: string): string {
@@ -267,12 +282,7 @@ export class IOController {
     const outParts: string[] = [];
     const clearLastEnvelope = (): void => { this._lastParsedEnvelope = null; this.consumedEnvelopeIsLatest = false; };
     if (lastNl !== -1) {
-      for (const line of this.pendingStdout.slice(0, lastNl).split('\n')) {
-        if (!this.tryConsumeEnvelopeLine(line)) {
-          if (line.trim().length > 0) clearLastEnvelope();
-          outParts.push(`${line}\n`);
-        }
-      }
+      this.consumeCompletedEnvelopeLines(this.pendingStdout.slice(0, lastNl), clearLastEnvelope, outParts);
       this.pendingStdout = this.pendingStdout.slice(lastNl + 1);
     }
     if (this.pendingStdout.length > 0 && !this.pendingStdout.trimStart().startsWith('{')) {
@@ -301,11 +311,7 @@ export class IOController {
   private enforceBufferLimits(): boolean {
     if (this.payload.maxBuffer !== undefined) {
       const totalLen = this.streamManager.getBufferedLength(false) + this.pendingStdout.length + this.streamManager.getBufferedLength(true);
-      if (totalLen > this.payload.maxBuffer) {
-        this.aborted = true;
-        this.onMaxBuffer(`Output exceeded maxBuffer of ${this.payload.maxBuffer} bytes.`);
-        return false;
-      }
+      if (totalLen > this.payload.maxBuffer) { this.aborted = true; this.onMaxBuffer(`Output exceeded maxBuffer of ${this.payload.maxBuffer} bytes.`); return false; }
       return true;
     }
     if (this.payload.truncateOutputLength !== undefined) return true;
@@ -314,23 +320,24 @@ export class IOController {
     const combinedMax = (this.outStream !== undefined || this.errStream !== undefined) ? (outMax + errMax) : DEFAULT_MAX_BUFFER;
     const outLen = this.streamManager.getBufferedLength(false) + this.pendingStdout.length;
     const errLen = this.streamManager.getBufferedLength(true);
-    const exceededLimit =
-      outLen > outMax ? outMax :
-      errLen > errMax ? errMax :
-      (outLen + errLen) > combinedMax ? combinedMax : undefined;
-    if (exceededLimit !== undefined) {
-      this.aborted = true;
-      this.onMaxBuffer(`Output exceeded maxBuffer of ${exceededLimit} bytes.`);
-      return false;
-    }
+    const exceededLimit = outLen > outMax ? outMax : (errLen > errMax ? errMax : ((outLen + errLen) > combinedMax ? combinedMax : undefined));
+    if (exceededLimit !== undefined) { this.aborted = true; this.onMaxBuffer(`Output exceeded maxBuffer of ${exceededLimit} bytes.`); return false; }
     return true;
+  }
+
+  private endsWithBraceTrimmed(text: string): boolean {
+    for (let i = text.length - 1; i >= 0; i--) {
+      const code = text.charCodeAt(i);
+      if (code !== 32 && code !== 9 && code !== 10 && code !== 13) return code === 125;
+    }
+    return false;
   }
 
   private updateEnvelopeTail(decoded: string): void {
     this._stdoutTail = appendOutputTail(this._stdoutTail, decoded);
     if (!this.payload.expectJsonEnvelope) return;
     const candidate = this.consumedEnvelopeIsLatest ? this.pendingStdout : (this.pendingStdout || this._stdoutTail);
-    if (!candidate.trimEnd().endsWith('}')) return;
+    if (!this.endsWithBraceTrimmed(candidate)) return;
     const parsed = parseEnvelopeFromTail(candidate);
     if (!parsed) return;
     this._lastParsedEnvelope = parsed;
@@ -341,23 +348,21 @@ export class IOController {
     if (this.aborted) return;
     this._lastDataTime = Date.now();
     let decoded = isErr ? this.stderrDecoder.write(data) : this.stdoutDecoder.write(data);
-    if (!isErr && this.payload.expectJsonEnvelope) {
-      decoded = this.processEnvelopeStreaming(decoded);
-    }
+    if (!isErr && this.payload.expectJsonEnvelope) decoded = this.processEnvelopeStreaming(decoded);
     if (isErr) this._stderrTail = appendOutputTail(this._stderrTail, decoded);
     else this.updateEnvelopeTail(decoded);
     this.evaluatePromptStall(decoded);
     if (this.aborted) return;
     this.resetStallTimer();
     this.scheduleStreamFlush(isErr);
-
     const str = this.streamManager.processChunk(isErr, decoded);
-    this.streamManager.addLength(isErr, str.length);
-    if (!this.enforceBufferLimits()) return;
-
-    const streamsToDrain = this.streamManager.writeData(isErr, str, this.payload.stdoutFile, this.payload.stderrFile);
-    const stream = isErr ? this.child.stderr : this.child.stdout;
-    pauseStreamUntilDrained(stream, streamsToDrain);
+    if (str.length > 0) {
+      this.streamManager.addLength(isErr, str.length);
+      if (!this.enforceBufferLimits()) return;
+      pauseStreamUntilDrained(isErr ? this.child.stderr : this.child.stdout, this.streamManager.writeData(isErr, str, this.payload.stdoutFile, this.payload.stderrFile));
+    } else if (decoded.length > 0) {
+      this.enforceBufferLimits();
+    }
   }
 
   private processEnd(isErr: boolean): void {
@@ -365,7 +370,7 @@ export class IOController {
     else this.stdoutEnded = true;
     if (isErr && this.stderrFlushTimer) { clearTimeout(this.stderrFlushTimer); this.stderrFlushTimer = null; }
     if (!isErr && this.stdoutFlushTimer) { clearTimeout(this.stdoutFlushTimer); this.stdoutFlushTimer = null; }
-    if (this.stdoutEnded && this.stderrEnded && this.promptStallTimer) { clearTimeout(this.promptStallTimer); this.promptStallTimer = null; }
+    if (this.stdoutEnded && this.stderrEnded && this.promptStallTimer) { clearTimeout(this.promptStallTimer); this.promptStallTimer = null; this.promptDebounceStage = 'idle'; }
     if (this.stdoutEnded && this.stderrEnded && this.stallTimer) { clearTimeout(this.stallTimer); this.stallTimer = null; }
     if (this.aborted) return;
     let decoded = isErr ? this.stderrDecoder.end() : this.stdoutDecoder.end();
@@ -398,11 +403,15 @@ export class IOController {
     }
   }
 
-  public flushAll(): void {
+  private clearAllTimers(): void {
     if (this.stallTimer) { clearTimeout(this.stallTimer); this.stallTimer = null; }
-    if (this.promptStallTimer) { clearTimeout(this.promptStallTimer); this.promptStallTimer = null; }
+    if (this.promptStallTimer) { clearTimeout(this.promptStallTimer); this.promptStallTimer = null; this.promptDebounceStage = 'idle'; }
     if (this.stdoutFlushTimer) { clearTimeout(this.stdoutFlushTimer); this.stdoutFlushTimer = null; }
     if (this.stderrFlushTimer) { clearTimeout(this.stderrFlushTimer); this.stderrFlushTimer = null; }
+  }
+
+  public flushAll(): void {
+    this.clearAllTimers();
 
     if (this.child.stdout) {
       if (this.pendingStdout) {
@@ -415,17 +424,11 @@ export class IOController {
         }
       }
       const str = this.streamManager.flushChunk(false);
-      if (str) {
-        this.streamManager.addLength(false, str.length);
-        this.streamManager.writeData(false, str, this.payload.stdoutFile, this.payload.stderrFile);
-      }
+      if (str) { this.streamManager.addLength(false, str.length); this.streamManager.writeData(false, str, this.payload.stdoutFile, this.payload.stderrFile); }
     }
     if (this.child.stderr) {
       const str = this.streamManager.flushChunk(true);
-      if (str) {
-        this.streamManager.addLength(true, str.length);
-        this.streamManager.writeData(true, str, this.payload.stdoutFile, this.payload.stderrFile);
-      }
+      if (str) { this.streamManager.addLength(true, str.length); this.streamManager.writeData(true, str, this.payload.stdoutFile, this.payload.stderrFile); }
     }
   }
 
@@ -438,10 +441,7 @@ export class IOController {
 
   public destroyStreams(): void {
     this.aborted = true;
-    if (this.stallTimer) { clearTimeout(this.stallTimer); this.stallTimer = null; }
-    if (this.promptStallTimer) { clearTimeout(this.promptStallTimer); this.promptStallTimer = null; }
-    if (this.stdoutFlushTimer) { clearTimeout(this.stdoutFlushTimer); this.stdoutFlushTimer = null; }
-    if (this.stderrFlushTimer) { clearTimeout(this.stderrFlushTimer); this.stderrFlushTimer = null; }
+    this.clearAllTimers();
     if (this.child.stdout) this.child.stdout.destroy();
     if (this.child.stderr) this.child.stderr.destroy();
     if (this.child.stdin) this.child.stdin.destroy();

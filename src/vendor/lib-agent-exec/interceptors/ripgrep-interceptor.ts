@@ -22,17 +22,22 @@ const RG_NON_PATH_VALUE_FLAGS = new Set([
   '--path-separator', '--context-separator', '--field-context-separator', '--field-match-separator',
 ]);
 
-const RG_NON_PATH_ATTACHED_PREFIXES = [
-  '--regexp=', '--replace=', '--glob=', '--iglob=',
-  '--path-separator=', '--context-separator=', '--field-context-separator=', '--field-match-separator=',
-];
+const RG_NON_PATH_ATTACHED_KEY_SET: ReadonlySet<string> = new Set([
+  '--regexp', '--replace', '--glob', '--iglob',
+  '--path-separator', '--context-separator', '--field-context-separator', '--field-match-separator',
+]);
+
+const RG_VALUE_FLAG_SET: ReadonlySet<string> = new Set(RG_VALUE_FLAGS);
 
 const RG_SHORT_ERG_RE = /^-[a-zA-Z]*[erg]$/;
 const WIN_MNT_PREFIX_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
 
 function isAttachedRgNonPathFlag(arg: string): boolean {
-  if (RG_NON_PATH_ATTACHED_PREFIXES.some(p => arg.startsWith(p))) return true;
-  if (arg.startsWith('--') || !arg.startsWith('-') || arg.length <= 2) return false;
+  if (arg.startsWith('--')) {
+    const eqIdx = arg.indexOf('=');
+    return eqIdx > 2 && RG_NON_PATH_ATTACHED_KEY_SET.has(arg.slice(0, eqIdx));
+  }
+  if (!arg.startsWith('-') || arg.length <= 2) return false;
   const shortPrefix = extractLeadingShortFlags('rg', arg);
   return arg.length > shortPrefix.length && RG_SHORT_ERG_RE.test(shortPrefix);
 }
@@ -44,7 +49,8 @@ function collectRgNonPathIndices(args: readonly string[], patternIdx: number): S
     const arg = args[i];
     if (arg === undefined) continue;
     if (arg === '--') break;
-    const shortInfo = inspectCombinedShortFlag('rg', arg, RG_VALUE_FLAGS);
+    if (!arg.startsWith('-')) continue;
+    const shortInfo = inspectCombinedShortFlag('rg', arg, RG_VALUE_FLAG_SET);
     const tail = shortInfo.tailChar;
     const isCombinedNonPath = shortInfo.takesSeparateValue && (tail === 'e' || tail === 'r' || tail === 'g');
     if ((RG_NON_PATH_VALUE_FLAGS.has(arg) || isCombinedNonPath) && i + 1 < args.length) {
@@ -91,14 +97,24 @@ function preferNativeOrWslRipgrep(ctx: ExecutionContext): void {
     emitInterceptBanner(`\n   💡 AGENT INTERCEPT: 'rg' targets a Linux-only POSIX path. Switching execution target to WSL2... (Frictionless Recovery)`);
     return;
   }
-  ctx.args = ctx.args.map((arg, idx) => {
-    if (exempt.has(idx)) return arg;
+  let nextArgs: string[] | undefined;
+  for (let i = 0; i < ctx.args.length; i++) {
+    if (exempt.has(i)) continue;
+    const arg = ctx.args[i];
+    if (arg === undefined) continue;
     const attached = splitAttachedRgPathFlag(arg);
+    let converted: string | undefined;
     if (attached !== null && WIN_MNT_PREFIX_RE.test(attached.val)) {
-      return `${attached.prefix}${convertToWindowsPath(attached.val)}`;
+      converted = `${attached.prefix}${convertToWindowsPath(attached.val)}`;
+    } else if (WIN_MNT_PREFIX_RE.test(arg)) {
+      converted = convertToWindowsPath(arg);
     }
-    return WIN_MNT_PREFIX_RE.test(arg) ? convertToWindowsPath(arg) : arg;
-  });
+    if (converted !== undefined) {
+      nextArgs ??= ctx.args.slice();
+      nextArgs[i] = converted;
+    }
+  }
+  if (nextArgs !== undefined) ctx.args = nextArgs;
 }
 
 function appendRipgrepDefaultTarget(
@@ -124,13 +140,18 @@ function finalizeRipgrepArgs(ctx: ExecutionContext, unbundledFlags: boolean, has
   if (ctx.payload.target === 'wsl2') {
     const patternIdx = findPatternExprIndex(ctx.cmdBasename, ctx.args);
     const exempt = collectRgNonPathIndices(ctx.args, patternIdx);
-    ctx.args = ctx.args.map((arg, idx) => exempt.has(idx) ? arg : convertToWslPath(arg));
+    let out: string[] | null = null;
+    for (let i = 0; i < ctx.args.length; i++) {
+      const arg = ctx.args[i] ?? '';
+      const converted = exempt.has(i) ? arg : convertToWslPath(arg);
+      if (converted !== arg && out === null) out = ctx.args.slice(0, i);
+      if (out !== null) out.push(converted);
+    }
+    if (out !== null) ctx.args = out;
   }
   if (unbundledFlags && !hasHelpOrVersion && !ctx.args.includes('--no-messages')) ctx.args.unshift('--no-messages');
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
 }
-
-const RG_VALUE_FLAG_SET: ReadonlySet<string> = new Set(RG_VALUE_FLAGS);
 
 /**
  * [INTENT]: Linear-time scanner detecting unescaped PCRE2 look-around assertions (`(?=`, `(?!`, `(?<=`, `(?<!`)
@@ -241,10 +262,13 @@ function pruneNonExistentMultiTargets(
   hasHelpOrVersion: boolean,
   hasPatternFlag: boolean,
   hasFiles: boolean,
+  positionalCount: number,
+  kindCache: Map<string, 'dir' | 'file' | 'none'>,
 ): void {
   if (ctx.payload.target === 'wsl2' || (hasHelpOrVersion && !hasFiles)) return;
+  const targetCount = (hasPatternFlag || hasFiles) ? positionalCount : Math.max(0, positionalCount - 1);
+  if (targetCount < 2) return;
   const hostCwd = resolveRgHostCwd(ctx);
-  const kindCache = new Map<string, 'dir' | 'file' | 'none'>();
   if (hostCwd === null || statPathKindOnDisk(hostCwd, undefined, kindCache) === 'none') return;
   const posIndices = getPositionalArgIndices('rg', ctx.args);
   const targetIndices = (hasPatternFlag || hasFiles) ? posIndices : posIndices.slice(1);
@@ -275,14 +299,16 @@ function pruneNonExistentMultiTargets(
 export function handleRipgrepInterception(ctx: ExecutionContext, hasStdin: boolean): void {
   const unbundledFlags = normalizeRipgrepInvocation(ctx);
   const flags = readRipgrepSearchFlags(ctx);
-  const hasHelpOrVersion = healRipgrepPatternShape(ctx, hasStdin, flags);
-  const postShapeFlags = readRipgrepSearchFlags(ctx);
+  const kindCache = new Map<string, 'dir' | 'file' | 'none'>();
+  const shapeState = { mutated: false };
+  const hasHelpOrVersion = healRipgrepPatternShape(ctx, hasStdin, flags, kindCache, shapeState);
+  const postShapeFlags = shapeState.mutated ? readRipgrepSearchFlags(ctx) : flags;
   healRipgrepPcre2Lookarounds(ctx, postShapeFlags.hasPatternFlag, postShapeFlags.hasFiles, hasHelpOrVersion);
   const preRouteArgs = ctx.args;
   const preRouteLen = ctx.args.length;
   preferNativeOrWslRipgrep(ctx);
   const prePruneLen = ctx.args.length;
-  pruneNonExistentMultiTargets(ctx, hasHelpOrVersion, postShapeFlags.hasPatternFlag, postShapeFlags.hasFiles);
+  pruneNonExistentMultiTargets(ctx, hasHelpOrVersion, postShapeFlags.hasPatternFlag, postShapeFlags.hasFiles, postShapeFlags.positionalArgs.length, kindCache);
   const updatedFlags = (ctx.args === preRouteArgs && ctx.args.length === preRouteLen && ctx.args.length === prePruneLen)
     ? postShapeFlags
     : readRipgrepSearchFlags(ctx);

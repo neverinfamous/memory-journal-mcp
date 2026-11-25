@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Writable } from 'node:stream';
-import { type ExecPayload, JsonEnvelopeSchema } from './schema.js';
+import { type ExecPayload } from './schema.js';
 import { renderWebhookTemplate } from './webhook-template.js';
 import {
   recordAgentIssue,
@@ -71,10 +71,16 @@ export interface EnvelopeMatch {
 }
 
 export function isEnvelopeObject(obj: unknown): obj is Record<string, unknown> {
-  return JsonEnvelopeSchema.safeParse(obj).success;
+  if (typeof obj !== 'object' || obj === null || Array.isArray(obj) || !('status' in obj)) return false;
+  if (obj.status !== 'success' && obj.status !== 'error') return false;
+  if ('exit_code' in obj && obj.exit_code !== undefined) {
+    return typeof obj.exit_code === 'number' && Number.isSafeInteger(obj.exit_code);
+  }
+  return true;
 }
 
 export function appendOutputTail(currentTail: string, chunk: string): string {
+  if (chunk.length >= TAIL_TRIM_LENGTH) return chunk.slice(-TAIL_TRIM_LENGTH);
   const next = currentTail + chunk;
   return next.length > TAIL_MAX_LENGTH ? next.slice(-TAIL_TRIM_LENGTH) : next;
 }
@@ -135,6 +141,20 @@ function isLineStartAt(text: string, idx: number): boolean {
 }
 
 export function extractEnvelope(tail: string): EnvelopeMatch | null {
+  let lastIdx = tail.length - 1;
+  while (lastIdx >= 0) {
+    const ch = tail[lastIdx];
+    if (ch !== ' ' && ch !== '\t' && ch !== '\r' && ch !== '\n') break;
+    lastIdx -= 1;
+  }
+  if (lastIdx < 0 || tail[lastIdx] !== '}') return null;
+
+  const lineStart = tail.lastIndexOf('\n', lastIdx) + 1;
+  if (tail[lineStart] === '{') {
+    const singleLine = tryParseEnvelopeCandidate(tail, lineStart, lastIdx + 1);
+    if (singleLine !== null) return singleLine;
+  }
+
   let braceCount = 0;
   let startIdx = -1;
   let inString = false;
@@ -142,7 +162,7 @@ export function extractEnvelope(tail: string): EnvelopeMatch | null {
   let candidateStart = -1;
   let candidateEnd = -1;
 
-  for (let i = 0; i < tail.length; i++) {
+  for (let i = 0; i <= lastIdx; i++) {
     const char = tail[i];
     if (escape) { escape = false; continue; }
     if (inString) {
@@ -166,7 +186,7 @@ export function extractEnvelope(tail: string): EnvelopeMatch | null {
   }
 
   if (candidateStart === -1 || !isLineStartAt(tail, candidateStart)) return null;
-  if (tail.slice(candidateEnd).trim().length > 0) return null;
+  if (candidateEnd <= lastIdx && tail.slice(candidateEnd, lastIdx + 1).trim().length > 0) return null;
   return tryParseEnvelopeCandidate(tail, candidateStart, candidateEnd);
 }
 

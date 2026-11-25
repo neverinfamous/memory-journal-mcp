@@ -7,7 +7,7 @@ import type { SystemCommandDerived } from './system-command-context.js';
 import { isPwshFileFlag, isPwshInlineStopFlag } from './system-command-context.js';
 import { handleListArm } from './system-list-arm.js';
 import type { ExecutionContext } from './types.js';
-import { collectJqLibraryPaths, hasPreDoubleDashHelpOrVersion, scanJqFromFiles } from './utils.js';
+import { hasPreDoubleDashHelpOrVersion, scanJqExternalFlags } from './utils.js';
 
 const WRAPPER_SHELL_SET: ReadonlySet<string> = new Set(['sh', 'bash', 'pwsh', 'powershell', 'cmd']);
 const CAT_ORIG_SET: ReadonlySet<string> = new Set(['cat', 'cat.exe', 'get-content']);
@@ -22,14 +22,14 @@ const POSIX_TOOL_CMD_SET: ReadonlySet<string> = new Set([
 const PWSH_CMD_SET: ReadonlySet<string> = new Set(['pwsh', 'pwsh.exe', 'powershell', 'powershell.exe']);
 const ATTACHED_JQ_MNT_RE = /^(-[a-zA-Z]*[fL])(\/mnt\/[a-zA-Z](?:\/.*|$))/;
 
-export function runSystemCommandArms(ctx: ExecutionContext, derived: SystemCommandDerived, activePositionalArgs: string[]): void {
+export function runSystemCommandArms(ctx: ExecutionContext, derived: SystemCommandDerived, activePositionalArgs?: string[]): void {
   const { cmd, originalCmd, isCommand, hasStdin, embeddedArgs, cmdBasename } = derived;
   if (CAT_ORIG_SET.has(originalCmd)) {
     if (originalCmd === 'get-content') {
       ctx.cmdBasename = 'cat';
       if (ctx.payload.type === 'command') ctx.payload.command = 'cat';
     }
-    handleCatArm(ctx, cmd, hasStdin, activePositionalArgs);
+    handleCatArm(ctx, cmd, hasStdin, activePositionalArgs ?? derived.positionalArgs);
   } else if (GREP_ORIG_SET.has(originalCmd)) {
     handleGrepArm(ctx, cmd, cmdBasename, originalCmd, embeddedArgs, hasStdin);
   } else if (LIST_ORIG_SET.has(originalCmd)) {
@@ -111,8 +111,17 @@ function syncCtxPayloadArgs(ctx: ExecutionContext): void {
 
 function convertWslCommandArgs(ctx: ExecutionContext, cmdBasename: string): void {
   const exempt = collectWslPathExemptIndices(cmdBasename, ctx.args);
-  ctx.args = ctx.args.map((arg, idx) => (exempt.has(idx) ? arg : convertToWslPath(arg)));
-  syncCtxPayloadArgs(ctx);
+  let out: string[] | null = null;
+  for (let i = 0; i < ctx.args.length; i++) {
+    const arg = ctx.args[i] ?? '';
+    const converted = exempt.has(i) ? arg : convertToWslPath(arg);
+    if (converted !== arg && out === null) out = ctx.args.slice(0, i);
+    if (out !== null) out.push(converted);
+  }
+  if (out !== null) {
+    ctx.args = out;
+    syncCtxPayloadArgs(ctx);
+  }
 }
 
 function handleJqArm(ctx: ExecutionContext, cmd: string): void {
@@ -127,25 +136,24 @@ function handleJqArm(ctx: ExecutionContext, cmd: string): void {
 }
 
 const POSIX_MNT_ARG_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/;
-const SYS_ARG_MNT_PATH_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/;
 
 function collectJqExternalFiles(args: readonly string[], posArgs: readonly string[]): string[] {
-  const { hasFromFile, files } = scanJqFromFiles(args);
-  return [...(hasFromFile ? posArgs : posArgs.slice(1)), ...files, ...collectJqLibraryPaths(args)];
+  const { hasFromFile, files, libraryPaths } = scanJqExternalFlags(args);
+  return [...(hasFromFile ? posArgs : posArgs.slice(1)), ...files, ...libraryPaths];
 }
 
 function routeWindowsJq(ctx: ExecutionContext): void {
-  const jqPosArgs = getPositionalArgs('jq', ctx.args);
-  const jqFileArgs = collectJqExternalFiles(ctx.args, jqPosArgs);
-  const targetsLinuxOnlyPath = jqFileArgs.some(arg =>
-    arg.startsWith('/') && !arg.startsWith('//') && !POSIX_MNT_ARG_RE.test(arg),
-  );
   if (resolveNativeBinary('jq') === null) {
     ctx.payload.target = 'wsl2';
     convertWslCommandArgs(ctx, ctx.cmdBasename);
     emitInterceptBanner(`\n   💡 AGENT INTERCEPT: No native 'jq' binary on PATH. Switching execution target to WSL2... (Frictionless Recovery)`);
     return;
   }
+  const jqPosArgs = getPositionalArgs('jq', ctx.args);
+  const jqFileArgs = collectJqExternalFiles(ctx.args, jqPosArgs);
+  const targetsLinuxOnlyPath = jqFileArgs.some(arg =>
+    arg.startsWith('/') && !arg.startsWith('//') && !POSIX_MNT_ARG_RE.test(arg),
+  );
   if (targetsLinuxOnlyPath) {
     ctx.payload.target = 'wsl2';
     convertWslCommandArgs(ctx, ctx.cmdBasename);
@@ -153,24 +161,34 @@ function routeWindowsJq(ctx: ExecutionContext): void {
     return;
   }
   const exempt = collectWslPathExemptIndices(ctx.cmdBasename, ctx.args);
-  ctx.args = ctx.args.map((arg, idx) => {
+  let out: string[] | null = null;
+  for (let idx = 0; idx < ctx.args.length; idx++) {
+    const arg = ctx.args[idx] ?? '';
+    let nextArg = arg;
     if (!exempt.has(idx) && (arg.startsWith('--from-file=') || arg.startsWith('--library-path='))) {
       const eqIdx = arg.indexOf('=');
       const flagHead = arg.slice(0, eqIdx + 1);
       const val = arg.slice(eqIdx + 1);
-      return SYS_ARG_MNT_PATH_RE.test(val) ? `${flagHead}${convertToWindowsPath(val)}` : arg;
-    }
-    if (!exempt.has(idx) && !arg.startsWith('--')) {
+      if (POSIX_MNT_ARG_RE.test(val)) nextArg = `${flagHead}${convertToWindowsPath(val)}`;
+    } else if (!exempt.has(idx) && !arg.startsWith('--')) {
       const attached = ATTACHED_JQ_MNT_RE.exec(arg);
       const prefix = attached?.[1];
       const val = attached?.[2];
       if (prefix !== undefined && val !== undefined && prefix.search(/[fL]/) === prefix.length - 1) {
-        return `${prefix}${convertToWindowsPath(val)}`;
+        nextArg = `${prefix}${convertToWindowsPath(val)}`;
+      } else if (POSIX_MNT_ARG_RE.test(arg)) {
+        nextArg = convertToWindowsPath(arg);
       }
+    } else if (!exempt.has(idx) && POSIX_MNT_ARG_RE.test(arg)) {
+      nextArg = convertToWindowsPath(arg);
     }
-    return !exempt.has(idx) && SYS_ARG_MNT_PATH_RE.test(arg) ? convertToWindowsPath(arg) : arg;
-  });
-  syncCtxPayloadArgs(ctx);
+    if (nextArg !== arg && out === null) out = ctx.args.slice(0, idx);
+    if (out !== null) out.push(nextArg);
+  }
+  if (out !== null) {
+    ctx.args = out;
+    syncCtxPayloadArgs(ctx);
+  }
 }
 
 function handlePosixToolArm(ctx: ExecutionContext, cmdBasename: string): void {
@@ -194,21 +212,20 @@ function handleRgArm(ctx: ExecutionContext, cmd: string, hasStdin: boolean): voi
 
 function handlePwshArm(ctx: ExecutionContext, cmdBasename: string, matchedArgs: string[]): void {
   if (ctx.payload.target === 'wsl2') return;
-  const scriptFlagIdx = matchedArgs.findIndex((arg) => {
+  let needsNonInteractive = true;
+  let needsNoProfile = true;
+  for (const arg of matchedArgs) {
     const low = arg.toLowerCase();
-    const head = low.includes(':') ? low.slice(0, low.indexOf(':')) : low;
-    return head === '/c' || isPwshInlineStopFlag(head) || isPwshFileFlag(head);
-  });
-  const searchArgs = scriptFlagIdx === -1 ? matchedArgs : matchedArgs.slice(0, scriptFlagIdx);
-  const headArgs = searchArgs.map((arg) => {
-    const low = arg.toLowerCase();
-    return low.includes(':') ? low.slice(0, low.indexOf(':')) : low;
-  });
-  const needsNonInteractive = !headArgs.includes('-noninteractive');
-  const needsNoProfile = !headArgs.includes('-noprofile');
+    const colonIdx = low.indexOf(':');
+    const head = colonIdx !== -1 ? low.slice(0, colonIdx) : low;
+    if (head === '/c' || isPwshInlineStopFlag(head) || isPwshFileFlag(head)) break;
+    if (head === '-noninteractive') needsNonInteractive = false;
+    else if (head === '-noprofile') needsNoProfile = false;
+    if (!needsNonInteractive && !needsNoProfile) return;
+  }
   if (needsNonInteractive) ctx.args.unshift('-NonInteractive');
   if (needsNoProfile) ctx.args.unshift('-NoProfile');
-  if (needsNonInteractive || needsNoProfile) syncCtxPayloadArgs(ctx);
+  syncCtxPayloadArgs(ctx);
   if (needsNonInteractive) {
     console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-NonInteractive' into ${cmdBasename} command to prevent hanging.... (Frictionless Recovery)`);
   }

@@ -117,6 +117,10 @@ export const DEFAULT_ENV_VARS: Record<string, string> = {
     AZURE_CORE_COLLECT_TELEMETRY: '0'
 };
 
+export const DEFAULT_ENV_ENTRIES: ReadonlyArray<readonly [string, string, string]> = Object.entries(DEFAULT_ENV_VARS).map(
+  ([k, v]) => [k, v, k.toUpperCase()] as const,
+);
+
 export const IMMUTABLE_ENV_OVERRIDES: ReadonlySet<string> = new Set([
   'GIT_EDITOR', 'GH_EDITOR', 'EDITOR', 'VISUAL', 'GIT_SEQUENCE_EDITOR',
   'GIT_ASKPASS', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE', 'GH_PROMPT_DISABLED', 'GH_FORCE_TTY', 'GIT_TERMINAL_PROMPT',
@@ -131,36 +135,49 @@ export const IMMUTABLE_ENV_OVERRIDES: ReadonlySet<string> = new Set([
   'POETRY_INTERACTIVE', 'PIP_NO_INPUT', 'PYTHON_TEST_NO_INPUT'
 ]);
 
-export function buildEnvironment(payloadEnv?: Record<string, string | number | boolean | undefined>): Record<string, string | undefined> {
+export interface BuiltEnvironmentWithIndex {
+  env: Record<string, string | undefined>;
+  upperKeysMap: Map<string, string> | undefined;
+}
+
+export function buildEnvironmentWithIndex(
+  payloadEnv?: Record<string, string | number | boolean | undefined>,
+): BuiltEnvironmentWithIndex {
   const env: Record<string, string | undefined> = {};
   Object.setPrototypeOf(env, null);
   const isWin = process.platform === 'win32';
-  const upperKeysMap = new Map<string, string>();
+  const upperKeysMap = isWin ? new Map<string, string>() : undefined;
 
   const findKey = (key: string): string => {
-    if (!isWin) return key;
-    const upper = key.toUpperCase();
-    return upperKeysMap.get(upper) || key;
+    if (upperKeysMap === undefined) return key;
+    return upperKeysMap.get(key.toUpperCase()) || key;
   };
 
-  const setEnv = (key: string, value: string | undefined): string => {
-    const actualKey = findKey(key);
+  const setEnv = (key: string, value: string | undefined, preUpper?: string): string => {
+    if (upperKeysMap === undefined) {
+      env[key] = value;
+      return key;
+    }
+    const upper = preUpper ?? key.toUpperCase();
+    const cached = upperKeysMap.get(upper);
+    const actualKey = cached ?? key;
     env[actualKey] = value;
-    if (isWin) upperKeysMap.set(actualKey.toUpperCase(), actualKey);
+    if (cached === undefined) upperKeysMap.set(upper, actualKey);
     return actualKey;
   };
   
   for (const [key, value] of Object.entries(process.env)) {
     // 🛠️ AUTONOMOUS HEALING: Strip the AntiGravity dummy token from the host environment
     // so that native tools like `git` and `gh` fall back to the user's keychain instead of failing.
-    if (key.toUpperCase() === 'GITHUB_TOKEN' && value === 'github_pat_antigravitydummytoken') {
+    const upper = key.toUpperCase();
+    if (upper === 'GITHUB_TOKEN' && value === 'github_pat_antigravitydummytoken') {
       continue;
     }
-    setEnv(key, value);
+    setEnv(key, value, upper);
   }
 
-  for (const [key, value] of Object.entries(DEFAULT_ENV_VARS)) {
-    setEnv(key, value);
+  for (const [key, value, upper] of DEFAULT_ENV_ENTRIES) {
+    setEnv(key, value, upper);
   }
 
   if (payloadEnv) {
@@ -190,5 +207,9 @@ export function buildEnvironment(payloadEnv?: Record<string, string | number | b
     }
   }
 
-  return env;
+  return { env, upperKeysMap };
+}
+
+export function buildEnvironment(payloadEnv?: Record<string, string | number | boolean | undefined>): Record<string, string | undefined> {
+  return buildEnvironmentWithIndex(payloadEnv).env;
 }

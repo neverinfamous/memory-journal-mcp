@@ -9,8 +9,16 @@ import { healEvalCodePathHallucinations } from './path-eval-healer.js';
 import { emitInterceptBanner } from './utils.js';
 
 const RESOLVER_MODULE_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), 'cwd-module-resolver.mjs');
-const RESOLVER_MODULE_EXISTS = fs.existsSync(RESOLVER_MODULE_PATH);
+const RESOLVER_MODULE_URL = pathToFileURL(RESOLVER_MODULE_PATH).href;
+const RESOLVER_IMPORT_FLAG = `--import=${RESOLVER_MODULE_URL}`;
+let resolverModuleExists: boolean | undefined;
+function isResolverModuleAvailable(): boolean {
+  resolverModuleExists ??= fs.existsSync(RESOLVER_MODULE_PATH);
+  return resolverModuleExists;
+}
 const CWD_MODULE_RUNTIMES: ReadonlySet<string> = new Set(['node', 'tsx', 'ts-node']);
+const TS_EXT_INTERPRETERS: ReadonlySet<string> = new Set(['bun', 'tsx', 'ts-node']);
+const SKIP_VALID_FILE_INTERPRETERS: ReadonlySet<string> = new Set(['node', 'tsx', 'ts-node']);
 const TEMP_FILES_TO_CLEANUP = new Set<string>();
 let exitCleanupRegistered = false;
 
@@ -32,25 +40,34 @@ function registerTempScriptCleanup(tmpFile: string): void {
   });
 }
 
-const INTERPRETER_INLINE_FLAGS: Record<string, readonly string[]> = {
-  node: ['-e', '--eval', '-p', '--print'],
-  bun: ['-e', '--eval', '-p', '--print'],
-  tsx: ['-e', '--eval', '-p', '--print'],
-  'ts-node': ['-e', '--eval', '-p', '--print'],
-  python: ['-c', '--command'],
-  python3: ['-c', '--command'],
+const JS_INLINE_FLAGS: ReadonlySet<string> = new Set(['-e', '--eval', '-p', '--print']);
+const PY_INLINE_FLAGS: ReadonlySet<string> = new Set(['-c', '--command']);
+
+const INTERPRETER_INLINE_FLAGS: Record<string, ReadonlySet<string>> = {
+  node: JS_INLINE_FLAGS,
+  bun: JS_INLINE_FLAGS,
+  tsx: JS_INLINE_FLAGS,
+  'ts-node': JS_INLINE_FLAGS,
+  python: PY_INLINE_FLAGS,
+  python3: PY_INLINE_FLAGS,
 };
 
-const INTERPRETER_VALUE_FLAGS: Record<string, readonly string[]> = {
-  node: [
-    '-r', '--require', '--import', '--loader', '--experimental-loader',
-    '-C', '--conditions', '--input-type', '--env-file', '--env-file-if-exists',
-  ],
-  bun: ['-r', '--preload', '--conditions', '--env-file', '--cwd', '--config', '-c'],
-  tsx: ['-r', '--require', '--import', '--tsconfig', '--conditions', '--env-file'],
-  'ts-node': ['-r', '--require', '-P', '--project', '-O', '--compiler-options'],
-  python: ['-W', '-X'],
-  python3: ['-W', '-X'],
+const NODE_VAL_FLAG_SET: ReadonlySet<string> = new Set([
+  '-r', '--require', '--import', '--loader', '--experimental-loader',
+  '-C', '--conditions', '--input-type', '--env-file', '--env-file-if-exists',
+]);
+const BUN_VAL_FLAG_SET: ReadonlySet<string> = new Set(['-r', '--preload', '--conditions', '--env-file', '--cwd', '--config', '-c']);
+const TSX_VAL_FLAG_SET: ReadonlySet<string> = new Set(['-r', '--require', '--import', '--tsconfig', '--conditions', '--env-file']);
+const TSNODE_VAL_FLAG_SET: ReadonlySet<string> = new Set(['-r', '--require', '-P', '--project', '-O', '--compiler-options']);
+const PY_VAL_FLAG_SET: ReadonlySet<string> = new Set(['-W', '-X']);
+
+const INTERPRETER_VALUE_FLAGS: Record<string, ReadonlySet<string>> = {
+  node: NODE_VAL_FLAG_SET,
+  bun: BUN_VAL_FLAG_SET,
+  tsx: TSX_VAL_FLAG_SET,
+  'ts-node': TSNODE_VAL_FLAG_SET,
+  python: PY_VAL_FLAG_SET,
+  python3: PY_VAL_FLAG_SET,
 };
 
 export interface InlineScriptDetails {
@@ -87,13 +104,17 @@ function findStringRawEndIdx(code: string, startIdx: number): number {
   return code.length;
 }
 
+const PREV_IDENT_RE = /[A-Za-z0-9_$.]/;
+const STRING_RAW_PATH_START_RE = /^(?:[a-zA-Z]:[/\\]|[/\\]|\.\.?[/\\])/;
+
 function tryHealStringRawAt(code: string, idx: number): { startIdx: number; endIdx: number; literal: string } | null {
-  const prevChar = idx > 0 ? (code[idx - 1] ?? '') : '';
-  if (code[idx] !== 'S' || /[A-Za-z0-9_$.]/.test(prevChar) || code.slice(idx, idx + 10) !== 'String.raw') {
+  if (code[idx] !== 'S') return null;
+  if (idx > 0 && PREV_IDENT_RE.test(code[idx - 1] ?? '')) return null;
+  if (code.slice(idx, idx + 10) !== 'String.raw') {
     return null;
   }
   const startIdx = idx + 10;
-  if (!/^(?:[a-zA-Z]:[/\\]|[/\\]|\.\.?[/\\])/.test(code.slice(startIdx, startIdx + 4))) {
+  if (!STRING_RAW_PATH_START_RE.test(code.slice(startIdx, startIdx + 4))) {
     return null;
   }
   const endIdx = findStringRawEndIdx(code, startIdx);
@@ -108,6 +129,7 @@ function tryHealStringRawAt(code: string, idx: number): { startIdx: number; endI
 
 // [INTENT]: Restores backtick template literals on String.raw`...` path expressions stripped by PowerShell double-quoting (e.g. String.rawC:\path\file -> String.raw`C:\path\file`).
 export function healStrippedStringRawLiterals(code: string, deferredLogs?: string[]): string {
+  if (!code.includes('String.raw')) return code;
   let result = '';
   let lastCopied = 0;
   let healedCount = 0;
@@ -169,7 +191,7 @@ export function buildCwdNodeModulePaths(cwd: string, existingNodePath?: string):
 function readEnvCaseInsensitive(source: Record<string, string | undefined> | undefined, key: string): string | undefined {
   if (source === undefined) return undefined;
   if (source[key] !== undefined) return source[key];
-  if (process.platform !== 'win32') return undefined;
+  if (process.platform !== 'win32' || source === process.env) return undefined;
   const upper = key.toUpperCase();
   for (const [k, v] of Object.entries(source)) {
     if (k.toUpperCase() === upper && v !== undefined) return v;
@@ -195,20 +217,26 @@ export function configureCwdModuleResolution(
     readEnvCaseInsensitive(process.env, 'NODE_PATH');
   envOverrides['NODE_PATH'] = buildCwdNodeModulePaths(cwd, baseNodePath);
 
-  if (CWD_MODULE_RUNTIMES.has(interpreterName.toLowerCase()) && RESOLVER_MODULE_EXISTS) {
+  if (CWD_MODULE_RUNTIMES.has(interpreterName.toLowerCase()) && isResolverModuleAvailable()) {
     envOverrides['AGENT_EXEC_INLINE_CWD'] = path.resolve(cwd);
-    const resolverUrl = pathToFileURL(RESOLVER_MODULE_PATH).href;
-    const importFlag = `--import=${resolverUrl}`;
     const baseNodeOptions =
       readEnvCaseInsensitive(envOverrides, 'NODE_OPTIONS') ??
       readEnvCaseInsensitive(payloadEnv, 'NODE_OPTIONS') ??
       readEnvCaseInsensitive(process.env, 'NODE_OPTIONS') ??
       '';
     const trimmed = baseNodeOptions.trim();
-    envOverrides['NODE_OPTIONS'] = trimmed.includes(resolverUrl)
+    envOverrides['NODE_OPTIONS'] = trimmed.includes(RESOLVER_MODULE_URL)
       ? trimmed
-      : (trimmed.length > 0 ? `${trimmed} ${importFlag}` : importFlag);
+      : (trimmed.length > 0 ? `${trimmed} ${RESOLVER_IMPORT_FLAG}` : RESOLVER_IMPORT_FLAG);
   }
+}
+
+function findInlineEqFlag(allowed: ReadonlySet<string>, arg: string): string | undefined {
+  if (!arg.startsWith('--')) return undefined;
+  const eqIdx = arg.indexOf('=');
+  if (eqIdx <= 2) return undefined;
+  const flag = arg.slice(0, eqIdx);
+  return allowed.has(flag) ? flag : undefined;
 }
 
 export function getInlineScriptDetails(interpreter: string, args: readonly string[]): InlineScriptDetails | null {
@@ -217,7 +245,7 @@ export function getInlineScriptDetails(interpreter: string, args: readonly strin
   if (allowed === undefined || args.length === 0) {
     return null;
   }
-  const valueFlags = Object.hasOwn(INTERPRETER_VALUE_FLAGS, lower) ? (INTERPRETER_VALUE_FLAGS[lower] ?? []) : [];
+  const valueFlags = Object.hasOwn(INTERPRETER_VALUE_FLAGS, lower) ? INTERPRETER_VALUE_FLAGS[lower] : undefined;
   let inputType: 'module' | 'commonjs' | null = null;
   const stripIndices: number[] = [];
   let foundFlagIdx = -1;
@@ -230,7 +258,7 @@ export function getInlineScriptDetails(interpreter: string, args: readonly strin
     if (arg === undefined || arg === '--') break;
 
     if (foundFlagIdx === -1) {
-      if (allowed.includes(arg)) {
+      if (allowed.has(arg)) {
         const candidate = args[i + 1];
         if (candidate === undefined) return null;
         foundFlagIdx = i;
@@ -239,7 +267,7 @@ export function getInlineScriptDetails(interpreter: string, args: readonly strin
         i++;
         continue;
       }
-      const eqFlag = allowed.find(f => f.startsWith('--') && arg.startsWith(`${f}=`));
+      const eqFlag = findInlineEqFlag(allowed, arg);
       if (eqFlag !== undefined) {
         foundFlagIdx = i;
         isPrint = eqFlag === '-p' || eqFlag === '--print';
@@ -269,7 +297,7 @@ export function getInlineScriptDetails(interpreter: string, args: readonly strin
     }
 
     if (!arg.startsWith('-')) break;
-    if (valueFlags.includes(arg) && i + 1 < args.length) i++;
+    if (valueFlags !== undefined && valueFlags.has(arg) && i + 1 < args.length) i++;
   }
 
   return foundFlagIdx !== -1 && scriptContent !== null
@@ -341,7 +369,7 @@ export function rewriteInlineScriptToTempFile(params: {
 
   const ext = interpreterName.startsWith('python')
     ? 'py'
-    : (['bun', 'tsx', 'ts-node'].includes(interpreterName)
+    : (TS_EXT_INTERPRETERS.has(interpreterName)
       ? 'ts'
       : (inputType === 'module' ? 'mjs' : (inputType === 'commonjs' ? 'cjs' : 'js')));
 
@@ -350,7 +378,7 @@ export function rewriteInlineScriptToTempFile(params: {
     `.agent_inline_script_${Date.now()}_${crypto.randomUUID().slice(0, 8)}.${ext}`
   );
 
-  const skipValidFileRewrite = target !== 'wsl2' && ['node', 'tsx', 'ts-node'].includes(interpreterName);
+  const skipValidFileRewrite = target !== 'wsl2' && SKIP_VALID_FILE_INTERPRETERS.has(interpreterName);
   const deferredLogs: string[] = [];
   const pathCheckedContent = skipHostProbe
     ? scriptContent

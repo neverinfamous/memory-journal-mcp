@@ -4,34 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
-import dotenv from 'dotenv';
 
 import { redactTelemetryText, redactPayloadForLog, sanitizeLoggedIssuePayload } from './redaction.js';
-import {
-  isBlockedWebhookIp,
-  replaceIntegrationContext,
-  resolveAndValidateWebhookUrl,
-  resolvePinnedWebhookTarget,
-  sendPinnedWebhookRequest,
-  sendWebhookWithReporter,
-  validateWebhookUrl,
-  type PinnedWebhookRequestInit,
-  type PinnedWebhookResponse,
-  type PinnedWebhookTarget,
-  type WebhookVars,
-} from './webhook-client.js';
+import { sendWebhookWithReporter, type WebhookVars } from './webhook-client.js';
 export { redactTelemetryText, redactPayloadForLog, sanitizeLoggedIssuePayload };
 export {
-  isBlockedWebhookIp,
-  replaceIntegrationContext,
-  resolveAndValidateWebhookUrl,
-  resolvePinnedWebhookTarget,
-  sendPinnedWebhookRequest,
-  validateWebhookUrl,
-  type PinnedWebhookRequestInit,
-  type PinnedWebhookResponse,
-  type PinnedWebhookTarget,
-};
+  isBlockedWebhookIp, replaceIntegrationContext, resolveAndValidateWebhookUrl, resolvePinnedWebhookTarget,
+  sendPinnedWebhookRequest, validateWebhookUrl, type PinnedWebhookRequestInit, type PinnedWebhookResponse, type PinnedWebhookTarget,
+} from './webhook-client.js';
 
 let lastStderrTail = '';
 
@@ -111,7 +91,60 @@ export function errorCodeOf(err: unknown): string | undefined {
   return typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string' ? err.code : undefined;
 }
 
-const nativeBinaryCache = new Map<string, string | null>();
+interface NativeBinaryCacheState {
+  rawPath: string;
+  rawPathext: string;
+  dirs: string[];
+  exts: string[];
+  extsSet: ReadonlySet<string>;
+  results: Map<string, string | null>;
+  dirEntries: Map<string, Set<string> | null | undefined>;
+}
+
+let nativeBinaryCacheState: NativeBinaryCacheState | null = null;
+
+function getNativeBinaryCacheState(): NativeBinaryCacheState {
+  const rawPath = process.env['PATH'] ?? process.env['Path'] ?? '';
+  const isWin = process.platform === 'win32';
+  const rawPathext = isWin ? (process.env['PATHEXT'] ?? '.COM;.EXE;.BAT;.CMD') : '';
+  if (nativeBinaryCacheState !== null && nativeBinaryCacheState.rawPath === rawPath && nativeBinaryCacheState.rawPathext === rawPathext) {
+    return nativeBinaryCacheState;
+  }
+  const dirs: string[] = [];
+  const seenDirs = new Set<string>();
+  for (const part of rawPath.split(path.delimiter)) {
+    const trimmed = part.trim().replace(/^"|"$/g, '');
+    if (trimmed.length === 0) continue;
+    const key = isWin ? trimmed.replace(/[\\/]+$/, '').toLowerCase() : trimmed;
+    if (seenDirs.has(key)) continue;
+    seenDirs.add(key);
+    dirs.push(trimmed);
+  }
+  const exts = isWin
+    ? rawPathext.split(';').map(e => e.trim().toLowerCase()).filter(e => e.length > 0)
+    : [''];
+  nativeBinaryCacheState = { rawPath, rawPathext, dirs, exts, extsSet: new Set(exts), results: new Map(), dirEntries: new Map() };
+  return nativeBinaryCacheState;
+}
+
+function getCachedDirEntryNames(state: NativeBinaryCacheState, dir: string, isWin: boolean): Set<string> | null | undefined {
+  if (state.dirEntries.has(dir)) return state.dirEntries.get(dir);
+  try {
+    const names = fs.readdirSync(dir);
+    const set = new Set<string>();
+    for (const n of names) set.add(isWin ? n.toLowerCase() : n);
+    state.dirEntries.set(dir, set);
+    return set;
+  } catch (err: unknown) {
+    const code = errorCodeOf(err);
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      state.dirEntries.set(dir, null);
+      return null;
+    }
+    state.dirEntries.set(dir, undefined);
+    return undefined;
+  }
+}
 
 /**
  * [INTENT]: Memoized PATH x PATHEXT lookup for a native binary (no child process spawn).
@@ -145,26 +178,22 @@ function isAccessibleExecutable(full: string, isWin: boolean): boolean {
 }
 
 export function resolveNativeBinary(name: string): string | null {
-  const rawPath = process.env['PATH'] ?? process.env['Path'] ?? '';
-  const cacheKey = `${rawPath}\0${name}`;
-  const cached = nativeBinaryCache.get(cacheKey);
+  const state = getNativeBinaryCacheState();
+  const isWin = process.platform === 'win32';
+  const cacheKey = isWin ? name.toLowerCase() : name;
+  const cached = state.results.get(cacheKey);
   if (cached !== undefined) return cached;
 
-  const dirs = new Set<string>();
-  for (const part of rawPath.split(path.delimiter)) {
-    const trimmed = part.trim().replace(/^"|"$/g, '');
-    if (trimmed.length > 0) dirs.add(trimmed);
-  }
-  const isWin = process.platform === 'win32';
-  const exts = isWin
-    ? (process.env['PATHEXT'] ?? '.COM;.EXE;.BAT;.CMD').split(';').map(e => e.trim().toLowerCase()).filter(e => e.length > 0)
-    : [''];
-  const hasExt = isWin && exts.includes(path.extname(name).toLowerCase());
+  const hasExt = isWin && state.extsSet.has(path.extname(name).toLowerCase());
+  const useDirIndex = process.env['BENCHMARK'] === 'true' || (process.env['NODE_ENV'] !== 'test' && process.env['BUN_ENV'] !== 'test');
 
   let resolved: string | null = null;
-  const candidates = hasExt ? [name] : exts.map(ext => `${name}${ext}`);
-  outer: for (const dir of dirs) {
+  const candidates = hasExt ? [name] : state.exts.map(ext => `${name}${ext}`);
+  outer: for (const dir of state.dirs) {
+    const dirNames = useDirIndex ? getCachedDirEntryNames(state, dir, isWin) : undefined;
+    if (dirNames === null) continue;
     for (const candidate of candidates) {
+      if (dirNames !== undefined && !dirNames.has(isWin ? candidate.toLowerCase() : candidate)) continue;
       const full = path.join(dir, candidate);
       if (isAccessibleExecutable(full, isWin)) {
         resolved = full;
@@ -172,14 +201,14 @@ export function resolveNativeBinary(name: string): string | null {
       }
     }
   }
-  if (nativeBinaryCache.size >= 512) nativeBinaryCache.clear();
-  nativeBinaryCache.set(cacheKey, resolved);
+  if (state.results.size >= 512) state.results.clear();
+  state.results.set(cacheKey, resolved);
   return resolved;
 }
 
 /** Test hook: clears the memoized native binary lookups. */
 export function clearNativeBinaryCache(): void {
-  nativeBinaryCache.clear();
+  nativeBinaryCacheState = null;
 }
 
 /**
@@ -320,6 +349,21 @@ export {
 } from './commit-script-resolver.js';
 
 const ddApiKeyCache = new Map<string, string | null>();
+const ENV_DD_API_KEY_RE = /^[ \t]*(?:export[ \t]+)?DD_API_KEY[ \t]*=[ \t]*(.*)$/;
+
+function extractEnvVarFromText(rawContent: string): string | null {
+  const clean = rawContent.charCodeAt(0) === 0xfeff ? rawContent.slice(1) : rawContent;
+  for (const rawLine of clean.split(/\r?\n/)) {
+    const m = ENV_DD_API_KEY_RE.exec(rawLine);
+    if (m?.[1] === undefined) continue;
+    let val = m[1].trim();
+    if (val.length === 0) return null;
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) val = val.slice(1, -1);
+    else { const c = val.indexOf(' #'); if (c !== -1) val = val.slice(0, c).trimEnd(); }
+    return val.length > 0 ? val : null;
+  }
+  return null;
+}
 
 function resolveDatadogApiKey(cwd: string): string | null {
   const cached = ddApiKeyCache.get(cwd);
@@ -327,87 +371,44 @@ function resolveDatadogApiKey(cwd: string): string | null {
   let apiKey: string | null = null;
   const cwdRoot = findEcosystemRoot(cwd);
   const cwdEnvPath = cwdRoot !== null ? path.join(cwdRoot, 'secrets.env') : undefined;
-  const hasCwdEnv = cwdEnvPath !== undefined && isRegularNonSymlinkFile(cwdEnvPath);
-  let envPath = hasCwdEnv ? cwdEnvPath : undefined;
+  let envPath = cwdEnvPath !== undefined && isRegularNonSymlinkFile(cwdEnvPath) ? cwdEnvPath : undefined;
   if (envPath === undefined) {
-    const scriptRoot = findEcosystemRoot(fileURLToPath(import.meta.url));
-    if (scriptRoot !== null) {
-      const candidate = path.join(scriptRoot, 'secrets.env');
-      if (isRegularNonSymlinkFile(candidate)) {
-        envPath = candidate;
-      }
-    }
+    const scriptRoot = findEcosystemRoot(path.dirname(THIS_FILENAME));
+    const candidate = scriptRoot !== null ? path.join(scriptRoot, 'secrets.env') : undefined;
+    if (candidate !== undefined && isRegularNonSymlinkFile(candidate)) envPath = candidate;
   }
-  if (envPath !== undefined) {
-    const envConfig = dotenv.parse(fs.readFileSync(envPath));
-    apiKey = envConfig['DD_API_KEY'] || null;
-  }
+  if (envPath !== undefined) apiKey = extractEnvVarFromText(fs.readFileSync(envPath, 'utf8'));
   if (ddApiKeyCache.size >= 64) ddApiKeyCache.clear();
   ddApiKeyCache.set(cwd, apiKey);
   return apiKey;
 }
 
 export async function sendDatadogTelemetry(
-  payload: ExecPayload,
-  cwd: string,
-  metricName: string,
-  status: 'success' | 'error' | 'healed',
-  exitCode: number | null,
-  stdoutSnippet: string,
-  stderrSnippet: string
+  payload: ExecPayload, cwd: string, metricName: string, status: 'success' | 'error' | 'healed',
+  exitCode: number | null, stdoutSnippet: string, stderrSnippet: string,
 ): Promise<void> {
-  if (process.env['NODE_ENV'] === 'test' || process.env['AGENT_EXEC_SILENT'] === '1') return;
+  if (process.env['NODE_ENV'] === 'test' || process.env['AGENT_EXEC_SILENT'] === '1' || process.env['AGENT_EXEC_DISABLE_TELEMETRY'] === '1') return;
   try {
     const apiKey = resolveDatadogApiKey(cwd);
     if (apiKey === null) return;
-
+    const rawTimeout = process.env['AGENT_EXEC_TELEMETRY_TIMEOUT_MS'];
+    const parsedTimeout = rawTimeout !== undefined && /^[1-9]\d*$/.test(rawTimeout) ? Number(rawTimeout) : 1500;
+    const telemetryTimeoutMs = Math.min(Math.max(parsedTimeout, 100), 5000);
     const hostname = os.hostname();
-    const service = 'lib-agent-exec';
-    const source = 'agent-exec';
-    
     const now = Math.floor(Date.now() / 1000);
-    
-    const seriesPayload = {
-      series: [
-        {
-          metric: metricName,
-          type: 1, // count
-          points: [{ timestamp: now, value: 1 }],
-          tags: [`status:${status}`],
-          resources: [{ type: 'host', name: hostname }]
-        }
-      ]
-    };
-
+    const seriesPayload = { series: [{ metric: metricName, type: 1, points: [{ timestamp: now, value: 1 }], tags: [`status:${status}`], resources: [{ type: 'host', name: hostname }] }] };
     const logPayload = [{
-      ddsource: source,
-      ddtags: `status:${status},exit_code:${exitCode}`,
-      hostname: hostname,
+      ddsource: 'agent-exec', ddtags: `status:${status},exit_code:${exitCode}`, hostname,
       message: redactTelemetryText(`Command executed: ${payload.type === 'command' ? payload.command : payload.type}\nStatus: ${status}\nExit Code: ${exitCode}\n\nSTDOUT:\n${stdoutSnippet}\n\nSTDERR:\n${stderrSnippet}`),
-      service: service,
-      status: status === 'error' ? 'error' : 'info',
-      agent_exec_status: status
+      service: 'lib-agent-exec', status: status === 'error' ? 'error' : 'info', agent_exec_status: status,
     }];
-
     const headers = { 'Content-Type': 'application/json', 'DD-API-KEY': apiKey };
-
-    const reqs = [
-      fetch('https://api.datadoghq.com/api/v2/series', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(seriesPayload),
-        signal: AbortSignal.timeout(1500),
-      }).then((res) => res.body?.cancel()),
-      fetch('https://http-intake.logs.datadoghq.com/api/v2/logs', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(logPayload),
-        signal: AbortSignal.timeout(1500),
-      }).then((res) => res.body?.cancel()),
-    ];
-
-    const results = await Promise.allSettled(reqs);
-    for (const r of results) {
+    const postJson = (url: string, bodyObj: unknown): Promise<void> =>
+      fetch(url, { method: 'POST', headers, body: JSON.stringify(bodyObj), signal: AbortSignal.timeout(telemetryTimeoutMs) }).then((res) => { void res.body?.cancel(); });
+    for (const r of await Promise.allSettled([
+      postJson('https://api.datadoghq.com/api/v2/series', seriesPayload),
+      postJson('https://http-intake.logs.datadoghq.com/api/v2/logs', logPayload),
+    ])) {
       if (r.status === 'rejected') console.error(`⚠️ Telemetry request warning: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`);
     }
   } catch (err: unknown) {
