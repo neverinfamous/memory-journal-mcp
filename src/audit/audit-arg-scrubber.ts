@@ -40,7 +40,7 @@ function scrubAuditObject(
         }
         const safeKey = scrubAndTruncateAuditString(k, 256)
         out[safeKey] =
-            SENSITIVE_KEY_RE.test(k) || SENSITIVE_KEY_RE.test(safeKey)
+            SENSITIVE_KEY_RE.test(k) || (safeKey !== k && SENSITIVE_KEY_RE.test(safeKey))
                 ? '[REDACTED]'
                 : scrubAuditArgValue(v, depth + 1, seen, budget)
     }
@@ -67,7 +67,7 @@ function scrubAuditMap(
         if (rawKey === 'toJSON' || typeof mv === 'function') continue
         const keyStr = scrubAndTruncateAuditString(rawKey, 256)
         entries[keyStr] =
-            SENSITIVE_KEY_RE.test(rawKey) || SENSITIVE_KEY_RE.test(keyStr)
+            SENSITIVE_KEY_RE.test(rawKey) || (keyStr !== rawKey && SENSITIVE_KEY_RE.test(keyStr))
                 ? '[REDACTED]'
                 : scrubAuditArgValue(mv, depth + 1, seen, budget)
     }

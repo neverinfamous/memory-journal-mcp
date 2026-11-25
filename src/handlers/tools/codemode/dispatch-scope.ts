@@ -343,7 +343,7 @@ export async function normalizeDispatchParams(
     if (!isRecord(finalParams)) return { params: finalParams }
 
     const reg = activeProjectRegistry(sessionContext.config?.projectRegistry)
-    const paramsObj = { ...finalParams }
+    const paramsObj = finalParams === toolParams ? { ...finalParams } : finalParams
     const aliasDerivedWs = paramsObj['_alias_derived_workspace'] === true
     if (Object.hasOwn(paramsObj, '_alias_derived_workspace')) {
         delete paramsObj['_alias_derived_workspace']

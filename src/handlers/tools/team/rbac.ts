@@ -145,6 +145,20 @@ export function canReadTeamEntriesRbac(
     return role !== null
 }
 
+function assertRoleAuthorized(author: string, role: TeamRole | null, requiredRole: TeamRole): void {
+    if (role === null) {
+        throw new AuthorizationError(`Access denied: author '${author}' is not registered and default role is 'denied'`)
+    }
+
+    if (requiredRole === 'admin' && role !== 'admin') {
+        throw new AuthorizationError(`Access denied: required 'admin' role, but author '${author}' has '${role}'`)
+    }
+
+    if (requiredRole === 'member' && role === 'viewer') {
+        throw new AuthorizationError(`Access denied: required 'member' role, but author '${author}' has 'viewer'`)
+    }
+}
+
 /**
  * Enforces role-based access control for team tools.
  *
@@ -167,18 +181,7 @@ export function enforceTeamRbac(
     const defaultRole = config?.teamDefaultRole ?? 'denied'
     const targetWs = resolveTargetWorkspace(workspaceId, config)
     const role = resolveScopedTeamRole(teamDb, author, defaultRole, targetWs, true)
-
-    if (role === null) {
-        throw new AuthorizationError(`Access denied: author '${author}' is not registered and default role is 'denied'`)
-    }
-
-    if (requiredRole === 'admin' && role !== 'admin') {
-        throw new AuthorizationError(`Access denied: required 'admin' role, but author '${author}' has '${role}'`)
-    }
-
-    if (requiredRole === 'member' && role === 'viewer') {
-        throw new AuthorizationError(`Access denied: required 'member' role, but author '${author}' has 'viewer'`)
-    }
+    assertRoleAuthorized(author, role, requiredRole)
 }
 
 /**
@@ -243,6 +246,10 @@ export function enforceTeamToolRbac(
     params: unknown,
     defaultRequiredRole: TeamRole = 'member'
 ): void {
+    const { teamDb, config } = context
+    if (!teamDb || typeof teamDb.isTeamRbacActive !== 'function' || !teamDb.isTeamRbacActive()) {
+        return
+    }
     let requiredRole: TeamRole = defaultRequiredRole
     if (tool.capabilities?.requiresAdminScope) {
         requiredRole = 'admin'
@@ -254,7 +261,15 @@ export function enforceTeamToolRbac(
         enforceTeamRbac(context, author, requiredRole, '*')
         return
     }
-    for (const ws of collectAllTargetWorkspaces(params, context.config)) {
+    const workspaces = collectAllTargetWorkspaces(params, config)
+    if (workspaces.length > 1 && typeof teamDb.getTeamMember === 'function') {
+        const directMember = teamDb.getTeamMember(author)
+        if (directMember !== null && directMember !== undefined) {
+            assertRoleAuthorized(author, normalizeResolvedRole(directMember.role), requiredRole)
+            return
+        }
+    }
+    for (const ws of workspaces) {
         enforceTeamRbac(context, author, requiredRole, ws)
     }
 }

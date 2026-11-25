@@ -7,7 +7,7 @@ import { resolveProjectContextWithRegistry } from '../../../utils/workspace-reso
 import { activeProjectRegistry, pairStoredScope } from '../../../utils/write-scope.js'
 import { guardEntryTypeWrite } from './entry-type-guard.js'
 
-const ENTRY_INSERT_COLUMNS = [
+export const ENTRY_INSERT_COLUMNS = [
     'entry_type',
     'content',
     'timestamp',

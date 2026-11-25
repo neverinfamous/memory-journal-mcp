@@ -355,7 +355,6 @@ export interface ApplyAutoLinksParams {
 export async function applyAutoLinksForEntry(params: ApplyAutoLinksParams): Promise<number> {
     const {
         db,
-        vectorManager,
         createdEntry,
         wsId,
         projectNumber,
@@ -369,11 +368,11 @@ export async function applyAutoLinksForEntry(params: ApplyAutoLinksParams): Prom
     }
     const candidates = await computeSuggestedLinks({
         db,
-        vectorManager,
         entry: createdEntry,
         workspaceId: wsId,
         projectNumber,
         sessionId,
+        limit: 2,
     })
     return applyDeterministicAutoLinkCandidates({
         db,

@@ -174,18 +174,43 @@ function linkBatchCreatedRelationships(
     rawEntries: TeamBatchCreateItem[],
     inputs: Parameters<TeamDbInstance['createEntries']>[0]
 ): string[] {
+    const idsByWs = new Map<string | undefined, Set<number>>()
+    for (let i = 0; i < results.length; i++) {
+        const sourceIdx = createdSourceIndices[i] ?? i
+        if (inputs[sourceIdx]?.projectNumber === undefined) continue
+        const rels = rawEntries[sourceIdx]?.relationships
+        if (rels === undefined || rels.length === 0) continue
+        const ws = inputs[sourceIdx]?.workspaceId
+        let idSet = idsByWs.get(ws)
+        if (idSet === undefined) {
+            idSet = new Set<number>()
+            idsByWs.set(ws, idSet)
+        }
+        for (const rel of rels) idSet.add(rel.targetId)
+    }
+    const prefetchedByWs = new Map<string | undefined, Map<number, { projectNumber?: number | null }>>()
+    if (typeof teamDb.getEntriesByIds === 'function') {
+        for (const [ws, idSet] of idsByWs.entries()) {
+            if (idSet.size > 0) {
+                prefetchedByWs.set(ws, teamDb.getEntriesByIds(Array.from(idSet), ws))
+            }
+        }
+    }
+
     const relationshipWarnings: string[] = []
     for (let i = 0; i < results.length; i++) {
         const createdEntry = results[i]
         const sourceIdx = createdSourceIndices[i] ?? i
         if (createdEntry) {
+            const ws = inputs[sourceIdx]?.workspaceId
             relationshipWarnings.push(
                 ...linkRequestedRelationships(
                     teamDb,
                     createdEntry.id,
                     rawEntries[sourceIdx]?.relationships,
-                    inputs[sourceIdx]?.workspaceId,
-                    inputs[sourceIdx]?.projectNumber
+                    ws,
+                    inputs[sourceIdx]?.projectNumber,
+                    prefetchedByWs.get(ws)
                 )
             )
         }

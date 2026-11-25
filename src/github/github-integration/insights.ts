@@ -3,10 +3,10 @@ import { TRAFFIC_CACHE_TTL_MS } from './client.js'
 import type { GitHubClient } from './client.js'
 import type { RepoStats, TrafficData, TrafficReferrer, PopularPath } from '../../types/index.js'
 import {
-    isCachedPopularPaths,
+    isCachedPopularPathsOrNull,
     isCachedRepoStats,
     isCachedTrafficDataOrNull,
-    isCachedTrafficReferrers,
+    isCachedTrafficReferrersOrNull,
 } from './cache-helpers.js'
 
 export class InsightsManager {
@@ -104,7 +104,9 @@ export class InsightsManager {
 
         const cacheKey = `referrers:${owner}:${repo}`
         const cached = this.client.getCachedWithTtl(cacheKey, TRAFFIC_CACHE_TTL_MS)
-        if (isCachedTrafficReferrers(cached)) return cached.slice(0, limit)
+        if (isCachedTrafficReferrersOrNull(cached)) {
+            return cached === null ? null : cached.slice(0, limit)
+        }
 
         try {
             const response = await this.client.octokit.rest.repos.getTopReferrers({ owner, repo })
@@ -118,6 +120,13 @@ export class InsightsManager {
             this.client.setCache(cacheKey, result)
             return result.slice(0, limit)
         } catch (error) {
+            if (
+                error instanceof Error &&
+                'status' in error &&
+                (error.status === 403 || error.status === 404)
+            ) {
+                this.client.setCache(cacheKey, null)
+            }
             logger.error('Failed to get top referrers', {
                 module: 'GitHub',
                 error: error instanceof Error ? error.message : String(error),
@@ -134,7 +143,9 @@ export class InsightsManager {
 
         const cacheKey = `paths:${owner}:${repo}`
         const cached = this.client.getCachedWithTtl(cacheKey, TRAFFIC_CACHE_TTL_MS)
-        if (isCachedPopularPaths(cached)) return cached.slice(0, limit)
+        if (isCachedPopularPathsOrNull(cached)) {
+            return cached === null ? null : cached.slice(0, limit)
+        }
 
         try {
             const response = await this.client.octokit.rest.repos.getTopPaths({ owner, repo })
@@ -149,6 +160,13 @@ export class InsightsManager {
             this.client.setCache(cacheKey, result)
             return result.slice(0, limit)
         } catch (error) {
+            if (
+                error instanceof Error &&
+                'status' in error &&
+                (error.status === 403 || error.status === 404)
+            ) {
+                this.client.setCache(cacheKey, null)
+            }
             logger.error('Failed to get popular paths', {
                 module: 'GitHub',
                 error: error instanceof Error ? error.message : String(error),

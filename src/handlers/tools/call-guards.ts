@@ -21,6 +21,33 @@ import {
 import { applyArgInterceptions } from './arg-interceptions.js'
 import { assertToolFilterAllowsCall } from './dummy-filter-helpers.js'
 import { isRecord } from '../../utils/type-guards.js'
+import type { ProgressContext } from '../../utils/progress-utils.js'
+import { getRequestContext, requestContextStorage } from '../../utils/request-context.js'
+
+export function runWithProgressContext(
+    runTool: () => Promise<unknown>,
+    config: ToolHandlerConfig,
+    progress?: ProgressContext
+): Promise<unknown> {
+    if (progress === undefined) return runTool()
+    const existing = getRequestContext()
+    const needsProgress = existing?.progress !== progress
+    const needsRegistry =
+        config.projectRegistry !== undefined &&
+        (existing?.hasProjectRegistry !== true ||
+            existing.projectRegistry !== config.projectRegistry)
+    if (!needsProgress && !needsRegistry) return runTool()
+    return requestContextStorage.run(
+        {
+            ...(existing ?? {}),
+            ...(needsProgress ? { progress } : {}),
+            ...(needsRegistry
+                ? { hasProjectRegistry: true, projectRegistry: config.projectRegistry }
+                : {}),
+        },
+        runTool
+    )
+}
 
 export function applyToolHealingArgs(
     name: string,

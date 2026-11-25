@@ -8,7 +8,26 @@ import { insertAnchors } from './anchors.js'
 import { getEntryById, getEntriesByIds } from './crud-read.js'
 import { normalizeTag, performUpdateEntry } from './crud-update.js'
 import type { UpdateEntryInput } from './crud-update.js'
-import { buildEntryInsertPayload } from './crud-write-helpers.js'
+import { buildEntryInsertPayload, ENTRY_INSERT_COLUMNS } from './crud-write-helpers.js'
+
+function buildInsertEntrySql(extraColumns: readonly string[]): string {
+    const cols = [...ENTRY_INSERT_COLUMNS, ...extraColumns]
+    const placeholders = cols.map(() => '?').join(', ')
+    return `INSERT INTO memory_journal (${cols.join(', ')}) VALUES (${placeholders})`
+}
+
+const INSERT_SQL_BASE = buildInsertEntrySql([])
+const INSERT_SQL_AUTHOR = buildInsertEntrySql(['author'])
+const INSERT_SQL_ORIGIN = buildInsertEntrySql(['origin_personal_id'])
+const INSERT_SQL_AUTHOR_ORIGIN = buildInsertEntrySql(['author', 'origin_personal_id'])
+
+function getInsertEntrySql(columns: readonly string[]): string {
+    if (columns.length === ENTRY_INSERT_COLUMNS.length) return INSERT_SQL_BASE
+    if (columns.length === ENTRY_INSERT_COLUMNS.length + 2) return INSERT_SQL_AUTHOR_ORIGIN
+    return columns[ENTRY_INSERT_COLUMNS.length] === 'author'
+        ? INSERT_SQL_AUTHOR
+        : INSERT_SQL_ORIGIN
+}
 
 export type { UpdateEntryInput }
 
@@ -97,10 +116,7 @@ function insertEntryRow(context: EntriesSharedContext, input: CreateEntryInput):
 
     const doInsert = (): number => {
         const { columns, values } = buildEntryInsertPayload(context, input, timestamp)
-        const placeholders = columns.map(() => '?').join(', ')
-        const stmt = db.prepare(
-            `INSERT INTO memory_journal (${columns.join(', ')}) VALUES (${placeholders})`
-        )
+        const stmt = db.prepare(getInsertEntrySql(columns))
         const result = stmt.run(...values)
         const insertId = Number(result.lastInsertRowid)
 
@@ -114,7 +130,7 @@ function insertEntryRow(context: EntriesSharedContext, input: CreateEntryInput):
         return insertId
     }
 
-    return runImmediateWriteTx(db, doInsert)
+    return db.inTransaction ? doInsert() : runImmediateWriteTx(db, doInsert)
 }
 
 export function createEntry(context: EntriesSharedContext, input: CreateEntryInput): JournalEntry {

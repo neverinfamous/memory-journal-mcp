@@ -5,7 +5,7 @@ import type { Tag } from '../../types/index.js'
 import type { NativeConnectionManager } from './native-connection.js'
 import { effectiveWorkspace } from '../workspace-scope.js'
 import { TAG_ALIASES } from '../../types/entities.js'
-import { bucketInParams, runImmediateWriteTx, SCOPED_IN_PARAM_BUCKETS } from './row-helpers.js'
+import { bucketInParams, runImmediateWriteTx } from './row-helpers.js'
 
 const hasDeletedAtCache = new WeakMap<Database, boolean>()
 
@@ -93,7 +93,11 @@ export class TagsManager {
             }
         }
 
-        runImmediateWriteTx(this.db, runLink)
+        if (this.db.inTransaction) {
+            runLink()
+        } else {
+            runImmediateWriteTx(this.db, runLink)
+        }
     }
 
     getTagsForEntry(entryId: number): string[] {
@@ -209,12 +213,7 @@ export class TagsManager {
             }
             const targetTagId = this.ensureTargetTagId(sourceTagId, targetTag)
             const entriesUpdated = this.linkTargetTagToEntries(targetTagId, entryIds)
-            const sourceDeleted = this.detachSourceTag(
-                sourceTagId,
-                entryIds,
-                scopedWorkspace,
-                scopedProject
-            )
+            const sourceDeleted = this.detachSourceTag(sourceTagId, entryIds)
             return { entriesUpdated, sourceDeleted }
         })
 
@@ -316,36 +315,16 @@ export class TagsManager {
      * the source tag if no links remain. Returns whether the source tag was deleted.
      * A positive project number keeps the detach inside that project, including when workspace is '*'.
      */
-    private detachSourceTag(
-        sourceTagId: number,
-        entryIds: number[],
-        scopedWorkspace: string | undefined,
-        scopedProject: number | undefined
-    ): boolean {
+    private detachSourceTag(sourceTagId: number, entryIds: number[]): boolean {
         const db = this.db
         if (entryIds.length > 0) {
-            const scopeConds: string[] = []
-            const scopeParams: unknown[] = []
-            if (scopedWorkspace !== undefined && scopedWorkspace !== '*') {
-                scopeConds.push('workspace_id = ?')
-                scopeParams.push(scopedWorkspace)
-            }
-            if (scopedProject !== undefined) {
-                scopeConds.push('project_number = ?')
-                scopeParams.push(scopedProject)
-            }
-            const projectClause =
-                scopeConds.length > 0
-                    ? ` AND entry_id IN (SELECT id FROM memory_journal WHERE ${scopeConds.join(' AND ')})`
-                    : ''
-
             let totalDeleted = 0
-            for (const { placeholders, params } of bucketInParams(entryIds, SCOPED_IN_PARAM_BUCKETS)) {
+            for (const { placeholders, params } of bucketInParams(entryIds)) {
                 const delResult = db
                     .prepare(
-                        `DELETE FROM entry_tags WHERE tag_id = ? AND entry_id IN (${placeholders})${projectClause}`
+                        `DELETE FROM entry_tags WHERE tag_id = ? AND entry_id IN (${placeholders})`
                     )
-                    .run(sourceTagId, ...params, ...scopeParams)
+                    .run(sourceTagId, ...params)
                 totalDeleted += delResult.changes
             }
             db.prepare('UPDATE tags SET usage_count = MAX(0, usage_count - ?) WHERE id = ?').run(

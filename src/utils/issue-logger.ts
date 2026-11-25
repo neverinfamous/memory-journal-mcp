@@ -100,7 +100,7 @@ export function sanitizeIssueInput(
             const [k, v] = pair
             if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON' || typeof v === 'function') continue
             const safeKey = scrubAndTruncateIssueString(k, 256)
-            if (SENSITIVE_KEY_RE.test(k) || SENSITIVE_KEY_RE.test(safeKey)) {
+            if (SENSITIVE_KEY_RE.test(k) || (safeKey !== k && SENSITIVE_KEY_RE.test(safeKey))) {
                 clean[safeKey] = '[REDACTED]'
             } else {
                 clean[safeKey] = sanitizeIssueInput(v, depth + 1, seen, budget)
@@ -288,7 +288,10 @@ export function logAgentIssue(
             })
         }
     }
-    if (Buffer.byteLength(serialized, 'utf8') > MAX_ISSUE_LINE_BYTES) {
+    if (
+        serialized.length * 3 > MAX_ISSUE_LINE_BYTES &&
+        Buffer.byteLength(serialized, 'utf8') > MAX_ISSUE_LINE_BYTES
+    ) {
         serialized = JSON.stringify({
             timestamp: fullIssue.timestamp,
             level: fullIssue.level,

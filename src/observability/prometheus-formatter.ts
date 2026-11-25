@@ -241,7 +241,11 @@ export function formatPrometheusMetrics(
             { value: system.uptimeSeconds },
         ]),
         ...buildToolAndTokenBlocks(summary, metrics.getTokenBreakdown()),
-        ...buildUserAndLatencyBlocks(metrics.getUserBreakdown(), metrics.getLatencySummary(), includeUsers),
+        ...buildUserAndLatencyBlocks(
+            includeUsers ? metrics.getUserBreakdown() : {},
+            metrics.getLatencySummary(),
+            includeUsers
+        ),
     ]
 
     return blocks.filter((b) => b.length > 0).join('\n') + (blocks.length > 0 ? '' : '\n')

@@ -63,9 +63,10 @@ import {
     enforcePreHealingToolGuards,
     enforceToolInputElementBound,
     getEntryToResourceRewriteUri,
+    runWithProgressContext,
 } from './call-guards.js'
 import { getAuthContext } from '../../auth/auth-context.js'
-import { getRequestContext, requestContextStorage } from '../../utils/request-context.js'
+import { getRequestContext } from '../../utils/request-context.js'
 
 // Re-export for backward compatibility
 export type { ToolHandlerConfig }
@@ -387,9 +388,7 @@ export async function callTool(
             () => Promise.resolve(tool.handler(args)),
             name === 'restore_backup'
         )
-    const result = progress
-        ? await requestContextStorage.run({ ...(getRequestContext() ?? {}), progress }, runTool)
-        : await runTool()
+    const result = await runWithProgressContext(runTool, config, progress)
 
     injectProjectNames(result, config?.projectRegistry)
     return injectTokenEstimate(result)

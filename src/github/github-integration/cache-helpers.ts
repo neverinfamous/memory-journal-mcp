@@ -83,8 +83,16 @@ export function isCachedTrafficReferrers(val: unknown): val is TrafficReferrer[]
     return isRecordArray(val)
 }
 
+export function isCachedTrafficReferrersOrNull(val: unknown): val is TrafficReferrer[] | null {
+    return val === null || isRecordArray(val)
+}
+
 export function isCachedPopularPaths(val: unknown): val is PopularPath[] {
     return isRecordArray(val)
+}
+
+export function isCachedPopularPathsOrNull(val: unknown): val is PopularPath[] | null {
+    return val === null || isRecordArray(val)
 }
 
 export function isCachedRepoInfo(val: unknown): val is RepoInfo {

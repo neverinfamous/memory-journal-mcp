@@ -33,7 +33,11 @@ import { ValidationError } from '../types/errors.js'
 import { parseCanonicalPositiveInt } from '../utils/safe-positive-int.js'
 import type { AuditLogger } from './audit-logger.js'
 import type { AuditEntry } from './types.js'
-import { extractAuditScopeFromUri, matchesAuditFilters } from './audit-query-helpers.js'
+import {
+    compileAuditSearchFilters,
+    extractAuditScopeFromUri,
+    matchesAuditFilters,
+} from './audit-query-helpers.js'
 
 function parseAuditResourceQueryScope(
     uri: string,
@@ -99,8 +103,9 @@ async function fetchAuditEntries(
         const matched = await auditLogger.search(searchFilter)
         return [...matched].reverse()
     }
+    const compiledFilter = compileAuditSearchFilters(searchFilter)
     return (await auditLogger.recent(50)).filter((entry) =>
-        matchesAuditFilters(entry, searchFilter)
+        matchesAuditFilters(entry, compiledFilter)
     )
 }
 
@@ -170,7 +175,7 @@ function sanitizeAuditMapNode(
         if (rawKey === 'toJSON' || typeof mv === 'function') continue
         const safeKey = fenceNonCanonicalAuditId(rawKey)
         out[safeKey] =
-            SENSITIVE_KEY_RE.test(rawKey) || SENSITIVE_KEY_RE.test(safeKey)
+            SENSITIVE_KEY_RE.test(rawKey) || (safeKey !== rawKey && SENSITIVE_KEY_RE.test(safeKey))
                 ? '[REDACTED]'
                 : sanitizeAuditArgNode(mv, depth + 1, seen, budget)
     }
@@ -255,7 +260,7 @@ function sanitizeAuditArgNode(
             }
             const safeKey = fenceNonCanonicalAuditId(k)
             out[safeKey] =
-                SENSITIVE_KEY_RE.test(k) || SENSITIVE_KEY_RE.test(safeKey)
+                SENSITIVE_KEY_RE.test(k) || (safeKey !== k && SENSITIVE_KEY_RE.test(safeKey))
                     ? '[REDACTED]'
                     : sanitizeAuditArgNode(v, depth + 1, seen, budget)
         }

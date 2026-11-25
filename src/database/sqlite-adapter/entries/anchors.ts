@@ -48,11 +48,16 @@ export function insertAnchors(
         VALUES (?, ?, ?, ?, NULL)
     `)
 
-    runImmediateWriteTx(db, () => {
+    const runInsert = (): void => {
         for (const a of anchors) {
             stmt.run(entryId, a.anchorPath, a.anchorType, a.status ?? 'pending')
         }
-    })
+    }
+    if (db.inTransaction) {
+        runInsert()
+    } else {
+        runImmediateWriteTx(db, runInsert)
+    }
 }
 
 export function getAnchorsByEntryId(

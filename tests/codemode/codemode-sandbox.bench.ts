@@ -11,6 +11,7 @@ import {
     getOrCreateCodemodeBundle,
 } from '../../src/handlers/tools/codemode/singleton-state.js'
 import { callTool } from '../../src/handlers/tools/index.js'
+import { runWithAuthContext } from '../../src/auth/auth-context.js'
 import type { ToolContext } from '../../src/types/index.js'
 import { logger, type LogLevel } from '../../src/utils/logger.js'
 
@@ -83,16 +84,35 @@ beforeAll(async () => {
     if (!bundleProbe.journalApi) {
         throw new Error('Benchmark pre-flight failed for getOrCreateCodemodeBundle')
     }
-    const execProbe = (await callTool(
-        'mj_execute_code',
-        { code: 'return 1 + 1', workspace_id: 'bench-ws' },
-        db,
-        undefined,
-        undefined,
-        config
+    const execProbe = (await runWithAuthContext(
+        { authenticated: true, claims: { sub: 'bench-preflight-1', scopes: ['full'] }, scopes: ['full'] },
+        () =>
+            callTool(
+                'mj_execute_code',
+                { code: 'return 1 + 1', workspace_id: 'bench-ws' },
+                db,
+                undefined,
+                undefined,
+                config
+            )
     )) as { success?: boolean; result?: unknown; error?: unknown }
     if (execProbe.success !== true || execProbe.result !== 2) {
         throw new Error(`Benchmark pre-flight failed for mj_execute_code: ${JSON.stringify(execProbe)}`)
+    }
+    const rpcProbe = (await runWithAuthContext(
+        { authenticated: true, claims: { sub: 'bench-preflight-2', scopes: ['full'] }, scopes: ['full'] },
+        () =>
+            callTool(
+                'mj_execute_code',
+                { code: CLEAN_SCRIPT, workspace_id: 'bench-ws' },
+                db,
+                undefined,
+                undefined,
+                config
+            )
+    )) as { success?: boolean; result?: unknown; error?: unknown }
+    if (rpcProbe.success !== true || rpcProbe.result !== 5) {
+        throw new Error(`Benchmark pre-flight failed for mj_execute_code RPC: ${JSON.stringify(rpcProbe)}`)
     }
 })
 
@@ -136,27 +156,43 @@ test('getOrCreateCodemodeBundle (warm cache hit)', async ({ bench }) => {
 })
 
 test('callTool mj_execute_code (warm worker scalar)', async ({ bench }) => {
+    let scalarIter = 0
     await bench('callTool mj_execute_code (warm worker scalar)', async () => {
-        await callTool(
-            'mj_execute_code',
-            { code: 'return 1 + 1', workspace_id: 'bench-ws' },
-            db,
-            undefined,
-            undefined,
-            config
-        )
+        const res = (await runWithAuthContext(
+            { authenticated: true, claims: { sub: `bench-scalar-${String(++scalarIter)}`, scopes: ['full'] }, scopes: ['full'] },
+            () =>
+                callTool(
+                    'mj_execute_code',
+                    { code: 'return 1 + 1', workspace_id: 'bench-ws' },
+                    db,
+                    undefined,
+                    undefined,
+                    config
+                )
+        )) as { success?: boolean; error?: unknown }
+        if (res.success !== true) {
+            throw new Error(`Scalar bench failed: ${JSON.stringify(res)}`)
+        }
     }).run()
 })
 
 test('callTool mj_execute_code (warm worker RPC)', async ({ bench }) => {
+    let rpcIter = 0
     await bench('callTool mj_execute_code (warm worker RPC)', async () => {
-        await callTool(
-            'mj_execute_code',
-            { code: CLEAN_SCRIPT, workspace_id: 'bench-ws' },
-            db,
-            undefined,
-            undefined,
-            config
-        )
+        const res = (await runWithAuthContext(
+            { authenticated: true, claims: { sub: `bench-rpc-${String(++rpcIter)}`, scopes: ['full'] }, scopes: ['full'] },
+            () =>
+                callTool(
+                    'mj_execute_code',
+                    { code: CLEAN_SCRIPT, workspace_id: 'bench-ws' },
+                    db,
+                    undefined,
+                    undefined,
+                    config
+                )
+        )) as { success?: boolean; error?: unknown }
+        if (res.success !== true) {
+            throw new Error(`RPC bench failed: ${JSON.stringify(res)}`)
+        }
     }).run()
 })

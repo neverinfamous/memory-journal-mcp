@@ -86,6 +86,21 @@ function isAllowedTeamGlobal(name: string): boolean {
     return name.startsWith('team_') || /^team[A-Z]/.test(name)
 }
 
+const TEAM_GLOBAL_METHODS_CACHE = new WeakMap<readonly unknown[], readonly string[]>()
+
+function getTeamGlobalMethods(lazyNames: readonly unknown[]): readonly string[] {
+    const cached = TEAM_GLOBAL_METHODS_CACHE.get(lazyNames)
+    if (cached !== undefined) return cached
+    const filtered: string[] = []
+    for (const groupMethod of lazyNames) {
+        if (typeof groupMethod === 'string' && isAllowedTeamGlobal(groupMethod)) {
+            filtered.push(groupMethod)
+        }
+    }
+    TEAM_GLOBAL_METHODS_CACHE.set(lazyNames, filtered)
+    return filtered
+}
+
 function exposeApiMethodsOnSandbox(
     sandbox: Record<string, unknown>,
     mjApi: Record<string, unknown>
@@ -96,9 +111,9 @@ function exposeApiMethodsOnSandbox(
         const isTeamGroup = key === 'team'
         const lazyNames = Reflect.get(val, LAZY_GROUP_METHOD_NAMES) as unknown
         if (Array.isArray(lazyNames)) {
-            for (const groupMethod of lazyNames) {
+            const namesToExpose = isTeamGroup ? getTeamGlobalMethods(lazyNames) : lazyNames
+            for (const groupMethod of namesToExpose) {
                 if (typeof groupMethod !== 'string' || groupMethod in sandbox) continue
-                if (isTeamGroup && !isAllowedTeamGlobal(groupMethod)) continue
                 let resolved: unknown
                 let hasResolved = false
                 Object.defineProperty(sandbox, groupMethod, {

@@ -176,18 +176,22 @@ function hydratePersonalSemanticEntries(
             resolvedById.set(result.entryId, hydrated)
         }
     }
-    const missingTagIds = Array.from(resolvedById.values())
-        .filter((entry) => !Array.isArray(entry.tags))
-        .map((entry) => entry.id)
-    if (
-        missingTagIds.length > 0 &&
-        ((input.tags !== undefined && input.tags.length > 0) ||
-            (input.exclude_tags !== undefined && input.exclude_tags.length > 0))
-    ) {
-        const tagsMap = db.getTagsForEntries(missingTagIds)
-        for (const id of missingTagIds) {
-            const entry = resolvedById.get(id)
-            if (entry) entry.tags = tagsMap.get(entry.id) ?? []
+    const hasTagFilters =
+        (input.tags !== undefined && input.tags.length > 0) ||
+        (input.exclude_tags !== undefined && input.exclude_tags.length > 0)
+    if (hasTagFilters) {
+        const missingTagIds: number[] = []
+        for (const entry of resolvedById.values()) {
+            if (!Array.isArray(entry.tags)) {
+                missingTagIds.push(entry.id)
+            }
+        }
+        if (missingTagIds.length > 0) {
+            const tagsMap = db.getTagsForEntries(missingTagIds)
+            for (const id of missingTagIds) {
+                const entry = resolvedById.get(id)
+                if (entry) entry.tags = tagsMap.get(entry.id) ?? []
+            }
         }
     }
     const entries: EntryWithSource[] = []

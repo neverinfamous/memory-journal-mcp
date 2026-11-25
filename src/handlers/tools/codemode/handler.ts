@@ -3,7 +3,7 @@ import { logger } from '../../../utils/logger.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { sanitizeErrorForLogging } from '../../../utils/security-utils.js'
 import { getRequestContext, requestContextStorage } from '../../../utils/request-context.js'
-import { runWithAuthContext, getAuthContext } from '../../../auth/auth-context.js'
+import { getAuthContext } from '../../../auth/auth-context.js'
 import { ConfigurationError } from '../../../types/errors.js'
 import { loadProjectRegistryFromConfig } from '../../../utils/workspace-resolver.js'
 import {
@@ -86,32 +86,26 @@ function runWithScopedRegistry<T>(
 
 async function runSandboxWithAutonomousRecovery(opts: RecoveryRunOptions): Promise<SandboxResult | undefined> {
     let execResult: SandboxResult | undefined
-    const authCtx = getAuthContext()
     const reqCtx = getRequestContext()
     const effectiveUseTestDb = opts.useTestDb || reqCtx?.useTestDb === true
-    const nextRequestContext = {
-        ...(reqCtx ?? {}),
-        ...(effectiveUseTestDb ? { useTestDb: true } : {}),
-        ...(opts.sessionId !== undefined && opts.sessionId !== '' ? { sessionId: opts.sessionId } : {}),
-    }
+    const hasSessionId = opts.sessionId !== undefined && opts.sessionId !== ''
+    const needsTestDbCtx = effectiveUseTestDb && reqCtx?.useTestDb !== true
+    const needsSessCtx = hasSessionId && reqCtx?.sessionId !== opts.sessionId
 
     const runSandbox = async (codeToRun: string): Promise<void> => {
         opts.resetMutated()
-        const executePool = async (): Promise<void> => {
-            execResult = await opts.pool.execute(
-                codeToRun, opts.apiBindings, opts.schemas, opts.timeoutMs,
-                opts.userContext, opts.isSandboxReadonly, opts.requestedMaxResultSize,
-                {
-                    dryRunMode: opts.isDryRun,
-                    useTestDbMode: effectiveUseTestDb,
-                    maxToolInputElements: opts.maxToolInputElements,
-                }
-            )
-        }
-        await (authCtx !== undefined ? runWithAuthContext(authCtx, executePool) : executePool())
+        execResult = await opts.pool.execute(
+            codeToRun, opts.apiBindings, opts.schemas, opts.timeoutMs,
+            opts.userContext, opts.isSandboxReadonly, opts.requestedMaxResultSize,
+            {
+                dryRunMode: opts.isDryRun,
+                useTestDbMode: effectiveUseTestDb,
+                maxToolInputElements: opts.maxToolInputElements,
+            }
+        )
     }
 
-    await requestContextStorage.run(nextRequestContext, async () => {
+    const executeAndRecover = async (): Promise<void> => {
         await runSandbox(opts.executionCode)
         if (opts.getMutated() || !opts.healingEnabled || !execResult || execResult.success || typeof execResult.error !== 'string') return
         if (!isRecoverableSyntaxError(execResult.error)) return
@@ -137,7 +131,18 @@ async function runSandboxWithAutonomousRecovery(opts: RecoveryRunOptions): Promi
             recoveredBytes: Buffer.byteLength(recoveredCode, 'utf-8'),
         })
         await runSandbox(recoveredCode)
-    })
+    }
+
+    if (needsTestDbCtx || needsSessCtx) {
+        const nextRequestContext = {
+            ...(reqCtx ?? {}),
+            ...(effectiveUseTestDb ? { useTestDb: true } : {}),
+            ...(hasSessionId ? { sessionId: opts.sessionId } : {}),
+        }
+        await requestContextStorage.run(nextRequestContext, executeAndRecover)
+    } else {
+        await executeAndRecover()
+    }
     return execResult
 }
 

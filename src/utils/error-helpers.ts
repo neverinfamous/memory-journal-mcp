@@ -47,7 +47,7 @@ function scrubObjectRecord(
             }
             const safeKey = sanitizeErrorForLogging(k)
             out[safeKey] =
-                SENSITIVE_KEY_RE.test(k) || SENSITIVE_KEY_RE.test(safeKey)
+                SENSITIVE_KEY_RE.test(k) || (safeKey !== k && SENSITIVE_KEY_RE.test(safeKey))
                     ? '[REDACTED]'
                     : scrubDetailsValue(v, depth + 1, seen)
         }
