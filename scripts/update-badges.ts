@@ -272,8 +272,8 @@ export function loadBadgeMetrics(options: LoadBadgeMetricsOptions = {}): BadgeMe
     const includeCoverage = !e2eOnly || coverageOnly
     const includeE2e = !coverageOnly || e2eOnly
 
-    const summaryPath = path.join(rootDir, '.test-output/coverage/coverage-summary.json')
-    const playwrightPath = path.join(rootDir, '.test-output/playwright-results.json')
+    const summaryPath = path.join(rootDir, '.test-output', 'coverage', 'coverage-summary.json')
+    const playwrightPath = path.join(rootDir, '.test-output', 'playwright-results.json')
 
     let linesPct = 0
     let coverageColor = 'red'
@@ -285,6 +285,7 @@ export function loadBadgeMetrics(options: LoadBadgeMetricsOptions = {}): BadgeMe
             linesPct = summary.total.lines.pct
             coverageColor = getBadgeColor(linesPct)
             hasCoverage = true
+            console.log(`Coverage summary: ${String(linesPct)}% (${coverageColor})`)
         } else {
             console.warn(`Coverage summary not found at ${summaryPath}`)
         }
@@ -310,6 +311,9 @@ export function loadBadgeMetrics(options: LoadBadgeMetricsOptions = {}): BadgeMe
                 e2ePassing = pw.stats.expected
                 e2eSkipped = pw.stats.skipped
                 hasE2e = true
+                console.log(
+                    `Playwright E2E summary: ${String(e2ePassing)} passing, ${String(e2eSkipped)} skipped`
+                )
             }
         } else {
             console.warn(`Playwright results not found at ${playwrightPath}`)

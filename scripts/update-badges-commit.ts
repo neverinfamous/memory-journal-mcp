@@ -2,8 +2,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 
-const LINE_SPLIT_RE = /\r?\n/
-
 export interface CommitInvocation {
     command: string
     args: string[]
@@ -118,7 +116,7 @@ function defaultExecRunner(cmd: string, args: readonly string[], cwd: string): v
 }
 
 export function autoCommitDirtyBadgeFiles(
-    filesToUpdate: readonly string[],
+    _filesToUpdate: readonly string[],
     updatedFiles: readonly string[],
     rootDir: string,
     env: NodeJS.ProcessEnv,
@@ -126,6 +124,7 @@ export function autoCommitDirtyBadgeFiles(
 ): boolean {
     const ghActions = env['GITHUB_ACTIONS']
     if (ghActions !== undefined && ghActions.length > 0) return true
+    if (updatedFiles.length === 0) return true
 
     const commitScript = path.join(rootDir, 'scripts', 'commit.ts')
     const commitScriptStat = fs.lstatSync(commitScript, { throwIfNoEntry: false })
@@ -137,33 +136,7 @@ export function autoCommitDirtyBadgeFiles(
         return true
     }
 
-    const updatedSet = new Set(updatedFiles)
-    const remaining = filesToUpdate.filter((file) => !updatedSet.has(file))
-    const gitModified = new Set<string>()
-    if (remaining.length > 0) {
-        try {
-            const diff = execFileSync('git', ['ls-files', '-m', '--', ...remaining], {
-                cwd: rootDir,
-                encoding: 'utf-8',
-                stdio: ['ignore', 'pipe', 'pipe'],
-                windowsHide: true,
-            }).trim()
-            for (const line of diff.split(LINE_SPLIT_RE)) {
-                const trimmed = line.trim()
-                if (trimmed.length > 0) gitModified.add(trimmed.replaceAll('\\', '/'))
-            }
-        } catch (error: unknown) {
-            console.error(
-                'git ls-files failed for badge files:',
-                error instanceof Error ? error.message : String(error)
-            )
-        }
-    }
-
-    const dirtyFiles = filesToUpdate.filter(
-        (file) => updatedSet.has(file) || gitModified.has(file.replaceAll('\\', '/'))
-    )
-    if (dirtyFiles.length === 0) return true
+    const dirtyFiles = [...updatedFiles]
 
     console.log(`\nAuto-committing badge updates for: ${dirtyFiles.join(', ')}`)
     const inv = buildCommitInvocation(rootDir, dirtyFiles)

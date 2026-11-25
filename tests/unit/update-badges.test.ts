@@ -406,6 +406,14 @@ describe('update-badges script helpers', () => {
                 expect(updateBadges({ rootDir: tempDir, argv: ['--coverage-only', '--no-commit'], execFn })).toBe(0)
                 expect(execFn).not.toHaveBeenCalled()
                 expect(fs.readFileSync(path.join(tempDir, 'README.md'), 'utf8')).toContain('Coverage-96%25-brightgreen.svg')
+                expect(logSpy.mock.calls.map((c) => c[0])).toContain('Coverage summary: 96% (brightgreen)')
+
+                // Subsequent run with identical metrics skips commit even without --no-commit
+                logSpy.mockClear()
+                expect(updateBadges({ rootDir: tempDir, argv: ['--coverage-only'], execFn })).toBe(0)
+                expect(execFn).not.toHaveBeenCalled()
+                expect(logSpy.mock.calls.map((c) => c[0])).toContain('Coverage summary: 96% (brightgreen)')
+
                 expect(updateBadges({ rootDir: tempDir, argv: ['--bad'] })).toBe(1)
                 expect(process.exitCode).toBe(1)
             } finally {
