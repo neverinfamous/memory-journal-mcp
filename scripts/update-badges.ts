@@ -43,7 +43,7 @@ function applyCoverageBadge(
   }
   console.warn(`Could not find anchor to insert coverage badge in ${file}`);
   if (process.env['GITHUB_ACTIONS'] || process.argv.includes("--strict")) {
-    process.exit(1);
+    throw new Error(`Strict mode active: could not find anchor to insert coverage badge in ${file}.`);
   }
   return { content, changed: false };
 }
@@ -142,7 +142,17 @@ export function isPartialPlaywrightRun(
   return totalSpecs > 0 && pw.suites.length < totalSpecs;
 }
 
+const MAX_BADGE_JSON_BYTES = 5 * 1024 * 1024;
+
 function readOptionalJsonFile(filePath: string): string | null {
+  const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
+  if (st === undefined) return null;
+  if (st.isSymbolicLink() || !st.isFile()) {
+    throw new Error(`Refusing to read symlink or non-regular JSON file: ${filePath}`);
+  }
+  if (st.size > MAX_BADGE_JSON_BYTES) {
+    throw new Error(`Refusing to read oversized JSON file (${String(st.size)} bytes): ${filePath}`);
+  }
   try {
     const raw = fs.readFileSync(filePath, "utf-8");
     return raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
@@ -426,16 +436,14 @@ function autoCommitDirtyBadgeFiles(
   const entryScript = inv.args[0] ?? "";
   const entryStat = fs.lstatSync(entryScript, { throwIfNoEntry: false });
   if (entryStat === undefined || entryStat.isSymbolicLink() || !entryStat.isFile()) {
-    console.error(`Failed to auto-commit badge updates: commit entrypoint not found at ${entryScript}`);
-    process.exit(1);
+    throw new Error(`Failed to auto-commit badge updates: commit entrypoint not found at ${entryScript}`);
   }
 
   try {
     execFileSync(inv.command, inv.args, { stdio: "inherit", cwd: rootDir, windowsHide: true });
     console.log("Successfully auto-committed badge updates.");
   } catch (err: unknown) {
-    console.error("Failed to auto-commit badge updates:", err instanceof Error ? err.message : String(err));
-    process.exit(1);
+    throw new Error(`Failed to auto-commit badge updates: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
   }
 }
 

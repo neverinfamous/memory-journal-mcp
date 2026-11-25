@@ -86,27 +86,38 @@ function getCandidateRegistryPaths(cwd: string): string[] {
   }
 }
 
+function findBestEntryMatchLen(
+  entry: NormalizedRegistryEntry,
+  candidatePaths: readonly string[]
+): number {
+  const entryPaths =
+    entry.canonicalNormalizedPath !== undefined
+      ? [entry.normalizedPath, entry.canonicalNormalizedPath]
+      : [entry.normalizedPath];
+  let bestLen = -1;
+  for (const cwdPath of candidatePaths) {
+    for (const entryPath of entryPaths) {
+      if ((cwdPath === entryPath || cwdPath.startsWith(`${entryPath}/`)) && entryPath.length > bestLen) {
+        bestLen = entryPath.length;
+      }
+    }
+  }
+  return bestLen;
+}
+
 function findLongestRegistryPathMatch(
   entries: readonly NormalizedRegistryEntry[],
   candidatePaths: readonly string[]
 ): { workspaceId: string; projectNumber?: number; matchLen: number } | undefined {
   let best: { workspaceId: string; projectNumber?: number; matchLen: number } | undefined;
   for (const entry of entries) {
-    const entryPaths =
-      entry.canonicalNormalizedPath !== undefined
-        ? [entry.normalizedPath, entry.canonicalNormalizedPath]
-        : [entry.normalizedPath];
-    for (const cwdPath of candidatePaths) {
-      for (const entryPath of entryPaths) {
-        const isMatch = cwdPath === entryPath || cwdPath.startsWith(`${entryPath}/`);
-        if (isMatch && (best === undefined || entryPath.length > best.matchLen)) {
-          best = {
-            workspaceId: entry.workspaceId,
-            ...(entry.projectNumber !== undefined ? { projectNumber: entry.projectNumber } : {}),
-            matchLen: entryPath.length,
-          };
-        }
-      }
+    const matchLen = findBestEntryMatchLen(entry, candidatePaths);
+    if (matchLen !== -1 && (best === undefined || matchLen > best.matchLen)) {
+      best = {
+        workspaceId: entry.workspaceId,
+        ...(entry.projectNumber !== undefined ? { projectNumber: entry.projectNumber } : {}),
+        matchLen,
+      };
     }
   }
   return best;
@@ -386,9 +397,10 @@ export async function createJournalEntry(
       committedFiles,
       resolved
     );
+    const safeShaStem = COMMIT_SHA_RE.test(sha) ? sha.slice(0, 12) : 'commit';
     const { dirPath: journalDir, filePath: journalFile } = createPrivateTempFile(
       JOURNAL_PREFIX,
-      `${sha.slice(0, 12)}.md`,
+      `${safeShaStem}.md`,
       journalContent
     );
 

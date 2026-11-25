@@ -97,6 +97,12 @@ export function isSecondExistingTargetOnly(
   first: string, second: string, cwd?: string, cache?: Map<string, 'dir' | 'file' | 'none'>,
 ): boolean {
   try {
+    if (
+      isGlobPathArg(second, cwd, cache)
+      && (second.includes('/') || second.includes('\\') || /\.[a-zA-Z0-9_-]{1,6}$/.test(second))
+    ) {
+      return true;
+    }
     const baseDir = cwd !== undefined && cwd.length > 0 ? path.resolve(cwd) : process.cwd();
     const resolvedFirst = path.resolve(baseDir, first);
     const resolvedSecond = path.resolve(baseDir, second);

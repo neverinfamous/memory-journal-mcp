@@ -243,17 +243,18 @@ function packageUsesTsxCommitScript(projectDir: string): boolean {
 const PM_COMMIT_DIR_VALUE_FLAGS: ReadonlySet<string> = new Set(['--dir', '-C', '--cwd', '--prefix']);
 const PM_COMMIT_VALUE_FLAGS: ReadonlySet<string> = new Set(['--config', '-c', '--userconfig']);
 const PM_COMMIT_ABORT_FLAGS: ReadonlySet<string> = new Set([
-  '--filter', '-F', '-p', '--package',
+  '--filter', '--filter-prod', '-F', '-p', '--package',
   '--help', '-h', '--version', '-v',
   '-r', '--recursive', '-w', '--workspace', '--workspaces', '--workspace-root',
 ]);
 const PM_COMMIT_ABORT_PREFIXES: readonly string[] = [
-  '--filter=', '--package=', '--workspace=', '-F', '-p',
+  '--filter=', '--filter-prod=', '--package=', '--workspace=', '-F', '-p',
 ];
 const PM_COMMIT_DIR_EQ_RE = /^(?:--dir|--cwd|--prefix|-C)=(.*)$/;
 const COMMIT_VALUE_FLAGS_WITH_NEXT: ReadonlySet<string> = new Set([
-  '-m', '--msg', '--history', '--category', '--impact', '--confidence', '--validation',
-  '--cwd', '--journal-project', '--session-id', '--tags', '--significance', '--relate', '--add',
+  '-m', '--msg', '--message', '--history', '--history-file', '--category',
+  '--impact', '--confidence', '--trust', '--validation', '--cwd',
+  '--journal-project', '--session-id', '--tags', '--tag', '--significance', '--relate', '--add',
 ]);
 
 function findCommitTargetStart(args: readonly string[]): { idx: number; hasDirFlag: boolean } | null {
@@ -308,7 +309,7 @@ export function tryAccelerateCompiledCommitScript(
   args: string[],
   projectDir: string,
   target?: string
-): { compiledPath: string; remainingArgs: string[] } | null {
+): { compiledPath: string; remainingArgs: string[]; hasDirFlag: boolean } | null {
   if (target === 'wsl2') return null;
   const start = findCommitTargetStart(args);
   if (start === null) return null;
@@ -324,6 +325,7 @@ export function tryAccelerateCompiledCommitScript(
       return {
         compiledPath,
         remainingArgs: appendCwdIfDirFlagStripped(unwrapped, start.hasDirFlag, projectDir),
+        hasDirFlag: start.hasDirFlag,
       };
     }
   }
@@ -348,5 +350,6 @@ export function tryAccelerateCompiledCommitScript(
   return {
     compiledPath,
     remainingArgs: appendCwdIfDirFlagStripped(args.slice(tsxIdx + 2), start.hasDirFlag, projectDir),
+    hasDirFlag: start.hasDirFlag,
   };
 }

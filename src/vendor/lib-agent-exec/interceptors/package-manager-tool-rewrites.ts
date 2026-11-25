@@ -57,6 +57,11 @@ export function tryAccelerateCommitForPm(
   if (cmdBasename.startsWith('bun')) return false;
   const accelerated = tryAccelerateCompiledCommitScript(args, projectDir, ctx.payload.target);
   if (accelerated === null) return false;
+  if (accelerated.hasDirFlag) {
+    ctx.payload.cwd = process.platform === 'win32' && PM_TOOL_MNT_DRIVE_RE.test(projectDir)
+      ? convertToWindowsPath(projectDir)
+      : projectDir;
+  }
   const nodeCmd = process.platform === 'win32' && ctx.payload.target !== 'wsl2' ? 'node.exe' : 'node';
   ctx.cmdBasename = nodeCmd;
   args.splice(0, args.length, accelerated.compiledPath, ...accelerated.remainingArgs);

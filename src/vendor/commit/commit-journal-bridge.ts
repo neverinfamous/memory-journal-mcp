@@ -5,24 +5,14 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import {
-  getDefaultConfigPath,
-  normalizeRegistryPath,
-  readMemoryJournalRegistry,
-  readNormalizedMemoryJournalRegistry,
-  type NormalizedRegistryEntry,
-  type ProjectRegistry,
-  type ProjectRegistryEntry,
+  getDefaultConfigPath, normalizeRegistryPath, readMemoryJournalRegistry, readNormalizedMemoryJournalRegistry,
+  type NormalizedRegistryEntry, type ProjectRegistry, type ProjectRegistryEntry,
 } from './commit-journal-config.js';
 import { redactSensitiveText } from './commit-security.js';
 
 export {
-  getDefaultConfigPath,
-  normalizeRegistryPath,
-  readMemoryJournalRegistry,
-  readNormalizedMemoryJournalRegistry,
-  type NormalizedRegistryEntry,
-  type ProjectRegistry,
-  type ProjectRegistryEntry,
+  getDefaultConfigPath, normalizeRegistryPath, readMemoryJournalRegistry, readNormalizedMemoryJournalRegistry,
+  type NormalizedRegistryEntry, type ProjectRegistry, type ProjectRegistryEntry,
 };
 
 const packageJsonNameSchema = z.object({
@@ -247,14 +237,18 @@ function tryRealpath(p: string): string | null {
   }
 }
 
-function isContainedInRealDir(targetPath: string, baseDir: string): boolean {
-  const realBase = tryRealpath(baseDir);
-  const realTarget = tryRealpath(targetPath);
-  if (realBase === null || realTarget === null) return false;
+function isPathWithinRealDir(realTarget: string, realBase: string): boolean {
   const foldBase = process.platform === 'win32' ? realBase.toLowerCase() : realBase;
   const foldTarget = process.platform === 'win32' ? realTarget.toLowerCase() : realTarget;
   const rel = path.relative(foldBase, foldTarget);
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+function isContainedInRealDir(targetPath: string, baseDir: string): boolean {
+  const realBase = tryRealpath(baseDir);
+  const realTarget = tryRealpath(targetPath);
+  if (realBase === null || realTarget === null) return false;
+  return isPathWithinRealDir(realTarget, realBase);
 }
 
 export function resolveInProcessEntryModule(
@@ -269,17 +263,28 @@ export function resolveInProcessEntryModule(
   }
   const distDir = path.dirname(cliScriptPath);
   const pkgDir = path.dirname(distDir);
-  if (!isTrustedPackageCli(cliScriptPath, pkgDir)) {
+  if (
+    !isRegularNonSymlinkFile(cliScriptPath) ||
+    !isNonSymlinkDir(distDir) ||
+    !isMemoryJournalPackageDir(pkgDir)
+  ) {
     return null;
   }
   const cliDir = path.join(distDir, 'cli');
   const commandsDir = path.join(cliDir, 'commands');
   const candidate = path.join(commandsDir, 'entry.js');
-  return isRegularNonSymlinkFile(candidate) &&
-    isNonSymlinkDir(cliDir) &&
-    isNonSymlinkDir(commandsDir) &&
-    isContainedInRealDir(candidate, distDir) &&
-    isContainedInRealDir(candidate, pkgDir)
+  if (!isRegularNonSymlinkFile(candidate) || !isNonSymlinkDir(cliDir) || !isNonSymlinkDir(commandsDir)) {
+    return null;
+  }
+  const realPkgDir = tryRealpath(pkgDir);
+  const realDistDir = tryRealpath(distDir);
+  const realCandidate = tryRealpath(candidate);
+  if (realPkgDir === null || realDistDir === null || realCandidate === null) {
+    return null;
+  }
+  return isPathWithinRealDir(realDistDir, realPkgDir) &&
+    isPathWithinRealDir(realCandidate, realDistDir) &&
+    isPathWithinRealDir(realCandidate, realPkgDir)
     ? candidate
     : null;
 }

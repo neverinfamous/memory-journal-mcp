@@ -21,6 +21,7 @@ const GIT_SUBCMD_VALUE_FLAGS = new Set([
   '--format', '--pretty', '-n', '--max-count', '-c', '--config', '-b', '-B',
   '-C', '--reuse-message', '--reedit-message', '--fixup', '--squash',
   '-t', '--template', '--cleanup', '--trailer', '--pathspec-from-file',
+  '-U', '--unified', '--inter-hunk-context',
 ]);
 
 const GIT_TOP_LONG_VALUE_FLAGS: readonly string[] = [...GIT_VALUE_FLAGS].filter((f) => f.startsWith('--'));
@@ -28,10 +29,13 @@ const GIT_SUBCMD_LONG_VALUE_FLAGS: readonly string[] = [...GIT_SUBCMD_VALUE_FLAG
 
 function isLongValueFlagPrefix(arg: string, longFlags: readonly string[]): boolean {
   if (!arg.startsWith('--') || arg.includes('=') || arg.length < 3) return false;
-  return longFlags.some((flag) => flag.startsWith(arg));
+  return longFlags.some((flag) => {
+    if (flag === '--inter-hunk-context' && !arg.startsWith('--inter-')) return false;
+    return flag.startsWith(arg);
+  });
 }
 
-const SUBCMD_SHORT_VALUE_CLUSTER_RE = /^-[a-zA-Z]*[mFCct]$/;
+const SUBCMD_SHORT_VALUE_CLUSTER_RE = /^-[a-zA-Z]*[mFCctU]$/;
 const DANGEROUS_GIT_CONFIG_RE = /^(?:alias\.|core\.hookspath$|core\.fsmonitor$|core\.sshcommand$|core\.gitproxy$|core\.alternaterefscommand$|core\.askpass$|core\.editor$|sequence\.editor$|credential\.(?:.+\.)?helper$|core\.pager$|pager\.|diff\.external$|diff\..+\.(?:command|textconv)$|merge\..+\.driver$|uploadpack\.|remote\..+\.(?:uploadpack|receivepack)$|protocol\.ext\.allow$|include\.path$|includeif\..+\.path$|filter\..+\.(?:clean|smudge|process)$|gpg\.(?:.+\.)?program$)/i;
 
 function stripWrappingQuotes(token: string): string {

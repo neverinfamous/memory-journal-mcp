@@ -376,9 +376,9 @@ function injectDiffPathSeparator(
   knownPath: (value: string) => boolean,
   subcmdIdx = -1,
 ): void {
-  if (cmd !== 'diff' || ctx.args.includes('--')) return;
-  const diffIdx = subcmdIdx !== -1 ? subcmdIdx : ctx.args.indexOf('diff');
-  const startIdx = diffIdx !== -1 ? diffIdx + 1 : 0;
+  if ((cmd !== 'diff' && cmd !== 'show') || ctx.args.includes('--')) return;
+  const cmdIdx = subcmdIdx !== -1 ? subcmdIdx : ctx.args.indexOf(cmd);
+  const startIdx = cmdIdx !== -1 ? cmdIdx + 1 : 0;
   const posItems: Array<{ idx: number; arg: string }> = [];
   for (let i = startIdx; i < ctx.args.length; i++) {
     const arg = ctx.args[i];
@@ -391,7 +391,7 @@ function injectDiffPathSeparator(
   let firstTrailingPathPos = posItems.length;
   while (firstTrailingPathPos > 0) {
     const item = posItems[firstTrailingPathPos - 1];
-    if (item === undefined || !knownPath(item.arg)) break;
+    if (item === undefined || (item.arg.includes(':') && !WIN_DRIVE_COLON_RE.test(item.arg)) || !knownPath(item.arg)) break;
     firstTrailingPathPos--;
   }
   if (firstTrailingPathPos === posItems.length || firstTrailingPathPos === 0) return;
@@ -399,7 +399,7 @@ function injectDiffPathSeparator(
   if (insertAt === undefined) return;
   ctx.args.splice(insertAt, 0, '--');
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Auto-injecting '--' before file path in 'git diff' to prevent ambiguous argument error... (Frictionless Recovery)`);
+  console.error(`\n   🛠️ AUTONOMOUS HEALING: Auto-injecting '--' before file path in 'git ${cmd}' to prevent ambiguous argument error... (Frictionless Recovery)`);
 }
 
 export function rewriteGitInspection(
@@ -408,7 +408,7 @@ export function rewriteGitInspection(
   if (cmd === 'diff' && args.includes('--no-index')) return;
   const subcmdIdx = findGitSubcommandIndex(args, cmd);
   if (hasCustomGitTreeFlags(args, subcmdIdx)) return;
-  if (ctx.payload.target === 'wsl2' && (cmd !== 'diff' || args.includes('--'))) return;
+  if (ctx.payload.target === 'wsl2' && ((cmd !== 'diff' && cmd !== 'show') || args.includes('--'))) return;
   const cwd = ctx.payload.cwd || ctx.cwd || process.cwd();
   const scriptCandidate = resolveHistoryScript(targetCwd, rawCwd, cwd);
   let probeCwdChecked = false;
@@ -427,7 +427,7 @@ export function rewriteGitInspection(
     return resolved;
   };
   if (scriptCandidate === null) { injectDiffPathSeparator(ctx, cmd, knownPath, subcmdIdx); return; }
-  if (shouldLeaveNative(cmd, args, subcmdIdx, ctx, knownPath)) return;
+  if (shouldLeaveNative(cmd, args, subcmdIdx, ctx, knownPath)) { injectDiffPathSeparator(ctx, cmd, knownPath, subcmdIdx); return; }
   if (process.platform === 'win32') ctx.payload.target = 'windows';
   if (cmd === 'status') { rewriteStatus(ctx, scriptCandidate, targetCwd, explicitCwd); return; }
   seedHistoryArgs(ctx, cmd, scriptCandidate, targetCwd, explicitCwd);

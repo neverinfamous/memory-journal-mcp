@@ -140,6 +140,20 @@ export function createPrivateTempFile(
   filename: string,
   content: string
 ): { dirPath: string; filePath: string } {
+  if (prefix.includes('\0') || prefix.includes('/') || prefix.includes('\\') || prefix.includes('..')) {
+    throw new Error('Unsafe temp prefix: path separators and traversal segments are not allowed.');
+  }
+  if (
+    filename.length === 0 ||
+    filename === '.' ||
+    filename === '..' ||
+    filename.includes('/') ||
+    filename.includes('\\') ||
+    path.basename(filename) !== filename
+  ) {
+    throw new Error('Unsafe temp filename: must be a single path segment without separators.');
+  }
+  assertSafeCliPath(filename, 'temp filename');
   const dirPath = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   try {
     fs.chmodSync(dirPath, 0o700);

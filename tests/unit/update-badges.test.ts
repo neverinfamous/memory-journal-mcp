@@ -318,5 +318,42 @@ describe('update-badges script helpers', () => {
                 }
             }
         })
+
+        it('sets process.exitCode = 1 cleanly without calling process.exit on missing anchor in strict mode and rejects symlinked metrics JSON', () => {
+            createSpecFiles(tempDir, ['a.spec.ts'])
+            writeJson(path.join(tempDir, '.test-output/coverage/coverage-summary.json'), {
+                total: { lines: { pct: 90 } },
+            })
+            const metrics = loadBadgeMetrics({ rootDir: tempDir, argv: ['--coverage-only'] })
+            fs.writeFileSync(path.join(tempDir, 'NO_ANCHOR.md'), '# No badges here\n', 'utf-8')
+            const prevCode = process.exitCode
+            const prevGh = process.env['GITHUB_ACTIONS']
+            process.env['GITHUB_ACTIONS'] = 'true'
+            try {
+                expect(updateBadgeTargetFile('NO_ANCHOR.md', metrics, tempDir)).toBe(false)
+                expect(process.exitCode).toBe(1)
+            } finally {
+                process.exitCode = prevCode
+                if (prevGh !== undefined) process.env['GITHUB_ACTIONS'] = prevGh
+                else delete process.env['GITHUB_ACTIONS']
+            }
+
+            const extJson = path.join(tempDir, 'outside-summary.json')
+            fs.writeFileSync(extJson, JSON.stringify({ total: { lines: { pct: 80 } } }), 'utf-8')
+            const covFile = path.join(tempDir, '.test-output/coverage/coverage-summary.json')
+            fs.rmSync(covFile, { force: true })
+            let linkedJson = false
+            try {
+                fs.symlinkSync(extJson, covFile, 'file')
+                linkedJson = true
+            } catch {
+                // Developer Mode disabled
+            }
+            if (linkedJson) {
+                expect(() => loadBadgeMetrics({ rootDir: tempDir, argv: ['--coverage-only'] })).toThrow(
+                    /symlink or non-regular JSON file/
+                )
+            }
+        })
     })
 })

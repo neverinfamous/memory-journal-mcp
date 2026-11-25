@@ -35,6 +35,7 @@ const GIT_GUARD_LONG_VALUE_FLAGS: readonly string[] = [
   '--message', '--file', '--author', '--date', '--template', '--cleanup',
   '--trailer', '--fixup', '--squash', '--reuse-message', '--reedit-message',
 ];
+const UNIFIED_FLAG_LIST: readonly string[] = ['--unified'];
 const SHORT_FLAG_RE_BY_CHARS: Readonly<Record<string, RegExp>> = {
   e: /^-[a-zA-Z]*e[a-zA-Z]*$/,
   i: /^-[a-zA-Z]*i[a-zA-Z]*$/,
@@ -63,7 +64,17 @@ const TAG_ANNO_SHORT_CLUSTER_RE = /^-[a-zA-Z]*[asu]/;
 
 function isGitGuardValueFlag(arg: string, booleanM: boolean, expectedCmd?: string): boolean {
   if (booleanM && (arg === '-m' || arg === '-am' || matchesLongFlagOrPrefix(arg, MESSAGE_FLAG_LIST, 5))) return false;
-  if (GIT_GUARD_VALUE_FLAGS.has(arg) || (arg === '-t' && (expectedCmd === 'commit' || expectedCmd === 'tag'))) return true;
+  if (
+    GIT_GUARD_VALUE_FLAGS.has(arg) ||
+    (arg === '-t' && (expectedCmd === 'commit' || expectedCmd === 'tag')) ||
+    (expectedCmd === 'commit' && (
+      arg === '-U' ||
+      matchesLongFlagOrPrefix(arg, UNIFIED_FLAG_LIST, 5) ||
+      (arg.startsWith('--inter-') && '--inter-hunk-context'.startsWith(arg))
+    ))
+  ) {
+    return true;
+  }
   return matchesLongFlagOrPrefix(arg, GIT_GUARD_LONG_VALUE_FLAGS, 5);
 }
 
@@ -83,7 +94,11 @@ const GIT_BOOLEAN_M_CMDS: ReadonlySet<string> = new Set(['checkout', 'restore', 
 const INLINE_VAL_RE_BY_CMD = new Map<string, RegExp>([
   ['merge', /[mFs]/],
   ['tag', /[mFu]/],
-  ['commit', /[mFCct]/],
+  ['commit', /[mFCctU]/],
+]);
+const INLINE_OPT_VAL_RE_BY_CMD = new Map<string, RegExp>([
+  ['merge', /S/],
+  ['commit', /[Su]/],
 ]);
 
 function hasGitSubcmdFlag(args: readonly string[], shortChars: string, longFlags: readonly string[], expectedCmd?: string): boolean {
@@ -97,10 +112,14 @@ function hasGitSubcmdFlag(args: readonly string[], shortChars: string, longFlags
     if (!a.startsWith('-')) continue;
     if (matchesLongFlagOrPrefix(a, longFlags)) return true;
     if (a.startsWith('--')) continue;
-    const inlineValIdx = a.search(booleanM ? INLINE_F_RE : (INLINE_VAL_RE_BY_CMD.get(expectedCmd ?? '') ?? INLINE_DEFAULT_MF_RE));
-    const shortCluster = inlineValIdx === -1 ? a : a.slice(0, inlineValIdx);
+    const reqValIdx = a.search(booleanM ? INLINE_F_RE : (INLINE_VAL_RE_BY_CMD.get(expectedCmd ?? '') ?? INLINE_DEFAULT_MF_RE));
+    const optValRe = booleanM ? undefined : INLINE_OPT_VAL_RE_BY_CMD.get(expectedCmd ?? '');
+    const optValIdx = optValRe !== undefined ? a.search(optValRe) : -1;
+    const optWins = optValIdx !== -1 && (reqValIdx === -1 || optValIdx < reqValIdx);
+    const cutIdx = optWins ? optValIdx : reqValIdx;
+    const shortCluster = cutIdx === -1 ? a : a.slice(0, cutIdx);
     if (shortCluster.length > 1 && shortRe !== null && shortRe.test(shortCluster)) return true;
-    if (inlineValIdx === a.length - 1) i++;
+    if (!optWins && reqValIdx === a.length - 1) i++;
   }
   return false;
 }

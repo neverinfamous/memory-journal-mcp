@@ -2,12 +2,7 @@
 import { parseArgs } from 'node:util';
 import { z } from 'zod';
 import { match } from 'ts-pattern';
-import {
-  VALID_CATEGORIES,
-  TYPE_TO_CATEGORY,
-  capitalizeCategory,
-  isValidCategory,
-} from './commit-journal.js';
+import { VALID_CATEGORIES, TYPE_TO_CATEGORY, capitalizeCategory, isValidCategory } from './commit-journal.js';
 import {
   CANONICAL_POSITIVE_INT_RE,
   VALIDATION_STATES,
@@ -24,14 +19,8 @@ import { hasDisallowedControlChars } from './commit-security.js';
 export { VALIDATION_STATES, fatalError, getErrorMessage, formatZodValidationIssue };
 
 export const CANONICAL_RELATION_TYPES = [
-  'evolves_from',
-  'references',
-  'implements',
-  'clarifies',
-  'response_to',
-  'blocked_by',
-  'resolved',
-  'caused',
+  'evolves_from', 'references', 'implements', 'clarifies',
+  'response_to', 'blocked_by', 'resolved', 'caused',
 ] as const;
 
 const RELATION_TYPE_ALIASES: Record<string, (typeof CANONICAL_RELATION_TYPES)[number]> = {
@@ -164,11 +153,16 @@ function normalizeRelateSpecs(val: unknown): unknown {
   const rawItems = Array.isArray(val) ? val : [val];
   if (rawItems.length > MAX_ARRAY_ITEMS) return rawItems;
   const specs: unknown[] = [];
+  let totalChars = 0;
   for (const item of rawItems) {
     if (typeof item !== 'string') {
       if (specs.length >= MAX_ARRAY_ITEMS) return [...specs, item];
       specs.push(item);
       continue;
+    }
+    totalChars += item.length;
+    if (totalChars > MAX_HISTORY_BYTES) {
+      return Array.from({ length: MAX_ARRAY_ITEMS + 1 }, () => ({ targetId: 1, relationType: 'references' }));
     }
     for (const token of item.split(',')) {
       const clean = token.trim();
@@ -277,12 +271,15 @@ export const cliSchema = z.object({
     const rawItems: unknown[] = Array.isArray(val) ? (val as unknown[]) : [val];
     if (rawItems.length > MAX_ARRAY_ITEMS) return rawItems;
     const normalized: unknown[] = [];
+    let totalChars = 0;
     for (const item of rawItems) {
       if (typeof item !== 'string') {
         normalized.push(item);
         if (normalized.length > MAX_ARRAY_ITEMS) return normalized;
         continue;
       }
+      totalChars += item.length;
+      if (totalChars > MAX_HISTORY_BYTES) return [item];
       const trimmed = item.trim();
       const inner = trimmed.startsWith('[') && trimmed.endsWith(']') ? trimmed.slice(1, -1) : trimmed;
       for (const token of inner.split(',')) {
