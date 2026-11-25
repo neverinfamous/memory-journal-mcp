@@ -1,15 +1,33 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { z } from 'zod'
 import {
     autoCommitDirtyBadgeFiles,
     buildCommitInvocation,
     type CommitInvocation,
     type ExecRunner,
 } from './update-badges-commit.js'
+import {
+    COVERAGE_BADGE_RE,
+    countE2eSpecFiles,
+    E2E_BADGE_RE,
+    getBadgeColor,
+    isPartialPlaywrightRun,
+    loadBadgeMetrics as loadBadgeMetricsFromRoot,
+    type BadgeMetrics,
+    type LoadBadgeMetricsOptions,
+} from './update-badges-metrics.js'
 
-export { buildCommitInvocation, type CommitInvocation, type ExecRunner }
+export {
+    buildCommitInvocation,
+    countE2eSpecFiles,
+    getBadgeColor,
+    isPartialPlaywrightRun,
+    type BadgeMetrics,
+    type CommitInvocation,
+    type ExecRunner,
+    type LoadBadgeMetricsOptions,
+}
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -17,12 +35,7 @@ const DEFAULT_ROOT_DIR = path.resolve(__dirname, '..')
 
 const TARGET_DOC_FILES = ['README.md', 'DOCKER_README.md'] as const
 const LICENSE_ANCHOR_RE = /(\[!\[License: MIT\]\([^)]+\)\]\([^)]+\))/
-const SPEC_FILE_EXT_RE = /\.(spec|test)\.(?:[cm]?[jt]sx?)$/i
-const COVERAGE_BADGE_RE =
-    /!\[Coverage\]\(https:\/\/img\.shields\.io\/badge\/Coverage-[0-9.]+[^)]*\.svg\)/g
-const E2E_BADGE_RE = /!\[E2E\]\(https:\/\/img\.shields\.io\/badge\/E2E-[^)]+\)/g
 const CRLF_RE = /\r\n/g
-const MAX_BADGE_JSON_BYTES = 5 * 1024 * 1024
 
 export type ParsedBadgeArgs =
     | {
@@ -53,41 +66,6 @@ export interface UpdateBadgesOptions {
     execFn?: ExecRunner | undefined
 }
 
-export interface LoadBadgeMetricsOptions {
-    rootDir?: string | undefined
-    argv?: readonly string[] | undefined
-    env?: NodeJS.ProcessEnv | undefined
-}
-
-export interface BadgeMetrics {
-    linesPct: number
-    coverageColor: string
-    hasCoverage: boolean
-    e2ePassing: number
-    e2eSkipped: number
-    hasE2e: boolean
-    covRegex: RegExp
-    newCovBadge: string
-    e2eRegex: RegExp
-    newE2eBadge: string
-}
-
-const CoverageSummarySchema = z.object({
-    total: z.object({
-        lines: z.object({
-            pct: z.number().finite().min(0).max(100),
-        }),
-    }),
-})
-
-const PlaywrightResultsSchema = z.object({
-    suites: z.array(z.unknown()).optional(),
-    stats: z.object({
-        expected: z.number().int().nonnegative().optional().default(0),
-        skipped: z.number().int().nonnegative().optional().default(0),
-    }),
-})
-
 export function parseCliArgs(argv: readonly string[]): ParsedBadgeArgs {
     let strict = false
     let noCommit = false
@@ -102,17 +80,12 @@ export function parseCliArgs(argv: readonly string[]): ParsedBadgeArgs {
                 error: 'Blank argument is not allowed. Supported flags: "--strict", "--no-commit", "--coverage-only", "--e2e-only", "--allow-partial".',
             }
         }
-        if (arg === '--strict') {
-            strict = true
-        } else if (arg === '--no-commit') {
-            noCommit = true
-        } else if (arg === '--coverage-only') {
-            coverageOnly = true
-        } else if (arg === '--e2e-only') {
-            e2eOnly = true
-        } else if (arg === '--allow-partial') {
-            allowPartial = true
-        } else {
+        if (arg === '--strict') strict = true
+        else if (arg === '--no-commit') noCommit = true
+        else if (arg === '--coverage-only') coverageOnly = true
+        else if (arg === '--e2e-only') e2eOnly = true
+        else if (arg === '--allow-partial') allowPartial = true
+        else {
             return {
                 ok: false,
                 error: `Unknown argument "${arg}". Supported flags: "--strict", "--no-commit", "--coverage-only", "--e2e-only", "--allow-partial".`,
@@ -121,15 +94,6 @@ export function parseCliArgs(argv: readonly string[]): ParsedBadgeArgs {
     }
 
     return { ok: true, strict, noCommit, coverageOnly, e2eOnly, allowPartial }
-}
-
-export function getBadgeColor(percentage: number): string {
-    if (percentage >= 95) return 'brightgreen'
-    if (percentage >= 85) return 'green'
-    if (percentage >= 75) return 'yellowgreen'
-    if (percentage >= 65) return 'yellow'
-    if (percentage >= 50) return 'orange'
-    return 'red'
 }
 
 function replaceAllRegexSinglePass(
@@ -211,133 +175,8 @@ export function applyBadgesToContent(
     }
 }
 
-export function countE2eSpecFiles(e2eDir: string): number {
-    const rootStat = fs.lstatSync(e2eDir, { throwIfNoEntry: false })
-    if (rootStat === undefined || !rootStat.isDirectory()) return 0
-    let count = 0
-    const stack: string[] = [e2eDir]
-    while (stack.length > 0) {
-        const current = stack.pop()
-        if (current === undefined) continue
-        const entries = fs.readdirSync(current, { withFileTypes: true })
-        for (const entry of entries) {
-            if (entry.isSymbolicLink()) continue
-            if (entry.isDirectory()) {
-                stack.push(path.join(current, entry.name))
-            } else if (entry.isFile() && SPEC_FILE_EXT_RE.test(entry.name)) {
-                count += 1
-            }
-        }
-    }
-    return count
-}
-
-export function isPartialPlaywrightRun(
-    pw: { suites?: readonly unknown[] | undefined },
-    rootDir: string,
-    argv: readonly string[] = process.argv,
-    totalSpecsOverride?: number
-): boolean {
-    if (argv.includes('--allow-partial')) return false
-    if (pw.suites === undefined) return false
-    const totalSpecs = totalSpecsOverride ?? countE2eSpecFiles(path.join(rootDir, 'tests', 'e2e'))
-    return totalSpecs > 0 && pw.suites.length < totalSpecs
-}
-
-function readOptionalJsonFile(filePath: string): string | null {
-    const st = fs.lstatSync(filePath, { throwIfNoEntry: false })
-    if (st === undefined) return null
-    if (st.isSymbolicLink() || !st.isFile()) {
-        throw new Error(`Refusing to read symlink or non-regular JSON file: ${filePath}`)
-    }
-    if (st.size > MAX_BADGE_JSON_BYTES) {
-        throw new Error(`Refusing to read oversized JSON file (${String(st.size)} bytes): ${filePath}`)
-    }
-    try {
-        const raw = fs.readFileSync(filePath, 'utf-8')
-        return raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw
-    } catch (err: unknown) {
-        const code = typeof err === 'object' && err !== null && 'code' in err ? err.code : undefined
-        if (code === 'ENOENT') return null
-        throw err
-    }
-}
-
 export function loadBadgeMetrics(options: LoadBadgeMetricsOptions = {}): BadgeMetrics {
-    const rootDir = options.rootDir ?? DEFAULT_ROOT_DIR
-    const argv = options.argv ?? process.argv
-    const env = options.env ?? process.env
-    const coverageOnly = argv.includes('--coverage-only')
-    const e2eOnly = argv.includes('--e2e-only')
-    const includeCoverage = !e2eOnly || coverageOnly
-    const includeE2e = !coverageOnly || e2eOnly
-
-    const summaryPath = path.join(rootDir, '.test-output', 'coverage', 'coverage-summary.json')
-    const playwrightPath = path.join(rootDir, '.test-output', 'playwright-results.json')
-
-    let linesPct = 0
-    let coverageColor = 'red'
-    let hasCoverage = false
-    if (includeCoverage) {
-        const rawSummary = readOptionalJsonFile(summaryPath)
-        if (rawSummary !== null) {
-            const summary = CoverageSummarySchema.parse(JSON.parse(rawSummary))
-            linesPct = summary.total.lines.pct
-            coverageColor = getBadgeColor(linesPct)
-            hasCoverage = true
-            console.log(`Coverage summary: ${String(linesPct)}% (${coverageColor})`)
-        } else {
-            console.warn(`Coverage summary not found at ${summaryPath}`)
-        }
-    }
-
-    let e2ePassing = 0
-    let e2eSkipped = 0
-    let hasE2e = false
-    if (includeE2e) {
-        const rawPw = readOptionalJsonFile(playwrightPath)
-        if (rawPw !== null) {
-            const pw = PlaywrightResultsSchema.parse(JSON.parse(rawPw))
-            const totalSpecs =
-                !argv.includes('--allow-partial') && pw.suites !== undefined
-                    ? countE2eSpecFiles(path.join(rootDir, 'tests', 'e2e'))
-                    : 0
-            if (isPartialPlaywrightRun(pw, rootDir, argv, totalSpecs)) {
-                const executedSpecs = pw.suites?.length ?? 0
-                console.warn(
-                    `Skipping E2E badge update: partial Playwright run (${String(executedSpecs)}/${String(totalSpecs)} specs). Pass --allow-partial to override.`
-                )
-            } else {
-                e2ePassing = pw.stats.expected
-                e2eSkipped = pw.stats.skipped
-                hasE2e = true
-                console.log(
-                    `Playwright E2E summary: ${String(e2ePassing)} passing, ${String(e2eSkipped)} skipped`
-                )
-            }
-        } else {
-            console.warn(`Playwright results not found at ${playwrightPath}`)
-        }
-    }
-
-    if (!hasCoverage && !hasE2e && (Boolean(env['GITHUB_ACTIONS']) || argv.includes('--strict'))) {
-        throw new Error(
-            'Strict mode active: Failing because neither coverage nor E2E results were found.'
-        )
-    }
-
-    return {
-        linesPct,
-        coverageColor,
-        hasCoverage,
-        e2ePassing,
-        e2eSkipped,
-        hasE2e,
-        covRegex: COVERAGE_BADGE_RE,
-        newCovBadge: `![Coverage](https://img.shields.io/badge/Coverage-${String(linesPct)}%25-${coverageColor}.svg)`,
-        e2eRegex: E2E_BADGE_RE,
-        newE2eBadge: `![E2E](https://img.shields.io/badge/E2E-${String(e2ePassing)}%20passing%20%C2%B7%20${String(e2eSkipped)}%20skipped-blue.svg)`,
-    }
+    return loadBadgeMetricsFromRoot(DEFAULT_ROOT_DIR, options)
 }
 
 export function updateBadgeTargetFile(
@@ -361,7 +200,8 @@ export function updateBadgeTargetFile(
         console.log(`Badges in ${file} are already up-to-date.`)
         return false
     }
-    const isStrict = strictOverride ?? (Boolean(process.env['GITHUB_ACTIONS']) || process.argv.includes('--strict'))
+    const isStrict =
+        strictOverride ?? (Boolean(process.env['GITHUB_ACTIONS']) || process.argv.includes('--strict'))
     try {
         const rawContent = fs.readFileSync(filePath, 'utf-8')
         const applied = applyBadgesToContent(rawContent, {

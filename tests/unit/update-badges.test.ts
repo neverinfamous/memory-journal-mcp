@@ -224,10 +224,27 @@ describe('update-badges script helpers', () => {
             expect(countE2eSpecFiles(path.join(tempDir, 'tests', 'e2e'))).toBe(3)
         })
 
-        it('detects partial Playwright runs when fewer suites ran than spec files exist', () => {
-            createSpecFiles(tempDir, ['a.spec.ts', 'b.spec.ts', 'c.spec.ts'])
+        it('detects partial Playwright runs, excludes specs ignored by all projects, and honors filters', () => {
+            createSpecFiles(tempDir, ['a.spec.ts', 'b.spec.ts', 'auth.spec.ts'])
             expect(isPartialPlaywrightRun({ suites: [{}, {}] }, tempDir, [])).toBe(true)
             expect(isPartialPlaywrightRun({ suites: [{}, {}, {}] }, tempDir, [])).toBe(false)
+
+            const projects = [{ testIgnore: ['/auth\\./'] }]
+            expect(countE2eSpecFiles(path.join(tempDir, 'tests', 'e2e'), projects)).toBe(2)
+            expect(
+                isPartialPlaywrightRun(
+                    { suites: [{}, {}], config: { projects, filteredProjects: [{}] } },
+                    tempDir,
+                    []
+                )
+            ).toBe(false)
+            expect(
+                isPartialPlaywrightRun(
+                    { suites: [{}, {}], config: { projects, shard: { current: 1, total: 2 } } },
+                    tempDir,
+                    []
+                )
+            ).toBe(true)
         })
 
         it('allows partial runs when --allow-partial is passed', () => {
