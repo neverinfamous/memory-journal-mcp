@@ -3,7 +3,7 @@ import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { collectIndexWorkspaces, indexBatchEntries } from '../batch-indexing.js'
 import { sendProgress } from '../../../utils/progress-utils.js'
 import { linkRequestedRelationships } from '../relationship-linking.js'
-import { applyAutoLinksForEntry } from '../core/create-entry-helpers.js'
+import { applyDeterministicAutoLinksForEntry } from '../core/create-entry-helpers.js'
 import { assertCanonicalFallbackToolAllowed } from '../team/helpers.js'
 import { prepareBatchCreateInputs, shareBatchEntriesWithTeam } from './batch-create-helpers.js'
 import { executeBatchUpdateEntries } from './batch-update-helpers.js'
@@ -19,22 +19,22 @@ import {
     BatchDeleteEntriesOutputSchema,
 } from './schemas.js'
 
-async function applyBatchAutoLinks(
+function applyBatchAutoLinks(
     context: ToolContext,
     input: ReturnType<typeof BatchCreateEntriesSchema.parse>,
     prepared: Awaited<ReturnType<typeof prepareBatchCreateInputs>>,
     results: ReturnType<ToolContext['db']['createEntries']>['created'],
     createdIndexes: number[],
     relationshipWarnings: string[]
-): Promise<void> {
-    await results.reduce(async (prev, createdEntry, i) => {
-        await prev
+): void {
+    for (let i = 0; i < results.length; i++) {
+        const createdEntry = results[i]
         const sourceIndex = createdIndexes[i]
-        if (sourceIndex === undefined) return
+        if (createdEntry === undefined || sourceIndex === undefined) continue
         const rawEntry = input.entries[sourceIndex]
-        if (rawEntry?.auto_link !== true) return
+        if (rawEntry?.auto_link !== true) continue
         const prep = prepared[sourceIndex]?.input
-        await applyAutoLinksForEntry({
+        applyDeterministicAutoLinksForEntry({
             db: context.db,
             vectorManager: context.vectorManager,
             createdEntry,
@@ -45,8 +45,9 @@ async function applyBatchAutoLinks(
             tags: rawEntry.tags,
             hasExplicitRelationships:
                 rawEntry.relationships !== undefined && rawEntry.relationships.length > 0,
+            hasAnchors: prep?.anchors !== undefined && prep.anchors.length > 0,
         })
-    }, Promise.resolve())
+    }
 }
 
 async function linkBatchEntries(
@@ -114,13 +115,13 @@ async function linkBatchEntries(
                 )
             }
         }
+        applyBatchAutoLinks(context, input, prepared, results, createdIndexes, relationshipWarnings)
     }
     if (typeof db.executeInTransaction === 'function') {
         db.executeInTransaction(runLinkLoop)
     } else {
         runLinkLoop()
     }
-    await applyBatchAutoLinks(context, input, prepared, results, createdIndexes, relationshipWarnings)
     return relationshipWarnings
 }
 

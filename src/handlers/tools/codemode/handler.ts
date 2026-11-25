@@ -65,6 +65,9 @@ interface RecoveryRunOptions {
     sessionId?: string | undefined
     requestedMaxResultSize: number | undefined
     maxToolInputElements?: number | undefined
+    pinnedWorkspace?: string | undefined
+    pinnedProject?: number | undefined
+    sandboxProjectRegistry?: Record<string, unknown> | undefined
     healingEnabled: boolean
     projectRegistry?: Record<string, ProjectRegistryEntry> | undefined
     getMutated: () => boolean
@@ -101,6 +104,9 @@ async function runSandboxWithAutonomousRecovery(opts: RecoveryRunOptions): Promi
                 dryRunMode: opts.isDryRun,
                 useTestDbMode: effectiveUseTestDb,
                 maxToolInputElements: opts.maxToolInputElements,
+                pinnedWorkspace: opts.pinnedWorkspace,
+                pinnedProject: opts.pinnedProject,
+                projectRegistry: opts.sandboxProjectRegistry,
             }
         )
     }
@@ -187,9 +193,15 @@ async function executeSandboxedInvocation(options: {
         readonlyRequested
     )
     let mutatedDuringRun = false
-    const { userContext, requestedMaxResultSize } = buildSandboxUserContext(
-        input, sessionContext, projectId, numericProjectId, workspaceId, explicitWorkspace
-    )
+    const { userContext, requestedMaxResultSize, pinnedWorkspace, pinnedProject, projectRegistry } =
+        buildSandboxUserContext(
+            input,
+            sessionContext,
+            projectId,
+            numericProjectId,
+            workspaceId,
+            explicitWorkspace
+        )
     return await runWithCodemodeInvocation(
         {
             sessionContext, projectId, workspaceId, explicitWorkspace, sessionId,
@@ -204,6 +216,7 @@ async function executeSandboxedInvocation(options: {
                 originalCode: input.code, apiBindings, schemas, timeoutMs,
                 userContext, isSandboxReadonly, isDryRun, useTestDb, sessionId,
                 requestedMaxResultSize, maxToolInputElements: context.config?.maxToolInputElements,
+                pinnedWorkspace, pinnedProject, sandboxProjectRegistry: projectRegistry,
                 healingEnabled: context.config?.agentHealing !== false,
                 projectRegistry: context.config?.projectRegistry,
                 getMutated: () => mutatedDuringRun,

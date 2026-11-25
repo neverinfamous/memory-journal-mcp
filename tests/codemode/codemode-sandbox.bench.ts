@@ -196,3 +196,29 @@ test('callTool mj_execute_code (warm worker RPC)', async ({ bench }) => {
         }
     }).run()
 })
+
+test('callTool mj_execute_code (4x concurrent burst)', async ({ bench }) => {
+    let burstIter = 0
+    await bench('callTool mj_execute_code (4x concurrent burst)', async () => {
+        const base = ++burstIter * 4
+        const results = (await Promise.all([0, 1, 2, 3].map((slot) =>
+            runWithAuthContext(
+                { authenticated: true, claims: { sub: `bench-burst-${String(base + slot)}`, scopes: ['full'] }, scopes: ['full'] },
+                () =>
+                    callTool(
+                        'mj_execute_code',
+                        { code: CLEAN_SCRIPT, workspace_id: 'bench-ws' },
+                        db,
+                        undefined,
+                        undefined,
+                        config
+                    )
+            )
+        ))) as { success?: boolean; error?: unknown }[]
+        for (const res of results) {
+            if (res.success !== true) {
+                throw new Error(`Concurrent burst bench failed: ${JSON.stringify(res)}`)
+            }
+        }
+    }).run()
+})

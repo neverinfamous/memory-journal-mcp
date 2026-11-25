@@ -110,39 +110,52 @@ export function validateEntryInput(input: CreateEntryInput): { normalizedTimesta
     return { normalizedTimestamp: parsedTimestamp.toISOString() }
 }
 
-function insertEntryRow(context: EntriesSharedContext, input: CreateEntryInput): number {
+function insertEntryRow(
+    context: EntriesSharedContext,
+    input: CreateEntryInput
+): { insertId: number; entry: JournalEntry } {
     const { db, tagsMgr } = context
     const { normalizedTimestamp: timestamp } = validateEntryInput(input)
 
-    const doInsert = (): number => {
-        const { columns, values } = buildEntryInsertPayload(context, input, timestamp)
+    const doInsert = (): { insertId: number; entry: JournalEntry } => {
+        const { columns, values, entryTemplate } = buildEntryInsertPayload(
+            context,
+            input,
+            timestamp
+        )
         const stmt = db.prepare(getInsertEntrySql(columns))
         const result = stmt.run(...values)
         const insertId = Number(result.lastInsertRowid)
 
+        let tags: string[] = []
         if (input.tags !== undefined && input.tags.length > 0) {
-            tagsMgr.linkTagsToEntry(insertId, input.tags.map(normalizeTag))
+            const uniqueTags = Array.from(
+                new Set(input.tags.map(normalizeTag).filter((t) => t.length > 0))
+            )
+            if (uniqueTags.length > 0) {
+                tagsMgr.linkTagsToEntry(insertId, uniqueTags)
+                tags = uniqueTags
+            }
         }
 
         if (input.anchors !== undefined && input.anchors.length > 0) {
             insertAnchors(context, insertId, input.anchors)
         }
-        return insertId
+        return {
+            insertId,
+            entry: {
+                id: insertId,
+                ...entryTemplate,
+                tags,
+            },
+        }
     }
 
     return db.inTransaction ? doInsert() : runImmediateWriteTx(db, doInsert)
 }
 
 export function createEntry(context: EntriesSharedContext, input: CreateEntryInput): JournalEntry {
-    const insertId = insertEntryRow(context, input)
-
-    const entry = getEntryById(context, insertId, '*')
-    if (entry === null) {
-        throw new Error(
-            `Storage Inconsistency Anomaly: Entry with ID ${String(insertId)} successfully written but could not be read back.`
-        )
-    }
-    return entry
+    return insertEntryRow(context, input).entry
 }
 
 export function updateEntry(
@@ -218,7 +231,7 @@ export function createEntries(
             const input = inputs[i]
             if (input === undefined) continue
             try {
-                createdIds.push(insertEntryRow(context, input))
+                createdIds.push(insertEntryRow(context, input).insertId)
             } catch (err) {
                 throw new BatchTransactionError(i, toError(err))
             }

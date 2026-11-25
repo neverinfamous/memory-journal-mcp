@@ -20,7 +20,13 @@ export function buildSandboxUserContext(
     numericProjectId: number | undefined,
     workspaceId: string | undefined,
     _explicitWorkspace?: boolean
-): { userContext: Record<string, unknown>; requestedMaxResultSize: number | undefined } {
+): {
+    userContext: Record<string, unknown>
+    requestedMaxResultSize: number | undefined
+    pinnedWorkspace: string | undefined
+    pinnedProject: number | undefined
+    projectRegistry: Record<string, unknown> | undefined
+} {
     const userContext = normalizeUserContextPayload(input.context)
     const reg = activeProjectRegistry(sessionContext.config?.projectRegistry)
 
@@ -49,19 +55,28 @@ export function buildSandboxUserContext(
     if (pinnedWs !== undefined) {
         userContext['workspace_id'] ??= pinnedWs
         userContext['workspaceId'] ??= pinnedWs
+    }
+    const pinnedProject =
+        typeof resolvedProjectNumber === 'number' &&
+        Number.isSafeInteger(resolvedProjectNumber) &&
+        resolvedProjectNumber > 0
+            ? resolvedProjectNumber
+            : undefined
+
+    // [SECURITY] Unconditionally overwrite or strip reserved __mj_* keys so untrusted
+    // input.context payloads cannot spoof pinned scope or registry overrides.
+    if (pinnedWs !== undefined) {
         userContext['__mj_workspace_id'] = pinnedWs
-    } else {
-        Reflect.deleteProperty(userContext, '__mj_workspace_id')
+    } else if (Object.hasOwn(userContext, '__mj_workspace_id')) {
+        delete userContext['__mj_workspace_id']
     }
-    if (typeof resolvedProjectNumber === 'number' && Number.isSafeInteger(resolvedProjectNumber) && resolvedProjectNumber > 0) {
-        userContext['__mj_project_number'] = resolvedProjectNumber
-    } else {
-        Reflect.deleteProperty(userContext, '__mj_project_number')
+    if (pinnedProject !== undefined) {
+        userContext['__mj_project_number'] = pinnedProject
+    } else if (Object.hasOwn(userContext, '__mj_project_number')) {
+        delete userContext['__mj_project_number']
     }
-    if (reg !== undefined) {
-        userContext['__mj_project_registry'] = reg
-    } else {
-        Reflect.deleteProperty(userContext, '__mj_project_registry')
+    if (Object.hasOwn(userContext, '__mj_project_registry')) {
+        delete userContext['__mj_project_registry']
     }
 
     const directSize = parseByteSizeValue(
@@ -76,5 +91,11 @@ export function buildSandboxUserContext(
     )
     const requestedMaxResultSize = directSize ?? kbSize
 
-    return { userContext, requestedMaxResultSize }
+    return {
+        userContext,
+        requestedMaxResultSize,
+        pinnedWorkspace: pinnedWs,
+        pinnedProject,
+        projectRegistry: reg,
+    }
 }

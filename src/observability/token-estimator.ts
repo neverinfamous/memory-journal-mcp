@@ -240,6 +240,31 @@ function injectIntoExistingMeta(
         if (k !== 'tokenEstimate') cleanMeta[k] = existingMeta[k]
     }
     const hadOtherMetaKeys = Object.keys(cleanMeta).length > 0
+    const cachedRawJson =
+        typeof payload === 'object' && payload !== null
+            ? serializedPayloadCache.get(payload)
+            : undefined
+    if (cachedRawJson !== undefined && !cachedRawJson.includes('"tokenEstimate":')) {
+        const metaNeedle = '"_meta":{'
+        const metaIdx = cachedRawJson.lastIndexOf(metaNeedle)
+        if (
+            metaIdx !== -1 &&
+            cachedRawJson.endsWith('}}') &&
+            !cachedRawJson.includes('{', metaIdx + metaNeedle.length)
+        ) {
+            const rawBytes = Buffer.byteLength(cachedRawJson, 'utf8') + 1
+            const tokenEstimate =
+                rawBytes <= 0 ? 0 : Math.ceil(rawBytes / BYTES_PER_TOKEN_JSON)
+            const finalJson =
+                cachedRawJson.slice(metaIdx + metaNeedle.length) === '}}'
+                    ? `${cachedRawJson.slice(0, metaIdx + metaNeedle.length)}"tokenEstimate":${String(tokenEstimate)}}}`
+                    : `${cachedRawJson.slice(0, -2)},"tokenEstimate":${String(tokenEstimate)}}}`
+            const enriched = { ...obj, _meta: { ...cleanMeta, tokenEstimate } }
+            payloadTokenCache.set(enriched, tokenEstimate)
+            serializedPayloadCache.set(enriched, finalJson)
+            return enriched
+        }
+    }
     const placeholder = {
         ...obj,
         _meta: { ...cleanMeta, tokenEstimate: TOKEN_ESTIMATE_SENTINEL },

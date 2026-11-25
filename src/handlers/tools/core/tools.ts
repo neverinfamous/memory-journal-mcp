@@ -139,13 +139,9 @@ async function executeCreateEntry(
               relationshipWarnings
           )
         : { sharedWithTeam: false }
+    const hasAnchors = resolvedAnchors !== undefined && resolvedAnchors.length > 0
     const suggestedLinks = await resolveAndApplyCreateLinks({
-        context,
-        createdEntry,
-        input,
-        wsId,
-        projectNumber,
-        relationshipWarnings,
+        context, createdEntry, input, wsId, projectNumber, hasAnchors, relationshipWarnings,
     })
     const allWarnings = [
         ...(vectorWarning !== undefined ? [vectorWarning] : []),

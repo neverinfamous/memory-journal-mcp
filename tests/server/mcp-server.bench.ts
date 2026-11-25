@@ -59,42 +59,33 @@ function removeDbFiles(dbPath: string): void {
     }
 }
 
-beforeAll(async () => {
-    savedEncKey = process.env['MJ_DB_ENCRYPTION_KEY']
-    savedDbEncKey = process.env['DB_ENCRYPTION_KEY']
-    savedLogLevel = process.env['LOG_LEVEL']
-    delete process.env['MJ_DB_ENCRYPTION_KEY']
-    delete process.env['DB_ENCRYPTION_KEY']
-    process.env['LOG_LEVEL'] = 'error'
-    logger.setLevel('error')
-
-    readDb = new DatabaseAdapter(readDbPath)
-    writeDb = new DatabaseAdapter(writeDbPath)
-    await readDb.initialize()
-    await writeDb.initialize()
-
-    const seedBenchDb = (db: DatabaseAdapter): void => {
-        db.executeInTransaction(() => {
-            for (let i = 0; i < 1000; i++) {
-                const term = BENCH_SEARCH_TERMS[i % BENCH_SEARCH_TERMS.length] ?? 'benchmark'
-                db.createEntry({
-                    workspaceId: 'bench-ws',
-                    projectNumber: 1,
-                    content: `Server benchmark ${term} tool entry ${i} ${Math.random().toString(36)}`,
-                    entryType: 'project_decision',
-                })
+function seedBenchDb(db: DatabaseAdapter): void {
+    db.executeInTransaction(() => {
+        for (let i = 0; i < 1000; i++) {
+            const ws = i >= 800 ? 'default' : 'bench-ws'
+            const term = BENCH_SEARCH_TERMS[i % BENCH_SEARCH_TERMS.length] ?? 'benchmark'
+            const created = db.createEntry({
+                workspaceId: ws,
+                projectNumber: 1,
+                content: `Server benchmark ${term} tool entry ${i} ${Math.random().toString(36)}`,
+                entryType: 'project_decision',
+                tags: [`tag-${i % 10}`, term],
+                anchors: [{ anchorPath: `src/bench-${i % 40}.ts`, anchorType: 'file' }],
+            })
+            if (i > 0 && i !== 800) {
+                db.linkEntries(created.id, created.id - 1, 'references', undefined, ws)
             }
-        })
-        const nativeDb = (
-            db as unknown as {
-                connection: { getNativeDb: () => { exec: (sql: string) => void } }
-            }
-        ).connection.getNativeDb()
-        nativeDb.exec('ANALYZE')
-    }
-    seedBenchDb(readDb)
-    seedBenchDb(writeDb)
+        }
+    })
+    const nativeDb = (
+        db as unknown as {
+            connection: { getNativeDb: () => { exec: (sql: string) => void } }
+        }
+    ).connection.getNativeDb()
+    nativeDb.exec('ANALYZE')
+}
 
+async function runServerBenchPreflight(): Promise<void> {
     const probeRecent = (await callTool(
         'get_recent_entries',
         { workspace_id: 'bench-ws', limit: 50 },
@@ -102,8 +93,8 @@ beforeAll(async () => {
         undefined,
         undefined,
         readConfig
-    )) as { success?: boolean; entries?: unknown[]; error?: unknown }
-    if (probeRecent.success === false || 'error' in probeRecent || !Array.isArray(probeRecent.entries) || probeRecent.entries.length === 0) {
+    )) as { success?: boolean; entries?: unknown[] }
+    if (probeRecent.success === false || !Array.isArray(probeRecent.entries) || probeRecent.entries.length === 0) {
         throw new Error(`Benchmark pre-flight failed for get_recent_entries: ${JSON.stringify(probeRecent)}`)
     }
 
@@ -114,8 +105,8 @@ beforeAll(async () => {
         undefined,
         undefined,
         readConfig
-    )) as { success?: boolean; entries?: unknown[]; error?: unknown }
-    if (probeSearch.success === false || 'error' in probeSearch || !Array.isArray(probeSearch.entries) || probeSearch.entries.length === 0) {
+    )) as { success?: boolean; entries?: unknown[] }
+    if (probeSearch.success === false || !Array.isArray(probeSearch.entries) || probeSearch.entries.length === 0) {
         throw new Error(`Benchmark pre-flight failed for search_entries: ${JSON.stringify(probeSearch)}`)
     }
 
@@ -134,10 +125,29 @@ beforeAll(async () => {
         undefined,
         undefined,
         writeConfig
-    )) as { success?: boolean; error?: unknown }
-    if (probeCreate.success !== true || 'error' in probeCreate) {
+    )) as { success?: boolean }
+    if (probeCreate.success !== true) {
         throw new Error(`Benchmark pre-flight failed for create_entry: ${JSON.stringify(probeCreate)}`)
     }
+}
+
+beforeAll(async () => {
+    savedEncKey = process.env['MJ_DB_ENCRYPTION_KEY']
+    savedDbEncKey = process.env['DB_ENCRYPTION_KEY']
+    savedLogLevel = process.env['LOG_LEVEL']
+    delete process.env['MJ_DB_ENCRYPTION_KEY']
+    delete process.env['DB_ENCRYPTION_KEY']
+    process.env['LOG_LEVEL'] = 'error'
+    logger.setLevel('error')
+
+    readDb = new DatabaseAdapter(readDbPath)
+    writeDb = new DatabaseAdapter(writeDbPath)
+    await readDb.initialize()
+    await writeDb.initialize()
+
+    seedBenchDb(readDb)
+    seedBenchDb(writeDb)
+    await runServerBenchPreflight()
 })
 
 afterAll(() => {
@@ -168,20 +178,23 @@ test('getTools (filtered -team,-github)', async ({ bench }) => {
 
 test('callTool get_recent_entries', async ({ bench }) => {
     await bench('callTool get_recent_entries', async () => {
-        await callTool(
+        const res = (await callTool(
             'get_recent_entries',
             { workspace_id: 'bench-ws', limit: 50 },
             readDb,
             undefined,
             undefined,
             readConfig
-        )
+        )) as { success?: boolean; entries?: unknown[] }
+        if (res.success === false || !Array.isArray(res.entries) || res.entries.length === 0) {
+            throw new Error(`get_recent_entries bench failed: ${JSON.stringify(res)}`)
+        }
     }).run()
 })
 
 test('callTool get_recent_entries (with progressToken)', async ({ bench }) => {
     await bench('callTool get_recent_entries (with progressToken)', async () => {
-        await callTool(
+        const res = (await callTool(
             'get_recent_entries',
             { workspace_id: 'bench-ws', limit: 50 },
             readDb,
@@ -189,7 +202,10 @@ test('callTool get_recent_entries (with progressToken)', async ({ bench }) => {
             undefined,
             readConfig,
             mockProgressContext
-        )
+        )) as { success?: boolean; entries?: unknown[] }
+        if (res.success === false || !Array.isArray(res.entries) || res.entries.length === 0) {
+            throw new Error(`get_recent_entries (progressToken) bench failed: ${JSON.stringify(res)}`)
+        }
     }).run()
 })
 
@@ -197,20 +213,23 @@ let searchTermCursor = 0
 test('callTool search_entries', async ({ bench }) => {
     await bench('callTool search_entries', async () => {
         const query = BENCH_SEARCH_TERMS[searchTermCursor++ % BENCH_SEARCH_TERMS.length] ?? 'benchmark'
-        await callTool(
+        const res = (await callTool(
             'search_entries',
             { workspace_id: 'bench-ws', query, limit: 20 },
             readDb,
             undefined,
             undefined,
             readConfig
-        )
+        )) as { success?: boolean; entries?: unknown[] }
+        if (res.success === false || !Array.isArray(res.entries) || res.entries.length === 0) {
+            throw new Error(`search_entries bench failed: ${JSON.stringify(res)}`)
+        }
     }).run()
 })
 
 test('callTool create_entry', async ({ bench }) => {
     await bench('callTool create_entry', async () => {
-        await callTool(
+        const res = (await callTool(
             'create_entry',
             {
                 workspace_id: 'bench-ws',
@@ -225,6 +244,36 @@ test('callTool create_entry', async ({ bench }) => {
             undefined,
             undefined,
             writeConfig
-        )
+        )) as { success?: boolean }
+        if (res.success !== true) {
+            throw new Error(`create_entry bench failed: ${JSON.stringify(res)}`)
+        }
+    }).run()
+})
+
+test('callTool batch_create_entries (5 entries)', async ({ bench }) => {
+    const batchItems = Array.from({ length: 5 }, (_, idx) => ({
+        content: `Batch bench entry ${String(idx)} with tags`,
+        entry_type: 'technical_note',
+        tags: [`batch-${String(idx)}`],
+        auto_link: idx > 0,
+    }))
+    await bench('callTool batch_create_entries (5 entries)', async () => {
+        const res = (await callTool(
+            'batch_create_entries',
+            {
+                workspace_id: 'bench-ws',
+                project_number: 1,
+                entries: batchItems,
+                auto_index: false,
+            },
+            writeDb,
+            undefined,
+            undefined,
+            writeConfig
+        )) as { success?: boolean }
+        if (res.success !== true) {
+            throw new Error(`batch_create_entries bench failed: ${JSON.stringify(res)}`)
+        }
     }).run()
 })

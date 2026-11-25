@@ -190,9 +190,12 @@ function createBlockedAndTimerGlobals(
 
 /**
  * Builds and freezes the sandbox global object for `vm.createContext`.
+ * When `targetSandbox` is provided (from a pre-warmed `vm.Context`), installs all
+ * globals directly onto it before freezing.
  */
 export function buildSandboxGlobals(
-    options: BuildSandboxGlobalsOptions
+    options: BuildSandboxGlobalsOptions,
+    targetSandbox?: Record<string, unknown>
 ): Record<string, unknown> {
     const {
         mjApi,
@@ -208,40 +211,44 @@ export function buildSandboxGlobals(
     const frozenConsoleShim = consoleShim
     const getConfigFn = shimMj['getConfig']
 
-    const sandbox: Record<string, unknown> = {
-        ...buildMemoryAndFactoryShims(shimMj, safeFsShim, updateMemoryFn),
-        ...createChildProcessShims(),
-        ...(shimMj['help'] !== undefined || mjApi['help'] !== undefined
-            ? { help: shimMj['help'] ?? mjApi['help'] }
-            : {}),
-        mj: shimMj,
-        mcp: shimMj,
-        __mcp: shimMj,
-        __mcp_server: shimMj,
-        __mcp_client: shimMj,
-        execute: executeCodeFn,
-        mj_execute_code: executeCodeFn,
-        execute_code: executeCodeFn,
-        executeCode: executeCodeFn,
-        mjExecuteCode: executeCodeFn,
-        core: shimMj,
-        journal: shimMj,
-        _journal: shimMj,
-        services: createReadonlyMirrorProxy(shimMj),
-        kernel: createReadonlyMirrorProxy(shimMj),
-        path: frozenPathShim,
-        __path: frozenPathShim,
-        prepare: (sql?: string) =>
-            createPreparedStatementShim(typeof sql === 'string' ? sql : '', shimMj),
-        context: frozenContext,
-        ctx: frozenContext,
-        console: frozenConsoleShim,
-        getConfig: isCallable(getConfigFn)
-            ? (): Promise<unknown> => Promise.resolve(getConfigFn())
-            : (): Promise<unknown> => Promise.resolve({ dbPath: 'memory://internal' }),
-        globalThis: shimMj,
-        ...createBlockedAndTimerGlobals(activeTimers, executionLifecycle),
-    }
+    const sandbox: Record<string, unknown> = targetSandbox ?? {}
+    Object.assign(
+        sandbox,
+        buildMemoryAndFactoryShims(shimMj, safeFsShim, updateMemoryFn),
+        createChildProcessShims(),
+        {
+            ...(shimMj['help'] !== undefined || mjApi['help'] !== undefined
+                ? { help: shimMj['help'] ?? mjApi['help'] }
+                : {}),
+            mj: shimMj,
+            mcp: shimMj,
+            __mcp: shimMj,
+            __mcp_server: shimMj,
+            __mcp_client: shimMj,
+            execute: executeCodeFn,
+            mj_execute_code: executeCodeFn,
+            execute_code: executeCodeFn,
+            executeCode: executeCodeFn,
+            mjExecuteCode: executeCodeFn,
+            core: shimMj,
+            journal: shimMj,
+            _journal: shimMj,
+            services: createReadonlyMirrorProxy(shimMj),
+            kernel: createReadonlyMirrorProxy(shimMj),
+            path: frozenPathShim,
+            __path: frozenPathShim,
+            prepare: (sql?: string) =>
+                createPreparedStatementShim(typeof sql === 'string' ? sql : '', shimMj),
+            context: frozenContext,
+            ctx: frozenContext,
+            console: frozenConsoleShim,
+            getConfig: isCallable(getConfigFn)
+                ? (): Promise<unknown> => Promise.resolve(getConfigFn())
+                : (): Promise<unknown> => Promise.resolve({ dbPath: 'memory://internal' }),
+            globalThis: shimMj,
+        },
+        createBlockedAndTimerGlobals(activeTimers, executionLifecycle)
+    )
 
     exposeApiMethodsOnSandbox(sandbox, mjApi)
     return Object.freeze(sandbox)

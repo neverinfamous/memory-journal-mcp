@@ -13,6 +13,21 @@ import {
 import { WorkerSandbox } from './worker-sandbox.js'
 
 const LIFECYCLE_INTERVAL_MS = 15_000
+const MAX_WAIT_TIMEOUT_MS = 10_000
+
+interface PoolWaiter {
+    resolve: (sandbox: WorkerSandbox | null) => void
+    timer: ReturnType<typeof setTimeout>
+}
+
+export interface PoolModeFlags {
+    dryRunMode?: boolean | undefined
+    useTestDbMode?: boolean | undefined
+    maxToolInputElements?: number | undefined
+    projectRegistry?: Record<string, unknown> | undefined
+    pinnedWorkspace?: string | undefined
+    pinnedProject?: number | undefined
+}
 
 /**
  * Pool of persistent worker-thread sandboxes with pre-warming
@@ -22,6 +37,10 @@ export class WorkerSandboxPool {
     private readonly options: Required<PoolOptions>
     private readonly sandboxOptions: SandboxOptions
     private pool: WorkerSandbox[] = []
+    private nextWorkerCursor = 0
+    private waitQueue: PoolWaiter[] = []
+    private readonly reservedSandboxes = new WeakSet<WorkerSandbox>()
+    private disposed = false
     private lifecycleTimer: ReturnType<typeof setInterval> | null = null
 
     constructor(sandboxOptions?: SandboxOptions, poolOptions?: PoolOptions) {
@@ -81,6 +100,67 @@ export class WorkerSandboxPool {
         this.warmPool()
     }
 
+    private pickAvailableSandbox(): WorkerSandbox | null {
+        const len = this.pool.length
+        if (len > 0) {
+            const start = this.nextWorkerCursor % len
+            for (let offset = 0; offset < len; offset++) {
+                const idx = (start + offset) % len
+                const candidate = this.pool[idx]
+                if (candidate && !candidate.isBusy && !candidate.isDisposed && !this.reservedSandboxes.has(candidate)) {
+                    this.nextWorkerCursor = (idx + 1) % len
+                    return candidate
+                }
+            }
+            for (const candidate of this.pool) {
+                if (!candidate.isBusy && !this.reservedSandboxes.has(candidate)) {
+                    return candidate
+                }
+            }
+        }
+        if (this.pool.length < this.options.maxInstances) {
+            const created = new WorkerSandbox(this.sandboxOptions)
+            this.pool.push(created)
+            return created
+        }
+        return null
+    }
+
+    private waitForAvailableSandbox(timeoutMs: number | undefined): Promise<WorkerSandbox | null> {
+        const maxQueue = Math.max(1, this.options.maxInstances * 2)
+        if (this.disposed || this.waitQueue.length >= maxQueue) {
+            return Promise.resolve(null)
+        }
+        const effectiveWait = Math.min(
+            timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs > 0
+                ? Math.ceil(timeoutMs)
+                : MAX_WAIT_TIMEOUT_MS,
+            MAX_WAIT_TIMEOUT_MS
+        )
+        return new Promise<WorkerSandbox | null>((resolve) => {
+            const waiter: PoolWaiter = {
+                resolve,
+                timer: setTimeout(() => {
+                    const idx = this.waitQueue.indexOf(waiter)
+                    if (idx !== -1) this.waitQueue.splice(idx, 1)
+                    resolve(null)
+                }, effectiveWait),
+            }
+            waiter.timer.unref()
+            this.waitQueue.push(waiter)
+        })
+    }
+
+    private releaseSandboxToNextWaiter(sandbox: WorkerSandbox): void {
+        if (this.disposed || this.waitQueue.length === 0) return
+        if (sandbox.isBusy || this.reservedSandboxes.has(sandbox)) return
+        const nextWaiter = this.waitQueue.shift()
+        if (nextWaiter === undefined) return
+        clearTimeout(nextWaiter.timer)
+        this.reservedSandboxes.add(sandbox)
+        nextWaiter.resolve(sandbox)
+    }
+
     async execute(
         code: string,
         apiBindings: Record<string, unknown>,
@@ -89,37 +169,44 @@ export class WorkerSandboxPool {
         contextObj?: Record<string, unknown>,
         readonlyMode?: boolean,
         maxResultSizeOverride?: number,
-        modeFlags?: {
-            dryRunMode?: boolean | undefined
-            useTestDbMode?: boolean | undefined
-            maxToolInputElements?: number | undefined
-        }
+        modeFlags?: PoolModeFlags
     ): Promise<SandboxResult> {
-        let availableSandbox = this.pool.find((s) => !s.isBusy)
+        let availableSandbox =
+            this.waitQueue.length === 0 ? this.pickAvailableSandbox() : null
+        let reservedForUs = false
 
         if (!availableSandbox) {
-            if (this.pool.length < this.options.maxInstances) {
-                availableSandbox = new WorkerSandbox(this.sandboxOptions)
-                this.pool.push(availableSandbox)
-            } else {
+            availableSandbox = await this.waitForAvailableSandbox(timeoutMs)
+            if (availableSandbox === null) {
                 return {
                     success: false,
                     error: `Sandbox pool exhausted (max ${String(this.options.maxInstances)} concurrent executions)`,
                     metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
                 }
             }
+            reservedForUs = true
         }
 
-        return await availableSandbox.execute(
-            code,
-            apiBindings,
-            schemas,
-            timeoutMs,
-            contextObj,
-            readonlyMode,
-            maxResultSizeOverride,
-            modeFlags
-        )
+        try {
+            if (reservedForUs) {
+                this.reservedSandboxes.delete(availableSandbox)
+            }
+            return await availableSandbox.execute(
+                code,
+                apiBindings,
+                schemas,
+                timeoutMs,
+                contextObj,
+                readonlyMode,
+                maxResultSizeOverride,
+                modeFlags
+            )
+        } finally {
+            if (reservedForUs) {
+                this.reservedSandboxes.delete(availableSandbox)
+            }
+            this.releaseSandboxToNextWaiter(availableSandbox)
+        }
     }
 
     getActiveCount(): number {
@@ -127,9 +214,17 @@ export class WorkerSandboxPool {
     }
 
     dispose(): void {
+        this.disposed = true
         if (this.lifecycleTimer !== null) {
             clearInterval(this.lifecycleTimer)
             this.lifecycleTimer = null
+        }
+        while (this.waitQueue.length > 0) {
+            const waiter = this.waitQueue.shift()
+            if (waiter !== undefined) {
+                clearTimeout(waiter.timer)
+                waiter.resolve(null)
+            }
         }
         for (const worker of this.pool) {
             worker.dispose()

@@ -102,6 +102,7 @@ export class LatencyTracker {
     }
 
     private replaceInSortedWindow(sorted: number[], oldest: number, durationMs: number): boolean {
+        if (oldest === durationMs) return true
         const removeIdx = binarySearchExact(sorted, oldest)
         if (removeIdx === -1) return false
         const rawInsertIdx = binarySearchInsertIndex(sorted, durationMs)

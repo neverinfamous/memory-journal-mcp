@@ -124,7 +124,9 @@ beforeAll(async () => {
     })
 })
 
-afterAll(() => {
+afterAll(async () => {
+    await readVm.dispose()
+    await writeVm.dispose()
     readDb.close()
     writeDb.close()
     removeDbFiles(readDbPath)
@@ -138,13 +140,15 @@ afterAll(() => {
 
 test('search', async ({ bench }) => {
     await bench('search', async () => {
-        await readVm.search('Vector benchmark entry 42', 10, 0.1)
+        const hits = await readVm.search('Vector benchmark entry 42', 10, 0.1)
+        if (hits.length === 0) throw new Error('Vector search bench returned 0 hits')
     }).run()
 })
 
 test('search (scoped workspace + project)', async ({ bench }) => {
     await bench('search (scoped workspace + project)', async () => {
-        await readVm.search('Vector benchmark entry 42', 10, 0.1, 'bench-ws', 1)
+        const hits = await readVm.search('Vector benchmark entry 42', 10, 0.1, 'bench-ws', 1)
+        if (hits.length === 0) throw new Error('Scoped vector search bench returned 0 hits')
     }).run()
 })
 

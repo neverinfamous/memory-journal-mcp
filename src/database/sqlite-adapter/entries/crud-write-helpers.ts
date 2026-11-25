@@ -1,3 +1,4 @@
+import type { JournalEntry } from '../../../types/index.js'
 import type { CreateEntryInput } from '../../core/interfaces.js'
 import type { EntriesSharedContext } from './shared.js'
 import { ValidationError } from '../../../types/errors.js'
@@ -32,13 +33,13 @@ export const ENTRY_INSERT_COLUMNS = [
     'session_id',
 ] as const
 
-interface CachedColumnState {
+interface CachedJournalColumns {
     schemaVersion: number
-    hasCol: boolean
+    hasAuthor: boolean
+    hasOrigin: boolean
 }
 
-const authorColumnCache = new WeakMap<object, CachedColumnState>()
-const originColumnCache = new WeakMap<object, CachedColumnState>()
+const journalColumnsCache = new WeakMap<object, CachedJournalColumns>()
 
 function getSchemaVersion(db: EntriesSharedContext['db']): number | undefined {
     if (typeof db.pragma !== 'function') return undefined
@@ -46,41 +47,37 @@ function getSchemaVersion(db: EntriesSharedContext['db']): number | undefined {
     return typeof raw === 'number' ? raw : undefined
 }
 
-function tableHasColumn(db: EntriesSharedContext['db'], column: string): boolean {
-    const rows = db.prepare('PRAGMA table_info(memory_journal)').all()
-    return (
-        Array.isArray(rows) &&
-        rows.some((row): boolean => {
-            if (typeof row !== 'object' || row === null || !('name' in row)) return false
-            return Object.getOwnPropertyDescriptor(row, 'name')?.value === column
-        })
-    )
-}
-
-function hasCachedJournalColumn(
-    db: EntriesSharedContext['db'],
-    cache: WeakMap<object, CachedColumnState>,
-    column: string
-): boolean {
+function getJournalOptionalColumns(db: EntriesSharedContext['db']): {
+    hasAuthor: boolean
+    hasOrigin: boolean
+} {
     const schemaVersion = getSchemaVersion(db)
-    const cached = cache.get(db)
-    if (cached !== undefined && (schemaVersion === undefined || cached.schemaVersion === schemaVersion)) {
-        return cached.hasCol
+    const cached = journalColumnsCache.get(db)
+    if (
+        cached !== undefined &&
+        (schemaVersion === undefined || cached.schemaVersion === schemaVersion)
+    ) {
+        return cached
     }
-    const hasCol = tableHasColumn(db, column)
-    if (hasCol || schemaVersion !== undefined) {
-        cache.set(db, { schemaVersion: schemaVersion ?? -1, hasCol })
+    const rows = db.prepare('PRAGMA table_info(memory_journal)').all()
+    let hasAuthor = false
+    let hasOrigin = false
+    if (Array.isArray(rows)) {
+        for (const row of rows) {
+            if (typeof row !== 'object' || row === null || !('name' in row)) continue
+            const name: unknown = Object.getOwnPropertyDescriptor(row, 'name')?.value
+            if (name === 'author') hasAuthor = true
+            else if (name === 'origin_personal_id') hasOrigin = true
+        }
     }
-    return hasCol
-}
-
-/** True when the team-only `origin_personal_id` column (migration 020) exists. */
-function hasOriginPersonalIdColumn(db: EntriesSharedContext['db']): boolean {
-    return hasCachedJournalColumn(db, originColumnCache, 'origin_personal_id')
-}
-
-function hasAuthorColumn(db: EntriesSharedContext['db']): boolean {
-    return hasCachedJournalColumn(db, authorColumnCache, 'author')
+    if (hasAuthor || hasOrigin || schemaVersion !== undefined) {
+        journalColumnsCache.set(db, {
+            schemaVersion: schemaVersion ?? -1,
+            hasAuthor,
+            hasOrigin,
+        })
+    }
+    return { hasAuthor, hasOrigin }
 }
 
 const nonEmpty = (s: string | null | undefined): string | null =>
@@ -116,51 +113,96 @@ function resolveInsertScope(
     return { finalProjNum, finalWsId }
 }
 
-/** Build the ordered column names and bound SQL values for inserting a journal entry row. */
+type EntryTemplate = Omit<JournalEntry, 'id' | 'tags'>
+
+function buildEntryInsertTemplate(
+    context: EntriesSharedContext,
+    input: CreateEntryInput,
+    timestamp: string
+): EntryTemplate {
+    const { finalProjNum, finalWsId } = resolveInsertScope(context, input)
+    // [INVARIANT] M1 write guard: only canonical ENTRY_TYPES reach storage.
+    const guarded = guardEntryTypeWrite(input.entryType ?? 'personal_reflection')
+    const rawSig = input.significanceType
+    return {
+        entryType: guarded.entryType,
+        content: input.content,
+        timestamp,
+        isPersonal: input.isPersonal ?? true,
+        significanceType:
+            rawSig !== undefined && rawSig !== null && rawSig.length > 0
+                ? rawSig
+                : (guarded.defaultSignificance ?? null),
+        autoContext: nonEmpty(input.autoContext),
+        deletedAt: null,
+        isArchived: input.isArchived === true,
+        version: 1,
+        projectNumber: finalProjNum,
+        projectOwner: nonEmpty(input.projectOwner),
+        issueNumber: input.issueNumber ?? null,
+        issueUrl: nonEmpty(input.issueUrl),
+        prNumber: input.prNumber ?? null,
+        prUrl: nonEmpty(input.prUrl),
+        prStatus: nonEmpty(input.prStatus),
+        workflowRunId: input.workflowRunId ?? null,
+        workflowName: nonEmpty(input.workflowName),
+        workflowStatus: nonEmpty(input.workflowStatus),
+        sessionId: nonEmpty(input.sessionId),
+        trustScore: input.trustScore ?? 0.5,
+        impactScore: input.impactScore ?? 0.0,
+        validationStatus: input.validationStatus ?? 'none',
+        workspaceId: finalWsId,
+    }
+}
+
+/** Build the ordered column names, bound SQL values, and in-memory `JournalEntry` template for inserting a row. */
 export function buildEntryInsertPayload(
     context: EntriesSharedContext,
     input: CreateEntryInput,
     timestamp: string
-): { columns: string[]; values: unknown[] } {
-    const { finalProjNum, finalWsId } = resolveInsertScope(context, input)
-    // [INVARIANT] M1 write guard: only canonical ENTRY_TYPES reach storage.
-    const guarded = guardEntryTypeWrite(input.entryType ?? 'personal_reflection')
-    const significance = nonEmpty(input.significanceType) ?? guarded.defaultSignificance ?? null
+): {
+    columns: string[]
+    values: unknown[]
+    entryTemplate: EntryTemplate
+} {
+    const entryTemplate = buildEntryInsertTemplate(context, input, timestamp)
     const columns: string[] = [...ENTRY_INSERT_COLUMNS]
     const values: unknown[] = [
-        guarded.entryType,
-        input.content,
-        timestamp,
-        (input.isPersonal ?? true) ? 1 : 0,
-        significance,
-        nonEmpty(input.autoContext),
-        finalProjNum,
-        nonEmpty(input.projectOwner),
-        input.issueNumber ?? null,
-        nonEmpty(input.issueUrl),
-        input.prNumber ?? null,
-        nonEmpty(input.prUrl),
-        nonEmpty(input.prStatus),
-        input.workflowRunId ?? null,
-        nonEmpty(input.workflowName),
-        nonEmpty(input.workflowStatus),
-        input.isArchived === true ? 1 : 0,
-        finalWsId,
-        input.trustScore ?? 0.5,
-        input.validationStatus ?? 'none',
-        input.impactScore ?? 0.0,
-        nonEmpty(input.sessionId),
+        entryTemplate.entryType,
+        entryTemplate.content,
+        entryTemplate.timestamp,
+        entryTemplate.isPersonal ? 1 : 0,
+        entryTemplate.significanceType,
+        entryTemplate.autoContext,
+        entryTemplate.projectNumber,
+        entryTemplate.projectOwner,
+        entryTemplate.issueNumber,
+        entryTemplate.issueUrl,
+        entryTemplate.prNumber,
+        entryTemplate.prUrl,
+        entryTemplate.prStatus,
+        entryTemplate.workflowRunId,
+        entryTemplate.workflowName,
+        entryTemplate.workflowStatus,
+        entryTemplate.isArchived ? 1 : 0,
+        entryTemplate.workspaceId,
+        entryTemplate.trustScore,
+        entryTemplate.validationStatus,
+        entryTemplate.impactScore,
+        entryTemplate.sessionId,
     ]
 
-    if (input.author !== undefined && hasAuthorColumn(context.db)) {
-        columns.push('author')
-        values.push(input.author)
+    if (input.author !== undefined || input.originPersonalId !== undefined) {
+        const optionalCols = getJournalOptionalColumns(context.db)
+        if (input.author !== undefined && optionalCols.hasAuthor) {
+            columns.push('author')
+            values.push(input.author)
+        }
+        if (input.originPersonalId !== undefined && optionalCols.hasOrigin) {
+            columns.push('origin_personal_id')
+            values.push(input.originPersonalId)
+        }
     }
 
-    if (input.originPersonalId !== undefined && hasOriginPersonalIdColumn(context.db)) {
-        columns.push('origin_personal_id')
-        values.push(input.originPersonalId)
-    }
-
-    return { columns, values }
+    return { columns, values, entryTemplate }
 }

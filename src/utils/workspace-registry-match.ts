@@ -1,4 +1,3 @@
-import * as path from 'node:path'
 import type { ProjectRegistryEntry } from '../types/index.js'
 import { ValidationError } from '../types/errors.js'
 
@@ -86,34 +85,56 @@ interface RegistryLookupIndex {
     byLower: Map<string, string>
     bySlug: Map<string, string | null>
     byProjectNumber: Map<number, string[]>
+    sortedNonSentinelEntries: readonly [string, RegistryEntry][]
 }
 
 const REGISTRY_INDEX_CACHE = new WeakMap<object, RegistryLookupIndex>()
 
+function countOwnKeys(obj: object): number {
+    let count = 0
+    for (const k in obj) {
+        if (Object.hasOwn(obj, k)) count++
+    }
+    return count
+}
+
 function getRegistryLookupIndex(
     registry: Record<string, RegistryEntry | undefined>
 ): RegistryLookupIndex {
-    const keys = Object.keys(registry)
+    const keyCount = countOwnKeys(registry)
     const cached = REGISTRY_INDEX_CACHE.get(registry)
-    if (cached?.keyCount === keys.length) {
+    if (cached?.keyCount === keyCount) {
         return cached
     }
     const byLower = new Map<string, string>()
     const bySlug = new Map<string, string | null>()
     const byProjectNumber = new Map<number, string[]>()
-    for (const key of keys) {
+    const nonSentinelEntries: [string, RegistryEntry][] = []
+    for (const key in registry) {
+        if (!Object.hasOwn(registry, key)) continue
+        const entry = registry[key]
         const lower = key.toLowerCase()
         if (!byLower.has(lower)) byLower.set(lower, key)
         const slug = lower.replace(/_/g, '-')
         bySlug.set(slug, bySlug.has(slug) ? null : key)
-        const projNum = registry[key]?.project_number
+        const projNum = entry?.project_number
         if (typeof projNum === 'number') {
             const list = byProjectNumber.get(projNum)
             if (list !== undefined) list.push(key)
             else byProjectNumber.set(projNum, [key])
         }
+        if (entry !== undefined && !SENTINEL_PROJECT_KEYS.includes(lower)) {
+            nonSentinelEntries.push([key, entry])
+        }
     }
-    const index: RegistryLookupIndex = { keyCount: keys.length, byLower, bySlug, byProjectNumber }
+    nonSentinelEntries.sort(([a], [b]) => b.length - a.length)
+    const index: RegistryLookupIndex = {
+        keyCount,
+        byLower,
+        bySlug,
+        byProjectNumber,
+        sortedNonSentinelEntries: nonSentinelEntries,
+    }
     REGISTRY_INDEX_CACHE.set(registry, index)
     return index
 }
@@ -168,7 +189,7 @@ function getCompiledAliasRegex(alias: string): RegExp {
     const escapedAlias = alias.replace(REGEX_ESCAPE_RE, '\\$&')
     const postBoundary = alias.includes('_') ? '(?:$|[^a-zA-Z0-9_-])' : '(?:$|[^a-zA-Z0-9-])'
     const preBoundary = alias.includes('_') ? '(?:^|[^a-zA-Z0-9_-])' : '(?:^|[^a-zA-Z0-9-])'
-    const regex = new RegExp(`${preBoundary}${escapedAlias}${postBoundary}`, 'i')
+    const regex = new RegExp(`${preBoundary}${escapedAlias}${postBoundary}`)
     if (aliasRegexCache.size >= ALIAS_REGEX_CACHE_MAX) aliasRegexCache.clear()
     aliasRegexCache.set(alias, regex)
     return regex
@@ -208,6 +229,7 @@ function contentMatchesAnyAlias(contentLower: string, sortedAliases: readonly st
     if (contentLower.length === 0) return false
     for (const alias of sortedAliases) {
         if (alias.length < 2) continue
+        if (!contentLower.includes(alias)) continue
         if (getCompiledAliasRegex(alias).test(contentLower)) return true
     }
     return false
@@ -228,9 +250,7 @@ export function matchRegistryByTagsOrContent(
     const contentLower = (input.content ?? '').toLowerCase()
 
     // [INTENT] Longest keys first so composite projects win over their prefixes.
-    const sortedEntries = Object.entries(registry)
-        .filter(([k]) => !SENTINEL_PROJECT_KEYS.includes(k.toLowerCase()))
-        .sort(([a], [b]) => b.length - a.length)
+    const sortedEntries = getRegistryLookupIndex(registry).sortedNonSentinelEntries
 
     for (const [key, entry] of sortedEntries) {
         const matchedAliases = collectAliasesForKey(key)
@@ -259,67 +279,7 @@ export function findWorkspaceByProjectNumber(
     return matches?.[0]
 }
 
-const WIN_DRIVE_PATH_RE = /^[a-zA-Z]:[\\/]/
-
-/**
- * True when cwd is the registry root or a directory inside it.
- * Uses `path.win32` + case-folding whenever either path has Windows drive syntax,
- * and case-folds on Windows hosts.
- */
-export function cwdMatchesRegistryPath(registryPath: string, cwd: string): boolean {
-    const regIsWinDrive = WIN_DRIVE_PATH_RE.test(registryPath)
-    const cwdIsWinDrive = WIN_DRIVE_PATH_RE.test(cwd)
-    if (
-        regIsWinDrive !== cwdIsWinDrive &&
-        process.platform !== 'win32' &&
-        (regIsWinDrive ? cwd.startsWith('/') : registryPath.startsWith('/'))
-    ) {
-        return false
-    }
-    const isWinSyntax = regIsWinDrive || cwdIsWinDrive
-    const pathMod = isWinSyntax ? path.win32 : path
-    const caseFold = isWinSyntax || process.platform === 'win32'
-    const rawRoot = isWinSyntax ? registryPath.replace(/\//g, '\\') : registryPath
-    const rawTarget = isWinSyntax ? cwd.replace(/\//g, '\\') : cwd
-    const root = caseFold ? pathMod.resolve(rawRoot).toLowerCase() : pathMod.resolve(rawRoot)
-    const target = caseFold ? pathMod.resolve(rawTarget).toLowerCase() : pathMod.resolve(rawTarget)
-    const relative = pathMod.relative(root, target)
-    if (relative === '') return true
-    return !(
-        relative === '..' ||
-        relative.startsWith(`..${pathMod.sep}`) ||
-        pathMod.isAbsolute(relative)
-    )
-}
-
-export function findBestMatchingPathEntry(
-    targetPath: string,
-    registry: Record<string, RegistryEntry>
-): ResolvedContext | undefined {
-    let bestMatchLength = -1
-    let bestMatch: ResolvedContext | undefined = undefined
-    for (const [key, entry] of Object.entries(registry)) {
-        const entryPath = entry.path
-        // [INVARIANT] An empty path would `path.resolve('')` to process.cwd() and match everything.
-        if (
-            entryPath === undefined ||
-            entryPath === null ||
-            entryPath.trim() === '' ||
-            !cwdMatchesRegistryPath(entryPath, targetPath)
-        ) {
-            continue
-        }
-        const isWinSyntax = WIN_DRIVE_PATH_RE.test(entryPath)
-        const pathMod = isWinSyntax ? path.win32 : path
-        const normalized = isWinSyntax ? entryPath.replace(/\//g, '\\') : entryPath
-        const resolvedLength = pathMod.resolve(normalized).length
-        if (resolvedLength > bestMatchLength) {
-            bestMatchLength = resolvedLength
-            bestMatch = { workspaceId: key, projectNumber: entry.project_number }
-        }
-    }
-    return bestMatch
-}
+export { cwdMatchesRegistryPath, findBestMatchingPathEntry } from './workspace-registry-paths.js'
 
 /** A named registry workspace. `*`, `default`, and blanks are not registry keys. */
 export function concreteWorkspace(workspaceId: string | undefined): string | undefined {

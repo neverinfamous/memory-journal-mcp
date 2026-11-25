@@ -16,8 +16,13 @@ import {
     type RpcRequest,
 } from './types.js'
 import { getAllowedMethodMetadata, handleRpcRequest } from './worker-rpc-handler.js'
-import { parseByteSizeValue } from './shared-context-parsers.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
+import {
+    resolveEffectiveMaxResultSize,
+    resolveEffectiveSandboxTimeout,
+    sanitizeFailedSandboxResult,
+    type WorkerDispatchParams,
+} from './worker-sandbox-helpers.js'
 
 // =============================================================================
 // Worker Script Path Resolution
@@ -47,45 +52,11 @@ function getWorkerScriptPath(): string {
 // Worker Sandbox
 // =============================================================================
 
-function resolveEffectiveMaxResultSize(override?: number): number {
-    let maxResultSize = override
-    if (maxResultSize === undefined || Number.isNaN(maxResultSize) || maxResultSize <= 0) {
-        const envVal = process.env['CODE_MODE_MAX_RESULT_SIZE']
-        maxResultSize = envVal ? (parseByteSizeValue(envVal, 'b') ?? 100 * 1024) : 100 * 1024
-    }
-    if (Number.isNaN(maxResultSize) || maxResultSize <= 0) return 100 * 1024
-    return maxResultSize > 50 * 1024 * 1024 ? 50 * 1024 * 1024 : maxResultSize
-}
-
-interface WorkerDispatchParams {
-    code: string
-    methodList: Record<string, string[]>
-    methodListKey: string
-    schemas: Record<string, Record<string, string>> | undefined
-    effectiveTimeout: number
-    maxResultSize: number
-    workerPort: MessagePort
-    hostPort: MessagePort
-    timeoutHandle: NodeJS.Timeout
-    contextObj: Record<string, unknown> | undefined
-    readonlyMode: boolean | undefined
-    dryRunMode: boolean | undefined
-    useTestDbMode: boolean | undefined
-    startTime: number
-    resolve: (result: SandboxResult) => void
-}
-
-function sanitizeFailedSandboxResult(result: SandboxResult): void {
-    if (result.success) return
-    if (typeof result.error === 'string') result.error = sanitizeErrorForLogging(result.error)
-    if (typeof result.stack === 'string') result.stack = sanitizeErrorForLogging(result.stack)
-}
-
 export class WorkerSandbox {
     private readonly options: Required<SandboxOptions>
     private worker: Worker | null = null
     public isBusy = false
-    public readonly createdAt: number = Date.now()
+    public createdAt: number = Date.now()
     public lastUsedAt: number = Date.now()
     private currentExecution: {
         resolve: (result: SandboxResult) => void
@@ -98,11 +69,15 @@ export class WorkerSandbox {
     private lastSentMethodListKey: string | null = null
     private lastSentSchemas: Record<string, Record<string, string>> | undefined
     private hasSentSchemas = false
+    private lastSentProjectRegistry: Record<string, unknown> | undefined
+    private hasSentProjectRegistry = false
 
     private resetSentMetadata(): void {
         this.lastSentMethodListKey = null
         this.lastSentSchemas = undefined
         this.hasSentSchemas = false
+        this.lastSentProjectRegistry = undefined
+        this.hasSentProjectRegistry = false
     }
 
     public get isDisposed(): boolean {
@@ -116,6 +91,7 @@ export class WorkerSandbox {
 
     private initWorker(): void {
         this.resetSentMetadata()
+        this.createdAt = Date.now()
         const resourceLimits: ResourceLimits = {
             maxOldGenerationSizeMb: this.options.memoryLimitMb,
             maxYoungGenerationSizeMb: Math.max(8, Math.floor(this.options.memoryLimitMb / 8)),
@@ -269,6 +245,9 @@ export class WorkerSandbox {
             if (this.worker === null) throw new Error('Code mode worker is not available')
             const sendMethodList = params.methodListKey !== this.lastSentMethodListKey
             const sendSchemas = !this.hasSentSchemas || params.schemas !== this.lastSentSchemas
+            const sendProjectRegistry =
+                (!this.hasSentProjectRegistry && params.projectRegistry !== undefined) ||
+                (this.hasSentProjectRegistry && params.projectRegistry !== this.lastSentProjectRegistry)
             const payload: {
                 type: 'EXECUTE'
                 id: number
@@ -282,6 +261,9 @@ export class WorkerSandbox {
                 useTestDbMode?: boolean | undefined
                 methodList?: Record<string, string[]> | undefined
                 schemaList?: Record<string, Record<string, string>> | undefined
+                projectRegistry?: Record<string, unknown> | undefined
+                pinnedWorkspace?: string | undefined
+                pinnedProject?: number | undefined
             } = {
                 type: 'EXECUTE',
                 id: this.executionId,
@@ -293,10 +275,15 @@ export class WorkerSandbox {
                 readonlyMode: params.readonlyMode,
                 ...(params.dryRunMode !== undefined ? { dryRunMode: params.dryRunMode } : {}),
                 ...(params.useTestDbMode !== undefined ? { useTestDbMode: params.useTestDbMode } : {}),
+                ...(params.pinnedWorkspace !== undefined
+                    ? { pinnedWorkspace: params.pinnedWorkspace }
+                    : {}),
+                ...(params.pinnedProject !== undefined ? { pinnedProject: params.pinnedProject } : {}),
                 ...(sendMethodList ? { methodList: params.methodList } : {}),
                 ...(sendSchemas && params.schemas !== undefined
                     ? { schemaList: params.schemas }
                     : {}),
+                ...(sendProjectRegistry ? { projectRegistry: params.projectRegistry } : {}),
             }
             if (sendSchemas && params.schemas === undefined && this.lastSentSchemas !== undefined) {
                 payload.schemaList = undefined
@@ -306,6 +293,10 @@ export class WorkerSandbox {
             if (sendSchemas) {
                 this.lastSentSchemas = params.schemas
                 this.hasSentSchemas = true
+            }
+            if (sendProjectRegistry) {
+                this.lastSentProjectRegistry = params.projectRegistry
+                this.hasSentProjectRegistry = true
             }
         } catch (err: unknown) {
             clearTimeout(params.timeoutHandle)
@@ -364,6 +355,9 @@ export class WorkerSandbox {
             dryRunMode?: boolean | undefined
             useTestDbMode?: boolean | undefined
             maxToolInputElements?: number | undefined
+            projectRegistry?: Record<string, unknown> | undefined
+            pinnedWorkspace?: string | undefined
+            pinnedProject?: number | undefined
         }
     ): Promise<SandboxResult> {
         if (this.isBusy || this.currentExecution !== null) {
@@ -374,11 +368,7 @@ export class WorkerSandbox {
             }
         }
 
-        const rawTimeout = timeoutMs ?? this.options.timeoutMs
-        const effectiveTimeout =
-            Number.isFinite(rawTimeout) && rawTimeout > 0
-                ? Math.min(Math.max(1, Math.ceil(rawTimeout)), 30000)
-                : Math.min(Math.max(1, Math.ceil(this.options.timeoutMs)), 30000)
+        const effectiveTimeout = resolveEffectiveSandboxTimeout(timeoutMs, this.options.timeoutMs)
         if (!this.worker) this.initWorker()
         this.isBusy = true
         this.executionId++
@@ -410,6 +400,9 @@ export class WorkerSandbox {
                     maxResultSize: resolveEffectiveMaxResultSize(maxResultSizeOverride),
                     workerPort, hostPort, timeoutHandle, contextObj, readonlyMode,
                     dryRunMode: modeFlags?.dryRunMode, useTestDbMode: modeFlags?.useTestDbMode,
+                    projectRegistry: modeFlags?.projectRegistry,
+                    pinnedWorkspace: modeFlags?.pinnedWorkspace,
+                    pinnedProject: modeFlags?.pinnedProject,
                     startTime, resolve,
                 })
             } catch (setupError) {

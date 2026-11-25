@@ -121,16 +121,7 @@ export function snapshotAndEvictRevisions(
 
     if (nextRev > MAX_REVISIONS_PER_ENTRY) {
         db.prepare(
-            `
-            DELETE FROM entry_revisions
-            WHERE entry_id = ?
-              AND revision_number IN (
-                  SELECT revision_number FROM entry_revisions
-                  WHERE entry_id = ?
-                  ORDER BY revision_number DESC
-                  LIMIT -1 OFFSET ${String(MAX_REVISIONS_PER_ENTRY)}
-              )
-        `
-        ).run(entryId, entryId)
+            'DELETE FROM entry_revisions WHERE entry_id = ? AND revision_number <= ?'
+        ).run(entryId, nextRev - MAX_REVISIONS_PER_ENTRY)
     }
 }

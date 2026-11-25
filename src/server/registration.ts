@@ -81,6 +81,7 @@ export type ResourceReadHandler = (
 // ============================================================================
 
 const resourceTemplateCache = new Map<string, ResourceTemplate>()
+const resourceMetaCache = new WeakMap<ResourceDefinition, Map<string, ResourceRegistrationMeta>>()
 const promptArgsSchemaCache = new WeakMap<PromptDefinition, z.ZodObject<Record<string, z.ZodType>>>()
 
 function getCachedResourceTemplate(uri: string): ResourceTemplate {
@@ -128,6 +129,10 @@ function buildResourceRegistrationMeta(
     resDef: ResourceDefinition,
     mimeType: string
 ): ResourceRegistrationMeta {
+    let byMime = resourceMetaCache.get(resDef)
+    const cached = byMime?.get(mimeType)
+    if (cached !== undefined) return cached
+
     const rawAnn = resDef.annotations
     const specAnnotations: {
         audience?: ('user' | 'assistant')[]
@@ -144,7 +149,7 @@ function buildResourceRegistrationMeta(
     if (rawAnn?.sessionInit !== undefined) customMeta['sessionInit'] = rawAnn.sessionInit
     const hasCustomMeta = Object.keys(customMeta).length > 0
 
-    return {
+    const meta: ResourceRegistrationMeta = {
         ...(resDef.title !== undefined ? { title: resDef.title } : {}),
         description: resDef.description ?? '',
         mimeType,
@@ -152,6 +157,12 @@ function buildResourceRegistrationMeta(
         ...(hasSpecAnnotations ? { annotations: specAnnotations } : {}),
         ...(hasCustomMeta ? { _meta: customMeta } : {}),
     }
+    if (byMime === undefined) {
+        byMime = new Map<string, ResourceRegistrationMeta>()
+        resourceMetaCache.set(resDef, byMime)
+    }
+    byMime.set(mimeType, meta)
+    return meta
 }
 
 /**

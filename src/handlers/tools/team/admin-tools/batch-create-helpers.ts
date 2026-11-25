@@ -16,7 +16,7 @@ import { activeProjectRegistry, pairStoredScope } from '../../../../utils/write-
 import { sendProgress } from '../../../../utils/progress-utils.js'
 import { collectIndexWorkspaces, indexBatchEntries } from '../../batch-indexing.js'
 import { linkRequestedRelationships } from '../../relationship-linking.js'
-import { applyAutoLinksForEntry } from '../../core/create-entry-helpers.js'
+import { applyDeterministicAutoLinksForEntry } from '../../core/create-entry-helpers.js'
 import { resolveWriteWorkspaceId } from '../../write-workspace.js'
 import { assertCanonicalFallbackToolAllowed, triggerTeamNotifications } from '../helpers.js'
 import type { TeamBatchCreateEntriesSchema } from '../schemas.js'
@@ -230,35 +230,68 @@ function assertTeamBatchCreateLinksAllowed(
     }
 }
 
-async function applyTeamBatchAutoLinks(
-    context: ToolContext,
+function applyTeamBatchAutoLinks(
+    _context: ToolContext,
     teamDb: TeamDbInstance,
     results: ReturnType<TeamDbInstance['createEntries']>['created'],
     createdSourceIndices: number[],
     rawEntries: TeamBatchCreateItem[],
     inputs: Parameters<TeamDbInstance['createEntries']>[0],
     relationshipWarnings: string[]
-): Promise<void> {
-    const linked = await results.reduce<Promise<number>>(async (chain, createdEntry, i) => {
-        const acc = await chain
+): number {
+    let linked = 0
+    for (let i = 0; i < results.length; i++) {
+        const createdEntry = results[i]
+        if (createdEntry === undefined) continue
         const sourceIdx = createdSourceIndices[i] ?? i
         const rawEntry = rawEntries[sourceIdx]
-        if (rawEntry?.auto_link !== true) return acc
-        const count = await applyAutoLinksForEntry({
+        if (rawEntry?.auto_link !== true) continue
+        const prepInput = inputs[sourceIdx]
+        linked += applyDeterministicAutoLinksForEntry({
             db: teamDb,
-            vectorManager: context.teamVectorManager,
             createdEntry,
-            wsId: inputs[sourceIdx]?.workspaceId ?? 'default',
-            projectNumber: inputs[sourceIdx]?.projectNumber,
+            wsId: prepInput?.workspaceId ?? 'default',
+            projectNumber: prepInput?.projectNumber,
             sessionId: rawEntry.session_id,
             relationshipWarnings,
             tags: rawEntry.tags,
             hasExplicitRelationships:
                 rawEntry.relationships !== undefined && rawEntry.relationships.length > 0,
+            hasAnchors: prepInput?.anchors !== undefined && prepInput.anchors.length > 0,
         })
-        return acc + count
-    }, Promise.resolve(0))
-    if (linked > 0) teamDb.flushSave()
+    }
+    return linked
+}
+
+function applyTeamBatchLinksInTx(
+    context: ToolContext,
+    teamDb: TeamDbInstance,
+    results: ReturnType<TeamDbInstance['createEntries']>['created'],
+    createdSourceIndices: number[],
+    rawEntries: TeamBatchCreateItem[],
+    inputs: Parameters<TeamDbInstance['createEntries']>[0]
+): string[] {
+    const { relationshipWarnings, autoLinkedCount } = runTeamBatchTx(teamDb, () => {
+        const warnings = linkBatchCreatedRelationships(
+            teamDb,
+            results,
+            createdSourceIndices,
+            rawEntries,
+            inputs
+        )
+        const linked = applyTeamBatchAutoLinks(
+            context,
+            teamDb,
+            results,
+            createdSourceIndices,
+            rawEntries,
+            inputs,
+            warnings
+        )
+        return { relationshipWarnings: warnings, autoLinkedCount: linked }
+    })
+    if (autoLinkedCount > 0) teamDb.flushSave()
+    return relationshipWarnings
 }
 
 /** Validate and execute `team_batch_create_entries` with shallow control flow. */
@@ -277,17 +310,13 @@ export async function executeTeamBatchCreate(
     const failedIndices = new Set(errors.map((err) => err.index))
     const createdSourceIndices = inputs.flatMap((_, idx) => (failedIndices.has(idx) ? [] : [idx]))
 
-    const relationshipWarnings = runTeamBatchTx(teamDb, () =>
-        linkBatchCreatedRelationships(teamDb, results, createdSourceIndices, input.entries, inputs)
-    )
-    await applyTeamBatchAutoLinks(
+    const relationshipWarnings = applyTeamBatchLinksInTx(
         context,
         teamDb,
         results,
         createdSourceIndices,
         input.entries,
-        inputs,
-        relationshipWarnings
+        inputs
     )
     const entries = results.map((r, i) => {
         const rawAuthor = inputs[createdSourceIndices[i] ?? i]?.author

@@ -18,7 +18,10 @@ import { probeMatchingTeamEntry } from '../search/helpers.js'
 import { isDummyToolAllowedByFilter } from '../dummy-filter-helpers.js'
 import { GetEntryByIdSchema, type CreateEntrySchema } from './schemas.js'
 import { linkRequestedRelationships } from '../relationship-linking.js'
-import { computeSuggestedLinks } from './link-suggestions.js'
+import {
+    computeDeterministicSuggestedLinks,
+    computeSuggestedLinks,
+} from './link-suggestions.js'
 
 type CreateEntryParams = z.infer<typeof CreateEntrySchema>
 type GetEntryByIdParams = z.infer<typeof GetEntryByIdSchema>
@@ -346,13 +349,14 @@ export interface ApplyAutoLinksParams {
     relationshipWarnings: string[]
     tags?: readonly string[] | undefined
     hasExplicitRelationships?: boolean
+    hasAnchors?: boolean | undefined
 }
 
 /**
- * Deterministic same-session / shared-anchor auto-linking for `auto_link: true` entries
- * across batch and team entry-creation handlers.
+ * Synchronous deterministic same-session / shared-anchor auto-linking for `auto_link: true`
+ * entries inside batch transactions.
  */
-export async function applyAutoLinksForEntry(params: ApplyAutoLinksParams): Promise<number> {
+export function applyDeterministicAutoLinksForEntry(params: ApplyAutoLinksParams): number {
     const {
         db,
         createdEntry,
@@ -362,16 +366,18 @@ export async function applyAutoLinksForEntry(params: ApplyAutoLinksParams): Prom
         relationshipWarnings,
         tags,
         hasExplicitRelationships = false,
+        hasAnchors,
     } = params
     if (hasExplicitRelationships || tags?.includes('commit-narrative') === true) {
         return 0
     }
-    const candidates = await computeSuggestedLinks({
+    const candidates = computeDeterministicSuggestedLinks({
         db,
-        entry: createdEntry,
+        entryId: createdEntry.id,
         workspaceId: wsId,
         projectNumber,
         sessionId,
+        hasAnchors,
         limit: 2,
     })
     return applyDeterministicAutoLinkCandidates({
@@ -385,6 +391,14 @@ export async function applyAutoLinksForEntry(params: ApplyAutoLinksParams): Prom
 }
 
 /**
+ * Deterministic same-session / shared-anchor auto-linking for `auto_link: true` entries
+ * across batch and team entry-creation handlers.
+ */
+export function applyAutoLinksForEntry(params: ApplyAutoLinksParams): Promise<number> {
+    return Promise.resolve(applyDeterministicAutoLinksForEntry(params))
+}
+
+/**
  * Compute heuristic link suggestions and apply `auto_link` relationships for `create_entry`,
  * extracted so `executeCreateEntry` stays under the 80-line function budget (Appendix B).
  */
@@ -394,9 +408,11 @@ export async function resolveAndApplyCreateLinks(params: {
     input: CreateEntryParams
     wsId: string
     projectNumber: number
+    hasAnchors?: boolean | undefined
     relationshipWarnings: string[]
 }): Promise<Awaited<ReturnType<typeof computeSuggestedLinks>>> {
-    const { context, createdEntry, input, wsId, projectNumber, relationshipWarnings } = params
+    const { context, createdEntry, input, wsId, projectNumber, hasAnchors, relationshipWarnings } =
+        params
     const candidateSuggestions =
         (!input.relationships || input.relationships.length === 0) &&
         !input.tags?.includes('commit-narrative')
@@ -407,6 +423,8 @@ export async function resolveAndApplyCreateLinks(params: {
                   workspaceId: wsId,
                   projectNumber,
                   sessionId: input.session_id,
+                  hasAnchors,
+                  skipSemanticWhenDeterministicFound: input.auto_link === true,
               })
             : []
     const linked =

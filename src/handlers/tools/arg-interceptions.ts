@@ -60,8 +60,10 @@ function stripInternalNormalizerMarkers(val: unknown): unknown {
     ) {
         return val
     }
-    const obj = { ...record }
-    if (hasMarker) delete obj['_alias_derived_workspace']
+    const obj: Record<string, unknown> = {}
+    for (const k of Object.keys(record)) {
+        if (k !== '_alias_derived_workspace') obj[k] = record[k]
+    }
     if (cleanedEntries !== rawEntries && cleanedEntries !== undefined) {
         obj['entries'] = cleanedEntries
     }

@@ -30,6 +30,9 @@ export interface ExecuteWorkerMessage {
     code: string
     methodList?: Record<string, string[]>
     schemaList?: Record<string, Record<string, string>>
+    projectRegistry?: Record<string, unknown> | undefined
+    pinnedWorkspace?: string | undefined
+    pinnedProject?: number | undefined
     timeoutMs?: number
     maxResultSize?: number
     rpcPort: MessagePort
@@ -169,6 +172,7 @@ export function resolveCompiledSandboxEntry(
 
 let cachedMethodList: Record<string, string[]> = Object.freeze({})
 let cachedSchemaList: Record<string, Record<string, string>> | undefined
+let cachedProjectRegistry: Record<string, unknown> | undefined
 
 function freezeMethodList(raw: Record<string, string[]>): Record<string, string[]> {
     const frozen = createNullProtoRecord<string[]>()
@@ -203,6 +207,7 @@ function freezeSchemaList(
 export interface WorkerExecuteMetadataMsg {
     methodList?: Record<string, string[]>
     schemaList?: Record<string, Record<string, string>>
+    projectRegistry?: Record<string, unknown> | undefined
 }
 
 /**
@@ -230,12 +235,13 @@ export function getOrCompileVmScript(wrappedSource: string): vm.Script {
 }
 
 /**
- * Resolve execution `methodList` and `schemaList`, freezing and retaining unchanged metadata
- * on warm worker `EXECUTE` messages so untrusted VM code cannot mutate shared cache arrays.
+ * Resolve execution `methodList`, `schemaList`, and `projectRegistry`, freezing and retaining
+ * unchanged metadata on warm worker `EXECUTE` messages so untrusted VM code cannot mutate shared caches.
  */
 export function resolveWorkerMetadata(msg: WorkerExecuteMetadataMsg): {
     methodList: Record<string, string[]>
     schemaList: Record<string, Record<string, string>> | undefined
+    projectRegistry: Record<string, unknown> | undefined
 } {
     if ('methodList' in msg && msg.methodList !== undefined) {
         cachedMethodList = freezeMethodList(msg.methodList)
@@ -243,8 +249,12 @@ export function resolveWorkerMetadata(msg: WorkerExecuteMetadataMsg): {
     if ('schemaList' in msg) {
         cachedSchemaList = freezeSchemaList(msg.schemaList)
     }
+    if ('projectRegistry' in msg) {
+        cachedProjectRegistry = msg.projectRegistry
+    }
     return {
         methodList: cachedMethodList,
         schemaList: cachedSchemaList,
+        projectRegistry: cachedProjectRegistry,
     }
 }

@@ -21,6 +21,9 @@ export interface SandboxExecutionModeFlags {
     dryRunMode?: boolean | undefined
     useTestDbMode?: boolean | undefined
     maxToolInputElements?: number | undefined
+    projectRegistry?: Record<string, unknown> | undefined
+    pinnedWorkspace?: string | undefined
+    pinnedProject?: number | undefined
 }
 
 /** Common sandbox interface */

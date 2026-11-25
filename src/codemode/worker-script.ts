@@ -7,29 +7,26 @@
  */
 
 import { parentPort } from 'node:worker_threads'
-import * as vm from 'node:vm'
-import type { MessagePort } from 'node:worker_threads'
+import type * as vm from 'node:vm'
 
 // Capture host macrotask scheduler before prototype/global hardening runs.
 const hostSetImmediate = setImmediate
-import type { RpcRequest, RpcResponse, SandboxResult, ExecutionMetrics } from './types.js'
+import type { SandboxResult, ExecutionMetrics } from './types.js'
 import { transformAutoReturn } from './auto-return.js'
 import { validateSandboxCode } from './security.js'
 import { DEFAULT_SECURITY_CONFIG } from './types.js'
 import { readProjectRegistryPayload, setActiveProjectRegistry } from './normalizers/generic-field-aliases.js'
 import { buildApiProxy } from './worker-api-proxy.js'
-import { hardenOuterFunctionPrototypes, freezeInnerVmContext } from './worker/prototype-hardening.js'
+import { hardenOuterFunctionPrototypes } from './worker/prototype-hardening.js'
+import { schedulePrewarmContext, takePrewarmedContext } from './worker/prewarmed-context.js'
+import { createExecutionRpcBridge, type ExecutionRpcBridge } from './worker/execution-rpc-bridge.js'
 import { createSafeFsShim } from './worker/node-shims.js'
 import { createUpdateMemoryFn, createContextProxy } from './worker/namespace-shims.js'
 import { deepFreezeContextClone } from './worker/result-proxy-aliases.js'
 import { createShimMjProxy } from './worker/mj-shim-proxy.js'
 import { buildSandboxGlobals, type ExecutionLifecycleState } from './worker/sandbox-globals.js'
 import { serializeAndEnforceEgress } from './worker/result-compactor.js'
-import {
-    createIsolatedNestedRunner,
-    createScopedRpcCall,
-    type VmExecutionContextOptions,
-} from './worker/nested-exec-runner.js'
+import { createIsolatedNestedRunner, type VmExecutionContextOptions } from './worker/nested-exec-runner.js'
 import { createSandboxExecutor } from './worker/nested-exec-scope.js'
 import {
     formatVmErrorResult,
@@ -79,70 +76,6 @@ process.on('uncaughtException', (err: unknown) => {
     postExecutionFailure(err)
 })
 
-interface ExecutionRpcBridge {
-    sendRpcRequest: (payload: Omit<RpcRequest, 'id'>) => Promise<unknown>
-    rpcCall: (group: string, method: string, args: unknown[]) => Promise<unknown>
-    closeBridge: (reason: string) => void
-}
-
-function createExecutionRpcBridge(
-    port: MessagePort,
-    executionLifecycle?: ExecutionLifecycleState
-): ExecutionRpcBridge {
-    let closed = false
-    let rpcIdCounter = 0
-    const pendingRpcRequests = new Map<
-        number,
-        { resolve: (value: unknown) => void; reject: (reason: Error) => void }
-    >()
-
-    const rejectAll = (message: string): void => {
-        for (const pending of pendingRpcRequests.values()) {
-            pending.reject(new Error(message))
-        }
-        pendingRpcRequests.clear()
-    }
-
-    port.on('message', (response: RpcResponse) => {
-        const pending = pendingRpcRequests.get(response.id)
-        if (pending !== undefined) {
-            pendingRpcRequests.delete(response.id)
-            if (response.error !== undefined) pending.reject(new Error(response.error))
-            else pending.resolve(response.result)
-        }
-    })
-
-    const sendRpcRequest = (payload: Omit<RpcRequest, 'id'>): Promise<unknown> =>
-        new Promise((resolve, reject) => {
-            if (closed || executionLifecycle?.ended === true) {
-                if (executionLifecycle !== undefined) {
-                    executionLifecycle.postCloseActivity = true
-                }
-                reject(new Error('Sandbox execution has already ended'))
-                return
-            }
-            const id = ++rpcIdCounter
-            pendingRpcRequests.set(id, { resolve, reject })
-            try {
-                port.postMessage({ id, ...payload })
-            } catch (err: unknown) {
-                pendingRpcRequests.delete(id)
-                reject(err instanceof Error ? err : new Error(String(err)))
-            }
-        })
-
-    return {
-        sendRpcRequest,
-        rpcCall: createScopedRpcCall(sendRpcRequest),
-        closeBridge: (reason: string): void => {
-            if (closed) return
-            closed = true
-            rejectAll(reason)
-            port.close()
-        },
-    }
-}
-
 function createVmExecutionContext(options: VmExecutionContextOptions): vm.Context {
     const {
         rpcFn, sendRpcRequest, methodList, schemaList, timeoutMs, maxResultSize, contextObj,
@@ -183,38 +116,48 @@ function createVmExecutionContext(options: VmExecutionContextOptions): vm.Contex
     })
     executeCodeFnRef.current = executeCodeFn
 
-    const sandbox = buildSandboxGlobals({
-        mjApi,
-        shimMj,
-        safeFsShim,
-        frozenContext,
-        executeCodeFn,
-        updateMemoryFn,
-        activeTimers,
-        ...(executionLifecycle !== undefined ? { executionLifecycle } : {}),
-    })
-
-    const context = vm.createContext(sandbox, {
-        name: 'codemode-worker-sandbox',
-        codeGeneration: { strings: false, wasm: false },
-    })
+    const { sandbox, context } = takePrewarmedContext()
+    buildSandboxGlobals(
+        {
+            mjApi,
+            shimMj,
+            safeFsShim,
+            frozenContext,
+            executeCodeFn,
+            updateMemoryFn,
+            activeTimers,
+            ...(executionLifecycle !== undefined ? { executionLifecycle } : {}),
+        },
+        sandbox
+    )
     vmContextRef.current = context
-    freezeInnerVmContext(context)
     return context
 }
 
-function extractScopeContext(contextObj?: Record<string, unknown>): {
+function extractScopeContext(
+    contextObj?: Record<string, unknown>,
+    msg?: ExecuteWorkerMessage
+): {
     registryPayload: unknown
     pinnedWorkspaceRaw: unknown
     pinnedProjectRaw: unknown
 } {
-    const registryPayload = contextObj?.['__mj_project_registry']
-    const pinnedWorkspaceRaw = contextObj?.['__mj_workspace_id']
-    const pinnedProjectRaw = contextObj?.['__mj_project_number']
+    let registryPayload: unknown = msg?.projectRegistry
+    let pinnedWorkspaceRaw: unknown = msg?.pinnedWorkspace
+    let pinnedProjectRaw: unknown = msg?.pinnedProject
     if (contextObj !== undefined) {
-        Reflect.deleteProperty(contextObj, '__mj_project_registry')
-        Reflect.deleteProperty(contextObj, '__mj_workspace_id')
-        Reflect.deleteProperty(contextObj, '__mj_project_number')
+        if ('__mj_project_registry' in contextObj) {
+            registryPayload = contextObj['__mj_project_registry']
+            Reflect.deleteProperty(contextObj, '__mj_project_registry')
+        }
+        if ('__mj_workspace_id' in contextObj) {
+            pinnedWorkspaceRaw = contextObj['__mj_workspace_id']
+            Reflect.deleteProperty(contextObj, '__mj_workspace_id')
+        }
+        if ('__mj_project_number' in contextObj) {
+            pinnedProjectRaw = contextObj['__mj_project_number']
+            Reflect.deleteProperty(contextObj, '__mj_project_number')
+        }
     }
     return { registryPayload, pinnedWorkspaceRaw, pinnedProjectRaw }
 }
@@ -258,14 +201,18 @@ async function executeCode(
     dryRunMode?: boolean,
     useTestDbMode?: boolean,
     activeTimers = new Set<NodeJS.Timeout>(),
-    executionLifecycle?: ExecutionLifecycleState
+    executionLifecycle?: ExecutionLifecycleState,
+    msgScope?: ExecuteWorkerMessage
 ): Promise<SandboxResult> {
     const startCpu = process.cpuUsage()
     const startTime = performance.now()
     if (hardeningError !== null) {
         return makeZeroMetricError(hardeningError)
     }
-    const { registryPayload, pinnedWorkspaceRaw, pinnedProjectRaw } = extractScopeContext(contextObj)
+    const { registryPayload, pinnedWorkspaceRaw, pinnedProjectRaw } = extractScopeContext(
+        contextObj,
+        msgScope
+    )
     setActiveProjectRegistry(readProjectRegistryPayload(registryPayload))
 
     const vmTimeoutMs = Math.max(1, Math.ceil(timeoutMs))
@@ -361,7 +308,7 @@ async function handleExecuteMessage(msg: ExecuteWorkerMessage): Promise<void> {
         dryRunMode,
         useTestDbMode,
     } = msg
-    const { methodList, schemaList } = resolveWorkerMetadata(msg)
+    const { methodList, schemaList, projectRegistry } = resolveWorkerMetadata(msg)
     const activeTimers = new Set<NodeJS.Timeout>()
     const executionLifecycle: ExecutionLifecycleState = {
         ended: false,
@@ -388,7 +335,8 @@ async function handleExecuteMessage(msg: ExecuteWorkerMessage): Promise<void> {
             dryRunMode,
             useTestDbMode,
             activeTimers,
-            executionLifecycle
+            executionLifecycle,
+            { ...msg, projectRegistry }
         )
         // [M11] Close the RPC bridge strictly BEFORE serializeAndEnforceEgress invokes
         // untrusted toJSON()/getters so egress hooks cannot dispatch live Host RPCs.
@@ -409,6 +357,9 @@ async function handleExecuteMessage(msg: ExecuteWorkerMessage): Promise<void> {
                 ...(executionLifecycle.postCloseActivity ? { fatal: true } : {}),
             })
             resultSent = true
+            if (!executionLifecycle.postCloseActivity) {
+                schedulePrewarmContext(hostSetImmediate, () => hardeningError === null)
+            }
         }
     } catch (err: unknown) {
         postExecutionFailure(err)
@@ -425,6 +376,8 @@ async function handleExecuteMessage(msg: ExecuteWorkerMessage): Promise<void> {
         }
     }
 }
+
+schedulePrewarmContext(hostSetImmediate, () => hardeningError === null)
 
 parentPort?.on('message', (msg: unknown) => {
     if (!isExecuteMessage(msg)) return

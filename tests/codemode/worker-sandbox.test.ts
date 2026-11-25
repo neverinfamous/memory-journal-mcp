@@ -638,21 +638,30 @@ describe('WorkerSandboxPool', () => {
         expect(pool.getActiveCount()).toBe(0)
     })
 
-    it('should enforce max instances exhaustion', async () => {
+    it('should enforce max instances exhaustion when wait queue saturates', async () => {
         const pool = new WorkerSandboxPool({}, { maxInstances: 1 })
+        try {
+            // Start one long-running execution and fill the bounded FIFO wait queue (maxInstances * 2 = 2)
+            const slowCode = 'await new Promise(r => setTimeout(r, 200)); return 1;'
+            const exec1 = pool.execute(slowCode, {})
+            const queued1 = pool.execute('return 2', {})
+            const queued2 = pool.execute('return 3', {})
 
-        // Start one long-running execution that won't finish immediately
-        const slowCode = 'await new Promise(r => setTimeout(r, 200)); return 1;'
-        const exec1 = pool.execute(slowCode, {}).catch((e) => null)
+            // 4th concurrent call overflows the bounded FIFO queue and fails immediately
+            const overflow = await pool.execute('return 4', {})
+            expect(overflow.success).toBe(false)
+            expect(overflow.error).toContain('Sandbox pool exhausted')
 
-        // Pool is now at 1/1 active count
-        // Attempting a second execution should fail immediately with an exhausted error
-        const result2 = await pool.execute('return 2', {})
-        expect(result2.success).toBe(false)
-        expect(result2.error).toContain('Sandbox pool exhausted')
-
-        await exec1 // wait for the first to finish
-        expect(pool.getActiveCount()).toBe(0)
+            const [r1, r2, r3] = await Promise.all([exec1, queued1, queued2])
+            expect(r1.success).toBe(true)
+            expect(r2.success).toBe(true)
+            expect(r2.result).toBe(2)
+            expect(r3.success).toBe(true)
+            expect(r3.result).toBe(3)
+            expect(pool.getActiveCount()).toBe(0)
+        } finally {
+            pool.dispose()
+        }
     })
 
     it('should dispose pool correctly', async () => {

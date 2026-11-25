@@ -64,10 +64,7 @@ export class ConfigManager extends EventEmitter {
         this.configFilePath = configFilePath
 
         const initialFile =
-            configFilePath !== undefined &&
-            fs.lstatSync(configFilePath, { throwIfNoEntry: false }) !== undefined
-                ? this.readRawConfigObject()
-                : null
+            configFilePath !== undefined ? this.readRawConfigObject() : null
         const effectiveInitial = seedInitialBriefingScopeFromFile(initialConfig, initialFile)
         this.config = { ...effectiveInitial }
         const baselines = buildInitialBaselines(
@@ -88,7 +85,8 @@ export class ConfigManager extends EventEmitter {
 
         if (
             this.configFilePath &&
-            fs.lstatSync(this.configFilePath, { throwIfNoEntry: false }) !== undefined
+            (initialFile !== null ||
+                fs.lstatSync(this.configFilePath, { throwIfNoEntry: false }) !== undefined)
         ) {
             this.watchFile()
         }

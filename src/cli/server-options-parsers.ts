@@ -42,6 +42,12 @@ export function assertAdditionalTeamDbIsNotSymlink(
     }
 }
 
+const PROJECT_REGISTRY_SCHEMA = z.record(
+    z.string(),
+    z.object({ path: z.string().min(1), project_number: z.number().optional() }).strict()
+)
+const ADDITIONAL_TEAM_DBS_SCHEMA = z.record(z.string().min(1), z.string().min(1))
+
 /** Validate and normalise a project registry object without mutating process.env. */
 export function validateProjectRegistryObject(
     raw: unknown
@@ -49,10 +55,9 @@ export function validateProjectRegistryObject(
     if (raw === undefined || raw === null || raw === '') return undefined
     if (typeof raw === 'string' && raw.length > 51200) throw new Error('PROJECT_REGISTRY environment variable exceeds size limit (50KB)')
     try {
-        const registrySchema = z.record(z.string(), z.object({ path: z.string().min(1), project_number: z.number().optional() }).strict())
         const parsed = typeof raw === 'string' ? (JSON.parse(raw) as unknown) : raw
         const safeParsed = JSON.parse(JSON.stringify(parsed)) as unknown // Deep clean
-        const validated = registrySchema.parse(safeParsed) as Record<string, ProjectRegistryEntry>
+        const validated = PROJECT_REGISTRY_SCHEMA.parse(safeParsed) as Record<string, ProjectRegistryEntry>
         for (const key of Object.keys(validated)) {
             if (isForbiddenProjectKey(key)) {
                 throw new Error(`Invalid project registry key: '${key}'`)
@@ -120,9 +125,10 @@ export function parseAdditionalTeamDbsOption(
     }
     if (typeof raw === 'string' && raw.length > 51200) throw new Error('ADDITIONAL_TEAM_DBS exceeds size limit')
     try {
-        const dbSchema = z.record(z.string().min(1), z.string().min(1))
         const parsed = typeof raw === 'string' ? (JSON.parse(raw) as unknown) : raw
-        const validated = dbSchema.parse(JSON.parse(JSON.stringify(parsed)) as unknown)
+        const validated = ADDITIONAL_TEAM_DBS_SCHEMA.parse(
+            JSON.parse(JSON.stringify(parsed)) as unknown
+        )
         for (const [label, dbPath] of Object.entries(validated)) {
             if (!path.isAbsolute(dbPath)) throw new Error(`Additional team DB path must be absolute: ${dbPath}`)
             const resolvedPath = path.resolve(dbPath)

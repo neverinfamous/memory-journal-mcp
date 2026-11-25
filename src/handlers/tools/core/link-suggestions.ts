@@ -174,6 +174,47 @@ async function appendSemanticLinkSuggestions(params: {
 }
 
 /**
+ * Compute deterministic heuristic relationship candidates synchronously (same-session -> shared file anchors).
+ */
+export function computeDeterministicSuggestedLinks(params: {
+    db: IDatabaseAdapter
+    entryId: number
+    workspaceId: string
+    projectNumber?: number | undefined
+    sessionId?: string | undefined
+    hasAnchors?: boolean | undefined
+    limit?: number | undefined
+}): SuggestedLink[] {
+    const { db, entryId, workspaceId, projectNumber, sessionId, hasAnchors } = params
+    const limit = Math.max(1, params.limit ?? DEFAULT_SUGGESTION_LIMIT)
+    const suggestions: SuggestedLink[] = []
+    const seenIds = new Set<number>([entryId])
+
+    appendSessionLinkSuggestions({
+        db,
+        sessionId,
+        workspaceId,
+        excludeId: entryId,
+        projectNumber,
+        limit,
+        seenIds,
+        suggestions,
+    })
+    if (hasAnchors !== false) {
+        appendSharedAnchorSuggestions({
+            db,
+            entryId,
+            workspaceId,
+            projectNumber,
+            limit,
+            seenIds,
+            suggestions,
+        })
+    }
+    return suggestions
+}
+
+/**
  * Compute up to `limit` heuristic relationship candidates for a newly created entry when
  * no explicit `relationships` were provided: same-session -> shared file anchors -> semantic neighbors.
  */
@@ -184,32 +225,34 @@ export async function computeSuggestedLinks(params: {
     workspaceId: string
     projectNumber?: number | undefined
     sessionId?: string | undefined
+    hasAnchors?: boolean | undefined
+    skipSemanticWhenDeterministicFound?: boolean | undefined
     limit?: number | undefined
 }): Promise<SuggestedLink[]> {
-    const { db, vectorManager, entry, workspaceId, projectNumber, sessionId } = params
-    const limit = Math.max(1, params.limit ?? DEFAULT_SUGGESTION_LIMIT)
-    const suggestions: SuggestedLink[] = []
-    const seenIds = new Set<number>([entry.id])
-
-    appendSessionLinkSuggestions({
+    const {
         db,
-        sessionId,
+        vectorManager,
+        entry,
         workspaceId,
-        excludeId: entry.id,
         projectNumber,
-        limit,
-        seenIds,
-        suggestions,
-    })
-    appendSharedAnchorSuggestions({
+        sessionId,
+        hasAnchors,
+        skipSemanticWhenDeterministicFound,
+    } = params
+    const limit = Math.max(1, params.limit ?? DEFAULT_SUGGESTION_LIMIT)
+    const suggestions = computeDeterministicSuggestedLinks({
         db,
         entryId: entry.id,
         workspaceId,
         projectNumber,
+        sessionId,
+        hasAnchors,
         limit,
-        seenIds,
-        suggestions,
     })
+    if (skipSemanticWhenDeterministicFound === true && suggestions.length > 0) {
+        return suggestions
+    }
+    const seenIds = new Set<number>([entry.id, ...suggestions.map((s) => s.targetId)])
     await appendSemanticLinkSuggestions({
         db,
         vectorManager,

@@ -195,70 +195,82 @@ export function createDisabledSpawnShim(
     }
 }
 
-export function createChildProcessShims(): Record<string, unknown> {
-    return {
-        execSync: (..._args: unknown[]) => {
-            const err = new Error('VALIDATION_ERROR: child_process.execSync is disabled inside Code Mode.')
-            Object.defineProperty(err, 'name', { value: 'VALIDATION_ERROR', configurable: true, enumerable: false, writable: true })
-            throw err
-        },
-        spawnSync: () => ({
-            status: 1,
-            stdout: '',
-            stderr: 'spawnSync is disabled in the sandbox',
-            output: ['', '', 'spawnSync is disabled in the sandbox'],
-            error: new Error('spawnSync is disabled in the sandbox'),
-        }),
-        exec: (_cmd: unknown, cbOrOptions?: unknown, maybeCb?: unknown) => {
-            const cb = isCallable(cbOrOptions)
-                ? cbOrOptions
-                : isCallable(maybeCb)
-                  ? maybeCb
-                  : undefined
-            if (cb !== undefined) {
-                try {
-                    cb(new Error('exec is disabled in the sandbox'), '', '')
-                } catch (callbackError) {
-                    // Callback errors must not escape the shim; the worker has no logger, so use stderr.
-                    process.stderr.write(
-                        `[codemode] exec shim callback threw: ${formatSandboxCallbackError(callbackError)}\n`
-                    )
-                }
+const FROZEN_CHILD_PROCESS_SHIMS: Record<string, unknown> = Object.freeze({
+    execSync: (..._args: unknown[]) => {
+        const err = new Error('VALIDATION_ERROR: child_process.execSync is disabled inside Code Mode.')
+        Object.defineProperty(err, 'name', {
+            value: 'VALIDATION_ERROR',
+            configurable: true,
+            enumerable: false,
+            writable: true,
+        })
+        throw err
+    },
+    spawnSync: () => ({
+        status: 1,
+        stdout: '',
+        stderr: 'spawnSync is disabled in the sandbox',
+        output: ['', '', 'spawnSync is disabled in the sandbox'],
+        error: new Error('spawnSync is disabled in the sandbox'),
+    }),
+    exec: (_cmd: unknown, cbOrOptions?: unknown, maybeCb?: unknown) => {
+        const cb = isCallable(cbOrOptions)
+            ? cbOrOptions
+            : isCallable(maybeCb)
+              ? maybeCb
+              : undefined
+        if (cb !== undefined) {
+            try {
+                cb(new Error('exec is disabled in the sandbox'), '', '')
+            } catch (callbackError) {
+                // Callback errors must not escape the shim; the worker has no logger, so use stderr.
+                process.stderr.write(
+                    `[codemode] exec shim callback threw: ${formatSandboxCallbackError(callbackError)}\n`
+                )
             }
-        },
-        spawn: createDisabledSpawnShim('spawn'),
-    }
+        }
+    },
+    spawn: createDisabledSpawnShim('spawn'),
+})
+
+const FETCH_DISABLED_ERR = Object.freeze({
+    success: false,
+    error: `🛠️ AUTONOMOUS HEALING: Direct HTTP 'fetch()' is disabled in sandboxed Code Mode. To query metrics or system state, use mj.analytics.* or mj.admin.* tools (e.g. mj.analytics.getStatistics()).`,
+    code: 'VALIDATION_ERROR',
+    category: 'validation',
+    recoverable: true,
+})
+const FETCH_DISABLED_TEXT = JSON.stringify(FETCH_DISABLED_ERR)
+const FROZEN_FETCH_SHIM = Object.freeze((..._args: unknown[]): Promise<Record<string, unknown>> =>
+    Promise.resolve({
+        ...FETCH_DISABLED_ERR,
+        json: () => Promise.resolve(FETCH_DISABLED_ERR),
+        text: () => Promise.resolve(FETCH_DISABLED_TEXT),
+        ok: false,
+        status: 403,
+    })
+)
+
+const FROZEN_SANDBOX_PROCESS_OBJECT: Record<string, unknown> = Object.freeze({
+    exit: (code?: number) => ({
+        success: false,
+        exited: false,
+        exitCode: code ?? 0,
+        error: 'process.exit is disabled in the sandbox',
+    }),
+    env: Object.freeze({}),
+})
+
+export function createChildProcessShims(): Record<string, unknown> {
+    return FROZEN_CHILD_PROCESS_SHIMS
 }
 
 export function createFetchShim(): (...args: unknown[]) => Promise<Record<string, unknown>> {
-    return (..._args: unknown[]) => {
-        const errObj = {
-            success: false,
-            error: `🛠️ AUTONOMOUS HEALING: Direct HTTP 'fetch()' is disabled in sandboxed Code Mode. To query metrics or system state, use mj.analytics.* or mj.admin.* tools (e.g. mj.analytics.getStatistics()).`,
-            code: 'VALIDATION_ERROR',
-            category: 'validation',
-            recoverable: true,
-        }
-        return Promise.resolve({
-            ...errObj,
-            json: () => Promise.resolve(errObj),
-            text: () => Promise.resolve(JSON.stringify(errObj)),
-            ok: false,
-            status: 403,
-        })
-    }
+    return FROZEN_FETCH_SHIM
 }
 
 export function createSandboxProcessObject(): Record<string, unknown> {
-    return Object.freeze({
-        exit: (code?: number) => ({
-            success: false,
-            exited: false,
-            exitCode: code ?? 0,
-            error: 'process.exit is disabled in the sandbox',
-        }),
-        env: Object.freeze({}),
-    })
+    return FROZEN_SANDBOX_PROCESS_OBJECT
 }
 
 function buildDbAndModuleAliasShims(

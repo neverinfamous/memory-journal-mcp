@@ -4,7 +4,7 @@ import type { GitHubClient } from './client.js'
 import type { RepoStats, TrafficData, TrafficReferrer, PopularPath } from '../../types/index.js'
 import {
     isCachedPopularPathsOrNull,
-    isCachedRepoStats,
+    isCachedRepoStatsOrNull,
     isCachedTrafficDataOrNull,
     isCachedTrafficReferrersOrNull,
 } from './cache-helpers.js'
@@ -19,7 +19,7 @@ export class InsightsManager {
 
         const cacheKey = `repostats:${owner}:${repo}`
         const cached = this.client.getCachedWithTtl(cacheKey, TRAFFIC_CACHE_TTL_MS)
-        if (isCachedRepoStats(cached)) return cached
+        if (isCachedRepoStatsOrNull(cached)) return cached
 
         try {
             const response = await this.client.octokit.repos.get({ owner, repo })
@@ -37,6 +37,13 @@ export class InsightsManager {
             this.client.setCache(cacheKey, result)
             return result
         } catch (error) {
+            if (
+                error instanceof Error &&
+                'status' in error &&
+                (error.status === 403 || error.status === 404)
+            ) {
+                this.client.setCache(cacheKey, null)
+            }
             logger.error('Failed to get repo stats', {
                 module: 'GitHub',
                 error: error instanceof Error ? error.message : String(error),

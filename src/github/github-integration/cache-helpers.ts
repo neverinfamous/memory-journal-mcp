@@ -71,6 +71,10 @@ export function isCachedRepoStats(val: unknown): val is RepoStats {
     return isRecord(val)
 }
 
+export function isCachedRepoStatsOrNull(val: unknown): val is RepoStats | null {
+    return val === null || isRecord(val)
+}
+
 export function isCachedTrafficData(val: unknown): val is TrafficData {
     return isRecord(val)
 }
