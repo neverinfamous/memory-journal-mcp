@@ -1,12 +1,16 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
+    applyBadgesToContent,
     buildCommitInvocation,
     countE2eSpecFiles,
+    getBadgeColor,
     isPartialPlaywrightRun,
     loadBadgeMetrics,
+    parseCliArgs,
+    updateBadges,
     updateBadgeTargetFile,
 } from '../../scripts/update-badges.js'
 
@@ -353,6 +357,61 @@ describe('update-badges script helpers', () => {
                 expect(() => loadBadgeMetrics({ rootDir: tempDir, argv: ['--coverage-only'] })).toThrow(
                     /symlink or non-regular JSON file/
                 )
+            }
+        })
+    })
+
+    describe('parseCliArgs, getBadgeColor, applyBadgesToContent & updateBadges', () => {
+        it('parses valid flags and rejects blank or unknown flags', () => {
+            expect(parseCliArgs([])).toEqual({
+                ok: true, strict: false, noCommit: false, coverageOnly: false, e2eOnly: false, allowPartial: false,
+            })
+            expect(parseCliArgs(['--strict', '--no-commit', '--coverage-only', '--e2e-only', '--allow-partial'])).toEqual({
+                ok: true, strict: true, noCommit: true, coverageOnly: true, e2eOnly: true, allowPartial: true,
+            })
+            expect(parseCliArgs([''])).toMatchObject({ ok: false })
+            expect(parseCliArgs(['--bad'])).toMatchObject({ ok: false })
+        })
+
+        it('maps badge color thresholds and applies badges idempotently', () => {
+            expect([95, 85, 75, 65, 50, 49].map((n) => getBadgeColor(n))).toEqual([
+                'brightgreen', 'green', 'yellowgreen', 'yellow', 'orange', 'red',
+            ])
+            const anchor = '[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)'
+            const cov = '![Coverage](https://img.shields.io/badge/Coverage-96%25-brightgreen.svg)'
+            const e2e = '![E2E](https://img.shields.io/badge/E2E-10%20passing%20%C2%B7%200%20skipped-blue.svg)'
+            const inserted = applyBadgesToContent(`# Repo\n${anchor}\n`, { coverageBadge: cov, e2eBadge: e2e })
+            expect(inserted.changed).toBe(true)
+            expect(inserted.missingCoverageAnchor).toBe(false)
+            expect(inserted.content).toContain(cov)
+            expect(inserted.content).toContain(e2e)
+            expect(applyBadgesToContent(inserted.content, { coverageBadge: cov, e2eBadge: e2e }).changed).toBe(false)
+            const updatedCov = '![Coverage](https://img.shields.io/badge/Coverage-80%25-yellowgreen.svg)'
+            expect(applyBadgesToContent(inserted.content, { coverageBadge: updatedCov }).content).toContain(updatedCov)
+            expect(applyBadgesToContent('# No Anchor\n', { coverageBadge: cov }).missingCoverageAnchor).toBe(true)
+        })
+
+        it('returns 0 with --no-commit and sets process.exitCode = 1 on unknown flags', () => {
+            const prevExitCode = process.exitCode
+            const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+            const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+            try {
+                fs.writeFileSync(
+                    path.join(tempDir, 'README.md'),
+                    '# Repo\n[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)\n',
+                    'utf8'
+                )
+                writeJson(path.join(tempDir, '.test-output', 'coverage', 'coverage-summary.json'), { total: { lines: { pct: 96 } } })
+                const execFn = vi.fn()
+                expect(updateBadges({ rootDir: tempDir, argv: ['--coverage-only', '--no-commit'], execFn })).toBe(0)
+                expect(execFn).not.toHaveBeenCalled()
+                expect(fs.readFileSync(path.join(tempDir, 'README.md'), 'utf8')).toContain('Coverage-96%25-brightgreen.svg')
+                expect(updateBadges({ rootDir: tempDir, argv: ['--bad'] })).toBe(1)
+                expect(process.exitCode).toBe(1)
+            } finally {
+                process.exitCode = prevExitCode
+                errSpy.mockRestore()
+                logSpy.mockRestore()
             }
         })
     })
