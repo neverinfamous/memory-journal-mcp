@@ -67,11 +67,10 @@ export function bucketInParams<T>(
     const chunks: BucketedInChunk<T>[] = []
     const maxChunk = buckets[buckets.length - 1] ?? 500
     for (let offset = 0; offset < ids.length; offset += maxChunk) {
-        const slice = ids.slice(offset, offset + maxChunk)
-        const padValue = slice[slice.length - 1]
+        const params = ids.slice(offset, offset + maxChunk)
+        const padValue = params[params.length - 1]
         if (padValue === undefined) continue
-        const targetLen = buckets.find((b) => b >= slice.length) ?? maxChunk
-        const params = slice.slice()
+        const targetLen = buckets.find((b) => b >= params.length) ?? maxChunk
         while (params.length < targetLen) {
             params.push(padValue)
         }

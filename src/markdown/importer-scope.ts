@@ -192,10 +192,10 @@ export async function readMarkdownFilesParallel<T>(
     let skipped = 0
     const errors: { file: string; error: string }[] = []
     const CONCURRENCY = 16
-    const readChunkAt = async (index: number): Promise<void> => {
-        if (index >= filenames.length) return
+    for (let index = 0; index < filenames.length; index += CONCURRENCY) {
         beforeChunk?.(index)
         const chunk = filenames.slice(index, index + CONCURRENCY)
+        // eslint-disable-next-line no-await-in-loop
         const outcomes = await Promise.all(
             chunk.map(async (filename) => {
                 try {
@@ -218,9 +218,7 @@ export async function readMarkdownFilesParallel<T>(
                 parsedFiles.push(item.outcome.parsed)
             }
         }
-        return readChunkAt(index + CONCURRENCY)
     }
-    await readChunkAt(0)
     return { parsedFiles, skipped, errors }
 }
 

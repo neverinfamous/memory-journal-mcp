@@ -22,6 +22,7 @@ import {
     healIncomingToolCallParams,
     resolveToolNameAlias,
 } from './call-arg-normalizer.js'
+import { ALREADY_HEALED_REQUESTS } from './healed-args-marker.js'
 import {
     isAutonomousShimBlockedByFilter,
     isDummyToolAllowedByFilter,
@@ -360,6 +361,9 @@ async function executeInterceptedToolCall(
         if (params !== undefined && healingEnabled) {
             const healError = healIncomingToolCallParams(params, options, liveBriefing)
             if (healError !== undefined) return healError
+            if (typeof extra === 'object' && extra !== null) {
+                ALREADY_HEALED_REQUESTS.add(extra)
+            }
         }
 
         if (params?.name !== preHealName) {

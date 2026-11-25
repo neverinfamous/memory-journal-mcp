@@ -83,6 +83,7 @@ export class IssuesManager {
             const issue = response.data
 
             if (issue.pull_request) {
+                this.client.setCache(cacheKey, null)
                 return null
             }
 
@@ -108,6 +109,7 @@ export class IssuesManager {
             return details
         } catch (error) {
             if (error instanceof Error && 'status' in error && error.status === 404) {
+                this.client.setCache(cacheKey, null)
                 return null
             }
             logger.error('Failed to get issue details', {

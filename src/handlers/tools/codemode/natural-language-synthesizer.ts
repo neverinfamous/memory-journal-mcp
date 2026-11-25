@@ -368,6 +368,9 @@ export function synthesizeNaturalLanguageOrEntryPayload(executionCode: string, i
         isValidJsScript(executionCode)
     const isExplicitJsCode =
         (hasExplicitCode || looksLikeJsStatement()) && !isNaturalLanguagePrompt(executionCode)
+    if (isExplicitJsCode) {
+        return executionCode
+    }
     const looksLikeSqlQuery =
         /^(?:SELECT|INSERT|UPDATE|DELETE|PRAGMA|SHOW|DESCRIBE|EXPLAIN|WITH|SCHEMA|TABLES)\b/i.test(
             executionCode.trim()

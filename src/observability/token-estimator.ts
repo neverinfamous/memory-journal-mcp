@@ -304,6 +304,8 @@ export function injectTokenEstimate(payload: unknown): unknown {
         const est = existingMeta['tokenEstimate']
         const enriched = { ...payload, _meta: { ...existingMeta, tokenEstimate: est } }
         payloadTokenCache.set(enriched, est)
+        const cachedJson = serializedPayloadCache.get(payload)
+        if (cachedJson !== undefined) serializedPayloadCache.set(enriched, cachedJson)
         return enriched
     }
 

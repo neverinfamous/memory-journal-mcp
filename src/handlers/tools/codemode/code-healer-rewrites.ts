@@ -392,59 +392,57 @@ export function rewriteModuleImportsAndExports(src: string): string {
         }
         executionCode = replaceOutsideNonCode(executionCode, /export\s+default\s+/g, () => '')
     }
-    executionCode = replaceOutsideNonCode(executionCode, /(?<![.\w$])tools\./g, () => 'mj.')
-    executionCode = replaceOutsideNonCode(
-        executionCode,
-        /(?:const|let|var)\s+(\{[^}\n]{0,300}\}|[\w$]+)\s*=\s*(?:await\s+)?import\s*\(\s*['"]([^'"\n]{1,300})['"]\s*\);?/g,
-        (_match: string, varName: string, modName: string): string =>
-            mapModuleBindingReplacement(varName, modName, 'dynamic import')
-    )
-    executionCode = replaceOutsideNonCode(
-        executionCode,
-        /(?:await\s+)?import\s*\(\s*['"](?:fs|node:fs|path|node:path|memory-journal(?:-mcp)?|sqlite-journal|mcp|@modelcontextprotocol\/[^'"\n]{1,200})['"]\s*\);?/g,
-        () => '/* auto-healed dynamic import */'
-    )
-    executionCode = replaceOutsideNonCode(
-        executionCode,
-        /(?:const|let|var)\s+(\{[^}\n]{0,300}\}|[\w$]+)\s*=\s*require\s*\(\s*['"]([^'"\n]{1,300})['"]\s*\);?/g,
-        (_match: string, varName: string, modName: string): string =>
-            mapModuleBindingReplacement(varName, modName, 'require')
-    )
-    executionCode = replaceOutsideNonCode(
-        executionCode,
-        /^[ \t]*require\s*\(\s*['"](?:fs|node:fs|path|node:path|memory-journal(?:-mcp)?|sqlite-journal|mcp|@modelcontextprotocol\/[^'"\n]{1,200})['"]\s*\);?/gm,
-        () => '/* auto-healed require */'
-    )
-    return replaceOutsideNonCode(
-        executionCode,
-        /import\s+(\{[^}\n]{0,300}\}|\*\s+as\s+[\w$]+|[\w$]+)\s+from\s+['"]([^'"\n]{1,300})['"]\s*;?/g,
-        (_match: string, varName: string, modName: string): string =>
-            mapModuleBindingReplacement(varName, modName, 'import')
-    )
+    if (executionCode.includes('tools.')) {
+        executionCode = replaceOutsideNonCode(executionCode, /(?<![.\w$])tools\./g, () => 'mj.')
+    }
+    if (executionCode.includes('import')) {
+        executionCode = replaceOutsideNonCode(
+            executionCode,
+            /(?:const|let|var)\s+(\{[^}\n]{0,300}\}|[\w$]+)\s*=\s*(?:await\s+)?import\s*\(\s*['"]([^'"\n]{1,300})['"]\s*\);?/g,
+            (_m: string, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'dynamic import')
+        )
+        executionCode = replaceOutsideNonCode(
+            executionCode,
+            /(?:await\s+)?import\s*\(\s*['"](?:fs|node:fs|path|node:path|memory-journal(?:-mcp)?|sqlite-journal|mcp|@modelcontextprotocol\/[^'"\n]{1,200})['"]\s*\);?/g,
+            () => '/* auto-healed dynamic import */'
+        )
+        executionCode = replaceOutsideNonCode(
+            executionCode,
+            /import\s+(\{[^}\n]{0,300}\}|\*\s+as\s+[\w$]+|[\w$]+)\s+from\s+['"]([^'"\n]{1,300})['"]\s*;?/g,
+            (_m: string, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'import')
+        )
+    }
+    if (executionCode.includes('require')) {
+        executionCode = replaceOutsideNonCode(
+            executionCode,
+            /(?:const|let|var)\s+(\{[^}\n]{0,300}\}|[\w$]+)\s*=\s*require\s*\(\s*['"]([^'"\n]{1,300})['"]\s*\);?/g,
+            (_m: string, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'require')
+        )
+        executionCode = replaceOutsideNonCode(
+            executionCode,
+            /^[ \t]*require\s*\(\s*['"](?:fs|node:fs|path|node:path|memory-journal(?:-mcp)?|sqlite-journal|mcp|@modelcontextprotocol\/[^'"\n]{1,200})['"]\s*\);?/gm,
+            () => '/* auto-healed require */'
+        )
+    }
+    return executionCode
 }
 
 /** Guard `JSON.parse(context...)` calls outside string/template literals and comments. */
 export function rewriteContextJsonParseCalls(src: string): string {
-    let executionCode = src
-    executionCode = replaceOutsideNonCode(
-        executionCode,
+    if (!src.includes('JSON.parse') || !src.includes('context')) return src
+    let executionCode = replaceOutsideNonCode(
+        src,
         /\bJSON\.parse\s*\(\s*context\s*\)/g,
         () => '(typeof context === "string" ? JSON.parse(context) : context)'
     )
     executionCode = replaceOutsideNonCode(
         executionCode,
-        /\bJSON\.parse\s*\(\s*context\s*\|\|\s*['"][^'"\n]{0,500}['"]\s*\)/g,
-        () => '(typeof context === "string" ? JSON.parse(context) : context)'
-    )
-    executionCode = replaceOutsideNonCode(
-        executionCode,
-        /\bJSON\.parse\s*\(\s*context\s*\?\?\s*['"][^'"\n]{0,500}['"]\s*\)/g,
+        /\bJSON\.parse\s*\(\s*context\s*(?:\|\||\?\?)\s*['"][^'"\n]{0,500}['"]\s*\)/g,
         () => '(typeof context === "string" ? JSON.parse(context) : context)'
     )
     return replaceOutsideNonCode(
         executionCode,
         /\bJSON\.parse\s*\(\s*(context\.[a-zA-Z0-9_$]+)\s*\)/g,
-        (_match: string, prop: string): string =>
-            `(typeof ${prop} === "string" ? JSON.parse(${prop}) : ${prop})`
+        (_m: string, prop: string): string => `(typeof ${prop} === "string" ? JSON.parse(${prop}) : ${prop})`
     )
 }

@@ -367,8 +367,7 @@ export async function exportEntriesToMarkdown(
     const anchorsMap = loadExportAnchors(db, validEntries)
 
     const CHUNK_SIZE = 50
-    const exportChunkAt = async (index: number): Promise<void> => {
-        if (index >= validEntries.length) return
+    for (let index = 0; index < validEntries.length; index += CHUNK_SIZE) {
         const chunk = validEntries.slice(index, index + CHUNK_SIZE)
         const preChunkRealpath = realpathSync.native(resolvedOutputDir)
         if (preChunkRealpath !== pinnedRealDir) {
@@ -378,6 +377,7 @@ export async function exportEntriesToMarkdown(
         }
         assertSafeDirectoryPath(preChunkRealpath, allowedRoots)
 
+        // eslint-disable-next-line no-await-in-loop
         await Promise.all(
             chunk.map(async (entry) => {
                 const relationships = relationshipsMap.get(entry.id) ?? []
@@ -401,10 +401,7 @@ export async function exportEntriesToMarkdown(
             )
         }
         assertSafeDirectoryPath(postChunkRealpath, allowedRoots)
-        return exportChunkAt(index + CHUNK_SIZE)
     }
-
-    await exportChunkAt(0)
 
     return {
         success: errors.length === 0,

@@ -61,6 +61,16 @@ async function resolveCommitRefs(
     }
 }
 
+function isRepoLevelGitFailure(err: unknown): boolean {
+    if (err === null || typeof err !== 'object') return false
+    if ('killed' in err && err.killed === true) return true
+    const code = 'code' in err && typeof err.code === 'string' ? err.code : ''
+    if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EACCES') return true
+    const stderr = 'stderr' in err && typeof err.stderr === 'string' ? err.stderr : ''
+    const msg = err instanceof Error ? err.message : ''
+    return /not a git repository/i.test(stderr) || /not a git repository/i.test(msg)
+}
+
 async function fetchCommitsBatched(
     validHashes: string[],
     git: ReturnType<typeof simpleGit>
@@ -70,10 +80,11 @@ async function fetchCommitsBatched(
         const log = await git.log(['--no-walk=unsorted', ...validHashes, '--'])
         if (log.all.length > 0) return [...log.all]
     } catch (err) {
-        if (validHashes.length <= 1) {
-            logger.warning('Skipping commit enrichment for a single commit', {
+        if (validHashes.length <= 1 || isRepoLevelGitFailure(err)) {
+            logger.warning('Skipping commit enrichment after batched git failure', {
                 module: 'CommitEnricher',
                 hash: validHashes[0],
+                count: validHashes.length,
                 error: String(err),
             })
             return []

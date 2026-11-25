@@ -11,12 +11,16 @@ import { wrapResult } from './worker-result-proxy.js'
 import { METHOD_ALIASES } from './constants/method-aliases.js'
 import { applyArgInterceptions } from './param-normalizer.js'
 import {
+    LAZY_GROUP_METHOD_NAMES,
+    type CachedGroupMeta,
+    getOrBuildWorkerMethodsMeta,
     wrapPromise,
     attachMethodIntrospection,
     createGetConfigInterceptor,
     createGetBriefingInterceptor,
     createReadResourceInterceptor,
 } from './proxy-helpers.js'
+export { LAZY_GROUP_METHOD_NAMES }
 import {
     createSchemaProxy,
     createProjectsProxy,
@@ -193,8 +197,6 @@ function computeGroupNamespaceProperty(
     return createUnknownGroupMethodFallback(ctx, key, resolvedKey)
 }
 
-export const LAZY_GROUP_METHOD_NAMES = Symbol('lazyGroupMethodNames')
-
 function createGroupHelpFn(group: string, frozenMethods: readonly string[]): () => Promise<unknown> {
     const helpFn = (): Promise<unknown> => Promise.resolve({ group, methods: [...frozenMethods] })
     attachMethodIntrospection(
@@ -207,11 +209,9 @@ function createGroupHelpFn(group: string, frozenMethods: readonly string[]): () 
     return helpFn
 }
 
-function createGroupNamespaceProxy(ctx: GroupProxyContext): object {
-    const { group, methodNames, createMethodProxyFn } = ctx
-    const frozenMethods = Object.isFrozen(methodNames) ? methodNames : Object.freeze([...methodNames])
-    const domainMethods = frozenMethods.filter((m) => m !== 'help' && m !== 'describe')
-    const methodSet = new Set(domainMethods)
+function createGroupNamespaceProxy(ctx: GroupProxyContext, meta: CachedGroupMeta): object {
+    const { group, createMethodProxyFn } = ctx
+    const { frozenMethods, methodSet, ownKeyList } = meta
     const resolvedCache = new Map<string, unknown>()
     const helpFn = createGroupHelpFn(group, frozenMethods)
 
@@ -226,7 +226,6 @@ function createGroupNamespaceProxy(ctx: GroupProxyContext): object {
         configurable: false,
     })
 
-    const ownKeyList = Array.from(new Set<string | symbol>([...Reflect.ownKeys(groupCallable), ...domainMethods]))
     const resolveGroupMember = (target: object, prop: string): unknown => {
         if (resolvedCache.has(prop)) return resolvedCache.get(prop)
         if (methodSet.has(prop)) {
@@ -351,13 +350,7 @@ export function buildApiProxy(
     isAlreadyDeepFrozen = false
 ): Record<string, unknown> {
     const api = createNullProtoRecord()
-    const methodToGroup = new Map<string, string>()
-    for (const [gName, mList] of Object.entries(methods)) {
-        if (!Array.isArray(mList)) continue
-        for (const mName of mList) {
-            if (!methodToGroup.has(mName)) methodToGroup.set(mName, gName)
-        }
-    }
+    const { methodToGroup, groups } = getOrBuildWorkerMethodsMeta(methods)
 
     const safeRpcCall = (group: string, method: string, args: unknown[]): Promise<unknown> =>
         rpcCall(group, method, args).catch(formatRpcExecutionError)
@@ -401,9 +394,13 @@ export function buildApiProxy(
             for (const methodName of methodNames) api[methodName] = createMethodProxyFn('_topLevel', methodName)
             continue
         }
-        api[group] = createGroupNamespaceProxy({
-            group, methodNames, methods, methodToGroup, schemas, api, readonlyMode, createMethodProxyFn,
-        })
+        const meta = groups.get(group)
+        if (meta !== undefined) {
+            api[group] = createGroupNamespaceProxy(
+                { group, methodNames, methods, methodToGroup, schemas, api, readonlyMode, createMethodProxyFn },
+                meta
+            )
+        }
     }
 
     attachVirtualNamespaces(api, methods, safeRpcCall, invokeRpc, contextObj, isAlreadyDeepFrozen)

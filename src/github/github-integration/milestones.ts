@@ -108,6 +108,7 @@ export class MilestonesManager {
             return milestone
         } catch (error) {
             if (error instanceof Error && 'status' in error && error.status === 404) {
+                this.client.setCache(cacheKey, null)
                 return null
             }
             logger.error('Failed to get milestone', {

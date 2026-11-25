@@ -19,6 +19,7 @@ const TestErrorHandlingInputSchema = z.object({
     message: z.string().optional().default('Test error message'),
 })
 const TestErrorHandlingOutputSchema = z.object({}).extend(ErrorFieldsMixin.shape)
+const TestErrorHandlingZodDemoSchema = z.object({ required_field: z.string() })
 
 function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms))
@@ -29,7 +30,7 @@ async function executeTriggerProgress(
     context: ToolContext
 ): Promise<Record<string, unknown> | ErrorResponse> {
     try {
-        z.object({}).strict().parse(params ?? {})
+        TriggerProgressInputSchema.parse(params ?? {})
         const progress = context.progress
         await sendProgress(progress, 0, 3, 'Starting operation...')
         await sleep(PROGRESS_DEMO_STEP_DELAY_MS)
@@ -49,12 +50,7 @@ async function executeTriggerProgress(
 
 function executeTestErrorHandling(params: unknown): Record<string, unknown> | ErrorResponse {
     try {
-        const input = z
-            .object({
-                error_type: z.enum(['zod', 'type', 'database', 'generic', 'memory_journal']),
-                message: z.string().optional().default('Test error message'),
-            })
-            .parse(params)
+        const input = TestErrorHandlingInputSchema.parse(params)
 
         if (input.error_type === 'database') {
             const err = new Error(`SQLITE_CONSTRAINT: ${input.message}`)
@@ -74,7 +70,7 @@ function executeTestErrorHandling(params: unknown): Record<string, unknown> | Er
         }
 
         if (input.error_type === 'zod') {
-            z.object({ required_field: z.string() }).parse({})
+            TestErrorHandlingZodDemoSchema.parse({})
         }
 
         throw new Error(input.message)

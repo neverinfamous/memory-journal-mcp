@@ -4,7 +4,7 @@
  */
 
 import * as vm from 'node:vm'
-import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
+import { isRecord } from '../../utils/type-guards.js'
 import type { SandboxResult } from '../types.js'
 import { isCallable, isObjectOrFunction } from './result-proxy-aliases.js'
 import { serializeAndEnforceEgress } from './result-compactor.js'
@@ -47,21 +47,40 @@ const COLON_PROSE_RE = /^[A-Za-z0-9_-]+:\s+/
 const JS_SYNTAX_PUNCT_RE = /[(.=[\];]/
 const EXPLICIT_QUERY_CODE_RE = /^(?:return\s+|await\s+mj\.)/
 
+const NESTED_SYNTAX_CACHE_MAX = 64
+const NESTED_SYNTAX_CACHE_MAX_LEN = 4096
+const nestedSyntaxCache = new Map<string, boolean>()
+
+function cacheNestedSyntaxResult(key: string, valid: boolean): boolean {
+    if (key.length <= NESTED_SYNTAX_CACHE_MAX_LEN) {
+        if (nestedSyntaxCache.size >= NESTED_SYNTAX_CACHE_MAX) {
+            const oldest = nestedSyntaxCache.keys().next().value
+            if (oldest !== undefined) nestedSyntaxCache.delete(oldest)
+        }
+        nestedSyntaxCache.set(key, valid)
+    }
+    return valid
+}
+
 export function isSyntacticallyValidJs(trimmed: string): boolean {
     if (trimmed === '' || SINGLE_IDENT_RE.test(trimmed)) return false
     if (COLON_PROSE_RE.test(trimmed) && !JS_SYNTAX_PUNCT_RE.test(trimmed)) return false
+    const cached = trimmed.length <= NESTED_SYNTAX_CACHE_MAX_LEN ? nestedSyntaxCache.get(trimmed) : undefined
+    if (cached !== undefined) {
+        nestedSyntaxCache.delete(trimmed)
+        nestedSyntaxCache.set(trimmed, cached)
+        return cached
+    }
     try {
         new vm.Script(trimmed)
-        return true
-    } catch {
-        // Retry wrapped object literal syntax below
-    }
-    if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return false
+        return cacheNestedSyntaxResult(trimmed, true)
+    } catch { /* Retry wrapped object literal syntax below */ }
+    if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return cacheNestedSyntaxResult(trimmed, false)
     try {
         new vm.Script(`(${trimmed})`)
-        return true
+        return cacheNestedSyntaxResult(trimmed, true)
     } catch {
-        return false
+        return cacheNestedSyntaxResult(trimmed, false)
     }
 }
 
@@ -405,45 +424,4 @@ export function hasExplicitNestedEntryId(payload: unknown): boolean {
     const idVal = payload['entry_id'] ?? payload['entryId'] ?? payload['id']
     return idVal !== undefined && idVal !== null
 }
-
-const NESTED_OPT_CONFLICT_GROUPS: readonly (readonly string[])[] = [
-    ['workspace_id', 'workspaceId', 'workspace', 'project_name', 'projectName'],
-    ['project_number', 'projectNumber', 'project_id', 'projectId', 'project'],
-    ['repo', 'repo_name', 'repoName', 'repository'],
-    ['target_workspace_id', 'targetWorkspaceId'],
-    ['readonly', 'read_only', 'readOnly'],
-    ['dry_run', 'dryRun'],
-    ['use_test_db', 'useTestDb'],
-]
-
-function firstDefinedGroupVal(rec: Record<string, unknown>, keys: readonly string[]): unknown {
-    for (const k of keys) {
-        if (rec[k] !== undefined) return rec[k]
-    }
-    return undefined
-}
-
-/** Merge two-arg nested `executeCode(payload, options)` objects while failing closed on conflicting scope or mode flags. */
-export function mergeNestedArgAndOptions(
-    argRec: Record<string, unknown>,
-    optsRec: Record<string, unknown>
-): { merged: Record<string, unknown> } | { error: string } {
-    for (const group of NESTED_OPT_CONFLICT_GROUPS) {
-        const left = firstDefinedGroupVal(argRec, group)
-        const right = firstDefinedGroupVal(optsRec, group)
-        if (left === undefined || right === undefined) continue
-        const differs =
-            typeof left === 'string' && typeof right === 'string'
-                ? left.trim().toLowerCase() !== right.trim().toLowerCase()
-                : left !== right
-        if (differs) {
-            return { error: `Conflicting nested executeCode '${group[0]}' between argument and options.` }
-        }
-    }
-    const merged = createNullProtoRecord(argRec)
-    for (const k of Object.keys(optsRec)) {
-        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue
-        if (merged[k] === undefined && optsRec[k] !== undefined) merged[k] = optsRec[k]
-    }
-    return { merged }
-}
+export { mergeNestedArgAndOptions } from './nested-exec-snapshot-helpers.js'

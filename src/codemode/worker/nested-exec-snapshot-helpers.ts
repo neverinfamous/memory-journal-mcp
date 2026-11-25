@@ -5,8 +5,49 @@
  */
 
 import { createNullProtoRecord } from '../../utils/type-guards.js'
-import { mergeNestedArgAndOptions } from './nested-exec-payload.js'
 import { isPlainRecord } from './nested-exec-validation.js'
+
+const NESTED_OPT_CONFLICT_GROUPS: readonly (readonly string[])[] = [
+    ['workspace_id', 'workspaceId', 'workspace', 'project_name', 'projectName'],
+    ['project_number', 'projectNumber', 'project_id', 'projectId', 'project'],
+    ['repo', 'repo_name', 'repoName', 'repository'],
+    ['target_workspace_id', 'targetWorkspaceId'],
+    ['readonly', 'read_only', 'readOnly'],
+    ['dry_run', 'dryRun'],
+    ['use_test_db', 'useTestDb'],
+]
+
+function firstDefinedGroupVal(rec: Record<string, unknown>, keys: readonly string[]): unknown {
+    for (const k of keys) {
+        if (rec[k] !== undefined) return rec[k]
+    }
+    return undefined
+}
+
+/** Merge two-arg nested `executeCode(payload, options)` objects while failing closed on conflicting scope or mode flags. */
+export function mergeNestedArgAndOptions(
+    argRec: Record<string, unknown>,
+    optsRec: Record<string, unknown>
+): { merged: Record<string, unknown> } | { error: string } {
+    for (const group of NESTED_OPT_CONFLICT_GROUPS) {
+        const left = firstDefinedGroupVal(argRec, group)
+        const right = firstDefinedGroupVal(optsRec, group)
+        if (left === undefined || right === undefined) continue
+        const differs =
+            typeof left === 'string' && typeof right === 'string'
+                ? left.trim().toLowerCase() !== right.trim().toLowerCase()
+                : left !== right
+        if (differs) {
+            return { error: `Conflicting nested executeCode '${group[0]}' between argument and options.` }
+        }
+    }
+    const merged = createNullProtoRecord(argRec)
+    for (const k of Object.keys(optsRec)) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue
+        if (merged[k] === undefined && optsRec[k] !== undefined) merged[k] = optsRec[k]
+    }
+    return { merged }
+}
 
 const MAX_SNAPSHOT_DEPTH = 12
 const MAX_SNAPSHOT_NODES = 2_000

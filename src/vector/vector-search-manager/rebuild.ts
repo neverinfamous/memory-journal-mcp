@@ -240,60 +240,70 @@ async function processPageBatchesSequentially(
     ctx: RebuildLoopContext,
     toEmbed: JournalEntry[],
     pageEntryCount: number,
-    offset: number,
-    batchOffset: number,
-    anyEmbedded = false
+    offset: number
 ): Promise<boolean> {
-    if (batchOffset >= toEmbed.length || isManagerDisposed(ctx.manager)) return anyEmbedded
-    const batch = toEmbed.slice(batchOffset, batchOffset + ctx.batchSize)
-    const didEmbed = await processBatch(ctx.manager, ctx.dbAdapter, batch, ctx.stats)
-    if (isManagerDisposed(ctx.manager)) return anyEmbedded || didEmbed
-    if (didEmbed) await new Promise((resolve) => setTimeoutFn(resolve, 0))
-    const processedInPage = Math.min(pageEntryCount, Math.round(((batchOffset + batch.length) / toEmbed.length) * pageEntryCount))
-    await sendProgress(
-        ctx.progress,
-        offset + processedInPage,
-        ctx.totalEntries,
-        `Indexing... (${ctx.stats.indexed} indexed, ${ctx.stats.skipped} skipped)`
-    )
-    return processPageBatchesSequentially(ctx, toEmbed, pageEntryCount, offset, batchOffset + ctx.batchSize, anyEmbedded || didEmbed)
+    let anyEmbedded = false
+    for (let batchOffset = 0; batchOffset < toEmbed.length; batchOffset += ctx.batchSize) {
+        if (isManagerDisposed(ctx.manager)) break
+        const batch = toEmbed.slice(batchOffset, batchOffset + ctx.batchSize)
+        // eslint-disable-next-line no-await-in-loop
+        const didEmbed = await processBatch(ctx.manager, ctx.dbAdapter, batch, ctx.stats)
+        if (didEmbed) anyEmbedded = true
+        if (isManagerDisposed(ctx.manager)) break
+        // eslint-disable-next-line no-await-in-loop
+        if (didEmbed) await new Promise((resolve) => setTimeoutFn(resolve, 0))
+        const processedInPage = Math.min(pageEntryCount, Math.round(((batchOffset + batch.length) / toEmbed.length) * pageEntryCount))
+        // eslint-disable-next-line no-await-in-loop
+        await sendProgress(
+            ctx.progress,
+            offset + processedInPage,
+            ctx.totalEntries,
+            `Indexing... (${ctx.stats.indexed} indexed, ${ctx.stats.skipped} skipped)`
+        )
+    }
+    return anyEmbedded
 }
 
 async function runRebuildPagesSequentially(
     ctx: RebuildLoopContext,
-    offset: number,
-    cursor: { timestamp: string; id: number } | undefined
+    initialOffset: number,
+    initialCursor: { timestamp: string; id: number } | undefined
 ): Promise<void> {
-    if (offset >= ctx.totalEntries || isManagerDisposed(ctx.manager)) return
-    const entries = ctx.useKeyset
-        ? ctx.dbAdapter.getEntriesAfter?.(ctx.pageSize, ctx.wsScope, ctx.projectNumber, cursor) ?? []
-        : ctx.dbAdapter.getEntriesPage(offset, ctx.pageSize, ctx.wsScope, ctx.projectNumber).entries
-    if (entries.length === 0) return
+    let offset = initialOffset
+    let cursor = initialCursor
+    while (offset < ctx.totalEntries && !isManagerDisposed(ctx.manager)) {
+        const entries = ctx.useKeyset
+            ? ctx.dbAdapter.getEntriesAfter?.(ctx.pageSize, ctx.wsScope, ctx.projectNumber, cursor) ?? []
+            : ctx.dbAdapter.getEntriesPage(offset, ctx.pageSize, ctx.wsScope, ctx.projectNumber).entries
+        if (entries.length === 0) break
 
-    const pageExistingVectorIds = lookupExistingBatchVectorIds(ctx.dbAdapter, entries, ctx.force, ctx.skipExistenceCheck, ctx.projectNumber)
-    const toEmbed = filterPageEntriesToEmbed(entries, ctx.dbAdapter, ctx.force, ctx.skipExistenceCheck, ctx.projectNumber, pageExistingVectorIds, ctx.stats)
-    let pageEmbedded = false
-    if (toEmbed.length === 0) {
-        await sendProgress(ctx.progress, offset + entries.length, ctx.totalEntries, `Indexing... (${ctx.stats.indexed} indexed, ${ctx.stats.skipped} skipped)`)
-    } else {
-        pageEmbedded = await processPageBatchesSequentially(ctx, toEmbed, entries.length, offset, 0)
-    }
-    if (isManagerDisposed(ctx.manager)) return
-    if (pageEmbedded) {
-        ctx.lastYieldMs = performance.now()
-    } else if (performance.now() - ctx.lastYieldMs >= 16) {
-        await new Promise((resolve) => setTimeoutFn(resolve, 0))
-        ctx.lastYieldMs = performance.now()
-    }
+        const pageExistingVectorIds = lookupExistingBatchVectorIds(ctx.dbAdapter, entries, ctx.force, ctx.skipExistenceCheck, ctx.projectNumber)
+        const toEmbed = filterPageEntriesToEmbed(entries, ctx.dbAdapter, ctx.force, ctx.skipExistenceCheck, ctx.projectNumber, pageExistingVectorIds, ctx.stats)
+        let pageEmbedded = false
+        if (toEmbed.length === 0) {
+            // eslint-disable-next-line no-await-in-loop
+            await sendProgress(ctx.progress, offset + entries.length, ctx.totalEntries, `Indexing... (${ctx.stats.indexed} indexed, ${ctx.stats.skipped} skipped)`)
+        } else {
+            // eslint-disable-next-line no-await-in-loop
+            pageEmbedded = await processPageBatchesSequentially(ctx, toEmbed, entries.length, offset)
+        }
+        if (isManagerDisposed(ctx.manager)) break
+        if (pageEmbedded) {
+            ctx.lastYieldMs = performance.now()
+        } else if (performance.now() - ctx.lastYieldMs >= 16) {
+            // eslint-disable-next-line no-await-in-loop
+            await new Promise((resolve) => setTimeoutFn(resolve, 0))
+            ctx.lastYieldMs = performance.now()
+        }
 
-    let nextCursor = cursor
-    if (ctx.useKeyset) {
-        if (entries.length < ctx.pageSize) return
-        const last = entries[entries.length - 1]
-        if (last === undefined) return
-        nextCursor = { timestamp: last.timestamp, id: last.id }
+        if (ctx.useKeyset) {
+            if (entries.length < ctx.pageSize) break
+            const last = entries[entries.length - 1]
+            if (last === undefined) break
+            cursor = { timestamp: last.timestamp, id: last.id }
+        }
+        offset += ctx.pageSize
     }
-    return runRebuildPagesSequentially(ctx, offset + ctx.pageSize, nextCursor)
 }
 
 async function runRebuildLoop(

@@ -62,32 +62,27 @@ function readHttpsJwksBody(
     })
 }
 
-type JwksStreamReader = ReadableStreamDefaultReader<Uint8Array>
-
-async function readNextJwksChunk(
-    reader: JwksStreamReader,
-    chunks: Uint8Array[],
-    total: number
-): Promise<Buffer> {
-    const step: unknown = await reader.read()
-    if (!isRecord(step) || step['done'] === true) {
-        return Buffer.concat(chunks)
-    }
-    const value = step['value']
-    let nextTotal = total
-    if (value instanceof Uint8Array) {
-        nextTotal += value.byteLength
-        if (nextTotal > MAX_JWKS_RESPONSE_BYTES) {
-            await reader.cancel().catch(() => undefined)
-            throw new Error('JWKS response exceeded 1MB limit')
+async function readLimitedJwksStream(body: NonNullable<Response['body']>): Promise<Buffer> {
+    const reader = body.getReader()
+    const chunks: Uint8Array[] = []
+    let total = 0
+    for (;;) {
+        // eslint-disable-next-line no-await-in-loop
+        const step: unknown = await reader.read()
+        if (!isRecord(step) || step['done'] === true) {
+            return Buffer.concat(chunks)
         }
-        chunks.push(value)
+        const value = step['value']
+        if (value instanceof Uint8Array) {
+            total += value.byteLength
+            if (total > MAX_JWKS_RESPONSE_BYTES) {
+                // eslint-disable-next-line no-await-in-loop
+                await reader.cancel().catch(() => undefined)
+                throw new Error('JWKS response exceeded 1MB limit')
+            }
+            chunks.push(value)
+        }
     }
-    return readNextJwksChunk(reader, chunks, nextTotal)
-}
-
-function readLimitedJwksStream(body: NonNullable<Response['body']>): Promise<Buffer> {
-    return readNextJwksChunk(body.getReader(), [], 0)
 }
 
 async function fetchLoopbackJwks(urlStr: string, init?: RequestInit): Promise<Response> {

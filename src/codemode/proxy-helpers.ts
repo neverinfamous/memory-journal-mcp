@@ -202,3 +202,56 @@ export function createUnknownGroupRejectionProxy(prop: string, reason: string): 
         },
     })
 }
+
+export const LAZY_GROUP_METHOD_NAMES = Symbol('lazyGroupMethodNames')
+
+export interface CachedGroupMeta {
+    frozenMethods: readonly string[]
+    domainMethods: readonly string[]
+    methodSet: ReadonlySet<string>
+    ownKeyList: (string | symbol)[]
+}
+
+export interface CachedWorkerMethodsMeta {
+    methodToGroup: ReadonlyMap<string, string>
+    groups: Map<string, CachedGroupMeta>
+}
+
+const WORKER_METHODS_META_CACHE = new WeakMap<Record<string, string[]>, CachedWorkerMethodsMeta>()
+
+const BASE_CALLABLE_KEYS: readonly (string | symbol)[] = (() => {
+    const fn = function (): void {
+        /* base callable keys template */
+    }
+    Object.defineProperty(fn, 'help', { value: undefined, enumerable: false, configurable: true, writable: true })
+    Object.defineProperty(fn, 'describe', { value: undefined, enumerable: false, configurable: true, writable: true })
+    Object.defineProperty(fn, LAZY_GROUP_METHOD_NAMES, { value: undefined, enumerable: false, configurable: false })
+    return Reflect.ownKeys(fn)
+})()
+
+export function getOrBuildWorkerMethodsMeta(methods: Record<string, string[]>): CachedWorkerMethodsMeta {
+    const cached = WORKER_METHODS_META_CACHE.get(methods)
+    if (cached !== undefined) return cached
+
+    const methodToGroup = new Map<string, string>()
+    const groups = new Map<string, CachedGroupMeta>()
+    for (const [gName, mList] of Object.entries(methods)) {
+        if (!Array.isArray(mList)) continue
+        for (const mName of mList) {
+            if (!methodToGroup.has(mName)) methodToGroup.set(mName, gName)
+        }
+        if (gName !== '_topLevel') {
+            const frozenMethods = Object.isFrozen(mList) ? mList : Object.freeze([...mList])
+            const domainMethods = frozenMethods.filter((m) => m !== 'help' && m !== 'describe')
+            groups.set(gName, {
+                frozenMethods,
+                domainMethods,
+                methodSet: new Set(domainMethods),
+                ownKeyList: Array.from(new Set<string | symbol>([...BASE_CALLABLE_KEYS, ...domainMethods])),
+            })
+        }
+    }
+    const built: CachedWorkerMethodsMeta = { methodToGroup, groups }
+    WORKER_METHODS_META_CACHE.set(methods, built)
+    return built
+}

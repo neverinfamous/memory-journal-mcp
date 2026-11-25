@@ -23,6 +23,7 @@ import { isRecord } from '../../../utils/type-guards.js'
 import type { ServerContext, ServerOptions } from '../types.js'
 import { attachListToolsInterceptor, type RequestHandlerMap } from './list-interceptor.js'
 import { attachCallToolInterceptor } from './call-interceptor.js'
+import { ALREADY_HEALED_ARGS, ALREADY_HEALED_REQUESTS } from './healed-args-marker.js'
 import {
     MUTATING_TOOLS,
     attachStdioCloseCleanup,
@@ -216,6 +217,9 @@ async function executeRegisteredTool(
 
         const toolArgs = isRecord(args) ? args : {}
         markValidatedToolInput(toolArgs, resolveEffectiveMaxToolInputElements(options.maxToolInputElements))
+        if (typeof extra === 'object' && extra !== null && ALREADY_HEALED_REQUESTS.has(extra)) {
+            ALREADY_HEALED_ARGS.add(toolArgs)
+        }
 
         const result = await callTool(
             tool.name,

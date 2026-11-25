@@ -75,54 +75,66 @@ export function readSearchPosition(options?: {
     return { offset, hasKeyset, keysetT, keysetId, degradedCursor }
 }
 
-function buildBaseSelect(
+interface SearchSqlParts {
+    ctePrefix: string
+    fromClause: string
+    orderExpr: string
+    outerOrderExpr: string
+    importanceCol: string
+}
+
+function buildSearchSqlParts(
     options: SearchQueryOptions | undefined,
     useFts: boolean,
     targetWs: string,
     hasQuery: boolean,
     useMaterializedFtsOuter: boolean
-): string {
+): SearchSqlParts {
     const needsImportance = options?.sortBy === 'importance' || options?.sortBy === 'blended'
     const importanceCol = needsImportance
         ? `, ${buildImportanceSqlExpression()} AS importanceScore`
         : ''
+    const hasProject = options?.projectNumber !== undefined
+    const includeArchived = options?.includeArchived === true
 
     let ctePrefix = ''
     if (needsImportance) {
         ctePrefix =
             useFts && hasQuery
-                ? `WITH ${buildScopedFtsImportanceCte(targetWs !== '*')}`
-                : `WITH ${buildImportanceCte(targetWs !== '*')}`
+                ? `WITH ${buildScopedFtsImportanceCte(targetWs !== '*')},`
+                : `WITH ${buildImportanceCte(targetWs !== '*', { projectNumber: hasProject, includeArchived })},`
     }
     const joinClause = needsImportance
         ? `LEFT JOIN rel_stats rs ON e.id = rs.entry_id LEFT JOIN anchor_stats ans ON e.id = ans.entry_id`
         : ''
 
+    let fromClause: string
     if (useMaterializedFtsOuter) {
-        return `
-            ${ctePrefix}
-            SELECT ${ALIASED_ENTRY_COLUMNS}${importanceCol}
-            FROM fts_hits fts
-            CROSS JOIN memory_journal e ON e.id = fts.entry_id
-            ${joinClause}
-        `
+        fromClause = `FROM fts_hits fts CROSS JOIN memory_journal e ON e.id = fts.entry_id ${joinClause}`
+    } else if (useFts) {
+        fromClause = `FROM fts_content fts CROSS JOIN memory_journal e ON e.id = fts.rowid ${joinClause}`
+    } else {
+        fromClause = `FROM memory_journal e ${joinClause}`
     }
 
-    if (useFts) {
-        return `
-            ${ctePrefix}
-            SELECT ${ALIASED_ENTRY_COLUMNS}${importanceCol}
-            FROM fts_content fts
-            CROSS JOIN memory_journal e ON e.id = fts.rowid
-            ${joinClause}
-        `
+    let orderExpr: string
+    let outerOrderExpr: string
+    if (options?.sortBy === 'blended' && useFts) {
+        const rankExpr = useMaterializedFtsOuter ? 'fts.fts_rank' : 'rank'
+        orderExpr = `((-${rankExpr}) * (1.0 + 0.35 * importanceScore)) DESC, e.timestamp DESC, e.id DESC`
+        outerOrderExpr = `((-top.fts_rank) * (1.0 + 0.35 * top.importanceScore)) DESC, e.timestamp DESC, e.id DESC`
+    } else if (needsImportance) {
+        orderExpr = `importanceScore DESC, e.timestamp DESC, e.id DESC`
+        outerOrderExpr = `top.importanceScore DESC, e.timestamp DESC, e.id DESC`
+    } else if (useFts) {
+        orderExpr = `fts.rank, e.timestamp DESC, e.id DESC`
+        outerOrderExpr = `top.fts_rank, e.timestamp DESC, e.id DESC`
+    } else {
+        orderExpr = `e.timestamp DESC, e.id DESC`
+        outerOrderExpr = `e.timestamp DESC, e.id DESC`
     }
-    return `
-            ${ctePrefix}
-            SELECT ${ALIASED_ENTRY_COLUMNS}${importanceCol}
-            FROM memory_journal e
-            ${joinClause}
-        `
+
+    return { ctePrefix, fromClause, orderExpr, outerOrderExpr, importanceCol }
 }
 
 function entryTagExistsSql(placeholders: string, negated: boolean): string {
@@ -198,6 +210,43 @@ function appendFilterConditions(
     }
 }
 
+function formatFinalSearchSql(
+    parts: SearchSqlParts,
+    whereSql: string,
+    useFts: boolean,
+    needsImportance: boolean,
+    useMaterializedFtsOuter: boolean
+): string {
+    if (useFts || needsImportance) {
+        const selectIds = useMaterializedFtsOuter
+            ? 'SELECT e.id, fts.fts_rank'
+            : useFts
+              ? 'SELECT e.id, fts.rank AS fts_rank'
+              : 'SELECT e.id'
+        return `
+            ${parts.ctePrefix === '' ? 'WITH' : parts.ctePrefix}
+            top_ids AS MATERIALIZED (
+                ${selectIds}${parts.importanceCol}
+                ${parts.fromClause}
+                ${whereSql}
+                ORDER BY ${parts.orderExpr}
+                LIMIT ? OFFSET ?
+            )
+            SELECT ${ALIASED_ENTRY_COLUMNS}${needsImportance ? ', top.importanceScore' : ''}
+            FROM top_ids top
+            CROSS JOIN memory_journal e ON e.id = top.id
+            ORDER BY ${parts.outerOrderExpr}
+        `
+    }
+    return `
+            SELECT ${ALIASED_ENTRY_COLUMNS}
+            ${parts.fromClause}
+            ${whereSql}
+            ORDER BY ${parts.orderExpr}
+            LIMIT ? OFFSET ?
+        `
+}
+
 export function buildSearchQuery(
     queryStr: string,
     options: SearchQueryOptions | undefined,
@@ -213,15 +262,16 @@ export function buildSearchQuery(
     const hasQuery = queryStr.length > 0
     const sanitizedFts = useFts && hasQuery ? (preSanitizedFts ?? sanitizeFtsQuery(queryStr)) : ''
     const useMaterializedFtsOuter = needsImportance && useFts && hasQuery
-    let query = buildBaseSelect(options, useFts, targetWs, hasQuery, useMaterializedFtsOuter)
+    const parts = buildSearchSqlParts(options, useFts, targetWs, hasQuery, useMaterializedFtsOuter)
 
     const params: unknown[] = []
     if (needsImportance) {
         if (useFts && hasQuery) {
             params.push(sanitizedFts)
             if (targetWs !== '*') params.push(targetWs)
-        } else if (targetWs !== '*') {
-            params.push(targetWs)
+        } else {
+            if (targetWs !== '*') params.push(targetWs)
+            if (options?.projectNumber !== undefined) params.push(options.projectNumber)
         }
     }
     const conditions: string[] = ['e.deleted_at IS NULL']
@@ -255,25 +305,16 @@ export function buildSearchQuery(
         params.push(keysetT, keysetT, keysetId)
     }
 
-    if (conditions.length > 0) {
-        query += ` WHERE ${conditions.join(' AND ')}`
-    }
-
-    if (options?.sortBy === 'blended' && useFts) {
-        const rankExpr = useMaterializedFtsOuter ? 'fts.fts_rank' : 'rank'
-        query += ` ORDER BY ((-${rankExpr}) * (1.0 + 0.35 * importanceScore)) DESC, e.timestamp DESC, e.id DESC`
-    } else if (needsImportance) {
-        query += ` ORDER BY importanceScore DESC, e.timestamp DESC, e.id DESC`
-    } else if (useFts) {
-        query += ` ORDER BY rank, e.timestamp DESC, e.id DESC`
-    } else {
-        query += ` ORDER BY e.timestamp DESC, e.id DESC`
-    }
-
-    query += ` LIMIT ? OFFSET ?`
+    const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
     params.push(options?.limit ?? 10, offset)
-
-    return { sql: query, params }
+    const sql = formatFinalSearchSql(
+        parts,
+        whereSql,
+        useFts,
+        needsImportance,
+        useMaterializedFtsOuter
+    )
+    return { sql, params }
 }
 
 export type { EntriesSharedContext }

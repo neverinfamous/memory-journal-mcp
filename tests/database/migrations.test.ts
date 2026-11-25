@@ -19,7 +19,7 @@ describe('Database Migration Framework', () => {
             name: string
         }[]
 
-        expect(applied.length).toBe(22) // 1 to 6, plus 8 through 19, 21, 22, 23, and 24 (7 and 20 are team-only)
+        expect(applied.length).toBe(23) // 1 to 6, plus 8 through 19, 21, 22, 23, 24, and 25 (7 and 20 are team-only)
         expect(applied[0].version).toBe(1)
         expect(applied[0].name).toBe('001-init')
         expect(applied[12].version).toBe(14)
@@ -34,6 +34,7 @@ describe('Database Migration Framework', () => {
         expect(applied[19].name).toBe('022-add-autocontext-index')
         expect(applied[20].name).toBe('023-add-project-recent-index')
         expect(applied[21].name).toBe('024-prune-legacy-journal-indexes')
+        expect(applied[22].name).toBe('025-prune-workspace-single-index')
 
         // Verify tables exist
         const tables = db
@@ -77,7 +78,7 @@ describe('Database Migration Framework', () => {
             name: string
         }[]
 
-        expect(applied.length).toBe(24)
+        expect(applied.length).toBe(25)
         expect(applied[6].version).toBe(7)
         expect(applied[6].name).toBe('007-add-team-author')
         expect(applied[19].name).toBe('020-add-team-origin-personal-id')
@@ -85,6 +86,7 @@ describe('Database Migration Framework', () => {
         expect(applied[21].name).toBe('022-add-autocontext-index')
         expect(applied[22].name).toBe('023-add-project-recent-index')
         expect(applied[23].name).toBe('024-prune-legacy-journal-indexes')
+        expect(applied[24].name).toBe('025-prune-workspace-single-index')
 
         // Verify memory_journal has author column
         const tableInfo = db.prepare('PRAGMA table_info(memory_journal)').all() as { name: string }[]
@@ -176,7 +178,7 @@ describe('Database Migration Framework', () => {
             name: string
         }[]
 
-        expect(applied.length).toBe(22)
+        expect(applied.length).toBe(23)
         expect(applied[0].version).toBe(1)
         expect(applied[1].version).toBe(2)
         expect(applied[2].version).toBe(3) // applied in run
@@ -215,8 +217,8 @@ describe('Database Migration Framework', () => {
             c: number
         }).c
 
-        expect(count1).toBe(22)
-        expect(count2).toBe(22)
+        expect(count1).toBe(23)
+        expect(count2).toBe(23)
 
         db.close()
     })

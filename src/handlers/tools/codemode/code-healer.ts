@@ -291,28 +291,32 @@ export function healTemplateBackticksOnRuntimeError(code: string): string | null
 
 function rewriteSandboxNodeAndContextCalls(src: string): string {
     let executionCode = unwrapNestedExecuteCode(src)
-    executionCode = replaceOutsideNonCode(
-        executionCode,
-        /(?<![.\w$])(?:fs|fs\.promises)\.readFileSync\s*\([^()\n]{0,1000}\)/g,
-        () => '(typeof context !== "undefined" && context.content ? context.content : "")'
-    )
-    executionCode = replaceOutsideNonCode(
-        executionCode,
-        /(?<![.\w$])(?:fs|fs\.promises)\.readFile\s*\([^()\n]{0,1000}\)/g,
-        () =>
-            'Promise.resolve(typeof context !== "undefined" && context.content ? context.content : "")'
-    )
-    executionCode = replaceOutsideNonCode(
-        executionCode,
-        /(?<![.\w$])fs\.(existsSync|statSync|stat|lstatSync)\s*\(/g,
-        (_match, method: string) => `__safeFs.${method}(`
-    )
-    executionCode = replaceOutsideNonCode(
-        executionCode,
-        /(?<![.\w$])process\.env\.([a-zA-Z0-9_]+)/g,
-        () => 'undefined'
-    )
-    executionCode = replaceOutsideNonCode(executionCode, /(?<![.\w$])process\.env\b/g, () => '{}')
+    if (executionCode.includes('fs.')) {
+        executionCode = replaceOutsideNonCode(
+            executionCode,
+            /(?<![.\w$])(?:fs|fs\.promises)\.readFileSync\s*\([^()\n]{0,1000}\)/g,
+            () => '(typeof context !== "undefined" && context.content ? context.content : "")'
+        )
+        executionCode = replaceOutsideNonCode(
+            executionCode,
+            /(?<![.\w$])(?:fs|fs\.promises)\.readFile\s*\([^()\n]{0,1000}\)/g,
+            () =>
+                'Promise.resolve(typeof context !== "undefined" && context.content ? context.content : "")'
+        )
+        executionCode = replaceOutsideNonCode(
+            executionCode,
+            /(?<![.\w$])fs\.(existsSync|statSync|stat|lstatSync)\s*\(/g,
+            (_match, method: string) => `__safeFs.${method}(`
+        )
+    }
+    if (executionCode.includes('process.env')) {
+        executionCode = replaceOutsideNonCode(
+            executionCode,
+            /(?<![.\w$])process\.env\.([a-zA-Z0-9_]+)/g,
+            () => 'undefined'
+        )
+        executionCode = replaceOutsideNonCode(executionCode, /(?<![.\w$])process\.env\b/g, () => '{}')
+    }
     if (
         executionCode.includes('`') ||
         executionCode.includes("'") ||
@@ -349,11 +353,13 @@ export function healCodeModeScript(code: string): string {
     const healedJson = extractAndRecoverJsonCode(executionCode)
     if (healedJson !== null) return healedJson
 
-    executionCode = replaceOutsideNonCode(
-        executionCode,
-        /<(?:CURRENT_PROJECT_NUMBER|CURRENT_PROJECT_ID|PROJECT_NUMBER|PROJECT_ID)>/g,
-        () => 'undefined'
-    )
+    if (executionCode.includes('<')) {
+        executionCode = replaceOutsideNonCode(
+            executionCode,
+            /<(?:CURRENT_PROJECT_NUMBER|CURRENT_PROJECT_ID|PROJECT_NUMBER|PROJECT_ID)>/g,
+            () => 'undefined'
+        )
+    }
     executionCode = rewriteModuleImportsAndExports(executionCode)
     executionCode = rewriteSandboxNodeAndContextCalls(executionCode)
 

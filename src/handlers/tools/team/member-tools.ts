@@ -162,6 +162,19 @@ const TeamGetMemberSchemaMcp = z.preprocess(
 
 const TeamListMembersSchema = z.object({}).strict()
 
+const TeamAddMemberOutputSchema = z.object({
+    success: z.boolean(), member: TeamMemberOutputSchema.optional(), message: z.string().optional(), error: z.string().optional(),
+}).extend(ErrorFieldsMixin.shape)
+const TeamRemoveMemberOutputSchema = z.object({
+    success: z.boolean(), message: z.string().optional(), error: z.string().optional(),
+}).extend(ErrorFieldsMixin.shape)
+const TeamSingleMemberOutputSchema = z.object({
+    success: z.boolean(), member: TeamMemberOutputSchema.optional(), error: z.string().optional(),
+}).extend(ErrorFieldsMixin.shape)
+const TeamListMembersOutputSchema = z.object({
+    success: z.boolean(), members: z.array(TeamMemberOutputSchema).optional(), count: z.number().optional(), error: z.string().optional(),
+}).extend(ErrorFieldsMixin.shape)
+
 // ============================================================================
 // Tool Definitions
 // ============================================================================
@@ -282,12 +295,7 @@ function buildTeamMemberAddRemoveTools(context: ToolContext): ToolDefinition[] {
             description: 'Add a new member to the team with a specific role. On an empty member table, the first call must assign role: "admin" to the caller (author) to bootstrap admin access. Requires TEAM_DB_PATH.',
             group: 'team',
             inputSchema: TeamAddMemberSchemaMcp,
-            outputSchema: z.object({
-                success: z.boolean(),
-                member: TeamMemberOutputSchema.optional(),
-                message: z.string().optional(),
-                error: z.string().optional(),
-            }).extend(ErrorFieldsMixin.shape),
+            outputSchema: TeamAddMemberOutputSchema,
             annotations: {
                 readOnlyHint: false,
                 destructiveHint: false,
@@ -312,11 +320,7 @@ function buildTeamMemberAddRemoveTools(context: ToolContext): ToolDefinition[] {
             description: 'Remove a member from the team. Requires TEAM_DB_PATH.',
             group: 'team',
             inputSchema: TeamRemoveMemberSchemaMcp,
-            outputSchema: z.object({
-                success: z.boolean(),
-                message: z.string().optional(),
-                error: z.string().optional(),
-            }).extend(ErrorFieldsMixin.shape),
+            outputSchema: TeamRemoveMemberOutputSchema,
             annotations: {
                 readOnlyHint: false,
                 destructiveHint: true,
@@ -347,11 +351,7 @@ function buildTeamUpdateMemberRoleTool(context: ToolContext): ToolDefinition {
         description: 'Update the role of an existing team member. Requires TEAM_DB_PATH.',
         group: 'team',
         inputSchema: TeamUpdateMemberRoleSchemaMcp,
-        outputSchema: z.object({
-            success: z.boolean(),
-            member: TeamMemberOutputSchema.optional(),
-            error: z.string().optional(),
-        }).extend(ErrorFieldsMixin.shape),
+        outputSchema: TeamSingleMemberOutputSchema,
         annotations: {
             readOnlyHint: false,
             destructiveHint: false,
@@ -382,12 +382,7 @@ function buildTeamMemberReadTools(context: ToolContext): ToolDefinition[] {
             description: 'List all registered team members and their roles. Requires TEAM_DB_PATH.',
             group: 'team',
             inputSchema: TeamListMembersSchema,
-            outputSchema: z.object({
-                success: z.boolean(),
-                members: z.array(TeamMemberOutputSchema).optional(),
-                count: z.number().optional(),
-                error: z.string().optional(),
-            }).extend(ErrorFieldsMixin.shape),
+            outputSchema: TeamListMembersOutputSchema,
             annotations: {
                 readOnlyHint: true,
                 destructiveHint: false,
@@ -409,11 +404,7 @@ function buildTeamMemberReadTools(context: ToolContext): ToolDefinition[] {
             description: 'Get details about a specific team member. Requires TEAM_DB_PATH.',
             group: 'team',
             inputSchema: TeamGetMemberSchemaMcp,
-            outputSchema: z.object({
-                success: z.boolean(),
-                member: TeamMemberOutputSchema.optional(),
-                error: z.string().optional(),
-            }).extend(ErrorFieldsMixin.shape),
+            outputSchema: TeamSingleMemberOutputSchema,
             annotations: {
                 readOnlyHint: true,
                 destructiveHint: false,

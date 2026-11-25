@@ -106,11 +106,20 @@ function tryReadAuthenticSet(cur: object): { size: number; values: IterableItera
 function pushOwnObjectKeys(cur: object, stack: unknown[], skipArrayIndicesBelow?: number): number {
     const keys = Object.keys(cur)
     let extraCount = 0
-    for (const key of keys) {
-        if (skipArrayIndicesBelow !== undefined && CANONICAL_INDEX_RE.test(key)) {
-            const idx = Number(key)
-            if (idx < skipArrayIndicesBelow) continue
+    if (skipArrayIndicesBelow !== undefined) {
+        // [INVARIANT] ES2015+ OrdinaryOwnPropertyKeys orders array indices (< 2^32 - 1) before
+        // expando keys; scanning backwards exits in O(1) on dense JSON arrays without regex-testing every index.
+        for (let i = keys.length - 1; i >= 0; i--) {
+            const key = keys[i]
+            if (key === undefined) continue
+            if (CANONICAL_INDEX_RE.test(key) && Number(key) < skipArrayIndicesBelow) break
+            extraCount++
+            const val: unknown = Reflect.get(cur, key)
+            if (val !== null && typeof val === 'object') stack.push(val)
         }
+        return extraCount
+    }
+    for (const key of keys) {
         extraCount++
         const val: unknown = Reflect.get(cur, key)
         if (val !== null && typeof val === 'object') stack.push(val)

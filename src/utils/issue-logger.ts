@@ -271,18 +271,22 @@ export function logAgentIssue(
     }
     let serialized: string
     try {
-        serialized = JSON.stringify(fullIssue, (_key: string, val: unknown) =>
-            typeof val === 'bigint' ? val.toString() : val
-        )
+        serialized = JSON.stringify(fullIssue)
     } catch {
-        serialized = JSON.stringify({
-            timestamp: fullIssue.timestamp,
-            level: fullIssue.level,
-            source: fullIssue.source,
-            action: fullIssue.action,
-            input: '[Unserializable]',
-            error: fullIssue.error,
-        })
+        try {
+            serialized = JSON.stringify(fullIssue, (_key: string, val: unknown) =>
+                typeof val === 'bigint' ? val.toString() : val
+            )
+        } catch {
+            serialized = JSON.stringify({
+                timestamp: fullIssue.timestamp,
+                level: fullIssue.level,
+                source: fullIssue.source,
+                action: fullIssue.action,
+                input: '[Unserializable]',
+                error: fullIssue.error,
+            })
+        }
     }
     if (Buffer.byteLength(serialized, 'utf8') > MAX_ISSUE_LINE_BYTES) {
         serialized = JSON.stringify({

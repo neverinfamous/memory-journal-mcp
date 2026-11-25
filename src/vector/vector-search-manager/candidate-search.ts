@@ -73,12 +73,14 @@ export async function embedTextsSequentiallySettled(
     fallbackSingle: (text: string) => Promise<Float32Array>,
     results: PromiseSettledResult<Float32Array>[] = []
 ): Promise<PromiseSettledResult<Float32Array>[]> {
-    if (startIndex >= texts.length) return results
-    const text = texts[startIndex]
-    if (text !== undefined) {
-        results.push(await embedSingleSettled(text, fallbackSingle))
+    for (let i = startIndex; i < texts.length; i++) {
+        const text = texts[i]
+        if (text !== undefined) {
+            // eslint-disable-next-line no-await-in-loop
+            results.push(await embedSingleSettled(text, fallbackSingle))
+        }
     }
-    return embedTextsSequentiallySettled(texts, startIndex + 1, fallbackSingle, results)
+    return results
 }
 
 function extractBatchTensorOutput(rawOut: unknown): {

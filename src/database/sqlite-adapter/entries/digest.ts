@@ -271,19 +271,20 @@ function computeTopImportance(db: Database, s: DigestScope): TopImportanceEntry[
     const importanceCte = buildImportanceCte(s.isScoped)
     const topRows = db
         .prepare<unknown[], TopImportanceRow>(
-            `WITH ${importanceCte}
-        SELECT
-            e.id,
-            ${importanceExpr} AS importance_score,
-            SUBSTR(e.content, 1, ?) AS preview
-        FROM memory_journal e
-        LEFT JOIN rel_stats rs ON e.id = rs.entry_id
-        LEFT JOIN anchor_stats ans ON e.id = ans.entry_id
-        WHERE e.deleted_at IS NULL${s.filterE}
-        ORDER BY importance_score DESC, e.id DESC
-        LIMIT ?`
+            `WITH ${importanceCte},
+        top_ids AS MATERIALIZED (
+            SELECT e.id, ${importanceExpr} AS importance_score
+            FROM memory_journal e
+            LEFT JOIN rel_stats rs ON e.id = rs.entry_id
+            LEFT JOIN anchor_stats ans ON e.id = ans.entry_id
+            WHERE e.deleted_at IS NULL${s.filterE}
+            ORDER BY importance_score DESC, e.id DESC LIMIT ?
         )
-        .all(...s.params, PREVIEW_SQL_LENGTH, ...s.params, TOP_IMPORTANCE_COUNT)
+        SELECT top.id, top.importance_score, SUBSTR(e.content, 1, ?) AS preview
+        FROM top_ids top CROSS JOIN memory_journal e ON e.id = top.id
+        ORDER BY top.importance_score DESC, top.id DESC`
+        )
+        .all(...s.params, ...s.params, TOP_IMPORTANCE_COUNT, PREVIEW_SQL_LENGTH)
     return topRows.map((r) => ({
         id: r.id,
         score: Math.round(r.importance_score * 100) / 100,

@@ -150,6 +150,11 @@ function maybeSkipComment(
         : null
 }
 
+function isInlineWhitespace(code: string, i: number, ch: string): boolean {
+    const cc = code.charCodeAt(i)
+    return cc === 0x20 || cc === 0x09 || cc === 0x0b || cc === 0x0c || (cc > 0x7f && /\s/.test(ch))
+}
+
 export function stripCommentsAndStrings(code: string): string {
     const len = code.length
     let out = ''
@@ -219,7 +224,7 @@ export function stripCommentsAndStrings(code: string): string {
         if (isLineBreakChar(ch)) {
             lineOnlyWsOrComments = true
             markLineTerminator(state)
-        } else if (!/\s/.test(ch)) {
+        } else if (!isInlineWhitespace(code, i, ch)) {
             lastNonWsToken = trackPunctuationToken(ch, lastNonWsToken, state)
             lineOnlyWsOrComments = false
         }

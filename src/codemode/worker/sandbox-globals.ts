@@ -189,8 +189,8 @@ export function buildSandboxGlobals(
         activeTimers,
         executionLifecycle,
     } = options
-    const frozenPathShim = Object.freeze({ ...pathShim })
-    const frozenConsoleShim = Object.freeze({ ...consoleShim })
+    const frozenPathShim = pathShim
+    const frozenConsoleShim = consoleShim
     const getConfigFn = shimMj['getConfig']
 
     const sandbox: Record<string, unknown> = {

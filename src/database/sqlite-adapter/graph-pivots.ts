@@ -159,17 +159,23 @@ export function queryActiveThreads(
                  SELECT hub, peer, MAX(weight) AS peer_weight, MAX(is_inbound) AS has_inbound
                  FROM hub_peers
                  GROUP BY hub, peer
+             ),
+             top_ids AS MATERIALIZED (
+                 SELECT dp.hub AS entry_id,
+                        COUNT(*) AS recent_links,
+                        SUM(CASE WHEN dp.has_inbound = 1 THEN dp.peer_weight ELSE 0.0 END)
+                          + MIN(1.5, SUM(CASE WHEN dp.has_inbound = 0 THEN dp.peer_weight ELSE 0.0 END)) AS activity_score
+                 FROM dedup_peers dp
+                 GROUP BY dp.hub
+                 HAVING COUNT(*) >= 2
+                 ORDER BY activity_score DESC, recent_links DESC, dp.hub DESC
+                 LIMIT ?
              )
-             SELECT dp.hub AS entry_id, m.entry_type AS entry_type, m.content AS content,
-                    COUNT(*) AS recent_links,
-                    SUM(CASE WHEN dp.has_inbound = 1 THEN dp.peer_weight ELSE 0.0 END)
-                      + MIN(1.5, SUM(CASE WHEN dp.has_inbound = 0 THEN dp.peer_weight ELSE 0.0 END)) AS activity_score
-             FROM dedup_peers dp
-             CROSS JOIN memory_journal m ON m.id = dp.hub
-             GROUP BY dp.hub
-             HAVING COUNT(*) >= 2
-             ORDER BY activity_score DESC, recent_links DESC, dp.hub DESC
-             LIMIT ?`
+             SELECT top.entry_id, m.entry_type AS entry_type, m.content AS content,
+                    top.recent_links
+             FROM top_ids top
+             CROSS JOIN memory_journal m ON m.id = top.entry_id
+             ORDER BY top.activity_score DESC, top.recent_links DESC, top.entry_id DESC`
         )
         .all(...params)
     return rows.map((r) => ({
@@ -354,11 +360,13 @@ export function queryEntriesSharingAnchors(
     const mineWs = scoped ? ' AND me.workspace_id = ?' : ''
     const mineProj = hasProj ? ' AND me.project_number = ?' : ''
     const projClause = hasProj ? ' AND m.project_number = ?' : ''
+    const sinceFloor = utcDateFloor(sinceIso)
     const params: unknown[] = [
         ...(scoped ? [ws] : []),
         ...(hasProj ? [projectNumber] : []),
         ...(scoped ? [ws] : []),
         entryId,
+        sinceFloor,
         sinceIso,
         ...(hasProj ? [projectNumber] : []),
         limit,
@@ -368,16 +376,22 @@ export function queryEntriesSharingAnchors(
             unknown[],
             { entry_id: number; entry_type: string; content: string; shared: number }
         >(
-            `SELECT m.id AS entry_id, m.entry_type AS entry_type, m.content AS content,
-                    COUNT(DISTINCT other.anchor_path) AS shared
-             FROM entry_anchors mine
-             JOIN memory_journal me ON me.id = mine.entry_id AND me.deleted_at IS NULL${mineWs}${mineProj}
-             JOIN entry_anchors other ON other.anchor_path = mine.anchor_path AND other.entry_id != mine.entry_id
-             JOIN memory_journal m ON m.id = other.entry_id AND m.deleted_at IS NULL${entryWs}
-             WHERE mine.entry_id = ? AND julianday(m.timestamp) >= julianday(?)${projClause}
-             GROUP BY m.id
-             ORDER BY shared DESC, m.id DESC
-             LIMIT ?`
+            `WITH top_ids AS MATERIALIZED (
+                 SELECT m.id AS entry_id, COUNT(DISTINCT other.anchor_path) AS shared
+                 FROM entry_anchors mine
+                 CROSS JOIN memory_journal me ON me.id = mine.entry_id AND me.deleted_at IS NULL${mineWs}${mineProj}
+                 CROSS JOIN entry_anchors other ON other.anchor_path = mine.anchor_path AND other.entry_id != mine.entry_id
+                 CROSS JOIN memory_journal m ON m.id = other.entry_id AND m.deleted_at IS NULL${entryWs}
+                 WHERE mine.entry_id = ?
+                   AND m.timestamp >= ? AND julianday(m.timestamp) >= julianday(?)${projClause}
+                 GROUP BY m.id
+                 ORDER BY shared DESC, m.id DESC
+                 LIMIT ?
+             )
+             SELECT top.entry_id, m.entry_type AS entry_type, m.content AS content, top.shared
+             FROM top_ids top
+             CROSS JOIN memory_journal m ON m.id = top.entry_id
+             ORDER BY top.shared DESC, top.entry_id DESC`
         )
         .all(...params)
     return rows.map((r) => ({
