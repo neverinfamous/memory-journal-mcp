@@ -40,6 +40,16 @@ export {
     type DelimiterState,
 }
 
+// Local bindings avoid repeated ESM namespace export-getter lookups in hot-loop lexical scans.
+const canStartRegex = canStartRegexLiteral
+const newDelimiterState = createDelimiterState
+const markLineTerm = markLineTerminator
+const scanQuoted = scanQuotedLiteral
+const skipRegex = skipRegexLiteralBody
+const trackIdent = trackIdentifierToken
+const trackPunct = trackPunctuationToken
+const trackTwoCharOp = trackTwoCharOperatorToken
+
 function isAsciiIdentCode(cc: number): boolean {
     return (
         (cc >= 0x61 && cc <= 0x7a) ||
@@ -161,7 +171,7 @@ export function stripCommentsAndStrings(code: string): string {
     let i = 0
     let lastNonWsToken = ''
     let lineOnlyWsOrComments = true
-    const state = createDelimiterState()
+    const state = newDelimiterState()
 
     while (i < len) {
         const ch = code[i] ?? ''
@@ -172,21 +182,21 @@ export function stripCommentsAndStrings(code: string): string {
             out += comment.out
             if (comment.hasNewline === true) {
                 lineOnlyWsOrComments = true
-                markLineTerminator(state)
+                markLineTerm(state)
             }
             i = comment.next
             continue
         }
-        if (ch === '/' && next !== '/' && next !== '*' && canStartRegexLiteral(lastNonWsToken, state)) {
+        if (ch === '/' && next !== '/' && next !== '*' && canStartRegex(lastNonWsToken, state)) {
             out += '/ /'
-            i = skipRegexLiteralBody(code, i + 1)
+            i = skipRegex(code, i + 1)
             lastNonWsToken = '/'
             state.canAsiRegex = false
             lineOnlyWsOrComments = false
             continue
         }
         if (ch === '"' || ch === "'") {
-            const scanned = scanQuotedLiteral(code, i + 1, ch)
+            const scanned = scanQuoted(code, i + 1, ch)
             i = scanned.next
             out += scanned.sensitive ? `${ch}${scanned.content}${ch}` : `${ch}${ch}`
             lastNonWsToken = ch
@@ -206,8 +216,8 @@ export function stripCommentsAndStrings(code: string): string {
         if (multiOp !== null) {
             lastNonWsToken =
                 multiOp === '...'
-                    ? trackPunctuationToken('...', lastNonWsToken, state)
-                    : trackTwoCharOperatorToken(multiOp, lastNonWsToken, state)
+                    ? trackPunct('...', lastNonWsToken, state)
+                    : trackTwoCharOp(multiOp, lastNonWsToken, state)
             lineOnlyWsOrComments = false
             out += multiOp
             i += multiOp.length
@@ -215,7 +225,7 @@ export function stripCommentsAndStrings(code: string): string {
         }
         if (isStripperIdentStart(code, i, ch, next)) {
             const ident = scanIdentifierWord(code, i)
-            lastNonWsToken = trackIdentifierToken(ident.word, lastNonWsToken, state)
+            lastNonWsToken = trackIdent(ident.word, lastNonWsToken, state)
             lineOnlyWsOrComments = false
             out += ident.word
             i = ident.next
@@ -223,9 +233,9 @@ export function stripCommentsAndStrings(code: string): string {
         }
         if (isLineBreakChar(ch)) {
             lineOnlyWsOrComments = true
-            markLineTerminator(state)
+            markLineTerm(state)
         } else if (!isInlineWhitespace(code, i, ch)) {
-            lastNonWsToken = trackPunctuationToken(ch, lastNonWsToken, state)
+            lastNonWsToken = trackPunct(ch, lastNonWsToken, state)
             lineOnlyWsOrComments = false
         }
         out += ch
