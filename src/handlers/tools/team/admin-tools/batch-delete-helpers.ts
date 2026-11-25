@@ -202,7 +202,7 @@ function authorizeTeamBatchDelete(
 
     const rbacActive = teamDb.isTeamRbacActive?.() ?? false
     const defaultRole = context.config?.teamDefaultRole ?? 'denied'
-    const callerRole = rbacActive ? resolveScopedTeamRole(teamDb, currentUser, defaultRole, wsId) : null
+    const callerRole = rbacActive ? resolveScopedTeamRole(teamDb, currentUser, defaultRole, wsId, true) : null
 
     if (input.permanent && rbacActive && callerRole !== 'admin') {
         return { errorResponse: permanentDeleteDeniedResponse(currentUser, callerRole) }

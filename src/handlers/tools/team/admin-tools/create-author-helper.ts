@@ -72,7 +72,8 @@ function authorizeRbacCreateAuthor(
         teamDb,
         callerIdentity,
         config?.teamDefaultRole ?? 'denied',
-        workspaceId
+        workspaceId,
+        true
     )
     if (callerRole === null || callerRole === 'viewer') {
         return {

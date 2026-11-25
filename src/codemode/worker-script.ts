@@ -270,6 +270,10 @@ async function executeCode(
 
     const vmTimeoutMs = Math.max(1, Math.ceil(timeoutMs))
     try {
+        const rawCached = resolveCompiledSandboxEntry(code, prepareTransformedSandboxCode)
+        if (!rawCached.ok) {
+            return makeZeroMetricError(rawCached.error)
+        }
         const context = createVmExecutionContext({
             rpcFn: bridge.rpcCall,
             sendRpcRequest: bridge.sendRpcRequest,
@@ -287,10 +291,6 @@ async function executeCode(
             activeTimers,
             ...(executionLifecycle !== undefined ? { executionLifecycle } : {}),
         })
-        const rawCached = resolveCompiledSandboxEntry(code, prepareTransformedSandboxCode)
-        if (!rawCached.ok) {
-            return makeZeroMetricError(rawCached.error)
-        }
         const rawExecution: unknown = rawCached.script.runInContext(context, { timeout: vmTimeoutMs })
         const result: unknown = await Promise.resolve(rawExecution)
         const endTime = performance.now()

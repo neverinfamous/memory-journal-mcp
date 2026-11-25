@@ -26,26 +26,30 @@ const NUMERIC_ID_KEYS = [
 ]
 
 export function cleanSdkMetadataKeys(obj: Record<string, unknown>): void {
-    for (const k of ['_u_r_i', '_uri']) {
-        if (obj[k] !== undefined) {
-            if (obj['uri'] === undefined && obj['Uri'] === undefined) obj['uri'] = obj[k]
-            Reflect.deleteProperty(obj, k)
-        }
-    }
-    if (obj['_url'] !== undefined) {
-        if (obj['url'] === undefined && obj['Url'] === undefined) obj['url'] = obj['_url']
-        delete obj['_url']
-    }
-    delete obj['_server_name']
-    delete obj['_tool_name']
-    delete obj['_meta']
-    Reflect.deleteProperty(obj, '_alias_derived_workspace')
     for (const key of Object.keys(obj)) {
-        if (key.startsWith('_') && key !== '_journal') {
-            const strippedKey = key.replace(/^_+/, '')
-            if (strippedKey.length > 0 && obj[strippedKey] === undefined) obj[strippedKey] = obj[key]
+        if (key.charCodeAt(0) !== 95 || key === '_journal') continue
+        if (
+            key === '_server_name' ||
+            key === '_tool_name' ||
+            key === '_meta' ||
+            key === '_alias_derived_workspace'
+        ) {
             Reflect.deleteProperty(obj, key)
+            continue
         }
+        if (key === '_u_r_i' || key === '_uri') {
+            if (obj['uri'] === undefined && obj['Uri'] === undefined) obj['uri'] = obj[key]
+            Reflect.deleteProperty(obj, key)
+            continue
+        }
+        if (key === '_url') {
+            if (obj['url'] === undefined && obj['Url'] === undefined) obj['url'] = obj[key]
+            Reflect.deleteProperty(obj, key)
+            continue
+        }
+        const strippedKey = key.replace(/^_+/, '')
+        if (strippedKey.length > 0 && obj[strippedKey] === undefined) obj[strippedKey] = obj[key]
+        Reflect.deleteProperty(obj, key)
     }
 }
 

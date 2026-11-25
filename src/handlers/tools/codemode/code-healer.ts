@@ -196,10 +196,11 @@ function healQuotedCallArgMatch(
     return `${prefix}${delim}${escapeDelimiterChar(content, delim)}${delim}`
 }
 
+const DELIMITER_HEAL_PROP_OR_CALL_RE =
+    /\b(?:content|title|text|description|message|instructions|body|notes|details|resolution_notes|query|script|comment|summary|heading|createEntry|teamCreateEntry|appendEntry|updateEntry|teamUpdateEntry|searchEntries|teamSearch|mj_create_entry|mjCreateEntry|mj_update_entry|mjUpdateEntry|mj_search_entries|mjSearchEntries)\b/
+const DELIMITER_HEAL_VAR_RE = /\b(?:const|let|var)\b/
 const DELIMITER_HEAL_KEYWORD_RE =
     /\b(?:content|title|text|description|message|instructions|body|notes|details|resolution_notes|query|script|comment|summary|heading|createEntry|teamCreateEntry|appendEntry|updateEntry|teamUpdateEntry|searchEntries|teamSearch|mj_create_entry|mjCreateEntry|mj_update_entry|mjUpdateEntry|mj_search_entries|mjSearchEntries|const|let|var)\b/g
-const DELIMITER_HEAL_FAST_RE =
-    /\b(?:content|title|text|description|message|instructions|body|notes|details|resolution_notes|query|script|comment|summary|heading|createEntry|teamCreateEntry|appendEntry|updateEntry|teamUpdateEntry|searchEntries|teamSearch|mj_create_entry|mjCreateEntry|mj_update_entry|mjUpdateEntry|mj_search_entries|mjSearchEntries|const|let|var)\b/
 
 function countRegexMatchesUpTo(src: string, re: RegExp, cap: number): number {
     let count = 0
@@ -329,7 +330,11 @@ function rewriteSandboxNodeAndContextCalls(src: string): string {
                 valid: false,
                 accidentalBackticks: true,
             })
-        } else if (DELIMITER_HEAL_FAST_RE.test(executionCode) && !isValidJsScript(executionCode)) {
+        } else if (
+            (DELIMITER_HEAL_PROP_OR_CALL_RE.test(executionCode) ||
+                (executionCode.includes('`') && DELIMITER_HEAL_VAR_RE.test(executionCode))) &&
+            !isValidJsScript(executionCode)
+        ) {
             executionCode = applyTemplateAndQuoteDelimiterHealing(executionCode, {
                 valid: false,
                 accidentalBackticks: false,

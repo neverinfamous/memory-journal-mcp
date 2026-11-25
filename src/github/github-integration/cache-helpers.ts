@@ -75,6 +75,10 @@ export function isCachedTrafficData(val: unknown): val is TrafficData {
     return isRecord(val)
 }
 
+export function isCachedTrafficDataOrNull(val: unknown): val is TrafficData | null {
+    return val === null || isRecord(val)
+}
+
 export function isCachedTrafficReferrers(val: unknown): val is TrafficReferrer[] {
     return isRecordArray(val)
 }
@@ -93,6 +97,10 @@ export function isCachedWorkflowRuns(val: unknown): val is GitHubWorkflowRun[] {
 
 export function isCachedKanbanBoard(val: unknown): val is KanbanBoard {
     return isRecord(val)
+}
+
+export function isCachedKanbanBoardOrNull(val: unknown): val is KanbanBoard | null {
+    return val === null || isRecord(val)
 }
 
 export function isCachedProjectContext(val: unknown): val is ProjectContext {

@@ -143,18 +143,24 @@ export class MetricsAccumulator {
         outputTokens: number
         isError: boolean
     }): void {
-        const metricKey =
-            !this.toolData.has(opts.toolName) && this.toolData.size >= MAX_METRIC_KEYS
-                ? 'other'
-                : opts.toolName
-        const existing = this.toolData.get(metricKey)
-        const m: ToolMetrics = existing ?? {
-            callCount: 0,
-            errorCount: 0,
-            totalDurationMs: 0,
-            totalInputTokens: 0,
-            totalOutputTokens: 0,
-            lastCalledAt: null,
+        let metricKey = opts.toolName
+        let m = this.toolData.get(metricKey)
+        if (m === undefined) {
+            if (this.toolData.size >= MAX_METRIC_KEYS) {
+                metricKey = 'other'
+                m = this.toolData.get('other')
+            }
+            if (m === undefined) {
+                m = {
+                    callCount: 0,
+                    errorCount: 0,
+                    totalDurationMs: 0,
+                    totalInputTokens: 0,
+                    totalOutputTokens: 0,
+                    lastCalledAt: null,
+                }
+                this.toolData.set(metricKey, m)
+            }
         }
 
         m.callCount++
@@ -163,8 +169,6 @@ export class MetricsAccumulator {
         m.totalOutputTokens += opts.outputTokens
         if (opts.isError) m.errorCount++
         m.lastCalledAt = new Date().toISOString()
-
-        this.toolData.set(metricKey, m)
 
         // Feed latency tracker for percentile computation
         this.latencyTracker.record(metricKey, opts.durationMs)
@@ -176,22 +180,26 @@ export class MetricsAccumulator {
     recordResourceRead(uri: string, isError = false): void {
         const normalizedUri = normalizeResourceUri(uri)
         if (FORBIDDEN_KEYS.has(normalizedUri)) return
-        const metricUri =
-            !this.resourceData.has(normalizedUri) && this.resourceData.size >= MAX_METRIC_KEYS
-                ? 'other'
-                : normalizedUri
-        const existing = this.resourceData.get(metricUri)
-        const m: ResourceMetrics = existing ?? {
-            readCount: 0,
-            errorCount: 0,
-            lastReadAt: null,
+        let metricUri = normalizedUri
+        let m = this.resourceData.get(metricUri)
+        if (m === undefined) {
+            if (this.resourceData.size >= MAX_METRIC_KEYS) {
+                metricUri = 'other'
+                m = this.resourceData.get('other')
+            }
+            if (m === undefined) {
+                m = {
+                    readCount: 0,
+                    errorCount: 0,
+                    lastReadAt: null,
+                }
+                this.resourceData.set(metricUri, m)
+            }
         }
 
         m.readCount++
         if (isError) m.errorCount++
         m.lastReadAt = new Date().toISOString()
-
-        this.resourceData.set(metricUri, m)
     }
 
     /**

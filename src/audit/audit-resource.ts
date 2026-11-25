@@ -177,6 +177,25 @@ function sanitizeAuditMapNode(
     return out
 }
 
+function sanitizeAuditSetNode(
+    value: Set<unknown>,
+    depth: number,
+    seen: WeakSet<object>,
+    budget: { count: number }
+): unknown[] {
+    const out: unknown[] = []
+    let count = 0
+    for (const item of value.values()) {
+        if (count >= MAX_AUDIT_EGRESS_ARRAY_ITEMS) break
+        out.push(sanitizeAuditArgNode(item, depth + 1, seen, budget))
+        count++
+    }
+    if (value.size > MAX_AUDIT_EGRESS_ARRAY_ITEMS) {
+        out.push(`...[+${String(value.size - MAX_AUDIT_EGRESS_ARRAY_ITEMS)} more]`)
+    }
+    return out
+}
+
 function sanitizeAuditArgNode(
     value: unknown,
     depth: number,
@@ -207,7 +226,7 @@ function sanitizeAuditArgNode(
     seen.add(value)
     try {
         if (value instanceof Set) {
-            return sanitizeAuditArgNode(Array.from(value.values()), depth, seen, budget)
+            return sanitizeAuditSetNode(value, depth, seen, budget)
         }
         if (value instanceof Map) {
             return sanitizeAuditMapNode(value, depth, seen, budget)

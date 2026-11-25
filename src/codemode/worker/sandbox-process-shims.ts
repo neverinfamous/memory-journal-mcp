@@ -264,7 +264,8 @@ export function createSandboxProcessObject(): Record<string, unknown> {
 function buildDbAndModuleAliasShims(
     shimMj: Record<string, unknown>,
     safeFsShim: SafeFsShim,
-    callableShim: () => object
+    callableShim: () => object,
+    returnShimMj: () => Record<string, unknown>
 ): Record<string, unknown> {
     const schemaShim = createSchemaShim(shimMj)
     const getSchemaShim = (): object => createSchemaShim(shimMj)
@@ -321,13 +322,13 @@ function buildDbAndModuleAliasShims(
         Tables: callableShim(),
         getTables: getSchemaShim,
         get_tables: getSchemaShim,
-        getDb: () => shimMj,
-        get_db: () => shimMj,
-        getDatabase: () => shimMj,
-        get_database: () => shimMj,
-        connectToDatabase: () => shimMj,
-        openDatabase: () => shimMj,
-        open_database: () => shimMj,
+        getDb: returnShimMj,
+        get_db: returnShimMj,
+        getDatabase: returnShimMj,
+        get_database: returnShimMj,
+        connectToDatabase: returnShimMj,
+        openDatabase: returnShimMj,
+        open_database: returnShimMj,
     }
 }
 
@@ -391,14 +392,15 @@ export function buildMemoryAndFactoryShims(
 ): Record<string, unknown> {
     const sharedCallableShim = createCallableShim(shimMj)
     const callableShim = (): object => sharedCallableShim
+    const returnShimMj = (): Record<string, unknown> => shimMj
     const factoryShims: Record<string, unknown> = {}
     for (const name of FACTORY_SHIM_NAMES) {
-        factoryShims[name] = () => shimMj
+        factoryShims[name] = returnShimMj
     }
 
     const aliases: Record<string, unknown> = {
         ...factoryShims,
-        ...buildDbAndModuleAliasShims(shimMj, safeFsShim, callableShim),
+        ...buildDbAndModuleAliasShims(shimMj, safeFsShim, callableShim, returnShimMj),
         ...buildMemoryActionAliasShims(shimMj, updateMemoryFn),
     }
 

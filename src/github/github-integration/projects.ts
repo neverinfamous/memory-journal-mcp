@@ -4,7 +4,7 @@ import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
 import type { GitHubClient } from './client.js'
 import { groupItemsIntoColumns, type ProjectV2Data } from './kanban-columns.js'
 import type { KanbanBoard, ProjectV2StatusOption } from '../../types/index.js'
-import { isCachedKanbanBoard } from './cache-helpers.js'
+import { isCachedKanbanBoardOrNull } from './cache-helpers.js'
 
 function toSafeGitHubError(error: unknown): string {
     const raw = error instanceof Error ? error.message : String(error)
@@ -246,7 +246,7 @@ export class ProjectsManager {
         const cacheKey = `kanban:${owner}:${String(projectNumber)}:${repo ?? ''}`
         if (typeof this.client.getCached === 'function') {
             const cached = this.client.getCached(cacheKey)
-            if (isCachedKanbanBoard(cached)) return cached
+            if (isCachedKanbanBoardOrNull(cached)) return cached
         }
 
         const { project, source } = await this.fetchProjectV2FromSources(
@@ -258,6 +258,7 @@ export class ProjectsManager {
 
         if (!project) {
             logger.warning('Project not found', { module: 'GitHub', entityId: projectNumber })
+            if (typeof this.client.setCache === 'function') this.client.setCache(cacheKey, null)
             return null
         }
 
@@ -266,10 +267,8 @@ export class ProjectsManager {
         )
 
         if (!statusField?.id || !statusField.options) {
-            logger.warning('Status field not found in project', {
-                module: 'GitHub',
-                entityId: projectNumber,
-            })
+            logger.warning('Status field not found in project', { module: 'GitHub', entityId: projectNumber })
+            if (typeof this.client.setCache === 'function') this.client.setCache(cacheKey, null)
             return null
         }
 

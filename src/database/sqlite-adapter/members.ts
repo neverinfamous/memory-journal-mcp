@@ -54,13 +54,12 @@ export class MembersManager {
             const nativeDb = this.db.getNativeDb?.()
             if (nativeDb !== undefined && typeof nativeDb.transaction === 'function') {
                 runImmediateWriteTx(nativeDb, () => {
-                    const countRow = nativeDb
-                        .prepare<unknown[], { count?: unknown }>(
-                            `SELECT COUNT(*) as count FROM team_members`
+                    const activeRow = nativeDb
+                        .prepare<unknown[], { '1'?: unknown }>(
+                            `SELECT 1 FROM team_members LIMIT 1`
                         )
                         .get()
-                    const isActive =
-                        typeof countRow?.count === 'number' && countRow.count > 0
+                    const isActive = activeRow !== undefined
                     if (!isActive && role !== 'admin') {
                         throw new QueryError(
                             `First team member must be bootstrapped with the 'admin' role (received '${role}')`
@@ -269,16 +268,15 @@ export class MembersManager {
         ) {
             return this.rbacActiveCache.active
         }
-        let count: number
+        let isActive: boolean
         try {
-            const sql = `SELECT COUNT(*) as count FROM team_members`
+            const sql = `SELECT 1 FROM team_members LIMIT 1`
             if (nativeDb !== undefined) {
-                const row = nativeDb.prepare<unknown[], { count?: unknown }>(sql).get()
-                count = typeof row?.count === 'number' ? row.count : 0
+                const row = nativeDb.prepare<unknown[], { '1'?: unknown }>(sql).get()
+                isActive = row !== undefined
             } else {
                 const results = this.db.exec(sql)
-                const row = getSingleRow(results)
-                count = typeof row?.['count'] === 'number' ? row['count'] : 0
+                isActive = getSingleRow(results) !== undefined
             }
         } catch (error) {
             if (isMissingTableError(error)) {
@@ -289,7 +287,6 @@ export class MembersManager {
             }
             throw error
         }
-        const isActive = count > 0
         if (dv !== null && nativeDb !== undefined) {
             this.rbacActiveCache = { db: nativeDb, active: isActive, dataVersion: dv }
         }

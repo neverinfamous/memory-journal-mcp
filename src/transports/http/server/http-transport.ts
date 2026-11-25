@@ -66,9 +66,24 @@ function isValidWildcardHostHeader(rawHost: string | string[] | undefined): bool
     }
 }
 
+const WILDCARD_HOST_CACHE_MAX = 128
+
 function createWildcardHostValidationMiddleware(): RequestHandler {
+    const validatedHosts = new Set<string>()
     return (req: Request, res: Response, next: NextFunction): void => {
-        if (!isValidWildcardHostHeader(req.headers.host)) {
+        const rawHost = req.headers.host
+        let isValid = false
+        if (typeof rawHost === 'string') {
+            const trimmed = rawHost.trim()
+            if (validatedHosts.has(trimmed)) {
+                isValid = true
+            } else if (isValidWildcardHostHeader(trimmed)) {
+                if (validatedHosts.size >= WILDCARD_HOST_CACHE_MAX) validatedHosts.clear()
+                validatedHosts.add(trimmed)
+                isValid = true
+            }
+        }
+        if (!isValid) {
             res.status(403).json({
                 jsonrpc: '2.0',
                 error: {

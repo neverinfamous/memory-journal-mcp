@@ -96,39 +96,40 @@ class Logger {
         let line = `[${timestamp}] [${levelUpper}] ${mod}${op} ${safeMessage}`
 
         // Add context as JSON if there are additional fields
-        const extras: Record<string, unknown> = { ...context }
-        delete extras['module']
-        delete extras['operation']
-
-        // Sanitize error and string fields recursively to prevent token/secret leakage in nested log contexts
-        const sanitizedExtras = createNullProtoRecord()
-        const rootSeen = new WeakSet()
-        if (context !== undefined) rootSeen.add(context)
-        for (const [k, v] of Object.entries(extras)) {
-            if (
-                k === '__proto__' ||
-                k === 'constructor' ||
-                k === 'prototype' ||
-                k === 'toJSON' ||
-                typeof v === 'function'
-            ) {
-                continue
+        if (context !== undefined) {
+            let sanitizedExtras: Record<string, unknown> | undefined
+            let rootSeen: WeakSet<object> | undefined
+            for (const [k, v] of Object.entries(context)) {
+                if (
+                    k === 'module' ||
+                    k === 'operation' ||
+                    k === '__proto__' ||
+                    k === 'constructor' ||
+                    k === 'prototype' ||
+                    k === 'toJSON' ||
+                    typeof v === 'function'
+                ) {
+                    continue
+                }
+                if (sanitizedExtras === undefined || rootSeen === undefined) {
+                    sanitizedExtras = createNullProtoRecord()
+                    rootSeen = new WeakSet()
+                    rootSeen.add(context)
+                }
+                const safeKey = sanitizeErrorForLogging(k).replace(/[\r\n]+/g, ' ')
+                sanitizedExtras[safeKey] =
+                    SENSITIVE_KEY_RE.test(k) && v !== undefined && v !== null && v !== ''
+                        ? '[REDACTED]'
+                        : sanitizeLogValue(v, rootSeen, 0)
             }
-            const safeKey = sanitizeErrorForLogging(k).replace(/[\r\n]+/g, ' ')
-            sanitizedExtras[safeKey] =
-                SENSITIVE_KEY_RE.test(k) && v !== undefined && v !== null && v !== ''
-                    ? '[REDACTED]'
-                    : sanitizeLogValue(v, rootSeen, 0)
-        }
 
-        if (Object.keys(sanitizedExtras).length > 0) {
-            try {
-                const serialized = JSON.stringify(sanitizedExtras, (_k: string, val: unknown) =>
-                    typeof val === 'bigint' ? val.toString() : val
-                )
-                line += ` ${serialized.replace(/\n|\r/g, '')}`
-            } catch {
-                line += ' {"_serializationError":"unserializable log context"}'
+            if (sanitizedExtras !== undefined) {
+                try {
+                    const serialized = JSON.stringify(sanitizedExtras)
+                    line += ` ${serialized.replace(/\n|\r/g, '')}`
+                } catch {
+                    line += ' {"_serializationError":"unserializable log context"}'
+                }
             }
         }
 

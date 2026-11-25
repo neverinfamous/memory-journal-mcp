@@ -5,7 +5,7 @@ import type { RepoStats, TrafficData, TrafficReferrer, PopularPath } from '../..
 import {
     isCachedPopularPaths,
     isCachedRepoStats,
-    isCachedTrafficData,
+    isCachedTrafficDataOrNull,
     isCachedTrafficReferrers,
 } from './cache-helpers.js'
 
@@ -53,7 +53,7 @@ export class InsightsManager {
 
         const cacheKey = `traffic:${owner}:${repo}`
         const cached = this.client.getCachedWithTtl(cacheKey, TRAFFIC_CACHE_TTL_MS)
-        if (isCachedTrafficData(cached)) return cached
+        if (isCachedTrafficDataOrNull(cached)) return cached
 
         try {
             const [clonesRes, viewsRes] = await Promise.all([
@@ -81,6 +81,13 @@ export class InsightsManager {
             this.client.setCache(cacheKey, result)
             return result
         } catch (error) {
+            if (
+                error instanceof Error &&
+                'status' in error &&
+                (error.status === 403 || error.status === 404)
+            ) {
+                this.client.setCache(cacheKey, null)
+            }
             logger.error('Failed to get traffic data', {
                 module: 'GitHub',
                 error: error instanceof Error ? error.message : String(error),

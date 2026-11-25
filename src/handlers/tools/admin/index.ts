@@ -14,6 +14,18 @@ import { ErrorFieldsMixin } from '../error-fields-mixin.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { z } from 'zod'
 
+const UpdateConfigurationOutputSchema = z
+    .object({
+        success: z.boolean().optional(),
+        updated: z.array(z.string()).optional(),
+        // [INTENT] M5: surface non-fatal persistence warnings instead of stripping them.
+        warning: z.string().optional(),
+        persisted: z.boolean().optional(),
+        partial: z.boolean().optional(),
+        error: z.string().optional(),
+    })
+    .extend(ErrorFieldsMixin.shape)
+
 export function getAdminTools(context: ToolContext): ToolDefinition[] {
     return [
         ...getCoreTools(context),
@@ -28,17 +40,7 @@ export function getAdminTools(context: ToolContext): ToolDefinition[] {
             description: 'Dynamically update the MCP server configuration (tool filters, briefing preferences, and default workspace/project scope) without restarting the server.',
             group: 'admin',
             inputSchema: updateConfigurationSchemaMcp,
-            outputSchema: z
-                .object({
-                    success: z.boolean().optional(),
-                    updated: z.array(z.string()).optional(),
-                    // [INTENT] M5: surface non-fatal persistence warnings instead of stripping them.
-                    warning: z.string().optional(),
-                    persisted: z.boolean().optional(),
-                    partial: z.boolean().optional(),
-                    error: z.string().optional(),
-                })
-                .extend(ErrorFieldsMixin.shape),
+            outputSchema: UpdateConfigurationOutputSchema,
             annotations: {
                 readOnlyHint: false,
                 destructiveHint: false,

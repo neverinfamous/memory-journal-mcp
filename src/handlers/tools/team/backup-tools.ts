@@ -29,6 +29,13 @@ const TeamListBackupsStrictSchema = z
     })
     .strict()
 
+const TeamListBackupsSchemaMcp = z
+    .object({
+        project_number: relaxedNumber().optional(),
+        workspace_id: z.string().optional(),
+    })
+    .loose()
+
 async function executeTeamBackup(
     teamDb: NonNullable<ToolContext['teamDb']>,
     context: ToolContext,
@@ -130,12 +137,7 @@ export function getTeamBackupTools(context: ToolContext): ToolDefinition[] {
             description:
                 'List all available backup files for the team database. Requires TEAM_DB_PATH.',
             group: 'team',
-            inputSchema: z
-                .object({
-                    project_number: relaxedNumber().optional(),
-                    workspace_id: z.string().optional(),
-                })
-                .loose(),
+            inputSchema: TeamListBackupsSchemaMcp,
             outputSchema: TeamBackupsListOutputSchema,
             annotations: {
                 readOnlyHint: true,

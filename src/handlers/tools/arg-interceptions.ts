@@ -30,13 +30,18 @@ setScopedProjectRegistryReader(() => {
 })
 
 function stripMarkerArray(items: unknown[]): unknown[] {
-    let changed = false
-    const next = items.map((item) => {
+    let next: unknown[] | undefined
+    for (let i = 0; i < items.length; i++) {
+        const item = items[i]
         const cleaned = stripInternalNormalizerMarkers(item)
-        if (cleaned !== item) changed = true
-        return cleaned
-    })
-    return changed ? next : items
+        if (cleaned !== item) {
+            next ??= items.slice(0, i)
+            next.push(cleaned)
+        } else if (next !== undefined) {
+            next.push(item)
+        }
+    }
+    return next ?? items
 }
 
 function stripInternalNormalizerMarkers(val: unknown): unknown {
@@ -66,16 +71,15 @@ function stripInternalNormalizerMarkers(val: unknown): unknown {
     return obj
 }
 
-/**
- * Apply argument interceptions and hallucination healing for MCP tool calls.
- */
+/** Apply argument interceptions and hallucination healing for MCP tool calls. */
 export function applyArgInterceptions(
     methodName: string,
     args: unknown[]
 ): { args: unknown[] } | { error: Record<string, unknown> } {
     const res = applyCodeModeArgInterceptions(methodName, args)
     if ('error' in res) return res
-    return { args: res.args.map(stripInternalNormalizerMarkers) }
+    const cleaned = stripMarkerArray(res.args)
+    return cleaned === res.args ? res : { args: cleaned }
 }
 
 const projectNumberToNameCache = new WeakMap<
@@ -252,9 +256,7 @@ export function getToolIcon(group: string): ToolGroupIconMetadata | undefined {
         : undefined
 }
 
-/**
- * Wrap a tool handler with metrics, audit interceptor, and `use_test_db` context isolation.
- */
+/** Wrap a tool handler with metrics, audit interceptor, and `use_test_db` context isolation. */
 export function wrapToolHandlerWithInterceptors(
     toolName: string,
     handler: (params: unknown) => unknown,
@@ -290,36 +292,44 @@ export function wrapToolHandlerWithInterceptors(
         if (!isRecord(params)) {
             if (hasScopedRegistry) {
                 const existing = getRequestContext()
-                return await requestContextStorage.run(
-                    {
-                        ...existing,
-                        hasProjectRegistry: true,
-                        projectRegistry: config.projectRegistry,
-                    },
-                    () => innerHandler(params)
-                )
+                const needsRegistry =
+                    existing?.hasProjectRegistry !== true ||
+                    existing.projectRegistry !== config.projectRegistry
+                if (needsRegistry) {
+                    return await requestContextStorage.run(
+                        { ...existing, hasProjectRegistry: true, projectRegistry: config.projectRegistry },
+                        () => innerHandler(params)
+                    )
+                }
             }
             return await innerHandler(params)
         }
         let cleanArgs = params
         let useTest = false
         if ('use_test_db' in params) {
-            cleanArgs = { ...params }
-            useTest = cleanArgs['use_test_db'] === true
-            delete cleanArgs['use_test_db']
+            const { use_test_db: rawUseTest, ...rest } = params
+            useTest = rawUseTest === true
+            cleanArgs = rest
         }
         if (useTest || hasScopedRegistry) {
             const existing = getRequestContext()
-            return await requestContextStorage.run(
-                {
-                    ...existing,
-                    ...(useTest ? { useTestDb: true } : {}),
-                    ...(hasScopedRegistry
-                        ? { hasProjectRegistry: true, projectRegistry: config.projectRegistry }
-                        : {}),
-                },
-                () => runIntercepted(cleanArgs)
-            )
+            const needsTestDb = useTest && existing?.useTestDb !== true
+            const needsRegistry =
+                hasScopedRegistry &&
+                (existing?.hasProjectRegistry !== true ||
+                    existing.projectRegistry !== config.projectRegistry)
+            if (needsTestDb || needsRegistry) {
+                return await requestContextStorage.run(
+                    {
+                        ...existing,
+                        ...(needsTestDb ? { useTestDb: true } : {}),
+                        ...(needsRegistry
+                            ? { hasProjectRegistry: true, projectRegistry: config.projectRegistry }
+                            : {}),
+                    },
+                    () => runIntercepted(cleanArgs)
+                )
+            }
         }
         return await runIntercepted(cleanArgs)
     }
@@ -378,62 +388,39 @@ function extendSchemaWithUseTestDb(rawSchema: unknown): unknown {
     return extended
 }
 
-/**
- * Instrument raw tool definitions with `use_test_db` schema extension and metrics/audit wrappers.
- */
+/** Instrument raw tool definitions with `use_test_db` schema extension and metrics/audit wrappers. */
 export function instrumentToolDefinitions(
     rawDefs: ToolDefinition[],
     config?: ToolHandlerConfig
 ): ToolDefinition[] {
-    return rawDefs.map((t) => {
-        const schema = extendSchemaWithUseTestDb(t.inputSchema)
-        const finalHandler = wrapToolHandlerWithInterceptors(t.name, t.handler, config)
-        return {
-            ...t,
-            inputSchema: schema,
-            handler: finalHandler,
-        }
-    })
+    return rawDefs.map((t) => ({
+        ...t,
+        inputSchema: extendSchemaWithUseTestDb(t.inputSchema),
+        handler: wrapToolHandlerWithInterceptors(t.name, t.handler, config),
+    }))
 }
 
 const CODEMODE_FLAT_PREFIXES = [
-    'mj_core_',
-    'mj_admin_',
-    'mj_search_',
-    'mj_analytics_',
-    'mj_relationships_',
-    'mj_io_',
-    'mj_github_',
-    'mj_git_',
-    'mj_backup_',
-    'mj_team_',
+    'mj_core_', 'mj_admin_', 'mj_search_', 'mj_analytics_', 'mj_relationships_',
+    'mj_io_', 'mj_github_', 'mj_git_', 'mj_backup_', 'mj_team_',
 ]
+const CORE_CODEMODE_HINTS: Record<string, string> = {
+    create_entry: 'mj.core.createEntry', createEntry: 'mj.core.createEntry',
+    insert_entry: 'mj.core.createEntry', insertEntry: 'mj.core.createEntry',
+    add_entry: 'mj.core.createEntry', addEntry: 'mj.core.createEntry',
+    search_entries: 'mj.search.searchEntries', searchEntries: 'mj.search.searchEntries',
+    get_recent_entries: 'mj.core.getRecentEntries', getRecentEntries: 'mj.core.getRecentEntries',
+    list_projects: 'mj.admin.listProjects', listProjects: 'mj.admin.listProjects',
+    get_project: 'mj.admin.getProject', getProject: 'mj.admin.getProject',
+}
 
-/**
- * Throw descriptive ResourceNotFoundError with Code Mode guidance when an unknown tool is called.
- */
+/** Throw descriptive ResourceNotFoundError with Code Mode guidance when an unknown tool is called. */
 export function throwToolNotFoundError(name: string): never {
     if (name === 'read_resource' || name === 'readResource') {
         throw new ResourceNotFoundError(
             'Tool',
             `${name}. Code Mode cannot directly call read_resource as an MCP tool. Use mj_execute_code or query tools directly.`
         )
-    }
-    const CORE_CODEMODE_HINTS: Record<string, string> = {
-        create_entry: 'mj.core.createEntry',
-        createEntry: 'mj.core.createEntry',
-        insert_entry: 'mj.core.createEntry',
-        insertEntry: 'mj.core.createEntry',
-        add_entry: 'mj.core.createEntry',
-        addEntry: 'mj.core.createEntry',
-        search_entries: 'mj.search.searchEntries',
-        searchEntries: 'mj.search.searchEntries',
-        get_recent_entries: 'mj.core.getRecentEntries',
-        getRecentEntries: 'mj.core.getRecentEntries',
-        list_projects: 'mj.admin.listProjects',
-        listProjects: 'mj.admin.listProjects',
-        get_project: 'mj.admin.getProject',
-        getProject: 'mj.admin.getProject',
     }
     const hintMethod = Object.hasOwn(CORE_CODEMODE_HINTS, name) ? CORE_CODEMODE_HINTS[name] : undefined
     if (hintMethod !== undefined) {

@@ -52,7 +52,7 @@ export function checkSingleTeamOwnershipWithAuthor(
     const rbacActive = teamDb.isTeamRbacActive?.() ?? false
     const defaultRole = context.config?.teamDefaultRole ?? 'denied'
     const callerRole = rbacActive
-        ? resolveScopedTeamRole(teamDb, currentUser, defaultRole, workspaceId)
+        ? resolveScopedTeamRole(teamDb, currentUser, defaultRole, workspaceId, true)
         : null
     try {
         enforceEntryOwnership(currentUser, author, callerRole, teamDb, workspaceId, rbacActive)

@@ -100,7 +100,17 @@ export function scrubAuditArgValue(
     seen.add(val)
     try {
         if (val instanceof Set) {
-            return scrubAuditArgValue(Array.from(val.values()), depth, seen, budget)
+            const out: unknown[] = []
+            let count = 0
+            for (const item of val.values()) {
+                if (count >= MAX_AUDIT_ARRAY_ITEMS) break
+                out.push(scrubAuditArgValue(item, depth + 1, seen, budget))
+                count++
+            }
+            if (val.size > MAX_AUDIT_ARRAY_ITEMS) {
+                out.push(`...[+${String(val.size - MAX_AUDIT_ARRAY_ITEMS)} more]`)
+            }
+            return out
         }
         if (val instanceof Map) {
             return scrubAuditMap(val, depth, seen, budget)

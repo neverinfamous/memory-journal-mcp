@@ -49,20 +49,29 @@ export const AddToVectorIndexSchema = z.preprocess(
         .strict()
 )
 
+export const RebuildVectorIndexSchemaMcp = z
+    .object({
+        project_number: relaxedNumber().optional(),
+        workspace_id: z.string().optional(),
+        session_id: z.string().max(255).optional(),
+    })
+    .strict()
+
+export const RebuildVectorIndexStrictSchema = z
+    .object({
+        project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
+        workspace_id: z.string().max(255).optional(),
+        session_id: z.string().max(255).optional(),
+    })
+    .strict()
+
 async function executeRebuildVectorIndex(
     params: unknown,
     context: ToolContext
 ): Promise<Record<string, unknown> | ErrorResponse> {
     const { vectorManager } = context
     try {
-        const parsed = z
-            .object({
-                project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-                workspace_id: z.string().max(255).optional(),
-                session_id: z.string().max(255).optional(),
-            })
-            .strict()
-            .parse(params)
+        const parsed = RebuildVectorIndexStrictSchema.parse(params)
         if (!vectorManager) {
             return {
                 success: false,
@@ -175,13 +184,7 @@ export function getVectorTools(context: ToolContext): ToolDefinition[] {
             title: 'Rebuild Vector Index',
             description: '[REQUIRES ADMIN SCOPE] Rebuild the semantic search vector index from all existing entries',
             group: 'admin',
-            inputSchema: z
-                .object({
-                    project_number: relaxedNumber().optional(),
-                    workspace_id: z.string().optional(),
-                    session_id: z.string().max(255).optional(),
-                })
-                .strict(),
+            inputSchema: RebuildVectorIndexSchemaMcp,
             outputSchema: RebuildVectorIndexOutputSchema,
             annotations: {
                 readOnlyHint: false,

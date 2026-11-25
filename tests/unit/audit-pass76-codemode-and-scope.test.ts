@@ -351,8 +351,8 @@ describe('Pass 76 Audit — Code Mode, Proxies, Audit Scope & Prompts', () => {
     })
 
     it('AP*: bumps AUDIT_PROMPT_REVISION to 2026-11-22-audit-pass76 with Pass 76 portable rules', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-11-25-audit-pass98')
-        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-11-25-audit-pass98')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-11-25-audit-pass99')
+        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-11-25-audit-pass99')
         const def = getCodeQualityAuditPromptDefinition()
         const rendered = await def.handler(
             { target: 'memory-journal-mcp' },

@@ -81,21 +81,53 @@ export const PROJECT_KEYWORD_ALIASES: Record<string, string[]> = {
     ],
 }
 
+interface RegistryLookupIndex {
+    keyCount: number
+    byLower: Map<string, string>
+    bySlug: Map<string, string | null>
+    byProjectNumber: Map<number, string[]>
+}
+
+const REGISTRY_INDEX_CACHE = new WeakMap<object, RegistryLookupIndex>()
+
+function getRegistryLookupIndex(
+    registry: Record<string, RegistryEntry | undefined>
+): RegistryLookupIndex {
+    const keys = Object.keys(registry)
+    const cached = REGISTRY_INDEX_CACHE.get(registry)
+    if (cached?.keyCount === keys.length) {
+        return cached
+    }
+    const byLower = new Map<string, string>()
+    const bySlug = new Map<string, string | null>()
+    const byProjectNumber = new Map<number, string[]>()
+    for (const key of keys) {
+        const lower = key.toLowerCase()
+        if (!byLower.has(lower)) byLower.set(lower, key)
+        const slug = lower.replace(/_/g, '-')
+        bySlug.set(slug, bySlug.has(slug) ? null : key)
+        const projNum = registry[key]?.project_number
+        if (typeof projNum === 'number') {
+            const list = byProjectNumber.get(projNum)
+            if (list !== undefined) list.push(key)
+            else byProjectNumber.set(projNum, [key])
+        }
+    }
+    const index: RegistryLookupIndex = { keyCount: keys.length, byLower, bySlug, byProjectNumber }
+    REGISTRY_INDEX_CACHE.set(registry, index)
+    return index
+}
+
 function matchKeyCaseInsensitive(
     candidate: string,
     registry: Record<string, RegistryEntry | undefined>
 ): string | undefined {
+    const idx = getRegistryLookupIndex(registry)
     const candidateLower = candidate.toLowerCase()
-    const keys = Object.keys(registry)
-    for (const key of keys) {
-        if (key.toLowerCase() === candidateLower) return key
-    }
-    const candidateSlug = candidateLower.replace(/_/g, '-')
-    const slugMatches: string[] = []
-    for (const key of keys) {
-        if (key.toLowerCase().replace(/_/g, '-') === candidateSlug) slugMatches.push(key)
-    }
-    return slugMatches.length === 1 ? slugMatches[0] : undefined
+    const exact = idx.byLower.get(candidateLower)
+    if (exact !== undefined) return exact
+    const slugMatch = idx.bySlug.get(candidateLower.replace(/_/g, '-'))
+    return slugMatch ?? undefined
 }
 
 function matchAliasInTable(
@@ -217,17 +249,14 @@ export function findWorkspaceByProjectNumber(
     registry: Record<string, RegistryEntry> | undefined
 ): string | undefined {
     if (registry === undefined) return undefined
-    const matches: string[] = []
-    for (const [key, entry] of Object.entries(registry)) {
-        if (entry.project_number === projNum) matches.push(key)
-    }
-    if (matches.length > 1) {
+    const matches = getRegistryLookupIndex(registry).byProjectNumber.get(projNum)
+    if (matches !== undefined && matches.length > 1) {
         throw new ValidationError(
             `project_number ${String(projNum)} is registered to more than one workspace.`,
             { projectNumber: projNum }
         )
     }
-    return matches[0]
+    return matches?.[0]
 }
 
 const WIN_DRIVE_PATH_RE = /^[a-zA-Z]:[\\/]/
@@ -312,15 +341,12 @@ export function exactRegistryKey(
     registry: ProjectRegistry | undefined
 ): string | undefined {
     if (registry === undefined) return undefined
+    const idx = getRegistryLookupIndex(registry)
     const lower = workspaceId.toLowerCase()
-    for (const key of Object.keys(registry)) {
-        if (key.toLowerCase() === lower) return key
-    }
-    const slug = lower.replace(/_/g, '-')
-    const slugMatches = Object.keys(registry).filter(
-        (key) => key.toLowerCase().replace(/_/g, '-') === slug
-    )
-    return slugMatches.length === 1 ? slugMatches[0] : undefined
+    const exact = idx.byLower.get(lower)
+    if (exact !== undefined) return exact
+    const slugMatch = idx.bySlug.get(lower.replace(/_/g, '-'))
+    return slugMatch ?? undefined
 }
 
 export function workspacesForProject(
@@ -328,11 +354,8 @@ export function workspacesForProject(
     registry: ProjectRegistry | undefined
 ): string[] {
     if (registry === undefined) return []
-    const matches: string[] = []
-    for (const [key, entry] of Object.entries(registry)) {
-        if (entry.project_number === projectNumber) matches.push(key)
-    }
-    return matches
+    const matches = getRegistryLookupIndex(registry).byProjectNumber.get(projectNumber)
+    return matches !== undefined ? [...matches] : []
 }
 
 export function uniqueWorkspaceForProject(

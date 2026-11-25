@@ -133,13 +133,19 @@ function queryConnectedGraphEntries(
             SELECT id, MIN(distance) AS distance
             FROM connected_entries
             GROUP BY id
+        ),
+        top_ids AS MATERIALIZED (
+            SELECT ce.id, ce.distance
+            FROM deduped_ce ce
+            CROSS JOIN memory_journal mj ON mj.id = ce.id
+            WHERE mj.deleted_at IS NULL${f.wsFilter}${f.projSql}${f.tagSubquery}
+            ORDER BY ce.distance ASC, ce.id DESC
+            LIMIT ?
         )
         SELECT mj.id, mj.entry_type, mj.content, mj.is_personal
-        FROM deduped_ce ce
-        CROSS JOIN memory_journal mj ON mj.id = ce.id
-        WHERE mj.deleted_at IS NULL${f.wsFilter}${f.projSql}${f.tagSubquery}
-        ORDER BY ce.distance ASC, mj.id DESC
-        LIMIT ?
+        FROM top_ids top
+        CROSS JOIN memory_journal mj ON mj.id = top.id
+        ORDER BY top.distance ASC, top.id DESC
     `
     return connection
         .getNativeDb()
@@ -179,11 +185,17 @@ function queryTaggedGraphEntries(
         .getNativeDb()
         .prepare<unknown[], GraphEntryRow>(
             `
+        WITH top_ids AS MATERIALIZED (
+            SELECT mj.id
+            FROM memory_journal mj
+            WHERE mj.deleted_at IS NULL${f.wsFilter}${f.projSql}${f.tagSubquery}${relPeerFilter}
+            ORDER BY mj.id DESC
+            LIMIT ?
+        )
         SELECT mj.id, mj.entry_type, mj.content, mj.is_personal
-        FROM memory_journal mj
-        WHERE mj.deleted_at IS NULL${f.wsFilter}${f.projSql}${f.tagSubquery}${relPeerFilter}
-        ORDER BY mj.id DESC
-        LIMIT ?
+        FROM top_ids top
+        CROSS JOIN memory_journal mj ON mj.id = top.id
+        ORDER BY top.id DESC
     `
         )
         .all(...f.wsParam, ...f.projParam, ...f.tagParams, ...relPeerParams, limit)
@@ -198,12 +210,18 @@ function queryAllLinkedGraphEntries(
         .getNativeDb()
         .prepare<unknown[], GraphEntryRow>(
             `
+        WITH top_ids AS MATERIALIZED (
+            SELECT mj.id
+            FROM memory_journal mj
+            WHERE mj.deleted_at IS NULL${f.wsFilter}${f.projSql}
+              AND ${buildRelExistsClause(f)}
+            ORDER BY mj.id DESC
+            LIMIT ?
+        )
         SELECT mj.id, mj.entry_type, mj.content, mj.is_personal
-        FROM memory_journal mj
-        WHERE mj.deleted_at IS NULL${f.wsFilter}${f.projSql}
-          AND ${buildRelExistsClause(f)}
-        ORDER BY mj.id DESC
-        LIMIT ?
+        FROM top_ids top
+        CROSS JOIN memory_journal mj ON mj.id = top.id
+        ORDER BY top.id DESC
     `
         )
         .all(
@@ -374,16 +392,23 @@ export function getRecentGraphRelationships(
             }
         >(
             `
+        WITH top_rels AS MATERIALIZED (
+            SELECT r.id, r.from_entry_id, r.to_entry_id, r.relationship_type, r.created_at
+            FROM relationships r
+            CROSS JOIN memory_journal e1 ON r.from_entry_id = e1.id
+            CROSS JOIN memory_journal e2 ON r.to_entry_id = e2.id
+            WHERE e1.deleted_at IS NULL AND e2.deleted_at IS NULL AND r.from_entry_id != r.to_entry_id${wsFilter}
+            ORDER BY r.created_at DESC, r.id DESC
+            LIMIT ?
+        )
         SELECT
-            r.from_entry_id, r.to_entry_id, r.relationship_type,
+            top.from_entry_id, top.to_entry_id, top.relationship_type,
             e1.content as from_content,
             e2.content as to_content
-        FROM relationships r
-        CROSS JOIN memory_journal e1 ON r.from_entry_id = e1.id
-        CROSS JOIN memory_journal e2 ON r.to_entry_id = e2.id
-        WHERE e1.deleted_at IS NULL AND e2.deleted_at IS NULL AND r.from_entry_id != r.to_entry_id${wsFilter}
-        ORDER BY r.created_at DESC, r.id DESC
-        LIMIT ?
+        FROM top_rels top
+        CROSS JOIN memory_journal e1 ON top.from_entry_id = e1.id
+        CROSS JOIN memory_journal e2 ON top.to_entry_id = e2.id
+        ORDER BY top.created_at DESC, top.id DESC
     `
         )
         .all(...params)

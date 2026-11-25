@@ -50,7 +50,7 @@ export function createScopedTeamRoleLookup(
         if (!rbacActive) return null
         const key = workspaceId ?? '__default__'
         if (cache.has(key)) return cache.get(key) ?? null
-        const role = resolveScopedTeamRole(teamDb, currentUser, defaultRole, workspaceId)
+        const role = resolveScopedTeamRole(teamDb, currentUser, defaultRole, workspaceId, true)
         cache.set(key, role)
         return role
     }
