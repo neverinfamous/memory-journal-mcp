@@ -43,6 +43,17 @@ const SAVED_ENV_KEYS = [
     'GITHUB_ACTIONS',
 ] as const
 
+const TEST_GIT_ENV: NodeJS.ProcessEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'Test User',
+    GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'Test User',
+    GIT_COMMITTER_EMAIL: 'test@example.com',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
+    GIT_TERMINAL_PROMPT: '0',
+}
+
 function requireTool(tools: ToolDefinition[], name: string): ToolDefinition {
     const found = tools.find((t) => t.name === name)
     if (found === undefined) throw new Error(`Expected tool '${name}'`)
@@ -380,17 +391,16 @@ describe('Pass 67 Audit — Storage, Locks, Scrubbers, Search, Interceptors, Scr
             execFileSync('git', args, {
                 cwd: badgeDir,
                 encoding: 'utf8',
+                env: TEST_GIT_ENV,
                 stdio: ['ignore', 'pipe', 'pipe'],
                 windowsHide: true,
             }).trim()
-        runBadgeGit(['init'])
-        runBadgeGit(['config', 'user.email', 'test@example.com'])
-        runBadgeGit(['config', 'user.name', 'Test User'])
+        runBadgeGit(['init', '--quiet'])
         fs.mkdirSync(path.join(badgeDir, 'scripts'), { recursive: true })
         fs.writeFileSync(path.join(badgeDir, 'scripts', 'commit.ts'), '// stub\n', 'utf-8')
         fs.writeFileSync(path.join(badgeDir, 'DOCKER_README.md'), 'init\n', 'utf-8')
         runBadgeGit(['add', '.'])
-        runBadgeGit(['commit', '-m', 'init'])
+        runBadgeGit(['-c', 'commit.gpgsign=false', 'commit', '--quiet', '--no-verify', '-m', 'init'])
         fs.writeFileSync(path.join(badgeDir, 'DOCKER_README.md'), 'dirty\n', 'utf-8')
         fs.mkdirSync(path.join(badgeDir, 'README.md'))
         const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined)
@@ -407,19 +417,18 @@ describe('Pass 67 Audit — Storage, Locks, Scrubbers, Search, Interceptors, Scr
             execFileSync('git', args, {
                 cwd: gitDir,
                 encoding: 'utf8',
+                env: TEST_GIT_ENV,
                 stdio: ['ignore', 'pipe', 'pipe'],
                 windowsHide: true,
             }).trim()
-        runGit(['init'])
-        runGit(['config', 'user.email', 'test@example.com'])
-        runGit(['config', 'user.name', 'Test User'])
+        runGit(['init', '--quiet'])
         fs.writeFileSync(path.join(gitDir, 'a.txt'), '1\n', 'utf-8')
         runGit(['add', '.'])
-        runGit(['commit', '-m', 'fixes #42'])
+        runGit(['-c', 'commit.gpgsign=false', 'commit', '--quiet', '--no-verify', '-m', 'fixes #42'])
         const sha1 = runGit(['rev-parse', 'HEAD'])
         fs.writeFileSync(path.join(gitDir, 'a.txt'), '2\n', 'utf-8')
         runGit(['add', '.'])
-        runGit(['commit', '-m', 'closes #42'])
+        runGit(['-c', 'commit.gpgsign=false', 'commit', '--quiet', '--no-verify', '-m', 'closes #42'])
         const sha2 = runGit(['rev-parse', 'HEAD'])
 
         const ghRef = {

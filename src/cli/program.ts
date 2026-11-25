@@ -420,3 +420,30 @@ export function createProgram(): Command {
 
     return program
 }
+
+export function extractCommitForwardArgs(
+    rawTail: readonly string[],
+    program: Command,
+    fallbackArgs: readonly string[]
+): string[] {
+    const valueTakingGlobalFlags = new Set<string>()
+    for (const opt of program.options) {
+        if (opt.required || opt.optional) {
+            if (opt.short !== undefined) valueTakingGlobalFlags.add(opt.short)
+            if (opt.long !== undefined) valueTakingGlobalFlags.add(opt.long)
+        }
+    }
+    let commitIdx = -1
+    for (let i = 0; i < rawTail.length; i++) {
+        const token = rawTail[i]
+        if (token === '--') break
+        if (token === 'commit') {
+            const prev = i > 0 ? rawTail[i - 1] : undefined
+            if (prev === undefined || !valueTakingGlobalFlags.has(prev)) {
+                commitIdx = i
+                break
+            }
+        }
+    }
+    return commitIdx !== -1 ? rawTail.slice(commitIdx + 1) : [...fallbackArgs]
+}

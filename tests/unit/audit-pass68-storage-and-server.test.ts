@@ -44,6 +44,17 @@ import type { ServerOptions, ToolContext, ToolDefinition } from '../../src/types
 
 const SAVED_ENV_KEYS = ['MJ_DB_ENCRYPTION_KEY', 'DB_ENCRYPTION_KEY'] as const
 
+const TEST_GIT_ENV: NodeJS.ProcessEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'Test User',
+    GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'Test User',
+    GIT_COMMITTER_EMAIL: 'test@example.com',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
+    GIT_TERMINAL_PROMPT: '0',
+}
+
 const TEST_REGISTRY = {
     'memory-journal-mcp': { path: process.cwd(), project_number: 5 },
     companion: { path: process.cwd(), project_number: 16 },
@@ -354,18 +365,17 @@ describe('Pass 68 Audit — Storage, Locks, Schemas, Transport, Workdir & Prompt
             execFileSync('git', args, {
                 cwd: gitDir,
                 encoding: 'utf8',
+                env: TEST_GIT_ENV,
                 stdio: ['ignore', 'pipe', 'pipe'],
                 windowsHide: true,
             }).trim()
-        runGit(['init'])
-        runGit(['config', 'user.email', 'test@example.com'])
-        runGit(['config', 'user.name', 'Test User'])
+        runGit(['init', '--quiet'])
         fs.writeFileSync(path.join(gitDir, 'file.txt'), 'v1\n', 'utf-8')
         runGit(['add', '.'])
-        runGit(['commit', '-m', 'feat: first'])
+        runGit(['-c', 'commit.gpgsign=false', 'commit', '--quiet', '--no-verify', '-m', 'feat: first'])
         fs.writeFileSync(path.join(gitDir, 'file.txt'), 'v2\n', 'utf-8')
         runGit(['add', '.'])
-        runGit(['commit', '-m', 'feat: second'])
+        runGit(['-c', 'commit.gpgsign=false', 'commit', '--quiet', '--no-verify', '-m', 'feat: second'])
 
         const exactCap = await getUnreleasedChangelog(gitDir, { maxCount: 2, summary: true })
         expect(exactCap.commits.length).toBe(2)
@@ -373,7 +383,7 @@ describe('Pass 68 Audit — Storage, Locks, Schemas, Transport, Workdir & Prompt
 
         fs.writeFileSync(path.join(gitDir, 'file.txt'), 'v3\n', 'utf-8')
         runGit(['add', '.'])
-        runGit(['commit', '-m', 'feat: third'])
+        runGit(['-c', 'commit.gpgsign=false', 'commit', '--quiet', '--no-verify', '-m', 'feat: third'])
         const overCap = await getUnreleasedChangelog(gitDir, { maxCount: 2, summary: true })
         expect(overCap.commits.length).toBe(2)
         expect(overCap.truncated).toBe(true)

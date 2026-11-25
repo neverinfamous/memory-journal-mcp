@@ -2,7 +2,14 @@
 
 import type { Command } from 'commander'
 import type { z } from 'zod'
-import { createProgram, addAgentInstructions, withGroup, withValidation, normalizeCliArgv } from './program.js'
+import {
+    createProgram,
+    addAgentInstructions,
+    withGroup,
+    withValidation,
+    normalizeCliArgv,
+    extractCommitForwardArgs,
+} from './program.js'
 import {
     addServerOptions, addCoreOptions, addDatabaseOptions,
     addCodeModeOptions, addAuditOptions,
@@ -246,27 +253,7 @@ program
     .helpOption(false)
     .action(async (commitArgs: string[]) => {
         const { main } = await import('../vendor/commit/commit.js')
-        const rawTail = normalizedArgv.slice(2)
-        const valueTakingGlobalFlags = new Set<string>()
-        for (const opt of program.options) {
-            if (opt.required || opt.optional) {
-                if (opt.short !== undefined) valueTakingGlobalFlags.add(opt.short)
-                if (opt.long !== undefined) valueTakingGlobalFlags.add(opt.long)
-            }
-        }
-        let commitIdx = -1
-        for (let i = 0; i < rawTail.length; i++) {
-            const token = rawTail[i]
-            if (token === '--') break
-            if (token === 'commit') {
-                const prev = i > 0 ? rawTail[i - 1] : undefined
-                if (prev === undefined || !valueTakingGlobalFlags.has(prev)) {
-                    commitIdx = i
-                    break
-                }
-            }
-        }
-        await main(commitIdx !== -1 ? rawTail.slice(commitIdx + 1) : commitArgs)
+        await main(extractCommitForwardArgs(normalizedArgv.slice(2), program, commitArgs))
     })
 
 normalizedArgv = normalizeCliArgv(process.argv, program)

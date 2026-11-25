@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { execFileSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -9,6 +9,8 @@ import { getPerformanceAuditPromptDefinition } from '../../src/handlers/prompts/
 import { getCodeQualityAuditPromptDefinition } from '../../src/handlers/prompts/adversarial-code-quality.js'
 import { resolveEntryAnchors } from '../../src/handlers/tools/core/entry-anchors.js'
 import { createEntryFromFileInProcess } from '../../src/cli/commands/entry.js'
+import { createProgram, normalizeCliArgv, extractCommitForwardArgs } from '../../src/cli/program.js'
+import { main as runCommitMain } from '../../src/vendor/commit/commit.js'
 
 const TEST_GIT_ENV: NodeJS.ProcessEnv = {
     ...process.env,
@@ -37,14 +39,13 @@ describe('Pass 65 Commit Pipeline Hardening & Prompts (Q-M5, Q-M6, Q-L3, AP1–A
         if (savedDbEncKey !== undefined) process.env['DB_ENCRYPTION_KEY'] = savedDbEncKey
     })
 
-    it('Q-M5: memory-journal-mcp commit normalizes snake_case flags (e.g. --journal_project) via normalizeCliArgv', () => {
-        const cliScript = path.resolve(process.cwd(), 'src', 'cli', 'index.ts')
-        const tsxCli = path.resolve(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs')
-        const res = spawnSync(
-            process.execPath,
+    it('Q-M5: memory-journal-mcp commit normalizes snake_case flags (e.g. --journal_project) via normalizeCliArgv', async () => {
+        const program = createProgram().option('--json', 'Output help as structured JSON (agent-native)')
+        program.command('commit [args...]').allowUnknownOption(true).allowExcessArguments(true).helpOption(false)
+        const normalized = normalizeCliArgv(
             [
-                tsxCli,
-                cliScript,
+                'node',
+                'memory-journal-mcp',
                 'commit',
                 '--msg',
                 'feat(cli): snake case test',
@@ -57,12 +58,30 @@ describe('Pass 65 Commit Pipeline Hardening & Prompts (Q-M5, Q-M6, Q-L3, AP1–A
                 '--journal_project',
                 'not_a_number',
             ],
-            { cwd: process.cwd(), encoding: 'utf8', windowsHide: true }
+            program
         )
-        expect(res.status).not.toBe(0)
-        expect(res.stderr).toContain('--journal-project:')
-        expect(res.stderr).not.toContain('Unknown option')
-    }, 30_000)
+        const forwarded = extractCommitForwardArgs(normalized.slice(2), program, [])
+        const errors: string[] = []
+        let exitCode: string | number | null | undefined
+        const exitSentinel = new Error('PROCESS_EXIT')
+        const errSpy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+            errors.push(args.map(String).join(' '))
+        })
+        const exitSpy = vi.spyOn(process, 'exit').mockImplementation((code?: string | number | null) => {
+            exitCode = code
+            throw exitSentinel
+        })
+        try {
+            await expect(runCommitMain(forwarded)).rejects.toBe(exitSentinel)
+        } finally {
+            exitSpy.mockRestore()
+            errSpy.mockRestore()
+        }
+        const stderr = errors.join('\n')
+        expect(exitCode).not.toBe(0)
+        expect(stderr).toContain('--journal-project:')
+        expect(stderr).not.toContain('Unknown option')
+    })
 
     it('Q-M6: resolveEntryAnchors preserves anchors for valid SHAs when a multi-SHA auto_context includes an unresolvable SHA', async () => {
         const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-anchors-partial-'))

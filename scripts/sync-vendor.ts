@@ -3,6 +3,7 @@ import { readFileSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname, resolve, relative, isAbsolute, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { builtinModules } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import {
   acquireSyncVendorLock,
@@ -432,8 +433,9 @@ function runWriteMode(
   }
 }
 
-function runSyncVendor(): void {
+export function runSyncVendor(rawArgv?: readonly string[], cwdOverride?: string): void {
   const args = parseArgs({
+    ...(rawArgv !== undefined ? { args: [...rawArgv] } : {}),
     options: {
       lib: { type: 'string' },
       'upstream-root': { type: 'string' },
@@ -442,7 +444,7 @@ function runSyncVendor(): void {
       'allow-dirty': { type: 'boolean', default: false },
     },
   });
-  const cwd = process.cwd();
+  const cwd = cwdOverride ?? process.cwd();
   const vendorJsonPath = join(cwd, 'src', 'vendor', 'VENDOR.json');
   const rawLib = typeof args.values.lib === 'string' ? args.values.lib : undefined;
   const rawUpstream = typeof args.values['upstream-root'] === 'string' ? args.values['upstream-root'] : undefined;
@@ -461,9 +463,12 @@ function runSyncVendor(): void {
   }
 }
 
-try {
-  runSyncVendor();
-} catch (err: unknown) {
-  console.error('\nSync failed:', err instanceof Error ? err.message : String(err));
-  process.exit(1);
+const isMain = process.argv[1] !== undefined && resolve(process.argv[1]).toLowerCase() === resolve(fileURLToPath(import.meta.url)).toLowerCase();
+if (isMain) {
+  try {
+    runSyncVendor();
+  } catch (err: unknown) {
+    console.error('\nSync failed:', err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
 }

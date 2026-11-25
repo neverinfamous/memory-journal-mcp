@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import ts from 'typescript';
 import {
   acquireSyncVendorLock,
@@ -14,6 +14,7 @@ import {
   SYNC_LOCK_REL_PATH,
   writeBufferAtomicIfChanged,
 } from '../../scripts/sync-vendor-guards.js';
+import { runSyncVendor } from '../../scripts/sync-vendor.js';
 import { collectModuleSpecifiers } from '../../scripts/vendor-import-scanner.js';
 
 function runGit(cwd: string, args: string[]): string {
@@ -318,16 +319,18 @@ describe('sync-vendor-guards', () => {
         }),
         'utf8'
       );
-      const tsxCli = path.resolve(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs');
-      const syncScript = path.resolve(process.cwd(), 'scripts', 'sync-vendor.ts');
-      expect(() =>
-        execFileSync(process.execPath, [tsxCli, syncScript, '--check', '--lib', 'demo', '--upstream-root', upstream], {
-          cwd: down,
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-          windowsHide: true,
-        })
-      ).toThrow(/not declared in package\.json[\s\S]*undeclared-pkg-pass67/i);
+      const errLines: string[] = [];
+      const errSpy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+        errLines.push(args.map(String).join(' '));
+      });
+      try {
+        expect(() =>
+          runSyncVendor(['--check', '--lib', 'demo', '--upstream-root', upstream], down)
+        ).toThrow(/Vendor library validation failed/);
+      } finally {
+        errSpy.mockRestore();
+      }
+      expect(errLines.join('\n')).toMatch(/not declared in package\.json[\s\S]*undeclared-pkg-pass67/i);
     }, 30_000);
 
     it('B-L2: rejects escaping upstream source directories', () => {
@@ -356,15 +359,8 @@ describe('sync-vendor-guards', () => {
         }),
         'utf8'
       );
-      const tsxCli = path.resolve(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs');
-      const syncScript = path.resolve(process.cwd(), 'scripts', 'sync-vendor.ts');
       expect(() =>
-        execFileSync(process.execPath, [tsxCli, syncScript, '--lib', 'demo', '--upstream-root', upstream, '--allow-dirty'], {
-          cwd: down,
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-          windowsHide: true,
-        })
+        runSyncVendor(['--lib', 'demo', '--upstream-root', upstream, '--allow-dirty'], down)
       ).toThrow(/escapes upstream root/i);
     }, 30_000);
 
@@ -441,25 +437,33 @@ describe('sync-vendor-guards', () => {
         })
       ).toThrow(/Invalid blank --upstream-root/i);
 
-      expect(() =>
-        execFileSync(process.execPath, [tsxCli, syncScript, '--check', '--lib', 'demo'], {
-          cwd: down,
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-          windowsHide: true,
-        })
-      ).toThrow(/Missing vendored files[\s\S]*demo\/AGENT_README\.md/i);
+      const missingErrs: string[] = [];
+      const missingSpy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+        missingErrs.push(args.map(String).join(' '));
+      });
+      try {
+        expect(() =>
+          runSyncVendor(['--check', '--lib', 'demo'], down)
+        ).toThrow(/Missing vendored files found/);
+      } finally {
+        missingSpy.mockRestore();
+      }
+      expect(missingErrs.join('\n')).toMatch(/Missing vendored files[\s\S]*demo\/AGENT_README\.md/i);
 
       writeFileSync(path.join(down, 'src', 'vendor', 'demo', 'AGENT_README.md'), '# Clean\n', 'utf8');
-      expect(() =>
-        execFileSync(process.execPath, [tsxCli, syncScript, '--check', '--lib', 'demo'], {
-          cwd: down,
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-          windowsHide: true,
-        })
-      ).toThrow(/not synced[\s\S]*demo\/\.\.\/\.\.\/escape\.js/i);
-    }, 90_000);
+      const relErrs: string[] = [];
+      const relSpy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+        relErrs.push(args.map(String).join(' '));
+      });
+      try {
+        expect(() =>
+          runSyncVendor(['--check', '--lib', 'demo'], down)
+        ).toThrow(/Vendor library validation failed/);
+      } finally {
+        relSpy.mockRestore();
+      }
+      expect(relErrs.join('\n')).toMatch(/not synced[\s\S]*demo\/\.\.\/\.\.\/escape\.js/i);
+    }, 30_000);
 
     it('PF-1: collectModuleSpecifiers matches ts.preProcessFile across all vendored TS files and edge syntax', () => {
       // Regex literals with embedded `import '...'` must be ignored cleanly

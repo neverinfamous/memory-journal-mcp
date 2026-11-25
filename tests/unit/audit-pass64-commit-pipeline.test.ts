@@ -1,13 +1,14 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { spawnSync } from 'node:child_process'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { AUDIT_PROMPT_REVISION } from '../../src/handlers/prompts/adversarial-audit-factory.js'
 import { getPerformanceAuditPromptDefinition } from '../../src/handlers/prompts/adversarial-performance.js'
 import { getCodeQualityAuditPromptDefinition } from '../../src/handlers/prompts/adversarial-code-quality.js'
 import { buildEntryPayload, parseFrontmatter } from '../../src/cli/commands/entry-payload.js'
+import { createProgram, normalizeCliArgv, extractCommitForwardArgs } from '../../src/cli/program.js'
+import { main as runCommitMain } from '../../src/vendor/commit/commit.js'
 
 describe('Pass 64 Commit Pipeline Hardening & Prompts (P-L1, Q-M4, AP1–AP2)', () => {
     let savedEncKey: string | undefined
@@ -37,14 +38,13 @@ describe('Pass 64 Commit Pipeline Hardening & Prompts (P-L1, Q-M4, AP1–AP2)', 
         expect(payload.anchors).toEqual([{ anchor_path: 'src/cli/index.ts', anchor_type: 'file' }])
     })
 
-    it('Q-M4: memory-journal-mcp --json commit preserves commit flags even when a trailing "commit" token appears', () => {
-        const cliScript = path.resolve(process.cwd(), 'src', 'cli', 'index.ts')
-        const tsxCli = path.resolve(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs')
-        const res = spawnSync(
-            process.execPath,
+    it('Q-M4: memory-journal-mcp --json commit preserves commit flags even when a trailing "commit" token appears', async () => {
+        const program = createProgram().option('--json', 'Output help as structured JSON (agent-native)')
+        program.command('commit [args...]').allowUnknownOption(true).allowExcessArguments(true).helpOption(false)
+        const normalized = normalizeCliArgv(
             [
-                tsxCli,
-                cliScript,
+                'node',
+                'memory-journal-mcp',
                 '--json',
                 'commit',
                 '--msg',
@@ -57,13 +57,31 @@ describe('Pass 64 Commit Pipeline Hardening & Prompts (P-L1, Q-M4, AP1–AP2)', 
                 'passed',
                 'commit',
             ],
-            { cwd: process.cwd(), encoding: 'utf8', windowsHide: true }
+            program
         )
-        expect(res.status).not.toBe(0)
+        const forwarded = extractCommitForwardArgs(normalized.slice(2), program, [])
+        const errors: string[] = []
+        let exitCode: string | number | null | undefined
+        const exitSentinel = new Error('PROCESS_EXIT')
+        const errSpy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+            errors.push(args.map(String).join(' '))
+        })
+        const exitSpy = vi.spyOn(process, 'exit').mockImplementation((code?: string | number | null) => {
+            exitCode = code
+            throw exitSentinel
+        })
+        try {
+            await expect(runCommitMain(forwarded)).rejects.toBe(exitSentinel)
+        } finally {
+            exitSpy.mockRestore()
+            errSpy.mockRestore()
+        }
+        const stderr = errors.join('\n')
+        expect(exitCode).not.toBe(0)
         // Must validate --impact rather than mis-slicing at the trailing "commit" token and reporting Missing Commit Message
-        expect(res.stderr).toContain('--impact:')
-        expect(res.stderr).not.toContain('Missing Commit Message')
-    }, 30_000)
+        expect(stderr).toContain('--impact:')
+        expect(stderr).not.toContain('Missing Commit Message')
+    })
 
     it('AP1–AP2: bumps AUDIT_PROMPT_REVISION to pass64 and embeds Pass 64 performance and code-quality checks', async () => {
         expect(AUDIT_PROMPT_REVISION).toBe('2026-11-25-audit-pass97')

@@ -5,8 +5,9 @@ import { defineConfig } from 'vitest/config'
 
 const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const TESTS_DIR = path.join(ROOT_DIR, 'tests')
+const CHDIR_PATTERN = /\bprocess\.chdir\b/
 const ISOLATION_PATTERN =
-    /\bvi\.(?:mock|doMock|stubGlobal|stubEnv|resetModules|useFakeTimers)\b|\bprocess\.chdir\b/
+    /\bvi\.(?:mock|doMock|stubGlobal|stubEnv|resetModules|useFakeTimers)\b/
 
 /**
  * Files free of module mocks/env-writes that still mutate shared module singletons
@@ -14,26 +15,37 @@ const ISOLATION_PATTERN =
  */
 const EXTRA_ISOLATED_TESTS: readonly string[] = []
 
-function collectIsolatedTestFiles(dir: string): string[] {
-    const isolated: string[] = []
+function collectIsolatedTestFiles(dir: string): { threadIsolated: string[]; chdirIsolated: string[] } {
+    const threadIsolated: string[] = []
+    const chdirIsolated: string[] = []
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         if (entry.isSymbolicLink()) continue
         const fullPath = path.join(dir, entry.name)
         if (entry.isDirectory()) {
-            isolated.push(...collectIsolatedTestFiles(fullPath))
+            const nested = collectIsolatedTestFiles(fullPath)
+            threadIsolated.push(...nested.threadIsolated)
+            chdirIsolated.push(...nested.chdirIsolated)
         } else if (entry.isFile() && entry.name.endsWith('.test.ts')) {
             const content = fs.readFileSync(fullPath, 'utf8')
-            if (ISOLATION_PATTERN.test(content)) {
-                isolated.push(path.relative(ROOT_DIR, fullPath).replaceAll('\\', '/'))
+            const relPath = path.relative(ROOT_DIR, fullPath).replaceAll('\\', '/')
+            if (CHDIR_PATTERN.test(content)) {
+                chdirIsolated.push(relPath)
+            } else if (ISOLATION_PATTERN.test(content)) {
+                threadIsolated.push(relPath)
             }
         }
     }
-    return isolated
+    return { threadIsolated, chdirIsolated }
 }
 
-const isolatedTestFiles = Array.from(
-    new Set([...collectIsolatedTestFiles(TESTS_DIR), ...EXTRA_ISOLATED_TESTS])
-).sort()
+const collectedIsolation = collectIsolatedTestFiles(TESTS_DIR)
+const chdirTestFiles = Array.from(new Set(collectedIsolation.chdirIsolated)).sort()
+const chdirSet = new Set(chdirTestFiles)
+const isolatedThreadTestFiles = Array.from(
+    new Set([...collectedIsolation.threadIsolated, ...EXTRA_ISOLATED_TESTS])
+)
+    .filter((f) => !chdirSet.has(f))
+    .sort()
 
 export default defineConfig({
     test: {
@@ -67,15 +79,29 @@ export default defineConfig({
         testTimeout: 30000,
         pool: 'threads',
         fileParallelism: true,
-        maxWorkers: '50%',
+        maxWorkers: '75%',
         projects: [
+            ...(chdirTestFiles.length > 0
+                ? [
+                      {
+                          extends: true,
+                          test: {
+                              name: 'isolated-forks',
+                              pool: 'forks' as const,
+                              isolate: true,
+                              include: chdirTestFiles,
+                              benchmark: { include: [] },
+                          },
+                      },
+                  ]
+                : []),
             {
                 extends: true,
                 test: {
                     name: 'isolated',
-                    pool: 'forks',
+                    pool: 'threads',
                     isolate: true,
-                    include: isolatedTestFiles,
+                    include: isolatedThreadTestFiles,
                     benchmark: { include: [] },
                 },
             },
@@ -86,7 +112,7 @@ export default defineConfig({
                     isolate: false,
                     setupFiles: ['./tests/vitest-env-reset.ts'],
                     include: ['tests/**/*.test.ts'],
-                    exclude: ['**/node_modules/**', '**/dist/**', ...isolatedTestFiles],
+                    exclude: ['**/node_modules/**', '**/dist/**', ...isolatedThreadTestFiles, ...chdirTestFiles],
                 },
             },
         ],
