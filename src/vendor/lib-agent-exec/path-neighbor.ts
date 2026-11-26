@@ -123,6 +123,9 @@ function matchGreatGrandparent(parentIsRoot: boolean, grandparentIsRoot: boolean
     return null;
   }
   const parentDir = parentDirFrom(resolved);
+  const isGenericStem = GENERIC_CROSS_MODULE_STEMS.has(path.parse(filename).name.toLowerCase());
+  const parentBase = path.basename(parentDir);
+  const parentBaseKey = process.platform === 'win32' ? parentBase.toLowerCase() : parentBase;
   const subtreeMatches: string[] = [];
   const directMatches: string[] = [];
   for (const entry of entries) {
@@ -132,7 +135,13 @@ function matchGreatGrandparent(parentIsRoot: boolean, grandparentIsRoot: boolean
       ? siblingModuleDir.toLowerCase() === grandparentDir.toLowerCase()
       : siblingModuleDir === grandparentDir;
     if (isSameParent) continue;
-    const subtreeFound = matchSiblingSubtree(siblingModuleDir, parentDir, filename, allowDirectories, cache);
+    let shouldCheckSubtree = true;
+    if (!isGenericStem) {
+      const sibMap = cachedDirentMap(siblingModuleDir, cache);
+      const subEntry = sibMap?.get(parentBaseKey);
+      shouldCheckSubtree = subEntry !== undefined && (subEntry.isDirectory() || subEntry.isSymbolicLink());
+    }
+    const subtreeFound = shouldCheckSubtree ? matchSiblingSubtree(siblingModuleDir, parentDir, filename, allowDirectories, cache) : null;
     if (subtreeFound !== null) {
       subtreeMatches.push(subtreeFound);
       continue;
@@ -193,7 +202,7 @@ function pushShallowFile(matches: string[], dir: string, entryName: string, meta
   }
 }
 
-function scanShallow(dir: string, depth: number, meta: ShallowTargetMeta, allowDirectories: boolean, matches: string[], budget: ShallowBudget, cache?: PathProbeCache, skipDir?: string, skipFilesAtDepth0 = false): void {
+function scanShallow(dir: string, depth: number, meta: ShallowTargetMeta, allowDirectories: boolean, matches: string[], budget: ShallowBudget, cache?: PathProbeCache, skipDir?: string, minFileDepth = 0): void {
   if (depth > 2 || matches.length > 1 || budget.visited >= budget.max) return;
   budget.visited += 1;
   const entries = cachedReaddirSync(dir, cache);
@@ -211,10 +220,10 @@ function scanShallow(dir: string, depth: number, meta: ShallowTargetMeta, allowD
         matches.push(fullPath);
         if (matches.length > 1) return;
       }
-      if (depth < 2) scanShallow(fullPath, depth + 1, meta, allowDirectories, matches, budget, cache);
+      if (depth < 2) scanShallow(fullPath, depth + 1, meta, allowDirectories, matches, budget, cache, undefined, minFileDepth);
       continue;
     }
-    if (!skipFilesAtDepth0 && entry.isFile()) pushShallowFile(matches, dir, entry.name, meta);
+    if (depth >= minFileDepth && entry.isFile()) pushShallowFile(matches, dir, entry.name, meta);
   }
 }
 
@@ -244,7 +253,7 @@ function matchShallowScan(parentDir: string, grandparentDir: string, parentIsRoo
   for (const root of roots) {
     const matches: string[] = [];
     const skipDir = scannedParent && root === grandparentDir ? parentDir : undefined;
-    scanShallow(root, 0, meta, allowDirectories, matches, budget, cache, skipDir, true);
+    scanShallow(root, 0, meta, allowDirectories, matches, budget, cache, skipDir, root === parentDir ? 2 : 1);
     if (matches.length === 1) return matches[0] ?? null;
   }
   return null;

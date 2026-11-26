@@ -88,7 +88,7 @@ function redactArrayForLog(
         continue;
       }
     }
-    if (typeof v === 'string' && CLI_SECRET_FLAG_RE.test(v)) redactNext = true;
+    if (typeof v === 'string' && v.startsWith('--') && CLI_SECRET_FLAG_RE.test(v)) redactNext = true;
     outArr[i] = redactPayloadForLog(v, depth + 1, ancestors, budget);
   }
   return outArr;

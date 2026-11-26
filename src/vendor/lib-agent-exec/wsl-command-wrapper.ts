@@ -439,9 +439,10 @@ export function wrapFinalWslCommand(
     }
   }
 
-  const innerArgs = wrapTildeScriptArgs(wslCmd, wslArgs, payload, tempScriptPath);
-  const execArgs = isTildeSubdir
-    ? ['sh', '-c', 'cd -- "$1" && shift && exec "$@"', '_', tildeSubdirRel, 'env', ...wslEnvArgs, ...innerArgs]
-    : ['env', ...wslEnvArgs, ...innerArgs];
-  return { cmd: 'wsl.exe', args: ['--cd', wslCwd, '-e', ...execArgs] };
+  const isTildeScript = payload.type === 'script' && tempScriptPath === null && payload.scriptPath.startsWith('~/');
+  const innerArgs = isTildeScript ? wrapTildeScriptArgs(wslCmd, wslArgs, payload, tempScriptPath) : null;
+  const head = isTildeSubdir
+    ? ['--cd', wslCwd, '-e', 'sh', '-c', 'cd -- "$1" && shift && exec "$@"', '_', tildeSubdirRel, 'env']
+    : ['--cd', wslCwd, '-e', 'env'];
+  return { cmd: 'wsl.exe', args: innerArgs !== null ? [...head, ...wslEnvArgs, ...innerArgs] : [...head, ...wslEnvArgs, wslCmd, ...wslArgs] };
 }

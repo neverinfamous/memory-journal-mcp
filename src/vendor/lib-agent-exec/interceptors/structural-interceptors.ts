@@ -311,14 +311,15 @@ function exitBlockedStructural(hint: string, ...details: string[]): never {
   process.exit(1);
 }
 
-function routeWslWithMap(
-  ctx: ExecutionContext,
-  msg: string,
-  mapArg: (arg: string, idx: number) => string = convertToWslPath,
-): void {
+function routeWslWithMap(ctx: ExecutionContext, msg: string, mapArg: (arg: string, idx: number) => string = convertToWslPath): void {
   ctx.payload.target = 'wsl2';
-  ctx.args = ctx.args.map(mapArg);
-  if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
+  let out: string[] | null = null;
+  for (let i = 0; i < ctx.args.length; i++) {
+    const a = ctx.args[i] ?? ''; const m = mapArg(a, i);
+    if (m !== a && out === null) out = ctx.args.slice(0, i);
+    if (out !== null) out.push(m);
+  }
+  if (out !== null) { ctx.args = out; if (ctx.payload.type === 'command') ctx.payload.args = out; }
   console.error(msg);
 }
 

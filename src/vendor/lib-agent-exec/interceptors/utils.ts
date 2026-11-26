@@ -211,6 +211,21 @@ export function scanJqFromFiles(args: readonly string[]): { hasFromFile: boolean
   return { hasFromFile, files };
 }
 
+export function hasJqFromFileFlag(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined || a === '--') break;
+    if (JQ_TWO_ARG_FLAGS.has(a)) { i += 2; continue; }
+    if (JQ_ONE_ARG_FLAGS.has(a)) { i++; continue; }
+    if (a === '-f' || a === '--from-file' || a.startsWith('--from-file=')) return true;
+    if (a.startsWith('--')) continue;
+    const fIdx = a.indexOf('f'); const lIdx = a.indexOf('L');
+    if (JQ_SHORT_L_ANY_RE.test(a) && (fIdx === -1 || lIdx < fIdx)) { if (JQ_SHORT_L_EXACT_RE.test(a)) i++; continue; }
+    if (JQ_SHORT_F_EXACT_RE.test(a) || (JQ_SHORT_F_ATTACHED_RE.test(a) && fIdx !== -1 && fIdx + 1 < a.length)) return true;
+  }
+  return false;
+}
+
 /**
  * [INTENT]: Exclude inline code bodies (`-e "..."`, `--eval=...`) and rewritten temp script paths from
  * quality-gate/test keyword regexes so JS/TS eval snippets mentioning "test"/"check" never trigger 240s timeouts or stall bypasses.

@@ -360,6 +360,31 @@ function injectDiffPathSeparator(
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Auto-injecting '--' before file path in 'git ${cmd}' to prevent ambiguous argument error... (Frictionless Recovery)`);
 }
 
+function collectPrewarmHistoryCandidates(cmd: string, args: readonly string[], subIdx: number): string[] {
+  const ddIdx = args.indexOf('--');
+  const startIdx = subIdx === -1 ? 0 : subIdx + 1;
+  const scanEnd = ddIdx === -1 ? args.length : ddIdx;
+  if (ddIdx !== -1 && args.length - (ddIdx + 1) > 1) return [];
+  const checkDiffOrShow = cmd === 'show' || cmd === 'diff';
+  const checkLogL = cmd === 'log' && subIdx !== -1;
+  const candidates: string[] = [];
+  for (let i = startIdx; i < scanEnd; i++) {
+    const arg = args[i];
+    if (arg === undefined) continue;
+    if (cmd === 'diff' && NATIVE_GIT_DIFF_FLAGS.has(arg)) break;
+    if (checkLogL && (arg === '-L' || arg.startsWith('-L'))) break;
+    if (arg.startsWith('-')) {
+      if (ANY_VALUE_FLAG_SET.has(arg)) i += 1;
+      continue;
+    }
+    if (checkDiffOrShow && arg.includes(':') && !WIN_DRIVE_COLON_RE.test(arg)) break;
+    if (!REL_DOTDOT_PATH_RE.test(arg) && !DOTS_ONLY_RE.test(arg) && !arg.includes('..')) {
+      candidates.push(arg);
+    }
+  }
+  return candidates;
+}
+
 export function rewriteGitInspection(
   ctx: ExecutionContext, args: string[], cmd: string, targetCwd: string, rawCwd: string, explicitCwd: string | undefined, preSubcmdIdx?: number,
 ): void {
@@ -385,13 +410,20 @@ export function rewriteGitInspection(
     const needRefProbe: string[] = [];
     for (const argStr of candidates) {
       if (knownPathCache.has(argStr)) continue;
+      if (HEAD_REV_SUFFIX_RE.test(argStr)) { knownPathCache.set(argStr, false); continue; }
       const p1 = path.resolve(targetCwd, argStr);
-      if (fs.existsSync(p1) || (path.resolve(cwd, argStr) !== p1 && fs.existsSync(path.resolve(cwd, argStr)))) { knownPathCache.set(argStr, true); continue; }
+      if (fs.existsSync(p1)) { knownPathCache.set(argStr, true); continue; }
+      const p2 = path.resolve(cwd, argStr);
+      if (p2 !== p1 && fs.existsSync(p2)) { knownPathCache.set(argStr, true); continue; }
       if (SEMVER_TAG_RE.test(argStr) || REMOTE_OR_REF_PREFIX_RE.test(argStr)) { knownPathCache.set(argStr, false); continue; }
       if ((argStr.includes('/') || argStr.includes('\\') || argStr.includes('.')) && !argStr.startsWith('-') && !argStr.includes('\\')) needRefProbe.push(argStr);
     }
     if (needRefProbe.length >= 2) for (const [argStr, isRef] of batchProbeGitRefs(needRefProbe, getProbeCwd())) knownPathCache.set(argStr, !isRef);
   };
+  if (ctx.payload.target !== 'wsl2' && HISTORY_RANGE_CMD_SET.has(cmd)) {
+    const candidates = collectPrewarmHistoryCandidates(cmd, args, subcmdIdx);
+    if (candidates.length >= 2) prewarmKnownPaths(candidates);
+  }
   if (shouldLeaveNative(cmd, args, subcmdIdx, ctx, knownPath)) { injectDiffPathSeparator(ctx, cmd, knownPath, subcmdIdx, prewarmKnownPaths); return; }
   const scriptCandidate = resolveHistoryScript(targetCwd, rawCwd, cwd);
   if (scriptCandidate === null) { injectDiffPathSeparator(ctx, cmd, knownPath, subcmdIdx, prewarmKnownPaths); return; }

@@ -336,7 +336,7 @@ function guardNonInteractiveDockerSubcmds(
     console.error(`\n   💡 AGENT HINT: 'docker attach' inherently connects stdio to the container and hangs in non-interactive modes. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }
-  if (isDockerCmd && !isComposePlugin && (targetSub === 'events' || targetSub === 'wait' || (subCmd === 'system' && secondSubPos === 'events') || (targetSub === 'stats' && !args.some((a, i) => a === '--no-stream' && (args.indexOf('--') === -1 || i < args.indexOf('--')))))) {
+  if (isDockerCmd && !isComposePlugin && (targetSub === 'events' || targetSub === 'wait' || (subCmd === 'system' && secondSubPos === 'events') || (targetSub === 'stats' && !getPreArgs().includes('--no-stream')))) {
     console.error(`\n   💡 AGENT HINT: 'docker ${targetSub}' runs indefinitely or blocks execution. Blocking execution to prevent hanging.\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }
@@ -347,10 +347,7 @@ function guardNonInteractiveDockerSubcmds(
   }
   if (isComposeOrPlugin) guardDockerComposeSubcmd(ctx, args, composeSubCmd, composeSubIdx);
   if (isDockerCmd && (subCmd === 'prune' || secondSubPos === 'prune' || (isBuildxPlugin && buildxSubCmd === 'prune'))) {
-    const syncArgs = (): void => { if (ctx.payload.type === 'command') ctx.payload.args = args; };
-    const ddIdx = args.indexOf('--');
-    const preArgs = ddIdx === -1 ? args : args.slice(0, ddIdx);
-    guardDockerPrune(args, isDockerCmd, subCmd, secondSubPos, isBuildxPlugin, buildxSubCmd, preArgs, syncArgs);
+    guardDockerPrune(args, isDockerCmd, subCmd, secondSubPos, isBuildxPlugin, buildxSubCmd, getPreArgs(), syncArgs);
   }
 }
 

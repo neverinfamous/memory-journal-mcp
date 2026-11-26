@@ -151,17 +151,22 @@ function recombineGrepStdinPattern(
 
 function isGrepPathLike(arg: string, cwd?: string, kindCache?: Map<string, 'dir' | 'file' | 'none'>): boolean {
   if (isGlobPathArg(arg, cwd, kindCache)) return true;
-  const kind = statPathKindOnDisk(arg, cwd, kindCache);
-  if (kind !== 'none') return true;
-  if (hasUriOrNonDriveColon(arg) || /\s/.test(arg)) return false;
-  if (hasUnmistakableStructuredPathPrefix(arg) && !hasUnambiguousRegexMeta(arg.replace(/[+[\]]/g, ''))) return true;
-  if (hasUnambiguousRegexMeta(arg)) return false;
-  if (!/^[a-zA-Z]:[/\\]/.test(arg) && !/^\.{1,2}[/\\]/.test(arg) && hasBackslashRegexEscape(arg, cwd, kindCache)) return false;
-  return arg === '.' || arg === '..'
-    || arg.includes('/')
-    || arg.includes('\\')
-    || /^[a-zA-Z]:/.test(arg)
-    || /\.[a-zA-Z0-9_-]+$/.test(arg);
+  if (!hasUriOrNonDriveColon(arg) && !/\s/.test(arg)) {
+    if (hasUnmistakableStructuredPathPrefix(arg) && !hasUnambiguousRegexMeta(arg.replace(/[+[\]]/g, ''))) return true;
+    if (!hasUnambiguousRegexMeta(arg)) {
+      const isExplicitRelOrDrive = /^[a-zA-Z]:[/\\]/.test(arg) || /^\.{1,2}[/\\]/.test(arg);
+      if ((isExplicitRelOrDrive || !hasBackslashRegexEscape(arg, cwd, kindCache)) && (
+        arg === '.' || arg === '..'
+        || arg.includes('/')
+        || arg.includes('\\')
+        || /^[a-zA-Z]:/.test(arg)
+        || /\.[a-zA-Z0-9_-]+$/.test(arg)
+      )) {
+        return true;
+      }
+    }
+  }
+  return statPathKindOnDisk(arg, cwd, kindCache) !== 'none';
 }
 
 function recombineGrepMultiwordPattern(

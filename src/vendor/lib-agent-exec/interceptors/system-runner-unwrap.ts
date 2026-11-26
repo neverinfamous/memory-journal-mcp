@@ -35,9 +35,9 @@ function resolveUnwrapTargetDir(rawDir: string, ctx: ExecutionContext): string {
   return path.resolve(base, rawDir);
 }
 
-export function unwrapPackageRunnerShell(ctx: ExecutionContext): void {
+export function unwrapPackageRunnerShell(ctx: ExecutionContext): boolean | undefined {
   const pkgBase = ctx.cmdBasename.toLowerCase().replace(/\.(exe|cmd)$/i, '');
-  if (!PACKAGE_RUNNER_SET.has(pkgBase)) return;
+  if (!PACKAGE_RUNNER_SET.has(pkgBase)) return undefined;
   const isJsRuntime = JS_RUNTIME_RUNNERS.has(pkgBase);
   let runIdx = 0;
   let sawSubcmd = false;
@@ -51,9 +51,9 @@ export function unwrapPackageRunnerShell(ctx: ExecutionContext): void {
     }
     const low = a.toLowerCase();
     if (low === '-e' || low === '--eval' || low === '--print' || low.startsWith('--eval=') || low.startsWith('--print=') || (isJsRuntime && low === '-p')) {
-      return;
+      return undefined;
     }
-    if (a === '--filter' || a === '-F' || a.startsWith('--filter=')) return;
+    if (a === '--filter' || a === '-F' || a.startsWith('--filter=')) return undefined;
     if (RUNNER_DIR_VALUE_FLAGS.has(a)) {
       targetDir = ctx.args[runIdx + 1];
       runIdx += 2;
@@ -77,11 +77,13 @@ export function unwrapPackageRunnerShell(ctx: ExecutionContext): void {
   const possibleShell = ctx.args[runIdx]?.toLowerCase().replace(/\.(exe|cmd)$/i, '');
   if (possibleShell !== undefined && possibleShell.length > 0 && DIRECT_SHELL_SET.has(possibleShell)) {
     rebindPackageRunnerToShell(ctx, possibleShell, runIdx, targetDir);
-    return;
+    return undefined;
   }
   if (nestedAgentExec(ctx.args, runIdx)) {
     extendNestedAgentExec(ctx);
+    return true;
   }
+  return false;
 }
 
 function rebindPackageRunnerToShell(ctx: ExecutionContext, possibleShell: string, runIdx: number, targetDir?: string): void {

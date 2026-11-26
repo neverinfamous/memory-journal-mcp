@@ -228,10 +228,13 @@ export function replaceOutsideQuotes(
 ): string {
   const globalPattern = pattern.global ? pattern : new RegExp(pattern.source, `${pattern.flags}g`);
   globalPattern.lastIndex = 0;
-  const spans = precomputedSpans ?? buildNonCodeSpans(source, options);
+  let spans = precomputedSpans ?? null;
   return source.replace(globalPattern, (match: string, ...args: unknown[]) => {
     const offset = extractReplaceOffset(args);
-    if (typeof offset === 'number' && isIndexInSpans(spans, offset)) return match;
+    if (typeof offset === 'number') {
+      spans ??= buildNonCodeSpans(source, options);
+      if (isIndexInSpans(spans, offset)) return match;
+    }
     return replacer(match);
   });
 }

@@ -151,18 +151,20 @@ function collectTokenPermutationCandidates(dir: string, base: string, baseStem: 
   if (results.length > 0) return;
   const targetKey = tokenPermutationKey(baseStem);
   if (targetKey === null) return;
+  const normBaseStemLen = normalizedEntryKey(baseStem).length;
   const entries = getEntries();
   if (entries === null) return;
   for (const entry of entries) {
     if (isIgnoredEntryName(entry.name)) continue;
     if (entry.isDirectory()) {
-      if (allowDirs && baseExt.length === 0 && tokenPermutationKey(entry.name) === targetKey) {
+      if (allowDirs && baseExt.length === 0 && normalizedEntryKey(entry.name).length === normBaseStemLen && tokenPermutationKey(entry.name) === targetKey) {
         results.push(path.join(dir, entry.name));
       }
       continue;
     }
     if (!entry.isFile() || !extensionAccepted(entry.name, base, baseExt)) continue;
-    if (tokenPermutationKey(stemOfName(entry.name)) === targetKey) {
+    const stem = stemOfName(entry.name);
+    if (normalizedEntryKey(stem).length === normBaseStemLen && tokenPermutationKey(stem) === targetKey) {
       results.push(path.join(dir, entry.name));
     }
   }

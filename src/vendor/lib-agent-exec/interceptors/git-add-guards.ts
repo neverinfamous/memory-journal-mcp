@@ -362,12 +362,12 @@ export function healGitAddForceFlag(
     ? preResolvedRepoRoot
     : resolveEffectiveGitRepoRoot(gitCwd, gitOverrideFlags, hasGitOverride, ctx.payload.env, workTreeOverride, findGitRepoRoot);
   const rootAgentsDir = path.resolve(repoRoot, '.agents');
-  const afterAdd = ctx.args.slice(addIdx + 1);
   let hasForce = false;
   let hasBroadAll = false;
   let hasUpdateFlag = false;
-  for (const a of afterAdd) {
-    if (a === '--') break;
+  for (let i = addIdx + 1; i < ctx.args.length; i++) {
+    const a = ctx.args[i];
+    if (a === undefined || a === '--') break;
     if (!a.startsWith('-')) continue;
     if (PATHSPEC_FROM_FILE_RE.test(a)) {
       blockGitAdd("Refusing 'git add --pathspec-from-file': reading pathspecs externally bypasses pre-stage secret and scratch checks.", "Pass explicit tracked file paths directly to 'git add'.");
@@ -384,7 +384,7 @@ export function healGitAddForceFlag(
     cachedRootForceProbes = guardBroadAgentsForceAdd(label, repoRoot, gitOverrideFlags, ctx.payload.env);
   };
   if (hasForce && hasBroadAll) ensureAgentsForceGuarded('-A');
-  const paths = (preCollectedPathspecs ?? collectGitPathspecs(afterAdd)).map(s => s.value);
+  const paths = (preCollectedPathspecs ?? collectGitPathspecs(ctx.args.slice(addIdx + 1))).map(s => s.value);
   const realpathCache = new Map<string, string | null>();
   const parentRealpathCache = new Map<string, string | null>();
   const isDirCache = new Map<string, boolean>();

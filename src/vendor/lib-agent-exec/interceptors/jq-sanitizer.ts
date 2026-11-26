@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { convertToWindowsPath, convertToWslPath, getPositionalArgIndices } from '../command-utils.js';
 import type { ExecutionContext } from './types.js';
-import { hasJqShortOrLongFlag, scanJqFromFiles } from './utils.js';
+import { hasJqFromFileFlag, hasJqShortOrLongFlag } from './utils.js';
 
 const sanitizedJqTempFiles = new Set<string>();
 let jqExitCleanupRegistered = false;
@@ -181,19 +181,20 @@ function resolveJqFileArg(fileArg: string, cwd: string): { isWslPath: boolean; r
 
 export function sanitizeJqInvocation(ctx: ExecutionContext, args: string[]): void {
   const hasStdin = ctx.payload.stdin !== undefined && ctx.payload.stdin.length > 0;
-  const { hasFromFile: hasFilterFile } = scanJqFromFiles(args);
-  let posIndices = hasStdin && !hasFilterFile ? getPositionalArgIndices('jq', args) : null;
-  if (posIndices !== null && posIndices.length === 0) {
+  const hasFilterFile = hasJqFromFileFlag(args);
+  const posIndices = hasStdin && !hasFilterFile ? getPositionalArgIndices('jq', args) : null;
+  const injectedDot = posIndices !== null && posIndices.length === 0;
+  if (injectedDot) {
     ctx.args.push('.');
     if (ctx.payload.type === 'command') {
       ctx.payload.args = [...ctx.args];
     }
-    posIndices = null;
     console.error(`\n   💡 AGENT HINT: 'jq' requires a filter argument when reading from stdin.`);
     console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-injecting '.' filter... (Frictionless Recovery)\x1b[0m`);
   }
   if (hasJqRawInputFlag(ctx.args)) return;
   sanitizeJqStdin(ctx);
+  if (injectedDot) return;
 
   const rawPayloadCwd = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0 ? ctx.payload.cwd : undefined;
   if (process.platform === 'win32' && rawPayloadCwd !== undefined &&

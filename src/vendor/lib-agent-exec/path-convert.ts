@@ -89,8 +89,8 @@ export function convertToWslPath(winPath: string): string {
     if (value.includes('\\')) {
       if (SPECIAL_SHELL_META_RE.test(value) || ESCAPED_SHELL_META_RE.test(value)) return winPath;
       const trimmedVal = value.trim();
-      if ((value.includes(' ') || trimmedVal.endsWith('\\')) && !fs.existsSync(trimmedVal)) return winPath;
       if (prefix.endsWith(':') && !WIN_DRIVE_PREFIX_RE.test(trimmedVal)) return winPath;
+      if ((value.includes(' ') || trimmedVal.endsWith('\\')) && !fs.existsSync(trimmedVal)) return winPath;
       return `${prefix}${value.replace(/\\/g, '/')}`;
     }
   }

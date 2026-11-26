@@ -222,14 +222,21 @@ export function healModuleImports(code: string, cwd: string, target?: HealTarget
     if (!JS_TS_INTERPRETERS.has(baseInterp)) return code;
   }
   if (!code.includes("'.") && !code.includes('".')) return code;
-  if (!code.includes('require') && !code.includes('import') && !code.includes('export')) return code;
+  const hasRequire = code.includes('require');
+  const hasImport = code.includes('import');
+  const hasExport = code.includes('export');
+  if (!hasRequire && !hasImport && !hasExport) return code;
   let spans = buildNonCodeSpans(code);
   const state: ModuleHealState = { routineRelocated: 0, healedRequires: [], healedImports: [] };
   const detailCache: ModuleDetailCache = { details: new Map(), probeCache: options?.probeCache ?? createPathProbeCache() };
   const skipValid = options?.skipValidFileRewrite === true;
-  let updated = healRequireCalls(code, cwd, target, skipValid, state, spans, detailCache);
+  let updated = hasRequire ? healRequireCalls(code, cwd, target, skipValid, state, spans, detailCache) : code;
+  if (!hasImport && !hasExport) {
+    emitModuleHealBanners(state, options?.deferredLogs);
+    return updated;
+  }
   if (updated !== code) spans = buildNonCodeSpans(updated);
-  const afterDynamic = healDynamicImports(updated, cwd, target, skipValid, state, spans, detailCache);
+  const afterDynamic = hasImport ? healDynamicImports(updated, cwd, target, skipValid, state, spans, detailCache) : updated;
   if (afterDynamic !== updated) spans = buildNonCodeSpans(afterDynamic);
   updated = healStaticImports(afterDynamic, cwd, target, skipValid, state, spans, detailCache);
   emitModuleHealBanners(state, options?.deferredLogs);

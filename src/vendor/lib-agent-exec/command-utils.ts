@@ -293,6 +293,10 @@ export function inspectCombinedShortFlag(
   if (arg.charCodeAt(1) === 45) {
     return hasFlagValueEntry(valueFlags, arg) ? LONG_FLAG_WITH_VALUE : LONG_FLAG_NO_VALUE;
   }
+  if (arg.length === 2) {
+    const exactMatch = hasFlagValueEntry(valueFlags, arg);
+    return { shortPrefix: arg, tailChar: arg[1] ?? '', takesSeparateValue: exactMatch, hasAttachedValue: false };
+  }
   const shortPrefix = extractLeadingShortFlags(base, arg);
   const tailChar = shortPrefix.length > 1 ? (shortPrefix[shortPrefix.length - 1] ?? '') : '';
   const exactMatch = hasFlagValueEntry(valueFlags, arg);
@@ -317,6 +321,26 @@ const SEARCH_FIXED_STRINGS_FLAGS: ReadonlySet<string> = new Set(['-F', '--fixed-
 const SEARCH_FIXED_STRINGS_SHORT_RE = /^-[a-zA-Z]*F[a-zA-Z]*$/;
 const SEARCH_PCRE2_FLAGS: ReadonlySet<string> = new Set(['-P', '--pcre2', '--perl-regexp']);
 const SEARCH_PCRE2_SHORT_RE = /^-[a-zA-Z]*P[a-zA-Z]*$/;
+
+export function scanSearchMatcherFlags(cmd: string, args: readonly string[]): { fixedStrings: boolean; pcre2: boolean } {
+  const base = path.basename(cmd).toLowerCase().replace(/\.exe$/, '');
+  const valueFlags = Object.hasOwn(FLAGS_WITH_ARG_SET_BY_TOOL, base) ? FLAGS_WITH_ARG_SET_BY_TOOL[base] : undefined;
+  let fixedStrings = false;
+  let pcre2 = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined || a === '--') break;
+    if (SEARCH_FIXED_STRINGS_FLAGS.has(a)) { fixedStrings = true; continue; }
+    if (SEARCH_PCRE2_FLAGS.has(a)) { pcre2 = true; continue; }
+    const info = inspectCombinedShortFlag(base, a, valueFlags);
+    if (info.shortPrefix.length > 1) {
+      if (SEARCH_FIXED_STRINGS_SHORT_RE.test(info.shortPrefix)) fixedStrings = true;
+      if (SEARCH_PCRE2_SHORT_RE.test(info.shortPrefix)) pcre2 = true;
+    }
+    if (info.takesSeparateValue) i++;
+  }
+  return { fixedStrings, pcre2 };
+}
 
 function hasSearchShortOrLongFlag(cmd: string, args: readonly string[], longFlags: ReadonlySet<string>, shortRe: RegExp): boolean {
   const base = path.basename(cmd).toLowerCase().replace(/\.exe$/, '');

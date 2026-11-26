@@ -173,18 +173,24 @@ function cachedStatKind(arg: string, cwd: string | undefined, kindCache: Map<str
 
 function isRipgrepPathLikeWithCache(arg: string, cwd: string | undefined, kindCache?: Map<string, 'dir' | 'file' | 'none'>): boolean {
   if (isGlobPathArg(arg, cwd, kindCache)) return true;
-  if (statPathKindOnDisk(arg, cwd, kindCache) !== 'none') return true;
-  if (hasUriOrNonDriveColon(arg) || /\s/.test(arg)) return false;
-  if (hasUnmistakableStructuredPathPrefix(arg) && !hasUnambiguousRegexMeta(arg.replace(/[+[\]]/g, ''))) return true;
-  if (hasUnambiguousRegexMeta(arg)) return false;
-  if (!/^[a-zA-Z]:[/\\]/.test(arg) && !/^\.{1,2}[/\\]/.test(arg) && hasBackslashRegexEscape(arg, cwd, kindCache)) return false;
-  return arg === '.' || arg === '..'
-    || arg.startsWith('./') || arg.startsWith('../')
-    || arg.endsWith('/') || arg.endsWith('\\')
-    || /^[a-zA-Z]:/.test(arg)
-    || arg.startsWith('/mnt/')
-    || (arg.startsWith('/') && arg.slice(1).includes('/'))
-    || /\.[a-zA-Z0-9_-]+$/.test(arg);
+  if (!hasUriOrNonDriveColon(arg) && !/\s/.test(arg)) {
+    if (hasUnmistakableStructuredPathPrefix(arg) && !hasUnambiguousRegexMeta(arg.replace(/[+[\]]/g, ''))) return true;
+    if (!hasUnambiguousRegexMeta(arg)) {
+      const isExplicitRelOrDrive = /^[a-zA-Z]:[/\\]/.test(arg) || /^\.{1,2}[/\\]/.test(arg);
+      if ((isExplicitRelOrDrive || !hasBackslashRegexEscape(arg, cwd, kindCache)) && (
+        arg === '.' || arg === '..'
+        || arg.startsWith('./') || arg.startsWith('../')
+        || arg.endsWith('/') || arg.endsWith('\\')
+        || /^[a-zA-Z]:/.test(arg)
+        || arg.startsWith('/mnt/')
+        || (arg.startsWith('/') && arg.slice(1).includes('/'))
+        || /\.[a-zA-Z0-9_-]+$/.test(arg)
+      )) {
+        return true;
+      }
+    }
+  }
+  return statPathKindOnDisk(arg, cwd, kindCache) !== 'none';
 }
 
 export function isRipgrepPathLike(arg: string, cwd?: string): boolean {
@@ -425,7 +431,9 @@ export function healRipgrepPatternShape(ctx: ExecutionContext, hasStdin: boolean
   const hasFiles = flags.hasFiles || (ctx.args.length !== preGlobLen && scanPreDoubleDashFlags(ctx.args).hasFiles);
   const preRecombineLen = ctx.args.length;
   recombineRipgrepPositionalPattern(ctx, flags.hasPatternFlag, hasFiles, positionalArgs, kindCache);
-  recombineRipgrepNonFlagPattern(ctx, flags.hasPatternFlag, hasFiles, kindCache);
+  if (ctx.args.length === preRecombineLen && (positionalArgs.length >= 3 || ctx.args.some(a => a.startsWith('-') && !RG_SHORT_FLAG_RE.test(a) && !(a.startsWith('--') && RG_LONG_FLAG_RE.test(a))))) {
+    recombineRipgrepNonFlagPattern(ctx, flags.hasPatternFlag, hasFiles, kindCache);
+  }
   if (ctx.args.length !== preRecombineLen) mutated = true;
   const hasHelpOrVersion = flags.hasHelpOrVersion || hasFiles;
   const preHyphenLen = ctx.args.length;

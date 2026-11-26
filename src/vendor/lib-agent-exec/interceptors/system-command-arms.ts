@@ -59,8 +59,7 @@ function handleCatArm(ctx: ExecutionContext, cmd: string, hasStdin: boolean, act
     process.exit(1);
   }
   if (ctx.payload.target === 'wsl2') {
-    ctx.args = ctx.args.map(arg => convertToWslPath(arg));
-    syncCtxPayloadArgs(ctx);
+    convertAllCtxArgsToWsl(ctx);
   }
 }
 
@@ -100,13 +99,26 @@ function handleCurlArm(ctx: ExecutionContext, cmdBasename: string): void {
     if (ctx.payload.type === 'command') ctx.payload.command = 'curl';
   }
   if (ctx.payload.target === 'wsl2') {
-    ctx.args = ctx.args.map(arg => convertToWslPath(arg));
-    syncCtxPayloadArgs(ctx);
+    convertAllCtxArgsToWsl(ctx);
   }
 }
 
 function syncCtxPayloadArgs(ctx: ExecutionContext): void {
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
+}
+
+function convertAllCtxArgsToWsl(ctx: ExecutionContext): void {
+  let out: string[] | null = null;
+  for (let i = 0; i < ctx.args.length; i++) {
+    const arg = ctx.args[i] ?? '';
+    const converted = convertToWslPath(arg);
+    if (converted !== arg && out === null) out = ctx.args.slice(0, i);
+    if (out !== null) out.push(converted);
+  }
+  if (out !== null) {
+    ctx.args = out;
+    syncCtxPayloadArgs(ctx);
+  }
 }
 
 function convertWslCommandArgs(ctx: ExecutionContext, cmdBasename: string): void {

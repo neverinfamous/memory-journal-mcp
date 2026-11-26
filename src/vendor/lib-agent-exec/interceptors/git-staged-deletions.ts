@@ -146,11 +146,11 @@ export function healGitAddStagedDeletions(
   const afterAdd = preCollectedPathspecs === undefined ? args.slice(addIdx + 1) : undefined;
   const rawCollected = preCollectedPathspecs ?? collectGitPathspecs(afterAdd ?? []);
   if (rawCollected.length === 0) return false;
-  const pathSpecs = rawCollected.map(s => ({ argIndex: addIdx + 1 + s.offset, value: s.value }));
   const specValues = rawCollected.map(s => s.value);
   const gitOverrideFlags = preGitOverrideFlags ?? extractGitDirWorkTreeFlags(args.slice(0, addIdx), ctx.payload.env).flags;
   const stagedSet = findAlreadyStagedGitDeletions(gitCwd, specValues, gitOverrideFlags, ctx.payload.env, lstatCache);
   if (stagedSet.size === 0) return false;
+  const pathSpecs = rawCollected.map(s => ({ argIndex: addIdx + 1 + s.offset, value: s.value }));
   const stagedDeleted = pathSpecs.filter(s => stagedSet.has(s.value));
   if (pathSpecs.length > stagedDeleted.length) {
     for (let idx = stagedDeleted.length - 1; idx >= 0; idx--) {

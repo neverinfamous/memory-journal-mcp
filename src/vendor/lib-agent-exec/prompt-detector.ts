@@ -15,7 +15,7 @@ function hasInquirerPromptLine(text: string): boolean {
   return false;
 }
 
-const PROMPT_PREFILTER_SYMBOLS_RE = /(?:(?:[:>?#$%›»\]]|\((?:pdb|gdb|lldb|cmd)\))[ \t]*(?:\r?\n|$)|(?:^|\n)[ \t]*[?✔]|[:?\]][ \t]*\(|…|\d+%\))/;
+const PROMPT_PREFILTER_SYMBOLS_RE = /(?:(?:[:>?#$%›»\]]|\((?:pdb|gdb|lldb|cmd)\))[ \t]*(?:\r?\n|$)|(?:^|\n)[ \t]*[?✔]|(?:^|\n)[ \t]*(?:(?:~|\/[^/\r\n]*)[ \t]*)?\.\.\.[ \t]*(?:\r?\n|$)|[:?\]][ \t]*\(|…|\d+%\))/;
 const PROMPT_PREFILTER_WORDS_RE = /(?:enter|press|hit|type|choose|select|provide|input|password|passphrase|username|login|email|token|y\/n|yes|no|editor|vi|nano|vim|emacs|notepad|code|wait|continue|abort|quit|exit|override|overwrite|replace|sure|accept|proceed|would you like to|shall we|\b[yn]\b)/;
 
 const PROMPT_PATTERNS_DEFAULT_RE = new RegExp([
@@ -102,7 +102,7 @@ export function checkPrompt(tail: string): boolean {
   const clean = tail.includes('\u001b') || tail.includes('\u009b') ? stripVTControlCharacters(tail) : tail;
   const lower = extractLastThreeNonEmptyLines(clean).toLowerCase();
 
-  if (!PROMPT_PREFILTER_SYMBOLS_RE.test(lower) && !lower.includes('...') && !PROMPT_PREFILTER_WORDS_RE.test(lower)) {
+  if (!PROMPT_PREFILTER_SYMBOLS_RE.test(lower) && !PROMPT_PREFILTER_WORDS_RE.test(lower)) {
     return false;
   }
 

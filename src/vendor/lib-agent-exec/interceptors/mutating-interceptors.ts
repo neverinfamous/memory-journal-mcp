@@ -186,17 +186,22 @@ export function resolveGitIndexLockPath(lockRoot: string, preStat?: fs.Stats): s
 
 function cleanupStaleGitIndexLock(lockRoot: string): void {
   const dotGitPath = path.join(lockRoot, '.git');
-  const dotGitStat = fs.lstatSync(dotGitPath, { throwIfNoEntry: false });
-  if (dotGitStat === undefined || dotGitStat.isSymbolicLink()) return;
+  const candidate = path.join(dotGitPath, 'index.lock');
   let lockPath: string | null;
   let lockStats: fs.Stats | undefined;
-  if (dotGitStat.isDirectory()) {
-    const candidate = path.join(dotGitPath, 'index.lock');
+  try {
     lockStats = fs.lstatSync(candidate, { throwIfNoEntry: false });
-    if (lockStats === undefined || lockStats.isSymbolicLink() || !lockStats.isFile()) return;
+    if (lockStats === undefined) return;
+    if (lockStats.isSymbolicLink() || !lockStats.isFile()) return;
+    const dotGitStat = fs.lstatSync(dotGitPath, { throwIfNoEntry: false });
+    if (dotGitStat === undefined || dotGitStat.isSymbolicLink() || !dotGitStat.isDirectory()) return;
     if (!isValidGitDir(dotGitPath, true)) return;
     lockPath = candidate;
-  } else {
+  } catch (err: unknown) {
+    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (code !== 'ENOTDIR') return;
+    const dotGitStat = fs.lstatSync(dotGitPath, { throwIfNoEntry: false });
+    if (dotGitStat === undefined || dotGitStat.isSymbolicLink() || dotGitStat.isDirectory()) return;
     lockPath = resolveGitIndexLockPath(lockRoot, dotGitStat);
     if (lockPath === null) return;
     lockStats = fs.lstatSync(lockPath, { throwIfNoEntry: false });

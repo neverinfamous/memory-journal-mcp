@@ -48,7 +48,7 @@ function syncDerivedArgs(ctx: ExecutionContext, derived: ReturnType<typeof build
 export function systemInterceptor(ctx: ExecutionContext): void {
   const resolvedCwd = ctx.cwd !== undefined && ctx.cwd.length > 0 ? ctx.cwd : undefined;
   healFragmentedQuoteArgs(ctx);
-  unwrapPackageRunnerShell(ctx);
+  const precomputedNestedExec = unwrapPackageRunnerShell(ctx);
   healEvalPayload(ctx.payload, resolvedCwd);
 
   const derived = buildSystemCommandContext(ctx);
@@ -58,7 +58,7 @@ export function systemInterceptor(ctx: ExecutionContext): void {
     ctxArgsSnapshot: derived.embeddedArgs.length > 0 ? [...ctx.args] : null,
   };
   routeEmbeddedShellTools(derived.payload, resolvedCwd);
-  extendPayloadTimeouts(derived, resolvedCwd);
+  extendPayloadTimeouts(derived, resolvedCwd, precomputedNestedExec);
 
   healPathHallucinations(ctx);
   syncDerivedArgs(ctx, derived, syncState);

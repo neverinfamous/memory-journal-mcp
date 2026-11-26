@@ -149,7 +149,7 @@ function renameDirToLs(ctx: ExecutionContext, isWindowsListCmd: boolean): void {
 }
 
 function cleanWindowsListArgs(args: string[], isWindowsListCmd: boolean): string[] {
-  const cleanedArgs: string[] = [];
+  let cleanedArgs: string[] | null = null;
   let skipNext = false;
   for (let i = 0; i < args.length; i++) {
     if (skipNext) {
@@ -160,13 +160,16 @@ function cleanWindowsListArgs(args: string[], isWindowsListCmd: boolean): string
     if (arg === undefined) continue;
     const translated = translateListFlag(arg.toLowerCase(), args, i, isWindowsListCmd);
     if (translated === null) {
-      cleanedArgs.push(convertToWslPath(arg));
+      const converted = convertToWslPath(arg);
+      if (converted !== arg && cleanedArgs === null) cleanedArgs = args.slice(0, i);
+      if (cleanedArgs !== null) cleanedArgs.push(converted);
       continue;
     }
+    if (cleanedArgs === null) cleanedArgs = args.slice(0, i);
     if (translated.consumeNext) skipNext = true;
     cleanedArgs.push(...translated.outputs);
   }
-  return cleanedArgs;
+  return cleanedArgs ?? args;
 }
 
 function translateListFlag(lower: string, args: string[], index: number, isWindowsListCmd: boolean): { consumeNext: boolean; outputs: string[] } | null {

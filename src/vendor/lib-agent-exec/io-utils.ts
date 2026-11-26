@@ -101,8 +101,9 @@ export function pauseStreamUntilDrained(
   source: NodeJS.ReadableStream | null | undefined,
   targets: Writable[],
 ): void {
+  if (!source || targets.length === 0) return;
   const activeTargets = targets.filter((t) => !t.destroyed && !t.writableEnded);
-  if (!source || activeTargets.length === 0 || ('isPaused' in source && typeof source.isPaused === 'function' && source.isPaused())) {
+  if (activeTargets.length === 0 || ('isPaused' in source && typeof source.isPaused === 'function' && source.isPaused())) {
     return;
   }
   source.pause();

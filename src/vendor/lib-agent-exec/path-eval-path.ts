@@ -4,6 +4,9 @@ import { convertToWslPath } from './command-utils.js';
 import {
   BARREL_CANDIDATES,
   CANDIDATE_EXTENSIONS,
+  CANDIDATE_EXTENSION_SET,
+  JS_MODULE_EXTS,
+  TS_MODULE_EXTS,
   altModuleExtensions,
   cachedDirentMap,
   createPathProbeCache,
@@ -100,6 +103,10 @@ function healEvalAddedExtension(ctx: EvalPathContext): string | null {
   if (ctx.allowDirs && EVAL_TRAIL_CHAR_RE.test(ctx.rawFilePath)) return null;
   const clean = cleanRaw(ctx.rawFilePath);
   const cleanResolved = ctx.resolvedPath.replace(EVAL_TRAIL_SEP_RE, '');
+  const existingExt = path.extname(cleanResolved).toLowerCase();
+  if (existingExt.length > 0 && (CANDIDATE_EXTENSION_SET.has(existingExt) || JS_MODULE_EXTS.has(existingExt) || TS_MODULE_EXTS.has(existingExt))) {
+    return null;
+  }
   cachedDirentMap(path.dirname(cleanResolved), ctx.cache);
   for (const ext of CANDIDATE_EXTENSIONS) {
     const candidate = cleanResolved + ext;

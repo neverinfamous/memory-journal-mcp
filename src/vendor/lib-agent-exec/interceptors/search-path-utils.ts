@@ -216,10 +216,10 @@ export function isLikelyDirectoryArg(arg: string, cwd?: string, cache?: Map<stri
   const hasMeta = hasUnambiguousRegexMeta(arg);
   if (hasMeta && !hasUnmistakableStructuredPathPrefix(arg)) return false;
 
+  if (!hasMeta && isRelativeOrTrailingSepDirectory(arg)) return true;
   const existing = resolveExistingDirectory(arg, cwd, cache);
   if (existing !== undefined) return existing;
   if (hasMeta) return structuredTrailingSepDirectory(arg);
-  if (isRelativeOrTrailingSepDirectory(arg)) return true;
   if (arg.startsWith('/')) return isPosixAbsoluteDirectory(arg, cache);
   if (WIN_DRIVE_SLASH_RE.test(arg)) return lacksFileExtension(arg);
   if (hasNonRelativeBackslashEscape(arg, cwd, cache)) return false;

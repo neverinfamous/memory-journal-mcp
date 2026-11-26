@@ -140,12 +140,20 @@ export function stripCommentAndQuoteSpansForShellScan(body: string): string { re
 const SHELL_INTERPRETER_SET: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh', 'ash', 'dash', 'pwsh', 'powershell', 'cmd', 'ps1', 'bat']);
 const SHELL_SCRIPT_EXTS: ReadonlySet<string> = new Set(['.sh', '.bash', '.zsh', '.ash', '.dash', '.ps1', '.bat', '.cmd']);
 
-function isKnownNonShellPayload(payload: ExecutionContext['payload'], evalInterpreterDefaulted = false): boolean {
+function resolvePayloadInterpAndExt(payload: ExecutionContext['payload']): { baseInterp: string; scriptExt: string } {
+  if (payload.type !== 'eval' && payload.type !== 'script') return { baseInterp: '', scriptExt: '' };
+  return {
+    baseInterp: path.basename((payload.interpreter ?? '').toLowerCase()).replace(/\.(?:exe|cmd|bat)$/i, ''),
+    scriptExt: payload.type === 'script' ? path.extname(payload.scriptPath).toLowerCase() : '',
+  };
+}
+
+function isKnownNonShellPayload(payload: ExecutionContext['payload'], evalInterpreterDefaulted = false, meta?: { baseInterp: string; scriptExt: string }): boolean {
   if (payload.type === 'eval' && evalInterpreterDefaulted) return false;
   if (payload.type === 'eval' || payload.type === 'script') {
-    const baseInterp = path.basename((payload.interpreter ?? '').toLowerCase()).replace(/\.(?:exe|cmd|bat)$/i, '');
+    const { baseInterp, scriptExt } = meta ?? resolvePayloadInterpAndExt(payload);
     if (baseInterp.length > 0 && CODE_INTERPRETERS.has(baseInterp)) return true;
-    return payload.type === 'script' && CODE_FILE_EXTS.has(path.extname(payload.scriptPath).toLowerCase());
+    return payload.type === 'script' && CODE_FILE_EXTS.has(scriptExt);
   }
   return false;
 }
@@ -155,12 +163,13 @@ function isNonShellCodeBody(
   rawBody: string,
   evalInterpreterDefaulted = false,
   precomputedSpans?: readonly CodeSpan[],
+  meta?: { baseInterp: string; scriptExt: string },
 ): boolean {
   if (payload.type !== 'eval' && payload.type !== 'script') return false;
   if (!(payload.type === 'eval' && evalInterpreterDefaulted)) {
-    const baseInterp = path.basename((payload.interpreter ?? '').toLowerCase()).replace(/\.(?:exe|cmd|bat)$/i, '');
+    const { baseInterp, scriptExt } = meta ?? resolvePayloadInterpAndExt(payload);
     if (SHELL_INTERPRETER_SET.has(baseInterp)) return false;
-    if (payload.type === 'script' && SHELL_SCRIPT_EXTS.has(path.extname(payload.scriptPath).toLowerCase())) return false;
+    if (payload.type === 'script' && SHELL_SCRIPT_EXTS.has(scriptExt)) return false;
   }
   return !isShellCommandScript(rawBody) && (isJavaScriptOrTypeScriptCode(rawBody, precomputedSpans) || isPythonCode(rawBody));
 }
@@ -389,7 +398,7 @@ function blockScriptPattern(hint: string, detail?: string): never {
   process.exit(1);
 }
 
-const UNWRAP_PREFIX_FAST_RE = /(?:(?:^|[;\n&|{}()`\s])[A-Za-z_][A-Za-z0-9_]*=|\b(?:sudo|env|su|doas|time|timeout|stdbuf|nohup|exec|wsl)\b)/i;
+const UNWRAP_PREFIX_FAST_RE = /(?:(?:^|[;\n&|{}()`\s])[A-Za-z_][A-Za-z0-9_]*=[^\s;\n&|{}()`]*[ \t]+[^\s;\n&|{}()`]|\b(?:sudo|env|su|doas|time|timeout|stdbuf|nohup|exec|wsl)\b)/i;
 const FIRST_WS_RE = /\s/;
 
 function unwrapSegmentPrefixes(text: string): string {
@@ -432,7 +441,8 @@ function scanShellBody(ctx: ExecutionContext, rawBody: string, label: string, de
   if (depth < 3) for (const nested of nestedBodies) scanShellBody(ctx, nested, label, depth + 1);
 }
 export function scanExtractedScriptBody(ctx: ExecutionContext): void {
-  if (isKnownNonShellPayload(ctx.payload, ctx.evalInterpreterDefaulted)) return;
+  const meta = resolvePayloadInterpAndExt(ctx.payload);
+  if (isKnownNonShellPayload(ctx.payload, ctx.evalInterpreterDefaulted, meta)) return;
   const rawBody = extractRawScriptBody(ctx);
-  if (rawBody !== null && !isNonShellCodeBody(ctx.payload, rawBody, ctx.evalInterpreterDefaulted)) scanShellBody(ctx, rawBody, ctx.payload.type === 'eval' ? 'an eval payload' : 'an inline script');
+  if (rawBody !== null && !isNonShellCodeBody(ctx.payload, rawBody, ctx.evalInterpreterDefaulted, undefined, meta)) scanShellBody(ctx, rawBody, ctx.payload.type === 'eval' ? 'an eval payload' : 'an inline script');
 }

@@ -38,10 +38,11 @@ function applyMinTimeoutFloor(current: number | undefined, floor: number): numbe
   return Math.max(current ?? floor, floor);
 }
 
-export function extendPayloadTimeouts(derived: SystemCommandDerived, baseCwd?: string): void {
+export function extendPayloadTimeouts(derived: SystemCommandDerived, baseCwd?: string, precomputedNestedExec?: boolean): void {
+  const nestedHint = derived.embeddedArgs.length === 0 ? precomputedNestedExec : undefined;
   if (derived.payload.target === 'wsl2') {
     const defaultWslTimeout = derived.payload.type === 'command'
-      ? wslCommandTimeout(derived, baseCwd)
+      ? wslCommandTimeout(derived, baseCwd, nestedHint)
       : wslNonCommandTimeout(derived.payload);
     derived.payload.timeoutMs = applyMinTimeoutFloor(derived.payload.timeoutMs, defaultWslTimeout);
     return;
@@ -51,7 +52,7 @@ export function extendPayloadTimeouts(derived: SystemCommandDerived, baseCwd?: s
     return;
   }
   if (derived.payload.type === 'command') {
-    applyWindowsCommandTimeout(derived, baseCwd);
+    applyWindowsCommandTimeout(derived, baseCwd, nestedHint);
   }
 }
 
@@ -60,12 +61,12 @@ function wslNonCommandTimeout(payload: ExecPayload): number {
   return wslScriptTimeout(payload);
 }
 
-function wslCommandTimeout(derived: SystemCommandDerived, baseCwd?: string): number {
+function wslCommandTimeout(derived: SystemCommandDerived, baseCwd?: string, precomputedNestedExec?: boolean): number {
   const { payload, cmdBasename, args } = derived;
   const nonRunner = isNonRunnerCli(cmdBasename);
   const effectiveCwd = payload.cwd !== undefined && payload.cwd.length > 0 ? payload.cwd : baseCwd;
   const underlyingScript = nonRunner ? '' : getUnderlyingPackageScript(cmdBasename, args, effectiveCwd);
-  const isNestedAgentExec = !nonRunner && nestedAgentExec(args, 0, cmdBasename);
+  const isNestedAgentExec = !nonRunner && (precomputedNestedExec ?? nestedAgentExec(args, 0, cmdBasename));
   if (!nonRunner) maybeSplitJoinedTestArgs(cmdBasename, args, underlyingScript, payload, isNestedAgentExec);
   const profile = wslCommandProfile(cmdBasename, args, underlyingScript, isNestedAgentExec, nonRunner);
   if (profile.isDockerScout) {
@@ -183,12 +184,12 @@ function isChainedQualityScript(codeOrScript: string): boolean {
   return false;
 }
 
-function applyWindowsCommandTimeout(derived: SystemCommandDerived, baseCwd?: string): void {
+function applyWindowsCommandTimeout(derived: SystemCommandDerived, baseCwd?: string, precomputedNestedExec?: boolean): void {
   const { payload, cmdBasename, args } = derived;
   const nonRunner = isNonRunnerCli(cmdBasename);
   const effectiveCwd = payload.cwd !== undefined && payload.cwd.length > 0 ? payload.cwd : baseCwd;
   const underlyingScript = nonRunner ? '' : getUnderlyingPackageScript(cmdBasename, args, effectiveCwd);
-  const isNestedAgentExec = !nonRunner && nestedAgentExec(args, 0, cmdBasename);
+  const isNestedAgentExec = !nonRunner && (precomputedNestedExec ?? nestedAgentExec(args, 0, cmdBasename));
   if (!nonRunner) maybeSplitJoinedTestArgs(cmdBasename, args, underlyingScript, payload, isNestedAgentExec);
   const profile = windowsCommandProfile(cmdBasename, args, underlyingScript, isNestedAgentExec, nonRunner);
   if (profile.isPlaywright || profile.isDocker) {

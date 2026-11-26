@@ -125,11 +125,12 @@ function healJsonStringInner(inner: string): string {
   if (!JSON_INNER_ESCAPE_RE.test(inner)) return inner;
   const ctrlHealed = inner.replace(JSON_INNER_CTRL_RE, (m) => (m === '\t' ? '\\t' : '\\n'));
   if (!inner.includes('\\')) return ctrlHealed;
-  return escapeStrayBackslashes(
-    ctrlHealed.replace(/\\\\|\\x([0-9a-fA-F]{2})/g, (m, hex: string | undefined) => (
+  const hexHealed = ctrlHealed.includes('\\x')
+    ? ctrlHealed.replace(/\\\\|\\x([0-9a-fA-F]{2})/g, (m, hex: string | undefined) => (
       hex === undefined ? m : healHexEscape(m, hex)
-    )),
-  );
+    ))
+    : ctrlHealed;
+  return escapeStrayBackslashes(hexHealed);
 }
 
 const QUOTED_JSON_STRING_RE = /"([^"\\]*(?:\\.[^"\\]*)*)"/gs;
@@ -142,12 +143,13 @@ function healQuotedJsonStrings(source: string): string {
 }
 
 function tryHealLooseEscapes(trimmed: string): unknown {
+  const hexHealed = trimmed.includes('\\x')
+    ? trimmed.replace(/\\\\|\\x([0-9a-fA-F]{2})/g, (m, hex: string | undefined) => (
+      hex === undefined ? m : healHexEscape(m, hex)
+    ))
+    : trimmed;
   const healedEscapes = stripTrailingCommasOutsideStrings(
-    escapeStrayBackslashes(
-      trimmed.replace(/\\\\|\\x([0-9a-fA-F]{2})/g, (m, hex: string | undefined) => (
-        hex === undefined ? m : healHexEscape(m, hex)
-      ))
-    )
+    escapeStrayBackslashes(hexHealed),
   );
   return tryParse(healedEscapes);
 }

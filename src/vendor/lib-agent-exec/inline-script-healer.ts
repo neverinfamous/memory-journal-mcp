@@ -193,8 +193,10 @@ function readEnvCaseInsensitive(source: Record<string, string | undefined> | und
   if (source[key] !== undefined) return source[key];
   if (process.platform !== 'win32' || source === process.env) return undefined;
   const upper = key.toUpperCase();
-  for (const [k, v] of Object.entries(source)) {
-    if (k.toUpperCase() === upper && v !== undefined) return v;
+  for (const k in source) {
+    if (!Object.hasOwn(source, k)) continue;
+    const v = source[k];
+    if (v !== undefined && k.toUpperCase() === upper) return v;
   }
   return undefined;
 }

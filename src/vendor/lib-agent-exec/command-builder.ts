@@ -14,18 +14,9 @@ import {
 import { BUILT_INS, replaceIntegrationContext, emitInterceptBanner, recordAgentIssue } from './utils.js';
 import { DEFAULT_ENV_ENTRIES, DEFAULT_ENV_VARS, IMMUTABLE_ENV_OVERRIDES } from './environment.js';
 import {
-  isCmd,
-  isPwsh,
-  buildPwshWrapper,
-  resolveNodeCmdShim,
-  applyTemplateOverride,
-  convertToWindowsPath,
-  formatForCmdExe,
-  sanitizeWslRegex,
-  resolveWindowsCommand,
-  findPatternExprIndex,
-  hasSearchFixedStringsFlag,
-  hasSearchPcre2Flag,
+  isCmd, isPwsh, buildPwshWrapper, resolveNodeCmdShim, applyTemplateOverride,
+  convertToWindowsPath, formatForCmdExe, sanitizeWslRegex, resolveWindowsCommand,
+  findPatternExprIndex, scanSearchMatcherFlags,
 } from './command-utils.js';
 import { handleWindowsUnixCommandWrappers } from './windows-wrapper-utils.js';
 import { buildEvalPayload, buildScriptPayload, rejectUnsafePosixPipes } from './command-payload-builders.js';
@@ -111,25 +102,30 @@ function splitEmbeddedCommandTokens(payload: ExecPayload, cwd: string): void {
   }
 }
 
+const RG_REGEX_OR_QUOTE_META_RE = /[()[\]{}\\?*+"']/;
+const DEFAULT_ENV_UPPER_SET: ReadonlySet<string> = new Set(DEFAULT_ENV_ENTRIES.map(([, , upper]) => upper));
+const DEFAULT_ENV_KEY_SET: ReadonlySet<string> = new Set(DEFAULT_ENV_ENTRIES.map(([k]) => k));
+
+function sanitizeWinRgPattern(localCmd: string, localArgs: string[]): void {
+  const base = path.basename(localCmd).toLowerCase();
+  if (base !== 'rg' && base !== 'rg.exe') return;
+  const patternIdx = findPatternExprIndex(localCmd, localArgs);
+  if (patternIdx === -1) return;
+  const pat = localArgs[patternIdx] ?? '';
+  if (!RG_REGEX_OR_QUOTE_META_RE.test(pat)) return;
+  const { fixedStrings, pcre2 } = scanSearchMatcherFlags(localCmd, localArgs);
+  if (!fixedStrings) localArgs[patternIdx] = sanitizeWslRegex(pat, { pcre2 });
+}
+
 function buildDirectCommandPayload(
   p: Extract<ExecPayload, { type: 'command' }>,
   replaceTemplates: (str: string) => string,
+  callerBypassedInterceptors: boolean,
 ): { cmd: string; args: string[] } {
   let localCmd = p.command;
-  let localArgs = [...(p.args ?? [])];
-  if (p.target === 'wsl2') {
-    const normalized = normalizeWslCommandArgs(localCmd, localArgs);
-    localCmd = normalized.cmd;
-    localArgs = normalized.args;
-  } else {
-    const base = path.basename(localCmd).toLowerCase();
-    if (base === 'rg' || base === 'rg.exe') {
-      const patternIdx = findPatternExprIndex(localCmd, localArgs);
-      if (patternIdx !== -1 && !hasSearchFixedStringsFlag(localCmd, localArgs)) {
-        localArgs[patternIdx] = sanitizeWslRegex(localArgs[patternIdx] ?? '', { pcre2: hasSearchPcre2Flag(localCmd, localArgs) });
-      }
-    }
-  }
+  let localArgs = callerBypassedInterceptors ? [...(p.args ?? [])] : (p.args ?? []);
+  if (p.target === 'wsl2') ({ cmd: localCmd, args: localArgs } = normalizeWslCommandArgs(localCmd, localArgs));
+  else sanitizeWinRgPattern(localCmd, localArgs);
   if (p.templateOverride) {
     const wrapped = wrapBuiltinOrShellCommand(localCmd, localArgs, p.target);
     return applyTemplateOverride(p.templateOverride, wrapped.cmd, wrapped.args, replaceTemplates);
@@ -139,27 +135,37 @@ function buildDirectCommandPayload(
 
 const CMD_EXT_STRIP_RE = /\.(exe|cmd|bat|com|ps1)$/i;
 
-function applyDefaultEnvOverrides(envOverrides: Record<string, string>, payloadEnv: ExecPayload['env']): void {
-  if (payloadEnv === undefined) {
-    const existingKeys = Object.keys(envOverrides);
-    if (existingKeys.length === 0) { Object.assign(envOverrides, DEFAULT_ENV_VARS); return; }
-    const prevNodeOpts = envOverrides['NODE_OPTIONS'];
-    const preserved: Array<[string, string]> = [];
-    for (const k of existingKeys) {
-      const val = envOverrides[k];
-      if (k !== 'NODE_OPTIONS' && val !== undefined) preserved.push([k, val]);
-    }
-    Object.assign(envOverrides, DEFAULT_ENV_VARS);
-    for (const [k, val] of preserved) envOverrides[k] = val;
-    if (prevNodeOpts !== undefined && prevNodeOpts.length > 0) {
-      const defNodeOpts = DEFAULT_ENV_VARS['NODE_OPTIONS'] ?? '';
-      envOverrides['NODE_OPTIONS'] = prevNodeOpts.includes(defNodeOpts) ? prevNodeOpts : `${defNodeOpts} ${prevNodeOpts}`;
-    }
-    return;
+function applyDefaultEnvFastPath(envOverrides: Record<string, string>): void {
+  const existingKeys = Object.keys(envOverrides);
+  if (existingKeys.length === 0) { Object.assign(envOverrides, DEFAULT_ENV_VARS); return; }
+  const prevNodeOpts = envOverrides['NODE_OPTIONS'];
+  const preserved: Array<[string, string]> = [];
+  for (const k of existingKeys) { const val = envOverrides[k]; if (k !== 'NODE_OPTIONS' && val !== undefined) preserved.push([k, val]); }
+  Object.assign(envOverrides, DEFAULT_ENV_VARS);
+  for (const [k, val] of preserved) envOverrides[k] = val;
+  if (prevNodeOpts !== undefined && prevNodeOpts.length > 0) {
+    const defNodeOpts = DEFAULT_ENV_VARS['NODE_OPTIONS'] ?? '';
+    envOverrides['NODE_OPTIONS'] = prevNodeOpts.includes(defNodeOpts) ? prevNodeOpts : `${defNodeOpts} ${prevNodeOpts}`;
   }
+}
+
+function collectOverlappingEnvKeys(payloadEnv: ExecPayload['env'], isWin: boolean): Set<string> | null {
+  if (payloadEnv === undefined) return null;
+  for (const k in payloadEnv) {
+    if (!Object.hasOwn(payloadEnv, k) || payloadEnv[k] === undefined) continue;
+    const norm = isWin ? k.toUpperCase() : k;
+    if (!(isWin ? DEFAULT_ENV_UPPER_SET.has(norm) : DEFAULT_ENV_KEY_SET.has(norm))) continue;
+    const keys = new Set<string>();
+    for (const k2 in payloadEnv) if (Object.hasOwn(payloadEnv, k2) && payloadEnv[k2] !== undefined) keys.add(isWin ? k2.toUpperCase() : k2);
+    return keys;
+  }
+  return null;
+}
+
+function applyDefaultEnvOverrides(envOverrides: Record<string, string>, payloadEnv: ExecPayload['env']): void {
   const isWin = process.platform === 'win32';
-  const explicitKeys = new Set<string>();
-  for (const [k, v] of Object.entries(payloadEnv)) if (v !== undefined) explicitKeys.add(isWin ? k.toUpperCase() : k);
+  const explicitKeys = collectOverlappingEnvKeys(payloadEnv, isWin);
+  if (explicitKeys === null) { applyDefaultEnvFastPath(envOverrides); return; }
   for (const [k, v, upper] of DEFAULT_ENV_ENTRIES) {
     const overriddenByPayload = explicitKeys.has(isWin ? upper : k) && !IMMUTABLE_ENV_OVERRIDES.has(upper);
     if (k === 'NODE_OPTIONS' && envOverrides[k] !== undefined && envOverrides[k].length > 0) {
@@ -402,7 +408,7 @@ function dispatchBuildPayload(
   exitWithError: (message: string) => never,
 ): { cmd: string; args: string[]; tempScriptPath: string | null } {
   switch (payload.type) {
-    case 'command': return { ...buildDirectCommandPayload(payload, replaceTemplates), tempScriptPath: null };
+    case 'command': return { ...buildDirectCommandPayload(payload, replaceTemplates, callerBypassedInterceptors), tempScriptPath: null };
     case 'script': return buildScriptPayload(payload, cwd, replaceTemplates, exitWithError);
     case 'eval': return buildEvalPayload(payload, cwd, envOverrides, callerBypassedInterceptors, exitWithError);
   }
@@ -429,7 +435,7 @@ export function buildCommand(
     const initialCmdBasename = payload.type === 'command' ? path.basename(payload.command).toLowerCase() : '';
     const initialCtx: ExecutionContext = { cmdBasename: initialCmdBasename, args: payload.args !== undefined ? [...payload.args] : [], envOverrides, payload, cwd };
     systemInterceptor(initialCtx);
-    initialInterceptedBase = initialCmdBasename.toLowerCase().replace(/\.(exe|cmd|bat|com|ps1)$/i, '');
+    initialInterceptedBase = initialCmdBasename.replace(CMD_EXT_STRIP_RE, '');
     if (payload.type === 'command') {
       payload.args = initialCtx.args;
       if (initialCtx.cmdBasename.length > 0 && initialCtx.cmdBasename !== initialCmdBasename) payload.command = initialCtx.cmdBasename;
