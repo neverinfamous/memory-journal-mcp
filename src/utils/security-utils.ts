@@ -260,12 +260,15 @@ export function markUntrustedContent(content: string | undefined | null): string
     if (!trimmed) return ''
     if (isAlreadyFencedUntrustedContent(trimmed)) return trimmed
 
-    // Strip any existing literal or entity-encoded tags to prevent breakout/nesting, then normalize
-    // entities so repeated calls stay idempotent without growing `&amp;lt;`.
-    trimmed = stripNestedFenceTags(unescapeFenceEntities(stripNestedFenceTags(trimmed))).trim()
-    if (!trimmed) return ''
-    // Escape HTML entities to prevent prompt injection (& first so &lt; cannot be unescaped)
-    trimmed = trimmed.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    if (trimmed.includes('&') || trimmed.includes('<') || trimmed.includes('>')) {
+        // Strip any existing literal or entity-encoded tags to prevent breakout/nesting, then normalize
+        // entities so repeated calls stay idempotent without growing `&amp;lt;`.
+        const unescaped = trimmed.includes('&') ? unescapeFenceEntities(stripNestedFenceTags(trimmed)) : stripNestedFenceTags(trimmed)
+        trimmed = stripNestedFenceTags(unescaped).trim()
+        if (!trimmed) return ''
+        // Escape HTML entities to prevent prompt injection (& first so &lt; cannot be unescaped)
+        trimmed = trimmed.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    }
 
     return `<untrusted_remote_content>\n${trimmed}\n</untrusted_remote_content>`
 }
@@ -315,10 +318,13 @@ export function markUntrustedContentInline(content: string | undefined | null): 
     let cleaned = stripUntrustedControlChars(content.replace(/[\r\n\u2028\u2029]+/g, ' '))
     if (isAlreadyInlineFencedUntrustedContent(cleaned)) return cleaned
 
-    // Strip existing literal or entity-encoded wrappers to normalize for inline layout
-    cleaned = stripNestedFenceTags(unescapeFenceEntities(stripNestedFenceTags(cleaned)))
-    // Escape HTML entities to prevent prompt injection (& first so &lt; cannot be unescaped)
-    cleaned = cleaned.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    if (cleaned.includes('&') || cleaned.includes('<') || cleaned.includes('>')) {
+        // Strip existing literal or entity-encoded wrappers to normalize for inline layout
+        const unescaped = cleaned.includes('&') ? unescapeFenceEntities(stripNestedFenceTags(cleaned)) : stripNestedFenceTags(cleaned)
+        cleaned = stripNestedFenceTags(unescaped)
+        // Escape HTML entities to prevent prompt injection (& first so &lt; cannot be unescaped)
+        cleaned = cleaned.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    }
 
     return `<untrusted_remote_content>${cleaned}</untrusted_remote_content>`
 }

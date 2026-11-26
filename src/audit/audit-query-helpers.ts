@@ -276,6 +276,16 @@ export function applyActiveSessionScopeFallback(
     }
 }
 
+export function firstNonEmptyString(a: unknown, b: unknown, c: unknown): string | undefined {
+    if (typeof a === 'string' && a.trim() !== '') return a
+    if (typeof b === 'string' && b.trim() !== '') return b
+    return typeof c === 'string' && c.trim() !== '' ? c : undefined
+}
+export function firstDefinedNonBlank(a: unknown, b: unknown): unknown {
+    if (a !== undefined && !(typeof a === 'string' && a.trim() === '')) return a
+    return b !== undefined && !(typeof b === 'string' && b.trim() === '') ? b : undefined
+}
+
 /** Extract optional workspaceId / projectNumber from tool arguments and optional active session context. */
 export function extractAuditScopeFromArgs(
     args: unknown,
@@ -289,17 +299,13 @@ export function extractAuditScopeFromArgs(
     let explicitZeroProject = false
 
     if (isRecord(args)) {
-        const rawWs = [args['workspace_id'], args['workspaceId'], args['workspace']].find(
-            (v): v is string => typeof v === 'string' && v.trim() !== ''
-        )
+        const rawWs = firstNonEmptyString(args['workspace_id'], args['workspaceId'], args['workspace'])
         if (rawWs !== undefined) {
             const trimmedWs = rawWs.trim()
             if (trimmedWs === '*') explicitWildcardWorkspace = true
             else workspaceId = sanitizeErrorForLogging(trimmedWs).slice(0, 255)
         }
-        const rawProj = [args['project_number'], args['projectNumber']].find(
-            (v) => v !== undefined && !(typeof v === 'string' && v.trim() === '')
-        )
+        const rawProj = firstDefinedNonBlank(args['project_number'], args['projectNumber'])
         const parsedProject = parsePositiveProjectNumber(rawProj)
         if (parsedProject !== undefined) projectNumber = parsedProject
         else if (rawProj !== undefined) explicitZeroProject = true

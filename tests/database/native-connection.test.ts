@@ -133,7 +133,7 @@ describe('NativeConnectionManager', () => {
             const indexes = db.prepare("PRAGMA index_list('memory_journal')").all() as { name: string }[]
             const names = indexes.map((idx) => idx.name)
 
-            expect(names).toContain('idx_memory_journal_active_timestamp')
+            expect(names).not.toContain('idx_memory_journal_active_timestamp')
             expect(names).toContain('idx_memory_journal_ws_active_recent')
             expect(names).toContain('idx_memory_journal_type_timestamp')
 

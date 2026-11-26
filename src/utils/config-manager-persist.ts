@@ -102,7 +102,9 @@ export function writeTempAndRenameConfig(
     try {
         fs.writeFileSync(tmpPath, serialized, { encoding: 'utf-8', flag: 'wx', mode: 0o600 })
         wroteTemp = true
-        fs.chmodSync(tmpPath, 0o600)
+        if (process.platform !== 'win32') {
+            fs.chmodSync(tmpPath, 0o600)
+        }
         invalidateRegistryFileCache(targetPath)
         fs.renameSync(tmpPath, targetPath)
     } catch (writeErr: unknown) {

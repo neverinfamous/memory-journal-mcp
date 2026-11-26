@@ -189,22 +189,25 @@ function normalizeTwoArgUpdateEntry(
 export function applyEntryAndSearchInterceptions(
     methodName: string,
     args: unknown[],
-    options?: { deferTeamProjectCheck?: boolean }
+    options?: { deferTeamProjectCheck?: boolean; alreadyCloned?: boolean }
 ): { args: unknown[] } | { error: Record<string, unknown> } {
+    const alreadyCloned = options?.alreadyCloned === true
     if (SEARCH_METHODS.has(methodName) && args.length === 1 && isRecord(args[0])) {
-        const searchRes = applySearchQueryInterception(methodName, { ...args[0] })
+        const target = alreadyCloned ? args[0] : { ...args[0] }
+        const searchRes = applySearchQueryInterception(methodName, target)
         if ('error' in searchRes) return searchRes
         args[0] = searchRes.obj
     }
 
     if (EXACT_MATCH_SEARCH_METHODS.has(methodName) && args.length === 1 && isRecord(args[0])) {
-        const exactRes = applyExactMatchSearchInterception(methodName, { ...args[0] }, options)
+        const target = alreadyCloned ? args[0] : { ...args[0] }
+        const exactRes = applyExactMatchSearchInterception(methodName, target, options)
         if ('error' in exactRes) return exactRes
         args[0] = exactRes.obj
     }
 
     if (SINGLE_ID_METHODS.has(methodName)) {
-        const singleRes = applySingleIdInterception(methodName, args)
+        const singleRes = applySingleIdInterception(methodName, args, alreadyCloned)
         if ('error' in singleRes) return singleRes
         args = singleRes.args
     }
@@ -293,7 +296,8 @@ function interceptPrimitiveSingleId(
 
 function applySingleIdInterception(
     methodName: string,
-    args: unknown[]
+    args: unknown[],
+    alreadyCloned = false
 ): { args: unknown[] } | { error: Record<string, unknown> } {
     if (args.length === 0) {
         return validationError(`${methodName} requires an 'entry_id' parameter.`, 'Provide { entry_id: number } as the argument')
@@ -307,7 +311,7 @@ function applySingleIdInterception(
         )
     }
     if (isRecord(args[0])) {
-        const obj = { ...args[0] }
+        const obj = alreadyCloned ? args[0] : { ...args[0] }
         args[0] = obj
         const recordErr = interceptRecordSingleId(methodName, obj)
         if (recordErr !== undefined) return recordErr

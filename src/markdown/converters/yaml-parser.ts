@@ -55,7 +55,7 @@ function assignFrontmatterKey(
 function extractFrontmatterHeaderBounds(
     content: string
 ): { fmLines: string[]; body: string } | null {
-    const normalized = content.replace(/\r\n?/g, '\n')
+    const normalized = content.includes('\r') ? content.replace(/\r\n?/g, '\n') : content
     const firstNl = normalized.indexOf('\n')
     if (firstNl === -1) return null
     const firstLine = normalized.slice(0, firstNl).trim()

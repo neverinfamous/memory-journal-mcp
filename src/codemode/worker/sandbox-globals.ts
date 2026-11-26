@@ -105,6 +105,7 @@ function exposeApiMethodsOnSandbox(
     sandbox: Record<string, unknown>,
     mjApi: Record<string, unknown>
 ): void {
+    const lazyDescriptors: PropertyDescriptorMap = {}
     for (const key of Object.keys(mjApi)) {
         const val = mjApi[key]
         if ((val === null || typeof val !== 'object') && typeof val !== 'function') continue
@@ -113,10 +114,16 @@ function exposeApiMethodsOnSandbox(
         if (Array.isArray(lazyNames)) {
             const namesToExpose = isTeamGroup ? getTeamGlobalMethods(lazyNames) : lazyNames
             for (const groupMethod of namesToExpose) {
-                if (typeof groupMethod !== 'string' || groupMethod in sandbox) continue
+                if (
+                    typeof groupMethod !== 'string' ||
+                    groupMethod in sandbox ||
+                    Object.hasOwn(lazyDescriptors, groupMethod)
+                ) {
+                    continue
+                }
                 let resolved: unknown
                 let hasResolved = false
-                Object.defineProperty(sandbox, groupMethod, {
+                lazyDescriptors[groupMethod] = {
                     enumerable: true,
                     configurable: true,
                     get(): unknown {
@@ -126,18 +133,25 @@ function exposeApiMethodsOnSandbox(
                         }
                         return resolved
                     },
-                })
+                }
             }
         } else {
             for (const groupMethod of Object.keys(val)) {
-                if (groupMethod in sandbox) continue
+                if (groupMethod in sandbox || Object.hasOwn(lazyDescriptors, groupMethod)) continue
                 if (isTeamGroup && !isAllowedTeamGlobal(groupMethod)) continue
                 const fn = Reflect.get(val, groupMethod) as unknown
                 if (typeof fn === 'function') sandbox[groupMethod] = fn
             }
         }
-        if (typeof val === 'function' && !(key in sandbox)) sandbox[key] = val
+        if (
+            typeof val === 'function' &&
+            !(key in sandbox) &&
+            !Object.hasOwn(lazyDescriptors, key)
+        ) {
+            sandbox[key] = val
+        }
     }
+    Object.defineProperties(sandbox, lazyDescriptors)
 }
 
 function createReadonlyMirrorProxy(target: Record<string, unknown>): Record<string, unknown> {

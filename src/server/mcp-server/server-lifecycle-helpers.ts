@@ -91,17 +91,13 @@ export function registerConfigChangeListener(params: {
         baseConfig.briefingConfig = nextBriefing
         customToolHandlerConfig.filterConfig = newConfig.toolFilterConfig
         customToolHandlerConfig.briefingConfig = nextBriefing
-        // [INVARIANT] Mirror the reloaded config exactly, clearing removed fields (C1/H3).
+        // [INVARIANT] Mirror the reloaded config exactly, clearing removed fields without POJO delete (C1/H3/L7).
         for (const target of [baseConfig, customToolHandlerConfig]) {
-            if (nextBriefing.defaultProjectNumber !== undefined) target.defaultProjectNumber = nextBriefing.defaultProjectNumber
-            else delete target.defaultProjectNumber
-            if (nextBriefing.defaultWorkspaceId !== undefined) target.defaultWorkspaceId = nextBriefing.defaultWorkspaceId
-            else delete target.defaultWorkspaceId
-            if (nextBriefing.projectRegistry !== undefined) target.projectRegistry = nextBriefing.projectRegistry
-            else delete target.projectRegistry
-            if (newConfig.codemodeInternalFullAccess !== undefined) target.codemodeInternalFullAccess = newConfig.codemodeInternalFullAccess
-            else if (options.codemodeInternalFullAccess !== undefined) target.codemodeInternalFullAccess = options.codemodeInternalFullAccess
-            else delete target.codemodeInternalFullAccess
+            target.defaultProjectNumber = nextBriefing.defaultProjectNumber
+            target.defaultWorkspaceId = nextBriefing.defaultWorkspaceId
+            target.projectRegistry = nextBriefing.projectRegistry
+            target.codemodeInternalFullAccess =
+                newConfig.codemodeInternalFullAccess ?? options.codemodeInternalFullAccess
         }
         void Promise.resolve(globalSubscriptionManager.notifyResourceUpdated('memory://briefing')).catch((error: unknown) => {
             logger.debug('Failed to send briefing updated notification to MCP client', {

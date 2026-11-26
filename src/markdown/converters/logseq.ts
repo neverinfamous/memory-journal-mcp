@@ -122,7 +122,7 @@ export function convertLogseq(
     let hasDoneTasks = false
 
     const cleanBody = body.charCodeAt(0) === 0xfeff ? body.slice(1) : body
-    const normalizedBody = cleanBody.replace(/\r\n?/g, '\n')
+    const normalizedBody = cleanBody.includes('\r') ? cleanBody.replace(/\r\n?/g, '\n') : cleanBody
     let openFence: { marker: string; minLen: number } | undefined
     for (const rawLine of normalizedBody.split('\n')) {
         const line = rawLine ?? ''

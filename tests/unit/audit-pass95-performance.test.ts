@@ -131,7 +131,8 @@ describe('Pass 95 Adversarial Performance Remediations', () => {
         expect(indexes).not.toContain('idx_memory_journal_timestamp')
         expect(indexes).not.toContain('idx_memory_journal_type')
         expect(indexes).toContain('idx_memory_journal_deleted')
-        expect(indexes).toContain('idx_memory_journal_active_timestamp')
+        // Migration 027 pruned shadowed idx_memory_journal_active_timestamp
+        expect(indexes).not.toContain('idx_memory_journal_active_timestamp')
 
         const plan = db
             .prepare(
@@ -347,7 +348,7 @@ describe('Pass 95 Adversarial Performance Remediations', () => {
         expect(getTeamVectorTools(ctx)[1]?.inputSchema).toBe(getTeamVectorTools(ctx)[1]?.inputSchema)
         expect(getKanbanTools(ctx)[0]?.inputSchema).toBe(getKanbanTools(ctx)[0]?.inputSchema)
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-11-25-audit-pass102')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-11-25-audit-pass103')
         const promptText =
             getPerformanceAuditPromptDefinition().handler(
                 { target: 'memory-journal-mcp' },

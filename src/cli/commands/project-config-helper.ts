@@ -5,6 +5,7 @@ import { CANONICAL_SERVER_ENV_KEYS } from '../server-options-groups.js'
 import { ConfigurationError } from '../../types/errors.js'
 import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
 import { isRecord } from '../../utils/type-guards.js'
+import { validateProjectRegistryObject } from '../server-options-parsers.js'
 
 export interface StoredProjectEntry {
     path: string
@@ -130,4 +131,31 @@ export function syncCliTopLevelDefaults(
     if (matchesWs || matchesProj) {
         delete config['defaultProjectNumber']
     }
+}
+
+/** Validate and normalize `config['projectRegistry']`, writing errors and exiting on invalid entries. */
+export function loadAndValidateProjectRegistry(
+    config: Record<string, unknown>
+): Record<string, StoredProjectEntry> {
+    const rawRegistry = config['projectRegistry']
+    if (rawRegistry !== undefined && !isRecord(rawRegistry)) {
+        process.stderr.write('Invalid project registry entry: expected an object\n')
+        process.exit(1)
+    }
+    const registry = extractStoredProjectRegistry(rawRegistry)
+    if (
+        rawRegistry !== undefined &&
+        Object.keys(rawRegistry).length !== Object.keys(registry).length
+    ) {
+        try {
+            validateProjectRegistryObject(rawRegistry)
+        } catch (e: unknown) {
+            process.stderr.write(
+                `Invalid project registry entry: ${e instanceof Error ? e.message : String(e)}\n`
+            )
+            process.exit(1)
+        }
+    }
+    config['projectRegistry'] = registry
+    return registry
 }

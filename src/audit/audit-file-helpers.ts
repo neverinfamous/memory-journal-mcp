@@ -18,6 +18,8 @@ import {
     applyActiveSessionScopeFallback,
     extractAuditScopeFromArgs,
     extractAuditScopeFromUriDetails,
+    firstDefinedNonBlank,
+    firstNonEmptyString,
     iterAuditUriEntries,
     parseAuditLine,
     type AuditScopeMetadata,
@@ -231,6 +233,23 @@ async function rotateArchivesSequentially(logPath: string, index: number): Promi
     return rotateArchivesSequentially(logPath, index - 1)
 }
 
+async function ensureArchiveFileMode(archivePath: string): Promise<void> {
+    if (process.platform === 'win32') return
+    const archiveFh = await open(
+        archivePath,
+        fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)
+    ).catch(() => null)
+    if (archiveFh === null) return
+    try {
+        const archiveStat = await archiveFh.stat()
+        if (archiveStat.isFile() && (archiveStat.mode & 0o777) !== 0o600) {
+            await archiveFh.chmod(0o600).catch(() => undefined)
+        }
+    } finally {
+        await archiveFh.close().catch(() => undefined)
+    }
+}
+
 /**
  * Rotate the audit log file if its size meets or exceeds `maxSizeBytes`,
  * returning the updated approximate size in bytes or `null` on failure.
@@ -267,20 +286,7 @@ export async function rotateAuditLogFiles(
             return null
         }
         await rename(logPath, firstArchive)
-        const archiveFh = await open(
-            firstArchive,
-            fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)
-        ).catch(() => null)
-        if (archiveFh !== null) {
-            try {
-                const archiveStat = await archiveFh.stat()
-                if (archiveStat.isFile()) {
-                    await archiveFh.chmod(0o600).catch(() => undefined)
-                }
-            } finally {
-                await archiveFh.close().catch(() => undefined)
-            }
-        }
+        await ensureArchiveFileMode(firstArchive)
         return 0
     } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
@@ -369,14 +375,10 @@ export function resolveToolCallAuditScope(
     if (rec === undefined) {
         return applyActiveSessionScopeFallback(uriScope, reqCtx, uriWildcard, runtime, uriInvalidProj)
     }
-    const rawWsArg = [rec['workspace_id'], rec['workspaceId'], rec['workspace']].find(
-        (v): v is string => typeof v === 'string' && v.trim() !== ''
-    )
+    const rawWsArg = firstNonEmptyString(rec['workspace_id'], rec['workspaceId'], rec['workspace'])
     const hasExplicitWs = rawWsArg !== undefined
     const hasExplicitWildcard = rawWsArg?.trim() === '*'
-    const rawProjArg = [rec['project_number'], rec['projectNumber']].find(
-        (v) => v !== undefined && !(typeof v === 'string' && v.trim() === '')
-    )
+    const rawProjArg = firstDefinedNonBlank(rec['project_number'], rec['projectNumber'])
     const hasExplicitProj = rawProjArg !== undefined
     if (!hasExplicitWs && !hasExplicitProj) {
         return applyActiveSessionScopeFallback(uriScope, reqCtx, uriWildcard, runtime, uriInvalidProj)

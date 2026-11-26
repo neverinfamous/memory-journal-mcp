@@ -73,7 +73,8 @@ function applyConfigInterceptions(
 
 function applyAnalyticsInterceptions(
     methodName: string,
-    rawObj: Record<string, unknown>
+    rawObj: Record<string, unknown>,
+    alreadyCloned = false
 ): { obj: Record<string, unknown> } | { error: Record<string, unknown> } {
     if (hasAnyKey(rawObj, ANALYTICS_FORBIDDEN_KEYS)) {
         return validationErr(
@@ -89,7 +90,7 @@ function applyAnalyticsInterceptions(
     if (STATISTICS_METHOD_NAMES.has(methodName)) {
         const timeVal = rawObj['time'] ?? rawObj['timeframe'] ?? rawObj['period']
         if (timeVal !== undefined) {
-            const obj = { ...rawObj }
+            const obj = alreadyCloned ? rawObj : { ...rawObj }
             if (obj['group_by'] === undefined && typeof timeVal === 'string') {
                 const lower = timeVal.toLowerCase()
                 obj['group_by'] = lower === 'day' || lower === 'week' || lower === 'month' ? lower : 'month'
@@ -106,8 +107,10 @@ function applyAnalyticsInterceptions(
 
 export function applyDomainToolInterceptions(
     methodName: string,
-    args: unknown[]
+    args: unknown[],
+    options?: { alreadyCloned?: boolean }
 ): { args: unknown[] } | { error: Record<string, unknown> } {
+    const alreadyCloned = options?.alreadyCloned === true
     const singleObj = args.length === 1 && isRecord(args[0]) ? args[0] : undefined
 
     if (singleObj !== undefined && CONFIG_METHODS.has(methodName)) {
@@ -117,13 +120,13 @@ export function applyDomainToolInterceptions(
     }
 
     if (singleObj !== undefined && IO_METHODS.has(methodName)) {
-        const ioRes = applyIoInterceptions(methodName, singleObj)
+        const ioRes = applyIoInterceptions(methodName, singleObj, alreadyCloned)
         if ('error' in ioRes) return ioRes
         args[0] = ioRes.obj
     }
 
     if (singleObj !== undefined && VECTOR_STATS_METHODS.has(methodName)) {
-        const obj = { ...singleObj }
+        const obj = alreadyCloned ? singleObj : { ...singleObj }
         args[0] = obj
         if (hasAnyKey(obj, ['q', 'query', 'search', 'text', 'message', 'description', 'path'])) {
             return validationErr(`${methodName} does not support search queries. It returns overall index statistics.`, 'Remove the search query parameter.')
@@ -148,7 +151,7 @@ export function applyDomainToolInterceptions(
     }
 
     if (singleObj !== undefined && LIST_DELETED_METHODS.has(methodName)) {
-        const obj = { ...singleObj }
+        const obj = alreadyCloned ? singleObj : { ...singleObj }
         args[0] = obj
         if (hasAnyKey(obj, ['q', 'query', 'search', 'text', 'message', 'description', 'path', 'mode'])) {
             return validationErr(`${methodName} does not support search queries, path, or mode. It returns all deleted entries.`, 'Remove these parameters.')
@@ -161,7 +164,7 @@ export function applyDomainToolInterceptions(
     }
 
     if (singleObj !== undefined && ANALYTICS_METHODS.has(methodName)) {
-        const analyticsRes = applyAnalyticsInterceptions(methodName, singleObj)
+        const analyticsRes = applyAnalyticsInterceptions(methodName, singleObj, alreadyCloned)
         if ('error' in analyticsRes) return analyticsRes
         args[0] = analyticsRes.obj
     }
@@ -170,14 +173,15 @@ export function applyDomainToolInterceptions(
     if ('error' in ghBkRes) return ghBkRes
     args = ghBkRes.args
 
-    return applyMiscToolInterceptions(methodName, args)
+    return applyMiscToolInterceptions(methodName, args, alreadyCloned)
 }
 
 function applyIoInterceptions(
     methodName: string,
-    rawObj: Record<string, unknown>
+    rawObj: Record<string, unknown>,
+    alreadyCloned = false
 ): { obj: Record<string, unknown> } | { error: Record<string, unknown> } {
-    const obj = { ...rawObj }
+    const obj = alreadyCloned ? rawObj : { ...rawObj }
     remapKeys(obj, ['keep'], 'limit')
 
     if (hasAnyKey(obj, ['q', 'query', 'text', 'search', 'message', 'description'])) {
@@ -254,18 +258,19 @@ function coerceRecentCursorToOffset(obj: Record<string, unknown>): void {
 
 function applyEntryLinkRecentTagInterceptions(
     methodName: string,
-    args: unknown[]
+    args: unknown[],
+    alreadyCloned = false
 ): { args: unknown[] } | { error: Record<string, unknown> } {
     if (args.length !== 1 || !isRecord(args[0])) return { args }
     if (LINK_METHODS.has(methodName)) {
-        const obj = { ...args[0] }
+        const obj = alreadyCloned ? args[0] : { ...args[0] }
         args[0] = obj
         remapKeys(obj, ['source', 'from', 'source_id', 'from_id'], 'from_entry_id')
         remapKeys(obj, ['target', 'to', 'target_id', 'to_id', 'dest'], 'to_entry_id')
         remapKeys(obj, ['type', 'rel'], 'relationship_type')
         remapKeys(obj, ['notes', 'message', 'text'], 'description')
     } else if (RECENT_METHODS.has(methodName)) {
-        const obj = { ...args[0] }
+        const obj = alreadyCloned ? args[0] : { ...args[0] }
         args[0] = obj
         healIncludeArchivedField(obj)
         coerceRecentCursorToOffset(obj)
@@ -277,7 +282,7 @@ function applyEntryLinkRecentTagInterceptions(
         }
         remapKeys(obj, ['keep'], 'limit')
     } else if (TAG_LIST_METHODS.has(methodName)) {
-        const obj = { ...args[0] }
+        const obj = alreadyCloned ? args[0] : { ...args[0] }
         args[0] = obj
         if (hasAnyKey(obj, ['q', 'query', 'search', 'path', 'mode', 'keep'])) {
             return validationErr(`${methodName} does not support search queries, path, mode, or keep. It returns all tags.`, 'Remove these parameters.')
@@ -288,18 +293,19 @@ function applyEntryLinkRecentTagInterceptions(
 
 function applyAuditMergeTestGetByIdInterceptions(
     methodName: string,
-    args: unknown[]
+    args: unknown[],
+    alreadyCloned = false
 ): { args: unknown[] } | { error: Record<string, unknown> } {
     if (args.length !== 1 || !isRecord(args[0])) return { args }
     if (TEST_TOOL_METHODS.has(methodName)) {
-        const obj = { ...args[0] }
+        const obj = alreadyCloned ? args[0] : { ...args[0] }
         args[0] = obj
         remapKeys(obj, ['text', 'description'], 'message')
         if (methodName === 'test_error_handling' || methodName === 'testErrorHandling') {
             remapKeys(obj, ['type'], 'error_type')
         }
     } else if (MERGE_TAG_METHODS.has(methodName)) {
-        const obj = { ...args[0] }
+        const obj = alreadyCloned ? args[0] : { ...args[0] }
         args[0] = obj
         if (obj['source_tags'] !== undefined && obj['source_tag'] === undefined) {
             if (Array.isArray(obj['source_tags'])) {
@@ -324,7 +330,7 @@ function applyAuditMergeTestGetByIdInterceptions(
             )
         }
     } else if (methodName === 'search_audit_log' || methodName === 'searchAuditLog') {
-        const obj = { ...args[0] }
+        const obj = alreadyCloned ? args[0] : { ...args[0] }
         args[0] = obj
         remapKeys(obj, ['keep'], 'limit')
         remapKeys(obj, ['tool', 'action'], 'tool_name')
@@ -338,7 +344,7 @@ function applyAuditMergeTestGetByIdInterceptions(
             }
         }
     } else if (GET_ENTRY_BY_ID_METHODS.has(methodName)) {
-        const obj = { ...args[0] }
+        const obj = alreadyCloned ? args[0] : { ...args[0] }
         args[0] = obj
         if (obj['entry_id'] === undefined && obj['entryId'] === undefined && obj['id'] === undefined && typeof obj['uri'] === 'string') {
             const match = /^memory:\/\/(?:entries|entry)\/([1-9]\d*)$/i.exec(obj['uri'].trim())
@@ -406,11 +412,12 @@ function applyAuthorAliasInterception(methodName: string, obj: Record<string, un
 
 function applyTeamMemberAndAliasInterceptions(
     methodName: string,
-    args: unknown[]
+    args: unknown[],
+    alreadyCloned = false
 ): { args: unknown[] } {
     if (args.length !== 1 || !isRecord(args[0])) return { args }
     if (TEAM_MEMBER_METHODS.has(methodName)) {
-        const obj = { ...args[0] }
+        const obj = alreadyCloned ? args[0] : { ...args[0] }
         args[0] = obj
         remapKeys(
             obj,
@@ -419,7 +426,7 @@ function applyTeamMemberAndAliasInterceptions(
         )
         remapKeys(obj, ['keep', 'mode', 'type', 'level', 'permission'], 'role')
     } else if (TEAM_ALIAS_METHODS.has(methodName)) {
-        const obj = { ...args[0] }
+        const obj = alreadyCloned ? args[0] : { ...args[0] }
         args[0] = obj
         applyAuthorAliasInterception(methodName, obj)
     }
@@ -428,11 +435,12 @@ function applyTeamMemberAndAliasInterceptions(
 
 function applyMiscToolInterceptions(
     methodName: string,
-    args: unknown[]
+    args: unknown[],
+    alreadyCloned = false
 ): { args: unknown[] } | { error: Record<string, unknown> } {
-    const firstRes = applyEntryLinkRecentTagInterceptions(methodName, args)
+    const firstRes = applyEntryLinkRecentTagInterceptions(methodName, args, alreadyCloned)
     if ('error' in firstRes) return firstRes
-    const secondRes = applyAuditMergeTestGetByIdInterceptions(methodName, firstRes.args)
+    const secondRes = applyAuditMergeTestGetByIdInterceptions(methodName, firstRes.args, alreadyCloned)
     if ('error' in secondRes) return secondRes
-    return applyTeamMemberAndAliasInterceptions(methodName, secondRes.args)
+    return applyTeamMemberAndAliasInterceptions(methodName, secondRes.args, alreadyCloned)
 }

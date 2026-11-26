@@ -2,7 +2,6 @@ import { type Command } from 'commander'
 import * as path from 'node:path'
 import * as fs from 'node:fs'
 
-import { DatabaseAdapterFactory } from '../../database/adapter-factory.js'
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import type { ServerOptions } from '../../server/mcp-server/types.js'
 import { ConfigResolver } from '../../utils/config-resolver.js'
@@ -24,6 +23,7 @@ import { dumpConfigAndExit } from '../dump-config.js'
 import { formatCliError } from './cli-output.js'
 import {
     extractStoredProjectRegistry,
+    loadAndValidateProjectRegistry,
     resolveProjectConfigPath,
     syncCliTopLevelDefaults,
     withIsolatedProjectConfigEnv,
@@ -105,10 +105,7 @@ function buildValidatedProjectServerOptions(
     command: Command
 ): ServerOptions | undefined {
     return withIsolatedProjectConfigEnv(options, (cliConfigPath) => {
-        const existingCliConfig =
-            cliConfigPath !== undefined && fs.existsSync(path.resolve(cliConfigPath))
-                ? cliConfigPath
-                : undefined
+        const existingCliConfig = cliConfigPath !== undefined && fs.existsSync(path.resolve(cliConfigPath)) ? cliConfigPath : undefined
 
         let resolver: ConfigResolver
         try {
@@ -163,26 +160,7 @@ function validateAndRegisterProjectEntry(
     }
 
     const config = loadConfig(options)
-    const rawRegistry = config['projectRegistry']
-    if (rawRegistry !== undefined && !isRecord(rawRegistry)) {
-        process.stderr.write('Invalid project registry entry: expected an object\n')
-        process.exit(1)
-    }
-    const registry = extractStoredProjectRegistry(rawRegistry)
-    if (
-        rawRegistry !== undefined &&
-        Object.keys(rawRegistry).length !== Object.keys(registry).length
-    ) {
-        try {
-            validateProjectRegistryObject(rawRegistry)
-        } catch (e: unknown) {
-            process.stderr.write(
-                `Invalid project registry entry: ${e instanceof Error ? e.message : String(e)}\n`
-            )
-            process.exit(1)
-        }
-    }
-    config['projectRegistry'] = registry
+    const registry = loadAndValidateProjectRegistry(config)
     const keyConflict = findCaseInsensitiveKeyConflict(registry, name)
     if (keyConflict !== undefined) {
         process.stderr.write(`Project '${keyConflict}' already exists (conflicts with '${name}').\n`)
@@ -232,6 +210,7 @@ async function createProjectInitEntry(
 ): Promise<void> {
     let db: IDatabaseAdapter | undefined
     try {
+        const { DatabaseAdapterFactory } = await import('../../database/adapter-factory.js')
         db = await DatabaseAdapterFactory.create(serverOptions.dbPath, serverOptions)
         await db.initialize()
 

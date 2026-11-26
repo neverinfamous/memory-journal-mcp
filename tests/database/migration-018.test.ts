@@ -18,9 +18,9 @@ describe('Migration 018: composite project index and duplicate index pruning', (
             expect(names.has('idx_entry_tags_tag_entry')).toBe(true)
             expect(names.has('idx_entry_tags_tag')).toBe(false)
             expect(names.has('idx_team_members_author')).toBe(false)
-            // Preserve implicit covering and unscoped indexes
+            // Preserve implicit covering index (Migration 027 later pruned shadowed idx_memory_journal_active_timestamp)
             expect(names.has('idx_memory_journal_deleted')).toBe(true)
-            expect(names.has('idx_memory_journal_active_timestamp')).toBe(true)
+            expect(names.has('idx_memory_journal_active_timestamp')).toBe(false)
 
             expect(() => Migration018AddProjectAndPruneDuplicateIndexes.up(db)).not.toThrow()
         } finally {

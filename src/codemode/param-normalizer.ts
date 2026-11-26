@@ -22,14 +22,18 @@ export function applyArgInterceptions(
     const genericRes = applyGenericInterceptions(methodName, args)
     if ('error' in genericRes) return genericRes
     let currentArgs = genericRes.args
+    const alreadyCloned = currentArgs.length === 1 && isRecord(currentArgs[0])
 
     // 2. Domain-specific tool hallucinations (update_configuration, IO, vector, deleted, analytics, GitHub, backup, etc.)
-    const domainRes = applyDomainToolInterceptions(methodName, currentArgs)
+    const domainRes = applyDomainToolInterceptions(methodName, currentArgs, { alreadyCloned })
     if ('error' in domainRes) return domainRes
     currentArgs = domainRes.args
 
     // 3. Entry creation/update, single-ID, batch, search, and session-summary healing
-    const entrySearchRes = applyEntryAndSearchInterceptions(methodName, currentArgs, options)
+    const entrySearchRes = applyEntryAndSearchInterceptions(methodName, currentArgs, {
+        ...options,
+        alreadyCloned: alreadyCloned && currentArgs.length === 1 && isRecord(currentArgs[0]),
+    })
     if ('error' in entrySearchRes) return entrySearchRes
 
     return entrySearchRes

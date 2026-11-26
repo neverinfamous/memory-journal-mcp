@@ -31,7 +31,9 @@ export async function writeMetricsSnapshotFile(filePath: string, state: string):
         await fs.mkdir(dirname(filePath), { recursive: true, mode: 0o700 })
         await fs.writeFile(tmpPath, state, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
         wroteTemp = true
-        await fs.chmod(tmpPath, 0o600)
+        if (process.platform !== 'win32') {
+            await fs.chmod(tmpPath, 0o600)
+        }
         await fs.rename(tmpPath, filePath)
     } catch (error) {
         if (wroteTemp) {

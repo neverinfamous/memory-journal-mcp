@@ -107,8 +107,36 @@ async function collectGitHubBriefingData(
     owner: string,
     repo: string,
     config: BriefingConfig
-): ReturnType<typeof unpackGitHubFetches> extends infer R ? Promise<R> : never {
+): Promise<
+    (ReturnType<typeof unpackGitHubFetches> extends infer R ? R : never) & {
+        activePr: BriefingGitHub['activePr']
+    }
+> {
+    const ciStatusPromise = fetchCiStatus(repoGithub, owner, repo, config)
     const issuesAndPrsPromise = fetchIssuesAndPrs(repoGithub, owner, repo, config)
+    const localGitStatusPromise = repoGithub.getLocalGitStatus(
+        config.issueCount <= 0 ? { includeResolvedIssues: false } : undefined
+    )
+    const includePrs = config.prCount > 0 || config.prStatusBreakdown
+    const includeCi = config.workflowCount > 0 || config.workflowStatusBreakdown
+    const activePrPromise: Promise<BriefingGitHub['activePr']> = includePrs
+        ? Promise.allSettled([issuesAndPrsPromise, localGitStatusPromise, ciStatusPromise]).then(
+              ([ipRes, gitRes, ciRes]) => {
+                  const allPrs = ipRes.status === 'fulfilled' ? ipRes.value.allPrs : undefined
+                  const localBranch =
+                      gitRes.status === 'fulfilled' && 'branch' in gitRes.value
+                          ? gitRes.value.branch
+                          : undefined
+                  const prefetchedRuns = ciRes.status === 'fulfilled' ? ciRes.value.runs : undefined
+                  return loadActivePr(repoGithub, owner, repo, allPrs, localBranch, {
+                      includeCopilot: config.copilotReviews,
+                      includeCi,
+                      ...(prefetchedRuns !== undefined ? { prefetchedRuns } : {}),
+                  })
+              }
+          )
+        : Promise.resolve(undefined)
+
     const [
         ciStatusResult,
         issuesAndPrsResult,
@@ -116,8 +144,9 @@ async function collectGitHubBriefingData(
         insightsResult,
         copilotReviewsResult,
         localGitStatusResult,
+        activePrResult,
     ] = await Promise.allSettled([
-        fetchCiStatus(repoGithub, owner, repo, config),
+        ciStatusPromise,
         issuesAndPrsPromise,
         fetchMilestones(repoGithub, owner, repo, config.milestoneCount ?? 3),
         config.insights !== false
@@ -133,11 +162,10 @@ async function collectGitHubBriefingData(
                       : undefined
               )
             : Promise.resolve(undefined),
-        repoGithub.getLocalGitStatus(
-            config.issueCount <= 0 ? { includeResolvedIssues: false } : undefined
-        ),
+        localGitStatusPromise,
+        activePrPromise,
     ])
-    return unpackGitHubFetches({
+    const unpacked = unpackGitHubFetches({
         ciStatusResult,
         issuesAndPrsResult,
         milestonesResult,
@@ -145,6 +173,10 @@ async function collectGitHubBriefingData(
         copilotReviewsResult,
         localGitStatusResult,
     })
+    return {
+        ...unpacked,
+        activePr: activePrResult.status === 'fulfilled' ? activePrResult.value : undefined,
+    }
 }
 
 /**
@@ -163,28 +195,13 @@ export async function buildGitHubSection(
         const resolved = await resolveBriefingRepo(github, config, targetRepo, runtime)
         if (!resolved) return null
         const { owner, repo, github: repoGithub } = resolved
-        const unpacked = await collectGitHubBriefingData(repoGithub, owner, repo, config)
+        const { activePr, ...unpacked } = await collectGitHubBriefingData(
+            repoGithub,
+            owner,
+            repo,
+            config
+        )
         const issues = hideResolvedIssues(unpacked.issuesAndPrs, unpacked.localGitStatus.resolvedIssues)
-        const localBranch =
-            'branch' in unpacked.localGitStatus ? unpacked.localGitStatus.branch : undefined
-        const includePrs = config.prCount > 0 || config.prStatusBreakdown
-        const includeCi = config.workflowCount > 0 || config.workflowStatusBreakdown
-        const activePr = includePrs
-            ? await loadActivePr(
-                  repoGithub,
-                  owner,
-                  repo,
-                  unpacked.issuesAndPrs.allPrs,
-                  localBranch,
-                  {
-                      includeCopilot: config.copilotReviews,
-                      includeCi,
-                      ...(unpacked.ciStatus.runs !== undefined
-                          ? { prefetchedRuns: unpacked.ciStatus.runs }
-                          : {}),
-                  },
-              )
-            : undefined
         return assembleBriefingGitHub({
             owner,
             repo,

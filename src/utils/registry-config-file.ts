@@ -125,7 +125,9 @@ export function writeProjectRegistryFile(configPath: string, config: Record<stri
     try {
         fs.writeFileSync(tmpPath, serialized, { encoding: 'utf-8', flag: 'wx', mode: 0o600 })
         wroteTemp = true
-        fs.chmodSync(tmpPath, 0o600)
+        if (process.platform !== 'win32') {
+            fs.chmodSync(tmpPath, 0o600)
+        }
         registryFileCache.delete(resolved)
         fs.renameSync(tmpPath, resolved)
         try {

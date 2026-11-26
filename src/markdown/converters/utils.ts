@@ -102,7 +102,8 @@ export function transformOutsideCodeFences(
     transform: (segment: string) => string
 ): string {
     const cleanMarkdown = markdown.charCodeAt(0) === 0xfeff ? markdown.slice(1) : markdown
-    const lines = cleanMarkdown.replace(/\r\n?/g, '\n').split('\n')
+    const normalized = cleanMarkdown.includes('\r') ? cleanMarkdown.replace(/\r\n?/g, '\n') : cleanMarkdown
+    const lines = normalized.split('\n')
     const out: string[] = []
     let proseLines: string[] = []
     let activeFenceChar: string | null = null

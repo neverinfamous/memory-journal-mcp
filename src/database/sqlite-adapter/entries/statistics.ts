@@ -299,18 +299,17 @@ function buildProjectBreakdown(
         )
         .all(...dateParams)
 
-    return projRows.map((r) => {
-        let name: string | undefined = undefined
-
-        // 1. Try to resolve from config registry by matching project_number
-        if (context.config?.projectRegistry) {
-            for (const [key, val] of Object.entries(context.config.projectRegistry)) {
-                if (val.project_number === r.project_number) {
-                    name = key
-                    break
-                }
+    const registryNameByProject = new Map<number, string>()
+    if (context.config?.projectRegistry) {
+        for (const [key, val] of Object.entries(context.config.projectRegistry)) {
+            if (val.project_number !== undefined && !registryNameByProject.has(val.project_number)) {
+                registryNameByProject.set(val.project_number, key)
             }
         }
+    }
+
+    return projRows.map((r) => {
+        let name: string | undefined = registryNameByProject.get(r.project_number)
 
         // 2. Fallback to URL parsing if not found in config
         if (!name) {

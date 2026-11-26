@@ -266,29 +266,16 @@ export function syncLiveHandlerConfig(
     }
     const nextFullAccess = liveConfig.codemodeInternalFullAccess ?? options.codemodeInternalFullAccess
     if (target.codemodeInternalFullAccess !== nextFullAccess) {
-        if (nextFullAccess !== undefined) target.codemodeInternalFullAccess = nextFullAccess
-        else if ('codemodeInternalFullAccess' in target) delete target.codemodeInternalFullAccess
+        target.codemodeInternalFullAccess = nextFullAccess
     }
     if (target.defaultProjectNumber !== liveBriefing.defaultProjectNumber) {
-        if (liveBriefing.defaultProjectNumber !== undefined) {
-            target.defaultProjectNumber = liveBriefing.defaultProjectNumber
-        } else if ('defaultProjectNumber' in target) {
-            delete target.defaultProjectNumber
-        }
+        target.defaultProjectNumber = liveBriefing.defaultProjectNumber
     }
     if (target.defaultWorkspaceId !== liveBriefing.defaultWorkspaceId) {
-        if (liveBriefing.defaultWorkspaceId !== undefined) {
-            target.defaultWorkspaceId = liveBriefing.defaultWorkspaceId
-        } else if ('defaultWorkspaceId' in target) {
-            delete target.defaultWorkspaceId
-        }
+        target.defaultWorkspaceId = liveBriefing.defaultWorkspaceId
     }
     if (target.projectRegistry !== liveBriefing.projectRegistry) {
-        if (liveBriefing.projectRegistry !== undefined) {
-            target.projectRegistry = liveBriefing.projectRegistry
-        } else if ('projectRegistry' in target) {
-            delete target.projectRegistry
-        }
+        target.projectRegistry = liveBriefing.projectRegistry
     }
 }
 

@@ -24,6 +24,7 @@ import { Migration023AddProjectRecentIndex } from './023-add-project-recent-inde
 import { Migration024PruneLegacyJournalIndexes } from './024-prune-legacy-journal-indexes.js'
 import { Migration025PruneWorkspaceSingleIndex } from './025-prune-workspace-single-index.js'
 import { Migration026OptimizeRelationshipsCreatedAtIndex } from './026-optimize-relationships-created-at-index.js'
+import { Migration027OptimizeTimestampIndexes } from './027-optimize-timestamp-indexes.js'
 import type { Migration } from './migration.js'
 
 export const MIGRATIONS: Migration[] = [
@@ -53,4 +54,5 @@ export const MIGRATIONS: Migration[] = [
     Migration024PruneLegacyJournalIndexes,
     Migration025PruneWorkspaceSingleIndex,
     Migration026OptimizeRelationshipsCreatedAtIndex,
+    Migration027OptimizeTimestampIndexes,
 ]

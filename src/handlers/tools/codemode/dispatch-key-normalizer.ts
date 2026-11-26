@@ -26,6 +26,13 @@ function hasDefinedKey(obj: Record<string, unknown>, keys: readonly string[]): b
     return keys.some((key) => Object.hasOwn(obj, key) && obj[key] !== undefined)
 }
 
+function hasNestedObject(obj: Record<string, unknown>): boolean {
+    for (const v of Object.values(obj)) {
+        if (typeof v === 'object' && v !== null) return true
+    }
+    return false
+}
+
 /**
  * Recursively converts camelCase keys to snake_case.
  * [INVARIANT] `id -> entry_id` / `ids -> entry_ids` aliasing applies only to top-level keys
@@ -36,23 +43,34 @@ export function deepCamelToSnake(
     obj: unknown,
     depth = 0,
     acceptsKey?: (key: string) => boolean,
-    memo = new WeakMap<object, unknown>()
+    memo?: WeakMap<object, unknown>
 ): unknown {
     if (depth > 12) return obj
     if (Array.isArray(obj)) {
-        if (depth > 0 && memo.has(obj)) return memo.get(obj)
+        if (memo?.has(obj)) return memo.get(obj)
+        const activeMemo =
+            memo ??
+            (depth > 0 || obj.some((item) => typeof item === 'object' && item !== null)
+                ? new WeakMap<object, unknown>()
+                : undefined)
         const mapped: unknown[] = []
-        if (depth > 0) memo.set(obj, mapped)
+        if (activeMemo !== undefined) activeMemo.set(obj, mapped)
         for (const item of obj) {
-            mapped.push(deepCamelToSnake(item, depth + 1, undefined, memo))
+            mapped.push(
+                typeof item === 'object' && item !== null
+                    ? deepCamelToSnake(item, depth + 1, undefined, activeMemo)
+                    : item
+            )
         }
         return mapped
     }
     if (!isRecord(obj)) return obj
-    if (depth > 0 && memo.has(obj)) return memo.get(obj)
+    if (memo?.has(obj)) return memo.get(obj)
 
+    const activeMemo =
+        memo ?? (depth > 0 || hasNestedObject(obj) ? new WeakMap<object, unknown>() : undefined)
     const newObj: Record<string, unknown> = {}
-    if (depth > 0) memo.set(obj, newObj)
+    if (activeMemo !== undefined) activeMemo.set(obj, newObj)
     const canAlias = (alias: string): boolean => depth === 0 && !(acceptsKey?.(alias) ?? false)
 
     for (const [k, v] of Object.entries(obj)) {
@@ -70,7 +88,7 @@ export function deepCamelToSnake(
         }
         if (depth === 0 && !CANONICAL_SNAKE_SCOPE_KEYS.has(k) && (acceptsKey?.(k) ?? false)) {
             if (v === undefined && Object.hasOwn(newObj, k) && newObj[k] !== undefined) continue
-            newObj[k] = deepCamelToSnake(v, depth + 1, undefined, memo)
+            newObj[k] = typeof v === 'object' && v !== null ? deepCamelToSnake(v, depth + 1, undefined, activeMemo) : v
             continue
         }
         const snakeKey = toSnakeCaseKey(k)
@@ -79,14 +97,14 @@ export function deepCamelToSnake(
             if (v === undefined && Object.hasOwn(newObj, 'entry_id') && newObj['entry_id'] !== undefined) {
                 continue
             }
-            newObj['entry_id'] = deepCamelToSnake(v, depth + 1, undefined, memo)
+            newObj['entry_id'] = typeof v === 'object' && v !== null ? deepCamelToSnake(v, depth + 1, undefined, activeMemo) : v
             continue
         }
         if (snakeKey === 'ids' && !hasDefinedKey(obj, ['entry_ids', 'entryIds']) && canAlias('ids')) {
             if (v === undefined && Object.hasOwn(newObj, 'entry_ids') && newObj['entry_ids'] !== undefined) {
                 continue
             }
-            const vSnake = deepCamelToSnake(v, depth + 1, undefined, memo)
+            const vSnake = typeof v === 'object' && v !== null ? deepCamelToSnake(v, depth + 1, undefined, activeMemo) : v
             newObj['entry_ids'] = Array.isArray(vSnake) ? vSnake : [vSnake]
             continue
         }
@@ -96,7 +114,7 @@ export function deepCamelToSnake(
         if (v === undefined && Object.hasOwn(newObj, snakeKey) && newObj[snakeKey] !== undefined) {
             continue
         }
-        newObj[snakeKey] = deepCamelToSnake(v, depth + 1, undefined, memo)
+        newObj[snakeKey] = typeof v === 'object' && v !== null ? deepCamelToSnake(v, depth + 1, undefined, activeMemo) : v
     }
     return newObj
 }
