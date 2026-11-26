@@ -73,43 +73,58 @@ function storeCachedVocabulary(
 }
 
 /**
- * Builds a vocabulary for fuzzy matching consisting of tag names and entry types (cached for 5s per DB/workspace).
+ * Builds a vocabulary for fuzzy matching consisting of tag names and entry types (cached for 5s per DB/workspace/project).
  */
-export function buildVocabulary(db: Database, workspaceId?: string): string[] {
+export function buildVocabulary(
+    db: Database,
+    workspaceId?: string,
+    projectNumber?: number
+): string[] {
     const scopeId = effectiveWorkspace(workspaceId)
+    if (projectNumber !== undefined && (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)) {
+        return []
+    }
+    const cacheKey = projectNumber !== undefined ? `${scopeId}\0p:${String(projectNumber)}` : scopeId
     const now = Date.now()
     const byWs = vocabCache.get(db)
-    const cached = byWs?.get(scopeId)
+    const cached = byWs?.get(cacheKey)
     if (cached && cached.expiresAt > now) {
         if (byWs !== undefined) {
-            byWs.delete(scopeId)
-            byWs.set(scopeId, cached)
+            byWs.delete(cacheKey)
+            byWs.set(cacheKey, cached)
         }
         return cached.vocab
     }
 
     const vocab = new Set<string>()
     const scoped = scopeId !== '*'
+    const tagConditions = ['mj.deleted_at IS NULL']
+    const tagParams: unknown[] = []
+    const typeConditions = ['entry_type IS NOT NULL', 'deleted_at IS NULL']
+    const typeParams: unknown[] = []
+    if (scoped) {
+        tagConditions.push('mj.workspace_id = ?')
+        tagParams.push(scopeId)
+        typeConditions.push('workspace_id = ?')
+        typeParams.push(scopeId)
+    }
+    if (projectNumber !== undefined) {
+        tagConditions.push('mj.project_number = ?')
+        tagParams.push(projectNumber)
+        typeConditions.push('project_number = ?')
+        typeParams.push(projectNumber)
+    }
 
     // Get tag names
     try {
-        const tags = scoped
-            ? db
-                  .prepare<unknown[], { name: string }>(
-                      `SELECT DISTINCT t.name FROM tags t
-                       JOIN entry_tags et ON et.tag_id = t.id
-                       JOIN memory_journal mj ON mj.id = et.entry_id
-                       WHERE mj.workspace_id = ? AND mj.deleted_at IS NULL`
-                  )
-                  .all(scopeId)
-            : db
-                  .prepare<unknown[], { name: string }>(
-                      `SELECT DISTINCT t.name FROM tags t
-                       INNER JOIN entry_tags et ON et.tag_id = t.id
-                       INNER JOIN memory_journal mj ON mj.id = et.entry_id
-                       WHERE mj.deleted_at IS NULL`
-                  )
-                  .all()
+        const tags = db
+            .prepare<unknown[], { name: string }>(
+                `SELECT DISTINCT t.name FROM tags t
+                 JOIN entry_tags et ON et.tag_id = t.id
+                 JOIN memory_journal mj ON mj.id = et.entry_id
+                 WHERE ${tagConditions.join(' AND ')}`
+            )
+            .all(...tagParams)
         for (const tag of tags) {
             vocab.add(tag.name.toLowerCase())
         }
@@ -119,17 +134,11 @@ export function buildVocabulary(db: Database, workspaceId?: string): string[] {
 
     // Get all distinct entry types
     try {
-        const types = scoped
-            ? db
-                  .prepare<unknown[], { entry_type: string }>(
-                      'SELECT DISTINCT entry_type FROM memory_journal WHERE entry_type IS NOT NULL AND workspace_id = ? AND deleted_at IS NULL'
-                  )
-                  .all(scopeId)
-            : db
-                  .prepare<unknown[], { entry_type: string }>(
-                      'SELECT DISTINCT entry_type FROM memory_journal WHERE entry_type IS NOT NULL AND deleted_at IS NULL'
-                  )
-                  .all()
+        const types = db
+            .prepare<unknown[], { entry_type: string }>(
+                `SELECT DISTINCT entry_type FROM memory_journal WHERE ${typeConditions.join(' AND ')}`
+            )
+            .all(...typeParams)
         for (const type of types) {
             vocab.add(type.entry_type.toLowerCase())
         }
@@ -138,7 +147,7 @@ export function buildVocabulary(db: Database, workspaceId?: string): string[] {
     }
 
     const result = Array.from(vocab)
-    storeCachedVocabulary(db, scopeId, now, result)
+    storeCachedVocabulary(db, cacheKey, now, result)
     return result
 }
 

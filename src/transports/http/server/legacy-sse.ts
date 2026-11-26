@@ -35,17 +35,19 @@ export class LegacySSEServerTransport implements Transport {
     }
 
     close(): Promise<void> {
+        const res = this.res
+        const detach = this.detachStreamListeners
+        const onclose = this.onclose
+        this.res = null
+        this.detachStreamListeners = undefined
+        this.onerror = undefined
+        this.onclose = undefined
+        detach?.()
         try {
-            if (this.res) {
-                this.res.end()
+            if (res && !res.writableEnded && !res.destroyed) {
+                res.end()
             }
         } finally {
-            this.detachStreamListeners?.()
-            this.detachStreamListeners = undefined
-            this.res = null
-            this.onerror = undefined
-            const onclose = this.onclose
-            this.onclose = undefined
             onclose?.()
         }
         return Promise.resolve()

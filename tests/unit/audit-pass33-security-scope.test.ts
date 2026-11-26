@@ -261,7 +261,7 @@ describe('Pass 33 High-Severity Security & Scope Regressions (H1-H13)', () => {
             teamDb.createEntry({ content: 'repo-b secret', workspaceId: 'repo-b', projectNumber: 22 })
             teamDb.addTeamMember('bootstrap-admin', 'admin')
             teamDb.addAuthorAlias('bobby', 'repo-a-member', 'admin', 'repo-a')
-            teamDb.addTeamMember('repo-a-member', 'member')
+            teamDb.addTeamMember('repo-a-member', 'admin')
 
             const cfg: ToolContext['config'] = {
                 defaultWorkspaceId: 'repo-b',

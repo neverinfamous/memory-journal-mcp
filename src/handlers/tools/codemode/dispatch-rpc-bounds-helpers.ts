@@ -5,7 +5,7 @@
 import type { ToolContext } from '../../../types/index.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
-import { findCanonicalRegistryKey } from '../../../utils/workspace-registry-match.js'
+import { findCanonicalRegistryKey, sameWorkspaceScope } from '../../../utils/workspace-registry-match.js'
 import { assertSafeDirectoryPath, PathTraversalError } from '../../../utils/security-utils.js'
 
 export type RegistryMap = NonNullable<ToolContext['config']>['projectRegistry']
@@ -46,9 +46,7 @@ export function workspacesConflict(
     pinnedWs: string,
     registry: RegistryMap
 ): boolean {
-    const canonExplicit = findCanonicalRegistryKey(explicitWs, registry) ?? explicitWs
-    const canonPinned = findCanonicalRegistryKey(pinnedWs, registry) ?? pinnedWs
-    return canonExplicit.toLowerCase() !== canonPinned.toLowerCase()
+    return !sameWorkspaceScope(explicitWs, pinnedWs, registry)
 }
 
 export function resolveRegistryEntryProject(

@@ -406,6 +406,11 @@ export function buildAllowedHostHeaders(
                 `Invalid publicOrigin '${trimmedOrigin}': expected a valid http:// or https:// URL with a non-empty hostname.`
             )
         }
+        if (parsed.username !== '' || parsed.password !== '') {
+            throw new Error(
+                `Invalid publicOrigin '${trimmedOrigin}': embedded credentials are not allowed.`
+            )
+        }
         allowed.add(parsed.hostname.toLowerCase())
         if (parsed.host !== '') allowed.add(parsed.host.toLowerCase())
     }

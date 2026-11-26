@@ -144,7 +144,7 @@ function applyFuzzyFallback(
       })
     | undefined {
     if (result.entries.length !== 0 || options?.fuzzy_match !== true) return undefined
-    const vocab = buildVocabulary(db, effectiveWorkspace(options.workspaceId))
+    const vocab = buildVocabulary(db, effectiveWorkspace(options.workspaceId), options.projectNumber)
     const fuzzyRes = expandFuzzyQuery(queryStr, vocab, options.auto_correct)
     if (fuzzyRes.corrected && fuzzyRes.expanded !== queryStr && fuzzyRes.expanded.length <= 500) {
         const correctedResult = searchEntries(context, fuzzyRes.expanded, {

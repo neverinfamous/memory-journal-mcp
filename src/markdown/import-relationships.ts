@@ -72,10 +72,7 @@ export function linkImportedRelationships(
         if (
             targetExists === null ||
             targetExists === undefined ||
-            (projectNumber !== undefined &&
-                targetExists.projectNumber !== null &&
-                targetExists.projectNumber !== undefined &&
-                targetExists.projectNumber !== projectNumber)
+            (projectNumber !== undefined && (targetExists.projectNumber ?? null) !== projectNumber)
         ) {
             missingTargetsSet.add(targetId)
             continue
@@ -220,12 +217,7 @@ function isDryRunProjectMismatch(
     pendingProject: number | undefined,
     targetProject: number | null | undefined
 ): boolean {
-    return (
-        pendingProject !== undefined &&
-        targetProject !== null &&
-        targetProject !== undefined &&
-        targetProject !== pendingProject
-    )
+    return pendingProject !== undefined && (targetProject ?? null) !== pendingProject
 }
 
 function evaluateDryRunPendingItem(

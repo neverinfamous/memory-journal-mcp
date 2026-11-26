@@ -405,3 +405,25 @@ export function alignedProjectFilter(
         ? paired.projectNumber
         : requested
 }
+
+/**
+ * [INVARIANT] Registered-only case folding for tenant/workspace scope comparisons:
+ * `'default'` and registered registry keys fold case-insensitively; unregistered
+ * non-`'default'` workspace IDs must match exact case-sensitively to align with SQLite `BINARY` collation.
+ */
+export function sameWorkspaceScope(
+    a: string,
+    b: string,
+    registry?: Record<string, RegistryEntry | undefined>
+): boolean {
+    const ta = a.trim()
+    const tb = b.trim()
+    if (ta.toLowerCase() === 'default' && tb.toLowerCase() === 'default') return true
+    const regA = findCanonicalRegistryKey(ta, registry)
+    const regB = findCanonicalRegistryKey(tb, registry)
+    if (regA !== undefined && regB !== undefined) {
+        return regA.toLowerCase() === regB.toLowerCase()
+    }
+    if (regA !== undefined || regB !== undefined) return false
+    return ta === tb
+}

@@ -4,6 +4,7 @@
  * Worker-thread safe (no host DB, config-file, or external npm imports).
  */
 
+import { types as utilTypes } from 'node:util'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { isPlainRecord } from './nested-exec-validation.js'
 
@@ -88,6 +89,29 @@ function snapshotPlainRecord(
     }
 }
 
+function guardBinaryOrBoxedSnapshotValue(
+    val: object,
+    budget: SnapshotBudget
+): { handled: boolean; unboxed?: unknown } {
+    if (ArrayBuffer.isView(val) || val instanceof ArrayBuffer) {
+        if (val.byteLength > budget.remainingBytes || val.byteLength > budget.remaining) {
+            throw new Error('Nested executeCode argument exceeds snapshot bounds')
+        }
+        throw new Error('Nested executeCode argument does not support binary buffers')
+    }
+    if (utilTypes.isBoxedPrimitive(val)) {
+        const prim = val.valueOf()
+        if (typeof prim === 'string') {
+            budget.remainingBytes -= Buffer.byteLength(prim, 'utf8')
+            if (budget.remainingBytes < 0) {
+                throw new Error('Nested executeCode argument exceeds snapshot byte limit')
+            }
+        }
+        return { handled: true, unboxed: prim }
+    }
+    return { handled: false }
+}
+
 function snapshotUntrustedValue(
     val: unknown,
     depth: number,
@@ -105,6 +129,8 @@ function snapshotUntrustedValue(
     if (depth >= MAX_SNAPSHOT_DEPTH || budget.remaining <= 0) {
         throw new Error('Nested executeCode argument exceeds snapshot bounds')
     }
+    const special = guardBinaryOrBoxedSnapshotValue(val, budget)
+    if (special.handled) return special.unboxed
     if (active.has(val)) {
         throw new Error('Nested executeCode argument contains circular references')
     }
@@ -138,6 +164,13 @@ function snapshotUntrustedArg(arg: unknown): {
             throw new Error('Nested executeCode argument exceeds snapshot byte limit')
         }
         return { safeArg: arg, argRec: undefined }
+    }
+    if (arg !== null && typeof arg === 'object') {
+        const special = guardBinaryOrBoxedSnapshotValue(arg, {
+            remaining: MAX_SNAPSHOT_NODES,
+            remainingBytes: MAX_SNAPSHOT_BYTES,
+        })
+        if (special.handled) return { safeArg: special.unboxed, argRec: undefined }
     }
     if (!isPlainRecord(arg)) return { safeArg: arg, argRec: undefined }
     const snap = snapshotPlainRecord(

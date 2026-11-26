@@ -227,7 +227,12 @@ function retainOverlappingAtoms(atoms: readonly string[], token: string): string
     return atoms.filter((atom) => !areAtomsProvablyDisjoint(atom, token))
 }
 
-function groupPrefixSkipLength(pattern: string, idx: number): { skip: number; zeroWidth: boolean } {
+const MODIFIER_GROUP_PREFIX_RE = /^\(\?(?:[ims]+(?:-[ims]+)?|-[ims]+):/
+
+function groupPrefixSkipLength(
+    pattern: string,
+    idx: number
+): { skip: number; zeroWidth: boolean; unknownPrefix?: boolean } {
     if (pattern[idx + 1] !== '?') return { skip: 1, zeroWidth: false }
     if (pattern.startsWith('(?<=', idx) || pattern.startsWith('(?<!', idx)) return { skip: 4, zeroWidth: true }
     if (pattern.startsWith('(?!', idx) || pattern.startsWith('(?=', idx)) return { skip: 3, zeroWidth: true }
@@ -241,7 +246,11 @@ function groupPrefixSkipLength(pattern: string, idx: number): { skip: number; ze
             }
         }
     }
-    return { skip: 1, zeroWidth: false }
+    const modMatch = MODIFIER_GROUP_PREFIX_RE.exec(pattern.slice(idx))
+    if (modMatch !== null) {
+        return { skip: modMatch[0].length, zeroWidth: false }
+    }
+    return { skip: 1, zeroWidth: false, unknownPrefix: true }
 }
 
 interface QuantScannerState {
@@ -307,6 +316,7 @@ function hasUnsafeUngroupedQuantifiers(pattern: string): boolean {
         if (ch === '^' || ch === '$') { state.prevQuantAtoms = []; i++; continue }
         if (ch === '(') {
             const prefix = groupPrefixSkipLength(pattern, i)
+            if (prefix.unknownPrefix === true) return true
             state.groupStack.push({
                 entryPrev: state.prevQuantAtoms, hasAlternation: false, zeroWidth: prefix.zeroWidth,
                 singleAtom: null, tokenCount: 0, hasInnerQuant: false, branchEnds: [],

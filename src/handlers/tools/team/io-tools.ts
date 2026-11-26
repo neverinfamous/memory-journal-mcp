@@ -286,10 +286,9 @@ export function getTeamIoTools(context: ToolContext): ToolDefinition[] {
         {
             name: 'team_export_markdown',
             title: 'Team Export to Markdown',
-            description:
-                'Export team journal entries as individual frontmattered Markdown files (.md). ' +
-                'Includes author field in frontmatter. Files can be re-imported via team_import_markdown.',
+            description: 'Export team journal entries as individual frontmattered Markdown files (.md). Includes author field in frontmatter. Files can be re-imported via team_import_markdown.',
             group: 'team',
+            capabilities: { requiresAdminScope: true },
             inputSchema: TeamExportMarkdownSchemaMcp,
             outputSchema: TeamExportMarkdownOutputSchema,
             annotations: {

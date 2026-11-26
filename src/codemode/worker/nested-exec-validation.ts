@@ -4,6 +4,7 @@
  */
 
 import type { ProjectRegistryEntry } from '../../types/index.js'
+import { sameWorkspaceScope } from '../../utils/workspace-registry-match.js'
 import { readProjectRegistryPayload } from '../normalizers/generic-field-aliases.js'
 import { parseStringContextPayload } from '../shared-context-parsers.js'
 
@@ -114,7 +115,7 @@ function validateWorkspaceAliases(
                 return { error: `Workspace '*' conflicts with pinned session workspace '${pinnedWorkspace}'` }
             }
             const canonArg = findRegistryKey(trimmed, registry) ?? trimmed
-            if (canonArg.toLowerCase() !== canonPinned.toLowerCase()) {
+            if (!sameWorkspaceScope(canonArg, canonPinned, registry)) {
                 return { error: `Workspace '${trimmed}' conflicts with pinned session workspace '${pinnedWorkspace}'` }
             }
         }
@@ -125,7 +126,7 @@ function validateWorkspaceAliases(
                 return { error: `Workspace '*' conflicts with pinned session workspace '${pinnedWorkspace}'` }
             }
             const canonArg = findRegistryKey(trimmed, registry) ?? trimmed
-            if (canonArg.toLowerCase() !== canonPinned.toLowerCase()) {
+            if (!sameWorkspaceScope(canonArg, canonPinned, registry)) {
                 return { error: `Workspace '${trimmed}' conflicts with pinned session workspace '${pinnedWorkspace}'` }
             }
         }
@@ -166,14 +167,14 @@ function validateRepoAliases(
             const matchedRepoKey =
                 findRegistryKey(trimmedRepo, registry) ?? findRegistryKey(repoSlug, registry)
             if (matchedRepoKey !== undefined) {
-                if (matchedRepoKey.toLowerCase() !== canonPinned.toLowerCase()) {
+                if (!sameWorkspaceScope(matchedRepoKey, canonPinned, registry)) {
                     return {
                         error: `Repository '${trimmedRepo}' conflicts with pinned session workspace '${pinnedWorkspace}'`,
                     }
                 }
             } else if (
-                repoSlug.toLowerCase() !== pinnedWorkspace.toLowerCase() &&
-                repoSlug.toLowerCase() !== canonPinned.toLowerCase()
+                !sameWorkspaceScope(repoSlug, pinnedWorkspace, registry) &&
+                !sameWorkspaceScope(repoSlug, canonPinned, registry)
             ) {
                 return {
                     error: `Repository '${trimmedRepo}' conflicts with pinned session workspace '${pinnedWorkspace}'`,
@@ -291,7 +292,7 @@ function validateUnpinnedScopeAliases(
         }
         for (const candidate of candidates) {
             const canon = findRegistryKey(candidate, registry) ?? candidate
-            if (resolvedWs !== undefined && canon.toLowerCase() !== resolvedWs.toLowerCase()) {
+            if (resolvedWs !== undefined && !sameWorkspaceScope(canon, resolvedWs, registry)) {
                 return { error: `Workspace '${candidate}' conflicts with nested workspace '${resolvedWs}'` }
             }
             resolvedWs = canon
@@ -306,7 +307,7 @@ function validateUnpinnedScopeAliases(
             if (matchedRepoKey === undefined) {
                 return { error: `Repository '${trimmedRepo}' is not registered in projectRegistry` }
             }
-            if (resolvedWs !== undefined && matchedRepoKey.toLowerCase() !== resolvedWs.toLowerCase()) {
+            if (resolvedWs !== undefined && !sameWorkspaceScope(matchedRepoKey, resolvedWs, registry)) {
                 return { error: `Repository '${trimmedRepo}' conflicts with workspace '${resolvedWs}'` }
             }
             resolvedWs = matchedRepoKey

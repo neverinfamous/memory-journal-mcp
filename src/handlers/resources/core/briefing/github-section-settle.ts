@@ -6,6 +6,7 @@ import type { GitHubIntegration } from '../../../../github/github-integration/in
 import type { LocalGitStatus } from '../../../../github/github-integration/types.js'
 import type { BriefingConfig } from '../../shared.js'
 import { sliceUntrustedInline } from '../../shared.js'
+import { sanitizeErrorMessageForResponse } from '../../../../utils/error-helpers.js'
 import { logger } from '../../../../utils/logger.js'
 import type { CiResult } from './github-repo-and-kanban.js'
 import type { BriefingGitHub } from './github-section.js'
@@ -61,6 +62,10 @@ export interface UnpackedGitHubFetches {
     degradedReasons: string[]
 }
 
+function formatRejectionReason(reason: unknown): string {
+    return sanitizeErrorMessageForResponse(reason instanceof Error ? reason.message : String(reason))
+}
+
 function takeSettled<T>(
     result: PromiseSettledResult<T>,
     rejectedFallback: T,
@@ -69,7 +74,7 @@ function takeSettled<T>(
     isDegraded: (value: T) => boolean,
 ): T {
     if (result.status === 'rejected') {
-        reasons.push(`${label} fetch failed: ${String(result.reason)}`)
+        reasons.push(`${label} fetch failed: ${formatRejectionReason(result.reason)}`)
         return rejectedFallback
     }
     if (isDegraded(result.value)) reasons.push(`${label} partially degraded`)
@@ -131,7 +136,7 @@ function unpackCopilot(
     reasons: string[],
 ): CopilotData {
     if (result.status === 'rejected') {
-        reasons.push(`Copilot Reviews fetch failed: ${String(result.reason)}`)
+        reasons.push(`Copilot Reviews fetch failed: ${formatRejectionReason(result.reason)}`)
         return { degraded: true }
     }
     const value = result.value ?? {}
@@ -144,11 +149,11 @@ function unpackLocalGit(
     reasons: string[],
 ): LocalGitStatus & { degraded?: boolean } {
     if (result.status === 'rejected') {
-        reasons.push(`Local Git Status fetch failed: ${String(result.reason)}`)
+        reasons.push(`Local Git Status fetch failed: ${formatRejectionReason(result.reason)}`)
         return { modified: 0, untracked: 0, isClean: false, degraded: true }
     }
     if (result.value.error !== undefined && result.value.error !== '') {
-        reasons.push(`Local Git Status degraded: ${result.value.error}`)
+        reasons.push(`Local Git Status degraded: ${sanitizeErrorMessageForResponse(result.value.error)}`)
         return { ...result.value, degraded: true }
     }
     return result.value

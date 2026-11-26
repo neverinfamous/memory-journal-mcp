@@ -6,6 +6,7 @@ import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { ValidationError } from '../../../types/errors.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import { findCanonicalRegistryKey } from '../../../utils/workspace-resolver.js'
+import { sameWorkspaceScope } from '../../../utils/workspace-registry-match.js'
 import { pairStoredScope } from '../../../utils/write-scope.js'
 import { resolveBatchItemsForBounds } from './dispatch-rpc-bounds.js'
 import { lookupRegistryEntry } from './session-context.js'
@@ -68,7 +69,7 @@ function applyBatchAliasWorkspaceOverride(
         return
     }
     const rawItemWs = trimmedStringField(nextItem, 'workspace_id')
-    if (rawItemWs !== undefined && rawItemWs.toLowerCase() !== workspaceId.toLowerCase()) {
+    if (rawItemWs !== undefined && !sameWorkspaceScope(rawItemWs, workspaceId, reg)) {
         throw new ValidationError(
             `Project alias resolved workspace '${rawItemWs}' does not match session workspace '${workspaceId}'.`
         )
@@ -127,7 +128,8 @@ function computeParentBatchScope(
     parentWorkspaceId: unknown,
     parentProjectNumber: unknown,
     ctx: BatchScopeHelpersContext,
-    batchArrayKey: 'entries' | 'updates'
+    batchArrayKey: 'entries' | 'updates',
+    reg: NonNullable<ToolContext['config']>['projectRegistry']
 ): ParentBatchScope {
     const parentWs =
         typeof parentWorkspaceId === 'string' && parentWorkspaceId.trim() !== ''
@@ -144,7 +146,7 @@ function computeParentBatchScope(
         (parentWs !== undefined &&
             parentWs !== '*' &&
             (typeof ctx.workspaceId !== 'string' ||
-                parentWs.toLowerCase() !== ctx.workspaceId.toLowerCase())) ||
+                !sameWorkspaceScope(parentWs, ctx.workspaceId, reg))) ||
         (parentProj !== undefined &&
             (typeof ctx.projectId !== 'number' || parentProj !== ctx.projectId))
     return { parentWs, parentProjectNumber: parentProj, overridesSessionScope }
@@ -154,14 +156,15 @@ function isCrossWorkspaceBatchItemMove(
     itemTargetWs: string | undefined,
     callerItemWs: string | undefined,
     parentScope: ParentBatchScope,
-    ctx: BatchScopeHelpersContext
+    ctx: BatchScopeHelpersContext,
+    reg: NonNullable<ToolContext['config']>['projectRegistry']
 ): boolean {
     if (itemTargetWs === undefined) return false
     const effectiveSourceWs =
         callerItemWs ??
         (parentScope.parentWs !== '*' ? parentScope.parentWs : undefined) ??
         (ctx.workspaceId !== '*' ? ctx.workspaceId : undefined)
-    return itemTargetWs.toLowerCase() !== effectiveSourceWs?.toLowerCase()
+    return effectiveSourceWs === undefined || !sameWorkspaceScope(itemTargetWs, effectiveSourceWs, reg)
 }
 
 function resolveBatchItemAliasAndTarget(
@@ -193,7 +196,7 @@ function resolveBatchItemAliasAndTarget(
             },
         }
     }
-    const itemCrossWsMove = isCrossWorkspaceBatchItemMove(itemTargetWs, callerItemWs, parentScope, ctx)
+    const itemCrossWsMove = isCrossWorkspaceBatchItemMove(itemTargetWs, callerItemWs, parentScope, ctx, reg)
     pairBatchItemWorkspaceProject(
         nextItem, batchArrayKey, reg, ctx, hasItemWs, itemCrossWsMove, itemProjNum
     )
@@ -206,7 +209,8 @@ function shouldApplyBatchItemDefaultProject(
     callerItemWs: string | undefined,
     callerItemRepo: string | undefined,
     itemCrossWsMove: boolean,
-    parentOverridesSessionScope: boolean
+    parentOverridesSessionScope: boolean,
+    reg: NonNullable<ToolContext['config']>['projectRegistry']
 ): boolean {
     if (
         itemCrossWsMove ||
@@ -222,7 +226,8 @@ function shouldApplyBatchItemDefaultProject(
     const wsMatchesParent =
         (callerItemWs === undefined && callerItemRepo === undefined) ||
         (typeof ctx.workspaceId === 'string' &&
-            callerItemWs?.toLowerCase() === ctx.workspaceId.toLowerCase())
+            callerItemWs !== undefined &&
+            sameWorkspaceScope(callerItemWs, ctx.workspaceId, reg))
     return defaultWsAllowed && wsMatchesParent
 }
 
@@ -231,14 +236,15 @@ function applyBatchItemSessionDefaults(
     ctx: BatchScopeHelpersContext,
     itemAliasDerivedWs: boolean,
     parentScope: ParentBatchScope,
-    batchArrayKey: 'entries' | 'updates'
+    batchArrayKey: 'entries' | 'updates',
+    reg: NonNullable<ToolContext['config']>['projectRegistry']
 ): void {
     const { projectId, workspaceId, explicitWorkspace, isDefaultWorkspaceName } = ctx
     const callerItemWs = trimmedStringField(nextItem, 'workspace_id')
     const callerItemRepo = trimmedRepoField(nextItem)
     const hasItemWs = (callerItemWs !== undefined && !itemAliasDerivedWs) || callerItemRepo !== undefined
     const itemTargetWs = trimmedStringField(nextItem, 'target_workspace_id')
-    const itemCrossWsMove = isCrossWorkspaceBatchItemMove(itemTargetWs, callerItemWs, parentScope, ctx)
+    const itemCrossWsMove = isCrossWorkspaceBatchItemMove(itemTargetWs, callerItemWs, parentScope, ctx, reg)
 
     if (
         !hasItemWs &&
@@ -257,7 +263,8 @@ function applyBatchItemSessionDefaults(
             callerItemWs,
             callerItemRepo,
             itemCrossWsMove,
-            parentScope.overridesSessionScope
+            parentScope.overridesSessionScope,
+            reg
         ) &&
         typeof projectId === 'number'
     ) {
@@ -360,7 +367,8 @@ export function normalizeBatchDispatchItems(
         parentWorkspaceId,
         paramsObj['project_number'],
         ctx,
-        batchArrayKey
+        batchArrayKey,
+        reg
     )
     const nextItems: unknown[] = []
     for (const item of rawItems) {
@@ -397,11 +405,7 @@ export function normalizeBatchDispatchItems(
         )
         if (aliasErr !== undefined) return aliasErr
         applyBatchItemSessionDefaults(
-            nextItem,
-            ctx,
-            itemAliasDerivedWs,
-            parentScope,
-            batchArrayKey
+            nextItem, ctx, itemAliasDerivedWs, parentScope, batchArrayKey, reg
         )
         nextItems.push(nextItem)
     }

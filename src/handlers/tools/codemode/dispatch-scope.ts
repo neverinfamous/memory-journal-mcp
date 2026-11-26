@@ -7,6 +7,7 @@ import { ValidationError } from '../../../types/errors.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import { activeProjectRegistry, pairStoredScope } from '../../../utils/write-scope.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
+import { sameWorkspaceScope } from '../../../utils/workspace-registry-match.js'
 import { lookupRegistryEntry } from './session-context.js'
 import {
     buildPostRbacSideEffects,
@@ -200,7 +201,7 @@ function resolveRootScopePairing(
         typeof workspaceId === 'string' &&
         workspaceId !== '*' &&
         typeof paramsObj['workspace_id'] === 'string' &&
-        paramsObj['workspace_id'].toLowerCase() !== workspaceId.toLowerCase()
+        !sameWorkspaceScope(paramsObj['workspace_id'], workspaceId, reg)
     ) {
         throw new ValidationError(
             `Project alias resolved workspace '${paramsObj['workspace_id']}' does not match session workspace '${workspaceId}'.`
@@ -293,7 +294,7 @@ function applyRootSessionInheritance(
         (callerWorkspaceId === '*'
             ? ctx.rpcPinnedProject === true
             : typeof workspaceId === 'string' &&
-              callerWorkspaceId.toLowerCase() === workspaceId.toLowerCase())
+              sameWorkspaceScope(callerWorkspaceId, workspaceId, reg))
     if (
         !flags.hasCrossWorkspaceTarget &&
         !repoTargetsForeignProject &&

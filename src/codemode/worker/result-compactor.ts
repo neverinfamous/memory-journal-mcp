@@ -3,6 +3,7 @@
  * the serialized egress byte boundary to prevent OOM and hard payload failures.
  */
 
+import { types as utilTypes } from 'node:util'
 import type { SandboxResult } from '../types.js'
 import { unwrapResultProxy } from '../worker-result-proxy.js'
 import { isCallable } from './result-proxy-aliases.js'
@@ -143,6 +144,16 @@ export function compactOversizedResult(
                 errObj[k] = errProp
             }
             return compactOversizedObject(errObj, limitBytes, depth, seen, budget)
+        }
+        if (ArrayBuffer.isView(val) || val instanceof ArrayBuffer) {
+            return `[BinaryData(${String(val.byteLength)} bytes) truncated by Code Mode result size guardrail]`
+        }
+        if (utilTypes.isBoxedPrimitive(val)) {
+            const prim = val.valueOf()
+            if (typeof prim === 'string' && prim.length > TRUNCATED_STRING_THRESHOLD_CHARS) {
+                return `${prim.slice(0, TRUNCATED_STRING_PREVIEW_CHARS)}... [truncated by Code Mode result size guardrail]`
+            }
+            return typeof prim === 'bigint' ? prim.toString() : prim
         }
         return Array.isArray(val)
             ? compactOversizedArray(val, limitBytes, depth, seen, budget)

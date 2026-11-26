@@ -100,7 +100,7 @@ export async function executeTeamExportMarkdown(
     const effectiveWsInput = hasExplicitWs ? input.workspace_id : dirMatch?.workspaceId
     const effectivePnInput = input.project_number ?? dirMatch?.projectNumber
     const wsId = resolveWriteWorkspaceId(effectiveWsInput, effectivePnInput, context.config)
-    enforceTeamRbac(context, getCallerIdentity(), 'member', wsId)
+    enforceTeamRbac(context, getCallerIdentity(), 'admin', wsId)
     const projectNumber =
         resolveTeamProjectNumber(context, wsId, effectivePnInput, effectiveWsInput) ?? undefined
     if (projectNumber === undefined) {
