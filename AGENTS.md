@@ -9,7 +9,7 @@
 
 - Never edit generated TypeScript files (`src/constants/instructions/*.ts`) directly: edit `src/constants/instructions/markdown/*.md` and run `pnpm run generate:instructions`.
 - Regenerate `test-server/code-map.md` with `pnpm run generate:code-map` after structural changes.
-- Keep `src/vendor/` (`VENDOR.json`), `skills/memory-journal-mcp/SKILL.md`, `DOCKER_README.md` (`< 25,000` chars), and all docs 100% path-neutral (no local home-directory paths or private workspace names). Verify vendor parity with `pnpm run sync:vendor -- --check` and `pnpm run test:vendor`.
+- Keep `src/vendor/` (`VENDOR.json`), `skills/memory-journal-mcp/SKILL.md`, `DOCKER_README.md` (`< 25,000` chars), and all docs 100% path-neutral (no local home-directory paths or private workspace names). Verify vendor parity with `pnpm run sync:vendor -- --check`, `pnpm run sync:vendor:drift`, `pnpm run test:vendor`, or `pnpm run sync:vendor:verify` (`sync:vendor -- --stage --json` deterministically stages synced files).
 
 ## Commits & Logs
 
