@@ -270,6 +270,9 @@ export function wireCrossGroupAliasesHelper(ctx: CrossGroupAliasesContext): void
         ctx.admin['analyze'] = ctx.analytics['getStatistics']
     }
     if (ctx.core['getEntryById']) ctx.core['exists'] = ctx.core['getEntryById']
-    if (ctx.core['markAnchorsStale']) ctx.git['markAnchorsStale'] = ctx.core['markAnchorsStale']
+    if (ctx.core['markAnchorsStale']) {
+        ctx.git['markAnchorsStale'] = ctx.core['markAnchorsStale']
+        ctx.git['mark_anchors_stale'] = ctx.core['markAnchorsStale']
+    }
     if (ctx.git['checkEntryStaleness']) ctx.core['checkEntryStaleness'] = ctx.git['checkEntryStaleness']
 }

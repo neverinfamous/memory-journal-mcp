@@ -291,7 +291,11 @@ describe('Pass 41 Audit — Sandbox Globals, Code Healer, HTTP Close & Worker Pr
         expect(typeof estimated._meta?.tokenEstimate).toBe('number')
 
         const formatted = formatSuccessPayload({ id: 7n, ok: true })
-        expect(formatted.content[0]?.text).toBe('{"id":"7","ok":true}')
+        expect(JSON.parse(formatted.content[0]?.text ?? '{}')).toEqual({
+            id: '7',
+            ok: true,
+            _meta: { tokenEstimate: expect.any(Number) },
+        })
 
         const sharedLeaf = { tag: 'leaf' }
         const errInstance = new Error('boom')

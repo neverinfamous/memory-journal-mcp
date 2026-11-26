@@ -26,9 +26,6 @@ In Code Mode (`mj_execute_code`), you do NOT have native MCP tool schemas. You m
 - `getEntryById(params)`
 - `getRecentEntries(params)`
 - `getEntryHistory(params)`
-- `testSimple(params)`
-- `testErrorHandling(params)`
-- `triggerProgress(params)`
 - `listTags(params)`
 - `markAnchorsStale(params)`
 
