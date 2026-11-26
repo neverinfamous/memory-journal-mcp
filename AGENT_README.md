@@ -143,8 +143,11 @@ memory-journal-mcp/
 │   ├── README.md                            # Repository scripts usage reference
 │   ├── run-checks.ts                        # Runs sequential lint, line-limit, and typecheck gates
 │   ├── sync-vendor-guards.ts                # Safety lock and path-neutrality checks for vendor sync
+│   ├── sync-vendor-workflow.ts              # Drift detection and upstream diff workflow for vendor sync
 │   ├── sync-vendor.ts                       # Syncs lib-agent-exec/lib-git-history/commit from upstream
 │   ├── test-import.ts                       # Smoke checks compiled tool, resource, and prompt imports
+│   ├── update-badges-commit.ts              # Stages and commits updated README badge changes
+│   ├── update-badges-metrics.ts             # Parses coverage and Playwright E2E metrics for README badges
 │   ├── update-badges.ts                     # Updates README test and coverage badges
 │   ├── update-code-map.ts                   # Regenerates test-server/code-map.md from live registries
 │   ├── vendor-doc-neutralizer.ts            # Strips host-local references from synced vendor docs
@@ -154,9 +157,9 @@ memory-journal-mcp/
 │   ├── audit/ (9 files)                     # AuditInterceptor and JSONL audit log writers
 │   ├── auth/ (15 files)                     # OAuth 2.1, JWKS, and scope validation middleware
 │   ├── cli/ (33 files)                      # CLI option parsing, config loading, and admin subcommands
-│   ├── codemode/ (73 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges
+│   ├── codemode/ (76 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges
 │   ├── constants/ (32 files)                # Markdown SSoT and generated server instruction modules
-│   ├── database/ (87 files)                 # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
+│   ├── database/ (90 files)                 # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
 │   ├── filtering/ (3 files)                 # Dynamic tool-group filter parser and presets
 │   ├── github/ (18 files)                   # GitHub Issues, PRs, Actions, and Projects v2 client
 │   ├── handlers/ (234 files)                # MCP tools, resources, prompts, schemas, and healers
@@ -165,7 +168,7 @@ memory-journal-mcp/
 │   ├── server/ (26 files)                   # MCP server factory, briefing, and capability wiring
 │   ├── transports/ (12 files)               # stdio, Streamable HTTP, and Legacy SSE transports
 │   ├── types/ (8 files)                     # Core journal, relationship, and protocol TypeScript types
-│   ├── utils/ (37 files)                    # Security, error formatting, token estimation, and path helpers
+│   ├── utils/ (38 files)                    # Security, error formatting, token estimation, and path helpers
 │   ├── vector/ (10 files)                   # Embedding provider and hybrid vector similarity index
 │   ├── vendor/ (126 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
 │   ├── index.ts                             # CLI and server startup entrypoint
@@ -197,7 +200,7 @@ memory-journal-mcp/
 │   ├── security/ (3 files)                  # Injection, path traversal, and SSRF guard tests
 │   ├── server/ (8 files)                    # Server wiring, briefing, and startup tests
 │   ├── transports/ (6 files)                # HTTP/SSE/stdio transport tests
-│   ├── unit/ (151 files)                    # Focused unit tests including vendor-doc-neutralizer
+│   ├── unit/ (162 files)                    # Focused unit tests including vendor-doc-neutralizer
 │   ├── utils/ (12 files)                    # Utility and validation tests
 │   ├── vector/ (5 files)                    # Embedding and vector search tests
 │   ├── build-externals.test.ts              # Built dist/ externals verification test
