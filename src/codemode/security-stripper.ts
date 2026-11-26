@@ -24,6 +24,7 @@ import {
     type DelimiterState,
 } from './security-stripper-state.js'
 import { flushPendingArrowOnNonBrace } from './security-stripper-async.js'
+import { nextTokenContinuesExpression } from './security-stripper-continuation.js'
 
 export {
     canStartRegexLiteral,
@@ -33,6 +34,7 @@ export {
     hasUnbalancedClosingDelimiter,
     isJsLineTerminator,
     markLineTerminator,
+    nextTokenContinuesExpression,
     skipLineOrBlockComment,
     skipRegexLiteralBody,
     trackIdentifierToken,
@@ -210,7 +212,7 @@ export function stripCommentsAndStrings(code: string): string {
             out += comment.out
             if (comment.hasNewline === true) {
                 lineOnlyWsOrComments = true
-                markLineTerm(state, lastNonWsToken)
+                markLineTerm(state, lastNonWsToken, nextTokenContinuesExpression(code, comment.next))
             }
             i = comment.next
             continue
@@ -245,7 +247,7 @@ export function stripCommentsAndStrings(code: string): string {
         }
         if (isLineBreakChar(ch)) {
             lineOnlyWsOrComments = true
-            markLineTerm(state, lastNonWsToken)
+            markLineTerm(state, lastNonWsToken, nextTokenContinuesExpression(code, i + 1))
         } else if (!isInlineWhitespace(code, i, ch)) {
             lastNonWsToken = trackPunct(ch, lastNonWsToken, state)
             lineOnlyWsOrComments = false

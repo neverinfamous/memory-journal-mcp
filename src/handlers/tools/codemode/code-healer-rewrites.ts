@@ -8,6 +8,7 @@ import {
     canStartRegexLiteral,
     createDelimiterState,
     markLineTerminator,
+    nextTokenContinuesExpression,
     scanIdentifierWord,
     skipRegexLiteralBody,
     trackIdentifierToken,
@@ -126,7 +127,7 @@ function stepCodeLexicalChar(
     }
     if (isLineBreakChar(ch)) {
         scan.lineOnlyWsOrComments = true
-        markLineTerminator(delim)
+        markLineTerminator(delim, undefined, nextTokenContinuesExpression(code, i + 1))
     } else if (!/\s/.test(ch)) {
         scan.prevToken = trackPunctuationToken(ch, scan.prevToken, delim)
         scan.lineOnlyWsOrComments = false
@@ -178,7 +179,7 @@ function scanLexicalSpans(
             if (stopAtOffset === undefined) spans.push([i, comment.next])
             if (comment.hasNewline === true) {
                 scan.lineOnlyWsOrComments = true
-                markLineTerminator(delim)
+                markLineTerminator(delim, undefined, nextTokenContinuesExpression(code, comment.next))
             }
             i = comment.next - 1
             continue

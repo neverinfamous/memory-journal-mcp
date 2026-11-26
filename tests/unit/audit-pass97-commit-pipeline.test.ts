@@ -60,7 +60,7 @@ describe('Pass 97 Commit Pipeline Hardening & Portable Prompts (SEC-L1, SEC-L2, 
     })
 
     it('AP1–AP2: bumps AUDIT_PROMPT_REVISION to 2026-11-25-audit-pass97 and embeds Pass 97 portable rules', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-11-26-audit-pass110')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-11-26-audit-pass111')
 
         const adapter = new DatabaseAdapter(':memory:', { projectRegistry: {} })
         try {
@@ -70,7 +70,7 @@ describe('Pass 97 Commit Pipeline Hardening & Portable Prompts (SEC-L1, SEC-L2, 
                 adapter
             )
             const cqText = cqRes.messages[0]?.content.text ?? ''
-            expect(cqText).toContain('Prompt revision: 2026-11-26-audit-pass110')
+            expect(cqText).toContain('Prompt revision: 2026-11-26-audit-pass111')
             expect(cqText).toContain('-Sdeadbeef')
             expect(cqText).toContain('--filter-prod')
             expect(cqText).toContain('explore')
@@ -82,7 +82,7 @@ describe('Pass 97 Commit Pipeline Hardening & Portable Prompts (SEC-L1, SEC-L2, 
                 adapter
             )
             const secText = secRes.messages[0]?.content.text ?? ''
-            expect(secText).toContain('Prompt revision: 2026-11-26-audit-pass110')
+            expect(secText).toContain('Prompt revision: 2026-11-26-audit-pass111')
             expect(secText).toContain('pre-split raw string length bounds')
             expect(secText).toContain('single-segment basename validation')
             expect(secText).toContain('--inter-hunk-context')

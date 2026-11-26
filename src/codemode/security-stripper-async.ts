@@ -5,6 +5,8 @@
  * Worker-thread safe (zero npm imports).
  */
 
+import { ASYNC_LINE_CONTINUATION_TOKENS } from './security-stripper-continuation.js'
+
 const FOR_OF_DECL_KEYWORDS = new Set(['var', 'let', 'const', 'using', 'await'])
 const FOR_OF_NON_LHS_KEYWORDS = new Set([
     'typeof',
@@ -72,59 +74,29 @@ export interface AsyncScopeFrame {
     bracketDepth: number
 }
 
+export type PendingAsyncMode = 'none' | 'arrow_or_fn' | 'fn_only'
+export type ParenAsyncKind = 'none' | 'arrow_only' | 'fn'
+
 export interface AsyncBodyTracker {
     scopeStack: AsyncScopeFrame[]
-    pendingAsyncFn: boolean
+    pendingAsyncMode: PendingAsyncMode
     pendingAsyncSingleParam: boolean
-    parenIsAsync: boolean[]
-    lastParenWasAsync: boolean
+    parenIsAsync: ParenAsyncKind[]
+    lastParenAsync: ParenAsyncKind
     pendingArrowBodyAsync: boolean | null
     bracketDepth: number
     pendingAsyncComputedDepth: number | null
 }
 
-const ASYNC_LINE_CONTINUATION_TOKENS = new Set([
-    '+',
-    '-',
-    '*',
-    '/',
-    '%',
-    '**',
-    '&&',
-    '||',
-    '??',
-    '?',
-    ':',
-    '=',
-    ',',
-    '(',
-    '[',
-    '{',
-    '.',
-    '?.',
-    '=>',
-    'await',
-    'return',
-    'typeof',
-    'void',
-    'delete',
-    'new',
-    'in',
-    'instanceof',
-    'yield',
-    'throw',
-    'case',
-    'else',
-    'do',
-])
+const SYNC_ASYNC_NAME_PRECEDING = new Set(['get', 'set', '.', '?.'])
 
 export function createAsyncBodyTracker(): AsyncBodyTracker {
     return {
         scopeStack: [{ async: true, kind: 'block', braceDepth: 0, parenDepth: 0, bracketDepth: 0 }],
-        pendingAsyncFn: false,
+        pendingAsyncMode: 'none',
         pendingAsyncSingleParam: false,
         parenIsAsync: [],
-        lastParenWasAsync: false,
+        lastParenAsync: 'none',
         pendingArrowBodyAsync: null,
         bracketDepth: 0,
         pendingAsyncComputedDepth: null,
@@ -136,7 +108,7 @@ export function isInAsyncBody(tracker: AsyncBodyTracker): boolean {
 }
 
 export function resetPendingAsyncFlags(tracker: AsyncBodyTracker): void {
-    tracker.pendingAsyncFn = false
+    tracker.pendingAsyncMode = 'none'
     tracker.pendingAsyncSingleParam = false
     if (
         tracker.pendingAsyncComputedDepth !== null &&
@@ -164,20 +136,36 @@ export function flushPendingArrowOnNonBrace(
 
 export function onIdentifierAsync(word: string, prevToken: string, tracker: AsyncBodyTracker): void {
     if (word === 'async') {
-        tracker.pendingAsyncFn = true
+        if (prevToken === 'function' || prevToken === '*' || prevToken === '#') {
+            tracker.pendingAsyncSingleParam = false
+            return
+        }
+        if (SYNC_ASYNC_NAME_PRECEDING.has(prevToken)) {
+            resetPendingAsyncFlags(tracker)
+            return
+        }
+        if (prevToken === 'async' && tracker.pendingAsyncMode !== 'none') {
+            tracker.pendingAsyncMode = 'fn_only'
+            tracker.pendingAsyncSingleParam = true
+            return
+        }
+        tracker.pendingAsyncMode = 'arrow_or_fn'
         tracker.pendingAsyncSingleParam = false
         return
     }
     if (word === 'function') {
-        tracker.pendingAsyncFn = prevToken === 'async' && tracker.pendingAsyncFn
+        tracker.pendingAsyncMode =
+            prevToken === 'async' && tracker.pendingAsyncMode !== 'none' ? 'fn_only' : 'none'
         tracker.pendingAsyncSingleParam = false
         return
     }
-    if ((prevToken === '*' || prevToken === '#') && tracker.pendingAsyncFn) {
+    if ((prevToken === '*' || prevToken === '#') && tracker.pendingAsyncMode !== 'none') {
+        tracker.pendingAsyncMode = 'fn_only'
         tracker.pendingAsyncSingleParam = false
         return
     }
-    if (prevToken === 'async' && tracker.pendingAsyncFn) {
+    if (prevToken === 'async' && tracker.pendingAsyncMode !== 'none') {
+        tracker.pendingAsyncMode = 'fn_only'
         tracker.pendingAsyncSingleParam = true
         return
     }
@@ -189,17 +177,23 @@ export function onIdentifierAsync(word: string, prevToken: string, tracker: Asyn
 }
 
 export function onOpenParenAsync(tracker: AsyncBodyTracker): void {
-    tracker.parenIsAsync.push(tracker.pendingAsyncFn)
+    const kind: ParenAsyncKind =
+        tracker.pendingAsyncMode === 'fn_only'
+            ? 'fn'
+            : tracker.pendingAsyncMode === 'arrow_or_fn'
+              ? 'arrow_only'
+              : 'none'
+    tracker.parenIsAsync.push(kind)
     resetPendingAsyncFlags(tracker)
 }
 
 export function onCloseParenAsync(tracker: AsyncBodyTracker): void {
-    tracker.lastParenWasAsync = tracker.parenIsAsync.pop() === true
+    tracker.lastParenAsync = tracker.parenIsAsync.pop() ?? 'none'
 }
 
 export function onArrowAsync(prevToken: string, tracker: AsyncBodyTracker): void {
     tracker.pendingArrowBodyAsync =
-        prevToken === ')' ? tracker.lastParenWasAsync : tracker.pendingAsyncSingleParam
+        prevToken === ')' ? tracker.lastParenAsync !== 'none' : tracker.pendingAsyncSingleParam
     resetPendingAsyncFlags(tracker)
 }
 
@@ -234,7 +228,7 @@ export function onOpenBraceAsync(
     }
     if (isMethodOrFnExprBody || prevToken === ')decl') {
         tracker.scopeStack.push({
-            async: tracker.lastParenWasAsync,
+            async: tracker.lastParenAsync === 'fn',
             kind: 'block',
             braceDepth: 0,
             parenDepth: 0,
@@ -265,10 +259,11 @@ export function onLineTerminatorAsync(
     lastToken: string,
     tracker: AsyncBodyTracker,
     braceDepth: number,
-    parenDepth: number
+    parenDepth: number,
+    nextStartsContinuation = false
 ): void {
     resetPendingAsyncFlags(tracker)
-    if (ASYNC_LINE_CONTINUATION_TOKENS.has(lastToken)) return
+    if (nextStartsContinuation || ASYNC_LINE_CONTINUATION_TOKENS.has(lastToken)) return
     while (tracker.scopeStack.length > 1) {
         const top = tracker.scopeStack[tracker.scopeStack.length - 1]
         if (top?.kind !== 'concise') break
@@ -288,11 +283,20 @@ export function handleAsyncPunctuation(
     braceDepth: number,
     parenDepth: number
 ): boolean {
-    if ((ch === '*' || ch === '#') && tracker.pendingAsyncFn && (prevToken === 'async' || (ch === '#' && prevToken === '*'))) {
+    if (
+        (ch === '*' || ch === '#') &&
+        tracker.pendingAsyncMode !== 'none' &&
+        (prevToken === 'async' || (ch === '#' && prevToken === '*'))
+    ) {
+        tracker.pendingAsyncMode = 'fn_only'
         return true
     }
     if (ch === '[') {
-        if ((prevToken === 'async' || prevToken === '*') && tracker.pendingAsyncFn && tracker.pendingAsyncComputedDepth === null) {
+        if (
+            (prevToken === 'async' || prevToken === '*') &&
+            tracker.pendingAsyncMode !== 'none' &&
+            tracker.pendingAsyncComputedDepth === null
+        ) {
             tracker.pendingAsyncComputedDepth = tracker.bracketDepth
         }
         tracker.bracketDepth++
@@ -304,7 +308,7 @@ export function handleAsyncPunctuation(
         pruneConciseArrows(']', tracker, braceDepth, parenDepth)
         if (tracker.pendingAsyncComputedDepth === tracker.bracketDepth) {
             tracker.pendingAsyncComputedDepth = null
-            tracker.pendingAsyncFn = true
+            tracker.pendingAsyncMode = 'fn_only'
             tracker.pendingAsyncSingleParam = false
         } else {
             resetPendingAsyncFlags(tracker)

@@ -123,6 +123,15 @@ function handleTeamRecentResource(_uri: string, context: ResourceContext): Resou
             ...(e.projectOwner !== undefined && e.projectOwner !== null
                 ? { projectOwner: fenceUntrustedInline(e.projectOwner) }
                 : {}),
+            ...(e.issueUrl !== undefined && e.issueUrl !== null
+                ? { issueUrl: fenceUntrustedInline(e.issueUrl) }
+                : {}),
+            ...(e.prUrl !== undefined && e.prUrl !== null
+                ? { prUrl: fenceUntrustedInline(e.prUrl) }
+                : {}),
+            ...(e.sessionId !== undefined && e.sessionId !== null
+                ? { sessionId: fenceUntrustedInline(e.sessionId) }
+                : {}),
         })),
         count: enriched.length,
         source: 'team',

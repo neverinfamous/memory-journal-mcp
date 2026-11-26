@@ -135,7 +135,7 @@ export function createDelimiterState(): DelimiterState {
     }
 }
 
-export function markLineTerminator(state: DelimiterState, lastToken = state.lastToken): void {
+export function markLineTerminator(state: DelimiterState, lastToken = state.lastToken, nextStartsContinuation = false): void {
     if (
         state.pendingAsiStmtKeyword === 'break' ||
         state.pendingAsiStmtKeyword === 'continue' ||
@@ -146,7 +146,8 @@ export function markLineTerminator(state: DelimiterState, lastToken = state.last
     state.pendingAsiStmtKeyword = null
     state.identAfterAsiKeyword = false
     state.pendingAsyncStmt = false
-    onLineTerminatorAsync(lastToken, state.asyncTracker, state.braceStack.length, state.parenKind.length)
+    const { asyncTracker, braceStack, parenKind } = state
+    onLineTerminatorAsync(lastToken, asyncTracker, braceStack.length, parenKind.length, nextStartsContinuation)
 }
 
 export function canStartRegexLiteral(

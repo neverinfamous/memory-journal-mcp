@@ -77,7 +77,7 @@ const ALWAYS_AUDITED_SCOPES = new Set(['write', 'admin', 'team', 'audit', 'full'
  * Map a scope string to an AuditCategory.
  */
 function scopeToCategory(scope: string): AuditCategory {
-    if (scope === 'admin') return 'admin'
+    if (scope === 'admin' || scope === 'full') return 'admin'
     if (scope === 'team') return 'team'
     if (scope === 'audit') return 'audit'
     if (scope === 'read') return 'read'

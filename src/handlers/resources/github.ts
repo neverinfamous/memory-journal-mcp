@@ -88,7 +88,10 @@ function summarizeCiWorkflows(workflowRuns: GitHubWorkflowRun[]): {
                     ? fenceUntrustedInline(latest.name)
                     : 'Unknown',
             conclusion: latest?.conclusion ?? null,
-            headSha: latest?.headSha?.slice(0, 7) ?? '',
+            headSha:
+                latest?.headSha !== undefined && latest.headSha !== ''
+                    ? fenceNonCanonicalRefOrKey(latest.headSha.slice(0, 7))
+                    : '',
         }
 
         if (latestCompleted) {
@@ -311,7 +314,10 @@ async function handleGitHubStatusResource(
         failures: failures.length > 0 ? failures : undefined,
         repository: `${owner}/${repo}`,
         branch: branch !== null ? fenceNonCanonicalRefOrKey(branch) : null,
-        commit: commit?.slice(0, 7) ?? null,
+        commit:
+            commit !== null && commit !== undefined && commit !== ''
+                ? fenceNonCanonicalRefOrKey(commit.slice(0, 7))
+                : null,
         ci: { status: ciStatus, latestRun },
         issues: {
             openCount: issues.length,

@@ -18,6 +18,7 @@ import {
     skipRegexLiteralBody,
     canStartRegexLiteral,
     markLineTerminator,
+    nextTokenContinuesExpression,
     scanIdentifierWord,
     trackIdentifierToken,
     trackPunctuationToken,
@@ -87,48 +88,6 @@ function isBoundaryIdentStart(trimmed: string, i: number, ch: string): boolean {
     return cp > 0x7f && /[\p{ID_Start}\p{ID_Continue}$_]/u.test(String.fromCodePoint(cp))
 }
 
-function nextNonWsStartsContinuation(
-    trimmed: string,
-    start: number,
-    allowCallOrIndex = false
-): boolean {
-    let lineOnlyWs = false
-    for (let j = start; j < trimmed.length; j++) {
-        const ch = trimmed[j] ?? ''
-        if (isJsLineTerminator(ch)) {
-            lineOnlyWs = true
-            continue
-        }
-        if (/\s/.test(ch)) continue
-        const comment = skipLineOrBlockComment(trimmed, j, lineOnlyWs)
-        if (comment !== null) {
-            if (comment.hasNewline === true) lineOnlyWs = true
-            j = comment.next - 1
-            continue
-        }
-        if (allowCallOrIndex && (ch === '(' || ch === '[' || ch === '`')) return true
-        const next = trimmed[j + 1] ?? ''
-        if (ch === '.' && !(next === '.' && trimmed[j + 2] === '.')) return true
-        if (ch === '?' && (next === '.' || next === '?')) return true
-        if (ch === '&' || ch === '|' || ch === '^' || ch === '*' || ch === '%' || ch === '<' || ch === '>') {
-            return true
-        }
-        if (ch === '/' && next !== '/' && next !== '*') return true
-        if ((ch === '+' && next !== '+') || (ch === '-' && next !== '-')) return true
-        if ((ch === '=' || ch === '!') && next === '=') return true
-        if (trimmed.startsWith('in', j)) {
-            const afterIn = trimmed[j + 2]
-            if (afterIn === undefined || !/[A-Za-z0-9_$]/.test(afterIn)) return true
-        }
-        if (trimmed.startsWith('instanceof', j)) {
-            const afterInst = trimmed[j + 10]
-            if (afterInst === undefined || !/[A-Za-z0-9_$]/.test(afterInst)) return true
-        }
-        return ch === '?' || ch === ':'
-    }
-    return false
-}
-
 interface BoundaryScanState {
     inString: string | null
     isEscaped: boolean
@@ -162,14 +121,14 @@ function stepBoundaryPunctuationOrWs(
             ch === ';' ||
             (isJsLineTerminator(ch) &&
                 !CONTINUATION_PREV_TOKENS.has(s.prevToken) &&
-                !nextNonWsStartsContinuation(trimmed, i + 1, allowCallOrIndex))
+                !nextTokenContinuesExpression(trimmed, i + 1, allowCallOrIndex))
         ) {
             s.lastBoundary = i
         }
     }
     if (isJsLineTerminator(ch)) {
         s.lineOnlyWsOrComments = true
-        markLineTerminator(s.delim)
+        markLineTerminator(s.delim, undefined, nextTokenContinuesExpression(trimmed, i + 1))
     } else if (!/\s/.test(ch)) {
         s.prevToken = trackPunctuationToken(ch, s.prevToken, s.delim)
         s.lineOnlyWsOrComments = false
@@ -210,12 +169,12 @@ function findLastStatementBoundary(trimmed: string): number {
                     s.depth === 0 &&
                     s.delim.templateBraces.length === 0 &&
                     !CONTINUATION_PREV_TOKENS.has(s.prevToken) &&
-                    !nextNonWsStartsContinuation(trimmed, comment.next, allowCallOrIndex)
+                    !nextTokenContinuesExpression(trimmed, comment.next, allowCallOrIndex)
                 ) {
                     s.lastBoundary = comment.next - 1
                 }
                 s.lineOnlyWsOrComments = true
-                markLineTerminator(s.delim)
+                markLineTerminator(s.delim, undefined, nextTokenContinuesExpression(trimmed, comment.next))
             }
             if (comment.next === trimmed.length && findNextJsLineTerminator(trimmed, i) === -1) break
             i = comment.next - 1
