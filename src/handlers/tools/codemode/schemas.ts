@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 import { relaxedNumber } from '../schemas.js'
 import { isRecord } from '../../../utils/type-guards.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 
 /**
  * [M10] Null/empty/non-numeric/non-positive timeouts resolve to `undefined` (server default)
@@ -39,6 +40,7 @@ export const VERSION_AWARE_TOOL_NAMES = new Set([
 // ============================================================================
 
 export const ExecuteCodeSchema = z.preprocess((val) => {
+    if (getRequestContext()?.agentHealing === false) return val
     if (typeof val === 'string') return { code: val }
     if (isRecord(val)) {
         if (val['dry_run'] === undefined && val['dryRun'] !== undefined) {

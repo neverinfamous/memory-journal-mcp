@@ -39,7 +39,7 @@
 | Update conflict           | `update_entry(workspace_id: "test-ws", id: <N>, expected_version: <stale_v>, content: "V3")` | Returns `VERSION_CONFLICT` error with latest entry payload               |
 | Update invalid type       | `update_entry(workspace_id: "test-ws", id: <N>, type: "invalid")`           | Structured error listing valid enum values                               |
 | History of new entry      | `get_entry_history(workspace_id: "test-ws", id: <N>)`                             | Returns empty list (0 revisions)                                         |
-| History after update      | `update_entry(..., content: "Changed"); get_entry_history(...)`                   | Returns 1 revision with `revisionNumber: 1` and previous content snapshot|
+| History after update      | `update_entry(..., content: "Changed"); get_entry_history(...)`                   | Returns 1 revision with `revisionId: 1` and previous content snapshot|
 | History nonexistent entry | `get_entry_history(workspace_id: "test-ws", id: 999999)`                          | Returns empty list or structured error                                   |
 | Get recent                | `get_recent_entries(workspace_id: "test-ws", limit: 5)`                                 | Returns `structuredContent` array                                        |
 | Get recent (personal)     | `get_recent_entries(workspace_id: "test-ws", limit: 5, is_personal: true)`              | Only personal entries returned                                           |
@@ -64,8 +64,8 @@
 | Set archived              | `update_entry(workspace_id: "test-ws", id: <test_id>, is_archived: true)`                                                         | `isArchived` set to `true` (verified via `get_entry_by_id`)                               |
 | Get recent (archived off) | `get_recent_entries(workspace_id: "test-ws", limit: 10, include_archived: false)` (or omit parameter)                                   | Default search/recent excludes archived entry                                             |
 | Get recent (archived on)  | `get_recent_entries(workspace_id: "test-ws", limit: 10, include_archived: true)`                                                        | Returns the archived entry in the list                                                    |
-| Cursor pagination page 1  | `get_recent_entries(workspace_id: "test-ws", limit: 2)`                                                                                 | Returns 2 entries and a non-empty `nextCursor` string                                    |
-| Cursor pagination page 2  | `get_recent_entries(workspace_id: "test-ws", limit: 2, cursor: "<nextCursor>")`                                                        | Returns next page of entries; continues sequentially                                      |
+| Cursor pagination page 1  | `get_recent_entries(workspace_id: "test-ws", limit: 2)`                                                                                 | Returns 2 entries and a non-empty `next_cursor` string                                   |
+| Cursor pagination page 2  | `get_recent_entries(workspace_id: "test-ws", limit: 2, cursor: "<next_cursor>")`                                                       | Returns next page of entries; continues sequentially                                      |
 
 ---
 
@@ -84,5 +84,5 @@
 - `delete_entry` returns `success: false` for nonexistent entry IDs
 - `list_deleted_entries` discovers soft-deleted entries, and `restore_entry` successfully un-deletes them
 - `isArchived` column and `include_archived` filter work seamlessly on CRUD reads
-- `cursor` and `nextCursor` allow clean O(1) keyset pagination on `get_recent_entries`
+- `cursor` and `next_cursor` allow clean O(1) keyset pagination on `get_recent_entries`
 

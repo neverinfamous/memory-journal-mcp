@@ -38,7 +38,7 @@
 | Test                   | Command/Action                                                                                                             | Expected Result                        |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
 | Setup temp dir         | Use run_command or write_to_file to ensure a temp test folder exists (`test_export`)                                       | Temporary directory is ready           |
-| Basic Export Map       | `export_markdown(output_dir: "/workspace/memory-journal-mcp/test-server/standard/test_export", limit: 5)`      | Outputs `exportedCount` matches limit |
+| Basic Export Map       | `export_markdown(output_dir: "/workspace/memory-journal-mcp/test-server/standard/test_export", limit: 5)`      | Outputs `exported_count` matching limit |
 | View Exported Node     | `run_command` (cat/get-content) on one of the exported files in `test_export`                                              | Validates JSON frontmatter generated   |
 | Import Dry Run         | `import_markdown(source_dir: "/workspace/memory-journal-mcp/test-server/standard/test_export", dry_run: true)` | Returns structured count of items      |
 | Create Invalid File    | Use `write_to_file` to create `invalid.md` in `test_export` with `type: "invalid_type"` in its YAML frontmatter.     | File created successfully              |

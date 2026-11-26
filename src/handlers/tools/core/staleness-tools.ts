@@ -6,6 +6,7 @@ import { coerceIntString, MAX_QUERY_LIMIT, relaxedNumber, StrictProjectNumberSch
 import { coerceAnchorStatusAlias } from '../schemas/hallucination-healer-fields.js'
 import { activeProjectRegistry, alignedProjectFilter } from '../../../utils/write-scope.js'
 import { isRecord } from '../../../utils/type-guards.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 import { resolveWriteWorkspaceId } from '../write-workspace.js'
 
 export { prefetchBatchCommitFiles, resolveEntryAnchors } from './entry-anchors.js'
@@ -57,6 +58,7 @@ function normalizeAnchorUpdateItem(rawItem: unknown): unknown {
 }
 
 function preprocessMarkAnchorsStale(val: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
     const obj: Record<string, unknown> = { ...val }
     if (obj['updates'] === undefined && Array.isArray(obj['anchors'])) {

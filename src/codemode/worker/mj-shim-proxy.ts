@@ -97,6 +97,7 @@ export interface CreateShimMjOptions {
     safeFsShim: SafeFsShim
     executeCodeFnRef: { current?: (...args: unknown[]) => Promise<unknown> }
     getUpdateMemoryFn: () => (...args: unknown[]) => unknown
+    healingEnabled?: boolean | undefined
 }
 
 type ShimMatch = { matched: true; value: unknown } | { matched: false }
@@ -330,6 +331,9 @@ function resolveShimMjProp(
     options: CreateShimMjOptions,
     shimMj: Record<string, unknown>
 ): unknown {
+    if (options.healingEnabled === false) {
+        return Reflect.get(options.mjApi, prop)
+    }
     const coreOrMeta = resolveCoreAndMetaShimProp(prop, options, shimMj)
     if (coreOrMeta.matched) return coreOrMeta.value
     const nodeOrSql = resolveNodeAndSqlShims(prop, options.mjApi, shimMj, options.safeFsShim)

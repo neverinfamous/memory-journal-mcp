@@ -16,6 +16,7 @@ import { ValidationError } from '../../../types/errors.js'
 import { isForbiddenProjectKey } from '../../../utils/project-registry-guards.js'
 import { coerceFiniteNumberString, coerceIntString, relaxedNumber } from '../schemas.js'
 import { sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 
 function normalizeConfigProjectNumber(obj: Record<string, unknown>): void {
     const raw = obj['project_number']
@@ -29,6 +30,7 @@ function normalizeConfigProjectNumber(obj: Record<string, unknown>): void {
 }
 
 function preprocessUpdateConfig(val: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return val
     if (isRecord(val)) {
         let obj: Record<string, unknown> = { ...val }
         if (isRecord(obj['config'])) {

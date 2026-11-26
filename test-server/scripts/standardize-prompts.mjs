@@ -401,10 +401,7 @@ for (const file of codemodeFiles) {
   // Fix project_number: pNum in getProject/updateProject/deleteProject
   fixedContent = fixedContent.replace(/project_number: pNum/g, 'name: pNum');
 
-  // Fix Code Mode wrapper parameter hallucination
-  fixedContent = fixedContent.replace(/outer `project_number` parameter/g, 'outer `workspace_id` parameter');
-  fixedContent = fixedContent.replace(/String-based `project_number` parameters \(`"5"`\) auto-resolve to numeric safely/g, 'Number-based `workspace_id` parameters (`5`) auto-resolve to string safely');
-  fixedContent = fixedContent.replace(/filters by project_number/g, 'filters by workspace_id');
+  // Preserve valid project_number references while keeping legacy workspace env var updates
   fixedContent = fixedContent.replace(/\bDEFAULT_PROJECT_NUMBER\b/g, 'DEFAULT_WORKSPACE_ID');
   fixedContent = fixedContent.replace(/project #5/gi, 'workspace test-ws');
 

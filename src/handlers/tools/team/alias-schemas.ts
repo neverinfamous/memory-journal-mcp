@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
 import { relaxedNumber, StrictProjectNumberSchema } from '../schemas.js'
 import { isRecord } from '../../../utils/type-guards.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 
 const aliasNames = ['text', 'message', 'description', 'name', 'from', 'source']
 const canonicalNames = ['target', 'to', 'canonical', 'dest']
@@ -46,6 +47,7 @@ function applyAuthorAliasGroup(
 const createAliasPreprocessor =
     (target: AliasPreprocessTarget) =>
     (val: unknown): unknown => {
+        if (getRequestContext()?.agentHealing === false) return val
         if (!isRecord(val)) return val
         const obj: Record<string, unknown> = { ...val }
         let modified = false

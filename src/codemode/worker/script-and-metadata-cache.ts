@@ -42,6 +42,7 @@ export interface ExecuteWorkerMessage {
     readonlyMode?: boolean
     dryRunMode?: boolean
     useTestDbMode?: boolean
+    healingEnabled?: boolean
 }
 
 export function isExecuteMessage(msg: unknown): msg is ExecuteWorkerMessage {

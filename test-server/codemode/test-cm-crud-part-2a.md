@@ -32,7 +32,7 @@ Test core CRUD operations through the Code Mode `mj.*` API bridge: create, read,
 | ------------------ | ---------------------------------------------------------------------------- | ----------------------------------------------------- |
 | Nonexistent ID     | `return await mj.admin.updateEntry({ id: 999999, content: "fail" });`  | `{ success: false, error: "Entry 999999 not found" }` |
 | Invalid type | `return await mj.admin.updateEntry({ id: 1, type: "invalid" });` | `{ success: false, error: "..." }`                    |
-| Expect Version Error | `return await mj.admin.updateEntry({ id: 1, expected_version: 0 });` | `true` (throws VALIDATION_ERROR) |
+| Expect Version Error | `return await mj.admin.updateEntry({ entry_id: 1, expected_version: 0 });` | `{ success: false, code: "VALIDATION_ERROR" }` |
 
 ### 20.7 Delete Entry
 

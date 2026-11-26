@@ -107,6 +107,7 @@ async function runSandboxWithAutonomousRecovery(opts: RecoveryRunOptions): Promi
                 pinnedWorkspace: opts.pinnedWorkspace,
                 pinnedProject: opts.pinnedProject,
                 projectRegistry: opts.sandboxProjectRegistry,
+                healingEnabled: opts.healingEnabled,
             }
         )
     }
@@ -197,7 +198,7 @@ async function executeSandboxedInvocation(options: {
     sessionId: string | undefined
 }): Promise<SandboxResult | undefined> {
     const { context, securityManager, input, executionCode, sessionRes, timeoutMs, readonlyRequested, isDryRun, useTestDb, sessionId } = options
-    const { sessionContext, projectId, numericProjectId, workspaceId, explicitWorkspace } = sessionRes
+    const { sessionContext, projectId, numericProjectId, workspaceId, explicitWorkspace, explicitProject } = sessionRes
     const { isSandboxReadonly, apiBindings, schemas } = getOrCreateCodemodeBundle(
         sessionContext,
         context,
@@ -215,7 +216,7 @@ async function executeSandboxedInvocation(options: {
         )
     return await runWithCodemodeInvocation(
         {
-            sessionContext, projectId, workspaceId, explicitWorkspace, sessionId,
+            sessionContext, projectId, workspaceId, explicitWorkspace, explicitProject, sessionId,
             autoVersion: input.auto_version ?? input.autoVersion ?? true,
             dryRun: isDryRun,
             projectRegistry: context.config?.projectRegistry,

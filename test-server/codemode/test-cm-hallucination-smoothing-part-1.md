@@ -96,7 +96,9 @@ await mj.admin.updateEntry({ entry_id: entry.id, content: 'History test updated'
 const history = await mj.core.history({ entry_id: entry.id })
 
 // Team Aliases
-const role = await mj.team.setRole({ target_user: 'tester99', role: 'contributor' })
+await mj.team.teamAddMember({ author: 'tester99', role: 'viewer' })
+const role = await mj.team.setRole({ target_user: 'tester99', role: 'member' })
+await mj.team.teamRemoveMember({ author: 'tester99' })
 const aliases = await mj.team.aliases({})
 
 // mj.search.readQuery / read_query -> searchEntries
@@ -108,7 +110,7 @@ await mj.admin.deleteEntry({ entry_id: entry.id, permanent: true })
 
 return {
   configAlias: c1.success && c2.success,
-  historyAlias: history.revisions?.length > 0,
+  historyAlias: history.history?.length > 0,
   teamRoleAlias: role.success,
   teamAliasesAlias: aliases.success,
   readQueryAlias: readQ1.success,

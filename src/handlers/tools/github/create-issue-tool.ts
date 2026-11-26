@@ -7,6 +7,7 @@ import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { autoIndexEntry } from '../../../utils/vector-index-helpers.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 import { fenceUntrustedInline } from '../../resources/shared.js'
 import { coerceIntString, MAX_CONTENT_LENGTH, relaxedNumber, StrictProjectNumberSchema } from '../schemas.js'
 import { CreateGitHubIssueWithEntryOutputSchema } from './schemas.js'
@@ -22,6 +23,7 @@ export { detectScopeMismatch, resolveIssueEntryScope, scopeMismatchResponse }
 
 const CreateIssueHandlerInputSchema = z.preprocess(
     (val: unknown) => {
+        if (getRequestContext()?.agentHealing === false) return val
         if (!isRecord(val)) return val
         const obj: Record<string, unknown> = { ...val }
         if ('journal_content' in obj) {

@@ -134,11 +134,11 @@ const vizBad = await mj.relationships.visualizeRelationships({ id: 999999 })
 return {
   hasMermaid: typeof viz.mermaid === 'string' && viz.mermaid.length > 0,
   hasLegend: !!viz.legend,
-  entryCount: viz.entryCount,
-  relCount: viz.relationshipCount,
+  entryCount: viz.entry_count,
+  relCount: viz.relationship_count,
   tagVizHasMermaid: typeof vizTags.mermaid === 'string',
-  deepEntryCount: vizDeep.entryCount,
-  limitEntryCount: vizLimit.entryCount,
+  deepEntryCount: vizDeep.entry_count,
+  limitEntryCount: vizLimit.entry_count,
   badNotFound: !!vizBad.error && vizBad.error.includes('not found'),
 }
 ```

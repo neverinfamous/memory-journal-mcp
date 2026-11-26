@@ -1,8 +1,8 @@
 # Re-Test memory-journal-mcp — Code Mode: GitHub Tools
 
-Test all 16 GitHub tools via Code Mode: read-only lookups, error paths, Kanban operations, issue lifecycle, milestone CRUD, insights, and Copilot reviews.
+Test all 18 GitHub tools via Code Mode: read-only lookups, error paths, Kanban operations, issue lifecycle, milestone CRUD, insights, and Copilot reviews.
 
-**Scope:** 1 tool (`mj_execute_code`), Phase 25 — ~16 test cases covering all GitHub tools via Code Mode.
+**Scope:** 1 tool (`mj_execute_code`), Phase 25 — ~18 test cases covering all GitHub tools via Code Mode.
 
 **Prerequisites:**
 
@@ -24,7 +24,7 @@ Test all 16 GitHub tools via Code Mode: read-only lookups, error paths, Kanban o
    - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
-## Phase 25: GitHub Tools via Code Mode (16 tools)
+## Phase 25: GitHub Tools via Code Mode (18 tools)
 
 > [!CAUTION]
 > Phase 25.3–25.4 create and modify **real GitHub issues and milestones**. Clean up after testing.
@@ -55,7 +55,7 @@ return {
   prCount: prs.count,
   closedPrCount: closedPrs.count,
   milestoneCount: milestones.count,
-  singleIssueHasBody: !!singleIssue?.issue?.body !== undefined,
+  singleIssueHasBody: singleIssue?.issue?.body !== undefined,
   singlePrHasDraft: singlePr?.pullRequest?.draft !== undefined,
 }
 ```
@@ -74,7 +74,7 @@ return {
 | Nonexistent issue     | `return await mj.github.getGithubIssue({ issue_number: 999999 });`         | `{ error: "Issue #999999 not found" }`     |
 | Nonexistent PR        | `return await mj.github.getGithubPr({ pr_number: 999999 });`               | `{ error: "PR #999999 not found" }`        |
 | Nonexistent milestone | `return await mj.github.getGithubMilestone({ milestone_number: 999999 });` | `{ error: "Milestone #999999 not found" }` |
-| Nonexistent Kanban    | `return await mj.github.getKanbanBoard({ workspace_id: 99999 });`        | Structured error with project not found    |
+| Nonexistent Kanban    | `return await mj.github.getKanbanBoard({ project_number: 99999 });`        | Structured error with project not found    |
 
 ### 25.3 Kanban Tools
 

@@ -24,7 +24,7 @@
 ## 16.3 MAX_QUERY_LIMIT & Cursor Pagination
 
 > [!NOTE]
-> `MAX_QUERY_LIMIT` is 500 — enforced on `get_recent_entries`, `get_github_issues`, `get_github_prs`, `search_entries`, and `search_by_date_range`. Core and Team search tools also support O(1) keyset pagination via the `cursor` parameter and `nextCursor` output.
+> `MAX_QUERY_LIMIT` is 500 — enforced on `get_recent_entries`, `get_github_issues`, `get_github_prs`, `search_entries`, and `search_by_date_range`. Core and Team search tools also support O(1) keyset pagination via the `cursor` parameter and `next_cursor` output.
 
 | #   | Test                | Command                                                        | Expected Result                 |
 | --- | ------------------- | -------------------------------------------------------------- | ------------------------------- |
@@ -34,8 +34,8 @@
 | 17  | Over limit (issues) | `get_github_issues(limit: 501)`                                | Structured validation error     |
 | 18  | Over limit (PRs)    | `get_github_prs(limit: 501)`                                   | Structured validation error     |
 | 19  | Over limit (search) | `search_entries(workspace_id: "test-ws", query: "test", limit: 501)` | Structured validation error     |
-| 20  | Cursor keyset (1)   | `get_recent_entries(workspace_id: "test-ws", limit: 1)`              | Returns 1 entry and a `nextCursor` string |
-| 21  | Cursor keyset (2)   | `get_recent_entries(workspace_id: "test-ws", limit: 1, cursor: "<next_cursor_from_test_20>")` | Returns distinct next entry and a new `nextCursor` |
+| 20  | Cursor keyset (1)   | `get_recent_entries(workspace_id: "test-ws", limit: 1)`              | Returns 1 entry and a `next_cursor` string |
+| 21  | Cursor keyset (2)   | `get_recent_entries(workspace_id: "test-ws", limit: 1, cursor: "<next_cursor_from_test_20>")` | Returns distinct next entry and a new `next_cursor` |
 
 ### Verification Checks
 
@@ -43,7 +43,7 @@
 - `limit: 501` returns `{success: false, error: "..."}` with validation message — not a raw `-32602`
 - The error message references the limit or max value
 - Keyset cursor pagination successfully traverses distinct entries (no duplicates across pages)
-- `nextCursor` is present when results are returned
+- `next_cursor` is present when results are returned
 
 ---
 

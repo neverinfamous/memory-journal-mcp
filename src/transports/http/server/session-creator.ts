@@ -125,11 +125,13 @@ function evictOldestIdleSessionIfFull(
     evictSessionIfIdle(state, oldestSid, oldestTime)
 }
 
-function closeUninitializedSession(
+export function closeUninitializedSession(
     server: { close(): Promise<unknown> },
-    transport: { sessionId?: string | undefined }
+    transport: { sessionId?: string | undefined },
+    res?: { statusCode: number },
+    forceClose = false
 ): void {
-    if (transport.sessionId === undefined) {
+    if (forceClose || transport.sessionId === undefined || (res !== undefined && res.statusCode >= 400)) {
         server.close().catch((closeErr: unknown) => {
             logger.error('Error closing uninitialized session server', {
                 error: String(closeErr),
@@ -193,10 +195,10 @@ function connectTransportToServer(
             transport
                 .handleRequest(req, res, req.body)
                 .then(() => {
-                    closeUninitializedSession(server, transport)
+                    closeUninitializedSession(server, transport, res)
                 })
                 .catch((err: unknown) => {
-                    closeUninitializedSession(server, transport)
+                    closeUninitializedSession(server, transport, res, true)
                     logger.error('Error handling transport request', {
                         error: String(err),
                         ...(err instanceof Error && err.stack !== undefined ? { stack: err.stack } : {}),

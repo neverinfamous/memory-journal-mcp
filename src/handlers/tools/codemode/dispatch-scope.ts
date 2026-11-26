@@ -24,6 +24,7 @@ export interface DispatchParamContext {
     projectId: number | string | undefined
     workspaceId: string | undefined
     explicitWorkspace?: boolean
+    explicitProject?: boolean | undefined
     sessionId?: string | undefined
     rpcPinnedProject?: boolean | undefined
     deferSideEffects?: boolean | undefined
@@ -375,6 +376,8 @@ export async function normalizeDispatchParams(
         projectId,
         workspaceId,
         explicitWorkspace,
+        ...(ctx.explicitProject !== undefined ? { explicitProject: ctx.explicitProject } : {}),
+        ...(ctx.rpcPinnedProject !== undefined ? { rpcPinnedProject: ctx.rpcPinnedProject } : {}),
         sessionId: ctx.sessionId,
         sessionContext,
         isDefaultWorkspaceName,
@@ -395,6 +398,8 @@ export async function normalizeDispatchParams(
         sessionContext,
         workspaceId,
         projectId,
+        explicitProject: ctx.explicitProject,
+        rpcPinnedProject: ctx.rpcPinnedProject,
         isDefaultWorkspaceName,
         acceptsGithubUrls:
             checkSchemaAcceptsKey(tool.inputSchema, 'issue_url') ||

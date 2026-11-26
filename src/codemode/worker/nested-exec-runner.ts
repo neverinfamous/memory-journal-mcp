@@ -39,6 +39,7 @@ export interface VmExecutionContextOptions {
     readonlyMode?: boolean
     dryRunMode?: boolean
     useTestDbMode?: boolean
+    healingEnabled?: boolean
     parentRpcOverrides?: ScopedRpcOverrides
     pinnedWorkspaceRaw: unknown
     pinnedProjectRaw: unknown
@@ -216,6 +217,7 @@ function buildNestedVmContextOptions(
             readonlyMode: nestedReadonly,
             dryRunMode: nestedDryRun,
             useTestDbMode: nestedUseTestDb,
+            ...(options.healingEnabled !== undefined ? { healingEnabled: options.healingEnabled } : {}),
             parentRpcOverrides: rpcOverrides,
             pinnedWorkspaceRaw: nextWs ?? options.pinnedWorkspaceRaw,
             pinnedProjectRaw: nextProj,

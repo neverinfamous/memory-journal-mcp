@@ -46,7 +46,7 @@ const archivedOn = await mj.core.getRecentEntries({ workspace_id: "test-ws", lim
 const isArchivedVisible = archivedOn.entries?.some(e => e.id === id)
 
 const pagPage1 = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 2 })
-const hasCursor = typeof pagPage1.nextCursor === 'string'
+const hasCursor = typeof pagPage1.next_cursor === 'string'
 
 return {
   isDeleted,

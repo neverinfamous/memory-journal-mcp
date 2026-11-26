@@ -37,7 +37,7 @@ pnpm exec tsx src/cli.ts --db data/mcp_test_db.db --config ./mcp-config.json
 ## Step 1: Initial State Inspection
 
 1. Read `memory://briefing` to observe the current instruction level and briefing details.
-2. Call `list_tools` to observe the currently available tools (e.g., if `toolFilter: "starter"` is set, only starter tools should appear).
+2. Inspect the currently enabled tools via MCP `tools/list` (e.g., if `toolFilter: "starter"` is set, only starter tools should appear).
 
 ## Step 2: Dynamic Configuration Update
 
@@ -56,7 +56,7 @@ pnpm exec tsx src/cli.ts --db data/mcp_test_db.db --config ./mcp-config.json
 
 1. Read `memory://briefing` again.
    - You should notice the changes applied dynamically (e.g., graph pivots disabled and entry count changed).
-2. Call `list_tools` to verify that the tool list now reflects `full,-admin`.
+2. Re-inspect MCP `tools/list` to verify that the tool list now reflects `full,-admin`.
 3. Open `./mcp-config.json` in a text editor and verify that the updated fields were persisted accurately to the file.
 
 ## Step 4: Verify File Watcher

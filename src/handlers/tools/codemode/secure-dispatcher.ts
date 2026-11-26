@@ -46,7 +46,6 @@ function notifySubscriptionsIfMutated(tool: ToolDefinition, result: unknown, ses
     }
     void subMgr.notifyResourceUpdated('memory://briefing').catch(logSubErr)
     void subMgr.notifyResourceUpdated('memory://recent').catch(logSubErr)
-    void subMgr.notifyResourceUpdated('memory://statistics').catch(logSubErr)
 
     if (tool.group === 'team') {
         void subMgr.notifyResourceUpdated('memory://team/recent').catch(logSubErr)
@@ -60,6 +59,7 @@ export interface SecureDispatcherOptions {
     projectId: number | string | undefined
     workspaceId: string | undefined
     explicitWorkspace?: boolean | undefined
+    explicitProject?: boolean | undefined
     sessionId?: string | undefined
     autoVersion: boolean
     dryRun: boolean
@@ -157,13 +157,42 @@ function checkDispatcherModeBlock(
     return undefined
 }
 
+async function executeNormalizedDispatcherTool(
+    tool: ToolDefinition,
+    normalizedParams: unknown,
+    options: Pick<SecureDispatcherOptions, 'sessionContext' | 'autoVersion' | 'dryRun' | 'onMutatingDispatch'>,
+    rpcOverrides: ReturnType<typeof getRpcExecutionOverrides>,
+    isSimulation: boolean | undefined
+): Promise<unknown> {
+    const isReadOnly = tool.annotations?.readOnlyHint === true
+    const forceDryRun = options.dryRun || rpcOverrides?.dryRun === true
+    const effectiveAutoVersion = rpcOverrides?.autoVersion === false ? false : options.autoVersion
+    const isSim = !isReadOnly && (forceDryRun || isSimulation === true)
+    const finalParams = isSim
+        ? normalizedParams
+        : applyAutoVersion(tool, normalizedParams, effectiveAutoVersion, options.sessionContext)
+    if (!isReadOnly && forceDryRun) {
+        return {
+            success: true,
+            dry_run: true,
+            message: `Simulated successful execution of ${tool.name}`,
+            simulatedParams: finalParams,
+        }
+    }
+    if (isSimulation === true && !isReadOnly) {
+        return { success: true, simulated: true, params: finalParams }
+    }
+    if (!isReadOnly) options.onMutatingDispatch?.()
+    return invokeToolWithGuards(tool, finalParams, options.sessionContext)
+}
+
 async function executeDispatcherCall(
     tool: ToolDefinition,
     toolParams: unknown,
     isSimulation: boolean | undefined,
     options: SecureDispatcherOptions
 ): Promise<unknown> {
-    const { sessionContext, projectId, workspaceId, explicitWorkspace, sessionId, autoVersion, dryRun } = options
+    const { sessionContext, projectId, workspaceId, explicitWorkspace, explicitProject, sessionId } = options
     const limitErr = enforceDispatcherElementBounds(toolParams, sessionContext.config?.maxToolInputElements)
     if (limitErr !== undefined) return limitErr
     const { cleanToolParams, callUseTestDb } = extractTestDbOverride(toolParams)
@@ -172,7 +201,6 @@ async function executeDispatcherCall(
     const scopeRes = resolveEffectiveRpcScope({ workspaceId, projectId, explicitWorkspace, sessionId }, rpcOverrides, reg)
     if ('errorResult' in scopeRes) return scopeRes.errorResult
 
-    const effectiveAutoVersion = rpcOverrides?.autoVersion === false ? false : autoVersion
     const executeWithScope = async (): Promise<unknown> => {
         assertToolAccessAndMaintenance(tool, sessionContext)
         const modeBlockErr = checkDispatcherModeBlock(tool, sessionContext, rpcOverrides?.readonly)
@@ -185,18 +213,18 @@ async function executeDispatcherCall(
             ...(scopeRes.effectiveExplicitWorkspace !== undefined
                 ? { explicitWorkspace: scopeRes.effectiveExplicitWorkspace }
                 : {}),
+            ...(explicitProject !== undefined ? { explicitProject } : {}),
             ...(scopeRes.effectiveSessionId !== undefined ? { sessionId: scopeRes.effectiveSessionId } : {}),
             ...(rpcOverrides?.projectNumber !== undefined ? { rpcPinnedProject: true } : {}),
             deferSideEffects: true,
         })
         if ('errorResult' in normalized) return normalized.errorResult
-        const normalizedParams = normalized.params
-        const boundsErr = validateRpcOverrideBounds(tool, normalizedParams, rpcOverrides, reg)
+        const boundsErr = validateRpcOverrideBounds(tool, normalized.params, rpcOverrides, reg)
         if (boundsErr !== undefined) return boundsErr
 
         if (tool.group === 'team') {
             try {
-                enforceTeamToolRbac(sessionContext, tool, normalizedParams)
+                enforceTeamToolRbac(sessionContext, tool, normalized.params)
             } catch (err) {
                 return formatHandlerError(err)
             }
@@ -206,25 +234,7 @@ async function executeDispatcherCall(
             if (postErr !== undefined) return postErr
         }
 
-        const isSim =
-            tool.annotations?.readOnlyHint !== true &&
-            (dryRun || rpcOverrides?.dryRun === true || isSimulation === true)
-        const finalParams = isSim
-            ? normalizedParams
-            : applyAutoVersion(tool, normalizedParams, effectiveAutoVersion, sessionContext)
-        if (tool.annotations?.readOnlyHint !== true && (dryRun || rpcOverrides?.dryRun === true)) {
-            return {
-                success: true,
-                dry_run: true,
-                message: `Simulated successful execution of ${tool.name}`,
-                simulatedParams: finalParams,
-            }
-        }
-        if (isSimulation === true && tool.annotations?.readOnlyHint !== true) {
-            return { success: true, simulated: true, params: finalParams }
-        }
-        if (tool.annotations?.readOnlyHint !== true) options.onMutatingDispatch?.()
-        return invokeToolWithGuards(tool, finalParams, sessionContext)
+        return executeNormalizedDispatcherTool(tool, normalized.params, options, rpcOverrides, isSimulation)
     }
 
     const maintenanceManager = sessionContext.config?.runtime?.maintenanceManager
@@ -281,6 +291,7 @@ export function createContextualSecureDispatcher(
             projectId: state.projectId,
             workspaceId: state.workspaceId,
             explicitWorkspace: state.explicitWorkspace,
+            explicitProject: state.explicitProject,
             sessionId: state.sessionId,
             autoVersion: state.autoVersion,
             dryRun: state.dryRun,

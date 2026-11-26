@@ -102,8 +102,8 @@ return { analyzedTags: report.length, report }
 const recent = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 5 })
 const withRelationships = []
 for (const entry of recent.entries.slice(0, 3)) {
-  const detail = await mj.core.getEntryById({ id: entry.id })
-  const relCount = detail.entry?.relationships?.length ?? 0
+  const detail = await mj.core.getEntryById({ entry_id: entry.id })
+  const relCount = detail.relationships?.length ?? 0
   if (relCount > 0) {
     withRelationships.push({ id: entry.id, relationships: relCount })
   }

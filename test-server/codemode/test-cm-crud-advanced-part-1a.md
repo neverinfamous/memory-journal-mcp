@@ -72,14 +72,14 @@ const id = created.entry.id
 await mj.admin.updateEntry({ id: id, content: 'CM3 history test v2' })
 await mj.admin.updateEntry({ id: id, content: 'CM3 history test v3' })
 
-const history = await mj.core.getEntryHistory({ id: id })
+const history = await mj.core.getEntryHistory({ entry_id: id })
 
 return {
-  historyCount: history.revisions?.length,
-  firstRevNumber: history.revisions?.[0]?.revisionNumber,
-  firstRevContent: history.revisions?.[0]?.contentSnapshot,
-  secondRevNumber: history.revisions?.[1]?.revisionNumber,
-  secondRevContent: history.revisions?.[1]?.contentSnapshot,
+  historyCount: history.history?.length,
+  firstRevNumber: history.history?.[0]?.revisionId,
+  firstRevContent: history.history?.[0]?.content,
+  secondRevNumber: history.history?.[1]?.revisionId,
+  secondRevContent: history.history?.[1]?.content,
 }
 ```
 

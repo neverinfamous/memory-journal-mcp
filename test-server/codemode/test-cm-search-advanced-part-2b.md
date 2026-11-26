@@ -41,7 +41,7 @@ const searchArchivedOn = await mj.search.searchEntries({ workspace_id: "test-ws"
 const isArchivedVisible = searchArchivedOn.entries?.some(e => e.id === id)
 
 const searchPagPage1 = await mj.search.searchEntries({ workspace_id: "test-ws", query: "test", limit: 2 })
-const hasSearchCursor = typeof searchPagPage1.nextCursor === 'string'
+const hasSearchCursor = typeof searchPagPage1.next_cursor === 'string'
 
 // Clean up
 await mj.admin.deleteEntry({ id: id, permanent: true })

@@ -40,7 +40,6 @@ export const MUTATING_TOOLS = new Set([
 export function notifyMutationSubscribers(toolName: string): void {
     void globalSubscriptionManager.notifyResourceUpdated('memory://briefing')
     void globalSubscriptionManager.notifyResourceUpdated('memory://recent')
-    void globalSubscriptionManager.notifyResourceUpdated('memory://statistics')
 
     if (toolName.startsWith('team_')) {
         void globalSubscriptionManager.notifyResourceUpdated('memory://team/recent')

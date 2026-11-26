@@ -11,6 +11,7 @@ export interface CodemodeInvocationState {
     projectId: number | string | undefined
     workspaceId: string | undefined
     explicitWorkspace?: boolean | undefined
+    explicitProject?: boolean | undefined
     sessionId?: string | undefined
     autoVersion: boolean
     dryRun: boolean

@@ -29,7 +29,7 @@
 
 | Test                 | Command/Action                                                                                   | Expected Result                                                                                                   |
 | -------------------- | ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| List milestones      | `get_github_milestones(state: "open")`                                                           | Returns milestones array with `completion_percentage`, `open_issues`                                              |
+| List milestones      | `get_github_milestones(state: "open")`                                                           | Returns milestones array with `completionPercentage`, `openIssues`                                              |
 | List all states      | `get_github_milestones(state: "all")`                                                            | Returns both open and closed milestones                                                                           |
 | Get milestone detail | `get_github_milestone(milestone_number: <N>)`                                                    | Returns single milestone with full metadata                                                                       |
 | Create milestone     | `create_github_milestone(title: "Test Milestone", description: "Testing", due_on: "YYYY-MM-DD")` | Returns `success: true`, created milestone with number and URL (⚠️ `due_on` must be `YYYY-MM-DD`, not ISO 8601)   |
@@ -46,7 +46,8 @@
 > After GitHub testing, ensure all test artifacts are removed. Use the checklist below.
 
 | Cleanup Step           | Command/Action                                                    |
-|
+| ---------------------- | ----------------------------------------------------------------- |
+| Verify no orphans      | Close/delete any temporary test issues or milestones created above |
 
 ---
 

@@ -39,7 +39,7 @@
 | Explicit auto_context | `create_entry(workspace_id: "test-ws", content: "Explicit context", auto_context: "{\"commits\":[\"abc1234\"]}")`                    | Entry created with serialized `autoContext` JSON                                      |
 | share_with_team      | `create_entry(workspace_id: "test-ws", content: "Shared entry", share_with_team: true)`                                              | Entry in personal DB + team DB; response has `sharedWithTeam: true`, `author`         |
 | Default Type         | `create_entry(workspace_id: "test-ws", content: "Type omitted")`                                                                     | Type defaults to `"personal_reflection"`                                              |
-| Unrecognized Fields  | `create_entry(workspace_id: "test-ws", content: "...", random_field: "ignore_me")`                                                   | Safe ignore (no crash), entry creates normally                                        |
+| Unrecognized Fields  | `create_entry(workspace_id: "test-ws", content: "...", random_field: "ignore_me")`                                                   | Structured `VALIDATION_ERROR` rejecting unrecognized key (strict handler schema) |
 | Create No Project    | `create_entry(content: "No project test")` (without `workspace_id`)                                                          | Fails with `VALIDATION_ERROR` ("Missing workspace_id..."). *(Note: If `DEFAULT_WORKSPACE_ID` is configured on the server, this will succeed instead of erroring. If so, remove the default and re-test).* |
 
 

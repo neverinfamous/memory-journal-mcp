@@ -114,7 +114,7 @@ await mj.team.teamDeleteEntry({
 })
 
 const pag1 = await mj.team.teamGetRecent({ workspace_id: "test-ws", limit: 2 })
-const hasCursor = typeof pag1.nextCursor === 'string'
+const hasCursor = typeof pag1.next_cursor === 'string'
 
 return {
   updateSuccess: updated.success,

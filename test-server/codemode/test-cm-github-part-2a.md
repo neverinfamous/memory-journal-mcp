@@ -1,8 +1,8 @@
 # Re-Test memory-journal-mcp — Code Mode: GitHub Tools
 
-Test all 16 GitHub tools via Code Mode: read-only lookups, error paths, Kanban operations, issue lifecycle, milestone CRUD, insights, and Copilot reviews.
+Test all 18 GitHub tools via Code Mode: read-only lookups, error paths, Kanban operations, issue lifecycle, milestone CRUD, insights, and Copilot reviews.
 
-**Scope:** 1 tool (`mj_execute_code`), Phase 25 — ~16 test cases covering all GitHub tools via Code Mode.
+**Scope:** 1 tool (`mj_execute_code`), Phase 25 — index/bridge file (Kanban tests live in `test-cm-github-part-1.md`; lifecycle, milestone CRUD, insights, and Copilot reviews live in `test-cm-github-part-2b.md`).
 
 **Prerequisites:**
 
@@ -24,7 +24,9 @@ Test all 16 GitHub tools via Code Mode: read-only lookups, error paths, Kanban o
    - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
-## Phase 25C: GitHub Tools (Part 2)\n\n
+## Phase 25C: GitHub Tools (Part 2a Index)
+
+Kanban board checks run in `test-cm-github-part-1.md` (`### 25.3 Kanban Tools`). Issue lifecycle, milestone CRUD, insights, and Copilot review checks run in `test-cm-github-part-2b.md`.
 
 ## Success Criteria
 

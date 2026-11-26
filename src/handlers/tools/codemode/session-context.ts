@@ -363,10 +363,16 @@ function resolveSessionWorkspaceAndProjectPair(
     effectiveRegistry: ProjectRegistry,
     validated: ValidatedSessionInput
 ):
-    | { projectId: number | string | undefined; numericProjectId: number | undefined; workspaceId: string }
+    | {
+          projectId: number | string | undefined
+          numericProjectId: number | undefined
+          workspaceId: string
+          explicitProject: boolean
+      }
     | { errorResponse: Record<string, unknown> } {
     const rawWorkspaceInput = aliases.workspaceInput
     const rawProjectInput = aliases.projectInput
+    const explicitProject = rawProjectInput !== undefined
     const explicitDefaultWithoutProject =
         validated.rawWsTrimmed?.toLowerCase() === 'default' && rawProjectInput === undefined
     let projectId = explicitDefaultWithoutProject
@@ -412,7 +418,7 @@ function resolveSessionWorkspaceAndProjectPair(
         numericProjectId = resolvedContext.projectNumber
         projectId = resolvedContext.projectNumber
     }
-    return { projectId, numericProjectId, workspaceId }
+    return { projectId, numericProjectId, workspaceId, explicitProject }
 }
 
 export async function resolveCodeModeSessionContext(
@@ -425,6 +431,7 @@ export async function resolveCodeModeSessionContext(
           numericProjectId: number | undefined
           workspaceId: string | undefined
           explicitWorkspace: boolean
+          explicitProject: boolean
       }
     | { errorResponse: Record<string, unknown> }
 > {
@@ -459,5 +466,6 @@ export async function resolveCodeModeSessionContext(
         numericProjectId: scoped.numericProjectId,
         workspaceId: scoped.workspaceId,
         explicitWorkspace: validated.explicitWorkspace,
+        explicitProject: scoped.explicitProject,
     }
 }

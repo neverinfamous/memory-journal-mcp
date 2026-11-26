@@ -19,6 +19,8 @@ export interface BatchScopeHelpersContext {
     projectId: number | string | undefined
     workspaceId: string | undefined
     explicitWorkspace?: boolean | undefined
+    explicitProject?: boolean | undefined
+    rpcPinnedProject?: boolean | undefined
     sessionId?: string | undefined
     toolName?: string | undefined
     sessionContext?: ToolContext | undefined
@@ -301,8 +303,14 @@ export function verifyBatchWildcardMoveProjects(
     parentWorkspaceId: unknown,
     ctx: BatchScopeHelpersContext
 ): { errorResult: Record<string, unknown> } | undefined {
-    const { projectId, workspaceId, toolName, sessionContext } = ctx
-    if (batchArrayKey !== 'updates' || typeof projectId !== 'number') return undefined
+    const { projectId, workspaceId, toolName, sessionContext, explicitProject, rpcPinnedProject } = ctx
+    if (
+        batchArrayKey !== 'updates' ||
+        (explicitProject === false && rpcPinnedProject !== true) ||
+        typeof projectId !== 'number'
+    ) {
+        return undefined
+    }
     const targetDb = toolName === 'team_batch_update_entries' ? sessionContext?.teamDb : sessionContext?.db
     if (typeof targetDb?.getEntryById !== 'function') return undefined
 
@@ -346,6 +354,8 @@ export function verifyBatchWildcardMoveProjects(
                     error: `Batch update aborted because entries were not found in the requested project: ${String(entryId)}. No rows were updated.`,
                     code: 'RESOURCE_NOT_FOUND',
                     category: 'resource',
+                    suggestion:
+                        "🛠️ AUTONOMOUS HEALING: Entries belong to a different project_number than the pinned project scope. Omit project_number or pass workspace_id: '*' without pinning project_number to move entries across projects.",
                     recoverable: true,
                 },
             }
@@ -432,6 +442,7 @@ export function prepareBatchDispatch(
     if (
         batchArrayKey === 'updates' &&
         paramsObj['project_number'] === undefined &&
+        (baseCtx.explicitProject !== false || baseCtx.rpcPinnedProject === true) &&
         typeof baseCtx.projectId === 'number' &&
         (paramsObj['workspace_id'] === '*' || (paramsObj['workspace_id'] === undefined && baseCtx.workspaceId === '*'))
     ) {

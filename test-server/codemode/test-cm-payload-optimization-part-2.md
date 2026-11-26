@@ -54,10 +54,10 @@ if (searchOver.success !== false) failures.push('search limit 501 should be reje
 
 // Test cursor pagination
 const cursorPage1 = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 1 })
-if (!cursorPage1.nextCursor) failures.push('cursorPage1 missing nextCursor')
+if (!cursorPage1.next_cursor) failures.push('cursorPage1 missing next_cursor')
 
-if (cursorPage1.nextCursor) {
-  const cursorPage2 = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 1, cursor: cursorPage1.nextCursor })
+if (cursorPage1.next_cursor) {
+  const cursorPage2 = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 1, cursor: cursorPage1.next_cursor })
   if (cursorPage1.entries[0]?.id === cursorPage2.entries?.[0]?.id) {
     failures.push('cursor pagination returned identical first item')
   }
@@ -127,7 +127,7 @@ return 'z'.repeat(50 * 1024)
 - Body truncation defaults to 800 chars with `bodyTruncated`/`bodyFullLength` metadata
 - `include_comments: true` returns `comments` array and `commentCount`
 - `MAX_QUERY_LIMIT` (500) enforced — `limit: 501` produces structured errors on core, github, and search tools
-- O(1) keyset cursor pagination successfully traverses distinct entries and returns `nextCursor`
+- O(1) keyset cursor pagination successfully traverses distinct entries and returns `next_cursor`
 - Code Mode 100KB cap produces structured error with "aggregate" guidance and KB sizes
 - Results under 100KB pass through without error
 - All test scripts return `{ success: true, failures: [] }`

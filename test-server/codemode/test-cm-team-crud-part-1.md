@@ -68,7 +68,7 @@ const hybridAuto = await mj.team.teamSearch({
   workspace_id: "test-ws",
   query: 'how did we fix performance',
 })
-const forcedRecent = await mj.team.teamSearch({
+const forcedFts = await mj.team.teamSearch({
   workspace_id: "test-ws",
   query: 'CM4',
 })

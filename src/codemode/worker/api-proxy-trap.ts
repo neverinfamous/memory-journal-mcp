@@ -36,6 +36,7 @@ export interface ApiRootTrapContext {
     methods: Record<string, string[]>
     schemas: Record<string, Record<string, string>> | undefined
     readonlyMode: boolean | undefined
+    healingEnabled?: boolean | undefined
     topLevelMethods?: readonly string[] | undefined
     topLevelSet?: ReadonlySet<string> | undefined
     resolveLazyTopLevel?: ((methodName: string) => unknown) | undefined
@@ -189,6 +190,7 @@ export function createApiRootGetTrap(
         if (prop === API_OWN_KEYS) return ctx.concreteApiKeys ?? Object.keys(ctx.api)
         if (typeof prop === 'symbol') return undefined
         if (Object.hasOwn(target, prop)) return target[prop]
+        if (ctx.healingEnabled === false) return undefined
         if (ctx.topLevelSet?.has(prop) === true && ctx.resolveLazyTopLevel !== undefined) {
             return ctx.resolveLazyTopLevel(prop)
         }
@@ -208,7 +210,8 @@ export function wrapRootApiProxy(
     readonlyMode: boolean | undefined,
     topLevelMethods: readonly string[],
     topLevelSet: ReadonlySet<string>,
-    createMethodProxyFn: ApiRootTrapContext['createMethodProxyFn']
+    createMethodProxyFn: ApiRootTrapContext['createMethodProxyFn'],
+    healingEnabled = true
 ): Record<string, unknown> {
     const concreteApiKeys = Object.keys(api)
     const resolvedTopLevelCache = new Map<string, unknown>()
@@ -219,16 +222,18 @@ export function wrapRootApiProxy(
         return fn
     }
 
-    const lazyDescriptors: PropertyDescriptorMap = {}
-    for (const topMethod of topLevelMethods) {
-        if (Object.hasOwn(api, topMethod) || Object.hasOwn(lazyDescriptors, topMethod)) continue
-        lazyDescriptors[topMethod] = {
-            enumerable: true,
-            configurable: true,
-            get: () => resolveLazyTopLevel(topMethod),
+    if (healingEnabled) {
+        const lazyDescriptors: PropertyDescriptorMap = {}
+        for (const topMethod of topLevelMethods) {
+            if (Object.hasOwn(api, topMethod) || Object.hasOwn(lazyDescriptors, topMethod)) continue
+            lazyDescriptors[topMethod] = {
+                enumerable: true,
+                configurable: true,
+                get: () => resolveLazyTopLevel(topMethod),
+            }
         }
+        Object.defineProperties(api, lazyDescriptors)
     }
-    Object.defineProperties(api, lazyDescriptors)
     Object.freeze(api)
 
     return new Proxy(api, {
@@ -239,6 +244,7 @@ export function wrapRootApiProxy(
             methods,
             schemas,
             readonlyMode,
+            healingEnabled,
             topLevelMethods,
             topLevelSet,
             resolveLazyTopLevel,

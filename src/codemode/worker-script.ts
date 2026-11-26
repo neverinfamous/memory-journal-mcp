@@ -80,12 +80,12 @@ process.on('uncaughtException', (err: unknown) => {
 function createVmExecutionContext(options: VmExecutionContextOptions): vm.Context {
     const {
         rpcFn, sendRpcRequest, methodList, schemaList, timeoutMs, maxResultSize, contextObj,
-        readonlyMode, dryRunMode, useTestDbMode, pinnedWorkspaceRaw, pinnedProjectRaw,
+        readonlyMode, dryRunMode, useTestDbMode, healingEnabled, pinnedWorkspaceRaw, pinnedProjectRaw,
         projectRegistryRaw, activeTimers, executionLifecycle,
     } = options
     const frozenContextObj =
         contextObj !== undefined ? deepFreezeContextClone(contextObj) : undefined
-    const mjApi = buildApiProxy(rpcFn, methodList, schemaList, readonlyMode, frozenContextObj, true)
+    const mjApi = buildApiProxy(rpcFn, methodList, schemaList, readonlyMode, frozenContextObj, true, healingEnabled)
     Object.freeze(mjApi)
 
     const safeFsShim = createSafeFsShim(frozenContextObj)
@@ -97,6 +97,7 @@ function createVmExecutionContext(options: VmExecutionContextOptions): vm.Contex
         safeFsShim,
         executeCodeFnRef,
         getUpdateMemoryFn: () => updateMemoryFnHolder.current ?? (() => undefined),
+        ...(healingEnabled !== undefined ? { healingEnabled } : {}),
     })
 
     const updateMemoryFn = createUpdateMemoryFn(shimMj)
@@ -139,6 +140,7 @@ interface WorkerScopeContext {
     projectRegistry?: Record<string, ProjectRegistryEntry> | undefined
     pinnedWorkspace?: unknown
     pinnedProject?: unknown
+    healingEnabled?: boolean | undefined
 }
 
 function extractScopeContext(
@@ -236,6 +238,7 @@ async function executeCode(
             ...(readonlyMode !== undefined ? { readonlyMode } : {}),
             ...(dryRunMode !== undefined ? { dryRunMode } : {}),
             ...(useTestDbMode !== undefined ? { useTestDbMode } : {}),
+            ...(msgScope?.healingEnabled !== undefined ? { healingEnabled: msgScope.healingEnabled } : {}),
             pinnedWorkspaceRaw,
             pinnedProjectRaw,
             projectRegistryRaw: parsedRegistry,
@@ -364,7 +367,12 @@ async function handleExecuteMessage(msg: ExecuteWorkerMessage): Promise<void> {
             useTestDbMode,
             activeTimers,
             executionLifecycle,
-            { projectRegistry, pinnedWorkspace: msg.pinnedWorkspace, pinnedProject: msg.pinnedProject }
+            {
+                projectRegistry,
+                pinnedWorkspace: msg.pinnedWorkspace,
+                pinnedProject: msg.pinnedProject,
+                healingEnabled: msg.healingEnabled,
+            }
         )
         // [M11] Close the RPC bridge strictly BEFORE serializeAndEnforceEgress invokes
         // untrusted toJSON()/getters so egress hooks cannot dispatch live Host RPCs.

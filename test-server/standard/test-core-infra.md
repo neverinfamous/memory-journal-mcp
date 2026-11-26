@@ -74,7 +74,7 @@ pnpm exec playwright test tests/e2e/resources-instructions-levels.spec.ts tests/
 | Instruction levels  | essential (~1.9K) < standard (~2.2K) < full (~3.3K tokens)           |
 | Tool annotations    | 108 tools, all with `annotations`                                    |
 | Filter instructions | Output confirms correct filtering of config sections                 |
-| Prompts API         | Successfully fetches and parses all 29 prompts                       |
+| Prompts API         | Successfully fetches and parses all 32 prompts                       |
 | Progress            | Both native and code-mode progress APIs successfully complete        |
 | Team DB Fallback    | Graceful rejection when TEAM_DB_PATH is missing                      |
 | Subscriptions       | Subscriptions are authorized via scope checks and emit notifications upon mutation |

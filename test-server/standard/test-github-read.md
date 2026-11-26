@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — GitHub Integration
 
-**Scope:** 16 GitHub tools — read-only tools, issue lifecycle, Kanban, milestones, repository insights, Copilot reviews, and test cleanup.
+**Scope:** 18 GitHub tools — read-only tools, issue lifecycle, Kanban, milestones, repository insights, Copilot reviews, and test cleanup.
 
 **Prerequisites:**
 
@@ -21,7 +21,7 @@
    - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
-## Phase 13: GitHub Integration (16 tools)
+## Phase 13: GitHub Integration (18 tools)
 
 ### 13.1 Read-Only Tools
 
@@ -40,7 +40,7 @@
 | Get nonexistent issue | `get_github_issue(issue_number: 999999)`       | Structured error: `{ error: "Issue #999999 not found" }` |
 | Get nonexistent PR    | `get_github_pr(pr_number: 999999)`             | Structured error: `{ error: "PR #999999 not found" }`    |
 
-### 13.5 Repository Insights Tool\n
+### 13.5 Repository Insights Tool
 
 | Test              | Command/Action                             | Expected Result                                    |
 | ----------------- | ------------------------------------------ | -------------------------------------------------- |

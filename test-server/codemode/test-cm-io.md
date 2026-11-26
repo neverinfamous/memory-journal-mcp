@@ -84,7 +84,7 @@ const traversal = await mj.io.exportMarkdown({
 
 return {
   exportSuccess: exportResult.success,
-  exportedCount: exportResult.exportedCount ?? 0,
+  exportedCount: exportResult.exported_count ?? 0,
   validDir: exportResult.output_dir?.replace(/\\/g, '/') === MOCK_DIR,
   dryRunSuccess: importResult.success,
   isDryRun: importResult.dry_run === true,

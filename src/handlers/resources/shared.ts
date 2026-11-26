@@ -417,6 +417,8 @@ export interface InternalResourceDef {
         lastModified?: string
         autoRead?: boolean
         sessionInit?: boolean
+        ttlMs?: number
+        cacheScope?: 'session' | 'global' | 'none'
     }
     capabilities?: {
         requiresTeamScope?: boolean

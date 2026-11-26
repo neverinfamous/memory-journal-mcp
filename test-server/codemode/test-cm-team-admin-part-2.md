@@ -64,7 +64,7 @@ return {
   jsonHasData: typeof jsonExport.data === 'string',
   mdHasData: typeof mdExport.data === 'string',
   ioExportSuccess: ioExport.success,
-  ioExportedCount: ioExport.exportedCount ?? 0,
+  ioExportedCount: ioExport.exported_count ?? 0,
   ioImportSuccess: ioImport.success,
   ioImportDryRun: ioImport.dry_run,
   ioExtImportSuccess: ioExtImport.success,

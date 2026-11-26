@@ -53,8 +53,8 @@
 | -------------------- | --------------------------------------------------------------------- | ------------------------------------------------ |
 | Get recent           | `team_get_recent(workspace_id: "test-ws", limit: 5)`                        | `entries` array (each with `author`), `count`    |
 | Default limit        | `team_get_recent(workspace_id: "test-ws")`                                  | Returns up to 10 entries (default)               |
-| Get recent pag. pg 1 | `team_get_recent(workspace_id: "test-ws", limit: 2)`                        | Returns 2 entries and a non-empty `nextCursor`  |
-| Get recent pag. pg 2 | `team_get_recent(workspace_id: "test-ws", limit: 2, cursor: "<nextCursor>")`| Returns next page of entries sequentially        |
+| Get recent pag. pg 1 | `team_get_recent(workspace_id: "test-ws", limit: 2)`                        | Returns 2 entries and a non-empty `next_cursor` |
+| Get recent pag. pg 2 | `team_get_recent(workspace_id: "test-ws", limit: 2, cursor: "<next_cursor>")`| Returns next page of entries sequentially        |
 | Search by text       | `team_search(workspace_id: "test-ws", query: "team test")`                  | Matching entries with `author` field             |
 | Search (archived off)| `team_search(workspace_id: "test-ws", query: "test", include_archived: false)`| Excludes archived team entries from results      |
 | Search (archived on) | `team_search(workspace_id: "test-ws", query: "test", include_archived: true)` | Returns archived team entries in results         |

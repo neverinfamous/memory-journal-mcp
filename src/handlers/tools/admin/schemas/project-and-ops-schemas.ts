@@ -2,8 +2,10 @@ import { z } from 'zod'
 import { coerceIntString, relaxedNumber } from '../../schemas.js'
 import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
 import { isRecord } from '../../../../utils/type-guards.js'
+import { getRequestContext } from '../../../../utils/request-context.js'
 
 function preprocessSearchAuditLog(val: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
     const obj: Record<string, unknown> = { ...val }
     if (
@@ -222,6 +224,7 @@ export const DeleteProjectSchemaMcp = z
 
 export const GetProjectSchemaMcp = z.preprocess(
     (val: unknown) => {
+        if (getRequestContext()?.agentHealing === false) return val
         if (typeof val === 'object' && val !== null) {
             const obj: Record<string, unknown> = { ...val }
             if (obj['name'] === undefined) {

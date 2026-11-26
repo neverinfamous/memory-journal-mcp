@@ -16,13 +16,16 @@ export function verifyWildcardUpdateSourceProject(
     sessionContext: ToolContext,
     workspaceId: string | undefined,
     projectId: number | string | undefined,
-    isDefaultWorkspaceNameFn: (value: unknown) => boolean
+    isDefaultWorkspaceNameFn: (value: unknown) => boolean,
+    explicitProject?: boolean,
+    rpcPinnedProject?: boolean
 ): Record<string, unknown> | undefined {
     const effectiveWs =
         typeof paramsObj['workspace_id'] === 'string' ? paramsObj['workspace_id'].trim() : workspaceId
     if (
         tool.name !== 'update_entry' ||
         !hasCrossWorkspaceTarget ||
+        (explicitProject === false && rpcPinnedProject !== true) ||
         typeof projectId !== 'number' ||
         (effectiveWs !== '*' && !isDefaultWorkspaceNameFn(effectiveWs))
     ) {
@@ -66,6 +69,8 @@ export function buildPostRbacSideEffects(opts: {
     sessionContext: ToolContext
     workspaceId: string | undefined
     projectId: number | string | undefined
+    explicitProject?: boolean | undefined
+    rpcPinnedProject?: boolean | undefined
     isDefaultWorkspaceName: (value: unknown) => boolean
     acceptsGithubUrls: boolean
     autoPopulateGithubUrls: (
@@ -77,11 +82,13 @@ export function buildPostRbacSideEffects(opts: {
 }): () => Promise<Record<string, unknown> | undefined> {
     const {
         tool, paramsObj, hasCrossWorkspaceTarget, batchArrayKey, parentWorkspaceId, batchCtx,
-        sessionContext, workspaceId, projectId, isDefaultWorkspaceName, acceptsGithubUrls, autoPopulateGithubUrls,
+        sessionContext, workspaceId, projectId, explicitProject, rpcPinnedProject,
+        isDefaultWorkspaceName, acceptsGithubUrls, autoPopulateGithubUrls,
     } = opts
     return async (): Promise<Record<string, unknown> | undefined> => {
         const sourceErr = verifyWildcardUpdateSourceProject(
-            tool, paramsObj, hasCrossWorkspaceTarget, sessionContext, workspaceId, projectId, isDefaultWorkspaceName
+            tool, paramsObj, hasCrossWorkspaceTarget, sessionContext, workspaceId, projectId,
+            isDefaultWorkspaceName, explicitProject, rpcPinnedProject
         )
         if (sourceErr !== undefined) return sourceErr
         if (batchArrayKey !== undefined && batchCtx !== undefined) {

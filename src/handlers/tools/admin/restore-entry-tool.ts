@@ -3,6 +3,7 @@ import type { ErrorResponse } from '../../../types/error-types.js'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { isRecord } from '../../../utils/type-guards.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 import { autoIndexEntry } from '../../../utils/vector-index-helpers.js'
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
@@ -20,6 +21,7 @@ export function projectOwnershipMismatch(
 }
 
 function normalizeRestoreEntryParams(val: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
     const obj: Record<string, unknown> = { ...val }
     if ('id' in obj) {
@@ -48,6 +50,7 @@ const RestoreEntryStrictSchema = z.preprocess(
 
 const RestoreEntryInputSchemaMcp = z.preprocess(
     (val: unknown) => {
+        if (getRequestContext()?.agentHealing === false) return val
         if (isRecord(val) && val['id'] !== undefined && val['entry_id'] === undefined) {
             return { ...val, entry_id: val['id'] }
         }

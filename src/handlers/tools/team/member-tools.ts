@@ -13,6 +13,7 @@ import { getCallerIdentity } from './rbac.js'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
 import { ValidationError } from '../../../types/errors.js'
 import { isRecord } from '../../../utils/type-guards.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 
 const TeamMemberOutputSchema = z.object({
     id: z.number().int(),
@@ -32,6 +33,13 @@ const roleAliases = ['keep', 'mode', 'type', 'level', 'permission'];
 const preprocessMemberBase = (val: unknown, rejectWorkspaceId: boolean): unknown => {
     if (isRecord(val)) {
         const obj: Record<string, unknown> = { ...val };
+        if (rejectWorkspaceId && obj['workspace_id'] !== undefined) {
+            throw new ValidationError(
+                'workspace_id is not accepted. Team membership is global and has no workspace column.',
+                { field: 'workspace_id' }
+            );
+        }
+        if (getRequestContext()?.agentHealing === false) return val;
         let modified = false;
 
         for (const key of authorAliases) {
@@ -49,12 +57,6 @@ const preprocessMemberBase = (val: unknown, rejectWorkspaceId: boolean): unknown
                 modified = true;
                 break;
             }
-        }
-        if (rejectWorkspaceId && obj['workspace_id'] !== undefined) {
-            throw new ValidationError(
-                'workspace_id is not accepted. Team membership is global and has no workspace column.',
-                { field: 'workspace_id' }
-            );
         }
         return modified ? obj : val;
     }

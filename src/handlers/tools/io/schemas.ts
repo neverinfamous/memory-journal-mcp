@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
 import { isRecord } from '../../../utils/type-guards.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 import {
     ENTRY_TYPES,
     SOURCE_FORMATS,
@@ -15,6 +16,7 @@ import {
 const DIR_ALIAS_KEYS = ['path', 'filepath', 'target_dir', 'dir'] as const
 
 function preprocessExportEntries(val: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
     if (val['type'] !== undefined && val['format'] === undefined) {
         const obj: Record<string, unknown> = { ...val, format: val['type'] }
@@ -29,6 +31,7 @@ function preprocessDirAlias(
     dirKey: 'output_dir' | 'source_dir',
     remapSourceFormat = false
 ): unknown {
+    if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
     const obj: Record<string, unknown> = { ...val }
     let modified = false

@@ -36,11 +36,11 @@ pnpm run test:prompts
 
 | Test                         | Expected Result                                                     |
 | ---------------------------- | ------------------------------------------------------------------- |
-| List all prompts             | 19 prompts listed (11 workflow + 6 GitHub + 1 adversarial + 1 team) |
-| All 19 named prompt calls    | 19/19 PASS with non-empty `messages[0].content.text`                |
+| List all prompts             | 32 prompts listed (workflow, analytics, GitHub, git, adversarial, optimizer, load-briefing) |
+| All 32 named prompt calls    | 32/32 PASS with non-empty `messages[0].content.text`                |
 | `nonexistent-prompt`         | MCP error returned (code `-32602`)                                  |
-| `find-related({})` (no args) | Error returned gracefully                                           |
-| **Overall**                  | `21 pass, 0 fail (21 total)`                                        |
+| `load-briefing` (unknown)    | Graceful response noting project not found                          |
+| **Overall**                  | All prompt suites in `prompts.spec.ts` and `prompts-expanded.spec.ts` pass |
 
 ### 11.2 Structured Error Response Verification
 

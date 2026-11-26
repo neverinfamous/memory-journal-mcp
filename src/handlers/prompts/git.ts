@@ -115,7 +115,7 @@ function buildQuickCommitPromptDefinition(): InternalPromptDef {
         handler: (_args: Record<string, string> | undefined, _db: IDatabaseAdapter) => {
             const promptText = `# Quick Commit Workflow
 
-For non-application file changes (configuration, documentation, Markdown, text files, or changes already verified externally). Skips lint/typecheck. Use \`/mcp:commit\` for application source code.
+For non-application file changes (configuration, documentation, Markdown, text files, or changes already verified externally). Skips lint/typecheck. Use the \`commit\` prompt for application source code.
 
 ## 1. Commit Invocation
 ${COMMIT_INVOCATION_BODY}

@@ -69,7 +69,7 @@ const b = await mj.admin.batchCreateEntries({
 // Page 1 (limit 1)
 const page1 = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 1 })
 // Page 2 (limit 10)
-const page2 = await mj.core.getRecentEntries({ workspace_id: "test-ws", cursor: page1.nextCursor, limit: 10 })
+const page2 = await mj.core.getRecentEntries({ workspace_id: "test-ws", cursor: page1.next_cursor, limit: 10 })
 
 // Cleanup
 await mj.admin.batchDeleteEntries({ entry_ids: b.entryIds })
@@ -82,7 +82,7 @@ return {
 
 | Check          | Expected |
 | -------------- | -------- |
-| `page1HasMore` | `true` (because nextCursor exists) |
+| `page1HasMore` | `true` (because next_cursor exists) |
 | `page2HasMore` | `false` (end of list) |
 
 ### 20.18 Auto Version Opt-In

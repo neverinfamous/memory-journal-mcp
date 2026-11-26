@@ -60,7 +60,8 @@ export function toolNameToMethodName(toolName: string, groupName: string): strin
 function invokeGroupToolMethod(
     tool: ToolDefinition,
     methodName: string,
-    dispatcher: ToolDispatcher | undefined
+    dispatcher: ToolDispatcher | undefined,
+    healingEnabled = true
 ): (...args: unknown[]) => Promise<unknown> {
     return async (...args: unknown[]): Promise<unknown> => {
         try {
@@ -81,7 +82,9 @@ function invokeGroupToolMethod(
                     }
                 }
             }
-            const normalizedParams = normalizeParams(methodName, args) ?? {}
+            const normalizedParams = healingEnabled
+                ? (normalizeParams(methodName, args) ?? {})
+                : (isRecord(args[0]) ? args[0] : {})
             if (rpcValidatedMax !== undefined && isRecord(normalizedParams)) {
                 markValidatedToolInput(normalizedParams, rpcValidatedMax)
             }
@@ -116,13 +119,14 @@ function invokeGroupToolMethod(
 export function createGroupApi(
     groupName: string,
     tools: ToolDefinition[],
-    dispatcher?: ToolDispatcher
+    dispatcher?: ToolDispatcher,
+    healingEnabled = true
 ): GroupApiRecord {
     const api: GroupApiRecord = {}
 
     for (const tool of tools) {
         const methodName = toolNameToMethodName(tool.name, groupName)
-        api[methodName] = invokeGroupToolMethod(tool, methodName, dispatcher)
+        api[methodName] = invokeGroupToolMethod(tool, methodName, dispatcher, healingEnabled)
 
         // Attach original snake_case tool name for backward compatibility with tests and agents
         if (tool.name !== methodName) {
@@ -130,8 +134,8 @@ export function createGroupApi(
         }
     }
 
-    // Add method aliases
-    const aliases = METHOD_ALIASES[groupName]
+    // Add method aliases when agent healing is enabled
+    const aliases = healingEnabled ? METHOD_ALIASES[groupName] : undefined
     if (aliases) {
         for (const [aliasName, canonicalName] of Object.entries(aliases)) {
             if (api[canonicalName] !== undefined) {

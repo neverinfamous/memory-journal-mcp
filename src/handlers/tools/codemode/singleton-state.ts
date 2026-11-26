@@ -52,6 +52,7 @@ export interface CachedCodemodeBundle {
     enabledTools: Set<string> | undefined
     rawFilter: string | undefined
     fullAccess: boolean
+    healingEnabled: boolean
 }
 
 const MAX_CODEMODE_BUNDLE_ENTRIES = 16
@@ -189,8 +190,9 @@ export function getOrCreateCodemodeBundle(
             ? isFilterEffectivelyReadOnly(filterConfig)
             : false
     const isSandboxReadonly = Boolean(readonlyRequested) || isGlobalReadonly
+    const healingEnabled = context.config?.agentHealing !== false
     const rawFilter = filterConfig?.raw
-    const key = `${fullAccess ? '1' : '0'}:${isSandboxReadonly ? '1' : '0'}:${rawFilter ?? ''}`
+    const key = `${fullAccess ? '1' : '0'}:${isSandboxReadonly ? '1' : '0'}:${healingEnabled ? '1' : '0'}:${rawFilter ?? ''}`
 
     let byConfig = cachedCodemodeBundles.get(sessionContext)
     if (byConfig === undefined) {
@@ -204,7 +206,8 @@ export function getOrCreateCodemodeBundle(
             existing.filterConfig === filterConfig &&
             existing.enabledTools === filterConfig?.enabledTools &&
             existing.rawFilter === rawFilter &&
-            existing.fullAccess === fullAccess
+            existing.fullAccess === fullAccess &&
+            existing.healingEnabled === healingEnabled
         ) {
             return existing
         }
@@ -219,7 +222,8 @@ export function getOrCreateCodemodeBundle(
             activeProjectRegistry(
                 getCodemodeInvocationState()?.projectRegistry ?? context.config?.projectRegistry
             ),
-        buildRegistryOpsConfig(context)
+        buildRegistryOpsConfig(context),
+        healingEnabled
     )
     const apiBindings = journalApi.createSandboxBindings(
         () => getCodemodeInvocationState()?.sessionContext.progress
@@ -240,6 +244,7 @@ export function getOrCreateCodemodeBundle(
         enabledTools: filterConfig?.enabledTools,
         rawFilter,
         fullAccess,
+        healingEnabled,
     }
     if (byConfig.size >= MAX_CODEMODE_BUNDLE_ENTRIES) {
         const oldestKey = byConfig.keys().next().value

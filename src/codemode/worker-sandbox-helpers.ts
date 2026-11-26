@@ -24,6 +24,7 @@ export interface WorkerDispatchParams {
     projectRegistry?: Record<string, unknown> | undefined
     pinnedWorkspace?: string | undefined
     pinnedProject?: number | undefined
+    healingEnabled?: boolean | undefined
     startTime: number
     resolve: (result: SandboxResult) => void
 }

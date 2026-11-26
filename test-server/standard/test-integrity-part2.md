@@ -27,11 +27,11 @@
 
 | Test                        | Command/Action                                                                                  | Expected Result                                         |
 | --------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| Link persists after re-read | `link_entries(from: A, to: B, type: "references")` then `get_entry_by_id(workspace_id: "test-ws", A)` | Relationships array includes the link                   |
+| Link persists after re-read | `link_entries(from_entry_id: A, to_entry_id: B, relationship_type: "references")` then `get_entry_by_id(workspace_id: "test-ws", entry_id: A)` | Relationships array includes the link                   |
 | Duplicate link detection    | Link A→B twice with same type                                                                   | Second call returns `duplicate: true`                   |
 | Reverse link allowed        | Link B→A after A→B exists                                                                       | Succeeds — reverse direction is a separate relationship |
-| Link to soft-deleted entry  | Soft-delete B, then `link_entries(from: A, to: B)`                                              | Structured error — target entry not found or hidden     |
-| All relationship types      | Create links with each type: `references`, `implements`, `blockedBy`, `resolved`, `caused`     | All succeed                                             |
+| Link to soft-deleted entry  | Soft-delete B, then `link_entries(from_entry_id: A, to_entry_id: B)`                            | Structured error — target entry not found or hidden     |
+| All relationship types      | Create links with each type: `references`, `implements`, `blocked_by`, `resolved`, `caused`     | All succeed                                             |
 
 ### 12.2.2 Search Isolation After Delete
 

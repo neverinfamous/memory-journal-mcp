@@ -48,7 +48,8 @@
 ### 14.16 Cleanup
 
 | Test        | Command/Action                                                        | Expected Result                 |
-|
+| ----------- | --------------------------------------------------------------------- | ------------------------------- |
+| Purge entry | `team_delete_entry(workspace_id: "test-ws", entry_id: <id>, permanent: true)` | Test entry permanently removed  |
 
 ---
 

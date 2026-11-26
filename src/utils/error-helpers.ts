@@ -235,20 +235,29 @@ export function formatHandlerError(err: unknown): ErrorResponse {
 
     // Native AggregateError handling
     if (typeof AggregateError !== 'undefined' && err instanceof AggregateError) {
+        const aggregatedErrors = err.errors.slice(0, MAX_LOG_SCRUB_ARRAY_ITEMS).map((e: unknown) => ({
+            message: sanitizeErrorMessageForResponse(
+                isCrossRealmError(e) ? e.message : String(e)
+            ),
+            ...(isCrossRealmError(e) && e.name
+                ? { name: sanitizeErrorForLogging(sliceForLogScrub(e.name)) }
+                : {}),
+        }))
+        const healingSubError = aggregatedErrors.find((sub) =>
+            sub.message.includes('AUTONOMOUS HEALING:')
+        )
+        const baseMsg = sanitizeErrorMessageForResponse(err.message)
         return {
             success: false,
-            error: sanitizeErrorMessageForResponse(err.message),
+            error:
+                healingSubError !== undefined && !baseMsg.includes('AUTONOMOUS HEALING:')
+                    ? `${baseMsg} ${healingSubError.message}`
+                    : baseMsg,
             code: 'AGGREGATE_ERROR',
             category: 'internal',
-            recoverable: false,
-            aggregated_errors: err.errors.slice(0, MAX_LOG_SCRUB_ARRAY_ITEMS).map((e: unknown) => ({
-                message: sanitizeErrorMessageForResponse(
-                    isCrossRealmError(e) ? e.message : String(e)
-                ),
-                ...(isCrossRealmError(e) && e.name
-                    ? { name: sanitizeErrorForLogging(sliceForLogScrub(e.name)) }
-                    : {}),
-            })),
+            recoverable: healingSubError !== undefined,
+            ...(healingSubError !== undefined ? { suggestion: healingSubError.message } : {}),
+            aggregated_errors: aggregatedErrors,
         }
     }
 

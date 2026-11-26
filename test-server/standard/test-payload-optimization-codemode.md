@@ -31,7 +31,7 @@
 | 20  | Small result       | `get_recent_entries(workspace_id: "test-ws", limit: 2)` | Result returned normally with `_meta.tokenEstimate`             |
 | 21  | Body truncation    | `get_github_issue(issue_number: 55, truncate_body: 200)` | Body truncated cleanly with truncation metadata flag            |
 | 22  | Query limit cap    | `search_entries(workspace_id: "test-ws", limit: 501)` | Structured `VALIDATION_ERROR` enforcing `MAX_QUERY_LIMIT` (500) |
-| 23  | Cursor pagination  | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", limit: 2)` | Returns 2 entries and `nextCursor` string for forward paging    |
+| 23  | Cursor pagination  | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", limit: 2)` | Returns 2 entries and `next_cursor` string for forward paging   |
 
 ### Verification Checks
 
@@ -50,7 +50,6 @@
 - Body truncation defaults to 800 chars with metadata flags
 - `include_comments: true` returns comment data
 - `MAX_QUERY_LIMIT` (500) enforced on core, github, and search tools
-- O(1) keyset cursor pagination correctly returns `nextCursor` and allows distinct forward traversal
-- Code Mode 100KB cap produces agent-guidance error with KB values
+- O(1) keyset cursor pagination correctly returns `next_cursor` and allows distinct forward traversal
 - No raw `-32602` errors from any new parameter
 - Agent reports the Total Token Estimate in the final summary

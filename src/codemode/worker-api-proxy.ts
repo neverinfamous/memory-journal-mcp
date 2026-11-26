@@ -47,6 +47,7 @@ interface GroupProxyContext {
     schemas: Record<string, Record<string, string>> | undefined
     api: Record<string, unknown>
     readonlyMode: boolean | undefined
+    healingEnabled: boolean
     createMethodProxyFn: (
         groupName: string,
         methodName: string,
@@ -143,7 +144,7 @@ function computeGroupNamespaceProperty(
         if (snakeKey in target) return Reflect.get(target, snakeKey) as unknown
     }
 
-    const aliases = Object.hasOwn(METHOD_ALIASES, group) ? METHOD_ALIASES[group] : undefined
+    const aliases = ctx.healingEnabled && Object.hasOwn(METHOD_ALIASES, group) ? METHOD_ALIASES[group] : undefined
     let resolvedKey = key
     const aliasTarget = aliases !== undefined && Object.hasOwn(aliases, key) ? aliases[key] : undefined
     if (aliasTarget !== undefined) {
@@ -154,21 +155,23 @@ function computeGroupNamespaceProperty(
         resolvedKey = canonicalCamel
     }
 
-    if (group === 'core') {
+    if (ctx.healingEnabled && group === 'core') {
         const redirected = resolveCoreGroupRedirect(key, resolvedKey, api)
         if (redirected.matched) return redirected.value
     }
 
-    if (resolvedKey === 'getConfig') return createGetConfigInterceptor()
-    if (resolvedKey === 'getBriefing') return createGetBriefingInterceptor()
-    if (resolvedKey === 'readResource') return createReadResourceInterceptor()
-    if (resolvedKey === 'maintenanceUnavailable') {
-        return (): Promise<Record<string, unknown>> =>
-            Promise.resolve({
-                success: false,
-                error: 'Maintenance call is not available',
-                code: 'VALIDATION_ERROR',
-            })
+    if (ctx.healingEnabled) {
+        if (resolvedKey === 'getConfig') return createGetConfigInterceptor()
+        if (resolvedKey === 'getBriefing') return createGetBriefingInterceptor()
+        if (resolvedKey === 'readResource') return createReadResourceInterceptor()
+        if (resolvedKey === 'maintenanceUnavailable') {
+            return (): Promise<Record<string, unknown>> =>
+                Promise.resolve({
+                    success: false,
+                    error: 'Maintenance call is not available',
+                    code: 'VALIDATION_ERROR',
+                })
+        }
     }
     if (resolvedKey === 'then') return undefined
 
@@ -178,7 +181,7 @@ function computeGroupNamespaceProperty(
     if (group === 'team') {
         const teamMethods = methods['team'] ?? []
         const teamSnakeKey = snakeKey.startsWith('team_') ? snakeKey : `team_${snakeKey}`
-        if (teamMethods.includes(teamSnakeKey)) {
+        if (teamMethods.includes(teamSnakeKey) && (ctx.healingEnabled || snakeKey.startsWith('team_'))) {
             return createMethodProxyFn('team', teamSnakeKey, resolvedKey)
         }
         if (teamMethods.includes(snakeKey)) {
@@ -188,10 +191,14 @@ function computeGroupNamespaceProperty(
     }
 
     const directGroup = methodToGroup.get(snakeKey)
-    if (directGroup !== undefined && directGroup !== 'team') {
+    if (
+        directGroup !== undefined &&
+        directGroup !== 'team' &&
+        (ctx.healingEnabled || directGroup === group)
+    ) {
         return createMethodProxyFn(directGroup, snakeKey, resolvedKey)
     }
-    if (methods['_topLevel']?.includes(snakeKey)) {
+    if (ctx.healingEnabled && methods['_topLevel']?.includes(snakeKey)) {
         return createMethodProxyFn('_topLevel', snakeKey, resolvedKey)
     }
 
@@ -367,7 +374,8 @@ export function buildApiProxy(
     schemas?: Record<string, Record<string, string>>,
     readonlyMode?: boolean,
     contextObj?: Record<string, unknown>,
-    isAlreadyDeepFrozen = false
+    isAlreadyDeepFrozen = false,
+    healingEnabled = true
 ): Record<string, unknown> {
     const api = createNullProtoRecord()
     const { methodToGroup, groups, topLevelMethods, topLevelSet } = getOrBuildWorkerMethodsMeta(methods)
@@ -377,6 +385,9 @@ export function buildApiProxy(
 
     const invokeRpc = (g: string, m: string, args: unknown[]): Promise<unknown> => {
         try {
+            if (!healingEnabled) {
+                return wrapPromise(safeRpcCall(g, m, args).then(wrapResult), m)
+            }
             const canonicalMethod = METHOD_ALIASES[g]?.[m] ?? m
             const intercept = applyArgInterceptions(canonicalMethod, args, {
                 deferTeamProjectCheck: true,
@@ -398,7 +409,7 @@ export function buildApiProxy(
         const meta = groups.get(group)
         if (meta !== undefined) {
             api[group] = createGroupNamespaceProxy(
-                { group, methodNames, methods, methodToGroup, schemas, api, readonlyMode, createMethodProxyFn },
+                { group, methodNames, methods, methodToGroup, schemas, api, readonlyMode, healingEnabled, createMethodProxyFn },
                 meta
             )
         }
@@ -412,6 +423,7 @@ export function buildApiProxy(
         readonlyMode,
         topLevelMethods,
         topLevelSet,
-        createMethodProxyFn
+        createMethodProxyFn,
+        healingEnabled
     )
 }

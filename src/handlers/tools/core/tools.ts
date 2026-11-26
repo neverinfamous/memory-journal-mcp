@@ -13,6 +13,7 @@ import {
 import { resolveWorkspaceId, resolveProjectContext } from '../../../utils/workspace-resolver.js'
 import { activeProjectRegistry, alignedProjectFilter } from '../../../utils/write-scope.js'
 import { logger } from '../../../utils/logger.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { probeMatchingTeamEntry } from '../search/helpers.js'
 import { assertCanonicalFallbackToolAllowed } from '../team/helpers.js'
@@ -89,7 +90,9 @@ async function executeCreateEntry(
 ): Promise<Record<string, unknown> | ErrorResponse> {
     const { db, progress } = context
     const paramsCopy: unknown = isRecord(params) ? { ...params } : params
-    coerceSignificanceAlias(paramsCopy)
+    if (getRequestContext()?.agentHealing !== false) {
+        coerceSignificanceAlias(paramsCopy)
+    }
     const input = CreateEntrySchema.parse(paramsCopy)
     const scope = resolveCreateEntryScope(input, context.config)
     if ('errorResponse' in scope) return scope.errorResponse

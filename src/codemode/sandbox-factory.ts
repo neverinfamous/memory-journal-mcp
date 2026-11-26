@@ -24,6 +24,7 @@ export interface SandboxExecutionModeFlags {
     projectRegistry?: Record<string, unknown> | undefined
     pinnedWorkspace?: string | undefined
     pinnedProject?: number | undefined
+    healingEnabled?: boolean | undefined
 }
 
 /** Common sandbox interface */

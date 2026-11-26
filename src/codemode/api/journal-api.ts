@@ -69,17 +69,20 @@ export class JournalApi {
     private readonly registryProvider: ProjectRegistryProvider | undefined
     private readonly registryOpsConfig: RegistryOpsConfig | undefined
     private readonly hasDispatcher: boolean
+    private readonly healingEnabled: boolean
     private readonly fnSchemas = new WeakMap<object, string>()
 
     constructor(
         tools: ToolDefinition[],
         dispatcher?: ToolDispatcher,
         registryProvider?: ProjectRegistryProvider,
-        registryOpsConfig?: RegistryOpsConfig
+        registryOpsConfig?: RegistryOpsConfig,
+        healingEnabled = true
     ) {
         this.registryProvider = registryProvider
         this.registryOpsConfig = registryOpsConfig
         this.hasDispatcher = dispatcher !== undefined
+        this.healingEnabled = healingEnabled
         this.toolsKey = computeToolsCacheKey(tools)
         this.toolsByGroup = new Map()
         for (const tool of tools) {
@@ -89,7 +92,8 @@ export class JournalApi {
             this.toolsByGroup.set(tool.group, existing)
         }
 
-        const buildGroup = (g: ToolGroup): GroupApiRecord => createGroupApi(g, this.toolsByGroup.get(g) ?? [], dispatcher)
+        const buildGroup = (g: ToolGroup): GroupApiRecord =>
+            createGroupApi(g, this.toolsByGroup.get(g) ?? [], dispatcher, this.healingEnabled)
         this.core = buildGroup('core')
         this.search = buildGroup('search')
         this.analytics = buildGroup('analytics')
@@ -121,9 +125,11 @@ export class JournalApi {
             }
         }
 
-        this.wireCrossGroupAliases()
-        this.wireProjectAndTeamAliases()
-        this.wireMethodAliases()
+        if (this.healingEnabled) {
+            this.wireCrossGroupAliases()
+            this.wireProjectAndTeamAliases()
+            this.wireMethodAliases()
+        }
     }
 
     private getToolSchemaString(tool: ToolDefinition): string {
@@ -217,6 +223,20 @@ export class JournalApi {
     createSandboxBindings(
         progressCtx?: ProgressContext | (() => ProgressContext | undefined)
     ): Record<string, unknown> {
+        if (!this.healingEnabled) {
+            return {
+                core: this.core,
+                search: this.search,
+                analytics: this.analytics,
+                relationships: this.relationships,
+                io: this.io,
+                admin: this.admin,
+                github: this.github,
+                backup: this.backup,
+                team: this.team,
+                git: this.git,
+            }
+        }
         return buildSandboxBindingsMap(this, progressCtx)
     }
 
@@ -252,7 +272,8 @@ export function createJournalApi(
     tools: ToolDefinition[],
     dispatcher?: ToolDispatcher,
     registryProvider?: ProjectRegistryProvider,
-    registryOpsConfig?: RegistryOpsConfig
+    registryOpsConfig?: RegistryOpsConfig,
+    healingEnabled = true
 ): JournalApi {
-    return new JournalApi(tools, dispatcher, registryProvider, registryOpsConfig)
+    return new JournalApi(tools, dispatcher, registryProvider, registryOpsConfig, healingEnabled)
 }

@@ -143,6 +143,7 @@ function normalizeAliasGroup(
 
 /** Preprocessor for TeamLinkEntriesSchema & TeamLinkEntriesSchemaMcp: normalizes aliases while preserving conflicting or unknown keys for .strict(). */
 export function preprocessTeamLinkEntries(val: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
     const normalized: Record<string, unknown> = { ...val }
     normalizeAliasGroup(normalized, 'from_entry_id', ['from_id', 'from', 'source_id'], coerceLinkEndpointId)
@@ -154,6 +155,7 @@ export function preprocessTeamLinkEntries(val: unknown): unknown {
 
 /** Preprocessor for TeamVisualizeRelationshipsSchema: coerces and clamps `limit` (1-500) while preserving unknown keys for `.strict()`. */
 export function preprocessTeamVisualizeRelationships(val: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
     const obj = val
     const rawLimit = obj['limit']

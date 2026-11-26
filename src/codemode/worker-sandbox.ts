@@ -264,6 +264,7 @@ export class WorkerSandbox {
                 projectRegistry?: Record<string, unknown> | undefined
                 pinnedWorkspace?: string | undefined
                 pinnedProject?: number | undefined
+                healingEnabled?: boolean | undefined
             } = {
                 type: 'EXECUTE',
                 id: this.executionId,
@@ -275,6 +276,7 @@ export class WorkerSandbox {
                 readonlyMode: params.readonlyMode,
                 ...(params.dryRunMode !== undefined ? { dryRunMode: params.dryRunMode } : {}),
                 ...(params.useTestDbMode !== undefined ? { useTestDbMode: params.useTestDbMode } : {}),
+                ...(params.healingEnabled !== undefined ? { healingEnabled: params.healingEnabled } : {}),
                 ...(params.pinnedWorkspace !== undefined
                     ? { pinnedWorkspace: params.pinnedWorkspace }
                     : {}),
@@ -358,6 +360,7 @@ export class WorkerSandbox {
             projectRegistry?: Record<string, unknown> | undefined
             pinnedWorkspace?: string | undefined
             pinnedProject?: number | undefined
+            healingEnabled?: boolean | undefined
         }
     ): Promise<SandboxResult> {
         if (this.isBusy || this.currentExecution !== null) {
@@ -400,6 +403,7 @@ export class WorkerSandbox {
                     maxResultSize: resolveEffectiveMaxResultSize(maxResultSizeOverride),
                     workerPort, hostPort, timeoutHandle, contextObj, readonlyMode,
                     dryRunMode: modeFlags?.dryRunMode, useTestDbMode: modeFlags?.useTestDbMode,
+                    healingEnabled: modeFlags?.healingEnabled,
                     projectRegistry: modeFlags?.projectRegistry,
                     pinnedWorkspace: modeFlags?.pinnedWorkspace,
                     pinnedProject: modeFlags?.pinnedProject,

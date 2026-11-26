@@ -27,6 +27,7 @@ export interface PoolModeFlags {
     projectRegistry?: Record<string, unknown> | undefined
     pinnedWorkspace?: string | undefined
     pinnedProject?: number | undefined
+    healingEnabled?: boolean | undefined
 }
 
 /**
