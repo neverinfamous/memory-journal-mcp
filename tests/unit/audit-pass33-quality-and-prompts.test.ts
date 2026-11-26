@@ -214,7 +214,7 @@ describe('Pass 33 Quality, Schema, Search, Storage & Prompt Regressions (M1-M12,
         const qualityPrompt = getCodeQualityAuditPromptDefinition()
         const renderedQuality = await qualityPrompt.handler({ target: 'memory-journal-mcp' }, db)
         const qText = renderedQuality.messages.map((m) => m.content.text).join('\n')
-        expect(qText).toContain('2026-11-26-audit-pass110')
+        expect(qText).toContain('2026-11-26-audit-pass111')
         expect(qText).toContain("'skills'")
         expect(qText).toContain('path.win32')
         expect(qText).toContain('finally { Remove-Item')
