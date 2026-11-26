@@ -5,7 +5,6 @@ import {
   convertToWindowsPath,
   convertToWslPath,
   extractLeadingShortFlags,
-  findPatternExprIndex,
   getPositionalArgIndices,
   hasSearchFixedStringsFlag,
   hasSearchPcre2Flag,
@@ -83,14 +82,13 @@ function ripgrepTargetsLinuxOnlyPath(args: string[], exempt: ReadonlySet<number>
   });
 }
 
-function preferNativeOrWslRipgrep(ctx: ExecutionContext): void {
+function preferNativeOrWslRipgrep(ctx: ExecutionContext, patternIdx: number): void {
   if (process.platform !== 'win32' || ctx.payload.target === 'wsl2') return;
   if (resolveNativeBinary('rg') === null) {
     ctx.payload.target = 'wsl2';
     emitInterceptBanner(`\n   💡 AGENT INTERCEPT: No native 'rg' binary on PATH. Switching execution target to WSL2... (Frictionless Recovery)`);
     return;
   }
-  const patternIdx = findPatternExprIndex(ctx.cmdBasename, ctx.args);
   const exempt = collectRgNonPathIndices(ctx.args, patternIdx);
   if (ripgrepTargetsLinuxOnlyPath(ctx.args, exempt)) {
     ctx.payload.target = 'wsl2';
@@ -136,9 +134,8 @@ function appendRipgrepDefaultTarget(
   emitInterceptBanner(`\n   💡 AGENT INTERCEPT: 'rg' missing target directory argument. Auto-appending '.' as target directory... (Frictionless Recovery)`);
 }
 
-function finalizeRipgrepArgs(ctx: ExecutionContext, unbundledFlags: boolean, hasHelpOrVersion: boolean): void {
+function finalizeRipgrepArgs(ctx: ExecutionContext, unbundledFlags: boolean, hasHelpOrVersion: boolean, patternIdx: number): void {
   if (ctx.payload.target === 'wsl2') {
-    const patternIdx = findPatternExprIndex(ctx.cmdBasename, ctx.args);
     const exempt = collectRgNonPathIndices(ctx.args, patternIdx);
     let out: string[] | null = null;
     for (let i = 0; i < ctx.args.length; i++) {
@@ -181,10 +178,9 @@ export function containsPcre2Lookaround(pattern: string): boolean {
   return false;
 }
 
-function collectRipgrepPatterns(args: string[], hasPatternFlag: boolean): string[] {
+function collectRipgrepPatterns(args: string[], hasPatternFlag: boolean, prePatternIdx: number): string[] {
   if (!hasPatternFlag) {
-    const idx = findPatternExprIndex('rg', args);
-    const pat = idx !== -1 ? args[idx] : undefined;
+    const pat = prePatternIdx !== -1 ? args[prePatternIdx] : undefined;
     return pat !== undefined ? [pat] : [];
   }
   const patterns: string[] = [];
@@ -230,16 +226,18 @@ function healRipgrepPcre2Lookarounds(
   hasPatternFlag: boolean,
   hasFiles: boolean,
   hasHelpOrVersion: boolean,
-): void {
-  if (hasHelpOrVersion || hasFiles) return;
+  patternIdx: number,
+): boolean {
+  if (hasHelpOrVersion || hasFiles) return false;
+  const patterns = collectRipgrepPatterns(ctx.args, hasPatternFlag, patternIdx);
+  if (!patterns.some((pat) => pat.includes('(?') && containsPcre2Lookaround(pat))) return false;
   if (hasSearchFixedStringsFlag('rg', ctx.args) || hasSearchPcre2Flag('rg', ctx.args) || hasExplicitRgEngineOverride(ctx.args)) {
-    return;
+    return false;
   }
-  const patterns = collectRipgrepPatterns(ctx.args, hasPatternFlag);
-  if (!patterns.some((pat) => containsPcre2Lookaround(pat))) return;
   ctx.args.unshift('--pcre2');
   if (ctx.payload.type === 'command') ctx.payload.args = [...ctx.args];
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected PCRE2 look-around syntax in 'rg' pattern. Automatically injecting '--pcre2'... (Frictionless Recovery)`);
+  return true;
 }
 
 function resolveRgHostCwd(ctx: ExecutionContext): string | null {
@@ -303,15 +301,16 @@ export function handleRipgrepInterception(ctx: ExecutionContext, hasStdin: boole
   const shapeState = { mutated: false };
   const hasHelpOrVersion = healRipgrepPatternShape(ctx, hasStdin, flags, kindCache, shapeState);
   const postShapeFlags = shapeState.mutated ? readRipgrepSearchFlags(ctx) : flags;
-  healRipgrepPcre2Lookarounds(ctx, postShapeFlags.hasPatternFlag, postShapeFlags.hasFiles, hasHelpOrVersion);
+  const pcreShifted = healRipgrepPcre2Lookarounds(ctx, postShapeFlags.hasPatternFlag, postShapeFlags.hasFiles, hasHelpOrVersion, postShapeFlags.patternIdx);
+  const routePatternIdx = pcreShifted && postShapeFlags.patternIdx !== -1 ? postShapeFlags.patternIdx + 1 : postShapeFlags.patternIdx;
   const preRouteArgs = ctx.args;
   const preRouteLen = ctx.args.length;
-  preferNativeOrWslRipgrep(ctx);
+  preferNativeOrWslRipgrep(ctx, routePatternIdx);
   const prePruneLen = ctx.args.length;
   pruneNonExistentMultiTargets(ctx, hasHelpOrVersion, postShapeFlags.hasPatternFlag, postShapeFlags.hasFiles, postShapeFlags.positionalArgs.length, kindCache);
-  const updatedFlags = (ctx.args === preRouteArgs && ctx.args.length === preRouteLen && ctx.args.length === prePruneLen)
-    ? postShapeFlags
-    : readRipgrepSearchFlags(ctx);
+  const reusedPostShape = ctx.args === preRouteArgs && ctx.args.length === preRouteLen && ctx.args.length === prePruneLen;
+  const updatedFlags = reusedPostShape ? postShapeFlags : readRipgrepSearchFlags(ctx);
+  const finalPatternIdx = reusedPostShape ? routePatternIdx : updatedFlags.patternIdx;
   appendRipgrepDefaultTarget(ctx, hasStdin, hasHelpOrVersion, updatedFlags.hasPatternFlag, updatedFlags.hasFiles, updatedFlags.positionalArgs);
-  finalizeRipgrepArgs(ctx, unbundledFlags, hasHelpOrVersion);
+  finalizeRipgrepArgs(ctx, unbundledFlags, hasHelpOrVersion, finalPatternIdx);
 }

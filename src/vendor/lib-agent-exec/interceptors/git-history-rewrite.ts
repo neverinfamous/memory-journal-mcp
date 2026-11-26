@@ -8,53 +8,50 @@ import type { ExecutionContext } from './types.js';
 
 const HISTORY_DIR = path.dirname(fileURLToPath(import.meta.url));
 
-interface FlagRule {
-  names: readonly string[];
-  dest: string;
-  equalsPrefix?: string;
-  attachedPrefix?: string;
-}
-
+interface FlagRule { names: readonly string[]; dest: string; equalsPrefix?: string; attachedPrefix?: string; }
 const PAIRED_FLAGS: readonly FlagRule[] = [
-  { names: ['-S'], dest: '--pickaxe', attachedPrefix: '-S' },
-  { names: ['-G'], dest: '--patch-search', attachedPrefix: '-G' },
-  { names: ['--grep'], dest: '--grep', equalsPrefix: '--grep=' },
-  { names: ['--author'], dest: '--author', equalsPrefix: '--author=' },
-  { names: ['--since'], dest: '--since', equalsPrefix: '--since=' },
-  { names: ['--after'], dest: '--since', equalsPrefix: '--after=' },
-  { names: ['--until'], dest: '--until', equalsPrefix: '--until=' },
-  { names: ['--before'], dest: '--until', equalsPrefix: '--before=' },
+  { names: ['-S'], dest: '--pickaxe', attachedPrefix: '-S' }, { names: ['-G'], dest: '--patch-search', attachedPrefix: '-G' },
+  { names: ['--grep'], dest: '--grep', equalsPrefix: '--grep=' }, { names: ['--author'], dest: '--author', equalsPrefix: '--author=' },
+  { names: ['--since'], dest: '--since', equalsPrefix: '--since=' }, { names: ['--after'], dest: '--since', equalsPrefix: '--after=' },
+  { names: ['--until'], dest: '--until', equalsPrefix: '--until=' }, { names: ['--before'], dest: '--until', equalsPrefix: '--before=' },
   { names: ['--diff-filter'], dest: '--diff-filter', equalsPrefix: '--diff-filter=' },
   { names: ['-U', '--diff-context'], dest: '--diff-context', equalsPrefix: '--diff-context=', attachedPrefix: '-U' },
 ];
-
-const VALUE_FLAG_SET: ReadonlySet<string> = new Set([
-  '-n', '--max-count', '--skip', '--author', '--committer', '--grep',
-  '--since', '--after', '--until', '--before', '-S', '--pickaxe', '-G', '--patch-search',
-  '-L', '--format', '--pretty', '-U', '--diff-context', '--diff-filter',
-]);
+const VALUE_FLAG_SET: ReadonlySet<string> = new Set(['-n', '--max-count', '--skip', '--author', '--committer', '--grep', '--since', '--after', '--until', '--before', '-S', '--pickaxe', '-G', '--patch-search', '-L', '--format', '--pretty', '-U', '--diff-context', '--diff-filter']);
 const PAIRED_FLAG_NAME_SET: ReadonlySet<string> = new Set(PAIRED_FLAGS.flatMap(rule => rule.names));
 const ANY_VALUE_FLAG_SET: ReadonlySet<string> = new Set([...VALUE_FLAG_SET, ...PAIRED_FLAG_NAME_SET]);
 const HISTORY_RANGE_CMD_SET: ReadonlySet<string> = new Set(['diff', 'log', 'show', 'shortlog']);
 
 const FALLBACK_HISTORY_SCRIPT = path.resolve(HISTORY_DIR, '../../get-git-history-json.ts');
 let cachedFallbackHistoryExists: boolean | undefined;
+const HISTORY_SCRIPT_CACHE = new Map<string, { value: string | null; expiresAt: number }>();
+
 function resolveHistoryScript(targetCwd: string, rawCwd: string, cwd: string): string | null {
+  const bypass = process.env['BENCHMARK'] !== 'true' && (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test');
+  const cacheKey = `${targetCwd}\0${rawCwd}\0${cwd}`;
+  const now = bypass ? 0 : Date.now();
+  const hit = !bypass ? HISTORY_SCRIPT_CACHE.get(cacheKey) : undefined;
+  if (hit !== undefined && hit.expiresAt > now) return hit.value;
+  let resolved: string | null = null;
   const checked = new Set<string>();
   for (const dir of [targetCwd, rawCwd, cwd]) {
     if (checked.has(dir)) continue;
     checked.add(dir);
-    const found = findEcosystemScript(dir, 'get-git-history-json.ts');
-    if (found !== null) return found;
+    if ((resolved = findEcosystemScript(dir, 'get-git-history-json.ts')) !== null) break;
   }
-  const bypassCache = process.env['BENCHMARK'] !== 'true' && (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test');
-  if (!bypassCache && cachedFallbackHistoryExists !== undefined) return cachedFallbackHistoryExists ? FALLBACK_HISTORY_SCRIPT : null;
-  const exists = fs.existsSync(FALLBACK_HISTORY_SCRIPT);
-  if (!bypassCache) cachedFallbackHistoryExists = exists;
-  return exists ? FALLBACK_HISTORY_SCRIPT : null;
+  if (resolved === null) {
+    if (!bypass && cachedFallbackHistoryExists !== undefined) resolved = cachedFallbackHistoryExists ? FALLBACK_HISTORY_SCRIPT : null;
+    else { const exists = fs.existsSync(FALLBACK_HISTORY_SCRIPT); if (!bypass) cachedFallbackHistoryExists = exists; resolved = exists ? FALLBACK_HISTORY_SCRIPT : null; }
+  }
+  if (!bypass) {
+    if (HISTORY_SCRIPT_CACHE.size >= 64) HISTORY_SCRIPT_CACHE.clear();
+    HISTORY_SCRIPT_CACHE.set(cacheKey, { value: resolved, expiresAt: now + 2000 });
+  }
+  return resolved;
 }
 
 const SEMVER_TAG_RE = /^v?\d+\.\d+(?:\.\d+)*(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?(?:[~^]\d*|@\{[^}]+\})*$/i;
+const HEAD_REV_SUFFIX_RE = /^HEAD(?:[~^]\d*|@\{[^}]+\})*$/;
 const REMOTE_OR_REF_PREFIX_RE = /^(?:origin|upstream|refs\/(?:heads|tags|remotes))\//i;
 const EXTENSIONLESS_REPO_DOC_RE = /^(?:Dockerfile|Makefile|Containerfile|Procfile|LICENSE|README|AUTHORS|NOTICE|Brewfile|Vagrantfile|Gemfile)$/i;
 const GIT_DIGITS_RE = /^\d+$/;
@@ -76,6 +73,7 @@ function resolvesAsGitRef(argStr: string, probeCwd: string | undefined): boolean
 }
 
 function isKnownGitPath(argStr: string, targetCwd: string, cwd: string, getProbeCwd: () => string | undefined): boolean {
+  if (HEAD_REV_SUFFIX_RE.test(argStr)) return false;
   try {
     const p1 = path.resolve(targetCwd, argStr);
     if (fs.existsSync(p1)) return true;
@@ -92,43 +90,6 @@ function isKnownGitPath(argStr: string, targetCwd: string, cwd: string, getProbe
     return !resolvesAsGitRef(argStr, getProbeCwd());
   }
   if (EXTENSIONLESS_REPO_DOC_RE.test(argStr)) return true;
-  return false;
-}
-
-function hasMultiplePathArgsWithoutDash(
-  args: readonly string[],
-  startIdx: number,
-  knownPath: (value: string) => boolean,
-): boolean {
-  let pathCount = 0;
-  for (let i = startIdx + 1; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === undefined) continue;
-    if (arg === '--') return args.length - (i + 1) > 1;
-    if (arg.startsWith('-')) {
-      if (ANY_VALUE_FLAG_SET.has(arg)) i += 1;
-      continue;
-    }
-    if (classifyPositional(arg, knownPath) === 'path') {
-      pathCount += 1;
-      if (pathCount >= 2) return true;
-    }
-  }
-  return false;
-}
-
-function hasIncompatibleRangeArgs(args: readonly string[], cmd: string, startIdx: number, knownPath: (value: string) => boolean): boolean {
-  let rangeCount = 0;
-  let sawDotDotRange = false;
-  for (let i = startIdx + 1; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === undefined || arg === '--') break;
-    if (arg.startsWith('-')) { if (ANY_VALUE_FLAG_SET.has(arg)) i += 1; continue; }
-    if (classifyPositional(arg, knownPath) !== 'range') continue;
-    rangeCount += 1;
-    if (arg.includes('..')) sawDotDotRange = true;
-    if (rangeCount >= 2 && (cmd !== 'diff' || sawDotDotRange || rangeCount >= 3)) return true;
-  }
   return false;
 }
 
@@ -152,32 +113,35 @@ function shouldLeaveNative(cmd: string, args: string[], subIdx: number, ctx: Exe
   const ddIdx = args.indexOf('--');
   const startIdx = subIdx === -1 ? 0 : subIdx + 1;
   const scanEnd = ddIdx === -1 ? args.length : ddIdx;
-  if (cmd === 'diff') {
-    for (let i = startIdx; i < scanEnd; i++) {
-      const a = args[i];
-      if (a !== undefined && NATIVE_GIT_DIFF_FLAGS.has(a)) return true;
+  const checkDiffOrShow = cmd === 'show' || cmd === 'diff';
+  const checkHistory = HISTORY_RANGE_CMD_SET.has(cmd);
+  if (!checkDiffOrShow && !checkHistory) return false;
+  if (checkHistory && ddIdx !== -1 && args.length - (ddIdx + 1) > 1) return true;
+  const checkLogL = cmd === 'log' && subIdx !== -1;
+  let pathCount = 0;
+  let rangeCount = 0;
+  let sawDotDotRange = false;
+  for (let i = startIdx; i < scanEnd; i++) {
+    const arg = args[i];
+    if (arg === undefined) continue;
+    if (cmd === 'diff' && NATIVE_GIT_DIFF_FLAGS.has(arg)) return true;
+    if (checkLogL && (arg === '-L' || arg.startsWith('-L'))) return true;
+    if (arg.startsWith('-')) {
+      if (ANY_VALUE_FLAG_SET.has(arg)) i += 1;
+      continue;
     }
-  }
-  if (cmd === 'show' || cmd === 'diff') {
-    for (let i = startIdx; i < scanEnd; i++) {
-      const arg = args[i];
-      if (arg === undefined) continue;
-      if (arg.startsWith('-')) { if (ANY_VALUE_FLAG_SET.has(arg)) i += 1; continue; }
-      if (arg.includes(':') && !WIN_DRIVE_COLON_RE.test(arg)) return true;
-    }
-  }
-  if (HISTORY_RANGE_CMD_SET.has(cmd)) {
-    if (cmd === 'log' && subIdx !== -1) {
-      for (let i = subIdx + 1; i < scanEnd; i++) {
-        const a = args[i];
-        if (a === undefined) continue;
-        if (a === '-L' || a.startsWith('-L')) return true;
-        if (VALUE_FLAG_SET.has(a)) i += 1;
+    if (checkDiffOrShow && arg.includes(':') && !WIN_DRIVE_COLON_RE.test(arg)) return true;
+    if (checkHistory) {
+      const kind = classifyPositional(arg, knownPath);
+      if (kind === 'path') {
+        pathCount += 1;
+        if (subIdx !== -1 && pathCount >= 2) return true;
+      } else if (kind === 'range') {
+        rangeCount += 1;
+        if (arg.includes('..')) sawDotDotRange = true;
+        if (rangeCount >= 2 && (cmd !== 'diff' || sawDotDotRange || rangeCount >= 3)) return true;
       }
     }
-    if (ddIdx !== -1 && args.length - (ddIdx + 1) > 1) return true;
-    if (subIdx !== -1 && hasMultiplePathArgsWithoutDash(args, subIdx, knownPath)) return true;
-    if (hasIncompatibleRangeArgs(args, cmd, subIdx, knownPath)) return true;
   }
   return false;
 }
@@ -185,7 +149,7 @@ function shouldLeaveNative(cmd: string, args: string[], subIdx: number, ctx: Exe
 function cwdDiffers(targetCwd: string, explicitCwd: string | undefined): boolean {
   if (explicitCwd !== undefined) return true;
   const a = path.resolve(targetCwd);
-  const b = path.resolve(process.cwd());
+  const b = process.cwd();
   return process.platform === 'win32' ? a.toLowerCase() !== b.toLowerCase() : a !== b;
 }
 
@@ -397,10 +361,10 @@ function injectDiffPathSeparator(
 }
 
 export function rewriteGitInspection(
-  ctx: ExecutionContext, args: string[], cmd: string, targetCwd: string, rawCwd: string, explicitCwd: string | undefined,
+  ctx: ExecutionContext, args: string[], cmd: string, targetCwd: string, rawCwd: string, explicitCwd: string | undefined, preSubcmdIdx?: number,
 ): void {
   if (cmd === 'diff' && args.includes('--no-index')) return;
-  const subcmdIdx = findGitSubcommandIndex(args, cmd);
+  const subcmdIdx = preSubcmdIdx !== undefined && preSubcmdIdx !== -1 ? preSubcmdIdx : findGitSubcommandIndex(args, cmd);
   if (hasCustomGitTreeFlags(args, subcmdIdx)) return;
   if (ctx.payload.target === 'wsl2' && ((cmd !== 'diff' && cmd !== 'show') || args.includes('--'))) return;
   const cwd = ctx.payload.cwd || ctx.cwd || process.cwd();

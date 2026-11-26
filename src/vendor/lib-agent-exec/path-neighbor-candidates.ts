@@ -293,5 +293,5 @@ export function getFileCandidates(dir: string, base: string, allowDirs = false, 
   collectDirectorySynonyms(dir, base, allowDirs, results, probeChild);
   collectStemSynonyms(dir, baseStem, baseExt, results, probeChild);
   collectModularDirectory(dir, baseStem, baseExt, allowDirs, results, probeChild, cache);
-  return Array.from(new Set(results));
+  return results.length <= 1 ? results : Array.from(new Set(results));
 }

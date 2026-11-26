@@ -1,7 +1,5 @@
 // @ts-nocheck
-import fs from 'node:fs';
 import path from 'node:path';
-import { convertToWindowsPath } from '../command-utils.js';
 import { isJavaScriptOrTypeScriptCode, isPythonCode, isShellCommandScript } from '../eval-healer.js';
 import { buildNonCodeSpans } from '../quote-spans.js';
 import { absorbsNextDockerShortValue, DOCKER_VALUE_FLAGS } from './docker-tty-repl-guard.js';
@@ -13,7 +11,7 @@ import {
   isSudoInteractiveFlag, matchInteractiveFlagInBody, parseEnvSplitShortFlag, parseSuCommandShortFlag, wrapperBase,
 } from './repl-tui-constants.js';
 import { findPosixShellCAndBody, isPwshCommandFlag } from './system-command-context.js';
-import { getCachedPayloadScriptBody, setCachedPayloadScriptBody } from './system-shell-routing.js';
+import { readCachedScriptFile } from './system-shell-routing.js';
 import type { ExecutionContext } from './types.js';
 import { AGENT_EXEC_README_URL } from './utils.js';
 
@@ -28,14 +26,16 @@ const SPACES_256 = ' '.repeat(256);
 type CodeSpan = { start: number; end: number };
 function makeSpaces(n: number): string { return n <= 256 ? SPACES_256.slice(0, n) : ' '.repeat(n); }
 
-function isShellHeadWrapperPrefixTokens(tokens: readonly string[], endsWithWs: boolean): boolean {
+function isShellHeadWrapperPrefixTokens(tokens: readonly string[], endsWithWs: boolean, cachedCmdIdx: number): boolean {
   if (tokens.length > 0 && !endsWithWs) return false;
-  return tokens.length === 0 || findUnwrappedBodyCmdIndex([...tokens, '__CMD__']) === tokens.length;
+  if (tokens.length === 0) return true;
+  if (cachedCmdIdx >= 0 && cachedCmdIdx < tokens.length) return false;
+  return findUnwrappedBodyCmdIndex(tokens, '__CMD__') === tokens.length;
 }
 
-function isNestedPosixShellCPrefixTokens(tokens: readonly string[]): boolean {
+function isNestedPosixShellCPrefixTokens(tokens: readonly string[], cachedCmdIdx: number): boolean {
   if (tokens.length === 0) return false;
-  const cmdIdx = findUnwrappedBodyCmdIndex(tokens);
+  const cmdIdx = cachedCmdIdx >= 0 ? cachedCmdIdx : findUnwrappedBodyCmdIndex(tokens);
   const rawCmd = tokens[cmdIdx];
   if (rawCmd === undefined) return isSuOrEnvCommandPrefix(tokens, tokens[tokens.length - 1]);
   const cleanCmd = rawCmd.replace(/^['"]|['"]$/g, '');
@@ -64,39 +64,40 @@ function inspectShellQuoteSpans(body: string, sanitizedOnly = false, precomputed
   const spans = precomputedSpans ?? buildNonCodeSpans(body, { includeHashComments: true, includeSlashComments: false, includeRegexLiterals: false });
   if (spans.length === 0) return { sanitized: body, dbSanitized: sanitizedOnly ? '' : body, nestedBodies: [], spans };
   const sanitizedParts: string[] = [];
-  const dbParts: string[] = [];
+  let dbParts: string[] | null = null;
   const segTokens: string[] = [];
   let segEndsWithWs = true;
   let segActive = true;
+  let segCmdIdx = -1;
   let last = 0;
   const nestedBodies: string[] = [];
   const trackSeg = (chunk: string): void => {
     if (!segActive) return;
-    ({ endsWithWs: segEndsWithWs, active: segActive } = appendSegmentChunk(chunk, segTokens, segEndsWithWs, segActive));
+    ({ endsWithWs: segEndsWithWs, active: segActive, cmdIdx: segCmdIdx } = appendSegmentChunk(chunk, segTokens, segEndsWithWs, segActive));
   };
   for (const span of spans) {
     const plainChunk = body.slice(last, span.start);
     sanitizedParts.push(plainChunk);
-    if (!sanitizedOnly) dbParts.push(plainChunk);
+    if (dbParts !== null) dbParts.push(plainChunk);
     const delimIdx = scanLastPlainSegmentDelim(plainChunk);
-    if (delimIdx !== -1) { segTokens.length = 0; segEndsWithWs = true; segActive = true; }
-    trackSeg(delimIdx !== -1 ? plainChunk.slice(delimIdx + 1) : plainChunk);
+    if (delimIdx !== -1) { segTokens.length = 0; segEndsWithWs = true; segActive = true; segCmdIdx = -1; }
+    if (delimIdx !== plainChunk.length - 1) trackSeg(delimIdx !== -1 ? plainChunk.slice(delimIdx + 1) : plainChunk);
     const quote = body[span.start];
     if (quote === '#') {
       const blank = makeSpaces(span.end - span.start);
-      sanitizedParts.push(blank); if (!sanitizedOnly) dbParts.push(blank);
+      sanitizedParts.push(blank); if (dbParts !== null) dbParts.push(blank);
       segEndsWithWs = true; last = span.end; continue;
     }
     const hasClosed = span.end - span.start >= 2 && body[span.end - 1] === quote;
     const innerStart = span.start + 1;
     const innerEnd = hasClosed ? span.end - 1 : body.length;
     const sliceInner = (): string => body.slice(innerStart, innerEnd);
-    if ((quote === '"' || quote === "'") && segActive && (!sanitizedOnly || segEndsWithWs) && isNestedPosixShellCPrefixTokens(segTokens)) {
+    if ((quote === '"' || quote === "'") && segActive && (!sanitizedOnly || segEndsWithWs) && isNestedPosixShellCPrefixTokens(segTokens, segCmdIdx)) {
       const blank = makeSpaces(span.end - span.start);
       if (!sanitizedOnly) {
         const inner = sliceInner();
         nestedBodies.push(quote === '"' ? unescapeDoubleQuotedInner(inner) : inner);
-        dbParts.push(blank);
+        if (dbParts !== null) dbParts.push(blank);
       }
       sanitizedParts.push(blank); segEndsWithWs = true;
     } else if (quote === '`') {
@@ -104,27 +105,34 @@ function inspectShellQuoteSpans(body: string, sanitizedOnly = false, precomputed
         const inner = sliceInner();
         if (inner.trim().length > 0) nestedBodies.push(inner);
         const glue = span.start > 0 && body[span.start - 1] !== undefined && !isAsciiWs(body.charCodeAt(span.start - 1)) ? '__arg__' : ' __arg__ ';
+        dbParts ??= sanitizedParts.slice();
         dbParts.push(glue); trackSeg(glue);
       }
       sanitizedParts.push(makeSpaces(span.end - span.start));
-    } else if ((quote === '"' || quote === "'") && segActive && isShellHeadWrapperPrefixTokens(segTokens, segEndsWithWs) && !innerHasNewline(body, innerStart, innerEnd)) {
+    } else if ((quote === '"' || quote === "'") && segActive && isShellHeadWrapperPrefixTokens(segTokens, segEndsWithWs, segCmdIdx) && !innerHasNewline(body, innerStart, innerEnd)) {
       const unwrapped = ` ${sliceInner()} `;
-      sanitizedParts.push(unwrapped); if (!sanitizedOnly) dbParts.push(unwrapped);
+      sanitizedParts.push(unwrapped); if (dbParts !== null) dbParts.push(unwrapped);
       trackSeg(unwrapped);
     } else {
       const blank = makeSpaces(span.end - span.start);
-      sanitizedParts.push(blank);
       if (!sanitizedOnly) {
-        const glue = span.start > 0 && body[span.start - 1] !== undefined && !isAsciiWs(body.charCodeAt(span.start - 1)) ? '__arg__' : ' __arg__ ';
-        const rep = (quote === '"' || quote === "'") && !(segEndsWithWs && PWSH_LAST_TOK_RE.test(segTokens[segTokens.length - 1] ?? '')) ? glue : blank;
-        dbParts.push(rep); trackSeg(rep);
+        const isPwshLast = segEndsWithWs && PWSH_LAST_TOK_RE.test(segTokens[segTokens.length - 1] ?? '');
+        if ((quote === '"' || quote === "'") && !isPwshLast) {
+          const glue = span.start > 0 && body[span.start - 1] !== undefined && !isAsciiWs(body.charCodeAt(span.start - 1)) ? '__arg__' : ' __arg__ ';
+          dbParts ??= sanitizedParts.slice();
+          dbParts.push(glue); trackSeg(glue);
+        } else if (dbParts !== null) {
+          dbParts.push(blank);
+        }
       }
+      sanitizedParts.push(blank);
     }
     last = span.end;
   }
   const rest = body.slice(last);
-  sanitizedParts.push(rest); if (!sanitizedOnly) dbParts.push(rest);
-  return { sanitized: sanitizedParts.join(''), dbSanitized: sanitizedOnly ? '' : dbParts.join(''), nestedBodies, spans };
+  sanitizedParts.push(rest); if (dbParts !== null) dbParts.push(rest);
+  const sanitized = sanitizedParts.join('');
+  return { sanitized, dbSanitized: sanitizedOnly ? '' : (dbParts === null ? sanitized : dbParts.join('')), nestedBodies, spans };
 }
 
 export function stripCommentAndQuoteSpansForShellScan(body: string): string { return inspectShellQuoteSpans(body, true).sanitized; }
@@ -223,34 +231,10 @@ function extractDockerContainerBody(cmdArgs: readonly string[]): string | null {
 
 const PM_WRAPPER_VALUE_FLAGS = new Set(['-C', '--dir', '--cwd', '--prefix', '--filter', '-F', '-p', '--package', '-c', '--call', '--userconfig', '-w', '--workspace']);
 
-const SCRIPT_MNT_PREFIX_RE = /^\/?mnt\/[a-zA-Z](?:\/|$)/i;
 const POSIX_SHELL_EXT_RE = /\.(?:exe|cmd|bat)$/;
 const CMD_SLASH_C_RE = /^\/c(?:$|[=:])/i;
 const UNWRAP_SEG_RE = /(^|[;\n&|{}()`])([^;\n&|{}()`]+)/g;
 const LEADING_WS_RE = /^[ \t]*/;
-
-function extractScriptFileBody(payload: Extract<ExecutionContext['payload'], { type: 'script' }>, fallbackCwd?: string): string | null {
-  try {
-    const rawCwd = payload.cwd !== undefined && payload.cwd.length > 0
-      ? (process.platform === 'win32' && SCRIPT_MNT_PREFIX_RE.test(payload.cwd) ? convertToWindowsPath(payload.cwd) : payload.cwd)
-      : undefined;
-    if (process.platform === 'win32' && rawCwd !== undefined && (rawCwd.startsWith('/') || rawCwd.startsWith('~'))) return null;
-    const baseCwd = rawCwd !== undefined ? path.resolve(rawCwd) : (fallbackCwd !== undefined && fallbackCwd.length > 0 ? path.resolve(fallbackCwd) : process.cwd());
-    const rawScript = process.platform === 'win32' && SCRIPT_MNT_PREFIX_RE.test(payload.scriptPath) ? convertToWindowsPath(payload.scriptPath) : payload.scriptPath;
-    if (process.platform === 'win32' && (rawScript.startsWith('/') || rawScript.startsWith('~'))) return null;
-    const resolved = path.resolve(baseCwd, rawScript);
-    const cached = getCachedPayloadScriptBody(payload, resolved);
-    if (cached !== undefined) return cached;
-    const stat = fs.statSync(resolved, { throwIfNoEntry: false });
-    const body = stat !== undefined && stat.isFile() && stat.size <= 512 * 1024 ? fs.readFileSync(resolved, 'utf8') : null;
-    setCachedPayloadScriptBody(payload, resolved, body);
-    return body;
-  } catch (err: unknown) {
-    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-    if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES' && code !== 'ENAMETOOLONG' && code !== 'EINVAL') console.error(`⚠️ Script body inspect warning: ${err instanceof Error ? err.message : String(err)}`);
-    return null;
-  }
-}
 
 function quoteArgvToken(token: string): string {
   if (token.length === 0) return "''";
@@ -363,7 +347,7 @@ function extractWrapperScriptBody(baseNoExt: string, args: readonly string[]): s
 export function extractRawScriptBody(ctx: ExecutionContext): string | null {
   const { payload, cmdBasename, args } = ctx;
   if (payload.type === 'eval') return payload.code;
-  if (payload.type === 'script') return extractScriptFileBody(payload, ctx.cwd);
+  if (payload.type === 'script') return readCachedScriptFile(payload, ctx.cwd);
   const baseNoExt = cmdBasename.toLowerCase().replace(POSIX_SHELL_EXT_RE, '');
   if (baseNoExt === 'pwsh' || baseNoExt === 'powershell') {
     const { cmdIdx: idx } = findPwshCommandIndex(args);
@@ -387,13 +371,14 @@ export function extractRawScriptBody(ctx: ExecutionContext): string | null {
   return DOCKER_CONTAINER_CMDS.has(baseNoExt) ? extractDockerContainerBody(args) : extractWrapperScriptBody(baseNoExt, args);
 }
 
-const INTERACTIVE_FLAG_FAST_RE = /(?:-[a-zA-Z]*i|--interactive|--inspect|\bpdb\b)/i;
+const INTERACTIVE_FLAG_FAST_RE = /(?:(?:^|[\s;|&(])-[a-zA-Z]*i|--interactive|--inspect|\bpdb\b)/i;
 const NODE_INSPECT_FAST_RE = /\binspect\b/i;
 
-function findBlockedReplName(body: string): string | null {
+function findBlockedReplName(body: string, skipBareRepl = false): string | null {
   const interactive = (INTERACTIVE_FLAG_FAST_RE.test(body) ? matchInteractiveFlagInBody(body) : null)
     ?? (NODE_INSPECT_FAST_RE.test(body) ? NODE_INSPECT_SUBCMD_REGEX.exec(body) : null);
   if (interactive !== null) return (interactive[3] ?? interactive[4] ?? 'repl-app').toLowerCase();
+  if (skipBareRepl) return null;
   return findBlockedTuiOrReplInBody(body, 'repl');
 }
 
@@ -430,7 +415,9 @@ function scanShellBody(ctx: ExecutionContext, rawBody: string, label: string, de
   const blockInteractive = (app: string): never => blockScriptPattern(`You passed '${app}' inside ${label}.`, `Because 'agent-exec.ts' is non-interactive, running TUI/REPL applications will hang indefinitely.`);
   const tuiCmd = TUI_FAST_REGEX.test(body) ? findBlockedTuiOrReplInBody(body, 'tui') : null;
   if (tuiCmd !== null) blockInteractive(tuiCmd);
-  const replCmd = REPL_FAST_REGEX.test(dbSanitized) ? findBlockedReplName(getUnwrappedDb()) : null;
+  // [INTENT]: Piped stdin on a single delegated command (e.g. `pnpm exec tsx` with stdin) runs non-interactively instead of opening a REPL.
+  const hasSingleCmdStdin = depth === 0 && ctx.payload.type === 'command' && typeof ctx.payload.stdin === 'string' && ctx.payload.stdin.length > 0 && !/[;\n&|]/.test(body);
+  const replCmd = REPL_FAST_REGEX.test(dbSanitized) ? findBlockedReplName(getUnwrappedDb(), hasSingleCmdStdin) : null;
   if (replCmd !== null) blockInteractive(replCmd);
   const dbOrSshCmd = findInteractiveDbOrSshInBody(dbSanitized);
   if (dbOrSshCmd !== null) blockInteractive(dbOrSshCmd);

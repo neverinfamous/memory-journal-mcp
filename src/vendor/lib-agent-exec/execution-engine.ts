@@ -71,15 +71,25 @@ function releaseMutexDir(mutexPath: string): void {
   }
 }
 
-function isLockFileStale(lPath: string, nowMs: number): boolean {
+function parseLockFileTimestampMs(fileName: string): number | null {
+  const dashIdx = fileName.indexOf('-');
+  if (dashIdx <= 0) return null;
+  const prefix = fileName.slice(0, dashIdx);
+  if (!/^[1-9]\d*$/.test(prefix)) return null;
+  const parsed = Number(prefix);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+function isLockFileStale(lPath: string, fileName: string, nowMs: number): boolean {
   const content = fs.readFileSync(lPath, 'utf8').trim();
   const lockPid = parsePositiveSafeInt(content);
   if (lockPid !== null && !isPidAlive(lockPid)) {
     return true;
   }
-  const st = fs.statSync(lPath, { throwIfNoEntry: false });
-  if (st === undefined) return true;
-  const ageMs = nowMs - st.mtimeMs;
+  const nameTs = parseLockFileTimestampMs(fileName);
+  const createdMs = nameTs ?? fs.statSync(lPath, { throwIfNoEntry: false })?.mtimeMs;
+  if (createdMs === undefined) return true;
+  const ageMs = nowMs - createdMs;
   if (lockPid !== null) {
     return ageMs > 7_200_000;
   }
@@ -93,7 +103,7 @@ function countActiveAndPruneStaleLocks(): number {
   for (const fileName of allLocks) {
     const lPath = path.join(WSL_LOCK_DIR, fileName);
     try {
-      if (isLockFileStale(lPath, nowMs)) {
+      if (isLockFileStale(lPath, fileName, nowMs)) {
         fs.unlinkSync(lPath);
       } else {
         activeLockCount++;

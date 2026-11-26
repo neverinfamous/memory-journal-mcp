@@ -111,8 +111,11 @@ export function altModuleExtensions(baseExt: string): readonly string[] | null {
   return null;
 }
 
+const NORM_ENTRY_SEP_RE = /[-_]/g;
+
 export function normalizedEntryKey(value: string): string {
-  return value.toLowerCase().replace(/[-_]/g, '');
+  const lower = value.toLowerCase();
+  return !lower.includes('-') && !lower.includes('_') ? lower : lower.replace(NORM_ENTRY_SEP_RE, '');
 }
 
 export function isIgnoredEntryName(name: string, skipSkills = false): boolean {
@@ -152,7 +155,10 @@ export function cachedDirentMap(dirPath: string, cache?: PathProbeCache): Map<st
 function resolveKindFromDirentCache(targetPath: string, cache: PathProbeCache): 'file' | 'dir' | null | undefined {
   const parentDir = path.dirname(targetPath);
   if (parentDir === targetPath) return undefined;
-  const dirMap = cache.direntMaps.get(parentDir);
+  let dirMap = cache.direntMaps.get(parentDir);
+  if (dirMap === undefined && cache.dirents.has(parentDir)) {
+    dirMap = cachedDirentMap(parentDir, cache);
+  }
   if (dirMap === null) return null;
   if (dirMap === undefined) return undefined;
   const base = path.basename(targetPath);

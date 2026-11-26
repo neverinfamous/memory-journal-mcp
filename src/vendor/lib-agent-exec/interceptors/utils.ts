@@ -1,10 +1,25 @@
 // @ts-nocheck
+import fs from 'node:fs';
 import path, { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const AGENT_EXEC_README_URL = pathToFileURL(
-  resolve(dirname(fileURLToPath(import.meta.url)), '..', 'AGENT_README.md')
-).href;
+/** [INTENT]: Resolve AGENT_README.md cleanly for both unbundled source (`lib-agent-exec/interceptors/`) and compiled bundle (`dist/agent-exec/`). */
+export function resolveAgentExecReadmeUrl(moduleUrl = import.meta.url): string {
+  const here = dirname(fileURLToPath(moduleUrl));
+  const candidates = [
+    resolve(here, '..', 'AGENT_README.md'),
+    resolve(here, '..', '..', 'scripts', 'lib-agent-exec', 'AGENT_README.md'),
+    resolve(here, '..', '..', 'AGENT_README.md'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.statSync(candidate, { throwIfNoEntry: false }) !== undefined) {
+      return pathToFileURL(candidate).href;
+    }
+  }
+  return pathToFileURL(candidates[0] ?? resolve(here, '..', 'AGENT_README.md')).href;
+}
+
+export const AGENT_EXEC_README_URL = resolveAgentExecReadmeUrl();
 
 /**
  * Safely strips quoted parts linearly without per-character allocations.
@@ -200,7 +215,6 @@ export function scanJqFromFiles(args: readonly string[]): { hasFromFile: boolean
  * [INTENT]: Exclude inline code bodies (`-e "..."`, `--eval=...`) and rewritten temp script paths from
  * quality-gate/test keyword regexes so JS/TS eval snippets mentioning "test"/"check" never trigger 240s timeouts or stall bypasses.
  */
-const INLINE_CMD_BASE_DIR_RE = /^.*[\\/]/;
 const INLINE_WIN_EXT_RE = /\.(?:exe|cmd|bat)$/i;
 const INLINE_EXEC_MARKER_RE = /agent-exec-inline-/i;
 const INLINE_CMD_ALL_EXT_RE = /\.(?:exe|cmd|bat|com|ps1)$/i;
@@ -213,9 +227,10 @@ export function stripInlineCodeArgs(cmdBasename: string, args: readonly string[]
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined) continue;
-    const hasPathSep = a.includes('/') || a.includes('\\');
     if (!a.startsWith('-')) {
-      const baseName = (hasPathSep ? a.replace(INLINE_CMD_BASE_DIR_RE, '') : a).replace(INLINE_WIN_EXT_RE, '').toLowerCase();
+      const lastSep = Math.max(a.lastIndexOf('/'), a.lastIndexOf('\\'));
+      const rawBase = lastSep >= 0 ? a.slice(lastSep + 1) : a;
+      const baseName = (rawBase.includes('.') ? rawBase.replace(INLINE_WIN_EXT_RE, '') : rawBase).toLowerCase();
       if (JS_INTERPRETERS.has(baseName) || PY_INTERPRETERS.has(baseName)) {
         activeInterp = JS_INTERPRETERS.has(baseName) ? 'js' : 'py';
         filtered?.push(a);

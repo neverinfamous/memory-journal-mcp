@@ -18,21 +18,26 @@ const MULTI_TARGET_SUBCMD_SET: ReadonlySet<string> = new Set(['inspect', 'stop',
 const BUILDX_VALUE_FLAG_SET: ReadonlySet<string> = new Set(['--builder']);
 const EMPTY_DOCKER_FLAG_SET: ReadonlySet<string> = new Set();
 
-function isLeadingDockerHelp(args: readonly string[], isComposeCmd: boolean): boolean {
+function inspectLeadingDockerHelpAndFirstSub(
+  args: readonly string[],
+  isComposeCmd: boolean,
+): { isHelp: boolean; firstSub: string | undefined; firstIdx: number } {
   let firstSub: string | undefined;
+  let firstIdx = -1;
   let inRunOrExec = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
-    if (a === '--help' || (firstSub === undefined && a === '-h')) return true;
+    if (a === '--help' || (firstSub === undefined && a === '-h')) return { isHelp: true, firstSub, firstIdx };
     const activeFlags = inRunOrExec
       ? DOCKER_VALUE_FLAG_SET
       : ((isComposeCmd || firstSub === 'compose') ? COMPOSE_GLOBAL_VALUE_FLAGS : DOCKER_GLOBAL_VALUE_FLAGS);
     if (activeFlags.has(a) || (inRunOrExec && absorbsNextDockerShortValue(a))) { i++; continue; }
     if (a.startsWith('-')) continue;
-    if (inRunOrExec) return false;
+    if (inRunOrExec) return { isHelp: false, firstSub, firstIdx };
     if (firstSub === undefined) {
       firstSub = a;
+      firstIdx = i;
       if (a === 'run' || a === 'exec') inRunOrExec = true;
       continue;
     }
@@ -40,7 +45,7 @@ function isLeadingDockerHelp(args: readonly string[], isComposeCmd: boolean): bo
       inRunOrExec = true;
     }
   }
-  return false;
+  return { isHelp: false, firstSub, firstIdx };
 }
 
 function walkSubcommands(args: readonly string[], startIdx: number, valueFlags: ReadonlySet<string>): { sub: string | undefined; idx: number } {
@@ -311,10 +316,13 @@ function guardNonInteractiveDockerSubcmds(
       process.exit(1);
     }
   }
-  const ddIdx = args.indexOf('--');
-  const preArgs = ddIdx === -1 ? args : args.slice(0, ddIdx);
+  let cachedDdIdx: number | undefined;
+  let cachedPreArgs: readonly string[] | undefined;
+  const getDdIdx = (): number => (cachedDdIdx ??= args.indexOf('--'));
+  const getPreArgs = (): readonly string[] => (cachedPreArgs ??= getDdIdx() === -1 ? args : args.slice(0, getDdIdx()));
 
-  if (isDockerCmd && subCmd === 'plugin' && secondSubPos === 'install' && !preArgs.includes('--grant-all-permissions')) {
+  if (isDockerCmd && subCmd === 'plugin' && secondSubPos === 'install' && !getPreArgs().includes('--grant-all-permissions')) {
+    const ddIdx = getDdIdx();
     if (ddIdx !== -1) args.splice(ddIdx, 0, '--grant-all-permissions');
     else args.push('--grant-all-permissions');
     syncArgs();
@@ -328,7 +336,7 @@ function guardNonInteractiveDockerSubcmds(
     console.error(`\n   💡 AGENT HINT: 'docker attach' inherently connects stdio to the container and hangs in non-interactive modes. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }
-  if (isDockerCmd && !isComposePlugin && (targetSub === 'events' || targetSub === 'wait' || (subCmd === 'system' && secondSubPos === 'events') || (targetSub === 'stats' && !preArgs.includes('--no-stream')))) {
+  if (isDockerCmd && !isComposePlugin && (targetSub === 'events' || targetSub === 'wait' || (subCmd === 'system' && secondSubPos === 'events') || (targetSub === 'stats' && !args.some((a, i) => a === '--no-stream' && (args.indexOf('--') === -1 || i < args.indexOf('--')))))) {
     console.error(`\n   💡 AGENT HINT: 'docker ${targetSub}' runs indefinitely or blocks execution. Blocking execution to prevent hanging.\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }
@@ -338,7 +346,12 @@ function guardNonInteractiveDockerSubcmds(
     handleDockerLogsCmd(cmdBasename, args, ctx, resolvedLogsIdx);
   }
   if (isComposeOrPlugin) guardDockerComposeSubcmd(ctx, args, composeSubCmd, composeSubIdx);
-  guardDockerPrune(args, isDockerCmd, subCmd, secondSubPos, isBuildxPlugin, buildxSubCmd, preArgs, syncArgs);
+  if (isDockerCmd && (subCmd === 'prune' || secondSubPos === 'prune' || (isBuildxPlugin && buildxSubCmd === 'prune'))) {
+    const syncArgs = (): void => { if (ctx.payload.type === 'command') ctx.payload.args = args; };
+    const ddIdx = args.indexOf('--');
+    const preArgs = ddIdx === -1 ? args : args.slice(0, ddIdx);
+    guardDockerPrune(args, isDockerCmd, subCmd, secondSubPos, isBuildxPlugin, buildxSubCmd, preArgs, syncArgs);
+  }
 }
 
 export function dockerInterceptor(ctx: ExecutionContext): void {
@@ -352,9 +365,10 @@ export function dockerInterceptor(ctx: ExecutionContext): void {
   const isDockerCmd = DOCKER_CMD_SET.has(lowerCmd);
   const isComposeCmd = DOCKER_COMPOSE_CMD_SET.has(lowerCmd);
   if (!isDockerCmd && !isComposeCmd) return;
-  if (isLeadingDockerHelp(args, isComposeCmd)) return;
+  const helpOrFirst = inspectLeadingDockerHelpAndFirstSub(args, isComposeCmd);
+  if (helpOrFirst.isHelp) return;
 
-  const firstInfo = walkSubcommands(args, 0, isComposeCmd ? COMPOSE_GLOBAL_VALUE_FLAGS : DOCKER_GLOBAL_VALUE_FLAGS);
+  const firstInfo = { sub: helpOrFirst.firstSub, idx: helpOrFirst.firstIdx };
   const subCmd = isDockerCmd ? firstInfo.sub : undefined;
   const isComposePlugin = isDockerCmd && subCmd === 'compose';
   const isBuildxPlugin = isDockerCmd && subCmd === 'buildx';
@@ -375,8 +389,8 @@ export function dockerInterceptor(ctx: ExecutionContext): void {
   const isDockerBuild = (isDockerCmd && subCmd === 'build') ||
     (isBuildxPlugin && buildxSubCmd === 'build') ||
     ((isComposeCmd || isComposePlugin) && composeSubCmd === 'build');
-  const syncArgs = (): void => { if (ctx.payload.type === 'command') ctx.payload.args = args; };
   if (isDockerBuild) {
+    const syncArgs = (): void => { if (ctx.payload.type === 'command') ctx.payload.args = args; };
     const composeBuildIdx = (isComposeCmd || isComposePlugin) && composeSubCmd === 'build' ? composeInfo.idx : -1;
     injectPlainProgressIfMissing(args, composeBuildIdx, syncArgs);
   }

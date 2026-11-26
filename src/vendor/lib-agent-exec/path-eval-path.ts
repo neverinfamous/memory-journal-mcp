@@ -115,9 +115,17 @@ function healEvalSwappedExtension(ctx: EvalPathContext): string | null {
   const baseExt = path.extname(ctx.rawFilePath).toLowerCase();
   const alts = altModuleExtensions(baseExt);
   if (alts === null) return null;
+  const stem = ctx.resolvedPath.slice(0, -baseExt.length);
+  const firstAlt = alts[0];
+  if (firstAlt !== undefined && isFilePath(stem + firstAlt, ctx.cache)) {
+    return toWslOrDisplay(stem + firstAlt, clean.slice(0, -baseExt.length) + firstAlt, ctx, clean);
+  }
+  if (alts.length <= 1) return null;
   cachedDirentMap(path.dirname(ctx.resolvedPath), ctx.cache);
-  for (const altExt of alts) {
-    const candidate = ctx.resolvedPath.slice(0, -baseExt.length) + altExt;
+  for (let i = 1; i < alts.length; i++) {
+    const altExt = alts[i];
+    if (altExt === undefined) continue;
+    const candidate = stem + altExt;
     if (!isFilePath(candidate, ctx.cache)) continue;
     return toWslOrDisplay(candidate, clean.slice(0, -baseExt.length) + altExt, ctx, clean);
   }

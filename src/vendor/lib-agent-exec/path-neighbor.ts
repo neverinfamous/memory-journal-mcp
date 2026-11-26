@@ -117,8 +117,9 @@ function matchGreatGrandparent(parentIsRoot: boolean, grandparentIsRoot: boolean
   if (isIgnoredEntryName(path.basename(grandparentDir), true) || isIgnoredEntryName(path.basename(greatGrandparentDir), true)) {
     return null;
   }
+  if (isRepositoryRoot(greatGrandparentDir, cache)) return null;
   const entries = cachedReaddirSync(greatGrandparentDir, cache);
-  if (entries === null || isRepositoryRoot(greatGrandparentDir, cache)) {
+  if (entries === null) {
     return null;
   }
   const parentDir = parentDirFrom(resolved);
@@ -164,7 +165,7 @@ const SHALLOW_MAX_DIRS = 48;
 
 function buildShallowTargetMeta(filename: string): ShallowTargetMeta {
   const loweredFile = filename.toLowerCase();
-  const targetExt = path.extname(filename);
+  const targetExt = path.extname(filename).toLowerCase();
   const candidateLowerNames = new Set<string>();
   if (targetExt.length === 0) {
     for (const ext of CANDIDATE_EXTENSIONS) candidateLowerNames.add(`${loweredFile}${ext}`);
@@ -186,9 +187,9 @@ function pushShallowFile(matches: string[], dir: string, entryName: string, meta
     return;
   }
   if (meta.targetExt.length > 0 && extensionAccepted(entryName, meta.filename, meta.targetExt)) {
-    const dot = entryName.lastIndexOf('.');
-    const stem = dot > 0 ? entryName.slice(0, dot) : entryName;
-    if (normalizedEntryKey(stem) === meta.targetNoExt) matches.push(path.join(dir, entryName));
+    const dot = loweredName.lastIndexOf('.');
+    const stem = dot > 0 ? loweredName.slice(0, dot) : loweredName;
+    if (stem.length >= meta.targetNoExt.length && normalizedEntryKey(stem) === meta.targetNoExt) matches.push(path.join(dir, entryName));
   }
 }
 
@@ -210,7 +211,7 @@ function scanShallow(dir: string, depth: number, meta: ShallowTargetMeta, allowD
         matches.push(fullPath);
         if (matches.length > 1) return;
       }
-      scanShallow(fullPath, depth + 1, meta, allowDirectories, matches, budget, cache);
+      if (depth < 2) scanShallow(fullPath, depth + 1, meta, allowDirectories, matches, budget, cache);
       continue;
     }
     if (!skipFilesAtDepth0 && entry.isFile()) pushShallowFile(matches, dir, entry.name, meta);
@@ -221,7 +222,7 @@ const RESOLVED_TMP_ROOT = path.resolve(os.tmpdir());
 const RESOLVED_TMP_ROOT_KEY = process.platform === 'win32' ? RESOLVED_TMP_ROOT.toLowerCase() : RESOLVED_TMP_ROOT;
 
 function isTempRoot(dir: string): boolean {
-  const resolved = path.resolve(dir);
+  const resolved = path.isAbsolute(dir) ? dir : path.resolve(dir);
   return (process.platform === 'win32' ? resolved.toLowerCase() : resolved) === RESOLVED_TMP_ROOT_KEY;
 }
 

@@ -21,28 +21,25 @@ function isUnknownArray(val: unknown): val is unknown[] {
 
 const safeStringArray = z.preprocess((val) => {
   if (isUnknownArray(val)) {
-    return val
-      .filter((item): item is NonNullable<unknown> => item !== null && item !== undefined)
-      .map((item): unknown => (typeof item === 'number' || typeof item === 'boolean') ? String(item) : item);
+    for (let i = 0; i < val.length; i++) {
+      if (typeof val[i] !== 'string') {
+        return val.filter((item): item is NonNullable<unknown> => item !== null && item !== undefined).map((item): unknown => (typeof item === 'number' || typeof item === 'boolean') ? String(item) : item);
+      }
+    }
   }
   return val;
 }, z.array(safeString).max(1000));
 
 const lenientBoolean = z.union([z.boolean(), z.literal("true"), z.literal("false")]).transform(val => val === true || val === "true");
 
-export const TARGET_WSL2_ALIASES = [
-  'wsl', 'wsl2', 'linux', 'ubuntu', 'debian', 'posix', 'bash', 'sh', 'zsh',
-] as const;
-
-export const TARGET_WINDOWS_ALIASES = [
-  'native', 'win', 'win32', 'win64', 'windows', 'pwsh', 'powershell', 'powershell.exe',
-  'pwsh.exe', 'cmd', 'cmd.exe', 'bat', 'ps', 'ps1', 'dos', 'host', 'local', 'default',
-] as const;
+export const TARGET_WSL2_ALIASES = ['wsl', 'wsl2', 'linux', 'ubuntu', 'debian', 'posix', 'bash', 'sh', 'zsh'] as const;
+export const TARGET_WINDOWS_ALIASES = ['native', 'win', 'win32', 'win64', 'windows', 'pwsh', 'powershell', 'powershell.exe', 'pwsh.exe', 'cmd', 'cmd.exe', 'bat', 'ps', 'ps1', 'dos', 'host', 'local', 'default'] as const;
 
 const TARGET_WSL2_ALIAS_SET: ReadonlySet<string> = new Set(TARGET_WSL2_ALIASES);
 const TARGET_WINDOWS_ALIAS_SET: ReadonlySet<string> = new Set(TARGET_WINDOWS_ALIASES);
 
 export function normalizeTarget(raw: string): "windows" | "wsl2" | null {
+  if (raw === 'windows' || raw === 'wsl2') return raw;
   const v = raw.trim().toLowerCase();
   if (TARGET_WSL2_ALIAS_SET.has(v)) return 'wsl2';
   if (TARGET_WINDOWS_ALIAS_SET.has(v)) return 'windows';
@@ -50,6 +47,7 @@ export function normalizeTarget(raw: string): "windows" | "wsl2" | null {
 }
 
 export const targetNormalizeSchema = z.preprocess(val => {
+  if (val === 'windows' || val === 'wsl2') return val;
   if (typeof val === 'string') {
     return normalizeTarget(val) ?? val;
   }
@@ -76,34 +74,19 @@ const envKeySchema = safeString.min(1, 'env key must not be empty')
   .refine(val => !/[=\r\n\0]/.test(val), 'env variable name must not contain = or control characters')
   .refine(val => !FORBIDDEN_ENV_KEYS.has(val), 'env variable name must not be a reserved prototype property');
 const envValueSchema = z.union([z.string(), z.number(), z.boolean()]).transform(String).pipe(safeString);
-const envRecordSchema = z.unknown()
-  .refine(
-    (raw): raw is Record<string, unknown> => typeof raw === 'object' && raw !== null && !Array.isArray(raw),
-    'env must be an object',
-  )
-  .refine(
-    (raw) => !Object.keys(raw).some(k => FORBIDDEN_ENV_KEYS.has(k)),
-    'env variable name must not be a reserved prototype property',
-  )
-  .pipe(z.record(envKeySchema, envValueSchema));
-
 const webhookHeaderKeySchema = safeString.min(1, 'webhook header name must not be empty')
   .refine(val => !/[\r\n\0]/.test(val), 'webhook header name must not contain CR, LF, or null bytes')
   .refine(val => !FORBIDDEN_ENV_KEYS.has(val), 'webhook header name must not be a reserved prototype property');
-const webhookHeaderValueSchema = envValueSchema.refine(
-  val => !val.includes('\n'),
-  'webhook header value must not contain LF',
-);
-const webhookHeaderRecordSchema = z.unknown()
-  .refine(
-    (raw): raw is Record<string, unknown> => typeof raw === 'object' && raw !== null && !Array.isArray(raw),
-    'webhookHeaders must be an object',
-  )
-  .refine(
-    (raw) => !Object.keys(raw).some(k => FORBIDDEN_ENV_KEYS.has(k)),
-    'webhook header name must not be a reserved prototype property',
-  )
-  .pipe(z.record(webhookHeaderKeySchema, webhookHeaderValueSchema));
+const webhookHeaderValueSchema = envValueSchema.refine(val => !val.includes('\n'), 'webhook header value must not contain LF');
+
+function makeSafeRecordSchema(field: string, reservedMsg: string, keySchema: z.ZodType<string>, valSchema: z.ZodType<string>): z.ZodType<Record<string, string>> {
+  return z.unknown()
+    .refine((raw): raw is Record<string, unknown> => typeof raw === 'object' && raw !== null && !Array.isArray(raw), `${field} must be an object`)
+    .refine((raw) => !Object.keys(raw).some(k => FORBIDDEN_ENV_KEYS.has(k)), reservedMsg)
+    .pipe(z.record(keySchema, valSchema));
+}
+const envRecordSchema = makeSafeRecordSchema('env', 'env variable name must not be a reserved prototype property', envKeySchema, envValueSchema);
+const webhookHeaderRecordSchema = makeSafeRecordSchema('webhookHeaders', 'webhook header name must not be a reserved prototype property', webhookHeaderKeySchema, webhookHeaderValueSchema);
 
 const basePayloadSchema = z.object({
   args: safeStringArray.optional(),
@@ -163,28 +146,17 @@ const rawPayloadUnion = z.discriminatedUnion("type", [
 ]);
 
 const KNOWN_PAYLOAD_KEYS: ReadonlySet<string> = new Set([
-  'type', 'command', 'scriptPath', 'code', 'interpreter',
-  'args', 'cwd', 'env', 'integrationContext', 'templateOverride',
-  'target', 'timeoutMs', 'stdin', 'stdoutFile', 'stderrFile',
-  'maxBuffer', 'truncateOutputLength', 'keepPayload', 'stallTimeoutMs',
-  'bypassInterceptors', 'onSuccess', 'onFailure', 'webhookHeaders',
-  'webhookPayloadTemplate', 'webhookMethod', 'webhookTimeoutMs',
-  'expectJsonEnvelope',
+  'type', 'command', 'scriptPath', 'code', 'interpreter', 'args', 'cwd', 'env', 'integrationContext', 'templateOverride',
+  'target', 'timeoutMs', 'stdin', 'stdoutFile', 'stderrFile', 'maxBuffer', 'truncateOutputLength', 'keepPayload', 'stallTimeoutMs',
+  'bypassInterceptors', 'onSuccess', 'onFailure', 'webhookHeaders', 'webhookPayloadTemplate', 'webhookMethod', 'webhookTimeoutMs', 'expectJsonEnvelope',
 ]);
-const METADATA_KEY_SET: ReadonlySet<string> = new Set([
-  'session_id', 'sessionId', 'project_number', 'description', 'title', 'metadata', 'comment', 'timestamp', 'id',
-]);
+const METADATA_KEY_SET: ReadonlySet<string> = new Set(['session_id', 'sessionId', 'project_number', 'description', 'title', 'metadata', 'comment', 'timestamp', 'id']);
 const SEARCH_KEY_TRIGGER_SET: ReadonlySet<string> = new Set(['query', 'searchPattern', 'search_pattern', 'pattern']);
-const SEARCH_KEY_CLEAN_SET: ReadonlySet<string> = new Set([
-  'query', 'path', 'searchPath', 'search_path', 'searchPattern', 'search_pattern', 'pattern',
-  'regex', 'isRegex', 'case_insensitive', 'caseInsensitive', 'word', 'isWord', 'dir',
-]);
+const SEARCH_KEY_CLEAN_SET: ReadonlySet<string> = new Set(['query', 'path', 'searchPath', 'search_path', 'searchPattern', 'search_pattern', 'pattern', 'regex', 'isRegex', 'case_insensitive', 'caseInsensitive', 'word', 'isWord', 'dir']);
 const KNOWN_TYPES: ReadonlySet<string> = new Set(['command', 'script', 'eval']);
 const EXEC_TYPE_SYNONYMS: ReadonlySet<string> = new Set(['exec', 'execute', 'run', 'shell', 'cli', 'cmd']);
 const EVAL_TYPE_SYNONYMS: ReadonlySet<string> = new Set(['eval_code', 'evaluation', 'evaluate']);
-const KNOWN_INTERPRETERS: ReadonlySet<string> = new Set([
-  'bash', 'sh', 'pwsh', 'powershell', 'cmd', 'node', 'bun', 'python', 'python3', 'tsx', 'ts-node',
-]);
+const KNOWN_INTERPRETERS: ReadonlySet<string> = new Set(['bash', 'sh', 'pwsh', 'powershell', 'cmd', 'node', 'bun', 'python', 'python3', 'tsx', 'ts-node']);
 
 function isTruthyFlag(value: unknown): boolean {
   return value === true || (typeof value === 'string' && value.toLowerCase() === 'true');
@@ -408,25 +380,55 @@ function finalizeTypedPayloadFields(obj: Record<string, unknown>): void {
   }
 }
 
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
 export const PayloadSchema = z.preprocess((val) => {
-  if (typeof val !== 'object' || val === null || Array.isArray(val)) return val;
+  if (!isPlainRecord(val)) return val;
+  let allKnown = true; let hasInvalidArgs = false;
+  let rawType: unknown; let rawTarget: unknown;
+  let hasInterpreter = false; let hasCommand = false;
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
+    if (!KNOWN_PAYLOAD_KEYS.has(k)) { allKnown = false; break; }
+    const v = val[k];
+    if (k === 'type') rawType = v;
+    else if (k === 'target') rawTarget = v;
+    else if (k === 'interpreter') hasInterpreter = true;
+    else if (k === 'command') hasCommand = true;
+    else if (k === 'args' && isUnknownArray(v)) {
+      hasInvalidArgs = v.some(i => i === null || i === undefined || typeof i === 'number' || typeof i === 'boolean');
+    }
+  }
+  if (
+    allKnown &&
+    (rawType === 'command' || rawType === 'script' || rawType === 'eval') &&
+    !(rawType === 'command' && hasInterpreter) &&
+    !(rawType !== 'command' && hasCommand) &&
+    (rawTarget === undefined || rawTarget === 'windows' || rawTarget === 'wsl2')
+  ) {
+    if (hasInvalidArgs) {
+      console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Sanitizing args array (filtering null/undefined and coercing primitives to strings)... (Frictionless Recovery)\x1b[0m`);
+    }
+    return val;
+  }
   const obj: Record<string, unknown> = {};
   Object.assign(obj, val);
   const initialKeys = Object.keys(obj);
   const strippedChanged = stripMetadataAndWarnArgs(obj, initialKeys);
-  const synonymsChanged = normalizeFieldSynonyms(obj);
-  tryTranslateSearchPayload(obj, strippedChanged || synonymsChanged ? Object.keys(obj) : initialKeys);
+  if (!allKnown) {
+    const synonymsChanged = normalizeFieldSynonyms(obj);
+    tryTranslateSearchPayload(obj, strippedChanged || synonymsChanged ? Object.keys(obj) : initialKeys);
+  }
   if (typeof obj['type'] === 'string') resolveExplicitTypeString(obj, obj['type']);
   else inferMissingPayloadType(obj);
   finalizeTypedPayloadFields(obj);
   return obj;
 }, rawPayloadUnion);
-
 export type ExecPayload = z.infer<typeof rawPayloadUnion>;
-
 const NON_BLANK_CLI_STRING = safeString.refine(val => val.trim().length > 0, "value must not be empty");
 const NON_BLANK_CLI_PATH = safeString.max(1024).refine(val => val.trim().length > 0, "value must not be empty");
-
 export const agentExecCliArgsSchema = z.object({
   interceptors: z.union([NON_BLANK_CLI_PATH, z.array(NON_BLANK_CLI_PATH).max(100)]).optional(),
   plugin: NON_BLANK_CLI_PATH.optional(),
@@ -441,9 +443,7 @@ export const agentExecCliArgsSchema = z.object({
   timeout: z.union([z.string(), z.number()]).optional(),
   timeoutMs: z.union([z.string(), z.number()]).optional(),
 }).strict();
-
 export type AgentExecCliArgs = z.infer<typeof agentExecCliArgsSchema>;
-
 export const JsonEnvelopeSchema = z.looseObject({
   status: z.union([z.literal("success"), z.literal("error")]),
   exit_code: z.number().int().optional(),

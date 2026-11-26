@@ -77,7 +77,13 @@ export function resolveNodeCmdShim(cmd: string): NodeCmdShimResolution | null {
     }
     return null;
   }
-  if (st === undefined || !st.isFile() || st.size > 8192) return null;
+  if (st === undefined || !st.isFile() || st.size > 8192) {
+    if (!bypassTtl) {
+      if (NODE_CMD_SHIM_CACHE.size >= NODE_CMD_SHIM_CACHE_LIMIT) NODE_CMD_SHIM_CACHE.clear();
+      NODE_CMD_SHIM_CACHE.set(cacheKey, { mtimeMs: st?.mtimeMs ?? -1, checkedAt: now, result: null });
+    }
+    return null;
+  }
   if (cached !== undefined && cached.mtimeMs === st.mtimeMs) {
     cached.checkedAt = now;
     return cached.result;
@@ -258,13 +264,36 @@ function hasFlagValueEntry(valueFlags: readonly string[] | ReadonlySet<string> |
   return 'has' in valueFlags ? valueFlags.has(flag) : valueFlags.includes(flag);
 }
 
+const NO_SHORT_FLAG: CombinedShortFlagInfo = {
+  shortPrefix: '',
+  tailChar: '',
+  takesSeparateValue: false,
+  hasAttachedValue: false,
+};
+const LONG_FLAG_NO_VALUE: CombinedShortFlagInfo = Object.freeze({
+  shortPrefix: '',
+  tailChar: '',
+  takesSeparateValue: false,
+  hasAttachedValue: false,
+});
+const LONG_FLAG_WITH_VALUE: CombinedShortFlagInfo = Object.freeze({
+  shortPrefix: '',
+  tailChar: '',
+  takesSeparateValue: true,
+  hasAttachedValue: false,
+});
+
 /** Inspect whether a combined short-flag token consumes a separate next arg or carries an attached operand. */
 export function inspectCombinedShortFlag(
   base: string,
   arg: string,
   valueFlags?: readonly string[] | ReadonlySet<string>,
 ): CombinedShortFlagInfo {
-  const shortPrefix = arg.startsWith('-') && !arg.startsWith('--') && arg.length > 1 ? extractLeadingShortFlags(base, arg) : '';
+  if (arg.length <= 1 || arg.charCodeAt(0) !== 45) return NO_SHORT_FLAG;
+  if (arg.charCodeAt(1) === 45) {
+    return hasFlagValueEntry(valueFlags, arg) ? LONG_FLAG_WITH_VALUE : LONG_FLAG_NO_VALUE;
+  }
+  const shortPrefix = extractLeadingShortFlags(base, arg);
   const tailChar = shortPrefix.length > 1 ? (shortPrefix[shortPrefix.length - 1] ?? '') : '';
   const exactMatch = hasFlagValueEntry(valueFlags, arg);
   const tailFlag = tailChar.length > 0 ? `-${tailChar}` : '';

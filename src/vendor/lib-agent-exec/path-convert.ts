@@ -41,8 +41,6 @@ export function formatForCmdExe(args: string[]): string[] {
 }
 
 const WIN_DRIVE_PATH_RE = /^([a-zA-Z]):[/\\]+(.*)/;
-const DOUBLE_QUOTED_RE = /^"(.+)"$/;
-const SINGLE_QUOTED_RE = /^'(.+)'$/;
 const KV_PREFIX_RE = /^([a-zA-Z0-9_-]+[=:])(.+)$/;
 const SPECIAL_SHELL_META_RE = /[{}`;|"'<>:$()*?&!`]/;
 const ESCAPED_SHELL_META_RE = /\\[$()*?&!`]/;
@@ -65,15 +63,11 @@ export function convertToWslPath(winPath: string): string {
     return transformWinDriveToWsl(winPath);
   }
 
-  if (winPath.startsWith('"')) {
-    const doubleQuoteMatch = winPath.match(DOUBLE_QUOTED_RE);
-    if (doubleQuoteMatch?.[1] !== undefined && path.win32.isAbsolute(doubleQuoteMatch[1])) {
-      return `"${transformWinDriveToWsl(doubleQuoteMatch[1])}"`;
-    }
-  } else if (winPath.startsWith("'")) {
-    const singleQuoteMatch = winPath.match(SINGLE_QUOTED_RE);
-    if (singleQuoteMatch?.[1] !== undefined && path.win32.isAbsolute(singleQuoteMatch[1])) {
-      return `'${transformWinDriveToWsl(singleQuoteMatch[1])}'`;
+  if (winPath.length > 2 && ((winPath.startsWith('"') && winPath.endsWith('"')) || (winPath.startsWith("'") && winPath.endsWith("'")))) {
+    const inner = winPath.slice(1, -1);
+    if (path.win32.isAbsolute(inner)) {
+      const q = winPath[0] ?? '"';
+      return `${q}${transformWinDriveToWsl(inner)}${q}`;
     }
   }
 
@@ -82,15 +76,11 @@ export function convertToWslPath(winPath: string): string {
     const prefix = kvMatch[1];
     const value = kvMatch[2];
 
-    if (value.startsWith('"')) {
-      const doubleQuoteMatchValue = value.match(DOUBLE_QUOTED_RE);
-      if (doubleQuoteMatchValue?.[1] !== undefined && path.win32.isAbsolute(doubleQuoteMatchValue[1])) {
-        return `${prefix}"${transformWinDriveToWsl(doubleQuoteMatchValue[1])}"`;
-      }
-    } else if (value.startsWith("'")) {
-      const singleQuoteMatchValue = value.match(SINGLE_QUOTED_RE);
-      if (singleQuoteMatchValue?.[1] !== undefined && path.win32.isAbsolute(singleQuoteMatchValue[1])) {
-        return `${prefix}'${transformWinDriveToWsl(singleQuoteMatchValue[1])}'`;
+    if (value.length > 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) {
+      const inner = value.slice(1, -1);
+      if (path.win32.isAbsolute(inner)) {
+        const q = value[0] ?? '"';
+        return `${prefix}${q}${transformWinDriveToWsl(inner)}${q}`;
       }
     }
     if (path.win32.isAbsolute(value)) {
@@ -114,21 +104,24 @@ export function convertToWslPath(winPath: string): string {
   return winPath;
 }
 
+const MNT_WIN_RE = /^\/?mnt\/([a-zA-Z])(?:\/(.*))?$/i;
+
 export function convertToWindowsPath(wslPath: string): string {
   if (!wslPath || typeof wslPath !== 'string') {
     return wslPath ?? '';
   }
 
   const trimmed = wslPath.trim();
-  const quoteMatch = trimmed.match(/^(['"])(.*)\1$/);
-  const target = quoteMatch !== null && quoteMatch[2] !== undefined ? quoteMatch[2] : trimmed;
+  const first = trimmed[0];
+  const hasWrapQuote = trimmed.length >= 2 && (first === '"' || first === "'") && trimmed.endsWith(first);
+  const target = hasWrapQuote ? trimmed.slice(1, -1) : trimmed;
 
-  const mntMatch = target.match(/^\/?mnt\/([a-zA-Z])(?:\/(.*))?$/i);
+  const mntMatch = target.match(MNT_WIN_RE);
   if (mntMatch !== null && mntMatch[1] !== undefined) {
     const drive = mntMatch[1].toUpperCase();
     const rest = mntMatch[2] !== undefined ? mntMatch[2].replace(/\//g, '\\') : '';
     const winPath = rest.length > 0 ? `${drive}:\\${rest}` : `${drive}:\\`;
-    return quoteMatch !== null && quoteMatch[1] !== undefined ? `${quoteMatch[1]}${winPath}${quoteMatch[1]}` : winPath;
+    return hasWrapQuote ? `${first}${winPath}${first}` : winPath;
   }
 
   return wslPath;

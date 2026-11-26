@@ -32,16 +32,19 @@ function quoteShellWord(word: string): string {
 }
 
 const EVAL_SHELL_FIRST_TOK_RE = /^(?:["'`])?([^\s"'`;|&()]+)/;
+const EVAL_ALIAS_FAST_RE = /^(?:(?:bun|npm|pnpm|yarn|npx|pnpx|node|tsx|ts-node|bunx)\s|(?:\.[/\\])?(?:\.agents[/\\]scripts[/\\])?(?:grep_search|list_dir|view_file|read_file)\b|grep_search\s*\()/i;
+const BUNDLED_SEARCH_FLAGS_RE = /\b(?:rg|ripgrep|grep|egrep|fgrep)\s+["'-]/i;
 
 export function healEvalPayload(payload: ExecPayload, baseCwd?: string): void {
   if (payload.type !== 'eval' || typeof payload.code !== 'string') return;
-  const resolvedCwd = resolveEvalBaseCwd(payload, baseCwd);
+  let resolvedCwd: string | undefined;
+  const getCwd = (): string => (resolvedCwd ??= resolveEvalBaseCwd(payload, baseCwd));
   let cachedSrc: string | undefined;
   let cachedSplit: SplitSegment | undefined;
   const getSplit = (code: string): SplitSegment =>
     code === cachedSrc && cachedSplit !== undefined ? cachedSplit : (cachedSplit = splitFirstShellSegment(cachedSrc = code));
   const trimmedCode = payload.code.trim();
-  healEvalToolAliases(payload, trimmedCode, resolvedCwd);
+  if (EVAL_ALIAS_FAST_RE.test(trimmedCode)) healEvalToolAliases(payload, trimmedCode, getCwd);
   const { firstSegment } = getSplit(payload.code);
   const firstMatch = EVAL_SHELL_FIRST_TOK_RE.exec(firstSegment.trimStart());
   const firstTok = firstMatch?.[1] !== undefined
@@ -49,37 +52,36 @@ export function healEvalPayload(payload: ExecPayload, baseCwd?: string): void {
     : '';
   switch (firstTok) {
     case 'git':
-      healGitInspectEval(payload, payload.code, resolvedCwd, getSplit);
+      healGitInspectEval(payload, payload.code, getCwd(), getSplit);
       break;
     case 'find':
       healFindMissingName(payload, payload.code, getSplit);
       healBroadFindEval(payload, getSplit);
       break;
     case 'rg':
+    case 'ripgrep':
       unbundleQuotedSearchFlags(payload);
-      healUnquotedRgPattern(payload, resolvedCwd, getSplit);
-      healEvalRgSegment(payload, resolvedCwd, getSplit);
+      healUnquotedRgPattern(payload, getCwd(), getSplit);
+      healEvalRgSegment(payload, getCwd(), getSplit);
       break;
     case 'grep':
     case 'egrep':
     case 'fgrep':
       unbundleQuotedSearchFlags(payload);
-      healEvalGrepSegment(payload, resolvedCwd, getSplit);
+      healEvalGrepSegment(payload, getCwd(), getSplit);
       break;
     default:
-      if (payload.code.includes('grep') || payload.code.includes('rg')) {
+      if (BUNDLED_SEARCH_FLAGS_RE.test(payload.code)) {
         unbundleQuotedSearchFlags(payload);
-        healEvalGrepSegment(payload, resolvedCwd, getSplit);
-        healEvalRgSegment(payload, resolvedCwd, getSplit);
       }
       break;
   }
   blockNativeEvalTools(payload.code.trim());
 }
 
-function healEvalToolAliases(payload: EvalPayload, trimmedCode: string, baseCwd: string): void {
+function healEvalToolAliases(payload: EvalPayload, trimmedCode: string, getCwd: () => string): void {
   if (/^grep_search\s*\(/i.test(trimmedCode)) { healGrepSearchFunction(payload, trimmedCode); return; }
-  if (healGrepSearchCli(payload, trimmedCode, baseCwd) || healListDirEval(payload, trimmedCode) || healViewFileEval(payload, trimmedCode)) return;
+  if (healGrepSearchCli(payload, trimmedCode, getCwd()) || healListDirEval(payload, trimmedCode) || healViewFileEval(payload, trimmedCode)) return;
   healPackageRunnerSearch(payload, trimmedCode);
 }
 
@@ -262,8 +264,8 @@ function healGitInspectEval(
   if (extraArgs === null) return;
   const scriptCandidate = findEcosystemScript(baseCwd, 'get-git-history-json.ts');
   const fallbackScript = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../get-git-history-json.ts');
-  const script = scriptCandidate ?? fallbackScript;
-  if (!fs.existsSync(script)) return;
+  const script = scriptCandidate ?? (fs.existsSync(fallbackScript) ? fallbackScript : null);
+  if (script === null) return;
   if (process.platform === 'win32') payload.target = 'windows';
   payload.interpreter = 'bun';
   payload.code = gitHistorySpawn(script.replace(/\\/g, '/'), baseCwd.replace(/\\/g, '/'), extraArgs);

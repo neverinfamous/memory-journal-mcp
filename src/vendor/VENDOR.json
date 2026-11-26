@@ -128,8 +128,8 @@
         "windows-wrapper-utils.ts",
         "wsl-command-wrapper.ts"
       ],
-      "syncedAt": "2026-11-26T00:00:15.610Z",
-      "syncedFromCommit": "88f57c5f13c761fb2241fdbd708ad19b5c24bd9a"
+      "syncedAt": "2026-11-26T08:28:28.822Z",
+      "syncedFromCommit": "15ef76e5f259bfca3610934df8b76a9ef12ebbdd"
     },
     "commit": {
       "source": ".agents/scripts",

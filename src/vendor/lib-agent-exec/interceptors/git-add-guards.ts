@@ -7,21 +7,23 @@ import type { ExecutionContext } from './types.js';
 import {
   AGENTS_PATH_RE,
   GLOB_META_RE,
+  PATHSPEC_FROM_FILE_RE,
   blockGitAdd,
   extractGitDirWorkTreeFlags,
+  findGitRepoRoot,
   guardPathspecFromFile,
   isPrivateRuntimePath,
   isSensitiveSecretPath,
   matchesGitLongOpt,
   mergeGitEnv,
+  resolveAddRealpath,
   resolveEffectiveGitRepoRoot,
   scanBroadGitAddForBlockedPaths,
   stripGitPathspecMagic,
-  tryRealpath,
 } from './git-add-broad-scan.js';
 import { collectGitPathspecs, syncGitPayloadArgs } from './git-staged-deletions.js';
 
-export { blockGitAdd };
+export { blockGitAdd, findGitRepoRoot };
 export {
   collectGitPathspecs,
   findAlreadyStagedGitDeletions,
@@ -95,21 +97,7 @@ export function isWholesaleAgentsIgnore(pattern: string | null, sourceFile?: str
   return false;
 }
 
-export function findGitRepoRoot(startDir: string): string {
-  let current = path.resolve(startDir);
-  while (true) {
-    if (fs.statSync(path.join(current, '.git'), { throwIfNoEntry: false }) !== undefined) {
-      return current;
-    }
-    const parent = path.dirname(current);
-    if (parent === current) return path.resolve(startDir);
-    current = parent;
-  }
-}
-
-function isContainedInNormalizedBase(candidatePath: string, normBase: string): boolean {
-  const resolved = path.resolve(candidatePath);
-  const normCandidate = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+function isContainedNormalizedPath(normCandidate: string, normBase: string): boolean {
   const rel = path.relative(normBase, normCandidate);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !rel.startsWith('../') && !path.isAbsolute(rel));
 }
@@ -156,7 +144,7 @@ function globSegmentMatches(targetName: string, seg: string): boolean {
 }
 
 function isWildcardTargetingAgents(posixRelFromRoot: string): boolean {
-  const clean = posixRelFromRoot.replace(/^\.\//, '');
+  const clean = posixRelFromRoot.startsWith('./') ? posixRelFromRoot.slice(2) : posixRelFromRoot;
   const parts = clean.split('/');
   const firstSeg = parts[0] ?? '';
   if (firstSeg.toLowerCase() === '.agents') {
@@ -164,21 +152,6 @@ function isWildcardTargetingAgents(posixRelFromRoot: string): boolean {
   }
   if (!GLOB_META_RE.test(firstSeg)) return false;
   return globSegmentMatches('.agents', firstSeg);
-}
-
-function hasBroadAllAddFlag(afterAdd: readonly string[]): boolean {
-  for (const a of afterAdd) {
-    if (a === '--') break;
-    if (
-      a === '-A' ||
-      matchesGitLongOpt(a, '--all', 4) ||
-      matchesGitLongOpt(a, '--no-ignore-removal', 13) ||
-      ALL_ADD_FLAG_RE.test(a)
-    ) {
-      return true;
-    }
-  }
-  return false;
 }
 
 const ADD_SPEC_QUOTES_RE = /^['"]|['"]$/g;
@@ -317,12 +290,13 @@ const TRAILING_SLASHES_RE = /\/+$/;
 
 interface AddSpecScanState {
   repoRoot: string;
+  normRepoRoot: string;
   gitCwd: string;
   rootAgentsDir: string;
   normRootAgentsDir: string;
   hasForce: boolean;
   getCachedRealpath: (p: string) => string | null;
-  getCachedIsDir: (p: string) => boolean;
+  getCachedIsDir: (p: string, origAbs?: string) => boolean;
   ensureAgentsForceGuarded: (label: string) => void;
   broadScanTargets: string[];
   agentsProbes: PendingAgentsProbe[];
@@ -342,31 +316,35 @@ function processAddPathSpec(rawSpec: string, state: AddSpecScanState): void {
   const fsSpec = process.platform === 'win32' && MNT_PREFIX_RE.test(posixNorm) ? convertToWindowsPath(posixNorm) : posixNorm;
   const absResolved = path.resolve(baseDir, fsSpec);
   const realResolved = state.getCachedRealpath(absResolved);
-  if (isPrivateRuntimePath(rawSpec) || isPrivateRuntimePath(posixNorm) || isPrivateRuntimePath(absResolved) || (realResolved !== null && isPrivateRuntimePath(realResolved))) {
+  const checkPosix = posixNorm !== rawSpec;
+  const checkAbs = absResolved !== rawSpec && absResolved !== posixNorm;
+  const checkReal = realResolved !== null && realResolved !== absResolved;
+  if (isPrivateRuntimePath(rawSpec) || (checkPosix && isPrivateRuntimePath(posixNorm)) || (checkAbs && isPrivateRuntimePath(absResolved)) || (checkReal && isPrivateRuntimePath(realResolved))) {
     blockGitAdd(`Refusing to ${state.hasForce ? 'force-add' : 'add'} '${rawSpec}': scratch/cache directories and *issues.jsonl logs are private runtime state.`, `Remove '${rawSpec}' from 'git add' (and drop -f). Stage explicit tracked paths only.`);
   }
-  if (isSensitiveSecretPath(rawSpec) || isSensitiveSecretPath(posixNorm) || isSensitiveSecretPath(absResolved) || (realResolved !== null && isSensitiveSecretPath(realResolved))) {
+  if (isSensitiveSecretPath(rawSpec) || (checkPosix && isSensitiveSecretPath(posixNorm)) || (checkAbs && isSensitiveSecretPath(absResolved)) || (checkReal && isSensitiveSecretPath(realResolved))) {
     blockGitAdd(`Refusing to ${state.hasForce ? 'force-add' : 'add'} '${rawSpec}': secrets/env/private key files must never be staged.`, `Remove '${rawSpec}' from 'git add'.`);
   }
   let cachedDirFlag: boolean | undefined;
-  const isDirTarget = (): boolean => (cachedDirFlag ??= realResolved !== null && state.getCachedIsDir(realResolved));
-  const unquotedRawSpec = rawSpec.trim().replace(ADD_SPEC_QUOTES_RE, '');
+  const isDirTarget = (): boolean => (cachedDirFlag ??= realResolved !== null && state.getCachedIsDir(realResolved, absResolved));
   const normAbs = process.platform === 'win32' ? absResolved.toLowerCase() : absResolved;
-  if (isSameFsPath(absResolved, state.repoRoot) || isContainedInNormalizedBase(state.repoRoot, normAbs)) {
+  if (isSameFsPath(absResolved, state.repoRoot) || isContainedNormalizedPath(state.normRepoRoot, normAbs)) {
     state.hasFullRepoScan = true;
   } else if (!state.hasFullRepoScan && (GLOB_META_RE.test(magic.cleaned) || magic.hasNonLiteralMagic || isDirTarget())) {
-    state.broadScanTargets.push(magic.hasNonLiteralMagic ? unquotedRawSpec : (magic.isTopRooted ? `:/${magic.cleaned}` : magic.cleaned));
+    const targetSpec = magic.hasNonLiteralMagic ? rawSpec.trim().replace(ADD_SPEC_QUOTES_RE, '') : (magic.isTopRooted ? `:/${magic.cleaned}` : magic.cleaned);
+    state.broadScanTargets.push(targetSpec);
   }
   const normRel = posixNorm.replace(TRAILING_SLASHES_RE, '');
   const relToRoot = path.relative(state.repoRoot, absResolved).replace(ADD_REL_BSLASH_RE, '/');
   const isWildcardAgents = isWildcardTargetingAgents(relToRoot);
-  const isAgentsDir = isSameFsPath(absResolved, state.rootAgentsDir) || (realResolved !== null && isSameFsPath(realResolved, state.rootAgentsDir));
-  const inAgentsDir = isContainedInNormalizedBase(absResolved, state.normRootAgentsDir) || (realResolved !== null && isContainedInNormalizedBase(realResolved, state.normRootAgentsDir));
+  const isAgentsDir = isSameFsPath(absResolved, state.rootAgentsDir) || (checkReal && isSameFsPath(realResolved, state.rootAgentsDir));
+  const normReal = checkReal ? (process.platform === 'win32' ? realResolved.toLowerCase() : realResolved) : '';
+  const inAgentsDir = isContainedNormalizedPath(normAbs, state.normRootAgentsDir) || (checkReal && isContainedNormalizedPath(normReal, state.normRootAgentsDir));
   const isWildcardOrRootGlob = BROAD_ADD_GLOBS.has(normRel) || BROAD_ADD_GLOBS.has(posixNorm) || isWildcardAgents;
-  const isBroadOrWildcard = isWildcardOrRootGlob || isSameFsPath(absResolved, state.repoRoot) || isAgentsDir || isContainedInNormalizedBase(state.rootAgentsDir, normAbs) || (inAgentsDir && isDirTarget());
+  const isBroadOrWildcard = isWildcardOrRootGlob || isSameFsPath(absResolved, state.repoRoot) || isAgentsDir || isContainedNormalizedPath(state.normRootAgentsDir, normAbs) || (inAgentsDir && isDirTarget());
   if (isBroadOrWildcard) state.anyBroadOrWildcard = true;
   if (state.hasForce && isBroadOrWildcard) state.ensureAgentsForceGuarded(rawSpec);
-  const isAgents = AGENTS_PATH_RE.test(rawSpec) || AGENTS_PATH_RE.test(posixNorm) || inAgentsDir || isWildcardAgents;
+  const isAgents = AGENTS_PATH_RE.test(rawSpec) || (checkPosix && AGENTS_PATH_RE.test(posixNorm)) || inAgentsDir || isWildcardAgents;
   if (!isAgents) { state.hasNonAgentsPath = true; return; }
   const canProbeFromRoot = relToRoot.length > 0 && !relToRoot.startsWith('..');
   state.agentsProbes.push({ rawSpec, probeRoot: canProbeFromRoot ? state.repoRoot : baseDir, probeTarget: canProbeFromRoot ? relToRoot : magic.cleaned, isWildcardOrRootGlob });
@@ -376,6 +354,7 @@ export function healGitAddForceFlag(
   ctx: ExecutionContext, gitCwd: string, addIdx: number, preResolvedRepoRoot?: string,
   preOverrides?: ReturnType<typeof extractGitDirWorkTreeFlags>,
   preCollectedPathspecs?: ReadonlyArray<{ offset: number; value: string }>,
+  preLstatCache?: Map<string, fs.Stats | null>,
 ): void {
   if (addIdx === -1) return;
   const { flags: gitOverrideFlags, hasGitOverride, workTreeOverride } = preOverrides ?? extractGitDirWorkTreeFlags(ctx.args.slice(0, addIdx), ctx.payload.env, gitCwd);
@@ -384,12 +363,19 @@ export function healGitAddForceFlag(
     : resolveEffectiveGitRepoRoot(gitCwd, gitOverrideFlags, hasGitOverride, ctx.payload.env, workTreeOverride, findGitRepoRoot);
   const rootAgentsDir = path.resolve(repoRoot, '.agents');
   const afterAdd = ctx.args.slice(addIdx + 1);
-  guardPathspecFromFile(afterAdd);
-  const ddIdx = afterAdd.indexOf('--');
-  const preDdAdd = ddIdx === -1 ? afterAdd : afterAdd.slice(0, ddIdx);
-  const hasForce = preDdAdd.some(a => matchesGitLongOpt(a, '--force', 3) || GIT_ADD_FORCE_RE.test(a));
-  const hasBroadAll = hasBroadAllAddFlag(afterAdd);
-  const hasUpdateFlag = preDdAdd.some(a => matchesGitLongOpt(a, '--update', 4) || matchesGitLongOpt(a, '--renormalize', 5) || UPDATE_ADD_FLAG_RE.test(a));
+  let hasForce = false;
+  let hasBroadAll = false;
+  let hasUpdateFlag = false;
+  for (const a of afterAdd) {
+    if (a === '--') break;
+    if (!a.startsWith('-')) continue;
+    if (PATHSPEC_FROM_FILE_RE.test(a)) {
+      blockGitAdd("Refusing 'git add --pathspec-from-file': reading pathspecs externally bypasses pre-stage secret and scratch checks.", "Pass explicit tracked file paths directly to 'git add'.");
+    }
+    if (!hasForce && (matchesGitLongOpt(a, '--force', 3) || GIT_ADD_FORCE_RE.test(a))) hasForce = true;
+    if (!hasBroadAll && (a === '-A' || matchesGitLongOpt(a, '--all', 4) || matchesGitLongOpt(a, '--no-ignore-removal', 13) || ALL_ADD_FLAG_RE.test(a))) hasBroadAll = true;
+    if (!hasUpdateFlag && (matchesGitLongOpt(a, '--update', 4) || matchesGitLongOpt(a, '--renormalize', 5) || UPDATE_ADD_FLAG_RE.test(a))) hasUpdateFlag = true;
+  }
   let agentsForceGuarded = false;
   let cachedRootForceProbes: ReadonlyMap<string, GitIgnoreProbe> | undefined;
   const ensureAgentsForceGuarded = (label: string): void => {
@@ -400,19 +386,24 @@ export function healGitAddForceFlag(
   if (hasForce && hasBroadAll) ensureAgentsForceGuarded('-A');
   const paths = (preCollectedPathspecs ?? collectGitPathspecs(afterAdd)).map(s => s.value);
   const realpathCache = new Map<string, string | null>();
+  const parentRealpathCache = new Map<string, string | null>();
   const isDirCache = new Map<string, boolean>();
   const state: AddSpecScanState = {
-    repoRoot, gitCwd, rootAgentsDir,
+    repoRoot,
+    normRepoRoot: process.platform === 'win32' ? repoRoot.toLowerCase() : repoRoot,
+    gitCwd, rootAgentsDir,
     normRootAgentsDir: process.platform === 'win32' ? rootAgentsDir.toLowerCase() : rootAgentsDir,
     hasForce,
-    getCachedRealpath: (p: string): string | null => {
-      let val = realpathCache.get(p);
-      if (val === undefined) { val = tryRealpath(p); realpathCache.set(p, val); }
-      return val;
-    },
-    getCachedIsDir: (p: string): boolean => {
+    getCachedRealpath: (p: string): string | null => resolveAddRealpath(p, realpathCache, parentRealpathCache, preLstatCache),
+    getCachedIsDir: (p: string, origAbs?: string): boolean => {
       let val = isDirCache.get(p);
-      if (val === undefined) { val = fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() === true; isDirCache.set(p, val); }
+      if (val === undefined) {
+        const lst = preLstatCache?.get(p) ?? (origAbs !== undefined ? preLstatCache?.get(origAbs) : undefined);
+        val = lst !== undefined && lst !== null && !lst.isSymbolicLink()
+          ? lst.isDirectory()
+          : fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() === true;
+        isDirCache.set(p, val);
+      }
       return val;
     },
     ensureAgentsForceGuarded, broadScanTargets: [], agentsProbes: [],

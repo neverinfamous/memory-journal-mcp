@@ -29,9 +29,12 @@ export function resolvePackageProjectDir(args: readonly string[], defaultDir: st
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
-    const eqMatch = a.match(LOCKFILE_DIR_EQ_RE);
-    if (eqMatch?.[1] !== undefined) {
-      return resolveTargetProjectDir(defaultDir, eqMatch[1]);
+    if (!a.startsWith('-')) break;
+    if (a.includes('=')) {
+      const eqMatch = a.match(LOCKFILE_DIR_EQ_RE);
+      if (eqMatch?.[1] !== undefined) {
+        return resolveTargetProjectDir(defaultDir, eqMatch[1]);
+      }
     }
     if (LOCKFILE_DIR_FLAGS.has(a) && i + 1 < args.length) {
       const nextVal = args[i + 1];
@@ -45,7 +48,6 @@ export function resolvePackageProjectDir(args: readonly string[], defaultDir: st
       i++;
       continue;
     }
-    if (!a.startsWith('-')) break;
   }
   return defaultDir;
 }

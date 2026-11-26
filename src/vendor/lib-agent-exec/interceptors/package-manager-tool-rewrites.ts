@@ -27,7 +27,7 @@ export function healMissingAgentScriptArgs(
   projectDir: string,
   payload: ExecutionContext['payload'],
 ): boolean {
-  if (args.some((a) => path.basename(a).toLowerCase() === 'agent-exec.ts')) return true;
+  if (args.some((a) => a.length >= 13 && (a.endsWith('agent-exec.ts') || a.toLowerCase().endsWith('agent-exec.ts')) && path.basename(a).toLowerCase() === 'agent-exec.ts')) return true;
   for (let i = 0; i < args.length; i++) {
     const rawArg = args[i];
     if (rawArg === undefined || rawArg === '--') break;
@@ -36,14 +36,15 @@ export function healMissingAgentScriptArgs(
       continue;
     }
     if (rawArg.startsWith('-')) continue;
-    const resolved = resolveAgentScriptFallback(rawArg, projectDir);
-    if (resolved !== null) {
-      args[i] = resolved;
-      if ('command' in payload) payload.args = args;
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: Resolved missing '${rawArg}' to '${resolved}'... (Frictionless Recovery)`);
-      break;
-    }
     if (HEAL_PM_WRAPPER_TOKENS.has(rawArg.toLowerCase())) continue;
+    if (rawArg.includes('.agents')) {
+      const resolved = resolveAgentScriptFallback(rawArg, projectDir);
+      if (resolved !== null) {
+        args[i] = resolved;
+        if ('command' in payload) payload.args = args;
+        console.error(`\n   🛠️ AUTONOMOUS HEALING: Resolved missing '${rawArg}' to '${resolved}'... (Frictionless Recovery)`);
+      }
+    }
     break;
   }
   return false;

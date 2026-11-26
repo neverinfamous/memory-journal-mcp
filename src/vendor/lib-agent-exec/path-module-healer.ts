@@ -44,12 +44,18 @@ function firstExtensionFile(targetPath: string, cache?: PathProbeCache): string 
   return null;
 }
 
+const JS_EXT_REPLACE_RE = /\.([mc]?)js$/i;
+
 function resolveMissingModule(targetPath: string, cache?: PathProbeCache): string {
-  if (cache !== undefined) cachedDirentMap(path.dirname(targetPath), cache);
-  const asTs = targetPath.replace(/\.([mc]?)js$/i, '.$1ts');
-  const asTsx = targetPath.replace(/\.([mc]?)js$/i, '.$1tsx');
-  if (isFilePath(asTs, cache)) return asTs;
-  if (isFilePath(asTsx, cache)) return asTsx;
+  const asTs = targetPath.replace(JS_EXT_REPLACE_RE, '.$1ts');
+  if (asTs !== targetPath) {
+    if (isFilePath(asTs, cache)) return asTs;
+    if (cache !== undefined) cachedDirentMap(path.dirname(targetPath), cache);
+    const asTsx = targetPath.replace(JS_EXT_REPLACE_RE, '.$1tsx');
+    if (isFilePath(asTsx, cache)) return asTsx;
+  } else if (cache !== undefined) {
+    cachedDirentMap(path.dirname(targetPath), cache);
+  }
   const withExt = firstExtensionFile(targetPath, cache);
   if (withExt !== null) return withExt;
   return resolveBuildSrcSwap(targetPath, false, cache) ?? findNeighborFilePath(targetPath, false, cache) ?? targetPath;

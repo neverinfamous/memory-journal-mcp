@@ -149,14 +149,14 @@ function hasGitHelpFlag(args: readonly string[]): boolean {
   return false;
 }
 
-function findGitSubcommand(args: readonly string[]): string | undefined {
+function findGitSubcommand(args: readonly string[]): { cmd: string | undefined; subcmdIdx: number; beforeDoubleDash: boolean } {
   let i = 0;
   while (i < args.length) {
     const a = args[i];
     if (a === undefined) break;
     if (a === '--') {
       i++;
-      return i < args.length ? args[i] : undefined;
+      return i < args.length ? { cmd: args[i], subcmdIdx: i, beforeDoubleDash: false } : { cmd: undefined, subcmdIdx: -1, beforeDoubleDash: false };
     }
     if (a === '-C' || GIT_VALUE_FLAGS.has(a)) {
       i += 2;
@@ -166,9 +166,9 @@ function findGitSubcommand(args: readonly string[]): string | undefined {
       i++;
       continue;
     }
-    return a;
+    return { cmd: a, subcmdIdx: i, beforeDoubleDash: true };
   }
-  return undefined;
+  return { cmd: undefined, subcmdIdx: -1, beforeDoubleDash: false };
 }
 
 function hasGlobalGitFlag(args: readonly string[], targetFlag: string): boolean {
@@ -202,14 +202,15 @@ export function gitInterceptor(ctx: ExecutionContext): void {
     ctx.payload.cwd = targetCwd;
   }
 
-  const gitSubCmd = findGitSubcommand(args);
-  const scope = { cmd: gitSubCmd, args, ctx, targetCwd, rawCwd, explicitCwd };
+  const { cmd: gitSubCmd, subcmdIdx, beforeDoubleDash } = findGitSubcommand(args);
+  const scope = { cmd: gitSubCmd, ...(beforeDoubleDash ? { subcmdIdx } : {}), args, ctx, targetCwd, rawCwd, explicitCwd };
   const earlyHandled = applyEarlyGitGuards(scope);
   const stillGitLower = ctx.cmdBasename.toLowerCase();
   const stillGit = stillGitLower === 'git' || stillGitLower === 'git.exe';
   if (stillGit) {
     if (!hasGlobalGitFlag(ctx.args, '--no-pager')) {
       ctx.args.unshift('--no-pager');
+      if (scope.subcmdIdx !== undefined && scope.subcmdIdx !== -1) scope.subcmdIdx += 1;
       syncGitPayloadArgs(ctx);
     } else if (explicitCwd !== undefined) {
       syncGitPayloadArgs(ctx);

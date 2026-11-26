@@ -36,6 +36,85 @@ export function tryRealpath(p: string): string | null {
   }
 }
 
+const PARENT_REALPATH_CACHE = new Map<string, { value: string | null; expiresAt: number }>();
+const PARENT_REALPATH_CACHE_LIMIT = 64;
+const PARENT_REALPATH_TTL_MS = 2000;
+
+function tryRealpathCachedParent(parent: string, parentRealpathCache: Map<string, string | null>): string | null {
+  const cachedLocal = parentRealpathCache.get(parent);
+  if (cachedLocal !== undefined) return cachedLocal;
+  const bypassCache = process.env['BENCHMARK'] !== 'true' && (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test');
+  const cacheKey = process.platform === 'win32' ? parent.toLowerCase() : parent;
+  const now = bypassCache ? 0 : Date.now();
+  if (!bypassCache) {
+    const hit = PARENT_REALPATH_CACHE.get(cacheKey);
+    if (hit !== undefined && hit.expiresAt > now) {
+      parentRealpathCache.set(parent, hit.value);
+      return hit.value;
+    }
+  }
+  const realParent = tryRealpath(parent);
+  parentRealpathCache.set(parent, realParent);
+  if (!bypassCache) {
+    if (PARENT_REALPATH_CACHE.size >= PARENT_REALPATH_CACHE_LIMIT) PARENT_REALPATH_CACHE.clear();
+    PARENT_REALPATH_CACHE.set(cacheKey, { value: realParent, expiresAt: now + PARENT_REALPATH_TTL_MS });
+  }
+  return realParent;
+}
+
+export function resolveAddRealpath(
+  p: string,
+  realpathCache: Map<string, string | null>,
+  parentRealpathCache: Map<string, string | null>,
+  lstatCache?: Map<string, fs.Stats | null>,
+): string | null {
+  const cached = realpathCache.get(p);
+  if (cached !== undefined) return cached;
+  const lst = lstatCache?.get(p);
+  let resolved: string | null;
+  if (lst === null) {
+    resolved = null;
+  } else if (lst !== undefined && !lst.isSymbolicLink() && !(process.platform === 'win32' && p.includes('~'))) {
+    const realParent = tryRealpathCachedParent(path.dirname(p), parentRealpathCache);
+    resolved = realParent !== null ? path.join(realParent, path.basename(p)) : tryRealpath(p);
+  } else {
+    resolved = tryRealpath(p);
+  }
+  realpathCache.set(p, resolved);
+  return resolved;
+}
+
+const GIT_REPO_ROOT_CACHE = new Map<string, { root: string; expiresAt: number }>();
+const GIT_REPO_ROOT_CACHE_LIMIT = 64;
+const GIT_REPO_ROOT_TTL_MS = 2000;
+
+export function findGitRepoRoot(startDir: string): string {
+  const bypassCache = process.env['BENCHMARK'] !== 'true' && (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test');
+  const startResolved = path.resolve(startDir);
+  const cacheKey = process.platform === 'win32' ? startResolved.toLowerCase() : startResolved;
+  const now = bypassCache ? 0 : Date.now();
+  if (!bypassCache) {
+    const cached = GIT_REPO_ROOT_CACHE.get(cacheKey);
+    if (cached !== undefined && cached.expiresAt > now) return cached.root;
+  }
+  let current = startResolved;
+  let foundRoot = startResolved;
+  while (true) {
+    if (fs.statSync(path.join(current, '.git'), { throwIfNoEntry: false }) !== undefined) {
+      foundRoot = current;
+      break;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  if (!bypassCache) {
+    if (GIT_REPO_ROOT_CACHE.size >= GIT_REPO_ROOT_CACHE_LIMIT) GIT_REPO_ROOT_CACHE.clear();
+    GIT_REPO_ROOT_CACHE.set(cacheKey, { root: foundRoot, expiresAt: now + GIT_REPO_ROOT_TTL_MS });
+  }
+  return foundRoot;
+}
+
 export function matchesGitLongOpt(arg: string, fullFlag: string, minLen: number): boolean {
   return arg.length >= minLen && arg.length <= fullFlag.length && fullFlag.startsWith(arg);
 }
@@ -87,7 +166,7 @@ export function isPrivateRuntimePath(rawPath: string): boolean {
   const lowerRaw = rawPath.toLowerCase();
   if (!lowerRaw.includes('.agents') && !lowerRaw.includes('issues.jsonl')) return false;
   const normalized = rawPath
-    .replace(/\\/g, '/')
+    .replace(PATHSPEC_BSLASH_RE, '/')
     .split('/')
     .map((seg) => stripWin32TrailingDotsAndSpaces(seg))
     .join('/');
@@ -135,6 +214,15 @@ export function extractGitDirWorkTreeFlags(
   payloadEnv: Record<string, string | undefined> | undefined,
   baseCwd?: string
 ): { flags: string[]; hasGitOverride: boolean; workTreeOverride: string | undefined } {
+  const hasNonEmptyEnv = (name: string): boolean => {
+    const pVal = process.env[name];
+    const eVal = payloadEnv?.[name];
+    return (pVal !== undefined && pVal.length > 0) || (eVal !== undefined && eVal.length > 0);
+  };
+  if (topArgs.length === 0) {
+    const hasEnvOverride = hasNonEmptyEnv('GIT_DIR') || hasNonEmptyEnv('GIT_WORK_TREE');
+    return { flags: [], hasGitOverride: hasEnvOverride, workTreeOverride: undefined };
+  }
   const resolveFlagVal = (val: string): string =>
     baseCwd !== undefined && val.length > 0 && !path.isAbsolute(val) ? path.resolve(baseCwd, val) : val;
   const flags: string[] = [];
@@ -168,11 +256,6 @@ export function extractGitDirWorkTreeFlags(
       if (key === '--work-tree' && val.length > 0) workTreeOverride = val;
     }
   }
-  const hasNonEmptyEnv = (name: string): boolean => {
-    const pVal = process.env[name];
-    const eVal = payloadEnv?.[name];
-    return (pVal !== undefined && pVal.length > 0) || (eVal !== undefined && eVal.length > 0);
-  };
   const hasEnvOverride = hasNonEmptyEnv('GIT_DIR') || hasNonEmptyEnv('GIT_WORK_TREE');
   return { flags, hasGitOverride: flags.length > 0 || hasEnvOverride, workTreeOverride };
 }

@@ -232,6 +232,7 @@ function injectFindDirectoryPruning(ctx: ExecutionContext): void {
     syncFindPayloadArgs(ctx);
   }
   for (const banner of split.banners) console.error(banner);
+  if (!isBroadFindSearch(split.effectivePaths)) return;
   const targetedSegs = collectExplicitFindTargetSegs(ctx.args, split.effectivePaths);
   const dirsToPrune = GREP_EXCLUDE_DIRS.filter((dir) => !targetedSegs.has(dir.toLowerCase()));
   applyBroadFindPrune(ctx, split.prePathOpts, split.effectivePaths, split.restOfArgs, dirsToPrune);

@@ -169,7 +169,7 @@ function normalizeBunTestDotSlashPaths(ctx: ExecutionContext, cmdBasename: strin
     if (arg === undefined || arg === '--') break;
     if (BUN_TEST_VALUE_FLAGS.has(arg)) { i++; continue; }
     if (arg.startsWith('-')) continue;
-    if (BUN_TEST_REL_PATH_RE.test(arg)) {
+    if (arg.startsWith('.') && BUN_TEST_REL_PATH_RE.test(arg)) {
       args[i] = `./${arg.replace(/\\/g, '/')}`;
       modified = true;
     }
@@ -239,18 +239,19 @@ function handleCoreJsPm(
     console.error(`\n   💡 AGENT HINT: 'yarn upgrade-interactive' is a TUI tool and will hang. Use 'yarn upgrade' instead.\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }
-  const preDd = preDashSlice(args);
   if (
     subCmd !== undefined &&
     !cmdBasename.startsWith('pnpm') &&
-    PM_INIT_CREATE_SET.has(subCmd) &&
-    !preDd.includes('-y') &&
-    !preDd.includes('--yes')
+    PM_INIT_CREATE_SET.has(subCmd)
   ) {
-    pushFlagBeforeDoubleDash(args, '-y');
-    syncPmPayloadArgs(ctx, args);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into ${cmdBasename} ${subCmd} command to prevent prompt hanging.... (Frictionless Recovery)`);
+    const preDd = preDashSlice(args);
+    if (!preDd.includes('-y') && !preDd.includes('--yes')) {
+      pushFlagBeforeDoubleDash(args, '-y');
+      syncPmPayloadArgs(ctx, args);
+      console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into ${cmdBasename} ${subCmd} command to prevent prompt hanging.... (Frictionless Recovery)`);
+    }
   } else if (subCmd !== undefined && PM_INSTALL_UPGRADE_SET.has(subCmd) && cmdBasename.startsWith('npm')) {
+    const preDd = preDashSlice(args);
     let addedNpmFlag = false;
     if (!preDd.includes('--no-fund')) { pushFlagBeforeDoubleDash(args, '--no-fund'); addedNpmFlag = true; }
     if (!preDd.includes('--no-audit')) { pushFlagBeforeDoubleDash(args, '--no-audit'); addedNpmFlag = true; }
@@ -298,7 +299,7 @@ function hasPackageManagerHelpFlag(args: readonly string[], cmdBasename: string)
     const a = args[i];
     if (a === undefined || a === '--') break;
     if (PM_HELP_VALUE_FLAGS.has(a)) { i++; continue; }
-    if (a === '-h') return subCmd === undefined;
+    if (a === '-h' || a === '-v' || a === '-V' || a === '--version') return subCmd === undefined;
     if (a === '--help') {
       return subCmd === undefined || (!RUNNER_CMDS.has(cmdBasename) && !NON_HELP_PASSTHROUGH_SUBCMDS.has(subCmd));
     }

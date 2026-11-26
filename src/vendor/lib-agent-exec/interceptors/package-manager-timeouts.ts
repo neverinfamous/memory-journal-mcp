@@ -108,8 +108,9 @@ export function applyPackageManagerTimeouts(
   emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Disabling stall interceptors and extending timeout for quality command to prevent false positive aborts.`);
   ctx.payload.bypassInterceptors = true;
   const combinedScript = targetScript ? `${targetScript} ${underlyingScript}` : underlyingScript;
+  const effectiveDir = hostEffectiveDir ?? ctx.payload.cwd ?? ctx.cwd;
   const targetTimeout = ctx.payload.target === 'wsl2'
-    ? wslQualityTimeout(cmdBasename, nonInlineArgs, combinedScript, isCoverage, isBuildCommand)
-    : windowsQualityTimeout(cmdBasename, args, nonInlineArgs, combinedScript, isCoverage, isBuildCommand);
+    ? wslQualityTimeout(cmdBasename, nonInlineArgs, combinedScript, isCoverage, isBuildCommand, effectiveDir)
+    : windowsQualityTimeout(cmdBasename, args, nonInlineArgs, combinedScript, isCoverage, isBuildCommand, effectiveDir);
   if (shouldBumpTimeout(ctx.payload.timeoutMs, targetTimeout)) ctx.payload.timeoutMs = targetTimeout;
 }

@@ -148,11 +148,6 @@ export function buildEnvironmentWithIndex(
   const isWin = process.platform === 'win32';
   const upperKeysMap = isWin ? new Map<string, string>() : undefined;
 
-  const findKey = (key: string): string => {
-    if (upperKeysMap === undefined) return key;
-    return upperKeysMap.get(key.toUpperCase()) || key;
-  };
-
   const setEnv = (key: string, value: string | undefined, preUpper?: string): string => {
     if (upperKeysMap === undefined) {
       env[key] = value;
@@ -166,7 +161,9 @@ export function buildEnvironmentWithIndex(
     return actualKey;
   };
   
-  for (const [key, value] of Object.entries(process.env)) {
+  for (const key in process.env) {
+    if (!Object.hasOwn(process.env, key)) continue;
+    const value = process.env[key];
     // 🛠️ AUTONOMOUS HEALING: Strip the AntiGravity dummy token from the host environment
     // so that native tools like `git` and `gh` fall back to the user's keychain instead of failing.
     const upper = key.toUpperCase();
@@ -181,28 +178,31 @@ export function buildEnvironmentWithIndex(
   }
 
   if (payloadEnv) {
-    for (const [key, value] of Object.entries(payloadEnv)) {
-      if (IMMUTABLE_ENV_OVERRIDES.has(key.toUpperCase())) {
+    for (const key in payloadEnv) {
+      if (!Object.hasOwn(payloadEnv, key)) continue;
+      const value = payloadEnv[key];
+      const upper = key.toUpperCase();
+      if (IMMUTABLE_ENV_OVERRIDES.has(upper)) {
         recordAgentIssue('IMMUTABLE_ENV_OVERRIDE', `Agent attempted to override immutable env var: ${key}`, { envVar: key });
         console.error(`\n   💡 AGENT HINT: The environment variable '${key}' is immutable to prevent hanging and cannot be overridden.`);
         continue;
       }
 
-      const actualKey = findKey(key);
+      const actualKey = upperKeysMap === undefined ? key : (upperKeysMap.get(upper) || key);
       if (value === undefined) {
         delete env[actualKey];
         continue;
       }
       const valStr = String(value);
-      const isNodeOpts = isWin ? actualKey.toUpperCase() === 'NODE_OPTIONS' : actualKey === 'NODE_OPTIONS';
-      const isPath = isWin ? actualKey.toUpperCase() === 'PATH' : actualKey === 'PATH';
+      const isNodeOpts = isWin ? upper === 'NODE_OPTIONS' : actualKey === 'NODE_OPTIONS';
+      const isPath = isWin ? upper === 'PATH' : actualKey === 'PATH';
 
       if (isNodeOpts && env[actualKey] && valStr) {
-        setEnv(actualKey, `${env[actualKey]} ${valStr}`);
+        setEnv(actualKey, `${env[actualKey]} ${valStr}`, upper);
       } else if (isPath && env[actualKey] && valStr) {
-        setEnv(actualKey, `${valStr}${path.delimiter}${env[actualKey]}`);
+        setEnv(actualKey, `${valStr}${path.delimiter}${env[actualKey]}`, upper);
       } else {
-        setEnv(actualKey, valStr);
+        setEnv(actualKey, valStr, upper);
       }
     }
   }

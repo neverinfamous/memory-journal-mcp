@@ -48,14 +48,16 @@ export function redactTelemetryText(value: string): string {
   if (hasSep && COOKIE_FAST_RE.test(redacted)) {
     redacted = redacted.replace(COOKIE_HEADER_RE, '$1[REDACTED]');
   }
-  if (AUTH_SCHEME_FAST_RE.test(redacted)) {
+  const hasWs = redacted.includes(' ') || redacted.includes('\t');
+  if (hasWs && AUTH_SCHEME_FAST_RE.test(redacted)) {
     redacted = redacted.replace(BEARER_RE, '$1 [REDACTED]');
   }
-  const hasSecretWord = (hasSep || redacted.includes('--')) && SECRET_WORD_FAST_RE.test(redacted);
+  const hasDashFlag = redacted.includes('--');
+  const hasSecretWord = (hasSep || hasDashFlag) && SECRET_WORD_FAST_RE.test(redacted);
   if (hasSep && hasSecretWord) {
     redacted = redacted.replace(TELEMETRY_SECRET_RE, replaceSecretMatch);
   }
-  if (hasSecretWord && redacted.includes('--')) {
+  if (hasSecretWord && hasDashFlag && (hasSep || hasWs)) {
     redacted = redacted.replace(CLI_SECRET_TEXT_RE, replaceSecretMatch);
   }
   return truncateForLog(redacted);
@@ -68,11 +70,35 @@ export function redactTelemetryText(value: string): string {
 const MAX_REDACT_ITEMS = 200;
 const MAX_REDACT_NODES = 2000;
 
+function redactArrayForLog(
+  items: readonly unknown[],
+  depth: number,
+  ancestors: WeakSet<object>,
+  budget: { remaining: number },
+): unknown[] {
+  const len = Math.min(items.length, MAX_REDACT_ITEMS);
+  const outArr = new Array<unknown>(len);
+  let redactNext = false;
+  for (let i = 0; i < len; i++) {
+    const v: unknown = items[i];
+    if (redactNext) {
+      redactNext = false;
+      if (typeof v === 'string' && !v.startsWith('-')) {
+        outArr[i] = '[REDACTED]';
+        continue;
+      }
+    }
+    if (typeof v === 'string' && CLI_SECRET_FLAG_RE.test(v)) redactNext = true;
+    outArr[i] = redactPayloadForLog(v, depth + 1, ancestors, budget);
+  }
+  return outArr;
+}
+
 export function redactPayloadForLog(
   value: unknown,
   depth = 0,
-  ancestors = new WeakSet<object>(),
-  budget: { remaining: number } = { remaining: MAX_REDACT_NODES },
+  ancestors?: WeakSet<object>,
+  budget?: { remaining: number },
 ): unknown {
   if (typeof value === 'string') return redactTelemetryText(value);
   if (typeof value === 'bigint' || typeof value === 'symbol') return String(value);
@@ -83,41 +109,76 @@ export function redactPayloadForLog(
   if (Error.isError(value) || value instanceof Error) {
     return { name: value.name, message: redactTelemetryText(value.message) };
   }
-  if (ancestors.has(value)) return '[Circular]';
+  const seen = ancestors ?? new WeakSet<object>();
+  const nodeBudget = budget ?? { remaining: MAX_REDACT_NODES };
+  if (seen.has(value)) return '[Circular]';
   if (depth > 6) return '[depth-limit]';
-  if (budget.remaining <= 0) return '[node-limit]';
-  budget.remaining -= 1;
+  if (nodeBudget.remaining <= 0) return '[node-limit]';
+  nodeBudget.remaining -= 1;
 
-  ancestors.add(value);
+  seen.add(value);
   try {
-    if (Array.isArray(value)) {
-      let redactNext = false;
-      return value.slice(0, MAX_REDACT_ITEMS).map((v) => {
-        if (redactNext) {
-          redactNext = false;
-          if (typeof v === 'string' && !v.startsWith('-')) return '[REDACTED]';
-        }
-        if (typeof v === 'string' && CLI_SECRET_FLAG_RE.test(v)) redactNext = true;
-        return redactPayloadForLog(v, depth + 1, ancestors, budget);
-      });
-    }
+    if (Array.isArray(value)) return redactArrayForLog(value, depth, seen, nodeBudget);
     const out: Record<string, unknown> = {};
     Object.setPrototypeOf(out, null);
     let keyCount = 0;
-    for (const [k, v] of Object.entries(value)) {
+    for (const k of Object.keys(value)) {
       if (keyCount >= MAX_REDACT_ITEMS) {
         out['__truncatedKeys'] = '[key-limit]';
         break;
       }
       keyCount += 1;
+      const v: unknown = Object.getOwnPropertyDescriptor(value, k)?.value;
       out[k] = SECRET_FIELD_RE.test(k) && v !== null && v !== undefined && v !== ''
         ? '[REDACTED]'
-        : redactPayloadForLog(v, depth + 1, ancestors, budget);
+        : redactPayloadForLog(v, depth + 1, seen, nodeBudget);
     }
     return out;
   } finally {
-    ancestors.delete(value);
+    seen.delete(value);
   }
+}
+
+const isObjRec = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+function shallowMapEq(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!isObjRec(a) || !isObjRec(b)) return false;
+  let n = 0;
+  for (const k in a) {
+    if (!Object.hasOwn(a, k)) continue;
+    n += 1;
+    if (!Object.hasOwn(b, k) || a[k] !== b[k]) return false;
+  }
+  for (const k in b) {
+    if (Object.hasOwn(b, k)) n -= 1;
+  }
+  return n === 0;
+}
+
+export function hasPayloadChanged(pre: unknown, cur: unknown): boolean {
+  if (pre === cur) return false;
+  if (!isObjRec(pre) || !isObjRec(cur)) return true;
+  let n = 0;
+  for (const k in pre) {
+    if (!Object.hasOwn(pre, k)) continue;
+    n += 1;
+    if (!Object.hasOwn(cur, k)) return true;
+    const pv = pre[k];
+    const cv = cur[k];
+    if (pv === cv) continue;
+    if (k === 'args') {
+      if (!Array.isArray(pv) || !Array.isArray(cv) || pv.length !== cv.length || pv.some((v, i) => v !== cv[i])) return true;
+    } else if (k === 'env' || k === 'webhookHeaders') {
+      if (!shallowMapEq(pv, cv)) return true;
+    } else {
+      return true;
+    }
+  }
+  for (const k in cur) {
+    if (Object.hasOwn(cur, k)) n -= 1;
+  }
+  return n !== 0;
 }
 
 export function sanitizeLoggedIssuePayload(payload: unknown, extra?: Record<string, unknown>): { safePayload: unknown; internalStallBypass: boolean } {

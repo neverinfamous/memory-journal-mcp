@@ -179,14 +179,14 @@ export function hasPreDashSuCommand(tokens: readonly string[], allowHelp = false
   return false;
 }
 
-export function findUnwrappedBodyCmdIndex(rawTokens: readonly string[]): number {
+export function findUnwrappedBodyCmdIndex(rawTokens: readonly string[], virtualTail?: string): number {
+  const totalLen = virtualTail !== undefined ? rawTokens.length + 1 : rawTokens.length;
   let cmdIdx = 0;
   let activeWrapper: string | null = null;
   let skippedTimeoutDuration = false;
   let skippedSuUser = false;
-  while (cmdIdx < rawTokens.length) {
-    const tok = rawTokens[cmdIdx] ?? '';
-    const lowTok = wrapperBase(tok);
+  while (cmdIdx < totalLen) {
+    const tok = (cmdIdx === rawTokens.length ? virtualTail : rawTokens[cmdIdx]) ?? '';
     if (activeWrapper !== null) {
       const isWslWrap = activeWrapper === 'wsl' || activeWrapper === 'wsl.exe';
       const wrapTok = isWslWrap ? tok.toLowerCase() : tok;
@@ -209,6 +209,7 @@ export function findUnwrappedBodyCmdIndex(rawTokens: readonly string[]): number 
       activeWrapper = null;
     }
     if (ENV_ASSIGN_RE.test(tok)) { cmdIdx++; continue; }
+    const lowTok = wrapperBase(tok);
     if (SHELL_BODY_WRAPPERS.has(lowTok)) { activeWrapper = lowTok; skippedTimeoutDuration = false; skippedSuUser = false; cmdIdx++; continue; }
     break;
   }
@@ -224,8 +225,8 @@ export function appendSegmentChunk(
   tokens: string[],
   prevEndsWithWs: boolean,
   active: boolean,
-): { endsWithWs: boolean; active: boolean } {
-  if (chunk.length === 0) return { endsWithWs: prevEndsWithWs, active };
+): { endsWithWs: boolean; active: boolean; cmdIdx: number } {
+  if (chunk.length === 0) return { endsWithWs: prevEndsWithWs, active, cmdIdx: -1 };
   let endsWithWs = prevEndsWithWs;
   if (!active) {
     let end = chunk.length;
@@ -240,7 +241,7 @@ export function appendSegmentChunk(
       tokens.length = 0;
       tokens.push(last);
     }
-    return { endsWithWs, active: false };
+    return { endsWithWs, active: false, cmdIdx: -1 };
   }
   let pos = 0;
   let needJoin = !prevEndsWithWs && tokens.length > 0;
@@ -266,16 +267,16 @@ export function appendSegmentChunk(
     const bslash = rawCmd.lastIndexOf('\\');
     const tail = rawCmd.slice(Math.max(slash, bslash) + 1).toLowerCase().replace(/\.exe$/, '');
     if (tail !== 'docker' && tail !== 'docker-compose' && tail !== 'bash' && tail !== 'sh' && tail !== 'zsh' && tail !== 'ash' && tail !== 'dash') {
-      return { endsWithWs, active: false };
+      return { endsWithWs, active: false, cmdIdx };
     }
   }
-  return { endsWithWs, active: true };
+  return { endsWithWs, active: true, cmdIdx };
 }
 
 export function isSuOrEnvCommandPrefix(tokens: readonly string[], lastTok: string | undefined): boolean {
   const isSu = lastTok !== undefined && (lastTok === '--command' || lastTok === '--command=' || parseSuCommandShortFlag(lastTok)?.attached === '') && tokens.some(t => wrapperBase(t) === 'su');
   const isEnv = lastTok !== undefined && (lastTok === '--split-string' || lastTok === '--split-string=' || parseEnvSplitShortFlag(lastTok)?.attached === '') && tokens.some(t => wrapperBase(t) === 'env');
-  return (isSu || isEnv) && findUnwrappedBodyCmdIndex([...tokens, '__CMD__']) === tokens.length;
+  return (isSu || isEnv) && findUnwrappedBodyCmdIndex(tokens, '__CMD__') === tokens.length;
 }
 
 function stripOutputRedirections(tokens: readonly string[], startIdx = 0): readonly string[] {

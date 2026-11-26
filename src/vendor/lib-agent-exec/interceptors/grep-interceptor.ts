@@ -298,11 +298,12 @@ function convertGrepPathsForWsl(ctx: ExecutionContext): void {
 function applyRecursiveGrepGuards(ctx: ExecutionContext, isRecursive: boolean, targetPaths: readonly string[]): void {
   if (!isRecursive) return;
   const syncArgs = (): void => { if (ctx.payload.type === 'command') ctx.payload.args = ctx.args; };
-  injectRecursiveGrepExclusions(ctx.args, targetPaths, syncArgs);
-  if (!ctx.args.includes('-s') && !ctx.args.includes('--no-messages')) {
+  const needsSilent = !ctx.args.includes('-s') && !ctx.args.includes('--no-messages');
+  if (needsSilent) {
     ctx.args.unshift('-s');
     syncArgs();
   }
+  injectRecursiveGrepExclusions(ctx.args, targetPaths, syncArgs);
   if (ctx.payload.target === 'wsl2' && (ctx.payload.timeoutMs === undefined || (ctx.payload.timeoutMs > 0 && ctx.payload.timeoutMs <= 30000))) {
     ctx.payload.timeoutMs = 60000;
     syncArgs();

@@ -6,19 +6,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { StreamManager } from './stream-manager.js';
 import { checkPrompt } from './prompt-detector.js';
 import { type ExecPayload } from './schema.js';
-import {
-  DEFAULT_MAX_BUFFER,
-  INFINITE_MAX_BUFFER,
-  appendOutputTail,
-  closeStreamsWithTimeout,
-  createConfiguredOutputStream,
-  extractEnvelope,
-  hasAnsiTuiSequence,
-  hasWebhookStream,
-  isEnvelopeObject,
-  parseEnvelopeFromTail,
-  pauseStreamUntilDrained,
-} from './io-utils.js';
+import { DEFAULT_MAX_BUFFER, INFINITE_MAX_BUFFER, appendOutputTail, closeStreamsWithTimeout, createConfiguredOutputStream, extractEnvelope, hasAnsiTuiSequence, hasWebhookStream, isEnvelopeObject, parseEnvelopeFromTail, pauseStreamUntilDrained } from './io-utils.js';
 import { recordAgentIssue } from './utils.js';
 
 const STDIN_CHUNK_SIZE = 64 * 1024;
@@ -77,10 +65,11 @@ export class IOController {
     let parsedEnvelope = false;
     const result = extractEnvelope(tail);
     if (result) {
-       const envString = tail.slice(result.start, result.end);
-       const idx = this.pendingStdout.lastIndexOf(envString);
-       const afterEnv = idx === -1 ? tail : this.pendingStdout.slice(idx + envString.length);
-       if (idx !== -1 && afterEnv.trim().length === 0) {
+       let leadWs = 0;
+       while (leadWs < this.pendingStdout.length && this.pendingStdout.charCodeAt(leadWs) <= 32) leadWs++;
+       const idx = leadWs + result.start;
+       const afterEnv = this.pendingStdout.slice(leadWs + result.end);
+       if (afterEnv.trim().length === 0) {
           parsedEnvelope = true;
           this._lastParsedEnvelope = result.parsed;
           this.consumedEnvelopeIsLatest = true;
@@ -336,6 +325,7 @@ export class IOController {
   private updateEnvelopeTail(decoded: string): void {
     this._stdoutTail = appendOutputTail(this._stdoutTail, decoded);
     if (!this.payload.expectJsonEnvelope) return;
+    if (this.consumedEnvelopeIsLatest && this.pendingStdout.length === 0) return;
     const candidate = this.consumedEnvelopeIsLatest ? this.pendingStdout : (this.pendingStdout || this._stdoutTail);
     if (!this.endsWithBraceTrimmed(candidate)) return;
     const parsed = parseEnvelopeFromTail(candidate);
@@ -354,8 +344,8 @@ export class IOController {
     this.evaluatePromptStall(decoded);
     if (this.aborted) return;
     this.resetStallTimer();
-    this.scheduleStreamFlush(isErr);
     const str = this.streamManager.processChunk(isErr, decoded);
+    if (this.streamManager.hasPendingLine(isErr)) this.scheduleStreamFlush(isErr);
     if (str.length > 0) {
       this.streamManager.addLength(isErr, str.length);
       if (!this.enforceBufferLimits()) return;

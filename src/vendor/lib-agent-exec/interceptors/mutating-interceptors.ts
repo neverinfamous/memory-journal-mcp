@@ -240,11 +240,12 @@ function healGitMutatingCommand(ctx: ExecutionContext, matchedArgs: readonly str
       ? extractGitDirWorkTreeFlags(ctx.args.slice(0, subcmdIndex), ctx.payload.env, gitCwd)
       : undefined;
     const prePathspecs = collectGitPathspecs(ctx.args.slice(subcmdIndex + 1));
+    const lstatCache = new Map<string, fs.Stats | null>();
     const rewritten = ctx.payload.target !== 'wsl2'
-      ? healGitAddStagedDeletions(ctx, gitCwd, subcmdIndex, preOverrides?.flags, prePathspecs)
+      ? healGitAddStagedDeletions(ctx, gitCwd, subcmdIndex, preOverrides?.flags, prePathspecs, lstatCache)
       : false;
     if (!rewritten && (ctx.payload.target !== 'wsl2' || hasLocalGitCwd)) {
-      healGitAddForceFlag(ctx, gitCwd, subcmdIndex, preResolvedRepoRoot, preOverrides, ctx.args.length === preLen ? prePathspecs : undefined);
+      healGitAddForceFlag(ctx, gitCwd, subcmdIndex, preResolvedRepoRoot, preOverrides, ctx.args.length === preLen ? prePathspecs : undefined, lstatCache);
     } else if (!rewritten) validateNonHostWslAddPaths(gitCwd, ctx.args.slice(subcmdIndex + 1));
   }
   if (subcmd !== 'branch' || ctx.payload.target === 'wsl2' || !hasLocalGitCwd) return;

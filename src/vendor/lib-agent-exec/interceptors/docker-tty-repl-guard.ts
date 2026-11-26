@@ -1,12 +1,9 @@
 // @ts-nocheck
-import path from 'node:path';
 import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
 import { TUI_COMMANDS } from './repl-tui-constants.js';
 import type { ExecutionContext } from './types.js';
 
-const CONTAINER_TUI_COMMANDS: ReadonlySet<string> = new Set(
-  TUI_COMMANDS.map(c => c.toLowerCase().replace(/\.exe$/, '')),
-);
+const CONTAINER_TUI_COMMANDS: ReadonlySet<string> = new Set(TUI_COMMANDS.map(c => c.toLowerCase().replace(/\.exe$/, '')));
 
 export const DOCKER_VALUE_FLAGS: readonly string[] = [
   '-a', '--attach', '--index',
@@ -28,15 +25,8 @@ export const DOCKER_VALUE_FLAGS: readonly string[] = [
 
 export const DOCKER_VALUE_FLAG_SET: ReadonlySet<string> = new Set(DOCKER_VALUE_FLAGS);
 const CONTAINER_META_HELP_FLAGS: ReadonlySet<string> = new Set(['--help', '-h', '--version', '-V']);
-const DEFAULT_DB_CONN_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  '-h', '-p', '-a', '-n', '-u', '-P', '-D', '-U', '-d',
-  '--host', '--port', '--user', '--socket', '--database', '--dbname',
-]);
-const MONGO_CONN_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  ...DEFAULT_DB_CONN_VALUE_FLAGS,
-  '--username', '--password', '--authenticationDatabase', '--authenticationMechanism',
-  '--tlsCAFile', '--tlsCertificateKeyFile',
-]);
+const DEFAULT_DB_CONN_VALUE_FLAGS: ReadonlySet<string> = new Set(['-h', '-p', '-a', '-n', '-u', '-P', '-D', '-U', '-d', '--host', '--port', '--user', '--socket', '--database', '--dbname']);
+const MONGO_CONN_VALUE_FLAGS: ReadonlySet<string> = new Set([...DEFAULT_DB_CONN_VALUE_FLAGS, '--username', '--password', '--authenticationDatabase', '--authenticationMechanism', '--tlsCAFile', '--tlsCertificateKeyFile']);
 const DB_CONN_VALUE_FLAGS_BY_CMD: Readonly<Record<string, ReadonlySet<string>>> = {
   sqlite3: new Set(['-separator', '-nullvalue', '-newline', '-init', '-cmd', '-vfs']),
   'redis-cli': new Set(['-h', '-p', '-s', '-a', '-u', '--user', '--pass', '-n', '-r', '-i', '-d', '--ldb', '--cacert', '--cert', '--key', '--sni']),
@@ -54,28 +44,24 @@ const CONTAINER_OTHER_REPLS = new Set(['ghci', 'erl', 'iex', 'scala', 'clojure',
 const CONTAINER_DB_REPLS = new Set(['psql', 'mysql', 'sqlite3', 'mongo', 'mongosh', 'redis-cli']);
 
 const ALL_CONTAINER_REPLS: ReadonlySet<string> = new Set([
-  ...CONTAINER_SHELLS,
-  ...CONTAINER_JS_RUNTIMES,
-  ...CONTAINER_PYTHON,
-  ...CONTAINER_RUBY,
-  ...CONTAINER_PERL,
-  ...CONTAINER_PHP,
-  ...CONTAINER_OTHER_REPLS,
-  ...CONTAINER_DB_REPLS,
+  ...CONTAINER_SHELLS, ...CONTAINER_JS_RUNTIMES, ...CONTAINER_PYTHON, ...CONTAINER_RUBY,
+  ...CONTAINER_PERL, ...CONTAINER_PHP, ...CONTAINER_OTHER_REPLS, ...CONTAINER_DB_REPLS,
 ]);
 
 const DOCKER_FALSY_EQ_VAL_RE = /^(?:false|0)$/i;
 const DOCKER_FALSY_EQ_SUFFIX_RE = /=(?:false|0)$/;
 const DOCKER_ALPHA_CHAR_RE = /[a-zA-Z]/;
 const DOCKER_SHORT_CLUSTER_RE = /^-[a-zA-Z]/;
-const DOCKER_SHORT_VALUE_FLAG_SET: ReadonlySet<string> = new Set(DOCKER_VALUE_FLAGS.filter(f => f.length === 2 && f.startsWith('-') && !f.startsWith('--')));
+const DOCKER_SHORT_VALUE_CHAR_SET: ReadonlySet<string> = new Set(
+  DOCKER_VALUE_FLAGS.filter(f => f.length === 2 && f.startsWith('-') && !f.startsWith('--')).map(f => f.slice(1)),
+);
 
 function stripLeadingDockerTtyShortFlags(arg: string, hasStdin: boolean): string | null {
   if (arg.startsWith('--') || arg.length < 2 || !arg.startsWith('-')) return null;
   let prefix = '';
   for (let j = 1; j < arg.length; j++) {
     const ch = arg[j] ?? '';
-    if (DOCKER_SHORT_VALUE_FLAG_SET.has(`-${ch}`)) return `${prefix}${arg.slice(j)}`;
+    if (DOCKER_SHORT_VALUE_CHAR_SET.has(ch)) return `${prefix}${arg.slice(j)}`;
     if (ch === '=') {
       const prev = j > 1 ? (arg[j - 1] ?? '') : '';
       if (prev === '') return null;
@@ -112,25 +98,36 @@ export function stripDockerTtyFlags(
     }
     if (expectFlagValue) { expectFlagValue = false; newArgs?.push(arg); continue; }
     if (arg === '--' || !arg.startsWith('-')) { stopStripping = true; newArgs?.push(arg); continue; }
-    if (DOCKER_VALUE_FLAG_SET.has(arg) || (arg.length === 2 && DOCKER_SHORT_VALUE_FLAG_SET.has(arg))) { expectFlagValue = true; newArgs?.push(arg); continue; }
-    if (arg.length > 2 && DOCKER_SHORT_VALUE_FLAG_SET.has(arg.slice(0, 2))) { newArgs?.push(arg); continue; }
-    const lowArg = arg.toLowerCase();
-    const isFalsyEq = DOCKER_FALSY_EQ_SUFFIX_RE.test(lowArg);
-    if (arg === '--tty' || arg === '-t' || ((lowArg.startsWith('--tty=') || arg.startsWith('-t=')) && !isFalsyEq)) {
+    if (DOCKER_VALUE_FLAG_SET.has(arg)) { expectFlagValue = true; newArgs?.push(arg); continue; }
+    if (arg.length > 2 && !arg.startsWith('--') && DOCKER_SHORT_VALUE_CHAR_SET.has(arg[1] ?? '')) { newArgs?.push(arg); continue; }
+    if (arg === '--tty' || arg === '-t') {
       newArgs ??= args.slice(0, i);
       continue;
     }
-    if (arg === '--interactive' || arg === '-i' || ((lowArg.startsWith('--interactive=') || arg.startsWith('-i=')) && !isFalsyEq)) {
+    if (arg === '--interactive' || arg === '-i') {
       if (hasStdin) newArgs?.push(arg);
       else newArgs ??= args.slice(0, i);
       continue;
+    }
+    if (arg.includes('=')) {
+      const lowArg = arg.toLowerCase();
+      const isFalsyEq = DOCKER_FALSY_EQ_SUFFIX_RE.test(lowArg);
+      if ((lowArg.startsWith('--tty=') || arg.startsWith('-t=')) && !isFalsyEq) {
+        newArgs ??= args.slice(0, i);
+        continue;
+      }
+      if ((lowArg.startsWith('--interactive=') || arg.startsWith('-i=')) && !isFalsyEq) {
+        if (hasStdin) newArgs?.push(arg);
+        else newArgs ??= args.slice(0, i);
+        continue;
+      }
     }
     const strippedShort = DOCKER_SHORT_CLUSTER_RE.test(arg) ? stripLeadingDockerTtyShortFlags(arg, hasStdin) : null;
     if (strippedShort === '') { newArgs ??= args.slice(0, i); continue; }
     if (strippedShort !== null) {
       const kept = `-${strippedShort}`;
       if (kept !== arg) { newArgs ??= args.slice(0, i); newArgs.push(kept); } else { newArgs?.push(arg); }
-      expectFlagValue = (kept.length === 2 && DOCKER_SHORT_VALUE_FLAG_SET.has(kept)) || absorbsNextDockerShortValue(kept);
+      expectFlagValue = (kept.length === 2 && DOCKER_SHORT_VALUE_CHAR_SET.has(kept[1] ?? '')) || absorbsNextDockerShortValue(kept);
       continue;
     }
     newArgs?.push(arg);
@@ -172,7 +169,7 @@ function collectNonConnDbPositionals(baseCmd: string, args: readonly string[]): 
 export function absorbsNextDockerShortValue(arg: string): boolean {
   if (!arg.startsWith('-') || arg.startsWith('--') || arg.length <= 2) return false;
   for (let j = 1; j < arg.length; j++) {
-    if (DOCKER_SHORT_VALUE_FLAG_SET.has(`-${arg[j] ?? ''}`)) {
+    if (DOCKER_SHORT_VALUE_CHAR_SET.has(arg[j] ?? '')) {
       return j === arg.length - 1;
     }
   }
@@ -273,12 +270,8 @@ function isContainerDbNonInteractive(baseCmd: string, containerCmdArgs: readonly
     const mongoPos = collectNonConnDbPositionals(baseCmd, containerCmdArgs);
     return mongoPos.length >= 2 || mongoPos.some(p => !MONGO_URI_PREFIX_RE.test(p) && JS_MODULE_EXT_RE.test(p));
   }
-  if (baseCmd === 'psql') {
-    return containerCmdArgs.some(a => matchesContainerFlagOrPrefix(a, PSQL_OK_FLAGS));
-  }
-  if (baseCmd === 'mysql') {
-    return containerCmdArgs.some(a => matchesContainerFlagOrPrefix(a, MYSQL_OK_FLAGS));
-  }
+  if (baseCmd === 'psql') return containerCmdArgs.some(a => matchesContainerFlagOrPrefix(a, PSQL_OK_FLAGS));
+  if (baseCmd === 'mysql') return containerCmdArgs.some(a => matchesContainerFlagOrPrefix(a, MYSQL_OK_FLAGS));
   return false;
 }
 
@@ -426,7 +419,11 @@ export function guardDockerTtyAndRepl(
 
   const parsed = extractDockerRunExecCommand(args, runExecIdx);
   if (parsed === null) return;
-  const baseCmd = path.posix.basename(parsed.containerCmd.replace(/\\/g, '/')).toLowerCase().replace(/\.exe$/, '');
+  const rawCmd = parsed.containerCmd;
+  const normCmd = rawCmd.includes('\\') ? rawCmd.replace(/\\/g, '/') : rawCmd;
+  const slashIdx = normCmd.lastIndexOf('/');
+  const baseSlice = (slashIdx === -1 ? normCmd : normCmd.slice(slashIdx + 1)).toLowerCase();
+  const baseCmd = baseSlice.endsWith('.exe') ? baseSlice.slice(0, -4) : baseSlice;
   if (CONTAINER_TUI_COMMANDS.has(baseCmd)) {
     const ddIdx = parsed.containerCmdArgs.indexOf('--');
     const preDd = ddIdx === -1 ? parsed.containerCmdArgs : parsed.containerCmdArgs.slice(0, ddIdx);

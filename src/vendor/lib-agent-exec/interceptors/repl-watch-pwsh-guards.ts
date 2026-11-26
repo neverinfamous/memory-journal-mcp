@@ -80,7 +80,7 @@ function scanRunnerWatchContext(baseNoExt: string, args: readonly string[]): { p
 export function checkPriorityWatchAndShellGuards(ctx: ExecutionContext): void {
   const { cmdBasename, args, envOverrides, payload } = ctx;
   const lower = cmdBasename.toLowerCase();
-  const baseNoExt = lower.replace(/\.(?:exe|cmd)$/, '');
+  const baseNoExt = lower.endsWith('.exe') || lower.endsWith('.cmd') ? lower.slice(0, -4) : lower;
 
   if (WATCH_NODE_BIN_SET.has(lower)) {
     blockWatchExecution(`'${cmdBasename}' runs indefinitely in watch mode. Blocking execution.`);

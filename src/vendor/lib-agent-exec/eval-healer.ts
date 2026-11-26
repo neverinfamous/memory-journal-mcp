@@ -27,14 +27,18 @@ const SHELL_OPERATORS_RE = /(?:&&|\|\||(?<![|<>=!])\|(?![|=])|(?:^|\s)\d*>{1,2}\
 const PYTHON_CODE_RE = /^(?:import\s+[a-zA-Z0-9_]+|from\s+[a-zA-Z0-9_]+\s+import|def\s+[a-zA-Z0-9_]+\s*\(|class\s+[a-zA-Z0-9_]+[:(]|print\s*\()/;
 const PS_VAR_REGEX = /\$(?:PSScriptRoot|PSVersionTable|LASTEXITCODE|ErrorActionPreference|ProgressPreference)\b/gi;
 type CodeSpan = { start: number; end: number };
+const EMPTY_SPANS: readonly CodeSpan[] = [];
+const SPAN_DELIM_RE = /['"`#/]/;
 
 export function isJavaScriptOrTypeScriptCode(code: string, precomputedSpans?: readonly CodeSpan[]): boolean {
   const trimmed = code.trim();
   if (JS_ESM_IMPORT_RE.test(trimmed) || JS_DIRECT_STMT_RE.test(trimmed)) return true;
-  const spans = precomputedSpans ?? buildNonCodeSpans(code, { includeHashComments: true });
+  let spans = precomputedSpans;
   JS_CONSTRUCT_RE.lastIndex = 0;
-  for (const m of code.matchAll(JS_CONSTRUCT_RE)) {
-    if (m.index !== undefined && !isIndexInSpans(spans, m.index)) return true;
+  let m: RegExpExecArray | null;
+  while ((m = JS_CONSTRUCT_RE.exec(code)) !== null) {
+    spans ??= SPAN_DELIM_RE.test(code) ? buildNonCodeSpans(code, { includeHashComments: true }) : EMPTY_SPANS;
+    if (!isIndexInSpans(spans, m.index)) return true;
   }
   return false;
 }
@@ -42,7 +46,9 @@ export function isJavaScriptOrTypeScriptCode(code: string, precomputedSpans?: re
 function classifyShellPsAndJs(code: string): { isShell: boolean; isPs: boolean; isJs: boolean } {
   const trimmed = code.trim();
   // [INTENT]: One shared span scan covers JS constructs and PS cmdlets/vars alongside active-line extraction.
-  const spans = buildNonCodeSpans(code, { includeHashComments: true, includeSlashComments: true, includeRegexLiterals: false });
+  const spans = SPAN_DELIM_RE.test(code)
+    ? buildNonCodeSpans(code, { includeHashComments: true, includeSlashComments: true, includeRegexLiterals: false })
+    : EMPTY_SPANS;
   const activeLines: string[] = [];
   let lineStart = 0;
   const len = code.length;
@@ -55,22 +61,27 @@ function classifyShellPsAndJs(code: string): { isShell: boolean; isPs: boolean; 
       if (c !== 32 && c !== 9 && c !== 13 && c !== 11 && c !== 12) break;
       firstNonWs++;
     }
-    if (firstNonWs < lineEnd) {
-      let lastNonWs = lineEnd - 1;
-      while (lastNonWs > firstNonWs) {
-        const c = code.charCodeAt(lastNonWs);
-        if (c !== 32 && c !== 9 && c !== 13 && c !== 11 && c !== 12) break;
-        lastNonWs--;
-      }
-      const trimmedLine = code.slice(firstNonWs, lastNonWs + 1);
-      if (!trimmedLine.startsWith('//') && !trimmedLine.startsWith('/*')) {
-        if (code.charCodeAt(firstNonWs) === 35 || !isIndexInSpans(spans, firstNonWs)) activeLines.push(trimmedLine);
+    if (firstNonWs >= lineEnd) {
+      if (nlIdx === -1) break;
+      lineStart = nlIdx + 1;
+      continue;
+    }
+    let lastNonWs = lineEnd - 1;
+    while (lastNonWs > firstNonWs) {
+      const c = code.charCodeAt(lastNonWs);
+      if (c !== 32 && c !== 9 && c !== 13 && c !== 11 && c !== 12) break;
+      lastNonWs--;
+    }
+    const trimmedLine = code.slice(firstNonWs, lastNonWs + 1);
+    if (!trimmedLine.startsWith('//') && !trimmedLine.startsWith('/*')) {
+      if (code.charCodeAt(firstNonWs) === 35 || !isIndexInSpans(spans, firstNonWs)) {
+        if (SHELL_COMMANDS_RE.test(trimmedLine)) return { isShell: true, isPs: false, isJs: false };
+        activeLines.push(trimmedLine);
       }
     }
     if (nlIdx === -1) break;
     lineStart = nlIdx + 1;
   }
-  if (activeLines.some(line => SHELL_COMMANDS_RE.test(line))) return { isShell: true, isPs: false, isJs: false };
   const isPs = isPowerShellCode(code, spans);
   const isJs = isJavaScriptOrTypeScriptCode(code, spans);
   if (isJs || isPythonCode(code) || isPs) return { isShell: false, isPs, isJs };
@@ -89,14 +100,23 @@ export function isPythonCode(code: string): boolean {
 const PS_CMDLET_REGEX = /(?:^|[;\n|&({])[ \t]*(?:Get|Set|New|Remove|Start|Stop|Restart|Select|Test|Invoke|Clear|Copy|Move|Write|Add|Enter|Exit|Find|Format|Measure|Read|Reset|Resume|Search|Show|Split|Switch|Wait)-(?:[A-Za-z]+)\b/g;
 
 export function isPowerShellCode(code: string, precomputedSpans?: readonly CodeSpan[]): boolean {
+  const checkCmdlet = code.includes('-');
+  const checkVar = code.includes('$');
+  if (!checkCmdlet && !checkVar) return false;
   const spans = precomputedSpans ?? buildNonCodeSpans(code, { includeHashComments: true, includeSlashComments: true, includeRegexLiterals: false });
-  PS_CMDLET_REGEX.lastIndex = 0;
-  for (const m of code.matchAll(PS_CMDLET_REGEX)) {
-    if (m.index !== undefined && !isIndexInSpans(spans, m.index)) return true;
+  if (checkCmdlet) {
+    PS_CMDLET_REGEX.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = PS_CMDLET_REGEX.exec(code)) !== null) {
+      if (!isIndexInSpans(spans, m.index)) return true;
+    }
   }
-  PS_VAR_REGEX.lastIndex = 0;
-  for (const m of code.matchAll(PS_VAR_REGEX)) {
-    if (m.index !== undefined && !isIndexInSpans(spans, m.index)) return true;
+  if (checkVar) {
+    PS_VAR_REGEX.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = PS_VAR_REGEX.exec(code)) !== null) {
+      if (!isIndexInSpans(spans, m.index)) return true;
+    }
   }
   return false;
 }
@@ -290,25 +310,39 @@ interface HealedSqlCall {
   sqlLiteral: string;
 }
 
-const SQL_METHOD_RE = /^(exec|prepare)\s*\(/;
-const SQL_LEADING_WS_SLASH_RE = /^\s*(?:\\\s*)?/;
+const SQL_METHOD_RE = /(exec|prepare)\s*\(/y;
 const SQL_AFTER_KW_BAD_RE = /^(?:as|satisfies|in|instanceof)\b|^[,)=:?;+-]/i;
 const SQL_LEADING_SLASH_RE = /^(\s*)\\/;
 const SQL_TRAILING_SLASH_RE = /(?<!\\)(\\+)(\s*)$/;
 const SQL_ESCAPE_BACKTICK_RE = /(?<!\\)(\\*)(`|\$\{)/g;
 const SQL_KW_STRIP_RE = /^[A-Za-z]+\s+/;
 
+function skipSqlWs(code: string, start: number, limit: number): number {
+  let p = start;
+  while (p < limit) {
+    const c = code.charCodeAt(p);
+    if (c !== 32 && c !== 9 && c !== 10 && c !== 13 && c !== 11 && c !== 12) break;
+    p++;
+  }
+  return p;
+}
+
 function tryHealSqlCallAt(code: string, dotIdx: number): HealedSqlCall | null {
   const nextCh = code[dotIdx + 1];
   if (nextCh !== 'e' && nextCh !== 'p') return null;
-  const methodMatch = code.slice(dotIdx + 1, dotIdx + 32).match(SQL_METHOD_RE);
+  SQL_METHOD_RE.lastIndex = dotIdx + 1;
+  const methodMatch = SQL_METHOD_RE.exec(code);
   if (methodMatch === null || methodMatch[0] === undefined) return null;
   const openParenIdx = dotIdx + methodMatch[0].length;
-  const afterOpen = code.slice(openParenIdx + 1, openParenIdx + 256);
-  const leadingOffset = afterOpen.match(SQL_LEADING_WS_SLASH_RE)?.[0]?.length ?? 0;
-  const candidateStart = afterOpen.slice(leadingOffset);
-  const firstChar = candidateStart[0];
-  if (firstChar === undefined || firstChar === "'" || firstChar === '"' || firstChar === '`') return null;
+  const scanLimit = Math.min(code.length, openParenIdx + 256);
+  let pos = skipSqlWs(code, openParenIdx + 1, scanLimit);
+  if (pos < scanLimit && code.charCodeAt(pos) === 92) {
+    pos = skipSqlWs(code, pos + 1, scanLimit);
+  }
+  if (pos >= scanLimit) return null;
+  const firstCode = code.charCodeAt(pos);
+  if (firstCode === 39 || firstCode === 34 || firstCode === 96) return null;
+  const candidateStart = code.slice(pos, scanLimit);
   if (!UNQUOTED_SQL_START_REGEX.test(candidateStart)) return null;
   if (SQL_AFTER_KW_BAD_RE.test(candidateStart.replace(SQL_KW_STRIP_RE, ''))) return null;
   const closeParenIdx = findMatchingSqlCloseParen(code, openParenIdx + 1);

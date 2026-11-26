@@ -150,17 +150,22 @@ export class StreamManager {
   }
 
   private resolveMergedLines(lines: readonly string[], s: StreamState): string {
-    let result = '';
+    const out: string[] = new Array<string>(lines.length);
     for (let i = 0; i < lines.length; i++) {
       const resolved = this.resolveCarriageReturns(lines[i] ?? '');
       if (i === 0 && s.flushedResolved) {
-        result += `${this.diffAgainstFlushed(resolved, s.flushedResolved)}\n`;
+        out[i] = `${this.diffAgainstFlushed(resolved, s.flushedResolved)}\n`;
         s.flushedResolved = '';
       } else {
-        result += `${resolved}\n`;
+        out[i] = `${resolved}\n`;
       }
     }
-    return result;
+    return out.join('');
+  }
+
+  public hasPendingLine(isErr: boolean): boolean {
+    const s = this.getState(isErr);
+    return s.lineDirty && s.lineBuffer.length > 0;
   }
 
   public processChunk(isErr: boolean, data: string): string {
@@ -177,9 +182,6 @@ export class StreamManager {
     if (stripped.length > 0) {
       s.lineBuffer += stripped;
       s.lineDirty = true;
-    }
-    if (!stripped.includes('\n') && s.lineBuffer.length <= DEFENSIVE_LINE_LIMIT) {
-      return '';
     }
     if (s.lineBuffer.length > DEFENSIVE_LINE_LIMIT) {
       s.lineBuffer += '\n';
@@ -201,6 +203,10 @@ export class StreamManager {
           s.lineDirty = s.lineBuffer.length > 0;
           return norm;
         }
+        const lines = norm.slice(0, -1).split('\n');
+        s.lineBuffer = isFull ? '' : s.lineBuffer.slice(lastNl + 1);
+        s.lineDirty = s.lineBuffer.length > 0;
+        return lines.length === 0 ? '' : this.resolveMergedLines(lines, s);
       }
     }
     const lines = s.lineBuffer.split('\n');

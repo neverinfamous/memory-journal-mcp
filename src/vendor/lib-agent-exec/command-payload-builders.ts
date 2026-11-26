@@ -310,15 +310,17 @@ function rewriteShCommentsOutsideHeredocsAndQuotes(code: string): string {
     }
     rewrittenLines.push(line);
 
-    HEREDOC_HEADER_GLOBAL_RE.lastIndex = 0;
-    for (const hm of line.matchAll(HEREDOC_HEADER_GLOBAL_RE)) {
-      const hmOffset = hm.index;
-      if (hmOffset === undefined || hm[1] === undefined || hm[3] === undefined) continue;
-      if (line[hmOffset - 1] === '<' || line[hmOffset + hm[1].length] === '<') continue;
-      if (!isIndexInSpans(spans, lineStart + hmOffset)) {
-        activeStripTabs = hm[1] === '<<-';
-        activeHeredocEnd = hm[3];
-        break;
+    if (line.includes('<<')) {
+      HEREDOC_HEADER_GLOBAL_RE.lastIndex = 0;
+      for (const hm of line.matchAll(HEREDOC_HEADER_GLOBAL_RE)) {
+        const hmOffset = hm.index;
+        if (hmOffset === undefined || hm[1] === undefined || hm[3] === undefined) continue;
+        if (line[hmOffset - 1] === '<' || line[hmOffset + hm[1].length] === '<') continue;
+        if (!isIndexInSpans(spans, lineStart + hmOffset)) {
+          activeStripTabs = hm[1] === '<<-';
+          activeHeredocEnd = hm[3];
+          break;
+        }
       }
     }
   }

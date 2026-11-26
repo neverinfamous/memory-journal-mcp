@@ -110,18 +110,24 @@ function getBuildSwapRegexes(): ReadonlyArray<[string, readonly string[], RegExp
 }
 
 export function resolveBuildSrcSwap(resolvedPath: string, allowDirectories = false, cache?: PathProbeCache): string | null {
+  const skipCompiledOutputs = allowDirectories || !COMPILED_JS_EXT_RE.test(resolvedPath);
   for (const [from, toList, regex] of getBuildSwapRegexes()) {
     const matchResult = resolvedPath.match(regex);
     const sep1 = matchResult?.[1];
     const sep2 = matchResult?.[2];
     if (sep1 === undefined || sep2 === undefined || matchResult?.index === undefined) continue;
-    if (cache !== undefined && matchResult.index > 0) {
+    const isSrcToBuild = from.toLowerCase() === 'src';
+    const eligibleToList = isSrcToBuild && skipCompiledOutputs
+      ? toList.filter((to) => !BUILD_OUTPUT_DIRS.has(to.toLowerCase()))
+      : toList;
+    if (eligibleToList.length === 0) continue;
+    if (cache !== undefined && eligibleToList.length > 1 && matchResult.index > 0) {
       const swapParent = resolvedPath.slice(0, matchResult.index);
-      if (swapParent.length > 0 && statPathKind(swapParent, cache) === 'dir') {
+      if (swapParent.length > 0) {
         cachedDirentMap(swapParent, cache);
       }
     }
-    const hit = firstSwapHit(resolvedPath, regex, from, toList, sep1, sep2, matchResult.index, allowDirectories, cache);
+    const hit = firstSwapHit(resolvedPath, regex, from, eligibleToList, sep1, sep2, matchResult.index, allowDirectories, cache);
     if (hit !== null) return hit;
   }
   return null;

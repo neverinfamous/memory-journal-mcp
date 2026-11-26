@@ -136,14 +136,16 @@ function hasGhSubcmdFlag(
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
+    if (!a.startsWith('-')) continue;
     if (targets.has(a)) return true;
-    if (matchPrefix !== false) {
-      const eqIdx = a.indexOf('=');
-      if (eqIdx > 0) {
-        const key = a.slice(0, eqIdx);
+    const eqIdx = matchPrefix !== false ? a.indexOf('=') : -1;
+    if (eqIdx > 0) {
+      const key = a.slice(0, eqIdx);
+      if (matchPrefix === true) {
+        if (targets.has(key)) return true;
+      } else {
         const lowVal = a.slice(eqIdx + 1).toLowerCase();
-        if (matchPrefix === true && targets.has(key)) return true;
-        if (matchPrefix === 'truthy-bool' && targets.has(key.toLowerCase()) && lowVal !== 'false' && lowVal !== '0') return true;
+        if (targets.has(key.toLowerCase()) && lowVal !== 'false' && lowVal !== '0') return true;
       }
     }
     const cluster = unpackGhShortCluster(a, posArgs);
@@ -188,6 +190,9 @@ function normalizeSpaceSeparatedJsonFields(
   }
   if (fields.length === 0) return { nextLimit: limit, spliced: false };
   const rawJoined = fields.join(',');
+  if (fields.length === 1 && !/\s/.test(rawJoined) && !rawJoined.includes(',,') && !rawJoined.startsWith(',') && !rawJoined.endsWith(',')) {
+    return { nextLimit: limit, spliced: false };
+  }
   const normalized = rawJoined.trim().split(GH_JSON_SPLIT_RE).filter(Boolean).join(',');
   if (fields.length === 1 && rawJoined === normalized) return { nextLimit: limit, spliced: false };
   args.splice(startIdx + 1, fields.length, normalized);
@@ -196,22 +201,31 @@ function normalizeSpaceSeparatedJsonFields(
   return { nextLimit: limit - (fields.length - 1), spliced: fields.length > 1 };
 }
 
-export function normalizeGhJsonAndJqArgs(args: string[], onSync?: () => void, precomputedPosArgs?: readonly string[]): boolean {
+export function normalizeGhJsonAndJqArgs(
+  args: string[],
+  onSync?: () => void,
+  precomputedPosArgs?: readonly string[],
+): { spliced: boolean; sawJson: boolean } {
   const posArgs = precomputedPosArgs ?? collectCliSubcommands(args, GH_VALUE_FLAGS);
   const isSearchCmd = posArgs[0] === 'search';
   const ddIdx = args.indexOf('--');
   let limit = ddIdx === -1 ? args.length : ddIdx;
   let splicedTokens = false;
+  let sawJson = false;
   for (let i = 0; i < limit; i++) {
     const currentArg = args[i];
     if (currentArg === undefined) continue;
     if (currentArg === '--') break;
-    if (currentArg === '--json' && i + 1 < limit) {
-      const res = normalizeSpaceSeparatedJsonFields(args, i, limit, isSearchCmd, onSync);
-      limit = res.nextLimit;
-      if (res.spliced) splicedTokens = true;
-      if (i + 1 < limit) i++;
+    if (currentArg === '--json') {
+      sawJson = true;
+      if (i + 1 < limit) {
+        const res = normalizeSpaceSeparatedJsonFields(args, i, limit, isSearchCmd, onSync);
+        limit = res.nextLimit;
+        if (res.spliced) splicedTokens = true;
+        if (i + 1 < limit) i++;
+      }
     } else if (currentArg.startsWith('--json=')) {
+      sawJson = true;
       const jsonVal = currentArg.slice('--json='.length);
       if (jsonVal.includes(' ') || jsonVal.includes(', ')) {
         const normalized = jsonVal.trim().split(GH_JSON_SPLIT_RE).filter(Boolean).join(',');
@@ -243,7 +257,7 @@ export function normalizeGhJsonAndJqArgs(args: string[], onSync?: () => void, pr
       }
     }
   }
-  return splicedTokens;
+  return { spliced: splicedTokens, sawJson };
 }
 
 function exitBlockedGh(hint: string): never {
@@ -398,6 +412,7 @@ function handleGhReadJsonGuards(
   preArgs: readonly string[],
   posArgs: readonly string[],
   onSync?: () => void,
+  preSawJson?: boolean,
 ): void {
   if (subCmd1 === 'pr' && subCmd2 === 'checkout' && posArgs.length <= 2) exitBlockedGh(`'gh pr checkout' without a PR number opens an interactive picker. Blocking execution.`);
   if (subCmd1 === 'browse') exitBlockedGh(`'gh browse' opens a browser window which is not available in headless mode. Blocking execution.`);
@@ -405,8 +420,9 @@ function handleGhReadJsonGuards(
     if (!hasGhSubcmdFlag(preArgs, GH_NAME_FLAGS, true, posArgs) && posArgs.length <= 2) exitBlockedGh(`'gh label create' is interactive without a label name. Blocking execution.`);
     return;
   }
+  const hasJsonFlag = preSawJson ?? hasGhSubcmdFlag(preArgs, GH_JSON_SET_FLAGS, true, posArgs);
   if (subCmd1 !== undefined && subCmd2 !== undefined && GH_JSON_READ_SUBCMDS.has(subCmd1) && GH_JSON_READ_ACTIONS.has(subCmd2)) {
-    if (hasGhSubcmdFlag(preArgs, GH_JSON_SET_FLAGS, true, posArgs)) return;
+    if (hasJsonFlag) return;
     let jsonFields = 'url';
     if (subCmd1 === 'pr' || subCmd1 === 'issue') jsonFields = 'number,title,state,url';
     else if (subCmd1 === 'repo') jsonFields = 'name,owner,url';
@@ -417,17 +433,17 @@ function handleGhReadJsonGuards(
     console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '--json' into gh command to output structured data... (Frictionless Recovery)`);
     return;
   }
-  if (subCmd1 === 'search' && !hasGhSubcmdFlag(preArgs, GH_JSON_SET_FLAGS, true, posArgs)) {
+  if (subCmd1 === 'search' && !hasJsonFlag) {
     exitBlockedGh(`'gh search' requires '--json' to output structured data. Blocking execution.`);
   }
 }
 
-export function handleGhCommandGuards(args: string[], posArgs: string[], stdin: string | undefined, onSync?: () => void): void {
+export function handleGhCommandGuards(args: string[], posArgs: string[], stdin: string | undefined, onSync?: () => void, preSawJson?: boolean): void {
   const [subCmd1, subCmd2] = posArgs;
   const preArgs = preDashArgs(args);
   const hasFlagWithPrefix = (flags: ReadonlySet<string>): boolean => hasGhSubcmdFlag(preArgs, flags, true, posArgs);
   if (handleGhPrAndRepoCreateGuards(subCmd1, subCmd2, preArgs, posArgs, hasFlagWithPrefix)) return;
   if (handleGhReleaseRepoSecretGuards(subCmd1, subCmd2, preArgs, posArgs, stdin, hasFlagWithPrefix)) return;
   if (handleGhEditAndRunGuards(subCmd1, subCmd2, args, preArgs, posArgs, stdin, hasFlagWithPrefix, onSync)) return;
-  handleGhReadJsonGuards(subCmd1, subCmd2, args, preArgs, posArgs, onSync);
+  handleGhReadJsonGuards(subCmd1, subCmd2, args, preArgs, posArgs, onSync, preSawJson);
 }

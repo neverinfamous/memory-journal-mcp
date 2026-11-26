@@ -118,21 +118,27 @@ function escapeStrayBackslashes(input: string): string {
   ));
 }
 
+const JSON_INNER_ESCAPE_RE = /[\r\n\t\\]/;
+const JSON_INNER_CTRL_RE = /\r\n|[\r\n\t]/g;
+
 function healJsonStringInner(inner: string): string {
+  if (!JSON_INNER_ESCAPE_RE.test(inner)) return inner;
+  const ctrlHealed = inner.replace(JSON_INNER_CTRL_RE, (m) => (m === '\t' ? '\\t' : '\\n'));
+  if (!inner.includes('\\')) return ctrlHealed;
   return escapeStrayBackslashes(
-    inner
-      .replace(/\r\n/g, '\\n')
-      .replace(/\n/g, '\\n')
-      .replace(/\r/g, '\\n')
-      .replace(/\t/g, '\\t')
-      .replace(/\\\\|\\x([0-9a-fA-F]{2})/g, (m, hex: string | undefined) => (
-        hex === undefined ? m : healHexEscape(m, hex)
-      ))
+    ctrlHealed.replace(/\\\\|\\x([0-9a-fA-F]{2})/g, (m, hex: string | undefined) => (
+      hex === undefined ? m : healHexEscape(m, hex)
+    )),
   );
 }
 
+const QUOTED_JSON_STRING_RE = /"([^"\\]*(?:\\.[^"\\]*)*)"/gs;
+
 function healQuotedJsonStrings(source: string): string {
-  return source.replace(/"((?:[^"\\]|\\.)*)"/gs, (_match, inner: string) => `"${healJsonStringInner(inner)}"`);
+  return source.replace(QUOTED_JSON_STRING_RE, (match, inner: string) => {
+    const healed = healJsonStringInner(inner);
+    return healed === inner ? match : `"${healed}"`;
+  });
 }
 
 function tryHealLooseEscapes(trimmed: string): unknown {
@@ -193,7 +199,7 @@ const SINGLE_QUOTED_KEY_RE = /\{[ \t\r\n]*'/;
 
 export function tryHealJsonPayload(rawJson: string, depth = 0): unknown {
   const trimmed = stripMarkdownFence(rawJson.trim());
-  let value = tryParse(trimmed);
+  let value = trimmed.charCodeAt(0) === 123 ? tryParse(trimmed) : undefined;
   if (typeof value === 'object' && value !== null && !Array.isArray(value)) return value;
 
   value = tryStripOuterQuotes(trimmed, depth);

@@ -6,6 +6,7 @@ import { rewriteGitInspection } from './git-history-rewrite.js';
 
 interface GitScope {
   cmd: string | undefined;
+  subcmdIdx?: number;
   args: string[];
   ctx: ExecutionContext;
   targetCwd: string;
@@ -107,9 +108,9 @@ const INLINE_OPT_VAL_RE_BY_CMD = new Map<string, RegExp>([
   ['commit', /[Su]/],
 ]);
 
-function hasGitSubcmdFlag(args: readonly string[], shortChars: string, longFlags: readonly string[], expectedCmd?: string): boolean {
+function hasGitSubcmdFlag(args: readonly string[], shortChars: string, longFlags: readonly string[], expectedCmd?: string, preSubcmdIdx?: number): boolean {
   const shortRe = shortChars.length > 0 ? (SHORT_FLAG_RE_BY_CHARS[shortChars] ?? null) : null;
-  const startIdx = findGitSubcmdFlagStart(args, expectedCmd);
+  const startIdx = preSubcmdIdx !== undefined && preSubcmdIdx !== -1 ? preSubcmdIdx + 1 : findGitSubcmdFlagStart(args, expectedCmd);
   const booleanM = expectedCmd !== undefined && GIT_BOOLEAN_M_CMDS.has(expectedCmd);
   for (let i = startIdx; i < args.length; i++) {
     const a = args[i];
@@ -130,9 +131,9 @@ function hasGitSubcmdFlag(args: readonly string[], shortChars: string, longFlags
   return false;
 }
 
-function hasEditFlag(cmd: string | undefined, args: readonly string[]): boolean {
+function hasEditFlag(cmd: string | undefined, args: readonly string[], preSubcmdIdx?: number): boolean {
   if (cmd === undefined || !EDITOR_CAPABLE_GIT_SUBCMDS.has(cmd)) return false;
-  return hasGitSubcmdFlag(args, EDITOR_CAPABLE_SHORT_E_SUBCMDS.has(cmd) ? 'e' : '', EDIT_LONG_FLAG_LIST, cmd);
+  return hasGitSubcmdFlag(args, EDITOR_CAPABLE_SHORT_E_SUBCMDS.has(cmd) ? 'e' : '', EDIT_LONG_FLAG_LIST, cmd, preSubcmdIdx);
 }
 
 function getStashSubaction(args: readonly string[]): { action: string | undefined; ref: string } {
@@ -195,19 +196,19 @@ function tagNeedsAnnotationMessage(args: readonly string[]): boolean {
   return false;
 }
 
-function hasInteractiveFlag(args: readonly string[], expectedCmd?: string): boolean {
-  return hasGitSubcmdFlag(args, 'i', INTERACTIVE_FLAG_LIST, expectedCmd);
+function hasInteractiveFlag(args: readonly string[], expectedCmd?: string, preSubcmdIdx?: number): boolean {
+  return hasGitSubcmdFlag(args, 'i', INTERACTIVE_FLAG_LIST, expectedCmd, preSubcmdIdx);
 }
 
 export function applyEarlyGitGuards(scope: GitScope): boolean {
-  const { cmd, args, ctx, targetCwd, rawCwd, explicitCwd } = scope;
+  const { cmd, subcmdIdx, args, ctx, targetCwd, rawCwd, explicitCwd } = scope;
   if (cmd === 'difftool' || cmd === 'mergetool') {
     console.error(`\n   💡 AGENT HINT: 'git ${cmd}' launches interactive UI tools and will hang.\n${AUTONOMOUS_HEALING_MSG}`);
     console.error(`   Because 'agent-exec.ts' is non-interactive, this will hang indefinitely.`);
     console.error(`   Please use standard 'git diff' or 'git merge' instead.`);
     process.exit(1);
   }
-  if (hasEditFlag(cmd, args)) {
+  if (hasEditFlag(cmd, args, subcmdIdx)) {
     console.error(`\n   💡 AGENT HINT: 'git ${cmd} -e / --edit' requires an interactive editor and will hang indefinitely.\n${AUTONOMOUS_HEALING_MSG}`);
     console.error(`   Because 'agent-exec.ts' is non-interactive, this is blocked.`);
     process.exit(1);
@@ -222,14 +223,14 @@ export function applyEarlyGitGuards(scope: GitScope): boolean {
     return true;
   }
   if (cmd !== undefined && GIT_INSPECT_CMDS.has(cmd)) {
-    rewriteGitInspection(ctx, args, cmd, targetCwd, rawCwd, explicitCwd);
+    rewriteGitInspection(ctx, args, cmd, targetCwd, rawCwd, explicitCwd, subcmdIdx);
     return true;
   }
   return false;
 }
 
 export function applyInteractiveGitBlocks(scope: GitScope): boolean {
-  const { cmd, args, ctx } = scope;
+  const { cmd, subcmdIdx, args, ctx } = scope;
   if (cmd === 'stash') {
     const stash = getStashSubaction(args);
     if (stash.action === 'show') {
@@ -246,19 +247,19 @@ export function applyInteractiveGitBlocks(scope: GitScope): boolean {
     console.error(`\n   💡 AGENT HINT: 'git tag -a / -s / -u' requires an interactive editor without '-m' or '-F'. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }
-  if ((cmd === 'clean' || cmd === 'add') && hasInteractiveFlag(args, cmd)) {
+  if ((cmd === 'clean' || cmd === 'add') && hasInteractiveFlag(args, cmd, subcmdIdx)) {
     console.error(`\n   💡 AGENT HINT: 'git ${cmd} -i' is interactive and will hang indefinitely.\n${AUTONOMOUS_HEALING_MSG}`);
     console.error(`   Because 'agent-exec.ts' is non-interactive, this is blocked.`);
     process.exit(1);
   }
-  if (cmd !== undefined && PATCH_MODE_CMDS.has(cmd) && hasGitSubcmdFlag(args, 'p', PATCH_FLAG_LIST, cmd)) {
+  if (cmd !== undefined && PATCH_MODE_CMDS.has(cmd) && hasGitSubcmdFlag(args, 'p', PATCH_FLAG_LIST, cmd, subcmdIdx)) {
     console.error(`\n   💡 AGENT HINT: 'git ${cmd} -p' (patch selection) is highly interactive and will hang indefinitely.\n${AUTONOMOUS_HEALING_MSG}`);
     console.error(`   Because 'agent-exec.ts' is non-interactive, this is blocked. Do not use patch mode for this command.`);
     process.exit(1);
   }
   if (
     (cmd === 'rebase' || cmd === 'pull') &&
-    (hasInteractiveFlag(args, cmd) || hasFlagBeforeDoubleDash(args, (arg) => arg.startsWith('--rebase=i') && '--rebase=interactive'.startsWith(arg)))
+    (hasInteractiveFlag(args, cmd, subcmdIdx) || hasFlagBeforeDoubleDash(args, (arg) => arg.startsWith('--rebase=i') && '--rebase=interactive'.startsWith(arg)))
   ) {
     console.error(`\n   💡 AGENT HINT: 'git ${cmd}' with interactive mode requires an interactive editor and will hang indefinitely.\n${AUTONOMOUS_HEALING_MSG}`);
     console.error(`   Because 'agent-exec.ts' is non-interactive, this is blocked. Use non-interactive ${cmd} or specific commands.`);

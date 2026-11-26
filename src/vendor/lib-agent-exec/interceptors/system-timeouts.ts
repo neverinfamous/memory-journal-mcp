@@ -16,6 +16,22 @@ import {
 } from './system-timeout-flags.js';
 
 const INLINE_SHELL_RE = /^\s*(?:pwsh|powershell|cmd|bash|sh|wsl)(?:\.exe)?\b/i;
+const SCRIPT_NON_SHELL_INTERP_RE = /^(?:bun|node|nodejs|tsx|ts-node|js|ts|python\d*(?:\.\d+)?)$/;
+const SCRIPT_BIN_EXT_RE = /\.(?:exe|cmd)$/i;
+const SCRIPT_KNOWN_DET_RE = /(?:commit\.(?:ts|js)|get-git-history-json\.ts|backup-conversations\.ts)/i;
+const SCRIPT_PW_E2E_RE = /(?:playwright|cypress|\be2e\b|test:e2e)/i;
+const SCRIPT_DOCKER_BIN_RE = /(?:docker|docker-compose|podman)/i;
+const SCRIPT_DOCKER_SCOUT_RE = /\bscout\b/i;
+const SCRIPT_DOCKER_LIFECYCLE_RE = /\b(?:build|pull|push|up|down|restart|recreate|load|save|import|export|prune)\b|Health\.Status/i;
+const SCRIPT_RECREATE_ECO_RE = /recreate-ecosystem/i;
+const SCRIPT_COVERAGE_RE = /(?:coverage|--coverage)/i;
+const SCRIPT_SEARCH_RE = /\b(?:find|grep|rg|ls|tree)\b/i;
+const SCRIPT_BACKUP_CONV_RE = /backup-conversations\.ts/i;
+const SCRIPT_LINT_CHECK_RE = /(?:lint|check)/i;
+const SCRIPT_CODE_FILE_RE = /\.(?:ts|js|tsx|jsx)\b/i;
+const SCRIPT_LARGE_FILE_RE = /(?:api\.ts|codemode|bundle|generated)/i;
+const CHAINED_QUALITY_SEG_RE = /(?:typecheck|tsc|lint|check|build|test)/i;
+const CHAINED_SPLIT_RE = /&&|;/;
 
 function applyMinTimeoutFloor(current: number | undefined, floor: number): number {
   if (current === 0) return 0;
@@ -66,7 +82,7 @@ function wslCommandTimeout(derived: SystemCommandDerived, baseCwd?: string): num
   }
   if (profile.isQuality) {
     payload.bypassInterceptors = true;
-    return wslQualityTimeout(cmdBasename, profile.nonInlineArgs, underlyingScript, profile.isCoverage);
+    return wslQualityTimeout(cmdBasename, profile.nonInlineArgs, underlyingScript, profile.isCoverage, false, effectiveCwd);
   }
   if (profile.isSearch) return 90000;
   return 30000;
@@ -79,25 +95,25 @@ function wslScriptTimeout(payload: ExecPayload): number {
   if (isEval && INLINE_SHELL_RE.test(codeOrScript)) return 30000;
   const interp = isEval ? (payload.interpreter ?? '').trim().toLowerCase() : '';
   const isNonShellEval = isEval && (
-    (interp.length > 0 && /^(?:bun|node|nodejs|tsx|ts-node|js|ts|python\d*(?:\.\d+)?)$/.test(path.basename(interp).replace(/\.(?:exe|cmd)$/i, '')))
+    (interp.length > 0 && SCRIPT_NON_SHELL_INTERP_RE.test(path.basename(interp).replace(SCRIPT_BIN_EXT_RE, '')))
     || (interp.length === 0 && (isJavaScriptOrTypeScriptCode(codeOrScript) || isPythonCode(codeOrScript)))
   );
-  const isKnownDeterministic = /(?:commit\.(?:ts|js)|get-git-history-json\.ts|backup-conversations\.ts)/i.test(codeOrScript);
+  const isKnownDeterministic = SCRIPT_KNOWN_DET_RE.test(codeOrScript);
   if (isNonShellEval) {
     return isKnownDeterministic ? bannerTimeout(payload, 90000, `\n   💡 AGENT INTERCEPT: Detected quality check or deterministic script in WSL2 eval payload. Auto-extending timeout to 90s...`) : 30000;
   }
-  if (!isKnownDeterministic && /(?:playwright|cypress|\be2e\b|test:e2e)/i.test(codeOrScript)) {
+  if (!isKnownDeterministic && SCRIPT_PW_E2E_RE.test(codeOrScript)) {
     return bannerTimeout(payload, 600000, `\n   💡 AGENT INTERCEPT: Detected Playwright/E2E test in WSL2 eval payload. Auto-extending timeout to 600s...`);
   }
-  const hasDockerTool = /(?:docker|docker-compose|podman)/i.test(codeOrScript);
-  if (hasDockerTool && /\bscout\b/i.test(codeOrScript)) {
+  const hasDockerTool = SCRIPT_DOCKER_BIN_RE.test(codeOrScript);
+  if (hasDockerTool && SCRIPT_DOCKER_SCOUT_RE.test(codeOrScript)) {
     return bannerTimeout(payload, 1800000, `\n   💡 AGENT INTERCEPT: Detected Docker scout in WSL2 eval payload. Auto-extending timeout to 1800s...`);
   }
-  const hasDockerLifecycle = hasDockerTool && /\b(?:build|pull|push|up|down|restart|recreate|load|save|import|export|prune)\b|Health\.Status/i.test(codeOrScript);
-  if (hasDockerLifecycle || /recreate-ecosystem/i.test(codeOrScript)) {
+  const hasDockerLifecycle = hasDockerTool && SCRIPT_DOCKER_LIFECYCLE_RE.test(codeOrScript);
+  if (hasDockerLifecycle || SCRIPT_RECREATE_ECO_RE.test(codeOrScript)) {
     return bannerTimeout(payload, 600000, `\n   💡 AGENT INTERCEPT: Detected Docker build/ecosystem orchestration in WSL2 eval payload. Auto-extending timeout to 600s...`);
   }
-  if (!isKnownDeterministic && /(?:coverage|--coverage)/i.test(codeOrScript)) {
+  if (!isKnownDeterministic && SCRIPT_COVERAGE_RE.test(codeOrScript)) {
     return bannerTimeout(payload, 300000, `\n   💡 AGENT INTERCEPT: Detected test coverage in WSL2 eval payload. Auto-extending timeout to 300s...`);
   }
   if (isEval && (codeOrScript.includes('&&') || codeOrScript.includes(';')) && isChainedQualityScript(codeOrScript)) {
@@ -106,7 +122,7 @@ function wslScriptTimeout(payload: ExecPayload): number {
   if ((isEval && HAS_QUALITY_CHECK_RE.test(codeOrScript)) || isKnownDeterministic) {
     return bannerTimeout(payload, 90000, `\n   💡 AGENT INTERCEPT: Detected quality check or deterministic script in WSL2 eval payload. Auto-extending timeout to 90s...`);
   }
-  if (/\b(?:find|grep|rg|ls|tree)\b/i.test(codeOrScript)) {
+  if (SCRIPT_SEARCH_RE.test(codeOrScript)) {
     return searchBannerTimeout(payload, 90000, `\n   💡 AGENT INTERCEPT: Detected file search across mounted filesystem in WSL2 eval payload. Auto-extending timeout to 90s...`);
   }
   return 30000;
@@ -119,24 +135,24 @@ function applyWindowsScriptTimeout(payload: ExecPayload): void {
   if (isEval && INLINE_SHELL_RE.test(codeOrScript)) return;
   const interp = isEval ? (payload.interpreter ?? '').trim().toLowerCase() : '';
   const isNonShellEval = isEval && (
-    (interp.length > 0 && /^(?:bun|node|nodejs|tsx|ts-node|js|ts|python\d*(?:\.\d+)?)$/.test(path.basename(interp).replace(/\.(?:exe|cmd)$/i, '')))
+    (interp.length > 0 && SCRIPT_NON_SHELL_INTERP_RE.test(path.basename(interp).replace(SCRIPT_BIN_EXT_RE, '')))
     || (interp.length === 0 && (isJavaScriptOrTypeScriptCode(codeOrScript) || isPythonCode(codeOrScript)))
   );
-  const isKnownDeterministic = /(?:commit\.(?:ts|js)|get-git-history-json\.ts|backup-conversations\.ts)/i.test(codeOrScript);
+  const isKnownDeterministic = SCRIPT_KNOWN_DET_RE.test(codeOrScript);
   if (!isNonShellEval) {
-    if (!isKnownDeterministic && /(?:playwright|cypress|\be2e\b|test:e2e)/i.test(codeOrScript)) {
+    if (!isKnownDeterministic && SCRIPT_PW_E2E_RE.test(codeOrScript)) {
       assignBannerTimeout(payload, 600000, `\n   💡 AGENT INTERCEPT: Detected Playwright/E2E test in Windows eval payload. Auto-extending timeout to 600s...`);
       return;
     }
-    const hasDockerTool = /(?:docker|docker-compose|podman)/i.test(codeOrScript);
+    const hasDockerTool = SCRIPT_DOCKER_BIN_RE.test(codeOrScript);
     if (
-      (hasDockerTool && (/\bscout\b/i.test(codeOrScript) || /\b(?:build|pull|push|up|down|restart|recreate|load|save|import|export|prune)\b|Health\.Status/i.test(codeOrScript))) ||
-      /recreate-ecosystem/i.test(codeOrScript)
+      (hasDockerTool && (SCRIPT_DOCKER_SCOUT_RE.test(codeOrScript) || SCRIPT_DOCKER_LIFECYCLE_RE.test(codeOrScript))) ||
+      SCRIPT_RECREATE_ECO_RE.test(codeOrScript)
     ) {
       assignBannerTimeout(payload, 600000, `\n   💡 AGENT INTERCEPT: Detected Docker build/scout or ecosystem orchestration in Windows eval payload. Auto-extending timeout to 600s...`);
       return;
     }
-    if (!isKnownDeterministic && /(?:coverage|--coverage)/i.test(codeOrScript)) {
+    if (!isKnownDeterministic && SCRIPT_COVERAGE_RE.test(codeOrScript)) {
       assignBannerTimeout(payload, 600000, `\n   💡 AGENT INTERCEPT: Detected test coverage in Windows eval payload. Auto-extending timeout to 600s...`);
       return;
     }
@@ -147,9 +163,9 @@ function applyWindowsScriptTimeout(payload: ExecPayload): void {
   }
   const hasQualityCheck = !isNonShellEval && isEval && HAS_QUALITY_CHECK_RE.test(codeOrScript);
   if (!hasQualityCheck && !isKnownDeterministic) return;
-  const isBackupConversations = /backup-conversations\.ts/i.test(codeOrScript);
-  const isFullLintOrCheck = Boolean(/(?:lint|check)/i.test(codeOrScript) && !/\.(?:ts|js|tsx|jsx)\b/i.test(codeOrScript));
-  const hasLargeFile = /(?:api\.ts|codemode|bundle|generated)/i.test(codeOrScript);
+  const isBackupConversations = SCRIPT_BACKUP_CONV_RE.test(codeOrScript);
+  const isFullLintOrCheck = Boolean(SCRIPT_LINT_CHECK_RE.test(codeOrScript) && !SCRIPT_CODE_FILE_RE.test(codeOrScript));
+  const hasLargeFile = SCRIPT_LARGE_FILE_RE.test(codeOrScript);
   const qualityTimeout = isBackupConversations ? 1500000 : ((isFullLintOrCheck || hasLargeFile) ? 600000 : 240000);
   assignBannerTimeout(payload, qualityTimeout, `\n   💡 AGENT INTERCEPT: Detected quality check or deterministic script in Windows eval payload. Auto-extending timeout to ${qualityTimeout / 1000}s...`);
 }
@@ -158,8 +174,8 @@ const HAS_QUALITY_CHECK_RE = /(?:(?:bun|pnpm|npm|yarn|npx|bunx|pnpx)\s+(?:run\s+
 
 function isChainedQualityScript(codeOrScript: string): boolean {
   let hits = 0;
-  for (const seg of codeOrScript.split(/&&|;/)) {
-    if (/(?:typecheck|tsc|lint|check|build|test)/i.test(seg)) {
+  for (const seg of codeOrScript.split(CHAINED_SPLIT_RE)) {
+    if (CHAINED_QUALITY_SEG_RE.test(seg)) {
       hits += 1;
       if (hits >= 2) return true;
     }
@@ -190,7 +206,7 @@ function applyWindowsCommandTimeout(derived: SystemCommandDerived, baseCwd?: str
     return;
   }
   if (!profile.isQuality) return;
-  const winTimeout = windowsQualityTimeout(cmdBasename, args, profile.nonInlineArgs, underlyingScript, profile.isCoverage);
+  const winTimeout = windowsQualityTimeout(cmdBasename, args, profile.nonInlineArgs, underlyingScript, profile.isCoverage, false, effectiveCwd);
   payload.timeoutMs = applyMinTimeoutFloor(payload.timeoutMs, winTimeout);
   payload.bypassInterceptors = true;
 }

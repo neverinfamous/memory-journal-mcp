@@ -258,12 +258,16 @@ export function mergeFinalEnvironment(
   const isWin = process.platform === 'win32';
   const explicitKeys = new Set<string>();
   if (payloadEnv !== undefined) {
-    for (const [k, v] of Object.entries(payloadEnv)) {
-      if (v !== undefined) explicitKeys.add(isWin ? k.toUpperCase() : k);
+    for (const k in payloadEnv) {
+      if (!Object.hasOwn(payloadEnv, k)) continue;
+      if (payloadEnv[k] !== undefined) explicitKeys.add(isWin ? k.toUpperCase() : k);
     }
   }
 
-  for (const [k, v] of Object.entries(envOverrides)) {
+  for (const k in envOverrides) {
+    if (!Object.hasOwn(envOverrides, k)) continue;
+    const v = envOverrides[k];
+    if (v === undefined) continue;
     if (Object.hasOwn(DEFAULT_ENV_VARS, k) && DEFAULT_ENV_VARS[k] === v) {
       continue;
     }

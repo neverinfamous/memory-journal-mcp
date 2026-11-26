@@ -49,6 +49,7 @@ export function findAlreadyStagedGitDeletions(
   rawPathspecs: readonly string[],
   gitOverrideFlags: readonly string[] = [],
   payloadEnv?: Record<string, string | undefined>,
+  lstatCache?: Map<string, fs.Stats | null>,
 ): Set<string> {
   const stagedDeletions = new Set<string>();
   const missingTargets: Array<{ original: string; relPosix: string }> = [];
@@ -56,7 +57,12 @@ export function findAlreadyStagedGitDeletions(
     const cleaned = rawPathspec.trim().replace(STAGED_DEL_QUOTES_RE, '');
     if (cleaned.length === 0 || cleaned === '.' || cleaned === '..' || cleaned.startsWith(':') || STAGED_DEL_GLOB_META_RE.test(cleaned)) continue;
     const absPath = path.resolve(gitCwd, cleaned);
-    if (fs.lstatSync(absPath, { throwIfNoEntry: false }) !== undefined) continue;
+    let st = lstatCache?.get(absPath);
+    if (st === undefined) {
+      st = fs.lstatSync(absPath, { throwIfNoEntry: false }) ?? null;
+      lstatCache?.set(absPath, st);
+    }
+    if (st !== null) continue;
     const rel = path.relative(gitCwd, absPath);
     if (rel === '' || rel === '.' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) continue;
     missingTargets.push({ original: rawPathspec, relPosix: rel.replace(STAGED_DEL_BSLASH_RE, '/') });
@@ -117,28 +123,33 @@ export function healGitAddStagedDeletions(
   addIdx: number,
   preGitOverrideFlags?: readonly string[],
   preCollectedPathspecs?: ReadonlyArray<{ offset: number; value: string }>,
+  lstatCache?: Map<string, fs.Stats | null>,
 ): boolean {
-  const afterAdd = ctx.args.slice(addIdx + 1);
-  const ddIdx = afterAdd.indexOf('--');
-  const preDdAdd = ddIdx === -1 ? afterAdd : afterAdd.slice(0, ddIdx);
-  if (
-    preDdAdd.some(
-      (a) =>
-        a === '--dry-run' ||
-        a === '--interactive' ||
-        a === '--patch' ||
-        a === '--edit' ||
-        SKIP_STAGED_DEL_SHORT_RE.test(a) ||
-        PATHSPEC_FROM_FILE_RE.test(a),
-    )
-  ) {
-    return false;
+  const args = ctx.args;
+  const afterLen = args.length - (addIdx + 1);
+  if (afterLen <= 0) return false;
+  for (let i = addIdx + 1; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined || a === '--') break;
+    if (!a.startsWith('-')) continue;
+    if (
+      a === '--dry-run' ||
+      a === '--interactive' ||
+      a === '--patch' ||
+      a === '--edit' ||
+      SKIP_STAGED_DEL_SHORT_RE.test(a) ||
+      PATHSPEC_FROM_FILE_RE.test(a)
+    ) {
+      return false;
+    }
   }
-  const rawCollected = preCollectedPathspecs ?? collectGitPathspecs(afterAdd);
+  const afterAdd = preCollectedPathspecs === undefined ? args.slice(addIdx + 1) : undefined;
+  const rawCollected = preCollectedPathspecs ?? collectGitPathspecs(afterAdd ?? []);
+  if (rawCollected.length === 0) return false;
   const pathSpecs = rawCollected.map(s => ({ argIndex: addIdx + 1 + s.offset, value: s.value }));
-  if (pathSpecs.length === 0) return false;
-  const gitOverrideFlags = preGitOverrideFlags ?? extractGitDirWorkTreeFlags(ctx.args.slice(0, addIdx), ctx.payload.env).flags;
-  const stagedSet = findAlreadyStagedGitDeletions(gitCwd, pathSpecs.map(s => s.value), gitOverrideFlags, ctx.payload.env);
+  const specValues = rawCollected.map(s => s.value);
+  const gitOverrideFlags = preGitOverrideFlags ?? extractGitDirWorkTreeFlags(args.slice(0, addIdx), ctx.payload.env).flags;
+  const stagedSet = findAlreadyStagedGitDeletions(gitCwd, specValues, gitOverrideFlags, ctx.payload.env, lstatCache);
   if (stagedSet.size === 0) return false;
   const stagedDeleted = pathSpecs.filter(s => stagedSet.has(s.value));
   if (pathSpecs.length > stagedDeleted.length) {

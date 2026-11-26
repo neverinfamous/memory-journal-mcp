@@ -59,26 +59,28 @@ const ANSIBLE_VAULT_PASS_FLAGS: readonly string[] = ['--vault-password-file', '-
 const ANSIBLE_REKEY_PASS_FLAGS: readonly string[] = ['--new-vault-password-file', '--new-vault-id'];
 
 function handleCloudAndPackageAuth(cmdBasename: string, baseCmd: string, args: string[], onSync?: () => void): void {
-  const ddIdx = args.indexOf('--');
-  const preDd = ddIdx === -1 ? args : args.slice(0, ddIdx);
   if (CLOUD_CLI_BASE_CMDS.has(baseCmd)) {
     const cloudPos = collectCliSubcommands(args, CLOUD_VALUE_FLAGS);
     const sub0 = cloudPos[0] ?? '';
     if (sub0 === 'login' || sub0 === 'auth:login' || CLOUD_LOGIN_PREFIX_RE.test(sub0) || (sub0 === 'auth' && cloudPos[1] === 'login')) {
       exitBlocked(`'${cmdBasename} ${sub0 || 'login'}' is highly interactive and will hang. Use API tokens via environment variables instead.`);
     }
-    if (CLOUD_INTERACTIVE_INIT_SET.has(sub0) && !preDd.includes('-y') && !preDd.includes('--yes')) {
-      if (ddIdx !== -1) args.splice(ddIdx, 0, '-y');
-      else args.push('-y');
-      onSync?.();
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: '${cmdBasename} ${sub0}' is highly interactive. Automatically injecting '-y' to prevent hanging... (Frictionless Recovery)`);
+    if (CLOUD_INTERACTIVE_INIT_SET.has(sub0)) {
+      const ddIdx = args.indexOf('--');
+      const preDd = ddIdx === -1 ? args : args.slice(0, ddIdx);
+      if (!preDd.includes('-y') && !preDd.includes('--yes')) {
+        if (ddIdx !== -1) args.splice(ddIdx, 0, '-y');
+        else args.push('-y');
+        onSync?.();
+        console.error(`\n   🛠️ AUTONOMOUS HEALING: '${cmdBasename} ${sub0}' is highly interactive. Automatically injecting '-y' to prevent hanging... (Frictionless Recovery)`);
+      }
     }
     return;
   }
 
   if (TRACKER_BASE_CMDS.has(baseCmd)) {
     const trackerPos = collectCliSubcommands(args, CLOUD_VALUE_FLAGS);
-    if ((trackerPos[0] === 'login' || trackerPos[0] === 'auth') && !hasAnyFlagOrPrefix(preDd, TRACKER_TOKEN_FLAGS)) {
+    if ((trackerPos[0] === 'login' || trackerPos[0] === 'auth') && !hasAnyFlagOrPrefix(sliceBeforeDoubleDash(args), TRACKER_TOKEN_FLAGS)) {
       exitBlocked(`'${cmdBasename} login/auth' is interactive. Blocking execution. Use '--token' to bypass.`);
     }
     return;
@@ -113,7 +115,7 @@ function handleCloudAndPackageAuth(cmdBasename: string, baseCmd: string, args: s
     const tfPos = collectCliSubcommands(args, TF_VALUE_FLAGS);
     const subCmd = tfPos[0] ?? '';
     const hasPlanFile = subCmd === 'apply' && tfPos.length > 1;
-    if (TF_APPLY_DESTROY_SET.has(subCmd) && !hasPlanFile && !preDd.includes('-auto-approve')) {
+    if (TF_APPLY_DESTROY_SET.has(subCmd) && !hasPlanFile && !sliceBeforeDoubleDash(args).includes('-auto-approve')) {
       let subIdx = -1;
       for (let k = 0; k < args.length; k++) {
         const a = args[k];
@@ -159,6 +161,7 @@ function hasPreDashHelpFlag(args: readonly string[], valueFlags: ReadonlySet<str
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined || arg === '--') break;
+    if (!arg.startsWith('-')) continue;
     if (arg === '--help' || (arg === '-h' && !isRepoHomepage)) return true;
     if (isGh) {
       const cluster = unpackGhShortCluster(arg, ghPosArgs);
@@ -169,7 +172,7 @@ function hasPreDashHelpFlag(args: readonly string[], valueFlags: ReadonlySet<str
       }
     }
     const isBoolOverlap = isGh && isGhBooleanOverlap(arg, ghPosArgs);
-    if (arg.startsWith('-') && (valueFlags.has(arg) || (isRepoHomepage && arg === '-h')) && !isBoolOverlap) i++;
+    if ((valueFlags.has(arg) || (isRepoHomepage && arg === '-h')) && !isBoolOverlap) i++;
   }
   return false;
 }
@@ -212,10 +215,15 @@ function hasPreDashGhWebFlag(args: readonly string[], posArgs: readonly string[]
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined || arg === '--') break;
-    const lowArg = arg.toLowerCase();
-    const isTruthyWebEq = (lowArg.startsWith('--web=') && lowArg !== '--web=false' && lowArg !== '--web=0')
-      || (!isRunListWorkflow && arg.startsWith('-w=') && lowArg !== '-w=false' && lowArg !== '-w=0');
-    if (arg === '--web' || isTruthyWebEq || (arg === '-w' && !isRunListWorkflow)) return true;
+    if (!arg.startsWith('-')) continue;
+    if (arg === '--web' || (arg === '-w' && !isRunListWorkflow)) return true;
+    if (arg.includes('=')) {
+      const lowArg = arg.toLowerCase();
+      if ((lowArg.startsWith('--web=') && lowArg !== '--web=false' && lowArg !== '--web=0')
+        || (!isRunListWorkflow && arg.startsWith('-w=') && lowArg !== '-w=false' && lowArg !== '-w=0')) {
+        return true;
+      }
+    }
     const next = args[i + 1] ?? '';
     const cluster = unpackGhShortCluster(arg, posArgs);
     if (cluster !== null) {
@@ -230,7 +238,71 @@ function hasPreDashGhWebFlag(args: readonly string[], posArgs: readonly string[]
       continue;
     }
     const isBoolOverlap = isGhBooleanOverlap(arg, posArgs);
-    if (arg.startsWith('-') && GH_VALUE_FLAGS.has(arg) && !isBoolOverlap) i++;
+    if (GH_VALUE_FLAGS.has(arg) && !isBoolOverlap) i++;
+  }
+  return false;
+}
+
+const GH_API_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '-X', '--method', '-H', '--header', '-f', '--raw-field', '-F', '--field',
+  '-q', '--jq', '-t', '--template', '--input', '--cache', '--hostname', '-p', '--preview',
+]);
+const GH_API_PLACEHOLDERS: ReadonlySet<string> = new Set(['owner', 'repo', 'branch']);
+
+/**
+ * [INTENT]: Windows PowerShell treats unquoted `{owner}`/`{repo}`/`{branch}` as ScriptBlocks, splitting
+ * `gh api repos/{owner}/{repo}/rulesets` into `["api", "repos/", "owner", "/", "repo", "/rulesets"]`.
+ * Reassemble those fragments transparently so standard `gh api` paths succeed without quoting friction.
+ */
+export function healFragmentedGhApiPlaceholders(args: string[], onSync?: () => void): boolean {
+  const ddIdx = args.indexOf('--');
+  const limit = ddIdx === -1 ? args.length : ddIdx;
+  let apiIdx = -1;
+  for (let i = 0; i < limit; i++) {
+    const tok = args[i];
+    if (tok === undefined) continue;
+    if (tok.startsWith('-')) {
+      if (!tok.includes('=') && GH_VALUE_FLAGS.has(tok) && i + 1 < limit) i++;
+      continue;
+    }
+    if (tok === 'api') apiIdx = i;
+    break;
+  }
+  if (apiIdx === -1) return false;
+  for (let i = apiIdx + 1; i < limit; i++) {
+    const tok = args[i];
+    if (tok === undefined) continue;
+    if (tok.startsWith('-')) {
+      if (!tok.includes('=') && GH_API_VALUE_FLAGS.has(tok) && i + 1 < limit) i++;
+      continue;
+    }
+    if (!tok.endsWith('/') || i + 1 >= limit) return false;
+    const firstPh = (args[i + 1] ?? '').trim();
+    if (!GH_API_PLACEHOLDERS.has(firstPh)) return false;
+    let merged = `${tok}{${firstPh}}`;
+    let endIdx = i + 1;
+    while (endIdx + 1 < limit) {
+      const next = args[endIdx + 1];
+      if (next === undefined) break;
+      if (next.startsWith('/') && next.endsWith('/') && endIdx + 2 < limit) {
+        const nextPh = (args[endIdx + 2] ?? '').trim();
+        if (GH_API_PLACEHOLDERS.has(nextPh)) {
+          merged += `${next}{${nextPh}}`;
+          endIdx += 2;
+          continue;
+        }
+      }
+      if ((next.startsWith('/') || next.startsWith('?')) && !next.startsWith('//')) {
+        merged += next;
+        endIdx += 1;
+      }
+      break;
+    }
+    const orig = args.slice(i, endIdx + 1).join(' ');
+    args.splice(i, endIdx - i + 1, merged);
+    onSync?.();
+    console.error(`\n   🛠️ AUTONOMOUS HEALING: Reassembling PowerShell-split 'gh api' placeholder path '${orig}' to '${merged}'... (Frictionless Recovery)`);
+    return true;
   }
   return false;
 }
@@ -250,9 +322,10 @@ export function cloudCliInterceptor({ cmdBasename, args, envOverrides, payload }
       envOverrides['NO_COLOR'] = '1';
       envOverrides['GH_PAGER'] = '';
       if (hasPreDashGhWebFlag(safeArgs, ghPosArgs)) exitBlocked(`'gh ... --web/-w' attempts to open a browser window and will hang indefinitely. Blocking execution.`);
-      const jsonChangedPos = normalizeGhJsonAndJqArgs(safeArgs, syncArgs, ghPosArgs);
-      const activePosArgs = jsonChangedPos ? collectCliSubcommands(safeArgs, GH_VALUE_FLAGS) : ghPosArgs;
-      handleGhCommandGuards(safeArgs, activePosArgs, payload.stdin, syncArgs);
+      const apiHealed = ghPosArgs[0] === 'api' && healFragmentedGhApiPlaceholders(safeArgs, syncArgs);
+      const jsonNorm = normalizeGhJsonAndJqArgs(safeArgs, syncArgs, apiHealed ? undefined : ghPosArgs);
+      const activePosArgs = (apiHealed || jsonNorm.spliced) ? collectCliSubcommands(safeArgs, GH_VALUE_FLAGS) : ghPosArgs;
+      handleGhCommandGuards(safeArgs, activePosArgs, payload.stdin, syncArgs, jsonNorm.sawJson);
     }
     return;
   }

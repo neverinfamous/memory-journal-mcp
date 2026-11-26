@@ -156,7 +156,10 @@ function isValidRegexPattern(pattern: string, pcre2 = false): boolean {
   }
 }
 
+const REGEX_SYNTAX_RISK_RE = /[()[\]{}\\?*+]/;
+
 export function healRegexPattern(pattern: string, options?: RegexSanitizeOptions): string {
+  if (!REGEX_SYNTAX_RISK_RE.test(pattern)) return pattern;
   const pcre2 = options?.pcre2 === true;
   if (isValidRegexPattern(pattern, pcre2)) {
     return escapeUnescapedLiteralBraces(pattern, pcre2);

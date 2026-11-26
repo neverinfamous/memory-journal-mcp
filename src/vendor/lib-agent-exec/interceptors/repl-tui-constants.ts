@@ -148,12 +148,12 @@ function matchSegmentHeadCmd(body: string, segStart: number, segEnd: number, mod
     wsIdx++;
   }
   const rawTok = seg.slice(0, wsIdx);
-  const rest = seg.slice(wsIdx).trim();
-  const restEmpty = rest.length === 0 || rest === "'" || rest === '"' || rest === ')';
   const cleanTok = rawTok.replace(TRAILING_CMD_DELIMS_RE, '');
   const slash = Math.max(cleanTok.lastIndexOf('/'), cleanTok.lastIndexOf('\\'));
   const base = (slash >= 0 ? cleanTok.slice(slash + 1) : cleanTok).replace(CMD_WIN_EXT_RE, '').toLowerCase();
   if (mode === 'tui') return TUI_BASE_SET.has(base) ? base : null;
+  const rest = seg.slice(wsIdx).trim();
+  const restEmpty = rest.length === 0 || rest === "'" || rest === '"' || rest === ')';
   return restEmpty && REPL_BASE_SET.has(base) ? base : null;
 }
 
@@ -173,15 +173,6 @@ export function findBlockedTuiOrReplInBody(body: string, mode: 'tui' | 'repl'): 
     segStart = i + 1;
   }
   return null;
-}
-
-export interface ShellBodyBlockRule {
-  readonly re: RegExp;
-  readonly fastRe?: RegExp;
-  readonly hint: string;
-  readonly detail?: string;
-  readonly nonWslOnly?: boolean;
-  readonly useUnwrappedDb?: boolean;
 }
 
 export const SHELL_BODY_BLOCK_RULES: readonly ShellBodyBlockRule[] = [

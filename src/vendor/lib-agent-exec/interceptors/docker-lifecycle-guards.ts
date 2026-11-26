@@ -199,7 +199,7 @@ export function splitDockerMultiTargets(args: string[], subCmd: string, ctx?: Ex
       if (expandedArgs !== null) expandedArgs.push(arg);
       continue;
     }
-    const unquoted = arg.replace(DOCKER_MULTI_TARGET_UNWRAP_RE, '$2').trim();
+    const unquoted = DOCKER_TARGET_WS_RE.test(arg) ? arg.replace(DOCKER_MULTI_TARGET_UNWRAP_RE, '$2').trim() : arg;
     if (DOCKER_TARGET_WS_RE.test(unquoted) && DOCKER_MULTI_TARGET_PARTS_RE.test(unquoted)) {
       expandedArgs ??= args.slice(0, i);
       const parts = unquoted.split(DOCKER_TARGET_SPLIT_RE).filter(Boolean);

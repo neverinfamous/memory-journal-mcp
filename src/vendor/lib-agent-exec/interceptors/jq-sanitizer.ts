@@ -87,11 +87,10 @@ function stripJqPreambleNoise(raw: string): SanitizedJqText {
   if (!JQ_PREAMBLE_FAST_RE.test(raw)) {
     return { cleaned: raw, reason: null };
   }
-  const hasTag = raw.includes('<') && ((OPEN_OUTPUT_TAG_RE.lastIndex = 0), OPEN_OUTPUT_TAG_RE.test(raw));
   if (isValidJsonOrJsonl(raw)) {
     return { cleaned: raw, reason: null };
   }
-  if (hasTag) {
+  if (raw.includes('<')) {
     OPEN_OUTPUT_TAG_RE.lastIndex = 0;
     let lowerRaw: string | undefined;
     const missingCloseTags = new Set<string>();
@@ -201,6 +200,9 @@ export function sanitizeJqInvocation(ctx: ExecutionContext, args: string[]): voi
     ((rawPayloadCwd.startsWith('/') && !JQ_MNT_WIN_RE.test(rawPayloadCwd)) || rawPayloadCwd.startsWith('~'))) {
     return;
   }
+  const finalPosIndices = posIndices ?? getPositionalArgIndices('jq', ctx.args);
+  const fileIndices = hasFilterFile ? finalPosIndices : finalPosIndices.slice(1);
+  if (fileIndices.length === 0) return;
   const normPayloadCwd = rawPayloadCwd !== undefined && process.platform === 'win32' && JQ_MNT_WIN_RE.test(rawPayloadCwd)
     ? convertToWindowsPath(rawPayloadCwd)
     : rawPayloadCwd;
@@ -208,8 +210,6 @@ export function sanitizeJqInvocation(ctx: ExecutionContext, args: string[]): voi
   const cwd = normPayloadCwd !== undefined
     ? path.resolve(normPayloadCwd)
     : (hostCtxCwd !== undefined ? path.resolve(hostCtxCwd) : process.cwd());
-  const finalPosIndices = posIndices ?? getPositionalArgIndices('jq', ctx.args);
-  const fileIndices = hasFilterFile ? finalPosIndices : finalPosIndices.slice(1);
 
   for (const argIdx of fileIndices) {
     const fileArg = ctx.args[argIdx];

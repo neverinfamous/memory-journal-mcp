@@ -107,6 +107,11 @@ function hasPositionalTargetPaths(args: readonly string[], valueFlags: ReadonlyS
 
 const EMPTY_FLAG_SET: ReadonlySet<string> = new Set();
 const MNT_DRIVE_EXACT_RE = /^\/mnt\/([a-zA-Z])(?:\/(.*))?$/i;
+const E2E_TOOL_RE = /^pretest:e2e$|^test:e2e(?::.*)?$|^test-e2e(?:-.*)?$/;
+const BUILD_TOOL_RE = /^(?:build(?::.*|-.*)?|compile)$/;
+const TYPECHECK_TOOL_RE = /^typecheck(?::.*|-.*)?$/;
+const LINT_TOOL_RE = /^lint(?::.*|-.*)?$/;
+const TEST_BENCH_TOOL_RE = /^(?:test(?::(?:coverage|unit|integration|vendor|zod|all))?|bench)$/;
 
 /** [INTENT]: Classify whether a command requires per-repo validation serialization or can run lock-free. */
 export function classifyValidationCommand(cmd: string, args: readonly string[]): ValidationClassification | null {
@@ -115,7 +120,7 @@ export function classifyValidationCommand(cmd: string, args: readonly string[]):
   const { tool, rest } = unwrapped;
   const lowerTool = tool.toLowerCase();
 
-  if (lowerTool === 'playwright' || /^pretest:e2e$|^test:e2e(?::.*)?$|^test-e2e(?:-.*)?$/.test(lowerTool)) return { kind: 'playwright', label: tool };
+  if (lowerTool === 'playwright' || E2E_TOOL_RE.test(lowerTool)) return { kind: 'playwright', label: tool };
   if (lowerTool === 'tsc') return rest.some((a) => a === '-b' || a === '--build' || a.startsWith('--build=')) ? { kind: 'build', label: 'tsc -b' } : { kind: 'typecheck', label: 'tsc' };
   if (lowerTool === 'tsup' || lowerTool === 'esbuild') return { kind: 'build', label: lowerTool };
   if (lowerTool === 'vite' || lowerTool === 'next') return rest[skipLeadingFlags(rest, 0, EMPTY_FLAG_SET)] === 'build' ? { kind: 'build', label: `${lowerTool} build` } : null;
@@ -128,10 +133,10 @@ export function classifyValidationCommand(cmd: string, args: readonly string[]):
     const targetArgs = sub === 'run' || sub === 'watch' ? rest.slice(subIdx + 1) : rest;
     return hasPositionalTargetPaths(targetArgs, TEST_VALUE_FLAGS, false) ? null : { kind: 'full-test', label: 'vitest' };
   }
-  if (/^(?:build(?::.*|-.*)?|compile)$/.test(lowerTool)) return { kind: 'build', label: tool };
-  if (/^typecheck(?::.*|-.*)?$/.test(lowerTool)) return { kind: 'typecheck', label: tool };
-  if (/^lint(?::.*|-.*)?$/.test(lowerTool)) return { kind: 'full-lint', label: tool };
-  if (/^(?:test(?::(?:coverage|unit|integration|vendor|zod|all))?|bench)$/.test(lowerTool)) return { kind: 'full-test', label: tool };
+  if (BUILD_TOOL_RE.test(lowerTool)) return { kind: 'build', label: tool };
+  if (TYPECHECK_TOOL_RE.test(lowerTool)) return { kind: 'typecheck', label: tool };
+  if (LINT_TOOL_RE.test(lowerTool)) return { kind: 'full-lint', label: tool };
+  if (TEST_BENCH_TOOL_RE.test(lowerTool)) return { kind: 'full-test', label: tool };
   if (lowerTool === 'check') return { kind: 'check', label: 'check' };
   return null;
 }

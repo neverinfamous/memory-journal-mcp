@@ -74,6 +74,13 @@ const DIR_LOWER_VALUE_FLAGS: ReadonlySet<string> = new Set(
   [...(VALUE_TAKING_FLAGS['dir'] ?? [])].map(f => f.toLowerCase()),
 );
 
+const STRIP_EDGE_QUOTES_RE = /^['"]|['"]$/g;
+const TRAIL_SEP_RE = /[\\/]+$/;
+const EVAL_PRINT_FLAG_RE = /^--(?:eval|print)(?:=|$)|^-(?:e|p|pe|ep)$/;
+const TOOL_EXT_RE = /\.(?:exe|cmd)$/i;
+const BANG_QUOTED_RE = /^['"]!/;
+const STRUCTURED_ARG_KEYS_RE = /"(?:type|command|args|interpreter|code)"\s*:/;
+
 function addSkipRange(skip: Set<number>, start: number, end: number): void {
   for (let index = start; index < end; index += 1) skip.add(index);
 }
@@ -109,7 +116,7 @@ function hasInlineEvalFlag(args: readonly string[], skip: ReadonlySet<number>, c
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') return false;
-    if (/^--(?:eval|print)(?:=|$)|^-(?:e|p|pe|ep)$/.test(a) || (checkCwd && !skip.has(i) && (a === '--cwd' || a.startsWith('--cwd=')))) return true;
+    if (EVAL_PRINT_FLAG_RE.test(a) || (checkCwd && !skip.has(i) && (a === '--cwd' || a.startsWith('--cwd=')))) return true;
     if (!a.startsWith('-') && !skip.has(i)) return false;
   }
   return false;
@@ -155,7 +162,7 @@ export function skipNodeTail(args: string[], skip: Set<number>): void {
  * [INTENT]: Mark argument indices holding values of known flags as exempt from path healing.
  */
 export function skipFlagValues(base: string, args: string[], skip: Set<number>): void {
-  const toolKey = base.replace(/\.(?:exe|cmd)$/i, '');
+  const toolKey = base.replace(TOOL_EXT_RE, '');
   const valueFlags = Object.hasOwn(VALUE_TAKING_FLAGS, toolKey)
     ? (VALUE_TAKING_FLAGS[toolKey] ?? GENERIC_VALUE_TAKING_FLAGS)
     : GENERIC_VALUE_TAKING_FLAGS;
@@ -170,14 +177,14 @@ export function skipFlagValues(base: string, args: string[], skip: Set<number>):
 }
 
 export function resolveArgForCompare(value: string, cwd: string): string {
-  const raw = value.replace(/^['"]|['"]$/g, '');
+  const raw = value.replace(STRIP_EDGE_QUOTES_RE, '');
   const norm = normalizeMntPathForHost(raw);
-  const resolved = (path.isAbsolute(norm) ? path.normalize(norm) : path.resolve(cwd, norm)).replace(/[\\/]+$/, '');
+  const resolved = (path.isAbsolute(norm) ? path.normalize(norm) : path.resolve(cwd, norm)).replace(TRAIL_SEP_RE, '');
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
-export function buildResolvedArgArray(args: readonly string[], cwd: string): string[] {
-  return args.map((a) => (a.startsWith('-') ? '' : resolveArgForCompare(a, cwd)));
+export function buildResolvedArgArray(args: readonly string[], cwd: string, skip?: ReadonlySet<number>): string[] {
+  return args.map((a, idx) => ((skip?.has(idx) === true || a.startsWith('-')) ? '' : resolveArgForCompare(a, cwd)));
 }
 
 export function buildResolvedArgCounts(resolvedArgs: readonly string[], skip?: ReadonlySet<number>): Map<string, number> {
@@ -228,7 +235,7 @@ export function applyHeal(
   preResolved?: string[],
   resolvedCounts?: Map<string, number>,
 ): ApplyHealOutcome {
-  if (healed.replace(/^['"]|['"]$/g, '').trim().length === 0) return 'blank';
+  if (healed.replace(STRIP_EDGE_QUOTES_RE, '').trim().length === 0) return 'blank';
   const nextNorm = resolveArgForCompare(healed, cwd);
   if (isDuplicateArg(args, idx, healed, cwd, skip, preResolved, resolvedCounts, nextNorm)) return 'duplicate';
   args[idx] = healed;
@@ -253,14 +260,14 @@ export function shiftSkipIndices(skip: Set<number>, afterIdx: number, delta: num
 function looksLikeStructuredArg(trimmed: string): boolean {
   if (trimmed.startsWith('{') || trimmed.startsWith('base64:') || trimmed.includes('\n')) return true;
   if ((trimmed.startsWith('"') || trimmed.startsWith("'")) && trimmed.includes('{') && trimmed.includes('}')) return true;
-  return /"(?:type|command|args|interpreter|code)"\s*:/.test(trimmed);
+  return STRUCTURED_ARG_KEYS_RE.test(trimmed);
 }
 
 export function shouldSkipArg(arg: string | undefined): boolean {
   if (arg === undefined || arg.length === 0 || arg.startsWith('-')) return true;
   const trimmed = arg.trim();
-  const unquoted = trimmed.replace(/^['"]|['"]$/g, '');
-  if (trimmed.startsWith('!') || /^['"]!/.test(trimmed)) return true;
+  const unquoted = trimmed.replace(STRIP_EDGE_QUOTES_RE, '');
+  if (trimmed.startsWith('!') || BANG_QUOTED_RE.test(trimmed)) return true;
   if (unquoted === '~' || unquoted.startsWith('~/')) return true;
   if (unquoted.startsWith('/') && !WSL_DRIVE_MNT_RE.test(unquoted)) return true;
   if (arg.includes('*') || arg.includes('?') || arg.includes('://')) return true;

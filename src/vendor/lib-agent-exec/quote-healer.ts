@@ -7,6 +7,11 @@ const SQL_SELECT_KEYWORDS = new Set([
   'SELECT', 'DISTINCT', 'ALL', 'AS', 'FROM', 'INTO', 'CASE', 'WHEN',
   'THEN', 'ELSE', 'END', 'CAST', 'NOT', 'NULL', 'AND', 'OR', 'IS', 'IN',
 ]);
+const SQL_ORDER_MODIFIERS = new Set([
+  'ASC', 'DESC', 'COLLATE', 'NULLS', 'FIRST', 'LAST', 'LIMIT', 'OFFSET', 'HAVING', 'NOCASE', 'BINARY', 'RTRIM',
+]);
+const SQLITE_CATALOG_RE = /^sqlite_(?:master|schema)$/i;
+const SQLITE_CATALOG_TYPE_EQ_RE = /^(type\s*(?:=|!=|<>)\s*)(table|index|view|trigger)$/i;
 
 type FragmentKind = 'pure-slash' | 'multi-quote' | 'escaped-paren' | 'slash-paren' | 'leading-slash' | 'internal-slash' | 'internal-close';
 
@@ -183,7 +188,7 @@ function captureInnerSplit(next: string, matchedType: FragmentKind, pattern: Reg
 }
 
 const MULTI_QUOTE_RE = /^([^\\]+)\\(.+)$/;
-const INTERNAL_CLOSE_RE = /^([^\\]+)\\(\).*|[:;,\]].*)$/;
+const INTERNAL_CLOSE_RE = /^([^\\]+)\\(\).*|[|:;,\]].*)$/;
 
 const DRIVE_SLASH_PREFIX_RE = /^[a-zA-Z]:\\/i;
 const REL_SLASH_PREFIX_RE = /^\.\.?\\/;
@@ -269,17 +274,32 @@ function isSqlLikePattern(prevUpper: string, tok: string): boolean {
   return likeOrGlob && unquoted && unbound && wildcard;
 }
 
-function healSqlToken(tokens: readonly string[], tok: string, idx: number, fromIdx: number): string {
+function healSpacedOrderOrGroupList(tok: string): string | null {
+  const parts = tok.trim().split(/\s+/);
+  if (parts.length < 2 || !parts.every((p) => isPlainSqlIdentifier(p) && !SQL_ORDER_MODIFIERS.has(p.toUpperCase()))) return null;
+  return parts.join(', ');
+}
+
+function healSqlToken(tokens: readonly string[], tok: string, idx: number, fromIdx: number, hasSqliteCatalog: boolean): string {
   if (fromIdx > 1 && idx > 0 && idx < fromIdx && /\s/.test(tok)) {
     const healed = healSpacedSelectList(tok);
     if (healed !== null) return healed;
   }
   const prevUpper = idx > 0 ? (tokens[idx - 1]?.trim().toUpperCase() ?? '') : '';
+  const prev2Upper = idx > 1 ? (tokens[idx - 2]?.trim().toUpperCase() ?? '') : '';
+  if (prevUpper === 'BY' && (prev2Upper === 'ORDER' || prev2Upper === 'GROUP') && /\s/.test(tok)) {
+    const healedOrder = healSpacedOrderOrGroupList(tok);
+    if (healedOrder !== null) return healedOrder;
+  }
   if (isSqlLikePattern(prevUpper, tok)) return `'${tok}'`;
+  if (hasSqliteCatalog) {
+    const typeEq = SQLITE_CATALOG_TYPE_EQ_RE.exec(tok);
+    if (typeEq?.[1] !== undefined && typeEq[2] !== undefined) return `${typeEq[1]}'${typeEq[2]}'`;
+  }
   return tok;
 }
 
-// [INTENT]: Restore commas collapsed by PowerShell's array operator ('name, type' -> 'name type') and single quotes stripped around SQL LIKE patterns ('%audit%' -> '%audit%').
+// [INTENT]: Restore commas collapsed by PowerShell's array operator ('name, type' -> 'name type') and single quotes stripped around SQL LIKE / sqlite_master type literals.
 function healSqlTokenList(tokens: readonly string[]): string[] {
   const firstTok = tokens[0]?.trim().toUpperCase() ?? '';
   if (!/^(?:SELECT|INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|PRAGMA|WITH|EXPLAIN)$/.test(firstTok)) {
@@ -288,7 +308,8 @@ function healSqlTokenList(tokens: readonly string[]): string[] {
   const fromIdx = firstTok === 'SELECT'
     ? tokens.findIndex((token, idx) => idx > 0 && token.trim().toUpperCase() === 'FROM')
     : -1;
-  return tokens.map((tok, idx) => healSqlToken(tokens, tok, idx, fromIdx));
+  const hasSqliteCatalog = tokens.some((token) => SQLITE_CATALOG_RE.test(token.trim()));
+  return tokens.map((tok, idx) => healSqlToken(tokens, tok, idx, fromIdx, hasSqliteCatalog));
 }
 
 function healTrailingEmptyQuoteRemnants(s: string): string {
@@ -379,8 +400,22 @@ function healBackslashFragments(currentArgs: string[], cwd?: string): void {
 }
 
 export function healFragmentedQuotes(args: string[], cwd?: string): string[] {
+  let hasQuoteStart = false;
+  let hasTrailingBackslash = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined || a.length === 0) continue;
+    const c0 = a.charCodeAt(0);
+    if (!hasQuoteStart && (c0 === 34 || c0 === 39 || (c0 === 92 && a.length > 1 && a.charCodeAt(1) === 34))) {
+      hasQuoteStart = true;
+    }
+    if (!hasTrailingBackslash && a.charCodeAt(a.length - 1) === 92) {
+      hasTrailingBackslash = true;
+    }
+    if (hasQuoteStart && hasTrailingBackslash) break;
+  }
   const currentArgs = [...args];
-  mergeSplitQuotes(currentArgs);
-  healBackslashFragments(currentArgs, cwd);
+  if (hasQuoteStart) mergeSplitQuotes(currentArgs);
+  if (hasTrailingBackslash) healBackslashFragments(currentArgs, cwd);
   return currentArgs;
 }

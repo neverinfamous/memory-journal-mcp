@@ -54,9 +54,13 @@ export interface InlineCommand {
 export function resolveOriginalCmd(payload: ExecPayload, cmd: string): string {
   if (!('command' in payload) || typeof payload.command !== 'string') return cmd;
   const cmdStr = payload.command.trim();
+  if (!cmdStr.includes(' ')) {
+    const baseLower = path.basename(cmdStr).toLowerCase();
+    return baseLower === cmd ? cmd : baseLower;
+  }
   const baseLower = path.basename(cmdStr).toLowerCase();
   if (baseLower === cmd) return cmd;
-  const firstToken = cmdStr.includes(' ') ? cmdStr.split(/\s+/)[0] : cmdStr;
+  const firstToken = cmdStr.split(/\s+/)[0];
   return path.basename(firstToken ?? cmdStr).toLowerCase();
 }
 
@@ -65,16 +69,17 @@ export function buildSystemCommandContext(ctx: ExecutionContext): SystemCommandD
   const cmd = cmdBasename.toLowerCase();
   const isCommand = payload.type === 'command';
   const payloadCmdTrim = 'command' in payload && typeof payload.command === 'string' ? payload.command.trim() : '';
-  const isIntactExecutablePath = payloadCmdTrim.length > 0
+  const hasSpace = payloadCmdTrim.includes(' ');
+  const isIntactExecutablePath = hasSpace
     && !payloadCmdTrim.toLowerCase().startsWith(`${cmd} `)
     && path.basename(payloadCmdTrim).toLowerCase() === cmd;
-  const rawCmdStr = payloadCmdTrim.includes(' ') && !isIntactExecutablePath
+  const rawCmdStr = hasSpace && !isIntactExecutablePath
     ? payloadCmdTrim
     : cmdBasename.trim();
-  const embeddedArgs = rawCmdStr.includes(' ') && !isIntactExecutablePath ? rawCmdStr.split(/\s+/).slice(1) : [];
+  const embeddedArgs = hasSpace && !isIntactExecutablePath ? rawCmdStr.split(/\s+/).slice(1) : [];
   const combinedArgs = embeddedArgs.length === 0 ? args : [...embeddedArgs, ...args];
   const hasStdin = !!payload.stdin;
-  const originalCmd = resolveOriginalCmd(payload, cmd);
+  const originalCmd = !hasSpace && payloadCmdTrim.toLowerCase() === cmd ? cmd : resolveOriginalCmd(payload, cmd);
   let cachedArgsRef = combinedArgs;
   let cachedCmdRef = cmdBasename;
   let cachedPosArgs: string[] | undefined;

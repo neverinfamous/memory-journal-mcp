@@ -110,7 +110,7 @@ const STRING_RAW_PATH_START_RE = /^(?:[a-zA-Z]:[/\\]|[/\\]|\.\.?[/\\])/;
 function tryHealStringRawAt(code: string, idx: number): { startIdx: number; endIdx: number; literal: string } | null {
   if (code[idx] !== 'S') return null;
   if (idx > 0 && PREV_IDENT_RE.test(code[idx - 1] ?? '')) return null;
-  if (code.slice(idx, idx + 10) !== 'String.raw') {
+  if (!code.startsWith('String.raw', idx)) {
     return null;
   }
   const startIdx = idx + 10;

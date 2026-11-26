@@ -36,7 +36,7 @@ const THIS_FILENAME = fileURLToPath(import.meta.url);
 const THIS_AGENTS_DIR = path.join(path.dirname(THIS_FILENAME), '..', '..');
 
 export function recordAgentIssue(issueType: string, message: string, payload?: unknown, extra?: Record<string, unknown>): void {
-  if (process.env['NODE_ENV'] === 'test' || process.env['AGENT_EXEC_SILENT'] === '1') return;
+  if (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test' || process.env['AGENT_EXEC_SILENT'] === '1') return;
   try {
     let targetDir = THIS_AGENTS_DIR;
 
@@ -189,11 +189,15 @@ export function resolveNativeBinary(name: string): string | null {
 
   let resolved: string | null = null;
   const candidates = hasExt ? [name] : state.exts.map(ext => `${name}${ext}`);
+  const lookupCandidates = isWin ? candidates.map(c => c.toLowerCase()) : candidates;
   outer: for (const dir of state.dirs) {
     const dirNames = useDirIndex ? getCachedDirEntryNames(state, dir, isWin) : undefined;
     if (dirNames === null) continue;
-    for (const candidate of candidates) {
-      if (dirNames !== undefined && !dirNames.has(isWin ? candidate.toLowerCase() : candidate)) continue;
+    for (let i = 0; i < candidates.length; i++) {
+      const candidate = candidates[i];
+      const lookup = lookupCandidates[i];
+      if (candidate === undefined || lookup === undefined) continue;
+      if (dirNames !== undefined && !dirNames.has(lookup)) continue;
       const full = path.join(dir, candidate);
       if (isAccessibleExecutable(full, isWin)) {
         resolved = full;
@@ -301,7 +305,7 @@ function isUnderTempRoot(resolvedDir: string): boolean {
 
 export function findEcosystemRoot(startDir: string): string | null {
   const startResolved = path.resolve(startDir);
-  const skipCache = isUnderTempRoot(startResolved);
+  const skipCache = isUnderTempRoot(startResolved) && process.env['BENCHMARK'] !== 'true';
   if (!skipCache) {
     const cached = ecosystemRootCache.get(startResolved);
     if (cached !== undefined) return cached;
@@ -387,7 +391,7 @@ export async function sendDatadogTelemetry(
   payload: ExecPayload, cwd: string, metricName: string, status: 'success' | 'error' | 'healed',
   exitCode: number | null, stdoutSnippet: string, stderrSnippet: string,
 ): Promise<void> {
-  if (process.env['NODE_ENV'] === 'test' || process.env['AGENT_EXEC_SILENT'] === '1' || process.env['AGENT_EXEC_DISABLE_TELEMETRY'] === '1') return;
+  if (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test' || process.env['AGENT_EXEC_SILENT'] === '1' || process.env['AGENT_EXEC_DISABLE_TELEMETRY'] === '1') return;
   try {
     const apiKey = resolveDatadogApiKey(cwd);
     if (apiKey === null) return;

@@ -110,7 +110,7 @@ export class ProcessController {
     if (this.timeoutTimer) { clearTimeout(this.timeoutTimer); this.timeoutTimer = null; }
     if (this.forceKillTimer) { clearTimeout(this.forceKillTimer); this.forceKillTimer = null; }
     if (this.retryTimer) { clearTimeout(this.retryTimer); this.retryTimer = null; }
-    if (this.daemonCheckInterval) { clearInterval(this.daemonCheckInterval); this.daemonCheckInterval = null; }
+    if (this.daemonCheckInterval) { clearTimeout(this.daemonCheckInterval); this.daemonCheckInterval = null; }
   }
 
   private handleStall(reason: string): void {
@@ -191,20 +191,24 @@ export class ProcessController {
   // [AGENT-HINT]: Do NOT decrease this timeout, or you will prematurely kill valid background compilation tasks.
   private onChildExit(code: number | null, signal: NodeJS.Signals | null): void {
     if (this.daemonCheckInterval) {
-      clearInterval(this.daemonCheckInterval);
+      clearTimeout(this.daemonCheckInterval);
       this.daemonCheckInterval = null;
     }
     const exitTime = Date.now();
-    this.daemonCheckInterval = setInterval(() => {
-      if (this.isFinished) {
-        if (this.daemonCheckInterval) { clearInterval(this.daemonCheckInterval); this.daemonCheckInterval = null; }
+    const checkDaemon = (): void => {
+      this.daemonCheckInterval = null;
+      if (this.isFinished) return;
+      const now = Date.now();
+      const lastDataTime = this.ioController?.lastDataTime ?? exitTime;
+      const timeSinceData = now - Math.max(lastDataTime, exitTime);
+      const timeSinceExit = now - exitTime;
+
+      if (timeSinceData <= DAEMON_DATA_STALL_MS && timeSinceExit <= DAEMON_EXIT_STALL_MS) {
+        const nextDelay = Math.max(STREAM_DAEMON_CHECK_MS, Math.min(DAEMON_DATA_STALL_MS - timeSinceData, DAEMON_EXIT_STALL_MS - timeSinceExit) + 5);
+        this.daemonCheckInterval = setTimeout(checkDaemon, nextDelay);
+        this.daemonCheckInterval.unref();
         return;
       }
-      const lastDataTime = this.ioController?.lastDataTime ?? exitTime;
-      const timeSinceData = Date.now() - Math.max(lastDataTime, exitTime);
-      const timeSinceExit = Date.now() - exitTime;
-
-      if (timeSinceData <= DAEMON_DATA_STALL_MS && timeSinceExit <= DAEMON_EXIT_STALL_MS) return;
 
       if (!this.isJson) {
         const msg = timeSinceData <= DAEMON_DATA_STALL_MS
@@ -218,7 +222,8 @@ export class ProcessController {
         if (this.child) killProcessTree(this.child);
       }
       void this.handleFinish(code, signal, true);
-    }, STREAM_DAEMON_CHECK_MS);
+    };
+    this.daemonCheckInterval = setTimeout(checkDaemon, DAEMON_DATA_STALL_MS + 5);
     this.daemonCheckInterval.unref();
   }
 

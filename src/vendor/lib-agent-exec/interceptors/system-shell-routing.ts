@@ -108,7 +108,10 @@ function isPosixFindSegment(head: string, segment: string): boolean {
   return /(?:^|\s)(?:-(?:name|iname|type|maxdepth|mindepth|prune|path|ipath|regex|iregex|exec|print0?|delete|mtime|size)\b|\.\.?\/?|\/)/i.test(segment);
 }
 
+const SHELL_TOOL_ALIAS_FAST_RE = /\b(?:curl|wget|invoke-webrequest|iwr|grep|egrep|fgrep|ls|dir|tree|journalctl|find)\b/i;
+
 function detectShellToolAlias(scriptContent: string): string | undefined {
+  if (!SHELL_TOOL_ALIAS_FAST_RE.test(scriptContent)) return undefined;
   const entries = extractShellCommandHeads(scriptContent);
   for (const { head, segment } of entries) {
     if (NETWORK_ALIAS_SET.has(head) || FS_SEARCH_ALIAS_SET.has(head) || FS_LIST_ALIAS_SET.has(head) || SYSTEMD_ALIAS_SET.has(head)) {
@@ -185,34 +188,40 @@ export function setCachedPayloadScriptBody(payload: ExecPayload, key: string, bo
   SCRIPT_BODY_BY_PAYLOAD.set(payload, { key, body });
 }
 
+export function readCachedScriptFile(
+  payload: Extract<ExecPayload, { type: 'script' }>,
+  baseCwd?: string,
+): string | null {
+  if (typeof payload.scriptPath !== 'string') return null;
+  if (process.platform === 'win32' && payload.scriptPath.startsWith('~')) return null;
+  const normScript = normalizeWinPathIfMnt(payload.scriptPath);
+  if (process.platform === 'win32' && normScript.startsWith('/')) return null;
+  if (process.platform === 'win32' && typeof payload.cwd === 'string' && payload.cwd.startsWith('~')) return null;
+  const normPayloadCwd = payload.cwd !== undefined && payload.cwd.length > 0 ? normalizeWinPathIfMnt(payload.cwd) : undefined;
+  if (process.platform === 'win32' && normPayloadCwd !== undefined && normPayloadCwd.startsWith('/')) return null;
+  const rawCwd = normPayloadCwd !== undefined
+    ? normPayloadCwd
+    : (baseCwd !== undefined && baseCwd.length > 0 ? normalizeWinPathIfMnt(baseCwd) : process.cwd());
+  const resolved = path.resolve(rawCwd, normScript);
+  const cached = getCachedPayloadScriptBody(payload, resolved);
+  if (cached !== undefined) return cached;
+  try {
+    const st = fs.statSync(resolved, { throwIfNoEntry: false });
+    const body = st !== undefined && st.isFile() && st.size <= 512 * 1024 ? fs.readFileSync(resolved, 'utf8') : null;
+    setCachedPayloadScriptBody(payload, resolved, body);
+    return body;
+  } catch (err: unknown) {
+    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES' && code !== 'ENAMETOOLONG' && code !== 'EINVAL') {
+      console.error(`⚠️ Shell script read warning (${resolved}): ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return null;
+  }
+}
+
 function readShellScriptContent(payload: ExecPayload, baseCwd?: string): string {
   if (payload.type === 'eval') return payload.code;
-  if (payload.type === 'script' && typeof payload.scriptPath === 'string') {
-    if (process.platform === 'win32' && payload.scriptPath.startsWith('~')) return '';
-    const normScript = normalizeWinPathIfMnt(payload.scriptPath);
-    if (process.platform === 'win32' && normScript.startsWith('/')) return '';
-    if (process.platform === 'win32' && typeof payload.cwd === 'string' && payload.cwd.startsWith('~')) return '';
-    const normPayloadCwd = payload.cwd !== undefined && payload.cwd.length > 0 ? normalizeWinPathIfMnt(payload.cwd) : undefined;
-    if (process.platform === 'win32' && normPayloadCwd !== undefined && normPayloadCwd.startsWith('/')) return '';
-    const rawCwd = normPayloadCwd !== undefined
-      ? normPayloadCwd
-      : (baseCwd !== undefined && baseCwd.length > 0 ? normalizeWinPathIfMnt(baseCwd) : process.cwd());
-    const resolved = path.resolve(rawCwd, normScript);
-    const cached = getCachedPayloadScriptBody(payload, resolved);
-    if (cached !== undefined) return cached ?? '';
-    try {
-      const st = fs.statSync(resolved, { throwIfNoEntry: false });
-      const body = st !== undefined && st.isFile() && st.size <= 512 * 1024 ? fs.readFileSync(resolved, 'utf8') : null;
-      setCachedPayloadScriptBody(payload, resolved, body);
-      return body ?? '';
-    } catch (err: unknown) {
-      const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-      if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES') {
-        console.error(`⚠️ Shell script read warning (${resolved}): ${err instanceof Error ? err.message : String(err)}`);
-      }
-      return '';
-    }
-  }
+  if (payload.type === 'script') return readCachedScriptFile(payload, baseCwd) ?? '';
   return '';
 }
 

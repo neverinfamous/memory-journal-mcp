@@ -20,6 +20,12 @@ function skipWhitespaceBackwardsIndex(source: string, idx: number): number {
   return -1;
 }
 
+const REGEX_PREV_KW_RE = /\b(?:return|throw|case|in|of|typeof|instanceof|void|delete|await|yield)$/;
+
+function isAsciiLetter(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
 function looksLikeRegexStart(source: string, index: number): boolean {
   const prevIdx = skipWhitespaceBackwardsIndex(source, index);
   const prev = prevIdx >= 0 ? (source[prevIdx] ?? '') : '';
@@ -29,7 +35,7 @@ function looksLikeRegexStart(source: string, index: number): boolean {
   }
   if (prev === '' || '(=,[!&|?:;~^*/{(\n'.includes(prev)) return true;
   const before = source.slice(Math.max(0, index - 16), index).trimEnd();
-  return /\b(?:return|throw|case|in|of|typeof|instanceof|void|delete|await|yield)$/.test(before);
+  return REGEX_PREV_KW_RE.test(before);
 }
 
 function findClosingRegexSlashEnd(source: string, index: number): { end: number; failedEol: number } {
@@ -51,7 +57,7 @@ function closeRegexLiteral(source: string, index: number): number {
   const res = findClosingRegexSlashEnd(source, index);
   if (res.end === -1) return index;
   let i = res.end + 1;
-  while (i < source.length && /[a-z]/i.test(source[i] ?? '')) i += 1;
+  while (i < source.length && isAsciiLetter(source.charCodeAt(i))) i += 1;
   return i;
 }
 
@@ -129,8 +135,8 @@ export function buildNonCodeSpans(source: string, options: NonCodeSpanOptions = 
     const ch = source[index];
     if (includeSlashComments && ch === '/' && source[index + 1] === '/') {
       const start = index;
-      index += 2;
-      while (index < source.length && source[index] !== '\n') index += 1;
+      const nlIdx = source.indexOf('\n', index + 2);
+      index = nlIdx === -1 ? source.length : nlIdx;
       spans.push({ start, end: index });
       continue;
     }
@@ -143,7 +149,8 @@ export function buildNonCodeSpans(source: string, options: NonCodeSpanOptions = 
     }
     if (includeHashComments && ch === '#' && (index === 0 || /[\s;(]/.test(source[index - 1] ?? ''))) {
       const start = index;
-      while (index < source.length && source[index] !== '\n') index += 1;
+      const nlIdx = source.indexOf('\n', index + 1);
+      index = nlIdx === -1 ? source.length : nlIdx;
       spans.push({ start, end: index });
       continue;
     }
@@ -152,7 +159,7 @@ export function buildNonCodeSpans(source: string, options: NonCodeSpanOptions = 
       const regexCheck = findClosingRegexSlashEnd(source, index + 1);
       if (regexCheck.end !== -1) {
         let end = regexCheck.end + 1;
-        while (end < source.length && /[a-z]/i.test(source[end] ?? '')) end += 1;
+        while (end < source.length && isAsciiLetter(source.charCodeAt(end))) end += 1;
         spans.push({ start, end });
         index = end;
         continue;

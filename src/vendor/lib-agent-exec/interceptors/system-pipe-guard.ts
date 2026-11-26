@@ -90,7 +90,7 @@ function isGitPatternOperand(derived: SystemCommandDerived): boolean {
 const POSIX_SHELL_CMDS = new Set(['bash', 'bash.exe', 'sh', 'sh.exe', 'zsh', 'zsh.exe']);
 
 export function blockUnsafePipes(derived: SystemCommandDerived): void {
-  const cmdLower = derived.cmdBasename.toLowerCase();
+  const cmdLower = derived.cmd;
   const isPkgMgr = PKG_MANAGER_SET.has(cmdLower);
   const pkgSubcommand = isPkgMgr ? resolvePkgDelegatedTool(derived.args) : undefined;
   const isInvokingPatternTool = pkgSubcommand !== undefined && PATTERN_TOOL_SET.has(pkgSubcommand);
@@ -111,9 +111,12 @@ export function blockUnsafePipes(derived: SystemCommandDerived): void {
 }
 
 const SHELL_SHORT_FLAG_ALPHA_RE = /^-[a-z]+$/i;
+const SHELL_OP_ANY_RE = /[|><&;]/;
+const SHELL_OP_OR_SUB_RE = /[|><&;`$]/;
 
 function argumentHasUnsafeShell(arg: string, index: number, args: string[], isShell: boolean, isPkgMgr: boolean, cmdLower: string, posixBodyIdx = -1): boolean {
   if (index === posixBodyIdx) return false;
+  if (!(isShell ? SHELL_OP_OR_SUB_RE : SHELL_OP_ANY_RE).test(arg)) return false;
   const previous = index > 0 ? args[index - 1] : undefined;
   if (previous !== undefined) {
     const prevLower = previous.toLowerCase();
@@ -130,7 +133,7 @@ function argumentHasUnsafeShell(arg: string, index: number, args: string[], isSh
   const eqIdx = arg.indexOf('=');
   if (eqIdx > 0 && TEXT_DATA_PREFIX_SET.has(arg.slice(0, eqIdx + 1).toLowerCase())) return false;
   if (isShell && (arg.includes('$(') || arg.includes('`'))) return true;
-  if (arg.includes('\\&') || arg.includes('\\|') || arg.includes('\\>') || arg.includes('\\<') || arg.includes('\\;')) return true;
+  if (arg.includes('\\') && (arg.includes('\\&') || arg.includes('\\|') || arg.includes('\\>') || arg.includes('\\<') || arg.includes('\\;'))) return true;
   return unquotedContainsOperator(arg, isShell, isPkgMgr);
 }
 

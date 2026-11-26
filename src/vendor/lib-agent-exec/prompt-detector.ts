@@ -96,6 +96,8 @@ function extractLastThreeNonEmptyLines(clean: string): string {
   return recentTail;
 }
 
+const INQUIRER_Q_RE = /(?:^|\n)[ \t]*\?[ \t]/;
+
 export function checkPrompt(tail: string): boolean {
   const clean = tail.includes('\u001b') || tail.includes('\u009b') ? stripVTControlCharacters(tail) : tail;
   const lower = extractLastThreeNonEmptyLines(clean).toLowerCase();
@@ -104,6 +106,6 @@ export function checkPrompt(tail: string): boolean {
     return false;
   }
 
-  if (lower.includes('?') && hasInquirerPromptLine(lower)) return true;
+  if (lower.includes('?') && INQUIRER_Q_RE.test(lower) && hasInquirerPromptLine(lower)) return true;
   return PROMPT_PATTERNS_DEFAULT_RE.test(lower) || PROMPT_PATTERNS_MULTILINE_RE.test(lower);
 }
