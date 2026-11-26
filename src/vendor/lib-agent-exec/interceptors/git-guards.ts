@@ -26,8 +26,13 @@ const PATCH_MODE_CMDS: ReadonlySet<string> = new Set(['add', 'checkout', 'reset'
 const NO_EDIT_BYPASS_FLAGS: ReadonlySet<string> = new Set(['--no-edit', '--no-commit', '-n', '--abort', '--continue', '--quit', '--skip']);
 
 const GIT_GLOBAL_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  '-C', '-c', '--attr-source', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env', '--super-prefix',
+  '-C', '-c', '--attr-source', '--git-dir', '--work-tree', '--namespace', '--config-env', '--super-prefix',
 ]);
+const EXEC_SUBCMD_SET: ReadonlySet<string> = new Set(['push', 'archive', 'rebase']);
+const TRANSPORT_EXTRA_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '-o', '--origin', '--server-option', '-b', '--branch', '-j', '--jobs', '--depth', '--reference', '--separate-git-dir', '--filter',
+]);
+const CLONE_INLINE_VAL_RE = /[obcj]/;
 const GIT_GUARD_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '-m', '--message', '-F', '--file', '-am', '-C', '-c', '--author', '--date',
   '--template', '--cleanup', '--trailer', '--fixup', '--squash', '--reuse-message', '--reedit-message',
@@ -200,8 +205,44 @@ function hasInteractiveFlag(args: readonly string[], expectedCmd?: string, preSu
   return hasGitSubcmdFlag(args, 'i', INTERACTIVE_FLAG_LIST, expectedCmd, preSubcmdIdx);
 }
 
+function isDangerousTransportOrExecArg(arg: string, cmd: string): boolean {
+  if (arg.startsWith('--upload-p') && ('--upload-pack'.startsWith(arg) || arg.startsWith('--upload-pack='))) return true;
+  if (arg.startsWith('--receive-p') && ('--receive-pack'.startsWith(arg) || arg.startsWith('--receive-pack='))) return true;
+  if (EXEC_SUBCMD_SET.has(cmd) && (arg === '--exec' || arg.startsWith('--exec='))) return true;
+  if (cmd === 'rebase' && !arg.startsWith('--') && arg.length > 1) {
+    return arg.includes('x');
+  }
+  if (cmd === 'clone' && !arg.startsWith('--') && arg.length > 1) {
+    const cut = arg.search(CLONE_INLINE_VAL_RE);
+    const cluster = cut === -1 ? arg : arg.slice(0, cut);
+    return cluster.includes('u');
+  }
+  return false;
+}
+
+function assertNoDangerousSubcmdExecFlags(cmd: string | undefined, args: readonly string[], preSubcmdIdx?: number): void {
+  if (cmd === undefined) return;
+  const startIdx = preSubcmdIdx !== undefined && preSubcmdIdx !== -1 ? preSubcmdIdx + 1 : findGitSubcmdFlagStart(args, cmd);
+  const booleanM = GIT_BOOLEAN_M_CMDS.has(cmd);
+  for (let i = startIdx; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined || a === '--') break;
+    if (!a.startsWith('-')) continue;
+    if (isGitGuardValueFlag(a, booleanM, cmd) || TRANSPORT_EXTRA_VALUE_FLAGS.has(a)) { i++; continue; }
+    if (isDangerousTransportOrExecArg(a, cmd)) {
+      console.error(`\n   🛠️ AUTONOMOUS HEALING: Blocked unsafe git '${cmd}' command-execution option '${a}'.`);
+      process.exit(1);
+    }
+    if (!a.startsWith('--')) {
+      const valRe = booleanM ? INLINE_F_RE : (INLINE_VAL_RE_BY_CMD.get(cmd) ?? (cmd === 'clone' ? CLONE_INLINE_VAL_RE : INLINE_DEFAULT_MF_RE));
+      if (a.search(valRe) === a.length - 1) i++;
+    }
+  }
+}
+
 export function applyEarlyGitGuards(scope: GitScope): boolean {
   const { cmd, subcmdIdx, args, ctx, targetCwd, rawCwd, explicitCwd } = scope;
+  assertNoDangerousSubcmdExecFlags(cmd, args, subcmdIdx);
   if (cmd === 'difftool' || cmd === 'mergetool') {
     console.error(`\n   💡 AGENT HINT: 'git ${cmd}' launches interactive UI tools and will hang.\n${AUTONOMOUS_HEALING_MSG}`);
     console.error(`   Because 'agent-exec.ts' is non-interactive, this will hang indefinitely.`);

@@ -181,7 +181,6 @@ function healSwappedExtension(args: string[], index: number, arg: string, resolv
   for (let i = 0; i < alts.length; i++) {
     const altExt = alts[i];
     if (altExt === undefined) continue;
-    if (i === 1 && cache !== undefined) cachedDirentMap(path.dirname(resolved), cache);
     const candidate = stem + altExt;
     if (!isFilePath(candidate, cache)) continue;
     const healedArg = formatHealedPath(arg, candidate, cwd, isWslPath);
@@ -291,6 +290,7 @@ function healFileToolArgs(args: string[], base: string, cwd: string, skip: Set<n
         continue;
       }
     }
+    cachedDirentMap(path.dirname(resolved), probeCache);
     const modularResult = healModularDirectory(args, base, index, arg, rawPath, isWslPath, cwd, skip, syncArgs, duplicateIndices, probeCache, rArgs, grepHasRecurse, rCounts);
     if (modularResult.handled) {
       if (modularResult.needsRecurse) pendingGrepRecurse = true;

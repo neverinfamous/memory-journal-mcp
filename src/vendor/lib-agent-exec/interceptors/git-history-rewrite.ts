@@ -195,6 +195,7 @@ function applyHistoryLimit(ctx: ExecutionContext, args: string[], cmd: string, s
   for (let i = startIdx; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined || arg === '--') break;
+    if (!arg.startsWith('-')) continue;
     if (arg === '-n' || arg === '--max-count') {
       const next = args[i + 1];
       if (next !== undefined && GIT_DIGITS_RE.test(next)) { limit = next; hasExplicitLimit = true; i += 1; }

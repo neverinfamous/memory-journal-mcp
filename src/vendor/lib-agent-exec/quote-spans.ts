@@ -113,8 +113,17 @@ function stepTemplateExpr(
 }
 
 function closeTemplateLiteral(source: string, index: number, options: NonCodeSpanOptions): number {
-  const stack: TemplateFrame[] = [{ kind: 'template' }];
   let i = index;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === '\\') { i += 2; continue; }
+    if (ch === '`') return i + 1;
+    if (ch === '$' && source[i + 1] === '{') break;
+    i += 1;
+  }
+  if (i >= source.length) return i;
+  const stack: TemplateFrame[] = [{ kind: 'template' }, { kind: 'expr', depth: 1 }];
+  i += 2;
   while (i < source.length && stack.length > 0) {
     const top = stack[stack.length - 1];
     if (top === undefined) break;
@@ -265,14 +274,47 @@ export function createCodeScanState(): CodeScanState {
   };
 }
 
+function skipQuotedEnd(code: string, start: number, quote: string): number {
+  let j = start;
+  while (j < code.length) {
+    const c = code[j];
+    if (c === '\\') { j += 2; continue; }
+    if (c === quote) return j;
+    j += 1;
+  }
+  return code.length - 1;
+}
+
+function skipBacktickEnd(code: string, start: number, state: CodeScanState): number {
+  let j = start;
+  while (j < code.length) {
+    const c = code[j];
+    if (c === '\\') { j += 2; continue; }
+    if (c === '$' && code[j + 1] === '{') {
+      state.inBacktick = false;
+      state.templateExprDepths.push(1);
+      return j + 1;
+    }
+    if (c === '`') { state.inBacktick = false; return j; }
+    j += 1;
+  }
+  return code.length - 1;
+}
+
 // [INTENT]: Shared single-character string/comment/regex/template-expr scanner so nested heuristics skip literals and comments.
 export function stepCodeScanState(code: string, i: number, state: CodeScanState): number | null {
   const ch = code[i];
   const next = code[i + 1];
-  if (state.inLineComment) { if (ch === '\n') state.inLineComment = false; return i; }
+  if (state.inLineComment) {
+    state.inLineComment = false;
+    const nl = code.indexOf('\n', i);
+    return nl === -1 ? code.length - 1 : nl;
+  }
   if (state.inBlockComment) {
-    if (ch === '*' && next === '/') { state.inBlockComment = false; return i + 1; }
-    return i;
+    const close = code.indexOf('*/', i);
+    if (close === -1) return code.length - 1;
+    state.inBlockComment = false;
+    return close + 1;
   }
   if (state.inRegex) {
     if (ch === '\\') return i + 1;
@@ -282,26 +324,9 @@ export function stepCodeScanState(code: string, i: number, state: CodeScanState)
     if (ch === '/' && !state.inRegexClass) { state.inRegex = false; return i; }
     return i;
   }
-  if (state.inSingle) {
-    if (ch === '\\') return i + 1;
-    if (ch === "'") state.inSingle = false;
-    return i;
-  }
-  if (state.inDouble) {
-    if (ch === '\\') return i + 1;
-    if (ch === '"') state.inDouble = false;
-    return i;
-  }
-  if (state.inBacktick) {
-    if (ch === '\\') return i + 1;
-    if (ch === '$' && next === '{') {
-      state.inBacktick = false;
-      state.templateExprDepths.push(1);
-      return i + 1;
-    }
-    if (ch === '`') state.inBacktick = false;
-    return i;
-  }
+  if (state.inSingle) { state.inSingle = false; return skipQuotedEnd(code, i, "'"); }
+  if (state.inDouble) { state.inDouble = false; return skipQuotedEnd(code, i, '"'); }
+  if (state.inBacktick) return skipBacktickEnd(code, i, state);
   if (state.templateExprDepths.length > 0) {
     if (ch === '{') {
       const topIdx = state.templateExprDepths.length - 1;
@@ -310,21 +335,26 @@ export function stepCodeScanState(code: string, i: number, state: CodeScanState)
       const top = (state.templateExprDepths[state.templateExprDepths.length - 1] ?? 1) - 1;
       if (top <= 0) {
         state.templateExprDepths.pop();
-        state.inBacktick = true;
-        return i;
+        return skipBacktickEnd(code, i + 1, state);
       }
       state.templateExprDepths[state.templateExprDepths.length - 1] = top;
     }
   }
-  if (ch === '/' && next === '/') { state.inLineComment = true; return i + 1; }
-  if (ch === '/' && next === '*') { state.inBlockComment = true; return i + 1; }
+  if (ch === '/' && next === '/') {
+    const nl = code.indexOf('\n', i + 2);
+    return nl === -1 ? code.length - 1 : nl;
+  }
+  if (ch === '/' && next === '*') {
+    const close = code.indexOf('*/', i + 2);
+    if (close === -1) { state.inBlockComment = true; return code.length - 1; }
+    return close + 1;
+  }
   if (ch === '/' && i > state.failedRegexEolOffset && looksLikeRegexStart(code, i)) {
     const regexCheck = findClosingRegexSlashEnd(code, i + 1);
     if (regexCheck.end !== -1) return regexCheck.end;
     state.failedRegexEolOffset = regexCheck.failedEol;
   }
-  if (ch === "'") { state.inSingle = true; return i; }
-  if (ch === '"') { state.inDouble = true; return i; }
-  if (ch === '`') { state.inBacktick = true; return i; }
+  if (ch === "'" || ch === '"') return skipQuotedEnd(code, i + 1, ch);
+  if (ch === '`') { state.inBacktick = true; return skipBacktickEnd(code, i + 1, state); }
   return null;
 }

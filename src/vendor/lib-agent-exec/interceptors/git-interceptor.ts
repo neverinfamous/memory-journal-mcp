@@ -11,7 +11,6 @@ const GIT_VALUE_FLAGS = new Set([
   '--git-dir',
   '--work-tree',
   '--namespace',
-  '--exec-path',
   '--config-env',
   '--super-prefix',
 ]);
@@ -36,12 +35,61 @@ function isLongValueFlagPrefix(arg: string, longFlags: readonly string[]): boole
 }
 
 const SUBCMD_SHORT_VALUE_CLUSTER_RE = /^-[a-zA-Z]*[mFCctU]$/;
-const DANGEROUS_GIT_CONFIG_RE = /^(?:alias\.|core\.hookspath$|core\.fsmonitor$|core\.sshcommand$|core\.gitproxy$|core\.alternaterefscommand$|core\.askpass$|core\.editor$|sequence\.editor$|credential\.(?:.+\.)?helper$|core\.pager$|pager\.|diff\.external$|diff\..+\.(?:command|textconv)$|merge\..+\.driver$|uploadpack\.|remote\..+\.(?:uploadpack|receivepack)$|protocol\.ext\.allow$|include\.path$|includeif\..+\.path$|filter\..+\.(?:clean|smudge|process)$|gpg\.(?:.+\.)?program$)/i;
+const DANGEROUS_CORE_CONFIG_NAMES: ReadonlySet<string> = new Set([
+  'hookspath', 'fsmonitor', 'sshcommand', 'gitproxy',
+  'alternaterefscommand', 'askpass', 'editor', 'pager',
+]);
 
 function stripWrappingQuotes(token: string): string {
   return (token.startsWith('"') && token.endsWith('"') && token.length >= 2) || (token.startsWith("'") && token.endsWith("'") && token.length >= 2)
     ? token.slice(1, -1)
     : token;
+}
+
+function findConfigEqualsIndex(val: string): number {
+  let inQuotes = false;
+  for (let i = 0; i < val.length; i++) {
+    const ch = val[i];
+    if (ch === '\\' && inQuotes) { i += 1; continue; }
+    if (ch === '"') inQuotes = !inQuotes;
+    else if (ch === '=' && !inQuotes) return i;
+  }
+  return -1;
+}
+
+function isDangerousGitConfigKey(rawKey: string): boolean {
+  if (rawKey.includes('\0') || rawKey.includes('\r') || rawKey.includes('\n')) return true;
+  const firstDot = rawKey.indexOf('.');
+  const lastDot = rawKey.lastIndexOf('.');
+  if (firstDot <= 0 || lastDot === rawKey.length - 1) return false;
+  const section = rawKey.slice(0, firstDot).trim().toLowerCase();
+  const name = rawKey.slice(lastDot + 1).trim().toLowerCase();
+  const hasSub = lastDot > firstDot;
+  const sub = hasSub ? stripWrappingQuotes(rawKey.slice(firstDot + 1, lastDot).trim()).toLowerCase() : '';
+  if (section === 'alias' || section === 'pager' || section === 'uploadpack' || section === 'receivepack') return true;
+  if (section === 'core') return DANGEROUS_CORE_CONFIG_NAMES.has(name);
+  if (section === 'sequence') return name === 'editor';
+  if (section === 'credential') return name === 'helper';
+  if (section === 'gpg') return name === 'program';
+  if (section === 'include') return name === 'path';
+  if (section === 'includeif') return hasSub && name === 'path';
+  if (section === 'diff') return name === 'external' || (hasSub && (name === 'command' || name === 'textconv'));
+  if (section === 'merge') return hasSub && name === 'driver';
+  if (section === 'remote') return hasSub && (name === 'uploadpack' || name === 'receivepack' || name === 'proxycommand' || name === 'vcs');
+  if (section === 'filter') return hasSub && (name === 'clean' || name === 'smudge' || name === 'process');
+  if (section === 'protocol') return name === 'allow' && (!hasSub || sub === 'ext');
+  return false;
+}
+
+function hasAnyNonFlagGitToken(args: readonly string[], skipIdx: number): boolean {
+  for (let i = 0; i < args.length; i++) {
+    if (i === skipIdx) continue;
+    const tok = stripWrappingQuotes(args[i] ?? '');
+    if (tok === '--') return i + 1 < args.length;
+    if (tok === '-C' || GIT_VALUE_FLAGS.has(tok)) { i += 1; continue; }
+    if (tok.length > 0 && !tok.startsWith('-')) return true;
+  }
+  return false;
 }
 
 function assertNoDangerousGitConfig(args: readonly string[]): void {
@@ -50,6 +98,10 @@ function assertNoDangerousGitConfig(args: readonly string[]): void {
     if (rawTok === undefined) continue;
     const a = stripWrappingQuotes(rawTok);
     if (a === '--') break;
+    if (a.startsWith('--exec-path=') || (a === '--exec-path' && hasAnyNonFlagGitToken(args, i))) {
+      console.error(`\n   🛠️ AUTONOMOUS HEALING: Blocked unsafe git '${a}' binary-directory override.`);
+      process.exit(1);
+    }
     let configVal: string | undefined;
     if (a === '-c' || a === '--config-env') {
       configVal = args[i + 1];
@@ -66,10 +118,11 @@ function assertNoDangerousGitConfig(args: readonly string[]): void {
     }
     if (configVal !== undefined) {
       const strippedVal = stripWrappingQuotes(configVal);
-      const eqIdx = strippedVal.indexOf('=');
+      const eqIdx = findConfigEqualsIndex(strippedVal);
       const rawKey = stripWrappingQuotes((eqIdx === -1 ? strippedVal : strippedVal.slice(0, eqIdx)).trim());
-      if (DANGEROUS_GIT_CONFIG_RE.test(rawKey)) {
-        console.error(`\n   🛠️ AUTONOMOUS HEALING: Blocked unsafe inline git config '-c ${rawKey}' (cannot override aliases, hooks, fsmonitor, sshCommand, or credential helpers).`);
+      if (isDangerousGitConfigKey(rawKey)) {
+        const safeLabel = rawKey.replace(/[\0\r\n]+/g, ' ');
+        console.error(`\n   🛠️ AUTONOMOUS HEALING: Blocked unsafe inline git config '-c ${safeLabel}' (cannot override aliases, hooks, fsmonitor, sshCommand, or credential helpers).`);
         process.exit(1);
       }
     }
@@ -192,10 +245,9 @@ export function gitInterceptor(ctx: ExecutionContext): void {
   const isPosixWslCwd = payload.target === 'wsl2'
     && typeof ctx.payload.cwd === 'string'
     && (ctx.payload.cwd.startsWith('/') || ctx.payload.cwd.startsWith('~'));
-  const fallbackCwd = typeof ctx.cwd === 'string' && ctx.cwd.length > 0 ? path.resolve(ctx.cwd) : process.cwd();
   const rawCwd = isPosixWslCwd && ctx.payload.cwd !== undefined
     ? ctx.payload.cwd
-    : (ctx.payload.cwd ? path.resolve(ctx.payload.cwd) : fallbackCwd);
+    : (ctx.payload.cwd ? path.resolve(ctx.payload.cwd) : (typeof ctx.cwd === 'string' && ctx.cwd.length > 0 ? path.resolve(ctx.cwd) : process.cwd()));
   const { targetCwd, explicitCwd } = applyGitCFlags(args, rawCwd, payload.target === 'wsl2');
 
   if (explicitCwd !== undefined) {

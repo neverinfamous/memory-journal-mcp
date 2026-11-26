@@ -98,11 +98,23 @@ function decodeSingleQuotedInterior(raw: string): string {
   });
 }
 
+const SINGLE_OR_DOUBLE_QUOTED_RE = /"([^"\\]*(?:\\.[^"\\]*)*)"|'([^'\\]*(?:\\.[^'\\]*)*)'/g;
+
+function needsJsonStringifyEscape(sq: string): boolean {
+  for (let i = 0; i < sq.length; i++) {
+    const code = sq.charCodeAt(i);
+    if (code < 32 || code === 34 || code === 92) return true;
+  }
+  return false;
+}
+
 function convertSingleQuotedTokens(source: string, stripCommas = true): string {
   if (!source.includes("'")) return stripCommas ? stripTrailingCommasOutsideStrings(source) : source;
-  const replaced = source.replace(/"([^"\\]*(?:\\.[^"\\]*)*)"|'([^'\\]*(?:\\.[^'\\]*)*)'/g, (match: string, _dq: string | undefined, sq: string | undefined) => (
-    sq === undefined ? match : JSON.stringify(decodeSingleQuotedInterior(sq))
-  ));
+  const replaced = source.replace(SINGLE_OR_DOUBLE_QUOTED_RE, (match: string, _dq: string | undefined, sq: string | undefined) => {
+    if (sq === undefined) return match;
+    if (!needsJsonStringifyEscape(sq)) return `"${sq}"`;
+    return JSON.stringify(sq.includes('\\') ? decodeSingleQuotedInterior(sq) : sq);
+  });
   return stripCommas ? stripTrailingCommasOutsideStrings(replaced) : replaced;
 }
 
@@ -199,9 +211,40 @@ function tryHealTemplateBackticks(trimmed: string): unknown {
 
 const SINGLE_QUOTED_KEY_RE = /\{[ \t\r\n]*'/;
 
+function looksLikeJsonObjectStart(trimmed: string): boolean {
+  if (trimmed.charCodeAt(0) !== 123) return false;
+  for (let i = 1; i < trimmed.length; i++) {
+    const code = trimmed.charCodeAt(i);
+    if (code === 32 || code === 9 || code === 10 || code === 13) continue;
+    return code === 34 || code === 125;
+  }
+  return false;
+}
+
+function hasUnquotedInvalidJsonValueStart(source: string): boolean {
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === '"' || ch === "'") {
+      i = skipQuotedString(source, i, ch);
+      continue;
+    }
+    if (ch !== ':') continue;
+    let j = i + 1;
+    while (j < source.length) {
+      const c = source.charCodeAt(j);
+      if (c === 32 || c === 9 || c === 10 || c === 13) { j++; continue; }
+      const valid = c === 34 || c === 123 || c === 91 || c === 45 || (c >= 48 && c <= 57) || c === 116 || c === 102 || c === 110;
+      if (!valid) return true;
+      break;
+    }
+    if (j >= source.length) return true;
+  }
+  return false;
+}
+
 export function tryHealJsonPayload(rawJson: string, depth = 0): unknown {
   const trimmed = stripMarkdownFence(rawJson.trim());
-  let value = trimmed.charCodeAt(0) === 123 ? tryParse(trimmed) : undefined;
+  let value = looksLikeJsonObjectStart(trimmed) ? tryParse(trimmed) : undefined;
   if (typeof value === 'object' && value !== null && !Array.isArray(value)) return value;
 
   value = tryStripOuterQuotes(trimmed, depth);
@@ -226,7 +269,7 @@ export function tryHealJsonPayload(rawJson: string, depth = 0): unknown {
   }
 
   const keyQuoted = quoteUnquotedObjectKeys(commaStripped);
-  if (keyQuoted !== commaStripped) {
+  if (keyQuoted !== commaStripped && !hasUnquotedInvalidJsonValueStart(keyQuoted)) {
     value = tryParse(keyQuoted);
     if (typeof value === 'object' && value !== null && !Array.isArray(value)) return value;
   }

@@ -169,7 +169,8 @@ export function skipFlagValues(base: string, args: string[], skip: Set<number>):
   for (let index = 0; index < args.length - 1; index += 1) {
     const flag = args[index];
     if (flag === '--') break;
-    if (flag !== undefined && (inspectCombinedShortFlag(toolKey, flag, valueFlags).takesSeparateValue || (toolKey === 'dir' && DIR_LOWER_VALUE_FLAGS.has(flag.toLowerCase())))) {
+    if (flag === undefined || !flag.startsWith('-')) continue;
+    if (inspectCombinedShortFlag(toolKey, flag, valueFlags).takesSeparateValue || (toolKey === 'dir' && DIR_LOWER_VALUE_FLAGS.has(flag.toLowerCase()))) {
       skip.add(index + 1);
       index += 1;
     }
@@ -279,6 +280,7 @@ export function hasGrepRecurse(args: readonly string[]): boolean {
   for (let i = 0; i < args.length; i++) {
     const item = args[i];
     if (item === undefined || item === '--') break;
+    if (!item.startsWith('-')) continue;
     if (item === '-r' || item === '-R' || item === '--recursive') return true;
     const info = inspectCombinedShortFlag('grep', item, valueFlags);
     if (info.shortPrefix.length > 1 && (info.shortPrefix.includes('r') || info.shortPrefix.includes('R'))) return true;

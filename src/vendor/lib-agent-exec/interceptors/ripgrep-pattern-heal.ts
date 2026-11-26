@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { RG_VALUE_FLAGS as RG_VALUE_FLAGS_LIST, convertToWindowsPath, extractLeadingShortFlags } from '../command-utils.js';
 import { type ExecutionContext } from './types.js';
-import { KNOWN_POSIX_ROOT_DIRS_REGEX, hasBackslashRegexEscape, hasUnambiguousRegexMeta, hasUnmistakableStructuredPathPrefix, hasUriOrNonDriveColon, isGlobPathArg, isLikelyDirectoryArg, isSecondExistingTargetOnly, statPathKindOnDisk } from './search-path-utils.js';
+import { KNOWN_POSIX_ROOT_DIRS_REGEX, hasBackslashRegexEscape, hasUnambiguousRegexMeta, hasUnmistakableStructuredPathPrefix, hasUriOrNonDriveColon, isGlobPathArg, isLikelyDirectoryArg, isObviousDirectoryArg, isSecondExistingTargetOnly, statPathKindOnDisk } from './search-path-utils.js';
 
 const RG_VALUE_FLAGS = new Set<string>(RG_VALUE_FLAGS_LIST);
 
@@ -123,8 +123,8 @@ export function readRipgrepSearchFlags(ctx: ExecutionContext): RipgrepSearchFlag
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined) continue;
-    if (!seenDoubleDash) {
-      if (arg === '--') { seenDoubleDash = true; continue; }
+    if (!seenDoubleDash && arg === '--') { seenDoubleDash = true; continue; }
+    if (!seenDoubleDash && arg.startsWith('-')) {
       if (RG_META_FLAGS.has(arg)) hasHelpOrVersion = true;
       if (arg === '--files') hasFiles = true;
       const shortKind = getRgCombinedShortKind(arg);
@@ -138,9 +138,8 @@ export function readRipgrepSearchFlags(ctx: ExecutionContext): RipgrepSearchFlag
       if (isRgSeparateValueFlag(arg)) {
         if ((isSeparateE || (shortKind.isPattern && !isFileFlag && arg.endsWith('e'))) && firstEValIdx === -1 && i + 1 < args.length) firstEValIdx = i + 1;
         i++;
-        continue;
       }
-      if (arg.startsWith('-')) continue;
+      continue;
     }
     if (firstPositionalIdx === -1) firstPositionalIdx = i;
     positionalArgs.push(arg);
@@ -230,7 +229,7 @@ function swapRipgrepReversedArgs(
   const second = positionalArgs[1];
   if (first === undefined || second === undefined) return positionalArgs;
   const cwd = resolveCtxCwd(ctx);
-  if (!isLikelyDirectoryArg(first, cwd, kindCache) || isLikelyDirectoryArg(second, cwd, kindCache)) return positionalArgs;
+  if (isObviousDirectoryArg(second) || !isLikelyDirectoryArg(first, cwd, kindCache) || isLikelyDirectoryArg(second, cwd, kindCache)) return positionalArgs;
   if (isSecondExistingTargetOnly(first, second, cwd, kindCache)) return positionalArgs;
   const posIndices = collectRgPositionalIndices(ctx.args);
   const idx0 = posIndices[0];

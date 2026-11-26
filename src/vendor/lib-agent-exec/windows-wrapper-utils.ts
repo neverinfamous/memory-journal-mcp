@@ -270,11 +270,12 @@ export function handleWindowsUnixCommandWrappers(
   payload: ExecPayload,
   baseCwd?: string,
 ): { cmd: string; args: string[] } {
-  const findAdjusted = rewriteWindowsFindWrapper(cmd, args, payload);
-  const resolvedCmd = findAdjusted.cmd;
-  let resolvedArgs = findAdjusted.args;
+  const initialBase = path.basename(cmd).toLowerCase().replace(/\.exe$/, '');
+  const findAdjusted = initialBase === 'find' ? rewriteWindowsFindWrapper(cmd, args, payload) : null;
+  const resolvedCmd = findAdjusted !== null ? findAdjusted.cmd : cmd;
+  let resolvedArgs = findAdjusted !== null ? findAdjusted.args : args;
 
-  const cmdBasenameForGlob = path.basename(resolvedCmd).toLowerCase().replace(/\.exe$/, '');
+  const cmdBasenameForGlob = findAdjusted !== null ? path.basename(resolvedCmd).toLowerCase().replace(/\.exe$/, '') : initialBase;
   if (!UNIX_GLOB_UTILS.has(cmdBasenameForGlob)) return { cmd: resolvedCmd, args: resolvedArgs };
   if (!resolvedArgs.some((a) => a.includes('*') || a.includes('?'))) return { cmd: resolvedCmd, args: resolvedArgs };
 

@@ -283,6 +283,9 @@ const LONG_FLAG_WITH_VALUE: CombinedShortFlagInfo = Object.freeze({
   hasAttachedValue: false,
 });
 
+const TWO_CHAR_SHORT_FLAG_CACHE = new Map<string, CombinedShortFlagInfo>();
+const MAX_SHORT_FLAG_CACHE_SIZE = 256;
+
 /** Inspect whether a combined short-flag token consumes a separate next arg or carries an attached operand. */
 export function inspectCombinedShortFlag(
   base: string,
@@ -295,7 +298,15 @@ export function inspectCombinedShortFlag(
   }
   if (arg.length === 2) {
     const exactMatch = hasFlagValueEntry(valueFlags, arg);
-    return { shortPrefix: arg, tailChar: arg[1] ?? '', takesSeparateValue: exactMatch, hasAttachedValue: false };
+    const cacheKey = `${arg}\0${exactMatch ? '1' : '0'}`;
+    let cached = TWO_CHAR_SHORT_FLAG_CACHE.get(cacheKey);
+    if (cached === undefined) {
+      cached = Object.freeze({ shortPrefix: arg, tailChar: arg[1] ?? '', takesSeparateValue: exactMatch, hasAttachedValue: false });
+      if (TWO_CHAR_SHORT_FLAG_CACHE.size < MAX_SHORT_FLAG_CACHE_SIZE) {
+        TWO_CHAR_SHORT_FLAG_CACHE.set(cacheKey, cached);
+      }
+    }
+    return cached;
   }
   const shortPrefix = extractLeadingShortFlags(base, arg);
   const tailChar = shortPrefix.length > 1 ? (shortPrefix[shortPrefix.length - 1] ?? '') : '';

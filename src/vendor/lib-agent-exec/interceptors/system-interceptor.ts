@@ -63,7 +63,7 @@ export function systemInterceptor(ctx: ExecutionContext): void {
   healPathHallucinations(ctx);
   syncDerivedArgs(ctx, derived, syncState);
 
-  runMutatingInterceptors(ctx, { cmd: derived.cmd, cmdBasename: derived.cmdBasename, args: derived.args });
+  runMutatingInterceptors(ctx, derived);
   syncDerivedArgs(ctx, derived, syncState);
 
   runSystemCommandArms(ctx, derived);
@@ -74,17 +74,6 @@ export function systemInterceptor(ctx: ExecutionContext): void {
   const inline = derived.isCommand && SHELL_NAME_SET.has(derived.originalCmd)
     ? resolveInlineCommand(derived.args, derived.cmdBasename)
     : NO_INLINE_COMMAND;
-  runStructuralInterceptors(ctx, {
-    cmd: derived.cmd,
-    cmdBasename: derived.cmdBasename,
-    originalCmd: derived.originalCmd,
-    args: derived.args,
-    isCommand: derived.isCommand,
-    hasInlineCmd: inline.hasInlineCmd,
-    inlineFlag: inline.inlineFlag,
-    innerCmdStr: inline.innerCmdStr,
-    get positionalArgs() { return derived.positionalArgs; },
-    hasStdin: derived.hasStdin,
-  });
+  runStructuralInterceptors(ctx, derived, inline);
   rewriteInlineInterpreterScripts(ctx, derived.isCommand, derived.originalCmd);
 }

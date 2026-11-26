@@ -128,7 +128,6 @@ function healEvalSwappedExtension(ctx: EvalPathContext): string | null {
     return toWslOrDisplay(stem + firstAlt, clean.slice(0, -baseExt.length) + firstAlt, ctx, clean);
   }
   if (alts.length <= 1) return null;
-  cachedDirentMap(path.dirname(ctx.resolvedPath), ctx.cache);
   for (let i = 1; i < alts.length; i++) {
     const altExt = alts[i];
     if (altExt === undefined) continue;
@@ -184,6 +183,7 @@ export function healSingleEvalPathResult(filePath: string, allowDirs: boolean, c
   if (existing !== undefined) {
     return existing === null ? null : { healed: existing, normalizedOnly: true };
   }
+  cachedDirentMap(path.dirname(ctx.resolvedPath), cache);
   const healed = healEvalBarrel(ctx)
     ?? healEvalAddedExtension(ctx)
     ?? healEvalSwappedExtension(ctx)

@@ -274,10 +274,13 @@ export class IOController {
       this.consumeCompletedEnvelopeLines(this.pendingStdout.slice(0, lastNl), clearLastEnvelope, outParts);
       this.pendingStdout = this.pendingStdout.slice(lastNl + 1);
     }
-    if (this.pendingStdout.length > 0 && !this.pendingStdout.trimStart().startsWith('{')) {
-      if (this.pendingStdout.trim().length > 0) clearLastEnvelope();
-      outParts.push(this.pendingStdout);
-      this.pendingStdout = '';
+    if (this.pendingStdout.length > 0) {
+      const firstCh = this.firstNonWhitespaceCharCode(this.pendingStdout);
+      if (firstCh !== 123) {
+        if (firstCh !== -1) clearLastEnvelope();
+        outParts.push(this.pendingStdout);
+        this.pendingStdout = '';
+      }
     }
     return outParts.join('');
   }
@@ -312,6 +315,14 @@ export class IOController {
     const exceededLimit = outLen > outMax ? outMax : (errLen > errMax ? errMax : ((outLen + errLen) > combinedMax ? combinedMax : undefined));
     if (exceededLimit !== undefined) { this.aborted = true; this.onMaxBuffer(`Output exceeded maxBuffer of ${exceededLimit} bytes.`); return false; }
     return true;
+  }
+
+  private firstNonWhitespaceCharCode(text: string): number {
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      if (code !== 32 && code !== 9 && code !== 10 && code !== 13 && code !== 11 && code !== 12) return code;
+    }
+    return -1;
   }
 
   private endsWithBraceTrimmed(text: string): boolean {

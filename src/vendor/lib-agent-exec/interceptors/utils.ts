@@ -231,7 +231,6 @@ export function hasJqFromFileFlag(args: readonly string[]): boolean {
  * quality-gate/test keyword regexes so JS/TS eval snippets mentioning "test"/"check" never trigger 240s timeouts or stall bypasses.
  */
 const INLINE_WIN_EXT_RE = /\.(?:exe|cmd|bat)$/i;
-const INLINE_EXEC_MARKER_RE = /agent-exec-inline-/i;
 const INLINE_CMD_ALL_EXT_RE = /\.(?:exe|cmd|bat|com|ps1)$/i;
 
 export function stripInlineCodeArgs(cmdBasename: string, args: readonly string[]): readonly string[] {
@@ -246,12 +245,13 @@ export function stripInlineCodeArgs(cmdBasename: string, args: readonly string[]
       const lastSep = Math.max(a.lastIndexOf('/'), a.lastIndexOf('\\'));
       const rawBase = lastSep >= 0 ? a.slice(lastSep + 1) : a;
       const baseName = (rawBase.includes('.') ? rawBase.replace(INLINE_WIN_EXT_RE, '') : rawBase).toLowerCase();
-      if (JS_INTERPRETERS.has(baseName) || PY_INTERPRETERS.has(baseName)) {
-        activeInterp = JS_INTERPRETERS.has(baseName) ? 'js' : 'py';
+      const isJs = JS_INTERPRETERS.has(baseName);
+      if (isJs || PY_INTERPRETERS.has(baseName)) {
+        activeInterp = isJs ? 'js' : 'py';
         filtered?.push(a);
         continue;
       }
-      if (baseName.startsWith('.agent_inline_script_') || INLINE_EXEC_MARKER_RE.test(baseName)) {
+      if (baseName.startsWith('.agent_inline_script_') || baseName.includes('agent-exec-inline-')) {
         filtered ??= args.slice(0, i);
         continue;
       }

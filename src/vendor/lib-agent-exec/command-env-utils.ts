@@ -13,14 +13,14 @@ const DEFAULT_WSL_ENV_PAIR_MAP: ReadonlyMap<string, { val: string; pair: string 
   }),
 );
 
-let cachedDefaultWslPathKey: string | undefined;
+let cachedWslUserRaw: string | undefined;
+let cachedWslAppData: string | undefined;
 let cachedDefaultWslPathVal: string | undefined;
 
 function getDefaultWslPathEnv(): string {
   const wslUserRaw = process.env['WSL_USER'];
   const appData = process.env['APPDATA'] ?? '';
-  const cacheKey = `${wslUserRaw ?? ''}\0${appData}`;
-  if (cachedDefaultWslPathKey === cacheKey && cachedDefaultWslPathVal !== undefined) {
+  if (cachedDefaultWslPathVal !== undefined && cachedWslUserRaw === wslUserRaw && cachedWslAppData === appData) {
     return cachedDefaultWslPathVal;
   }
   const wslUser = (wslUserRaw ?? path.basename(os.homedir())).trim() || 'ubuntu';
@@ -44,7 +44,8 @@ function getDefaultWslPathEnv(): string {
     defaultWslPathsList.push(convertToWslPath(path.join(os.homedir(), 'AppData', 'Roaming', 'npm')));
   }
   const value = `PATH=${defaultWslPathsList.join(':')}`;
-  cachedDefaultWslPathKey = cacheKey;
+  cachedWslUserRaw = wslUserRaw;
+  cachedWslAppData = appData;
   cachedDefaultWslPathVal = value;
   return value;
 }

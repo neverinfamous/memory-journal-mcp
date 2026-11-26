@@ -258,6 +258,7 @@ function packageUsesTsxCommitScript(projectDir: string): boolean {
 
 const PM_COMMIT_DIR_VALUE_FLAGS: ReadonlySet<string> = new Set(['--dir', '-C', '--cwd', '--prefix']);
 const PM_COMMIT_VALUE_FLAGS: ReadonlySet<string> = new Set(['--config', '-c', '--userconfig']);
+const PM_COMMIT_SAFE_BOOL_FLAGS: ReadonlySet<string> = new Set(['-s', '--silent', '-q', '--quiet', '-y', '--yes']);
 const PM_COMMIT_ABORT_FLAGS: ReadonlySet<string> = new Set([
   '--filter', '--filter-prod', '-F', '-p', '--package',
   '--help', '-h', '--version', '-v',
@@ -287,6 +288,11 @@ function findCommitTargetStart(args: readonly string[]): { idx: number; hasDirFl
       i++;
       continue;
     }
+    if (a.startsWith('-C') && a.length > 2 && a[2] !== '=') {
+      if (a.slice(2).trim().length === 0) return null;
+      hasDirFlag = true;
+      continue;
+    }
     const dirEqMatch = PM_COMMIT_DIR_EQ_RE.exec(a);
     if (dirEqMatch !== null) {
       if ((dirEqMatch[1] ?? '').trim().length === 0) return null;
@@ -294,8 +300,14 @@ function findCommitTargetStart(args: readonly string[]): { idx: number; hasDirFl
       continue;
     }
     if (PM_COMMIT_VALUE_FLAGS.has(a)) {
+      if (args[i + 1] === undefined) return null;
       i++;
+      continue;
     }
+    if (PM_COMMIT_SAFE_BOOL_FLAGS.has(a) || a.startsWith('--config=') || a.startsWith('--userconfig=')) {
+      continue;
+    }
+    return null;
   }
   return null;
 }
@@ -322,17 +334,25 @@ function appendCwdIfDirFlagStripped(remaining: string[], hasDirFlag: boolean, pr
 export function tryAccelerateCompiledCommitScript(
   args: string[],
   projectDir: string,
-  target?: string
+  target?: string,
+  cmdBasename?: string
 ): { compiledPath: string; remainingArgs: string[]; hasDirFlag: boolean } | null {
   if (target === 'wsl2') return null;
   const start = findCommitTargetStart(args);
   if (start === null) return null;
   const firstToken = args[start.idx];
   const secondToken = args[start.idx + 1];
+  const pmBase = cmdBasename?.toLowerCase().replace(/\.(?:cmd|exe|bat)$/, '');
+  const isRunnerPm = pmBase === 'npx' || pmBase === 'pnpx' || pmBase === 'bunx';
+  const allowsBareCommitScript = pmBase === undefined || pmBase === 'pnpm' || pmBase === 'yarn';
 
-  if (firstToken === 'commit' || (firstToken === 'run' && secondToken === 'commit')) {
+  if (
+    !isRunnerPm &&
+    ((firstToken === 'commit' && allowsBareCommitScript) || (firstToken === 'run' && secondToken === 'commit')) &&
+    packageUsesTsxCommitScript(projectDir)
+  ) {
     const compiledPath = resolveFreshCompiledCommitBundle('scripts/commit.ts', projectDir);
-    if (compiledPath !== null && packageUsesTsxCommitScript(projectDir)) {
+    if (compiledPath !== null) {
       const flagStart = firstToken === 'run' ? start.idx + 2 : start.idx + 1;
       const rem = args.slice(flagStart);
       const unwrapped = rem[0] === '--' ? rem.slice(1) : rem;

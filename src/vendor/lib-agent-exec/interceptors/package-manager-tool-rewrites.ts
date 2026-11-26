@@ -57,7 +57,7 @@ export function tryAccelerateCommitForPm(
   projectDir: string,
 ): boolean {
   if (cmdBasename.startsWith('bun')) return false;
-  const accelerated = tryAccelerateCompiledCommitScript(args, projectDir, ctx.payload.target);
+  const accelerated = tryAccelerateCompiledCommitScript(args, projectDir, ctx.payload.target, cmdBasename);
   if (accelerated === null) return false;
   if (accelerated.hasDirFlag) {
     ctx.payload.cwd = process.platform === 'win32' && PM_TOOL_MNT_DRIVE_RE.test(projectDir)

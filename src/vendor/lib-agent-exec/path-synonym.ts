@@ -51,7 +51,19 @@ function resolveSegmentSynonyms(current: string, synonyms: readonly string[], re
 
 export function resolvePathWithDirectorySynonyms(resolvedPath: string, allowDirectories = false, cache?: PathProbeCache): string | null {
   if (isExistingAllowed(resolvedPath, allowDirectories, cache)) return resolvedPath;
-  if (!allowDirectories && statPathKind(path.dirname(resolvedPath), cache) !== null) return null;
+  const parentDir = path.dirname(resolvedPath);
+  if (statPathKind(parentDir, cache) !== null) {
+    if (!allowDirectories) return null;
+    const base = path.basename(resolvedPath).toLowerCase();
+    const synonyms = Object.hasOwn(DIRECTORY_SYNONYMS, base) ? DIRECTORY_SYNONYMS[base] ?? [] : [];
+    if (synonyms.length === 0) return null;
+    if (cache !== undefined) cachedDirentMap(parentDir, cache);
+    for (const syn of synonyms) {
+      const candidate = path.join(parentDir, syn);
+      if (isDirectoryPath(candidate, cache)) return candidate;
+    }
+    return null;
+  }
   const root = path.parse(resolvedPath).root;
   const segments = resolvedPath.slice(root.length).split(/[\\/]/).filter(Boolean);
   if (segments.length === 0) return null;

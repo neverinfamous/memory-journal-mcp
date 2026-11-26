@@ -14,12 +14,6 @@ import {
   tryAccelerateCommitForPm,
 } from './package-manager-tool-rewrites.js';
 
-const ALL_JS_PM_CMDS = new Set([
-  'npm', 'npm.cmd', 'npm.exe', 'pnpm', 'pnpm.cmd', 'pnpm.exe',
-  'yarn', 'yarn.cmd', 'yarn.exe', 'bun', 'bun.cmd', 'bun.exe',
-  'npx', 'npx.cmd', 'npx.exe', 'pnpx', 'pnpx.cmd', 'pnpx.exe',
-  'bunx', 'bunx.cmd', 'bunx.exe',
-]);
 const CORE_JS_PM_CMDS = new Set([
   'npm', 'npm.cmd', 'npm.exe', 'pnpm', 'pnpm.cmd', 'pnpm.exe',
   'yarn', 'yarn.cmd', 'yarn.exe', 'bun', 'bun.cmd', 'bun.exe',
@@ -28,6 +22,7 @@ const RUNNER_CMDS = new Set([
   'npx', 'npx.cmd', 'npx.exe', 'pnpx', 'pnpx.cmd', 'pnpx.exe',
   'bunx', 'bunx.cmd', 'bunx.exe',
 ]);
+const ALL_JS_PM_CMDS = new Set([...CORE_JS_PM_CMDS, ...RUNNER_CMDS]);
 
 function syncPmPayloadArgs(ctx: ExecutionContext, args: string[]): void {
   if ('command' in ctx.payload) ctx.payload.args = args;
@@ -39,6 +34,11 @@ const PIP_VALUE_FLAGS = new Set([
   '--python', '--exists-action', '--log', '--config-file',
 ]);
 const PYTHON_PRE_MODULE_VALUE_FLAGS = new Set(['-W', '-X', '--check-hash-based-pycs']);
+
+function resolvePipAfterM(rest: string, nextArg: string | undefined, idx: number): number {
+  if (rest.length > 0) return rest === 'pip' ? idx + 1 : -1;
+  return nextArg === 'pip' ? idx + 2 : -1;
+}
 
 function findPythonPipStartIndex(args: readonly string[]): number {
   for (let i = 0; i < args.length; i++) {
@@ -54,10 +54,7 @@ function findPythonPipStartIndex(args: readonly string[]): number {
         if (j === a.length - 1) i++;
         break;
       }
-      if (ch === 'm') {
-        const rest = a.slice(j + 1);
-        return rest.length > 0 ? (rest === 'pip' ? i + 1 : -1) : (args[i + 1] === 'pip' ? i + 2 : -1);
-      }
+      if (ch === 'm') return resolvePipAfterM(a.slice(j + 1), args[i + 1], i);
     }
   }
   return -1;

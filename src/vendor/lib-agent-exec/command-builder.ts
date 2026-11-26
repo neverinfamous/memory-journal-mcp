@@ -387,15 +387,14 @@ function finalizeBuiltCommand(params: FinalizedCommandParams): {
     ctx.args = postWrapped.args;
   }
   const reconciled = reconcilePostInterceptorWslTarget(cmd, ctx.args, wasWsl, resolvedWinCmd, origCmdBeforeWinResolve, payload);
-  const platformWrapped = applyPlatformAndBatchWraps(
-    reconciled.cmd, reconciled.args, payload, cwd, envOverrides, tempScriptPath, callerBypassedInterceptors,
-  );
-  const rawPayloadCwd = typeof payload.cwd === 'string' ? payload.cwd.trim().replace(/^['"]|['"]$/g, '').trim() : undefined;
-  const isMntPath = rawPayloadCwd !== undefined && /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(rawPayloadCwd);
-  const isPosixInternalCwd = payload.target === 'wsl2' && rawPayloadCwd !== undefined && !isMntPath &&
-    (rawPayloadCwd.startsWith('/') || rawPayloadCwd.startsWith('~'));
-  const hostCwd = isMntPath && process.platform === 'win32' ? convertToWindowsPath(rawPayloadCwd) : rawPayloadCwd;
-  const resolvedCwd = isPosixInternalCwd ? cwd : (hostCwd !== undefined && hostCwd.length > 0 ? path.resolve(cwd, hostCwd) : cwd);
+  const platformWrapped = applyPlatformAndBatchWraps(reconciled.cmd, reconciled.args, payload, cwd, envOverrides, tempScriptPath, callerBypassedInterceptors);
+  let resolvedCwd = cwd;
+  if (payload.cwd !== undefined && !(payload.cwd === cwd && path.isAbsolute(cwd) && payload.target !== 'wsl2')) {
+    const rawPayloadCwd = payload.cwd.trim().replace(/^['"]|['"]$/g, '').trim();
+    const isMntPath = rawPayloadCwd.length > 0 && /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(rawPayloadCwd);
+    const isPosixInternalCwd = payload.target === 'wsl2' && rawPayloadCwd.length > 0 && !isMntPath && (rawPayloadCwd.startsWith('/') || rawPayloadCwd.startsWith('~'));
+    if (!isPosixInternalCwd && rawPayloadCwd.length > 0) resolvedCwd = path.resolve(cwd, isMntPath && process.platform === 'win32' ? convertToWindowsPath(rawPayloadCwd) : rawPayloadCwd);
+  }
   return { cmd: platformWrapped.cmd, args: platformWrapped.args, tempScriptPath, envOverrides, resolvedCwd };
 }
 

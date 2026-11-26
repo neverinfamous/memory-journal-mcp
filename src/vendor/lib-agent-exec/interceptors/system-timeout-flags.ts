@@ -139,10 +139,11 @@ export function wslCommandProfile(
   let hasDockerScoutArg = false;
   let hasDockerBuildArg = false;
   let hasSearchArg = SEARCH_TOOL_WORD_RE.test(cmdBasename);
-  let isInfra = RECREATE_ECO_RE.test(cmdBasename) || RECREATE_ECO_RE.test(underlyingScript);
-  let isPw = !isKnownDeterministic && (PW_CYPRESS_BIN_RE.test(cmdBasename) || PW_CYPRESS_E2E_RE.test(underlyingScript));
-  let isCov = !isKnownDeterministic && (COVERAGE_WORD_RE.test(cmdBasename) || COVERAGE_FLAG_RE.test(underlyingScript));
-  let isQual = !isKnownDeterministic && (QUALITY_SIGNAL_RE.test(cmdBasename) || QUALITY_SIGNAL_RE.test(underlyingScript));
+  const hasScript = underlyingScript.length > 0;
+  let isInfra = RECREATE_ECO_RE.test(cmdBasename) || (hasScript && RECREATE_ECO_RE.test(underlyingScript));
+  let isPw = !isKnownDeterministic && (PW_CYPRESS_BIN_RE.test(cmdBasename) || (hasScript && PW_CYPRESS_E2E_RE.test(underlyingScript)));
+  let isCov = !isKnownDeterministic && (COVERAGE_WORD_RE.test(cmdBasename) || (hasScript && COVERAGE_FLAG_RE.test(underlyingScript)));
+  let isQual = !isKnownDeterministic && (QUALITY_SIGNAL_RE.test(cmdBasename) || (hasScript && QUALITY_SIGNAL_RE.test(underlyingScript)));
   for (const arg of nonInlineArgs) {
     if (isDockerBin && !hasDockerScoutArg && DOCKER_SCOUT_RE.test(arg)) hasDockerScoutArg = true;
     if (isDockerBin && !hasDockerBuildArg && DOCKER_BUILD_SUBCMD_RE.test(arg)) hasDockerBuildArg = true;
@@ -180,11 +181,12 @@ export function windowsCommandProfile(
   }
   const nonInlineArgs = stripInlineCodeArgs(cmdBasename, args);
   const isDockerBin = DOCKER_BIN_RE.test(cmdBasename);
-  let isInfra = RECREATE_ECO_RE.test(cmdBasename) || RECREATE_ECO_RE.test(underlyingScript);
+  const hasScript = underlyingScript.length > 0;
+  let isInfra = RECREATE_ECO_RE.test(cmdBasename) || (hasScript && RECREATE_ECO_RE.test(underlyingScript));
   let hasDockerArg = false;
-  let isPw = !isKnownDeterministic && (PW_CYPRESS_BIN_RE.test(cmdBasename) || PW_CYPRESS_E2E_RE.test(underlyingScript));
-  let isCov = !isKnownDeterministic && (COVERAGE_WORD_RE.test(cmdBasename) || COVERAGE_FLAG_RE.test(underlyingScript));
-  let isQual = !isKnownDeterministic && (QUALITY_SIGNAL_RE.test(cmdBasename) || QUALITY_SIGNAL_RE.test(underlyingScript));
+  let isPw = !isKnownDeterministic && (PW_CYPRESS_BIN_RE.test(cmdBasename) || (hasScript && PW_CYPRESS_E2E_RE.test(underlyingScript)));
+  let isCov = !isKnownDeterministic && (COVERAGE_WORD_RE.test(cmdBasename) || (hasScript && COVERAGE_FLAG_RE.test(underlyingScript)));
+  let isQual = !isKnownDeterministic && (QUALITY_SIGNAL_RE.test(cmdBasename) || (hasScript && QUALITY_SIGNAL_RE.test(underlyingScript)));
   for (const arg of nonInlineArgs) {
     if (!isKnownDeterministic && !isInfra && RECREATE_ECO_RE.test(arg)) isInfra = true;
     if (isDockerBin && !hasDockerArg && DOCKER_ANY_BUILD_SUBCMD_RE.test(arg)) hasDockerArg = true;
@@ -315,6 +317,8 @@ function qualityGate(cmdBasename: string, nonInlineArgs: readonly string[], unde
   const testDirs: string[] = [];
   let targetFileCount = 0;
   let hasLargeFile = false;
+  let hasTestRunnerArg = TEST_RUNNER_CMD_PAT_RE.test(cmdBasename) || (underlyingScript.length > 0 && TEST_RUNNER_CMD_PAT_RE.test(underlyingScript));
+  let hasLintArg = LINT_CHECK_RE.test(cmdBasename) || (underlyingScript.length > 0 && LINT_CHECK_RE.test(underlyingScript));
   for (const arg of nonInlineArgs) {
     if (TEST_SPEC_FILE_RE.test(arg)) testFileCount++;
     if (isTestDirArg(arg)) {
@@ -325,11 +329,11 @@ function qualityGate(cmdBasename: string, nonInlineArgs: readonly string[], unde
       targetFileCount++;
       if (!hasLargeFile && LARGE_FILE_HINT_RE.test(arg)) hasLargeFile = true;
     }
+    if (!hasTestRunnerArg && TEST_RUNNER_ARG_PAT_RE.test(arg)) hasTestRunnerArg = true;
+    if (!hasLintArg && LINT_CHECK_RE.test(arg)) hasLintArg = true;
   }
-  const isTestRunner = isNamedTestRunner(cmdBasename, nonInlineArgs, underlyingScript);
-  const isFullSuite = isTestRunner && testFileCount === 0 && testDirCount === 0;
-  const isLintOrCheck = matchesLintOrCheck(cmdBasename, nonInlineArgs, underlyingScript);
-  const hasLintDirTarget = isLintOrCheck && hasLintDirTargetArg(nonInlineArgs);
+  const isFullSuite = hasTestRunnerArg && testFileCount === 0 && testDirCount === 0;
+  const hasLintDirTarget = hasLintArg && hasLintDirTargetArg(nonInlineArgs);
   return {
     testFileCount,
     testDirCount,
@@ -337,7 +341,7 @@ function qualityGate(cmdBasename: string, nonInlineArgs: readonly string[], unde
     targetFileCount,
     hasLargeFile,
     isFullSuite,
-    isFullLintOrCheck: isLintOrCheck && (targetFileCount === 0 || hasLintDirTarget),
+    isFullLintOrCheck: hasLintArg && (targetFileCount === 0 || hasLintDirTarget),
   };
 }
 
@@ -351,12 +355,6 @@ function isNamedTestRunner(cmdBasename: string, nonInlineArgs: readonly string[]
   if (TEST_RUNNER_CMD_PAT_RE.test(cmdBasename)) return true;
   if (nonInlineArgs.some(arg => TEST_RUNNER_ARG_PAT_RE.test(arg))) return true;
   return TEST_RUNNER_CMD_PAT_RE.test(underlyingScript);
-}
-
-function matchesLintOrCheck(cmdBasename: string, nonInlineArgs: readonly string[], underlyingScript: string): boolean {
-  if (LINT_CHECK_RE.test(cmdBasename)) return true;
-  if (nonInlineArgs.some(arg => LINT_CHECK_RE.test(arg))) return true;
-  return LINT_CHECK_RE.test(underlyingScript);
 }
 
 function isJoinedTestSplitTarget(cmdBasename: string, args: string[], underlyingScript: string): boolean {

@@ -114,12 +114,7 @@ function stripRipgrepRecursiveFlags(args: string[]): { args: string[]; stripped:
       continue;
     }
     if (arg.length === 2) {
-      if (RG_VALUE_FLAGS.has(arg) && idx + 1 < args.length) {
-        cleaned?.push(arg, args[idx + 1] ?? '');
-        idx++;
-      } else {
-        cleaned?.push(arg);
-      }
+      cleaned?.push(arg);
       continue;
     }
     const shortPrefix = extractLeadingShortFlags('rg', arg);

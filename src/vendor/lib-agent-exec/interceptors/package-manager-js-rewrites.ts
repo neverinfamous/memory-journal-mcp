@@ -36,6 +36,9 @@ export function resolvePackageProjectDir(args: readonly string[], defaultDir: st
         return resolveTargetProjectDir(defaultDir, eqMatch[1]);
       }
     }
+    if (a.startsWith('-C') && a.length > 2 && a[2] !== '=') {
+      return resolveTargetProjectDir(defaultDir, a.slice(2));
+    }
     if (LOCKFILE_DIR_FLAGS.has(a) && i + 1 < args.length) {
       const nextVal = args[i + 1];
       if (nextVal !== undefined && nextVal.length > 0) {
@@ -60,6 +63,7 @@ function translateToBunArgs(args: string[], subCmd: string | undefined, firstPos
     else if (a?.startsWith('--dir=')) args[i] = `--cwd=${a.slice('--dir='.length)}`;
     else if (a?.startsWith('--prefix=')) args[i] = `--cwd=${a.slice('--prefix='.length)}`;
     else if (a?.startsWith('-C=')) args[i] = `--cwd=${a.slice('-C='.length)}`;
+    else if (a !== undefined && a.startsWith('-C') && a.length > 2) args[i] = `--cwd=${a.slice(2)}`;
   }
   if (subCmd === 'dlx' && firstPosIdx !== -1) args[firstPosIdx] = 'x';
   else if (subCmd === 'exec' && firstPosIdx !== -1) args[firstPosIdx] = 'run';

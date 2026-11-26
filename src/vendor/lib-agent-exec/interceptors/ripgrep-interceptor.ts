@@ -89,6 +89,15 @@ function preferNativeOrWslRipgrep(ctx: ExecutionContext, patternIdx: number): vo
     emitInterceptBanner(`\n   💡 AGENT INTERCEPT: No native 'rg' binary on PATH. Switching execution target to WSL2... (Frictionless Recovery)`);
     return;
   }
+  let hasPotentialPosixPath = false;
+  for (let i = 0; i < ctx.args.length; i++) {
+    const arg = ctx.args[i];
+    if (arg !== undefined && (arg.startsWith('/') || arg.startsWith('--file=/') || arg.startsWith('--ignore-file=/'))) {
+      hasPotentialPosixPath = true;
+      break;
+    }
+  }
+  if (!hasPotentialPosixPath) return;
   const exempt = collectRgNonPathIndices(ctx.args, patternIdx);
   if (ripgrepTargetsLinuxOnlyPath(ctx.args, exempt)) {
     ctx.payload.target = 'wsl2';

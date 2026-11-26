@@ -3,6 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   CANDIDATE_EXTENSIONS,
+  JS_MODULE_EXTS,
+  TS_MODULE_EXTS,
   cachedDirentMap,
   cachedReaddirSync,
   isFileSystemRoot,
@@ -12,7 +14,7 @@ import {
   statPathKind,
   type PathProbeCache,
 } from './path-healer.js';
-import { extensionAccepted, getFileCandidates } from './path-neighbor-candidates.js';
+import { getFileCandidates } from './path-neighbor-candidates.js';
 
 const PREFERRED_DIRS: ReadonlySet<string> = new Set(['tools', 'src', 'handlers', 'lib']);
 const TRIAL_EXTS = ['.ts', '.js', '.mjs', '.tsx', '.jsx', '.json'] as const;
@@ -195,11 +197,17 @@ function pushShallowFile(matches: string[], dir: string, entryName: string, meta
     matches.push(path.join(dir, entryName));
     return;
   }
-  if (meta.targetExt.length > 0 && extensionAccepted(entryName, meta.filename, meta.targetExt)) {
-    const dot = loweredName.lastIndexOf('.');
-    const stem = dot > 0 ? loweredName.slice(0, dot) : loweredName;
-    if (stem.length >= meta.targetNoExt.length && normalizedEntryKey(stem) === meta.targetNoExt) matches.push(path.join(dir, entryName));
-  }
+  if (meta.targetExt.length === 0) return;
+  const dot = loweredName.lastIndexOf('.');
+  const stemLen = dot > 0 ? dot : loweredName.length;
+  if (stemLen < meta.targetNoExt.length) return;
+  const entryExt = dot > 0 ? loweredName.slice(dot) : '';
+  const extMatch = entryExt === meta.targetExt
+    || (JS_MODULE_EXTS.has(meta.targetExt) && TS_MODULE_EXTS.has(entryExt))
+    || (TS_MODULE_EXTS.has(meta.targetExt) && JS_MODULE_EXTS.has(entryExt));
+  if (!extMatch) return;
+  const stem = dot > 0 ? loweredName.slice(0, dot) : loweredName;
+  if (normalizedEntryKey(stem) === meta.targetNoExt) matches.push(path.join(dir, entryName));
 }
 
 function scanShallow(dir: string, depth: number, meta: ShallowTargetMeta, allowDirectories: boolean, matches: string[], budget: ShallowBudget, cache?: PathProbeCache, skipDir?: string, minFileDepth = 0): void {

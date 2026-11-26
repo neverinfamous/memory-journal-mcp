@@ -159,6 +159,10 @@ function isRelativeOrTrailingSepDirectory(arg: string): boolean {
   return arg === '.' || arg === '..' || arg.endsWith('/') || arg.endsWith('\\') || WIN_DRIVE_SLASH_RE.test(arg) && arg.length <= 3;
 }
 
+export function isObviousDirectoryArg(arg: string): boolean {
+  return !rejectsDirectoryCandidate(arg) && !hasUnambiguousRegexMeta(arg) && isRelativeOrTrailingSepDirectory(arg);
+}
+
 function lacksFileExtension(arg: string): boolean {
   return !FILE_EXT_ALNUM_RE.test(arg) && path.extname(arg).length === 0;
 }

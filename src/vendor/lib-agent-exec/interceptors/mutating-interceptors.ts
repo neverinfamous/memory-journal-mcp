@@ -193,6 +193,7 @@ function cleanupStaleGitIndexLock(lockRoot: string): void {
     lockStats = fs.lstatSync(candidate, { throwIfNoEntry: false });
     if (lockStats === undefined) return;
     if (lockStats.isSymbolicLink() || !lockStats.isFile()) return;
+    if (Date.now() - lockStats.mtimeMs <= STALE_INDEX_LOCK_MS) return;
     const dotGitStat = fs.lstatSync(dotGitPath, { throwIfNoEntry: false });
     if (dotGitStat === undefined || dotGitStat.isSymbolicLink() || !dotGitStat.isDirectory()) return;
     if (!isValidGitDir(dotGitPath, true)) return;

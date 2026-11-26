@@ -68,7 +68,7 @@ export function collectWslPathExemptIndices(cmd: string, args: readonly string[]
       continue;
     }
     const shortInfo = inspectCombinedShortFlag(base, a, toolValueFlags);
-    const tailFlag = shortInfo.tailChar.length > 0 ? `-${shortInfo.tailChar}` : '';
+    const tailFlag = shortInfo.shortPrefix.length === 2 ? a : (shortInfo.tailChar.length > 0 ? `-${shortInfo.tailChar}` : '');
     const isPatternValue = (valueFlags !== undefined && (valueFlags.has(a) || (shortInfo.takesSeparateValue && tailFlag.length > 0 && valueFlags.has(tailFlag))))
       || (base === 'rg' && shortInfo.takesSeparateValue && RG_PATTERN_SHORT_TAIL_CHARS.has(shortInfo.tailChar));
     if (isPatternValue && i + 1 < args.length) {
@@ -381,6 +381,8 @@ function wrapTildeScriptArgs(
 const WSL_WIN_DRIVE_RE = /[a-zA-Z]:[/\\]/;
 const WSL_PYTHON_BASE_RE = /^python(?:\.exe)?$/i;
 
+const WSL_EDGE_QUOTES_RE = /^['"]|['"]$/g;
+
 export function wrapFinalWslCommand(
   cmd: string,
   args: string[],
@@ -389,37 +391,33 @@ export function wrapFinalWslCommand(
   envOverrides: Record<string, string>,
   tempScriptPath: string | null,
 ): { cmd: string; args: string[] } {
-  const trimmedPayloadCwd = typeof payload.cwd === 'string' ? payload.cwd.trim().replace(/^['"]|['"]$/g, '').trim() : undefined;
+  const trimmedPayloadCwd = payload.cwd === undefined ? undefined : (payload.cwd === cwd && path.isAbsolute(cwd) && cwd[0] !== '/' && cwd[0] !== '~' ? cwd : payload.cwd.trim().replace(WSL_EDGE_QUOTES_RE, '').trim());
   const isPosixInternalCwd = trimmedPayloadCwd !== undefined && (trimmedPayloadCwd.startsWith('/') || trimmedPayloadCwd.startsWith('~'));
   const isTildePrefix = isPosixInternalCwd && trimmedPayloadCwd.startsWith('~/');
   const tildeSubdirRel = isTildePrefix ? trimmedPayloadCwd.replace(/^~\/+/, '') : '';
   const isTildeSubdir = tildeSubdirRel.length > 0;
   const wslCwd = isTildePrefix
     ? '~'
-    : (isPosixInternalCwd ? (trimmedPayloadCwd ?? cwd) : convertToWslPath(trimmedPayloadCwd !== undefined && trimmedPayloadCwd.length > 0 ? path.resolve(cwd, trimmedPayloadCwd) : cwd));
-
+    : (isPosixInternalCwd ? (trimmedPayloadCwd ?? cwd) : convertToWslPath(trimmedPayloadCwd !== undefined && trimmedPayloadCwd.length > 0 ? (trimmedPayloadCwd === cwd && path.isAbsolute(cwd) ? cwd : path.resolve(cwd, trimmedPayloadCwd)) : cwd));
   const wslEnvArgs = buildWslEnvArgs(payload.env, envOverrides);
   let wslArgs = args;
   const inlineScriptIdx = findWslShellInlineScriptIndex(cmd, args);
   let hasConvertibleArg = false;
   for (let i = inlineScriptIdx + 1; i < args.length; i++) {
     const a = args[i];
-    if (a !== undefined && (a.includes(':') || a.includes('\\'))) {
-      hasConvertibleArg = true;
-      break;
-    }
+    if (a !== undefined && (a.includes(':') || a.includes('\\'))) { hasConvertibleArg = true; break; }
   }
   if (hasConvertibleArg) {
     const exempt = collectWslPathExemptIndices(path.basename(cmd), args);
     wslArgs = args.map((arg, idx) => (idx <= inlineScriptIdx || exempt.has(idx) || (!arg.includes(':') && !arg.includes('\\')) ? arg : convertToWslPath(arg)));
   }
-
   let wslCmd = cmd;
-  const wslCmdBase = path.posix.basename(wslCmd.replace(/\\/g, '/')).toLowerCase();
+  const hasWslCmdSep = wslCmd.includes('/') || wslCmd.includes('\\');
+  const wslCmdBase = (hasWslCmdSep ? path.posix.basename(wslCmd.replace(/\\/g, '/')) : wslCmd).toLowerCase();
   if (WSL_WIN_DRIVE_RE.test(wslCmd)) {
     wslCmd = convertToWslPath(wslCmd);
   } else if (WSL_PYTHON_BASE_RE.test(wslCmdBase)) {
-    wslCmd = wslCmd.includes('/') || wslCmd.includes('\\') ? `${wslCmd.slice(0, wslCmd.length - wslCmdBase.length)}python3` : 'python3';
+    wslCmd = hasWslCmdSep ? `${wslCmd.slice(0, wslCmd.length - wslCmdBase.length)}python3` : 'python3';
   } else if (isPwsh(wslCmdBase) || isCmd(wslCmdBase)) {
     if (tempScriptPath !== null && tempScriptPath.length > 0) {
       wslCmd = 'bash';
@@ -441,6 +439,9 @@ export function wrapFinalWslCommand(
 
   const isTildeScript = payload.type === 'script' && tempScriptPath === null && payload.scriptPath.startsWith('~/');
   const innerArgs = isTildeScript ? wrapTildeScriptArgs(wslCmd, wslArgs, payload, tempScriptPath) : null;
+  if (!isTildeSubdir && innerArgs === null) {
+    return { cmd: 'wsl.exe', args: ['--cd', wslCwd, '-e', 'env', ...wslEnvArgs, wslCmd, ...wslArgs] };
+  }
   const head = isTildeSubdir
     ? ['--cd', wslCwd, '-e', 'sh', '-c', 'cd -- "$1" && shift && exec "$@"', '_', tildeSubdirRel, 'env']
     : ['--cd', wslCwd, '-e', 'env'];

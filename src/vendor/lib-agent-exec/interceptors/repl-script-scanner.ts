@@ -51,9 +51,9 @@ function unescapeDoubleQuotedInner(raw: string): string {
   return raw.replace(/\\(["\\$`])/g, '$1');
 }
 
-function scanLastPlainSegmentDelim(plainChunk: string): number {
-  for (let i = plainChunk.length - 1; i >= 0; i--) {
-    const ch = plainChunk[i];
+function scanLastPlainSegmentDelim(body: string, start: number, end: number): number {
+  for (let i = end - 1; i >= start; i--) {
+    const ch = body[i];
     if (ch === '\n' || ch === ';' || ch === '&' || ch === '|' || ch === '{' || ch === '`' || ch === '(') return i;
   }
   return -1;
@@ -79,30 +79,29 @@ function inspectShellQuoteSpans(body: string, sanitizedOnly = false, precomputed
     const plainChunk = body.slice(last, span.start);
     sanitizedParts.push(plainChunk);
     if (dbParts !== null) dbParts.push(plainChunk);
-    const delimIdx = scanLastPlainSegmentDelim(plainChunk);
-    if (delimIdx !== -1) { segTokens.length = 0; segEndsWithWs = true; segActive = true; segCmdIdx = -1; }
-    if (delimIdx !== plainChunk.length - 1) trackSeg(delimIdx !== -1 ? plainChunk.slice(delimIdx + 1) : plainChunk);
     const quote = body[span.start];
     if (quote === '#') {
       const blank = makeSpaces(span.end - span.start);
       sanitizedParts.push(blank); if (dbParts !== null) dbParts.push(blank);
-      segEndsWithWs = true; last = span.end; continue;
+      segTokens.length = 0; segEndsWithWs = true; segActive = true; segCmdIdx = -1; last = span.end; continue;
     }
+    const delimIdx = scanLastPlainSegmentDelim(body, last, span.start);
+    if (delimIdx !== -1) { segTokens.length = 0; segEndsWithWs = true; segActive = true; segCmdIdx = -1; }
+    if (delimIdx !== span.start - 1) trackSeg(delimIdx !== -1 ? body.slice(delimIdx + 1, span.start) : plainChunk);
     const hasClosed = span.end - span.start >= 2 && body[span.end - 1] === quote;
     const innerStart = span.start + 1;
     const innerEnd = hasClosed ? span.end - 1 : body.length;
-    const sliceInner = (): string => body.slice(innerStart, innerEnd);
     if ((quote === '"' || quote === "'") && segActive && (!sanitizedOnly || segEndsWithWs) && isNestedPosixShellCPrefixTokens(segTokens, segCmdIdx)) {
       const blank = makeSpaces(span.end - span.start);
       if (!sanitizedOnly) {
-        const inner = sliceInner();
+        const inner = body.slice(innerStart, innerEnd);
         nestedBodies.push(quote === '"' ? unescapeDoubleQuotedInner(inner) : inner);
         if (dbParts !== null) dbParts.push(blank);
       }
       sanitizedParts.push(blank); segEndsWithWs = true;
     } else if (quote === '`') {
       if (!sanitizedOnly) {
-        const inner = sliceInner();
+        const inner = body.slice(innerStart, innerEnd);
         if (inner.trim().length > 0) nestedBodies.push(inner);
         const glue = span.start > 0 && body[span.start - 1] !== undefined && !isAsciiWs(body.charCodeAt(span.start - 1)) ? '__arg__' : ' __arg__ ';
         dbParts ??= sanitizedParts.slice();
@@ -110,7 +109,7 @@ function inspectShellQuoteSpans(body: string, sanitizedOnly = false, precomputed
       }
       sanitizedParts.push(makeSpaces(span.end - span.start));
     } else if ((quote === '"' || quote === "'") && segActive && isShellHeadWrapperPrefixTokens(segTokens, segEndsWithWs, segCmdIdx) && !innerHasNewline(body, innerStart, innerEnd)) {
-      const unwrapped = ` ${sliceInner()} `;
+      const unwrapped = ` ${body.slice(innerStart, innerEnd)} `;
       sanitizedParts.push(unwrapped); if (dbParts !== null) dbParts.push(unwrapped);
       trackSeg(unwrapped);
     } else {
@@ -431,7 +430,7 @@ function scanShellBody(ctx: ExecutionContext, rawBody: string, label: string, de
   const dbOrSshCmd = findInteractiveDbOrSshInBody(dbSanitized);
   if (dbOrSshCmd !== null) blockInteractive(dbOrSshCmd);
   const isWslTarget = ctx.payload.target === 'wsl2';
-  if (WATCH_AND_SHELL_FAST_RE.test(body) || (!isWslTarget && dbSanitized !== sanitized && WATCH_AND_SHELL_FAST_RE.test(dbSanitized) && WATCH_AND_SHELL_FAST_RE.test(getUnwrappedDb()))) {
+  if (WATCH_AND_SHELL_FAST_RE.test(body)) {
     for (const rule of SHELL_BODY_BLOCK_RULES) {
       if (rule.nonWslOnly === true && isWslTarget) continue;
       const text = rule.useUnwrappedDb === true ? getUnwrappedDb() : body;
@@ -441,8 +440,11 @@ function scanShellBody(ctx: ExecutionContext, rawBody: string, label: string, de
   if (depth < 3) for (const nested of nestedBodies) scanShellBody(ctx, nested, label, depth + 1);
 }
 export function scanExtractedScriptBody(ctx: ExecutionContext): void {
-  const meta = resolvePayloadInterpAndExt(ctx.payload);
-  if (isKnownNonShellPayload(ctx.payload, ctx.evalInterpreterDefaulted, meta)) return;
+  const isEvalOrScript = ctx.payload.type === 'eval' || ctx.payload.type === 'script';
+  const meta = isEvalOrScript ? resolvePayloadInterpAndExt(ctx.payload) : undefined;
+  if (meta !== undefined && isKnownNonShellPayload(ctx.payload, ctx.evalInterpreterDefaulted, meta)) return;
   const rawBody = extractRawScriptBody(ctx);
-  if (rawBody !== null && !isNonShellCodeBody(ctx.payload, rawBody, ctx.evalInterpreterDefaulted, undefined, meta)) scanShellBody(ctx, rawBody, ctx.payload.type === 'eval' ? 'an eval payload' : 'an inline script');
+  if (rawBody !== null && (meta === undefined || !isNonShellCodeBody(ctx.payload, rawBody, ctx.evalInterpreterDefaulted, undefined, meta))) {
+    scanShellBody(ctx, rawBody, ctx.payload.type === 'eval' ? 'an eval payload' : 'an inline script');
+  }
 }

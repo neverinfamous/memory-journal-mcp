@@ -179,14 +179,20 @@ export class StreamManager {
     s.ansiBuffer = remainder;
 
     const stripped = hasEscape ? this.stripAnsi(safeStr) : safeStr;
+    const prevLen = s.lineBuffer.length;
+    const chunkLastNl = stripped.lastIndexOf('\n');
     if (stripped.length > 0) {
       s.lineBuffer += stripped;
       s.lineDirty = true;
     }
+    if (chunkLastNl === -1 && s.lineBuffer.length <= DEFENSIVE_LINE_LIMIT) return '';
+    let lastNl: number;
     if (s.lineBuffer.length > DEFENSIVE_LINE_LIMIT) {
       s.lineBuffer += '\n';
+      lastNl = s.lineBuffer.length - 1;
+    } else {
+      lastNl = chunkLastNl !== -1 ? prevLen + chunkLastNl : -1;
     }
-    const lastNl = s.lineBuffer.lastIndexOf('\n');
     if (lastNl === -1) return '';
     if (!s.flushedResolved) {
       const isFull = lastNl === s.lineBuffer.length - 1;

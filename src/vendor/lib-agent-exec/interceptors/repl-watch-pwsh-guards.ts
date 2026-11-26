@@ -153,14 +153,23 @@ export function encodeInlinePwshInvocation(ctx: ExecutionContext): void {
     flagBoundary = cIndex;
     console.error(`\n   🛠️ AUTONOMOUS HEALING: Intercepted inline PowerShell command. Converting to Base64 -EncodedCommand to prevent quote parsing failures... (Frictionless Recovery)`);
   }
-  const lowerHeads = args.slice(0, flagBoundary).map((a) => {
-    const low = a.toLowerCase();
-    return low.includes(':') ? low.slice(0, low.indexOf(':')) : low;
-  });
+  let hasEp = false;
+  let hasNonInteractive = false;
+  let hasNoProfile = false;
+  for (let i = 0; i < flagBoundary; i++) {
+    const raw = args[i];
+    if (raw === undefined) continue;
+    const low = raw.toLowerCase();
+    const colonIdx = low.indexOf(':');
+    const head = colonIdx !== -1 ? low.slice(0, colonIdx) : low;
+    if (head === '-executionpolicy' || head === '-ep') hasEp = true;
+    else if (head === '-noninteractive') hasNonInteractive = true;
+    else if (head === '-noprofile') hasNoProfile = true;
+  }
   const newArgs: string[] = [];
-  if (!lowerHeads.includes('-executionpolicy') && !lowerHeads.includes('-ep')) newArgs.push('-ExecutionPolicy', 'Bypass');
-  if (!lowerHeads.includes('-noninteractive')) newArgs.push('-NonInteractive');
-  if (!lowerHeads.includes('-noprofile')) newArgs.push('-NoProfile');
+  if (!hasEp) newArgs.push('-ExecutionPolicy', 'Bypass');
+  if (!hasNonInteractive) newArgs.push('-NonInteractive');
+  if (!hasNoProfile) newArgs.push('-NoProfile');
   if (newArgs.length > 0) {
     args.unshift(...newArgs);
     payload.args = args;

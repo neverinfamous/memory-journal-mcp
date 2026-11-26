@@ -12,6 +12,7 @@ export function healFragmentedQuoteArgs(ctx: ExecutionContext): void {
   const originalArgs = ctx.args;
   const cwd = ctx.payload.cwd ?? ctx.cwd;
   ctx.args = healFragmentedQuotes(ctx.args, cwd);
+  if (ctx.args === originalArgs) return;
   const changed = ctx.args.length !== originalArgs.length || ctx.args.some((arg, idx) => arg !== originalArgs[idx]);
   if (!changed) return;
   if ('args' in ctx.payload && Array.isArray(ctx.payload.args)) {

@@ -413,16 +413,15 @@ export const PayloadSchema = z.preprocess((val) => {
     }
     return val;
   }
-  const obj: Record<string, unknown> = {};
-  Object.assign(obj, val);
+  const obj: Record<string, unknown> = { ...val };
   const initialKeys = Object.keys(obj);
   const strippedChanged = stripMetadataAndWarnArgs(obj, initialKeys);
   if (!allKnown) {
     const synonymsChanged = normalizeFieldSynonyms(obj);
-    tryTranslateSearchPayload(obj, strippedChanged || synonymsChanged ? Object.keys(obj) : initialKeys);
+    if (initialKeys.some(k => SEARCH_KEY_CLEAN_SET.has(k))) tryTranslateSearchPayload(obj, strippedChanged || synonymsChanged ? Object.keys(obj) : initialKeys);
   }
-  if (typeof obj['type'] === 'string') resolveExplicitTypeString(obj, obj['type']);
-  else inferMissingPayloadType(obj);
+  const rawObjType = obj['type'];
+  if (typeof rawObjType === 'string') { if (!KNOWN_TYPES.has(rawObjType)) resolveExplicitTypeString(obj, rawObjType); } else inferMissingPayloadType(obj);
   finalizeTypedPayloadFields(obj);
   return obj;
 }, rawPayloadUnion);

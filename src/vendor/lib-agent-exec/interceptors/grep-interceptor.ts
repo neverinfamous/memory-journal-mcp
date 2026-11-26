@@ -11,6 +11,7 @@ import {
   hasUriOrNonDriveColon,
   isGlobPathArg,
   isLikelyDirectoryArg,
+  isObviousDirectoryArg,
   isSecondExistingTargetOnly,
   statPathKindOnDisk,
 } from './search-path-utils.js';
@@ -202,7 +203,7 @@ function swapGrepReversedArgs(
   const second = positionalArgs[1];
   if (first === undefined || second === undefined) return positionalArgs;
   const cwd = resolveGrepHostCwd(ctx);
-  if (!isLikelyDirectoryArg(first, cwd, kindCache) || isLikelyDirectoryArg(second, cwd, kindCache)) return positionalArgs;
+  if (isObviousDirectoryArg(second) || !isLikelyDirectoryArg(first, cwd, kindCache) || isLikelyDirectoryArg(second, cwd, kindCache)) return positionalArgs;
   if (isSecondExistingTargetOnly(first, second, cwd, kindCache)) return positionalArgs;
   const posIndices = collectGrepPositionalIndices(ctx.cmdBasename, ctx.args);
   const idx0 = posIndices[0];

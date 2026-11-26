@@ -90,13 +90,12 @@ function isGitPatternOperand(derived: SystemCommandDerived): boolean {
 const POSIX_SHELL_CMDS = new Set(['bash', 'bash.exe', 'sh', 'sh.exe', 'zsh', 'zsh.exe']);
 
 export function blockUnsafePipes(derived: SystemCommandDerived): void {
+  if (derived.payload.type !== 'command' || derived.payload.target === 'wsl2') return;
   const cmdLower = derived.cmd;
   const isPkgMgr = PKG_MANAGER_SET.has(cmdLower);
   const pkgSubcommand = isPkgMgr ? resolvePkgDelegatedTool(derived.args) : undefined;
   const isInvokingPatternTool = pkgSubcommand !== undefined && PATTERN_TOOL_SET.has(pkgSubcommand);
-  const shouldCheckPipes = derived.payload.type === 'command'
-    && derived.payload.target !== 'wsl2'
-    && !PATTERN_TOOL_SET.has(derived.cmd)
+  const shouldCheckPipes = !PATTERN_TOOL_SET.has(derived.cmd)
     && !isInvokingPatternTool
     && !isGitPatternOperand(derived);
   if (!shouldCheckPipes) return;

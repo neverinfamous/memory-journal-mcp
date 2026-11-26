@@ -98,6 +98,7 @@ export function isWholesaleAgentsIgnore(pattern: string | null, sourceFile?: str
 }
 
 function isContainedNormalizedPath(normCandidate: string, normBase: string): boolean {
+  if (normCandidate.length < normBase.length) return false;
   const rel = path.relative(normBase, normCandidate);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !rel.startsWith('../') && !path.isAbsolute(rel));
 }

@@ -272,9 +272,9 @@ interface StructuralDerived {
   originalCmd: string;
   args: string[];
   isCommand: boolean;
-  hasInlineCmd: boolean;
-  inlineFlag: string;
-  innerCmdStr: string;
+  hasInlineCmd?: boolean;
+  inlineFlag?: string;
+  innerCmdStr?: string;
   positionalArgs: string[];
   hasStdin: boolean;
 }
@@ -339,12 +339,10 @@ const GPG_NON_STDIN_FLAGS = new Set([
   '--list-config', '--dump-options', '--card-status',
 ]);
 
-function guardShellAndInteractiveTools(ctx: ExecutionContext, derived: StructuralDerived): boolean {
-  const { cmd, cmdBasename, originalCmd, args, isCommand, hasInlineCmd, inlineFlag, innerCmdStr } = derived;
+function guardShellAndInteractiveTools(ctx: ExecutionContext, derived: StructuralDerived, hasInlineCmd: boolean, inlineFlag: string, innerCmdStr: string): boolean {
+  const { cmd, cmdBasename, originalCmd, args, isCommand } = derived;
   if (isCommand && STRUCTURAL_PWSH_SET.has(originalCmd)) {
-    if (hasInlineCmd && isPwshEncodedCommandFlag(inlineFlag)) {
-      exitBlockedStructural(`Inline '-EncodedCommand' shell wrappers are blocked by agent-exec to prevent bypasses.`);
-    }
+    if (hasInlineCmd && isPwshEncodedCommandFlag(inlineFlag)) exitBlockedStructural(`Inline '-EncodedCommand' shell wrappers are blocked by agent-exec to prevent bypasses.`);
     if (!hasInlineCmd && args.length > 0 && !hasPwshNonImplicitFlag(args)) {
       exitBlockedStructural(
         `You attempted to run an inline shell command implicitly via powershell.`,
@@ -355,9 +353,7 @@ function guardShellAndInteractiveTools(ctx: ExecutionContext, derived: Structura
     }
     if (hasInlineCmd) {
       const stripped = getUnquoted(innerCmdStr);
-      if (stripped.includes('&&') || stripped.includes('||') || stripped.includes('|') || stripped.includes('>')) {
-        exitBlockedStructural(`In PowerShell, avoid using '&&', '||', '|', and '>'. You MUST use semicolons (;) for simple commands, or use a WSL2 JSON payload for POSIX pipelines.`);
-      }
+      if (stripped.includes('&&') || stripped.includes('||') || stripped.includes('|') || stripped.includes('>')) exitBlockedStructural(`In PowerShell, avoid using '&&', '||', '|', and '>'. You MUST use semicolons (;) for simple commands, or use a WSL2 JSON payload for POSIX pipelines.`);
     }
   }
   if (isCommand && hasInlineCmd && STRUCTURAL_SHELL_SET.has(originalCmd)) {
@@ -443,8 +439,9 @@ function guardStdinAndRoutingTools(ctx: ExecutionContext, derived: StructuralDer
   }
 }
 
-export function runStructuralInterceptors(ctx: ExecutionContext, derived: StructuralDerived): void {
-  if (!tryRewriteWslPwshToBash(ctx, derived.originalCmd, derived.hasInlineCmd, derived.inlineFlag, derived.innerCmdStr) && !guardShellAndInteractiveTools(ctx, derived)) {
-    guardStdinAndRoutingTools(ctx, derived);
-  }
+export function runStructuralInterceptors(ctx: ExecutionContext, derived: StructuralDerived, inline?: { hasInlineCmd: boolean; inlineFlag: string; innerCmdStr: string }): void {
+  const hasInlineCmd = inline?.hasInlineCmd ?? derived.hasInlineCmd ?? false;
+  const inlineFlag = inline?.inlineFlag ?? derived.inlineFlag ?? '';
+  const innerCmdStr = inline?.innerCmdStr ?? derived.innerCmdStr ?? '';
+  if (!tryRewriteWslPwshToBash(ctx, derived.originalCmd, hasInlineCmd, inlineFlag, innerCmdStr) && !guardShellAndInteractiveTools(ctx, derived, hasInlineCmd, inlineFlag, innerCmdStr)) guardStdinAndRoutingTools(ctx, derived);
 }

@@ -266,6 +266,14 @@ function hasRuntimeExecutionArg(
     const arg = args[i];
     if (arg === undefined) continue;
     if (arg === '--') return !requireExecFlag && i + 1 < args.length;
+    if (
+      !requireExecFlag &&
+      !arg.startsWith('-') &&
+      !(isSlashSwitch && arg.startsWith('/')) &&
+      !(valueFlags === SHELL_VALUE_FLAGS && arg.startsWith('+') && arg.length > 1)
+    ) {
+      return true;
+    }
     const eq = arg.indexOf('=');
     const key = eq === -1 ? arg : arg.slice(0, eq);
     const isCombinedShellO = valueFlags === SHELL_VALUE_FLAGS

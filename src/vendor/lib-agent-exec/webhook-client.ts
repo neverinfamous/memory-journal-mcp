@@ -200,7 +200,11 @@ export async function sendPinnedWebhookRequest(
     const fetchOptions: RequestInit = { method: init.method, headers: init.headers, redirect: 'error' };
     if (init.timeoutMs > 0) fetchOptions.signal = AbortSignal.timeout(init.timeoutMs);
     if (init.body !== undefined) {
-      fetchOptions.body = typeof init.body === 'string' ? init.body : new Blob([new Uint8Array(init.body)]);
+      fetchOptions.body = typeof init.body === 'string'
+        ? init.body
+        : (init.body.buffer instanceof ArrayBuffer
+          ? new Uint8Array(init.body.buffer, init.body.byteOffset, init.body.byteLength)
+          : new Uint8Array(init.body));
     }
     const res = await fetch(target.url.href, fetchOptions);
     await res.body?.cancel();
