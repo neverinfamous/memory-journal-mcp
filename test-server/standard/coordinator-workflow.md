@@ -41,8 +41,9 @@ Systematically execute all Standard tests in `test-server/standard/` to verify d
 9. `test-core-io.md`
 10. `test-core-project-admin.md`
 11. `test-core-relationships.md`
-12. `test-core-search-filters.md`
-13. `test-core-search-fts.md`
+12. `test-core-search-filters-part1.md`
+13. `test-core-search-filters-part2.md`
+14. `test-core-search-fts.md`
 14. `test-core-semantic.md`
 15. `test-errors-boundaries.md`
 16. `test-errors-prompts.md`
