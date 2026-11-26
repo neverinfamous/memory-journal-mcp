@@ -1,6 +1,7 @@
 import type { z } from 'zod'
 import type { JournalEntry, ToolContext } from '../../../types/index.js'
 import { sendProgress } from '../../../utils/progress-utils.js'
+import { sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import { activeProjectRegistry, pairStoredScope } from '../../../utils/write-scope.js'
 import { resolveWriteWorkspaceId } from '../write-workspace.js'
 import type { BatchDeleteEntriesSchema } from './schemas.js'
@@ -25,7 +26,9 @@ export function safeDeleteVectors(
             return warnings
         } catch (err) {
             warnings.push(
-                `Vector cleanup failed for ${String(ids.length)} entries: ${err instanceof Error ? err.message : String(err)}`
+                sanitizeErrorMessageForResponse(
+                    `Vector cleanup failed for ${String(ids.length)} entries: ${err instanceof Error ? err.message : String(err)}`
+                )
             )
             return warnings
         }
@@ -39,7 +42,9 @@ export function safeDeleteVectors(
             }
         } catch (err) {
             warnings.push(
-                `Vector cleanup failed for entry ${String(id)}: ${err instanceof Error ? err.message : String(err)}`
+                sanitizeErrorMessageForResponse(
+                    `Vector cleanup failed for entry ${String(id)}: ${err instanceof Error ? err.message : String(err)}`
+                )
             )
         }
     }
@@ -233,7 +238,9 @@ function buildBatchDeletePartialFailure(
         aggregated_errors: [
             ...notFound.map((id) => ({ message: `Entry ${String(id)} not found` })),
             ...errors.map((entry) => ({
-                message: `Entry ${String(entry.id)} failed to delete: ${entry.error.message}`,
+                message: sanitizeErrorMessageForResponse(
+                    `Entry ${String(entry.id)} failed to delete: ${entry.error.message}`
+                ),
             })),
         ],
     }
@@ -290,7 +297,9 @@ async function runUnscopedBatchDelete(
         try {
             groupResult = db.deleteEntries(ids, input.permanent, groupWorkspace)
         } catch (err) {
-            const message = err instanceof Error ? err.message : String(err)
+            const message = sanitizeErrorMessageForResponse(
+                err instanceof Error ? err.message : String(err)
+            )
             return {
                 success: false,
                 error: `Batch delete stopped after a committed delete: ${message}`,

@@ -16,7 +16,8 @@ import { resolveWriteWorkspaceId } from '../../write-workspace.js'
 import type { TeamBatchDeleteEntriesSchema } from '../schemas.js'
 import { createBatchProgressReporter, sendProgress } from '../../../../utils/progress-utils.js'
 import { logger } from '../../../../utils/logger.js'
-import { resolveAuthenticatedAuthor } from '../../../../utils/security-utils.js'
+import { resolveAuthenticatedAuthor, sanitizeErrorForLogging } from '../../../../utils/security-utils.js'
+import { sanitizeErrorMessageForResponse } from '../../../../utils/error-helpers.js'
 import {
     buildTeamPermissionDeniedError,
     createScopedAuthorCanonicalizer,
@@ -155,8 +156,15 @@ export async function cleanupDeletedVectors(
             teamDb.deleteVectors(deleted)
         } catch (vecErr) {
             const msg = vecErr instanceof Error ? vecErr.message : String(vecErr)
-            logger.warning('Team batch delete vector cleanup failed', { count: deleted.length, error: msg })
-            warnings.push(`Vector cleanup failed for team entries (${deleted.join(', ')}): ${msg}`)
+            logger.warning('Team batch delete vector cleanup failed', {
+                count: deleted.length,
+                error: sanitizeErrorForLogging(msg),
+            })
+            warnings.push(
+                sanitizeErrorMessageForResponse(
+                    `Vector cleanup failed for team entries (${deleted.join(', ')}): ${msg}`
+                )
+            )
         }
         await sendProgress(context.progress, 2, 2, 'Team batch delete complete')
         return warnings
@@ -170,8 +178,15 @@ export async function cleanupDeletedVectors(
             teamDb.deleteVector(id)
         } catch (vecErr) {
             const msg = vecErr instanceof Error ? vecErr.message : String(vecErr)
-            logger.warning('Team batch delete vector cleanup failed', { entryId: id, error: msg })
-            warnings.push(`Vector cleanup failed for team entry ${String(id)}: ${msg}`)
+            logger.warning('Team batch delete vector cleanup failed', {
+                entryId: id,
+                error: sanitizeErrorForLogging(msg),
+            })
+            warnings.push(
+                sanitizeErrorMessageForResponse(
+                    `Vector cleanup failed for team entry ${String(id)}: ${msg}`
+                )
+            )
         }
         if (reporter !== undefined) {
             await reporter(i + 1, `Updating index ${String(i + 1)}/${String(deleted.length)}...`)
@@ -252,7 +267,7 @@ export async function executeTeamBatchDelete(
     const vectorWarnings =
         typeof teamDb.deleteVectors === 'function'
             ? (await sendProgress(context.progress, 2, 2, 'Team batch delete complete'),
-              deleteWarning !== undefined ? [deleteWarning] : [])
+              deleteWarning !== undefined ? [sanitizeErrorMessageForResponse(deleteWarning)] : [])
             : await cleanupDeletedVectors(context, teamDb, deleted)
 
     if (deleted.length > 0) {
@@ -263,7 +278,14 @@ export async function executeTeamBatchDelete(
     if (errors.length > 0 || finalNotFound.length > 0) {
         const mcpErrors = [
             ...finalNotFound.map((id) => new Error(`Team entry ${String(id)} not found`)),
-            ...errors.map((e) => new Error(`Team entry ${String(e.id)} failed to delete: ${e.error.message}`)),
+            ...errors.map(
+                (e) =>
+                    new Error(
+                        sanitizeErrorMessageForResponse(
+                            `Team entry ${String(e.id)} failed to delete: ${e.error.message}`
+                        )
+                    )
+            ),
         ]
         throw new AggregateError(
             mcpErrors,

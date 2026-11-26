@@ -59,10 +59,7 @@ export interface DelimiterState {
     pendingAsyncStmt: boolean
     pendingSwitchOpen: boolean
     pendingLabel: boolean
-    inCaseClause: boolean
-    caseTernaryDepth: number
-    caseBraceDepth: number
-    caseParenDepth: number
+    caseStack: { braceDepth: number; parenDepth: number; ternaryDepth: number }[]
     prevPrevToken: string
     lastToken: string
     ofIsForOf: boolean
@@ -90,10 +87,7 @@ export function createDelimiterState(): DelimiterState {
         pendingAsyncStmt: false,
         pendingSwitchOpen: false,
         pendingLabel: false,
-        inCaseClause: false,
-        caseTernaryDepth: 0,
-        caseBraceDepth: 0,
-        caseParenDepth: 0,
+        caseStack: [],
         prevPrevToken: '',
         lastToken: '',
         ofIsForOf: false,
@@ -214,10 +208,11 @@ function flushArrowNonBrace(state: DelimiterState): void {
 
 function updateIdentifierKeywordState(word: string, prevToken: string, stmtStart: boolean, clsTop: DelimiterState['pendingClasses'][number] | undefined, state: DelimiterState): void {
     if (word === 'case' && state.braceStack.at(-1)?.stmtInterior === true) {
-        state.inCaseClause = true
-        state.caseTernaryDepth = 0
-        state.caseBraceDepth = state.braceStack.length
-        state.caseParenDepth = state.parenKind.length
+        state.caseStack.push({
+            braceDepth: state.braceStack.length,
+            parenDepth: state.parenKind.length,
+            ternaryDepth: 0,
+        })
     }
     if (word === 'async') {
         state.pendingAsyncStmt = stmtStart
@@ -342,21 +337,18 @@ function handleColonOrSemicolon(ch: string, state: DelimiterState): string {
     state.pendingSwitchOpen = false
     state.lastParenWasFnExpr = false
     if (ch === ':') {
+        const caseTop = state.caseStack.at(-1)
         const atCaseTop =
-            state.inCaseClause &&
-            state.braceStack.length === state.caseBraceDepth &&
-            state.parenKind.length === state.caseParenDepth
-        if (atCaseTop && state.caseTernaryDepth > 0) {
-            state.caseTernaryDepth--
+            caseTop?.braceDepth === state.braceStack.length &&
+            state.parenKind.length === caseTop.parenDepth
+        if (atCaseTop && caseTop.ternaryDepth > 0) {
+            caseTop.ternaryDepth--
             state.pendingLabel = false
             return ':'
         }
         const isLabelOrCase = state.pendingLabel || atCaseTop
         state.pendingLabel = false
-        if (atCaseTop) {
-            state.inCaseClause = false
-            state.caseTernaryDepth = 0
-        }
+        if (atCaseTop) state.caseStack.pop()
         state.awaitingForParen = false
         state.pendingFnDecl = false
         state.pendingFnExpr = false
@@ -375,8 +367,9 @@ function trackColonOrQuestionToken(ch: string, state: DelimiterState): string | 
     const tLen = state.templateBraces.length
     if (ch === '?') {
         onTernaryQuestionAsync(state.asyncTracker, state.braceStack.length, state.parenKind.length, tLen)
-        if (state.inCaseClause && state.braceStack.length === state.caseBraceDepth && state.parenKind.length === state.caseParenDepth) {
-            state.caseTernaryDepth++
+        const caseTop = state.caseStack.at(-1)
+        if (caseTop?.braceDepth === state.braceStack.length && state.parenKind.length === caseTop.parenDepth) {
+            caseTop.ternaryDepth++
             resetNonMemberPendingFlags(state)
             return ch
         }
@@ -417,6 +410,9 @@ function trackPunctuationTokenInner(ch: string, prevToken: string, state: Delimi
         state,
         () => {
             const popped = state.braceStack.pop()
+            while ((state.caseStack.at(-1)?.braceDepth ?? -1) > state.braceStack.length) {
+                state.caseStack.pop()
+            }
             onCloseBraceAsync(state.asyncTracker, popped?.popsAsyncBody === true, state.braceStack.length)
             return popped?.closesAsBlock === true
         },

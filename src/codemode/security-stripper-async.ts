@@ -312,9 +312,10 @@ function handleOpenParenPunctuation(
     onOpenParenAsync(state.asyncTracker)
     const clsTop = isAtPendingClassTop()
     if (clsTop !== undefined && !clsTop.inExtends) state.pendingClasses.pop()
-    const isFor = prevToken === 'for' || (state.awaitingForParen && prevToken === 'await')
-    const isSwitch = prevToken === 'switch'
-    const isCtrl = isFor || CONTROL_HEADER_KEYWORDS.test(prevToken)
+    const inStmtInterior = state.braceStack.at(-1)?.stmtInterior !== false
+    const isFor = inStmtInterior && (prevToken === 'for' || (state.awaitingForParen && prevToken === 'await'))
+    const isSwitch = inStmtInterior && prevToken === 'switch'
+    const isCtrl = isFor || (inStmtInterior && CONTROL_HEADER_KEYWORDS.test(prevToken))
     const isFnDecl = !isCtrl && state.pendingFnDecl
     const isFnExpr = !isCtrl && state.pendingFnExpr
     state.parenCtrl.push(isCtrl)

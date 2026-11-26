@@ -4,6 +4,8 @@
 
 import type { RelationshipType } from '../../types/index.js'
 import { logger } from '../../utils/logger.js'
+import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
+import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
 
 /** A relationship request as accepted by the create tools (after schema parsing). */
 interface RequestedRelationship {
@@ -125,11 +127,13 @@ export function linkRequestedRelationships(
             }
         } catch (err) {
             const reason = err instanceof Error ? err.message : String(err)
-            logger.warning(`Relationship link failed: ${reason}`, {
+            logger.warning(`Relationship link failed: ${sanitizeErrorForLogging(reason)}`, {
                 module: 'RelationshipLinking',
             })
             warnings.push(
-                `Relationship ${rel.relationType} #${String(entryId)} -> #${String(rel.targetId)} was not created: ${reason}`
+                sanitizeErrorMessageForResponse(
+                    `Relationship ${rel.relationType} #${String(entryId)} -> #${String(rel.targetId)} was not created: ${reason}`
+                )
             )
         }
     }

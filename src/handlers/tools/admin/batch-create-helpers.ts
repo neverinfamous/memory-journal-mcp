@@ -2,7 +2,8 @@ import type { z } from 'zod'
 import type { CreateEntryInput, ToolContext } from '../../../types/index.js'
 import { enforceAccessBoundary } from '../../../auth/validation.js'
 import { resolveIssueUrl } from '../../../utils/github-helpers.js'
-import { resolveAuthenticatedAuthor } from '../../../utils/security-utils.js'
+import { resolveAuthenticatedAuthor, sanitizeErrorForLogging } from '../../../utils/security-utils.js'
+import { sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import { resolveProjectContext } from '../../../utils/workspace-resolver.js'
 import { PermissionError, ValidationError } from '../../../types/errors.js'
 import { canonicalizeTeamAuthor, enforceTeamRbac } from '../team/rbac.js'
@@ -264,13 +265,17 @@ function tryInsertBatchSharedEntry(
         sharedEntries.push(teamEntry)
         return true
     } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err)
         logger.warning('Batch share_with_team failed for entry', {
             module: 'BatchTools',
             index,
-            error: err instanceof Error ? err.message : String(err),
+            error: sanitizeErrorForLogging(errMsg),
         })
-        const errMsg = err instanceof Error ? err.message : String(err)
-        warnings.push(`Entry at index ${String(index)} could not be shared with team: ${errMsg}`)
+        warnings.push(
+            sanitizeErrorMessageForResponse(
+                `Entry at index ${String(index)} could not be shared with team: ${errMsg}`
+            )
+        )
         return false
     }
 }
@@ -294,7 +299,9 @@ async function indexSharedTeamVectors(
             await teamVectorManager.addEntry(teamEntry)
         } catch (vecErr) {
             warnings.push(
-                `Team vector indexing failed for shared entry ${String(teamEntry.id)}: ${vecErr instanceof Error ? vecErr.message : String(vecErr)}`
+                sanitizeErrorMessageForResponse(
+                    `Team vector indexing failed for shared entry ${String(teamEntry.id)}: ${vecErr instanceof Error ? vecErr.message : String(vecErr)}`
+                )
             )
         }
     }, Promise.resolve())

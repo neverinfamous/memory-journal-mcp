@@ -71,7 +71,7 @@ export function nextTokenContinuesExpression(
     start: number,
     allowCallOrIndex = true
 ): boolean {
-    let lineOnlyWs = false
+    let lineOnlyWs = true
     for (let j = start; j < code.length; j++) {
         const ch = code[j] ?? ''
         if (isJsLineTerminator(ch)) {
