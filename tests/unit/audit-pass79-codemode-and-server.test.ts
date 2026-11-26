@@ -58,10 +58,10 @@ describe('Pass 79 Audit — Code Mode, Scope, Converters, CLI & Prompts', () => 
         savedEnc = process.env['MJ_DB_ENCRYPTION_KEY']
         savedDbEnc = process.env['DB_ENCRYPTION_KEY']
         savedCfg = process.env['MEMORY_JOURNAL_CONFIG']
-        savedBomKey = process.env['PASS79_BOM_ENV_TEST']
+        savedBomKey = process.env['MJ_PASS79_BOM_ENV_TEST']
         process.env['MJ_DB_ENCRYPTION_KEY'] = ''
         process.env['DB_ENCRYPTION_KEY'] = ''
-        delete process.env['PASS79_BOM_ENV_TEST']
+        delete process.env['MJ_PASS79_BOM_ENV_TEST']
     })
 
     afterEach(() => {
@@ -71,8 +71,8 @@ describe('Pass 79 Audit — Code Mode, Scope, Converters, CLI & Prompts', () => 
         else delete process.env['DB_ENCRYPTION_KEY']
         if (savedCfg !== undefined) process.env['MEMORY_JOURNAL_CONFIG'] = savedCfg
         else delete process.env['MEMORY_JOURNAL_CONFIG']
-        if (savedBomKey !== undefined) process.env['PASS79_BOM_ENV_TEST'] = savedBomKey
-        else delete process.env['PASS79_BOM_ENV_TEST']
+        if (savedBomKey !== undefined) process.env['MJ_PASS79_BOM_ENV_TEST'] = savedBomKey
+        else delete process.env['MJ_PASS79_BOM_ENV_TEST']
         vi.restoreAllMocks()
         while (tempDirs.length > 0) {
             const d = tempDirs.pop()
@@ -292,11 +292,11 @@ describe('Pass 79 Audit — Code Mode, Scope, Converters, CLI & Prompts', () => 
         expect(isValidProjectPath('C:\\\\repo%09evil')).toBe(false)
 
         const dir = makeTempDir('mj-p79-l-')
-        fs.writeFileSync(path.join(dir, '.env'), '\uFEFFPASS79_BOM_ENV_TEST=bom_ok\n', 'utf-8')
+        fs.writeFileSync(path.join(dir, '.env'), '\uFEFFMJ_PASS79_BOM_ENV_TEST=bom_ok\n', 'utf-8')
         const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(dir)
         new ConfigResolver({ name: () => 'serve', getOptionValueSource: () => undefined }, {})
         cwdSpy.mockRestore()
-        expect(process.env['PASS79_BOM_ENV_TEST']).toBe('bom_ok')
+        expect(process.env['MJ_PASS79_BOM_ENV_TEST']).toBe('bom_ok')
 
         const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
         mcpLogger.info('p79', 'explicit message', { message: 'overridden' })

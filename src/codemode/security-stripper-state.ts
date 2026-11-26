@@ -158,9 +158,11 @@ function updateIdentifierKeywordState(word: string, prevToken: string, stmtStart
         })
     }
     if (word === 'async') {
-        state.pendingAsyncStmt = stmtStart
-        state.pendingFnDecl = false
-        state.pendingFnExpr = false
+        state.pendingAsyncStmt = prevToken !== 'function' && stmtStart
+        if (prevToken !== 'function') {
+            state.pendingFnDecl = false
+            state.pendingFnExpr = false
+        }
         return
     }
     if (word === 'function') {
