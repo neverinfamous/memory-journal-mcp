@@ -76,7 +76,7 @@ export function buildSystemCommandContext(ctx: ExecutionContext): SystemCommandD
   const rawCmdStr = hasSpace && !isIntactExecutablePath
     ? payloadCmdTrim
     : cmdBasename.trim();
-  const embeddedArgs = hasSpace && !isIntactExecutablePath ? rawCmdStr.split(/\s+/).slice(1) : [];
+  const embeddedArgs = !isIntactExecutablePath && rawCmdStr.includes(' ') ? rawCmdStr.split(/\s+/).slice(1) : [];
   const combinedArgs = embeddedArgs.length === 0 ? args : [...embeddedArgs, ...args];
   const hasStdin = !!payload.stdin;
   const originalCmd = !hasSpace && payloadCmdTrim.toLowerCase() === cmd ? cmd : resolveOriginalCmd(payload, cmd);
