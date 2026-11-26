@@ -288,7 +288,7 @@ export class TagsManager {
         if (!sourceRow) throw new ResourceNotFoundError('Tag', sourceTag)
         const sourceTagId = sourceRow.id
         db.prepare(
-            `DELETE FROM entry_tags WHERE tag_id = ? AND entry_id NOT IN (SELECT id FROM memory_journal)`
+            `DELETE FROM entry_tags WHERE tag_id = ? AND NOT EXISTS (SELECT 1 FROM memory_journal mj WHERE mj.id = entry_tags.entry_id)`
         ).run(sourceTagId)
         return sourceTagId
     }
@@ -305,7 +305,7 @@ export class TagsManager {
 
         // Clean orphaned entry_tags for targetTagId (sourceTagId was already cleaned in resolveSourceTagId)
         db.prepare(
-            `DELETE FROM entry_tags WHERE tag_id = ? AND entry_id NOT IN (SELECT id FROM memory_journal)`
+            `DELETE FROM entry_tags WHERE tag_id = ? AND NOT EXISTS (SELECT 1 FROM memory_journal mj WHERE mj.id = entry_tags.entry_id)`
         ).run(targetTagId)
         return targetTagId
     }

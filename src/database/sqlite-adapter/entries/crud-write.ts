@@ -224,14 +224,14 @@ export function createEntries(
     if (inputs.length === 0) return { created: [], errors: [] }
 
     const { db } = context
-    const createdIds: number[] = []
+    const created: JournalEntry[] = []
 
     const failure = runBatchTransaction(db, () => {
         for (let i = 0; i < inputs.length; i++) {
             const input = inputs[i]
             if (input === undefined) continue
             try {
-                createdIds.push(insertEntryRow(context, input).insertId)
+                created.push(insertEntryRow(context, input).entry)
             } catch (err) {
                 throw new BatchTransactionError(i, toError(err))
             }
@@ -241,22 +241,7 @@ export function createEntries(
         return { created: [], errors: [{ index: failure.key, error: failure.error }] }
     }
 
-    const resultsMap = getEntriesByIds(context, createdIds, '*')
-    const created: JournalEntry[] = []
-    const errors: { index: number; error: Error }[] = []
-    createdIds.forEach((id, index) => {
-        const entry = resultsMap.get(id)
-        if (entry === undefined) {
-            errors.push({
-                index,
-                error: new Error(`Entry ${String(id)} was written but could not be read back.`),
-            })
-        } else {
-            created.push(entry)
-        }
-    })
-
-    return { created, errors }
+    return { created, errors: [] }
 }
 
 export function updateEntries(

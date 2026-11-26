@@ -141,7 +141,7 @@ function queryAuthorActivityAndTotals(
             ? `strftime('%Y-W%W', mj.timestamp)`
             : period === 'quarter'
               ? `strftime('%Y-Q', mj.timestamp) || CAST(((CAST(strftime('%m', mj.timestamp) AS INTEGER) + 2) / 3) AS INTEGER)`
-              : `strftime('%Y-%m', mj.timestamp)`
+              : `SUBSTR(mj.timestamp, 1, 7)`
 
     const sql = `SELECT ${authorExpr} AS author, raw.period, SUM(raw.cnt) AS entryCount
         FROM (

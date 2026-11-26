@@ -247,7 +247,8 @@ describe('sync-vendor-guards', () => {
 
     it('always blocks when .git/index.lock exists even if allowDirty is true', () => {
       const dir = makeTempDir('sync-git-lock-');
-      initTempGitRepo(dir);
+      mkdirSync(path.join(dir, '.git'), { recursive: true });
+      writeFileSync(path.join(dir, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8');
       writeFileSync(path.join(dir, '.git', 'index.lock'), '', 'utf8');
 
       expect(() => assertSafeSyncWorktree(dir, ['lib-agent-exec'], false)).toThrow(/Active git operation detected/);
@@ -261,7 +262,6 @@ describe('sync-vendor-guards', () => {
       expect(() => assertSafeSyncWorktree(fakeRepo, ['lib-agent-exec'], false)).toThrow();
 
       const deadLockDir = makeTempDir('sync-dead-lock-');
-      initTempGitRepo(deadLockDir);
       mkdirSync(path.join(deadLockDir, '.test-output'), { recursive: true });
       writeFileSync(
         path.join(deadLockDir, SYNC_LOCK_REL_PATH),

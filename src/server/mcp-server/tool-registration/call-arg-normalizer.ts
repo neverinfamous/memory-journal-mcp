@@ -332,20 +332,35 @@ export function applyCreateWorkspaceScope(
     ) {
         return
     }
-    resolveMcpCreateWorkspaceScope(reqParams.name, reqParams.arguments, {
-        ...customToolHandlerConfig,
-        briefingConfig: liveBriefing,
-        runtime,
-        ...(liveBriefing.projectRegistry !== undefined
-            ? { projectRegistry: liveBriefing.projectRegistry }
-            : {}),
-        ...(liveBriefing.defaultProjectNumber !== undefined
-            ? { defaultProjectNumber: liveBriefing.defaultProjectNumber }
-            : {}),
-        ...(liveBriefing.defaultWorkspaceId !== undefined
-            ? { defaultWorkspaceId: liveBriefing.defaultWorkspaceId }
-            : {}),
-    })
+    if (reqParams.name === 'create_entry' && reqParams.arguments['workspace_id'] !== undefined) {
+        return
+    }
+    const needsConfigClone =
+        customToolHandlerConfig.briefingConfig !== liveBriefing ||
+        customToolHandlerConfig.runtime !== runtime ||
+        (liveBriefing.projectRegistry !== undefined &&
+            customToolHandlerConfig.projectRegistry !== liveBriefing.projectRegistry) ||
+        (liveBriefing.defaultProjectNumber !== undefined &&
+            customToolHandlerConfig.defaultProjectNumber !== liveBriefing.defaultProjectNumber) ||
+        (liveBriefing.defaultWorkspaceId !== undefined &&
+            customToolHandlerConfig.defaultWorkspaceId !== liveBriefing.defaultWorkspaceId)
+    const resolverConfig = needsConfigClone
+        ? {
+              ...customToolHandlerConfig,
+              briefingConfig: liveBriefing,
+              runtime,
+              ...(liveBriefing.projectRegistry !== undefined
+                  ? { projectRegistry: liveBriefing.projectRegistry }
+                  : {}),
+              ...(liveBriefing.defaultProjectNumber !== undefined
+                  ? { defaultProjectNumber: liveBriefing.defaultProjectNumber }
+                  : {}),
+              ...(liveBriefing.defaultWorkspaceId !== undefined
+                  ? { defaultWorkspaceId: liveBriefing.defaultWorkspaceId }
+                  : {}),
+          }
+        : customToolHandlerConfig
+    resolveMcpCreateWorkspaceScope(reqParams.name, reqParams.arguments, resolverConfig)
 }
 
 function runArgInterceptionForCall(

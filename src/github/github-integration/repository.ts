@@ -77,7 +77,9 @@ export class RepositoryManager {
                 module: 'GitHub',
                 error: error instanceof Error ? error.message : String(error),
             })
-            return { owner: null, repo: null, branch: null, remoteUrl: null }
+            const emptyRepoInfo: RepoInfo = { owner: null, repo: null, branch: null, remoteUrl: null }
+            this.client.setCache('repoInfo', emptyRepoInfo)
+            return emptyRepoInfo
         }
     }
 

@@ -204,11 +204,14 @@ export function sanitizeErrorForLogging(message: string): string {
 // ============================================================================
 
 // C0/C1 control chars excluding horizontal tab (\t), LF (\n), and CR (\r), plus Unicode line/paragraph separators.
+const UNTRUSTED_CONTROL_CHARS_RE = new RegExp(
+    `[${String.fromCharCode(0)}-${String.fromCharCode(8)}${String.fromCharCode(11)}${String.fromCharCode(12)}${String.fromCharCode(14)}-${String.fromCharCode(31)}\\u007F-\\u009F\\u2028\\u2029]+`,
+    'g'
+)
+
 function stripUntrustedControlChars(value: string): string {
     if (!hasUntrustedControlChars(value)) return value
-    return value.replace(/[\p{Cc}\u2028\u2029]/gu, (ch) =>
-        ch === '\t' || ch === '\n' || ch === '\r' ? ch : ''
-    )
+    return value.replace(UNTRUSTED_CONTROL_CHARS_RE, '')
 }
 
 function hasUntrustedControlChars(value: string): boolean {

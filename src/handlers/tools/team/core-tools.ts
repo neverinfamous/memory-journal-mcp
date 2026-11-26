@@ -194,6 +194,7 @@ async function executeTeamCreateEntry(
             tags: input.tags,
             hasExplicitRelationships:
                 input.relationships !== undefined && input.relationships.length > 0,
+            hasAnchors: resolvedAnchors !== undefined && resolvedAnchors.length > 0,
         })
     }
     teamDb.flushSave()

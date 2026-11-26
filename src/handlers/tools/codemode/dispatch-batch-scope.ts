@@ -380,7 +380,9 @@ export function normalizeBatchDispatchItems(
             else nextItem['target_workspace_id'] = trimmedTarget
         }
         const itemAliasDerivedWs = nextItem['_alias_derived_workspace'] === true
-        delete nextItem['_alias_derived_workspace']
+        if (Object.hasOwn(nextItem, '_alias_derived_workspace')) {
+            delete nextItem['_alias_derived_workspace']
+        }
         if (nextItem['workspace_id'] === undefined) {
             const rawRepo = trimmedRepoField(nextItem)
             const matchedRepoWs = rawRepo !== undefined ? resolveBatchItemRepoKey(rawRepo, reg) : undefined

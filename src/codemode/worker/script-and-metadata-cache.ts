@@ -7,7 +7,9 @@
 
 import * as vm from 'node:vm'
 import type { MessagePort } from 'node:worker_threads'
+import type { ProjectRegistryEntry } from '../../types/index.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
+import { readProjectRegistryPayload } from '../normalizers/project-alias-helpers.js'
 import type { SandboxResult } from '../types.js'
 import { isCallable } from './result-proxy-aliases.js'
 
@@ -172,7 +174,19 @@ export function resolveCompiledSandboxEntry(
 
 let cachedMethodList: Record<string, string[]> = Object.freeze({})
 let cachedSchemaList: Record<string, Record<string, string>> | undefined
-let cachedProjectRegistry: Record<string, unknown> | undefined
+let cachedProjectRegistry: Record<string, ProjectRegistryEntry> | undefined
+
+function freezeProjectRegistryPayload(
+    raw: unknown
+): Record<string, ProjectRegistryEntry> | undefined {
+    const parsed = readProjectRegistryPayload(raw)
+    if (parsed === undefined) return undefined
+    for (const key of Object.keys(parsed)) {
+        const entry = parsed[key]
+        if (entry !== undefined) Object.freeze(entry)
+    }
+    return Object.freeze(parsed)
+}
 
 function freezeMethodList(raw: Record<string, string[]>): Record<string, string[]> {
     const frozen = createNullProtoRecord<string[]>()
@@ -241,7 +255,7 @@ export function getOrCompileVmScript(wrappedSource: string): vm.Script {
 export function resolveWorkerMetadata(msg: WorkerExecuteMetadataMsg): {
     methodList: Record<string, string[]>
     schemaList: Record<string, Record<string, string>> | undefined
-    projectRegistry: Record<string, unknown> | undefined
+    projectRegistry: Record<string, ProjectRegistryEntry> | undefined
 } {
     if ('methodList' in msg && msg.methodList !== undefined) {
         cachedMethodList = freezeMethodList(msg.methodList)
@@ -250,7 +264,7 @@ export function resolveWorkerMetadata(msg: WorkerExecuteMetadataMsg): {
         cachedSchemaList = freezeSchemaList(msg.schemaList)
     }
     if ('projectRegistry' in msg) {
-        cachedProjectRegistry = msg.projectRegistry
+        cachedProjectRegistry = freezeProjectRegistryPayload(msg.projectRegistry)
     }
     return {
         methodList: cachedMethodList,

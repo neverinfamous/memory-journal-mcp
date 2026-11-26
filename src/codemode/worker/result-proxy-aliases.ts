@@ -250,6 +250,12 @@ function deepFreezeContextValue(value: unknown, seen: WeakMap<object, unknown>):
     return deepFreezeContextRecord(value, seen)
 }
 
+const INTERNAL_MJ_CONTEXT_KEYS = new Set([
+    '__mj_workspace_id',
+    '__mj_project_number',
+    '__mj_project_registry',
+])
+
 function deepFreezeContextRecord(
     value: object,
     seen: WeakMap<object, unknown>
@@ -257,6 +263,7 @@ function deepFreezeContextRecord(
     const clone = createNullProtoRecord()
     seen.set(value, clone)
     for (const k of Object.keys(value)) {
+        if (INTERNAL_MJ_CONTEXT_KEYS.has(k)) continue
         clone[k] = deepFreezeContextValue(Reflect.get(value, k), seen)
     }
     return Object.freeze(clone)

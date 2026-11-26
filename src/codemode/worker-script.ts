@@ -11,6 +11,7 @@ import type * as vm from 'node:vm'
 
 // Capture host macrotask scheduler before prototype/global hardening runs.
 const hostSetImmediate = setImmediate
+import type { ProjectRegistryEntry } from '../types/index.js'
 import type { SandboxResult, ExecutionMetrics } from './types.js'
 import { transformAutoReturn } from './auto-return.js'
 import { validateSandboxCode } from './security.js'
@@ -134,32 +135,35 @@ function createVmExecutionContext(options: VmExecutionContextOptions): vm.Contex
     return context
 }
 
+interface WorkerScopeContext {
+    projectRegistry?: Record<string, ProjectRegistryEntry> | undefined
+    pinnedWorkspace?: unknown
+    pinnedProject?: unknown
+}
+
 function extractScopeContext(
     contextObj?: Record<string, unknown>,
-    msg?: ExecuteWorkerMessage
+    msg?: WorkerScopeContext
 ): {
-    registryPayload: unknown
+    parsedRegistry: Record<string, ProjectRegistryEntry> | undefined
     pinnedWorkspaceRaw: unknown
     pinnedProjectRaw: unknown
 } {
-    let registryPayload: unknown = msg?.projectRegistry
+    let parsedRegistry = msg?.projectRegistry
     let pinnedWorkspaceRaw: unknown = msg?.pinnedWorkspace
     let pinnedProjectRaw: unknown = msg?.pinnedProject
     if (contextObj !== undefined) {
-        if ('__mj_project_registry' in contextObj) {
-            registryPayload = contextObj['__mj_project_registry']
-            Reflect.deleteProperty(contextObj, '__mj_project_registry')
+        if (Object.hasOwn(contextObj, '__mj_project_registry')) {
+            parsedRegistry = readProjectRegistryPayload(contextObj['__mj_project_registry'])
         }
-        if ('__mj_workspace_id' in contextObj) {
+        if (Object.hasOwn(contextObj, '__mj_workspace_id')) {
             pinnedWorkspaceRaw = contextObj['__mj_workspace_id']
-            Reflect.deleteProperty(contextObj, '__mj_workspace_id')
         }
-        if ('__mj_project_number' in contextObj) {
+        if (Object.hasOwn(contextObj, '__mj_project_number')) {
             pinnedProjectRaw = contextObj['__mj_project_number']
-            Reflect.deleteProperty(contextObj, '__mj_project_number')
         }
     }
-    return { registryPayload, pinnedWorkspaceRaw, pinnedProjectRaw }
+    return { parsedRegistry, pinnedWorkspaceRaw, pinnedProjectRaw }
 }
 
 function makeZeroMetricError(error: string): SandboxResult {
@@ -202,18 +206,18 @@ async function executeCode(
     useTestDbMode?: boolean,
     activeTimers = new Set<NodeJS.Timeout>(),
     executionLifecycle?: ExecutionLifecycleState,
-    msgScope?: ExecuteWorkerMessage
+    msgScope?: WorkerScopeContext
 ): Promise<SandboxResult> {
     const startCpu = process.cpuUsage()
     const startTime = performance.now()
     if (hardeningError !== null) {
         return makeZeroMetricError(hardeningError)
     }
-    const { registryPayload, pinnedWorkspaceRaw, pinnedProjectRaw } = extractScopeContext(
+    const { parsedRegistry, pinnedWorkspaceRaw, pinnedProjectRaw } = extractScopeContext(
         contextObj,
         msgScope
     )
-    setActiveProjectRegistry(readProjectRegistryPayload(registryPayload))
+    setActiveProjectRegistry(parsedRegistry)
 
     const vmTimeoutMs = Math.max(1, Math.ceil(timeoutMs))
     try {
@@ -234,7 +238,7 @@ async function executeCode(
             ...(useTestDbMode !== undefined ? { useTestDbMode } : {}),
             pinnedWorkspaceRaw,
             pinnedProjectRaw,
-            projectRegistryRaw: registryPayload,
+            projectRegistryRaw: parsedRegistry,
             activeTimers,
             ...(executionLifecycle !== undefined ? { executionLifecycle } : {}),
         })
@@ -296,6 +300,30 @@ function teardownExecutionLifecycle(
     bridge.closeBridge(reason)
 }
 
+async function emitExecutionResult(
+    id: number,
+    result: SandboxResult,
+    executionLifecycle: ExecutionLifecycleState
+): Promise<void> {
+    if (!resultSent && activeExecutionId === id) {
+        await new Promise<void>((resolve) => {
+            hostSetImmediate(resolve)
+        })
+    }
+    if (!resultSent && activeExecutionId === id) {
+        parentPort?.postMessage({
+            type: 'RESULT',
+            id,
+            result,
+            ...(executionLifecycle.postCloseActivity ? { fatal: true } : {}),
+        })
+        resultSent = true
+        if (!executionLifecycle.postCloseActivity) {
+            schedulePrewarmContext(hostSetImmediate, () => hardeningError === null)
+        }
+    }
+}
+
 async function handleExecuteMessage(msg: ExecuteWorkerMessage): Promise<void> {
     const {
         id,
@@ -336,7 +364,7 @@ async function handleExecuteMessage(msg: ExecuteWorkerMessage): Promise<void> {
             useTestDbMode,
             activeTimers,
             executionLifecycle,
-            { ...msg, projectRegistry }
+            { projectRegistry, pinnedWorkspace: msg.pinnedWorkspace, pinnedProject: msg.pinnedProject }
         )
         // [M11] Close the RPC bridge strictly BEFORE serializeAndEnforceEgress invokes
         // untrusted toJSON()/getters so egress hooks cannot dispatch live Host RPCs.
@@ -344,23 +372,7 @@ async function handleExecuteMessage(msg: ExecuteWorkerMessage): Promise<void> {
         // Serialize and run toJSON()/getters BEFORE draining V8 microtasks via hostSetImmediate
         // so post-execution callbacks cannot queue unawaited microtask spins or timers past the watchdog.
         serializeAndEnforceEgress(result, maxResultSize)
-        if (!resultSent && activeExecutionId === id) {
-            await new Promise<void>((resolve) => {
-                hostSetImmediate(resolve)
-            })
-        }
-        if (!resultSent && activeExecutionId === id) {
-            parentPort?.postMessage({
-                type: 'RESULT',
-                id,
-                result,
-                ...(executionLifecycle.postCloseActivity ? { fatal: true } : {}),
-            })
-            resultSent = true
-            if (!executionLifecycle.postCloseActivity) {
-                schedulePrewarmContext(hostSetImmediate, () => hardeningError === null)
-            }
-        }
+        await emitExecutionResult(id, result, executionLifecycle)
     } catch (err: unknown) {
         postExecutionFailure(err)
     } finally {

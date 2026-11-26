@@ -30,7 +30,7 @@ export class PathTraversalError extends SecurityError {
  * Reject encoded separators/dots/nulls and `..` segments, returning the decoded directory path.
  * @throws PathTraversalError on any traversal indicator
  */
-function decodeSafeDirPath(dirPath: string): string {
+function decodeSafeDirPath(dirPath: string, skipRawDotCheck = false): string {
     // 1. Reject encoded path separators/dots/nulls and raw null bytes before decoding
     if (/%2f|%5c|%2e|%00/i.test(dirPath) || dirPath.includes('\0')) {
         throw new PathTraversalError(dirPath)
@@ -44,10 +44,12 @@ function decodeSafeDirPath(dirPath: string): string {
     if (decodedDir.includes('\0')) {
         throw new PathTraversalError(decodedDir)
     }
-    const normalized = decodedDir.replace(/\\/g, '/')
-    const segments = normalized.split('/')
-    if (segments.some((s) => s === '..')) {
-        throw new PathTraversalError(decodedDir)
+    if (!skipRawDotCheck || decodedDir !== dirPath) {
+        const normalized = decodedDir.replace(/\\/g, '/')
+        const segments = normalized.split('/')
+        if (segments.some((s) => s === '..')) {
+            throw new PathTraversalError(decodedDir)
+        }
     }
     return decodedDir
 }
@@ -198,18 +200,23 @@ export function hasTrailingDotOrSpaceSegment(targetPath: string): boolean {
     return false
 }
 
-function hasTrailingSpaceSegment(targetPath: string): boolean {
+function hasUnsafeRawPathSegments(targetPath: string, checkDots: boolean): boolean {
     const segments = targetPath.split(/[\\/]/)
     for (let i = 0; i < segments.length; i++) {
         const seg = segments[i]
-        if (seg === undefined || seg === '' || seg === '.' || seg === '..') continue
+        if (seg === undefined || seg === '' || seg === '.') continue
+        if (seg === '..') {
+            if (checkDots) return true
+            continue
+        }
         if (i === 0 && /^[A-Za-z]:$/.test(seg)) continue
-        if (/\s$/.test(seg)) return true
+        if (WIN_RESERVED_DEVICE_RE.test(seg) || /\s$/.test(seg)) return true
     }
     return false
 }
 
 function stripWinTrailingDotsAndSpaces(targetPath: string): string {
+    if (!/[. ](?:$|[\\/])/.test(targetPath)) return targetPath
     return targetPath
         .split(/([\\/])/)
         .map((part, idx) => {
@@ -295,22 +302,16 @@ export function assertSafeDirectoryPath(dirPath: string, providedRoots: string[]
         dirPath.includes('\0') ||
         hasUncOrWinDevicePrefix(dirPath, providedRoots) ||
         hasUnsafeAdsColon(dirPath) ||
-        hasWinReservedDeviceSegment(dirPath) ||
-        hasTrailingSpaceSegment(dirPath) ||
-        dirPath
-            .replace(/\\/g, '/')
-            .split('/')
-            .some((s) => s === '..')
+        hasUnsafeRawPathSegments(dirPath, true)
     ) {
         throw new PathTraversalError(dirPath)
     }
-    const decodedDir = decodeSafeDirPath(dirPath)
+    const decodedDir = decodeSafeDirPath(dirPath, true)
     if (
         decodedDir !== dirPath &&
         (hasUncOrWinDevicePrefix(decodedDir, providedRoots) ||
             hasUnsafeAdsColon(decodedDir) ||
-            hasWinReservedDeviceSegment(decodedDir) ||
-            hasTrailingSpaceSegment(decodedDir))
+            hasUnsafeRawPathSegments(decodedDir, false))
     ) {
         throw new PathTraversalError(decodedDir)
     }

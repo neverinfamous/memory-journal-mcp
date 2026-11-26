@@ -127,7 +127,7 @@ const UPPER_LETTER_RE = /[A-Z]/g
 const SNAKE_KEY_CACHE = new Map<string, string>()
 const MAX_SNAKE_KEY_CACHE = 512
 
-function toSnakeCaseKey(key: string): string {
+export function toSnakeCaseKey(key: string): string {
     if (!HAS_UPPER_RE.test(key)) return key
     const cached = SNAKE_KEY_CACHE.get(key)
     if (cached !== undefined) return cached

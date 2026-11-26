@@ -214,7 +214,9 @@ async function drainIssueQueue(): Promise<void> {
             const fhStat = await fh.stat()
             if (!fhStat.isFile()) return
             await fh.writeFile(batch, 'utf8')
-            await fh.chmod(0o600).catch(() => undefined)
+            if (process.platform !== 'win32' && (fhStat.mode & 0o777) !== 0o600) {
+                await fh.chmod(0o600).catch(() => undefined)
+            }
         } finally {
             await fh.close().catch(() => undefined)
         }

@@ -263,6 +263,11 @@ export class GitHubIntegration {
         abortSignal?: AbortSignal,
         target?: { owner: string; repo: string }
     ): Promise<ProjectContext> {
+        const cacheKey =
+            target !== undefined ? `context:repo:${target.owner}/${target.repo}` : 'context:repo'
+        const cached = this.client.getCached(cacheKey)
+        if (isCachedProjectContext(cached)) return cached
+
         const detected = await this.repositoryManager.getRepoInfo()
         const isSameRepoTarget =
             target === undefined ||
@@ -281,10 +286,6 @@ export class GitHubIntegration {
                           remoteUrl: `https://github.com/${target.owner}/${target.repo}`,
                       }
                 : detected
-        const cacheKey =
-            target !== undefined ? `context:repo:${target.owner}/${target.repo}` : 'context:repo'
-        const cached = this.client.getCached(cacheKey)
-        if (isCachedProjectContext(cached)) return cached
 
         const context: ProjectContext = {
             repoName: repoInfo.repo,

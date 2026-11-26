@@ -4,6 +4,7 @@
  */
 
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
+import { toSnakeCaseKey } from '../../../codemode/api/key-normalizer.js'
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
@@ -19,7 +20,6 @@ const CANONICAL_SNAKE_SCOPE_KEYS = new Set([
     'toEntryId',
 ])
 
-const UPPERCASE_RE = /[A-Z]/
 const OPAQUE_VALUE_KEYS = new Set(['context', 'prompt', 'auto_context', 'autoContext'])
 
 function hasDefinedKey(obj: Record<string, unknown>, keys: readonly string[]): boolean {
@@ -58,9 +58,7 @@ export function deepCamelToSnake(
     for (const [k, v] of Object.entries(obj)) {
         if (FORBIDDEN_KEYS.has(k)) continue
         if (OPAQUE_VALUE_KEYS.has(k)) {
-            const opaqueKey = UPPERCASE_RE.test(k)
-                ? k.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
-                : k
+            const opaqueKey = toSnakeCaseKey(k)
             const shouldWrite =
                 k === opaqueKey
                     ? v !== undefined || !Object.hasOwn(newObj, opaqueKey)
@@ -75,9 +73,7 @@ export function deepCamelToSnake(
             newObj[k] = deepCamelToSnake(v, depth + 1, undefined, memo)
             continue
         }
-        const snakeKey = UPPERCASE_RE.test(k)
-            ? k.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
-            : k
+        const snakeKey = toSnakeCaseKey(k)
         if (FORBIDDEN_KEYS.has(snakeKey)) continue
         if (snakeKey === 'id' && !hasDefinedKey(obj, ['entry_id', 'entryId']) && canAlias('id')) {
             if (v === undefined && Object.hasOwn(newObj, 'entry_id') && newObj['entry_id'] !== undefined) {

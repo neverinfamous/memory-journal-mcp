@@ -197,7 +197,7 @@ export async function appendRegularFileNoFollow(filePath: string, payload: strin
             throw new Error(`Refusing to write log to non-regular file: ${filePath}`)
         }
         await fh.writeFile(payload, 'utf-8')
-        if ((info.mode & 0o777) !== 0o600) {
+        if (process.platform !== 'win32' && (info.mode & 0o777) !== 0o600) {
             await fh.chmod(0o600).catch(() => undefined)
         }
     } finally {

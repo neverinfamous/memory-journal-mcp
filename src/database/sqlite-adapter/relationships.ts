@@ -69,10 +69,11 @@ export class RelationshipsManager {
 
             return Number(result.lastInsertRowid)
         }
-        const id =
-            typeof db.transaction === 'function'
-                ? runImmediateWriteTx(db, performInsert)
-                : performInsert()
+        const id = db.inTransaction
+            ? performInsert()
+            : typeof db.transaction === 'function'
+              ? runImmediateWriteTx(db, performInsert)
+              : performInsert()
 
         this.ctx.scheduleSave()
 

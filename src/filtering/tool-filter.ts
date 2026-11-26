@@ -104,10 +104,9 @@ function isMetaGroup(name: string): name is MetaGroup {
  */
 function applyInclude(enabledTools: Set<string>, name: string): Set<string> {
     if (name === 'write') {
-        const allToolSet = new Set(getAllToolNames())
         const expanded = new Set(enabledTools)
         for (const tool of MUTATING_NON_EXEMPT_TOOLS) {
-            if (allToolSet.has(tool)) {
+            if (TOOL_TO_GROUP.has(tool)) {
                 expanded.add(tool)
             }
         }
@@ -124,7 +123,7 @@ function applyInclude(enabledTools: Set<string>, name: string): Set<string> {
     if (resolvedGroup !== undefined) {
         return new Set([...enabledTools, ...TOOL_GROUPS[resolvedGroup]])
     }
-    if (!getAllToolNames().includes(name)) {
+    if (!TOOL_TO_GROUP.has(name)) {
         logger.warning(`Tool filter references unknown tool or group '${name}'`, {
             module: 'ToolFilter',
         })
