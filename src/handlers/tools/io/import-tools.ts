@@ -1,7 +1,7 @@
 import type * as FsPromises from 'node:fs/promises'
 import type * as PathModule from 'node:path'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
-import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import { AggregateMcpError, ValidationError } from '../../../types/errors.js'
 import { sendProgress } from '../../../utils/progress-utils.js'
 import { importMarkdownEntries, processImportBatch, convertFile } from '../../../markdown/index.js'
@@ -51,7 +51,7 @@ async function readSingleExternalFile(
         if (!converted.body.trim()) return { filename, skipped: true }
         return { filename, parsed: { filename, body: converted.body, metadata: converted.metadata } }
     } catch (err) {
-        return { filename, error: err instanceof Error ? err.message : String(err) }
+        return { filename, error: sanitizeErrorMessageForResponse(err instanceof Error ? err.message : String(err)) }
     } finally {
         if (handle) await Promise.resolve(handle.close()).catch(() => undefined)
     }

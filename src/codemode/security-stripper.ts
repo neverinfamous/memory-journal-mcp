@@ -27,6 +27,7 @@ import {
 import {
     flushPendingArrowOnNonBrace,
     onQuotedLiteralAsync,
+    pruneConciseArrows,
     resetPendingAsyncFlags,
 } from './security-stripper-async.js'
 import { nextTokenContinuesExpression } from './security-stripper-continuation.js'
@@ -36,11 +37,13 @@ export {
     createDelimiterState,
     decodeEscapeAt,
     findNextJsLineTerminator,
+    flushPendingArrowOnNonBrace,
     hasUnbalancedClosingDelimiter,
     isJsLineTerminator,
     markLineTerminator,
     nextTokenContinuesExpression,
     onQuotedLiteralAsync,
+    pruneConciseArrows,
     resetPendingAsyncFlags,
     scanJsNumericLiteral,
     skipLineOrBlockComment,
@@ -142,7 +145,16 @@ function stepStripperTemplate(
         ch === '}' && state.templateBraces.length > 0 && state.templateBraces.at(-1) === 0
     if (ch !== '`' && !closingInterp) return null
     resetPendingAsyncFlags(state.asyncTracker)
-    if (ch === '}') state.templateBraces.pop()
+    if (ch === '}') {
+        state.templateBraces.pop()
+        pruneConciseArrows(
+            '}tpl',
+            state.asyncTracker,
+            state.braceStack.length,
+            state.parenKind.length,
+            state.templateBraces.length
+        )
+    }
     const scanned = scanTemplateLiteral(code, i + 1, ch === '}', state.templateBraces)
     state.canAsiRegex = false
     return {
@@ -186,20 +198,37 @@ function scanLiteralOrTemplateToken(
     state: DelimiterState
 ): { out: string; next: number; lastToken: string } | null {
     if (ch === '/' && next !== '/' && next !== '*' && canStartRegex(lastNonWsToken, state)) {
-        flushPendingArrowOnNonBrace(state.asyncTracker, state.braceStack.length, state.parenKind.length)
+        flushPendingArrowOnNonBrace(
+            state.asyncTracker,
+            state.braceStack.length,
+            state.parenKind.length,
+            state.templateBraces.length
+        )
         state.canAsiRegex = false
         return { out: '/ /', next: skipRegex(code, i + 1), lastToken: '/' }
     }
     if (ch === '"' || ch === "'") {
-        flushPendingArrowOnNonBrace(state.asyncTracker, state.braceStack.length, state.parenKind.length)
+        flushPendingArrowOnNonBrace(
+            state.asyncTracker,
+            state.braceStack.length,
+            state.parenKind.length,
+            state.templateBraces.length
+        )
         onQuotedLiteralAsync(lastNonWsToken, state.asyncTracker)
         const scanned = scanQuoted(code, i + 1, ch)
         state.canAsiRegex = false
         return { out: scanned.sensitive ? `${ch}${scanned.content}${ch}` : `${ch}${ch}`, next: scanned.next, lastToken: ch }
     }
+    if (ch === '`') {
+        flushPendingArrowOnNonBrace(
+            state.asyncTracker,
+            state.braceStack.length,
+            state.parenKind.length,
+            state.templateBraces.length
+        )
+    }
     const tpl = stepStripperTemplate(code, i, ch, state, lastNonWsToken)
     if (tpl !== null) {
-        flushPendingArrowOnNonBrace(state.asyncTracker, state.braceStack.length, state.parenKind.length)
         return tpl
     }
     return null

@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { ErrorResponse } from '../../../types/error-types.js'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
-import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import {
     RebuildVectorIndexOutputSchema,
     AddToVectorIndexOutputSchema,
@@ -169,7 +169,9 @@ async function executeAddToVectorIndex(
             return {
                 success: false,
                 entryId: entry_id,
-                error: err instanceof Error ? err.message : 'Failed to generate or store embedding',
+                error: sanitizeErrorMessageForResponse(
+                err instanceof Error ? err.message : 'Failed to generate or store embedding'
+            ),
             }
         }
     } catch (err) {

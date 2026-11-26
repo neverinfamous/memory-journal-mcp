@@ -6,65 +6,9 @@
  */
 
 import { ASYNC_LINE_CONTINUATION_TOKENS } from './security-stripper-continuation.js'
+import { isValidForOfLhsBeforeOf, type ForOfStateLike } from './security-stripper-forof.js'
 
-const FOR_OF_DECL_KEYWORDS = new Set(['var', 'let', 'const', 'using', 'await'])
-const FOR_OF_NON_LHS_KEYWORDS = new Set([
-    'typeof',
-    'void',
-    'new',
-    'delete',
-    'in',
-    'instanceof',
-    'yield',
-    'throw',
-    'return',
-    'case',
-    'else',
-    'do',
-])
-const NON_LHS_BEFORE_IDENT = new Set([
-    '=',
-    '+',
-    '-',
-    '*',
-    '/',
-    '%',
-    '**',
-    '&',
-    '|',
-    '^',
-    '<',
-    '>',
-    '!',
-    '~',
-    '?',
-    ':',
-    ',',
-    ';',
-    '[',
-    '{',
-    'return',
-    'typeof',
-    'void',
-    'delete',
-    'throw',
-    'yield',
-    'case',
-    'in',
-    'instanceof',
-])
-
-export function isValidForOfLhsBeforeOf(prevToken: string, prevPrevToken: string): boolean {
-    if (prevToken === ']' || prevToken === '}expr' || prevToken === '$prop' || prevToken === ')') {
-        return true
-    }
-    if (!/^[A-Za-z_$][\w$]*$/.test(prevToken) && (prevToken.codePointAt(0) ?? 0) <= 0x7f) {
-        return false
-    }
-    if (FOR_OF_DECL_KEYWORDS.has(prevToken) || FOR_OF_NON_LHS_KEYWORDS.has(prevToken)) return false
-    if (FOR_OF_DECL_KEYWORDS.has(prevPrevToken) || prevPrevToken === '(') return true
-    return !NON_LHS_BEFORE_IDENT.has(prevPrevToken)
-}
+export { isValidForOfLhsBeforeOf, type ForOfStateLike }
 
 export interface AsyncScopeFrame {
     async: boolean
@@ -72,7 +16,18 @@ export interface AsyncScopeFrame {
     braceDepth: number
     parenDepth: number
     bracketDepth: number
+    templateDepth: number
+    ternaryDepth: number
 }
+
+import {
+    onTernaryQuestionAsync,
+    onTernaryColonAsync,
+    pruneConciseArrows,
+    type TernaryScopeFrame,
+} from './security-stripper-ternary.js'
+
+export { onTernaryQuestionAsync, onTernaryColonAsync, pruneConciseArrows, type TernaryScopeFrame }
 
 export type PendingAsyncMode = 'none' | 'arrow_or_fn' | 'fn_only'
 export type ParenAsyncKind = 'none' | 'arrow_only' | 'fn'
@@ -86,13 +41,24 @@ export interface AsyncBodyTracker {
     pendingArrowBodyAsync: boolean | null
     bracketDepth: number
     pendingAsyncComputedDepths: number[]
+    ternaryScopes: TernaryScopeFrame[]
 }
 
 const SYNC_ASYNC_NAME_PRECEDING = new Set(['get', 'set', '.', '?.'])
 
 export function createAsyncBodyTracker(): AsyncBodyTracker {
     return {
-        scopeStack: [{ async: true, kind: 'block', braceDepth: 0, parenDepth: 0, bracketDepth: 0 }],
+        scopeStack: [
+            {
+                async: true,
+                kind: 'block',
+                braceDepth: 0,
+                parenDepth: 0,
+                bracketDepth: 0,
+                templateDepth: 0,
+                ternaryDepth: 0,
+            },
+        ],
         pendingAsyncMode: 'none',
         pendingAsyncSingleParam: false,
         parenIsAsync: [],
@@ -100,6 +66,7 @@ export function createAsyncBodyTracker(): AsyncBodyTracker {
         pendingArrowBodyAsync: null,
         bracketDepth: 0,
         pendingAsyncComputedDepths: [],
+        ternaryScopes: [],
     }
 }
 
@@ -121,7 +88,8 @@ export function resetPendingAsyncFlags(tracker: AsyncBodyTracker): void {
 export function flushPendingArrowOnNonBrace(
     tracker: AsyncBodyTracker,
     braceDepth: number,
-    parenDepth: number
+    parenDepth: number,
+    templateDepth = 0
 ): void {
     if (tracker.pendingArrowBodyAsync === null) return
     tracker.scopeStack.push({
@@ -130,6 +98,8 @@ export function flushPendingArrowOnNonBrace(
         braceDepth,
         parenDepth,
         bracketDepth: tracker.bracketDepth,
+        templateDepth,
+        ternaryDepth: tracker.ternaryScopes.length,
     })
     tracker.pendingArrowBodyAsync = null
 }
@@ -221,6 +191,8 @@ export function onOpenBraceAsync(
             braceDepth: 0,
             parenDepth: 0,
             bracketDepth: 0,
+            templateDepth: 0,
+            ternaryDepth: 0,
         })
         tracker.pendingArrowBodyAsync = null
         return true
@@ -232,6 +204,8 @@ export function onOpenBraceAsync(
             braceDepth: 0,
             parenDepth: 0,
             bracketDepth: 0,
+            templateDepth: 0,
+            ternaryDepth: 0,
         })
         return true
     }
@@ -242,6 +216,8 @@ export function onOpenBraceAsync(
             braceDepth: 0,
             parenDepth: 0,
             bracketDepth: 0,
+            templateDepth: 0,
+            ternaryDepth: 0,
         })
         return true
     }
@@ -269,7 +245,8 @@ export function onLineTerminatorAsync(
     tracker: AsyncBodyTracker,
     braceDepth: number,
     parenDepth: number,
-    nextStartsContinuation = false
+    nextStartsContinuation = false,
+    templateDepth = 0
 ): void {
     resetPendingAsyncFlags(tracker)
     if (nextStartsContinuation || ASYNC_LINE_CONTINUATION_TOKENS.has(lastToken)) return
@@ -279,7 +256,8 @@ export function onLineTerminatorAsync(
         const sameScope =
             braceDepth <= top.braceDepth &&
             parenDepth <= top.parenDepth &&
-            tracker.bracketDepth <= top.bracketDepth
+            tracker.bracketDepth <= top.bracketDepth &&
+            templateDepth <= top.templateDepth
         if (!sameScope) break
         tracker.scopeStack.pop()
     }
@@ -290,7 +268,8 @@ export function handleAsyncPunctuation(
     prevToken: string,
     tracker: AsyncBodyTracker,
     braceDepth: number,
-    parenDepth: number
+    parenDepth: number,
+    templateDepth = 0
 ): boolean {
     if (
         (ch === '*' || ch === '#') &&
@@ -310,7 +289,7 @@ export function handleAsyncPunctuation(
     }
     if (ch === ']') {
         if (tracker.bracketDepth > 0) tracker.bracketDepth--
-        pruneConciseArrows(']', tracker, braceDepth, parenDepth)
+        pruneConciseArrows(']', tracker, braceDepth, parenDepth, templateDepth)
         if (tracker.pendingAsyncComputedDepths.at(-1) === tracker.bracketDepth) {
             tracker.pendingAsyncComputedDepths.pop()
             tracker.pendingAsyncMode = 'fn_only'
@@ -321,26 +300,6 @@ export function handleAsyncPunctuation(
         return true
     }
     return false
-}
-
-export interface ForOfStateLike {
-    parenKind: ('for' | 'ctrl' | 'decl' | 'expr')[]
-    braceStack: { length: number }
-    parenBraceDepth: number[]
-    awaitingForParen: boolean
-    pendingLabel: boolean
-    pendingAsyncStmt: boolean
-    pendingFnDecl: boolean
-    pendingFnExpr: boolean
-    pendingSwitchOpen: boolean
-    lastParenWasFnExpr: boolean
-    pendingClasses: { isDecl: boolean; braceDepth: number; parenDepth: number; inExtends: boolean }[]
-    templateBraces: number[]
-    parenCtrl: boolean[]
-    parenFnDecl: boolean[]
-    parenFnExpr: boolean[]
-    parenIsSwitch: boolean[]
-    asyncTracker: AsyncBodyTracker
 }
 
 const CONTROL_HEADER_KEYWORDS = /^(?:if|while|for|with|catch|switch)$/
@@ -391,7 +350,13 @@ export function handleParenOrBracePunctuation(
         state.lastParenWasFnExpr = state.parenFnExpr.pop() === true
         state.pendingSwitchOpen = state.parenIsSwitch.pop() === true
         state.pendingLabel = false
-        pruneConciseArrows(ch, state.asyncTracker, state.braceStack.length, state.parenKind.length)
+        pruneConciseArrows(
+            ch,
+            state.asyncTracker,
+            state.braceStack.length,
+            state.parenKind.length,
+            state.templateBraces.length
+        )
         if (kind === 'for' || kind === 'ctrl') return ')ctrl'
         return isFnDecl ? ')decl' : ')'
     }
@@ -410,34 +375,14 @@ export function handleParenOrBracePunctuation(
         state.lastParenWasFnExpr = false
         resetPendingAsyncFlags(state.asyncTracker)
         const closesAsBlock = popBraceAndCheckBlock()
-        pruneConciseArrows(ch, state.asyncTracker, state.braceStack.length, state.parenKind.length)
+        pruneConciseArrows(
+            ch,
+            state.asyncTracker,
+            state.braceStack.length,
+            state.parenKind.length,
+            state.templateBraces.length
+        )
         return closesAsBlock ? '}block' : '}expr'
     }
     return null
-}
-
-export function pruneConciseArrows(
-    ch: string,
-    tracker: AsyncBodyTracker,
-    braceDepth: number,
-    parenDepth: number
-): void {
-    while (tracker.scopeStack.length > 1) {
-        const top = tracker.scopeStack[tracker.scopeStack.length - 1]
-        if (top?.kind !== 'concise') break
-        const sameScope =
-            braceDepth <= top.braceDepth &&
-            parenDepth <= top.parenDepth &&
-            tracker.bracketDepth <= top.bracketDepth
-        const closedDelimiter =
-            (ch === ')' && braceDepth <= top.braceDepth && parenDepth < top.parenDepth) ||
-            (ch === ']' &&
-                braceDepth <= top.braceDepth &&
-                parenDepth <= top.parenDepth &&
-                tracker.bracketDepth < top.bracketDepth) ||
-            (ch === '}' && braceDepth < top.braceDepth)
-        const stmtOrListEnd = (ch === ';' || ch === ',') && sameScope
-        if (!closedDelimiter && !stmtOrListEnd) break
-        tracker.scopeStack.pop()
-    }
 }

@@ -299,6 +299,7 @@ function hasUncOrWinDevicePrefix(targetPath: string, providedRoots: readonly str
 
 export function assertSafeDirectoryPath(dirPath: string, providedRoots: string[]): void {
     if (
+        dirPath.trim() === '' ||
         dirPath.includes('\0') ||
         hasUncOrWinDevicePrefix(dirPath, providedRoots) ||
         hasUnsafeAdsColon(dirPath) ||

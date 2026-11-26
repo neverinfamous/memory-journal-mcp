@@ -1,6 +1,6 @@
 import type { ToolContext } from '../../../../types/index.js'
 import { AuthorizationError, PermissionError, ValidationError } from '../../../../types/errors.js'
-import { formatHandlerError } from '../../../../utils/error-helpers.js'
+import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../../../utils/error-helpers.js'
 import { isRecord } from '../../../../utils/type-guards.js'
 import { getPrompt, getPrompts } from '../../../prompts/index.js'
 import { isAutonomousShimBlockedByFilter } from '../../dummy-filter-helpers.js'
@@ -93,7 +93,9 @@ export async function handlePrompt(
             if (err instanceof ValidationError) return formatHandlerError(err)
             return {
                 success: false,
-                error: `Failed to execute prompt '${promptName}': ${err instanceof Error ? err.message : String(err)}`,
+                error: sanitizeErrorMessageForResponse(
+                `Failed to execute prompt '${promptName}': ${err instanceof Error ? err.message : String(err)}`
+            ),
                 code: 'PROMPT_ERROR',
                 category: 'prompt',
                 recoverable: true,
@@ -179,7 +181,9 @@ export async function handleGetPrompt(
             if (err instanceof ValidationError) return formatHandlerError(err)
             return {
                 success: false,
-                error: `Failed to execute prompt '${targetPromptName}': ${err instanceof Error ? err.message : String(err)}`,
+                error: sanitizeErrorMessageForResponse(
+                `Failed to execute prompt '${targetPromptName}': ${err instanceof Error ? err.message : String(err)}`
+            ),
                 code: 'PROMPT_ERROR',
                 category: 'prompt',
                 recoverable: true,

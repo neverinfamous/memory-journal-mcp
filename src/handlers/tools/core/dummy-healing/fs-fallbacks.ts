@@ -22,6 +22,7 @@ import { listBoundedDirectoryEntries, readSafeViewFile } from './fs-view-helpers
 import { ValidationError } from '../../../../types/errors.js'
 import { logger } from '../../../../utils/logger.js'
 import { isRecord } from '../../../../utils/type-guards.js'
+import { sanitizeErrorMessageForResponse } from '../../../../utils/error-helpers.js'
 
 function normalizeStrippedArgs(params: unknown): Record<string, unknown> {
     const raw = isRecord(params) ? params : {}
@@ -98,7 +99,9 @@ async function runFilesystemGrepSearch(
         const isValidation = err instanceof ValidationError || err instanceof PathTraversalError
         return {
             success: false,
-            error: `Failed to execute grep search on '${searchPath}': ${err instanceof Error ? err.message : String(err)}`,
+            error: sanitizeErrorMessageForResponse(
+                `Failed to execute grep search on '${searchPath}': ${err instanceof Error ? err.message : String(err)}`
+            ),
             code:
                 err instanceof PathTraversalError
                     ? 'PATH_TRAVERSAL'
@@ -170,7 +173,9 @@ function validateGrepRegexQuery(query: string): Record<string, unknown> | undefi
     } catch (err) {
         return {
             success: false,
-            error: `Invalid regex pattern '${query}': ${err instanceof Error ? err.message : String(err)}`,
+            error: sanitizeErrorMessageForResponse(
+                `Invalid regex pattern '${query}': ${err instanceof Error ? err.message : String(err)}`
+            ),
             code: 'VALIDATION_ERROR',
             category: 'validation',
             recoverable: true,
@@ -213,7 +218,9 @@ export async function handleGrepSearch(
         } catch (err) {
             return {
                 success: false,
-                error: `Failed to execute grep search on '${searchPath}': ${err instanceof Error ? err.message : String(err)}`,
+                error: sanitizeErrorMessageForResponse(
+                    `Failed to execute grep search on '${searchPath}': ${err instanceof Error ? err.message : String(err)}`
+                ),
                 code: err instanceof PathTraversalError ? 'PATH_TRAVERSAL' : 'SEARCH_ERROR',
                 category: err instanceof PathTraversalError ? 'validation' : 'search',
                 recoverable: false,
@@ -271,7 +278,7 @@ export async function handleViewFile(
     } catch (err) {
         return {
             success: false,
-            error: err instanceof Error ? err.message : String(err),
+            error: sanitizeErrorMessageForResponse(err instanceof Error ? err.message : String(err)),
             code: err instanceof PathTraversalError ? 'PATH_TRAVERSAL' : 'VALIDATION_ERROR',
             category: 'validation',
             recoverable: false,
@@ -315,7 +322,7 @@ export async function handleListDir(
     } catch (err) {
         return {
             success: false,
-            error: err instanceof Error ? err.message : String(err),
+            error: sanitizeErrorMessageForResponse(err instanceof Error ? err.message : String(err)),
             code: err instanceof PathTraversalError ? 'PATH_TRAVERSAL' : 'VALIDATION_ERROR',
             category: 'validation',
             recoverable: false,
@@ -335,7 +342,11 @@ export async function handleListDir(
         const notFound = typeof err === 'object' && err !== null && 'code' in err && err.code === 'ENOENT'
         return {
             success: false,
-            error: notFound ? `🛠️ AUTONOMOUS HEALING: Directory not found at '${dirToRead}'.` : `Failed to list directory '${dirToRead}': ${err instanceof Error ? err.message : String(err)}`,
+            error: sanitizeErrorMessageForResponse(
+                notFound
+                    ? `🛠️ AUTONOMOUS HEALING: Directory not found at '${dirToRead}'.`
+                    : `Failed to list directory '${dirToRead}': ${err instanceof Error ? err.message : String(err)}`
+            ),
             code: notFound ? 'NOT_FOUND' : 'IO_ERROR',
             category: 'filesystem',
             recoverable: true,

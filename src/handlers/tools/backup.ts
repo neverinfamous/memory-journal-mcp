@@ -7,7 +7,7 @@
 import { z } from 'zod'
 import type { ErrorResponse } from '../../types/error-types.js'
 import type { ToolDefinition, ToolContext } from '../../types/index.js'
-import { formatHandlerError } from '../../utils/error-helpers.js'
+import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import { sendProgress } from '../../utils/progress-utils.js'
 import { coerceIntString, relaxedNumber } from './schemas.js'
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
@@ -115,8 +115,9 @@ async function rebuildVectorAfterRestore(vectorManager: ToolContext['vectorManag
     try {
         const rebuildRes = await vectorManager.rebuildIndex(undefined, { force: true })
         if (!rebuildRes.success || rebuildRes.failed > 0) {
-            const detail =
+            const detail = sanitizeErrorMessageForResponse(
                 rebuildRes.firstError ?? `${String(rebuildRes.failed)} entries failed embedding`
+            )
             logger.warning('Vector index rebuild after restore was incomplete', {
                 module: 'TOOL',
                 operation: 'restore-backup',
@@ -127,7 +128,9 @@ async function rebuildVectorAfterRestore(vectorManager: ToolContext['vectorManag
         }
         return ''
     } catch (vectorErr: unknown) {
-        const msg = vectorErr instanceof Error ? vectorErr.message : String(vectorErr)
+        const msg = sanitizeErrorMessageForResponse(
+        vectorErr instanceof Error ? vectorErr.message : String(vectorErr)
+    )
         logger.warning('Failed to rebuild vector index after restore', {
             module: 'TOOL',
             operation: 'restore-backup',

@@ -16,6 +16,7 @@ import {
 } from '../team/helpers.js'
 import { probeMatchingTeamEntry } from '../search/helpers.js'
 import { isDummyToolAllowedByFilter } from '../dummy-filter-helpers.js'
+import { sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import { GetEntryByIdSchema, type CreateEntrySchema } from './schemas.js'
 import { linkRequestedRelationships } from '../relationship-linking.js'
 import {
@@ -303,7 +304,9 @@ export function tryResolveEntryResourceUri(
             }
             return {
                 success: false,
-                error: `Failed to read resource '${uri}': ${err instanceof Error ? err.message : String(err)}`,
+                error: sanitizeErrorMessageForResponse(
+                    `Failed to read resource '${uri}': ${err instanceof Error ? err.message : String(err)}`
+                ),
                 code: 'RESOURCE_ERROR',
                 category: 'resource',
                 recoverable: true,

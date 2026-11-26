@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { ToolDefinition, ToolContext } from '../../../../types/index.js'
 import { AuthorizationError, PermissionError, ValidationError } from '../../../../types/errors.js'
-import { formatHandlerError } from '../../../../utils/error-helpers.js'
+import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../../../utils/error-helpers.js'
 import { VERSION } from '../../../../version.js'
 import { getAllToolNames, isToolVisibleForFilter } from '../../../../filtering/tool-filter.js'
 import { getCoreTools } from '../tools.js'
@@ -172,7 +172,9 @@ export async function handleReadResource(
             if (err instanceof ValidationError) return formatHandlerError(err)
             return {
                 success: false,
-                error: `Failed to read resource '${uri}': ${err instanceof Error ? err.message : String(err)}`,
+                error: sanitizeErrorMessageForResponse(
+                `Failed to read resource '${uri}': ${err instanceof Error ? err.message : String(err)}`
+            ),
                 code: 'RESOURCE_ERROR',
                 category: 'resource',
                 recoverable: true,
@@ -309,7 +311,9 @@ export async function handleServerInfo(
             healthReadFailed = true
             dbHealth = {
                 status: 'degraded',
-                error: err instanceof Error ? err.message : String(err),
+                error: sanitizeErrorMessageForResponse(
+                err instanceof Error ? err.message : String(err)
+            ),
             }
         }
     }

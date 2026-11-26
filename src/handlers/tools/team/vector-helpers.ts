@@ -5,7 +5,7 @@
 import { z } from 'zod'
 import type { ToolContext } from '../../../types/index.js'
 import { ValidationError } from '../../../types/errors.js'
-import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import { logger } from '../../../utils/logger.js'
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import {
@@ -408,7 +408,9 @@ export async function executeTeamAddToVectorIndex(
             return {
                 success: false,
                 entryId: entry_id,
-                error: err instanceof Error ? err.message : 'Failed to generate or store embedding',
+                error: sanitizeErrorMessageForResponse(
+                err instanceof Error ? err.message : 'Failed to generate or store embedding'
+            ),
             }
         }
     } catch (err) {

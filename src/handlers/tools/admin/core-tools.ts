@@ -1,5 +1,5 @@
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
-import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import { autoIndexEntry } from '../../../utils/vector-index-helpers.js'
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import { activeProjectRegistry } from '../../../utils/write-scope.js'
@@ -189,7 +189,7 @@ function executeDeleteEntry(params: unknown, context: ToolContext): Record<strin
         try {
             vectorManager.removeEntry(entry_id)
         } catch (err) {
-            const vectorWarning = `Vector index cleanup failed: ${err instanceof Error ? err.message : String(err)}`
+            const vectorWarning = `Vector index cleanup failed: ${sanitizeErrorMessageForResponse(err instanceof Error ? err.message : String(err))}`
             warning = warning !== undefined ? `${warning}; ${vectorWarning}` : vectorWarning
         }
     }

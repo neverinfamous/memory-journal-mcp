@@ -10,7 +10,8 @@ import type {
 } from './shared.js'
 import { resourceProjectNumber, resourceWorkspace, withResourceTokenMeta } from './shared.js'
 import { logger } from '../../utils/logger.js'
-import { markUntrustedContent, sanitizeAuthor, sanitizeErrorForLogging } from '../../utils/security-utils.js'
+import { markUntrustedContent, sanitizeAuthor } from '../../utils/security-utils.js'
+import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import { fenceUntrustedInline } from './uri-and-fencing.js'
 import { activeProjectRegistry } from '../../utils/write-scope.js'
 import { enforceTeamRbac, getCallerIdentity } from '../tools/team/rbac.js'
@@ -182,7 +183,7 @@ function handleTeamStatisticsResource(_uri: string, context: ResourceContext): R
     try {
         authors = context.teamDb.getAuthorStatistics(wsId, projectNumber)
     } catch (error: unknown) {
-        authorStatsWarning = sanitizeErrorForLogging(
+        authorStatsWarning = sanitizeErrorMessageForResponse(
             error instanceof Error ? error.message : 'Failed to get team author statistics'
         )
         logger.warning('Failed to get team author statistics', {

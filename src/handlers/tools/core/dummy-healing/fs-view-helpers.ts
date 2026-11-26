@@ -1,5 +1,6 @@
 import * as fs from 'node:fs'
 import { getErrnoCode } from '../../../../utils/type-guards.js'
+import { sanitizeErrorMessageForResponse } from '../../../../utils/error-helpers.js'
 
 /** Maximum directory entries inspected by the `list_dir` dummy-healing fallback. */
 export const MAX_LIST_DIR_ENTRIES = 10_000
@@ -103,7 +104,9 @@ export async function readSafeViewFile(
     } catch (err) {
         return {
             success: false,
-            error: `Failed to read file '${targetPath}': ${err instanceof Error ? err.message : String(err)}`,
+            error: sanitizeErrorMessageForResponse(
+                `Failed to read file '${targetPath}': ${err instanceof Error ? err.message : String(err)}`
+            ),
             code: 'IO_ERROR',
             category: 'filesystem',
             recoverable: true,

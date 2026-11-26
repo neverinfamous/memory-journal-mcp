@@ -7,9 +7,11 @@ import * as vm from 'node:vm'
 import {
     canStartRegexLiteral,
     createDelimiterState,
+    flushPendingArrowOnNonBrace,
     markLineTerminator,
     nextTokenContinuesExpression,
     onQuotedLiteralAsync,
+    pruneConciseArrows,
     resetPendingAsyncFlags,
     scanIdentifierWord,
     scanJsNumericLiteral,
@@ -84,16 +86,17 @@ function isHealerIdentStart(code: string, i: number, ch: string): boolean {
     return cp > 0x7f && /[\p{ID_Start}\p{ID_Continue}$_]/u.test(String.fromCodePoint(cp))
 }
 
-function stepCodeLexicalChar(
+function stepCodeQuotedOrRegex(
     code: string,
     i: number,
+    ch: string,
     limit: number,
     scan: LexicalScanState,
     delim: ReturnType<typeof createDelimiterState>,
     spans?: NonCodeSpan[]
-): number {
-    const ch = code[i] ?? ''
+): number | null {
     if (ch === "'" || ch === '"' || ch === '`') {
+        flushPendingArrowOnNonBrace(delim.asyncTracker, delim.braceStack.length, delim.parenKind.length, delim.templateBraces.length)
         if (ch === "'" || ch === '"') onQuotedLiteralAsync(scan.prevToken, delim.asyncTracker)
         else resetPendingAsyncFlags(delim.asyncTracker)
         scan.inString = ch
@@ -102,6 +105,7 @@ function stepCodeLexicalChar(
         return i
     }
     if (ch === '/' && code[i + 1] !== '/' && code[i + 1] !== '*' && canStartRegexLiteral(scan.prevToken, delim)) {
+        flushPendingArrowOnNonBrace(delim.asyncTracker, delim.braceStack.length, delim.parenKind.length, delim.templateBraces.length)
         const endRegex = skipRegexLiteralBody(code, i + 1)
         if (limit < code.length && endRegex > limit) {
             scan.abortState = 'regex'
@@ -113,6 +117,20 @@ function stepCodeLexicalChar(
         scan.lineOnlyWsOrComments = false
         return endRegex - 1
     }
+    return null
+}
+
+function stepCodeLexicalChar(
+    code: string,
+    i: number,
+    limit: number,
+    scan: LexicalScanState,
+    delim: ReturnType<typeof createDelimiterState>,
+    spans?: NonCodeSpan[]
+): number {
+    const ch = code[i] ?? ''
+    const literalNext = stepCodeQuotedOrRegex(code, i, ch, limit, scan, delim, spans)
+    if (literalNext !== null) return literalNext
     if (ch === '.' && code[i + 1] === '.' && code[i + 2] === '.') {
         scan.prevToken = trackPunctuationToken('...', scan.prevToken, delim)
         scan.lineOnlyWsOrComments = false
@@ -137,6 +155,13 @@ function stepCodeLexicalChar(
     }
     if (ch === '}' && delim.templateBraces.length > 0 && delim.templateBraces.at(-1) === 0) {
         delim.templateBraces.pop()
+        pruneConciseArrows(
+            '}tpl',
+            delim.asyncTracker,
+            delim.braceStack.length,
+            delim.parenKind.length,
+            delim.templateBraces.length
+        )
         resetPendingAsyncFlags(delim.asyncTracker)
         scan.inString = '`'
         scan.spanStart = i

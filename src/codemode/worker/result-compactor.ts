@@ -24,9 +24,21 @@ class CompactionBudgetExceeded extends Error {
     }
 }
 
-function consumeCompactionBudget(budget: { remaining: number }, count = 1): void {
+interface CompactionBudget {
+    remaining: number
+    remainingBytes: number
+}
+
+function consumeCompactionBudget(budget: CompactionBudget, count = 1): void {
     budget.remaining -= count
     if (budget.remaining < 0) {
+        throw new CompactionBudgetExceeded()
+    }
+}
+
+function consumeCompactionKeyBytes(budget: CompactionBudget, key: string): void {
+    budget.remainingBytes -= Buffer.byteLength(key, 'utf8') + 3
+    if (budget.remainingBytes < 0) {
         throw new CompactionBudgetExceeded()
     }
 }
@@ -36,7 +48,7 @@ function compactOversizedArray(
     limitBytes: number,
     depth: number,
     seen: WeakSet<object>,
-    budget: { remaining: number }
+    budget: CompactionBudget
 ): unknown[] {
     const maxItems = arr.length > COMPACTED_ARRAY_TRIGGER_LENGTH ? COMPACTED_ARRAY_MAX_ITEMS : arr.length
     const compactedArr: unknown[] = []
@@ -66,20 +78,16 @@ function compactOversizedObject(
     limitBytes: number,
     depth: number,
     seen: WeakSet<object>,
-    budget: { remaining: number }
+    budget: CompactionBudget
 ): Record<string, unknown> {
     const compactedObj: Record<string, unknown> = {}
     const keys = Object.keys(val)
     const maxKeys = keys.length > COMPACTED_OBJECT_MAX_KEYS ? COMPACTED_OBJECT_MAX_KEYS : keys.length
-    let keyBytes = 0
     for (let i = 0; i < maxKeys; i++) {
         const k = keys[i]
         if (k === undefined) continue
         if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON') continue
-        keyBytes += k.length + 3
-        if (keyBytes > limitBytes) {
-            throw new CompactionBudgetExceeded()
-        }
+        consumeCompactionKeyBytes(budget, k)
         const v: unknown = Reflect.get(val, k)
         if (typeof v === 'function') continue
         if (typeof v === 'string' && v.length > TRUNCATED_STRING_THRESHOLD_CHARS) {
@@ -119,7 +127,7 @@ export function compactOversizedResult(
     limitBytes: number,
     depth = 0,
     seen = new WeakSet(),
-    budget: { remaining: number } = { remaining: MAX_COMPACTION_NODES }
+    budget: CompactionBudget = { remaining: MAX_COMPACTION_NODES, remainingBytes: limitBytes }
 ): unknown {
     consumeCompactionBudget(budget)
     const val = unwrapResultProxy(rawVal)
@@ -148,6 +156,7 @@ export function compactOversizedResult(
                 const k = errKeys[i]
                 if (k === undefined || k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON') continue
                 consumeCompactionBudget(budget)
+                consumeCompactionKeyBytes(budget, k)
                 const errProp: unknown = Reflect.get(val, k)
                 if (typeof errProp === 'function') continue
                 errObj[k] = errProp
@@ -216,42 +225,49 @@ function syncReplacerAncestors(
     }
 }
 
+function buildReplacerErrorClone(
+    value: Error,
+    state: { bytes: number },
+    egressLimit: number
+): Record<string, unknown> {
+    const errName = typeof value.name === 'string' ? value.name : 'Error'
+    const errMsg = typeof value.message === 'string' ? value.message : String(value.message)
+    state.bytes += errName.length + errMsg.length + 24
+    if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${state.bytes}`)
+    const plainErr: Record<string, unknown> = { name: errName, message: errMsg }
+    for (const k of Object.keys(value)) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON') continue
+        state.bytes += k.length + 3
+        if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${state.bytes}`)
+        const errProp: unknown = Reflect.get(value, k)
+        if (typeof errProp === 'function') continue
+        plainErr[k] = errProp
+    }
+    return plainErr
+}
+
 function createEgressReplacer(
     egressLimit: number
 ): (this: unknown, _key: string, rawValue: unknown) => unknown {
-    let bytes = 0
+    const state = { bytes: 0 }
     const ancestors: object[] = []
     const ancestorSet = new Set<object>()
 
     return function (this: unknown, _key: string, rawValue: unknown): unknown {
         if (_key.length > 0) {
-            bytes += _key.length + 3
-            if (bytes > egressLimit) {
-                throw new Error(`EgressLimitExceeded:${bytes}`)
-            }
+            state.bytes += _key.length + 3
+            if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${state.bytes}`)
         }
         const value = unwrapResultProxy(rawValue)
         if (typeof value === 'object' && value !== null) {
             syncReplacerAncestors(this, ancestors, ancestorSet)
             if (ancestorSet.has(value)) {
-                bytes += 12
-                if (bytes > egressLimit) throw new Error(`EgressLimitExceeded:${bytes}`)
+                state.bytes += 12
+                if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${state.bytes}`)
                 return '[Circular]'
             }
             if (isCrossRealmError(value)) {
-                const errName = typeof value.name === 'string' ? value.name : 'Error'
-                const errMsg = typeof value.message === 'string' ? value.message : String(value.message)
-                bytes += errName.length + errMsg.length + 24
-                if (bytes > egressLimit) throw new Error(`EgressLimitExceeded:${bytes}`)
-                const plainErr: Record<string, unknown> = { name: errName, message: errMsg }
-                for (const k of Object.keys(value)) {
-                    if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON') continue
-                    bytes += k.length + 3
-                    if (bytes > egressLimit) throw new Error(`EgressLimitExceeded:${bytes}`)
-                    const errProp: unknown = Reflect.get(value, k)
-                    if (typeof errProp === 'function') continue
-                    plainErr[k] = errProp
-                }
+                const plainErr = buildReplacerErrorClone(value, state, egressLimit)
                 ancestors.push(value, plainErr)
                 ancestorSet.add(value)
                 ancestorSet.add(plainErr)
@@ -259,24 +275,22 @@ function createEgressReplacer(
             }
             ancestors.push(value)
             ancestorSet.add(value)
-            bytes += 5
-        } else if (typeof value === 'string') {
+            state.bytes += 5
+            if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${state.bytes}`)
+            return value
+        }
+        if (typeof value === 'string') {
             // Fast UTF-16 code unit lower-bound in replacer; exact UTF-8 byte length is checked once on resultJson
-            bytes += value.length + 2
-        } else if (typeof value === 'number' || typeof value === 'boolean') {
-            bytes += 8
+            state.bytes += value.length + 2
         } else if (typeof value === 'bigint') {
             const str = value.toString()
-            bytes += str.length + 2
-            if (bytes > egressLimit) throw new Error(`EgressLimitExceeded:${bytes}`)
+            state.bytes += str.length + 2
+            if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${state.bytes}`)
             return str
         } else {
-            bytes += 5 // brackets/keys/null overhead
+            state.bytes += typeof value === 'number' || typeof value === 'boolean' ? 8 : 5
         }
-
-        if (bytes > egressLimit) {
-            throw new Error(`EgressLimitExceeded:${bytes}`)
-        }
+        if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${state.bytes}`)
         return value
     }
 }

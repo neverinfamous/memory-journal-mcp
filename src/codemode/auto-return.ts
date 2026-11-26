@@ -20,7 +20,9 @@ import {
     markLineTerminator,
     nextTokenContinuesExpression,
     onQuotedLiteralAsync,
+    pruneConciseArrows,
     resetPendingAsyncFlags,
+    flushPendingArrowOnNonBrace,
     scanIdentifierWord,
     scanJsNumericLiteral,
     trackIdentifierToken,
@@ -111,6 +113,13 @@ function stepBoundaryPunctuationOrWs(
         ch === '}' && s.delim.templateBraces.length > 0 && s.delim.templateBraces.at(-1) === 0
     if (closingInterp) {
         s.delim.templateBraces.pop()
+        pruneConciseArrows(
+            '}tpl',
+            s.delim.asyncTracker,
+            s.delim.braceStack.length,
+            s.delim.parenKind.length,
+            s.delim.templateBraces.length
+        )
         resetPendingAsyncFlags(s.delim.asyncTracker)
         s.inString = '`'
         s.isEscaped = false
@@ -141,6 +150,12 @@ function stepBoundaryPunctuationOrWs(
 
 function stepBoundaryCodeChar(trimmed: string, i: number, ch: string, s: BoundaryScanState): number {
     if (ch === "'" || ch === '"' || ch === '`') {
+        flushPendingArrowOnNonBrace(
+            s.delim.asyncTracker,
+            s.delim.braceStack.length,
+            s.delim.parenKind.length,
+            s.delim.templateBraces.length
+        )
         if (ch === "'" || ch === '"') onQuotedLiteralAsync(s.prevToken, s.delim.asyncTracker)
         else resetPendingAsyncFlags(s.delim.asyncTracker)
         s.inString = ch
@@ -148,6 +163,12 @@ function stepBoundaryCodeChar(trimmed: string, i: number, ch: string, s: Boundar
         return i
     }
     if (ch === '/' && trimmed[i + 1] !== '/' && trimmed[i + 1] !== '*' && canStartRegexLiteral(s.prevToken, s.delim)) {
+        flushPendingArrowOnNonBrace(
+            s.delim.asyncTracker,
+            s.delim.braceStack.length,
+            s.delim.parenKind.length,
+            s.delim.templateBraces.length
+        )
         s.prevToken = '/'
         s.delim.canAsiRegex = false
         s.lineOnlyWsOrComments = false
