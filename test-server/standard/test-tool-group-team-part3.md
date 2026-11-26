@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Team Tool Group
 
-**Scope:** Deterministic verification of Team tools (`team_create_entry`, `team_search`, `team_update_entry`, `team_batch_create_entries`, etc.) against strict error handling constraints.
+**Scope:** Deterministic verification of Team tools (`team_add_to_vector_index`, `team_batch_update_entries`, `team_export_entries`, `team_get_entry_by_id`, `team_get_vector_index_stats`, `team_list_author_aliases`, `team_list_tags`, `team_remove_member`, `team_search_by_date_range`, `team_visualize_relationships`) against strict error handling constraints.
 
 **Prerequisites:**
 
@@ -28,8 +28,8 @@
 | Tool                                           | Domain Error Test                                    | Zod Empty Param (`{}`)            | Zod Type Mismatch |
 | ---------------------------------------------- | ---------------------------------------------------- | --------------------------------- | ----------------- |
 | All Team Tools                                 | Team DB not configured -> Returns `{success: false}` | N/A                               | N/A               |
-| `team_remove_member`                           | N/A                                                  | ⚠️ Should return validation error | `username: 123`   |
-| `team_list_author_aliases`                     | N/A                                                  | ⚠️ Should return validation error | `author_id: 123`  |
+| `team_remove_member`                           | N/A                                                  | ⚠️ Should return validation error | `author: 123`   |
+| `team_list_author_aliases`                     | N/A                                                  | Should succeed (defaults)         | `canonical_author: 123` |
 | `team_add_to_vector_index`      | `entry_id: 999999` (not found)                       | ⚠️ Should return validation error | `entry_id: "abc"` |
 | `team_batch_update_entries`     | `updates: []` (empty batch)                          | ⚠️ Should return validation error | `updates: "abc"` |
 | `team_export_entries`           | `start_date: "Jan 1"` (invalid date)                 | Should succeed (defaults)         | `limit: "abc"` |

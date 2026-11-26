@@ -32,7 +32,7 @@ Use `mj_execute_code` to call `update_configuration` programmatically:
 
 ```javascript
 const result = await mj.admin.updateConfiguration({
-  instruction_level: 'full',
+  briefing_graph: false,
   tool_filter: 'core,search',
   briefing_entries: 5
 });
@@ -42,11 +42,11 @@ return result;
 **Expected Result**:
 - The tool executes successfully.
 - `result.success` is true.
-- `result.updated` array contains `instruction_level`, `tool_filter`, and `briefing_entries`.
+- `result.updated` array contains `briefing_graph`, `tool_filter`, and `briefing_entries`.
 
 ## Step 2: Verify Internal Configuration Changes
 
-Read the `memory://briefing` resource natively using the host MCP client (outside of Code Mode, as Code Mode properly restricts direct resource reads) and verify the output reflects the updated instruction level and entries.
+Read the `memory://briefing` resource natively using the host MCP client (outside of Code Mode, as Code Mode properly restricts direct resource reads) and verify the output reflects the updated briefing settings and entries.
 
 ## Step 3: Verify Persistence
 

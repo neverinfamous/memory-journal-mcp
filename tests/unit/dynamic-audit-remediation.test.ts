@@ -14,6 +14,9 @@ import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
 import { getResources, readResource } from '../../src/handlers/resources/index.js'
 import { toResourceDefinitions } from '../../src/server/definition-parsers.js'
 import { registerResources } from '../../src/server/registration.js'
+import { METHOD_ALIASES } from '../../src/codemode/constants/method-aliases.js'
+import { handleGetPrompt } from '../../src/handlers/tools/core/dummy-healing/mcp-prompt-fallbacks.js'
+import { normalizeAndAliasToolCall } from '../../src/server/mcp-server/tool-registration/call-arg-normalizer.js'
 
 describe('Dynamic Audit Remediation (2026-11-26)', () => {
     it('B-L1: normalizes continues/evolves synonyms and rejects from_entry_id with directional guidance', () => {
@@ -163,16 +166,22 @@ describe('Dynamic Audit Remediation (2026-11-26)', () => {
     it('C-M1: SEP-2549 cache hints (ttlMs, cacheScope) forward via resource _meta over MCP', async () => {
         const db = new DatabaseAdapter(':memory:')
         await db.initialize()
+        const runtime = new ServerRuntime()
         const defs = toResourceDefinitions(getResources())
         const server = new McpServer(
             { name: 'memory-journal-mcp', version: '1.0.0' },
             { capabilities: { resources: {} } }
         )
-        registerResources(server, defs, async (uri) => {
-            const res = await readResource(uri.href, db)
-            const text = typeof res.data === 'string' ? res.data : JSON.stringify(res.data)
-            return { contents: [{ uri: uri.href, mimeType: 'text/plain', text }] }
-        })
+        registerResources(
+            server,
+            defs,
+            async (uri) => {
+                const res = await readResource(uri.href, db)
+                const text = typeof res.data === 'string' ? res.data : JSON.stringify(res.data)
+                return { contents: [{ uri: uri.href, mimeType: 'text/plain', text }] }
+            },
+            runtime
+        )
         const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
         const client = new Client({ name: 'test-sep2549-client', version: '1.0.0' })
         await Promise.all([server.connect(serverTransport), client.connect(clientTransport)])
@@ -184,6 +193,158 @@ describe('Dynamic Audit Remediation (2026-11-26)', () => {
             expect(briefing?._meta).toMatchObject({ ttlMs: 0, cacheScope: 'none' })
         } finally {
             await Promise.all([client.close(), server.close()])
+            db.close()
+        }
+    })
+
+    it('P1-C-H1: SEP-2549 cacheHint emits ttlMs and cacheScope on 2026-07-28 wire resources/read', async () => {
+        const db = new DatabaseAdapter(':memory:')
+        await db.initialize()
+        const runtime = new ServerRuntime()
+        const defs = toResourceDefinitions(getResources())
+        const server = new McpServer(
+            { name: 'memory-journal-mcp', version: '1.0.0' },
+            { capabilities: { resources: {} } }
+        )
+        registerResources(
+            server,
+            defs,
+            async (uri) => {
+                const res = await readResource(uri.href, db)
+                const text = typeof res.data === 'string' ? res.data : JSON.stringify(res.data)
+                return { contents: [{ uri: uri.href, mimeType: 'text/plain', text }] }
+            },
+            runtime
+        )
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+        const responses = new Map<number, Record<string, unknown>>()
+        const waiters = new Map<number, (res: Record<string, unknown>) => void>()
+        const waitForResponse = (id: number): Promise<Record<string, unknown>> => {
+            const existing = responses.get(id)
+            if (existing !== undefined) return Promise.resolve(existing)
+            return new Promise((resolve) => {
+                waiters.set(id, resolve)
+            })
+        }
+        clientTransport.onmessage = (msg): void => {
+            if ('id' in msg && typeof msg.id === 'number' && 'result' in msg) {
+                const res = msg.result as Record<string, unknown>
+                responses.set(msg.id, res)
+                const waiter = waiters.get(msg.id)
+                if (waiter !== undefined) {
+                    waiters.delete(msg.id)
+                    waiter(res)
+                }
+            }
+        }
+        await Promise.all([server.connect(serverTransport), clientTransport.start()])
+        try {
+            const modernMeta = {
+                'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+                'io.modelcontextprotocol/clientCapabilities': {},
+            }
+            const p101 = waitForResponse(101)
+            const p102 = waitForResponse(102)
+            await clientTransport.send({
+                jsonrpc: '2.0',
+                id: 101,
+                method: 'resources/read',
+                params: { uri: 'memory://help', _meta: modernMeta },
+            })
+            await clientTransport.send({
+                jsonrpc: '2.0',
+                id: 102,
+                method: 'resources/read',
+                params: { uri: 'memory://briefing', _meta: modernMeta },
+            })
+            const [res101, res102] = await Promise.all([p101, p102])
+            const getFallback = (obj: Record<string, unknown>): unknown => {
+                const sym = Object.getOwnPropertySymbols(obj).find((s) =>
+                    s.description?.includes('resultCacheHintFallback')
+                )
+                return sym !== undefined ? Reflect.get(obj, sym) : undefined
+            }
+            expect(getFallback(res101)).toEqual({ ttlMs: 300_000, cacheScope: 'private' })
+            expect(getFallback(res102)).toEqual({ ttlMs: 0, cacheScope: 'private' })
+        } finally {
+            await Promise.all([clientTransport.close(), server.close()])
+            db.close()
+        }
+    })
+
+    it('P1-B-H1: METHOD_ALIASES avoids analytics->listProjects and git->markStale cross-group shadowing', () => {
+        expect(METHOD_ALIASES['analytics']?.['listProjects']).toBeUndefined()
+        expect(METHOD_ALIASES['analytics']?.['getProjects']).toBeUndefined()
+        expect(METHOD_ALIASES['git']?.['markStale']).toBeUndefined()
+        expect(METHOD_ALIASES['git']?.['markAnchorsStale']).toBeUndefined()
+    })
+
+    it('P1-B-H2: --no-agent-healing bypasses Zod search, update, and delete preprocessors', async () => {
+        const db = new DatabaseAdapter(':memory:')
+        await db.initialize()
+        const runtime = new ServerRuntime()
+        try {
+            const searchRes = (await callTool(
+                'search_entries',
+                { workspace_id: 'default', q: 'hello' },
+                db,
+                undefined,
+                undefined,
+                { agentHealing: false, runtime }
+            )) as { success: boolean; code?: string }
+            expect(searchRes.success).toBe(false)
+            expect(searchRes.code).toBe('VALIDATION_ERROR')
+
+            const updateRes = (await callTool(
+                'update_entry',
+                { id: 1, text: 'Should not heal' },
+                db,
+                undefined,
+                undefined,
+                { agentHealing: false, runtime }
+            )) as { success: boolean; code?: string }
+            expect(updateRes.success).toBe(false)
+            expect(updateRes.code).toBe('VALIDATION_ERROR')
+
+            const deleteRes = (await callTool(
+                'delete_entry',
+                { id: 1 },
+                db,
+                undefined,
+                undefined,
+                { agentHealing: false, runtime }
+            )) as { success: boolean; code?: string }
+            expect(deleteRes.success).toBe(false)
+            expect(deleteRes.code).toBe('VALIDATION_ERROR')
+        } finally {
+            db.close()
+        }
+    })
+
+    it('P1-C-M3: handleGetPrompt normalizes underscored names and preserves camelCase prompt args', async () => {
+        const db = new DatabaseAdapter(':memory:')
+        await db.initialize()
+        try {
+            const callParams = {
+                name: 'get_prompt',
+                arguments: {
+                    name: 'cms_rem_supervisor',
+                    lookbackHours: '12',
+                    autoRestore: 'false',
+                },
+            }
+            normalizeAndAliasToolCall(callParams, {})
+            expect(callParams.arguments['lookbackHours']).toBe('12')
+            expect(callParams.arguments['autoRestore']).toBe('false')
+
+            const res = (await handleGetPrompt(
+                { name: 'prepare_standup' },
+                'get_prompt',
+                { db }
+            )) as { success: boolean; messages?: unknown[] }
+            expect(res.success).toBe(true)
+            expect(Array.isArray(res.messages)).toBe(true)
+        } finally {
             db.close()
         }
     })

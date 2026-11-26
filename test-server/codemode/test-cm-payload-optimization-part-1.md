@@ -102,7 +102,7 @@ if (!issueNum)
   return { success: false, error: 'No issues found for testing', failures: ['no_issues'] }
 
 // Default truncation (800 chars)
-const defaultIssue = await mj.github.getGithubIssue({ issueNumber: issueNum })
+const defaultIssue = await mj.github.getGithubIssue({ issue_number: issueNum })
 if (defaultIssue.issue) {
   if (
     defaultIssue.issue.bodyTruncated === undefined &&

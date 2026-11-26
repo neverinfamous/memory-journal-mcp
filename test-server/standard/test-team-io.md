@@ -30,7 +30,7 @@
 | Export JSON        | `team_export_entries(workspace_id: "test-ws", format: "json", limit: 5)`                  | `format: "json"`, `data` string, `count`  |
 | Export markdown    | `team_export_entries(workspace_id: "test-ws", format: "markdown", limit: 5)`              | `format: "markdown"`, `data` string       |
 | IO Export markdown | `team_export_markdown(workspace_id: "test-ws", output_dir: "tmp_team_md", limit: 5)`      | Generates local `.md` files in target dir |
-| IO Import external | `team_import_external(workspace_id: "test-ws", markdown_content: "...", dry_run: true)` | Parses external wiki format |
+| IO Import external | `team_import_external(workspace_id: "test-ws", source_dir: "tmp_ext_md", source_format: "obsidian", dry_run: true)` | Parses external knowledge base format |
 | IO Import dry run  | `team_import_markdown(workspace_id: "test-ws", source_dir: "tmp_team_md", dry_run: true)` | Returns mock counts, resolves `author`    |
 
 ---

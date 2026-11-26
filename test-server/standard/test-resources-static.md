@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Resources
 
-**Scope:** All 32 resources — 25 static resources, 7 template resources (happy path + error paths).
+**Scope:** Static MCP resources (core + alias endpoints — happy path + error paths). See `test-resources-template.md` for template resources.
 
 **Prerequisites:**
 
@@ -28,7 +28,7 @@
 | Resource          | URI                                    | Test                                                                                                                                |
 | ----------------- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | Briefing          | `memory://briefing`                    | Returns pre-formatted Markdown string containing a dense 2-column context table                                |
-| Instructions      | `memory://instructions`                | Full server instructions — verify it references all 61 tools and key resources                                                      |
+| Instructions      | `memory://instructions`                | Full server instructions — verify it references enabled tools (up to 108) and key resources                                      |
 | Recent entries    | `memory://recent`                      | Read, verify 10 entries with typed fields                                                                                           |
 | Significant       | `memory://significant`                 | Verify entries have `importance`, sorted by importance (primary), timestamp (secondary)                                             |
 | Significant order | `memory://significant`                 | Compare adjacent entries: `entries[0].importance >= entries[1].importance` etc.                                                     |
@@ -54,4 +54,13 @@
 | Insights digest   | `memory://insights/digest`             | Cross-project digest snapshot (graceful empty if no digest available)                                                               |
 | Insights team     | `memory://insights/team-collaboration` | Team collaboration matrix with `authorActivity` and `impactFactor` (graceful if team DB not configured)                             |
 | Project staleness | `memory://staleness`                   | Overview of staleness across all projects                                                                                           |
+
+---
+
+## Success Criteria
+
+> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
+
+- Agent reports the Total Token Estimate in the final summary (using `_meta.tokenEstimate` from responses).
+- All static MCP resources return expected `mimeType`, structured data/markdown, and graceful unconfigured responses.
 

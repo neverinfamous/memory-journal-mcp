@@ -7,6 +7,7 @@
 import { healSortByField, healIncludeArchivedField } from '../../schemas/hallucination-healer-fields.js'
 import { healSearchPayload } from '../../schemas.js'
 import { parseCanonicalPositiveInt } from '../../../../utils/safe-positive-int.js'
+import { getRequestContext } from '../../../../utils/request-context.js'
 import { isRecord } from '../../../../utils/type-guards.js'
 
 const TEAM_SEARCH_QUERY_ALIASES = ['q', 'text', 'message', 'description', 'content'] as const
@@ -14,6 +15,7 @@ const TEAM_SEMANTIC_QUERY_ALIASES = ['q', 'text', 'message', 'description'] as c
 
 /** Preprocessor for team_get_recent: normalizes `sort_by` and `include_archived` aliases. */
 export function preprocessTeamSortByOnly(val: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return val
     if (typeof val !== 'object' || val === null || Array.isArray(val)) return val
     const obj: Record<string, unknown> = Object.fromEntries(Object.entries(val))
     let modified = false
@@ -45,6 +47,7 @@ export function preprocessTeamSortByOnly(val: unknown): unknown {
 
 /** Preprocessor for team_search: delegates search filter healing and folds query aliases without 'keep'/'path'/'mode'. */
 export function preprocessTeamSearchQuery(val: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return val
     const healed = healSearchPayload(val)
     if (typeof healed !== 'object' || healed === null || Array.isArray(healed)) return healed
     const obj: Record<string, unknown> = Object.fromEntries(Object.entries(healed))
@@ -62,6 +65,7 @@ export function preprocessTeamSearchQuery(val: unknown): unknown {
 
 /** Preprocessor for team_search_by_date_range: delegates search filter healing and maps start/end aliases. */
 export function preprocessDateRange(val: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return val
     const healed = healSearchPayload(val)
     if (typeof healed !== 'object' || healed === null || Array.isArray(healed)) return healed
     const obj: Record<string, unknown> = Object.fromEntries(Object.entries(healed))
@@ -81,6 +85,7 @@ export function preprocessDateRange(val: unknown): unknown {
 
 /** Preprocessor for team_semantic_search: delegates search filter healing and folds query aliases. */
 export function preprocessSemanticSearchQuery(val: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return val
     const healed = healSearchPayload(val)
     if (typeof healed !== 'object' || healed === null || Array.isArray(healed)) return healed
     const obj: Record<string, unknown> = Object.fromEntries(Object.entries(healed))

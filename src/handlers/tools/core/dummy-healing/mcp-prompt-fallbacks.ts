@@ -148,7 +148,13 @@ export async function handleGetPrompt(
             recoverable: true,
         }
     }
-    const targetPromptName = explicitPromptName ?? 'load-briefing'
+    const rawTarget = explicitPromptName ?? 'load-briefing'
+    const canonicalTarget = rawTarget
+        .replace(/^mj_/, '')
+        .replace(/_/g, '-')
+        .replace(/([a-z])([A-Z])/g, '$1-$2')
+        .toLowerCase()
+    const targetPromptName = canonicalTarget === 'briefing' ? 'load-briefing' : canonicalTarget
     const blocked = checkPromptFilterAccess(toolName, targetPromptName, context)
     if (blocked !== undefined) return blocked
     const nestedArgs = isRecord(rawArgs['arguments']) ? rawArgs['arguments'] : rawArgs

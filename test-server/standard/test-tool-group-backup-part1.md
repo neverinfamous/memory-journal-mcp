@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Backup Tool Group
 
-**Scope:** Deterministic verification of Backup tools (`backup_journal`, `list_backups`, `restore_backup`, `cleanup_backups`) against the strict error handling constraints.
+**Scope:** Deterministic verification of Backup tools (`backup_journal`, `list_backups`) against strict error handling constraints.
 
 **Prerequisites:**
 

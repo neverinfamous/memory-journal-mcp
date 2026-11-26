@@ -523,7 +523,7 @@ Each file below registers tools with `group` labels. The `index.ts` barrel compo
 
 ## Resources
 
-> **Note**: The server also registers 6 alias endpoints (e.g., `memory://status`, `memory://tools`, `memory://journal/recent`) for backward compatibility. This brings the dynamic resource count reported by `ListMcpResources` or internal methods, though they map to the capabilities listed below.
+> **Note**: The server also registers 8 alias endpoints (e.g., `memory://status`, `memory://tools`, `memory://journal/recent`, plus `memory://agent-id/{+repo}`) for backward compatibility. This brings the dynamic resource count reported by `ListMcpResources` or internal methods, though they map to the capabilities listed below.
 
 ### Static Resources
 
@@ -814,45 +814,10 @@ The E2E test `tests/e2e/zod-sweep.spec.ts` calls every tool with `{}` and assert
 | `test-server/tool-reference.md`                        | Categorized 108-tool inventory                                                                                                                       |
 | `test-server/code-map.md`                              | This file — agent-optimized codebase navigation                                                                                                      |
 | `test-server/test-preflight.md`                        | Pre-test verification checklist                                                                                                                      |
-| `test-server/standard/test-seed.md`                    | Seed data creation (S1–S17) — must run first                                                                                                         |
-| `test-server/standard/test-core-infra.md`              | Infrastructure tests (health, briefing, protocol scripts, GitHub status)                                                                             |
-| `test-server/standard/test-core-crud.md`               | Entry CRUD operations (create, read, update, delete)                                                                                                 |
-| `test-server/standard/test-core-search.md`             | Text search (FTS5, hybrid, filters, cross-DB, date range)                                                                                            |
-| `test-server/standard/test-core-semantic.md`           | Semantic search, vector index, analytics, cross-project insights                                                                                     |
-| `test-server/standard/test-core-relationships.md`      | Relationships, causal types, visualization, graph resources                                                                                          |
-| `test-server/standard/test-core-admin.md`              | Admin tools (tags, export, backup/restore)                                                                                                           |
-| `test-server/standard/test-schemas.md`                 | outputSchema validation for all 108 tools                                                                                                            |
-| `test-server/standard/test-resources.md`               | All resources (static + template, happy + error paths)                                                                                               |
-| `test-server/standard/test-github.md`                  | **GitHubIntegration** (`index.ts`): Facade uniting 18 tools (issues, PRs, kanban, milestones, repo context). Orchestrates cross-module dependencies. |
-| `test-server/standard/test-errors.md`                  | Prompt handlers, structured error verification, numeric coercion                                                                                     |
-| `test-server/standard/test-integrity.md`               | Data integrity, boundary values, implementation bug detection                                                                                        |
-| `test-server/standard/test-team.md`                    | Team collaboration (39 tools + 4 resources)                                                                                                          |
-| `test-server/codemode/test-cm-sandbox-basics.md`       | Code mode — Phase 16: Sandbox basics (expressions, async, metrics, timeout)                                                                          |
-| `test-server/codemode/test-cm-api-discovery.md`        | Code mode — Phase 17: API discoverability (help, aliases, positional args)                                                                           |
-| `test-server/codemode/test-cm-readonly.md`             | Code mode — Phase 18: Readonly mode (read succeed, writes blocked)                                                                                   |
-| `test-server/codemode/test-cm-security.md`             | Code mode — Phase 19: Error handling & security (18 blocked patterns, prototype freezing, nullified constructors)                                    |
-| `test-server/codemode/test-cm-crud.md`                 | Code mode — Phase 20: Core CRUD (create, read, update, delete, error paths)                                                                          |
-| `test-server/codemode/test-cm-search.md`               | Code mode — Phase 21: Search & semantics (FTS5, filters, analytics, vector)                                                                          |
-| `test-server/codemode/test-cm-workflows.md`            | Code mode — Phase 22: Multi-step workflows (pipelines, branching, round-trip)                                                                        |
-| `test-server/codemode/test-cm-orchestration.md`        | Code mode — Phase 23: Cross-group orchestration (health, tags, full pipeline)                                                                        |
-| `test-server/codemode/test-cm-relationships.md`        | Code mode — Phase 24: Relationships & visualization (link, duplicate, Mermaid)                                                                       |
-| `test-server/codemode/test-cm-github.md`               | Code mode — Phase 25: GitHub tools (18 tools: read, Kanban, lifecycle, CRUD)                                                                         |
-| `test-server/codemode/test-cm-io.md`                   | Code mode — Phase 26: IO & interoperability (export, Markdown orchestration)                                                                         |
-| `test-server/codemode/test-cm-admin-backup.md`         | Code mode — Phase 27: Admin, backup & export (tags, export, backup lifecycle)                                                                        |
-| `test-server/codemode/test-cm-team-crud.md`            | Code mode — Phase 28.1-3: Team CRUD, error paths, date range search                                                                                  |
-| `test-server/codemode/test-cm-team-admin.md`           | Code mode — Phase 28.4-9: Team admin, analytics, relationships, export, backup                                                                       |
-| `test-server/codemode/test-cm-team-vector-errors.md`   | Code mode — Phase 28.10-11: Team vector, insights, cross-tool error verification                                                                     |
-| `test-server/codemode/test-cm-error-matrix.md`         | Code mode — Phase 29: Systematic Zod sweeps + type mismatches across all groups                                                                      |
-| `test-server/codemode/test-cm-payload-optimization.md` | Code mode — Phase 30: Payload optimization (throttling, truncation, cap, limits)                                                                     |
-| `test-server/standard/test-core-io.md`                 | IO interoperability (legacy export, Markdown roundtrips)                                                                                             |
-| `test-server/standard/test-tool-group-core.md`         | Granular stress test — Core tools error matrix, Zod sweeps, boundaries                                                                               |
-| `test-server/standard/test-tool-group-admin.md`        | Granular stress test — Admin tools error matrix, Zod sweeps                                                                                          |
-| `test-server/standard/test-tool-group-backup.md`       | Granular stress test — Backup tools error matrix, filter enforcement                                                                                 |
-| `test-server/standard/test-tool-group-search.md`       | Granular stress test — Search tools error matrix, limit/threshold boundaries                                                                         |
-| `test-server/standard/test-tool-group-github.md`       | Granular stress test — GitHub tools error matrix, OutputSchema compliance                                                                            |
-| `test-server/standard/test-tool-group-team.md`         | Granular stress test — Team tools error matrix, missing DB context                                                                                   |
-| `test-server/standard/test-payload-optimization.md`    | Cross-cutting — Kanban throttling, body truncation, pagination cap, result cap                                                                       |
-| `test-server/test-agent-experience.md`                 | Open-ended agent experience scenarios                                                                                                                |
+| `test-server/standard/`                                | Deterministic Direct MCP test track (65 modular test files + `coordinator-workflow.md`)                                                              |
+| `test-server/codemode/`                                | Deterministic Code Mode (`mj_execute_code`) test track (52 modular test files + `coordinator-workflow.md` + `part-{1,2,3}`)                          |
+| `test-server/usability/`                               | Organic fuzzing & anti-hallucination test track (67 `test-usability-*.md` files + `coordinator-workflow.md`)                                         |
+| `test-server/scripts/`                                 | Testing SSoT (`tool-map.json`, `prompt-template.md`, `standardize-prompts.mjs`, `validate-tools.mjs`, `check-counts.mjs`, `check-coverage.mjs`)       |
 | `tests/`                                               | Vitest unit/integration tests (18 subdirectories)                                                                                                    |
 | `tests/e2e/`                                           | Playwright E2E tests — HTTP/SSE transport                                                                                                            |
 

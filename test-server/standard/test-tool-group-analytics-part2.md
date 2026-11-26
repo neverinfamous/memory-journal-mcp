@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Analytics Tool Group
 
-**Scope:** Deterministic verification of the Analytics tool group (`get_cross_project_insights`) against the strict error handling matrix.
+**Scope:** Deterministic verification of the Analytics tool group (`get_cross_project_insights`) against strict error handling constraints.
 
 **Prerequisites:**
 

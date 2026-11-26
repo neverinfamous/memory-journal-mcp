@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Admin Tool Group
 
-**Scope:** Deterministic verification of Admin operations (`update_entry`, `delete_entry`, `restore_entry`, `batch_create_entries`, `batch_update_entries`, `batch_delete_entries`, `rebuild_vector_index`, `add_to_vector_index`, `merge_tags`, `search_audit_log`, `run_auto_prune`, `update_configuration`) against strict error handling constraints.
+**Scope:** Deterministic verification of Admin operations (`add_to_vector_index`, `merge_tags`, `update_configuration`, `update_entry`, `update_project`) against strict error handling constraints.
 
 **Prerequisites:**
 

@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Admin Tool Group
 
-**Scope:** Deterministic verification of Admin operations (`update_entry`, `delete_entry`, `restore_entry`, `batch_create_entries`, `batch_update_entries`, `batch_delete_entries`, `rebuild_vector_index`, `add_to_vector_index`, `merge_tags`, `search_audit_log`, `run_auto_prune`, `update_configuration`) against strict error handling constraints.
+**Scope:** Deterministic verification of Admin operations (`get_project`, `search_audit_log`) against strict error handling constraints.
 
 **Prerequisites:**
 
@@ -26,7 +26,7 @@
 | Tool                  | Happy Path       | Domain Error Test                              | Zod Empty Param (`{}`)            | Zod Type Mismatch |
 | --------------------- | ---------------- | ---------------------------------------------- | --------------------------------- | ----------------- |
 | `get_project`         | Fetch registered | `name: "nonexistent-proj-999"`                 | ⚠️ Should return validation error | `name: 123`       |
-| `search_audit_log`    | Query recent log | `limit: 501` (exceeds max limit)               | Should succeed (defaults)         | `limit: "abc"`    |
+| `search_audit_log`    | Query recent log | `limit: 1001` (exceeds max limit 1000)         | Should succeed (defaults)         | `limit: "abc"`    |
 
 
 ### Specific Domain Checks

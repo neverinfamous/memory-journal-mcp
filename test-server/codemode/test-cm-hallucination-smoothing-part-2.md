@@ -33,17 +33,17 @@ Test that tools technically defined in one group (e.g. `semantic` or `admin`) bu
 ```javascript
 // Test code:
 
-// mj.search.semanticSearch -> mj.search.semanticSearch
-const semantic = await mj.search.semanticSearch({ workspace_id: "test-ws", query: 'test' })
+// mj.core.semanticSearch -> mj.search.semanticSearch
+const semantic = await mj.core.semanticSearch({ workspace_id: "test-ws", query: 'test' })
 
-// mj.search.getVectorIndexStats -> mj.search.getVectorIndexStats
-const vStats = await mj.search.getVectorIndexStats({ workspace_id: "test-ws" })
+// mj.core.vectorStats -> mj.search.getVectorIndexStats
+const vStats = await mj.core.vectorStats({})
 
-// mj.admin.searchAuditLog -> mj.admin.searchAuditLog
-const audit = await mj.admin.searchAuditLog({ limit: 1 })
+// mj.core.searchAuditLog -> mj.admin.searchAuditLog
+const audit = await mj.core.searchAuditLog({ limit: 1 })
 
-// mj.search.listDeletedEntries -> mj.search.listDeletedEntries
-const deleted = await mj.search.listDeletedEntries({ workspace_id: "test-ws" })
+// mj.core.listDeletedEntries -> mj.search.listDeletedEntries
+const deleted = await mj.core.listDeletedEntries({ workspace_id: "test-ws" })
 
 return {
   semanticSuccess: semantic.success,

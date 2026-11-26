@@ -15,7 +15,7 @@ import {
     type ResourceDefinition,
     type PromptDefinition,
 } from '../../registration.js'
-import { getSerializedPayloadJson } from '../../../observability/token-estimator.js'
+import { getSerializedPayloadJson, injectTokenEstimate } from '../../../observability/token-estimator.js'
 import { VERSION } from '../../../version.js'
 import { globalSubscriptionManager } from '../../subscription-manager.js'
 import { logger } from '../../../utils/logger.js'
@@ -234,7 +234,7 @@ async function executeRegisteredTool(
         )
         return formatRegisteredToolResponse(tool, result, hasOutputSchema)
     } catch (error) {
-        const errorResult = formatToolFailure(error, tool.name, args)
+        const errorResult = injectTokenEstimate({ ...formatToolFailure(error, tool.name, args) })
         return {
             content: [
                 {

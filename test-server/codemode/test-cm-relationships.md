@@ -48,7 +48,7 @@ const impl = await mj.relationships.linkEntries({
 const blocked = await mj.relationships.linkEntries({
   from_entry_id: ids[0],
   to_entry_id: ids[3],
-  relationship_type: 'blockedBy',
+  relationship_type: 'blocked_by',
 })
 const resolved = await mj.relationships.linkEntries({
   from_entry_id: ids[1],
@@ -178,7 +178,7 @@ return { cleaned: results.length, details: results }
 
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
-- All relationship types (`references`, `implements`, `blockedBy`, `resolved`, `caused`) create via Code Mode
+- All relationship types (`references`, `implements`, `blocked_by`, `resolved`, `caused`) create via Code Mode
 - `link_entries` with `description` persists the description
 - Duplicate detection returns `duplicate: true`
 - Nonexistent IDs return `success: false` with descriptive message

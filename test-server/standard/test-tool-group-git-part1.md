@@ -27,9 +27,9 @@
 
 | Tool                 | Command/Action                                             | Expected Result                                          |
 | -------------------- | ---------------------------------------------------------- | -------------------------------------------------------- |
-| `get_commit_history` | `get_commit_history(limit: 5)`                             | Returns recent commits; `limit: "abc"` -> `VALIDATION_ERROR` |
-| `get_release_info`   | `get_release_info()`                                       | Returns tags/releases; `limit: 0` -> `VALIDATION_ERROR`  |
-| `search_commits`     | `search_commits(query: "feat", limit: 5)`                  | Returns matching commits; `{}` -> `VALIDATION_ERROR`     |
+| `get_commit_history` | `get_commit_history(maxCount: 5)`                          | Returns recent commits; `maxCount: "abc"` -> `VALIDATION_ERROR` |
+| `get_release_info`   | `get_release_info()`                                       | Returns tags/releases; `unknown_key: "abc"` -> `VALIDATION_ERROR` |
+| `search_commits`     | `search_commits(query: "feat", maxCount: 5)`               | Returns matching commits; `{}` -> `VALIDATION_ERROR`     |
 
 ## Success Criteria
 

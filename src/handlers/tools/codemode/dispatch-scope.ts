@@ -38,6 +38,9 @@ function invalidProjectNumberResult(raw: unknown): { errorResult: Record<string,
         errorResult: {
             success: false,
             error: `Invalid project_number: '${String(raw)}'. Code Mode failed to resolve this to a known numeric ID. You can pass the exact numeric ID (e.g. 14), the repo name (e.g. 'mysql-mcp'), or simply OMIT the project_number field entirely to let the system auto-inject the current workspace's ID.`,
+            code: 'VALIDATION_ERROR',
+            category: 'validation',
+            recoverable: true,
         },
     }
 }

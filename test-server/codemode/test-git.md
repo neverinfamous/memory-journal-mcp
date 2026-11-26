@@ -26,12 +26,12 @@
 
 | Test                  | Code Execution snippet                                              | Expected Result                                          |
 | --------------------- | ------------------------------------------------------------------- | -------------------------------------------------------- |
-| Get commit history    | `mj.git.getCommitHistory({ limit: 5 })`                             | Returns last 5 commits                                   |
+| Get commit history    | `mj.git.getCommitHistory({ maxCount: 5 })`                          | Returns last 5 commits                                   |
 | Search commits        | `mj.git.searchCommits({ query: "initial" })`                        | Returns commits matching "initial"                       |
 | Get release info      | `mj.git.getReleaseInfo({})`                                         | Returns info for the latest release                      |
 | Get unreleased commits| `mj.git.getUnreleasedCommits({})`                                   | Returns unreleased commits                               |
-| Analyze commit pattern| `mj.git.analyzeCommitPatterns({ days: 30 })`                        | Returns commit analytics for last 30 days                |
-| Check entry staleness | `mj.git.checkEntryStaleness({ id: 1 })`                       | Returns staleness info for entry                         |
+| Analyze commit pattern| `mj.git.analyzeCommitPatterns({ maxCount: 30 })`                    | Returns commit analytics for last 30 commits             |
+| Check entry staleness | `mj.git.checkEntryStaleness({ entry_id: 1 })`                       | Returns staleness info for entry                         |
 
 ---
 

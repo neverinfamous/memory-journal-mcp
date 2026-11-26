@@ -59,6 +59,17 @@ function fixFormatting(text) {
   fixed = fixed.replace(/`bun \.\\.agents\\scripts\\commit\.ts/g, '`pnpm exec tsx scripts/commit.ts');
   fixed = fixed.replace(/`bun \.\/\.agents\/scripts\/commit\.ts/g, '`pnpm exec tsx scripts/commit.ts');
 
+  // Strip control characters (excluding newline/carriage return/tab) that corrupted files
+  fixed = fixed.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]+/g, '');
+
+  // Fix specific typos caused by previous corruption (idempotent)
+  fixed = fixed.replace(/\b(?:f+)?uzzy_match\b/g, 'fuzzy_match');
+  fixed = fixed.replace(/\b(?:e+)?xact_match\b/g, 'exact_match');
+  fixed = fixed.replace(/\b(?:e+)?ntry_type\b/g, 'entry_type');
+  fixed = fixed.replace(/\b(?:e+)?nd_date\b/g, 'end_date');
+  fixed = fixed.replace(/\(\s*(?:e+)?ntry_id\)/g, '(entry_id)');
+  fixed = fixed.replace(/\butoContext\b/g, 'autoContext');
+
   // Use the repo typecheck script (pnpm-only policy) and explicit staging instead of `npx tsc` / `--add .`
   fixed = fixed.replace(/\bnpx tsc --noEmit\b/g, 'pnpm run typecheck');
   fixed = fixed.replace(/--journal --add \.` utility\./g, '--journal --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`).');
@@ -268,9 +279,9 @@ for (const file of standardFiles) {
   if (assignedTools.length > 0 && file.startsWith('test-tool-group-')) {
     const toolsString = assignedTools.map(t => `\`${t}\``).join(', ');
     
-    const regex = /\*\*Scope:\*\* Deterministic verification of the (.*?) tool group \((.*?)\) against the strict error handling matrix\./;
+    const regex = /\*\*Scope:\*\* Deterministic verification of (.*?) \((.*?)\) against (?:the )?strict error handling (?:matrix|constraints)\./;
     if (regex.test(fixedContent)) {
-      fixedContent = fixedContent.replace(regex, `**Scope:** Deterministic verification of the $1 tool group (${toolsString}) against the strict error handling matrix.`);
+      fixedContent = fixedContent.replace(regex, `**Scope:** Deterministic verification of $1 (${toolsString}) against strict error handling constraints.`);
     }
     
     const lines = fixedContent.split('\n');
@@ -341,29 +352,27 @@ const codemodeHallucinationFixes = {
   'mj.team.updateEntry': 'mj.team.teamUpdateEntry',
 };
 
+const HALLUCINATION_TEST_ALLOWLIST = new Set([
+  'test-cm-hallucination-smoothing-part-1.md',
+  'test-cm-hallucination-smoothing-part-2.md',
+]);
+
 for (const file of codemodeFiles) {
   const filePath = path.join(codemodeDir, file);
   let content = fs.readFileSync(filePath, 'utf8');
   let fixedContent = content;
-  
-  for (const [bad, good] of Object.entries(codemodeHallucinationFixes)) {
-    fixedContent = fixedContent.replace(new RegExp('\\b' + bad.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&') + '\\b', 'g'), good);
+
+  if (!HALLUCINATION_TEST_ALLOWLIST.has(file)) {
+    for (const [bad, good] of Object.entries(codemodeHallucinationFixes)) {
+      fixedContent = fixedContent.replace(new RegExp('\\b' + bad.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&') + '\\b', 'g'), good);
+    }
   }
 
   // Fix PowerShell here-string corruption and unescaped characters in markdown files
   fixedContent = fixedContent.replace(/"@\r?\n\r?\n\s*=\s*@"\r?\n/g, '');
-  
-  // Strip control characters (excluding newline/carriage return/tab) that corrupted the file
-  fixedContent = fixedContent.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]+/g, '');
-  
-  // Fix specific typos caused by previous corruption (idempotent)
-  fixedContent = fixedContent.replace(/\b(?:f+)?uzzy_match\b/g, 'fuzzy_match');
-  fixedContent = fixedContent.replace(/\b(?:e+)?xact_match\b/g, 'exact_match');
-  fixedContent = fixedContent.replace(/\b(?:e+)?ntry_type\b/g, 'entry_type');
-  fixedContent = fixedContent.replace(/\b(?:e+)?nd_date\b/g, 'end_date');
-  fixedContent = fixedContent.replace(/\(\s*(?:e+)?ntry_id\)/g, '(entry_id)');
-  fixedContent = fixedContent.replace(/ext_cursor\) works reliably across FTS, semantic, and date range searches via Code Mode scripts \/ - See part 2 for remaining success criteria\./g, 'next_cursor) works reliably across FTS, semantic, and date range searches via Code Mode scripts.');
-  
+
+  fixedContent = fixedContent.replace(/ext_cursor\) works reliably across FTS, semantic, and date range searches via Code Mode scripts(?: \/ - See part 2 for remaining success criteria)?\./g, 'next_cursor) works reliably across FTS, semantic, and date range searches via Code Mode scripts.');
+
   // Clean up overzealous regex damage from previous passes
   fixedContent = fixedContent.replace(/vectorAa*vailable/g, 'vectorAvailable');
   fixedContent = fixedContent.replace(/contextAa*vailable/g, 'contextAvailable');
@@ -371,13 +380,13 @@ for (const file of codemodeFiles) {
   fixedContent = fixedContent.replace(/aa*vailableStatuses/g, 'availableStatuses');
   fixedContent = fixedContent.replace(/team_r*ebuild_vector_index/g, 'team_rebuild_vector_index');
   fixedContent = fixedContent.replace(/team_a*dd_to_vector_index/g, 'team_add_to_vector_index');
-  
+
   // Fix hallucinated project admin parameters
   fixedContent = fixedContent.replace(/repo_name: 'test-codemode-project',/g, "name: 'test-codemode-project',");
-  fixedContent = fixedContent.replace(/metadata: \\{ framework: 'react' \\}/g, "absolute_path: '/tmp/test-codemode-project'");
-  fixedContent = fixedContent.replace(/metadata: \\{ framework: 'nextjs' \\}/g, "new_name: 'test-codemode-project-updated'");
+  fixedContent = fixedContent.replace(/metadata: \{ framework: 'react' \}/g, "absolute_path: '/tmp/test-codemode-project'");
+  fixedContent = fixedContent.replace(/metadata: \{ framework: 'nextjs' \}/g, "new_name: 'test-codemode-project-updated'");
   fixedContent = fixedContent.replace(/project_number: <new_project_number>/g, 'name: "test-proj"');
-  fixedContent = fixedContent.replace(/project_name: "updated-proj", is_active: false/g, 'new_name: "updated-proj", is_active: false');
+  fixedContent = fixedContent.replace(/project_name: "updated-proj", is_active: false/g, 'new_name: "updated-proj"');
   fixedContent = fixedContent.replace(/project_number: 999999, project_name: "ghost"/g, 'name: "ghost"');
   fixedContent = fixedContent.replace(/project_name: "test-proj"/g, 'name: "test-proj"');
   fixedContent = fixedContent.replace(/project_name: "ghost"/g, 'name: "ghost"');

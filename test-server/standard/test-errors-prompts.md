@@ -48,17 +48,22 @@ Every tool must return `{success: false, error, code, category, suggestion, reco
 
 | Group      | Tool                                   | Error Trigger                                      | Expected Result                                                                    |
 | ---------- | -------------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| **core**   | `create_entry`                         | `type: "invalid"`                            | `success:false`, `code:"VALIDATION_ERROR"`, `category:"validation"`, enum in error |
-| **core**   | `get_entry_by_id`                      | `id: 999999`                                 | `success:false`, `code:"RESOURCE_NOT_FOUND"`, `category:"resource"`                |
+| **core**   | `create_entry`                         | `entry_type: "invalid"`                            | `success:false`, `code:"VALIDATION_ERROR"`, `category:"validation"`, enum in error |
+| **core**   | `get_entry_by_id`                      | `entry_id: 999999`                                 | `success:false`, `code:"RESOURCE_NOT_FOUND"`, `category:"resource"`                |
 | **search** | `search_by_date_range`                 | `start_date: "2026-12-31", end_date: "2026-01-01"` | `success:false`, `code:"VALIDATION_ERROR"`, `suggestion` with date hint            |
-| **admin**  | `update_entry`                         | `id: 999999`                                 | `success:false`, `code:"RESOURCE_NOT_FOUND"`, `recoverable:true`                   |
-| **admin**  | `batch_update_entries`                 | `updates: [{ id: 999999, content: "x" }]`    | `success:false`, `code:"AGGREGATE_ERROR"`, `aggregatedErrors` array returned      |
+| **admin**  | `update_entry`                         | `entry_id: 999999, content: "x"`                   | `success:false`, `code:"RESOURCE_NOT_FOUND"`, `recoverable:true`                   |
+| **admin**  | `batch_update_entries`                 | `updates: [{ entry_id: 999999, content: "x" }]`    | `success:false`, `code:"AGGREGATE_ERROR"`, `aggregatedErrors` array returned      |
 | **admin**  | `merge_tags`                           | `source_tag: "x", target_tag: "x"`                 | `success:false`, same-tag error with `category:"validation"`                       |
 | **backup** | `restore_backup`                       | `filename: "nonexistent.db"`                       | `success:false`, `code:"RESOURCE_NOT_FOUND"`, `details.resourceType`               |
 | **github** | `get_github_issue`                     | `issue_number: 999999`                             | `success:false`, `code:"RESOURCE_NOT_FOUND"`, `category:"resource"`                |
-| **team**   | `team_create_entry(workspace_id: "test-ws")` | `type: "invalid"`                            | `success:false`, `code:"VALIDATION_ERROR"`, enum listed in error                   |
-| **team**   | `team_update_entry(workspace_id: "test-ws")` | `id: 999999`                                 | `success:false`, `code:"RESOURCE_NOT_FOUND"`, `recoverable:true`                   |
+| **team**   | `team_create_entry(workspace_id: "test-ws")` | `entry_type: "invalid"`                            | `success:false`, `code:"VALIDATION_ERROR"`, enum listed in error                   |
+| **team**   | `team_update_entry(workspace_id: "test-ws")` | `entry_id: 999999, content: "x"`                   | `success:false`, `code:"RESOURCE_NOT_FOUND"`, `recoverable:true`                   |
 
 *Note: Team tools requiring `TEAM_AUTHOR` and protocol-level boundary validations are verified automatically by running `pnpm exec playwright test tests/e2e/stdio-transport.spec.ts`.*
 
-\n\n## Success Criteria\n- Agent reports the Total Token Estimate...
+## Success Criteria
+
+> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
+
+- Agent reports the Total Token Estimate in the final summary (using `_meta.tokenEstimate` from responses). The tokens tracked should only count the estimated tokens that actually entered the context window.
+- All prompt handlers and structured error boundary assertions pass without raw `-32602` leaks.

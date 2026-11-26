@@ -3,6 +3,7 @@ import {
     DUMMY_FILE_VIEW_TOOL_NAMES,
     DUMMY_GET_PROMPT_TOOL_NAMES,
     DUMMY_GREP_SEARCH_TOOL_NAMES,
+    DUMMY_PROMPT_TOOL_NAMES,
 } from '../../../handlers/tools/core/dummy-healing.js'
 import { applyArgInterceptions } from '../../../handlers/tools/arg-interceptions.js'
 import {
@@ -48,6 +49,7 @@ const ALIASED_EXECUTE_CODE_NAMES = new Set([
 
 const EXECUTE_CODE_TOOL_NAMES = new Set(['mj_execute_code', ...ALIASED_EXECUTE_CODE_NAMES])
 const GET_PROMPT_TOOL_NAMES = new Set(DUMMY_GET_PROMPT_TOOL_NAMES)
+const PROMPT_TOOL_NAMES = new Set(DUMMY_PROMPT_TOOL_NAMES)
 
 const ALIASED_LIST_PROJECTS_NAMES = new Set([
     'listProjects',
@@ -307,7 +309,20 @@ export function normalizeAndAliasToolCall(
     if (!isPlainRecord(reqParams.arguments)) {
         return
     }
-    const opaqueKeys = resolveOpaqueTopLevelKeys(reqParams.name)
+    const toolName = reqParams.name
+    if (toolName !== undefined && PROMPT_TOOL_NAMES.has(toolName)) {
+        return
+    }
+    if (toolName !== undefined && GET_PROMPT_TOOL_NAMES.has(toolName)) {
+        const raw = reqParams.arguments
+        if (raw['promptName'] !== undefined && raw['prompt_name'] === undefined) {
+            const copy = { ...raw, prompt_name: raw['promptName'] }
+            Reflect.deleteProperty(copy, 'promptName')
+            reqParams.arguments = copy
+        }
+        return
+    }
+    const opaqueKeys = resolveOpaqueTopLevelKeys(toolName)
     const normalized = deepCamelToSnake(reqParams.arguments, 0, opaqueKeys)
     if (!isPlainRecord(normalized)) {
         return

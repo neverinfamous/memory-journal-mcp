@@ -68,10 +68,9 @@ const hybridAuto = await mj.team.teamSearch({
   workspace_id: "test-ws",
   query: 'how did we fix performance',
 })
-const forcedFts = await mj.team.teamSearch({
+const forcedRecent = await mj.team.teamSearch({
   workspace_id: "test-ws",
   query: 'CM4',
-  mode: 'fts',
 })
 const noArgs = await mj.team.teamSearch({ workspace_id: "test-ws" })
 
@@ -82,11 +81,11 @@ const crossTeamSpecific = await mj.search.crossTeamSearch({ query: 'CM4 team', t
 // New: get by ID, list tags
 const detail = await mj.team.teamGetEntryById({
   workspace_id: "test-ws",
-  id: created.entry.id,
+  entry_id: created.entry.id,
 })
 const detailNoRels = await mj.team.teamGetEntryById({
   workspace_id: "test-ws",
-  id: created.entry.id,
+  entry_id: created.entry.id,
   include_relationships: false,
 })
 const tags = await mj.team.teamListTags({ workspace_id: "test-ws" })

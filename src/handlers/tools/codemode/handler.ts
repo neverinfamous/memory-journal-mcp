@@ -152,8 +152,19 @@ async function runSandboxWithAutonomousRecovery(opts: RecoveryRunOptions): Promi
     return execResult
 }
 
-function buildSecurityErrorResult(error: string): Record<string, unknown> {
-    return { success: false, error, project_id: undefined, executionTimeMs: 0 }
+function buildSecurityErrorResult(
+    error: string,
+    code = 'SECURITY_VIOLATION'
+): Record<string, unknown> {
+    return {
+        success: false,
+        error,
+        code,
+        category: 'validation',
+        recoverable: false,
+        project_id: undefined,
+        executionTimeMs: 0,
+    }
 }
 
 function resolveCodeModeRunOptions(input: ExecuteCodeInput): {

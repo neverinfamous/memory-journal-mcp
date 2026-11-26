@@ -3,6 +3,7 @@
  */
 
 import { isRecord } from '../../../../utils/type-guards.js'
+import { getRequestContext } from '../../../../utils/request-context.js'
 import { parseCanonicalPositiveInt } from '../../../../utils/safe-positive-int.js'
 
 const WORKSPACE_ALIAS_KEYS = ['workspace_id', 'workspaceId', 'workspace', 'repo'] as const
@@ -127,6 +128,7 @@ export function inheritRootBatchScope(
 }
 
 export function preprocessBatchCreateEntries(val: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return val
     if (Array.isArray(val)) {
         return { entries: val as unknown[] }
     }
@@ -154,6 +156,7 @@ export function preprocessBatchCreateEntries(val: unknown): unknown {
 }
 
 export function preprocessBatchUpdates(val: unknown, propagateRootProject = true): unknown {
+    if (getRequestContext()?.agentHealing === false) return val
     if (!Array.isArray(val) && !isRecord(val)) {
         return val
     }
@@ -205,6 +208,7 @@ function parseBatchIdItem(item: unknown): unknown {
 }
 
 export function preprocessBatchDeleteIds(val: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return val
     if (Array.isArray(val)) {
         return { entry_ids: (val as unknown[]).map(parseBatchIdItem) }
     }

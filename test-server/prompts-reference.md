@@ -158,48 +158,64 @@ These prompts execute deep, parallelized audits using subagents.
   - `topic` (optional) - The topic or feature to review.
   - `depth` (optional) - Review depth profile (`light` | `standard` | `deep`, default: `standard`).
   - `copilot` (optional) - Opt-in to external GitHub Copilot CLI validation (`true` | `false`, default: `false`).
+  - `workspace_id` (optional) - Target workspace ID for prior review context.
+  - `project_number` (optional) - Target GitHub project number for prior review context.
 
 ### `adversarial-audit-code-quality`
 **Description**: Deep code quality audit.
 - **Arguments**:
   - `target` (optional) - The directory or file to audit.
   - `copilot` (optional) - Opt-in to external GitHub Copilot CLI validation (`true` | `false`, default: `false`).
+  - `workspace_id` (optional) - Target workspace ID for prior audit context.
+  - `project_number` (optional) - Target GitHub project number for prior audit context.
 
 ### `adversarial-audit-security`
 **Description**: Deep security audit.
 - **Arguments**:
   - `target` (optional) - The directory or file to audit.
   - `copilot` (optional) - Opt-in to external GitHub Copilot CLI validation (`true` | `false`, default: `false`).
+  - `workspace_id` (optional) - Target workspace ID for prior audit context.
+  - `project_number` (optional) - Target GitHub project number for prior audit context.
 
 ### `adversarial-audit-performance`
 **Description**: Deep performance audit.
 - **Arguments**:
   - `target` (optional) - The directory or file to audit.
   - `copilot` (optional) - Opt-in to external GitHub Copilot CLI validation (`true` | `false`, default: `false`).
+  - `workspace_id` (optional) - Target workspace ID for prior audit context.
+  - `project_number` (optional) - Target GitHub project number for prior audit context.
 
 ### `adversarial-audit-seo`
 **Description**: Deep SEO audit.
 - **Arguments**:
   - `target` (optional) - The directory or file to audit.
   - `copilot` (optional) - Opt-in to external GitHub Copilot CLI validation (`true` | `false`, default: `false`).
+  - `workspace_id` (optional) - Target workspace ID for prior audit context.
+  - `project_number` (optional) - Target GitHub project number for prior audit context.
 
 ### `adversarial-audit-skill`
 **Description**: Audit an agent skill configuration.
 - **Arguments**:
   - `target` (optional) - The skill to audit.
   - `copilot` (optional) - Opt-in to external GitHub Copilot CLI validation (`true` | `false`, default: `false`).
+  - `workspace_id` (optional) - Target workspace ID for prior audit context.
+  - `project_number` (optional) - Target GitHub project number for prior audit context.
 
 ### `adversarial-build-skill`
 **Description**: Author, refine, and trigger-tune an agent skill (frontmatter, progressive disclosure, negative triggers, trigger evals, validation). Companion to `adversarial-audit-skill`.
 - **Arguments**:
   - `target` (optional) - The skill path to refine, or the name and purpose of a new skill.
   - `copilot` (optional) - Opt-in to external GitHub Copilot CLI validation (`true` | `false`, default: `false`).
+  - `workspace_id` (optional) - Target workspace ID for prior skill-build context.
+  - `project_number` (optional) - Target GitHub project number for prior skill-build context.
 
 ### `adversarial-audit-workflow`
 **Description**: Audit an agent workflow configuration.
 - **Arguments**:
   - `target` (optional) - The workflow to audit.
   - `copilot` (optional) - Opt-in to external GitHub Copilot CLI validation (`true` | `false`, default: `false`).
+  - `workspace_id` (optional) - Target workspace ID for prior audit context.
+  - `project_number` (optional) - Target GitHub project number for prior audit context.
 
 ---
 
@@ -215,7 +231,7 @@ These prompts focus on maintaining system health, consolidating memory (`CMS-02`
   - `project` (optional): Target project name or number (omit to optimize all projects globally)
   - `autoRun` (optional): Boolean (`true` | `false`), bypasses interactive handover and executes all phases including Multi-Agent Domain Audit automatically (default: `false`)
   - `mode` (optional): `'quick'` | `'targeted'` | `'full'` (default: `'quick'`; `'full'` activates unattended full-depth mode)
-  - `targetDimension` (optional): `'unassigned'` | `'relationships'` | `'scores'` | `'tags'` | `'all'` (default: `'all'`)
+  - `targetDimension` (optional): `'unassigned'` | `'relationships'` | `'scores'` | `'tags'` | `'legacy-commits'` | `'all'` (default: `'all'`)
 
 ### `cms-rem-supervisor`
 **Description**: REM Meta-Cognitive Supervisor & Self-Adaptation workflow (`CMS-04`). Audits recent NREM consolidation (`CMS-02`) mutations and soft-deletions, mines cross-run telemetry and unresolved blockers, and enforces the Dirty-Tree Conditional Single-Pass Validation Gate.

@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Core Tool Group
 
-**Scope:** Deterministic verification of the Core tool group (`mark_anchors_stale`, `test_error_handling`, `test_simple`, `trigger_progress`) against the strict error handling matrix.
+**Scope:** Deterministic verification of the Core tool group (`mark_anchors_stale`, `test_error_handling`, `test_simple`, `trigger_progress`) against strict error handling constraints.
 
 **Prerequisites:**
 
@@ -29,10 +29,10 @@ For every tool, you must explicitly confirm that Domain Errors return a structur
 
 | Tool                   | Happy Path          | Domain Error Test              | Zod Empty Param (`{}`)            | Zod Type Mismatch             |
 | ---------------------- | ------------------- | ------------------------------ | --------------------------------- | ----------------------------- |
-| `mark_anchors_stale`   | Mark test anchors   | `entry_ids: []` (empty)        | ⚠️ Should return validation error | `entry_ids: "abc"`            |
-| `test_error_handling`  | Return test error   | `error_type: "validation"`     | Should succeed (defaults)         | `error_type: 123`             |
+| `mark_anchors_stale`   | Mark test anchors   | `updates: []` (empty)          | ⚠️ Should return validation error | `updates: "abc"`              |
+| `test_error_handling`  | Return test error   | `error_type: "invalid"`        | Should succeed (defaults)         | `error_type: 123`             |
 | `test_simple`          | Echo simple message | N/A                            | Should succeed (defaults)         | `message: 123`                |
-| `trigger_progress`     | Emit 3 steps        | `steps: 0` (below min 1)       | Should succeed (defaults)         | `steps: "abc"`                |
+| `trigger_progress`     | Emit progress       | N/A                            | Should succeed (defaults)         | `unknown_key: "abc"`          |
 
 ### Specific Domain Checks
 

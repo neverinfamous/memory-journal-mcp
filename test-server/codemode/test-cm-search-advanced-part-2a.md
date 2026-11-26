@@ -168,12 +168,5 @@ return {
 ## Success Criteria
 
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
-
-
-
-
-
-
-
-ext_cursor) works reliably across FTS, semantic, and date range searches via Code Mode scripts
+- Keyset cursor pagination (`cursor` & `next_cursor`) works reliably across FTS, semantic, and date range searches via Code Mode scripts
 - See part 2 for remaining success criteria.

@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Search Tool Group
 
-**Scope:** Deterministic verification of the Search tool group (`cross_team_search`, `get_vector_index_stats`, `list_deleted_entries`) against the strict error handling matrix.
+**Scope:** Deterministic verification of the Search tool group (`cross_team_search`, `get_vector_index_stats`, `list_deleted_entries`) against strict error handling constraints.
 
 **Prerequisites:**
 

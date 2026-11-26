@@ -14,7 +14,6 @@
       "test-usability-github-kanban-part1.md"
     ],
     "add_to_vector_index": [
-      "test-cm-admin-core.md",
       "test-cm-error-matrix-part-2a.md",
       "test-cm-orchestration.md",
       "test-cm-search-advanced-part-1.md",
@@ -297,7 +296,6 @@
       "test-payload-optimization-codemode.md",
       "test-payload-optimization-kanban.md",
       "test-payload-optimization-limits.md",
-      "test-resources-static.md",
       "test-resources-template.md",
       "test-tool-group-github-part1.md",
       "test-usability-github-read-part2.md"
@@ -594,7 +592,6 @@
       "test-usability-github-kanban-part2.md"
     ],
     "rebuild_vector_index": [
-      "test-cm-admin-core.md",
       "test-cm-error-matrix-part-2a.md",
       "test-cm-search-advanced-part-1.md",
       "test-cm-search-part-2.md",

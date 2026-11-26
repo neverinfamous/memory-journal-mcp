@@ -33,7 +33,6 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
     analytics: [
         'mj.analytics.getStatistics()',
         'mj.analytics.getCrossProjectInsights()',
-        'mj.analytics.getProjects()',
     ],
     relationships: [
         'mj.relationships.linkEntries({ from_entry_id: 1, to_entry_id: 2, relationship_type: "implements" })',

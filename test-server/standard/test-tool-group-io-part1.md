@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — IO Tool Group
 
-**Scope:** Deterministic verification of the IO tool group (`export_entries`, `export_markdown`) against the strict error handling matrix.
+**Scope:** Deterministic verification of the IO tool group (`export_entries`, `export_markdown`) against strict error handling constraints.
 
 **Prerequisites:**
 

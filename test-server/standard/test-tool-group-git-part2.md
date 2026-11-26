@@ -27,9 +27,9 @@
 
 | Tool                      | Command/Action                                                | Expected Result                                          |
 | ------------------------- | ------------------------------------------------------------- | -------------------------------------------------------- |
-| `analyze_commit_patterns` | `analyze_commit_patterns(limit: 10)`                          | Returns commit pattern breakdown; `limit: "abc"` -> `VALIDATION_ERROR` |
-| `check_entry_staleness`   | `check_entry_staleness(workspace_id: "test-ws", limit: 5)`    | Returns staleness report; `entry_id: "abc"` -> `VALIDATION_ERROR` |
-| `get_unreleased_commits`  | `get_unreleased_commits()`                                    | Returns unreleased commits; `limit: 0` -> `VALIDATION_ERROR` |
+| `analyze_commit_patterns` | `analyze_commit_patterns(maxCount: 10)`                       | Returns commit pattern breakdown; `maxCount: "abc"` -> `VALIDATION_ERROR` |
+| `check_entry_staleness`   | `check_entry_staleness(workspace_id: "test-ws")`              | Returns staleness report; `entry_id: "abc"` -> `VALIDATION_ERROR` |
+| `get_unreleased_commits`  | `get_unreleased_commits()`                                    | Returns unreleased commits; `unknown_key: "abc"` -> `VALIDATION_ERROR` |
 
 ## Success Criteria
 

@@ -42,20 +42,20 @@ pnpm exec tsx src/cli.ts --db data/mcp_test_db.db --config ./mcp-config.json
 ## Step 2: Dynamic Configuration Update
 
 1. Use the `update_configuration` tool to modify the configuration:
-   - `instruction_level`: `full`
+   - `briefing_graph`: `false`
    - `tool_filter`: `full,-admin` (if starting from something else)
    - `briefing_entries`: `5`
    
 **Expected Result**:
 - `success: true`
-- The server responds with `updated: ["instruction_level", "tool_filter", "briefing_entries"]`.
+- The server responds with `updated: ["briefing_graph", "tool_filter", "briefing_entries"]`.
 - The server emits `notifications/resources/updated` for `memory://briefing`.
 - The MCP client may automatically re-fetch tools depending on its integration (triggering `tools/list` internally).
 
 ## Step 3: Verify Persistence and State
 
 1. Read `memory://briefing` again.
-   - You should notice the changes applied dynamically (e.g., the briefing is longer, or instruction level is changed).
+   - You should notice the changes applied dynamically (e.g., graph pivots disabled and entry count changed).
 2. Call `list_tools` to verify that the tool list now reflects `full,-admin`.
 3. Open `./mcp-config.json` in a text editor and verify that the updated fields were persisted accurately to the file.
 

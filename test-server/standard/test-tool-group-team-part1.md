@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Team Tool Group
 
-**Scope:** Deterministic verification of Team tools (`team_create_entry`, `team_search`, `team_update_entry`, `team_batch_create_entries`, etc.) against strict error handling constraints.
+**Scope:** Deterministic verification of Team tools (`team_add_author_alias`, `team_batch_create_entries`, `team_create_entry`, `team_get_collaboration_matrix`, `team_get_recent`, `team_import_markdown`, `team_list_deleted_entries`, `team_rebuild_vector_index`, `team_restore_entry`, `team_update_entry`) against strict error handling constraints.
 
 **Prerequisites:**
 
@@ -28,12 +28,12 @@
 | Tool                                           | Domain Error Test                                    | Zod Empty Param (`{}`)            | Zod Type Mismatch |
 | ---------------------------------------------- | ---------------------------------------------------- | --------------------------------- | ----------------- |
 | All Team Tools                                 | Team DB not configured -> Returns `{success: false}` | N/A                               | N/A               |
-| `team_create_entry`                            | `type: "invalid"`                              | ⚠️ Should return validation error | `content: 123`    |
+| `team_create_entry`                            | `entry_type: "invalid"`                              | ⚠️ Should return validation error | `content: 123`    |
 | `team_get_recent`                              | N/A                                                  | Should succeed (defaults)         | `limit: "abc"`    |
 | `team_list_deleted_entries`                    | N/A                                                  | Should succeed (defaults)         | `limit: "abc"`    |
-| `team_update_entry`                            | `id: 999999`                                   | ⚠️ Should return validation error | `id: "abc"` |
-| `team_restore_entry`                           | `id: 999999`                                   | ⚠️ Should return validation error | `id: "abc"` |
-| `team_add_author_alias`         | `author: ""` (blank author)                          | ⚠️ Should return validation error | `author: 123` |
+| `team_update_entry`                            | `entry_id: 999999`                                   | ⚠️ Should return validation error | `entry_id: "abc"` |
+| `team_restore_entry`                           | `entry_id: 999999`                                   | ⚠️ Should return validation error | `entry_id: "abc"` |
+| `team_add_author_alias`         | `alias: ""` (blank alias)                            | ⚠️ Should return validation error | `alias: 123` |
 | `team_batch_create_entries`     | `entries: []` (empty batch)                          | ⚠️ Should return validation error | `entries: "abc"` |
 | `team_get_collaboration_matrix` | `limit: 501` (exceeds max limit)                     | Should succeed (defaults)         | `limit: "abc"` |
 | `team_import_markdown`          | `source_dir: "../escape"` (path traversal)           | ⚠️ Should return validation error | `source_dir: 123` |

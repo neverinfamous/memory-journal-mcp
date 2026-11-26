@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Admin Tool Group
 
-**Scope:** Deterministic verification of Admin operations (`update_entry`, `delete_entry`, `restore_entry`, `batch_create_entries`, `batch_update_entries`, `batch_delete_entries`, `rebuild_vector_index`, `add_to_vector_index`, `merge_tags`, `search_audit_log`, `run_auto_prune`, `update_configuration`) against strict error handling constraints.
+**Scope:** Deterministic verification of Admin operations (`batch_create_entries`, `batch_delete_entries`, `batch_update_entries`, `rebuild_vector_index`, `register_project`, `restore_entry`, `run_auto_prune`) against strict error handling constraints.
 
 **Prerequisites:**
 
@@ -31,7 +31,7 @@
 | `rebuild_vector_index`| Rebuild index    | Unavailable vector backend -> structured error | Should succeed / graceful error   | `workspace_id: 123` |
 | `register_project`    | Register path    | `absolute_path: "relative/path"`               | ⚠️ Should return validation error | `name: 123` |
 | `restore_entry`       | Restore soft-del | `entry_id: 999999` (not found)                 | ⚠️ Should return validation error | `entry_id: "abc"` |
-| `run_auto_prune`      | Dry run prune    | `older_than_days: 0` (disabled/validation)     | Should succeed (defaults)         | `dry_run: "abc"` |
+| `run_auto_prune`      | Dry run prune    | `prune_older_than_days: -1` (negative days)    | Should succeed (defaults)         | `dry_run: "abc"` |
 
 
 ### Specific Domain Checks

@@ -10,7 +10,7 @@
 | [`codemode/`](codemode/README.md) | **Code Mode Sandbox Tests** — Directory containing phase-aligned Code Mode test prompts. See `codemode/coordinator-workflow.md` for full list.                   | After standard tests  |
 | [`usability/`](usability/README.md) | **Usability & Hallucination Tests** — Directory containing organic testing prompts to explicitly trigger agent hallucinations. See `usability/coordinator-workflow.md` for full list. | After standard tests  |
 | `test-preflight.md` | **Pre-flight check** — validates tiered instructions, resources, and tool-filter alignment in 5 steps | Before any test pass |
-| [`tool-reference.md`](tool-reference.md) | **Tool Reference** — Categorized list of all tools across 11 groups + codemode | Reference |
+| [`tool-reference.md`](tool-reference.md) | **Tool Reference** — Categorized list of all tools across 11 groups (`core`..`team` + `codemode`) | Reference |
 | [`prompts-reference.md`](prompts-reference.md) | **Prompts Reference** — All 32 built-in MCP prompts and their arguments | Reference |
 | [`code-map.md`](code-map.md) | **Source Code Map** — Directory tree, handler→tool mapping, type locations, error hierarchy, key constants, architecture patterns | When debugging source code or making changes |
 
@@ -65,16 +65,17 @@ The server supports three transport modes:
 
 ### Filter-Aware Instructions (Phase 1.3B)
 
-- [ ] 8/8 filter configs pass section presence/absence checks
+- [ ] 9/9 filter presets pass section presence/absence checks
 - [ ] Dynamic help resources (`memory://help/*`) accurately reflect enabled groups
-- [ ] `full (all groups)` — all tools and sections
-- [ ] `codemode only` — all tools/groups exposed due to sandbox access
-- [ ] `essential` — all tools/groups exposed due to sandbox access
-- [ ] `starter` — all tools/groups exposed due to sandbox access
-- [ ] `core only` — CORE + Help, NO code mode or other tools
-- [ ] `full -codemode` — CORE + Help, NO code mode
-- [ ] `full -github` — all tools/groups exposed due to sandbox access
-- [ ] `readonly` — all tools/groups exposed due to sandbox access
+- [ ] `full` — all 11 groups and tools exposed
+- [ ] `codemode` — `mj_execute_code` + `update_configuration` only (unless `--codemode-internal-full-access`)
+- [ ] `essential` — `core` + `codemode` (+ `update_configuration`)
+- [ ] `starter` — `core`, `search`, `codemode` (+ `update_configuration`)
+- [ ] `core` — `core` + Help + `mj_execute_code` + `update_configuration`
+- [ ] `full,-codemode` — all non-codemode groups (`mj_execute_code` always kept as escape hatch)
+- [ ] `full,-github` — all groups except `github`
+- [ ] `readonly` — read-only tools across `core`, `search`, `analytics`, `relationships`, `io`, `git`, `codemode` (plus `update_configuration` & `mj_execute_code`)
+- [ ] `admin` — `admin` + `mj_execute_code` + `update_configuration`
 
 ### Tool Annotations (Phase 1.3C)
 

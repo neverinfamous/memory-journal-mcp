@@ -38,30 +38,30 @@ Test core CRUD operations through the Code Mode `mj.*` API bridge: create, read,
 | Test             | Code                                                        | Expected Result                    |
 | ---------------- | ----------------------------------------------------------- | ---------------------------------- |
 | Positional alias | `return await mj.core.testSimple({ message: "CM3 test" });` | `{ message: "..." }` echoing input |
-| testErrorHandling| `return await mj.core.testErrorHandling({ code: "validation" });` | `{ success: false }` |
-| triggerProgress  | `return await mj.core.triggerProgress({ message: "CM3", percent: 50 });` | `{ success: true }` |
+| testErrorHandling| `return await mj.core.testErrorHandling({ error_type: "zod" });` | `{ success: false }` |
+| triggerProgress  | `return await mj.core.triggerProgress({});` | `{ success: true }` |
 
 ### 20.10 Create Entry — project_owner & auto_context
 
 | Test               | Code                                                                                                                                                                                                     | Expected Result                           |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
 | With project_owner | `const r = await mj.core.createEntry({ workspace_id: "test-ws", content: "CM3 owner test", project_owner: "neverinfamous" }); return { success: r.success, owner: r.entry?.projectOwner };` | `success: true`, `owner: "neverinfamous"` |
-| auto_context off   | `const r = await mj.core.createEntry({ workspace_id: "test-ws", content: "CM3 no context", auto_context: false }); return { success: r.success, id: r.entry?.id };`                                            | `success: true`, entry created            |
+| Explicit auto_context | `const r = await mj.core.createEntry({ workspace_id: "test-ws", content: "CM3 explicit context", auto_context: JSON.stringify({ commits: ["abc1234"] }) }); return { success: r.success, id: r.entry?.id };` | `success: true`, entry created |
 ## Cleanup
 
-After testing, remove test entries created during Phase 20:
+After testing, remove test entries created during Phase 20 using `mj_execute_code`:
 
-| Cleanup Step             | Command/Action                                              |
-| ------------------------ | ----------------------------------------------------------- |
-| Delete full-params entry | `delete_entry(id: <full_params_id>, permanent: true)` |
-| Delete shared entry      | `delete_entry(id: <shared_id>, permanent: true)`      |
-| Delete update test entry | `delete_entry(id: <update_test_id>, permanent: true)` |
-| Delete owner test entry  | `delete_entry(id: <owner_test_id>, permanent: true)`  |
-| Delete toggle test entry | `delete_entry(id: <toggle_test_id>, permanent: true)` |
-| Delete issue link entry  | `delete_entry(id: <issue_link_id>, permanent: true)`  |
-| Delete history test entry| `delete_entry(id: <history_test_id>, permanent: true)`|
-| Delete recovery test entry| `delete_entry(id: <recovery_test_id>, permanent: true)`|
-| Delete locking test entry| `mj.admin.deleteEntry`   | N/A          | N/A         | `permanent: true`  | Yes (all temp test entries, including injected, auto-version, and string resolve) |
+| Cleanup Step             | Code Mode Action                                                         |
+| ------------------------ | ------------------------------------------------------------------------ |
+| Delete full-params entry | `await mj.admin.deleteEntry({ entry_id: <full_params_id>, permanent: true });` |
+| Delete shared entry      | `await mj.admin.deleteEntry({ entry_id: <shared_id>, permanent: true });` |
+| Delete update test entry | `await mj.admin.deleteEntry({ entry_id: <update_test_id>, permanent: true });` |
+| Delete owner test entry  | `await mj.admin.deleteEntry({ entry_id: <owner_test_id>, permanent: true });` |
+| Delete toggle test entry | `await mj.admin.deleteEntry({ entry_id: <toggle_test_id>, permanent: true });` |
+| Delete issue link entry  | `await mj.admin.deleteEntry({ entry_id: <issue_link_id>, permanent: true });` |
+| Delete history test entry| `await mj.admin.deleteEntry({ entry_id: <history_test_id>, permanent: true });` |
+| Delete recovery test entry| `await mj.admin.deleteEntry({ entry_id: <recovery_test_id>, permanent: true });` |
+| Delete locking test entry| `await mj.admin.deleteEntry({ entry_id: <locking_test_id>, permanent: true });` |
 
 ---
 

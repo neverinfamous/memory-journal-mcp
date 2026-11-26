@@ -97,11 +97,10 @@ return {
 - search_entries with sort_by: 'importance' returns entries sorted by importance with importanceScore field
 - get_recent_entries with sort_by: 'importance' returns entries sorted by importance with importanceScore field
 - search_by_date_range with sort_by: 'importance' returns entries sorted by importance with importanceScore field
-- Default sortBy (timestamp) produces zero overhead — no importanceScore field present
-- search_entries and search_by_date_range correctly respect the includeArchived filter via Code Mode scripts
-- Keyset cursor pagination (cursor & 
-ext_cursor) works reliably across FTS, semantic, and date range searches via Code Mode scripts
-- search_entries with include_highlights: true returns snippets with FTS query terms highlighted via Code Mode
-- search_entries with include_facets: true returns aggregate tag and entryType distribution counts via Code Mode
-- Hybrid mode properly supports ts_weight and semanticWeight dynamic biasing multipliers via Code Mode
+- Default `sort_by` (`timestamp`) produces zero overhead — no `importanceScore` field present
+- `search_entries` and `search_by_date_range` correctly respect the `include_archived` filter via Code Mode scripts
+- Keyset cursor pagination (`cursor` & `next_cursor`) works reliably across FTS, semantic, and date range searches via Code Mode scripts
+- `search_entries` with `include_highlights: true` returns snippets with FTS query terms highlighted via Code Mode
+- `search_entries` with `include_facets: true` returns aggregate tag and `entry_type` distribution counts via Code Mode
+- Hybrid mode properly supports `fts_weight` and `semantic_weight` dynamic biasing multipliers via Code Mode
 - FTS query parser safely preserves balanced double-quotes for true phrase matching without crashing the sandbox

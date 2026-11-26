@@ -28,7 +28,7 @@
 | Test               | Command/Action         | Expected Result                                                                                 |
 | ------------------ | ---------------------- | ----------------------------------------------------------------------------------------------- |
 | Basic connectivity | `test_simple`          | Returns echo message                                                                            |
-| Error handling     | `test_error_handling(code: "validation", message: "Test")` | Returns a structured error response with the requested error type               |
+| Error handling     | `test_error_handling(error_type: "zod", message: "Test")` | Returns a structured error response with the requested error type               |
 | Trigger progress   | `trigger_progress`     | Emits progress notifications and returns complete                                               |
 | Health resource    | Read `memory://health` | Shows DB stats, tool filter status, vector index health                                         |
 | Health team block  | Read `memory://health` | Includes `teamDatabase` block with `configured`, `entryCount`, `path` (requires `TEAM_DB_PATH`) |
@@ -98,9 +98,9 @@ pnpm exec playwright test tests/e2e/resources-instructions-levels.spec.ts tests/
 
 - Agent reports the Total Token Estimate in the final summary (using `_meta.tokenEstimate` from responses). The tokens tracked should only count the estimated tokens that actually entered the context window.
 - `test_simple` returns echo message
-- `test_error_handling` correctly returns structured errors based on `code`
+- `test_error_handling` correctly returns structured errors based on `error_type`
 - `memory://health` shows DB stats, vector index health, and team DB block
-- [ ] `memory://briefing` returns complete Markdown string with all expected context
+- `memory://briefing` returns complete Markdown string with all expected context
 - Server instructions length respects `--instruction-level`: essential (~1.9K tokens) < standard (~2.2K) < full (~3.3K)
 - 108 tools total registered and annotated correctly
 - `get_statistics` returns all 4 enhanced analytics metrics

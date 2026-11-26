@@ -38,7 +38,17 @@ export function lookupRegistryEntry(
 }
 
 function githubInjectError(error: string): { errorResponse: Record<string, unknown> } {
-    return { errorResponse: { success: false, error, project_id: undefined, executionTimeMs: 0 } }
+    return {
+        errorResponse: {
+            success: false,
+            error,
+            code: 'VALIDATION_ERROR',
+            category: 'validation',
+            recoverable: true,
+            project_id: undefined,
+            executionTimeMs: 0,
+        },
+    }
 }
 
 function resolveSessionProjectId(

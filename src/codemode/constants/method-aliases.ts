@@ -155,10 +155,7 @@ Object.assign(METHOD_ALIASES, {
             'maintenanceUnavailable'
         ),
         SHARED_HEALTH_ALIASES,
-        mapToTarget(
-            ['insights', 'getInsights', 'getProjects', 'listProjects', 'list_projects', 'projects', 'get_cross_project_insights'],
-            'getCrossProjectInsights'
-        )
+        mapToTarget(['insights', 'getInsights', 'get_cross_project_insights'], 'getCrossProjectInsights')
     ),
     relationships: nullProtoRecord(
         {
@@ -438,8 +435,5 @@ Object.assign(METHOD_ALIASES, {
         check_entry_staleness: 'checkEntryStaleness',
         staleness: 'checkEntryStaleness',
         checkStaleness: 'checkEntryStaleness',
-        mark_anchors_stale: 'markAnchorsStale',
-        markAnchorsStale: 'markAnchorsStale',
-        markStale: 'markAnchorsStale',
     }),
 })

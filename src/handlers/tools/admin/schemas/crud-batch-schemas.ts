@@ -14,6 +14,7 @@ import {
 } from '../../schemas.js'
 import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
 import { isRecord } from '../../../../utils/type-guards.js'
+import { getRequestContext } from '../../../../utils/request-context.js'
 import { CreateEntrySchema, CreateEntrySchemaMcp } from '../../core/index.js'
 import {
     preprocessBatchCreateEntries,
@@ -27,6 +28,7 @@ const WORKSPACE_DESC =
     'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
 
 function preprocessUpdateEntry(val: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return val
     const healedVal = healAgentHallucinations(val)
     if (isRecord(healedVal)) {
         const obj: Record<string, unknown> = { ...healedVal }
@@ -191,6 +193,7 @@ export const UpdateEntrySchemaMcp = z.preprocess(
 )
 
 function preprocessDeleteEntryId(val: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return val
     if (isRecord(val) && val['id'] !== undefined && val['entry_id'] === undefined) {
         const obj: Record<string, unknown> = { ...val, entry_id: val['id'] }
         delete obj['id']

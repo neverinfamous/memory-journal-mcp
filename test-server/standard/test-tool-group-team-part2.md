@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Team Tool Group
 
-**Scope:** Deterministic verification of Team tools (`team_create_entry`, `team_search`, `team_update_entry`, `team_batch_create_entries`, etc.) against strict error handling constraints.
+**Scope:** Deterministic verification of Team tools (`team_add_member`, `team_batch_delete_entries`, `team_delete_entry`, `team_get_cross_project_insights`, `team_get_statistics`, `team_link_entries`, `team_list_members`, `team_remove_author_alias`, `team_search`, `team_update_member_role`) against strict error handling constraints.
 
 **Prerequisites:**
 
@@ -29,15 +29,15 @@
 | ---------------------------------------------- | ---------------------------------------------------- | --------------------------------- | ----------------- |
 | All Team Tools                                 | Team DB not configured -> Returns `{success: false}` | N/A                               | N/A               |
 | `team_batch_delete_entries`                    | `entry_ids: []`                                      | ⚠️ Should return validation error | `entry_ids: "abc"`|
-| `team_get_statistics`                          | N/A                                                  | Should succeed (defaults)         | `start_date: 123` |
+| `team_get_statistics`                          | N/A                                                  | Should succeed (defaults)         | `unknown_key: 123` |
 | `team_link_entries`                            | `from_entry_id: 999999`                              | ⚠️ Should return validation error | `from_entry_id: "abc"` |
-| `team_add_member`               | `username: ""` (blank username)                      | ⚠️ Should return validation error | `username: 123` |
+| `team_add_member`               | `author: ""` (blank author)                          | ⚠️ Should return validation error | `author: 123` |
 | `team_delete_entry`             | `entry_id: 999999` (not found)                       | ⚠️ Should return validation error | `entry_id: "abc"` |
 | `team_get_cross_project_insights`| `limit: 501` (exceeds max limit)                    | Should succeed (defaults)         | `limit: "abc"` |
-| `team_list_members`             | `role: "invalid"` (invalid enum)                     | Should succeed (defaults)         | `role: 123` |
+| `team_list_members`             | N/A                                                  | Should succeed (defaults)         | `unknown_key: 123` |
 | `team_remove_author_alias`      | `alias: ""` (blank alias)                            | ⚠️ Should return validation error | `alias: 123` |
 | `team_search`                   | `limit: 501` (exceeds MAX_QUERY_LIMIT)               | Should succeed (defaults)         | `limit: "abc"` |
-| `team_update_member_role`       | `username: "ghost", role: "invalid"`                 | ⚠️ Should return validation error | `username: 123` |
+| `team_update_member_role`       | `author: "ghost", role: "invalid"`                   | ⚠️ Should return validation error | `author: 123` |
 
 ### Specific Domain Checks
 

@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Team Tool Group
 
-**Scope:** Deterministic verification of Team tools (`team_create_entry`, `team_search`, `team_update_entry`, `team_batch_create_entries`, etc.) against strict error handling constraints.
+**Scope:** Deterministic verification of Team tools (`team_backup`, `team_consolidate_authors`, `team_export_markdown`, `team_get_member`, `team_import_external`, `team_list_backups`, `team_merge_tags`, `team_resolve_author`, `team_semantic_search`) against strict error handling constraints.
 
 **Prerequisites:**
 
@@ -30,11 +30,11 @@
 | All Team Tools                                 | Team DB not configured -> Returns `{success: false}` | N/A                               | N/A               |
 | `team_merge_tags`                              | `source_tag: "x"; target_tag: "x"`                   | ⚠️ Should return validation error | N/A               |
 | `team_backup`                   | `name: "../escape"` (path traversal)                 | Should succeed (auto name)        | `name: 123` |
-| `team_consolidate_authors`      | `primary_author: ""` (blank author)                  | ⚠️ Should return validation error | `primary_author: 123` |
+| `team_consolidate_authors`      | `canonical_author: ""` (blank author)                | ⚠️ Should return validation error | `canonical_author: 123` |
 | `team_export_markdown`          | `output_dir: "../escape"` (path traversal)           | ⚠️ Should return validation error | `output_dir: 123` |
-| `team_get_member`               | `username: ""` (blank username)                      | ⚠️ Should return validation error | `username: 123` |
-| `team_import_external`          | `source_path: "../escape.json"` (path traversal)     | ⚠️ Should return validation error | `source_path: 123` |
-| `team_list_backups`             | `workspace_id: "nonexistent"` (empty list)           | Should succeed (defaults)         | `limit: "abc"` |
+| `team_get_member`               | `author: ""` (blank author)                          | ⚠️ Should return validation error | `author: 123` |
+| `team_import_external`          | `source_dir: "../escape"` (path traversal)           | ⚠️ Should return validation error | `source_dir: 123` |
+| `team_list_backups`             | `workspace_id: "nonexistent"` (empty list)           | Should succeed (defaults)         | `unknown_key: "abc"` |
 | `team_resolve_author`           | `author: ""` (blank author)                          | ⚠️ Should return validation error | `author: 123` |
 | `team_semantic_search`          | `query: ""` (blank query)                            | ⚠️ Should return validation error | `query: 123` |
 

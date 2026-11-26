@@ -124,6 +124,10 @@ interface ResourceRegistrationMeta {
         priority?: number
         lastModified?: string
     }
+    cacheHint?: {
+        ttlMs?: number
+        cacheScope?: 'public' | 'private'
+    }
     _meta?: Record<string, unknown>
 }
 
@@ -153,12 +157,21 @@ function buildResourceRegistrationMeta(
     if (rawAnn?.cacheScope !== undefined) customMeta['cacheScope'] = rawAnn.cacheScope
     const hasCustomMeta = Object.keys(customMeta).length > 0
 
+    let cacheHint: { ttlMs?: number; cacheScope?: 'public' | 'private' } | undefined
+    if (rawAnn?.ttlMs !== undefined || rawAnn?.cacheScope !== undefined) {
+        cacheHint = {
+            ...(rawAnn.ttlMs !== undefined ? { ttlMs: rawAnn.ttlMs } : {}),
+            cacheScope: rawAnn.cacheScope === 'global' ? 'public' : 'private',
+        }
+    }
+
     const meta: ResourceRegistrationMeta = {
         ...(resDef.title !== undefined ? { title: resDef.title } : {}),
         description: resDef.description ?? '',
         mimeType,
         ...(resDef.icons ? { icons: resDef.icons } : {}),
         ...(hasSpecAnnotations ? { annotations: specAnnotations } : {}),
+        ...(cacheHint !== undefined ? { cacheHint } : {}),
         ...(hasCustomMeta ? { _meta: customMeta } : {}),
     }
     if (byMime === undefined) {

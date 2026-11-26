@@ -33,7 +33,7 @@ Test project CRUD operations via Code Mode.
 // 1. Register project
 const register = await mj.admin.registerProject({
   name: 'test-codemode-project',
-  metadata: { framework: 'react' }
+  absolute_path: '/tmp/test-codemode-project'
 })
 const pNum = register.project?.name
 
@@ -63,7 +63,7 @@ return {
   hasProjectNumber: !!pNum,
   getSuccess: getP?.success,
   updateSuccess: updateP?.success,
-  listCount: listP.projects?.length > 0,
+  listCount: Object.keys(listP.projects ?? {}).length > 0,
   deleteSuccess: deleteP?.success
 }
 ```

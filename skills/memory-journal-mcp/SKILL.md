@@ -66,7 +66,7 @@ Every manual journal entry (`mj.core.createEntry`) **MUST** populate:
 1. **`workspace_id`**: Exact repository name (e.g., `"my-repo"`).
 2. **`project_number`**: Numeric project ID from `memory://briefing/{+repo}` or `memory://agent-context/{+repo}`.
 3. **`session_id`**: Active conversation UUID (when running inside an agent harness).
-4. **`entry_type`**: Canonical enum value — `'technical_note'`, `'project_decision'`, `'bug_fix'`, `'feature_implementation'`, `'planning'`, `'retrospective'`, or `'maintenance'` (pair architectural decisions with `significance_type: 'architecture' | 'decision'`).
+4. **`entry_type`**: Primary canonical enum values — `'technical_note'`, `'project_decision'`, `'bug_fix'`, `'feature_implementation'`, `'planning'`, `'retrospective'`, or `'maintenance'` (subset of the 25 supported `ENTRY_TYPES`; pair architectural decisions with `significance_type: 'architecture' | 'decision'`).
 5. **`impact_score`** (`0.0–1.0`) & **`trust_score`** (`0.0–1.0`).
 6. **`validation_status`**: `'passed'`, `'none'`, or `'failed'`.
 7. **Canonical `anchors` & Graph `relationships`**: Pass file/symbol anchors as `anchors: [{ anchor_path: "src/foo.ts", anchor_type: "file" }]` (never invent arbitrary `{ type, value }` keys), and pass **`relationships: [{ targetId: <number>, relationType: <canonical_type> }]`** (if omitted, `create_entry` returns up to 3 `suggested_links` from same-session, shared-anchor, and semantic neighbors, or pass `auto_link: true` to auto-link up to 2 same-session/shared-anchor targets) using **only** canonical types:

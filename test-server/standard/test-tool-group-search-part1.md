@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Search Tool Group
 
-**Scope:** Deterministic verification of the Search tool group (`search_by_date_range`, `search_entries`, `semantic_search`) against the strict error handling matrix.
+**Scope:** Deterministic verification of the Search tool group (`search_by_date_range`, `search_entries`, `semantic_search`) against strict error handling constraints.
 
 **Prerequisites:**
 

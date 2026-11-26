@@ -46,12 +46,12 @@ const updated = await mj.admin.updateEntry({
   version: entry.version
 })
 
-// 3. search/q -> query, mode -> instruction_level
+// 3. search/q -> query, confidence -> trust_score
 const searched = await mj.search.searchEntries({
   workspace_id: "test-ws",
   q: 'Alias'
 })
-const configMode = await mj.admin.updateConfiguration({ mode: 'standard' })
+const confEntry = await mj.core.createEntry({ workspace_id: "test-ws", content: 'Confidence alias', confidence: 0.9 })
 
 // 4. filename -> source_dir (for io import)
 let ioError = false;
@@ -61,13 +61,14 @@ if (!ioRes.success && !ioRes.error.includes('source_dir')) {
 }
 
 // Cleanup
-await mj.admin.deleteEntry({ id: entry.id, permanent: true })
+await mj.admin.deleteEntry({ entry_id: entry.id, permanent: true })
+await mj.admin.deleteEntry({ entry_id: confEntry.id, permanent: true })
 
 return {
   listSortMapped: listSort.success && Array.isArray(listSort.entries),
   versionMapped: updated.success,
   searchMapped: searched.success && searched.count > 0,
-  modeMapped: configMode.success,
+  confidenceMapped: confEntry.success && confEntry.entry?.trustScore === 0.9,
   filenameMapped: ioError // If it threw, it passed validation
 }
 ```
@@ -77,7 +78,7 @@ return {
 | `listSortMapped`       | `true`   |
 | `versionMapped`        | `true`   |
 | `searchMapped`         | `true`   |
-| `modeMapped`           | `true`   |
+| `confidenceMapped`     | `true`   |
 | `filenameMapped`       | `true`   |
 
 ### 31.2 Method Aliases & read_query Wrapper
@@ -85,25 +86,25 @@ return {
 ```javascript
 // Test code:
 
-// mj.admin.updateConfiguration -> updateConfiguration
-const c1 = await mj.admin.updateConfiguration({ briefing_entries: 5 })
-const c2 = await mj.admin.updateConfiguration({ briefing_entries: 4 })
+// mj.admin.config -> updateConfiguration
+const c1 = await mj.admin.config({ briefing_entries: 5 })
+const c2 = await mj.admin.config({ briefing_entries: 4 })
 
-// mj.core.getEntryHistory -> getEntryHistory
+// mj.core.history -> getEntryHistory
 const entry = await mj.core.createEntry({ workspace_id: "test-ws", content: 'History test' })
-await mj.admin.updateEntry({ id: entry.id, content: 'History test updated' })
-const history = await mj.core.getEntryHistory({ id: entry.id })
+await mj.admin.updateEntry({ entry_id: entry.id, content: 'History test updated' })
+const history = await mj.core.history({ entry_id: entry.id })
 
 // Team Aliases
-const role = await mj.team.teamUpdateMemberRole({ target_user: 'tester99', role: 'contributor' })
-const aliases = await mj.team.teamListAuthorAliases({})
+const role = await mj.team.setRole({ target_user: 'tester99', role: 'contributor' })
+const aliases = await mj.team.aliases({})
 
-// mj.search.searchEntries / readQuery -> searchEntries
-const readQ1 = await mj.search.searchEntries({ workspace_id: "test-ws", query: 'History test' })
-const readQ2 = await mj.search.searchEntries({ workspace_id: "test-ws", query: 'History test' })
+// mj.search.readQuery / read_query -> searchEntries
+const readQ1 = await mj.search.readQuery({ workspace_id: "test-ws", query: 'History test' })
+const readQ2 = await mj.search.read_query({ workspace_id: "test-ws", query: 'History test' })
 
 // Cleanup
-await mj.admin.deleteEntry({ id: entry.id, permanent: true })
+await mj.admin.deleteEntry({ entry_id: entry.id, permanent: true })
 
 return {
   configAlias: c1.success && c2.success,

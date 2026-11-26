@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Admin Tool Group
 
-**Scope:** Deterministic verification of Admin operations (`update_entry`, `delete_entry`, `restore_entry`, `batch_create_entries`, `batch_update_entries`, `batch_delete_entries`, `rebuild_vector_index`, `add_to_vector_index`, `merge_tags`, `search_audit_log`, `run_auto_prune`, `update_configuration`) against strict error handling constraints.
+**Scope:** Deterministic verification of Admin operations (`delete_entry`, `delete_project`, `list_projects`) against strict error handling constraints.
 
 **Prerequisites:**
 
@@ -27,7 +27,7 @@
 | --------------------- | ---------------- | ---------------------------------------------- | --------------------------------- | ----------------- |
 | `delete_entry`        | Soft delete      | `entry_id: 999999` (not found)                 | ⚠️ Should return validation error | `entry_id: "abc"` |
 | `delete_project`      | Delete test proj | `name: "nonexistent-proj-999"`                 | ⚠️ Should return validation error | `name: 123`       |
-| `list_projects`       | List projects    | N/A                                            | Should succeed (defaults)         | `include_inactive: "abc"` |
+| `list_projects`       | List projects    | N/A                                            | Should succeed (defaults)         | `unknown_key: "abc"` |
 
 ### Specific Domain Checks
 

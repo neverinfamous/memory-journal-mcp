@@ -5,6 +5,7 @@
 import { healSortByField, healIncludeArchivedField } from './hallucination-healer-fields.js'
 import { normalizeProjectFields } from './hallucination-healer-scope.js'
 import { parsePositiveProjectNumber } from '../../../utils/safe-positive-int.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import {
     SESSION_SUMMARY_TAG_ALIASES,
@@ -215,6 +216,7 @@ function normalizeIsoDateField(obj: Record<string, unknown>, key: 'start_date' |
 
 /** Read-safe preprocessor for search schemas: normalizes search filters without synthesizing `content` or write `tags`. */
 export function healSearchPayload(val: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
 
     const obj: Record<string, unknown> = { ...val }

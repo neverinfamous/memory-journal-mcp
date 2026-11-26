@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Relationships Tool Group
 
-**Scope:** Deterministic verification of the Relationships tool group (`visualize_relationships`) against the strict error handling matrix.
+**Scope:** Deterministic verification of the Relationships tool group (`visualize_relationships`) against strict error handling constraints.
 
 **Prerequisites:**
 

@@ -44,10 +44,10 @@
 
 | Test              | Command/Action                                                                        | Expected Result                                                                       |
 | ----------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| blockedBy type   | `link_entries(from_entry_id: <A>, to_entry_id: <B>, relationship_type: "blockedBy")` | Relationship created with `blockedBy` type                                           |
+| blocked_by type   | `link_entries(from_entry_id: <A>, to_entry_id: <B>, relationship_type: "blocked_by")` | Relationship created with `blocked_by` type                                           |
 | resolved type     | `link_entries(from_entry_id: <A>, to_entry_id: <B>, relationship_type: "resolved")`   | Relationship created with `resolved` type                                             |
 | caused type       | `link_entries(from_entry_id: <A>, to_entry_id: <B>, relationship_type: "caused")`     | Relationship created with `caused` type                                               |
-| Causal viz arrows | `visualize_relationships(id: <A>)`                                              | Mermaid shows `--x` (blockedBy), `==>` (resolved), `-.->` (caused) arrows            |
+| Causal viz arrows | `visualize_relationships(entry_id: <A>)`                                              | Mermaid shows `--x` (blocked_by), `==>` (resolved), `-.->` (caused) arrows            |
 | Graph harmonized  | Read `memory://graph/recent`                                                          | Raw Mermaid `text/plain`: `--x`, `==>`, `-.->` for causal types, `-->` for references |
 
 ---
@@ -57,7 +57,7 @@
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
 - Agent reports the Total Token Estimate in the final summary (using `_meta.tokenEstimate` from responses). The tokens tracked should only count the estimated tokens that actually entered the context window.
-- Causal relationship types (`blockedBy`, `resolved`, `caused`) create correctly
+- Causal relationship types (`blocked_by`, `resolved`, `caused`) create correctly
 - `link_entries` returns `success: false` for nonexistent entry IDs
 - `visualize_relationships` shows distinct arrows for causal types
 - `memory://graph/recent` uses harmonized arrows matching `visualize_relationships`

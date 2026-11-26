@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
 import { isRecord } from '../../../utils/type-guards.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 import { healSortByField, healIncludeArchivedField } from '../schemas/hallucination-healer-fields.js'
 import {
     ENTRY_TYPES,
@@ -232,6 +233,7 @@ export const CreateEntryOutputSchema = z
     .extend(ErrorFieldsMixin.shape)
 
 function preprocessGetEntryById(val: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
     const obj: Record<string, unknown> = { ...val }
     let modified = false
@@ -288,6 +290,7 @@ export const EntryByIdOutputSchema = z
     .extend(ErrorFieldsMixin.shape)
 
 function preprocessSortByOnly(val: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
     const obj: Record<string, unknown> = { ...val }
     let modified = false

@@ -274,8 +274,8 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `team_add_author_alias`    | Map an alternate author name (alias) to a canonical author identity in the team database. Admins only.                                                    |
 | `team_remove_author_alias` | Remove an existing author alias mapping. Admins only.                                                                                                     |
-| `team_list_author_aliases` | List all author aliases and their canonical mappings.                                                                                                     |
-| `team_resolve_author`      | Resolve a given author name to its canonical identity based on existing aliases. Returns the original name if no alias exists.                            |
+| `team_list_author_aliases` | List all author aliases and their canonical mappings. Admins only.                                                                                    |
+| `team_resolve_author`      | Resolve a given author name to its canonical identity based on existing aliases. Returns the original name if no alias exists. Admins only.               |
 | `team_consolidate_authors` | Retroactively update existing team entries and relationships to use the canonical author name for a given alias or canonical target. Admins only.         |
 
 ---
@@ -290,7 +290,7 @@ Control which tools are exposed via `MEMORY_JOURNAL_MCP_TOOL_FILTER` (or CLI: `-
 | `codemode`           | `mj_execute_code` + `update_configuration` |
 | `starter`            | Core + search + codemode         |
 | `essential`          | Minimal footprint                |
-| `readonly`           | Disable all mutations            |
+| `readonly`           | `core`, `search`, `analytics`, `relationships`, `io`, `git`, `codemode` filtered to `readOnlyHint: true` (plus `update_configuration` & `mj_execute_code`) |
 | `-github`            | Exclude a group                  |
 | `-github,-analytics` | Exclude multiple groups          |
 

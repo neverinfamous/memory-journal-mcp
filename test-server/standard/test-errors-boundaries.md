@@ -21,7 +21,9 @@
    - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
-## Phase 11: Error Handling (Part 2)\n\n### 11.3 Numeric Coercion Boundaries
+## Phase 11: Error Handling (Part 2)
+
+### 11.3 Numeric Coercion Boundaries
 
 The Dual-Schema pattern allows `.optional()` on the SDK-facing schema. Verify that type mismatches either coerce gracefully or return structured errors — **never raw `-32602`**.
 
@@ -31,11 +33,11 @@ The Dual-Schema pattern allows `.optional()` on the SDK-facing schema. Verify th
 | String limit (search) | `search_entries(workspace_id: "test-ws", query: "x", limit: "abc")`         | `VALIDATION_ERROR`: structured, not raw `-32602`                     |
 | String weight         | `search_entries(workspace_id: "test-ws", query: "x", fts_weight: "abc")`    | `VALIDATION_ERROR`: structured, not raw `-32602`                     |
 | Float weight          | `search_entries(workspace_id: "test-ws", query: "x", fts_weight: 1.5)`      | Success — float is valid for weight multipliers                      |
-| String id       | `get_entry_by_id(workspace_id: "test-ws", id: "abc")`         | `VALIDATION_ERROR`: structured, not raw `-32602`                     |
+| String id       | `get_entry_by_id(workspace_id: "test-ws", entry_id: "abc")`         | `VALIDATION_ERROR`: structured, not raw `-32602`                     |
 | String threshold      | `semantic_search(query: "x", similarity_threshold: "abc")`    | `VALIDATION_ERROR`: structured, not raw `-32602`                     |
 | Negative limit        | `get_recent_entries(workspace_id: "test-ws", limit: -1)`            | `VALIDATION_ERROR`: min boundary enforced (`>=1`)                    |
 | Zero limit            | `get_recent_entries(workspace_id: "test-ws", limit: 0)`             | `VALIDATION_ERROR`: min boundary enforced (`>=1`)                    |
-| Float id        | `get_entry_by_id(workspace_id: "test-ws", id: 1.5)`           | `VALIDATION_ERROR`: non-integer rejected                             |
+| Float id        | `get_entry_by_id(workspace_id: "test-ws", entry_id: 1.5)`           | `VALIDATION_ERROR`: non-integer rejected                             |
 | Boolean where string  | `create_entry(workspace_id: "test-ws", content: true)`              | ⚠️ SDK coerces to string `"true"` — accepted (expected SDK behavior) |
 | Array where string    | `create_entry(workspace_id: "test-ws", content: ["array"])`         | ⚠️ SDK coerces to `'["array"]'` — accepted (expected SDK behavior)   |
 

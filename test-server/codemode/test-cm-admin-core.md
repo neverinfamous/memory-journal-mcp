@@ -83,18 +83,18 @@ return {
 // Change config
 const configChange = await mj.admin.updateConfiguration({
   briefing_entries: 3,
-  instruction_level: "essential"
+  briefing_graph: false
 })
 
 // Revert config
 const revertChange = await mj.admin.updateConfiguration({
   briefing_entries: 10,
-  instruction_level: "standard"
+  briefing_graph: true
 })
 
 return {
   configChangeSuccess: configChange.success,
-  configChangeKeys: configChange.updated?.includes("briefing_entries") && configChange.updated?.includes("instruction_level"),
+  configChangeKeys: configChange.updated?.includes("briefing_entries") && configChange.updated?.includes("briefing_graph"),
   revertSuccess: revertChange.success
 }
 ```
@@ -111,8 +111,7 @@ return {
 // Test code:
 // markAnchorsStale
 const markStale = await mj.core.markAnchorsStale({
-  anchor_id: 1,
-  staleness_reason: "Testing staleness marking via Code Mode"
+  updates: [{ id: 1, status: "stale" }]
 })
 
 // runAutoPrune
@@ -123,7 +122,7 @@ const prune = await mj.admin.runAutoPrune({
 return {
   markStaleSuccess: markStale.success || markStale.code === "RESOURCE_NOT_FOUND",
   pruneSuccess: prune.success,
-  pruneHasStats: prune.stats !== undefined
+  pruneHasCounts: prune.prunedCount !== undefined
 }
 ```
 
@@ -131,7 +130,7 @@ return {
 | --------------------- | -------- |
 | `markStaleSuccess`    | `true`   |
 | `pruneSuccess`        | `true`   |
-| `pruneHasStats`       | `true`   |
+| `pruneHasCounts`      | `true`   |
 
 ---
 

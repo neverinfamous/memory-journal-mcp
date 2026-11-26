@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — GitHub Tool Group
 
-**Scope:** Deterministic verification of the GitHub suite (`get_github_issues`, `get_github_prs`, `get_github_issue`, `get_github_pr`, `get_github_context`, `get_kanban_board`, `move_kanban_item`, `add_kanban_item`, `delete_kanban_item`, `create_github_issue_with_entry`, `close_github_issue_with_entry`, `get_github_milestones`, `get_github_milestone`, `create_github_milestone`, `update_github_milestone`, `delete_github_milestone`, `get_repo_insights`, `get_copilot_reviews`) against the strict error handling matrix.
+**Scope:** Deterministic verification of the GitHub suite (`close_github_issue_with_entry`, `create_github_milestone`, `delete_github_milestone`, `get_copilot_reviews`, `get_github_milestone`, `get_github_milestones`, `get_repo_insights`, `update_github_milestone`) against strict error handling constraints.
 
 **Prerequisites:**
 

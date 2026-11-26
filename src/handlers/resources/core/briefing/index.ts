@@ -202,6 +202,9 @@ function buildUnresolvedRepoBriefing(context: ResourceContext, unresolvedRepo: s
     )
     return {
         data: `# Briefing · ${safeRepo}\n\nWorkspace \`${safeRepo}\` is not a registered project in \`projectRegistry\`. Use \`${listHint}\` (or the project registry) to find a registered repository name, or read \`memory://briefing/default\`.`,
+        annotations: {
+            lastModified: new Date().toISOString(),
+        },
     }
 }
 

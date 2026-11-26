@@ -134,10 +134,14 @@ export function formatSuccessPayload(payload: unknown): {
     content: { type: 'text'; text: string }[]
     structuredContent: Record<string, unknown>
 } {
-    const enriched = getSerializedPayloadJson(payload)
+    const rawStructured = isPlainRecord(payload) ? injectTokenEstimate({ ...payload }) : {}
+    const structured = isPlainRecord(rawStructured) ? rawStructured : {}
+    const enriched = isPlainRecord(payload)
+        ? getSerializedPayloadJson(structured)
+        : getSerializedPayloadJson(payload)
     return {
         content: [{ type: 'text', text: enriched }],
-        structuredContent: isPlainRecord(payload) ? payload : {},
+        structuredContent: structured,
     }
 }
 
@@ -149,11 +153,12 @@ export function formatTokenEstimatedError(
     structuredContent: Record<string, unknown>
     isError?: boolean
 } {
-    const enriched = injectTokenEstimate({ ...errorResult })
+    const rawEnriched = injectTokenEstimate({ ...errorResult })
+    const enriched = isPlainRecord(rawEnriched) ? rawEnriched : errorResult
     const finalText = getSerializedPayloadJson(enriched)
     return {
         content: [{ type: 'text', text: finalText }],
-        structuredContent: errorResult,
+        structuredContent: enriched,
         ...(isError ? { isError: true } : {}),
     }
 }
@@ -246,6 +251,9 @@ export function resolveSingleProjectFromRegistry(
             return {
                 success: false,
                 error: `project_number ${String(numericTarget)} is registered to more than one workspace.`,
+                code: 'AMBIGUOUS_PROJECT_NUMBER',
+                category: 'validation',
+                recoverable: true,
             }
         }
         const matched = matches[0]
@@ -267,6 +275,9 @@ export function resolveSingleProjectFromRegistry(
     return {
         success: false,
         error: `🛠️ AUTONOMOUS HEALING: Project not found: '${nameArg ?? String(numericTarget ?? '')}'`,
+        code: 'RESOURCE_NOT_FOUND',
+        category: 'validation',
+        recoverable: true,
     }
 }
 

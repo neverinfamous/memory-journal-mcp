@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — IO Tool Group
 
-**Scope:** Deterministic verification of the IO tool group (`import_external`, `import_markdown`) against the strict error handling matrix.
+**Scope:** Deterministic verification of the IO tool group (`import_external`, `import_markdown`) against strict error handling constraints.
 
 **Prerequisites:**
 
@@ -25,7 +25,7 @@
 
 | Tool                   | Happy Path         | Domain Error Test                                                       | Zod Empty Param (`{}`)            | Zod Type Mismatch             |
 | ---------------------- | ------------------ | ----------------------------------------------------------------------- | --------------------------------- | ----------------------------- |
-| `import_external`      | Import JSON array  | `source_path: "../escape.json"` (path traversal)                        | ⚠️ Should return validation error | `source_path: 123`            |
+| `import_external`      | Import external KB | `source_dir: "../escape"` (path traversal)                              | ⚠️ Should return validation error | `source_dir: 123`             |
 | `import_markdown`      | Import MD folder   | `source_dir: "../escape"` (path traversal)                              | ⚠️ Should return validation error | `source_dir: 123`             |
 
 ### Specific Domain Checks

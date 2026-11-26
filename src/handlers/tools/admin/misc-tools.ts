@@ -232,6 +232,10 @@ async function executeSearchAuditLog(
         if (!context.config?.runtime?.auditLogger) {
             return {
                 success: false,
+                error: 'Audit logging is disabled or not configured on this server.',
+                code: 'CONFIGURATION_ERROR',
+                category: 'configuration',
+                recoverable: false,
                 results: [],
                 count: 0,
                 warning: 'Audit logging is disabled or not configured on this server.',

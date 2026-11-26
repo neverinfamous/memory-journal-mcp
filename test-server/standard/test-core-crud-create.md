@@ -28,17 +28,17 @@
 | Test                 | Command/Action                                                                                                                 | Expected Result                                                                       |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
 | Minimal create       | `create_entry(workspace_id: "test-ws", content: "Test entry")`                                                               | Returns entry ID                                                                      |
-| Full create          | `create_entry(workspace_id: "test-ws", content: "...", type: "planning", tags: ["test"])`                                      | Entry created with metadata                                                           |
+| Full create          | `create_entry(workspace_id: "test-ws", content: "...", entry_type: "planning", tags: ["test"])`                                      | Entry created with metadata                                                           |
 | With GitHub linking  | `create_entry(workspace_id: "test-ws", ..., issue_number: <N>)`                                                                      | Entry links to issue                                                                  |
-| issueUrl auto-pop    | `create_entry(workspace_id: "test-ws", content: "...", issue_number: <N>)` — omit issueUrl                                           | `issueUrl` auto-populated from cached repo info (requires prior `get_github_context`) |
-| Invalid type   | `create_entry(workspace_id: "test-ws", content: "test", type: "invalid")`                                                      | Structured error: `{ success: false, error: "..." }` listing valid enum values        |
+| issueUrl auto-pop    | `create_entry(workspace_id: "test-ws", content: "...", issue_number: <N>)` — omit `issue_url`                                        | `issueUrl` auto-populated from cached repo info (requires prior `get_github_context`) |
+| Invalid entry_type   | `create_entry(workspace_id: "test-ws", content: "test", entry_type: "invalid")`                                                      | Structured error: `{ success: false, error: "..." }` listing valid enum values        |
 | Invalid significance | `create_entry(workspace_id: "test-ws", content: "test", significance_type: "invalid")`                                               | Structured error: `{ success: false, error: "..." }` listing valid enum values        |
 | With PR fields       | `create_entry(workspace_id: "test-ws", content: "PR test", pr_number: 67, pr_status: "merged")`                                      | Entry created with `prNumber`, `prStatus` fields persisted                            |
 | With workflow fields | `create_entry(workspace_id: "test-ws", content: "CI test", workflow_run_id: 123, workflow_name: "CI", workflow_status: "completed")` | Entry created with all workflow fields persisted                                      |
 | With project_owner   | `create_entry(content: "...", project_owner: "neverinfamous")`                                              | Entry created with `projectOwner` field                                               |
-| auto_context off     | `create_entry(workspace_id: "test-ws", content: "No context", auto_context: false)`                                                  | Entry created without auto-generated context                                          |
+| Explicit auto_context | `create_entry(workspace_id: "test-ws", content: "Explicit context", auto_context: "{\"commits\":[\"abc1234\"]}")`                    | Entry created with serialized `autoContext` JSON                                      |
 | share_with_team      | `create_entry(workspace_id: "test-ws", content: "Shared entry", share_with_team: true)`                                              | Entry in personal DB + team DB; response has `sharedWithTeam: true`, `author`         |
-| Default Type         | `create_entry(workspace_id: "test-ws", content: "Type omitted")`                                                                     | Type defaults to "note"                                                               |
+| Default Type         | `create_entry(workspace_id: "test-ws", content: "Type omitted")`                                                                     | Type defaults to `"personal_reflection"`                                              |
 | Unrecognized Fields  | `create_entry(workspace_id: "test-ws", content: "...", random_field: "ignore_me")`                                                   | Safe ignore (no crash), entry creates normally                                        |
 | Create No Project    | `create_entry(content: "No project test")` (without `workspace_id`)                                                          | Fails with `VALIDATION_ERROR` ("Missing workspace_id..."). *(Note: If `DEFAULT_WORKSPACE_ID` is configured on the server, this will succeed instead of erroring. If so, remove the default and re-test).* |
 
@@ -47,7 +47,7 @@
 ---
 ## Success Criteria
 - Agent reports the Total Token Estimate in the final summary.
-- create_entry persists all optional fields: PR fields, workflow fields, projectOwner, utoContext
+- create_entry persists all optional fields: PR fields, workflow fields, projectOwner, autoContext
 - create_entry with share_with_team: true creates entries in both personal and team DBs
 - create_entry rejects invalid type and significance_type with structured errors
 - create_entry with issueNumber auto-populates issueUrl from cached repo info
