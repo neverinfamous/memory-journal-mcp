@@ -8,12 +8,14 @@ import {
     type AsyncBodyTracker,
     createAsyncBodyTracker,
     flushPendingArrowOnNonBrace,
+    handleAsyncPunctuation,
     handleParenOrBracePunctuation,
     isInAsyncBody,
     isValidForOfLhsBeforeOf,
     onArrowAsync,
     onCloseBraceAsync,
     onIdentifierAsync,
+    onLineTerminatorAsync,
     onOpenBraceAsync,
     pruneConciseArrows,
     resetPendingAsyncFlags,
@@ -93,6 +95,7 @@ export interface DelimiterState {
     caseBraceDepth: number
     caseParenDepth: number
     prevPrevToken: string
+    lastToken: string
     ofIsForOf: boolean
     pendingAsiStmtKeyword: 'break' | 'continue' | 'var_let' | null
     identAfterAsiKeyword: boolean
@@ -123,6 +126,7 @@ export function createDelimiterState(): DelimiterState {
         caseBraceDepth: 0,
         caseParenDepth: 0,
         prevPrevToken: '',
+        lastToken: '',
         ofIsForOf: false,
         pendingAsiStmtKeyword: null,
         identAfterAsiKeyword: false,
@@ -131,7 +135,7 @@ export function createDelimiterState(): DelimiterState {
     }
 }
 
-export function markLineTerminator(state: DelimiterState): void {
+export function markLineTerminator(state: DelimiterState, lastToken = state.lastToken): void {
     if (
         state.pendingAsiStmtKeyword === 'break' ||
         state.pendingAsiStmtKeyword === 'continue' ||
@@ -141,6 +145,8 @@ export function markLineTerminator(state: DelimiterState): void {
     }
     state.pendingAsiStmtKeyword = null
     state.identAfterAsiKeyword = false
+    state.pendingAsyncStmt = false
+    onLineTerminatorAsync(lastToken, state.asyncTracker, state.braceStack.length, state.parenKind.length)
 }
 
 export function canStartRegexLiteral(
@@ -221,6 +227,7 @@ export function trackTwoCharOperatorToken(
         flushPendingArrowOnNonBrace(state.asyncTracker, state.braceStack.length, state.parenKind.length)
         resetPendingAsyncFlags(state.asyncTracker)
     }
+    state.lastToken = op
     return op
 }
 
@@ -235,6 +242,7 @@ export function trackIdentifierToken(word: string, prevToken: string, state: Del
         state.identAfterAsiKeyword = false
         state.canAsiRegex = false
         state.ofIsForOf = false
+        state.lastToken = '$prop'
         return '$prop'
     }
     onIdentifierAsync(word, prevToken, state.asyncTracker)
@@ -296,6 +304,7 @@ export function trackIdentifierToken(word: string, prevToken: string, state: Del
             if (clsTop !== undefined) state.pendingClasses.pop()
         }
     }
+    state.lastToken = word
     return word
 }
 
@@ -367,7 +376,7 @@ function handleColonOrSemicolon(ch: string, state: DelimiterState): string {
     return ';'
 }
 
-export function trackPunctuationToken(ch: string, prevToken: string, state: DelimiterState): string {
+function trackPunctuationTokenInner(ch: string, prevToken: string, state: DelimiterState): string {
     state.prevPrevToken = prevToken
     state.canAsiRegex = false
     state.ofIsForOf = false
@@ -394,14 +403,16 @@ export function trackPunctuationToken(ch: string, prevToken: string, state: Deli
         state,
         () => {
             const popped = state.braceStack.pop()
-            onCloseBraceAsync(state.asyncTracker, popped?.popsAsyncBody === true)
+            onCloseBraceAsync(state.asyncTracker, popped?.popsAsyncBody === true, state.braceStack.length)
             return popped?.closesAsBlock === true
         },
         () => isAtPendingClassTop(state)
     )
     if (pb !== null) return pb
-    resetPendingAsyncFlags(state.asyncTracker)
-    if (ch === ';' || ch === ',' || ch === ']') {
+    if (!handleAsyncPunctuation(ch, prevToken, state.asyncTracker, state.braceStack.length, state.parenKind.length)) {
+        resetPendingAsyncFlags(state.asyncTracker)
+    }
+    if (ch === ';' || ch === ',') {
         pruneConciseArrows(ch, state.asyncTracker, state.braceStack.length, state.parenKind.length)
     }
     if (ch === '=' || ch === ',') {
@@ -424,4 +435,10 @@ export function trackPunctuationToken(ch: string, prevToken: string, state: Deli
     }
     resetNonMemberPendingFlags(state)
     return ch
+}
+
+export function trackPunctuationToken(ch: string, prevToken: string, state: DelimiterState): string {
+    const tok = trackPunctuationTokenInner(ch, prevToken, state)
+    state.lastToken = tok
+    return tok
 }

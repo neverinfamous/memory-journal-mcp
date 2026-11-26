@@ -453,7 +453,7 @@ describe('Pass 85 Audit — Build, Code Mode, Worker, Vector & CLI Hardening', (
     })
 
     it('bumps AUDIT_PROMPT_REVISION to Pass 85', () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-11-26-audit-pass108')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-11-26-audit-pass109')
         const def = getCodeQualityAuditPromptDefinition()
         expect(def.name).toBe('adversarial-audit-code-quality')
     })

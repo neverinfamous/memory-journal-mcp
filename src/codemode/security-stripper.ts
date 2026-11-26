@@ -210,7 +210,7 @@ export function stripCommentsAndStrings(code: string): string {
             out += comment.out
             if (comment.hasNewline === true) {
                 lineOnlyWsOrComments = true
-                markLineTerm(state)
+                markLineTerm(state, lastNonWsToken)
             }
             i = comment.next
             continue
@@ -220,6 +220,7 @@ export function stripCommentsAndStrings(code: string): string {
             out += lit.out
             i = lit.next
             lastNonWsToken = lit.lastToken
+            state.lastToken = lit.lastToken
             lineOnlyWsOrComments = false
             continue
         }
@@ -244,7 +245,7 @@ export function stripCommentsAndStrings(code: string): string {
         }
         if (isLineBreakChar(ch)) {
             lineOnlyWsOrComments = true
-            markLineTerm(state)
+            markLineTerm(state, lastNonWsToken)
         } else if (!isInlineWhitespace(code, i, ch)) {
             lastNonWsToken = trackPunct(ch, lastNonWsToken, state)
             lineOnlyWsOrComments = false

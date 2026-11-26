@@ -5,6 +5,9 @@
 export const MAX_USER_REGEX_LENGTH = 256
 const MAX_UNBOUNDED_QUANTIFIERS = 5
 const MAX_UNBOUNDED_WILDCARDS = 2
+const MAX_OPTIONAL_QUANTIFIERS = 6
+const MAX_ALTERNATION_BRANCHES = 6
+const MAX_BRANCH_POINTS = 8
 const BACKREFERENCE_REGEX = /\\[1-9]|\\k</
 const REPEATED_WILDCARD_REGEX = /(?:\.\*|\.\+){2,}/
 
@@ -263,6 +266,8 @@ function groupPrefixSkipLength(
 interface QuantScannerState {
     repeatingCount: number
     wildcardCount: number
+    optionalCount: number
+    alternationCount: number
     prevQuantAtoms: readonly string[]
     groupStack: QuantGroupFrame[]
 }
@@ -306,6 +311,12 @@ function stepClosingParenGroup(pattern: string, i: number, state: QuantScannerSt
         state.prevQuantAtoms = ['.']
         return { nextIdx: groupQuant.end, unsafe: false }
     }
+    if (groupQuant !== null && !groupQuant.repeating && groupQuant.nullable) {
+        state.optionalCount++
+        if (state.optionalCount > MAX_OPTIONAL_QUANTIFIERS || state.optionalCount + state.alternationCount > MAX_BRANCH_POINTS) {
+            return { nextIdx: pattern.length, unsafe: true }
+        }
+    }
     const branchMerged = popped.hasAlternation
         ? mergeQuantAtomSets([...popped.branchEnds, state.prevQuantAtoms])
         : state.prevQuantAtoms
@@ -316,7 +327,9 @@ function stepClosingParenGroup(pattern: string, i: number, state: QuantScannerSt
 
 /** Reject ungrouped overlapping/adjacent quantifiers, group-boundary chains, and excessive wildcards. */
 function hasUnsafeUngroupedQuantifiers(pattern: string): boolean {
-    const state: QuantScannerState = { repeatingCount: 0, wildcardCount: 0, prevQuantAtoms: [], groupStack: [] }
+    const state: QuantScannerState = {
+        repeatingCount: 0, wildcardCount: 0, optionalCount: 0, alternationCount: 0, prevQuantAtoms: [], groupStack: [],
+    }
     let i = 0
     while (i < pattern.length) {
         const ch = pattern[i] ?? ''
@@ -332,6 +345,8 @@ function hasUnsafeUngroupedQuantifiers(pattern: string): boolean {
             i += prefix.skip; continue
         }
         if (ch === '|') {
+            state.alternationCount++
+            if (state.alternationCount > MAX_ALTERNATION_BRANCHES || state.optionalCount + state.alternationCount > MAX_BRANCH_POINTS) return true
             const top = state.groupStack.at(-1)
             if (top !== undefined) {
                 top.hasAlternation = true; top.branchEnds.push(state.prevQuantAtoms)
@@ -359,7 +374,10 @@ function hasUnsafeUngroupedQuantifiers(pattern: string): boolean {
         }
         if (topFrame !== undefined) topFrame.hasInnerQuant = true
         if (!quant.repeating) {
-            if (!quant.nullable) {
+            if (quant.nullable) {
+                state.optionalCount++
+                if (state.optionalCount > MAX_OPTIONAL_QUANTIFIERS || state.optionalCount + state.alternationCount > MAX_BRANCH_POINTS) return true
+            } else {
                 state.prevQuantAtoms = retainOverlappingAtoms(state.prevQuantAtoms, token)
             }
             i = quant.end

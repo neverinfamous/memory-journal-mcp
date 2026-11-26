@@ -64,43 +64,86 @@ export function isValidForOfLhsBeforeOf(prevToken: string, prevPrevToken: string
     return !NON_LHS_BEFORE_IDENT.has(prevPrevToken)
 }
 
-export interface ConciseArrowFrame {
+export interface AsyncScopeFrame {
     async: boolean
+    kind: 'block' | 'concise'
     braceDepth: number
     parenDepth: number
+    bracketDepth: number
 }
 
 export interface AsyncBodyTracker {
-    asyncBodyStack: boolean[]
+    scopeStack: AsyncScopeFrame[]
     pendingAsyncFn: boolean
     pendingAsyncSingleParam: boolean
     parenIsAsync: boolean[]
     lastParenWasAsync: boolean
     pendingArrowBodyAsync: boolean | null
-    conciseArrows: ConciseArrowFrame[]
+    bracketDepth: number
+    pendingAsyncComputedDepth: number | null
 }
+
+const ASYNC_LINE_CONTINUATION_TOKENS = new Set([
+    '+',
+    '-',
+    '*',
+    '/',
+    '%',
+    '**',
+    '&&',
+    '||',
+    '??',
+    '?',
+    ':',
+    '=',
+    ',',
+    '(',
+    '[',
+    '{',
+    '.',
+    '?.',
+    '=>',
+    'await',
+    'return',
+    'typeof',
+    'void',
+    'delete',
+    'new',
+    'in',
+    'instanceof',
+    'yield',
+    'throw',
+    'case',
+    'else',
+    'do',
+])
 
 export function createAsyncBodyTracker(): AsyncBodyTracker {
     return {
-        asyncBodyStack: [true],
+        scopeStack: [{ async: true, kind: 'block', braceDepth: 0, parenDepth: 0, bracketDepth: 0 }],
         pendingAsyncFn: false,
         pendingAsyncSingleParam: false,
         parenIsAsync: [],
         lastParenWasAsync: false,
         pendingArrowBodyAsync: null,
-        conciseArrows: [],
+        bracketDepth: 0,
+        pendingAsyncComputedDepth: null,
     }
 }
 
 export function isInAsyncBody(tracker: AsyncBodyTracker): boolean {
-    const concise = tracker.conciseArrows.at(-1)
-    if (concise !== undefined) return concise.async
-    return tracker.asyncBodyStack.at(-1) !== false
+    return tracker.scopeStack.at(-1)?.async !== false
 }
 
 export function resetPendingAsyncFlags(tracker: AsyncBodyTracker): void {
     tracker.pendingAsyncFn = false
     tracker.pendingAsyncSingleParam = false
+    if (
+        tracker.pendingAsyncComputedDepth !== null &&
+        tracker.bracketDepth <= tracker.pendingAsyncComputedDepth
+    ) {
+        tracker.pendingAsyncComputedDepth = null
+    }
 }
 
 export function flushPendingArrowOnNonBrace(
@@ -109,10 +152,12 @@ export function flushPendingArrowOnNonBrace(
     parenDepth: number
 ): void {
     if (tracker.pendingArrowBodyAsync === null) return
-    tracker.conciseArrows.push({
+    tracker.scopeStack.push({
         async: tracker.pendingArrowBodyAsync,
+        kind: 'concise',
         braceDepth,
         parenDepth,
+        bracketDepth: tracker.bracketDepth,
     })
     tracker.pendingArrowBodyAsync = null
 }
@@ -125,6 +170,10 @@ export function onIdentifierAsync(word: string, prevToken: string, tracker: Asyn
     }
     if (word === 'function') {
         tracker.pendingAsyncFn = prevToken === 'async' && tracker.pendingAsyncFn
+        tracker.pendingAsyncSingleParam = false
+        return
+    }
+    if ((prevToken === '*' || prevToken === '#') && tracker.pendingAsyncFn) {
         tracker.pendingAsyncSingleParam = false
         return
     }
@@ -163,23 +212,106 @@ export function onOpenBraceAsync(
 ): boolean {
     resetPendingAsyncFlags(tracker)
     if (tracker.pendingArrowBodyAsync !== null) {
-        tracker.asyncBodyStack.push(tracker.pendingArrowBodyAsync)
+        tracker.scopeStack.push({
+            async: tracker.pendingArrowBodyAsync,
+            kind: 'block',
+            braceDepth: 0,
+            parenDepth: 0,
+            bracketDepth: 0,
+        })
         tracker.pendingArrowBodyAsync = null
         return true
     }
     if (isClassBody || isStaticBlock) {
-        tracker.asyncBodyStack.push(false)
+        tracker.scopeStack.push({
+            async: false,
+            kind: 'block',
+            braceDepth: 0,
+            parenDepth: 0,
+            bracketDepth: 0,
+        })
         return true
     }
     if (isMethodOrFnExprBody || prevToken === ')decl') {
-        tracker.asyncBodyStack.push(tracker.lastParenWasAsync)
+        tracker.scopeStack.push({
+            async: tracker.lastParenWasAsync,
+            kind: 'block',
+            braceDepth: 0,
+            parenDepth: 0,
+            bracketDepth: 0,
+        })
         return true
     }
     return false
 }
 
-export function onCloseBraceAsync(tracker: AsyncBodyTracker, popsAsyncBody: boolean): void {
-    if (popsAsyncBody) tracker.asyncBodyStack.pop()
+export function onCloseBraceAsync(
+    tracker: AsyncBodyTracker,
+    popsAsyncBody: boolean,
+    remainingBraceDepth: number
+): void {
+    while (tracker.scopeStack.length > 1) {
+        const top = tracker.scopeStack[tracker.scopeStack.length - 1]
+        if (top?.kind !== 'concise' || top.braceDepth <= remainingBraceDepth) break
+        tracker.scopeStack.pop()
+    }
+    if (popsAsyncBody && tracker.scopeStack.length > 1) {
+        const top = tracker.scopeStack[tracker.scopeStack.length - 1]
+        if (top?.kind === 'block') tracker.scopeStack.pop()
+    }
+}
+
+export function onLineTerminatorAsync(
+    lastToken: string,
+    tracker: AsyncBodyTracker,
+    braceDepth: number,
+    parenDepth: number
+): void {
+    resetPendingAsyncFlags(tracker)
+    if (ASYNC_LINE_CONTINUATION_TOKENS.has(lastToken)) return
+    while (tracker.scopeStack.length > 1) {
+        const top = tracker.scopeStack[tracker.scopeStack.length - 1]
+        if (top?.kind !== 'concise') break
+        const sameScope =
+            braceDepth <= top.braceDepth &&
+            parenDepth <= top.parenDepth &&
+            tracker.bracketDepth <= top.bracketDepth
+        if (!sameScope) break
+        tracker.scopeStack.pop()
+    }
+}
+
+export function handleAsyncPunctuation(
+    ch: string,
+    prevToken: string,
+    tracker: AsyncBodyTracker,
+    braceDepth: number,
+    parenDepth: number
+): boolean {
+    if ((ch === '*' || ch === '#') && tracker.pendingAsyncFn && (prevToken === 'async' || (ch === '#' && prevToken === '*'))) {
+        return true
+    }
+    if (ch === '[') {
+        if ((prevToken === 'async' || prevToken === '*') && tracker.pendingAsyncFn && tracker.pendingAsyncComputedDepth === null) {
+            tracker.pendingAsyncComputedDepth = tracker.bracketDepth
+        }
+        tracker.bracketDepth++
+        resetPendingAsyncFlags(tracker)
+        return true
+    }
+    if (ch === ']') {
+        if (tracker.bracketDepth > 0) tracker.bracketDepth--
+        pruneConciseArrows(']', tracker, braceDepth, parenDepth)
+        if (tracker.pendingAsyncComputedDepth === tracker.bracketDepth) {
+            tracker.pendingAsyncComputedDepth = null
+            tracker.pendingAsyncFn = true
+            tracker.pendingAsyncSingleParam = false
+        } else {
+            resetPendingAsyncFlags(tracker)
+        }
+        return true
+    }
+    return false
 }
 
 export interface ForOfStateLike {
@@ -281,15 +413,22 @@ export function pruneConciseArrows(
     braceDepth: number,
     parenDepth: number
 ): void {
-    while (tracker.conciseArrows.length > 0) {
-        const top = tracker.conciseArrows[tracker.conciseArrows.length - 1]
-        if (top === undefined) break
-        const sameScope = braceDepth <= top.braceDepth && parenDepth <= top.parenDepth
+    while (tracker.scopeStack.length > 1) {
+        const top = tracker.scopeStack[tracker.scopeStack.length - 1]
+        if (top?.kind !== 'concise') break
+        const sameScope =
+            braceDepth <= top.braceDepth &&
+            parenDepth <= top.parenDepth &&
+            tracker.bracketDepth <= top.bracketDepth
         const closedDelimiter =
-            ((ch === ')' || ch === ']') && braceDepth <= top.braceDepth && parenDepth < top.parenDepth) ||
+            (ch === ')' && braceDepth <= top.braceDepth && parenDepth < top.parenDepth) ||
+            (ch === ']' &&
+                braceDepth <= top.braceDepth &&
+                parenDepth <= top.parenDepth &&
+                tracker.bracketDepth < top.bracketDepth) ||
             (ch === '}' && braceDepth < top.braceDepth)
         const stmtOrListEnd = (ch === ';' || ch === ',') && sameScope
         if (!closedDelimiter && !stmtOrListEnd) break
-        tracker.conciseArrows.pop()
+        tracker.scopeStack.pop()
     }
 }
