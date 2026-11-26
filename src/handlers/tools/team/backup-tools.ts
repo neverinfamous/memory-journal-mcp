@@ -6,7 +6,7 @@
 
 import { z } from 'zod'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
-import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import { sendProgress } from '../../../utils/progress-utils.js'
 import { TEAM_DB_ERROR_RESPONSE } from './helpers.js'
 import { relaxedNumber, StrictProjectNumberSchema } from '../schemas.js'
@@ -52,7 +52,9 @@ async function executeTeamBackup(
     } catch (exportErr) {
         return {
             success: false,
-            error: `Backup failed: ${exportErr instanceof Error ? exportErr.message : String(exportErr)}`,
+            error: sanitizeErrorMessageForResponse(
+                `Backup failed: ${exportErr instanceof Error ? exportErr.message : String(exportErr)}`
+            ),
             code: 'BACKUP_FAILED',
             category: 'system',
             suggestion:

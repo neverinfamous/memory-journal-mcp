@@ -7,6 +7,7 @@
 
 import type { AnchorStatus } from '../../types/index.js'
 import { mcpLogger } from '../../utils/mcp-logger.js'
+import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 
 export interface StalenessCheckRow {
     anchorId: number
@@ -62,7 +63,7 @@ export function stalenessFailure(
             newStatus: anchor.status,
             commitsSince: 0,
             isDeleted: false,
-            error: message,
+            error: sanitizeErrorMessageForResponse(message),
         },
     }
 }

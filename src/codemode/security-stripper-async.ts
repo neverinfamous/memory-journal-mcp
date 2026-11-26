@@ -248,7 +248,8 @@ export function onLineTerminatorAsync(
     nextStartsContinuation = false,
     templateDepth = 0
 ): void {
-    resetPendingAsyncFlags(tracker)
+    if (tracker.pendingAsyncMode === 'fn_only') tracker.pendingAsyncSingleParam = false
+    else resetPendingAsyncFlags(tracker)
     if (nextStartsContinuation || ASYNC_LINE_CONTINUATION_TOKENS.has(lastToken)) return
     while (tracker.scopeStack.length > 1) {
         const top = tracker.scopeStack[tracker.scopeStack.length - 1]

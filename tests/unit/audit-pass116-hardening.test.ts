@@ -140,15 +140,15 @@ describe('Security Audit Pass 116 Hardening', () => {
         expect(linkWarnings[0]).not.toContain('tok_secret_999')
     })
 
-    it('AP1: bumps AUDIT_PROMPT_REVISION to 2026-11-26-audit-pass117 and embeds Pass 116 gates', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-11-26-audit-pass117')
+    it('AP1: bumps AUDIT_PROMPT_REVISION to 2026-11-26-audit-pass118 and embeds Pass 116 gates', async () => {
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-11-26-audit-pass118')
         const def = getSecurityAuditPromptDefinition()
         const promptResult = (await def.handler(
             {},
             { searchByDateRange: vi.fn().mockReturnValue([]) } as never
         )) as { messages: { content: { text: string } }[] }
         const text = promptResult.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-11-26-audit-pass117')
+        expect(text).toContain('Prompt revision: 2026-11-26-audit-pass118')
         expect(text).toContain('handleOpenParenPunctuation')
         expect(text).toContain('caseStack')
         expect(text).toContain('lineOnlyWs = true')

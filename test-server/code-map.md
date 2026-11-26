@@ -54,16 +54,19 @@ src/
 │   │   │   ├── list-interceptor.ts       # tools/list filter & icon attachment wrapper
 │   │   │   └── fallback-interceptors.ts  # Dummy-healing fallback interceptors
 │   │   └── types.ts                      # ServerOptions interface
+│   ├── definition-parsers.ts             # Tool/resource/prompt definition normalization helpers
+│   ├── resource-query-registration.ts    # Query-parameterized resource registration helpers
 │   ├── subscription-manager.ts           # Real-time resource subscriptions and state management
 │   ├── auto-prune.ts                     # Importance-based data lifecycle on startup (archive → soft-delete → hard-delete)
 │   ├── registration.ts                   # Tool/resource/prompt registration logic
 ├── types/                                # Core TypeScript types (barrel: types/index.ts)
 │   ├── entities.ts                       # EntryType, SignificanceType, RelationshipType, JournalEntry, Tag, Relationship, Embedding
 │   ├── auto-context.ts                   # AutoContext & structured session/git metadata types
-│   ├── error-types.ts                    # ErrorCategory enum + ErrorResponse/ErrorContext interfaces
-│   ├── errors.ts                         # MemoryJournalMcpError (base) + 6 concrete error subclasses
+│   ├── error-types.ts                    # ErrorCategory union type + ErrorResponse/ErrorContext interfaces
+│   ├── errors.ts                         # MemoryJournalMcpError (base) + 9 concrete error subclasses
 │   ├── filtering.ts                      # ToolGroup, MetaGroup, ToolFilterRule, ToolFilterConfig
 │   ├── github.ts                         # GitHubProject, GitHubIssue, GitHubPullRequest, GitHubMilestone, KanbanBoard, RepoStats, etc.
+│   ├── server-and-health.ts              # Server health & diagnostics types
 │   └── index.ts                          # Barrel — re-exports all sub-modules + ToolDefinition, ResourceDefinition, PromptDefinition, ServerConfig
 │
 ├── constants/
@@ -76,6 +79,7 @@ src/
 │
 ├── filtering/
 │   ├── tool-filter.ts              # ToolFilter class — parse/apply --tool-filter expressions, group/shortcut/tool resolution
+│   ├── readonly-filter-cache.ts    # Cached readonly tool-filter evaluation
 │   └── tool-constants.ts           # Tool group & shortcut metadata constants
 │
 ├── utils/
@@ -185,8 +189,9 @@ src/
 │   ├── core/
 │   │   ├── interfaces.ts                 # IDatabaseAdapter interface (database contract)
 │   │   └── DatabaseAdapterProxy.ts       # Adapter instrumentation/scoping proxy
-│   ├── migrations/                       # Versioned database migrations (001-022)
-│   │   ├── 001-init.ts ... 022-add-autocontext-index.ts
+│   ├── migrations/                       # Versioned database migrations (001-027)
+│   │   ├── 001-init.ts ... 027-optimize-timestamp-indexes.ts
+│   │   ├── legacy-commit-normalization.ts # Legacy commit hash normalization helper
 │   │   ├── migration.ts                  # Migration interface contract
 │   │   ├── migration-list.ts             # Sequential migration chain array registry
 │   │   └── migration-manager.ts          # Transactional runner & self-healing legacy retrofitting
@@ -656,10 +661,13 @@ MemoryJournalMcpError (errors.ts)
 ├── ValidationError         code: VALIDATION_FAILED       category: validation
 ├── ResourceNotFoundError   code: RESOURCE_NOT_FOUND      category: resource         accepts: resourceType, identifier
 ├── ConfigurationError      code: CONFIGURATION_ERROR     category: configuration
-└── PermissionError         code: PERMISSION_DENIED       category: permission
+├── PermissionError         code: PERMISSION_DENIED       category: permission
+├── ConflictError           code: CONFLICT                category: conflict
+├── AuthorizationError      code: AUTHORIZATION_FAILED    category: authorization
+└── AggregateMcpError       code: AGGREGATE_ERROR         category: internal
 ```
 
-**ErrorCategory enum** (`src/types/error-types.ts`): `validation`, `connection`, `query`, `permission`, `configuration`, `resource`, `authentication`, `authorization`, `internal`
+**ErrorCategory union type** (`src/types/error-types.ts`): `validation`, `connection`, `query`, `permission`, `configuration`, `resource`, `authentication`, `authorization`, `internal`, `conflict`
 
 **Usage pattern** — all tool handlers:
 
@@ -694,7 +702,7 @@ catch (error) {
 | Logger                             | `src/utils/logger.ts`                  | Structured JSON logging with severity filtering                                                                                                                                                                                                                          |
 | Security utilities                 | `src/utils/security-utils.ts`          | Input validation, SQL injection prevention, path traversal protection, token scrubbing                                                                                                                                                                                   |
 | Error formatter                    | `src/utils/error-helpers.ts`           | `formatHandlerError()` — structured error response builder                                                                                                                                                                                                               |
-| Database schema DDL                | `src/database/core/schema.ts`          | Table definitions (includes workspace_id), indexes, FTS5 virtual table                                                                                                                                                                                                   |
+| Database schema DDL                | `src/database/migrations/001-init.ts`  | Table definitions (includes workspace_id), indexes, FTS5 virtual table (plus `src/database/migrations/`)                                                                                                                               |
 | Database adapter interface         | `src/database/core/interfaces.ts`      | `IDatabaseAdapter` contract (all DB operations)                                                                                                                                                                                                                          |
 | Default config                     | `src/types/index.ts`                   | `DEFAULT_CONFIG` with default db path, model name, semantic search enabled                                                                                                                                                                                               |
 | Embedding model                    | env var / `--embedding-model`          | Swappable HuggingFace feature extraction model for semantic search embeddings.                                                                                                                                                                                           |
@@ -782,7 +790,7 @@ The E2E test `tests/e2e/zod-sweep.spec.ts` calls every tool with `{}` and assert
 | **Audit Interceptor**   | `createAuditInterceptor()` (`src/audit/interceptor.ts`) wraps each `callTool()` dispatch alongside metrics. Scope-based filtering: write/admin tools logged by default, read tools opt-in via `--audit-reads`. Entries include tool name, scope, category, args (unless redacted), duration, token estimate, success/error, user, scopes. The interceptor is non-throwing — audit failures log to stderr but never propagate to callers. Applied in both the cached handler path and the progress-token path.                                                                                                                                                                                         |
 | **ErrorFieldsMixin**    | All output schemas extend `ErrorFieldsMixin.shape` — 6 optional error fields so error responses always pass validation. Canonical SSoT at `utils/errors/error-response-fields.ts`; handler layer re-export stub preserved.                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | **Barrel Re-exports**   | Every directory has `index.ts` barrel. Import from `./module/index.js` (with `.js` extension for ESM).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| **Team Database**       | Separate SQLite file (`TEAM_DB_PATH`) with author attribution. 25 dedicated tools split into `team/` subdirectory (core, search, admin, analytics, relationships, export, backup, vector). Cross-DB isolation with dedicated `teamVectorManager`.                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| **Team Database**       | Separate SQLite file (`TEAM_DB_PATH`) with author attribution. 39 dedicated tools split into `team/` subdirectory (core, search, admin, analytics, relationships, export, backup, vector). Cross-DB isolation with dedicated `teamVectorManager`.                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | **lib-git-history**     | Git integration is provided by synchronizing `lib-git-history` from upstream vendor tooling into `src/vendor/lib-git-history/`. This replaces the legacy `GitHistoryClient`.                                                                                                                                                                                                                                          |
 
 ---
@@ -801,7 +809,7 @@ The E2E test `tests/e2e/zod-sweep.spec.ts` calls every tool with `{}` and assert
 ## Test Infrastructure
 
 | File / Directory                                       | Purpose                                                                                                                                              |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- | --- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `test-server/README.md`                                | Agent testing orchestration doc                                                                                                                      |
 | `test-server/tool-reference.md`                        | Categorized 108-tool inventory                                                                                                                       |
 | `test-server/code-map.md`                              | This file — agent-optimized codebase navigation                                                                                                      |
@@ -818,7 +826,7 @@ The E2E test `tests/e2e/zod-sweep.spec.ts` calls every tool with `{}` and assert
 | `test-server/standard/test-github.md`                  | **GitHubIntegration** (`index.ts`): Facade uniting 18 tools (issues, PRs, kanban, milestones, repo context). Orchestrates cross-module dependencies. |
 | `test-server/standard/test-errors.md`                  | Prompt handlers, structured error verification, numeric coercion                                                                                     |
 | `test-server/standard/test-integrity.md`               | Data integrity, boundary values, implementation bug detection                                                                                        |
-| `test-server/standard/test-team.md`                    | Team collaboration (25 tools + 4 resources)                                                                                                          |
+| `test-server/standard/test-team.md`                    | Team collaboration (39 tools + 4 resources)                                                                                                          |
 | `test-server/codemode/test-cm-sandbox-basics.md`       | Code mode — Phase 16: Sandbox basics (expressions, async, metrics, timeout)                                                                          |
 | `test-server/codemode/test-cm-api-discovery.md`        | Code mode — Phase 17: API discoverability (help, aliases, positional args)                                                                           |
 | `test-server/codemode/test-cm-readonly.md`             | Code mode — Phase 18: Readonly mode (read succeed, writes blocked)                                                                                   |
@@ -845,7 +853,7 @@ The E2E test `tests/e2e/zod-sweep.spec.ts` calls every tool with `{}` and assert
 | `test-server/standard/test-tool-group-team.md`         | Granular stress test — Team tools error matrix, missing DB context                                                                                   |
 | `test-server/standard/test-payload-optimization.md`    | Cross-cutting — Kanban throttling, body truncation, pagination cap, result cap                                                                       |
 | `test-server/test-agent-experience.md`                 | Open-ended agent experience scenarios                                                                                                                |
-| `tests/`                                               | Vitest unit/integration tests (13 subdirectories)                                                                                                    |
+| `tests/`                                               | Vitest unit/integration tests (18 subdirectories)                                                                                                    |
 | `tests/e2e/`                                           | Playwright E2E tests — HTTP/SSE transport                                                                                                            |
 
 ### Test Subdirectories (`tests/`)
