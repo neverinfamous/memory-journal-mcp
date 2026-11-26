@@ -156,8 +156,8 @@ async function runServerBenchPreflight(): Promise<void> {
         undefined,
         undefined,
         writeConfig
-    )) as { success?: boolean; created?: number }
-    if (probeBatch.success !== true || (probeBatch.created ?? 0) < 2) {
+    )) as { success?: boolean; count?: number }
+    if (probeBatch.success !== true || (probeBatch.count ?? 0) < 2) {
         throw new Error(`Benchmark pre-flight failed for batch_create_entries: ${JSON.stringify(probeBatch)}`)
     }
 }
