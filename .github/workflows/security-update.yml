@@ -18,6 +18,9 @@ permissions:
   security-events: write
   issues: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   security-scan:
     runs-on: ubuntu-24.04
