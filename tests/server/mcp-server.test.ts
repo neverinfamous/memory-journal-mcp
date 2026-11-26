@@ -979,7 +979,16 @@ describe('McpServer', function () {
                     json: vi.fn(),
                 }
                 const nextFn = vi.fn()
-                mw({ method: 'OPTIONS', headers: { host: 'localhost' } }, mockResOptions, nextFn)
+                mw(
+                    {
+                        method: 'OPTIONS',
+                        headers: { host: 'localhost' },
+                        ip: '127.0.0.1',
+                        socket: { remoteAddress: '127.0.0.1' },
+                    },
+                    mockResOptions,
+                    nextFn
+                )
                 if (mockResOptions.status.mock.calls.some((c: unknown[]) => c[0] === 204)) {
                     optionsMwFound = true
                     expect(nextFn).not.toHaveBeenCalled()
@@ -1104,7 +1113,16 @@ describe('McpServer', function () {
                     json: vi.fn(),
                 }
                 const nextFn = vi.fn()
-                mw({ method: 'OPTIONS', headers: { host: 'localhost' } }, mockRes2, nextFn)
+                mw(
+                    {
+                        method: 'OPTIONS',
+                        headers: { host: 'localhost' },
+                        ip: '127.0.0.1',
+                        socket: { remoteAddress: '127.0.0.1' },
+                    },
+                    mockRes2,
+                    nextFn
+                )
                 if (mockRes2.status.mock.calls.some((c: unknown[]) => c[0] === 204)) {
                     optionsMwFound = true
                     expect(nextFn).not.toHaveBeenCalled()
