@@ -32,13 +32,13 @@ const KNOWN_PROMPTS = [
 
 export interface ApiRootTrapContext {
     api: Record<string, unknown>
-    concreteApiKeys?: readonly string[]
+    concreteApiKeys?: readonly string[] | undefined
     methods: Record<string, string[]>
     schemas: Record<string, Record<string, string>> | undefined
     readonlyMode: boolean | undefined
-    topLevelMethods: readonly string[]
-    topLevelSet: ReadonlySet<string>
-    resolveLazyTopLevel: (methodName: string) => unknown
+    topLevelMethods?: readonly string[] | undefined
+    topLevelSet?: ReadonlySet<string> | undefined
+    resolveLazyTopLevel?: ((methodName: string) => unknown) | undefined
     createMethodProxyFn: (
         groupName: string,
         methodName: string,
@@ -189,7 +189,9 @@ export function createApiRootGetTrap(
         if (prop === API_OWN_KEYS) return ctx.concreteApiKeys ?? Object.keys(ctx.api)
         if (typeof prop === 'symbol') return undefined
         if (Object.hasOwn(target, prop)) return target[prop]
-        if (ctx.topLevelSet.has(prop)) return ctx.resolveLazyTopLevel(prop)
+        if (ctx.topLevelSet?.has(prop) === true && ctx.resolveLazyTopLevel !== undefined) {
+            return ctx.resolveLazyTopLevel(prop)
+        }
         const staticHit = resolveStaticRootAlias(target, prop)
         if (staticHit.hit) return staticHit.value
         if (FACTORY_METHOD_NAMES.has(prop)) return createFactoryFnProxy(ctx.api)
