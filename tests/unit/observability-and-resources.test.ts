@@ -86,6 +86,18 @@ describe('Observability, SSE Transport, Utils & Catalog Resource', () => {
     })
 
     describe('startMetricsServer', () => {
+        async function fetchWhenReady(url: string): Promise<Response> {
+            for (let attempt = 0; attempt < 25; attempt++) {
+                try {
+                    return await fetch(url)
+                } catch (err) {
+                    if (attempt === 24) throw err
+                    await new Promise((r) => setImmediate(r))
+                }
+            }
+            throw new Error(`Unreachable metrics server: ${url}`)
+        }
+
         it('should serve /metrics, /health, and 404 on ephemeral port (even when MJ_METRICS_HOST is empty string)', async () => {
             const port = 19465 + Math.floor(Math.random() * 1000)
             process.env['MJ_METRICS_PORT'] = String(port)
@@ -102,11 +114,8 @@ describe('Observability, SSE Transport, Utils & Catalog Resource', () => {
 
             const stopServer = startMetricsServer({ metrics } as unknown as ServerRuntime)
 
-            // Wait briefly for server to listen
-            await new Promise((r) => setTimeout(r, 50))
-
             try {
-                const healthRes = await fetch(`http://127.0.0.1:${String(port)}/health`)
+                const healthRes = await fetchWhenReady(`http://127.0.0.1:${String(port)}/health`)
                 expect(healthRes.status).toBe(200)
                 const healthJson = (await healthRes.json()) as { status: string }
                 expect(healthJson.status).toBe('ok')
@@ -132,10 +141,8 @@ describe('Observability, SSE Transport, Utils & Catalog Resource', () => {
             const metrics = new MetricsAccumulator()
             const stopServer = startMetricsServer({ metrics } as unknown as ServerRuntime, explicitPort)
 
-            await new Promise((r) => setTimeout(r, 50))
-
             try {
-                const healthRes = await fetch(`http://127.0.0.1:${String(explicitPort)}/health`)
+                const healthRes = await fetchWhenReady(`http://127.0.0.1:${String(explicitPort)}/health`)
                 expect(healthRes.status).toBe(200)
             } finally {
                 delete process.env['MJ_METRICS_PORT']

@@ -14,6 +14,41 @@ import {
     normalizeDateRangeEnd,
 } from '../../../workspace-scope.js'
 import { appendDateRangeFilters, decodeDateRangeCursor } from './date-range-filters.js'
+import { chunkedInPredicate } from '../../row-helpers.js'
+import { expandTagFilterValues } from '../../tags.js'
+import {
+    excludesCommitNarrative,
+    legacyCommitExclusionSql,
+} from '../../../../utils/legacy-commit-narrative.js'
+
+function buildRecentExcludeTagsFilter(
+    excludeTags: string[] | undefined,
+    tableAlias: string
+): { sql: string; params: unknown[] } {
+    if (excludeTags === undefined || excludeTags.length === 0) {
+        return { sql: '', params: [] }
+    }
+    const expandedExcluded = expandTagFilterValues(excludeTags)
+    const parts: string[] = []
+    const params: unknown[] = []
+    if (expandedExcluded.length > 0) {
+        const membership = chunkedInPredicate(
+            expandedExcluded,
+            (placeholders) =>
+                `NOT EXISTS (SELECT 1 FROM entry_tags et_ex JOIN tags t_ex ON et_ex.tag_id = t_ex.id WHERE et_ex.entry_id = ${tableAlias}.id AND LOWER(t_ex.name) IN (${placeholders}))`,
+            'AND'
+        )
+        parts.push(membership.sql)
+        params.push(...membership.params)
+    }
+    if (excludesCommitNarrative(expandedExcluded)) {
+        parts.push(legacyCommitExclusionSql(tableAlias))
+    }
+    return {
+        sql: parts.length > 0 ? ` AND ${parts.join(' AND ')}` : '',
+        params,
+    }
+}
 
 /** Importance-ranked page of recent entries (offset-paginated). */
 function getRecentEntriesByImportance(
@@ -23,7 +58,8 @@ function getRecentEntriesByImportance(
     includeArchived: boolean,
     workspaceId: string,
     projectNumber: number | undefined,
-    offset: number
+    offset: number,
+    excludeTags?: string[]
 ): { entries: JournalEntry[]; nextCursor?: string } {
     const { db, tagsMgr } = context
 
@@ -48,12 +84,14 @@ function getRecentEntriesByImportance(
         projectNumber: hasProject,
         includeArchived,
     })
+    const excludeFilter = buildRecentExcludeTagsFilter(excludeTags, 'e')
 
     const params: unknown[] = []
     if (scoped) params.push(workspaceId)
     if (hasProject) params.push(projectNumber)
     if (scoped) params.push(workspaceId)
     if (hasProject) params.push(projectNumber)
+    params.push(...excludeFilter.params)
     params.push(limit, actualOffset)
 
     const stmt = db.prepare(`
@@ -63,7 +101,7 @@ function getRecentEntriesByImportance(
                 FROM memory_journal e
                 LEFT JOIN rel_stats rs ON e.id = rs.entry_id
                 LEFT JOIN anchor_stats ans ON e.id = ans.entry_id
-                WHERE e.deleted_at IS NULL ${!includeArchived ? 'AND e.is_archived = 0' : ''} ${scoped ? 'AND e.workspace_id = ?' : ''} ${hasProject ? 'AND e.project_number = ?' : ''}
+                WHERE e.deleted_at IS NULL ${!includeArchived ? 'AND e.is_archived = 0' : ''} ${scoped ? 'AND e.workspace_id = ?' : ''} ${hasProject ? 'AND e.project_number = ?' : ''}${excludeFilter.sql}
                 ORDER BY importanceScore DESC, e.timestamp DESC, e.id DESC
                 LIMIT ? OFFSET ?
             )
@@ -111,7 +149,8 @@ export function getRecentEntries(
     includeArchived = false,
     workspaceId = 'default',
     projectNumber?: number,
-    offset = 0
+    offset = 0,
+    excludeTags?: string[]
 ): { entries: JournalEntry[]; nextCursor?: string } {
     const { db, tagsMgr } = context
     const scopeId = effectiveWorkspace(workspaceId)
@@ -124,7 +163,8 @@ export function getRecentEntries(
             includeArchived,
             scopeId,
             projectNumber,
-            offset
+            offset,
+            excludeTags
         )
     }
 
@@ -145,10 +185,13 @@ export function getRecentEntries(
     )
     params.push(...cursorParams)
 
+    const excludeFilter = buildRecentExcludeTagsFilter(excludeTags, 'memory_journal')
+    params.push(...excludeFilter.params)
+
     const offsetClause = cursorCondition === '' && effectiveOffset > 0 ? ' OFFSET ?' : ''
     const stmt = db.prepare(`
         SELECT ${ENTRY_COLUMNS} FROM memory_journal 
-        WHERE deleted_at IS NULL ${!includeArchived ? 'AND is_archived = 0' : ''} ${scopeId !== '*' ? 'AND workspace_id = ?' : ''} ${projectCondition} ${cursorCondition}
+        WHERE deleted_at IS NULL ${!includeArchived ? 'AND is_archived = 0' : ''} ${scopeId !== '*' ? 'AND workspace_id = ?' : ''} ${projectCondition} ${cursorCondition}${excludeFilter.sql}
         ORDER BY timestamp DESC, id DESC LIMIT ?${offsetClause}
     `)
     params.push(limit)

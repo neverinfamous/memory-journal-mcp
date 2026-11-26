@@ -7,6 +7,7 @@ export interface RequestContext {
     sessionId?: string | undefined
     useTestDb?: boolean | undefined
     progress?: ProgressContext | undefined
+    agentHealing?: boolean | undefined
     ephemeralSessionProject?: { workspaceId?: string; projectNumber?: number } | undefined
     hasProjectRegistry?: boolean | undefined
     projectRegistry?: Record<string, ProjectRegistryEntry> | undefined

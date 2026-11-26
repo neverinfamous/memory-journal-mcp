@@ -10,6 +10,7 @@ import {
     withPriority,
     withSessionInit,
     withAutoRead,
+    withCacheHints,
     ASSISTANT_FOCUSED,
 } from '../../../../utils/resource-annotations.js'
 import {
@@ -54,7 +55,7 @@ export const briefingResource: InternalResourceDef = {
         'AUTO-READ AT SESSION START: Returns the exact markdown string to display to the user for the briefing.',
     mimeType: 'text/markdown',
     icons: [ICON_BRIEFING],
-    annotations: withAutoRead(withSessionInit(withPriority(1.0, ASSISTANT_FOCUSED))),
+    annotations: withCacheHints(0, 'none', withAutoRead(withSessionInit(withPriority(1.0, ASSISTANT_FOCUSED)))),
     handler: async (uri: string, context: ResourceContext) => {
         return buildBriefingData(context, undefined, { pinSession: parsePinSessionOption(uri) })
     },
@@ -68,7 +69,7 @@ export const dynamicBriefingResource: InternalResourceDef = {
         'Project-specific briefing context for AI agents. Same as memory://briefing but targets a specific repository name from the registered workspaces.',
     mimeType: 'text/markdown',
     icons: [ICON_BRIEFING],
-    annotations: withPriority(0.9, ASSISTANT_FOCUSED),
+    annotations: withCacheHints(0, 'none', withPriority(0.9, ASSISTANT_FOCUSED)),
     handler: async (uri: string, context: ResourceContext) => {
         const pinSession = parsePinSessionOption(uri)
         const match = /^memory:\/\/briefing\/(.+)$/.exec(getBaseUri(uri))

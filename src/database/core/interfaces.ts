@@ -142,7 +142,8 @@ export interface IDatabaseAdapter extends IDatabaseVectorAndAdminAdapter {
         includeArchived?: boolean,
         workspaceId?: string,
         projectNumber?: number,
-        offset?: number
+        offset?: number,
+        excludeTags?: string[]
     ): { entries: JournalEntry[]; nextCursor?: string | undefined }
     getEntriesPage(offset: number, limit: number, workspaceId?: string, projectNumber?: number): { entries: JournalEntry[]; nextCursor?: string }
     getEntriesAfter?(

@@ -15,11 +15,11 @@ Test semantic search, analytics, and vector index operations through the Code Mo
 
 **Workflow after testing:**
 
-1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/server-instructions.ts`. **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
 3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
-4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
+4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary.
    - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
@@ -35,17 +35,17 @@ const basic = await mj.search.semanticSearch({ query: 'improving performance' })
 const byId = await mj.search.semanticSearch({ id: related.entries[0].id })
 const strict = await mj.search.semanticSearch({
   query: 'performance',
-  similarityThreshold: 0.5,
+  similarity_threshold: 0.5,
 })
 const filtered = await mj.search.semanticSearch({
   query: 'test',
-  isPersonal: true,
+  is_personal: true,
   tags: ['testing'],
 })
 const noHint = await mj.search.semanticSearch({
   query: 'xyznonexistent',
   hint_on_empty: false,
-  similarityThreshold: 0.0,
+  similarity_threshold: 0.0,
 })
 const stats = await mj.search.getVectorIndexStats({})
 return {
@@ -82,14 +82,14 @@ return {
 const byMonth = await mj.analytics.getStatistics({ group_by: 'month' })
 const byDay = await mj.analytics.getStatistics({ group_by: 'day' })
 const withDates = await mj.analytics.getStatistics({
-  fromDate: '2026-01-01',
-  toDate: '2026-03-01',
+  start_date: '2026-01-01',
+  end_date: '2026-03-01',
 })
 const withProject = await mj.analytics.getStatistics({ project_breakdown: true })
 const insights = await mj.analytics.getCrossProjectInsights({})
 const insightsFiltered = await mj.analytics.getCrossProjectInsights({
-  fromDate: '2026-01-01',
-  toDate: '2026-03-01',
+  start_date: '2026-01-01',
+  end_date: '2026-03-01',
   min_entries: 1,
 })
 return {

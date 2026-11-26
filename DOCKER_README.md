@@ -85,7 +85,7 @@ Control which tools and tool groups are exposed using `MEMORY_JOURNAL_MCP_TOOL_F
 | `starter`            | Core + search + codemode |
 | `essential`          | Minimal footprint        |
 | `codemode`           | Code Mode sandbox only (`mj_execute_code`, `update_configuration`) |
-| `readonly`           | Exposes those groups, then drops tools whose `readOnlyHint` is not `true`. `update_configuration` and `mj_execute_code` stay registered. |
+| `readonly`           | Exposes `core`, `search`, `analytics`, `relationships`, `io`, `git`, `codemode`, dropping non-`readOnlyHint` tools (`update_configuration` and `mj_execute_code` stay registered). |
 | `-github`            | Exclude a group          |
 | `-github,-analytics` | Exclude multiple groups  |
 

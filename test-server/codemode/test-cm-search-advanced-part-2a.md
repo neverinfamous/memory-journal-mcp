@@ -15,11 +15,11 @@ Test semantic search, analytics, and vector index operations through the Code Mo
 
 **Workflow after testing:**
 
-1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/server-instructions.ts`. **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
 3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
-4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
+4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary.
    - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
@@ -29,7 +29,7 @@ Test semantic search, analytics, and vector index operations through the Code Mo
 ### 21.9 Importance-Sorted Search
 
 > [!NOTE]
-> These tests validate the `sortBy: 'importance'` parameter across `search_entries`, `get_recent_entries`, and `search_by_date_range`. Setup: create entries with varying importance signals.
+> These tests validate the `sort_by: 'importance'` parameter across `search_entries`, `get_recent_entries`, and `search_by_date_range`. Setup: create entries with varying importance signals.
 
 ```javascript
 // Setup: create test entries with different importance profiles
@@ -70,11 +70,11 @@ await mj.relationships.linkEntries({
   relationship_type: 'resolved',
 })
 
-// T1: search_entries with sortBy: 'importance'
+// T1: search_entries with sort_by: 'importance'
 const impSearch = await mj.search.searchEntries({
   workspace_id: "test-ws",
   query: 'IMPSORT_TEST',
-  sortBy: 'importance',
+  sort_by: 'importance',
   mode: 'fts',
   limit: 10,
 })
@@ -86,31 +86,31 @@ const tsSearch = await mj.search.searchEntries({
   limit: 10,
 })
 
-// T3: get_recent_entries with sortBy: 'importance'
+// T3: get_recent_entries with sort_by: 'importance'
 const impRecent = await mj.core.getRecentEntries({
   workspace_id: "test-ws",
   limit: 5,
-  sortBy: 'importance',
+  sort_by: 'importance',
 })
 
 // T4: get_recent_entries with default sortBy (timestamp)
 const tsRecent = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 5 })
 
-// T5: search_by_date_range with sortBy: 'importance'
+// T5: search_by_date_range with sort_by: 'importance'
 const today = new Date().toISOString().split('T')[0]
 const impDateRange = await mj.search.searchByDateRange({
   workspace_id: "test-ws",
-  fromDate: '2026-01-01',
-  toDate: today,
-  sortBy: 'importance',
+  start_date: '2026-01-01',
+  end_date: today,
+  sort_by: 'importance',
   limit: 5,
 })
 
 // T6: search_by_date_range with default sortBy (timestamp)
 const tsDateRange = await mj.search.searchByDateRange({
   workspace_id: "test-ws",
-  fromDate: '2026-01-01',
-  toDate: today,
+  start_date: '2026-01-01',
+  end_date: today,
   limit: 5,
 })
 

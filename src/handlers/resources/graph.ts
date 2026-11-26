@@ -9,7 +9,7 @@
 
 import { ICON_GITHUB, ICON_RELATIONSHIPS } from '../../constants/icons.js'
 // removed ENTRY_COLUMNS
-import { ASSISTANT_FOCUSED, withPriority } from '../../utils/resource-annotations.js'
+import { ASSISTANT_FOCUSED, withCacheHints, withPriority } from '../../utils/resource-annotations.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from './shared.js'
 import {
     getBaseUri,
@@ -35,7 +35,7 @@ export function getGraphNeighborhoodResourceDefinitions(): InternalResourceDef[]
     const base = {
         mimeType: 'text/markdown',
         icons: [ICON_RELATIONSHIPS],
-        annotations: withPriority(0.6, ASSISTANT_FOCUSED),
+        annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),
         handler,
     }
     return [

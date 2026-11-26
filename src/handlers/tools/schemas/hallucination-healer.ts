@@ -33,6 +33,7 @@ import {
     healSearchPayload,
 } from './hallucination-healer-search.js'
 import { logger } from '../../../utils/logger.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 import { setNormalizerDebugLogger } from '../../../codemode/normalizers/shared-utils.js'
 
 setNormalizerDebugLogger((message, context) => {
@@ -356,6 +357,7 @@ function remapAgentKeyAliases(obj: Record<string, unknown>): boolean {
  * Shared preprocessor to heal common LLM hallucinations in payloads before Zod validation.
  */
 export function healAgentHallucinations(val: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
 
     const obj: Record<string, unknown> = { ...val }

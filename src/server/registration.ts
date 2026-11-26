@@ -42,6 +42,8 @@ export interface ResourceDefinition {
         lastModified?: string
         autoRead?: boolean
         sessionInit?: boolean
+        ttlMs?: number
+        cacheScope?: 'session' | 'global' | 'none'
     }
     capabilities?: {
         requiresTeamScope?: boolean
@@ -147,6 +149,8 @@ function buildResourceRegistrationMeta(
     const customMeta: Record<string, unknown> = {}
     if (rawAnn?.autoRead !== undefined) customMeta['autoRead'] = rawAnn.autoRead
     if (rawAnn?.sessionInit !== undefined) customMeta['sessionInit'] = rawAnn.sessionInit
+    if (rawAnn?.ttlMs !== undefined) customMeta['ttlMs'] = rawAnn.ttlMs
+    if (rawAnn?.cacheScope !== undefined) customMeta['cacheScope'] = rawAnn.cacheScope
     const hasCustomMeta = Object.keys(customMeta).length > 0
 
     const meta: ResourceRegistrationMeta = {

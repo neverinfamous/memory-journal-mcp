@@ -35,6 +35,7 @@ import { getGrantedAuthScopes } from '../../../auth/validation.js'
 import { isToolVisibleForFilter } from '../../../filtering/tool-filter.js'
 import type { PromptDefinition } from '../../registration.js'
 import { logAgentIssue } from '../../../utils/issue-logger.js'
+import { getRequestContext, requestContextStorage } from '../../../utils/request-context.js'
 import { setFallbackProjectRegistryLoader } from '../../../codemode/normalizers/generic-field-aliases.js'
 import { loadProjectRegistryFromConfig } from '../../../utils/workspace-resolver.js'
 import type { ServerContext, ServerOptions } from '../types.js'
@@ -387,7 +388,12 @@ async function executeInterceptedToolCall(
             )
         }
 
-        const result = await originalHandler(request, extra)
+        const result = healingEnabled
+            ? await originalHandler(request, extra)
+            : await requestContextStorage.run(
+                  { ...(getRequestContext() ?? {}), agentHealing: false },
+                  () => originalHandler(request, extra)
+              )
         return toValidationFailureResponse(result, params) ?? result
     } catch (error: unknown) {
         const handled = toThrownValidationResponse(error, request)

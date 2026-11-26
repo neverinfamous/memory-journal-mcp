@@ -12,7 +12,7 @@ import { TOOL_GROUPS } from '../../../filtering/tool-constants.js'
 import type { ToolGroup } from '../../../types/index.js'
 import { getPrompts } from '../../prompts/index.js'
 import { ICON_BRIEFING } from '../../../constants/icons.js'
-import { withPriority, ASSISTANT_FOCUSED } from '../../../utils/resource-annotations.js'
+import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../../utils/resource-annotations.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
 
@@ -134,6 +134,6 @@ export const instructionsResource: InternalResourceDef = {
     description: 'Full server instructions for AI agents.',
     mimeType: 'text/markdown',
     icons: [ICON_BRIEFING],
-    annotations: withPriority(0.95, ASSISTANT_FOCUSED),
+    annotations: withCacheHints(300_000, 'session', withPriority(0.95, ASSISTANT_FOCUSED)),
     handler: handleInstructionsResource,
 }

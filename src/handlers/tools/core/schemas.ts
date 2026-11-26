@@ -15,6 +15,7 @@ import {
     healAgentHallucinations,
     StrictProjectNumberSchema,
     preprocessRelationshipItem,
+    rejectRelationshipSourceOnlyKey,
     relationshipTypeEnumError,
 } from '../schemas.js'
 
@@ -61,30 +62,32 @@ export const CreateEntrySchema = z.preprocess(
         relationships: z.array(
             z.preprocess(
                 preprocessRelationshipItem,
-                z.object({
-                    targetId: z.number().int().positive(),
-                    relationType: z
-                        .enum(
-                            [
-                                'evolves_from',
-                                'references',
-                                'implements',
-                                'clarifies',
-                                'response_to',
-                                'blocked_by',
-                                'resolved',
-                                'resolves',
-                                'caused',
-                                'relates_to',
-                                'depends_on',
-                                'builds_on',
-                            ],
-                            { error: relationshipTypeEnumError }
-                        )
-                        .optional()
-                        .default('references'),
-                    description: z.string().max(2000).optional(),
-                }).strict()
+                z.unknown().superRefine(rejectRelationshipSourceOnlyKey).pipe(
+                    z.object({
+                        targetId: z.number().int().positive(),
+                        relationType: z
+                            .enum(
+                                [
+                                    'evolves_from',
+                                    'references',
+                                    'implements',
+                                    'clarifies',
+                                    'response_to',
+                                    'blocked_by',
+                                    'resolved',
+                                    'resolves',
+                                    'caused',
+                                    'relates_to',
+                                    'depends_on',
+                                    'builds_on',
+                                ],
+                                { error: relationshipTypeEnumError }
+                            )
+                            .optional()
+                            .default('references'),
+                        description: z.string().max(2000).optional(),
+                    }).strict()
+                )
             )
         ).max(100).optional(),
     }).strict().superRefine((data, ctx) => {
@@ -188,11 +191,13 @@ export const CreateEntrySchemaMcp = z.preprocess(
         relationships: z.array(
             z.preprocess(
                 preprocessRelationshipItem,
-                z.object({
-                    targetId: relaxedNumber(),
-                    relationType: z.string().optional().default('references'),
-                    description: z.string().max(2000).optional(),
-                })
+                z.unknown().superRefine(rejectRelationshipSourceOnlyKey).pipe(
+                    z.object({
+                        targetId: relaxedNumber(),
+                        relationType: z.string().optional().default('references'),
+                        description: z.string().max(2000).optional(),
+                    })
+                )
             )
         ).optional().describe('Optional array of `{ targetId, relationType, description? }` links to previous entries. Canonical types: "evolves_from", "references", "implements", "clarifies", "response_to", "blocked_by", "resolved", "caused"'),
     }).strict()
@@ -327,6 +332,7 @@ export const GetRecentEntriesSchema = z.preprocess(
         cursor: z.string().max(500).optional(),
         offset: z.preprocess(coerceIntString, z.number().int().min(0)).optional().default(0),
         include_archived: z.boolean().optional().default(false),
+        exclude_tags: z.array(z.string().max(100)).max(50).optional(),
     })
         .strict()
         .superRefine((data, ctx) => {
@@ -358,6 +364,7 @@ export const GetRecentEntriesSchemaMcp = z.preprocess(
         cursor: z.string().max(500).optional(),
         offset: relaxedNumber().optional().default(0).describe('Zero-based offset for pagination (used when cursor is not provided)'),
         include_archived: z.boolean().optional().default(false),
+        exclude_tags: z.array(z.string().max(100)).max(50).optional().describe('Exclude entries having any of these tags'),
     })
 )
 

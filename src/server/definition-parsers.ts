@@ -66,6 +66,16 @@ function parseResourceAnnotations(raw: unknown): ResourceDefinition['annotations
     if (typeof raw['lastModified'] === 'string') ann.lastModified = raw['lastModified']
     if (typeof raw['autoRead'] === 'boolean') ann.autoRead = raw['autoRead']
     if (typeof raw['sessionInit'] === 'boolean') ann.sessionInit = raw['sessionInit']
+    if (typeof raw['ttlMs'] === 'number' && Number.isFinite(raw['ttlMs']) && raw['ttlMs'] >= 0) {
+        ann.ttlMs = raw['ttlMs']
+    }
+    if (
+        raw['cacheScope'] === 'session' ||
+        raw['cacheScope'] === 'global' ||
+        raw['cacheScope'] === 'none'
+    ) {
+        ann.cacheScope = raw['cacheScope']
+    }
     return ann
 }
 

@@ -21,7 +21,7 @@ Systematically execute all Code Mode tests in `test-server/codemode/` to verify 
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
    - The user will verify the live fixes in a completely new run/pass in a separate thread.
 4. **Commit**:
-   - Once all local tests pass, the subagent MUST commit their codebase changes locally (`git commit -m "..."`). If no modifications were needed, no commit is required.
+   - Once all local tests pass, the subagent MUST commit their codebase changes locally using `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` (never `--add .`, never raw `git commit`). If no modifications were needed, no commit is required.
    - Once the subagent completes, record their final token estimate and metric telemetry, mark the task as done, and move to the next test in the queue.
 5. **Code Mode Constraints (P401)**:
    - Ensure subagents explicitly check that Code Mode scripts do NOT leak raw MCP exceptions, returning `{ success: false }` for domain errors.
@@ -35,8 +35,8 @@ Systematically execute all Code Mode tests in `test-server/codemode/` to verify 
 To avoid context exhaustion, the test queue has been split into multiple parts:
 
 - [Part 1: Core & Search (1-17)](coordinator-workflow-part-1.md)
-- [Part 2: GitHub, IO, Admin, Backup (18-28)](coordinator-workflow-part-2.md)
-- [Part 3: Team, Errors, Optimization, Config (29-54)](coordinator-workflow-part-3.md)
+- [Part 2: GitHub, IO, Admin, Backup (18-29)](coordinator-workflow-part-2.md)
+- [Part 3: Team, Errors, Optimization, Config (30-52)](coordinator-workflow-part-3.md)
 
 Please execute the parts in order.
 

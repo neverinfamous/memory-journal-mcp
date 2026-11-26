@@ -171,7 +171,8 @@ function executeGetRecentEntries(
             input.include_archived,
             wsId,
             projectNumber,
-            input.offset
+            input.offset,
+            input.exclude_tags
         )
         return {
             success: true,

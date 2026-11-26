@@ -8,6 +8,18 @@ const __dirname = path.dirname(__filename);
 const toolMapPath = path.join(__dirname, 'tool-map.json');
 const toolMapData = JSON.parse(fs.readFileSync(toolMapPath, 'utf8'));
 const reverseMap = {};
+const isCheckMode = process.argv.includes('--check');
+const driftedFiles = [];
+
+function writeIfChanged(filePath, oldContent, newContent) {
+  if (oldContent === newContent) return false;
+  if (isCheckMode) {
+    driftedFiles.push(path.relative(path.join(__dirname, '..'), filePath));
+    return false;
+  }
+  fs.writeFileSync(filePath, newContent);
+  return true;
+}
 
 const hallucinationFixes = {
   'github_create_issue': 'create_github_issue_with_entry',
@@ -54,47 +66,6 @@ function fixFormatting(text) {
   return fixed;
 }
 
-function fixParameterHallucinations(text) {
-  let fixed = text;
-  fixed = fixed.replace(/\bstart_date\b/g, 'fromDate');
-  fixed = fixed.replace(/\bend_date\b/g, 'toDate');
-  fixed = fixed.replace(/\binclude_archived\b/g, 'includeArchived');
-  fixed = fixed.replace(/\bis_archived\b/g, 'isArchived');
-  fixed = fixed.replace(/\bis_personal\b/g, 'isPersonal');
-  fixed = fixed.replace(/\bissue_number\b/g, 'issueNumber');
-  fixed = fixed.replace(/\bpr_status\b/g, 'prStatus');
-  fixed = fixed.replace(/\bpr_number\b/g, 'prNumber');
-  fixed = fixed.replace(/\btrust_score\b/g, 'trustScore');
-  fixed = fixed.replace(/\bimpact_score\b/g, 'impactScore');
-  fixed = fixed.replace(/\bexpected_version\b/g, 'expectedVersion');
-  fixed = fixed.replace(/\bworkflow_run_id\b/g, 'workflowRunId');
-  fixed = fixed.replace(/\bfts_weight\b/g, 'ftsWeight');
-  fixed = fixed.replace(/\bsemantic_weight\b/g, 'semanticWeight');
-  fixed = fixed.replace(/\bfuzzy_match\b/g, 'fuzzyMatch');
-  fixed = fixed.replace(/\bsimilarity_threshold\b/g, 'similarityThreshold');
-  fixed = fixed.replace(/\bsort_by\b/g, 'sortBy');
-  fixed = fixed.replace(/\bnext_cursor\b/g, 'nextCursor');
-  fixed = fixed.replace(/\bactive_days\b/g, 'activeDays');
-  fixed = fixed.replace(/\btime_distribution\b/g, 'timeDistribution');
-  fixed = fixed.replace(/\bfirst_entry\b/g, 'firstEntry');
-  fixed = fixed.replace(/\blast_entry\b/g, 'lastEntry');
-  fixed = fixed.replace(/\bentry_count\b/g, 'entryCount');
-  fixed = fixed.replace(/\brelationship_count\b/g, 'relationshipCount');
-  fixed = fixed.replace(/\bexported_count\b/g, 'exportedCount');
-  fixed = fixed.replace(/\btop_tags\b/g, 'topTags');
-  fixed = fixed.replace(/\bentry_type\b/g, 'type');
-  fixed = fixed.replace(/\bentry_id\b/g, 'id');
-  fixed = fixed.replace(/\berror_type\b/g, 'code');
-  fixed = fixed.replace(/\baggregated_errors\b/g, 'aggregatedErrors');
-  fixed = fixed.replace(/\bblocked_by\b/g, 'blockedBy');
-  fixed = fixed.replace(/\bmax_ms\b/g, 'maxMs');
-  fixed = fixed.replace(/\bmin_ms\b/g, 'minMs');
-  fixed = fixed.replace(/\bp50_ms\b/g, 'p50Ms');
-  fixed = fixed.replace(/\bp95_ms\b/g, 'p95Ms');
-  fixed = fixed.replace(/\bp99_ms\b/g, 'p99Ms');
-  return fixed;
-}
-
 // Build reverse map: file -> tools
 for (const [tool, files] of Object.entries(toolMapData.toolMap)) {
   if (tool === 'mj_execute_code') {
@@ -115,66 +86,6 @@ for (const [tool, files] of Object.entries(toolMapData.toolMap)) {
 }
 
 const usabilityDir = path.join(__dirname, '..', 'usability');
-
-const isolationFilePath = path.join(usabilityDir, 'test-usability-workspace-isolation.md');
-let isoContent;
-if (fs.existsSync(isolationFilePath)) {
-  isoContent = fs.readFileSync(isolationFilePath, 'utf8');
-  fs.unlinkSync(isolationFilePath);
-} else if (fs.existsSync(isolationFilePath.replace('.md', '-part1.md'))) {
-  isoContent = fs.readFileSync(isolationFilePath.replace('.md', '-part1.md'), 'utf8');
-}
-if (isoContent) {
-  fs.writeFileSync(path.join(usabilityDir, 'test-usability-workspace-isolation-part1.md'), isoContent);
-  fs.writeFileSync(path.join(usabilityDir, 'test-usability-workspace-isolation-part2.md'), isoContent);
-  fs.writeFileSync(path.join(usabilityDir, 'test-usability-workspace-isolation-part3.md'), isoContent);
-  fs.writeFileSync(path.join(usabilityDir, 'test-usability-workspace-isolation-part4.md'), isoContent);
-}
-
-const splitFiles = {
-  'test-usability-admin-projects.md': 3,
-  'test-usability-github-read.md': 3,
-  'test-usability-github-milestones.md': 3,
-  'test-usability-team-members.md': 3,
-  'test-usability-team-aliases.md': 3,
-  'test-usability-github-kanban.md': 2,
-  'test-usability-git-analysis.md': 2,
-  'test-usability-backup.md': 2,
-  'test-usability-admin-batch.md': 2,
-  'test-usability-search-core.md': 2,
-  'test-usability-admin-mutations.md': 2,
-  'test-usability-io.md': 2,
-  'test-usability-git-history.md': 2,
-  'test-usability-core-read.md': 2,
-  'test-usability-search-vector.md': 2,
-  'test-usability-core-misc.md': 2,
-  'test-usability-admin-system.md': 2,
-  'test-usability-team-vector.md': 2,
-  'test-usability-team-batch.md': 2,
-  'test-usability-team-mutations.md': 2,
-  'test-usability-team-io.md': 2,
-  'test-usability-team-analytics.md': 2,
-  'test-usability-team-core-read.md': 2,
-  'test-usability-team-relationships.md': 2,
-  'test-usability-team-search.md': 2
-};
-
-for (const [sf, parts] of Object.entries(splitFiles)) {
-  const p = path.join(usabilityDir, sf);
-  let content;
-  if (fs.existsSync(p)) {
-    content = fs.readFileSync(p, 'utf8');
-    fs.unlinkSync(p);
-  } else if (fs.existsSync(p.replace('.md', '-part1.md'))) {
-    content = fs.readFileSync(p.replace('.md', '-part1.md'), 'utf8');
-  }
-  if (content) {
-    for (let i = 1; i <= parts; i++) {
-        fs.writeFileSync(path.join(usabilityDir, sf.replace('.md', `-part${i}.md`)), content);
-    }
-  }
-}
-
 
 const files = fs.readdirSync(usabilityDir).filter(f => f.endsWith('.md') && f.startsWith('test-'));
 
@@ -228,8 +139,10 @@ for (const file of files) {
   
   let updatedContent = lines.join('\n');
   
-  // Fix logic flaw: replace "using Code Mode (`mj_execute_code`)"
-  updatedContent = updatedContent.replace(/using Code Mode \(`mj_execute_code`\)/g, 'using direct tool calls');
+  // Fix logic flaw: replace "using Code Mode (`mj_execute_code`)" on direct usability files only
+  if (file !== 'test-usability-codemode.md') {
+    updatedContent = updatedContent.replace(/using Code Mode \(`mj_execute_code`\)/g, 'using direct tool calls');
+  }
   
   // Fix logic flaw: edit generator script instead of markdown file directly
   updatedContent = updatedContent.replace(/edit this markdown file directly/g, 'edit the generator scripts directly');
@@ -266,7 +179,7 @@ for (const file of files) {
        // Rename 3. and 4. to 1. and 2. 
        verifText = verifText.replace(/^3\./, '1.').replace(/\n4\./, '\n2.');
        // Update commit args for usability (keep explicit `--add <path>` staging; never emit `--add .`)
-       verifText = verifText.replace(/--msg "[^"]+" --impact <0\.1-1\.0> --confidence <0\.1-1\.0> --validation passed --journal --add <path>/, '--msg "test(usability): optimize tool usage" --impact 0.5 --confidence 1.0 --validation passed --journal --add <path>');
+       verifText = verifText.replace(/--msg "[^"]+" --impact <0\.1-1\.0> --confidence <0\.1-1\.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path>/, '--msg "test(usability): optimize tool usage" --impact 0.5 --confidence 1.0 --validation passed --journal --journal-project 5 --session-id <id> --add <path>');
        
        // Replace in usability file
        const verifRegex = /1\. Run `pnpm run lint`[\s\S]*?(?=4\. Conclude the test and report your findings\.)/;
@@ -288,53 +201,12 @@ for (const file of files) {
   updatedContent = fixHallucinations(updatedContent);
   updatedContent = fixFormatting(updatedContent);
   
-  if (content !== updatedContent) {
-    fs.writeFileSync(filePath, updatedContent);
+  if (writeIfChanged(filePath, content, updatedContent)) {
     updated++;
   }
 }
 
 const standardDir = path.join(__dirname, '..', 'standard');
-
-const teamFilePath = path.join(standardDir, 'test-tool-group-team.md');
-if (fs.existsSync(teamFilePath)) {
-  const content = fs.readFileSync(teamFilePath, 'utf8');
-  fs.writeFileSync(path.join(standardDir, 'test-tool-group-team-part1.md'), content);
-  fs.writeFileSync(path.join(standardDir, 'test-tool-group-team-part2.md'), content);
-  fs.writeFileSync(path.join(standardDir, 'test-tool-group-team-part3.md'), content);
-  fs.writeFileSync(path.join(standardDir, 'test-tool-group-team-part4.md'), content);
-  fs.unlinkSync(teamFilePath);
-}
-
-const splitGroups = { core: 2, search: 2, git: 2, io: 2, backup: 2, analytics: 2, relationships: 2, admin: 4, github: 2 };
-
-const searchFiltersPath = path.join(standardDir, 'test-core-search-filters.md');
-if (fs.existsSync(searchFiltersPath)) {
-  const content = fs.readFileSync(searchFiltersPath, 'utf8');
-  fs.writeFileSync(path.join(standardDir, 'test-core-search-filters-part1.md'), content);
-  fs.writeFileSync(path.join(standardDir, 'test-core-search-filters-part2.md'), content);
-  fs.unlinkSync(searchFiltersPath);
-} else if (fs.existsSync(searchFiltersPath.replace('.md', '-part1.md'))) {
-  const content = fs.readFileSync(searchFiltersPath.replace('.md', '-part1.md'), 'utf8');
-  fs.writeFileSync(path.join(standardDir, 'test-core-search-filters-part1.md'), content);
-  fs.writeFileSync(path.join(standardDir, 'test-core-search-filters-part2.md'), content);
-}
-for (const [grp, parts] of Object.entries(splitGroups)) {
-  const fp = path.join(standardDir, `test-tool-group-${grp}.md`);
-  let content;
-  if (fs.existsSync(fp)) {
-    content = fs.readFileSync(fp, 'utf8');
-    fs.unlinkSync(fp);
-  } else if (fs.existsSync(fp.replace('.md', '-part1.md'))) {
-    content = fs.readFileSync(fp.replace('.md', '-part1.md'), 'utf8');
-  }
-  if (content) {
-    for (let i = 1; i <= parts; i++) {
-        fs.writeFileSync(path.join(standardDir, `test-tool-group-${grp}-part${i}.md`), content);
-    }
-  }
-}
-
 
 const standardFiles = fs.readdirSync(standardDir).filter(f => f.endsWith('.md') && f !== 'README.md' && f !== 'coordinator-workflow.md' && f !== 'tool-group-requirements.md');
 
@@ -376,10 +248,6 @@ for (const file of standardFiles) {
   fixedContent = fixedContent.replace(/\bDEFAULT_PROJECT_NUMBER\b/g, 'DEFAULT_WORKSPACE_ID');
   fixedContent = fixedContent.replace(/project #5/gi, 'workspace test-ws');
 
-  // Fix standard parameter hallucinations
-  fixedContent = fixParameterHallucinations(fixedContent);
-
-
   // Fix legacy hallucinated note in admin tests (add to standardDir loop)
   fixedContent = fixedContent.replace(/> \*\*Note:\*\* `?registerProject`? is an Admin method but is intentionally exposed exclusively via Code Mode API[^\n]*\n(?:> [^\n]*\n)*/g, '');
 
@@ -401,9 +269,8 @@ for (const file of standardFiles) {
     const toolsString = assignedTools.map(t => `\`${t}\``).join(', ');
     
     const regex = /\*\*Scope:\*\* Deterministic verification of the (.*?) tool group \((.*?)\) against the strict error handling matrix\./;
-    if (regex.test(content)) {
+    if (regex.test(fixedContent)) {
       fixedContent = fixedContent.replace(regex, `**Scope:** Deterministic verification of the $1 tool group (${toolsString}) against the strict error handling matrix.`);
-      updated++;
     }
     
     const lines = fixedContent.split('\n');
@@ -427,67 +294,18 @@ for (const file of standardFiles) {
       if (insertIndex === -1) insertIndex = resultLines.findIndex(l => l.startsWith('## Success Criteria'));
       if (insertIndex === -1) insertIndex = resultLines.length;
       while (insertIndex > 0 && resultLines[insertIndex - 1].trim() === '') insertIndex--;
-      const addedLines = missingTools.map(t => `| \`${t}\` | Auto-injected missing test | ⚠️ Should return validation error | \`param: "abc"\` |`);
+      const addedLines = missingTools.map(t => `| \`${t}\` | Happy path | Domain check | ⚠️ Should return validation error | \`param: "abc"\` |`);
       resultLines.splice(insertIndex, 0, ...addedLines);
-      updated++;
     }
     fixedContent = resultLines.join('\n');
   }
 
-  if (content !== fixedContent || assignedTools.length > 0) {
-    fs.writeFileSync(filePath, fixedContent);
+  if (writeIfChanged(filePath, content, fixedContent)) {
+    updated++;
   }
 }
 
 const codemodeDir = path.join(__dirname, '..', 'codemode');
-
-const cmSplits = [
-  { file: 'test-cm-search.md', marker: '### 21.3 Cross-DB Search', phase: 'Phase 21' },
-  { file: 'test-cm-team-crud.md', marker: '### 28.2 Team Error Paths', phase: 'Phase 28' },
-  { file: 'test-cm-payload-optimization.md', marker: '### 30.3 MAX_QUERY_LIMIT & Cursor Pagination', phase: 'Phase 30' },
-  { file: 'test-cm-sandbox-basics.md', marker: '### 16.4 Timeout Handling', phase: 'Phase 16' },
-  { file: 'test-cm-hallucination-smoothing.md', marker: '### 31.3 Cross-Group Constructor Wiring', phase: 'Phase 31' },
-  { file: 'test-cm-crud-part-1.md', marker: '### 20.4 Get Entry By ID — Details', phase: 'Phase 20' },
-  { file: 'test-cm-crud-part-2.md', marker: '### 20.8 Get Recent Entries — Filters', phase: 'Phase 20' },
-  { file: 'test-cm-crud-advanced-part-1.md', marker: '### 20.14 Soft-Delete Recovery, Archiving & Cursor Pagination', phase: 'Phase 20B' },
-  { file: 'test-cm-search-advanced-part-2.md', marker: '### 21.10 Keyset Pagination & Archiving in Search', phase: 'Phase 21B' },
-  { file: 'test-cm-error-matrix-part-1.md', marker: '### 29.2 Search Group — Empty Params & Type Mismatches', phase: 'Phase 29' },
-  { file: 'test-cm-error-matrix-part-2.md', marker: '### 29.5 Backup Group — Empty Params & Security', phase: 'Phase 29B' },
-  { file: 'test-cm-github-part-2.md', marker: '### 25.4', phase: 'Phase 25C' }
-];
-
-for (const splitInfo of cmSplits) {
-  const filePath = path.join(codemodeDir, splitInfo.file);
-  if (fs.existsSync(filePath)) {
-    const content = fs.readFileSync(filePath, 'utf8');
-    const sections = content.split(splitInfo.marker);
-    if (sections.length === 2) {
-      let part1 = sections[0].trim();
-      const matchCriteria = content.match(/## Success Criteria[\s\S]*/);
-      if (matchCriteria) {
-        part1 += '\n\n' + matchCriteria[0].replace(/- .*/g, '').trim() + '\n- See part 2 for remaining success criteria.\n';
-      }
-
-      let header = sections[0].substring(0, sections[0].indexOf('### '));
-      const part2 = header.replace(splitInfo.phase, `${splitInfo.phase} (Part 2)`).trim() + '\n\n' + splitInfo.marker + sections[1];
-      
-      const nameWithoutExt = splitInfo.file.replace('.md', '');
-      let outName1 = `${nameWithoutExt}-part-1.md`;
-      let outName2 = `${nameWithoutExt}-part-2.md`;
-      if (nameWithoutExt.includes('-part-1')) {
-         outName1 = nameWithoutExt.replace('-part-1', '-part-1a') + '.md';
-         outName2 = nameWithoutExt.replace('-part-1', '-part-1b') + '.md';
-      } else if (nameWithoutExt.includes('-part-2')) {
-         outName1 = nameWithoutExt.replace('-part-2', '-part-2a') + '.md';
-         outName2 = nameWithoutExt.replace('-part-2', '-part-2b') + '.md';
-      }
-      fs.writeFileSync(path.join(codemodeDir, outName1), part1);
-      fs.writeFileSync(path.join(codemodeDir, outName2), part2);
-      fs.unlinkSync(filePath);
-    }
-  }
-}
-
 const codemodeFiles = fs.readdirSync(codemodeDir).filter(f => f.endsWith('.md') && f !== 'README.md' && !f.startsWith('coordinator-workflow'));
 
 
@@ -587,9 +405,6 @@ for (const file of codemodeFiles) {
   fixedContent = fixedContent.replace(/const pNum = register\.projectNumber/g, "const pNum = register.project?.name");
 
 
-  // Fix parameter drift hallucinations
-  fixedContent = fixParameterHallucinations(fixedContent);
-
   // Inject boilerplate from prompt-template.md for codemode files
   const templatePath = path.join(__dirname, 'prompt-template.md');
   if (fs.existsSync(templatePath)) {
@@ -600,10 +415,20 @@ for (const file of codemodeFiles) {
 
   fixedContent = fixFormatting(fixedContent);
   
-  if (content !== fixedContent) {
-    fs.writeFileSync(filePath, fixedContent);
+  if (writeIfChanged(filePath, content, fixedContent)) {
     updated++;
   }
 }
 
-console.log(`Standardized ${updated} test prompt files based on tool-map.json.`);
+if (isCheckMode) {
+  if (driftedFiles.length > 0) {
+    console.error('Standardize check failed — drifted files:');
+    for (const df of driftedFiles) {
+      console.error(`  - ${df}`);
+    }
+    process.exit(1);
+  }
+  console.log('All test prompt files match standardize-prompts.mjs.');
+} else {
+  console.log(`Standardized ${updated} test prompt files based on tool-map.json.`);
+}

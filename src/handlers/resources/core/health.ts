@@ -1,6 +1,6 @@
 import { getAllToolNames } from '../../../filtering/tool-filter.js'
 import { ICON_HEALTH } from '../../../constants/icons.js'
-import { withPriority, ASSISTANT_FOCUSED } from '../../../utils/resource-annotations.js'
+import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../../utils/resource-annotations.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
 import { withResourceTokenMeta } from '../shared.js'
 // globalMetrics removed
@@ -98,6 +98,6 @@ export const healthResource: InternalResourceDef = {
         'Server health status including database, backups, vector index (real-time stats), and tool filter status',
     mimeType: 'application/json',
     icons: [ICON_HEALTH],
-    annotations: withPriority(0.9, ASSISTANT_FOCUSED),
+    annotations: withCacheHints(0, 'none', withPriority(0.9, ASSISTANT_FOCUSED)),
     handler: handleHealthResource,
 }

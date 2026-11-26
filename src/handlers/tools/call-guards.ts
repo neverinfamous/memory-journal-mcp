@@ -29,18 +29,20 @@ export function runWithProgressContext(
     config: ToolHandlerConfig,
     progress?: ProgressContext
 ): Promise<unknown> {
-    if (progress === undefined) return runTool()
     const existing = getRequestContext()
-    const needsProgress = existing?.progress !== progress
+    const needsProgress = progress !== undefined && existing?.progress !== progress
+    const needsHealing =
+        config.agentHealing === false && existing?.agentHealing !== false
     const needsRegistry =
         config.projectRegistry !== undefined &&
         (existing?.hasProjectRegistry !== true ||
             existing.projectRegistry !== config.projectRegistry)
-    if (!needsProgress && !needsRegistry) return runTool()
+    if (!needsProgress && !needsHealing && !needsRegistry) return runTool()
     return requestContextStorage.run(
         {
             ...(existing ?? {}),
             ...(needsProgress ? { progress } : {}),
+            ...(needsHealing ? { agentHealing: false } : {}),
             ...(needsRegistry
                 ? { hasProjectRegistry: true, projectRegistry: config.projectRegistry }
                 : {}),

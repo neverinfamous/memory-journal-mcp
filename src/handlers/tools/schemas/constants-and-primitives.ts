@@ -3,6 +3,11 @@
  */
 
 import { z } from 'zod'
+import { isRecord } from '../../../utils/type-guards.js'
+import {
+    FROM_ENTRY_ID_RELATIONSHIP_ERROR,
+    hasRelationshipSourceKey,
+} from './entry-constants.js'
 export {
     ENTRY_TYPES,
     SOURCE_FORMATS,
@@ -21,6 +26,8 @@ export {
     RELATIONSHIP_TARGET_KEYS,
     RELATIONSHIP_TYPE_KEYS,
     CAUSED_BY_RELATIONSHIP_ERROR,
+    FROM_ENTRY_ID_RELATIONSHIP_ERROR,
+    hasRelationshipSourceKey,
     relationshipTypeEnumError,
     pickRecordField,
     preprocessRelationshipItem,
@@ -33,6 +40,17 @@ export {
     TECHNICAL_NOTE_ALIASES,
     BUG_FIX_ALIASES,
 } from './entry-constants.js'
+
+/** Reject relationship items that pass `from_entry_id`/`source_id` without `targetId` (create_entry is always the source). */
+export function rejectRelationshipSourceOnlyKey(item: unknown, ctx: z.RefinementCtx): void {
+    if (isRecord(item) && item['targetId'] === undefined && hasRelationshipSourceKey(item)) {
+        ctx.addIssue({
+            code: 'custom',
+            path: ['targetId'],
+            message: FROM_ENTRY_ID_RELATIONSHIP_ERROR,
+        })
+    }
+}
 
 /**
  * Relaxed numeric schema for MCP SDK inputSchema registration.

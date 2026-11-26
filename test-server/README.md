@@ -9,9 +9,9 @@
 | [`standard/`](standard/README.md) | **Standard Modular Tests** — Directory containing modular test files across feature and stress-test tiers. See `standard/coordinator-workflow.md` for full list. | **Always start here** |
 | [`codemode/`](codemode/README.md) | **Code Mode Sandbox Tests** — Directory containing phase-aligned Code Mode test prompts. See `codemode/coordinator-workflow.md` for full list.                   | After standard tests  |
 | [`usability/`](usability/README.md) | **Usability & Hallucination Tests** — Directory containing organic testing prompts to explicitly trigger agent hallucinations. See `usability/coordinator-workflow.md` for full list. | After standard tests  |
-
 | `test-preflight.md` | **Pre-flight check** — validates tiered instructions, resources, and tool-filter alignment in 5 steps | Before any test pass |
 | [`tool-reference.md`](tool-reference.md) | **Tool Reference** — Categorized list of all tools across 11 groups + codemode | Reference |
+| [`prompts-reference.md`](prompts-reference.md) | **Prompts Reference** — All 32 built-in MCP prompts and their arguments | Reference |
 | [`code-map.md`](code-map.md) | **Source Code Map** — Directory tree, handler→tool mapping, type locations, error hierarchy, key constants, architecture patterns | When debugging source code or making changes |
 
 ## Automated Protocol & Transport Suites
@@ -27,7 +27,7 @@ These suites verify features that run at server startup or across transport/wiri
 | --- | --- | --- |
 | `tests/server/filter-instructions.test.ts` | Filter-aware instructions, `--codemode-internal-full-access`, and `memory://help` index across all 9 presets | Vitest |
 | `tests/handlers/tool-annotations.test.ts` | Full `108`-tool behavioral annotation hints, contradictions, and canonical allowlists | Vitest |
-| `pnpm run test:prompts` (`prompts.spec.ts` + `prompts-expanded.spec.ts`) | `prompts/list` + `prompts/get` for all 31 prompts (shape + error handling) | Playwright |
+| `pnpm run test:prompts` (`prompts.spec.ts` + `prompts-expanded.spec.ts`) | `prompts/list` + `prompts/get` for all 32 prompts (shape + error handling) | Playwright |
 | `pnpm test` & `pnpm run test:e2e` | Full Vitest + Playwright suite (schemas, CLI config dump/reload, subscriptions, progress, HTTP/stdio boundaries) | Vitest + Playwright |
 
 ### Quick Run

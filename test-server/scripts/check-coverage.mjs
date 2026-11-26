@@ -43,3 +43,6 @@ for (const [tool, files] of Object.entries(toolMap.toolMap)) {
     }
 }
 console.log('Tools missing usability test files:', usabilityMissing);
+if (missingInMap.length > 0 || missingInSSoT.length > 0 || usabilityMissing.length > 0) {
+    process.exit(1);
+}

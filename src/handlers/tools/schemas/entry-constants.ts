@@ -167,6 +167,38 @@ export const RELATIONSHIP_TYPE_KEYS = [
 export const CAUSED_BY_RELATIONSHIP_ERROR =
     "[ANTI-HALLUCINATION] 'caused_by' is not a canonical relationship type. Invert source/target with 'caused', or use 'resolved' / 'evolves_from' / 'blocked_by'."
 
+export const FROM_ENTRY_ID_RELATIONSHIP_ERROR =
+    "[ANTI-HALLUCINATION] 'from_entry_id' is not valid in create_entry.relationships — the newly created entry is always the source. Pass 'targetId' for the existing target entry."
+
+const RELATIONSHIP_SOURCE_KEYS = [
+    'from_entry_id',
+    'fromEntryId',
+    'source_id',
+    'sourceId',
+] as const
+
+export const RELATIONSHIP_TYPE_SYNONYMS: Readonly<Record<string, string>> = {
+    continues: 'evolves_from',
+    evolves: 'evolves_from',
+}
+
+/** Normalize common relationship type synonyms (preserving `'caused_by'` so targeted guidance fires). */
+export function normalizeRelationshipTypeInput(raw: string): string {
+    const normalized = raw
+        .trim()
+        .replace(/([a-z])([A-Z])/g, '$1_$2')
+        .toLowerCase()
+        .replace(/[\s-]+/g, '_')
+    return Object.hasOwn(RELATIONSHIP_TYPE_SYNONYMS, normalized)
+        ? (RELATIONSHIP_TYPE_SYNONYMS[normalized] ?? raw)
+        : raw
+}
+
+/** True when a relationship object includes a source-entry key (`from_entry_id` / `source_id`). */
+export function hasRelationshipSourceKey(relObj: Record<string, unknown>): boolean {
+    return RELATIONSHIP_SOURCE_KEYS.some((k) => relObj[k] !== undefined)
+}
+
 /**
  * Targeted Zod v4 enum error mapper for relationship type fields.
  * Returns a specific recovery hint for `'caused_by'` variants and falls back to Zod's default error otherwise.
@@ -216,9 +248,11 @@ export function preprocessRelationshipItem(item: unknown): unknown {
             }
         }
         const rawType = pickRecordField(relObj, RELATIONSHIP_TYPE_KEYS)
+        const normalizedType =
+            typeof rawType === 'string' ? normalizeRelationshipTypeInput(rawType) : rawType
         const rebuilt: Record<string, unknown> = {
             targetId,
-            relationType: rawType ?? 'references',
+            relationType: normalizedType ?? 'references',
         }
         const targetKeySet = new Set<string>(RELATIONSHIP_TARGET_KEYS)
         const typeKeySet = new Set<string>(RELATIONSHIP_TYPE_KEYS)

@@ -15,7 +15,7 @@ Team tools require `TEAM_DB_PATH` (`--team-db`) plus caller identity via `TEAM_A
 
 ## Available Tools
 
-- **Core**: `team_create_entry`, `team_get_entry_by_id`, `team_get_recent`, `team_list_tags`
+- **Core**: `team_create_entry`, `team_get_entry_by_id`, `team_get_recent` (supports `exclude_tags`), `team_list_tags`
 - **Search**: `team_search`, `team_search_by_date_range`, `team_list_deleted_entries`
 - **Admin**: `team_update_entry`, `team_delete_entry`, `team_restore_entry`, `team_merge_tags`, `team_batch_create_entries`, `team_batch_update_entries`, `team_batch_delete_entries`
 - **Analytics**: `team_get_statistics`, `team_get_cross_project_insights`, `team_get_collaboration_matrix`

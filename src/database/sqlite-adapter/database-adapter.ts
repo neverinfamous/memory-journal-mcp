@@ -75,7 +75,8 @@ export class DatabaseAdapter extends AdapterDelegates implements IDatabaseAdapte
         includeArchived?: boolean,
         workspaceId?: string,
         projectNumber?: number,
-        offset?: number
+        offset?: number,
+        excludeTags?: string[]
     ): { entries: JournalEntry[]; nextCursor?: string | undefined } {
         return this.entriesMgr.getRecentEntries(
             limit ?? 10,
@@ -85,7 +86,8 @@ export class DatabaseAdapter extends AdapterDelegates implements IDatabaseAdapte
             includeArchived,
             workspaceId,
             projectNumber,
-            offset
+            offset,
+            excludeTags
         )
     }
 

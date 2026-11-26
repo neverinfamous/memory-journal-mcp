@@ -17,6 +17,7 @@ import {
     StrictProjectNumberSchema,
     healAgentHallucinations,
     preprocessRelationshipItem,
+    rejectRelationshipSourceOnlyKey,
     relationshipTypeEnumError,
 } from '../../schemas.js'
 import {
@@ -90,14 +91,16 @@ export const TeamCreateEntrySchema = z.preprocess(
                 .array(
                     z.preprocess(
                         preprocessRelationshipItem,
-                        z.object({
-                            targetId: z.number().int().positive(),
-                            relationType: z
-                                .enum(TEAM_RELATION_TYPES, { error: relationshipTypeEnumError })
-                                .optional()
-                                .default('references'),
-                            description: z.string().max(2000).optional(),
-                        }).strict()
+                        z.unknown().superRefine(rejectRelationshipSourceOnlyKey).pipe(
+                            z.object({
+                                targetId: z.number().int().positive(),
+                                relationType: z
+                                    .enum(TEAM_RELATION_TYPES, { error: relationshipTypeEnumError })
+                                    .optional()
+                                    .default('references'),
+                                description: z.string().max(2000).optional(),
+                            }).strict()
+                        )
                     )
                 )
                 .max(100)
@@ -258,11 +261,13 @@ export const TeamCreateEntrySchemaMcp = z.preprocess(
                 .array(
                     z.preprocess(
                         preprocessRelationshipItem,
-                        z.object({
-                            targetId: relaxedNumber(),
-                            relationType: z.string().optional().default('references'),
-                            description: z.string().max(2000).optional(),
-                        })
+                        z.unknown().superRefine(rejectRelationshipSourceOnlyKey).pipe(
+                            z.object({
+                                targetId: relaxedNumber(),
+                                relationType: z.string().optional().default('references'),
+                                description: z.string().max(2000).optional(),
+                            })
+                        )
                     )
                 )
                 .optional()
@@ -285,6 +290,7 @@ export const TeamGetRecentSchema = z.preprocess(
             workspace_id: z.string().max(255).optional(),
             sort_by: z.enum(['timestamp', 'importance', 'blended']).optional().default('timestamp').describe(SORT_BY_DESC),
             include_archived: z.boolean().optional().default(false),
+            exclude_tags: z.array(z.string().max(100)).max(50).optional(),
         })
         .strict()
         .superRefine((data, ctx) => {
@@ -309,6 +315,7 @@ export const TeamGetRecentSchemaMcp = z.preprocess(
         workspace_id: z.string().optional().describe(WORKSPACE_DESC),
         sort_by: z.string().optional().default('timestamp').describe(SORT_BY_DESC),
         include_archived: z.boolean().optional().default(false).describe('Include archived entries in results'),
+        exclude_tags: z.array(z.string().max(100)).max(50).optional().describe('Exclude entries having any of these tags'),
     })
 )
 

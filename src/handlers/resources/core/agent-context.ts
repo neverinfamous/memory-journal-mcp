@@ -16,7 +16,7 @@ import {
     type ResourceContext,
     type ResourceResult,
 } from '../shared.js'
-import { withPriority, ASSISTANT_FOCUSED } from '../../../utils/resource-annotations.js'
+import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../../utils/resource-annotations.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
 import { previewLabelText, resolveToolHintName } from './briefing/graph-pivots-section.js'
 import { fenceUntrustedList, sanitizeDisplayIdentifier } from '../fencing-helpers.js'
@@ -250,7 +250,7 @@ export function getAgentContextResource(): InternalResourceDef {
             'Lightweight context for mid-thread agent reorientation. Returns project number, workspace ID, and session rules. Append ?session_id=<conversation-id> to list entries written this session, or ?pin_session=false to inspect without re-pinning.',
         mimeType: 'text/yaml',
         icons: [ICON_BRIEFING],
-        annotations: withPriority(1.0, ASSISTANT_FOCUSED),
+        annotations: withCacheHints(0, 'none', withPriority(1.0, ASSISTANT_FOCUSED)),
         handler: handleAgentContextResource,
     }
 }

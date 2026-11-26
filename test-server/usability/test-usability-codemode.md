@@ -2,7 +2,7 @@
 
 > **This test is optimized for an autonomous agent.**
 
-This prompt instructs you to organically test the structural boundaries, data integrity, and hallucination vectors of Codemode operations using direct tool calls. The goal is to explicitly fuzz data schemas and permanently harden the codebase against destructive agent behavior.
+This prompt instructs you to organically test the structural boundaries, data integrity, and hallucination vectors of Codemode operations using Code Mode (`mj_execute_code`). The goal is to explicitly fuzz data schemas and permanently harden the codebase against destructive agent behavior.
 
 ## 1. Fuzz Phase
 

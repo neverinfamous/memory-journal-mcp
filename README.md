@@ -532,9 +532,9 @@ For production deployments, enable OAuth 2.1 authentication on the HTTP transpor
 | Scope   | Tool Groups                                                                                                                                                    |
 | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `read`  | `core (read-only), search, analytics, relationships (visualize_relationships), io (export_entries), git`                                                       |
-| `write` | `github (+ all read groups and create_entry / link_entries / mark_anchors_stale / import_external / import_markdown / export_markdown)` |
+| `write` | `github (+ all read groups and create_entry / link_entries / mark_anchors_stale / check_entry_staleness / import_external / import_markdown / export_markdown)` |
 | `team`  | `team (dedicated team collaboration scope; combine with read/write for personal journal access)`                                                               |
-| `audit` | `memory://audit resource access (included in admin/full; search_audit_log requires admin or full)`                                                             |
+| `audit` | `memory://audit resource access and search_audit_log (included in admin/full)`                                                                               |
 | `admin` | `admin, backup, codemode (+ all read/write/team/audit groups)`                                                                                                 |
 | `full`  | `Unrestricted access to all operations`                                                                                                                        |
 

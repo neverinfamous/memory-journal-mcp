@@ -3,6 +3,8 @@ import { getTools } from '../tools/index.js'
 import { getRuntimeWrapperConfig } from '../tools/tool-cache-helpers.js'
 import { TOOL_GROUPS } from '../../filtering/tool-constants.js'
 import { getAllToolNames, isToolVisibleForFilter } from '../../filtering/tool-filter.js'
+import { ICON_TOOLS_CATALOG } from '../../constants/icons.js'
+import { ASSISTANT_FOCUSED, withCacheHints, withPriority } from '../../utils/resource-annotations.js'
 
 const CANONICAL_TOOL_NAMES = new Set(getAllToolNames())
 const TOOL_GROUP_BY_NAME: ReadonlyMap<string, string> = (() => {
@@ -21,16 +23,8 @@ export function getToolsCatalogResourceDefinitions(): InternalResourceDef[] {
             title: 'Tools Catalog',
             description: 'Discover all available tools and their current enabled/disabled state.',
             mimeType: 'text/markdown',
-            icons: [
-                {
-                    src: 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZmlsbD0iY3VycmVudENvbG9yIiBkPSJNMjIuNyAxNC4zTDIxLjcgMTUuM0wxOS43IDEzLjNMMjAuNyAxMi4zQzIwLjggMTIuMiAyMC45IDEyLjEgMjEuMSAxMi4xQzIxLjIgMTIuMSAyMS40IDEyLjIgMjEuNSAxMi4zTDIyLjggMTMuNkMyMi45IDEzLjggMjIuOSAxNC4xIDIyLjcgMTQuM00xMyAxOS45VjIySDE1LjFMMjEuMiAxNS45TDE5LjIgMTMuOUwxMyAxOS45TTExLjYgMTQuM0wxMi41IDEzLjRCOC4xIDlMNy4yIDkuOUM2LjggMTAuMyA2LjggMTAuOSA3LjIgMTEuM0wxMC4yIDE0LjNDMTAuNiAxNC43IDExLjIgMTQuNyAxMS42IDE0LjNNMTUuNCA3LjVMMTQuNSA4LjRMMTAuMSA0TDExIDMuMUMxMS40IDIuNyAxMiAyLjcgMTIuNCAzLjFMMTUuNCA2LjFDMTUuOCA2LjUgMTUuOCA3LjEgMTUuNCA3LjVNOCA2QzggNC45IDcuMSA0IDYgNFM0IDQuOSA0IDZTNC45IDggNiA4IDggNy4xIDggNk02IDFDOC44IDEgMTEgMy4yIDExIDZTMi44IDExIDYgMTEgMSA4LjggMSA2IDMuMiAxIDYgMU01IDVIN1Y3SDVWNU0yMCAyQzIxLjEgMiAyMiAyLjkgMjIgNFMyMS4xIDYgMjAgNiAxOCA1LjEgMTggNCAxOC45IDIgMjAgMk0yMCAxQzE4LjMgMSAxNyAyLjMgMTcgNFMxOC4zIDcgMjAgNyAyMyA1LjcgMjMgNCAyMS43IDEgMjAgMU0xOSAzSDIxVjVIMTlWM1oiLz48L3N2Zz4=',
-                    mimeType: 'image/svg+xml',
-                },
-            ],
-            annotations: {
-                audience: ['assistant'],
-                priority: 0.8,
-            },
+            icons: [ICON_TOOLS_CATALOG],
+            annotations: withCacheHints(300_000, 'session', withPriority(0.8, ASSISTANT_FOCUSED)),
             handler: (_uri: string, context: ResourceContext) => {
                 const { db, vectorManager, github, teamDb, filterConfig } = context
 

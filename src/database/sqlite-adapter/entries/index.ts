@@ -180,12 +180,42 @@ export class EntriesManager {
         return deleteEntries(this.sharedContext, ids, permanent, workspaceId)
     }
 
-    getRecentEntries(limit = 10, isPersonal?: boolean, sortBy?: SortBy, cursor?: string, includeArchived?: boolean, workspaceId?: string, projectNumber?: number, offset?: number): { entries: JournalEntry[]; nextCursor?: string | undefined } {
+    getRecentEntries(
+        limit = 10,
+        isPersonal?: boolean,
+        sortBy?: SortBy,
+        cursor?: string,
+        includeArchived?: boolean,
+        workspaceId?: string,
+        projectNumber?: number,
+        offset?: number,
+        excludeTags?: string[]
+    ): { entries: JournalEntry[]; nextCursor?: string | undefined } {
         if (isPersonal !== undefined) {
-            return searchEntries(this.sharedContext, '', { limit, isPersonal, sortBy, cursor, includeArchived, workspaceId, projectNumber, offset })
+            return searchEntries(this.sharedContext, '', {
+                limit,
+                isPersonal,
+                sortBy,
+                cursor,
+                includeArchived,
+                workspaceId,
+                projectNumber,
+                offset,
+                excludeTags,
+            })
         }
         const recentSortBy: SortBy = sortBy === 'blended' ? 'importance' : (sortBy ?? 'timestamp')
-        return getRecentEntriesQuery(this.sharedContext, limit, recentSortBy, cursor, includeArchived, workspaceId, projectNumber, offset)
+        return getRecentEntriesQuery(
+            this.sharedContext,
+            limit,
+            recentSortBy,
+            cursor,
+            includeArchived,
+            workspaceId,
+            projectNumber,
+            offset,
+            excludeTags
+        )
     }
 
     getEntriesPage(

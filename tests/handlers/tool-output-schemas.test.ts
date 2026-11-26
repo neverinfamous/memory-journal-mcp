@@ -6,7 +6,7 @@
  * is properly wired.
  */
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { getTools } from '../../src/handlers/tools/index.js'
 import { DatabaseAdapterFactory } from '../../src/database/adapter-factory.js'
 import { ErrorFieldsMixin } from '../../src/handlers/tools/error-fields-mixin.js'
@@ -22,17 +22,26 @@ import type { z } from 'zod'
 const OUTPUT_SCHEMA_EXCLUSIONS = new Set(['mj_execute_code'])
 
 describe('Tool Output Schemas Invariant', () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-invariant-'))
-    const dbPath = path.join(tmpDir, 'test-schemas.db')
-
+    let tmpDir: string
     let tools: ReturnType<typeof getTools>
 
-    it('should load all tools', async () => {
+    beforeAll(async () => {
+        tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-invariant-'))
+        const dbPath = path.join(tmpDir, 'test-schemas.db')
         const db = await DatabaseAdapterFactory.create(dbPath)
         await db.initialize()
         tools = getTools(db, null)
-        expect(tools.length).toBeGreaterThan(0)
         db.close()
+    })
+
+    afterAll(() => {
+        if (tmpDir !== undefined) {
+            fs.rmSync(tmpDir, { recursive: true, force: true })
+        }
+    })
+
+    it('should load all tools', () => {
+        expect(tools.length).toBeGreaterThan(0)
     })
 
     it('every tool (except known exclusions) must have an outputSchema', () => {
@@ -102,15 +111,6 @@ describe('Tool Output Schemas Invariant', () => {
                     `Tool "${tool.name}" outputSchema missing ErrorFieldsMixin field: ${key}`
                 ).toBe(true)
             }
-        }
-    })
-
-    // Cleanup
-    it('cleanup', () => {
-        try {
-            fs.rmSync(tmpDir, { recursive: true })
-        } catch {
-            // Best-effort cleanup
         }
     })
 })

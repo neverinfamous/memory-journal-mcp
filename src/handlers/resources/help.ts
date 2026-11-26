@@ -11,7 +11,7 @@
 
 import { ICON_BRIEFING } from '../../constants/icons.js'
 import { HELP_CONTENT } from '../../constants/server-instructions.js'
-import { ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
+import { ASSISTANT_FOCUSED, withCacheHints } from '../../utils/resource-annotations.js'
 import { logger } from '../../utils/logger.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
@@ -246,7 +246,7 @@ export function getHelpResourceDefinitions(): InternalResourceDef[] {
                 'Lists all tool groups with tool counts and descriptions. Read memory://help/{group} for per-tool details.',
             mimeType: 'application/json',
             icons: [ICON_BRIEFING],
-            annotations: ASSISTANT_FOCUSED,
+            annotations: withCacheHints(300_000, 'session', ASSISTANT_FOCUSED),
             handler: handleHelpRootResource,
         },
         {
@@ -257,7 +257,7 @@ export function getHelpResourceDefinitions(): InternalResourceDef[] {
                 'Detailed tool reference for a specific group with parameters and annotations.',
             mimeType: 'application/json',
             icons: [ICON_BRIEFING],
-            annotations: ASSISTANT_FOCUSED,
+            annotations: withCacheHints(300_000, 'session', ASSISTANT_FOCUSED),
             handler: handleHelpGroupResource,
         },
     ]

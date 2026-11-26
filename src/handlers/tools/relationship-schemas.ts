@@ -36,7 +36,7 @@ function normalizeLinkRelationship(raw: string): string {
     if (raw === 'resolves') return 'resolved'
     if (raw === 'relates_to') return 'references'
     if (raw === 'depends_on') return 'blocked_by'
-    if (raw === 'builds_on') return 'evolves_from'
+    if (raw === 'builds_on' || raw === 'continues' || raw === 'evolves') return 'evolves_from'
     return raw
 }
 

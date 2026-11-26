@@ -264,7 +264,9 @@ export function wireCrossGroupAliasesHelper(ctx: CrossGroupAliasesContext): void
     }
     if (ctx.backup['restoreBackup']) ctx.admin['restoreBackup'] = ctx.backup['restoreBackup']
     if (ctx.analytics['getStatistics']) {
+        ctx.core['getStatistics'] = ctx.analytics['getStatistics']
         ctx.core['count'] = ctx.analytics['getStatistics']
+        ctx.admin['getStatistics'] = ctx.analytics['getStatistics']
         ctx.admin['analyze'] = ctx.analytics['getStatistics']
     }
     if (ctx.core['getEntryById']) ctx.core['exists'] = ctx.core['getEntryById']
