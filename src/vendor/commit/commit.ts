@@ -171,7 +171,8 @@ function ensureStagedFiles(
   precomputedCheckedNotStaged?: ReadonlySet<string>,
   resolvedGitDirArg?: string | null,
   repoRootArg?: string,
-  knownPathInfo?: KnownAddPathInfo
+  knownPathInfo?: KnownAddPathInfo,
+  addTargetsRepoRootArg?: boolean
 ): string[] {
   const resolvedGitDir = resolvedGitDirArg !== undefined ? resolvedGitDirArg : resolveGitDir(cwd);
   const repoRoot = repoRootArg ?? resolveRepoRootForGuard(cwd, resolvedGitDir);
@@ -187,7 +188,8 @@ function ensureStagedFiles(
   let status: string;
   try {
     const statusArgs = ['status', '-z'];
-    if (filesToAdd && filesToAdd.length > 0 && !anyPathTargetsDir(cwd, filesToAdd, repoRoot)) {
+    const targetsRoot = addTargetsRepoRootArg ?? (filesToAdd !== undefined && filesToAdd.length > 0 && anyPathTargetsDir(cwd, filesToAdd, repoRoot));
+    if (filesToAdd && filesToAdd.length > 0 && !targetsRoot) {
       statusArgs.push('-uno', '--', ...filesToAdd);
     }
     status = execFileSync('git', statusArgs, { encoding: 'utf-8', cwd, windowsHide: true });
@@ -236,14 +238,16 @@ function executeCommit(
   body: string,
   cwd?: string,
   onlyFiles?: string[],
-  repoRoot?: string
+  repoRoot?: string,
+  addTargetsRepoRootArg?: boolean
 ): string {
   const { dirPath: msgDir, filePath: msgFile } = createPrivateTempFile(COMMIT_MSG_PREFIX, 'commit-msg.txt', `${header}${body}`);
   try {
     const commitArgs = ['commit', '-q', '-F', msgFile];
     const absCwd = path.resolve(cwd ?? process.cwd());
     const isolationRoot = repoRoot ?? absCwd;
-    if (onlyFiles && onlyFiles.length > 0 && !anyPathTargetsDir(absCwd, onlyFiles, isolationRoot)) {
+    const targetsRoot = addTargetsRepoRootArg ?? (onlyFiles !== undefined && onlyFiles.length > 0 && anyPathTargetsDir(absCwd, onlyFiles, isolationRoot));
+    if (onlyFiles && onlyFiles.length > 0 && !targetsRoot) {
       commitArgs.push('--only', '--', ...onlyFiles);
     }
     execFileSync('git', commitArgs, { stdio: 'inherit', cwd, windowsHide: true });
@@ -399,10 +403,13 @@ export async function main(rawArgv?: readonly string[]): Promise<void> {
     const firstLine = (args.msg.trim().split('\n')[0] ?? '').trim();
     const type = firstLine.match(CONVENTIONAL_COMMIT_REGEX)?.[1] ?? 'chore';
     const historyContent = resolveHistoryContent(args, cwd);
-    const stagedFiles = ensureStagedFiles(cwd, args.add, knownStagedDeletions, checkedNotStagedDeletions, resolvedGitDir, repoRoot, knownPathInfo);
+    const addTargetsRepoRoot = args.add !== undefined && args.add.length > 0 ? anyPathTargetsDir(cwd, args.add, repoRoot) : false;
+    const stagedFiles = ensureStagedFiles(
+      cwd, args.add, knownStagedDeletions, checkedNotStagedDeletions, resolvedGitDir, repoRoot, knownPathInfo, addTargetsRepoRoot
+    );
     const resolvedJournalTarget = args.journal ? resolveJournalTarget(cwd, args['journal-project']) : undefined;
     const body = generateHistoryEntry(args, type, historyContent, cwd, resolvedJournalTarget);
-    const sha = executeCommit(args.msg, body, cwd, args.add, repoRoot);
+    const sha = executeCommit(args.msg, body, cwd, args.add, repoRoot, addTargetsRepoRoot);
     await createJournalEntry(sha, args.msg, args, historyContent, cwd, getErrorMessage, stagedFiles.length > 0 ? stagedFiles : undefined, resolvedJournalTarget);
   } catch (error) {
     if (error instanceof Error && error.stack) console.error(redactSensitiveText(error.stack));

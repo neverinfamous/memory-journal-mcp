@@ -28,6 +28,8 @@ interface StreamState {
   truncated: boolean;
 }
 
+const EMPTY_WRITABLES: Writable[] = [];
+
 export class StreamManager {
   private state = {
     out: { ansiBuffer: '', lineBuffer: '', lineDirty: false, flushedResolved: '', length: 0, truncated: false } as StreamState,
@@ -261,28 +263,28 @@ export class StreamManager {
   }
 
   public writeData(isErr: boolean, str: string, outFileName?: string, errFileName?: string): Writable[] {
-    const streamsToDrain: Writable[] = [];
-    if (!str) return streamsToDrain;
+    if (!str) return EMPTY_WRITABLES;
+    let streamsToDrain: Writable[] | null = null;
 
     const targetStream = isErr ? this.errStream : this.outStream;
     const stdStream = isErr ? process.stderr : process.stdout;
 
     if (targetStream && !targetStream.destroyed && !targetStream.writableEnded) {
       const canWrite = targetStream.write(str);
-      if (!canWrite) streamsToDrain.push(targetStream);
+      if (!canWrite) (streamsToDrain ??= []).push(targetStream);
     }
 
     if (this.truncateOutputLength === undefined || this.truncateOutputLength <= 0) {
        if (!targetStream && !this.isJson && stdStream instanceof Writable && !stdStream.destroyed) {
          const canWriteStd = stdStream.write(str);
-         if (!canWriteStd) streamsToDrain.push(stdStream);
+         if (!canWriteStd) (streamsToDrain ??= []).push(stdStream);
        }
-       return streamsToDrain;
+       return streamsToDrain ?? EMPTY_WRITABLES;
     }
     
     const s = this.getState(isErr);
 
-    if (s.truncated) return streamsToDrain;
+    if (s.truncated) return streamsToDrain ?? EMPTY_WRITABLES;
 
     if (s.length > this.truncateOutputLength) {
        const overage = s.length - this.truncateOutputLength;
@@ -295,17 +297,17 @@ export class StreamManager {
        
        if (!targetStream && !this.isJson && stdStream instanceof Writable && !stdStream.destroyed) {
          const canWriteStd = stdStream.write(toWrite + truncMsg);
-         if (!canWriteStd) streamsToDrain.push(stdStream);
+         if (!canWriteStd) (streamsToDrain ??= []).push(stdStream);
        }
        s.truncated = true;
     } else {
        if (!targetStream && !this.isJson && stdStream instanceof Writable && !stdStream.destroyed) {
          const canWriteStd = stdStream.write(str);
-         if (!canWriteStd) streamsToDrain.push(stdStream);
+         if (!canWriteStd) (streamsToDrain ??= []).push(stdStream);
        }
     }
 
-    return streamsToDrain;
+    return streamsToDrain ?? EMPTY_WRITABLES;
   }
 
   public addLength(isErr: boolean, length: number): void {

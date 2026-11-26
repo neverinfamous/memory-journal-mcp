@@ -320,12 +320,11 @@ export function cloudCliInterceptor({ cmdBasename, args, envOverrides, payload }
       envOverrides['GH_PAGER'] = '';
       if (ghPre.hasWeb) exitBlocked(`'gh ... --web/-w' attempts to open a browser window and will hang indefinitely. Blocking execution.`);
       const apiHealed = ghPosArgs[0] === 'api' && healFragmentedGhApiPlaceholders(safeArgs, syncArgs);
+      const activePosArgs = apiHealed ? collectCliSubcommands(safeArgs, GH_VALUE_FLAGS) : ghPosArgs;
       const jsonNorm = (ghPre.sawJson || ghPre.sawJq)
-        ? normalizeGhJsonAndJqArgs(safeArgs, syncArgs, apiHealed ? undefined : ghPosArgs, apiHealed ? undefined : ghPre.ddIdx)
-        : { spliced: false, sawJson: false };
-      const activePosArgs = (apiHealed || jsonNorm.spliced) ? collectCliSubcommands(safeArgs, GH_VALUE_FLAGS) : ghPosArgs;
-      const activeDdIdx = (apiHealed || jsonNorm.spliced) ? undefined : ghPre.ddIdx;
-      handleGhCommandGuards(safeArgs, activePosArgs, payload.stdin, syncArgs, jsonNorm.sawJson, activeDdIdx);
+        ? normalizeGhJsonAndJqArgs(safeArgs, syncArgs, activePosArgs, apiHealed ? undefined : ghPre.ddIdx)
+        : { spliced: false, sawJson: false, nextDdIdx: ghPre.ddIdx };
+      handleGhCommandGuards(safeArgs, activePosArgs, payload.stdin, syncArgs, jsonNorm.sawJson, jsonNorm.nextDdIdx);
     }
     return;
   }

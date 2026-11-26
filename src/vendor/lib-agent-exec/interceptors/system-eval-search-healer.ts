@@ -98,16 +98,16 @@ function extractEvalSearchPositionals(tokens: readonly string[], isRg: boolean):
   return { nonFlagTokens, hasPatternFlag, hasRecursiveFlag };
 }
 
-function resolveEvalSearchCwd(payload: EvalPayload, baseCwd?: string): string | undefined {
+function resolveEvalSearchCwd(payload: EvalPayload, baseCwd?: string | (() => string)): string | undefined {
   if (payload.cwd !== undefined && payload.cwd.length > 0 && !payload.cwd.startsWith('/') && !payload.cwd.startsWith('~')) {
     return payload.cwd;
   }
-  return baseCwd;
+  return typeof baseCwd === 'function' ? baseCwd() : baseCwd;
 }
 
 export function healEvalGrepSegment(
   payload: EvalPayload,
-  baseCwd?: string,
+  baseCwd?: string | (() => string),
   getSplit: (code: string) => { firstSegment: string; remainder: string } = splitFirstShellSegment,
 ): void {
   const { firstSegment, remainder } = getSplit(payload.code);
@@ -150,7 +150,7 @@ export function healEvalGrepSegment(
 
 export function healEvalRgSegment(
   payload: EvalPayload,
-  baseCwd?: string,
+  baseCwd?: string | (() => string),
   getSplit: (code: string) => { firstSegment: string; remainder: string } = splitFirstShellSegment,
 ): void {
   const { firstSegment, remainder } = getSplit(payload.code);

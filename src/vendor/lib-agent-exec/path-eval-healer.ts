@@ -123,6 +123,20 @@ const SEARCH_EVAL_VALUE_FLAGS: ReadonlySet<string> = new Set([
 ]);
 const SEARCH_EVAL_PATTERN_FLAGS: ReadonlySet<string> = new Set(['-e', '--regexp', '-f', '--file']);
 
+function healTokensInPlace(tokens: string[], step: (token: string) => string | null): boolean {
+  let modified = false;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token === undefined) continue;
+    const healed = step(token);
+    if (healed !== null) {
+      tokens[i] = healed;
+      modified = true;
+    }
+  }
+  return modified;
+}
+
 function healInspectionMatch(fullMatch: string, cmdWord: string, restArgs: string, offset: number, spans: NonCodeSpans, cwd: string, target: HealTarget | undefined, deferredLogs?: string[], cache?: PathProbeCache): string {
   if (isIndexInSpans(spans, offset)) return fullMatch;
   const prefixWs = LEADING_WS_RE.exec(fullMatch)?.[0] ?? '';
@@ -131,25 +145,21 @@ function healInspectionMatch(fullMatch: string, cmdWord: string, restArgs: strin
   const isMutatingTool = MUTATING_FILE_TOOLS.has(lower);
   const valueFlags = Object.hasOwn(FILE_TOOL_VALUE_FLAGS, lower) ? FILE_TOOL_VALUE_FLAGS[lower] : undefined;
   const tokens = restArgs.match(TOKEN_RE) ?? [];
-  let modified = false;
   let sawRedirect = false;
   let skipNext = false;
-  const healedTokens = tokens.map((token) => {
+  const modified = healTokensInPlace(tokens, (token) => {
     const trimmed = token.trim();
-    if (trimmed.length === 0 || sawRedirect) return token;
-    if (isShellRedirectToken(trimmed)) { sawRedirect = true; return token; }
-    if (skipNext) { skipNext = false; return token; }
+    if (trimmed.length === 0 || sawRedirect) return null;
+    if (isShellRedirectToken(trimmed)) { sawRedirect = true; return null; }
+    if (skipNext) { skipNext = false; return null; }
     if (trimmed.startsWith('-')) {
       const flagKey = trimmed.split('=')[0] ?? trimmed;
       if (!trimmed.includes('=') && valueFlags !== undefined && valueFlags.has(flagKey)) skipNext = true;
-      return token;
+      return null;
     }
-    const healed = healFileToolToken(token, isDirTool, isMutatingTool, cmdWord, cwd, target, deferredLogs, cache);
-    if (healed === null) return token;
-    modified = true;
-    return healed;
+    return healFileToolToken(token, isDirTool, isMutatingTool, cmdWord, cwd, target, deferredLogs, cache);
   });
-  return modified ? `${prefixWs}${cmdWord}${healedTokens.join('')}` : fullMatch;
+  return modified ? `${prefixWs}${cmdWord}${tokens.join('')}` : fullMatch;
 }
 
 const FILE_INSPECTION_RE = /(?:^|(?<=[;&|\n]))[ \t]*(cat|head|tail|wc|ls|dir|rm|cp|mv|touch|mkdir|chmod|diff)\b([^;&|\n#]*)/gi;
@@ -222,14 +232,8 @@ function healEvalSearchTools(code: string, cwd: string, target: HealTarget | und
     const tokens = restArgs.match(TOKEN_RE) ?? [];
     const cmdBase = cmdWord.toLowerCase();
     const state = { seenDoubleDash: false, skipNext: false, hasPatternFlag: false, posCount: 0, sawRedirect: false };
-    let modified = false;
-    const healedTokens = tokens.map((token) => {
-      const healed = healSearchToken(token, state, cmdBase, cwd, target, deferredLogs, cache);
-      if (healed === null) return token;
-      modified = true;
-      return healed;
-    });
-    return modified ? `${prefixWs}${cmdWord}${healedTokens.join('')}` : fullMatch;
+    const modified = healTokensInPlace(tokens, (token) => healSearchToken(token, state, cmdBase, cwd, target, deferredLogs, cache));
+    return modified ? `${prefixWs}${cmdWord}${tokens.join('')}` : fullMatch;
   });
 }
 
@@ -363,14 +367,8 @@ function healEvalRunners(code: string, cwd: string, target: HealTarget | undefin
     const prefixWs = LEADING_WS_RE.exec(fullMatch)?.[0] ?? '';
     const tokens = restArgs.match(TOKEN_RE) ?? [];
     const state = { sawRedirect: false, skipNext: false, aborted: false, sawScript: false };
-    let modified = false;
-    const healedTokens = tokens.map((token) => {
-      const healed = stepRunnerToken(token, state, runnerCmd, cwd, target, deferredLogs, cache);
-      if (healed === null) return token;
-      modified = true;
-      return healed;
-    });
-    return modified ? `${prefixWs}${runnerCmd}${healedTokens.join('')}` : fullMatch;
+    const modified = healTokensInPlace(tokens, (token) => stepRunnerToken(token, state, runnerCmd, cwd, target, deferredLogs, cache));
+    return modified ? `${prefixWs}${runnerCmd}${tokens.join('')}` : fullMatch;
   });
 }
 

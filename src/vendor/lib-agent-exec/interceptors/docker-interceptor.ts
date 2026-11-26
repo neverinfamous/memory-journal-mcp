@@ -102,8 +102,9 @@ const WATCH_CLUSTER_EQ_RE = /^(-[dVw]+)w=(.*)$/;
 const SHORT_W_EQ_FALSY_RE = /^-w=(?:false|0)$/i;
 const DETACH_SHORT_RE = /^-[a-zA-Z]*d[a-zA-Z]*$/;
 
-function stripFollowFromLogsArgs(args: string[], startIdx: number, endIdx: number): boolean {
+function stripFollowFromLogsArgs(args: string[], startIdx: number, endIdx: number): { stripped: boolean; removedCount: number } {
   let stripped = false;
+  let removedCount = 0;
   for (let i = endIdx - 1; i >= startIdx; i--) {
     const a = args[i];
     if (a === undefined) continue;
@@ -111,22 +112,23 @@ function stripFollowFromLogsArgs(args: string[], startIdx: number, endIdx: numbe
     if (a === '-f' || a === '--follow' || (low.startsWith('--follow=') && low !== '--follow=false' && a !== '--follow=0') || (a.startsWith('-f=') && low !== '-f=false' && a !== '-f=0')) {
       args.splice(i, 1);
       stripped = true;
+      removedCount++;
     } else if (SHORT_FOLLOW_CLUSTER_RE.test(a)) {
       const rest = a.replaceAll('f', '');
-      if (rest === '-') args.splice(i, 1);
+      if (rest === '-') { args.splice(i, 1); removedCount++; }
       else args[i] = rest;
       stripped = true;
     } else {
       const m = SHORT_FOLLOW_EQ_RE.exec(a);
       if (m !== null && !FALSY_BOOL_VAL_RE.test(m[2] ?? '')) {
         const rest = (m[1] ?? '').replaceAll('f', '');
-        if (rest === '-') args.splice(i, 1);
+        if (rest === '-') { args.splice(i, 1); removedCount++; }
         else args[i] = rest;
         stripped = true;
       }
     }
   }
-  return stripped;
+  return { stripped, removedCount };
 }
 
 function handleDockerLogsCmd(cmdBasename: string, args: string[], ctx: ExecutionContext, resolvedLogsIdx?: number): void {
@@ -134,12 +136,12 @@ function handleDockerLogsCmd(cmdBasename: string, args: string[], ctx: Execution
   const startIdx = logsIdx !== -1 ? logsIdx + 1 : 0;
   const ddIdx = args.indexOf('--', startIdx);
   const endIdx = ddIdx === -1 ? args.length : ddIdx;
-  const strippedFollow = stripFollowFromLogsArgs(args, startIdx, endIdx);
+  const { stripped: strippedFollow, removedCount } = stripFollowFromLogsArgs(args, startIdx, endIdx);
   if (strippedFollow) {
     if (ctx.payload.type === 'command') ctx.payload.args = args;
     console.error(`\n   🛠️ AUTONOMOUS HEALING: '${cmdBasename} logs -f' runs indefinitely and will cause a timeout. Automatically stripping '-f / --follow' flag... (Frictionless Recovery)`);
   }
-  const postLogsEnd = strippedFollow ? (args.indexOf('--', startIdx) === -1 ? args.length : args.indexOf('--', startIdx)) : endIdx;
+  const postLogsEnd = endIdx - removedCount;
   let hasTailOrLimit = false;
   for (let i = startIdx; i < postLogsEnd; i++) {
     const a = args[i] ?? '';

@@ -100,7 +100,11 @@ function parseClauseHeads(stripped: string): Array<{ head: string; argCount: num
     const rawHead = parts[idx];
     if (rawHead === undefined || rawHead.length === 0) continue;
     const head = rawHead.replace(CLAUSE_PATH_DIR_RE, '');
-    results.push({ head, argCount: parts.slice(idx + 1).filter(t => !t.startsWith('-') && !CLAUSE_REDIR_RE.test(t)).length });
+    let argCount = 0;
+    if (head === 'cat' || head === 'cat.exe') {
+      for (let j = idx + 1; j < parts.length; j++) { const t = parts[j] ?? ''; if (!t.startsWith('-') && !CLAUSE_REDIR_RE.test(t)) argCount++; }
+    }
+    results.push({ head, argCount });
   }
   return results;
 }
@@ -169,16 +173,15 @@ function rewriteEmbeddedShellTargetToWsl(
   if (payload.target === 'wsl2') return;
   const stripped = getUnquoted(innerCmdStr).toLowerCase();
   const clauses = parseClauseHeads(stripped);
-  const heads = clauses.map(c => c.head);
   const isPwshOrigin = STRUCTURAL_PWSH_SET.has(originalCmd.toLowerCase());
 
   const networkHeads = isPwshOrigin ? NETWORK_HEADS_BASE : NETWORK_HEADS_WIN;
-  if (heads.some(t => networkHeads.has(t))) {
+  if (clauses.some(c => networkHeads.has(c.head))) {
     switchEmbeddedShellToWsl(ctx, originalCmd, inlineFlag, innerCmdStr, 'Network request command in shell string detected.', args);
     return;
   }
   const searchHeads = isPwshOrigin ? SEARCH_HEADS_BASE : SEARCH_HEADS_WIN;
-  if (heads.some(t => searchHeads.has(t))) {
+  if (clauses.some(c => searchHeads.has(c.head))) {
     switchEmbeddedShellToWsl(ctx, originalCmd, inlineFlag, innerCmdStr, 'Search command in shell string detected.', args);
     return;
   }
@@ -191,19 +194,17 @@ function rewriteEmbeddedShellTargetToWsl(
     switchEmbeddedShellToWsl(ctx, originalCmd, inlineFlag, innerCmdStr, 'File view command in shell string detected.', args);
     return;
   }
-  if (heads.some(t => FILE_OP_HEADS.has(t))) {
+  if (clauses.some(c => FILE_OP_HEADS.has(c.head))) {
     switchEmbeddedShellToWsl(ctx, originalCmd, inlineFlag, innerCmdStr, 'File operation command in shell string detected.', args);
     return;
   }
   const dirHeads = isPwshOrigin ? DIR_HEADS_BASE : DIR_HEADS_WIN;
-  if (heads.some(t => dirHeads.has(t))) {
+  if (clauses.some(c => dirHeads.has(c.head))) {
     switchEmbeddedShellToWsl(ctx, originalCmd, inlineFlag, innerCmdStr, 'Directory list command in shell string detected.', args);
     return;
   }
 
-  const wrappedShell = (cmdBasename === 'wsl.exe' || cmdBasename === 'wsl')
-    ? (args.find((a: string) => WRAPPED_SHELL_BASES.has(a.toLowerCase())) || cmdBasename)
-    : cmdBasename;
+  const wrappedShell = (cmdBasename === 'wsl.exe' || cmdBasename === 'wsl') ? (args.find((a: string) => WRAPPED_SHELL_BASES.has(a.toLowerCase())) || cmdBasename) : cmdBasename;
   console.error(`\n   💡 AGENT HINT: You attempted to run an inline shell command (${wrappedShell} ${inlineFlag}). This is an agent hallucination.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
   console.error(`   This bypasses the agent-exec robustness interceptors and risks hanging the process.`);
   console.error(`   Please use the proper execution payloads ('command', 'eval', or 'script') or native tools.`);

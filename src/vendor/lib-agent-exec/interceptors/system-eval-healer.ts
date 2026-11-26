@@ -1,10 +1,9 @@
 // @ts-nocheck
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { ExecPayload } from '../schema.js';
 import { RG_VALUE_FLAGS, convertToWindowsPath, convertToWslPath, escapeUnixArg, extractLeadingShortFlags } from '../command-utils.js';
-import { findEcosystemScript } from '../utils.js';
+import { resolveHistoryScript } from './git-history-rewrite.js';
 import { getAgentExecReadmeUrl, splitFirstShellSegment } from './utils.js';
 import { parseGrepSearchArgs } from './search-interceptor.js';
 import { AGENT_NATIVE_TOOL_SET, ECOSYSTEM_MCP_TOOL_SET } from './types.js';
@@ -61,14 +60,14 @@ export function healEvalPayload(payload: ExecPayload, baseCwd?: string): void {
     case 'rg':
     case 'ripgrep':
       unbundleQuotedSearchFlags(payload);
-      healUnquotedRgPattern(payload, getCwd(), getSplit);
-      healEvalRgSegment(payload, getCwd(), getSplit);
+      healUnquotedRgPattern(payload, getCwd, getSplit);
+      healEvalRgSegment(payload, getCwd, getSplit);
       break;
     case 'grep':
     case 'egrep':
     case 'fgrep':
       unbundleQuotedSearchFlags(payload);
-      healEvalGrepSegment(payload, getCwd(), getSplit);
+      healEvalGrepSegment(payload, getCwd, getSplit);
       break;
     default:
       if (BUNDLED_SEARCH_FLAGS_RE.test(payload.code)) {
@@ -262,9 +261,7 @@ function healGitInspectEval(
   const restTokens = shellTokens(gitInspectMatch[2] ?? '').map(token => stripWrappingQuotes(token));
   const extraArgs = parseSupportedGitInspectArgs(gitSubCmd, restTokens);
   if (extraArgs === null) return;
-  const scriptCandidate = findEcosystemScript(baseCwd, 'get-git-history-json.ts');
-  const fallbackScript = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../get-git-history-json.ts');
-  const script = scriptCandidate ?? (fs.existsSync(fallbackScript) ? fallbackScript : null);
+  const script = resolveHistoryScript(baseCwd, baseCwd, baseCwd);
   if (script === null) return;
   if (process.platform === 'win32') payload.target = 'windows';
   payload.interpreter = 'bun';
@@ -342,22 +339,25 @@ function healBroadFindEval(payload: EvalPayload, getSplit: (code: string) => Spl
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Broad find in eval payload detected. Auto-injecting directory pruning for node_modules, .git, and dist to prevent timeouts... (Frictionless Recovery)\x1b[0m`);
 }
 
-function hasFileOrPathLikeWord(words: readonly string[], cwd?: string): boolean {
-  const baseCwd = cwd !== undefined && cwd.length > 0 ? path.resolve(cwd) : process.cwd();
+const FILE_EXT_LIKE_RE = /\.(?:[cm]?[jt]sx?|py|go|rs|java|json|md|txt|ya?ml|sql|ps1|sh|css|html|xml|log|toml|ini|lock)$/i;
+const SHELL_PIPE_OP_RE = /[|><&;]/;
+const RG_SHORT_EF_ATTACHED_RE = /^-[ef]./;
+const RG_TARGET_PATH_LIKE_RE = /^(\/[^\s]+|[a-zA-Z]:[^\s]+|\.[^\s]+|[^\s]+\.[a-zA-Z0-9]+)$/;
+const RG_PLAIN_WORD_RE = /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/;
+
+function hasFileOrPathLikeWord(words: readonly string[], getCwd: string | (() => string)): boolean {
+  let baseCwd: string | undefined;
   const statCache = new Map<string, boolean>();
   return words.some((word) => {
     if (word.includes('/') || word.includes('\\')) return true;
-    if (/\.(?:[cm]?[jt]sx?|py|go|rs|java|json|md|txt|ya?ml|sql|ps1|sh|css|html|xml|log|toml|ini|lock)$/i.test(word)) return true;
+    if (FILE_EXT_LIKE_RE.test(word)) return true;
     const hit = statCache.get(word);
     if (hit !== undefined) return hit;
+    if (baseCwd === undefined) { const resolved = typeof getCwd === 'function' ? getCwd() : getCwd; baseCwd = resolved.length > 0 ? path.resolve(resolved) : process.cwd(); }
     let exists = false;
-    try {
-      exists = fs.statSync(path.resolve(baseCwd, word), { throwIfNoEntry: false }) !== undefined;
-    } catch (err: unknown) {
+    try { exists = fs.statSync(path.resolve(baseCwd, word), { throwIfNoEntry: false }) !== undefined; } catch (err: unknown) {
       const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-      if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'ENAMETOOLONG' && code !== 'EINVAL') {
-        console.error(`⚠️ Search word stat error (${word}): ${err instanceof Error ? err.message : String(err)}`);
-      }
+      if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'ENAMETOOLONG' && code !== 'EINVAL') console.error(`⚠️ Search word stat error (${word}): ${err instanceof Error ? err.message : String(err)}`);
     }
     statCache.set(word, exists);
     return exists;
@@ -365,12 +365,11 @@ function hasFileOrPathLikeWord(words: readonly string[], cwd?: string): boolean 
 }
 
 const RG_EVAL_VALUE_FLAGS = new Set(RG_VALUE_FLAGS);
-
 const RG_EXPLICIT_PATTERN_FLAGS = new Set(['-e', '--regexp', '-f', '--file']);
 
 function healUnquotedRgPattern(
   payload: EvalPayload,
-  baseCwd: string,
+  getCwd: string | (() => string),
   getSplit: (code: string) => SplitSegment = splitFirstShellSegment,
 ): void {
   const { firstSegment, remainder } = getSplit(payload.code);
@@ -382,7 +381,7 @@ function healUnquotedRgPattern(
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
     if (tok === undefined || tok.length === 0) continue;
-    if (tok === '--' || /[|><&;]/.test(tok)) return;
+    if (tok === '--' || SHELL_PIPE_OP_RE.test(tok)) return;
     const shortPrefix = tok.startsWith('-') && !tok.startsWith('--') ? extractLeadingShortFlags('rg', tok) : '';
     const tailChar = shortPrefix.length > 1 ? shortPrefix[shortPrefix.length - 1] : '';
     if (
@@ -390,7 +389,7 @@ function healUnquotedRgPattern(
       RG_EXPLICIT_PATTERN_FLAGS.has(tok) ||
       tailChar === 'e' ||
       tailChar === 'f' ||
-      /^-[ef]./.test(tok) ||
+      RG_SHORT_EF_ATTACHED_RE.test(tok) ||
       tok.startsWith('--regexp=') ||
       tok.startsWith('--file=')
     ) {
@@ -413,8 +412,8 @@ function healUnquotedRgPattern(
   if (posTokens.length < 3) return;
   const targetPath = posTokens[posTokens.length - 1];
   const wordTokens = posTokens.slice(0, -1);
-  if (targetPath === undefined || !/^(\/[^\s]+|[a-zA-Z]:[^\s]+|\.[^\s]+|[^\s]+\.[a-zA-Z0-9]+)$/.test(targetPath)) return;
-  if (!wordTokens.every((w) => /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(w)) || hasFileOrPathLikeWord(wordTokens, baseCwd)) return;
+  if (targetPath === undefined || !RG_TARGET_PATH_LIKE_RE.test(targetPath)) return;
+  if (!wordTokens.every((w) => RG_PLAIN_WORD_RE.test(w)) || hasFileOrPathLikeWord(wordTokens, getCwd)) return;
   const flags = flagTokens.length > 0 ? `${flagTokens.join(' ')} ` : '';
   payload.code = `rg ${flags}"${wordTokens.join(' ')}" ${targetPath}${remainder}`;
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Unquoted search pattern in eval 'rg' detected. Recombining into single quoted pattern... (Frictionless Recovery)\x1b[0m`);

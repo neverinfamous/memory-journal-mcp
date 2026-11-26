@@ -356,7 +356,7 @@ export function findInteractiveDbOrSshInBody(body: string): string | null {
     const trimmedLead = (m[0] ?? '').trimStart();
     if (trimmedLead.startsWith('|') && !trimmedLead.startsWith('||')) continue;
     const seg = (m[1] ?? '').trim();
-    if (seg.length === 0 || seg.includes('<')) continue;
+    if (seg.length === 0 || seg.includes('<') || !DB_SSH_SUDO_FAST_RE.test(seg)) continue;
     const rawTokens = expandAttachedWrapperTokens(seg.split(/\s+/).filter(Boolean));
     const cmdIdx = findUnwrappedBodyCmdIndex(rawTokens);
     if (hasInteractiveSudoInTokens(rawTokens, cmdIdx)) return 'sudo';

@@ -60,11 +60,6 @@ function pushFlagBeforeDoubleDash(args: string[], flag: string): void {
   else args.push(flag);
 }
 
-function preDashSlice(args: readonly string[]): readonly string[] {
-  const ddIdx = args.indexOf('--');
-  return ddIdx === -1 ? args : args.slice(0, ddIdx);
-}
-
 function findPipSubcommand(pipArgs: readonly string[]): string | undefined {
   for (let i = 0; i < pipArgs.length; i++) {
     const a = pipArgs[i];
@@ -87,11 +82,32 @@ const PM_PUBLISH_AUTH_SET: ReadonlySet<string> = new Set(['login', 'adduser', 'p
 
 const BUN_TEST_REL_PATH_RE = /^\.[a-zA-Z0-9_].*[/\\]/;
 
+function hasPreDashArg(args: readonly string[], limit: number, a1: string, a2?: string): boolean {
+  for (let i = 0; i < limit; i++) {
+    const a = args[i];
+    if (a === a1 || (a2 !== undefined && a === a2)) return true;
+  }
+  return false;
+}
+
+function insertFlagAtLimit(args: string[], ddIdx: number, flag: string): number {
+  if (ddIdx === -1) { args.push(flag); return -1; }
+  args.splice(ddIdx, 0, flag);
+  return ddIdx + 1;
+}
+
+function ensureSystemPreDashFlag(ctx: ExecutionContext, args: string[], ddIdx: number, flag: string, banner: string, altFlag?: string): void {
+  if (hasPreDashArg(args, ddIdx === -1 ? args.length : ddIdx, flag, altFlag)) return;
+  insertFlagAtLimit(args, ddIdx, flag);
+  syncPmPayloadArgs(ctx, args);
+  console.error(banner);
+}
+
 function applySystemPackageFlags(ctx: ExecutionContext, cmdBasename: string, args: string[], envOverrides: Record<string, string>): void {
   if (cmdBasename === 'apt' || cmdBasename === 'apt-get') {
-    const preDd = preDashSlice(args);
+    const ddIdx = args.indexOf('--');
     envOverrides['DEBIAN_FRONTEND'] = 'noninteractive';
-    if (!preDd.includes('-y') && !preDd.includes('--yes')) {
+    if (!hasPreDashArg(args, ddIdx === -1 ? args.length : ddIdx, '-y', '--yes')) {
       args.unshift('-y');
       syncPmPayloadArgs(ctx, args);
       console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into apt/apt-get command to prevent prompt hanging.... (Frictionless Recovery)`);
@@ -99,38 +115,26 @@ function applySystemPackageFlags(ctx: ExecutionContext, cmdBasename: string, arg
     return;
   }
   if (cmdBasename === 'apk') {
-    const preDd = preDashSlice(args);
-    if ((preDd.includes('add') || preDd.includes('del')) && !preDd.includes('--no-interactive')) {
-      pushFlagBeforeDoubleDash(args, '--no-interactive');
-      syncPmPayloadArgs(ctx, args);
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '--no-interactive' into apk command.... (Frictionless Recovery)`);
+    const ddIdx = args.indexOf('--');
+    if (hasPreDashArg(args, ddIdx === -1 ? args.length : ddIdx, 'add', 'del')) {
+      ensureSystemPreDashFlag(ctx, args, ddIdx, '--no-interactive', `\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '--no-interactive' into apk command.... (Frictionless Recovery)`);
     }
     return;
   }
   if (cmdBasename === 'pacman' || cmdBasename === 'pacman.exe') {
-    if (!preDashSlice(args).includes('--noconfirm')) {
-      pushFlagBeforeDoubleDash(args, '--noconfirm');
-      syncPmPayloadArgs(ctx, args);
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '--noconfirm' into pacman command.... (Frictionless Recovery)`);
-    }
+    ensureSystemPreDashFlag(ctx, args, args.indexOf('--'), '--noconfirm', `\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '--noconfirm' into pacman command.... (Frictionless Recovery)`);
     return;
   }
   if (cmdBasename === 'yum' || cmdBasename === 'dnf') {
-    if (!preDashSlice(args).includes('-y')) {
-      pushFlagBeforeDoubleDash(args, '-y');
-      syncPmPayloadArgs(ctx, args);
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into ${cmdBasename} command.... (Frictionless Recovery)`);
-    }
+    ensureSystemPreDashFlag(ctx, args, args.indexOf('--'), '-y', `\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into ${cmdBasename} command.... (Frictionless Recovery)`);
     return;
   }
   if (CONDA_CLI_SET.has(cmdBasename)) {
-    const preDd = preDashSlice(args);
-    if (!preDd.includes('-y') && !preDd.includes('--yes')) {
+    const ddIdx = args.indexOf('--');
+    if (!hasPreDashArg(args, ddIdx === -1 ? args.length : ddIdx, '-y', '--yes')) {
       const subCmd = getCorePmPositionals(cmdBasename, args).positionals[0];
       if (subCmd !== undefined && CONDA_INTERACTIVE_SUBCMDS.has(subCmd)) {
-        pushFlagBeforeDoubleDash(args, '-y');
-        syncPmPayloadArgs(ctx, args);
-        console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into ${cmdBasename} ${subCmd} command to prevent prompt hanging.... (Frictionless Recovery)`);
+        ensureSystemPreDashFlag(ctx, args, ddIdx, '-y', `\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into ${cmdBasename} ${subCmd} command to prevent prompt hanging.... (Frictionless Recovery)`);
       }
     }
     return;
@@ -140,9 +144,8 @@ function applySystemPackageFlags(ctx: ExecutionContext, cmdBasename: string, arg
   const isPythonPip = pipStartIdx !== -1;
   if (PIP_CLI_SET.has(cmdBasename) || isPythonPip) {
     const pipArgs = isPythonPip ? args.slice(pipStartIdx) : args;
-    const pipPreDd = preDashSlice(pipArgs);
-    const subCmd = findPipSubcommand(pipArgs);
-    if (subCmd === 'uninstall' && !pipPreDd.includes('-y') && !pipPreDd.includes('--yes')) {
+    const pipDdIdx = pipArgs.indexOf('--');
+    if (findPipSubcommand(pipArgs) === 'uninstall' && !hasPreDashArg(pipArgs, pipDdIdx === -1 ? pipArgs.length : pipDdIdx, '-y', '--yes')) {
       pushFlagBeforeDoubleDash(args, '-y');
       syncPmPayloadArgs(ctx, args);
       console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into pip uninstall to prevent prompt hanging.... (Frictionless Recovery)`);
@@ -235,17 +238,19 @@ function handleCoreJsPm(
     !cmdBasename.startsWith('pnpm') &&
     PM_INIT_CREATE_SET.has(subCmd)
   ) {
-    const preDd = preDashSlice(args);
-    if (!preDd.includes('-y') && !preDd.includes('--yes')) {
-      pushFlagBeforeDoubleDash(args, '-y');
+    const ddIdx = args.indexOf('--');
+    const limit = ddIdx === -1 ? args.length : ddIdx;
+    if (!hasPreDashArg(args, limit, '-y', '--yes')) {
+      insertFlagAtLimit(args, ddIdx, '-y');
       syncPmPayloadArgs(ctx, args);
       console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into ${cmdBasename} ${subCmd} command to prevent prompt hanging.... (Frictionless Recovery)`);
     }
   } else if (subCmd !== undefined && PM_INSTALL_UPGRADE_SET.has(subCmd) && cmdBasename.startsWith('npm')) {
-    const preDd = preDashSlice(args);
+    let ddIdx = args.indexOf('--');
+    let limit = ddIdx === -1 ? args.length : ddIdx;
     let addedNpmFlag = false;
-    if (!preDd.includes('--no-fund')) { pushFlagBeforeDoubleDash(args, '--no-fund'); addedNpmFlag = true; }
-    if (!preDd.includes('--no-audit')) { pushFlagBeforeDoubleDash(args, '--no-audit'); addedNpmFlag = true; }
+    if (!hasPreDashArg(args, limit, '--no-fund')) { ddIdx = insertFlagAtLimit(args, ddIdx, '--no-fund'); limit++; addedNpmFlag = true; }
+    if (!hasPreDashArg(args, limit, '--no-audit')) { insertFlagAtLimit(args, ddIdx, '--no-audit'); addedNpmFlag = true; }
     if (addedNpmFlag) syncPmPayloadArgs(ctx, args);
   }
   if (isAgentExecSelfCall) return;
@@ -379,7 +384,7 @@ function handleRunnerPm(ctx: ExecutionContext, cmdBasename: string, args: string
   if (runnerTarget !== undefined && TEST_RUNNER_ARG_RE.test(runnerTarget)) splitJoinedTestTargetArgs(ctx, args);
   applyPackageManagerTimeouts(ctx, cmdBasename, args, false, undefined);
   if (cmdBasename.startsWith('npx')) {
-    const scanLimit = firstNonFlagIdx !== -1 ? firstNonFlagIdx : (args.includes('--') ? args.indexOf('--') : args.length);
+    const scanLimit = firstNonFlagIdx !== -1 ? firstNonFlagIdx : ((() => { const dd = args.indexOf('--'); return dd === -1 ? args.length : dd; })());
     let hasYes = false;
     for (let i = 0; i < scanLimit; i++) {
       if (args[i] === '-y' || args[i] === '--yes') { hasYes = true; break; }
@@ -406,15 +411,10 @@ export function packageManagerInterceptor(ctx: ExecutionContext): void {
   const { cmdBasename, envOverrides, args } = ctx;
   if (!ALL_PM_INTERCEPTOR_CMDS.has(cmdBasename)) return;
 
-  const isPosixWslCwd =
-    ctx.payload.target === 'wsl2' &&
-    ctx.payload.cwd !== undefined &&
-    (ctx.payload.cwd.startsWith('/') || ctx.payload.cwd.startsWith('~'));
-  const projectDir =
-    ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0
-      ? (isPosixWslCwd ? ctx.payload.cwd : path.resolve(ctx.payload.cwd))
-      : (ctx.cwd !== undefined && ctx.cwd.length > 0 ? path.resolve(ctx.cwd) : process.cwd());
-
+  const isPosixWslCwd = ctx.payload.target === 'wsl2' && ctx.payload.cwd !== undefined && (ctx.payload.cwd.startsWith('/') || ctx.payload.cwd.startsWith('~'));
+  const projectDir = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0
+    ? (isPosixWslCwd ? ctx.payload.cwd : path.resolve(ctx.payload.cwd))
+    : (ctx.cwd !== undefined && ctx.cwd.length > 0 ? path.resolve(ctx.cwd) : process.cwd());
   let targetProjectDir: string | undefined;
   let isAgentExecSelfCall = false;
   if (ALL_JS_PM_CMDS.has(cmdBasename)) {
@@ -422,17 +422,9 @@ export function packageManagerInterceptor(ctx: ExecutionContext): void {
     isAgentExecSelfCall = healMissingAgentScriptArgs(args, targetProjectDir, ctx.payload);
     if (tryAccelerateCommitForPm(ctx, cmdBasename, args, targetProjectDir)) return;
   }
-
   if (hasPackageManagerHelpFlag(args, cmdBasename)) return;
-
-  if (CORE_JS_PM_CMDS.has(cmdBasename)) {
-    handleCoreJsPm(ctx, cmdBasename, args, projectDir, targetProjectDir, isAgentExecSelfCall);
-    return;
-  }
-  if (RUNNER_CMDS.has(cmdBasename)) {
-    handleRunnerPm(ctx, cmdBasename, args, projectDir, targetProjectDir);
-    return;
-  }
+  if (CORE_JS_PM_CMDS.has(cmdBasename)) { handleCoreJsPm(ctx, cmdBasename, args, projectDir, targetProjectDir, isAgentExecSelfCall); return; }
+  if (RUNNER_CMDS.has(cmdBasename)) { handleRunnerPm(ctx, cmdBasename, args, projectDir, targetProjectDir); return; }
 
   applySystemPackageFlags(ctx, cmdBasename, args, envOverrides);
 

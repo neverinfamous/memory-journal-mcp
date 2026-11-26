@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readCachedPkgScripts } from './command-env-utils.js';
 
 const AGENT_SCRIPT_REF_RE = /^(?:(?:\.[\\/])?\.agents|.*[\\/]\.agents)[\\/]scripts[\\/]([a-zA-Z0-9_.-]+\.(?:ts|js|mjs))$/;
 const TSX_COMMIT_SCRIPT_RE = /^(?:pnpm(?:\s+exec)?\s+|bun(?:x)?\s+|npx\s+|node\s+\S*?)?\b(?:tsx|cli\.mjs)\s+['"]?(?:\.[\\/])?scripts[\\/]commit\.ts['"]?\s*$/i;
@@ -36,6 +37,74 @@ function isContainedInRealRoot(targetPath: string, realRoot: string): boolean {
   const normTarget = process.platform === 'win32' ? realTarget.toLowerCase() : realTarget;
   const rel = path.relative(normRoot, normTarget);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+function resolveBundledOrEnvScript(scriptName: string): string | null {
+  const envOverrideKey =
+    scriptName === 'get-git-history-json.ts'
+      ? 'AGENT_EXEC_GIT_HISTORY_SCRIPT'
+      : scriptName === 'commit.ts'
+        ? 'AGENT_EXEC_COMMIT_SCRIPT'
+        : undefined;
+  if (envOverrideKey !== undefined) {
+    const envVal = process.env[envOverrideKey]?.trim();
+    if (
+      envVal !== undefined &&
+      envVal.length > 0 &&
+      (envVal.endsWith('.ts') || envVal.endsWith('.js')) &&
+      isNonSymlinkDir(path.dirname(envVal)) &&
+      isRegularNonSymlinkFile(envVal)
+    ) {
+      return envVal;
+    }
+  }
+
+  const thisDir = path.dirname(fileURLToPath(import.meta.url));
+  const bundledScriptsDir = path.resolve(thisDir, '..');
+  const distScriptsDir = path.resolve(thisDir, '..', '..', 'scripts');
+  const bundledCandidates = [
+    path.join(bundledScriptsDir, scriptName),
+    path.join(distScriptsDir, scriptName),
+    ...(scriptName === 'get-git-history-json.ts'
+      ? [
+          path.resolve(thisDir, '..', '..', 'lib-git-history', 'bin', 'get-git-history-json.ts'),
+          path.resolve(thisDir, '..', 'lib-git-history', 'bin', 'get-git-history-json.ts'),
+        ]
+      : []),
+    ...(scriptName === 'commit.ts'
+      ? [
+          path.join(bundledScriptsDir, 'commit', 'commit.ts'),
+          path.join(bundledScriptsDir, 'commit', 'commit.js'),
+          path.join(distScriptsDir, 'commit', 'commit.ts'),
+          path.join(distScriptsDir, 'commit', 'commit.js'),
+        ]
+      : []),
+  ];
+  const nonSymlinkDirCache = new Map<string, boolean>();
+  const checkNonSymlinkDir = (dir: string): boolean => {
+    const hit = nonSymlinkDirCache.get(dir);
+    if (hit !== undefined) return hit;
+    const ok = isNonSymlinkDir(dir);
+    nonSymlinkDirCache.set(dir, ok);
+    return ok;
+  };
+  for (const bundledCandidate of bundledCandidates) {
+    if (checkNonSymlinkDir(path.dirname(bundledCandidate)) && isRegularNonSymlinkFile(bundledCandidate)) {
+      return bundledCandidate;
+    }
+  }
+  for (const parentRoot of [path.resolve(thisDir, '..', '..'), path.resolve(thisDir, '..')]) {
+    try {
+      for (const entry of fs.readdirSync(parentRoot, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+        const siblingCandidate = path.join(parentRoot, entry.name, '.agents', 'scripts', scriptName);
+        if (checkNonSymlinkDir(path.dirname(siblingCandidate)) && isRegularNonSymlinkFile(siblingCandidate)) {
+          return siblingCandidate;
+        }
+      }
+    } catch { /* ignore unreadable parent dir */ }
+  }
+  return null;
 }
 
 export function resolveAgentScriptFallback(rawArg: string, projectDir: string): string | null {
@@ -78,36 +147,7 @@ export function resolveAgentScriptFallback(rawArg: string, projectDir: string): 
     }
   }
 
-  const thisDir = path.dirname(fileURLToPath(import.meta.url));
-  const bundledScriptsDir = path.resolve(thisDir, '..');
-  const distScriptsDir = path.resolve(thisDir, '..', '..', 'scripts');
-  const bundledCandidates = [
-    path.join(bundledScriptsDir, scriptName),
-    path.join(distScriptsDir, scriptName),
-    ...(scriptName === 'commit.ts'
-      ? [
-          path.join(bundledScriptsDir, 'commit', 'commit.ts'),
-          path.join(bundledScriptsDir, 'commit', 'commit.js'),
-          path.join(distScriptsDir, 'commit', 'commit.ts'),
-          path.join(distScriptsDir, 'commit', 'commit.js'),
-        ]
-      : []),
-  ];
-  const nonSymlinkDirCache = new Map<string, boolean>();
-  const checkNonSymlinkDir = (dir: string): boolean => {
-    const hit = nonSymlinkDirCache.get(dir);
-    if (hit !== undefined) return hit;
-    const ok = isNonSymlinkDir(dir);
-    nonSymlinkDirCache.set(dir, ok);
-    return ok;
-  };
-  for (const bundledCandidate of bundledCandidates) {
-    if (checkNonSymlinkDir(path.dirname(bundledCandidate)) && isRegularNonSymlinkFile(bundledCandidate)) {
-      return bundledCandidate;
-    }
-  }
-
-  return null;
+  return resolveBundledOrEnvScript(scriptName);
 }
 
 function isAbsentOrNonSymlinkDir(dirPath: string): boolean {
@@ -215,38 +255,15 @@ export function resolveFreshCompiledCommitBundle(
   }
 }
 
-interface CachedPkgCommitScript {
-  mtimeMs: number;
-  size: number;
-  usesTsxCommit: boolean;
-}
-
-const PKG_COMMIT_SCRIPT_CACHE = new Map<string, CachedPkgCommitScript>();
-
 function packageUsesTsxCommitScript(projectDir: string): boolean {
   const pkgPath = path.join(projectDir, 'package.json');
   const st = fs.lstatSync(pkgPath, { throwIfNoEntry: false });
   if (st === undefined || st.isSymbolicLink() || !st.isFile() || st.size > MAX_PACKAGE_JSON_BYTES) {
     return false;
   }
-  const cached = PKG_COMMIT_SCRIPT_CACHE.get(pkgPath);
-  if (cached !== undefined && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
-    return cached.usesTsxCommit;
-  }
   try {
-    const rawContent = fs.readFileSync(pkgPath, 'utf8');
-    const cleanContent = rawContent.charCodeAt(0) === 0xfeff ? rawContent.slice(1) : rawContent;
-    const rawPkg: unknown = JSON.parse(cleanContent);
-    let usesTsxCommit = false;
-    if (rawPkg !== null && typeof rawPkg === 'object' && 'scripts' in rawPkg) {
-      const scripts = rawPkg.scripts;
-      if (scripts !== null && typeof scripts === 'object' && 'commit' in scripts) {
-        usesTsxCommit = typeof scripts.commit === 'string' && TSX_COMMIT_SCRIPT_RE.test(scripts.commit);
-      }
-    }
-    if (PKG_COMMIT_SCRIPT_CACHE.size >= 64) PKG_COMMIT_SCRIPT_CACHE.clear();
-    PKG_COMMIT_SCRIPT_CACHE.set(pkgPath, { mtimeMs: st.mtimeMs, size: st.size, usesTsxCommit });
-    return usesTsxCommit;
+    const commitCmd = readCachedPkgScripts(pkgPath)?.get('commit');
+    return commitCmd !== undefined && TSX_COMMIT_SCRIPT_RE.test(commitCmd);
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'ENOTDIR') {

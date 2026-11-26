@@ -1,7 +1,8 @@
 {
   "libs": {
     "lib-git-history": {
-      "source": ".agents/scripts/lib-git-history",
+      "source": "src",
+      "upstreamHint": "lib-git-history",
       "files": [
         "cache.ts",
         "cli.ts",
@@ -24,11 +25,12 @@
         "uncommitted.ts",
         "AGENT_README.md"
       ],
-      "syncedAt": "2026-11-26T11:24:14.025Z",
-      "syncedFromCommit": "850f2803cf2902abc51b3206c4f8a501decee506"
+      "syncedAt": "2026-11-26T21:13:13.099Z",
+      "syncedFromCommit": "41ed5b7dbbe8394659cb9d062482e725533846a8"
     },
     "lib-agent-exec": {
-      "source": ".agents/scripts/lib-agent-exec",
+      "source": "src",
+      "upstreamHint": "lib-agent-exec",
       "files": [
         "AGENT_README.md",
         "agent-exec.ts",
@@ -128,8 +130,8 @@
         "windows-wrapper-utils.ts",
         "wsl-command-wrapper.ts"
       ],
-      "syncedAt": "2026-11-26T15:36:26.944Z",
-      "syncedFromCommit": "f4f608b37cdf9ed2bb101e0f45968ca09491eb54"
+      "syncedAt": "2026-11-26T21:13:13.099Z",
+      "syncedFromCommit": "09e498c9b1b85e6ac45af64ed88bb728fcf1fe7a"
     },
     "commit": {
       "source": ".agents/scripts",
@@ -141,10 +143,11 @@
         "commit-journal.ts",
         "commit-journal-bridge.ts",
         "commit-journal-config.ts",
-        "commit-security.ts"
+        "commit-security.ts",
+        "commit-win-cmd.ts"
       ],
-      "syncedAt": "2026-11-26T11:24:14.025Z",
-      "syncedFromCommit": "850f2803cf2902abc51b3206c4f8a501decee506"
+      "syncedAt": "2026-11-26T21:13:13.099Z",
+      "syncedFromCommit": "7909cf0474d326bce0c3888fd31b7b0e164947aa"
     }
   }
 }

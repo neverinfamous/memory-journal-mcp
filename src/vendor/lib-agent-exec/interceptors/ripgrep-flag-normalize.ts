@@ -296,22 +296,43 @@ function normalizeRipgrepGrepStyleFlags(args: string[]): { args: string[]; conve
   return { args: healedArgs ?? args, convertedGlob, extReasons };
 }
 
-export function normalizeRipgrepInvocation(ctx: ExecutionContext): boolean {
-  const unbundledFlags = unbundleSearchCommandArgs(ctx);
-  if (unbundledFlags || ctx.args.some(a => a.includes("'") || a.includes('"'))) {
-    reassembleRipgrepQuotes(ctx);
-  }
+function scanRgCandidateFlags(args: readonly string[]): { hasQuotes: boolean; hasRecursiveCandidate: boolean; hasGrepStyleCandidate: boolean } {
+  let hasQuotes = false;
   let hasRecursiveCandidate = false;
   let hasGrepStyleCandidate = false;
-  for (let i = 0; i < ctx.args.length; i++) {
-    const a = ctx.args[i];
-    if (a === undefined || a === '--') break;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined) continue;
+    if (!hasQuotes && (a.includes("'") || a.includes('"'))) hasQuotes = true;
+    if (a === '--') {
+      for (let j = i + 1; j < args.length && !hasQuotes; j++) {
+        const tail = args[j];
+        if (tail !== undefined && (tail.includes("'") || tail.includes('"'))) hasQuotes = true;
+      }
+      break;
+    }
     if (!a.startsWith('-')) continue;
     if (a === '--recursive') hasRecursiveCandidate = true;
     else if (a.startsWith('--include') || a.startsWith('--exclude')) hasGrepStyleCandidate = true;
     else if (!a.startsWith('--')) {
       if (a.includes('r') || a.includes('R')) hasRecursiveCandidate = true;
       if (a.includes('E')) hasGrepStyleCandidate = true;
+    }
+  }
+  return { hasQuotes, hasRecursiveCandidate, hasGrepStyleCandidate };
+}
+
+export function normalizeRipgrepInvocation(ctx: ExecutionContext): boolean {
+  const unbundledFlags = unbundleSearchCommandArgs(ctx);
+  const scan0 = scanRgCandidateFlags(ctx.args);
+  let hasRecursiveCandidate = scan0.hasRecursiveCandidate;
+  let hasGrepStyleCandidate = scan0.hasGrepStyleCandidate;
+  if (unbundledFlags || scan0.hasQuotes) {
+    const prevArgsRef = ctx.args;
+    const prevLen = ctx.args.length;
+    reassembleRipgrepQuotes(ctx);
+    if (ctx.args !== prevArgsRef || ctx.args.length !== prevLen) {
+      ({ hasRecursiveCandidate, hasGrepStyleCandidate } = scanRgCandidateFlags(ctx.args));
     }
   }
   const stripped = hasRecursiveCandidate ? stripRipgrepRecursiveFlags(ctx.args) : { args: ctx.args, stripped: false };

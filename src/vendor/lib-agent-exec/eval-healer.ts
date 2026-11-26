@@ -43,51 +43,51 @@ export function isJavaScriptOrTypeScriptCode(code: string, precomputedSpans?: re
   return false;
 }
 
+const isWsCode = (c: number): boolean => c === 32 || c === 9 || c === 13 || c === 11 || c === 12;
+
+function trimLineBounds(code: string, start: number, end: number): [number, number] {
+  let s = start, e = end;
+  while (s < e && isWsCode(code.charCodeAt(s))) s++;
+  while (e > s && isWsCode(code.charCodeAt(e - 1))) e--;
+  return [s, e];
+}
+
 function classifyShellPsAndJs(code: string): { isShell: boolean; isPs: boolean; isJs: boolean; isPy: boolean } {
   const trimmed = code.trim();
+  const fc = trimmed.charCodeAt(0);
+  if (fc >= 97 && fc <= 122) {
+    const nl = trimmed.indexOf('\n');
+    const [, end1] = trimLineBounds(trimmed, 0, nl === -1 ? trimmed.length : nl);
+    if (SHELL_COMMANDS_RE.test(end1 === trimmed.length ? trimmed : trimmed.slice(0, end1))) return { isShell: true, isPs: false, isJs: false, isPy: false };
+  }
   // [INTENT]: One shared span scan covers JS constructs and PS cmdlets/vars alongside active-line extraction.
-  const spans = SPAN_DELIM_RE.test(code)
-    ? buildNonCodeSpans(code, { includeHashComments: true, includeSlashComments: true, includeRegexLiterals: false })
-    : EMPTY_SPANS;
-  const activeLines: string[] = [];
+  const spans = SPAN_DELIM_RE.test(code) ? buildNonCodeSpans(code, { includeHashComments: true, includeSlashComments: true, includeRegexLiterals: false }) : EMPTY_SPANS;
   let lineStart = 0;
   const len = code.length;
   while (lineStart <= len) {
     const nlIdx = code.indexOf('\n', lineStart);
-    const lineEnd = nlIdx === -1 ? len : nlIdx;
-    let firstNonWs = lineStart;
-    while (firstNonWs < lineEnd) {
-      const c = code.charCodeAt(firstNonWs);
-      if (c !== 32 && c !== 9 && c !== 13 && c !== 11 && c !== 12) break;
-      firstNonWs++;
-    }
-    if (firstNonWs >= lineEnd) {
-      if (nlIdx === -1) break;
-      lineStart = nlIdx + 1;
-      continue;
-    }
-    let lastNonWs = lineEnd - 1;
-    while (lastNonWs > firstNonWs) {
-      const c = code.charCodeAt(lastNonWs);
-      if (c !== 32 && c !== 9 && c !== 13 && c !== 11 && c !== 12) break;
-      lastNonWs--;
-    }
-    const trimmedLine = code.slice(firstNonWs, lastNonWs + 1);
-    if (!trimmedLine.startsWith('//') && !trimmedLine.startsWith('/*')) {
-      if (code.charCodeAt(firstNonWs) === 35 || !isIndexInSpans(spans, firstNonWs)) {
-        if (SHELL_COMMANDS_RE.test(trimmedLine)) return { isShell: true, isPs: false, isJs: false, isPy: false };
-        activeLines.push(trimmedLine);
-      }
+    const [s, e] = trimLineBounds(code, lineStart, nlIdx === -1 ? len : nlIdx);
+    if (s < e && code.charCodeAt(s) >= 97 && code.charCodeAt(s) <= 122 && !isIndexInSpans(spans, s) && SHELL_COMMANDS_RE.test(code.slice(s, e))) {
+      return { isShell: true, isPs: false, isJs: false, isPy: false };
     }
     if (nlIdx === -1) break;
     lineStart = nlIdx + 1;
   }
-  const isPs = isPowerShellCode(code, spans);
-  const isJs = isJavaScriptOrTypeScriptCode(code, spans);
-  const isPy = PYTHON_CODE_RE.test(trimmed);
-  if (isJs || isPy || isPs) return { isShell: false, isPs, isJs, isPy };
+  if (isPowerShellCode(code, spans)) return { isShell: false, isPs: true, isJs: false, isPy: false };
+  if (isJavaScriptOrTypeScriptCode(code, spans)) return { isShell: false, isPs: false, isJs: true, isPy: false };
+  if (PYTHON_CODE_RE.test(trimmed)) return { isShell: false, isPs: false, isJs: false, isPy: true };
   if (SHELL_TS_INDICATOR_RE.test(trimmed) || trimmed.includes('=>')) return { isShell: false, isPs: false, isJs: false, isPy: false };
-  return { isShell: activeLines.some(line => !line.startsWith('#') && SHELL_OPERATORS_RE.test(line)), isPs: false, isJs: false, isPy: false };
+  if (!code.includes('|') && !code.includes('&') && !code.includes('>')) return { isShell: false, isPs: false, isJs: false, isPy: false };
+  for (lineStart = 0; lineStart <= len;) {
+    const nlIdx = code.indexOf('\n', lineStart);
+    const [s, e] = trimLineBounds(code, lineStart, nlIdx === -1 ? len : nlIdx);
+    if (s < e && code.charCodeAt(s) !== 35 && !(code.charCodeAt(s) === 47 && (code.charCodeAt(s + 1) === 47 || code.charCodeAt(s + 1) === 42)) && !isIndexInSpans(spans, s) && SHELL_OPERATORS_RE.test(code.slice(s, e))) {
+      return { isShell: true, isPs: false, isJs: false, isPy: false };
+    }
+    if (nlIdx === -1) break;
+    lineStart = nlIdx + 1;
+  }
+  return { isShell: false, isPs: false, isJs: false, isPy: false };
 }
 
 export function isShellCommandScript(code: string): boolean {

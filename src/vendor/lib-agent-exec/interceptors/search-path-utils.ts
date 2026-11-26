@@ -1,6 +1,7 @@
 // @ts-nocheck
 import fs from 'node:fs';
 import path from 'node:path';
+import { convertToWindowsPath } from '../command-utils.js';
 
 const EXTENSIONLESS_FILENAMES_REGEX = /^(?:Makefile|Dockerfile|Containerfile|Procfile|Gemfile|Rakefile|Brewfile|Vagrantfile|Jenkinsfile|Justfile|LICENSE|README|CHANGELOG|AUTHORS|CODEOWNERS|OWNERS)$/i;
 
@@ -122,7 +123,8 @@ export function isSecondExistingTargetOnly(
       return true;
     }
     const baseDir = cwd !== undefined && cwd.length > 0 ? path.resolve(cwd) : process.cwd();
-    const resolvedFirst = path.resolve(baseDir, first);
+    const normFirst = process.platform === 'win32' && MNT_PREFIX_RE.test(first) ? convertToWindowsPath(first) : first;
+    const resolvedFirst = path.resolve(baseDir, normFirst);
     const resolvedSecond = path.resolve(baseDir, second);
     const secondKind = cachedStatByPath(resolvedSecond, cache);
     if (secondKind === 'none') return false;
@@ -176,14 +178,6 @@ function isWin32MntDirectory(arg: string, cache?: Map<string, 'dir' | 'file' | '
   return lacksFileExtension(arg);
 }
 
-function isPosixAbsoluteDirectory(arg: string, cache?: Map<string, 'dir' | 'file' | 'none'>): boolean {
-  if (process.platform !== 'win32') {
-    const existing = statIsDirectory(arg, cache);
-    if (existing !== undefined) return existing;
-  }
-  return KNOWN_POSIX_ROOT_DIRS_REGEX.test(arg);
-}
-
 function hasNonRelativeBackslashEscape(arg: string, cwd?: string, cache?: Map<string, 'dir' | 'file' | 'none'>): boolean {
   return !REL_DOT_SLASH_RE.test(arg) && hasBackslashRegexEscape(arg, cwd, cache);
 }
@@ -225,7 +219,7 @@ export function isLikelyDirectoryArg(arg: string, cwd?: string, cache?: Map<stri
   const existing = resolveExistingDirectory(arg, cwd, cache);
   if (existing !== undefined) return existing;
   if (hasMeta) return structuredTrailingSepDirectory(arg);
-  if (arg.startsWith('/')) return isPosixAbsoluteDirectory(arg, cache);
+  if (arg.startsWith('/')) return KNOWN_POSIX_ROOT_DIRS_REGEX.test(arg);
   if (WIN_DRIVE_SLASH_RE.test(arg)) return lacksFileExtension(arg);
   if (hasNonRelativeBackslashEscape(arg, cwd, cache)) return false;
   if (FILE_EXT_ALNUM_RE.test(arg)) return false;

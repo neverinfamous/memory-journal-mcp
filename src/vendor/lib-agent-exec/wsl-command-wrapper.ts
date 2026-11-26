@@ -266,7 +266,7 @@ export function normalizeWslCommandArgs(cmd: string, args: string[]): { cmd: str
       cleaned = cleaned.slice(1, -1);
     }
     if (exempt.has(idx)) return cleaned;
-    return convertToWslPath(cleaned);
+    return cleaned.includes(':') || cleaned.includes('\\') ? convertToWslPath(cleaned) : cleaned;
   });
 
   let finalCmd = wslCmd;
@@ -308,23 +308,29 @@ function isShellWrapExemptArg(idx: number, trimmed: string, firstFindExecIdx: nu
   return (prev !== undefined && SHELL_OP_VALUE_FLAGS.has(prev)) || (firstFindExecIdx !== -1 && idx > firstFindExecIdx && trimmed === ';');
 }
 
+const SIMPLE_CMD_RE = /^[a-zA-Z0-9_.-]+$/;
+
 export function wrapBuiltinOrShellCommand(localCmd: string, localArgs: string[], target: ExecPayload['target']): { cmd: string; args: string[] } {
-  if (target !== 'wsl2' && !BUILT_INS_SET.has(localCmd.toLowerCase())) return { cmd: localCmd, args: localArgs };
-  const localBase = path.basename(localCmd).toLowerCase().replace(/\.exe$/, '');
+  const localCmdLower = localCmd.toLowerCase();
+  if (target !== 'wsl2' && !BUILT_INS_SET.has(localCmdLower)) return { cmd: localCmd, args: localArgs };
+  const localBase = path.basename(localCmdLower).replace(/\.exe$/, '');
   if (findWslShellInlineScriptIndex(localCmd, localArgs) !== -1) return { cmd: localCmd, args: localArgs };
   const firstFindExecIdx = localBase === 'find' ? localArgs.findIndex(x => FIND_EXEC_FLAGS.has(x)) : -1;
   let cachedExemptIndices: ReadonlySet<number> | null = null;
   const getExemptIndices = (): ReadonlySet<number> => (cachedExemptIndices ??= collectWslPathExemptIndices(localCmd, localArgs));
-  const hasHardShellMeta = HARD_SHELL_META_RE.test(localCmd);
-  const isRootedPath = ROOTED_PATH_RE.test(localCmd);
-  const hasParenCmdMeta = PAREN_SHELL_META_RE.test(localCmd) && !(isRootedPath && !hasHardShellMeta);
-  const isPlainSpacedPath = localCmd.includes(' ') && !hasHardShellMeta && !hasParenCmdMeta && (isRootedPath || fs.existsSync(localCmd));
-  const hasCmdMeta = hasHardShellMeta || hasParenCmdMeta || (localCmd.includes(' ') && !isPlainSpacedPath);
+  let hasCmdMeta = false;
+  if (!SIMPLE_CMD_RE.test(localCmd)) {
+    const hasHardShellMeta = HARD_SHELL_META_RE.test(localCmd);
+    const isRootedPath = ROOTED_PATH_RE.test(localCmd);
+    const hasParenCmdMeta = PAREN_SHELL_META_RE.test(localCmd) && !(isRootedPath && !hasHardShellMeta);
+    const isPlainSpacedPath = localCmd.includes(' ') && !hasHardShellMeta && !hasParenCmdMeta && (isRootedPath || fs.existsSync(localCmd));
+    hasCmdMeta = hasHardShellMeta || hasParenCmdMeta || (localCmd.includes(' ') && !isPlainSpacedPath);
+  }
   const hasArgMeta = localArgs.some((a, idx) => {
-    const trimmed = a.trim();
+    const trimmed = (a.length > 0 && a.charCodeAt(0) > 32 && a.charCodeAt(a.length - 1) > 32) ? a : a.trim();
     return (SHELL_OPERATORS_SET.has(trimmed) || matchAttachedRedirection(trimmed) !== null) && !isShellWrapExemptArg(idx, trimmed, firstFindExecIdx, localArgs, getExemptIndices());
   });
-  if (!BUILT_INS_SET.has(localCmd.toLowerCase()) && !(target === 'wsl2' && (hasCmdMeta || hasArgMeta))) return { cmd: localCmd, args: localArgs };
+  if (!BUILT_INS_SET.has(localCmdLower) && !(target === 'wsl2' && (hasCmdMeta || hasArgMeta))) return { cmd: localCmd, args: localArgs };
   console.error(`\n   💡 AGENT HINT: '${localCmd}' is a shell built-in or contains shell metacharacters.`);
   console.error(`   🛠️ AUTONOMOUS HEALING: Automatically routing through system shell to prevent execution failure...`);
   if (process.platform === 'win32' && target !== 'wsl2') return buildPwshWrapper(localCmd, localArgs);
@@ -369,7 +375,6 @@ function wrapTildeScriptArgs(wslCmd: string, wslArgs: readonly string[], payload
 }
 
 const WSL_WIN_DRIVE_RE = /[a-zA-Z]:[/\\]/;
-const WSL_PYTHON_BASE_RE = /^python(?:\.exe)?$/i;
 
 const WSL_EDGE_QUOTES_RE = /^['"]|['"]$/g;
 
@@ -404,9 +409,9 @@ export function wrapFinalWslCommand(
     const exempt = collectWslPathExemptIndices(wslCmdBaseNoExe, args);
     wslArgs = args.map((arg, idx) => (idx <= inlineScriptIdx || exempt.has(idx) || (!arg.includes(':') && !arg.includes('\\')) ? arg : convertToWslPath(arg)));
   }
-  if (WSL_WIN_DRIVE_RE.test(wslCmd)) {
+  if (wslCmd.includes(':') && WSL_WIN_DRIVE_RE.test(wslCmd)) {
     wslCmd = convertToWslPath(wslCmd);
-  } else if (WSL_PYTHON_BASE_RE.test(wslCmdBase)) {
+  } else if (wslCmdBase === 'python' || wslCmdBase === 'python.exe') {
     wslCmd = hasWslCmdSep ? `${wslCmd.slice(0, wslCmd.length - wslCmdBase.length)}python3` : 'python3';
   } else if (isPwsh(wslCmdBase) || isCmd(wslCmdBase)) {
     if (tempScriptPath !== null && tempScriptPath.length > 0) {

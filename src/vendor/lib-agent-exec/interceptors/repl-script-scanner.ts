@@ -5,7 +5,7 @@ import { absorbsNextDockerShortValue, DOCKER_VALUE_FLAGS } from './docker-tty-re
 import {
   ENV_ASSIGN_RE, NODE_INSPECT_SUBCMD_REGEX, REPL_FAST_REGEX, SHELL_BODY_BLOCK_RULES,
   SHELL_BODY_WRAPPERS, SHELL_BODY_WRAPPER_VALUE_FLAGS, TUI_FAST_REGEX,
-  appendSegmentChunk, expandAttachedWrapperTokens, findBlockedTuiOrReplInBody, findInteractiveDbOrSshInBody, findPwshCommandIndex,
+  appendSegmentChunk, expandAttachedWrapperTokens, findBlockedTuiAndReplInBody, findBlockedTuiOrReplInBody, findInteractiveDbOrSshInBody, findPwshCommandIndex,
   findUnwrappedBodyCmdIndex, hasPreDashSuCommand, isAsciiWs, isSuOrEnvCommandPrefix, isSudoConsumingShortCluster,
   isSudoInteractiveFlag, matchInteractiveFlagInBody, parseEnvSplitShortFlag, parseSuCommandShortFlag, wrapperBase,
 } from './repl-tui-constants.js';
@@ -381,12 +381,11 @@ export function extractRawScriptBody(ctx: ExecutionContext): string | null {
 const INTERACTIVE_FLAG_FAST_RE = /(?:(?:^|[\s;|&(])-[a-zA-Z]*i|--interactive|--inspect|\bpdb\b)/i;
 const NODE_INSPECT_FAST_RE = /\binspect\b/i;
 
-function findBlockedReplName(body: string, skipBareRepl = false): string | null {
+function findBlockedReplName(body: string, skipBareRepl = false, skipBareScan = false): string | null {
   const interactive = (INTERACTIVE_FLAG_FAST_RE.test(body) ? matchInteractiveFlagInBody(body) : null)
     ?? (NODE_INSPECT_FAST_RE.test(body) ? NODE_INSPECT_SUBCMD_REGEX.exec(body) : null);
   if (interactive !== null) return (interactive[3] ?? interactive[4] ?? 'repl-app').toLowerCase();
-  if (skipBareRepl) return null;
-  return findBlockedTuiOrReplInBody(body, 'repl');
+  return (skipBareRepl || skipBareScan) ? null : findBlockedTuiOrReplInBody(body, 'repl');
 }
 
 function blockScriptPattern(hint: string, detail?: string): never {
@@ -402,8 +401,7 @@ const FIRST_WS_RE = /\s/;
 function unwrapSegmentPrefixes(text: string): string {
   if (!UNWRAP_PREFIX_FAST_RE.test(text)) return text;
   return text.replace(UNWRAP_SEG_RE, (full, sep: string, seg: string) => {
-    const trimmed = seg.trim();
-    const sp = trimmed.search(FIRST_WS_RE);
+    const trimmed = seg.trim(), sp = trimmed.search(FIRST_WS_RE);
     if (trimmed.length === 0 || sp === -1) return full;
     const firstTok = trimmed.slice(0, sp);
     if (!(firstTok.includes('=') && ENV_ASSIGN_RE.test(firstTok)) && !SHELL_BODY_WRAPPERS.has(wrapperBase(firstTok))) return full;
@@ -420,14 +418,18 @@ function scanShellBody(ctx: ExecutionContext, rawBody: string, label: string, de
   let unwrappedDbCache: string | undefined;
   const getUnwrappedDb = (): string => (unwrappedDbCache ??= dbSanitized === sanitized ? body : unwrapSegmentPrefixes(dbSanitized));
   const blockInteractive = (app: string): never => blockScriptPattern(`You passed '${app}' inside ${label}.`, `Because 'agent-exec.ts' is non-interactive, running TUI/REPL applications will hang indefinitely.`);
-  const tuiCmd = TUI_FAST_REGEX.test(body) ? findBlockedTuiOrReplInBody(body, 'tui') : null;
-  if (tuiCmd !== null) blockInteractive(tuiCmd);
-  // [INTENT]: Piped stdin on a single delegated command (e.g. `pnpm exec tsx` with stdin) runs non-interactively instead of opening a REPL.
+  const checkTui = TUI_FAST_REGEX.test(body);
   const hasSingleCmdStdin = depth === 0 && ctx.payload.type === 'command' && typeof ctx.payload.stdin === 'string' && ctx.payload.stdin.length > 0 && !/[;\n&|]/.test(body);
-  const replCmd = REPL_FAST_REGEX.test(dbSanitized) ? findBlockedReplName(getUnwrappedDb(), hasSingleCmdStdin) : null;
-  if (replCmd !== null) blockInteractive(replCmd);
-  const dbOrSshCmd = findInteractiveDbOrSshInBody(dbSanitized);
-  if (dbOrSshCmd !== null) blockInteractive(dbOrSshCmd);
+  const checkRepl = REPL_FAST_REGEX.test(dbSanitized);
+  const canFuseBare = checkTui && checkRepl && !hasSingleCmdStdin && dbSanitized === sanitized;
+  let fusedReplCmd: string | null = null;
+  if (canFuseBare) {
+    const fused = findBlockedTuiAndReplInBody(body, true, true);
+    if (fused.tuiCmd !== null) blockInteractive(fused.tuiCmd);
+    fusedReplCmd = fused.replCmd;
+  } else if (checkTui) { const tuiCmd = findBlockedTuiOrReplInBody(body, 'tui'); if (tuiCmd !== null) blockInteractive(tuiCmd); }
+  const replCmd = checkRepl ? (findBlockedReplName(getUnwrappedDb(), hasSingleCmdStdin, canFuseBare) ?? fusedReplCmd) : null; if (replCmd !== null) blockInteractive(replCmd);
+  const dbOrSshCmd = findInteractiveDbOrSshInBody(dbSanitized); if (dbOrSshCmd !== null) blockInteractive(dbOrSshCmd);
   const isWslTarget = ctx.payload.target === 'wsl2';
   if (WATCH_AND_SHELL_FAST_RE.test(body)) {
     for (const rule of SHELL_BODY_BLOCK_RULES) {
@@ -443,7 +445,5 @@ export function scanExtractedScriptBody(ctx: ExecutionContext): void {
   const meta = isEvalOrScript ? resolvePayloadInterpAndExt(ctx.payload) : undefined;
   if (meta !== undefined && isKnownNonShellPayload(ctx.payload, ctx.evalInterpreterDefaulted, meta)) return;
   const rawBody = extractRawScriptBody(ctx);
-  if (rawBody !== null && (meta === undefined || !isNonShellCodeBody(ctx.payload, rawBody, ctx.evalInterpreterDefaulted, undefined, meta))) {
-    scanShellBody(ctx, rawBody, ctx.payload.type === 'eval' ? 'an eval payload' : 'an inline script');
-  }
+  if (rawBody !== null && (meta === undefined || !isNonShellCodeBody(ctx.payload, rawBody, ctx.evalInterpreterDefaulted, undefined, meta))) scanShellBody(ctx, rawBody, ctx.payload.type === 'eval' ? 'an eval payload' : 'an inline script');
 }

@@ -33,23 +33,39 @@ export function emitInterceptBanner(message: string): void {
 }
 
 const THIS_FILENAME = fileURLToPath(import.meta.url);
-const THIS_AGENTS_DIR = path.join(path.dirname(THIS_FILENAME), '..', '..');
+const THIS_PARENT_DIR = path.resolve(path.dirname(THIS_FILENAME), '..');
+const THIS_AGENTS_DIR = path.resolve(THIS_PARENT_DIR, '..');
+
+function resolveIssuesFilePath(payload: unknown): string | null {
+  const envLog = process.env['AGENT_EXEC_ISSUES_LOG']?.trim();
+  if (envLog !== undefined && envLog.length > 0) {
+    const parent = path.dirname(envLog);
+    if (fs.lstatSync(parent, { throwIfNoEntry: false }) === undefined && path.basename(parent) === 'logs') {
+      const grand = fs.lstatSync(path.dirname(parent), { throwIfNoEntry: false });
+      if (grand !== undefined && !grand.isSymbolicLink() && grand.isDirectory()) fs.mkdirSync(parent, { recursive: true });
+    }
+    const pStat = fs.lstatSync(parent, { throwIfNoEntry: false });
+    return pStat !== undefined && !pStat.isSymbolicLink() && pStat.isDirectory() ? envLog : null;
+  }
+  let targetDir = path.basename(THIS_AGENTS_DIR) === '.agents' ? THIS_AGENTS_DIR : path.join(THIS_PARENT_DIR, 'logs');
+  if (payload !== null && payload !== undefined && typeof payload === 'object' && 'cwd' in payload && typeof payload.cwd === 'string') {
+    const root = findEcosystemRoot(payload.cwd);
+    if (root) targetDir = path.join(root, '.agents');
+  }
+  if (path.basename(targetDir) === 'logs' && fs.lstatSync(targetDir, { throwIfNoEntry: false }) === undefined) {
+    fs.mkdirSync(targetDir, { recursive: true });
+  }
+  const dirStat = fs.lstatSync(targetDir, { throwIfNoEntry: false });
+  return dirStat !== undefined && !dirStat.isSymbolicLink() && dirStat.isDirectory()
+    ? path.join(targetDir, 'agent-exec-issues.jsonl')
+    : null;
+}
 
 export function recordAgentIssue(issueType: string, message: string, payload?: unknown, extra?: Record<string, unknown>): void {
   if (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test' || process.env['AGENT_EXEC_SILENT'] === '1') return;
   try {
-    let targetDir = THIS_AGENTS_DIR;
-
-    if (payload !== null && payload !== undefined && typeof payload === 'object' && 'cwd' in payload && typeof payload.cwd === 'string') {
-      const root = findEcosystemRoot(payload.cwd);
-      if (root) {
-        targetDir = path.join(root, '.agents');
-      }
-    }
-    
-    const dirStat = fs.lstatSync(targetDir, { throwIfNoEntry: false });
-    if (dirStat === undefined || dirStat.isSymbolicLink() || !dirStat.isDirectory()) return;
-    const issuesFilePath = path.join(targetDir, 'agent-exec-issues.jsonl');
+    const issuesFilePath = resolveIssuesFilePath(payload);
+    if (issuesFilePath === null) return;
     const issuesStat = fs.lstatSync(issuesFilePath, { throwIfNoEntry: false });
     if (issuesStat !== undefined && (issuesStat.isSymbolicLink() || !issuesStat.isFile())) return;
     const { safePayload, internalStallBypass } = sanitizeLoggedIssuePayload(payload, extra);
@@ -370,12 +386,18 @@ function extractEnvVarFromText(rawContent: string): string | null {
 }
 
 function resolveDatadogApiKey(cwd: string): string | null {
+  const directKey = process.env['DD_API_KEY']?.trim();
+  if (directKey !== undefined && directKey.length > 0) return directKey;
   const cached = ddApiKeyCache.get(cwd);
   if (cached !== undefined) return cached;
   let apiKey: string | null = null;
-  const cwdRoot = findEcosystemRoot(cwd);
-  const cwdEnvPath = cwdRoot !== null ? path.join(cwdRoot, 'secrets.env') : undefined;
-  let envPath = cwdEnvPath !== undefined && isRegularNonSymlinkFile(cwdEnvPath) ? cwdEnvPath : undefined;
+  const envFile = process.env['AGENT_EXEC_ENV_FILE']?.trim();
+  let envPath = envFile !== undefined && envFile.length > 0 && isRegularNonSymlinkFile(envFile) ? envFile : undefined;
+  if (envPath === undefined) {
+    const cwdRoot = findEcosystemRoot(cwd);
+    const cwdEnvPath = cwdRoot !== null ? path.join(cwdRoot, 'secrets.env') : undefined;
+    if (cwdEnvPath !== undefined && isRegularNonSymlinkFile(cwdEnvPath)) envPath = cwdEnvPath;
+  }
   if (envPath === undefined) {
     const scriptRoot = findEcosystemRoot(path.dirname(THIS_FILENAME));
     const candidate = scriptRoot !== null ? path.join(scriptRoot, 'secrets.env') : undefined;

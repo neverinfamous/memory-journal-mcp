@@ -207,7 +207,7 @@ export function normalizeGhJsonAndJqArgs(
   onSync?: () => void,
   precomputedPosArgs?: readonly string[],
   preDdIdx?: number,
-): { spliced: boolean; sawJson: boolean } {
+): { spliced: boolean; sawJson: boolean; nextDdIdx: number } {
   const posArgs = precomputedPosArgs ?? collectCliSubcommands(args, GH_VALUE_FLAGS);
   const isSearchCmd = posArgs[0] === 'search';
   const ddIdx = preDdIdx !== undefined ? preDdIdx : args.indexOf('--');
@@ -259,7 +259,7 @@ export function normalizeGhJsonAndJqArgs(
       }
     }
   }
-  return { spliced: splicedTokens, sawJson };
+  return { spliced: splicedTokens, sawJson, nextDdIdx: ddIdx === -1 ? -1 : limit };
 }
 
 function exitBlockedGh(hint: string): never {

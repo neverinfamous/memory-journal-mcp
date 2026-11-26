@@ -163,4 +163,63 @@ describe('sync-vendor workflow enhancements', () => {
     expect(() => runSyncVendor(['--drift', '--stage', '--upstream-root', upstream], downstream)).toThrow(/Cannot combine/);
     expect(() => runSyncVendor(['--check', '--stage', '--upstream-root', upstream], downstream)).toThrow(/Cannot combine/);
   });
+
+  it('syncs and checks drift across multiple sibling upstream repositories independently', () => {
+    const parent = makeTempDir('sync-multi-root-');
+    const upstreamA = path.join(parent, 'lib-alpha');
+    const upstreamB = path.join(parent, 'host-tools');
+    const downstream = path.join(parent, 'consumer-repo');
+
+    mkdirSync(path.join(upstreamA, 'src'), { recursive: true });
+    writeFileSync(path.join(upstreamA, 'package.json'), '{"name":"lib-alpha","dependencies":{}}', 'utf8');
+    writeFileSync(path.join(upstreamA, 'src', 'alpha.ts'), 'export const alpha = 1;\n', 'utf8');
+    runGit(upstreamA, ['init', '--quiet']);
+    commitAll(upstreamA, 'feat: alpha');
+
+    mkdirSync(path.join(upstreamB, '.agents', 'scripts'), { recursive: true });
+    writeFileSync(path.join(upstreamB, 'package.json'), '{"name":"host-tools","dependencies":{}}', 'utf8');
+    writeFileSync(path.join(upstreamB, '.agents', 'scripts', 'helper.ts'), 'export const helper = true;\n', 'utf8');
+    runGit(upstreamB, ['init', '--quiet']);
+    commitAll(upstreamB, 'feat: helper');
+
+    mkdirSync(path.join(downstream, 'src', 'vendor', 'lib-alpha'), { recursive: true });
+    mkdirSync(path.join(downstream, 'src', 'vendor', 'host-helper'), { recursive: true });
+    writeFileSync(path.join(downstream, '.gitignore'), '.test-output/\n', 'utf8');
+    writeFileSync(path.join(downstream, 'package.json'), '{"name":"consumer","dependencies":{}}', 'utf8');
+    writeFileSync(
+      path.join(downstream, 'src', 'vendor', 'VENDOR.json'),
+      JSON.stringify(
+        {
+          libs: {
+            'lib-alpha': { source: 'src', upstreamHint: 'lib-alpha', files: ['alpha.ts'] },
+            'host-helper': { source: '.agents/scripts', files: ['helper.ts'] },
+          },
+        },
+        null,
+        2
+      ) + '\n',
+      'utf8'
+    );
+    runGit(downstream, ['init', '--quiet']);
+    commitAll(downstream, 'chore: init consumer');
+
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((msg: unknown) => logs.push(String(msg)));
+
+    runSyncVendor(['--json'], downstream);
+    const syncOut = JSON.parse(logs[logs.length - 1] ?? '{}') as {
+      writtenCount: number;
+      syncedFromCommits: Record<string, string>;
+    };
+    expect(syncOut.writtenCount).toBe(2);
+    expect(syncOut.syncedFromCommits['lib-alpha']).not.toBe(syncOut.syncedFromCommits['host-helper']);
+
+    runSyncVendor(['--drift', '--json'], downstream);
+    const driftOut = JSON.parse(logs[logs.length - 1] ?? '{}') as {
+      drifted: boolean;
+      libs: Array<{ lib: string; commitMatches: boolean }>;
+    };
+    expect(driftOut.drifted).toBe(false);
+    expect(driftOut.libs.every((l) => l.commitMatches)).toBe(true);
+  });
 });

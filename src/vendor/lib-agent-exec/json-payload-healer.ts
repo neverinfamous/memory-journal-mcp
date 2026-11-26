@@ -271,9 +271,10 @@ export function tryHealJsonPayload(rawJson: string, depth = 0): unknown {
     }
   }
 
-  const skipKeyQuote = !commaStripped.includes("'") && hasUnquotedInvalidJsonValueStart(commaStripped);
+  const checkedValues = !commaStripped.includes("'");
+  const skipKeyQuote = checkedValues && hasUnquotedInvalidJsonValueStart(commaStripped);
   const keyQuoted = skipKeyQuote ? commaStripped : quoteUnquotedObjectKeys(commaStripped);
-  if (keyQuoted !== commaStripped && !hasUnquotedInvalidJsonValueStart(keyQuoted)) {
+  if (keyQuoted !== commaStripped && (checkedValues || !hasUnquotedInvalidJsonValueStart(keyQuoted))) {
     value = tryParse(keyQuoted);
     if (typeof value === 'object' && value !== null && !Array.isArray(value)) return value;
   }

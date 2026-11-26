@@ -5,6 +5,7 @@ import {
   normalizeRegistryPath,
   persistJournalEntryFile,
   readNormalizedMemoryJournalRegistry,
+  resolveCachedDirRealpath,
   resolveInProcessEntryModule,
   resolveMemoryJournalCli,
   tryCreateJournalEntryInProcess,
@@ -77,13 +78,10 @@ export function isValidCategory(cat: string): cat is CommitCategory {
 
 function getCandidateRegistryPaths(cwd: string): string[] {
   const logical = normalizeRegistryPath(cwd);
-  try {
-    const real = fs.realpathSync.native(cwd);
-    const canonical = normalizeRegistryPath(real);
-    return canonical !== logical ? [logical, canonical] : [logical];
-  } catch {
-    return [logical];
-  }
+  const real = resolveCachedDirRealpath(cwd);
+  if (real === null) return [logical];
+  const canonical = normalizeRegistryPath(real);
+  return canonical !== logical ? [logical, canonical] : [logical];
 }
 
 function findBestEntryMatchLen(

@@ -268,7 +268,7 @@ export const cliSchema = z.object({
   ).optional(),
   tags: z.preprocess((val) => {
     if (val === undefined) return undefined;
-    const rawItems: unknown[] = Array.isArray(val) ? (val as unknown[]) : [val];
+    const rawItems: readonly unknown[] = Array.isArray(val) ? val : [val];
     if (rawItems.length > MAX_ARRAY_ITEMS) return rawItems;
     const normalized: unknown[] = [];
     let totalChars = 0;
@@ -279,7 +279,9 @@ export const cliSchema = z.object({
         continue;
       }
       totalChars += item.length;
-      if (totalChars > MAX_HISTORY_BYTES) return [item];
+      if (totalChars > MAX_HISTORY_BYTES) {
+        return Array.from({ length: MAX_ARRAY_ITEMS + 1 }, () => 'x');
+      }
       const trimmed = item.trim();
       const inner = trimmed.startsWith('[') && trimmed.endsWith(']') ? trimmed.slice(1, -1) : trimmed;
       for (const token of inner.split(',')) {

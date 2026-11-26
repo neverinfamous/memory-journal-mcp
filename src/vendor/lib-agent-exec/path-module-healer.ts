@@ -56,7 +56,7 @@ function resolveMissingModule(targetPath: string, cache?: PathProbeCache): strin
   } else if (cache !== undefined) {
     cachedDirentMap(path.dirname(targetPath), cache);
   }
-  const withExt = firstExtensionFile(targetPath, cache);
+  const withExt = asTs === targetPath ? firstExtensionFile(targetPath, cache) : null;
   if (withExt !== null) return withExt;
   return resolveBuildSrcSwap(targetPath, false, cache) ?? findNeighborFilePath(targetPath, false, cache) ?? targetPath;
 }

@@ -41,6 +41,7 @@ const BINARY_EXCLUDE_FLAG_ENTRIES: ReadonlyArray<readonly [pat: string, flag: st
 export function collectTargetPathSegments(targetPaths: readonly string[]): Set<string> {
   const segments = new Set<string>();
   for (const target of targetPaths) {
+    if (target.length === 0 || target === '.' || target === './' || target === '..' || target === '../') continue;
     const clean = target.trim().replace(/^['"`]|['"`]$/g, '').replace(/\\/g, '/').toLowerCase();
     for (const seg of clean.split('/')) {
       if (seg.length > 0) segments.add(seg);
@@ -61,18 +62,18 @@ function unquoteShellFlagArg(arg: string): string {
 }
 
 function collectExistingGrepFlags(args: readonly string[]): {
-  excludeDirs: Set<string>;
-  excludePatterns: Set<string>;
+  excludeDirs: Set<string> | null;
+  excludePatterns: Set<string> | null;
   hasBinaryFilesFlag: boolean;
 } {
-  const excludeDirs = new Set<string>();
-  const excludePatterns = new Set<string>();
+  let excludeDirs: Set<string> | null = null;
+  let excludePatterns: Set<string> | null = null;
   let hasBinaryFilesFlag = false;
   for (const rawArg of args) {
     if (!hasBinaryFilesFlag && rawArg.startsWith('--binary-files=')) hasBinaryFilesFlag = true;
-    const arg = unquoteShellFlagArg(rawArg);
-    if (arg.startsWith('--exclude-dir=')) excludeDirs.add(arg.slice('--exclude-dir='.length));
-    else if (arg.startsWith('--exclude=')) excludePatterns.add(arg.slice('--exclude='.length));
+    const arg = (rawArg.startsWith("'") || rawArg.startsWith('"')) ? unquoteShellFlagArg(rawArg) : rawArg;
+    if (arg.startsWith('--exclude-dir=')) (excludeDirs ??= new Set()).add(arg.slice('--exclude-dir='.length));
+    else if (arg.startsWith('--exclude=')) (excludePatterns ??= new Set()).add(arg.slice('--exclude='.length));
   }
   return { excludeDirs, excludePatterns, hasBinaryFilesFlag };
 }
@@ -82,12 +83,12 @@ export function injectRecursiveGrepExclusions(
   targetPaths: readonly string[] = [],
   onSync?: () => void,
 ): void {
-  const targetSegments = collectTargetPathSegments(targetPaths);
+  const targetSegments = targetPaths.length > 0 ? collectTargetPathSegments(targetPaths) : null;
   const { excludeDirs, excludePatterns, hasBinaryFilesFlag } = collectExistingGrepFlags(args);
   const prependFlags: string[] = [];
   let addedBinaryPat = false;
   for (const [pat, flag] of BINARY_EXCLUDE_FLAG_ENTRIES) {
-    if (!excludePatterns.has(pat)) {
+    if (excludePatterns === null || !excludePatterns.has(pat)) {
       prependFlags.push(flag);
       addedBinaryPat = true;
     }
@@ -95,7 +96,7 @@ export function injectRecursiveGrepExclusions(
   if (!hasBinaryFilesFlag) prependFlags.push('--binary-files=without-match');
   let addedExcludeDir = false;
   for (const [lowerDir, dir, flag] of GREP_EXCLUDE_DIR_ENTRIES) {
-    if (!targetSegments.has(lowerDir) && !excludeDirs.has(dir)) {
+    if ((targetSegments === null || !targetSegments.has(lowerDir)) && (excludeDirs === null || !excludeDirs.has(dir))) {
       prependFlags.push(flag);
       addedExcludeDir = true;
     }

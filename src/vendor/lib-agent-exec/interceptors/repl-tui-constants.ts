@@ -123,6 +123,18 @@ const SHELL_WRAPPER_SEG_RE = /^(?:pwsh|powershell|bash|sh|zsh|ash|dash|cmd|wsl)(
 const TRAILING_CMD_DELIMS_RE = /['")]+$/;
 const CMD_WIN_EXT_RE = /\.(?:exe|cmd)$/i;
 
+function startsWithShellCliBase(seg: string): boolean {
+  let end = 0;
+  while (end < seg.length) {
+    const c = seg.charCodeAt(end);
+    if (c === 32 || c === 9 || c === 13 || c === 10 || c === 58) break;
+    end++;
+  }
+  const tok = seg.slice(0, end).toLowerCase();
+  const base = tok.endsWith('.exe') ? tok.slice(0, -4) : tok;
+  return SHELL_CLI_BASE_SET.has(base);
+}
+
 function matchSegmentHeadCmd(body: string, segStart: number, segEnd: number, mode: 'tui' | 'repl'): string | null {
   if (mode === 'repl') {
     let prevIdx = segStart - 1;
@@ -132,8 +144,10 @@ function matchSegmentHeadCmd(body: string, segStart: number, segEnd: number, mod
   }
   let seg = body.slice(segStart, segEnd).trim();
   if (seg.length === 0) return null;
-  const wrapMatch = SHELL_WRAPPER_SEG_RE.exec(seg);
-  if (wrapMatch !== null) seg = seg.slice(wrapMatch[0].length).trimStart();
+  if (startsWithShellCliBase(seg)) {
+    const wrapMatch = SHELL_WRAPPER_SEG_RE.exec(seg);
+    if (wrapMatch !== null) seg = seg.slice(wrapMatch[0].length).trimStart();
+  }
   while (seg.length > 0 && (seg[0] === "'" || seg[0] === '"')) seg = seg.slice(1).trimStart();
   if (seg.length === 0) return null;
   let wsIdx = 0;
@@ -143,9 +157,11 @@ function matchSegmentHeadCmd(body: string, segStart: number, segEnd: number, mod
     wsIdx++;
   }
   const rawTok = seg.slice(0, wsIdx);
-  const cleanTok = rawTok.replace(TRAILING_CMD_DELIMS_RE, '');
+  const lastCh = rawTok.length > 0 ? rawTok.charCodeAt(rawTok.length - 1) : 0;
+  const cleanTok = (lastCh === 39 || lastCh === 34 || lastCh === 41) ? rawTok.replace(TRAILING_CMD_DELIMS_RE, '') : rawTok;
   const slash = Math.max(cleanTok.lastIndexOf('/'), cleanTok.lastIndexOf('\\'));
-  const base = (slash >= 0 ? cleanTok.slice(slash + 1) : cleanTok).replace(CMD_WIN_EXT_RE, '').toLowerCase();
+  const rawBase = slash >= 0 ? cleanTok.slice(slash + 1) : cleanTok;
+  const base = (rawBase.includes('.') ? rawBase.replace(CMD_WIN_EXT_RE, '') : rawBase).toLowerCase();
   if (mode === 'tui') return TUI_BASE_SET.has(base) ? base : null;
   if (!REPL_BASE_SET.has(base)) return null;
   const rest = seg.slice(wsIdx).trim();
@@ -153,21 +169,37 @@ function matchSegmentHeadCmd(body: string, segStart: number, segEnd: number, mod
 }
 
 export function findBlockedTuiOrReplInBody(body: string, mode: 'tui' | 'repl'): string | null {
+  const res = findBlockedTuiAndReplInBody(body, mode === 'tui', mode === 'repl');
+  return mode === 'tui' ? res.tuiCmd : res.replCmd;
+}
+
+export function findBlockedTuiAndReplInBody(
+  body: string,
+  checkTui: boolean,
+  checkRepl: boolean,
+): { tuiCmd: string | null; replCmd: string | null } {
   const len = body.length;
   let segStart = 0;
+  let replCmd: string | null = null;
   for (let i = 0; i <= len; i++) {
     const ch = i < len ? body[i] : ';';
     if (ch !== ';' && ch !== '\n' && ch !== '&' && ch !== '|' && ch !== '{' && ch !== '`' && !(ch === '$' && body[i + 1] === '(')) {
       continue;
     }
     if (i > segStart) {
-      const hit = matchSegmentHeadCmd(body, segStart, i, mode);
-      if (hit !== null) return hit;
+      if (checkTui) {
+        const tuiHit = matchSegmentHeadCmd(body, segStart, i, 'tui');
+        if (tuiHit !== null) return { tuiCmd: tuiHit, replCmd };
+      }
+      if (checkRepl && replCmd === null) {
+        replCmd = matchSegmentHeadCmd(body, segStart, i, 'repl');
+        if (!checkTui && replCmd !== null) return { tuiCmd: null, replCmd };
+      }
     }
     if (ch === '$' && body[i + 1] === '(') i++;
     segStart = i + 1;
   }
-  return null;
+  return { tuiCmd: null, replCmd };
 }
 
 export const SHELL_BODY_BLOCK_RULES: readonly ShellBodyBlockRule[] = [

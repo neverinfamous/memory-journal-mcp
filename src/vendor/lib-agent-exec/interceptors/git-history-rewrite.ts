@@ -22,11 +22,25 @@ const PAIRED_FLAG_NAME_SET: ReadonlySet<string> = new Set(PAIRED_FLAGS.flatMap(r
 const ANY_VALUE_FLAG_SET: ReadonlySet<string> = new Set([...VALUE_FLAG_SET, ...PAIRED_FLAG_NAME_SET]);
 const HISTORY_RANGE_CMD_SET: ReadonlySet<string> = new Set(['diff', 'log', 'show', 'shortlog']);
 
-const FALLBACK_HISTORY_SCRIPT = path.resolve(HISTORY_DIR, '../../get-git-history-json.ts');
-let cachedFallbackHistoryExists: boolean | undefined;
+const FALLBACK_HISTORY_CANDIDATES: readonly string[] = [
+  path.resolve(HISTORY_DIR, '../../../lib-git-history/bin/get-git-history-json.ts'),
+  path.resolve(HISTORY_DIR, '../../lib-git-history/bin/get-git-history-json.ts'),
+  path.resolve(HISTORY_DIR, '../../get-git-history-json.ts'),
+];
+let cachedFallbackHistoryPath: string | null | undefined;
 const HISTORY_SCRIPT_CACHE = new Map<string, { value: string | null; expiresAt: number }>();
 
-function resolveHistoryScript(targetCwd: string, rawCwd: string, cwd: string): string | null {
+function isValidEnvScriptPath(rawPath: string | undefined): string | null {
+  const candidate = rawPath?.trim();
+  if (candidate === undefined || candidate.length === 0) return null;
+  if (!candidate.endsWith('.ts') && !candidate.endsWith('.js')) return null;
+  const stat = fs.lstatSync(candidate, { throwIfNoEntry: false });
+  return stat !== undefined && !stat.isSymbolicLink() && stat.isFile() ? candidate : null;
+}
+
+export function resolveHistoryScript(targetCwd: string, rawCwd: string, cwd: string): string | null {
+  const envOverride = isValidEnvScriptPath(process.env['AGENT_EXEC_GIT_HISTORY_SCRIPT']);
+  if (envOverride !== null) return envOverride;
   const bypass = process.env['BENCHMARK'] !== 'true' && (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test');
   const cacheKey = `${targetCwd}\0${rawCwd}\0${cwd}`;
   const now = bypass ? 0 : Date.now();
@@ -40,8 +54,14 @@ function resolveHistoryScript(targetCwd: string, rawCwd: string, cwd: string): s
     if ((resolved = findEcosystemScript(dir, 'get-git-history-json.ts')) !== null) break;
   }
   if (resolved === null) {
-    if (!bypass && cachedFallbackHistoryExists !== undefined) resolved = cachedFallbackHistoryExists ? FALLBACK_HISTORY_SCRIPT : null;
-    else { const exists = fs.existsSync(FALLBACK_HISTORY_SCRIPT); if (!bypass) cachedFallbackHistoryExists = exists; resolved = exists ? FALLBACK_HISTORY_SCRIPT : null; }
+    if (!bypass && cachedFallbackHistoryPath !== undefined) {
+      resolved = cachedFallbackHistoryPath;
+    } else {
+      for (const candidate of FALLBACK_HISTORY_CANDIDATES) {
+        if (fs.existsSync(candidate)) { resolved = candidate; break; }
+      }
+      if (!bypass) cachedFallbackHistoryPath = resolved;
+    }
   }
   if (!bypass) {
     if (HISTORY_SCRIPT_CACHE.size >= 64) HISTORY_SCRIPT_CACHE.clear();
@@ -107,44 +127,6 @@ function hasCustomGitTreeFlags(args: readonly string[], subIdx: number): boolean
 }
 
 const NATIVE_GIT_DIFF_FLAGS: ReadonlySet<string> = new Set(['--cached', '--staged', '--quiet', '--exit-code', '--name-only', '--name-status']);
-
-function shouldLeaveNative(cmd: string, args: string[], subIdx: number, ctx: ExecutionContext, knownPath: (value: string) => boolean, preDdIdx?: number): boolean {
-  if (ctx.payload.target === 'wsl2') return true;
-  const ddIdx = preDdIdx !== undefined ? preDdIdx : args.indexOf('--');
-  const startIdx = subIdx === -1 ? 0 : subIdx + 1;
-  const scanEnd = ddIdx === -1 ? args.length : ddIdx;
-  const checkDiffOrShow = cmd === 'show' || cmd === 'diff';
-  const checkHistory = HISTORY_RANGE_CMD_SET.has(cmd);
-  if (!checkDiffOrShow && !checkHistory) return false;
-  if (checkHistory && ddIdx !== -1 && args.length - (ddIdx + 1) > 1) return true;
-  const checkLogL = cmd === 'log' && subIdx !== -1;
-  let pathCount = 0;
-  let rangeCount = 0;
-  let sawDotDotRange = false;
-  for (let i = startIdx; i < scanEnd; i++) {
-    const arg = args[i];
-    if (arg === undefined) continue;
-    if (cmd === 'diff' && NATIVE_GIT_DIFF_FLAGS.has(arg)) return true;
-    if (checkLogL && (arg === '-L' || arg.startsWith('-L'))) return true;
-    if (arg.startsWith('-')) {
-      if (ANY_VALUE_FLAG_SET.has(arg)) i += 1;
-      continue;
-    }
-    if (checkDiffOrShow && arg.includes(':') && !WIN_DRIVE_COLON_RE.test(arg)) return true;
-    if (checkHistory) {
-      const kind = classifyPositional(arg, knownPath);
-      if (kind === 'path') {
-        pathCount += 1;
-        if (subIdx !== -1 && pathCount >= 2) return true;
-      } else if (kind === 'range') {
-        rangeCount += 1;
-        if (arg.includes('..')) sawDotDotRange = true;
-        if (rangeCount >= 2 && (cmd !== 'diff' || sawDotDotRange || rangeCount >= 3)) return true;
-      }
-    }
-  }
-  return false;
-}
 
 function cwdDiffers(targetCwd: string, explicitCwd: string | undefined): boolean {
   if (explicitCwd !== undefined) return true;
@@ -357,29 +339,62 @@ function injectDiffPathSeparator(
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Auto-injecting '--' before file path in 'git ${cmd}' to prevent ambiguous argument error... (Frictionless Recovery)`);
 }
 
-function collectPrewarmHistoryCandidates(cmd: string, args: readonly string[], subIdx: number, preDdIdx?: number): { leaveNative: boolean; candidates: string[] } {
+interface PrewarmCandidateResult {
+  leaveNative: boolean;
+  candidates: string[];
+  pathCount: number;
+  rangeCount: number;
+  sawDotDotRange: boolean;
+}
+
+function collectPrewarmHistoryCandidates(cmd: string, args: readonly string[], subIdx: number, preDdIdx?: number): PrewarmCandidateResult {
   const ddIdx = preDdIdx !== undefined ? preDdIdx : args.indexOf('--');
   const startIdx = subIdx === -1 ? 0 : subIdx + 1;
   const scanEnd = ddIdx === -1 ? args.length : ddIdx;
-  if (ddIdx !== -1 && args.length - (ddIdx + 1) > 1) return { leaveNative: true, candidates: [] };
+  if (ddIdx !== -1 && args.length - (ddIdx + 1) > 1) return { leaveNative: true, candidates: [], pathCount: 0, rangeCount: 0, sawDotDotRange: false };
   const checkDiffOrShow = cmd === 'show' || cmd === 'diff';
   const checkLogL = cmd === 'log' && subIdx !== -1;
   const candidates: string[] = [];
+  let pathCount = 0;
+  let rangeCount = 0;
+  let sawDotDotRange = false;
   for (let i = startIdx; i < scanEnd; i++) {
     const arg = args[i];
     if (arg === undefined) continue;
-    if (cmd === 'diff' && NATIVE_GIT_DIFF_FLAGS.has(arg)) return { leaveNative: true, candidates: [] };
-    if (checkLogL && (arg === '-L' || arg.startsWith('-L'))) return { leaveNative: true, candidates: [] };
+    if (cmd === 'diff' && NATIVE_GIT_DIFF_FLAGS.has(arg)) return { leaveNative: true, candidates: [], pathCount, rangeCount, sawDotDotRange };
+    if (checkLogL && (arg === '-L' || arg.startsWith('-L'))) return { leaveNative: true, candidates: [], pathCount, rangeCount, sawDotDotRange };
     if (arg.startsWith('-')) {
       if (ANY_VALUE_FLAG_SET.has(arg)) i += 1;
       continue;
     }
-    if (checkDiffOrShow && arg.includes(':') && !WIN_DRIVE_COLON_RE.test(arg)) return { leaveNative: true, candidates: [] };
-    if (!REL_DOTDOT_PATH_RE.test(arg) && !DOTS_ONLY_RE.test(arg) && !arg.includes('..')) {
+    if (checkDiffOrShow && arg.includes(':') && !WIN_DRIVE_COLON_RE.test(arg)) return { leaveNative: true, candidates: [], pathCount, rangeCount, sawDotDotRange };
+    if (REL_DOTDOT_PATH_RE.test(arg) || DOTS_ONLY_RE.test(arg)) {
+      pathCount += 1;
+      if (subIdx !== -1 && pathCount >= 2) return { leaveNative: true, candidates: [], pathCount, rangeCount, sawDotDotRange };
+    } else if (arg.includes('..')) {
+      rangeCount += 1;
+      sawDotDotRange = true;
+      if (rangeCount >= 2 && (cmd !== 'diff' || sawDotDotRange || rangeCount >= 3)) return { leaveNative: true, candidates: [], pathCount, rangeCount, sawDotDotRange };
+    } else {
       candidates.push(arg);
     }
   }
-  return { leaveNative: false, candidates };
+  return { leaveNative: false, candidates, pathCount, rangeCount, sawDotDotRange };
+}
+
+function shouldLeaveNativeCollected(cmd: string, subcmdIdx: number, collected: PrewarmCandidateResult, knownPath: (arg: string) => boolean): boolean {
+  let { pathCount, rangeCount } = collected;
+  const { sawDotDotRange } = collected;
+  for (const arg of collected.candidates) {
+    if (knownPath(arg)) {
+      pathCount += 1;
+      if (subcmdIdx !== -1 && pathCount >= 2) return true;
+    } else {
+      rangeCount += 1;
+      if (rangeCount >= 2 && (cmd !== 'diff' || sawDotDotRange || rangeCount >= 3)) return true;
+    }
+  }
+  return false;
 }
 
 export function rewriteGitInspection(
@@ -428,13 +443,16 @@ export function rewriteGitInspection(
       for (const [argStr, isRef] of batchProbeGitRefs(needRefProbe, getProbeCwd())) knownPathCache.set(argStr, !isRef);
     }
   };
-  let preDetectedNative = false;
-  if (ctx.payload.target !== 'wsl2' && HISTORY_RANGE_CMD_SET.has(cmd)) {
+  let leaveNative = ctx.payload.target === 'wsl2';
+  if (!leaveNative && HISTORY_RANGE_CMD_SET.has(cmd)) {
     const collected = collectPrewarmHistoryCandidates(cmd, args, subcmdIdx, ddIdx);
-    if (collected.leaveNative) preDetectedNative = true;
-    else if (collected.candidates.length >= 2) prewarmKnownPaths(collected.candidates);
+    leaveNative = collected.leaveNative;
+    if (!leaveNative) {
+      if (collected.candidates.length >= 2) prewarmKnownPaths(collected.candidates);
+      leaveNative = shouldLeaveNativeCollected(cmd, subcmdIdx, collected, knownPath);
+    }
   }
-  if (preDetectedNative || shouldLeaveNative(cmd, args, subcmdIdx, ctx, knownPath, ddIdx)) { injectDiffPathSeparator(ctx, cmd, knownPath, subcmdIdx, prewarmKnownPaths); return; }
+  if (leaveNative) { injectDiffPathSeparator(ctx, cmd, knownPath, subcmdIdx, prewarmKnownPaths); return; }
   const scriptCandidate = resolveHistoryScript(targetCwd, rawCwd, cwd);
   if (scriptCandidate === null) { injectDiffPathSeparator(ctx, cmd, knownPath, subcmdIdx, prewarmKnownPaths); return; }
   if (process.platform === 'win32') ctx.payload.target = 'windows';

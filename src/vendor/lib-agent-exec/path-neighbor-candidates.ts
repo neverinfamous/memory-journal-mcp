@@ -153,13 +153,13 @@ interface DirBucket {
   others: Dirent[];
 }
 
-interface DirCandidateIndex {
-  byPermKey: Map<string, DirBucket>;
+interface DirNormIndex {
   byNormFull: Map<string, DirBucket>;
   byNormStem: Map<string, DirBucket>;
 }
 
-const DIR_INDEX_CACHE = new WeakMap<readonly Dirent[], DirCandidateIndex>();
+const DIR_NORM_INDEX_CACHE = new WeakMap<readonly Dirent[], DirNormIndex>();
+const DIR_PERM_INDEX_CACHE = new WeakMap<readonly Dirent[], Map<string, DirBucket>>();
 
 function pushBucketEntry(map: Map<string, DirBucket>, key: string, entry: Dirent): void {
   let bucket = map.get(key);
@@ -172,22 +172,34 @@ function pushBucketEntry(map: Map<string, DirBucket>, key: string, entry: Dirent
   else bucket.others.push(entry);
 }
 
-function getDirCandidateIndex(entries: readonly Dirent[]): DirCandidateIndex {
-  const cached = DIR_INDEX_CACHE.get(entries);
+function getDirNormIndex(entries: readonly Dirent[]): DirNormIndex {
+  const cached = DIR_NORM_INDEX_CACHE.get(entries);
   if (cached !== undefined) return cached;
-  const index: DirCandidateIndex = { byPermKey: new Map(), byNormFull: new Map(), byNormStem: new Map() };
+  const index: DirNormIndex = { byNormFull: new Map(), byNormStem: new Map() };
   for (const entry of entries) {
     if (isIgnoredEntryName(entry.name)) continue;
     pushBucketEntry(index.byNormFull, normalizedEntryKey(entry.name), entry);
     const stem = entry.isDirectory() ? entry.name : stemOfName(entry.name);
     pushBucketEntry(index.byNormStem, normalizedEntryKey(stem), entry);
+  }
+  DIR_NORM_INDEX_CACHE.set(entries, index);
+  return index;
+}
+
+function getDirPermIndex(entries: readonly Dirent[]): Map<string, DirBucket> {
+  const cached = DIR_PERM_INDEX_CACHE.get(entries);
+  if (cached !== undefined) return cached;
+  const byPermKey = new Map<string, DirBucket>();
+  for (const entry of entries) {
+    if (isIgnoredEntryName(entry.name)) continue;
     if (entry.isDirectory() || entry.isFile()) {
+      const stem = entry.isDirectory() ? entry.name : stemOfName(entry.name);
       const permKey = tokenPermutationKey(stem);
-      if (permKey !== null) pushBucketEntry(index.byPermKey, permKey, entry);
+      if (permKey !== null) pushBucketEntry(byPermKey, permKey, entry);
     }
   }
-  DIR_INDEX_CACHE.set(entries, index);
-  return index;
+  DIR_PERM_INDEX_CACHE.set(entries, byPermKey);
+  return byPermKey;
 }
 
 function collectTokenPermutationCandidates(
@@ -203,9 +215,9 @@ function collectTokenPermutationCandidates(
   if (results.length > 0 || targetKey === null) return null;
   const entries = getEntries();
   if (entries === null) return null;
-  const index = getDirCandidateIndex(entries);
+  const byPermKey = getDirPermIndex(entries);
   const normBaseStemLen = normalizedEntryKey(baseStem).length;
-  const permBucket = index.byPermKey.get(targetKey);
+  const permBucket = byPermKey.get(targetKey);
   if (permBucket !== undefined) {
     if (allowDirs && baseExt.length === 0) {
       for (const entry of permBucket.dirs) {
@@ -223,9 +235,10 @@ function collectTokenPermutationCandidates(
     }
   }
   if (results.length > 0) return null;
+  const normIndex = getDirNormIndex(entries);
   const normBase = normalizedEntryKey(base);
-  const fullBucket = index.byNormFull.get(normBase);
-  const stemBucket = index.byNormStem.get(normBase);
+  const fullBucket = normIndex.byNormFull.get(normBase);
+  const stemBucket = normIndex.byNormStem.get(normBase);
   const normFallback: string[] = [];
   if (allowDirs) {
     const seenDirs = fullBucket !== undefined && stemBucket !== undefined ? new Set<Dirent>() : null;
@@ -288,10 +301,10 @@ function collectNormalizedCandidates(dir: string, base: string, baseExt: string,
   if (results.length > 0) return;
   const entries = getEntries();
   if (entries === null) return;
-  const index = getDirCandidateIndex(entries);
+  const normIndex = getDirNormIndex(entries);
   const normBase = normalizedEntryKey(base);
-  const fullBucket = index.byNormFull.get(normBase);
-  const stemBucket = index.byNormStem.get(normBase);
+  const fullBucket = normIndex.byNormFull.get(normBase);
+  const stemBucket = normIndex.byNormStem.get(normBase);
   if (allowDirs) {
     const seenDirs = fullBucket !== undefined && stemBucket !== undefined ? new Set<Dirent>() : null;
     if (fullBucket !== undefined) {

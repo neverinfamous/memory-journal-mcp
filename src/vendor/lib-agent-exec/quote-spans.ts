@@ -77,12 +77,18 @@ function stepTemplateBody(source: string, i: number, stack: TemplateFrame[]): nu
   return i + 1;
 }
 
+interface NonCodeCursor {
+  nextNlIdx: number;
+  nextExprIdx: number;
+}
+
 function stepTemplateExpr(
   source: string,
   i: number,
   topExpr: { kind: 'expr'; depth: number },
   stack: TemplateFrame[],
   options: NonCodeSpanOptions,
+  cursor: NonCodeCursor,
 ): number {
   const { includeSlashComments = true, includeRegexLiterals = true } = options;
   const ch = source[i];
@@ -99,7 +105,7 @@ function stepTemplateExpr(
     const regexEnd = closeRegexLiteral(source, i + 1);
     if (regexEnd > i + 1) return regexEnd;
   }
-  if (ch === "'" || ch === '"') return closeQuote(source, i + 1, ch, options);
+  if (ch === "'" || ch === '"') return closeQuote(source, i + 1, ch, options, cursor);
   if (ch === '`') {
     stack.push({ kind: 'template' });
     return i + 1;
@@ -118,11 +124,14 @@ function hasOddBackslashesBefore(str: string, idx: number, floor: number): boole
   return (count & 1) === 1;
 }
 
-function closeTemplateLiteral(source: string, index: number, options: NonCodeSpanOptions): number {
+function closeTemplateLiteral(source: string, index: number, options: NonCodeSpanOptions, cursor: NonCodeCursor): number {
   let i = index;
   while (i < source.length) {
     const tickIdx = source.indexOf('`', i);
-    const exprIdx = source.indexOf('${', i);
+    if (cursor.nextExprIdx === -2 || (cursor.nextExprIdx !== -1 && cursor.nextExprIdx < i)) {
+      cursor.nextExprIdx = source.indexOf('${', i);
+    }
+    const exprIdx = cursor.nextExprIdx;
     if (tickIdx === -1 && exprIdx === -1) return source.length;
     const nextIdx = tickIdx !== -1 && (exprIdx === -1 || tickIdx < exprIdx) ? tickIdx : exprIdx;
     if (hasOddBackslashesBefore(source, nextIdx, index)) { i = nextIdx + 1; continue; }
@@ -138,7 +147,7 @@ function closeTemplateLiteral(source: string, index: number, options: NonCodeSpa
     if (top === undefined) break;
     i = top.kind === 'template'
       ? stepTemplateBody(source, i, stack)
-      : stepTemplateExpr(source, i, top, stack, options);
+      : stepTemplateExpr(source, i, top, stack, options, cursor);
   }
   return i;
 }
@@ -151,6 +160,7 @@ const SPAN_QUOTES_ONLY_RE = /['"`]/g;
 export function buildNonCodeSpans(source: string, options: NonCodeSpanOptions = {}): Span[] {
   const { includeHashComments = false, includeSlashComments = true, includeRegexLiterals = true } = options;
   const spans: Span[] = [];
+  const cursor: NonCodeCursor = { nextNlIdx: -2, nextExprIdx: -2 };
   let index = 0;
   let failedRegexEolOffset = -1;
   const delimRe = includeHashComments
@@ -198,7 +208,7 @@ export function buildNonCodeSpans(source: string, options: NonCodeSpanOptions = 
     if (ch === "'" || ch === '"' || ch === '`') {
       const start = index;
       const quote = ch;
-      index = quote === '`' ? closeTemplateLiteral(source, index + 1, options) : closeQuote(source, index + 1, quote, options);
+      index = quote === '`' ? closeTemplateLiteral(source, index + 1, options, cursor) : closeQuote(source, index + 1, quote, options, cursor);
       spans.push({ start, end: index });
       continue;
     }
@@ -207,13 +217,19 @@ export function buildNonCodeSpans(source: string, options: NonCodeSpanOptions = 
   return spans;
 }
 
-function closeQuote(source: string, index: number, quote: string, options?: NonCodeSpanOptions): number {
+function closeQuote(source: string, index: number, quote: string, options: NonCodeSpanOptions | undefined, cursor: NonCodeCursor): number {
   const escapes = !(quote === "'" && options?.noSingleQuoteEscape === true);
   const checkNewline = quote !== '`' && options?.allowMultilineQuotes !== true;
   let pos = index;
   while (pos < source.length) {
     const qIdx = source.indexOf(quote, pos);
-    const nlIdx = checkNewline ? source.indexOf('\n', pos) : -1;
+    let nlIdx = -1;
+    if (checkNewline) {
+      if (cursor.nextNlIdx === -2 || (cursor.nextNlIdx !== -1 && cursor.nextNlIdx < pos)) {
+        cursor.nextNlIdx = source.indexOf('\n', pos);
+      }
+      nlIdx = cursor.nextNlIdx;
+    }
     if (nlIdx !== -1 && (qIdx === -1 || nlIdx < qIdx)) {
       if (escapes && hasOddBackslashesBefore(source, nlIdx, index)) { pos = nlIdx + 1; continue; }
       return nlIdx;
@@ -282,6 +298,7 @@ export interface CodeScanState {
   inRegex: boolean;
   inRegexClass: boolean;
   failedRegexEolOffset: number;
+  nextExprIdx: number;
   templateExprDepths: number[];
 }
 
@@ -295,6 +312,7 @@ export function createCodeScanState(): CodeScanState {
     inRegex: false,
     inRegexClass: false,
     failedRegexEolOffset: -1,
+    nextExprIdx: -2,
     templateExprDepths: [],
   };
 }
@@ -314,7 +332,10 @@ function skipBacktickEnd(code: string, start: number, state: CodeScanState): num
   let j = start;
   while (j < code.length) {
     const tickIdx = code.indexOf('`', j);
-    const exprIdx = code.indexOf('${', j);
+    if (state.nextExprIdx === -2 || (state.nextExprIdx !== -1 && state.nextExprIdx < j)) {
+      state.nextExprIdx = code.indexOf('${', j);
+    }
+    const exprIdx = state.nextExprIdx;
     if (tickIdx === -1 && exprIdx === -1) break;
     const nextIdx = tickIdx !== -1 && (exprIdx === -1 || tickIdx < exprIdx) ? tickIdx : exprIdx;
     if (hasOddBackslashesBefore(code, nextIdx, start)) { j = nextIdx + 1; continue; }

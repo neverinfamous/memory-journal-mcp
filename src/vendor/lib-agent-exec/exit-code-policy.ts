@@ -317,33 +317,21 @@ const NPM_PNPM_GLOBAL_VALUE_FLAGS = new Set([
   '--loglevel', '--registry', '--config', '--userconfig', '--globalconfig', '--cache', '--store-dir', '--reporter',
 ]);
 
-function stderrHasShellOrFsError(stderr: string): boolean {
-  return stderr.includes('fatal:') || stderr.includes('mkdir:') ||
-    stderr.includes('Permission denied') || stderr.includes('No such file or directory') || stderr.includes('cd:') ||
-    stderr.includes('Set-Location:') || stderr.includes('New-Item:') ||
-    stderr.includes('Cannot find path') ||
-    stderr.includes('The system cannot find the path specified') ||
-    stderr.includes('The system cannot find the file specified') ||
-    stderr.includes('Access is denied') || stderr.includes('Access to the path') ||
-    stderr.includes('A subdirectory or file') ||
-    stderr.includes('is not recognized') ||
-    stderr.includes('command not found') ||
-    stderr.includes(': not found');
-}
+const STDERR_SHELL_FS_RE = /fatal:|mkdir:|Permission denied|No such file or directory|cd:|Set-Location:|New-Item:|Cannot find path|The system cannot find the (?:path|file) specified|Access is denied|Access to the path|A subdirectory or file|is not recognized|command not found|: not found/;
+const STDERR_GREP_RE = new RegExp(`${STDERR_SHELL_FS_RE.source}|grep:|rg:|error:|Error:|usage:`);
+const STDERR_DIFF_RE = new RegExp(`${STDERR_SHELL_FS_RE.source}|diff:|error:|Error:|usage:`);
+const STDERR_OUTDATED_RE = new RegExp(`${STDERR_SHELL_FS_RE.source}|ERR_PNPM|npm ERR!|npm error |error:|Error:`);
 
 function stderrBlocksGrep(stderr: string): boolean {
-  return stderrHasShellOrFsError(stderr) || stderr.includes('grep:') || stderr.includes('rg:') ||
-    stderr.includes('error:') || stderr.includes('Error:') || stderr.includes('usage:');
+  return stderr.length > 0 && STDERR_GREP_RE.test(stderr);
 }
 
 function stderrBlocksDiff(stderr: string): boolean {
-  return stderrHasShellOrFsError(stderr) || stderr.includes('diff:') ||
-    stderr.includes('error:') || stderr.includes('Error:') || stderr.includes('usage:');
+  return stderr.length > 0 && STDERR_DIFF_RE.test(stderr);
 }
 
 function stderrBlocksOutdated(stderr: string): boolean {
-  return stderrHasShellOrFsError(stderr) || stderr.includes('ERR_PNPM') || stderr.includes('npm ERR!') || stderr.includes('npm error ') ||
-    stderr.includes('error:') || stderr.includes('Error:');
+  return stderr.length > 0 && STDERR_OUTDATED_RE.test(stderr);
 }
 
 function matchesGrep(target: { tool: string; args: string[] } | null): boolean {

@@ -137,8 +137,8 @@ export function resolveBuildSrcSwap(resolvedPath: string, allowDirectories = fal
       ? toList.filter((to) => !BUILD_OUTPUT_DIRS.has(to.toLowerCase()))
       : toList;
     if (eligibleToList.length === 0) continue;
-    if (cache !== undefined && eligibleToList.length > 1 && matchResult.index > 0) {
-      const swapParent = resolvedPath.slice(0, matchResult.index);
+    if (cache !== undefined && matchResult.index >= 0) {
+      const swapParent = path.dirname(resolvedPath.slice(0, matchResult.index + sep1.length + from.length));
       if (swapParent.length > 0) {
         cachedDirentMap(swapParent, cache);
       }

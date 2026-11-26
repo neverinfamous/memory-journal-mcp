@@ -33,30 +33,32 @@ const KUBECTL_FALSY_VAL_RE = /^(?:false|0)$/i;
 const DOCKER_MULTI_TARGET_UNWRAP_RE = /^(["'])([\s\S]*)\1$/;
 const DOCKER_MULTI_TARGET_PARTS_RE = /^[a-zA-Z0-9][a-zA-Z0-9_./:@-]*(?:\s+[a-zA-Z0-9][a-zA-Z0-9_./:@-]*)+$/;
 
-function stripFollowFlag(args: string[], startIdx: number, endIdx: number): boolean {
+function stripFollowFlag(args: string[], startIdx: number, endIdx: number): { stripped: boolean; removedCount: number } {
   let stripped = false;
+  let removedCount = 0;
   for (let i = endIdx - 1; i >= startIdx; i--) {
     const a = args[i];
     if (a === undefined) continue;
     if (a === '-f' || a === '--follow' || (a.startsWith('--follow=') && a.toLowerCase() !== '--follow=false' && a !== '--follow=0') || (a.startsWith('-f=') && !KUBECTL_FOLLOW_EQ_FALSY_RE.test(a))) {
       args.splice(i, 1);
       stripped = true;
+      removedCount++;
     } else if (KUBECTL_FOLLOW_CLUSTER_RE.test(a)) {
       const rest = a.replaceAll('f', '');
-      if (rest === '-') args.splice(i, 1);
+      if (rest === '-') { args.splice(i, 1); removedCount++; }
       else args[i] = rest;
       stripped = true;
     } else {
       const m = KUBECTL_FOLLOW_CLUSTER_EQ_RE.exec(a);
       if (m !== null && !KUBECTL_FALSY_VAL_RE.test(m[2] ?? '')) {
         const rest = (m[1] ?? '').replaceAll('f', '');
-        if (rest === '-') args.splice(i, 1);
+        if (rest === '-') { args.splice(i, 1); removedCount++; }
         else args[i] = rest;
         stripped = true;
       }
     }
   }
-  return stripped;
+  return { stripped, removedCount };
 }
 
 export function handleKubectlInterception(args: string[], ctx?: ExecutionContext): void {
@@ -75,13 +77,13 @@ export function handleKubectlInterception(args: string[], ctx?: ExecutionContext
   const startIdx = sub.idx + 1;
   const ddIdx = args.indexOf('--', startIdx);
   const endIdx = ddIdx === -1 ? args.length : ddIdx;
-  const strippedFollow = stripFollowFlag(args, startIdx, endIdx);
+  const { stripped: strippedFollow, removedCount } = stripFollowFlag(args, startIdx, endIdx);
   if (strippedFollow) {
     syncArgs();
     console.error(`\n   🛠️ AUTONOMOUS HEALING: 'kubectl logs -f' runs indefinitely and will cause a timeout. Automatically stripping '-f / --follow' flag... (Frictionless Recovery)`);
   }
 
-  const postEnd = strippedFollow ? (args.indexOf('--', startIdx) === -1 ? args.length : args.indexOf('--', startIdx)) : endIdx;
+  const postEnd = endIdx - removedCount;
   let hasTailOrLimit = false;
   for (let i = startIdx; i < postEnd; i++) {
     const a = args[i] ?? '';

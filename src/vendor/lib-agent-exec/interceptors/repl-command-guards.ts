@@ -290,14 +290,6 @@ function hasRuntimeExecutionArg(
     const candidate = caseSensitiveShort ? arg : arg.toLowerCase();
     if (valueFlags === PY_VALUE_FLAGS && !arg.startsWith('--') && PY_SHORT_CM_EXEC_RE.test(arg)) return true;
     if (matchesAttachedRuntimeExec(candidate, execFlags, useColonBoundary)) return true;
-    if (
-      !requireExecFlag &&
-      !arg.startsWith('-') &&
-      !(isSlashSwitch && arg.startsWith('/')) &&
-      !(valueFlags === SHELL_VALUE_FLAGS && arg.startsWith('+') && arg.length > 1)
-    ) {
-      return true;
-    }
   }
   return false;
 }

@@ -6,12 +6,15 @@ import path from 'node:path';
 import { DEFAULT_ENV_ENTRIES, IMMUTABLE_ENV_OVERRIDES } from './environment.js';
 import { convertToWindowsPath, convertToWslPath } from './path-convert.js';
 
-const DEFAULT_WSL_ENV_PAIR_MAP: ReadonlyMap<string, { val: string; pair: string }> = new Map(
-  DEFAULT_ENV_ENTRIES.map(([k, v]) => {
-    const wslVal = v.includes(':') || v.includes('\\') ? convertToWslPath(v) : v;
-    return [k, { val: v, pair: `${k}=${wslVal}` }] as const;
-  }),
-);
+let cachedDefaultWslEnvPairMap: ReadonlyMap<string, { val: string; pair: string }> | undefined;
+function getDefaultWslEnvPairMap(): ReadonlyMap<string, { val: string; pair: string }> {
+  return (cachedDefaultWslEnvPairMap ??= new Map(
+    DEFAULT_ENV_ENTRIES.map(([k, v]) => {
+      const wslVal = v.includes(':') || v.includes('\\') ? convertToWslPath(v) : v;
+      return [k, { val: v, pair: `${k}=${wslVal}` }] as const;
+    }),
+  ));
+}
 
 let cachedWslUserRaw: string | undefined;
 let cachedWslAppData: string | undefined;
@@ -78,11 +81,12 @@ export function appendWslEnvArgs(out: string[], payloadEnv?: Record<string, unkn
       out.push(`${k}=${wslVal}`);
     }
   }
+  const defaultWslEnvPairMap = getDefaultWslEnvPairMap();
   for (const k in envOverrides) {
     if (!Object.hasOwn(envOverrides, k)) continue;
     const v = envOverrides[k];
     if (v === undefined) continue;
-    const defEntry = DEFAULT_WSL_ENV_PAIR_MAP.get(k);
+    const defEntry = defaultWslEnvPairMap.get(k);
     if (defEntry !== undefined && defEntry.val === v) {
       out.push(defEntry.pair);
       continue;
@@ -146,7 +150,7 @@ const PKG_SCRIPTS_CACHE = new Map<string, CachedPkgScripts>();
 const PKG_SCRIPTS_CACHE_LIMIT = 64;
 const PKG_SCRIPTS_TTL_MS = 2000;
 
-function readCachedPkgScripts(pkgPath: string): Map<string, string> | null {
+export function readCachedPkgScripts(pkgPath: string): Map<string, string> | null {
   const bypassTtl = process.env['NODE_ENV'] === 'test' && process.env['BENCHMARK'] !== 'true';
   const cached = PKG_SCRIPTS_CACHE.get(pkgPath);
   const now = bypassTtl ? 0 : Date.now();
@@ -242,7 +246,7 @@ export function getUnderlyingPackageScript(cmdBasename: string, args: string[] |
 const WIN_CMD_SCRIPT_EXTS = new Set(['.exe', '.cmd', '.bat', '.com', '.ps1']);
 const WIN_RESOLVE_EXTS = ['.exe', '.cmd', '.bat', '.com', '.ps1'] as const;
 const WIN_REL_EXTS = ['.exe', '.cmd', '.bat', '.com'] as const;
-interface WindowsPathCacheEntry { dirs: string[] | null; cmds: Map<string, string>; }
+interface WindowsPathCacheEntry { dirs: string[] | null; dirExists: Map<string, boolean>; cmds: Map<string, string>; }
 const WINDOWS_CMD_CACHE = new Map<string, WindowsPathCacheEntry>();
 const WINDOWS_PATH_CACHE_LIMIT = 32;
 const WINDOWS_CMD_PER_PATH_LIMIT = 256;
@@ -292,14 +296,14 @@ function getWindowsPathCacheEntry(pathEnv: string): WindowsPathCacheEntry {
     return existing;
   }
   if (WINDOWS_CMD_CACHE.size >= WINDOWS_PATH_CACHE_LIMIT) WINDOWS_CMD_CACHE.clear();
-  const entry: WindowsPathCacheEntry = { dirs: null, cmds: new Map() };
+  const entry: WindowsPathCacheEntry = { dirs: null, dirExists: new Map(), cmds: new Map() };
   WINDOWS_CMD_CACHE.set(pathEnv, entry);
   lastPathEnvKey = pathEnv;
   lastPathCacheEntry = entry;
   return entry;
 }
 
-function populateWindowsPathDirs(pathEnv: string, entry: WindowsPathCacheEntry): string[] {
+function parseWindowsPathDirs(pathEnv: string, entry: WindowsPathCacheEntry): string[] {
   if (entry.dirs !== null) return entry.dirs;
   const dirs: string[] = [];
   const seenDirs = new Set<string>();
@@ -309,7 +313,7 @@ function populateWindowsPathDirs(pathEnv: string, entry: WindowsPathCacheEntry):
     const dirKey = p.toLowerCase();
     if (seenDirs.has(dirKey)) continue;
     seenDirs.add(dirKey);
-    if (fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() === true) dirs.push(p);
+    dirs.push(p);
   }
   entry.dirs = dirs;
   return dirs;
@@ -359,8 +363,17 @@ export function resolveWindowsCommand(cmd: string, cwd: string, payloadEnv?: Rec
   }
   if (resolved === cmd && !(triedBunWhich && hasExt)) {
     const extsToCheck: readonly string[] = hasExt ? [''] : (triedBunWhich ? ['.ps1'] : WIN_RESOLVE_EXTS);
-    const dirs = populateWindowsPathDirs(pathEnv, pathEntry);
+    const dirs = parseWindowsPathDirs(pathEnv, pathEntry);
+    const checkDirExists = extsToCheck.length > 1;
     outer: for (const p of dirs) {
+      if (checkDirExists) {
+        let exists = pathEntry.dirExists.get(p);
+        if (exists === undefined) {
+          exists = fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() === true;
+          pathEntry.dirExists.set(p, exists);
+        }
+        if (!exists) continue;
+      }
       for (const ext of extsToCheck) {
         const fullPath = path.join(p, cmd + ext);
         if (isExistingWindowsCommandFile(fullPath)) { resolved = fullPath; break outer; }

@@ -135,35 +135,49 @@ const GLOB_FILTER_PREV_FLAGS = new Set([
   '-I', '--ignore', '--hide',
 ]);
 
-function collectPatternOrFilterIndices(cmdBase: string, args: readonly string[], patternExprIdx: number): Set<number> {
-  const skip = new Set<number>();
-  if (patternExprIdx !== -1) skip.add(patternExprIdx);
+function collectGlobScanIndices(
+  cmdBase: string,
+  args: readonly string[],
+): { globIdxs: number[] | null; getExemptIndices: () => ReadonlySet<number> } {
+  const patternExprIdx = findPatternExprIndex(cmdBase, args);
   const toolFlags = Object.hasOwn(FLAGS_WITH_ARG_SET_BY_TOOL, cmdBase) ? FLAGS_WITH_ARG_SET_BY_TOOL[cmdBase] : undefined;
+  let globIdxs: number[] | null = null;
+  let exemptIndices: Set<number> | null = null;
   let seenDoubleDash = false;
+  let skipNextIdx = -1;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined) continue;
     if (!seenDoubleDash && a === '--') { seenDoubleDash = true; continue; }
+    if (i === skipNextIdx) continue;
     if (!seenDoubleDash && !a.includes('=') && (GLOB_FILTER_PREV_FLAGS.has(a) || inspectCombinedShortFlag(cmdBase, a, toolFlags).takesSeparateValue)) {
-      if (i + 1 < args.length) skip.add(i + 1);
-      i++;
+      if (i + 1 < args.length) skipNextIdx = i + 1;
+      continue;
+    }
+    if (i === patternExprIdx) continue;
+    if (!seenDoubleDash && a.startsWith('-')) continue;
+    if (a.includes('*') || a.includes('?')) {
+      globIdxs ??= [];
+      globIdxs.push(i);
     }
   }
-  return skip;
-}
-
-function collectGlobCandidateIndices(_cmdBase: string, args: readonly string[], exemptIndices: ReadonlySet<number>): number[] {
-  const globIdxs: number[] = [];
-  let seenDoubleDash = false;
-  for (let idx = 0; idx < args.length; idx++) {
-    const a = args[idx];
-    if (a === undefined) continue;
-    if (!seenDoubleDash && a === '--') { seenDoubleDash = true; continue; }
-    if (exemptIndices.has(idx)) continue;
-    if (!seenDoubleDash && a.startsWith('-')) continue;
-    if (a.includes('*') || a.includes('?')) globIdxs.push(idx);
-  }
-  return globIdxs;
+  const getExemptIndices = (): ReadonlySet<number> => {
+    if (exemptIndices !== null) return exemptIndices;
+    exemptIndices = new Set<number>();
+    if (patternExprIdx !== -1) exemptIndices.add(patternExprIdx);
+    let dd = false;
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i];
+      if (a === undefined) continue;
+      if (!dd && a === '--') { dd = true; continue; }
+      if (!dd && !a.includes('=') && (GLOB_FILTER_PREV_FLAGS.has(a) || inspectCombinedShortFlag(cmdBase, a, toolFlags).takesSeparateValue)) {
+        if (i + 1 < args.length) exemptIndices.add(i + 1);
+        i++;
+      }
+    }
+    return exemptIndices;
+  };
+  return { globIdxs, getExemptIndices };
 }
 
 function formatFindArgsForWsl(args: readonly string[]): string {
@@ -284,10 +298,8 @@ export function handleWindowsUnixCommandWrappers(
   if (!UNIX_GLOB_UTILS.has(cmdBasenameForGlob)) return { cmd: resolvedCmd, args: resolvedArgs };
   if (!resolvedArgs.some((a) => a.includes('*') || a.includes('?'))) return { cmd: resolvedCmd, args: resolvedArgs };
 
-  const patternExprIdx = findPatternExprIndex(cmdBasenameForGlob, resolvedArgs);
-  const exemptIndices = collectPatternOrFilterIndices(cmdBasenameForGlob, resolvedArgs, patternExprIdx);
-  const globIdxs = collectGlobCandidateIndices(cmdBasenameForGlob, resolvedArgs, exemptIndices);
-  if (globIdxs.length === 0) return { cmd: resolvedCmd, args: resolvedArgs };
+  const { globIdxs, getExemptIndices } = collectGlobScanIndices(cmdBasenameForGlob, resolvedArgs);
+  if (globIdxs === null) return { cmd: resolvedCmd, args: resolvedArgs };
 
   const rawPayloadCwd = typeof payload.cwd === 'string' && payload.cwd.length > 0 ? payload.cwd : undefined;
   const isNonHostWslCwd = payload.target === 'wsl2' && rawPayloadCwd !== undefined
@@ -304,7 +316,7 @@ export function handleWindowsUnixCommandWrappers(
     : process.cwd();
   const canExpandInProcess = !isNonHostWslCwd && (cmdBasenameForGlob === 'rg' || cmdBasenameForGlob === 'grep') && fs.existsSync(globCwd);
   if (!canExpandInProcess) {
-    return wrapUnixGlobThroughShell(cmdBasenameForGlob, resolvedArgs, exemptIndices, payload);
+    return wrapUnixGlobThroughShell(cmdBasenameForGlob, resolvedArgs, getExemptIndices(), payload);
   }
 
   // [INTENT]: rg/grep globs expand in-process within Win32 CreateProcessW argv limits; oversized globs degrade to -g filters or shell globs.
@@ -313,7 +325,7 @@ export function handleWindowsUnixCommandWrappers(
   const expansion = expandGlobArgsInProcess(resolvedArgs, globIdxs, globCwd, payload.target === 'wsl2', reserveChars);
   resolvedArgs = expansion.args;
   if (expansion.overflowed && (cmdBasenameForGlob !== 'rg' || payload.target === 'wsl2')) {
-    return wrapUnixGlobThroughShell(cmdBasenameForGlob, preExpansionArgs, exemptIndices, payload);
+    return wrapUnixGlobThroughShell(cmdBasenameForGlob, preExpansionArgs, getExemptIndices(), payload);
   }
   if (expansion.expandedCount > 0) {
     if (payload.type === 'command') payload.args = resolvedArgs;
@@ -322,7 +334,7 @@ export function handleWindowsUnixCommandWrappers(
   if (cmdBasenameForGlob === 'rg' && payload.target !== 'wsl2') {
     const rewritten = rewriteUnmatchedRgWinGlobs(resolvedArgs, resolvedCmd, expansion.overflowedGlobs);
     if (rewritten.needsShellFallback) {
-      return wrapUnixGlobThroughShell(cmdBasenameForGlob, preExpansionArgs, exemptIndices, payload);
+      return wrapUnixGlobThroughShell(cmdBasenameForGlob, preExpansionArgs, getExemptIndices(), payload);
     }
     if (rewritten.rewrittenCount > 0 || rewritten.droppedCount > 0) {
       resolvedArgs = rewritten.args;

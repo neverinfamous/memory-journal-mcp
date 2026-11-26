@@ -54,58 +54,6 @@ const FIND_BSLASH_RE = /\\/g;
 const FIND_WIN_DRIVE_PREFIX_RE = /^[a-zA-Z]:[\\/]/;
 const FIND_PRUNE_SKIP_FLAGS: ReadonlySet<string> = new Set(['--help', '--version', '-prune', '-maxdepth', '-depth', '-delete']);
 
-function healFindTypeValues(ctx: ExecutionContext): void {
-  for (let i = 0; i < ctx.args.length; i++) {
-    const arg = ctx.args[i];
-    if (arg === undefined || FIND_EXEC_STOP_SET.has(arg)) break;
-    if (arg !== '-type' || i + 1 >= ctx.args.length) continue;
-    const typeVal = ctx.args[i + 1];
-    if (typeVal === 'file') {
-      ctx.args[i + 1] = 'f';
-      syncFindPayloadArgs(ctx);
-      continue;
-    }
-    if (typeVal === 'dir' || typeVal === 'directory') {
-      ctx.args[i + 1] = 'd';
-      syncFindPayloadArgs(ctx);
-      continue;
-    }
-    if (typeVal !== undefined && !FIND_TYPE_SPEC_RE.test(typeVal)) {
-      ctx.args[i] = '-name';
-      syncFindPayloadArgs(ctx);
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: 'find -type ${typeVal}' is invalid. Rewriting to '-name ${typeVal}'... (Frictionless Recovery)\x1b[0m`);
-    }
-  }
-}
-
-function healFindExecEmptyArgs(ctx: ExecutionContext): void {
-  const execIdx = ctx.args.findIndex((arg) => arg === '-exec' || arg === '-execdir');
-  if (execIdx === -1) return;
-  for (let i = execIdx + 1; i < ctx.args.length; i++) {
-    if (ctx.args[i] === '' || ctx.args[i] === '""' || ctx.args[i] === "''") {
-      ctx.args[i] = '{}';
-      syncFindPayloadArgs(ctx);
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected empty argument in 'find -exec' (PowerShell {} scriptblock conversion). Rewriting to '{}'... (Frictionless Recovery)\x1b[0m`);
-    }
-  }
-}
-
-function healFindMissingNameFlag(ctx: ExecutionContext): void {
-  const execIdx = ctx.args.findIndex((arg) => FIND_EXEC_ONLY_SET.has(arg));
-  const scanLimit = execIdx === -1 ? ctx.args.length : execIdx;
-  for (let idx = 1; idx < scanLimit; idx++) {
-    const arg = ctx.args[idx];
-    if (arg === undefined || arg.startsWith('-') || arg === '(' || arg === '!' || arg === '\\(') continue;
-    const prev = ctx.args[idx - 1];
-    if (prev === '-D' || (prev !== undefined && (FIND_NAME_FLAG_SET.has(prev) || FIND_FORMAT_PREV_SET.has(prev)))) continue;
-    if (arg.includes('/') || arg.includes('\\') || (!arg.includes('*') && !arg.includes('?'))) continue;
-    ctx.args.splice(idx, 1, '-name', arg);
-    syncFindPayloadArgs(ctx);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected wildcard pattern '${arg}' without -name flag. Auto-injecting '-name' flag... (Frictionless Recovery)\x1b[0m`);
-    break;
-  }
-}
-
 function stripFindTrailingWildcard(targetPath: string, banners: string[]): string {
   if (!targetPath.endsWith('/*') && !targetPath.endsWith('\\*')) return targetPath;
   banners.push(`\n   🛠️ AUTONOMOUS HEALING: Stripping trailing wildcard from find root path '${targetPath}' to prevent literal glob failure... (Frictionless Recovery)\x1b[0m`);
@@ -205,6 +153,62 @@ function hasTopLevelOr(args: readonly string[]): boolean {
   return false;
 }
 
+function healFindPrePrunePasses(ctx: ExecutionContext): boolean {
+  const args = ctx.args;
+  let execIdx = -1;
+  let execOnlyIdx = -1;
+  let hasPruneSkipFlag = false;
+  let hasEmptyExecArg = false;
+  let missingNameIdx = -1;
+  let mutated = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined) continue;
+    if (FIND_PRUNE_SKIP_FLAGS.has(arg)) hasPruneSkipFlag = true;
+    if (execOnlyIdx === -1 && FIND_EXEC_ONLY_SET.has(arg)) {
+      execOnlyIdx = i;
+      if (arg === '-exec' || arg === '-execdir') execIdx = i;
+    } else if (execIdx === -1 && (arg === '-exec' || arg === '-execdir')) {
+      execIdx = i;
+    }
+    if (execIdx !== -1 && i > execIdx && (arg === '' || arg === '""' || arg === "''")) {
+      args[i] = '{}';
+      mutated = true;
+      hasEmptyExecArg = true;
+    }
+    if (execOnlyIdx === -1 && arg === '-type' && i + 1 < args.length) {
+      const typeVal = args[i + 1];
+      if (typeVal === 'file') { args[i + 1] = 'f'; mutated = true; }
+      else if (typeVal === 'dir' || typeVal === 'directory') { args[i + 1] = 'd'; mutated = true; }
+      else if (typeVal !== undefined && !FIND_TYPE_SPEC_RE.test(typeVal)) {
+        args[i] = '-name';
+        mutated = true;
+        console.error(`\n   🛠️ AUTONOMOUS HEALING: 'find -type ${typeVal}' is invalid. Rewriting to '-name ${typeVal}'... (Frictionless Recovery)\x1b[0m`);
+      }
+      continue;
+    }
+    if (execOnlyIdx === -1 && missingNameIdx === -1 && i >= 1 && !arg.startsWith('-') && arg !== '(' && arg !== '!' && arg !== '\\(') {
+      const prev = args[i - 1];
+      if (prev !== '-D' && (prev === undefined || (!FIND_NAME_FLAG_SET.has(prev) && !FIND_FORMAT_PREV_SET.has(prev)))) {
+        if (!arg.includes('/') && !arg.includes('\\') && (arg.includes('*') || arg.includes('?'))) missingNameIdx = i;
+      }
+    }
+  }
+  if (hasEmptyExecArg) {
+    console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected empty argument in 'find -exec' (PowerShell {} scriptblock conversion). Rewriting to '{}'... (Frictionless Recovery)\x1b[0m`);
+  }
+  if (missingNameIdx !== -1) {
+    const pat = args[missingNameIdx];
+    if (pat !== undefined) {
+      args.splice(missingNameIdx, 1, '-name', pat);
+      mutated = true;
+      console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected wildcard pattern '${pat}' without -name flag. Auto-injecting '-name' flag... (Frictionless Recovery)\x1b[0m`);
+    }
+  }
+  if (mutated) syncFindPayloadArgs(ctx);
+  return hasPruneSkipFlag;
+}
+
 function applyBroadFindPrune(
   ctx: ExecutionContext,
   prePathOpts: string[],
@@ -212,7 +216,7 @@ function applyBroadFindPrune(
   restOfArgs: string[],
   dirsToPrune: string[],
 ): void {
-  if (!isBroadFindSearch(effectivePaths) || dirsToPrune.length === 0) return;
+  if (dirsToPrune.length === 0) return;
   const hasAction = restOfArgs.some((arg) => FIND_ACTION_SET.has(arg));
   const groupedOr = restOfArgs.length > 0 && hasTopLevelOr(restOfArgs) ? ['(', ...restOfArgs, ')'] : restOfArgs;
   const finalRest = hasAction ? groupedOr : (groupedOr.length === 0 ? ['-print'] : [...groupedOr, '-print']);
@@ -225,7 +229,6 @@ function applyBroadFindPrune(
 }
 
 function injectFindDirectoryPruning(ctx: ExecutionContext): void {
-  if (ctx.args.some(arg => FIND_PRUNE_SKIP_FLAGS.has(arg))) return;
   const split = splitFindTargets(ctx.args);
   if (split.banners.length > 0 && split.targetPaths.length > 0) {
     ctx.args = [...split.prePathOpts, ...split.effectivePaths, ...split.restOfArgs];
@@ -240,8 +243,6 @@ function injectFindDirectoryPruning(ctx: ExecutionContext): void {
 
 export function handleFindInterception(ctx: ExecutionContext): void {
   if (rewritePowerShellFindFilter(ctx)) return;
-  healFindTypeValues(ctx);
-  healFindExecEmptyArgs(ctx);
-  healFindMissingNameFlag(ctx);
+  if (healFindPrePrunePasses(ctx)) return;
   injectFindDirectoryPruning(ctx);
 }

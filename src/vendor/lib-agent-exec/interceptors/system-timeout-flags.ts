@@ -345,7 +345,6 @@ function qualityGate(cmdBasename: string, nonInlineArgs: readonly string[], unde
     if (!hasLintArg && LINT_CHECK_RE.test(arg)) hasLintArg = true;
   }
   const isFullSuite = hasTestRunnerArg && testFileCount === 0 && testDirCount === 0;
-  const hasLintDirTarget = hasLintArg && hasLintDirTargetArg(nonInlineArgs);
   return {
     testFileCount,
     testDirCount,
@@ -353,7 +352,7 @@ function qualityGate(cmdBasename: string, nonInlineArgs: readonly string[], unde
     targetFileCount,
     hasLargeFile,
     isFullSuite,
-    isFullLintOrCheck: hasLintArg && (targetFileCount === 0 || hasLintDirTarget),
+    isFullLintOrCheck: hasLintArg && (targetFileCount === 0 || hasLintDirTargetArg(nonInlineArgs)),
   };
 }
 

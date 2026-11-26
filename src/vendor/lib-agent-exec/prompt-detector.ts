@@ -75,25 +75,47 @@ const PROMPT_PATTERNS_MULTILINE_RE = new RegExp([
   /^[ \t]*is this ok\?[ \t]*(?:\([^)\r\n]*\))?[ \t]*$/m,
 ].map((r) => `(?:${r.source})`).join('|'), 'm');
 
+function hasNonWsInRange(s: string, start: number, end: number): boolean {
+  for (let i = start; i < end; i++) {
+    if (s.charCodeAt(i) > 32) return true;
+  }
+  return false;
+}
+
 function extractLastThreeNonEmptyLines(clean: string): string {
-  let recentTail = '';
   let count = 0;
   let end = clean.length;
+  let sliceEnd = clean.length;
+  let sliceStart = clean.length;
+  let contiguous = true;
+  let skippedBlank = false;
+  let lines: string[] | null = null;
   let isLast = true;
   while (end >= 0) {
     const nl = clean.lastIndexOf('\n', end - 1);
-    const line = clean.slice(nl + 1, end);
-    const hasNonWs = line.trim().length > 0;
+    const start = nl + 1;
+    const hasNonWs = hasNonWsInRange(clean, start, end);
     if (hasNonWs || isLast) {
-      recentTail = recentTail.length > 0 ? `${line}\n${recentTail}` : line;
+      if (skippedBlank) contiguous = false;
+      if (contiguous) {
+        sliceStart = start;
+      } else {
+        lines ??= sliceStart < sliceEnd ? [clean.slice(sliceStart, sliceEnd)] : [];
+        lines.push(clean.slice(start, end));
+      }
       if (hasNonWs) count++;
       if (count >= 3) break;
+    } else {
+      if (isLast) sliceEnd = nl >= 0 ? nl : 0;
+      else if (sliceStart < sliceEnd) skippedBlank = true;
+      else sliceEnd = nl >= 0 ? nl : 0;
     }
     isLast = false;
     if (nl <= 0) break;
     end = nl;
   }
-  return recentTail;
+  if (lines !== null) return lines.reverse().join('\n');
+  return sliceStart < sliceEnd ? clean.slice(sliceStart, sliceEnd) : '';
 }
 
 const INQUIRER_Q_RE = /(?:^|\n)[ \t]*\?[ \t]/;

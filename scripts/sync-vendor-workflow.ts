@@ -5,6 +5,7 @@ import { assertNoSymlinkInSubpath } from './sync-vendor-guards.js';
 
 export interface VendorManifestLibLike {
   source: string;
+  upstreamHint?: string | undefined;
   files: string[];
   syncedAt?: string | undefined;
   syncedFromCommit?: string | undefined;
@@ -12,6 +13,11 @@ export interface VendorManifestLibLike {
 
 export interface VendorManifestLike {
   libs: Record<string, VendorManifestLibLike>;
+}
+
+export interface ResolvedLibUpstream {
+  upstreamRoot: string;
+  headSha: string;
 }
 
 export interface DriftLibReport {
@@ -83,21 +89,27 @@ export function stageGitPaths(cwd: string, relPaths: readonly string[]): void {
 
 export function computeVendorDrift(
   cwd: string,
-  upstreamRoot: string,
-  headSha: string,
+  upstreams: ReadonlyMap<string, ResolvedLibUpstream>,
   libsToSync: readonly string[],
   manifest: VendorManifestLike,
   renderTs: (rawSource: string) => string,
   renderDoc: (rawDoc: string) => string
 ): VendorDriftReport {
   const vendorRoot = resolve(join(cwd, 'src', 'vendor'));
-  const upstreamResolved = resolve(upstreamRoot);
   const libs: DriftLibReport[] = [];
   let drifted = false;
+  const uniqueHeadShas: string[] = [];
 
   for (const lib of libsToSync) {
     const libConfig = manifest.libs[lib];
     if (libConfig === undefined) continue;
+    const resolvedUpstream = upstreams.get(lib);
+    if (resolvedUpstream === undefined) {
+      throw new Error(`Missing resolved upstream repository for vendor library '${lib}'.`);
+    }
+    const { upstreamRoot, headSha } = resolvedUpstream;
+    if (!uniqueHeadShas.includes(headSha)) uniqueHeadShas.push(headSha);
+    const upstreamResolved = resolve(upstreamRoot);
     const sourceDir = resolveContainmentPath(upstreamResolved, libConfig.source, `Vendor library source path (${lib})`);
     const destDir = resolveContainmentPath(vendorRoot, lib, `Vendor library destination path (${lib})`);
     const changedFiles: string[] = [];
@@ -148,13 +160,13 @@ export function computeVendorDrift(
     });
   }
 
-  return { mode: 'drift', upstreamCommit: headSha, drifted, libs };
+  return { mode: 'drift', upstreamCommit: uniqueHeadShas.join(', '), drifted, libs };
 }
 
 export function formatDriftReport(report: VendorDriftReport): string {
   const lines: string[] = [`Upstream HEAD: ${report.upstreamCommit}`];
   for (const lib of report.libs) {
-    const commitTag = lib.commitMatches ? 'commit=match' : `commit=${lib.syncedFromCommit ?? 'none'} -> ${lib.upstreamCommit}`;
+    const commitTag = lib.commitMatches ? `commit=match (${lib.upstreamCommit.slice(0, 8)})` : `commit=${lib.syncedFromCommit ?? 'none'} -> ${lib.upstreamCommit}`;
     lines.push(
       `- ${lib.lib}: ${commitTag}, changed=${String(lib.changedFiles.length)}, missing=${String(lib.missingFiles.length)}, unchanged=${String(lib.unchangedCount)}`
     );

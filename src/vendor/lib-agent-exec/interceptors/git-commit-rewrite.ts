@@ -103,8 +103,21 @@ function resolveCommitScript(targetCwd: string, rawCwd: string, spawnCwd: string
     const found = findEcosystemScript(dir, 'commit.ts') || findAncestorRepoCommitScript(dir);
     if (found) return found;
   }
+  const envCommit = process.env['AGENT_EXEC_COMMIT_SCRIPT']?.trim();
+  if (envCommit !== undefined && envCommit.length > 0 && (envCommit.endsWith('.ts') || envCommit.endsWith('.js')) && isRegularNonSymlinkFile(envCommit)) {
+    return envCommit;
+  }
   for (const candidate of BUNDLED_COMMIT_FALLBACKS) {
     if (isRegularNonSymlinkFile(candidate)) return candidate;
+  }
+  for (const parentRoot of [path.resolve(COMMIT_DIR, '../../..'), path.resolve(COMMIT_DIR, '../..')]) {
+    try {
+      for (const entry of fs.readdirSync(parentRoot, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+        const siblingCommit = path.join(parentRoot, entry.name, '.agents', 'scripts', 'commit.ts');
+        if (isRegularNonSymlinkFile(siblingCommit)) return siblingCommit;
+      }
+    } catch { /* unreadable parent dir; ignore sibling scan */ }
   }
   return null;
 }

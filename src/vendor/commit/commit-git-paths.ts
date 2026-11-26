@@ -96,12 +96,16 @@ function resolveWindowsDiskCasing(
   precomputedCanonRoot?: string | null,
   probeOut?: AddPathProbe
 ): string {
-  if (process.platform !== 'win32') return absPath;
   const st = fs.lstatSync(absPath, { throwIfNoEntry: false });
   if (probeOut !== undefined) { probeOut.lstat = st; probeOut.hasLstat = true; }
-  if (st === undefined || st.isSymbolicLink()) return absPath;
+  if (st === undefined || st.isSymbolicLink() || process.platform !== 'win32') {
+    if (probeOut !== undefined) {
+      probeOut.realPath = st === undefined ? resolveCanonicalParentPath(absPath) : tryRealpath(absPath);
+    }
+    return absPath;
+  }
   const realAbs = tryRealpath(absPath);
-  if (probeOut !== undefined && realAbs !== null) probeOut.realPath = realAbs;
+  if (probeOut !== undefined) probeOut.realPath = realAbs;
   if (realAbs === null) return absPath;
   if (foldPathForCompare(realAbs) === foldPathForCompare(absPath)) return realAbs;
   const canonRoot = precomputedCanonRoot !== undefined ? precomputedCanonRoot : resolveCanonicalPath(normRoot);

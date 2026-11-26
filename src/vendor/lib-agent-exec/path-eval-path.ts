@@ -92,8 +92,7 @@ function healEvalBarrel(ctx: EvalPathContext): string | null {
   if (extMatch === null) return null;
   const withoutExt = ctx.rawFilePath.slice(0, -extMatch[0].length);
   if (withoutExt.length === 0 || EVAL_TRAIL_CHAR_RE.test(withoutExt)) return null;
-  const normalizedWithoutExt = ctx.isWslPath ? normalizeMntPathForHost(withoutExt) : withoutExt;
-  const resolvedWithoutExt = path.isAbsolute(normalizedWithoutExt) ? path.normalize(normalizedWithoutExt) : path.resolve(ctx.cwd, normalizedWithoutExt);
+  const resolvedWithoutExt = ctx.resolvedPath.slice(0, -extMatch[0].length);
   if (!isDirectoryPath(resolvedWithoutExt, ctx.cache)) return null;
   if (ctx.allowDirs) return toWslOrDisplay(resolvedWithoutExt, withoutExt, ctx, withoutExt);
   return firstBarrelDisplay(ctx, resolvedWithoutExt, withoutExt);

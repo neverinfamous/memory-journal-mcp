@@ -19,6 +19,7 @@ import {
   resolveContainmentPath,
   stageGitPaths,
   toPosixRelPath,
+  type ResolvedLibUpstream,
 } from './sync-vendor-workflow.js';
 import { collectModuleSpecifiers } from './vendor-import-scanner.js';
 import { hasHostScriptReferences, neutralizeVendoredDoc } from './vendor-doc-neutralizer.js';
@@ -47,35 +48,62 @@ function classifyVendorSpecifiers(source: string): { relative: string[]; package
   return { relative: relativeSpecifiers, packages };
 }
 
-function resolveUpstreamRoot(cwd: string, explicit?: string): string {
-  if (explicit !== undefined) {
-    if (explicit.trim() === '') {
-      throw new Error('Invalid blank --upstream-root path.');
-    }
-    return resolve(cwd, explicit);
+function hasUpstreamLibFiles(rootDir: string, libConfig: VendorLibConfig): boolean {
+  const sourceDir = join(rootDir, libConfig.source);
+  if (statSync(sourceDir, { throwIfNoEntry: false })?.isDirectory() !== true) return false;
+  const probeFile = libConfig.files[0];
+  return probeFile === undefined || statSync(join(sourceDir, probeFile), { throwIfNoEntry: false })?.isFile() === true;
+}
+
+function resolveCandidateWithHint(baseRoot: string, libConfig: VendorLibConfig): string | undefined {
+  if (hasUpstreamLibFiles(baseRoot, libConfig)) return baseRoot;
+  if (libConfig.upstreamHint !== undefined) {
+    const hinted = join(baseRoot, libConfig.upstreamHint);
+    if (hasUpstreamLibFiles(hinted, libConfig)) return hinted;
   }
-  const configured = process.env['VENDOR_UPSTREAM_ROOT'];
-  if (configured !== undefined && configured.trim() !== '') {
-    return resolve(cwd, configured);
+  return undefined;
+}
+
+function resolveUpstreamRootForLib(
+  cwd: string,
+  lib: string,
+  libConfig: VendorLibConfig,
+  explicit?: string
+): string {
+  if (explicit !== undefined) {
+    if (explicit.trim() === '') throw new Error('Invalid blank --upstream-root path.');
+    const resolved = resolve(cwd, explicit);
+    return resolveCandidateWithHint(resolved, libConfig) ?? resolved;
+  }
+  const perLibEnvKey = `VENDOR_UPSTREAM_${lib.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`;
+  for (const configured of [process.env[perLibEnvKey], process.env['VENDOR_UPSTREAM_ROOT']]) {
+    if (configured !== undefined && configured.trim() !== '') {
+      const resolved = resolve(cwd, configured);
+      return resolveCandidateWithHint(resolved, libConfig) ?? resolved;
+    }
   }
   const parentDir = resolve(cwd, '..');
   if (statSync(parentDir, { throwIfNoEntry: false })?.isDirectory() === true) {
-    for (const entry of readdirSync(parentDir, { withFileTypes: true })) {
+    if (libConfig.upstreamHint !== undefined) {
+      const hinted = join(parentDir, libConfig.upstreamHint);
+      if (hasUpstreamLibFiles(hinted, libConfig)) return hinted;
+    }
+    const entries = readdirSync(parentDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
       if (!entry.isDirectory()) continue;
       const candidate = join(parentDir, entry.name);
-      if (statSync(join(candidate, '.agents', 'scripts', 'lib-agent-exec', 'agent-exec.ts'), { throwIfNoEntry: false }) !== undefined) {
-        return candidate;
-      }
+      if (hasUpstreamLibFiles(candidate, libConfig)) return candidate;
     }
   }
   throw new Error(
-    'Upstream vendor repository not found. Pass --upstream-root <path> or set VENDOR_UPSTREAM_ROOT.'
+    `Upstream vendor repository for '${lib}' not found. Pass --upstream-root <path> or set ${perLibEnvKey} / VENDOR_UPSTREAM_ROOT.`
   );
 }
 
 const VendorLibSchema = z
   .object({
     source: z.string().min(1),
+    upstreamHint: z.string().min(1).optional(),
     files: z.array(z.string().min(1)),
     syncedAt: z.string().optional(),
     syncedFromCommit: z.string().optional(),
@@ -97,6 +125,7 @@ const PackageJsonDepsSchema = z
   })
   .loose();
 
+type VendorLibConfig = z.infer<typeof VendorLibSchema>;
 type VendorManifest = z.infer<typeof VendorManifestSchema>;
 type StagedWrite =
   | { kind: 'ts'; destFile: string; content: string }
@@ -119,16 +148,19 @@ function readDeclaredPackages(cwd: string): Set<string> {
   return declared;
 }
 
-function readUpstreamDepRanges(upstreamRoot: string | undefined): Record<string, string> {
-  if (upstreamRoot === undefined) return {};
-  try {
-    const pkg = PackageJsonDepsSchema.parse(
-      JSON.parse(readFileSync(join(upstreamRoot, 'package.json'), 'utf8'))
-    );
-    return { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
-  } catch {
-    return {};
+function readUpstreamDepRanges(upstreamRoots: readonly string[]): Record<string, string> {
+  const merged: Record<string, string> = {};
+  for (const upstreamRoot of upstreamRoots) {
+    try {
+      const pkg = PackageJsonDepsSchema.parse(
+        JSON.parse(readFileSync(join(upstreamRoot, 'package.json'), 'utf8'))
+      );
+      Object.assign(merged, pkg.dependencies ?? {}, pkg.devDependencies ?? {});
+    } catch {
+      /* ignore missing/unreadable upstream package.json */
+    }
   }
+  return merged;
 }
 
 function renderVendoredTs(src: string): string {
@@ -149,10 +181,32 @@ function readUpstreamHeadSha(upstreamRoot: string): string {
   }).trim();
 }
 
+function resolveLibUpstreams(
+  cwd: string,
+  libsToSync: readonly string[],
+  manifest: VendorManifest,
+  explicit?: string,
+  withHeadSha = true
+): Map<string, ResolvedLibUpstream> {
+  const result = new Map<string, ResolvedLibUpstream>();
+  const shaCache = new Map<string, string>();
+  for (const lib of libsToSync) {
+    const libConfig = manifest.libs[lib];
+    if (libConfig === undefined) continue;
+    const upstreamRoot = resolveUpstreamRootForLib(cwd, lib, libConfig, explicit);
+    let headSha = shaCache.get(upstreamRoot);
+    if (headSha === undefined) {
+      headSha = withHeadSha ? readUpstreamHeadSha(upstreamRoot) : '';
+      shaCache.set(upstreamRoot, headSha);
+    }
+    result.set(lib, { upstreamRoot, headSha });
+  }
+  return result;
+}
+
 function stageVendorWrites(
   cwd: string,
-  upstreamRoot: string,
-  headSha: string,
+  upstreams: ReadonlyMap<string, ResolvedLibUpstream>,
   libsToSync: string[],
   manifest: VendorManifest
 ): {
@@ -167,11 +221,15 @@ function stageVendorWrites(
   const nextManifest = structuredClone(manifest);
   const syncedAt = new Date().toISOString();
   const vendorRoot = resolve(join(cwd, 'src', 'vendor'));
-  const upstreamResolved = resolve(upstreamRoot);
 
   for (const lib of libsToSync) {
     const libConfig = nextManifest.libs[lib];
     if (libConfig === undefined) continue;
+    const resolvedUpstream = upstreams.get(lib);
+    if (resolvedUpstream === undefined) {
+      throw new Error(`Missing resolved upstream repository for '${lib}'.`);
+    }
+    const upstreamResolved = resolve(resolvedUpstream.upstreamRoot);
     const sourceDir = resolveContainmentPath(upstreamResolved, libConfig.source, 'Vendor library source path', 'upstream root', lib);
     const destDir = resolveContainmentPath(vendorRoot, lib, 'Vendor library path', 'src/vendor', lib);
     for (const file of libConfig.files) {
@@ -192,7 +250,7 @@ function stageVendorWrites(
       }
     }
     libConfig.syncedAt = syncedAt;
-    libConfig.syncedFromCommit = headSha;
+    libConfig.syncedFromCommit = resolvedUpstream.headSha;
   }
   return { writes, stagedTsSources, stagedPaths, nextManifest };
 }
@@ -277,7 +335,8 @@ function assertNoVendorIssues(unresolved: Map<string, Set<string>>, missing: Map
 }
 
 function commitStagedVendorWrites(
-  cwd: string, vendorJsonPath: string, prevManifest: VendorManifest, libsToSync: readonly string[], headSha: string,
+  cwd: string, vendorJsonPath: string, prevManifest: VendorManifest, libsToSync: readonly string[],
+  upstreams: ReadonlyMap<string, ResolvedLibUpstream>,
   staged: ReturnType<typeof stageVendorWrites>, options: { stage: boolean; json: boolean }
 ): void {
   const createdDirs = new Set<string>();
@@ -296,8 +355,12 @@ function commitStagedVendorWrites(
   if (manifestUpdated) changedFiles.push(toPosixRelPath(cwd, vendorJsonPath));
   if (options.stage) stageGitPaths(cwd, changedFiles);
 
+  const syncedFromCommits = Object.fromEntries(libsToSync.map((lib) => [lib, upstreams.get(lib)?.headSha ?? '']));
+  const uniqueCommits = [...new Set(Object.values(syncedFromCommits).filter((s) => s !== ''))];
+  const syncedFromCommit = uniqueCommits.join(', ');
+
   if (options.json) {
-    console.log(JSON.stringify({ mode: 'sync', syncedFromCommit: headSha, writtenCount, unchangedCount, manifestUpdated, staged: options.stage, changedFiles }));
+    console.log(JSON.stringify({ mode: 'sync', syncedFromCommit, syncedFromCommits, writtenCount, unchangedCount, manifestUpdated, staged: options.stage, changedFiles }));
     return;
   }
   const stageSuffix = options.stage ? `, staged ${String(changedFiles.length)} file(s)` : '';
@@ -347,7 +410,10 @@ function runCheckMode(cwd: string, vendorJsonPath: string, rawLib?: string, rawU
   }
 
   const resolveUpstreamDeps = (): Record<string, string> => {
-    try { return readUpstreamDepRanges(resolveUpstreamRoot(cwd, rawUpstream)); } catch { return {}; }
+    try {
+      const roots = [...new Set([...resolveLibUpstreams(cwd, libsToSync, vendorData, rawUpstream, false).values()].map((u) => u.upstreamRoot))];
+      return readUpstreamDepRanges(roots);
+    } catch { return {}; }
   };
   validateAndAssertLibraries(cwd, libsToSync, vendorData, resolveUpstreamDeps);
 }
@@ -355,9 +421,8 @@ function runCheckMode(cwd: string, vendorJsonPath: string, rawLib?: string, rawU
 function runDriftMode(cwd: string, vendorJsonPath: string, rawLib: string | undefined, rawUpstream: string | undefined, jsonOutput: boolean): void {
   const vendorData = VendorManifestSchema.parse(JSON.parse(readFileSync(vendorJsonPath, 'utf8')));
   const libsToSync = resolveSelectedLibs(vendorData, rawLib);
-  const upstreamRoot = resolveUpstreamRoot(cwd, rawUpstream);
-  const headSha = readUpstreamHeadSha(upstreamRoot);
-  const report = computeVendorDrift(cwd, upstreamRoot, headSha, libsToSync, vendorData, renderVendoredTs, renderVendoredDoc);
+  const upstreams = resolveLibUpstreams(cwd, libsToSync, vendorData, rawUpstream);
+  const report = computeVendorDrift(cwd, upstreams, libsToSync, vendorData, renderVendoredTs, renderVendoredDoc);
   console.log(jsonOutput ? JSON.stringify(report) : formatDriftReport(report));
   if (report.drifted) throw new Error('Vendor drift detected (run `pnpm run sync:vendor` to update).');
 }
@@ -370,13 +435,21 @@ function runWriteMode(
     const vendorData = VendorManifestSchema.parse(JSON.parse(readFileSync(vendorJsonPath, 'utf8')));
     const libsToSync = resolveSelectedLibs(vendorData, rawLib);
     assertSafeSyncWorktree(cwd, libsToSync, allowDirty);
-    const upstreamRoot = resolveUpstreamRoot(cwd, rawUpstream);
-    const sourceDirs = libsToSync.map((lib) => vendorData.libs[lib]?.source).filter((source): source is string => source !== undefined);
-    assertCleanUpstreamLibPaths(upstreamRoot, sourceDirs, allowDirty);
-    const headSha = readUpstreamHeadSha(upstreamRoot);
-    const staged = stageVendorWrites(cwd, upstreamRoot, headSha, libsToSync, vendorData);
-    validateAndAssertLibraries(cwd, libsToSync, staged.nextManifest, () => readUpstreamDepRanges(upstreamRoot), staged);
-    commitStagedVendorWrites(cwd, vendorJsonPath, vendorData, libsToSync, headSha, staged, { stage, json: jsonOutput });
+    const upstreams = resolveLibUpstreams(cwd, libsToSync, vendorData, rawUpstream);
+    const dirsByRoot = new Map<string, string[]>();
+    for (const lib of libsToSync) {
+      const source = vendorData.libs[lib]?.source;
+      const root = upstreams.get(lib)?.upstreamRoot;
+      if (source === undefined || root === undefined) continue;
+      const list = dirsByRoot.get(root) ?? [];
+      list.push(source);
+      dirsByRoot.set(root, list);
+    }
+    for (const [root, dirs] of dirsByRoot) assertCleanUpstreamLibPaths(root, dirs, allowDirty);
+    const staged = stageVendorWrites(cwd, upstreams, libsToSync, vendorData);
+    const uniqueRoots = [...dirsByRoot.keys()];
+    validateAndAssertLibraries(cwd, libsToSync, staged.nextManifest, () => readUpstreamDepRanges(uniqueRoots), staged);
+    commitStagedVendorWrites(cwd, vendorJsonPath, vendorData, libsToSync, upstreams, staged, { stage, json: jsonOutput });
   } finally {
     releaseLock();
   }

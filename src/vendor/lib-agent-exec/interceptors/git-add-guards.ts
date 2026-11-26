@@ -146,13 +146,16 @@ function globSegmentMatches(targetName: string, seg: string): boolean {
 
 function isWildcardTargetingAgents(posixRelFromRoot: string): boolean {
   const clean = posixRelFromRoot.startsWith('./') ? posixRelFromRoot.slice(2) : posixRelFromRoot;
-  const parts = clean.split('/');
-  const firstSeg = parts[0] ?? '';
-  if (firstSeg.toLowerCase() === '.agents') {
-    return parts.slice(1).some(seg => GLOB_META_RE.test(seg));
-  }
-  if (!GLOB_META_RE.test(firstSeg)) return false;
-  return globSegmentMatches('.agents', firstSeg);
+  const slashIdx = clean.indexOf('/');
+  const firstSeg = slashIdx === -1 ? clean : clean.slice(0, slashIdx);
+  if (firstSeg.toLowerCase() === '.agents') return slashIdx !== -1 && GLOB_META_RE.test(clean.slice(slashIdx + 1));
+  return GLOB_META_RE.test(firstSeg) && globSegmentMatches('.agents', firstSeg);
+}
+
+function getLastPathSeg(rawPath: string): string {
+  let end = rawPath.length;
+  while (end > 0 && (rawPath[end - 1] === '/' || rawPath[end - 1] === '\\')) end--;
+  return rawPath.slice(Math.max(rawPath.lastIndexOf('/', end - 1), rawPath.lastIndexOf('\\', end - 1)) + 1, end);
 }
 
 const ADD_SPEC_QUOTES_RE = /^['"]|['"]$/g;
@@ -323,7 +326,13 @@ function processAddPathSpec(rawSpec: string, state: AddSpecScanState): void {
   if (isPrivateRuntimePath(rawSpec) || (checkPosix && isPrivateRuntimePath(posixNorm)) || (checkAbs && isPrivateRuntimePath(absResolved)) || (checkReal && isPrivateRuntimePath(realResolved))) {
     blockGitAdd(`Refusing to ${state.hasForce ? 'force-add' : 'add'} '${rawSpec}': scratch/cache directories and *issues.jsonl logs are private runtime state.`, `Remove '${rawSpec}' from 'git add' (and drop -f). Stage explicit tracked paths only.`);
   }
-  if (isSensitiveSecretPath(rawSpec) || (checkPosix && isSensitiveSecretPath(posixNorm)) || (checkAbs && isSensitiveSecretPath(absResolved)) || (checkReal && isSensitiveSecretPath(realResolved))) {
+  const segRaw = getLastPathSeg(rawSpec);
+  const segPosix = checkPosix ? getLastPathSeg(posixNorm) : segRaw;
+  const segAbs = checkAbs ? getLastPathSeg(absResolved) : segPosix;
+  const segReal = checkReal ? getLastPathSeg(realResolved) : segAbs;
+  if (isSensitiveSecretPath(rawSpec) || (checkPosix && segPosix !== segRaw && isSensitiveSecretPath(posixNorm))
+    || (checkAbs && segAbs !== segRaw && segAbs !== segPosix && isSensitiveSecretPath(absResolved))
+    || (checkReal && segReal !== segRaw && segReal !== segPosix && segReal !== segAbs && isSensitiveSecretPath(realResolved))) {
     blockGitAdd(`Refusing to ${state.hasForce ? 'force-add' : 'add'} '${rawSpec}': secrets/env/private key files must never be staged.`, `Remove '${rawSpec}' from 'git add'.`);
   }
   let cachedDirFlag: boolean | undefined;
@@ -411,11 +420,7 @@ export function healGitAddForceFlag(
     hasFullRepoScan: hasBroadAll || hasUpdateFlag, anyBroadOrWildcard: false, hasNonAgentsPath: false, hasPositivePath: false, hasExcludedPath: false,
   };
   for (const rawSpec of paths) processAddPathSpec(rawSpec, state);
-  if (state.hasExcludedPath && !state.hasPositivePath) {
-    state.anyBroadOrWildcard = true;
-    state.broadScanTargets.push(...paths.map(p => p.trim().replace(ADD_SPEC_QUOTES_RE, '')));
-    if (hasForce) ensureAgentsForceGuarded(paths[0] ?? ':!');
-  }
+  if (state.hasExcludedPath && !state.hasPositivePath) { state.anyBroadOrWildcard = true; state.broadScanTargets.push(...paths.map(p => p.trim().replace(ADD_SPEC_QUOTES_RE, ''))); if (hasForce) ensureAgentsForceGuarded(paths[0] ?? ':!'); }
   if (state.hasFullRepoScan || state.broadScanTargets.length > 0) {
     scanBroadGitAddForBlockedPaths({ gitCwd, repoRoot, targets: state.broadScanTargets, hasFullRepoScan: state.hasFullRepoScan, hasForce, isUpdateOnly: !hasBroadAll && hasUpdateFlag, gitOverrideFlags, hasGitOverride, payloadEnv: ctx.payload.env });
   }

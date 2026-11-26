@@ -37,9 +37,9 @@ const PIPE_DATA_PREV_FLAGS = new Set([
 
 const PIPE_OPERATOR_ARGS: ReadonlySet<string> = new Set(['&&', '||', '|', '>']);
 
-export function rejectUnsafePosixPipes(payload: ExecPayload, isJson: boolean, exitWithError: (message: string) => never): void {
+export function rejectUnsafePosixPipes(payload: ExecPayload, isJson: boolean, exitWithError: (message: string) => never, precomputedCmdBase?: string): void {
   if (process.platform !== 'win32' || payload.target === 'wsl2' || payload.bypassInterceptors === true) return;
-  const cmdBase = payload.type === 'command' ? path.basename(payload.command).toLowerCase() : '';
+  const cmdBase = payload.type === 'command' ? (precomputedCmdBase ?? path.basename(payload.command).toLowerCase()) : '';
   if (isCmd(cmdBase)) return;
   const hasPipeCommand = payload.type === 'command' && payload.command.includes(' ') && (
     payload.command.includes(' && ') || payload.command.includes(' || ') ||

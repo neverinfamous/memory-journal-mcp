@@ -246,14 +246,15 @@ export class IOController {
   }
 
   private consumeCompletedEnvelopeLines(completed: string, clearLastEnvelope: () => void, outParts: string[]): void {
+    const hasEnvelopeState = this.consumedEnvelopeIsLatest || this._lastParsedEnvelope !== null;
     if (!completed.includes('{')) {
-      if (completed.trim().length > 0) clearLastEnvelope();
+      if (hasEnvelopeState && this.firstNonWhitespaceCharCode(completed) !== -1) clearLastEnvelope();
       outParts.push(`${completed}\n`);
       return;
     }
     for (const line of completed.split('\n')) {
       if (this.tryConsumeEnvelopeLine(line)) continue;
-      if (line.trim().length > 0) clearLastEnvelope();
+      if ((this.consumedEnvelopeIsLatest || this._lastParsedEnvelope !== null) && this.firstNonWhitespaceCharCode(line) !== -1) clearLastEnvelope();
       outParts.push(`${line}\n`);
     }
   }
@@ -439,7 +440,6 @@ export class IOController {
       : 2000;
     await closeStreamsWithTimeout([this.outStream, this.errStream], timeoutMs);
   }
-
   public destroyStreams(): void {
     this.aborted = true;
     this.clearAllTimers();

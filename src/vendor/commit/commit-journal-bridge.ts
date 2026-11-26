@@ -1,6 +1,6 @@
 // @ts-nocheck
-import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { z } from 'zod';
@@ -9,8 +9,16 @@ import {
   type NormalizedRegistryEntry, type ProjectRegistry, type ProjectRegistryEntry,
 } from './commit-journal-config.js';
 import { redactSensitiveText } from './commit-security.js';
+import {
+  buildWinCmdExeLine,
+  findGlobalStoreCli,
+  findPathEnvCli,
+  findWin32PathBinary,
+  spawnJournalCliSubprocess,
+} from './commit-win-cmd.js';
 
 export {
+  buildWinCmdExeLine,
   getDefaultConfigPath, normalizeRegistryPath, readMemoryJournalRegistry, readNormalizedMemoryJournalRegistry,
   type NormalizedRegistryEntry, type ProjectRegistry, type ProjectRegistryEntry,
 };
@@ -35,9 +43,25 @@ interface CachedPackageCheck {
   isMemoryJournal: boolean;
 }
 
+interface CachedTrustedCli {
+  cliMtimeMs: number;
+  cliSize: number;
+  distMtimeMs: number;
+  pkgMtimeMs: number;
+  trusted: boolean;
+}
+
+interface CachedRealpath {
+  mtimeMs: number;
+  ino: number;
+  realPath: string;
+}
+
 const MAX_PKG_CACHE_ENTRIES = 32;
 const MAX_PACKAGE_JSON_BYTES = 1 * 1024 * 1024;
 const packageDirCache = new Map<string, CachedPackageCheck>();
+const trustedCliCache = new Map<string, CachedTrustedCli>();
+const dirRealpathCache = new Map<string, CachedRealpath>();
 
 const MEMORY_JOURNAL_CLI_SEGMENTS: readonly (readonly string[])[] = [
   ['memory-journal-mcp', 'dist', 'cli.js'],
@@ -50,12 +74,42 @@ function isNonSymlinkDir(dirPath: string): boolean {
 }
 
 function isTrustedPackageCli(cliPath: string, pkgDir: string): boolean {
-  return (
-    isRegularNonSymlinkFile(cliPath) &&
-    isNonSymlinkDir(path.dirname(cliPath)) &&
-    isMemoryJournalPackageDir(pkgDir) &&
-    isContainedInRealDir(cliPath, pkgDir)
-  );
+  const cliStat = fs.lstatSync(cliPath, { throwIfNoEntry: false });
+  if (cliStat === undefined || cliStat.isSymbolicLink() || !cliStat.isFile()) return false;
+  const distStat = fs.lstatSync(path.dirname(cliPath), { throwIfNoEntry: false });
+  if (distStat === undefined || distStat.isSymbolicLink() || !distStat.isDirectory()) return false;
+  const pkgStat = fs.lstatSync(pkgDir, { throwIfNoEntry: false });
+  if (pkgStat === undefined) return false;
+  if (!isMemoryJournalPackageDir(pkgDir)) return false;
+
+  const cacheKey = `${pkgDir}\0${cliPath}`;
+  if (!pkgStat.isSymbolicLink()) {
+    const hit = trustedCliCache.get(cacheKey);
+    if (
+      hit !== undefined &&
+      hit.cliMtimeMs === cliStat.mtimeMs &&
+      hit.cliSize === cliStat.size &&
+      hit.distMtimeMs === distStat.mtimeMs &&
+      hit.pkgMtimeMs === pkgStat.mtimeMs
+    ) {
+      return hit.trusted;
+    }
+  }
+  const trusted = isContainedInRealDir(cliPath, pkgDir);
+  if (!pkgStat.isSymbolicLink()) {
+    if (trustedCliCache.size >= MAX_PKG_CACHE_ENTRIES && !trustedCliCache.has(cacheKey)) {
+      const oldest = trustedCliCache.keys().next().value;
+      if (oldest !== undefined) trustedCliCache.delete(oldest);
+    }
+    trustedCliCache.set(cacheKey, {
+      cliMtimeMs: cliStat.mtimeMs,
+      cliSize: cliStat.size,
+      distMtimeMs: distStat.mtimeMs,
+      pkgMtimeMs: pkgStat.mtimeMs,
+      trusted,
+    });
+  }
+  return trusted;
 }
 
 function findCliInNodeModules(nodeModulesDir: string): string | null {
@@ -118,68 +172,35 @@ function resolveRegistryMemoryJournalCli(configPath?: string): string | null {
 
 function resolveSelfPackagedCli(): string | null {
   const selfDir = path.dirname(fileURLToPath(import.meta.url));
+  const selfBase = path.basename(selfDir).toLowerCase();
+  const parentBase = path.basename(path.dirname(selfDir)).toLowerCase();
+  if (selfBase !== 'commit' || parentBase !== 'vendor') {
+    return null;
+  }
+  const pkgDir = path.resolve(selfDir, '..', '..', '..');
   const candidates = [
-    { pkgDir: path.resolve(selfDir, '..', '..', '..'), cliPath: path.resolve(selfDir, '..', '..', 'cli.js') },
-    { pkgDir: path.resolve(selfDir, '..', '..', '..'), cliPath: path.resolve(selfDir, '..', '..', '..', 'dist', 'cli.js') },
+    path.resolve(selfDir, '..', '..', 'cli.js'),
+    path.resolve(pkgDir, 'dist', 'cli.js'),
   ];
-  for (const c of candidates) {
-    if (isTrustedPackageCli(c.cliPath, c.pkgDir)) {
-      return c.cliPath;
+  for (const cliPath of candidates) {
+    if (isTrustedPackageCli(cliPath, pkgDir)) {
+      return cliPath;
     }
   }
   return null;
 }
 
-function findCliInGlobalStores(): string | null {
-  const appData = process.env['APPDATA'];
-  if (appData !== undefined && appData.length > 0 && path.isAbsolute(appData)) {
-    const appDataCli = findCliInNodeModules(path.join(appData, 'npm', 'node_modules'));
-    if (appDataCli !== null) return appDataCli;
-  }
-  const pnpmHome = process.env['PNPM_HOME'];
-  if (pnpmHome !== undefined && pnpmHome.length > 0 && path.isAbsolute(pnpmHome)) {
-    for (const nm of [path.join(pnpmHome, 'global', '5', 'node_modules'), path.join(pnpmHome, 'node_modules')]) {
-      const hit = findCliInNodeModules(nm);
-      if (hit !== null) return hit;
-    }
-  }
-  const localAppData = process.env['LOCALAPPDATA'];
-  if (localAppData !== undefined && localAppData.length > 0 && path.isAbsolute(localAppData)) {
-    const pnpmLocalCli = findCliInNodeModules(path.join(localAppData, 'pnpm', 'global', '5', 'node_modules'));
-    if (pnpmLocalCli !== null) return pnpmLocalCli;
-  }
-  return null;
+function isSameFoldedPath(a: string, b: string): boolean {
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
-function resolvePathEnvMemoryJournalCli(): string | null {
-  const rawPath = process.env['PATH'] ?? '';
-  if (rawPath.length === 0) return null;
-  for (const rawDir of rawPath.split(path.delimiter)) {
-    const dir = rawDir.trim().replace(/^"|"$/g, '');
-    if (dir.length === 0 || !path.isAbsolute(dir)) continue;
-    const parent = path.dirname(dir);
-    const direct = findCliInNodeModules(path.join(dir, 'node_modules'));
-    if (direct !== null) return direct;
-    const parentMod = findCliInNodeModules(path.join(parent, 'node_modules'));
-    if (parentMod !== null) return parentMod;
-    const libMod = findCliInNodeModules(path.join(parent, 'lib', 'node_modules'));
-    if (libMod !== null) return libMod;
-  }
-  return null;
-}
-
-function resolveWin32PathBinary(): string | null {
-  if (process.platform !== 'win32') return null;
-  const rawPath = process.env['PATH'] ?? '';
-  if (rawPath.length === 0) return null;
-  const dirs = rawPath.split(path.delimiter).map((d) => d.trim().replace(/^"|"$/g, '')).filter((d) => d.length > 0 && path.isAbsolute(d));
-  for (const dir of dirs) {
-    for (const ext of ['.exe', '.cmd', '.bat']) {
-      const candidate = path.join(dir, `memory-journal-mcp${ext}`);
-      if (isRegularNonSymlinkFile(candidate)) return candidate;
-    }
-  }
-  return null;
+function isDirectChildOfSystemTmp(cwd: string): boolean {
+  const parentDir = path.resolve(cwd, '..');
+  const tmpDir = path.resolve(os.tmpdir());
+  if (isSameFoldedPath(parentDir, tmpDir)) return true;
+  const realParent = tryRealpath(parentDir);
+  const realTmp = tryRealpath(tmpDir);
+  return realParent !== null && realTmp !== null && isSameFoldedPath(realParent, realTmp);
 }
 
 /**
@@ -191,41 +212,22 @@ export function resolveMemoryJournalCli(
   configPath?: string
 ): { command: string; prefixArgs: string[] } {
   const registryCli = resolveRegistryMemoryJournalCli(configPath);
-  if (registryCli !== null) {
-    return { command: 'node', prefixArgs: [registryCli] };
-  }
-
+  if (registryCli !== null) return { command: 'node', prefixArgs: [registryCli] };
   const selfCli = resolveSelfPackagedCli();
-  if (selfCli !== null) {
-    return { command: 'node', prefixArgs: [selfCli] };
-  }
-
+  if (selfCli !== null) return { command: 'node', prefixArgs: [selfCli] };
   const localCli = path.join(cwd, 'dist', 'cli.js');
-  if (isTrustedPackageCli(localCli, cwd)) {
-    return { command: 'node', prefixArgs: [localCli] };
+  if (isTrustedPackageCli(localCli, cwd)) return { command: 'node', prefixArgs: [localCli] };
+  if (!isDirectChildOfSystemTmp(cwd)) {
+    const siblingMjDir = path.resolve(cwd, '..', 'memory-journal-mcp');
+    const siblingCli = path.join(siblingMjDir, 'dist', 'cli.js');
+    if (isTrustedPackageCli(siblingCli, siblingMjDir)) return { command: 'node', prefixArgs: [siblingCli] };
   }
-
-  const siblingMjDir = path.resolve(cwd, '..', 'memory-journal-mcp');
-  const siblingCli = path.join(siblingMjDir, 'dist', 'cli.js');
-  if (isTrustedPackageCli(siblingCli, siblingMjDir)) {
-    return { command: 'node', prefixArgs: [siblingCli] };
-  }
-
-  const globalCli = findCliInGlobalStores();
-  if (globalCli !== null) {
-    return { command: 'node', prefixArgs: [globalCli] };
-  }
-
-  const pathCli = resolvePathEnvMemoryJournalCli();
-  if (pathCli !== null) {
-    return { command: 'node', prefixArgs: [pathCli] };
-  }
-
-  const winBin = resolveWin32PathBinary();
-  if (winBin !== null) {
-    return { command: winBin, prefixArgs: [] };
-  }
-
+  const globalCli = findGlobalStoreCli(findCliInNodeModules);
+  if (globalCli !== null) return { command: 'node', prefixArgs: [globalCli] };
+  const pathCli = findPathEnvCli(findCliInNodeModules);
+  if (pathCli !== null) return { command: 'node', prefixArgs: [pathCli] };
+  const winBin = findWin32PathBinary(isRegularNonSymlinkFile);
+  if (winBin !== null) return { command: winBin, prefixArgs: [] };
   return { command: 'memory-journal-mcp', prefixArgs: [] };
 }
 
@@ -235,6 +237,34 @@ function tryRealpath(p: string): string | null {
   } catch {
     return null;
   }
+}
+
+export function resolveCachedDirRealpath(dirPath: string): string | null {
+  const abs = path.resolve(dirPath);
+  const st = fs.lstatSync(abs, { throwIfNoEntry: false });
+  if (st === undefined) {
+    dirRealpathCache.delete(abs);
+    return null;
+  }
+  if (st.isSymbolicLink() || !st.isDirectory() || st.ino <= 0) {
+    dirRealpathCache.delete(abs);
+    return tryRealpath(abs);
+  }
+  const hit = dirRealpathCache.get(abs);
+  if (hit !== undefined && hit.mtimeMs === st.mtimeMs && hit.ino === st.ino) {
+    return hit.realPath;
+  }
+  const realPath = tryRealpath(abs);
+  if (realPath === null) {
+    dirRealpathCache.delete(abs);
+    return null;
+  }
+  if (dirRealpathCache.size >= MAX_PKG_CACHE_ENTRIES && !dirRealpathCache.has(abs)) {
+    const oldest = dirRealpathCache.keys().next().value;
+    if (oldest !== undefined) dirRealpathCache.delete(oldest);
+  }
+  dirRealpathCache.set(abs, { mtimeMs: st.mtimeMs, ino: st.ino, realPath });
+  return realPath;
 }
 
 function isPathWithinRealDir(realTarget: string, realBase: string): boolean {
@@ -381,39 +411,6 @@ export async function tryCreateJournalEntryInProcess(
   }
 }
 
-const CMD_META_RE = /[\s&|<>^()%!;,=\r\n]/;
-
-function escapeCmdPercent(cmdLine: string, inQuotes: boolean): string {
-  if (!inQuotes) return `${cmdLine}^%`;
-  let bs = 0;
-  while (bs < cmdLine.length && cmdLine[cmdLine.length - 1 - bs] === '\\') bs++;
-  return `${cmdLine}${bs > 0 ? '\\'.repeat(bs) : ''}"^%"`;
-}
-
-export function buildWinCmdExeLine(command: string, cliArgs: readonly string[]): string {
-  const tokens = [command, ...cliArgs];
-  for (const raw of tokens) {
-    if (raw.includes('"') || raw.includes('\0') || raw.includes('\r') || raw.includes('\n')) {
-      throw new Error('Unsafe quote or control character in Windows CLI argument.');
-    }
-  }
-  const crtJoined = tokens.map((raw) => {
-    if (raw.length === 0) return '""';
-    if (!CMD_META_RE.test(raw)) return raw;
-    return `"${raw.replace(/(\\+)$/, '$1$1')}"`;
-  }).join(' ');
-  let cmdLine = '';
-  let inQuotes = false;
-  for (let i = 0; i < crtJoined.length; i++) {
-    const ch = crtJoined[i] ?? '';
-    if (ch === '"') { inQuotes = !inQuotes; cmdLine += ch; }
-    else if (ch === '%') { cmdLine = escapeCmdPercent(cmdLine, inQuotes); }
-    else if (!inQuotes && /[&|<>^();!]/.test(ch)) { cmdLine += `^${ch}`; }
-    else { cmdLine += ch; }
-  }
-  return `"${cmdLine}"`;
-}
-
 export async function persistJournalEntryFile(
   journalFile: string,
   cwd: string,
@@ -429,22 +426,6 @@ export async function persistJournalEntryFile(
       ? await tryCreateJournalEntryInProcess(inProcessModule, journalFile, cwd, dryRunLinks, effectiveConfig)
       : false;
   if (!ranInProcess) {
-    const cliArgs = [...resolvedCli.prefixArgs, 'entry', 'create', '--file', journalFile, ...(dryRunLinks === true ? ['--dry-run-links'] : [])];
-    let childEnv: NodeJS.ProcessEnv = process.env;
-    if (effectiveConfig !== undefined) {
-      childEnv = { ...process.env, MEMORY_JOURNAL_CONFIG: effectiveConfig };
-      delete childEnv['PROJECT_REGISTRY'];
-    }
-    if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(resolvedCli.command)) {
-      const rawComSpec = process.env['ComSpec']?.trim();
-      const cmdExe = rawComSpec !== undefined && rawComSpec.length > 0 ? rawComSpec : 'cmd.exe';
-      const res = spawnSync(cmdExe, ['/d', '/v:off', '/s', '/c', buildWinCmdExeLine(resolvedCli.command, cliArgs)], {
-        stdio: 'inherit', shell: false, windowsVerbatimArguments: true, windowsHide: true, cwd, env: childEnv,
-      });
-      if (res.error !== undefined) throw res.error;
-      if (res.status !== 0) throw new Error(`Windows batch runner exited with status ${String(res.status)}`);
-      return;
-    }
-    execFileSync(resolvedCli.command, cliArgs, { stdio: 'inherit', shell: false, windowsHide: true, cwd, env: childEnv });
+    spawnJournalCliSubprocess(resolvedCli, journalFile, cwd, dryRunLinks, effectiveConfig);
   }
 }

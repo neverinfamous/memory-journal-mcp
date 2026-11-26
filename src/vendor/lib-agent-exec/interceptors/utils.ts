@@ -8,6 +8,7 @@ export function resolveAgentExecReadmeUrl(moduleUrl = import.meta.url): string {
   const here = dirname(fileURLToPath(moduleUrl));
   const candidates = [
     resolve(here, '..', 'AGENT_README.md'),
+    resolve(here, '..', 'src', 'AGENT_README.md'),
     resolve(here, '..', '..', 'scripts', 'lib-agent-exec', 'AGENT_README.md'),
     resolve(here, '..', '..', 'AGENT_README.md'),
   ];
@@ -129,10 +130,11 @@ const JQ_TWO_ARG_FILE_FLAGS = new Set(['--slurpfile', '--rawfile', '--argfile'])
 const JQ_ONE_ARG_FLAGS = new Set(['-L', '--library-path', '--indent']);
 
 export function hasPreDoubleDashHelpOrVersion(args: readonly string[], cmdBasename = ''): boolean {
-  const base = path.basename(cmdBasename).toLowerCase().replace(/\.exe$/, '');
+  let base: string | undefined;
   for (const a of args) {
     if (a === '--') break;
-    if (a === '--help' || a === '--version' || (a === '-V' && base !== 'sort')) return true;
+    if (a === '--help' || a === '--version') return true;
+    if (a === '-V' && (base ??= cmdBasename.length === 0 ? '' : path.basename(cmdBasename).toLowerCase().replace(/\.exe$/, '')) !== 'sort') return true;
   }
   return false;
 }
@@ -435,8 +437,7 @@ export function hasSshKeygenNonInteractiveFlags(args: readonly string[]): boolea
     for (let k = 0; k < shortBody.length; k++) {
       const ch = shortBody[k] ?? '';
       if (ch === 'f' || ch === 'N') {
-        if (ch === 'f') hasF = true;
-        else hasN = true;
+        if (ch === 'f') hasF = true; else hasN = true;
         if (k === shortBody.length - 1) i++;
         break;
       }
