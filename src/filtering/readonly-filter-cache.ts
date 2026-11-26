@@ -11,11 +11,12 @@ export interface ReadonlyFilterState {
 }
 
 export interface ReadonlyFilterOps {
-    applyInclude: (enabled: Set<string>, name: string) => Set<string>
+    applyInclude: (enabled: Set<string>, name: string, unknownTokens?: string[]) => void
     applyExclude: (enabled: Set<string>, name: string) => void
 }
 
 const MAX_READONLY_FILTER_CACHE = 64
+const MAX_READONLY_RAW_LENGTH = 2048
 const EMPTY_STATE: ReadonlyFilterState = { active: false, postIncluded: new Set<string>() }
 const READONLY_FILTER_STATE_CACHE = new Map<string, ReadonlyFilterState>()
 
@@ -39,7 +40,7 @@ function computeReadonlyFilterState(
             lastReadonlyIdx = -1
         }
     }
-    let postIncluded = new Set<string>()
+    const postIncluded = new Set<string>()
     if (lastReadonlyIdx !== -1) {
         for (let i = lastReadonlyIdx + 1; i < tokens.length; i++) {
             const token = tokens[i]
@@ -48,7 +49,7 @@ function computeReadonlyFilterState(
                 ops.applyExclude(postIncluded, token.slice(1))
             } else {
                 const name = token.startsWith('+') ? token.slice(1) : token
-                postIncluded = ops.applyInclude(postIncluded, name)
+                ops.applyInclude(postIncluded, name)
             }
         }
     }
@@ -60,7 +61,7 @@ export function getCachedReadonlyFilterState(
     raw: string | undefined,
     ops: ReadonlyFilterOps
 ): ReadonlyFilterState {
-    if (raw === undefined || raw === '') return EMPTY_STATE
+    if (raw === undefined || raw === '' || raw.length > MAX_READONLY_RAW_LENGTH) return EMPTY_STATE
     const cached = READONLY_FILTER_STATE_CACHE.get(raw)
     if (cached !== undefined) return cached
     const state = computeReadonlyFilterState(raw, ops)

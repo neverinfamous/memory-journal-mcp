@@ -11,6 +11,7 @@ import type {
 import { resourceProjectNumber, resourceWorkspace, withResourceTokenMeta } from './shared.js'
 import { logger } from '../../utils/logger.js'
 import { markUntrustedContent, sanitizeAuthor, sanitizeErrorForLogging } from '../../utils/security-utils.js'
+import { fenceUntrustedInline } from './uri-and-fencing.js'
 import { activeProjectRegistry } from '../../utils/write-scope.js'
 import { enforceTeamRbac, getCallerIdentity } from '../tools/team/rbac.js'
 
@@ -112,6 +113,16 @@ function handleTeamRecentResource(_uri: string, context: ResourceContext): Resou
             ...e,
             content: markUntrustedContent(e.content),
             author: e.author ? sanitizeAuthor(e.author) : null,
+            tags: Array.isArray(e.tags) ? e.tags.map((t) => fenceUntrustedInline(t)) : e.tags,
+            ...(e.autoContext !== undefined && e.autoContext !== null
+                ? { autoContext: markUntrustedContent(e.autoContext) }
+                : {}),
+            ...(e.workflowName !== undefined && e.workflowName !== null
+                ? { workflowName: fenceUntrustedInline(e.workflowName) }
+                : {}),
+            ...(e.projectOwner !== undefined && e.projectOwner !== null
+                ? { projectOwner: fenceUntrustedInline(e.projectOwner) }
+                : {}),
         })),
         count: enriched.length,
         source: 'team',

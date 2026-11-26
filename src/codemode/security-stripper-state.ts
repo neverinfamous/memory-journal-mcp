@@ -4,9 +4,23 @@
  * Worker-thread safe (zero npm imports).
  */
 
+import {
+    type AsyncBodyTracker,
+    createAsyncBodyTracker,
+    flushPendingArrowOnNonBrace,
+    handleParenOrBracePunctuation,
+    isInAsyncBody,
+    isValidForOfLhsBeforeOf,
+    onArrowAsync,
+    onCloseBraceAsync,
+    onIdentifierAsync,
+    onOpenBraceAsync,
+    pruneConciseArrows,
+    resetPendingAsyncFlags,
+} from './security-stripper-async.js'
+
 const REGEX_PRECEDING_KEYWORDS =
-    /^(?:return|typeof|instanceof|in|void|delete|throw|new|case|yield|await|else|do|break|continue|debugger)$/
-const CONTROL_HEADER_KEYWORDS = /^(?:if|while|for|with|catch|switch)$/
+    /^(?:return|typeof|instanceof|in|void|delete|throw|new|case|yield|else|do|break|continue|debugger)$/
 const STATEMENT_PRECEDING_TOKENS = new Set([
     '',
     ';',
@@ -36,22 +50,6 @@ const BLOCK_PRECEDING_TOKENS = new Set([
     'finally',
 ])
 const CLASS_EXTENDS_OBJ_PRECEDING = new Set(['extends', '=', '(', '[', ',', '?', ':', '&&', '||', '??'])
-const FOR_OF_DECL_KEYWORDS = new Set(['var', 'let', 'const', 'using', 'await'])
-const FOR_OF_NON_LHS_KEYWORDS = new Set([
-    'typeof',
-    'void',
-    'new',
-    'delete',
-    'in',
-    'instanceof',
-    'yield',
-    'throw',
-    'return',
-    'case',
-    'else',
-    'do',
-])
-const NON_LHS_BEFORE_IDENT = new Set(['=', '+', '-', '*', '/', '%', '**', '&', '|', '^', '<', '>', '!', '~', '?', ':', ',', ';', '[', '{', 'return', 'typeof', 'void', 'delete', 'throw', 'yield', 'case', 'in', 'instanceof'])
 const CLASS_MEMBER_NAME_PRECEDING = new Set(['{', '}block', ';', 'static', 'async', 'get', 'set', '*'])
 
 export { hasUnbalancedClosingDelimiter } from './security-stripper-delimiters.js'
@@ -61,6 +59,7 @@ export interface BraceFrame {
     closesAsBlock: boolean
     isClassBody: boolean
     isSwitchBody: boolean
+    popsAsyncBody: boolean
 }
 
 export interface PendingClassFrame {
@@ -98,6 +97,7 @@ export interface DelimiterState {
     pendingAsiStmtKeyword: 'break' | 'continue' | 'var_let' | null
     identAfterAsiKeyword: boolean
     canAsiRegex: boolean
+    asyncTracker: AsyncBodyTracker
 }
 
 export function createDelimiterState(): DelimiterState {
@@ -127,6 +127,7 @@ export function createDelimiterState(): DelimiterState {
         pendingAsiStmtKeyword: null,
         identAfterAsiKeyword: false,
         canAsiRegex: false,
+        asyncTracker: createAsyncBodyTracker(),
     }
 }
 
@@ -152,6 +153,9 @@ export function canStartRegexLiteral(
     if (prev === 'of') {
         return state !== undefined ? state.parenKind.at(-1) === 'for' && state.ofIsForOf : inControlOrState === true
     }
+    if (prev === 'await') {
+        return state === undefined || isInAsyncBody(state.asyncTracker)
+    }
     if (/^(?:[([{:;,=!?&|+\-~*%^<>]|\?\?|\*\*|&&|\|\|)$/.test(prev)) return true
     return REGEX_PRECEDING_KEYWORDS.test(prev)
 }
@@ -167,18 +171,6 @@ function isAtPendingClassTop(state: DelimiterState): PendingClassFrame | undefin
     return state.braceStack.length === top.braceDepth && state.parenKind.length === top.parenDepth
         ? top
         : undefined
-}
-
-function isValidForOfLhsBeforeOf(prevToken: string, prevPrevToken: string): boolean {
-    if (prevToken === ']' || prevToken === '}expr' || prevToken === '$prop' || prevToken === ')') {
-        return true
-    }
-    if (!/^[A-Za-z_$][\w$]*$/.test(prevToken) && (prevToken.codePointAt(0) ?? 0) <= 0x7f) {
-        return false
-    }
-    if (FOR_OF_DECL_KEYWORDS.has(prevToken) || FOR_OF_NON_LHS_KEYWORDS.has(prevToken)) return false
-    if (FOR_OF_DECL_KEYWORDS.has(prevPrevToken) || prevPrevToken === '(') return true
-    return !NON_LHS_BEFORE_IDENT.has(prevPrevToken)
 }
 
 function updateAsiTrackingOnIdentifier(word: string, stmtStart: boolean, state: DelimiterState): void {
@@ -223,20 +215,29 @@ export function trackTwoCharOperatorToken(
     state.pendingAsiStmtKeyword = null
     state.identAfterAsiKeyword = false
     resetNonMemberPendingFlags(state)
+    if (op === '=>') {
+        onArrowAsync(prevToken, state.asyncTracker)
+    } else {
+        flushPendingArrowOnNonBrace(state.asyncTracker, state.braceStack.length, state.parenKind.length)
+        resetPendingAsyncFlags(state.asyncTracker)
+    }
     return op
 }
 
 export function trackIdentifierToken(word: string, prevToken: string, state: DelimiterState): string {
     const prevPrev = state.prevPrevToken
     state.prevPrevToken = prevToken
+    flushPendingArrowOnNonBrace(state.asyncTracker, state.braceStack.length, state.parenKind.length)
     if (prevToken === '.' || prevToken === '?.' || prevToken === '.#') {
         resetNonMemberPendingFlags(state)
+        resetPendingAsyncFlags(state.asyncTracker)
         state.pendingAsiStmtKeyword = null
         state.identAfterAsiKeyword = false
         state.canAsiRegex = false
         state.ofIsForOf = false
         return '$prop'
     }
+    onIdentifierAsync(word, prevToken, state.asyncTracker)
     state.pendingSwitchOpen = false
     state.lastParenWasFnExpr = false
     const stmtStart = isStatementContext(prevToken, state)
@@ -320,8 +321,15 @@ function handleOpenBrace(prevToken: string, state: DelimiterState): string {
         : isMethodOrFnExprBody
           ? parentFrame?.isClassBody === true && !state.lastParenWasFnExpr
           : isStaticBlock || isStdBlock
+    const popsAsyncBody = onOpenBraceAsync(
+        prevToken,
+        isClassBody,
+        isStaticBlock,
+        isMethodOrFnExprBody,
+        state.asyncTracker
+    )
 
-    state.braceStack.push({ stmtInterior, closesAsBlock, isClassBody, isSwitchBody })
+    state.braceStack.push({ stmtInterior, closesAsBlock, isClassBody, isSwitchBody, popsAsyncBody })
     resetNonMemberPendingFlags(state)
     return '{'
 }
@@ -365,8 +373,12 @@ export function trackPunctuationToken(ch: string, prevToken: string, state: Deli
     state.ofIsForOf = false
     state.pendingAsiStmtKeyword = null
     state.identAfterAsiKeyword = false
+    if (ch !== '{') {
+        flushPendingArrowOnNonBrace(state.asyncTracker, state.braceStack.length, state.parenKind.length)
+    }
     if (ch === '#' && (prevToken === '.' || prevToken === '?.')) {
         resetNonMemberPendingFlags(state)
+        resetPendingAsyncFlags(state.asyncTracker)
         return '.#'
     }
     if (ch === '*' && prevToken === 'function' && (state.pendingFnDecl || state.pendingFnExpr)) {
@@ -375,44 +387,22 @@ export function trackPunctuationToken(ch: string, prevToken: string, state: Deli
         state.lastParenWasFnExpr = false
         return 'function'
     }
-    if (ch === '(') {
-        const clsTop = isAtPendingClassTop(state)
-        if (clsTop !== undefined && !clsTop.inExtends) state.pendingClasses.pop()
-        const isFor = prevToken === 'for' || (state.awaitingForParen && prevToken === 'await')
-        const isSwitch = prevToken === 'switch'
-        const isCtrl = isFor || CONTROL_HEADER_KEYWORDS.test(prevToken)
-        const isFnDecl = !isCtrl && state.pendingFnDecl
-        const isFnExpr = !isCtrl && state.pendingFnExpr
-        state.parenCtrl.push(isCtrl)
-        state.parenKind.push(isFor ? 'for' : isCtrl ? 'ctrl' : isFnDecl ? 'decl' : 'expr')
-        state.parenBraceDepth.push(state.braceStack.length)
-        state.parenFnDecl.push(isFnDecl)
-        state.parenFnExpr.push(isFnExpr)
-        state.parenIsSwitch.push(isSwitch)
-        resetNonMemberPendingFlags(state)
-        state.awaitingForParen = false
-        return '('
-    }
-    if (ch === ')') {
-        state.parenCtrl.pop()
-        const kind = state.parenKind.pop()
-        state.parenBraceDepth.pop()
-        const isFnDecl = state.parenFnDecl.pop() === true
-        state.lastParenWasFnExpr = state.parenFnExpr.pop() === true
-        state.pendingSwitchOpen = state.parenIsSwitch.pop() === true
-        state.pendingLabel = false
-        if (kind === 'for' || kind === 'ctrl') return ')ctrl'
-        return isFnDecl ? ')decl' : ')'
-    }
     if (ch === '{') return handleOpenBrace(prevToken, state)
-    if (ch === '}') {
-        if (state.templateBraces.length > 0) {
-            const topIdx = state.templateBraces.length - 1
-            const top = state.templateBraces[topIdx] ?? 0
-            if (top > 0) state.templateBraces[topIdx] = top - 1
-        }
-        resetNonMemberPendingFlags(state)
-        return state.braceStack.pop()?.closesAsBlock === true ? '}block' : '}expr'
+    const pb = handleParenOrBracePunctuation(
+        ch,
+        prevToken,
+        state,
+        () => {
+            const popped = state.braceStack.pop()
+            onCloseBraceAsync(state.asyncTracker, popped?.popsAsyncBody === true)
+            return popped?.closesAsBlock === true
+        },
+        () => isAtPendingClassTop(state)
+    )
+    if (pb !== null) return pb
+    resetPendingAsyncFlags(state.asyncTracker)
+    if (ch === ';' || ch === ',' || ch === ']') {
+        pruneConciseArrows(ch, state.asyncTracker, state.braceStack.length, state.parenKind.length)
     }
     if (ch === '=' || ch === ',') {
         const clsTop = isAtPendingClassTop(state)

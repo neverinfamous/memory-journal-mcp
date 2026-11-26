@@ -8,7 +8,11 @@
 import type { ToolGroup, MetaGroup, ToolFilterRule, ToolFilterConfig } from '../types/index.js'
 import { TOOL_GROUPS, META_GROUPS } from './tool-constants.js'
 import { getCachedReadonlyFilterState } from './readonly-filter-cache.js'
+import { ValidationError } from '../types/errors.js'
 import { logger } from '../utils/logger.js'
+
+/** Maximum allowed raw length for `--tool-filter` / `update_configuration.tool_filter`. */
+export const MAX_TOOL_FILTER_LENGTH = 2048
 
 // Re-export ToolFilterConfig from types
 export type { ToolFilterConfig } from '../types/index.js'
@@ -98,37 +102,33 @@ function isMetaGroup(name: string): name is MetaGroup {
 }
 
 /**
- * Return a new set with a meta-group, group, write meta-set, or single tool added.
- * An unknown single-tool name is still added (so filters stay forward compatible)
- * but is reported, because a typo would otherwise enable nothing without any signal.
+ * Add a meta-group, group, write meta-set, or single tool to `enabledTools` in place.
+ * Unknown single-tool names are collected for a single bounded warning.
  */
-function applyInclude(enabledTools: Set<string>, name: string): Set<string> {
+function applyInclude(enabledTools: Set<string>, name: string, unknownTokens?: string[]): void {
     if (name === 'write') {
-        const expanded = new Set(enabledTools)
         for (const tool of MUTATING_NON_EXEMPT_TOOLS) {
             if (TOOL_TO_GROUP.has(tool)) {
-                expanded.add(tool)
+                enabledTools.add(tool)
             }
         }
-        return expanded
+        return
     }
     if (isMetaGroup(name)) {
-        const expanded = new Set(enabledTools)
         for (const group of META_GROUPS[name]) {
-            for (const tool of TOOL_GROUPS[group]) expanded.add(tool)
+            for (const tool of TOOL_GROUPS[group]) enabledTools.add(tool)
         }
-        return expanded
+        return
     }
     const resolvedGroup = resolveToolGroup(name)
     if (resolvedGroup !== undefined) {
-        return new Set([...enabledTools, ...TOOL_GROUPS[resolvedGroup]])
+        for (const tool of TOOL_GROUPS[resolvedGroup]) enabledTools.add(tool)
+        return
     }
-    if (!TOOL_TO_GROUP.has(name)) {
-        logger.warning(`Tool filter references unknown tool or group '${name}'`, {
-            module: 'ToolFilter',
-        })
+    if (!TOOL_TO_GROUP.has(name) && unknownTokens !== undefined) {
+        unknownTokens.push(name)
     }
-    return new Set([...enabledTools, name])
+    enabledTools.add(name)
 }
 
 /** Remove a meta-group, group, write meta-set, or single tool from the set in place. */
@@ -167,8 +167,30 @@ function applyExclude(enabledTools: Set<string>, name: string): void {
  * - `starter,-delete_entry` - Starter without specific tool
  * - `+semantic_search` - Add specific tool to current set
  */
+function warnUnknownFilterTokens(unknownTokens: readonly string[]): void {
+    if (unknownTokens.length === 1) {
+        logger.warning(`Tool filter references unknown tool or group '${unknownTokens[0] ?? ''}'`, {
+            module: 'ToolFilter',
+        })
+        return
+    }
+    if (unknownTokens.length > 1) {
+        const preview = unknownTokens.slice(0, 5).join("', '")
+        logger.warning(
+            `Tool filter references ${String(unknownTokens.length)} unknown tool(s) or group(s): '${preview}'${unknownTokens.length > 5 ? ', ...' : ''}`,
+            { module: 'ToolFilter' }
+        )
+    }
+}
+
 export function parseToolFilter(filterString: string): ToolFilterConfig {
+    if (filterString.length > MAX_TOOL_FILTER_LENGTH) {
+        throw new ValidationError(
+            `Tool filter exceeds maximum length of ${String(MAX_TOOL_FILTER_LENGTH)} characters`
+        )
+    }
     const rules: ToolFilterRule[] = []
+    const unknownTokens: string[] = []
     const parts = filterString
         .split(',')
         .map((p) => p.trim())
@@ -191,7 +213,7 @@ export function parseToolFilter(filterString: string): ToolFilterConfig {
 
         if (i === 0 && !isAdd && !isRemove) {
             // First item without prefix - whitelist mode
-            enabledTools = applyInclude(enabledTools, name)
+            applyInclude(enabledTools, name, unknownTokens)
 
             rules.push({
                 type: 'include',
@@ -209,7 +231,7 @@ export function parseToolFilter(filterString: string): ToolFilterConfig {
             })
         } else {
             // Add group, write meta-set, or tool (with or without + prefix)
-            enabledTools = applyInclude(enabledTools, name)
+            applyInclude(enabledTools, name, unknownTokens)
 
             rules.push({
                 type: 'include',
@@ -218,6 +240,8 @@ export function parseToolFilter(filterString: string): ToolFilterConfig {
             })
         }
     }
+
+    warnUnknownFilterTokens(unknownTokens)
 
     // Always include escape-hatch tools so agents can't lock themselves out
     for (const tool of ALWAYS_ENABLED_TOOLS) {

@@ -95,8 +95,13 @@ function readQuantifierAt(pattern: string, pos: number): QuantifierReadResult | 
     if (ch !== '{') return null
     let j = pos + 1
     while (j < pattern.length && (pattern[j] ?? '') >= '0' && (pattern[j] ?? '') <= '9') j++
-    if (j === pos + 1 || pattern[j] !== ',') return null
+    if (j === pos + 1) return null
     const minVal = Number(pattern.slice(pos + 1, j))
+    if (pattern[j] === '}') {
+        const end = j + (pattern[j + 1] === '?' ? 2 : 1)
+        return { end, repeating: false, nullable: minVal === 0 }
+    }
+    if (pattern[j] !== ',') return null
     j++
     const maxStart = j
     while (j < pattern.length && (pattern[j] ?? '') >= '0' && (pattern[j] ?? '') <= '9') j++
@@ -105,7 +110,8 @@ function readQuantifierAt(pattern: string, pos: number): QuantifierReadResult | 
     const end = j + (pattern[j + 1] === '?' ? 2 : 1)
     if (maxStr === '') return { end, repeating: true, nullable: minVal === 0 }
     const maxVal = Number(maxStr)
-    if (maxVal <= minVal) return null
+    if (maxVal < minVal) return null
+    if (maxVal === minVal) return { end, repeating: false, nullable: minVal === 0 }
     return { end, repeating: maxVal > 1, nullable: minVal === 0 }
 }
 
@@ -139,7 +145,8 @@ function isLiteralDisjointFromShorthand(lit: string, short: string): boolean {
 function isSimpleNonWhitespaceClass(token: string): boolean {
     if (!token.startsWith('[') || !token.endsWith(']') || token.startsWith('[^')) return false
     const inner = token.slice(1, -1)
-    return inner.length > 0 && !inner.includes('\\') && !/\s/.test(inner)
+    // Contiguous printable ASCII interval (0x21..0x7E) guarantees zero whitespace in literals or ranges
+    return inner.length > 0 && !inner.includes('\\') && /^[!-~]+$/.test(inner)
 }
 
 function areAtomsProvablyDisjoint(a: string, b: string): boolean {
@@ -351,7 +358,13 @@ function hasUnsafeUngroupedQuantifiers(pattern: string): boolean {
             continue
         }
         if (topFrame !== undefined) topFrame.hasInnerQuant = true
-        if (!quant.repeating) { i = quant.end; continue }
+        if (!quant.repeating) {
+            if (!quant.nullable) {
+                state.prevQuantAtoms = retainOverlappingAtoms(state.prevQuantAtoms, token)
+            }
+            i = quant.end
+            continue
+        }
         state.repeatingCount++
         if (isUniversalWildcardAtom(token)) state.wildcardCount++
         if (state.repeatingCount > MAX_UNBOUNDED_QUANTIFIERS || state.wildcardCount > MAX_UNBOUNDED_WILDCARDS) return true

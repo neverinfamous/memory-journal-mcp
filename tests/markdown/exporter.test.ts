@@ -124,9 +124,10 @@ describe('exportEntriesToMarkdown', () => {
         expect(result.skipped).toBe(0)
         expect(result.output_dir).toBe(resolve('./export'))
 
-        // Ensure directory was created with the resolved path
+        // Ensure directory was created with the resolved path and 0o700 mode
         expect(fs.mkdir).toHaveBeenCalledWith(resolve('./export'), {
             recursive: true,
+            mode: 0o700,
         })
 
         // Ensure open was called twice (once per entry) with create-or-truncate + 0o600

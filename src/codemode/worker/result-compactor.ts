@@ -145,7 +145,7 @@ export function compactOversizedResult(
             }
             return compactOversizedObject(errObj, limitBytes, depth, seen, budget)
         }
-        if (ArrayBuffer.isView(val) || val instanceof ArrayBuffer) {
+        if (ArrayBuffer.isView(val) || utilTypes.isAnyArrayBuffer(val)) {
             return `[BinaryData(${String(val.byteLength)} bytes) truncated by Code Mode result size guardrail]`
         }
         if (utilTypes.isBoxedPrimitive(val)) {

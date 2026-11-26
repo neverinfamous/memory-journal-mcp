@@ -108,6 +108,7 @@ try {
     // [INVARIANT] Fold pending WAL frames into the main file first; copying only the .db would silently drop them.
     const source = new Database(inPath, { fileMustExist: true })
     try {
+        source.pragma('trusted_schema = OFF')
         source.pragma('busy_timeout = 5000')
         const ckpt = source.pragma('wal_checkpoint(TRUNCATE)') as Array<{ busy?: number }>
         if (!Array.isArray(ckpt) || ckpt.length === 0 || ckpt[0]?.busy !== 0) {
@@ -125,6 +126,7 @@ try {
 
     const db = new Database(tmpPath)
     try {
+        db.pragma('trusted_schema = OFF')
         // [INVARIANT] rekey is unsupported in WAL mode; switch the copy to rollback journaling.
         db.pragma('journal_mode = DELETE')
         applyKey(db, 'rekey', key)
@@ -146,6 +148,7 @@ try {
     const verify = new Database(tmpPath, { fileMustExist: true })
     try {
         applyKey(verify, 'key', key)
+        verify.pragma('trusted_schema = OFF')
         const integrity = verify.pragma('integrity_check', { simple: true })
         if (integrity !== 'ok') {
             throw new Error(`Encrypted database integrity check failed: ${String(integrity)}`)

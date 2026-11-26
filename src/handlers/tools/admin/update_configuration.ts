@@ -94,6 +94,7 @@ export const updateConfigurationSchema = z.preprocess(
         .object({
             tool_filter: z
                 .string()
+                .max(2048)
                 .optional()
                 .describe('A comma-separated list of tool groups to enable, or "all"'),
             briefing_entries: z.preprocess(coerceIntString, z.number().int().min(0).max(100)).optional(),

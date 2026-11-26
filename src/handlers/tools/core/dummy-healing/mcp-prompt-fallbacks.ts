@@ -3,6 +3,38 @@ import { AuthorizationError, PermissionError, ValidationError } from '../../../.
 import { formatHandlerError } from '../../../../utils/error-helpers.js'
 import { isRecord } from '../../../../utils/type-guards.js'
 import { getPrompt, getPrompts } from '../../../prompts/index.js'
+import { isAutonomousShimBlockedByFilter } from '../../dummy-filter-helpers.js'
+
+function buildFilterBlockedPromptResponse(toolName: string, promptName: string): Record<string, unknown> {
+    return {
+        success: false,
+        error: `Tool '${toolName}' (prompt '${promptName}') is disabled by the active --tool-filter configuration.`,
+        code: 'TOOL_DISABLED',
+        category: 'authorization',
+        recoverable: false,
+    }
+}
+
+function checkPromptFilterAccess(
+    toolName: string,
+    resolvedPromptName: string,
+    context?: ToolContext
+): Record<string, unknown> | undefined {
+    const filterConfig = context?.config?.filterConfig
+    if (
+        filterConfig !== undefined &&
+        filterConfig !== null &&
+        isAutonomousShimBlockedByFilter(
+            toolName,
+            resolvedPromptName,
+            filterConfig,
+            context?.config?.codemodeInternalFullAccess === true
+        )
+    ) {
+        return buildFilterBlockedPromptResponse(toolName, resolvedPromptName)
+    }
+    return undefined
+}
 
 export async function handlePrompt(
     params: unknown,
@@ -34,10 +66,15 @@ export async function handlePrompt(
         }
     }
 
+    const resolvedPromptName =
+        canonicalPromptName === 'briefing' ? 'load-briefing' : canonicalPromptName
+    const blocked = checkPromptFilterAccess(promptName, resolvedPromptName, context)
+    if (blocked !== undefined) return blocked
+
     if (context !== undefined) {
         try {
             const result = await getPrompt(
-                canonicalPromptName === 'briefing' ? 'load-briefing' : canonicalPromptName,
+                resolvedPromptName,
                 stringArgs,
                 context.db,
                 context.teamDb,
@@ -110,6 +147,8 @@ export async function handleGetPrompt(
         }
     }
     const targetPromptName = explicitPromptName ?? 'load-briefing'
+    const blocked = checkPromptFilterAccess(toolName, targetPromptName, context)
+    if (blocked !== undefined) return blocked
     const nestedArgs = isRecord(rawArgs['arguments']) ? rawArgs['arguments'] : rawArgs
     const stringArgs: Record<string, string> = {}
     for (const [k, v] of Object.entries(nestedArgs)) {

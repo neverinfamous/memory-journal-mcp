@@ -23,6 +23,7 @@ import {
     trackTwoCharOperatorToken,
     type DelimiterState,
 } from './security-stripper-state.js'
+import { flushPendingArrowOnNonBrace } from './security-stripper-async.js'
 
 export {
     canStartRegexLiteral,
@@ -165,6 +166,33 @@ function isInlineWhitespace(code: string, i: number, ch: string): boolean {
     return cc === 0x20 || cc === 0x09 || cc === 0x0b || cc === 0x0c || (cc > 0x7f && /\s/.test(ch))
 }
 
+function scanLiteralOrTemplateToken(
+    code: string,
+    i: number,
+    ch: string,
+    next: string,
+    lastNonWsToken: string,
+    state: DelimiterState
+): { out: string; next: number; lastToken: string } | null {
+    if (ch === '/' && next !== '/' && next !== '*' && canStartRegex(lastNonWsToken, state)) {
+        flushPendingArrowOnNonBrace(state.asyncTracker, state.braceStack.length, state.parenKind.length)
+        state.canAsiRegex = false
+        return { out: '/ /', next: skipRegex(code, i + 1), lastToken: '/' }
+    }
+    if (ch === '"' || ch === "'") {
+        flushPendingArrowOnNonBrace(state.asyncTracker, state.braceStack.length, state.parenKind.length)
+        const scanned = scanQuoted(code, i + 1, ch)
+        state.canAsiRegex = false
+        return { out: scanned.sensitive ? `${ch}${scanned.content}${ch}` : `${ch}${ch}`, next: scanned.next, lastToken: ch }
+    }
+    const tpl = stepStripperTemplate(code, i, ch, state, lastNonWsToken)
+    if (tpl !== null) {
+        flushPendingArrowOnNonBrace(state.asyncTracker, state.braceStack.length, state.parenKind.length)
+        return tpl
+    }
+    return null
+}
+
 export function stripCommentsAndStrings(code: string): string {
     const len = code.length
     let out = ''
@@ -187,28 +215,11 @@ export function stripCommentsAndStrings(code: string): string {
             i = comment.next
             continue
         }
-        if (ch === '/' && next !== '/' && next !== '*' && canStartRegex(lastNonWsToken, state)) {
-            out += '/ /'
-            i = skipRegex(code, i + 1)
-            lastNonWsToken = '/'
-            state.canAsiRegex = false
-            lineOnlyWsOrComments = false
-            continue
-        }
-        if (ch === '"' || ch === "'") {
-            const scanned = scanQuoted(code, i + 1, ch)
-            i = scanned.next
-            out += scanned.sensitive ? `${ch}${scanned.content}${ch}` : `${ch}${ch}`
-            lastNonWsToken = ch
-            state.canAsiRegex = false
-            lineOnlyWsOrComments = false
-            continue
-        }
-        const tpl = stepStripperTemplate(code, i, ch, state, lastNonWsToken)
-        if (tpl !== null) {
-            out += tpl.out
-            i = tpl.next
-            lastNonWsToken = tpl.lastToken
+        const lit = scanLiteralOrTemplateToken(code, i, ch, next, lastNonWsToken, state)
+        if (lit !== null) {
+            out += lit.out
+            i = lit.next
+            lastNonWsToken = lit.lastToken
             lineOnlyWsOrComments = false
             continue
         }

@@ -93,7 +93,7 @@ function guardBinaryOrBoxedSnapshotValue(
     val: object,
     budget: SnapshotBudget
 ): { handled: boolean; unboxed?: unknown } {
-    if (ArrayBuffer.isView(val) || val instanceof ArrayBuffer) {
+    if (ArrayBuffer.isView(val) || utilTypes.isAnyArrayBuffer(val)) {
         if (val.byteLength > budget.remainingBytes || val.byteLength > budget.remaining) {
             throw new Error('Nested executeCode argument exceeds snapshot bounds')
         }

@@ -326,7 +326,7 @@ async function prepareSafeExportDir(
         throw new Error('Refusing to export markdown files into the OS temporary directory')
     }
 
-    await mkdir(resolvedOutputDir, { recursive: true })
+    await mkdir(resolvedOutputDir, { recursive: true, mode: 0o700 })
     const postMkdirReal = realpathSync.native(resolvedOutputDir)
     assertSafeDirectoryPath(postMkdirReal, allowedRoots)
     if (isInsideTmp(postMkdirReal)) {
