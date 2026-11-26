@@ -4,12 +4,15 @@
 
 import { METHOD_ALIASES } from '../api-constants.js'
 import {
+    API_OWN_KEYS,
+    LAZY_TOP_LEVEL_METHOD_NAMES,
     wrapPromise,
     attachMethodIntrospection,
     createFactoryFnProxy,
     createUnknownGroupRejectionProxy,
 } from '../proxy-helpers.js'
 import { wrapResult } from '../worker-result-proxy.js'
+import { READONLY_MUTATION_TRAPS } from './result-proxy-aliases.js'
 
 export const FACTORY_METHOD_NAMES = new Set([
     'getInstance', 'get_instance', 'createInstance', 'create_instance',
@@ -29,9 +32,13 @@ const KNOWN_PROMPTS = [
 
 export interface ApiRootTrapContext {
     api: Record<string, unknown>
+    concreteApiKeys?: readonly string[]
     methods: Record<string, string[]>
     schemas: Record<string, Record<string, string>> | undefined
     readonlyMode: boolean | undefined
+    topLevelMethods: readonly string[]
+    topLevelSet: ReadonlySet<string>
+    resolveLazyTopLevel: (methodName: string) => unknown
     createMethodProxyFn: (
         groupName: string,
         methodName: string,
@@ -178,8 +185,11 @@ export function createApiRootGetTrap(
     ctx: ApiRootTrapContext
 ): (target: Record<string, unknown>, prop: string | symbol) => unknown {
     return (target, prop): unknown => {
+        if (prop === LAZY_TOP_LEVEL_METHOD_NAMES) return ctx.topLevelMethods
+        if (prop === API_OWN_KEYS) return ctx.concreteApiKeys ?? Object.keys(ctx.api)
         if (typeof prop === 'symbol') return undefined
         if (Object.hasOwn(target, prop)) return target[prop]
+        if (ctx.topLevelSet.has(prop)) return ctx.resolveLazyTopLevel(prop)
         const staticHit = resolveStaticRootAlias(target, prop)
         if (staticHit.hit) return staticHit.value
         if (FACTORY_METHOD_NAMES.has(prop)) return createFactoryFnProxy(ctx.api)
@@ -187,4 +197,51 @@ export function createApiRootGetTrap(
         if (dynamicMatch !== undefined) return dynamicMatch
         return resolveReadonlyOrUnknownRoot(ctx, prop)
     }
+}
+
+export function wrapRootApiProxy(
+    api: Record<string, unknown>,
+    methods: Record<string, string[]>,
+    schemas: Record<string, Record<string, string>> | undefined,
+    readonlyMode: boolean | undefined,
+    topLevelMethods: readonly string[],
+    topLevelSet: ReadonlySet<string>,
+    createMethodProxyFn: ApiRootTrapContext['createMethodProxyFn']
+): Record<string, unknown> {
+    const concreteApiKeys = Object.keys(api)
+    const resolvedTopLevelCache = new Map<string, unknown>()
+    const resolveLazyTopLevel = (methodName: string): unknown => {
+        if (resolvedTopLevelCache.has(methodName)) return resolvedTopLevelCache.get(methodName)
+        const fn = createMethodProxyFn('_topLevel', methodName)
+        resolvedTopLevelCache.set(methodName, fn)
+        return fn
+    }
+
+    const lazyDescriptors: PropertyDescriptorMap = {}
+    for (const topMethod of topLevelMethods) {
+        if (Object.hasOwn(api, topMethod) || Object.hasOwn(lazyDescriptors, topMethod)) continue
+        lazyDescriptors[topMethod] = {
+            enumerable: true,
+            configurable: true,
+            get: () => resolveLazyTopLevel(topMethod),
+        }
+    }
+    Object.defineProperties(api, lazyDescriptors)
+    Object.freeze(api)
+
+    return new Proxy(api, {
+        ...READONLY_MUTATION_TRAPS,
+        get: createApiRootGetTrap({
+            api,
+            concreteApiKeys,
+            methods,
+            schemas,
+            readonlyMode,
+            topLevelMethods,
+            topLevelSet,
+            resolveLazyTopLevel,
+            createMethodProxyFn,
+            resolveFallbackSchema,
+        }),
+    })
 }

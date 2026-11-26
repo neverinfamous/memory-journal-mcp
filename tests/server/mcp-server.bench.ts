@@ -129,6 +129,37 @@ async function runServerBenchPreflight(): Promise<void> {
     if (probeCreate.success !== true) {
         throw new Error(`Benchmark pre-flight failed for create_entry: ${JSON.stringify(probeCreate)}`)
     }
+
+    const probeBatch = (await callTool(
+        'batch_create_entries',
+        {
+            workspace_id: 'bench-ws',
+            project_number: 1,
+            entries: [
+                {
+                    content: 'Bench batch pre-flight entry 1',
+                    entry_type: 'technical_note',
+                    impact_score: 0.4,
+                    trust_score: 0.9,
+                    validation_status: 'passed',
+                },
+                {
+                    content: 'Bench batch pre-flight entry 2',
+                    entry_type: 'technical_note',
+                    impact_score: 0.4,
+                    trust_score: 0.9,
+                    validation_status: 'passed',
+                },
+            ],
+        },
+        writeDb,
+        undefined,
+        undefined,
+        writeConfig
+    )) as { success?: boolean; created?: number }
+    if (probeBatch.success !== true || (probeBatch.created ?? 0) < 2) {
+        throw new Error(`Benchmark pre-flight failed for batch_create_entries: ${JSON.stringify(probeBatch)}`)
+    }
 }
 
 beforeAll(async () => {

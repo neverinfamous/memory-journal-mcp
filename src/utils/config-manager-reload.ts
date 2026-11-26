@@ -3,7 +3,69 @@ import type { BriefingConfig } from '../handlers/resources/shared.js'
 import { logger } from './logger.js'
 import { isForbiddenProjectKey } from './project-registry-guards.js'
 import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
-import type { ConfigCliEnvBaseline } from './config-manager-helpers.js'
+import {
+    BRIEFING_CONFIG_KEY_MAP,
+    type BriefingConfigurableKey,
+    type ConfigCliEnvBaseline,
+    type DynamicConfig,
+    type UpdateConfigOptions,
+} from './config-manager-helpers.js'
+
+export interface ConfigProvenanceState {
+    toolFilterFromFile: boolean
+    codemodeFromFile: boolean
+    defaultWorkspaceIdFromFile: boolean
+    defaultProjectNumberFromFile: boolean
+    briefingKeysFromFile: Set<BriefingConfigurableKey>
+}
+
+export function applyMutatedProvenance(
+    provenance: ConfigProvenanceState,
+    prevConfig: DynamicConfig,
+    newConfig: Partial<DynamicConfig>,
+    nextConfig: DynamicConfig,
+    options?: UpdateConfigOptions
+): void {
+    const mutated = options?.mutatedFields
+    if (mutated !== undefined) {
+        if (mutated.rawToolFilter === true) provenance.toolFilterFromFile = true
+        if (mutated.codemodeInternalFullAccess === true) provenance.codemodeFromFile = true
+        if (mutated.defaultWorkspaceId === true) provenance.defaultWorkspaceIdFromFile = true
+        if (mutated.defaultProjectNumber === true) provenance.defaultProjectNumberFromFile = true
+        for (const key of mutated.briefingKeys ?? []) {
+            provenance.briefingKeysFromFile.add(key)
+        }
+        return
+    }
+    if ('rawToolFilter' in newConfig) {
+        provenance.toolFilterFromFile = true
+    }
+    if (
+        'codemodeInternalFullAccess' in newConfig &&
+        nextConfig.codemodeInternalFullAccess !== prevConfig.codemodeInternalFullAccess
+    ) {
+        provenance.codemodeFromFile = true
+    }
+    if ('briefingConfig' in newConfig) {
+        for (const { target } of Object.values(BRIEFING_CONFIG_KEY_MAP)) {
+            if (nextConfig.briefingConfig[target] !== prevConfig.briefingConfig[target]) {
+                provenance.briefingKeysFromFile.add(target)
+            }
+        }
+        if (
+            nextConfig.briefingConfig.defaultWorkspaceId !==
+            prevConfig.briefingConfig.defaultWorkspaceId
+        ) {
+            provenance.defaultWorkspaceIdFromFile = true
+        }
+        if (
+            nextConfig.briefingConfig.defaultProjectNumber !==
+            prevConfig.briefingConfig.defaultProjectNumber
+        ) {
+            provenance.defaultProjectNumberFromFile = true
+        }
+    }
+}
 
 function parseReloadedProjectRegistry(
     parsed: Record<string, unknown>,
@@ -33,11 +95,7 @@ function parseReloadedProjectRegistry(
         return { nextRegistry: bc.projectRegistry, changed: false }
     }
     if (JSON.stringify(bc.projectRegistry) !== JSON.stringify(cliEnvBaseline.projectRegistry)) {
-        if (cliEnvBaseline.projectRegistry !== undefined) {
-            bc.projectRegistry = cliEnvBaseline.projectRegistry
-        } else {
-            delete bc.projectRegistry
-        }
+        bc.projectRegistry = cliEnvBaseline.projectRegistry
         return { nextRegistry: bc.projectRegistry, changed: true }
     }
     return { nextRegistry: bc.projectRegistry, changed: false }
@@ -129,13 +187,11 @@ export function applyReloadedBriefingScope(
         const nextProjNum =
             typeof paired.projectNumber === 'number' ? paired.projectNumber : undefined
         if (bc.defaultProjectNumber !== nextProjNum) {
-            if (nextProjNum !== undefined) bc.defaultProjectNumber = nextProjNum
-            else delete bc.defaultProjectNumber
+            bc.defaultProjectNumber = nextProjNum
             changed = true
         }
         if (bc.defaultWorkspaceId !== nextWsId) {
-            if (nextWsId !== undefined) bc.defaultWorkspaceId = nextWsId
-            else delete bc.defaultWorkspaceId
+            bc.defaultWorkspaceId = nextWsId
             changed = true
         }
         return {
@@ -155,5 +211,68 @@ export function applyReloadedBriefingScope(
             defaultWorkspaceIdFromFile: false,
             defaultProjectNumberFromFile: false,
         }
+    }
+}
+
+export function resolveReloadedToolFilter(
+    parsed: Record<string, unknown>,
+    currentRawToolFilter: string | undefined,
+    cliEnvRawToolFilter: string | undefined,
+    toolFilterFromFile: boolean
+): { nextToolFilterFromFile: boolean; nextRawToolFilter?: string | undefined; hasUpdate: boolean } {
+    if ('toolFilter' in parsed) {
+        const rawFilter = parsed['toolFilter']
+        const fileFilter =
+            typeof rawFilter === 'string' && rawFilter.trim() !== '' ? rawFilter : undefined
+        if (fileFilter !== undefined) {
+            return {
+                nextToolFilterFromFile: true,
+                hasUpdate: fileFilter !== currentRawToolFilter,
+                ...(fileFilter !== currentRawToolFilter ? { nextRawToolFilter: fileFilter } : {}),
+            }
+        }
+        if (toolFilterFromFile) {
+            return {
+                nextToolFilterFromFile: false,
+                nextRawToolFilter: cliEnvRawToolFilter,
+                hasUpdate: true,
+            }
+        }
+        return { nextToolFilterFromFile: toolFilterFromFile, hasUpdate: false }
+    }
+    if (toolFilterFromFile) {
+        return {
+            nextToolFilterFromFile: false,
+            nextRawToolFilter: cliEnvRawToolFilter,
+            hasUpdate: true,
+        }
+    }
+    return { nextToolFilterFromFile: toolFilterFromFile, hasUpdate: false }
+}
+
+export function resolveReloadedCodemode(
+    parsed: Record<string, unknown>,
+    currentCodemode: boolean | undefined,
+    initialCodemodeFullAccess: boolean,
+    codemodeBaseline: boolean | undefined
+): { nextCodemodeFromFile: boolean; nextCodemode?: boolean | undefined; hasUpdate: boolean } {
+    const rawVal = parsed['codemodeInternalFullAccess']
+    if ('codemodeInternalFullAccess' in parsed && rawVal !== null && rawVal !== undefined) {
+        const requested = typeof rawVal === 'boolean' ? rawVal : undefined
+        const nextCodemodeFromFile = requested !== undefined
+        const allowed =
+            (requested === false || (requested === true && initialCodemodeFullAccess)) &&
+            requested !== currentCodemode
+        return {
+            nextCodemodeFromFile,
+            hasUpdate: allowed,
+            ...(allowed ? { nextCodemode: requested } : {}),
+        }
+    }
+    const revert = currentCodemode !== codemodeBaseline
+    return {
+        nextCodemodeFromFile: false,
+        hasUpdate: revert,
+        ...(revert ? { nextCodemode: codemodeBaseline } : {}),
     }
 }

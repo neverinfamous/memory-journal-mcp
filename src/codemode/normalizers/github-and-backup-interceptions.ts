@@ -69,16 +69,17 @@ const SINGULAR_MILESTONE_METHODS: ReadonlySet<string> = new Set([
 
 export function applyGithubAndBackupInterceptions(
     methodName: string,
-    args: unknown[]
+    args: unknown[],
+    alreadyCloned = false
 ): { args: unknown[] } | { error: Record<string, unknown> } {
     if (GITHUB_METHODS.has(methodName) && args.length === 1 && isRecord(args[0])) {
-        const ghRes = applyGithubInterceptions(methodName, args[0])
+        const ghRes = applyGithubInterceptions(methodName, args[0], alreadyCloned)
         if ('error' in ghRes) return ghRes
         args[0] = ghRes.obj
     }
 
     if (BACKUP_METHODS.has(methodName) && args.length === 1 && isRecord(args[0])) {
-        const bkRes = applyBackupInterceptions(methodName, args[0])
+        const bkRes = applyBackupInterceptions(methodName, args[0], alreadyCloned)
         if ('error' in bkRes) return bkRes
         args[0] = bkRes.obj
     }
@@ -210,11 +211,14 @@ function splitOwnerRepoSlug(obj: Record<string, unknown>): void {
     }
 }
 
+const BACKUP_NAME_ALIASES = ['description', 'message', 'text', 'path', 'q', 'keep', 'mode'] as const
+
 function applyGithubInterceptions(
     methodName: string,
-    rawObj: Record<string, unknown>
+    rawObj: Record<string, unknown>,
+    alreadyCloned: boolean
 ): { obj: Record<string, unknown> } | { error: Record<string, unknown> } {
-    const obj = { ...rawObj }
+    const obj = alreadyCloned ? rawObj : { ...rawObj }
 
     if (obj['repo'] === undefined && obj['repo_name'] !== undefined) {
         obj['repo'] = obj['repo_name']
@@ -270,13 +274,14 @@ function applyGithubInterceptions(
 
 function applyBackupInterceptions(
     methodName: string,
-    rawObj: Record<string, unknown>
+    rawObj: Record<string, unknown>,
+    alreadyCloned: boolean
 ): { obj: Record<string, unknown> } | { error: Record<string, unknown> } {
-    const obj = { ...rawObj }
+    const obj = alreadyCloned ? rawObj : { ...rawObj }
 
     if (BACKUP_CREATE_METHODS.has(methodName)) {
         if (obj['name'] === undefined) {
-            for (const k of ['description', 'message', 'text', 'path', 'q', 'keep', 'mode']) {
+            for (const k of BACKUP_NAME_ALIASES) {
                 if (obj[k] !== undefined && obj['name'] === undefined) obj['name'] = obj[k]
                 Reflect.deleteProperty(obj, k)
             }

@@ -182,7 +182,7 @@ function normalizePostGenericFields(methodName: string, obj: Record<string, unkn
         delete obj['repo']
     }
 
-    for (const [src, dst] of [['item_type', 'type'], ['category', 'type'], ['metadata', 'context']] as const) {
+    for (const [src, dst] of GENERIC_CONTEXT_KEY_REMAPS) {
         if (src === 'category' && AUDIT_LOG_METHODS.has(methodName)) continue
         if (obj[src] !== undefined && obj[dst] === undefined) {
             obj[dst] = obj[src]
@@ -192,12 +192,7 @@ function normalizePostGenericFields(methodName: string, obj: Record<string, unkn
 
     if (CREATE_ENTRY_METHODS.has(methodName)) {
         synthesizeEntryMutationFields(obj, false)
-    } else if (
-        methodName === 'update_entry' ||
-        methodName === 'updateEntry' ||
-        methodName === 'team_update_entry' ||
-        methodName === 'teamUpdateEntry'
-    ) {
+    } else if (UPDATE_ENTRY_METHODS.has(methodName)) {
         synthesizeEntryMutationFields(obj, true)
     }
     if (obj['search'] !== undefined && obj['query'] === undefined) {
@@ -205,7 +200,7 @@ function normalizePostGenericFields(methodName: string, obj: Record<string, unkn
         delete obj['search']
     }
     if (
-        ['import_external', 'importExternal', 'team_import_external', 'teamImportExternal'].includes(methodName) &&
+        IMPORT_EXTERNAL_METHODS.has(methodName) &&
         obj['source_dir'] === undefined &&
         obj['filename'] !== undefined
     ) {
@@ -215,6 +210,26 @@ function normalizePostGenericFields(methodName: string, obj: Record<string, unkn
 }
 
 const GITHUB_METHOD_RE = /(?:github|kanban|copilot|repo_insights|repoInsights)/i
+
+const GENERIC_CONTEXT_KEY_REMAPS = [
+    ['item_type', 'type'],
+    ['category', 'type'],
+    ['metadata', 'context'],
+] as const
+
+const IMPORT_EXTERNAL_METHODS: ReadonlySet<string> = new Set([
+    'import_external',
+    'importExternal',
+    'team_import_external',
+    'teamImportExternal',
+])
+
+const UPDATE_ENTRY_METHODS: ReadonlySet<string> = new Set([
+    'update_entry',
+    'updateEntry',
+    'team_update_entry',
+    'teamUpdateEntry',
+])
 
 export function applyGenericInterceptions(
     methodName: string,

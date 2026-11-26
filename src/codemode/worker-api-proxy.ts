@@ -11,7 +11,9 @@ import { wrapResult } from './worker-result-proxy.js'
 import { METHOD_ALIASES } from './constants/method-aliases.js'
 import { applyArgInterceptions } from './param-normalizer.js'
 import {
+    API_OWN_KEYS,
     LAZY_GROUP_METHOD_NAMES,
+    LAZY_TOP_LEVEL_METHOD_NAMES,
     type CachedGroupMeta,
     getOrBuildWorkerMethodsMeta,
     wrapPromise,
@@ -20,7 +22,7 @@ import {
     createGetBriefingInterceptor,
     createReadResourceInterceptor,
 } from './proxy-helpers.js'
-export { LAZY_GROUP_METHOD_NAMES }
+export { API_OWN_KEYS, LAZY_GROUP_METHOD_NAMES, LAZY_TOP_LEVEL_METHOD_NAMES }
 import {
     createSchemaProxy,
     createProjectsProxy,
@@ -28,8 +30,7 @@ import {
     createSystemProxy,
     createContextNamespaceProxy,
 } from './proxy-namespaces.js'
-import { createApiRootGetTrap, resolveFallbackSchema } from './worker/api-proxy-trap.js'
-import { READONLY_MUTATION_TRAPS } from './worker/result-proxy-aliases.js'
+import { resolveFallbackSchema, wrapRootApiProxy } from './worker/api-proxy-trap.js'
 
 function getPropOrSnake(obj: unknown, snake: string, camel: string): unknown {
     if ((typeof obj === 'object' && obj !== null) || typeof obj === 'function') {
@@ -338,6 +339,25 @@ function formatRpcExecutionError(err: unknown): Record<string, unknown> {
     }
 }
 
+function createMethodProxyFactory(
+    schemas: Record<string, Record<string, string>> | undefined,
+    invokeRpc: (group: string, method: string, args: unknown[]) => Promise<unknown>
+): (groupName: string, methodName: string, schemaFallbackKey?: string) => (...args: unknown[]) => Promise<unknown> {
+    return (groupName, methodName, schemaFallbackKey) => {
+        const fn = (...args: unknown[]): Promise<unknown> => invokeRpc(groupName, methodName, args)
+        attachMethodIntrospection(
+            fn,
+            groupName,
+            methodName,
+            () =>
+                schemas?.[groupName]?.[methodName] ??
+                (schemaFallbackKey !== undefined ? schemas?.[groupName]?.[schemaFallbackKey] : undefined) ??
+                'unknown'
+        )
+        return fn
+    }
+}
+
 /**
  * Build the mj.* API proxy from method and schema lists.
  */
@@ -350,7 +370,7 @@ export function buildApiProxy(
     isAlreadyDeepFrozen = false
 ): Record<string, unknown> {
     const api = createNullProtoRecord()
-    const { methodToGroup, groups } = getOrBuildWorkerMethodsMeta(methods)
+    const { methodToGroup, groups, topLevelMethods, topLevelSet } = getOrBuildWorkerMethodsMeta(methods)
 
     const safeRpcCall = (group: string, method: string, args: unknown[]): Promise<unknown> =>
         rpcCall(group, method, args).catch(formatRpcExecutionError)
@@ -370,30 +390,11 @@ export function buildApiProxy(
         }
     }
 
-    const createMethodProxyFn = (
-        groupName: string,
-        methodName: string,
-        schemaFallbackKey?: string
-    ): ((...args: unknown[]) => Promise<unknown>) => {
-        const fn = (...args: unknown[]): Promise<unknown> => invokeRpc(groupName, methodName, args)
-        attachMethodIntrospection(
-            fn,
-            groupName,
-            methodName,
-            () =>
-                schemas?.[groupName]?.[methodName] ??
-                (schemaFallbackKey !== undefined ? schemas?.[groupName]?.[schemaFallbackKey] : undefined) ??
-                'unknown'
-        )
-        return fn
-    }
+    const createMethodProxyFn = createMethodProxyFactory(schemas, invokeRpc)
 
     for (const [group, methodNames] of Object.entries(methods)) {
         if (!Array.isArray(methodNames)) continue
-        if (group === '_topLevel') {
-            for (const methodName of methodNames) api[methodName] = createMethodProxyFn('_topLevel', methodName)
-            continue
-        }
+        if (group === '_topLevel') continue
         const meta = groups.get(group)
         if (meta !== undefined) {
             api[group] = createGroupNamespaceProxy(
@@ -404,12 +405,13 @@ export function buildApiProxy(
     }
 
     attachVirtualNamespaces(api, methods, safeRpcCall, invokeRpc, contextObj, isAlreadyDeepFrozen)
-    Object.freeze(api)
-
-    return new Proxy(api, {
-        ...READONLY_MUTATION_TRAPS,
-        get: createApiRootGetTrap({
-            api, methods, schemas, readonlyMode, createMethodProxyFn, resolveFallbackSchema,
-        }),
-    })
+    return wrapRootApiProxy(
+        api,
+        methods,
+        schemas,
+        readonlyMode,
+        topLevelMethods,
+        topLevelSet,
+        createMethodProxyFn
+    )
 }

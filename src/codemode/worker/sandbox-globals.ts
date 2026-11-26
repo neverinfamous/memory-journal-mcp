@@ -4,7 +4,7 @@
  */
 
 import { type SafeFsShim, pathShim, consoleShim, createPreparedStatementShim } from './node-shims.js'
-import { LAZY_GROUP_METHOD_NAMES } from '../worker-api-proxy.js'
+import { API_OWN_KEYS, LAZY_GROUP_METHOD_NAMES, LAZY_TOP_LEVEL_METHOD_NAMES } from '../worker-api-proxy.js'
 import { isCallable } from './result-proxy-aliases.js'
 import {
     buildMemoryAndFactoryShims,
@@ -101,12 +101,51 @@ function getTeamGlobalMethods(lazyNames: readonly unknown[]): readonly string[] 
     return filtered
 }
 
+function exposeLazyTopLevelMethods(
+    sandbox: Record<string, unknown>,
+    mjApi: Record<string, unknown>,
+    rootKeySet: ReadonlySet<string> | undefined,
+    lazyDescriptors: PropertyDescriptorMap
+): void {
+    const lazyTopLevel = Reflect.get(mjApi, LAZY_TOP_LEVEL_METHOD_NAMES) as unknown
+    if (!Array.isArray(lazyTopLevel)) return
+    for (const topMethod of lazyTopLevel) {
+        if (
+            typeof topMethod !== 'string' ||
+            rootKeySet?.has(topMethod) === true ||
+            topMethod in sandbox ||
+            Object.hasOwn(lazyDescriptors, topMethod)
+        ) {
+            continue
+        }
+        let resolved: unknown
+        let hasResolved = false
+        lazyDescriptors[topMethod] = {
+            enumerable: true,
+            configurable: true,
+            get(): unknown {
+                if (!hasResolved) {
+                    resolved = Reflect.get(mjApi, topMethod)
+                    hasResolved = true
+                }
+                return resolved
+            },
+        }
+    }
+}
+
 function exposeApiMethodsOnSandbox(
     sandbox: Record<string, unknown>,
     mjApi: Record<string, unknown>
 ): void {
     const lazyDescriptors: PropertyDescriptorMap = {}
-    for (const key of Object.keys(mjApi)) {
+    const apiOwnKeysRaw = Reflect.get(mjApi, API_OWN_KEYS) as unknown
+    const isCustomRootKeys = Array.isArray(apiOwnKeysRaw)
+    const rootKeys: readonly unknown[] = isCustomRootKeys ? apiOwnKeysRaw : Object.keys(mjApi)
+    const rootKeySet = isCustomRootKeys ? new Set<string>() : undefined
+    for (const key of rootKeys) {
+        if (typeof key !== 'string') continue
+        rootKeySet?.add(key)
         const val = mjApi[key]
         if ((val === null || typeof val !== 'object') && typeof val !== 'function') continue
         const isTeamGroup = key === 'team'
@@ -151,6 +190,8 @@ function exposeApiMethodsOnSandbox(
             sandbox[key] = val
         }
     }
+
+    exposeLazyTopLevelMethods(sandbox, mjApi, rootKeySet, lazyDescriptors)
     Object.defineProperties(sandbox, lazyDescriptors)
 }
 

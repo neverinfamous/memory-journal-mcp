@@ -204,6 +204,8 @@ export function createUnknownGroupRejectionProxy(prop: string, reason: string): 
 }
 
 export const LAZY_GROUP_METHOD_NAMES = Symbol('lazyGroupMethodNames')
+export const LAZY_TOP_LEVEL_METHOD_NAMES = Symbol('lazyTopLevelMethodNames')
+export const API_OWN_KEYS = Symbol('apiOwnKeys')
 
 export interface CachedGroupMeta {
     frozenMethods: readonly string[]
@@ -215,7 +217,12 @@ export interface CachedGroupMeta {
 export interface CachedWorkerMethodsMeta {
     methodToGroup: ReadonlyMap<string, string>
     groups: Map<string, CachedGroupMeta>
+    topLevelMethods: readonly string[]
+    topLevelSet: ReadonlySet<string>
 }
+
+const EMPTY_FROZEN_METHODS: readonly string[] = Object.freeze([])
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set()
 
 const WORKER_METHODS_META_CACHE = new WeakMap<Record<string, string[]>, CachedWorkerMethodsMeta>()
 
@@ -235,12 +242,17 @@ export function getOrBuildWorkerMethodsMeta(methods: Record<string, string[]>): 
 
     const methodToGroup = new Map<string, string>()
     const groups = new Map<string, CachedGroupMeta>()
+    let topLevelMethods: readonly string[] = EMPTY_FROZEN_METHODS
+    let topLevelSet: ReadonlySet<string> = EMPTY_STRING_SET
     for (const [gName, mList] of Object.entries(methods)) {
         if (!Array.isArray(mList)) continue
         for (const mName of mList) {
             if (!methodToGroup.has(mName)) methodToGroup.set(mName, gName)
         }
-        if (gName !== '_topLevel') {
+        if (gName === '_topLevel') {
+            topLevelMethods = Object.isFrozen(mList) ? mList : Object.freeze([...mList])
+            topLevelSet = new Set(topLevelMethods)
+        } else {
             const frozenMethods = Object.isFrozen(mList) ? mList : Object.freeze([...mList])
             const domainMethods = frozenMethods.filter((m) => m !== 'help' && m !== 'describe')
             groups.set(gName, {
@@ -251,7 +263,7 @@ export function getOrBuildWorkerMethodsMeta(methods: Record<string, string[]>): 
             })
         }
     }
-    const built: CachedWorkerMethodsMeta = { methodToGroup, groups }
+    const built: CachedWorkerMethodsMeta = { methodToGroup, groups, topLevelMethods, topLevelSet }
     WORKER_METHODS_META_CACHE.set(methods, built)
     return built
 }

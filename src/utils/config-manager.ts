@@ -4,9 +4,9 @@ import { logger } from './logger.js'
 import { parseToolFilter } from '../filtering/tool-filter.js'
 import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
 import { isForbiddenProjectKey } from './project-registry-guards.js'
+import type { BriefingConfig } from '../handlers/resources/shared.js'
 import {
     applyReloadedBriefingScope,
-    BRIEFING_CONFIG_KEY_MAP,
     buildInitialBaselines,
     seedInitialBriefingScopeFromFile,
     reloadBriefingConfigKeys,
@@ -17,6 +17,12 @@ import {
     type MutatedConfigFields,
     type UpdateConfigOptions,
 } from './config-manager-helpers.js'
+import {
+    applyMutatedProvenance,
+    resolveReloadedCodemode,
+    resolveReloadedToolFilter,
+    type ConfigProvenanceState,
+} from './config-manager-reload.js'
 import {
     parseRawConfigObjectFromFile,
     persistDynamicConfigToFile,
@@ -176,16 +182,11 @@ export class ConfigManager extends EventEmitter {
                 nextConfig.briefingConfig.defaultProjectNumber,
                 registry
             )
-            const nextBc = { ...nextConfig.briefingConfig }
-            if (paired.workspaceId !== undefined) {
-                nextBc.defaultWorkspaceId = paired.workspaceId
-            } else {
-                delete nextBc.defaultWorkspaceId
-            }
-            if (typeof paired.projectNumber === 'number') {
-                nextBc.defaultProjectNumber = paired.projectNumber
-            } else {
-                delete nextBc.defaultProjectNumber
+            const nextBc: BriefingConfig = {
+                ...nextConfig.briefingConfig,
+                defaultWorkspaceId: paired.workspaceId,
+                defaultProjectNumber:
+                    typeof paired.projectNumber === 'number' ? paired.projectNumber : undefined,
             }
             nextConfig = { ...nextConfig, briefingConfig: nextBc }
         }
@@ -245,45 +246,18 @@ export class ConfigManager extends EventEmitter {
         nextConfig: DynamicConfig,
         options?: UpdateConfigOptions
     ): void {
-        const mutated = options?.mutatedFields
-        if (mutated !== undefined) {
-            if (mutated.rawToolFilter === true) this.toolFilterFromFile = true
-            if (mutated.codemodeInternalFullAccess === true) this.codemodeFromFile = true
-            if (mutated.defaultWorkspaceId === true) this.defaultWorkspaceIdFromFile = true
-            if (mutated.defaultProjectNumber === true) this.defaultProjectNumberFromFile = true
-            for (const key of mutated.briefingKeys ?? []) {
-                this.briefingKeysFromFile.add(key)
-            }
-            return
+        const provenance: ConfigProvenanceState = {
+            toolFilterFromFile: this.toolFilterFromFile,
+            codemodeFromFile: this.codemodeFromFile,
+            defaultWorkspaceIdFromFile: this.defaultWorkspaceIdFromFile,
+            defaultProjectNumberFromFile: this.defaultProjectNumberFromFile,
+            briefingKeysFromFile: this.briefingKeysFromFile,
         }
-        if ('rawToolFilter' in newConfig) {
-            this.toolFilterFromFile = true
-        }
-        if (
-            'codemodeInternalFullAccess' in newConfig &&
-            nextConfig.codemodeInternalFullAccess !== prevConfig.codemodeInternalFullAccess
-        ) {
-            this.codemodeFromFile = true
-        }
-        if ('briefingConfig' in newConfig) {
-            for (const { target } of Object.values(BRIEFING_CONFIG_KEY_MAP)) {
-                if (nextConfig.briefingConfig[target] !== prevConfig.briefingConfig[target]) {
-                    this.briefingKeysFromFile.add(target)
-                }
-            }
-            if (
-                nextConfig.briefingConfig.defaultWorkspaceId !==
-                prevConfig.briefingConfig.defaultWorkspaceId
-            ) {
-                this.defaultWorkspaceIdFromFile = true
-            }
-            if (
-                nextConfig.briefingConfig.defaultProjectNumber !==
-                prevConfig.briefingConfig.defaultProjectNumber
-            ) {
-                this.defaultProjectNumberFromFile = true
-            }
-        }
+        applyMutatedProvenance(provenance, prevConfig, newConfig, nextConfig, options)
+        this.toolFilterFromFile = provenance.toolFilterFromFile
+        this.codemodeFromFile = provenance.codemodeFromFile
+        this.defaultWorkspaceIdFromFile = provenance.defaultWorkspaceIdFromFile
+        this.defaultProjectNumberFromFile = provenance.defaultProjectNumberFromFile
     }
 
     public close(): void {
@@ -397,50 +371,6 @@ export class ConfigManager extends EventEmitter {
         }
     }
 
-    private applyReloadedToolFilter(
-        parsed: Record<string, unknown>,
-        updates: Partial<DynamicConfig>
-    ): void {
-        if ('toolFilter' in parsed) {
-            const rawFilter = parsed['toolFilter']
-            const fileFilter =
-                typeof rawFilter === 'string' && rawFilter.trim() !== '' ? rawFilter : undefined
-            if (fileFilter !== undefined) {
-                if (fileFilter !== this.config.rawToolFilter) updates.rawToolFilter = fileFilter
-                this.toolFilterFromFile = true
-            } else if (this.toolFilterFromFile) {
-                updates.rawToolFilter = this.cliEnvBaseline.rawToolFilter
-                this.toolFilterFromFile = false
-            }
-        } else if (this.toolFilterFromFile) {
-            // Key was removed from the file: revert to CLI/env baseline (never clobbering CLI/env).
-            updates.rawToolFilter = this.cliEnvBaseline.rawToolFilter
-            this.toolFilterFromFile = false
-        }
-    }
-
-    private applyReloadedCodemode(
-        parsed: Record<string, unknown>,
-        updates: Partial<DynamicConfig>
-    ): void {
-        const rawVal = parsed['codemodeInternalFullAccess']
-        if ('codemodeInternalFullAccess' in parsed && rawVal !== null && rawVal !== undefined) {
-            const requested = typeof rawVal === 'boolean' ? rawVal : undefined
-            if (requested !== undefined) this.codemodeFromFile = true
-            if (
-                (requested === false || (requested === true && this.initialCodemodeFullAccess)) &&
-                requested !== this.config.codemodeInternalFullAccess
-            ) {
-                updates.codemodeInternalFullAccess = requested
-            }
-        } else {
-            this.codemodeFromFile = false
-            if (this.config.codemodeInternalFullAccess !== this.codemodeBaseline) {
-                updates.codemodeInternalFullAccess = this.codemodeBaseline
-            }
-        }
-    }
-
     private reloadFromFile(): void {
         if (
             !this.configFilePath ||
@@ -456,8 +386,23 @@ export class ConfigManager extends EventEmitter {
             }
 
             const updates: Partial<DynamicConfig> = {}
-            this.applyReloadedToolFilter(parsed, updates)
-            this.applyReloadedCodemode(parsed, updates)
+            const filterRes = resolveReloadedToolFilter(
+                parsed,
+                this.config.rawToolFilter,
+                this.cliEnvBaseline.rawToolFilter,
+                this.toolFilterFromFile
+            )
+            this.toolFilterFromFile = filterRes.nextToolFilterFromFile
+            if (filterRes.hasUpdate) updates.rawToolFilter = filterRes.nextRawToolFilter
+
+            const codemodeRes = resolveReloadedCodemode(
+                parsed,
+                this.config.codemodeInternalFullAccess,
+                this.initialCodemodeFullAccess,
+                this.codemodeBaseline
+            )
+            this.codemodeFromFile = codemodeRes.nextCodemodeFromFile
+            if (codemodeRes.hasUpdate) updates.codemodeInternalFullAccess = codemodeRes.nextCodemode
 
             const bc = { ...this.config.briefingConfig }
             const bcKeyChanged = reloadBriefingConfigKeys(

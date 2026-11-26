@@ -167,7 +167,7 @@ export function clearActiveSessionProject(runtime?: object | null): void {
             return
         }
         if (isEphemeralHttpStore(reqCtx)) {
-            delete reqCtx.ephemeralSessionProject
+            reqCtx.ephemeralSessionProject = undefined
             return
         }
     }

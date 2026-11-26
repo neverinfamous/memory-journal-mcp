@@ -169,7 +169,7 @@ export function applyDomainToolInterceptions(
         args[0] = analyticsRes.obj
     }
 
-    const ghBkRes = applyGithubAndBackupInterceptions(methodName, args)
+    const ghBkRes = applyGithubAndBackupInterceptions(methodName, args, alreadyCloned)
     if ('error' in ghBkRes) return ghBkRes
     args = ghBkRes.args
 

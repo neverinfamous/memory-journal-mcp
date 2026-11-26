@@ -18,6 +18,8 @@ interface RateLimitEntry {
 }
 
 const RATE_LIMIT_WINDOW_MS = 60_000
+const DEFAULT_BLOCKED_FAST_RE =
+    /\b(?:require|import|process|global|globalThis|eval|Function|__proto__|constructor|getPrototypeOf|setPrototypeOf|defineProperty|defineProperties|__defineGetter__|__defineSetter__|__lookupGetter__|__lookupSetter__|Reflect|Symbol|Proxy|with|child_process|fs|net|http|https)\b/i
 
 // =============================================================================
 // Security Manager
@@ -47,17 +49,22 @@ export function validateSandboxCode(
     const errors: string[] = []
     const strippedCode = stripCommentsAndStrings(code)
 
-    for (const pattern of config.blockedPatterns) {
-        if (pattern.test(strippedCode)) {
-            let hint = ''
-            if (pattern.source.includes('require') || pattern.source.includes('import')) {
-                hint = ' Dynamic require() and ES module import statements are disabled in sandboxed Code Mode. To manage journal entries or settings, use mj.* tools directly (e.g., `await mj.core.createEntry({ content: "..." })` or `await mj.search.searchEntries({ query: "..." })`).'
-            } else if (pattern.source.includes('fs')) {
-                hint = ' Node.js filesystem access is disabled in sandboxed Code Mode. To query database metrics, health, or journal entries, use `await mj.analytics.getStatistics()` or `await mj.core.getRecentEntries()`. File existence and stat queries on database paths are auto-healed in Code Mode.'
-            } else if (pattern.source.includes('process')) {
-                hint = ' Process access is disabled in sandboxed Code Mode.'
+    if (
+        config.blockedPatterns !== DEFAULT_SECURITY_CONFIG.blockedPatterns ||
+        DEFAULT_BLOCKED_FAST_RE.test(strippedCode)
+    ) {
+        for (const pattern of config.blockedPatterns) {
+            if (pattern.test(strippedCode)) {
+                let hint = ''
+                if (pattern.source.includes('require') || pattern.source.includes('import')) {
+                    hint = ' Dynamic require() and ES module import statements are disabled in sandboxed Code Mode. To manage journal entries or settings, use mj.* tools directly (e.g., `await mj.core.createEntry({ content: "..." })` or `await mj.search.searchEntries({ query: "..." })`).'
+                } else if (pattern.source.includes('fs')) {
+                    hint = ' Node.js filesystem access is disabled in sandboxed Code Mode. To query database metrics, health, or journal entries, use `await mj.analytics.getStatistics()` or `await mj.core.getRecentEntries()`. File existence and stat queries on database paths are auto-healed in Code Mode.'
+                } else if (pattern.source.includes('process')) {
+                    hint = ' Process access is disabled in sandboxed Code Mode.'
+                }
+                errors.push(`🛠️ AUTONOMOUS HEALING: Code contains blocked pattern: ${pattern.source}.${hint}`)
             }
-            errors.push(`🛠️ AUTONOMOUS HEALING: Code contains blocked pattern: ${pattern.source}.${hint}`)
         }
     }
 

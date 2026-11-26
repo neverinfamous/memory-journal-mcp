@@ -103,6 +103,9 @@ export function transformOutsideCodeFences(
 ): string {
     const cleanMarkdown = markdown.charCodeAt(0) === 0xfeff ? markdown.slice(1) : markdown
     const normalized = cleanMarkdown.includes('\r') ? cleanMarkdown.replace(/\r\n?/g, '\n') : cleanMarkdown
+    if (!normalized.includes('```') && !normalized.includes('~~~')) {
+        return transform(normalized)
+    }
     const lines = normalized.split('\n')
     const out: string[] = []
     let proseLines: string[] = []

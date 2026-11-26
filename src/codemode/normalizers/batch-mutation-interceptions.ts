@@ -43,19 +43,34 @@ function parseNumericBatchId(val: unknown): number | undefined {
     return undefined
 }
 
-const BATCH_CREATE_METHODS = new Set([
+const BATCH_CREATE_METHODS: ReadonlySet<string> = new Set([
     'batch_create_entries', 'batchCreateEntries', 'team_batch_create_entries', 'teamBatchCreateEntries',
 ])
-const BATCH_UPDATE_METHODS = new Set([
+const BATCH_UPDATE_METHODS: ReadonlySet<string> = new Set([
     'batch_update_entries', 'batchUpdateEntries', 'team_batch_update_entries', 'teamBatchUpdateEntries',
 ])
-const BATCH_DELETE_METHODS = new Set([
+const BATCH_DELETE_METHODS: ReadonlySet<string> = new Set([
     'batch_delete_entries', 'batchDeleteEntries', 'team_batch_delete_entries', 'teamBatchDeleteEntries',
 ])
+const UPDATE_ENTRY_METHODS: ReadonlySet<string> = new Set([
+    'update_entry', 'updateEntry', 'team_update_entry', 'teamUpdateEntry',
+])
+const DELETE_ENTRY_METHODS: ReadonlySet<string> = new Set([
+    'delete_entry', 'deleteEntry', 'team_delete_entry', 'teamDeleteEntry',
+])
+const BATCH_DELETE_ID_ALIASES = ['ids', 'id', 'items', 'entries'] as const
+const UPDATE_CONTENT_ALIASES = ['text', 'message', 'description'] as const
+const UPDATE_FORBIDDEN_KEYS = ['q', 'query', 'path', 'mode', 'search'] as const
+const CREATE_CONTENT_ALIASES = [
+    'entry', 'text', 'message', 'description', 'body', 'instructions', 'details',
+    'notes', 'summary', 'markdown', 'post', 'journal_entry', 'journalEntry', 'entry_text', 'entryText',
+] as const
+const CREATE_FORBIDDEN_KEYS = ['q', 'query', 'path', 'mode', 'keep', 'search'] as const
 
 function normalizeBatchCreateAndUpdateArgs(
     methodName: string,
-    args: unknown[]
+    args: unknown[],
+    alreadyCloned: boolean
 ): { error: Record<string, unknown> } | undefined {
     if (BATCH_CREATE_METHODS.has(methodName) && args.length === 1) {
         if (Array.isArray(args[0])) args[0] = { entries: args[0] }
@@ -63,7 +78,8 @@ function normalizeBatchCreateAndUpdateArgs(
             if (!Array.isArray(args[0]['items'])) {
                 return batchValidationError(`${methodName} requires an 'entries' array.`, 'Provide { entries: [...] } as the argument')
             }
-            const obj = { ...args[0], entries: args[0]['items'] }
+            const obj = alreadyCloned ? args[0] : { ...args[0] }
+            obj['entries'] = obj['items']
             Reflect.deleteProperty(obj, 'items')
             args[0] = obj
         }
@@ -80,7 +96,8 @@ function normalizeBatchCreateAndUpdateArgs(
             if (aliasKey === undefined) {
                 return batchValidationError(`${methodName} requires an 'updates' array.`, 'Provide { updates: [...] } as the argument')
             }
-            const obj = { ...args[0], updates: args[0][aliasKey] }
+            const obj = alreadyCloned ? args[0] : { ...args[0] }
+            obj['updates'] = obj[aliasKey]
             Reflect.deleteProperty(obj, aliasKey)
             args[0] = obj
         }
@@ -90,7 +107,8 @@ function normalizeBatchCreateAndUpdateArgs(
 
 function normalizeBatchDeleteArgs(
     methodName: string,
-    args: unknown[]
+    args: unknown[],
+    alreadyCloned: boolean
 ): { args: unknown[] } | { error: Record<string, unknown> } {
     if (!BATCH_DELETE_METHODS.has(methodName)) {
         return { args }
@@ -124,9 +142,9 @@ function normalizeBatchDeleteArgs(
     } else if (args.length > 1 && multiCoerced.every((n): n is number => n !== undefined)) {
         args = [{ entry_ids: multiCoerced }]
     } else if (args.length === 1 && isRecord(args[0])) {
-        const obj = { ...args[0] }
+        const obj = alreadyCloned ? args[0] : { ...args[0] }
         if (!('entry_ids' in obj)) {
-            const aliasKey = (['ids', 'id', 'items', 'entries'] as const).find((k) => k in obj)
+            const aliasKey = BATCH_DELETE_ID_ALIASES.find((k) => k in obj)
             if (aliasKey === undefined) {
                 return batchValidationError(`${methodName} requires an 'entry_ids' array.`, 'Provide { entry_ids: [...] } as the argument')
             }
@@ -146,10 +164,11 @@ function normalizeBatchDeleteArgs(
 
 function normalizeUpdateAndDeleteEntryArgs(
     methodName: string,
-    args: unknown[]
-): { error: Record<string, unknown> } | undefined {
-    if (['update_entry', 'updateEntry', 'team_update_entry', 'teamUpdateEntry'].includes(methodName) && args.length === 1 && isRecord(args[0])) {
-        const obj = { ...args[0] }
+    args: unknown[],
+    alreadyCloned: boolean
+): { error: Record<string, unknown> } | { cloned: boolean } {
+    if (UPDATE_ENTRY_METHODS.has(methodName) && args.length === 1 && isRecord(args[0])) {
+        const obj = alreadyCloned ? args[0] : { ...args[0] }
         args[0] = obj
         if (obj['version'] !== undefined && obj['expected_version'] === undefined) {
             obj['expected_version'] = obj['version']
@@ -159,38 +178,43 @@ function normalizeUpdateAndDeleteEntryArgs(
             obj['is_archived'] = obj['keep'] === false || obj['keep'] === 0 || obj['keep'] === ''
             delete obj['keep']
         }
-        for (const alias of ['text', 'message', 'description']) {
+        for (const alias of UPDATE_CONTENT_ALIASES) {
             if (obj[alias] !== undefined && obj['content'] === undefined) {
                 obj['content'] = obj[alias]
                 Reflect.deleteProperty(obj, alias)
             }
         }
-        if (['q', 'query', 'path', 'mode', 'search'].some((k) => obj[k] !== undefined)) {
+        if (UPDATE_FORBIDDEN_KEYS.some((k) => obj[k] !== undefined)) {
             return batchValidationError(
                 `${methodName} does not support q, query, search, path, or mode parameters.`,
                 'Remove these parameters. Use entry_id and content to update the entry.'
             )
         }
+        return { cloned: true }
     }
 
-    if (['delete_entry', 'deleteEntry', 'team_delete_entry', 'teamDeleteEntry'].includes(methodName) && args.length === 1 && isRecord(args[0])) {
-        const obj = { ...args[0] }
+    if (DELETE_ENTRY_METHODS.has(methodName) && args.length === 1 && isRecord(args[0])) {
+        const obj = alreadyCloned ? args[0] : { ...args[0] }
         args[0] = obj
         if (obj['version'] !== undefined && obj['expected_version'] === undefined) {
             obj['expected_version'] = obj['version']
             delete obj['version']
         }
+        return { cloned: true }
     }
-    return undefined
+    return { cloned: alreadyCloned }
 }
 
 function normalizeCreateAndSummaryArgs(
     methodName: string,
-    args: unknown[]
+    args: unknown[],
+    alreadyCloned: boolean
 ): { error: Record<string, unknown> } | undefined {
+    let cloned = alreadyCloned
     if (CREATE_METHODS.has(methodName) && args.length === 1 && isRecord(args[0])) {
-        const obj = { ...args[0] }
+        const obj = cloned ? args[0] : { ...args[0] }
         args[0] = obj
+        cloned = true
         if (isRecord(obj['entry'])) {
             const nested = obj['entry']
             delete obj['entry']
@@ -198,10 +222,7 @@ function normalizeCreateAndSummaryArgs(
                 if (obj[k] === undefined && v !== undefined) obj[k] = v
             }
         }
-        for (const aliasKey of [
-            'entry', 'text', 'message', 'description', 'body', 'instructions', 'details',
-            'notes', 'summary', 'markdown', 'post', 'journal_entry', 'journalEntry', 'entry_text', 'entryText',
-        ]) {
+        for (const aliasKey of CREATE_CONTENT_ALIASES) {
             if (obj[aliasKey] !== undefined) {
                 if (obj['content'] === undefined && typeof obj[aliasKey] === 'string') obj['content'] = obj[aliasKey]
                 Reflect.deleteProperty(obj, aliasKey)
@@ -224,7 +245,7 @@ function normalizeCreateAndSummaryArgs(
                 )
             }
         }
-        if (['q', 'query', 'path', 'mode', 'keep', 'search'].some((k) => obj[k] !== undefined)) {
+        if (CREATE_FORBIDDEN_KEYS.some((k) => obj[k] !== undefined)) {
             return batchValidationError(
                 `${methodName} does not support q, query, search, path, mode, or keep parameters. It creates a new journal entry.`,
                 'Remove these parameters. Ensure you are providing the "content" of the entry.'
@@ -233,7 +254,7 @@ function normalizeCreateAndSummaryArgs(
     }
 
     if (SESSION_SUMMARY_METHODS.has(methodName) && args.length === 1 && isRecord(args[0])) {
-        const obj = { ...args[0] }
+        const obj = cloned ? args[0] : { ...args[0] }
         args[0] = obj
         const tags = Array.isArray(obj['tags']) ? obj['tags'] : undefined
         const entryType = typeof obj['entry_type'] === 'string' ? obj['entry_type'] : undefined
@@ -257,19 +278,20 @@ function normalizeCreateAndSummaryArgs(
 
 export function applyBatchAndMutationInterceptions(
     methodName: string,
-    args: unknown[]
+    args: unknown[],
+    alreadyCloned = false
 ): { args: unknown[] } | { error: Record<string, unknown> } {
-    const batchCreateUpdateErr = normalizeBatchCreateAndUpdateArgs(methodName, args)
+    const batchCreateUpdateErr = normalizeBatchCreateAndUpdateArgs(methodName, args, alreadyCloned)
     if (batchCreateUpdateErr !== undefined) return batchCreateUpdateErr
 
-    const deleteResult = normalizeBatchDeleteArgs(methodName, args)
+    const deleteResult = normalizeBatchDeleteArgs(methodName, args, alreadyCloned)
     if ('error' in deleteResult) return deleteResult
     args = deleteResult.args
 
-    const updateDeleteErr = normalizeUpdateAndDeleteEntryArgs(methodName, args)
-    if (updateDeleteErr !== undefined) return updateDeleteErr
+    const updateDeleteRes = normalizeUpdateAndDeleteEntryArgs(methodName, args, alreadyCloned)
+    if ('error' in updateDeleteRes) return updateDeleteRes
 
-    const createSummaryErr = normalizeCreateAndSummaryArgs(methodName, args)
+    const createSummaryErr = normalizeCreateAndSummaryArgs(methodName, args, updateDeleteRes.cloned)
     if (createSummaryErr !== undefined) return createSummaryErr
 
     return { args }

@@ -226,25 +226,28 @@ function isStatisticsArgRecord(params: unknown): params is Record<string, unknow
 /** Map documented hint keys (timeframe, period, time) onto group_by before the strict parse. */
 function omitNonStrictStatisticsKeys(params: unknown): unknown {
     if (!isStatisticsArgRecord(params)) return params
-    const copy: Record<string, unknown> = { ...params }
+    let hasDefinedHint = false
     const definedHintVals: string[] = []
     for (const hintKey of STATISTICS_HINT_KEYS) {
-        if (!(hintKey in copy) || copy[hintKey] === undefined) continue
-        const raw = copy[hintKey]
-        if (typeof raw !== 'string' || raw.trim() === '') return copy
+        const raw = params[hintKey]
+        if (raw === undefined) continue
+        hasDefinedHint = true
+        if (typeof raw !== 'string' || raw.trim() === '') return params
         definedHintVals.push(raw.trim())
     }
-    if (definedHintVals.length === 0) return copy
-    if (definedHintVals.some((v) => v !== definedHintVals[0])) return copy
-    if (typeof copy['group_by'] === 'string' && copy['group_by'].trim() !== definedHintVals[0]) {
-        return copy
+    if (!hasDefinedHint) return params
+    const targetGroupBy = definedHintVals[0]
+    if (definedHintVals.some((v) => v !== targetGroupBy)) return params
+    const existingGroupBy = params['group_by']
+    if (existingGroupBy !== undefined && typeof existingGroupBy !== 'string') return params
+    if (typeof existingGroupBy === 'string' && existingGroupBy.trim() !== targetGroupBy) return params
+
+    const cleaned: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(params)) {
+        if (k !== 'timeframe' && k !== 'period' && k !== 'time') cleaned[k] = v
     }
-    if (copy['group_by'] !== undefined && typeof copy['group_by'] !== 'string') return copy
-    copy['group_by'] ??= definedHintVals[0]
-    for (const hintKey of STATISTICS_HINT_KEYS) {
-        Reflect.deleteProperty(copy, hintKey)
-    }
-    return copy
+    if (cleaned['group_by'] === undefined) cleaned['group_by'] = targetGroupBy
+    return cleaned
 }
 
 /** Relaxed schema — passed to SDK inputSchema so Zod errors reach the handler */

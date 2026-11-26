@@ -158,19 +158,10 @@ async function executeTeamCreateEntry(
 
     // Optional progress for long operations
     await sendProgress(context.progress, 0, 2, 'Creating team entry...')
-    const resolvedIssueUrl = await resolveIssueUrl(
-        context,
-        projectNumber,
-        input.issue_number,
-        input.issue_url,
-        wsId
-    )
-    const resolvedAnchors = await resolveEntryAnchors(
-        input.anchors,
-        input.auto_context,
-        wsId,
-        context
-    )
+    const [resolvedIssueUrl, resolvedAnchors] = await Promise.all([
+        resolveIssueUrl(context, projectNumber, input.issue_number, input.issue_url, wsId),
+        resolveEntryAnchors(input.anchors, input.auto_context, wsId, context),
+    ])
     const entry = teamDb.createEntry(
         buildTeamEntryPayload(input, wsId, projectNumber, author, resolvedIssueUrl, resolvedAnchors)
     )

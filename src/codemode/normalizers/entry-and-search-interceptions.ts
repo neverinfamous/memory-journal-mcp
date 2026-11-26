@@ -215,7 +215,7 @@ export function applyEntryAndSearchInterceptions(
     const twoArgRes = normalizeTwoArgUpdateEntry(methodName, args)
     if ('error' in twoArgRes) return twoArgRes
 
-    return applyBatchAndMutationInterceptions(methodName, twoArgRes.args)
+    return applyBatchAndMutationInterceptions(methodName, twoArgRes.args, alreadyCloned)
 }
 
 function interceptRecordSingleId(

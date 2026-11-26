@@ -376,11 +376,13 @@ const MUTATING_NON_EXEMPT_TOOLS = new Set<string>([
  * automatically keeps `mj_execute_code` and `update_configuration` in `enabledTools`.
  */
 export function isFilterEffectivelyReadOnly(filterConfig: ToolFilterConfig): boolean {
-    if (isReadonlyMetaActive(filterConfig.raw)) {
-        const postIncluded = getPostReadonlyIncludedTools(filterConfig.raw)
-        return ![...filterConfig.enabledTools].some(
-            (t) => MUTATING_NON_EXEMPT_TOOLS.has(t) && postIncluded.has(t)
-        )
+    const readonlyState = getCachedReadonlyFilterState(filterConfig.raw, READONLY_FILTER_OPS)
+    if (readonlyState.active) {
+        const postIncluded = readonlyState.postIncluded
+        for (const t of filterConfig.enabledTools) {
+            if (MUTATING_NON_EXEMPT_TOOLS.has(t) && postIncluded.has(t)) return false
+        }
+        return true
     }
 
     let explicitCodemode = false
@@ -407,5 +409,8 @@ export function isFilterEffectivelyReadOnly(filterConfig: ToolFilterConfig): boo
     }
     if (explicitCodemode) return false
 
-    return ![...filterConfig.enabledTools].some((t) => MUTATING_NON_EXEMPT_TOOLS.has(t))
+    for (const t of filterConfig.enabledTools) {
+        if (MUTATING_NON_EXEMPT_TOOLS.has(t)) return false
+    }
+    return true
 }

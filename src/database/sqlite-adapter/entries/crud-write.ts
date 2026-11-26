@@ -77,7 +77,10 @@ export function validateEntryInput(input: CreateEntryInput): { normalizedTimesta
     ) {
         throw new ValidationError('project_number must be a positive integer.')
     }
-    const rawTimestamp = (input.timestamp ?? new Date().toISOString()).trim()
+    if (input.timestamp === undefined) {
+        return { normalizedTimestamp: new Date().toISOString() }
+    }
+    const rawTimestamp = input.timestamp.trim()
 
     // Reject calendar rollovers (e.g. 2026-02-31) and normalize broad ISO-8601 inputs to UTC ISO.
     const ymdMatch = /^(\d{4})-(\d{2})-(\d{2})(?:$|[Tt ])/.exec(rawTimestamp)
