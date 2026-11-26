@@ -8,6 +8,7 @@ import {
     findNextJsLineTerminator,
     isJsLineTerminator,
     normalizeNfkcIfNonAscii,
+    scanJsNumericLiteral,
     scanQuotedLiteral,
     scanTemplateLiteral,
     skipLineOrBlockComment,
@@ -23,7 +24,7 @@ import {
     trackTwoCharOperatorToken,
     type DelimiterState,
 } from './security-stripper-state.js'
-import { flushPendingArrowOnNonBrace } from './security-stripper-async.js'
+import { flushPendingArrowOnNonBrace, onQuotedLiteralAsync } from './security-stripper-async.js'
 import { nextTokenContinuesExpression } from './security-stripper-continuation.js'
 
 export {
@@ -35,6 +36,8 @@ export {
     isJsLineTerminator,
     markLineTerminator,
     nextTokenContinuesExpression,
+    onQuotedLiteralAsync,
+    scanJsNumericLiteral,
     skipLineOrBlockComment,
     skipRegexLiteralBody,
     trackIdentifierToken,
@@ -183,6 +186,7 @@ function scanLiteralOrTemplateToken(
     }
     if (ch === '"' || ch === "'") {
         flushPendingArrowOnNonBrace(state.asyncTracker, state.braceStack.length, state.parenKind.length)
+        onQuotedLiteralAsync(lastNonWsToken, state.asyncTracker)
         const scanned = scanQuoted(code, i + 1, ch)
         state.canAsiRegex = false
         return { out: scanned.sensitive ? `${ch}${scanned.content}${ch}` : `${ch}${ch}`, next: scanned.next, lastToken: ch }
@@ -235,6 +239,14 @@ export function stripCommentsAndStrings(code: string): string {
             lineOnlyWsOrComments = false
             out += multiOp
             i += multiOp.length
+            continue
+        }
+        const num = scanJsNumericLiteral(code, i)
+        if (num !== null) {
+            lastNonWsToken = trackIdent(num.word, lastNonWsToken, state)
+            lineOnlyWsOrComments = false
+            out += num.word
+            i = num.next
             continue
         }
         if (isStripperIdentStart(code, i, ch, next)) {

@@ -19,7 +19,9 @@ import {
     canStartRegexLiteral,
     markLineTerminator,
     nextTokenContinuesExpression,
+    onQuotedLiteralAsync,
     scanIdentifierWord,
+    scanJsNumericLiteral,
     trackIdentifierToken,
     trackPunctuationToken,
     trackTwoCharOperatorToken,
@@ -135,6 +137,45 @@ function stepBoundaryPunctuationOrWs(
     }
 }
 
+function stepBoundaryCodeChar(trimmed: string, i: number, ch: string, s: BoundaryScanState): number {
+    if (ch === "'" || ch === '"' || ch === '`') {
+        if (ch === "'" || ch === '"') onQuotedLiteralAsync(s.prevToken, s.delim.asyncTracker)
+        s.inString = ch
+        s.lineOnlyWsOrComments = false
+        return i
+    }
+    if (ch === '/' && trimmed[i + 1] !== '/' && trimmed[i + 1] !== '*' && canStartRegexLiteral(s.prevToken, s.delim)) {
+        s.prevToken = '/'
+        s.delim.canAsiRegex = false
+        s.lineOnlyWsOrComments = false
+        return skipRegexLiteralBody(trimmed, i + 1) - 1
+    }
+    if (ch === '.' && trimmed[i + 1] === '.' && trimmed[i + 2] === '.') {
+        s.prevToken = trackPunctuationToken('...', s.prevToken, s.delim)
+        s.lineOnlyWsOrComments = false
+        return i + 2
+    }
+    if (isTwoCharBoundaryOperator(trimmed, i, ch)) {
+        s.prevToken = trackTwoCharOperatorToken(ch + (trimmed[i + 1] ?? ''), s.prevToken, s.delim)
+        s.lineOnlyWsOrComments = false
+        return i + 1
+    }
+    const num = scanJsNumericLiteral(trimmed, i)
+    if (num !== null) {
+        s.prevToken = trackIdentifierToken(num.word, s.prevToken, s.delim)
+        s.lineOnlyWsOrComments = false
+        return num.next - 1
+    }
+    if (isBoundaryIdentStart(trimmed, i, ch)) {
+        const ident = scanIdentifierWord(trimmed, i)
+        s.prevToken = trackIdentifierToken(ident.word, s.prevToken, s.delim)
+        s.lineOnlyWsOrComments = false
+        return ident.next - 1
+    }
+    stepBoundaryPunctuationOrWs(trimmed, i, ch, s)
+    return i
+}
+
 function findLastStatementBoundary(trimmed: string): number {
     const s: BoundaryScanState = {
         inString: null,
@@ -180,35 +221,7 @@ function findLastStatementBoundary(trimmed: string): number {
             i = comment.next - 1
             continue
         }
-        if (ch === "'" || ch === '"' || ch === '`') {
-            s.inString = ch
-            s.lineOnlyWsOrComments = false
-        } else if (
-            ch === '/' &&
-            trimmed[i + 1] !== '/' &&
-            trimmed[i + 1] !== '*' &&
-            canStartRegexLiteral(s.prevToken, s.delim)
-        ) {
-            i = skipRegexLiteralBody(trimmed, i + 1) - 1
-            s.prevToken = '/'
-            s.delim.canAsiRegex = false
-            s.lineOnlyWsOrComments = false
-        } else if (ch === '.' && trimmed[i + 1] === '.' && trimmed[i + 2] === '.') {
-            s.prevToken = trackPunctuationToken('...', s.prevToken, s.delim)
-            s.lineOnlyWsOrComments = false
-            i += 2
-        } else if (isTwoCharBoundaryOperator(trimmed, i, ch)) {
-            s.prevToken = trackTwoCharOperatorToken(ch + (trimmed[i + 1] ?? ''), s.prevToken, s.delim)
-            s.lineOnlyWsOrComments = false
-            i++
-        } else if (isBoundaryIdentStart(trimmed, i, ch)) {
-            const ident = scanIdentifierWord(trimmed, i)
-            s.prevToken = trackIdentifierToken(ident.word, s.prevToken, s.delim)
-            s.lineOnlyWsOrComments = false
-            i = ident.next - 1
-        } else {
-            stepBoundaryPunctuationOrWs(trimmed, i, ch, s)
-        }
+        i = stepBoundaryCodeChar(trimmed, i, ch, s)
     }
     return s.lastBoundary
 }

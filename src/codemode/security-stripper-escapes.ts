@@ -16,6 +16,72 @@ export function findNextJsLineTerminator(src: string, from: number): number {
     return -1
 }
 
+function isAsciiDigit(ch: string): boolean {
+    return ch >= '0' && ch <= '9'
+}
+
+function scanDigitsWithSep(code: string, start: number, pred: (c: string) => boolean): number {
+    let i = start
+    while (i < code.length) {
+        const c = code[i] ?? ''
+        if (pred(c) || (c === '_' && i > start && pred(code[i - 1] ?? '') && pred(code[i + 1] ?? ''))) {
+            i++
+        } else {
+            break
+        }
+    }
+    return i
+}
+
+/**
+ * Scans a full JS numeric literal (decimal, scientific exponent, hex/bin/octal, or BigInt)
+ * so `.` / `+` / `-` inside `1.5` or `1e-2` do not split tokens across method headers.
+ */
+export function scanJsNumericLiteral(
+    code: string,
+    start: number
+): { word: string; next: number } | null {
+    const ch = code[start] ?? ''
+    const next = code[start + 1] ?? ''
+    if (!isAsciiDigit(ch) && !(ch === '.' && isAsciiDigit(next))) return null
+    let i = start
+    if (ch === '0' && (next === 'x' || next === 'X')) {
+        i = scanDigitsWithSep(code, start + 2, (c) => /^[0-9a-fA-F]$/.test(c))
+        if (code[i] === 'n') i++
+        return { word: code.slice(start, i), next: i }
+    }
+    if (ch === '0' && (next === 'b' || next === 'B')) {
+        i = scanDigitsWithSep(code, start + 2, (c) => c === '0' || c === '1')
+        if (code[i] === 'n') i++
+        return { word: code.slice(start, i), next: i }
+    }
+    if (ch === '0' && (next === 'o' || next === 'O')) {
+        i = scanDigitsWithSep(code, start + 2, (c) => c >= '0' && c <= '7')
+        if (code[i] === 'n') i++
+        return { word: code.slice(start, i), next: i }
+    }
+    if (isAsciiDigit(ch)) {
+        i = scanDigitsWithSep(code, start, isAsciiDigit)
+        if (code[i] === 'n') {
+            i++
+            return { word: code.slice(start, i), next: i }
+        }
+    }
+    if (code[i] === '.') {
+        i++
+        if (isAsciiDigit(code[i] ?? '')) i = scanDigitsWithSep(code, i, isAsciiDigit)
+    }
+    const exp = code[i] ?? ''
+    if (exp === 'e' || exp === 'E') {
+        const afterExp = code[i + 1] ?? ''
+        const signOffset = afterExp === '+' || afterExp === '-' ? 2 : 1
+        if (isAsciiDigit(code[i + signOffset] ?? '')) {
+            i = scanDigitsWithSep(code, i + signOffset, isAsciiDigit)
+        }
+    }
+    return { word: code.slice(start, i), next: i }
+}
+
 function decodeUnicodeEscape(code: string, slashIdx: number): { ch: string; next: number } | null {
     const len = code.length
     if (code[slashIdx + 2] === '{') {

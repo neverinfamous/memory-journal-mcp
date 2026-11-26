@@ -4,6 +4,7 @@ import { parse as parseYaml } from 'yaml'
 import { logger } from './logger.js'
 import { ConfigurationError } from '../types/errors.js'
 import { readSafeRegularConfigTextSync } from './config-file-safety.js'
+import { isAllowedDotenvKey } from './dotenv-allowlist.js'
 import { isRecord } from './type-guards.js'
 
 /** Minimal Commander-compatible interface needed by ConfigResolver and CLI helpers. */
@@ -56,8 +57,15 @@ export class ConfigResolver {
                 if (idx <= 0) continue
                 const key = trimmed.slice(0, idx).trim()
                 const val = trimmed.slice(idx + 1).trim()
+                if (!isAllowedDotenvKey(key)) {
+                    logger.debug('Ignoring non-allowlisted dotenv key', {
+                        module: 'ConfigResolver',
+                        key,
+                    })
+                    continue
+                }
                 // Highest-priority source wins (OS env > repo .env > repo secrets.env > global ~/.gemini/config/*).
-                if (!(key in process.env)) {
+                if (!Object.hasOwn(process.env, key)) {
                     // Strip surrounding quotes
                     process.env[key] = val.replace(/^(["'])(.*)\1$/, '$2')
                 }

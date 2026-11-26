@@ -59,6 +59,7 @@ export interface FtsSearchResponse {
 }
 
 export function decodeCompoundCursor(cursor: string): { p?: string; t?: string } | null {
+    if (cursor.length > 1024) return null
     try {
         const decoded = Buffer.from(cursor, 'base64').toString('utf8')
         const parsed: unknown = JSON.parse(decoded)

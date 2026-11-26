@@ -339,6 +339,21 @@ export class HttpTransport {
             })
             res.status(404).json({ error: 'Not found' })
         })
+
+        // Terminal 4-arg error handler prevents Express default finalhandler from leaking stack traces.
+        this.app.use((err: unknown, _req: Request, res: Response, _next: NextFunction): void => {
+            logger.error('Unhandled HTTP transport error', {
+                module: 'HTTP',
+                error: err instanceof Error ? err.message : String(err),
+            })
+            if (!res.headersSent) {
+                res.status(500).json({
+                    jsonrpc: '2.0',
+                    error: { code: -32603, message: 'Internal server error' },
+                    id: null,
+                })
+            }
+        })
     }
 
     /** Bind the HTTP server; rejects on bind errors (e.g. EADDRINUSE). */

@@ -15,29 +15,17 @@
  * telemetry log size.
  */
 
-import type {
-    InternalResourceDef,
-    ResourceContext,
-    ResourceResult,
-} from '../handlers/resources/shared.js'
+import type { InternalResourceDef, ResourceContext, ResourceResult } from '../handlers/resources/shared.js'
 import { ASSISTANT_FOCUSED } from '../utils/resource-annotations.js'
 import { SENSITIVE_KEY_RE, sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { createNullProtoRecord, isRecord } from '../utils/type-guards.js'
-import {
-    isCrossRealmDate,
-    isCrossRealmError,
-    tryResolveToJson,
-} from '../utils/sanitize-value-helpers.js'
+import { isCrossRealmDate, isCrossRealmError, tryResolveToJson } from '../utils/sanitize-value-helpers.js'
 import { sliceUntrustedInline } from '../handlers/resources/uri-and-fencing.js'
 import { ValidationError } from '../types/errors.js'
 import { parseCanonicalPositiveInt } from '../utils/safe-positive-int.js'
 import type { AuditLogger } from './audit-logger.js'
 import type { AuditEntry } from './types.js'
-import {
-    compileAuditSearchFilters,
-    extractAuditScopeFromUri,
-    matchesAuditFilters,
-} from './audit-query-helpers.js'
+import { compileAuditSearchFilters, extractAuditScopeFromUri, matchesAuditFilters } from './audit-query-helpers.js'
 
 function parseAuditResourceQueryScope(
     uri: string,
@@ -146,9 +134,16 @@ function sanitizeAuditCategory(raw: unknown): AuditEntry['category'] {
     }
 }
 
+const MAX_AUDIT_EGRESS_RAW_CHARS = 4096
+const MAX_AUDIT_EGRESS_SCOPES = 32
+const scrubAuditText = (raw: string): string =>
+    sanitizeErrorForLogging(
+        raw.length > MAX_AUDIT_EGRESS_RAW_CHARS ? raw.slice(0, MAX_AUDIT_EGRESS_RAW_CHARS) : raw
+    )
+
 function fenceNonCanonicalAuditId(value: unknown): string {
     if (typeof value !== 'string') return ''
-    const clean = sanitizeErrorForLogging(value)
+    const clean = scrubAuditText(value)
     return CANONICAL_AUDIT_ID_RE.test(clean) && clean.length <= 256
         ? clean
         : sliceUntrustedInline(clean, 256, '...')
@@ -208,7 +203,7 @@ function sanitizeAuditArgNode(
     budget: { count: number }
 ): unknown {
     if (typeof value === 'string') {
-        return sliceUntrustedInline(sanitizeErrorForLogging(value), 2048, '...')
+        return sliceUntrustedInline(scrubAuditText(value), 2048, '...')
     }
     if (typeof value === 'function') return '[Function]'
     if (typeof value === 'bigint') return value.toString()
@@ -222,10 +217,10 @@ function sanitizeAuditArgNode(
         return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString()
     }
     if (value instanceof URL) {
-        return sliceUntrustedInline(sanitizeErrorForLogging(value.href), 2048, '...')
+        return sliceUntrustedInline(scrubAuditText(value.href), 2048, '...')
     }
     if (isCrossRealmError(value)) {
-        return sliceUntrustedInline(sanitizeErrorForLogging(`${value.name}: ${value.message}`), 2048, '...')
+        return sliceUntrustedInline(scrubAuditText(`${value.name}: ${value.message}`), 2048, '...')
     }
 
     seen.add(value)
@@ -301,7 +296,10 @@ export function sanitizeAuditEntryForEgress(e: AuditEntry): AuditEntry {
         scope: typeof e.scope === 'string' ? fenceNonCanonicalAuditId(e.scope) : '',
         user: typeof e.user === 'string' ? fenceNonCanonicalAuditId(e.user) : null,
         scopes: Array.isArray(e.scopes)
-            ? e.scopes.filter((s): s is string => typeof s === 'string').map(fenceNonCanonicalAuditId)
+            ? e.scopes
+                  .filter((s): s is string => typeof s === 'string')
+                  .slice(0, MAX_AUDIT_EGRESS_SCOPES)
+                  .map(fenceNonCanonicalAuditId)
             : [],
         durationMs:
             typeof e.durationMs === 'number' && Number.isFinite(e.durationMs) ? e.durationMs : 0,
@@ -319,7 +317,7 @@ export function sanitizeAuditEntryForEgress(e: AuditEntry): AuditEntry {
         base.projectNumber = e.projectNumber
     }
     if (typeof e.error === 'string') {
-        base.error = sliceUntrustedInline(sanitizeErrorForLogging(e.error), 2048, '...')
+        base.error = sliceUntrustedInline(scrubAuditText(e.error), 2048, '...')
     }
     if (cleanArgs !== undefined) base.args = cleanArgs
     return base

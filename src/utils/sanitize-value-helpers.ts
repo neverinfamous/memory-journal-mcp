@@ -5,6 +5,19 @@
  * [BOUNDARY] Host-only utility (never imported by `src/codemode/worker/**`).
  */
 
+export const MAX_LOG_SCRUB_RAW_CHARS = 4096
+export const MAX_LOG_SCRUB_ARRAY_ITEMS = 50
+export const MAX_LOG_SCRUB_OBJECT_KEYS = 50
+export const MAX_LOG_SCRUB_TOTAL_NODES = 250
+
+export interface ScrubBudget {
+    count: number
+}
+
+export function sliceForLogScrub(raw: string): string {
+    return raw.length > MAX_LOG_SCRUB_RAW_CHARS ? raw.slice(0, MAX_LOG_SCRUB_RAW_CHARS) : raw
+}
+
 export function isCrossRealmError(value: unknown): value is Error {
     const isErrFn: unknown = Reflect.get(Error, 'isError')
     if (typeof isErrFn === 'function') {

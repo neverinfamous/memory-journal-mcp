@@ -82,7 +82,7 @@ export const SearchEntriesSchemaMcp = z.preprocess(
     preprocessSearchPayload,
     z.object({
     query: z.string().optional().describe('The search query string (use `query`, not `q`)'),
-    cursor: z.string().optional().describe('Cursor for pagination'),
+    cursor: z.string().max(500).optional().describe('Cursor for pagination'),
     mode: z
         .string()
         .optional()
@@ -148,7 +148,7 @@ export const SearchByDateRangeSchema = z.preprocess(
         })
         .refine(isValidCalendarDate, DATE_FORMAT_MESSAGE)
         .describe('End date (use `end_date`, not `end`)'),
-    cursor: z.string().optional().describe('Cursor for pagination'),
+    cursor: z.string().max(500).optional().describe('Cursor for pagination'),
     entry_type: z.enum(ENTRY_TYPES).optional(),
     tags: z.array(z.string().max(100)).max(100).optional(),
     exclude_tags: z
@@ -188,7 +188,7 @@ export const SearchByDateRangeSchemaMcp = z.preprocess(
         (val): val is string => val !== undefined,
         { message: "🛠️ AUTONOMOUS HEALING: search_by_date_range requires 'start_date' and 'end_date' (YYYY-MM-DD). To get all recent entries without a date range, use the 'search_entries' or 'get_recent_entries' tool instead." }
     ).describe('[REQUIRED] End date (use `end_date`, not `end`). Must provide an ISO-8601 date string (e.g. YYYY-MM-DD).'),
-    cursor: z.string().optional().describe('Cursor for pagination'),
+    cursor: z.string().max(500).optional().describe('Cursor for pagination'),
     entry_type: z.string().optional(),
     tags: z.array(z.string().max(100)).max(100).optional(),
     exclude_tags: z

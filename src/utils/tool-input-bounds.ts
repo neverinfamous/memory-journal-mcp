@@ -103,7 +103,12 @@ function tryReadAuthenticSet(cur: object): { size: number; values: IterableItera
     }
 }
 
-function pushOwnObjectKeys(cur: object, stack: unknown[], skipArrayIndicesBelow?: number): number {
+function pushOwnObjectKeys(
+    cur: object,
+    stack: unknown[],
+    remaining: number,
+    skipArrayIndicesBelow?: number
+): number {
     const keys = Object.keys(cur)
     let extraCount = 0
     if (skipArrayIndicesBelow !== undefined) {
@@ -114,11 +119,13 @@ function pushOwnObjectKeys(cur: object, stack: unknown[], skipArrayIndicesBelow?
             if (key === undefined) continue
             if (CANONICAL_INDEX_RE.test(key) && Number(key) < skipArrayIndicesBelow) break
             extraCount++
+            if (extraCount > remaining) return extraCount
             const val: unknown = Reflect.get(cur, key)
             if (val !== null && typeof val === 'object') stack.push(val)
         }
         return extraCount
     }
+    if (keys.length > remaining) return keys.length
     for (const key of keys) {
         extraCount++
         const val: unknown = Reflect.get(cur, key)
@@ -166,7 +173,7 @@ function visitInputContainerNode(
         state.count += 1 + boxedStrLen
         if (state.count > maxElements) return true
         pushObjectChildren(cur, stack, ancestors, active)
-        state.count += pushOwnObjectKeys(cur, stack, boxedStrLen)
+        state.count += pushOwnObjectKeys(cur, stack, maxElements - state.count, boxedStrLen)
         return state.count > maxElements
     }
     const typedLen = tryReadTypedArrayLength(cur)
@@ -174,7 +181,7 @@ function visitInputContainerNode(
         state.count += 1 + typedLen
         if (state.count > maxElements) return true
         pushObjectChildren(cur, stack, ancestors, active)
-        state.count += pushOwnObjectKeys(cur, stack, typedLen)
+        state.count += pushOwnObjectKeys(cur, stack, maxElements - state.count, typedLen)
         return state.count > maxElements
     }
     const byteLen = tryReadByteBufferLength(cur)
@@ -182,7 +189,7 @@ function visitInputContainerNode(
         state.count += 1 + byteLen
         if (state.count > maxElements) return true
         pushObjectChildren(cur, stack, ancestors, active)
-        state.count += pushOwnObjectKeys(cur, stack)
+        state.count += pushOwnObjectKeys(cur, stack, maxElements - state.count)
         return state.count > maxElements
     }
     const mapData = tryReadAuthenticMap(cur)
@@ -190,7 +197,7 @@ function visitInputContainerNode(
         state.count += 1 + mapData.size * 2
         if (state.count > maxElements) return true
         pushObjectChildren(cur, stack, ancestors, active)
-        state.count += pushOwnObjectKeys(cur, stack)
+        state.count += pushOwnObjectKeys(cur, stack, maxElements - state.count)
         if (state.count > maxElements) return true
         for (const [k, v] of mapData.entries) {
             if (k !== null && typeof k === 'object') stack.push(k)
@@ -203,7 +210,7 @@ function visitInputContainerNode(
         state.count += 1 + setData.size
         if (state.count > maxElements) return true
         pushObjectChildren(cur, stack, ancestors, active)
-        state.count += pushOwnObjectKeys(cur, stack)
+        state.count += pushOwnObjectKeys(cur, stack, maxElements - state.count)
         if (state.count > maxElements) return true
         for (const item of setData.values) {
             if (item !== null && typeof item === 'object') stack.push(item)
@@ -211,7 +218,9 @@ function visitInputContainerNode(
         return false
     }
     pushObjectChildren(cur, stack, ancestors, active)
-    state.count += 1 + pushOwnObjectKeys(cur, stack)
+    state.count += 1
+    if (state.count > maxElements) return true
+    state.count += pushOwnObjectKeys(cur, stack, maxElements - state.count)
     return state.count > maxElements
 }
 

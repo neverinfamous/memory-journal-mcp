@@ -17,6 +17,7 @@ export function encodeCursor(
 export function decodeCursor(
     cursor: string
 ): { t: string; id: number } | { offset: number; degraded?: true } | null {
+    if (cursor.length > 512) return null
     try {
         const decoded = Buffer.from(cursor, 'base64').toString('utf8')
         const parsed: unknown = JSON.parse(decoded)

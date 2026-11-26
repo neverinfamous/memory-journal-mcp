@@ -176,6 +176,15 @@ export function onIdentifierAsync(word: string, prevToken: string, tracker: Asyn
     resetPendingAsyncFlags(tracker)
 }
 
+export function onQuotedLiteralAsync(prevToken: string, tracker: AsyncBodyTracker): void {
+    if ((prevToken === 'async' || prevToken === '*') && tracker.pendingAsyncMode !== 'none') {
+        tracker.pendingAsyncMode = 'fn_only'
+        tracker.pendingAsyncSingleParam = false
+        return
+    }
+    resetPendingAsyncFlags(tracker)
+}
+
 export function onOpenParenAsync(tracker: AsyncBodyTracker): void {
     const kind: ParenAsyncKind =
         tracker.pendingAsyncMode === 'fn_only'

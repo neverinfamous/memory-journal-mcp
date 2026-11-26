@@ -538,12 +538,12 @@ describe('HttpTransport', () => {
             const transport = new HttpTransport(config)
             await transport.start((() => mockServer) as never)
 
-            // 404 handler is the last registered middleware
-            const lastMw = mockMiddlewares[mockMiddlewares.length - 1]
-            expect(lastMw).toBeDefined()
+            // 404 handler precedes the terminal 4-arg error handler
+            const notFoundMw = mockMiddlewares[mockMiddlewares.length - 2]
+            expect(notFoundMw).toBeDefined()
 
             const res = mockRes()
-            lastMw!(mockReq(), res)
+            notFoundMw!(mockReq(), res)
             expect(res['status'] as ReturnType<typeof vi.fn>).toHaveBeenCalledWith(404)
         })
     })

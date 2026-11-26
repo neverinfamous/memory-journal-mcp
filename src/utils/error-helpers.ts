@@ -11,7 +11,16 @@ import { MemoryJournalMcpError } from '../types/errors.js'
 import type { ErrorResponse } from '../types/error-types.js'
 import { matchSuggestion } from './errors/suggestions.js'
 import { SENSITIVE_KEY_RE, sanitizeErrorForLogging } from './security-utils.js'
-import { isCrossRealmDate, isCrossRealmError, tryResolveToJson } from './sanitize-value-helpers.js'
+import {
+    isCrossRealmDate,
+    isCrossRealmError,
+    MAX_LOG_SCRUB_ARRAY_ITEMS,
+    MAX_LOG_SCRUB_OBJECT_KEYS,
+    MAX_LOG_SCRUB_TOTAL_NODES,
+    type ScrubBudget,
+    sliceForLogScrub,
+    tryResolveToJson,
+} from './sanitize-value-helpers.js'
 import { createNullProtoRecord, isRecord } from './type-guards.js'
 
 const MAX_ERROR_DETAILS_SCRUB_DEPTH = 6
@@ -21,12 +30,13 @@ export const HOST_FILESYSTEM_PATH_RE =
 function scrubObjectRecord(
     value: object,
     depth: number,
-    seen: WeakSet<object>
+    seen: WeakSet<object>,
+    budget: ScrubBudget = { count: 0 }
 ): Record<string, unknown> {
     if (depth === 0 && !isCrossRealmError(value)) {
         const jsonRes = tryResolveToJson(value)
         if (jsonRes.resolved) {
-            const inner = scrubDetailsValue(jsonRes.value, depth + 1, seen)
+            const inner = scrubDetailsValue(jsonRes.value, depth + 1, seen, budget)
             if (isRecord(inner)) {
                 return inner
             }
@@ -37,27 +47,40 @@ function scrubObjectRecord(
     }
     const out = createNullProtoRecord()
     if (isCrossRealmError(value)) {
-        out['name'] = sanitizeErrorForLogging(value.name)
+        out['name'] = sanitizeErrorForLogging(sliceForLogScrub(value.name))
         out['message'] = sanitizeErrorMessageForResponse(value.message)
     }
     if (isRecord(value)) {
-        for (const [k, v] of Object.entries(value)) {
+        const entries = Object.entries(value)
+        const limit = Math.min(entries.length, MAX_LOG_SCRUB_OBJECT_KEYS)
+        for (let i = 0; i < limit; i++) {
+            const pair = entries[i]
+            if (pair === undefined) continue
+            const [k, v] = pair
             if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON' || typeof v === 'function') {
                 continue
             }
-            const safeKey = sanitizeErrorForLogging(k)
+            const safeKey = sanitizeErrorForLogging(sliceForLogScrub(k))
             out[safeKey] =
                 SENSITIVE_KEY_RE.test(k) || (safeKey !== k && SENSITIVE_KEY_RE.test(safeKey))
                     ? '[REDACTED]'
-                    : scrubDetailsValue(v, depth + 1, seen)
+                    : scrubDetailsValue(v, depth + 1, seen, budget)
+        }
+        if (entries.length > MAX_LOG_SCRUB_OBJECT_KEYS) {
+            out['_truncatedKeys'] = entries.length - MAX_LOG_SCRUB_OBJECT_KEYS
         }
     }
     return out
 }
 
-function scrubDetailsValue(value: unknown, depth: number, seen: WeakSet<object>): unknown {
+function scrubDetailsValue(
+    value: unknown,
+    depth: number,
+    seen: WeakSet<object>,
+    budget: ScrubBudget
+): unknown {
     if (typeof value === 'string') {
-        return sanitizeErrorForLogging(value).replace(HOST_FILESYSTEM_PATH_RE, '<sanitized_path>')
+        return sanitizeErrorForLogging(sliceForLogScrub(value)).replace(HOST_FILESYSTEM_PATH_RE, '<sanitized_path>')
     }
     if (typeof value === 'function') return '[Function]'
     if (typeof value === 'bigint') return value.toString()
@@ -66,20 +89,29 @@ function scrubDetailsValue(value: unknown, depth: number, seen: WeakSet<object>)
         return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString()
     }
     if (value instanceof URL) {
-        return sanitizeErrorForLogging(value.href)
+        return sanitizeErrorForLogging(sliceForLogScrub(value.href))
     }
     if (seen.has(value)) return '[Circular]'
-    if (depth >= MAX_ERROR_DETAILS_SCRUB_DEPTH) return '[Truncated]'
+    if (depth >= MAX_ERROR_DETAILS_SCRUB_DEPTH || budget.count >= MAX_LOG_SCRUB_TOTAL_NODES) {
+        return '[Truncated]'
+    }
+    budget.count++
     seen.add(value)
     try {
         if (Array.isArray(value)) {
-            return value.map((item) => scrubDetailsValue(item, depth + 1, seen))
+            const out = value
+                .slice(0, MAX_LOG_SCRUB_ARRAY_ITEMS)
+                .map((item) => scrubDetailsValue(item, depth + 1, seen, budget))
+            if (value.length > MAX_LOG_SCRUB_ARRAY_ITEMS) {
+                out.push(`...[+${String(value.length - MAX_LOG_SCRUB_ARRAY_ITEMS)} more]`)
+            }
+            return out
         }
         if (!isCrossRealmError(value)) {
             const jsonRes = tryResolveToJson(value)
-            if (jsonRes.resolved) return scrubDetailsValue(jsonRes.value, depth + 1, seen)
+            if (jsonRes.resolved) return scrubDetailsValue(jsonRes.value, depth + 1, seen, budget)
         }
-        return scrubObjectRecord(value, depth, seen)
+        return scrubObjectRecord(value, depth, seen, budget)
     } finally {
         seen.delete(value)
     }
@@ -99,7 +131,7 @@ export function formatZodError(error: ZodError): string {
 }
 
 export function sanitizeErrorMessageForResponse(message: string): string {
-    return sanitizeErrorForLogging(message).replace(
+    return sanitizeErrorForLogging(sliceForLogScrub(message)).replace(
         /(?:[A-Za-z]:)?(?:[\\/][\w.-]+)+[\\/]?/g,
         '<sanitized_path>'
     )
@@ -168,24 +200,28 @@ export function formatHandlerError(err: unknown): ErrorResponse {
     // MemoryJournalMcpError and subclasses (OAuthError, SecurityError, etc.)
     if (err instanceof MemoryJournalMcpError) {
         const response = err.toResponse()
-        response.error = sanitizeErrorForLogging(response.error).replace(
+        response.error = sanitizeErrorForLogging(sliceForLogScrub(response.error)).replace(
             HOST_FILESYSTEM_PATH_RE,
             '<sanitized_path>'
         )
+        const budget: ScrubBudget = { count: 0 }
         if (Array.isArray(response.aggregated_errors)) {
-            response.aggregated_errors = response.aggregated_errors.map((entry) => {
-                const scrubbed = scrubObjectRecord(entry, 0, new WeakSet([entry]))
-                return {
-                    ...scrubbed,
-                    message: sanitizeErrorMessageForResponse(entry.message),
-                }
-            })
+            response.aggregated_errors = response.aggregated_errors
+                .slice(0, MAX_LOG_SCRUB_ARRAY_ITEMS)
+                .map((entry) => {
+                    const scrubbed = scrubObjectRecord(entry, 0, new WeakSet([entry]), budget)
+                    return {
+                        ...scrubbed,
+                        message: sanitizeErrorMessageForResponse(entry.message),
+                    }
+                })
         }
         if (response.details !== undefined) {
             response.details = scrubObjectRecord(
                 response.details,
                 0,
-                new WeakSet([response.details])
+                new WeakSet([response.details]),
+                budget
             )
         }
         if (!err.hasExplicitSuggestion) {
@@ -205,18 +241,20 @@ export function formatHandlerError(err: unknown): ErrorResponse {
             code: 'AGGREGATE_ERROR',
             category: 'internal',
             recoverable: false,
-            aggregated_errors: err.errors.map((e: unknown) => ({
+            aggregated_errors: err.errors.slice(0, MAX_LOG_SCRUB_ARRAY_ITEMS).map((e: unknown) => ({
                 message: sanitizeErrorMessageForResponse(
                     isCrossRealmError(e) ? e.message : String(e)
                 ),
-                ...(isCrossRealmError(e) && e.name ? { name: sanitizeErrorForLogging(e.name) } : {}),
+                ...(isCrossRealmError(e) && e.name
+                    ? { name: sanitizeErrorForLogging(sliceForLogScrub(e.name)) }
+                    : {}),
             })),
         }
     }
 
     // Zod validation errors
     if (err instanceof ZodError) {
-        const formatted = sanitizeErrorForLogging(formatZodError(err)).replace(
+        const formatted = sanitizeErrorForLogging(sliceForLogScrub(formatZodError(err))).replace(
             HOST_FILESYSTEM_PATH_RE,
             '<sanitized_path>'
         )

@@ -345,9 +345,10 @@ export class MetricsAccumulator {
     private mergeToolMetrics(entries: [string, ToolMetrics][]): void {
         for (const [key, val] of entries) {
             if (FORBIDDEN_KEYS.has(key)) continue
-            const existing = this.toolData.get(key)
+            const metricKey = !this.toolData.has(key) && this.toolData.size >= MAX_METRIC_KEYS ? 'other' : key
+            const existing = this.toolData.get(metricKey)
             if (!existing) {
-                this.toolData.set(key, { ...val })
+                this.toolData.set(metricKey, { ...val })
                 continue
             }
             existing.callCount += val.callCount
@@ -355,10 +356,7 @@ export class MetricsAccumulator {
             existing.totalDurationMs += val.totalDurationMs
             existing.totalInputTokens += val.totalInputTokens
             existing.totalOutputTokens += val.totalOutputTokens
-            if (
-                val.lastCalledAt &&
-                (!existing.lastCalledAt || new Date(val.lastCalledAt) > new Date(existing.lastCalledAt))
-            ) {
+            if (val.lastCalledAt && (!existing.lastCalledAt || new Date(val.lastCalledAt) > new Date(existing.lastCalledAt))) {
                 existing.lastCalledAt = val.lastCalledAt
             }
         }
@@ -400,7 +398,8 @@ export class MetricsAccumulator {
             if (parsed.userCounts) {
                 for (const [key, val] of parsed.userCounts) {
                     if (FORBIDDEN_KEYS.has(key)) continue
-                    this.userCounts.set(key, (this.userCounts.get(key) ?? 0) + val)
+                    const userKey = !this.userCounts.has(key) && this.userCounts.size >= 10000 ? 'other' : key
+                    this.userCounts.set(userKey, (this.userCounts.get(userKey) ?? 0) + val)
                 }
             }
         } catch (error) {

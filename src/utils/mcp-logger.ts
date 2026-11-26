@@ -8,7 +8,16 @@
 
 import { type McpServer } from '@modelcontextprotocol/server'
 import { sanitizeErrorForLogging, SENSITIVE_KEY_RE } from './security-utils.js'
-import { isCrossRealmDate, isCrossRealmError, tryResolveToJson } from './sanitize-value-helpers.js'
+import {
+    isCrossRealmDate,
+    isCrossRealmError,
+    MAX_LOG_SCRUB_ARRAY_ITEMS,
+    MAX_LOG_SCRUB_OBJECT_KEYS,
+    MAX_LOG_SCRUB_TOTAL_NODES,
+    type ScrubBudget,
+    sliceForLogScrub,
+    tryResolveToJson,
+} from './sanitize-value-helpers.js'
 import { onLogLevelChange } from './logger.js'
 import { createNullProtoRecord, isRecord } from './type-guards.js'
 
@@ -116,16 +125,17 @@ export class McpLogger {
     private sanitizeValue(
         value: unknown,
         depth = 0,
-        seen = new WeakSet()
+        seen = new WeakSet(),
+        budget: ScrubBudget = { count: 0 }
     ): unknown {
         if (isCrossRealmError(value)) {
-            return sanitizeErrorForLogging(`${value.name}: ${value.message}`).replace(
+            return sanitizeErrorForLogging(sliceForLogScrub(`${value.name}: ${value.message}`)).replace(
                 /[\r\n]+/g,
                 ' '
             )
         }
         if (typeof value === 'string') {
-            return sanitizeErrorForLogging(value).replace(/[\r\n]+/g, ' ')
+            return sanitizeErrorForLogging(sliceForLogScrub(value)).replace(/[\r\n]+/g, ' ')
         }
         if (typeof value === 'bigint') {
             return value.toString()
@@ -134,7 +144,7 @@ export class McpLogger {
             return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString()
         }
         if (value instanceof URL) {
-            return sanitizeErrorForLogging(value.toString()).replace(/[\r\n]+/g, ' ')
+            return sanitizeErrorForLogging(sliceForLogScrub(value.toString())).replace(/[\r\n]+/g, ' ')
         }
         if (typeof value === 'function') {
             return '[Function]'
@@ -145,22 +155,29 @@ export class McpLogger {
         if (seen.has(value)) {
             return '[Circular]'
         }
-        if (depth >= 6) {
+        if (depth >= 6 || budget.count >= MAX_LOG_SCRUB_TOTAL_NODES) {
             return '[Truncated]'
         }
+        budget.count++
         seen.add(value)
         try {
             if (Array.isArray(value)) {
-                return value.map((item) => this.sanitizeValue(item, depth + 1, seen))
+                const out = value
+                    .slice(0, MAX_LOG_SCRUB_ARRAY_ITEMS)
+                    .map((item) => this.sanitizeValue(item, depth + 1, seen, budget))
+                if (value.length > MAX_LOG_SCRUB_ARRAY_ITEMS) {
+                    out.push(`...[+${String(value.length - MAX_LOG_SCRUB_ARRAY_ITEMS)} more]`)
+                }
+                return out
             }
             const jsonRes = tryResolveToJson(value)
             if (jsonRes.resolved) {
-                return this.sanitizeValue(jsonRes.value, depth + 1, seen)
+                return this.sanitizeValue(jsonRes.value, depth + 1, seen, budget)
             }
             if (!isRecord(value)) {
                 return '[Unserializable]'
             }
-            return this.sanitizePlainRecord(value, depth, seen)
+            return this.sanitizePlainRecord(value, depth, seen, budget)
         } finally {
             seen.delete(value)
         }
@@ -169,10 +186,16 @@ export class McpLogger {
     private sanitizePlainRecord(
         record: Record<string, unknown>,
         depth = 0,
-        seen = new WeakSet()
+        seen = new WeakSet(),
+        budget: ScrubBudget = { count: 0 }
     ): Record<string, unknown> {
         const sanitized = createNullProtoRecord()
-        for (const [k, v] of Object.entries(record)) {
+        const entries = Object.entries(record)
+        const limit = Math.min(entries.length, MAX_LOG_SCRUB_OBJECT_KEYS)
+        for (let i = 0; i < limit; i++) {
+            const pair = entries[i]
+            if (pair === undefined) continue
+            const [k, v] = pair
             if (
                 k === '__proto__' ||
                 k === 'constructor' ||
@@ -182,11 +205,14 @@ export class McpLogger {
             ) {
                 continue
             }
-            const safeKey = sanitizeErrorForLogging(k).replace(/[\r\n]+/g, ' ')
+            const safeKey = sanitizeErrorForLogging(sliceForLogScrub(k)).replace(/[\r\n]+/g, ' ')
             sanitized[safeKey] =
                 SENSITIVE_KEY_RE.test(k) && v !== undefined && v !== null && v !== ''
                     ? '[REDACTED]'
-                    : this.sanitizeValue(v, depth + 1, seen)
+                    : this.sanitizeValue(v, depth + 1, seen, budget)
+        }
+        if (entries.length > MAX_LOG_SCRUB_OBJECT_KEYS) {
+            sanitized['_truncatedKeys'] = entries.length - MAX_LOG_SCRUB_OBJECT_KEYS
         }
         return sanitized
     }
@@ -195,12 +221,12 @@ export class McpLogger {
         const { message: rawMessage, ...restData } = data
         const cleanedMessage =
             typeof rawMessage === 'string'
-                ? sanitizeErrorForLogging(rawMessage).replace(/[\r\n]+/g, ' ')
+                ? sanitizeErrorForLogging(sliceForLogScrub(rawMessage)).replace(/[\r\n]+/g, ' ')
                 : ''
         const rootSeen = new WeakSet()
         rootSeen.add(data)
         try {
-            const rest = this.sanitizePlainRecord(restData, 0, rootSeen)
+            const rest = this.sanitizePlainRecord(restData, 0, rootSeen, { count: 0 })
             return { ...rest, message: cleanedMessage }
         } finally {
             rootSeen.delete(data)
@@ -213,7 +239,7 @@ export class McpLogger {
     private formatSanitizedForStderr(level: McpLogLevel, loggerName: string, sanitized: LogData): string {
         const timestamp = new Date().toISOString()
         const levelUpper = level.toUpperCase().padEnd(9)
-        const safeLogger = sanitizeErrorForLogging(loggerName).replace(/[\r\n]+/g, ' ')
+        const safeLogger = sanitizeErrorForLogging(sliceForLogScrub(loggerName)).replace(/[\r\n]+/g, ' ')
         const module = safeLogger ? `[${safeLogger}]` : ''
 
         let formatted = `[${timestamp}] [${levelUpper}] ${module} ${sanitized.message}`

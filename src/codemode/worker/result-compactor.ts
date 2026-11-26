@@ -215,6 +215,12 @@ function createEgressReplacer(
     const ancestorSet = new Set<object>()
 
     return function (this: unknown, _key: string, rawValue: unknown): unknown {
+        if (_key.length > 0) {
+            bytes += _key.length + 3
+            if (bytes > egressLimit) {
+                throw new Error(`EgressLimitExceeded:${bytes}`)
+            }
+        }
         const value = unwrapResultProxy(rawValue)
         if (typeof value === 'object' && value !== null) {
             syncReplacerAncestors(this, ancestors, ancestorSet)

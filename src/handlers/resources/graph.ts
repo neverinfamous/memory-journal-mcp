@@ -86,7 +86,7 @@ export function getGraphResourceDefinitions(): InternalResourceDef[] {
                         const entries = runs.map((run) => ({
                             id: -1 * run.id,
                             entryType: 'tool_output',
-                            content: `Workflow: ${markUntrustedContentInline(run.name)}\nStatus: ${markUntrustedContentInline(run.status)}\nConclusion: ${run.conclusion ? markUntrustedContentInline(run.conclusion) : 'pending'}\nBranch: ${markUntrustedContentInline(run.headBranch)}\nURL: ${run.url}`,
+                            content: `Workflow: ${markUntrustedContentInline(run.name)}\nStatus: ${markUntrustedContentInline(run.status)}\nConclusion: ${run.conclusion ? markUntrustedContentInline(run.conclusion) : 'pending'}\nBranch: ${markUntrustedContentInline(run.headBranch)}\nURL: ${markUntrustedContentInline(run.url)}`,
                             timestamp: run.createdAt,
                             isPersonal: false,
                             significanceType: null,

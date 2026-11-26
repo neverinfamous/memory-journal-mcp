@@ -78,7 +78,10 @@ async function executeGitHubContext(
             ctx.branch !== undefined && ctx.branch !== null
                 ? fenceNonCanonicalRefOrKey(ctx.branch)
                 : ctx.branch,
-        commit: ctx.commit,
+        commit:
+            ctx.commit !== null && ctx.commit !== undefined && ctx.commit !== ''
+                ? fenceNonCanonicalRefOrKey(ctx.commit)
+                : ctx.commit,
         remoteUrl:
             sanitizedRemoteUrl !== null
                 ? ensureInlineFenced(sanitizedRemoteUrl)

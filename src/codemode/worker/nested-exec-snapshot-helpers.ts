@@ -81,6 +81,10 @@ function snapshotPlainRecord(
         const snap = createNullProtoRecord()
         for (const key of keys) {
             if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue
+            budget.remainingBytes -= Buffer.byteLength(key, 'utf8')
+            if (budget.remainingBytes < 0) {
+                throw new Error('Nested executeCode argument exceeds snapshot byte limit')
+            }
             snap[key] = snapshotUntrustedValue(val[key], depth + 1, budget, active)
         }
         return snap
