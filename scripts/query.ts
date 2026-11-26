@@ -22,6 +22,7 @@ try {
             db.pragma(`key = '${rawKey.replace(/'/g, "''")}'`)
         }
     }
+    db.pragma('trusted_schema = OFF')
     const entries = db
         .prepare(
             "SELECT id, session_id, entry_type, content, project_number, workspace_id, is_archived FROM memory_journal WHERE deleted_at IS NULL AND (session_id IS NULL OR session_id = '')"
@@ -36,6 +37,10 @@ try {
         .replace(/(pragma\s+(?:re)?key\s*=\s*)(?:"(?:[^"]|"")*"|'(?:[^']|'')*')/gi, "$1'[REDACTED]'")
     if (rawKey !== undefined && rawKey !== '') {
         safeMsg = safeMsg.split(rawKey).join('[REDACTED]')
+        const escaped = rawKey.replace(/'/g, "''")
+        if (escaped !== rawKey) {
+            safeMsg = safeMsg.split(escaped).join('[REDACTED]')
+        }
     }
     console.error(`Query script failed: ${safeMsg}`)
     process.exitCode = 1

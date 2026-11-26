@@ -20,6 +20,7 @@ import {
     markLineTerminator,
     nextTokenContinuesExpression,
     onQuotedLiteralAsync,
+    resetPendingAsyncFlags,
     scanIdentifierWord,
     scanJsNumericLiteral,
     trackIdentifierToken,
@@ -110,6 +111,7 @@ function stepBoundaryPunctuationOrWs(
         ch === '}' && s.delim.templateBraces.length > 0 && s.delim.templateBraces.at(-1) === 0
     if (closingInterp) {
         s.delim.templateBraces.pop()
+        resetPendingAsyncFlags(s.delim.asyncTracker)
         s.inString = '`'
         s.isEscaped = false
         s.lineOnlyWsOrComments = false
@@ -140,6 +142,7 @@ function stepBoundaryPunctuationOrWs(
 function stepBoundaryCodeChar(trimmed: string, i: number, ch: string, s: BoundaryScanState): number {
     if (ch === "'" || ch === '"' || ch === '`') {
         if (ch === "'" || ch === '"') onQuotedLiteralAsync(s.prevToken, s.delim.asyncTracker)
+        else resetPendingAsyncFlags(s.delim.asyncTracker)
         s.inString = ch
         s.lineOnlyWsOrComments = false
         return i

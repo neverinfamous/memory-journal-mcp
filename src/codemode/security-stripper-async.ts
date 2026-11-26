@@ -85,7 +85,7 @@ export interface AsyncBodyTracker {
     lastParenAsync: ParenAsyncKind
     pendingArrowBodyAsync: boolean | null
     bracketDepth: number
-    pendingAsyncComputedDepth: number | null
+    pendingAsyncComputedDepths: number[]
 }
 
 const SYNC_ASYNC_NAME_PRECEDING = new Set(['get', 'set', '.', '?.'])
@@ -99,7 +99,7 @@ export function createAsyncBodyTracker(): AsyncBodyTracker {
         lastParenAsync: 'none',
         pendingArrowBodyAsync: null,
         bracketDepth: 0,
-        pendingAsyncComputedDepth: null,
+        pendingAsyncComputedDepths: [],
     }
 }
 
@@ -110,11 +110,11 @@ export function isInAsyncBody(tracker: AsyncBodyTracker): boolean {
 export function resetPendingAsyncFlags(tracker: AsyncBodyTracker): void {
     tracker.pendingAsyncMode = 'none'
     tracker.pendingAsyncSingleParam = false
-    if (
-        tracker.pendingAsyncComputedDepth !== null &&
-        tracker.bracketDepth <= tracker.pendingAsyncComputedDepth
+    while (
+        tracker.pendingAsyncComputedDepths.length > 0 &&
+        (tracker.pendingAsyncComputedDepths.at(-1) ?? -1) >= tracker.bracketDepth
     ) {
-        tracker.pendingAsyncComputedDepth = null
+        tracker.pendingAsyncComputedDepths.pop()
     }
 }
 
@@ -301,12 +301,8 @@ export function handleAsyncPunctuation(
         return true
     }
     if (ch === '[') {
-        if (
-            (prevToken === 'async' || prevToken === '*') &&
-            tracker.pendingAsyncMode !== 'none' &&
-            tracker.pendingAsyncComputedDepth === null
-        ) {
-            tracker.pendingAsyncComputedDepth = tracker.bracketDepth
+        if ((prevToken === 'async' || prevToken === '*') && tracker.pendingAsyncMode !== 'none') {
+            tracker.pendingAsyncComputedDepths.push(tracker.bracketDepth)
         }
         tracker.bracketDepth++
         resetPendingAsyncFlags(tracker)
@@ -315,8 +311,8 @@ export function handleAsyncPunctuation(
     if (ch === ']') {
         if (tracker.bracketDepth > 0) tracker.bracketDepth--
         pruneConciseArrows(']', tracker, braceDepth, parenDepth)
-        if (tracker.pendingAsyncComputedDepth === tracker.bracketDepth) {
-            tracker.pendingAsyncComputedDepth = null
+        if (tracker.pendingAsyncComputedDepths.at(-1) === tracker.bracketDepth) {
+            tracker.pendingAsyncComputedDepths.pop()
             tracker.pendingAsyncMode = 'fn_only'
             tracker.pendingAsyncSingleParam = false
         } else {

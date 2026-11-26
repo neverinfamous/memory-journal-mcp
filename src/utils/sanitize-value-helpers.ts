@@ -5,6 +5,8 @@
  * [BOUNDARY] Host-only utility (never imported by `src/codemode/worker/**`).
  */
 
+import { types as utilTypes } from 'node:util'
+
 export const MAX_LOG_SCRUB_RAW_CHARS = 4096
 export const MAX_LOG_SCRUB_ARRAY_ITEMS = 50
 export const MAX_LOG_SCRUB_OBJECT_KEYS = 50
@@ -27,7 +29,7 @@ export function isCrossRealmError(value: unknown): value is Error {
 }
 
 export function isCrossRealmDate(value: unknown): value is Date {
-    return value instanceof Date || Object.prototype.toString.call(value) === '[object Date]'
+    return utilTypes.isDate(value)
 }
 
 export function tryResolveToJson(

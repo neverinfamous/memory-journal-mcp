@@ -71,10 +71,15 @@ function compactOversizedObject(
     const compactedObj: Record<string, unknown> = {}
     const keys = Object.keys(val)
     const maxKeys = keys.length > COMPACTED_OBJECT_MAX_KEYS ? COMPACTED_OBJECT_MAX_KEYS : keys.length
+    let keyBytes = 0
     for (let i = 0; i < maxKeys; i++) {
         const k = keys[i]
         if (k === undefined) continue
         if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON') continue
+        keyBytes += k.length + 3
+        if (keyBytes > limitBytes) {
+            throw new CompactionBudgetExceeded()
+        }
         const v: unknown = Reflect.get(val, k)
         if (typeof v === 'function') continue
         if (typeof v === 'string' && v.length > TRUNCATED_STRING_THRESHOLD_CHARS) {
@@ -137,8 +142,12 @@ export function compactOversizedResult(
                 name: typeof val.name === 'string' ? val.name : 'Error',
                 message: typeof val.message === 'string' ? val.message : String(val.message),
             }
-            for (const k of Object.keys(val)) {
-                if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON') continue
+            const errKeys = Object.keys(val)
+            const maxErrKeys = errKeys.length > COMPACTED_OBJECT_MAX_KEYS ? COMPACTED_OBJECT_MAX_KEYS : errKeys.length
+            for (let i = 0; i < maxErrKeys; i++) {
+                const k = errKeys[i]
+                if (k === undefined || k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON') continue
+                consumeCompactionBudget(budget)
                 const errProp: unknown = Reflect.get(val, k)
                 if (typeof errProp === 'function') continue
                 errObj[k] = errProp
@@ -237,6 +246,8 @@ function createEgressReplacer(
                 const plainErr: Record<string, unknown> = { name: errName, message: errMsg }
                 for (const k of Object.keys(value)) {
                     if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON') continue
+                    bytes += k.length + 3
+                    if (bytes > egressLimit) throw new Error(`EgressLimitExceeded:${bytes}`)
                     const errProp: unknown = Reflect.get(value, k)
                     if (typeof errProp === 'function') continue
                     plainErr[k] = errProp

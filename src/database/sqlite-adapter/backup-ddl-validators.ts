@@ -242,6 +242,9 @@ function assertSafeTableDdl(name: string, cleanSql: string, unquoted: string): v
 const CREATE_INDEX_ON_PREFIX_RE =
     /^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:["`[]?[A-Za-z_][A-Za-z0-9_]*["`\]]?|\S+)\.)?(?:["`[]?[A-Za-z_][A-Za-z0-9_]*["`\]]?|\S+)\s+ON\s+(?:["`[]?[A-Za-z_][A-Za-z0-9_]*["`\]]?|\S+)\s*\(/i
 
+const SAFE_INDEX_COL_RE =
+    /^(?:["`[]?[A-Za-z_][A-Za-z0-9_]*["`\]]?|LOWER\s*\(\s*["`[]?[A-Za-z_][A-Za-z0-9_]*["`\]]?\s*\))$/i
+
 function assertSafeIndexDdl(name: string, cleanSql: string): void {
     const extracted = extractTrailingParenBody(cleanSql, CREATE_INDEX_ON_PREFIX_RE)
     if (extracted === null) {
@@ -257,8 +260,7 @@ function assertSafeIndexDdl(name: string, cleanSql: string): void {
             .replace(/\s+(?:ASC|DESC)$/i, '')
             .replace(/\s+COLLATE\s+[A-Za-z0-9_]+$/i, '')
             .trim()
-        const unquotedCol = maskQuotedTokens(strippedNoSort)
-        if (unquotedCol.includes('(') && !/^\s*LOWER\s*\(\s*["`[]?[A-Za-z_][A-Za-z0-9_]*["`\]]?\s*\)\s*$/i.test(strippedNoSort)) {
+        if (!SAFE_INDEX_COL_RE.test(strippedNoSort)) {
             throw new Error(`Disallowed SQLite index expression in backup: ${name}`)
         }
     }

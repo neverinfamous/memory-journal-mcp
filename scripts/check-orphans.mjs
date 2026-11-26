@@ -44,6 +44,7 @@ function checkOrphans() {
                 db.pragma(`key = '${rawKey.replace(/'/g, "''")}'`)
             }
         }
+        db.pragma('trusted_schema = OFF')
 
         const tableCheck = db
             .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='memory_journal'")
@@ -73,6 +74,10 @@ function checkOrphans() {
             .replace(/(pragma\s+(?:re)?key\s*=\s*)(?:"(?:[^"]|"")*"|'(?:[^']|'')*')/gi, "$1'[REDACTED]'")
         if (rawKey !== undefined && rawKey !== '') {
             msg = msg.split(rawKey).join('[REDACTED]')
+            const escaped = rawKey.replace(/'/g, "''")
+            if (escaped !== rawKey) {
+                msg = msg.split(escaped).join('[REDACTED]')
+            }
         }
         console.error(`\n❌ Error accessing database: ${msg}`)
         console.log('Usage: node scripts/check-orphans.mjs [path/to/database.db]')

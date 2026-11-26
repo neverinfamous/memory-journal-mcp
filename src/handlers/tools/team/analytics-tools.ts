@@ -6,7 +6,7 @@
 
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { ValidationError } from '../../../types/errors.js'
-import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import { activeProjectRegistry } from '../../../utils/write-scope.js'
 import { logger } from '../../../utils/logger.js'
@@ -60,7 +60,9 @@ function executeTeamGetStatistics(
             .getAuthorStatistics(wsId, alignedProject)
             .map((item) => ({ ...item, author: sanitizeAuthor(item.author) }))
     } catch (err) {
-        authorStatsError = err instanceof Error ? err.message : String(err)
+        authorStatsError = sanitizeErrorMessageForResponse(
+            err instanceof Error ? err.message : String(err)
+        )
         logger.debug('Failed to fetch team author statistics', { error: err })
     }
 

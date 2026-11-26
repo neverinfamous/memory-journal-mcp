@@ -24,7 +24,11 @@ import {
     trackTwoCharOperatorToken,
     type DelimiterState,
 } from './security-stripper-state.js'
-import { flushPendingArrowOnNonBrace, onQuotedLiteralAsync } from './security-stripper-async.js'
+import {
+    flushPendingArrowOnNonBrace,
+    onQuotedLiteralAsync,
+    resetPendingAsyncFlags,
+} from './security-stripper-async.js'
 import { nextTokenContinuesExpression } from './security-stripper-continuation.js'
 
 export {
@@ -37,6 +41,7 @@ export {
     markLineTerminator,
     nextTokenContinuesExpression,
     onQuotedLiteralAsync,
+    resetPendingAsyncFlags,
     scanJsNumericLiteral,
     skipLineOrBlockComment,
     skipRegexLiteralBody,
@@ -136,6 +141,7 @@ function stepStripperTemplate(
     const closingInterp =
         ch === '}' && state.templateBraces.length > 0 && state.templateBraces.at(-1) === 0
     if (ch !== '`' && !closingInterp) return null
+    resetPendingAsyncFlags(state.asyncTracker)
     if (ch === '}') state.templateBraces.pop()
     const scanned = scanTemplateLiteral(code, i + 1, ch === '}', state.templateBraces)
     state.canAsiRegex = false

@@ -23,16 +23,13 @@ import { getAuthContext } from '../auth/auth-context.js'
 import { getGrantedAuthScopes } from '../auth/validation.js'
 import { getRequestContext } from '../utils/request-context.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
+import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
 import { scrubAuditArgs } from './audit-arg-scrubber.js'
 import { estimateTokens, estimatePayloadTokens } from '../observability/token-estimator.js'
 import {
-    applyActiveSessionScopeFallback,
-    estimateOperationResultTokens,
-    extractAuditScopeFromUriDetails,
-    extractSensitiveTargetFromArgs,
-    isSensitiveAuditTarget,
-    resolveResourceAuditCategory,
-    type AuditScopeMetadata,
+    applyActiveSessionScopeFallback, estimateOperationResultTokens,
+    extractAuditScopeFromUriDetails, extractSensitiveTargetFromArgs,
+    isSensitiveAuditTarget, resolveResourceAuditCategory, type AuditScopeMetadata,
 } from './audit-query-helpers.js'
 import { resolveToolCallAuditScope } from './audit-file-helpers.js'
 
@@ -116,7 +113,7 @@ function inspectToolResult(
         success = false
         const errField = (result as Record<string, unknown>)['error']
         if (typeof errField === 'string') {
-            error = sanitizeErrorForLogging(errField)
+            error = sanitizeErrorForLogging(sliceForLogScrub(errField))
         }
     }
 
@@ -194,7 +191,7 @@ function buildToolAuditEntry(params: {
         isReadScope && (readCategory === 'audit' || readCategory === 'team' || readCategory === 'admin')
             ? readCategory
             : scope
-    const sanitizedError = error !== undefined ? sanitizeErrorForLogging(error) : undefined
+    const sanitizedError = error
     const scrubbedArgs = !isReadScope && !redact ? scrubAuditArgs(args) : undefined
 
     return {
@@ -271,7 +268,7 @@ async function executeAuditedTool<T>(
         tokenEstimate = inspected.tokenEstimate
         return result
     } catch (err) {
-        error = sanitizeErrorForLogging(err instanceof Error ? err.message : String(err))
+        error = sanitizeErrorForLogging(sliceForLogScrub(err instanceof Error ? err.message : String(err)))
         tokenEstimate = estimateErrorTokens(error)
         throw err
     } finally {
@@ -424,7 +421,7 @@ export async function auditOperation<T>(
         tokenEstimate = estimateOperationResultTokens(result, name)
         return result
     } catch (err) {
-        error = sanitizeErrorForLogging(err instanceof Error ? err.message : String(err))
+        error = sanitizeErrorForLogging(sliceForLogScrub(err instanceof Error ? err.message : String(err)))
         throw err
     } finally {
         const durationMs = Math.round(performance.now() - start)

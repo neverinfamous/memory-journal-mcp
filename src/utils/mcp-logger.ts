@@ -267,7 +267,10 @@ export class McpLogger {
         if (!this.shouldLog(level)) return
 
         const sanitized = this.sanitizeData(data)
-        const safeLogger = sanitizeErrorForLogging(loggerName).replace(/[\r\n]+/g, ' ')
+        const safeLogger = sanitizeErrorForLogging(sliceForLogScrub(loggerName)).replace(
+            /[\r\n]+/g,
+            ' '
+        )
 
         // Send via MCP protocol if server connected
         if (this.server) {

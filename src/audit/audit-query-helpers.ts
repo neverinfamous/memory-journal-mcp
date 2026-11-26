@@ -10,12 +10,11 @@ import type { RequestContext } from '../utils/request-context.js'
 import { getActiveSessionProject } from '../utils/workspace-resolver.js'
 import { parseCanonicalPositiveInt, parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
+import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
 import { isRecord } from '../utils/type-guards.js'
 import {
-    ADMIN_PROMPT_NAMES,
-    canonicalizeMemoryResourceUri,
-    normalizePromptAliasForScope,
-    TEAM_PROMPT_NAMES,
+    ADMIN_PROMPT_NAMES, canonicalizeMemoryResourceUri,
+    normalizePromptAliasForScope, TEAM_PROMPT_NAMES,
 } from '../auth/scope-map.js'
 import type { AuditCategory, AuditEntry } from './types.js'
 
@@ -303,7 +302,7 @@ export function extractAuditScopeFromArgs(
         if (rawWs !== undefined) {
             const trimmedWs = rawWs.trim()
             if (trimmedWs === '*') explicitWildcardWorkspace = true
-            else workspaceId = sanitizeErrorForLogging(trimmedWs).slice(0, 255)
+            else workspaceId = sanitizeErrorForLogging(sliceForLogScrub(trimmedWs)).slice(0, 255)
         }
         const rawProj = firstDefinedNonBlank(args['project_number'], args['projectNumber'])
         const parsedProject = parsePositiveProjectNumber(rawProj)
@@ -392,7 +391,7 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
         if (wsParam !== null) {
             const trimmedWs = wsParam.trim()
             if (trimmedWs === '*') explicitWildcardWorkspace = true
-            else if (trimmedWs.length > 0) workspaceId = sanitizeErrorForLogging(trimmedWs).slice(0, 255)
+            else if (trimmedWs.length > 0) workspaceId = sanitizeErrorForLogging(sliceForLogScrub(trimmedWs)).slice(0, 255)
         }
         const projParam = parsed.searchParams.get('project_number')
         if (projParam !== null && projParam.trim() !== '') {
@@ -410,7 +409,7 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
                     decodedRepo = rawRepo
                 }
                 if (decodedRepo.trim() === '*') explicitWildcardWorkspace = true
-                else workspaceId = sanitizeErrorForLogging(decodedRepo).slice(0, 255)
+                else workspaceId = sanitizeErrorForLogging(sliceForLogScrub(decodedRepo)).slice(0, 255)
             }
         }
         if (projectNumber === undefined && !explicitInvalidProject) {

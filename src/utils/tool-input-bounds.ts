@@ -158,7 +158,7 @@ function visitInputContainerNode(
         state.count += 1 + arrLen
         if (state.count > maxElements) return true
         pushObjectChildren(cur, stack, ancestors, active)
-        state.count += pushOwnObjectKeys(cur, stack, arrLen)
+        state.count += pushOwnObjectKeys(cur, stack, maxElements - state.count, arrLen)
         if (state.count > maxElements) return true
         const arr = cur as readonly unknown[]
         for (let i = 0; i < arrLen; i++) {

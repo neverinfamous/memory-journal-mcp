@@ -88,6 +88,7 @@ function openReadonlyDatabase(dbPath: string, rawKey: string | undefined): Datab
                 db.pragma(`key = '${rawKey.replace(/'/g, "''")}'`)
             }
         }
+        db.pragma('trusted_schema = OFF')
         return db
     } catch (err) {
         if (db?.open) {

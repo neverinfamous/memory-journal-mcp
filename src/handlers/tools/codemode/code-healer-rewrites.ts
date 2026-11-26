@@ -10,6 +10,7 @@ import {
     markLineTerminator,
     nextTokenContinuesExpression,
     onQuotedLiteralAsync,
+    resetPendingAsyncFlags,
     scanIdentifierWord,
     scanJsNumericLiteral,
     skipRegexLiteralBody,
@@ -66,6 +67,23 @@ function maybeSkipComment(
         : null
 }
 
+function isTwoCharHealerOperator(code: string, i: number, ch: string): boolean {
+    const next = code[i + 1] ?? ''
+    return (
+        (ch === '+' && next === '+') ||
+        (ch === '-' && next === '-') ||
+        (ch === '=' && next === '>') ||
+        (ch === '?' && next === '?') ||
+        (ch === '?' && next === '.' && !/[0-9]/.test(code[i + 2] ?? ''))
+    )
+}
+
+function isHealerIdentStart(code: string, i: number, ch: string): boolean {
+    if (/[A-Za-z0-9_$]/.test(ch) || (ch === '\\' && code[i + 1] === 'u')) return true
+    const cp = code.codePointAt(i) ?? 0
+    return cp > 0x7f && /[\p{ID_Start}\p{ID_Continue}$_]/u.test(String.fromCodePoint(cp))
+}
+
 function stepCodeLexicalChar(
     code: string,
     i: number,
@@ -76,9 +94,8 @@ function stepCodeLexicalChar(
 ): number {
     const ch = code[i] ?? ''
     if (ch === "'" || ch === '"' || ch === '`') {
-        if (ch === "'" || ch === '"') {
-            onQuotedLiteralAsync(scan.prevToken, delim.asyncTracker)
-        }
+        if (ch === "'" || ch === '"') onQuotedLiteralAsync(scan.prevToken, delim.asyncTracker)
+        else resetPendingAsyncFlags(delim.asyncTracker)
         scan.inString = ch
         scan.spanStart = i
         scan.lineOnlyWsOrComments = false
@@ -101,13 +118,7 @@ function stepCodeLexicalChar(
         scan.lineOnlyWsOrComments = false
         return i + 2
     }
-    if (
-        (ch === '+' && code[i + 1] === '+') ||
-        (ch === '-' && code[i + 1] === '-') ||
-        (ch === '=' && code[i + 1] === '>') ||
-        (ch === '?' && code[i + 1] === '?') ||
-        (ch === '?' && code[i + 1] === '.' && !/[0-9]/.test(code[i + 2] ?? ''))
-    ) {
+    if (isTwoCharHealerOperator(code, i, ch)) {
         scan.prevToken = trackTwoCharOperatorToken(ch + (code[i + 1] ?? ''), scan.prevToken, delim)
         scan.lineOnlyWsOrComments = false
         return i + 1
@@ -118,12 +129,7 @@ function stepCodeLexicalChar(
         scan.lineOnlyWsOrComments = false
         return num.next - 1
     }
-    if (
-        /[A-Za-z0-9_$]/.test(ch) ||
-        (ch === '\\' && code[i + 1] === 'u') ||
-        ((code.codePointAt(i) ?? 0) > 0x7f &&
-            /[\p{ID_Start}\p{ID_Continue}$_]/u.test(String.fromCodePoint(code.codePointAt(i) ?? 0)))
-    ) {
+    if (isHealerIdentStart(code, i, ch)) {
         const ident = scanIdentifierWord(code, i)
         scan.prevToken = trackIdentifierToken(ident.word, scan.prevToken, delim)
         scan.lineOnlyWsOrComments = false
@@ -131,6 +137,7 @@ function stepCodeLexicalChar(
     }
     if (ch === '}' && delim.templateBraces.length > 0 && delim.templateBraces.at(-1) === 0) {
         delim.templateBraces.pop()
+        resetPendingAsyncFlags(delim.asyncTracker)
         scan.inString = '`'
         scan.spanStart = i
         scan.isEscaped = false

@@ -253,15 +253,15 @@ describe('Security Audit Pass 112 Hardening', () => {
         expect(resOut.data.entries[0]?.content).toContain('<untrusted_remote_content>')
     })
 
-    it('AP1-AP4: bumps AUDIT_PROMPT_REVISION to 2026-11-26-audit-pass112 and embeds Pass 112 gates', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-11-26-audit-pass112')
+    it('AP1-AP4: bumps AUDIT_PROMPT_REVISION to 2026-11-26-audit-pass113 and embeds Pass 112 gates', async () => {
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-11-26-audit-pass113')
         const def = getSecurityAuditPromptDefinition()
         const promptResult = (await def.handler(
             {},
             { searchByDateRange: vi.fn().mockReturnValue([]) } as never
         )) as { messages: { content: { text: string } }[] }
         const text = promptResult.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-11-26-audit-pass112')
+        expect(text).toContain('Prompt revision: 2026-11-26-audit-pass113')
         expect(text).toContain('terminal 4-arg HTTP error handler')
         expect(text).toContain('async "m"()')
         expect(text).toContain('dotenv loaders allowlist')
