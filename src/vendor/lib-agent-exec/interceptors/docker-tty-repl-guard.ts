@@ -59,21 +59,22 @@ const DOCKER_SHORT_VALUE_CHAR_SET: ReadonlySet<string> = new Set(
 function stripLeadingDockerTtyShortFlags(arg: string, hasStdin: boolean): string | null {
   if (arg.startsWith('--') || arg.length < 2 || !arg.startsWith('-')) return null;
   let prefix = '';
+  let stripped = false;
   for (let j = 1; j < arg.length; j++) {
     const ch = arg[j] ?? '';
-    if (DOCKER_SHORT_VALUE_CHAR_SET.has(ch)) return `${prefix}${arg.slice(j)}`;
+    if (DOCKER_SHORT_VALUE_CHAR_SET.has(ch)) return stripped ? `${prefix}${arg.slice(j)}` : null;
     if (ch === '=') {
       const prev = j > 1 ? (arg[j - 1] ?? '') : '';
       if (prev === '') return null;
       const prevStripped = prev === 't' || (!hasStdin && prev === 'i');
-      if (!prevStripped) return `${prefix}${arg.slice(j)}`;
-      return DOCKER_FALSY_EQ_VAL_RE.test(arg.slice(j + 1)) ? `${prefix}${prev}${arg.slice(j)}` : prefix;
+      if (!prevStripped) return stripped ? `${prefix}${arg.slice(j)}` : null;
+      return DOCKER_FALSY_EQ_VAL_RE.test(arg.slice(j + 1)) ? (stripped ? `${prefix}${prev}${arg.slice(j)}` : null) : prefix;
     }
     if (!DOCKER_ALPHA_CHAR_RE.test(ch)) return null;
-    if (ch === 't' || (!hasStdin && ch === 'i')) continue;
+    if (ch === 't' || (!hasStdin && ch === 'i')) { stripped = true; continue; }
     prefix += ch;
   }
-  return prefix;
+  return stripped ? prefix : null;
 }
 
 export function stripDockerTtyFlags(
@@ -177,7 +178,8 @@ export function absorbsNextDockerShortValue(arg: string): boolean {
 }
 
 export function extractDockerRunExecCommand(args: readonly string[], runExecIdx?: number): { containerCmd: string; containerCmdArgs: string[] } | null {
-  let foundRunExec = false;
+  if (runExecIdx !== undefined && runExecIdx < 0) return null;
+  let foundRunExec = runExecIdx !== undefined;
   let skipNextValue = false;
   let capturedEntrypoint: string | null = null;
   let expectingEntrypointVal = false;
@@ -186,7 +188,7 @@ export function extractDockerRunExecCommand(args: readonly string[], runExecIdx?
   let pastDoubleDash = false;
   const containerCmdArgs: string[] = [];
 
-  for (let i = 0; i < args.length; i++) {
+  for (let i = runExecIdx !== undefined ? runExecIdx + 1 : 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined) continue;
     if (!foundRunExec) {

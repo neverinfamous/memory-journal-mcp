@@ -155,24 +155,48 @@ function resolveValueFlagsForHelp(baseCmd: string): ReadonlySet<string> {
   return CLOUD_VALUE_FLAGS;
 }
 
-function hasPreDashHelpFlag(args: readonly string[], valueFlags: ReadonlySet<string>, ghPosArgs: readonly string[]): boolean {
-  const isGh = valueFlags === GH_VALUE_FLAGS;
-  const isRepoHomepage = isGh && ghPosArgs[0] === 'repo' && (ghPosArgs[1] === 'create' || ghPosArgs[1] === 'edit');
+function scanGhPreDashFlags(args: readonly string[], posArgs: readonly string[]): { hasHelp: boolean; hasWeb: boolean; ddIdx: number } {
+  const isRepoHomepage = posArgs[0] === 'repo' && (posArgs[1] === 'create' || posArgs[1] === 'edit');
+  const isRunListWorkflow = posArgs[0] === 'run' && posArgs[1] === 'list';
+  let hasHelp = false;
+  let hasWeb = false;
+  let ddIdx = -1;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined) continue;
+    if (arg === '--') { ddIdx = i; break; }
+    if (!arg.startsWith('-')) continue;
+    if (arg === '--help' || (arg === '-h' && !isRepoHomepage)) { hasHelp = true; return { hasHelp, hasWeb, ddIdx }; }
+    if (arg === '--web' || (arg === '-w' && !isRunListWorkflow)) hasWeb = true;
+    else if (arg.includes('=')) {
+      const lowArg = arg.toLowerCase();
+      if ((lowArg.startsWith('--web=') && lowArg !== '--web=false' && lowArg !== '--web=0')
+        || (!isRunListWorkflow && arg.startsWith('-w=') && lowArg !== '-w=false' && lowArg !== '-w=0')) {
+        hasWeb = true;
+      }
+    }
+    const cluster = unpackGhShortCluster(arg, posArgs);
+    if (cluster !== null) {
+      if (!isRepoHomepage && cluster.flags.includes('-h')) { hasHelp = true; return { hasHelp, hasWeb, ddIdx }; }
+      if (!isRunListWorkflow && cluster.flags.includes('-w')) hasWeb = true;
+      const next = args[i + 1] ?? '';
+      if (cluster.consumesNext || (isRunListWorkflow && cluster.flags[cluster.flags.length - 1] === '-w' && !next.startsWith('-'))) i++;
+      continue;
+    }
+    if (isRunListWorkflow && arg === '-w' && !(args[i + 1] ?? '').startsWith('-')) { i++; continue; }
+    const isBoolOverlap = isGhBooleanOverlap(arg, posArgs);
+    if ((GH_VALUE_FLAGS.has(arg) || (isRepoHomepage && arg === '-h')) && !isBoolOverlap) i++;
+  }
+  return { hasHelp, hasWeb, ddIdx };
+}
+
+function hasPreDashHelpFlag(args: readonly string[], valueFlags: ReadonlySet<string>): boolean {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined || arg === '--') break;
     if (!arg.startsWith('-')) continue;
-    if (arg === '--help' || (arg === '-h' && !isRepoHomepage)) return true;
-    if (isGh) {
-      const cluster = unpackGhShortCluster(arg, ghPosArgs);
-      if (cluster !== null) {
-        if (!isRepoHomepage && cluster.flags.includes('-h')) return true;
-        if (cluster.consumesNext) i++;
-        continue;
-      }
-    }
-    const isBoolOverlap = isGh && isGhBooleanOverlap(arg, ghPosArgs);
-    if ((valueFlags.has(arg) || (isRepoHomepage && arg === '-h')) && !isBoolOverlap) i++;
+    if (arg === '--help' || arg === '-h') return true;
+    if (valueFlags.has(arg)) i++;
   }
   return false;
 }
@@ -208,39 +232,6 @@ function handleInfraAuthGuards(baseCmd: string, args: readonly string[], envOver
       exitBlocked(`'ansible-vault rekey' without --new-vault-password-file or --new-vault-id will prompt for the new password. Blocking execution.`);
     }
   }
-}
-
-function hasPreDashGhWebFlag(args: readonly string[], posArgs: readonly string[]): boolean {
-  const isRunListWorkflow = posArgs[0] === 'run' && posArgs[1] === 'list';
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === undefined || arg === '--') break;
-    if (!arg.startsWith('-')) continue;
-    if (arg === '--web' || (arg === '-w' && !isRunListWorkflow)) return true;
-    if (arg.includes('=')) {
-      const lowArg = arg.toLowerCase();
-      if ((lowArg.startsWith('--web=') && lowArg !== '--web=false' && lowArg !== '--web=0')
-        || (!isRunListWorkflow && arg.startsWith('-w=') && lowArg !== '-w=false' && lowArg !== '-w=0')) {
-        return true;
-      }
-    }
-    const next = args[i + 1] ?? '';
-    const cluster = unpackGhShortCluster(arg, posArgs);
-    if (cluster !== null) {
-      if (!isRunListWorkflow && cluster.flags.includes('-w')) return true;
-      if (cluster.consumesNext || (isRunListWorkflow && cluster.flags[cluster.flags.length - 1] === '-w' && !next.startsWith('-'))) {
-        i++;
-      }
-      continue;
-    }
-    if (isRunListWorkflow && arg === '-w' && !next.startsWith('-')) {
-      i++;
-      continue;
-    }
-    const isBoolOverlap = isGhBooleanOverlap(arg, posArgs);
-    if (GH_VALUE_FLAGS.has(arg) && !isBoolOverlap) i++;
-  }
-  return false;
 }
 
 const GH_API_VALUE_FLAGS: ReadonlySet<string> = new Set([
@@ -311,25 +302,28 @@ export function cloudCliInterceptor({ cmdBasename, args, envOverrides, payload }
   const baseCmd = CLOUD_CMD_TO_BASE.get(cmdBasename.toLowerCase());
   if (baseCmd === undefined) return;
   const safeArgs = args;
-  const ghPosArgs = baseCmd === 'gh' ? collectCliSubcommands(safeArgs, GH_VALUE_FLAGS) : [];
-  if (hasPreDashHelpFlag(safeArgs, resolveValueFlagsForHelp(baseCmd), ghPosArgs)) return;
   const syncArgs = (): void => { if (payload.type === 'command') payload.args = safeArgs; };
 
   if (baseCmd === 'gh') {
+    const ghPosArgs = collectCliSubcommands(safeArgs, GH_VALUE_FLAGS);
+    const ghPre = scanGhPreDashFlags(safeArgs, ghPosArgs);
+    if (ghPre.hasHelp) return;
     if (payload.type === 'command') {
       envOverrides['GH_PROMPT_DISABLED'] = '1';
       envOverrides['GH_NO_UPDATE_NOTIFIER'] = '1';
       envOverrides['NO_COLOR'] = '1';
       envOverrides['GH_PAGER'] = '';
-      if (hasPreDashGhWebFlag(safeArgs, ghPosArgs)) exitBlocked(`'gh ... --web/-w' attempts to open a browser window and will hang indefinitely. Blocking execution.`);
+      if (ghPre.hasWeb) exitBlocked(`'gh ... --web/-w' attempts to open a browser window and will hang indefinitely. Blocking execution.`);
       const apiHealed = ghPosArgs[0] === 'api' && healFragmentedGhApiPlaceholders(safeArgs, syncArgs);
-      const jsonNorm = normalizeGhJsonAndJqArgs(safeArgs, syncArgs, apiHealed ? undefined : ghPosArgs);
+      const jsonNorm = normalizeGhJsonAndJqArgs(safeArgs, syncArgs, apiHealed ? undefined : ghPosArgs, apiHealed ? undefined : ghPre.ddIdx);
       const activePosArgs = (apiHealed || jsonNorm.spliced) ? collectCliSubcommands(safeArgs, GH_VALUE_FLAGS) : ghPosArgs;
-      handleGhCommandGuards(safeArgs, activePosArgs, payload.stdin, syncArgs, jsonNorm.sawJson);
+      const activeDdIdx = (apiHealed || jsonNorm.spliced) ? undefined : ghPre.ddIdx;
+      handleGhCommandGuards(safeArgs, activePosArgs, payload.stdin, syncArgs, jsonNorm.sawJson, activeDdIdx);
     }
     return;
   }
 
+  if (hasPreDashHelpFlag(safeArgs, resolveValueFlagsForHelp(baseCmd))) return;
   handleCloudAndPackageAuth(cmdBasename, baseCmd, safeArgs, syncArgs);
   handleInfraAuthGuards(baseCmd, safeArgs, envOverrides);
 }

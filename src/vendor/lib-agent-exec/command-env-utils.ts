@@ -51,12 +51,11 @@ function getDefaultWslPathEnv(): string {
 }
 
 /**
- * [INTENT]: Build sanitized `KEY=VALUE` pairs for `wsl.exe env ...`, normalizing PATH and protecting immutable overrides.
+ * [INTENT]: Append sanitized `KEY=VALUE` pairs for `wsl.exe env ...` into `out`, normalizing PATH and protecting immutable overrides.
  */
-export function buildWslEnvArgs(payloadEnv?: Record<string, unknown>, envOverrides: Record<string, string> = {}): string[] {
-  const wslEnvArgs: string[] = [];
+export function appendWslEnvArgs(out: string[], payloadEnv?: Record<string, unknown>, envOverrides: Record<string, string> = {}): void {
   const wslUuid = crypto.randomUUID();
-  wslEnvArgs.push(`AGENT_EXEC_WSL_UUID=${wslUuid}`);
+  out.push(`AGENT_EXEC_WSL_UUID=${wslUuid}`);
   let hasExplicitPath = false;
   if (payloadEnv !== undefined) {
     for (const k in payloadEnv) {
@@ -72,11 +71,11 @@ export function buildWslEnvArgs(payloadEnv?: Record<string, unknown>, envOverrid
         const wslPathVal = /[a-zA-Z]:[/\\]/.test(strVal)
           ? strVal.split(';').filter(Boolean).map(seg => convertToWslPath(seg)).join(':')
           : strVal;
-        wslEnvArgs.push(`PATH=${wslPathVal}`);
+        out.push(`PATH=${wslPathVal}`);
         continue;
       }
       const wslVal = strVal.includes(':') || strVal.includes('\\') ? convertToWslPath(strVal) : strVal;
-      wslEnvArgs.push(`${k}=${wslVal}`);
+      out.push(`${k}=${wslVal}`);
     }
   }
   for (const k in envOverrides) {
@@ -85,7 +84,7 @@ export function buildWslEnvArgs(payloadEnv?: Record<string, unknown>, envOverrid
     if (v === undefined) continue;
     const defEntry = DEFAULT_WSL_ENV_PAIR_MAP.get(k);
     if (defEntry !== undefined && defEntry.val === v) {
-      wslEnvArgs.push(defEntry.pair);
+      out.push(defEntry.pair);
       continue;
     }
     const upperKey = k.toUpperCase();
@@ -94,17 +93,24 @@ export function buildWslEnvArgs(payloadEnv?: Record<string, unknown>, envOverrid
       const wslPathVal = /[a-zA-Z]:[/\\]/.test(v)
         ? v.split(';').filter(Boolean).map(seg => convertToWslPath(seg)).join(':')
         : v;
-      wslEnvArgs.push(`PATH=${wslPathVal}`);
+      out.push(`PATH=${wslPathVal}`);
       continue;
     }
     const wslVal = v.includes(':') || v.includes('\\') ? convertToWslPath(v) : v;
-    wslEnvArgs.push(`${k}=${wslVal}`);
+    out.push(`${k}=${wslVal}`);
   }
 
   if (!hasExplicitPath) {
-    wslEnvArgs.push(getDefaultWslPathEnv());
+    out.push(getDefaultWslPathEnv());
   }
+}
 
+/**
+ * [INTENT]: Build sanitized `KEY=VALUE` pairs for `wsl.exe env ...`, normalizing PATH and protecting immutable overrides.
+ */
+export function buildWslEnvArgs(payloadEnv?: Record<string, unknown>, envOverrides: Record<string, string> = {}): string[] {
+  const wslEnvArgs: string[] = [];
+  appendWslEnvArgs(wslEnvArgs, payloadEnv, envOverrides);
   return wslEnvArgs;
 }
 

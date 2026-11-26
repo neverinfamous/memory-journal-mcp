@@ -31,6 +31,12 @@ export const GREP_EXCLUDE_DIRS = [
 ];
 
 const BINARY_EXCLUDE_PATTERNS = ['*.db', '*.sqlite', '*.sqlite3', '*.lock'] as const;
+const GREP_EXCLUDE_DIR_ENTRIES: ReadonlyArray<readonly [lowerDir: string, dir: string, flag: string]> = GREP_EXCLUDE_DIRS.map(
+  (dir) => [dir.toLowerCase(), dir, `--exclude-dir=${dir}`] as const,
+);
+const BINARY_EXCLUDE_FLAG_ENTRIES: ReadonlyArray<readonly [pat: string, flag: string]> = [...BINARY_EXCLUDE_PATTERNS].reverse().map(
+  (pat) => [pat, `--exclude=${pat}`] as const,
+);
 
 export function collectTargetPathSegments(targetPaths: readonly string[]): Set<string> {
   const segments = new Set<string>();
@@ -78,24 +84,29 @@ export function injectRecursiveGrepExclusions(
 ): void {
   const targetSegments = collectTargetPathSegments(targetPaths);
   const { excludeDirs, excludePatterns, hasBinaryFilesFlag } = collectExistingGrepFlags(args);
-  const missingExcludes = GREP_EXCLUDE_DIRS.filter(
-    (dir) => !targetSegments.has(dir.toLowerCase()) && !excludeDirs.has(dir),
-  );
   const prependFlags: string[] = [];
-  for (let i = BINARY_EXCLUDE_PATTERNS.length - 1; i >= 0; i--) {
-    const pat = BINARY_EXCLUDE_PATTERNS[i];
-    if (pat !== undefined && !excludePatterns.has(pat)) prependFlags.push(`--exclude=${pat}`);
+  let addedBinaryPat = false;
+  for (const [pat, flag] of BINARY_EXCLUDE_FLAG_ENTRIES) {
+    if (!excludePatterns.has(pat)) {
+      prependFlags.push(flag);
+      addedBinaryPat = true;
+    }
   }
-  const addedBinaryPat = prependFlags.length > 0;
   if (!hasBinaryFilesFlag) prependFlags.push('--binary-files=without-match');
-  for (const dir of missingExcludes) prependFlags.push(`--exclude-dir=${dir}`);
+  let addedExcludeDir = false;
+  for (const [lowerDir, dir, flag] of GREP_EXCLUDE_DIR_ENTRIES) {
+    if (!targetSegments.has(lowerDir) && !excludeDirs.has(dir)) {
+      prependFlags.push(flag);
+      addedExcludeDir = true;
+    }
+  }
   if (prependFlags.length > 0) {
     args.unshift(...prependFlags);
   }
-  if (!hasBinaryFilesFlag || missingExcludes.length > 0 || addedBinaryPat) {
+  if (!hasBinaryFilesFlag || addedExcludeDir || addedBinaryPat) {
     onSync?.();
   }
-  if (missingExcludes.length > 0) {
+  if (addedExcludeDir) {
     console.error(
       `\n   🛠️ AUTONOMOUS HEALING: Recursive grep on mounted Windows filesystem detected. Auto-injecting --exclude-dir for node_modules, .git, and dist (and artifact/cache dirs) to prevent timeouts... (Frictionless Recovery)`
     );

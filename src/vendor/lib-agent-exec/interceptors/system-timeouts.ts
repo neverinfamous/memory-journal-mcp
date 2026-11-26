@@ -2,7 +2,7 @@
 import path from 'node:path';
 import type { ExecPayload } from '../schema.js';
 import { getUnderlyingPackageScript } from '../command-utils.js';
-import { isJavaScriptOrTypeScriptCode, isPythonCode } from '../eval-healer.js';
+import { isCachedJsOrTsCode, isCachedPythonCode } from './system-shell-routing.js';
 import { emitInterceptBanner } from '../utils.js';
 import type { SystemCommandDerived } from './system-command-context.js';
 import {
@@ -97,7 +97,7 @@ function wslScriptTimeout(payload: ExecPayload): number {
   const interp = isEval ? (payload.interpreter ?? '').trim().toLowerCase() : '';
   const isNonShellEval = isEval && (
     (interp.length > 0 && SCRIPT_NON_SHELL_INTERP_RE.test(path.basename(interp).replace(SCRIPT_BIN_EXT_RE, '')))
-    || (interp.length === 0 && (isJavaScriptOrTypeScriptCode(codeOrScript) || isPythonCode(codeOrScript)))
+    || (interp.length === 0 && (isCachedJsOrTsCode(payload, codeOrScript) || isCachedPythonCode(payload, codeOrScript)))
   );
   const isKnownDeterministic = SCRIPT_KNOWN_DET_RE.test(codeOrScript);
   if (isNonShellEval) {
@@ -137,7 +137,7 @@ function applyWindowsScriptTimeout(payload: ExecPayload): void {
   const interp = isEval ? (payload.interpreter ?? '').trim().toLowerCase() : '';
   const isNonShellEval = isEval && (
     (interp.length > 0 && SCRIPT_NON_SHELL_INTERP_RE.test(path.basename(interp).replace(SCRIPT_BIN_EXT_RE, '')))
-    || (interp.length === 0 && (isJavaScriptOrTypeScriptCode(codeOrScript) || isPythonCode(codeOrScript)))
+    || (interp.length === 0 && (isCachedJsOrTsCode(payload, codeOrScript) || isCachedPythonCode(payload, codeOrScript)))
   );
   const isKnownDeterministic = SCRIPT_KNOWN_DET_RE.test(codeOrScript);
   if (!isNonShellEval) {

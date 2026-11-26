@@ -249,7 +249,7 @@ export function getInlineScriptDetails(interpreter: string, args: readonly strin
   }
   const valueFlags = Object.hasOwn(INTERPRETER_VALUE_FLAGS, lower) ? INTERPRETER_VALUE_FLAGS[lower] : undefined;
   let inputType: 'module' | 'commonjs' | null = null;
-  const stripIndices: number[] = [];
+  let stripIndices: number[] | null = null;
   let foundFlagIdx = -1;
   let isPrint = false;
   let isAttachedEq = false;
@@ -283,7 +283,7 @@ export function getInlineScriptDetails(interpreter: string, args: readonly strin
       const val = arg.slice('--input-type='.length).toLowerCase();
       if (val === 'module' || val === 'commonjs') {
         inputType = val;
-        stripIndices.push(i);
+        (stripIndices ??= []).push(i);
         continue;
       }
     }
@@ -292,7 +292,7 @@ export function getInlineScriptDetails(interpreter: string, args: readonly strin
       const nextVal = args[i + 1]?.toLowerCase();
       if (nextVal === 'module' || nextVal === 'commonjs') {
         inputType = nextVal;
-        stripIndices.push(i, i + 1);
+        (stripIndices ??= []).push(i, i + 1);
         i++;
         continue;
       }
@@ -303,7 +303,7 @@ export function getInlineScriptDetails(interpreter: string, args: readonly strin
   }
 
   return foundFlagIdx !== -1 && scriptContent !== null
-    ? { flagIdx: foundFlagIdx, isPrint, isAttachedEq, scriptContent, inputType, stripIndices }
+    ? { flagIdx: foundFlagIdx, isPrint, isAttachedEq, scriptContent, inputType, stripIndices: stripIndices ?? [] }
     : null;
 }
 

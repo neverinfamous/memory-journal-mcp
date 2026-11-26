@@ -147,27 +147,47 @@ function tokenPermutationKey(stem: string): string | null {
   return tokens.sort().join('\0');
 }
 
-function collectTokenPermutationCandidates(dir: string, base: string, baseStem: string, baseExt: string, allowDirs: boolean, results: string[], getEntries: () => readonly Dirent[] | null): void {
-  if (results.length > 0) return;
+function collectTokenPermutationCandidates(
+  dir: string,
+  base: string,
+  baseStem: string,
+  baseExt: string,
+  allowDirs: boolean,
+  results: string[],
+  getEntries: () => readonly Dirent[] | null,
+): string[] | null {
+  if (results.length > 0) return null;
   const targetKey = tokenPermutationKey(baseStem);
-  if (targetKey === null) return;
+  if (targetKey === null) return null;
   const normBaseStemLen = normalizedEntryKey(baseStem).length;
   const entries = getEntries();
-  if (entries === null) return;
+  if (entries === null) return null;
+  const normBase = normalizedEntryKey(base);
+  const hasBaseExt = baseExt.length > 0;
+  let normFallback: string[] | null = null;
   for (const entry of entries) {
     if (isIgnoredEntryName(entry.name)) continue;
     if (entry.isDirectory()) {
-      if (allowDirs && baseExt.length === 0 && normalizedEntryKey(entry.name).length === normBaseStemLen && tokenPermutationKey(entry.name) === targetKey) {
-        results.push(path.join(dir, entry.name));
+      if (allowDirs) {
+        if (baseExt.length === 0 && entry.name.length >= normBaseStemLen && normalizedEntryKey(entry.name).length === normBaseStemLen && tokenPermutationKey(entry.name) === targetKey) {
+          results.push(path.join(dir, entry.name));
+        } else if (results.length === 0 && namesMatchNormalized(entry.name, normBase, true, hasBaseExt)) {
+          normFallback ??= [];
+          normFallback.push(path.join(dir, entry.name));
+        }
       }
       continue;
     }
     if (!entry.isFile() || !extensionAccepted(entry.name, base, baseExt)) continue;
     const stem = stemOfName(entry.name);
-    if (normalizedEntryKey(stem).length === normBaseStemLen && tokenPermutationKey(stem) === targetKey) {
+    if (stem.length >= normBaseStemLen && normalizedEntryKey(stem).length === normBaseStemLen && tokenPermutationKey(stem) === targetKey) {
       results.push(path.join(dir, entry.name));
+    } else if (results.length === 0 && namesMatchNormalized(entry.name, normBase, false, hasBaseExt)) {
+      normFallback ??= [];
+      normFallback.push(path.join(dir, entry.name));
     }
   }
+  return normFallback;
 }
 
 function collectCompoundCandidates(dir: string, base: string, allowDirs: boolean, results: string[], probeChild: ChildKindProbe, cache?: PathProbeCache): void {
@@ -287,11 +307,16 @@ export function getFileCandidates(dir: string, base: string, allowDirs = false, 
   const results: string[] = [];
   collectModifierCandidates(dir, base, allowDirs, results, probeChild, cache);
   collectPrefixCandidates(dir, base, results, probeChild);
-  collectTokenPermutationCandidates(dir, base, baseStem, baseExt, allowDirs, results, getEntries);
+  const deferredNorm = collectTokenPermutationCandidates(dir, base, baseStem, baseExt, allowDirs, results, getEntries);
   if (allowCompoundParts) collectCompoundCandidates(dir, base, allowDirs, results, probeChild, cache);
   if (baseExt.length === 0) collectMissingExtensions(dir, base, results, probeChild);
   else collectSwappedExtensions(dir, baseStem, baseExt, results, probeChild);
-  collectNormalizedCandidates(dir, base, baseExt, allowDirs, results, getEntries);
+  if (results.length === 0) {
+    if (deferredNorm !== null) results.push(...deferredNorm);
+    else if (deferredNorm === null && tokenPermutationKey(baseStem) === null) {
+      collectNormalizedCandidates(dir, base, baseExt, allowDirs, results, getEntries);
+    }
+  }
   collectDirectorySynonyms(dir, base, allowDirs, results, probeChild);
   collectStemSynonyms(dir, baseStem, baseExt, results, probeChild);
   collectModularDirectory(dir, baseStem, baseExt, allowDirs, results, probeChild, cache);

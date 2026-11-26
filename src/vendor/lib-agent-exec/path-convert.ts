@@ -71,7 +71,7 @@ export function convertToWslPath(winPath: string): string {
     }
   }
 
-  const kvMatch = winPath.match(KV_PREFIX_RE);
+  const kvMatch = (winPath.includes('=') || winPath.includes(':')) ? winPath.match(KV_PREFIX_RE) : null;
   if (kvMatch?.[1] !== undefined && kvMatch[2] !== undefined) {
     const prefix = kvMatch[1];
     const value = kvMatch[2];

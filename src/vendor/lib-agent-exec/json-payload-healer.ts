@@ -268,7 +268,8 @@ export function tryHealJsonPayload(rawJson: string, depth = 0): unknown {
     }
   }
 
-  const keyQuoted = quoteUnquotedObjectKeys(commaStripped);
+  const skipKeyQuote = !commaStripped.includes("'") && hasUnquotedInvalidJsonValueStart(commaStripped);
+  const keyQuoted = skipKeyQuote ? commaStripped : quoteUnquotedObjectKeys(commaStripped);
   if (keyQuoted !== commaStripped && !hasUnquotedInvalidJsonValueStart(keyQuoted)) {
     value = tryParse(keyQuoted);
     if (typeof value === 'object' && value !== null && !Array.isArray(value)) return value;

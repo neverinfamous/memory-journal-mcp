@@ -222,14 +222,14 @@ function cleanupStaleGitIndexLock(lockRoot: string): void {
 }
 
 const READ_ONLY_GIT_SUBCMDS: ReadonlySet<string> = new Set([
-  'log', 'diff', 'show', 'rev-parse', 'ls-files', 'ls-tree', 'cat-file', 'describe',
+  'status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'ls-tree', 'cat-file', 'describe',
   'shortlog', 'blame', 'grep', 'version', '--version', 'help', 'for-each-ref',
   'name-rev', 'merge-base', 'rev-list',
 ]);
 
 function healGitMutatingCommand(ctx: ExecutionContext, matchedArgs: readonly string[]): void {
   const { gitCwd, subcmdIndex, subcmd } = parseGitInvocation(ctx);
-  if (subcmd !== undefined && READ_ONLY_GIT_SUBCMDS.has(subcmd)) return;
+  if (subcmd === undefined || READ_ONLY_GIT_SUBCMDS.has(subcmd)) return;
   const isNonHostPosixCwd = process.platform === 'win32'
     && ((gitCwd.startsWith('/') && !MUTATING_MNT_PREFIX_RE.test(gitCwd)) || gitCwd.startsWith('~'));
   const hasLocalGitCwd = !isNonHostPosixCwd && fs.statSync(gitCwd, { throwIfNoEntry: false })?.isDirectory() === true;

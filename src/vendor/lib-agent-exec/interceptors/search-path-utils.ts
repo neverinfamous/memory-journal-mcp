@@ -221,6 +221,7 @@ export function isLikelyDirectoryArg(arg: string, cwd?: string, cache?: Map<stri
   if (hasMeta && !hasUnmistakableStructuredPathPrefix(arg)) return false;
 
   if (!hasMeta && isRelativeOrTrailingSepDirectory(arg)) return true;
+  if (process.platform === 'win32' && arg.startsWith('/')) return KNOWN_POSIX_ROOT_DIRS_REGEX.test(arg);
   const existing = resolveExistingDirectory(arg, cwd, cache);
   if (existing !== undefined) return existing;
   if (hasMeta) return structuredTrailingSepDirectory(arg);

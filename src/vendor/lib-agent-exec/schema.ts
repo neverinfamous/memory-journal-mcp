@@ -398,7 +398,10 @@ export const PayloadSchema = z.preprocess((val) => {
     else if (k === 'interpreter') hasInterpreter = true;
     else if (k === 'command') hasCommand = true;
     else if (k === 'args' && isUnknownArray(v)) {
-      hasInvalidArgs = v.some(i => i === null || i === undefined || typeof i === 'number' || typeof i === 'boolean');
+      for (let i = 0; i < v.length; i++) {
+        const item = v[i];
+        if (item === null || item === undefined || typeof item === 'number' || typeof item === 'boolean') { hasInvalidArgs = true; break; }
+      }
     }
   }
   if (
@@ -443,7 +446,4 @@ export const agentExecCliArgsSchema = z.object({
   timeoutMs: z.union([z.string(), z.number()]).optional(),
 }).strict();
 export type AgentExecCliArgs = z.infer<typeof agentExecCliArgsSchema>;
-export const JsonEnvelopeSchema = z.looseObject({
-  status: z.union([z.literal("success"), z.literal("error")]),
-  exit_code: z.number().int().optional(),
-});
+export const JsonEnvelopeSchema = z.looseObject({ status: z.union([z.literal("success"), z.literal("error")]), exit_code: z.number().int().optional() });

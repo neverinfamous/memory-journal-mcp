@@ -41,21 +41,25 @@ export function rejectUnsafePosixPipes(payload: ExecPayload, isJson: boolean, ex
   if (process.platform !== 'win32' || payload.target === 'wsl2' || payload.bypassInterceptors === true) return;
   const cmdBase = payload.type === 'command' ? path.basename(payload.command).toLowerCase() : '';
   if (isCmd(cmdBase)) return;
-  const hasPipeCommand = payload.type === 'command' && (
+  const hasPipeCommand = payload.type === 'command' && payload.command.includes(' ') && (
     payload.command.includes(' && ') || payload.command.includes(' || ') ||
     payload.command.includes(' | ') || payload.command.includes(' > ')
   );
   const args = payload.args ?? [];
-  const hasPipeArg = !PIPE_EXEMPT_TOOLS.has(cmdBase) && args.some((a, idx) => {
-    if (a.length === 0) return false;
-    const first = a.charCodeAt(0);
-    const last = a.charCodeAt(a.length - 1);
-    if (a.length > 2 && first > 32 && last > 32) return false;
-    const trimmed = first <= 32 || last <= 32 ? a.trim() : a;
-    if (!PIPE_OPERATOR_ARGS.has(trimmed)) return false;
-    const prev = idx > 0 ? args[idx - 1]?.toLowerCase() : undefined;
-    return prev === undefined || !PIPE_DATA_PREV_FLAGS.has(prev);
-  });
+  let hasPipeArg = false;
+  if (!PIPE_EXEMPT_TOOLS.has(cmdBase)) {
+    for (let idx = 0; idx < args.length; idx++) {
+      const a = args[idx];
+      if (a === undefined || a.length === 0) continue;
+      const first = a.charCodeAt(0);
+      const last = a.charCodeAt(a.length - 1);
+      if (a.length > 2 && first > 32 && last > 32) continue;
+      const trimmed = first <= 32 || last <= 32 ? a.trim() : a;
+      if (!PIPE_OPERATOR_ARGS.has(trimmed)) continue;
+      const prev = idx > 0 ? args[idx - 1]?.toLowerCase() : undefined;
+      if (prev === undefined || !PIPE_DATA_PREV_FLAGS.has(prev)) { hasPipeArg = true; break; }
+    }
+  }
   if (!hasPipeCommand && !hasPipeArg) return;
   recordAgentIssue('POSIX_PIPES_IN_POWERSHELL', 'Native PowerShell does NOT support && or ||', { payload });
   if (isJson) {

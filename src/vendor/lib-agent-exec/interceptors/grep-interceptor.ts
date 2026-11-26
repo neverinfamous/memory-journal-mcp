@@ -1,6 +1,6 @@
 // @ts-nocheck
 import path from 'node:path';
-import { convertToWindowsPath, convertToWslPath, extractLeadingShortFlags, findPatternExprIndex, FLAGS_WITH_ARG_BY_TOOL, inspectCombinedShortFlag } from '../command-utils.js';
+import { convertToWindowsPath, convertToWslPath, extractLeadingShortFlags, FLAGS_WITH_ARG_BY_TOOL, inspectCombinedShortFlag } from '../command-utils.js';
 import { emitInterceptBanner } from '../utils.js';
 import { injectRecursiveGrepExclusions } from './grep-exclusions.js';
 import { unbundleSearchCommandArgs } from './search-flag-unpack.js';
@@ -267,26 +267,53 @@ function ensureGrepRecursiveSearch(
 
 function convertGrepPathsForWsl(ctx: ExecutionContext): void {
   if (ctx.payload.target !== 'wsl2') return;
+  let hasConvertible = false;
+  for (let i = 0; i < ctx.args.length; i++) {
+    const a = ctx.args[i];
+    if (a !== undefined && (a.includes(':') || a.includes('\\'))) {
+      hasConvertible = true;
+      break;
+    }
+  }
+  if (!hasConvertible) return;
   const { base, valueFlags } = getGrepValueFlags(ctx.cmdBasename);
-  const patternIdx = findPatternExprIndex(ctx.cmdBasename, ctx.args);
   const exempt = new Set<number>();
-  if (patternIdx !== -1) exempt.add(patternIdx);
+  let seenDoubleDash = false;
+  let patternSuppliedByFlag = false;
+  let foundPattern = false;
   for (let i = 0; i < ctx.args.length; i++) {
     const arg = ctx.args[i];
-    if (arg === undefined || arg === '--') break;
-    if (!arg.startsWith('-')) continue;
-    const shortInfo = inspectCombinedShortFlag(base, arg, valueFlags);
-    const isPatternValueFlag = arg === '-e' || arg === '--regexp'
-      || (shortInfo.takesSeparateValue && shortInfo.tailChar === 'e');
-    const isAttachedShortPattern = shortInfo.hasAttachedValue && shortInfo.tailChar === 'e';
-    if (isPatternValueFlag && i + 1 < ctx.args.length) {
-      exempt.add(i + 1);
-      i++;
-    } else if (shortInfo.takesSeparateValue && i + 1 < ctx.args.length) {
-      i++;
-    } else if (isAttachedShortPattern || (arg.startsWith('-e') && arg.length > 2 && !arg.startsWith('--')) || arg.startsWith('--regexp=')) {
-      exempt.add(i);
+    if (arg === undefined) continue;
+    if (!seenDoubleDash && arg === '--') {
+      seenDoubleDash = true;
+      if (foundPattern || patternSuppliedByFlag) break;
+      continue;
     }
+    if (!seenDoubleDash && arg.startsWith('-')) {
+      const shortInfo = inspectCombinedShortFlag(base, arg, valueFlags);
+      const isPatternValueFlag = arg === '-e' || arg === '--regexp'
+        || (shortInfo.takesSeparateValue && shortInfo.tailChar === 'e');
+      const isAttachedShortPattern = shortInfo.hasAttachedValue && shortInfo.tailChar === 'e';
+      if (isPatternValueFlag && i + 1 < ctx.args.length) {
+        exempt.add(i + 1);
+        foundPattern = true;
+        i++;
+      } else if (shortInfo.takesSeparateValue && i + 1 < ctx.args.length) {
+        if (arg === '-f' || arg === '--file' || shortInfo.tailChar === 'f') patternSuppliedByFlag = true;
+        i++;
+      } else if (isAttachedShortPattern || (arg.startsWith('-e') && arg.length > 2 && !arg.startsWith('--')) || arg.startsWith('--regexp=')) {
+        exempt.add(i);
+        patternSuppliedByFlag = true;
+      } else if (shortInfo.hasAttachedValue && shortInfo.tailChar === 'f' || (arg.startsWith('-f') && arg.length > 2 && !arg.startsWith('--')) || arg.startsWith('--file=')) {
+        patternSuppliedByFlag = true;
+      }
+      continue;
+    }
+    if (!patternSuppliedByFlag && !foundPattern) {
+      exempt.add(i);
+      foundPattern = true;
+    }
+    if (seenDoubleDash) break;
   }
   let out: string[] | null = null;
   for (let i = 0; i < ctx.args.length; i++) {

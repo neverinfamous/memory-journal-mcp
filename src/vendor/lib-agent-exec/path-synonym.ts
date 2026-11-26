@@ -89,10 +89,12 @@ export function resolvePathWithDirectorySynonyms(resolvedPath: string, allowDire
 
 const COMPILED_JS_EXT_RE = /\.(?:js|mjs|cjs)$/i;
 
-function firstSwapHit(resolvedPath: string, regex: RegExp, from: string, toList: readonly string[], sep1: string, sep2: string, matchIdx: number, allowDirectories: boolean, cache?: PathProbeCache): string | null {
+function firstSwapHit(resolvedPath: string, _regex: RegExp, from: string, toList: readonly string[], sep1: string, sep2: string, matchIdx: number, allowDirectories: boolean, cache?: PathProbeCache): string | null {
   const isSrcToBuild = from.toLowerCase() === 'src';
+  const prefix = resolvedPath.slice(0, matchIdx) + sep1;
+  const suffix = sep2 + resolvedPath.slice(matchIdx + sep1.length + from.length + sep2.length);
   for (const to of toList) {
-    const swapped = resolvedPath.replace(regex, `${sep1}${to}${sep2}`);
+    const swapped = prefix + to + suffix;
     const swappedRoot = swapped.slice(0, matchIdx + sep1.length + to.length);
     if (isSrcToBuild && BUILD_OUTPUT_DIRS.has(to.toLowerCase())) {
       // [INVARIANT]: Never hijack missing src/ directories or TS source files to compiled dist/build/out output.

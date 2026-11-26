@@ -163,10 +163,10 @@ function cachedModuleDetail(
 const REQUIRE_CALL_RE = /\brequire\s*\(\s*(['"])(\.[^'"]+)\1\s*\)/g;
 const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*(['"])(\.[^'"]+)\1((?:\s*,[^)]*)?)\)/g;
 
-function healRequireCalls(code: string, cwd: string, target: HealTarget | undefined, skipValid: boolean, state: ModuleHealState, spans: NonCodeSpans, cache: ModuleDetailCache): string {
+function healRequireCalls(code: string, cwd: string, target: HealTarget | undefined, skipValid: boolean, state: ModuleHealState, getSpans: () => NonCodeSpans, cache: ModuleDetailCache): string {
   REQUIRE_CALL_RE.lastIndex = 0;
   return code.replace(REQUIRE_CALL_RE, (fullMatch: string, quote: string, relPath: string, offset: number) => {
-    if (isIndexInSpans(spans, offset)) return fullMatch;
+    if (isIndexInSpans(getSpans(), offset)) return fullMatch;
     const detailed = cachedModuleDetail(cache, relPath, cwd, false, target);
     const healed = rewrittenModule(relPath, detailed.healed, detailed.wasExactFile, skipValid, state, 'require');
     if (healed === null) return fullMatch;
@@ -174,10 +174,10 @@ function healRequireCalls(code: string, cwd: string, target: HealTarget | undefi
   });
 }
 
-function healDynamicImports(code: string, cwd: string, target: HealTarget | undefined, skipValid: boolean, state: ModuleHealState, spans: NonCodeSpans, cache: ModuleDetailCache): string {
+function healDynamicImports(code: string, cwd: string, target: HealTarget | undefined, skipValid: boolean, state: ModuleHealState, getSpans: () => NonCodeSpans, cache: ModuleDetailCache): string {
   DYNAMIC_IMPORT_RE.lastIndex = 0;
   return code.replace(DYNAMIC_IMPORT_RE, (fullMatch: string, quote: string, relPath: string, extraArgs: string | undefined, offset: number) => {
-    if (isIndexInSpans(spans, offset)) return fullMatch;
+    if (isIndexInSpans(getSpans(), offset)) return fullMatch;
     const detailed = cachedModuleDetail(cache, relPath, cwd, true, target);
     const healed = rewrittenModule(relPath, detailed.healed, detailed.wasExactFile, skipValid, state, 'import');
     if (healed === null) return fullMatch;
@@ -187,10 +187,10 @@ function healDynamicImports(code: string, cwd: string, target: HealTarget | unde
 
 const STATIC_IMPORT_REGEX = /\b(import|export)\s+((?:[\w{},*$][\w\s{},*$]{0,512}from\s+)?)(['"])(\.[^'"]+)\3/g;
 
-function healStaticImports(code: string, cwd: string, target: HealTarget | undefined, skipValid: boolean, state: ModuleHealState, spans: NonCodeSpans, cache: ModuleDetailCache): string {
+function healStaticImports(code: string, cwd: string, target: HealTarget | undefined, skipValid: boolean, state: ModuleHealState, getSpans: () => NonCodeSpans, cache: ModuleDetailCache): string {
   STATIC_IMPORT_REGEX.lastIndex = 0;
   return code.replace(STATIC_IMPORT_REGEX, (fullMatch: string, keyword: string, fromPart: string, quote: string, relPath: string, offset: number) => {
-    if (isIndexInSpans(spans, offset)) return fullMatch;
+    if (isIndexInSpans(getSpans(), offset)) return fullMatch;
     const detailed = cachedModuleDetail(cache, relPath, cwd, true, target);
     const healed = rewrittenModule(relPath, detailed.healed, detailed.wasExactFile, skipValid, state, 'import');
     if (healed === null) return fullMatch;
@@ -226,19 +226,25 @@ export function healModuleImports(code: string, cwd: string, target?: HealTarget
   const hasImport = code.includes('import');
   const hasExport = code.includes('export');
   if (!hasRequire && !hasImport && !hasExport) return code;
-  let spans = buildNonCodeSpans(code);
+  let currentCode = code;
+  let spans: NonCodeSpans | null = null;
+  const getSpans = (): NonCodeSpans => (spans ??= buildNonCodeSpans(currentCode));
   const state: ModuleHealState = { routineRelocated: 0, healedRequires: [], healedImports: [] };
   const detailCache: ModuleDetailCache = { details: new Map(), probeCache: options?.probeCache ?? createPathProbeCache() };
   const skipValid = options?.skipValidFileRewrite === true;
-  let updated = hasRequire ? healRequireCalls(code, cwd, target, skipValid, state, spans, detailCache) : code;
+  if (hasRequire) {
+    const next = healRequireCalls(currentCode, cwd, target, skipValid, state, getSpans, detailCache);
+    if (next !== currentCode) { currentCode = next; spans = null; }
+  }
   if (!hasImport && !hasExport) {
     emitModuleHealBanners(state, options?.deferredLogs);
-    return updated;
+    return currentCode;
   }
-  if (updated !== code) spans = buildNonCodeSpans(updated);
-  const afterDynamic = hasImport ? healDynamicImports(updated, cwd, target, skipValid, state, spans, detailCache) : updated;
-  if (afterDynamic !== updated) spans = buildNonCodeSpans(afterDynamic);
-  updated = healStaticImports(afterDynamic, cwd, target, skipValid, state, spans, detailCache);
+  if (hasImport) {
+    const next = healDynamicImports(currentCode, cwd, target, skipValid, state, getSpans, detailCache);
+    if (next !== currentCode) { currentCode = next; spans = null; }
+  }
+  currentCode = healStaticImports(currentCode, cwd, target, skipValid, state, getSpans, detailCache);
   emitModuleHealBanners(state, options?.deferredLogs);
-  return updated;
+  return currentCode;
 }

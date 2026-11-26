@@ -44,7 +44,7 @@ export function maybeSplitJoinedTestArgs(
   payload: ExecPayload,
   isNestedAgentExec: boolean,
 ): void {
-  if (isNestedAgentExec || !args.some(a => !a.startsWith('-') && a.includes(' ')) || !isJoinedTestSplitTarget(cmdBasename, args, underlyingScript)) return;
+  if (isNestedAgentExec || DOCKER_BIN_RE.test(cmdBasename) || !args.some(a => !a.startsWith('-') && a.includes(' ')) || !isJoinedTestSplitTarget(cmdBasename, args, underlyingScript)) return;
   const expandedArgs = expandJoinedTestArgs(args);
   if (expandedArgs === null) return;
   args.splice(0, args.length, ...expandedArgs);
@@ -134,8 +134,14 @@ export function wslCommandProfile(
     };
   }
   const isKnownDeterministic = knownDeterministic(cmdBasename, args, false);
-  const nonInlineArgs = stripInlineCodeArgs(cmdBasename, args);
   const isDockerBin = DOCKER_BIN_RE.test(cmdBasename);
+  if (isKnownDeterministic && !isDockerBin) {
+    return {
+      isDockerScout: false, isPlaywright: false, isDockerBuild: false,
+      isKnownDeterministic: true, isQuality: false, isSearch: false, isCoverage: false, nonInlineArgs: args,
+    };
+  }
+  const nonInlineArgs = stripInlineCodeArgs(cmdBasename, args);
   let hasDockerScoutArg = false;
   let hasDockerBuildArg = false;
   let hasSearchArg = SEARCH_TOOL_WORD_RE.test(cmdBasename);
@@ -179,8 +185,14 @@ export function windowsCommandProfile(
     if (!isBackupConversations && BACKUP_CONV_SCRIPT_RE.test(arg)) isBackupConversations = true;
     if (!isKnownDeterministic && KNOWN_DET_SCRIPT_RE.test(arg)) isKnownDeterministic = true;
   }
-  const nonInlineArgs = stripInlineCodeArgs(cmdBasename, args);
   const isDockerBin = DOCKER_BIN_RE.test(cmdBasename);
+  if (isKnownDeterministic && !isDockerBin) {
+    return {
+      isPlaywright: false, isDocker: false, isInfraOrchestration: false,
+      isKnownDeterministic: true, isBackupConversations, isQuality: false, isCoverage: false, nonInlineArgs: args,
+    };
+  }
+  const nonInlineArgs = stripInlineCodeArgs(cmdBasename, args);
   const hasScript = underlyingScript.length > 0;
   let isInfra = RECREATE_ECO_RE.test(cmdBasename) || (hasScript && RECREATE_ECO_RE.test(underlyingScript));
   let hasDockerArg = false;

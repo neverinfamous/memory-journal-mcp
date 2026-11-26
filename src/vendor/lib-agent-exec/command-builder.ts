@@ -24,17 +24,16 @@ import { collectArgJsonValueIndices, findWslShellInlineScriptIndex, normalizeWsl
 
 export const customInterceptors: Array<(ctx: ExecutionContext) => void> = [];
 
-function createExitWithError(isJson: boolean): (message: string) => never {
-  return (message: string) => {
-    recordAgentIssue('FATAL_EXECUTION_ERROR', message);
-    if (isJson) {
-      console.log(JSON.stringify({ status: 'error', message }));
-    } else {
-      console.error(`❌ Error: ${message}`);
-    }
-    process.exit(1);
-  };
+function failBuildCommand(isJson: boolean, message: string): never {
+  recordAgentIssue('FATAL_EXECUTION_ERROR', message);
+  if (isJson) console.log(JSON.stringify({ status: 'error', message }));
+  else console.error(`❌ Error: ${message}`);
+  process.exit(1);
 }
+const EXIT_WITH_JSON_ERROR = (message: string): never => failBuildCommand(true, message);
+const EXIT_WITH_TEXT_ERROR = (message: string): never => failBuildCommand(false, message);
+const IDENTITY_TEMPLATE = (str: string): string => str;
+function createExitWithError(isJson: boolean): (message: string) => never { return isJson ? EXIT_WITH_JSON_ERROR : EXIT_WITH_TEXT_ERROR; }
 
 function expandIntegrationTemplates(
   payload: ExecPayload,
@@ -422,7 +421,9 @@ export function buildCommand(
   const envOverrides: Record<string, string> = {};
   // [INVARIANT]: Preserve caller's explicit bypass flag separately from runtime stall-bypass mutations (`payload.bypassInterceptors = true`) set inside interceptors.
   const callerBypassedInterceptors = Boolean(payload.bypassInterceptors);
-  const replaceTemplates = (str: string): string => replaceIntegrationContext(str, payload);
+  const needsTemplates = ('integrationContext' in payload && payload.integrationContext !== undefined)
+    || ('templateOverride' in payload && Boolean(payload.templateOverride));
+  const replaceTemplates = needsTemplates ? (str: string): string => replaceIntegrationContext(str, payload) : IDENTITY_TEMPLATE;
 
   expandIntegrationTemplates(payload, replaceTemplates, exitWithError);
   splitEmbeddedCommandTokens(payload, cwd);

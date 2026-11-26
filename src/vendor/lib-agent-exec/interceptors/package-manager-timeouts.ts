@@ -32,18 +32,45 @@ function shouldBumpTimeout(current: number | undefined, floor: number): boolean 
 
 function isLongRunningPmQuality(
   targetScript: string | undefined,
-  nonInlineArgs: readonly string[],
+  hasQualArg: boolean,
   underlyingScript: string,
   isCoverage: boolean,
   isBuildCommand: boolean,
 ): boolean {
-  if (isCoverage || isBuildCommand) return true;
+  if (isCoverage || isBuildCommand || hasQualArg) return true;
   if (targetScript && (
     targetScript.startsWith('test') || targetScript === 'lint' || targetScript === 'typecheck' ||
     targetScript === 'check' || targetScript === 'build' ||
     targetScript.includes('test') || targetScript.includes('lint') || targetScript.includes('typecheck')
   )) return true;
-  return nonInlineArgs.some(a => QUALITY_ARG_RE.test(a)) || Boolean(underlyingScript && QUALITY_SCRIPT_RE.test(underlyingScript));
+  return Boolean(underlyingScript && QUALITY_SCRIPT_RE.test(underlyingScript));
+}
+
+interface PmTimeoutArgFlags {
+  hasDet: boolean;
+  hasBackup: boolean;
+  hasPw: boolean;
+  hasCovArg: boolean;
+  hasBuildArg: boolean;
+  hasQualArg: boolean;
+}
+
+function scanPmTimeoutArgs(nonInlineArgs: readonly string[]): PmTimeoutArgFlags {
+  let hasDet = false;
+  let hasBackup = false;
+  let hasPw = false;
+  let hasCovArg = false;
+  let hasBuildArg = false;
+  let hasQualArg = false;
+  for (const a of nonInlineArgs) {
+    if (!hasDet && DET_WORKFLOW_RE.test(a)) hasDet = true;
+    if (!hasBackup && BACKUP_CONV_RE.test(a)) hasBackup = true;
+    if (!hasPw && PLAYWRIGHT_E2E_RE.test(a)) hasPw = true;
+    if (!hasCovArg && COVERAGE_ARG_RE.test(a)) hasCovArg = true;
+    if (!hasBuildArg && BUILD_ARG_RE.test(a)) hasBuildArg = true;
+    if (!hasQualArg && QUALITY_ARG_RE.test(a)) hasQualArg = true;
+  }
+  return { hasDet, hasBackup, hasPw, hasCovArg, hasBuildArg, hasQualArg };
 }
 
 export function applyPackageManagerTimeouts(
@@ -62,15 +89,15 @@ export function applyPackageManagerTimeouts(
     return;
   }
   const nonInlineArgs = stripInlineCodeArgs(cmdBasename, args);
-  if (nonInlineArgs.some(a => DET_WORKFLOW_RE.test(a))) {
-    const isBackupConversations = nonInlineArgs.some(a => BACKUP_CONV_RE.test(a));
+  const { hasDet, hasBackup, hasPw, hasCovArg, hasBuildArg, hasQualArg } = scanPmTimeoutArgs(nonInlineArgs);
+  if (hasDet) {
     emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Disabling stall interceptors and extending timeout for deterministic workflow script to prevent false positive aborts.`);
     ctx.payload.bypassInterceptors = true;
-    const detTimeout = ctx.payload.target === 'wsl2' ? 90000 : (isBackupConversations ? 1500000 : 240000);
+    const detTimeout = ctx.payload.target === 'wsl2' ? 90000 : (hasBackup ? 1500000 : 240000);
     if (shouldBumpTimeout(ctx.payload.timeoutMs, detTimeout)) ctx.payload.timeoutMs = detTimeout;
     return;
   }
-  if ((targetScript !== undefined && targetScript.length > 0 && PLAYWRIGHT_E2E_RE.test(targetScript)) || nonInlineArgs.some(a => PLAYWRIGHT_E2E_RE.test(a))) {
+  if ((targetScript !== undefined && targetScript.length > 0 && PLAYWRIGHT_E2E_RE.test(targetScript)) || hasPw) {
     emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Disabling stall interceptors and extending timeout for Playwright/E2E test to prevent false positive aborts.`);
     ctx.payload.bypassInterceptors = true;
     if (shouldBumpTimeout(ctx.payload.timeoutMs, 600000)) ctx.payload.timeoutMs = 600000;
@@ -101,9 +128,9 @@ export function applyPackageManagerTimeouts(
     if (shouldBumpTimeout(ctx.payload.timeoutMs, 600000)) ctx.payload.timeoutMs = 600000;
     return;
   }
-  const isCoverage = Boolean((targetScript && COVERAGE_TARGET_RE.test(targetScript)) || nonInlineArgs.some(a => COVERAGE_ARG_RE.test(a)) || (underlyingScript && COVERAGE_SCRIPT_RE.test(underlyingScript)));
-  const isBuildCommand = Boolean((targetScript && BUILD_TARGET_RE.test(targetScript)) || nonInlineArgs.some(a => BUILD_ARG_RE.test(a)) || (underlyingScript && BUILD_SCRIPT_RE.test(underlyingScript)));
-  if (!isLongRunningPmQuality(targetScript, nonInlineArgs, underlyingScript, isCoverage, isBuildCommand)) return;
+  const isCoverage = Boolean((targetScript && COVERAGE_TARGET_RE.test(targetScript)) || hasCovArg || (underlyingScript && COVERAGE_SCRIPT_RE.test(underlyingScript)));
+  const isBuildCommand = Boolean((targetScript && BUILD_TARGET_RE.test(targetScript)) || hasBuildArg || (underlyingScript && BUILD_SCRIPT_RE.test(underlyingScript)));
+  if (!isLongRunningPmQuality(targetScript, hasQualArg, underlyingScript, isCoverage, isBuildCommand)) return;
 
   emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Disabling stall interceptors and extending timeout for quality command to prevent false positive aborts.`);
   ctx.payload.bypassInterceptors = true;

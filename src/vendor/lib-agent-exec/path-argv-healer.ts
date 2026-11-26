@@ -109,16 +109,15 @@ function healMcpConfigPaths(args: string[], skip: ReadonlySet<number>, cwd: stri
   }
 }
 
-function healModularDirectory(args: string[], base: string, index: number, arg: string, rawPath: string, isWslPath: boolean, cwd: string, skip: ReadonlySet<number>, syncArgs: () => void, duplicateIndices?: Set<number>, cache?: PathProbeCache, resolvedArgs?: string[], grepHasRecurse?: boolean, resolvedCounts?: Map<string, number>): { handled: boolean; needsRecurse: boolean } {
+function healModularDirectory(args: string[], base: string, index: number, arg: string, rawPath: string, resolved: string, cwd: string, skip: ReadonlySet<number>, syncArgs: () => void, markDuplicate: (idx: number) => void, cache?: PathProbeCache, resolvedArgs?: string[], grepHasRecurse?: boolean, resolvedCounts?: Map<string, number>): { handled: boolean; needsRecurse: boolean } {
   const extMatch = rawPath.match(ARGV_CODE_EXT_RE);
   if (extMatch === null) return { handled: false, needsRecurse: false };
   const withoutExt = rawPath.slice(0, -extMatch[0].length);
   if (withoutExt.length === 0 || ARGV_TRAIL_SEP_RE.test(withoutExt)) return { handled: false, needsRecurse: false };
-  const normalizedWithoutExt = isWslPath ? normalizeMntPathForHost(withoutExt) : withoutExt;
-  const resolvedWithoutExt = path.isAbsolute(normalizedWithoutExt) ? path.normalize(normalizedWithoutExt) : path.resolve(cwd, normalizedWithoutExt);
+  const resolvedWithoutExt = resolved.slice(0, -extMatch[0].length);
   if (!isDirectoryPath(resolvedWithoutExt, cache)) return { handled: false, needsRecurse: false };
   if (SEARCH_TOOLS.has(base)) {
-    return { handled: true, needsRecurse: healSearchDirectory(args, base, index, arg, withoutExt, cwd, skip, syncArgs, duplicateIndices, resolvedArgs, grepHasRecurse, resolvedCounts) };
+    return { handled: true, needsRecurse: healSearchDirectory(args, base, index, arg, withoutExt, cwd, skip, syncArgs, markDuplicate, resolvedArgs, grepHasRecurse, resolvedCounts) };
   }
   const foundBarrel = findBarrelName(resolvedWithoutExt, cache);
   if (foundBarrel === null) return { handled: false, needsRecurse: false };
@@ -131,7 +130,7 @@ function healModularDirectory(args: string[], base: string, index: number, arg: 
   return { handled: true, needsRecurse: false };
 }
 
-function healSearchDirectory(args: string[], base: string, index: number, arg: string, withoutExt: string, cwd: string, skip: ReadonlySet<number>, syncArgs: () => void, duplicateIndices?: Set<number>, resolvedArgs?: string[], grepHasRecurse?: boolean, resolvedCounts?: Map<string, number>): boolean {
+function healSearchDirectory(args: string[], base: string, index: number, arg: string, withoutExt: string, cwd: string, skip: ReadonlySet<number>, syncArgs: () => void, markDuplicate: (idx: number) => void, resolvedArgs?: string[], grepHasRecurse?: boolean, resolvedCounts?: Map<string, number>): boolean {
   const healedDir = preserveQuotes(arg, withoutExt);
   const outcome = applyHeal(args, index, healedDir, cwd, skip, resolvedArgs, resolvedCounts);
   if (outcome === 'healed') {
@@ -139,13 +138,13 @@ function healSearchDirectory(args: string[], base: string, index: number, arg: s
     logPathHeal(`File '${arg}' not found, but modular directory '${withoutExt}' exists.`, `Auto-correcting path to '${healedDir}'... (Frictionless Recovery)`);
     return GREP_TOOLS.has(base) && grepHasRecurse !== true;
   }
-  if (outcome === 'duplicate' && duplicateIndices !== undefined) {
-    duplicateIndices.add(index);
+  if (outcome === 'duplicate') {
+    markDuplicate(index);
   }
   return false;
 }
 
-function healAddedExtension(args: string[], index: number, arg: string, resolved: string, hadTrailingSlash: boolean, cwd: string, isWslPath: boolean, isSearchOrListTool: boolean, skip: ReadonlySet<number>, syncArgs: () => void, duplicateIndices?: Set<number>, cache?: PathProbeCache, resolvedArgs?: string[], resolvedCounts?: Map<string, number>): 'healed' | 'blocked' | 'none' {
+function healAddedExtension(args: string[], index: number, arg: string, resolved: string, hadTrailingSlash: boolean, cwd: string, isWslPath: boolean, isSearchOrListTool: boolean, skip: ReadonlySet<number>, syncArgs: () => void, markDuplicate: (idx: number) => void, cache?: PathProbeCache, resolvedArgs?: string[], resolvedCounts?: Map<string, number>): 'healed' | 'blocked' | 'none' {
   const cleanResolved = resolved.replace(TRAIL_SEPS_RE, '');
   const existingExt = path.extname(cleanResolved).toLowerCase();
   if (existingExt.length > 0 && (CANDIDATE_EXTENSION_SET.has(existingExt) || JS_MODULE_EXTS.has(existingExt) || TS_MODULE_EXTS.has(existingExt))) {
@@ -160,8 +159,8 @@ function healAddedExtension(args: string[], index: number, arg: string, resolved
     const healedArg = formatHealedPath(arg, candidate, cwd, isWslPath);
     const outcome = applyHeal(args, index, healedArg, cwd, skip, resolvedArgs, resolvedCounts);
     if (outcome !== 'healed') {
-      if (outcome === 'duplicate' && isSearchOrListTool && duplicateIndices !== undefined) {
-        duplicateIndices.add(index);
+      if (outcome === 'duplicate' && isSearchOrListTool) {
+        markDuplicate(index);
       }
       return 'blocked';
     }
@@ -172,7 +171,7 @@ function healAddedExtension(args: string[], index: number, arg: string, resolved
   return 'none';
 }
 
-function healSwappedExtension(args: string[], index: number, arg: string, resolved: string, hadTrailingSlash: boolean, cwd: string, isWslPath: boolean, isSearchOrListTool: boolean, skip: ReadonlySet<number>, syncArgs: () => void, duplicateIndices?: Set<number>, cache?: PathProbeCache, resolvedArgs?: string[], resolvedCounts?: Map<string, number>): 'healed' | 'blocked' | 'none' {
+function healSwappedExtension(args: string[], index: number, arg: string, resolved: string, hadTrailingSlash: boolean, cwd: string, isWslPath: boolean, isSearchOrListTool: boolean, skip: ReadonlySet<number>, syncArgs: () => void, markDuplicate: (idx: number) => void, cache?: PathProbeCache, resolvedArgs?: string[], resolvedCounts?: Map<string, number>): 'healed' | 'blocked' | 'none' {
   if (hadTrailingSlash) return 'none';
   const baseExt = path.extname(resolved).toLowerCase();
   const alts = altModuleExtensions(baseExt);
@@ -186,7 +185,7 @@ function healSwappedExtension(args: string[], index: number, arg: string, resolv
     const healedArg = formatHealedPath(arg, candidate, cwd, isWslPath);
     const outcome = applyHeal(args, index, healedArg, cwd, skip, resolvedArgs, resolvedCounts);
     if (outcome !== 'healed') {
-      if (outcome === 'duplicate' && isSearchOrListTool && duplicateIndices !== undefined) duplicateIndices.add(index);
+      if (outcome === 'duplicate' && isSearchOrListTool) markDuplicate(index);
       return 'blocked';
     }
     syncArgs();
@@ -196,7 +195,7 @@ function healSwappedExtension(args: string[], index: number, arg: string, resolv
   return 'none';
 }
 
-function healNeighborArg(args: string[], base: string, index: number, arg: string, rawPath: string, resolved: string, hadTrailingSlash: boolean, cwd: string, isWslPath: boolean, skip: ReadonlySet<number>, syncArgs: () => void, duplicateIndices?: Set<number>, cache?: PathProbeCache, resolvedArgs?: string[], grepHasRecurse?: boolean, resolvedCounts?: Map<string, number>): boolean {
+function healNeighborArg(args: string[], base: string, index: number, arg: string, rawPath: string, resolved: string, hadTrailingSlash: boolean, cwd: string, isWslPath: boolean, skip: ReadonlySet<number>, syncArgs: () => void, markDuplicate: (idx: number) => void, cache?: PathProbeCache, resolvedArgs?: string[], grepHasRecurse?: boolean, resolvedCounts?: Map<string, number>): boolean {
   const isSearchOrListTool = SEARCH_OR_LIST.has(base);
   if (!isSearchOrListTool && !rawPath.includes('/') && !rawPath.includes('\\')) return false;
   const candidatePath = resolvePathWithDirectorySynonyms(resolved, isSearchOrListTool, cache)
@@ -208,8 +207,8 @@ function healNeighborArg(args: string[], base: string, index: number, arg: strin
   const healedArg = formatHealedPath(arg, candidatePath, cwd, isWslPath);
   const outcome = applyHeal(args, index, healedArg, cwd, skip, resolvedArgs, resolvedCounts);
   if (outcome !== 'healed') {
-    if (outcome === 'duplicate' && isSearchOrListTool && duplicateIndices !== undefined) {
-      duplicateIndices.add(index);
+    if (outcome === 'duplicate' && isSearchOrListTool) {
+      markDuplicate(index);
     }
     return false;
   }
@@ -254,7 +253,8 @@ function healFileToolArgs(args: string[], base: string, cwd: string, skip: Set<n
   const isGrepTool = GREP_TOOLS.has(base);
   const grepHasRecurse = isGrepTool && hasGrepRecurse(args);
   const isSearchOrListTool = SEARCH_OR_LIST.has(base);
-  const duplicateIndices = new Set<number>();
+  let duplicateIndices: Set<number> | undefined;
+  const markDuplicate = (idx: number): void => { (duplicateIndices ??= new Set()).add(idx); };
   let resolvedArgs: string[] | undefined;
   let resolvedCounts: Map<string, number> | undefined;
   const ensureResolved = (): { resolvedArgs: string[]; resolvedCounts: Map<string, number> } => {
@@ -291,20 +291,20 @@ function healFileToolArgs(args: string[], base: string, cwd: string, skip: Set<n
       }
     }
     cachedDirentMap(path.dirname(resolved), probeCache);
-    const modularResult = healModularDirectory(args, base, index, arg, rawPath, isWslPath, cwd, skip, syncArgs, duplicateIndices, probeCache, rArgs, grepHasRecurse, rCounts);
+    const modularResult = healModularDirectory(args, base, index, arg, rawPath, resolved, cwd, skip, syncArgs, markDuplicate, probeCache, rArgs, grepHasRecurse, rCounts);
     if (modularResult.handled) {
       if (modularResult.needsRecurse) pendingGrepRecurse = true;
       continue;
     }
-    const extensionResult = healAddedExtension(args, index, arg, resolved, hadTrailingSlash, cwd, isWslPath, isSearchOrListTool, skip, syncArgs, duplicateIndices, probeCache, rArgs, rCounts);
+    const extensionResult = healAddedExtension(args, index, arg, resolved, hadTrailingSlash, cwd, isWslPath, isSearchOrListTool, skip, syncArgs, markDuplicate, probeCache, rArgs, rCounts);
     if (extensionResult !== 'none') continue;
-    const swappedResult = healSwappedExtension(args, index, arg, resolved, hadTrailingSlash, cwd, isWslPath, isSearchOrListTool, skip, syncArgs, duplicateIndices, probeCache, rArgs, rCounts);
+    const swappedResult = healSwappedExtension(args, index, arg, resolved, hadTrailingSlash, cwd, isWslPath, isSearchOrListTool, skip, syncArgs, markDuplicate, probeCache, rArgs, rCounts);
     if (swappedResult !== 'none') continue;
-    if (healNeighborArg(args, base, index, arg, rawPath, resolved, hadTrailingSlash, cwd, isWslPath, skip, syncArgs, duplicateIndices, probeCache, rArgs, grepHasRecurse, rCounts)) {
+    if (healNeighborArg(args, base, index, arg, rawPath, resolved, hadTrailingSlash, cwd, isWslPath, skip, syncArgs, markDuplicate, probeCache, rArgs, grepHasRecurse, rCounts)) {
       pendingGrepRecurse = true;
     }
   }
-  if (isSearchOrListTool && duplicateIndices.size > 0) {
+  if (isSearchOrListTool && duplicateIndices !== undefined && duplicateIndices.size > 0) {
     const sorted = [...duplicateIndices].sort((a, b) => b - a);
     const removedArgs: string[] = [];
     for (const rmIdx of sorted) {

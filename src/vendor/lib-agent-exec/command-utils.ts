@@ -7,7 +7,7 @@ export { formatForCmdExe, convertToWslPath, convertToWindowsPath } from './path-
 export { healRegexPattern, sanitizeWslRegex } from './regex-healer.js';
 export { healFragmentedQuotes } from './quote-healer.js';
 export { tryHealJsonPayload } from './json-payload-healer.js';
-export { buildWslEnvArgs, getUnderlyingPackageScript, resolveWindowsCommand } from './command-env-utils.js';
+export { appendWslEnvArgs, buildWslEnvArgs, getUnderlyingPackageScript, resolveWindowsCommand } from './command-env-utils.js';
 
 export const isPwsh = (cmd: string): boolean => {
   const low = cmd.toLowerCase();
@@ -283,7 +283,8 @@ const LONG_FLAG_WITH_VALUE: CombinedShortFlagInfo = Object.freeze({
   hasAttachedValue: false,
 });
 
-const TWO_CHAR_SHORT_FLAG_CACHE = new Map<string, CombinedShortFlagInfo>();
+const TWO_CHAR_SHORT_FLAG_CACHE_EXACT = new Map<string, CombinedShortFlagInfo>();
+const TWO_CHAR_SHORT_FLAG_CACHE_LOOSE = new Map<string, CombinedShortFlagInfo>();
 const MAX_SHORT_FLAG_CACHE_SIZE = 256;
 
 /** Inspect whether a combined short-flag token consumes a separate next arg or carries an attached operand. */
@@ -298,12 +299,12 @@ export function inspectCombinedShortFlag(
   }
   if (arg.length === 2) {
     const exactMatch = hasFlagValueEntry(valueFlags, arg);
-    const cacheKey = `${arg}\0${exactMatch ? '1' : '0'}`;
-    let cached = TWO_CHAR_SHORT_FLAG_CACHE.get(cacheKey);
+    const cache = exactMatch ? TWO_CHAR_SHORT_FLAG_CACHE_EXACT : TWO_CHAR_SHORT_FLAG_CACHE_LOOSE;
+    let cached = cache.get(arg);
     if (cached === undefined) {
       cached = Object.freeze({ shortPrefix: arg, tailChar: arg[1] ?? '', takesSeparateValue: exactMatch, hasAttachedValue: false });
-      if (TWO_CHAR_SHORT_FLAG_CACHE.size < MAX_SHORT_FLAG_CACHE_SIZE) {
-        TWO_CHAR_SHORT_FLAG_CACHE.set(cacheKey, cached);
+      if (cache.size < MAX_SHORT_FLAG_CACHE_SIZE) {
+        cache.set(arg, cached);
       }
     }
     return cached;

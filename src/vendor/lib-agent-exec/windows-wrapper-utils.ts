@@ -21,11 +21,15 @@ const GLOB_EXCLUDE_DIR_REGEXES: ReadonlyMap<string, RegExp> = new Map(
   ]),
 );
 
-function shouldExcludeGlobEntry(entryPath: string, pattern: string): boolean {
-  const base = path.posix.basename(entryPath.replace(/\\/g, '/')).toLowerCase();
-  const re = GLOB_EXCLUDE_DIR_REGEXES.get(base);
-  if (re === undefined) return false;
-  return !re.test(pattern);
+function getActiveExcludeDirsForPattern(pattern: string): ReadonlySet<string> | null {
+  let active: Set<string> | null = null;
+  for (const [dir, re] of GLOB_EXCLUDE_DIR_REGEXES) {
+    if (!re.test(pattern)) {
+      active ??= new Set();
+      active.add(dir);
+    }
+  }
+  return active;
 }
 
 function estimateCommandChars(cmd: string, args: readonly string[]): number {
@@ -358,12 +362,17 @@ export function expandGlobArgsInProcess(
     }
     const isWslMount = process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(arg);
     const pattern = (isWslMount ? convertToWindowsPath(arg) : arg).replace(/\\/g, '/');
+    const activeExcludeDirs = getActiveExcludeDirsForPattern(pattern);
+    const excludeOpt = activeExcludeDirs === null
+      ? undefined
+      : (entryPath: string): boolean => {
+          const slashIdx = Math.max(entryPath.lastIndexOf('/'), entryPath.lastIndexOf('\\'));
+          const base = (slashIdx === -1 ? entryPath : entryPath.slice(slashIdx + 1)).toLowerCase();
+          return activeExcludeDirs.has(base);
+        };
     let matches: string[];
     try {
-      matches = fs.globSync(pattern, {
-        cwd,
-        exclude: (entryPath: string) => shouldExcludeGlobEntry(entryPath, pattern),
-      }).map(m => m.replace(/\\/g, '/')).sort();
+      matches = fs.globSync(pattern, excludeOpt === undefined ? { cwd } : { cwd, exclude: excludeOpt }).map(m => m.replace(/\\/g, '/')).sort();
     } catch (err: unknown) {
       const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
       if (code !== 'ENOENT' && code !== 'ENOTDIR') {

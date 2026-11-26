@@ -9,7 +9,7 @@ import {
   sanitizeWslRegex,
   findPatternExprIndex,
   inspectCombinedShortFlag,
-  buildWslEnvArgs,
+  appendWslEnvArgs,
   buildPwshWrapper,
   escapeUnixArg,
   isPwsh,
@@ -40,44 +40,51 @@ const GREP_MATCHER_FLAGS: ReadonlySet<string> = new Set([
 const GREP_SHORT_MATCHER_CLUSTER_RE = /^-[a-zA-Z]*[EGPF][a-zA-Z]*$/;
 
 const EMPTY_INDEX_SET: ReadonlySet<number> = new Set();
+const WSL_PATTERN_FLAG_SET: ReadonlySet<string> = new Set(['-e', '--regexp', '--expression']);
+const PATTERN_FLAG_TOOL_SET: ReadonlySet<string> = new Set(['rg', 'grep', 'egrep', 'fgrep', 'sed']);
+
+function hasAttachedPatternOrFileFlag(arg: string, isPatternFlagTool: boolean): boolean {
+  if (isPatternFlagTool && ((arg.startsWith('-e') && arg.length > 2 && !arg.startsWith('--')) || arg.startsWith('--regexp=') || arg.startsWith('--expression='))) return true;
+  return (arg.startsWith('-f') && arg.length > 2 && !arg.startsWith('--')) || arg.startsWith('--file=') || arg.startsWith('--from-file=');
+}
 
 export function collectWslPathExemptIndices(cmd: string, args: readonly string[], precomputedPatternIdx?: number): ReadonlySet<number> {
-  const patternIdx = precomputedPatternIdx !== undefined ? precomputedPatternIdx : findPatternExprIndex(cmd, args);
   const base = path.basename(cmd).toLowerCase().replace(/\.exe$/, '');
   const valueFlags = Object.hasOwn(WSL_PATTERN_VALUE_FLAGS, base) ? WSL_PATTERN_VALUE_FLAGS[base] : undefined;
   const isJq = base === 'jq' || base === 'yq';
   if (valueFlags === undefined && !isJq) {
+    const patternIdx = precomputedPatternIdx !== undefined ? precomputedPatternIdx : findPatternExprIndex(cmd, args);
     return patternIdx !== -1 ? new Set([patternIdx]) : EMPTY_INDEX_SET;
   }
-  let exempt: Set<number> | null = patternIdx !== -1 ? new Set([patternIdx]) : null;
+  const inferPattern = precomputedPatternIdx === undefined && base !== 'find';
+  const isPatternFlagTool = PATTERN_FLAG_TOOL_SET.has(base);
+  let exempt: Set<number> | null = precomputedPatternIdx !== undefined && precomputedPatternIdx !== -1 ? new Set([precomputedPatternIdx]) : null;
   const toolValueFlags = Object.hasOwn(FLAGS_WITH_ARG_SET_BY_TOOL, base) ? FLAGS_WITH_ARG_SET_BY_TOOL[base] : undefined;
+  let seenDoubleDash = false, foundPattern = !inferPattern, patternSuppliedByFlag = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === undefined || a === '--') break;
-    if (isJq && JQ_TWO_VALUE_EXEMPT_FLAGS.has(a)) {
-      exempt ??= new Set();
-      if (i + 1 < args.length) exempt.add(i + 1);
-      if (i + 2 < args.length) exempt.add(i + 2);
-      i += 2;
-      continue;
+    if (a === undefined) continue;
+    if (!seenDoubleDash && a === '--') { seenDoubleDash = true; if (foundPattern || patternSuppliedByFlag) break; continue; }
+    if (!seenDoubleDash) {
+      if (isJq && (JQ_TWO_VALUE_EXEMPT_FLAGS.has(a) || JQ_ONE_VALUE_EXEMPT_FLAGS.has(a))) {
+        exempt ??= new Set();
+        if (i + 1 < args.length) exempt.add(i + 1);
+        if (JQ_TWO_VALUE_EXEMPT_FLAGS.has(a) && i + 2 < args.length) exempt.add(i + 2);
+        i += 2; continue;
+      }
+      if (inferPattern && hasAttachedPatternOrFileFlag(a, isPatternFlagTool)) { patternSuppliedByFlag = true; continue; }
+      const shortInfo = inspectCombinedShortFlag(base, a, toolValueFlags);
+      if (inferPattern && isPatternFlagTool && ((WSL_PATTERN_FLAG_SET.has(a) && i + 1 < args.length) || (shortInfo.tailChar === 'e' && shortInfo.takesSeparateValue && i + 1 < args.length))) foundPattern = true;
+      else if (inferPattern && shortInfo.hasAttachedValue && (shortInfo.tailChar === 'f' || (isPatternFlagTool && shortInfo.tailChar === 'e'))) { patternSuppliedByFlag = true; continue; }
+      const tailFlag = shortInfo.shortPrefix.length === 2 ? a : (shortInfo.tailChar.length > 0 ? `-${shortInfo.tailChar}` : '');
+      const isPatternValue = (valueFlags !== undefined && (valueFlags.has(a) || (shortInfo.takesSeparateValue && tailFlag.length > 0 && valueFlags.has(tailFlag)))) || (base === 'rg' && shortInfo.takesSeparateValue && RG_PATTERN_SHORT_TAIL_CHARS.has(shortInfo.tailChar));
+      if (isPatternValue && i + 1 < args.length) { (exempt ??= new Set()).add(i + 1); i += 1; continue; }
+      if (shortInfo.takesSeparateValue && i + 1 < args.length) { if (inferPattern && (a === '-f' || a === '--file' || a === '--from-file' || shortInfo.tailChar === 'f')) patternSuppliedByFlag = true; i += 1; continue; }
+      if (inferPattern && base === 'rg' && a === '--files') { patternSuppliedByFlag = true; continue; }
+      if (a.startsWith('-')) continue;
     }
-    if (isJq && JQ_ONE_VALUE_EXEMPT_FLAGS.has(a)) {
-      exempt ??= new Set();
-      if (i + 1 < args.length) exempt.add(i + 1);
-      i += 2;
-      continue;
-    }
-    const shortInfo = inspectCombinedShortFlag(base, a, toolValueFlags);
-    const tailFlag = shortInfo.shortPrefix.length === 2 ? a : (shortInfo.tailChar.length > 0 ? `-${shortInfo.tailChar}` : '');
-    const isPatternValue = (valueFlags !== undefined && (valueFlags.has(a) || (shortInfo.takesSeparateValue && tailFlag.length > 0 && valueFlags.has(tailFlag))))
-      || (base === 'rg' && shortInfo.takesSeparateValue && RG_PATTERN_SHORT_TAIL_CHARS.has(shortInfo.tailChar));
-    if (isPatternValue && i + 1 < args.length) {
-      exempt ??= new Set();
-      exempt.add(i + 1);
-      i += 1;
-    } else if (shortInfo.takesSeparateValue && i + 1 < args.length) {
-      i += 1;
-    }
+    if (inferPattern && !patternSuppliedByFlag && !foundPattern) { foundPattern = true; (exempt ??= new Set()).add(i); }
+    if (seenDoubleDash) break;
   }
   return exempt ?? EMPTY_INDEX_SET;
 }
@@ -350,31 +357,14 @@ function findEmbeddedShellInlineIdx(cmdBase: string, args: readonly string[]): n
   return -1;
 }
 
-function wrapTildeScriptArgs(
-  wslCmd: string,
-  wslArgs: readonly string[],
-  payload: ExecPayload,
-  tempScriptPath: string | null,
-): string[] {
-  const tildeScriptPath = payload.type === 'script' && tempScriptPath === null && payload.scriptPath.startsWith('~/')
-    ? payload.scriptPath
-    : undefined;
+function wrapTildeScriptArgs(wslCmd: string, wslArgs: readonly string[], payload: ExecPayload, tempScriptPath: string | null): string[] {
+  const tildeScriptPath = payload.type === 'script' && tempScriptPath === null && payload.scriptPath.startsWith('~/') ? payload.scriptPath : undefined;
   const tildeScriptIdx = tildeScriptPath !== undefined ? wslArgs.indexOf(tildeScriptPath) : -1;
   if (tildeScriptPath === undefined || tildeScriptIdx === -1) return [wslCmd, ...wslArgs];
-  if (tildeScriptIdx === 0) {
-    return ['sh', '-c', 'c="$1"; s="$HOME/$2"; shift 2; exec "$c" "$s" "$@"', '_', wslCmd, tildeScriptPath.slice(2), ...wslArgs.slice(1)];
-  }
+  if (tildeScriptIdx === 0) return ['sh', '-c', 'c="$1"; s="$HOME/$2"; shift 2; exec "$c" "$s" "$@"', '_', wslCmd, tildeScriptPath.slice(2), ...wslArgs.slice(1)];
   return [
-    'sh',
-    '-c',
-    'n="$1"; m="$2"; s="$HOME/$3"; shift 3; while [ "$n" -gt 0 ]; do set -- "$@" "$1"; shift; n=$((n - 1)); done; set -- "$@" "$s"; while [ "$m" -gt 0 ]; do set -- "$@" "$1"; shift; m=$((m - 1)); done; exec "$@"',
-    '_',
-    String(tildeScriptIdx + 1),
-    String(wslArgs.length - tildeScriptIdx - 1),
-    tildeScriptPath.slice(2),
-    wslCmd,
-    ...wslArgs.slice(0, tildeScriptIdx),
-    ...wslArgs.slice(tildeScriptIdx + 1),
+    'sh', '-c', 'n="$1"; m="$2"; s="$HOME/$3"; shift 3; while [ "$n" -gt 0 ]; do set -- "$@" "$1"; shift; n=$((n - 1)); done; set -- "$@" "$s"; while [ "$m" -gt 0 ]; do set -- "$@" "$1"; shift; m=$((m - 1)); done; exec "$@"',
+    '_', String(tildeScriptIdx + 1), String(wslArgs.length - tildeScriptIdx - 1), tildeScriptPath.slice(2), wslCmd, ...wslArgs.slice(0, tildeScriptIdx), ...wslArgs.slice(tildeScriptIdx + 1),
   ];
 }
 
@@ -399,7 +389,6 @@ export function wrapFinalWslCommand(
   const wslCwd = isTildePrefix
     ? '~'
     : (isPosixInternalCwd ? (trimmedPayloadCwd ?? cwd) : convertToWslPath(trimmedPayloadCwd !== undefined && trimmedPayloadCwd.length > 0 ? (trimmedPayloadCwd === cwd && path.isAbsolute(cwd) ? cwd : path.resolve(cwd, trimmedPayloadCwd)) : cwd));
-  const wslEnvArgs = buildWslEnvArgs(payload.env, envOverrides);
   let wslArgs = args;
   const inlineScriptIdx = findWslShellInlineScriptIndex(cmd, args);
   let hasConvertibleArg = false;
@@ -439,11 +428,11 @@ export function wrapFinalWslCommand(
 
   const isTildeScript = payload.type === 'script' && tempScriptPath === null && payload.scriptPath.startsWith('~/');
   const innerArgs = isTildeScript ? wrapTildeScriptArgs(wslCmd, wslArgs, payload, tempScriptPath) : null;
-  if (!isTildeSubdir && innerArgs === null) {
-    return { cmd: 'wsl.exe', args: ['--cd', wslCwd, '-e', 'env', ...wslEnvArgs, wslCmd, ...wslArgs] };
-  }
-  const head = isTildeSubdir
+  const finalArgs: string[] = isTildeSubdir
     ? ['--cd', wslCwd, '-e', 'sh', '-c', 'cd -- "$1" && shift && exec "$@"', '_', tildeSubdirRel, 'env']
     : ['--cd', wslCwd, '-e', 'env'];
-  return { cmd: 'wsl.exe', args: innerArgs !== null ? [...head, ...wslEnvArgs, ...innerArgs] : [...head, ...wslEnvArgs, wslCmd, ...wslArgs] };
+  appendWslEnvArgs(finalArgs, payload.env, envOverrides);
+  if (innerArgs !== null) finalArgs.push(...innerArgs);
+  else finalArgs.push(wslCmd, ...wslArgs);
+  return { cmd: 'wsl.exe', args: finalArgs };
 }

@@ -220,6 +220,17 @@ export function isAsciiWs(code: number): boolean {
   return code === 32 || code === 9 || code === 10 || code === 13 || code === 11 || code === 12;
 }
 
+const NON_SUBSHELL_STOP_SET: ReadonlySet<string> = new Set(['docker', 'docker-compose', 'bash', 'sh', 'zsh', 'ash', 'dash', 'pwsh', 'powershell']);
+
+function isStopCommandToken(tok: string): boolean {
+  if (ENV_ASSIGN_RE.test(tok) || SHELL_BODY_WRAPPERS.has(wrapperBase(tok))) return false;
+  const clean = tok.replace(/^['"]|['"]$/g, '');
+  const slash = clean.lastIndexOf('/');
+  const bslash = clean.lastIndexOf('\\');
+  const tail = clean.slice(Math.max(slash, bslash) + 1).toLowerCase().replace(/\.exe$/, '');
+  return !NON_SUBSHELL_STOP_SET.has(tail);
+}
+
 export function appendSegmentChunk(
   chunk: string,
   tokens: string[],
@@ -243,33 +254,25 @@ export function appendSegmentChunk(
     }
     return { endsWithWs, active: false, cmdIdx: -1 };
   }
-  let pos = 0;
-  let needJoin = !prevEndsWithWs && tokens.length > 0;
+  let pos = 0, needJoin = !prevEndsWithWs && tokens.length > 0, checkedFirstCmd = tokens.length > 0;
   while (pos < chunk.length) {
     if (isAsciiWs(chunk.charCodeAt(pos))) {
-      endsWithWs = true;
-      needJoin = false;
+      endsWithWs = true; needJoin = false;
       while (pos < chunk.length && isAsciiWs(chunk.charCodeAt(pos))) pos++;
+      if (!checkedFirstCmd && tokens.length === 1) {
+        checkedFirstCmd = true;
+        if (isStopCommandToken(tokens[0] ?? '')) return { endsWithWs: isAsciiWs(chunk.charCodeAt(chunk.length - 1)), active: false, cmdIdx: 0 };
+      }
       continue;
     }
     const start = pos;
     while (pos < chunk.length && !isAsciiWs(chunk.charCodeAt(pos))) pos++;
     const word = chunk.slice(start, pos);
-    if (needJoin) tokens[tokens.length - 1] = `${tokens[tokens.length - 1] ?? ''}${word}`;
-    else tokens.push(word);
-    endsWithWs = false;
-    needJoin = false;
+    if (needJoin) tokens[tokens.length - 1] = `${tokens[tokens.length - 1] ?? ''}${word}`; else tokens.push(word);
+    endsWithWs = false; needJoin = false;
   }
   const cmdIdx = findUnwrappedBodyCmdIndex(tokens);
-  if (cmdIdx < tokens.length) {
-    const rawCmd = (tokens[cmdIdx] ?? '').replace(/^['"]|['"]$/g, '');
-    const slash = rawCmd.lastIndexOf('/');
-    const bslash = rawCmd.lastIndexOf('\\');
-    const tail = rawCmd.slice(Math.max(slash, bslash) + 1).toLowerCase().replace(/\.exe$/, '');
-    if (tail !== 'docker' && tail !== 'docker-compose' && tail !== 'bash' && tail !== 'sh' && tail !== 'zsh' && tail !== 'ash' && tail !== 'dash') {
-      return { endsWithWs, active: false, cmdIdx };
-    }
-  }
+  if (cmdIdx < tokens.length && isStopCommandToken(tokens[cmdIdx] ?? '')) return { endsWithWs, active: false, cmdIdx };
   return { endsWithWs, active: true, cmdIdx };
 }
 

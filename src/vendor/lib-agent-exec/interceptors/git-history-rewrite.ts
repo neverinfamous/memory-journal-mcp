@@ -108,9 +108,9 @@ function hasCustomGitTreeFlags(args: readonly string[], subIdx: number): boolean
 
 const NATIVE_GIT_DIFF_FLAGS: ReadonlySet<string> = new Set(['--cached', '--staged', '--quiet', '--exit-code', '--name-only', '--name-status']);
 
-function shouldLeaveNative(cmd: string, args: string[], subIdx: number, ctx: ExecutionContext, knownPath: (value: string) => boolean): boolean {
+function shouldLeaveNative(cmd: string, args: string[], subIdx: number, ctx: ExecutionContext, knownPath: (value: string) => boolean, preDdIdx?: number): boolean {
   if (ctx.payload.target === 'wsl2') return true;
-  const ddIdx = args.indexOf('--');
+  const ddIdx = preDdIdx !== undefined ? preDdIdx : args.indexOf('--');
   const startIdx = subIdx === -1 ? 0 : subIdx + 1;
   const scanEnd = ddIdx === -1 ? args.length : ddIdx;
   const checkDiffOrShow = cmd === 'show' || cmd === 'diff';
@@ -189,33 +189,58 @@ function findGitSubcommandIndex(args: readonly string[], cmd: string): number {
   return -1;
 }
 
-function applyHistoryLimit(ctx: ExecutionContext, args: string[], cmd: string, startIdx: number): void {
-  let limit = cmd === 'show' ? '1' : '10';
-  let hasExplicitLimit = false;
-  for (let i = startIdx; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === undefined || arg === '--') break;
-    if (!arg.startsWith('-')) continue;
-    if (arg === '-n' || arg === '--max-count') {
-      const next = args[i + 1];
-      if (next !== undefined && GIT_DIGITS_RE.test(next)) { limit = next; hasExplicitLimit = true; i += 1; }
-      continue;
-    }
-    if (VALUE_FLAG_SET.has(arg)) { i += 1; continue; }
-    const attached = GIT_N_ATTACHED_RE.exec(arg) ?? GIT_MAX_COUNT_EQ_RE.exec(arg) ?? GIT_SHORT_COUNT_RE.exec(arg);
-    if (attached?.[1] !== undefined) { limit = attached[1]; hasExplicitLimit = true; }
-  }
-  if (cmd !== 'diff' || hasExplicitLimit) ctx.args.push('--limit', limit);
+function parseAttachedHistoryLimit(arg: string): string | undefined {
+  if (arg.length < 2) return undefined;
+  const c1 = arg.charCodeAt(1);
+  if (c1 === 110) return GIT_N_ATTACHED_RE.exec(arg)?.[1];
+  if (c1 >= 48 && c1 <= 57) return GIT_SHORT_COUNT_RE.exec(arg)?.[1];
+  if (arg.startsWith('--max-count=')) return GIT_MAX_COUNT_EQ_RE.exec(arg)?.[1];
+  return undefined;
 }
 
-function applyPatchFlag(ctx: ExecutionContext, args: string[], startIdx = 0): void {
-  if (ctx.args.includes('--include-patch')) return;
+function processHistoryArgs(
+  ctx: ExecutionContext, args: string[], cmd: string, knownPath: (value: string) => boolean, startIdx: number,
+): { rangeArg?: string; pathArg?: string } {
+  let limit = cmd === 'show' ? '1' : '10';
+  let hasExplicitLimit = false;
+  let sawPatchFlag = ctx.args.includes('--include-patch');
+  const forwardedFlags: string[] = [];
+  let rangeArg: string | undefined;
+  let pathArg: string | undefined;
   for (let i = startIdx; i < args.length; i++) {
-    const a = args[i];
-    if (a === undefined || a === '--') break;
-    if (a === '-p' || a === '--patch') { ctx.args.push('--include-patch'); return; }
-    if (ANY_VALUE_FLAG_SET.has(a)) i += 1;
+    const arg = args[i];
+    if (arg === undefined) continue;
+    if (arg === '--') {
+      const remaining = args.slice(i + 1).filter((item) => item !== '--');
+      if (remaining.length > 0) pathArg = remaining.join(' ');
+      break;
+    }
+    if (arg.startsWith('-')) {
+      if (arg === '-n' || arg === '--max-count') {
+        const next = args[i + 1];
+        if (next !== undefined && GIT_DIGITS_RE.test(next)) { limit = next; hasExplicitLimit = true; }
+        i += 1;
+        continue;
+      }
+      if (arg === '-p' || arg === '--patch') { sawPatchFlag = true; continue; }
+      const consumed = consumePairedFlag(args, i, forwardedFlags);
+      if (consumed !== undefined) { i = consumed; continue; }
+      if (arg === '--first-parent' || arg === '--all' || arg === '--reverse') { forwardedFlags.push(arg); continue; }
+      if (VALUE_FLAG_SET.has(arg)) { i += 1; continue; }
+      const attached = parseAttachedHistoryLimit(arg);
+      if (attached !== undefined) { limit = attached; hasExplicitLimit = true; }
+      continue;
+    }
+    const kind = classifyPositional(arg, knownPath);
+    if (kind === 'range') {
+      if (rangeArg === undefined) rangeArg = arg;
+      else if (cmd === 'diff' && !rangeArg.includes('..') && !arg.includes('..')) rangeArg = `${rangeArg}..${arg}`;
+    } else if (kind === 'path') pathArg = arg;
   }
+  if (cmd !== 'diff' || hasExplicitLimit) ctx.args.push('--limit', limit);
+  if (sawPatchFlag && !ctx.args.includes('--include-patch')) ctx.args.push('--include-patch');
+  if (forwardedFlags.length > 0) ctx.args.push(...forwardedFlags);
+  return { ...(rangeArg !== undefined ? { rangeArg } : {}), ...(pathArg !== undefined ? { pathArg } : {}) };
 }
 
 const PAIRED_FLAG_BY_NAME: ReadonlyMap<string, FlagRule> = new Map(
@@ -267,35 +292,6 @@ function classifyPositional(arg: string, knownPath: (value: string) => boolean):
   if (REL_DOTDOT_PATH_RE.test(arg) || DOTS_ONLY_RE.test(arg)) return 'path';
   if (arg.includes('..')) return 'range';
   return knownPath(arg) ? 'path' : 'range';
-}
-
-function forwardHistoryArgs(
-  ctx: ExecutionContext, args: string[], cmd: string, knownPath: (value: string) => boolean, startIdx: number,
-): { rangeArg?: string; pathArg?: string } {
-  let rangeArg: string | undefined;
-  let pathArg: string | undefined;
-  for (let i = startIdx; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === undefined) continue;
-    if (arg === '--') {
-      const remaining = args.slice(i + 1).filter((item) => item !== '--');
-      if (remaining.length > 0) pathArg = remaining.join(' ');
-      break;
-    }
-    const consumed = consumePairedFlag(args, i, ctx.args);
-    if (consumed !== undefined) { i = consumed; continue; }
-    if (arg === '--first-parent' || arg === '--all' || arg === '--reverse') { ctx.args.push(arg); continue; }
-    if (VALUE_FLAG_SET.has(arg)) { i += 1; continue; }
-    const kind = classifyPositional(arg, knownPath);
-    if (kind === 'range') {
-      if (rangeArg === undefined) rangeArg = arg;
-      else if (cmd === 'diff' && !rangeArg.includes('..') && !arg.includes('..')) rangeArg = `${rangeArg}..${arg}`;
-    } else if (kind === 'path') pathArg = arg;
-  }
-  return {
-    ...(rangeArg !== undefined ? { rangeArg } : {}),
-    ...(pathArg !== undefined ? { pathArg } : {}),
-  };
 }
 
 function batchProbeGitRefs(candidates: readonly string[], probeCwd: string | undefined): Map<string, boolean> {
@@ -361,8 +357,8 @@ function injectDiffPathSeparator(
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Auto-injecting '--' before file path in 'git ${cmd}' to prevent ambiguous argument error... (Frictionless Recovery)`);
 }
 
-function collectPrewarmHistoryCandidates(cmd: string, args: readonly string[], subIdx: number): string[] {
-  const ddIdx = args.indexOf('--');
+function collectPrewarmHistoryCandidates(cmd: string, args: readonly string[], subIdx: number, preDdIdx?: number): string[] {
+  const ddIdx = preDdIdx !== undefined ? preDdIdx : args.indexOf('--');
   const startIdx = subIdx === -1 ? 0 : subIdx + 1;
   const scanEnd = ddIdx === -1 ? args.length : ddIdx;
   if (ddIdx !== -1 && args.length - (ddIdx + 1) > 1) return [];
@@ -392,7 +388,8 @@ export function rewriteGitInspection(
   if (cmd === 'diff' && args.includes('--no-index')) return;
   const subcmdIdx = preSubcmdIdx !== undefined && preSubcmdIdx !== -1 ? preSubcmdIdx : findGitSubcommandIndex(args, cmd);
   if (hasCustomGitTreeFlags(args, subcmdIdx)) return;
-  if (ctx.payload.target === 'wsl2' && ((cmd !== 'diff' && cmd !== 'show') || args.includes('--'))) return;
+  const ddIdx = args.indexOf('--');
+  if (ctx.payload.target === 'wsl2' && ((cmd !== 'diff' && cmd !== 'show') || ddIdx !== -1)) return;
   const cwd = ctx.payload.cwd || ctx.cwd || process.cwd();
   let probeCwdChecked = false;
   let probeCwdVal: string | undefined;
@@ -417,24 +414,32 @@ export function rewriteGitInspection(
       const p2 = path.resolve(cwd, argStr);
       if (p2 !== p1 && fs.existsSync(p2)) { knownPathCache.set(argStr, true); continue; }
       if (SEMVER_TAG_RE.test(argStr) || REMOTE_OR_REF_PREFIX_RE.test(argStr)) { knownPathCache.set(argStr, false); continue; }
-      if ((argStr.includes('/') || argStr.includes('\\') || argStr.includes('.')) && !argStr.startsWith('-') && !argStr.includes('\\')) needRefProbe.push(argStr);
+      if (argStr.includes('/') || argStr.includes('\\') || argStr.includes('.')) {
+        if (argStr.startsWith('-') || argStr.includes('\\')) knownPathCache.set(argStr, true);
+        else needRefProbe.push(argStr);
+      } else {
+        knownPathCache.set(argStr, EXTENSIONLESS_REPO_DOC_RE.test(argStr));
+      }
     }
-    if (needRefProbe.length >= 2) for (const [argStr, isRef] of batchProbeGitRefs(needRefProbe, getProbeCwd())) knownPathCache.set(argStr, !isRef);
+    if (needRefProbe.length === 1) {
+      const single = needRefProbe[0];
+      if (single !== undefined) knownPathCache.set(single, !resolvesAsGitRef(single, getProbeCwd()));
+    } else if (needRefProbe.length >= 2) {
+      for (const [argStr, isRef] of batchProbeGitRefs(needRefProbe, getProbeCwd())) knownPathCache.set(argStr, !isRef);
+    }
   };
   if (ctx.payload.target !== 'wsl2' && HISTORY_RANGE_CMD_SET.has(cmd)) {
-    const candidates = collectPrewarmHistoryCandidates(cmd, args, subcmdIdx);
+    const candidates = collectPrewarmHistoryCandidates(cmd, args, subcmdIdx, ddIdx);
     if (candidates.length >= 2) prewarmKnownPaths(candidates);
   }
-  if (shouldLeaveNative(cmd, args, subcmdIdx, ctx, knownPath)) { injectDiffPathSeparator(ctx, cmd, knownPath, subcmdIdx, prewarmKnownPaths); return; }
+  if (shouldLeaveNative(cmd, args, subcmdIdx, ctx, knownPath, ddIdx)) { injectDiffPathSeparator(ctx, cmd, knownPath, subcmdIdx, prewarmKnownPaths); return; }
   const scriptCandidate = resolveHistoryScript(targetCwd, rawCwd, cwd);
   if (scriptCandidate === null) { injectDiffPathSeparator(ctx, cmd, knownPath, subcmdIdx, prewarmKnownPaths); return; }
   if (process.platform === 'win32') ctx.payload.target = 'windows';
   if (cmd === 'status') { rewriteStatus(ctx, scriptCandidate, targetCwd, explicitCwd); return; }
   seedHistoryArgs(ctx, cmd, scriptCandidate, targetCwd, explicitCwd);
   const startIdx = subcmdIdx !== -1 ? subcmdIdx + 1 : 0;
-  applyHistoryLimit(ctx, args, cmd, startIdx);
-  applyPatchFlag(ctx, args, startIdx);
-  const forwarded = forwardHistoryArgs(ctx, args, cmd, knownPath, startIdx);
+  const forwarded = processHistoryArgs(ctx, args, cmd, knownPath, startIdx);
   if (cmd === 'diff' && forwarded.rangeArg === undefined) ctx.args.push('--uncommitted');
   if (forwarded.rangeArg !== undefined) ctx.args.push('--range', forwarded.rangeArg);
   if (forwarded.pathArg !== undefined) ctx.args.push('--path', forwarded.pathArg);

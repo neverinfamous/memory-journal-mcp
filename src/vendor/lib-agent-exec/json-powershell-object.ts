@@ -215,8 +215,13 @@ function coerceScalar(cleanVal: string): unknown {
   if (cleanVal === 'true') return true;
   if (cleanVal === 'false') return false;
   if (cleanVal === 'null') return null;
-  const num = Number(cleanVal);
-  if (cleanVal.trim() !== '' && Number.isFinite(num)) return num;
+  if (cleanVal.length > 0) {
+    const first = cleanVal.charCodeAt(0);
+    if ((first >= 48 && first <= 57) || first === 45 || first === 43 || first === 46 || first === 32 || first === 9) {
+      const num = Number(cleanVal);
+      if (cleanVal.trim() !== '' && Number.isFinite(num)) return num;
+    }
+  }
   return cleanVal;
 }
 

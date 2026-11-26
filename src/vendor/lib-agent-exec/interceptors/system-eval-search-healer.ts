@@ -247,6 +247,7 @@ function stepRgExtendedRewrite(
 }
 
 function rewriteRgExtendedFlag(segment: string, tokens: readonly string[], banners: string[]): { segment: string; tokens: readonly string[] } {
+  if (!segment.includes('E')) return { segment, tokens };
   let currentSegment = segment;
   let currentTokens = tokens;
   let strippedAny = false;

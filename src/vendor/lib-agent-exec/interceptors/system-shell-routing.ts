@@ -122,6 +122,48 @@ function detectShellToolAlias(scriptContent: string): string | undefined {
   return undefined;
 }
 
+interface EvalCodeFlags {
+  code: string;
+  isShell?: boolean;
+  isJs?: boolean;
+  isPy?: boolean;
+  isPwsh?: boolean;
+}
+const EVAL_CODE_FLAGS_BY_PAYLOAD = new WeakMap<ExecPayload, EvalCodeFlags>();
+
+function getEvalCodeFlagsSlot(payload: ExecPayload, code: string): EvalCodeFlags {
+  let slot = EVAL_CODE_FLAGS_BY_PAYLOAD.get(payload);
+  if (slot === undefined || slot.code !== code) {
+    slot = { code };
+    EVAL_CODE_FLAGS_BY_PAYLOAD.set(payload, slot);
+  }
+  return slot;
+}
+
+export function isCachedShellCommandScript(payload: ExecPayload, code: string): boolean {
+  const slot = getEvalCodeFlagsSlot(payload, code);
+  return (slot.isShell ??= isShellCommandScript(code));
+}
+
+export function isCachedJsOrTsCode(
+  payload: ExecPayload,
+  code: string,
+  precomputedSpans?: Parameters<typeof isJavaScriptOrTypeScriptCode>[1],
+): boolean {
+  const slot = getEvalCodeFlagsSlot(payload, code);
+  return (slot.isJs ??= isJavaScriptOrTypeScriptCode(code, precomputedSpans));
+}
+
+export function isCachedPythonCode(payload: ExecPayload, code: string): boolean {
+  const slot = getEvalCodeFlagsSlot(payload, code);
+  return (slot.isPy ??= isPythonCode(code));
+}
+
+export function isCachedPowerShellCode(payload: ExecPayload, code: string): boolean {
+  const slot = getEvalCodeFlagsSlot(payload, code);
+  return (slot.isPwsh ??= isPowerShellCode(code));
+}
+
 interface ShellPayloadClassification {
   isShell: boolean;
   precomputedIsShellScript?: boolean;
@@ -134,11 +176,11 @@ function classifyShellPayload(payload: ExecPayload): ShellPayloadClassification 
     if (payload.interpreter !== undefined && payload.interpreter.length > 0) {
       return { isShell: SHELL_INTERPRETER_SET.has(payload.interpreter.toLowerCase()) };
     }
-    const isShellCmd = isShellCommandScript(payload.code);
-    if ((!isShellCmd && isJavaScriptOrTypeScriptCode(payload.code)) || isPythonCode(payload.code)) {
+    const isShellCmd = isCachedShellCommandScript(payload, payload.code);
+    if ((!isShellCmd && isCachedJsOrTsCode(payload, payload.code)) || isCachedPythonCode(payload, payload.code)) {
       return { isShell: false };
     }
-    const isPwsh = isPowerShellCode(payload.code);
+    const isPwsh = isCachedPowerShellCode(payload, payload.code);
     if (isShellCmd || isPwsh) {
       return { isShell: true, precomputedIsShellScript: isShellCmd, precomputedIsPwsh: isPwsh };
     }
@@ -160,7 +202,7 @@ function routeShellToolAliases(payload: ExecPayload, baseCwd?: string): void {
   if (!classification.isShell) return;
   const scriptContent = readShellScriptContent(payload, baseCwd);
   // [INTENT]: PowerShell cmdlets stay on Windows pwsh rather than routing to WSL2.
-  const isPwsh = classification.precomputedIsPwsh ?? isPowerShellCode(scriptContent);
+  const isPwsh = classification.precomputedIsPwsh ?? isCachedPowerShellCode(payload, scriptContent);
   if (isPwsh) {
     const interpLower = payload.interpreter?.toLowerCase();
     const shouldSwitchToPwsh = interpLower === undefined || interpLower.length === 0 || interpLower === 'bash' || interpLower === 'sh';

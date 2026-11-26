@@ -53,7 +53,7 @@ export function redactTelemetryText(value: string): string {
     redacted = redacted.replace(BEARER_RE, '$1 [REDACTED]');
   }
   const hasDashFlag = redacted.includes('--');
-  const hasSecretWord = (hasSep || hasDashFlag) && SECRET_WORD_FAST_RE.test(redacted);
+  const hasSecretWord = (hasSep || (hasDashFlag && hasWs)) && SECRET_WORD_FAST_RE.test(redacted);
   if (hasSep && hasSecretWord) {
     redacted = redacted.replace(TELEMETRY_SECRET_RE, replaceSecretMatch);
   }
@@ -128,7 +128,7 @@ export function redactPayloadForLog(
         break;
       }
       keyCount += 1;
-      const v: unknown = Object.getOwnPropertyDescriptor(value, k)?.value;
+      const v: unknown = Reflect.get(value, k);
       out[k] = SECRET_FIELD_RE.test(k) && v !== null && v !== undefined && v !== ''
         ? '[REDACTED]'
         : redactPayloadForLog(v, depth + 1, seen, nodeBudget);

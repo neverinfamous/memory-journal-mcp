@@ -1,6 +1,5 @@
 // @ts-nocheck
 import path from 'node:path';
-import { isJavaScriptOrTypeScriptCode, isPythonCode, isShellCommandScript } from '../eval-healer.js';
 import { buildNonCodeSpans } from '../quote-spans.js';
 import { absorbsNextDockerShortValue, DOCKER_VALUE_FLAGS } from './docker-tty-repl-guard.js';
 import {
@@ -11,7 +10,7 @@ import {
   isSudoInteractiveFlag, matchInteractiveFlagInBody, parseEnvSplitShortFlag, parseSuCommandShortFlag, wrapperBase,
 } from './repl-tui-constants.js';
 import { findPosixShellCAndBody, isPwshCommandFlag } from './system-command-context.js';
-import { readCachedScriptFile } from './system-shell-routing.js';
+import { isCachedJsOrTsCode, isCachedPythonCode, isCachedShellCommandScript, readCachedScriptFile } from './system-shell-routing.js';
 import type { ExecutionContext } from './types.js';
 import { AGENT_EXEC_README_URL } from './utils.js';
 
@@ -170,7 +169,7 @@ function isNonShellCodeBody(
     if (SHELL_INTERPRETER_SET.has(baseInterp)) return false;
     if (payload.type === 'script' && SHELL_SCRIPT_EXTS.has(scriptExt)) return false;
   }
-  return !isShellCommandScript(rawBody) && (isJavaScriptOrTypeScriptCode(rawBody, precomputedSpans) || isPythonCode(rawBody));
+  return !isCachedShellCommandScript(payload, rawBody) && (isCachedJsOrTsCode(payload, rawBody, precomputedSpans) || isCachedPythonCode(payload, rawBody));
 }
 
 function unwrapBalancedOuterQuotes(text: string): string {

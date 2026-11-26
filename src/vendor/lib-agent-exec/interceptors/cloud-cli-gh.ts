@@ -205,10 +205,11 @@ export function normalizeGhJsonAndJqArgs(
   args: string[],
   onSync?: () => void,
   precomputedPosArgs?: readonly string[],
+  preDdIdx?: number,
 ): { spliced: boolean; sawJson: boolean } {
   const posArgs = precomputedPosArgs ?? collectCliSubcommands(args, GH_VALUE_FLAGS);
   const isSearchCmd = posArgs[0] === 'search';
-  const ddIdx = args.indexOf('--');
+  const ddIdx = preDdIdx !== undefined ? preDdIdx : args.indexOf('--');
   let limit = ddIdx === -1 ? args.length : ddIdx;
   let splicedTokens = false;
   let sawJson = false;
@@ -438,9 +439,9 @@ function handleGhReadJsonGuards(
   }
 }
 
-export function handleGhCommandGuards(args: string[], posArgs: string[], stdin: string | undefined, onSync?: () => void, preSawJson?: boolean): void {
+export function handleGhCommandGuards(args: string[], posArgs: string[], stdin: string | undefined, onSync?: () => void, preSawJson?: boolean, preDdIdx?: number): void {
   const [subCmd1, subCmd2] = posArgs;
-  const preArgs = preDashArgs(args);
+  const preArgs = preDdIdx !== undefined ? (preDdIdx === -1 ? args : args.slice(0, preDdIdx)) : preDashArgs(args);
   const hasFlagWithPrefix = (flags: ReadonlySet<string>): boolean => hasGhSubcmdFlag(preArgs, flags, true, posArgs);
   if (handleGhPrAndRepoCreateGuards(subCmd1, subCmd2, preArgs, posArgs, hasFlagWithPrefix)) return;
   if (handleGhReleaseRepoSecretGuards(subCmd1, subCmd2, preArgs, posArgs, stdin, hasFlagWithPrefix)) return;

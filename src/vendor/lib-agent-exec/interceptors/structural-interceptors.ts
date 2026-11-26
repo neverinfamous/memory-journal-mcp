@@ -410,10 +410,10 @@ const STRUCTURAL_STDIN_AND_ROUTE_CANDIDATES: ReadonlySet<string> = new Set([
 ]);
 
 function guardStdinAndRoutingTools(ctx: ExecutionContext, derived: StructuralDerived): void {
-  const { cmd, cmdBasename, originalCmd, args, isCommand, positionalArgs, hasStdin } = derived;
+  const { cmd, cmdBasename, originalCmd, args, isCommand, hasStdin } = derived;
   const origBaseLower = originalCmd.endsWith('.exe') ? originalCmd.slice(0, -4) : originalCmd;
   if (!STRUCTURAL_STDIN_AND_ROUTE_CANDIDATES.has(cmd) && !STRUCTURAL_STDIN_AND_ROUTE_CANDIDATES.has(originalCmd) && !STRUCTURAL_STDIN_AND_ROUTE_CANDIDATES.has(origBaseLower)) return;
-  if (isCommand && !hasStdin && STRUCTURAL_STDIN_TOOLS_SET.has(cmd) && positionalArgs.length === 0) {
+  if (isCommand && !hasStdin && STRUCTURAL_STDIN_TOOLS_SET.has(cmd) && derived.positionalArgs.length === 0) {
     if (hasPreDoubleDashHelpOrVersion(args, cmd)) return;
     const ddIdx = (cmd === 'gpg' || cmd === 'gpg.exe') ? args.indexOf('--') : -1;
     if ((cmd === 'gpg' || cmd === 'gpg.exe') && (ddIdx === -1 ? args : args.slice(0, ddIdx)).some(a => GPG_NON_STDIN_FLAGS.has(a))) return;
@@ -423,11 +423,12 @@ function guardStdinAndRoutingTools(ctx: ExecutionContext, derived: StructuralDer
     if (!hasPreDoubleDashHelpOrVersion(args, cmd) && !hasXargsArgFile(args)) exitBlockedStructural(`'xargs' reads from stdin, but no stdin payload was provided. It will hang indefinitely.`);
     return;
   }
-  if (isCommand && !hasStdin && STRUCTURAL_AWK_SED_JQ_SET.has(cmd) && positionalArgs.length <= 1) {
-    if (!isAwkSedJqSafeWithoutMorePositionals(cmd, args, positionalArgs)) exitBlockedStructural(`'${cmd.replace(/\.exe$/, '')}' called without file arguments and no stdin. It will hang indefinitely.`);
+  if (isCommand && !hasStdin && STRUCTURAL_AWK_SED_JQ_SET.has(cmd)) {
+    const posArgs = derived.positionalArgs;
+    if (posArgs.length <= 1 && !isAwkSedJqSafeWithoutMorePositionals(cmd, args, posArgs)) exitBlockedStructural(`'${cmd.replace(/\.exe$/, '')}' called without file arguments and no stdin. It will hang indefinitely.`);
     return;
   }
-  if (isCommand && !hasStdin && STRUCTURAL_GREP_SET.has(cmd) && !hasPreDoubleDashHelpOrVersion(ctx.args) && isGrepMissingInputTarget(ctx.args, positionalArgs)) {
+  if (isCommand && !hasStdin && STRUCTURAL_GREP_SET.has(cmd) && !hasPreDoubleDashHelpOrVersion(ctx.args) && isGrepMissingInputTarget(ctx.args, derived.positionalArgs)) {
     console.error(`\n   💡 AGENT HINT: '${cmd.replace(/\.exe$/, '')}' called without file arguments and no recursive flag. It will hang indefinitely.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or use grep_search.\x1b[0m`);
     process.exit(1);
   }

@@ -270,12 +270,13 @@ function pruneNonExistentMultiTargets(
   hasPatternFlag: boolean,
   hasFiles: boolean,
   positionalCount: number,
-  kindCache: Map<string, 'dir' | 'file' | 'none'>,
+  getKindCache: () => Map<string, 'dir' | 'file' | 'none'>,
 ): void {
   if (ctx.payload.target === 'wsl2' || (hasHelpOrVersion && !hasFiles)) return;
   const targetCount = (hasPatternFlag || hasFiles) ? positionalCount : Math.max(0, positionalCount - 1);
   if (targetCount < 2) return;
   const hostCwd = resolveRgHostCwd(ctx);
+  const kindCache = getKindCache();
   if (hostCwd === null || statPathKindOnDisk(hostCwd, undefined, kindCache) === 'none') return;
   const posIndices = getPositionalArgIndices('rg', ctx.args);
   const targetIndices = (hasPatternFlag || hasFiles) ? posIndices : posIndices.slice(1);
@@ -306,9 +307,10 @@ function pruneNonExistentMultiTargets(
 export function handleRipgrepInterception(ctx: ExecutionContext, hasStdin: boolean): void {
   const unbundledFlags = normalizeRipgrepInvocation(ctx);
   const flags = readRipgrepSearchFlags(ctx);
-  const kindCache = new Map<string, 'dir' | 'file' | 'none'>();
+  let kindCache: Map<string, 'dir' | 'file' | 'none'> | undefined;
+  const getKindCache = (): Map<string, 'dir' | 'file' | 'none'> => (kindCache ??= new Map<string, 'dir' | 'file' | 'none'>());
   const shapeState = { mutated: false };
-  const hasHelpOrVersion = healRipgrepPatternShape(ctx, hasStdin, flags, kindCache, shapeState);
+  const hasHelpOrVersion = healRipgrepPatternShape(ctx, hasStdin, flags, getKindCache, shapeState);
   const postShapeFlags = shapeState.mutated ? readRipgrepSearchFlags(ctx) : flags;
   const pcreShifted = healRipgrepPcre2Lookarounds(ctx, postShapeFlags.hasPatternFlag, postShapeFlags.hasFiles, hasHelpOrVersion, postShapeFlags.patternIdx);
   const routePatternIdx = pcreShifted && postShapeFlags.patternIdx !== -1 ? postShapeFlags.patternIdx + 1 : postShapeFlags.patternIdx;
@@ -316,7 +318,7 @@ export function handleRipgrepInterception(ctx: ExecutionContext, hasStdin: boole
   const preRouteLen = ctx.args.length;
   preferNativeOrWslRipgrep(ctx, routePatternIdx);
   const prePruneLen = ctx.args.length;
-  pruneNonExistentMultiTargets(ctx, hasHelpOrVersion, postShapeFlags.hasPatternFlag, postShapeFlags.hasFiles, postShapeFlags.positionalArgs.length, kindCache);
+  pruneNonExistentMultiTargets(ctx, hasHelpOrVersion, postShapeFlags.hasPatternFlag, postShapeFlags.hasFiles, postShapeFlags.positionalArgs.length, getKindCache);
   const reusedPostShape = ctx.args === preRouteArgs && ctx.args.length === preRouteLen && ctx.args.length === prePruneLen;
   const updatedFlags = reusedPostShape ? postShapeFlags : readRipgrepSearchFlags(ctx);
   const finalPatternIdx = reusedPostShape ? routePatternIdx : updatedFlags.patternIdx;

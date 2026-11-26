@@ -16,7 +16,7 @@ const SKIP_STAGED_DEL_SHORT_RE = /^-[nvfipeuANU]*[nipe][nvfipeuANU]*$/;
  */
 export function syncGitPayloadArgs(ctx: ExecutionContext): void {
   if ('args' in ctx.payload && Array.isArray(ctx.payload.args)) {
-    ctx.payload.args = [...ctx.args];
+    ctx.payload.args = ctx.args;
   }
 }
 

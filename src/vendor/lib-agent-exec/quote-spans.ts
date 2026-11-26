@@ -134,13 +134,24 @@ function closeTemplateLiteral(source: string, index: number, options: NonCodeSpa
   return i;
 }
 
+const SPAN_DELIM_WITH_HASH_RE = /['"`#/]/g;
+const SPAN_DELIM_NO_HASH_RE = /['"`/]/g;
+const SPAN_QUOTES_ONLY_RE = /['"`]/g;
+
 /** [INTENT]: Quote, regex-literal, and comment spans so healers do not rewrite non-code or literal contents. */
 export function buildNonCodeSpans(source: string, options: NonCodeSpanOptions = {}): Span[] {
   const { includeHashComments = false, includeSlashComments = true, includeRegexLiterals = true } = options;
   const spans: Span[] = [];
   let index = 0;
   let failedRegexEolOffset = -1;
+  const delimRe = includeHashComments
+    ? SPAN_DELIM_WITH_HASH_RE
+    : ((includeSlashComments || includeRegexLiterals) ? SPAN_DELIM_NO_HASH_RE : SPAN_QUOTES_ONLY_RE);
   while (index < source.length) {
+    delimRe.lastIndex = index;
+    const delimMatch = delimRe.exec(source);
+    if (delimMatch === null) break;
+    index = delimMatch.index;
     const ch = source[index];
     if (includeSlashComments && ch === '/' && source[index + 1] === '/') {
       const start = index;
@@ -303,6 +314,12 @@ function skipBacktickEnd(code: string, start: number, state: CodeScanState): num
 
 // [INTENT]: Shared single-character string/comment/regex/template-expr scanner so nested heuristics skip literals and comments.
 export function stepCodeScanState(code: string, i: number, state: CodeScanState): number | null {
+  if (!state.inBlockComment && !state.inBacktick && !state.inLineComment && !state.inRegex && !state.inSingle && !state.inDouble) {
+    const c = code.charCodeAt(i);
+    if (c !== 47 && c !== 39 && c !== 34 && c !== 96 && (state.templateExprDepths.length === 0 || (c !== 123 && c !== 125))) {
+      return null;
+    }
+  }
   const ch = code[i];
   const next = code[i + 1];
   if (state.inLineComment) {
