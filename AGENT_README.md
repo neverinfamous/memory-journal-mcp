@@ -75,8 +75,8 @@ The server supports strict data isolation using `workspace_id`.
 
 ### 4. Knowledge Graph Relationships & Parameter Healing
 
-- Tools creating entries (`create_entry`, `team_create_entry`, `batch_create_entries`, and `team_batch_create_entries`) accept a canonical `relationships: [{ targetId, relationType }]` array (and `create_entry` supports `auto_link: true` to auto-link up to 2 high-confidence `same-session`/`shared-anchor` entries when `relationships` is omitted).
-- Autonomous agents frequently supply top-level relationship fields (`evolves_from`, `references`, `implements`, `related_to`, `clarifies`, `response_to`, `blocked_by`, `resolved`, `resolves`, `caused`, `depends_on`, or their camelCase equivalents).
+- Tools creating entries (`create_entry`, `team_create_entry`, `batch_create_entries`, and `team_batch_create_entries`) accept a canonical `relationships: [{ targetId, relationType, description? }]` array (and `create_entry` supports `auto_link: true` to auto-link up to 2 high-confidence `same-session`/`shared-anchor` entries when `relationships` is omitted).
+- Autonomous agents frequently supply top-level relationship fields (`evolves_from`, `builds_on`, `references`, `implements`, `related_to`, `clarifies`, `response_to`, `blocked_by`, `resolved`, `resolves`, `caused`, `depends_on`, or their camelCase equivalents).
 - `healAgentHallucinations` autonomously intercepts and translates top-level relationship parameters into the canonical `relationships` structure and purges the top-level keys before strict Zod validation, ensuring zero friction across single and batch creation flows.
 
 ---

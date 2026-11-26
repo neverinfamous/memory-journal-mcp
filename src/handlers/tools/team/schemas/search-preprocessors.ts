@@ -101,6 +101,7 @@ export function normalizeTeamLinkRelationshipType(val: unknown): unknown {
     if (val === 'resolves') return 'resolved'
     if (val === 'relates_to') return 'references'
     if (val === 'depends_on') return 'blocked_by'
+    if (val === 'builds_on') return 'evolves_from'
     return val
 }
 

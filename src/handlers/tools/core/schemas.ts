@@ -77,11 +77,13 @@ export const CreateEntrySchema = z.preprocess(
                                 'caused',
                                 'relates_to',
                                 'depends_on',
+                                'builds_on',
                             ],
                             { error: relationshipTypeEnumError }
                         )
                         .optional()
                         .default('references'),
+                    description: z.string().max(2000).optional(),
                 }).strict()
             )
         ).max(100).optional(),
@@ -189,9 +191,10 @@ export const CreateEntrySchemaMcp = z.preprocess(
                 z.object({
                     targetId: relaxedNumber(),
                     relationType: z.string().optional().default('references'),
+                    description: z.string().max(2000).optional(),
                 })
             )
-        ).optional().describe('Optional array of `{ targetId, relationType }` links to previous entries. Canonical types: "evolves_from", "references", "implements", "clarifies", "response_to", "blocked_by", "resolved", "caused"'),
+        ).optional().describe('Optional array of `{ targetId, relationType, description? }` links to previous entries. Canonical types: "evolves_from", "references", "implements", "clarifies", "response_to", "blocked_by", "resolved", "caused"'),
     }).strict()
 )
 

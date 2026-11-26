@@ -8,7 +8,8 @@ import { logger } from '../../utils/logger.js'
 /** A relationship request as accepted by the create tools (after schema parsing). */
 interface RequestedRelationship {
     targetId: number
-    relationType: RelationshipType | 'resolves' | 'relates_to' | 'depends_on'
+    relationType: RelationshipType | 'resolves' | 'relates_to' | 'depends_on' | 'builds_on'
+    description?: string | undefined
 }
 
 /** Minimal adapter surface needed to create a relationship. */
@@ -36,6 +37,8 @@ function toCanonicalRelationType(relationType: RequestedRelationship['relationTy
             return 'references'
         case 'depends_on':
             return 'blocked_by'
+        case 'builds_on':
+            return 'evolves_from'
         case 'blocked_by':
         case 'caused':
         case 'clarifies':
@@ -114,7 +117,9 @@ export function linkRequestedRelationships(
             }
             const type = toCanonicalRelationType(rel.relationType)
             if (workspaceId !== undefined) {
-                db.linkEntries(entryId, rel.targetId, type, undefined, workspaceId)
+                db.linkEntries(entryId, rel.targetId, type, rel.description, workspaceId)
+            } else if (rel.description !== undefined) {
+                db.linkEntries(entryId, rel.targetId, type, rel.description)
             } else {
                 db.linkEntries(entryId, rel.targetId, type)
             }

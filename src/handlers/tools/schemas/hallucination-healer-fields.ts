@@ -182,6 +182,8 @@ export function healTitleAndAutoContext(obj: Record<string, unknown>): boolean {
 const RELATION_KEY_MAP: Record<string, string> = {
     evolves_from: 'evolves_from',
     evolvesFrom: 'evolves_from',
+    builds_on: 'evolves_from',
+    buildsOn: 'evolves_from',
     references: 'references',
     implements: 'implements',
     clarifies: 'clarifies',

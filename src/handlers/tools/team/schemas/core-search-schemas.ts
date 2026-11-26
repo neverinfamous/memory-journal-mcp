@@ -41,7 +41,7 @@ const WORKSPACE_DESC =
 const SORT_BY_DESC = 'Sort results by timestamp (default) or importance score'
 const TEAM_RELATION_TYPES = [
     'evolves_from', 'references', 'implements', 'clarifies', 'response_to',
-    'blocked_by', 'resolved', 'caused', 'resolves', 'relates_to', 'depends_on',
+    'blocked_by', 'resolved', 'caused', 'resolves', 'relates_to', 'depends_on', 'builds_on',
 ] as const
 
 /** team_create_entry — strict */
@@ -96,6 +96,7 @@ export const TeamCreateEntrySchema = z.preprocess(
                                 .enum(TEAM_RELATION_TYPES, { error: relationshipTypeEnumError })
                                 .optional()
                                 .default('references'),
+                            description: z.string().max(2000).optional(),
                         }).strict()
                     )
                 )
@@ -260,12 +261,13 @@ export const TeamCreateEntrySchemaMcp = z.preprocess(
                         z.object({
                             targetId: relaxedNumber(),
                             relationType: z.string().optional().default('references'),
+                            description: z.string().max(2000).optional(),
                         })
                     )
                 )
                 .optional()
                 .describe(
-                    'Optional array of `{ targetId, relationType }` links to previous entries. Canonical types: "evolves_from", "references", "implements", "clarifies", "response_to", "blocked_by", "resolved", "caused"'
+                    'Optional array of `{ targetId, relationType, description? }` links to previous entries. Canonical types: "evolves_from", "references", "implements", "clarifies", "response_to", "blocked_by", "resolved", "caused"'
                 ),
         })
         .strict()
