@@ -45,6 +45,8 @@ export const ASYNC_LINE_CONTINUATION_TOKENS = new Set([
     'case',
     'else',
     'do',
+    '++pre',
+    '--pre',
 ])
 
 function isContinuationOperator(code: string, j: number, ch: string, next: string): boolean {
@@ -56,7 +58,7 @@ function isContinuationOperator(code: string, j: number, ch: string, next: strin
     }
     if (ch === '/' && next !== '/' && next !== '*') return true
     if ((ch === '+' && next !== '+') || (ch === '-' && next !== '-')) return true
-    if ((ch === '=' || ch === '!') && next === '=') return true
+    if ((ch === '=' && next !== '>') || (ch === '!' && next === '=')) return true
     return ch === '?' || ch === ':'
 }
 

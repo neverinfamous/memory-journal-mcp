@@ -24,7 +24,7 @@ import { ConfigurationError, PermissionError, ValidationError } from '../../../t
 import { enforceAccessBoundary } from '../../../auth/validation.js'
 import { enforceTeamRbac, getCallerIdentity } from '../team/rbac.js'
 import { resolveTeamProjectNumber } from '../team/helpers.js'
-import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import { sanitizeAuthor, sanitizeErrorForLogging } from '../../../utils/security-utils.js'
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import { activeProjectRegistry } from '../../../utils/write-scope.js'
@@ -285,13 +285,14 @@ function collectSettledTeamResults(
             if (authFailure === undefined && result.reason instanceof Error && result.reason.name === 'AuthorizationError') {
                 authFailure = result.reason
             }
-            const errorMessage = sanitizeErrorForLogging(
+            const rawErrMsg =
                 result.reason instanceof Error ? result.reason.message : String(result.reason)
-            )
+            const logMessage = sanitizeErrorForLogging(rawErrMsg)
+            const errorMessage = sanitizeErrorMessageForResponse(rawErrMsg)
             errors.push({ team_db: label, error: errorMessage })
             logger.error(`Cross-team search failed for DB: ${label}`, {
                 module: 'CrossTeamSearch',
-                error: errorMessage,
+                error: logMessage,
             })
         }
     }

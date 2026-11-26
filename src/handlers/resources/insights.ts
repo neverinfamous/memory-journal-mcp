@@ -10,7 +10,8 @@ import { ICON_ANALYTICS } from '../../constants/icons.js'
 import { withPriority, ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from './shared.js'
 import { resourceProjectNumber, resourceWorkspace, sliceUntrustedInline } from './shared.js'
-import { sanitizeAuthor, sanitizeErrorForLogging } from '../../utils/security-utils.js'
+import { sanitizeAuthor } from '../../utils/security-utils.js'
+import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import { activeProjectRegistry } from '../../utils/write-scope.js'
 import { enforceTeamResourceRbac } from './team.js'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
@@ -183,7 +184,7 @@ export const teamCollaborationResource: InternalResourceDef = {
         } catch (error) {
             throw new ProtocolError(
                 ProtocolErrorCode.InternalError,
-                sanitizeErrorForLogging(error instanceof Error ? error.message : String(error))
+                sanitizeErrorMessageForResponse(error instanceof Error ? error.message : String(error))
             )
         }
     },

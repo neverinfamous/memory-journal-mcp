@@ -41,7 +41,7 @@ const CONTINUATION_PREV_TOKENS = new Set([
     '=', ',', '.', '?.', '=>', '?', ':', '+', '-', '*', '/', '%', '**', '!', '~',
     '+=', '-=', '*=', '/=', '%=', '??=', '&&=', '||=', '&&', '||', '??',
     '&', '|', '^', '==', '!=', '===', '!==', '<', '>', '<=', '>=', '<<', '>>', '>>>',
-    'in', 'instanceof', 'return', 'await', 'throw', 'typeof', 'void', 'delete', 'new', 'case', 'extends', 'of',
+    'in', 'instanceof', 'return', 'await', 'throw', 'typeof', 'void', 'delete', 'new', 'case', 'extends', 'of', '++pre', '--pre',
 ])
 const STMT_START_PREV_TOKENS = new Set([
     '', ';', ':label', '{', '}block', ')ctrl', 'else', 'do', 'try', 'finally', 'export', 'break', 'continue', 'debugger',

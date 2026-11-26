@@ -13,6 +13,8 @@ import { ICON_BRIEFING } from '../../constants/icons.js'
 import { HELP_CONTENT } from '../../constants/server-instructions.js'
 import { ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
 import { logger } from '../../utils/logger.js'
+import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
+import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
 import { getAllToolNames, getToolGroup, isToolVisibleForFilter } from '../../filtering/tool-filter.js'
 import {
     getBaseUri,
@@ -302,8 +304,9 @@ export function isStaleModuleNotFoundError(err: unknown): boolean {
 
 /** Format tool-definition load errors with actionable restart guidance on stale dist/ chunks. */
 export function formatHelpLoadErrorMessage(err: unknown): string {
-    const message = err instanceof Error ? err.message : String(err)
-    if (isStaleModuleNotFoundError(err)) {
+    const stale = isStaleModuleNotFoundError(err)
+    const message = sanitizeErrorMessageForResponse(err instanceof Error ? err.message : String(err))
+    if (stale) {
         return `Failed to load tool definitions: ${message} 🛠️ AUTONOMOUS HEALING: dist/ was likely rebuilt while this MCP server process was running (rotating chunk hashes). Restart the memory-journal-mcp server or click Refresh in your MCP client.`
     }
     return `Failed to load tool definitions: ${message}`
@@ -346,7 +349,7 @@ async function getAllToolDefinitionsAsync(context: ResourceContext): Promise<Min
             })
     } catch (e: unknown) {
         const message = e instanceof Error ? e.message : String(e)
-        logger.error('HELP_LOAD_TOOLS_FAILED', { error: message })
+        logger.error('HELP_LOAD_TOOLS_FAILED', { error: sanitizeErrorForLogging(message) })
         throw new ProtocolError(ProtocolErrorCode.InternalError, formatHelpLoadErrorMessage(e))
     }
 }

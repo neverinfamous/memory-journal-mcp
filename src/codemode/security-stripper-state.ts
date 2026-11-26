@@ -185,6 +185,8 @@ export function trackTwoCharOperatorToken(
     prevToken: string,
     state: DelimiterState
 ): string {
+    const emittedOp =
+        (op === '++' || op === '--') && canStartRegexLiteral(prevToken, state) ? `${op}pre` : op
     state.prevPrevToken = prevToken
     state.canAsiRegex = false
     state.ofIsForOf = false
@@ -197,8 +199,8 @@ export function trackTwoCharOperatorToken(
         flushArrowNonBrace(state)
         resetPendingAsyncFlags(state.asyncTracker)
     }
-    state.lastToken = op
-    return op
+    state.lastToken = emittedOp
+    return emittedOp
 }
 
 function flushArrowNonBrace(state: DelimiterState): void {
@@ -307,9 +309,16 @@ function handleOpenBrace(prevToken: string, state: DelimiterState): string {
 
     const isSwitchBody = prevToken === ')ctrl' && state.pendingSwitchOpen
     const isStaticBlock = prevToken === 'static' && parentFrame?.isClassBody === true
-    const isMethodOrFnExprBody = !isClassBody && prevToken === ')'
+    const isMethodOrFnExprBody =
+        !isClassBody &&
+        prevToken === ')' &&
+        (state.lastParenWasFnExpr || parentFrame?.stmtInterior === false)
+    const isAsiStmtBlockAfterParen =
+        !isClassBody && !isStaticBlock && !isMethodOrFnExprBody && prevToken === ')'
     const isNestedStmtBlock = prevToken === '{' && parentFrame?.stmtInterior === true
-    const isStdBlock = BLOCK_PRECEDING_TOKENS.has(prevToken) && (prevToken !== '{' || isNestedStmtBlock)
+    const isStdBlock =
+        isAsiStmtBlockAfterParen ||
+        (BLOCK_PRECEDING_TOKENS.has(prevToken) && (prevToken !== '{' || isNestedStmtBlock))
     const stmtInterior = isClassBody ? false : isStaticBlock || isMethodOrFnExprBody || isStdBlock
     const closesAsBlock = isClassBody
         ? clsTop.isDecl
@@ -376,6 +385,7 @@ function trackColonOrQuestionToken(ch: string, state: DelimiterState): string | 
     if (ch === ':') {
         const colonTok = handleColonOrSemicolon(ch, state)
         if (colonTok === ':') onTernaryColonAsync(state.asyncTracker, state.braceStack.length, state.parenKind.length, tLen)
+        else pruneConciseArrows(';', state.asyncTracker, state.braceStack.length, state.parenKind.length, tLen)
         return colonTok
     }
     if (ch === ';') handleColonOrSemicolon(ch, state)
