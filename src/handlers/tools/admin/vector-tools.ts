@@ -8,6 +8,7 @@ import {
 } from './schemas.js'
 import { coerceIntString, relaxedNumber, StrictProjectNumberSchema } from '../schemas.js'
 import { logger } from '../../../utils/logger.js'
+import { sanitizeErrorForLogging } from '../../../utils/security-utils.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import {
@@ -100,14 +101,18 @@ async function executeRebuildVectorIndex(
         )
 
         if (!success && firstError) {
-            logger.warning(`Vector index rebuild had errors: ${firstError}`, {
+            logger.warning(`Vector index rebuild had errors: ${sanitizeErrorForLogging(firstError)}`, {
                 ...(parsed.session_id !== undefined ? { sessionId: parsed.session_id } : {}),
             })
         }
 
         const isPartial = failed > 0 && indexed > 0
+        const safeFirstError =
+            firstError !== undefined && firstError !== null
+                ? sanitizeErrorMessageForResponse(firstError)
+                : undefined
         const warningMsg = isPartial
-            ? (firstError ?? `${String(failed)} entries failed to generate embeddings`)
+            ? (safeFirstError ?? `${String(failed)} entries failed to generate embeddings`)
             : undefined
 
         return {
@@ -116,7 +121,7 @@ async function executeRebuildVectorIndex(
             ...(isPartial ? { partial: true, warning: warningMsg } : {}),
             ...(failed > 0 ? { failedEntries: failed } : {}),
             ...(!success
-                ? { error: firstError ?? 'All entries failed to generate embeddings' }
+                ? { error: safeFirstError ?? 'All entries failed to generate embeddings' }
                 : {}),
         }
     } catch (err) {

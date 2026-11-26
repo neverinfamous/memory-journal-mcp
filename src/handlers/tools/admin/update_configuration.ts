@@ -15,6 +15,7 @@ import { activeProjectRegistry, exactRegistryKey, pairStoredScope } from '../../
 import { ValidationError } from '../../../types/errors.js'
 import { isForbiddenProjectKey } from '../../../utils/project-registry-guards.js'
 import { coerceFiniteNumberString, coerceIntString, relaxedNumber } from '../schemas.js'
+import { sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 
 function normalizeConfigProjectNumber(obj: Record<string, unknown>): void {
     const raw = obj['project_number']
@@ -390,7 +391,9 @@ export function handleUpdateConfiguration(
         ...(persistError !== undefined
             ? {
                   persisted: false,
-                  warning: `Configuration applied to the running server but could not be written to the config file: ${persistError}`,
+                  warning: sanitizeErrorMessageForResponse(
+                      `Configuration applied to the running server but could not be written to the config file: ${persistError}`
+                  ),
               }
             : {}),
     })

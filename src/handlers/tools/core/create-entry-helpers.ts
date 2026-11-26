@@ -199,7 +199,7 @@ export async function indexCreatedEntry(
     } catch (e) {
         // Soft fail: continue notifications & team share, attach vector indexing warning
         await sendProgress(progress, 2, 2, 'Entry created (Vector indexing disabled)')
-        return `Vector indexing failed: ${e instanceof Error ? e.message : String(e)}`
+        return sanitizeErrorMessageForResponse(`Vector indexing failed: ${e instanceof Error ? e.message : String(e)}`)
     }
 }
 
@@ -221,9 +221,7 @@ export async function recordTeamShareOutcome(
     try {
         shared = shareCreatedEntryWithTeam(context, entryInput)
     } catch (shareErr) {
-        relationshipWarnings.push(
-            `Team sharing failed: ${shareErr instanceof Error ? shareErr.message : String(shareErr)}`
-        )
+        relationshipWarnings.push(sanitizeErrorMessageForResponse(`Team sharing failed: ${shareErr instanceof Error ? shareErr.message : String(shareErr)}`))
         return { sharedWithTeam: false }
     }
     if (shared === undefined) {
@@ -236,9 +234,7 @@ export async function recordTeamShareOutcome(
         try {
             await context.teamVectorManager.addEntry(shared.entry)
         } catch (vecErr) {
-            relationshipWarnings.push(
-                `Team vector indexing failed: ${vecErr instanceof Error ? vecErr.message : String(vecErr)}`
-            )
+            relationshipWarnings.push(sanitizeErrorMessageForResponse(`Team vector indexing failed: ${vecErr instanceof Error ? vecErr.message : String(vecErr)}`))
         }
     }
     return { sharedWithTeam: true, author: shared.author }

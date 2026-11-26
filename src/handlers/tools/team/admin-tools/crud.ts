@@ -7,7 +7,8 @@
 import type { z } from 'zod'
 import type { JournalEntry, ToolDefinition, ToolContext } from '../../../../types/index.js'
 import { ValidationError } from '../../../../types/errors.js'
-import { formatHandlerError } from '../../../../utils/error-helpers.js'
+import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../../../utils/error-helpers.js'
+import { sanitizeErrorForLogging } from '../../../../utils/security-utils.js'
 import { logger } from '../../../../utils/logger.js'
 import { resolveWriteWorkspaceId } from '../../write-workspace.js'
 import { TEAM_DB_ERROR_RESPONSE, triggerTeamNotifications } from '../helpers.js'
@@ -184,7 +185,7 @@ async function executeTeamUpdateEntry(
         try {
             await context.teamVectorManager.addEntry(updated)
         } catch (indexErr) {
-            indexError = indexErr instanceof Error ? indexErr.message : String(indexErr)
+            indexError = sanitizeErrorMessageForResponse(indexErr instanceof Error ? indexErr.message : String(indexErr))
         }
     }
 
@@ -215,8 +216,8 @@ function cleanupDeletedTeamVector(
         return undefined
     } catch (vecErr) {
         const vecMessage = vecErr instanceof Error ? vecErr.message : String(vecErr)
-        logger.warning('Team delete vector cleanup failed', { entryId, error: vecMessage })
-        return `Vector index cleanup failed: ${vecMessage}`
+        logger.warning('Team delete vector cleanup failed', { entryId, error: sanitizeErrorForLogging(vecMessage) })
+        return sanitizeErrorMessageForResponse(`Vector index cleanup failed: ${vecMessage}`)
     }
 }
 
@@ -363,7 +364,7 @@ async function executeTeamRestoreEntry(
                 indexStatus = 'success'
             } catch (vecErr) {
                 indexStatus = 'failed'
-                warning = `Team vector re-indexing failed: ${vecErr instanceof Error ? vecErr.message : String(vecErr)}`
+                warning = sanitizeErrorMessageForResponse(`Team vector re-indexing failed: ${vecErr instanceof Error ? vecErr.message : String(vecErr)}`)
             }
         }
     }

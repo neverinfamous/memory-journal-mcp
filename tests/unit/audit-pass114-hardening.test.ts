@@ -246,15 +246,15 @@ describe('Security Audit Pass 114 Hardening', () => {
         expect(typeof getIoImportTools).toBe('function')
     })
 
-    it('AP1-AP2: bumps AUDIT_PROMPT_REVISION to 2026-11-26-audit-pass116 and embeds Pass 114 gates', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-11-26-audit-pass116')
+    it('AP1-AP2: bumps AUDIT_PROMPT_REVISION to 2026-11-26-audit-pass117 and embeds Pass 114 gates', async () => {
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-11-26-audit-pass117')
         const def = getSecurityAuditPromptDefinition()
         const promptResult = (await def.handler(
             {},
             { searchByDateRange: vi.fn().mockReturnValue([]) } as never
         )) as { messages: { content: { text: string } }[] }
         const text = promptResult.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-11-26-audit-pass116')
+        expect(text).toContain('Prompt revision: 2026-11-26-audit-pass117')
         expect(text).toContain('templateDepth')
         expect(text).toContain('ternaryScopes')
         expect(text).toContain('remainingBytes')

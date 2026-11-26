@@ -7,6 +7,7 @@ import type { ToolContext } from '../../../types/index.js'
 import { ValidationError } from '../../../types/errors.js'
 import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import { logger } from '../../../utils/logger.js'
+import { sanitizeErrorForLogging } from '../../../utils/security-utils.js'
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import {
     activeProjectRegistry,
@@ -321,10 +322,13 @@ export async function executeTeamRebuildVectorIndex(
                 workspaceId: wsId,
                 ...(projectNumber !== undefined ? { projectNumber } : {}),
             })
-        if (!success && firstError !== undefined && firstError !== '') {
-            logger.warning(`Team vector index rebuild had errors: ${firstError}`, {
-                ...(parsed.session_id !== undefined ? { sessionId: parsed.session_id } : {}),
-            })
+        if (!success && firstError !== undefined && firstError !== null && firstError !== '') {
+            logger.warning(
+                `Team vector index rebuild had errors: ${sanitizeErrorForLogging(firstError)}`,
+                {
+                    ...(parsed.session_id !== undefined ? { sessionId: parsed.session_id } : {}),
+                }
+            )
         }
         const partial = failed > 0 && indexed > 0
 
@@ -333,9 +337,14 @@ export async function executeTeamRebuildVectorIndex(
             ...(partial ? { partial: true } : {}),
             entriesIndexed: indexed,
             ...(failed > 0 ? { failedEntries: failed } : {}),
-            ...(warning !== undefined ? { warning } : {}),
+            ...(warning !== undefined ? { warning: sanitizeErrorMessageForResponse(warning) } : {}),
             ...(!success
-                ? { error: firstError ?? 'All entries failed to generate embeddings' }
+                ? {
+                      error:
+                          firstError !== undefined && firstError !== null
+                              ? sanitizeErrorMessageForResponse(firstError)
+                              : 'All entries failed to generate embeddings',
+                  }
                 : {}),
         }
     } catch (err) {
