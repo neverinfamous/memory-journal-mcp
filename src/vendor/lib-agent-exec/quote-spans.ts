@@ -112,16 +112,25 @@ function stepTemplateExpr(
   return i + 1;
 }
 
+function hasOddBackslashesBefore(str: string, idx: number, floor: number): boolean {
+  let count = 0;
+  for (let k = idx - 1; k >= floor && str.charCodeAt(k) === 92; k--) count++;
+  return (count & 1) === 1;
+}
+
 function closeTemplateLiteral(source: string, index: number, options: NonCodeSpanOptions): number {
   let i = index;
   while (i < source.length) {
-    const ch = source[i];
-    if (ch === '\\') { i += 2; continue; }
-    if (ch === '`') return i + 1;
-    if (ch === '$' && source[i + 1] === '{') break;
-    i += 1;
+    const tickIdx = source.indexOf('`', i);
+    const exprIdx = source.indexOf('${', i);
+    if (tickIdx === -1 && exprIdx === -1) return source.length;
+    const nextIdx = tickIdx !== -1 && (exprIdx === -1 || tickIdx < exprIdx) ? tickIdx : exprIdx;
+    if (hasOddBackslashesBefore(source, nextIdx, index)) { i = nextIdx + 1; continue; }
+    if (nextIdx === tickIdx) return tickIdx + 1;
+    i = exprIdx;
+    break;
   }
-  if (i >= source.length) return i;
+  if (i >= source.length) return source.length;
   const stack: TemplateFrame[] = [{ kind: 'template' }, { kind: 'expr', depth: 1 }];
   i += 2;
   while (i < source.length && stack.length > 0) {
@@ -199,16 +208,21 @@ export function buildNonCodeSpans(source: string, options: NonCodeSpanOptions = 
 }
 
 function closeQuote(source: string, index: number, quote: string, options?: NonCodeSpanOptions): number {
-  while (index < source.length) {
-    if (source[index] === '\\' && !(quote === "'" && options?.noSingleQuoteEscape === true)) {
-      index += 2;
-      continue;
+  const escapes = !(quote === "'" && options?.noSingleQuoteEscape === true);
+  const checkNewline = quote !== '`' && options?.allowMultilineQuotes !== true;
+  let pos = index;
+  while (pos < source.length) {
+    const qIdx = source.indexOf(quote, pos);
+    const nlIdx = checkNewline ? source.indexOf('\n', pos) : -1;
+    if (nlIdx !== -1 && (qIdx === -1 || nlIdx < qIdx)) {
+      if (escapes && hasOddBackslashesBefore(source, nlIdx, index)) { pos = nlIdx + 1; continue; }
+      return nlIdx;
     }
-    if (source[index] === quote) return index + 1;
-    if (quote !== '`' && options?.allowMultilineQuotes !== true && source[index] === '\n') return index;
-    index += 1;
+    if (qIdx === -1) return source.length;
+    if (escapes && hasOddBackslashesBefore(source, qIdx, index)) { pos = qIdx + 1; continue; }
+    return qIdx + 1;
   }
-  return index;
+  return source.length;
 }
 
 export function findSpanContaining(spans: readonly Span[], index: number): Span | undefined {
@@ -288,10 +302,10 @@ export function createCodeScanState(): CodeScanState {
 function skipQuotedEnd(code: string, start: number, quote: string): number {
   let j = start;
   while (j < code.length) {
-    const c = code[j];
-    if (c === '\\') { j += 2; continue; }
-    if (c === quote) return j;
-    j += 1;
+    const qIdx = code.indexOf(quote, j);
+    if (qIdx === -1) break;
+    if (!hasOddBackslashesBefore(code, qIdx, start)) return qIdx;
+    j = qIdx + 1;
   }
   return code.length - 1;
 }
@@ -299,15 +313,15 @@ function skipQuotedEnd(code: string, start: number, quote: string): number {
 function skipBacktickEnd(code: string, start: number, state: CodeScanState): number {
   let j = start;
   while (j < code.length) {
-    const c = code[j];
-    if (c === '\\') { j += 2; continue; }
-    if (c === '$' && code[j + 1] === '{') {
-      state.inBacktick = false;
-      state.templateExprDepths.push(1);
-      return j + 1;
-    }
-    if (c === '`') { state.inBacktick = false; return j; }
-    j += 1;
+    const tickIdx = code.indexOf('`', j);
+    const exprIdx = code.indexOf('${', j);
+    if (tickIdx === -1 && exprIdx === -1) break;
+    const nextIdx = tickIdx !== -1 && (exprIdx === -1 || tickIdx < exprIdx) ? tickIdx : exprIdx;
+    if (hasOddBackslashesBefore(code, nextIdx, start)) { j = nextIdx + 1; continue; }
+    if (nextIdx === tickIdx) { state.inBacktick = false; return tickIdx; }
+    state.inBacktick = false;
+    state.templateExprDepths.push(1);
+    return exprIdx + 1;
   }
   return code.length - 1;
 }

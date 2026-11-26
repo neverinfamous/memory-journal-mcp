@@ -121,9 +121,9 @@ const INLINE_OPT_VAL_RE_BY_CMD = new Map<string, RegExp>([
   ['commit', /[Su]/],
 ]);
 
-function getStashSubaction(args: readonly string[]): { action: string | undefined; ref: string } {
-  const stashStart = findGitSubcmdFlagStart(args, 'stash');
-  if (stashStart === 0) return { action: undefined, ref: 'stash@{0}' };
+function getStashSubaction(args: readonly string[], preSubcmdIdx?: number): { action: string | undefined; ref: string; stashSubIdx: number } {
+  const stashStart = preSubcmdIdx !== undefined && preSubcmdIdx !== -1 ? preSubcmdIdx + 1 : findGitSubcmdFlagStart(args, 'stash');
+  if (stashStart === 0) return { action: undefined, ref: 'stash@{0}', stashSubIdx: -1 };
   let action: string | undefined;
   let ref = 'stash@{0}';
   for (let i = stashStart; i < args.length; i++) {
@@ -144,11 +144,12 @@ function getStashSubaction(args: readonly string[]): { action: string | undefine
       break;
     }
   }
-  return { action, ref };
+  return { action, ref, stashSubIdx: stashStart - 1 };
 }
 
-function hasTagAnnotationValue(args: readonly string[]): boolean {
-  const startIdx = findGitSubcmdFlagStart(args, 'tag');
+function tagNeedsAnnotationMessage(args: readonly string[], subcmdIdx?: number): boolean {
+  const startIdx = subcmdIdx !== undefined && subcmdIdx !== -1 ? subcmdIdx + 1 : findGitSubcmdFlagStart(args, 'tag');
+  let needsMsg = false;
   for (let i = startIdx; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
@@ -157,28 +158,16 @@ function hasTagAnnotationValue(args: readonly string[]): boolean {
       a === '-F' || a.startsWith('--file=') || a === '--file' ||
       (!a.startsWith('--') && TAG_ANNO_VALUE_CLUSTER_RE.test(a))
     ) {
-      return true;
+      return false;
     }
-    if (GIT_GUARD_VALUE_FLAGS.has(a) || a === '-t' || a === '-u' || a === '--local-user') { i += 1; }
-  }
-  return false;
-}
-
-function tagNeedsAnnotationMessage(args: readonly string[]): boolean {
-  if (hasTagAnnotationValue(args)) return false;
-  const startIdx = findGitSubcmdFlagStart(args, 'tag');
-  for (let i = startIdx; i < args.length; i++) {
-    const a = args[i];
-    if (a === undefined || a === '--') break;
     if (a === '--annotate' || a === '--sign' || a === '-u' || a === '--local-user' || a.startsWith('--local-user=')) {
-      return true;
+      needsMsg = true;
+    } else if (!a.startsWith('--') && a.startsWith('-') && TAG_ANNO_SHORT_CLUSTER_RE.test(a)) {
+      needsMsg = true;
     }
-    if (!a.startsWith('--') && a.startsWith('-')) {
-      if (TAG_ANNO_SHORT_CLUSTER_RE.test(a)) return true;
-    }
-    if (GIT_GUARD_VALUE_FLAGS.has(a) || a === '-t') i += 1;
+    if (GIT_GUARD_VALUE_FLAGS.has(a) || a === '-t' || a === '-u' || a === '--local-user') i += 1;
   }
-  return false;
+  return needsMsg;
 }
 
 function isDangerousTransportOrExecArg(arg: string, cmd: string): boolean {
@@ -290,10 +279,9 @@ export function applyEarlyGitGuards(scope: GitScope): boolean {
 export function applyInteractiveGitBlocks(scope: GitScope): boolean {
   const { cmd, subcmdIdx, args, ctx } = scope;
   if (cmd === 'stash') {
-    const stash = getStashSubaction(args);
+    const stash = getStashSubaction(args, subcmdIdx);
     if (stash.action === 'show') {
-      const stashSubIdx = findGitSubcmdFlagStart(args, 'stash') - 1;
-      const globalPrefix = stashSubIdx > 0 ? args.slice(0, stashSubIdx) : [];
+      const globalPrefix = stash.stashSubIdx > 0 ? args.slice(0, stash.stashSubIdx) : [];
       const prefix = globalPrefix.includes('--no-pager') ? globalPrefix : [...globalPrefix, '--no-pager'];
       ctx.args = [...prefix, 'diff', stash.ref, '--stat'];
       if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
@@ -301,7 +289,7 @@ export function applyInteractiveGitBlocks(scope: GitScope): boolean {
       return true;
     }
   }
-  if (cmd === 'tag' && tagNeedsAnnotationMessage(args)) {
+  if (cmd === 'tag' && tagNeedsAnnotationMessage(args, subcmdIdx)) {
     console.error(`\n   💡 AGENT HINT: 'git tag -a / -s / -u' requires an interactive editor without '-m' or '-F'. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }
@@ -341,14 +329,25 @@ function insertNoEditFlag(args: string[]): void {
   else args.push('--no-edit');
 }
 
-function mergeNeedsNoEdit(args: string[]): boolean {
-  if (hasFlagBeforeDoubleDash(args, (arg) => arg === '--no-edit' || arg === '--abort' || arg === '--continue' || arg === '--quit')) return false;
-  if (hasFlagBeforeDoubleDash(args, (arg) => arg === '-m' || arg.startsWith('-m') || arg === '--message' || arg.startsWith('--message='))) return false;
-  return true;
-}
-
-function pullUsesRebase(args: string[]): boolean {
-  return hasFlagBeforeDoubleDash(args, (arg) => arg === '-r' || arg === '--rebase' || (arg.startsWith('--rebase=') && arg !== '--rebase=false'));
+function analyzeMergeOrPullArgs(args: readonly string[], isPull: boolean): { needsNoEdit: boolean; ddIdx: number } {
+  let ddIdx = -1;
+  let skipNoEdit = false;
+  let usesRebase = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined) continue;
+    if (arg === '--') { ddIdx = i; break; }
+    if (
+      arg === '--no-edit' || arg === '--abort' || arg === '--continue' || arg === '--quit' ||
+      arg === '-m' || arg.startsWith('-m') || arg === '--message' || arg.startsWith('--message=')
+    ) {
+      skipNoEdit = true;
+    }
+    if (isPull && (arg === '-r' || arg === '--rebase' || (arg.startsWith('--rebase=') && arg !== '--rebase=false'))) {
+      usesRebase = true;
+    }
+  }
+  return { needsNoEdit: !skipNoEdit && !usesRebase, ddIdx };
 }
 
 const EDIT_DESC_FLAG_LIST: readonly string[] = ['--edit-description'];
@@ -356,9 +355,11 @@ const EDIT_DESC_FLAG_LIST: readonly string[] = ['--edit-description'];
 export function applyEditorGitHeals(scope: GitScope): void {
   const { cmd, args, ctx } = scope;
   const syncArgs = (): void => { if (ctx.payload.type === 'command') ctx.payload.args = args; };
-  if ((cmd === 'merge' || cmd === 'pull') && mergeNeedsNoEdit(args)) {
-    if (cmd === 'pull' && pullUsesRebase(args)) return;
-    insertNoEditFlag(args);
+  if (cmd === 'merge' || cmd === 'pull') {
+    const { needsNoEdit, ddIdx } = analyzeMergeOrPullArgs(args, cmd === 'pull');
+    if (!needsNoEdit) return;
+    if (ddIdx !== -1) args.splice(ddIdx, 0, '--no-edit');
+    else args.push('--no-edit');
     syncArgs();
     console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '--no-edit' into 'git ${cmd}' to prevent interactive editor prompt... (Frictionless Recovery)`);
     return;

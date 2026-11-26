@@ -27,7 +27,11 @@ export function healMissingAgentScriptArgs(
   projectDir: string,
   payload: ExecutionContext['payload'],
 ): boolean {
-  if (args.some((a) => a.length >= 13 && (a.endsWith('agent-exec.ts') || a.toLowerCase().endsWith('agent-exec.ts')) && path.basename(a).toLowerCase() === 'agent-exec.ts')) return true;
+  if (args.some((a) => {
+    if (a.length < 13) return false;
+    const c = a.charCodeAt(a.length - 1);
+    return (c === 115 || c === 83) && a.slice(-13).toLowerCase() === 'agent-exec.ts' && path.basename(a).toLowerCase() === 'agent-exec.ts';
+  })) return true;
   for (let i = 0; i < args.length; i++) {
     const rawArg = args[i];
     if (rawArg === undefined || rawArg === '--') break;

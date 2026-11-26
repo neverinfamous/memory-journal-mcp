@@ -245,23 +245,28 @@ export function parseGrepSearchArgs(args: string[], cwd?: string): ParsedGrepSea
 }
 
 export function isGrepMissingInputTarget(args: readonly string[], positionalArgs: readonly string[]): boolean {
+  if (positionalArgs.length >= 2) return false;
   const valueFlags = FLAGS_WITH_ARG_SET_BY_TOOL['grep'];
   let hasPattern = false;
   let hasRecursive = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
+    if (!a.startsWith('-')) continue;
     if (a === '--regexp' || a.startsWith('--regexp=') || a === '--file' || a.startsWith('--file=')) {
       hasPattern = true;
     } else if (a === '--recursive' || a === '--dereference-recursive') {
       hasRecursive = true;
+    } else if (!a.startsWith('--')) {
+      const info = inspectCombinedShortFlag('grep', a, valueFlags);
+      if (info.shortPrefix.length > 1) {
+        if (info.shortPrefix.includes('e') || info.shortPrefix.includes('f')) hasPattern = true;
+        if (info.shortPrefix.includes('r') || info.shortPrefix.includes('R')) hasRecursive = true;
+      }
+      if (info.takesSeparateValue) i++;
+    } else if (valueFlags?.has(a) === true) {
+      i++;
     }
-    const info = inspectCombinedShortFlag('grep', a, valueFlags);
-    if (info.shortPrefix.length > 1) {
-      if (info.shortPrefix.includes('e') || info.shortPrefix.includes('f')) hasPattern = true;
-      if (info.shortPrefix.includes('r') || info.shortPrefix.includes('R')) hasRecursive = true;
-    }
-    if (info.takesSeparateValue) i++;
   }
   return (!hasPattern && positionalArgs.length === 0) || (!hasRecursive && (hasPattern ? positionalArgs.length === 0 : positionalArgs.length < 2));
 }

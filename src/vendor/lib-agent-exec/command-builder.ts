@@ -105,9 +105,9 @@ const RG_REGEX_OR_QUOTE_META_RE = /[()[\]{}\\?*+"']/;
 const DEFAULT_ENV_UPPER_SET: ReadonlySet<string> = new Set(DEFAULT_ENV_ENTRIES.map(([, , upper]) => upper));
 const DEFAULT_ENV_KEY_SET: ReadonlySet<string> = new Set(DEFAULT_ENV_ENTRIES.map(([k]) => k));
 
-function sanitizeWinRgPattern(localCmd: string, localArgs: string[]): void {
-  const base = path.basename(localCmd).toLowerCase();
-  if (base !== 'rg' && base !== 'rg.exe') return;
+function sanitizeWinRgPattern(localCmd: string, localArgs: string[], base?: string): void {
+  const b = base ?? path.basename(localCmd).toLowerCase();
+  if (b !== 'rg' && b !== 'rg.exe') return;
   const patternIdx = findPatternExprIndex(localCmd, localArgs);
   if (patternIdx === -1) return;
   const pat = localArgs[patternIdx] ?? '';
@@ -217,24 +217,26 @@ export function stripRedundantArgQuotes(cmd: string, args: string[], payload?: E
   const exemptArgJson = collectArgJsonValueIndices(cmd, args);
   const inlineScriptIdx = findWslShellInlineScriptIndex(cmd, args);
   const pwshInlineStart = findPwshInlineScriptStartIndex(cmd, args);
-  let stripped = false;
-  const cleaned = args.map((arg, idx) => {
-    if (exemptArgJson.has(idx) || idx === inlineScriptIdx || (pwshInlineStart !== -1 && idx >= pwshInlineStart)) {
-      return arg;
+  let cleaned: string[] | null = null;
+  for (let idx = 0; idx < args.length; idx++) {
+    const arg = args[idx] ?? '';
+    let nextArg = arg;
+    if (!exemptArgJson.has(idx) && idx !== inlineScriptIdx && (pwshInlineStart === -1 || idx < pwshInlineStart) && arg.length >= 2) {
+      const q = arg[0];
+      if ((q === '"' || q === "'") && arg.indexOf(q, 1) === arg.length - 1) {
+        nextArg = arg.slice(1, -1);
+        if (cleaned === null) cleaned = args.slice(0, idx);
+      }
     }
-    if (arg.length >= 2 && ((arg.startsWith('"') && arg.endsWith('"') && !arg.slice(1, -1).includes('"')) ||
-        (arg.startsWith("'") && arg.endsWith("'") && !arg.slice(1, -1).includes("'")))) {
-      stripped = true;
-      return arg.slice(1, -1);
-    }
-    return arg;
-  });
-  if (stripped) {
+    if (cleaned !== null) cleaned.push(nextArg);
+  }
+  if (cleaned !== null) {
     recordAgentIssue('UNNECESSARY_QUOTES', 'Arguments wrapped in quotes were detected', payload ?? { args });
     console.error(`\n   💡 AGENT HINT: Arguments wrapped in quotes were detected.`);
     console.error(`   Because 'shell: false' is used, quotes are NOT needed for spaces. Auto-healing by stripping wrapping quotes...`);
+    return cleaned;
   }
-  return cleaned;
+  return args;
 }
 
 function reconcilePostInterceptorWslTarget(
@@ -258,17 +260,14 @@ function applyPlatformAndBatchWraps(
   cmdIn: string, argsIn: string[], payload: ExecPayload, cwd: string, envOverrides: Record<string, string>,
   tempScriptPath: string | null, callerBypassedInterceptors: boolean,
 ): { cmd: string; args: string[] } {
-  let cmd = cmdIn;
-  let args = argsIn;
-  if (payload.type === 'command' && !payload.templateOverride) {
-    ({ cmd, args } = wrapBuiltinOrShellCommand(cmd, args, payload.target));
-  }
-  if (!callerBypassedInterceptors && !payload.templateOverride) args = stripRedundantArgQuotes(cmd, args, payload);
-  if (payload.target !== 'wsl2' && isCmd(path.basename(cmd)) && args[0]?.toLowerCase() === '/c') args = formatForCmdExe(args);
+  let cmd = cmdIn, args = argsIn;
+  if (payload.type === 'command' && !payload.templateOverride) ({ cmd, args } = wrapBuiltinOrShellCommand(cmd, args, payload.target));
+  const cmdBase = path.basename(cmd).toLowerCase();
+  if (!callerBypassedInterceptors && !payload.templateOverride) args = stripRedundantArgQuotes(cmdBase, args, payload);
+  if (payload.target !== 'wsl2' && isCmd(cmdBase) && args[0]?.toLowerCase() === '/c') args = formatForCmdExe(args);
   if (payload.target !== 'wsl2') {
     const lowerCmd = cmd.toLowerCase();
-    const isWinBatch = lowerCmd.endsWith('.bat') || lowerCmd.endsWith('.cmd') || lowerCmd.endsWith('.ps1') ||
-      (process.platform === 'win32' && WIN_BATCH_TOOLS.has(lowerCmd));
+    const isWinBatch = lowerCmd.endsWith('.bat') || lowerCmd.endsWith('.cmd') || lowerCmd.endsWith('.ps1') || (process.platform === 'win32' && WIN_BATCH_TOOLS.has(lowerCmd));
     if (isWinBatch) {
       const shimResolved = lowerCmd.endsWith('.cmd') ? resolveNodeCmdShim(cmd) : null;
       if (shimResolved !== null) {
@@ -288,36 +287,24 @@ function applyPlatformAndBatchWraps(
   return { cmd, args };
 }
 
-const NESTED_RUNNER_VALUE_FLAGS = new Set([
-  '--cwd', '--dir', '-C', '--prefix', '--filter', '-F', '--tsconfig', '--tsconfig-override',
-  '--preload', '-r', '--require', '--import', '--env-file', '--conditions', '-p', '--package', '--config',
-]);
+const NESTED_RUNNER_VALUE_FLAGS = new Set(['--cwd', '--dir', '-C', '--prefix', '--filter', '-F', '--tsconfig', '--tsconfig-override', '--preload', '-r', '--require', '--import', '--env-file', '--conditions', '-p', '--package', '--config']);
 const NESTED_JS_PRINT_RUNNERS = new Set(['bun', 'bun.exe', 'node', 'node.exe', 'tsx', 'tsx.cmd', 'ts-node', 'ts-node.cmd']);
 const NESTED_CONFIG_C_RUNNERS = new Set(['bun', 'bun.exe', 'pnpm', 'pnpm.cmd', 'pnpm.exe']);
 
 function isNestedAgentExecArgs(cmdBasename: string, args: readonly string[]): boolean {
-  let sawSubcmd = false;
-  let sawInnerRunner = false;
+  let sawSubcmd = false, sawInnerRunner = false;
   const isJsRuntime = NESTED_JS_PRINT_RUNNERS.has(cmdBasename);
   const hasShortConfigC = NESTED_CONFIG_C_RUNNERS.has(cmdBasename);
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') return false;
     const low = a.toLowerCase();
-    if (low === '-e' || low === '--eval' || low === '--print' || low.startsWith('--eval=') || low.startsWith('--print=') || ((isJsRuntime || sawInnerRunner) && low === '-p')) {
-      return false;
-    }
+    if (low === '-e' || low === '--eval' || low === '--print' || low.startsWith('--eval=') || low.startsWith('--print=') || ((isJsRuntime || sawInnerRunner) && low === '-p')) return false;
     if (NESTED_RUNNER_VALUE_FLAGS.has(a) || (hasShortConfigC && a === '-c')) { i++; continue; }
     if (a.startsWith('-')) continue;
-    if (!sawSubcmd && (low === 'run' || low === 'exec' || low === 'dlx' || low === 'x')) {
-      sawSubcmd = true;
-      continue;
-    }
+    if (!sawSubcmd && (low === 'run' || low === 'exec' || low === 'dlx' || low === 'x')) { sawSubcmd = true; continue; }
     const base = path.basename(a).toLowerCase();
-    if (!sawInnerRunner && NESTED_JS_PRINT_RUNNERS.has(base)) {
-      sawInnerRunner = true;
-      continue;
-    }
+    if (!sawInnerRunner && NESTED_JS_PRINT_RUNNERS.has(base)) { sawInnerRunner = true; continue; }
     return base === 'agent-exec.ts' || base === 'agent-exec.js';
   }
   return false;
@@ -336,26 +323,30 @@ function finalizeBuiltCommand(params: FinalizedCommandParams): {
   const wasWsl = payload.target === 'wsl2';
   const origCmdBeforeWinResolve = cmd;
   let resolvedWinCmd: string | null = null;
+  let cmdBaseLower = path.basename(cmd).toLowerCase();
   if (!wasWsl) {
-    if (BUNX_RUNNER_SET.has(path.basename(cmd).toLowerCase())) {
+    if (BUNX_RUNNER_SET.has(cmdBaseLower)) {
       cmd = 'bun';
       args = ['x', ...args];
+      cmdBaseLower = 'bun';
     }
     if (!BUILT_IN_SET.has(cmd.toLowerCase())) {
       const candidate = resolveWindowsCommand(cmd, cwd, payload.env);
       if (candidate !== cmd) {
         resolvedWinCmd = candidate;
         cmd = candidate;
+        cmdBaseLower = path.basename(cmd).toLowerCase();
       }
     }
   }
   applyDefaultEnvOverrides(envOverrides, payload.env);
 
-  const wrapped = callerBypassedInterceptors ? { cmd, args } : handleWindowsUnixCommandWrappers(cmd, args, payload, cwd);
+  const cmdNoExe = cmdBaseLower.endsWith('.exe') ? cmdBaseLower.slice(0, -4) : cmdBaseLower;
+  const wrapped = callerBypassedInterceptors ? { cmd, args } : handleWindowsUnixCommandWrappers(cmd, args, payload, cwd, cmdNoExe);
   cmd = wrapped.cmd;
   args = wrapped.args;
 
-  const cmdBasename = path.basename(cmd).toLowerCase();
+  const cmdBasename = cmd === resolvedWinCmd || cmd === origCmdBeforeWinResolve ? cmdBaseLower : path.basename(cmd).toLowerCase();
   const preInterceptorCmd = cmd;
   const preInterceptorTarget = payload.target;
   const ctx: ExecutionContext = { cmdBasename, args, envOverrides, payload, cwd, evalInterpreterDefaulted };

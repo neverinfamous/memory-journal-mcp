@@ -74,12 +74,20 @@ const DIR_LOWER_VALUE_FLAGS: ReadonlySet<string> = new Set(
   [...(VALUE_TAKING_FLAGS['dir'] ?? [])].map(f => f.toLowerCase()),
 );
 
-const STRIP_EDGE_QUOTES_RE = /^['"]|['"]$/g;
 const TRAIL_SEP_RE = /[\\/]+$/;
 const EVAL_PRINT_FLAG_RE = /^--(?:eval|print)(?:=|$)|^-(?:e|p|pe|ep)$/;
 const TOOL_EXT_RE = /\.(?:exe|cmd)$/i;
-const BANG_QUOTED_RE = /^['"]!/;
 const STRUCTURED_ARG_KEYS_RE = /"(?:type|command|args|interpreter|code)"\s*:/;
+
+export function stripEdgeQuotes(value: string): string {
+  const len = value.length;
+  if (len === 0) return value;
+  const first = value.charCodeAt(0);
+  const start = first === 34 || first === 39 ? 1 : 0;
+  const last = len > start ? value.charCodeAt(len - 1) : -1;
+  const end = last === 34 || last === 39 ? len - 1 : len;
+  return start === 0 && end === len ? value : value.slice(start, end);
+}
 
 function addSkipRange(skip: Set<number>, start: number, end: number): void {
   for (let index = start; index < end; index += 1) skip.add(index);
@@ -178,7 +186,7 @@ export function skipFlagValues(base: string, args: string[], skip: Set<number>):
 }
 
 export function resolveArgForCompare(value: string, cwd: string): string {
-  const raw = value.replace(STRIP_EDGE_QUOTES_RE, '');
+  const raw = stripEdgeQuotes(value);
   const norm = normalizeMntPathForHost(raw);
   const resolved = (path.isAbsolute(norm) ? path.normalize(norm) : path.resolve(cwd, norm)).replace(TRAIL_SEP_RE, '');
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
@@ -236,7 +244,7 @@ export function applyHeal(
   preResolved?: string[],
   resolvedCounts?: Map<string, number>,
 ): ApplyHealOutcome {
-  if (healed.replace(STRIP_EDGE_QUOTES_RE, '').trim().length === 0) return 'blank';
+  if (stripEdgeQuotes(healed).trim().length === 0) return 'blank';
   const nextNorm = resolveArgForCompare(healed, cwd);
   if (isDuplicateArg(args, idx, healed, cwd, skip, preResolved, resolvedCounts, nextNorm)) return 'duplicate';
   args[idx] = healed;
@@ -261,16 +269,16 @@ export function shiftSkipIndices(skip: Set<number>, afterIdx: number, delta: num
 function looksLikeStructuredArg(trimmed: string): boolean {
   if (trimmed.startsWith('{') || trimmed.startsWith('base64:') || trimmed.includes('\n')) return true;
   if ((trimmed.startsWith('"') || trimmed.startsWith("'")) && trimmed.includes('{') && trimmed.includes('}')) return true;
-  return STRUCTURED_ARG_KEYS_RE.test(trimmed);
+  return trimmed.includes('"') && STRUCTURED_ARG_KEYS_RE.test(trimmed);
 }
 
 export function shouldSkipArg(arg: string | undefined): boolean {
   if (arg === undefined || arg.length === 0 || arg.startsWith('-')) return true;
   const trimmed = arg.trim();
-  const unquoted = trimmed.replace(STRIP_EDGE_QUOTES_RE, '');
-  if (trimmed.startsWith('!') || BANG_QUOTED_RE.test(trimmed)) return true;
+  const unquoted = stripEdgeQuotes(trimmed);
+  if (trimmed.startsWith('!') || ((trimmed.startsWith("'") || trimmed.startsWith('"')) && trimmed.charCodeAt(1) === 33)) return true;
   if (unquoted === '~' || unquoted.startsWith('~/')) return true;
-  if (unquoted.startsWith('/') && !WSL_DRIVE_MNT_RE.test(unquoted)) return true;
+  if (unquoted.startsWith('/') && (unquoted.length < 6 || !WSL_DRIVE_MNT_RE.test(unquoted))) return true;
   if (arg.includes('*') || arg.includes('?') || arg.includes('://')) return true;
   return looksLikeStructuredArg(trimmed);
 }

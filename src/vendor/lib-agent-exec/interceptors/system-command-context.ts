@@ -41,6 +41,7 @@ export interface SystemCommandDerived {
   hasStdin: boolean;
   cmd: string;
   originalCmd: string;
+  grepValidated?: boolean;
 }
 
 export interface InlineCommand {

@@ -105,22 +105,21 @@ function findStringRawEndIdx(code: string, startIdx: number): number {
 }
 
 const PREV_IDENT_RE = /[A-Za-z0-9_$.]/;
-const STRING_RAW_PATH_START_RE = /^(?:[a-zA-Z]:[/\\]|[/\\]|\.\.?[/\\])/;
+const STRING_RAW_PATH_START_RE = /(?:[a-zA-Z]:[/\\]|[/\\]|\.\.?[/\\])/y;
+const STRING_RAW_ESCAPE_RE = /(?<!\\)(\\*)(`|\$\{)/g;
+const STRING_RAW_JUMP_RE = /[{}'"`/]|String\.raw/g;
 
 function tryHealStringRawAt(code: string, idx: number): { startIdx: number; endIdx: number; literal: string } | null {
-  if (code[idx] !== 'S') return null;
   if (idx > 0 && PREV_IDENT_RE.test(code[idx - 1] ?? '')) return null;
-  if (!code.startsWith('String.raw', idx)) {
-    return null;
-  }
   const startIdx = idx + 10;
-  if (!STRING_RAW_PATH_START_RE.test(code.slice(startIdx, startIdx + 4))) {
+  STRING_RAW_PATH_START_RE.lastIndex = startIdx;
+  if (!STRING_RAW_PATH_START_RE.test(code)) {
     return null;
   }
   const endIdx = findStringRawEndIdx(code, startIdx);
   if (endIdx <= startIdx) return null;
   const rawBody = code.slice(startIdx, endIdx)
-    .replace(/(?<!\\)(\\*)(`|\$\{)/g, (_m, slashes: string, tok: string) => (slashes.length % 2 === 1 ? `${slashes}${tok}` : `${slashes}\\${tok}`));
+    .replace(STRING_RAW_ESCAPE_RE, (_m, slashes: string, tok: string) => (slashes.length % 2 === 1 ? `${slashes}${tok}` : `${slashes}\\${tok}`));
   let trailingSlashes = 0;
   for (let k = rawBody.length - 1; k >= 0 && rawBody[k] === '\\'; k--) trailingSlashes++;
   const safeBody = trailingSlashes % 2 === 1 ? `${rawBody.slice(0, -1)}\${'\\\\'}` : rawBody;
@@ -134,18 +133,21 @@ export function healStrippedStringRawLiterals(code: string, deferredLogs?: strin
   let lastCopied = 0;
   let healedCount = 0;
   const scanState = createCodeScanState();
-
-  for (let i = 0; i < code.length; i++) {
+  STRING_RAW_JUMP_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = STRING_RAW_JUMP_RE.exec(code)) !== null) {
+    const i = m.index;
     const nextScanIdx = stepCodeScanState(code, i, scanState);
     if (nextScanIdx !== null) {
-      i = nextScanIdx;
+      STRING_RAW_JUMP_RE.lastIndex = nextScanIdx + 1;
       continue;
     }
+    if (m[0] !== 'String.raw') continue;
     const healed = tryHealStringRawAt(code, i);
     if (healed === null) continue;
     result += `${code.slice(lastCopied, healed.startIdx)}${healed.literal}`;
     lastCopied = healed.endIdx;
-    i = healed.endIdx - 1;
+    STRING_RAW_JUMP_RE.lastIndex = healed.endIdx;
     healedCount++;
   }
 

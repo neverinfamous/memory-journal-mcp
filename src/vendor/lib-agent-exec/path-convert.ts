@@ -47,7 +47,7 @@ const ESCAPED_SHELL_META_RE = /\\[$()*?&!`]/;
 const WIN_DRIVE_PREFIX_RE = /^[a-zA-Z]:[/\\]/;
 
 function transformWinDriveToWsl(p: string): string {
-  return p.replace(WIN_DRIVE_PATH_RE, (_match, drive: string, rest: string) => `/mnt/${drive.toLowerCase()}/${rest.replace(/\\+/g, '/')}`);
+  return p.replace(WIN_DRIVE_PATH_RE, (_match, drive: string, rest: string) => `/mnt/${drive.toLowerCase()}/${rest.includes('\\') ? rest.replace(/\\+/g, '/') : rest}`);
 }
 
 export function convertToWslPath(winPath: string): string {
@@ -119,7 +119,7 @@ export function convertToWindowsPath(wslPath: string): string {
   const mntMatch = target.match(MNT_WIN_RE);
   if (mntMatch !== null && mntMatch[1] !== undefined) {
     const drive = mntMatch[1].toUpperCase();
-    const rest = mntMatch[2] !== undefined ? mntMatch[2].replace(/\//g, '\\') : '';
+    const rest = mntMatch[2] !== undefined ? (mntMatch[2].includes('/') ? mntMatch[2].replace(/\//g, '\\') : mntMatch[2]) : '';
     const winPath = rest.length > 0 ? `${drive}:\\${rest}` : `${drive}:\\`;
     return hasWrapQuote ? `${first}${winPath}${first}` : winPath;
   }

@@ -63,12 +63,19 @@ function scanPmTimeoutArgs(nonInlineArgs: readonly string[]): PmTimeoutArgFlags 
   let hasBuildArg = false;
   let hasQualArg = false;
   for (const a of nonInlineArgs) {
-    if (!hasDet && DET_WORKFLOW_RE.test(a)) hasDet = true;
-    if (!hasBackup && BACKUP_CONV_RE.test(a)) hasBackup = true;
-    if (!hasPw && PLAYWRIGHT_E2E_RE.test(a)) hasPw = true;
+    if (!hasDet && DET_WORKFLOW_RE.test(a)) {
+      hasDet = true;
+      if (BACKUP_CONV_RE.test(a)) { hasBackup = true; break; }
+    } else if (hasDet && !hasBackup && BACKUP_CONV_RE.test(a)) {
+      hasBackup = true;
+      break;
+    }
+    if (hasDet) continue;
+    if (!hasPw && PLAYWRIGHT_E2E_RE.test(a)) { hasPw = true; continue; }
+    if (hasPw) continue;
     if (!hasCovArg && COVERAGE_ARG_RE.test(a)) hasCovArg = true;
     if (!hasBuildArg && BUILD_ARG_RE.test(a)) hasBuildArg = true;
-    if (!hasQualArg && QUALITY_ARG_RE.test(a)) hasQualArg = true;
+    if (!hasCovArg && !hasBuildArg && !hasQualArg && QUALITY_ARG_RE.test(a)) hasQualArg = true;
   }
   return { hasDet, hasBackup, hasPw, hasCovArg, hasBuildArg, hasQualArg };
 }

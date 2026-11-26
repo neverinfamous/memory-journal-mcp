@@ -3,7 +3,7 @@ import { escapePwshSingleQuoted } from '../command-utils.js';
 import { PWSH_UI_REGEX, findPwshCommandIndex } from './repl-tui-constants.js';
 import { stripCommentAndQuoteSpansForShellScan } from './repl-script-scanner.js';
 import type { ExecutionContext } from './types.js';
-import { AGENT_EXEC_README_URL, hasTailFollowFlag } from './utils.js';
+import { getAgentExecReadmeUrl, hasTailFollowFlag } from './utils.js';
 
 const WATCH_NODE_BIN_SET: ReadonlySet<string> = new Set([
   'nodemon', 'nodemon.cmd', 'nodemon.exe', 'ts-node-dev', 'ts-node-dev.cmd', 'ts-node-dev.exe',
@@ -27,7 +27,7 @@ const RUNNER_PRE_FLAGS: ReadonlySet<string> = new Set([
 ]);
 
 function blockWatchExecution(hint: string, details: readonly string[] = []): never {
-  console.error(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${AGENT_EXEC_README_URL})\x1b[0m`);
+  console.error(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
   for (const line of details) console.error(`   ${line}`);
   process.exit(1);
 }

@@ -351,7 +351,7 @@ const DB_SSH_SUDO_FAST_RE = /\b(?:sudo|su|mysql|psql|sqlite3?|redis-cli|mongosh?
 
 export function findInteractiveDbOrSshInBody(body: string): string | null {
   if (!DB_SSH_SUDO_FAST_RE.test(body)) return null;
-  const cleanedBody = body.replace(PIPE_AMP_GLOBAL_RE, '|').replace(REDIR_AMP_GLOBAL_RE, '$1__amp__').replace(SOLO_AMP_REDIR_RE, '$1');
+  const cleanedBody = body.includes('&') ? body.replace(PIPE_AMP_GLOBAL_RE, '|').replace(REDIR_AMP_GLOBAL_RE, '$1__amp__').replace(SOLO_AMP_REDIR_RE, '$1') : body;
   for (const m of cleanedBody.matchAll(SEG_DELIM_SPLIT_RE)) {
     const trimmedLead = (m[0] ?? '').trimStart();
     if (trimmedLead.startsWith('|') && !trimmedLead.startsWith('||')) continue;

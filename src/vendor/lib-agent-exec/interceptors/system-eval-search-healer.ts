@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { FLAGS_WITH_ARG_BY_TOOL, RG_VALUE_FLAGS, extractLeadingShortFlags, inspectCombinedShortFlag } from '../command-utils.js';
-import { isJavaScriptOrTypeScriptCode, isPythonCode, isShellCommandScript } from '../eval-healer.js';
+import { isCachedJsOrTsCode, isCachedPythonCode, isCachedShellCommandScript } from './system-shell-routing.js';
 import { buildNonCodeSpans, isIndexInSpans } from '../quote-spans.js';
 import type { ExecPayload } from '../schema.js';
 import { isKnownRgEncoding, splitRgExtendedCluster } from './ripgrep-flag-normalize.js';
@@ -41,7 +41,7 @@ function splitBundledFlagsAndPattern(inner: string): { flags: string; pattern: s
 export function unbundleQuotedSearchFlags(payload: EvalPayload): void {
   BUNDLED_SEARCH_FLAGS_REGEX.lastIndex = 0;
   if (!BUNDLED_SEARCH_FLAGS_REGEX.test(payload.code)) return;
-  if (!isShellCommandScript(payload.code) && (isJavaScriptOrTypeScriptCode(payload.code) || isPythonCode(payload.code))) return;
+  if (!isCachedShellCommandScript(payload, payload.code) && (isCachedJsOrTsCode(payload, payload.code) || isCachedPythonCode(payload, payload.code))) return;
   let spans: ReturnType<typeof buildNonCodeSpans> | undefined;
   let unbundled = false;
   BUNDLED_SEARCH_FLAGS_REGEX.lastIndex = 0;

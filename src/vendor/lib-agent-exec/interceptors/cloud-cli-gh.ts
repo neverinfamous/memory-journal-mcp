@@ -45,6 +45,7 @@ const GH_IDENT_RE = /^[a-zA-Z][a-zA-Z0-9_]*$/;
 const GH_UPPER_CHAR_RE = /[A-Z]/;
 const GH_JSON_FIELD_GROUP_RE = /^[a-zA-Z][a-zA-Z0-9_]*(?:(?:\s*,\s*|\s+)[a-zA-Z][a-zA-Z0-9_]*)*,?$/;
 const GH_JSON_SPLIT_RE = /[\s,]+/;
+const GH_WS_RE = /\s/;
 
 export function unpackGhShortCluster(
   arg: string,
@@ -190,7 +191,7 @@ function normalizeSpaceSeparatedJsonFields(
   }
   if (fields.length === 0) return { nextLimit: limit, spliced: false };
   const rawJoined = fields.join(',');
-  if (fields.length === 1 && !/\s/.test(rawJoined) && !rawJoined.includes(',,') && !rawJoined.startsWith(',') && !rawJoined.endsWith(',')) {
+  if (fields.length === 1 && !GH_WS_RE.test(rawJoined) && !rawJoined.includes(',,') && !rawJoined.startsWith(',') && !rawJoined.endsWith(',')) {
     return { nextLimit: limit, spliced: false };
   }
   const normalized = rawJoined.trim().split(GH_JSON_SPLIT_RE).filter(Boolean).join(',');
@@ -359,21 +360,15 @@ function handleGhReleaseRepoSecretGuards(
 }
 
 function handleGhEditAndRunGuards(
-  subCmd1: string | undefined,
-  subCmd2: string | undefined,
-  args: string[],
-  preArgs: readonly string[],
-  posArgs: readonly string[],
-  stdin: string | undefined,
-  hasFlagWithPrefix: (flags: ReadonlySet<string>) => boolean,
-  onSync?: () => void,
+  subCmd1: string | undefined, subCmd2: string | undefined, args: string[], preArgs: readonly string[], posArgs: readonly string[],
+  stdin: string | undefined, hasFlagWithPrefix: (flags: ReadonlySet<string>) => boolean, onSync?: () => void, preSawJson?: boolean,
 ): boolean {
   if (subCmd1 === 'run' && subCmd2 === 'view') {
     if (hasGhSubcmdFlag(preArgs, GH_LOG_FLAGS, 'truthy-bool', posArgs)) {
       console.error(`\n   💡 AGENT HINT: If the job is still in progress, 'gh run view --log' will fail with code 1. Do NOT poll in a tight loop. Instead, use your 'schedule' tool to set a 60-second timer to wait asynchronously.\n`);
       process.exit(1);
     }
-    if (!hasFlagWithPrefix(GH_JSON_SET_FLAGS) && !hasGhSubcmdFlag(preArgs, GH_RUN_VIEW_BYPASS_FLAGS, true, posArgs)) {
+    if (!(preSawJson ?? hasFlagWithPrefix(GH_JSON_SET_FLAGS)) && !hasGhSubcmdFlag(preArgs, GH_RUN_VIEW_BYPASS_FLAGS, true, posArgs)) {
       pushGhFlagsBeforeDash(args, '--json', 'databaseId,name,status,conclusion,url');
       onSync?.();
       console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '--json' into gh run view command to output structured data... (Frictionless Recovery)`);
@@ -445,6 +440,6 @@ export function handleGhCommandGuards(args: string[], posArgs: string[], stdin: 
   const hasFlagWithPrefix = (flags: ReadonlySet<string>): boolean => hasGhSubcmdFlag(preArgs, flags, true, posArgs);
   if (handleGhPrAndRepoCreateGuards(subCmd1, subCmd2, preArgs, posArgs, hasFlagWithPrefix)) return;
   if (handleGhReleaseRepoSecretGuards(subCmd1, subCmd2, preArgs, posArgs, stdin, hasFlagWithPrefix)) return;
-  if (handleGhEditAndRunGuards(subCmd1, subCmd2, args, preArgs, posArgs, stdin, hasFlagWithPrefix, onSync)) return;
+  if (handleGhEditAndRunGuards(subCmd1, subCmd2, args, preArgs, posArgs, stdin, hasFlagWithPrefix, onSync, preSawJson)) return;
   handleGhReadJsonGuards(subCmd1, subCmd2, args, preArgs, posArgs, onSync, preSawJson);
 }

@@ -301,8 +301,21 @@ export function normalizeRipgrepInvocation(ctx: ExecutionContext): boolean {
   if (unbundledFlags || ctx.args.some(a => a.includes("'") || a.includes('"'))) {
     reassembleRipgrepQuotes(ctx);
   }
-  const stripped = stripRipgrepRecursiveFlags(ctx.args);
-  const healed = normalizeRipgrepGrepStyleFlags(stripped.args);
+  let hasRecursiveCandidate = false;
+  let hasGrepStyleCandidate = false;
+  for (let i = 0; i < ctx.args.length; i++) {
+    const a = ctx.args[i];
+    if (a === undefined || a === '--') break;
+    if (!a.startsWith('-')) continue;
+    if (a === '--recursive') hasRecursiveCandidate = true;
+    else if (a.startsWith('--include') || a.startsWith('--exclude')) hasGrepStyleCandidate = true;
+    else if (!a.startsWith('--')) {
+      if (a.includes('r') || a.includes('R')) hasRecursiveCandidate = true;
+      if (a.includes('E')) hasGrepStyleCandidate = true;
+    }
+  }
+  const stripped = hasRecursiveCandidate ? stripRipgrepRecursiveFlags(ctx.args) : { args: ctx.args, stripped: false };
+  const healed = hasGrepStyleCandidate ? normalizeRipgrepGrepStyleFlags(stripped.args) : { args: stripped.args, convertedGlob: false, extReasons: [] as Array<'strip' | 'pattern'> };
   ctx.args = healed.args;
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
   if (stripped.stripped) {

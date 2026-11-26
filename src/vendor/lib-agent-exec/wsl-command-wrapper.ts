@@ -249,13 +249,15 @@ export function findWslShellInlineScriptIndex(cmdName: string, cmdArgs: readonly
 
 export function normalizeWslCommandArgs(cmd: string, args: string[]): { cmd: string; args: string[] } {
   const wslCmd = convertToWslPath(cmd);
+  const baseCmd = path.basename(wslCmd).toLowerCase();
+  const baseNoExe = baseCmd.endsWith('.exe') ? baseCmd.slice(0, -4) : baseCmd;
   const patternExprIdx = findPatternExprIndex(wslCmd, args);
   const exempt = collectWslPathExemptIndices(wslCmd, args, patternExprIdx);
-  const argJsonValues = collectArgJsonValueIndices(wslCmd, args);
-  const inlineScriptIdx = findWslShellInlineScriptIndex(wslCmd, args);
+  const argJsonValues = baseNoExe === 'jq' || baseNoExe === 'yq' ? collectArgJsonValueIndices(wslCmd, args) : null;
+  const inlineScriptIdx = findWslShellInlineScriptIndex(baseNoExe, args);
 
   const wslArgs = args.map((a, idx) => {
-    if ((inlineScriptIdx !== -1 && idx === inlineScriptIdx) || argJsonValues.has(idx)) return a;
+    if ((inlineScriptIdx !== -1 && idx === inlineScriptIdx) || argJsonValues?.has(idx) === true) return a;
     let cleaned = a;
     if (
       (cleaned.startsWith('"') && hasBalancedWrappingQuotes(cleaned, '"')) ||
@@ -268,8 +270,6 @@ export function normalizeWslCommandArgs(cmd: string, args: string[]): { cmd: str
   });
 
   let finalCmd = wslCmd;
-  const lowerCmd = wslCmd.toLowerCase();
-  const baseCmd = path.basename(lowerCmd);
   if (baseCmd === 'diff' || baseCmd === 'diff.exe') {
     if (!wslArgs.includes('--strip-trailing-cr')) wslArgs.unshift('--strip-trailing-cr');
   } else if (SEARCH_BASENAMES.has(baseCmd)) {
@@ -390,19 +390,20 @@ export function wrapFinalWslCommand(
     ? '~'
     : (isPosixInternalCwd ? (trimmedPayloadCwd ?? cwd) : convertToWslPath(trimmedPayloadCwd !== undefined && trimmedPayloadCwd.length > 0 ? (trimmedPayloadCwd === cwd && path.isAbsolute(cwd) ? cwd : path.resolve(cwd, trimmedPayloadCwd)) : cwd));
   let wslArgs = args;
-  const inlineScriptIdx = findWslShellInlineScriptIndex(cmd, args);
+  let wslCmd = cmd;
+  const hasWslCmdSep = wslCmd.includes('/') || wslCmd.includes('\\');
+  const wslCmdBase = (hasWslCmdSep ? path.posix.basename(wslCmd.replace(/\\/g, '/')) : wslCmd).toLowerCase();
+  const wslCmdBaseNoExe = wslCmdBase.endsWith('.exe') ? wslCmdBase.slice(0, -4) : wslCmdBase;
+  const inlineScriptIdx = findWslShellInlineScriptIndex(wslCmdBaseNoExe, args);
   let hasConvertibleArg = false;
   for (let i = inlineScriptIdx + 1; i < args.length; i++) {
     const a = args[i];
     if (a !== undefined && (a.includes(':') || a.includes('\\'))) { hasConvertibleArg = true; break; }
   }
   if (hasConvertibleArg) {
-    const exempt = collectWslPathExemptIndices(path.basename(cmd), args);
+    const exempt = collectWslPathExemptIndices(wslCmdBaseNoExe, args);
     wslArgs = args.map((arg, idx) => (idx <= inlineScriptIdx || exempt.has(idx) || (!arg.includes(':') && !arg.includes('\\')) ? arg : convertToWslPath(arg)));
   }
-  let wslCmd = cmd;
-  const hasWslCmdSep = wslCmd.includes('/') || wslCmd.includes('\\');
-  const wslCmdBase = (hasWslCmdSep ? path.posix.basename(wslCmd.replace(/\\/g, '/')) : wslCmd).toLowerCase();
   if (WSL_WIN_DRIVE_RE.test(wslCmd)) {
     wslCmd = convertToWslPath(wslCmd);
   } else if (WSL_PYTHON_BASE_RE.test(wslCmdBase)) {

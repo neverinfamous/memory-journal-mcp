@@ -77,8 +77,10 @@ function appendPlainStringChar(state: ScanState, source: string, ch: string): vo
   }
 }
 
+const TRAILING_COMMA_CANDIDATE_RE = /,[ \t\r\n]*[}\]]/;
+
 export function stripTrailingCommasOutsideStrings(source: string): string {
-  if (!source.includes(',')) return source;
+  if (!TRAILING_COMMA_CANDIDATE_RE.test(source)) return source;
   let out = '';
   let lastCopied = 0;
   let quote: '"' | "'" | null = null;

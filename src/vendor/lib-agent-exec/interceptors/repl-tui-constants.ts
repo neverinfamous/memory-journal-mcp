@@ -75,16 +75,14 @@ export const INTERACTIVE_FLAG_REGEX = new RegExp(
   `(${CMD_PREFIX_SOURCE})(${PATH_PREFIX})(?:(${SHELL_PY_INTERACTIVE})${OPT_PRE_FLAGS}[ \\t]+(?:-(?:[a-bd-ln-z]*i[a-zA-Z]*)|--interactive)(?=\\s|$|[;)|&])|(${REPL_PATTERN})${OPT_PRE_FLAGS}[ \\t]+${NON_FLAG_INTERACTIVE_PATTERN})`,
   'i',
 );
-const GLOBAL_INTERACTIVE_FLAG_REGEX = new RegExp(
-  INTERACTIVE_FLAG_REGEX.source,
-  `${INTERACTIVE_FLAG_REGEX.flags.replace(/g/g, '')}g`,
-);
+let cachedGlobalInteractiveFlagRegex: RegExp | undefined;
 
 const PY_SHORT_I_RE = /^-[a-bd-ln-zA-VY-Z]*i[a-zA-Z]*$/;
 const SH_SHORT_I_RE = /^-[a-bd-lnp-zA-NP-Z]*i[a-zA-Z]*$/;
 
 export function matchInteractiveFlagInBody(body: string): RegExpExecArray | null {
-  for (const m of body.matchAll(GLOBAL_INTERACTIVE_FLAG_REGEX)) {
+  cachedGlobalInteractiveFlagRegex ??= new RegExp(INTERACTIVE_FLAG_REGEX.source, `${INTERACTIVE_FLAG_REGEX.flags.replace(/g/g, '')}g`);
+  for (const m of body.matchAll(cachedGlobalInteractiveFlagRegex)) {
     if (m[3] !== undefined) {
       const flagRe = m[3].toLowerCase().startsWith('python') ? PY_SHORT_I_RE : SH_SHORT_I_RE;
       const toks = m[0].trim().split(/\s+/);
@@ -149,9 +147,9 @@ function matchSegmentHeadCmd(body: string, segStart: number, segEnd: number, mod
   const slash = Math.max(cleanTok.lastIndexOf('/'), cleanTok.lastIndexOf('\\'));
   const base = (slash >= 0 ? cleanTok.slice(slash + 1) : cleanTok).replace(CMD_WIN_EXT_RE, '').toLowerCase();
   if (mode === 'tui') return TUI_BASE_SET.has(base) ? base : null;
+  if (!REPL_BASE_SET.has(base)) return null;
   const rest = seg.slice(wsIdx).trim();
-  const restEmpty = rest.length === 0 || rest === "'" || rest === '"' || rest === ')';
-  return restEmpty && REPL_BASE_SET.has(base) ? base : null;
+  return (rest.length === 0 || rest === "'" || rest === '"' || rest === ')') ? base : null;
 }
 
 export function findBlockedTuiOrReplInBody(body: string, mode: 'tui' | 'repl'): string | null {

@@ -44,37 +44,20 @@ export interface RipgrepSearchFlags {
   hasHelpOrVersion: boolean;
   hasDoubleDash: boolean;
   hasNonStandardDashArg: boolean;
+  hasHyphenCandidate: boolean;
   positionalArgs: string[];
   patternIdx: number;
 }
 
-function scanPreDoubleDashFlags(args: readonly string[]): {
-  hasPatternFlag: boolean;
-  hasFiles: boolean;
-  hasGlob: boolean;
-} {
-  let hasPatternFlag = false;
-  let hasFiles = false;
-  let hasGlob = false;
+function scanPreDoubleDashFlags(args: readonly string[]): { hasPatternFlag: boolean; hasFiles: boolean; hasGlob: boolean } {
+  let hasPatternFlag = false, hasFiles = false, hasGlob = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined || arg === '--') break;
     if (arg === '--files') hasFiles = true;
     const shortInfo = inspectCombinedShortFlag('rg', arg, RG_VALUE_FLAGS);
-    if (
-      arg === '-g' || arg === '--glob' || arg === '--iglob' ||
-      arg.startsWith('-g=') || arg.startsWith('--glob=') || arg.startsWith('--iglob=') ||
-      shortInfo.tailChar === 'g'
-    ) {
-      hasGlob = true;
-    }
-    if (
-      arg === '-e' || (arg.startsWith('-e') && !arg.startsWith('--')) ||
-      arg === '--regexp' || arg.startsWith('--regexp=') ||
-      arg === '-f' || (arg.startsWith('-f') && !arg.startsWith('--')) ||
-      arg === '--file' || arg.startsWith('--file=') ||
-      shortInfo.tailChar === 'e' || shortInfo.tailChar === 'f'
-    ) {
+    if (arg === '-g' || arg === '--glob' || arg === '--iglob' || arg.startsWith('-g=') || arg.startsWith('--glob=') || arg.startsWith('--iglob=') || shortInfo.tailChar === 'g') hasGlob = true;
+    if (arg === '-e' || (arg.startsWith('-e') && !arg.startsWith('--')) || arg === '--regexp' || arg.startsWith('--regexp=') || arg === '-f' || (arg.startsWith('-f') && !arg.startsWith('--')) || arg === '--file' || arg.startsWith('--file=') || shortInfo.tailChar === 'e' || shortInfo.tailChar === 'f') {
       hasPatternFlag = true;
     }
     if (shortInfo.takesSeparateValue) i++;
@@ -86,9 +69,7 @@ function resolveCtxCwd(ctx: ExecutionContext): string | undefined {
   const raw = ctx.payload.cwd;
   if (raw !== undefined && raw.length > 0) {
     if (process.platform === 'win32') {
-      if ((raw.startsWith('/') && !/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(raw)) || raw.startsWith('~')) {
-        return ctx.cwd;
-      }
+      if ((raw.startsWith('/') && !/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(raw)) || raw.startsWith('~')) return ctx.cwd;
       if (/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(raw)) return convertToWindowsPath(raw);
     }
     return raw;
@@ -96,17 +77,20 @@ function resolveCtxCwd(ctx: ExecutionContext): string | undefined {
   return ctx.cwd;
 }
 
+function isRgHyphenCandidateFlag(arg: string): boolean {
+  if (arg.startsWith('--')) {
+    if (arg.length <= 2) return false;
+    const eqIdx = arg.indexOf('=');
+    const baseFlag = (eqIdx === -1 ? arg : arg.slice(0, eqIdx)).toLowerCase();
+    return !RG_VALUE_FLAGS.has(baseFlag) && !KNOWN_RG_LONG_FLAGS.has(baseFlag);
+  }
+  return arg.length > 2 && !RG_VALUE_FLAGS.has(arg) && (RG_SINGLE_HYPHEN_META_RE.test(arg) || RG_SINGLE_HYPHEN_ESC_RE.test(arg));
+}
+
 export function readRipgrepSearchFlags(ctx: ExecutionContext): RipgrepSearchFlags {
   const args = ctx.args;
-  let hasPatternFlag = false;
-  let hasFiles = false;
-  let hasGlob = false;
-  let hasHelpOrVersion = false;
-  let seenDoubleDash = false;
-  let hasNonStandardDashArg = false;
-  let firstPositionalIdx = -1;
-  let firstEValIdx = -1;
-  let sawFileFlag = false;
+  let hasPatternFlag = false, hasFiles = false, hasGlob = false, hasHelpOrVersion = false, seenDoubleDash = false, hasNonStandardDashArg = false, hasHyphenCandidate = false;
+  let firstPositionalIdx = -1, firstEValIdx = -1, sawFileFlag = false;
   const positionalArgs: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -119,25 +103,24 @@ export function readRipgrepSearchFlags(ctx: ExecutionContext): RipgrepSearchFlag
       if (arg === '-g' || arg === '--glob' || arg === '--iglob' || arg.startsWith('-g=') || arg.startsWith('--glob=') || arg.startsWith('--iglob=') || shortInfo.tailChar === 'g') hasGlob = true;
       const isSeparateE = arg === '-e' || arg === '--regexp';
       const isFileFlag = arg === '-f' || (arg.startsWith('-f') && !arg.startsWith('--')) || arg === '--file' || arg.startsWith('--file=');
-      const isShortPattern = shortInfo.tailChar === 'e' || shortInfo.tailChar === 'f';
-      if (isSeparateE || (arg.startsWith('-e') && !arg.startsWith('--')) || arg.startsWith('--regexp=') || isFileFlag || isShortPattern) {
+      if (isSeparateE || (arg.startsWith('-e') && !arg.startsWith('--')) || arg.startsWith('--regexp=') || isFileFlag || shortInfo.tailChar === 'e' || shortInfo.tailChar === 'f') {
         hasPatternFlag = true;
         if (isFileFlag || shortInfo.tailChar === 'f') sawFileFlag = true;
       }
-      if (!hasNonStandardDashArg && !RG_SHORT_FLAG_RE.test(arg) && !(arg.startsWith('--') && RG_LONG_FLAG_RE.test(arg))) {
-        hasNonStandardDashArg = true;
-      }
+      if (!hasNonStandardDashArg && !RG_SHORT_FLAG_RE.test(arg) && !(arg.startsWith('--') && RG_LONG_FLAG_RE.test(arg))) hasNonStandardDashArg = true;
+      if (!hasHyphenCandidate && !shortInfo.takesSeparateValue && isRgHyphenCandidateFlag(arg)) hasHyphenCandidate = true;
       if (shortInfo.takesSeparateValue) {
         if ((isSeparateE || (shortInfo.tailChar === 'e' && !isFileFlag)) && firstEValIdx === -1 && i + 1 < args.length) firstEValIdx = i + 1;
         i++;
       }
       continue;
     }
+    if (!seenDoubleDash && !hasHyphenCandidate && (arg.startsWith('\\-') || ((arg.startsWith('"') || arg.startsWith("'")) && unquoteArg(arg).startsWith('-')))) hasHyphenCandidate = true;
     if (firstPositionalIdx === -1) firstPositionalIdx = i;
     positionalArgs.push(arg);
   }
   const patternIdx = hasFiles ? -1 : (firstEValIdx !== -1 ? firstEValIdx : (sawFileFlag || hasPatternFlag ? -1 : firstPositionalIdx));
-  return { positionalArgs, hasPatternFlag, hasFiles, hasGlob, hasHelpOrVersion, hasDoubleDash: seenDoubleDash, hasNonStandardDashArg, patternIdx };
+  return { positionalArgs, hasPatternFlag, hasFiles, hasGlob, hasHelpOrVersion, hasDoubleDash: seenDoubleDash, hasNonStandardDashArg, hasHyphenCandidate, patternIdx };
 }
 
 function isAnchoredDirectoryArg(arg: string): boolean {
@@ -352,7 +335,7 @@ function scanForHyphenPatternIndex(args: string[], getAreAllNonFlagPathsOrEmpty:
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined || arg === '--') break;
-    if (isRgSeparateValueFlag(arg)) { i++; continue; }
+    if (arg.startsWith('-') && isRgSeparateValueFlag(arg)) { i++; continue; }
     const unquoted = (arg.startsWith('"') || arg.startsWith("'")) ? unquoteArg(arg) : arg;
     if (unquoted !== arg && unquoted.startsWith('-')) return i;
     const isLong = unquoted.startsWith('--');
@@ -369,7 +352,7 @@ function scanForHyphenPatternIndex(args: string[], getAreAllNonFlagPathsOrEmpty:
   return -1;
 }
 
-function resolveHyphenCandidate(ctx: ExecutionContext, patternIdx: number, kindCache: Map<string, 'dir' | 'file' | 'none'>): number {
+function resolveHyphenCandidate(ctx: ExecutionContext, patternIdx: number, getCache: () => Map<string, 'dir' | 'file' | 'none'>): number {
   const current = patternIdx !== -1 ? ctx.args[patternIdx] : undefined;
   const currentUnquoted = current !== undefined ? unquoteArg(current) : '';
   if (patternIdx !== -1 && currentUnquoted.startsWith('-')) return patternIdx;
@@ -377,10 +360,10 @@ function resolveHyphenCandidate(ctx: ExecutionContext, patternIdx: number, kindC
   const getAreAllNonFlagPathsOrEmpty = (): boolean => {
     if (cachedPathCheck === undefined) {
       const nonFlagArgs = listNonFlagArgs(ctx.args);
-      if (nonFlagArgs.length === 0) {
-        cachedPathCheck = true;
-      } else {
+      if (nonFlagArgs.length === 0) cachedPathCheck = true;
+      else {
         const cwd = resolveCtxCwd(ctx);
+        const kindCache = getCache();
         cachedPathCheck = nonFlagArgs.every((arg) => isRipgrepPathLikeWithCache(arg, cwd, kindCache));
       }
     }
@@ -405,10 +388,10 @@ function applyRipgrepHyphenSeparator(ctx: ExecutionContext, candidateIdx: number
 }
 
 function healRipgrepHyphenPatterns(
-  ctx: ExecutionContext, hasPatternFlag: boolean, hasHelpOrVersion: boolean, hasDoubleDash: boolean, patternIdx: number, getCache: () => Map<string, 'dir' | 'file' | 'none'>,
+  ctx: ExecutionContext, hasPatternFlag: boolean, hasHelpOrVersion: boolean, hasDoubleDash: boolean, hasHyphenCandidate: boolean, patternIdx: number, getCache: () => Map<string, 'dir' | 'file' | 'none'>,
 ): void {
-  if (hasHelpOrVersion || hasPatternFlag || hasDoubleDash) return;
-  applyRipgrepHyphenSeparator(ctx, resolveHyphenCandidate(ctx, patternIdx, getCache()));
+  if (hasHelpOrVersion || hasPatternFlag || hasDoubleDash || !hasHyphenCandidate) return;
+  applyRipgrepHyphenSeparator(ctx, resolveHyphenCandidate(ctx, patternIdx, getCache));
 }
 
 export function healRipgrepPatternShape(
@@ -439,7 +422,7 @@ export function healRipgrepPatternShape(
   const hasHelpOrVersion = flags.hasHelpOrVersion || hasFiles;
   const preHyphenLen = ctx.args.length;
   const postShapeFlags = mutated ? readRipgrepSearchFlags(ctx) : flags;
-  healRipgrepHyphenPatterns(ctx, flags.hasPatternFlag, hasHelpOrVersion, postShapeFlags.hasDoubleDash, postShapeFlags.patternIdx, getCache);
+  healRipgrepHyphenPatterns(ctx, flags.hasPatternFlag, hasHelpOrVersion, postShapeFlags.hasDoubleDash, postShapeFlags.hasHyphenCandidate, postShapeFlags.patternIdx, getCache);
   if (ctx.args.length !== preHyphenLen) mutated = true;
   if (state !== undefined && mutated) state.mutated = true;
   return hasHelpOrVersion;

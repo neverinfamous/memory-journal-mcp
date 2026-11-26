@@ -270,7 +270,7 @@ function readShellScriptContent(payload: ExecPayload, baseCwd?: string): string 
 function switchShellToolTarget(payload: ExecPayload, scriptContent: string, classification: ShellPayloadClassification): void {
   if (process.platform !== 'win32') return;
   if (payload.type !== 'eval' && payload.type !== 'script') return;
-  if (payload.type === 'eval' && !(classification.precomputedIsShellScript ?? isShellCommandScript(scriptContent)) && (isJavaScriptOrTypeScriptCode(scriptContent) || isPythonCode(scriptContent))) return;
+  if (payload.type === 'eval' && !(classification.precomputedIsShellScript ?? isCachedShellCommandScript(payload, scriptContent)) && (isCachedJsOrTsCode(payload, scriptContent) || isCachedPythonCode(payload, scriptContent))) return;
   const detected = classification.precomputedDetectedAlias !== undefined ? classification.precomputedDetectedAlias : detectShellToolAlias(scriptContent);
   if (detected === undefined) return;
   payload.target = 'wsl2';

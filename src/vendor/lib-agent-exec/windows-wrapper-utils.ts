@@ -273,8 +273,9 @@ export function handleWindowsUnixCommandWrappers(
   args: string[],
   payload: ExecPayload,
   baseCwd?: string,
+  precomputedBase?: string,
 ): { cmd: string; args: string[] } {
-  const initialBase = path.basename(cmd).toLowerCase().replace(/\.exe$/, '');
+  const initialBase = precomputedBase ?? path.basename(cmd).toLowerCase().replace(/\.exe$/, '');
   const findAdjusted = initialBase === 'find' ? rewriteWindowsFindWrapper(cmd, args, payload) : null;
   const resolvedCmd = findAdjusted !== null ? findAdjusted.cmd : cmd;
   let resolvedArgs = findAdjusted !== null ? findAdjusted.args : args;

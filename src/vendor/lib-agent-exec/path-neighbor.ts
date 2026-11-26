@@ -1,4 +1,5 @@
 // @ts-nocheck
+import type { Dirent } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -47,12 +48,29 @@ function pickUniqueMatch(matches: string[], filename: string): string | null {
   return null;
 }
 
+const SUBDIR_CACHE = new WeakMap<readonly Dirent[], { all: Dirent[]; noSkills: Dirent[] }>();
+
+function getCachedSubdirs(entries: readonly Dirent[], skipSkills: boolean): readonly Dirent[] {
+  let cached = SUBDIR_CACHE.get(entries);
+  if (cached === undefined) {
+    const all: Dirent[] = [];
+    const noSkills: Dirent[] = [];
+    for (const entry of entries) {
+      if (!entry.isDirectory() || isIgnoredEntryName(entry.name, false)) continue;
+      all.push(entry);
+      if (entry.name !== 'skills') noSkills.push(entry);
+    }
+    cached = { all, noSkills };
+    SUBDIR_CACHE.set(entries, cached);
+  }
+  return skipSkills ? cached.noSkills : cached.all;
+}
+
 function collectChildMatches(rootDir: string, filename: string, allowDirectories: boolean, cache?: PathProbeCache): string[] {
   const matches: string[] = [];
   const entries = cachedReaddirSync(rootDir, cache);
   if (entries === null) return matches;
-  for (const entry of entries) {
-    if (!entry.isDirectory() || isIgnoredEntryName(entry.name)) continue;
+  for (const entry of getCachedSubdirs(entries, false)) {
     matches.push(...getFileCandidates(path.join(rootDir, entry.name), filename, allowDirectories, true, undefined, true, cache));
   }
   return matches;
@@ -216,9 +234,10 @@ function scanShallow(dir: string, depth: number, meta: ShallowTargetMeta, allowD
   const entries = cachedReaddirSync(dir, cache);
   if (entries === null) return;
   const skipNorm = skipDir !== undefined ? (process.platform === 'win32' ? skipDir.toLowerCase() : skipDir) : undefined;
-  for (const entry of entries) {
+  const list = depth < minFileDepth ? getCachedSubdirs(entries, true) : entries;
+  for (const entry of list) {
     if (matches.length > 1 || budget.visited >= budget.max) return;
-    if (isIgnoredEntryName(entry.name, true)) continue;
+    if (depth >= minFileDepth && isIgnoredEntryName(entry.name, true)) continue;
     if (entry.isDirectory()) {
       const fullPath = path.join(dir, entry.name);
       if (skipNorm !== undefined && (process.platform === 'win32' ? fullPath.toLowerCase() : fullPath) === skipNorm) {
@@ -255,6 +274,13 @@ function shallowSearchRoots(parentDir: string, grandparentDir: string, parentIsR
 
 function matchShallowScan(parentDir: string, grandparentDir: string, parentIsRoot: boolean, grandparentIsRoot: boolean, filename: string, allowDirectories: boolean, cache?: PathProbeCache): string | null {
   const roots = shallowSearchRoots(parentDir, grandparentDir, parentIsRoot, grandparentIsRoot, cache);
+  if (roots.length === 0) return null;
+  let hasSubdir = false;
+  for (const root of roots) {
+    const entries = cachedReaddirSync(root, cache);
+    if (entries !== null && getCachedSubdirs(entries, true).length > 0) { hasSubdir = true; break; }
+  }
+  if (!hasSubdir) return null;
   const scannedParent = roots.includes(parentDir);
   const meta = buildShallowTargetMeta(filename);
   const budget: ShallowBudget = { visited: 0, max: SHALLOW_MAX_DIRS };

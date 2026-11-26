@@ -7,7 +7,7 @@ import {
   PATTERN_TOOL_SET,
   findPosixShellCAndBody,
 } from './system-command-context.js';
-import { AGENT_EXEC_README_URL, getUnquoted } from './utils.js';
+import { getAgentExecReadmeUrl, getUnquoted } from './utils.js';
 
 const PKG_MANAGER_SET: ReadonlySet<string> = new Set([
   'npm', 'npm.cmd', 'npm.exe', 'pnpm', 'pnpm.cmd', 'pnpm.exe', 'yarn', 'yarn.cmd', 'yarn.exe',
@@ -103,7 +103,7 @@ export function blockUnsafePipes(derived: SystemCommandDerived): void {
   const posixBodyIdx = POSIX_SHELL_CMDS.has(cmdLower) ? findPosixShellCAndBody(derived.args).bodyIdx : -1;
   const hasUnsafe = derived.args.some((arg, index) => argumentHasUnsafeShell(arg, index, derived.args, isShell, isPkgMgr, cmdLower, posixBodyIdx));
   if (!hasUnsafe) return;
-  console.error(`\n   💡 AGENT HINT: Standalone shell operators (|, >, <, &&, ||, ;) detected in arguments.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${AGENT_EXEC_README_URL})\x1b[0m`);
+  console.error(`\n   💡 AGENT HINT: Standalone shell operators (|, >, <, &&, ||, ;) detected in arguments.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
   console.error(`   Because 'agent-exec.ts' uses \`shell: false\`, these operators are treated as literal strings and will fail.`);
   console.error(`   To use shell features, please use a 'script' payload type or pipe natively in PowerShell.`);
   process.exit(1);

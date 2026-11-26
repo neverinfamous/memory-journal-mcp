@@ -31,7 +31,7 @@ export function runSystemCommandArms(ctx: ExecutionContext, derived: SystemComma
     }
     handleCatArm(ctx, cmd, hasStdin, activePositionalArgs ?? derived.positionalArgs);
   } else if (GREP_ORIG_SET.has(originalCmd)) {
-    handleGrepArm(ctx, cmd, cmdBasename, originalCmd, embeddedArgs, hasStdin);
+    handleGrepArm(ctx, derived, cmd, cmdBasename, originalCmd, embeddedArgs, hasStdin);
   } else if (LIST_ORIG_SET.has(originalCmd)) {
     handleListArm(ctx, cmd, cmdBasename);
   } else if (CURL_ORIG_SET.has(originalCmd)) {
@@ -65,6 +65,7 @@ function handleCatArm(ctx: ExecutionContext, cmd: string, hasStdin: boolean, act
 
 function handleGrepArm(
   ctx: ExecutionContext,
+  derived: SystemCommandDerived,
   cmd: string,
   cmdBasename: string,
   originalCmd: string,
@@ -86,6 +87,7 @@ function handleGrepArm(
     ctx.cmdBasename = 'grep';
   }
   handleGrepInterception(ctx, hasStdin);
+  derived.grepValidated = true;
 }
 
 function handleCurlArm(ctx: ExecutionContext, cmdBasename: string): void {
@@ -122,6 +124,7 @@ function convertAllCtxArgsToWsl(ctx: ExecutionContext): void {
 }
 
 function convertWslCommandArgs(ctx: ExecutionContext, cmdBasename: string): void {
+  if (!ctx.args.some(a => a.includes(':') || a.includes('\\'))) return;
   const exempt = collectWslPathExemptIndices(cmdBasename, ctx.args);
   let out: string[] | null = null;
   for (let i = 0; i < ctx.args.length; i++) {
@@ -161,17 +164,20 @@ function routeWindowsJq(ctx: ExecutionContext): void {
     emitInterceptBanner(`\n   💡 AGENT INTERCEPT: No native 'jq' binary on PATH. Switching execution target to WSL2... (Frictionless Recovery)`);
     return;
   }
-  const jqPosArgs = getPositionalArgs('jq', ctx.args);
-  const jqFileArgs = collectJqExternalFiles(ctx.args, jqPosArgs);
-  const targetsLinuxOnlyPath = jqFileArgs.some(arg =>
-    arg.startsWith('/') && !arg.startsWith('//') && !POSIX_MNT_ARG_RE.test(arg),
-  );
-  if (targetsLinuxOnlyPath) {
-    ctx.payload.target = 'wsl2';
-    convertWslCommandArgs(ctx, ctx.cmdBasename);
-    emitInterceptBanner(`\n   💡 AGENT INTERCEPT: 'jq' targets a Linux-only POSIX path. Switching execution target to WSL2... (Frictionless Recovery)`);
-    return;
+  if (ctx.args.some(a => a.includes('/'))) {
+    const jqPosArgs = getPositionalArgs('jq', ctx.args);
+    const jqFileArgs = collectJqExternalFiles(ctx.args, jqPosArgs);
+    const targetsLinuxOnlyPath = jqFileArgs.some(arg =>
+      arg.startsWith('/') && !arg.startsWith('//') && !POSIX_MNT_ARG_RE.test(arg),
+    );
+    if (targetsLinuxOnlyPath) {
+      ctx.payload.target = 'wsl2';
+      convertWslCommandArgs(ctx, ctx.cmdBasename);
+      emitInterceptBanner(`\n   💡 AGENT INTERCEPT: 'jq' targets a Linux-only POSIX path. Switching execution target to WSL2... (Frictionless Recovery)`);
+      return;
+    }
   }
+  if (!ctx.args.some(a => a.includes('/mnt/'))) return;
   const exempt = collectWslPathExemptIndices(ctx.cmdBasename, ctx.args);
   let out: string[] | null = null;
   for (let idx = 0; idx < ctx.args.length; idx++) {

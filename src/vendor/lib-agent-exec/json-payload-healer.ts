@@ -34,13 +34,12 @@ function tryUnescapeQuotes(trimmed: string): unknown {
 function skipQuotedString(source: string, start: number, quote: string): number {
   let i = start + 1;
   while (i < source.length) {
-    const ch = source[i];
-    if (ch === '\\' && i + 1 < source.length) {
-      i += 2;
-      continue;
-    }
-    if (ch === quote) return i;
-    i += 1;
+    const qIdx = source.indexOf(quote, i);
+    if (qIdx === -1) break;
+    let bs = 0;
+    for (let k = qIdx - 1; k > start && source.charCodeAt(k) === 92; k--) bs++;
+    if ((bs & 1) === 0) return qIdx;
+    i = qIdx + 1;
   }
   return source.length - 1;
 }
@@ -221,14 +220,18 @@ function looksLikeJsonObjectStart(trimmed: string): boolean {
   return false;
 }
 
+const COLON_OR_QUOTE_RE = /["':]/g;
+
 function hasUnquotedInvalidJsonValueStart(source: string): boolean {
-  for (let i = 0; i < source.length; i++) {
-    const ch = source[i];
+  COLON_OR_QUOTE_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = COLON_OR_QUOTE_RE.exec(source)) !== null) {
+    const i = m.index;
+    const ch = m[0];
     if (ch === '"' || ch === "'") {
-      i = skipQuotedString(source, i, ch);
+      COLON_OR_QUOTE_RE.lastIndex = skipQuotedString(source, i, ch) + 1;
       continue;
     }
-    if (ch !== ':') continue;
     let j = i + 1;
     while (j < source.length) {
       const c = source.charCodeAt(j);

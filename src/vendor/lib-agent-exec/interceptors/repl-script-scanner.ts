@@ -12,7 +12,7 @@ import {
 import { findPosixShellCAndBody, isPwshCommandFlag } from './system-command-context.js';
 import { isCachedJsOrTsCode, isCachedPythonCode, isCachedShellCommandScript, readCachedScriptFile } from './system-shell-routing.js';
 import type { ExecutionContext } from './types.js';
-import { AGENT_EXEC_README_URL } from './utils.js';
+import { getAgentExecReadmeUrl } from './utils.js';
 
 const DOCKER_VALUE_FLAG_SET: ReadonlySet<string> = new Set(DOCKER_VALUE_FLAGS);
 const CODE_INTERPRETERS = new Set(['node', 'nodejs', 'bun', 'tsx', 'ts-node', 'js', 'ts', 'javascript', 'typescript', 'python', 'python3', 'py']);
@@ -390,7 +390,7 @@ function findBlockedReplName(body: string, skipBareRepl = false): string | null 
 }
 
 function blockScriptPattern(hint: string, detail?: string): never {
-  console.error(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${AGENT_EXEC_README_URL})\x1b[0m`);
+  console.error(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
   if (detail !== undefined) console.error(`   ${detail}`);
   console.error(`   Please use standard terminal commands instead.`);
   process.exit(1);

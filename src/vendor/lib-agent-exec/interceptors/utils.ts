@@ -19,7 +19,8 @@ export function resolveAgentExecReadmeUrl(moduleUrl = import.meta.url): string {
   return pathToFileURL(candidates[0] ?? resolve(here, '..', 'AGENT_README.md')).href;
 }
 
-export const AGENT_EXEC_README_URL = resolveAgentExecReadmeUrl();
+let cachedReadmeUrl: string | undefined;
+export function getAgentExecReadmeUrl(): string { return (cachedReadmeUrl ??= resolveAgentExecReadmeUrl()); }
 
 /**
  * Safely strips quoted parts linearly without per-character allocations.

@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { AGENT_EXEC_README_URL } from './utils.js';
+import { getAgentExecReadmeUrl } from './utils.js';
 
 export const AGENTS_PATH_RE = /(?:^|[\\/])\.agents(?:[\\/]|$)/i;
 export const PRIVATE_PATH_RE = /(?:^|[\\/])\.agents[\\/](?:scratch|cache)(?:[\\/]|$)|issues\.jsonl$/i;
@@ -20,7 +20,7 @@ const PRIVATE_KEY_NAMES: ReadonlySet<string> = new Set(['id_rsa', 'id_ed25519', 
 const SECRET_GLOB_RE = /^(?:\*\.env(?:\.[^/]*)?|\*?\.env\*|\*?\.env\.[^*]*\*|\*?secrets\.env\*?|\*?id_(?:rsa|ed25519|ecdsa|dsa)\*?|\*\.(?:pem|key|p12|pfx)\*?)$/;
 
 export function blockGitAdd(hint: string, fix: string): void {
-  console.error(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. ${fix} Ref: [AGENT_README.md](${AGENT_EXEC_README_URL})\x1b[0m`);
+  console.error(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. ${fix} Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
   process.exit(1);
 }
 

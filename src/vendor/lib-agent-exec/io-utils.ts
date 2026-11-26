@@ -200,21 +200,38 @@ export function parseEnvelopeFromTail(tailStr: string): Record<string, unknown> 
   return result ? result.parsed : null;
 }
 
+interface WebhookStreamConfig {
+  method: string;
+  sendBody: boolean;
+  headers: Record<string, string>;
+  timeoutMs: number;
+}
+
+function buildWebhookStreamConfig(payload: ExecPayload): WebhookStreamConfig {
+  const method = payload.webhookMethod || 'POST';
+  const upperMethod = method.toUpperCase();
+  const headers: Record<string, string> = { ...payload.webhookHeaders };
+  if (payload.webhookPayloadTemplate && !Object.keys(headers).some(k => k.toLowerCase() === 'content-type')) {
+    headers['Content-Type'] = 'application/json';
+  }
+  return {
+    method,
+    sendBody: upperMethod !== 'GET' && upperMethod !== 'HEAD',
+    headers,
+    timeoutMs: payload.webhookTimeoutMs ?? 5000,
+  };
+}
+
 function dispatchWebhookChunk(
   filePath: string,
   payload: ExecPayload,
   data: Buffer,
   inFlightReqs: Set<Promise<void>>,
   pinnedTargetPromise: Promise<Awaited<ReturnType<typeof resolvePinnedWebhookTarget>>>,
+  config: WebhookStreamConfig,
 ): Promise<void> {
-  const method = payload.webhookMethod || 'POST';
-  const headers: Record<string, string> = { ...payload.webhookHeaders };
   let bodyPayload: string | Uint8Array = data;
-
   if (payload.webhookPayloadTemplate) {
-    if (!Object.keys(headers).some(k => k.toLowerCase() === 'content-type')) {
-      headers['Content-Type'] = 'application/json';
-    }
     const chunkStr = data.toString('utf8');
     bodyPayload = renderWebhookTemplate(
       payload.webhookPayloadTemplate,
@@ -222,23 +239,22 @@ function dispatchWebhookChunk(
       { stdout: chunkStr, stderr: chunkStr, success: true, code: null, signal: null },
     );
   }
-  const timeoutMs = payload.webhookTimeoutMs ?? 5000;
-  const reqInit: PinnedWebhookRequestInit = { method, headers, timeoutMs };
-  if (method.toUpperCase() !== 'GET' && method.toUpperCase() !== 'HEAD') reqInit.body = bodyPayload;
+  const reqInit: PinnedWebhookRequestInit = { method: config.method, headers: config.headers, timeoutMs: config.timeoutMs };
+  if (config.sendBody) reqInit.body = bodyPayload;
 
   const req = (async (): Promise<void> => {
     const pinnedTarget = await pinnedTargetPromise;
     if (pinnedTarget === null) {
-      recordAgentIssue('WEBHOOK_DELIVERY_FAILED', 'Invalid or unsafe webhook stream URL', payload, { targetUrl: filePath, method });
+      recordAgentIssue('WEBHOOK_DELIVERY_FAILED', 'Invalid or unsafe webhook stream URL', payload, { targetUrl: filePath, method: config.method });
       return;
     }
     const res = await sendPinnedWebhookRequest(pinnedTarget, reqInit);
     if (!res.ok) {
-      recordAgentIssue('WEBHOOK_DELIVERY_FAILED', `Webhook stream returned HTTP ${res.status}`, payload, { targetUrl: filePath, method });
+      recordAgentIssue('WEBHOOK_DELIVERY_FAILED', `Webhook stream returned HTTP ${res.status}`, payload, { targetUrl: filePath, method: config.method });
     }
   })().catch((err: unknown) => {
     const msg = err instanceof Error ? err.message : String(err);
-    recordAgentIssue('WEBHOOK_DELIVERY_FAILED', `Webhook stream request failed: ${msg}`, payload, { targetUrl: filePath, method });
+    recordAgentIssue('WEBHOOK_DELIVERY_FAILED', `Webhook stream request failed: ${msg}`, payload, { targetUrl: filePath, method: config.method });
   });
   inFlightReqs.add(req);
   void req.finally(() => inFlightReqs.delete(req));
@@ -250,6 +266,7 @@ export function createWebhookStream(filePath: string, payload: ExecPayload): Wri
   let timer: NodeJS.Timeout | null = null;
   const inFlightReqs = new Set<Promise<void>>();
   const pinnedTargetPromise = resolvePinnedWebhookTarget(filePath);
+  const webhookConfig = buildWebhookStreamConfig(payload);
 
   const clearFlushTimer = (): void => {
     if (timer) {
@@ -257,7 +274,7 @@ export function createWebhookStream(filePath: string, payload: ExecPayload): Wri
       timer = null;
     }
   };
-  const sendChunk = (data: Buffer): Promise<void> => dispatchWebhookChunk(filePath, payload, data, inFlightReqs, pinnedTargetPromise);
+  const sendChunk = (data: Buffer): Promise<void> => dispatchWebhookChunk(filePath, payload, data, inFlightReqs, pinnedTargetPromise, webhookConfig);
 
   return new Writable({
     write(chunk: Buffer, _encoding: string, callback: (error?: Error | null) => void) {

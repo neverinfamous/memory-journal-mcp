@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { decodePayloadBuffer } from './utils.js';
-import { AGENT_EXEC_README_URL } from './interceptors/utils.js';
+import { getAgentExecReadmeUrl } from './interceptors/utils.js';
 import {
   hasTopLevelCliFlag,
   loadWorkspacePlugins,
@@ -138,7 +138,7 @@ try {
     if (msg.includes('Unknown option')) {
       const text = isJson
         ? `You passed a CLI flag to 'agent-exec.ts' (${msg}). 'agent-exec.ts' ONLY accepts a JSON payload file. Put your command and arguments INSIDE the JSON payload file.`
-        : `\n   \x1b[38;5;208m🛠️ AUTONOMOUS HEALING: You passed a CLI flag to 'agent-exec.ts' (${msg}).\n   'agent-exec.ts' ONLY accepts a JSON payload file. Put your command and arguments INSIDE the JSON payload file.\n   Ref: [AGENT_README.md](${AGENT_EXEC_README_URL})\x1b[0m`;
+        : `\n   \x1b[38;5;208m🛠️ AUTONOMOUS HEALING: You passed a CLI flag to 'agent-exec.ts' (${msg}).\n   'agent-exec.ts' ONLY accepts a JSON payload file. Put your command and arguments INSIDE the JSON payload file.\n   Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`;
       fatalError(text);
     }
     throw err;

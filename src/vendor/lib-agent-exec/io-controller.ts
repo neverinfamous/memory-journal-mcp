@@ -287,7 +287,7 @@ export class IOController {
 
   private tryConsumeEnvelopeLine(line: string): boolean {
     const trimmed = line.trim();
-    if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return false;
+    if (!trimmed.startsWith('{') || !trimmed.endsWith('}') || (!trimmed.includes('status') && !trimmed.includes('\\u'))) return false;
     try {
       const parsed: unknown = JSON.parse(trimmed);
       if (!isEnvelopeObject(parsed)) return false;

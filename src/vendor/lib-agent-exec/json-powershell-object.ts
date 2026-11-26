@@ -5,8 +5,10 @@ interface PowershellPair {
 }
 
 const KEY_STRIP_RE = /['"\\\s]/g;
+const KEY_STRIP_TEST_RE = /['"\\\s]/;
 const ARRAY_UNESCAPE_RE = /\\(["',])/g;
 const VALUE_SPECIAL_RE = /[\\"'`{[\]()}]|,+/g;
+const DEPTH_SPECIAL_RE = /[\\"'`{[\]()}]/g;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 const isAsciiSpace = (c: number): boolean => c === 32 || (c >= 9 && c <= 13);
@@ -15,7 +17,8 @@ const isKeyStartCode = (c: number): boolean =>
 
 interface PairScan {
   content: string;
-  currentKey: string;
+  keyStart: number;
+  keyEnd: number;
   inKey: boolean;
   valStart: number;
   depth: number;
@@ -27,6 +30,11 @@ interface PairScan {
 
 const NEXT_KNOWN_KEY_STICKY_RE = /(?:\\ ?([A-Za-z]+)(?:\\:|\\|:)|"([A-Za-z]+)":|'([A-Za-z]+)':|([A-Za-z]+):)/y;
 const JSON_ARRAY_ELEM_START_RE = /^\[[ \t\r\n]*(?:["{[\-\d\]]|true\b|false\b|null\b)/;
+
+function extractCleanKey(content: string, keyStart: number, keyEnd: number): string {
+  const raw = content.slice(keyStart, keyEnd);
+  return KEY_STRIP_TEST_RE.test(raw) ? raw.replace(KEY_STRIP_RE, '') : raw;
+}
 
 function handleBackslash(scan: PairScan): void {
   if (scan.inKey) return;
@@ -41,7 +49,6 @@ function consumeStringDelimiter(scan: PairScan, ch: string): boolean {
       scan.inString = false;
       return true;
     }
-    if (scan.inKey && !isAsciiSpace(ch.charCodeAt(0))) scan.currentKey += ch;
     return true;
   }
   if (ch === '"' || ch === "'" || ch === '`') {
@@ -73,15 +80,16 @@ function takePairAtComma(scan: PairScan, knownKeySet: ReadonlySet<string>): void
   const candidateKey = keyMatch?.[1] ?? keyMatch?.[2] ?? keyMatch?.[3] ?? keyMatch?.[4];
   if (candidateKey === undefined || !knownKeySet.has(candidateKey)) return;
   const rawVal = scan.content.slice(scan.valStart, scan.index).trim();
-  scan.pairs.push({ key: scan.currentKey.replace(KEY_STRIP_RE, ''), rawVal });
-  scan.currentKey = '';
+  scan.pairs.push({ key: extractCleanKey(scan.content, scan.keyStart, scan.keyEnd), rawVal });
+  scan.keyStart = scan.index + 1;
+  scan.keyEnd = scan.keyStart;
   scan.inKey = true;
 }
 
 function pushTrailingPair(scan: PairScan): void {
   if (scan.inKey || scan.valStart === -1) return;
   const rawVal = scan.content.slice(scan.valStart).trim();
-  scan.pairs.push({ key: scan.currentKey.replace(KEY_STRIP_RE, ''), rawVal });
+  scan.pairs.push({ key: extractCleanKey(scan.content, scan.keyStart, scan.keyEnd), rawVal });
 }
 
 function handleCommaRun(scan: PairScan, match: RegExpExecArray, knownKeySet: ReadonlySet<string>): number {
@@ -96,7 +104,8 @@ function handleCommaRun(scan: PairScan, match: RegExpExecArray, knownKeySet: Rea
 function scanPowershellPairs(content: string, knownKeySet: ReadonlySet<string>): PowershellPair[] {
   const scan: PairScan = {
     content,
-    currentKey: '',
+    keyStart: 0,
+    keyEnd: 0,
     inKey: true,
     valStart: -1,
     depth: 0,
@@ -111,15 +120,22 @@ function scanPowershellPairs(content: string, knownKeySet: ReadonlySet<string>):
       scan.isEscaped = false;
       continue;
     }
-    if (!scan.inKey && scan.inString === false && scan.depth === 0) {
-      VALUE_SPECIAL_RE.lastIndex = i;
-      const match = VALUE_SPECIAL_RE.exec(content);
-      if (match === null) break;
-      if (content.charCodeAt(match.index) === 44) {
-        i = handleCommaRun(scan, match, knownKeySet);
-        continue;
+    if (!scan.inKey && scan.inString === false) {
+      if (scan.depth === 0) {
+        VALUE_SPECIAL_RE.lastIndex = i;
+        const match = VALUE_SPECIAL_RE.exec(content);
+        if (match === null) break;
+        if (content.charCodeAt(match.index) === 44) {
+          i = handleCommaRun(scan, match, knownKeySet);
+          continue;
+        }
+        i = match.index;
+      } else {
+        DEPTH_SPECIAL_RE.lastIndex = i;
+        const match = DEPTH_SPECIAL_RE.exec(content);
+        if (match === null) break;
+        i = match.index;
       }
-      i = match.index;
     }
     const code = content.charCodeAt(i);
     if (code === 92) {
@@ -134,12 +150,10 @@ function scanPowershellPairs(content: string, knownKeySet: ReadonlySet<string>):
       consumeDepthChar(scan, content[i] ?? '');
       continue;
     }
-    if (scan.depth !== 0 || !scan.inKey) continue;
-    if (code === 58) {
+    if (scan.depth === 0 && scan.inKey && code === 58) {
       scan.inKey = false;
+      scan.keyEnd = i;
       scan.valStart = i + 1;
-    } else if (!isAsciiSpace(code)) {
-      scan.currentKey += content[i] ?? '';
     }
   }
   pushTrailingPair(scan);
@@ -165,7 +179,7 @@ function cleanArrayItem(item: string): string {
   const doubleQuoted = cleaned.startsWith('"') && cleaned.endsWith('"') && cleaned.length >= 2;
   const singleQuoted = cleaned.startsWith("'") && cleaned.endsWith("'") && cleaned.length >= 2;
   if (doubleQuoted || singleQuoted) cleaned = cleaned.slice(1, -1);
-  return cleaned.replace(ARRAY_UNESCAPE_RE, '$1');
+  return cleaned.includes('\\') ? cleaned.replace(ARRAY_UNESCAPE_RE, '$1') : cleaned;
 }
 
 function splitTopLevelArrayItems(inner: string): string[] {

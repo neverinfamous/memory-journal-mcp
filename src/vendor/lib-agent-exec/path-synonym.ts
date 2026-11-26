@@ -88,6 +88,7 @@ export function resolvePathWithDirectorySynonyms(resolvedPath: string, allowDire
 }
 
 const COMPILED_JS_EXT_RE = /\.(?:js|mjs|cjs)$/i;
+const BUILD_SRC_ANY_RE = /[\\/](?:dist|build|out|src)[\\/]/i;
 
 function firstSwapHit(resolvedPath: string, _regex: RegExp, from: string, toList: readonly string[], sep1: string, sep2: string, matchIdx: number, allowDirectories: boolean, cache?: PathProbeCache): string | null {
   const isSrcToBuild = from.toLowerCase() === 'src';
@@ -124,6 +125,7 @@ function getBuildSwapRegexes(): ReadonlyArray<[string, readonly string[], RegExp
 }
 
 export function resolveBuildSrcSwap(resolvedPath: string, allowDirectories = false, cache?: PathProbeCache): string | null {
+  if (!BUILD_SRC_ANY_RE.test(resolvedPath)) return null;
   const skipCompiledOutputs = allowDirectories || !COMPILED_JS_EXT_RE.test(resolvedPath);
   for (const [from, toList, regex] of getBuildSwapRegexes()) {
     const matchResult = resolvedPath.match(regex);

@@ -134,16 +134,21 @@ function handleDockerLogsCmd(cmdBasename: string, args: string[], ctx: Execution
   const startIdx = logsIdx !== -1 ? logsIdx + 1 : 0;
   const ddIdx = args.indexOf('--', startIdx);
   const endIdx = ddIdx === -1 ? args.length : ddIdx;
-  if (stripFollowFromLogsArgs(args, startIdx, endIdx)) {
+  const strippedFollow = stripFollowFromLogsArgs(args, startIdx, endIdx);
+  if (strippedFollow) {
     if (ctx.payload.type === 'command') ctx.payload.args = args;
     console.error(`\n   🛠️ AUTONOMOUS HEALING: '${cmdBasename} logs -f' runs indefinitely and will cause a timeout. Automatically stripping '-f / --follow' flag... (Frictionless Recovery)`);
   }
-  const postLogsDd = args.indexOf('--', startIdx);
-  const postLogsSlice = args.slice(startIdx, postLogsDd === -1 ? args.length : postLogsDd);
-  const hasTailOrLimit = postLogsSlice.some(a =>
-    a === '--tail' || a.startsWith('--tail=') || a === '-n' || a.startsWith('-n=') || SHORT_N_DIGITS_RE.test(a) ||
-    a === '--since' || a.startsWith('--since=') || a === '--until' || a.startsWith('--until=')
-  );
+  const postLogsEnd = strippedFollow ? (args.indexOf('--', startIdx) === -1 ? args.length : args.indexOf('--', startIdx)) : endIdx;
+  let hasTailOrLimit = false;
+  for (let i = startIdx; i < postLogsEnd; i++) {
+    const a = args[i] ?? '';
+    if (a === '--tail' || a.startsWith('--tail=') || a === '-n' || a.startsWith('-n=') || SHORT_N_DIGITS_RE.test(a) ||
+      a === '--since' || a.startsWith('--since=') || a === '--until' || a.startsWith('--until=')) {
+      hasTailOrLimit = true;
+      break;
+    }
+  }
   if (!hasTailOrLimit) {
     if (logsIdx !== -1) args.splice(logsIdx + 1, 0, '--tail', '1000');
     else args.push('--tail', '1000');
@@ -212,17 +217,22 @@ function guardDockerComposeSubcmd(
   if (composeSubCmd === 'up') {
     const subStart = Math.max(0, composeSubIdx + 1);
     const ddIdx = args.indexOf('--', subStart);
-    const preDd = ddIdx === -1 ? args.slice(subStart) : args.slice(subStart, ddIdx);
-    const hasDetach = preDd.some(a =>
-      a === '-d' || a === '--detach' || a === '--detach=true' || (!a.startsWith('--') && DETACH_SHORT_RE.test(a)),
-    );
+    const scanEnd = ddIdx === -1 ? args.length : ddIdx;
+    let hasDetach = false;
+    for (let i = subStart; i < scanEnd; i++) {
+      const a = args[i] ?? '';
+      if (a === '-d' || a === '--detach' || a === '--detach=true' || (!a.startsWith('--') && DETACH_SHORT_RE.test(a))) {
+        hasDetach = true;
+        break;
+      }
+    }
     if (!hasDetach) {
       if (ddIdx !== -1) args.splice(ddIdx, 0, '-d');
       else args.push('-d');
       syncArgs();
       console.error(`\n   🛠️ AUTONOMOUS HEALING: 'docker compose up' was called without '-d' or '--detach'. Automatically appending '-d' flag to prevent indefinite blocking... (Frictionless Recovery)`);
     }
-    const postDdIdx = args.indexOf('--', Math.max(0, composeSubIdx + 1));
+    const postDdIdx = hasDetach ? ddIdx : (ddIdx === -1 ? -1 : ddIdx + 1);
     const endIdx = postDdIdx === -1 ? args.length : postDdIdx;
     if (stripWatchFromComposeUpArgs(args, composeSubIdx, endIdx)) {
       syncArgs();

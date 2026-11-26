@@ -357,29 +357,29 @@ function injectDiffPathSeparator(
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Auto-injecting '--' before file path in 'git ${cmd}' to prevent ambiguous argument error... (Frictionless Recovery)`);
 }
 
-function collectPrewarmHistoryCandidates(cmd: string, args: readonly string[], subIdx: number, preDdIdx?: number): string[] {
+function collectPrewarmHistoryCandidates(cmd: string, args: readonly string[], subIdx: number, preDdIdx?: number): { leaveNative: boolean; candidates: string[] } {
   const ddIdx = preDdIdx !== undefined ? preDdIdx : args.indexOf('--');
   const startIdx = subIdx === -1 ? 0 : subIdx + 1;
   const scanEnd = ddIdx === -1 ? args.length : ddIdx;
-  if (ddIdx !== -1 && args.length - (ddIdx + 1) > 1) return [];
+  if (ddIdx !== -1 && args.length - (ddIdx + 1) > 1) return { leaveNative: true, candidates: [] };
   const checkDiffOrShow = cmd === 'show' || cmd === 'diff';
   const checkLogL = cmd === 'log' && subIdx !== -1;
   const candidates: string[] = [];
   for (let i = startIdx; i < scanEnd; i++) {
     const arg = args[i];
     if (arg === undefined) continue;
-    if (cmd === 'diff' && NATIVE_GIT_DIFF_FLAGS.has(arg)) break;
-    if (checkLogL && (arg === '-L' || arg.startsWith('-L'))) break;
+    if (cmd === 'diff' && NATIVE_GIT_DIFF_FLAGS.has(arg)) return { leaveNative: true, candidates: [] };
+    if (checkLogL && (arg === '-L' || arg.startsWith('-L'))) return { leaveNative: true, candidates: [] };
     if (arg.startsWith('-')) {
       if (ANY_VALUE_FLAG_SET.has(arg)) i += 1;
       continue;
     }
-    if (checkDiffOrShow && arg.includes(':') && !WIN_DRIVE_COLON_RE.test(arg)) break;
+    if (checkDiffOrShow && arg.includes(':') && !WIN_DRIVE_COLON_RE.test(arg)) return { leaveNative: true, candidates: [] };
     if (!REL_DOTDOT_PATH_RE.test(arg) && !DOTS_ONLY_RE.test(arg) && !arg.includes('..')) {
       candidates.push(arg);
     }
   }
-  return candidates;
+  return { leaveNative: false, candidates };
 }
 
 export function rewriteGitInspection(
@@ -428,11 +428,13 @@ export function rewriteGitInspection(
       for (const [argStr, isRef] of batchProbeGitRefs(needRefProbe, getProbeCwd())) knownPathCache.set(argStr, !isRef);
     }
   };
+  let preDetectedNative = false;
   if (ctx.payload.target !== 'wsl2' && HISTORY_RANGE_CMD_SET.has(cmd)) {
-    const candidates = collectPrewarmHistoryCandidates(cmd, args, subcmdIdx, ddIdx);
-    if (candidates.length >= 2) prewarmKnownPaths(candidates);
+    const collected = collectPrewarmHistoryCandidates(cmd, args, subcmdIdx, ddIdx);
+    if (collected.leaveNative) preDetectedNative = true;
+    else if (collected.candidates.length >= 2) prewarmKnownPaths(collected.candidates);
   }
-  if (shouldLeaveNative(cmd, args, subcmdIdx, ctx, knownPath, ddIdx)) { injectDiffPathSeparator(ctx, cmd, knownPath, subcmdIdx, prewarmKnownPaths); return; }
+  if (preDetectedNative || shouldLeaveNative(cmd, args, subcmdIdx, ctx, knownPath, ddIdx)) { injectDiffPathSeparator(ctx, cmd, knownPath, subcmdIdx, prewarmKnownPaths); return; }
   const scriptCandidate = resolveHistoryScript(targetCwd, rawCwd, cwd);
   if (scriptCandidate === null) { injectDiffPathSeparator(ctx, cmd, knownPath, subcmdIdx, prewarmKnownPaths); return; }
   if (process.platform === 'win32') ctx.payload.target = 'windows';

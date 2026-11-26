@@ -105,9 +105,12 @@ export const BUILD_TO_SRC_SWAPS: Record<string, readonly string[]> = {
   src: ['lib', 'dist', 'build', 'out'],
 };
 
+const ALT_TS_EXTS: readonly string[] = ['.ts', '.tsx', '.mts', '.cts'];
+const ALT_JS_EXTS: readonly string[] = ['.js', '.mjs', '.cjs'];
+
 export function altModuleExtensions(baseExt: string): readonly string[] | null {
-  if (JS_MODULE_EXTS.has(baseExt)) return ['.ts', '.tsx', '.mts', '.cts'];
-  if (TS_MODULE_EXTS.has(baseExt)) return ['.js', '.mjs', '.cjs'];
+  if (JS_MODULE_EXTS.has(baseExt)) return ALT_TS_EXTS;
+  if (TS_MODULE_EXTS.has(baseExt)) return ALT_JS_EXTS;
   return null;
 }
 

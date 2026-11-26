@@ -42,19 +42,15 @@ const CONTAINER_PERL = new Set(['perl']);
 const CONTAINER_PHP = new Set(['php']);
 const CONTAINER_OTHER_REPLS = new Set(['ghci', 'erl', 'iex', 'scala', 'clojure', 'r', 'lua']);
 const CONTAINER_DB_REPLS = new Set(['psql', 'mysql', 'sqlite3', 'mongo', 'mongosh', 'redis-cli']);
-
 const ALL_CONTAINER_REPLS: ReadonlySet<string> = new Set([
   ...CONTAINER_SHELLS, ...CONTAINER_JS_RUNTIMES, ...CONTAINER_PYTHON, ...CONTAINER_RUBY,
   ...CONTAINER_PERL, ...CONTAINER_PHP, ...CONTAINER_OTHER_REPLS, ...CONTAINER_DB_REPLS,
 ]);
-
 const DOCKER_FALSY_EQ_VAL_RE = /^(?:false|0)$/i;
 const DOCKER_FALSY_EQ_SUFFIX_RE = /=(?:false|0)$/;
 const DOCKER_ALPHA_CHAR_RE = /[a-zA-Z]/;
 const DOCKER_SHORT_CLUSTER_RE = /^-[a-zA-Z]/;
-const DOCKER_SHORT_VALUE_CHAR_SET: ReadonlySet<string> = new Set(
-  DOCKER_VALUE_FLAGS.filter(f => f.length === 2 && f.startsWith('-') && !f.startsWith('--')).map(f => f.slice(1)),
-);
+const DOCKER_SHORT_VALUE_CHAR_SET: ReadonlySet<string> = new Set(DOCKER_VALUE_FLAGS.filter(f => f.length === 2 && f.startsWith('-') && !f.startsWith('--')).map(f => f.slice(1)));
 
 function stripLeadingDockerTtyShortFlags(arg: string, hasStdin: boolean): string | null {
   if (arg.startsWith('--') || arg.length < 2 || !arg.startsWith('-')) return null;
@@ -83,22 +79,24 @@ export function stripDockerTtyFlags(
   onSync?: () => void,
   runExecIdx?: number,
 ): void {
-  let stopStripping = false;
-  let seenRunOrExec = false;
+  let seenRunOrExec = runExecIdx !== undefined;
   let expectFlagValue = false;
   let newArgs: string[] | null = null;
+  const startIdx = runExecIdx !== undefined ? runExecIdx + 1 : 0;
 
-  for (let i = 0; i < args.length; i++) {
+  for (let i = startIdx; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined) continue;
-    if (stopStripping) { newArgs?.push(arg); continue; }
     if (!seenRunOrExec) {
-      if (runExecIdx !== undefined ? i === runExecIdx : (arg === 'run' || arg === 'exec')) seenRunOrExec = true;
-      newArgs?.push(arg);
+      if (arg === 'run' || arg === 'exec') seenRunOrExec = true;
       continue;
     }
     if (expectFlagValue) { expectFlagValue = false; newArgs?.push(arg); continue; }
-    if (arg === '--' || !arg.startsWith('-')) { stopStripping = true; newArgs?.push(arg); continue; }
+    if (arg === '--' || !arg.startsWith('-')) {
+      if (newArgs === null) return;
+      newArgs.push(...args.slice(i));
+      break;
+    }
     if (DOCKER_VALUE_FLAG_SET.has(arg)) { expectFlagValue = true; newArgs?.push(arg); continue; }
     if (arg.length > 2 && !arg.startsWith('--') && DOCKER_SHORT_VALUE_CHAR_SET.has(arg[1] ?? '')) { newArgs?.push(arg); continue; }
     if (arg === '--tty' || arg === '-t') {
@@ -342,10 +340,11 @@ function isContainerCmdNonInteractive(
   }
   if (CONTAINER_JS_RUNTIMES.has(baseCmd)) {
     const ddIdx = containerCmdArgs.indexOf('--');
-    const preDd = ddIdx === -1 ? containerCmdArgs : containerCmdArgs.slice(0, ddIdx);
+    const limit = ddIdx === -1 ? containerCmdArgs.length : ddIdx;
     let firstPos: string | undefined;
-    for (let i = 0; i < preDd.length; i++) {
-      const a = preDd[i];
+    let hasOkFlag = false;
+    for (let i = 0; i < limit; i++) {
+      const a = containerCmdArgs[i];
       if (a === undefined) continue;
       if (
         a === '--watch' || a.startsWith('--watch=')
@@ -356,6 +355,7 @@ function isContainerCmdNonInteractive(
       ) {
         return false;
       }
+      if (!hasOkFlag && matchesContainerFlagOrPrefix(a, JS_RUNTIME_OK_FLAGS)) hasOkFlag = true;
       if (JS_RUNTIME_VALUE_FLAGS.has(a)) { i++; continue; }
       if (a.startsWith('-')) continue;
       if (firstPos === undefined) firstPos = a;
@@ -363,7 +363,7 @@ function isContainerCmdNonInteractive(
     if ((baseCmd === 'bun' && firstPos === 'repl') || (baseCmd === 'deno' && firstPos === 'repl') || (baseCmd === 'tsx' && firstPos === 'watch') || (baseCmd === 'node' && firstPos === 'inspect')) {
       return false;
     }
-    return preDd.some(a => matchesContainerFlagOrPrefix(a, JS_RUNTIME_OK_FLAGS)) || hasContainerScriptPositional(containerCmdArgs, JS_RUNTIME_VALUE_FLAGS);
+    return hasOkFlag || firstPos !== undefined || (ddIdx !== -1 && ddIdx + 1 < containerCmdArgs.length);
   }
   if (CONTAINER_PYTHON.has(baseCmd)) {
     const pyFlags = scanPythonPreScriptFlags(containerCmdArgs);

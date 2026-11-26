@@ -14,14 +14,8 @@ import {
   tryAccelerateCommitForPm,
 } from './package-manager-tool-rewrites.js';
 
-const CORE_JS_PM_CMDS = new Set([
-  'npm', 'npm.cmd', 'npm.exe', 'pnpm', 'pnpm.cmd', 'pnpm.exe',
-  'yarn', 'yarn.cmd', 'yarn.exe', 'bun', 'bun.cmd', 'bun.exe',
-]);
-const RUNNER_CMDS = new Set([
-  'npx', 'npx.cmd', 'npx.exe', 'pnpx', 'pnpx.cmd', 'pnpx.exe',
-  'bunx', 'bunx.cmd', 'bunx.exe',
-]);
+const CORE_JS_PM_CMDS = new Set(['npm', 'npm.cmd', 'npm.exe', 'pnpm', 'pnpm.cmd', 'pnpm.exe', 'yarn', 'yarn.cmd', 'yarn.exe', 'bun', 'bun.cmd', 'bun.exe']);
+const RUNNER_CMDS = new Set(['npx', 'npx.cmd', 'npx.exe', 'pnpx', 'pnpx.cmd', 'pnpx.exe', 'bunx', 'bunx.cmd', 'bunx.exe']);
 const ALL_JS_PM_CMDS = new Set([...CORE_JS_PM_CMDS, ...RUNNER_CMDS]);
 
 function syncPmPayloadArgs(ctx: ExecutionContext, args: string[]): void {
@@ -384,12 +378,17 @@ function handleRunnerPm(ctx: ExecutionContext, cmdBasename: string, args: string
   ctx.envOverrides['CI'] = '1';
   if (runnerTarget !== undefined && TEST_RUNNER_ARG_RE.test(runnerTarget)) splitJoinedTestTargetArgs(ctx, args);
   applyPackageManagerTimeouts(ctx, cmdBasename, args, false, undefined);
-  const runnerPreDd = preDashSlice(args);
-  const npxOwnFlags = firstNonFlagIdx !== -1 ? args.slice(0, firstNonFlagIdx) : runnerPreDd;
-  if (cmdBasename.startsWith('npx') && !npxOwnFlags.includes('-y') && !npxOwnFlags.includes('--yes')) {
-    args.unshift('-y');
-    if ('command' in ctx.payload) ctx.payload.args = args;
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into ${cmdBasename} command to prevent installation prompts from hanging.... (Frictionless Recovery)`);
+  if (cmdBasename.startsWith('npx')) {
+    const scanLimit = firstNonFlagIdx !== -1 ? firstNonFlagIdx : (args.includes('--') ? args.indexOf('--') : args.length);
+    let hasYes = false;
+    for (let i = 0; i < scanLimit; i++) {
+      if (args[i] === '-y' || args[i] === '--yes') { hasYes = true; break; }
+    }
+    if (!hasYes) {
+      args.unshift('-y');
+      if ('command' in ctx.payload) ctx.payload.args = args;
+      console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into ${cmdBasename} command to prevent installation prompts from hanging.... (Frictionless Recovery)`);
+    }
   }
 }
 

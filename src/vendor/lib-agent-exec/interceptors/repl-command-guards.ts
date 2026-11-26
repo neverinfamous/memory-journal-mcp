@@ -7,14 +7,14 @@ import {
 } from './repl-tui-constants.js';
 import { checkPriorityWatchAndShellGuards, encodeInlinePwshInvocation } from './repl-watch-pwsh-guards.js';
 import type { ExecutionContext } from './types.js';
-import { AGENT_EXEC_README_URL } from './utils.js';
+import { getAgentExecReadmeUrl } from './utils.js';
 
 const REPL_COMMAND_SET: ReadonlySet<string> = new Set(REPL_COMMANDS);
 const TUI_COMMAND_SET: ReadonlySet<string> = new Set(TUI_COMMANDS);
 const SSH_CLIENT_SET: ReadonlySet<string> = new Set(['ssh', 'ssh.exe', 'sftp', 'sftp.exe']);
 
 function blockExecution(hint: string, details: readonly string[] = []): never {
-  console.error(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${AGENT_EXEC_README_URL})\x1b[0m`);
+  console.error(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
   for (const line of details) console.error(`   ${line}`);
   process.exit(1);
 }

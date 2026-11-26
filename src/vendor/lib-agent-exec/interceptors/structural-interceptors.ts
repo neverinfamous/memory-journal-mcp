@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { AGENT_NATIVE_TOOL_SET, ECOSYSTEM_MCP_TOOL_SET, type ExecutionContext } from './types.js';
 import { FLAGS_WITH_ARG_SET_BY_TOOL, convertToWslPath, findPatternExprIndex, inspectCombinedShortFlag } from '../command-utils.js';
-import { AGENT_EXEC_README_URL, getUnquoted, hasJournalctlFollowFlag, hasJqShortOrLongFlag, hasPreDoubleDashHelpOrVersion, hasSshKeygenNonInteractiveFlags, hasTailFollowFlag, hasXargsArgFile } from './utils.js';
+import { getAgentExecReadmeUrl, getUnquoted, hasJournalctlFollowFlag, hasJqShortOrLongFlag, hasPreDoubleDashHelpOrVersion, hasSshKeygenNonInteractiveFlags, hasTailFollowFlag, hasXargsArgFile } from './utils.js';
 import { isGrepMissingInputTarget } from './grep-arg-parser.js';
 import { handleRipgrepInterception, parseGrepSearchArgs } from './search-interceptor.js';
 import { isPwshEncodedCommandFlag, isPwshFileFlag, isPwshInlineStopFlag } from './system-command-context.js';
@@ -204,7 +204,7 @@ function rewriteEmbeddedShellTargetToWsl(
   const wrappedShell = (cmdBasename === 'wsl.exe' || cmdBasename === 'wsl')
     ? (args.find((a: string) => WRAPPED_SHELL_BASES.has(a.toLowerCase())) || cmdBasename)
     : cmdBasename;
-  console.error(`\n   💡 AGENT HINT: You attempted to run an inline shell command (${wrappedShell} ${inlineFlag}). This is an agent hallucination.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${AGENT_EXEC_README_URL})\x1b[0m`);
+  console.error(`\n   💡 AGENT HINT: You attempted to run an inline shell command (${wrappedShell} ${inlineFlag}). This is an agent hallucination.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
   console.error(`   This bypasses the agent-exec robustness interceptors and risks hanging the process.`);
   console.error(`   Please use the proper execution payloads ('command', 'eval', or 'script') or native tools.`);
   console.error(`   If you need shell pipes/redirects, write a script file to the scratch directory and use a 'script' payload.`);
@@ -262,7 +262,7 @@ function translateNativeToolInvocation(ctx: ExecutionContext, originalCmd: strin
       return;
     }
   }
-  console.error(`\n   💡 AGENT HINT: '${cmdBasename}' is an agent-native tool, NOT a terminal CLI binary. Please invoke the '${cmdBasename}' tool directly instead of executing it via the terminal.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${AGENT_EXEC_README_URL})\x1b[0m`);
+  console.error(`\n   💡 AGENT HINT: '${cmdBasename}' is an agent-native tool, NOT a terminal CLI binary. Please invoke the '${cmdBasename}' tool directly instead of executing it via the terminal.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
   process.exit(1);
 }
 
@@ -277,6 +277,7 @@ interface StructuralDerived {
   innerCmdStr?: string;
   positionalArgs: string[];
   hasStdin: boolean;
+  grepValidated?: boolean;
 }
 
 const PWSH_OPT_VALUE_FLAGS = new Set([
@@ -306,7 +307,7 @@ function hasPwshNonImplicitFlag(args: readonly string[]): boolean {
 }
 
 function exitBlockedStructural(hint: string, ...details: string[]): never {
-  console.error(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${AGENT_EXEC_README_URL})\x1b[0m`);
+  console.error(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
   for (const line of details) console.error(`   ${line}`);
   process.exit(1);
 }
@@ -428,14 +429,14 @@ function guardStdinAndRoutingTools(ctx: ExecutionContext, derived: StructuralDer
     if (posArgs.length <= 1 && !isAwkSedJqSafeWithoutMorePositionals(cmd, args, posArgs)) exitBlockedStructural(`'${cmd.replace(/\.exe$/, '')}' called without file arguments and no stdin. It will hang indefinitely.`);
     return;
   }
-  if (isCommand && !hasStdin && STRUCTURAL_GREP_SET.has(cmd) && !hasPreDoubleDashHelpOrVersion(ctx.args) && isGrepMissingInputTarget(ctx.args, derived.positionalArgs)) {
+  if (isCommand && !hasStdin && STRUCTURAL_GREP_SET.has(cmd) && derived.grepValidated !== true && !hasPreDoubleDashHelpOrVersion(ctx.args) && isGrepMissingInputTarget(ctx.args, derived.positionalArgs)) {
     console.error(`\n   💡 AGENT HINT: '${cmd.replace(/\.exe$/, '')}' called without file arguments and no recursive flag. It will hang indefinitely.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or use grep_search.\x1b[0m`);
     process.exit(1);
   }
   if (isCommand && routeWin32AliasToWsl(ctx, originalCmd, process.platform === 'win32')) return;
   if (AGENT_NATIVE_TOOL_SET.has(origBaseLower)) translateNativeToolInvocation(ctx, originalCmd, cmdBasename, args);
   else if (ECOSYSTEM_MCP_TOOL_SET.has(origBaseLower)) {
-    console.error(`\n   💡 AGENT HINT: '${cmdBasename}' is an MCP tool, NOT a terminal CLI binary. Please call the '${cmdBasename}' MCP tool via call_mcp_tool instead of executing it via the terminal.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Call MCP tool. Ref: [AGENT_README.md](${AGENT_EXEC_README_URL})\x1b[0m`);
+    console.error(`\n   💡 AGENT HINT: '${cmdBasename}' is an MCP tool, NOT a terminal CLI binary. Please call the '${cmdBasename}' MCP tool via call_mcp_tool instead of executing it via the terminal.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Call MCP tool. Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
     process.exit(1);
   }
 }

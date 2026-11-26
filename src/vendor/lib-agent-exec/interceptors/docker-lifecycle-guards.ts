@@ -75,16 +75,21 @@ export function handleKubectlInterception(args: string[], ctx?: ExecutionContext
   const startIdx = sub.idx + 1;
   const ddIdx = args.indexOf('--', startIdx);
   const endIdx = ddIdx === -1 ? args.length : ddIdx;
-  if (stripFollowFlag(args, startIdx, endIdx)) {
+  const strippedFollow = stripFollowFlag(args, startIdx, endIdx);
+  if (strippedFollow) {
     syncArgs();
     console.error(`\n   🛠️ AUTONOMOUS HEALING: 'kubectl logs -f' runs indefinitely and will cause a timeout. Automatically stripping '-f / --follow' flag... (Frictionless Recovery)`);
   }
 
-  const postDdIdx = args.indexOf('--', startIdx);
-  const postLogsSlice = args.slice(startIdx, postDdIdx === -1 ? args.length : postDdIdx);
-  const hasTailOrLimit = postLogsSlice.some(a =>
-    a === '--tail' || a.startsWith('--tail=') || a === '--since' || a.startsWith('--since=')
-  );
+  const postEnd = strippedFollow ? (args.indexOf('--', startIdx) === -1 ? args.length : args.indexOf('--', startIdx)) : endIdx;
+  let hasTailOrLimit = false;
+  for (let i = startIdx; i < postEnd; i++) {
+    const a = args[i] ?? '';
+    if (a === '--tail' || a.startsWith('--tail=') || a === '--since' || a.startsWith('--since=')) {
+      hasTailOrLimit = true;
+      break;
+    }
+  }
   if (!hasTailOrLimit) {
     args.splice(startIdx, 0, '--tail', '1000');
     syncArgs();

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { convertToWindowsPath, convertToWslPath } from '../command-utils.js';
 import { type ExecutionContext } from './types.js';
-import { AGENT_EXEC_README_URL, hasJournalctlFollowFlag } from './utils.js';
+import { getAgentExecReadmeUrl, hasJournalctlFollowFlag } from './utils.js';
 import { sanitizeJqInvocation } from './jq-sanitizer.js';
 import { extractGitDirWorkTreeFlags } from './git-add-broad-scan.js';
 import {
@@ -36,12 +36,6 @@ const GIT_TOP_VALUE_FLAGS = new Set([
   '-c', '--attr-source', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env', '--super-prefix',
 ]);
 
-interface ParsedGitInvocation {
-  gitCwd: string;
-  subcmdIndex: number;
-  subcmd: string | undefined;
-}
-
 const MUTATING_MNT_PREFIX_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
 const RM_SHORT_INTERACTIVE_CLUSTER_RE = /^-[a-zA-Z]*[iI][a-zA-Z]*$/;
 const RM_STRIP_I_RE = /[iI]/g;
@@ -71,30 +65,39 @@ function resolveMutatingGitDir(next: string, currentCwd: string): string {
   return path.isAbsolute(normalized) ? normalized : path.resolve(currentCwd, normalized);
 }
 
-function parseGitInvocation(ctx: ExecutionContext): ParsedGitInvocation {
+function parseGitCwd(ctx: ExecutionContext, subcmdIndex: number): string {
   const rawPayloadCwd = ctx.payload.cwd;
   const convertedPayloadCwd = rawPayloadCwd !== undefined && rawPayloadCwd.length > 0 && MUTATING_MNT_PREFIX_RE.test(rawPayloadCwd) && process.platform === 'win32'
     ? convertToWindowsPath(rawPayloadCwd)
     : rawPayloadCwd;
-  const baseCwd =
+  let gitCwd =
     convertedPayloadCwd !== undefined && convertedPayloadCwd.length > 0
       ? (isPosixOrTildePath(convertedPayloadCwd) ? convertedPayloadCwd : path.resolve(convertedPayloadCwd))
       : ctx.cwd !== undefined && ctx.cwd.length > 0
         ? (isPosixOrTildePath(ctx.cwd) ? ctx.cwd : path.resolve(ctx.cwd))
         : process.cwd();
-  let gitCwd = baseCwd;
-  let i = 0;
-  while (i < ctx.args.length) {
+  for (let i = 0; i < subcmdIndex; i++) {
     const a = ctx.args[i];
-    if (a === undefined || a === '--') break;
+    if (a === undefined) break;
     if (a === '-C') {
       const next = ctx.args[i + 1];
       if (next !== undefined && next.length > 0) gitCwd = resolveMutatingGitDir(next, gitCwd);
-      i += 2;
+      i += 1;
     } else if (a.startsWith('-C') && a.length > 2) {
       gitCwd = resolveMutatingGitDir(a.slice(2), gitCwd);
-      i += 1;
     } else if (GIT_TOP_VALUE_FLAGS.has(a)) {
+      i += 1;
+    }
+  }
+  return gitCwd;
+}
+
+function findMutatingGitSubcommand(args: readonly string[]): { subcmdIndex: number; subcmd: string | undefined } {
+  let i = 0;
+  while (i < args.length) {
+    const a = args[i];
+    if (a === undefined || a === '--') break;
+    if (a === '-C' || GIT_TOP_VALUE_FLAGS.has(a)) {
       i += 2;
     } else if (a.startsWith('-')) {
       i += 1;
@@ -102,7 +105,7 @@ function parseGitInvocation(ctx: ExecutionContext): ParsedGitInvocation {
       break;
     }
   }
-  return { gitCwd, subcmdIndex: i, subcmd: ctx.args[i] };
+  return { subcmdIndex: i, subcmd: args[i] };
 }
 
 const SUDO_VALUE_FLAGS = new Set([
@@ -228,8 +231,9 @@ const READ_ONLY_GIT_SUBCMDS: ReadonlySet<string> = new Set([
 ]);
 
 function healGitMutatingCommand(ctx: ExecutionContext, matchedArgs: readonly string[]): void {
-  const { gitCwd, subcmdIndex, subcmd } = parseGitInvocation(ctx);
+  const { subcmdIndex, subcmd } = findMutatingGitSubcommand(ctx.args);
   if (subcmd === undefined || READ_ONLY_GIT_SUBCMDS.has(subcmd)) return;
+  const gitCwd = parseGitCwd(ctx, subcmdIndex);
   const isNonHostPosixCwd = process.platform === 'win32'
     && ((gitCwd.startsWith('/') && !MUTATING_MNT_PREFIX_RE.test(gitCwd)) || gitCwd.startsWith('~'));
   const hasLocalGitCwd = !isNonHostPosixCwd && fs.statSync(gitCwd, { throwIfNoEntry: false })?.isDirectory() === true;
@@ -346,7 +350,7 @@ function healPingCommand(ctx: ExecutionContext, cmd: string, args: readonly stri
       if (WIN_PING_T_RE.test(ctx.args[i] ?? '')) ctx.args.splice(i, 1);
     }
     syncGitPayloadArgs(ctx);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: 'ping -t' runs indefinitely. Stripped '-t' (Frictionless Recovery). Ref: [AGENT_README.md](${AGENT_EXEC_README_URL})\x1b[0m`);
+    console.error(`\n   🛠️ AUTONOMOUS HEALING: 'ping -t' runs indefinitely. Stripped '-t' (Frictionless Recovery). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
     return;
   }
   if (!args.some(a => a === '-c' || UNIX_PING_C_RE.test(a))) {

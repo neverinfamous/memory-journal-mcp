@@ -144,7 +144,7 @@ function appendRipgrepDefaultTarget(
 }
 
 function finalizeRipgrepArgs(ctx: ExecutionContext, unbundledFlags: boolean, hasHelpOrVersion: boolean, patternIdx: number): void {
-  if (ctx.payload.target === 'wsl2') {
+  if (ctx.payload.target === 'wsl2' && ctx.args.some(a => a.includes(':') || a.includes('\\'))) {
     const exempt = collectRgNonPathIndices(ctx.args, patternIdx);
     let out: string[] | null = null;
     for (let i = 0; i < ctx.args.length; i++) {
