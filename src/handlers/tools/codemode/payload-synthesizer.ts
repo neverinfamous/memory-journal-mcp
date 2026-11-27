@@ -336,6 +336,7 @@ export function resolveExecutionPayload(
         isReadonly || input.readonly === true || input.read_only === true || input.readOnly === true
     const initial = extractInitialExecutionCode(input, healingEnabled, params)
     let executionCode = initial.code
+    const hadNonBlankTopLevelCode = initial.code !== undefined && initial.code.trim() !== ''
     let recoveredJs = false
     let synthesizedOrRecovered = initial.sourceKey !== undefined && initial.sourceKey !== 'code'
 
@@ -357,6 +358,7 @@ export function resolveExecutionPayload(
 
     if (executionCode === undefined || executionCode.trim() === '') {
         if (!healingEnabled) return validationFailure('Missing required parameter: code')
+        if (hadNonBlankTopLevelCode) return validationFailure(UNRECOVERABLE_PAYLOAD_MSG)
         const recovered = recoverFromContextField(
             input.context ?? (isRecord(params) ? params['context'] : undefined),
             isRecord(params) ? params : undefined,

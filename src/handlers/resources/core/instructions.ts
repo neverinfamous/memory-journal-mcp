@@ -1,3 +1,6 @@
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
+import type { getTools } from '../../tools/index.js'
+import type { getRuntimeWrapperConfig } from '../../tools/tool-cache-helpers.js'
 import {
     getAllToolNames,
     getEnabledGroups,
@@ -12,6 +15,7 @@ import { TOOL_GROUPS } from '../../../filtering/tool-constants.js'
 import type { ToolGroup } from '../../../types/index.js'
 import { getPrompts } from '../../prompts/index.js'
 import { ICON_BRIEFING } from '../../../constants/icons.js'
+import { logger } from '../../../utils/logger.js'
 import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../../utils/resource-annotations.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
@@ -25,14 +29,29 @@ async function filterReadonlyTools(
     enabledTools: Set<string>
     readOnlyHints: Map<string, boolean | undefined>
 }> {
-    const { getTools } = await import('../../tools/index.js')
-    const { getRuntimeWrapperConfig } = await import('../../tools/tool-cache-helpers.js')
-    const toolDefs = getTools(
+    let getToolsFn: typeof getTools
+    let getRuntimeWrapperConfigFn: typeof getRuntimeWrapperConfig
+    try {
+        ;({ getTools: getToolsFn } = await import('../../tools/index.js'))
+        ;({ getRuntimeWrapperConfig: getRuntimeWrapperConfigFn } = await import(
+            '../../tools/tool-cache-helpers.js'
+        ))
+    } catch (err: unknown) {
+        logger.warning('Failed to load tool definitions for readonly instructions filter', {
+            module: 'InstructionsResource',
+            error: err instanceof Error ? err.message : String(err),
+        })
+        throw new ProtocolError(
+            ProtocolErrorCode.InternalError,
+            'Failed to load tool definitions for readonly instructions filter.'
+        )
+    }
+    const toolDefs = getToolsFn(
         context.db,
         null,
         context.vectorManager,
         context.github ?? undefined,
-        getRuntimeWrapperConfig(context.runtime),
+        getRuntimeWrapperConfigFn(context.runtime),
         context.teamDb,
         undefined
     ).filter((t) => allToolNames.has(t.name))

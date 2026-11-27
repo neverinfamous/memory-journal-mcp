@@ -130,8 +130,13 @@ function resolveAllowedRoots(rawRoots: string[]): string[] {
     const cacheKey = hasRelative ? `${process.cwd()}\0${rawRoots.join('\0')}` : rawRoots.join('\0')
     const now = Date.now()
     const cached = allowedRootsCache.get(cacheKey)
-    if (cached && cached.expiresAt > now) {
-        return cached.roots
+    if (cached !== undefined) {
+        if (cached.expiresAt > now) {
+            allowedRootsCache.delete(cacheKey)
+            allowedRootsCache.set(cacheKey, cached)
+            return cached.roots
+        }
+        allowedRootsCache.delete(cacheKey)
     }
 
     const allowedRoots: string[] = []
@@ -155,8 +160,16 @@ function resolveAllowedRoots(rawRoots: string[]): string[] {
             'None of the configured allowed input/output roots could be resolved safely.'
         )
     }
+    allowedRootsCache.delete(cacheKey)
     if (allowedRootsCache.size >= ALLOWED_ROOTS_CACHE_MAX) {
-        allowedRootsCache.clear()
+        for (const [k, v] of allowedRootsCache) {
+            if (v.expiresAt <= now) allowedRootsCache.delete(k)
+        }
+        while (allowedRootsCache.size >= ALLOWED_ROOTS_CACHE_MAX) {
+            const oldestKey = allowedRootsCache.keys().next().value
+            if (oldestKey === undefined) break
+            allowedRootsCache.delete(oldestKey)
+        }
     }
     allowedRootsCache.set(cacheKey, { expiresAt: now + ALLOWED_ROOTS_CACHE_TTL_MS, roots: allowedRoots })
     return allowedRoots

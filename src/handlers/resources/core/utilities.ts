@@ -119,11 +119,31 @@ interface CachedRuleEntry {
 const cachedRulesMap = new Map<string, CachedRuleEntry>()
 const RULES_CACHE_TTL_MS = 5 * 60 * 1000 // 5 minutes
 
+const RULES_CACHE_MAX = 100
+
+function setCachedRuleEntry(rulesPath: string, entry: CachedRuleEntry): void {
+    const now = entry.timestamp
+    cachedRulesMap.delete(rulesPath)
+    if (cachedRulesMap.size >= RULES_CACHE_MAX) {
+        for (const [k, v] of cachedRulesMap) {
+            if (now - v.timestamp >= RULES_CACHE_TTL_MS) cachedRulesMap.delete(k)
+        }
+        while (cachedRulesMap.size >= RULES_CACHE_MAX) {
+            const oldestKey = cachedRulesMap.keys().next().value
+            if (oldestKey === undefined) break
+            cachedRulesMap.delete(oldestKey)
+        }
+    }
+    cachedRulesMap.set(rulesPath, entry)
+}
+
 async function readRulesFileContent(rulesPath: string): Promise<ResourceResult> {
     const cached = cachedRulesMap.get(rulesPath)
     if (cached && Date.now() - cached.timestamp < RULES_CACHE_TTL_MS) {
         const stat = await fs.promises.stat(rulesPath).catch(() => null)
         if (stat !== null && stat.mtimeMs === cached.mtimeMs) {
+            cachedRulesMap.delete(rulesPath)
+            cachedRulesMap.set(rulesPath, cached)
             return {
                 data: cached.content,
                 annotations: { lastModified: new Date(stat.mtimeMs).toISOString() },
@@ -132,6 +152,7 @@ async function readRulesFileContent(rulesPath: string): Promise<ResourceResult> 
     }
 
     const file = await fs.promises.open(rulesPath, READ_NOFOLLOW_FLAGS)
+    let entry: CachedRuleEntry
     try {
         const stat = await file.stat()
         if (typeof stat.isFile === 'function' && !stat.isFile()) {
@@ -142,20 +163,16 @@ async function readRulesFileContent(rulesPath: string): Promise<ResourceResult> 
         }
         const content = await file.readFile('utf8')
         const mtimeMs = typeof stat.mtimeMs === 'number' ? stat.mtimeMs : Date.now()
-        cachedRulesMap.set(rulesPath, { content, timestamp: Date.now(), mtimeMs })
-        if (cachedRulesMap.size > 100) {
-            const firstKey = cachedRulesMap.keys().next().value
-            if (firstKey) cachedRulesMap.delete(firstKey)
-        }
+        entry = { content, timestamp: Date.now(), mtimeMs }
+        setCachedRuleEntry(rulesPath, entry)
     } finally {
         await Promise.resolve(file.close()).catch(() => undefined)
     }
 
-    const cachedData = cachedRulesMap.get(rulesPath)
     return {
-        data: cachedData ? cachedData.content : '',
+        data: entry.content,
         annotations: {
-            lastModified: new Date(cachedData ? cachedData.mtimeMs : Date.now()).toISOString(),
+            lastModified: new Date(entry.mtimeMs).toISOString(),
         },
     }
 }
@@ -172,7 +189,7 @@ export const rulesResource: InternalResourceDef = {
         const rulesPath = context.briefingConfig?.rulesFilePath ?? process.env['RULES_FILE_PATH']
         if (!rulesPath) {
             throw new ProtocolError(
-                ProtocolErrorCode.InternalError,
+                ProtocolErrorCode.InvalidParams,
                 'RULES_FILE_PATH is not configured. Set this env var to serve rules content.'
             )
         }

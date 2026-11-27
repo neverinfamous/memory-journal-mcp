@@ -112,13 +112,47 @@ function stripLeadingMarkers(line: string): string {
     return out
 }
 
-const PAIRED_BOLD_RE = /(?<![A-Za-z0-9/\\])\*\*(?!\s)([^*\r\n]+?)(?<!\s)\*\*(?![A-Za-z0-9])/g
+const PAIRED_BOLD_RE =
+    /(?<![A-Za-z0-9/\\)])\*\*(?!\s|[/\\])([^*\r\n]+?)(?<!\s|[/\\])\*\*(?![A-Za-z0-9/\\(])/g
 const SESSION_SUMMARY_PREFIX_RE = /^Session Summary:\s*/i
 
+function stripBoldOutsideBackticks(text: string): string {
+    if (!text.includes('**')) return text
+    if (!text.includes('`')) return text.replace(PAIRED_BOLD_RE, '$1')
+    let out = ''
+    let i = 0
+    let segStart = 0
+    while (i < text.length) {
+        if (text[i] !== '`') {
+            i++
+            continue
+        }
+        let run = 1
+        while (i + run < text.length && text[i + run] === '`') run++
+        const tickSeq = '`'.repeat(run)
+        const closeIdx = text.indexOf(tickSeq, i + run)
+        if (closeIdx === -1) {
+            i += run
+            continue
+        }
+        let closeEnd = closeIdx + run
+        while (closeEnd < text.length && text[closeEnd] === '`') closeEnd++
+        if (closeEnd - closeIdx !== run) {
+            i += run
+            continue
+        }
+        out += text.slice(segStart, i).replace(PAIRED_BOLD_RE, '$1')
+        out += text.slice(i, closeEnd)
+        i = closeEnd
+        segStart = i
+    }
+    out += text.slice(segStart).replace(PAIRED_BOLD_RE, '$1')
+    return out
+}
+
 function stripBoldAndSummaryPrefix(stripped: string): string {
-    // [INVARIANT] Strip paired `**bold**` markers without mangling globs (`dist/**`, `src/**/*.ts`) or `2**3`.
-    return stripped
-        .replace(PAIRED_BOLD_RE, '$1')
+    // [INVARIANT] Strip paired `**bold**` outside backtick spans without mangling globs (`**/src`, `dist/**`) or `(a+b)**(c+d)`.
+    return stripBoldOutsideBackticks(stripped)
         .replace(SESSION_SUMMARY_PREFIX_RE, '')
         .trim()
 }

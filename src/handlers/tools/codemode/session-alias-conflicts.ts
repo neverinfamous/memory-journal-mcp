@@ -43,12 +43,20 @@ function conflictError(error: string): { errorResponse: Record<string, unknown> 
 }
 
 export function validateReadonlyAliasConflicts(input: ExecuteCodeInput, rawParams: unknown): void {
-    const rawRec = isRecord(rawParams) ? rawParams : input
+    const rawRec = isRecord(rawParams) ? rawParams : undefined
     const vals: boolean[] = []
-    for (const k of ['readonly', 'readOnly', 'read_only'] as const) {
-        const v = rawRec[k] ?? input[k]
-        if (typeof v === 'boolean') vals.push(v)
+    const seen = new Set<string>()
+    const collect = (entries: [string, unknown][]): void => {
+        for (const [k, v] of entries) {
+            if (seen.has(k) || k.replace(/_/g, '').toLowerCase() !== 'readonly') continue
+            if (typeof v === 'boolean') {
+                seen.add(k)
+                vals.push(v)
+            }
+        }
     }
+    if (rawRec !== undefined) collect(Object.entries(rawRec))
+    collect(Object.entries(input))
     if (vals.length > 1 && vals.some((v) => v !== vals[0])) {
         throw new ValidationError("Conflicting values provided for 'readonly', 'readOnly', or 'read_only'.")
     }

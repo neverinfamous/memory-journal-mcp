@@ -10,6 +10,7 @@ import type { ToolGroup } from '../types/index.js'
 import { getEnabledGroups, isToolGroup } from '../filtering/tool-filter.js'
 import { TOOL_GROUPS } from '../filtering/tool-constants.js'
 import { sliceUntrustedInline } from '../handlers/resources/uri-and-fencing.js'
+import { sanitizeDisplayIdentifier } from '../handlers/resources/fencing-helpers.js'
 import { extractPreview } from '../handlers/resources/core/briefing/preview-helpers.js'
 
 import { CORE_INSTRUCTIONS, CODE_MODE_INSTRUCTIONS } from './instructions/base.js';
@@ -139,7 +140,8 @@ export function generateStandardInstructions(
     let instructions = CORE_INSTRUCTIONS
 
     if (config?.defaultWorkspaceId) {
-        instructions += `\n\n### Multi-Tenancy\n**Active Workspace:** \`${config.defaultWorkspaceId}\`\nAll entries and searches are isolated to this workspace by default. Prefer passing explicit \`workspace_id\` and \`project_number\` on writes (and \`workspace_id\` on reads/searches to override the active workspace). When omitted, \`workspace_id\` resolves from \`project_number\`, \`projectRegistry\`, or the active workspace.`
+        const safeWorkspace = sanitizeDisplayIdentifier(config.defaultWorkspaceId)
+        instructions += `\n\n### Multi-Tenancy\n**Active Workspace:** \`${safeWorkspace}\`\nAll entries and searches are isolated to this workspace by default. Prefer passing explicit \`workspace_id\` and \`project_number\` on writes (and \`workspace_id\` on reads/searches to override the active workspace). When omitted, \`workspace_id\` resolves from \`project_number\`, \`projectRegistry\`, or the active workspace.`
     }
 
     // Code Mode snippet — only when codemode group is enabled

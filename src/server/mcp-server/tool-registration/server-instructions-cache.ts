@@ -142,7 +142,7 @@ export function buildServerInstructions(
     const enabledTools = currentConfig.toolFilterConfig?.enabledTools
     const briefingJson = getMemoizedBriefingJson(currentConfig.briefingConfig)
 
-    const hit = INSTRUCTIONS_CACHE.find(
+    const hitIdx = INSTRUCTIONS_CACHE.findIndex(
         (entry) =>
             entry.prompts === prompts &&
             entry.allToolNamesSize === allToolNames.size &&
@@ -153,7 +153,13 @@ export function buildServerInstructions(
             entry.codemodeFull === currentConfig.codemodeInternalFullAccess &&
             entry.briefingJson === briefingJson
     )
-    if (hit !== undefined) return hit.instructions
+    if (hitIdx !== -1) {
+        const [hit] = INSTRUCTIONS_CACHE.splice(hitIdx, 1)
+        if (hit !== undefined) {
+            INSTRUCTIONS_CACHE.push(hit)
+            return hit.instructions
+        }
+    }
 
     const instructions = computeServerInstructions(
         currentConfig,

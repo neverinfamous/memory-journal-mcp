@@ -6,7 +6,7 @@ import { logAgentIssue } from '../../../utils/issue-logger.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { getSerializedPayloadJson } from '../../../observability/token-estimator.js'
 import { findCanonicalRegistryKey, getActiveSessionProject } from '../../../utils/workspace-resolver.js'
-import { activeProjectRegistry, pairStoredScope } from '../../../utils/write-scope.js'
+import { activeProjectRegistry, pairStoredScope, sameWorkspaceScope } from '../../../utils/write-scope.js'
 import type { ServerContext, ServerOptions } from '../types.js'
 export {
     buildServerInstructions,
@@ -98,7 +98,7 @@ function resolveDefaultBriefingProject(params: {
     const sessionMatchesWs =
         sessionCtx.workspaceId === undefined ||
         canonicalWs === undefined ||
-        sessionCtx.workspaceId.toLowerCase() === canonicalWs.toLowerCase()
+        sameWorkspaceScope(sessionCtx.workspaceId, canonicalWs, resolvedRegistry)
     const candidateProj =
         applicableDefaultProj ?? registryProject ?? (sessionMatchesWs ? sessionCtx.projectNumber : undefined)
     const claimedElsewhere =
@@ -106,7 +106,9 @@ function resolveDefaultBriefingProject(params: {
         candidateProj !== undefined &&
         resolvedRegistry !== undefined &&
         Object.entries(resolvedRegistry).some(
-            ([k, v]) => v.project_number === candidateProj && k.toLowerCase() !== canonicalWs.toLowerCase()
+            ([k, v]) =>
+                v.project_number === candidateProj &&
+                !sameWorkspaceScope(k, canonicalWs, resolvedRegistry)
         )
     if (canonicalConfigWs === undefined && claimedElsewhere) return registryProject
 

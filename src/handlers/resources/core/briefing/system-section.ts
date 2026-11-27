@@ -99,10 +99,14 @@ export interface SystemContext {
  * - `E2E_Tests-(\d+)_passed` or `E2E%20Tests-(\d+)_passed`
  * - `Coverage-([0-9.]+)%25`
  */
+const UNIT_TESTS_BADGE_RE = /(?<!E2E[_ ]|E2E%20|E2E)Tests-(\d+)[_ %]*(passed|%20passed)/i
+const E2E_TESTS_BADGE_RE = /E2E(?:[_ ]|%20)*Tests-(\d+)[_ %]*(passed|%20passed)/i
+const COVERAGE_BADGE_RE = /Coverage-([0-9.]+)%25/i
+
 export function parseTestHealth(content: string): TestHealth | null {
-    const unitMatch = /(?<!E2E[_ ]|E2E)Tests-(\d+)[_ %]*(passed|%20passed)/i.exec(content)
-    const e2eMatch = /E2E(?:[_ ]|%20)*Tests-(\d+)[_ %]*(passed|%20passed)/i.exec(content)
-    const coverageMatch = /Coverage-([0-9.]+)%25/i.exec(content)
+    const unitMatch = UNIT_TESTS_BADGE_RE.exec(content)
+    const e2eMatch = E2E_TESTS_BADGE_RE.exec(content)
+    const coverageMatch = COVERAGE_BADGE_RE.exec(content)
 
     if (!unitMatch?.[1] && !e2eMatch?.[1] && !coverageMatch?.[1]) return null
 
@@ -235,8 +239,8 @@ async function loadCachedTestHealthAsync(targetPath?: string | null): Promise<Te
             let e2eTests = 0
             try {
                 const badge = await readReadmeBadgeChunkAsync(root)
-                const unitMatch = /(?<!E2E[_ ]|E2E)Tests-(\d+)[_ %]*(passed|%20passed)/i.exec(badge)
-                const e2eMatch = /E2E(?:[_ ]|%20)*Tests-(\d+)[_ %]*(passed|%20passed)/i.exec(badge)
+                const unitMatch = UNIT_TESTS_BADGE_RE.exec(badge)
+                const e2eMatch = E2E_TESTS_BADGE_RE.exec(badge)
                 unitTests = unitMatch?.[1] ? parseInt(unitMatch[1], 10) : 0
                 e2eTests = e2eMatch?.[1] ? parseInt(e2eMatch[1], 10) : 0
             } catch {

@@ -13,6 +13,45 @@ import type { ToolContext } from '../../../types/index.js'
 import { getNonEmptyString, type ExecuteCodeInput } from './natural-language-synthesizer.js'
 import { firstNonBlankString } from './json-entry-scope.js'
 
+function applyReservedScopeKeys(
+    userContext: Record<string, unknown>,
+    pinnedWs: string | undefined,
+    pinnedProject: number | undefined
+): void {
+    // [SECURITY] Unconditionally overwrite or strip reserved __mj_* keys so untrusted
+    // input.context payloads cannot spoof pinned scope or registry overrides.
+    if (pinnedWs !== undefined) {
+        userContext['__mj_workspace_id'] = pinnedWs
+    } else if (Object.hasOwn(userContext, '__mj_workspace_id')) {
+        delete userContext['__mj_workspace_id']
+    }
+    if (pinnedProject !== undefined) {
+        userContext['__mj_project_number'] = pinnedProject
+    } else if (Object.hasOwn(userContext, '__mj_project_number')) {
+        delete userContext['__mj_project_number']
+    }
+    if (Object.hasOwn(userContext, '__mj_project_registry')) {
+        delete userContext['__mj_project_registry']
+    }
+}
+
+function resolveMaxResultSize(
+    input: ExecuteCodeInput,
+    userContext: Record<string, unknown>
+): number | undefined {
+    const directSize = parseByteSizeValue(
+        input.max_result_size ?? input.maxResultSize ?? input.max_result_size_bytes ?? input.maxResultSizeBytes ??
+        input['max_bytes'] ?? input['maxBytes'] ??
+        userContext['max_result_size'] ?? userContext['maxResultSize'] ?? userContext['max_result_size_bytes'] ?? userContext['maxResultSizeBytes'] ??
+        userContext['max_bytes'] ?? userContext['maxBytes']
+    )
+    const kbSize = parseByteSizeValue(
+        input.max_result_size_kb ?? input.maxResultSizeKb ?? userContext['max_result_size_kb'] ?? userContext['maxResultSizeKb'],
+        'kb'
+    )
+    return directSize ?? kbSize
+}
+
 export function buildSandboxUserContext(
     input: ExecuteCodeInput,
     sessionContext: ToolContext,
@@ -63,33 +102,8 @@ export function buildSandboxUserContext(
             ? resolvedProjectNumber
             : undefined
 
-    // [SECURITY] Unconditionally overwrite or strip reserved __mj_* keys so untrusted
-    // input.context payloads cannot spoof pinned scope or registry overrides.
-    if (pinnedWs !== undefined) {
-        userContext['__mj_workspace_id'] = pinnedWs
-    } else if (Object.hasOwn(userContext, '__mj_workspace_id')) {
-        delete userContext['__mj_workspace_id']
-    }
-    if (pinnedProject !== undefined) {
-        userContext['__mj_project_number'] = pinnedProject
-    } else if (Object.hasOwn(userContext, '__mj_project_number')) {
-        delete userContext['__mj_project_number']
-    }
-    if (Object.hasOwn(userContext, '__mj_project_registry')) {
-        delete userContext['__mj_project_registry']
-    }
-
-    const directSize = parseByteSizeValue(
-        input.max_result_size ?? input.maxResultSize ?? input.max_result_size_bytes ?? input.maxResultSizeBytes ??
-        input['max_bytes'] ?? input['maxBytes'] ??
-        userContext['max_result_size'] ?? userContext['maxResultSize'] ?? userContext['max_result_size_bytes'] ?? userContext['maxResultSizeBytes'] ??
-        userContext['max_bytes'] ?? userContext['maxBytes']
-    )
-    const kbSize = parseByteSizeValue(
-        input.max_result_size_kb ?? input.maxResultSizeKb ?? userContext['max_result_size_kb'] ?? userContext['maxResultSizeKb'],
-        'kb'
-    )
-    const requestedMaxResultSize = directSize ?? kbSize
+    applyReservedScopeKeys(userContext, pinnedWs, pinnedProject)
+    const requestedMaxResultSize = resolveMaxResultSize(input, userContext)
 
     return {
         userContext,

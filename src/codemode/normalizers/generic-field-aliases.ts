@@ -25,24 +25,33 @@ const NUMERIC_ID_KEYS = [
     'milestone_number', 'milestoneNumber', 'offset', 'limit',
 ]
 
+function isReadonlyAliasKey(key: string): boolean {
+    return key.replace(/_/g, '').toLowerCase() === 'readonly'
+}
+
 function spillConflictingReadonlyAlias(
     obj: Record<string, unknown>,
     strippedKey: string,
     val: unknown
 ): void {
-    if (
-        (strippedKey !== 'readonly' && strippedKey !== 'read_only' && strippedKey !== 'readOnly') ||
-        typeof val !== 'boolean' ||
-        obj[strippedKey] === val
-    ) {
+    if (!isReadonlyAliasKey(strippedKey) || typeof val !== 'boolean') {
         return
     }
-    for (const slot of ['readonly', 'read_only', 'readOnly'] as const) {
+    const slots = ['readonly', 'read_only', 'readOnly'] as const
+    const hasConflict = slots.some((s) => typeof obj[s] === 'boolean' && obj[s] !== val)
+    const canonicalVal = obj[strippedKey]
+    if (!hasConflict && (typeof canonicalVal !== 'boolean' || canonicalVal === val)) {
+        return
+    }
+    for (const slot of slots) {
         if (obj[slot] === undefined) {
             obj[slot] = val
             return
         }
     }
+    // [SECURITY] All 3 readonly slots are saturated with `!val`; overwrite a non-canonical
+    // slot so downstream `validateReadonlyAliasConflicts` still fails closed.
+    obj['readOnly'] = val
 }
 
 export function cleanSdkMetadataKeys(obj: Record<string, unknown>): void {
@@ -69,8 +78,12 @@ export function cleanSdkMetadataKeys(obj: Record<string, unknown>): void {
         }
         const strippedKey = key.replace(/^_+/, '')
         if (strippedKey.length > 0) {
-            if (obj[strippedKey] === undefined) obj[strippedKey] = obj[key]
-            else spillConflictingReadonlyAlias(obj, strippedKey, obj[key])
+            if (isReadonlyAliasKey(strippedKey) && typeof obj[key] === 'boolean') {
+                if (obj['readonly'] === undefined) obj['readonly'] = obj[key]
+                else spillConflictingReadonlyAlias(obj, strippedKey, obj[key])
+            } else if (obj[strippedKey] === undefined) {
+                obj[strippedKey] = obj[key]
+            }
         }
         Reflect.deleteProperty(obj, key)
     }

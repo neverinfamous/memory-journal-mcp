@@ -254,6 +254,72 @@ function assertNoConflictingGitTargets(
     }
 }
 
+function validateExplicitGitCwd(
+    rawCwd: string,
+    target: string | undefined,
+    pNum: number | undefined,
+    registry: ToolHandlerConfig['projectRegistry'],
+    config?: ToolHandlerConfig
+): string {
+    const cwdPath = rawCwd.trim()
+    if (cwdPath === '') {
+        throw new ValidationError("Invalid cwd '': expected a non-empty directory path.")
+    }
+    const roots = buildAllowedGitRoots(config, registry)
+    if (roots.length === 0) {
+        throw new Error('Git working directory must be a registered repository path or an allowed I/O root')
+    }
+    assertSafeDirectoryPath(cwdPath, roots)
+    if (!fs.existsSync(cwdPath)) {
+        throw new Error(`Git working directory does not exist: ${cwdPath}`)
+    }
+    if (registry && (pNum !== undefined || target !== undefined)) {
+        const cwdMatch = findMatchedRegistryKey(registry, cwdPath)
+        if (cwdMatch === undefined) {
+            const targetReg = target !== undefined ? findMatchedRegistryKey(registry, target) : undefined
+            if (targetReg !== undefined) {
+                throw new ValidationError(
+                    `cwd '${cwdPath}' is not registered for workspace '${targetReg}'.`
+                )
+            }
+            const matchedByProj =
+                pNum !== undefined
+                    ? Object.entries(registry).find(([, cfg]) => cfg?.project_number === pNum)?.[0]
+                    : undefined
+            if (matchedByProj !== undefined) {
+                throw new ValidationError(
+                    `cwd '${cwdPath}' is not registered for project_number ${String(pNum)} (expected workspace '${matchedByProj}').`
+                )
+            }
+        }
+        if (pNum !== undefined && cwdMatch !== undefined) {
+            const regProj = registry[cwdMatch]?.project_number
+            if (regProj !== undefined && regProj !== pNum) {
+                throw new ValidationError(
+                    `project_number ${String(pNum)} does not match registered project ${String(regProj)} for workspace '${cwdMatch}'.`
+                )
+            }
+            const ownerWs = Object.entries(registry).find(
+                ([k, cfg]) => k.toLowerCase() !== cwdMatch.toLowerCase() && cfg?.project_number === pNum
+            )?.[0]
+            if (ownerWs !== undefined) {
+                throw new ValidationError(
+                    `project_number ${String(pNum)} belongs to workspace '${ownerWs}', not '${cwdMatch}'.`
+                )
+            }
+        }
+        if (target !== undefined && cwdMatch !== undefined) {
+            const targetMatch = findMatchedRegistryKey(registry, target) ?? target
+            if (targetMatch.toLowerCase() !== cwdMatch.toLowerCase()) {
+                throw new ValidationError(
+                    `cwd '${cwdPath}' (workspace '${cwdMatch}') does not match target workspace '${target}'.`
+                )
+            }
+        }
+    }
+    return cwdPath
+}
+
 export function resolveGitWorkingDir(input: GitWorkingDirInput, config?: ToolHandlerConfig): string {
     const registry = config?.projectRegistry ?? loadProjectRegistryFromConfig()
     assertNoConflictingGitTargets(input, registry)
@@ -267,63 +333,7 @@ export function resolveGitWorkingDir(input: GitWorkingDirInput, config?: ToolHan
     const pNum = parseGitProjectNumber(input.project_number)
     assertConsistentGitScope(registry, pNum, trimmedRawTarget, target)
     if (input.cwd !== undefined) {
-        const cwdPath = input.cwd.trim()
-        if (cwdPath === '') {
-            throw new ValidationError("Invalid cwd '': expected a non-empty directory path.")
-        }
-        const roots = buildAllowedGitRoots(config, registry)
-        if (roots.length === 0) {
-            throw new Error('Git working directory must be a registered repository path or an allowed I/O root')
-        }
-        assertSafeDirectoryPath(cwdPath, roots)
-        if (!fs.existsSync(cwdPath)) {
-            throw new Error(`Git working directory does not exist: ${cwdPath}`)
-        }
-        if (registry && (pNum !== undefined || target !== undefined)) {
-            const cwdMatch = findMatchedRegistryKey(registry, cwdPath)
-            if (cwdMatch === undefined) {
-                const targetReg = target !== undefined ? findMatchedRegistryKey(registry, target) : undefined
-                if (targetReg !== undefined) {
-                    throw new ValidationError(
-                        `cwd '${cwdPath}' is not registered for workspace '${targetReg}'.`
-                    )
-                }
-                const matchedByProj =
-                    pNum !== undefined
-                        ? Object.entries(registry).find(([, cfg]) => cfg?.project_number === pNum)?.[0]
-                        : undefined
-                if (matchedByProj !== undefined) {
-                    throw new ValidationError(
-                        `cwd '${cwdPath}' is not registered for project_number ${String(pNum)} (expected workspace '${matchedByProj}').`
-                    )
-                }
-            }
-            if (pNum !== undefined && cwdMatch !== undefined) {
-                const regProj = registry[cwdMatch]?.project_number
-                if (regProj !== undefined && regProj !== pNum) {
-                    throw new ValidationError(
-                        `project_number ${String(pNum)} does not match registered project ${String(regProj)} for workspace '${cwdMatch}'.`
-                    )
-                }
-                const ownerWs = Object.entries(registry).find(
-                    ([k, cfg]) => k.toLowerCase() !== cwdMatch.toLowerCase() && cfg?.project_number === pNum
-                )?.[0]
-                if (ownerWs !== undefined) {
-                    throw new ValidationError(
-                        `project_number ${String(pNum)} belongs to workspace '${ownerWs}', not '${cwdMatch}'.`
-                    )
-                }
-            }
-            if (target !== undefined && cwdMatch !== undefined) {
-                const targetMatch = findMatchedRegistryKey(registry, target) ?? target
-                if (targetMatch.toLowerCase() !== cwdMatch.toLowerCase()) {
-                    throw new ValidationError(
-                        `cwd '${cwdPath}' (workspace '${cwdMatch}') does not match target workspace '${target}'.`
-                    )
-                }
-            }
-        }
-        return cwdPath
+        return validateExplicitGitCwd(input.cwd, target, pNum, registry, config)
     }
     if (trimmedRawTarget !== undefined && (trimmedRawTarget === '*' || trimmedRawTarget.toLowerCase() === 'default') && pNum === undefined) {
         throw new ValidationError(

@@ -63,7 +63,11 @@ export function getCachedReadonlyFilterState(
 ): ReadonlyFilterState {
     if (raw === undefined || raw === '' || raw.length > MAX_READONLY_RAW_LENGTH) return EMPTY_STATE
     const cached = READONLY_FILTER_STATE_CACHE.get(raw)
-    if (cached !== undefined) return cached
+    if (cached !== undefined) {
+        READONLY_FILTER_STATE_CACHE.delete(raw)
+        READONLY_FILTER_STATE_CACHE.set(raw, cached)
+        return cached
+    }
     const state = computeReadonlyFilterState(raw, ops)
     if (READONLY_FILTER_STATE_CACHE.size >= MAX_READONLY_FILTER_CACHE) {
         const oldestKey = READONLY_FILTER_STATE_CACHE.keys().next().value

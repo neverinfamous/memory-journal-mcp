@@ -89,6 +89,7 @@ src/
 │   ├── config-manager-baselines.ts       # CLI/env/file provenance baseline tracking
 │   ├── config-manager-helpers.ts         # Briefing key map, bounds, and reload diff helpers
 │   ├── config-manager-persist.ts         # Atomic config.json persistence & provenance sync
+│   ├── config-manager-reload.ts          # Transactional config-file scope & registry hot-reload helpers
 │   ├── config-resolver.ts                # CLI/env/config-file resolution with type coercion
 │   ├── error-helpers.ts                  # formatHandlerError() — structured {success:false} builder
 │   ├── github-helpers.ts                 # GitHub token scrubbing and helper utilities
@@ -137,9 +138,12 @@ src/
 │       ├── index.ts                # Barrel
 │       └── server/
 │           ├── index.ts                  # HTTP server factory (stateful/stateless selection)
+│           ├── context-middleware.ts     # Request-context & principal AsyncLocalStorage middleware
+│           ├── http-oauth-setup.ts       # OAuth 2.1 metadata & middleware bootstrap for HTTP transport
 │           ├── http-transport.ts         # Unified Streamable HTTP / stateless server transport
-│           ├── protocol-handlers.ts      # MCP JSON-RPC route & session handlers
-│           ├── protocol-route-handlers.ts # Express route registration for MCP endpoints
+│           ├── protocol-handlers.ts      # MCP JSON-RPC stateful/stateless transport dispatch
+│           ├── protocol-route-handlers.ts # Express route registration, session ownership & capacity guards
+│           ├── session-creator.ts        # Stateful Streamable HTTP & Legacy SSE session factory
 │           └── legacy-sse.ts             # Legacy SSE transport (MCP 2024-11-05 compat)
 │
 ├── codemode/                             # Code Mode sandbox (secure JS execution)

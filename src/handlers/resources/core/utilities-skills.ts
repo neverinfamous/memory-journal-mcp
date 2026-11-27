@@ -79,6 +79,23 @@ interface CachedSkillEntry {
 }
 const cachedSkillsMap = new Map<string, CachedSkillEntry>()
 const SKILLS_CACHE_TTL_MS = 5 * 60 * 1000
+const SKILLS_CACHE_MAX = 100
+
+function setCachedSkillsEntry(key: string, entry: CachedSkillEntry): void {
+    const now = entry.timestamp
+    cachedSkillsMap.delete(key)
+    if (cachedSkillsMap.size >= SKILLS_CACHE_MAX) {
+        for (const [k, v] of cachedSkillsMap) {
+            if (now - v.timestamp >= SKILLS_CACHE_TTL_MS) cachedSkillsMap.delete(k)
+        }
+        while (cachedSkillsMap.size >= SKILLS_CACHE_MAX) {
+            const oldestKey = cachedSkillsMap.keys().next().value
+            if (oldestKey === undefined) break
+            cachedSkillsMap.delete(oldestKey)
+        }
+    }
+    cachedSkillsMap.set(key, entry)
+}
 const SKILLS_READ_CONCURRENCY = 16
 let cachedShippedSkillsDir: string | null | undefined
 
@@ -252,6 +269,8 @@ async function handleSkillsResource(
         const currentDirs = `${userSkillsDir ?? ''}|${shippedSkillsDir ?? ''}`
         const cached = cachedSkillsMap.get(currentDirs)
         if (cached && Date.now() - cached.timestamp < SKILLS_CACHE_TTL_MS) {
+            cachedSkillsMap.delete(currentDirs)
+            cachedSkillsMap.set(currentDirs, cached)
             return buildSkillsPayloadResult(cached.skills)
         }
         const skillMap = new Map<
@@ -269,11 +288,7 @@ async function handleSkillsResource(
             }
         }
         const skills = [...skillMap.values()].sort((a, b) => a.name.localeCompare(b.name))
-        cachedSkillsMap.set(currentDirs, { skills, timestamp: Date.now() })
-        if (cachedSkillsMap.size > 100) {
-            const firstKey = cachedSkillsMap.keys().next().value
-            if (firstKey) cachedSkillsMap.delete(firstKey)
-        }
+        setCachedSkillsEntry(currentDirs, { skills, timestamp: Date.now() })
         return buildSkillsPayloadResult(skills)
     } catch (err) {
         logger.warning('Could not scan skills directory', {

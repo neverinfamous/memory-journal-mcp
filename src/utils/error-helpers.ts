@@ -196,41 +196,45 @@ function formatUnknownHandlerError(err: unknown): ErrorResponse {
  * }
  * ```
  */
+function formatMcpErrorResponse(err: MemoryJournalMcpError): ErrorResponse {
+    const response = err.toResponse()
+    response.error = sanitizeErrorForLogging(sliceForLogScrub(response.error)).replace(
+        HOST_FILESYSTEM_PATH_RE,
+        '<sanitized_path>'
+    )
+    const budget: ScrubBudget = { count: 0 }
+    if (Array.isArray(response.aggregated_errors)) {
+        response.aggregated_errors = response.aggregated_errors
+            .slice(0, MAX_LOG_SCRUB_ARRAY_ITEMS)
+            .map((entry) => {
+                const scrubbed = scrubObjectRecord(entry, 0, new WeakSet([entry]), budget)
+                return {
+                    ...scrubbed,
+                    message: sanitizeErrorMessageForResponse(entry.message),
+                }
+            })
+    }
+    if (response.details !== undefined) {
+        response.details = scrubObjectRecord(
+            response.details,
+            0,
+            new WeakSet([response.details]),
+            budget
+        )
+    }
+    if (!err.hasExplicitSuggestion) {
+        const matched = matchSuggestion(err.message)
+        if (matched?.suggestion !== undefined) {
+            response.suggestion = matched.suggestion
+        }
+    }
+    return response
+}
+
 export function formatHandlerError(err: unknown): ErrorResponse {
     // MemoryJournalMcpError and subclasses (OAuthError, SecurityError, etc.)
     if (err instanceof MemoryJournalMcpError) {
-        const response = err.toResponse()
-        response.error = sanitizeErrorForLogging(sliceForLogScrub(response.error)).replace(
-            HOST_FILESYSTEM_PATH_RE,
-            '<sanitized_path>'
-        )
-        const budget: ScrubBudget = { count: 0 }
-        if (Array.isArray(response.aggregated_errors)) {
-            response.aggregated_errors = response.aggregated_errors
-                .slice(0, MAX_LOG_SCRUB_ARRAY_ITEMS)
-                .map((entry) => {
-                    const scrubbed = scrubObjectRecord(entry, 0, new WeakSet([entry]), budget)
-                    return {
-                        ...scrubbed,
-                        message: sanitizeErrorMessageForResponse(entry.message),
-                    }
-                })
-        }
-        if (response.details !== undefined) {
-            response.details = scrubObjectRecord(
-                response.details,
-                0,
-                new WeakSet([response.details]),
-                budget
-            )
-        }
-        if (!err.hasExplicitSuggestion) {
-            const matched = matchSuggestion(err.message)
-            if (matched?.suggestion !== undefined) {
-                response.suggestion = matched.suggestion
-            }
-        }
-        return response
+        return formatMcpErrorResponse(err)
     }
 
     // Native AggregateError handling

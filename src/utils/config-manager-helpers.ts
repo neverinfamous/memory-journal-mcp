@@ -105,11 +105,11 @@ export interface UpdateConfigOptions {
 
 const MAX_BRIEFING_CONFIG_COUNT = 100
 const INT_STR_RE = /^(?:0|[1-9]\d*)$/
-const FLOAT_STR_RE = /^-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i
+const UNIT_FLOAT_STR_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/
 
 /**
- * Parse a briefing config value matching startup `ConfigResolver` semantics
- * (accepting native types and canonical numeric/boolean strings while rejecting blanks/out-of-range).
+ * Parse a briefing config value matching startup `ConfigResolver` / `parseImportanceThresholdOption`
+ * semantics (accepting native types and canonical numeric/boolean strings while rejecting blanks/out-of-range).
  */
 export function parseBriefingConfigValue(
     value: unknown,
@@ -126,11 +126,11 @@ export function parseBriefingConfigValue(
     }
     if (kind === 'unit') {
         if (typeof value === 'number') {
-            return Number.isFinite(value) && value >= 0 && value <= 1 ? value : undefined
+            return Number.isFinite(value) && value >= 0 && value <= 1 ? (Object.is(value, -0) ? 0 : value) : undefined
         }
         if (typeof value === 'string') {
             const raw = value.trim()
-            if (raw === '' || !FLOAT_STR_RE.test(raw)) return undefined
+            if (raw === '' || raw === '-0' || !UNIT_FLOAT_STR_RE.test(raw)) return undefined
             const parsed = Number(raw)
             return Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? parsed : undefined
         }

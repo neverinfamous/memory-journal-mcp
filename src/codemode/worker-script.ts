@@ -195,6 +195,18 @@ function prepareTransformedSandboxCode(code: string): { transformed: string } | 
     return { transformed }
 }
 
+function teardownSandboxExecution(
+    executionLifecycle: ExecutionLifecycleState | undefined,
+    activeTimers: Set<NodeJS.Timeout>
+): void {
+    runChildCleanups(executionLifecycle)
+    if (executionLifecycle !== undefined) {
+        executionLifecycle.ended = true
+    }
+    for (const handle of activeTimers) clearTimeout(handle)
+    activeTimers.clear()
+}
+
 async function executeCode(
     code: string,
     bridge: ExecutionRpcBridge,
@@ -258,22 +270,12 @@ async function executeCode(
     } catch (err) {
         // [L2] Close lifecycle, timers, and RPC bridge BEFORE formatVmErrorResult invokes
         // untrusted [Symbol.toPrimitive]/toString() hooks on thrown sandbox values.
-        runChildCleanups(executionLifecycle)
-        if (executionLifecycle !== undefined) {
-            executionLifecycle.ended = true
-        }
-        for (const handle of activeTimers) clearTimeout(handle)
-        activeTimers.clear()
+        teardownSandboxExecution(executionLifecycle, activeTimers)
         bridge.closeBridge('Sandbox execution failed')
         return formatVmErrorResult(err, startTime, startCpu)
     } finally {
-        runChildCleanups(executionLifecycle)
-        if (executionLifecycle !== undefined) {
-            executionLifecycle.ended = true
-        }
+        teardownSandboxExecution(executionLifecycle, activeTimers)
         setActiveProjectRegistry(undefined)
-        for (const handle of activeTimers) clearTimeout(handle)
-        activeTimers.clear()
     }
 }
 

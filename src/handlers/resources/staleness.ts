@@ -1,3 +1,4 @@
+import { ProtocolError } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { ICON_CLOCK } from '../../constants/icons.js'
 import { withPriority, ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
@@ -143,6 +144,7 @@ function handleStalenessOverviewResource(_uri: string, context: ResourceContext)
         const responseData = { thresholds, projects: result }
         return { data: withResourceTokenMeta(responseData) }
     } catch (error) {
+        if (error instanceof ProtocolError) throw error
         return { data: { ...formatHandlerError(error), code: -32603 } }
     }
 }
@@ -276,6 +278,7 @@ function handleProjectStalenessResource(uri: string, context: ResourceContext): 
         }
         return { data: withResourceTokenMeta(responseData) }
     } catch (error) {
+        if (error instanceof ProtocolError) throw error
         return { data: { ...formatHandlerError(error), code: -32603 } }
     }
 }

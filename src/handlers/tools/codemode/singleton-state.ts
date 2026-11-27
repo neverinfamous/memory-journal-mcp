@@ -209,6 +209,8 @@ export function getOrCreateCodemodeBundle(
             existing.fullAccess === fullAccess &&
             existing.healingEnabled === healingEnabled
         ) {
+            byConfig.delete(key)
+            byConfig.set(key, existing)
             return existing
         }
     }
@@ -246,6 +248,7 @@ export function getOrCreateCodemodeBundle(
         fullAccess,
         healingEnabled,
     }
+    byConfig.delete(key)
     if (byConfig.size >= MAX_CODEMODE_BUNDLE_ENTRIES) {
         const oldestKey = byConfig.keys().next().value
         if (oldestKey !== undefined) byConfig.delete(oldestKey)

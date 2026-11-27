@@ -158,9 +158,23 @@ function deleteRepoAlias(
     else delete obj['repository']
 }
 
-function deleteReadonlyAlias(obj: Record<string, unknown>, key: 'readOnly' | 'read_only'): void {
-    if (key === 'readOnly') delete obj['readOnly']
-    else delete obj['read_only']
+function normalizeReadonlyAliases(obj: Record<string, unknown>): void {
+    for (const k of Object.keys(obj)) {
+        if (k === 'readonly' || k.replace(/_/g, '').toLowerCase() !== 'readonly') continue
+        const val = obj[k]
+        if (val === undefined) continue
+        if (obj['readonly'] === undefined) {
+            obj['readonly'] = val
+            Reflect.deleteProperty(obj, k)
+        } else if (Object.is(obj['readonly'], val)) {
+            Reflect.deleteProperty(obj, k)
+        } else if (k !== 'readOnly' && k !== 'read_only') {
+            if (obj['readOnly'] === undefined || obj['readOnly'] === obj['readonly']) {
+                obj['readOnly'] = val
+            }
+            Reflect.deleteProperty(obj, k)
+        }
+    }
 }
 
 /**
@@ -179,16 +193,7 @@ export function normalizeExecuteCodeAliases(obj: Record<string, unknown>): void 
             deleteRepoAlias(obj, k)
         }
     }
-    for (const k of ['readOnly', 'read_only'] as const) {
-        const val = obj[k]
-        if (val === undefined) continue
-        if (obj['readonly'] === undefined) {
-            obj['readonly'] = val
-            deleteReadonlyAlias(obj, k)
-        } else if (Object.is(obj['readonly'], val)) {
-            deleteReadonlyAlias(obj, k)
-        }
-    }
+    normalizeReadonlyAliases(obj)
     if (obj['code'] !== undefined) return
 
     const hasDiscriminator = DISCRIMINATOR_KEYS.some((k) => obj[k] !== undefined)
