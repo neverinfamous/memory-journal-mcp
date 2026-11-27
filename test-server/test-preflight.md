@@ -14,8 +14,8 @@ Report exactly what you received in the MCP server instructions during initializ
 - Paste the FULL raw text you received (use a code block)
 - Character count of the instructions
 - Does it mention `memory://briefing`? (It should)
-- Does it contain Code Mode namespace reference (`mj.*`)? (It should at `essential` level)
-- What instruction tier does the content suggest? (essential ~2KB, standard ~3KB, full ~8KB)
+- Does it contain Code Mode namespace reference (`mj.*`)? (Omitted at `essential`; present at `detailed`/`full` when Code Mode is enabled)
+- What instruction tier does the content suggest? (`essential` ~2KB, `detailed` ~3KB, `full` ~8KB)
 
 ## Step 2: Resource Access
 
@@ -36,8 +36,8 @@ Read `memory://instructions`. Report:
 
 - Did it succeed?
 - Approximate character count
-- Does it contain tool parameter tables? (It should — this is the full reference)
-- Is it significantly larger than the initialization instructions? (It should be)
+- Does it match the active `instructionLevel` instructions (while full tool parameter tables live on `memory://help/{group}`)?
+- Are `memory://help/{group}` resources readable for enabled tool groups?
 
 ## Step 4: Tool Inventory
 
@@ -53,6 +53,6 @@ Based on steps 1-4, answer:
 | 2   | Instructions mention `memory://briefing` as required first action      | ✅ or ❌ |
 | 3   | `memory://briefing` is readable and contains `userMessage`             | ✅ or ❌ |
 | 4   | `memory://health` is readable and shows server status                  | ✅ or ❌ |
-| 5   | `memory://instructions` contains the full reference (larger than init) | ✅ or ❌ |
+| 5   | `memory://instructions` mirrors the configured `instructionLevel` (parameter tables in `memory://help/{group}`) | ✅ or ❌ |
 | 6   | Tool count matches expected for configured `--tool-filter`             | ✅ or ❌ |
 | 7   | No full parameter tables leaked into initialization instructions       | ✅ or ❌ |

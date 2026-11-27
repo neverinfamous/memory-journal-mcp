@@ -24,7 +24,7 @@ export function resolveTargetRepoGithub(
     runtime: ServerRuntime | undefined,
     lastModified: string
 ): ResolvedTargetGithub | ResourceResult {
-    if (!/^[a-zA-Z0-9_.-]+(\/[a-zA-Z0-9_.-]+)?$/.test(targetRepo)) {
+    if (!/^@?[a-zA-Z0-9_.-]+(\/[a-zA-Z0-9_.-]+)?$/.test(targetRepo)) {
         return {
             data: { error: 'Invalid repository name format' },
             annotations: { lastModified },
@@ -38,7 +38,12 @@ export function resolveTargetRepoGithub(
         const parts = targetRepo.split('/')
         const ownerPart = parts[0]
         const repoPart = parts[1]
-        if (parts.length === 2 && ownerPart !== undefined && repoPart !== undefined) {
+        if (
+            parts.length === 2 &&
+            ownerPart !== undefined &&
+            !ownerPart.startsWith('@') &&
+            repoPart !== undefined
+        ) {
             const matchedRepo = findCanonicalRegistryKey(repoPart, registry)
             if (matchedRepo !== undefined) {
                 registryKey = matchedRepo

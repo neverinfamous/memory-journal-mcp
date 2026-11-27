@@ -408,6 +408,22 @@ describe('ConfigManager & Configuration Tools', () => {
             // Unrelated change applies, while in-memory commitCount: 2 is preserved (not clobbered by stale 8)
             expect(mgr.getConfig().briefingConfig.entryCount).toBe(6)
             expect(mgr.getConfig().briefingConfig.commitCount).toBe(2)
+
+            // Persisting an unrelated key must NOT flush failed commitCount: 2 onto disk (proves rollback removed commitCount from briefingKeysFromFile)
+            const unrelatedPersistErr = mgr.updateConfig(
+                { briefingConfig: { ...mgr.getConfig().briefingConfig, entryCount: 7 } },
+                true,
+                { mutatedFields: { briefingKeys: ['entryCount'] } }
+            )
+            expect(unrelatedPersistErr).toBeUndefined()
+            const persistedDisk = JSON.parse(fs.readFileSync(cfgFile, 'utf8')) as Record<string, unknown>
+            expect(persistedDisk['briefingEntries']).toBe(7)
+            expect(persistedDisk['briefingCommits']).toBe(8)
+
+            // Removing briefingCommits from valid JSON keeps in-memory commitCount: 2 rather than reverting to baseline
+            fs.writeFileSync(cfgFile, JSON.stringify({ briefingEntries: 7 }), 'utf8')
+            ;(mgr as unknown as { reloadFromFile: () => void }).reloadFromFile()
+            expect(mgr.getConfig().briefingConfig.commitCount).toBe(2)
             mgr.close()
         })
 
@@ -448,13 +464,7 @@ describe('ConfigManager & Configuration Tools', () => {
                 ;(mgr as unknown as { reloadFromFile: () => void }).reloadFromFile()
                 expect(mgr.getConfig().briefingConfig.entryCount).toBe(7)
 
-                // Removing file-originated briefingEntries reverts it to default baseline (3), while absent-key graphPivots stays false
-                fs.writeFileSync(cfgFile, JSON.stringify({ toolFilter: 'full' }), 'utf8')
-                ;(mgr as unknown as { reloadFromFile: () => void }).reloadFromFile()
-                expect(mgr.getConfig().briefingConfig.entryCount).toBe(3)
-                expect(mgr.getConfig().briefingConfig.graphPivots).toBe(false)
-
-                // Persisting a change updates lastFileBriefingValues so reverting back to prior file value reloads
+                // Persisting a change updates lastFileBriefingValues (7 -> 12) so reverting disk back to 7 reloads instead of matching stale 7
                 mgr.updateConfig(
                     {
                         briefingConfig: { ...mgr.getConfig().briefingConfig, entryCount: 12 },
@@ -466,7 +476,17 @@ describe('ConfigManager & Configuration Tools', () => {
                 ;(mgr as unknown as { reloadFromFile: () => void }).reloadFromFile()
                 expect(mgr.getConfig().briefingConfig.entryCount).toBe(7)
 
-                // A transient invalid file edit preserves briefingKeysFromFile provenance so removing the key later reverts to baseline
+                // Removing file-originated briefingEntries reverts it to default baseline (3), while absent-key graphPivots stays false
+                fs.writeFileSync(cfgFile, JSON.stringify({ toolFilter: 'full' }), 'utf8')
+                ;(mgr as unknown as { reloadFromFile: () => void }).reloadFromFile()
+                expect(mgr.getConfig().briefingConfig.entryCount).toBe(3)
+                expect(mgr.getConfig().briefingConfig.graphPivots).toBe(false)
+
+                // Re-establish file-originated briefingEntries (7), then test transient invalid edit preserves briefingKeysFromFile provenance
+                fs.writeFileSync(cfgFile, JSON.stringify({ toolFilter: 'full', briefingEntries: 7 }), 'utf8')
+                ;(mgr as unknown as { reloadFromFile: () => void }).reloadFromFile()
+                expect(mgr.getConfig().briefingConfig.entryCount).toBe(7)
+
                 fs.writeFileSync(cfgFile, JSON.stringify({ toolFilter: 'full', briefingEntries: 999 }), 'utf8')
                 ;(mgr as unknown as { reloadFromFile: () => void }).reloadFromFile()
                 expect(mgr.getConfig().briefingConfig.entryCount).toBe(7)

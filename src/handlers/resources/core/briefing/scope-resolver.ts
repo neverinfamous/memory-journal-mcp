@@ -49,20 +49,12 @@ function resolveDefaultBriefingScope(
         const registryEntry = registry?.[canonicalKey]
         const repoPath = registryEntry?.path
         const hasRepoPath = repoPath !== undefined && repoPath.trim() !== ''
-        const effectiveDefaultWs =
-            trimmedDefaultWs !== undefined && trimmedDefaultWs !== ''
-                ? trimmedDefaultWs
-                : 'default'
-        const matchesDefaultWs = effectiveDefaultWs.toLowerCase() === canonicalKey.toLowerCase()
-        const scopedConfig = matchesDefaultWs
-            ? config
-            : { ...config, defaultProjectNumber: undefined }
         return {
             activeWorkspaceId: canonicalKey,
             activeRepoPath: hasRepoPath ? repoPath : undefined,
             activeGithub: hasRepoPath ? getGitHubIntegration(repoPath, context.runtime) : undefined,
             activeProjectNumber: resourceProjectNumber(
-                { briefingConfig: scopedConfig, ...runtimeProp },
+                { briefingConfig: config, ...runtimeProp },
                 canonicalKey
             ),
         }
@@ -75,10 +67,6 @@ function resolveDefaultBriefingScope(
         const defaultPath = defaultEntry?.path
         const hasDefaultPath = defaultPath !== undefined && defaultPath.trim() !== ''
         const defaultWsIsDefault = trimmedDefaultWs?.toLowerCase() === 'default'
-        const scopedConfig =
-            trimmedDefaultWs === undefined || trimmedDefaultWs === '' || defaultWsIsDefault
-                ? config
-                : { ...config, defaultProjectNumber: undefined }
         return {
             activeWorkspaceId: resolvedDefaultWs,
             activeRepoPath: hasDefaultPath ? defaultPath : undefined,
@@ -88,7 +76,7 @@ function resolveDefaultBriefingScope(
                   ? undefined
                   : context.github,
             activeProjectNumber: resourceProjectNumber(
-                { briefingConfig: scopedConfig, ...runtimeProp },
+                { briefingConfig: config, ...runtimeProp },
                 resolvedDefaultWs
             ),
         }

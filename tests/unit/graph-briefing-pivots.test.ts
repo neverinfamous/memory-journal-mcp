@@ -10,7 +10,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { parse as parseYaml } from 'yaml'
-import { ProtocolError } from '@modelcontextprotocol/server'
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { callTool } from '../../src/handlers/tools/index.js'
 import { readResource } from '../../src/handlers/resources/index.js'
@@ -518,17 +518,23 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         db.linkEntries(e1, e2, 'references', undefined, 'test-ws')
 
         // Wildcard rejected with ProtocolError(InvalidParams) across briefing, graph, and agent-context
-        await expect(
-            readResource('memory://briefing/*', db, undefined, undefined, undefined, teamDb, briefingConfig, runtime)
-        ).rejects.toThrow(ProtocolError)
-        await expect(
-            readResource('memory://graph/*', db, undefined, undefined, undefined, teamDb, briefingConfig, runtime)
-        ).rejects.toThrow(ProtocolError)
-        await expect(
-            readResource('memory://agent-context/*', db, undefined, undefined, undefined, teamDb, briefingConfig, runtime)
-        ).rejects.toThrow(ProtocolError)
+        for (const wildcardUri of ['memory://briefing/*', 'memory://graph/*', 'memory://agent-context/*']) {
+            const err = await readResource(
+                wildcardUri,
+                db,
+                undefined,
+                undefined,
+                undefined,
+                teamDb,
+                briefingConfig,
+                runtime
+            ).catch((e: unknown) => e)
+            expect(err).toBeInstanceOf(ProtocolError)
+            expect((err as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams)
+        }
 
-        // Numeric #5 lookup + ?pin_session=false + ?session_id= produces parseable YAML with degrees
+        // Numeric #5 lookup + ?pin_session=false + ?session_id= produces parseable YAML with degrees without pinning session
+        const unpinnedRuntime = new ServerRuntime()
         const ctxRes = await readResource(
             'memory://agent-context/%235?session_id=sess-yaml&pin_session=false',
             db,
@@ -537,8 +543,9 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
             undefined,
             teamDb,
             briefingConfig,
-            runtime
+            unpinnedRuntime
         )
+        expect(getActiveSessionProject(unpinnedRuntime)).toEqual({})
         const ctxYaml = String(ctxRes.data)
         expect(ctxYaml).toContain('↔1')
         const parsed = parseYaml(ctxYaml) as Record<string, unknown>
@@ -1234,5 +1241,99 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         )
         expect(explicitMixedAgent).toContain('Workspace ID: Default')
         expect(explicitMixedAgent).toContain('Project Number: 5')
+
+        // 5. Unregistered /default and unregistered defaultWorkspaceId enforce project ownership conflict
+        const unregDefaultConflictCfg = {
+            ...briefingConfig,
+            defaultWorkspaceId: undefined,
+            defaultProjectNumber: 5,
+            projectRegistry: {
+                repoA: { path: nonCwdPath, project_number: 5 },
+            },
+        }
+        expect(
+            resolveBriefingScope({ db, runtime: cleanRuntime } as never, unregDefaultConflictCfg as never, 'default', {
+                pinSession: false,
+            }).activeProjectNumber
+        ).toBeUndefined()
+        const unregDefaultAgent = String(
+            (
+                await readResource(
+                    'memory://agent-context/default?pin_session=false',
+                    db,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    unregDefaultConflictCfg,
+                    cleanRuntime
+                )
+            ).data
+        )
+        expect(unregDefaultAgent).toContain('Workspace ID: default')
+        expect(unregDefaultAgent).toContain('Project Number: unresolved')
+
+        const unregExplicitWsConflictCfg = {
+            ...briefingConfig,
+            defaultWorkspaceId: 'custom-unreg',
+            defaultProjectNumber: 5,
+            projectRegistry: {
+                repoA: { path: nonCwdPath, project_number: 5 },
+            },
+        }
+        expect(
+            resolveBriefingScope(
+                { db, runtime: cleanRuntime } as never,
+                unregExplicitWsConflictCfg as never,
+                'custom-unreg',
+                { pinSession: false }
+            ).activeProjectNumber
+        ).toBeUndefined()
+
+        // 6. Bare briefing canonicalizes slug-alias defaultWorkspaceId (my_repo -> my-repo)
+        const slugAliasCfg = {
+            ...briefingConfig,
+            defaultWorkspaceId: 'my_repo',
+            defaultProjectNumber: 5,
+            projectRegistry: {
+                'my-repo': { path: nonCwdPath },
+            },
+        }
+        const slugAliasRuntime = new ServerRuntime()
+        expect(
+            resolveBriefingScope({ db, runtime: slugAliasRuntime } as never, slugAliasCfg as never, undefined, {
+                pinSession: false,
+            })
+        ).toMatchObject({
+            activeWorkspaceId: 'my-repo',
+            activeProjectNumber: 5,
+        })
+
+        // 7. Scoped @org/pkg registry keys resolve in resolveTargetRepoGithub without misreading @org as GitHub owner
+        const { resolveTargetRepoGithub } = await import('../../src/handlers/resources/github-repo-resolver.js')
+        const scopedGithubCfg: BriefingConfig = {
+            ...briefingConfig,
+            projectRegistry: {
+                '@org/pkg': { path: nonCwdPath, project_number: 42 },
+                pkg: { path: nonCwdPath, project_number: 7 },
+            },
+        }
+        const scopedResolved = resolveTargetRepoGithub(
+            scopedGithubCfg,
+            '@org/pkg',
+            cleanRuntime,
+            new Date().toISOString()
+        )
+        expect('github' in scopedResolved).toBe(true)
+        const scopedUnregistered = resolveTargetRepoGithub(
+            scopedGithubCfg,
+            '@other/pkg',
+            cleanRuntime,
+            new Date().toISOString()
+        )
+        expect('github' in scopedUnregistered).toBe(false)
+        expect((scopedUnregistered as { data: { error: string } }).data.error).toContain(
+            'Repository not found in registry'
+        )
     })
 })

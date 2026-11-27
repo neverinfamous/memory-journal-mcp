@@ -10,12 +10,12 @@
 
 ## Environment & Execution Boundaries
 
-This project relies on modern JavaScript runtimes (`node`, `tsx`, `bun`) and cross-platform testing frameworks (`vitest`, `playwright`). As such, the overwhelming majority of development is optimized for **Windows Native Orchestration** using PowerShell (bolstered by `lib-agent-exec` interceptors).
+This project relies on modern JavaScript runtimes (`node`, `tsx`, `bun`) and cross-platform testing frameworks (`vitest`, `playwright`). As such, the overwhelming majority of development is optimized for **Windows Native Orchestration** using PowerShell.
 
 However, agents and developers must bridge into **WSL** (Linux) under the following explicit conditions:
 1. **Compilation Traps:** The SQLite dependencies (`better-sqlite3-multiple-ciphers`, `sqlite-vec`) use native C bindings. If `node-gyp` fails to build on Windows due to missing Visual Studio build tools, run the build/tests via `pnpm run test:wsl` / `pnpm run test:e2e:wsl`.
 2. **CRLF Isolation:** The server interfaces heavily with Git (`simple-git`) and provides CLI output. If tests fail mysteriously on Windows (especially string-matching or diffs), execute tests in WSL to isolate and identify Windows `\r\n` line-ending bugs.
-3. **Forensic Log Parsing:** If Playwright E2E tests generate massive trace logs that require complex Unix parsing (e.g., chained `grep` and `awk`), use a WSL shell / `agent-exec` rather than fighting PowerShell object pipelines.
+3. **Forensic Log Parsing:** If Playwright E2E tests generate massive trace logs that require complex Unix parsing (e.g., chained `grep` and `awk`), use a WSL shell rather than fighting PowerShell object pipelines.
 
 ---
 
@@ -29,8 +29,8 @@ src/
 │   ├── option-groups.ts                  # Grouped Commander.js CLI option definitions
 │   ├── schemas.ts                        # Zod validation schemas for CLI command options
 │   ├── dump-config.ts                    # Diagnostic resolved config dumper (--dump-config)
-│   ├── register-admin-commands.ts        # Admin/analytics/IO/project subcommand registration
-│   ├── register-entry-commands.ts        # Entry/exec/search/serve subcommand registration
+│   ├── register-admin-commands.ts        # Project & admin subcommand registration
+│   ├── register-entry-commands.ts        # Entry subcommand registration
 │   ├── server-options-builder.ts         # Maps CLI options/env vars to ServerConfig
 │   ├── server-options-groups.ts          # Grouped briefing/auth/team server option resolvers
 │   ├── server-options-scope.ts           # Workspace/project startup scope resolution helpers

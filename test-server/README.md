@@ -60,7 +60,7 @@ The server supports three transport modes:
 
 ### Instruction Levels (Phase 1.3A)
 
-- [ ] essential < standard < full (strict token ordering)
+- [ ] essential < detailed < full (strict token ordering)
 - [ ] No runtime errors in server logs
 
 ### Filter-Aware Instructions (Phase 1.3B)
