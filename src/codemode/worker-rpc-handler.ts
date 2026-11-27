@@ -46,18 +46,27 @@ function resolveRpcTarget(req: RpcRequest, apiBindings: Record<string, unknown>)
         : undefined
 }
 
-function buildRpcOverrides(req: RpcRequest): RpcExecutionOverrides | undefined {
+export interface HostBaselineRpcFlags {
+    readonly?: boolean
+    dryRun?: boolean
+    useTestDb?: boolean
+}
+
+function buildRpcOverrides(
+    req: RpcRequest,
+    hostBaselineFlags?: HostBaselineRpcFlags
+): RpcExecutionOverrides | undefined {
     const overrides: RpcExecutionOverrides = {}
     let hasOverride = false
-    if (req.readonly === true) {
+    if (req.readonly === true || hostBaselineFlags?.readonly === true) {
         overrides.readonly = true
         hasOverride = true
     }
-    if (req.dryRun === true) {
+    if (req.dryRun === true || hostBaselineFlags?.dryRun === true) {
         overrides.dryRun = true
         hasOverride = true
     }
-    if (req.useTestDb === true) {
+    if (req.useTestDb === true || hostBaselineFlags?.useTestDb === true) {
         overrides.useTestDb = true
         hasOverride = true
     }
@@ -134,7 +143,8 @@ export async function handleRpcRequest(
     apiBindings: Record<string, unknown>,
     hostPort: MessagePort,
     methodList: Record<string, string[] | ReadonlySet<string>>,
-    configuredMaxToolInputElements?: number
+    configuredMaxToolInputElements?: number,
+    hostBaselineFlags?: HostBaselineRpcFlags
 ): Promise<void> {
     if (typeof req !== 'object' || req === null || typeof req.id !== 'number') {
         return
@@ -185,7 +195,7 @@ export async function handleRpcRequest(
 
         if (isCallable(target)) {
             const callFn = (): Promise<unknown> => Promise.resolve(target(...safeArgs))
-            const overrides = buildRpcOverrides(req)
+            const overrides = buildRpcOverrides(req, hostBaselineFlags)
             response.result =
                 overrides !== undefined
                     ? await runWithRpcExecutionOverrides(overrides, callFn)

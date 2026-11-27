@@ -324,10 +324,28 @@ export class WorkerSandbox {
         hostPort: MessageChannel['port1'],
         apiBindings: Record<string, unknown>,
         methodSets: ReturnType<typeof getAllowedMethodMetadata>['methodSets'],
-        maxToolInputElements?: number
+        maxToolInputElements?: number,
+        readonlyMode?: boolean,
+        dryRunMode?: boolean,
+        useTestDbMode?: boolean
     ): void {
+        const hostBaselineFlags =
+            readonlyMode === true || dryRunMode === true || useTestDbMode === true
+                ? {
+                      ...(readonlyMode === true ? { readonly: true } : {}),
+                      ...(dryRunMode === true ? { dryRun: true } : {}),
+                      ...(useTestDbMode === true ? { useTestDb: true } : {}),
+                  }
+                : undefined
         hostPort.on('message', (msg: RpcRequest) => {
-            void handleRpcRequest(msg, apiBindings, hostPort, methodSets, maxToolInputElements).catch(
+            void handleRpcRequest(
+                msg,
+                apiBindings,
+                hostPort,
+                methodSets,
+                maxToolInputElements,
+                hostBaselineFlags
+            ).catch(
                 (err: unknown) => {
                     try {
                         hostPort.postMessage({
@@ -395,7 +413,7 @@ export class WorkerSandbox {
                 timeoutHandle.unref()
 
                 this.currentExecution = { resolve, hostPort, startTime, startRss, timeoutHandle }
-                this.attachHostRpcHandler(hostPort, apiBindings, methodSets, modeFlags?.maxToolInputElements)
+                this.attachHostRpcHandler(hostPort, apiBindings, methodSets, modeFlags?.maxToolInputElements, readonlyMode, modeFlags?.dryRunMode, modeFlags?.useTestDbMode)
                 this.worker?.ref()
 
                 this.dispatchWorkerMessage({
@@ -403,10 +421,8 @@ export class WorkerSandbox {
                     maxResultSize: resolveEffectiveMaxResultSize(maxResultSizeOverride),
                     workerPort, hostPort, timeoutHandle, contextObj, readonlyMode,
                     dryRunMode: modeFlags?.dryRunMode, useTestDbMode: modeFlags?.useTestDbMode,
-                    healingEnabled: modeFlags?.healingEnabled,
-                    projectRegistry: modeFlags?.projectRegistry,
-                    pinnedWorkspace: modeFlags?.pinnedWorkspace,
-                    pinnedProject: modeFlags?.pinnedProject,
+                    healingEnabled: modeFlags?.healingEnabled, projectRegistry: modeFlags?.projectRegistry,
+                    pinnedWorkspace: modeFlags?.pinnedWorkspace, pinnedProject: modeFlags?.pinnedProject,
                     startTime, resolve,
                 })
             } catch (setupError) {

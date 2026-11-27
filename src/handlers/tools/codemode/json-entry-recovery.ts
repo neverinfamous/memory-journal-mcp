@@ -342,6 +342,57 @@ function populateRecoveredIdsAndScope(payload: Record<string, unknown>, topLevel
     if (sessionMatch?.[2] !== undefined) payload['session_id'] = sessionMatch[2]
 }
 
+const FUZZY_CONTROL_FLAG_SPECS = [
+    [
+        'readonly',
+        /(?:^|[\s,{])['"]?(_*r_*e_*a_*d_*o_*n_*l_*y_*)['"]?\s*:\s*([^,\s});]+)/gi,
+        "Conflicting values provided for 'readonly', 'readOnly', or 'read_only'.",
+    ],
+    [
+        'dryRun',
+        /(?:^|[\s,{])['"]?(_*d_*r_*y_*r_*u_*n_*)['"]?\s*:\s*([^,\s});]+)/gi,
+        "Conflicting values provided for 'dry_run' and 'dryRun'.",
+    ],
+    [
+        'useTestDb',
+        /(?:^|[\s,{])['"]?(_*u_*s_*e_*t_*e_*s_*t_*d_*b_*)['"]?\s*:\s*([^,\s});]+)/gi,
+        "Conflicting values provided for 'use_test_db' and 'useTestDb'.",
+    ],
+] as const
+
+/**
+ * Extracts normalized `readonly`, `dry_run`, and `use_test_db` flags from top-level fields of
+ * broken/mangled Code Mode entry calls, rejecting non-booleans and conflicting values fail-closed.
+ */
+export function extractFuzzyEntryControlFlags(
+    code: string
+): { readonly?: boolean; dryRun?: boolean; useTestDb?: boolean } | undefined {
+    if (!code || typeof code !== 'string' || code.length > MAX_FUZZY_ENTRY_RECOVERY_LENGTH) {
+        return undefined
+    }
+    const commentFree = stripJsCommentsPreservingStrings(code)
+    const cleanScan = extractRecoveredEntryContentAndTitle(commentFree)?.scanCode ?? commentFree
+    const topLevelScanCode = stripNestedPropBlocks(cleanScan)
+    const out: { readonly?: boolean; dryRun?: boolean; useTestDb?: boolean } = {}
+    let found = false
+    for (const [prop, re, conflictMsg] of FUZZY_CONTROL_FLAG_SPECS) {
+        re.lastIndex = 0
+        for (const m of topLevelScanCode.matchAll(re)) {
+            const rawTok = (m[2] ?? '').trim().toLowerCase()
+            if (rawTok !== 'true' && rawTok !== 'false') {
+                throw new ValidationError(`Invalid value for '${m[1] ?? prop}': must be a boolean.`)
+            }
+            const parsedBool = rawTok === 'true'
+            if (out[prop] !== undefined && out[prop] !== parsedBool) {
+                throw new ValidationError(conflictMsg)
+            }
+            out[prop] = parsedBool
+            found = true
+        }
+    }
+    return found ? out : undefined
+}
+
 function populateRecoveredScoresAndStatuses(
     payload: Record<string, unknown>,
     topLevelScanCode: string

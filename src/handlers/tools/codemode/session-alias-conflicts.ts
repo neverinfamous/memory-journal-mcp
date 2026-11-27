@@ -4,14 +4,78 @@ import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
 import { findCanonicalRegistryKey } from '../../../utils/workspace-resolver.js'
 import type { ToolContext } from '../../../types/index.js'
 import type { ExecuteCodeInput } from './payload-synthesizer.js'
+import { METHOD_ALIASES } from '../../../codemode/constants/method-aliases.js'
 
 type ProjectRegistry = NonNullable<ToolContext['config']>['projectRegistry']
 
+function normalizeMethodKey(name: string): string {
+    return name.replace(/_/g, '').toLowerCase()
+}
+
+/** Normalized (lowercase, underscore-stripped) set of every canonical `readOnlyHint: false` MCP tool. */
+const CANONICAL_MUTATING_METHODS: ReadonlySet<string> = new Set([
+    'createentry', 'createentryminimal', 'markanchorsstale', 'updateconfiguration',
+    'updateentry', 'deleteentry', 'restoreentry', 'mergetags', 'runautoprune',
+    'rebuildvectorindex', 'addtovectorindex', 'batchcreateentries', 'batchupdateentries',
+    'batchdeleteentries', 'registerproject', 'updateproject', 'deleteproject', 'linkentries',
+    'exportmarkdown', 'importmarkdown', 'importexternal', 'backupjournal', 'restorebackup',
+    'cleanupbackups', 'checkentrystaleness', 'creategithubissuewithentry',
+    'closegithubissuewithentry', 'creategithubmilestone', 'updategithubmilestone',
+    'deletegithubmilestone', 'movekanbanitem', 'addkanbanitem', 'deletekanbanitem',
+    'teamcreateentry', 'teamupdateentry', 'teamdeleteentry', 'teamrestoreentry',
+    'teammergetags', 'teambatchcreateentries', 'teambatchupdateentries',
+    'teambatchdeleteentries', 'teamlinkentries', 'teamexportmarkdown', 'teamimportmarkdown',
+    'teamimportexternal', 'teambackup', 'teamrebuildvectorindex', 'teamaddtovectorindex',
+    'teamaddmember', 'teamremovemember', 'teamupdatememberrole', 'teamconsolidateauthors',
+    'teamaddauthoralias', 'teamremoveauthoralias', 'executecode', 'mjexecutecode',
+    'savememory', 'upsert', 'append',
+])
+
+const MUTATING_GROUP_METHODS: ReadonlyMap<string, ReadonlySet<string>> = (() => {
+    const map = new Map<string, Set<string>>()
+    for (const [group, aliases] of Object.entries(METHOD_ALIASES)) {
+        const set = new Set<string>()
+        for (const [alias, target] of Object.entries(aliases)) {
+            if (CANONICAL_MUTATING_METHODS.has(normalizeMethodKey(target))) {
+                set.add(normalizeMethodKey(alias))
+            }
+        }
+        if (set.size > 0) map.set(group.toLowerCase(), set)
+    }
+    return map
+})()
+
+const MJ_CALL_TOKEN_RE =
+    /\bmj\s*\.\s*([a-zA-Z_$][\w$]*)(?:\s*\.\s*([a-zA-Z_$][\w$]*))?(?=\s*(?:\(|\)|\||$))/g
+
 const MUTATING_SYNTHESIS_METHOD_RE =
-    /\bmj\s*\.\s*(?:[a-zA-Z_$][\w$]*\s*\.\s*)?(?:team_?)?(?:batch_?)?(?:create|update|delete|restore|merge|link|unlink|backup|cleanup|import|rebuild|add|remove|register|consolidate|run_?auto_?prune|save_?memory|mark_?anchors|close_?github|move_?kanban|set_?|append_?)[A-Za-z0-9_]*(?:\s*\)|\s*\(|\s*\|\|)/i
+    /\bmj\s*\.\s*(?:[a-zA-Z_$][\w$]*\s*\.\s*)?(?:team_?)?(?:batch_?|bulk_?)?(?:create|update|delete|restore|merge|link|unlink|backup|cleanup|import|rebuild|add|remove|register|consolidate|run_?auto_?prune|auto_?prune|prune|save_?memory|mark_?anchors|mark_?stale|close_?github|close_?issue|move_?kanban|set_?|append_?|export_?markdown|check_?(?:entry_?)?staleness|edit|modify|upsert|change_?role)[A-Za-z0-9_]*(?:\s*\)|\s*\(|\s*\|\|)/i
 
 export function isSynthesizedMutatingCode(code: string): boolean {
-    return MUTATING_SYNTHESIS_METHOD_RE.test(code)
+    if (MUTATING_SYNTHESIS_METHOD_RE.test(code)) return true
+    for (const m of code.matchAll(MJ_CALL_TOKEN_RE)) {
+        const seg1 = m[1]
+        const seg2 = m[2]
+        if (seg1 === undefined) continue
+        if (seg2 !== undefined) {
+            const normMethod = normalizeMethodKey(seg2)
+            if (
+                CANONICAL_MUTATING_METHODS.has(normMethod) ||
+                MUTATING_GROUP_METHODS.get(seg1.toLowerCase())?.has(normMethod) === true
+            ) {
+                return true
+            }
+        } else {
+            const normMethod = normalizeMethodKey(seg1)
+            if (
+                CANONICAL_MUTATING_METHODS.has(normMethod) ||
+                MUTATING_GROUP_METHODS.get('core')?.has(normMethod) === true
+            ) {
+                return true
+            }
+        }
+    }
+    return false
 }
 
 export function readonlySynthesisBlockedResult(): { earlyReturn: Record<string, unknown> } {

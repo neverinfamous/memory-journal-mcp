@@ -5,6 +5,7 @@
  */
 
 import { isDbSourceSelector, isRecord } from '../../../codemode/normalizers/shared-utils.js'
+import { stripCommentsAndStrings } from '../../../codemode/security.js'
 import { appendOptionalQuerySearchFields } from '../../../codemode/shared-context-parsers.js'
 import { healCodeModeScriptWithMeta } from './code-healer.js'
 import { extractAndRecoverJsonCode, extractAndRecoverRecordCode } from './json-entry-recovery.js'
@@ -291,7 +292,7 @@ function transformQuerySourceCode(
             'Could not translate raw SQL in `query`. Use `mj.search.searchEntries({ query: "..." })` or a supported `mj.*` method.'
         )
     }
-    if (trimmedInitial === '' || DANGEROUS_QUERY_TOKEN_RE.test(trimmedInitial)) {
+    if (trimmedInitial === '' || DANGEROUS_QUERY_TOKEN_RE.test(stripCommentsAndStrings(trimmedInitial))) {
         return { executionCode, synthesized: false }
     }
     return { executionCode: buildQuerySearch(executionCode, input, params), synthesized: true }
@@ -408,9 +409,14 @@ export function resolveExecutionPayload(
     healingEnabled: boolean,
     start: number,
     isReadonly = false
-): { executionCode: string; nestedFlags?: NestedControlFlags } | { earlyReturn: Record<string, unknown> } {
+):
+    | { executionCode: string; nestedFlags?: NestedControlFlags; fromQuerySource?: boolean }
+    | { earlyReturn: Record<string, unknown> } {
     const readonlyMode = isReadonly || hasReadonlyAliasTrue(input, params)
     const initial = extractInitialExecutionCode(input, healingEnabled, params)
+    const hasExplicitContent =
+        isRecord(params) && typeof params['content'] === 'string' && params['content'].trim().length > 0
+    const fromQuerySource = initial.sourceKey === 'query' && !hasExplicitContent
     let executionCode = initial.code
     let hadNonBlankTopLevelCode = initial.code !== undefined && initial.code.trim() !== ''
     let recoveredJs = false
@@ -469,5 +475,9 @@ export function resolveExecutionPayload(
     if (synthesizedOrRecovered && effectiveReadonly && isSynthesizedMutatingCode(executionCode)) {
         return readonlySynthesisBlockedResult()
     }
-    return nestedFlags !== undefined ? { executionCode, nestedFlags } : { executionCode }
+    return {
+        executionCode,
+        ...(nestedFlags !== undefined ? { nestedFlags } : {}),
+        ...(fromQuerySource ? { fromQuerySource: true } : {}),
+    }
 }

@@ -27,7 +27,11 @@ import { deepFreezeContextClone } from './worker/result-proxy-aliases.js'
 import { createShimMjProxy } from './worker/mj-shim-proxy.js'
 import { buildSandboxGlobals, type ExecutionLifecycleState } from './worker/sandbox-globals.js'
 import { serializeAndEnforceEgress } from './worker/result-compactor.js'
-import { createIsolatedNestedRunner, type VmExecutionContextOptions } from './worker/nested-exec-runner.js'
+import {
+    createIsolatedNestedRunner,
+    createScopedRpcCall,
+    type VmExecutionContextOptions,
+} from './worker/nested-exec-runner.js'
 import { createSandboxExecutor } from './worker/nested-exec-scope.js'
 import {
     formatVmErrorResult,
@@ -239,8 +243,16 @@ async function executeCode(
         if (!rawCached.ok) {
             return makeZeroMetricError(rawCached.error)
         }
+        const topLevelRpcFn =
+            readonlyMode === true || dryRunMode === true || useTestDbMode === true
+                ? createScopedRpcCall(bridge.sendRpcRequest, {
+                      ...(readonlyMode === true ? { readonly: true } : {}),
+                      ...(dryRunMode === true ? { dryRun: true } : {}),
+                      ...(useTestDbMode === true ? { useTestDb: true } : {}),
+                  })
+                : bridge.rpcCall
         const context = createVmExecutionContext({
-            rpcFn: bridge.rpcCall,
+            rpcFn: topLevelRpcFn,
             sendRpcRequest: bridge.sendRpcRequest,
             methodList,
             schemaList,

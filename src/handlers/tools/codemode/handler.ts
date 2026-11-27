@@ -20,10 +20,14 @@ import { ExecuteCodeSchema, ExecuteCodeSchemaMcp } from './schemas.js'
 import { getOrCreateCodemodeBundle, getSandboxPool, getSecurityManager } from './singleton-state.js'
 import { runWithCodemodeInvocation } from './invocation-store.js'
 import { healCodeModeScript, healTemplateBackticksOnRuntimeError, isValidJsScript } from './code-healer.js'
-import { extractAndRecoverJsonCode, extractAndRecoverEntryCode } from './json-entry-recovery.js'
+import {
+    extractAndRecoverJsonCode,
+    extractAndRecoverEntryCode,
+    extractFuzzyEntryControlFlags,
+} from './json-entry-recovery.js'
 import { extractAndRecoverSqlCode, extractAndRecoverPreparedStatementCode } from './sql-recovery.js'
 import { resolveExecutionPayload, buildSandboxUserContext, type ExecuteCodeInput } from './payload-synthesizer.js'
-import { firstNonBlankString, collectRecoveryContainerFlags } from './json-entry-scope.js'
+import { firstNonBlankString, collectRecoveryContainerFlags, resolveNestedControlFlags } from './json-entry-scope.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import { resolveCodeModeSessionContext } from './secure-dispatcher.js'
 import { validateRawPayloadSize } from './payload-byte-bounds.js'
@@ -79,6 +83,9 @@ interface RecoveryRunOptions {
     sandboxProjectRegistry?: Record<string, unknown> | undefined
     healingEnabled: boolean
     projectRegistry?: Record<string, ProjectRegistryEntry> | undefined
+    rawParams?: unknown
+    forbidMutatingRecovery?: boolean | undefined
+    onRecoveredDryRun?: (() => void) | undefined
     getMutated: () => boolean
     resetMutated: () => void
 }
@@ -96,16 +103,57 @@ function runWithScopedRegistry<T>(
     }
 }
 
-function extractJsonRecoveryControlFlags(rawInput: string): ReturnType<typeof collectRecoveryContainerFlags> | undefined {
+function extractJsonRecoveryControlFlags(
+    rawInput: string,
+    outerParams?: unknown
+): ReturnType<typeof collectRecoveryContainerFlags> | undefined {
     const trimmed = rawInput.trim()
-    if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return undefined
-    let parsed: unknown
-    try {
-        parsed = JSON.parse(trimmed)
-    } catch {
-        return undefined
+    const outerRec = isRecord(outerParams) ? outerParams : undefined
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+        let parsed: unknown
+        try {
+            parsed = JSON.parse(trimmed)
+        } catch {
+            return undefined
+        }
+        return isRecord(parsed) ? collectRecoveryContainerFlags(parsed, outerRec) : undefined
     }
-    return isRecord(parsed) ? collectRecoveryContainerFlags(parsed) : undefined
+    const fuzzy = extractFuzzyEntryControlFlags(trimmed)
+    if (fuzzy === undefined) return undefined
+    const fuzzyRec: Record<string, unknown> = {
+        ...(fuzzy.readonly !== undefined ? { readonly: fuzzy.readonly } : {}),
+        ...(fuzzy.dryRun !== undefined ? { dry_run: fuzzy.dryRun } : {}),
+        ...(fuzzy.useTestDb !== undefined ? { use_test_db: fuzzy.useTestDb } : {}),
+    }
+    return resolveNestedControlFlags(outerRec, fuzzyRec)
+}
+
+async function executeSandboxPoolWithOverrides(
+    opts: RecoveryRunOptions,
+    codeToRun: string,
+    effectiveUseTestDb: boolean,
+    overrides?: { readonly?: boolean; dryRun?: boolean; useTestDb?: boolean }
+): Promise<SandboxResult> {
+    opts.resetMutated()
+    const nextUseTestDb = effectiveUseTestDb || overrides?.useTestDb === true
+    const execPool = (): Promise<SandboxResult> =>
+        opts.pool.execute(
+            codeToRun, opts.apiBindings, opts.schemas, opts.timeoutMs, opts.userContext,
+            opts.isSandboxReadonly || overrides?.readonly === true, opts.requestedMaxResultSize,
+            {
+                dryRunMode: opts.isDryRun || overrides?.dryRun === true,
+                useTestDbMode: nextUseTestDb,
+                maxToolInputElements: opts.maxToolInputElements,
+                pinnedWorkspace: opts.pinnedWorkspace,
+                pinnedProject: opts.pinnedProject,
+                projectRegistry: opts.sandboxProjectRegistry,
+                healingEnabled: opts.healingEnabled,
+            }
+        )
+    const curCtx = getRequestContext()
+    return nextUseTestDb && curCtx?.useTestDb !== true
+        ? await requestContextStorage.run({ ...(curCtx ?? {}), useTestDb: true }, execPool)
+        : await execPool()
 }
 
 async function runSandboxWithAutonomousRecovery(opts: RecoveryRunOptions): Promise<SandboxResult | undefined> {
@@ -116,34 +164,12 @@ async function runSandboxWithAutonomousRecovery(opts: RecoveryRunOptions): Promi
     const needsTestDbCtx = effectiveUseTestDb && reqCtx?.useTestDb !== true
     const needsSessCtx = hasSessionId && reqCtx?.sessionId !== opts.sessionId
 
-    const runSandbox = async (
-        codeToRun: string,
-        overrides?: { readonly?: boolean; dryRun?: boolean; useTestDb?: boolean }
-    ): Promise<void> => {
-        opts.resetMutated()
-        execResult = await opts.pool.execute(
-            codeToRun, opts.apiBindings, opts.schemas, opts.timeoutMs,
-            opts.userContext,
-            opts.isSandboxReadonly || overrides?.readonly === true,
-            opts.requestedMaxResultSize,
-            {
-                dryRunMode: opts.isDryRun || overrides?.dryRun === true,
-                useTestDbMode: effectiveUseTestDb || overrides?.useTestDb === true,
-                maxToolInputElements: opts.maxToolInputElements,
-                pinnedWorkspace: opts.pinnedWorkspace,
-                pinnedProject: opts.pinnedProject,
-                projectRegistry: opts.sandboxProjectRegistry,
-                healingEnabled: opts.healingEnabled,
-            }
-        )
-    }
-
     const executeAndRecover = async (): Promise<void> => {
-        await runSandbox(opts.executionCode)
-        if (opts.getMutated() || !opts.healingEnabled || !execResult || execResult.success || typeof execResult.error !== 'string') return
+        execResult = await executeSandboxPoolWithOverrides(opts, opts.executionCode, effectiveUseTestDb)
+        if (opts.forbidMutatingRecovery === true || opts.getMutated() || !opts.healingEnabled || execResult.success || typeof execResult.error !== 'string') return
         if (!isRecoverableSyntaxError(execResult.error)) return
         const originalInput = opts.originalCode ?? opts.executionCode
-        const recoveryFlags = extractJsonRecoveryControlFlags(originalInput)
+        const recoveryFlags = extractJsonRecoveryControlFlags(originalInput, opts.rawParams)
         const effectiveReadonly = opts.isSandboxReadonly || recoveryFlags?.readonly === true
         const recoveredCode = runWithScopedRegistry(opts.projectRegistry, () =>
             isValidJsScript(opts.executionCode)
@@ -161,11 +187,12 @@ async function runSandboxWithAutonomousRecovery(opts: RecoveryRunOptions): Promi
             logger.warning('CODEMODE_RECOVERY_REJECTED', { errors: retryValidation.errors })
             return
         }
+        if (recoveryFlags?.dryRun === true) opts.onRecoveredDryRun?.()
         logger.info('CODEMODE_AUTONOMOUS_RECOVERY', {
             originalError: execResult.error,
             recoveredBytes: Buffer.byteLength(recoveredCode, 'utf-8'),
         })
-        await runSandbox(recoveredCode, recoveryFlags)
+        execResult = await executeSandboxPoolWithOverrides(opts, recoveredCode, effectiveUseTestDb, recoveryFlags)
     }
 
     if (needsTestDbCtx || needsSessCtx) {
@@ -227,8 +254,14 @@ async function executeSandboxedInvocation(options: {
     isDryRun: boolean
     useTestDb: boolean
     sessionId: string | undefined
+    rawParams?: unknown
+    forbidMutatingRecovery?: boolean | undefined
+    onRecoveredDryRun?: (() => void) | undefined
 }): Promise<SandboxResult | undefined> {
-    const { context, securityManager, input, executionCode, sessionRes, timeoutMs, readonlyRequested, isDryRun, useTestDb, sessionId } = options
+    const {
+        context, securityManager, input, executionCode, sessionRes, timeoutMs,
+        readonlyRequested, isDryRun, useTestDb, sessionId, rawParams, forbidMutatingRecovery, onRecoveredDryRun,
+    } = options
     const { sessionContext, projectId, numericProjectId, workspaceId, explicitWorkspace, explicitProject } = sessionRes
     const { isSandboxReadonly, apiBindings, schemas } = getOrCreateCodemodeBundle(
         sessionContext,
@@ -262,6 +295,9 @@ async function executeSandboxedInvocation(options: {
                 pinnedWorkspace, pinnedProject, sandboxProjectRegistry: projectRegistry,
                 healingEnabled: context.config?.agentHealing !== false,
                 projectRegistry: context.config?.projectRegistry,
+                rawParams,
+                forbidMutatingRecovery,
+                onRecoveredDryRun,
                 getMutated: () => mutatedDuringRun,
                 resetMutated: () => { mutatedDuringRun = false },
             })
@@ -313,6 +349,7 @@ async function executeCodeModeHandler(
         const sessionRes = await resolveCodeModeSessionContext(context, input)
         if ('errorResponse' in sessionRes) return sessionRes.errorResponse
 
+        let recoveredDryRun = false
         const execResult = await executeSandboxedInvocation({
             context, securityManager, input, executionCode, sessionRes,
             timeoutMs,
@@ -320,6 +357,9 @@ async function executeCodeModeHandler(
             isDryRun: finalIsDryRun,
             useTestDb: finalUseTestDb,
             sessionId,
+            rawParams: params,
+            forbidMutatingRecovery: payloadRes.fromQuerySource === true,
+            onRecoveredDryRun: () => { recoveredDryRun = true },
         })
         return {
             success: Boolean(execResult?.success),
@@ -327,7 +367,7 @@ async function executeCodeModeHandler(
             result: execResult?.result,
             error: typeof execResult?.error === 'string' ? sanitizeErrorForLogging(execResult.error) : execResult?.error,
             metrics: execResult?.metrics,
-            simulated: finalIsDryRun ? true : undefined,
+            simulated: finalIsDryRun || recoveredDryRun ? true : undefined,
             project_id: sessionRes.projectId,
         }
     } catch (err) {

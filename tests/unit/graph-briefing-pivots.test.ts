@@ -4233,4 +4233,175 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         )) as { success?: boolean; simulated?: boolean }
         expect(res).toMatchObject({ success: true, simulated: true })
     })
+
+    it('enforces Pass 30 top-level worker/host RPC mode flags, read-only query invariant on JSON containing dangerous words, and complete readOnlyHint:false / METHOD_ALIASES mutating detection', async () => {
+        const { callTool } = await import('../../src/handlers/tools/index.js')
+        const { isSynthesizedMutatingCode } = await import(
+            '../../src/handlers/tools/codemode/session-alias-conflicts.js'
+        )
+        const { DatabaseAdapterProxy } = await import('../../src/database/core/DatabaseAdapterProxy.js')
+        const { WorkerSandbox } = await import('../../src/codemode/worker-sandbox.js')
+
+        const p30Reg = {
+            'memory-journal-mcp': { path: path.join(os.tmpdir(), 'p30-mj'), project_number: 5 },
+        }
+        const toolCfg = { codemodeEnabled: true, runtime: new ServerRuntime(), projectRegistry: p30Reg }
+
+        // 1. JSON in `query` mentioning benign words like "process" stays read-only search and never writes
+        for (const q of [
+            '{"tool":"core.createEntry","params":{"content":"p30-query-process-dry"},"dry_run":true}',
+            '{"tool":"core.createEntry","params":{"content":"p30-query-process-live"}}',
+            '{"content":"p30-query-process-plain"}',
+        ]) {
+            const qRes = (await callTool(
+                'mj_execute_code',
+                { workspace_id: 'memory-journal-mcp', project_number: 5, query: q },
+                db,
+                undefined,
+                undefined,
+                toolCfg
+            )) as { success?: boolean }
+            expect(qRes.success).toBe(true)
+        }
+        expect(db.searchEntries('p30-query-process', { workspaceId: 'memory-journal-mcp' }).entries).toHaveLength(0)
+
+        // 2. Host/worker top-level RPC dispatch enforces readonlyMode, dryRunMode, and useTestDbMode
+        const recordedRpc: { readonly?: boolean; dryRun?: boolean; useTestDb?: boolean }[] = []
+        const { getRpcExecutionOverrides } = await import('../../src/codemode/rpc-context.js')
+        const sandbox = new WorkerSandbox()
+        try {
+            const fakeApi = {
+                core: {
+                    probe: () => {
+                        const ov = getRpcExecutionOverrides()
+                        recordedRpc.push({
+                            ...(ov?.readonly !== undefined ? { readonly: ov.readonly } : {}),
+                            ...(ov?.dryRun !== undefined ? { dryRun: ov.dryRun } : {}),
+                            ...(ov?.useTestDb !== undefined ? { useTestDb: ov.useTestDb } : {}),
+                        })
+                        return { ok: true }
+                    },
+                },
+            }
+            const sbRes = await sandbox.execute(
+                'return await mj.core.probe();',
+                fakeApi,
+                undefined,
+                5000,
+                undefined,
+                true,
+                undefined,
+                { dryRunMode: true, useTestDbMode: true }
+            )
+            expect(sbRes.success).toBe(true)
+            expect(recordedRpc).toEqual([{ readonly: true, dryRun: true, useTestDb: true }])
+        } finally {
+            sandbox.dispose()
+        }
+
+        // 3. Autonomous syntax recovery propagates dry_run, use_test_db, and readonly to host/worker RPC without leaking to production DB
+        const testPersonalDb = new DatabaseAdapter(':memory:')
+        await testPersonalDb.initialize()
+        try {
+            const proxyPersonal = DatabaseAdapterProxy.create(db, testPersonalDb)
+            const dryRecover = (await callTool(
+                'mj_execute_code',
+                {
+                    workspace_id: 'memory-journal-mcp',
+                    project_number: 5,
+                    code: `return await mj.core.createEntry({ content: 'p30-dry-recover', dry_run: true )`,
+                },
+                proxyPersonal,
+                undefined,
+                undefined,
+                toolCfg
+            )) as { success?: boolean; simulated?: boolean }
+            expect(dryRecover).toMatchObject({ success: true, simulated: true })
+            expect(db.searchEntries('p30-dry-recover', { workspaceId: 'memory-journal-mcp' }).entries).toHaveLength(0)
+
+            const testDbRecover = (await callTool(
+                'mj_execute_code',
+                {
+                    workspace_id: 'memory-journal-mcp',
+                    project_number: 5,
+                    code: `return await mj.core.createEntry({ content: 'p30-testdb-recover', use_test_db: true )`,
+                },
+                proxyPersonal,
+                undefined,
+                undefined,
+                toolCfg
+            )) as { success?: boolean }
+            expect(testDbRecover.success).toBe(true)
+            expect(db.searchEntries('p30-testdb-recover', { workspaceId: 'memory-journal-mcp' }).entries).toHaveLength(0)
+            expect(testPersonalDb.searchEntries('p30-testdb-recover', { workspaceId: 'memory-journal-mcp' }).entries).toHaveLength(1)
+
+            const roRecover = (await callTool(
+                'mj_execute_code',
+                {
+                    workspace_id: 'memory-journal-mcp',
+                    project_number: 5,
+                    code: `return await mj.core.createEntry({ content: 'p30-ro-recover', readonly: true )`,
+                },
+                proxyPersonal,
+                undefined,
+                undefined,
+                toolCfg
+            )) as { success?: boolean }
+            expect(roRecover.success).toBe(false)
+            expect(db.searchEntries('p30-ro-recover', { workspaceId: 'memory-journal-mcp' }).entries).toHaveLength(0)
+        } finally {
+            testPersonalDb.close()
+        }
+
+        // 4. isSynthesizedMutatingCode catches all readOnlyHint:false canonical tools and mutating METHOD_ALIASES, sparing read-only aliases
+        for (const mutCode of [
+            'return await (mj.io.exportMarkdown || mj.core.io.exportMarkdown)({});',
+            'return await (mj.io.export_markdown || mj.core.io.export_markdown)({});',
+            'return await (mj.team.teamExportMarkdown || mj.core.team.teamExportMarkdown)({});',
+            'return await (mj.git.checkEntryStaleness || mj.core.git.checkEntryStaleness)({});',
+            'return await (mj.git.staleness || mj.core.git.staleness)({});',
+            'return await (mj.core.save || mj.core.core.save)({});',
+            'return await (mj.core.write || mj.core.core.write)({});',
+            'return await (mj.core.log || mj.core.core.log)({});',
+            'return await (mj.core.quick || mj.core.core.quick)({});',
+            'return await (mj.io.md || mj.core.io.md)({});',
+            'return await (mj.team.md || mj.core.team.md)({});',
+            'return await (mj.admin.edit || mj.core.admin.edit)({});',
+            'return await (mj.admin.prune || mj.core.admin.prune)({});',
+            'return await (mj.admin.config || mj.core.admin.config)({});',
+            'return await (mj.github.closeIssue || mj.core.github.closeIssue)({});',
+            'return await (mj.team.changeRole || mj.core.team.changeRole)({});',
+            'return await (mj.backup.save || mj.core.backup.save)({});',
+        ]) {
+            expect(isSynthesizedMutatingCode(mutCode)).toBe(true)
+        }
+        for (const roCode of [
+            'return await (mj.git.log || mj.core.git.log)({});',
+            'return await (mj.core.getEntryById || mj.core.core.getEntryById)({ entry_id: 1 });',
+            'return await (mj.search.searchEntries || mj.core.search.searchEntries)({ query: "x" });',
+            'return await (mj.io.exportEntries || mj.core.io.exportEntries)({});',
+        ]) {
+            expect(isSynthesizedMutatingCode(roCode)).toBe(false)
+        }
+
+        // 5. Readonly named-tool synthesis blocks mutating aliases & exportMarkdown/checkEntryStaleness pre-sandbox with PERMISSION_DENIED
+        for (const tool of ['core.save', 'io.exportMarkdown', 'git.checkEntryStaleness']) {
+            const roBlocked = (await callTool(
+                'mj_execute_code',
+                {
+                    workspace_id: 'memory-journal-mcp',
+                    project_number: 5,
+                    readonly: true,
+                    tool,
+                    params: { content: 'p30-ro-alias' },
+                },
+                db,
+                undefined,
+                undefined,
+                toolCfg
+            )) as { success?: boolean; code?: string }
+            expect(roBlocked.success).toBe(false)
+            expect(roBlocked.code).toBe('PERMISSION_DENIED')
+        }
+    })
 })
