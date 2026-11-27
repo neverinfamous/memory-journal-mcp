@@ -132,7 +132,10 @@ function handleStalenessOverviewResource(_uri: string, context: ResourceContext)
                 project_number: entry.project_number,
                 last_entry_date: latestEntry?.timestamp ?? null,
                 last_entry_id: latestEntry?.id ?? null,
-                last_entry_type: latestEntry?.entryType ?? null,
+                last_entry_type:
+                    latestEntry?.entryType !== undefined
+                        ? fenceNonCanonicalRefOrKey(latestEntry.entryType)
+                        : null,
             })
             result[status] = list
         }
@@ -264,7 +267,7 @@ function handleProjectStalenessResource(uri: string, context: ResourceContext): 
             last_5_entries: searchResult.entries.map((e) => ({
                 id: e.id,
                 timestamp: e.timestamp,
-                type: e.entryType,
+                type: fenceNonCanonicalRefOrKey(e.entryType),
                 preview: sliceUntrustedInline(extractPreview(e.content, 100), 101),
             })),
             tag_breakdown: tagsBreakdown,

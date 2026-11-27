@@ -11,6 +11,7 @@ import type { GitHubIssue, GitHubPullRequest, GitHubWorkflowRun, GitHubMilestone
 import type { InternalResourceDef, ResourceContext, ResourceResult } from './shared.js'
 import {
     getBaseUri,
+    resolveOwnedDefaultProjectNumber,
     resolveScopedGitHubRepo,
     isResourceError,
     milestoneCompletionPct,
@@ -123,23 +124,14 @@ function resolveStatusKanbanProject(
     canonicalRepo: string,
     registry: ReturnType<typeof loadProjectRegistryFromConfig>
 ): number | undefined {
-    const repoProject = registry?.[canonicalRepo]?.project_number
-    const defaultProj = context.briefingConfig?.defaultProjectNumber
-    const defaultWs = context.briefingConfig?.defaultWorkspaceId
-    const claimedElsewhere =
-        defaultProj !== undefined &&
-        registry !== undefined &&
-        Object.entries(registry).some(
-            ([k, v]) =>
-                v.project_number === defaultProj &&
-                k.toLowerCase() !== canonicalRepo.toLowerCase()
-        )
-    const canUseDefaultProj =
-        defaultProj !== undefined &&
-        !claimedElsewhere &&
-        (defaultWs === undefined ||
-            defaultWs.toLowerCase() === canonicalRepo.toLowerCase())
-    return repoProject ?? (canUseDefaultProj ? defaultProj : undefined)
+    const repoProject =
+        registry !== undefined && Object.hasOwn(registry, canonicalRepo)
+            ? registry[canonicalRepo]?.project_number
+            : undefined
+    return (
+        repoProject ??
+        resolveOwnedDefaultProjectNumber(context.briefingConfig, canonicalRepo, registry)
+    )
 }
 
 interface StatusContextSnapshot {

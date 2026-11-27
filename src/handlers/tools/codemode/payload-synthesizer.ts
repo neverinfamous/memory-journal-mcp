@@ -46,7 +46,7 @@ const NON_CODE_PARAM_KEYS = new Set([
     'maxResultSizeKb', 'dry_run', 'dryRun', 'use_test_db', 'useTestDb', 'owner', 'cwd', 'branch',
     'group_name', 'groupName', 'entry_type', 'entryType', 'type', 'significance_type',
     'significanceType', 'validation_status', 'validationStatus', 'validation', 'title', 'tags', 'author',
-    'is_personal', 'isPersonal', 'share_with_team', 'shareWithTeam', 'expectedVersion', 'auto_context',
+    'is_personal', 'isPersonal', 'share_with_team', 'shareWithTeam', 'share_team', 'shareTeam', 'team', 'expectedVersion', 'auto_context',
     'autoContext', 'impact_score', 'impactScore', 'impact', 'trust_score', 'trustScore', 'trust',
     'relationships', 'anchors', 'learned_context',
     'learnedContext', 'lesson', 'learning', 'insight', 'knowledge', 'rule', 'takeaway',

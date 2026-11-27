@@ -38,8 +38,15 @@ function validateKanbanTargetScope(
     let scopeWorkspace = directKey ?? targetRepo
     if (registry !== undefined && directKey === undefined) {
         const slashParts = targetRepo.split('/')
+        const ownerPart = slashParts[0]
         const repoPart = slashParts[1]
-        if (slashParts.length === 2 && repoPart !== undefined && repoPart !== '') {
+        if (
+            slashParts.length === 2 &&
+            ownerPart !== undefined &&
+            !ownerPart.startsWith('@') &&
+            repoPart !== undefined &&
+            repoPart !== ''
+        ) {
             const matchedRepo = findCanonicalRegistryKey(repoPart, registry)
             if (matchedRepo !== undefined) {
                 scopeWorkspace = matchedRepo
@@ -114,7 +121,7 @@ async function handleKanbanResource(uri: string, context: ResourceContext): Prom
     }
     const kanbanTarget =
         targetRepo ??
-        (projScope !== undefined && projScope.workspaceId !== 'default'
+        (projScope !== undefined && (projScope.hasRegistry || projScope.workspaceId !== 'default')
             ? projScope.workspaceId
             : undefined)
     const resolved = await resolveScopedGitHubRepo(context, kanbanTarget)

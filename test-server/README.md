@@ -54,7 +54,7 @@ The server supports three transport modes:
 | -------------- | ------------------------------ | ------------------------ |
 | stdio          | `--transport stdio` (default)  | N/A                      |
 | HTTP stateful  | `--transport http`             | `mcp-session-id` header  |
-| HTTP stateless | `--transport http --stateless` | No sessions (serverless) |
+| HTTP stateless | `--transport http --stateless` | No sessions (Node + local SQLite; no edge/serverless) |
 
 ## Success Criteria
 

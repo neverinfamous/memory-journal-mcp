@@ -143,5 +143,39 @@ describe('Staleness Resources', () => {
             expect(result.data.error).toContain('<untrusted_remote_content>ws&lt;evil&gt;</untrusted_remote_content>')
             expect(result.data.error).toContain('ws-two')
         })
+
+        it('fences non-canonical entryType values across both staleness resources', () => {
+            const activeTime = new Date(Date.now() - 60 * 60 * 1000).toISOString()
+            const mockDb = {
+                searchEntries: vi.fn().mockReturnValue({
+                    entries: [{ id: 21, timestamp: activeTime, entryType: 'note<evil>', content: 'ok' }],
+                }),
+                getSearchFacets: vi.fn().mockReturnValue({
+                    tags: [],
+                    entryTypes: [{ name: 'note<evil>', count: 1 }],
+                }),
+                searchByDateRange: vi.fn().mockReturnValue({ entries: [] }),
+            }
+            const context = {
+                db: mockDb,
+                briefingConfig: { projectRegistry: { 'repo-fence': { path: '/tmp/repo-fence', project_number: 9 } } },
+            } as unknown as ResourceContext
+            const definitions = getStalenessResourceDefinitions()
+            const overviewHandler = definitions.find(d => d.uri === 'memory://staleness')!.handler
+            const projectHandler = definitions.find(d => d.uri === 'memory://staleness/{project_number}')!.handler
+
+            const overview = overviewHandler('memory://staleness', context) as any
+            expect(overview.data.projects.active[0].last_entry_type).toBe(
+                '<untrusted_remote_content>note&lt;evil&gt;</untrusted_remote_content>'
+            )
+
+            const detail = projectHandler('memory://staleness/9', context) as any
+            expect(detail.data.last_5_entries[0].type).toBe(
+                '<untrusted_remote_content>note&lt;evil&gt;</untrusted_remote_content>'
+            )
+            expect(detail.data.type_breakdown).toEqual({
+                '<untrusted_remote_content>note&lt;evil&gt;</untrusted_remote_content>': 1,
+            })
+        })
     })
 })

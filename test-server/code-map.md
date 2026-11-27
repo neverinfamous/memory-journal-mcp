@@ -536,9 +536,9 @@ Each file below registers tools with `group` labels. The `index.ts` barrel compo
 
 ## Resources
 
-> **Note**: The server also registers 8 alias endpoints (e.g., `memory://status`, `memory://tools`, `memory://journal/recent`, plus `memory://agent-id/{+repo}`) for backward compatibility. This brings the dynamic resource count reported by `ListMcpResources` or internal methods, though they map to the capabilities listed below.
+> **Note**: The server registers 54 total resources (26 static, 19 templates, and 9 backward-compatibility alias endpoints such as `memory://status`, `memory://tools`, `memory://journal/recent`, and `memory://agent-id/{+repo}`), all listed below.
 
-### Static Resources
+### Registered Resources
 
 <!-- BEGIN: RESOURCES -->
 | URI | Name |

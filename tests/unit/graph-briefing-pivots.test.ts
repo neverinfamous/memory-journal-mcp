@@ -1311,29 +1311,74 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
 
         // 7. Scoped @org/pkg registry keys resolve in resolveTargetRepoGithub without misreading @org as GitHub owner
         const { resolveTargetRepoGithub } = await import('../../src/handlers/resources/github-repo-resolver.js')
-        const scopedGithubCfg: BriefingConfig = {
-            ...briefingConfig,
-            projectRegistry: {
-                '@org/pkg': { path: nonCwdPath, project_number: 42 },
-                pkg: { path: nonCwdPath, project_number: 7 },
-            },
+        const scopedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-scoped-github-'))
+        const orgPkgDir = path.join(scopedRoot, 'org-pkg')
+        const plainPkgDir = path.join(scopedRoot, 'pkg')
+        fs.mkdirSync(orgPkgDir, { recursive: true })
+        fs.mkdirSync(plainPkgDir, { recursive: true })
+        try {
+            const scopedGithubCfg: BriefingConfig = {
+                ...briefingConfig,
+                projectRegistry: {
+                    '@org/pkg': { path: orgPkgDir, project_number: 42 },
+                    pkg: { path: plainPkgDir, project_number: 7 },
+                },
+            }
+            const scopedResolved = resolveTargetRepoGithub(
+                scopedGithubCfg,
+                '@org/pkg',
+                cleanRuntime,
+                new Date().toISOString()
+            )
+            expect('github' in scopedResolved).toBe(true)
+            if ('github' in scopedResolved) {
+                expect(scopedResolved.expectedOwner).toBeUndefined()
+            }
+            const scopedUnregistered = resolveTargetRepoGithub(
+                scopedGithubCfg,
+                '@other/pkg',
+                cleanRuntime,
+                new Date().toISOString()
+            )
+            expect('github' in scopedUnregistered).toBe(false)
+            expect((scopedUnregistered as { data: { error: string } }).data.error).toContain(
+                'Repository not found in registry'
+            )
+
+            // 8. memory://kanban preserves registered 'default' workspace and rejects unregistered @other/pkg without leaking pkg's project_number
+            const kanbanScoped = await readResource(
+                'memory://kanban/@other/pkg/99',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                scopedGithubCfg,
+                cleanRuntime
+            )
+            expect((kanbanScoped.data as { error?: string }).error).toContain('Repository not found in registry')
+
+            const defaultKanbanCfg: BriefingConfig = {
+                ...briefingConfig,
+                defaultWorkspaceId: 'repoA',
+                projectRegistry: {
+                    default: { path: '', project_number: 5 },
+                    repoA: { path: nonCwdPath, project_number: 9 },
+                },
+            }
+            const defaultKanbanRes = await readResource(
+                'memory://kanban/5',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                defaultKanbanCfg,
+                cleanRuntime
+            )
+            expect((defaultKanbanRes.data as { hint?: string }).hint).toContain("Workspace 'default'")
+        } finally {
+            fs.rmSync(scopedRoot, { recursive: true, force: true })
         }
-        const scopedResolved = resolveTargetRepoGithub(
-            scopedGithubCfg,
-            '@org/pkg',
-            cleanRuntime,
-            new Date().toISOString()
-        )
-        expect('github' in scopedResolved).toBe(true)
-        const scopedUnregistered = resolveTargetRepoGithub(
-            scopedGithubCfg,
-            '@other/pkg',
-            cleanRuntime,
-            new Date().toISOString()
-        )
-        expect('github' in scopedUnregistered).toBe(false)
-        expect((scopedUnregistered as { data: { error: string } }).data.error).toContain(
-            'Repository not found in registry'
-        )
     })
 })

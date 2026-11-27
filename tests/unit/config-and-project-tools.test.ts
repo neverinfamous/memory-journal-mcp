@@ -252,7 +252,16 @@ describe('ConfigManager & Configuration Tools', () => {
                 expect(mgr.getConfig().briefingConfig.entryCount).toBe(9)
                 expect(mgr.getConfig().briefingConfig.commitCount).toBe(5)
 
-                // Out-of-range (>100) value on hot-reload is ignored
+                // Explicit file edit to briefingCommits promotes it to file-owned (5 -> 7)
+                fs.writeFileSync(
+                    cfgPath,
+                    JSON.stringify({ toolFilter: 'full', briefingEntries: 4, briefingCommits: 7 }),
+                    'utf-8'
+                )
+                ;(mgr as unknown as { reloadFromFile: () => void }).reloadFromFile()
+                expect(mgr.getConfig().briefingConfig.commitCount).toBe(7)
+
+                // Out-of-range (>100) value on hot-reload is ignored, and removing briefingCommits reverts from 7 to CLI/env override (5), not default (3)
                 fs.writeFileSync(
                     cfgPath,
                     JSON.stringify({ toolFilter: 'full', briefingEntries: 500 }),
@@ -260,8 +269,6 @@ describe('ConfigManager & Configuration Tools', () => {
                 )
                 ;(mgr as unknown as { reloadFromFile: () => void }).reloadFromFile()
                 expect(mgr.getConfig().briefingConfig.entryCount).toBe(9)
-
-                // Removing briefingCommits from file reverts to CLI/env override (5), not default (3)
                 expect(mgr.getConfig().briefingConfig.commitCount).toBe(5)
             } finally {
                 mgr.close()

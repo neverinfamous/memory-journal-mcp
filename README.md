@@ -421,7 +421,7 @@ memory-journal-mcp --transport http --port 3000 --server-host 0.0.0.0
 | `GET / POST /sse`                           | Legacy SSE connection & stateless/stateful POST (MCP 2024-11-05)  | GET: Stateful / POST: Both |
 | `POST /messages`                            | Legacy SSE message endpoint                                       | Stateful                   |
 | `GET /health`                               | Health check (`{ status, timestamp }`)                            | Both                       |
-| `GET /metrics`                              | Prometheus metrics export (requires flag)                         | Both                       |
+| `GET /metrics`                              | Prometheus metrics export (requires flag; Bearer token or OAuth `audit` scope when auth enabled) | Both                       |
 | `GET /.well-known/oauth-protected-resource` | RFC 9728 Protected Resource Metadata (requires `--oauth-enabled`) | Both                       |
 
 **Session Management:** The server uses stateful sessions by default. Include the `mcp-session-id` header (returned from initialization) in subsequent requests.
@@ -534,7 +534,7 @@ For production deployments, enable OAuth 2.1 authentication on the HTTP transpor
 | `read`  | `core (read-only), search, analytics, relationships (visualize_relationships), io (export_entries), git`                                                       |
 | `write` | `github (+ all read groups and create_entry / link_entries / mark_anchors_stale / check_entry_staleness / import_external / import_markdown / export_markdown)` |
 | `team`  | `team (dedicated team collaboration scope; combine with read/write for personal journal access)`                                                               |
-| `audit` | `memory://audit resource access and search_audit_log (included in admin/full)`                                                                               |
+| `audit` | `memory://audit`, `search_audit_log`, `memory://metrics/users`, OAuth `GET /metrics`, and Prometheus per-user metrics (included in admin/full) |
 | `admin` | `admin, backup, codemode (+ all read/write/team/audit groups)`                                                                                                 |
 | `full`  | `Unrestricted access to all operations`                                                                                                                        |
 
