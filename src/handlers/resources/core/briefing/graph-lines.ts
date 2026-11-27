@@ -94,7 +94,21 @@ export function buildGraphLines(
         lines.push(`Hubs (all-time): ${escapeCell(hubsText(graphSummary))}`)
     }
 
-    lines.push(`Causal: ${escapeCell(causalText(graphSummary))}`)
+    const causalParts = [`Causal: ${escapeCell(causalText(graphSummary))}`]
+    if (pivots.openBlockers && pivots.openBlockers.length > 0) {
+        const blockerText = pivots.openBlockers
+            .map((b) => `#${String(b.blockedId)} ← #${String(b.blockerId)}`)
+            .join(', ')
+        causalParts.push(`Blocked: ${blockerText}`)
+    }
+    if (pivots.staleAnchors && pivots.staleAnchors.totalStaleEntries > 0) {
+        const ids = pivots.staleAnchors.entryIds.map((id) => `#${String(id)}`).join(', ')
+        const idSuffix = ids.length > 0 ? ` (${ids})` : ''
+        causalParts.push(
+            `Stale anchors: ${String(pivots.staleAnchors.totalStaleEntries)}${idSuffix}`
+        )
+    }
+    lines.push(causalParts.join(' · '))
     const neighborhood =
         opts.workspaceId !== undefined && opts.workspaceId !== '' && opts.workspaceId !== '*'
             ? ` · Neighborhood: \`memory://graph/${sanitizeDisplayIdentifier(opts.workspaceId)}\``

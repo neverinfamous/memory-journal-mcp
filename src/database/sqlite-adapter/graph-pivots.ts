@@ -11,6 +11,13 @@
 
 import type { Database } from 'better-sqlite3'
 import { effectiveWorkspace } from '../workspace-scope.js'
+export {
+    queryAnchoredEntriesForPaths,
+    queryOpenBlockers,
+    queryStaleAnchorSummary,
+    type OpenBlockerEdge,
+    type StaleAnchorSummary,
+} from './graph-pivots-signals.js'
 
 export interface ActiveThreadRow {
     entryId: number

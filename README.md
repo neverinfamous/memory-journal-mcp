@@ -318,7 +318,7 @@ The `memory://briefing` resource is **dynamically assembled** at each session st
 
 - **Repository & Tracking:** Active branch, CI workflow status, local dirty tree status, open issues/PRs, active branch PR, Copilot reviews, and milestones.
 - **Journal & Graph:** Recent personal/team entries, session summaries, 14-day knowledge graph pivots (node degrees, top hubs, active threads, commit→entry links, linkage rate), and recent git commits.
-- **Config & Insights:** Read-only mode indicator (when active), team/GitHub integration availability, I/O roots, repo stats/traffic, analytics digest, and optional health/deprecation alerts.
+- **Config & Insights:** Actionable config alerts (read-only mode, missing team/GitHub config when enabled, I/O roots), repo stats/traffic, analytics digest, and optional health/deprecation alerts.
 
 You control exactly what additional content your agent sees across three dimensions:
 

@@ -54,15 +54,14 @@ function fetchBriefingSummaries(
     projectNumber: number | null | undefined,
     filterImportant: (entries: JournalEntry[]) => JournalEntry[]
 ): JournalEntry[] {
-    if ((config.summaryCount ?? 1) <= 0) return []
+    const summaryCap = config.summaryCount ?? 1
+    if (summaryCap <= 0) return []
     const threshold = config.briefingImportanceThreshold ?? 0.6
-    const summaryFetchLimit =
-        threshold <= 0
-            ? Math.max(config.summaryCount ?? 1, 5)
-            : Math.max(20, (config.summaryCount ?? 1) * 5)
+    // [INTENT] `session-summary`-tagged rows unconditionally bypass `briefingImportanceThreshold`,
+    // so fetching more than `summaryCap` wastes SQLite I/O; only the retrospective fallback needs extra candidates.
     const rawSummaryEntries = extractEntries(
         context.db.searchEntries('', {
-            limit: summaryFetchLimit,
+            limit: summaryCap,
             ...(typeof projectNumber === 'number' ? { projectNumber } : {}),
             tags: ['session-summary'],
             workspaceId: targetWs,
@@ -75,11 +74,13 @@ function fetchBriefingSummaries(
         summaryEntries = rawSummaryEntries
     }
 
+    const retroFetchLimit =
+        threshold <= 0 ? Math.max(summaryCap, 5) : Math.max(20, summaryCap * 5)
     const rawRetroEntries =
         summaryEntries.length === 0
             ? extractEntries(
                   context.db.searchEntries('', {
-                      limit: summaryFetchLimit,
+                      limit: retroFetchLimit,
                       ...(typeof projectNumber === 'number' ? { projectNumber } : {}),
                       entryType: 'retrospective',
                       workspaceId: targetWs,
@@ -208,6 +209,20 @@ export function safeBuildJournalContext(
     }
 }
 
+function selectLatestBriefingEntries(
+    recentEntries: readonly JournalEntry[],
+    summaryIds: ReadonlySet<number>,
+    entryCount: number,
+    preferNonCommit: boolean
+): JournalEntry[] {
+    const candidates = recentEntries.filter((e) => !summaryIds.has(e.id))
+    if (!preferNonCommit) return candidates.slice(0, entryCount)
+    const nonCommit = candidates.filter((e) => !e.tags?.includes('commit-narrative'))
+    if (nonCommit.length >= entryCount) return nonCommit.slice(0, entryCount)
+    const commits = candidates.filter((e) => e.tags?.includes('commit-narrative'))
+    return [...nonCommit, ...commits].slice(0, entryCount)
+}
+
 export function buildJournalContext(
     context: ResourceContext,
     config: BriefingConfig,
@@ -255,11 +270,14 @@ export function buildJournalContext(
         recentEntries = rawRecentEntries
     }
 
-    // Exclude entries already shown in the Summary slot to diversify briefing content
+    // Exclude entries already shown in Summary and prefer non-commit entries when Git History is on.
     const summaryIds = new Set(finalSummaryEntries.map((e: JournalEntry) => e.id))
-    const dedupedRecent = recentEntries
-        .filter((e: JournalEntry) => !summaryIds.has(e.id))
-        .slice(0, config.entryCount)
+    const dedupedRecent = selectLatestBriefingEntries(
+        recentEntries,
+        summaryIds,
+        config.entryCount,
+        config.commitCount > 0
+    )
 
     const latestEntries = dedupedRecent.map((e: JournalEntry) => ({
         id: e.id,

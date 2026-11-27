@@ -302,8 +302,50 @@ describe('buildTeamContext', () => {
         )
         expect(db.searchEntries).toHaveBeenCalledWith(
             '',
-            expect.objectContaining({ limit: 5, tags: ['session-summary'], sortBy: 'timestamp' })
+            expect.objectContaining({ limit: 1, tags: ['session-summary'], sortBy: 'timestamp' })
         )
+    })
+
+    it('prefers non-commit-narrative entries in Latest when commitCount > 0 and keeps them when commitCount === 0', () => {
+        const mixedEntries = {
+            entries: [
+                {
+                    id: 10,
+                    timestamp: '2025-01-16T10:00:00Z',
+                    entryType: 'technical_note',
+                    content: 'chore: automated commit narrative',
+                    tags: ['commit-narrative'],
+                    importanceScore: 0.9,
+                },
+                {
+                    id: 9,
+                    timestamp: '2025-01-15T10:00:00Z',
+                    entryType: 'project_decision',
+                    content: 'Architectural decision explaining why we chose X',
+                    tags: ['architecture'],
+                    importanceScore: 0.9,
+                },
+            ],
+        }
+        const db = createMockDb({
+            searchEntries: vi.fn().mockImplementation((_q: string, opts: any) => {
+                if (opts?.tags?.includes('session-summary') || opts?.entryType === 'retrospective') {
+                    return { entries: [] }
+                }
+                return mixedEntries
+            }),
+        })
+        const withGit = buildJournalContext(
+            { db } as never,
+            createMockConfig({ entryCount: 1, commitCount: 3, briefingImportanceThreshold: 0 }) as never
+        )
+        expect(withGit.latestEntries.map((e) => e.id)).toEqual([9])
+
+        const withoutGit = buildJournalContext(
+            { db } as never,
+            createMockConfig({ entryCount: 1, commitCount: 0, briefingImportanceThreshold: 0 }) as never
+        )
+        expect(withoutGit.latestEntries.map((e) => e.id)).toEqual([10])
     })
 })
 

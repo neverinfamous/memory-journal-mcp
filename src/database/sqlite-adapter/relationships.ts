@@ -6,14 +6,19 @@ import { effectiveWorkspace } from '../workspace-scope.js'
 import { bucketInParams, DUAL_IN_PARAM_BUCKETS, runImmediateWriteTx } from './row-helpers.js'
 import {
     queryActiveThreads,
+    queryAnchoredEntriesForPaths,
     queryEntriesSharingAnchors,
     queryEntryIdsByCommitShas,
+    queryOpenBlockers,
     queryRecentLinkageStats,
     queryRecentNeighborhood,
     queryRelationshipDegrees,
+    queryStaleAnchorSummary,
     type ActiveThreadRow,
+    type OpenBlockerEdge,
     type RecentLinkageStats,
     type RecentNeighborhood,
+    type StaleAnchorSummary,
 } from './graph-pivots.js'
 
 export class RelationshipsManager {
@@ -310,5 +315,21 @@ export class RelationshipsManager {
             workspaceId,
             projectNumber
         )
+    }
+
+    getOpenBlockers(limit: number, workspaceId?: string): OpenBlockerEdge[] {
+        return queryOpenBlockers(this.db, limit, workspaceId)
+    }
+
+    getStaleAnchorSummary(limit: number, workspaceId?: string): StaleAnchorSummary {
+        return queryStaleAnchorSummary(this.db, limit, workspaceId)
+    }
+
+    getAnchoredEntriesForPaths(
+        dirtyPaths: readonly string[],
+        limit: number,
+        workspaceId?: string
+    ): number[] {
+        return queryAnchoredEntriesForPaths(this.db, dirtyPaths, limit, workspaceId)
     }
 }

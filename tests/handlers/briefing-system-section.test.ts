@@ -163,4 +163,43 @@ describe('buildBriefingSystemSummary', () => {
     it('parseLastReleaseAge returns null on out-of-range calendar dates instead of NaN', () => {
         expect(parseLastReleaseAge('## [1.0.0] - 2026-13-45\n- invalid')).toBeNull()
     })
+
+    it('parseGitCommitLines uses History-Impact trailers when present in US-delimited git output', () => {
+        const out = [
+            'aaa11111\x1fdocs(arch): major design shift\x1f0.85',
+            'bbb22222\x1ffix(typo): tiny tweak\x1f0.2',
+            'ccc33333\x1ffeat(core): fallback without trailer\x1f',
+        ].join('\n')
+        const summary = parseGitCommitLines(out, 5)
+        expect(summary.stats).toEqual({
+            total: 3,
+            highImpact: 2,
+            lowImpact: 1,
+            avgConfidence: 1.0,
+        })
+    })
+
+    it('buildBriefingSystemSummary skips unused localTime/toolCount/filterSummary in lite mode', async () => {
+        const result = await buildBriefingSystemSummary(
+            {
+                commitCount: 0,
+                entryCount: 3,
+                includeTeam: false,
+                issueCount: 0,
+                prCount: 0,
+                prStatusBreakdown: false,
+                workflowCount: 0,
+                workflowStatusBreakdown: false,
+                copilotReviews: false,
+            },
+            undefined,
+            null,
+            0,
+            'ws',
+            { lite: true }
+        )
+        expect(result.localTime).toBe('')
+        expect(result.toolCount).toBe(0)
+        expect(result.filterSummary).toBeNull()
+    })
 })

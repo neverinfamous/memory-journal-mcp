@@ -47,6 +47,7 @@ export interface BriefingUserMessageOptions {
     } | undefined
     gitHistory?: GitHistorySummary | null | undefined
     isReadonly?: boolean | undefined
+    includeTeam?: boolean | undefined
     teamConfigured?: boolean | undefined
     githubConfigured?: boolean | undefined
     ioRootCount?: number | undefined
@@ -145,7 +146,14 @@ export function buildGithubParts(opts: BriefingUserMessageOptions, ciDisplay: st
         ...(suppressCi ? [] : [escapeCell(ciDisplay)]),
     ]
     if (localHealthy && !local.isClean) {
-        githubParts.push(`Dirty (${String(local.modified)}M, ${String(local.untracked)}U)`)
+        const touched = opts.graphPivots?.dirtyTouchedDecisions
+        const touchedSuffix =
+            touched && touched.length > 0
+                ? ` · touches ${touched.map((id) => `#${String(id)}`).join(', ')}`
+                : ''
+        githubParts.push(
+            `Dirty (${String(local.modified)}M, ${String(local.untracked)}U)${touchedSuffix}`
+        )
     }
     return githubParts
 }
@@ -271,20 +279,20 @@ export function buildJournalParts(opts: BriefingUserMessageOptions): string[] {
 
 export function buildConfigLines(opts: BriefingUserMessageOptions): string[] {
     const configLines: string[] = []
-    const configLine1: string[] = []
-    if (opts.isReadonly) configLine1.push('mode: readonly')
-    if (configLine1.length) configLines.push(configLine1.join(' · '))
+    if (opts.isReadonly) configLines.push('mode: readonly')
 
-    const configLine2: string[] = []
-    configLine2.push(`team: ${opts.teamConfigured ? 'yes' : 'no (TEAM_DB_PATH unset)'}`)
-    configLine2.push(`github: ${opts.githubConfigured ? 'yes' : 'no (token unset)'}`)
-    if (configLine2.length) configLines.push(configLine2.join(' · '))
-
-    const configLine3: string[] = []
-    if (opts.ioRootCount !== undefined && opts.ioRootCount > 0) {
-        configLine3.push(`IO: ${String(opts.ioRootCount)} root${opts.ioRootCount !== 1 ? 's' : ''}`)
+    const missing: string[] = []
+    if (opts.includeTeam === true && opts.teamConfigured === false) {
+        missing.push('team: no (TEAM_DB_PATH unset)')
     }
-    if (configLine3.length) configLines.push(configLine3.join(' · '))
+    if (opts.githubConfigured === false) {
+        missing.push('github: no (token unset)')
+    }
+    if (missing.length > 0) configLines.push(missing.join(' · '))
+
+    if (opts.ioRootCount !== undefined && opts.ioRootCount > 0) {
+        configLines.push(`IO: ${String(opts.ioRootCount)} root${opts.ioRootCount !== 1 ? 's' : ''}`)
+    }
     return configLines
 }
 

@@ -477,6 +477,63 @@ describe('formatUserMessage', () => {
         expect(result).not.toContain('NaN')
     })
 
+    it('slims Config row to actionable state and renders Blocked, Stale anchors, and Dirty touches pivots', () => {
+        const cleanNormal = formatUserMessage({
+            ...baseOpts(),
+            teamConfigured: true,
+            githubConfigured: true,
+            includeTeam: false,
+            ioRootCount: 0,
+        })
+        expect(cleanNormal).not.toContain('**Config**')
+        expect(cleanNormal).not.toContain('team: yes')
+        expect(cleanNormal).not.toContain('github: yes')
+
+        const withSignals = formatUserMessage({
+            ...baseOpts(),
+            isReadonly: true,
+            includeTeam: true,
+            teamConfigured: false,
+            githubConfigured: false,
+            ioRootCount: 2,
+            github: {
+                repo: 'neverinfamous/memory-journal-mcp',
+                branch: 'main',
+                ci: 'passing',
+                openIssues: 0,
+                openPRs: 0,
+                milestones: [],
+                localGitStatus: {
+                    modified: 1,
+                    untracked: 0,
+                    isClean: false,
+                    dirtyPaths: ['src/auth.ts'],
+                    degraded: false,
+                },
+            },
+            graphSummary: { totalRelationships: 4, density: 1, causalMetrics: { blocked_by: 1 }, topHubs: [] },
+            graphPivots: {
+                windowDays: 14,
+                degrees: {},
+                commitRefs: {},
+                activeThreads: [],
+                recentEntries: 4,
+                unlinkedEntries: 0,
+                openBlockers: [{ blockedId: 12, blockerId: 10 }],
+                staleAnchors: { totalStaleEntries: 2, entryIds: [8, 5] },
+                dirtyTouchedDecisions: [42],
+            },
+        })
+        expect(withSignals).toContain('**Config**')
+        expect(withSignals).toContain('mode: readonly')
+        expect(withSignals).toContain('team: no (TEAM_DB_PATH unset)')
+        expect(withSignals).toContain('github: no (token unset)')
+        expect(withSignals).toContain('IO: 2 roots')
+        expect(withSignals).toContain('Dirty (1M, 0U) · touches #42')
+        expect(withSignals).toContain('Blocked: #12 ← #10')
+        expect(withSignals).toContain('Stale anchors: 2 (#8, #5)')
+    })
+
     it('should omit git history when not provided', () => {
         const result = formatUserMessage(baseOpts())
         expect(result).not.toContain('**Git History**')

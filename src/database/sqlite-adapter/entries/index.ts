@@ -39,7 +39,7 @@ import {
 } from './search/index.js'
 export { levenshteinDistance, buildVocabulary, findFuzzyMatches, expandFuzzyQuery } from './fuzzy-matcher.js'
 import { calculateImportance, getEntriesByIdsWithImportance, getImportanceScoresByIds } from './importance.js'
-import { getStatistics } from './statistics.js'
+import { getGraphSummaryStats, getStatistics, type GraphSummaryStats } from './statistics.js'
 import { updateAnchorStatus, getAnchorsByEntryId, getAnchorsByEntryIds } from './anchors.js'
 
 export class EntriesManager {
@@ -311,6 +311,10 @@ export class EntriesManager {
 
     calculateImportance(entryId: number, workspaceId?: string): ImportanceResult | null {
         return calculateImportance(this.sharedContext, entryId, workspaceId)
+    }
+
+    getGraphSummaryStats(workspaceId?: string, precomputedActiveCount?: number): GraphSummaryStats {
+        return getGraphSummaryStats(this.sharedContext, workspaceId, precomputedActiveCount)
     }
 
     getStatistics(

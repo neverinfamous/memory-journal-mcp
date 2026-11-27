@@ -138,7 +138,9 @@ function renderBriefingUserMessage(params: {
                       ...journal.latestEntries.map((e) => e.id),
                       ...(journal.sessionSummaries ?? []).map((s) => s.id),
                   ],
-                  system.gitHistory?.commits.map((c) => c.hash) ?? []
+                  system.gitHistory?.commits.map((c) => c.hash) ?? [],
+                  undefined,
+                  github?.localGitStatus?.dirtyPaths
               )
             : undefined
     const graphStats = buildGraphContext(context, journal.workspaceId, journal.totalEntries, {
@@ -185,6 +187,7 @@ function renderBriefingUserMessage(params: {
         toolHints,
         gitHistory: system.gitHistory ?? undefined,
         isReadonly: system.isReadonly,
+        includeTeam: config.includeTeam,
         teamConfigured: !!context.teamDb,
         githubConfigured: !!activeGithub,
         ioRootCount: system.ioRootCount,

@@ -729,4 +729,44 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         expect(threadIds).not.toContain(hubInLatest)
         expect(threadIds).toEqual(expect.arrayContaining([otherHub1, otherHub2, otherHub3]))
     })
+
+    it('surfaces unresolved blocked_by edges, stale anchors, dirty-touched decisions, and narrow getGraphSummaryStats', async () => {
+        const decisionId = await seedEntry('Core auth decision', {
+            entry_type: 'project_decision',
+            anchors: [{ anchor_path: 'src/auth.ts', anchor_type: 'file' }],
+        })
+        const blockerId = await seedEntry('Upstream blocker')
+        const blockedId = await seedEntry('Blocked task')
+        const resolvedBlocker = await seedEntry('Already resolved blocker')
+        const resolvedBlocked = await seedEntry('Already resolved task')
+        const resolver = await seedEntry('Resolution entry')
+
+        db.linkEntries(blockedId, blockerId, 'blocked_by', undefined, 'test-ws')
+        db.linkEntries(resolvedBlocked, resolvedBlocker, 'blocked_by', undefined, 'test-ws')
+        db.linkEntries(resolver, resolvedBlocker, 'resolved', undefined, 'test-ws')
+
+        const anchors = db.getAnchorsByEntryId(decisionId, 'test-ws')
+        expect(anchors[0]?.id).toBeDefined()
+        db.updateAnchorStatus(anchors[0]!.id!, 'stale', 'test-ws')
+
+        const narrowStats = db.getGraphSummaryStats('test-ws', db.getActiveEntryCount('test-ws'))
+        expect(narrowStats.totalRelationships).toBe(3)
+        expect(narrowStats.causalMetrics.blocked_by).toBe(2)
+        expect(narrowStats.causalMetrics.resolved).toBe(1)
+
+        const { buildGraphPivots } = await import(
+            '../../src/handlers/resources/core/briefing/graph-pivots-section.js'
+        )
+        const pivots = buildGraphPivots(
+            { db } as never,
+            'test-ws',
+            [],
+            [],
+            undefined,
+            ['src/auth.ts']
+        )
+        expect(pivots?.openBlockers).toEqual([{ blockedId, blockerId }])
+        expect(pivots?.staleAnchors).toEqual({ totalStaleEntries: 1, entryIds: [decisionId] })
+        expect(pivots?.dirtyTouchedDecisions).toEqual([decisionId])
+    })
 })

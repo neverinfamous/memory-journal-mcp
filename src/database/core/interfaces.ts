@@ -315,6 +315,14 @@ export interface IDatabaseAdapter extends IDatabaseVectorAndAdminAdapter {
             workspaceId?: string | undefined
         }
     ): { entries: JournalEntry[]; nextCursor?: string }
+    getGraphSummaryStats?(
+        workspaceId?: string,
+        precomputedActiveCount?: number
+    ): {
+        totalRelationships: number
+        avgPerEntry: number
+        causalMetrics: { blocked_by: number; resolved: number; caused: number }
+    }
     getStatistics(
         groupBy?: 'day' | 'week' | 'month' | 'year',
         startDate?: string,

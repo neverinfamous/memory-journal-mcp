@@ -346,6 +346,13 @@ export class DatabaseAdapter extends AdapterDelegates implements IDatabaseAdapte
         return this.entriesMgr.searchByDateRange(startDate, endDate, options)
     }
 
+    getGraphSummaryStats(
+        workspaceId?: string,
+        precomputedActiveCount?: number
+    ): ReturnType<EntriesManager['getGraphSummaryStats']> {
+        return this.entriesMgr.getGraphSummaryStats(workspaceId, precomputedActiveCount)
+    }
+
     getStatistics(
         groupBy?: 'day' | 'week' | 'month' | 'year',
         startDate?: string,

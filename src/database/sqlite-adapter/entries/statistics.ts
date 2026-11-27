@@ -220,6 +220,55 @@ function buildSummaryMetrics(
     }
 }
 
+export interface GraphSummaryStats {
+    totalRelationships: number
+    avgPerEntry: number
+    causalMetrics: { blocked_by: number; resolved: number; caused: number }
+}
+
+/**
+ * Narrow relationship-only summary for the session briefing `Graph` row.
+ * Skips `getTypeCounts`, weekly `strftime` period grouping, and the `linkedCount`
+ * scan performed by full `getStatistics`.
+ */
+export function getGraphSummaryStats(
+    context: EntriesSharedContext,
+    workspaceId = 'default',
+    precomputedActiveCount?: number
+): GraphSummaryStats {
+    const { db } = context
+    const scopeId = effectiveWorkspace(workspaceId)
+    const isScoped = scopeId !== '*'
+    const scopedFilter = isScoped ? ' AND m.workspace_id = ?' : ''
+    const peerScope = isScoped ? ' AND p.workspace_id = ?' : ''
+    const params: unknown[] = isScoped ? [scopeId, scopeId] : []
+    const relTypeRows = db
+        .prepare<unknown[], { relationship_type: string; count: number }>(
+            `SELECT r.relationship_type, COUNT(*) as count
+             FROM relationships r
+             CROSS JOIN memory_journal m ON m.id = r.from_entry_id AND m.deleted_at IS NULL${scopedFilter}
+             CROSS JOIN memory_journal p ON p.id = r.to_entry_id AND p.deleted_at IS NULL${peerScope}
+             WHERE r.from_entry_id != r.to_entry_id
+             GROUP BY r.relationship_type`
+        )
+        .all(...params)
+    let totalRelationships = 0
+    for (const row of relTypeRows) totalRelationships += row.count
+    const { causalMetrics } = buildRelationshipBreakdown(relTypeRows)
+    let totalEntries = precomputedActiveCount
+    if (totalEntries === undefined) {
+        const countRow = db
+            .prepare<unknown[], { cnt: number }>(
+                `SELECT COUNT(*) as cnt FROM memory_journal m WHERE m.deleted_at IS NULL${scopedFilter}`
+            )
+            .get(...(isScoped ? [scopeId] : []))
+        totalEntries = countRow?.cnt ?? 0
+    }
+    const avgPerEntry =
+        totalEntries > 0 ? Math.round((totalRelationships / totalEntries) * 100) / 100 : 0
+    return { totalRelationships, avgPerEntry, causalMetrics }
+}
+
 export function getStatistics(
     context: EntriesSharedContext,
     groupBy: 'day' | 'week' | 'month' | 'year' = 'week',

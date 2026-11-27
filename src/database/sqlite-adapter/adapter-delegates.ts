@@ -4,7 +4,13 @@ import type {
     RelationshipType,
 } from '../../types/index.js'
 import type { IDatabaseAdapter } from '../core/interfaces.js'
-import type { ActiveThreadRow, RecentLinkageStats, RecentNeighborhood } from './graph-pivots.js'
+import type {
+    ActiveThreadRow,
+    OpenBlockerEdge,
+    RecentLinkageStats,
+    RecentNeighborhood,
+    StaleAnchorSummary,
+} from './graph-pivots.js'
 import type { DigestSnapshot } from './entries/digest.js'
 import { AdapterBaseDelegates } from './adapter-base-delegates.js'
 
@@ -86,6 +92,22 @@ export class AdapterDelegates extends AdapterBaseDelegates {
             workspaceId,
             projectNumber
         )
+    }
+
+    getOpenBlockers(limit: number, workspaceId?: string): OpenBlockerEdge[] {
+        return this.relationshipsMgr.getOpenBlockers(limit, workspaceId)
+    }
+
+    getStaleAnchorSummary(limit: number, workspaceId?: string): StaleAnchorSummary {
+        return this.relationshipsMgr.getStaleAnchorSummary(limit, workspaceId)
+    }
+
+    getAnchoredEntriesForPaths(
+        dirtyPaths: readonly string[],
+        limit: number,
+        workspaceId?: string
+    ): number[] {
+        return this.relationshipsMgr.getAnchoredEntriesForPaths(dirtyPaths, limit, workspaceId)
     }
 
     // Backups & Health

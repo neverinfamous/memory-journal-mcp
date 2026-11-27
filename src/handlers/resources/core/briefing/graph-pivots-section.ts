@@ -12,7 +12,11 @@
  * `briefingGraph: false`, or `update_configuration({ briefing_graph: false })`.
  */
 
-import { isoDaysAgo } from '../../../../database/sqlite-adapter/graph-pivots.js'
+import {
+    isoDaysAgo,
+    type OpenBlockerEdge,
+    type StaleAnchorSummary,
+} from '../../../../database/sqlite-adapter/graph-pivots.js'
 import type { ToolFilterConfig } from '../../../../filtering/tool-filter.js'
 import { logger } from '../../../../utils/logger.js'
 import { createNullProtoRecord } from '../../../../utils/type-guards.js'
@@ -26,6 +30,9 @@ export const GRAPH_PIVOT_WINDOW_DAYS = 14
 const ACTIVE_THREAD_LIMIT = 3
 /** Preview length for active-thread labels. */
 const THREAD_PREVIEW_LENGTH = 60
+const OPEN_BLOCKER_LIMIT = 2
+const STALE_ANCHOR_ID_LIMIT = 3
+const DIRTY_DECISION_LIMIT = 3
 
 export interface BriefingActiveThread {
     id: number
@@ -43,6 +50,9 @@ export interface BriefingGraphPivots {
     activeThreads: BriefingActiveThread[]
     recentEntries: number
     unlinkedEntries: number
+    openBlockers?: OpenBlockerEdge[] | undefined
+    staleAnchors?: StaleAnchorSummary | undefined
+    dirtyTouchedDecisions?: number[] | undefined
 }
 
 /** How hint strings should name operations for the active tool surface. */
@@ -133,6 +143,55 @@ function safeLoadCommitRefs(
     return commitRefs
 }
 
+function safeLoadOpenBlockers(
+    db: NonNullable<ResourceContext['db']>,
+    ws: string
+): OpenBlockerEdge[] | undefined {
+    if (typeof db.getOpenBlockers !== 'function') return undefined
+    try {
+        const blockers = db.getOpenBlockers(OPEN_BLOCKER_LIMIT, ws)
+        return blockers.length > 0 ? blockers : undefined
+    } catch (error) {
+        logPivotSubqueryError('graph-pivots-blockers', error)
+        return undefined
+    }
+}
+
+function safeLoadStaleAnchors(
+    db: NonNullable<ResourceContext['db']>,
+    ws: string
+): StaleAnchorSummary | undefined {
+    if (typeof db.getStaleAnchorSummary !== 'function') return undefined
+    try {
+        const stale = db.getStaleAnchorSummary(STALE_ANCHOR_ID_LIMIT, ws)
+        return stale.totalStaleEntries > 0 ? stale : undefined
+    } catch (error) {
+        logPivotSubqueryError('graph-pivots-stale-anchors', error)
+        return undefined
+    }
+}
+
+function safeLoadDirtyTouchedDecisions(
+    db: NonNullable<ResourceContext['db']>,
+    dirtyPaths: readonly string[] | undefined,
+    ws: string
+): number[] | undefined {
+    if (
+        !dirtyPaths ||
+        dirtyPaths.length === 0 ||
+        typeof db.getAnchoredEntriesForPaths !== 'function'
+    ) {
+        return undefined
+    }
+    try {
+        const ids = db.getAnchoredEntriesForPaths(dirtyPaths, DIRTY_DECISION_LIMIT, ws)
+        return ids.length > 0 ? ids : undefined
+    } catch (error) {
+        logPivotSubqueryError('graph-pivots-dirty-anchors', error)
+        return undefined
+    }
+}
+
 /**
  * Compute graph pivots for the briefing. Returns undefined when the adapter lacks the
  * pivot queries (e.g. test mocks) or every core pivot query fails, so the briefing
@@ -143,7 +202,8 @@ export function buildGraphPivots(
     workspaceId: string | undefined,
     entryIds: readonly number[],
     commitHashes: readonly string[],
-    now: number = Date.now()
+    now: number = Date.now(),
+    dirtyPaths?: readonly string[]
 ): BriefingGraphPivots | undefined {
     const ctx: Partial<ResourceContext> | undefined = context
     const db = ctx?.db
@@ -195,6 +255,9 @@ export function buildGraphPivots(
     }
 
     if (!degreesOk && !threadsOk && !statsOk) return undefined
+    const openBlockers = safeLoadOpenBlockers(db, ws)
+    const staleAnchors = safeLoadStaleAnchors(db, ws)
+    const dirtyTouchedDecisions = safeLoadDirtyTouchedDecisions(db, dirtyPaths, ws)
     return {
         windowDays: GRAPH_PIVOT_WINDOW_DAYS,
         degrees,
@@ -202,6 +265,9 @@ export function buildGraphPivots(
         activeThreads,
         recentEntries: stats.recentEntries,
         unlinkedEntries: stats.unlinkedEntries,
+        ...(openBlockers !== undefined ? { openBlockers } : {}),
+        ...(staleAnchors !== undefined ? { staleAnchors } : {}),
+        ...(dirtyTouchedDecisions !== undefined ? { dirtyTouchedDecisions } : {}),
     }
 }
 

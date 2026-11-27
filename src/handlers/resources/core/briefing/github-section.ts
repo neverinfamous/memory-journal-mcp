@@ -79,6 +79,7 @@ export interface BriefingGitHub {
               isClean: boolean
               ahead?: number | undefined
               behind?: number | undefined
+              dirtyPaths?: string[] | undefined
               error?: string | undefined
               degraded?: boolean | undefined
           }

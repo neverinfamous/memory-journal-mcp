@@ -241,14 +241,21 @@ export function buildGraphContext(
 ): GraphSummary | undefined {
     try {
         const targetWs = workspaceId ?? 'default'
-        const stats = context.db.getStatistics('week', undefined, undefined, false, targetWs)
-        const comp = parseRelationshipComplexity(stats['relationshipComplexity'])
-        const causal = parseCausalMetrics(stats['causalMetrics'])
-
-        if (!comp || !causal) return undefined
-
         const totalActiveEntries =
             precomputedActiveCount ?? context.db.getActiveEntryCount(targetWs)
+        let comp: { totalRelationships: number; avgPerEntry: number } | undefined
+        let causal: Record<string, number> | undefined
+        if (typeof context.db.getGraphSummaryStats === 'function') {
+            const narrow = context.db.getGraphSummaryStats(targetWs, totalActiveEntries)
+            comp = { totalRelationships: narrow.totalRelationships, avgPerEntry: narrow.avgPerEntry }
+            causal = narrow.causalMetrics
+        } else {
+            const stats = context.db.getStatistics('week', undefined, undefined, false, targetWs)
+            comp = parseRelationshipComplexity(stats['relationshipComplexity'])
+            causal = parseCausalMetrics(stats['causalMetrics'])
+        }
+
+        if (!comp || !causal) return undefined
 
         let topHubs: { id: number; preview: string; count: number }[] = []
         let orphanRatio: number | undefined

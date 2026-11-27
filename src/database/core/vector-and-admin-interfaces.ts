@@ -2,8 +2,10 @@ import type { JournalEntry } from '../../types/index.js'
 import type { DigestSnapshot } from '../sqlite-adapter/entries/digest.js'
 import type {
     ActiveThreadRow,
+    OpenBlockerEdge,
     RecentLinkageStats,
     RecentNeighborhood,
+    StaleAnchorSummary,
 } from '../sqlite-adapter/graph-pivots.js'
 
 export interface VectorSearchRow {
@@ -224,4 +226,11 @@ export interface IDatabaseVectorAndAdminAdapter {
         workspaceId?: string,
         projectNumber?: number
     ): { entryId: number; entryType: string; content: string; sharedAnchors: number }[]
+    getOpenBlockers?(limit: number, workspaceId?: string): OpenBlockerEdge[]
+    getStaleAnchorSummary?(limit: number, workspaceId?: string): StaleAnchorSummary
+    getAnchoredEntriesForPaths?(
+        dirtyPaths: readonly string[],
+        limit: number,
+        workspaceId?: string
+    ): number[]
 }

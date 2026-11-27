@@ -204,6 +204,10 @@ export class RepositoryManager {
                 ...(status.conflicted ?? []),
                 ...(status.renamed ?? []).map((r) => r.to),
             ])
+            const dirtyPaths = [...trackedChanges]
+                .map((p) => p.replace(/\\/g, '/').replace(/^\.\//, ''))
+                .filter(Boolean)
+                .slice(0, 10)
             return {
                 branch: status.current || null,
                 modified: trackedChanges.size,
@@ -211,6 +215,7 @@ export class RepositoryManager {
                 isClean: status.isClean(),
                 ...(status.ahead > 0 ? { ahead: status.ahead } : {}),
                 ...(status.behind > 0 ? { behind: status.behind } : {}),
+                ...(dirtyPaths.length > 0 ? { dirtyPaths } : {}),
                 resolvedIssues,
             }
         } catch (error) {

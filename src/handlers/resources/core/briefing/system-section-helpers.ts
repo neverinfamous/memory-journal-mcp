@@ -52,6 +52,14 @@ export function resolveProjectRoot(startPath?: string): string {
     )
 }
 
+function parseCommitImpactTrailer(raw: string | undefined): number | undefined {
+    if (raw === undefined) return undefined
+    const first = raw.split(',')[0]?.trim() ?? ''
+    if (!/^(?:0(?:\.\d+)?|1(?:\.0+)?)$/.test(first)) return undefined
+    const num = Number(first)
+    return Number.isFinite(num) ? num : undefined
+}
+
 export function parseGitCommitLines(out: string, commitCount: number): GitHistorySummary {
     const lines = out
         .split('\n')
@@ -62,19 +70,28 @@ export function parseGitCommitLines(out: string, commitCount: number): GitHistor
     let lowImpact = 0
 
     const commits: GitHistorySummary['commits'] = lines.map((line) => {
-        const parts = line.split('|')
+        const usesUs = line.includes('\x1f')
+        const parts = usesUs ? line.split('\x1f') : line.split('|')
         const hash = fenceNonCanonicalRefOrKey((parts[0] ?? '').trim())
         const lastPart = (parts[parts.length - 1] ?? '').trim()
+        const impactTrailer = usesUs ? parseCommitImpactTrailer(parts[2]) : undefined
         const hasTrailingDate =
+            !usesUs &&
             parts.length >= 3 &&
             /^(?:\d+\s+\w+\s+ago|\d{4}-\d{2}-\d{2}(?:[T ][\d:.+Z-]+)?)$/i.test(lastPart)
-        const subject = hasTrailingDate
-            ? parts.slice(1, -1).join('|').trim()
-            : parts.slice(1).join('|').trim()
+        const subject = usesUs
+            ? (parts[1] ?? '').trim()
+            : hasTrailingDate
+              ? parts.slice(1, -1).join('|').trim()
+              : parts.slice(1).join('|').trim()
         const typeMatch = /^([a-zA-Z]+)(?:\([^)]+\))?(!)?:/i.exec(subject)
         const commitType = typeMatch?.[1]?.toLowerCase()
         const isBreaking = Boolean(typeMatch?.[2])
-        if (commitType === 'feat' || commitType === 'fix' || isBreaking) {
+        const isHigh =
+            impactTrailer !== undefined
+                ? impactTrailer >= 0.7 || isBreaking
+                : commitType === 'feat' || commitType === 'fix' || isBreaking
+        if (isHigh) {
             highImpact++
         } else {
             lowImpact++
@@ -134,7 +151,13 @@ export async function fetchGitHistoryFromRepoAsync(
     const fetchLimit = Math.max(1, commitCount)
     const { stdout } = await execFileAsync(
         'git',
-        ['log', '-n', String(fetchLimit), '--abbrev=8', '--format=%h|%s'],
+        [
+            'log',
+            '-n',
+            String(fetchLimit),
+            '--abbrev=8',
+            '--format=%h%x1f%s%x1f%(trailers:key=History-Impact,valueonly=true,separator=,)',
+        ],
         {
             cwd: root,
             encoding: 'utf-8',
