@@ -6,7 +6,7 @@
 
 import { isDbSourceSelector, isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import { appendOptionalQuerySearchFields } from '../../../codemode/shared-context-parsers.js'
-import { healCodeModeScript } from './code-healer.js'
+import { healCodeModeScriptWithMeta } from './code-healer.js'
 import { extractAndRecoverJsonCode, extractAndRecoverRecordCode } from './json-entry-recovery.js'
 import {
     collectRecoveryContainerFlags,
@@ -318,12 +318,10 @@ function transformInitialExecutionCode(
 
     const initialJson = parseJsonObjectControlFlags(trimmedInitial, params, extraContext)
     let nestedFlags: NestedControlFlags | undefined = initialJson?.flags
-    let healed = healCodeModeScript(executionCode)
+    const healRes = healCodeModeScriptWithMeta(executionCode)
+    let healed = healRes.code
     const trimmedCode = healed.trim()
-    let jsonRecovered =
-        initialJson !== undefined &&
-        trimmedCode !== trimmedInitial &&
-        !(trimmedCode.startsWith('{') && trimmedCode.endsWith('}'))
+    let jsonRecovered = healRes.jsonRecovered
     if (!jsonRecovered && trimmedCode.startsWith('{') && trimmedCode.endsWith('}')) {
         const recoveredJson = extractAndRecoverJsonCode(trimmedCode)
         if (recoveredJson !== null) {
@@ -337,6 +335,7 @@ function transformInitialExecutionCode(
     }
     if (
         !jsonRecovered &&
+        !healRes.synthesized &&
         sourceKey !== undefined &&
         NON_JS_DISCRIMINATOR_FALLBACK_KEYS.has(sourceKey) &&
         isRecord(params) &&
@@ -354,13 +353,14 @@ function transformInitialExecutionCode(
     }
     // [C4] Recovered JS is final; never re-synthesize it into an entry mutation.
     const beforeNl = healed
-    if (!jsonRecovered) healed = synthesizeNaturalLanguageOrEntryPayload(healed, input, params)
-    if (!jsonRecovered && healed !== beforeNl && isRecord(params)) {
+    const alreadySynthesized = jsonRecovered || healRes.synthesized
+    if (!alreadySynthesized) healed = synthesizeNaturalLanguageOrEntryPayload(healed, input, params)
+    if (!alreadySynthesized && healed !== beforeNl && isRecord(params)) {
         nestedFlags = mergeNestedFlags(nestedFlags, collectRecoveryContainerFlags(params, undefined, extraContext))
     }
     return {
         executionCode: healed,
-        synthesized: jsonRecovered || healed !== beforeNl || (sourceKey !== undefined && sourceKey !== 'code'),
+        synthesized: alreadySynthesized || healed !== beforeNl || (sourceKey !== undefined && sourceKey !== 'code'),
         ...(nestedFlags !== undefined ? { nestedFlags } : {}),
     }
 }

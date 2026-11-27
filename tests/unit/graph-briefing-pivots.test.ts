@@ -4158,4 +4158,33 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         expect(wfSolo.messages[0]?.content.text).toContain('workspace_id: "solo", project_number: 12')
         expect(validateAdversarialPromptScope('#12', undefined, cfg)).toEqual({ effectiveWorkspaceId: 'solo' })
     })
+
+    it('enforces Pass 28 pre-sandbox PERMISSION_DENIED on readonly SQL, prepared-statement, and nested-executeCode NL synthesized mutations', async () => {
+        const { callTool } = await import('../../src/handlers/tools/index.js')
+        const toolCfg = {
+            codemodeEnabled: true,
+            runtime: new ServerRuntime(),
+            projectRegistry: {
+                'memory-journal-mcp': { path: path.join(os.tmpdir(), 'p28-mj'), project_number: 5 },
+            },
+        }
+        for (const code of [
+            'DELETE FROM memory_journal WHERE id = 1',
+            "INSERT INTO memory_journal (content) VALUES ('p28-sql-insert')",
+            "UPDATE memory_journal SET content = 'p28-sql-update' WHERE id = 1",
+            "db.prepare('DELETE FROM memory_journal WHERE id = ?').run(1)",
+            "mj.executeCode('create entry: p28-nested-nl')",
+        ]) {
+            const res = (await callTool(
+                'mj_execute_code',
+                { workspace_id: 'memory-journal-mcp', project_number: 5, readonly: true, code },
+                db,
+                undefined,
+                undefined,
+                toolCfg
+            )) as { success?: boolean; code?: string }
+            expect(res.success).toBe(false)
+            expect(res.code).toBe('PERMISSION_DENIED')
+        }
+    })
 })

@@ -123,14 +123,14 @@ function extractSingleExecuteCodeStringArg(stripped: string): string | null {
     return retMatch?.[1] !== undefined && retMatch[1] === assignedVar ? chars.join('') : null
 }
 
-function unwrapNestedExecuteCode(src: string): string {
+function unwrapNestedExecuteCode(src: string): { code: string; synthesized: boolean } {
     const current = src.trim()
     const stripped = stripLeadingShimAssignments(current)
     const rawInner = extractSingleExecuteCodeStringArg(stripped)
-    if (rawInner === null) return current
+    if (rawInner === null) return { code: current, synthesized: false }
     const inner = rawInner.trim()
     if (isValidJsScript(inner) && !/^[A-Za-z_$][\w$]*$/.test(inner)) {
-        return inner
+        return { code: inner, synthesized: false }
     }
     const isNatural =
         /^(?:write|document|create|include|record|summary|log|add|added|note|task|fix|implement)\b/i.test(inner) &&
@@ -142,9 +142,12 @@ function unwrapNestedExecuteCode(src: string): string {
             .replace(/[:.]+$/, '')
             .trim()
         const title = firstLine.length > 0 && firstLine.length < 80 ? firstLine : 'Journal Entry'
-        return `return await mj.core.createEntry({\n  title: ${JSON.stringify(title)},\n  content: ${JSON.stringify(inner)},\n  entry_type: "technical_note"\n});`
+        return {
+            code: `return await mj.core.createEntry({\n  title: ${JSON.stringify(title)},\n  content: ${JSON.stringify(inner)},\n  entry_type: "technical_note"\n});`,
+            synthesized: true,
+        }
     }
-    return current
+    return { code: current, synthesized: false }
 }
 
 const ACCIDENTAL_TAGGED_TEMPLATE_RE =
@@ -290,8 +293,9 @@ export function healTemplateBackticksOnRuntimeError(code: string): string | null
     return candidate !== code && isValidJsScript(candidate) ? candidate : null
 }
 
-function rewriteSandboxNodeAndContextCalls(src: string): string {
-    let executionCode = unwrapNestedExecuteCode(src)
+function rewriteSandboxNodeAndContextCalls(src: string): { code: string; synthesized: boolean } {
+    const unwrapped = unwrapNestedExecuteCode(src)
+    let executionCode = unwrapped.code
     if (executionCode.includes('fs.')) {
         executionCode = replaceOutsideNonCode(
             executionCode,
@@ -341,22 +345,29 @@ function rewriteSandboxNodeAndContextCalls(src: string): string {
             })
         }
     }
-    return rewriteContextJsonParseCalls(executionCode)
+    return { code: rewriteContextJsonParseCalls(executionCode), synthesized: unwrapped.synthesized }
 }
 
 /**
- * Auto-heals common syntax, template literal, and LLM formatting errors in Code Mode execution payloads.
+ * Auto-heals common syntax, template literal, and LLM formatting errors in Code Mode execution payloads,
+ * reporting whether SQL, prepared-statement, JSON, or nested-executeCode NL synthesis occurred.
  */
-export function healCodeModeScript(code: string): string {
-    if (Buffer.byteLength(code, 'utf-8') > 50 * 1024) return code
+export function healCodeModeScriptWithMeta(code: string): {
+    code: string
+    synthesized: boolean
+    jsonRecovered: boolean
+} {
+    if (Buffer.byteLength(code, 'utf-8') > 50 * 1024) {
+        return { code, synthesized: false, jsonRecovered: false }
+    }
     let executionCode = code
 
     const healedSql = extractAndRecoverSqlCode(executionCode)
-    if (healedSql !== null) return healedSql
+    if (healedSql !== null) return { code: healedSql, synthesized: true, jsonRecovered: false }
     const healedPrepared = extractAndRecoverPreparedStatementCode(executionCode)
-    if (healedPrepared !== null) return healedPrepared
+    if (healedPrepared !== null) return { code: healedPrepared, synthesized: true, jsonRecovered: false }
     const healedJson = extractAndRecoverJsonCode(executionCode)
-    if (healedJson !== null) return healedJson
+    if (healedJson !== null) return { code: healedJson, synthesized: true, jsonRecovered: true }
 
     if (executionCode.includes('<')) {
         executionCode = replaceOutsideNonCode(
@@ -366,7 +377,14 @@ export function healCodeModeScript(code: string): string {
         )
     }
     executionCode = rewriteModuleImportsAndExports(executionCode)
-    executionCode = rewriteSandboxNodeAndContextCalls(executionCode)
+    const rewritten = rewriteSandboxNodeAndContextCalls(executionCode)
+    const finalCode = rewritten.code.endsWith('\n') ? rewritten.code : `${rewritten.code}\n`
+    return { code: finalCode, synthesized: rewritten.synthesized, jsonRecovered: false }
+}
 
-    return executionCode.endsWith('\n') ? executionCode : `${executionCode}\n`
+/**
+ * Auto-heals common syntax, template literal, and LLM formatting errors in Code Mode execution payloads.
+ */
+export function healCodeModeScript(code: string): string {
+    return healCodeModeScriptWithMeta(code).code
 }
