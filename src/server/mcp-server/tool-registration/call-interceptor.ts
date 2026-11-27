@@ -61,11 +61,21 @@ async function tryAutonomousUnknownToolFallback(
         filterConfig: currentConfig.toolFilterConfig,
         runtime,
     }
+    const isPromptFallback =
+        matchingPrompt !== undefined ||
+        requestedTool === 'get_prompt' ||
+        requestedTool === 'getPrompt' ||
+        requestedTool === 'mj_get_prompt' ||
+        requestedTool === 'prompts/get'
     syncLiveHandlerConfig(
         fallbackConfig,
         currentConfig,
         options,
-        resolveActiveBriefingConfig(currentConfig.briefingConfig, allowedIoRoots, runtime)
+        resolveActiveBriefingConfig(
+            currentConfig.briefingConfig,
+            allowedIoRoots,
+            isPromptFallback ? runtime : undefined
+        )
     )
     const toolContext: ToolContext = {
         db,

@@ -251,7 +251,9 @@ async function handleSkillsResource(
     _uri: string,
     context: ResourceContext
 ): Promise<ResourceResult> {
-    const userSkillsDir = context.briefingConfig?.skillsDirPath ?? process.env['SKILLS_DIR_PATH']
+    const rawUserSkillsDir = context.briefingConfig?.skillsDirPath ?? process.env['SKILLS_DIR_PATH']
+    const trimmedUserSkillsDir = rawUserSkillsDir?.trim()
+    const userSkillsDir = trimmedUserSkillsDir !== '' ? trimmedUserSkillsDir : undefined
     const shippedSkillsDir = getShippedSkillsDir()
     const hasAnySource = !!userSkillsDir || !!shippedSkillsDir
 

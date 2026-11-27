@@ -244,17 +244,18 @@ export class ConfigResolver {
         if (rawStr === '' || !numericPattern.test(rawStr)) {
             throw new ConfigurationError(`Invalid numeric configuration for ${cliKey}: ${rawStr}`)
         }
-        const parsed = typeof val === 'number' ? val : Number(rawStr)
-        if (!Number.isFinite(parsed) || (!isFloat && !Number.isSafeInteger(parsed))) {
+        const rawParsed = typeof val === 'number' ? val : Number(rawStr)
+        if (!Number.isFinite(rawParsed) || (!isFloat && !Number.isSafeInteger(rawParsed))) {
             throw new ConfigurationError(`Invalid numeric configuration for ${cliKey}: ${rawStr}`)
         }
+        const parsed = Object.is(rawParsed, -0) ? 0 : rawParsed
         if (min !== undefined && parsed < min) {
             throw new ConfigurationError(`Configuration ${cliKey} must be at least ${min}`)
         }
         if (max !== undefined && parsed > max) {
             throw new ConfigurationError(`Configuration ${cliKey} must be at most ${max}`)
         }
-        
+
         return parsed
     }
 

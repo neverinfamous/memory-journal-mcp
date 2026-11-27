@@ -386,7 +386,9 @@ export function resourceProjectNumber(
                 ? (findCanonicalRegistryKey(sessionWs, registry) ?? sessionWs)
                 : sessionWs
             : undefined
-    const sessionScopeWs = canonicalSessionWs ?? effectiveDefaultWorkspace(cfg, registry)
+    const defaultOwner =
+        registry !== undefined ? (findCanonicalRegistryKey('default', registry) ?? 'default') : 'default'
+    const sessionScopeWs = canonicalSessionWs ?? defaultOwner
 
     const matchesOwner = (projNum: number): boolean => {
         try {

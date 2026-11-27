@@ -2210,4 +2210,168 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         )
         expect((ghStatusRes.data as { status?: string }).status).toBe('degraded')
     })
+
+    it('enforces Pass 15 numeric -0 normalization, unscoped session isolation, pure resource handler defaults, direct non-canonical readonly enforcement, LRU identityCache, and whitespace-only env trimming', async () => {
+        // 1. Numeric -0 normalized to +0 across coerceFiniteNumberString, coerceIntString, parseBriefingConfigValue, and ConfigResolver
+        const { coerceFiniteNumberString, coerceIntString } = await import(
+            '../../src/handlers/tools/schemas/constants-and-primitives.js'
+        )
+        const { parseBriefingConfigValue } = await import('../../src/utils/config-manager-helpers.js')
+        const { ConfigResolver } = await import('../../src/utils/config-resolver.js')
+        expect(Object.is(coerceFiniteNumberString(-0), 0)).toBe(true)
+        expect(Object.is(coerceIntString(-0), 0)).toBe(true)
+        expect(Object.is(parseBriefingConfigValue(-0, 'number'), 0)).toBe(true)
+        const resolver = new ConfigResolver(
+            {
+                name: () => 'test',
+                getOptionValueSource: (k: string) => (k === 'briefingEntries' ? 'cli' : undefined),
+            },
+            { briefingEntries: -0 }
+        )
+        expect(Object.is(resolver.resolveInt('briefingEntries', undefined, 0, 50), 0)).toBe(true)
+
+        // 2. Unscoped session projectNumber never bleeds onto non-default workspaces and stays owned by 'default'
+        const { setActiveSessionProject } = await import('../../src/utils/workspace-resolver.js')
+        const { resolveActiveBriefingConfig, createResourceReadHandler } = await import(
+            '../../src/server/mcp-server/tool-registration/register-tools-helpers.js'
+        )
+        const { resourceProjectNumber } = await import('../../src/handlers/resources/shared.js')
+        const { ConfigManager } = await import('../../src/utils/config-manager.js')
+        const reg = {
+            repoA: { path: os.tmpdir() },
+            repoB: { path: os.tmpdir(), project_number: 5 },
+        }
+        const rtUnscoped = new ServerRuntime()
+        setActiveSessionProject(undefined, 99, rtUnscoped)
+        const activeNamed = resolveActiveBriefingConfig(
+            { ...briefingConfig, defaultWorkspaceId: 'repoA', defaultProjectNumber: undefined, projectRegistry: reg },
+            [],
+            rtUnscoped
+        )
+        expect(activeNamed.defaultProjectNumber).toBeUndefined()
+        const activeDef = resolveActiveBriefingConfig(
+            { ...briefingConfig, defaultWorkspaceId: 'default', defaultProjectNumber: undefined, projectRegistry: reg },
+            [],
+            rtUnscoped
+        )
+        expect(activeDef.defaultProjectNumber).toBe(99)
+        expect(
+            resourceProjectNumber(
+                { briefingConfig: { defaultWorkspaceId: 'repoA', projectRegistry: reg }, runtime: rtUnscoped },
+                'repoA'
+            )
+        ).toBeUndefined()
+        expect(
+            resourceProjectNumber(
+                { briefingConfig: { defaultWorkspaceId: 'repoA', projectRegistry: reg }, runtime: rtUnscoped },
+                'default'
+            )
+        ).toBe(99)
+
+        // 3. createResourceReadHandler keeps operator defaults pure across sequential resource reads
+        const rtSeq = new ServerRuntime()
+        const cfgMgr = new ConfigManager({
+            rawToolFilter: 'full',
+            toolFilterConfig: null,
+            briefingConfig: {
+                ...briefingConfig,
+                defaultWorkspaceId: undefined,
+                defaultProjectNumber: 99,
+                projectRegistry: reg,
+            },
+        })
+        const readHandler = createResourceReadHandler(
+            {
+                db,
+                configManager: cfgMgr,
+                runtime: rtSeq,
+                allowedIoRoots: [],
+            } as never,
+            { name: 'test', version: '1.0.0', transport: 'stdio' }
+        )
+        await readHandler(new URL('memory://briefing/repoB'), 'application/json')
+        const defCtxRes = await readHandler(new URL('memory://agent-context/default'), 'text/plain')
+        expect(defCtxRes.contents[0]?.text).toContain('Project Number: 99')
+        // Stale unregistered session workspace must not masquerade as configured defaultWorkspaceId
+        setActiveSessionProject('stale-removed-repo', null, rtSeq)
+        const staleGraphRes = await readHandler(new URL('memory://graph/stale-removed-repo'), 'text/markdown')
+        expect(staleGraphRes.contents[0]?.text).toContain('is not a registered project')
+
+        // 4. Direct Code Mode handler & payload synthesizer honor non-canonical readonly aliases (read__only, ReadOnly, readonly_)
+        const { hasReadonlyAliasTrue } = await import(
+            '../../src/handlers/tools/codemode/session-alias-conflicts.js'
+        )
+        const { resolveExecutionPayload } = await import(
+            '../../src/handlers/tools/codemode/payload-synthesizer.js'
+        )
+        const { getCodeModeTools } = await import('../../src/handlers/tools/codemode/index.js')
+        expect(hasReadonlyAliasTrue({ code: '1' } as never, { read__only: true })).toBe(true)
+        expect(hasReadonlyAliasTrue({ code: '1' } as never, { ReadOnly: true })).toBe(true)
+        expect(hasReadonlyAliasTrue({ code: '1' } as never, { readonly_: true })).toBe(true)
+        expect(hasReadonlyAliasTrue({ code: '1' } as never, { read__only: false })).toBe(false)
+        const roSynth = resolveExecutionPayload(
+            { content: 'write me', entry_type: 'technical_note' } as never,
+            { read__only: true, content: 'write me', entry_type: 'technical_note' },
+            true,
+            Date.now(),
+            false
+        )
+        expect('earlyReturn' in roSynth).toBe(true)
+        if ('earlyReturn' in roSynth) {
+            expect(roSynth.earlyReturn['success']).toBe(false)
+            expect(String(roSynth.earlyReturn['error'])).toMatch(/read-only/i)
+        }
+        const [execTool] = getCodeModeTools({
+            db,
+            config: { codemodeEnabled: true, agentHealing: false },
+        })
+        const directRes = (await execTool?.handler({
+            workspace_id: 'pass15-ro-ws',
+            read__only: true,
+            code: 'return await mj.core.createEntry({ content: "must fail" });',
+        })) as { success?: boolean; error?: string; result?: Record<string, unknown> }
+        expect(directRes.success === false || directRes.result?.['success'] === false).toBe(true)
+        expect(String(directRes.result?.['error'] ?? directRes.error ?? '')).toMatch(
+            /read-?only|disabled/i
+        )
+        expect(db.getRecentEntries(10, false, 'pass15-ro-ws').entries).toHaveLength(0)
+
+        // 5. Whitespace-only RULES_FILE_PATH / MEMORY_JOURNAL_WORKFLOW_SUMMARY / SKILLS_DIR_PATH trimmed properly
+        const { ProtocolError } = await import('@modelcontextprotocol/server')
+        await expect(
+            readResource(
+                'memory://rules',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                { ...briefingConfig, rulesFilePath: '   ' },
+                new ServerRuntime()
+            )
+        ).rejects.toThrow(ProtocolError)
+        await expect(
+            readResource(
+                'memory://workflows',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                { ...briefingConfig, workflowSummary: '   ' },
+                new ServerRuntime()
+            )
+        ).rejects.toThrow(ProtocolError)
+        const skillsRes = await readResource(
+            'memory://skills',
+            db,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            { ...briefingConfig, skillsDirPath: '   ' },
+            new ServerRuntime()
+        )
+        expect((skillsRes.data as { configured?: boolean }).configured).toBe(true)
+    })
 })

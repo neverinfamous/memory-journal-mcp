@@ -27,7 +27,11 @@ import { firstNonBlankString } from './json-entry-scope.js'
 import { resolveCodeModeSessionContext } from './secure-dispatcher.js'
 import { validateRawPayloadSize } from './payload-byte-bounds.js'
 import { isFilterEffectivelyReadOnly } from '../../../filtering/tool-filter.js'
-import { isSynthesizedMutatingCode, validateReadonlyAliasConflicts } from './session-alias-conflicts.js'
+import {
+    hasReadonlyAliasTrue,
+    isSynthesizedMutatingCode,
+    validateReadonlyAliasConflicts,
+} from './session-alias-conflicts.js'
 
 export {
     healCodeModeScript,
@@ -168,7 +172,10 @@ function buildSecurityErrorResult(
     }
 }
 
-function resolveCodeModeRunOptions(input: ExecuteCodeInput): {
+function resolveCodeModeRunOptions(
+    input: ExecuteCodeInput,
+    rawParams?: unknown
+): {
     sessionId: string | undefined
     timeoutMs: number | undefined
     readonlyRequested: boolean
@@ -179,7 +186,7 @@ function resolveCodeModeRunOptions(input: ExecuteCodeInput): {
     return {
         sessionId,
         timeoutMs: input.timeout ?? input.timeout_ms ?? input.timeoutMs,
-        readonlyRequested: input.readonly === true || input.read_only === true || input.readOnly === true,
+        readonlyRequested: hasReadonlyAliasTrue(input, rawParams),
         isDryRun: input.dry_run,
         useTestDb: input.use_test_db === true || input.useTestDb === true,
     }
@@ -256,7 +263,8 @@ async function executeCodeModeHandler(
 
         const input: ExecuteCodeInput = ExecuteCodeSchema.parse(params)
         validateReadonlyAliasConflicts(input, params)
-        const { sessionId, timeoutMs, readonlyRequested, isDryRun, useTestDb } = resolveCodeModeRunOptions(input)
+        const { sessionId, timeoutMs, readonlyRequested, isDryRun, useTestDb } =
+            resolveCodeModeRunOptions(input, params)
         const filterConfig = context.config?.filterConfig
         const isGlobalReadonly =
             filterConfig !== null && filterConfig !== undefined

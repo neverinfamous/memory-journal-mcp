@@ -295,8 +295,7 @@ function attachResourceAndSubscriptionHandlers(
 
         const liveBriefing = resolveActiveBriefingConfig(
             context.configManager.getConfig().briefingConfig,
-            context.allowedIoRoots,
-            context.runtime
+            context.allowedIoRoots
         )
         validateResourceSubscription(
             request.params.uri,

@@ -138,7 +138,9 @@ export function parseBriefingConfigValue(
     }
     if (typeof value === 'number') {
         return Number.isSafeInteger(value) && value >= 0 && value <= MAX_BRIEFING_CONFIG_COUNT
-            ? value
+            ? Object.is(value, -0)
+                ? 0
+                : value
             : undefined
     }
     if (typeof value === 'string') {

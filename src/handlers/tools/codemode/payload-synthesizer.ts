@@ -11,6 +11,7 @@ import { extractAndRecoverJsonCode, extractAndRecoverRecordCode } from './json-e
 import { hasStructuredDiscriminator } from './json-entry-structured.js'
 import { appendEntryTelemetryFields, recoverFromContextField } from './context-payload-recovery.js'
 import {
+    hasReadonlyAliasTrue,
     isSynthesizedMutatingCode,
     readonlySynthesisBlockedResult,
 } from './session-alias-conflicts.js'
@@ -332,8 +333,7 @@ export function resolveExecutionPayload(
     start: number,
     isReadonly = false
 ): { executionCode: string } | { earlyReturn: Record<string, unknown> } {
-    const readonlyMode =
-        isReadonly || input.readonly === true || input.read_only === true || input.readOnly === true
+    const readonlyMode = isReadonly || hasReadonlyAliasTrue(input, params)
     const initial = extractInitialExecutionCode(input, healingEnabled, params)
     let executionCode = initial.code
     let hadNonBlankTopLevelCode = initial.code !== undefined && initial.code.trim() !== ''

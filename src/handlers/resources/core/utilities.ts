@@ -186,7 +186,8 @@ export const rulesResource: InternalResourceDef = {
     icons: [ICON_BRIEFING],
     annotations: withPriority(0.7, ASSISTANT_FOCUSED),
     handler: async (_uri: string, context: ResourceContext): Promise<ResourceResult> => {
-        const rulesPath = context.briefingConfig?.rulesFilePath ?? process.env['RULES_FILE_PATH']
+        const rawRulesPath = context.briefingConfig?.rulesFilePath ?? process.env['RULES_FILE_PATH']
+        const rulesPath = rawRulesPath?.trim()
         if (!rulesPath) {
             throw new ProtocolError(
                 ProtocolErrorCode.InvalidParams,
@@ -236,9 +237,10 @@ export const workflowsResource: InternalResourceDef = {
         // Prefer briefingConfig.workflowSummary (set via CLI --workflow-summary or
         // MEMORY_JOURNAL_WORKFLOW_SUMMARY env var in cli.ts). Fall back to env var
         // for callers that don't pass a briefingConfig (e.g., tests, direct readResource).
-        const workflowSummary: string | undefined =
+        const rawWorkflowSummary: string | undefined =
             context.briefingConfig?.workflowSummary ??
             process.env['MEMORY_JOURNAL_WORKFLOW_SUMMARY']
+        const workflowSummary = rawWorkflowSummary?.trim()
         if (workflowSummary === undefined || workflowSummary === '') {
             throw new ProtocolError(ProtocolErrorCode.InvalidParams, 
                 'No workflow summary is available. Set MEMORY_JOURNAL_WORKFLOW_SUMMARY env var or use --workflow-summary.'

@@ -96,9 +96,10 @@ function resolveDefaultBriefingProject(params: {
     }
 
     const sessionMatchesWs =
-        sessionCtx.workspaceId === undefined ||
-        canonicalWs === undefined ||
-        sameWorkspaceScope(sessionCtx.workspaceId, canonicalWs, resolvedRegistry)
+        sessionCtx.workspaceId === undefined
+            ? canonicalWs === undefined || canonicalWs.toLowerCase() === 'default'
+            : canonicalWs === undefined ||
+              sameWorkspaceScope(sessionCtx.workspaceId, canonicalWs, resolvedRegistry)
     const candidateProj =
         registryProject ?? applicableDefaultProj ?? (sessionMatchesWs ? sessionCtx.projectNumber : undefined)
     const claimedElsewhere =
@@ -126,7 +127,8 @@ function resolveDefaultBriefingProject(params: {
         if (applicableDefaultProj !== undefined) {
             return applicableDefaultProj
         }
-        return sessionCtx.workspaceId?.toLowerCase() === 'default'
+        return sessionCtx.workspaceId === undefined ||
+            sessionCtx.workspaceId.toLowerCase() === 'default'
             ? sessionCtx.projectNumber
             : undefined
     }
@@ -328,10 +330,11 @@ export function createResourceReadHandler(
         context
     return async (uri: URL, mimeType: string) => {
         const currentConfig = configManager.getConfig()
+        // [INVARIANT] Keep operator briefing defaults pure on resource reads; `readResource`
+        // receives `runtime` separately and consults sticky session state only for unscoped reads.
         const baseBriefing = resolveActiveBriefingConfig(
             currentConfig.briefingConfig,
-            allowedIoRoots,
-            runtime
+            allowedIoRoots
         )
         const activeBriefingConfig =
             options.instructionLevel !== undefined

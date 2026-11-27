@@ -161,7 +161,10 @@ export function createAuthMiddleware(
         // can enforce tenant isolation even without OAuth.
         const clientIp = getClientIp(req)
         let identity = identityCache.get(clientIp)
-        if (identity === undefined) {
+        if (identity !== undefined) {
+            identityCache.delete(clientIp)
+            identityCache.set(clientIp, identity)
+        } else {
             const hashInput = `${authToken}:${clientIp}`
             const identityHash = createHash('sha256').update(hashInput).digest('hex').substring(0, 12)
             identity = `bearer-${identityHash}`

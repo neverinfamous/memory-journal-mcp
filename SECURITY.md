@@ -133,11 +133,11 @@ For production HTTP deployments, Memory Journal supports **OAuth 2.1 authenticat
 
 | Scope   | Tool Groups                                                                | Description                            |
 | ------- | -------------------------------------------------------------------------- | -------------------------------------- |
-| `read`  | `core (read-only), search (except cross_team_search), analytics, relationships (visualize_relationships), io (export_entries), git` | Read-only operations |
+| `read`  | `core (read-only), search (except cross_team_search), analytics, relationships (visualize_relationships), io (export_entries), git (except check_entry_staleness), admin (get_project, list_projects)` | Read-only operations |
 | `write` | `github (+ all read groups and create_entry / link_entries / mark_anchors_stale / check_entry_staleness / import_external / import_markdown / export_markdown)` | Read + write operations |
 | `team`  | `team (non-admin), cross_team_search (dedicated team collaboration scope)` | Team database operations |
 | `audit` | `memory://audit, memory://metrics/users, GET /metrics (OAuth 2.1), mcp_user_calls_total, and search_audit_log operational telemetry access (included in admin/full)` | Operational telemetry resource and log search access |
-| `admin` | `admin, backup, codemode, team admin tools (+ all read/write/team/audit groups)` | Full administrative access |
+| `admin` | `admin (except get_project / list_projects / search_audit_log), backup, codemode, team admin tools (+ all read/write/team/audit groups)` | Full administrative access |
 | `full`  | `Unrestricted access to all operations`                                    | Unrestricted access to all tool groups |
 
 ### **Enabling OAuth**

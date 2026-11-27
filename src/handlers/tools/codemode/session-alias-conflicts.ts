@@ -62,6 +62,14 @@ export function validateReadonlyAliasConflicts(input: ExecuteCodeInput, rawParam
     }
 }
 
+export function hasReadonlyAliasTrue(input: ExecuteCodeInput, rawParams?: unknown): boolean {
+    const hasTrue = (rec: Record<string, unknown>): boolean =>
+        Object.entries(rec).some(
+            ([k, v]) => k.replace(/_/g, '').toLowerCase() === 'readonly' && v === true
+        )
+    return hasTrue(input) || (isRecord(rawParams) && hasTrue(rawParams))
+}
+
 function resolveNonConflictingStringAlias(
     rec: Record<string, unknown>,
     keys: readonly string[],
