@@ -214,6 +214,23 @@ function healSessionAndCommitMetadata(result: Record<string, unknown>): void {
     healAutoContext(result)
 }
 
+/**
+ * Preserve non-boolean or conflicting `use_test_db` alias values across merges/unwraps
+ * so downstream `extractTestDbOverride` / `extractSafeUseTestDb` fail closed.
+ */
+export function preserveUseTestDbAlias(result: Record<string, unknown>, value: unknown): boolean {
+    if (value === undefined) return true
+    const existing = result['use_test_db']
+    if (existing === undefined) {
+        result['use_test_db'] = value
+        return true
+    }
+    if (typeof value !== 'boolean' || existing !== value) {
+        result['useTestDb'] = value
+    }
+    return true
+}
+
 function flattenFilterObject(result: Record<string, unknown>): void {
     if (!Object.hasOwn(result, 'filter') || !isRecord(result['filter'])) return
     const filterObj = result['filter']
@@ -227,6 +244,10 @@ function flattenFilterObject(result: Record<string, unknown>): void {
             snakeK = 'project_number'
         }
         if (FORBIDDEN_DYNAMIC_KEYS.has(snakeK)) continue
+        if (snakeK.replace(/_/g, '').toLowerCase() === 'usetestdb') {
+            preserveUseTestDbAlias(result, v)
+            continue
+        }
         if (k !== snakeK && Object.hasOwn(filterObj, snakeK) && filterObj[snakeK] !== undefined) {
             continue
         }

@@ -283,6 +283,9 @@ async function executeCodeModeHandler(
         )
         if ('earlyReturn' in payloadRes) return payloadRes.earlyReturn
         const executionCode = payloadRes.executionCode
+        const finalReadonlyRequested = readonlyRequested || payloadRes.nestedFlags?.readonly === true
+        const finalIsDryRun = isDryRun || payloadRes.nestedFlags?.dryRun === true
+        const finalUseTestDb = useTestDb || payloadRes.nestedFlags?.useTestDb === true
 
         const validation = securityManager.validateCode(executionCode)
         if (!validation.valid) return buildSecurityErrorResult(`Security validation failed: ${validation.errors.join(', ')}`)
@@ -292,7 +295,11 @@ async function executeCodeModeHandler(
 
         const execResult = await executeSandboxedInvocation({
             context, securityManager, input, executionCode, sessionRes,
-            timeoutMs, readonlyRequested, isDryRun, useTestDb, sessionId,
+            timeoutMs,
+            readonlyRequested: finalReadonlyRequested,
+            isDryRun: finalIsDryRun,
+            useTestDb: finalUseTestDb,
+            sessionId,
         })
         return {
             success: Boolean(execResult?.success),
@@ -300,7 +307,7 @@ async function executeCodeModeHandler(
             result: execResult?.result,
             error: typeof execResult?.error === 'string' ? sanitizeErrorForLogging(execResult.error) : execResult?.error,
             metrics: execResult?.metrics,
-            simulated: isDryRun ? true : undefined,
+            simulated: finalIsDryRun ? true : undefined,
             project_id: sessionRes.projectId,
         }
     } catch (err) {

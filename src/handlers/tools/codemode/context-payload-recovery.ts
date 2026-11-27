@@ -5,7 +5,7 @@
 import { appendOptionalQuerySearchFields } from '../../../codemode/shared-context-parsers.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import { extractAndRecoverRecordCode } from './json-entry-recovery.js'
-import { hasUseTestDbFlag } from './json-entry-scope.js'
+import { hasUseTestDbFlag, resolveNestedControlFlags } from './json-entry-scope.js'
 import { hasStructuredDiscriminator } from './json-entry-structured.js'
 import {
     appendSharedEntryFlags,
@@ -121,6 +121,7 @@ export function recoverFromContextField(
             : oversizedContextFailure()
     }
     const outerFallback = outerParams ?? {}
+    resolveNestedControlFlags(outerFallback, ctxVal)
     if (hasStructuredDiscriminator(ctxVal)) {
         const recoveredCtx = extractAndRecoverRecordCode(ctxVal, outerParams)
         return recoveredCtx ?? recoveryValidationFailure(unrecoverableMessage)

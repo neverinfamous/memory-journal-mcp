@@ -205,6 +205,27 @@ function normalizeUpdateAndDeleteEntryArgs(
     return { cloned: alreadyCloned }
 }
 
+function unwrapNestedEntryObject(obj: Record<string, unknown>): void {
+    if (!isRecord(obj['entry'])) return
+    const nested = obj['entry']
+    delete obj['entry']
+    for (const [k, v] of Object.entries(nested)) {
+        if (v === undefined) continue
+        if (k.replace(/_/g, '').toLowerCase() === 'usetestdb') {
+            const existingKey = Object.keys(obj).find(
+                (ok) => ok.replace(/_/g, '').toLowerCase() === 'usetestdb' && obj[ok] !== undefined
+            )
+            if (existingKey === undefined) {
+                obj['use_test_db'] = v
+            } else if (typeof v !== 'boolean' || obj[existingKey] !== v) {
+                obj[existingKey === 'use_test_db' ? 'useTestDb' : 'use_test_db'] = v
+            }
+            continue
+        }
+        if (obj[k] === undefined) obj[k] = v
+    }
+}
+
 function normalizeCreateAndSummaryArgs(
     methodName: string,
     args: unknown[],
@@ -215,13 +236,7 @@ function normalizeCreateAndSummaryArgs(
         const obj = cloned ? args[0] : { ...args[0] }
         args[0] = obj
         cloned = true
-        if (isRecord(obj['entry'])) {
-            const nested = obj['entry']
-            delete obj['entry']
-            for (const [k, v] of Object.entries(nested)) {
-                if (obj[k] === undefined && v !== undefined) obj[k] = v
-            }
-        }
+        unwrapNestedEntryObject(obj)
         for (const aliasKey of CREATE_CONTENT_ALIASES) {
             if (obj[aliasKey] !== undefined) {
                 if (obj['content'] === undefined && typeof obj[aliasKey] === 'string') obj['content'] = obj[aliasKey]

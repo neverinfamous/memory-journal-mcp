@@ -17,6 +17,7 @@ import {
     readProjectNumber,
     readWorkspaceId,
     resolveCompatibleInheritedScope,
+    resolveNestedControlFlags,
     resolveRepoWorkspace,
     STRUCTURED_DISCRIMINATOR_KEYS,
 } from './json-entry-scope.js'
@@ -37,6 +38,8 @@ export function recoverStructuredRecord(
 ): string | null {
     const target = unwrapPayloadTarget(parsed)
     const original = target !== parsed ? parsed : (outerFallback ?? parsed)
+    const childParams = isRecord(target['params']) ? target['params'] : isRecord(target['args']) ? target['args'] : undefined
+    resolveNestedControlFlags(original, parsed, target, childParams)
     if (
         target['tool'] !== undefined ||
         target['method'] !== undefined ||

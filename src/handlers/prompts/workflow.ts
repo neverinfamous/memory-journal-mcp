@@ -38,7 +38,6 @@ function validateWorkflowRegistryProject(
 ): void {
     if (rawWorkspace !== undefined && rawWorkspace.length > 0) {
         const matchedWs = findCanonicalRegistryKey(rawWorkspace, registry)
-        let wsKey = matchedWs ?? rawWorkspace
         if (matchedWs === undefined && /^#?[1-9]\d{0,9}$/.test(rawWorkspace)) {
             const digits = rawWorkspace.startsWith('#') ? rawWorkspace.slice(1) : rawWorkspace
             const rawWsNum = parseCanonicalPositiveInt(digits)
@@ -47,12 +46,16 @@ function validateWorkflowRegistryProject(
                     `workspace_id "${rawWorkspace}" conflicts with project_number ${String(numericProject)}.`
                 )
             }
-            if (rawWsNum !== undefined) {
-                wsKey = uniqueWorkspaceForProject(rawWsNum, registry) ?? wsKey
+            const uniqueOwner =
+                rawWsNum !== undefined ? uniqueWorkspaceForProject(rawWsNum, registry) : undefined
+            if (uniqueOwner !== undefined) {
+                pairStoredScope(uniqueOwner, numericProject, registry)
+                return
             }
+        } else {
+            pairStoredScope(matchedWs ?? rawWorkspace, numericProject, registry)
+            return
         }
-        pairStoredScope(wsKey, numericProject, registry)
-        return
     }
     const projectOwners = Object.entries(registry)
         .filter(([, entry]) => entry.project_number === numericProject)

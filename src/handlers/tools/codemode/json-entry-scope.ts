@@ -10,6 +10,7 @@ import {
 import { findCanonicalRegistryKey, loadProjectRegistryFromConfig } from '../../../utils/workspace-resolver.js'
 import { parseCanonicalPositiveInt, parsePositiveProjectNumber } from '../../../utils/safe-positive-int.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
+import { ValidationError } from '../../../types/errors.js'
 
 /** Return the first defined, non-null, non-blank value matching `keys` on `primary` then `fallback`. */
 export function firstNonBlankAlias(
@@ -166,17 +167,82 @@ export function assignMissingScope(
     }
 }
 
-/** True when `use_test_db` or `useTestDb` is explicitly enabled on target or outer wrapper. */
+export interface NestedControlFlags {
+    readonly: boolean
+    dryRun: boolean
+    useTestDb: boolean
+}
+
+const CONTROL_FLAG_SPECS = [
+    ['readonly', 'readonly', "Conflicting values provided for 'readonly', 'readOnly', or 'read_only'."],
+    ['dryrun', 'dryRun', "Conflicting values provided for 'dry_run' and 'dryRun'."],
+    ['usetestdb', 'useTestDb', "Conflicting values provided for 'use_test_db' and 'useTestDb'."],
+] as const
+
+/**
+ * Validates normalized `readonly`, `dryrun`, and `usetestdb` keys across recovery records,
+ * rejecting non-boolean values and conflicting booleans fail-closed.
+ */
+export function resolveNestedControlFlags(
+    ...records: (Record<string, unknown> | undefined)[]
+): NestedControlFlags {
+    const seen: Record<'readonly' | 'dryRun' | 'useTestDb', boolean | undefined> = {
+        readonly: undefined,
+        dryRun: undefined,
+        useTestDb: undefined,
+    }
+    const visited = new Set<Record<string, unknown>>()
+    for (const rec of records) {
+        if (rec === undefined || visited.has(rec)) continue
+        visited.add(rec)
+        for (const [k, v] of Object.entries(rec)) {
+            if (v === undefined) continue
+            const norm = k.replace(/_/g, '').toLowerCase()
+            const spec = CONTROL_FLAG_SPECS.find(([n]) => n === norm)
+            if (spec === undefined) continue
+            if (typeof v !== 'boolean') {
+                throw new ValidationError(`Invalid value for '${k}': must be a boolean.`)
+            }
+            const [, prop, conflictMsg] = spec
+            if (seen[prop] !== undefined && seen[prop] !== v) {
+                throw new ValidationError(conflictMsg)
+            }
+            seen[prop] = v
+        }
+    }
+    return {
+        readonly: seen.readonly === true,
+        dryRun: seen.dryRun === true,
+        useTestDb: seen.useTestDb === true,
+    }
+}
+
+/** Collects and validates normalized control flags from a structured recovery record and its child containers. */
+export function collectRecoveryContainerFlags(
+    primary: Record<string, unknown> | undefined,
+    outer?: Record<string, unknown>
+): NestedControlFlags {
+    const candidates: (Record<string, unknown> | undefined)[] = [outer, primary]
+    for (const parent of [primary, outer]) {
+        if (parent === undefined) continue
+        for (const key of ['payload', 'entry', 'input', 'params', 'args'] as const) {
+            const child = parent[key]
+            if (isRecord(child)) {
+                candidates.push(child)
+                if (isRecord(child['params'])) candidates.push(child['params'])
+                if (isRecord(child['args'])) candidates.push(child['args'])
+            }
+        }
+    }
+    return resolveNestedControlFlags(...candidates)
+}
+
+/** True when any normalized `usetestdb` flag is enabled on target or outer wrapper (fail-closed on invalid/conflict). */
 export function hasUseTestDbFlag(
     target: Record<string, unknown>,
     original?: Record<string, unknown>
 ): boolean {
-    return (
-        target['use_test_db'] === true ||
-        target['useTestDb'] === true ||
-        original?.['use_test_db'] === true ||
-        original?.['useTestDb'] === true
-    )
+    return resolveNestedControlFlags(target, original).useTestDb
 }
 
 /** Return the first non-blank trimmed string from candidate values. */

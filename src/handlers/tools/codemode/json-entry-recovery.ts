@@ -20,6 +20,7 @@ import {
     parseCanonicalPositiveInt,
     parsePositiveProjectNumber,
 } from '../../../utils/safe-positive-int.js'
+import { ValidationError } from '../../../types/errors.js'
 
 /**
  * Auto-heals raw JSON objects or stringified JSON passed as Code Mode execution payloads,
@@ -353,7 +354,18 @@ function populateRecoveredScoresAndStatuses(
         /\b(?:significance_type|significanceType)\s*:\s*(['"`])([^'"`]+)\1/i.exec(topLevelScanCode)
     const isPersonalMatch = /\b(?:is_personal|isPersonal)\s*:\s*(true|false)\b/i.exec(topLevelScanCode)
     const shareTeamMatch = /\b(?:share_with_team|shareWithTeam)\s*:\s*(true|false)\b/i.exec(topLevelScanCode)
-    const useTestDbMatch = /\b(?:use_test_db|useTestDb)\s*:\s*(true|false)\b/i.exec(topLevelScanCode)
+    let useTestDbSeen: boolean | undefined
+    for (const m of topLevelScanCode.matchAll(/(?:^|[\s,{])['"]?(_*u_*s_*e_*t_*e_*s_*t_*d_*b)['"]?\s*:\s*([^,\s}]+)/gi)) {
+        const rawTok = (m[2] ?? '').trim().toLowerCase()
+        if (rawTok !== 'true' && rawTok !== 'false') {
+            throw new ValidationError(`Invalid value for '${m[1] ?? 'use_test_db'}': must be a boolean.`)
+        }
+        const parsedBool = rawTok === 'true'
+        if (useTestDbSeen !== undefined && useTestDbSeen !== parsedBool) {
+            throw new ValidationError("Conflicting values provided for 'use_test_db' and 'useTestDb'.")
+        }
+        useTestDbSeen = parsedBool
+    }
 
     if (impactMatch?.[1] !== undefined) {
         const parsedImpact = Number(impactMatch[1])
@@ -367,7 +379,7 @@ function populateRecoveredScoresAndStatuses(
     if (sigMatch?.[2] !== undefined) payload['significance_type'] = sigMatch[2]
     if (isPersonalMatch?.[1] !== undefined) payload['is_personal'] = isPersonalMatch[1].toLowerCase() === 'true'
     if (shareTeamMatch?.[1] !== undefined) payload['share_with_team'] = shareTeamMatch[1].toLowerCase() === 'true'
-    if (useTestDbMatch?.[1]?.toLowerCase() === 'true') payload['use_test_db'] = true
+    if (useTestDbSeen === true) payload['use_test_db'] = true
 }
 
 function populateRecoveredEntryMetadata(

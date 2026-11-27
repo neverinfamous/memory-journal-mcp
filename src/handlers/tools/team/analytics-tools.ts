@@ -204,7 +204,7 @@ export function getTeamAnalyticsTools(context: ToolContext): ToolDefinition[] {
             name: 'team_get_statistics',
             title: 'Get Team Statistics',
             description:
-                'Get statistics for the team database including entry counts, types, top tags, and contributor breakdown. Requires TEAM_DB_PATH.',
+                'Get statistics for the team database including entry counts, types, period/activity breakdowns, and contributor breakdown. Requires TEAM_DB_PATH.',
             group: 'team',
             inputSchema: TeamGetStatisticsSchemaMcp,
             outputSchema: TeamStatisticsOutputSchema,

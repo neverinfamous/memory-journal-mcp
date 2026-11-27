@@ -5,6 +5,7 @@
 
 import type { z } from 'zod'
 import { isDbSourceSelector, isRecord } from '../../../codemode/normalizers/shared-utils.js'
+import { hasUseTestDbFlag } from './json-entry-scope.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
 import type { ExecuteCodeSchema } from './schemas.js'
 import { hasStructuredDiscriminator, resolveRepoWorkspace } from './json-entry-structured.js'
@@ -420,7 +421,7 @@ export function appendSharedEntryFlags(
     if (typeof isPersonal === 'boolean') payload['is_personal'] = isPersonal
     const shareTeam = firstDefined(entryObj, secondaryObj, 'share_with_team', 'shareWithTeam')
     if (typeof shareTeam === 'boolean') payload['share_with_team'] = shareTeam
-    if (firstDefined(entryObj, secondaryObj, 'use_test_db', 'useTestDb') === true) payload['use_test_db'] = true
+    if (hasUseTestDbFlag(entryObj, secondaryObj)) payload['use_test_db'] = true
     const rels = Array.isArray(entryObj['relationships']) ? entryObj['relationships'] : Array.isArray(secondaryObj['relationships']) ? secondaryObj['relationships'] : undefined
     if (rels !== undefined) payload['relationships'] = rels
     const anchors = Array.isArray(entryObj['anchors']) ? entryObj['anchors'] : Array.isArray(secondaryObj['anchors']) ? secondaryObj['anchors'] : undefined

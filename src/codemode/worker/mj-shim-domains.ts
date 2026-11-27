@@ -371,6 +371,29 @@ function firstValidProjectNumber(record: Record<string, unknown>): number | stri
     return undefined
 }
 
+function mergeAppendMetadata(
+    first: Record<string, unknown>,
+    second: Record<string, unknown>
+): Record<string, unknown> {
+    const merged: Record<string, unknown> = { ...first }
+    for (const [key, val] of Object.entries(second)) {
+        if (val === undefined) continue
+        if (key.replace(/_/g, '').toLowerCase() === 'usetestdb') {
+            const existingKey = Object.keys(merged).find(
+                (k) => k.replace(/_/g, '').toLowerCase() === 'usetestdb' && merged[k] !== undefined
+            )
+            if (existingKey === undefined) {
+                merged['use_test_db'] = val
+            } else if (typeof val !== 'boolean' || merged[existingKey] !== val) {
+                merged[existingKey === 'use_test_db' ? 'useTestDb' : 'use_test_db'] = val
+            }
+            continue
+        }
+        merged[key] = val
+    }
+    return merged
+}
+
 export function createAppendInterceptor(
     target: Record<string, unknown>
 ): ((arg1: unknown, arg2?: unknown, arg3?: unknown) => unknown) | undefined {
@@ -380,7 +403,7 @@ export function createAppendInterceptor(
         const firstMeta = readAppendMetadata(arg1)
         if (firstMeta !== undefined) {
             const secondMeta = arg3 === undefined ? readAppendMetadata(arg2) : undefined
-            return createEntry(secondMeta !== undefined ? { ...firstMeta, ...secondMeta } : arg1)
+            return createEntry(secondMeta !== undefined ? mergeAppendMetadata(firstMeta, secondMeta) : arg1)
         }
         if (typeof arg1 === 'string' && arg2 === undefined && arg3 === undefined) return createEntry(arg1)
         if (typeof arg1 === 'string' && arg3 === undefined) {

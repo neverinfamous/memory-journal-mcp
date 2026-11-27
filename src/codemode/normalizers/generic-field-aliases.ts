@@ -34,10 +34,21 @@ function spillConflictingReadonlyAlias(
     strippedKey: string,
     val: unknown
 ): void {
-    if (!isReadonlyAliasKey(strippedKey) || typeof val !== 'boolean') {
+    if (!isReadonlyAliasKey(strippedKey) || val === undefined) {
         return
     }
     const slots = ['readonly', 'read_only', 'readOnly'] as const
+    if (typeof val !== 'boolean') {
+        for (const slot of slots) {
+            if (obj[slot] === undefined) {
+                obj[slot] = val
+                return
+            }
+        }
+        obj['readOnly'] = val
+        return
+    }
+    if (slots.some((s) => obj[s] !== undefined && typeof obj[s] !== 'boolean')) return
     const existingBools = slots
         .map((s) => obj[s])
         .filter((x): x is boolean => typeof x === 'boolean')
@@ -65,21 +76,29 @@ function spillConflictingBooleanAlias(
     obj: Record<string, unknown>,
     primary: string,
     secondary: string,
-    val: boolean
+    val: unknown
 ): void {
     const primaryVal = obj[primary]
     if (primaryVal === undefined) {
         obj[primary] = val
         return
     }
-    const secondaryVal = obj[secondary]
-    if (typeof primaryVal === 'boolean' && typeof secondaryVal === 'boolean' && primaryVal !== secondaryVal) {
+    if (typeof val !== 'boolean') {
+        obj[secondary] = val
         return
     }
-    if (typeof primaryVal === 'boolean' && primaryVal !== val) {
+    const secondaryVal = obj[secondary]
+    if (
+        typeof primaryVal !== 'boolean' ||
+        (secondaryVal !== undefined && typeof secondaryVal !== 'boolean')
+    ) {
+        return
+    }
+    if (typeof secondaryVal === 'boolean' && primaryVal !== secondaryVal) {
+        return
+    }
+    if (primaryVal !== val) {
         obj[secondary] = val
-    } else if (typeof secondaryVal === 'boolean' && secondaryVal !== val) {
-        obj[primary] = val
     }
 }
 
@@ -108,15 +127,16 @@ export function cleanSdkMetadataKeys(obj: Record<string, unknown>): void {
         const strippedKey = key.replace(/^_+/, '')
         if (strippedKey.length > 0) {
             const norm = strippedKey.replace(/_/g, '').toLowerCase()
-            if (isReadonlyAliasKey(strippedKey) && typeof obj[key] === 'boolean') {
-                if (obj['readonly'] === undefined) obj['readonly'] = obj[key]
-                else spillConflictingReadonlyAlias(obj, strippedKey, obj[key])
-            } else if (norm === 'dryrun' && typeof obj[key] === 'boolean') {
-                spillConflictingBooleanAlias(obj, 'dry_run', 'dryRun', obj[key])
-            } else if (norm === 'usetestdb' && typeof obj[key] === 'boolean') {
-                spillConflictingBooleanAlias(obj, 'use_test_db', 'useTestDb', obj[key])
+            const rawVal = obj[key]
+            if (isReadonlyAliasKey(strippedKey) && rawVal !== undefined) {
+                if (obj['readonly'] === undefined) obj['readonly'] = rawVal
+                else spillConflictingReadonlyAlias(obj, strippedKey, rawVal)
+            } else if (norm === 'dryrun' && rawVal !== undefined) {
+                spillConflictingBooleanAlias(obj, 'dry_run', 'dryRun', rawVal)
+            } else if (norm === 'usetestdb' && rawVal !== undefined) {
+                spillConflictingBooleanAlias(obj, 'use_test_db', 'useTestDb', rawVal)
             } else if (obj[strippedKey] === undefined) {
-                obj[strippedKey] = obj[key]
+                obj[strippedKey] = rawVal
             }
         }
         Reflect.deleteProperty(obj, key)

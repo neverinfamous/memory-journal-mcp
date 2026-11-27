@@ -188,7 +188,7 @@ export function deepCamelToSnake(
         if (FORBIDDEN_KEYS.has(k)) continue
         const snakeKey = toSnakeKey(k)
         if (FORBIDDEN_KEYS.has(snakeKey)) continue
-        if (depth === 0 && preserveBooleanFlagAliasConflict(obj, newObj, k, snakeKey, v)) {
+        if (depth <= 2 && preserveBooleanFlagAliasConflict(obj, newObj, k, snakeKey, v)) {
             continue
         }
         if (k !== snakeKey && Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined) {

@@ -221,7 +221,7 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 
 | Tool                              | Description                                                                                                 |
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `team_get_statistics`             | Get statistics for the team database including entry counts, types, top tags, and contributor breakdown.    |
+| `team_get_statistics`             | Get statistics for the team database including entry counts, types, period/activity breakdowns, and contributor breakdown.    |
 | `team_get_cross_project_insights` | Analyze patterns across all GitHub Projects tracked in team entries. Requires TEAM_DB_PATH.                 |
 | `team_get_collaboration_matrix`   | Generate a structural matrix mapping author activity and cross-collaboration impact. Requires TEAM_DB_PATH. |
 

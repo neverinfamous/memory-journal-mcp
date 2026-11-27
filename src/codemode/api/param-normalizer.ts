@@ -9,6 +9,7 @@
 import { POSITIONAL_PARAM_MAP } from '../api-constants.js'
 import { isRecord } from '../normalizers/shared-utils.js'
 import { convertKeysToSnakeCase } from './key-normalizer.js'
+import { preserveUseTestDbAlias } from './key-normalizer-postprocess.js'
 
 export { convertKeysToSnakeCase }
 
@@ -111,7 +112,12 @@ function mapPrimitiveArg(methodName: string, arg: string | number | boolean): un
 
 function assignDefined(target: Record<string, unknown>, source: Record<string, unknown>): void {
     for (const [key, value] of Object.entries(source)) {
-        if (value !== undefined) target[key] = value
+        if (value === undefined) continue
+        if (key.replace(/_/g, '').toLowerCase() === 'usetestdb') {
+            preserveUseTestDbAlias(target, value)
+            continue
+        }
+        target[key] = value
     }
 }
 

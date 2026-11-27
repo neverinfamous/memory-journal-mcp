@@ -349,7 +349,7 @@ export function buildPlanReviewPriorContextSection(
             ? `This topic explicitly targets personal workspace \`default\`. Log entries with \`workspace_id: "default"\` ${priorProjectNumber !== undefined ? `and \`project_number: ${String(priorProjectNumber)}\`` : 'and omit any `project_number`'}.`
             : !isUnregisteredDefault &&
                 (hasExplicitTarget || explicitProjectNumber !== undefined)
-              ? `When logging plan-review entries or session summaries for this topic, always pass \`workspace_id: "${priorWorkspace}"\`${priorProjectNumber !== undefined ? ` and \`project_number: ${String(priorProjectNumber)}\`` : ''} so entries route to their proper project instead of \`default\`.`
+              ? `When logging plan-review entries or session summaries for this topic, always pass \`workspace_id: ${JSON.stringify(priorWorkspace)}\`${priorProjectNumber !== undefined ? ` and \`project_number: ${String(priorProjectNumber)}\`` : ''} so entries route to their proper project instead of \`default\`.`
               : "Never log plan-review entries or session summaries to workspace `default`. Resolve and pass the target project's `workspace_id` and `project_number` explicitly."
 
     return `## Prior Context
@@ -429,7 +429,7 @@ export function buildPriorAuditSection(
             ? `\n**Journal Attribution Rule**: This audit explicitly targets personal workspace \`default\`. Log entries with \`workspace_id: "default"\` ${priorProjectNumber !== undefined ? `and \`project_number: ${String(priorProjectNumber)}\`` : 'and omit any `project_number`'}.\n`
             : !isUnregisteredDefault &&
                 (hasExplicitTarget || explicitProjectNumber !== undefined)
-              ? `\n**Journal Attribution Rule**: When logging new audit entries or session summaries for this target, always pass \`workspace_id: "${priorWorkspace}"\`${priorProjectNumber !== undefined ? ` and \`project_number: ${String(priorProjectNumber)}\`` : ''} so entries route to their proper project instead of \`default\`.\n`
+              ? `\n**Journal Attribution Rule**: When logging new audit entries or session summaries for this target, always pass \`workspace_id: ${JSON.stringify(priorWorkspace)}\`${priorProjectNumber !== undefined ? ` and \`project_number: ${String(priorProjectNumber)}\`` : ''} so entries route to their proper project instead of \`default\`.\n`
               : `\n**Journal Attribution Rule**: Never log audit entries or session summaries to workspace \`default\`. Before calling \`create_entry\` or \`mj_execute_code\`, bind \`workspace_id\` and \`project_number\` only from the registry entry for the repository the user named. If that pair is missing, do not call \`create_entry\`.\n`
     return `## ${heading}
 
