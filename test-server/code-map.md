@@ -470,7 +470,7 @@ src/
     │
     └── prompts/                          # Prompt handlers
         ├── index.ts                      # Prompt registration barrel
-        ├── workflow.ts                   # Workflow prompts (standup, retro, digest, session-summary, commit, etc.)
+        ├── workflow.ts                   # Workflow prompts (session-summary, team-session-summary, create/update-entry, project-setup)
         ├── workflow-helpers.ts           # Shared workflow prompt formatting helpers
         ├── load-briefing.ts              # load-briefing prompt handler
         ├── analytics.ts                  # Analytics prompt handlers
@@ -721,8 +721,8 @@ catch (error) {
 | Default config                     | `src/types/index.ts`                   | `DEFAULT_CONFIG` with default db path, model name, semantic search enabled                                                                                                                                                                                               |
 | Embedding model                    | env var / `--embedding-model`          | Swappable HuggingFace feature extraction model for semantic search embeddings.                                                                                                                                                                                           |
 | OAuth scope mapping                | `src/auth/scope-map.ts`                | Tool→scope mapping: `read`, `write`, `admin`                                                                                                                                                                                                                             |
-| MAX_QUERY_LIMIT                    | `src/handlers/tools/search/helpers.ts` | 500 — shared cap for all paginated tools (core, github, search)                                                                                                                                                                                                          |
-| CODE_MODE_MAX_RESULT_SIZE          | env var / `--codemode-max-result-size` | Configurable Code Mode output cap (default: 100KB). Read by `CodeModeSecurityManager` in `src/codemode/security.ts`                                                                                                                                                      |
+| MAX_QUERY_LIMIT                    | `src/handlers/tools/schemas/entry-constants.ts` | 500 — shared cap for all paginated tools (core, github, search)                                                                                                                                                                                                    |
+| CODE_MODE_MAX_RESULT_SIZE          | env var / `--codemode-max-result-size` | Configurable Code Mode output cap (default: 100KB). Read by `resolveEffectiveMaxResultSize()` in `src/codemode/worker-sandbox-helpers.ts`                                                                                                                                |
 
 ---
 

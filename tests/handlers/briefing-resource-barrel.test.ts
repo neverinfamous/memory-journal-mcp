@@ -56,14 +56,19 @@ describe('Briefing Resources', () => {
         expect(getGitHubIntegration).toHaveBeenCalledWith('/tmp/test', { type: 'stdio' })
     })
 
-    it('dynamicBriefingResource handles URI extraction with missing repo in registry', async () => {
+    it('dynamicBriefingResource returns unresolved guidance when repo is missing from non-empty registry', async () => {
         const result = await dynamicBriefingResource.handler('memory://briefing/missing-repo', {
             briefingConfig: {
-                projectRegistry: {},
+                projectRegistry: {
+                    'known-repo': { path: '/tmp/known', project_number: 5 },
+                },
             },
         } as any)
 
-        expect((result as any).data).toBeDefined()
+        const text = String((result as any).data)
+        expect(text).toContain('not a registered project')
+        expect(text).toContain('list_projects')
+        expect(text).toContain('memory://briefing/default')
     })
 
     it('dynamicBriefingResource does not call getGitHubIntegration or leak context.github for default without a registered path', async () => {
@@ -129,10 +134,15 @@ describe('Briefing Resources', () => {
         }
     })
 
-    it('skips buildGraphContext when workspace has zero entries/summaries', async () => {
+    it('skips buildGraphContext and buildInsightsSection on empty workspaces and suppresses CI when github is null without API token', async () => {
         const { buildGraphContext, safeBuildJournalContext } = await import(
             '../../src/handlers/resources/core/briefing/context-section.js'
         )
+        const { formatUserMessage } = await import(
+            '../../src/handlers/resources/core/briefing/user-message.js'
+        )
+        const computeDigest = vi.fn()
+        vi.mocked(buildGitHubSection).mockResolvedValueOnce(null)
         vi.mocked(safeBuildJournalContext).mockReturnValueOnce({
             totalEntries: 0,
             latestEntries: [],
@@ -141,14 +151,26 @@ describe('Briefing Resources', () => {
             workspaceId: 'empty-ws',
             mirrorCandidates: [],
         })
-        await dynamicBriefingResource.handler('memory://briefing/test-repo', {
+        await dynamicBriefingResource.handler('memory://briefing/default', {
+            db: { computeDigest },
+            github: { isApiAvailable: () => false } as never,
             runtime: { type: 'stdio' },
             briefingConfig: {
+                insights: true,
+                workflowCount: 3,
+                workflowStatusBreakdown: true,
                 projectRegistry: {
                     'test-repo': { path: '/tmp/test', project_number: 5 },
                 },
             },
         } as any)
         expect(buildGraphContext).not.toHaveBeenCalled()
+        expect(computeDigest).not.toHaveBeenCalled()
+        expect(formatUserMessage).toHaveBeenCalledWith(
+            expect.objectContaining({
+                ciSuppressed: true,
+                githubConfigured: false,
+            })
+        )
     })
 })

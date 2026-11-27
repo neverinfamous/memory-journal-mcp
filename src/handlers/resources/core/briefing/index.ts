@@ -143,6 +143,14 @@ function resolveGithubApiConfigured(
     return true
 }
 
+function hasBriefingJournalData(journal: JournalContext): boolean {
+    return (
+        journal.totalEntries > 0 ||
+        journal.latestEntries.length > 0 ||
+        (journal.sessionSummaries?.length ?? 0) > 0
+    )
+}
+
 function buildBriefingGraphSection(
     context: ResourceContext,
     config: typeof DEFAULT_BRIEFING_CONFIG,
@@ -153,11 +161,7 @@ function buildBriefingGraphSection(
     graphPivots: ReturnType<typeof buildGraphPivots>
     graphStats: ReturnType<typeof buildGraphContext>
 } {
-    const hasJournalData =
-        journal.totalEntries > 0 ||
-        journal.latestEntries.length > 0 ||
-        (journal.sessionSummaries?.length ?? 0) > 0
-    if (!hasJournalData) return { graphPivots: undefined, graphStats: undefined }
+    if (!hasBriefingJournalData(journal)) return { graphPivots: undefined, graphStats: undefined }
     const localGit = github?.localGitStatus
     const healthyDirtyPaths =
         localGit && !localGit.error && localGit.degraded !== true && !localGit.isClean
@@ -216,10 +220,11 @@ function renderBriefingUserMessage(params: {
               (s) => `#${s.id} (${s.type})${degreeSuffix(graphPivots, s.id)}: ${s.preview}`
           )
         : null
+    const githubConfigured = resolveGithubApiConfigured(activeGithub, context.github)
     const ciSuppressed =
         github !== null
             ? github.ciSuppressed === true
-            : config.workflowCount <= 0 && !config.workflowStatusBreakdown
+            : !githubConfigured || (config.workflowCount <= 0 && !config.workflowStatusBreakdown)
 
     return formatUserMessage({
         repoName: github?.repo ?? 'local',
@@ -244,7 +249,7 @@ function renderBriefingUserMessage(params: {
         isReadonly: system.isReadonly,
         includeTeam: config.includeTeam,
         teamConfigured: !!context.teamDb,
-        githubConfigured: resolveGithubApiConfigured(activeGithub, context.github),
+        githubConfigured,
         ioRootCount: system.ioRootCount,
         workspaceId: journal.workspaceId ?? system.workspaceId,
         deprecationWarnings: context.runtime?.metrics?.getDeprecationWarnings() ?? [],
@@ -351,7 +356,7 @@ export async function buildBriefingData(
           )
         : undefined
     const insights =
-        config.insights !== false
+        config.insights !== false && hasBriefingJournalData(journal)
             ? buildInsightsSection(context, activeWorkspaceId, { includeTopImportance: false })
             : null
     const [githubSettled, systemSettled] = await settledPromise

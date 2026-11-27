@@ -263,6 +263,19 @@ export function buildJournalContext(
     activeWorkspaceId?: string
 ): JournalContext {
     const targetWs = activeWorkspaceId || config.defaultWorkspaceId || 'default'
+    const totalEntries = context.db.getActiveEntryCount(targetWs)
+    if (totalEntries <= 0) {
+        return {
+            totalEntries: 0,
+            latestEntries: [],
+            latestSessionSummary: undefined,
+            sessionSummaries: undefined,
+            lastModified: new Date().toISOString(),
+            workspaceId: targetWs,
+            mirrorCandidates: [],
+        }
+    }
+
     const importanceThreshold = config.briefingImportanceThreshold ?? 0.3
     const filterImportant = createImportanceFilter(context, targetWs, importanceThreshold)
 
@@ -300,7 +313,7 @@ export function buildJournalContext(
     }))
 
     return {
-        totalEntries: context.db.getActiveEntryCount(targetWs),
+        totalEntries,
         latestEntries,
         latestSessionSummary: sessionSummaries?.[0],
         sessionSummaries,

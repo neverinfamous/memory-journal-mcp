@@ -99,7 +99,9 @@ export const updateConfigurationSchema = z.preprocess(
                 .string()
                 .max(2048)
                 .optional()
-                .describe('A comma-separated list of tool groups to enable, or "all"'),
+                .describe(
+                    'A comma-separated list of tool groups to enable, or a preset ("full", "starter", "essential", "readonly", "codemode")'
+                ),
             briefing_entries: z.preprocess(coerceIntString, z.number().int().min(0).max(100)).optional(),
             briefing_commits: z.preprocess(coerceIntString, z.number().int().min(0).max(100)).optional(),
             briefing_importance_threshold: z
@@ -138,7 +140,9 @@ export const updateConfigurationSchemaMcp = z.preprocess(
             tool_filter: z
                 .string()
                 .optional()
-                .describe('A comma-separated list of tool groups to enable, or "all"'),
+                .describe(
+                    'A comma-separated list of tool groups to enable, or a preset ("full", "starter", "essential", "readonly", "codemode")'
+                ),
             briefing_entries: relaxedNumber().optional(),
             briefing_commits: relaxedNumber().optional(),
             briefing_importance_threshold: relaxedNumber().optional(),

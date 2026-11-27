@@ -964,5 +964,67 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         )
         expect(scope.activeWorkspaceId).toBe('default')
         expect(scope.activeProjectNumber).toBe(5)
+
+        // Bare memory://briefing with omitted defaultWorkspaceId preserves defaultProjectNumber
+        const bareCfg = {
+            ...briefingConfig,
+            defaultWorkspaceId: undefined,
+            defaultProjectNumber: 5,
+            projectRegistry: {
+                default: { path: process.cwd() },
+            },
+        }
+        const bareScope = resolveBriefingScope(
+            { db, runtime } as never,
+            bareCfg as never,
+            undefined,
+            { pinSession: false }
+        )
+        expect(bareScope.activeWorkspaceId).toBe('default')
+        expect(bareScope.activeProjectNumber).toBe(5)
+
+        // Bare memory://briefing preserves mixed-case registered 'Default' key and path
+        const mixedCaseCfg = {
+            ...briefingConfig,
+            defaultWorkspaceId: undefined,
+            defaultProjectNumber: undefined,
+            projectRegistry: {
+                Default: { path: process.cwd(), project_number: 99 },
+            },
+        }
+        const mixedScope = resolveBriefingScope(
+            { db, runtime } as never,
+            mixedCaseCfg as never,
+            undefined,
+            { pinSession: false }
+        )
+        expect(mixedScope.activeWorkspaceId).toBe('Default')
+        expect(mixedScope.activeProjectNumber).toBe(99)
+        expect(mixedScope.activeRepoPath).toBe(process.cwd())
+
+        // Scoped getGraphSummaryStats uses workspace index on memory_journal instead of full SCAN relationships
+        const rawDb = (
+            db as unknown as {
+                connection: {
+                    exec: (sql: string, params?: unknown[]) => { values: unknown[][] }[]
+                }
+            }
+        ).connection
+        const planRows = rawDb.exec(
+            `EXPLAIN QUERY PLAN
+             SELECT r.relationship_type, COUNT(*) as count
+             FROM memory_journal m
+             CROSS JOIN relationships r ON r.from_entry_id = m.id
+             CROSS JOIN memory_journal p ON p.id = r.to_entry_id
+             WHERE m.deleted_at IS NULL AND m.workspace_id = ?
+               AND p.deleted_at IS NULL AND p.workspace_id = ?
+               AND r.from_entry_id != r.to_entry_id
+             GROUP BY r.relationship_type`,
+            ['test-ws', 'test-ws']
+        )
+        const planText = (planRows[0]?.values ?? []).map((row) => String(row[3] ?? '')).join('\n')
+        expect(planText).toContain('SEARCH m USING INDEX')
+        expect(planText).toContain('SEARCH r USING INDEX idx_relationships_from')
+        expect(planText).not.toContain('SCAN r')
     })
 })

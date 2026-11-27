@@ -65,15 +65,18 @@ function resolveDefaultBriefingScope(
     }
 
     if (activeWorkspaceId === 'default') {
-        const defaultEntry = registry?.['default']
+        const defaultKey = exactRegistryKey('default', registry)
+        const resolvedDefaultWs = defaultKey ?? 'default'
+        const defaultEntry = defaultKey !== undefined ? registry?.[defaultKey] : undefined
         const defaultPath = defaultEntry?.path
         const hasDefaultPath = defaultPath !== undefined && defaultPath.trim() !== ''
         const defaultWsIsDefault = trimmedDefaultWs?.toLowerCase() === 'default'
-        const scopedConfig = defaultWsIsDefault
-            ? config
-            : { ...config, defaultProjectNumber: undefined }
+        const scopedConfig =
+            trimmedDefaultWs === undefined || trimmedDefaultWs === '' || defaultWsIsDefault
+                ? config
+                : { ...config, defaultProjectNumber: undefined }
         return {
-            activeWorkspaceId: 'default',
+            activeWorkspaceId: resolvedDefaultWs,
             activeRepoPath: hasDefaultPath ? defaultPath : undefined,
             activeGithub: hasDefaultPath
                 ? getGitHubIntegration(defaultPath, context.runtime)
@@ -82,7 +85,7 @@ function resolveDefaultBriefingScope(
                   : context.github,
             activeProjectNumber: resourceProjectNumber(
                 { briefingConfig: scopedConfig, ...runtimeProp },
-                'default'
+                resolvedDefaultWs
             ),
         }
     }

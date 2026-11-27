@@ -47,14 +47,12 @@ These prompts are used to initialize sessions, manage entries, and handle core j
 ### `update-entry`
 **Description**: Safely update an existing mid-thread entry or session summary.
 - **Arguments**:
-  - `entry_id` (optional) - Entry ID to inspect and update.
   - `workspace_id` (optional) - Target workspace ID.
   - `project_number` (optional) - Target GitHub project number.
 
 ### `update-team-entry`
 **Description**: Safely update an existing team entry or team session summary.
 - **Arguments**:
-  - `entry_id` (optional) - Team entry ID to inspect and update.
   - `workspace_id` (optional) - Target workspace ID.
   - `project_number` (optional) - Target GitHub project number.
 

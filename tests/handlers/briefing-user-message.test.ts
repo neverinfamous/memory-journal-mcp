@@ -855,8 +855,8 @@ describe('formatUserMessage', () => {
             isReadonly: false,
             toolHints: {
                 link: '',
-                visualize: 'visualize_relationships',
-                getEntry: 'get_entry_by_id',
+                expand: 'visualize_relationships',
+                summary: 'get_entry_by_id',
             },
             graphSummary: {
                 totalRelationships: 1,

@@ -242,13 +242,20 @@ export function getGraphSummaryStats(
     const scopedFilter = isScoped ? ' AND m.workspace_id = ?' : ''
     const peerScope = isScoped ? ' AND p.workspace_id = ?' : ''
     const params: unknown[] = isScoped ? [scopeId, scopeId] : []
+    const relStartFrom = isScoped
+        ? `FROM memory_journal m
+             CROSS JOIN relationships r ON r.from_entry_id = m.id
+             CROSS JOIN memory_journal p ON p.id = r.to_entry_id`
+        : `FROM relationships r
+             CROSS JOIN memory_journal m ON m.id = r.from_entry_id
+             CROSS JOIN memory_journal p ON p.id = r.to_entry_id`
     const relTypeRows = db
         .prepare<unknown[], { relationship_type: string; count: number }>(
             `SELECT r.relationship_type, COUNT(*) as count
-             FROM relationships r
-             CROSS JOIN memory_journal m ON m.id = r.from_entry_id AND m.deleted_at IS NULL${scopedFilter}
-             CROSS JOIN memory_journal p ON p.id = r.to_entry_id AND p.deleted_at IS NULL${peerScope}
-             WHERE r.from_entry_id != r.to_entry_id
+             ${relStartFrom}
+             WHERE m.deleted_at IS NULL${scopedFilter}
+               AND p.deleted_at IS NULL${peerScope}
+               AND r.from_entry_id != r.to_entry_id
              GROUP BY r.relationship_type`
         )
         .all(...params)

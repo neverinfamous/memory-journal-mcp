@@ -130,6 +130,7 @@ describe('buildJournalContext', () => {
 
         expect(result.totalEntries).toBe(0)
         expect(result.latestEntries).toHaveLength(0)
+        expect(db.searchEntries).not.toHaveBeenCalled()
         // lastModified should fall back to current time
         expect(result.lastModified).toBeDefined()
     })
@@ -284,7 +285,9 @@ describe('buildTeamContext', () => {
 
     it('skips importance hydration and caps searchEntries fetch limit when briefingImportanceThreshold is 0', () => {
         const calculateImportance = vi.fn().mockReturnValue({ score: 0.9 })
-        const getImportanceScoresByIds = vi.fn().mockReturnValue(new Map([[1, 0.9]]))
+        const getImportanceScoresByIds = vi.fn().mockReturnValue(
+            new Map([[1, { score: 0.9, breakdown: { significance: 0, relationships: 0, causal: 0, recency: 0 } }]])
+        )
         const db = createMockDb({
             calculateImportance,
             getImportanceScoresByIds,

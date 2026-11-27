@@ -437,6 +437,7 @@ describe('buildGitHubSection', () => {
         const result = await buildGitHubSection(github as never, config as never)
 
         expect(github.getIssues).not.toHaveBeenCalled()
+        expect(github.getLocalGitStatus).toHaveBeenCalledWith({ includeResolvedIssues: false })
         expect(result!.issuesSuppressed).toBe(true)
     })
 
@@ -624,8 +625,10 @@ describe('buildGitHubSection', () => {
                 prCount: 5,
                 prStatusBreakdown: true,
                 copilotReviews: true,
-                workflowCount: 0,
-                workflowStatusBreakdown: false,
+                workflowCount: 3,
+                workflowStatusBreakdown: true,
+                milestoneCount: 3,
+                insights: true,
             }) as never
         )
         expect(result).not.toBeNull()
