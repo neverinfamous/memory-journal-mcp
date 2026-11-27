@@ -88,13 +88,13 @@ describe('formatPrometheusMetrics', () => {
         expect(emptyOutput).not.toContain('mcp_resource_reads_total')
         expect(emptyOutput).not.toContain('mcp_tool_calls_by_name_total')
 
-        metrics.recordResourceRead('memory://agent-context/adamic?session_id=123#anchor')
-        metrics.recordResourceRead('memory://agent-context/adamic?session_id=456')
+        metrics.recordResourceRead('memory://agent-context/sample-repo?session_id=123#anchor')
+        metrics.recordResourceRead('memory://agent-context/sample-repo?session_id=456')
 
         const normalizedOutput = formatPrometheusMetrics(metrics)
         expect(normalizedOutput).not.toContain('session_id=')
         expect(normalizedOutput).toContain(
-            'mcp_resource_reads_total{resource="memory://agent-context/adamic"} 2'
+            'mcp_resource_reads_total{resource="memory://agent-context/sample-repo"} 2'
         )
     })
 })

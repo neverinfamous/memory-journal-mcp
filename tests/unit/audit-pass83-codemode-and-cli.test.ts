@@ -400,9 +400,9 @@ describe('Pass 83 Audit — Code Mode Dispatch, Search, Insights & CLI Hardening
             copyFnSchema: () => undefined,
         })
         const getEntryFn = coreGroup['getEntryById'] as (...args: unknown[]) => Promise<unknown>
-        await getEntryFn(99, { workspace_id: '', workspace: 'adamic', project_number: '', projectNumber: 16 })
+        await getEntryFn(99, { workspace_id: '', workspace: 'sample-repo', project_number: '', projectNumber: 16 })
         expect(teamGetEntryById).toHaveBeenCalledWith(
-            expect.objectContaining({ entry_id: 99, workspace_id: 'adamic', project_number: 16 })
+            expect.objectContaining({ entry_id: 99, workspace_id: 'sample-repo', project_number: 16 })
         )
 
         expect(isProjectStringValue('-5')).toBe(false)

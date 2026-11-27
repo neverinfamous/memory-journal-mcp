@@ -318,7 +318,29 @@ export async function fetchInsights(
                 .then((data) => ({ ok: true as const, data }))
                 .catch((error: unknown) => ({ ok: false as const, error })),
         ])
-        const repoStats = repoStatsResult.ok ? repoStatsResult.data : null
+        if (!repoStatsResult.ok) {
+            logger.debug('Failed to fetch repo stats', {
+                module: 'BRIEFING',
+                operation: 'repoStats',
+                error:
+                    repoStatsResult.error instanceof Error
+                        ? repoStatsResult.error.message
+                        : String(repoStatsResult.error),
+            })
+            if (trafficResult.ok && trafficResult.data) {
+                return {
+                    insights: {
+                        stars: null,
+                        forks: null,
+                        clones14d: trafficResult.data.clones.total,
+                        views14d: trafficResult.data.views.total,
+                    },
+                    degraded: true,
+                }
+            }
+            return { degraded: true }
+        }
+        const repoStats = repoStatsResult.data
         if (!repoStats) return { degraded: true }
 
         const result: NonNullable<BriefingGitHub['insights']> = {

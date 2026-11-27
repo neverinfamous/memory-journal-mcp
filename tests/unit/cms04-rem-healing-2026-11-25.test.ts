@@ -27,7 +27,7 @@ describe('CMS-04 REM Healing (2026-11-25)', () => {
             const getPersonal = convertKeysToSnakeCase(
                 {
                     entry_id: 16118,
-                    workspace_id: 'adamic',
+                    workspace_id: 'sample-repo',
                     source: 'personal',
                     project_number: 16,
                 },

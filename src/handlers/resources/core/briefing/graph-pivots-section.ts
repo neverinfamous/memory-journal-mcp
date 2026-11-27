@@ -197,7 +197,7 @@ export function buildGraphPivots(
 
 /** ` ↔N` for linked entries, ` ⚪` for unlinked; empty when the degree is unknown. */
 export function degreeSuffix(pivots: BriefingGraphPivots | undefined, entryId: number): string {
-    if (!pivots) return ''
+    if (!pivots || !Object.hasOwn(pivots.degrees, entryId)) return ''
     const degree = pivots.degrees[entryId]
     if (degree === undefined) return ''
     return degree > 0 ? ` ↔${String(degree)}` : ' ⚪'

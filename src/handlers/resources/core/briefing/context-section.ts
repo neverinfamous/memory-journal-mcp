@@ -55,7 +55,11 @@ function fetchBriefingSummaries(
     filterImportant: (entries: JournalEntry[]) => JournalEntry[]
 ): JournalEntry[] {
     if ((config.summaryCount ?? 1) <= 0) return []
-    const summaryFetchLimit = Math.max(20, (config.summaryCount ?? 1) * 5)
+    const threshold = config.briefingImportanceThreshold ?? 0.6
+    const summaryFetchLimit =
+        threshold <= 0
+            ? Math.max(config.summaryCount ?? 1, 5)
+            : Math.max(20, (config.summaryCount ?? 1) * 5)
     const rawSummaryEntries = extractEntries(
         context.db.searchEntries('', {
             limit: summaryFetchLimit,

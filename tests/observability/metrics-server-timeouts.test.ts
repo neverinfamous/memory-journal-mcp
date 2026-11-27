@@ -73,7 +73,7 @@ async function httpGetOnce(
 describe('startMetricsServer timeouts & routing', () => {
     it('serves /metrics (200), /health (200), and /invalid (404), then shuts down cleanly', async () => {
         const runtime = new ServerRuntime()
-        runtime.metrics.recordResourceRead('memory://briefing/adamic?pin_session=false')
+        runtime.metrics.recordResourceRead('memory://briefing/sample-repo?pin_session=false')
         const port = await getFreeLoopbackPort()
         const stop = startMetricsServer(runtime, port)
 
@@ -82,7 +82,7 @@ describe('startMetricsServer timeouts & routing', () => {
             expect(metricsRes.status).toBe(200)
             expect(metricsRes.headers['content-type']).toBe('text/plain; version=0.0.4; charset=utf-8')
             expect(metricsRes.body).toContain(
-                'mcp_resource_reads_total{resource="memory://briefing/adamic"} 1'
+                'mcp_resource_reads_total{resource="memory://briefing/sample-repo"} 1'
             )
 
             const invalidRes = await httpGetOnce(port, '/invalid')

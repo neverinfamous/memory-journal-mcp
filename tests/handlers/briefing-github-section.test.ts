@@ -338,6 +338,22 @@ describe('buildGitHubSection', () => {
         expect(result!.insights!.clones14d).toBeUndefined()
     })
 
+    it('should preserve traffic data and degrade gracefully when getRepoStats rejects', async () => {
+        const github = createMockGitHub({
+            getRepoStats: vi.fn().mockRejectedValue(new Error('502 Bad Gateway')),
+        })
+
+        const result = await buildGitHubSection(github as never, defaultConfig() as never)
+
+        expect(result!.insights).toEqual({
+            stars: null,
+            forks: null,
+            clones14d: 500,
+            views14d: 2000,
+        })
+        expect(result!.degraded).toBe(true)
+    })
+
     // ========================================================================
     // Copilot Reviews
     // ========================================================================

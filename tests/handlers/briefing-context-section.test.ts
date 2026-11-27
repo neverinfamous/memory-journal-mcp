@@ -300,6 +300,10 @@ describe('buildTeamContext', () => {
             '',
             expect.objectContaining({ limit: 10, sortBy: 'timestamp' })
         )
+        expect(db.searchEntries).toHaveBeenCalledWith(
+            '',
+            expect.objectContaining({ limit: 5, tags: ['session-summary'], sortBy: 'timestamp' })
+        )
     })
 })
 

@@ -175,8 +175,25 @@ async function collectGitHubBriefingData(
     })
     return {
         ...unpacked,
-        activePr: activePrResult.status === 'fulfilled' ? activePrResult.value : undefined,
+        activePr: extractSettledActivePr(activePrResult, unpacked.degradedReasons),
     }
+}
+
+function extractSettledActivePr(
+    activePrResult: PromiseSettledResult<BriefingGitHub['activePr']>,
+    degradedReasons: string[],
+): BriefingGitHub['activePr'] {
+    if (activePrResult.status === 'fulfilled') return activePrResult.value
+    logger.debug('Failed to fetch active PR context', {
+        module: 'BRIEFING',
+        operation: 'activePr',
+        error:
+            activePrResult.reason instanceof Error
+                ? activePrResult.reason.message
+                : String(activePrResult.reason),
+    })
+    degradedReasons.push('activePr')
+    return undefined
 }
 
 /**
