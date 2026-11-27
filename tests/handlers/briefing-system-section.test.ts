@@ -145,13 +145,17 @@ describe('buildBriefingSystemSummary', () => {
         expect(result.gitHistory).toBeNull()
     })
 
-    it('parseGitCommitLines caps commit subjects at 120 chars and preserves short hashes', () => {
-        const longSubject = `feat: ${'x'.repeat(200)}`
-        const summary = parseGitCommitLines(`abcdef12|${longSubject}|2026-11-22\n12345678|fix: small|2026-11-22`, 5)
+    it('parseGitCommitLines caps commit subjects at word boundaries and supports 2-part and 3-part formats', () => {
+        const longSubject = `feat: ${'word '.repeat(35)}end`
+        const summary = parseGitCommitLines(
+            `abcdef12|${longSubject}|2026-11-22\n12345678|fix: small | pipe subject`,
+            5
+        )
         expect(summary.commits).toHaveLength(2)
         expect(summary.commits[0]?.hash).toBe('abcdef12')
         expect(summary.commits[0]?.message.length).toBeLessThanOrEqual(180)
-        expect(summary.commits[0]?.message).not.toContain('x'.repeat(150))
+        expect(summary.commits[0]?.message).toContain('word…')
         expect(summary.commits[1]?.hash).toBe('12345678')
+        expect(summary.commits[1]?.message).toContain('fix: small | pipe subject')
     })
 })

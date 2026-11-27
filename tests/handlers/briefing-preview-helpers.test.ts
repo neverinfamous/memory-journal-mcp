@@ -13,6 +13,7 @@ import {
 } from '../../src/handlers/resources/core/briefing/preview-helpers.js'
 import { cleanPreview } from '../../src/handlers/resources/core/briefing/context-section.js'
 import {
+    degreeSuffix,
     previewLabel,
     previewLabelText,
 } from '../../src/handlers/resources/core/briefing/graph-pivots-section.js'
@@ -36,7 +37,10 @@ describe('extractPreview', () => {
         expect(cleanPreview('- Tree-shake the bundle', 120)).toBe('Tree-shake the bundle')
         expect(cleanPreview('# Pass 59 Audit', 120)).toBe('Pass 59 Audit')
         expect(cleanPreview('> **Note** 1. text', 120)).toBe('Note 1. text')
-        expect(cleanPreview('1. first\n2. second', 120)).toBe('first second')
+        expect(cleanPreview('1. first\n2. second', 120)).toBe('first; second')
+        expect(cleanPreview('First sentence.\nSecond sentence.', 120)).toBe(
+            'First sentence. Second sentence.'
+        )
         expect(previewLabelText('- Tree-shake the bundle')).toBe('Tree-shake the bundle')
     })
 
@@ -210,10 +214,45 @@ describe('extractPreview firstLineOnly terse heading fallback', () => {
         expect(out).toBe('Performance')
     })
 
+    it('drops unclosed trailing inline backticks when clipping previews', () => {
+        const out = extractPreview(
+            'Updated `very_long_function_name_that_exceeds_clip_limit` in briefing',
+            30
+        )
+        expect((out.match(/`/g) ?? []).length % 2).toBe(0)
+        expect(out.endsWith('…')).toBe(true)
+    })
+
+    it('joins terse multi-word headings (<20 chars) with line 2 in firstLineOnly mode', () => {
+        const out = extractPreview('## Root Cause\n\nConnection pool exhausted under load.', 80, {
+            firstLineOnly: true,
+        })
+        expect(out).toBe('Root Cause — Connection pool exhausted under load.')
+    })
+
     it('keeps a descriptive first line (>=20 chars) without joining line 2 in firstLineOnly mode', () => {
         const out = extractPreview('Implemented recency-weighted pivots\nSecond line details here', 80, {
             firstLineOnly: true,
         })
         expect(out).toBe('Implemented recency-weighted pivots')
+    })
+
+    it('degreeSuffix ignores inherited prototype properties and formats own degrees', () => {
+        const proto = { 999: 4 }
+        const degrees = Object.create(proto) as Record<number, number>
+        degrees[1] = 3
+        degrees[2] = 0
+        const pivots = {
+            windowDays: 14,
+            degrees,
+            commitRefs: {},
+            activeThreads: [],
+            recentEntries: 2,
+            unlinkedEntries: 1,
+        }
+        expect(degreeSuffix(pivots, 1)).toBe(' ↔3')
+        expect(degreeSuffix(pivots, 2)).toBe(' ⚪')
+        expect(degreeSuffix(pivots, 999)).toBe('')
+        expect(degreeSuffix(undefined, 1)).toBe('')
     })
 })

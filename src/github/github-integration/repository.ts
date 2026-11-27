@@ -209,6 +209,8 @@ export class RepositoryManager {
                 modified: trackedChanges.size,
                 untracked: status.not_added?.length ?? 0,
                 isClean: status.isClean(),
+                ...(status.ahead > 0 ? { ahead: status.ahead } : {}),
+                ...(status.behind > 0 ? { behind: status.behind } : {}),
                 resolvedIssues,
             }
         } catch (error) {

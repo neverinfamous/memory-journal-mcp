@@ -165,12 +165,7 @@ function logSettledRejection(operation: string, settled: PromiseSettledResult<un
     })
 }
 
-export async function fetchIssuesAndPrs(
-    github: GitHubIntegration,
-    owner: string,
-    repo: string,
-    config: BriefingConfig
-): Promise<{
+export interface IssuesAndPrsResult {
     openIssues: number
     openPRs: number
     openIssueList?: { number: number; title: string }[] | undefined
@@ -185,7 +180,14 @@ export async function fetchIssuesAndPrs(
           }[]
         | undefined
     degraded?: boolean | undefined
-}> {
+}
+
+export async function fetchIssuesAndPrs(
+    github: GitHubIntegration,
+    owner: string,
+    repo: string,
+    config: BriefingConfig
+): Promise<IssuesAndPrsResult> {
     const includeIssues = config.issueCount > 0
     const includePrs = config.prCount > 0 || config.prStatusBreakdown
     if (!includeIssues && !includePrs) {
@@ -327,6 +329,9 @@ export async function fetchInsights(
                         ? repoStatsResult.error.message
                         : String(repoStatsResult.error),
             })
+        }
+        const repoStats = repoStatsResult.ok ? repoStatsResult.data : null
+        if (!repoStats) {
             if (trafficResult.ok && trafficResult.data) {
                 return {
                     insights: {
@@ -340,8 +345,6 @@ export async function fetchInsights(
             }
             return { degraded: true }
         }
-        const repoStats = repoStatsResult.data
-        if (!repoStats) return { degraded: true }
 
         const result: NonNullable<BriefingGitHub['insights']> = {
             stars: repoStats.stars ?? null,
@@ -393,6 +396,25 @@ function aggregateCopilotReviewSummaries(
     return { reviewed, approved, changesRequested, totalComments }
 }
 
+export type CopilotSummaryLoader = (
+    prNumber: number
+) => Promise<{ state: string; commentCount: number }>
+
+export function createCopilotSummaryLoader(
+    github: GitHubIntegration,
+    owner: string,
+    repo: string
+): CopilotSummaryLoader {
+    const inFlight = new Map<number, Promise<{ state: string; commentCount: number }>>()
+    return (prNumber: number) => {
+        const existing = inFlight.get(prNumber)
+        if (existing !== undefined) return existing
+        const req = github.getCopilotReviewSummary(owner, repo, prNumber)
+        inFlight.set(prNumber, req)
+        return req
+    }
+}
+
 export async function fetchCopilotReviews(
     github: GitHubIntegration,
     owner: string,
@@ -406,7 +428,8 @@ export async function fetchCopilotReviews(
               headRef?: string | undefined
           }[]
         | undefined
-    >
+    >,
+    loadCopilotSummary?: CopilotSummaryLoader
 ): Promise<
     { reviews?: BriefingGitHub['copilotReviews'] | undefined; degraded?: boolean | undefined } | undefined
 > {
@@ -416,8 +439,9 @@ export async function fetchCopilotReviews(
                 ? await prefetchedPrsPromise.catch(() => undefined)
                 : undefined
         const recentPrs = prefetchedPrs ?? (await github.getPullRequests(owner, repo, 'all', 10))
+        const loader = loadCopilotSummary ?? createCopilotSummaryLoader(github, owner, repo)
         const settled = await Promise.allSettled(
-            recentPrs.slice(0, 5).map((pr) => github.getCopilotReviewSummary(owner, repo, pr.number))
+            recentPrs.slice(0, 5).map((pr) => loader(pr.number))
         )
         for (const outcome of settled) logSettledRejection('copilot-review-pr', outcome)
         const summaries = settled.flatMap((s) => (s.status === 'fulfilled' ? [s.value] : []))

@@ -8,25 +8,10 @@ import type { BriefingConfig } from '../../shared.js'
 import { sliceUntrustedInline } from '../../shared.js'
 import { sanitizeErrorMessageForResponse } from '../../../../utils/error-helpers.js'
 import { logger } from '../../../../utils/logger.js'
-import type { CiResult } from './github-repo-and-kanban.js'
+import type { CiResult, CopilotSummaryLoader, IssuesAndPrsResult } from './github-repo-and-kanban.js'
 import type { BriefingGitHub } from './github-section.js'
 
-interface IssuesAndPrs {
-    openIssues: number
-    openPRs: number
-    openIssueList?: { number: number; title: string }[] | undefined
-    openPrList?: { number: number; title: string; state: string }[] | undefined
-    allPrs?:
-        | {
-              number: number
-              title: string
-              url: string
-              state: string
-              headRef?: string | undefined
-          }[]
-        | undefined
-    degraded?: boolean | undefined
-}
+type IssuesAndPrs = IssuesAndPrsResult
 
 interface MilestonesData {
     items: { title: string; progress: string; dueOn: string | null }[]
@@ -183,6 +168,7 @@ export async function loadActivePr(
         includeCopilot?: boolean
         includeCi?: boolean
         prefetchedRuns?: CiResult['runs']
+        loadCopilotSummary?: CopilotSummaryLoader
     },
 ): Promise<BriefingGitHub['activePr']> {
     const activePrData =
@@ -195,7 +181,13 @@ export async function loadActivePr(
     const includeCi = options?.includeCi ?? true
     const [review, ciStatus] = await Promise.all([
         includeCopilot
-            ? readReviewSummary(github, owner, repo, activePrData.number)
+            ? readReviewSummary(
+                  github,
+                  owner,
+                  repo,
+                  activePrData.number,
+                  options?.loadCopilotSummary,
+              )
             : Promise.resolve({ reviewStatus: undefined, commentCount: 0 }),
         includeCi
             ? readPullRequestCi(
@@ -225,9 +217,12 @@ async function readReviewSummary(
     owner: string,
     repo: string,
     prNumber: number,
+    loadCopilotSummary?: CopilotSummaryLoader,
 ): Promise<{ reviewStatus: string | undefined; commentCount: number }> {
     try {
-        const reviewSummary = await github.getCopilotReviewSummary(owner, repo, prNumber)
+        const reviewSummary = loadCopilotSummary
+            ? await loadCopilotSummary(prNumber)
+            : await github.getCopilotReviewSummary(owner, repo, prNumber)
         if (reviewSummary.state !== 'none') {
             return { reviewStatus: reviewSummary.state, commentCount: reviewSummary.commentCount }
         }

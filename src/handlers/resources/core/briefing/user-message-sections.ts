@@ -123,18 +123,28 @@ function formatWorkflowCounts(
 
 export function buildGithubParts(opts: BriefingUserMessageOptions, ciDisplay: string): string[] {
     const suppressCi = opts.ciSuppressed === true || opts.github?.ciSuppressed === true
-    const githubParts = [
-        `**${escapeCell(fenceNonCanonicalRefOrKey(opts.repoName))}**`,
-        escapeCell(fenceNonCanonicalRefOrKey(opts.branchName)),
-        ...(suppressCi ? [] : [escapeCell(ciDisplay)]),
-    ]
     const local = opts.github?.localGitStatus
-    if (
-        local &&
-        !local.isClean &&
+    const localHealthy =
+        local !== undefined &&
         (local.error === undefined || local.error === '') &&
         local.degraded !== true
-    ) {
+    const syncParts: string[] = []
+    if (localHealthy && local.ahead !== undefined && local.ahead > 0) {
+        syncParts.push(`↑${String(local.ahead)}`)
+    }
+    if (localHealthy && local.behind !== undefined && local.behind > 0) {
+        syncParts.push(`↓${String(local.behind)}`)
+    }
+    const branchLabel =
+        syncParts.length > 0
+            ? `${escapeCell(fenceNonCanonicalRefOrKey(opts.branchName))} (${syncParts.join(' ')})`
+            : escapeCell(fenceNonCanonicalRefOrKey(opts.branchName))
+    const githubParts = [
+        `**${escapeCell(fenceNonCanonicalRefOrKey(opts.repoName))}**`,
+        branchLabel,
+        ...(suppressCi ? [] : [escapeCell(ciDisplay)]),
+    ]
+    if (localHealthy && !local.isClean) {
         githubParts.push(`Dirty (${String(local.modified)}M, ${String(local.untracked)}U)`)
     }
     return githubParts
@@ -294,7 +304,10 @@ function appendRepoInsights(github: BriefingGitHub | null, insightsLines: string
         if (github.insights.clones14d !== undefined) parts.push(`📦 ${String(github.insights.clones14d)}`)
         if (github.insights.views14d !== undefined) parts.push(`👁️ ${String(github.insights.views14d)}`)
         if (parts.length > 0) {
-            const trafficNote = github.insights.clones14d !== undefined ? ' (14d)' : ''
+            const trafficNote =
+                github.insights.clones14d !== undefined || github.insights.views14d !== undefined
+                    ? ' (14d)'
+                    : ''
             insightsLines.push(`${parts.join(' · ')}${trafficNote}`)
         }
     }
@@ -343,9 +356,15 @@ export function buildGitHistoryLines(opts: BriefingUserMessageOptions): string[]
     return gitHistoryLines
 }
 
+function hasConventionalTypePrefix(message: string, type: string): boolean {
+    const lower = message.trimStart().toLowerCase()
+    const t = type.toLowerCase()
+    return lower.startsWith(`${t}(`) || lower.startsWith(`${t}:`) || lower.startsWith(`${t}!:`)
+}
+
 function formatCommitLine(c: GitHistorySummary['commits'][number], entryRef?: number): string {
     const metaParts: string[] = []
-    if (c.type) metaParts.push(c.type)
+    if (c.type && !hasConventionalTypePrefix(c.message, c.type)) metaParts.push(c.type)
     if (c.size) metaParts.push(c.size)
     if (c.significance !== undefined) metaParts.push(`Sig:${c.significance}`)
     if (c.confidence !== undefined) metaParts.push(`Conf:${c.confidence}`)

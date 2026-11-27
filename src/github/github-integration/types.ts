@@ -51,6 +51,8 @@ export interface LocalGitStatus {
     modified: number
     untracked: number
     isClean: boolean
+    ahead?: number
+    behind?: number
     resolvedIssues?: number[]
     error?: string
 }

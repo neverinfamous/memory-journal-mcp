@@ -25,7 +25,7 @@ export const GRAPH_PIVOT_WINDOW_DAYS = 14
 /** Maximum active threads rendered in the Graph row. */
 const ACTIVE_THREAD_LIMIT = 3
 /** Preview length for active-thread labels. */
-const THREAD_PREVIEW_LENGTH = 40
+const THREAD_PREVIEW_LENGTH = 60
 
 export interface BriefingActiveThread {
     id: number
@@ -164,7 +164,17 @@ export function buildGraphPivots(
     let activeThreads: BriefingActiveThread[] = []
     let threadsOk = false
     try {
-        activeThreads = db.getActiveThreads(since, ACTIVE_THREAD_LIMIT, ws).map((t) => ({
+        const shownIds = new Set(entryIds)
+        const rawThreads = db.getActiveThreads(since, ACTIVE_THREAD_LIMIT + shownIds.size, ws)
+        const distinct = rawThreads.filter((t) => !shownIds.has(t.entryId))
+        const selected =
+            distinct.length >= ACTIVE_THREAD_LIMIT
+                ? distinct.slice(0, ACTIVE_THREAD_LIMIT)
+                : [...distinct, ...rawThreads.filter((t) => shownIds.has(t.entryId))].slice(
+                      0,
+                      ACTIVE_THREAD_LIMIT
+                  )
+        activeThreads = selected.map((t) => ({
             id: t.entryId,
             type: t.entryType,
             preview: previewLabel(t.content),

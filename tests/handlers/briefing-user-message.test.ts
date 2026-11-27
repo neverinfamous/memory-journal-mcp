@@ -300,6 +300,26 @@ describe('formatUserMessage', () => {
         expect(result).not.toContain('**Insights**')
     })
 
+    it('should include (14d) suffix when only views14d is present without stars/forks/clones', () => {
+        const result = formatUserMessage({
+            ...baseOpts(),
+            github: {
+                repo: 'neverinfamous/memory-journal-mcp',
+                branch: 'main',
+                ci: 'passing',
+                openIssues: 0,
+                openPRs: 0,
+                milestones: [],
+                insights: { stars: null, forks: null, views14d: 321 },
+            },
+        })
+
+        expect(result).toContain('**Insights**')
+        expect(result).toContain('👁️ 321 (14d)')
+        expect(result).not.toContain('⭐')
+        expect(result).not.toContain('null')
+    })
+
     // ========================================================================
     // Copilot Reviews
     // ========================================================================
@@ -400,7 +420,7 @@ describe('formatUserMessage', () => {
         expect(result).not.toContain('⚠️')
     })
 
-    it('should surface dirty localGitStatus in GitHub row when worktree is not clean', () => {
+    it('should surface dirty localGitStatus and ahead/behind counts in GitHub row', () => {
         const result = formatUserMessage({
             ...baseOpts(),
             github: {
@@ -414,12 +434,31 @@ describe('formatUserMessage', () => {
                     modified: 3,
                     untracked: 2,
                     isClean: false,
+                    ahead: 2,
+                    behind: 1,
                     degraded: false,
                 },
             },
         })
 
+        expect(result).toContain('main (↑2 ↓1)')
         expect(result).toContain('Dirty (3M, 2U)')
+    })
+
+    it('omits redundant [type] badge when commit message already starts with conventional prefix', () => {
+        const result = formatUserMessage({
+            ...baseOpts(),
+            gitHistory: {
+                commits: [
+                    { hash: 'abc12345', type: 'fix', message: 'fix(briefing): tighten bound' },
+                    { hash: 'def67890', type: 'feat', message: 'Add new feature without prefix' },
+                ],
+            },
+        })
+
+        expect(result).toContain('abc12345 fix(briefing): tighten bound')
+        expect(result).not.toContain('[fix]')
+        expect(result).toContain('def67890 [feat] Add new feature without prefix')
     })
 
     it('should omit git history when not provided', () => {

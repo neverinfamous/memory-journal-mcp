@@ -315,14 +315,31 @@ describe('buildGitHubSection', () => {
         expect(result!.insights!.views14d).toBe(2000)
     })
 
-    it('should handle missing repo stats gracefully', async () => {
+    it('should handle missing repo stats and traffic gracefully', async () => {
+        const github = createMockGitHub({
+            getRepoStats: vi.fn().mockResolvedValue(null),
+            getTrafficData: vi.fn().mockResolvedValue(null),
+        })
+
+        const result = await buildGitHubSection(github as never, defaultConfig() as never)
+
+        expect(result!.insights).toBeUndefined()
+    })
+
+    it('should preserve traffic data when getRepoStats resolves to null', async () => {
         const github = createMockGitHub({
             getRepoStats: vi.fn().mockResolvedValue(null),
         })
 
         const result = await buildGitHubSection(github as never, defaultConfig() as never)
 
-        expect(result!.insights).toBeUndefined()
+        expect(result!.insights).toEqual({
+            stars: null,
+            forks: null,
+            clones14d: 500,
+            views14d: 2000,
+        })
+        expect(result!.degraded).toBe(true)
     })
 
     it('should handle traffic data error gracefully', async () => {
@@ -492,6 +509,42 @@ describe('buildGitHubSection', () => {
         expect(result!.milestones).toEqual([])
     })
 
+    it('deduplicates cold-cache getCopilotReviewSummary calls when activePr is in top recent PRs', async () => {
+        const getCopilotReviewSummary = vi.fn().mockResolvedValue({
+            state: 'approved',
+            commentCount: 1,
+        })
+        const github = createMockGitHub({
+            getLocalGitStatus: vi.fn().mockResolvedValue({
+                modified: 0,
+                untracked: 0,
+                isClean: true,
+                branch: 'feat/shared-pr',
+            }),
+            getPullRequests: vi.fn().mockResolvedValue([
+                {
+                    number: 88,
+                    title: 'Shared PR',
+                    url: 'https://github.com/o/r/pull/88',
+                    state: 'OPEN',
+                    headRef: 'feat/shared-pr',
+                },
+            ]),
+            getCopilotReviewSummary,
+        })
+        const config = defaultConfig({
+            prCount: 5,
+            prStatusBreakdown: true,
+            copilotReviews: true,
+        })
+
+        const result = await buildGitHubSection(github as never, config as never)
+
+        expect(result!.activePr?.number).toBe(88)
+        expect(result!.copilotReviews?.approved).toBe(1)
+        expect(getCopilotReviewSummary).toHaveBeenCalledTimes(1)
+    })
+
     it('keeps the PRs row when only the issues fetch fails', async () => {
         const github = createMockGitHub({
             getIssues: vi.fn().mockRejectedValue(new Error('issues 502')),
@@ -501,6 +554,33 @@ describe('buildGitHubSection', () => {
         expect(result!.openIssues).toBe(0)
         expect(result!.openPRs).toBe(1)
         expect(result!.openPrList?.[0]?.number).toBe(10)
+    })
+
+    it('marks degraded when activePr resolution rejects unexpectedly', async () => {
+        const github = createMockGitHub({
+            getLocalGitStatus: vi.fn().mockResolvedValue({
+                modified: 0,
+                untracked: 0,
+                isClean: true,
+                branch: 'feat/bad-pr',
+            }),
+            getPullRequests: vi.fn().mockResolvedValue([
+                {
+                    number: 91,
+                    get title(): string {
+                        throw new Error('corrupt PR title')
+                    },
+                    url: 'https://github.com/o/r/pull/91',
+                    state: 'OPEN',
+                    headRef: 'feat/bad-pr',
+                },
+            ]),
+        })
+
+        const result = await buildGitHubSection(github as never, defaultConfig({ prCount: 5 }) as never)
+
+        expect(result!.activePr).toBeUndefined()
+        expect(result!.degraded).toBe(true)
     })
 
     // ========================================================================

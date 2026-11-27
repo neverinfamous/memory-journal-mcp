@@ -16,6 +16,7 @@ import {
     fetchMilestones,
     fetchInsights,
     fetchCopilotReviews,
+    createCopilotSummaryLoader,
 } from './github-repo-and-kanban.js'
 import {
     assembleBriefingGitHub,
@@ -76,6 +77,8 @@ export interface BriefingGitHub {
               modified: number
               untracked: number
               isClean: boolean
+              ahead?: number | undefined
+              behind?: number | undefined
               error?: string | undefined
               degraded?: boolean | undefined
           }
@@ -119,6 +122,7 @@ async function collectGitHubBriefingData(
     )
     const includePrs = config.prCount > 0 || config.prStatusBreakdown
     const includeCi = config.workflowCount > 0 || config.workflowStatusBreakdown
+    const loadCopilotSummary = createCopilotSummaryLoader(repoGithub, owner, repo)
     const activePrPromise: Promise<BriefingGitHub['activePr']> = includePrs
         ? Promise.allSettled([issuesAndPrsPromise, localGitStatusPromise, ciStatusPromise]).then(
               ([ipRes, gitRes, ciRes]) => {
@@ -131,6 +135,7 @@ async function collectGitHubBriefingData(
                   return loadActivePr(repoGithub, owner, repo, allPrs, localBranch, {
                       includeCopilot: config.copilotReviews,
                       includeCi,
+                      loadCopilotSummary,
                       ...(prefetchedRuns !== undefined ? { prefetchedRuns } : {}),
                   })
               }
@@ -159,7 +164,8 @@ async function collectGitHubBriefingData(
                   repo,
                   config.prStatusBreakdown
                       ? issuesAndPrsPromise.then((res) => res.allPrs)
-                      : undefined
+                      : undefined,
+                  loadCopilotSummary
               )
             : Promise.resolve(undefined),
         localGitStatusPromise,

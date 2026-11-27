@@ -18,6 +18,7 @@ import { fenceNonCanonicalRefOrKey } from '../../../../utils/security-utils.js'
 import { isRecord } from '../../../../utils/type-guards.js'
 import { sliceUntrustedInline } from '../../fencing-helpers.js'
 import { getSanitizedGitEnv } from '../../../tools/git-workdir.js'
+import { clipPreview } from './preview-helpers.js'
 import type { GitHistorySummary } from './system-section.js'
 
 const MAX_COMMIT_SUBJECT_LEN = 120
@@ -63,10 +64,12 @@ export function parseGitCommitLines(out: string, commitCount: number): GitHistor
     const commits: GitHistorySummary['commits'] = lines.map((line) => {
         const parts = line.split('|')
         const hash = fenceNonCanonicalRefOrKey((parts[0] ?? '').trim())
-        const subject =
-            parts.length >= 3
-                ? parts.slice(1, -1).join('|').trim()
-                : (parts[1] ?? '').trim()
+        const lastPart = (parts[parts.length - 1] ?? '').trim()
+        const hasTrailingDate =
+            parts.length >= 3 && /(?:ago|\d{4}-\d{2}-\d{2})$/i.test(lastPart)
+        const subject = hasTrailingDate
+            ? parts.slice(1, -1).join('|').trim()
+            : parts.slice(1).join('|').trim()
         const typeMatch = /^([a-zA-Z]+)(?:\([^)]+\))?(!)?:/i.exec(subject)
         const commitType = typeMatch?.[1]?.toLowerCase()
         const isBreaking = Boolean(typeMatch?.[2])
@@ -79,7 +82,10 @@ export function parseGitCommitLines(out: string, commitCount: number): GitHistor
             hash,
             ...(commitType !== undefined ? { type: commitType } : {}),
             isBreaking,
-            message: sliceUntrustedInline(subject, MAX_COMMIT_SUBJECT_LEN, '…'),
+            message: sliceUntrustedInline(
+                clipPreview(subject, MAX_COMMIT_SUBJECT_LEN),
+                MAX_COMMIT_SUBJECT_LEN + 1
+            ),
         }
     })
 
@@ -127,7 +133,7 @@ export async function fetchGitHistoryFromRepoAsync(
     const fetchLimit = Math.max(1, commitCount)
     const { stdout } = await execFileAsync(
         'git',
-        ['log', '-n', String(fetchLimit), '--abbrev=8', '--format=%h|%s|%cr'],
+        ['log', '-n', String(fetchLimit), '--abbrev=8', '--format=%h|%s'],
         {
             cwd: root,
             encoding: 'utf-8',

@@ -698,4 +698,35 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
             expect(parsed['Workspace ID']).toBe(scalarRepo)
         }
     })
+
+    it('prefers active threads not already listed in Latest/Summary entryIds', async () => {
+        const hubInLatest = await seedEntry('Already shown in latest')
+        const otherHub1 = await seedEntry('Distinct active thread one')
+        const otherHub2 = await seedEntry('Distinct active thread two')
+        const otherHub3 = await seedEntry('Distinct active thread three')
+        const peer = await seedEntry('Peer node linking threads')
+
+        // Give hubInLatest more inbound links than other hubs, yet pass it in entryIds
+        const extraPeer1 = await seedEntry('Extra peer 1')
+        const extraPeer2 = await seedEntry('Extra peer 2')
+        db.linkEntries(peer, hubInLatest, 'references', undefined, 'test-ws')
+        db.linkEntries(extraPeer1, hubInLatest, 'references', undefined, 'test-ws')
+        db.linkEntries(extraPeer2, hubInLatest, 'references', undefined, 'test-ws')
+        db.linkEntries(peer, otherHub1, 'references', undefined, 'test-ws')
+        db.linkEntries(extraPeer1, otherHub1, 'references', undefined, 'test-ws')
+        db.linkEntries(peer, otherHub2, 'references', undefined, 'test-ws')
+        db.linkEntries(extraPeer1, otherHub2, 'references', undefined, 'test-ws')
+        db.linkEntries(peer, otherHub3, 'references', undefined, 'test-ws')
+        db.linkEntries(extraPeer1, otherHub3, 'references', undefined, 'test-ws')
+
+        const { buildGraphPivots } = await import(
+            '../../src/handlers/resources/core/briefing/graph-pivots-section.js'
+        )
+        const pivots = buildGraphPivots({ db } as never, 'test-ws', [hubInLatest], [])
+        expect(pivots).toBeDefined()
+        const threadIds = pivots!.activeThreads.map((t) => t.id)
+        expect(threadIds).toHaveLength(3)
+        expect(threadIds).not.toContain(hubInLatest)
+        expect(threadIds).toEqual(expect.arrayContaining([otherHub1, otherHub2, otherHub3]))
+    })
 })

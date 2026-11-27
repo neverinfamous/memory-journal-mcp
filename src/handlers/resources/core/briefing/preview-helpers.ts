@@ -180,18 +180,43 @@ function findSentenceBoundary(probe: string, minLen: number): string | null {
     return null
 }
 
+/** Trailing punctuation that already separates clauses when joining multi-line previews. */
+const CLAUSE_END_PUNCT_RE = /[.!?;:–—]$/
+
+function joinPreviewLines(lines: readonly string[]): string {
+    let out = lines[0] ?? ''
+    for (let i = 1; i < lines.length; i++) {
+        const next = lines[i] ?? ''
+        out += CLAUSE_END_PUNCT_RE.test(out) ? ` ${next}` : `; ${next}`
+    }
+    return out
+}
+
+/** Drop an unclosed trailing inline backtick span so GFM table cells never bleed across ` ¦ `. */
+function balanceTrailingBackticks(text: string): string {
+    let ticks = 0
+    for (let i = 0; i < text.length; i++) {
+        if (text.charCodeAt(i) === 96) ticks++
+    }
+    if (ticks % 2 === 0) return text
+    const lastTick = text.lastIndexOf('`')
+    const trimmed = lastTick > 0 ? text.slice(0, lastTick).trimEnd() : ''
+    return trimmed.length > 0 ? trimmed : text.replace(/`/g, '')
+}
+
 /** Clip to `length`, preferring a sentence boundary, then a word boundary. */
 export function clipPreview(text: string, length: number): string {
     if (text.length <= length) return text
     // [INVARIANT] Probe one char past the cut so `commit.ts` is not mistaken for a sentence end.
     const probe = text.slice(0, length + 1)
     const sentence = findSentenceBoundary(probe, Math.floor(length * 0.4) + 1)
-    if (sentence !== null) return sentence
+    if (sentence !== null) return balanceTrailingBackticks(sentence)
     const cut = safeSliceEnd(text, length)
     const truncated = text.slice(0, cut)
     const lastSpace = truncated.lastIndexOf(' ')
     const boundary = lastSpace > length * 0.6 ? lastSpace : cut
-    return `${text.slice(0, safeSliceEnd(text, boundary)).trimEnd()}…`
+    const balanced = balanceTrailingBackticks(text.slice(0, safeSliceEnd(text, boundary)).trimEnd())
+    return `${balanced}…`
 }
 
 /** Threshold below which a terse first line joins the next line in `firstLineOnly` mode. */
@@ -199,8 +224,8 @@ const TERSE_FIRST_LINE_MAX = 20
 
 /**
  * Unfenced preview text. `firstLineOnly` returns the first meaningful line (labels),
- * joining the second line with ` — ` when the first line is a single-word terse heading (`< 20` chars);
- * otherwise meaningful lines are joined with spaces (Journal rows).
+ * joining the second line with ` — ` when the first line is a terse heading (`< 20` chars, no sentence end);
+ * otherwise meaningful lines are joined cleanly (` ` after punctuation, `; ` between clauses/bullets).
  */
 export function extractPreview(
     content: string | null | undefined,
@@ -214,11 +239,14 @@ export function extractPreview(
         const first = lines[0] ?? ''
         const second = lines[1]
         text =
-            !/\s/.test(first) && first.length < TERSE_FIRST_LINE_MAX && second !== undefined
+            first.length < TERSE_FIRST_LINE_MAX &&
+            !/[.!?]$/.test(first) &&
+            second !== undefined &&
+            second.length >= 4
                 ? `${first} — ${second}`
                 : first
     } else {
-        text = lines.join(' ')
+        text = joinPreviewLines(lines)
     }
     return clipPreview(text, length)
 }
