@@ -1981,6 +1981,9 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         expect(extractPreview('Updated **auth** in (**note**) and `**code**`', 120)).toBe(
             'Updated auth in (note) and `**code**`'
         )
+        expect(extractPreview('**Why narrow SQLite stats (`getGraphSummaryStats`)**: fast', 120)).toBe(
+            'Why narrow SQLite stats (`getGraphSummaryStats`): fast'
+        )
 
         // 5. parseTestHealth does not misclassify E2E%20Tests-N_passed as unitTests
         const { parseTestHealth } = await import(

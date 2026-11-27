@@ -116,10 +116,8 @@ const PAIRED_BOLD_RE =
     /(?<![A-Za-z0-9/\\)])\*\*(?!\s|[/\\])([^*\r\n]+?)(?<!\s|[/\\])\*\*(?![A-Za-z0-9/\\(])/g
 const SESSION_SUMMARY_PREFIX_RE = /^Session Summary:\s*/i
 
-function stripBoldOutsideBackticks(text: string): string {
-    if (!text.includes('**')) return text
-    if (!text.includes('`')) return text.replace(PAIRED_BOLD_RE, '$1')
-    let out = ''
+function maskBacktickSpans(text: string): string {
+    let masked = ''
     let i = 0
     let segStart = 0
     while (i < text.length) {
@@ -141,13 +139,28 @@ function stripBoldOutsideBackticks(text: string): string {
             i += run
             continue
         }
-        out += text.slice(segStart, i).replace(PAIRED_BOLD_RE, '$1')
-        out += text.slice(i, closeEnd)
+        masked += text.slice(segStart, i) + '\0'.repeat(closeEnd - i)
         i = closeEnd
         segStart = i
     }
-    out += text.slice(segStart).replace(PAIRED_BOLD_RE, '$1')
-    return out
+    return segStart === 0 ? text : masked + text.slice(segStart)
+}
+
+function stripBoldOutsideBackticks(text: string): string {
+    if (!text.includes('**')) return text
+    if (!text.includes('`')) return text.replace(PAIRED_BOLD_RE, '$1')
+    const masked = maskBacktickSpans(text)
+    let out = ''
+    let cursor = 0
+    PAIRED_BOLD_RE.lastIndex = 0
+    let match: RegExpExecArray | null
+    while ((match = PAIRED_BOLD_RE.exec(masked)) !== null) {
+        const start = match.index
+        const end = start + match[0].length
+        out += text.slice(cursor, start) + text.slice(start + 2, end - 2)
+        cursor = end
+    }
+    return cursor === 0 ? text : out + text.slice(cursor)
 }
 
 function stripBoldAndSummaryPrefix(stripped: string): string {
