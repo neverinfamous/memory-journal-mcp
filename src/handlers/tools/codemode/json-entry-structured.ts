@@ -182,6 +182,8 @@ function recoverNamedToolCall(target: Record<string, unknown>, original: Record<
     copyDefined(target, explicitParams !== undefined)
     if (explicitParams !== undefined) {
         for (const [k, v] of Object.entries(explicitParams)) {
+            const norm = k.replace(/_/g, '').toLowerCase()
+            if (norm === 'readonly' || norm === 'dryrun' || norm === 'usetestdb') continue
             if (v !== undefined) toolParams[k] = v
         }
     }
@@ -201,7 +203,9 @@ function recoverNamedToolCall(target: Record<string, unknown>, original: Record<
     if (explicitParams !== undefined) {
         preserveUnregisteredNamedRepo(toolParams, explicitParams, target, original)
     }
-    if (hasUseTestDbFlag(target, original)) toolParams['use_test_db'] = true
+    if (resolveNestedControlFlags(original, target, explicitParams).useTestDb) {
+        toolParams['use_test_db'] = true
+    }
     const cleanTool = toolName.replace(/^mj[._]/, '')
     return `return await (mj.${cleanTool} || mj.core.${cleanTool})(${JSON.stringify(toolParams)});`
 }

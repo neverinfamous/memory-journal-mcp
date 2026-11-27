@@ -278,6 +278,26 @@ function normalizeAutoRouteArg(
     }
 }
 
+function extractAutoRouteUseTestDb(normalized: Record<string, unknown>): boolean | undefined {
+    const scan = (rec: Record<string, unknown>): boolean | undefined => {
+        for (const [k, v] of Object.entries(rec)) {
+            if (k.replace(/_/g, '').toLowerCase() === 'usetestdb' && typeof v === 'boolean') {
+                return v
+            }
+        }
+        return undefined
+    }
+    const top = scan(normalized)
+    if (top !== undefined) return top
+    let cur: unknown = normalized['filter']
+    for (let depth = 0; depth < 5 && isRecord(cur); depth++) {
+        const nested = scan(cur)
+        if (nested !== undefined) return nested
+        cur = cur['filter']
+    }
+    return undefined
+}
+
 function wrapTeamAutoRoute(opts: TeamAutoRouteOptions): void {
     const primaryFn = opts.primaryGroup[opts.primaryMethod]
     const teamFn = opts.teamFn
@@ -296,10 +316,10 @@ function wrapTeamAutoRoute(opts: TeamAutoRouteOptions): void {
             typeof res['suggestion'] === 'string' &&
             res['suggestion'].includes(opts.suggestionHint)
         ) {
-            const rawUseTestDb = normalized['use_test_db'] ?? normalized['useTestDb']
+            const rawUseTestDb = extractAutoRouteUseTestDb(normalized)
             const teamRes = await teamFn({
                 ...opts.buildTeamArgs(normalized),
-                ...(typeof rawUseTestDb === 'boolean' ? { use_test_db: rawUseTestDb } : {}),
+                ...(rawUseTestDb !== undefined ? { use_test_db: rawUseTestDb } : {}),
             })
             if (isRecord(teamRes) && teamRes['success'] !== false) {
                 return { ...teamRes, _healed: { routedTo: 'team' } }

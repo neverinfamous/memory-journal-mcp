@@ -143,14 +143,16 @@ function normalizeBatchDeleteArgs(
         args = [{ entry_ids: multiCoerced }]
     } else if (args.length === 1 && isRecord(args[0])) {
         const obj = alreadyCloned ? args[0] : { ...args[0] }
-        if (!('entry_ids' in obj)) {
-            const aliasKey = BATCH_DELETE_ID_ALIASES.find((k) => k in obj)
+        if (obj['entry_ids'] === undefined) {
+            const aliasKey = BATCH_DELETE_ID_ALIASES.find((k) => obj[k] !== undefined)
             if (aliasKey === undefined) {
                 return batchValidationError(`${methodName} requires an 'entry_ids' array.`, 'Provide { entry_ids: [...] } as the argument')
             }
             const raw = obj[aliasKey]
             obj['entry_ids'] = Array.isArray(raw) ? raw : [raw]
-            Reflect.deleteProperty(obj, aliasKey)
+            for (const k of BATCH_DELETE_ID_ALIASES) {
+                if (k === aliasKey || obj[k] === undefined) Reflect.deleteProperty(obj, k)
+            }
         }
         if (Array.isArray(obj['entry_ids'])) {
             obj['entry_ids'] = (obj['entry_ids'] as unknown[]).map(

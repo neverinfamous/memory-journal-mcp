@@ -102,7 +102,7 @@ function resolveRequestedProjectUris(
             continue
         }
 
-        if (/^#?[1-9]\d{0,9}$/.test(requested)) {
+        if (/^#?[1-9]\d*$/.test(requested)) {
             const digits = requested.startsWith('#') ? requested.slice(1) : requested
             const requestedNumber = parseCanonicalPositiveInt(digits)
             if (requestedNumber === undefined) {

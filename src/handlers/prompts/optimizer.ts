@@ -9,7 +9,7 @@ import { ICON_PROMPT } from '../../constants/icons.js'
 import type { InternalPromptDef } from './index.js'
 import type { BriefingConfig } from '../resources/shared.js'
 import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
-import { exactRegistryKey, uniqueWorkspaceForProject } from '../../utils/write-scope.js'
+import { exactRegistryKey, isForbiddenProjectKey, uniqueWorkspaceForProject } from '../../utils/write-scope.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { sanitizePromptTarget } from './adversarial-helpers.js'
 import { markUntrustedContent } from '../../utils/security-utils.js'
@@ -61,6 +61,9 @@ function resolveOptimizeTargetScope(
         return { workspaceId: '*' }
     }
     const trimmedTarget = targetProject.trim()
+    if (trimmedTarget !== '*' && isForbiddenProjectKey(trimmedTarget)) {
+        throw new ValidationError(`Invalid project '${targetProject}'.`)
+    }
     const matchedKey = exactRegistryKey(trimmedTarget, registry)
     if (matchedKey !== undefined) {
         const matchedNum = registry?.[matchedKey]?.project_number
@@ -78,7 +81,7 @@ function resolveOptimizeTargetScope(
             )
         }
         const uniqueWorkspace = uniqueWorkspaceForProject(parsedNum, registry)
-        if (registry !== undefined && uniqueWorkspace === undefined) {
+        if (registry !== undefined && Object.keys(registry).length > 0 && uniqueWorkspace === undefined) {
             throw new ValidationError(
                 `project_number ${String(parsedNum)} is not a unique registered project.`
             )

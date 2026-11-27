@@ -117,7 +117,7 @@ Development is optimized for **Windows Native Orchestration** using PowerShell. 
 
 ## 🛡️ Testing & Validation Gates
 
-- `pnpm run check` runs ESLint, the 500-line ceiling, `tsc --noEmit`, regenerates `test-server/code-map.md`, and the unassigned-entry check, then `pnpm test` and `pnpm run test:e2e`. Static-only runs are `pnpm run lint` and `pnpm run typecheck`.
+- `pnpm run check` runs ESLint, the 500-line ceiling, `tsgo --noEmit` (`@typescript/native-preview`), regenerates `test-server/code-map.md`, and the unassigned-entry check, then `pnpm test` and `pnpm run test:e2e`. Static-only runs are `pnpm run lint` and `pnpm run typecheck`.
 - Hard fail on security checks; never use `continue-on-error: true` in CI pipelines.
 
 ## Repository Map

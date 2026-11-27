@@ -3955,4 +3955,163 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         expect(db.searchEntries('p25-brace-bad', { workspaceId: '2048' }).entries).toHaveLength(0)
         expect(db.searchEntries('p25-ctx-json-conflict', { workspaceId: '2048' }).entries).toHaveLength(0)
     })
+
+    it('enforces Pass 26 load-briefing >10-digit project lookup, optimizer empty-registry & forbidden-key guards, unnumbered registry hints, wrapTeamAutoRoute non-canonical/filter use_test_db forwarding, named-tool params control-flag stripping, and undefined-key normalizer promotion', async () => {
+        const { getPrompt } = await import('../../src/handlers/prompts/index.js')
+        const { getProjectRegistryHint } = await import('../../src/handlers/prompts/workflow-helpers.js')
+        const { callTool } = await import('../../src/handlers/tools/index.js')
+        const { applyArgInterceptions } = await import('../../src/codemode/param-normalizer.js')
+        const { DatabaseAdapterProxy } = await import('../../src/database/core/DatabaseAdapterProxy.js')
+        const { ValidationError } = await import('../../src/types/errors.js')
+
+        const p26Reg = {
+            big_proj: { path: path.join(os.tmpdir(), 'p26-big'), project_number: 12345678901 },
+            unnumbered_ws: { path: path.join(os.tmpdir(), 'p26-unnumbered') },
+        }
+
+        // 1. load-briefing resolves >10-digit canonical safe-integer project numbers
+        const lbBig = await getPrompt(
+            'load-briefing',
+            { projects: '12345678901' },
+            db,
+            undefined,
+            undefined,
+            { ...briefingConfig, projectRegistry: p26Reg },
+            new ServerRuntime()
+        )
+        expect(lbBig.messages[0]?.content.text).toContain('memory://briefing/big_proj')
+        const lbBigHash = await getPrompt(
+            'load-briefing',
+            { projects: '#12345678901' },
+            db,
+            undefined,
+            undefined,
+            { ...briefingConfig, projectRegistry: p26Reg },
+            new ServerRuntime()
+        )
+        expect(lbBigHash.messages[0]?.content.text).toContain('memory://briefing/big_proj')
+
+        // 2. optimize-journal handles empty projectRegistry: {} and rejects prototype-pollution keys
+        const optEmptyReg = await getPrompt(
+            'optimize-journal',
+            { project: '5' },
+            db,
+            undefined,
+            undefined,
+            { ...briefingConfig, projectRegistry: {} },
+            new ServerRuntime()
+        )
+        expect(optEmptyReg.messages[0]?.content.text).toContain('runAutoPrune({ project_number: 5 })')
+        for (const badProj of ['__proto__', 'constructor', 'prototype']) {
+            await expect(
+                getPrompt(
+                    'optimize-journal',
+                    { project: badProj },
+                    db,
+                    undefined,
+                    undefined,
+                    { ...briefingConfig, projectRegistry: p26Reg },
+                    new ServerRuntime()
+                )
+            ).rejects.toThrow(ValidationError)
+        }
+
+        // 3. getProjectRegistryHint omits '(undefined)' for unnumbered registered projects
+        const hint = getProjectRegistryHint({ projectRegistry: p26Reg })
+        expect(hint).toContain('big_proj (12345678901)')
+        expect(hint).toContain('unnumbered_ws')
+        expect(hint).not.toContain('(undefined)')
+
+        // 4. wrapTeamAutoRoute forwards USE_TEST_DB and filter.use_test_db to testTeamDb instead of primaryTeamDb
+        const testPersonalDb = new DatabaseAdapter(':memory:')
+        await testPersonalDb.initialize()
+        const testTeamDb = new DatabaseAdapter(':memory:')
+        await testTeamDb.initialize()
+        try {
+            const prodTeamEntry = teamDb.createEntry({
+                content: 'PROD-TEAM-SECRET-P26',
+                entryType: 'technical_note',
+                workspaceId: 'big_proj',
+                projectNumber: 12345678901,
+            })
+            const testTeamEntry = testTeamDb.createEntry({
+                content: 'TEST-TEAM-SAFE-P26',
+                entryType: 'technical_note',
+                workspaceId: 'big_proj',
+                projectNumber: 12345678901,
+            })
+            expect(testTeamEntry.id).toBe(prodTeamEntry.id)
+            const proxyPersonal = DatabaseAdapterProxy.create(db, testPersonalDb)
+            const proxyTeam = DatabaseAdapterProxy.create(teamDb, testTeamDb)
+            const proxyCfg = { codemodeEnabled: true, runtime: new ServerRuntime(), projectRegistry: p26Reg }
+
+            for (const code of [
+                `return await mj.core.getEntryById({ entry_id: ${String(testTeamEntry.id)}, USE_TEST_DB: true });`,
+                `return await mj.core.getEntryById({ entry_id: ${String(testTeamEntry.id)}, filter: { use_test_db: true } });`,
+            ]) {
+                const res = (await callTool(
+                    'mj_execute_code',
+                    { workspace_id: 'big_proj', project_number: 12345678901, code },
+                    proxyPersonal,
+                    undefined,
+                    undefined,
+                    proxyCfg,
+                    undefined,
+                    proxyTeam
+                )) as { success?: boolean; result?: { entry?: { content?: string }; _healed?: { routedTo?: string } } }
+                expect(res.success).toBe(true)
+                expect(res.result).toMatchObject({
+                    _healed: { routedTo: 'team' },
+                    entry: { content: 'TEST-TEAM-SAFE-P26' },
+                })
+            }
+        } finally {
+            testPersonalDb.close()
+            testTeamDb.close()
+        }
+
+        // 5. recoverNamedToolCall strips readonly/dry_run from target.params so .strict() schemas succeed
+        const p26Entry = db.createEntry({
+            content: 'p26-named-tool-target',
+            entryType: 'technical_note',
+            workspaceId: 'big_proj',
+            projectNumber: 12345678901,
+        })
+        const toolCfg = { codemodeEnabled: true, runtime: new ServerRuntime(), projectRegistry: p26Reg }
+        const namedRead = (await callTool(
+            'mj_execute_code',
+            {
+                tool: 'core.getEntryById',
+                params: { entry_id: p26Entry.id, readonly: true },
+                workspace_id: 'big_proj',
+                project_number: 12345678901,
+            },
+            db,
+            undefined,
+            undefined,
+            toolCfg
+        )) as { success?: boolean; result?: { entry?: { id?: number } } }
+        expect(namedRead.success).toBe(true)
+        expect(namedRead.result?.entry?.id).toBe(p26Entry.id)
+
+        // 6. Code Mode normalizers ignore explicit undefined keys when promoting batch delete aliases and exact_match/auto_correct
+        const batchDelUndef = applyArgInterceptions('batch_delete_entries', [
+            { entry_ids: undefined, entryIds: undefined, ids: [1, 2] },
+        ])
+        expect('error' in batchDelUndef).toBe(false)
+        if (!('error' in batchDelUndef)) {
+            expect(batchDelUndef.args[0]).toEqual({ entry_ids: [1, 2] })
+        }
+        const searchUndef = applyArgInterceptions('search_entries', [
+            { query: 'foo', exact_match: undefined, fuzzy_match: true, auto_correct: undefined },
+        ])
+        expect('error' in searchUndef).toBe(false)
+        if (!('error' in searchUndef)) {
+            const normalizedSearch = searchUndef.args[0] as Record<string, unknown>
+            expect(normalizedSearch['exact_match']).toBeUndefined()
+            expect('exact_match' in normalizedSearch).toBe(false)
+            expect(normalizedSearch['fuzzy_match']).toBe(true)
+            expect(normalizedSearch['auto_correct']).toBe(true)
+        }
+    })
 })

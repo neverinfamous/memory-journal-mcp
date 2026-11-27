@@ -81,7 +81,11 @@ export function getProjectRegistryHint(briefingConfig?: Partial<BriefingConfig>)
         const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
         if (registry !== undefined) {
             const projects = Object.entries(registry)
-                .map(([name, data]) => `${name} (${String(data.project_number)})`)
+                .map(([name, data]) =>
+                    data.project_number !== undefined
+                        ? `${name} (${String(data.project_number)})`
+                        : name
+                )
                 .join(', ')
             if (projects) {
                 return `\n**Projects:** ${projects} (Use these IDs instead of memory://agent-context/{repo} if applicable)\n`
