@@ -284,25 +284,34 @@ export function buildGraphContext(
             }
         }
 
-        try {
-            if (includeHubs) {
+        if (includeHubs) {
+            try {
                 topHubs = context.db.getRelationshipHubs(3, targetWs).map((hub) => ({
                     id: hub.entryId,
                     count: hub.totalLinks,
                     // [INTENT] Previews let agents judge whether a hub is worth expanding (bare IDs cannot).
                     preview: previewLabel(hub.content),
                 }))
+            } catch (error) {
+                degraded = true
+                logger.warning('Graph hub query failed', {
+                    module: 'BRIEFING',
+                    operation: 'graph-context',
+                    error: error instanceof Error ? error.message : String(error),
+                })
             }
-            if (includeOrphanRatio && totalActiveEntries > 0) {
+        }
+        if (includeOrphanRatio && totalActiveEntries > 0) {
+            try {
                 orphanRatio = context.db.getOrphanCount(targetWs) / totalActiveEntries
+            } catch (error) {
+                degraded = true
+                logger.warning('Graph orphan-count query failed', {
+                    module: 'BRIEFING',
+                    operation: 'graph-context',
+                    error: error instanceof Error ? error.message : String(error),
+                })
             }
-        } catch (error) {
-            degraded = true
-            logger.warning('Graph hub query failed', {
-                module: 'BRIEFING',
-                operation: 'graph-context',
-                error: error instanceof Error ? error.message : String(error),
-            })
         }
 
         return {

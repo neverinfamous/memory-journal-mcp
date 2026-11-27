@@ -5,6 +5,7 @@ import {
     skillsResource,
 } from '../../src/handlers/resources/core/utilities.js'
 import { assertOperatorPathNotSymlinkEscape } from '../../src/handlers/resources/core/utilities-skills.js'
+import { assertSafeDirectoryPath, assertSafeFilePath } from '../../src/utils/path-safety.js'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -118,7 +119,9 @@ describe('utilities coverage', () => {
     it('rejects UNC and Win32 device paths before filesystem access on memory://rules, memory://skills, and assertOperatorPathNotSymlinkEscape', async () => {
         const openSpy = vi.spyOn(fs.promises, 'open')
         const statSpy = vi.spyOn(fs.promises, 'stat')
-        for (const badPath of ['\\\\192.0.2.1\\share\\rules.md', '\\\\.\\NUL']) {
+        for (const badPath of ['\\\\192.0.2.1\\share\\rules.md', '\\\\.\\NUL', '//./rules.md', '//?/rules.md']) {
+            expect(() => assertSafeFilePath(badPath, ['/'])).toThrow()
+            expect(() => assertSafeDirectoryPath('//.', ['/'])).toThrow()
             expect(() => assertOperatorPathNotSymlinkEscape(badPath, [], false)).toThrow(
                 /UNC or Win32 device path/i
             )

@@ -1512,16 +1512,47 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
                 degSpy.mockRestore()
             }
 
-            // 14. deepCamelToSnake preserves colliding boolean readOnly/ReadOnly conflict for fail-closed rejection
+            // 14. deepCamelToSnake preserves all colliding boolean readonly/read_only conflicts for fail-closed rejection
             const { deepCamelToSnake } = await import(
                 '../../src/server/mcp-server/tool-registration/call-arg-normalizer.js'
             )
-            const normalizedConflict = deepCamelToSnake({ readOnly: true, ReadOnly: false }) as Record<
-                string,
-                unknown
-            >
-            expect(normalizedConflict['read_only']).toBe(true)
-            expect(normalizedConflict['readonly']).toBe(false)
+            for (const conflictInput of [
+                { readOnly: true, ReadOnly: false },
+                { read_only: false, readOnly: true },
+                { readOnly: true, read_only: false },
+                { readonly: undefined, readOnly: true, ReadOnly: false },
+                { Readonly: true, READONLY: false },
+                { readonly: false, Readonly: true },
+            ]) {
+                const normalized = deepCamelToSnake(conflictInput) as Record<string, unknown>
+                expect(typeof normalized['read_only']).toBe('boolean')
+                expect(typeof normalized['readonly']).toBe('boolean')
+                expect(normalized['read_only']).not.toBe(normalized['readonly'])
+            }
+
+            // 15. buildGraphContext preserves orphanRatio when getRelationshipHubs throws
+            const { buildGraphContext } = await import(
+                '../../src/handlers/resources/core/briefing/team-and-graph-context.js'
+            )
+            const hubFailId1 = await seedEntry('Hub fail entry 1')
+            const hubFailId2 = await seedEntry('Hub fail entry 2')
+            db.linkEntries(hubFailId1, hubFailId2, 'references', undefined, 'test-ws')
+            const hubsSpy = vi.spyOn(db, 'getRelationshipHubs').mockImplementation(() => {
+                throw new Error('simulated hub query failure')
+            })
+            try {
+                const graphCtx = buildGraphContext(
+                    { db } as never,
+                    'test-ws',
+                    undefined,
+                    { includeHubs: true, includeOrphanRatio: true }
+                )
+                expect(graphCtx?.degraded).toBe(true)
+                expect(graphCtx?.topHubs).toEqual([])
+                expect(typeof graphCtx?.orphanRatio).toBe('number')
+            } finally {
+                hubsSpy.mockRestore()
+            }
         } finally {
             fs.rmSync(scopedRoot, { recursive: true, force: true })
         }

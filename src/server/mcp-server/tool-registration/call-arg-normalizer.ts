@@ -130,6 +130,32 @@ function needsSnakeCaseNormalization(
     return false
 }
 
+function preserveReadonlyAliasConflict(
+    obj: Record<string, unknown>,
+    newObj: Record<string, unknown>,
+    k: string,
+    snakeKey: string,
+    v: unknown
+): boolean {
+    if ((snakeKey !== 'read_only' && snakeKey !== 'readonly') || typeof v !== 'boolean') {
+        return false
+    }
+    const existingCanonical = k !== snakeKey && Object.hasOwn(obj, snakeKey) ? obj[snakeKey] : undefined
+    const existingAssigned = Object.hasOwn(newObj, snakeKey) ? newObj[snakeKey] : undefined
+    const prior =
+        typeof existingCanonical === 'boolean'
+            ? existingCanonical
+            : typeof existingAssigned === 'boolean'
+              ? existingAssigned
+              : undefined
+    if (prior === undefined || prior === v) return false
+    const sibling = snakeKey === 'read_only' ? 'readonly' : 'read_only'
+    if (newObj[sibling] === undefined && obj[sibling] === undefined) {
+        newObj[sibling] = v
+    }
+    return true
+}
+
 /**
  * Recursively normalize camelCase/PascalCase object keys to snake_case while honoring
  * explicit `snake_case` precedence, undefined collisions, and opaque bag fields.
@@ -152,6 +178,9 @@ export function deepCamelToSnake(
         if (FORBIDDEN_KEYS.has(k)) continue
         const snakeKey = toSnakeKey(k)
         if (FORBIDDEN_KEYS.has(snakeKey)) continue
+        if (depth === 0 && preserveReadonlyAliasConflict(obj, newObj, k, snakeKey, v)) {
+            continue
+        }
         if (k !== snakeKey && Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined) {
             continue
         }
@@ -163,19 +192,6 @@ export function deepCamelToSnake(
             v === undefined &&
             (Object.hasOwn(obj, snakeKey) || Object.hasOwn(newObj, snakeKey))
         ) {
-            continue
-        }
-        if (
-            depth === 0 &&
-            snakeKey === 'read_only' &&
-            Object.hasOwn(newObj, 'read_only') &&
-            typeof newObj['read_only'] === 'boolean' &&
-            typeof v === 'boolean' &&
-            newObj['read_only'] !== v
-        ) {
-            if (!Object.hasOwn(newObj, 'readonly') && !Object.hasOwn(obj, 'readonly')) {
-                newObj['readonly'] = v
-            }
             continue
         }
         if (

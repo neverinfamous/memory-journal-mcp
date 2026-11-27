@@ -289,8 +289,8 @@ function isWithinLogicalUncRoot(targetPath: string, providedRoots: readonly stri
 export function hasUncOrWinDevicePrefix(targetPath: string, providedRoots: readonly string[]): boolean {
     const trimmed = targetPath.trimStart()
     if (!UNC_OR_WIN_DEVICE_PREFIX_RE.test(trimmed)) return false
-    // Reject `\\.\` / `\\?\` / `\/.\` / `/\?\` / `//./` / `//?/` Win32 device namespace prefixes unconditionally
-    if (/^[\\/]{2}[.?][\\/]/.test(trimmed)) return true
+    // Reject `\\.\` / `\\?\` / `\/.\` / `/\?\` / `//./` / `//?/` (and bare `//.` / `//?`) Win32 device namespace prefixes unconditionally
+    if (/^[\\/]{2}[.?](?:[\\/]|$)/.test(trimmed)) return true
     // On Windows (or for prefixes containing a backslash), block UNC paths prior to any fs syscall unless within a configured UNC root's share and prefix
     const leadingTwo = trimmed.slice(0, 2)
     if (process.platform !== 'win32' && !leadingTwo.includes('\\')) return false
@@ -416,7 +416,11 @@ export function assertSafeChildFile(rawDir: string, rawBase: string, filePath?: 
  * percent-decoded paths) to prevent any file-level traversal tricks.
  */
 export function assertSafeFilePath(filePath: string, providedRoots: string[]): void {
-    if (filePath.trim() === '' || WIN_DRIVE_RELATIVE_RE.test(filePath.trimStart())) {
+    if (
+        filePath.trim() === '' ||
+        WIN_DRIVE_RELATIVE_RE.test(filePath.trimStart()) ||
+        hasUncOrWinDevicePrefix(filePath, providedRoots)
+    ) {
         throw new PathTraversalError(filePath)
     }
     const pathMod: typeof path = WIN_DRIVE_PATH_RE.test(filePath) ? path.win32 : path
