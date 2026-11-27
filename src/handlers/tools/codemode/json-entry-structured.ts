@@ -39,7 +39,7 @@ export function recoverStructuredRecord(
     const target = unwrapPayloadTarget(parsed)
     const original = target !== parsed ? parsed : (outerFallback ?? parsed)
     const childParams = isRecord(target['params']) ? target['params'] : isRecord(target['args']) ? target['args'] : undefined
-    resolveNestedControlFlags(original, parsed, target, childParams)
+    resolveNestedControlFlags(outerFallback, original, parsed, target, childParams)
     if (
         target['tool'] !== undefined ||
         target['method'] !== undefined ||

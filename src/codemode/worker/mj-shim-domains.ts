@@ -371,6 +371,17 @@ function firstValidProjectNumber(record: Record<string, unknown>): number | stri
     return undefined
 }
 
+function mergeUseTestDbKey(target: Record<string, unknown>, val: unknown): void {
+    const existingKey = Object.keys(target).find(
+        (k) => k.replace(/_/g, '').toLowerCase() === 'usetestdb' && target[k] !== undefined
+    )
+    if (existingKey === undefined) {
+        target['use_test_db'] = val
+    } else if (typeof val !== 'boolean' || target[existingKey] !== val) {
+        target[existingKey === 'use_test_db' ? 'useTestDb' : 'use_test_db'] = val
+    }
+}
+
 function mergeAppendMetadata(
     first: Record<string, unknown>,
     second: Record<string, unknown>
@@ -379,14 +390,7 @@ function mergeAppendMetadata(
     for (const [key, val] of Object.entries(second)) {
         if (val === undefined) continue
         if (key.replace(/_/g, '').toLowerCase() === 'usetestdb') {
-            const existingKey = Object.keys(merged).find(
-                (k) => k.replace(/_/g, '').toLowerCase() === 'usetestdb' && merged[k] !== undefined
-            )
-            if (existingKey === undefined) {
-                merged['use_test_db'] = val
-            } else if (typeof val !== 'boolean' || merged[existingKey] !== val) {
-                merged[existingKey === 'use_test_db' ? 'useTestDb' : 'use_test_db'] = val
-            }
+            mergeUseTestDbKey(merged, val)
             continue
         }
         merged[key] = val
@@ -424,10 +428,16 @@ export function createAppendInterceptor(
             const projNum = firstValidProjectNumber(metadata)
             if (projNum !== undefined) payload['project_number'] = projNum
             for (const field of APPEND_META_FIELDS) {
+                if (field === 'use_test_db' || field === 'useTestDb') continue
                 const val = metadata[field]
                 if (val === undefined || payload[field] !== undefined) continue
                 if ((field === 'workspace' || field === 'workspaceId') && typeof val === 'string' && val.trim() === '') continue
                 payload[field] = val
+            }
+            for (const [k, val] of Object.entries(metadata)) {
+                if (val !== undefined && k.replace(/_/g, '').toLowerCase() === 'usetestdb') {
+                    mergeUseTestDbKey(payload, val)
+                }
             }
         }
 

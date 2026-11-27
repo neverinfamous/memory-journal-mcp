@@ -23,7 +23,8 @@ import { healCodeModeScript, healTemplateBackticksOnRuntimeError, isValidJsScrip
 import { extractAndRecoverJsonCode, extractAndRecoverEntryCode } from './json-entry-recovery.js'
 import { extractAndRecoverSqlCode, extractAndRecoverPreparedStatementCode } from './sql-recovery.js'
 import { resolveExecutionPayload, buildSandboxUserContext, type ExecuteCodeInput } from './payload-synthesizer.js'
-import { firstNonBlankString } from './json-entry-scope.js'
+import { firstNonBlankString, collectRecoveryContainerFlags } from './json-entry-scope.js'
+import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import { resolveCodeModeSessionContext } from './secure-dispatcher.js'
 import { validateRawPayloadSize } from './payload-byte-bounds.js'
 import { isFilterEffectivelyReadOnly } from '../../../filtering/tool-filter.js'
@@ -95,6 +96,18 @@ function runWithScopedRegistry<T>(
     }
 }
 
+function extractJsonRecoveryControlFlags(rawInput: string): ReturnType<typeof collectRecoveryContainerFlags> | undefined {
+    const trimmed = rawInput.trim()
+    if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return undefined
+    let parsed: unknown
+    try {
+        parsed = JSON.parse(trimmed)
+    } catch {
+        return undefined
+    }
+    return isRecord(parsed) ? collectRecoveryContainerFlags(parsed) : undefined
+}
+
 async function runSandboxWithAutonomousRecovery(opts: RecoveryRunOptions): Promise<SandboxResult | undefined> {
     let execResult: SandboxResult | undefined
     const reqCtx = getRequestContext()
@@ -103,14 +116,19 @@ async function runSandboxWithAutonomousRecovery(opts: RecoveryRunOptions): Promi
     const needsTestDbCtx = effectiveUseTestDb && reqCtx?.useTestDb !== true
     const needsSessCtx = hasSessionId && reqCtx?.sessionId !== opts.sessionId
 
-    const runSandbox = async (codeToRun: string): Promise<void> => {
+    const runSandbox = async (
+        codeToRun: string,
+        overrides?: { readonly?: boolean; dryRun?: boolean; useTestDb?: boolean }
+    ): Promise<void> => {
         opts.resetMutated()
         execResult = await opts.pool.execute(
             codeToRun, opts.apiBindings, opts.schemas, opts.timeoutMs,
-            opts.userContext, opts.isSandboxReadonly, opts.requestedMaxResultSize,
+            opts.userContext,
+            opts.isSandboxReadonly || overrides?.readonly === true,
+            opts.requestedMaxResultSize,
             {
-                dryRunMode: opts.isDryRun,
-                useTestDbMode: effectiveUseTestDb,
+                dryRunMode: opts.isDryRun || overrides?.dryRun === true,
+                useTestDbMode: effectiveUseTestDb || overrides?.useTestDb === true,
                 maxToolInputElements: opts.maxToolInputElements,
                 pinnedWorkspace: opts.pinnedWorkspace,
                 pinnedProject: opts.pinnedProject,
@@ -125,16 +143,18 @@ async function runSandboxWithAutonomousRecovery(opts: RecoveryRunOptions): Promi
         if (opts.getMutated() || !opts.healingEnabled || !execResult || execResult.success || typeof execResult.error !== 'string') return
         if (!isRecoverableSyntaxError(execResult.error)) return
         const originalInput = opts.originalCode ?? opts.executionCode
+        const recoveryFlags = extractJsonRecoveryControlFlags(originalInput)
+        const effectiveReadonly = opts.isSandboxReadonly || recoveryFlags?.readonly === true
         const recoveredCode = runWithScopedRegistry(opts.projectRegistry, () =>
             isValidJsScript(opts.executionCode)
                 ? healTemplateBackticksOnRuntimeError(opts.executionCode)
                 : extractAndRecoverSqlCode(originalInput) ??
-                  (!opts.isSandboxReadonly ? extractAndRecoverEntryCode(originalInput) : null) ??
+                  (!effectiveReadonly ? extractAndRecoverEntryCode(originalInput) : null) ??
                   extractAndRecoverJsonCode(originalInput) ??
                   healTemplateBackticksOnRuntimeError(opts.executionCode)
         )
         if (recoveredCode === null || recoveredCode === opts.executionCode) return
-        if (opts.isSandboxReadonly && isSynthesizedMutatingCode(recoveredCode)) return
+        if (effectiveReadonly && isSynthesizedMutatingCode(recoveredCode)) return
         // [BOUNDARY] Recovered code is re-validated before it ever runs.
         const retryValidation = opts.securityManager.validateCode(recoveredCode)
         if (!retryValidation.valid) {
@@ -145,7 +165,7 @@ async function runSandboxWithAutonomousRecovery(opts: RecoveryRunOptions): Promi
             originalError: execResult.error,
             recoveredBytes: Buffer.byteLength(recoveredCode, 'utf-8'),
         })
-        await runSandbox(recoveredCode)
+        await runSandbox(recoveredCode, recoveryFlags)
     }
 
     if (needsTestDbCtx || needsSessCtx) {

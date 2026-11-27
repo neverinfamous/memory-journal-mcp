@@ -38,16 +38,18 @@ function validateWorkflowRegistryProject(
 ): void {
     if (rawWorkspace !== undefined && rawWorkspace.length > 0) {
         const matchedWs = findCanonicalRegistryKey(rawWorkspace, registry)
-        if (matchedWs === undefined && /^#?[1-9]\d{0,9}$/.test(rawWorkspace)) {
+        if (matchedWs === undefined && /^#?\d+$/.test(rawWorkspace)) {
             const digits = rawWorkspace.startsWith('#') ? rawWorkspace.slice(1) : rawWorkspace
             const rawWsNum = parseCanonicalPositiveInt(digits)
-            if (rawWsNum !== undefined && rawWsNum !== numericProject) {
+            if (rawWsNum === undefined) {
+                throw new ValidationError(`Invalid numeric workspace_id "${rawWorkspace}".`)
+            }
+            if (rawWsNum !== numericProject) {
                 throw new ValidationError(
                     `workspace_id "${rawWorkspace}" conflicts with project_number ${String(numericProject)}.`
                 )
             }
-            const uniqueOwner =
-                rawWsNum !== undefined ? uniqueWorkspaceForProject(rawWsNum, registry) : undefined
+            const uniqueOwner = uniqueWorkspaceForProject(rawWsNum, registry)
             if (uniqueOwner !== undefined) {
                 pairStoredScope(uniqueOwner, numericProject, registry)
                 return

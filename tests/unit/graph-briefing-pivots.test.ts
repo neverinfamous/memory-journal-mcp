@@ -3601,4 +3601,179 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
             expect(db.searchEntries(marker, { workspaceId: 'memory-journal-mcp' }).entries).toHaveLength(0)
         }
     })
+
+    it('enforces Pass 24 anchored CLI attribution, exactRegistryKey-before-numeric prompt scope, leading-zero numeric rejection, load-briefing slug match, team mirror fetch floor, nested context/NL/JSON-string control flags, 3-arg append usetestdb, and trailing-underscore fuzzy use_test_db', async () => {
+        const { getPrompt } = await import('../../src/handlers/prompts/index.js')
+        const { buildCliAttributionFlags } = await import('../../src/handlers/prompts/workflow-helpers.js')
+        const { validateAdversarialPromptScope } = await import('../../src/handlers/prompts/adversarial-args.js')
+        const { callTool } = await import('../../src/handlers/tools/index.js')
+        const { ValidationError } = await import('../../src/types/errors.js')
+
+        // 1. Anchored CLI attribution never hijacks project_number from inside quoted workspace_id
+        const cliNoProj = buildCliAttributionFlags('foo, project_number: 999', { projectRegistry: {} })
+        expect(cliNoProj).toContain('--workspace "foo, project_number: 999"')
+        expect(cliNoProj).not.toContain('--project-number')
+        const cliWithProj = buildCliAttributionFlags('foo, project_number: 999', { projectRegistry: {} }, 42)
+        expect(cliWithProj).toContain('--project-number 42')
+        expect(cliWithProj).not.toContain('--project-number 999')
+
+        // 2. Numeric-named registered workspace takes precedence over numeric project_number lookup
+        const numNameReg = {
+            '2048': { path: path.join(os.tmpdir(), 'p24-2048'), project_number: 12 },
+            other: { path: path.join(os.tmpdir(), 'p24-other'), project_number: 2048 },
+            my_repo: { path: path.join(os.tmpdir(), 'p24-my-repo'), project_number: 7 },
+        }
+        const wf2048 = await getPrompt(
+            'session-summary',
+            { workspace_id: '2048', project_number: '12' },
+            db,
+            undefined,
+            undefined,
+            { ...briefingConfig, projectRegistry: numNameReg },
+            new ServerRuntime()
+        )
+        expect(wf2048.messages[0]?.content.text).toContain('workspace_id: "2048", project_number: 12')
+        expect(
+            validateAdversarialPromptScope('2048', 12, { projectRegistry: numNameReg }, path.join(numNameReg['2048'].path, 'src', 'index.ts'))
+        ).toEqual({ effectiveWorkspaceId: '2048', projectNumber: 12 })
+
+        // 3. Leading-zero / zero numeric workspace_id tokens fail closed in adversarial & workflow prompts
+        expect(() => validateAdversarialPromptScope('#005', 99, { projectRegistry: numNameReg })).toThrow(ValidationError)
+        await expect(
+            getPrompt(
+                'session-summary',
+                { workspace_id: '#005', project_number: '99' },
+                db,
+                undefined,
+                undefined,
+                { ...briefingConfig, projectRegistry: numNameReg },
+                new ServerRuntime()
+            )
+        ).rejects.toThrow(ValidationError)
+
+        // 4. load-briefing matches underscore/hyphen slugs via exactRegistryKey
+        const lbSlug = await getPrompt(
+            'load-briefing',
+            { projects: 'my-repo' },
+            db,
+            undefined,
+            undefined,
+            { ...briefingConfig, projectRegistry: numNameReg },
+            new ServerRuntime()
+        )
+        expect(lbSlug.messages[0]?.content.text).toContain('memory://briefing/my_repo')
+
+        // 5. Team mirror-candidate fetch cap covers fetchCap even when briefingImportanceThreshold <= 0
+        for (let i = 1; i <= 15; i++) {
+            const pEntry = db.createEntry({
+                content: `p24 mirrored personal entry #${String(i)}`,
+                entryType: 'technical_note',
+                workspaceId: 'p24-mirror-ws',
+                projectNumber: 55,
+            })
+            teamDb.createEntry({
+                content: `p24 mirrored personal entry #${String(i)}`,
+                entryType: 'technical_note',
+                workspaceId: 'p24-mirror-ws',
+                projectNumber: 55,
+                originPersonalId: pEntry.id,
+            })
+        }
+        const mirrorBrief = await readResource(
+            'memory://briefing/p24-mirror-ws?pin_session=false',
+            db,
+            undefined,
+            undefined,
+            undefined,
+            teamDb,
+            {
+                ...briefingConfig,
+                entryCount: 5,
+                summaryCount: 1,
+                importanceThreshold: 0,
+                includeTeam: true,
+                projectRegistry: { 'p24-mirror-ws': { path: '', project_number: 55 } },
+            },
+            new ServerRuntime()
+        )
+        const mirrorMd = String((mirrorBrief.data as { userMessage?: string }).userMessage ?? '')
+        expect(mirrorMd).not.toContain('p24 mirrored personal entry #15')
+
+        // 6. Nested context containers, JSON-string context, NL entry containers, 3-arg append, and fuzzy trailing-underscore use_test_db
+        const toolCfg = { codemodeEnabled: true, runtime: new ServerRuntime(), projectRegistry: numNameReg }
+        for (const blockedArgs of [
+            { workspace_id: 'my_repo', project_number: 7, context: { tool: 'create_entry', params: { content: 'p24-ctx-ro', readonly: true } } },
+            { workspace_id: 'my_repo', project_number: 7, context: JSON.stringify({ action: 'create', content: 'p24-ctx-json-ro', readonly: true }) },
+            { workspace_id: 'my_repo', project_number: 7, context: { code: JSON.stringify({ action: 'create', content: 'p24-ctx-code-ro', readonly: true }) } },
+            { workspace_id: 'my_repo', project_number: 7, content: 'Document p24-nl-ro auth caching', entry: { tags: ['audit'], readonly: true } },
+        ]) {
+            const res = (await callTool('mj_execute_code', blockedArgs, db, undefined, undefined, toolCfg)) as {
+                success?: boolean
+                code?: string
+            }
+            expect(res.success).toBe(false)
+            expect(res.code).toBe('PERMISSION_DENIED')
+        }
+
+        const ctxOuterConflict = (await callTool(
+            'mj_execute_code',
+            {
+                workspace_id: 'my_repo',
+                project_number: 7,
+                use_test_db: true,
+                context: { payload: { action: 'create', content: 'p24-ctx-conflict', use_test_db: false } },
+            },
+            db,
+            undefined,
+            undefined,
+            toolCfg
+        )) as { success?: boolean; code?: string }
+        expect(ctxOuterConflict.success).toBe(false)
+        expect(ctxOuterConflict.code).toBe('VALIDATION_ERROR')
+
+        const nlDry = (await callTool(
+            'mj_execute_code',
+            { workspace_id: 'my_repo', project_number: 7, content: 'Document p24-nl-dry auth caching', entry: { dry_run: true } },
+            db,
+            undefined,
+            undefined,
+            toolCfg
+        )) as { success?: boolean; simulated?: boolean }
+        expect(nlDry.success).toBe(true)
+        expect(nlDry.simulated).toBe(true)
+
+        const append3Conflict = (await callTool(
+            'mj_execute_code',
+            {
+                workspace_id: 'my_repo',
+                project_number: 7,
+                code: `return await mj.append(['test'], 'p24-append3', { use_test_db: false, UseTestDb: true });`,
+            },
+            db,
+            undefined,
+            undefined,
+            toolCfg
+        )) as { result?: { success?: boolean; code?: string } }
+        expect(append3Conflict.result?.success).toBe(false)
+        expect(append3Conflict.result?.code).toBe('VALIDATION_ERROR')
+
+        const fuzzyTrailingBad = (await callTool(
+            'mj_execute_code',
+            {
+                workspace_id: 'my_repo',
+                project_number: 7,
+                code: `return await mj.core.createEntry({ content: 'p24-fuzzy-trail', use_test_db_: 'yes' )`,
+            },
+            db,
+            undefined,
+            undefined,
+            toolCfg
+        )) as { success?: boolean; code?: string }
+        expect(fuzzyTrailingBad.success).toBe(false)
+        expect(fuzzyTrailingBad.code).toBe('VALIDATION_ERROR')
+
+        for (const marker of ['p24-ctx-ro', 'p24-ctx-json-ro', 'p24-ctx-code-ro', 'p24-nl-ro', 'p24-ctx-conflict', 'p24-nl-dry', 'p24-append3', 'p24-fuzzy-trail']) {
+            expect(db.searchEntries(marker, { workspaceId: 'my_repo' }).entries).toHaveLength(0)
+        }
+    })
 })

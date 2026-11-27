@@ -10,7 +10,6 @@ import { healCodeModeScript } from './code-healer.js'
 import { extractAndRecoverJsonCode, extractAndRecoverRecordCode } from './json-entry-recovery.js'
 import {
     collectRecoveryContainerFlags,
-    resolveNestedControlFlags,
     type NestedControlFlags,
 } from './json-entry-scope.js'
 import { hasStructuredDiscriminator } from './json-entry-structured.js'
@@ -236,6 +235,66 @@ function isUnrecoverableStructuredJsonObject(trimmedCode: string): boolean {
     } catch { return false }
 }
 
+function mergeNestedFlags(
+    base: NestedControlFlags | undefined,
+    extra: NestedControlFlags | undefined
+): NestedControlFlags | undefined {
+    if (base === undefined) return extra
+    if (extra === undefined) return base
+    return {
+        readonly: base.readonly || extra.readonly,
+        dryRun: base.dryRun || extra.dryRun,
+        useTestDb: base.useTestDb || extra.useTestDb,
+    }
+}
+
+function parseJsonObjectControlFlags(
+    trimmed: string,
+    params: unknown
+): { parsed: Record<string, unknown>; flags: NestedControlFlags } | undefined {
+    if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return undefined
+    try {
+        const parsed: unknown = JSON.parse(trimmed)
+        if (!isRecord(parsed)) return undefined
+        return {
+            parsed,
+            flags: collectRecoveryContainerFlags(parsed, isRecord(params) ? params : undefined),
+        }
+    } catch {
+        return undefined
+    }
+}
+
+function transformQuerySourceCode(
+    executionCode: string,
+    trimmedInitial: string,
+    input: ExecuteCodeInput,
+    params: unknown
+):
+    | { executionCode: string; synthesized: boolean; nestedFlags?: NestedControlFlags }
+    | { earlyReturn: Record<string, unknown> } {
+    if (isRecord(params) && hasStructuredDiscriminator(params)) {
+        const nestedFlags = collectRecoveryContainerFlags(params)
+        const recRecovered = extractAndRecoverRecordCode(params)
+        return recRecovered !== null
+            ? {
+                  executionCode: recRecovered,
+                  synthesized: true,
+                  ...(nestedFlags !== undefined ? { nestedFlags } : {}),
+              }
+            : validationFailure(UNRECOVERABLE_PAYLOAD_MSG)
+    }
+    if (RAW_SQL_QUERY_RE.test(trimmedInitial)) {
+        return validationFailure(
+            'Could not translate raw SQL in `query`. Use `mj.search.searchEntries({ query: "..." })` or a supported `mj.*` method.'
+        )
+    }
+    if (trimmedInitial === '' || DANGEROUS_QUERY_TOKEN_RE.test(trimmedInitial)) {
+        return { executionCode, synthesized: false }
+    }
+    return { executionCode: buildQuerySearch(executionCode, input, params), synthesized: true }
+}
+
 function transformInitialExecutionCode(
     executionCode: string,
     sourceKey: string | undefined,
@@ -249,71 +308,50 @@ function transformInitialExecutionCode(
         isRecord(params) &&
         typeof params['content'] === 'string' &&
         params['content'].trim().length > 0
-    const looksLikeSqlQuery = RAW_SQL_QUERY_RE.test(trimmedInitial)
 
     if (sourceKey === 'query' && !hasExplicitContent) {
-        if (isRecord(params) && hasStructuredDiscriminator(params)) {
-            const nestedFlags = collectRecoveryContainerFlags(params)
-            const recRecovered = extractAndRecoverRecordCode(params)
-            return recRecovered !== null
-                ? { executionCode: recRecovered, synthesized: true, nestedFlags }
-                : validationFailure(UNRECOVERABLE_PAYLOAD_MSG)
-        }
-        if (looksLikeSqlQuery) {
-            return validationFailure(
-                'Could not translate raw SQL in `query`. Use `mj.search.searchEntries({ query: "..." })` or a supported `mj.*` method.'
-            )
-        }
-        if (trimmedInitial === '' || DANGEROUS_QUERY_TOKEN_RE.test(trimmedInitial)) {
-            return { executionCode, synthesized: false }
-        }
-        return { executionCode: buildQuerySearch(executionCode, input, params), synthesized: true }
+        return transformQuerySourceCode(executionCode, trimmedInitial, input, params)
     }
 
-    let parsedInitialJson: Record<string, unknown> | undefined
-    if (trimmedInitial.startsWith('{') && trimmedInitial.endsWith('}')) {
-        try {
-            const parsed: unknown = JSON.parse(trimmedInitial)
-            if (isRecord(parsed)) parsedInitialJson = parsed
-        } catch {
-            // Non-JSON JS block statement
-        }
-    }
-    let nestedFlags: NestedControlFlags | undefined =
-        parsedInitialJson !== undefined
-            ? collectRecoveryContainerFlags(parsedInitialJson, isRecord(params) ? params : undefined)
-            : undefined
-
+    const initialJson = parseJsonObjectControlFlags(trimmedInitial, params)
+    let nestedFlags: NestedControlFlags | undefined = initialJson?.flags
     let healed = healCodeModeScript(executionCode)
     const trimmedCode = healed.trim()
-    let jsonRecovered = parsedInitialJson !== undefined && healed !== executionCode
+    let jsonRecovered = initialJson !== undefined && healed !== executionCode
     if (!jsonRecovered && trimmedCode.startsWith('{') && trimmedCode.endsWith('}')) {
         const recoveredJson = extractAndRecoverJsonCode(trimmedCode)
         if (recoveredJson !== null) {
             healed = recoveredJson
             jsonRecovered = true
-            try {
-                const parsedJson: unknown = JSON.parse(trimmedCode)
-                if (isRecord(parsedJson)) {
-                    nestedFlags = collectRecoveryContainerFlags(parsedJson, isRecord(params) ? params : undefined)
-                }
-            } catch {
-                // Already validated inside extractAndRecoverJsonCode
-            }
+            const healedJson = parseJsonObjectControlFlags(trimmedCode, params)
+            nestedFlags = mergeNestedFlags(nestedFlags, healedJson?.flags)
         } else if (isUnrecoverableStructuredJsonObject(trimmedCode)) {
             return validationFailure(UNRECOVERABLE_PAYLOAD_MSG)
         }
     }
-    if (!jsonRecovered && sourceKey !== undefined && NON_JS_DISCRIMINATOR_FALLBACK_KEYS.has(sourceKey) && isRecord(params) && hasStructuredDiscriminator(params)) {
-        nestedFlags = collectRecoveryContainerFlags(params)
+    if (
+        !jsonRecovered &&
+        sourceKey !== undefined &&
+        NON_JS_DISCRIMINATOR_FALLBACK_KEYS.has(sourceKey) &&
+        isRecord(params) &&
+        hasStructuredDiscriminator(params)
+    ) {
+        nestedFlags = mergeNestedFlags(nestedFlags, collectRecoveryContainerFlags(params))
         const recRecovered = extractAndRecoverRecordCode(params)
         return recRecovered !== null
-            ? { executionCode: recRecovered, synthesized: true, nestedFlags }
+            ? {
+                  executionCode: recRecovered,
+                  synthesized: true,
+                  ...(nestedFlags !== undefined ? { nestedFlags } : {}),
+              }
             : validationFailure(UNRECOVERABLE_PAYLOAD_MSG)
     }
     // [C4] Recovered JS is final; never re-synthesize it into an entry mutation.
     const beforeNl = healed
     if (!jsonRecovered) healed = synthesizeNaturalLanguageOrEntryPayload(healed, input, params)
+    if (!jsonRecovered && healed !== beforeNl && isRecord(params)) {
+        nestedFlags = mergeNestedFlags(nestedFlags, collectRecoveryContainerFlags(params))
+    }
     return {
         executionCode: healed,
         synthesized: jsonRecovered || healed !== beforeNl || (sourceKey !== undefined && sourceKey !== 'code'),
@@ -411,7 +449,19 @@ export function resolveExecutionPayload(
             return buildActiveSandboxStatusResponse(start)
         }
         if (isRecord(ctxVal)) {
-            nestedFlags = resolveNestedControlFlags(isRecord(params) ? params : undefined, ctxVal)
+            nestedFlags = mergeNestedFlags(
+                nestedFlags,
+                collectRecoveryContainerFlags(ctxVal, isRecord(params) ? params : undefined)
+            )
+        }
+        const rawFromContext =
+            typeof ctxVal === 'string' ||
+            (isRecord(ctxVal) && (typeof ctxVal['code'] === 'string' || typeof ctxVal['script'] === 'string'))
+        if (rawFromContext) {
+            const transformed = transformInitialExecutionCode(executionCode, 'code', input, params)
+            if ('earlyReturn' in transformed) return transformed
+            executionCode = transformed.executionCode
+            nestedFlags = mergeNestedFlags(nestedFlags, transformed.nestedFlags)
         }
         synthesizedOrRecovered = true
     }

@@ -24,13 +24,13 @@ export function resolveRegistryMatchForTarget(
     registry: NonNullable<BriefingConfig['projectRegistry']>,
     cleanTarget: string
 ): string | undefined {
+    const exactMatch = exactRegistryKey(cleanTarget, registry)
+    if (exactMatch !== undefined) return exactMatch
     if (/^#?\d{1,10}$/.test(cleanTarget)) {
         const num = parseCanonicalPositiveInt(cleanTarget)
         const matchByNum = num !== undefined ? uniqueWorkspaceForProject(num, registry) : undefined
         if (matchByNum !== undefined) return matchByNum
     }
-    const exactMatch = exactRegistryKey(cleanTarget, registry)
-    if (exactMatch !== undefined) return exactMatch
     const isWinAbs = /^[a-zA-Z]:[\\/]/.test(cleanTarget)
     const isAbsTarget = path.isAbsolute(cleanTarget) || isWinAbs
     const normalizedRel = cleanTarget.replace(/\\/g, '/')
@@ -163,7 +163,8 @@ function parseOptionalNumericWorkspace(
     registry: NonNullable<BriefingConfig['projectRegistry']>
 ): number | undefined {
     const trimmed = effectiveWs.trim()
-    if (!/^#?(?:0|[1-9]\d*)$/.test(trimmed)) return undefined
+    if (exactRegistryKey(trimmed, registry) !== undefined) return undefined
+    if (!/^#?\d+$/.test(trimmed)) return undefined
     const parsed = parseCanonicalPositiveInt(trimmed)
     if (parsed !== undefined) return parsed
     // Reject non-canonical numeric tokens like #0 or #005 when registry has entries

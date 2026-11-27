@@ -174,8 +174,8 @@ export function buildCliAttributionFlags(
         explicitDefaultRequested
     )
     if (explicitArgs === '') return ''
-    const wsMatch = /workspace_id:\s*("(?:[^"\\]|\\.)*")/.exec(explicitArgs)
-    const projMatch = /project_number:\s*(\d+)/.exec(explicitArgs)
+    const wsMatch = /^,\s*workspace_id:\s*("(?:[^"\\]|\\.)*")/.exec(explicitArgs)
+    const projMatch = /,\s*project_number:\s*(\d+)$/.exec(explicitArgs)
     const parts: string[] = []
     if (wsMatch?.[1] !== undefined) {
         const parsedWs: unknown = JSON.parse(wsMatch[1])

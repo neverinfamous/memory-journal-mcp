@@ -7,7 +7,7 @@ import {
     loadProjectRegistryFromConfig,
     setActiveSessionProject,
 } from '../../utils/workspace-resolver.js'
-import { uniqueWorkspaceForProject } from '../../utils/write-scope.js'
+import { exactRegistryKey, uniqueWorkspaceForProject } from '../../utils/write-scope.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { sanitizePromptTarget } from './adversarial-helpers.js'
 
@@ -93,6 +93,12 @@ function resolveRequestedProjectUris(
         const ciExact = registryKeys.find((k) => k.toLowerCase() === requestedLower)
         if (ciExact) {
             resolvedUris.push(`memory://briefing/${ciExact}`)
+            continue
+        }
+
+        const slugExact = exactRegistryKey(requested, registry)
+        if (slugExact !== undefined) {
+            resolvedUris.push(`memory://briefing/${slugExact}`)
             continue
         }
 

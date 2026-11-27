@@ -169,6 +169,7 @@ export function hasExplicitPromptTarget(
         !isForbiddenProjectKey(requested)
     ) {
         if (requested.toLowerCase() === 'default') return true
+        if (exactRegistryKey(requested, registry) !== undefined) return true
         if (/^#?[1-9]\d{0,9}$/.test(requested)) {
             const digits = requested.replace(/^#/, '')
             const num = Number(digits)
@@ -213,6 +214,10 @@ export function resolvePromptPriorWorkspace(
                 ? sanitizePromptTarget(canonicalDef).slice(0, MAX_WORKSPACE_ID_LENGTH)
                 : 'default'
         }
+        const canonicalExact = exactRegistryKey(requested, registry)
+        if (canonicalExact !== undefined) {
+            return sanitizePromptTarget(canonicalExact).slice(0, MAX_WORKSPACE_ID_LENGTH)
+        }
         if (/^#?[1-9]\d{0,9}$/.test(requested)) {
             // [INVARIANT] A numeric id resolves only through the registry; an unmatched number
             // returns `default` instead of leaking cwd/session context (C13).
@@ -228,13 +233,8 @@ export function resolvePromptPriorWorkspace(
             return matchByNum !== undefined
                 ? sanitizePromptTarget(matchByNum).slice(0, MAX_WORKSPACE_ID_LENGTH)
                 : 'default'
-        } else {
-            const canonical = exactRegistryKey(requested, registry)
-            if (canonical !== undefined) {
-                return sanitizePromptTarget(canonical).slice(0, MAX_WORKSPACE_ID_LENGTH)
-            }
-            return sanitizePromptTarget(requested).slice(0, MAX_WORKSPACE_ID_LENGTH)
         }
+        return sanitizePromptTarget(requested).slice(0, MAX_WORKSPACE_ID_LENGTH)
     }
 
     const cleanTarget = targetOrTopic?.trim()

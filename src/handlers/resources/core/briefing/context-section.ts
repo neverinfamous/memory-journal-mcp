@@ -242,10 +242,11 @@ function fetchRawRecentBriefingEntries(
     importanceThreshold: number
 ): JournalEntry[] {
     if (config.entryCount <= 0) return []
+    const mirrorFloor = config.includeTeam ? config.entryCount * 3 : 0
     const recentLimit =
         importanceThreshold > 0
-            ? Math.max(100, config.entryCount * 10)
-            : Math.max(config.entryCount + (config.summaryCount ?? 1), 10)
+            ? Math.max(100, config.entryCount * 10, mirrorFloor)
+            : Math.max(config.entryCount + (config.summaryCount ?? 1), mirrorFloor, 10)
     return extractEntries(
         context.db.searchEntries('', {
             limit: recentLimit,
