@@ -33,7 +33,10 @@ export function resolveFallbackProjectNumber(
         rawDefaultWs !== undefined && rawDefaultWs !== '' && !isForbiddenProjectKey(rawDefaultWs)
             ? rawDefaultWs
             : undefined
-    const isDefaultConfigured = defaultWs?.toLowerCase() === 'default'
+    const isDefaultConfigured =
+        defaultWs !== undefined &&
+        exactRegistryKey(defaultWs, registry) === undefined &&
+        defaultWs.toLowerCase() === 'default'
     if (defaultWs !== undefined && !isDefaultConfigured) {
         const key = exactRegistryKey(defaultWs, registry) ?? defaultWs
         const entry =
@@ -59,7 +62,9 @@ export function resolveFallbackProjectNumber(
         ...(runtime !== undefined ? { runtime } : {}),
     }
     const resolvedWs = resourceWorkspace(scopeCtx)
-    if (resolvedWs.toLowerCase() !== 'default' && resolvedWs !== '*') {
+    const isUnregisteredResolvedDefault =
+        resolvedWs.toLowerCase() === 'default' && exactRegistryKey(resolvedWs, registry) === undefined
+    if (!isUnregisteredResolvedDefault && resolvedWs !== '*') {
         const wsProj = resourceProjectNumber(scopeCtx, resolvedWs)
         if (wsProj !== undefined) return String(wsProj)
     }

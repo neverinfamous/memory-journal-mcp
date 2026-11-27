@@ -135,27 +135,30 @@ function needsSnakeCaseNormalization(
     return false
 }
 
-function isReadonlyAliasKey(key: string): boolean {
-    return key.replace(/_/g, '').toLowerCase() === 'readonly'
-}
+const BOOLEAN_CONFLICT_SLOTS: readonly [string, string, string][] = [
+    ['readonly', 'readonly', 'read_only'],
+    ['dryrun', 'dry_run', 'dryRun'],
+    ['usetestdb', 'use_test_db', 'useTestDb'],
+]
 
-function preserveReadonlyAliasConflict(
+function preserveBooleanFlagAliasConflict(
     obj: Record<string, unknown>,
     newObj: Record<string, unknown>,
     k: string,
     snakeKey: string,
     v: unknown
 ): boolean {
-    if (!isReadonlyAliasKey(snakeKey) || typeof v !== 'boolean') return false
+    if (typeof v !== 'boolean') return false
+    const norm = snakeKey.replace(/_/g, '').toLowerCase()
+    const slot = BOOLEAN_CONFLICT_SLOTS.find(([n]) => n === norm)
+    if (slot === undefined) return false
     const hasOpposite = Object.entries(obj).some(
-        ([rk, rv]) => rk !== k && isReadonlyAliasKey(rk) && typeof rv === 'boolean' && rv !== v
+        ([rk, rv]) => rk !== k && rk.replace(/_/g, '').toLowerCase() === norm && typeof rv === 'boolean' && rv !== v
     )
     if (!hasOpposite) return false
-    if (newObj['readonly'] === undefined) {
-        newObj['readonly'] = v
-    } else if (newObj['readonly'] !== v) {
-        newObj['read_only'] = v
-    }
+    const [, primary, secondary] = slot
+    if (newObj[primary] === undefined) newObj[primary] = v
+    else if (newObj[primary] !== v) newObj[secondary] = v
     return true
 }
 
@@ -181,7 +184,7 @@ export function deepCamelToSnake(
         if (FORBIDDEN_KEYS.has(k)) continue
         const snakeKey = toSnakeKey(k)
         if (FORBIDDEN_KEYS.has(snakeKey)) continue
-        if (depth === 0 && preserveReadonlyAliasConflict(obj, newObj, k, snakeKey, v)) {
+        if (depth === 0 && preserveBooleanFlagAliasConflict(obj, newObj, k, snakeKey, v)) {
             continue
         }
         if (k !== snakeKey && Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined) {

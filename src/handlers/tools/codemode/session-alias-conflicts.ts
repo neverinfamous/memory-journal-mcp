@@ -70,19 +70,47 @@ export function hasReadonlyAliasTrue(input: ExecuteCodeInput, rawParams?: unknow
     return hasTrue(input) || (isRecord(rawParams) && hasTrue(rawParams))
 }
 
-export function validateDryRunAliasConflicts(input: ExecuteCodeInput, rawParams: unknown): void {
+function validateNormalizedBooleanFlagConflicts(
+    input: ExecuteCodeInput,
+    rawParams: unknown,
+    normalizedName: string,
+    errorMessage: string
+): void {
     const rawRec = isRecord(rawParams) ? rawParams : undefined
     const vals: boolean[] = []
-    for (const rec of [rawRec, input]) {
-        if (rec === undefined) continue
-        for (const k of ['dry_run', 'dryRun'] as const) {
-            const v = rec[k]
-            if (typeof v === 'boolean') vals.push(v)
+    const seen = new Set<string>()
+    const collect = (entries: [string, unknown][]): void => {
+        for (const [k, v] of entries) {
+            if (seen.has(k) || k.replace(/_/g, '').toLowerCase() !== normalizedName) continue
+            if (typeof v === 'boolean') {
+                seen.add(k)
+                vals.push(v)
+            }
         }
     }
+    if (rawRec !== undefined) collect(Object.entries(rawRec))
+    collect(Object.entries(input))
     if (vals.length > 1 && vals.some((v) => v !== vals[0])) {
-        throw new ValidationError("Conflicting values provided for 'dry_run' and 'dryRun'.")
+        throw new ValidationError(errorMessage)
     }
+}
+
+export function validateDryRunAliasConflicts(input: ExecuteCodeInput, rawParams: unknown): void {
+    validateNormalizedBooleanFlagConflicts(
+        input,
+        rawParams,
+        'dryrun',
+        "Conflicting values provided for 'dry_run' and 'dryRun'."
+    )
+}
+
+export function validateUseTestDbAliasConflicts(input: ExecuteCodeInput, rawParams: unknown): void {
+    validateNormalizedBooleanFlagConflicts(
+        input,
+        rawParams,
+        'usetestdb',
+        "Conflicting values provided for 'use_test_db' and 'useTestDb'."
+    )
 }
 
 function resolveNonConflictingStringAlias(

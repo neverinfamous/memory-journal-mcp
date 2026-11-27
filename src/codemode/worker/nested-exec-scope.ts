@@ -332,22 +332,22 @@ function buildFastPathRpcOverrides(
     return Object.keys(raw).length > 0 ? raw : undefined
 }
 
-function resolveNestedReadonlyFlag(
-    argRec: Record<string, unknown> | undefined
-): { readonly: boolean } | { error: string } {
-    if (argRec === undefined) return { readonly: false }
+function resolveNestedBooleanFlag(
+    argRec: Record<string, unknown> | undefined,
+    normalizedName: string,
+    conflictError: string
+): { value: boolean } | { error: string } {
+    if (argRec === undefined) return { value: false }
     const vals: boolean[] = []
     for (const [k, v] of Object.entries(argRec)) {
-        if (k.replace(/_/g, '').toLowerCase() === 'readonly' && typeof v === 'boolean') {
+        if (k.replace(/_/g, '').toLowerCase() === normalizedName && typeof v === 'boolean') {
             vals.push(v)
         }
     }
     if (vals.length > 1 && vals.some((v) => v !== vals[0])) {
-        return {
-            error: "Conflicting values provided for 'readonly', 'readOnly', or 'read_only'.",
-        }
+        return { error: conflictError }
     }
-    return { readonly: vals[0] === true }
+    return { value: vals[0] === true }
 }
 
 async function runValidatedNestedCall(p: ExecuteValidatedNestedParams): Promise<unknown> {
@@ -356,11 +356,21 @@ async function runValidatedNestedCall(p: ExecuteValidatedNestedParams): Promise<
     )
     if (scopeErr !== null) return { success: false, error: scopeErr.error, code: 'VALIDATION_ERROR' }
 
-    const roRes = resolveNestedReadonlyFlag(p.argRec)
+    const roRes = resolveNestedBooleanFlag(
+        p.argRec, 'readonly', "Conflicting values provided for 'readonly', 'readOnly', or 'read_only'."
+    )
     if ('error' in roRes) return { success: false, error: roRes.error, code: 'VALIDATION_ERROR' }
-    const effectiveReadonly = p.readonlyMode === true || roRes.readonly
-    const effectiveDryRun = p.dryRunMode === true || p.argRec?.['dry_run'] === true || p.argRec?.['dryRun'] === true
-    const effectiveUseTestDb = p.useTestDbMode === true || p.argRec?.['use_test_db'] === true || p.argRec?.['useTestDb'] === true
+    const dryRes = resolveNestedBooleanFlag(
+        p.argRec, 'dryrun', "Conflicting values provided for 'dry_run' and 'dryRun'."
+    )
+    if ('error' in dryRes) return { success: false, error: dryRes.error, code: 'VALIDATION_ERROR' }
+    const testDbRes = resolveNestedBooleanFlag(
+        p.argRec, 'usetestdb', "Conflicting values provided for 'use_test_db' and 'useTestDb'."
+    )
+    if ('error' in testDbRes) return { success: false, error: testDbRes.error, code: 'VALIDATION_ERROR' }
+    const effectiveReadonly = p.readonlyMode === true || roRes.value
+    const effectiveDryRun = p.dryRunMode === true || dryRes.value
+    const effectiveUseTestDb = p.useTestDbMode === true || testDbRes.value
     if (p.rawNestedCode !== null && p.rawNestedCode !== '' && Buffer.byteLength(p.rawNestedCode, 'utf-8') > 50 * 1024) {
         return { success: false, error: 'Code exceeds maximum length of 51200 bytes', code: 'SECURITY_VIOLATION' }
     }
@@ -438,7 +448,7 @@ export function createSandboxExecutor(options: SandboxExecutorOptions): (...args
             : undefined
 
     return async (...rawArgs: unknown[]): Promise<unknown> => {
-        const currentDepth = fastPathDepthStorage.getStore() ?? baseDepth
+        const currentDepth = Math.max(fastPathDepthStorage.getStore() ?? 0, baseDepth)
         if (currentDepth >= MAX_NESTED_FASTPATH_DEPTH) {
             throw new Error(
                 `Nested executeCode exceeded maximum recursion depth of ${String(MAX_NESTED_FASTPATH_DEPTH)}`

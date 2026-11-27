@@ -32,6 +32,7 @@ import {
     isSynthesizedMutatingCode,
     validateDryRunAliasConflicts,
     validateReadonlyAliasConflicts,
+    validateUseTestDbAliasConflicts,
 } from './session-alias-conflicts.js'
 
 export {
@@ -265,6 +266,7 @@ async function executeCodeModeHandler(
         const input: ExecuteCodeInput = ExecuteCodeSchema.parse(params)
         validateReadonlyAliasConflicts(input, params)
         validateDryRunAliasConflicts(input, params)
+        validateUseTestDbAliasConflicts(input, params)
         const { sessionId, timeoutMs, readonlyRequested, isDryRun, useTestDb } =
             resolveCodeModeRunOptions(input, params)
         const filterConfig = context.config?.filterConfig

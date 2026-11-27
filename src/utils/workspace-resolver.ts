@@ -110,6 +110,7 @@ export function resolveAutoPruneScope(
     projectRegistry: ToolHandlerConfig['projectRegistry'],
     options?: {
         runtime?: WorkspaceResolverConfig['runtime']
+        explicitWorkspace?: boolean
     }
 ): { workspaceId: string; projectNumber?: number } {
     const effectiveRegistry = projectRegistry ?? loadProjectRegistryFromConfig()
@@ -132,8 +133,12 @@ export function resolveAutoPruneScope(
         },
         scopeConfig
     )
+    const matchedKey = findCanonicalRegistryKey(resolved.workspaceId, effectiveRegistry)
     const canonicalWs =
-        findCanonicalRegistryKey(resolved.workspaceId, effectiveRegistry) ?? resolved.workspaceId
+        matchedKey ??
+        (options?.explicitWorkspace !== true && resolved.workspaceId.toLowerCase() === 'default'
+            ? 'default'
+            : resolved.workspaceId)
     const regProj =
         effectiveRegistry !== undefined && Object.hasOwn(effectiveRegistry, canonicalWs)
             ? effectiveRegistry[canonicalWs]?.project_number

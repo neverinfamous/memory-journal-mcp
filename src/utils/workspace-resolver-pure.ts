@@ -175,7 +175,10 @@ function resolveSessionScope(
         !isForbiddenProjectKey(rawSessionWs)
     ) {
         const canonicalSessionWs = canonicalizeWorkspaceOrDefault(rawSessionWs, registry)
-        if (canonicalSessionWs.toLowerCase() === 'default' && sessionCtx.projectNumber !== undefined) {
+        const isUnregisteredDefaultSession =
+            canonicalSessionWs.toLowerCase() === 'default' &&
+            findCanonicalRegistryKey(canonicalSessionWs, registry) === undefined
+        if (isUnregisteredDefaultSession && sessionCtx.projectNumber !== undefined) {
             const sessionWorkspace = uniqueWorkspaceForProject(sessionCtx.projectNumber, registry)
             if (sessionWorkspace !== undefined) {
                 return { workspaceId: sessionWorkspace, projectNumber: sessionCtx.projectNumber }
@@ -185,7 +188,7 @@ function resolveSessionScope(
         const sessionProject =
             registryProject ??
             unclaimedByOtherWorkspace(sessionCtx.projectNumber, canonicalSessionWs, registry) ??
-            (canonicalSessionWs.toLowerCase() === 'default'
+            (isUnregisteredDefaultSession
                 ? undefined
                 : resolveOwnedConfigDefaultProject(
                       configuredDefaultWs,

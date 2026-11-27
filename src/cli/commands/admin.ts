@@ -129,7 +129,9 @@ function resolveCliPruneScope(
           : undefined
     const targetProj =
         requestedProject ?? (!hasExplicitWs ? serverOptions.defaultProjectNumber : undefined)
-    return resolveAutoPruneScope(targetWs, targetProj, serverOptions.projectRegistry)
+    return resolveAutoPruneScope(targetWs, targetProj, serverOptions.projectRegistry, {
+        explicitWorkspace: hasExplicitWs,
+    })
 }
 
 function buildCliPruneConfig(
@@ -352,7 +354,8 @@ export async function rebuildIndexAction(options: z.infer<typeof rebuildIndexSch
         const rebuildScope = resolveAutoPruneScope(
             targetWs,
             targetProj,
-            serverOptions.projectRegistry
+            serverOptions.projectRegistry,
+            { explicitWorkspace: hasExplicitWs }
         )
         if (options.team === true) {
             enforceCliTeamRbac(db, serverOptions, 'admin', rebuildScope.workspaceId)

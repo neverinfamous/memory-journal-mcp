@@ -33,6 +33,7 @@ function resolveLifecyclePruneScope(
         explicitProj ?? (!hasExplicitWs ? config?.defaultProjectNumber : undefined)
     return resolveAutoPruneScope(targetWs, targetProj, config?.projectRegistry, {
         runtime: config?.runtime,
+        explicitWorkspace: hasExplicitWs,
     })
 }
 

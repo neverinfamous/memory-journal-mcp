@@ -103,8 +103,12 @@ export function buildExplicitAttributionArgs(
     explicitDefaultRequested = false
 ): string {
     const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const canonicalWsMatch = exactRegistryKey(workspaceId, registry)
     const isImplicitDefault =
-        workspaceId === '' || (workspaceId.toLowerCase() === 'default' && !explicitDefaultRequested)
+        workspaceId === '' ||
+        (canonicalWsMatch === undefined &&
+            workspaceId.toLowerCase() === 'default' &&
+            !explicitDefaultRequested)
     if (explicitProjectNumber === undefined) {
         if (isImplicitDefault) return ''
         const canonicalWs = exactRegistryKey(workspaceId, registry) ?? workspaceId
@@ -203,7 +207,11 @@ function resolveWorkflowEffectiveProjectNumber(
     ) {
         return registry[canonical].project_number
     }
-    if (explicitDefaultRequested && workspaceId.toLowerCase() === 'default') {
+    if (
+        explicitDefaultRequested &&
+        canonical === undefined &&
+        workspaceId.toLowerCase() === 'default'
+    ) {
         return undefined
     }
     const targetWs = canonical ?? workspaceId

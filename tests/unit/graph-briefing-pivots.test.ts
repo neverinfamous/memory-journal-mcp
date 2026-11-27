@@ -2832,4 +2832,135 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         expect(dryConflict.success).toBe(false)
         expect(dryConflict.code).toBe('VALIDATION_ERROR')
     })
+
+    it('enforces Pass 19 registered Default workflow/commander/session routing, resolveAutoPruneScope config DEFAULT folding, unmatched audit target isolation, nested depth cap, and dryRun/useTestDb conflict preservation', async () => {
+        const { getPrompt } = await import('../../src/handlers/prompts/index.js')
+        const { resolveFallbackProjectNumber } = await import('../../src/handlers/prompts/github-commander.js')
+        const { resolveAutoPruneScope, resolveProjectContext, setActiveSessionProject } = await import(
+            '../../src/utils/workspace-resolver.js'
+        )
+        const { deepCamelToSnake } = await import(
+            '../../src/server/mcp-server/tool-registration/call-arg-normalizer.js'
+        )
+        const { cleanSdkMetadataKeys } = await import('../../src/codemode/normalizers/generic-field-aliases.js')
+        const { getCodeModeTools } = await import('../../src/handlers/tools/codemode/index.js')
+
+        // 1. Registered 'Default' on shared board & unnumbered defaultProjectNumber in workflow prompts
+        const sharedDefReg = {
+            Default: { path: path.join(os.tmpdir(), 'p19-def-s'), project_number: 5 },
+            backend: { path: path.join(os.tmpdir(), 'p19-be-s'), project_number: 5 },
+        }
+        const bareSharedDef = await getPrompt(
+            'session-summary',
+            {},
+            db,
+            undefined,
+            undefined,
+            { ...briefingConfig, defaultWorkspaceId: 'Default', defaultProjectNumber: undefined, projectRegistry: sharedDefReg },
+            new ServerRuntime()
+        )
+        expect(bareSharedDef.messages[0]?.content.text).toContain('workspace_id: "Default"')
+        expect(bareSharedDef.messages[0]?.content.text).toContain('project_number: 5')
+
+        const unnumberedDefReg = { Default: { path: path.join(os.tmpdir(), 'p19-def-u') } }
+        const explicitUnnumberedDef = await getPrompt(
+            'session-summary',
+            { workspace_id: 'Default' },
+            db,
+            undefined,
+            undefined,
+            { ...briefingConfig, defaultWorkspaceId: 'Default', defaultProjectNumber: 42, projectRegistry: unnumberedDefReg },
+            new ServerRuntime()
+        )
+        expect(explicitUnnumberedDef.messages[0]?.content.text).toContain('project_number: 42')
+
+        // 2. resolveFallbackProjectNumber resolves registered 'Default' while suppressing unregistered 'DEFAULT'
+        const regDef42 = { Default: { path: path.join(os.tmpdir(), 'p19-def-42'), project_number: 42 } }
+        expect(
+            resolveFallbackProjectNumber(
+                { ...briefingConfig, defaultWorkspaceId: 'Default', defaultProjectNumber: undefined, projectRegistry: regDef42 },
+                new ServerRuntime()
+            )
+        ).toBe('42')
+        expect(
+            resolveFallbackProjectNumber(
+                { ...briefingConfig, defaultWorkspaceId: 'DEFAULT', defaultProjectNumber: 42, projectRegistry: {} },
+                new ServerRuntime()
+            )
+        ).toBe('{project_number}')
+
+        // 3. resolveAutoPruneScope folds unregistered config DEFAULT to 'default', preserves explicitWorkspace
+        expect(resolveAutoPruneScope('DEFAULT', undefined, {})).toEqual({ workspaceId: 'default' })
+        expect(resolveAutoPruneScope('Default', undefined, {}, { explicitWorkspace: true })).toEqual({
+            workspaceId: 'Default',
+        })
+
+        // 4. resolveSessionScope preserves owned defaultProjectNumber for registered unnumbered 'Default'
+        const rtDefSess = new ServerRuntime()
+        setActiveSessionProject('Default', null, rtDefSess)
+        expect(
+            resolveProjectContext(
+                {},
+                { defaultWorkspaceId: 'Default', defaultProjectNumber: 42, projectRegistry: unnumberedDefReg, runtime: rtDefSess }
+            )
+        ).toEqual({ workspaceId: 'Default', projectNumber: 42 })
+
+        // 5. Unmatched audit target does not attach registered 'Default' project_number
+        const unmatchedAudit = await getPrompt(
+            'adversarial-audit-security',
+            { target: 'unrelated-repo/src/foo.ts' },
+            db,
+            undefined,
+            undefined,
+            { ...briefingConfig, defaultWorkspaceId: undefined, defaultProjectNumber: undefined, projectRegistry: regDef42 },
+            new ServerRuntime()
+        )
+        expect(unmatchedAudit.messages[0]?.content.text).toContain('workspace `default`')
+        expect(unmatchedAudit.messages[0]?.content.text).not.toContain('(project `#42`)')
+
+        // 6. deepCamelToSnake & cleanSdkMetadataKeys preserve dryRun / useTestDb boolean conflicts
+        const normDry = deepCamelToSnake({ dry_run: false, dryRun: true }) as Record<string, unknown>
+        expect(normDry['dry_run']).toBe(false)
+        expect(normDry['dryRun']).toBe(true)
+        const normTestDb = deepCamelToSnake({ use_test_db: false, useTestDb: true }) as Record<string, unknown>
+        expect(normTestDb['use_test_db']).toBe(false)
+        expect(normTestDb['useTestDb']).toBe(true)
+        const cleanedFlags: Record<string, unknown> = { dry_run: false, _dry_run: true, use_test_db: false, _use_test_db: true }
+        cleanSdkMetadataKeys(cleanedFlags)
+        expect(cleanedFlags['dry_run']).toBe(false)
+        expect(cleanedFlags['dryRun']).toBe(true)
+        expect(cleanedFlags['use_test_db']).toBe(false)
+        expect(cleanedFlags['useTestDb']).toBe(true)
+
+        // 7. Nested executeCode enforces MAX_NESTED_EXEC_DEPTH across fast-path + isolated frames & rejects single-arg dry_run/use_test_db conflicts
+        const [execTool] = getCodeModeTools({
+            db,
+            config: { codemodeEnabled: true },
+        })
+        const depthRes = (await execTool?.handler({
+            workspace_id: 'pass19-depth',
+            code: `
+                const inner = 'return await mj.executeCode({ code: context.loop, context: { loop: context.loop } })';
+                return await mj.executeCode('return await mj.executeCode({ code: context.loop, context: { loop: context.loop } })', { context: { loop: inner } });
+            `,
+        })) as { success?: boolean; error?: string }
+        expect(depthRes.success).toBe(false)
+        expect(depthRes.error ?? '').toMatch(/maximum recursion depth/i)
+
+        const singleArgDryConflict = (await execTool?.handler({
+            workspace_id: 'pass19-depth',
+            code: 'return await mj.executeCode({ code: "return 1;", dry_run: false, dryRun: true });',
+        })) as { result?: { success?: boolean; code?: string } }
+        expect(singleArgDryConflict.result?.success).toBe(false)
+        expect(singleArgDryConflict.result?.code).toBe('VALIDATION_ERROR')
+
+        const topLevelTestDbConflict = (await execTool?.handler({
+            workspace_id: 'pass19-depth',
+            use_test_db: false,
+            useTestDb: true,
+            code: 'return 1;',
+        })) as { success?: boolean; code?: string }
+        expect(topLevelTestDbConflict.success).toBe(false)
+        expect(topLevelTestDbConflict.code).toBe('VALIDATION_ERROR')
+    })
 })

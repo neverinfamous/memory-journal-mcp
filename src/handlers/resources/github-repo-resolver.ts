@@ -136,7 +136,7 @@ export async function resolveMissingRepoFallback(
     lastModified: string,
     branch: string | null | undefined
 ): Promise<GitHubRepoResolved | ResourceResult> {
-    const registry = config?.projectRegistry
+    const registry = config?.projectRegistry ?? loadProjectRegistryFromConfig()
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
 
     if ((targetRepo === undefined || targetRepo.trim() === '') && hasRegistry) {

@@ -61,6 +61,22 @@ function spillConflictingReadonlyAlias(
     obj['readOnly'] = val
 }
 
+function spillConflictingBooleanAlias(
+    obj: Record<string, unknown>,
+    primary: string,
+    secondary: string,
+    val: boolean
+): void {
+    const primaryVal = obj[primary]
+    if (primaryVal === undefined) {
+        obj[primary] = val
+        return
+    }
+    if (typeof primaryVal === 'boolean' && primaryVal !== val && obj[secondary] === undefined) {
+        obj[secondary] = val
+    }
+}
+
 export function cleanSdkMetadataKeys(obj: Record<string, unknown>): void {
     for (const key of Object.keys(obj)) {
         if (key.charCodeAt(0) !== 95 || key === '_journal') continue
@@ -85,9 +101,14 @@ export function cleanSdkMetadataKeys(obj: Record<string, unknown>): void {
         }
         const strippedKey = key.replace(/^_+/, '')
         if (strippedKey.length > 0) {
+            const norm = strippedKey.replace(/_/g, '').toLowerCase()
             if (isReadonlyAliasKey(strippedKey) && typeof obj[key] === 'boolean') {
                 if (obj['readonly'] === undefined) obj['readonly'] = obj[key]
                 else spillConflictingReadonlyAlias(obj, strippedKey, obj[key])
+            } else if (norm === 'dryrun' && typeof obj[key] === 'boolean') {
+                spillConflictingBooleanAlias(obj, 'dry_run', 'dryRun', obj[key])
+            } else if (norm === 'usetestdb' && typeof obj[key] === 'boolean') {
+                spillConflictingBooleanAlias(obj, 'use_test_db', 'useTestDb', obj[key])
             } else if (obj[strippedKey] === undefined) {
                 obj[strippedKey] = obj[key]
             }
