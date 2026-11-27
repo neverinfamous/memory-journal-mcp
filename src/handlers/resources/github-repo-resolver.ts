@@ -15,6 +15,7 @@ import type { BriefingConfig, GitHubRepoResolved, ResourceResult } from './share
 export interface ResolvedTargetGithub {
     github: GitHubIntegration
     expectedOwner?: string
+    registryKey?: string
 }
 
 /** Resolve the GitHub integration for an explicit `targetRepo`, or a ResourceResult error. */
@@ -56,7 +57,11 @@ export function resolveTargetRepoGithub(
         const entry = registry[registryKey]
         if (entry && typeof entry.path === 'string' && entry.path.trim() !== '') {
             const github = getGitHubIntegration(entry.path, runtime)
-            return expectedOwner !== undefined ? { github, expectedOwner } : { github }
+            return {
+                github,
+                registryKey,
+                ...(expectedOwner !== undefined ? { expectedOwner } : {}),
+            }
         }
         return {
             data: {
@@ -111,6 +116,7 @@ export async function resolveFallbackRegistryRepo(
                     branch: fallbackRepoInfo.branch ?? null,
                     lastModified,
                     github: fallbackGithub,
+                    registryKey: key,
                 }
             }
         }

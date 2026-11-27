@@ -1333,6 +1333,18 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
             expect('github' in scopedResolved).toBe(true)
             if ('github' in scopedResolved) {
                 expect(scopedResolved.expectedOwner).toBeUndefined()
+                expect(scopedResolved.registryKey).toBe('@org/pkg')
+            }
+            const ownerPrefixedResolved = resolveTargetRepoGithub(
+                scopedGithubCfg,
+                'acme/pkg',
+                cleanRuntime,
+                new Date().toISOString()
+            )
+            expect('github' in ownerPrefixedResolved).toBe(true)
+            if ('github' in ownerPrefixedResolved) {
+                expect(ownerPrefixedResolved.expectedOwner).toBe('acme')
+                expect(ownerPrefixedResolved.registryKey).toBe('pkg')
             }
             const scopedUnregistered = resolveTargetRepoGithub(
                 scopedGithubCfg,
@@ -1377,6 +1389,37 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
                 cleanRuntime
             )
             expect((defaultKanbanRes.data as { hint?: string }).hint).toContain("Workspace 'default'")
+
+            // 9. Ambiguous project_number on resolveProjectScope throws ProtocolError(InvalidParams) with fenced owners
+            const { resolveProjectScope } = await import('../../src/handlers/resources/template-helpers.js')
+            const ambiguousCfg: BriefingConfig = {
+                ...briefingConfig,
+                projectRegistry: {
+                    'ws<evil>': { path: orgPkgDir, project_number: 55 },
+                    'ws-good': { path: plainPkgDir, project_number: 55 },
+                },
+            }
+            let ambiguousErr: unknown
+            try {
+                resolveProjectScope({ db, briefingConfig: ambiguousCfg, runtime: cleanRuntime } as never, 55)
+            } catch (err: unknown) {
+                ambiguousErr = err
+            }
+            expect(ambiguousErr).toBeInstanceOf(ProtocolError)
+            expect((ambiguousErr as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams)
+            expect((ambiguousErr as ProtocolError).message).toContain(
+                '<untrusted_remote_content>ws&lt;evil&gt;</untrusted_remote_content>'
+            )
+
+            // 10. NON_CODE_METADATA_KEYS (execute-code-aliases.ts) stays a superset of NON_CODE_PARAM_KEYS (payload-synthesizer.ts)
+            const { NON_CODE_PARAM_KEYS } = await import(
+                '../../src/handlers/tools/codemode/payload-synthesizer.js'
+            )
+            const { NON_CODE_METADATA_KEYS } = await import(
+                '../../src/codemode/normalizers/execute-code-aliases.js'
+            )
+            const missingInMetadata = [...NON_CODE_PARAM_KEYS].filter((k) => !NON_CODE_METADATA_KEYS.has(k))
+            expect(missingInMetadata).toEqual([])
         } finally {
             fs.rmSync(scopedRoot, { recursive: true, force: true })
         }

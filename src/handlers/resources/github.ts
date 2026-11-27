@@ -274,9 +274,7 @@ async function handleGitHubStatusResource(
             ? targetRepo
             : resourceWorkspace(context)
     const canonicalRepo =
-        findCanonicalRegistryKey(activeWs, registry) ??
-        findCanonicalRegistryKey(repo, registry) ??
-        activeWs
+        resolved.registryKey ?? findCanonicalRegistryKey(activeWs, registry) ?? activeWs
     const kanbanProject = resolveStatusKanbanProject(context, canonicalRepo, registry)
 
     const [repoContextResult, kanbanResult] = await Promise.allSettled([

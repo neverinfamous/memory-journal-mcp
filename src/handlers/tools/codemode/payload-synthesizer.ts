@@ -35,7 +35,7 @@ export const CODE_ALIAS_KEYS = [
 ] as const
 
 /** [M10] Scope/metadata keys never mistaken for executable code. */
-const NON_CODE_PARAM_KEYS = new Set([
+export const NON_CODE_PARAM_KEYS = new Set([
     'repo', 'repo_name', 'repoName', 'repository', 'workspace_id', 'workspaceId', 'workspace',
     'target_workspace_id', 'targetWorkspaceId', 'entry_id', 'entryId', 'id', 'expected_version',
     'auto_version', 'autoVersion', 'project_number', 'projectNumber', 'project_id', 'projectId',

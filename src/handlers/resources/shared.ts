@@ -45,6 +45,8 @@ export interface GitHubRepoResolved {
     lastModified: string
     /** Narrowed non-null reference — safe to use without `!` after guard */
     github: GitHubIntegration
+    /** Canonical project registry key when resolved through PROJECT_REGISTRY */
+    registryKey?: string
 }
 
 /**
@@ -68,11 +70,13 @@ export async function resolveGitHubRepo(
 
     let activeGithub = github
     let expectedOwner: string | undefined
+    let registryKey: string | undefined
     if (targetRepo) {
         const target = resolveTargetRepoGithub(config, targetRepo, runtime, lastModified)
         if ('data' in target) return target
         activeGithub = target.github
         expectedOwner = target.expectedOwner
+        registryKey = target.registryKey
     }
 
     if (!activeGithub) {
@@ -132,7 +136,14 @@ export async function resolveGitHubRepo(
         }
     }
 
-    return { owner, repo, branch: repoInfo.branch ?? null, lastModified, github: activeGithub }
+    return {
+        owner,
+        repo,
+        branch: repoInfo.branch ?? null,
+        lastModified,
+        github: activeGithub,
+        ...(registryKey !== undefined ? { registryKey } : {}),
+    }
 }
 
 /**

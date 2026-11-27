@@ -19,7 +19,7 @@ const EXPLICIT_CODE_ALIAS_KEYS = [
     'code_string',
 ] as const
 
-const NON_CODE_METADATA_KEYS = new Set([
+export const NON_CODE_METADATA_KEYS = new Set([
     'repo',
     'repo_name',
     'repoName',
@@ -85,6 +85,7 @@ const NON_CODE_METADATA_KEYS = new Set([
     'significanceType',
     'validation_status',
     'validationStatus',
+    'validation',
     'title',
     'tags',
     'author',
@@ -95,6 +96,17 @@ const NON_CODE_METADATA_KEYS = new Set([
     'share_team',
     'shareTeam',
     'team',
+    'expectedVersion',
+    'auto_context',
+    'autoContext',
+    'impact_score',
+    'impactScore',
+    'impact',
+    'trust_score',
+    'trustScore',
+    'trust',
+    'relationships',
+    'anchors',
     'learned_context',
     'learnedContext',
     'lesson',

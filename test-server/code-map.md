@@ -435,12 +435,15 @@ src/
     │   ├── github-repo-resolver.ts       # Shared GitHub owner/repo resolution & token guards for resources
     │   ├── staleness.ts                  # Staleness detection resources (memory://staleness)
     │   ├── github.ts                     # GitHub static resources (status, milestones)
+    │   ├── github-milestones.ts          # GitHub milestone list & single-milestone resource handlers
     │   ├── graph.ts                      # Graph resources (recent relationships, actions narrative)
     │   ├── graph-neighborhood.ts         # 14-day graph neighborhood Markdown builder (memory://graph/{+repo})
     │   ├── insights.ts                   # Insights resources (digest, team-collaboration)
     │   ├── team.ts                       # Team resources (recent, statistics)
     │   ├── help.ts                       # Dynamic help resources (memory://help, memory://help/{group}) with codemode rewriting
-    │   ├── templates.ts                  # Template resources (projects, issues, PRs, kanban, milestones)
+    │   ├── help-schema-params.ts         # Zod schema parameter extraction helpers for memory://help/{group}
+    │   ├── templates.ts                  # Template resources (projects, issues, PRs, commits, milestones)
+    │   ├── templates-kanban.ts           # Kanban board template resource (memory://kanban/{project_number})
     │   ├── template-helpers.ts           # Template URI parameter & project resolution helpers
     │   ├── tools-catalog.ts              # memory://tools/available catalog resource
     │   └── core/
@@ -472,14 +475,20 @@ src/
         ├── index.ts                      # Prompt registration barrel
         ├── workflow.ts                   # Workflow prompts (session-summary, team-session-summary, create/update-entry, project-setup)
         ├── workflow-helpers.ts           # Shared workflow prompt formatting helpers
+        ├── workflow-maintenance-prompts.ts # Maintenance & project-setup workflow prompt definitions
+        ├── workflow-prompt-builders.ts   # Workflow prompt message assembly helpers
         ├── load-briefing.ts              # load-briefing prompt handler
         ├── analytics.ts                  # Analytics prompt handlers
         ├── git.ts                        # Git prompt handlers (commit, quickcommit)
         ├── github.ts                     # GitHub prompts (project-status-summary, pr-summary, code-review-prep, etc.)
+        ├── github-commander.ts           # GitHub Commander prompts (issue-commander, pr-commander, release-commander)
         ├── adversarial.ts                # Adversarial prompt registration
+        ├── adversarial-args.ts           # Shared adversarial audit prompt argument schemas
         ├── adversarial-audit-factory.ts  # Shared adversarial audit prompt builder
         ├── adversarial-code-quality.ts   # adversarial-audit-code-quality prompt definition
         ├── adversarial-helpers.ts        # Adversarial prompt shared helpers
+        ├── adversarial-performance.ts    # adversarial-audit-performance prompt definition
+        ├── adversarial-security.ts       # adversarial-audit-security prompt definition
         ├── optimizer.ts                  # Optimizer prompt (optimize-journal with full/autoRun NREM consolidation mode)
         ├── optimizer-snippets.ts         # Reusable SQL/Code Mode snippets for optimize-journal
         └── cms-supervisor.ts             # REM Meta-Cognitive Supervisor prompt (cms-rem-supervisor)

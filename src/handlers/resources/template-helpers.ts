@@ -2,6 +2,7 @@
  * Helpers shared by the project-scoped template resources (templates.ts).
  */
 
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import type { JournalEntry } from '../../types/index.js'
 import { parseSessionCommitContext } from '../../types/auto-context.js'
 import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
@@ -11,8 +12,7 @@ import {
 } from '../../github/github-integration/index.js'
 import type { ResourceContext } from './shared.js'
 import { fenceUntrustedInline, resourceWorkspace } from './shared.js'
-import { markUntrustedContent } from '../../utils/security-utils.js'
-import { ValidationError } from '../../types/errors.js'
+import { fenceNonCanonicalRefOrKey, markUntrustedContent } from '../../utils/security-utils.js'
 import type { enrichCommits } from '../../github/commit-references/index.js'
 
 export type EnrichedCommit = Awaited<ReturnType<typeof enrichCommits>>[number]
@@ -47,8 +47,9 @@ export function resolveProjectScope(
             ([, entry]) => entry.project_number === projectNumber
         )
         if (matches.length > 1) {
-            const owners = matches.map(([key]) => key).join(', ')
-            throw new ValidationError(
+            const owners = matches.map(([key]) => fenceNonCanonicalRefOrKey(key)).join(', ')
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
                 `Ambiguous project_number ${String(projectNumber)}: registered to multiple projects (${owners}). Pass an explicit repo/workspace selector.`
             )
         }
