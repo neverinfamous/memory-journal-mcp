@@ -43,23 +43,12 @@ function conflictError(error: string): { errorResponse: Record<string, unknown> 
 }
 
 export function validateReadonlyAliasConflicts(input: ExecuteCodeInput, rawParams: unknown): void {
-    const rawRec = isRecord(rawParams) ? rawParams : undefined
-    const vals: boolean[] = []
-    const seen = new Set<string>()
-    const collect = (entries: [string, unknown][]): void => {
-        for (const [k, v] of entries) {
-            if (seen.has(k) || k.replace(/_/g, '').toLowerCase() !== 'readonly') continue
-            if (typeof v === 'boolean') {
-                seen.add(k)
-                vals.push(v)
-            }
-        }
-    }
-    if (rawRec !== undefined) collect(Object.entries(rawRec))
-    collect(Object.entries(input))
-    if (vals.length > 1 && vals.some((v) => v !== vals[0])) {
-        throw new ValidationError("Conflicting values provided for 'readonly', 'readOnly', or 'read_only'.")
-    }
+    validateNormalizedBooleanFlagConflicts(
+        input,
+        rawParams,
+        'readonly',
+        "Conflicting values provided for 'readonly', 'readOnly', or 'read_only'."
+    )
 }
 
 function hasNormalizedBooleanAliasTrue(
@@ -97,11 +86,14 @@ function validateNormalizedBooleanFlagConflicts(
     const seen = new Set<string>()
     const collect = (entries: [string, unknown][]): void => {
         for (const [k, v] of entries) {
-            if (seen.has(k) || k.replace(/_/g, '').toLowerCase() !== normalizedName) continue
-            if (typeof v === 'boolean') {
-                seen.add(k)
-                vals.push(v)
+            if (seen.has(k) || k.replace(/_/g, '').toLowerCase() !== normalizedName || v === undefined) {
+                continue
             }
+            if (typeof v !== 'boolean') {
+                throw new ValidationError(`Invalid value for '${k}': must be a boolean.`)
+            }
+            seen.add(k)
+            vals.push(v)
         }
     }
     if (rawRec !== undefined) collect(Object.entries(rawRec))

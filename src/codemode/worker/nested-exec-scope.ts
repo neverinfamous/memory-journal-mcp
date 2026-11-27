@@ -230,9 +230,10 @@ async function tryDispatchNestedShortcut(
             value: await Promise.resolve(invokeShimGroupMethod(shimMj, 'search', 'searchEntries', scopedSearch)),
         }
     }
+    const hasCode = typeof argRec?.['code'] === 'string' && argRec['code'].trim() !== ''
+    const hasScript = typeof argRec?.['script'] === 'string' && argRec['script'].trim() !== ''
     const isQueryOnlyArg =
-        argRec !== undefined && typeof argRec['code'] !== 'string' &&
-        typeof argRec['script'] !== 'string' && typeof argRec['query'] === 'string' && argRec['query'].trim() !== ''
+        argRec !== undefined && !hasCode && !hasScript && typeof argRec['query'] === 'string' && argRec['query'].trim() !== ''
     const codeToExec = rawNestedCode
     const dispatchEntry = (payload: unknown): unknown => dispatchNestedEntryPayload(payload, input)
     if (codeToExec === null) {
@@ -340,9 +341,11 @@ function resolveNestedBooleanFlag(
     if (argRec === undefined) return { value: false }
     const vals: boolean[] = []
     for (const [k, v] of Object.entries(argRec)) {
-        if (k.replace(/_/g, '').toLowerCase() === normalizedName && typeof v === 'boolean') {
-            vals.push(v)
+        if (k.replace(/_/g, '').toLowerCase() !== normalizedName || v === undefined) continue
+        if (typeof v !== 'boolean') {
+            return { error: `Invalid value for '${k}': must be a boolean.` }
         }
+        vals.push(v)
     }
     if (vals.length > 1 && vals.some((v) => v !== vals[0])) {
         return { error: conflictError }

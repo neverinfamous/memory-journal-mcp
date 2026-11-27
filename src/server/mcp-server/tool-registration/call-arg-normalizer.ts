@@ -148,17 +148,21 @@ function preserveBooleanFlagAliasConflict(
     snakeKey: string,
     v: unknown
 ): boolean {
-    if (typeof v !== 'boolean') return false
+    if (v === undefined) return false
     const norm = snakeKey.replace(/_/g, '').toLowerCase()
     const slot = BOOLEAN_CONFLICT_SLOTS.find(([n]) => n === norm)
     if (slot === undefined) return false
-    const hasOpposite = Object.entries(obj).some(
-        ([rk, rv]) => rk !== k && rk.replace(/_/g, '').toLowerCase() === norm && typeof rv === 'boolean' && rv !== v
+    const hasConflict = Object.entries(obj).some(
+        ([rk, rv]) =>
+            rk !== k &&
+            rk.replace(/_/g, '').toLowerCase() === norm &&
+            rv !== undefined &&
+            (typeof v !== 'boolean' || typeof rv !== 'boolean' || rv !== v)
     )
-    if (!hasOpposite) return false
+    if (!hasConflict) return false
     const [, primary, secondary] = slot
     if (newObj[primary] === undefined) newObj[primary] = v
-    else if (newObj[primary] !== v) newObj[secondary] = v
+    else if (typeof v !== 'boolean' || newObj[primary] !== v) newObj[secondary] = v
     return true
 }
 

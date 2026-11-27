@@ -9,6 +9,7 @@ import { VERSION_AWARE_TOOL_NAMES } from './schemas.js'
 import { wrapWithMetrics } from '../../../observability/index.js'
 import { enforceAccessBoundary } from '../../../auth/validation.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { ValidationError } from '../../../types/errors.js'
 import { enforceTeamToolRbac } from '../team/rbac.js'
 import { globalSubscriptionManager } from '../../../server/subscription-manager.js'
 import { logger } from '../../../utils/logger.js'
@@ -66,22 +67,44 @@ export interface SecureDispatcherOptions {
     onMutatingDispatch?: (() => void) | undefined
 }
 
-function extractTestDbOverride(toolParams: unknown): {
-    cleanToolParams: unknown
-    callUseTestDb: boolean
-} {
+function extractTestDbOverride(toolParams: unknown):
+    | { cleanToolParams: unknown; callUseTestDb: boolean }
+    | { errorResult: ReturnType<typeof formatHandlerError> } {
     if (!isRecord(toolParams)) {
         return { cleanToolParams: toolParams, callUseTestDb: false }
     }
-    const callUseTestDb =
-        toolParams['use_test_db'] === true || toolParams['useTestDb'] === true
-    if ('use_test_db' in toolParams || 'useTestDb' in toolParams) {
-        const cloned = { ...toolParams }
-        delete cloned['use_test_db']
-        delete cloned['useTestDb']
-        return { cleanToolParams: cloned, callUseTestDb }
+    let seenBool: boolean | undefined
+    let hasMatchedKey = false
+    for (const [key, val] of Object.entries(toolParams)) {
+        if (key.replace(/_/g, '').toLowerCase() !== 'usetestdb') continue
+        hasMatchedKey = true
+        if (val === undefined) continue
+        if (typeof val !== 'boolean') {
+            return {
+                errorResult: formatHandlerError(
+                    new ValidationError(`Invalid value for '${key}': must be a boolean.`)
+                ),
+            }
+        }
+        if (seenBool !== undefined && seenBool !== val) {
+            return {
+                errorResult: formatHandlerError(
+                    new ValidationError(
+                        "Conflicting values provided for 'use_test_db' and 'useTestDb'."
+                    )
+                ),
+            }
+        }
+        seenBool = val
     }
-    return { cleanToolParams: toolParams, callUseTestDb }
+    if (!hasMatchedKey) {
+        return { cleanToolParams: toolParams, callUseTestDb: false }
+    }
+    const cloned: Record<string, unknown> = {}
+    for (const [key, val] of Object.entries(toolParams)) {
+        if (key.replace(/_/g, '').toLowerCase() !== 'usetestdb') cloned[key] = val
+    }
+    return { cleanToolParams: cloned, callUseTestDb: seenBool === true }
 }
 
 function enforceDispatcherElementBounds(
@@ -195,7 +218,9 @@ async function executeDispatcherCall(
     const { sessionContext, projectId, workspaceId, explicitWorkspace, explicitProject, sessionId } = options
     const limitErr = enforceDispatcherElementBounds(toolParams, sessionContext.config?.maxToolInputElements)
     if (limitErr !== undefined) return limitErr
-    const { cleanToolParams, callUseTestDb } = extractTestDbOverride(toolParams)
+    const testDbRes = extractTestDbOverride(toolParams)
+    if ('errorResult' in testDbRes) return testDbRes.errorResult
+    const { cleanToolParams, callUseTestDb } = testDbRes
     const rpcOverrides = getRpcExecutionOverrides()
     const reg = activeProjectRegistry(sessionContext.config?.projectRegistry)
     const scopeRes = resolveEffectiveRpcScope({ workspaceId, projectId, explicitWorkspace, sessionId }, rpcOverrides, reg)

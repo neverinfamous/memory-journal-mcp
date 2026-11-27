@@ -11,7 +11,11 @@ import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { ICON_PROMPT } from '../../constants/icons.js'
 import type { InternalPromptDef } from './index.js'
 import type { BriefingConfig } from '../resources/shared.js'
-import { isForbiddenProjectKey, pairStoredScope } from '../../utils/write-scope.js'
+import {
+    isForbiddenProjectKey,
+    pairStoredScope,
+    uniqueWorkspaceForProject,
+} from '../../utils/write-scope.js'
 import { ValidationError } from '../../types/errors.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import {
@@ -26,6 +30,44 @@ import {
     generateUpdateEntryPrompt,
 } from './workflow-helpers.js'
 import { getWorkflowMaintenancePromptDefinitions } from './workflow-maintenance-prompts.js'
+
+function validateWorkflowRegistryProject(
+    rawWorkspace: string | undefined,
+    numericProject: number,
+    registry: NonNullable<Partial<BriefingConfig>['projectRegistry']>
+): void {
+    if (rawWorkspace !== undefined && rawWorkspace.length > 0) {
+        const matchedWs = findCanonicalRegistryKey(rawWorkspace, registry)
+        let wsKey = matchedWs ?? rawWorkspace
+        if (matchedWs === undefined && /^#?[1-9]\d{0,9}$/.test(rawWorkspace)) {
+            const digits = rawWorkspace.startsWith('#') ? rawWorkspace.slice(1) : rawWorkspace
+            const rawWsNum = parseCanonicalPositiveInt(digits)
+            if (rawWsNum !== undefined && rawWsNum !== numericProject) {
+                throw new ValidationError(
+                    `workspace_id "${rawWorkspace}" conflicts with project_number ${String(numericProject)}.`
+                )
+            }
+            if (rawWsNum !== undefined) {
+                wsKey = uniqueWorkspaceForProject(rawWsNum, registry) ?? wsKey
+            }
+        }
+        pairStoredScope(wsKey, numericProject, registry)
+        return
+    }
+    const projectOwners = Object.entries(registry)
+        .filter(([, entry]) => entry.project_number === numericProject)
+        .map(([key]) => key)
+    if (projectOwners.length === 0) {
+        throw new ValidationError(
+            `project_number ${String(numericProject)} is not registered in projectRegistry.`
+        )
+    }
+    if (projectOwners.length > 1) {
+        throw new ValidationError(
+            `project_number ${String(numericProject)} is shared by multiple workspaces (${projectOwners.join(', ')}); pass workspace_id explicitly.`
+        )
+    }
+}
 
 function resolveWorkflowPromptScope(
     args: Record<string, string> | undefined,
@@ -59,24 +101,7 @@ function resolveWorkflowPromptScope(
 
         const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
         if (registry !== undefined && Object.keys(registry).length > 0) {
-            if (rawWorkspace !== undefined && rawWorkspace.length > 0) {
-                const wsKey = findCanonicalRegistryKey(rawWorkspace, registry) ?? rawWorkspace
-                pairStoredScope(wsKey, numericProject, registry)
-            } else {
-                const projectOwners = Object.entries(registry)
-                    .filter(([, entry]) => entry.project_number === numericProject)
-                    .map(([key]) => key)
-                if (projectOwners.length === 0) {
-                    throw new ValidationError(
-                        `project_number ${String(numericProject)} is not registered in projectRegistry.`
-                    )
-                }
-                if (projectOwners.length > 1) {
-                    throw new ValidationError(
-                        `project_number ${String(numericProject)} is shared by multiple workspaces (${projectOwners.join(', ')}); pass workspace_id explicitly.`
-                    )
-                }
-            }
+            validateWorkflowRegistryProject(rawWorkspace, numericProject, registry)
         }
     }
 

@@ -309,7 +309,9 @@ export function resourceWorkspace(context: {
     if (rawSessionWs !== undefined && !isForbiddenProjectKey(rawSessionWs)) {
         const matchedSession = findCanonicalRegistryKey(rawSessionWs, registry)
         if (matchedSession !== undefined) return matchedSession
-        return rawSessionWs.toLowerCase() === 'default' ? 'default' : rawSessionWs
+        return rawSessionWs.toLowerCase() === 'default'
+            ? (uniqueFor(sessionCtx.projectNumber) ?? 'default')
+            : rawSessionWs
     }
     const bySessionProject = uniqueFor(sessionCtx.projectNumber)
     if (bySessionProject !== undefined) return bySessionProject

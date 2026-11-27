@@ -346,7 +346,7 @@ export function buildPlanReviewPriorContextSection(
     const explicitDefaultWs = workspaceId?.trim().toLowerCase() === 'default'
     const attributionRule =
         isUnregisteredDefault && explicitDefaultWs
-            ? 'This topic explicitly targets personal workspace `default`. Log entries with `workspace_id: "default"` and omit any `project_number`.'
+            ? `This topic explicitly targets personal workspace \`default\`. Log entries with \`workspace_id: "default"\` ${priorProjectNumber !== undefined ? `and \`project_number: ${String(priorProjectNumber)}\`` : 'and omit any `project_number`'}.`
             : !isUnregisteredDefault &&
                 (hasExplicitTarget || explicitProjectNumber !== undefined)
               ? `When logging plan-review entries or session summaries for this topic, always pass \`workspace_id: "${priorWorkspace}"\`${priorProjectNumber !== undefined ? ` and \`project_number: ${String(priorProjectNumber)}\`` : ''} so entries route to their proper project instead of \`default\`.`
@@ -412,7 +412,7 @@ export function buildPriorAuditSection(
     const fallbackQueryHint = `\`mj.search.searchByDateRange({ start_date: '1970-01-01', end_date: '2999-12-31', tags: ['${tag}'], limit: 5, workspace_id, project_number })\` (\`readonly: true\`)`
     const scopeNote =
         priorAudits.length === 0
-            ? isUnregisteredDefault
+            ? isUnregisteredDefault && !explicitDefaultWs
                 ? `\nNo entries were found because the prior workspace is still \`default\`. Resolve the repository the user named and query via ${fallbackQueryHint}. Do not ask the user to re-run the prompt.\n`
                 : isFallbackWorkspace
                   ? `\nNo entries were found in fallback/session workspace \`${priorWorkspace}\`. If the user-named repository maps to a different registered \`workspace_id\` and \`project_number\`, query once via ${fallbackQueryHint}; otherwise continue the audit of the current tree.\n`
@@ -426,7 +426,7 @@ export function buildPriorAuditSection(
             : ''
     const loggingDirective =
         isUnregisteredDefault && explicitDefaultWs
-            ? '\n**Journal Attribution Rule**: This audit explicitly targets personal workspace `default`. Log entries with `workspace_id: "default"` and omit any `project_number`.\n'
+            ? `\n**Journal Attribution Rule**: This audit explicitly targets personal workspace \`default\`. Log entries with \`workspace_id: "default"\` ${priorProjectNumber !== undefined ? `and \`project_number: ${String(priorProjectNumber)}\`` : 'and omit any `project_number`'}.\n`
             : !isUnregisteredDefault &&
                 (hasExplicitTarget || explicitProjectNumber !== undefined)
               ? `\n**Journal Attribution Rule**: When logging new audit entries or session summaries for this target, always pass \`workspace_id: "${priorWorkspace}"\`${priorProjectNumber !== undefined ? ` and \`project_number: ${String(priorProjectNumber)}\`` : ''} so entries route to their proper project instead of \`default\`.\n`

@@ -266,8 +266,11 @@ function extractSafeUseTestDb(
     | { cleanArgs: Record<string, unknown>; useTest: boolean }
     | { errorResponse: ReturnType<typeof formatHandlerError> } {
     let seenBool: boolean | undefined
+    let hasMatchedKey = false
     for (const [key, val] of Object.entries(params)) {
-        if (val === undefined || key.replace(/_/g, '').toLowerCase() !== 'usetestdb') continue
+        if (key.replace(/_/g, '').toLowerCase() !== 'usetestdb') continue
+        hasMatchedKey = true
+        if (val === undefined) continue
         if (typeof val !== 'boolean') {
             return {
                 errorResponse: formatHandlerError(
@@ -289,11 +292,14 @@ function extractSafeUseTestDb(
     if (toolName === 'mj_execute_code') {
         return { cleanArgs: params, useTest: seenBool === true }
     }
-    if (!('use_test_db' in params)) {
+    if (!hasMatchedKey) {
         return { cleanArgs: params, useTest: false }
     }
-    const { use_test_db: rawUseTest, ...rest } = params
-    return { cleanArgs: rest, useTest: rawUseTest === true }
+    const rest: Record<string, unknown> = {}
+    for (const [key, val] of Object.entries(params)) {
+        if (key.replace(/_/g, '').toLowerCase() !== 'usetestdb') rest[key] = val
+    }
+    return { cleanArgs: rest, useTest: seenBool === true }
 }
 
 /** Wrap a tool handler with metrics, audit interceptor, and `use_test_db` context isolation. */

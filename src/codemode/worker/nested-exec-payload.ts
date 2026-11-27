@@ -29,7 +29,11 @@ export function readExecutableCode(arg: unknown): string | null {
     const codeProp = Reflect.get(arg, 'code') as unknown
     const scriptProp = Reflect.get(arg, 'script') as unknown
     const codeToExec =
-        typeof codeProp === 'string' ? codeProp : typeof scriptProp === 'string' ? scriptProp : ''
+        typeof codeProp === 'string' && codeProp.trim() !== ''
+            ? codeProp
+            : typeof scriptProp === 'string' && scriptProp.trim() !== ''
+              ? scriptProp
+              : ''
     if (codeToExec !== '') return codeToExec
     if (hasNestedDiscriminator(arg)) return ''
     const queryProp = Reflect.get(arg, 'query') as unknown

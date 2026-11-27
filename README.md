@@ -735,7 +735,7 @@ flowchart TB
 - **TypeScript + Native SQLite** - High-performance `better-sqlite3` with synchronous I/O
 - **sqlite-vec** - Vector similarity search via SQLite extension
 - **@huggingface/transformers** - Local ML embedding models in JavaScript
-- **Background Warmup** - Model weights (~23MB) are loaded into memory asynchronously on server startup to avoid first-request latency. If the server is invoked before warmup completes, the first semantic search or vector insertion will incur a network-bound cold start (~1.5s - 3s) while the weights are cached locally.
+- **Background Warmup** - Model weights (~80–90MB fp32 ONNX weights) are loaded into memory asynchronously on server startup to avoid first-request latency. If the server is invoked before warmup completes, the first semantic search or vector insertion will incur a network-bound cold start (~1.5s - 3s) while the weights are cached locally.
 
 ### Performance Benchmarks
 

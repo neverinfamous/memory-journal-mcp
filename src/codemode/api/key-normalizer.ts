@@ -46,6 +46,19 @@ function healArchitectureAndDecisionType(
     }
 }
 
+function preserveUseTestDbAlias(result: Record<string, unknown>, value: unknown): boolean {
+    if (value === undefined) return true
+    const existing = result['use_test_db']
+    if (existing === undefined) {
+        result['use_test_db'] = value
+        return true
+    }
+    if (typeof value !== 'boolean' || existing !== value) {
+        result['useTestDb'] = value
+    }
+    return true
+}
+
 /**
  * Convert camelCase object keys to snake_case and apply context-aware alias mapping.
  */
@@ -62,6 +75,10 @@ export function convertKeysToSnakeCase(obj: Record<string, unknown>, methodName?
         for (const [k, v] of Object.entries(nested)) {
             if (FORBIDDEN_KEYS.has(k) || v === undefined) continue
             const snakeK = toSnakeCaseKey(k)
+            if (snakeK.replace(/_/g, '').toLowerCase() === 'usetestdb') {
+                preserveUseTestDbAlias(cloned, v)
+                continue
+            }
             if (outerSnakeKeys.has(snakeK)) continue
             if (k !== snakeK && Object.hasOwn(nested, snakeK) && nested[snakeK] !== undefined) continue
             if (!Object.hasOwn(cloned, k) || cloned[k] === undefined) {
@@ -88,6 +105,10 @@ export function convertKeysToSnakeCase(obj: Record<string, unknown>, methodName?
         snakeKey = resolveContentLikeKey(snakeKey, ctx)
         if (FORBIDDEN_KEYS.has(snakeKey)) continue
 
+        if (snakeKey.replace(/_/g, '').toLowerCase() === 'usetestdb') {
+            preserveUseTestDbAlias(result, value)
+            continue
+        }
         if (key !== snakeKey && Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined) {
             continue
         }

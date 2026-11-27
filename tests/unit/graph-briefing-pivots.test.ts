@@ -3272,4 +3272,175 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         expect(recoveredNamed).not.toContain('use__test__db')
         expect(recoveredNamed).not.toContain('_Read_Only')
     })
+
+    it('enforces Pass 22 Code Mode inner/top-level/nested non-boolean & conflicting boolean flags, resourceWorkspace default+project promotion, adversarial default+project attribution, numeric workflow workspace_id, and nested whitespace code skip', async () => {
+        const { getPrompt } = await import('../../src/handlers/prompts/index.js')
+        const { callTool } = await import('../../src/handlers/tools/index.js')
+        const { resourceWorkspace } = await import('../../src/handlers/resources/shared.js')
+        const { setActiveSessionProject } = await import('../../src/utils/workspace-resolver.js')
+        const { deepCamelToSnake } = await import(
+            '../../src/server/mcp-server/tool-registration/call-arg-normalizer.js'
+        )
+        const { ValidationError } = await import('../../src/types/errors.js')
+
+        // 1. resourceWorkspace promotes unregistered 'default' + uniquely registered projectNumber to match resolveSessionScope
+        const defReg = {
+            'memory-journal-mcp': { path: path.join(os.tmpdir(), 'p22-mj'), project_number: 5 },
+        }
+        const defRt = new ServerRuntime()
+        setActiveSessionProject('default', 5, defRt)
+        expect(
+            resourceWorkspace({
+                briefingConfig: { defaultWorkspaceId: 'default', projectRegistry: defReg },
+                runtime: defRt,
+            })
+        ).toBe('memory-journal-mcp')
+
+        // 2. Adversarial prompts emit explicit project_number for explicit default + unclaimed project_number and clean empty scopeNote
+        const advDefProj = await getPrompt(
+            'adversarial-audit-security',
+            { workspace_id: 'default', project_number: '42' },
+            db,
+            undefined,
+            undefined,
+            { ...briefingConfig, projectRegistry: defReg },
+            new ServerRuntime()
+        )
+        const advDefText = advDefProj.messages[0]?.content.text ?? ''
+        expect(advDefText).toContain('`workspace_id: "default"` and `project_number: 42`')
+        expect(advDefText).not.toContain('omit any `project_number`')
+        expect(advDefText).not.toContain('because the prior workspace is still `default`')
+
+        const planDefProj = await getPrompt(
+            'adversarial-plan-review',
+            { topic: 'pass22-default-proj', workspace_id: 'default', project_number: '42' },
+            db,
+            undefined,
+            undefined,
+            { ...briefingConfig, projectRegistry: defReg },
+            new ServerRuntime()
+        )
+        expect(planDefProj.messages[0]?.content.text).toContain(
+            '`workspace_id: "default"` and `project_number: 42`'
+        )
+
+        // 3. Workflow prompt accepts matching numeric workspace_id + project_number and rejects mismatched numeric pair
+        const wfNumOk = await getPrompt(
+            'session-summary',
+            { workspace_id: '#5', project_number: '5' },
+            db,
+            undefined,
+            undefined,
+            { ...briefingConfig, projectRegistry: defReg },
+            new ServerRuntime()
+        )
+        expect(wfNumOk.messages[0]?.content.text).toContain('memory-journal-mcp')
+        await expect(
+            getPrompt(
+                'session-summary',
+                { workspace_id: '5', project_number: '9' },
+                db,
+                undefined,
+                undefined,
+                { ...briefingConfig, projectRegistry: defReg },
+                new ServerRuntime()
+            )
+        ).rejects.toThrow(ValidationError)
+
+        // 4. deepCamelToSnake preserves non-boolean security-flag aliases colliding with snake_case or sibling casing
+        for (const raw of [
+            { read_only: false, readOnly: 'true' },
+            { readOnly: 'true', ReadOnly: false },
+            { dry_run: false, dryRun: 'true' },
+            { use_test_db: false, useTestDb: 'true' },
+        ]) {
+            const norm = deepCamelToSnake(raw) as Record<string, unknown>
+            expect(Object.values(norm)).toContain('true')
+        }
+
+        // 5. Inner Code Mode tool dispatch fails closed on non-boolean/conflicting use_test_db without writing to prod DB
+        const toolCfg = { codemodeEnabled: true, runtime: new ServerRuntime(), projectRegistry: defReg }
+        for (const innerCode of [
+            `return await mj.core.createEntry({ content: 'p22-must-not-write', workspace_id: 'memory-journal-mcp', project_number: 5, use_test_db: 'true' });`,
+            `return await mj.core.createEntry({ content: 'p22-must-not-write', workspace_id: 'memory-journal-mcp', project_number: 5, use_test_db: false, useTestDb: true });`,
+        ]) {
+            const res = (await callTool(
+                'mj_execute_code',
+                { workspace_id: 'memory-journal-mcp', project_number: 5, code: innerCode },
+                db,
+                undefined,
+                undefined,
+                toolCfg
+            )) as { result?: { success?: boolean; code?: string } }
+            expect(res.result?.success).toBe(false)
+            expect(res.result?.code).toBe('VALIDATION_ERROR')
+        }
+        const leaked = db.searchEntries('p22-must-not-write', { workspaceId: 'memory-journal-mcp' })
+        expect(leaked.entries).toHaveLength(0)
+
+        // 6. Top-level & nested non-boolean normalized flags (dry__run / readonly / use__test__db) fail closed
+        const topNonBoolDry = (await callTool(
+            'mj_execute_code',
+            {
+                workspace_id: 'memory-journal-mcp',
+                project_number: 5,
+                dry__run: 'true',
+                code: "return await mj.core.createEntry({ content: 'p22-dry-leak', workspace_id: 'memory-journal-mcp', project_number: 5 });",
+            },
+            db,
+            undefined,
+            undefined,
+            toolCfg
+        )) as { success?: boolean; code?: string }
+        expect(topNonBoolDry.success).toBe(false)
+        expect(topNonBoolDry.code).toBe('VALIDATION_ERROR')
+
+        const nestedNonBoolRo = (await callTool(
+            'mj_execute_code',
+            {
+                workspace_id: 'memory-journal-mcp',
+                project_number: 5,
+                code: `return await mj.executeCode({ readonly: 'true', code: "return 1;" });`,
+            },
+            db,
+            undefined,
+            undefined,
+            toolCfg
+        )) as { result?: { success?: boolean; code?: string } }
+        expect(nestedNonBoolRo.result?.success).toBe(false)
+        expect(nestedNonBoolRo.result?.code).toBe('VALIDATION_ERROR')
+
+        // 7. Non-codemode extractSafeUseTestDb honors & strips normalized use__test__db alias cleanly
+        const directRes = (await callTool(
+            'create_entry',
+            {
+                content: 'p22-normalized-testdb-alias',
+                workspace_id: 'memory-journal-mcp',
+                project_number: 5,
+                use_test_db: true,
+                use__test__db: true,
+            },
+            db,
+            undefined,
+            undefined,
+            toolCfg
+        )) as { success?: boolean }
+        expect(directRes.success).toBe(true)
+
+        // 8. Nested mj.executeCode skips whitespace-only code before script / query
+        const nestedWsCode = (await callTool(
+            'mj_execute_code',
+            {
+                workspace_id: 'memory-journal-mcp',
+                project_number: 5,
+                code: `return await mj.executeCode({ code: "   ", script: "return 77;" });`,
+            },
+            db,
+            undefined,
+            undefined,
+            toolCfg
+        )) as { success?: boolean; result?: unknown }
+        expect(nestedWsCode.success).toBe(true)
+        expect(nestedWsCode.result).toBe(77)
+    })
 })
