@@ -250,18 +250,20 @@ function mergeNestedFlags(
 
 function parseJsonObjectControlFlags(
     trimmed: string,
-    params: unknown
+    params: unknown,
+    extraContext?: Record<string, unknown>
 ): { parsed: Record<string, unknown>; flags: NestedControlFlags } | undefined {
     if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return undefined
+    let parsed: unknown
     try {
-        const parsed: unknown = JSON.parse(trimmed)
-        if (!isRecord(parsed)) return undefined
-        return {
-            parsed,
-            flags: collectRecoveryContainerFlags(parsed, isRecord(params) ? params : undefined),
-        }
+        parsed = JSON.parse(trimmed)
     } catch {
         return undefined
+    }
+    if (!isRecord(parsed)) return undefined
+    return {
+        parsed,
+        flags: collectRecoveryContainerFlags(parsed, isRecord(params) ? params : undefined, extraContext),
     }
 }
 
@@ -299,7 +301,8 @@ function transformInitialExecutionCode(
     executionCode: string,
     sourceKey: string | undefined,
     input: ExecuteCodeInput,
-    params: unknown
+    params: unknown,
+    extraContext?: Record<string, unknown>
 ):
     | { executionCode: string; synthesized: boolean; nestedFlags?: NestedControlFlags }
     | { earlyReturn: Record<string, unknown> } {
@@ -313,17 +316,20 @@ function transformInitialExecutionCode(
         return transformQuerySourceCode(executionCode, trimmedInitial, input, params)
     }
 
-    const initialJson = parseJsonObjectControlFlags(trimmedInitial, params)
+    const initialJson = parseJsonObjectControlFlags(trimmedInitial, params, extraContext)
     let nestedFlags: NestedControlFlags | undefined = initialJson?.flags
     let healed = healCodeModeScript(executionCode)
     const trimmedCode = healed.trim()
-    let jsonRecovered = initialJson !== undefined && healed !== executionCode
+    let jsonRecovered =
+        initialJson !== undefined &&
+        trimmedCode !== trimmedInitial &&
+        !(trimmedCode.startsWith('{') && trimmedCode.endsWith('}'))
     if (!jsonRecovered && trimmedCode.startsWith('{') && trimmedCode.endsWith('}')) {
         const recoveredJson = extractAndRecoverJsonCode(trimmedCode)
         if (recoveredJson !== null) {
             healed = recoveredJson
             jsonRecovered = true
-            const healedJson = parseJsonObjectControlFlags(trimmedCode, params)
+            const healedJson = parseJsonObjectControlFlags(trimmedCode, params, extraContext)
             nestedFlags = mergeNestedFlags(nestedFlags, healedJson?.flags)
         } else if (isUnrecoverableStructuredJsonObject(trimmedCode)) {
             return validationFailure(UNRECOVERABLE_PAYLOAD_MSG)
@@ -336,7 +342,7 @@ function transformInitialExecutionCode(
         isRecord(params) &&
         hasStructuredDiscriminator(params)
     ) {
-        nestedFlags = mergeNestedFlags(nestedFlags, collectRecoveryContainerFlags(params))
+        nestedFlags = mergeNestedFlags(nestedFlags, collectRecoveryContainerFlags(params, undefined, extraContext))
         const recRecovered = extractAndRecoverRecordCode(params)
         return recRecovered !== null
             ? {
@@ -350,7 +356,7 @@ function transformInitialExecutionCode(
     const beforeNl = healed
     if (!jsonRecovered) healed = synthesizeNaturalLanguageOrEntryPayload(healed, input, params)
     if (!jsonRecovered && healed !== beforeNl && isRecord(params)) {
-        nestedFlags = mergeNestedFlags(nestedFlags, collectRecoveryContainerFlags(params))
+        nestedFlags = mergeNestedFlags(nestedFlags, collectRecoveryContainerFlags(params, undefined, extraContext))
     }
     return {
         executionCode: healed,
@@ -438,27 +444,20 @@ export function resolveExecutionPayload(
         if (!healingEnabled) return validationFailure('Missing required parameter: code')
         if (hadNonBlankTopLevelCode) return validationFailure(UNRECOVERABLE_PAYLOAD_MSG)
         const ctxVal = input.context ?? (isRecord(params) ? params['context'] : undefined)
-        const recovered = recoverFromContextField(
-            ctxVal,
-            isRecord(params) ? params : undefined,
-            UNRECOVERABLE_PAYLOAD_MSG
-        )
+        const outerParams = isRecord(params) ? params : undefined
+        const recovered = recoverFromContextField(ctxVal, outerParams, UNRECOVERABLE_PAYLOAD_MSG)
         if (typeof recovered === 'object') return recovered
         executionCode = recovered
-        if (executionCode === undefined || executionCode.trim() === '') {
-            return buildActiveSandboxStatusResponse(start)
-        }
-        if (isRecord(ctxVal)) {
-            nestedFlags = mergeNestedFlags(
-                nestedFlags,
-                collectRecoveryContainerFlags(ctxVal, isRecord(params) ? params : undefined)
-            )
+        if (executionCode === undefined || executionCode.trim() === '') return buildActiveSandboxStatusResponse(start)
+        const ctxRec = isRecord(ctxVal) ? ctxVal : undefined
+        if (ctxRec !== undefined) {
+            nestedFlags = mergeNestedFlags(nestedFlags, collectRecoveryContainerFlags(ctxRec, outerParams))
         }
         const rawFromContext =
             typeof ctxVal === 'string' ||
-            (isRecord(ctxVal) && (typeof ctxVal['code'] === 'string' || typeof ctxVal['script'] === 'string'))
+            (ctxRec !== undefined && (typeof ctxRec['code'] === 'string' || typeof ctxRec['script'] === 'string'))
         if (rawFromContext) {
-            const transformed = transformInitialExecutionCode(executionCode, 'code', input, params)
+            const transformed = transformInitialExecutionCode(executionCode, 'code', input, params, ctxRec)
             if ('earlyReturn' in transformed) return transformed
             executionCode = transformed.executionCode
             nestedFlags = mergeNestedFlags(nestedFlags, transformed.nestedFlags)

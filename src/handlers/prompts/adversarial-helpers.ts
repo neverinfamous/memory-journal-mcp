@@ -10,6 +10,7 @@ import {
     type BriefingConfig,
 } from '../resources/shared.js'
 import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
+import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import {
     exactRegistryKey,
     isForbiddenProjectKey,
@@ -170,13 +171,10 @@ export function hasExplicitPromptTarget(
     ) {
         if (requested.toLowerCase() === 'default') return true
         if (exactRegistryKey(requested, registry) !== undefined) return true
-        if (/^#?[1-9]\d{0,9}$/.test(requested)) {
-            const digits = requested.replace(/^#/, '')
-            const num = Number(digits)
+        if (/^#?\d+$/.test(requested)) {
+            const num = parseCanonicalPositiveInt(requested)
             return (
-                Number.isSafeInteger(num) &&
-                num > 0 &&
-                String(num) === digits &&
+                num !== undefined &&
                 registry !== undefined &&
                 uniqueWorkspaceForProject(num, registry) !== undefined
             )
@@ -218,16 +216,12 @@ export function resolvePromptPriorWorkspace(
         if (canonicalExact !== undefined) {
             return sanitizePromptTarget(canonicalExact).slice(0, MAX_WORKSPACE_ID_LENGTH)
         }
-        if (/^#?[1-9]\d{0,9}$/.test(requested)) {
-            // [INVARIANT] A numeric id resolves only through the registry; an unmatched number
-            // returns `default` instead of leaking cwd/session context (C13).
-            const digits = requested.replace(/^#/, '')
-            const num = Number(digits)
+        if (/^#?\d+$/.test(requested)) {
+            // [INVARIANT] A numeric id resolves only through the registry; an unmatched or
+            // non-canonical number returns `default` instead of leaking cwd/session context (C13).
+            const num = parseCanonicalPositiveInt(requested)
             const matchByNum =
-                Number.isSafeInteger(num) &&
-                num > 0 &&
-                String(num) === digits &&
-                registry !== undefined
+                num !== undefined && registry !== undefined
                     ? uniqueWorkspaceForProject(num, registry)
                     : undefined
             return matchByNum !== undefined

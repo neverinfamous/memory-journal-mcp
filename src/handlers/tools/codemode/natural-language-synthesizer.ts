@@ -361,7 +361,16 @@ export function synthesizeNaturalLanguageOrEntryPayload(executionCode: string, i
     const hasExplicitCode = JS_CODE_ALIAS_KEYS.some((key) => {
         if (key === 'source' && sourceIsSelector) return false
         const val = input[key]
-        return typeof val === 'string' && val.trim().length > 0
+        if (typeof val !== 'string' || val.trim().length === 0) return false
+        if (
+            key === 'code' &&
+            ((typeof rawObj['content'] === 'string' && rawObj['content'] === val) ||
+                (typeof rawObj['body'] === 'string' && rawObj['body'] === val)) &&
+            !isValidJsScript(val)
+        ) {
+            return false
+        }
+        return true
     })
     const looksLikeJsStatement = (): boolean =>
         (/\bmj\s*\./.test(executionCode) ||

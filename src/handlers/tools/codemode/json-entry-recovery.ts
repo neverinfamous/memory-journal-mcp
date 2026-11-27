@@ -355,7 +355,7 @@ function populateRecoveredScoresAndStatuses(
     const isPersonalMatch = /\b(?:is_personal|isPersonal)\s*:\s*(true|false)\b/i.exec(topLevelScanCode)
     const shareTeamMatch = /\b(?:share_with_team|shareWithTeam)\s*:\s*(true|false)\b/i.exec(topLevelScanCode)
     let useTestDbSeen: boolean | undefined
-    for (const m of topLevelScanCode.matchAll(/(?:^|[\s,{])['"]?(_*u_*s_*e_*t_*e_*s_*t_*d_*b_*)['"]?\s*:\s*([^,\s}]+)/gi)) {
+    for (const m of topLevelScanCode.matchAll(/(?:^|[\s,{])['"]?(_*u_*s_*e_*t_*e_*s_*t_*d_*b_*)['"]?\s*:\s*([^,\s});]+)/gi)) {
         const rawTok = (m[2] ?? '').trim().toLowerCase()
         if (rawTok !== 'true' && rawTok !== 'false') {
             throw new ValidationError(`Invalid value for '${m[1] ?? 'use_test_db'}': must be a boolean.`)

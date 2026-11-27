@@ -61,6 +61,13 @@ function resolveOptimizeTargetScope(
         return { workspaceId: '*' }
     }
     const trimmedTarget = targetProject.trim()
+    const matchedKey = exactRegistryKey(trimmedTarget, registry)
+    if (matchedKey !== undefined) {
+        const matchedNum = registry?.[matchedKey]?.project_number
+        return matchedNum !== undefined
+            ? { workspaceId: matchedKey, projectNumber: matchedNum }
+            : { workspaceId: matchedKey }
+    }
     if (/^#?[+-]?\d+$/.test(trimmedTarget)) {
         const parsedNum = /^#?([1-9]\d*)$/.test(trimmedTarget)
             ? parseCanonicalPositiveInt(trimmedTarget.replace(/^#/, ''))
@@ -81,14 +88,7 @@ function resolveOptimizeTargetScope(
         }
         return { workspaceId: uniqueWorkspace, projectNumber: parsedNum }
     }
-    const matchedKey = exactRegistryKey(targetProject, registry)
-    if (matchedKey !== undefined) {
-        const matchedNum = registry?.[matchedKey]?.project_number
-        return matchedNum !== undefined
-            ? { workspaceId: matchedKey, projectNumber: matchedNum }
-            : { workspaceId: matchedKey }
-    }
-    return { workspaceId: targetProject }
+    return { workspaceId: trimmedTarget }
 }
 
 function buildExecutionBanner(isAutonomousFull: boolean): string {
@@ -120,9 +120,10 @@ function buildOptimizeWorkflowOptionsSection(
     targetDimension: string,
     optionCHeading: string,
     targetProject: string | undefined,
-    limitDisplay: string
+    limitDisplay: string,
+    targetScope?: { workspaceId: string; projectNumber?: number }
 ): string {
-    const autoPruneArg = formatAutoPruneScopeArg(targetProject)
+    const autoPruneArg = formatAutoPruneScopeArg(targetScope ?? targetProject)
     return `## Workflow Execution Options
 
 ### Option A: Quick Health & Priority Workspace Unassigned Audit (Executed Automatically)
@@ -241,6 +242,7 @@ function buildOptimizePromptResponse(params: {
     mode: string
     targetDimension: string
     targetProject: string | undefined
+    targetScope: { workspaceId: string; projectNumber?: number }
     entryLimit: number
     autoRun: boolean
     isAutonomousFull: boolean
@@ -274,7 +276,8 @@ function buildOptimizePromptResponse(params: {
         params.targetDimension,
         optionCHeading,
         params.targetProject,
-        limitDisplay
+        limitDisplay,
+        params.targetScope
     )
 
     return {
@@ -362,11 +365,7 @@ export function getOptimizerPromptDefinitions(): InternalPromptDef[] {
                 const parsed = parseOptimizePromptArgs(args ?? {})
                 const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
                 const targetScope = resolveOptimizeTargetScope(parsed.targetProject, registry)
-                const statsSnippet = buildStatsSnippet(
-                    db,
-                    targetScope.workspaceId,
-                    targetScope.projectNumber
-                )
+                const statsSnippet = buildStatsSnippet(db, targetScope.workspaceId, targetScope.projectNumber)
                 const unverifiedSnippet = buildUnverifiedSnippet(
                     db,
                     parsed.lookback,
@@ -374,17 +373,9 @@ export function getOptimizerPromptDefinitions(): InternalPromptDef[] {
                     targetScope.projectNumber
                 )
                 const mjRegistryKey = exactRegistryKey('memory-journal-mcp', registry)
-                const mjProjectNumber =
-                    mjRegistryKey !== undefined
-                        ? registry?.[mjRegistryKey]?.project_number
-                        : undefined
+                const mjProjectNumber = mjRegistryKey !== undefined ? registry?.[mjRegistryKey]?.project_number : undefined
 
-                return buildOptimizePromptResponse({
-                    ...parsed,
-                    statsSnippet,
-                    unverifiedSnippet,
-                    mjProjectNumber,
-                })
+                return buildOptimizePromptResponse({ ...parsed, targetScope, statsSnippet, unverifiedSnippet, mjProjectNumber })
             },
         },
         ...getCmsSupervisorPromptDefinitions(),

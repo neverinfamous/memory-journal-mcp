@@ -220,10 +220,11 @@ export function resolveNestedControlFlags(
 /** Collects and validates normalized control flags from a structured recovery record and its child containers. */
 export function collectRecoveryContainerFlags(
     primary: Record<string, unknown> | undefined,
-    outer?: Record<string, unknown>
+    outer?: Record<string, unknown>,
+    extra?: Record<string, unknown>
 ): NestedControlFlags {
-    const candidates: (Record<string, unknown> | undefined)[] = [outer, primary]
-    for (const parent of [primary, outer]) {
+    const candidates: (Record<string, unknown> | undefined)[] = [outer, extra, primary]
+    for (const parent of [primary, outer, extra]) {
         if (parent === undefined) continue
         for (const key of ['payload', 'entry', 'input', 'params', 'args'] as const) {
             const child = parent[key]

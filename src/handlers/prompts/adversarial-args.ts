@@ -26,7 +26,7 @@ export function resolveRegistryMatchForTarget(
 ): string | undefined {
     const exactMatch = exactRegistryKey(cleanTarget, registry)
     if (exactMatch !== undefined) return exactMatch
-    if (/^#?\d{1,10}$/.test(cleanTarget)) {
+    if (/^#?\d+$/.test(cleanTarget)) {
         const num = parseCanonicalPositiveInt(cleanTarget)
         const matchByNum = num !== undefined ? uniqueWorkspaceForProject(num, registry) : undefined
         if (matchByNum !== undefined) return matchByNum
@@ -241,6 +241,9 @@ export function validateAdversarialPromptScope(
     }
 
     if (projectNumber === undefined) {
+        if (effectiveWs !== undefined && registry !== undefined && Object.keys(registry).length > 0) {
+            parseOptionalNumericWorkspace(effectiveWs, registry)
+        }
         return effectiveWs !== undefined ? { effectiveWorkspaceId: effectiveWs } : {}
     }
 

@@ -93,6 +93,10 @@ function resolveWorkflowPromptScope(
         throw new ValidationError(`Invalid workspace_id '${rawWorkspace}'.`)
     }
 
+    const registry =
+        rawProject !== undefined || (rawWorkspace !== undefined && rawWorkspace.length > 0)
+            ? (briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig())
+            : undefined
     let numericProject: number | undefined
     if (rawProject !== undefined && rawProject.length > 0) {
         const projMatch = /^#?(\d+)$/.exec(rawProject)
@@ -104,10 +108,19 @@ function resolveWorkflowPromptScope(
         }
         numericProject = parsedNum
 
-        const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
         if (registry !== undefined && Object.keys(registry).length > 0) {
             validateWorkflowRegistryProject(rawWorkspace, numericProject, registry)
         }
+    } else if (
+        rawWorkspace !== undefined &&
+        rawWorkspace.length > 0 &&
+        registry !== undefined &&
+        Object.keys(registry).length > 0 &&
+        findCanonicalRegistryKey(rawWorkspace, registry) === undefined &&
+        /^#?\d+$/.test(rawWorkspace) &&
+        parseCanonicalPositiveInt(rawWorkspace) === undefined
+    ) {
+        throw new ValidationError(`Invalid numeric workspace_id "${rawWorkspace}".`)
     }
 
     const hasWorkspace = rawWorkspace !== undefined && rawWorkspace.length > 0

@@ -3690,14 +3690,16 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
                 ...briefingConfig,
                 entryCount: 5,
                 summaryCount: 1,
-                importanceThreshold: 0,
+                briefingImportanceThreshold: 0,
                 includeTeam: true,
                 projectRegistry: { 'p24-mirror-ws': { path: '', project_number: 55 } },
             },
             new ServerRuntime()
         )
-        const mirrorMd = String((mirrorBrief.data as { userMessage?: string }).userMessage ?? '')
-        expect(mirrorMd).not.toContain('p24 mirrored personal entry #15')
+        const mirrorMd = String(mirrorBrief.data)
+        expect(mirrorMd).toContain('p24 mirrored personal entry #15')
+        expect(mirrorMd).not.toContain('<br>Team:')
+        expect(mirrorMd).not.toContain('p24 mirrored personal entry #5')
 
         // 6. Nested context containers, JSON-string context, NL entry containers, 3-arg append, and fuzzy trailing-underscore use_test_db
         const toolCfg = { codemodeEnabled: true, runtime: new ServerRuntime(), projectRegistry: numNameReg }
@@ -3775,5 +3777,182 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         for (const marker of ['p24-ctx-ro', 'p24-ctx-json-ro', 'p24-ctx-code-ro', 'p24-nl-ro', 'p24-ctx-conflict', 'p24-nl-dry', 'p24-append3', 'p24-fuzzy-trail']) {
             expect(db.searchEntries(marker, { workspaceId: 'my_repo' }).entries).toHaveLength(0)
         }
+    })
+
+    it('enforces Pass 25 omitted-project non-canonical numeric rejection, >10-digit safe project resolution, optimizer exactRegistryKey precedence & auto-prune scope, unrecovered JSON without trailing newline, context-vs-JSON control-flag conflict, and brace-omitted use_test_db recovery', async () => {
+        const { getPrompt } = await import('../../src/handlers/prompts/index.js')
+        const { validateAdversarialPromptScope } = await import('../../src/handlers/prompts/adversarial-args.js')
+        const { hasExplicitPromptTarget, resolvePromptPriorWorkspace } = await import(
+            '../../src/handlers/prompts/adversarial-helpers.js'
+        )
+        const { callTool } = await import('../../src/handlers/tools/index.js')
+        const { ValidationError } = await import('../../src/types/errors.js')
+
+        const p25Reg = {
+            '2048': { path: path.join(os.tmpdir(), 'p25-2048'), project_number: 12 },
+            other: { path: path.join(os.tmpdir(), 'p25-other'), project_number: 2048 },
+            big_proj: { path: path.join(os.tmpdir(), 'p25-big'), project_number: 12345678901 },
+        }
+
+        // 1. Omitted-project non-canonical numeric workspace_id tokens fail closed in workflow & adversarial prompts
+        for (const badWs of ['#005', '005', '#0', '0']) {
+            await expect(
+                getPrompt(
+                    'session-summary',
+                    { workspace_id: badWs },
+                    db,
+                    undefined,
+                    undefined,
+                    { ...briefingConfig, projectRegistry: p25Reg },
+                    new ServerRuntime()
+                )
+            ).rejects.toThrow(ValidationError)
+            expect(() => validateAdversarialPromptScope(badWs, undefined, { projectRegistry: p25Reg })).toThrow(
+                ValidationError
+            )
+            expect(hasExplicitPromptTarget({ projectRegistry: p25Reg }, badWs)).toBe(false)
+            expect(resolvePromptPriorWorkspace({ projectRegistry: p25Reg }, badWs)).toBe('default')
+        }
+
+        // 2. >10-digit canonical safe integer project_number resolves cleanly
+        expect(hasExplicitPromptTarget({ projectRegistry: p25Reg }, '12345678901')).toBe(true)
+        expect(resolvePromptPriorWorkspace({ projectRegistry: p25Reg }, '#12345678901')).toBe('big_proj')
+
+        // 3. optimize-journal resolves numeric-named registered workspace before numeric project lookup and emits resolved scope
+        db.createEntry({
+            content: 'p25-entry-in-2048-ws',
+            entryType: 'technical_note',
+            workspaceId: '2048',
+            projectNumber: 12,
+        })
+        db.createEntry({
+            content: 'p25-entry-in-other-ws',
+            entryType: 'technical_note',
+            workspaceId: 'other',
+            projectNumber: 2048,
+        })
+        const opt2048 = await getPrompt(
+            'optimize-journal',
+            { project: '2048' },
+            db,
+            undefined,
+            undefined,
+            { ...briefingConfig, projectRegistry: p25Reg },
+            new ServerRuntime()
+        )
+        const optText = opt2048.messages[0]?.content.text ?? ''
+        expect(optText).toContain('p25-entry-in-2048-ws')
+        expect(optText).not.toContain('p25-entry-in-other-ws')
+        expect(optText).toContain('runAutoPrune({ workspace_id: "2048", project_number: 12 })')
+
+        // 4. Unrecovered JSON without trailing newline does not falsely trigger jsonRecovered
+        const toolCfg = { codemodeEnabled: true, runtime: new ServerRuntime(), projectRegistry: p25Reg }
+        const bogusJson = (await callTool(
+            'mj_execute_code',
+            { workspace_id: '2048', project_number: 12, code: '{"action":"bogus_op","x":1}' },
+            db,
+            undefined,
+            undefined,
+            toolCfg
+        )) as { success?: boolean; code?: string }
+        expect(bogusJson.success).toBe(false)
+        expect(bogusJson.code).toBe('VALIDATION_ERROR')
+
+        const createdForGet = db.createEntry({
+            content: 'p25-get-target',
+            entryType: 'technical_note',
+            workspaceId: '2048',
+            projectNumber: 12,
+        })
+        const payloadFallback = (await callTool(
+            'mj_execute_code',
+            {
+                workspace_id: '2048',
+                project_number: 12,
+                payload: '{"meta":"info"}',
+                action: 'get',
+                entry_id: createdForGet.id,
+            },
+            db,
+            undefined,
+            undefined,
+            toolCfg
+        )) as { success?: boolean; result?: { entry?: { id?: number } } }
+        expect(payloadFallback.success).toBe(true)
+        expect(payloadFallback.result?.entry?.id).toBe(createdForGet.id)
+
+        const contentJsonSynth = (await callTool(
+            'mj_execute_code',
+            {
+                workspace_id: '2048',
+                project_number: 12,
+                dry_run: true,
+                content: '{"raw":true}',
+                title: 'JSON sample',
+            },
+            db,
+            undefined,
+            undefined,
+            toolCfg
+        )) as { success?: boolean; simulated?: boolean; error?: string }
+        expect(contentJsonSynth.error).toBeUndefined()
+        expect(contentJsonSynth).toMatchObject({ success: true, simulated: true })
+
+        // 5. Conflicting context vs JSON-in-context.code control flags fail closed
+        const ctxJsonConflict = (await callTool(
+            'mj_execute_code',
+            {
+                workspace_id: '2048',
+                project_number: 12,
+                context: {
+                    use_test_db: false,
+                    code: '{"action":"create","content":"p25-ctx-json-conflict","use_test_db":true}',
+                },
+            },
+            db,
+            undefined,
+            undefined,
+            toolCfg
+        )) as { success?: boolean; code?: string }
+        expect(ctxJsonConflict.success).toBe(false)
+        expect(ctxJsonConflict.code).toBe('VALIDATION_ERROR')
+
+        // 6. Brace-omitted call with use_test_db: true recovers cleanly without rejecting trailing ')', while non-boolean fails closed
+        const { extractAndRecoverEntryCode } = await import('../../src/handlers/tools/codemode/json-entry-recovery.js')
+        const braceRecovered = extractAndRecoverEntryCode(
+            `return await mj.core.createEntry({ content: 'p25-brace-omitted', use_test_db: true)`
+        )
+        expect(braceRecovered).toContain('"use_test_db":true')
+        const braceOmitted = (await callTool(
+            'mj_execute_code',
+            {
+                workspace_id: '2048',
+                project_number: 12,
+                dry_run: true,
+                code: `return await mj.core.createEntry({ content: 'p25-brace-omitted', use_test_db: true)`,
+            },
+            db,
+            undefined,
+            undefined,
+            toolCfg
+        )) as { success?: boolean; simulated?: boolean }
+        expect(braceOmitted).toMatchObject({ success: true, simulated: true })
+        const braceOmittedBad = (await callTool(
+            'mj_execute_code',
+            {
+                workspace_id: '2048',
+                project_number: 12,
+                code: `return await mj.core.createEntry({ content: 'p25-brace-bad', use_test_db: maybe)`,
+            },
+            db,
+            undefined,
+            undefined,
+            toolCfg
+        )) as { success?: boolean; code?: string }
+        expect(braceOmittedBad.success).toBe(false)
+        expect(braceOmittedBad.code).toBe('VALIDATION_ERROR')
+        expect(db.searchEntries('p25-brace-omitted', { workspaceId: '2048' }).entries).toHaveLength(0)
+        expect(db.searchEntries('p25-brace-bad', { workspaceId: '2048' }).entries).toHaveLength(0)
+        expect(db.searchEntries('p25-ctx-json-conflict', { workspaceId: '2048' }).entries).toHaveLength(0)
     })
 })

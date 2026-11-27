@@ -178,16 +178,28 @@ export function buildUnverifiedSnippet(
     return unverifiedSnippet
 }
 
-export function formatAutoPruneScopeArg(targetProject: string | undefined): string {
-    if (targetProject === undefined || targetProject === '') return '{ workspace_id: "*" }'
-    const numMatch = /^#?([1-9]\d*)$/.exec(targetProject.trim())
+export function formatAutoPruneScopeArg(
+    target: string | { workspaceId: string; projectNumber?: number } | undefined
+): string {
+    if (target === undefined || target === '') return '{ workspace_id: "*" }'
+    if (typeof target !== 'string') {
+        if (target.workspaceId === '*') {
+            return target.projectNumber !== undefined
+                ? `{ project_number: ${String(target.projectNumber)} }`
+                : '{ workspace_id: "*" }'
+        }
+        return target.projectNumber !== undefined
+            ? `{ workspace_id: ${JSON.stringify(target.workspaceId)}, project_number: ${String(target.projectNumber)} }`
+            : `{ workspace_id: ${JSON.stringify(target.workspaceId)} }`
+    }
+    const numMatch = /^#?([1-9]\d*)$/.exec(target.trim())
     if (numMatch?.[1] !== undefined) {
         const parsed = Number(numMatch[1])
         if (Number.isSafeInteger(parsed) && parsed > 0) {
             return `{ project_number: ${String(parsed)} }`
         }
     }
-    return `{ workspace_id: ${JSON.stringify(targetProject)} }`
+    return `{ workspace_id: ${JSON.stringify(target)} }`
 }
 
 export function buildOptimizeStandardsAndScripts(
