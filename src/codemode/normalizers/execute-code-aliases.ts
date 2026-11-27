@@ -6,6 +6,7 @@ const EXPLICIT_CODE_ALIAS_KEYS = [
     'javascript',
     'command',
     'executionCode',
+    'execution_code',
     'eval',
     'source',
     'code_snippet',
@@ -220,7 +221,7 @@ export function normalizeExecuteCodeAliases(obj: Record<string, unknown>): void 
 
     const rawSourceCodeAlias = sourceIsSelector ? undefined : obj['source']
     const codeAlias =
-        obj['script'] ?? obj['js'] ?? obj['javascript'] ?? obj['command'] ?? obj['executionCode'] ?? obj['content'] ??
+        obj['script'] ?? obj['js'] ?? obj['javascript'] ?? obj['command'] ?? obj['executionCode'] ?? obj['execution_code'] ?? obj['content'] ??
         obj['eval'] ?? rawSourceCodeAlias ?? obj['body'] ?? obj['expression'] ?? obj['fn'] ?? obj['exec'] ??
         obj['code_snippet'] ?? obj['raw_code'] ?? obj['statement'] ?? obj['statements'] ?? obj['codeBlock'] ??
         obj['code_block'] ?? obj['script_content'] ?? obj['js_code'] ?? obj['code_string'] ??

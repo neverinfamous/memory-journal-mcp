@@ -62,7 +62,7 @@ export function collectBriefingBaselines(
     initialConfig: DynamicConfig,
     initialFile: Record<string, unknown> | null,
     keyMap: BriefingKeyMapping,
-    isValidValue: (value: unknown, kind: BriefingValueKind) => value is number | boolean,
+    parseValue: (value: unknown, kind: BriefingValueKind) => number | boolean | undefined,
     explicitBriefingOverrides?: Partial<Record<BriefingConfigurableKey, number | boolean>>
 ): {
     initialBriefingBaseline: BriefingBaselineMap
@@ -78,20 +78,27 @@ export function collectBriefingBaselines(
             initialFile !== null
                 ? readBriefingConfigEntry(initialFile, fileKey, aliases)
                 : undefined
-        const fileVal = match?.value
-        const hasFileVal = isValidValue(fileVal, kind)
-        if (hasFileVal) {
-            lastFileBriefingValues.set(target, fileVal)
+        const parsedFileVal = match !== undefined ? parseValue(match.value, kind) : undefined
+        if (parsedFileVal !== undefined) {
+            lastFileBriefingValues.set(target, parsedFileVal)
         }
         const explicitOverride = explicitBriefingOverrides?.[target]
         const curVal = initialConfig.briefingConfig[target]
-        const fromFile = explicitOverride === undefined && hasFileVal && fileVal === curVal
+        const fromFile =
+            explicitOverride === undefined &&
+            parsedFileVal !== undefined &&
+            parsedFileVal === curVal
         if (fromFile) {
             briefingKeysFromFile.add(target)
-        } else if (explicitOverride !== undefined && isValidValue(explicitOverride, kind)) {
-            initialBriefingBaseline[target] = explicitOverride
-        } else if (curVal !== undefined && isValidValue(curVal, kind)) {
-            initialBriefingBaseline[target] = curVal
+        } else {
+            const parsedOverride =
+                explicitOverride !== undefined ? parseValue(explicitOverride, kind) : undefined
+            const parsedCur = curVal !== undefined ? parseValue(curVal, kind) : undefined
+            if (parsedOverride !== undefined) {
+                initialBriefingBaseline[target] = parsedOverride
+            } else if (parsedCur !== undefined) {
+                initialBriefingBaseline[target] = parsedCur
+            }
         }
     }
 

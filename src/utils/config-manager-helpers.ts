@@ -104,6 +104,53 @@ export interface UpdateConfigOptions {
 }
 
 const MAX_BRIEFING_CONFIG_COUNT = 100
+const INT_STR_RE = /^(?:0|[1-9]\d*)$/
+const FLOAT_STR_RE = /^-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i
+
+/**
+ * Parse a briefing config value matching startup `ConfigResolver` semantics
+ * (accepting native types and canonical numeric/boolean strings while rejecting blanks/out-of-range).
+ */
+export function parseBriefingConfigValue(
+    value: unknown,
+    kind: BriefingValueKind
+): number | boolean | undefined {
+    if (kind === 'boolean') {
+        if (typeof value === 'boolean') return value
+        if (typeof value === 'string') {
+            const norm = value.trim().toLowerCase()
+            if (norm === 'true' || norm === '1') return true
+            if (norm === 'false' || norm === '0') return false
+        }
+        return undefined
+    }
+    if (kind === 'unit') {
+        if (typeof value === 'number') {
+            return Number.isFinite(value) && value >= 0 && value <= 1 ? value : undefined
+        }
+        if (typeof value === 'string') {
+            const raw = value.trim()
+            if (raw === '' || !FLOAT_STR_RE.test(raw)) return undefined
+            const parsed = Number(raw)
+            return Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? parsed : undefined
+        }
+        return undefined
+    }
+    if (typeof value === 'number') {
+        return Number.isSafeInteger(value) && value >= 0 && value <= MAX_BRIEFING_CONFIG_COUNT
+            ? value
+            : undefined
+    }
+    if (typeof value === 'string') {
+        const raw = value.trim()
+        if (raw === '' || !INT_STR_RE.test(raw)) return undefined
+        const parsed = Number(raw)
+        return Number.isSafeInteger(parsed) && parsed >= 0 && parsed <= MAX_BRIEFING_CONFIG_COUNT
+            ? parsed
+            : undefined
+    }
+    return undefined
+}
 
 export function isValidBriefingConfigValue(
     value: unknown,
@@ -209,7 +256,7 @@ export function buildInitialBaselines(
             initialConfig,
             initialFile,
             BRIEFING_CONFIG_KEY_MAP,
-            isValidBriefingConfigValue,
+            parseBriefingConfigValue,
             explicitBriefingOverrides ?? explicitCliEnvBaseline?.briefingOverrides
         )
 
@@ -297,8 +344,8 @@ export function reloadBriefingConfigKeys(
             }
             continue
         }
-        const value = match.value
-        if (!isValidBriefingConfigValue(value, mapping.kind)) {
+        const parsedVal = parseBriefingConfigValue(match.value, mapping.kind)
+        if (parsedVal === undefined) {
             logger.warning('Ignoring briefing config value with unexpected type or range', {
                 module: 'ConfigManager',
                 key: match.key,
@@ -311,7 +358,7 @@ export function reloadBriefingConfigKeys(
             })
             continue
         }
-        const typedVal = value
+        const typedVal = parsedVal
         const prevFileVal = lastFileBriefingValues?.get(mapping.target)
         lastFileBriefingValues?.set(mapping.target, typedVal)
         // [INVARIANT] Editing an unrelated key in config.json must not clobber a startup CLI/env

@@ -286,12 +286,7 @@ export function resourceWorkspace(context: {
         findCanonicalRegistryKey(raw, registry) ?? raw
     const rawCfgId = cfg?.defaultWorkspaceId?.trim()
     const configuredDefault = rawCfgId?.toLowerCase() === 'default'
-    if (
-        rawCfgId !== undefined &&
-        rawCfgId.length > 0 &&
-        rawCfgId !== '*' &&
-        !configuredDefault
-    ) {
+    if (rawCfgId !== undefined && !isForbiddenProjectKey(rawCfgId) && !configuredDefault) {
         return canonicalize(rawCfgId)
     }
     // [INTENT] A configured `default` is never rewritten from the configured project or cwd,
@@ -305,7 +300,7 @@ export function resourceWorkspace(context: {
     const byConfiguredProject = configuredDefault ? undefined : uniqueFor(cfg?.defaultProjectNumber)
     if (byConfiguredProject !== undefined) return byConfiguredProject
     const rawSessionWs = sessionCtx.workspaceId?.trim()
-    if (rawSessionWs !== undefined && rawSessionWs.length > 0 && rawSessionWs !== '*') {
+    if (rawSessionWs !== undefined && !isForbiddenProjectKey(rawSessionWs)) {
         return canonicalize(rawSessionWs)
     }
     const bySessionProject = uniqueFor(sessionCtx.projectNumber)

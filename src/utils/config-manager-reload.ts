@@ -159,6 +159,7 @@ export function applyReloadedBriefingScope(
     bc: BriefingConfig,
     cliEnvBaseline: ConfigCliEnvBaseline
 ): ReloadedBriefingScopeResult {
+    const prevRegistry = bc.projectRegistry
     const regOutcome = parseReloadedProjectRegistry(parsed, bc, cliEnvBaseline)
     let changed = regOutcome.changed
     const { rawProjNum, hasFileProjNum, trimmedWs, hasFileWsId } = extractFileScopeInputs(parsed)
@@ -201,12 +202,13 @@ export function applyReloadedBriefingScope(
             defaultProjectNumberFromFile: hasFileProjNum,
         }
     } catch (err: unknown) {
+        bc.projectRegistry = prevRegistry
         logger.warning('Ignoring conflicting workspace/project scope in reloaded config file', {
             module: 'ConfigManager',
             error: err instanceof Error ? err.message : String(err),
         })
         return {
-            changed,
+            changed: false,
             scopeAccepted: false,
             defaultWorkspaceIdFromFile: false,
             defaultProjectNumberFromFile: false,

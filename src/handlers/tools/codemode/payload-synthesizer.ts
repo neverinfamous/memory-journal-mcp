@@ -29,7 +29,7 @@ export { buildSandboxUserContext } from './sandbox-user-context.js'
 
 export const CODE_ALIAS_KEYS = [
     'code', 'script', 'source', 'query', 'content', 'text', 'body', 'js', 'javascript',
-    'payload', 'executionCode', 'input', 'command', 'expression', 'fn', 'exec', 'eval',
+    'payload', 'executionCode', 'execution_code', 'input', 'command', 'expression', 'fn', 'exec', 'eval',
     'code_snippet', 'raw_code', 'statement', 'statements', 'codeBlock', 'code_block',
     'script_content', 'js_code', 'code_string', 'instruction', 'instructions',
 ] as const
@@ -288,6 +288,43 @@ function transformInitialExecutionCode(
     }
 }
 
+function recoverMissingExecutionCode(
+    params: unknown,
+    candidate: Record<string, unknown> | undefined
+):
+    | { code: string | undefined; recoveredJs: boolean; synthesizedOrRecovered: boolean }
+    | { earlyReturn: Record<string, unknown> } {
+    if (candidate !== undefined) {
+        const recovered = extractAndRecoverRecordCode(candidate)
+        if (recovered !== null) {
+            return { code: recovered, recoveredJs: true, synthesizedOrRecovered: true }
+        }
+        if (Object.keys(candidate).length > 0 && hasStructuredDiscriminator(candidate)) {
+            return validationFailure(UNRECOVERABLE_PAYLOAD_MSG)
+        }
+    }
+
+    if (isRecord(params)) {
+        const recovered = recoverCodeFromParamsRecord(params)
+        if (recovered !== undefined) {
+            return { code: recovered.code, recoveredJs: recovered.synthesized, synthesizedOrRecovered: true }
+        }
+        if (params['entry_id'] !== undefined || params['entryId'] !== undefined || params['id'] !== undefined) {
+            const recoveredById = extractAndRecoverRecordCode(params)
+            if (recoveredById !== null) {
+                return { code: recoveredById, recoveredJs: true, synthesizedOrRecovered: true }
+            }
+            return validationFailure(UNRECOVERABLE_PAYLOAD_MSG)
+        }
+    }
+
+    // [H7] A non-empty payload/entry that cannot be recovered must fail, not report sandbox status.
+    if (candidate !== undefined && Object.keys(candidate).length > 0) {
+        return validationFailure(UNRECOVERABLE_PAYLOAD_MSG)
+    }
+    return { code: undefined, recoveredJs: false, synthesizedOrRecovered: false }
+}
+
 export function resolveExecutionPayload(
     input: ExecuteCodeInput,
     params: unknown,
@@ -302,46 +339,13 @@ export function resolveExecutionPayload(
     let recoveredJs = false
     let synthesizedOrRecovered = initial.sourceKey !== undefined && initial.sourceKey !== 'code'
 
-    const candidate = healingEnabled ? readCandidateRecord(input, params) : undefined
-    if (healingEnabled && (executionCode === undefined || executionCode === '') && candidate !== undefined) {
-        const recovered = extractAndRecoverRecordCode(candidate)
-        if (recovered !== null) {
-            executionCode = recovered
-            recoveredJs = true
-            synthesizedOrRecovered = true
-        } else if (Object.keys(candidate).length > 0 && hasStructuredDiscriminator(candidate)) {
-            return validationFailure(UNRECOVERABLE_PAYLOAD_MSG)
-        }
-    }
-
-    if (healingEnabled && (executionCode === undefined || executionCode === '') && isRecord(params)) {
-        const recovered = recoverCodeFromParamsRecord(params)
-        if (recovered !== undefined) {
-            executionCode = recovered.code
-            if (recovered.synthesized) recoveredJs = true
-            synthesizedOrRecovered = true
-        }
-    }
-
-    if (
-        healingEnabled &&
-        (executionCode === undefined || executionCode === '') &&
-        isRecord(params) &&
-        (params['entry_id'] !== undefined || params['entryId'] !== undefined || params['id'] !== undefined)
-    ) {
-        const recovered = extractAndRecoverRecordCode(params)
-        if (recovered !== null) {
-            executionCode = recovered
-            recoveredJs = true
-            synthesizedOrRecovered = true
-        } else {
-            return validationFailure(UNRECOVERABLE_PAYLOAD_MSG)
-        }
-    }
-
-    // [H7] A non-empty payload/entry that cannot be recovered must fail, not report sandbox status.
-    if (healingEnabled && (executionCode === undefined || executionCode === '') && candidate !== undefined && Object.keys(candidate).length > 0) {
-        return validationFailure(UNRECOVERABLE_PAYLOAD_MSG)
+    if (healingEnabled && (executionCode === undefined || executionCode === '')) {
+        const candidate = readCandidateRecord(input, params)
+        const recovered = recoverMissingExecutionCode(params, candidate)
+        if ('earlyReturn' in recovered) return recovered
+        executionCode = recovered.code
+        recoveredJs = recovered.recoveredJs
+        if (recovered.synthesizedOrRecovered) synthesizedOrRecovered = true
     }
 
     if (healingEnabled && executionCode !== undefined && executionCode !== '' && !recoveredJs) {

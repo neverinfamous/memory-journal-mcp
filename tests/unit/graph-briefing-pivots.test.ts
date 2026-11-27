@@ -1712,4 +1712,213 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
             expect(params.arguments['context']).toEqual({ userCamelKey: 'preservedValue' })
         }
     })
+
+    it('preserves multi-glob/exponentiation previews, guards forbidden session keys, preserves executionCode/execution_code, catches leading-underscore readonly conflicts, and keeps ConfigManager hot-reload transactional with stringified values', async () => {
+        const { extractPreview } = await import(
+            '../../src/handlers/resources/core/briefing/preview-helpers.js'
+        )
+        expect(extractPreview('Ignore dist/** and build/** directories', 120)).toBe(
+            'Ignore dist/** and build/** directories'
+        )
+        expect(extractPreview('Compare 2**3 and 2**4', 120)).toBe('Compare 2**3 and 2**4')
+        expect(extractPreview('Updated **auth** in dist/** and build/**', 120)).toBe(
+            'Updated auth in dist/** and build/**'
+        )
+
+        const { setActiveSessionProject, getActiveSessionProject } = await import(
+            '../../src/utils/workspace-resolver.js'
+        )
+        const { resourceWorkspace } = await import('../../src/handlers/resources/shared.js')
+        const protoRuntime = new ServerRuntime()
+        setActiveSessionProject('__proto__', 5, protoRuntime)
+        expect(getActiveSessionProject(protoRuntime).workspaceId).toBeUndefined()
+        expect(
+            resourceWorkspace({
+                briefingConfig: { defaultWorkspaceId: '__proto__', defaultProjectNumber: 5 },
+                runtime: protoRuntime,
+            })
+        ).toBe('default')
+
+        // executionCode / execution_code survives deepCamelToSnake + normalizeExecuteCodeAliases without falling through to context
+        const { deepCamelToSnake, healIncomingToolCallParams } = await import(
+            '../../src/server/mcp-server/tool-registration/call-arg-normalizer.js'
+        )
+        const { resolveExecutionPayload } = await import(
+            '../../src/handlers/tools/codemode/payload-synthesizer.js'
+        )
+        const execCodeParams: { name: string; arguments: Record<string, unknown> } = {
+            name: 'mj_execute_code',
+            arguments: {
+                workspace_id: 'test-ws',
+                executionCode: 'noop',
+                context: "return await mj.core.createEntry({ content: 'x', share_with_team: true });",
+            },
+        }
+        expect(
+            healIncomingToolCallParams(
+                execCodeParams,
+                { transport: 'stdio', dbPath: ':memory:' },
+                briefingConfig
+            )
+        ).toBeUndefined()
+        expect(execCodeParams.arguments['code']).toBe('noop')
+        const resolvedNoop = resolveExecutionPayload(
+            execCodeParams.arguments as never,
+            execCodeParams.arguments,
+            true,
+            Date.now(),
+            false
+        )
+        expect('executionCode' in resolvedNoop && resolvedNoop.executionCode).not.toContain(
+            'share_with_team'
+        )
+
+        const queryWithExecCode: { name: string; arguments: Record<string, unknown> } = {
+            name: 'mj_execute_code',
+            arguments: {
+                workspace_id: 'test-ws',
+                query: 'test',
+                executionCode: 'return await mj.core.getRecentEntries();',
+            },
+        }
+        expect(
+            healIncomingToolCallParams(
+                queryWithExecCode,
+                { transport: 'stdio', dbPath: ':memory:' },
+                briefingConfig
+            )
+        ).toBeUndefined()
+        expect(queryWithExecCode.arguments['code']).toBe('return await mj.core.getRecentEntries();')
+
+        // Leading-underscore readonly alias conflicts fail closed across MCP ingress
+        const { ValidationError } = await import('../../src/types/errors.js')
+        const { validateReadonlyAliasConflicts } = await import(
+            '../../src/handlers/tools/codemode/session-alias-conflicts.js'
+        )
+        for (const conflictArgs of [
+            { _readonly: true, readonly: false },
+            { _readOnly: true, read_only: false },
+            { _read_only: true, readOnly: false },
+            { _ReadOnly: true, readOnly: false },
+            { _Readonly: true, _readonly: false },
+        ]) {
+            const p: { name: string; arguments: Record<string, unknown> } = {
+                name: 'mj_execute_code',
+                arguments: { workspace_id: 'test-ws', code: 'return 1;', ...conflictArgs },
+            }
+            expect(
+                healIncomingToolCallParams(
+                    p,
+                    { transport: 'stdio', dbPath: ':memory:' },
+                    briefingConfig
+                )
+            ).toBeUndefined()
+            expect(() => validateReadonlyAliasConflicts(p.arguments as never, p.arguments)).toThrow(
+                ValidationError
+            )
+        }
+        expect((deepCamelToSnake({ _readonly: false, readonly: false }) as Record<string, unknown>)['read_only']).toBeUndefined()
+
+        // ConfigManager transactional hot-reload provenance rollback + stringified config-file parity
+        const { ConfigManager } = await import('../../src/utils/config-manager.js')
+        const cfgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-cfg-tx-'))
+        try {
+            const cfgPath = path.join(cfgDir, 'memory-journal.config.json')
+            fs.writeFileSync(
+                cfgPath,
+                JSON.stringify({
+                    projectRegistry: { alpha: { path: cfgDir, project_number: 5 } },
+                    defaultWorkspaceId: 'alpha',
+                    defaultProjectNumber: 5,
+                    briefingEntries: '5',
+                    briefingGraph: 'false',
+                }),
+                'utf8'
+            )
+            const cm = new ConfigManager(
+                {
+                    toolFilter: null,
+                    rawToolFilter: undefined,
+                    codemodeInternalFullAccess: false,
+                    briefingConfig: {
+                        ...briefingConfig,
+                        projectRegistry: { alpha: { path: cfgDir, project_number: 5 } },
+                        defaultWorkspaceId: 'alpha',
+                        defaultProjectNumber: 5,
+                        entryCount: 5,
+                        graphPivots: false,
+                    },
+                },
+                cfgPath
+            )
+            try {
+                // 1. Conflicting scope + valid briefingEntries=8: scope rejected & restored, briefingEntries=8 applies
+                fs.writeFileSync(
+                    cfgPath,
+                    JSON.stringify({
+                        projectRegistry: { alpha: { path: cfgDir, project_number: 6 } },
+                        defaultWorkspaceId: 'alpha',
+                        defaultProjectNumber: 5,
+                        briefingEntries: '8',
+                        briefingGraph: 'true',
+                    }),
+                    'utf8'
+                )
+                ;(cm as unknown as { reloadFromFile: () => void }).reloadFromFile()
+                expect(cm.getConfig().briefingConfig.entryCount).toBe(8)
+                expect(cm.getConfig().briefingConfig.graphPivots).toBe(true)
+                expect(cm.getConfig().briefingConfig.projectRegistry?.['alpha']?.project_number).toBe(5)
+
+                // 2. Oversized toolFilter aborts updateConfig without poisoning briefingEntries provenance
+                fs.writeFileSync(
+                    cfgPath,
+                    JSON.stringify({
+                        toolFilter: 'a'.repeat(3000),
+                        projectRegistry: { alpha: { path: cfgDir, project_number: 6 } },
+                        defaultWorkspaceId: 'alpha',
+                        defaultProjectNumber: 6,
+                        briefingEntries: 9,
+                        briefingGraph: true,
+                    }),
+                    'utf8'
+                )
+                ;(cm as unknown as { reloadFromFile: () => void }).reloadFromFile()
+                expect(cm.getConfig().briefingConfig.entryCount).toBe(8)
+
+                // Fixing oversized toolFilter applies both briefingEntries=9 and project_number=6 cleanly
+                fs.writeFileSync(
+                    cfgPath,
+                    JSON.stringify({
+                        projectRegistry: { alpha: { path: cfgDir, project_number: 6 } },
+                        defaultWorkspaceId: 'alpha',
+                        defaultProjectNumber: 6,
+                        briefingEntries: 9,
+                        briefingGraph: true,
+                    }),
+                    'utf8'
+                )
+                ;(cm as unknown as { reloadFromFile: () => void }).reloadFromFile()
+                expect(cm.getConfig().briefingConfig.entryCount).toBe(9)
+                expect(cm.getConfig().briefingConfig.projectRegistry?.['alpha']?.project_number).toBe(6)
+
+                // 3. Removing initially-stringified keys reverts them to DEFAULT_BRIEFING_CONFIG (3, true)
+                fs.writeFileSync(
+                    cfgPath,
+                    JSON.stringify({
+                        projectRegistry: { alpha: { path: cfgDir, project_number: 6 } },
+                        defaultWorkspaceId: 'alpha',
+                        defaultProjectNumber: 6,
+                    }),
+                    'utf8'
+                )
+                ;(cm as unknown as { reloadFromFile: () => void }).reloadFromFile()
+                expect(cm.getConfig().briefingConfig.entryCount).toBe(3)
+                expect(cm.getConfig().briefingConfig.graphPivots).toBe(true)
+            } finally {
+                cm.close()
+            }
+        } finally {
+            fs.rmSync(cfgDir, { recursive: true, force: true })
+        }
+    })
 })

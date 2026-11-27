@@ -392,7 +392,6 @@ export class ConfigManager extends EventEmitter {
                 this.cliEnvBaseline.rawToolFilter,
                 this.toolFilterFromFile
             )
-            this.toolFilterFromFile = filterRes.nextToolFilterFromFile
             if (filterRes.hasUpdate) updates.rawToolFilter = filterRes.nextRawToolFilter
 
             const codemodeRes = resolveReloadedCodemode(
@@ -401,22 +400,19 @@ export class ConfigManager extends EventEmitter {
                 this.initialCodemodeFullAccess,
                 this.codemodeBaseline
             )
-            this.codemodeFromFile = codemodeRes.nextCodemodeFromFile
             if (codemodeRes.hasUpdate) updates.codemodeInternalFullAccess = codemodeRes.nextCodemode
 
             const bc = { ...this.config.briefingConfig }
+            const nextBriefingKeysFromFile = new Set(this.briefingKeysFromFile)
+            const nextLastFileBriefingValues = new Map(this.lastFileBriefingValues)
             const bcKeyChanged = reloadBriefingConfigKeys(
                 parsed,
                 bc,
                 this.initialBriefingBaseline,
-                this.briefingKeysFromFile,
-                this.lastFileBriefingValues
+                nextBriefingKeysFromFile,
+                nextLastFileBriefingValues
             )
             const scopeOutcome = applyReloadedBriefingScope(parsed, bc, this.cliEnvBaseline)
-            if (scopeOutcome.scopeAccepted) {
-                this.defaultWorkspaceIdFromFile = scopeOutcome.defaultWorkspaceIdFromFile
-                this.defaultProjectNumberFromFile = scopeOutcome.defaultProjectNumberFromFile
-            }
 
             if (bcKeyChanged || scopeOutcome.changed) {
                 updates.briefingConfig = bc
@@ -425,6 +421,19 @@ export class ConfigManager extends EventEmitter {
             if (Object.keys(updates).length > 0) {
                 this.updateConfig(updates, false) // false = don't persist back, we just read it!
                 logger.info('Hot-reloaded dynamic configuration from file', { module: 'ConfigManager' })
+            }
+
+            // [INVARIANT] Commit reload provenance only after updateConfig succeeds so
+            // rejected reloads never wedge briefing keys or filter provenance.
+            this.toolFilterFromFile = filterRes.nextToolFilterFromFile
+            this.codemodeFromFile = codemodeRes.nextCodemodeFromFile
+            this.briefingKeysFromFile.clear()
+            for (const key of nextBriefingKeysFromFile) this.briefingKeysFromFile.add(key)
+            this.lastFileBriefingValues.clear()
+            for (const [k, v] of nextLastFileBriefingValues) this.lastFileBriefingValues.set(k, v)
+            if (scopeOutcome.scopeAccepted) {
+                this.defaultWorkspaceIdFromFile = scopeOutcome.defaultWorkspaceIdFromFile
+                this.defaultProjectNumberFromFile = scopeOutcome.defaultProjectNumberFromFile
             }
         } catch (e: unknown) {
             logger.error('Error hot-reloading config file', {

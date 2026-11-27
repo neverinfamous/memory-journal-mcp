@@ -14,7 +14,7 @@ export type ExecuteCodeInput = z.infer<typeof ExecuteCodeSchema>
 
 const JS_CODE_ALIAS_KEYS = [
     'code', 'script', 'js', 'javascript', 'eval', 'source', 'expression', 'fn', 'exec', 'command',
-    'executionCode', 'code_snippet', 'raw_code', 'statement', 'statements', 'codeBlock', 'code_block',
+    'executionCode', 'execution_code', 'code_snippet', 'raw_code', 'statement', 'statements', 'codeBlock', 'code_block',
     'script_content', 'js_code', 'code_string',
 ] as const
 

@@ -142,19 +142,19 @@ function preserveReadonlyAliasConflict(
     snakeKey: string,
     v: unknown
 ): boolean {
-    if ((snakeKey !== 'read_only' && snakeKey !== 'readonly') || typeof v !== 'boolean') {
+    const strippedSnake = snakeKey.replace(/^_+/, '')
+    if ((strippedSnake !== 'read_only' && strippedSnake !== 'readonly') || typeof v !== 'boolean') {
         return false
     }
-    const existingCanonical = k !== snakeKey && Object.hasOwn(obj, snakeKey) ? obj[snakeKey] : undefined
-    const existingAssigned = Object.hasOwn(newObj, snakeKey) ? newObj[snakeKey] : undefined
-    const prior =
-        typeof existingCanonical === 'boolean'
-            ? existingCanonical
-            : typeof existingAssigned === 'boolean'
-              ? existingAssigned
-              : undefined
-    if (prior === undefined || prior === v) return false
-    const sibling = snakeKey === 'read_only' ? 'readonly' : 'read_only'
+    const candidates = [
+        k !== snakeKey && Object.hasOwn(obj, snakeKey) ? obj[snakeKey] : undefined,
+        Object.hasOwn(newObj, snakeKey) ? newObj[snakeKey] : undefined,
+        k !== strippedSnake && Object.hasOwn(obj, strippedSnake) ? obj[strippedSnake] : undefined,
+        Object.hasOwn(newObj, strippedSnake) ? newObj[strippedSnake] : undefined,
+    ]
+    const prior = candidates.find((c): c is boolean => typeof c === 'boolean' && c !== v)
+    if (prior === undefined) return false
+    const sibling = strippedSnake === 'read_only' ? 'readonly' : 'read_only'
     if (newObj[sibling] === undefined && obj[sibling] === undefined) {
         newObj[sibling] = v
     } else if (newObj[sibling] !== v && obj[sibling] !== v && newObj['readOnly'] === undefined) {

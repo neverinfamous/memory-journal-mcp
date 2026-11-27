@@ -112,11 +112,14 @@ function stripLeadingMarkers(line: string): string {
     return out
 }
 
+const PAIRED_BOLD_RE = /(?<![A-Za-z0-9/\\])\*\*(?!\s)([^*\r\n]+?)(?<!\s)\*\*(?![A-Za-z0-9])/g
+const SESSION_SUMMARY_PREFIX_RE = /^Session Summary:\s*/i
+
 function stripBoldAndSummaryPrefix(stripped: string): string {
-    // [INVARIANT] Strip paired `**bold**` markers without mangling globs (`src/**/*.ts`) or `2**3`.
+    // [INVARIANT] Strip paired `**bold**` markers without mangling globs (`dist/**`, `src/**/*.ts`) or `2**3`.
     return stripped
-        .replace(/\*\*([^*\r\n]+?)\*\*/g, '$1')
-        .replace(/^Session Summary:\s*/i, '')
+        .replace(PAIRED_BOLD_RE, '$1')
+        .replace(SESSION_SUMMARY_PREFIX_RE, '')
         .trim()
 }
 

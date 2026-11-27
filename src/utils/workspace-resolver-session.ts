@@ -6,6 +6,7 @@
  */
 
 import { getRequestContext, type RequestContext } from './request-context.js'
+import { isForbiddenProjectKey } from './workspace-registry-match.js'
 
 interface SessionProjectEntry {
     workspaceId?: string
@@ -70,7 +71,7 @@ export function setActiveSessionProject(
 
     const trimmedWs = typeof workspaceId === 'string' ? workspaceId.trim() : undefined
     const validWs =
-        trimmedWs !== undefined && trimmedWs !== '' && trimmedWs !== '*' ? trimmedWs : undefined
+        trimmedWs !== undefined && !isForbiddenProjectKey(trimmedWs) ? trimmedWs : undefined
     const clearProject = projectNumber === null
     const validProj =
         typeof projectNumber === 'number' &&

@@ -25,6 +25,26 @@ const NUMERIC_ID_KEYS = [
     'milestone_number', 'milestoneNumber', 'offset', 'limit',
 ]
 
+function spillConflictingReadonlyAlias(
+    obj: Record<string, unknown>,
+    strippedKey: string,
+    val: unknown
+): void {
+    if (
+        (strippedKey !== 'readonly' && strippedKey !== 'read_only' && strippedKey !== 'readOnly') ||
+        typeof val !== 'boolean' ||
+        obj[strippedKey] === val
+    ) {
+        return
+    }
+    for (const slot of ['readonly', 'read_only', 'readOnly'] as const) {
+        if (obj[slot] === undefined) {
+            obj[slot] = val
+            return
+        }
+    }
+}
+
 export function cleanSdkMetadataKeys(obj: Record<string, unknown>): void {
     for (const key of Object.keys(obj)) {
         if (key.charCodeAt(0) !== 95 || key === '_journal') continue
@@ -48,7 +68,10 @@ export function cleanSdkMetadataKeys(obj: Record<string, unknown>): void {
             continue
         }
         const strippedKey = key.replace(/^_+/, '')
-        if (strippedKey.length > 0 && obj[strippedKey] === undefined) obj[strippedKey] = obj[key]
+        if (strippedKey.length > 0) {
+            if (obj[strippedKey] === undefined) obj[strippedKey] = obj[key]
+            else spillConflictingReadonlyAlias(obj, strippedKey, obj[key])
+        }
         Reflect.deleteProperty(obj, key)
     }
 }

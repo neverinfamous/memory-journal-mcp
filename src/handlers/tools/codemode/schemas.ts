@@ -60,6 +60,7 @@ export const ExecuteCodeSchema = z.preprocess((val) => {
     javascript: z.string().optional(),
     payload: z.unknown().optional(),
     executionCode: z.string().optional(),
+    execution_code: z.string().optional(),
     input: z.unknown().optional(),
     command: z.string().optional(),
     expression: z.string().optional(),
