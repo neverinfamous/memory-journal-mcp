@@ -769,4 +769,106 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         expect(pivots?.staleAnchors).toEqual({ totalStaleEntries: 1, entryIds: [decisionId] })
         expect(pivots?.dirtyTouchedDecisions).toEqual([decisionId])
     })
+
+    it('enforces zero-SQL on clean dirtyPaths, workspace/soft-delete isolation, Windows path normalization, and end-to-end briefing rendering', async () => {
+        // Seed in test-ws: a project_decision, a commit-narrative on the same file, and an open blocker
+        const decisionId = await seedEntry('Auth boundary decision', {
+            entry_type: 'project_decision',
+            anchors: [{ anchor_path: 'src/auth.ts', anchor_type: 'file' }],
+        })
+        await seedEntry('Commit narrative touching auth', {
+            entry_type: 'technical_note',
+            impact_score: 0.9,
+            tags: ['commit-narrative'],
+            auto_context: JSON.stringify({ commits: ['abc12345'] }),
+            anchors: [{ anchor_path: 'src/auth.ts', anchor_type: 'file' }],
+        })
+        const blockerId = await seedEntry('Open blocker')
+        const blockedId = await seedEntry('Blocked feature')
+        db.linkEntries(blockedId, blockerId, 'blocked_by', undefined, 'test-ws')
+
+        // Seed a soft-deleted resolver: blocker must stay open when resolver is deleted
+        const deletedResolver = await seedEntry('Deleted resolver')
+        db.linkEntries(deletedResolver, blockerId, 'resolved', undefined, 'test-ws')
+        db.deleteEntry(deletedResolver, false, 'test-ws')
+
+        // Seed foreign-workspace stale anchor & blocker: must not leak into test-ws
+        const foreignEntry = db.createEntry({
+            content: 'Foreign workspace decision',
+            workspaceId: 'other-ws',
+            entryType: 'project_decision',
+            anchors: [{ anchorPath: 'src/auth.ts', anchorType: 'file' }],
+        }).id
+        const foreignAnchor = db.getAnchorsByEntryId(foreignEntry, 'other-ws')[0]
+        db.updateAnchorStatus(foreignAnchor!.id!, 'stale', 'other-ws')
+
+        const localAnchor = db.getAnchorsByEntryId(decisionId, 'test-ws')[0]
+        db.updateAnchorStatus(localAnchor!.id!, 'stale', 'test-ws')
+
+        const anchorLookupSpy = vi.spyOn(db, 'getAnchoredEntriesForPaths')
+        const { buildGraphPivots } = await import(
+            '../../src/handlers/resources/core/briefing/graph-pivots-section.js'
+        )
+        // Clean working tree (empty dirtyPaths) skips anchor SQL completely
+        const cleanPivots = buildGraphPivots({ db } as never, 'test-ws', [], [], undefined, [])
+        expect(anchorLookupSpy).not.toHaveBeenCalled()
+        expect(cleanPivots?.dirtyTouchedDecisions).toBeUndefined()
+        expect(cleanPivots?.openBlockers).toEqual([{ blockedId, blockerId }])
+        expect(cleanPivots?.staleAnchors).toEqual({ totalStaleEntries: 1, entryIds: [decisionId] })
+
+        // Windows backslash + leading ./ normalization excludes commit-narrative and foreign workspace
+        const dirtyPivots = buildGraphPivots(
+            { db } as never,
+            'test-ws',
+            [],
+            [],
+            undefined,
+            ['.\\src\\auth.ts']
+        )
+        expect(anchorLookupSpy).toHaveBeenCalledTimes(1)
+        expect(dirtyPivots?.dirtyTouchedDecisions).toEqual([decisionId])
+        anchorLookupSpy.mockRestore()
+
+        // End-to-end briefing resource renders Blocked, Stale anchors, and slimmed Config (no team: yes / github: yes)
+        const withAlerts = String(
+            (
+                await readResource(
+                    'memory://briefing/test-ws',
+                    db,
+                    undefined,
+                    undefined,
+                    undefined,
+                    teamDb,
+                    briefingConfig,
+                    runtime
+                )
+            ).data
+        )
+        expect(withAlerts).toContain(`Blocked: #${String(blockedId)} ← #${String(blockerId)}`)
+        expect(withAlerts).toContain(`Stale anchors: 1 (#${String(decisionId)})`)
+        expect(withAlerts).not.toContain('team: yes')
+        expect(withAlerts).not.toContain('github: yes')
+
+        // Resolving the blocker and clearing stale status drops both signals to 0 tokens
+        const liveResolver = await seedEntry('Live resolver')
+        db.linkEntries(liveResolver, blockerId, 'resolved', undefined, 'test-ws')
+        db.updateAnchorStatus(localAnchor!.id!, 'valid', 'test-ws')
+
+        const cleared = String(
+            (
+                await readResource(
+                    'memory://briefing/test-ws',
+                    db,
+                    undefined,
+                    undefined,
+                    undefined,
+                    teamDb,
+                    briefingConfig,
+                    runtime
+                )
+            ).data
+        )
+        expect(cleared).not.toContain('Blocked:')
+        expect(cleared).not.toContain('Stale anchors:')
+    })
 })

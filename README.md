@@ -56,7 +56,7 @@ Memory Journal builds your project's long-term memory. It acts as a **Project Co
 | **Knowledge Graphs**          | Link specifications, implementations, tests, and PRs visually using Mermaid diagrams.                                |
 | **Hybrid Search**             | Find entries instantly using a blend of keyword, semantic, and date-range searches.                                  |
 | **Code Mode**                 | Execute multi-step operations efficiently in a sandboxed environment to reduce token usage.                          |
-| **Adaptive Session Briefing** | Deliver real-time workspace context dynamically, including live CI health, local Git status, and recent commit velocity. |
+| **Adaptive Session Briefing** | Deliver zero-waste workspace context dynamically: live CI health, ahead/behind & dirty-file decision overlap, actionable config alerts, conditional blockers/stale anchors, and `History-Impact` commit velocity. |
 | **Reports & Analytics**       | Generate standups, retrospectives, PR summaries, digests, and period analyses.                                       |
 | **Heuristic Scoring**         | Optimize context delivery by scoring entries based on veracity and impact.                                           |
 | **Team Collaboration**        | Share databases across teams with cross-project insights, author attribution, and role-based access control.         |
@@ -310,15 +310,15 @@ Showcasing the full power of the server, including Multi-Project Routing, Team C
 }
 ```
 
-> 💡 **Tip:** Optimize your context window! **Journal entries** (`BRIEFING_ENTRY_COUNT`) capture frequent, granular actions (e.g. bug fixes, implementation steps). **Session summaries** (`BRIEFING_SUMMARY_COUNT`) surface high-level retrospectives meant to pass strategic context continuously across distinct AI sessions. Use both appropriately to keep the agent briefing highly focused!
+> 💡 **Tip:** Optimize your context window! **Journal entries** (`BRIEFING_ENTRY_COUNT`) should complement Git commits — capture the *why*, rejected alternatives, invariants, and open risks rather than restating commit diffs. **Session summaries** (`BRIEFING_SUMMARY_COUNT`) surface high-level retrospectives across AI sessions.
 
 ### 📋 Customizing the Session Briefing
 
-The `memory://briefing` resource is **dynamically assembled** at each session start to provide rich, token-efficient ambient context. By default, it automatically surfaces:
+The `memory://briefing` resource is **dynamically assembled** at each session start with **zero-waste suppression** (any setting set to `0` or `false` skips both its rendered output and its underlying GitHub API, SQLite, or `git` work). By default, it automatically surfaces:
 
-- **Repository & Tracking:** Active branch, CI workflow status, local dirty tree status, open issues/PRs, active branch PR, Copilot reviews, and milestones.
-- **Journal & Graph:** Recent personal/team entries, session summaries, 14-day knowledge graph pivots (node degrees, top hubs, active threads, commit→entry links, linkage rate), and recent git commits.
-- **Config & Insights:** Actionable config alerts (read-only mode, missing team/GitHub config when enabled, I/O roots), repo stats/traffic, analytics digest, and optional health/deprecation alerts.
+- **Repository & Tracking:** Active branch (with ahead/behind sync indicators when non-zero), CI workflow status, local dirty tree status with anchored-decision overlap (`Dirty (XM, YU) · touches #id`, 0 queries on clean trees), open issues/PRs, active branch PR, Copilot reviews, and milestones.
+- **Journal & Graph:** Recent personal entries (prioritizing non-`commit-narrative` entries when `Git History` is enabled), optional team entries, session summaries, 14-day knowledge graph pivots (node degrees, active threads, unresolved `Blocked:` edges, persisted `Stale anchors:`, commit→entry links, linkage rate), and recent git commits with `History-Impact` trailer velocity.
+- **Config & Insights:** Actionable config alerts only (read-only mode, missing team/GitHub config when enabled, I/O roots — omitted completely when empty), repo stats/traffic, analytics digest, and optional health/deprecation alerts.
 
 You control exactly what additional content your agent sees across three dimensions:
 

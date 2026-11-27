@@ -73,7 +73,7 @@ test.describe('Resources: Briefing Environment Configurations', () => {
                 '--auth-token',
                 'test-token',
                 '--tool-filter',
-                'core,team',
+                'core,team,relationships,git',
             ],
             {
                 cwd: process.cwd(),
@@ -92,6 +92,9 @@ test.describe('Resources: Briefing Environment Configurations', () => {
                     TEAM_DB_PATH: TEAM_DB,
                     TEAM_AUTHOR: 'Alice',
                     MCP_AUTH_SCOPES: 'read,write,team',
+                    PROJECT_REGISTRY: JSON.stringify({
+                        default: { path: process.cwd(), project_number: 1 },
+                    }),
                     MEMORY_JOURNAL_CONFIG: path.join(process.cwd(), 'tests', 'e2e', 'empty-config.json'),
                 },
                 windowsHide: true,
@@ -226,5 +229,166 @@ test.describe('Resources: Briefing Environment Configurations', () => {
         expect(contentText).toContain('Briefing test code 3')
         expect(contentText).toContain('Briefing test code 2')
         expect(contentText).not.toContain('Briefing test code 1')
+        // Assert slimmed Config row omits redundant defaults while keeping actionable IO roots
+        expect(contentText).toContain('IO: 1 root')
+        expect(contentText).not.toContain('team: yes')
+        expect(contentText).not.toContain('github: yes')
+    })
+
+    test('memory://briefing prioritizes non-commit Latest entries and renders conditional Blocked and Stale anchors signals', async () => {
+        if (client === undefined) {
+            throw new Error('Briefing MCP client not initialized')
+        }
+
+        const parseToolJson = (resp: Awaited<ReturnType<Client['callTool']>>): Record<string, unknown> => {
+            expect(resp.isError).toBeUndefined()
+            const content = resp.content as Array<{ type?: string; text?: string }> | undefined
+            const raw = content?.[0]?.text ?? '{}'
+            return JSON.parse(raw) as Record<string, unknown>
+        }
+
+        // Create a project_decision with an anchor, then a newer commit-narrative entry
+        const decisionRes = parseToolJson(
+            await client.callTool({
+                name: 'create_entry',
+                arguments: {
+                    workspace_id: 'default',
+                    project_number: 1,
+                    content: 'E2E architectural decision survives commit-narrative',
+                    entry_type: 'project_decision',
+                    significance_type: 'architecture',
+                    impact_score: 0.9,
+                    tags: ['architecture'],
+                    anchors: [{ anchor_path: 'package.json', anchor_type: 'file' }],
+                },
+            })
+        )
+        const decisionId = (decisionRes['entry'] as { id: number }).id
+
+        await client.callTool({
+            name: 'create_entry',
+            arguments: {
+                workspace_id: 'default',
+                project_number: 1,
+                content: 'chore: E2E automated commit narrative noise',
+                entry_type: 'technical_note',
+                tags: ['commit-narrative'],
+                auto_context: { commits: ['deadbeef'] },
+            },
+        })
+
+        // Fetch anchor id via check_entry_staleness and mark it stale
+        const stalenessRes = parseToolJson(
+            await client.callTool({
+                name: 'check_entry_staleness',
+                arguments: { entry_id: decisionId, workspace_id: 'default' },
+            })
+        )
+        const results = (stalenessRes['results'] as Array<{ anchorId?: number }> | undefined) ?? []
+        const anchorId = results[0]?.anchorId
+        expect(typeof anchorId).toBe('number')
+
+        parseToolJson(
+            await client.callTool({
+                name: 'mark_anchors_stale',
+                arguments: {
+                    workspace_id: 'default',
+                    project_number: 1,
+                    updates: [{ id: anchorId, status: 'stale' }],
+                },
+            })
+        )
+
+        // Create two entries and link an unresolved blocked_by edge
+        const blockerId = (
+            parseToolJson(
+                await client.callTool({
+                    name: 'create_entry',
+                    arguments: {
+                        workspace_id: 'default',
+                        project_number: 1,
+                        content: 'E2E upstream blocker',
+                        entry_type: 'technical_note',
+                        impact_score: 0.8,
+                    },
+                })
+            )['entry'] as { id: number }
+        ).id
+        const blockedId = (
+            parseToolJson(
+                await client.callTool({
+                    name: 'create_entry',
+                    arguments: {
+                        workspace_id: 'default',
+                        project_number: 1,
+                        content: 'E2E blocked follow-up task',
+                        entry_type: 'technical_note',
+                        impact_score: 0.8,
+                    },
+                })
+            )['entry'] as { id: number }
+        ).id
+
+        parseToolJson(
+            await client.callTool({
+                name: 'link_entries',
+                arguments: {
+                    from_entry_id: blockedId,
+                    to_entry_id: blockerId,
+                    relationship_type: 'blocked_by',
+                    workspace_id: 'default',
+                    project_number: 1,
+                },
+            })
+        )
+
+        const withSignalsResp = await client.readResource({ uri: 'memory://briefing' })
+        const withSignals = (withSignalsResp.contents[0] as { text: string }).text
+        expect(withSignals).not.toContain('E2E automated commit narrative noise')
+        expect(withSignals).toContain(`Blocked: #${String(blockedId)} ← #${String(blockerId)}`)
+        expect(withSignals).toContain(`Stale anchors: 1 (#${String(decisionId)})`)
+
+        // Resolve the blocker and mark the anchor valid -> both conditional signals disappear (0 tokens)
+        const resolverId = (
+            parseToolJson(
+                await client.callTool({
+                    name: 'create_entry',
+                    arguments: {
+                        workspace_id: 'default',
+                        project_number: 1,
+                        content: 'E2E blocker resolved',
+                        entry_type: 'bug_fix',
+                        impact_score: 0.8,
+                    },
+                })
+            )['entry'] as { id: number }
+        ).id
+        parseToolJson(
+            await client.callTool({
+                name: 'link_entries',
+                arguments: {
+                    from_entry_id: resolverId,
+                    to_entry_id: blockerId,
+                    relationship_type: 'resolved',
+                    workspace_id: 'default',
+                    project_number: 1,
+                },
+            })
+        )
+        parseToolJson(
+            await client.callTool({
+                name: 'mark_anchors_stale',
+                arguments: {
+                    workspace_id: 'default',
+                    project_number: 1,
+                    updates: [{ id: anchorId, status: 'valid' }],
+                },
+            })
+        )
+
+        const clearedResp = await client.readResource({ uri: 'memory://briefing' })
+        const cleared = (clearedResp.contents[0] as { text: string }).text
+        expect(cleared).not.toContain('Blocked:')
+        expect(cleared).not.toContain('Stale anchors:')
     })
 })

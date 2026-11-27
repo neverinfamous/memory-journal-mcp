@@ -202,4 +202,22 @@ describe('buildBriefingSystemSummary', () => {
         expect(result.toolCount).toBe(0)
         expect(result.filterSummary).toBeNull()
     })
+
+    it('parseGitCommitLines handles History-Impact threshold boundaries, breaking overrides, and invalid trailers', () => {
+        const out = [
+            '11111111\x1fchore(deps): exact 0.7 threshold\x1f0.7',
+            '22222222\x1ffeat(ui): low impact below 0.7\x1f0.69',
+            '33333333\x1fchore(api)!: breaking overrides low impact\x1f0.2',
+            '44444444\x1fdocs(readme): multi-value trailer reads first\x1f0.8, 0.2',
+            '55555555\x1ffix(core): invalid trailer falls back to prefix\x1f1.5',
+            '66666666\x1fchore(ci): non-numeric trailer falls back to prefix\x1fhigh',
+        ].join('\n')
+        const summary = parseGitCommitLines(out, 10)
+        expect(summary.stats).toEqual({
+            total: 6,
+            highImpact: 4,
+            lowImpact: 2,
+            avgConfidence: 1.0,
+        })
+    })
 })

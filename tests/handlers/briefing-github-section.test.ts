@@ -583,6 +583,29 @@ describe('buildGitHubSection', () => {
         expect(result!.degraded).toBe(true)
     })
 
+    it('forwards localGitStatus dirtyPaths when dirty and omits when clean', async () => {
+        const dirtyGithub = createMockGitHub({
+            getLocalGitStatus: vi.fn().mockResolvedValue({
+                modified: 2,
+                untracked: 1,
+                isClean: false,
+                dirtyPaths: ['src/auth.ts', 'src/index.ts'],
+            }),
+        })
+        const dirtyResult = await buildGitHubSection(dirtyGithub as never, defaultConfig() as never)
+        expect(dirtyResult!.localGitStatus?.dirtyPaths).toEqual(['src/auth.ts', 'src/index.ts'])
+
+        const cleanGithub = createMockGitHub({
+            getLocalGitStatus: vi.fn().mockResolvedValue({
+                modified: 0,
+                untracked: 0,
+                isClean: true,
+            }),
+        })
+        const cleanResult = await buildGitHubSection(cleanGithub as never, defaultConfig() as never)
+        expect(cleanResult!.localGitStatus?.dirtyPaths).toBeUndefined()
+    })
+
     // ========================================================================
     // Top-level error
     // ========================================================================

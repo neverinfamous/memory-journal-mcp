@@ -7,6 +7,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
+    buildGraphContext,
     buildJournalContext,
     buildTeamContext,
 } from '../../src/handlers/resources/core/briefing/context-section.js'
@@ -346,6 +347,122 @@ describe('buildTeamContext', () => {
             createMockConfig({ entryCount: 1, commitCount: 0, briefingImportanceThreshold: 0 }) as never
         )
         expect(withoutGit.latestEntries.map((e) => e.id)).toEqual([10])
+    })
+
+    it('falls back to commit-narrative entries when commitCount > 0 and non-commit entries are insufficient', () => {
+        const onlyCommits = {
+            entries: [
+                {
+                    id: 22,
+                    timestamp: '2025-01-17T10:00:00Z',
+                    entryType: 'technical_note',
+                    content: 'fix: commit narrative 2',
+                    tags: ['commit-narrative'],
+                    importanceScore: 0.9,
+                },
+                {
+                    id: 21,
+                    timestamp: '2025-01-16T10:00:00Z',
+                    entryType: 'technical_note',
+                    content: 'feat: commit narrative 1',
+                    tags: ['commit-narrative'],
+                    importanceScore: 0.9,
+                },
+            ],
+        }
+        const dbOnlyCommits = createMockDb({
+            searchEntries: vi.fn().mockImplementation((_q: string, opts: any) => {
+                if (opts?.tags?.includes('session-summary') || opts?.entryType === 'retrospective') {
+                    return { entries: [] }
+                }
+                return onlyCommits
+            }),
+        })
+        const fallbackAll = buildJournalContext(
+            { db: dbOnlyCommits } as never,
+            createMockConfig({ entryCount: 2, commitCount: 3, briefingImportanceThreshold: 0 }) as never
+        )
+        expect(fallbackAll.latestEntries.map((e) => e.id)).toEqual([22, 21])
+
+        const mixed = {
+            entries: [
+                onlyCommits.entries[0],
+                {
+                    id: 20,
+                    timestamp: '2025-01-15T10:00:00Z',
+                    entryType: 'project_decision',
+                    content: 'Single architectural decision',
+                    tags: ['architecture'],
+                    importanceScore: 0.9,
+                },
+                onlyCommits.entries[1],
+            ],
+        }
+        const dbMixed = createMockDb({
+            searchEntries: vi.fn().mockImplementation((_q: string, opts: any) => {
+                if (opts?.tags?.includes('session-summary') || opts?.entryType === 'retrospective') {
+                    return { entries: [] }
+                }
+                return mixed
+            }),
+        })
+        const filled = buildJournalContext(
+            { db: dbMixed } as never,
+            createMockConfig({ entryCount: 2, commitCount: 3, briefingImportanceThreshold: 0, summaryCount: 2 }) as never
+        )
+        expect(filled.latestEntries.map((e) => e.id)).toEqual([20, 22])
+        expect(dbMixed.searchEntries).toHaveBeenCalledWith(
+            '',
+            expect.objectContaining({ limit: 2, tags: ['session-summary'], sortBy: 'timestamp' })
+        )
+    })
+})
+
+describe('buildGraphContext', () => {
+    it('uses narrow getGraphSummaryStats without calling full getStatistics when available', () => {
+        const getGraphSummaryStats = vi.fn().mockReturnValue({
+            totalRelationships: 6,
+            avgPerEntry: 1.5,
+            causalMetrics: { resolved: 2 },
+        })
+        const getStatistics = vi.fn()
+        const getRelationshipHubs = vi.fn().mockReturnValue([])
+        const getOrphanCount = vi.fn().mockReturnValue(1)
+
+        const result = buildGraphContext(
+            { db: { getGraphSummaryStats, getStatistics, getRelationshipHubs, getOrphanCount } } as never,
+            'ws-narrow',
+            4,
+            { includeHubs: false, includeOrphanRatio: false }
+        )
+
+        expect(getGraphSummaryStats).toHaveBeenCalledWith('ws-narrow', 4)
+        expect(getStatistics).not.toHaveBeenCalled()
+        expect(getRelationshipHubs).not.toHaveBeenCalled()
+        expect(getOrphanCount).not.toHaveBeenCalled()
+        expect(result).toEqual({
+            totalRelationships: 6,
+            density: 1.5,
+            causalMetrics: { resolved: 2 },
+            topHubs: [],
+            orphanRatio: undefined,
+        })
+    })
+
+    it('falls back to getStatistics only when getGraphSummaryStats is absent', () => {
+        const getStatistics = vi.fn().mockReturnValue({
+            relationshipComplexity: { totalRelationships: 0, avgPerEntry: 0 },
+            causalMetrics: {},
+        })
+        const result = buildGraphContext(
+            { db: { getStatistics } } as never,
+            'ws-legacy',
+            3,
+            { includeHubs: false, includeOrphanRatio: true }
+        )
+        expect(getStatistics).toHaveBeenCalledWith('week', undefined, undefined, false, 'ws-legacy')
+        expect(result?.totalRelationships).toBe(0)
+        expect(result?.orphanRatio).toBe(1)
     })
 })
 

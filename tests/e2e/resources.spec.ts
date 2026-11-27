@@ -64,6 +64,8 @@ test.describe('E2E Resource Reads (via MCP SDK Client)', () => {
         const text = (response.contents[0] as { text: string }).text
         expect(text).toContain('**GitHub**')
         expect(text).toContain('Journal')
+        expect(text).not.toContain('team: yes')
+        expect(text).not.toContain('github: yes')
     })
 
     test('should read memory://recent resource', async () => {
