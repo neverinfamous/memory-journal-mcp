@@ -3,6 +3,8 @@ import type { ProjectRegistryEntry } from '../types/index.js'
 import {
     concreteWorkspace,
     exactRegistryKey,
+    isForbiddenProjectKey,
+    sameWorkspaceScope,
     workspacesForProject,
     uniqueWorkspaceForProject,
     workspaceForProject,
@@ -14,6 +16,8 @@ import {
 export {
     concreteWorkspace,
     exactRegistryKey,
+    isForbiddenProjectKey,
+    sameWorkspaceScope,
     workspacesForProject,
     uniqueWorkspaceForProject,
     workspaceForProject,

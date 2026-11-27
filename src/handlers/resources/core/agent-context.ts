@@ -6,7 +6,12 @@ import {
     loadProjectRegistryFromConfig,
     setActiveSessionProject,
 } from '../../../utils/workspace-resolver.js'
-import { exactRegistryKey, uniqueWorkspaceForProject } from '../../../utils/write-scope.js'
+import {
+    exactRegistryKey,
+    isForbiddenProjectKey,
+    sameWorkspaceScope,
+    uniqueWorkspaceForProject,
+} from '../../../utils/write-scope.js'
 import {
     getBaseUri,
     resolveOwnedDefaultProjectNumber,
@@ -76,10 +81,12 @@ function resolveExplicitTarget(
     registry: ReturnType<typeof loadProjectRegistryFromConfig>
 ): { workspaceId?: string | undefined; projectNumber?: number | undefined; unresolvedRepo?: string | undefined } {
     const trimmed = rawRepo.trim()
-    if (trimmed === '*') {
+    if (trimmed === '*' || isForbiddenProjectKey(trimmed)) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
-            "Wildcard '*' is not supported for memory://agent-context/{+repo}. Specify a concrete repository name."
+            trimmed === '*'
+                ? "Wildcard '*' is not supported for memory://agent-context/{+repo}. Specify a concrete repository name."
+                : `Invalid repository name '${trimmed}' for memory://agent-context/{+repo}.`
         )
     }
     const numericMatch = /^#?(\d+)$/.exec(trimmed)
@@ -91,12 +98,18 @@ function resolveExplicitTarget(
     const matched = exactRepo ?? numericWorkspace
     if (matched !== undefined) {
         const projectNumber =
-            registry?.[matched]?.project_number ??
+            (registry !== undefined && Object.hasOwn(registry, matched)
+                ? registry[matched]?.project_number
+                : undefined) ??
             resolveOwnedDefaultProjectNumber(config, matched, registry)
         return { workspaceId: matched, projectNumber }
     }
     const configuredDefaultWs = config?.defaultWorkspaceId?.trim()
-    if (configuredDefaultWs?.toLowerCase() === trimmed.toLowerCase()) {
+    if (
+        configuredDefaultWs !== undefined &&
+        !isForbiddenProjectKey(configuredDefaultWs) &&
+        sameWorkspaceScope(configuredDefaultWs, trimmed, registry)
+    ) {
         return {
             workspaceId: configuredDefaultWs,
             projectNumber: resolveOwnedDefaultProjectNumber(config, configuredDefaultWs, registry),

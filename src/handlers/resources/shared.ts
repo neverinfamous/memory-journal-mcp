@@ -24,6 +24,8 @@ import {
     resolveWorkspaceFromFilePath,
 } from '../../utils/workspace-resolver.js'
 import {
+    isForbiddenProjectKey,
+    sameWorkspaceScope,
     uniqueWorkspaceForProject,
     workspaceForProject,
 } from '../../utils/write-scope.js'
@@ -145,7 +147,10 @@ export async function resolveScopedGitHubRepo(
     const effectiveTarget = findCanonicalRegistryKey(ws, reg)
 
     if (effectiveTarget !== undefined) {
-        const entryPath = reg?.[effectiveTarget]?.path
+        const entryPath =
+            reg !== undefined && Object.hasOwn(reg, effectiveTarget)
+                ? reg[effectiveTarget]?.path
+                : undefined
         if (entryPath !== undefined && entryPath.trim() !== '') {
             return resolveGitHubRepo(
                 context.github,
@@ -319,6 +324,18 @@ export function resourceWorkspace(context: {
     return canonicalize('default')
 }
 
+function effectiveDefaultWorkspace(
+    cfg: Partial<BriefingConfig> | undefined,
+    registry: Record<string, ProjectRegistryEntry> | undefined
+): string {
+    const rawDefaultWs = cfg?.defaultWorkspaceId?.trim()
+    const target =
+        rawDefaultWs !== undefined && !isForbiddenProjectKey(rawDefaultWs)
+            ? rawDefaultWs
+            : 'default'
+    return registry !== undefined ? (findCanonicalRegistryKey(target, registry) ?? target) : target
+}
+
 /**
  * Return `cfg.defaultProjectNumber` only when `canonicalWs` is the effective default
  * workspace (`cfg.defaultWorkspaceId`, or `'default'` when omitted) AND the project
@@ -331,19 +348,13 @@ export function resolveOwnedDefaultProjectNumber(
 ): number | undefined {
     const defaultProj = cfg?.defaultProjectNumber
     if (defaultProj === undefined) return undefined
-    const rawDefaultWs = cfg?.defaultWorkspaceId?.trim()
-    const effectiveDefaultWs =
-        rawDefaultWs !== undefined && rawDefaultWs !== ''
-            ? registry !== undefined
-                ? (findCanonicalRegistryKey(rawDefaultWs, registry) ?? rawDefaultWs)
-                : rawDefaultWs
-            : 'default'
-    if (effectiveDefaultWs.toLowerCase() !== canonicalWs.toLowerCase()) {
+    const effectiveDefaultWs = effectiveDefaultWorkspace(cfg, registry)
+    if (!sameWorkspaceScope(effectiveDefaultWs, canonicalWs, registry)) {
         return undefined
     }
     try {
         const owner = workspaceForProject(defaultProj, registry)
-        return owner === undefined || owner.toLowerCase() === canonicalWs.toLowerCase()
+        return owner === undefined || sameWorkspaceScope(owner, canonicalWs, registry)
             ? defaultProj
             : undefined
     } catch {
@@ -366,22 +377,26 @@ export function resourceProjectNumber(
     const registry = cfg?.projectRegistry ?? loadProjectRegistryFromConfig()
     const canonical =
         registry !== undefined ? (findCanonicalRegistryKey(wsId, registry) ?? wsId) : wsId
-    const registryProject = registry?.[canonical]?.project_number
+    const registryProject =
+        registry !== undefined && Object.hasOwn(registry, canonical)
+            ? registry[canonical]?.project_number
+            : undefined
     if (registryProject !== undefined) return registryProject
 
     const sessionCtx = getActiveSessionProject(context.runtime)
     const sessionWs = sessionCtx.workspaceId?.trim()
     const canonicalSessionWs =
-        sessionWs !== undefined && sessionWs !== '' && sessionWs !== '*'
+        sessionWs !== undefined && !isForbiddenProjectKey(sessionWs)
             ? registry !== undefined
                 ? (findCanonicalRegistryKey(sessionWs, registry) ?? sessionWs)
                 : sessionWs
             : undefined
+    const sessionScopeWs = canonicalSessionWs ?? effectiveDefaultWorkspace(cfg, registry)
 
     const matchesOwner = (projNum: number): boolean => {
         try {
             const owner = workspaceForProject(projNum, registry)
-            return owner === undefined || owner.toLowerCase() === canonical.toLowerCase()
+            return owner === undefined || sameWorkspaceScope(owner, canonical, registry)
         } catch {
             return false
         }
@@ -389,8 +404,7 @@ export function resourceProjectNumber(
 
     if (
         sessionCtx.projectNumber !== undefined &&
-        (canonicalSessionWs === undefined ||
-            canonicalSessionWs.toLowerCase() === canonical.toLowerCase()) &&
+        sameWorkspaceScope(sessionScopeWs, canonical, registry) &&
         matchesOwner(sessionCtx.projectNumber)
     ) {
         return sessionCtx.projectNumber

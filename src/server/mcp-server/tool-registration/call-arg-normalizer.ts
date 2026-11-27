@@ -4,6 +4,7 @@ import {
     DUMMY_GET_PROMPT_TOOL_NAMES,
     DUMMY_GREP_SEARCH_TOOL_NAMES,
     DUMMY_PROMPT_TOOL_NAMES,
+    DUMMY_SQL_EXECUTION_TOOL_NAMES,
 } from '../../../handlers/tools/core/dummy-healing.js'
 import { applyArgInterceptions } from '../../../handlers/tools/arg-interceptions.js'
 import {
@@ -47,7 +48,11 @@ const ALIASED_EXECUTE_CODE_NAMES = new Set([
     'code_execute',
 ])
 
-const EXECUTE_CODE_TOOL_NAMES = new Set(['mj_execute_code', ...ALIASED_EXECUTE_CODE_NAMES])
+const EXECUTE_CODE_TOOL_NAMES = new Set([
+    'mj_execute_code',
+    ...ALIASED_EXECUTE_CODE_NAMES,
+    ...DUMMY_SQL_EXECUTION_TOOL_NAMES,
+])
 const GET_PROMPT_TOOL_NAMES = new Set(DUMMY_GET_PROMPT_TOOL_NAMES)
 const PROMPT_TOOL_NAMES = new Set(DUMMY_PROMPT_TOOL_NAMES)
 
@@ -152,6 +157,8 @@ function preserveReadonlyAliasConflict(
     const sibling = snakeKey === 'read_only' ? 'readonly' : 'read_only'
     if (newObj[sibling] === undefined && obj[sibling] === undefined) {
         newObj[sibling] = v
+    } else if (newObj[sibling] !== v && obj[sibling] !== v && newObj['readOnly'] === undefined) {
+        newObj['readOnly'] = v
     }
     return true
 }

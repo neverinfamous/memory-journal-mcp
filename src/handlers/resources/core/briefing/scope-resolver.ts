@@ -13,7 +13,12 @@ import {
     setActiveSessionProject,
 } from '../../../../utils/workspace-resolver.js'
 import { parseCanonicalPositiveInt } from '../../../../utils/safe-positive-int.js'
-import { exactRegistryKey, uniqueWorkspaceForProject } from '../../../../utils/write-scope.js'
+import {
+    exactRegistryKey,
+    isForbiddenProjectKey,
+    sameWorkspaceScope,
+    uniqueWorkspaceForProject,
+} from '../../../../utils/write-scope.js'
 import {
     type DEFAULT_BRIEFING_CONFIG,
     resolveOwnedDefaultProjectNumber,
@@ -46,7 +51,10 @@ function resolveDefaultBriefingScope(
     const runtimeProp = context.runtime !== undefined ? { runtime: context.runtime } : {}
     if (activeWorkspaceId !== 'default' && activeWorkspaceId !== '*') {
         const canonicalKey = findCanonicalRegistryKey(activeWorkspaceId, registry) ?? activeWorkspaceId
-        const registryEntry = registry?.[canonicalKey]
+        const registryEntry =
+            registry !== undefined && Object.hasOwn(registry, canonicalKey)
+                ? registry[canonicalKey]
+                : undefined
         const repoPath = registryEntry?.path
         const hasRepoPath = repoPath !== undefined && repoPath.trim() !== ''
         return {
@@ -63,7 +71,10 @@ function resolveDefaultBriefingScope(
     if (activeWorkspaceId === 'default') {
         const defaultKey = exactRegistryKey('default', registry)
         const resolvedDefaultWs = defaultKey ?? 'default'
-        const defaultEntry = defaultKey !== undefined ? registry?.[defaultKey] : undefined
+        const defaultEntry =
+            defaultKey !== undefined && registry !== undefined && Object.hasOwn(registry, defaultKey)
+                ? registry[defaultKey]
+                : undefined
         const defaultPath = defaultEntry?.path
         const hasDefaultPath = defaultPath !== undefined && defaultPath.trim() !== ''
         const defaultWsIsDefault = trimmedDefaultWs?.toLowerCase() === 'default'
@@ -98,7 +109,10 @@ function resolveRegisteredBriefingScope(
     resolvedRepo: string,
     pinSession: boolean
 ): BriefingScopeResolution {
-    const registryEntry = registry?.[resolvedRepo]
+    const registryEntry =
+        registry !== undefined && Object.hasOwn(registry, resolvedRepo)
+            ? registry[resolvedRepo]
+            : undefined
     const repoPath = registryEntry?.path
     const hasRepoPath = repoPath !== undefined && repoPath.trim() !== ''
     const activeProjectNumber =
@@ -147,7 +161,11 @@ function resolveUnregisteredExplicitTarget(
     pinSession: boolean
 ): BriefingScopeResolution {
     const configuredDefaultWs = config.defaultWorkspaceId?.trim()
-    if (configuredDefaultWs?.toLowerCase() === trimmed.toLowerCase()) {
+    if (
+        configuredDefaultWs !== undefined &&
+        !isForbiddenProjectKey(configuredDefaultWs) &&
+        sameWorkspaceScope(configuredDefaultWs, trimmed, registry)
+    ) {
         const ownedProj = resolveOwnedDefaultProjectNumber(config, configuredDefaultWs, registry)
         if (pinSession) {
             setActiveSessionProject(
@@ -198,10 +216,12 @@ function resolveExplicitBriefingTarget(
     options?: { pinSession?: boolean }
 ): BriefingScopeResolution {
     const trimmed = targetRepo.trim()
-    if (trimmed === '*') {
+    if (trimmed === '*' || isForbiddenProjectKey(trimmed)) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
-            "Wildcard '*' is not supported for memory://briefing/{+repo}. Specify a concrete repository name."
+            trimmed === '*'
+                ? "Wildcard '*' is not supported for memory://briefing/{+repo}. Specify a concrete repository name."
+                : `Invalid repository name '${trimmed}' for memory://briefing/{+repo}.`
         )
     }
     const pinSession = options?.pinSession !== false

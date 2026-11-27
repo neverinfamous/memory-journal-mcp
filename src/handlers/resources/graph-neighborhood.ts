@@ -17,7 +17,12 @@ import { logger } from '../../utils/logger.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { fenceNonCanonicalRefOrKey, markUntrustedContent } from '../../utils/security-utils.js'
 import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
-import { exactRegistryKey, uniqueWorkspaceForProject } from '../../utils/write-scope.js'
+import {
+    exactRegistryKey,
+    isForbiddenProjectKey,
+    sameWorkspaceScope,
+    uniqueWorkspaceForProject,
+} from '../../utils/write-scope.js'
 import {
     previewLabelText,
     resolveToolHintName,
@@ -50,10 +55,12 @@ function resolveGraphWorkspace(
 ): { ws: string; unresolvedRepo?: string } {
     if (repo === undefined || repo.trim() === '') return { ws: resourceWorkspace(context) }
     const trimmed = repo.trim()
-    if (trimmed === '*') {
+    if (trimmed === '*' || isForbiddenProjectKey(trimmed)) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
-            "Wildcard '*' is not supported for memory://graph/{+repo}. Specify a concrete repository name."
+            trimmed === '*'
+                ? "Wildcard '*' is not supported for memory://graph/{+repo}. Specify a concrete repository name."
+                : `Invalid repository name '${trimmed}' for memory://graph/{+repo}.`
         )
     }
     const registry = context.briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
@@ -67,7 +74,11 @@ function resolveGraphWorkspace(
     if (matched !== undefined) return { ws: matched }
     if (trimmed.toLowerCase() === 'default') return { ws: 'default' }
     const configuredDefaultWs = context.briefingConfig?.defaultWorkspaceId?.trim()
-    if (configuredDefaultWs?.toLowerCase() === trimmed.toLowerCase()) {
+    if (
+        configuredDefaultWs !== undefined &&
+        !isForbiddenProjectKey(configuredDefaultWs) &&
+        sameWorkspaceScope(configuredDefaultWs, trimmed, registry)
+    ) {
         return { ws: configuredDefaultWs }
     }
     if (hasRegistry) {

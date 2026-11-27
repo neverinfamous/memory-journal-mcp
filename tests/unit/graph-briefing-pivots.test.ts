@@ -1557,4 +1557,159 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
             fs.rmSync(scopedRoot, { recursive: true, force: true })
         }
     })
+
+    it('isolates unscoped session projects, preserves unregistered case-sensitive workspaces, rejects prototype keys, preserves 3-alias readonly conflicts, and keeps dummy SQL context opaque', async () => {
+        const { ProtocolError, ProtocolErrorCode } = await import('@modelcontextprotocol/server')
+        const { ValidationError } = await import('../../src/types/errors.js')
+        const { setActiveSessionProject } = await import('../../src/utils/workspace-resolver.js')
+        const { resolveOwnedDefaultProjectNumber, resourceProjectNumber } = await import(
+            '../../src/handlers/resources/shared.js'
+        )
+        const { resolveBriefingScope } = await import(
+            '../../src/handlers/resources/core/briefing/scope-resolver.js'
+        )
+        const { deepCamelToSnake, healIncomingToolCallParams } = await import(
+            '../../src/server/mcp-server/tool-registration/call-arg-normalizer.js'
+        )
+        const { normalizeExecuteCodeAliases } = await import(
+            '../../src/codemode/normalizers/execute-code-aliases.js'
+        )
+        const { validateReadonlyAliasConflicts } = await import(
+            '../../src/handlers/tools/codemode/session-alias-conflicts.js'
+        )
+
+        // 1. Unscoped session projectNumber does not bleed onto unnumbered repoA when defaultWorkspaceId is omitted
+        const unscopedRuntime = new ServerRuntime()
+        setActiveSessionProject(undefined, 5, unscopedRuntime)
+        const repoACfg = {
+            ...briefingConfig,
+            defaultWorkspaceId: undefined,
+            defaultProjectNumber: undefined,
+            projectRegistry: {
+                repoA: { path: os.tmpdir() },
+            },
+        }
+        expect(resourceProjectNumber({ briefingConfig: repoACfg, runtime: unscopedRuntime }, 'repoA')).toBeUndefined()
+        expect(resourceProjectNumber({ briefingConfig: repoACfg, runtime: unscopedRuntime }, 'default')).toBe(5)
+
+        // 2. Unregistered workspaces stay case-sensitive (matching SQLite BINARY collation)
+        const tenantCfg = {
+            ...briefingConfig,
+            defaultWorkspaceId: 'TenantA',
+            defaultProjectNumber: 5,
+            projectRegistry: undefined,
+        }
+        expect(resolveOwnedDefaultProjectNumber(tenantCfg, 'TenantA', undefined)).toBe(5)
+        expect(resolveOwnedDefaultProjectNumber(tenantCfg, 'tenanta', undefined)).toBeUndefined()
+
+        const tenantRuntime = new ServerRuntime()
+        setActiveSessionProject('TenantA', 5, tenantRuntime)
+        expect(resourceProjectNumber({ briefingConfig: tenantCfg, runtime: tenantRuntime }, 'TenantA')).toBe(5)
+        expect(resourceProjectNumber({ briefingConfig: tenantCfg, runtime: tenantRuntime }, 'tenanta')).toBeUndefined()
+
+        const lowerBriefScope = resolveBriefingScope(
+            { db, runtime: new ServerRuntime() } as never,
+            tenantCfg as never,
+            'tenanta',
+            { pinSession: false }
+        )
+        expect(lowerBriefScope.activeWorkspaceId).toBe('tenanta')
+        expect(lowerBriefScope.activeProjectNumber).toBeUndefined()
+
+        const lowerAgentCtx = String(
+            (
+                await readResource(
+                    'memory://agent-context/tenanta?pin_session=false',
+                    db,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    tenantCfg,
+                    new ServerRuntime()
+                )
+            ).data
+        )
+        expect(lowerAgentCtx).toContain('Workspace ID: tenanta')
+        expect(lowerAgentCtx).toContain('Project Number: unresolved')
+
+        const lowerGraph = String(
+            (
+                await readResource(
+                    'memory://graph/tenanta',
+                    db,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    tenantCfg,
+                    new ServerRuntime()
+                )
+            ).data
+        )
+        expect(lowerGraph).toContain('# Graph neighborhood · tenanta · last 14d')
+
+        // 3. Prototype-key targets reject with ProtocolError(InvalidParams) even in no-registry mode
+        const noRegCfg = {
+            ...briefingConfig,
+            defaultWorkspaceId: undefined,
+            defaultProjectNumber: undefined,
+            projectRegistry: undefined,
+        }
+        for (const badKey of ['__proto__', 'constructor', 'prototype']) {
+            for (const uri of [
+                `memory://briefing/${badKey}`,
+                `memory://agent-context/${badKey}?pin_session=false`,
+                `memory://graph/${badKey}`,
+            ]) {
+                const err = await readResource(
+                    uri,
+                    db,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    noRegCfg,
+                    new ServerRuntime()
+                ).catch((e: unknown) => e)
+                expect(err).toBeInstanceOf(ProtocolError)
+                expect((err as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams)
+            }
+        }
+
+        // 4. 3-alias colliding readonly booleans survive deepCamelToSnake + normalizeExecuteCodeAliases and fail closed
+        for (const conflictInput of [
+            { ReadOnly: false, readOnly: true, readonly: false },
+            { read_only: false, ReadOnly: true, readonly: false },
+            { readonly: false, Readonly: true, read_only: false },
+            { readOnly: false, Readonly: true, readonly: false },
+        ]) {
+            const normalized = deepCamelToSnake(conflictInput) as Record<string, unknown>
+            const normalizedCopy = { ...normalized }
+            normalizeExecuteCodeAliases(normalizedCopy)
+            expect(() => validateReadonlyAliasConflicts(normalizedCopy as never, normalizedCopy)).toThrow(
+                ValidationError
+            )
+        }
+
+        // 5. DUMMY_SQL_EXECUTION_TOOL_NAMES keep context bag opaque during MCP argument healing
+        for (const dummyTool of ['sqlite_execute_code', 'execute_sql']) {
+            const params: { name: string; arguments: Record<string, unknown> } = {
+                name: dummyTool,
+                arguments: {
+                    workspaceId: 'test-ws',
+                    context: { userCamelKey: 'preservedValue' },
+                    code: 'return context.userCamelKey',
+                },
+            }
+            const errResp = healIncomingToolCallParams(
+                params,
+                { transport: 'stdio', dbPath: ':memory:' },
+                briefingConfig
+            )
+            expect(errResp).toBeUndefined()
+            expect(params.arguments['workspace_id']).toBe('test-ws')
+            expect(params.arguments['context']).toEqual({ userCamelKey: 'preservedValue' })
+        }
+    })
 })
