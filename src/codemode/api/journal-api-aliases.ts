@@ -395,11 +395,12 @@ export interface SandboxSchemaDeps {
     bindings: Record<string, unknown>
     fnSchemas: WeakMap<object, string>
     getToolSchemaString: (tool: ToolDefinition) => string
+    healingEnabled?: boolean
 }
 
 /** Builds schema help maps across registered tool groups, aliases, and sandbox bindings. */
 export function buildSandboxSchemasMap(deps: SandboxSchemaDeps): Record<string, Record<string, string>> {
-    const { toolsByGroup, bindings, fnSchemas, getToolSchemaString } = deps
+    const { toolsByGroup, bindings, fnSchemas, getToolSchemaString, healingEnabled = true } = deps
     const schemas: Record<string, Record<string, string>> = {}
     for (const [groupName, tools] of toolsByGroup.entries()) {
         const groupSchemas: Record<string, string> = {}
@@ -409,7 +410,7 @@ export function buildSandboxSchemasMap(deps: SandboxSchemaDeps): Record<string, 
             groupSchemas[methodName] = typeStr
             if (tool.name !== methodName) groupSchemas[tool.name] = typeStr
         }
-        const aliases = METHOD_ALIASES[groupName]
+        const aliases = healingEnabled ? METHOD_ALIASES[groupName] : undefined
         if (aliases) {
             for (const [aliasName, canonicalName] of Object.entries(aliases)) {
                 if (groupSchemas[canonicalName] !== undefined) groupSchemas[aliasName] = groupSchemas[canonicalName]

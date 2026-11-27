@@ -2063,4 +2063,151 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
             if (prevRules !== undefined) process.env['RULES_FILE_PATH'] = prevRules
         }
     })
+
+    it('enforces Pass 14 negative-zero rejection, omitted-workspace resolveActiveBriefingConfig isolation, multi-run backtick masking, saturated 4-alias & non-canonical readonly conflicts, fallback-recovered emptied code, healingEnabled schema caching, fail-closed readonly filter length, and github status partial degradation', async () => {
+        // 1. Negative-zero decimals (-0.0, -0.00) rejected across all 3 unit parsers, numeric -0 normalized to +0
+        const { parseBriefingConfigValue } = await import('../../src/utils/config-manager-helpers.js')
+        const { parseImportanceThresholdOption } = await import('../../src/cli/server-options-parsers.js')
+        const { coerceFiniteNumberString } = await import(
+            '../../src/handlers/tools/schemas/constants-and-primitives.js'
+        )
+        for (const badNegZero of ['-0', '-0.0', '-0.00']) {
+            expect(parseBriefingConfigValue(badNegZero, 'unit')).toBeUndefined()
+            expect(() => parseImportanceThresholdOption(badNegZero, 'briefingImportanceThreshold', 0.3)).toThrow()
+            expect(coerceFiniteNumberString(badNegZero)).toBe(badNegZero)
+        }
+        expect(Object.is(parseBriefingConfigValue(-0, 'unit'), 0)).toBe(true)
+        expect(Object.is(parseImportanceThresholdOption(-0, 'briefingImportanceThreshold', 0.3), 0)).toBe(true)
+
+        // 2. resolveActiveBriefingConfig prevents omitted-workspace defaultProjectNumber bleed & registered clobber while keeping 'default'
+        const { setActiveSessionProject } = await import('../../src/utils/workspace-resolver.js')
+        const { resolveActiveBriefingConfig } = await import(
+            '../../src/server/mcp-server/tool-registration/register-tools-helpers.js'
+        )
+        const baseMultiCfg = {
+            ...briefingConfig,
+            defaultWorkspaceId: undefined,
+            defaultProjectNumber: 5,
+            projectRegistry: {
+                repoA: { path: os.tmpdir() },
+                repoB: { path: os.tmpdir(), project_number: 7 },
+            },
+        }
+        const rtA = new ServerRuntime()
+        setActiveSessionProject('repoA', null, rtA)
+        const resA = resolveActiveBriefingConfig(baseMultiCfg, [], rtA)
+        expect(resA.defaultWorkspaceId).toBe('repoA')
+        expect(resA.defaultProjectNumber).toBeUndefined()
+
+        const rtB = new ServerRuntime()
+        setActiveSessionProject('repoB', 7, rtB)
+        const resB = resolveActiveBriefingConfig(baseMultiCfg, [], rtB)
+        expect(resB.defaultWorkspaceId).toBe('repoB')
+        expect(resB.defaultProjectNumber).toBe(7)
+
+        const rtDef = new ServerRuntime()
+        setActiveSessionProject('default', null, rtDef)
+        const resDef = resolveActiveBriefingConfig(baseMultiCfg, [], rtDef)
+        expect(resDef.defaultWorkspaceId).toBe('default')
+        expect(resDef.defaultProjectNumber).toBe(5)
+
+        // 3. maskBacktickSpans scans past mismatched interior backtick runs
+        const { extractPreview } = await import(
+            '../../src/handlers/resources/core/briefing/preview-helpers.js'
+        )
+        expect(extractPreview('Use `` **x** ``` y `` syntax', 120)).toBe('Use `` **x** ``` y `` syntax')
+        expect(extractPreview('Fixed `a `` **b** c`', 120)).toBe('Fixed `a `` **b** c`')
+
+        // 4. Saturated 4-alias & non-canonical underscore/mixed-case readonly conflicts fail closed across all ingress paths
+        const { healIncomingToolCallParams } = await import(
+            '../../src/server/mcp-server/tool-registration/call-arg-normalizer.js'
+        )
+        const { applyArgInterceptions } = await import('../../src/handlers/tools/arg-interceptions.js')
+        const { validateReadonlyAliasConflicts } = await import(
+            '../../src/handlers/tools/codemode/session-alias-conflicts.js'
+        )
+        const { ValidationError } = await import('../../src/types/errors.js')
+        for (const conflictArgs of [
+            { readonly: false, read_only: false, readOnly: true, _readonly: false },
+            { readonly: false, read_only: false, _readonly: true, __readonly: false },
+            { read__only: false, Read__Only: true },
+            { readonly_: false, Readonly_: true },
+            { r_ead_only: false, rEadOnly: true },
+            { rea_donly: false, READOnly: true },
+        ]) {
+            const p: { name: string; arguments: Record<string, unknown> } = {
+                name: 'mj_execute_code',
+                arguments: { workspace_id: 'test-ws', code: 'return 1;', ...conflictArgs },
+            }
+            expect(
+                healIncomingToolCallParams(p, { transport: 'stdio', dbPath: ':memory:' }, briefingConfig)
+            ).toBeUndefined()
+            expect(() => validateReadonlyAliasConflicts(p.arguments as never, p.arguments)).toThrow(
+                ValidationError
+            )
+
+            const intercepted = applyArgInterceptions('mj_execute_code', [
+                { workspace_id: 'test-ws', code: 'return 1;', ...conflictArgs },
+            ])
+            expect('args' in intercepted).toBe(true)
+            const arg0 = 'args' in intercepted ? intercepted.args[0] : {}
+            expect(() => validateReadonlyAliasConflicts(arg0 as never, arg0)).toThrow(ValidationError)
+        }
+
+        // 5. Fallback-recovered top-level code that heals to empty fails closed instead of running context
+        const { resolveExecutionPayload } = await import(
+            '../../src/handlers/tools/codemode/payload-synthesizer.js'
+        )
+        const fallbackEmptyRes = resolveExecutionPayload(
+            { code: '', context: 'return 42' } as never,
+            { code: '', snippet: 'export default ', context: 'return 42' },
+            true,
+            Date.now(),
+            false
+        )
+        expect('earlyReturn' in fallbackEmptyRes).toBe(true)
+
+        // 6. SANDBOX_SCHEMAS_CACHE isolates healingEnabled: true vs false
+        const { getCachedSandboxSchemas } = await import('../../src/codemode/api/journal-api.js')
+        const { getTools } = await import('../../src/handlers/tools/index.js')
+        const sampleTools = getTools(db, null).filter((t) => t.group === 'core').slice(0, 2)
+        const healedSchemas = getCachedSandboxSchemas(sampleTools, true)
+        const rawSchemas = getCachedSandboxSchemas(sampleTools, false)
+        expect(healedSchemas).not.toBe(rawSchemas)
+        expect(rawSchemas['_topLevel']).toBeUndefined()
+
+        // 7. getCachedReadonlyFilterState fails closed when raw filter exceeds 2048 chars
+        const { isReadonlyMetaActive, isToolVisibleForFilter } = await import(
+            '../../src/filtering/tool-filter.js'
+        )
+        const oversizedFilter = 'readonly,' + 'a,'.repeat(1024)
+        expect(isReadonlyMetaActive(oversizedFilter)).toBe(true)
+        expect(isToolVisibleForFilter('create_entry', false, oversizedFilter)).toBe(false)
+
+        // 8. memory://github/status reports 'degraded' (not 'failed') when getRepoContext partially degrades
+        const fakeGh = {
+            getRepoInfo: () => Promise.resolve({ owner: 'acme', repo: 'demo', branch: 'main' }),
+            getRepoContext: () =>
+                Promise.resolve({
+                    repoInfo: { owner: 'acme', repo: 'demo', branch: 'main' },
+                    issues: [],
+                    pullRequests: [],
+                    milestones: [],
+                    workflowRuns: [],
+                    degraded: ['milestones'],
+                }),
+            getProjectKanban: () => Promise.resolve(null),
+        }
+        const ghStatusRes = await readResource(
+            'memory://github/status',
+            db,
+            undefined,
+            undefined,
+            fakeGh as never,
+            undefined,
+            { ...briefingConfig, projectRegistry: undefined, defaultWorkspaceId: undefined },
+            new ServerRuntime()
+        )
+        expect((ghStatusRes.data as { status?: string }).status).toBe('degraded')
+    })
 })

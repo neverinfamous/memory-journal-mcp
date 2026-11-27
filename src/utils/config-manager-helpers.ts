@@ -105,7 +105,7 @@ export interface UpdateConfigOptions {
 
 const MAX_BRIEFING_CONFIG_COUNT = 100
 const INT_STR_RE = /^(?:0|[1-9]\d*)$/
-const UNIT_FLOAT_STR_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/
+const UNIT_FLOAT_STR_RE = /^(?:0|[1-9]\d*)(?:\.\d+)?$/
 
 /**
  * Parse a briefing config value matching startup `ConfigResolver` / `parseImportanceThresholdOption`
@@ -130,7 +130,7 @@ export function parseBriefingConfigValue(
         }
         if (typeof value === 'string') {
             const raw = value.trim()
-            if (raw === '' || raw === '-0' || !UNIT_FLOAT_STR_RE.test(raw)) return undefined
+            if (raw === '' || !UNIT_FLOAT_STR_RE.test(raw)) return undefined
             const parsed = Number(raw)
             return Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? parsed : undefined
         }

@@ -18,6 +18,7 @@ export interface ReadonlyFilterOps {
 const MAX_READONLY_FILTER_CACHE = 64
 const MAX_READONLY_RAW_LENGTH = 2048
 const EMPTY_STATE: ReadonlyFilterState = { active: false, postIncluded: new Set<string>() }
+const FAIL_CLOSED_STATE: ReadonlyFilterState = { active: true, postIncluded: new Set<string>() }
 const READONLY_FILTER_STATE_CACHE = new Map<string, ReadonlyFilterState>()
 
 function computeReadonlyFilterState(
@@ -61,7 +62,8 @@ export function getCachedReadonlyFilterState(
     raw: string | undefined,
     ops: ReadonlyFilterOps
 ): ReadonlyFilterState {
-    if (raw === undefined || raw === '' || raw.length > MAX_READONLY_RAW_LENGTH) return EMPTY_STATE
+    if (raw === undefined || raw === '') return EMPTY_STATE
+    if (raw.length > MAX_READONLY_RAW_LENGTH) return FAIL_CLOSED_STATE
     const cached = READONLY_FILTER_STATE_CACHE.get(raw)
     if (cached !== undefined) {
         READONLY_FILTER_STATE_CACHE.delete(raw)

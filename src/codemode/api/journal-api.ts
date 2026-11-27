@@ -83,7 +83,7 @@ export class JournalApi {
         this.registryOpsConfig = registryOpsConfig
         this.hasDispatcher = dispatcher !== undefined
         this.healingEnabled = healingEnabled
-        this.toolsKey = computeToolsCacheKey(tools)
+        this.toolsKey = `${healingEnabled ? '1' : '0'}:${computeToolsCacheKey(tools)}`
         this.toolsByGroup = new Map()
         for (const tool of tools) {
             if (tool.group === 'codemode') continue
@@ -242,14 +242,20 @@ export class JournalApi {
 
     createSandboxSchemas(): Record<string, Record<string, string>> {
         const cached = SANDBOX_SCHEMAS_CACHE.get(this.toolsKey)
-        if (cached !== undefined) return cached
+        if (cached !== undefined) {
+            SANDBOX_SCHEMAS_CACHE.delete(this.toolsKey)
+            SANDBOX_SCHEMAS_CACHE.set(this.toolsKey, cached)
+            return cached
+        }
 
         const built = buildSandboxSchemasMap({
             toolsByGroup: this.toolsByGroup,
             bindings: this.createSandboxBindings(),
             fnSchemas: this.fnSchemas,
             getToolSchemaString: (tool) => this.getToolSchemaString(tool),
+            healingEnabled: this.healingEnabled,
         })
+        SANDBOX_SCHEMAS_CACHE.delete(this.toolsKey)
         if (SANDBOX_SCHEMAS_CACHE.size >= MAX_SANDBOX_SCHEMAS_CACHE) {
             const oldestKey = SANDBOX_SCHEMAS_CACHE.keys().next().value
             if (oldestKey !== undefined) SANDBOX_SCHEMAS_CACHE.delete(oldestKey)
@@ -260,12 +266,17 @@ export class JournalApi {
 }
 
 export function getCachedSandboxSchemas(
-    tools: ToolDefinition[]
+    tools: ToolDefinition[],
+    healingEnabled = true
 ): Record<string, Record<string, string>> {
-    const key = computeToolsCacheKey(tools)
+    const key = `${healingEnabled ? '1' : '0'}:${computeToolsCacheKey(tools)}`
     const cached = SANDBOX_SCHEMAS_CACHE.get(key)
-    if (cached !== undefined) return cached
-    return new JournalApi(tools).createSandboxSchemas()
+    if (cached !== undefined) {
+        SANDBOX_SCHEMAS_CACHE.delete(key)
+        SANDBOX_SCHEMAS_CACHE.set(key, cached)
+        return cached
+    }
+    return new JournalApi(tools, undefined, undefined, undefined, healingEnabled).createSandboxSchemas()
 }
 
 export function createJournalApi(

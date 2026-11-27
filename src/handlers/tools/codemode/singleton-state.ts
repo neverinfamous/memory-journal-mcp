@@ -231,7 +231,7 @@ export function getOrCreateCodemodeBundle(
         () => getCodemodeInvocationState()?.sessionContext.progress
     )
     const schemas = filtered.isSandboxReadonly
-        ? getCachedSandboxSchemas(filtered.allEnabledTools)
+        ? getCachedSandboxSchemas(filtered.allEnabledTools, healingEnabled)
         : journalApi.createSandboxSchemas()
 
     const bundle: CachedCodemodeBundle = {

@@ -192,7 +192,7 @@ export function parseImportanceThresholdOption(
     if (val === undefined || val === null) return fallback
     let num: number
     if (typeof val === 'number') {
-        num = val
+        num = Object.is(val, -0) ? 0 : val
     } else if (typeof val === 'string') {
         const trimmed = val.trim()
         if (trimmed === '') {
@@ -203,11 +203,8 @@ export function parseImportanceThresholdOption(
             }
             return fallback
         }
-        // [INVARIANT] Match `coerceFiniteNumberString` canonical decimal syntax (reject `.5`, `00.5`, `-0`).
-        num =
-            trimmed !== '-0' && /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(trimmed)
-                ? Number(trimmed)
-                : Number.NaN
+        // [INVARIANT] Match `parseBriefingConfigValue` canonical non-negative decimal syntax (reject `.5`, `00.5`, `-0`, `-0.0`).
+        num = /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(trimmed) ? Number(trimmed) : Number.NaN
     } else {
         num = Number.NaN
     }

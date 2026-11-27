@@ -135,6 +135,10 @@ function needsSnakeCaseNormalization(
     return false
 }
 
+function isReadonlyAliasKey(key: string): boolean {
+    return key.replace(/_/g, '').toLowerCase() === 'readonly'
+}
+
 function preserveReadonlyAliasConflict(
     obj: Record<string, unknown>,
     newObj: Record<string, unknown>,
@@ -142,23 +146,15 @@ function preserveReadonlyAliasConflict(
     snakeKey: string,
     v: unknown
 ): boolean {
-    const strippedSnake = snakeKey.replace(/^_+/, '')
-    if ((strippedSnake !== 'read_only' && strippedSnake !== 'readonly') || typeof v !== 'boolean') {
-        return false
-    }
-    const candidates = [
-        k !== snakeKey && Object.hasOwn(obj, snakeKey) ? obj[snakeKey] : undefined,
-        Object.hasOwn(newObj, snakeKey) ? newObj[snakeKey] : undefined,
-        k !== strippedSnake && Object.hasOwn(obj, strippedSnake) ? obj[strippedSnake] : undefined,
-        Object.hasOwn(newObj, strippedSnake) ? newObj[strippedSnake] : undefined,
-    ]
-    const prior = candidates.find((c): c is boolean => typeof c === 'boolean' && c !== v)
-    if (prior === undefined) return false
-    const sibling = strippedSnake === 'read_only' ? 'readonly' : 'read_only'
-    if (newObj[sibling] === undefined && obj[sibling] === undefined) {
-        newObj[sibling] = v
-    } else if (newObj[sibling] !== v && obj[sibling] !== v && newObj['readOnly'] === undefined) {
-        newObj['readOnly'] = v
+    if (!isReadonlyAliasKey(snakeKey) || typeof v !== 'boolean') return false
+    const hasOpposite = Object.entries(obj).some(
+        ([rk, rv]) => rk !== k && isReadonlyAliasKey(rk) && typeof rv === 'boolean' && rv !== v
+    )
+    if (!hasOpposite) return false
+    if (newObj['readonly'] === undefined) {
+        newObj['readonly'] = v
+    } else if (newObj['readonly'] !== v) {
+        newObj['read_only'] = v
     }
     return true
 }

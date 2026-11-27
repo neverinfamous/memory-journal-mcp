@@ -128,14 +128,20 @@ function maskBacktickSpans(text: string): string {
         let run = 1
         while (i + run < text.length && text[i + run] === '`') run++
         const tickSeq = '`'.repeat(run)
-        const closeIdx = text.indexOf(tickSeq, i + run)
-        if (closeIdx === -1) {
-            i += run
-            continue
+        let searchFrom = i + run
+        let closeEnd = -1
+        while (searchFrom < text.length) {
+            const closeIdx = text.indexOf(tickSeq, searchFrom)
+            if (closeIdx === -1) break
+            let end = closeIdx + run
+            while (end < text.length && text[end] === '`') end++
+            if (end - closeIdx === run) {
+                closeEnd = end
+                break
+            }
+            searchFrom = end
         }
-        let closeEnd = closeIdx + run
-        while (closeEnd < text.length && text[closeEnd] === '`') closeEnd++
-        if (closeEnd - closeIdx !== run) {
+        if (closeEnd === -1) {
             i += run
             continue
         }

@@ -38,7 +38,14 @@ function spillConflictingReadonlyAlias(
         return
     }
     const slots = ['readonly', 'read_only', 'readOnly'] as const
-    const hasConflict = slots.some((s) => typeof obj[s] === 'boolean' && obj[s] !== val)
+    const existingBools = slots
+        .map((s) => obj[s])
+        .filter((x): x is boolean => typeof x === 'boolean')
+    // [SECURITY] Preserve an already-recorded conflict across the canonical slots untouched.
+    if (existingBools.length > 1 && existingBools.some((x) => x !== existingBools[0])) {
+        return
+    }
+    const hasConflict = existingBools.some((x) => x !== val)
     const canonicalVal = obj[strippedKey]
     if (!hasConflict && (typeof canonicalVal !== 'boolean' || canonicalVal === val)) {
         return
@@ -49,8 +56,8 @@ function spillConflictingReadonlyAlias(
             return
         }
     }
-    // [SECURITY] All 3 readonly slots are saturated with `!val`; overwrite a non-canonical
-    // slot so downstream `validateReadonlyAliasConflicts` still fails closed.
+    // [SECURITY] All 3 readonly slots hold `!val`; overwrite a non-canonical slot so
+    // downstream `validateReadonlyAliasConflicts` still fails closed.
     obj['readOnly'] = val
 }
 

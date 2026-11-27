@@ -62,11 +62,11 @@ export const relaxedNumber = (): z.ZodUnion<[z.ZodNumber, z.ZodString]> =>
 export function coerceFiniteNumberString(val: unknown): unknown {
     if (typeof val !== 'string') return val
     const trimmed = val.trim()
-    if (trimmed === '' || trimmed === '-0' || !/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(trimmed)) {
+    if (trimmed === '' || !/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(trimmed)) {
         return val
     }
     const n = Number(trimmed)
-    return Number.isFinite(n) ? n : val
+    return Number.isFinite(n) && !Object.is(n, -0) ? n : val
 }
 
 /** Non-throwing integer string preprocessor for strict integer handler schemas. */

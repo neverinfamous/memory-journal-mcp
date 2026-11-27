@@ -202,21 +202,26 @@ function buildStatusFetchOutcome(
     hasKanbanAttempt: boolean
 ): { fetchStatus: 'ok' | 'degraded' | 'failed'; failures: string[] } {
     const failures: string[] = []
-    if (repoContextResult.status === 'rejected') failures.push('context')
-    if (
-        repoContextResult.status === 'fulfilled' &&
+    let rejectedAttempts = 0
+    if (repoContextResult.status === 'rejected') {
+        failures.push('context')
+        rejectedAttempts += 1
+    } else if (
         Array.isArray(repoContextResult.value.degraded) &&
         repoContextResult.value.degraded.length > 0
     ) {
         failures.push('context')
     }
-    if (kanbanResult.status === 'rejected') failures.push('kanban')
+    if (kanbanResult.status === 'rejected') {
+        failures.push('kanban')
+        rejectedAttempts += 1
+    }
     if (failures.length === 0) {
         return { fetchStatus: 'ok', failures }
     }
     const totalAttempts = hasKanbanAttempt ? 2 : 1
     return {
-        fetchStatus: failures.length === totalAttempts ? 'failed' : 'degraded',
+        fetchStatus: rejectedAttempts === totalAttempts ? 'failed' : 'degraded',
         failures,
     }
 }

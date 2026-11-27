@@ -100,7 +100,7 @@ function resolveDefaultBriefingProject(params: {
         canonicalWs === undefined ||
         sameWorkspaceScope(sessionCtx.workspaceId, canonicalWs, resolvedRegistry)
     const candidateProj =
-        applicableDefaultProj ?? registryProject ?? (sessionMatchesWs ? sessionCtx.projectNumber : undefined)
+        registryProject ?? applicableDefaultProj ?? (sessionMatchesWs ? sessionCtx.projectNumber : undefined)
     const claimedElsewhere =
         canonicalWs !== undefined &&
         candidateProj !== undefined &&
@@ -123,7 +123,7 @@ function resolveDefaultBriefingProject(params: {
     }
 
     if (canonicalWs?.toLowerCase() === 'default' && registryProject === undefined) {
-        if (canonicalConfigWs?.toLowerCase() === 'default' && applicableDefaultProj !== undefined) {
+        if (applicableDefaultProj !== undefined) {
             return applicableDefaultProj
         }
         return sessionCtx.workspaceId?.toLowerCase() === 'default'
@@ -137,6 +137,52 @@ const activeBriefingConfigCache = new WeakMap<
     object,
     { roots: string[]; resolved: typeof DEFAULT_BRIEFING_CONFIG }
 >()
+
+function resolveActiveScopeDefaults(
+    briefingConfig: typeof DEFAULT_BRIEFING_CONFIG,
+    sessionCtx: { workspaceId?: string; projectNumber?: number }
+): {
+    resolvedDefaultWs: string | undefined
+    resolvedDefaultProj: number | undefined
+} {
+    const resolvedRegistry = briefingConfig.projectRegistry
+    const resolvedDefaultWs = briefingConfig.defaultWorkspaceId ?? sessionCtx.workspaceId
+    const canonicalWs =
+        resolvedDefaultWs !== undefined
+            ? (findCanonicalRegistryKey(resolvedDefaultWs, resolvedRegistry) ?? resolvedDefaultWs)
+            : undefined
+    const canonicalConfigWs =
+        briefingConfig.defaultWorkspaceId !== undefined
+            ? (findCanonicalRegistryKey(briefingConfig.defaultWorkspaceId, resolvedRegistry) ??
+              briefingConfig.defaultWorkspaceId)
+            : undefined
+    const effectiveDefaultOwnerWs =
+        canonicalConfigWs ??
+        (resolvedRegistry !== undefined
+            ? (findCanonicalRegistryKey('default', resolvedRegistry) ?? 'default')
+            : 'default')
+    const briefingDefaultApplies =
+        canonicalWs === undefined ||
+        sameWorkspaceScope(effectiveDefaultOwnerWs, canonicalWs, resolvedRegistry)
+    const registryProject =
+        canonicalWs !== undefined &&
+        resolvedRegistry !== undefined &&
+        Object.hasOwn(resolvedRegistry, canonicalWs)
+            ? resolvedRegistry[canonicalWs]?.project_number
+            : undefined
+    const applicableDefaultProj = briefingDefaultApplies
+        ? briefingConfig.defaultProjectNumber
+        : undefined
+    const resolvedDefaultProj = resolveDefaultBriefingProject({
+        canonicalWs,
+        canonicalConfigWs,
+        registryProject,
+        applicableDefaultProj,
+        resolvedRegistry,
+        sessionCtx,
+    })
+    return { resolvedDefaultWs, resolvedDefaultProj }
+}
 
 /**
  * Merge live briefing config with server-level defaults.
@@ -156,39 +202,13 @@ export function resolveActiveBriefingConfig(
         sessionCtx.workspaceId !== undefined || sessionCtx.projectNumber !== undefined
     if (!hasSessionOverride) {
         const cached = activeBriefingConfigCache.get(briefingConfig)
-        if (cached !== undefined) {
-            if (cached.roots === allowedIoRoots) return cached.resolved
-        }
+        if (cached?.roots === allowedIoRoots) return cached.resolved
     }
     const resolvedRegistry = briefingConfig.projectRegistry
-    const resolvedDefaultWs = briefingConfig.defaultWorkspaceId ?? sessionCtx.workspaceId
-    const canonicalWs =
-        resolvedDefaultWs !== undefined
-            ? (findCanonicalRegistryKey(resolvedDefaultWs, resolvedRegistry) ?? resolvedDefaultWs)
-            : undefined
-    const canonicalConfigWs =
-        briefingConfig.defaultWorkspaceId !== undefined
-            ? (findCanonicalRegistryKey(briefingConfig.defaultWorkspaceId, resolvedRegistry) ??
-              briefingConfig.defaultWorkspaceId)
-            : undefined
-    const briefingDefaultApplies =
-        canonicalConfigWs === undefined ||
-        canonicalConfigWs.toLowerCase() === canonicalWs?.toLowerCase()
-    const registryProject =
-        canonicalWs !== undefined && resolvedRegistry !== undefined && Object.hasOwn(resolvedRegistry, canonicalWs)
-            ? resolvedRegistry[canonicalWs]?.project_number
-            : undefined
-    const applicableDefaultProj = briefingDefaultApplies
-        ? briefingConfig.defaultProjectNumber
-        : undefined
-    const resolvedDefaultProj = resolveDefaultBriefingProject({
-        canonicalWs,
-        canonicalConfigWs,
-        registryProject,
-        applicableDefaultProj,
-        resolvedRegistry,
-        sessionCtx,
-    })
+    const { resolvedDefaultWs, resolvedDefaultProj } = resolveActiveScopeDefaults(
+        briefingConfig,
+        sessionCtx
+    )
     const nextConfig: typeof DEFAULT_BRIEFING_CONFIG = {
         commitCount: briefingConfig.commitCount,
         entryCount: briefingConfig.entryCount,

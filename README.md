@@ -531,11 +531,11 @@ For production deployments, enable OAuth 2.1 authentication on the HTTP transpor
 
 | Scope   | Tool Groups                                                                                                                                                    |
 | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `read`  | `core (read-only), search, analytics, relationships (visualize_relationships), io (export_entries), git`                                                       |
+| `read`  | `core (read-only), search (except cross_team_search), analytics, relationships (visualize_relationships), io (export_entries), git`                             |
 | `write` | `github (+ all read groups and create_entry / link_entries / mark_anchors_stale / check_entry_staleness / import_external / import_markdown / export_markdown)` |
-| `team`  | `team (dedicated team collaboration scope; combine with read/write for personal journal access)`                                                               |
+| `team`  | `team (non-admin), cross_team_search (dedicated team collaboration scope; combine with read/write for personal journal access)`                                |
 | `audit` | `memory://audit`, `search_audit_log`, `memory://metrics/users`, OAuth `GET /metrics`, and Prometheus per-user metrics (included in admin/full) |
-| `admin` | `admin, backup, codemode (+ all read/write/team/audit groups)`                                                                                                 |
+| `admin` | `admin, backup, codemode, team admin tools (+ all read/write/team/audit groups)`                                                                               |
 | `full`  | `Unrestricted access to all operations`                                                                                                                        |
 
 **Quick Start:**

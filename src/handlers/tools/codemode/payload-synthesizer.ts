@@ -336,7 +336,7 @@ export function resolveExecutionPayload(
         isReadonly || input.readonly === true || input.read_only === true || input.readOnly === true
     const initial = extractInitialExecutionCode(input, healingEnabled, params)
     let executionCode = initial.code
-    const hadNonBlankTopLevelCode = initial.code !== undefined && initial.code.trim() !== ''
+    let hadNonBlankTopLevelCode = initial.code !== undefined && initial.code.trim() !== ''
     let recoveredJs = false
     let synthesizedOrRecovered = initial.sourceKey !== undefined && initial.sourceKey !== 'code'
 
@@ -347,6 +347,9 @@ export function resolveExecutionPayload(
         executionCode = recovered.code
         recoveredJs = recovered.recoveredJs
         if (recovered.synthesizedOrRecovered) synthesizedOrRecovered = true
+        if (executionCode !== undefined && executionCode.trim() !== '') {
+            hadNonBlankTopLevelCode = true
+        }
     }
 
     if (healingEnabled && executionCode !== undefined && executionCode !== '' && !recoveredJs) {
