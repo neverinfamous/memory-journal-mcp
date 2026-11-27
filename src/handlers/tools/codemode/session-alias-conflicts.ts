@@ -70,6 +70,21 @@ export function hasReadonlyAliasTrue(input: ExecuteCodeInput, rawParams?: unknow
     return hasTrue(input) || (isRecord(rawParams) && hasTrue(rawParams))
 }
 
+export function validateDryRunAliasConflicts(input: ExecuteCodeInput, rawParams: unknown): void {
+    const rawRec = isRecord(rawParams) ? rawParams : undefined
+    const vals: boolean[] = []
+    for (const rec of [rawRec, input]) {
+        if (rec === undefined) continue
+        for (const k of ['dry_run', 'dryRun'] as const) {
+            const v = rec[k]
+            if (typeof v === 'boolean') vals.push(v)
+        }
+    }
+    if (vals.length > 1 && vals.some((v) => v !== vals[0])) {
+        throw new ValidationError("Conflicting values provided for 'dry_run' and 'dryRun'.")
+    }
+}
+
 function resolveNonConflictingStringAlias(
     rec: Record<string, unknown>,
     keys: readonly string[],

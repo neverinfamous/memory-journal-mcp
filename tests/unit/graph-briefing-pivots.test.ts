@@ -2690,4 +2690,146 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
             secMgr.dispose()
         }
     })
+
+    it('enforces Pass 18 wildcard/blank workspace resolution, unregistered DEFAULT folding, registered Default prompts, shared-board adversarial target+project, two-arg nested option conflicts, and dryRun under agentHealing:false', async () => {
+        const { getPrompt } = await import('../../src/handlers/prompts/index.js')
+        const { resolveProjectContext, setActiveSessionProject } = await import(
+            '../../src/utils/workspace-resolver.js'
+        )
+        const { resolveActiveBriefingConfig } = await import(
+            '../../src/server/mcp-server/tool-registration/register-tools-helpers.js'
+        )
+        const { getCodeModeTools } = await import('../../src/handlers/tools/codemode/index.js')
+        const { ValidationError } = await import('../../src/types/errors.js')
+
+        // 1. resolveProjectContext preserves wildcard '*' and blank '' fallback while still rejecting prototype keys
+        expect(resolveProjectContext({ workspace_id: '*' }, { projectRegistry: {}, runtime: null })).toEqual({
+            workspaceId: 'default',
+            projectNumber: undefined,
+        })
+        expect(resolveProjectContext({ workspace_id: '' }, { projectRegistry: {}, runtime: null })).toEqual({
+            workspaceId: 'default',
+            projectNumber: undefined,
+        })
+        expect(() =>
+            resolveProjectContext({ workspace_id: '__proto__' }, { projectRegistry: {}, runtime: null })
+        ).toThrow(ValidationError)
+
+        // Blank optional workspace_id in workflow & adversarial prompts does not throw
+        await expect(
+            getPrompt('session-summary', { workspace_id: '   ' }, db, undefined, undefined, briefingConfig, new ServerRuntime())
+        ).resolves.toBeDefined()
+        await expect(
+            getPrompt('adversarial-audit-security', { workspace_id: '   ' }, db, undefined, undefined, briefingConfig, new ServerRuntime())
+        ).resolves.toBeDefined()
+
+        // 2. Unregistered uppercase DEFAULT folds to lowercase 'default' in resolveProjectContext & resolveActiveBriefingConfig
+        const rtUpperDef2 = new ServerRuntime()
+        setActiveSessionProject('DEFAULT', null, rtUpperDef2)
+        expect(resolveProjectContext({}, { projectRegistry: {}, runtime: rtUpperDef2 })).toEqual({
+            workspaceId: 'default',
+            projectNumber: undefined,
+        })
+        expect(
+            resolveProjectContext({}, { defaultWorkspaceId: 'DEFAULT', projectRegistry: {}, runtime: null })
+        ).toEqual({
+            workspaceId: 'default',
+            projectNumber: undefined,
+        })
+        const activeUpperDef = resolveActiveBriefingConfig(
+            { ...briefingConfig, defaultWorkspaceId: 'DEFAULT', defaultProjectNumber: undefined, projectRegistry: {} },
+            [],
+            rtUpperDef2
+        )
+        expect(activeUpperDef.defaultWorkspaceId).toBe('default')
+
+        // 3. Registered mixed-case 'Default' routes workflow & adversarial prompts without misrouting to personal 'default'
+        const defReg = { Default: { path: path.join(os.tmpdir(), 'p18-def'), project_number: 42 } }
+        const defAuditPrompt = await getPrompt(
+            'adversarial-audit-security',
+            { target: 'Default', workspace_id: 'Default' },
+            db,
+            undefined,
+            undefined,
+            { ...briefingConfig, projectRegistry: defReg },
+            new ServerRuntime()
+        )
+        expect(defAuditPrompt.messages[0]?.content.text).toContain('workspace_id: "Default"')
+        expect(defAuditPrompt.messages[0]?.content.text).toContain('project_number: 42')
+
+        // 4. Shared-board (target, project_number) without workspace_id succeeds on adversarial prompts
+        const sharedReg = {
+            frontend: { path: path.join(os.tmpdir(), 'p18-fe'), project_number: 5 },
+            backend: { path: path.join(os.tmpdir(), 'p18-be'), project_number: 5 },
+        }
+        const sharedAdvPrompt = await getPrompt(
+            'adversarial-audit-security',
+            { target: 'frontend/src/auth.ts', project_number: '5' },
+            db,
+            undefined,
+            undefined,
+            { ...briefingConfig, projectRegistry: sharedReg },
+            new ServerRuntime()
+        )
+        expect(sharedAdvPrompt.messages[0]?.content.text).toContain('workspace_id: "frontend"')
+        await expect(
+            getPrompt(
+                'adversarial-audit-security',
+                { project_number: '5' },
+                db,
+                undefined,
+                undefined,
+                { ...briefingConfig, projectRegistry: sharedReg },
+                new ServerRuntime()
+            )
+        ).rejects.toThrow(/shared by multiple workspaces/i)
+
+        // 5. Two-arg nested executeCode rejects multi-key conflicts across argRec and optsRec
+        const [execTool] = getCodeModeTools({
+            db,
+            config: { codemodeEnabled: true },
+        })
+        const twoArgRoBypass = (await execTool?.handler({
+            workspace_id: 'pass18-twoarg',
+            code: 'return await mj.executeCode({ code: "return await mj.core.createEntry({ content: \\"x\\" });", read_only: false }, { readonly: false, read_only: true });',
+        })) as { result?: { success?: boolean; code?: string } }
+        expect(twoArgRoBypass.result?.success).toBe(false)
+        expect(twoArgRoBypass.result?.code).toBe('VALIDATION_ERROR')
+
+        const twoArgDryConflict = (await execTool?.handler({
+            workspace_id: 'pass18-twoarg',
+            code: 'return await mj.executeCode({ code: "return 1;", dryRun: false }, { dry_run: false, dryRun: true });',
+        })) as { result?: { success?: boolean; code?: string } }
+        expect(twoArgDryConflict.result?.success).toBe(false)
+        expect(twoArgDryConflict.result?.code).toBe('VALIDATION_ERROR')
+
+        expect(
+            db.getRecentEntries(10, undefined, 'timestamp', undefined, false, 'pass18-twoarg').entries
+        ).toHaveLength(0)
+
+        // 6. dryRun: true works under agentHealing: false and conflicts with dry_run: false
+        const [strictExecTool] = getCodeModeTools({
+            db,
+            config: { codemodeEnabled: true, agentHealing: false },
+        })
+        const dryRes = (await strictExecTool?.handler({
+            workspace_id: 'pass18-dryrun',
+            dryRun: true,
+            code: 'return await mj.core.createEntry({ content: "dry run entry" });',
+        })) as { success?: boolean; simulated?: boolean }
+        expect(dryRes.success).toBe(true)
+        expect(dryRes.simulated).toBe(true)
+        expect(
+            db.getRecentEntries(10, undefined, 'timestamp', undefined, false, 'pass18-dryrun').entries
+        ).toHaveLength(0)
+
+        const dryConflict = (await strictExecTool?.handler({
+            workspace_id: 'pass18-dryrun',
+            dry_run: false,
+            dryRun: true,
+            code: 'return 1;',
+        })) as { success?: boolean; code?: string }
+        expect(dryConflict.success).toBe(false)
+        expect(dryConflict.code).toBe('VALIDATION_ERROR')
+    })
 })

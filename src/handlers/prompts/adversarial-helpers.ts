@@ -203,7 +203,12 @@ export function resolvePromptPriorWorkspace(
         requested !== '*' &&
         !isForbiddenProjectKey(requested)
     ) {
-        if (requested.toLowerCase() === 'default') return 'default'
+        if (requested.toLowerCase() === 'default') {
+            const canonicalDef = exactRegistryKey(requested, registry)
+            return canonicalDef !== undefined
+                ? sanitizePromptTarget(canonicalDef).slice(0, MAX_WORKSPACE_ID_LENGTH)
+                : 'default'
+        }
         if (/^#?[1-9]\d{0,9}$/.test(requested)) {
             // [INVARIANT] A numeric id resolves only through the registry; an unmatched number
             // returns `default` instead of leaking cwd/session context (C13).
@@ -300,10 +305,12 @@ export function buildPlanReviewPriorContextSection(
           })
 
     const explicitDefaultWs = workspaceId?.trim().toLowerCase() === 'default'
+    const isUnregisteredDefault =
+        priorWorkspace === 'default' && exactRegistryKey(priorWorkspace, registry) === undefined
     const attributionRule =
-        priorWorkspace === 'default' && explicitDefaultWs
+        isUnregisteredDefault && explicitDefaultWs
             ? 'This topic explicitly targets personal workspace `default`. Log entries with `workspace_id: "default"` and omit any `project_number`.'
-            : priorWorkspace !== 'default' &&
+            : !isUnregisteredDefault &&
                 (hasExplicitTarget || explicitProjectNumber !== undefined)
               ? `When logging plan-review entries or session summaries for this topic, always pass \`workspace_id: "${priorWorkspace}"\`${priorProjectNumber !== undefined ? ` and \`project_number: ${String(priorProjectNumber)}\`` : ''} so entries route to their proper project instead of \`default\`.`
               : "Never log plan-review entries or session summaries to workspace `default`. Resolve and pass the target project's `workspace_id` and `project_number` explicitly."
@@ -359,14 +366,16 @@ export function buildPriorAuditSection(
         }).entries
     }
     const explicitDefaultWs = workspaceId?.trim().toLowerCase() === 'default'
+    const isUnregisteredDefault =
+        priorWorkspace === 'default' && exactRegistryKey(priorWorkspace, registry) === undefined
     const isFallbackWorkspace =
         !hasExplicitTarget &&
         explicitProjectNumber === undefined &&
-        !(priorWorkspace === 'default' && explicitDefaultWs)
+        !(isUnregisteredDefault && explicitDefaultWs)
     const fallbackQueryHint = `\`mj.search.searchByDateRange({ start_date: '1970-01-01', end_date: '2999-12-31', tags: ['${tag}'], limit: 5, workspace_id, project_number })\` (\`readonly: true\`)`
     const scopeNote =
         priorAudits.length === 0
-            ? priorWorkspace === 'default'
+            ? isUnregisteredDefault
                 ? `\nNo entries were found because the prior workspace is still \`default\`. Resolve the repository the user named and query via ${fallbackQueryHint}. Do not ask the user to re-run the prompt.\n`
                 : isFallbackWorkspace
                   ? `\nNo entries were found in fallback/session workspace \`${priorWorkspace}\`. If the user-named repository maps to a different registered \`workspace_id\` and \`project_number\`, query once via ${fallbackQueryHint}; otherwise continue the audit of the current tree.\n`
@@ -379,9 +388,9 @@ export function buildPriorAuditSection(
             ? ` (project \`#${String(priorProjectNumber)}\`)`
             : ''
     const loggingDirective =
-        priorWorkspace === 'default' && explicitDefaultWs
+        isUnregisteredDefault && explicitDefaultWs
             ? '\n**Journal Attribution Rule**: This audit explicitly targets personal workspace `default`. Log entries with `workspace_id: "default"` and omit any `project_number`.\n'
-            : priorWorkspace !== 'default' &&
+            : !isUnregisteredDefault &&
                 (hasExplicitTarget || explicitProjectNumber !== undefined)
               ? `\n**Journal Attribution Rule**: When logging new audit entries or session summaries for this target, always pass \`workspace_id: "${priorWorkspace}"\`${priorProjectNumber !== undefined ? ` and \`project_number: ${String(priorProjectNumber)}\`` : ''} so entries route to their proper project instead of \`default\`.\n`
               : `\n**Journal Attribution Rule**: Never log audit entries or session summaries to workspace \`default\`. Before calling \`create_entry\` or \`mj_execute_code\`, bind \`workspace_id\` and \`project_number\` only from the registry entry for the repository the user named. If that pair is missing, do not call \`create_entry\`.\n`

@@ -15,6 +15,7 @@ import {
     isForbiddenProjectKey,
     uniqueWorkspaceForProject,
 } from '../../utils/write-scope.js'
+import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 
 const ISSUE_COMMANDER_WORKFLOWS = new Set(['triage', 'milestone'])
@@ -26,7 +27,7 @@ export function resolveFallbackProjectNumber(
 ): string {
     const rawDefaultWs = briefingConfig?.defaultWorkspaceId?.trim()
     const num = briefingConfig?.defaultProjectNumber
-    const registry = briefingConfig?.projectRegistry
+    const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
     if (rawDefaultWs === '*') return '{project_number}'
     const defaultWs =
         rawDefaultWs !== undefined && rawDefaultWs !== '' && !isForbiddenProjectKey(rawDefaultWs)

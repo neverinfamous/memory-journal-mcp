@@ -18,18 +18,33 @@ const NESTED_OPT_CONFLICT_GROUPS: readonly (readonly string[])[] = [
     ['use_test_db', 'useTestDb'],
 ]
 
-function firstDefinedGroupVal(rec: Record<string, unknown>, keys: readonly string[]): unknown {
-    for (const k of keys) {
-        if (rec[k] !== undefined) return rec[k]
-    }
-    return undefined
+function nestedOptValuesDiffer(a: unknown, b: unknown): boolean {
+    return typeof a === 'string' && typeof b === 'string'
+        ? a.trim().toLowerCase() !== b.trim().toLowerCase()
+        : a !== b
 }
 
-function firstNormalizedReadonlyVal(rec: Record<string, unknown>): unknown {
-    for (const [k, v] of Object.entries(rec)) {
-        if (v !== undefined && k.replace(/_/g, '').toLowerCase() === 'readonly') return v
+function collectDefinedGroupVals(
+    recs: readonly Record<string, unknown>[],
+    keys: readonly string[]
+): unknown[] {
+    const out: unknown[] = []
+    for (const rec of recs) {
+        for (const k of keys) {
+            if (rec[k] !== undefined) out.push(rec[k])
+        }
     }
-    return undefined
+    return out
+}
+
+function collectNormalizedReadonlyVals(recs: readonly Record<string, unknown>[]): unknown[] {
+    const out: unknown[] = []
+    for (const rec of recs) {
+        for (const [k, v] of Object.entries(rec)) {
+            if (v !== undefined && k.replace(/_/g, '').toLowerCase() === 'readonly') out.push(v)
+        }
+    }
+    return out
 }
 
 /** Merge two-arg nested `executeCode(payload, options)` objects while failing closed on conflicting scope or mode flags. */
@@ -37,21 +52,15 @@ export function mergeNestedArgAndOptions(
     argRec: Record<string, unknown>,
     optsRec: Record<string, unknown>
 ): { merged: Record<string, unknown> } | { error: string } {
+    const recs = [argRec, optsRec] as const
     for (const group of NESTED_OPT_CONFLICT_GROUPS) {
-        const left = firstDefinedGroupVal(argRec, group)
-        const right = firstDefinedGroupVal(optsRec, group)
-        if (left === undefined || right === undefined) continue
-        const differs =
-            typeof left === 'string' && typeof right === 'string'
-                ? left.trim().toLowerCase() !== right.trim().toLowerCase()
-                : left !== right
-        if (differs) {
+        const vals = collectDefinedGroupVals(recs, group)
+        if (vals.length > 1 && vals.some((v) => nestedOptValuesDiffer(v, vals[0]))) {
             return { error: `Conflicting nested executeCode '${group[0]}' between argument and options.` }
         }
     }
-    const leftRo = firstNormalizedReadonlyVal(argRec)
-    const rightRo = firstNormalizedReadonlyVal(optsRec)
-    if (leftRo !== undefined && rightRo !== undefined && leftRo !== rightRo) {
+    const roVals = collectNormalizedReadonlyVals(recs)
+    if (roVals.length > 1 && roVals.some((v) => nestedOptValuesDiffer(v, roVals[0]))) {
         return { error: "Conflicting nested executeCode 'readonly' between argument and options." }
     }
     const merged = createNullProtoRecord(argRec)

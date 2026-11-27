@@ -30,6 +30,7 @@ import { isFilterEffectivelyReadOnly } from '../../../filtering/tool-filter.js'
 import {
     hasReadonlyAliasTrue,
     isSynthesizedMutatingCode,
+    validateDryRunAliasConflicts,
     validateReadonlyAliasConflicts,
 } from './session-alias-conflicts.js'
 
@@ -187,7 +188,7 @@ function resolveCodeModeRunOptions(
         sessionId,
         timeoutMs: input.timeout ?? input.timeout_ms ?? input.timeoutMs,
         readonlyRequested: hasReadonlyAliasTrue(input, rawParams),
-        isDryRun: input.dry_run,
+        isDryRun: input.dry_run ?? input.dryRun ?? false,
         useTestDb: input.use_test_db === true || input.useTestDb === true,
     }
 }
@@ -263,6 +264,7 @@ async function executeCodeModeHandler(
 
         const input: ExecuteCodeInput = ExecuteCodeSchema.parse(params)
         validateReadonlyAliasConflicts(input, params)
+        validateDryRunAliasConflicts(input, params)
         const { sessionId, timeoutMs, readonlyRequested, isDryRun, useTestDb } =
             resolveCodeModeRunOptions(input, params)
         const filterConfig = context.config?.filterConfig

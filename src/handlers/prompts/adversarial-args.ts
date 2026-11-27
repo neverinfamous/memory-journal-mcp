@@ -15,6 +15,7 @@ import {
     isForbiddenProjectKey,
     pairStoredScope,
     uniqueWorkspaceForProject,
+    workspacesForProject,
 } from '../../utils/write-scope.js'
 import type { BriefingConfig } from '../resources/shared.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
@@ -185,8 +186,7 @@ function assertTargetWorkspaceCompatibility(
             numericWs !== undefined
                 ? uniqueWorkspaceForProject(numericWs, registry)?.toLowerCase() !==
                   targetMatch.toLowerCase()
-                : effectiveWs.toLowerCase() === 'default' ||
-                  (exactRegistryKey(effectiveWs, registry) ?? effectiveWs).toLowerCase() !==
+                : (exactRegistryKey(effectiveWs, registry) ?? effectiveWs).toLowerCase() !==
                       targetMatch.toLowerCase()
         if (conflicts) {
             throw new ValidationError(
@@ -213,7 +213,7 @@ export function validateAdversarialPromptScope(
     if (trimmedWs === '*') {
         throw new ValidationError("Wildcard workspace_id '*' is not valid for a single-target prompt.")
     }
-    if (trimmedWs !== undefined && isForbiddenProjectKey(trimmedWs)) {
+    if (trimmedWs !== undefined && trimmedWs !== '' && isForbiddenProjectKey(trimmedWs)) {
         throw new ValidationError(`Invalid workspace_id '${trimmedWs}'.`)
     }
 
@@ -252,6 +252,9 @@ export function validateAdversarialPromptScope(
 
     const numericWs =
         effectiveWs !== undefined ? parseOptionalNumericWorkspace(effectiveWs, registry) : undefined
+    if (effectiveWs === undefined && targetMatch !== undefined) {
+        return { effectiveWorkspaceId: targetMatch, projectNumber }
+    }
     if (effectiveWs === undefined || numericWs !== undefined) {
         if (numericWs !== undefined && numericWs !== projectNumber) {
             throw new ValidationError(
@@ -260,8 +263,11 @@ export function validateAdversarialPromptScope(
         }
         const matched = uniqueWorkspaceForProject(projectNumber, registry)
         if (matched === undefined) {
+            const owners = workspacesForProject(projectNumber, registry)
             throw new ValidationError(
-                `project_number ${String(projectNumber)} is not registered in projectRegistry.`
+                owners.length > 1
+                    ? `project_number ${String(projectNumber)} is shared by multiple workspaces (${owners.join(', ')}); pass workspace_id explicitly.`
+                    : `project_number ${String(projectNumber)} is not registered in projectRegistry.`
             )
         }
         return { effectiveWorkspaceId: matched, projectNumber }

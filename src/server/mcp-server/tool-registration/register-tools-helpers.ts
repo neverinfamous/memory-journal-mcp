@@ -169,11 +169,13 @@ function resolveActiveScopeDefaults(
     const resolvedDefaultWs = configuredWs ?? configuredProjectWs ?? sessionWs
     const canonicalWs =
         resolvedDefaultWs !== undefined
-            ? (findCanonicalRegistryKey(resolvedDefaultWs, resolvedRegistry) ?? resolvedDefaultWs)
+            ? (findCanonicalRegistryKey(resolvedDefaultWs, resolvedRegistry) ??
+              (resolvedDefaultWs.toLowerCase() === 'default' ? 'default' : resolvedDefaultWs))
             : undefined
     const canonicalConfigWs =
         configuredWs !== undefined
-            ? (findCanonicalRegistryKey(configuredWs, resolvedRegistry) ?? configuredWs)
+            ? (findCanonicalRegistryKey(configuredWs, resolvedRegistry) ??
+              (configuredWs.toLowerCase() === 'default' ? 'default' : configuredWs))
             : undefined
     const effectiveDefaultOwnerWs =
         canonicalConfigWs ??
@@ -200,7 +202,7 @@ function resolveActiveScopeDefaults(
         resolvedRegistry,
         sessionCtx,
     })
-    return { resolvedDefaultWs, resolvedDefaultProj }
+    return { resolvedDefaultWs: canonicalWs, resolvedDefaultProj }
 }
 
 /**

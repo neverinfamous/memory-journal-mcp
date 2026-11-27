@@ -42,7 +42,7 @@ function resolveWorkflowPromptScope(
             "workspace_id '*' is a read-only wildcard and cannot be used to target a workflow write prompt."
         )
     }
-    if (rawWorkspace !== undefined && isForbiddenProjectKey(rawWorkspace)) {
+    if (rawWorkspace !== undefined && rawWorkspace !== '' && isForbiddenProjectKey(rawWorkspace)) {
         throw new ValidationError(`Invalid workspace_id '${rawWorkspace}'.`)
     }
 

@@ -100,7 +100,7 @@ export const ExecuteCodeSchema = z.preprocess((val) => {
     repository: z.string().optional(),
     session_id: z.string().optional(),
     sessionId: z.string().optional(),
-    dry_run: z.boolean().optional().default(false),
+    dry_run: z.boolean().optional(),
     dryRun: z.boolean().optional(),
     context: z.unknown().optional(),
     timeout_ms: POSITIVE_TIMEOUT,
