@@ -4114,4 +4114,48 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
             expect(normalizedSearch['auto_correct']).toBe(true)
         }
     })
+
+    it('enforces Pass 27 fail-closed rejection of unregistered and shared-board numeric workspace_id when project_number is omitted in workflow and adversarial prompts', async () => {
+        const { getPrompt } = await import('../../src/handlers/prompts/index.js')
+        const { validateAdversarialPromptScope } = await import('../../src/handlers/prompts/adversarial-args.js')
+        const { ValidationError } = await import('../../src/types/errors.js')
+
+        const p27Reg = {
+            default: { path: path.join(os.tmpdir(), 'p27-def'), project_number: 7 },
+            alpha: { path: path.join(os.tmpdir(), 'p27-alpha'), project_number: 5 },
+            beta: { path: path.join(os.tmpdir(), 'p27-beta'), project_number: 5 },
+            solo: { path: path.join(os.tmpdir(), 'p27-solo'), project_number: 12 },
+        }
+        const cfg = { ...briefingConfig, projectRegistry: p27Reg }
+
+        for (const badNumWs of ['#99', '99', '#5', '5']) {
+            await expect(
+                getPrompt('session-summary', { workspace_id: badNumWs }, db, undefined, undefined, cfg, new ServerRuntime())
+            ).rejects.toThrow(ValidationError)
+            await expect(
+                getPrompt(
+                    'adversarial-audit-security',
+                    { workspace_id: badNumWs },
+                    db,
+                    undefined,
+                    undefined,
+                    cfg,
+                    new ServerRuntime()
+                )
+            ).rejects.toThrow(ValidationError)
+            expect(() => validateAdversarialPromptScope(badNumWs, undefined, cfg)).toThrow(ValidationError)
+        }
+
+        const wfSolo = await getPrompt(
+            'session-summary',
+            { workspace_id: '#12' },
+            db,
+            undefined,
+            undefined,
+            cfg,
+            new ServerRuntime()
+        )
+        expect(wfSolo.messages[0]?.content.text).toContain('workspace_id: "solo", project_number: 12')
+        expect(validateAdversarialPromptScope('#12', undefined, cfg)).toEqual({ effectiveWorkspaceId: 'solo' })
+    })
 })

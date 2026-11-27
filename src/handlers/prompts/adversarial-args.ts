@@ -200,6 +200,20 @@ function assertTargetWorkspaceCompatibility(
     }
 }
 
+function resolveUniqueProjectWorkspace(
+    projectNumber: number,
+    registry: NonNullable<BriefingConfig['projectRegistry']>
+): string {
+    const matched = uniqueWorkspaceForProject(projectNumber, registry)
+    if (matched !== undefined) return matched
+    const owners = workspacesForProject(projectNumber, registry)
+    throw new ValidationError(
+        owners.length > 1
+            ? `project_number ${String(projectNumber)} is shared by multiple workspaces (${owners.join(', ')}); pass workspace_id explicitly.`
+            : `project_number ${String(projectNumber)} is not registered in projectRegistry.`
+    )
+}
+
 /**
  * Pair-validate `(workspace_id, project_number)` for adversarial prompts without rejecting
  * unmatched `workspace_id` values when `project_number` is omitted (preserving C13 fallback tests).
@@ -242,7 +256,10 @@ export function validateAdversarialPromptScope(
 
     if (projectNumber === undefined) {
         if (effectiveWs !== undefined && registry !== undefined && Object.keys(registry).length > 0) {
-            parseOptionalNumericWorkspace(effectiveWs, registry)
+            const numericWs = parseOptionalNumericWorkspace(effectiveWs, registry)
+            if (numericWs !== undefined) {
+                return { effectiveWorkspaceId: resolveUniqueProjectWorkspace(numericWs, registry) }
+            }
         }
         return effectiveWs !== undefined ? { effectiveWorkspaceId: effectiveWs } : {}
     }
@@ -265,16 +282,10 @@ export function validateAdversarialPromptScope(
                 `Conflicting numeric workspace_id '${effectiveWs}' and project_number ${String(projectNumber)}.`
             )
         }
-        const matched = uniqueWorkspaceForProject(projectNumber, registry)
-        if (matched === undefined) {
-            const owners = workspacesForProject(projectNumber, registry)
-            throw new ValidationError(
-                owners.length > 1
-                    ? `project_number ${String(projectNumber)} is shared by multiple workspaces (${owners.join(', ')}); pass workspace_id explicitly.`
-                    : `project_number ${String(projectNumber)} is not registered in projectRegistry.`
-            )
+        return {
+            effectiveWorkspaceId: resolveUniqueProjectWorkspace(projectNumber, registry),
+            projectNumber,
         }
-        return { effectiveWorkspaceId: matched, projectNumber }
     }
 
     const canonical = exactRegistryKey(effectiveWs, registry) ?? effectiveWs

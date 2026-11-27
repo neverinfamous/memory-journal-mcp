@@ -117,10 +117,13 @@ function resolveWorkflowPromptScope(
         registry !== undefined &&
         Object.keys(registry).length > 0 &&
         findCanonicalRegistryKey(rawWorkspace, registry) === undefined &&
-        /^#?\d+$/.test(rawWorkspace) &&
-        parseCanonicalPositiveInt(rawWorkspace) === undefined
+        /^#?\d+$/.test(rawWorkspace)
     ) {
-        throw new ValidationError(`Invalid numeric workspace_id "${rawWorkspace}".`)
+        const parsedWsNum = parseCanonicalPositiveInt(rawWorkspace)
+        if (parsedWsNum === undefined) {
+            throw new ValidationError(`Invalid numeric workspace_id "${rawWorkspace}".`)
+        }
+        validateWorkflowRegistryProject(rawWorkspace, parsedWsNum, registry)
     }
 
     const hasWorkspace = rawWorkspace !== undefined && rawWorkspace.length > 0
