@@ -412,10 +412,10 @@ describe('buildGitHubSection', () => {
         })
         const config = defaultConfig({ copilotReviews: true })
 
-        // The entire copilot section should be undefined since the Promise.all catches
         const result = await buildGitHubSection(github as never, config as never)
-        // Even if individual reviews fail, the overall section should still return
-        expect(result).toBeDefined()
+        expect(result).not.toBeNull()
+        expect(result!.copilotReviews).toBeUndefined()
+        expect(result!.degraded).toBe(true)
     })
 
     // ========================================================================
@@ -606,23 +606,35 @@ describe('buildGitHubSection', () => {
         expect(cleanResult!.localGitStatus?.dirtyPaths).toBeUndefined()
     })
 
-    it('skips all GitHub REST calls when isApiAvailable() is false while keeping localGitStatus', async () => {
+    it('skips all GitHub REST calls and resolved-issue git log when isApiAvailable() is false while keeping localGitStatus', async () => {
+        const getLocalGitStatus = vi.fn().mockResolvedValue({
+            modified: 1,
+            untracked: 0,
+            isClean: false,
+            dirtyPaths: ['src/index.ts'],
+        })
         const github = createMockGitHub({
             isApiAvailable: vi.fn().mockReturnValue(false),
-            getLocalGitStatus: vi.fn().mockResolvedValue({
-                modified: 1,
-                untracked: 0,
-                isClean: false,
-                dirtyPaths: ['src/index.ts'],
-            }),
+            getLocalGitStatus,
         })
         const result = await buildGitHubSection(
             github as never,
-            defaultConfig({ prStatusBreakdown: true, copilotReviews: true, workflowStatusBreakdown: true }) as never
+            defaultConfig({
+                issueCount: 5,
+                prCount: 5,
+                prStatusBreakdown: true,
+                copilotReviews: true,
+                workflowCount: 0,
+                workflowStatusBreakdown: false,
+            }) as never
         )
         expect(result).not.toBeNull()
         expect(result!.degraded).toBeUndefined()
+        expect(result!.ciSuppressed).toBe(true)
+        expect(result!.issuesSuppressed).toBe(true)
+        expect(result!.prsSuppressed).toBe(true)
         expect(result!.localGitStatus?.dirtyPaths).toEqual(['src/index.ts'])
+        expect(getLocalGitStatus).toHaveBeenCalledWith({ includeResolvedIssues: false })
         expect(github.getWorkflowRuns).not.toHaveBeenCalled()
         expect(github.getIssues).not.toHaveBeenCalled()
         expect(github.getPullRequests).not.toHaveBeenCalled()
@@ -632,11 +644,9 @@ describe('buildGitHubSection', () => {
         expect(github.getCopilotReviewSummary).not.toHaveBeenCalled()
     })
 
-    it('does not retry failing getWorkflowRuns or getPullRequests inside activePr/copilot fetches', async () => {
-        const getWorkflowRuns = vi.fn().mockRejectedValue(new Error('ci 503'))
+    it('does not retry failing getPullRequests inside copilot fetches', async () => {
         const getPullRequests = vi.fn().mockRejectedValue(new Error('prs 503'))
         const github = createMockGitHub({
-            getWorkflowRuns,
             getPullRequests,
             getLocalGitStatus: vi.fn().mockResolvedValue({
                 modified: 0,
@@ -656,8 +666,42 @@ describe('buildGitHubSection', () => {
             }) as never
         )
         expect(result!.degraded).toBe(true)
-        expect(getWorkflowRuns).toHaveBeenCalledTimes(1)
         expect(getPullRequests).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not retry failing getWorkflowRuns inside loadActivePr when an active PR matches localBranch', async () => {
+        const getWorkflowRuns = vi.fn().mockRejectedValue(new Error('ci 503'))
+        const github = createMockGitHub({
+            getWorkflowRuns,
+            getPullRequests: vi.fn().mockResolvedValue([
+                {
+                    number: 77,
+                    title: 'Active branch PR',
+                    url: 'https://github.com/o/r/pull/77',
+                    state: 'OPEN',
+                    headRef: 'feat/ci-retry-check',
+                },
+            ]),
+            getLocalGitStatus: vi.fn().mockResolvedValue({
+                modified: 0,
+                untracked: 0,
+                isClean: true,
+                branch: 'feat/ci-retry-check',
+            }),
+        })
+        const result = await buildGitHubSection(
+            github as never,
+            defaultConfig({
+                prCount: 2,
+                workflowCount: 2,
+                workflowStatusBreakdown: true,
+                copilotReviews: false,
+            }) as never
+        )
+        expect(result!.degraded).toBe(true)
+        expect(result!.activePr?.number).toBe(77)
+        expect(result!.activePr?.ciSuppressed).toBe(true)
+        expect(getWorkflowRuns).toHaveBeenCalledTimes(1)
     })
 
     // ========================================================================

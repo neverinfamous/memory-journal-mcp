@@ -196,19 +196,24 @@ export class RepositoryManager {
                 })
             }
 
-            const trackedChanges = new Set<string>([
-                ...(status.modified ?? []),
-                ...(status.created ?? []),
-                ...(status.deleted ?? []),
-                ...(status.staged ?? []),
-                ...(status.conflicted ?? []),
-                ...(status.renamed ?? []).map((r) => r.to),
-            ])
-            const dirtyPathSet = new Set<string>(
-                [...trackedChanges, ...(status.renamed ?? []).map((r) => r.from)]
-                    .map((p) => p.replace(/\\/g, '/').replace(/^\.\//, ''))
+            const normalizePath = (p: string): string =>
+                p.replace(/\\/g, '/').replace(/^\.\//, '')
+            const trackedChanges = new Set<string>(
+                [
+                    ...(status.modified ?? []),
+                    ...(status.created ?? []),
+                    ...(status.deleted ?? []),
+                    ...(status.staged ?? []),
+                    ...(status.conflicted ?? []),
+                    ...(status.renamed ?? []).map((r) => r.to),
+                ]
+                    .map(normalizePath)
                     .filter(Boolean)
             )
+            const dirtyPathSet = new Set<string>([
+                ...trackedChanges,
+                ...(status.renamed ?? []).map((r) => normalizePath(r.from)).filter(Boolean),
+            ])
             const dirtyPaths = [...dirtyPathSet].slice(0, 20)
             return {
                 branch: status.current || null,

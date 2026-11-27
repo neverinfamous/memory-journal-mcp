@@ -111,18 +111,38 @@ async function buildNoTokenGitHubData(
 ): Promise<
     (ReturnType<typeof unpackGitHubFetches> extends infer R ? R : never) & {
         activePr: BriefingGitHub['activePr']
+        apiAvailable: boolean
     }
 > {
     const [localGitStatusResult] = await Promise.allSettled([localGitStatusPromise])
     const unpacked = unpackGitHubFetches({
-        ciStatusResult: { status: 'fulfilled', value: { status: 'unknown' } },
+        ciStatusResult: { status: 'fulfilled', value: { status: 'unknown', ciSuppressed: true } },
         issuesAndPrsResult: { status: 'fulfilled', value: { openIssues: 0, openPRs: 0 } },
         milestonesResult: { status: 'fulfilled', value: { items: [] } },
         insightsResult: { status: 'fulfilled', value: {} },
         copilotReviewsResult: { status: 'fulfilled', value: undefined },
         localGitStatusResult,
     })
-    return { ...unpacked, activePr: undefined }
+    return { ...unpacked, activePr: undefined, apiAvailable: false }
+}
+
+function buildCopilotReviewsPromise(params: {
+    repoGithub: GitHubIntegration
+    owner: string
+    repo: string
+    config: BriefingConfig
+    issuesAndPrsPromise: ReturnType<typeof fetchIssuesAndPrs>
+    loadCopilotSummary: ReturnType<typeof createCopilotSummaryLoader>
+}): Promise<Awaited<ReturnType<typeof fetchCopilotReviews>> | undefined> {
+    const { repoGithub, owner, repo, config, issuesAndPrsPromise, loadCopilotSummary } = params
+    if (!config.copilotReviews) return Promise.resolve(undefined)
+    const prefetchedPrs = config.prStatusBreakdown
+        ? issuesAndPrsPromise.then(
+              (res) => res.allPrs ?? (res.degraded === true ? [] : undefined),
+              () => []
+          )
+        : undefined
+    return fetchCopilotReviews(repoGithub, owner, repo, prefetchedPrs, loadCopilotSummary)
 }
 
 function buildActivePrPromise(params: {
@@ -181,13 +201,16 @@ async function collectGitHubBriefingData(
 ): Promise<
     (ReturnType<typeof unpackGitHubFetches> extends infer R ? R : never) & {
         activePr: BriefingGitHub['activePr']
+        apiAvailable: boolean
     }
 > {
+    const apiAvailable =
+        typeof repoGithub.isApiAvailable === 'function' ? repoGithub.isApiAvailable() : true
     const localGitStatusPromise = repoGithub.getLocalGitStatus(
-        config.issueCount <= 0 ? { includeResolvedIssues: false } : undefined
+        !apiAvailable || config.issueCount <= 0 ? { includeResolvedIssues: false } : undefined
     )
     // [INVARIANT] Skip GitHub REST calls completely when GITHUB_TOKEN is unset (zero wasted failing calls).
-    if (typeof repoGithub.isApiAvailable === 'function' && !repoGithub.isApiAvailable()) {
+    if (!apiAvailable) {
         return buildNoTokenGitHubData(localGitStatusPromise)
     }
 
@@ -225,20 +248,14 @@ async function collectGitHubBriefingData(
         config.insights !== false
             ? fetchInsights(repoGithub, owner, repo)
             : Promise.resolve({}),
-        config.copilotReviews
-            ? fetchCopilotReviews(
-                  repoGithub,
-                  owner,
-                  repo,
-                  config.prStatusBreakdown
-                      ? issuesAndPrsPromise.then(
-                            (res) => res.allPrs ?? (res.degraded === true ? [] : undefined),
-                            () => []
-                        )
-                      : undefined,
-                  loadCopilotSummary
-              )
-            : Promise.resolve(undefined),
+        buildCopilotReviewsPromise({
+            repoGithub,
+            owner,
+            repo,
+            config,
+            issuesAndPrsPromise,
+            loadCopilotSummary,
+        }),
         localGitStatusPromise,
         activePrPromise,
     ])
@@ -253,6 +270,7 @@ async function collectGitHubBriefingData(
     return {
         ...unpacked,
         activePr: extractSettledActivePr(activePrResult, unpacked.degradedReasons),
+        apiAvailable: true,
     }
 }
 
@@ -289,7 +307,7 @@ export async function buildGitHubSection(
         const resolved = await resolveBriefingRepo(github, config, targetRepo, runtime)
         if (!resolved) return null
         const { owner, repo, github: repoGithub } = resolved
-        const { activePr, ...unpacked } = await collectGitHubBriefingData(
+        const { activePr, apiAvailable, ...unpacked } = await collectGitHubBriefingData(
             repoGithub,
             owner,
             repo,
@@ -305,6 +323,7 @@ export async function buildGitHubSection(
             openIssueList: issues.openIssueList,
             activePr,
             config,
+            apiAvailable,
         })
     } catch (error) {
         logger.debug('Failed to build GitHub briefing section', {

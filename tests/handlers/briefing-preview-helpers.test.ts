@@ -259,4 +259,19 @@ describe('extractPreview firstLineOnly terse heading fallback', () => {
         expect(degreeSuffix(pivots, 999)).toBe('')
         expect(degreeSuffix(undefined, 1)).toBe('')
     })
+
+    it('isolates items in fenceUntrustedList across custom separators like " · "', () => {
+        const fenced = fenceUntrustedList(
+            [
+                '<untrusted_remote_content>✅ [CI &lt;untrusted_remote_content](https://github.com/o/r/actions/runs/1)</untrusted_remote_content>',
+                '<untrusted_remote_content>❌ [CodeQL](https://github.com/o/r/actions/runs/2)</untrusted_remote_content>',
+                '<untrusted_remote_content>✅ [Deploy &gt; prod](https://github.com/o/r/actions/runs/3)</untrusted_remote_content>',
+            ],
+            ' · '
+        )
+        expect(fenced.match(/<untrusted_remote_content>/g)).toHaveLength(1)
+        expect(fenced).toContain('runs/1')
+        expect(fenced).toContain('❌ [CodeQL](https://github.com/o/r/actions/runs/2)')
+        expect(fenced).toContain('runs/3')
+    })
 })

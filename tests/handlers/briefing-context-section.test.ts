@@ -284,13 +284,34 @@ describe('buildTeamContext', () => {
 
     it('skips importance hydration and caps searchEntries fetch limit when briefingImportanceThreshold is 0', () => {
         const calculateImportance = vi.fn().mockReturnValue({ score: 0.9 })
-        const db = createMockDb({ calculateImportance })
+        const getImportanceScoresByIds = vi.fn().mockReturnValue(new Map([[1, 0.9]]))
+        const db = createMockDb({
+            calculateImportance,
+            getImportanceScoresByIds,
+            searchEntries: vi.fn().mockImplementation((_q: string, opts: { tags?: string[]; entryType?: string }) => {
+                if (opts?.tags?.includes('session-summary') || opts?.entryType === 'retrospective') {
+                    return { entries: [] }
+                }
+                return {
+                    entries: [
+                        {
+                            id: 1,
+                            timestamp: '2025-01-15T10:00:00Z',
+                            entryType: 'technical_note',
+                            content: 'Unscored entry verifying threshold <= 0 fast-path',
+                            tags: ['test'],
+                        },
+                    ],
+                }
+            }),
+        })
         const context = { db } as never
         const config = createMockConfig({ briefingImportanceThreshold: 0, entryCount: 3, summaryCount: 1 })
 
         const result = buildJournalContext(context, config as never, undefined, 'ws')
         expect(result.latestEntries.length).toBeGreaterThan(0)
         expect(calculateImportance).not.toHaveBeenCalled()
+        expect(getImportanceScoresByIds).not.toHaveBeenCalled()
         expect(db.searchEntries).toHaveBeenCalledWith(
             '',
             expect.objectContaining({ limit: 10, sortBy: 'timestamp' })

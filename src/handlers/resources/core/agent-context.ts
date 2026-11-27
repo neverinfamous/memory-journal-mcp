@@ -46,15 +46,13 @@ function formatDefaultAgentContext(
     uri: string,
     context: ResourceContext,
     config: ResourceContext['briefingConfig'],
-    fallbackRegistry: ReturnType<typeof loadProjectRegistryFromConfig>,
     runtime: ResourceContext['runtime'],
     pinSession: boolean
 ): ResourceResult {
     const defaultProjNum =
-        fallbackRegistry?.['default']?.project_number ??
-        (config?.defaultWorkspaceId?.trim().toLowerCase() === 'default'
+        config?.defaultWorkspaceId?.trim().toLowerCase() === 'default'
             ? config.defaultProjectNumber
-            : undefined)
+            : undefined
     if (pinSession) {
         setActiveSessionProject(
             'default',
@@ -93,7 +91,14 @@ function resolveExplicitTarget(
         numericRepo !== undefined ? uniqueWorkspaceForProject(numericRepo, registry) : undefined
     const matched = exactRepo ?? numericWorkspace
     if (matched !== undefined) {
-        return { workspaceId: matched, projectNumber: registry?.[matched]?.project_number }
+        const regProjNum = registry?.[matched]?.project_number
+        const projectNumber =
+            regProjNum ??
+            (matched.toLowerCase() === 'default' &&
+            config?.defaultWorkspaceId?.trim().toLowerCase() === 'default'
+                ? config.defaultProjectNumber
+                : undefined)
+        return { workspaceId: matched, projectNumber }
     }
     const configuredDefaultWs = config?.defaultWorkspaceId?.trim()
     if (configuredDefaultWs?.toLowerCase() === trimmed.toLowerCase()) {
@@ -140,7 +145,6 @@ function handleAgentContextResource(uri: string, context: ResourceContext): Reso
             uri,
             context,
             config,
-            fallbackRegistry,
             context?.runtime,
             pinSession
         )
@@ -227,7 +231,10 @@ function buildSessionEntryLines(uri: string, context: ResourceContext, workspace
             return `#${String(e.id)} (${e.entryType})${suffix} ${previewLabelText(e.content)}`
         })
         const isReadonly = context?.filterConfig ? isFilterEffectivelyReadOnly(context.filterConfig) : false
-        const label = isReadonly
+        const linkBlocked =
+            isReadonly ||
+            resolveToolHintName(context?.filterConfig, 'link_entries', 'mj.relationships.linkEntries') === ''
+        const label = linkBlocked
             ? 'Session Entries (newest first)'
             : 'Session Entries (newest first; link targets)'
         return [`${label}: ${JSON.stringify(fenceUntrustedList(items))}`]

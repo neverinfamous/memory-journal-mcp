@@ -916,4 +916,53 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         }
         expect(buildGraphPivots({ db: failingDb } as never, 'test-ws', [], [])).toBeUndefined()
     })
+
+    it('suppresses link targets in agent-context under partial-readonly and preserves defaultProjectNumber when default is registered without project_number', async () => {
+        const { parseToolFilter } = await import('../../src/filtering/tool-filter.js')
+        const partialReadonly = parseToolFilter('readonly,+create_entry')
+        const sessEntryId = db.createEntry({
+            content: 'Session note for partial-readonly check',
+            workspaceId: 'default',
+            sessionId: 'sess-partial-ro',
+        }).id
+
+        const defaultCfg = {
+            ...briefingConfig,
+            defaultWorkspaceId: 'default',
+            defaultProjectNumber: 5,
+            projectRegistry: {
+                default: { path: process.cwd() },
+            },
+        }
+        const agentCtx = String(
+            (
+                await readResource(
+                    'memory://agent-context/default?session_id=sess-partial-ro&pin_session=false',
+                    db,
+                    undefined,
+                    partialReadonly,
+                    undefined,
+                    undefined,
+                    defaultCfg,
+                    runtime
+                )
+            ).data
+        )
+        expect(agentCtx).toContain('Project Number: 5')
+        expect(agentCtx).toContain(`#${String(sessEntryId)}`)
+        expect(agentCtx).toContain('Session Entries (newest first):')
+        expect(agentCtx).not.toContain('link targets')
+
+        const { resolveBriefingScope } = await import(
+            '../../src/handlers/resources/core/briefing/scope-resolver.js'
+        )
+        const scope = resolveBriefingScope(
+            { db, runtime } as never,
+            defaultCfg as never,
+            'default',
+            { pinSession: false }
+        )
+        expect(scope.activeWorkspaceId).toBe('default')
+        expect(scope.activeProjectNumber).toBe(5)
+    })
 })

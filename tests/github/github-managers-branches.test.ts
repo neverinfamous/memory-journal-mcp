@@ -755,6 +755,58 @@ describe('RepositoryManager — branch coverage', () => {
             await expect(repo.getWorkflowRuns('o', 'r')).rejects.toThrow()
         })
     })
+
+    describe('getLocalGitStatus — dirtyPaths extraction', () => {
+        it('deduplicates tracked changes, includes renamed from+to, normalizes paths, and caps at 20', async () => {
+            const extraModified = Array.from({ length: 22 }, (_, i) => `src/file-${String(i)}.ts`)
+            client.git = {
+                status: vi.fn().mockResolvedValue({
+                    modified: ['.\\src\\auth.ts', ...extraModified],
+                    staged: ['src/auth.ts'],
+                    created: ['src/new.ts'],
+                    deleted: [],
+                    renamed: [{ from: 'src\\old-name.ts', to: 'src/new-name.ts' }],
+                    conflicted: [],
+                    not_added: ['untracked.tmp'],
+                    current: 'main',
+                    ahead: 1,
+                    behind: 0,
+                    isClean: () => false,
+                }),
+                log: vi.fn(),
+            } as never
+
+            const result = await repo.getLocalGitStatus({ includeResolvedIssues: false })
+            expect(result.isClean).toBe(false)
+            expect(result.modified).toBe(25)
+            expect(result.untracked).toBe(1)
+            expect(result.dirtyPaths).toBeDefined()
+            expect(result.dirtyPaths).toHaveLength(20)
+            expect(result.dirtyPaths![0]).toBe('src/auth.ts')
+            expect(client.git.log).not.toHaveBeenCalled()
+
+            // Verify renamed from+to both appear when under the 20-path cap
+            client.git = {
+                status: vi.fn().mockResolvedValue({
+                    modified: ['.\\src\\a.ts'],
+                    staged: ['src/a.ts'],
+                    created: [],
+                    deleted: [],
+                    renamed: [{ from: 'src\\old.ts', to: './src/new.ts' }],
+                    conflicted: [],
+                    not_added: [],
+                    current: 'main',
+                    ahead: 0,
+                    behind: 0,
+                    isClean: () => false,
+                }),
+                log: vi.fn(),
+            } as never
+            const renamedRes = await repo.getLocalGitStatus({ includeResolvedIssues: false })
+            expect(renamedRes.modified).toBe(2)
+            expect(renamedRes.dirtyPaths).toEqual(['src/a.ts', 'src/new.ts', 'src/old.ts'])
+        })
+    })
 })
 
 // ============================================================================

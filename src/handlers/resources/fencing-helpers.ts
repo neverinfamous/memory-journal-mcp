@@ -65,14 +65,28 @@ export const UNTRUSTED_LIST_SEPARATOR = ' ¦ '
 
 /**
  * Join list items (which may already carry their own inline fences) under ONE inline fence.
- * [INVARIANT] `markUntrustedContentInline` strips every nested literal/encoded wrapper and
- * re-escapes `& < >`, so per-item escaping is preserved while saving ~53 chars per extra item.
+ * [INVARIANT] Each item is independently sanitized via `markUntrustedContentInline` and
+ * unwrapped before joining, preventing custom separators (such as `' · '`) from allowing
+ * cross-item nested-tag stripping or URL grafting while saving ~53 chars per extra item.
  */
 export function fenceUntrustedList(items: readonly string[], separator = UNTRUSTED_LIST_SEPARATOR): string {
-    const nonEmpty = items.filter((item) => item.trim() !== '')
-    if (nonEmpty.length === 0) return ''
-    const fenced = markUntrustedContentInline(nonEmpty.join(separator))
-    return fenced === '<untrusted_remote_content></untrusted_remote_content>' ? '' : fenced
+    const sanitized: string[] = []
+    for (const item of items) {
+        if (item.trim() === '') continue
+        const fencedItem = markUntrustedContentInline(item)
+        const match = INLINE_UNTRUSTED_RE.exec(fencedItem)
+        const inner = match?.[1] ?? ''
+        if (inner.trim() !== '') {
+            sanitized.push(inner)
+        }
+    }
+    if (sanitized.length === 0) return ''
+    const safeSep = separator
+        .replace(/[\r\n\u2028\u2029]+/g, ' ')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+    return `<untrusted_remote_content>${sanitized.join(safeSep)}</untrusted_remote_content>`
 }
 
 /** Extract base URI without query parameters or fragments for matching. */

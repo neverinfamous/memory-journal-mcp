@@ -97,6 +97,7 @@ function resolveDefaultBriefingScope(
 
 function resolveRegisteredBriefingScope(
     context: ResourceContext,
+    config: typeof DEFAULT_BRIEFING_CONFIG,
     registry: ReturnType<typeof loadProjectRegistryFromConfig>,
     hasRegistry: boolean,
     resolvedRepo: string,
@@ -105,7 +106,12 @@ function resolveRegisteredBriefingScope(
     const registryEntry = registry?.[resolvedRepo]
     const repoPath = registryEntry?.path
     const hasRepoPath = repoPath !== undefined && repoPath.trim() !== ''
-    const activeProjectNumber = registryEntry?.project_number
+    const activeProjectNumber =
+        registryEntry?.project_number ??
+        (resolvedRepo.toLowerCase() === 'default' &&
+        config.defaultWorkspaceId?.trim().toLowerCase() === 'default'
+            ? config.defaultProjectNumber
+            : undefined)
     if (registryEntry && pinSession) {
         setActiveSessionProject(resolvedRepo, activeProjectNumber ?? null, context.runtime)
     }
@@ -126,69 +132,34 @@ function resolveNamedDefaultBriefingScope(
     hasRegistry: boolean,
     pinSession: boolean
 ): BriefingScopeResolution {
-    const defaultEntry = registry?.['default']
-    const registeredDefault =
-        defaultEntry?.project_number ??
-        (config.defaultWorkspaceId?.trim().toLowerCase() === 'default'
+    const configuredDefault =
+        config.defaultWorkspaceId?.trim().toLowerCase() === 'default'
             ? config.defaultProjectNumber
-            : undefined)
-    const defaultPath = defaultEntry?.path
-    const hasDefaultPath = defaultPath !== undefined && defaultPath.trim() !== ''
+            : undefined
     if (pinSession) {
-        setActiveSessionProject('default', registeredDefault ?? null, context.runtime)
+        setActiveSessionProject('default', configuredDefault ?? null, context.runtime)
     }
     return {
         registry,
         hasRegistry,
         activeWorkspaceId: 'default',
-        activeProjectNumber: registeredDefault,
-        activeRepoPath: hasDefaultPath ? defaultPath : undefined,
-        activeGithub: hasDefaultPath ? getGitHubIntegration(defaultPath, context.runtime) : undefined,
+        activeProjectNumber: configuredDefault,
+        activeRepoPath: undefined,
+        activeGithub: undefined,
     }
 }
 
-function resolveExplicitBriefingTarget(
+function resolveUnregisteredExplicitTarget(
     context: ResourceContext,
     config: typeof DEFAULT_BRIEFING_CONFIG,
     registry: ReturnType<typeof loadProjectRegistryFromConfig>,
     hasRegistry: boolean,
-    targetRepo: string,
-    options?: { pinSession?: boolean }
+    trimmed: string,
+    pinSession: boolean
 ): BriefingScopeResolution {
-    const trimmed = targetRepo.trim()
-    if (trimmed === '*') {
-        throw new ProtocolError(
-            ProtocolErrorCode.InvalidParams,
-            "Wildcard '*' is not supported for memory://briefing/{+repo}. Specify a concrete repository name."
-        )
-    }
-    const numericTarget = /^#?(\d+)$/.exec(trimmed)
-    const parsedTarget =
-        numericTarget?.[1] !== undefined ? parseCanonicalPositiveInt(numericTarget[1]) : undefined
-    const numericWorkspace =
-        parsedTarget !== undefined ? uniqueWorkspaceForProject(parsedTarget, registry) : undefined
-    const resolvedRepo = exactRegistryKey(trimmed, registry) ?? numericWorkspace
-    if (resolvedRepo !== undefined) {
-        return resolveRegisteredBriefingScope(
-            context,
-            registry,
-            hasRegistry,
-            resolvedRepo,
-            options?.pinSession !== false
-        )
-    }
-    if (trimmed.toLowerCase() === 'default') {
-        return resolveNamedDefaultBriefingScope(
-            context,
-            config,
-            registry,
-            hasRegistry,
-            options?.pinSession !== false
-        )
-    }
     const configuredDefaultWs = config.defaultWorkspaceId?.trim()
     if (configuredDefaultWs?.toLowerCase() === trimmed.toLowerCase()) {
-        if (options?.pinSession !== false) {
+        if (pinSession) {
             setActiveSessionProject(
                 configuredDefaultWs,
                 config.defaultProjectNumber ?? null,
@@ -215,7 +186,7 @@ function resolveExplicitBriefingTarget(
             unresolvedRepo: trimmed,
         }
     }
-    if (options?.pinSession !== false) {
+    if (pinSession) {
         setActiveSessionProject(trimmed, null, context.runtime)
     }
     return {
@@ -226,6 +197,57 @@ function resolveExplicitBriefingTarget(
         activeRepoPath: undefined,
         activeGithub: undefined,
     }
+}
+
+function resolveExplicitBriefingTarget(
+    context: ResourceContext,
+    config: typeof DEFAULT_BRIEFING_CONFIG,
+    registry: ReturnType<typeof loadProjectRegistryFromConfig>,
+    hasRegistry: boolean,
+    targetRepo: string,
+    options?: { pinSession?: boolean }
+): BriefingScopeResolution {
+    const trimmed = targetRepo.trim()
+    if (trimmed === '*') {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            "Wildcard '*' is not supported for memory://briefing/{+repo}. Specify a concrete repository name."
+        )
+    }
+    const pinSession = options?.pinSession !== false
+    const numericTarget = /^#?(\d+)$/.exec(trimmed)
+    const parsedTarget =
+        numericTarget?.[1] !== undefined ? parseCanonicalPositiveInt(numericTarget[1]) : undefined
+    const numericWorkspace =
+        parsedTarget !== undefined ? uniqueWorkspaceForProject(parsedTarget, registry) : undefined
+    const resolvedRepo = exactRegistryKey(trimmed, registry) ?? numericWorkspace
+    if (resolvedRepo !== undefined) {
+        return resolveRegisteredBriefingScope(
+            context,
+            config,
+            registry,
+            hasRegistry,
+            resolvedRepo,
+            pinSession
+        )
+    }
+    if (trimmed.toLowerCase() === 'default') {
+        return resolveNamedDefaultBriefingScope(
+            context,
+            config,
+            registry,
+            hasRegistry,
+            pinSession
+        )
+    }
+    return resolveUnregisteredExplicitTarget(
+        context,
+        config,
+        registry,
+        hasRegistry,
+        trimmed,
+        pinSession
+    )
 }
 
 export function resolveBriefingScope(

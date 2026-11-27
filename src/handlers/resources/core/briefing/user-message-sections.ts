@@ -404,7 +404,9 @@ export function buildFlagsAlert(opts: BriefingUserMessageOptions): string {
     } else if (graphSummary?.orphanRatio !== undefined && graphSummary.orphanRatio > 0.2) {
         const orphanPct = Math.round(graphSummary.orphanRatio * 100)
         const actionHint =
-            opts.isReadonly === true ? '' : ' Consider running `optimize-journal`.'
+            opts.isReadonly === true || opts.toolHints?.link === ''
+                ? ''
+                : ' Consider running `optimize-journal`.'
         flagsAlert += `⚠️ **Journal Health:** ${orphanPct}% of entries are orphaned (0 relationships).${actionHint}\n\n`
     }
     if (opts.deprecationWarnings && opts.deprecationWarnings.length > 0) {

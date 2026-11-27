@@ -163,7 +163,7 @@ Commit history mining, release tracking, and commit analytics using vendored `li
 | Tool                      | Description                                                                                                                               |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | `get_commit_history`      | Fetch repository commit history (or pass `uncommitted: true` for working-tree status/diffstat).                                            |
-| `search_commits`          | Search commit messages or authors within the repository.                                                                                  |
+| `search_commits`          | Search commit messages within the repository (`git log --grep`).                                                                          |
 | `get_release_info`        | Retrieve information about a specific release tag, including commit count and timestamp.                                                   |
 | `get_unreleased_commits`  | Track commits that have been merged since the last release tag.                                                                            |
 | `analyze_commit_patterns` | Analyze commit history to identify frequent contributors and frequently modified files.                                                    |
@@ -201,7 +201,7 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 
 | Tool                        | Description                                                                                            |
 | --------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `team_search`               | Search team entries. Use `mode` (`auto`, `fts`, `semantic`, `hybrid`) to control strategy. Supports `sort_by` (timestamp or importance), cursor pagination, `include_facets`, `include_highlights`, hybrid search weights, `fuzzy_match` (typo tolerance), and `auto_correct`. |
+| `team_search`               | Search team entries using FTS5 full-text search or tag filtering (semantic search uses `team_semantic_search`). Supports `sort_by` (`timestamp`, `importance`, or `blended`), cursor pagination, `include_archived`, `fuzzy_match` (typo tolerance), and `auto_correct`. |
 | `team_search_by_date_range` | Search team entries within a date range with optional filters, `sort_by` (timestamp or importance), and cursor pagination. |
 | `team_list_deleted_entries` | List recently soft-deleted team entries that can be restored. Requires TEAM_DB_PATH. |
 

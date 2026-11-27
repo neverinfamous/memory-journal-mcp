@@ -270,11 +270,20 @@ export function assembleBriefingGitHub(input: {
     openIssueList: IssuesAndPrs['openIssueList']
     activePr: BriefingGitHub['activePr']
     config: BriefingConfig
+    apiAvailable?: boolean | undefined
 }): BriefingGitHub {
     const { unpacked } = input
     const { openPRs, openPrList, allPrs } = unpacked.issuesAndPrs
     const prSummarySource = allPrs ?? openPrList
     const degraded = unpacked.degradedReasons.length > 0
+    const noToken = input.apiAvailable === false
+    const ciSuppressed =
+        noToken ||
+        unpacked.ciStatus.ciSuppressed === true ||
+        (input.config.workflowCount <= 0 && !input.config.workflowStatusBreakdown)
+    const issuesSuppressed = noToken || input.config.issueCount <= 0
+    const prsSuppressed =
+        noToken || (input.config.prCount <= 0 && !input.config.prStatusBreakdown)
     return {
         repo: `${input.owner}/${input.repo}`,
         branch: input.branch,
@@ -288,11 +297,9 @@ export function assembleBriefingGitHub(input: {
         insights: unpacked.insights,
         openIssueList: input.openIssueList,
         openPrList,
-        ...(unpacked.ciStatus.ciSuppressed === true ? { ciSuppressed: true } : {}),
-        ...(input.config.issueCount <= 0 ? { issuesSuppressed: true } : {}),
-        ...(input.config.prCount <= 0 && !input.config.prStatusBreakdown
-            ? { prsSuppressed: true }
-            : {}),
+        ...(ciSuppressed ? { ciSuppressed: true } : {}),
+        ...(issuesSuppressed ? { issuesSuppressed: true } : {}),
+        ...(prsSuppressed ? { prsSuppressed: true } : {}),
         ...(input.activePr !== undefined ? { activePr: input.activePr } : {}),
         ...(input.config.prStatusBreakdown && prSummarySource !== undefined
             ? { prStatusSummary: summarizePrStates(prSummarySource, openPRs) }

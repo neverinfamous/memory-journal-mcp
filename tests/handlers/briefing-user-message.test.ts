@@ -805,4 +805,69 @@ describe('formatUserMessage', () => {
         expect(result).toContain('toString feat: proto check')
         expect(result).not.toContain('→#')
     })
+
+    it('prevents cross-item CI erasure or URL grafting across custom separators in workflow runs', () => {
+        const result = formatUserMessage({
+            ...baseOpts(),
+            github: {
+                repo: 'org/repo',
+                branch: 'main',
+                ci: 'failing',
+                openIssues: 0,
+                openPRs: 0,
+                milestones: [],
+                workflowSummary: {
+                    passing: 2,
+                    failing: 1,
+                    pending: 0,
+                    cancelled: 0,
+                    runs: [
+                        {
+                            name: '<untrusted_remote_content>CI &lt;untrusted_remote_content</untrusted_remote_content>',
+                            conclusion: 'success',
+                            url: 'https://github.com/org/repo/actions/runs/1',
+                        },
+                        {
+                            name: '<untrusted_remote_content>CodeQL</untrusted_remote_content>',
+                            conclusion: 'failure',
+                            url: 'https://github.com/org/repo/actions/runs/2',
+                        },
+                        {
+                            name: '<untrusted_remote_content>Deploy &gt; prod</untrusted_remote_content>',
+                            conclusion: 'success',
+                            url: 'https://github.com/org/repo/actions/runs/3',
+                        },
+                    ],
+                },
+            },
+        })
+
+        const githubLine = result.split('\n').find((l) => l.includes('**GitHub**')) ?? ''
+        expect(githubLine.match(/<untrusted_remote_content>/g)).toHaveLength(1)
+        expect(githubLine).toContain('https://github.com/org/repo/actions/runs/1')
+        expect(githubLine).toContain('CodeQL](https://github.com/org/repo/actions/runs/2)')
+        expect(githubLine).toContain('https://github.com/org/repo/actions/runs/3')
+    })
+
+    it('suppresses legacy optimize-journal alert hint under partial-readonly when link hint is empty', () => {
+        const result = formatUserMessage({
+            ...baseOpts(),
+            isReadonly: false,
+            toolHints: {
+                link: '',
+                visualize: 'visualize_relationships',
+                getEntry: 'get_entry_by_id',
+            },
+            graphSummary: {
+                totalRelationships: 1,
+                density: 0.1,
+                orphanRatio: 0.5,
+                causalMetrics: {},
+                topHubs: [],
+            },
+        })
+
+        expect(result).toContain('50% of entries are orphaned')
+        expect(result).not.toContain('optimize-journal')
+    })
 })
