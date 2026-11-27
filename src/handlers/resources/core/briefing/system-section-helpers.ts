@@ -66,7 +66,8 @@ export function parseGitCommitLines(out: string, commitCount: number): GitHistor
         const hash = fenceNonCanonicalRefOrKey((parts[0] ?? '').trim())
         const lastPart = (parts[parts.length - 1] ?? '').trim()
         const hasTrailingDate =
-            parts.length >= 3 && /(?:ago|\d{4}-\d{2}-\d{2})$/i.test(lastPart)
+            parts.length >= 3 &&
+            /^(?:\d+\s+\w+\s+ago|\d{4}-\d{2}-\d{2}(?:[T ][\d:.+Z-]+)?)$/i.test(lastPart)
         const subject = hasTrailingDate
             ? parts.slice(1, -1).join('|').trim()
             : parts.slice(1).join('|').trim()

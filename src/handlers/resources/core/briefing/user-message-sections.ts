@@ -61,7 +61,7 @@ const SAFE_GITHUB_URL_RE = /^https:\/\/github\.com\/[^\s()<>[\]|\\'"\p{Cc}]+$/u
 const relativeAge = (isoTimestamp: string): string | null => {
     try {
         const diffMs = Date.now() - new Date(isoTimestamp).getTime()
-        if (diffMs < 0) return null
+        if (!Number.isFinite(diffMs) || diffMs < 0) return null
         const minutes = Math.floor(diffMs / 60_000)
         if (minutes < 60) return `${String(minutes)}m ago`
         const hours = Math.floor(minutes / 60)
@@ -357,7 +357,10 @@ export function buildGitHistoryLines(opts: BriefingUserMessageOptions): string[]
 }
 
 function hasConventionalTypePrefix(message: string, type: string): boolean {
-    const lower = message.trimStart().toLowerCase()
+    const lower = message
+        .trimStart()
+        .replace(/^<untrusted_remote_content>\s*/i, '')
+        .toLowerCase()
     const t = type.toLowerCase()
     return lower.startsWith(`${t}(`) || lower.startsWith(`${t}:`) || lower.startsWith(`${t}!:`)
 }

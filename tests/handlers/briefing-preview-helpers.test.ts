@@ -214,13 +214,17 @@ describe('extractPreview firstLineOnly terse heading fallback', () => {
         expect(out).toBe('Performance')
     })
 
-    it('drops unclosed trailing inline backticks when clipping previews', () => {
+    it('drops unclosed trailing inline backticks (single and double) and preserves valid double-backtick spans', () => {
         const out = extractPreview(
             'Updated `very_long_function_name_that_exceeds_clip_limit` in briefing',
             30
         )
         expect((out.match(/`/g) ?? []).length % 2).toBe(0)
         expect(out.endsWith('…')).toBe(true)
+
+        expect(extractPreview('Short `unclosed', 80)).toBe('Short')
+        expect(extractPreview('Use ``a ` b`` cleanly', 80)).toBe('Use ``a ` b`` cleanly')
+        expect(extractPreview('Prefix ``unclosed double span', 80)).toBe('Prefix')
     })
 
     it('joins terse multi-word headings (<20 chars) with line 2 in firstLineOnly mode', () => {

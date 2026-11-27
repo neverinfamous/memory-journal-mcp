@@ -445,20 +445,36 @@ describe('formatUserMessage', () => {
         expect(result).toContain('Dirty (3M, 2U)')
     })
 
-    it('omits redundant [type] badge when commit message already starts with conventional prefix', () => {
+    it('omits redundant [type] badge for raw and fenced conventional commits and ignores malformed ciUpdatedAt', () => {
         const result = formatUserMessage({
             ...baseOpts(),
+            github: {
+                repo: 'neverinfamous/memory-journal-mcp',
+                branch: 'main',
+                ci: 'passing',
+                ciUpdatedAt: 'not-a-valid-date',
+                openIssues: 0,
+                openPRs: 0,
+                milestones: [],
+            },
             gitHistory: {
                 commits: [
                     { hash: 'abc12345', type: 'fix', message: 'fix(briefing): tighten bound' },
+                    {
+                        hash: 'f0012345',
+                        type: 'feat',
+                        message: '<untrusted_remote_content>feat(briefing): fenced commit</untrusted_remote_content>',
+                    },
                     { hash: 'def67890', type: 'feat', message: 'Add new feature without prefix' },
                 ],
             },
         })
 
         expect(result).toContain('abc12345 fix(briefing): tighten bound')
+        expect(result).toContain('f0012345 feat(briefing): fenced commit')
         expect(result).not.toContain('[fix]')
         expect(result).toContain('def67890 [feat] Add new feature without prefix')
+        expect(result).not.toContain('NaN')
     })
 
     it('should omit git history when not provided', () => {

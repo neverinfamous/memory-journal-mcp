@@ -194,19 +194,33 @@ function joinPreviewLines(lines: readonly string[]): string {
 
 /** Drop an unclosed trailing inline backtick span so GFM table cells never bleed across ` ¦ `. */
 function balanceTrailingBackticks(text: string): string {
-    let ticks = 0
-    for (let i = 0; i < text.length; i++) {
-        if (text.charCodeAt(i) === 96) ticks++
+    let openRunLen = 0
+    let openIndex = -1
+    let i = 0
+    while (i < text.length) {
+        if (text.charCodeAt(i) !== 96) {
+            i++
+            continue
+        }
+        const start = i
+        while (i < text.length && text.charCodeAt(i) === 96) i++
+        const runLen = i - start
+        if (openRunLen === 0) {
+            openRunLen = runLen
+            openIndex = start
+        } else if (runLen === openRunLen) {
+            openRunLen = 0
+            openIndex = -1
+        }
     }
-    if (ticks % 2 === 0) return text
-    const lastTick = text.lastIndexOf('`')
-    const trimmed = lastTick > 0 ? text.slice(0, lastTick).trimEnd() : ''
+    if (openRunLen === 0) return text
+    const trimmed = openIndex > 0 ? text.slice(0, openIndex).trimEnd() : ''
     return trimmed.length > 0 ? trimmed : text.replace(/`/g, '')
 }
 
 /** Clip to `length`, preferring a sentence boundary, then a word boundary. */
 export function clipPreview(text: string, length: number): string {
-    if (text.length <= length) return text
+    if (text.length <= length) return balanceTrailingBackticks(text)
     // [INVARIANT] Probe one char past the cut so `commit.ts` is not mistaken for a sentence end.
     const probe = text.slice(0, length + 1)
     const sentence = findSentenceBoundary(probe, Math.floor(length * 0.4) + 1)

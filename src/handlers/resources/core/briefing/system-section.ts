@@ -170,6 +170,7 @@ export function parseLastReleaseAge(content: string): number | null {
     if (!match?.[1]) return null
     const releaseDate = new Date(match[1] + 'T00:00:00Z')
     const elapsed = Date.now() - releaseDate.getTime()
+    if (!Number.isFinite(elapsed)) return null
     return Math.max(0, Math.floor(elapsed / 86_400_000))
 }
 

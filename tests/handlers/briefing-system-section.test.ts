@@ -8,6 +8,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import {
     parseTestHealth,
+    parseLastReleaseAge,
     buildBriefingSystemSummary,
     parseGitCommitLines,
 } from '../../src/handlers/resources/core/briefing/system-section.js'
@@ -148,7 +149,7 @@ describe('buildBriefingSystemSummary', () => {
     it('parseGitCommitLines caps commit subjects at word boundaries and supports 2-part and 3-part formats', () => {
         const longSubject = `feat: ${'word '.repeat(35)}end`
         const summary = parseGitCommitLines(
-            `abcdef12|${longSubject}|2026-11-22\n12345678|fix: small | pipe subject`,
+            `abcdef12|${longSubject}|2026-11-22\n12345678|fix: small | pipe subject since 2026-04-01`,
             5
         )
         expect(summary.commits).toHaveLength(2)
@@ -156,6 +157,10 @@ describe('buildBriefingSystemSummary', () => {
         expect(summary.commits[0]?.message.length).toBeLessThanOrEqual(180)
         expect(summary.commits[0]?.message).toContain('word…')
         expect(summary.commits[1]?.hash).toBe('12345678')
-        expect(summary.commits[1]?.message).toContain('fix: small | pipe subject')
+        expect(summary.commits[1]?.message).toContain('fix: small | pipe subject since 2026-04-01')
+    })
+
+    it('parseLastReleaseAge returns null on out-of-range calendar dates instead of NaN', () => {
+        expect(parseLastReleaseAge('## [1.0.0] - 2026-13-45\n- invalid')).toBeNull()
     })
 })
