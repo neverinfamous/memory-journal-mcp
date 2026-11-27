@@ -2963,4 +2963,130 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         expect(topLevelTestDbConflict.success).toBe(false)
         expect(topLevelTestDbConflict.code).toBe('VALIDATION_ERROR')
     })
+
+    it('enforces Pass 20 shared-board workflow ambiguity, registered Default resourceWorkspace & keyword precedence, plan-review lowercase default, #N stripping, and full normalized dryRun/useTestDb parity', async () => {
+        const { getPrompt } = await import('../../src/handlers/prompts/index.js')
+        const { requirePositiveIntOrPlaceholder } = await import('../../src/handlers/prompts/github-commander.js')
+        const { resourceWorkspace } = await import('../../src/handlers/resources/shared.js')
+        const { resolveProjectContext, setActiveSessionProject } = await import(
+            '../../src/utils/workspace-resolver.js'
+        )
+        const { cleanSdkMetadataKeys } = await import('../../src/codemode/normalizers/generic-field-aliases.js')
+        const { getCodeModeTools } = await import('../../src/handlers/tools/codemode/index.js')
+        const { ValidationError } = await import('../../src/types/errors.js')
+
+        // 1. Workflow prompts reject ambiguous shared project_number when workspace_id is omitted
+        const sharedDefReg = {
+            Default: { path: path.join(os.tmpdir(), 'p20-def'), project_number: 5 },
+            backend: { path: path.join(os.tmpdir(), 'p20-be'), project_number: 5 },
+        }
+        await expect(
+            getPrompt(
+                'session-summary',
+                { project_number: '5' },
+                db,
+                undefined,
+                undefined,
+                { ...briefingConfig, defaultWorkspaceId: undefined, defaultProjectNumber: undefined, projectRegistry: sharedDefReg },
+                new ServerRuntime()
+            )
+        ).rejects.toThrow(ValidationError)
+
+        // 2. resourceWorkspace honors registered defaultWorkspaceId: 'Default' ahead of sticky session
+        const rtOther = new ServerRuntime()
+        setActiveSessionProject('other', 9, rtOther)
+        const regDefAndOther = {
+            Default: { path: path.join(os.tmpdir(), 'p20-d'), project_number: 7 },
+            other: { path: path.join(os.tmpdir(), 'p20-o'), project_number: 9 },
+        }
+        expect(
+            resourceWorkspace({
+                briefingConfig: { defaultWorkspaceId: 'Default', projectRegistry: regDefAndOther },
+                runtime: rtOther,
+            })
+        ).toBe('Default')
+
+        // 3. resolveFallbackContext protects registered defaultWorkspaceId: 'Default' from prose keyword hijacking
+        const kwReg = {
+            Default: { path: path.join(os.tmpdir(), 'p20-kd'), project_number: 7 },
+            'mysql-mcp': { path: path.join(os.tmpdir(), 'p20-km'), project_number: 9 },
+        }
+        expect(
+            resolveProjectContext(
+                { content: 'mysql query tuning' },
+                { defaultWorkspaceId: 'Default', projectRegistry: kwReg, runtime: null }
+            )
+        ).toEqual({ workspaceId: 'Default', projectNumber: 7 })
+
+        // 4. adversarial-plan-review preserves registered lowercase 'default' project_number
+        const lowerDefReg = { default: { path: path.join(os.tmpdir(), 'p20-ld'), project_number: 42 } }
+        db.createEntry({
+            content: 'caching redesign prior plan for registered lowercase default',
+            entryType: 'planning',
+            tags: ['adversarial-planner'],
+            workspaceId: 'default',
+            projectNumber: 42,
+        })
+        const planPrompt = await getPrompt(
+            'adversarial-plan-review',
+            { topic: 'caching redesign' },
+            db,
+            undefined,
+            undefined,
+            { ...briefingConfig, defaultWorkspaceId: 'default', defaultProjectNumber: undefined, projectRegistry: lowerDefReg },
+            new ServerRuntime()
+        )
+        expect(planPrompt.messages[0]?.content.text).toContain('caching redesign prior plan for registered lowercase default')
+        const explicitPlanPrompt = await getPrompt(
+            'adversarial-plan-review',
+            { topic: 'caching redesign', workspace_id: 'default' },
+            db,
+            undefined,
+            undefined,
+            { ...briefingConfig, defaultWorkspaceId: 'default', defaultProjectNumber: undefined, projectRegistry: lowerDefReg },
+            new ServerRuntime()
+        )
+        expect(explicitPlanPrompt.messages[0]?.content.text).toContain('project_number: 42')
+
+        // 5. requirePositiveIntOrPlaceholder strips leading '#' so URIs & JS stay valid
+        expect(requirePositiveIntOrPlaceholder('#5', '{project_number}', 'project_number')).toBe('5')
+
+        // 6. spillConflictingBooleanAlias preserves conflict even when both primary and secondary hold !val
+        const saturatedDry: Record<string, unknown> = { dry_run: false, dryRun: false, _dry_run: true }
+        cleanSdkMetadataKeys(saturatedDry)
+        expect(saturatedDry['dry_run']).toBe(false)
+        expect(saturatedDry['dryRun']).toBe(true)
+
+        const saturatedTestDb: Record<string, unknown> = { use_test_db: false, useTestDb: false, _use_test_db: true }
+        cleanSdkMetadataKeys(saturatedTestDb)
+        expect(saturatedTestDb['use_test_db']).toBe(false)
+        expect(saturatedTestDb['useTestDb']).toBe(true)
+
+        // 7. Top-level non-canonical dry__run: true & two-arg nested DryRun conflict fail closed
+        const [execTool] = getCodeModeTools({
+            db,
+            config: { codemodeEnabled: true, agentHealing: false },
+        })
+        const nonCanonDry = (await execTool?.handler({
+            workspace_id: 'pass20-dry',
+            dry__run: true,
+            code: 'return await mj.core.createEntry({ content: "dry" });',
+        })) as { success?: boolean; simulated?: boolean }
+        expect(nonCanonDry.success).toBe(true)
+        expect(nonCanonDry.simulated).toBe(true)
+        expect(
+            db.getRecentEntries(10, undefined, 'timestamp', undefined, false, 'pass20-dry').entries
+        ).toHaveLength(0)
+
+        const [healingExecTool] = getCodeModeTools({
+            db,
+            config: { codemodeEnabled: true },
+        })
+        const twoArgDryNonCanon = (await healingExecTool?.handler({
+            workspace_id: 'pass20-dry',
+            code: 'return await mj.executeCode({ code: "return 1;", DryRun: false }, { DryRun: true });',
+        })) as { result?: { success?: boolean; code?: string } }
+        expect(twoArgDryNonCanon.result?.success).toBe(false)
+        expect(twoArgDryNonCanon.result?.code).toBe('VALIDATION_ERROR')
+    })
 })

@@ -288,7 +288,10 @@ export function resourceWorkspace(context: {
     const canonicalize = (raw: string): string =>
         findCanonicalRegistryKey(raw, registry) ?? raw
     const rawCfgId = cfg?.defaultWorkspaceId?.trim()
-    const configuredDefault = rawCfgId?.toLowerCase() === 'default'
+    const configuredDefault =
+        rawCfgId !== undefined &&
+        findCanonicalRegistryKey(rawCfgId, registry) === undefined &&
+        rawCfgId.toLowerCase() === 'default'
     if (rawCfgId !== undefined && !isForbiddenProjectKey(rawCfgId) && !configuredDefault) {
         return canonicalize(rawCfgId)
     }

@@ -20,7 +20,7 @@ Static operational anchor for `memory-journal-mcp` Code Mode (`mj_execute_code`)
 
 ## 2. Code Mode (`mj_execute_code`) Contract & Graph-First Hybrid Recall
 
-- **Code Mode First:** Prioritize `mj_execute_code` (`mj.*` namespaces) for searches, multi-step queries, and entry creation (`mj.core.createEntry` indexes HNSW vector embeddings and file/symbol `anchors` immediately).
+- **Code Mode First:** Prioritize `mj_execute_code` (`mj.*` namespaces) for searches, multi-step queries, and entry creation (`mj.core.createEntry` indexes `sqlite-vec` (`vec0`) vector embeddings and file/symbol `anchors` immediately).
 - **Top-Level Call Contract:**
   `mj_execute_code({ code, workspace_id, project_number, repo, session_id, context, readonly, dry_run, auto_version, max_result_size, timeout })`
   - **[ALWAYS]** pass explicit **`workspace_id`** (exact repo name) AND **`project_number`** (plus **`repo`** for `mj.git.*` / `mj.github.*` calls) **both** at the top level of `mj_execute_code` **and** on inner `mj.*` mutations — **NEVER** rely on `workspace_id` auto-resolution.

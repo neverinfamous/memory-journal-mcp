@@ -269,11 +269,13 @@ function resolvePriorScopeProject(
     briefingConfig: BriefingConfig | undefined,
     explicitProjectNumber: number | undefined,
     rawTargetOrTopic: string | undefined,
-    placeholder: '{target}' | '{topic}'
+    placeholder: '{target}' | '{topic}',
+    unmatchedTargetDefaultsToDefault: boolean
 ): { priorProjectNumber: number | undefined; isUnregisteredDefault: boolean } {
     const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
     const clean = rawTargetOrTopic?.trim()
     const unmatchedFallback =
+        unmatchedTargetDefaultsToDefault &&
         !hasExplicitTarget &&
         explicitProjectNumber === undefined &&
         priorWorkspace === 'default' &&
@@ -312,7 +314,8 @@ export function buildPlanReviewPriorContextSection(
         briefingConfig,
         explicitProjectNumber,
         rawTopic,
-        '{topic}'
+        '{topic}',
+        false
     )
     const hasTopic =
         rawTopic !== undefined && rawTopic.trim() !== '' && topic !== '{topic}'
@@ -373,7 +376,8 @@ export function buildPriorAuditSection(
         briefingConfig,
         explicitProjectNumber,
         target,
-        '{target}'
+        '{target}',
+        true
     )
     // [INTENT] Tag-only lookup: a text query restricted to the same tag/workspace can only
     // return a subset, so no secondary search is needed (L8).

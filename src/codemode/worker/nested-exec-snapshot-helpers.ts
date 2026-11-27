@@ -13,9 +13,12 @@ const NESTED_OPT_CONFLICT_GROUPS: readonly (readonly string[])[] = [
     ['project_number', 'projectNumber', 'project_id', 'projectId', 'project'],
     ['repo', 'repo_name', 'repoName', 'repository'],
     ['target_workspace_id', 'targetWorkspaceId'],
-    ['readonly', 'read_only', 'readOnly'],
-    ['dry_run', 'dryRun'],
-    ['use_test_db', 'useTestDb'],
+]
+
+const NESTED_NORMALIZED_MODE_FLAGS: readonly [string, string][] = [
+    ['readonly', 'readonly'],
+    ['dryrun', 'dry_run'],
+    ['usetestdb', 'use_test_db'],
 ]
 
 function nestedOptValuesDiffer(a: unknown, b: unknown): boolean {
@@ -37,11 +40,14 @@ function collectDefinedGroupVals(
     return out
 }
 
-function collectNormalizedReadonlyVals(recs: readonly Record<string, unknown>[]): unknown[] {
+function collectNormalizedFlagVals(
+    recs: readonly Record<string, unknown>[],
+    normalizedName: string
+): unknown[] {
     const out: unknown[] = []
     for (const rec of recs) {
         for (const [k, v] of Object.entries(rec)) {
-            if (v !== undefined && k.replace(/_/g, '').toLowerCase() === 'readonly') out.push(v)
+            if (v !== undefined && k.replace(/_/g, '').toLowerCase() === normalizedName) out.push(v)
         }
     }
     return out
@@ -59,9 +65,11 @@ export function mergeNestedArgAndOptions(
             return { error: `Conflicting nested executeCode '${group[0]}' between argument and options.` }
         }
     }
-    const roVals = collectNormalizedReadonlyVals(recs)
-    if (roVals.length > 1 && roVals.some((v) => nestedOptValuesDiffer(v, roVals[0]))) {
-        return { error: "Conflicting nested executeCode 'readonly' between argument and options." }
+    for (const [normName, label] of NESTED_NORMALIZED_MODE_FLAGS) {
+        const flagVals = collectNormalizedFlagVals(recs, normName)
+        if (flagVals.length > 1 && flagVals.some((v) => nestedOptValuesDiffer(v, flagVals[0]))) {
+            return { error: `Conflicting nested executeCode '${label}' between argument and options.` }
+        }
     }
     const merged = createNullProtoRecord(argRec)
     for (const k of Object.keys(optsRec)) {

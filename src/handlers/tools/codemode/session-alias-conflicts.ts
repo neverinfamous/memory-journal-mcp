@@ -62,12 +62,28 @@ export function validateReadonlyAliasConflicts(input: ExecuteCodeInput, rawParam
     }
 }
 
-export function hasReadonlyAliasTrue(input: ExecuteCodeInput, rawParams?: unknown): boolean {
+function hasNormalizedBooleanAliasTrue(
+    input: ExecuteCodeInput,
+    rawParams: unknown,
+    normalizedName: string
+): boolean {
     const hasTrue = (rec: Record<string, unknown>): boolean =>
         Object.entries(rec).some(
-            ([k, v]) => k.replace(/_/g, '').toLowerCase() === 'readonly' && v === true
+            ([k, v]) => k.replace(/_/g, '').toLowerCase() === normalizedName && v === true
         )
     return hasTrue(input) || (isRecord(rawParams) && hasTrue(rawParams))
+}
+
+export function hasReadonlyAliasTrue(input: ExecuteCodeInput, rawParams?: unknown): boolean {
+    return hasNormalizedBooleanAliasTrue(input, rawParams, 'readonly')
+}
+
+export function hasDryRunAliasTrue(input: ExecuteCodeInput, rawParams?: unknown): boolean {
+    return hasNormalizedBooleanAliasTrue(input, rawParams, 'dryrun')
+}
+
+export function hasUseTestDbAliasTrue(input: ExecuteCodeInput, rawParams?: unknown): boolean {
+    return hasNormalizedBooleanAliasTrue(input, rawParams, 'usetestdb')
 }
 
 function validateNormalizedBooleanFlagConflicts(

@@ -1,5 +1,5 @@
 export const CORE_HELP = `# Core Operations
-- **Workspace & Project Isolation**: Always pass explicit \`workspace_id\` and \`project_number\` on writes (read \`memory://briefing/{+repo}\` at session start or \`memory://agent-context/{+repo}\` mid-task). \`mj.core.createEntry\` / \`create_entry\` indexes HNSW vector embeddings and \`anchors\` immediately; set \`share_with_team: true\` on reusable cross-repo patterns.
+- **Workspace & Project Isolation**: Always pass explicit \`workspace_id\` and \`project_number\` on writes (read \`memory://briefing/{+repo}\` at session start or \`memory://agent-context/{+repo}\` mid-task). \`mj.core.createEntry\` / \`create_entry\` indexes \`sqlite-vec\` (\`vec0\`) vector embeddings and \`anchors\` immediately; set \`share_with_team: true\` on reusable cross-repo patterns.
 
 ### Session Summaries
 

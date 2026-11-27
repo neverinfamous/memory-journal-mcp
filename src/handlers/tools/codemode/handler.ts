@@ -28,7 +28,9 @@ import { resolveCodeModeSessionContext } from './secure-dispatcher.js'
 import { validateRawPayloadSize } from './payload-byte-bounds.js'
 import { isFilterEffectivelyReadOnly } from '../../../filtering/tool-filter.js'
 import {
+    hasDryRunAliasTrue,
     hasReadonlyAliasTrue,
+    hasUseTestDbAliasTrue,
     isSynthesizedMutatingCode,
     validateDryRunAliasConflicts,
     validateReadonlyAliasConflicts,
@@ -189,8 +191,8 @@ function resolveCodeModeRunOptions(
         sessionId,
         timeoutMs: input.timeout ?? input.timeout_ms ?? input.timeoutMs,
         readonlyRequested: hasReadonlyAliasTrue(input, rawParams),
-        isDryRun: input.dry_run ?? input.dryRun ?? false,
-        useTestDb: input.use_test_db === true || input.useTestDb === true,
+        isDryRun: hasDryRunAliasTrue(input, rawParams),
+        useTestDb: hasUseTestDbAliasTrue(input, rawParams),
     }
 }
 

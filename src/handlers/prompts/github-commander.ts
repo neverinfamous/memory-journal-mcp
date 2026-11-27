@@ -93,8 +93,9 @@ export function requirePositiveIntOrPlaceholder(
         return placeholder
     }
     const trimmed = raw.trim()
-    if (parseCanonicalPositiveInt(trimmed) !== undefined) {
-        return trimmed
+    const parsed = parseCanonicalPositiveInt(trimmed)
+    if (parsed !== undefined) {
+        return String(parsed)
     }
     throw new ValidationError(`Invalid ${fieldName}: expected a positive integer`)
 }

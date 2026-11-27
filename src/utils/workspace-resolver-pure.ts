@@ -229,7 +229,9 @@ function resolveFallbackContext(
     registry: RegistryMap
 ): ResolvedContext {
     const hasConcreteDefaultWs =
-        configuredDefaultWs !== undefined && configuredDefaultWs.toLowerCase() !== 'default'
+        configuredDefaultWs !== undefined &&
+        (configuredDefaultWs.toLowerCase() !== 'default' ||
+            findCanonicalRegistryKey(configuredDefaultWs, registry) !== undefined)
     if (!hasConcreteDefaultWs && registry !== undefined && input.preferCwdOverKeywords !== true) {
         const matched = matchRegistryByTagsOrContent(input, registry)
         if (matched !== undefined) return matched

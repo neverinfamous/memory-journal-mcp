@@ -74,6 +74,10 @@ function resolveWorkflowPromptScope(
                         `project_number ${String(numericProject)} belongs to "${projectOwners[0] ?? ''}", not "${rawWorkspace}".`
                     )
                 }
+            } else if (projectOwners.length > 1) {
+                throw new ValidationError(
+                    `project_number ${String(numericProject)} is shared by multiple workspaces (${projectOwners.join(', ')}); pass workspace_id explicitly.`
+                )
             }
         }
     }

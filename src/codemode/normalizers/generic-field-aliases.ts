@@ -72,8 +72,14 @@ function spillConflictingBooleanAlias(
         obj[primary] = val
         return
     }
-    if (typeof primaryVal === 'boolean' && primaryVal !== val && obj[secondary] === undefined) {
+    const secondaryVal = obj[secondary]
+    if (typeof primaryVal === 'boolean' && typeof secondaryVal === 'boolean' && primaryVal !== secondaryVal) {
+        return
+    }
+    if (typeof primaryVal === 'boolean' && primaryVal !== val) {
         obj[secondary] = val
+    } else if (typeof secondaryVal === 'boolean' && secondaryVal !== val) {
+        obj[primary] = val
     }
 }
 
