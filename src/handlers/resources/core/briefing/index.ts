@@ -315,8 +315,9 @@ export async function buildBriefingData(
     }
 
     const journalWorkspaceId = activeWorkspaceId || config.defaultWorkspaceId?.trim() || 'default'
+    const hasExplicitTarget = targetRepo !== undefined && targetRepo.trim() !== ''
     const suppressSystemCwd =
-        targetRepo !== undefined ||
+        hasExplicitTarget ||
         (activeWorkspaceId !== undefined &&
             activeWorkspaceId !== '*' &&
             activeRepoPath === undefined &&

@@ -3,30 +3,57 @@ import { ICON_PROMPT } from '../../constants/icons.js'
 import type { InternalPromptDef } from './index.js'
 import type { JournalEntry } from '../../types/index.js'
 import { ValidationError } from '../../types/errors.js'
-import { resourceWorkspace, sliceUntrustedInline, type BriefingConfig } from '../resources/shared.js'
+import {
+    resourceProjectNumber,
+    resourceWorkspace,
+    sliceUntrustedInline,
+    type BriefingConfig,
+} from '../resources/shared.js'
 import { exactRegistryKey, uniqueWorkspaceForProject } from '../../utils/write-scope.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 
 const ISSUE_COMMANDER_WORKFLOWS = new Set(['triage', 'milestone'])
 const PR_COMMANDER_WORKFLOWS = new Set(['summary', 'review', 'dependencies'])
 
-export function resolveFallbackProjectNumber(briefingConfig?: BriefingConfig): string {
-    const num = briefingConfig?.defaultProjectNumber
-    if (num === undefined) return '{project_number}'
+export function resolveFallbackProjectNumber(
+    briefingConfig?: BriefingConfig,
+    runtime?: object | null
+): string {
     const defaultWs = briefingConfig?.defaultWorkspaceId?.trim()
-    if (defaultWs === 'default' || defaultWs === '*') return '{project_number}'
+    const num = briefingConfig?.defaultProjectNumber
     const registry = briefingConfig?.projectRegistry
-    if (registry !== undefined && Object.keys(registry).length > 0) {
-        if (defaultWs !== undefined && defaultWs !== '') {
-            const entry = registry[exactRegistryKey(defaultWs, registry) ?? defaultWs]
-            if (entry?.project_number !== undefined && entry.project_number !== num) {
-                return '{project_number}'
-            }
-        } else if (uniqueWorkspaceForProject(num, registry) === undefined) {
+    const isDefaultConfigured = defaultWs?.toLowerCase() === 'default'
+    if (defaultWs === '*') return '{project_number}'
+    if (defaultWs !== undefined && defaultWs !== '' && !isDefaultConfigured) {
+        const entry =
+            registry !== undefined
+                ? registry[exactRegistryKey(defaultWs, registry) ?? defaultWs]
+                : undefined
+        if (entry?.project_number !== undefined && num !== undefined && entry.project_number !== num) {
             return '{project_number}'
         }
+        const resolved = entry?.project_number ?? num
+        return resolved !== undefined ? String(resolved) : '{project_number}'
     }
-    return String(num)
+    if (!isDefaultConfigured && num !== undefined) {
+        if (registry !== undefined && Object.keys(registry).length > 0) {
+            if (uniqueWorkspaceForProject(num, registry) !== undefined) {
+                return String(num)
+            }
+        } else {
+            return String(num)
+        }
+    }
+    const scopeCtx = {
+        ...(briefingConfig !== undefined ? { briefingConfig } : {}),
+        ...(runtime !== undefined ? { runtime } : {}),
+    }
+    const resolvedWs = resourceWorkspace(scopeCtx)
+    if (resolvedWs.toLowerCase() !== 'default' && resolvedWs !== '*') {
+        const wsProj = resourceProjectNumber(scopeCtx, resolvedWs)
+        if (wsProj !== undefined) return String(wsProj)
+    }
+    return '{project_number}'
 }
 
 function validateWorkflowType(
@@ -98,10 +125,11 @@ function buildIssueCommanderPrompt(): InternalPromptDef {
             _db: IDatabaseAdapter,
             _teamDb?: unknown,
             _github?: unknown,
-            briefingConfig?: BriefingConfig
+            briefingConfig?: BriefingConfig,
+            runtime?: object | null
         ) => {
             const providedProject = args?.['project_number']?.trim()
-            const fallbackProject = resolveFallbackProjectNumber(briefingConfig)
+            const fallbackProject = resolveFallbackProjectNumber(briefingConfig, runtime)
             const projectStr = requirePositiveIntOrPlaceholder(
                 providedProject,
                 fallbackProject,

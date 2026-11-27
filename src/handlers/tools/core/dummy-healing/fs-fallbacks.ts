@@ -256,7 +256,7 @@ export async function handleViewFile(
     const rawArgs = normalizeStrippedArgs(params)
     const targetPath = pickFirstString(rawArgs, [
         'path', 'Path', 'target_file', 'targetFile', 'target', 'Target',
-        'absolute_path', 'AbsolutePath', 'file', 'File', 'filename', 'fileName',
+        'absolute_path', 'AbsolutePath', 'file', 'File', 'filename', 'file_name', 'fileName',
     ])
 
     if (targetPath === undefined || targetPath.trim() === '') {

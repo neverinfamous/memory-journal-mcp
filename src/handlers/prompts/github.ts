@@ -41,9 +41,10 @@ function buildProjectPromptDef(spec: {
             _db: IDatabaseAdapter,
             _teamDb?: IDatabaseAdapter,
             _github?: unknown,
-            briefingConfig?: BriefingConfig
+            briefingConfig?: BriefingConfig,
+            runtime?: object | null
         ) => {
-            const fallbackProject = resolveFallbackProjectNumber(briefingConfig)
+            const fallbackProject = resolveFallbackProjectNumber(briefingConfig, runtime)
             const projectNumber = requirePositiveIntOrPlaceholder(
                 args?.['project_number'],
                 fallbackProject,

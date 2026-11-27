@@ -3,8 +3,12 @@ import { ValidationError } from '../types/errors.js'
 import {
     findCanonicalRegistryKey,
     findWorkspaceByProjectNumber,
+    isForbiddenProjectKey,
     matchRegistryByTagsOrContent,
     findBestMatchingPathEntry,
+    sameWorkspaceScope,
+    uniqueWorkspaceForProject,
+    workspacesForProject,
     type RegistryEntry,
     type ResolutionInput,
     type ResolvedContext,
@@ -58,8 +62,8 @@ export function unclaimedByOtherWorkspace(
     registry: Record<string, RegistryEntry> | undefined
 ): number | undefined {
     if (projectNumber === undefined) return undefined
-    const owner = findWorkspaceByProjectNumber(projectNumber, registry)
-    if (owner !== undefined && owner.toLowerCase() !== workspaceId.toLowerCase()) {
+    const owners = workspacesForProject(projectNumber, registry)
+    if (owners.some((owner) => !sameWorkspaceScope(owner, workspaceId, registry))) {
         return undefined
     }
     return projectNumber
@@ -70,7 +74,29 @@ function parseConfiguredDefaultWs(
 ): string | undefined {
     if (typeof config?.defaultWorkspaceId !== 'string') return undefined
     const trimmed = config.defaultWorkspaceId.trim()
-    return trimmed !== '' && trimmed !== '*' ? trimmed : undefined
+    return trimmed !== '' && trimmed !== '*' && !isForbiddenProjectKey(trimmed)
+        ? trimmed
+        : undefined
+}
+
+function effectiveDefaultOwner(
+    configuredDefaultWs: string | undefined,
+    registry: RegistryMap
+): string {
+    const raw = configuredDefaultWs ?? 'default'
+    return findCanonicalRegistryKey(raw, registry) ?? raw
+}
+
+function resolveOwnedConfigDefaultProject(
+    configuredDefaultWs: string | undefined,
+    config: WorkspaceResolverPureConfig | undefined,
+    targetWs: string,
+    registry: RegistryMap
+): number | undefined {
+    if (config?.defaultProjectNumber === undefined) return undefined
+    const ownerWs = effectiveDefaultOwner(configuredDefaultWs, registry)
+    if (!sameWorkspaceScope(ownerWs, targetWs, registry)) return undefined
+    return unclaimedByOtherWorkspace(config.defaultProjectNumber, targetWs, registry)
 }
 
 function lookupOwnRegistryProject(
@@ -136,15 +162,17 @@ function resolveSessionScope(
     config: WorkspaceResolverPureConfig | undefined,
     registry: RegistryMap
 ): ResolvedContext | undefined {
+    const rawSessionWs = sessionCtx.workspaceId?.trim()
     if (
-        sessionCtx.workspaceId !== undefined &&
-        sessionCtx.workspaceId !== '' &&
-        sessionCtx.workspaceId !== '*'
+        rawSessionWs !== undefined &&
+        rawSessionWs !== '' &&
+        rawSessionWs !== '*' &&
+        !isForbiddenProjectKey(rawSessionWs)
     ) {
         const canonicalSessionWs =
-            findCanonicalRegistryKey(sessionCtx.workspaceId, registry) ?? sessionCtx.workspaceId
+            findCanonicalRegistryKey(rawSessionWs, registry) ?? rawSessionWs
         if (canonicalSessionWs.toLowerCase() === 'default' && sessionCtx.projectNumber !== undefined) {
-            const sessionWorkspace = findWorkspaceByProjectNumber(sessionCtx.projectNumber, registry)
+            const sessionWorkspace = uniqueWorkspaceForProject(sessionCtx.projectNumber, registry)
             if (sessionWorkspace !== undefined) {
                 return { workspaceId: sessionWorkspace, projectNumber: sessionCtx.projectNumber }
             }
@@ -155,22 +183,33 @@ function resolveSessionScope(
             unclaimedByOtherWorkspace(sessionCtx.projectNumber, canonicalSessionWs, registry) ??
             (canonicalSessionWs.toLowerCase() === 'default'
                 ? undefined
-                : unclaimedByOtherWorkspace(config?.defaultProjectNumber, canonicalSessionWs, registry))
+                : resolveOwnedConfigDefaultProject(
+                      configuredDefaultWs,
+                      config,
+                      canonicalSessionWs,
+                      registry
+                  ))
         return { workspaceId: canonicalSessionWs, projectNumber: sessionProject }
     }
     if (sessionCtx.projectNumber !== undefined) {
-        const sessionWorkspace = findWorkspaceByProjectNumber(sessionCtx.projectNumber, registry)
+        const sessionWorkspace = uniqueWorkspaceForProject(sessionCtx.projectNumber, registry)
         if (sessionWorkspace !== undefined) {
             return { workspaceId: sessionWorkspace, projectNumber: sessionCtx.projectNumber }
         }
-        const rawDefaultWs = configuredDefaultWs ?? 'default'
-        const canonicalDefaultWs = findCanonicalRegistryKey(rawDefaultWs, registry) ?? rawDefaultWs
-        const defaultOwnerProj = lookupOwnRegistryProject(registry, canonicalDefaultWs)
-        const fallbackWs =
-            defaultOwnerProj !== undefined && defaultOwnerProj !== sessionCtx.projectNumber
-                ? 'default'
-                : canonicalDefaultWs
-        return { workspaceId: fallbackWs, projectNumber: sessionCtx.projectNumber }
+        const defaultOwner = findCanonicalRegistryKey('default', registry) ?? 'default'
+        if (
+            configuredDefaultWs !== undefined &&
+            !sameWorkspaceScope(configuredDefaultWs, defaultOwner, registry)
+        ) {
+            return undefined
+        }
+        const defaultOwnerProj = lookupOwnRegistryProject(registry, defaultOwner)
+        const canUseDefault =
+            (defaultOwnerProj === undefined || defaultOwnerProj === sessionCtx.projectNumber) &&
+            unclaimedByOtherWorkspace(sessionCtx.projectNumber, defaultOwner, registry) !== undefined
+        return canUseDefault
+            ? { workspaceId: defaultOwner, projectNumber: sessionCtx.projectNumber }
+            : undefined
     }
     return undefined
 }
@@ -188,24 +227,35 @@ function resolveFallbackContext(
         const matched = matchRegistryByTagsOrContent(input, registry)
         if (matched !== undefined) return matched
     }
+    const rawSessionWs = sessionCtx.workspaceId?.trim()
     const sessionWsFallback =
-        sessionCtx.workspaceId !== undefined &&
-        sessionCtx.workspaceId.trim() !== '' &&
-        sessionCtx.workspaceId.trim() !== '*'
-            ? sessionCtx.workspaceId.trim()
+        rawSessionWs !== undefined &&
+        rawSessionWs !== '' &&
+        rawSessionWs !== '*' &&
+        !isForbiddenProjectKey(rawSessionWs)
+            ? rawSessionWs
             : undefined
     const rawFallbackWs = configuredDefaultWs ?? sessionWsFallback ?? 'default'
     const fallbackWorkspace = findCanonicalRegistryKey(rawFallbackWs, registry) ?? rawFallbackWs
     const fallbackRegistryProj = lookupOwnRegistryProject(registry, fallbackWorkspace)
+    const defaultOwner = findCanonicalRegistryKey('default', registry) ?? 'default'
+    const sessionScopeWs = sessionWsFallback ?? defaultOwner
+    const ownedSessionProj =
+        sessionCtx.projectNumber !== undefined &&
+        sameWorkspaceScope(sessionScopeWs, fallbackWorkspace, registry)
+            ? unclaimedByOtherWorkspace(sessionCtx.projectNumber, fallbackWorkspace, registry)
+            : undefined
     return {
         workspaceId: fallbackWorkspace,
         projectNumber:
             fallbackRegistryProj ??
-            unclaimedByOtherWorkspace(
-                config?.defaultProjectNumber ?? sessionCtx.projectNumber,
+            resolveOwnedConfigDefaultProject(
+                configuredDefaultWs,
+                config,
                 fallbackWorkspace,
                 registry
-            ),
+            ) ??
+            ownedSessionProj,
     }
 }
 
@@ -247,6 +297,11 @@ export function resolveProjectContextWithRegistry(
     const registry = config?.projectRegistry ?? fallbackRegistry
     const trimmedWorkspaceId =
         typeof input.workspace_id === 'string' ? input.workspace_id.trim() : undefined
+    if (trimmedWorkspaceId !== undefined && isForbiddenProjectKey(trimmedWorkspaceId)) {
+        throw new ValidationError(`Invalid workspace_id '${trimmedWorkspaceId}'.`, {
+            workspaceId: trimmedWorkspaceId,
+        })
+    }
     const sanitizedWorkspaceId =
         trimmedWorkspaceId === undefined || trimmedWorkspaceId === '' || trimmedWorkspaceId === '*'
             ? undefined
@@ -289,14 +344,16 @@ export function resolveProjectContextWithRegistry(
         if (explicitProj !== undefined) return explicitProj
     }
 
+    const configuredDefaultWs = parseConfiguredDefaultWs(config)
     const registeredCwd = getRegisteredCwd()
     if (registeredCwd !== undefined) {
         const cwdProject =
             registeredCwd.projectNumber ??
             (registeredCwd.workspaceId.toLowerCase() === 'default'
                 ? undefined
-                : unclaimedByOtherWorkspace(
-                      config?.defaultProjectNumber,
+                : resolveOwnedConfigDefaultProject(
+                      configuredDefaultWs,
+                      config,
                       registeredCwd.workspaceId,
                       registry
                   ))
@@ -304,7 +361,6 @@ export function resolveProjectContextWithRegistry(
     }
 
     const sessionCtx = activeSessionReader(config?.runtime)
-    const configuredDefaultWs = parseConfiguredDefaultWs(config)
     return (
         resolveSessionScope(sessionCtx, configuredDefaultWs, config, registry) ??
         resolveFallbackContext(input, sessionCtx, configuredDefaultWs, config, registry)

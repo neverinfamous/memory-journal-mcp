@@ -125,6 +125,9 @@ export function checkRateLimit(
                 }
             }
         }
+        if (entry) {
+            rateLimitMap.delete(clientIdentity)
+        }
         rateLimitMap.set(clientIdentity, { count: 1, resetTime: now + windowMs, lastSeen: now })
         return { allowed: true }
     }

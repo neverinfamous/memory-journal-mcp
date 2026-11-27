@@ -245,7 +245,11 @@ export class ConfigResolver {
             throw new ConfigurationError(`Invalid numeric configuration for ${cliKey}: ${rawStr}`)
         }
         const rawParsed = typeof val === 'number' ? val : Number(rawStr)
-        if (!Number.isFinite(rawParsed) || (!isFloat && !Number.isSafeInteger(rawParsed))) {
+        if (
+            !Number.isFinite(rawParsed) ||
+            (!isFloat && !Number.isSafeInteger(rawParsed)) ||
+            (typeof val === 'string' && Object.is(rawParsed, -0))
+        ) {
             throw new ConfigurationError(`Invalid numeric configuration for ${cliKey}: ${rawStr}`)
         }
         const parsed = Object.is(rawParsed, -0) ? 0 : rawParsed

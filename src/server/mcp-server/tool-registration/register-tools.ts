@@ -380,11 +380,7 @@ export function createServerInstance(
     attachResourceAndSubscriptionHandlers(server, context, options, resources)
 
     const resolveLiveBriefingConfig = (): BriefingConfig =>
-        resolveActiveBriefingConfig(
-            configManager.getConfig().briefingConfig,
-            allowedIoRoots,
-            runtime
-        )
+        resolveActiveBriefingConfig(configManager.getConfig().briefingConfig, allowedIoRoots)
     registerPrompts(server, prompts, db, teamDb ?? undefined, runtime, context.github, resolveLiveBriefingConfig)
 
     const requestHandlers = getRequestHandlers(server.server)

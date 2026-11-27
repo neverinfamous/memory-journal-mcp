@@ -6,7 +6,13 @@ import { logAgentIssue } from '../../../utils/issue-logger.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { getSerializedPayloadJson } from '../../../observability/token-estimator.js'
 import { findCanonicalRegistryKey, getActiveSessionProject } from '../../../utils/workspace-resolver.js'
-import { activeProjectRegistry, pairStoredScope, sameWorkspaceScope } from '../../../utils/write-scope.js'
+import {
+    activeProjectRegistry,
+    isForbiddenProjectKey,
+    pairStoredScope,
+    sameWorkspaceScope,
+    uniqueWorkspaceForProject,
+} from '../../../utils/write-scope.js'
 import type { ServerContext, ServerOptions } from '../types.js'
 export {
     buildServerInstructions,
@@ -140,6 +146,12 @@ const activeBriefingConfigCache = new WeakMap<
     { roots: string[]; resolved: typeof DEFAULT_BRIEFING_CONFIG }
 >()
 
+function sanitizeScopeWorkspaceId(raw: string | undefined): string | undefined {
+    if (raw === undefined) return undefined
+    const trimmed = raw.trim()
+    return trimmed !== '' && trimmed !== '*' && !isForbiddenProjectKey(trimmed) ? trimmed : undefined
+}
+
 function resolveActiveScopeDefaults(
     briefingConfig: typeof DEFAULT_BRIEFING_CONFIG,
     sessionCtx: { workspaceId?: string; projectNumber?: number }
@@ -148,15 +160,20 @@ function resolveActiveScopeDefaults(
     resolvedDefaultProj: number | undefined
 } {
     const resolvedRegistry = briefingConfig.projectRegistry
-    const resolvedDefaultWs = briefingConfig.defaultWorkspaceId ?? sessionCtx.workspaceId
+    const configuredWs = sanitizeScopeWorkspaceId(briefingConfig.defaultWorkspaceId)
+    const sessionWs = sanitizeScopeWorkspaceId(sessionCtx.workspaceId)
+    const configuredProjectWs =
+        configuredWs === undefined && briefingConfig.defaultProjectNumber !== undefined
+            ? uniqueWorkspaceForProject(briefingConfig.defaultProjectNumber, resolvedRegistry)
+            : undefined
+    const resolvedDefaultWs = configuredWs ?? configuredProjectWs ?? sessionWs
     const canonicalWs =
         resolvedDefaultWs !== undefined
             ? (findCanonicalRegistryKey(resolvedDefaultWs, resolvedRegistry) ?? resolvedDefaultWs)
             : undefined
     const canonicalConfigWs =
-        briefingConfig.defaultWorkspaceId !== undefined
-            ? (findCanonicalRegistryKey(briefingConfig.defaultWorkspaceId, resolvedRegistry) ??
-              briefingConfig.defaultWorkspaceId)
+        configuredWs !== undefined
+            ? (findCanonicalRegistryKey(configuredWs, resolvedRegistry) ?? configuredWs)
             : undefined
     const effectiveDefaultOwnerWs =
         canonicalConfigWs ??

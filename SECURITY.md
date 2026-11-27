@@ -46,7 +46,7 @@ The server uses the native **better-sqlite3** driver with **sqlite-vec** for vec
 - ✅ **Parameterized queries** used throughout
 - ✅ **Input validation** via Zod schemas before database operations
 - ✅ **Warning system** for potentially dangerous content patterns
-- ✅ **FTS5 / LIKE pattern sanitization** — `sanitizeFtsQuery` (`src/database/sqlite-adapter/entries/search/fts-sanitizer.ts`) neutralizes FTS5 boolean, column, and prefix operators (`AND`, `OR`, `NOT*`, `NEAR*`), while `sanitizeSearchQuery` (`src/utils/security-utils.ts`) escapes `%`, `_`, `\` LIKE wildcards.
+- ✅ **FTS5 / LIKE pattern sanitization** — `sanitizeFtsQuery` (`src/database/sqlite-adapter/entries/search/fts-sanitizer.ts`) preserves valid infix FTS5 boolean operators (`AND`, `OR`, `NOT`) while neutralizing dangling/duplicate boolean operators, prefix boolean wildcards (`AND*`/`OR*`/`NOT*`), proximity operators (`NEAR`/`NEAR/N`), and `col:term` column filters, while `sanitizeSearchQuery` (`src/utils/security-utils.ts`) escapes `%`, `_`, `\` LIKE wildcards.
 - ✅ **Date format whitelisting** (prevents strftime injection)
 
 ### **Path Traversal & Filesystem Boundaries**

@@ -8,7 +8,7 @@ import { ConfigurationError, ValidationError } from '../../types/errors.js'
 import { logger } from '../../utils/logger.js'
 import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
 import { exactRegistryKey, workspacesForProject } from '../../utils/write-scope.js'
-import type { BriefingConfig } from '../resources/shared.js'
+import { resourceProjectNumber, type BriefingConfig } from '../resources/shared.js'
 import { sliceUntrustedInline } from '../resources/uri-and-fencing.js'
 import { RELATIONSHIP_TYPES } from '../../types/entities.js'
 import { enforceTeamRbac, getCallerIdentity } from '../tools/team/rbac.js'
@@ -172,7 +172,8 @@ function resolveWorkflowEffectiveProjectNumber(
     workspaceId: string,
     briefingConfig?: Partial<BriefingConfig>,
     explicitProjectNumber?: number,
-    explicitDefaultRequested = false
+    explicitDefaultRequested = false,
+    runtime?: PromptTeamRuntime | null
 ): number | undefined {
     if (explicitProjectNumber !== undefined) return explicitProjectNumber
     const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
@@ -185,6 +186,14 @@ function resolveWorkflowEffectiveProjectNumber(
         if (defProj !== undefined && workspacesForProject(defProj, registry).length === 0) {
             return defProj
         }
+        const sessionProj = resourceProjectNumber(
+            {
+                ...(briefingConfig !== undefined ? { briefingConfig } : {}),
+                ...(runtime !== undefined ? { runtime } : {}),
+            },
+            workspaceId
+        )
+        if (sessionProj !== undefined) return sessionProj
     }
     return undefined
 }
@@ -224,7 +233,8 @@ export function generateSummaryPrompt(
         workspaceId,
         briefingConfig,
         projectNumber,
-        explicitDefaultRequested
+        explicitDefaultRequested,
+        runtime
     )
     if (target === 'team') {
         if (!teamDb) {
@@ -327,7 +337,8 @@ export function generateEntryPrompt(
         workspaceId,
         briefingConfig,
         projectNumber,
-        explicitDefaultRequested
+        explicitDefaultRequested,
+        runtime
     )
     if (target === 'team') {
         if (!teamDb) {
@@ -382,7 +393,8 @@ export function generateUpdateEntryPrompt(
         workspaceId,
         briefingConfig,
         projectNumber,
-        explicitDefaultRequested
+        explicitDefaultRequested,
+        runtime
     )
     if (target === 'team') {
         if (!teamDb) {

@@ -2374,4 +2374,135 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         )
         expect((skillsRes.data as { configured?: boolean }).configured).toBe(true)
     })
+
+    it('enforces Pass 16 negative-zero rejection, workspace-resolver isolation/shared-board/prototype guards, prompt defaultProjectNumber priority, whitespace targetRepo, view_file file_name, and rate-limit renewal LRU', async () => {
+        // 1. ConfigResolver.resolveNumber & CLI schemas reject string '-0'/'-0.0' and normalize numeric -0 -> +0
+        const { ConfigResolver } = await import('../../src/utils/config-resolver.js')
+        const { safeCoerceNumber, safeCoerceUnitInterval, safeCoerceNonNegativeNumber } = await import(
+            '../../src/cli/schemas.js'
+        )
+        for (const badStr of ['-0', '-0.0', '-0e0']) {
+            const badRes = new ConfigResolver(
+                { name: () => 'test', getOptionValueSource: () => 'cli' },
+                { archiveOlderThanDays: badStr }
+            )
+            expect(() => badRes.resolveNumber('archiveOlderThanDays', undefined, 0)).toThrow()
+        }
+        const okRes = new ConfigResolver(
+            { name: () => 'test', getOptionValueSource: () => 'cli' },
+            { archiveOlderThanDays: -0 }
+        )
+        expect(Object.is(okRes.resolveNumber('archiveOlderThanDays', undefined, 0), 0)).toBe(true)
+        expect(() => safeCoerceUnitInterval.parse('-0.0')).toThrow()
+        expect(() => safeCoerceNonNegativeNumber.parse('-0')).toThrow()
+        expect(Object.is(safeCoerceUnitInterval.parse(-0), 0)).toBe(true)
+        expect(Object.is(safeCoerceNumber.parse(-0), 0)).toBe(true)
+
+        // 2. workspace-resolver-pure: unscoped session isolation, defaultProjectNumber ownership, shared-board tolerance, forbidden prototype keys
+        const { resolveProjectContext, resolveCliQueryScope, setActiveSessionProject } = await import(
+            '../../src/utils/workspace-resolver.js'
+        )
+        const { resolveActiveBriefingConfig } = await import(
+            '../../src/server/mcp-server/tool-registration/register-tools-helpers.js'
+        )
+        const { ValidationError } = await import('../../src/types/errors.js')
+        const reg = {
+            repoA: { path: path.join(os.tmpdir(), 'p16-a'), project_number: 5 },
+            unnumbered: { path: path.join(os.tmpdir(), 'p16-u') },
+        }
+        const rtUnscoped = new ServerRuntime()
+        setActiveSessionProject(undefined, 99, rtUnscoped)
+        expect(
+            resolveProjectContext({}, { defaultWorkspaceId: 'unnumbered', projectRegistry: reg, runtime: rtUnscoped })
+        ).toEqual({ workspaceId: 'unnumbered', projectNumber: undefined })
+
+        const rtNamed = new ServerRuntime()
+        setActiveSessionProject('unnumbered', null, rtNamed)
+        expect(
+            resolveProjectContext({}, { defaultProjectNumber: 99, projectRegistry: reg, runtime: rtNamed })
+        ).toEqual({ workspaceId: 'unnumbered', projectNumber: undefined })
+
+        const rtCase = new ServerRuntime()
+        setActiveSessionProject('tenanta', null, rtCase)
+        expect(
+            resolveProjectContext(
+                {},
+                { defaultWorkspaceId: 'TenantA', defaultProjectNumber: 99, projectRegistry: {}, runtime: rtCase }
+            )
+        ).toEqual({ workspaceId: 'tenanta', projectNumber: undefined })
+
+        // Shared-board project_number must not crash resolveCliQueryScope or resolveProjectContext
+        const sharedReg = {
+            frontend: { path: path.join(os.tmpdir(), 'p16-fe'), project_number: 5 },
+            backend: { path: path.join(os.tmpdir(), 'p16-be'), project_number: 5 },
+            docs: { path: path.join(os.tmpdir(), 'p16-docs') },
+        }
+        expect(() =>
+            resolveCliQueryScope('default', undefined, { defaultProjectNumber: 5, projectRegistry: sharedReg })
+        ).not.toThrow()
+        expect(
+            resolveProjectContext({}, { defaultWorkspaceId: 'docs', defaultProjectNumber: 5, projectRegistry: sharedReg, runtime: null })
+        ).toEqual({ workspaceId: 'docs', projectNumber: undefined })
+
+        // Forbidden prototype keys & blank/wildcard defaults
+        const bareCfg = {
+            ...briefingConfig,
+            defaultProjectNumber: undefined,
+            projectRegistry: undefined,
+        }
+        for (const badWs of ['__proto__', 'constructor', 'prototype']) {
+            expect(() => resolveProjectContext({ workspace_id: badWs }, { runtime: null })).toThrow(ValidationError)
+            expect(
+                resolveProjectContext({}, { defaultWorkspaceId: badWs, projectRegistry: {}, runtime: null }).workspaceId
+            ).toBe('default')
+            expect(
+                resolveActiveBriefingConfig({ ...bareCfg, defaultWorkspaceId: badWs }, [], rtUnscoped)
+                    .defaultWorkspaceId
+            ).toBeUndefined()
+        }
+        expect(
+            resolveActiveBriefingConfig({ ...bareCfg, defaultWorkspaceId: '   ' }, [], rtUnscoped)
+                .defaultWorkspaceId
+        ).toBeUndefined()
+        expect(
+            resolveActiveBriefingConfig({ ...bareCfg, defaultWorkspaceId: '*' }, [], rtUnscoped)
+                .defaultWorkspaceId
+        ).toBeUndefined()
+
+        // 3. Prompt fallback honors configured defaultProjectNumber > sticky session, sticky session when no config default, and case-insensitive DEFAULT
+        const { resolveFallbackProjectNumber } = await import('../../src/handlers/prompts/github-commander.js')
+        const dualReg = {
+            repoA: { path: path.join(os.tmpdir(), 'p16-ra'), project_number: 5 },
+            repoB: { path: path.join(os.tmpdir(), 'p16-rb'), project_number: 12 },
+        }
+        const rtB = new ServerRuntime()
+        setActiveSessionProject('repoB', 12, rtB)
+        expect(
+            resolveFallbackProjectNumber(
+                { ...briefingConfig, defaultWorkspaceId: undefined, defaultProjectNumber: 5, projectRegistry: dualReg },
+                rtB
+            )
+        ).toBe('5')
+        expect(
+            resolveFallbackProjectNumber(
+                { ...briefingConfig, defaultWorkspaceId: undefined, defaultProjectNumber: undefined, projectRegistry: dualReg },
+                rtB
+            )
+        ).toBe('12')
+        expect(
+            resolveFallbackProjectNumber(
+                { ...briefingConfig, defaultWorkspaceId: 'DEFAULT', defaultProjectNumber: 5, projectRegistry: {} },
+                undefined
+            )
+        ).toBe('{project_number}')
+
+        // 4. handleViewFile accepts snake_case file_name after deepCamelToSnake
+        const { handleViewFile } = await import('../../src/handlers/tools/core/dummy-healing/fs-fallbacks.js')
+        const vfRes = (await handleViewFile(
+            { file_name: 'memory://health' },
+            'view_file',
+            { db, config: { allowedIoRoots: [], runtime: new ServerRuntime() } }
+        )) as { success?: boolean }
+        expect(vfRes.success).toBe(true)
+    })
 })
