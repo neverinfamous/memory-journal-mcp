@@ -268,7 +268,8 @@ async function handleGitHubStatusResource(
     context: ResourceContext
 ): Promise<ResourceResult> {
     const match = /^memory:\/\/github\/status(?:\/(.*))?$/.exec(getBaseUri(uri))
-    const targetRepo = match?.[1] ? safeDecodeUriSegment(match[1]) : undefined
+    const rawTarget = match?.[1] ? safeDecodeUriSegment(match[1]).trim() : ''
+    const targetRepo = rawTarget !== '' ? rawTarget : undefined
     const resolved = await resolveScopedGitHubRepo(context, targetRepo)
     if (isResourceError(resolved)) return resolved
     const { owner, repo, branch, lastModified, github } = resolved

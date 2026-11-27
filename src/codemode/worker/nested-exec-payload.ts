@@ -360,8 +360,10 @@ export function mergeNestedSynthesizedScope(
 ): unknown {
     if (!isNestedPlainRecord(payload)) return payload
     const merged: Record<string, unknown> = { ...payload }
-    for (const key of EXECUTE_CODE_CONTROL_KEYS) {
-        if (key in merged) Reflect.deleteProperty(merged, key)
+    for (const key of Object.keys(merged)) {
+        if (EXECUTE_CODE_CONTROL_KEYS.has(key) || key.replace(/_/g, '').toLowerCase() === 'readonly') {
+            Reflect.deleteProperty(merged, key)
+        }
     }
     const effWs = narrowed.workspaceId ?? pinnedWorkspace
     if (effWs !== undefined && merged['workspace_id'] === undefined && merged['workspaceId'] === undefined) {

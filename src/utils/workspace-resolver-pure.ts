@@ -69,7 +69,7 @@ export function unclaimedByOtherWorkspace(
     return projectNumber
 }
 
-function parseConfiguredDefaultWs(
+export function parseConfiguredDefaultWs(
     config: WorkspaceResolverPureConfig | undefined
 ): string | undefined {
     if (typeof config?.defaultWorkspaceId !== 'string') return undefined
@@ -87,7 +87,7 @@ function effectiveDefaultOwner(
     return findCanonicalRegistryKey(raw, registry) ?? raw
 }
 
-function resolveOwnedConfigDefaultProject(
+export function resolveOwnedConfigDefaultProject(
     configuredDefaultWs: string | undefined,
     config: WorkspaceResolverPureConfig | undefined,
     targetWs: string,
@@ -349,14 +349,12 @@ export function resolveProjectContextWithRegistry(
     if (registeredCwd !== undefined) {
         const cwdProject =
             registeredCwd.projectNumber ??
-            (registeredCwd.workspaceId.toLowerCase() === 'default'
-                ? undefined
-                : resolveOwnedConfigDefaultProject(
-                      configuredDefaultWs,
-                      config,
-                      registeredCwd.workspaceId,
-                      registry
-                  ))
+            resolveOwnedConfigDefaultProject(
+                configuredDefaultWs,
+                config,
+                registeredCwd.workspaceId,
+                registry
+            )
         return { workspaceId: registeredCwd.workspaceId, projectNumber: cwdProject }
     }
 

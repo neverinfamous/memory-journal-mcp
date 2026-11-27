@@ -75,6 +75,8 @@ export function validateSandboxCode(
     }
 }
 
+const MAX_CODEMODE_RATE_LIMIT_ENTRIES = 10_000
+
 /**
  * Validates user-submitted code against security policies before execution.
  */
@@ -123,12 +125,27 @@ export class CodeModeSecurityManager {
         const entry = this.rateLimits.get(clientId)
 
         if (!entry || now > entry.resetTime) {
+            if (entry) {
+                this.rateLimits.delete(clientId)
+            } else if (this.rateLimits.size >= MAX_CODEMODE_RATE_LIMIT_ENTRIES) {
+                this.cleanupRateLimits()
+                if (this.rateLimits.size >= MAX_CODEMODE_RATE_LIMIT_ENTRIES) {
+                    const oldestKey = this.rateLimits.keys().next().value
+                    if (oldestKey !== undefined) {
+                        this.rateLimits.delete(oldestKey)
+                    }
+                }
+            }
             this.rateLimits.set(clientId, {
                 count: 1,
                 resetTime: now + windowMs,
             })
             return true
         }
+
+        // Refresh LRU recency in O(1)
+        this.rateLimits.delete(clientId)
+        this.rateLimits.set(clientId, entry)
 
         if (entry.count >= this.config.maxExecutionsPerMinute) {
             return false

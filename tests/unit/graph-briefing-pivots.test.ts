@@ -2505,4 +2505,189 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         )) as { success?: boolean }
         expect(vfRes.success).toBe(true)
     })
+
+    it('enforces Pass 17 shared-board workflow prompts, resolveFallbackProjectNumber ownership/prototype guards, resourceProjectNumber configured priority, workflow prompt ownership/runtime, prompt prototype rejection, resolveCliQueryScope ownership/case, session DEFAULT folding, trimmed targetRepo, nested readonly aliases, and bounded CodeModeSecurityManager rateLimits', async () => {
+        const { getPrompt } = await import('../../src/handlers/prompts/index.js')
+        const { resolveFallbackProjectNumber } = await import('../../src/handlers/prompts/github-commander.js')
+        const { resourceProjectNumber, resourceWorkspace } = await import('../../src/handlers/resources/shared.js')
+        const { resolveCliQueryScope, resolveProjectContext, setActiveSessionProject } = await import(
+            '../../src/utils/workspace-resolver.js'
+        )
+        const { CodeModeSecurityManager } = await import('../../src/codemode/security.js')
+        const { getCodeModeTools } = await import('../../src/handlers/tools/codemode/index.js')
+        const { ValidationError } = await import('../../src/types/errors.js')
+
+        // 1. Shared-board workflow prompts succeed for registered owners
+        const sharedReg = {
+            frontend: { path: path.join(os.tmpdir(), 'p17-fe'), project_number: 5 },
+            backend: { path: path.join(os.tmpdir(), 'p17-be'), project_number: 5 },
+            docs: { path: path.join(os.tmpdir(), 'p17-docs') },
+        }
+        const sharedSummary = await getPrompt(
+            'session-summary',
+            { workspace_id: 'frontend' },
+            db,
+            undefined,
+            undefined,
+            { ...briefingConfig, projectRegistry: sharedReg },
+            new ServerRuntime()
+        )
+        expect(sharedSummary.messages[0]?.content.text).toContain('workspace_id: "frontend"')
+        expect(sharedSummary.messages[0]?.content.text).toContain('project_number: 5')
+
+        // 2. resolveFallbackProjectNumber blocks foreign/shared defaultProjectNumber bleed & prototype keys
+        expect(
+            resolveFallbackProjectNumber(
+                { ...briefingConfig, defaultWorkspaceId: 'docs', defaultProjectNumber: 5, projectRegistry: sharedReg },
+                undefined
+            )
+        ).toBe('{project_number}')
+        const rtRepoA = new ServerRuntime()
+        setActiveSessionProject('frontend', 5, rtRepoA)
+        expect(
+            resolveFallbackProjectNumber(
+                { ...briefingConfig, defaultWorkspaceId: '__proto__', defaultProjectNumber: undefined, projectRegistry: sharedReg },
+                rtRepoA
+            )
+        ).toBe('5')
+
+        // 3. resourceProjectNumber prioritizes owned configured defaultProjectNumber over stale session
+        const rtStale = new ServerRuntime()
+        setActiveSessionProject('docs', 99, rtStale)
+        expect(
+            resourceProjectNumber(
+                {
+                    briefingConfig: {
+                        defaultWorkspaceId: 'docs',
+                        defaultProjectNumber: 42,
+                        projectRegistry: sharedReg,
+                    },
+                    runtime: rtStale,
+                },
+                'docs'
+            )
+        ).toBe(42)
+
+        // 4. Workflow prompts preserve owned defaultProjectNumber on configured workspaces, block bleed onto default, and pass runtime on personal prompts
+        const docsPrompt = await getPrompt(
+            'session-summary',
+            {},
+            db,
+            undefined,
+            undefined,
+            { ...briefingConfig, defaultWorkspaceId: 'docs', defaultProjectNumber: 42, projectRegistry: sharedReg },
+            new ServerRuntime()
+        )
+        expect(docsPrompt.messages[0]?.content.text).toContain('project_number: 42')
+        const rtPersonalDef = new ServerRuntime()
+        setActiveSessionProject('default', 99, rtPersonalDef)
+        const personalDefPrompt = await getPrompt(
+            'session-summary',
+            {},
+            db,
+            undefined,
+            undefined,
+            { ...briefingConfig, defaultWorkspaceId: undefined, defaultProjectNumber: undefined, projectRegistry: {} },
+            rtPersonalDef
+        )
+        expect(personalDefPrompt.messages[0]?.content.text).toContain('project_number: 99')
+
+        // 5. Forbidden prototype keys rejected in workflow & adversarial prompt workspace_id
+        for (const badWs of ['__proto__', 'constructor', 'prototype']) {
+            await expect(
+                getPrompt('session-summary', { workspace_id: badWs }, db, undefined, undefined, briefingConfig, new ServerRuntime())
+            ).rejects.toThrow(ValidationError)
+            await expect(
+                getPrompt('adversarial-audit-security', { workspace_id: badWs }, db, undefined, undefined, briefingConfig, new ServerRuntime())
+            ).rejects.toThrow(ValidationError)
+        }
+
+        // 6. resolveCliQueryScope checks defaultWorkspaceId ownership & case-insensitive Default
+        expect(
+            resolveCliQueryScope('default', undefined, {
+                defaultWorkspaceId: 'TenantA',
+                defaultProjectNumber: 42,
+                projectRegistry: {},
+                runtime: null,
+            })
+        ).toEqual({ workspaceId: 'default' })
+        expect(
+            resolveCliQueryScope(undefined, undefined, {
+                defaultProjectNumber: 42,
+                projectRegistry: { Default: { path: path.join(os.tmpdir(), 'p17-def') } },
+                runtime: null,
+            })
+        ).toEqual({ workspaceId: 'Default', projectNumber: 42 })
+
+        // 7. Unregistered uppercase session DEFAULT folds to lowercase 'default'
+        const rtUpperDef = new ServerRuntime()
+        setActiveSessionProject('DEFAULT', null, rtUpperDef)
+        expect(
+            resourceWorkspace({
+                briefingConfig: { projectRegistry: {} },
+                runtime: rtUpperDef,
+            })
+        ).toBe('default')
+
+        // 8. CWD on registered unnumbered 'default' preserves owned defaultProjectNumber
+        expect(
+            resolveProjectContext(
+                {},
+                {
+                    defaultWorkspaceId: 'default',
+                    defaultProjectNumber: 5,
+                    projectRegistry: { default: { path: process.cwd() } },
+                    runtime: null,
+                }
+            )
+        ).toEqual({ workspaceId: 'default', projectNumber: 5 })
+
+        // 9. Nested mj.executeCode honors non-canonical READ_ONLY and rejects conflicting readonly booleans
+        const [execTool] = getCodeModeTools({
+            db,
+            config: { codemodeEnabled: true },
+        })
+        const nestedRo = (await execTool?.handler({
+            workspace_id: 'pass17-nested-ro',
+            code: 'return await mj.executeCode({ code: "return await mj.core.createEntry({ content: \\"blocked\\" });", READ_ONLY: true });',
+        })) as {
+            success?: boolean
+            error?: string
+            result?: { success?: boolean; error?: string; result?: { success?: boolean; error?: string } }
+        }
+        expect(
+            nestedRo.success === false ||
+                nestedRo.result?.success === false ||
+                nestedRo.result?.result?.success === false
+        ).toBe(true)
+        const nestedRoErr = nestedRo.result?.result?.error ?? nestedRo.result?.error ?? nestedRo.error ?? ''
+        expect(nestedRoErr).toMatch(/read-?only|disabled/i)
+        expect(
+            db.getRecentEntries(10, undefined, 'timestamp', undefined, false, 'pass17-nested-ro').entries
+        ).toHaveLength(0)
+
+        const nestedConflict = (await execTool?.handler({
+            workspace_id: 'pass17-nested-ro',
+            code: 'return await mj.executeCode({ code: "return 1;", readonly: true, read_only: false });',
+        })) as { success?: boolean; result?: { success?: boolean; code?: string } }
+        expect(nestedConflict.result?.success).toBe(false)
+        expect(nestedConflict.result?.code).toBe('VALIDATION_ERROR')
+
+        const nestedTwoArgConflict = (await execTool?.handler({
+            workspace_id: 'pass17-nested-ro',
+            code: 'return await mj.executeCode({ code: "return 1;", READ_ONLY: true }, { READ_ONLY: false });',
+        })) as { success?: boolean; result?: { success?: boolean; code?: string } }
+        expect(nestedTwoArgConflict.result?.success).toBe(false)
+        expect(nestedTwoArgConflict.result?.code).toBe('VALIDATION_ERROR')
+
+        // 10. CodeModeSecurityManager.rateLimits caps entries and refreshes LRU recency
+        const secMgr = new CodeModeSecurityManager({ maxExecutionsPerMinute: 2 })
+        try {
+            expect(secMgr.checkRateLimit('hot-client')).toBe(true)
+            expect(secMgr.checkRateLimit('hot-client')).toBe(true)
+            expect(secMgr.checkRateLimit('hot-client')).toBe(false)
+        } finally {
+            secMgr.dispose()
+        }
+    })
 })

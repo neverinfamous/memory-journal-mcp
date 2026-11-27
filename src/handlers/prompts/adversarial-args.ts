@@ -12,6 +12,7 @@ import {
 import {
     activeProjectRegistry,
     exactRegistryKey,
+    isForbiddenProjectKey,
     pairStoredScope,
     uniqueWorkspaceForProject,
 } from '../../utils/write-scope.js'
@@ -211,6 +212,9 @@ export function validateAdversarialPromptScope(
     const trimmedWs = workspaceId?.trim()
     if (trimmedWs === '*') {
         throw new ValidationError("Wildcard workspace_id '*' is not valid for a single-target prompt.")
+    }
+    if (trimmedWs !== undefined && isForbiddenProjectKey(trimmedWs)) {
+        throw new ValidationError(`Invalid workspace_id '${trimmedWs}'.`)
     }
 
     const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()

@@ -4,12 +4,17 @@ import type { InternalPromptDef } from './index.js'
 import type { JournalEntry } from '../../types/index.js'
 import { ValidationError } from '../../types/errors.js'
 import {
+    resolveOwnedDefaultProjectNumber,
     resourceProjectNumber,
     resourceWorkspace,
     sliceUntrustedInline,
     type BriefingConfig,
 } from '../resources/shared.js'
-import { exactRegistryKey, uniqueWorkspaceForProject } from '../../utils/write-scope.js'
+import {
+    exactRegistryKey,
+    isForbiddenProjectKey,
+    uniqueWorkspaceForProject,
+} from '../../utils/write-scope.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 
 const ISSUE_COMMANDER_WORKFLOWS = new Set(['triage', 'milestone'])
@@ -19,20 +24,24 @@ export function resolveFallbackProjectNumber(
     briefingConfig?: BriefingConfig,
     runtime?: object | null
 ): string {
-    const defaultWs = briefingConfig?.defaultWorkspaceId?.trim()
+    const rawDefaultWs = briefingConfig?.defaultWorkspaceId?.trim()
     const num = briefingConfig?.defaultProjectNumber
     const registry = briefingConfig?.projectRegistry
+    if (rawDefaultWs === '*') return '{project_number}'
+    const defaultWs =
+        rawDefaultWs !== undefined && rawDefaultWs !== '' && !isForbiddenProjectKey(rawDefaultWs)
+            ? rawDefaultWs
+            : undefined
     const isDefaultConfigured = defaultWs?.toLowerCase() === 'default'
-    if (defaultWs === '*') return '{project_number}'
-    if (defaultWs !== undefined && defaultWs !== '' && !isDefaultConfigured) {
+    if (defaultWs !== undefined && !isDefaultConfigured) {
+        const key = exactRegistryKey(defaultWs, registry) ?? defaultWs
         const entry =
-            registry !== undefined
-                ? registry[exactRegistryKey(defaultWs, registry) ?? defaultWs]
-                : undefined
+            registry !== undefined && Object.hasOwn(registry, key) ? registry[key] : undefined
         if (entry?.project_number !== undefined && num !== undefined && entry.project_number !== num) {
             return '{project_number}'
         }
-        const resolved = entry?.project_number ?? num
+        const resolved =
+            entry?.project_number ?? resolveOwnedDefaultProjectNumber(briefingConfig, key, registry)
         return resolved !== undefined ? String(resolved) : '{project_number}'
     }
     if (!isDefaultConfigured && num !== undefined) {

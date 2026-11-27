@@ -11,6 +11,7 @@ import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { ICON_PROMPT } from '../../constants/icons.js'
 import type { InternalPromptDef } from './index.js'
 import type { BriefingConfig } from '../resources/shared.js'
+import { isForbiddenProjectKey } from '../../utils/write-scope.js'
 import { ValidationError } from '../../types/errors.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import {
@@ -40,6 +41,9 @@ function resolveWorkflowPromptScope(
         throw new ValidationError(
             "workspace_id '*' is a read-only wildcard and cannot be used to target a workflow write prompt."
         )
+    }
+    if (rawWorkspace !== undefined && isForbiddenProjectKey(rawWorkspace)) {
+        throw new ValidationError(`Invalid workspace_id '${rawWorkspace}'.`)
     }
 
     let numericProject: number | undefined
@@ -130,7 +134,7 @@ function buildScopedWorkflowPromptDef(
                 briefingConfig,
                 scope.projectNumber,
                 scope.explicitDefaultRequested,
-                target === 'team' ? runtime : undefined
+                runtime
             )
         },
     }

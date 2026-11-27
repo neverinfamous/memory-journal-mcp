@@ -332,13 +332,33 @@ function buildFastPathRpcOverrides(
     return Object.keys(raw).length > 0 ? raw : undefined
 }
 
+function resolveNestedReadonlyFlag(
+    argRec: Record<string, unknown> | undefined
+): { readonly: boolean } | { error: string } {
+    if (argRec === undefined) return { readonly: false }
+    const vals: boolean[] = []
+    for (const [k, v] of Object.entries(argRec)) {
+        if (k.replace(/_/g, '').toLowerCase() === 'readonly' && typeof v === 'boolean') {
+            vals.push(v)
+        }
+    }
+    if (vals.length > 1 && vals.some((v) => v !== vals[0])) {
+        return {
+            error: "Conflicting values provided for 'readonly', 'readOnly', or 'read_only'.",
+        }
+    }
+    return { readonly: vals[0] === true }
+}
+
 async function runValidatedNestedCall(p: ExecuteValidatedNestedParams): Promise<unknown> {
     const scopeErr = validateNestedExecScope(
         p.argRec, p.pinnedWorkspace, p.pinnedProjectNumber, p.projectRegistryRaw
     )
     if (scopeErr !== null) return { success: false, error: scopeErr.error, code: 'VALIDATION_ERROR' }
 
-    const effectiveReadonly = p.readonlyMode === true || p.argRec?.['readonly'] === true || p.argRec?.['read_only'] === true || p.argRec?.['readOnly'] === true
+    const roRes = resolveNestedReadonlyFlag(p.argRec)
+    if ('error' in roRes) return { success: false, error: roRes.error, code: 'VALIDATION_ERROR' }
+    const effectiveReadonly = p.readonlyMode === true || roRes.readonly
     const effectiveDryRun = p.dryRunMode === true || p.argRec?.['dry_run'] === true || p.argRec?.['dryRun'] === true
     const effectiveUseTestDb = p.useTestDbMode === true || p.argRec?.['use_test_db'] === true || p.argRec?.['useTestDb'] === true
     if (p.rawNestedCode !== null && p.rawNestedCode !== '' && Buffer.byteLength(p.rawNestedCode, 'utf-8') > 50 * 1024) {

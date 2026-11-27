@@ -98,7 +98,8 @@ export function sanitizeKanbanBoard(board: KanbanBoard): KanbanBoard {
 
 async function handleKanbanResource(uri: string, context: ResourceContext): Promise<unknown> {
     const match = /^memory:\/\/kanban\/(?:(.+)\/)?([1-9]\d*)$/.exec(getBaseUri(uri))
-    const targetRepo = match?.[1] ? safeDecodeUriSegment(match[1]) : undefined
+    const rawTarget = match?.[1] ? safeDecodeUriSegment(match[1]).trim() : ''
+    const targetRepo = rawTarget !== '' ? rawTarget : undefined
     const projectNumber = match?.[2] ? Number.parseInt(match[2], 10) : null
 
     if (projectNumber === null || !Number.isSafeInteger(projectNumber) || projectNumber <= 0) {

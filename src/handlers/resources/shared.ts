@@ -72,8 +72,10 @@ export async function resolveGitHubRepo(
     let activeGithub = github
     let expectedOwner: string | undefined
     let registryKey: string | undefined
-    if (targetRepo) {
-        const target = resolveTargetRepoGithub(config, targetRepo, runtime, lastModified)
+    const trimmedTarget = targetRepo?.trim()
+    const normalizedTarget = trimmedTarget !== undefined && trimmedTarget !== '' ? trimmedTarget : undefined
+    if (normalizedTarget !== undefined) {
+        const target = resolveTargetRepoGithub(config, normalizedTarget, runtime, lastModified)
         if ('data' in target) return target
         activeGithub = target.github
         expectedOwner = target.expectedOwner
@@ -114,7 +116,7 @@ export async function resolveGitHubRepo(
     }
 
     if (!owner || !repo) {
-        return resolveMissingRepoFallback(config, targetRepo, runtime, lastModified, repoInfo.branch)
+        return resolveMissingRepoFallback(config, normalizedTarget, runtime, lastModified, repoInfo.branch)
     }
 
     return {
@@ -138,8 +140,9 @@ export async function resolveScopedGitHubRepo(
     targetRepo?: string
 ): Promise<GitHubRepoResolved | ResourceResult> {
     const lastModified = new Date().toISOString()
-    if (targetRepo !== undefined && targetRepo !== '') {
-        return resolveGitHubRepo(context.github, context.briefingConfig, targetRepo, context.runtime)
+    const trimmedTarget = targetRepo?.trim()
+    if (trimmedTarget !== undefined && trimmedTarget !== '') {
+        return resolveGitHubRepo(context.github, context.briefingConfig, trimmedTarget, context.runtime)
     }
     const ws = resourceWorkspace(context)
     const reg = context.briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
@@ -301,7 +304,9 @@ export function resourceWorkspace(context: {
     if (byConfiguredProject !== undefined) return byConfiguredProject
     const rawSessionWs = sessionCtx.workspaceId?.trim()
     if (rawSessionWs !== undefined && !isForbiddenProjectKey(rawSessionWs)) {
-        return canonicalize(rawSessionWs)
+        const matchedSession = findCanonicalRegistryKey(rawSessionWs, registry)
+        if (matchedSession !== undefined) return matchedSession
+        return rawSessionWs.toLowerCase() === 'default' ? 'default' : rawSessionWs
     }
     const bySessionProject = uniqueFor(sessionCtx.projectNumber)
     if (bySessionProject !== undefined) return bySessionProject
@@ -378,6 +383,9 @@ export function resourceProjectNumber(
             : undefined
     if (registryProject !== undefined) return registryProject
 
+    const ownedDefault = resolveOwnedDefaultProjectNumber(cfg, canonical, registry)
+    if (ownedDefault !== undefined) return ownedDefault
+
     const sessionCtx = getActiveSessionProject(context.runtime)
     const sessionWs = sessionCtx.workspaceId?.trim()
     const canonicalSessionWs =
@@ -406,7 +414,7 @@ export function resourceProjectNumber(
     ) {
         return sessionCtx.projectNumber
     }
-    return resolveOwnedDefaultProjectNumber(cfg, canonical, registry)
+    return undefined
 }
 
 export interface ResourceContext {

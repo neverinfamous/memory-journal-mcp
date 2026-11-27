@@ -25,6 +25,13 @@ function firstDefinedGroupVal(rec: Record<string, unknown>, keys: readonly strin
     return undefined
 }
 
+function firstNormalizedReadonlyVal(rec: Record<string, unknown>): unknown {
+    for (const [k, v] of Object.entries(rec)) {
+        if (v !== undefined && k.replace(/_/g, '').toLowerCase() === 'readonly') return v
+    }
+    return undefined
+}
+
 /** Merge two-arg nested `executeCode(payload, options)` objects while failing closed on conflicting scope or mode flags. */
 export function mergeNestedArgAndOptions(
     argRec: Record<string, unknown>,
@@ -41,6 +48,11 @@ export function mergeNestedArgAndOptions(
         if (differs) {
             return { error: `Conflicting nested executeCode '${group[0]}' between argument and options.` }
         }
+    }
+    const leftRo = firstNormalizedReadonlyVal(argRec)
+    const rightRo = firstNormalizedReadonlyVal(optsRec)
+    if (leftRo !== undefined && rightRo !== undefined && leftRo !== rightRo) {
+        return { error: "Conflicting nested executeCode 'readonly' between argument and options." }
     }
     const merged = createNullProtoRecord(argRec)
     for (const k of Object.keys(optsRec)) {

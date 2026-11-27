@@ -7,8 +7,16 @@ import type { PromptMessage } from './index.js'
 import { ConfigurationError, ValidationError } from '../../types/errors.js'
 import { logger } from '../../utils/logger.js'
 import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
-import { exactRegistryKey, workspacesForProject } from '../../utils/write-scope.js'
-import { resourceProjectNumber, type BriefingConfig } from '../resources/shared.js'
+import {
+    exactRegistryKey,
+    sameWorkspaceScope,
+    workspacesForProject,
+} from '../../utils/write-scope.js'
+import {
+    resolveOwnedDefaultProjectNumber,
+    resourceProjectNumber,
+    type BriefingConfig,
+} from '../resources/shared.js'
 import { sliceUntrustedInline } from '../resources/uri-and-fencing.js'
 import { RELATIONSHIP_TYPES } from '../../types/entities.js'
 import { enforceTeamRbac, getCallerIdentity } from '../tools/team/rbac.js'
@@ -100,7 +108,10 @@ export function buildExplicitAttributionArgs(
     if (explicitProjectNumber === undefined) {
         if (isImplicitDefault) return ''
         const canonicalWs = exactRegistryKey(workspaceId, registry) ?? workspaceId
-        const registryNumber = registry?.[canonicalWs]?.project_number
+        const registryNumber =
+            registry !== undefined && Object.hasOwn(registry, canonicalWs)
+                ? registry[canonicalWs]?.project_number
+                : undefined
         return `, workspace_id: ${JSON.stringify(canonicalWs)}${registryNumber !== undefined ? `, project_number: ${String(registryNumber)}` : ''}`
     }
     if (!Number.isFinite(explicitProjectNumber)) {
@@ -110,27 +121,33 @@ export function buildExplicitAttributionArgs(
         )
     }
     const owners = workspacesForProject(explicitProjectNumber, registry)
-    if (owners.length > 1) {
-        throw new ValidationError(
-            `project_number ${String(explicitProjectNumber)} is registered to more than one workspace.`,
-            { projectNumber: explicitProjectNumber }
-        )
-    }
-    const owner = owners[0]
     if (isImplicitDefault) {
+        if (owners.length > 1) {
+            throw new ValidationError(
+                `project_number ${String(explicitProjectNumber)} is registered to more than one workspace.`,
+                { projectNumber: explicitProjectNumber }
+            )
+        }
+        const owner = owners[0]
         if (owner !== undefined) {
             return `, workspace_id: ${JSON.stringify(owner)}, project_number: ${String(explicitProjectNumber)}`
         }
         return `, project_number: ${String(explicitProjectNumber)}`
     }
     const canonicalWs = exactRegistryKey(workspaceId, registry) ?? workspaceId
-    if (owner !== undefined && owner.toLowerCase() !== canonicalWs.toLowerCase()) {
+    if (
+        owners.length > 0 &&
+        !owners.some((owner) => sameWorkspaceScope(owner, canonicalWs, registry))
+    ) {
         throw new ValidationError(
-            `project_number ${String(explicitProjectNumber)} belongs to workspace '${owner}', not '${canonicalWs}'.`,
+            `project_number ${String(explicitProjectNumber)} belongs to workspace '${owners[0] ?? ''}', not '${canonicalWs}'.`,
             { workspaceId: canonicalWs, projectNumber: explicitProjectNumber }
         )
     }
-    const registryNumber = registry?.[canonicalWs]?.project_number
+    const registryNumber =
+        registry !== undefined && Object.hasOwn(registry, canonicalWs)
+            ? registry[canonicalWs]?.project_number
+            : undefined
     if (registryNumber !== undefined && explicitProjectNumber !== registryNumber) {
         throw new ValidationError(
             `workspace '${canonicalWs}' uses project_number ${String(registryNumber)}, not ${String(explicitProjectNumber)}.`,
@@ -178,24 +195,27 @@ function resolveWorkflowEffectiveProjectNumber(
     if (explicitProjectNumber !== undefined) return explicitProjectNumber
     const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
     const canonical = exactRegistryKey(workspaceId, registry)
-    if (canonical !== undefined && registry?.[canonical]?.project_number !== undefined) {
+    if (
+        canonical !== undefined &&
+        registry !== undefined &&
+        Object.hasOwn(registry, canonical) &&
+        registry[canonical]?.project_number !== undefined
+    ) {
         return registry[canonical].project_number
     }
-    if (workspaceId.toLowerCase() === 'default' && !explicitDefaultRequested) {
-        const defProj = briefingConfig?.defaultProjectNumber
-        if (defProj !== undefined && workspacesForProject(defProj, registry).length === 0) {
-            return defProj
-        }
-        const sessionProj = resourceProjectNumber(
-            {
-                ...(briefingConfig !== undefined ? { briefingConfig } : {}),
-                ...(runtime !== undefined ? { runtime } : {}),
-            },
-            workspaceId
-        )
-        if (sessionProj !== undefined) return sessionProj
+    if (explicitDefaultRequested && workspaceId.toLowerCase() === 'default') {
+        return undefined
     }
-    return undefined
+    const targetWs = canonical ?? workspaceId
+    const ownedDefault = resolveOwnedDefaultProjectNumber(briefingConfig, targetWs, registry)
+    if (ownedDefault !== undefined) return ownedDefault
+    return resourceProjectNumber(
+        {
+            ...(briefingConfig !== undefined ? { briefingConfig } : {}),
+            ...(runtime !== undefined ? { runtime } : {}),
+        },
+        targetWs
+    )
 }
 
 function assertTeamWorkflowProjectScope(

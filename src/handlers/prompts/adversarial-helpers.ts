@@ -6,7 +6,11 @@ import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { markUntrustedContent } from '../../utils/security-utils.js'
 import { resourceWorkspace, type BriefingConfig } from '../resources/shared.js'
 import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
-import { exactRegistryKey, uniqueWorkspaceForProject } from '../../utils/write-scope.js'
+import {
+    exactRegistryKey,
+    isForbiddenProjectKey,
+    uniqueWorkspaceForProject,
+} from '../../utils/write-scope.js'
 import { resolveRegistryMatchForTarget } from './adversarial-args.js'
 
 export {
@@ -154,7 +158,12 @@ export function hasExplicitPromptTarget(
 ): boolean {
     const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
     const requested = workspaceId?.trim()
-    if (requested !== undefined && requested !== '' && requested !== '*') {
+    if (
+        requested !== undefined &&
+        requested !== '' &&
+        requested !== '*' &&
+        !isForbiddenProjectKey(requested)
+    ) {
         if (requested.toLowerCase() === 'default') return true
         if (/^#?[1-9]\d{0,9}$/.test(requested)) {
             const digits = requested.replace(/^#/, '')
@@ -188,7 +197,12 @@ export function resolvePromptPriorWorkspace(
 ): string {
     const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
     const requested = workspaceId?.trim()
-    if (requested !== undefined && requested !== '' && requested !== '*') {
+    if (
+        requested !== undefined &&
+        requested !== '' &&
+        requested !== '*' &&
+        !isForbiddenProjectKey(requested)
+    ) {
         if (requested.toLowerCase() === 'default') return 'default'
         if (/^#?[1-9]\d{0,9}$/.test(requested)) {
             // [INVARIANT] A numeric id resolves only through the registry; an unmatched number
@@ -263,7 +277,11 @@ export function buildPlanReviewPriorContextSection(
     const hasExplicitTarget = hasExplicitPromptTarget(briefingConfig, workspaceId, rawTopic)
     const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
     const canonicalKey = exactRegistryKey(priorWorkspace, registry) ?? priorWorkspace
-    const priorProjectNumber = explicitProjectNumber ?? registry?.[canonicalKey]?.project_number
+    const priorProjectNumber =
+        explicitProjectNumber ??
+        (registry !== undefined && Object.hasOwn(registry, canonicalKey)
+            ? registry[canonicalKey]?.project_number
+            : undefined)
     const hasTopic =
         rawTopic !== undefined && rawTopic.trim() !== '' && topic !== '{topic}'
 
@@ -319,7 +337,11 @@ export function buildPriorAuditSection(
     const hasExplicitTarget = hasExplicitPromptTarget(briefingConfig, workspaceId, target)
     const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
     const canonicalKey = exactRegistryKey(priorWorkspace, registry) ?? priorWorkspace
-    const priorProjectNumber = explicitProjectNumber ?? registry?.[canonicalKey]?.project_number
+    const priorProjectNumber =
+        explicitProjectNumber ??
+        (registry !== undefined && Object.hasOwn(registry, canonicalKey)
+            ? registry[canonicalKey]?.project_number
+            : undefined)
     // [INTENT] Tag-only lookup: a text query restricted to the same tag/workspace can only
     // return a subset, so no secondary search is needed (L8).
     let priorAudits: { id: number; entryType: string; content: string; timestamp: string }[] =

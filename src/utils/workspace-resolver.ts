@@ -13,9 +13,10 @@ import {
     setActiveSessionProject,
 } from './workspace-resolver-session.js'
 import {
+    parseConfiguredDefaultWs,
     registerActiveSessionReader,
+    resolveOwnedConfigDefaultProject,
     resolveProjectContextWithRegistry,
-    unclaimedByOtherWorkspace,
     type WorkspaceResolverPureConfig,
 } from './workspace-resolver-pure.js'
 
@@ -83,10 +84,11 @@ export function resolveCliQueryScope(
     if (requestedProject !== undefined) {
         return { workspaceId, projectNumber: requestedProject }
     }
-    if (workspaceId === 'default' && config?.defaultProjectNumber !== undefined) {
+    if (workspaceId.toLowerCase() === 'default' && config?.defaultProjectNumber !== undefined) {
         const registry = config.projectRegistry ?? loadProjectRegistryFromConfig()
-        const safeProject = unclaimedByOtherWorkspace(
-            config.defaultProjectNumber,
+        const safeProject = resolveOwnedConfigDefaultProject(
+            parseConfiguredDefaultWs(config),
+            config,
             workspaceId,
             registry
         )

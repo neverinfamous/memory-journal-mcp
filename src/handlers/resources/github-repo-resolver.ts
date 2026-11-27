@@ -22,10 +22,11 @@ export interface ResolvedTargetGithub {
 /** Resolve the GitHub integration for an explicit `targetRepo`, or a ResourceResult error. */
 export function resolveTargetRepoGithub(
     config: BriefingConfig | undefined,
-    targetRepo: string,
+    rawTargetRepo: string,
     runtime: ServerRuntime | undefined,
     lastModified: string
 ): ResolvedTargetGithub | ResourceResult {
+    const targetRepo = rawTargetRepo.trim()
     if (!/^@?[a-zA-Z0-9_.-]+(\/[a-zA-Z0-9_.-]+)?$/.test(targetRepo)) {
         return {
             data: { error: 'Invalid repository name format' },
@@ -138,7 +139,7 @@ export async function resolveMissingRepoFallback(
     const registry = config?.projectRegistry
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
 
-    if (!targetRepo && hasRegistry) {
+    if ((targetRepo === undefined || targetRepo.trim() === '') && hasRegistry) {
         const fallback = await resolveFallbackRegistryRepo(config, runtime, lastModified)
         if (fallback) return fallback
     }

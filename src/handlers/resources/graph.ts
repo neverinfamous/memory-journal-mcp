@@ -73,8 +73,9 @@ export function getGraphResourceDefinitions(): InternalResourceDef[] {
             annotations: ASSISTANT_FOCUSED,
             handler: async (uri: string, context: ResourceContext): Promise<ResourceResult> => {
                 const match = /^memory:\/\/actions\/recent(?:\/(.+))?$/.exec(getBaseUri(uri))
-                const targetRepo =
-                    match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
+                const rawTarget =
+                    match?.[1] !== undefined ? safeDecodeUriSegment(match[1]).trim() : ''
+                const targetRepo = rawTarget !== '' ? rawTarget : undefined
 
                 try {
                     const resolved = await resolveScopedGitHubRepo(context, targetRepo)
