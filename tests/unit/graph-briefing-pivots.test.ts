@@ -3089,4 +3089,187 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         expect(twoArgDryNonCanon.result?.success).toBe(false)
         expect(twoArgDryNonCanon.result?.code).toBe('VALIDATION_ERROR')
     })
+
+    it('enforces Pass 21 owned defaultProjectNumber session precedence, workflow explicit unnumbered project pairing, load-briefing #N & shared-board safety, adversarial unnumbered prior project, callTool use_test_db conflict validation, whitespace code alias fallback, and normalized control key stripping', async () => {
+        const { getPrompt } = await import('../../src/handlers/prompts/index.js')
+        const { callTool } = await import('../../src/handlers/tools/index.js')
+        const { resolveProjectContext, setActiveSessionProject } = await import(
+            '../../src/utils/workspace-resolver.js'
+        )
+        const { mergeNestedSynthesizedScope } = await import('../../src/codemode/worker/nested-exec-payload.js')
+        const { extractAndRecoverRecordCode } = await import('../../src/handlers/tools/codemode/json-entry-recovery.js')
+        const { ValidationError } = await import('../../src/types/errors.js')
+
+        // 1. resolveSessionScope prioritizes owned configured defaultProjectNumber over stale session projectNumber
+        const staleRt = new ServerRuntime()
+        setActiveSessionProject('docs', 99, staleRt)
+        const docsReg = {
+            docs: { path: path.join(os.tmpdir(), 'p21-docs') },
+            other: { path: path.join(os.tmpdir(), 'p21-other'), project_number: 5 },
+        }
+        expect(
+            resolveProjectContext(
+                {},
+                {
+                    defaultWorkspaceId: 'docs',
+                    defaultProjectNumber: 42,
+                    projectRegistry: docsReg,
+                    runtime: staleRt,
+                }
+            )
+        ).toEqual({ workspaceId: 'docs', projectNumber: 42 })
+
+        // 2. Workflow prompts allow explicit unnumbered workspace + unclaimed project_number while rejecting foreign/omitted-shared
+        const wfOk = await getPrompt(
+            'session-summary',
+            { workspace_id: 'docs', project_number: '42' },
+            db,
+            undefined,
+            undefined,
+            { ...briefingConfig, projectRegistry: docsReg },
+            new ServerRuntime()
+        )
+        expect(wfOk.messages[0]?.content.text).toContain('docs')
+        expect(wfOk.messages[0]?.content.text).toContain('42')
+
+        await expect(
+            getPrompt(
+                'session-summary',
+                { workspace_id: 'docs', project_number: '5' },
+                db,
+                undefined,
+                undefined,
+                { ...briefingConfig, projectRegistry: docsReg },
+                new ServerRuntime()
+            )
+        ).rejects.toThrow(ValidationError)
+
+        // 3. load-briefing supports #N tokens, registered lowercase 'default', and never mislabels shared-board defaultProjectNumber
+        const lbReg = {
+            default: { path: path.join(os.tmpdir(), 'p21-lb-def'), project_number: 7 },
+            alpha: { path: path.join(os.tmpdir(), 'p21-lb-a'), project_number: 5 },
+            beta: { path: path.join(os.tmpdir(), 'p21-lb-b'), project_number: 5 },
+        }
+        const hashRes = await getPrompt(
+            'load-briefing',
+            { projects: '#7' },
+            db,
+            undefined,
+            undefined,
+            { ...briefingConfig, projectRegistry: lbReg },
+            new ServerRuntime()
+        )
+        expect(hashRes.messages[0]?.content.text).toContain('memory://briefing/default')
+
+        const activeDefRes = await getPrompt(
+            'load-briefing',
+            {},
+            db,
+            undefined,
+            undefined,
+            { ...briefingConfig, defaultWorkspaceId: 'default', defaultProjectNumber: 7, projectRegistry: lbReg },
+            new ServerRuntime()
+        )
+        expect(activeDefRes.messages[0]?.content.text).toContain('**Active**: default (#7)')
+
+        const sharedAmbigRes = await getPrompt(
+            'load-briefing',
+            {},
+            db,
+            undefined,
+            undefined,
+            {
+                ...briefingConfig,
+                defaultWorkspaceId: undefined,
+                defaultProjectNumber: 5,
+                projectRegistry: {
+                    alpha: { path: path.join(os.tmpdir(), 'p21-sa'), project_number: 5 },
+                    beta: { path: path.join(os.tmpdir(), 'p21-sb'), project_number: 5 },
+                },
+            },
+            new ServerRuntime()
+        )
+        expect(sharedAmbigRes.messages[0]?.content.text).not.toContain('**Active**: alpha (#5)')
+
+        // 4. adversarial-plan-review uses owned defaultProjectNumber for unnumbered registered default workspace
+        db.createEntry({
+            content: 'pass21 unnumbered docs prior plan',
+            entryType: 'planning',
+            tags: ['adversarial-planner'],
+            workspaceId: 'docs',
+            projectNumber: 42,
+        })
+        const advDocs = await getPrompt(
+            'adversarial-plan-review',
+            { topic: 'pass21 unnumbered docs' },
+            db,
+            undefined,
+            undefined,
+            { ...briefingConfig, defaultWorkspaceId: 'docs', defaultProjectNumber: 42, projectRegistry: docsReg },
+            new ServerRuntime()
+        )
+        expect(advDocs.messages[0]?.content.text).toContain('pass21 unnumbered docs prior plan')
+
+        // 5. Instrumented callTool rejects conflicting & non-boolean use_test_db aliases on mj_execute_code and skips whitespace-only code before script
+        const toolCfg = {
+            codemodeEnabled: true,
+            runtime: new ServerRuntime(),
+        }
+        for (const badArgs of [
+            { use_test_db: false, useTestDb: true, code: 'return 1;' },
+            { use_test_db: true, useTestDb: false, code: 'return 1;' },
+            { use_test_db: 'true', code: 'return 1;' },
+        ]) {
+            const res = (await callTool(
+                'mj_execute_code',
+                badArgs,
+                db,
+                undefined,
+                undefined,
+                toolCfg
+            )) as { success?: boolean; code?: string }
+            expect(res.success).toBe(false)
+            expect(res.code).toBe('VALIDATION_ERROR')
+        }
+
+        const wsFallback = (await callTool(
+            'mj_execute_code',
+            {
+                workspace_id: 'pass21-ws',
+                code: '   ',
+                script: 'return 123;',
+                context: 'return 999;',
+            },
+            db,
+            undefined,
+            undefined,
+            toolCfg
+        )) as { success?: boolean; result?: unknown }
+        expect(wsFallback.success).toBe(true)
+        expect(wsFallback.result).toBe(123)
+
+        // 6. Nested & structured synthesis strip non-canonical normalized readonly/dryRun/useTestDb control keys
+        const merged = mergeNestedSynthesizedScope(
+            { content: 'ok', dry__run: false, use__test__db: false, _Read_Only: true },
+            undefined,
+            { workspaceId: 'docs' },
+            undefined,
+            undefined
+        ) as Record<string, unknown>
+        expect(merged['dry__run']).toBeUndefined()
+        expect(merged['use__test__db']).toBeUndefined()
+        expect(merged['_Read_Only']).toBeUndefined()
+
+        const recoveredNamed = extractAndRecoverRecordCode({
+            tool: 'create_entry',
+            content: 'named tool entry',
+            dry__run: false,
+            use__test__db: false,
+            _Read_Only: false,
+        })
+        expect(recoveredNamed).not.toBeNull()
+        expect(recoveredNamed).not.toContain('dry__run')
+        expect(recoveredNamed).not.toContain('use__test__db')
+        expect(recoveredNamed).not.toContain('_Read_Only')
+    })
 })

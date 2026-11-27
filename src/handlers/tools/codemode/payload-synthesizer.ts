@@ -67,11 +67,11 @@ function extractInitialExecutionCode(
     for (const k of CODE_ALIAS_KEYS) {
         if (k === 'source' && sourceIsSelector) continue
         const val = input[k]
-        if (typeof val === 'string' && val.length > 0) return { code: val, sourceKey: k }
+        if (typeof val === 'string' && val.trim().length > 0) return { code: val, sourceKey: k }
     }
     for (const qk of ['search', 'q', 'term', 'keyword'] as const) {
         const val = input[qk]
-        if (typeof val === 'string' && val.length > 0) return { code: val, sourceKey: 'query' }
+        if (typeof val === 'string' && val.trim().length > 0) return { code: val, sourceKey: 'query' }
     }
     return { code: undefined, sourceKey: undefined }
 }

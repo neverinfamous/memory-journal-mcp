@@ -10,7 +10,8 @@ import type {
     ToolHandlerConfig,
     ProjectRegistryEntry,
 } from '../../types/index.js'
-import { ResourceNotFoundError } from '../../types/errors.js'
+import { ResourceNotFoundError, ValidationError } from '../../types/errors.js'
+import { formatHandlerError } from '../../utils/error-helpers.js'
 import { invalidateSerializedPayload, wrapWithMetrics } from '../../observability/index.js'
 import { requestContextStorage, getRequestContext } from '../../utils/request-context.js'
 import { applyArgInterceptions as applyCodeModeArgInterceptions } from '../../codemode/param-normalizer.js'
@@ -258,6 +259,43 @@ export function getToolIcon(group: string): ToolGroupIconMetadata | undefined {
         : undefined
 }
 
+function extractSafeUseTestDb(
+    toolName: string,
+    params: Record<string, unknown>
+):
+    | { cleanArgs: Record<string, unknown>; useTest: boolean }
+    | { errorResponse: ReturnType<typeof formatHandlerError> } {
+    let seenBool: boolean | undefined
+    for (const [key, val] of Object.entries(params)) {
+        if (val === undefined || key.replace(/_/g, '').toLowerCase() !== 'usetestdb') continue
+        if (typeof val !== 'boolean') {
+            return {
+                errorResponse: formatHandlerError(
+                    new ValidationError(`Invalid value for '${key}': must be a boolean.`)
+                ),
+            }
+        }
+        if (seenBool !== undefined && seenBool !== val) {
+            return {
+                errorResponse: formatHandlerError(
+                    new ValidationError(
+                        "Conflicting values provided for 'use_test_db' and 'useTestDb'."
+                    )
+                ),
+            }
+        }
+        seenBool = val
+    }
+    if (toolName === 'mj_execute_code') {
+        return { cleanArgs: params, useTest: seenBool === true }
+    }
+    if (!('use_test_db' in params)) {
+        return { cleanArgs: params, useTest: false }
+    }
+    const { use_test_db: rawUseTest, ...rest } = params
+    return { cleanArgs: rest, useTest: rawUseTest === true }
+}
+
 /** Wrap a tool handler with metrics, audit interceptor, and `use_test_db` context isolation. */
 export function wrapToolHandlerWithInterceptors(
     toolName: string,
@@ -306,13 +344,9 @@ export function wrapToolHandlerWithInterceptors(
             }
             return await innerHandler(params)
         }
-        let cleanArgs = params
-        let useTest = false
-        if ('use_test_db' in params) {
-            const { use_test_db: rawUseTest, ...rest } = params
-            useTest = rawUseTest === true
-            cleanArgs = rest
-        }
+        const extracted = extractSafeUseTestDb(toolName, params)
+        if ('errorResponse' in extracted) return extracted.errorResponse
+        const { cleanArgs, useTest } = extracted
         if (useTest || hasScopedRegistry) {
             const existing = getRequestContext()
             const needsTestDb = useTest && existing?.useTestDb !== true

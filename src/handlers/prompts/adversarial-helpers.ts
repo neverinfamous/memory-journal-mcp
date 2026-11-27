@@ -4,7 +4,11 @@
 
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { markUntrustedContent } from '../../utils/security-utils.js'
-import { resourceWorkspace, type BriefingConfig } from '../resources/shared.js'
+import {
+    resolveOwnedDefaultProjectNumber,
+    resourceWorkspace,
+    type BriefingConfig,
+} from '../resources/shared.js'
 import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
 import {
     exactRegistryKey,
@@ -284,10 +288,15 @@ function resolvePriorScopeProject(
         clean !== placeholder
     const isRegistered =
         !unmatchedFallback && registry !== undefined && Object.hasOwn(registry, priorWorkspace)
+    const isUnregisteredDefault = priorWorkspace === 'default' && !isRegistered
+    const fallbackProject =
+        isUnregisteredDefault || unmatchedFallback
+            ? undefined
+            : (isRegistered ? registry[priorWorkspace]?.project_number : undefined) ??
+              resolveOwnedDefaultProjectNumber(briefingConfig, priorWorkspace, registry)
     return {
-        priorProjectNumber:
-            explicitProjectNumber ?? (isRegistered ? registry[priorWorkspace]?.project_number : undefined),
-        isUnregisteredDefault: priorWorkspace === 'default' && !isRegistered,
+        priorProjectNumber: explicitProjectNumber ?? fallbackProject,
+        isUnregisteredDefault,
     }
 }
 

@@ -185,17 +185,18 @@ function resolveSessionScope(
             }
         }
         const registryProject = lookupOwnRegistryProject(registry, canonicalSessionWs)
+        const ownedDefaultProject = isUnregisteredDefaultSession
+            ? undefined
+            : resolveOwnedConfigDefaultProject(
+                  configuredDefaultWs,
+                  config,
+                  canonicalSessionWs,
+                  registry
+              )
         const sessionProject =
             registryProject ??
-            unclaimedByOtherWorkspace(sessionCtx.projectNumber, canonicalSessionWs, registry) ??
-            (isUnregisteredDefaultSession
-                ? undefined
-                : resolveOwnedConfigDefaultProject(
-                      configuredDefaultWs,
-                      config,
-                      canonicalSessionWs,
-                      registry
-                  ))
+            ownedDefaultProject ??
+            unclaimedByOtherWorkspace(sessionCtx.projectNumber, canonicalSessionWs, registry)
         return { workspaceId: canonicalSessionWs, projectNumber: sessionProject }
     }
     if (sessionCtx.projectNumber !== undefined) {

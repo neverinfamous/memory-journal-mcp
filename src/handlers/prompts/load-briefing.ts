@@ -3,9 +3,12 @@ import { ICON_PROMPT } from '../../constants/icons.js'
 import type { InternalPromptDef, PromptMessage } from './index.js'
 import { resourceWorkspace, type BriefingConfig } from '../resources/shared.js'
 import {
+    findCanonicalRegistryKey,
     loadProjectRegistryFromConfig,
     setActiveSessionProject,
 } from '../../utils/workspace-resolver.js'
+import { uniqueWorkspaceForProject } from '../../utils/write-scope.js'
+import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { sanitizePromptTarget } from './adversarial-helpers.js'
 
 /**
@@ -93,9 +96,10 @@ function resolveRequestedProjectUris(
             continue
         }
 
-        if (/^[1-9]\d{0,9}$/.test(requested)) {
-            const requestedNumber = Number(requested)
-            if (!Number.isSafeInteger(requestedNumber) || requestedNumber <= 0 || String(requestedNumber) !== requested) {
+        if (/^#?[1-9]\d{0,9}$/.test(requested)) {
+            const digits = requested.startsWith('#') ? requested.slice(1) : requested
+            const requestedNumber = parseCanonicalPositiveInt(digits)
+            if (requestedNumber === undefined) {
                 notFound.push(requested)
                 continue
             }
@@ -142,16 +146,16 @@ function resolveActiveBriefingLabel(
         },
         ...(runtime !== undefined ? { runtime } : {}),
     })
-    if (resolvedWs && resolvedWs !== 'default') {
+    if (resolvedWs !== '' && (resolvedWs !== 'default' || Object.hasOwn(registry, resolvedWs))) {
         const projNum = getProjectNumber(registry[resolvedWs])
         return projNum !== undefined ? `${resolvedWs} (#${String(projNum)})` : resolvedWs
     }
-    if (
-        briefingConfig?.defaultWorkspaceId?.trim().toLowerCase() !== 'default' &&
-        briefingConfig?.defaultProjectNumber !== undefined
-    ) {
+    const defaultWs = briefingConfig?.defaultWorkspaceId?.trim()
+    const isUnregisteredDefault =
+        defaultWs?.toLowerCase() === 'default' &&
+        findCanonicalRegistryKey('default', registry) === undefined
+    if (!isUnregisteredDefault && briefingConfig?.defaultProjectNumber !== undefined) {
         const defaultProjNum = briefingConfig.defaultProjectNumber
-        const defaultWs = briefingConfig.defaultWorkspaceId
         const matchingDefaultKey =
             defaultWs !== undefined
                 ? registryKeys.find(
@@ -161,9 +165,8 @@ function resolveActiveBriefingLabel(
                   )
                 : undefined
         const activeKey =
-            matchingDefaultKey ??
-            registryKeys.find((key) => getProjectNumber(registry[key]) === defaultProjNum)
-        if (activeKey) {
+            matchingDefaultKey ?? uniqueWorkspaceForProject(defaultProjNum, registry)
+        if (activeKey !== undefined) {
             return `${activeKey} (#${String(defaultProjNum)})`
         }
     }

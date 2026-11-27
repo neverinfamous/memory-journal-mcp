@@ -361,7 +361,13 @@ export function mergeNestedSynthesizedScope(
     if (!isNestedPlainRecord(payload)) return payload
     const merged: Record<string, unknown> = { ...payload }
     for (const key of Object.keys(merged)) {
-        if (EXECUTE_CODE_CONTROL_KEYS.has(key) || key.replace(/_/g, '').toLowerCase() === 'readonly') {
+        const normalized = key.replace(/_/g, '').toLowerCase()
+        if (
+            EXECUTE_CODE_CONTROL_KEYS.has(key) ||
+            normalized === 'readonly' ||
+            normalized === 'dryrun' ||
+            normalized === 'usetestdb'
+        ) {
             Reflect.deleteProperty(merged, key)
         }
     }

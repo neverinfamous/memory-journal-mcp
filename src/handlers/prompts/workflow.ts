@@ -11,7 +11,7 @@ import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { ICON_PROMPT } from '../../constants/icons.js'
 import type { InternalPromptDef } from './index.js'
 import type { BriefingConfig } from '../resources/shared.js'
-import { isForbiddenProjectKey } from '../../utils/write-scope.js'
+import { isForbiddenProjectKey, pairStoredScope } from '../../utils/write-scope.js'
 import { ValidationError } from '../../types/errors.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import {
@@ -59,25 +59,23 @@ function resolveWorkflowPromptScope(
 
         const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
         if (registry !== undefined && Object.keys(registry).length > 0) {
-            const projectOwners = Object.entries(registry)
-                .filter(([, entry]) => entry.project_number === numericProject)
-                .map(([key]) => key)
-            if (projectOwners.length === 0) {
-                throw new ValidationError(
-                    `project_number ${String(numericProject)} is not registered in projectRegistry.`
-                )
-            }
             if (rawWorkspace !== undefined && rawWorkspace.length > 0) {
                 const wsKey = findCanonicalRegistryKey(rawWorkspace, registry) ?? rawWorkspace
-                if (!projectOwners.some((owner) => owner.toLowerCase() === wsKey.toLowerCase())) {
+                pairStoredScope(wsKey, numericProject, registry)
+            } else {
+                const projectOwners = Object.entries(registry)
+                    .filter(([, entry]) => entry.project_number === numericProject)
+                    .map(([key]) => key)
+                if (projectOwners.length === 0) {
                     throw new ValidationError(
-                        `project_number ${String(numericProject)} belongs to "${projectOwners[0] ?? ''}", not "${rawWorkspace}".`
+                        `project_number ${String(numericProject)} is not registered in projectRegistry.`
                     )
                 }
-            } else if (projectOwners.length > 1) {
-                throw new ValidationError(
-                    `project_number ${String(numericProject)} is shared by multiple workspaces (${projectOwners.join(', ')}); pass workspace_id explicitly.`
-                )
+                if (projectOwners.length > 1) {
+                    throw new ValidationError(
+                        `project_number ${String(numericProject)} is shared by multiple workspaces (${projectOwners.join(', ')}); pass workspace_id explicitly.`
+                    )
+                }
             }
         }
     }

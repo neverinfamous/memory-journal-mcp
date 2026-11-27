@@ -162,7 +162,16 @@ function recoverNamedToolCall(target: Record<string, unknown>, original: Record<
     const toolParams: Record<string, unknown> = {}
     const copyDefined = (src: Record<string, unknown>, omitOuterScope: boolean): void => {
         for (const [k, v] of Object.entries(src)) {
-            if (NAMED_TOOL_OMIT_KEYS.has(k) || (omitOuterScope && OUTER_SCOPE_OMIT_KEYS.has(k))) continue
+            const norm = k.replace(/_/g, '').toLowerCase()
+            if (
+                NAMED_TOOL_OMIT_KEYS.has(k) ||
+                norm === 'readonly' ||
+                norm === 'dryrun' ||
+                norm === 'usetestdb' ||
+                (omitOuterScope && OUTER_SCOPE_OMIT_KEYS.has(k))
+            ) {
+                continue
+            }
             if (v !== undefined) toolParams[k] = v
         }
     }
