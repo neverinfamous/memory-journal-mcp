@@ -286,7 +286,7 @@ function isWithinLogicalUncRoot(targetPath: string, providedRoots: readonly stri
     })
 }
 
-function hasUncOrWinDevicePrefix(targetPath: string, providedRoots: readonly string[]): boolean {
+export function hasUncOrWinDevicePrefix(targetPath: string, providedRoots: readonly string[]): boolean {
     const trimmed = targetPath.trimStart()
     if (!UNC_OR_WIN_DEVICE_PREFIX_RE.test(trimmed)) return false
     // Reject `\\.\` / `\\?\` / `\/.\` / `/\?\` / `//./` / `//?/` Win32 device namespace prefixes unconditionally

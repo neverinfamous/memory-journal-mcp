@@ -481,7 +481,7 @@ src/
         ├── analytics.ts                  # Analytics prompt handlers
         ├── git.ts                        # Git prompt handlers (commit, quickcommit)
         ├── github.ts                     # GitHub prompts (project-status-summary, pr-summary, code-review-prep, etc.)
-        ├── github-commander.ts           # GitHub Commander prompts (issue-commander, pr-commander, release-commander)
+        ├── github-commander.ts           # GitHub Commander prompts (issue-commander, pr-commander, actions-failure-digest)
         ├── adversarial.ts                # Adversarial prompt registration
         ├── adversarial-args.ts           # Shared adversarial audit prompt argument schemas
         ├── adversarial-audit-factory.ts  # Shared adversarial audit prompt builder

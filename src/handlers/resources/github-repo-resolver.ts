@@ -6,6 +6,7 @@
 import type { GitHubIntegration } from '../../github/github-integration/index.js'
 import { getGitHubIntegration } from '../../github/github-integration/index.js'
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
+import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import {
     findCanonicalRegistryKey,
     loadProjectRegistryFromConfig,
@@ -124,4 +125,32 @@ export async function resolveFallbackRegistryRepo(
     }
 
     return probeFallbackAt(0)
+}
+
+/** Resolve fallback registry repo or build a structured detection error when owner/repo are missing. */
+export async function resolveMissingRepoFallback(
+    config: BriefingConfig | undefined,
+    targetRepo: string | undefined,
+    runtime: ServerRuntime | undefined,
+    lastModified: string,
+    branch: string | null | undefined
+): Promise<GitHubRepoResolved | ResourceResult> {
+    const registry = config?.projectRegistry
+    const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
+
+    if (!targetRepo && hasRegistry) {
+        const fallback = await resolveFallbackRegistryRepo(config, runtime, lastModified)
+        if (fallback) return fallback
+    }
+
+    return {
+        data: {
+            error: 'Could not detect repository',
+            hint: hasRegistry
+                ? 'Use a repository-specific URI suffix (e.g., memory://github/status/{repo}) for multi-project setups, or ensure the fallback project is a valid git repository.'
+                : 'Run the MCP server from a valid git repository or configure PROJECT_REGISTRY.',
+            ...(branch ? { branch: fenceNonCanonicalRefOrKey(branch) } : {}),
+        },
+        annotations: { lastModified },
+    }
 }

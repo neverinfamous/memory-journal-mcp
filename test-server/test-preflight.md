@@ -22,7 +22,7 @@ Report exactly what you received in the MCP server instructions during initializ
 Read `memory://briefing`. Report:
 
 - Did it succeed?
-- Does it contain a `userMessage` field?
+- Does it return `text/markdown` containing the briefing Markdown table and `> **Directive:**` footer?
 - What key sections are present? (entry counts, GitHub, milestones, etc.)
 
 Read `memory://health`. Report:
@@ -51,7 +51,7 @@ Based on steps 1-4, answer:
 | --- | ---------------------------------------------------------------------- | -------- |
 | 1   | Initialization instructions are tiered (not the full 30KB reference)   | ✅ or ❌ |
 | 2   | Instructions mention `memory://briefing` as required first action      | ✅ or ❌ |
-| 3   | `memory://briefing` is readable and contains `userMessage`             | ✅ or ❌ |
+| 3   | `memory://briefing` returns `text/markdown` with briefing table and Directive footer | ✅ or ❌ |
 | 4   | `memory://health` is readable and shows server status                  | ✅ or ❌ |
 | 5   | `memory://instructions` mirrors the configured `instructionLevel` (parameter tables in `memory://help/{group}`) | ✅ or ❌ |
 | 6   | Tool count matches expected for configured `--tool-filter`             | ✅ or ❌ |

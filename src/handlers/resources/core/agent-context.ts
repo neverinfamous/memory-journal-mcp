@@ -217,13 +217,21 @@ function buildSessionEntryLines(uri: string, context: ResourceContext, workspace
     try {
         const entries = db.getEntriesBySession(sessionId, SESSION_ENTRY_LIMIT, workspaceId)
         if (entries.length === 0) return ['Session Entries: none yet (no entries written with this session_id)']
-        const degrees =
-            typeof db.getRelationshipDegrees === 'function'
-                ? db.getRelationshipDegrees(
-                      entries.map((e) => e.id),
-                      workspaceId
-                  )
-                : new Map<number, number>()
+        let degrees = new Map<number, number>()
+        if (typeof db.getRelationshipDegrees === 'function') {
+            try {
+                degrees = db.getRelationshipDegrees(
+                    entries.map((e) => e.id),
+                    workspaceId
+                )
+            } catch (degErr) {
+                logger.warning('Agent context relationship-degrees query failed (degraded)', {
+                    module: 'RESOURCES',
+                    operation: 'agent-context-session-degrees',
+                    error: degErr instanceof Error ? degErr.message : String(degErr),
+                })
+            }
+        }
         const items = entries.map((e) => {
             const deg = degrees.get(e.id)
             const suffix = deg === undefined ? '' : deg > 0 ? ` ↔${String(deg)}` : ' ⚪'

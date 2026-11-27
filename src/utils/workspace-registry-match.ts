@@ -365,23 +365,25 @@ export function pairStoredScope(
     const key = concrete !== undefined ? exactRegistryKey(concrete, registry) : undefined
     const registryProject = key !== undefined ? registry?.[key]?.project_number : undefined
     const supplied = suppliedProject(projectNumber)
-    const owner = supplied !== undefined ? workspaceForProject(supplied, registry) : undefined
 
+    if (key !== undefined && registryProject !== undefined) {
+        if (supplied !== undefined && supplied !== registryProject) {
+            throw new ValidationError(
+                `workspace '${key}' uses project_number ${String(registryProject)}, not ${String(supplied)}.`,
+                { workspaceId: key, projectNumber: supplied }
+            )
+        }
+        return {
+            workspaceId: key,
+            projectNumber: registryProject,
+        }
+    }
+
+    const owner = supplied !== undefined ? workspaceForProject(supplied, registry) : undefined
     if (concrete !== undefined && owner !== undefined && key?.toLowerCase() !== owner.toLowerCase()) {
         throw new ValidationError(
             `project_number ${String(supplied)} belongs to workspace '${owner}', not '${concrete}'.`,
             { workspaceId: concrete, projectNumber: supplied }
-        )
-    }
-    if (
-        key !== undefined &&
-        registryProject !== undefined &&
-        supplied !== undefined &&
-        supplied !== registryProject
-    ) {
-        throw new ValidationError(
-            `workspace '${key}' uses project_number ${String(registryProject)}, not ${String(supplied)}.`,
-            { workspaceId: key, projectNumber: supplied }
         )
     }
 

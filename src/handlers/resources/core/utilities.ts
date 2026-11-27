@@ -16,6 +16,7 @@ import * as path from 'node:path'
 
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 
+import { hasUncOrWinDevicePrefix } from '../../../utils/path-safety.js'
 import { assertSafeFilePath } from '../../../utils/security-utils.js'
 import { logger } from '../../../utils/logger.js'
 import {
@@ -177,8 +178,11 @@ export const rulesResource: InternalResourceDef = {
         }
         try {
             const allowedRoots = context.briefingConfig?.allowedIoRoots ?? []
+            const safeRoots = hasUncOrWinDevicePrefix(rulesPath, allowedRoots)
+                ? [...allowedRoots]
+                : [...allowedRoots, path.dirname(rulesPath)]
+            assertSafeFilePath(rulesPath, safeRoots)
             assertOperatorPathNotSymlinkEscape(rulesPath, allowedRoots, false)
-            assertSafeFilePath(rulesPath, [...allowedRoots, path.dirname(rulesPath)])
         } catch (err) {
             logger.warning('Configured RULES_FILE_PATH failed path safety validation', {
                 module: 'UtilitiesResource',

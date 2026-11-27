@@ -4,6 +4,7 @@ import {
     workflowsResource,
     skillsResource,
 } from '../../src/handlers/resources/core/utilities.js'
+import { assertOperatorPathNotSymlinkEscape } from '../../src/handlers/resources/core/utilities-skills.js'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -114,4 +115,25 @@ describe('utilities coverage', () => {
         }
     })
 
+    it('rejects UNC and Win32 device paths before filesystem access on memory://rules, memory://skills, and assertOperatorPathNotSymlinkEscape', async () => {
+        const openSpy = vi.spyOn(fs.promises, 'open')
+        const statSpy = vi.spyOn(fs.promises, 'stat')
+        for (const badPath of ['\\\\192.0.2.1\\share\\rules.md', '\\\\.\\NUL']) {
+            expect(() => assertOperatorPathNotSymlinkEscape(badPath, [], false)).toThrow(
+                /UNC or Win32 device path/i
+            )
+            await expect(
+                rulesResource.handler('memory://rules', {
+                    briefingConfig: { rulesFilePath: badPath, allowedIoRoots: [] },
+                } as any)
+            ).rejects.toThrow(/failed path safety validation/i)
+            await expect(
+                skillsResource.handler('memory://skills', {
+                    briefingConfig: { skillsDirPath: badPath, allowedIoRoots: [] },
+                } as any)
+            ).rejects.toThrow(/failed path safety validation/i)
+        }
+        expect(openSpy).not.toHaveBeenCalled()
+        expect(statSpy).not.toHaveBeenCalled()
+    })
 })

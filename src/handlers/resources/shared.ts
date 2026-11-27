@@ -17,19 +17,18 @@ import type { McpIcon, ProjectRegistryEntry } from '../../types/index.js'
 import type { GitHubIntegration } from '../../github/github-integration/index.js'
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
 import { injectTokenEstimate } from '../../observability/token-estimator.js'
-import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import {
     findCanonicalRegistryKey,
     getActiveSessionProject,
     loadProjectRegistryFromConfig,
-    resolveProjectNumberFromPath,
+    resolveWorkspaceFromFilePath,
 } from '../../utils/workspace-resolver.js'
 import {
     uniqueWorkspaceForProject,
     workspaceForProject,
 } from '../../utils/write-scope.js'
 import {
-    resolveFallbackRegistryRepo,
+    resolveMissingRepoFallback,
     resolveTargetRepoGithub,
 } from './github-repo-resolver.js'
 
@@ -113,27 +112,7 @@ export async function resolveGitHubRepo(
     }
 
     if (!owner || !repo) {
-        const registry = config?.projectRegistry
-        const hasRegistry = registry && Object.keys(registry).length > 0
-
-        // Fallback to the first VALID registered project if no targetRepo was specified
-        if (!targetRepo && hasRegistry) {
-            const fallback = await resolveFallbackRegistryRepo(config, runtime, lastModified)
-            if (fallback) return fallback
-        }
-
-        return {
-            data: {
-                error: 'Could not detect repository',
-                hint: hasRegistry
-                    ? 'Use a repository-specific URI suffix (e.g., memory://github/status/{repo}) for multi-project setups, or ensure the fallback project is a valid git repository.'
-                    : 'Run the MCP server from a valid git repository or configure PROJECT_REGISTRY.',
-                ...(repoInfo.branch
-                    ? { branch: fenceNonCanonicalRefOrKey(repoInfo.branch) }
-                    : {}),
-            },
-            annotations: { lastModified },
-        }
+        return resolveMissingRepoFallback(config, targetRepo, runtime, lastModified, repoInfo.branch)
     }
 
     return {
@@ -332,8 +311,10 @@ export function resourceWorkspace(context: {
         process.env['NODE_ENV'] !== 'test' &&
         process.env['VITEST'] !== 'true'
     ) {
-        const byCwd = uniqueFor(resolveProjectNumberFromPath(process.cwd(), registry))
-        if (byCwd !== undefined) return byCwd
+        const byCwd = resolveWorkspaceFromFilePath(process.cwd(), { projectRegistry: registry })
+        if (byCwd !== undefined && byCwd.workspaceId.toLowerCase() !== 'test') {
+            return canonicalize(byCwd.workspaceId)
+        }
     }
     return canonicalize('default')
 }

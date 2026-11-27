@@ -166,6 +166,19 @@ export function deepCamelToSnake(
             continue
         }
         if (
+            depth === 0 &&
+            snakeKey === 'read_only' &&
+            Object.hasOwn(newObj, 'read_only') &&
+            typeof newObj['read_only'] === 'boolean' &&
+            typeof v === 'boolean' &&
+            newObj['read_only'] !== v
+        ) {
+            if (!Object.hasOwn(newObj, 'readonly') && !Object.hasOwn(obj, 'readonly')) {
+                newObj['readonly'] = v
+            }
+            continue
+        }
+        if (
             OPAQUE_ANY_DEPTH_KEYS.has(snakeKey) ||
             (depth === 0 && opaqueTopLevelKeys?.has(snakeKey) === true)
         ) {

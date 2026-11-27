@@ -1420,6 +1420,108 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
             )
             const missingInMetadata = [...NON_CODE_PARAM_KEYS].filter((k) => !NON_CODE_METADATA_KEYS.has(k))
             expect(missingInMetadata).toEqual([])
+
+            // 11. Shared-board memory://kanban/{+repo}/{project_number} accepts explicit repo while rejecting mismatches/foreign repos
+            const sharedBoardCfg: BriefingConfig = {
+                ...briefingConfig,
+                projectRegistry: {
+                    alpha: { path: '', project_number: 5 },
+                    beta: { path: plainPkgDir, project_number: 5 },
+                    gamma: { path: orgPkgDir },
+                },
+            }
+            const sharedExplicitRes = await readResource(
+                'memory://kanban/alpha/5',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                sharedBoardCfg,
+                cleanRuntime
+            )
+            expect((sharedExplicitRes.data as { hint?: string }).hint).toContain("Workspace 'alpha'")
+            for (const badKanbanUri of ['memory://kanban/alpha/99', 'memory://kanban/gamma/5']) {
+                const err = await readResource(
+                    badKanbanUri,
+                    db,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    sharedBoardCfg,
+                    cleanRuntime
+                ).catch((e: unknown) => e)
+                expect(err).toBeInstanceOf(ProtocolError)
+                expect((err as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams)
+            }
+
+            // 12. resourceWorkspace resolves unnumbered and shared-board CWD repos directly in non-test runtimes
+            const { resourceWorkspace } = await import('../../src/handlers/resources/shared.js')
+            const prevNodeEnv = process.env['NODE_ENV']
+            const prevVitest = process.env['VITEST']
+            try {
+                process.env['NODE_ENV'] = 'production'
+                delete process.env['VITEST']
+                const unnumberedCwdWs = resourceWorkspace({
+                    briefingConfig: {
+                        projectRegistry: { 'my-cwd-repo': { path: process.cwd() } },
+                    },
+                    runtime: new ServerRuntime(),
+                })
+                expect(unnumberedCwdWs).toBe('my-cwd-repo')
+
+                const sharedCwdWs = resourceWorkspace({
+                    briefingConfig: {
+                        projectRegistry: {
+                            'cwd-alpha': { path: process.cwd(), project_number: 5 },
+                            'other-beta': { path: plainPkgDir, project_number: 5 },
+                        },
+                    },
+                    runtime: new ServerRuntime(),
+                })
+                expect(sharedCwdWs).toBe('cwd-alpha')
+            } finally {
+                if (prevNodeEnv === undefined) delete process.env['NODE_ENV']
+                else process.env['NODE_ENV'] = prevNodeEnv
+                if (prevVitest === undefined) delete process.env['VITEST']
+                else process.env['VITEST'] = prevVitest
+            }
+
+            // 13. agent-context preserves session entries when optional getRelationshipDegrees throws
+            const sessEntryId = await seedEntry('Degraded degrees session entry', { session_id: 'sess-deg-err' })
+            const degSpy = vi.spyOn(db, 'getRelationshipDegrees').mockImplementation(() => {
+                throw new Error('simulated degree lookup failure')
+            })
+            try {
+                const degRes = await readResource(
+                    'memory://agent-context/test-ws?session_id=sess-deg-err&pin_session=false',
+                    db,
+                    undefined,
+                    undefined,
+                    undefined,
+                    teamDb,
+                    briefingConfig,
+                    new ServerRuntime()
+                )
+                const degYaml = String(degRes.data)
+                expect(degYaml).toContain(`#${String(sessEntryId)}`)
+                expect(degYaml).toContain('Degraded degrees session entry')
+                expect(degYaml).not.toContain('unavailable (database query failed)')
+            } finally {
+                degSpy.mockRestore()
+            }
+
+            // 14. deepCamelToSnake preserves colliding boolean readOnly/ReadOnly conflict for fail-closed rejection
+            const { deepCamelToSnake } = await import(
+                '../../src/server/mcp-server/tool-registration/call-arg-normalizer.js'
+            )
+            const normalizedConflict = deepCamelToSnake({ readOnly: true, ReadOnly: false }) as Record<
+                string,
+                unknown
+            >
+            expect(normalizedConflict['read_only']).toBe(true)
+            expect(normalizedConflict['readonly']).toBe(false)
         } finally {
             fs.rmSync(scopedRoot, { recursive: true, force: true })
         }

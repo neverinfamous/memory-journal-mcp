@@ -5,6 +5,7 @@ import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { ICON_BRIEFING } from '../../../constants/icons.js'
 import { logger } from '../../../utils/logger.js'
 import { ASSISTANT_FOCUSED, withPriority } from '../../../utils/resource-annotations.js'
+import { hasUncOrWinDevicePrefix } from '../../../utils/path-safety.js'
 import {
     assertSafeDirectoryPath,
     assertSafeFilePath,
@@ -43,6 +44,9 @@ export function assertOperatorPathNotSymlinkEscape(
     allowedRoots: readonly string[],
     isDirectory: boolean
 ): void {
+    if (hasUncOrWinDevicePrefix(targetPath, allowedRoots)) {
+        throw new Error('UNC or Win32 device path is not permitted outside configured allowed roots')
+    }
     const resolved = path.resolve(targetPath)
     const root = path.parse(resolved).root
     let current = resolved
@@ -181,9 +185,11 @@ async function scanSkillsDir(
 
 async function validateUserSkillsDir(userSkillsDir: string, allowedIoRoots: string[]): Promise<void> {
     try {
+        const safeRoots = hasUncOrWinDevicePrefix(userSkillsDir, allowedIoRoots)
+            ? [...allowedIoRoots]
+            : [...allowedIoRoots, userSkillsDir]
+        assertSafeDirectoryPath(userSkillsDir, safeRoots)
         assertOperatorPathNotSymlinkEscape(userSkillsDir, allowedIoRoots, true)
-        const expandedRoots = [...allowedIoRoots, userSkillsDir]
-        assertSafeDirectoryPath(userSkillsDir, expandedRoots)
     } catch (err) {
         logger.warning('Configured SKILLS_DIR_PATH failed validation', {
             module: 'UtilitiesResource',
