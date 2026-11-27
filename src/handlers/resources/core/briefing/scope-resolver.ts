@@ -50,7 +50,7 @@ function resolveDefaultBriefingScope(
         const hasRepoPath = repoPath !== undefined && repoPath.trim() !== ''
         const matchesDefaultWs = trimmedDefaultWs?.toLowerCase() === canonicalKey.toLowerCase()
         const scopedConfig =
-            trimmedDefaultWs === undefined || matchesDefaultWs
+            trimmedDefaultWs === undefined || trimmedDefaultWs === '' || matchesDefaultWs
                 ? config
                 : { ...config, defaultProjectNumber: undefined }
         return {

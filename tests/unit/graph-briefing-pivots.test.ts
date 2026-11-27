@@ -1027,4 +1027,114 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         expect(planText).toContain('SEARCH r USING INDEX idx_relationships_from')
         expect(planText).not.toContain('SCAN r')
     })
+
+    it('prevents cross-workspace defaultProjectNumber bleed and preserves mixed-case Default across bare agent-context, graph, and GitHub scoping', async () => {
+        const { setActiveSessionProject } = await import('../../src/utils/workspace-resolver.js')
+        const { resourceProjectNumber, resourceWorkspace, resolveScopedGitHubRepo } = await import(
+            '../../src/handlers/resources/shared.js'
+        )
+        const nonCwdPath = os.tmpdir()
+
+        // 1. Bare memory://agent-context must NOT bleed defaultProjectNumber onto an unnumbered pinned repoA
+        setActiveSessionProject('repoA', null, runtime)
+        const bleedCfg = {
+            ...briefingConfig,
+            defaultWorkspaceId: 'default',
+            defaultProjectNumber: 5,
+            projectRegistry: {
+                repoA: { path: nonCwdPath },
+            },
+        }
+        expect(resourceProjectNumber({ briefingConfig: bleedCfg, runtime }, 'repoA')).toBeUndefined()
+        const bareAgentRepoA = String(
+            (
+                await readResource(
+                    'memory://agent-context?pin_session=false',
+                    db,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    bleedCfg,
+                    runtime
+                )
+            ).data
+        )
+        expect(bareAgentRepoA).toContain('Workspace ID: repoA')
+        expect(bareAgentRepoA).toContain('Project Number: unresolved')
+
+        // 2. Non-CWD bare agent-context, bare graph, and resolveScopedGitHubRepo preserve mixed-case 'Default'
+        const cleanRuntime = new ServerRuntime()
+        const d1 = db.createEntry({
+            content: 'Mixed-case Default node 1',
+            workspaceId: 'Default',
+            sessionId: 'sess-mixed-default',
+        }).id
+        const d2 = db.createEntry({
+            content: 'Mixed-case Default node 2',
+            workspaceId: 'Default',
+            sessionId: 'sess-mixed-default',
+        }).id
+        db.linkEntries(d2, d1, 'evolves_from', undefined, 'Default')
+
+        const mixedDefaultCfg = {
+            ...briefingConfig,
+            defaultWorkspaceId: undefined,
+            defaultProjectNumber: undefined,
+            projectRegistry: {
+                Default: { path: nonCwdPath, project_number: 99 },
+            },
+        }
+        expect(resourceWorkspace({ briefingConfig: mixedDefaultCfg, runtime: cleanRuntime })).toBe('Default')
+        const bareAgentDefault = String(
+            (
+                await readResource(
+                    'memory://agent-context?session_id=sess-mixed-default&pin_session=false',
+                    db,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    mixedDefaultCfg,
+                    cleanRuntime
+                )
+            ).data
+        )
+        expect(bareAgentDefault).toContain('Workspace ID: Default')
+        expect(bareAgentDefault).toContain('Project Number: 99')
+        expect(bareAgentDefault).toContain(`#${String(d2)}`)
+
+        const bareGraphDefault = String(
+            (
+                await readResource(
+                    'memory://graph',
+                    db,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    mixedDefaultCfg,
+                    cleanRuntime
+                )
+            ).data
+        )
+        expect(bareGraphDefault).toContain('# Graph neighborhood · Default · last 14d')
+        expect(bareGraphDefault).toContain('2 nodes · 1 edges')
+
+        // resolveScopedGitHubRepo resolves mixed-case Default path (does not fail with 'default does not have a registered repository path')
+        const emptyPathCfg = {
+            ...mixedDefaultCfg,
+            projectRegistry: {
+                Default: { path: '', project_number: 99 },
+            },
+        }
+        const scopedGhErr = await resolveScopedGitHubRepo({
+            db,
+            runtime: cleanRuntime,
+            briefingConfig: emptyPathCfg,
+        })
+        expect('data' in scopedGhErr && JSON.stringify(scopedGhErr.data)).toContain(
+            "Workspace 'Default' does not have a registered repository path."
+        )
+    })
 })

@@ -16,7 +16,8 @@ teamAdmin: your_username
 
 # Multi-Tenant Workspace & Project Registry Routing
 defaultWorkspaceId: default
-defaultProjectNumber: 1
+# Optional: omit defaultProjectNumber when project numbers are mapped per-repo in projectRegistry below
+# defaultProjectNumber: 1
 projectRegistry:
   my-repo:
     path: /path/to/projects/my-repo

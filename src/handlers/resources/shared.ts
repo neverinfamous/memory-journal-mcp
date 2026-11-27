@@ -152,10 +152,7 @@ export async function resolveScopedGitHubRepo(
     const ws = resourceWorkspace(context)
     const reg = context.briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
     const hasRegistry = reg !== undefined && Object.keys(reg).length > 0
-    const canonicalWs = ws !== 'default' ? findCanonicalRegistryKey(ws, reg) : undefined
-    const defaultHasPath = reg?.['default']?.path !== undefined && reg['default'].path.trim() !== ''
-    const effectiveTarget =
-        canonicalWs ?? (ws === 'default' && defaultHasPath ? 'default' : undefined)
+    const effectiveTarget = findCanonicalRegistryKey(ws, reg)
 
     if (effectiveTarget !== undefined) {
         const entryPath = reg?.[effectiveTarget]?.path
@@ -327,7 +324,7 @@ export function resourceWorkspace(context: {
         const byCwd = uniqueFor(resolveProjectNumberFromPath(process.cwd(), registry))
         if (byCwd !== undefined) return byCwd
     }
-    return 'default'
+    return canonicalize('default')
 }
 
 /**
@@ -374,7 +371,21 @@ export function resourceProjectNumber(
     ) {
         return sessionCtx.projectNumber
     }
-    if (cfg?.defaultProjectNumber !== undefined && matchesOwner(cfg.defaultProjectNumber)) {
+    const rawDefaultWs = cfg?.defaultWorkspaceId?.trim()
+    const canonicalDefaultWs =
+        rawDefaultWs !== undefined && rawDefaultWs !== ''
+            ? registry !== undefined
+                ? (findCanonicalRegistryKey(rawDefaultWs, registry) ?? rawDefaultWs)
+                : rawDefaultWs
+            : undefined
+    const matchesDefaultWs =
+        canonicalDefaultWs === undefined ||
+        canonicalDefaultWs.toLowerCase() === canonical.toLowerCase()
+    if (
+        cfg?.defaultProjectNumber !== undefined &&
+        matchesDefaultWs &&
+        matchesOwner(cfg.defaultProjectNumber)
+    ) {
         return cfg.defaultProjectNumber
     }
     return undefined

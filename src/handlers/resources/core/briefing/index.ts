@@ -221,10 +221,7 @@ function renderBriefingUserMessage(params: {
           )
         : null
     const githubConfigured = resolveGithubApiConfigured(activeGithub, context.github)
-    const ciSuppressed =
-        github !== null
-            ? github.ciSuppressed === true
-            : !githubConfigured || (config.workflowCount <= 0 && !config.workflowStatusBreakdown)
+    const ciSuppressed = github !== null ? github.ciSuppressed === true : true
 
     return formatUserMessage({
         repoName: github?.repo ?? 'local',

@@ -27,6 +27,8 @@ memory-journal-mcp --config ./examples/configs/memory-journal.config.yaml --dump
 
 ## Hot-Reload vs. Startup-Only Keys
 
-- **Hot-reloadable** (via file edits or the `update_configuration` MCP tool): `toolFilter`, `briefing*` keys, `defaultWorkspaceId`, `defaultProjectNumber`, and `codemodeInternalFullAccess` (ratcheted fail-closed: cannot escalate from `false` to `true` at runtime).
+- **Hot-reloadable**:
+  - Via file edits (`fs.watch`) **or** the `update_configuration` MCP tool: `toolFilter`, `briefing*` keys, `defaultWorkspaceId`, and `defaultProjectNumber`.
+  - Via file edits (`fs.watch`) only: `codemodeInternalFullAccess` (ratcheted fail-closed: cannot escalate from `false` to `true` at runtime).
 - **Startup-only**: `dbPath`, `teamDbPath`, `allowedIoRoots`, `auditLog`, `metricsExport`, `metricsPort`, `persistMetrics`, and `prune*` schedules require a process restart to take effect.
 - **Secrets**: Keep `GITHUB_TOKEN`, `MCP_AUTH_TOKEN`, and `MJ_DB_ENCRYPTION_KEY` in environment variables or `secrets.env` rather than committing them into config files.

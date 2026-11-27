@@ -173,4 +173,28 @@ describe('Briefing Resources', () => {
             })
         )
     })
+
+    it('suppresses CI when github is null even if GITHUB_TOKEN is configured and workflows are enabled', async () => {
+        const { formatUserMessage } = await import(
+            '../../src/handlers/resources/core/briefing/user-message.js'
+        )
+        vi.mocked(buildGitHubSection).mockResolvedValueOnce(null)
+        await dynamicBriefingResource.handler('memory://briefing/default', {
+            github: { isApiAvailable: () => true } as never,
+            runtime: { type: 'stdio' },
+            briefingConfig: {
+                workflowCount: 3,
+                workflowStatusBreakdown: true,
+                projectRegistry: {
+                    'test-repo': { path: '/tmp/test', project_number: 5 },
+                },
+            },
+        } as any)
+        expect(formatUserMessage).toHaveBeenCalledWith(
+            expect.objectContaining({
+                ciSuppressed: true,
+                githubConfigured: true,
+            })
+        )
+    })
 })
