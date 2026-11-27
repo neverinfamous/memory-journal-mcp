@@ -387,7 +387,7 @@ describe('formatUserMessage', () => {
             ...baseOpts(),
             gitHistory: {
                 commits: [
-                    { hash: 'abc1234', category: 'Feature', entry: 'New cool feature', message: 'feat: add stuff' },
+                    { hash: 'abc1234', message: 'feat: add stuff' },
                     { hash: 'def5678', message: 'fix: annoying bug' }
                 ]
             },
@@ -771,9 +771,6 @@ describe('formatUserMessage', () => {
                 significanceSpike: null,
                 staleProjects: [],
                 topImportance: [],
-                orphanRatio: 0.5,
-                orphanCount: 10,
-                totalEntries: 20,
             },
         })
 
@@ -781,9 +778,23 @@ describe('formatUserMessage', () => {
         expect(result).toContain('Unlinked (14d): 8/10 ⚠️')
         expect(result).not.toContain('link_entries')
         expect(result).not.toContain('mj.relationships.linkEntries')
-        expect(result).not.toContain('optimize-journal')
         expect(result).toContain('Workspace: **ws_evil**')
         expect(result).not.toContain('ws*evil')
+
+        const legacyReadonly = formatUserMessage({
+            ...baseOpts(),
+            isReadonly: true,
+            totalEntries: 20,
+            graphSummary: {
+                totalRelationships: 1,
+                density: 0.1,
+                orphanRatio: 0.5,
+                causalMetrics: {},
+                topHubs: [],
+            },
+        })
+        expect(legacyReadonly).toContain('50% of entries are orphaned')
+        expect(legacyReadonly).not.toContain('optimize-journal')
     })
 
     it('does not resolve Object.prototype properties as commit entry references', () => {

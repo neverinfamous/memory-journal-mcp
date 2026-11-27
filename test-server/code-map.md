@@ -77,7 +77,7 @@ src/
 │   └── instructions/                     # Filter-aware composable instruction segments
 │       ├── base.ts, core.ts, search.ts, codemode.ts, admin.ts, analytics.ts
 │       ├── backup.ts, git.ts, github.ts, io.ts, relationships.ts, team.ts, templates.ts, gotchas.ts
-│       └── markdown/                     # Markdown instruction templates (*.md) + README.md
+│       └── markdown/                     # Markdown instruction templates (*.md)
 │
 ├── filtering/
 │   ├── tool-filter.ts              # Tool filter parser/evaluator functions — parse/apply --tool-filter expressions, group/shortcut/tool resolution

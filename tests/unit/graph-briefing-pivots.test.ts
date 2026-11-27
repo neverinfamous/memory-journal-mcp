@@ -1136,5 +1136,103 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         expect('data' in scopedGhErr && JSON.stringify(scopedGhErr.data)).toContain(
             "Workspace 'Default' does not have a registered repository path."
         )
+
+        // 3. Omitted defaultWorkspaceId must NOT bleed defaultProjectNumber onto unnumbered repoA
+        const { resolveBriefingScope } = await import(
+            '../../src/handlers/resources/core/briefing/scope-resolver.js'
+        )
+        const omitWsRuntime = new ServerRuntime()
+        setActiveSessionProject('repoA', null, omitWsRuntime)
+        const omitWsCfg = {
+            ...briefingConfig,
+            defaultWorkspaceId: undefined,
+            defaultProjectNumber: 5,
+            projectRegistry: {
+                repoA: { path: nonCwdPath },
+            },
+        }
+        expect(resourceProjectNumber({ briefingConfig: omitWsCfg, runtime: omitWsRuntime }, 'repoA')).toBeUndefined()
+        expect(
+            resolveBriefingScope({ db, runtime: omitWsRuntime } as never, omitWsCfg as never, undefined, {
+                pinSession: false,
+            }).activeProjectNumber
+        ).toBeUndefined()
+        const bareAgentOmitWs = String(
+            (
+                await readResource(
+                    'memory://agent-context?pin_session=false',
+                    db,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    omitWsCfg,
+                    omitWsRuntime
+                )
+            ).data
+        )
+        expect(bareAgentOmitWs).toContain('Workspace ID: repoA')
+        expect(bareAgentOmitWs).toContain('Project Number: unresolved')
+
+        // 4. Explicit /default and /Default enforce project-number ownership and match bare defaultProjectNumber fallback
+        const ownedConflictCfg = {
+            ...briefingConfig,
+            defaultWorkspaceId: 'default',
+            defaultProjectNumber: 5,
+            projectRegistry: {
+                default: { path: nonCwdPath },
+                repoA: { path: nonCwdPath, project_number: 5 },
+            },
+        }
+        expect(
+            resolveBriefingScope({ db, runtime: cleanRuntime } as never, ownedConflictCfg as never, 'default', {
+                pinSession: false,
+            }).activeProjectNumber
+        ).toBeUndefined()
+        const explicitConflictAgent = String(
+            (
+                await readResource(
+                    'memory://agent-context/default?pin_session=false',
+                    db,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    ownedConflictCfg,
+                    cleanRuntime
+                )
+            ).data
+        )
+        expect(explicitConflictAgent).toContain('Project Number: unresolved')
+
+        const unclaimedDefaultCfg = {
+            ...briefingConfig,
+            defaultWorkspaceId: undefined,
+            defaultProjectNumber: 5,
+            projectRegistry: {
+                Default: { path: nonCwdPath },
+            },
+        }
+        expect(
+            resolveBriefingScope({ db, runtime: cleanRuntime } as never, unclaimedDefaultCfg as never, 'Default', {
+                pinSession: false,
+            }).activeProjectNumber
+        ).toBe(5)
+        const explicitMixedAgent = String(
+            (
+                await readResource(
+                    'memory://agent-context/Default?pin_session=false',
+                    db,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    unclaimedDefaultCfg,
+                    cleanRuntime
+                )
+            ).data
+        )
+        expect(explicitMixedAgent).toContain('Workspace ID: Default')
+        expect(explicitMixedAgent).toContain('Project Number: 5')
     })
 })

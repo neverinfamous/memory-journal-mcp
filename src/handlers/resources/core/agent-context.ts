@@ -9,6 +9,7 @@ import {
 import { exactRegistryKey, uniqueWorkspaceForProject } from '../../../utils/write-scope.js'
 import {
     getBaseUri,
+    resolveOwnedDefaultProjectNumber,
     resourceProjectNumber,
     resourceWorkspace,
     safeDecodeUriSegment,
@@ -46,13 +47,11 @@ function formatDefaultAgentContext(
     uri: string,
     context: ResourceContext,
     config: ResourceContext['briefingConfig'],
+    fallbackRegistry: ReturnType<typeof loadProjectRegistryFromConfig>,
     runtime: ResourceContext['runtime'],
     pinSession: boolean
 ): ResourceResult {
-    const defaultProjNum =
-        config?.defaultWorkspaceId?.trim().toLowerCase() === 'default'
-            ? config.defaultProjectNumber
-            : undefined
+    const defaultProjNum = resolveOwnedDefaultProjectNumber(config, 'default', fallbackRegistry)
     if (pinSession) {
         setActiveSessionProject(
             'default',
@@ -91,18 +90,17 @@ function resolveExplicitTarget(
         numericRepo !== undefined ? uniqueWorkspaceForProject(numericRepo, registry) : undefined
     const matched = exactRepo ?? numericWorkspace
     if (matched !== undefined) {
-        const regProjNum = registry?.[matched]?.project_number
         const projectNumber =
-            regProjNum ??
-            (matched.toLowerCase() === 'default' &&
-            config?.defaultWorkspaceId?.trim().toLowerCase() === 'default'
-                ? config.defaultProjectNumber
-                : undefined)
+            registry?.[matched]?.project_number ??
+            resolveOwnedDefaultProjectNumber(config, matched, registry)
         return { workspaceId: matched, projectNumber }
     }
     const configuredDefaultWs = config?.defaultWorkspaceId?.trim()
     if (configuredDefaultWs?.toLowerCase() === trimmed.toLowerCase()) {
-        return { workspaceId: configuredDefaultWs, projectNumber: config?.defaultProjectNumber }
+        return {
+            workspaceId: configuredDefaultWs,
+            projectNumber: resolveOwnedDefaultProjectNumber(config, configuredDefaultWs, registry),
+        }
     }
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
     if (hasRegistry) {
@@ -145,6 +143,7 @@ function handleAgentContextResource(uri: string, context: ResourceContext): Reso
             uri,
             context,
             config,
+            fallbackRegistry,
             context?.runtime,
             pinSession
         )

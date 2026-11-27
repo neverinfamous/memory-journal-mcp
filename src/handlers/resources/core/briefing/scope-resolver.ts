@@ -16,6 +16,7 @@ import { parseCanonicalPositiveInt } from '../../../../utils/safe-positive-int.j
 import { exactRegistryKey, uniqueWorkspaceForProject } from '../../../../utils/write-scope.js'
 import {
     type DEFAULT_BRIEFING_CONFIG,
+    resolveOwnedDefaultProjectNumber,
     resourceProjectNumber,
     resourceWorkspace,
     type ResourceContext,
@@ -48,11 +49,14 @@ function resolveDefaultBriefingScope(
         const registryEntry = registry?.[canonicalKey]
         const repoPath = registryEntry?.path
         const hasRepoPath = repoPath !== undefined && repoPath.trim() !== ''
-        const matchesDefaultWs = trimmedDefaultWs?.toLowerCase() === canonicalKey.toLowerCase()
-        const scopedConfig =
-            trimmedDefaultWs === undefined || trimmedDefaultWs === '' || matchesDefaultWs
-                ? config
-                : { ...config, defaultProjectNumber: undefined }
+        const effectiveDefaultWs =
+            trimmedDefaultWs !== undefined && trimmedDefaultWs !== ''
+                ? trimmedDefaultWs
+                : 'default'
+        const matchesDefaultWs = effectiveDefaultWs.toLowerCase() === canonicalKey.toLowerCase()
+        const scopedConfig = matchesDefaultWs
+            ? config
+            : { ...config, defaultProjectNumber: undefined }
         return {
             activeWorkspaceId: canonicalKey,
             activeRepoPath: hasRepoPath ? repoPath : undefined,
@@ -111,10 +115,7 @@ function resolveRegisteredBriefingScope(
     const hasRepoPath = repoPath !== undefined && repoPath.trim() !== ''
     const activeProjectNumber =
         registryEntry?.project_number ??
-        (resolvedRepo.toLowerCase() === 'default' &&
-        config.defaultWorkspaceId?.trim().toLowerCase() === 'default'
-            ? config.defaultProjectNumber
-            : undefined)
+        resolveOwnedDefaultProjectNumber(config, resolvedRepo, registry)
     if (registryEntry && pinSession) {
         setActiveSessionProject(resolvedRepo, activeProjectNumber ?? null, context.runtime)
     }
@@ -135,10 +136,7 @@ function resolveNamedDefaultBriefingScope(
     hasRegistry: boolean,
     pinSession: boolean
 ): BriefingScopeResolution {
-    const configuredDefault =
-        config.defaultWorkspaceId?.trim().toLowerCase() === 'default'
-            ? config.defaultProjectNumber
-            : undefined
+    const configuredDefault = resolveOwnedDefaultProjectNumber(config, 'default', registry)
     if (pinSession) {
         setActiveSessionProject('default', configuredDefault ?? null, context.runtime)
     }
@@ -162,10 +160,11 @@ function resolveUnregisteredExplicitTarget(
 ): BriefingScopeResolution {
     const configuredDefaultWs = config.defaultWorkspaceId?.trim()
     if (configuredDefaultWs?.toLowerCase() === trimmed.toLowerCase()) {
+        const ownedProj = resolveOwnedDefaultProjectNumber(config, configuredDefaultWs, registry)
         if (pinSession) {
             setActiveSessionProject(
                 configuredDefaultWs,
-                config.defaultProjectNumber ?? null,
+                ownedProj ?? null,
                 context.runtime
             )
         }
@@ -173,7 +172,7 @@ function resolveUnregisteredExplicitTarget(
             registry,
             hasRegistry,
             activeWorkspaceId: configuredDefaultWs,
-            activeProjectNumber: config.defaultProjectNumber,
+            activeProjectNumber: ownedProj,
             activeRepoPath: undefined,
             activeGithub: undefined,
         }

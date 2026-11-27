@@ -328,6 +328,38 @@ export function resourceWorkspace(context: {
 }
 
 /**
+ * Return `cfg.defaultProjectNumber` only when `canonicalWs` is the effective default
+ * workspace (`cfg.defaultWorkspaceId`, or `'default'` when omitted) AND the project
+ * number is not claimed by a different workspace in `registry`.
+ */
+export function resolveOwnedDefaultProjectNumber(
+    cfg: Partial<BriefingConfig> | undefined,
+    canonicalWs: string,
+    registry: Record<string, ProjectRegistryEntry> | undefined
+): number | undefined {
+    const defaultProj = cfg?.defaultProjectNumber
+    if (defaultProj === undefined) return undefined
+    const rawDefaultWs = cfg?.defaultWorkspaceId?.trim()
+    const effectiveDefaultWs =
+        rawDefaultWs !== undefined && rawDefaultWs !== ''
+            ? registry !== undefined
+                ? (findCanonicalRegistryKey(rawDefaultWs, registry) ?? rawDefaultWs)
+                : rawDefaultWs
+            : 'default'
+    if (effectiveDefaultWs.toLowerCase() !== canonicalWs.toLowerCase()) {
+        return undefined
+    }
+    try {
+        const owner = workspaceForProject(defaultProj, registry)
+        return owner === undefined || owner.toLowerCase() === canonicalWs.toLowerCase()
+            ? defaultProj
+            : undefined
+    } catch {
+        return undefined
+    }
+}
+
+/**
  * Resolve the positive `project_number` active for `wsId` so team and analytics
  * resources sharing a workspace key stay isolated by project.
  */
@@ -371,24 +403,7 @@ export function resourceProjectNumber(
     ) {
         return sessionCtx.projectNumber
     }
-    const rawDefaultWs = cfg?.defaultWorkspaceId?.trim()
-    const canonicalDefaultWs =
-        rawDefaultWs !== undefined && rawDefaultWs !== ''
-            ? registry !== undefined
-                ? (findCanonicalRegistryKey(rawDefaultWs, registry) ?? rawDefaultWs)
-                : rawDefaultWs
-            : undefined
-    const matchesDefaultWs =
-        canonicalDefaultWs === undefined ||
-        canonicalDefaultWs.toLowerCase() === canonical.toLowerCase()
-    if (
-        cfg?.defaultProjectNumber !== undefined &&
-        matchesDefaultWs &&
-        matchesOwner(cfg.defaultProjectNumber)
-    ) {
-        return cfg.defaultProjectNumber
-    }
-    return undefined
+    return resolveOwnedDefaultProjectNumber(cfg, canonical, registry)
 }
 
 export interface ResourceContext {

@@ -14,7 +14,7 @@ Complete reference of all tools organized by logical tool groups. Each group aut
 
 Code Mode (`mj_execute_code`) dramatically reduces token usage (70–90%) and is included by default in all presets.
 
-Code executes in a **sandboxed VM context** with:
+Code executes in a **hardened `worker_threads` + `vm.createContext` V8 isolate pool** with:
 
 - **Static code validation** — blocked patterns include `require()`, `process`, `eval()`, and filesystem access
 - **Rate limiting** — 60 executions per minute per client

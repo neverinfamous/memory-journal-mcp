@@ -5,13 +5,15 @@
  * unreleased summary, test health, and localTime for the briefing.
  */
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import {
     parseTestHealth,
     parseLastReleaseAge,
     buildBriefingSystemSummary,
     parseGitCommitLines,
 } from '../../src/handlers/resources/core/briefing/system-section.js'
+import * as systemSectionHelpers from '../../src/handlers/resources/core/briefing/system-section-helpers.js'
+import { parseToolFilter } from '../../src/filtering/tool-filter.js'
 
 
 
@@ -108,25 +110,36 @@ describe('buildBriefingSystemSummary', () => {
         expect(result.localTime).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} \w+/)
     })
 
-    it('returns gitHistory: null when commitCount is 0', async () => {
-        const result = await buildBriefingSystemSummary(
-            {
-                commitCount: 0,
-                entryCount: 3,
-                includeTeam: false,
-                issueCount: 0,
-                prCount: 0,
-                prStatusBreakdown: false,
-                workflowCount: 0,
-                workflowStatusBreakdown: false,
-                copilotReviews: false,
-            },
-            undefined,
-            undefined,
-            42
-        )
+    it('skips git history subprocess and returns gitHistory: null when commitCount is 0', async () => {
+        const prevVitest = process.env['VITEST']
+        delete process.env['VITEST']
+        const fetchSpy = vi.spyOn(systemSectionHelpers, 'fetchGitHistoryFromRepoAsync')
+        try {
+            const result = await buildBriefingSystemSummary(
+                {
+                    commitCount: 0,
+                    entryCount: 3,
+                    includeTeam: false,
+                    issueCount: 0,
+                    prCount: 0,
+                    prStatusBreakdown: false,
+                    workflowCount: 0,
+                    workflowStatusBreakdown: false,
+                    copilotReviews: false,
+                },
+                undefined,
+                process.cwd(),
+                42
+            )
 
-        expect(result.gitHistory).toBeNull()
+            expect(result.gitHistory).toBeNull()
+            expect(fetchSpy).not.toHaveBeenCalled()
+        } finally {
+            fetchSpy.mockRestore()
+            if (prevVitest !== undefined) {
+                process.env['VITEST'] = prevVitest
+            }
+        }
     })
 
     it('parseGitCommitLines caps commit subjects at word boundaries and supports 2-part and 3-part formats', () => {
@@ -163,6 +176,7 @@ describe('buildBriefingSystemSummary', () => {
     })
 
     it('buildBriefingSystemSummary skips unused localTime/toolCount/filterSummary in lite mode', async () => {
+        const narrowedFilter = parseToolFilter('starter')
         const result = await buildBriefingSystemSummary(
             {
                 commitCount: 0,
@@ -175,7 +189,7 @@ describe('buildBriefingSystemSummary', () => {
                 workflowStatusBreakdown: false,
                 copilotReviews: false,
             },
-            undefined,
+            narrowedFilter,
             null,
             0,
             'ws',
@@ -184,6 +198,7 @@ describe('buildBriefingSystemSummary', () => {
         expect(result.localTime).toBe('')
         expect(result.toolCount).toBe(0)
         expect(result.filterSummary).toBeNull()
+        expect(result.isReadonly).toBe(false)
     })
 
     it('parseGitCommitLines handles History-Impact threshold boundaries, breaking overrides, and invalid trailers', () => {

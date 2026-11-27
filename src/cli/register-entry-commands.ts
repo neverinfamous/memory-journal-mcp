@@ -41,7 +41,7 @@ function addEntryFieldOptions(cmd: Command): void {
         .option('--rel-file <path>', 'Load relationships JSON from a file')
         .option('--auto-context <json>', 'JSON string for auto context')
         .option('--auto-context-file <path>', 'Load auto context JSON from a file')
-        .option('--metadata <path>', 'Load unified metadata JSON from a file (overrides individual flags)')
+        .option('--metadata <path>', 'Load unified metadata JSON from a file (overrides YAML frontmatter; CLI flags take precedence)')
         .option('--team', 'Route to team database')
 }
 
