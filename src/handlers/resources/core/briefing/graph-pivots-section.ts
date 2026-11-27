@@ -17,7 +17,10 @@ import {
     type OpenBlockerEdge,
     type StaleAnchorSummary,
 } from '../../../../database/sqlite-adapter/graph-pivots.js'
-import type { ToolFilterConfig } from '../../../../filtering/tool-filter.js'
+import {
+    isToolVisibleForFilter,
+    type ToolFilterConfig,
+} from '../../../../filtering/tool-filter.js'
 import { logger } from '../../../../utils/logger.js'
 import { createNullProtoRecord } from '../../../../utils/type-guards.js'
 import { sliceUntrustedInline } from '../../fencing-helpers.js'
@@ -68,10 +71,18 @@ export function resolveBriefingToolNaming(filterConfig: ToolFilterConfig | null 
     return enabled.has('mj_execute_code') ? 'codemode' : 'direct'
 }
 
+const READONLY_DIRECT_HINT_TOOLS = new Set<string>([
+    'visualize_relationships',
+    'get_entry_by_id',
+    'team_get_entry_by_id',
+    'list_projects',
+])
+
 /**
  * Resolve a single tool hint accurately across mixed presets (`starter`, `essential`, `readonly`,
- * `codemode`, `full`): prefers direct tool name when that specific tool is enabled, otherwise
- * `mj.*` when Code Mode (`mj_execute_code`) is enabled.
+ * `codemode`, `full`): prefers direct tool name when that specific tool is enabled and visible,
+ * otherwise `mj.*` when Code Mode (`mj_execute_code`) is enabled (or `''` when a mutating tool is
+ * blocked by an active partial-readonly filter such as `readonly,+create_entry`).
  */
 export function resolveToolHintName(
     filterConfig: ToolFilterConfig | null | undefined,
@@ -80,6 +91,9 @@ export function resolveToolHintName(
     directHint: string = directToolName
 ): string {
     if (!filterConfig) return directHint
+    const isReadOnlyTool = READONLY_DIRECT_HINT_TOOLS.has(directToolName)
+    const visible = isToolVisibleForFilter(directToolName, isReadOnlyTool, filterConfig.raw)
+    if (!visible) return ''
     const enabled = filterConfig.enabledTools
     if (enabled.has(directToolName)) return directHint
     return enabled.has('mj_execute_code') ? codemodeHint : directHint
@@ -107,18 +121,21 @@ function safeLoadDegrees(
     db: NonNullable<ResourceContext['db']>,
     entryIds: readonly number[],
     ws: string
-): { degrees: Record<number, number>; ok: boolean } {
+): { degrees: Record<number, number>; ok: boolean; attempted: boolean } {
+    if (entryIds.length === 0) {
+        return { degrees: createNullProtoRecord<number>(), ok: false, attempted: false }
+    }
     if (typeof db.getRelationshipDegrees !== 'function') {
-        return { degrees: createNullProtoRecord<number>(), ok: false }
+        return { degrees: createNullProtoRecord<number>(), ok: false, attempted: true }
     }
     try {
         const degreeMap = db.getRelationshipDegrees(entryIds, ws)
         const degrees = createNullProtoRecord<number>()
         for (const [id, degree] of degreeMap) degrees[id] = degree
-        return { degrees, ok: true }
+        return { degrees, ok: true, attempted: true }
     } catch (error) {
         logPivotSubqueryError('graph-pivots-degrees', error)
-        return { degrees: createNullProtoRecord<number>(), ok: false }
+        return { degrees: createNullProtoRecord<number>(), ok: false, attempted: true }
     }
 }
 
@@ -218,7 +235,7 @@ export function buildGraphPivots(
     }
     const ws = workspaceId ?? 'default'
     const since = isoDaysAgo(GRAPH_PIVOT_WINDOW_DAYS, now)
-    const { degrees, ok: degreesOk } = safeLoadDegrees(db, entryIds, ws)
+    const { degrees, ok: degreesOk, attempted: degreesAttempted } = safeLoadDegrees(db, entryIds, ws)
     const commitRefs = safeLoadCommitRefs(db, commitHashes, ws)
 
     let activeThreads: BriefingActiveThread[] = []
@@ -254,7 +271,7 @@ export function buildGraphPivots(
         logPivotSubqueryError('graph-pivots-linkage', error)
     }
 
-    if (!degreesOk && !threadsOk && !statsOk) return undefined
+    if ((!degreesAttempted || !degreesOk) && !threadsOk && !statsOk) return undefined
     const openBlockers = safeLoadOpenBlockers(db, ws)
     const staleAnchors = safeLoadStaleAnchors(db, ws)
     const dirtyTouchedDecisions = safeLoadDirtyTouchedDecisions(db, dirtyPaths, ws)

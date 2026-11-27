@@ -19,6 +19,7 @@ import {
     safeDecodeUriSegment,
 } from '../../shared.js'
 import { sanitizeDisplayIdentifier } from '../../fencing-helpers.js'
+import { isFilterEffectivelyReadOnly } from '../../../../filtering/tool-filter.js'
 import { logger } from '../../../../utils/logger.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../../shared.js'
 import { buildGitHubSection } from './github-section.js'
@@ -80,7 +81,8 @@ export const dynamicBriefingResource: InternalResourceDef = {
 
 function buildFallbackSystemContext(
     config: typeof DEFAULT_BRIEFING_CONFIG,
-    workspaceId: string
+    workspaceId: string,
+    filterConfig?: ResourceContext['filterConfig']
 ): SystemContext {
     return {
         version: '',
@@ -91,7 +93,7 @@ function buildFallbackSystemContext(
         gitHistory: null,
         testHealth: null,
         filterSummary: null,
-        isReadonly: false,
+        isReadonly: filterConfig ? isFilterEffectivelyReadOnly(filterConfig) : false,
         ioRootCount: config.allowedIoRoots?.length ?? 0,
         hasCodeMap: false,
         lastReleaseDaysAgo: null,
@@ -106,16 +108,80 @@ function buildBriefingToolHints(filterConfig: ResourceContext['filterConfig']): 
     summary: string
     team: string
 } {
+    const canLink =
+        !filterConfig ||
+        (!isFilterEffectivelyReadOnly(filterConfig) &&
+            resolveToolHintName(filterConfig, 'link_entries', 'mj.relationships.linkEntries') !== '')
     return {
         expand: resolveToolHintName(
             filterConfig,
             'visualize_relationships',
             'mj.relationships.visualizeRelationships({ entry_id, depth: 2 })'
         ),
-        link: resolveToolHintName(filterConfig, 'link_entries', 'mj.relationships.linkEntries'),
+        link: canLink
+            ? resolveToolHintName(filterConfig, 'link_entries', 'mj.relationships.linkEntries')
+            : '',
         summary: resolveToolHintName(filterConfig, 'get_entry_by_id', 'mj.core.getEntryById'),
         team: resolveToolHintName(filterConfig, 'team_get_entry_by_id', 'mj.team.teamGetEntryById'),
     }
+}
+
+function resolveGithubApiConfigured(
+    activeGithub: ResourceContext['github'],
+    contextGithub: ResourceContext['github']
+): boolean {
+    if (activeGithub !== undefined && activeGithub !== null) {
+        return typeof activeGithub.isApiAvailable === 'function'
+            ? activeGithub.isApiAvailable()
+            : true
+    }
+    if (contextGithub !== undefined && contextGithub !== null) {
+        return typeof contextGithub.isApiAvailable === 'function'
+            ? contextGithub.isApiAvailable()
+            : true
+    }
+    return true
+}
+
+function buildBriefingGraphSection(
+    context: ResourceContext,
+    config: typeof DEFAULT_BRIEFING_CONFIG,
+    journal: JournalContext,
+    github: Awaited<ReturnType<typeof buildGitHubSection>>,
+    system: SystemContext
+): {
+    graphPivots: ReturnType<typeof buildGraphPivots>
+    graphStats: ReturnType<typeof buildGraphContext>
+} {
+    const hasJournalData =
+        journal.totalEntries > 0 ||
+        journal.latestEntries.length > 0 ||
+        (journal.sessionSummaries?.length ?? 0) > 0
+    if (!hasJournalData) return { graphPivots: undefined, graphStats: undefined }
+    const localGit = github?.localGitStatus
+    const healthyDirtyPaths =
+        localGit && !localGit.error && localGit.degraded !== true && !localGit.isClean
+            ? localGit.dirtyPaths
+            : undefined
+    const graphPivots =
+        config.graphPivots !== false
+            ? buildGraphPivots(
+                  context,
+                  journal.workspaceId,
+                  [
+                      ...journal.latestEntries.map((e) => e.id),
+                      ...(journal.sessionSummaries ?? []).map((s) => s.id),
+                  ],
+                  system.gitHistory?.commits.map((c) => c.hash) ?? [],
+                  undefined,
+                  healthyDirtyPaths
+              )
+            : undefined
+    const graphStats = buildGraphContext(context, journal.workspaceId, journal.totalEntries, {
+        includeHubs: graphPivots === undefined || graphPivots.activeThreads.length === 0,
+        includeOrphanRatio: graphPivots === undefined,
+    })
+    return { graphPivots, graphStats }
 }
 
 function renderBriefingUserMessage(params: {
@@ -129,24 +195,13 @@ function renderBriefingUserMessage(params: {
     insights: ReturnType<typeof buildInsightsSection>
 }): string {
     const { context, config, activeGithub, journal, github, system, team, insights } = params
-    const graphPivots =
-        config.graphPivots !== false
-            ? buildGraphPivots(
-                  context,
-                  journal.workspaceId,
-                  [
-                      ...journal.latestEntries.map((e) => e.id),
-                      ...(journal.sessionSummaries ?? []).map((s) => s.id),
-                  ],
-                  system.gitHistory?.commits.map((c) => c.hash) ?? [],
-                  undefined,
-                  github?.localGitStatus?.dirtyPaths
-              )
-            : undefined
-    const graphStats = buildGraphContext(context, journal.workspaceId, journal.totalEntries, {
-        includeHubs: graphPivots === undefined || graphPivots.activeThreads.length === 0,
-        includeOrphanRatio: graphPivots === undefined,
-    })
+    const { graphPivots, graphStats } = buildBriefingGraphSection(
+        context,
+        config,
+        journal,
+        github,
+        system
+    )
     const toolNaming = resolveBriefingToolNaming(context.filterConfig)
     const toolHints = buildBriefingToolHints(context.filterConfig)
     const latestPreviews = journal.latestEntries.map(
@@ -189,7 +244,7 @@ function renderBriefingUserMessage(params: {
         isReadonly: system.isReadonly,
         includeTeam: config.includeTeam,
         teamConfigured: !!context.teamDb,
-        githubConfigured: !!activeGithub,
+        githubConfigured: resolveGithubApiConfigured(activeGithub, context.github),
         ioRootCount: system.ioRootCount,
         workspaceId: journal.workspaceId ?? system.workspaceId,
         deprecationWarnings: context.runtime?.metrics?.getDeprecationWarnings() ?? [],
@@ -229,7 +284,8 @@ function settleBriefingGitHubSection(
 function settleBriefingSystemSection(
     systemSettled: PromiseSettledResult<SystemContext>,
     config: typeof DEFAULT_BRIEFING_CONFIG,
-    journalWorkspaceId: string
+    journalWorkspaceId: string,
+    filterConfig?: ResourceContext['filterConfig']
 ): SystemContext {
     if (systemSettled.status === 'fulfilled') return systemSettled.value
     logger.warning('Briefing system section failed (degraded)', {
@@ -240,7 +296,7 @@ function settleBriefingSystemSection(
                 ? systemSettled.reason.message
                 : String(systemSettled.reason),
     })
-    return buildFallbackSystemContext(config, journalWorkspaceId)
+    return buildFallbackSystemContext(config, journalWorkspaceId, filterConfig)
 }
 
 export async function buildBriefingData(
@@ -300,7 +356,12 @@ export async function buildBriefingData(
             : null
     const [githubSettled, systemSettled] = await settledPromise
     const github = settleBriefingGitHubSection(githubSettled)
-    const system = settleBriefingSystemSection(systemSettled, config, journalWorkspaceId)
+    const system = settleBriefingSystemSection(
+        systemSettled,
+        config,
+        journalWorkspaceId,
+        context.filterConfig
+    )
     const userMessage = renderBriefingUserMessage({
         context,
         config,

@@ -5,26 +5,13 @@
  * unreleased summary, test health, and localTime for the briefing.
  */
 
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import {
     parseTestHealth,
     parseLastReleaseAge,
     buildBriefingSystemSummary,
     parseGitCommitLines,
 } from '../../src/handlers/resources/core/briefing/system-section.js'
-
-
-vi.mock('../../src/git/git-client.js', () => {
-    return {
-        GitHistoryClient: vi.fn().mockImplementation(() => ({
-            getUnreleasedChangelog: vi.fn().mockResolvedValue({
-                categories: {},
-                totalCount: 0
-            }),
-            getCommitHistory: vi.fn().mockResolvedValue([])
-        }))
-    }
-})
 
 
 
@@ -109,13 +96,9 @@ describe('buildBriefingSystemSummary', () => {
         expect(result.localTime.length).toBeGreaterThan(0)
     })
 
-    it('should include git history summary', async () => {
+    it('skips git subprocess in Vitest runtime and returns null gitHistory cleanly', async () => {
         const result = await buildBriefingSystemSummary(undefined, undefined, undefined, 42)
-
-        if (result.gitHistory !== null) {
-            expect(result.gitHistory).toHaveProperty('commits')
-            expect(Array.isArray(result.gitHistory.commits)).toBe(true)
-        }
+        expect(result.gitHistory).toBeNull()
     })
 
     it('should format localTime as YYYY-MM-DD HH:MM TZ', async () => {
@@ -217,6 +200,18 @@ describe('buildBriefingSystemSummary', () => {
             total: 6,
             highImpact: 4,
             lowImpact: 2,
+            avgConfidence: 1.0,
+        })
+    })
+
+    it('parseGitCommitLines preserves full subject and trailing History-Impact when subject contains \\x1f', () => {
+        const summary = parseGitCommitLines('abc12345\x1fchore: parse\x1ffields cleanly\x1f0.85', 5)
+        expect(summary.commits).toHaveLength(1)
+        expect(summary.commits[0]?.message).toContain('chore: parse fields cleanly')
+        expect(summary.stats).toEqual({
+            total: 1,
+            highImpact: 1,
+            lowImpact: 0,
             avgConfidence: 1.0,
         })
     })

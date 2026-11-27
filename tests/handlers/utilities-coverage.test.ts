@@ -2,8 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
     rulesResource,
     workflowsResource,
+    skillsResource,
 } from '../../src/handlers/resources/core/utilities.js'
 import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
 
 describe('utilities coverage', () => {
     beforeEach(() => {
@@ -67,6 +70,47 @@ describe('utilities coverage', () => {
             } else {
                 process.env['MEMORY_JOURNAL_WORKFLOW_SUMMARY'] = previousWorkflowSummary
             }
+        }
+    })
+
+    it('redacts host home paths and skips HTML comments in memory://skills excerpts', async () => {
+        const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-skills-redact-'))
+        const prevSkillsDir = process.env['SKILLS_DIR_PATH']
+        try {
+            const skillDir = path.join(tempRoot, 'sample-skill')
+            fs.mkdirSync(skillDir, { recursive: true })
+            fs.writeFileSync(
+                path.join(skillDir, 'SKILL.md'),
+                [
+                    '---',
+                    'name: sample-skill',
+                    'description: Test skill',
+                    '---',
+                    '# Sample Skill',
+                    '<!-- [BOUNDARY]: internal comment that must not appear -->',
+                    '<!-- multi-line',
+                    'comment -->',
+                    'Uses C:\\Users\\alice\\Desktop\\private\\tool.ts and /Users/alice/dev/script.sh safely.',
+                ].join('\n'),
+                'utf8'
+            )
+            process.env['SKILLS_DIR_PATH'] = tempRoot
+            const res = (await skillsResource.handler('memory://skills', {
+                briefingConfig: { allowedIoRoots: [tempRoot] },
+            } as any)) as { data: { skills: Array<{ name: string; excerpt: string }> } }
+            const sample = res.data.skills.find((s) => s.name === 'sample-skill')
+            expect(sample).toBeDefined()
+            expect(sample!.excerpt).not.toContain('BOUNDARY')
+            expect(sample!.excerpt).not.toContain('C:\\Users\\alice')
+            expect(sample!.excerpt).not.toContain('/Users/alice')
+            expect(sample!.excerpt).toContain('~/')
+        } finally {
+            if (prevSkillsDir === undefined) {
+                delete process.env['SKILLS_DIR_PATH']
+            } else {
+                process.env['SKILLS_DIR_PATH'] = prevSkillsDir
+            }
+            fs.rmSync(tempRoot, { recursive: true, force: true })
         }
     })
 

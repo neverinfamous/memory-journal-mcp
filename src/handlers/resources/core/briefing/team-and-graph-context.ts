@@ -153,11 +153,10 @@ export function buildTeamContext(
             scopedProject !== undefined
                 ? context.teamDb.getActiveEntryCount(teamWorkspace, scopedProject)
                 : context.teamDb.getActiveEntryCount(teamWorkspace)
-        // [INVARIANT] `briefingEntries: 0` hides team previews too, so skip the team entry query
-        // entirely (only the cheap active-count above is still needed for the Team total).
+        // [INVARIANT] Skip team entry query when the workspace has 0 team entries or `briefingEntries: 0`.
         const fetchCap = Math.max((config.entryCount ?? 3) * 3, 10)
         const distinctTeam =
-            (config.entryCount ?? 3) <= 0
+            teamTotalEntries <= 0 || (config.entryCount ?? 3) <= 0
                 ? []
                 : fetchDistinctTeamBriefingEntries(
                       context.teamDb,
@@ -233,6 +232,27 @@ function parseCausalMetrics(val: unknown): Record<string, number> | undefined {
     return out
 }
 
+function loadGraphSummaryMetrics(
+    db: ResourceContext['db'],
+    targetWs: string,
+    totalActiveEntries: number
+): {
+    comp: { totalRelationships: number; avgPerEntry: number }
+    causal: Record<string, number>
+} | undefined {
+    if (typeof db.getGraphSummaryStats === 'function') {
+        const narrow = db.getGraphSummaryStats(targetWs, totalActiveEntries)
+        return {
+            comp: { totalRelationships: narrow.totalRelationships, avgPerEntry: narrow.avgPerEntry },
+            causal: narrow.causalMetrics,
+        }
+    }
+    const stats = db.getStatistics('week', undefined, undefined, false, targetWs)
+    const comp = parseRelationshipComplexity(stats['relationshipComplexity'])
+    const causal = parseCausalMetrics(stats['causalMetrics'])
+    return comp && causal ? { comp, causal } : undefined
+}
+
 export function buildGraphContext(
     context: ResourceContext,
     workspaceId?: string,
@@ -243,19 +263,9 @@ export function buildGraphContext(
         const targetWs = workspaceId ?? 'default'
         const totalActiveEntries =
             precomputedActiveCount ?? context.db.getActiveEntryCount(targetWs)
-        let comp: { totalRelationships: number; avgPerEntry: number } | undefined
-        let causal: Record<string, number> | undefined
-        if (typeof context.db.getGraphSummaryStats === 'function') {
-            const narrow = context.db.getGraphSummaryStats(targetWs, totalActiveEntries)
-            comp = { totalRelationships: narrow.totalRelationships, avgPerEntry: narrow.avgPerEntry }
-            causal = narrow.causalMetrics
-        } else {
-            const stats = context.db.getStatistics('week', undefined, undefined, false, targetWs)
-            comp = parseRelationshipComplexity(stats['relationshipComplexity'])
-            causal = parseCausalMetrics(stats['causalMetrics'])
-        }
-
-        if (!comp || !causal) return undefined
+        const metrics = loadGraphSummaryMetrics(context.db, targetWs, totalActiveEntries)
+        if (!metrics) return undefined
+        const { comp, causal } = metrics
 
         let topHubs: { id: number; preview: string; count: number }[] = []
         let orphanRatio: number | undefined
@@ -264,9 +274,7 @@ export function buildGraphContext(
         const includeOrphanRatio = options?.includeOrphanRatio ?? true
 
         if (comp.totalRelationships === 0) {
-            if (includeOrphanRatio && totalActiveEntries > 0) {
-                orphanRatio = 1
-            }
+            if (includeOrphanRatio && totalActiveEntries > 0) orphanRatio = 1
             return {
                 totalRelationships: comp.totalRelationships,
                 density: comp.avgPerEntry,
@@ -278,18 +286,15 @@ export function buildGraphContext(
 
         try {
             if (includeHubs) {
-                const hubs = context.db.getRelationshipHubs(3, targetWs)
-                topHubs = hubs.map((hub) => ({
+                topHubs = context.db.getRelationshipHubs(3, targetWs).map((hub) => ({
                     id: hub.entryId,
                     count: hub.totalLinks,
                     // [INTENT] Previews let agents judge whether a hub is worth expanding (bare IDs cannot).
                     preview: previewLabel(hub.content),
                 }))
             }
-
             if (includeOrphanRatio && totalActiveEntries > 0) {
-                const orphanCount = context.db.getOrphanCount(targetWs)
-                orphanRatio = orphanCount / totalActiveEntries
+                orphanRatio = context.db.getOrphanCount(targetWs) / totalActiveEntries
             }
         } catch (error) {
             degraded = true

@@ -204,10 +204,12 @@ export class RepositoryManager {
                 ...(status.conflicted ?? []),
                 ...(status.renamed ?? []).map((r) => r.to),
             ])
-            const dirtyPaths = [...trackedChanges]
-                .map((p) => p.replace(/\\/g, '/').replace(/^\.\//, ''))
-                .filter(Boolean)
-                .slice(0, 10)
+            const dirtyPathSet = new Set<string>(
+                [...trackedChanges, ...(status.renamed ?? []).map((r) => r.from)]
+                    .map((p) => p.replace(/\\/g, '/').replace(/^\.\//, ''))
+                    .filter(Boolean)
+            )
+            const dirtyPaths = [...dirtyPathSet].slice(0, 20)
             return {
                 branch: status.current || null,
                 modified: trackedChanges.size,

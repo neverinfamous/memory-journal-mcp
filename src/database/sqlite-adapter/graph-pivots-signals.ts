@@ -29,7 +29,8 @@ function scopeOf(workspaceId: string | undefined): { scoped: boolean; id: string
 }
 
 /**
- * Unresolved `blocked_by` edges in scope (neither endpoint targeted by a live `resolved` edge).
+ * Unresolved `blocked_by` edges in scope (neither endpoint targeted by a live non-self `resolved` edge).
+ * Uses `idx_relationships_blocked_by` covering partial index and deduplicates `(blockedId, blockerId)`.
  */
 export function queryOpenBlockers(
     db: Database,
@@ -41,10 +42,8 @@ export function queryOpenBlockers(
     const fromWs = scoped ? ' AND f.workspace_id = ?' : ''
     const toWs = scoped ? ' AND t.workspace_id = ?' : ''
     const resWs = scoped ? ' AND rm.workspace_id = ?' : ''
-    const params: unknown[] = [
-        ...(scoped ? [ws, ws, ws] : []),
-        limit,
-    ]
+    const fetchCap = Math.min(limit * 4, 50)
+    const params: unknown[] = [...(scoped ? [ws, ws, ws] : []), fetchCap]
     const rows = db
         .prepare<unknown[], { blocked_id: number; blocker_id: number }>(
             `SELECT r.from_entry_id AS blocked_id, r.to_entry_id AS blocker_id
@@ -57,17 +56,28 @@ export function queryOpenBlockers(
                    SELECT 1 FROM relationships res
                    CROSS JOIN memory_journal rm ON rm.id = res.from_entry_id AND rm.deleted_at IS NULL${resWs}
                    WHERE res.relationship_type IN ('resolved', 'resolves')
+                     AND res.from_entry_id != res.to_entry_id
                      AND (res.to_entry_id = r.from_entry_id OR res.to_entry_id = r.to_entry_id)
                )
              ORDER BY r.created_at DESC, r.id DESC
              LIMIT ?`
         )
         .all(...params)
-    return rows.map((r) => ({ blockedId: r.blocked_id, blockerId: r.blocker_id }))
+    const seen = new Set<string>()
+    const deduped: OpenBlockerEdge[] = []
+    for (const r of rows) {
+        const key = `${String(r.blocked_id)}:${String(r.blocker_id)}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        deduped.push({ blockedId: r.blocked_id, blockerId: r.blocker_id })
+        if (deduped.length >= limit) break
+    }
+    return deduped
 }
 
 /**
- * Count distinct live in-scope entries carrying persisted `status = 'stale'` anchors.
+ * Count distinct live in-scope entries carrying persisted `status = 'stale'` anchors in a single
+ * pass over partial covering index `idx_entry_anchors_stale`.
  */
 export function queryStaleAnchorSummary(
     db: Database,
@@ -77,31 +87,24 @@ export function queryStaleAnchorSummary(
     if (limit <= 0) return { totalStaleEntries: 0, entryIds: [] }
     const { scoped, id: ws } = scopeOf(workspaceId)
     const wsClause = scoped ? ' AND m.workspace_id = ?' : ''
-    const countParams: unknown[] = scoped ? [ws] : []
-    const totalRow = db
-        .prepare<unknown[], { cnt: number }>(
-            `SELECT COUNT(DISTINCT ea.entry_id) AS cnt
-             FROM entry_anchors ea
-             CROSS JOIN memory_journal m ON m.id = ea.entry_id AND m.deleted_at IS NULL${wsClause}
-             WHERE ea.status = 'stale'`
-        )
-        .get(...countParams)
-    const totalStaleEntries = totalRow?.cnt ?? 0
-    if (totalStaleEntries === 0) return { totalStaleEntries: 0, entryIds: [] }
-
-    const idRows = db
-        .prepare<unknown[], { entry_id: number }>(
-            `SELECT DISTINCT ea.entry_id AS entry_id
-             FROM entry_anchors ea
-             CROSS JOIN memory_journal m ON m.id = ea.entry_id AND m.deleted_at IS NULL${wsClause}
-             WHERE ea.status = 'stale'
-             ORDER BY ea.entry_id DESC
+    const params: unknown[] = [...(scoped ? [ws] : []), limit]
+    const rows = db
+        .prepare<unknown[], { entry_id: number; total_cnt: number }>(
+            `SELECT sub.entry_id AS entry_id, COUNT(*) OVER() AS total_cnt
+             FROM (
+                 SELECT DISTINCT ea.entry_id AS entry_id
+                 FROM entry_anchors ea
+                 CROSS JOIN memory_journal m ON m.id = ea.entry_id AND m.deleted_at IS NULL${wsClause}
+                 WHERE ea.status = 'stale'
+             ) sub
+             ORDER BY sub.entry_id DESC
              LIMIT ?`
         )
-        .all(...countParams, limit)
+        .all(...params)
+    if (rows.length === 0) return { totalStaleEntries: 0, entryIds: [] }
     return {
-        totalStaleEntries,
-        entryIds: idRows.map((r) => r.entry_id),
+        totalStaleEntries: rows[0]?.total_cnt ?? rows.length,
+        entryIds: rows.map((r) => r.entry_id),
     }
 }
 
@@ -111,7 +114,8 @@ function normalizeDirtyPath(raw: string): string {
 
 /**
  * Indexed lookup of high-signal entries (`project_decision`, significant, or high-impact;
- * excluding `commit-narrative`) anchored to any of `dirtyPaths`.
+ * excluding case-insensitive `commit-narrative`) anchored to any of `dirtyPaths` (matching both
+ * exact file anchors `path` and SARGable symbol anchors `path#symbol`).
  */
 export function queryAnchoredEntriesForPaths(
     db: Database,
@@ -131,17 +135,26 @@ export function queryAnchoredEntriesForPaths(
     const params: unknown[] = [JSON.stringify(normalized), ...(scoped ? [ws] : []), limit]
     const rows = db
         .prepare<unknown[], { entry_id: number }>(
-            `WITH paths(p) AS (SELECT CAST(value AS TEXT) FROM json_each(?))
+            `WITH paths(p) AS MATERIALIZED (SELECT CAST(value AS TEXT) FROM json_each(?)),
+             matched_entries(entry_id) AS (
+                 SELECT ea.entry_id
+                 FROM paths
+                 CROSS JOIN entry_anchors ea ON ea.anchor_path = paths.p
+                 UNION ALL
+                 SELECT ea.entry_id
+                 FROM paths
+                 CROSS JOIN entry_anchors ea
+                   ON ea.anchor_path >= paths.p || '#' AND ea.anchor_path < paths.p || '$'
+             )
              SELECT DISTINCT m.id AS entry_id,
                     CASE WHEN m.entry_type = 'project_decision' THEN 0 ELSE 1 END AS prio
-             FROM paths
-             CROSS JOIN entry_anchors ea ON ea.anchor_path = paths.p
-             CROSS JOIN memory_journal m ON m.id = ea.entry_id AND m.deleted_at IS NULL${wsClause}
+             FROM matched_entries me
+             CROSS JOIN memory_journal m ON m.id = me.entry_id AND m.deleted_at IS NULL${wsClause}
              WHERE (m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR COALESCE(m.impact_score, 0) >= 0.7)
                AND NOT EXISTS (
                    SELECT 1 FROM entry_tags et
                    CROSS JOIN tags t ON t.id = et.tag_id
-                   WHERE et.entry_id = m.id AND t.name = 'commit-narrative'
+                   WHERE et.entry_id = m.id AND LOWER(t.name) = 'commit-narrative'
                )
              ORDER BY prio ASC, m.id DESC
              LIMIT ?`

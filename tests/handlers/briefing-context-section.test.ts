@@ -1,8 +1,8 @@
 /**
  * memory-journal-mcp — Briefing Context Section Unit Tests
  *
- * Tests for buildJournalContext, buildTeamContext, buildRulesFileInfo,
- * and buildSkillsDirInfo used in the briefing resource.
+ * Tests for buildJournalContext, buildTeamContext, and buildGraphContext
+ * used in the briefing resource.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -11,12 +11,6 @@ import {
     buildJournalContext,
     buildTeamContext,
 } from '../../src/handlers/resources/core/briefing/context-section.js'
-
-// Mock fs and logger
-vi.mock('node:fs', () => ({
-    statSync: vi.fn(),
-    readdirSync: vi.fn(),
-}))
 
 vi.mock('../../src/utils/logger.js', () => ({
     logger: {
@@ -463,6 +457,68 @@ describe('buildGraphContext', () => {
         expect(getStatistics).toHaveBeenCalledWith('week', undefined, undefined, false, 'ws-legacy')
         expect(result?.totalRelationships).toBe(0)
         expect(result?.orphanRatio).toBe(1)
+    })
+
+    it('keeps non-summary Latest entries when session-summary passes threshold and others fall below, and handles mixed-case tags', () => {
+        const summaryEntry = {
+            id: 50,
+            timestamp: '2025-01-18T10:00:00Z',
+            entryType: 'retrospective',
+            content: '## Accomplished\n- Wrapped release',
+            tags: ['Session-Summary'],
+            importanceScore: 0.2,
+        }
+        const commitEntry = {
+            id: 49,
+            timestamp: '2025-01-17T10:00:00Z',
+            entryType: 'technical_note',
+            content: 'chore: automated commit log',
+            tags: ['Commit-Narrative'],
+            importanceScore: 0.4,
+        }
+        const noteEntry = {
+            id: 48,
+            timestamp: '2025-01-16T10:00:00Z',
+            entryType: 'bug_fix',
+            content: 'Fixed edge-case timeout on shutdown',
+            tags: ['bug-fix'],
+            importanceScore: 0.45,
+        }
+        const db = createMockDb({
+            searchEntries: vi.fn().mockImplementation((_q: string, opts: any) => {
+                if (opts?.tags?.includes('session-summary')) return { entries: [summaryEntry] }
+                if (opts?.entryType === 'retrospective') return { entries: [] }
+                return { entries: [summaryEntry, commitEntry, noteEntry] }
+            }),
+        })
+        const res = buildJournalContext(
+            { db } as never,
+            createMockConfig({
+                entryCount: 1,
+                summaryCount: 1,
+                commitCount: 3,
+                briefingImportanceThreshold: 0.6,
+            }) as never
+        )
+        expect(res.sessionSummaries?.map((s) => s.id)).toEqual([50])
+        expect(res.latestEntries.map((e) => e.id)).toEqual([48])
+    })
+
+    it('skips team entry fetch when team active entry count is 0', () => {
+        const searchEntries = vi.fn()
+        const getRecentEntries = vi.fn()
+        const teamDb = createMockDb({
+            getActiveEntryCount: vi.fn().mockReturnValue(0),
+            searchEntries,
+            getRecentEntries,
+        })
+        const result = buildTeamContext(
+            { teamDb } as never,
+            createMockConfig({ includeTeam: true, entryCount: 3 }) as never
+        )
+        expect(result?.teamInfo.totalEntries).toBe(0)
+        expect(searchEntries).not.toHaveBeenCalled()
+        expect(getRecentEntries).not.toHaveBeenCalled()
     })
 })
 

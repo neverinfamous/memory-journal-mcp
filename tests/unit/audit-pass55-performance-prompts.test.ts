@@ -13,7 +13,7 @@ describe('Audit Pass 55 — adversarial-audit-performance (AP1–AP4)', () => {
         expect(AUDIT_PROMPT_REVISION).toBe('2026-11-26-audit-pass118')
 
         const def = getPerformanceAuditPromptDefinition()
-        const result = def.handler({ target: 'lib-git-history' }, stubDb)
+        const result = def.handler({ target: 'sample-repo' }, stubDb)
         const text = result.messages[0]?.content.type === 'text' ? result.messages[0].content.text : ''
 
         expect(text).toContain('Prompt revision: 2026-11-26-audit-pass118')

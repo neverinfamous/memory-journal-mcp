@@ -54,8 +54,12 @@ export function buildGraphLines(
     opts: GraphLineOptions = {}
 ): string[] {
     const pivots = opts.graphPivots
-    const hasRecentUnlinkedPivot = pivots !== undefined && pivots.unlinkedEntries > 0
-    if (!graphSummary || (graphSummary.totalRelationships === 0 && !hasRecentUnlinkedPivot)) {
+    const hasPivotSignal =
+        pivots !== undefined &&
+        (pivots.unlinkedEntries > 0 ||
+            (pivots.staleAnchors?.totalStaleEntries ?? 0) > 0 ||
+            (pivots.openBlockers?.length ?? 0) > 0)
+    if (!graphSummary || (graphSummary.totalRelationships === 0 && !hasPivotSignal)) {
         return []
     }
     const orphanAlert =

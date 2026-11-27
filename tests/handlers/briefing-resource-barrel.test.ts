@@ -9,14 +9,6 @@ vi.mock('../../src/handlers/resources/core/briefing/github-section.js', () => ({
     buildGitHubSection: vi.fn().mockResolvedValue({}),
 }))
 
-vi.mock('../../src/git/index.js', () => ({
-    GitHistoryClient: vi.fn().mockImplementation(() => ({
-        getCommitHistory: vi.fn().mockResolvedValue([]),
-        getReleaseInfo: vi.fn().mockResolvedValue([]),
-        getUnreleasedChangelog: vi.fn().mockRejectedValue(new Error('unreleased not supported')),
-    })),
-}))
-
 import { dynamicBriefingResource } from '../../src/handlers/resources/core/briefing/index.js'
 import { buildGitHubSection } from '../../src/handlers/resources/core/briefing/github-section.js'
 import { buildTeamContext } from '../../src/handlers/resources/core/briefing/context-section.js'
@@ -36,8 +28,6 @@ vi.mock('../../src/handlers/resources/core/briefing/context-section.js', () => {
         buildJournalContext: vi.fn().mockReturnValue(journal),
         safeBuildJournalContext: vi.fn().mockReturnValue(journal),
         buildTeamContext: vi.fn().mockReturnValue(null),
-
-        buildFlagsContext: vi.fn().mockReturnValue(undefined),
         buildGraphContext: vi.fn().mockReturnValue(undefined),
     }
 })
@@ -137,5 +127,28 @@ describe('Briefing Resources', () => {
         } finally {
             warnSpy.mockRestore()
         }
+    })
+
+    it('skips buildGraphContext when workspace has zero entries/summaries', async () => {
+        const { buildGraphContext, safeBuildJournalContext } = await import(
+            '../../src/handlers/resources/core/briefing/context-section.js'
+        )
+        vi.mocked(safeBuildJournalContext).mockReturnValueOnce({
+            totalEntries: 0,
+            latestEntries: [],
+            sessionSummaries: undefined,
+            lastModified: new Date().toISOString(),
+            workspaceId: 'empty-ws',
+            mirrorCandidates: [],
+        })
+        await dynamicBriefingResource.handler('memory://briefing/test-repo', {
+            runtime: { type: 'stdio' },
+            briefingConfig: {
+                projectRegistry: {
+                    'test-repo': { path: '/tmp/test', project_number: 5 },
+                },
+            },
+        } as any)
+        expect(buildGraphContext).not.toHaveBeenCalled()
     })
 })

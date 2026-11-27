@@ -74,13 +74,14 @@ export function parseGitCommitLines(out: string, commitCount: number): GitHistor
         const parts = usesUs ? line.split('\x1f') : line.split('|')
         const hash = fenceNonCanonicalRefOrKey((parts[0] ?? '').trim())
         const lastPart = (parts[parts.length - 1] ?? '').trim()
-        const impactTrailer = usesUs ? parseCommitImpactTrailer(parts[2]) : undefined
+        const impactTrailer =
+            usesUs && parts.length >= 3 ? parseCommitImpactTrailer(lastPart) : undefined
         const hasTrailingDate =
             !usesUs &&
             parts.length >= 3 &&
             /^(?:\d+\s+\w+\s+ago|\d{4}-\d{2}-\d{2}(?:[T ][\d:.+Z-]+)?)$/i.test(lastPart)
         const subject = usesUs
-            ? (parts[1] ?? '').trim()
+            ? (parts.length >= 3 ? parts.slice(1, -1).join(' ') : (parts[1] ?? '')).trim()
             : hasTrailingDate
               ? parts.slice(1, -1).join('|').trim()
               : parts.slice(1).join('|').trim()

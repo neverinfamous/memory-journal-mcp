@@ -394,10 +394,11 @@ export function buildFlagsAlert(opts: BriefingUserMessageOptions): string {
     if (pivots !== undefined) {
         // [INTENT] Recency-scoped: the all-time ratio is diluted by historical bulk-linking.
         if (isRecentUnlinkedAlert(pivots)) {
+            const linkHint = opts.toolHints?.link
             const actionHint =
-                opts.isReadonly === true
+                opts.isReadonly === true || linkHint === ''
                     ? ''
-                    : ` Link via \`relationships\` on create or \`${opts.toolHints?.link ?? (opts.toolNaming === 'codemode' ? 'mj.relationships.linkEntries' : 'link_entries')}\`.`
+                    : ` Link via \`relationships\` on create or \`${linkHint ?? (opts.toolNaming === 'codemode' ? 'mj.relationships.linkEntries' : 'link_entries')}\`.`
             flagsAlert += `⚠️ **Journal Health:** ${String(pivots.unlinkedEntries)}/${String(pivots.recentEntries)} entries (${String(pivots.windowDays)}d) unlinked ⚪, at risk of auto-prune.${actionHint}\n\n`
         }
     } else if (graphSummary?.orphanRatio !== undefined && graphSummary.orphanRatio > 0.2) {

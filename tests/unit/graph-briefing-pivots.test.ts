@@ -719,9 +719,6 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         db.linkEntries(peer, otherHub3, 'references', undefined, 'test-ws')
         db.linkEntries(extraPeer1, otherHub3, 'references', undefined, 'test-ws')
 
-        const { buildGraphPivots } = await import(
-            '../../src/handlers/resources/core/briefing/graph-pivots-section.js'
-        )
         const pivots = buildGraphPivots({ db } as never, 'test-ws', [hubInLatest], [])
         expect(pivots).toBeDefined()
         const threadIds = pivots!.activeThreads.map((t) => t.id)
@@ -754,9 +751,6 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         expect(narrowStats.causalMetrics.blocked_by).toBe(2)
         expect(narrowStats.causalMetrics.resolved).toBe(1)
 
-        const { buildGraphPivots } = await import(
-            '../../src/handlers/resources/core/briefing/graph-pivots-section.js'
-        )
         const pivots = buildGraphPivots(
             { db } as never,
             'test-ws',
@@ -774,18 +768,27 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         // Seed in test-ws: a project_decision, a commit-narrative on the same file, and an open blocker
         const decisionId = await seedEntry('Auth boundary decision', {
             entry_type: 'project_decision',
-            anchors: [{ anchor_path: 'src/auth.ts', anchor_type: 'file' }],
+            anchors: [{ anchor_path: 'src/auth.ts#verifyToken', anchor_type: 'symbol' }],
         })
         await seedEntry('Commit narrative touching auth', {
             entry_type: 'technical_note',
             impact_score: 0.9,
-            tags: ['commit-narrative'],
+            tags: ['Commit-Narrative'],
             auto_context: JSON.stringify({ commits: ['abc12345'] }),
             anchors: [{ anchor_path: 'src/auth.ts', anchor_type: 'file' }],
         })
         const blockerId = await seedEntry('Open blocker')
         const blockedId = await seedEntry('Blocked feature')
         db.linkEntries(blockedId, blockerId, 'blocked_by', undefined, 'test-ws')
+        // Duplicate blocked_by row must deduplicate in openBlockers
+        db.linkEntries(blockedId, blockerId, 'blocked_by', undefined, 'test-ws')
+        // Legacy self-loop resolved row must NOT clear the blocker
+        ;(
+            db as unknown as { connection: { run: (sql: string, params?: unknown[]) => void } }
+        ).connection.run(
+            'INSERT INTO relationships (from_entry_id, to_entry_id, relationship_type) VALUES (?, ?, ?)',
+            [blockerId, blockerId, 'resolved']
+        )
 
         // Seed a soft-deleted resolver: blocker must stay open when resolver is deleted
         const deletedResolver = await seedEntry('Deleted resolver')
@@ -806,9 +809,6 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         db.updateAnchorStatus(localAnchor!.id!, 'stale', 'test-ws')
 
         const anchorLookupSpy = vi.spyOn(db, 'getAnchoredEntriesForPaths')
-        const { buildGraphPivots } = await import(
-            '../../src/handlers/resources/core/briefing/graph-pivots-section.js'
-        )
         // Clean working tree (empty dirtyPaths) skips anchor SQL completely
         const cleanPivots = buildGraphPivots({ db } as never, 'test-ws', [], [], undefined, [])
         expect(anchorLookupSpy).not.toHaveBeenCalled()
@@ -816,7 +816,7 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         expect(cleanPivots?.openBlockers).toEqual([{ blockedId, blockerId }])
         expect(cleanPivots?.staleAnchors).toEqual({ totalStaleEntries: 1, entryIds: [decisionId] })
 
-        // Windows backslash + leading ./ normalization excludes commit-narrative and foreign workspace
+        // Windows backslash + leading ./ normalization matches symbol anchor and excludes mixed-case Commit-Narrative
         const dirtyPivots = buildGraphPivots(
             { db } as never,
             'test-ws',
@@ -870,5 +870,50 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         )
         expect(cleared).not.toContain('Blocked:')
         expect(cleared).not.toContain('Stale anchors:')
+    })
+
+    it('keeps Stale anchors visible when totalRelationships is 0, suppresses link_entries on partial-readonly filters, and degrades cleanly on empty entryIds DB failure', async () => {
+        const { buildGraphLines } = await import(
+            '../../src/handlers/resources/core/briefing/graph-lines.js'
+        )
+        const { parseToolFilter } = await import('../../src/filtering/tool-filter.js')
+        const { resolveToolHintName } = await import(
+            '../../src/handlers/resources/core/briefing/graph-pivots-section.js'
+        )
+
+        const staleOnlyLines = buildGraphLines(
+            { totalRelationships: 0, density: 0, causalMetrics: {}, topHubs: [] },
+            {
+                workspaceId: 'test-ws',
+                graphPivots: {
+                    windowDays: 14,
+                    degrees: {},
+                    commitRefs: {},
+                    activeThreads: [],
+                    recentEntries: 0,
+                    unlinkedEntries: 0,
+                    staleAnchors: { totalStaleEntries: 2, entryIds: [42, 41] },
+                },
+            }
+        )
+        expect(staleOnlyLines.join('\n')).toContain('Stale anchors: 2 (#42, #41)')
+
+        const partialReadonly = parseToolFilter('readonly,+create_entry')
+        expect(resolveToolHintName(partialReadonly, 'link_entries', 'mj.relationships.linkEntries')).toBe('')
+        expect(resolveToolHintName(partialReadonly, 'visualize_relationships', 'mj.relationships.visualizeRelationships')).toBe('visualize_relationships')
+
+        const failingDb = {
+            getRelationshipDegrees: () => new Map<number, number>(),
+            getActiveThreads: () => {
+                throw new Error('db down')
+            },
+            getRecentLinkageStats: () => {
+                throw new Error('db down')
+            },
+            getOpenBlockers: () => {
+                throw new Error('should not run')
+            },
+        }
+        expect(buildGraphPivots({ db: failingDb } as never, 'test-ws', [], [])).toBeUndefined()
     })
 })

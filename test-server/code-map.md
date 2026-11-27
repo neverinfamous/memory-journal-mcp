@@ -4,7 +4,7 @@
 
 > **Agent-optimized navigation reference.** Read this before searching the codebase. Covers directory layout, handler→tool mapping, resources, prompts, error hierarchy, and key constants.
 >
-> Last updated: November 14, 2026
+> Last updated: November 26, 2026
 
 ---
 
@@ -32,6 +32,8 @@ src/
 │   ├── register-admin-commands.ts        # Admin/analytics/IO/project subcommand registration
 │   ├── register-entry-commands.ts        # Entry/exec/search/serve subcommand registration
 │   ├── server-options-builder.ts         # Maps CLI options/env vars to ServerConfig
+│   ├── server-options-groups.ts          # Grouped briefing/auth/team server option resolvers
+│   ├── server-options-scope.ts           # Workspace/project startup scope resolution helpers
 │   ├── server-options-parsers.ts         # Structured option parsers (project registry, team DBs, IO roots)
 │   └── commands/                         # CLI subcommand handlers (serve, entry, entry-payload*, exec, search, admin, io, analytics, visualize, project, db-helper)
 ├── index.ts                              # Barrel re-export for library consumers
@@ -84,6 +86,9 @@ src/
 │
 ├── utils/
 │   ├── config-manager.ts                 # Runtime configuration manager (hot-reload, event emitter)
+│   ├── config-manager-baselines.ts       # CLI/env/file provenance baseline tracking
+│   ├── config-manager-helpers.ts         # Briefing key map, bounds, and reload diff helpers
+│   ├── config-manager-persist.ts         # Atomic config.json persistence & provenance sync
 │   ├── config-resolver.ts                # CLI/env/config-file resolution with type coercion
 │   ├── error-helpers.ts                  # formatHandlerError() — structured {success:false} builder
 │   ├── github-helpers.ts                 # GitHub token scrubbing and helper utilities
@@ -98,7 +103,10 @@ src/
 │   ├── request-context.ts                # AsyncLocalStorage request context
 │   ├── resource-annotations.ts           # Centralized resource annotation presets (HIGH/MEDIUM/LOW_PRIORITY)
 │   ├── security-utils.ts                 # Input validation, SQL injection prevention, path traversal guards
+│   ├── team-mirror.ts                    # Personal/team entry mirror indexing & deduplication
 │   ├── vector-index-helpers.ts           # Vector index utility helpers
+│   ├── workspace-registry-match.ts       # PROJECT_REGISTRY matching & public keyword aliases
+│   ├── workspace-registry-paths.ts       # Cross-platform registry path containment & normalization
 │   ├── workspace-resolver.ts             # Canonical workspace/project resolution entry point
 │   ├── workspace-resolver-registry.ts    # PROJECT_REGISTRY matching helpers
 │   ├── workspace-resolver-session.ts     # Sticky session workspace helpers
@@ -189,8 +197,8 @@ src/
 │   ├── core/
 │   │   ├── interfaces.ts                 # IDatabaseAdapter interface (database contract)
 │   │   └── DatabaseAdapterProxy.ts       # Adapter instrumentation/scoping proxy
-│   ├── migrations/                       # Versioned database migrations (001-027)
-│   │   ├── 001-init.ts ... 027-optimize-timestamp-indexes.ts
+│   ├── migrations/                       # Versioned database migrations (001-028)
+│   │   ├── 001-init.ts ... 028-add-briefing-signal-indexes.ts
 │   │   ├── legacy-commit-normalization.ts # Legacy commit hash normalization helper
 │   │   ├── migration.ts                  # Migration interface contract
 │   │   ├── migration-list.ts             # Sequential migration chain array registry
@@ -204,6 +212,8 @@ src/
 │       ├── restore-lock.ts               # Maintenance lock coordination during DB restore
 │       ├── tags.ts                       # Tag CRUD and merge operations
 │       ├── relationships.ts              # Entry relationship operations
+│       ├── graph-pivots.ts               # 14-day active threads, degrees, linkage & commit-ref SQL queries
+│       ├── graph-pivots-signals.ts       # Conditional briefing signal queries (blockers, stale anchors, dirty-file overlap)
 │       ├── members.ts                    # Team member CRUD and RBAC role resolution
 │       ├── aliases.ts                    # Author alias resolution & consolidation
 │       ├── health-operations.ts          # Adapter health checks & table stats
@@ -421,6 +431,8 @@ src/
     │   ├── index.ts                      # Resource registration barrel
     │   ├── shared.ts                     # Shared resource helpers (formatters, entry rendering, BriefingConfig)
     │   ├── fencing-helpers.ts            # Shared cell/link escaping, identifier sanitization, list fencing
+    │   ├── uri-and-fencing.ts            # Resource URI decoding, fragment/query parsing, and fencing helpers
+    │   ├── github-repo-resolver.ts       # Shared GitHub owner/repo resolution & token guards for resources
     │   ├── staleness.ts                  # Staleness detection resources (memory://staleness)
     │   ├── github.ts                     # GitHub static resources (status, milestones)
     │   ├── graph.ts                      # Graph resources (recent relationships, actions narrative)
@@ -442,7 +454,8 @@ src/
     │       └── briefing/
     │           ├── index.ts              # memory://briefing resource (assembles sections)
     │           ├── scope-resolver.ts     # Workspace, project & repo scope resolution for briefing
-    │           ├── context-section.ts    # Journal context section (entry count, recent entries)
+    │           ├── context-section.ts    # Journal context section (entry count, recent entries, summaries)
+    │           ├── team-and-graph-context.ts # Team context & narrow graph summary builders
     │           ├── preview-helpers.ts    # Entry preview extraction & path redaction helpers
     │           ├── graph-pivots-section.ts # Cross-source graph pivots & mixed-preset tool hints
     │           ├── graph-lines.ts        # Graph row formatter (hubs, recency-weighted active threads, 14d linkage)
@@ -594,7 +607,8 @@ The `memory://briefing` resource is modular — each section is a separate file:
 | ---------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `index.ts`                   | Assembles all sections, coordinates concurrent fetches and graceful degradation                      |
 | `scope-resolver.ts`          | Workspace/project/repo scope resolution, `?pin_session=false`, fail-closed unresolved handling       |
-| `context-section.ts`         | Journal context (entry count, recent entries, summaries, importance filtering, team DB)              |
+| `context-section.ts`         | Journal context (entry count, recent entries, summaries, importance filtering)                       |
+| `team-and-graph-context.ts`  | Team context & narrow graph summary builders (`getGraphSummaryStats`, mirror dedup)                  |
 | `preview-helpers.ts`         | Entry preview extraction, path redaction, and safe truncation helpers                                |
 | `graph-pivots-section.ts`    | Cross-source graph pivots (degrees, active threads, commit refs) and mixed-preset tool hints         |
 | `graph-lines.ts`             | Graph row formatter (total links, hubs, recency-weighted active threads, 14d linkage)                |

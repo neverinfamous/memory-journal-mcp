@@ -47,6 +47,10 @@ export function extractEntries(result: JournalEntry[] | { entries: JournalEntry[
 
 
 
+function hasEntryTag(entry: JournalEntry, targetLower: string): boolean {
+    return Array.isArray(entry.tags) && entry.tags.some((tag) => tag.toLowerCase() === targetLower)
+}
+
 function fetchBriefingSummaries(
     context: ResourceContext,
     config: BriefingConfig,
@@ -56,7 +60,7 @@ function fetchBriefingSummaries(
 ): JournalEntry[] {
     const summaryCap = config.summaryCount ?? 1
     if (summaryCap <= 0) return []
-    const threshold = config.briefingImportanceThreshold ?? 0.6
+    const threshold = config.briefingImportanceThreshold ?? 0.3
     // [INTENT] `session-summary`-tagged rows unconditionally bypass `briefingImportanceThreshold`,
     // so fetching more than `summaryCap` wastes SQLite I/O; only the retrospective fallback needs extra candidates.
     const rawSummaryEntries = extractEntries(
@@ -114,7 +118,7 @@ function createImportanceFilter(
         const missingIds: number[] = []
         for (const e of entries) {
             if (
-                !e.tags?.includes('session-summary') &&
+                !hasEntryTag(e, 'session-summary') &&
                 e.importanceScore === undefined &&
                 !importanceScoreCache.has(e.id)
             ) {
@@ -135,7 +139,7 @@ function createImportanceFilter(
             }
         }
         return entries.filter((e) => {
-            if (e.tags?.includes('session-summary')) return true
+            if (hasEntryTag(e, 'session-summary')) return true
             const score =
                 e.importanceScore ??
                 importanceScoreCache.get(e.id) ??
@@ -210,17 +214,46 @@ export function safeBuildJournalContext(
 }
 
 function selectLatestBriefingEntries(
-    recentEntries: readonly JournalEntry[],
+    rawRecentEntries: readonly JournalEntry[],
     summaryIds: ReadonlySet<number>,
+    filterImportant: (entries: JournalEntry[]) => JournalEntry[],
     entryCount: number,
     preferNonCommit: boolean
 ): JournalEntry[] {
-    const candidates = recentEntries.filter((e) => !summaryIds.has(e.id))
+    // [INVARIANT] Strip summaryIds BEFORE importance filtering so a `session-summary` row
+    // cannot mask the empty-candidates fallback when non-summary entries fall below threshold.
+    const nonSummary = rawRecentEntries.filter((e) => !summaryIds.has(e.id))
+    let candidates = filterImportant(nonSummary)
+    if (candidates.length === 0 && nonSummary.length > 0) {
+        candidates = nonSummary
+    }
     if (!preferNonCommit) return candidates.slice(0, entryCount)
-    const nonCommit = candidates.filter((e) => !e.tags?.includes('commit-narrative'))
+    const nonCommit = candidates.filter((e) => !hasEntryTag(e, 'commit-narrative'))
     if (nonCommit.length >= entryCount) return nonCommit.slice(0, entryCount)
-    const commits = candidates.filter((e) => e.tags?.includes('commit-narrative'))
+    const commits = candidates.filter((e) => hasEntryTag(e, 'commit-narrative'))
     return [...nonCommit, ...commits].slice(0, entryCount)
+}
+
+function fetchRawRecentBriefingEntries(
+    context: ResourceContext,
+    config: BriefingConfig,
+    targetWs: string,
+    projectNumber: number | null | undefined,
+    importanceThreshold: number
+): JournalEntry[] {
+    if (config.entryCount <= 0) return []
+    const recentLimit =
+        importanceThreshold > 0
+            ? Math.max(100, config.entryCount * 10)
+            : Math.max(config.entryCount + (config.summaryCount ?? 1), 10)
+    return extractEntries(
+        context.db.searchEntries('', {
+            limit: recentLimit,
+            workspaceId: targetWs,
+            ...(typeof projectNumber === 'number' ? { projectNumber } : {}),
+            sortBy: 'timestamp',
+        })
+    )
 }
 
 export function buildJournalContext(
@@ -231,11 +264,7 @@ export function buildJournalContext(
 ): JournalContext {
     const targetWs = activeWorkspaceId || config.defaultWorkspaceId || 'default'
     const importanceThreshold = config.briefingImportanceThreshold ?? 0.3
-    const filterImportant = createImportanceFilter(
-        context,
-        targetWs,
-        importanceThreshold
-    )
+    const filterImportant = createImportanceFilter(context, targetWs, importanceThreshold)
 
     const finalSummaryEntries = fetchBriefingSummaries(
         context,
@@ -246,35 +275,19 @@ export function buildJournalContext(
     )
     const sessionSummaries =
         finalSummaryEntries.length > 0 ? formatSummaryEntries(finalSummaryEntries) : undefined
-    const latestSessionSummary = sessionSummaries?.[0]
+    const rawRecentEntries = fetchRawRecentBriefingEntries(
+        context,
+        config,
+        targetWs,
+        projectNumber,
+        importanceThreshold
+    )
 
-    // Fetch a larger buffer only when importance filtering needs candidates beyond the display cap
-    const recentLimit =
-        importanceThreshold > 0
-            ? Math.max(100, config.entryCount * 10)
-            : Math.max(config.entryCount + (config.summaryCount ?? 1), 10)
-    const rawRecentEntries =
-        config.entryCount > 0
-            ? extractEntries(
-                  context.db.searchEntries('', {
-                      limit: recentLimit,
-                      workspaceId: targetWs,
-                      ...(typeof projectNumber === 'number' ? { projectNumber } : {}),
-                      sortBy: 'timestamp',
-                  })
-              )
-            : []
-
-    let recentEntries = filterImportant(rawRecentEntries)
-    if (recentEntries.length === 0 && rawRecentEntries.length > 0) {
-        recentEntries = rawRecentEntries
-    }
-
-    // Exclude entries already shown in Summary and prefer non-commit entries when Git History is on.
     const summaryIds = new Set(finalSummaryEntries.map((e: JournalEntry) => e.id))
     const dedupedRecent = selectLatestBriefingEntries(
-        recentEntries,
+        rawRecentEntries,
         summaryIds,
+        filterImportant,
         config.entryCount,
         config.commitCount > 0
     )
@@ -286,21 +299,21 @@ export function buildJournalContext(
         preview: sliceUntrustedInline(cleanPreview(e.content, PREVIEW_LENGTH), PREVIEW_LENGTH + 1),
     }))
 
-    const totalEntries = context.db.getActiveEntryCount(targetWs)
-    const lastModified = recentEntries[0]?.timestamp ?? new Date().toISOString()
-    const mirrorCandidates = collectMirrorCandidates(
-        config.includeTeam,
-        finalSummaryEntries,
-        rawRecentEntries
-    )
-
     return {
-        totalEntries,
+        totalEntries: context.db.getActiveEntryCount(targetWs),
         latestEntries,
-        latestSessionSummary,
+        latestSessionSummary: sessionSummaries?.[0],
         sessionSummaries,
-        lastModified,
+        lastModified:
+            dedupedRecent[0]?.timestamp ??
+            rawRecentEntries[0]?.timestamp ??
+            finalSummaryEntries[0]?.timestamp ??
+            new Date().toISOString(),
         workspaceId: targetWs,
-        mirrorCandidates,
+        mirrorCandidates: collectMirrorCandidates(
+            config.includeTeam,
+            finalSummaryEntries,
+            rawRecentEntries
+        ),
     }
 }

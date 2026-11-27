@@ -12,6 +12,25 @@ import {
 } from '../../../utils/security-utils.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
 import { sliceUntrustedInline, withResourceTokenMeta } from '../shared.js'
+import { redactHomePaths } from './briefing/preview-helpers.js'
+
+/** Linearly strip HTML comments (`<!-- ... -->`) without regex backtracking. */
+function stripHtmlComments(text: string): string {
+    let out = ''
+    let cursor = 0
+    while (cursor < text.length) {
+        const start = text.indexOf('<!--', cursor)
+        if (start === -1) {
+            out += text.slice(cursor)
+            break
+        }
+        out += text.slice(cursor, start)
+        const end = text.indexOf('-->', start + 4)
+        if (end === -1) break
+        cursor = end + 3
+    }
+    return out
+}
 
 export const READ_NOFOLLOW_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)
 
@@ -102,15 +121,19 @@ async function readSingleSkillEntry(
         } finally {
             await Promise.resolve(handle.close()).catch(() => undefined)
         }
-        const bodyContent = content.replace(
-            /^\uFEFF?---(?:\r\n|\r|\n)[\s\S]*?(?:\r\n|\r|\n)---(?:\r\n|\r|\n)?/,
-            ''
+        const bodyContent = stripHtmlComments(
+            content.replace(
+                /^\uFEFF?---(?:\r\n|\r|\n)[\s\S]*?(?:\r\n|\r|\n)---(?:\r\n|\r|\n)?/,
+                ''
+            )
         )
         const lines = bodyContent.split(/\r\n|\r|\n/)
         const excerptLine = lines.find(
             (l) => l.trim().length > 0 && !l.startsWith('#') && !l.startsWith('---')
         )
-        const excerpt = excerptLine ? sliceUntrustedInline(excerptLine.trim(), 160) : ''
+        const excerpt = excerptLine
+            ? sliceUntrustedInline(redactHomePaths(excerptLine.trim()), 160)
+            : ''
         return { name: skillName, path: skillMdPath, excerpt, source }
     } catch (err) {
         logger.debug('Skipped unreadable skill entry', {

@@ -106,6 +106,73 @@ export interface BriefingGitHub {
     degradedReasons?: string[] | undefined
 }
 
+async function buildNoTokenGitHubData(
+    localGitStatusPromise: Promise<Awaited<ReturnType<GitHubIntegration['getLocalGitStatus']>>>
+): Promise<
+    (ReturnType<typeof unpackGitHubFetches> extends infer R ? R : never) & {
+        activePr: BriefingGitHub['activePr']
+    }
+> {
+    const [localGitStatusResult] = await Promise.allSettled([localGitStatusPromise])
+    const unpacked = unpackGitHubFetches({
+        ciStatusResult: { status: 'fulfilled', value: { status: 'unknown' } },
+        issuesAndPrsResult: { status: 'fulfilled', value: { openIssues: 0, openPRs: 0 } },
+        milestonesResult: { status: 'fulfilled', value: { items: [] } },
+        insightsResult: { status: 'fulfilled', value: {} },
+        copilotReviewsResult: { status: 'fulfilled', value: undefined },
+        localGitStatusResult,
+    })
+    return { ...unpacked, activePr: undefined }
+}
+
+function buildActivePrPromise(params: {
+    repoGithub: GitHubIntegration
+    owner: string
+    repo: string
+    config: BriefingConfig
+    includeCi: boolean
+    issuesAndPrsPromise: ReturnType<typeof fetchIssuesAndPrs>
+    localGitStatusPromise: ReturnType<GitHubIntegration['getLocalGitStatus']>
+    ciStatusPromise: ReturnType<typeof fetchCiStatus>
+    loadCopilotSummary: ReturnType<typeof createCopilotSummaryLoader>
+}): Promise<BriefingGitHub['activePr']> {
+    const {
+        repoGithub,
+        owner,
+        repo,
+        config,
+        includeCi,
+        issuesAndPrsPromise,
+        localGitStatusPromise,
+        ciStatusPromise,
+        loadCopilotSummary,
+    } = params
+    return Promise.allSettled([issuesAndPrsPromise, localGitStatusPromise, ciStatusPromise]).then(
+        ([ipRes, gitRes, ciRes]) => {
+            const allPrs = ipRes.status === 'fulfilled' ? ipRes.value.allPrs : undefined
+            const localBranch =
+                gitRes.status === 'fulfilled' && 'branch' in gitRes.value
+                    ? gitRes.value.branch
+                    : undefined
+            // Avoid duplicate failing getWorkflowRuns call when fetchCiStatus already degraded.
+            const ciFailed =
+                includeCi && (ciRes.status !== 'fulfilled' || ciRes.value.degraded === true)
+            const prefetchedRuns =
+                ciRes.status === 'fulfilled'
+                    ? (ciRes.value.runs ?? (ciFailed ? [] : undefined))
+                    : ciFailed
+                      ? []
+                      : undefined
+            return loadActivePr(repoGithub, owner, repo, allPrs, localBranch, {
+                includeCopilot: config.copilotReviews,
+                includeCi: includeCi && !ciFailed,
+                loadCopilotSummary,
+                ...(prefetchedRuns !== undefined ? { prefetchedRuns } : {}),
+            })
+        }
+    )
+}
+
 async function collectGitHubBriefingData(
     repoGithub: GitHubIntegration,
     owner: string,
@@ -116,31 +183,31 @@ async function collectGitHubBriefingData(
         activePr: BriefingGitHub['activePr']
     }
 > {
-    const ciStatusPromise = fetchCiStatus(repoGithub, owner, repo, config)
-    const issuesAndPrsPromise = fetchIssuesAndPrs(repoGithub, owner, repo, config)
     const localGitStatusPromise = repoGithub.getLocalGitStatus(
         config.issueCount <= 0 ? { includeResolvedIssues: false } : undefined
     )
+    // [INVARIANT] Skip GitHub REST calls completely when GITHUB_TOKEN is unset (zero wasted failing calls).
+    if (typeof repoGithub.isApiAvailable === 'function' && !repoGithub.isApiAvailable()) {
+        return buildNoTokenGitHubData(localGitStatusPromise)
+    }
+
+    const ciStatusPromise = fetchCiStatus(repoGithub, owner, repo, config)
+    const issuesAndPrsPromise = fetchIssuesAndPrs(repoGithub, owner, repo, config)
     const includePrs = config.prCount > 0 || config.prStatusBreakdown
     const includeCi = config.workflowCount > 0 || config.workflowStatusBreakdown
     const loadCopilotSummary = createCopilotSummaryLoader(repoGithub, owner, repo)
     const activePrPromise: Promise<BriefingGitHub['activePr']> = includePrs
-        ? Promise.allSettled([issuesAndPrsPromise, localGitStatusPromise, ciStatusPromise]).then(
-              ([ipRes, gitRes, ciRes]) => {
-                  const allPrs = ipRes.status === 'fulfilled' ? ipRes.value.allPrs : undefined
-                  const localBranch =
-                      gitRes.status === 'fulfilled' && 'branch' in gitRes.value
-                          ? gitRes.value.branch
-                          : undefined
-                  const prefetchedRuns = ciRes.status === 'fulfilled' ? ciRes.value.runs : undefined
-                  return loadActivePr(repoGithub, owner, repo, allPrs, localBranch, {
-                      includeCopilot: config.copilotReviews,
-                      includeCi,
-                      loadCopilotSummary,
-                      ...(prefetchedRuns !== undefined ? { prefetchedRuns } : {}),
-                  })
-              }
-          )
+        ? buildActivePrPromise({
+              repoGithub,
+              owner,
+              repo,
+              config,
+              includeCi,
+              issuesAndPrsPromise,
+              localGitStatusPromise,
+              ciStatusPromise,
+              loadCopilotSummary,
+          })
         : Promise.resolve(undefined)
 
     const [
@@ -164,7 +231,10 @@ async function collectGitHubBriefingData(
                   owner,
                   repo,
                   config.prStatusBreakdown
-                      ? issuesAndPrsPromise.then((res) => res.allPrs)
+                      ? issuesAndPrsPromise.then(
+                            (res) => res.allPrs ?? (res.degraded === true ? [] : undefined),
+                            () => []
+                        )
                       : undefined,
                   loadCopilotSummary
               )

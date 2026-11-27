@@ -1,7 +1,7 @@
 /**
  * CMS-04 REM Supervisor Regression Suite (2026-11-20)
  *
- * Covers the 5 self-healing adaptations mined from CMS-02 (#15442), agent-issues.jsonl (449 rows),
+ * Covers the 5 self-healing adaptations mined from CMS-02, agent-issues.jsonl,
  * and mcp-audit.jsonl:
  * 1. `create_entry` / `CreateEntrySchema` `repo` (`repo_name`/`repoName`/`repository`) normalization
  *    when matching or filling registered `workspace_id` while preserving fork-slug & conflict rejection,
@@ -39,7 +39,7 @@ const TEST_REGISTRY: NonNullable<ToolHandlerConfig['projectRegistry']> = {
     'memory-journal-mcp': { path: 'C:/repos/memory-journal-mcp', project_number: 5 },
     'mysql-mcp': { path: 'C:/repos/mysql-mcp', project_number: 9 },
     'db-mcp': { path: 'C:/repos/db-mcp', project_number: 15 },
-    'do-test-worker': { path: 'C:/repos/do-test-worker', project_number: 1 },
+    'sample-worker': { path: 'C:/repos/sample-worker', project_number: 1 },
 }
 
 function createConfig(): ToolHandlerConfig {
@@ -230,10 +230,10 @@ describe('CMS-04 REM Healing (2026-11-20)', () => {
             expect(migrated?.workspaceId).toBe('memory-journal-mcp')
             expect(migrated?.projectNumber).toBe(5)
 
-            // Owned entry in do-test-worker (#1) still blocks mismatched project_number: 5 on wildcard move
+            // Owned entry in sample-worker (#1) still blocks mismatched project_number: 5 on wildcard move
             const owned1 = db.createEntry({
                 content: 'Historical July entry in project 1',
-                workspaceId: 'do-test-worker',
+                workspaceId: 'sample-worker',
                 projectNumber: 1,
             })
             const mismatchMove = (await callTool(
@@ -258,7 +258,7 @@ describe('CMS-04 REM Healing (2026-11-20)', () => {
                 'update_entry',
                 {
                     entry_id: owned1.id,
-                    workspace_id: 'do-test-worker',
+                    workspace_id: 'sample-worker',
                     target_workspace_id: 'memory-journal-mcp',
                 },
                 db,

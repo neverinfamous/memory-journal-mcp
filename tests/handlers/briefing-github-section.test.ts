@@ -606,6 +606,60 @@ describe('buildGitHubSection', () => {
         expect(cleanResult!.localGitStatus?.dirtyPaths).toBeUndefined()
     })
 
+    it('skips all GitHub REST calls when isApiAvailable() is false while keeping localGitStatus', async () => {
+        const github = createMockGitHub({
+            isApiAvailable: vi.fn().mockReturnValue(false),
+            getLocalGitStatus: vi.fn().mockResolvedValue({
+                modified: 1,
+                untracked: 0,
+                isClean: false,
+                dirtyPaths: ['src/index.ts'],
+            }),
+        })
+        const result = await buildGitHubSection(
+            github as never,
+            defaultConfig({ prStatusBreakdown: true, copilotReviews: true, workflowStatusBreakdown: true }) as never
+        )
+        expect(result).not.toBeNull()
+        expect(result!.degraded).toBeUndefined()
+        expect(result!.localGitStatus?.dirtyPaths).toEqual(['src/index.ts'])
+        expect(github.getWorkflowRuns).not.toHaveBeenCalled()
+        expect(github.getIssues).not.toHaveBeenCalled()
+        expect(github.getPullRequests).not.toHaveBeenCalled()
+        expect(github.getMilestones).not.toHaveBeenCalled()
+        expect(github.getRepoStats).not.toHaveBeenCalled()
+        expect(github.getTrafficData).not.toHaveBeenCalled()
+        expect(github.getCopilotReviewSummary).not.toHaveBeenCalled()
+    })
+
+    it('does not retry failing getWorkflowRuns or getPullRequests inside activePr/copilot fetches', async () => {
+        const getWorkflowRuns = vi.fn().mockRejectedValue(new Error('ci 503'))
+        const getPullRequests = vi.fn().mockRejectedValue(new Error('prs 503'))
+        const github = createMockGitHub({
+            getWorkflowRuns,
+            getPullRequests,
+            getLocalGitStatus: vi.fn().mockResolvedValue({
+                modified: 0,
+                untracked: 0,
+                isClean: true,
+                branch: 'feat/retry-check',
+            }),
+        })
+        const result = await buildGitHubSection(
+            github as never,
+            defaultConfig({
+                prCount: 2,
+                prStatusBreakdown: true,
+                workflowCount: 2,
+                workflowStatusBreakdown: true,
+                copilotReviews: true,
+            }) as never
+        )
+        expect(result!.degraded).toBe(true)
+        expect(getWorkflowRuns).toHaveBeenCalledTimes(1)
+        expect(getPullRequests).toHaveBeenCalledTimes(1)
+    })
+
     // ========================================================================
     // Top-level error
     // ========================================================================

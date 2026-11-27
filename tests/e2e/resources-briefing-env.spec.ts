@@ -229,8 +229,9 @@ test.describe('Resources: Briefing Environment Configurations', () => {
         expect(contentText).toContain('Briefing test code 3')
         expect(contentText).toContain('Briefing test code 2')
         expect(contentText).not.toContain('Briefing test code 1')
-        // Assert slimmed Config row omits redundant defaults while keeping actionable IO roots
+        // Assert slimmed Config row omits redundant defaults while keeping actionable flags
         expect(contentText).toContain('IO: 1 root')
+        expect(contentText).toContain('github: no (token unset)')
         expect(contentText).not.toContain('team: yes')
         expect(contentText).not.toContain('github: yes')
     })
@@ -241,9 +242,9 @@ test.describe('Resources: Briefing Environment Configurations', () => {
         }
 
         const parseToolJson = (resp: Awaited<ReturnType<Client['callTool']>>): Record<string, unknown> => {
-            expect(resp.isError).toBeUndefined()
             const content = resp.content as Array<{ type?: string; text?: string }> | undefined
             const raw = content?.[0]?.text ?? '{}'
+            expect(resp.isError, raw).toBeUndefined()
             return JSON.parse(raw) as Record<string, unknown>
         }
 
@@ -265,17 +266,25 @@ test.describe('Resources: Briefing Environment Configurations', () => {
         )
         const decisionId = (decisionRes['entry'] as { id: number }).id
 
-        await client.callTool({
-            name: 'create_entry',
-            arguments: {
-                workspace_id: 'default',
-                project_number: 1,
-                content: 'chore: E2E automated commit narrative noise',
-                entry_type: 'technical_note',
-                tags: ['commit-narrative'],
-                auto_context: { commits: ['deadbeef'] },
-            },
-        })
+        parseToolJson(
+            await client.callTool({
+                name: 'create_entry',
+                arguments: {
+                    workspace_id: 'default',
+                    project_number: 1,
+                    content: 'chore: E2E automated commit narrative noise',
+                    entry_type: 'technical_note',
+                    tags: ['commit-narrative'],
+                    auto_context: { commits: ['deadbeef'] },
+                },
+            })
+        )
+
+        // Immediately verify non-commit prioritization while commit-narrative is the newest entry
+        const priorityResp = await client.readResource({ uri: 'memory://briefing' })
+        const priorityText = (priorityResp.contents[0] as { text: string }).text
+        expect(priorityText).toContain('E2E architectural decision survives commit-narrative')
+        expect(priorityText).not.toContain('E2E automated commit narrative noise')
 
         // Fetch anchor id via check_entry_staleness and mark it stale
         const stalenessRes = parseToolJson(
@@ -344,7 +353,6 @@ test.describe('Resources: Briefing Environment Configurations', () => {
 
         const withSignalsResp = await client.readResource({ uri: 'memory://briefing' })
         const withSignals = (withSignalsResp.contents[0] as { text: string }).text
-        expect(withSignals).not.toContain('E2E automated commit narrative noise')
         expect(withSignals).toContain(`Blocked: #${String(blockedId)} ← #${String(blockerId)}`)
         expect(withSignals).toContain(`Stale anchors: 1 (#${String(decisionId)})`)
 

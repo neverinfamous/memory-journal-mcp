@@ -113,9 +113,10 @@ function renderNeighborhood(
         'mj.relationships.visualizeRelationships({ entry_id, depth: 2 })'
     )
     const isReadonly = filterConfig ? isFilterEffectivelyReadOnly(filterConfig) : false
-    const linkSegment = isReadonly
+    const linkHint = isReadonly
         ? ''
-        : ` · Link: \`${resolveToolHintName(filterConfig, 'link_entries', 'mj.relationships.linkEntries(...)')}\``
+        : resolveToolHintName(filterConfig, 'link_entries', 'mj.relationships.linkEntries(...)')
+    const linkSegment = linkHint !== '' ? ` · Link: \`${linkHint}\`` : ''
     lines.push('', `Expand: \`${expandTool}\`${linkSegment} (workspace_id: '${ws}')`)
     return lines.join('\n')
 }
