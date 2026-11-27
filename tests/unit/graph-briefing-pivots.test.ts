@@ -4187,4 +4187,50 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
             expect(res.code).toBe('PERMISSION_DENIED')
         }
     })
+
+    it('enforces Pass 29 structured execute-code alias stringification excluding large context payloads', async () => {
+        const { callTool } = await import('../../src/handlers/tools/index.js')
+        const { applyArgInterceptions } = await import('../../src/codemode/param-normalizer.js')
+
+        const largeContext = { data: 'x'.repeat(60_000) }
+        const intercepted = applyArgInterceptions('mj_execute_code', [
+            {
+                payload: { action: 'create', content: 'p29-small-entry' },
+                workspace_id: 'memory-journal-mcp',
+                project_number: 5,
+                context: largeContext,
+            },
+        ])
+        expect('error' in intercepted).toBe(false)
+        if (!('error' in intercepted)) {
+            const norm = intercepted.args[0] as Record<string, unknown>
+            expect(typeof norm['code']).toBe('string')
+            expect(String(norm['code']).length).toBeLessThan(1024)
+            expect(String(norm['code'])).not.toContain('xxxx')
+            expect(norm['context']).toEqual(largeContext)
+        }
+
+        const toolCfg = {
+            codemodeEnabled: true,
+            runtime: new ServerRuntime(),
+            projectRegistry: {
+                'memory-journal-mcp': { path: path.join(os.tmpdir(), 'p29-mj'), project_number: 5 },
+            },
+        }
+        const res = (await callTool(
+            'mj_execute_code',
+            {
+                payload: { action: 'create', content: 'p29-small-entry' },
+                workspace_id: 'memory-journal-mcp',
+                project_number: 5,
+                dry_run: true,
+                context: largeContext,
+            },
+            db,
+            undefined,
+            undefined,
+            toolCfg
+        )) as { success?: boolean; simulated?: boolean }
+        expect(res).toMatchObject({ success: true, simulated: true })
+    })
 })

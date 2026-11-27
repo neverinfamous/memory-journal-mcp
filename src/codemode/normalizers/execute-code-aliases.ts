@@ -177,6 +177,16 @@ function normalizeReadonlyAliases(obj: Record<string, unknown>): void {
     }
 }
 
+/** Stringify a structured payload into `code` without duplicating `context` (5 MiB budget vs 50 KiB `code` cap). */
+function stringifyStructuredCodePayload(obj: Record<string, unknown>): string {
+    if (!Object.hasOwn(obj, 'context')) return JSON.stringify(obj)
+    const rest: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(obj)) {
+        if (k !== 'context') rest[k] = v
+    }
+    return JSON.stringify(rest)
+}
+
 /**
  * Normalizes alternative Code Mode execution payload aliases into `code` while
  * preserving read-only `query` calls and non-code metadata parameters.
@@ -219,7 +229,7 @@ export function normalizeExecuteCodeAliases(obj: Record<string, unknown>): void 
         }
         const hasNonActionDiscriminator = NON_ACTION_DISCRIMINATORS.some((k) => obj[k] !== undefined)
         if (obj['action'] !== undefined && !hasNonActionDiscriminator) {
-            obj['code'] = JSON.stringify(obj)
+            obj['code'] = stringifyStructuredCodePayload(obj)
         }
         return
     }
@@ -242,9 +252,9 @@ export function normalizeExecuteCodeAliases(obj: Record<string, unknown>): void 
             return
         }
         if (isRecord(obj['payload']) || isRecord(obj['entry']) || isRecord(obj['input'])) {
-            obj['code'] = JSON.stringify(obj)
+            obj['code'] = stringifyStructuredCodePayload(obj)
         } else if (obj['task'] !== undefined || obj['notes'] !== undefined || obj['changes'] !== undefined) {
-            obj['code'] = JSON.stringify(obj)
+            obj['code'] = stringifyStructuredCodePayload(obj)
         } else {
             const fallbackCode = findFallbackCodeString(obj)
             if (fallbackCode !== undefined) obj['code'] = fallbackCode
