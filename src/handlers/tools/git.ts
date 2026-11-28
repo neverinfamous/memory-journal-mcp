@@ -46,10 +46,16 @@ const OptionalStrictProjectNumberSchema = StrictProjectNumberSchema.optional()
 const CheckEntryStalenessInputSchemaMcp = z.object({
     entry_id: relaxedNumber().optional().describe('The ID of the journal entry to check'),
     entryId: relaxedNumber().optional().describe('The ID of the journal entry to check (alias for entry_id)'),
-    workspace_id: z.string().optional().describe('Workspace identifier (defaults to current project)'),
+    workspace_id: z
+        .string()
+        .optional()
+        .describe('Workspace identifier (defaults to current project). Anti-Hallucination Hint: use workspace_id rather than repo.'),
     workspaceId: z.string().optional().describe('Workspace identifier alias'),
     project_number: relaxedNumber().optional().describe('Numeric project identifier'),
     projectNumber: relaxedNumber().optional().describe('Numeric project identifier alias'),
+    limit: relaxedNumber()
+        .optional()
+        .describe('Maximum recent entries per workspace to scan when entry_id is omitted (1-50; capped at 20 single-workspace, 8 multi-workspace).'),
     session_id: z
         .string()
         .optional()

@@ -71,6 +71,34 @@ function applyConfigInterceptions(
     return { obj }
 }
 
+const STATISTICS_GROUP_BY_SYNONYMS: Readonly<Record<string, 'day' | 'week' | 'month'>> = {
+    daily: 'day',
+    weekly: 'week',
+    monthly: 'month',
+    // entriesByType is always included in get_statistics output; heal common dimension hallucination
+    type: 'week',
+    entry_type: 'week',
+    entrytype: 'week',
+}
+
+function normalizeStalenessRepoKey(obj: Record<string, unknown>): void {
+    const rawRepo = obj['repo'] ?? obj['repo_name']
+    if (typeof rawRepo !== 'string') return
+    const trimmedRepo = rawRepo.trim()
+    if (trimmedRepo === '') return
+    const existingWsRaw = obj['workspace_id'] ?? obj['workspaceId']
+    if (existingWsRaw === undefined) {
+        obj['workspace_id'] = trimmedRepo
+        Reflect.deleteProperty(obj, 'repo')
+        Reflect.deleteProperty(obj, 'repo_name')
+        return
+    }
+    if (typeof existingWsRaw === 'string' && existingWsRaw.trim().toLowerCase() === trimmedRepo.toLowerCase()) {
+        Reflect.deleteProperty(obj, 'repo')
+        Reflect.deleteProperty(obj, 'repo_name')
+    }
+}
+
 function applyAnalyticsInterceptions(
     methodName: string,
     rawObj: Record<string, unknown>,
@@ -88,9 +116,10 @@ function applyAnalyticsInterceptions(
     }
 
     if (STATISTICS_METHOD_NAMES.has(methodName)) {
+        let obj = rawObj
         const timeVal = rawObj['time'] ?? rawObj['timeframe'] ?? rawObj['period']
         if (timeVal !== undefined) {
-            const obj = alreadyCloned ? rawObj : { ...rawObj }
+            obj = alreadyCloned ? rawObj : { ...rawObj }
             if (obj['group_by'] === undefined && typeof timeVal === 'string') {
                 const lower = timeVal.toLowerCase()
                 obj['group_by'] = lower === 'day' || lower === 'week' || lower === 'month' ? lower : 'month'
@@ -98,8 +127,15 @@ function applyAnalyticsInterceptions(
             delete obj['time']
             delete obj['timeframe']
             delete obj['period']
-            return { obj }
         }
+        if (typeof obj['group_by'] === 'string') {
+            const mapped = STATISTICS_GROUP_BY_SYNONYMS[obj['group_by'].trim().toLowerCase()]
+            if (mapped !== undefined) {
+                if (obj === rawObj && !alreadyCloned) obj = { ...rawObj }
+                obj['group_by'] = mapped
+            }
+        }
+        return { obj }
     }
 
     return { obj: rawObj }
@@ -167,6 +203,15 @@ export function applyDomainToolInterceptions(
         const analyticsRes = applyAnalyticsInterceptions(methodName, singleObj, alreadyCloned)
         if ('error' in analyticsRes) return analyticsRes
         args[0] = analyticsRes.obj
+    }
+
+    if (
+        singleObj !== undefined &&
+        (methodName === 'check_entry_staleness' || methodName === 'checkEntryStaleness')
+    ) {
+        const obj = alreadyCloned ? singleObj : { ...singleObj }
+        normalizeStalenessRepoKey(obj)
+        args[0] = obj
     }
 
     const ghBkRes = applyGithubAndBackupInterceptions(methodName, args, alreadyCloned)

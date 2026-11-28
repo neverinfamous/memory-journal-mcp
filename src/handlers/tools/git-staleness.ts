@@ -383,6 +383,10 @@ const CheckEntryStalenessParseSchema = z
         session_id: z.string().max(255).optional(),
         include_invalidated: z.boolean().optional(),
         includeInvalidated: z.boolean().optional(),
+        limit: z.preprocess(
+            (v) => (typeof v === 'string' ? (parseCanonicalPositiveInt(v) ?? v) : v),
+            z.number().int().positive().max(50)
+        ).optional(),
     })
     .strict()
 
@@ -428,7 +432,11 @@ export async function runCheckEntryStaleness(
         const registry = context.config?.projectRegistry ?? loadProjectRegistryFromConfig()
         const targetWorkspaces = resolveStalenessTargetWorkspaces(context.db, rawWs, rawProj, resolvedEntryId, registry, context.config)
 
-        const maxRecentEntries = targetWorkspaces.length > 1 ? 8 : 20
+        const defaultMaxRecentEntries = targetWorkspaces.length > 1 ? 8 : 20
+        const maxRecentEntries =
+            parsed.limit !== undefined
+                ? Math.min(parsed.limit, defaultMaxRecentEntries)
+                : defaultMaxRecentEntries
         const maxCommitsPerAnchor = targetWorkspaces.length > 1 ? 5 : 25
         const outcomes = await awaitAllSettledOrThrow(
             targetWorkspaces.map((wsId) =>
