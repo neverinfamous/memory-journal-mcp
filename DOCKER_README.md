@@ -27,7 +27,7 @@
 
 | Feature | Description |
 | --- | --- |
-| **Session Intelligence** | Auto-query history, create checkpoints, and hand off context between sessions. Briefings adapt dynamically to your workspace. |
+| **Session Intelligence** | Auto-query history, hand off context via adaptive briefings, and browse live repo/code maps (`memory://repo-map/{+repo}`). |
 | **Cognitive Automations** | Consolidate episodic notes nightly (`CMS-02`), audit soft-deletions, and self-heal recurring agent friction (`CMS-04`). |
 | **GitHub Integration** | Manage Issues, PRs, Actions, Kanban boards, and milestones. Switch contexts across multiple repositories seamlessly. |
 | **Knowledge & Search** | Find entries instantly using hybrid search and visualize relationships with Mermaid graphs. Auto-prune low-value entries to maintain search relevance. |
