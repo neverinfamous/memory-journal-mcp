@@ -207,7 +207,7 @@ export function isAutonomousShimBlockedByFilter(
     const rawTargets =
         shimInfo !== undefined
             ? [requestedTool, shimInfo.target, shimInfo.group]
-            : requestedTool.startsWith('memory://')
+            : /^memory:\/\//i.test(requestedTool)
               ? [requestedTool, 'read_resource', 'resources']
               : matchingPromptName !== undefined
                 ? [requestedTool, matchingPromptName, 'get_prompt', 'prompts']

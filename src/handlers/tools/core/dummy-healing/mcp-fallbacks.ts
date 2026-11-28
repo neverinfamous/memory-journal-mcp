@@ -86,7 +86,7 @@ export async function tryHandleResourceUriFallback(
 ): Promise<{ handled: true; result: unknown } | { handled: false }> {
     const trimmed = targetPath.trim()
     if (!trimmed.includes('://')) return { handled: false }
-    if (!trimmed.startsWith('memory://')) {
+    if (!/^memory:\/\//i.test(trimmed)) {
         return {
             handled: true,
             result: {
@@ -133,14 +133,14 @@ export async function handleReadResource(
 ): Promise<unknown> {
     const args = isRecord(params) ? params : {}
     let uri = extractUriFromArgs(args)
-    if ((uri === undefined || uri === '') && toolName.startsWith('memory://')) {
+    if ((uri === undefined || uri === '') && /^memory:\/\//i.test(toolName)) {
         uri = toolName
     }
     if ((uri === undefined || uri === '') && context !== undefined && Object.keys(args).length === 0) {
         uri = 'memory://briefing'
     }
 
-    if (uri !== undefined && uri !== '' && uri.includes('://') && !uri.startsWith('memory://')) {
+    if (uri !== undefined && uri !== '' && uri.includes('://') && !/^memory:\/\//i.test(uri)) {
         return {
             success: false,
             error: `🛠️ AUTONOMOUS HEALING: Unsupported URI scheme in '${uri}'. Only 'memory://' resource URIs are supported.`,

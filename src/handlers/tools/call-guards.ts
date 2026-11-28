@@ -103,7 +103,7 @@ export function getEntryToResourceRewriteUri(
     const trimmedUri = typeof args['uri'] === 'string' ? args['uri'].trim() : undefined
     if (
         trimmedUri !== undefined &&
-        trimmedUri.startsWith('memory://') &&
+        /^memory:\/\//i.test(trimmedUri) &&
         !/^memory:\/\/(?:entries|entry)\/\d+$/i.test(trimmedUri) &&
         mapToUse.has('read_resource')
     ) {

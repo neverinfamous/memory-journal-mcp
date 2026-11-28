@@ -29,6 +29,7 @@ import {
 import { enforceAccessBoundary } from '../../../auth/validation.js'
 import { AuthorizationError, PermissionError } from '../../../types/errors.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { isRecord } from '../../../utils/type-guards.js'
 import type { PromptDefinition } from '../../registration.js'
 import { logAgentIssue } from '../../../utils/issue-logger.js'
 import { getRequestContext, requestContextStorage } from '../../../utils/request-context.js'
@@ -309,6 +310,28 @@ function enforceBlockedRegisteredTool(
     return undefined
 }
 
+function enforcePreHealToolBlocks(
+    preHealName: string | undefined,
+    preHealAlias: string | undefined,
+    healingEnabled: boolean,
+    allTools: ToolRegistration[],
+    allToolNames: Set<string>,
+    context: ServerContext,
+    config: ToolHandlerConfig,
+    readOnlyHints?: ReadonlyMap<string, boolean | undefined>
+): ReturnType<typeof formatTokenEstimatedError> | undefined {
+    const nameBlocked = enforceBlockedRegisteredTool(
+        preHealName, healingEnabled, allTools, allToolNames, context, config, readOnlyHints
+    )
+    if (nameBlocked !== undefined) return nameBlocked
+    if (preHealAlias !== undefined && preHealAlias !== preHealName) {
+        return enforceBlockedRegisteredTool(
+            preHealAlias, healingEnabled, allTools, allToolNames, context, config, readOnlyHints
+        )
+    }
+    return undefined
+}
+
 async function executeInterceptedToolCall(
     request: unknown,
     extra: unknown,
@@ -333,8 +356,8 @@ async function executeInterceptedToolCall(
 
         const preHealName = params?.name
         const preHealAlias = healingEnabled ? resolveToolNameAlias(preHealName) : undefined
-        const preBlocked = enforceBlockedRegisteredTool(
-            preHealAlias ?? preHealName, healingEnabled, allTools, allToolNames,
+        const preBlocked = enforcePreHealToolBlocks(
+            preHealName, preHealAlias, healingEnabled, allTools, allToolNames,
             context, customToolHandlerConfig, readOnlyHints
         )
         if (preBlocked !== undefined) return preBlocked
@@ -347,7 +370,7 @@ async function executeInterceptedToolCall(
             }
         }
 
-        if (params?.name !== preHealName) {
+        if (params?.name !== preHealName && params?.name !== preHealAlias) {
             const postBlocked = enforceBlockedRegisteredTool(
                 params?.name, healingEnabled, allTools, allToolNames,
                 context, customToolHandlerConfig, readOnlyHints
@@ -358,10 +381,7 @@ async function executeInterceptedToolCall(
         applyCreateWorkspaceScope(params, customToolHandlerConfig, liveBriefing, context.runtime)
 
         if (params?.name !== undefined && params.name !== '' && !allToolNames.has(params.name)) {
-            const normalizedToolArgs =
-                typeof params.arguments === 'object' && params.arguments !== null && !Array.isArray(params.arguments)
-                    ? params.arguments
-                    : {}
+            const normalizedToolArgs = isRecord(params.arguments) ? params.arguments : {}
             return await handleUnknownTool(
                 params.name, normalizedToolArgs, healingEnabled, prompts,
                 context, options, allTools, allToolNames, customToolHandlerConfig

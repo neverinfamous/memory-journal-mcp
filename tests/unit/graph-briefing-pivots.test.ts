@@ -4633,11 +4633,13 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         }
 
         try {
-            // 1. OAuth read-only caller with invalid Zod arg types / refine failures gets PERMISSION_DENIED + audit denial
-            const readCases: { name: string; args: Record<string, unknown>; expectedTarget: string }[] = [
+            // 1. OAuth read-only caller with invalid Zod arg types / refine failures / primitive args gets PERMISSION_DENIED + audit denial
+            const readCases: { name: string; args: unknown; expectedTarget: string }[] = [
                 { name: 'delete_entry', args: { permanent: 'yes' }, expectedTarget: 'delete_entry' },
+                { name: 'delete_entry', args: 'primitive-arg', expectedTarget: 'delete_entry' },
                 { name: 'mj_execute_code', args: { timeout: 'bad' }, expectedTarget: 'mj_execute_code' },
-                { name: 'execute_code', args: { timeout: 'bad' }, expectedTarget: 'mj_execute_code' },
+                { name: 'execute_code', args: { timeout: 'bad' }, expectedTarget: 'execute_code' },
+                { name: 'create_entry_minimal', args: 123, expectedTarget: 'create_entry' },
                 { name: 'update_entry', args: {}, expectedTarget: 'update_entry' },
             ]
             for (const c of readCases) {
@@ -4672,8 +4674,10 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
             }
             expect(denials.map((d) => d.target)).toEqual([
                 'delete_entry',
+                'delete_entry',
                 'mj_execute_code',
-                'mj_execute_code',
+                'execute_code',
+                'create_entry',
                 'update_entry',
                 'team_export_markdown',
                 'team_create_entry',
@@ -4681,15 +4685,34 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
             ])
             expect(denials.slice(-2).every((d) => d.reason === 'Unauthenticated team access')).toBe(true)
 
-            // 4. Filter-blocked registered tools & aliases with invalid args / empty refine payload get TOOL_DISABLED (not VALIDATION_ERROR)
+            // 4. Filter-blocked registered tools, aliases, primitive args & uppercase MEMORY:// shims get TOOL_DISABLED
             cfgManager.updateConfig({
                 rawToolFilter: 'readonly',
                 toolFilterConfig: parseToolFilter('readonly'),
             })
             for (const c of [
                 { name: 'delete_entry', args: { permanent: 'yes' } },
+                { name: 'delete_entry', args: true },
                 { name: 'create_entry_minimal', args: { project_number: 'bad' } },
+                { name: 'execute_code', args: { code: 'return 1' } },
                 { name: 'update_entry', args: {} },
+            ]) {
+                const res = (await callHandler(
+                    { method: 'tools/call', params: { name: c.name, arguments: c.args } },
+                    {}
+                )) as { isError?: boolean; structuredContent?: { code?: string } }
+                expect(res.isError).toBe(true)
+                expect(res.structuredContent?.code).toBe('TOOL_DISABLED')
+            }
+            cfgManager.updateConfig({
+                rawToolFilter: 'full,-execute_code,-read_file,-resources',
+                toolFilterConfig: parseToolFilter('full,-execute_code,-read_file,-resources'),
+            })
+            for (const c of [
+                { name: 'execute_code', args: { code: 'return 1' } },
+                { name: 'read_file', args: { path: 'README.md' } },
+                { name: 'MEMORY://x', args: { uri: 'memory://health' } },
+                { name: 'MEMORY://briefing', args: {} },
             ]) {
                 const res = (await callHandler(
                     { method: 'tools/call', params: { name: c.name, arguments: c.args } },

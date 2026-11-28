@@ -41,7 +41,7 @@ export const ALL_KNOWN_GROUP_TOOLS = new Set(Object.values(TOOL_GROUPS).flat())
 
 export interface ToolCallParams {
     name?: string
-    arguments?: Record<string, unknown> | unknown[] | null | undefined
+    arguments?: unknown
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -302,15 +302,7 @@ export function hasToolCallRequestShape(request: unknown): request is { params?:
     if (!('params' in request) || request['params'] === undefined) return true
     const params = request['params']
     if (!isPlainRecord(params)) return false
-    const nameOk =
-        !('name' in params) || params['name'] === undefined || typeof params['name'] === 'string'
-    const argsOk =
-        !('arguments' in params) ||
-        params['arguments'] === undefined ||
-        params['arguments'] === null ||
-        Array.isArray(params['arguments']) ||
-        isPlainRecord(params['arguments'])
-    return nameOk && argsOk
+    return !('name' in params) || params['name'] === undefined || typeof params['name'] === 'string'
 }
 
 export function isFailureObject(res: unknown): res is Record<string, unknown> {

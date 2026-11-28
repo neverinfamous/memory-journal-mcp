@@ -367,9 +367,9 @@ export function normalizeAndAliasToolCall(
         return
     }
     reqParams.arguments = normalized
-    applyToolNameAlias(reqParams, reqParams.arguments)
+    applyToolNameAlias(reqParams, normalized)
     if (!PROJECT_REGISTRY_TOOL_NAMES.has(reqParams.name ?? '')) {
-        resolveProjectNumberFromHint(reqParams.arguments, options)
+        resolveProjectNumberFromHint(normalized, options)
     }
 }
 
