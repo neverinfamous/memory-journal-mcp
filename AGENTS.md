@@ -15,3 +15,9 @@
 
 - Commit explicit `--add <path>` targets via `pnpm exec tsx scripts/commit.ts --msg "type(scope): summary" --impact <0.1-1.0> --confidence <0.1-1.0> --validation <passed|none|failed> --journal --journal-project 5 --session-id <id> --add <path>` (never `--add .`, never raw `git commit`, never auto-push).
 - Never truncate `logs/agent-issues.jsonl` with `Clear-Content` while running; use `node -e "require('node:fs').truncateSync('logs/agent-issues.jsonl', 0)"`.
+
+## Domain Invariants (SQLite, Code Mode & Benchmarks)
+
+- **SQLite:** Set `PRAGMA trusted_schema = OFF` on every connection, wrap read-then-write mutations and migrations in `.immediate()` transactions, pair `PRAGMA integrity_check` with `PRAGMA foreign_key_check`, fail closed on `wal_checkpoint(TRUNCATE)` (`busy === 0`), exclude self-loops (`from_entry_id != to_entry_id`), add deterministic `, id DESC` tie-breakers, bucket `IN (...)` binds (`<= 500`, `<= 240`/side on dual `OR ... IN` or `json_each(?)`), and mark multi-ref CTEs `AS MATERIALIZED`.
+- **Code Mode & Dual Schemas:** Place `"use strict";` at line 1 (not solely inside an IIFE), close RPC bridges/timers and latch `ended = true` before egress `toJSON()` or error formatting, snapshot VM objects into bounded null-prototype clones, never put `.default()` on canonical keys in relaxed SDK schemas when handlers promote aliases post-parse, and verify `splitting: false` + `external` parity on `dist/worker-script.js`.
+- **Benchmarks:** Run Vitest benchmarks with `--no-file-parallelism` on realistic seeded data (with runtime `logger.setLevel('error')` + post-seed `ANALYZE`).
