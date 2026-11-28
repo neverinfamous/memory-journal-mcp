@@ -1,14 +1,14 @@
 ---
 name: memory-journal-mcp
-version: 2.1.0
-tags:
-  - "agent-skill"
+metadata:
+  version: "2.1.0"
+  tags: "agent-skill"
 description: >-
-  Guidelines and Code Mode contracts for Memory Journal MCP (memory-journal-mcp): multi-repo briefing/agent-context, graph-first hybrid recall, 7-dimension entries, relationships, and CMS-04 summaries. Use when calling mj_execute_code, memory:// resources, or entry CLI workflows. Do NOT use for generic SQLite queries or unrelated repo tasks.
+  Guidelines and Code Mode contracts for Memory Journal MCP (memory-journal-mcp): multi-repo briefing/agent-context, graph-first hybrid recall, 7-dimension entries, relationships, and structured session summaries. Use when calling mj_execute_code, memory:// resources, or entry CLI workflows. Do NOT use for generic SQLite queries or unrelated repo tasks.
 ---
 # Memory Journal MCP Guidelines (`v9.1.0+`)
 
-Static operational anchor for `memory-journal-mcp` Code Mode (`mj_execute_code`), multi-repo context isolation, graph-first recall, 7-dimension entries, commit narratives, and `CMS-04` session summaries.
+Static operational anchor for `memory-journal-mcp` Code Mode (`mj_execute_code`), multi-repo context isolation, graph-first recall, 7-dimension entries, commit narratives, and structured session summaries.
 
 ## 1. Dynamic Help & Multi-Repo Context Orientation
 
@@ -81,7 +81,7 @@ Every manual journal entry (`mj.core.createEntry`) **MUST** populate:
 
 - **CLI Attribution (`entry create`):** `memory-journal-mcp entry create` resolves project context from explicit `-p`/`--project`/`--workspace-id` or `--metadata` first, then a registered `process.cwd()` path match in `projectRegistry` (supports `--significance <type>`, `--related-to`, `anchors` frontmatter/metadata or `--auto-context` extraction, `--auto-link` / `auto_link: true` heuristic linking, `--no-auto-link`, and `--dry-run-links`). Content and tag keywords do not select the project.
 - **Commit Narratives:** Any entry tagged `"commit-narrative"` **MUST** include `auto_context` with a non-empty `commits` array (`{ commits: ["<sha>"] }`).
-- **Session Summaries (Feeds Nightly `CMS-04` REM Supervisor):**
+- **Session Summaries:**
   - Entries tagged `"session-summary"` (`entry_type: "retrospective"`) **MUST** contain **only** these 4 exact H2 headers (no extra or duplicate H2 headers):
     - `## Accomplished`
     - `## Unfinished / Blocked`
@@ -92,4 +92,4 @@ Every manual journal entry (`mj.core.createEntry`) **MUST** populate:
 ## 5. Self-Healing Telemetry & Architecture References
 
 - **Dual-Schema Validation & Code Mode Architecture:** See `AGENT_README.md` and `test-server/code-map.md`.
-- **MCP Friction Telemetry (`CMS-04`):** MCP schema/validation errors are auto-logged server-side (and transport errors by `PostToolUse`) to `logs/agent-issues.jsonl`; log additional reproducible bugs in `session-summary` `## Unfinished / Blocked`.
+- **MCP Friction Telemetry:** MCP schema/validation errors are auto-logged server-side (and transport errors by client lifecycle hooks when configured) to `logs/agent-issues.jsonl`; log additional reproducible bugs in `session-summary` `## Unfinished / Blocked`.
