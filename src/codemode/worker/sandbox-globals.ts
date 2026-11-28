@@ -27,6 +27,7 @@ export interface BuildSandboxGlobalsOptions {
     executeCodeFn: (...args: unknown[]) => Promise<unknown>
     updateMemoryFn: (...args: unknown[]) => unknown
     activeTimers?: Set<NodeJS.Timeout>
+    healingEnabled?: boolean | undefined
     executionLifecycle?: ExecutionLifecycleState
 }
 
@@ -260,21 +261,38 @@ export function buildSandboxGlobals(
         executeCodeFn,
         updateMemoryFn,
         activeTimers,
+        healingEnabled,
         executionLifecycle,
     } = options
     const frozenPathShim = pathShim
     const frozenConsoleShim = consoleShim
     const getConfigFn = shimMj['getConfig']
+    const helpGlobal =
+        shimMj['help'] !== undefined || mjApi['help'] !== undefined
+            ? { help: shimMj['help'] ?? mjApi['help'] }
+            : {}
 
     const sandbox: Record<string, unknown> = targetSandbox ?? {}
+    if (healingEnabled === false) {
+        Object.assign(
+            sandbox,
+            {
+                ...helpGlobal,
+                mj: shimMj,
+                executeCode: executeCodeFn,
+                context: frozenContext,
+                console: frozenConsoleShim,
+            },
+            createBlockedAndTimerGlobals(activeTimers, executionLifecycle)
+        )
+        return Object.freeze(sandbox)
+    }
     Object.assign(
         sandbox,
         buildMemoryAndFactoryShims(shimMj, safeFsShim, updateMemoryFn),
         createChildProcessShims(),
         {
-            ...(shimMj['help'] !== undefined || mjApi['help'] !== undefined
-                ? { help: shimMj['help'] ?? mjApi['help'] }
-                : {}),
+            ...helpGlobal,
             mj: shimMj,
             mcp: shimMj,
             __mcp: shimMj,

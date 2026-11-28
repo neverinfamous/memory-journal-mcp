@@ -73,6 +73,7 @@ export interface SandboxExecutorOptions {
     projectRegistryRaw: unknown
     runIsolatedNestedCode: RunIsolatedNestedFn
     activeTimers?: Set<NodeJS.Timeout>
+    healingEnabled?: boolean | undefined
     nestedDepth?: number
 }
 
@@ -170,6 +171,7 @@ interface ShortcutDispatchInput {
     shimMj: Record<string, unknown>
     runIsolatedNestedCode: RunIsolatedNestedFn
     isolation: NestedExecIsolationOverrides | undefined
+    healingEnabled?: boolean | undefined
     currentDepth: number
 }
 
@@ -213,8 +215,20 @@ async function tryDispatchNestedShortcut(
 ): Promise<{ handled: true; value: unknown } | { handled: false; codeToExec: string; isQueryOnlyArg: boolean }> {
     const {
         arg, argRec, rawNestedCode, narrowed, pinnedWorkspace, pinnedProjectNumber,
-        effectiveReadonly, effectiveDryRun, effectiveUseTestDb, shimMj,
+        effectiveReadonly, effectiveDryRun, effectiveUseTestDb, shimMj, healingEnabled,
     } = input
+    if (healingEnabled === false) {
+        const strictCode =
+            typeof arg === 'string'
+                ? arg.trim()
+                : typeof argRec?.['code'] === 'string'
+                  ? argRec['code'].trim()
+                  : ''
+        if (strictCode === '') {
+            return { handled: true, value: { success: false, error: 'No code was executed', code: 'VALIDATION_ERROR' } }
+        }
+        return { handled: false, codeToExec: strictCode, isQueryOnlyArg: false }
+    }
     const nestedQuerySearch = readNestedQuerySearch(arg)
     if (nestedQuerySearch !== undefined) {
         const effWs = narrowed.workspaceId ?? pinnedWorkspace
@@ -307,6 +321,7 @@ interface ExecuteValidatedNestedParams {
     vmContextRef: { current?: vm.Context }
     runIsolatedNestedCode: RunIsolatedNestedFn
     activeTimers: Set<NodeJS.Timeout> | undefined
+    healingEnabled: boolean | undefined
 }
 
 const fastPathDepthStorage = new AsyncLocalStorage<number>()
@@ -390,7 +405,8 @@ async function runValidatedNestedCall(p: ExecuteValidatedNestedParams): Promise<
                 arg: p.arg, argRec: p.argRec, rawNestedCode: p.rawNestedCode, narrowed,
                 pinnedWorkspace: p.pinnedWorkspace, pinnedProjectNumber: p.pinnedProjectNumber,
                 effectiveReadonly, effectiveDryRun, effectiveUseTestDb, shimMj: p.shimMj,
-                runIsolatedNestedCode: p.runIsolatedNestedCode, isolation, currentDepth: p.currentDepth,
+                runIsolatedNestedCode: p.runIsolatedNestedCode, isolation, healingEnabled: p.healingEnabled,
+                currentDepth: p.currentDepth,
             }),
             shortcutTimeoutMs,
             p.activeTimers
@@ -438,7 +454,7 @@ export function createSandboxExecutor(options: SandboxExecutorOptions): (...args
     const {
         shimMj, vmContextRef, timeoutMs, maxResultSize, readonlyMode, dryRunMode, useTestDbMode,
         pinnedWorkspaceRaw, pinnedProjectRaw, projectRegistryRaw, runIsolatedNestedCode, activeTimers,
-        nestedDepth,
+        healingEnabled, nestedDepth,
     } = options
     const baseDepth = nestedDepth ?? 0
     const pinnedWorkspace =
@@ -463,7 +479,7 @@ export function createSandboxExecutor(options: SandboxExecutorOptions): (...args
             arg: snap.arg, argRec: snap.argRec, rawNestedCode: readExecutableCode(snap.arg),
             currentDepth, timeoutMs, maxResultSize, readonlyMode, dryRunMode, useTestDbMode,
             pinnedWorkspace, pinnedProjectNumber, projectRegistryRaw, shimMj, vmContextRef,
-            runIsolatedNestedCode, activeTimers,
+            runIsolatedNestedCode, activeTimers, healingEnabled,
         })
     }
 }

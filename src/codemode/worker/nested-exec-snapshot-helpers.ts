@@ -158,6 +158,9 @@ function snapshotUntrustedValue(
         }
         return val
     }
+    if (typeof val === 'function' || typeof val === 'symbol') {
+        throw new Error('Nested executeCode arguments must be plain data (functions and symbols are not allowed)')
+    }
     if (val === null || typeof val !== 'object') return val
     if (depth >= MAX_SNAPSHOT_DEPTH || budget.remaining <= 0) {
         throw new Error('Nested executeCode argument exceeds snapshot bounds')
@@ -192,6 +195,9 @@ function snapshotUntrustedArg(arg: unknown): {
     safeArg: unknown
     argRec: Record<string, unknown> | undefined
 } {
+    if (typeof arg === 'function' || typeof arg === 'symbol') {
+        throw new Error('Nested executeCode arguments must be plain data (functions and symbols are not allowed)')
+    }
     if (typeof arg === 'string') {
         if (Buffer.byteLength(arg, 'utf8') > MAX_SNAPSHOT_BYTES) {
             throw new Error('Nested executeCode argument exceeds snapshot byte limit')

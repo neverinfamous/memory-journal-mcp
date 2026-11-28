@@ -239,6 +239,7 @@ export function resolveWrappedAliasProp(
 }
 
 function deepFreezeContextValue(value: unknown, seen: WeakMap<object, unknown>): unknown {
+    if (typeof value === 'function' || typeof value === 'symbol') return undefined
     if (value === null || typeof value !== 'object') return value
     if (seen.has(value)) return seen.get(value)
     if (Array.isArray(value)) {
@@ -264,7 +265,9 @@ function deepFreezeContextRecord(
     seen.set(value, clone)
     for (const k of Object.keys(value)) {
         if (INTERNAL_MJ_CONTEXT_KEYS.has(k)) continue
-        clone[k] = deepFreezeContextValue(Reflect.get(value, k), seen)
+        const raw: unknown = Reflect.get(value, k)
+        if (typeof raw === 'function' || typeof raw === 'symbol') continue
+        clone[k] = deepFreezeContextValue(raw, seen)
     }
     return Object.freeze(clone)
 }

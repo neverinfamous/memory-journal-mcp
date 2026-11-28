@@ -4737,4 +4737,136 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
             if (prevTeamAuthor !== undefined) process.env['TEAM_AUTHOR'] = prevTeamAuthor
         }
     })
+
+    it('enforces Pass 36 nested executeCode data-only context isolation and agentHealing:false sandbox shim/shortcut suppression', async () => {
+        const { runWithAuthContext } = await import('../../src/auth/auth-context.js')
+        const { deepFreezeContextClone } = await import('../../src/codemode/worker/result-proxy-aliases.js')
+        const p36Reg = {
+            'repo-a': { path: path.join(tmpDir, 'repo-a'), project_number: 5 },
+            'repo-b': { path: path.join(tmpDir, 'repo-b'), project_number: 9 },
+        }
+        const p36Auth = {
+            authenticated: true,
+            claims: { sub: 'p36-rate-bucket', scopes: ['full'], exp: 9999999999, iat: 1 },
+        }
+
+        // 1. deepFreezeContextClone strips functions and symbols defensively
+        const frozen = deepFreezeContextClone({
+            ok: 1,
+            fn: () => 'leak',
+            sym: Symbol('s'),
+            nested: { arr: [1, () => 'leak', Symbol('x')] },
+        })
+        expect(frozen['ok']).toBe(1)
+        expect('fn' in frozen).toBe(false)
+        expect('sym' in frozen).toBe(false)
+        expect((frozen['nested'] as { arr: unknown[] }).arr).toEqual([1, undefined, undefined])
+
+        // 2. Isolated nested executeCode rejects outer callable mj.core proxy & closures in context
+        const leakRes = (await runWithAuthContext(p36Auth, () =>
+            callTool(
+                'mj_execute_code',
+                {
+                    workspace_id: '*',
+                    code: `
+                        const viaProxy = await executeCode({
+                            code: 'return await context.c.createEntry({ content: "p36-proxy-bypass", workspace_id: "repo-b" })',
+                            readonly: true,
+                            dry_run: true,
+                            workspace_id: 'repo-a',
+                            context: { c: mj.core },
+                        });
+                        const viaClosure = await executeCode({
+                            code: 'return await context.run()',
+                            readonly: true,
+                            workspace_id: 'repo-a',
+                            context: { run: () => mj.core.createEntry({ content: 'p36-closure-bypass', workspace_id: 'repo-b' }) },
+                        });
+                        return { viaProxy, viaClosure };
+                    `,
+                },
+                db,
+                undefined,
+                undefined,
+                { codemodeEnabled: true, runtime: new ServerRuntime(), projectRegistry: p36Reg }
+            )
+        )) as {
+            success?: boolean
+            result?: {
+                viaProxy?: { success?: boolean; code?: string; error?: string }
+                viaClosure?: { success?: boolean; code?: string; error?: string }
+            }
+        }
+        expect(leakRes.success).toBe(true)
+        expect(leakRes.result?.viaProxy?.success).toBe(false)
+        expect(leakRes.result?.viaProxy?.code).toBe('VALIDATION_ERROR')
+        expect(leakRes.result?.viaProxy?.error).toContain('functions and symbols are not allowed')
+        expect(leakRes.result?.viaClosure?.success).toBe(false)
+        expect(leakRes.result?.viaClosure?.code).toBe('VALIDATION_ERROR')
+        expect(db.searchEntries('p36-proxy-bypass', { workspaceId: 'repo-b' }).entries).toHaveLength(0)
+        expect(db.searchEntries('p36-closure-bypass', { workspaceId: 'repo-b' }).entries).toHaveLength(0)
+
+        // 3. agentHealing:false suppresses sandbox hallucination globals and nested executeCode shortcuts
+        const noHealRes = (await runWithAuthContext(p36Auth, () =>
+            callTool(
+                'mj_execute_code',
+                {
+                    workspace_id: 'repo-a',
+                    project_number: 5,
+                    code: `
+                        const globalsCheck = {
+                            addEntry: typeof addEntry,
+                            updateMemory: typeof updateMemory,
+                            prepare: typeof prepare,
+                            mcp: typeof mcp,
+                            journal: typeof journal,
+                            mj: typeof mj,
+                            executeCode: typeof executeCode,
+                        };
+                        const nestedObj = await executeCode({ content: 'p36-noheal-obj-synth' });
+                        const nestedQuery = await executeCode({ query: 'p36-noheal-query' });
+                        let nestedNlFailed = false;
+                        try {
+                            const nlRes = await executeCode('create entry for p36-noheal-nl-synth');
+                            nestedNlFailed = nlRes?.success === false;
+                        } catch {
+                            nestedNlFailed = true;
+                        }
+                        const validNested = await executeCode({ code: 'return (await mj.core.getRecentEntries({ limit: 1 })).count' });
+                        return { globalsCheck, nestedObj, nestedQuery, nestedNlFailed, validNested };
+                    `,
+                },
+                db,
+                undefined,
+                undefined,
+                { codemodeEnabled: true, agentHealing: false, runtime: new ServerRuntime(), projectRegistry: p36Reg }
+            )
+        )) as {
+            success?: boolean
+            result?: {
+                globalsCheck?: Record<string, string>
+                nestedObj?: { success?: boolean; code?: string }
+                nestedQuery?: { success?: boolean; code?: string }
+                nestedNlFailed?: boolean
+                validNested?: unknown
+            }
+        }
+        expect(noHealRes.success).toBe(true)
+        expect(noHealRes.result?.globalsCheck).toEqual({
+            addEntry: 'undefined',
+            updateMemory: 'undefined',
+            prepare: 'undefined',
+            mcp: 'undefined',
+            journal: 'undefined',
+            mj: 'object',
+            executeCode: 'function',
+        })
+        expect(noHealRes.result?.nestedObj?.success).toBe(false)
+        expect(noHealRes.result?.nestedObj?.code).toBe('VALIDATION_ERROR')
+        expect(noHealRes.result?.nestedQuery?.success).toBe(false)
+        expect(noHealRes.result?.nestedQuery?.code).toBe('VALIDATION_ERROR')
+        expect(noHealRes.result?.nestedNlFailed).toBe(true)
+        expect(noHealRes.result?.validNested).toBe(0)
+        expect(db.searchEntries('p36-noheal', { workspaceId: 'repo-a' }).entries).toHaveLength(0)
+    })
 })
