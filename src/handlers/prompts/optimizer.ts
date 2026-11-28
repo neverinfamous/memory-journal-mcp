@@ -100,7 +100,7 @@ function buildExecutionBanner(isAutonomousFull: boolean): string {
 > **UNATTENDED FULL-DEPTH EXECUTION PROTOCOL (\`CMS-02\` NREM CONSOLIDATION — MANDATORY)**:
 > \`mode: 'full'\` or \`autoRun: true\` is active. You MUST **execute all phases (Option A, Option B, AND Option C / Comprehensive Multi-Agent Domain Audit, Episodic-to-Semantic Compaction, Tag Consolidation & Graph Defrag)** continuously across ALL projects (\`workspace_id: '*'\`) and ALL historical entries without stopping.
 > - **DO NOT** pause to ask the user for confirmation, approval, or thoroughness preferences.
-> - **Data-Plane / Zero-Build Guardrail**: This workflow operates strictly on SQLite and Vector Index data via MCP tools. **NEVER** run \`pnpm run lint\`, \`pnpm run typecheck\`, \`pnpm run build\`, \`npx vitest\`, or \`npx playwright\` during database optimization.`
+> - **Data-Plane First & Closed-Loop Self-Improvement**: Mutate SQLite and Vector Index via MCP tools only and skip builds/tests during database curation. When you notice deterministic bugs or improvements in prompts, tools, schemas, instructions, or docs during the run, apply them cleanly on unlocked repos after curation using a targeted single-pass validation gate (skipping builds/tests when only data or markdown docs changed).`
     }
     return `> [!IMPORTANT]
 > **AUTOMATED INITIAL EXECUTION PROTOCOL (MANDATORY)**:

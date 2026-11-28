@@ -574,7 +574,7 @@ memory-journal-mcp --transport http --port 3000
 Keep project memory self-cleaning, drift-free, and self-healing across stdio and HTTP setups using the **Cognitive Management System (CMS)**:
 
 - **Session Hooks & Issue Telemetry** — Pair client `SessionStart` / `PostToolUse` hooks (Google Antigravity `hooks.json`, Cursor `.cursor/hooks.json`) with built-in server error telemetry (`logs/agent-issues.jsonl`) to inject `workspace_id` + `project_number` context at startup and capture validation friction automatically.
-- **`CMS-02`: NREM Memory Consolidation (`optimize-journal`)** — Unattended Data-Plane / Zero-Build curation: timestamped backups, unassigned entry migration, Git/GitHub ground-truth & anchor staleness checks, episodic-to-semantic compaction, tag/graph defrag, auto-pruning, and vector index parity.
+- **`CMS-02`: NREM Memory Consolidation (`optimize-journal`)** — Unattended closed-loop, self-improving NREM curation: timestamped backups, unassigned entry migration, Git/GitHub ground-truth & anchor staleness checks, episodic-to-semantic compaction, tag/graph defrag, auto-pruning, vector index parity, physical SQLite optimization (`optimize_database`), and proactive prompt/code/doc fixes behind a conditional targeted gate.
 - **`CMS-04`: REM Meta-Cognitive Supervisor (`cms-rem-supervisor`)** — Control-Plane safety audit: automatic restoration of erroneously soft-deleted high-value entries, `logs/agent-issues.jsonl` telemetry mining, and batched schema/prompt healing behind a Dirty-Tree Conditional Validation Gate.
 
 Trigger either workflow on demand or via scheduled background agents in **Cursor**, **Google Antigravity**, **Claude Code**, or **Windsurf**:
