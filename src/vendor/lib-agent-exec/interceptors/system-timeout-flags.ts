@@ -2,7 +2,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { convertToWindowsPath } from '../path-convert.js';
+import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import type { ExecPayload } from '../schema.js';
+import { NESTED_NODE_ONLY_VALUE_FLAGS, NESTED_SAFE_BOOL_FLAGS, NESTED_SAFE_VALUE_FLAGS } from '../windows-wrapper-utils.js';
 import { stripInlineCodeArgs } from './utils.js';
 
 const NON_RUNNER_CLI_SET: ReadonlySet<string> = new Set([
@@ -52,40 +54,89 @@ export function maybeSplitJoinedTestArgs(
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected space-separated test file paths in a single argument. Splitting into individual arguments... (Frictionless Recovery)`);
 }
 
-const NESTED_RUNNER_VALUE_FLAGS = new Set([
-  '-C', '--dir', '--cwd', '--prefix', '-F', '--filter', '--package',
-  '-r', '--require', '--import', '--preload', '--env-file', '--conditions',
-  '--tsconfig', '--tsconfig-override', '--config', '-c',
-]);
+// Safe pre-script nested flags imported from ../windows-wrapper-utils.js
 const NESTED_RUNNER_SUBCMDS = new Set(['run', 'exec', 'x', 'dlx']);
 const NESTED_JS_WRAPPERS = new Set(['bun', 'node', 'tsx', 'ts-node', 'deno']);
+const NESTED_DISALLOWED_FLAGS = new Set([
+  '-r', '--require', '--import', '--preload', '--env-file', '--env-file-if-exists',
+  '--loader', '--experimental-loader', '-c', '--config', '--config-file',
+  '--experimental-config-file', '--experimental-default-config-file', '--openssl-config',
+  '--snapshot-blob', '--build-snapshot-config', '--build-sea', '--experimental-sea-config',
+  '--vfs-load', '--experimental-vfs', '--experimental-package-map', '--tls-keylog', '--localstorage-file',
+  '--redirect-warnings', '--experimental-policy', '--policy-integrity',
+  '--test', '--test-global-setup', '--test-reporter', '--test-reporter-destination',
+  '--watch', '--hot', '--inspect', '--inspect-brk', '--inspect-wait', '--inspect-port', '--debug-port',
+  '-e', '--eval', '--print', '--run', '-d', '--define', '--tsconfig', '--tsconfig-override',
+]);
+const CANONICAL_AGENT_EXEC_SUFFIX_RE = /(?:^|\/)(?:\.agents\/(?:scripts|dist\/agent-exec)|bin|dist)\/agent-exec\.(?:ts|js)$/;
 
-export function nestedAgentExec(args: readonly string[], startIdx = 0, outerCmdBasename?: string): boolean {
+const NESTED_PKG_NAME_SET = new Set(['tsx', 'ts-node']);
+
+export function findNestedAgentExecScript(
+  args: readonly string[],
+  startIdx = 0,
+  outerCmdBasename?: string,
+): { script: string; usedPackageFlag: boolean } | null {
   let sawSubcmd = false;
   let sawWrapper = false;
-  let seenDoubleDash = false;
-  const isOuterJsRuntime = outerCmdBasename !== undefined && NESTED_JS_WRAPPERS.has(path.basename(outerCmdBasename).toLowerCase().replace(/\.(?:exe|cmd)$/i, ''));
+  let usedPackageFlag = false;
+  let sawFilter = false;
+  const outerBase = outerCmdBasename !== undefined ? path.basename(outerCmdBasename).toLowerCase().replace(/\.(?:exe|cmd|bat)$/i, '') : undefined;
+  const isOuterJsRuntime = outerBase !== undefined && NESTED_JS_WRAPPERS.has(outerBase);
+  const isPkgExecOuter = outerBase === 'npx' || outerBase === 'pnpx' || outerBase === 'bunx';
+  const isPmOuter = outerBase === 'pnpm' || outerBase === 'npm' || outerBase === 'yarn';
   for (let i = startIdx; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined) continue;
     const low = arg.toLowerCase();
-    if (!seenDoubleDash && arg === '--') { seenDoubleDash = true; continue; }
-    if (!seenDoubleDash && arg.startsWith('-')) {
-      if (low === '-e' || low === '--eval' || low === '--print' || low.startsWith('--eval=') || low.startsWith('--print=')) {
-        return false;
+    if (arg === '--' || arg === '-') return null;
+    if (!arg.startsWith('-')) {
+      const allowSubcmd = outerBase === undefined ? NESTED_RUNNER_SUBCMDS.has(low) : ((outerBase === 'bun' && low === 'run') || (isPmOuter && (low === 'exec' || low === 'dlx')));
+      if (!sawSubcmd && !sawWrapper && allowSubcmd) { sawSubcmd = true; continue; }
+      const normArgPath = arg.replace(/\\/g, '/').toLowerCase();
+      const base = path.basename(arg).toLowerCase();
+      if (base === 'agent-exec.ts' || base === 'agent-exec.js') {
+        if (sawFilter && !path.isAbsolute(arg)) return null;
+        const canon = normArgPath === 'agent-exec.ts' || normArgPath === 'agent-exec.js' || CANONICAL_AGENT_EXEC_SUFFIX_RE.test(normArgPath);
+        return canon ? { script: arg, usedPackageFlag } : null;
       }
-      if (low === '-p') { if (isOuterJsRuntime || sawWrapper) return false; i++; continue; }
-      if (!arg.includes('=') && NESTED_RUNNER_VALUE_FLAGS.has(arg)) i++;
+      const noExt = base.replace(/\.(?:exe|cmd)$/i, '');
+      const allowInner = outerBase === undefined || isPkgExecOuter || (isPmOuter && sawSubcmd);
+      if (!sawWrapper && allowInner && NESTED_JS_WRAPPERS.has(noExt)) { sawWrapper = true; continue; }
+      return null;
+    }
+    const eqIdx = low.indexOf('=');
+    const origRawFlag = eqIdx === -1 ? arg : arg.slice(0, eqIdx);
+    const rawFlag = eqIdx === -1 ? low : low.slice(0, eqIdx);
+    const normFlag = rawFlag.startsWith('--') ? `--${rawFlag.slice(2).replaceAll('_', '-')}` : rawFlag;
+    if (NESTED_DISALLOWED_FLAGS.has(rawFlag) || NESTED_DISALLOWED_FLAGS.has(normFlag) || normFlag.startsWith('--inspect-') || normFlag.startsWith('--watch-')) return null;
+    if (rawFlag === '-p' || normFlag === '--package') {
+      if (isOuterJsRuntime || sawWrapper || (outerBase !== undefined && !isPkgExecOuter)) return null;
+      const pkgVal = (eqIdx === -1 ? args[++i] : low.slice(eqIdx + 1))?.toLowerCase();
+      if (pkgVal === undefined || !NESTED_PKG_NAME_SET.has(pkgVal)) return null;
+      usedPackageFlag = true;
       continue;
     }
-    if (!sawSubcmd && !sawWrapper && NESTED_RUNNER_SUBCMDS.has(low)) { sawSubcmd = true; continue; }
-    const base = path.basename(arg).toLowerCase();
-    if (base === 'agent-exec.ts' || base === 'agent-exec.js') return true;
-    const noExt = base.replace(/\.(?:exe|cmd)$/i, '');
-    if (!sawWrapper && NESTED_JS_WRAPPERS.has(noExt)) { sawWrapper = true; continue; }
-    return false;
+    if (!rawFlag.startsWith('--') && rawFlag.length >= 2 && /[epridc]/i.test(rawFlag.slice(1))) return null;
+    const isFilter = rawFlag === '--filter' || normFlag === '--filter' || origRawFlag === '-F';
+    if (isFilter && outerBase !== undefined && outerBase !== 'pnpm') return null;
+    const isSafeCond = (outerBase === undefined || isOuterJsRuntime || outerBase === 'bun' || eqIdx !== -1)
+      && (NESTED_SAFE_VALUE_FLAGS.has(arg) || NESTED_SAFE_VALUE_FLAGS.has(rawFlag) || NESTED_SAFE_VALUE_FLAGS.has(normFlag));
+    const isNodeOnlyVal = (outerBase === 'node' || eqIdx !== -1)
+      && (NESTED_NODE_ONLY_VALUE_FLAGS.has(rawFlag) || NESTED_NODE_ONLY_VALUE_FLAGS.has(normFlag));
+    if (isSafeCond || isNodeOnlyVal || isFilter) {
+      if (isFilter) sawFilter = true;
+      if (eqIdx === -1) i++;
+      continue;
+    }
+    if (eqIdx === -1 && (NESTED_SAFE_BOOL_FLAGS.has(arg) || NESTED_SAFE_BOOL_FLAGS.has(rawFlag) || NESTED_SAFE_BOOL_FLAGS.has(normFlag))) continue;
+    return null;
   }
-  return false;
+  return null;
+}
+
+export function nestedAgentExec(args: readonly string[], startIdx = 0, outerCmdBasename?: string): boolean {
+  return findNestedAgentExecScript(args, startIdx, outerCmdBasename) !== null;
 }
 
 const DOCKER_BIN_RE = /(?:docker|docker-compose|podman)/i;
@@ -224,8 +275,11 @@ function isHugeSingleTestDir(testDirs: readonly string[], hostCwd?: string): boo
   }
   const baseCwd = process.platform === 'win32' && WIN_MNT_DRIVE_RE.test(hostCwd) ? convertToWindowsPath(hostCwd) : hostCwd;
   const targetDir = process.platform === 'win32' && WIN_MNT_DRIVE_RE.test(dirArg) ? convertToWindowsPath(dirArg) : dirArg;
+  if (hasUnsafeWin32PathSyntax(dirArg) || hasUnsafeWin32PathSyntax(baseCwd) || hasUnsafeWin32PathSyntax(targetDir)) return false;
+  const resolvedDir = path.resolve(baseCwd, targetDir);
+  if (hasUnsafeWin32PathSyntax(resolvedDir)) return false;
   try {
-    const entries = fs.readdirSync(path.resolve(baseCwd, targetDir));
+    const entries = fs.readdirSync(resolvedDir);
     let testFileMatches = 0;
     for (const name of entries) {
       if (TEST_SPEC_FILE_RE.test(name)) {

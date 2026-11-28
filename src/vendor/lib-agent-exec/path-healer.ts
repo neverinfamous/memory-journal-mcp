@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { convertToWslPath } from './command-utils.js';
+import { hasUnsafeWin32PathSyntax } from './path-safety.js';
 
 export const CANDIDATE_EXTENSIONS = [
   '.ts',
@@ -172,6 +173,7 @@ function resolveKindFromDirentCache(targetPath: string, cache: PathProbeCache): 
 }
 
 export function statPathKind(targetPath: string, cache?: PathProbeCache): 'file' | 'dir' | null {
+  if (hasUnsafeWin32PathSyntax(targetPath)) return null;
   if (cache !== undefined) {
     const cached = cache.kinds.get(targetPath);
     if (cached !== undefined) return cached;
@@ -196,6 +198,7 @@ export function statPathKind(targetPath: string, cache?: PathProbeCache): 'file'
 }
 
 export function cachedReaddirSync(dirPath: string, cache?: PathProbeCache): readonly fs.Dirent[] | null {
+  if (hasUnsafeWin32PathSyntax(dirPath)) return null;
   if (cache !== undefined) {
     const cached = cache.dirents.get(dirPath);
     if (cached !== undefined) return cached;

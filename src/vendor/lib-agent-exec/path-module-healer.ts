@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { convertToWslPath } from './command-utils.js';
 import { emitInterceptBanner } from './utils.js';
 import { BARREL_CANDIDATES, CANDIDATE_EXTENSIONS, cachedDirentMap, createPathProbeCache, isFilePath, logPathHeal, normalizeMntPathForHost, statPathKind, type PathProbeCache } from './path-healer.js';
+import { isPathContained, isRealPathContained } from './path-safety.js';
 import { findNeighborFilePath } from './path-neighbor.js';
 import { resolveBuildSrcSwap } from './path-synonym.js';
 import { buildNonCodeSpans, isIndexInSpans } from './quote-spans.js';
@@ -46,23 +47,30 @@ function firstExtensionFile(targetPath: string, cache?: PathProbeCache): string 
 
 const JS_EXT_REPLACE_RE = /\.([mc]?)js$/i;
 
-function resolveMissingModule(targetPath: string, cache?: PathProbeCache): string {
+function resolveMissingModule(targetPath: string, cache?: PathProbeCache, cwd?: string): string | null {
+  const isAllowed = (p: string): boolean => cwd === undefined || isRealPathContained(p, cwd);
+  if (cwd !== undefined && !isPathContained(targetPath, cwd)) return null;
   const asTs = targetPath.replace(JS_EXT_REPLACE_RE, '.$1ts');
   if (asTs !== targetPath) {
-    if (isFilePath(asTs, cache)) return asTs;
+    if (isFilePath(asTs, cache)) return isAllowed(asTs) ? asTs : null;
     if (cache !== undefined) cachedDirentMap(path.dirname(targetPath), cache);
     const asTsx = targetPath.replace(JS_EXT_REPLACE_RE, '.$1tsx');
-    if (isFilePath(asTsx, cache)) return asTsx;
+    if (isFilePath(asTsx, cache)) return isAllowed(asTsx) ? asTsx : null;
   } else if (cache !== undefined) {
     cachedDirentMap(path.dirname(targetPath), cache);
   }
   const withExt = asTs === targetPath ? firstExtensionFile(targetPath, cache) : null;
-  if (withExt !== null) return withExt;
-  return resolveBuildSrcSwap(targetPath, false, cache) ?? findNeighborFilePath(targetPath, false, cache) ?? targetPath;
+  if (withExt !== null) return isAllowed(withExt) ? withExt : null;
+  const fallback = resolveBuildSrcSwap(targetPath, false, cache, cwd) ?? findNeighborFilePath(targetPath, false, cache, cwd);
+  return fallback !== null && isAllowed(fallback) ? fallback : null;
 }
 
 function encodePosixFileUrl(wslPath: string): string {
-  return `file://${encodeURI(wslPath).replace(/#/g, '%23').replace(/\?/g, '%3F')}`;
+  return `file://${encodeURI(wslPath).replace(/#/g, '%23').replace(/\?/g, '%3F').replace(/'/g, '%27').replace(/"/g, '%22')}`;
+}
+
+function escapeFileUrlQuotes(urlHref: string): string {
+  return urlHref.replace(/'/g, '%27').replace(/"/g, '%22');
 }
 
 function finalizeModuleResult(targetPath: string, isWsl: boolean, isEsm: boolean, wasExactFile: boolean): { healed: string; wasExactFile: boolean } {
@@ -70,7 +78,7 @@ function finalizeModuleResult(targetPath: string, isWsl: boolean, isEsm: boolean
     const wslPath = convertToWslPath(targetPath);
     return { healed: isEsm ? encodePosixFileUrl(wslPath) : wslPath, wasExactFile };
   }
-  if (isEsm) return { healed: pathToFileURL(targetPath).href, wasExactFile };
+  if (isEsm) return { healed: escapeFileUrlQuotes(pathToFileURL(targetPath).href), wasExactFile };
   return { healed: targetPath.replace(/\\/g, '/'), wasExactFile };
 }
 
@@ -110,9 +118,13 @@ function healModulePathDetailed(
   let wasExactFile = false;
   const kind = statPathKind(targetPath, probeCache);
   if (kind === null) {
-    targetPath = resolveMissingModule(targetPath, probeCache);
+    const resolvedMissing = resolveMissingModule(targetPath, probeCache, windowsCwd);
+    if (resolvedMissing === null) return forcedWsl ? finalizeModuleResult(targetPath, isWsl, isEsm, false) : { healed: rawPath, wasExactFile: false };
+    targetPath = resolvedMissing;
   } else if (kind === 'dir') {
-    targetPath = firstNonDirectoryBarrel(targetPath, probeCache) ?? targetPath;
+    const barrel = firstNonDirectoryBarrel(targetPath, probeCache);
+    if (barrel !== null && isRealPathContained(barrel, windowsCwd)) targetPath = barrel;
+    else return { healed: rawPath, wasExactFile: false };
   } else {
     wasExactFile = true;
   }
@@ -161,16 +173,16 @@ function cachedModuleDetail(
 }
 
 const REQUIRE_CALL_RE = /\brequire\s*\(\s*(['"])(\.[^'"]+)\1\s*\)/g;
-const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*(['"])(\.[^'"]+)\1((?:\s*,[^)]*)?)\)/g;
+const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*(['"])(\.[^'"]+)\1((?:\s*,[^)]{0,512})?)\)/g;
 
 function healRequireCalls(code: string, cwd: string, target: HealTarget | undefined, skipValid: boolean, state: ModuleHealState, getSpans: () => NonCodeSpans, cache: ModuleDetailCache): string {
   REQUIRE_CALL_RE.lastIndex = 0;
-  return code.replace(REQUIRE_CALL_RE, (fullMatch: string, quote: string, relPath: string, offset: number) => {
+  return code.replace(REQUIRE_CALL_RE, (fullMatch: string, _quote: string, relPath: string, offset: number) => {
     if (isIndexInSpans(getSpans(), offset)) return fullMatch;
     const detailed = cachedModuleDetail(cache, relPath, cwd, false, target);
     const healed = rewrittenModule(relPath, detailed.healed, detailed.wasExactFile, skipValid, state, 'require');
     if (healed === null) return fullMatch;
-    return `require(${quote}${healed}${quote})`;
+    return `require(${JSON.stringify(healed)})`;
   });
 }
 

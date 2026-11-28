@@ -1,6 +1,7 @@
 // @ts-nocheck
 import path from 'node:path';
 import { convertToWslPath } from './command-utils.js';
+import { hasUnsafeWin32PathSyntax, isPathContained, isRealPathContained } from './path-safety.js';
 import {
   BARREL_CANDIDATES,
   CANDIDATE_EXTENSIONS,
@@ -80,7 +81,7 @@ function firstBarrelDisplay(ctx: EvalPathContext, resolvedWithoutExt: string, wi
   cachedDirentMap(resolvedWithoutExt, ctx.cache);
   for (const barrel of BARREL_CANDIDATES) {
     const barrelFile = path.join(resolvedWithoutExt, barrel);
-    if (!isFilePath(barrelFile, ctx.cache)) continue;
+    if (!isFilePath(barrelFile, ctx.cache) || !isRealPathContained(barrelFile, ctx.cwd)) continue;
     const sep = withoutExt.includes('\\') ? '\\' : '/';
     return toWslOrDisplay(barrelFile, `${withoutExt}${sep}${barrel}`, ctx, withoutExt);
   }
@@ -93,15 +94,17 @@ function healEvalBarrel(ctx: EvalPathContext): string | null {
   const withoutExt = ctx.rawFilePath.slice(0, -extMatch[0].length);
   if (withoutExt.length === 0 || EVAL_TRAIL_CHAR_RE.test(withoutExt)) return null;
   const resolvedWithoutExt = ctx.resolvedPath.slice(0, -extMatch[0].length);
-  if (!isDirectoryPath(resolvedWithoutExt, ctx.cache)) return null;
+  if (!isRealPathContained(resolvedWithoutExt, ctx.cwd) || !isDirectoryPath(resolvedWithoutExt, ctx.cache)) return null;
   if (ctx.allowDirs) return toWslOrDisplay(resolvedWithoutExt, withoutExt, ctx, withoutExt);
-  return firstBarrelDisplay(ctx, resolvedWithoutExt, withoutExt);
+  const barrelHit = firstBarrelDisplay(ctx, resolvedWithoutExt, withoutExt);
+  return barrelHit;
 }
 
 function healEvalAddedExtension(ctx: EvalPathContext): string | null {
   if (ctx.allowDirs && EVAL_TRAIL_CHAR_RE.test(ctx.rawFilePath)) return null;
   const clean = cleanRaw(ctx.rawFilePath);
   const cleanResolved = ctx.resolvedPath.replace(EVAL_TRAIL_SEP_RE, '');
+  if (!isPathContained(cleanResolved, ctx.cwd)) return null;
   const existingExt = path.extname(cleanResolved).toLowerCase();
   if (existingExt.length > 0 && (CANDIDATE_EXTENSION_SET.has(existingExt) || JS_MODULE_EXTS.has(existingExt) || TS_MODULE_EXTS.has(existingExt))) {
     return null;
@@ -109,21 +112,21 @@ function healEvalAddedExtension(ctx: EvalPathContext): string | null {
   cachedDirentMap(path.dirname(cleanResolved), ctx.cache);
   for (const ext of CANDIDATE_EXTENSIONS) {
     const candidate = cleanResolved + ext;
-    if (!isFilePath(candidate, ctx.cache)) continue;
+    if (!isFilePath(candidate, ctx.cache) || !isRealPathContained(candidate, ctx.cwd)) continue;
     return toWslOrDisplay(candidate, `${clean}${ext}`, ctx, clean);
   }
   return null;
 }
 
 function healEvalSwappedExtension(ctx: EvalPathContext): string | null {
-  if (EVAL_TRAIL_CHAR_RE.test(ctx.rawFilePath)) return null;
+  if (EVAL_TRAIL_CHAR_RE.test(ctx.rawFilePath) || !isPathContained(ctx.resolvedPath, ctx.cwd)) return null;
   const clean = cleanRaw(ctx.rawFilePath);
   const baseExt = path.extname(ctx.rawFilePath).toLowerCase();
   const alts = altModuleExtensions(baseExt);
   if (alts === null) return null;
   const stem = ctx.resolvedPath.slice(0, -baseExt.length);
   const firstAlt = alts[0];
-  if (firstAlt !== undefined && isFilePath(stem + firstAlt, ctx.cache)) {
+  if (firstAlt !== undefined && isFilePath(stem + firstAlt, ctx.cache) && isRealPathContained(stem + firstAlt, ctx.cwd)) {
     return toWslOrDisplay(stem + firstAlt, clean.slice(0, -baseExt.length) + firstAlt, ctx, clean);
   }
   if (alts.length <= 1) return null;
@@ -131,7 +134,7 @@ function healEvalSwappedExtension(ctx: EvalPathContext): string | null {
     const altExt = alts[i];
     if (altExt === undefined) continue;
     const candidate = stem + altExt;
-    if (!isFilePath(candidate, ctx.cache)) continue;
+    if (!isFilePath(candidate, ctx.cache) || !isRealPathContained(candidate, ctx.cwd)) continue;
     return toWslOrDisplay(candidate, clean.slice(0, -baseExt.length) + altExt, ctx, clean);
   }
   return null;
@@ -140,9 +143,9 @@ function healEvalSwappedExtension(ctx: EvalPathContext): string | null {
 function healEvalNeighbor(ctx: EvalPathContext): string | null {
   const clean = cleanRaw(ctx.rawFilePath);
   if (!clean.includes('/') && !clean.includes('\\')) return null;
-  const neighborFile = resolvePathWithDirectorySynonyms(ctx.resolvedPath, ctx.allowDirs, ctx.cache)
-    ?? resolveBuildSrcSwap(ctx.resolvedPath, ctx.allowDirs, ctx.cache)
-    ?? findNeighborFilePath(ctx.resolvedPath, ctx.allowDirs, ctx.cache);
+  const neighborFile = resolvePathWithDirectorySynonyms(ctx.resolvedPath, ctx.allowDirs, ctx.cache, 0, ctx.cwd)
+    ?? resolveBuildSrcSwap(ctx.resolvedPath, ctx.allowDirs, ctx.cache, ctx.cwd)
+    ?? findNeighborFilePath(ctx.resolvedPath, ctx.allowDirs, ctx.cache, ctx.cwd);
   if (neighborFile === null) return null;
   if (EVAL_TRAIL_CHAR_RE.test(ctx.rawFilePath) && !isDirectoryPath(neighborFile, ctx.cache)) return null;
   const asWsl = EVAL_POSIX_MNT_RE.test(ctx.rawFilePath)
@@ -172,17 +175,19 @@ export function healSingleEvalPathResult(filePath: string, allowDirs: boolean, c
     rawFilePath.includes('$') ||
     rawFilePath.includes('*') ||
     rawFilePath.includes('?') ||
-    isPosixSystemPath(rawFilePath)
+    isPosixSystemPath(rawFilePath) ||
+    hasUnsafeWin32PathSyntax(rawFilePath)
   ) {
     return null;
   }
   const cache = preCache ?? createPathProbeCache();
   const ctx = buildEvalPathContext(rawFilePath, cwd, target, allowDirs, cache);
+  if (hasUnsafeWin32PathSyntax(ctx.resolvedPath)) return null;
   const existing = healExistingEvalPath(ctx);
   if (existing !== undefined) {
     return existing === null ? null : { healed: existing, normalizedOnly: true };
   }
-  cachedDirentMap(path.dirname(ctx.resolvedPath), cache);
+  if (isPathContained(ctx.resolvedPath, ctx.cwd)) cachedDirentMap(path.dirname(ctx.resolvedPath), cache);
   const healed = healEvalBarrel(ctx)
     ?? healEvalAddedExtension(ctx)
     ?? healEvalSwappedExtension(ctx)

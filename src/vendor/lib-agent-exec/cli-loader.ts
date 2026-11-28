@@ -2,15 +2,41 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildEnvironmentWithIndex, DEFAULT_ENV_VARS, IMMUTABLE_ENV_OVERRIDES } from './environment.js';
+import { buildEnvironmentWithIndex, DEFAULT_ENV_VARS, hasUnsafeNodeOptions, IMMUTABLE_ENV_OVERRIDES } from './environment.js';
 import type { ExecPayload } from './schema.js';
+import { RESOLVER_IMPORT_FLAG } from './inline-script-healer.js';
 import { convertToWindowsPath } from './path-convert.js';
+import { hasUnsafeWin32PathSyntax } from './path-safety.js';
 import type { ExecutionContext } from './interceptors/types.js';
+
+const ALLOWED_PLUGIN_EXTS: ReadonlySet<string> = new Set(['.js', '.mjs', '.cjs', '.ts']);
+
+export function resolveContainedRealPath(candidatePath: string, rootPath: string): string | null {
+  try {
+    if (hasUnsafeWin32PathSyntax(candidatePath)) return null;
+    const realRootRaw = fs.realpathSync.native(path.resolve(rootPath));
+    const resolvedCandidate = path.resolve(candidatePath);
+    const lst = fs.lstatSync(resolvedCandidate, { throwIfNoEntry: false });
+    if (lst === undefined || lst.isSymbolicLink() || !lst.isFile()) return null;
+    const realCandidateRaw = fs.realpathSync.native(resolvedCandidate);
+    const realRoot = process.platform === 'win32' ? realRootRaw.toLowerCase() : realRootRaw;
+    const realCandidate = process.platform === 'win32' ? realCandidateRaw.toLowerCase() : realCandidateRaw;
+    const rel = path.relative(realRoot, realCandidate);
+    const contained = rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !rel.startsWith('../') && !path.isAbsolute(rel));
+    return contained ? realCandidateRaw : null;
+  } catch (err: unknown) {
+    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+      console.error(`⚠️ Root containment realpath warning (${candidatePath}): ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return null;
+  }
+}
 
 export function isPathContainedInRoot(candidatePath: string, rootPath: string): boolean {
   try {
-    const realRootRaw = fs.realpathSync(path.resolve(rootPath));
-    const realCandidateRaw = fs.realpathSync(path.resolve(candidatePath));
+    const realRootRaw = fs.realpathSync.native(path.resolve(rootPath));
+    const realCandidateRaw = fs.realpathSync.native(path.resolve(candidatePath));
     const realRoot = process.platform === 'win32' ? realRootRaw.toLowerCase() : realRootRaw;
     const realCandidate = process.platform === 'win32' ? realCandidateRaw.toLowerCase() : realCandidateRaw;
     const rel = path.relative(realRoot, realCandidate);
@@ -61,15 +87,23 @@ export async function loadWorkspacePlugins(
   await pluginPaths.reduce<Promise<void>>(async (prevPromise, pluginPath) => {
     await prevPromise;
     const absPluginPath = path.resolve(pluginPath);
-    if (!allowedRoots.some((root) => isPathContainedInRoot(absPluginPath, root))) {
+    if (!ALLOWED_PLUGIN_EXTS.has(path.extname(absPluginPath).toLowerCase())) {
+      onContainmentError(absPluginPath);
+    }
+    let canonicalPluginPath: string | null = null;
+    for (const root of allowedRoots) {
+      canonicalPluginPath = resolveContainedRealPath(absPluginPath, root);
+      if (canonicalPluginPath !== null) break;
+    }
+    if (canonicalPluginPath === null) {
       onContainmentError(absPluginPath);
     }
     try {
-      const plugin: unknown = await import(pathToFileURL(absPluginPath).href);
+      const plugin: unknown = await import(pathToFileURL(canonicalPluginPath).href);
       registerPluginExports(plugin, customInterceptors);
     } catch (err: unknown) {
       if (onLoadError) {
-        onLoadError(absPluginPath, err);
+        onLoadError(canonicalPluginPath, err);
       }
       throw err instanceof Error ? err : new Error(String(err));
     }
@@ -228,6 +262,9 @@ export function resolveAndValidateCwd(payload: ExecPayload, onInvalidCwd: (cwd: 
   }
   const isPosixInternalCwd = isWslTarget && trimmedCwd !== undefined && trimmedCwd.length > 0 &&
     ((trimmedCwd.startsWith('/') && !/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(trimmedCwd)) || trimmedCwd.startsWith('~'));
+  if (!isPosixInternalCwd && trimmedCwd !== undefined && hasUnsafeWin32PathSyntax(trimmedCwd)) {
+    onInvalidCwd(trimmedCwd);
+  }
   const cwd = trimmedCwd !== undefined && trimmedCwd.length > 0
     ? (isPosixInternalCwd ? process.cwd() : path.resolve(trimmedCwd))
     : process.cwd();
@@ -272,9 +309,12 @@ export function mergeFinalEnvironment(
       continue;
     }
     const upper = k.toUpperCase();
+    if (upper === 'NODE_OPTIONS' && hasUnsafeNodeOptions(v, RESOLVER_IMPORT_FLAG)) {
+      continue;
+    }
     const normalized = isWin ? upper : k;
     const isExplicitPayload = explicitKeys.has(normalized) && !IMMUTABLE_ENV_OVERRIDES.has(upper);
-    if (isExplicitPayload && upper !== 'NODE_OPTIONS' && upper !== 'NODE_PATH') {
+    if (isExplicitPayload && upper !== 'NODE_OPTIONS' && upper !== 'NODE_PATH' && !upper.startsWith('AGENT_EXEC_')) {
       continue;
     }
     let targetKey = k;

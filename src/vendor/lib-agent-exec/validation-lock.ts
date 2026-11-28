@@ -1,9 +1,9 @@
 // @ts-nocheck
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { isPidAlive } from './process-manager.js';
+import { ensureSafeTempDir, getScopedTempDirPath, hasUnsafeWin32PathSyntax, readSmallNoFollowFile } from './path-safety.js';
 import { runAsyncUntil } from './utils.js';
 
 export type ValidationLockKind = 'build' | 'typecheck' | 'playwright' | 'full-lint' | 'full-test' | 'check';
@@ -21,16 +21,19 @@ export interface AcquireValidationLockOptions {
 }
 interface ValidationLockRecord { pid: number; token: string; kind: string; label: string; cwd: string; acquiredAt: number; }
 
-const DEFAULT_LOCK_DIR = path.join(os.tmpdir(), 'agent-exec-validation-locks');
+const DEFAULT_LOCK_DIR = getScopedTempDirPath('agent-exec-validation-locks');
 const DEFAULT_STALE_TTL_MS = 1_800_000;
 const CORRUPT_LOCK_GRACE_MS = 10_000;
 const RUNNER_CMDS = new Set(['pnpm', 'pnpx', 'bun', 'bunx', 'npm', 'npx', 'yarn']);
-const RUNNER_VALUE_FLAGS = new Set(['-C', '--dir', '--cwd', '--prefix', '--filter', '-F', '-c', '--call', '--userconfig', '-p', '--package', '--store-dir', '--loglevel', '--reporter']);
-const NODE_VALUE_FLAGS = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader', '--conditions', '-C', '--env-file', '--title', '-e', '--eval', '-p', '--print']);
+const RUNNER_VALUE_FLAGS = new Set(['-C', '--dir', '--cwd', '--prefix', '--filter', '-F', '--filter-prod', '--workspace-concurrency', '--test-pattern', '-c', '--call', '--userconfig', '-p', '--package', '--store-dir', '--loglevel', '--reporter', '--env-file', '--preload', '--config', '--tsconfig-override', '--define', '--registry', '--cache', '--globalconfig', '--mutex', '--network-timeout', '--conditions']);
+const NPM_RUNNER_VALUE_FLAGS = new Set([...RUNNER_VALUE_FLAGS, '-w', '--workspace']);
+const BUN_RUNNER_VALUE_FLAGS = new Set([...RUNNER_VALUE_FLAGS, '-r', '-d', '-L', '--loader', '--port', '--shell', '--elide-lines', '--console-depth', '--main-fields', '--extension-order', '--jsx', '--jsx-factory', '--jsx-fragment', '--jsx-import-source', '--user-agent']);
+const NODE_VALUE_FLAGS = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader', '--conditions', '-C', '--input-type', '--env-file', '--env-file-if-exists', '--title', '-e', '--eval', '-p', '--print', '--diagnostic-dir', '--icu-data-dir', '--redirect-warnings', '--report-directory', '--report-dir', '--report-filename', '--report-signal', '--dns-result-order', '--disable-warning', '--max-http-header-size', '--max-old-space-size', '--max-old-space-size-percentage', '--heapsnapshot-signal', '--heapsnapshot-near-heap-limit', '--max-semi-space-size', '--cpu-prof-interval', '--cpu-prof-dir', '--cpu-prof-name', '--heap-prof-dir', '--heap-prof-name', '--heap-prof-interval', '--tls-cipher-list', '--secure-heap', '--secure-heap-min', '--tls-keylog', '--localstorage-file', '--snapshot-blob', '--build-snapshot-config', '--experimental-sea-config', '--watch-kill-signal', '--unhandled-rejections', '--trace-event-categories', '--trace-event-file-pattern', '--debug-port', '--v8-pool-size', '--import-map', '--openssl-config', '--watch-path', '--experimental-policy', '--policy-integrity']);
 const DIRECT_NODE_TOOLS = new Set(['tsc', 'tsup', 'vitest', 'playwright', 'eslint', 'esbuild', 'vite', 'next']);
 const CODE_FILE_EXT_RE = /\.(?:[cm]?[jt]sx?)$/i;
 const ESLINT_VALUE_FLAGS = new Set(['-c', '--config', '-f', '--format', '--ext', '--rulesdir', '-o', '--output-file', '--cache-location', '--cache-strategy', '--parser', '--parser-options', '--plugin', '--rule', '--env', '--global', '--resolve-plugins-relative-to', '--ignore-path', '--ignore-pattern', '--max-warnings']);
-const TEST_VALUE_FLAGS = new Set(['-c', '--config', '--project', '--reporter', '-r', '-t', '--test-name-pattern', '--testNamePattern', '--shard', '--timeout', '--test-timeout', '--hook-timeout', '--bail', '--maxWorkers', '--minWorkers', '--max-workers', '--min-workers', '--concurrency', '--environment', '--env', '--root', '--dir', '--mode', '--outputFile', '--output-file', '--pool', '--preload', '--tsconfig', '--filter', '-n']);
+const TEST_VALUE_FLAGS = new Set(['-c', '--config', '--configLoader', '--config-loader', '--project', '--reporter', '--reporters', '--reporter-outfile', '-r', '-t', '--test-name-pattern', '--testNamePattern', '--shard', '--timeout', '--test-timeout', '--testTimeout', '--hook-timeout', '--hookTimeout', '--teardown-timeout', '--teardownTimeout', '--bail', '--maxWorkers', '--minWorkers', '--max-workers', '--min-workers', '--maxThreads', '--minThreads', '--max-threads', '--min-threads', '--concurrency', '--maxConcurrency', '--environment', '--environmentOptions', '--environment-options', '--env', '--root', '--dir', '--cwd', '--mode', '--outputFile', '--output-file', '--pool', '--preload', '--tsconfig', '--filter', '-n', '--exclude', '--include', '--rerun-each', '--max-concurrency', '--retry', '--seed', '--sequence.seed', '--sequence.hooks', '--sequence.setupFiles', '--sequence.groupOrder', '--slowTestThreshold', '--slow-test-threshold', '--coverage.provider', '--coverage.reporter', '--coverage-reporter', '--coverage-dir', '--coverage.reportsDirectory', '--coverage.include', '--coverage.exclude', '--coverage.extension', '--coverage.processingConcurrency', '--coverage.thresholds.lines', '--coverage.thresholds.statements', '--coverage.thresholds.functions', '--coverage.thresholds.branches', '--browser.name', '--browser.provider', '--setupFiles', '--changed', '--diff', '--merge-reports', '--mergeReports', '--typecheck.tsconfig', '--typecheck.checker', '--api', '--execArgv', '--attachments', '--expect.poll.interval', '--expect.poll.timeout', '--inspect', '--inspect-brk', '--inspectBrk', '--inspect-port', '--inspectPort', '--env-file', '--tsconfig-override', '--grep', '-d', '--define', '--conditions', '-L', '--loader', '--port', '--shell', '--elide-lines', '--console-depth', '--main-fields', '--extension-order', '--jsx', '--jsx-factory', '--jsx-fragment', '--jsx-import-source', '--user-agent']);
+const VITE_NEXT_VALUE_FLAGS = new Set(['-c', '--config', '-m', '--mode', '--base', '--outDir', '--logLevel', '-l', '-H', '--hostname', '-p', '--port', '--root', '--assetsDir']);
 
 function normalizeCmdBasename(rawCmd: string): string {
   return path.basename(rawCmd.trim()).toLowerCase().replace(/\.(?:exe|cmd|bat)$/i, '');
@@ -46,24 +49,55 @@ function skipLeadingFlags(args: readonly string[], startIdx: number, valueFlags:
   return args.length;
 }
 
-function unwrapRunnerCommand(cmd: string, args: readonly string[]): { tool: string; rest: readonly string[] } | null {
-  const base = normalizeCmdBasename(cmd);
-  if (base === 'node') {
-    const idx = skipLeadingFlags(args, 0, NODE_VALUE_FLAGS);
-    const script = args[idx];
-    if (script === undefined) return null;
-    const scriptBase = path.basename(script).toLowerCase().replace(/\.(?:mjs|cjs|js)$/i, '');
-    return DIRECT_NODE_TOOLS.has(scriptBase) ? { tool: scriptBase, rest: args.slice(idx + 1) } : null;
+function unwrapNestedBin(bin: string, rest: readonly string[], depth: number): { tool: string; rest: readonly string[] } | null {
+  const baseName = normalizeCmdBasename(bin);
+  const atIdx = baseName.indexOf('@');
+  const normBin = (atIdx > 0 ? baseName.slice(0, atIdx) : baseName).replace(/\.(?:mjs|cjs|js)$/i, '');
+  if (normBin === 'node' || RUNNER_CMDS.has(normBin)) return unwrapRunnerCommand(normBin, rest, depth + 1);
+  return { tool: normBin, rest };
+}
+
+function resolveRunScriptTarget(scriptName: string | undefined, restArgs: readonly string[], depth: number): { tool: string; rest: readonly string[] } | null {
+  if (scriptName === undefined || scriptName.length === 0) return null;
+  const normScript = normalizeCmdBasename(scriptName).replace(/\.(?:mjs|cjs|js)$/i, '');
+  if (normScript === 'node' || RUNNER_CMDS.has(normScript) || scriptName.includes('/') || scriptName.includes('\\')) return unwrapNestedBin(scriptName, restArgs, depth);
+  return { tool: scriptName, rest: restArgs };
+}
+
+function unwrapNodeInvocation(args: readonly string[], depth: number): { tool: string; rest: readonly string[] } | null {
+  let idx = 0;
+  while (idx < args.length) {
+    const token = args[idx];
+    if (token === undefined) return null;
+    if (token === '--') { idx += 1; break; }
+    if (token === '--run') return resolveRunScriptTarget(args[idx + 1], args.slice(idx + 2), depth);
+    if (token.startsWith('--run=')) return resolveRunScriptTarget(token.slice(6), args.slice(idx + 1), depth);
+    if (!token.startsWith('-')) break;
+    idx += !token.includes('=') && NODE_VALUE_FLAGS.has(token) ? 2 : 1;
   }
+  const script = args[idx];
+  if (script === undefined) return null;
+  const scriptBase = path.basename(script).toLowerCase().replace(/\.(?:mjs|cjs|js)$/i, '');
+  return DIRECT_NODE_TOOLS.has(scriptBase) ? { tool: scriptBase, rest: args.slice(idx + 1) } : null;
+}
+
+function unwrapRunnerCommand(cmd: string, args: readonly string[], depth = 0): { tool: string; rest: readonly string[] } | null {
+  if (depth > 4) return null;
+  const base = normalizeCmdBasename(cmd);
+  if (base === 'node') return unwrapNodeInvocation(args, depth);
   if (!RUNNER_CMDS.has(base)) return { tool: base, rest: args };
-  const idx = skipLeadingFlags(args, 0, RUNNER_VALUE_FLAGS);
+  const runnerFlags = base === 'bun' ? BUN_RUNNER_VALUE_FLAGS : (base === 'npm' ? NPM_RUNNER_VALUE_FLAGS : RUNNER_VALUE_FLAGS);
+  const idx = skipLeadingFlags(args, 0, runnerFlags);
   const first = args[idx];
   if (first === undefined) return null;
-  if ((base === 'pnpm' && (first === 'exec' || first === 'dlx')) || (base === 'npm' && first === 'exec') || (base === 'bun' && first === 'x')) {
-    let toolIdx = skipLeadingFlags(args, idx + 1, RUNNER_VALUE_FLAGS);
+  if (base === 'yarn' && first === 'workspace' && idx + 2 < args.length) {
+    return unwrapRunnerCommand('yarn', args.slice(idx + 2), depth + 1);
+  }
+  if ((base === 'pnpm' && (first === 'exec' || first === 'dlx')) || (base === 'yarn' && (first === 'exec' || first === 'dlx')) || (base === 'npm' && first === 'exec') || (base === 'bun' && first === 'x')) {
+    let toolIdx = skipLeadingFlags(args, idx + 1, runnerFlags);
     if (args[toolIdx] === '--') toolIdx += 1;
     const bin = args[toolIdx];
-    return bin !== undefined ? { tool: normalizeCmdBasename(bin).replace(/\.(?:mjs|cjs|js)$/i, ''), rest: args.slice(toolIdx + 1) } : null;
+    return bin !== undefined ? unwrapNestedBin(bin, args.slice(toolIdx + 1), depth) : null;
   }
   if (base === 'npx' || base === 'pnpx' || base === 'bunx') {
     let binIdx = idx;
@@ -73,14 +107,20 @@ function unwrapRunnerCommand(cmd: string, args: readonly string[]): { tool: stri
       bin = args[binIdx] ?? '';
       if (bin.length === 0) return null;
     }
-    return { tool: normalizeCmdBasename(bin).replace(/\.(?:mjs|cjs|js)$/i, ''), rest: args.slice(binIdx + 1) };
+    return unwrapNestedBin(bin, args.slice(binIdx + 1), depth);
   }
-  if (first === 'run') {
-    const scriptIdx = skipLeadingFlags(args, idx + 1, RUNNER_VALUE_FLAGS);
+  if (first === 'run' || first === 'run-script') {
+    let scriptIdx = skipLeadingFlags(args, idx + 1, runnerFlags);
+    if (args[scriptIdx] === '--') scriptIdx += 1;
     const scriptName = args[scriptIdx];
-    return scriptName !== undefined ? { tool: scriptName, rest: args.slice(scriptIdx + 1) } : null;
+    if (scriptName === undefined) return null;
+    const normScript = normalizeCmdBasename(scriptName).replace(/\.(?:mjs|cjs|js)$/i, '');
+    if (normScript === 'node' || RUNNER_CMDS.has(normScript) || scriptName.includes('/') || scriptName.includes('\\')) return unwrapNestedBin(scriptName, args.slice(scriptIdx + 1), depth);
+    return { tool: scriptName, rest: args.slice(scriptIdx + 1) };
   }
+  if ((base === 'npm' || base === 'pnpm') && (first === 't' || first === 'tst')) return { tool: 'test', rest: args.slice(idx + 1) };
   if (base === 'bun' && first === 'test') return { tool: 'bun-test', rest: args.slice(idx + 1) };
+  if (first.includes('/') || first.includes('\\')) return unwrapNestedBin(first, args.slice(idx + 1), depth);
   return { tool: first, rest: args.slice(idx + 1) };
 }
 
@@ -93,19 +133,21 @@ function hasPositionalTargetPaths(args: readonly string[], valueFlags: ReadonlyS
     if (token === undefined) break;
     if (!seenDoubleDash && token === '--') { seenDoubleDash = true; i += 1; continue; }
     if (!seenDoubleDash && token.startsWith('-')) { i += !token.includes('=') && valueFlags.has(token) ? 2 : 1; continue; }
+    if (token.includes('*') || token.includes('?')) return false;
     if (requireCodeExt) {
       // [INVARIANT]: Mixed directory + file eslint runs (e.g. `eslint src/ foo.test.ts`) lint an entire directory tree and must acquire `full-lint`.
       if (!CODE_FILE_EXT_RE.test(token)) return false;
       matchedCount += 1;
-    } else if (token !== '.' && token !== './' && token !== '*' && token !== '**') {
-      return true;
+    } else {
+      const normTok = path.posix.normalize(token.replace(/\\/g, '/')).replace(/\/+$/, '') || '.';
+      if (normTok === '.' || normTok === '..' || normTok === '*' || normTok === '**' || normTok === './*' || normTok === '**/*') return false;
+      matchedCount += 1;
     }
     i += 1;
   }
-  return requireCodeExt ? matchedCount > 0 : false;
+  return matchedCount > 0;
 }
 
-const EMPTY_FLAG_SET: ReadonlySet<string> = new Set();
 const MNT_DRIVE_EXACT_RE = /^\/mnt\/([a-zA-Z])(?:\/(.*))?$/i;
 const E2E_TOOL_RE = /^pretest:e2e$|^test:e2e(?::.*)?$|^test-e2e(?:-.*)?$/;
 const BUILD_TOOL_RE = /^(?:build(?::.*|-.*)?|compile)$/;
@@ -123,14 +165,15 @@ export function classifyValidationCommand(cmd: string, args: readonly string[]):
   if (lowerTool === 'playwright' || E2E_TOOL_RE.test(lowerTool)) return { kind: 'playwright', label: tool };
   if (lowerTool === 'tsc') return rest.some((a) => a === '-b' || a === '--build' || a.startsWith('--build=')) ? { kind: 'build', label: 'tsc -b' } : { kind: 'typecheck', label: 'tsc' };
   if (lowerTool === 'tsup' || lowerTool === 'esbuild') return { kind: 'build', label: lowerTool };
-  if (lowerTool === 'vite' || lowerTool === 'next') return rest[skipLeadingFlags(rest, 0, EMPTY_FLAG_SET)] === 'build' ? { kind: 'build', label: `${lowerTool} build` } : null;
+  if (lowerTool === 'vite' || lowerTool === 'next') return rest[skipLeadingFlags(rest, 0, VITE_NEXT_VALUE_FLAGS)] === 'build' ? { kind: 'build', label: `${lowerTool} build` } : null;
   if (lowerTool === 'eslint') return hasPositionalTargetPaths(rest, ESLINT_VALUE_FLAGS, true) ? null : { kind: 'full-lint', label: 'eslint' };
   if (lowerTool === 'bun-test') return hasPositionalTargetPaths(rest, TEST_VALUE_FLAGS, false) ? null : { kind: 'full-test', label: 'bun test' };
   if (lowerTool === 'vitest') {
     const subIdx = skipLeadingFlags(rest, 0, TEST_VALUE_FLAGS);
     const sub = rest[subIdx];
     if (sub === 'bench') return { kind: 'full-test', label: 'vitest bench' };
-    const targetArgs = sub === 'run' || sub === 'watch' ? rest.slice(subIdx + 1) : rest;
+    if (sub === 'typecheck') return { kind: 'typecheck', label: 'vitest typecheck' };
+    const targetArgs = sub === 'run' || sub === 'watch' || sub === 'dev' ? rest.slice(subIdx + 1) : rest;
     return hasPositionalTargetPaths(targetArgs, TEST_VALUE_FLAGS, false) ? null : { kind: 'full-test', label: 'vitest' };
   }
   if (BUILD_TOOL_RE.test(lowerTool)) return { kind: 'build', label: tool };
@@ -152,6 +195,10 @@ export function resolveValidationScopeKey(projectDir: string): { scopeKey: strin
   let hostTarget = projectDir;
   if (mntMatch?.[1] !== undefined) {
     hostTarget = `${mntMatch[1].toUpperCase()}:\\${(mntMatch[2] ?? '').replace(/\//g, '\\')}`;
+  }
+  if (hasUnsafeWin32PathSyntax(hostTarget)) {
+    const trimmed = process.platform === 'win32' ? hostTarget.toLowerCase() : hostTarget;
+    return { scopeKey: crypto.createHash('sha256').update(trimmed).digest('hex').slice(0, 16), normalizedDir: trimmed };
   }
   let resolved: string;
   try {
@@ -196,40 +243,56 @@ function isIgnorableLockFsError(err: unknown): boolean {
 }
 
 function probeLockState(lockPath: string, staleTtlMs: number, isPidAliveFn: (pid: number) => boolean): 'missing' | 'stale' | 'active' {
-  let rawText: string;
-  try {
-    rawText = fs.readFileSync(lockPath, 'utf8');
-  } catch (err: unknown) {
-    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-    if (code === 'ENOENT') return 'missing';
-    if (!isIgnorableLockFsError(err)) {
-      console.error(`⚠️ Validation lock read error: ${err instanceof Error ? err.message : String(err)}`);
-    }
+  const rawText = readSmallNoFollowFile(lockPath, 4096);
+  if (rawText === null) {
+    const lst = fs.lstatSync(lockPath, { throwIfNoEntry: false });
+    if (lst === undefined) return 'missing';
+    if (lst.isSymbolicLink()) return 'stale';
+    if (lst.isDirectory() || lst.size > 4096) return Date.now() - lst.mtimeMs > CORRUPT_LOCK_GRACE_MS ? 'stale' : 'active';
     return 'active';
   }
   const record = parseLockRecord(rawText);
   const now = Date.now();
   if (record === null) {
-    const stat = fs.statSync(lockPath, { throwIfNoEntry: false });
+    const stat = fs.lstatSync(lockPath, { throwIfNoEntry: false });
     if (stat === undefined) return 'missing';
     return now - stat.mtimeMs > CORRUPT_LOCK_GRACE_MS ? 'stale' : 'active';
   }
   return !isPidAliveFn(record.pid) || now - record.acquiredAt > staleTtlMs ? 'stale' : 'active';
 }
 
-function pruneStaleReclaimDir(reclaimDir: string): void {
-  const rStat = fs.statSync(reclaimDir, { throwIfNoEntry: false });
-  if (rStat === undefined || Date.now() - rStat.mtimeMs <= 5000) return;
-  try {
-    fs.rmdirSync(reclaimDir);
-  } catch (err: unknown) {
-    if (!isIgnorableLockFsError(err)) {
-      console.error(`⚠️ Reclaim mutex prune error: ${err instanceof Error ? err.message : String(err)}`);
-    }
+function tryClearStalePruneFlag(pruneFlag: string, isPidAliveFn: (pid: number) => boolean): void {
+  const pStat = fs.lstatSync(pruneFlag, { throwIfNoEntry: false });
+  if (pStat === undefined) return;
+  const raw = readSmallNoFollowFile(pruneFlag, 64)?.trim() ?? '';
+  const pid = /^[1-9]\d*$/.test(raw) ? Number(raw) : null;
+  if ((pid !== null && !isPidAliveFn(pid)) || Date.now() - pStat.mtimeMs > 5000) {
+    try { fs.unlinkSync(pruneFlag); } catch (err: unknown) { if (!isIgnorableLockFsError(err)) console.error(`⚠️ Reclaim prune cleanup error: ${err instanceof Error ? err.message : String(err)}`); }
   }
 }
 
-function tryAcquireReclaimMutex(reclaimDir: string): boolean {
+function pruneStaleReclaimDir(reclaimDir: string, isPidAliveFn: (pid: number) => boolean): void {
+  const rStat = fs.lstatSync(reclaimDir, { throwIfNoEntry: false });
+  if (rStat === undefined || Date.now() - rStat.mtimeMs <= 5000) return;
+  const pruneFlag = `${reclaimDir}.prune`;
+  try {
+    fs.writeFileSync(pruneFlag, String(process.pid), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+  } catch (err: unknown) {
+    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (code === 'EEXIST') tryClearStalePruneFlag(pruneFlag, isPidAliveFn);
+    return;
+  }
+  try {
+    const curStat = fs.lstatSync(reclaimDir, { throwIfNoEntry: false });
+    if (curStat !== undefined && Date.now() - curStat.mtimeMs > 5000) fs.rmdirSync(reclaimDir);
+  } catch (err: unknown) {
+    if (!isIgnorableLockFsError(err)) console.error(`⚠️ Reclaim mutex prune error: ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    try { fs.unlinkSync(pruneFlag); } catch (err: unknown) { if (!isIgnorableLockFsError(err)) console.error(`⚠️ Reclaim prune unlink error: ${err instanceof Error ? err.message : String(err)}`); }
+  }
+}
+
+function tryAcquireReclaimMutex(reclaimDir: string, isPidAliveFn: (pid: number) => boolean): boolean {
   try {
     fs.mkdirSync(reclaimDir, { mode: 0o700 });
     return true;
@@ -238,7 +301,7 @@ function tryAcquireReclaimMutex(reclaimDir: string): boolean {
     if (code !== undefined && code !== 'EEXIST') {
       console.error(`⚠️ Reclaim mutex error: ${err instanceof Error ? err.message : String(err)}`);
     }
-    pruneStaleReclaimDir(reclaimDir);
+    pruneStaleReclaimDir(reclaimDir, isPidAliveFn);
     return false;
   }
 }
@@ -248,12 +311,14 @@ function tryReclaimStaleLock(lockPath: string, staleTtlMs: number, isPidAliveFn:
   if (initialState === 'missing') return true;
   if (initialState === 'active') return false;
   const reclaimDir = `${lockPath}.reclaim`;
-  if (!tryAcquireReclaimMutex(reclaimDir)) return false;
+  if (!tryAcquireReclaimMutex(reclaimDir, isPidAliveFn)) return false;
   try {
     const lockedState = probeLockState(lockPath, staleTtlMs, isPidAliveFn);
     if (lockedState === 'missing') return true;
     if (lockedState === 'active') return false;
-    fs.unlinkSync(lockPath);
+    const lst = fs.lstatSync(lockPath, { throwIfNoEntry: false });
+    if (lst?.isDirectory()) fs.rmSync(lockPath, { recursive: true, force: true });
+    else fs.unlinkSync(lockPath);
     return true;
   } catch (err: unknown) {
     if (!isIgnorableLockFsError(err)) {
@@ -279,7 +344,7 @@ function sleepSyncBrief(ms: number): void {
   } catch { /* fallback no-op if Atomics unavailable */ }
 }
 
-function createOwnershipRelease(lockPath: string, token: string): () => void {
+function createOwnershipRelease(lockPath: string, token: string, isPidAliveFn: (pid: number) => boolean = isPidAlive): () => void {
   let released = false;
   return () => {
     if (released) return;
@@ -287,27 +352,20 @@ function createOwnershipRelease(lockPath: string, token: string): () => void {
     const reclaimDir = `${lockPath}.reclaim`;
     let acquiredReclaim = false;
     for (let attempt = 0; attempt < 10; attempt += 1) {
-      if (tryAcquireReclaimMutex(reclaimDir)) {
-        acquiredReclaim = true;
-        break;
-      }
+      if (tryAcquireReclaimMutex(reclaimDir, isPidAliveFn)) { acquiredReclaim = true; break; }
       sleepSyncBrief(15);
     }
     if (!acquiredReclaim) return;
     try {
-      const record = parseLockRecord(fs.readFileSync(lockPath, 'utf8'));
+      const lockText = readSmallNoFollowFile(lockPath, 4096);
+      const record = lockText !== null ? parseLockRecord(lockText) : null;
       if (record !== null && record.token === token) fs.unlinkSync(lockPath);
     } catch (err: unknown) {
-      if (!isIgnorableLockFsError(err)) {
-        console.error(`⚠️ Lock ownership release error: ${err instanceof Error ? err.message : String(err)}`);
-      }
+      if (!isIgnorableLockFsError(err)) console.error(`⚠️ Lock ownership release error: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
-      try {
-        fs.rmdirSync(reclaimDir);
-      } catch (err: unknown) {
-        if (!isIgnorableLockFsError(err)) {
-          console.error(`⚠️ Reclaim dir cleanup error: ${err instanceof Error ? err.message : String(err)}`);
-        }
+      try { fs.rmdirSync(reclaimDir); }
+      catch (err: unknown) {
+        if (!isIgnorableLockFsError(err)) console.error(`⚠️ Reclaim dir cleanup error: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
   };
@@ -338,7 +396,7 @@ export async function acquireValidationLock(options: AcquireValidationLockOption
   if (isValidationLockDisabled(options.env)) return null;
   const lockDir = options.lockDir ?? DEFAULT_LOCK_DIR;
   try {
-    fs.mkdirSync(lockDir, { recursive: true, mode: 0o700 });
+    ensureSafeTempDir(lockDir);
   } catch (err: unknown) {
     if (options.isJson !== true) console.error(`⚠️ Validation lock dir creation failed: ${err instanceof Error ? err.message : String(err)}`);
     return null;
@@ -366,7 +424,7 @@ export async function acquireValidationLock(options: AcquireValidationLockOption
     if (step === 'acquired') {
       return {
         done: true,
-        value: { lockPath, scopeKey, kind: options.classification.kind, release: createOwnershipRelease(lockPath, token) },
+        value: { lockPath, scopeKey, kind: options.classification.kind, release: createOwnershipRelease(lockPath, token, isPidAliveFn) },
       };
     }
     if (step === 'fatal') return { done: true, value: null };

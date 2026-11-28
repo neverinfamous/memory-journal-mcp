@@ -159,8 +159,8 @@ function skipInlineWs(code: string, idx: number, limit: number): number {
 }
 
 const IMPORT_ATTR_RE = /(?:with|assert)\s*\{/y;
-const STATIC_IMPORT_CONT_RE = /(?:with|assert|from|type)\b|[*{]/y;
-const SPLIT_IMPORT_JUMP_RE = /[{}]|\bimport\b/g;
+const STATIC_IMPORT_CONT_RE = /(?:type\b|[*{]|from(?=[ \t]*['"]))/y;
+const SPLIT_IMPORT_JUMP_RE = /[{}[\]]|\bimport\b/g;
 const matchesStickyAfterWs = (re: RegExp, code: string, start: number): boolean => { re.lastIndex = skipInlineWs(code, start, code.length); return re.test(code); };
 
 function findStaticImportEnd(code: string, start: number, spans: readonly CodeSpan[], startSpanIdx: number): number | null {
@@ -168,11 +168,12 @@ function findStaticImportEnd(code: string, start: number, spans: readonly CodeSp
   if (start + 6 >= code.length || !isImportNextChar(code.charCodeAt(start + 6))) return null;
   const afterIdx = skipInlineWs(code, start + 6, Math.min(code.length, start + 38));
   const afterCh = code[afterIdx];
-  if (afterCh === '(' || afterCh === '.') return null;
+  if (afterCh === '(' || afterCh === '.' || afterCh === '[') return null;
 
   let sIdx = startSpanIdx;
   let brace = 0, paren = 0, bracket = 0;
   let sawSpec = false;
+  let contLines = 0;
   for (let j = start + 6; j < code.length; j++) {
     while (sIdx < spans.length) {
       const s = spans[sIdx];
@@ -198,7 +199,9 @@ function findStaticImportEnd(code: string, start: number, spans: readonly CodeSp
     else if (ch === ']' && bracket > 0) bracket--;
     if (brace === 0 && paren === 0 && bracket === 0) {
       if (ch === ';') return sawSpec ? j + 1 : null;
-      if (ch === '\n' && !sawSpec && !matchesStickyAfterWs(STATIC_IMPORT_CONT_RE, code, j + 1)) return null;
+      if (ch === '\n' && !sawSpec) {
+        if (++contLines > 4 || !matchesStickyAfterWs(STATIC_IMPORT_CONT_RE, code, j + 1)) return null;
+      }
       if (sawSpec && ch === '\n' && !matchesStickyAfterWs(IMPORT_ATTR_RE, code, j + 1)) return j;
     }
   }
@@ -219,6 +222,7 @@ function splitTopLevelImportsAndBody(code: string): { imports: string; body: str
   const bodyParts: string[] = [];
   let cursor = 0;
   let braceDepth = 0;
+  let bracketDepth = 0;
   let spanIdx = 0;
   SPLIT_IMPORT_JUMP_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
@@ -237,7 +241,9 @@ function splitTopLevelImportsAndBody(code: string): { imports: string; body: str
     const tok = m[0];
     if (tok === '{') { braceDepth++; continue; }
     if (tok === '}') { if (braceDepth > 0) braceDepth--; continue; }
-    if (braceDepth !== 0) continue;
+    if (tok === '[') { bracketDepth++; continue; }
+    if (tok === ']') { if (bracketDepth > 0) bracketDepth--; continue; }
+    if (braceDepth !== 0 || bracketDepth !== 0) continue;
     const end = findStaticImportEnd(code, i, spans, spanIdx);
     if (end === null) continue;
     const lineStart = code.lastIndexOf('\n', i - 1) + 1;
@@ -266,13 +272,14 @@ export function wrapCodeInAsyncIife(code: string): string {
 
 const UNQUOTED_SQL_START_REGEX = /^(?:SELECT|INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|PRAGMA|WITH|ATTACH|DETACH|VACUUM|REINDEX|REPLACE|EXPLAIN)\s+(?:[A-Za-z_*('"[]|--|\/\*)/i;
 
-function findMatchingSqlCloseParen(code: string, startIdx: number): number {
+function findMatchingSqlCloseParen(code: string, startIdx: number, maxEndIdx = code.length): number {
   let depth = 1;
   let inSingle = false;
   let inDouble = false;
   let inLineComment = false;
   let inBlockComment = false;
-  for (let i = startIdx; i < code.length; i++) {
+  const limit = Math.min(code.length, maxEndIdx);
+  for (let i = startIdx; i < limit; i++) {
     const ch = code[i];
     const next = code[i + 1];
     if (inLineComment) { if (ch === '\n') inLineComment = false; continue; }
@@ -320,7 +327,11 @@ function skipSqlWs(code: string, start: number, limit: number): number {
   return p;
 }
 
-function tryHealSqlCallAt(code: string, dotIdx: number): HealedSqlCall | null {
+function tryHealSqlCallAt(
+  code: string,
+  dotIdx: number,
+  maxSqlScanIdx?: number,
+): HealedSqlCall | null {
   const nextCh = code[dotIdx + 1];
   if (nextCh !== 'e' && nextCh !== 'p') return null;
   SQL_METHOD_RE.lastIndex = dotIdx + 1;
@@ -338,7 +349,7 @@ function tryHealSqlCallAt(code: string, dotIdx: number): HealedSqlCall | null {
   const candidateStart = code.slice(pos, scanLimit);
   if (!UNQUOTED_SQL_START_REGEX.test(candidateStart)) return null;
   if (SQL_AFTER_KW_BAD_RE.test(candidateStart.replace(SQL_KW_STRIP_RE, ''))) return null;
-  const closeParenIdx = findMatchingSqlCloseParen(code, openParenIdx + 1);
+  const closeParenIdx = findMatchingSqlCloseParen(code, openParenIdx + 1, maxSqlScanIdx);
   if (closeParenIdx === -1) return null;
   const rawBody = code.slice(openParenIdx + 1, closeParenIdx)
     .replace(SQL_LEADING_SLASH_RE, '$1')
@@ -357,6 +368,7 @@ export function healStrippedSqlTemplateLiterals(code: string, deferredLogs?: str
   let healedCount = 0;
   const scanState = createCodeScanState();
   const lastCloseParenIdx = code.lastIndexOf(')');
+  let totalSqlScanBudget = 16_384;
   SQL_HEAL_JUMP_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = SQL_HEAL_JUMP_RE.exec(code)) !== null) {
@@ -364,9 +376,12 @@ export function healStrippedSqlTemplateLiterals(code: string, deferredLogs?: str
     const nextScanIdx = stepCodeScanState(code, i, scanState);
     if (nextScanIdx !== null) { SQL_HEAL_JUMP_RE.lastIndex = nextScanIdx + 1; continue; }
     if (m[0].charCodeAt(0) !== 46) continue;
-    if (lastCloseParenIdx <= i) break;
-    const healedCall = tryHealSqlCallAt(code, i);
-    if (healedCall === null) continue;
+    if (lastCloseParenIdx <= i || totalSqlScanBudget <= 0) break;
+    const healedCall = tryHealSqlCallAt(code, i, Math.min(code.length, i + totalSqlScanBudget));
+    if (healedCall === null) {
+      totalSqlScanBudget -= Math.min(code.length - i, 512);
+      continue;
+    }
     result += code.slice(lastCopied, healedCall.openParenIdx + 1) + healedCall.sqlLiteral;
     lastCopied = healedCall.closeParenIdx;
     SQL_HEAL_JUMP_RE.lastIndex = healedCall.closeParenIdx;

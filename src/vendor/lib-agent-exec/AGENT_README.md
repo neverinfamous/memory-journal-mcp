@@ -9,17 +9,18 @@ Universal CLI command wrapper and PowerShell proxy executor supporting synchrono
 
 ## Command Modes & Flags
 
-- `--payload <file>` or positional `<payload.json>`: Execute a validated `ExecPayload` JSON file (`type: "command"`, `command`, `args`, optional `cwd`, `target: "host" | "wsl2"`, `wslDistro`, `timeoutMs`, `background`, `stdoutFile`, `stderrFile`, `stdinData`, `keepPayload`, webhook flags).
-- `wsl2 <subcommand> [...]`: Direct WSL2 bridge subcommands (`distro`, `eval`, `exec`, `doctor`, `exec-windows`, etc.). Inline script evaluation inside WSL2 passes through path-translation and inline-script healers.
+- `--payload <file>` or positional `<payload.json>`: Execute a validated `ExecPayload` JSON file (`type: "command" | "script" | "eval"`, optional `cwd`, `target: "windows" | "wsl2"`, `timeoutMs`, `stallTimeoutMs`, `stdoutFile`, `stderrFile`, `stdin`, `keepPayload`, `bypassInterceptors`, webhook flags).
+- `wsl2 <subcommand> [...]`: Direct WSL2 execution payloads use `"target": "wsl2"`. Inline script evaluation inside WSL2 passes through path-translation and inline-script healers.
 - `-h` / `--help`: Display CLI help and usage notes.
 
 ## Environment Overrides
 
 - `AGENT_EXEC_GIT_HISTORY_SCRIPT`: Override discovery of `get-git-history-json.ts` when rewriting git inspection commands (`git status|log|diff|show|shortlog`).
 - `AGENT_EXEC_COMMIT_SCRIPT`: Override discovery of `commit.ts` when rewriting guarded commit commands.
-- `AGENT_EXEC_ISSUES_LOG`: Override destination path for `agent-exec-issues.jsonl` autonomous-healing diagnostics (defaults to `<packageRoot>/logs/agent-exec-issues.jsonl` in standalone repos, or `<repoRoot>/.agents/agent-exec-issues.jsonl` inside ecosystem repos; suppressed when `NODE_ENV=test`, `BUN_ENV=test`, or `AGENT_EXEC_SILENT=1`).
-- `AGENT_EXEC_ENV_FILE` / `DD_API_KEY`: Override Datadog telemetry secret lookup.
-- `AGENT_EXEC_BYPASS`: Bypass proxy wrapping when set to `1` in PowerShell proxy functions.
+- `AGENT_EXEC_ISSUES_LOG`: Override destination path for `agent-exec-issues.jsonl` autonomous-healing diagnostics (defaults to `<packageRoot>/logs/agent-exec-issues.jsonl`; suppressed when `NODE_ENV=test`, `BUN_ENV=test`, or `AGENT_EXEC_SILENT=1`).
+- `AGENT_EXEC_ENV_FILE` / `DD_API_KEY`: Override Datadog telemetry secret lookup (never read from untrusted `cwd`).
+- `AGENT_EXEC_ALLOW_BYPASS`: Set to `1` in trusted environments to permit external `bypassInterceptors: true` payloads; otherwise ignored (operator `--plugin` interceptors always run).
+- PowerShell proxy bypass: Use `--agent-bypass`, `native <cmd>`, or `Disable-AgentExec` / `Enable-AgentExec` (`$global:AgentExecBypass`) in `proxy/agent-exec-proxy.ps1`.
 
 ## Exit Code Contract
 

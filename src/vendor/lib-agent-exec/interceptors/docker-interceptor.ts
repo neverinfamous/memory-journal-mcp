@@ -1,63 +1,30 @@
 // @ts-nocheck
 import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
 import {
-  DOCKER_GLOBAL_VALUE_FLAGS,
+  COMPOSE_GLOBAL_VALUE_FLAGS,
+  DOCKER_CMD_SET,
+  DOCKER_COMPOSE_CMD_SET,
+  EMPTY_DOCKER_FLAG_SET,
+  KUBECTL_INTERACTIVE_SUBCMDS,
+  PRUNE_CATEGORY_SET,
   applyDockerWslRoutingAndTimeouts,
+  extractKubectlContainerTarget,
+  extractKubectlSubcommand,
+  guardShellBodyDockerSubcmds,
   handleKubectlInterception,
+  hasDockerStartInteractiveFlag,
+  inspectLeadingDockerHelpAndFirstSub,
   splitDockerMultiTargets,
+  walkSubcommands,
 } from './docker-lifecycle-guards.js';
-import { DOCKER_VALUE_FLAG_SET, absorbsNextDockerShortValue, guardDockerTtyAndRepl } from './docker-tty-repl-guard.js';
+import { extractDockerRunExecCommand, guardContainerCommandTarget, guardDockerTtyAndRepl } from './docker-tty-repl-guard.js';
+import { normalizePosixParamExpansions } from './repl-runtime-parsers.js';
+import { BODY_PM_WRAPPERS, findUnwrappedBodyCmdIndex, normalizeShellCmdToken, splitUnquotedShellSegments, tokenizeShellSegment, unwrapBodyPmWrapperTokens } from './repl-tui-constants.js';
 import { type ExecutionContext } from './types.js';
 
-const DOCKER_CMD_SET: ReadonlySet<string> = new Set(['docker', 'docker.exe', 'docker.bat']);
-const DOCKER_COMPOSE_CMD_SET: ReadonlySet<string> = new Set(['docker-compose', 'docker-compose.exe', 'docker-compose.bat']);
 const KUBECTL_CMD_SET: ReadonlySet<string> = new Set(['kubectl', 'kubectl.exe']);
-const COMPOSE_GLOBAL_VALUE_FLAGS = new Set(['-f', '--file', '-p', '--project-name', '--profile', '--env-file', '--project-directory', '--progress', '--ansi']);
-const PRUNE_CATEGORY_SET: ReadonlySet<string> = new Set(['system', 'image', 'volume', 'network', 'container', 'builder']);
 const MULTI_TARGET_SUBCMD_SET: ReadonlySet<string> = new Set(['inspect', 'stop', 'start', 'restart', 'rm', 'rmi', 'kill', 'pause', 'unpause']);
 const BUILDX_VALUE_FLAG_SET: ReadonlySet<string> = new Set(['--builder']);
-const EMPTY_DOCKER_FLAG_SET: ReadonlySet<string> = new Set();
-
-function inspectLeadingDockerHelpAndFirstSub(
-  args: readonly string[],
-  isComposeCmd: boolean,
-): { isHelp: boolean; firstSub: string | undefined; firstIdx: number } {
-  let firstSub: string | undefined;
-  let firstIdx = -1;
-  let inRunOrExec = false;
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === undefined || a === '--') break;
-    if (a === '--help' || (firstSub === undefined && a === '-h')) return { isHelp: true, firstSub, firstIdx };
-    const activeFlags = inRunOrExec
-      ? DOCKER_VALUE_FLAG_SET
-      : ((isComposeCmd || firstSub === 'compose') ? COMPOSE_GLOBAL_VALUE_FLAGS : DOCKER_GLOBAL_VALUE_FLAGS);
-    if (activeFlags.has(a) || (inRunOrExec && absorbsNextDockerShortValue(a))) { i++; continue; }
-    if (a.startsWith('-')) continue;
-    if (inRunOrExec) return { isHelp: false, firstSub, firstIdx };
-    if (firstSub === undefined) {
-      firstSub = a;
-      firstIdx = i;
-      if (a === 'run' || a === 'exec') inRunOrExec = true;
-      continue;
-    }
-    if ((firstSub === 'container' || firstSub === 'compose') && (a === 'run' || a === 'exec')) {
-      inRunOrExec = true;
-    }
-  }
-  return { isHelp: false, firstSub, firstIdx };
-}
-
-function walkSubcommands(args: readonly string[], startIdx: number, valueFlags: ReadonlySet<string>): { sub: string | undefined; idx: number } {
-  for (let i = startIdx; i < args.length; i++) {
-    const a = args[i];
-    if (a === undefined || a === '--') break;
-    if (valueFlags.has(a)) { i++; continue; }
-    if (a.startsWith('-')) continue;
-    return { sub: a, idx: i };
-  }
-  return { sub: undefined, idx: -1 };
-}
 
 function findComposeProgressSpan(scanSlice: readonly string[]): { idx: number; count: number } | null {
   for (let i = 0; i < scanSlice.length; i++) {
@@ -94,9 +61,6 @@ const SHORT_FOLLOW_CLUSTER_RE = /^-[a-zA-Z]*f[a-zA-Z]*$/;
 const SHORT_FOLLOW_EQ_RE = /^(-[a-zA-Z]+)f=(.*)$/;
 const FALSY_BOOL_VAL_RE = /^(?:false|0)$/i;
 const SHORT_N_DIGITS_RE = /^-n\d+$/;
-const SHORT_FLAGS_EQ_RE = /^-[a-zA-Z]+=/;
-const SHORT_IA_BEFORE_EQ_RE = /[ia]/;
-const SHORT_IA_CLUSTER_RE = /^-[a-zA-Z]*[ia][a-zA-Z]*$/;
 const WATCH_CLUSTER_RE = /^-[dVw]*w[dVw]*$/;
 const WATCH_CLUSTER_EQ_RE = /^(-[dVw]+)w=(.*)$/;
 const SHORT_W_EQ_FALSY_RE = /^-w=(?:false|0)$/i;
@@ -157,30 +121,6 @@ function handleDockerLogsCmd(cmdBasename: string, args: string[], ctx: Execution
     if (ctx.payload.type === 'command') ctx.payload.args = args;
     console.error(`\n   🛠️ AUTONOMOUS HEALING: '${cmdBasename} logs' called without a limit. Automatically appending '--tail 1000' to prevent output from exceeding maxBuffer... (Frictionless Recovery)\x1b[0m`);
   }
-}
-
-function hasDockerStartInteractiveFlag(args: readonly string[], startSubIdx = -1): boolean {
-  const startIdx = startSubIdx >= 0 ? startSubIdx : args.indexOf('start');
-  const start = startIdx !== -1 ? startIdx + 1 : 0;
-  for (let i = start; i < args.length; i++) {
-    const a = args[i];
-    if (a === undefined || a === '--') break;
-    if (a === '--detach-keys' || a === '--checkpoint' || a === '--checkpoint-dir') { i++; continue; }
-    const low = a.toLowerCase();
-    const eqIdx = !a.startsWith('--') && SHORT_FLAGS_EQ_RE.test(a) ? a.indexOf('=') : -1;
-    const shortEqActive = eqIdx !== -1 && (SHORT_IA_BEFORE_EQ_RE.test(a.slice(1, eqIdx - 1)) || ((a[eqIdx - 1] === 'i' || a[eqIdx - 1] === 'a') && !FALSY_BOOL_VAL_RE.test(a.slice(eqIdx + 1))));
-    if (
-      a === '--interactive' ||
-      a === '--attach' ||
-      (low.startsWith('--attach=') && low !== '--attach=false' && low !== '--attach=0') ||
-      (low.startsWith('--interactive=') && low !== '--interactive=false' && low !== '--interactive=0') ||
-      (!a.startsWith('--') && SHORT_IA_CLUSTER_RE.test(a)) ||
-      shortEqActive
-    ) {
-      return true;
-    }
-  }
-  return false;
 }
 
 function stripWatchFromComposeUpArgs(args: string[], composeSubIdx: number, endIdx: number): boolean {
@@ -405,7 +345,9 @@ export function dockerInterceptor(ctx: ExecutionContext): void {
   }
 
   const isDockerScout = isDockerCmd && subCmd === 'scout';
-  applyDockerWslRoutingAndTimeouts(ctx, isDockerBuild, isDockerScout);
+  if (!lowerCmd.startsWith('podman')) {
+    applyDockerWslRoutingAndTimeouts(ctx, isDockerBuild, isDockerScout);
+  }
 
   const isComposeOrPlugin = isComposePlugin || isComposeCmd;
   const resolvedLogsIdx = isComposeOrPlugin
@@ -426,14 +368,106 @@ export function dockerInterceptor(ctx: ExecutionContext): void {
   const isContainerExec = (isDockerCmd && !isComposePlugin && (subCmd === 'run' || subCmd === 'exec' || (subCmd === 'container' && (containerSubCmd === 'run' || containerSubCmd === 'exec')))) ||
     (isComposeOrPlugin && (composeSubCmd === 'run' || composeSubCmd === 'exec'));
   if (isContainerExec) {
-    const runExecIdx = isComposeOrPlugin
-      ? composeInfo.idx
-      : (subCmd === 'container' ? secondInfo.idx : firstInfo.idx);
-    guardDockerTtyAndRepl(
-      ctx,
-      isComposeOrPlugin && composeSubCmd === 'exec',
-      isComposeOrPlugin && composeSubCmd === 'run',
-      runExecIdx >= 0 ? runExecIdx : undefined,
-    );
+    const runExecIdx = isComposeOrPlugin ? composeInfo.idx : (subCmd === 'container' ? secondInfo.idx : firstInfo.idx);
+    guardDockerTtyAndRepl(ctx, isComposeOrPlugin && composeSubCmd === 'exec', isComposeOrPlugin && composeSubCmd === 'run', runExecIdx >= 0 ? runExecIdx : undefined);
+  }
+}
+
+const BODY_CONTAINER_FAST_RE = /\b(?:docker|docker-compose|podman|podman-compose|kubectl)\b/i;
+const BODY_CONTAINER_OBFUSCATED_RE = /['"\\]/;
+const DOCKER_LOGS_VALUE_FLAGS: ReadonlySet<string> = new Set(['-n', '--tail', '--since', '--until']);
+const KUBECTL_LOGS_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '-c', '--container', '-l', '--selector', '-n', '--namespace', '--context', '--kubeconfig',
+  '--tail', '--since', '--since-time', '--limit-bytes', '--max-log-requests', '--pod-running-timeout',
+]);
+
+function hasContainerLogsFollowFlag(args: readonly string[], valueFlags: ReadonlySet<string>): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined || a === '--') break;
+    if (valueFlags.has(a)) { i++; continue; }
+    if (a === '-f' || a === '--follow') return true;
+    if (a.startsWith('--follow=')) {
+      const v = a.slice('--follow='.length).toLowerCase();
+      return v !== 'false' && v !== '0' && v !== 'no' && v !== 'off';
+    }
+    if (!a.startsWith('--') && a.startsWith('-') && a.slice(1).includes('f')) return true;
+  }
+  return false;
+}
+
+function guardSingleContainerSegment(tokens: readonly string[], hasStdin: boolean, onContainerInnerBody?: (base: string, args: readonly string[]) => void): void {
+  const cmdIdx = findUnwrappedBodyCmdIndex(tokens);
+  if (cmdIdx >= tokens.length) return;
+  let effectiveTokens: readonly string[] = tokens.slice(cmdIdx);
+  const firstBase = normalizeShellCmdToken(effectiveTokens[0] ?? '').replace(/^.*[/\\]/, '').toLowerCase().replace(/\.(?:exe|cmd|bat)$/, '');
+  if (BODY_PM_WRAPPERS.has(firstBase)) {
+    const pm = unwrapBodyPmWrapperTokens(effectiveTokens);
+    if (pm === null) return;
+    const postTokens = [pm.base, ...pm.args];
+    effectiveTokens = postTokens.slice(findUnwrappedBodyCmdIndex(postTokens));
+    if (effectiveTokens.length === 0) return;
+  }
+  const base = normalizeShellCmdToken(effectiveTokens[0] ?? '').replace(/^.*[/\\]/, '').toLowerCase().replace(/\.(?:exe|cmd|bat)$/, '');
+  const segArgs = effectiveTokens.slice(1);
+  if (base === 'kubectl') {
+    const sub = extractKubectlSubcommand(segArgs);
+    if (sub === undefined) return;
+    if (KUBECTL_INTERACTIVE_SUBCMDS.has(sub.subCmd) || (sub.subCmd === 'logs' && hasContainerLogsFollowFlag(segArgs.slice(sub.idx + 1), KUBECTL_LOGS_VALUE_FLAGS))) {
+      console.error(`\n   💡 AGENT HINT: 'kubectl ${sub.subCmd}' is interactive or streams indefinitely. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
+      process.exit(1);
+    }
+    if (sub.subCmd === 'exec' || sub.subCmd === 'run') {
+      const tgt = extractKubectlContainerTarget(segArgs);
+      if (tgt !== null) guardContainerCommandTarget(tgt.containerCmd, tgt.containerCmdArgs, hasStdin, `kubectl ${sub.subCmd}`);
+      onContainerInnerBody?.('kubectl', segArgs);
+    }
+    return;
+  }
+  if (!DOCKER_CMD_SET.has(base) && !DOCKER_COMPOSE_CMD_SET.has(base)) return;
+  const isComposeCmd = DOCKER_COMPOSE_CMD_SET.has(base);
+  const { isHelp, firstSub, firstIdx } = inspectLeadingDockerHelpAndFirstSub(segArgs, isComposeCmd);
+  if (isHelp || firstSub === undefined) return;
+  const isComposePlugin = !isComposeCmd && firstSub === 'compose';
+  const composeSub = isComposePlugin ? walkSubcommands(segArgs, firstIdx + 1, COMPOSE_GLOBAL_VALUE_FLAGS) : (isComposeCmd ? { sub: firstSub, idx: firstIdx } : { sub: undefined, idx: -1 });
+  const containerSub = firstSub === 'container' || firstSub === 'system' ? walkSubcommands(segArgs, firstIdx + 1, EMPTY_DOCKER_FLAG_SET) : undefined;
+  const effSub = isComposePlugin || isComposeCmd ? composeSub.sub : (containerSub?.sub ?? firstSub);
+  const logsSubIdx = isComposePlugin || isComposeCmd ? composeSub.idx : (containerSub?.idx ?? firstIdx);
+  if (effSub === 'attach' || effSub === 'events' || effSub === 'wait' || ((isComposeCmd || isComposePlugin) && effSub === 'watch') || (effSub === 'stats' && !segArgs.includes('--no-stream')) || (effSub === 'logs' && hasContainerLogsFollowFlag(segArgs.slice(logsSubIdx + 1), DOCKER_LOGS_VALUE_FLAGS))) {
+    console.error(`\n   💡 AGENT HINT: '${base} ${effSub}' blocks or streams indefinitely. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
+    process.exit(1);
+  }
+  guardShellBodyDockerSubcmds(base, segArgs, firstSub, firstIdx, isComposeCmd, isComposePlugin, composeSub, effSub, hasStdin);
+  if (effSub === 'run' || effSub === 'exec') {
+    const parsed = extractDockerRunExecCommand(segArgs, logsSubIdx >= 0 ? logsSubIdx : undefined);
+    if (parsed !== null) guardContainerCommandTarget(parsed.containerCmd, parsed.containerCmdArgs, hasStdin, `${base} ...`);
+    onContainerInnerBody?.(base, segArgs);
+  }
+}
+
+export function guardContainerCommandsInShellBody(
+  rawBody: string,
+  spans: readonly { start: number; end: number }[],
+  hasStdin: boolean,
+  onContainerInnerBody?: (base: string, args: readonly string[]) => void,
+): void {
+  if (!BODY_CONTAINER_FAST_RE.test(rawBody) && !BODY_CONTAINER_OBFUSCATED_RE.test(rawBody)) return;
+  let scanText = rawBody;
+  if (spans.length > 0) {
+    let parts: string[] | null = null, last = 0;
+    for (const s of spans) {
+      if (rawBody[s.start] !== '#') continue;
+      parts ??= [];
+      parts.push(rawBody.slice(last, s.start), ' ');
+      last = s.end;
+    }
+    if (parts !== null) { parts.push(rawBody.slice(last)); scanText = parts.join(''); }
+  }
+  const normalizedScan = normalizePosixParamExpansions(scanText);
+  if (!BODY_CONTAINER_FAST_RE.test(normalizedScan) && !BODY_CONTAINER_OBFUSCATED_RE.test(normalizedScan)) return;
+  for (const seg of splitUnquotedShellSegments(normalizedScan)) {
+    if (!BODY_CONTAINER_FAST_RE.test(seg) && !BODY_CONTAINER_OBFUSCATED_RE.test(seg)) continue;
+    const tokens = tokenizeShellSegment(seg);
+    if (tokens.length > 0) guardSingleContainerSegment(tokens, hasStdin, onContainerInnerBody);
   }
 }

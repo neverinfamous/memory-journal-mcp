@@ -4,6 +4,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+function isSafeLocalInlineCwd(dir) {
+  if (typeof dir !== 'string' || dir.length === 0 || dir.length > 1024) return false;
+  if (/^[/\\]{2}/.test(dir)) return false;
+  if (!path.isAbsolute(dir)) return false;
+  const checkPart = /^[a-zA-Z]:[/\\]/.test(dir) ? dir.slice(2) : dir;
+  if (checkPart.includes(':')) return false;
+  const st = fs.lstatSync(dir, { throwIfNoEntry: false });
+  return st !== undefined && !st.isSymbolicLink() && st.isDirectory();
+}
+
 function buildTmpPrefixes() {
   const raw = os.tmpdir();
   const candidates = [raw];
@@ -19,10 +29,12 @@ function buildTmpPrefixes() {
 
 // [INTENT]: Anchors ESM and CJS module resolution to the caller's working directory when inline/eval or isolated scratch scripts execute outside the repo.
 const inlineCwd = process.env.AGENT_EXEC_INLINE_CWD;
-if (typeof module.registerHooks === 'function' && typeof inlineCwd === 'string' && inlineCwd.length > 0) {
+if (typeof module.registerHooks === 'function' && isSafeLocalInlineCwd(inlineCwd)) {
   const cwdParentUrl = pathToFileURL(path.join(inlineCwd, '__agent_inline__.mjs')).href;
   const tmpPrefixes = buildTmpPrefixes();
-  const scratchPattern = /\/\.gemini\/[^/]+\/brain\/[^/]+\/scratch\//i;
+  const geminiRootUrl = pathToFileURL(path.join(os.homedir(), '.gemini')).href.replace(/\/+$/, '').toLowerCase();
+  const escapedGeminiRoot = geminiRootUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const scratchPattern = new RegExp(`^${escapedGeminiRoot}/[^/]+/brain/[^/]+/scratch/`, 'i');
 
   module.registerHooks({
     resolve(specifier, context, nextResolve) {

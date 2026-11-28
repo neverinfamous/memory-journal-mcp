@@ -50,7 +50,10 @@ const VALUE_TAKING_FLAGS: Record<string, ReadonlySet<string>> = {
   prettier: new Set(['-c', '--config', '--ignore-path', '--parser']),
   sed: new Set(['-e', '--expression', '-f', '--file', '-i', '--in-place']),
   awk: new Set(['-F', '--field-separator', '-v', '--assign', '-f', '--file']),
-  find: new Set(['-maxdepth', '-mindepth', '-name', '-iname', '-path', '-ipath', '-regex', '-iregex', '-type', '-size', '-mtime']),
+  find: new Set([
+    '-maxdepth', '-mindepth', '-name', '-iname', '-path', '-ipath', '-regex', '-iregex', '-type', '-size', '-mtime',
+    '-newer', '-anewer', '-cnewer', '-printf', '-fprintf', '-fprint', '-fprint0', '-fls', '-user', '-group', '-perm', '-links', '-inum', '-samefile',
+  ]),
   cat: new Set<string>(),
   wc: new Set<string>(),
   ls: new Set(['-w', '--width', '--tabsize', '-T', '--time', '--time-style', '--sort', '--color', '--format', '--indicator-style', '--quoting-style', '-I', '--ignore', '--hide']),
@@ -178,6 +181,14 @@ export function skipFlagValues(base: string, args: string[], skip: Set<number>):
     const flag = args[index];
     if (flag === '--') break;
     if (flag === undefined || !flag.startsWith('-')) continue;
+    if (toolKey === 'find' && (flag === '-exec' || flag === '-execdir' || flag === '-ok' || flag === '-okdir')) {
+      let endIdx = index + 1;
+      while (endIdx < args.length && args[endIdx] !== ';' && args[endIdx] !== '+') endIdx += 1;
+      const limit = endIdx < args.length ? endIdx : args.length - 1;
+      addSkipRange(skip, index + 1, limit + 1);
+      index = limit;
+      continue;
+    }
     if (inspectCombinedShortFlag(toolKey, flag, valueFlags).takesSeparateValue || (toolKey === 'dir' && DIR_LOWER_VALUE_FLAGS.has(flag.toLowerCase()))) {
       skip.add(index + 1);
       index += 1;

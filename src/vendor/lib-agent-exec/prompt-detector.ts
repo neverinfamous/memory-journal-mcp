@@ -121,7 +121,8 @@ function extractLastThreeNonEmptyLines(clean: string): string {
 const INQUIRER_Q_RE = /(?:^|\n)[ \t]*\?[ \t]/;
 
 export function checkPrompt(tail: string): boolean {
-  const clean = tail.includes('\u001b') || tail.includes('\u009b') ? stripVTControlCharacters(tail) : tail;
+  const boundedTail = tail.length > 2048 ? tail.slice(-2048) : tail;
+  const clean = boundedTail.includes('\u001b') || boundedTail.includes('\u009b') ? stripVTControlCharacters(boundedTail) : boundedTail;
   const lower = extractLastThreeNonEmptyLines(clean).toLowerCase();
 
   if (!PROMPT_PREFILTER_SYMBOLS_RE.test(lower) && !PROMPT_PREFILTER_WORDS_RE.test(lower)) {

@@ -1,18 +1,18 @@
 // @ts-nocheck
 import { ProcessController } from './process-controller.js';
-import { isPidAlive } from './process-manager.js';
+import { findWslEnvUuidArg, isPidAlive, isWslManagementCommand } from './process-manager.js';
 import { convertToWindowsPath } from './command-utils.js';
 import { resolvePackageProjectDir } from './interceptors/package-manager-js-rewrites.js';
 import { acquireValidationLock, classifyValidationCommand } from './validation-lock.js';
+import { ensureSafeTempDir, getScopedTempDirPath, readSmallNoFollowFile } from './path-safety.js';
 import { type ExecPayload } from './schema.js';
 import { runAsyncUntil } from './utils.js';
 
 import fs from 'node:fs';
-import os from 'node:os';
 import crypto from 'node:crypto';
 import path from 'node:path';
 
-const WSL_LOCK_DIR = path.join(os.tmpdir(), 'agent-exec-wsl-lock');
+const WSL_LOCK_DIR = getScopedTempDirPath('agent-exec-wsl-lock');
 
 function parsePositiveSafeInt(raw: string): number | null {
   const trimmed = raw.trim();
@@ -29,7 +29,7 @@ function errorCodeOf(err: unknown): string | undefined {
 
 function pruneExpiredMutexDir(mutexPath: string): void {
   try {
-    const st = fs.statSync(mutexPath, { throwIfNoEntry: false });
+    const st = fs.lstatSync(mutexPath, { throwIfNoEntry: false });
     if (st !== undefined && Date.now() - st.mtimeMs > 15000) {
       fs.rmdirSync(mutexPath);
     }
@@ -81,13 +81,18 @@ function parseLockFileTimestampMs(fileName: string): number | null {
 }
 
 function isLockFileStale(lPath: string, fileName: string, nowMs: number): boolean {
-  const content = fs.readFileSync(lPath, 'utf8').trim();
+  const rawContent = readSmallNoFollowFile(lPath, 4096);
+  if (rawContent === null) {
+    const lst = fs.lstatSync(lPath, { throwIfNoEntry: false });
+    return lst === undefined || lst.isSymbolicLink();
+  }
+  const content = rawContent.trim();
   const lockPid = parsePositiveSafeInt(content);
   if (lockPid !== null && !isPidAlive(lockPid)) {
     return true;
   }
   const nameTs = parseLockFileTimestampMs(fileName);
-  const createdMs = nameTs ?? fs.statSync(lPath, { throwIfNoEntry: false })?.mtimeMs;
+  const createdMs = nameTs ?? fs.lstatSync(lPath, { throwIfNoEntry: false })?.mtimeMs;
   if (createdMs === undefined) return true;
   const ageMs = nowMs - createdMs;
   if (lockPid !== null) {
@@ -120,7 +125,7 @@ function countActiveAndPruneStaleLocks(): number {
 
 export async function acquireWslLock(maxConcurrent = 4, timeoutMs = 30000, isJson = false): Promise<string> {
   try {
-    fs.mkdirSync(WSL_LOCK_DIR, { recursive: true, mode: 0o700 });
+    ensureSafeTempDir(WSL_LOCK_DIR);
   } catch (err: unknown) {
     if (!isJson) console.error(`⚠️ WSL lock dir creation failed: ${err instanceof Error ? err.message : String(err)}`);
     return '';
@@ -137,7 +142,7 @@ export async function acquireWslLock(maxConcurrent = 4, timeoutMs = 30000, isJso
     try {
       const activeLockCount = countActiveAndPruneStaleLocks();
       if (activeLockCount < maxConcurrent) {
-        fs.writeFileSync(lockFile, process.pid.toString(), { encoding: 'utf8', mode: 0o600 });
+        fs.writeFileSync(lockFile, process.pid.toString(), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
         return { done: true, value: lockFile };
       }
     } catch (err: unknown) {
@@ -256,7 +261,8 @@ async function acquireExecutionLocks(
     if (handle !== null) addCleanup(handle.release);
   }
 
-  if (payload.target === 'wsl2') {
+  const isWslExec = payload.target === 'wsl2' || (path.basename(cmd).toLowerCase().replace(/\.exe$/, '') === 'wsl' && !isWslManagementCommand(args));
+  if (isWslExec) {
     const parsedConcurrency = parsePositiveSafeInt(process.env['AGENT_WSL_CONCURRENCY'] ?? '');
     const maxConcurrency = parsedConcurrency ?? 4;
     const baseWaitTimeout = effectiveTimeoutMs ?? payload.timeoutMs;
@@ -282,8 +288,9 @@ export async function executeCommand(
   tempScriptPath?: string | null,
   isJson: boolean = false
 ): Promise<void> {
-  if (payload.target === 'wsl2') {
-    const hasUuid = args.some(a => typeof a === 'string' && a.startsWith('AGENT_EXEC_WSL_UUID='));
+  const isWslExec = payload.target === 'wsl2' || (path.basename(cmd).toLowerCase().replace(/\.exe$/, '') === 'wsl' && !isWslManagementCommand(args));
+  if (isWslExec) {
+    const hasUuid = findWslEnvUuidArg(args) !== undefined;
     if (!hasUuid) {
       if (isJson) {
         console.log(JSON.stringify({ status: "error", message: `Execution Error: Target is 'wsl2', but AGENT_EXEC_WSL_UUID was not found in the execution arguments. You MUST route WSL2 execution through 'buildCommand' to prevent zombie processes.` }));

@@ -1,8 +1,10 @@
 // @ts-nocheck
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readCachedPkgScripts } from './command-env-utils.js';
+import { hasUnsafeWin32PathSyntax } from './path-safety.js';
 
 const AGENT_SCRIPT_REF_RE = /^(?:(?:\.[\\/])?\.agents|.*[\\/]\.agents)[\\/]scripts[\\/]([a-zA-Z0-9_.-]+\.(?:ts|js|mjs))$/;
 const TSX_COMMIT_SCRIPT_RE = /^(?:pnpm(?:\s+exec)?\s+|bun(?:x)?\s+|npx\s+|node\s+\S*?)?\b(?:tsx|cli\.mjs)\s+['"]?(?:\.[\\/])?scripts[\\/]commit\.ts['"]?\s*$/i;
@@ -51,6 +53,7 @@ function resolveBundledOrEnvScript(scriptName: string): string | null {
     if (
       envVal !== undefined &&
       envVal.length > 0 &&
+      !hasUnsafeWin32PathSyntax(envVal) &&
       (envVal.endsWith('.ts') || envVal.endsWith('.js')) &&
       isNonSymlinkDir(path.dirname(envVal)) &&
       isRegularNonSymlinkFile(envVal)
@@ -89,65 +92,70 @@ function resolveBundledOrEnvScript(scriptName: string): string | null {
     return ok;
   };
   for (const bundledCandidate of bundledCandidates) {
-    if (checkNonSymlinkDir(path.dirname(bundledCandidate)) && isRegularNonSymlinkFile(bundledCandidate)) {
-      return bundledCandidate;
+    const scriptsDir = path.dirname(bundledCandidate);
+    const agentsDir = path.dirname(scriptsDir);
+    if (
+      checkNonSymlinkDir(agentsDir) &&
+      checkNonSymlinkDir(scriptsDir) &&
+      isRegularNonSymlinkFile(bundledCandidate)
+    ) {
+      const realScriptsDir = tryRealpathNative(scriptsDir);
+      if (realScriptsDir !== null && isContainedInRealRoot(bundledCandidate, realScriptsDir)) {
+        return bundledCandidate;
+      }
     }
   }
-  for (const parentRoot of [path.resolve(thisDir, '..', '..'), path.resolve(thisDir, '..')]) {
-    try {
-      for (const entry of fs.readdirSync(parentRoot, { withFileTypes: true })) {
-        if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
-        const siblingCandidate = path.join(parentRoot, entry.name, '.agents', 'scripts', scriptName);
-        if (checkNonSymlinkDir(path.dirname(siblingCandidate)) && isRegularNonSymlinkFile(siblingCandidate)) {
-          return siblingCandidate;
-        }
-      }
-    } catch { /* ignore unreadable parent dir */ }
+  return null;
+}
+
+function isBoundaryStopDir(dir: string): boolean {
+  const resolved = path.resolve(dir);
+  const tmpRoot = path.resolve(os.tmpdir());
+  const homeRoot = path.resolve(os.homedir());
+  const realDir = tryRealpathNative(resolved) ?? resolved;
+  const realTmp = tryRealpathNative(tmpRoot) ?? tmpRoot;
+  const realHome = tryRealpathNative(homeRoot) ?? homeRoot;
+  if (process.platform === 'win32') {
+    const low = resolved.toLowerCase();
+    const realLow = realDir.toLowerCase();
+    return low === tmpRoot.toLowerCase() || low === homeRoot.toLowerCase() ||
+      realLow === realTmp.toLowerCase() || realLow === realHome.toLowerCase();
+  }
+  return resolved === tmpRoot || resolved === homeRoot || realDir === realTmp || realDir === realHome;
+}
+
+function findAncestorAgentScript(projectDir: string, scriptName: string): string | null {
+  if (fs.lstatSync(path.join(projectDir, '.git'), { throwIfNoEntry: false }) !== undefined) return null;
+  let ancestorDir = path.dirname(path.resolve(projectDir));
+  for (let depth = 0; depth < 12; depth++) {
+    if (isBoundaryStopDir(ancestorDir)) break;
+    const parent = path.dirname(ancestorDir);
+    if (parent === ancestorDir) break;
+    const scriptsDir = path.join(ancestorDir, 'scripts');
+    const candidate = path.join(scriptsDir, scriptName);
+    if (isNonSymlinkDir(scriptsDir) && isRegularNonSymlinkFile(candidate)) {
+      const realAncestor = tryRealpathNative(ancestorDir);
+      if (realAncestor !== null && isContainedInRealRoot(candidate, realAncestor)) return candidate;
+    }
+    if (fs.lstatSync(path.join(ancestorDir, '.git'), { throwIfNoEntry: false }) !== undefined) break;
+    ancestorDir = parent;
   }
   return null;
 }
 
 export function resolveAgentScriptFallback(rawArg: string, projectDir: string): string | null {
+  if (hasUnsafeWin32PathSyntax(rawArg) || hasUnsafeWin32PathSyntax(projectDir)) return null;
   const matchResult = rawArg.match(AGENT_SCRIPT_REF_RE);
   if (matchResult === null) return null;
-
-  if (fs.lstatSync(path.resolve(projectDir, rawArg), { throwIfNoEntry: false }) !== undefined) {
-    return null;
-  }
-
+  if (fs.lstatSync(path.resolve(projectDir, rawArg), { throwIfNoEntry: false }) !== undefined) return null;
   const scriptName = matchResult[1];
   if (scriptName === undefined) return null;
-
   const localScriptPath = path.join(projectDir, 'scripts', scriptName);
   const realProjectDir = tryRealpathNative(projectDir);
-  if (
-    isRegularNonSymlinkFile(localScriptPath) &&
-    realProjectDir !== null &&
-    isContainedInRealRoot(localScriptPath, realProjectDir)
-  ) {
+  if (isRegularNonSymlinkFile(localScriptPath) && realProjectDir !== null && isContainedInRealRoot(localScriptPath, realProjectDir)) {
     return `scripts/${scriptName}`;
   }
-
-  if (fs.lstatSync(path.join(projectDir, '.git'), { throwIfNoEntry: false }) === undefined) {
-    let ancestorDir = path.dirname(path.resolve(projectDir));
-    for (let depth = 0; depth < 12; depth++) {
-      const ancestorCandidate = path.join(ancestorDir, 'scripts', scriptName);
-      if (isRegularNonSymlinkFile(ancestorCandidate)) {
-        const realAncestor = tryRealpathNative(ancestorDir);
-        if (realAncestor !== null && isContainedInRealRoot(ancestorCandidate, realAncestor)) {
-          return ancestorCandidate;
-        }
-      }
-      if (fs.lstatSync(path.join(ancestorDir, '.git'), { throwIfNoEntry: false }) !== undefined) {
-        break;
-      }
-      const parent = path.dirname(ancestorDir);
-      if (parent === ancestorDir) break;
-      ancestorDir = parent;
-    }
-  }
-
-  return resolveBundledOrEnvScript(scriptName);
+  return findAncestorAgentScript(projectDir, scriptName) ?? resolveBundledOrEnvScript(scriptName);
 }
 
 function isAbsentOrNonSymlinkDir(dirPath: string): boolean {
@@ -182,7 +190,7 @@ export function resolveFreshCompiledCommitBundle(
   rawScriptArg: string,
   projectDir: string
 ): string | null {
-  if (!/(?:^|[/\\])commit\.ts$/i.test(rawScriptArg)) {
+  if (hasUnsafeWin32PathSyntax(rawScriptArg) || hasUnsafeWin32PathSyntax(projectDir) || !/(?:^|[/\\])commit\.ts$/i.test(rawScriptArg)) {
     return null;
   }
   const absScript = path.resolve(projectDir, rawScriptArg);
@@ -256,6 +264,7 @@ export function resolveFreshCompiledCommitBundle(
 }
 
 function packageUsesTsxCommitScript(projectDir: string): boolean {
+  if (hasUnsafeWin32PathSyntax(projectDir)) return false;
   const pkgPath = path.join(projectDir, 'package.json');
   const st = fs.lstatSync(pkgPath, { throwIfNoEntry: false });
   if (st === undefined || st.isSymbolicLink() || !st.isFile() || st.size > MAX_PACKAGE_JSON_BYTES) {
@@ -354,7 +363,7 @@ export function tryAccelerateCompiledCommitScript(
   target?: string,
   cmdBasename?: string
 ): { compiledPath: string; remainingArgs: string[]; hasDirFlag: boolean } | null {
-  if (target === 'wsl2') return null;
+  if (target === 'wsl2' || hasUnsafeWin32PathSyntax(projectDir)) return null;
   const start = findCommitTargetStart(args);
   if (start === null) return null;
   const firstToken = args[start.idx];
@@ -403,4 +412,34 @@ export function tryAccelerateCompiledCommitScript(
     remainingArgs: appendCwdIfDirFlagStripped(args.slice(tsxIdx + 2), start.hasDirFlag, projectDir),
     hasDirFlag: start.hasDirFlag,
   };
+}
+
+let cachedCanonicalAgentExecPaths: ReadonlySet<string> | undefined;
+
+function getCanonicalAgentExecPaths(): ReadonlySet<string> {
+  if (cachedCanonicalAgentExecPaths !== undefined) return cachedCanonicalAgentExecPaths;
+  const baseDir = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    path.resolve(baseDir, '..', 'bin', 'agent-exec.ts'),
+    path.resolve(baseDir, 'agent-exec.ts'),
+    path.resolve(baseDir, 'agent-exec.js'),
+    path.resolve(baseDir, '..', 'dist', 'agent-exec.js'),
+  ];
+  const resolved = new Set<string>();
+  const isWin = process.platform === 'win32';
+  for (const candidate of candidates) {
+    if (!isRegularNonSymlinkFile(candidate)) continue;
+    const rp = tryRealpathNative(candidate);
+    if (rp !== null) resolved.add(isWin ? rp.toLowerCase() : rp);
+  }
+  cachedCanonicalAgentExecPaths = resolved;
+  return resolved;
+}
+
+export function isCanonicalAgentExecPath(arg: string, cwd: string): boolean {
+  if (hasUnsafeWin32PathSyntax(arg)) return false;
+  const resolved = path.resolve(cwd, arg);
+  if (!isRegularNonSymlinkFile(resolved)) return false;
+  const rp = tryRealpathNative(resolved);
+  return rp !== null && getCanonicalAgentExecPaths().has(process.platform === 'win32' ? rp.toLowerCase() : rp);
 }

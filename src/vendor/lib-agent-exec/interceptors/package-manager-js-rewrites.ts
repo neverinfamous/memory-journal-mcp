@@ -25,6 +25,8 @@ function resolveTargetProjectDir(baseDir: string, nextDir: string): string {
   return path.resolve(baseDir, nextDir);
 }
 
+export const pmExecRewrittenToBunPayloads = new WeakSet<object>();
+
 export function resolvePackageProjectDir(args: readonly string[], defaultDir: string): string {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -200,6 +202,9 @@ export function rewriteJsPackageManager(
     }
   } else if (isBunProject && (isNpm || isYarn || isPnpm)) {
     translateToBunArgs(args, subCmd, firstPosIdx, isNpm, isYarn);
+    if (subCmd === 'exec' || subCmd === 'x' || subCmd === 'dlx') {
+      pmExecRewrittenToBunPayloads.add(ctx.payload);
+    }
     nextCmd = platformPmBinary('bun', ctx.payload.target);
     ctx.cmdBasename = nextCmd;
     if ('command' in ctx.payload) {

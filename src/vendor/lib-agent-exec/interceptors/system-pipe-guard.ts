@@ -147,7 +147,7 @@ function startsWithInlineFlag(arg: string, isShell: boolean, cmdLower: string): 
   if (!isShell) return false;
   const lower = arg.toLowerCase();
   if (cmdLower === 'cmd' || cmdLower === 'cmd.exe') {
-    return (lower.startsWith('/c') || lower.startsWith('/k')) && arg.length > 2;
+    return /^(?:\/(?:[daquse]|f:(?:on|off)|e:(?:on|off)|v:(?:on|off)|t:[0-9a-f]{2}))*\/[crk](?:[:=]?.)+/i.test(lower);
   }
   if (isPwsh) {
     return (lower.startsWith('-c:') && arg.length > 3) || (lower.startsWith('-command:') && arg.length > 9);
@@ -162,7 +162,7 @@ function unquotedContainsOperator(arg: string, isShell: boolean, isPkgMgr: boole
   const trimmed = arg.trim();
   if (EXACT_SHELL_CHAR_SET.has(trimmed) || STANDALONE_REDIR_TOKENS.has(trimmed)) return true;
   if (!/[|><&;]/.test(arg)) return false;
-  const strippedAngle = getUnquoted(arg).replace(/<[^>]+>/g, ''); // codeql[js/incomplete-multi-character-sanitization]
+  const strippedAngle = getUnquoted(arg).replace(/<[^<>]+>/g, ''); // codeql[js/incomplete-multi-character-sanitization]
   return EXACT_SHELL_CHARS.some(op => operatorIsUnsafe(strippedAngle, op, isShell, isPkgMgr));
 }
 

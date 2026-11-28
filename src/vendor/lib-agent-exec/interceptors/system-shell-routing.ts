@@ -7,8 +7,12 @@ import { isJavaScriptOrTypeScriptCode, isPowerShellCode, isPythonCode, isShellCo
 import { buildNonCodeSpans, isIndexInSpans } from '../quote-spans.js';
 
 const NETWORK_ALIAS_SET: ReadonlySet<string> = new Set(['curl', 'wget', 'invoke-webrequest', 'iwr']);
-const SHELL_INTERPRETER_SET: ReadonlySet<string> = new Set(['pwsh', 'pwsh.exe', 'powershell', 'powershell.exe', 'cmd', 'cmd.exe', 'bash', 'bash.exe', 'sh', 'sh.exe']);
+const SHELL_INTERPRETER_SET: ReadonlySet<string> = new Set([
+  'pwsh', 'pwsh.exe', 'powershell', 'powershell.exe', 'cmd', 'cmd.exe',
+  'bash', 'bash.exe', 'sh', 'sh.exe', 'zsh', 'zsh.exe', 'ash', 'ash.exe', 'dash', 'dash.exe',
+]);
 const WINDOWS_INTERPRETER_SET: ReadonlySet<string> = new Set(['pwsh', 'pwsh.exe', 'powershell', 'powershell.exe', 'cmd', 'cmd.exe']);
+const normalizeInterpreterBase = (interp: string): string => path.posix.basename(interp.replace(/\\/g, '/')).toLowerCase();
 const SHELL_SCRIPT_EXT_SET: ReadonlySet<string> = new Set(['.ps1', '.bat', '.cmd', '.sh', '.bash']);
 const FS_SEARCH_ALIAS_SET: ReadonlySet<string> = new Set(['grep', 'grep.exe', 'egrep', 'egrep.exe', 'fgrep', 'fgrep.exe']);
 const FS_LIST_ALIAS_SET: ReadonlySet<string> = new Set(['ls', 'ls.exe', 'dir', 'dir.exe', 'tree', 'tree.com']);
@@ -174,7 +178,7 @@ interface ShellPayloadClassification {
 function classifyShellPayload(payload: ExecPayload): ShellPayloadClassification {
   if (payload.type === 'eval') {
     if (payload.interpreter !== undefined && payload.interpreter.length > 0) {
-      return { isShell: SHELL_INTERPRETER_SET.has(payload.interpreter.toLowerCase()) };
+      return { isShell: SHELL_INTERPRETER_SET.has(normalizeInterpreterBase(payload.interpreter)) };
     }
     const isShellCmd = isCachedShellCommandScript(payload, payload.code);
     if ((!isShellCmd && isCachedJsOrTsCode(payload, payload.code)) || isCachedPythonCode(payload, payload.code)) {
@@ -190,7 +194,7 @@ function classifyShellPayload(payload: ExecPayload): ShellPayloadClassification 
       : { isShell: false };
   }
   if (payload.type === 'script' && typeof payload.scriptPath === 'string') {
-    if (payload.interpreter) return { isShell: SHELL_INTERPRETER_SET.has(payload.interpreter.toLowerCase()) };
+    if (payload.interpreter) return { isShell: SHELL_INTERPRETER_SET.has(normalizeInterpreterBase(payload.interpreter)) };
     return { isShell: SHELL_SCRIPT_EXT_SET.has(path.extname(payload.scriptPath).toLowerCase()) };
   }
   return { isShell: false };
@@ -204,7 +208,7 @@ function routeShellToolAliases(payload: ExecPayload, baseCwd?: string): void {
   // [INTENT]: PowerShell cmdlets stay on Windows pwsh rather than routing to WSL2.
   const isPwsh = classification.precomputedIsPwsh ?? isCachedPowerShellCode(payload, scriptContent);
   if (isPwsh) {
-    const interpLower = payload.interpreter?.toLowerCase();
+    const interpLower = payload.interpreter !== undefined && payload.interpreter.length > 0 ? normalizeInterpreterBase(payload.interpreter) : undefined;
     const shouldSwitchToPwsh = interpLower === undefined || interpLower.length === 0 || interpLower === 'bash' || interpLower === 'sh';
     if (shouldSwitchToPwsh && (payload.type === 'eval' || (interpLower !== undefined && interpLower.length > 0))) {
       payload.interpreter = 'pwsh';
@@ -274,7 +278,7 @@ function switchShellToolTarget(payload: ExecPayload, scriptContent: string, clas
   const detected = classification.precomputedDetectedAlias !== undefined ? classification.precomputedDetectedAlias : detectShellToolAlias(scriptContent);
   if (detected === undefined) return;
   payload.target = 'wsl2';
-  if (!payload.interpreter || WINDOWS_INTERPRETER_SET.has(payload.interpreter.toLowerCase())) {
+  if (!payload.interpreter || WINDOWS_INTERPRETER_SET.has(normalizeInterpreterBase(payload.interpreter))) {
     payload.interpreter = 'bash';
   }
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Shell command/script using '${detected}' detected. Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`);

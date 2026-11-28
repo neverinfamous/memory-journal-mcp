@@ -1,9 +1,9 @@
 // @ts-nocheck
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { convertToWindowsPath, convertToWslPath, getPositionalArgIndices } from '../command-utils.js';
+import { ensureSafeTempDir, getScopedTempDirPath, hasUnsafeWin32PathSyntax, readBoundedNoFollowBuffer } from '../path-safety.js';
 import type { ExecutionContext } from './types.js';
 import { hasJqFromFileFlag, hasJqShortOrLongFlag } from './utils.js';
 
@@ -95,15 +95,17 @@ function stripJqPreambleNoise(raw: string): SanitizedJqText {
     let lowerRaw: string | undefined;
     const missingCloseTags = new Set<string>();
     let tagAttempts = 0;
+    let tagScanProbes = 0;
     let openMatch: RegExpExecArray | null;
     while ((openMatch = OPEN_OUTPUT_TAG_RE.exec(raw)) !== null) {
       const tagName = openMatch[1];
       if (tagName === undefined) continue;
       const lowerTag = tagName.toLowerCase();
       if (missingCloseTags.has(lowerTag)) continue;
+      if (++tagScanProbes > MAX_TAG_CANDIDATE_ATTEMPTS) break;
       const contentStart = openMatch.index + openMatch[0].length;
       let closeIdx = raw.indexOf(`</${tagName}>`, contentStart);
-      if (closeIdx === -1) {
+      if (closeIdx === -1 && tagName !== lowerTag) {
         lowerRaw ??= raw.toLowerCase();
         closeIdx = lowerRaw.indexOf(`</${lowerTag}>`, contentStart);
       }
@@ -139,7 +141,7 @@ function stripJqPreambleNoise(raw: string): SanitizedJqText {
   }
   if (raw.includes('[WARNING:') || raw.includes('<database_output>')) {
     const cleaned = raw
-      .replace(/\[WARNING:[^\]]*\]/gi, '')
+      .replace(/\[WARNING:[^[\]]*\]/gi, '')
       .replace(/<database_output>/gi, '')
       .replace(/<\/database_output>/gi, '')
       .trim();
@@ -218,16 +220,27 @@ export function sanitizeJqInvocation(ctx: ExecutionContext, args: string[]): voi
     if (process.platform === 'win32' && ((fileArg.startsWith('/') && !JQ_MNT_WIN_RE.test(fileArg)) || fileArg.startsWith('~'))) {
       continue;
     }
+    if (hasUnsafeWin32PathSyntax(fileArg)) continue;
     const { isWslPath, resolvedFile } = resolveJqFileArg(fileArg, cwd);
+    if (hasUnsafeWin32PathSyntax(resolvedFile)) continue;
     try {
-      const st = fs.statSync(resolvedFile, { throwIfNoEntry: false });
-      if (st === undefined || !st.isFile() || st.size > 10 * 1024 * 1024) continue;
-      const rawContent = fs.readFileSync(resolvedFile, 'utf8');
+      let rawContent: string;
+      try {
+        rawContent = readBoundedNoFollowBuffer(resolvedFile, 10 * 1024 * 1024).toString('utf8');
+      } catch (readErr: unknown) {
+        const msg = readErr instanceof Error ? readErr.message : String(readErr);
+        const code = readErr !== null && typeof readErr === 'object' && 'code' in readErr ? readErr.code : undefined;
+        if (code === 'ENOENT' || msg.startsWith('Refusing symlink') || msg.startsWith('File exceeds')) continue;
+        throw readErr;
+      }
       const result = stripJqPreambleNoise(rawContent);
       if (result.reason === null || result.cleaned === rawContent) continue;
 
-      const tmpSanitized = path.join(os.tmpdir(), `.agent_sanitized_jq_${crypto.randomUUID()}_${path.basename(resolvedFile)}`);
-      fs.writeFileSync(tmpSanitized, result.cleaned, { encoding: 'utf8', mode: 0o600 });
+      const safeJqDir = getScopedTempDirPath('agent-exec-jq');
+      ensureSafeTempDir(safeJqDir);
+      const safeBase = path.basename(resolvedFile).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) || 'input.json';
+      const tmpSanitized = path.join(safeJqDir, `.agent_sanitized_jq_${crypto.randomUUID()}_${safeBase}`);
+      fs.writeFileSync(tmpSanitized, result.cleaned, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
       registerJqTempFile(tmpSanitized);
 
       const newFileArg = isWslPath ? convertToWslPath(tmpSanitized) : tmpSanitized;

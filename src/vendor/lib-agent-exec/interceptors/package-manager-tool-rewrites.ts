@@ -168,7 +168,8 @@ const DLX_PREFIX_VALUE_FLAGS = new Set([
 function findDlxTargetIndex(args: readonly string[], startIdx: number): number {
   for (let i = startIdx; i < args.length; i++) {
     const a = args[i];
-    if (a === undefined || a === '--') break;
+    if (a === undefined) break;
+    if (a === '--') return i + 1 < args.length ? i + 1 : -1;
     if (DLX_PREFIX_VALUE_FLAGS.has(a)) { i++; continue; }
     if (a.startsWith('-')) continue;
     return i;

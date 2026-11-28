@@ -21,6 +21,7 @@ import {
   healStrippedStringRawLiterals,
 } from './inline-script-healer.js';
 import { healEvalCodePathHallucinations } from './path-eval-healer.js';
+import { ensureSafeTempDir, getScopedTempDirPath, hasUnsafeWin32PathSyntax } from './path-safety.js';
 import { buildNonCodeSpans, findSpanContaining, isIndexInSpans, replaceOutsideQuotes } from './quote-spans.js';
 import type { ExecPayload } from './schema.js';
 import { recordAgentIssue, resolveAgentScriptFallback } from './utils.js';
@@ -38,7 +39,8 @@ const PIPE_DATA_PREV_FLAGS = new Set([
 const PIPE_OPERATOR_ARGS: ReadonlySet<string> = new Set(['&&', '||', '|', '>']);
 
 export function rejectUnsafePosixPipes(payload: ExecPayload, isJson: boolean, exitWithError: (message: string) => never, precomputedCmdBase?: string): void {
-  if (process.platform !== 'win32' || payload.target === 'wsl2' || payload.bypassInterceptors === true) return;
+  const bypassAllowed = payload.bypassInterceptors === true && process.env['AGENT_EXEC_ALLOW_BYPASS'] === '1';
+  if (process.platform !== 'win32' || payload.target === 'wsl2' || bypassAllowed) return;
   const cmdBase = payload.type === 'command' ? (precomputedCmdBase ?? path.basename(payload.command).toLowerCase()) : '';
   if (isCmd(cmdBase)) return;
   const hasPipeCommand = payload.type === 'command' && payload.command.includes(' ') && (
@@ -142,7 +144,7 @@ function formatScriptArgs(localCmd: string, scriptPath: string, rawArgs: readonl
     return ['-ExecutionPolicy', 'Bypass', '-NonInteractive', '-NoProfile', '-File', normalizedScript, ...tail];
   }
   if (isCmd(cmdBase)) {
-    return ['/c', normalizedScript, ...tail];
+    return ['/c', path.win32.normalize(scriptPath), ...tail];
   }
   return [normalizedScript, ...tail];
 }
@@ -170,6 +172,9 @@ export function buildScriptPayload(
   const rawScriptPath = process.platform === 'win32' && /^\/?mnt\/[a-zA-Z](?:\/|$)/i.test(p.scriptPath)
     ? convertToWindowsPath(p.scriptPath)
     : p.scriptPath;
+  if (!isPosixInternalScript && hasUnsafeWin32PathSyntax(rawScriptPath)) {
+    exitWithError(`Invalid scriptPath '${p.scriptPath}': must not use UNC/device prefixes, alternate data streams, or reserved DOS device names.`);
+  }
   let scriptFile = isPosixInternalScript ? p.scriptPath : path.resolve(cwd, rawScriptPath);
   if (!isPosixInternalScript) {
     let st = fs.statSync(scriptFile, { throwIfNoEntry: false });
@@ -198,7 +203,7 @@ export function buildScriptPayload(
     const content = fs.readFileSync(scriptFile, 'utf-8');
     if (content.includes('\r\n')) {
       tempScriptPath = path.join(os.tmpdir(), `agent-exec-wsl-${crypto.randomUUID()}.sh`);
-      fs.writeFileSync(tempScriptPath, content.replace(/\r\n/g, '\n'), { encoding: 'utf-8', mode: 0o600 });
+      fs.writeFileSync(tempScriptPath, content.replace(/\r\n/g, '\n'), { encoding: 'utf-8', flag: 'wx', mode: 0o600 });
       trackTempPayloadScript(tempScriptPath);
       scriptFile = tempScriptPath;
     }
@@ -212,6 +217,8 @@ export function buildScriptPayload(
   }
   return { cmd: localCmd, args: localArgs, tempScriptPath };
 }
+
+const HEREDOC_START_STICKY_RE = /(<<-?)\s*\\?(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/y;
 
 function scanMaskShellHeredocState(
   line: string,
@@ -231,7 +238,8 @@ function scanMaskShellHeredocState(
     if (ch === '#' && (i === 0 || /[\s;(]/.test(line[i - 1] ?? ''))) break;
     if (ch === '"' || ch === "'" || ch === '`') { state.quote = ch; continue; }
     if (ch === '<' && line[i - 1] !== '<' && line[i + 1] === '<' && line[i + 2] !== '<') {
-      const m = /^(<<-?)\s*\\?(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/.exec(line.slice(i));
+      HEREDOC_START_STICKY_RE.lastIndex = i;
+      const m = HEREDOC_START_STICKY_RE.exec(line);
       if (m?.[3] !== undefined) {
         stripTabs = m[1] === '<<-';
         heredocEnd = m[3];
@@ -286,6 +294,8 @@ function rewriteShCommentsOutsideHeredocsAndQuotes(code: string): string {
     includeRegexLiterals: false,
     allowMultilineQuotes: true,
     noSingleQuoteEscape: true,
+    respectOpenQuoteEscapes: true,
+    ansiCSingleQuoteEscapes: true,
   });
   let offset = 0;
   let activeHeredocEnd: string | null = null;
@@ -339,6 +349,8 @@ function rewriteWslEvalPathsAndComments(codeToExecute: string, ext: string, cwd:
     includeSlashComments: !isShOrPy,
     includeRegexLiterals: ext === '.js' || ext === '.ts',
     noSingleQuoteEscape: ext === '.sh',
+    respectOpenQuoteEscapes: ext === '.sh',
+    ansiCSingleQuoteEscapes: ext === '.sh',
   };
   let cachedSpans: ReturnType<typeof buildNonCodeSpans> | null = null;
   const getSpans = (): ReturnType<typeof buildNonCodeSpans> => {
@@ -385,6 +397,7 @@ function prepareEvalCodeContent(
   let codeToExecute = p.templateOverride
     ? (p.templateOverride.includes('{{code}}') ? p.templateOverride.replace('{{code}}', () => p.code) : `${p.templateOverride}\n${p.code}`)
     : p.code;
+  if (p.templateOverride) p.code = codeToExecute;
   const skipValidFileRewrite = p.target !== 'wsl2' && WIN_JS_TS_INTERPRETERS.has(effectiveInterpreter.toLowerCase());
   if (!callerBypassedInterceptors && Boolean(p.templateOverride)) codeToExecute = healEvalCodePathHallucinations(codeToExecute, cwd, p.target, { skipValidFileRewrite, interpreter: effectiveInterpreter });
   if (ext === '.ps1') return `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;\n$OutputEncoding = [System.Text.Encoding]::UTF8;\n$ErrorActionPreference = 'Stop';\n$ProgressPreference = 'SilentlyContinue';\n$ConfirmPreference = 'None';\n${codeToExecute}`;
@@ -405,11 +418,8 @@ function prepareEvalCodeContent(
 
 function writeScratchEvalFile(scriptFilePath: string, scratchDir: string, preparedCode: string, exitWithError: (message: string) => never): void {
   try {
-    try { fs.writeFileSync(scriptFilePath, preparedCode, { encoding: 'utf-8', mode: 0o600 }); } catch (writeErr: unknown) {
-      if ((writeErr !== null && typeof writeErr === 'object' && 'code' in writeErr ? writeErr.code : undefined) !== 'ENOENT') throw writeErr;
-      fs.mkdirSync(scratchDir, { recursive: true, mode: 0o700 });
-      fs.writeFileSync(scriptFilePath, preparedCode, { encoding: 'utf-8', mode: 0o600 });
-    }
+    ensureSafeTempDir(scratchDir);
+    fs.writeFileSync(scriptFilePath, preparedCode, { encoding: 'utf-8', flag: 'wx', mode: 0o600 });
     trackTempPayloadScript(scriptFilePath);
   } catch (err) {
     exitWithError(`Failed to write eval code to temporary file ${scriptFilePath}: ${err instanceof Error ? err.message : String(err)}`);
@@ -419,7 +429,7 @@ function writeScratchEvalFile(scriptFilePath: string, scratchDir: string, prepar
 export function buildEvalPayload(
   p: Extract<ExecPayload, { type: 'eval' }>, cwd: string, envOverrides: Record<string, string>, callerBypassedInterceptors: boolean, exitWithError: (message: string) => never,
 ): BuiltPayloadCommand {
-  const scratchDir = path.join(os.tmpdir(), 'agent-exec-scratch');
+  const scratchDir = getScopedTempDirPath('agent-exec-scratch');
   const { effectiveInterpreter, ext, hasTopLevelReturnHint } = resolveEvalExecutionTarget(p);
   let effectiveEvalCwd = cwd;
   if (p.target !== 'wsl2' && typeof p.cwd === 'string' && p.cwd.trim().length > 0) {

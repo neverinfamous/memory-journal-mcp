@@ -9,7 +9,47 @@ import { createPathProbeCache, logPathHeal, type PathProbeCache } from './path-h
 type HealTarget = 'windows' | 'wsl2';
 type NonCodeSpans = ReturnType<typeof buildNonCodeSpans>;
 
-const TOKEN_RE = /(?:[^\s"'`]+|"[^"]*"|'[^']*'|`[^`]*`)+|\s+/g;
+function findQuotedTokenEnd(input: string, openIdx: number, quote: string): number {
+  let i = openIdx + 1;
+  while (i < input.length) {
+    const inner = input[i];
+    if (inner === '\\' && quote !== "'" && i + 1 < input.length) { i += 2; continue; }
+    if (inner === quote) return i + 1;
+    i++;
+  }
+  return -1;
+}
+
+/**
+ * [INTENT]: Losslessly split unquoted whitespace and quoted tokens so unbalanced quotes abort healing instead of breaking quotes.
+ */
+function tokenizeEvalArgsLossless(input: string): string[] | null {
+  const tokens: string[] = [];
+  let i = 0;
+  const len = input.length;
+  while (i < len) {
+    if (/\s/.test(input[i] ?? '')) {
+      const start = i;
+      while (i < len && /\s/.test(input[i] ?? '')) i++;
+      tokens.push(input.slice(start, i));
+      continue;
+    }
+    const start = i;
+    while (i < len && !/\s/.test(input[i] ?? '')) {
+      const ch = input[i];
+      if (ch === '"' || ch === "'" || ch === '`') {
+        const end = findQuotedTokenEnd(input, i, ch);
+        if (end === -1) return null;
+        i = end;
+        continue;
+      }
+      if (ch === '\\' && i + 1 < len) { i += 2; continue; }
+      i++;
+    }
+    tokens.push(input.slice(start, i));
+  }
+  return tokens;
+}
 const READ_DIR_TOOLS: ReadonlySet<string> = new Set(['ls', 'dir']);
 const MUTATING_FILE_TOOLS: ReadonlySet<string> = new Set(['rm', 'cp', 'mv', 'touch', 'mkdir', 'chmod']);
 const RUNNER_SUBCOMMANDS: ReadonlySet<string> = new Set(['run', 'test', 'exec', 'x', 'dev', 'start', 'build']);
@@ -75,9 +115,17 @@ function healEvalMcpConfig(code: string, deferredLogs?: string[]): string {
   return code.replace(MCP_CONFIG_SLASH_RE, '.gemini/antigravity-ide/mcp_config.json');
 }
 
-function quoteWrap(token: string, healed: string): string {
+const UNSAFE_HEALED_EVAL_META_RE = /[;&|`$<>()\r\n\0]/;
+
+function quoteWrap(token: string, healed: string): string | null {
   const quote = token.startsWith('"') ? '"' : (token.startsWith("'") ? "'" : '');
-  return `${quote}${healed}${quote}`;
+  if (quote.length > 0) {
+    if (healed.includes(quote)) return null;
+    if (quote === '"' && /[$`\\]/.test(healed)) return null;
+    return `${quote}${healed}${quote}`;
+  }
+  if (UNSAFE_HEALED_EVAL_META_RE.test(healed)) return null;
+  return /\s/.test(healed) ? `"${healed.replace(/"/g, '\\"')}"` : healed;
 }
 
 function healFileToolToken(token: string, isDirTool: boolean, isMutatingTool: boolean, cmdWord: string, cwd: string, target: HealTarget | undefined, deferredLogs?: string[], cache?: PathProbeCache): string | null {
@@ -101,6 +149,8 @@ function healFileToolToken(token: string, isDirTool: boolean, isMutatingTool: bo
   const res = healSingleEvalPathResult(trimmed, isDirTool, cwd, target, cache);
   if (res === null || res.healed === unquoted) return null;
   const { healed, normalizedOnly } = res;
+  const wrapped = quoteWrap(token, healed);
+  if (wrapped === null) return null;
   const isBarrel = BARREL_INDEX_RE.test(healed) && !BARREL_INDEX_RE.test(trimmed);
   const hint = normalizedOnly
     ? `Path '${trimmed}' in eval code requires WSL path normalization.`
@@ -111,7 +161,7 @@ function healFileToolToken(token: string, isDirTool: boolean, isMutatingTool: bo
     ? `Normalizing existing path to '${healed}'... (Frictionless Recovery)`
     : `Auto-correcting eval command to '${cmdWord} ... ${healed}'... (Frictionless Recovery)`;
   emitEvalPathHeal(hint, action, deferredLogs);
-  return quoteWrap(token, healed);
+  return wrapped;
 }
 
 const SEARCH_EVAL_VALUE_FLAGS: ReadonlySet<string> = new Set([
@@ -144,7 +194,8 @@ function healInspectionMatch(fullMatch: string, cmdWord: string, restArgs: strin
   const isDirTool = READ_DIR_TOOLS.has(lower);
   const isMutatingTool = MUTATING_FILE_TOOLS.has(lower);
   const valueFlags = Object.hasOwn(FILE_TOOL_VALUE_FLAGS, lower) ? FILE_TOOL_VALUE_FLAGS[lower] : undefined;
-  const tokens = restArgs.match(TOKEN_RE) ?? [];
+  const tokens = tokenizeEvalArgsLossless(restArgs);
+  if (tokens === null) return fullMatch;
   let sawRedirect = false;
   let skipNext = false;
   const modified = healTokensInPlace(tokens, (token) => {
@@ -212,6 +263,8 @@ function healSearchToken(
   if (path.extname(cleanTargetPath).length === 0 && !cleanTargetPath.includes('/') && !cleanTargetPath.includes('\\')) return null;
   const res = healSingleEvalPathResult(token, true, cwd, target, cache);
   if (res === null || res.healed === unquoted) return null;
+  const wrapped = quoteWrap(token, res.healed);
+  if (wrapped === null) return null;
   const hint = res.normalizedOnly
     ? `Search path '${token}' in eval code requires WSL path normalization.`
     : `Search path '${token}' in eval code not found on disk, but found at '${res.healed}'.`;
@@ -219,7 +272,7 @@ function healSearchToken(
     ? `Normalizing search path to '${res.healed}'... (Frictionless Recovery)`
     : `Auto-correcting search path in eval command to '${res.healed}'... (Frictionless Recovery)`;
   emitEvalPathHeal(hint, action, deferredLogs);
-  return quoteWrap(token, res.healed);
+  return wrapped;
 }
 
 function healEvalSearchTools(code: string, cwd: string, target: HealTarget | undefined, getSpans: () => NonCodeSpans, deferredLogs?: string[], cache?: PathProbeCache): string {
@@ -229,7 +282,8 @@ function healEvalSearchTools(code: string, cwd: string, target: HealTarget | und
     spans ??= getSpans();
     if (isIndexInSpans(spans, offset)) return fullMatch;
     const prefixWs = LEADING_WS_RE.exec(fullMatch)?.[0] ?? '';
-    const tokens = restArgs.match(TOKEN_RE) ?? [];
+    const tokens = tokenizeEvalArgsLossless(restArgs);
+  if (tokens === null) return fullMatch;
     const cmdBase = cmdWord.toLowerCase();
     const state = { seenDoubleDash: false, skipNext: false, hasPatternFlag: false, posCount: 0, sawRedirect: false };
     const modified = healTokensInPlace(tokens, (token) => healSearchToken(token, state, cmdBase, cwd, target, deferredLogs, cache));
@@ -292,15 +346,18 @@ function healEvalPowerShell(code: string, cwd: string, target: HealTarget | unde
     spans ??= getSpans();
     if (isIndexInSpans(spans, offset)) return fullMatch;
     if (isLikelyTypeScriptTypeOrJs(code, offset, cmdlet, restArgs, hasCodeLevelTsOrJs)) return fullMatch;
-    const tokens = restArgs.match(TOKEN_RE) ?? [];
+    const tokens = tokenizeEvalArgsLossless(restArgs);
+  if (tokens === null) return fullMatch;
     const parsed = extractPsLeadingPath(tokens);
     if (parsed === null || LEADING_QUOTE_RE.test(parsed.targetToken) || /['"`]$/.test(parsed.targetToken)) return fullMatch;
     const prefixWs = LEADING_WS_RE.exec(fullMatch)?.[0] ?? '';
     const allowDirs = GCI_CMDLET_RE.test(cmdlet);
     const healed = healSingleEvalPath(parsed.targetToken, allowDirs, cwd, target, cache);
     if (healed === null) return fullMatch;
-    emitEvalPathHeal(`Path '${parsed.targetToken}' in eval code not found on disk, but found at '${healed}'.`, `Auto-correcting eval command to '${cmdlet}${parsed.prefix}${healed}'... (Frictionless Recovery)`, deferredLogs);
-    return `${prefixWs}${cmdlet}${parsed.prefix}${healed}${parsed.suffix}`;
+    const wrapped = quoteWrap(parsed.targetToken, healed);
+    if (wrapped === null) return fullMatch;
+    emitEvalPathHeal(`Path '${parsed.targetToken}' in eval code not found on disk, but found at '${healed}'.`, `Auto-correcting eval command to '${cmdlet}${parsed.prefix}${wrapped}'... (Frictionless Recovery)`, deferredLogs);
+    return `${prefixWs}${cmdlet}${parsed.prefix}${wrapped}${parsed.suffix}`;
   });
 }
 
@@ -313,6 +370,8 @@ function healRunnerToken(token: string, runnerCmd: string, cwd: string, target: 
   if (!isPathLike) return null;
   const res = healSingleEvalPathResult(trimmed, false, cwd, target, cache);
   if (res === null || res.healed === cleanPath) return null;
+  const wrapped = quoteWrap(token, res.healed);
+  if (wrapped === null) return null;
   const hint = res.normalizedOnly
     ? `Script path '${trimmed}' in eval code requires WSL path normalization.`
     : `Script path '${trimmed}' in eval code not found on disk, but found at '${res.healed}'.`;
@@ -320,7 +379,7 @@ function healRunnerToken(token: string, runnerCmd: string, cwd: string, target: 
     ? `Normalizing script path to '${res.healed}'... (Frictionless Recovery)`
     : `Auto-correcting eval command to '${runnerCmd} ... ${res.healed}'... (Frictionless Recovery)`;
   emitEvalPathHeal(hint, action, deferredLogs);
-  return quoteWrap(token, res.healed);
+  return wrapped;
 }
 
 function stepRunnerToken(
@@ -365,7 +424,8 @@ function healEvalRunners(code: string, cwd: string, target: HealTarget | undefin
     spans ??= getSpans();
     if (isIndexInSpans(spans, offset)) return fullMatch;
     const prefixWs = LEADING_WS_RE.exec(fullMatch)?.[0] ?? '';
-    const tokens = restArgs.match(TOKEN_RE) ?? [];
+    const tokens = tokenizeEvalArgsLossless(restArgs);
+  if (tokens === null) return fullMatch;
     const state = { sawRedirect: false, skipNext: false, aborted: false, sawScript: false };
     const modified = healTokensInPlace(tokens, (token) => stepRunnerToken(token, state, runnerCmd, cwd, target, deferredLogs, cache));
     return modified ? `${prefixWs}${runnerCmd}${tokens.join('')}` : fullMatch;
@@ -405,9 +465,11 @@ function healEvalPathFlag(code: string, cwd: string, target: HealTarget | undefi
     if (rawPath.length === 0 || rawPath.includes('*') || rawPath.includes('?') || isPosixSystemPath(rawPath)) return fullMatch;
     const healed = healSingleEvalPath(rawPath, mode === 'dir', cwd, target, cache);
     if (healed === null) return fullMatch;
+    const rawToken = qDouble !== undefined ? `"${rawPath}"` : (qSingle !== undefined ? `'${rawPath}'` : rawPath);
+    const wrapped = quoteWrap(rawToken, healed);
+    if (wrapped === null) return fullMatch;
     emitEvalPathHeal(`-Path '${rawPath}' in eval code not found on disk, but found at '${healed}'.`, `Auto-correcting -Path in eval command to '${healed}'... (Frictionless Recovery)`, deferredLogs);
-    const quote = qDouble !== undefined ? '"' : (qSingle !== undefined ? "'" : '');
-    return `${flagPrefix}${quote}${healed}${quote}`;
+    return `${flagPrefix}${wrapped}`;
   });
 }
 

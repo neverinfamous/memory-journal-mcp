@@ -76,7 +76,9 @@ function scanGrepArgs(args: readonly string[], cmdBasename: string): GrepArgScan
       }
       const shortInfo = inspectCombinedShortFlag(base, arg, valueFlags);
       if (!isRecursive) {
-        if (arg === '-r' || arg === '-R' || arg === '--recursive' || arg === '--dereference-recursive') {
+        if (arg === '-r' || arg === '-R' || arg === '--recursive' || arg === '--dereference-recursive' || arg === '--directories=recurse' || arg === '-d=recurse' || arg === '-drecurse') {
+          isRecursive = true;
+        } else if ((arg === '-d' || arg === '--directories') && args[i + 1] === 'recurse') {
           isRecursive = true;
         } else if (shortInfo.shortPrefix.length > 1 && (shortInfo.shortPrefix.includes('r') || shortInfo.shortPrefix.includes('R'))) {
           isRecursive = true;

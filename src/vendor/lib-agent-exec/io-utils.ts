@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Writable } from 'node:stream';
+import { hasUnsafeWin32PathSyntax, openSafeOutputStreamFd } from './path-safety.js';
 import { type ExecPayload } from './schema.js';
 import { renderWebhookTemplate } from './webhook-template.js';
 import {
@@ -37,10 +38,13 @@ export function createConfiguredOutputStream(
       if (validateWebhookUrl(expanded) === null) throw new Error('Invalid or unsafe webhook stream URL.');
       stream = createWebhookStream(expanded, payload);
     } else {
+      if (hasUnsafeWin32PathSyntax(expanded)) {
+        throw new Error(`Unsafe ${kind} path syntax.`);
+      }
       const outPath = path.resolve(cwd, expanded);
-      const dir = path.dirname(outPath);
-      fs.mkdirSync(dir, { recursive: true });
-      stream = fs.createWriteStream(outPath);
+      const interpolated = rawPath.includes('{{') && expanded !== rawPath;
+      const fd = openSafeOutputStreamFd(outPath, interpolated ? cwd : undefined);
+      stream = fs.createWriteStream('', { fd });
     }
     stream.on('error', (err: unknown) => {
       const errMsg = err instanceof Error ? err.message : String(err);
@@ -85,16 +89,10 @@ export function appendOutputTail(currentTail: string, chunk: string): string {
   return next.length > TAIL_MAX_LENGTH ? next.slice(-TAIL_TRIM_LENGTH) : next;
 }
 
-const ANSI_TUI_1049 = '\u001b[?1049h';
-const ANSI_TUI_47 = '\u001b[?47h';
-const ANSI_TUI_1047 = '\u001b[?1047h';
-const ANSI_TUI_2004 = '\u001b[?2004h';
+const ANSI_TUI_DEC_MODE_RE = new RegExp(`(?:${String.fromCharCode(0x1b)}\\[|${String.fromCharCode(0x9b)})\\?(?:\\d+;)*(?:47|1047|1049|2004)(?:;\\d+)*h`);
 
 export function hasAnsiTuiSequence(tail: string): boolean {
-  return tail.includes(ANSI_TUI_1049) ||
-    tail.includes(ANSI_TUI_47) ||
-    tail.includes(ANSI_TUI_1047) ||
-    tail.includes(ANSI_TUI_2004);
+  return ANSI_TUI_DEC_MODE_RE.test(tail);
 }
 
 export function pauseStreamUntilDrained(
@@ -261,8 +259,12 @@ function dispatchWebhookChunk(
   return req;
 }
 
+const MAX_IN_FLIGHT_WEBHOOK_CHUNKS = 8;
+const MAX_WEBHOOK_BATCH_BYTES = 256 * 1024;
+
 export function createWebhookStream(filePath: string, payload: ExecPayload): Writable {
   let buffer: Buffer[] = [];
+  let bufferedBytes = 0;
   let timer: NodeJS.Timeout | null = null;
   const inFlightReqs = new Set<Promise<void>>();
   const pinnedTargetPromise = resolvePinnedWebhookTarget(filePath);
@@ -275,27 +277,38 @@ export function createWebhookStream(filePath: string, payload: ExecPayload): Wri
     }
   };
   const sendChunk = (data: Buffer): Promise<void> => dispatchWebhookChunk(filePath, payload, data, inFlightReqs, pinnedTargetPromise, webhookConfig);
+  const flushBuffered = (): Promise<void> | null => {
+    clearFlushTimer();
+    if (buffer.length === 0) return null;
+    const data = Buffer.concat(buffer);
+    buffer = [];
+    bufferedBytes = 0;
+    return sendChunk(data);
+  };
 
   return new Writable({
     write(chunk: Buffer, _encoding: string, callback: (error?: Error | null) => void) {
       buffer.push(chunk);
-      if (!timer) {
+      bufferedBytes += chunk.length;
+      if (bufferedBytes >= MAX_WEBHOOK_BATCH_BYTES) {
+        void flushBuffered();
+      } else if (!timer) {
         timer = setTimeout(() => {
-          const data = Buffer.concat(buffer);
-          buffer = [];
-          timer = null;
-          void sendChunk(data);
+          void flushBuffered();
         }, WEBHOOK_FLUSH_INTERVAL_MS);
+      }
+      if (inFlightReqs.size >= MAX_IN_FLIGHT_WEBHOOK_CHUNKS) {
+        void Promise.race(Array.from(inFlightReqs)).finally(() => callback());
+        return;
       }
       callback();
     },
     final(callback) {
       clearFlushTimer();
       const finish = (): void => {
-        if (buffer.length > 0) {
-          const data = Buffer.concat(buffer);
-          buffer = [];
-          void sendChunk(data).finally(() => callback());
+        const flushed = flushBuffered();
+        if (flushed !== null) {
+          void flushed.finally(() => callback());
           return;
         }
         callback();

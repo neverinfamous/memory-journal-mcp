@@ -255,8 +255,11 @@ export function isGrepMissingInputTarget(args: readonly string[], positionalArgs
     if (!a.startsWith('-')) continue;
     if (a === '--regexp' || a.startsWith('--regexp=') || a === '--file' || a.startsWith('--file=')) {
       hasPattern = true;
-    } else if (a === '--recursive' || a === '--dereference-recursive') {
+    } else if (a === '--recursive' || a === '--dereference-recursive' || a === '--directories=recurse' || a === '-d=recurse' || a === '-drecurse') {
       hasRecursive = true;
+    } else if ((a === '-d' || a === '--directories') && args[i + 1] === 'recurse') {
+      hasRecursive = true;
+      i++;
     } else if (!a.startsWith('--')) {
       const info = inspectCombinedShortFlag('grep', a, valueFlags);
       if (info.shortPrefix.length > 1) {

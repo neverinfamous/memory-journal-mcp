@@ -15,30 +15,66 @@ function hasKey<K extends string>(obj: object, key: K): obj is object & Record<K
 
 const INTEGRATION_CONTEXT_RE = /\{\{integrationContext(?:\.([a-zA-Z0-9_.]+))?\}\}/g;
 
-/**
- * [INTENT]: Interpolate `{{integrationContext}}` and dotted field placeholders in strings.
- */
-export function replaceIntegrationContext(str: string, payload: ExecPayload): string {
-  if (!('integrationContext' in payload) || !payload.integrationContext || !str.includes('{{integrationContext')) return str;
-  let contextStr: string | undefined;
-  return str.replace(INTEGRATION_CONTEXT_RE, (match: string, pathStr: string | undefined) => {
-    if (!pathStr) return (contextStr ??= JSON.stringify(payload.integrationContext));
-    let current: unknown = payload.integrationContext;
-    if (!pathStr.includes('.')) {
-      if (current === null || current === undefined || typeof current !== 'object' || !hasKey(current, pathStr)) return match;
-      current = current[pathStr];
-    } else {
-      for (const key of pathStr.split('.')) {
-        if (current === null || current === undefined || typeof current !== 'object' || !hasKey(current, key)) return match;
-        current = current[key];
-      }
+function resolveIntegrationPlaceholder(match: string, pathStr: string | undefined, payload: ExecPayload, getContextStr: () => string): string {
+  if (!pathStr) return getContextStr();
+  let current: unknown = payload.integrationContext;
+  if (!pathStr.includes('.')) {
+    if (current === null || current === undefined || typeof current !== 'object' || !hasKey(current, pathStr)) return match;
+    current = current[pathStr];
+  } else {
+    for (const key of pathStr.split('.')) {
+      if (current === null || current === undefined || typeof current !== 'object' || !hasKey(current, key)) return match;
+      current = current[key];
     }
-    return typeof current === 'string'
-      ? current
-      : typeof current === 'number' || typeof current === 'boolean'
-        ? String(current)
-        : (JSON.stringify(current) ?? '');
-  });
+  }
+  return typeof current === 'string'
+    ? current
+    : typeof current === 'number' || typeof current === 'boolean'
+      ? String(current)
+      : (JSON.stringify(current) ?? '');
+}
+
+/**
+ * [INTENT]: Interpolate `{{integrationContext}}` and dotted field placeholders in strings with optional pre-allocation budget.
+ */
+export function replaceIntegrationContext(str: string, payload: ExecPayload, maxLength?: number): string {
+  if (!('integrationContext' in payload) || !payload.integrationContext || !str.includes('{{integrationContext')) {
+    if (maxLength !== undefined && str.length > maxLength) {
+      throw new Error(`Expanded template payload exceeds ${maxLength} character limit.`);
+    }
+    return str;
+  }
+  let contextStr: string | undefined;
+  const getContextStr = (): string => (contextStr ??= JSON.stringify(payload.integrationContext));
+  if (maxLength === undefined) {
+    return str.replace(INTEGRATION_CONTEXT_RE, (match: string, pathStr: string | undefined) =>
+      resolveIntegrationPlaceholder(match, pathStr, payload, getContextStr));
+  }
+  const re = new RegExp(INTEGRATION_CONTEXT_RE.source, 'g');
+  const parts: string[] = [];
+  let lastIndex = 0;
+  let totalLen = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(str)) !== null) {
+    const litLen = m.index - lastIndex;
+    totalLen += litLen;
+    if (totalLen > maxLength) throw new Error(`Expanded template payload exceeds ${maxLength} character limit.`);
+    const replacement = resolveIntegrationPlaceholder(m[0], m[1], payload, getContextStr);
+    totalLen += replacement.length;
+    if (totalLen > maxLength) throw new Error(`Expanded template payload exceeds ${maxLength} character limit.`);
+    if (litLen > 0) parts.push(str.slice(lastIndex, m.index));
+    if (replacement.length > 0) parts.push(replacement);
+    lastIndex = m.index + m[0].length;
+  }
+  if (lastIndex === 0) {
+    if (str.length > maxLength) throw new Error(`Expanded template payload exceeds ${maxLength} character limit.`);
+    return str;
+  }
+  const tailLen = str.length - lastIndex;
+  totalLen += tailLen;
+  if (totalLen > maxLength) throw new Error(`Expanded template payload exceeds ${maxLength} character limit.`);
+  if (tailLen > 0) parts.push(str.slice(lastIndex));
+  return parts.join('');
 }
 
 const METADATA_HOSTS: ReadonlySet<string> = new Set([
@@ -85,17 +121,22 @@ function parseIPv6Groups(raw: string): number[] | null {
 }
 
 function isBlockedIPv4Octets(octets: readonly [number, number, number, number]): boolean {
-  const [a, b] = octets;
+  const [a, b, c] = octets;
   if (a === 0 || a === 10 || a >= 224) return true;
   if (a === 100 && b >= 64 && b <= 127) return true;
   if (a === 169 && b === 254) return true;
   if (a === 172 && b >= 16 && b <= 31) return true;
   if (a === 192 && b === 168) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+  if (a === 192 && b === 88 && c === 99) return true;
+  if (a === 198 && b === 51 && c === 100) return true;
+  if (a === 203 && b === 0 && c === 113) return true;
   return false;
 }
 
 /**
- * [INTENT]: Block private/CGNAT/link-local/ULA/NAT64/6to4/metadata IPs while permitting loopback webhook targets.
+ * [INTENT]: Block private/CGNAT/link-local/ULA/NAT64/6to4/ISATAP/Teredo/metadata IPs while permitting loopback webhook targets.
  */
 export function isBlockedWebhookIp(rawIp: string): boolean {
   const host = normalizeWebhookHost(rawIp);
@@ -108,9 +149,14 @@ export function isBlockedWebhookIp(rawIp: string): boolean {
   if (w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && w4 === 0 && w5 === 0 && w6 === 0) {
     return w7 !== 1; // Block unspecified ::; allow loopback ::1
   }
+  if (w0 === 0x0100 && w1 === 0 && w2 === 0 && w3 === 0) return true; // Discard-Only 0100::/64
+  if (w0 === 0x2001 && w1 === 0) return true; // Teredo 2001::/32
   if ((w0 !== undefined && (w0 & 0xfe00) === 0xfc00) || (w0 !== undefined && (w0 & 0xffc0) === 0xfe80)) return true;
   if (w0 !== undefined && ((w0 & 0xff00) === 0xff00 || (w0 & 0xffc0) === 0xfec0)) return true;
   if (w0 === 0x0064 && w1 === 0xff9b && ((w2 === 0 && w3 === 0 && w4 === 0 && w5 === 0) || w2 === 1)) return true;
+  if ((w4 === 0x0000 || w4 === 0x0200) && w5 === 0x5efe && w6 !== undefined && w7 !== undefined) {
+    return isBlockedIPv4Octets([w6 >> 8, w6 & 0xff, w7 >> 8, w7 & 0xff]);
+  }
   const isEmbeddedV4Prefix = w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && (
     (w4 === 0 && (w5 === 0 || w5 === 0xffff)) ||
     (w4 === 0xffff && w5 === 0)
@@ -196,9 +242,14 @@ export async function sendPinnedWebhookRequest(
   target: PinnedWebhookTarget,
   init: PinnedWebhookRequestInit,
 ): Promise<PinnedWebhookResponse> {
+  const effectiveTimeoutMs = init.timeoutMs > 0 ? init.timeoutMs : 5000;
   if (target.pinnedIp === null || globalThis.fetch !== NATIVE_FETCH) {
-    const fetchOptions: RequestInit = { method: init.method, headers: init.headers, redirect: 'error' };
-    if (init.timeoutMs > 0) fetchOptions.signal = AbortSignal.timeout(init.timeoutMs);
+    const fetchOptions: RequestInit = {
+      method: init.method,
+      headers: init.headers,
+      redirect: 'error',
+      signal: AbortSignal.timeout(effectiveTimeoutMs),
+    };
     if (init.body !== undefined) {
       fetchOptions.body = typeof init.body === 'string'
         ? init.body
@@ -216,8 +267,12 @@ export async function sendPinnedWebhookRequest(
   const isHttps = target.url.protocol.toLowerCase() === 'https:';
   const sniHost = normalizeWebhookHost(target.url.hostname);
   return await new Promise<PinnedWebhookResponse>((resolve, reject) => {
-    const baseOpts: http.RequestOptions = { method: init.method, headers: init.headers, lookup };
-    if (init.timeoutMs > 0) baseOpts.signal = AbortSignal.timeout(init.timeoutMs);
+    const baseOpts: http.RequestOptions = {
+      method: init.method,
+      headers: init.headers,
+      lookup,
+      signal: AbortSignal.timeout(effectiveTimeoutMs),
+    };
     const httpsOpts: https.RequestOptions = net.isIP(sniHost) === 0
       ? { ...baseOpts, servername: sniHost }
       : baseOpts;

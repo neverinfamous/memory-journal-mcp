@@ -1,7 +1,10 @@
 // @ts-nocheck
 import { z } from 'zod';
+import { hasUnsafeControlChars, hasUnsafeWin32PathSyntax } from './path-safety.js';
 
 const INT32_MAX = 2147483647;
+const MAX_BUFFER_BYTES = 100 * 1024 * 1024;
+const MAX_WEBHOOK_TEMPLATE_BYTES = 256 * 1024;
 
 const UNSAFE_STRING_CHAR_RE = /[\0\r\uFEFF]/;
 
@@ -14,6 +17,14 @@ const safeString = z.string().superRefine((val, ctx) => {
   if (val.includes('\r')) ctx.addIssue({ code: 'custom', message: 'Must not contain carriage returns' });
   if (val.includes('\uFEFF')) ctx.addIssue({ code: 'custom', message: 'Must not contain BOMs' });
 });
+const safePathString = safeString.max(1024).refine(
+  val => !hasUnsafeWin32PathSyntax(val),
+  'Path must not use UNC/device prefixes, alternate data streams, or reserved DOS device names',
+);
+const safeOutputTargetString = safeString.max(1024).refine(
+  val => /^https?:\/\//i.test(val) || !hasUnsafeWin32PathSyntax(val),
+  'Output target must not use UNC/device prefixes, alternate data streams, or reserved DOS device names',
+);
 
 function isUnknownArray(val: unknown): val is unknown[] {
   return Array.isArray(val);
@@ -21,6 +32,7 @@ function isUnknownArray(val: unknown): val is unknown[] {
 
 const safeStringArray = z.preprocess((val) => {
   if (isUnknownArray(val)) {
+    if (val.length > 1000) return val;
     for (let i = 0; i < val.length; i++) {
       if (typeof val[i] !== 'string') {
         return val.filter((item): item is NonNullable<unknown> => item !== null && item !== undefined).map((item): unknown => (typeof item === 'number' || typeof item === 'boolean') ? String(item) : item);
@@ -55,20 +67,6 @@ export const targetNormalizeSchema = z.preprocess(val => {
 }, z.union([z.literal("windows"), z.literal("wsl2")]));
 
 const FORBIDDEN_ENV_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-const UNSAFE_CONTEXT_CHARS_RE = /[\0\r\uFEFF]/;
-
-function hasUnsafeControlChars(val: unknown, depth = 0, seen = new WeakSet<object>()): boolean {
-  if (depth > 16) return true;
-  if (typeof val === 'string') return UNSAFE_CONTEXT_CHARS_RE.test(val);
-  if (val === null || typeof val !== 'object') return false;
-  if (seen.has(val)) return false;
-  seen.add(val);
-  if (Array.isArray(val)) return val.some(item => hasUnsafeControlChars(item, depth + 1, seen));
-  for (const [k, v] of Object.entries(val)) {
-    if (UNSAFE_CONTEXT_CHARS_RE.test(k) || hasUnsafeControlChars(v, depth + 1, seen)) return true;
-  }
-  return false;
-}
 
 const envKeySchema = safeString.min(1, 'env key must not be empty')
   .refine(val => !/[=\r\n\0]/.test(val), 'env variable name must not contain = or control characters')
@@ -90,27 +88,34 @@ const webhookHeaderRecordSchema = makeSafeRecordSchema('webhookHeaders', 'webhoo
 
 const basePayloadSchema = z.object({
   args: safeStringArray.optional(),
-  cwd: safeString.max(1024).refine(val => val.trim().length > 0, "cwd must not be empty").optional(),
+  cwd: safePathString.refine(val => val.trim().length > 0, "cwd must not be empty").optional(),
   env: envRecordSchema.optional(),
-  integrationContext: z.record(z.string(), z.unknown())
-    .refine(val => !hasUnsafeControlChars(val), 'integrationContext values must not contain null bytes, CR, or BOM')
+  integrationContext: z.unknown()
+    .refine((raw): raw is Record<string, unknown> => typeof raw === 'object' && raw !== null && !Array.isArray(raw), 'integrationContext must be an object')
+    .refine((raw) => !Object.keys(raw).some(k => FORBIDDEN_ENV_KEYS.has(k)), 'integrationContext must not contain a reserved prototype property')
+    .pipe(z.record(z.string(), z.unknown()))
+    .refine(val => !hasUnsafeControlChars(val), 'integrationContext values must not contain null bytes, CR, BOM, or exceed size limits')
     .optional(),
   templateOverride: safeString.max(1024).optional(),
   target: targetNormalizeSchema.optional(),
   timeoutMs: z.number().int().nonnegative().transform(val => Math.min(val, INT32_MAX)).optional(),
   stdin: z.string().max(10 * 1024 * 1024).optional(),
-  stdoutFile: safeString.optional(),
-  stderrFile: safeString.optional(),
-  maxBuffer: z.number().int().positive().max(INT32_MAX).optional(),
-  truncateOutputLength: z.number().int().positive().max(INT32_MAX).optional(),
+  stdoutFile: safeOutputTargetString.optional(),
+  stderrFile: safeOutputTargetString.optional(),
+  maxBuffer: z.number().int().positive().max(MAX_BUFFER_BYTES).optional(),
+  truncateOutputLength: z.number().int().positive().max(MAX_BUFFER_BYTES).optional(),
   keepPayload: lenientBoolean.optional(),
   stallTimeoutMs: z.number().int().nonnegative().transform(val => Math.min(val, INT32_MAX)).optional(),
   bypassInterceptors: lenientBoolean.optional(),
-  onSuccess: z.union([safeString, safeStringArray]).optional(),
-  onFailure: z.union([safeString, safeStringArray]).optional(),
+  onSuccess: z.union([safeString.max(2048), safeStringArray]).optional(),
+  onFailure: z.union([safeString.max(2048), safeStringArray]).optional(),
   webhookHeaders: webhookHeaderRecordSchema.optional(),
   webhookPayloadTemplate: z.unknown().transform((val, ctx) => {
     if (typeof val === 'string') return val;
+    if (hasUnsafeControlChars(val)) {
+      ctx.addIssue({ code: 'custom', message: 'webhookPayloadTemplate exceeds size/depth limits or contains unsafe keys/control chars' });
+      return z.NEVER;
+    }
     try {
       const json = JSON.stringify(val);
       if (json === undefined) {
@@ -122,7 +127,7 @@ const basePayloadSchema = z.object({
       ctx.addIssue({ code: 'custom', message: 'webhookPayloadTemplate must be JSON-serializable' });
       return z.NEVER;
     }
-  }).pipe(noNullString).optional(),
+  }).pipe(noNullString.max(MAX_WEBHOOK_TEMPLATE_BYTES)).optional(),
   webhookMethod: z.union([z.literal("GET"), z.literal("POST"), z.literal("PUT"), z.literal("PATCH"), z.literal("DELETE")]).optional(),
   webhookTimeoutMs: z.number().int().nonnegative().transform(val => Math.min(val, INT32_MAX)).optional(),
   expectJsonEnvelope: lenientBoolean.optional(),
@@ -131,17 +136,19 @@ const basePayloadSchema = z.object({
 const rawPayloadUnion = z.discriminatedUnion("type", [
   basePayloadSchema.extend({
     type: z.literal("command"),
-    command: safeString.refine(val => val.trim().length > 0, "command must not be empty"),
+    command: safeString
+      .refine(val => val.trim().length > 0, "command must not be empty")
+      .refine(val => !/^[/\\]{2}/.test(val.trim()), "command must not use UNC or Win32 device prefixes"),
   }),
   basePayloadSchema.extend({
     type: z.literal("script"),
-    scriptPath: safeString.refine(val => val.trim().length > 0, "scriptPath must not be empty"),
-    interpreter: safeString.optional(),
+    scriptPath: safePathString.refine(val => val.trim().length > 0, "scriptPath must not be empty"),
+    interpreter: safePathString.optional(),
   }),
   basePayloadSchema.extend({
     type: z.literal("eval"),
     code: noNullString.max(10 * 1024 * 1024, "code exceeds maximum allowed length of 10MB").refine(val => val.trim().length > 0, "code must not be empty"),
-    interpreter: safeString.optional(),
+    interpreter: safePathString.optional(),
   })
 ]);
 
@@ -430,7 +437,7 @@ export const PayloadSchema = z.preprocess((val) => {
 }, rawPayloadUnion);
 export type ExecPayload = z.infer<typeof rawPayloadUnion>;
 const NON_BLANK_CLI_STRING = safeString.refine(val => val.trim().length > 0, "value must not be empty");
-const NON_BLANK_CLI_PATH = safeString.max(1024).refine(val => val.trim().length > 0, "value must not be empty");
+const NON_BLANK_CLI_PATH = safePathString.refine(val => val.trim().length > 0, "value must not be empty");
 export const agentExecCliArgsSchema = z.object({
   interceptors: z.union([NON_BLANK_CLI_PATH, z.array(NON_BLANK_CLI_PATH).max(100)]).optional(),
   plugin: NON_BLANK_CLI_PATH.optional(),
@@ -441,7 +448,7 @@ export const agentExecCliArgsSchema = z.object({
   base64: NON_BLANK_CLI_STRING.optional(),
   payloadPath: NON_BLANK_CLI_PATH.optional(),
   target: safeString.max(1024).optional(),
-  cwd: safeString.max(1024).refine(val => val.trim().length > 0, "cwd must not be empty").optional(),
+  cwd: safePathString.refine(val => val.trim().length > 0, "cwd must not be empty").optional(),
   timeout: z.union([z.string(), z.number()]).optional(),
   timeoutMs: z.union([z.string(), z.number()]).optional(),
 }).strict();

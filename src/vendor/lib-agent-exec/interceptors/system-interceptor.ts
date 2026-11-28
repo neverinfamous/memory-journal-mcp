@@ -74,6 +74,24 @@ export function systemInterceptor(ctx: ExecutionContext): void {
   const inline = derived.isCommand && SHELL_NAME_SET.has(derived.originalCmd)
     ? resolveInlineCommand(derived.args, derived.cmdBasename)
     : NO_INLINE_COMMAND;
+  const preStructCmd = ctx.cmdBasename.toLowerCase();
   runStructuralInterceptors(ctx, derived, inline);
+  if (ctx.payload.type === 'command' && (preStructCmd === 'wsl' || preStructCmd === 'wsl.exe')) {
+    const postStructCmd = ctx.cmdBasename.toLowerCase();
+    if (postStructCmd !== preStructCmd && postStructCmd !== 'wsl' && postStructCmd !== 'wsl.exe') {
+      const uDerived = buildSystemCommandContext(ctx);
+      const uSync: DerivedSyncState = {
+        cmdBasename: ctx.cmdBasename,
+        ctxArgsRef: ctx.args,
+        ctxArgsSnapshot: uDerived.embeddedArgs.length > 0 ? [...ctx.args] : null,
+      };
+      runMutatingInterceptors(ctx, uDerived);
+      syncDerivedArgs(ctx, uDerived, uSync);
+      runSystemCommandArms(ctx, uDerived);
+      syncDerivedArgs(ctx, uDerived, uSync);
+      blockUnsafePipes(uDerived);
+      runStructuralInterceptors(ctx, uDerived, NO_INLINE_COMMAND);
+    }
+  }
   rewriteInlineInterpreterScripts(ctx, derived.isCommand, derived.originalCmd);
 }

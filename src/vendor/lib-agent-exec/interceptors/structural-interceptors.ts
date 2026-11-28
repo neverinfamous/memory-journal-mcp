@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { AGENT_NATIVE_TOOL_SET, ECOSYSTEM_MCP_TOOL_SET, type ExecutionContext } from './types.js';
-import { FLAGS_WITH_ARG_SET_BY_TOOL, convertToWslPath, findPatternExprIndex, inspectCombinedShortFlag } from '../command-utils.js';
-import { getAgentExecReadmeUrl, getUnquoted, hasJournalctlFollowFlag, hasJqShortOrLongFlag, hasPreDoubleDashHelpOrVersion, hasSshKeygenNonInteractiveFlags, hasTailFollowFlag, hasXargsArgFile } from './utils.js';
+import { FLAGS_WITH_ARG_SET_BY_TOOL, JQ_TWO_ARG_FLAGS, convertToWslPath, findPatternExprIndex, inspectCombinedShortFlag } from '../command-utils.js';
+import { getAgentExecReadmeUrl, getUnquoted, hasJournalctlFollowFlag, hasJqShortOrLongFlag, hasPreDoubleDashHelpOrVersion, hasSshKeygenNonInteractiveFlags, hasTailFollowFlag, hasXargsArgFile, hasXargsHelpOrVersionFlag } from './utils.js';
 import { isGrepMissingInputTarget } from './grep-arg-parser.js';
 import { handleRipgrepInterception, parseGrepSearchArgs } from './search-interceptor.js';
 import { isPwshEncodedCommandFlag, isPwshFileFlag, isPwshInlineStopFlag } from './system-command-context.js';
@@ -32,7 +32,7 @@ function tryRewriteWslPwshToBash(
   return true;
 }
 
-const PWSH_HELP_VERSION_FLAGS: ReadonlySet<string> = new Set(['-help', '-h', '-v', '--help', '--version', '-?', '/?']);
+const PWSH_HELP_VERSION_FLAGS: ReadonlySet<string> = new Set(['-help', '-h', '--help', '--version', '-?', '/?']);
 const NETWORK_HEADS_BASE: ReadonlySet<string> = new Set(['curl', 'wget']);
 const NETWORK_HEADS_WIN: ReadonlySet<string> = new Set(['curl', 'wget', 'invoke-webrequest', 'iwr']);
 const SEARCH_HEADS_BASE: ReadonlySet<string> = new Set(['grep', 'grep.exe', 'egrep', 'egrep.exe', 'fgrep', 'fgrep.exe']);
@@ -53,15 +53,25 @@ function isAwkSedJqSafeWithoutMorePositionals(cmd: string, args: readonly string
   const flags = ddIdx === -1 ? args : args.slice(0, ddIdx);
   const isSedOrAwk = base === 'sed' || base === 'awk' || base === 'gawk';
   const toolFlags = Object.hasOwn(FLAGS_WITH_ARG_SET_BY_TOOL, base) ? FLAGS_WITH_ARG_SET_BY_TOOL[base] : undefined;
-  const hasExprOrFileFlag = flags.some((a) => {
-    const short = inspectCombinedShortFlag(base, a, toolFlags).shortPrefix;
-    if (short.length > 1 && (short.includes('f') || (isSedOrAwk && short.includes('e')))) return true;
-    return (isSedOrAwk && (a === '-e' || (a.startsWith('-e') && !a.startsWith('--')) || a === '--expression' || a.startsWith('--expression='))) ||
+  let hasExprOrFileFlag = false;
+  for (let i = 0; i < flags.length; i++) {
+    const a = flags[i];
+    if (a === undefined) continue;
+    if ((base === 'jq' || base === 'yq') && JQ_TWO_ARG_FLAGS.has(a)) { i += 2; continue; }
+    const shortInfo = inspectCombinedShortFlag(base, a, toolFlags);
+    if (
+      (shortInfo.shortPrefix.length > 1 && (shortInfo.shortPrefix.includes('f') || (isSedOrAwk && shortInfo.shortPrefix.includes('e')))) ||
+      (isSedOrAwk && (a === '-e' || (a.startsWith('-e') && !a.startsWith('--')) || a === '--expression' || a.startsWith('--expression='))) ||
       a === '-f' || (a.startsWith('-f') && !a.startsWith('--')) ||
       a === '--file' || a.startsWith('--file=') ||
       a === '--from-file' || a.startsWith('--from-file=') ||
-      a === '--source' || a.startsWith('--source=');
-  });
+      a === '--source' || a.startsWith('--source=')
+    ) {
+      hasExprOrFileFlag = true;
+      break;
+    }
+    if (shortInfo.takesSeparateValue || (toolFlags !== undefined && toolFlags.has(a))) i++;
+  }
   if (hasExprOrFileFlag && positionalArgs.length >= 1) return true;
   if (base === 'jq' || base === 'yq') {
     return hasJqShortOrLongFlag(args, 'n', '--null-input') || flags.some(a => a === '--help' || a === '-h' || a === '--version' || a === '-V');
@@ -295,10 +305,11 @@ function hasPwshNonImplicitFlag(args: readonly string[]): boolean {
     const head = colonIdx !== -1 ? lower.slice(0, colonIdx) : lower;
     if (head === '--' || isPwshInlineStopFlag(head)) return false;
     if (!lower.startsWith('-') && lower !== '/?') return false;
-    if (head === '-version') {
+    if (head.length >= 2 && '-version'.startsWith(head)) {
       const next = colonIdx !== -1 ? lower.slice(colonIdx + 1) : args[i + 1];
       if (next !== undefined && PWSH_VERSION_TOKEN_RE.test(next)) { if (colonIdx === -1) i++; continue; }
-      return true;
+      if ((head === '-v' || head === '-version') && colonIdx === -1 && i === args.length - 1) return true;
+      continue;
     }
     if (colonIdx === -1 && PWSH_OPT_VALUE_FLAGS.has(head)) { i++; continue; }
     if ((head !== '-f' && isPwshFileFlag(head)) || PWSH_HELP_VERSION_FLAGS.has(head)) return true;
@@ -326,7 +337,11 @@ function routeWslWithMap(ctx: ExecutionContext, msg: string, mapArg: (arg: strin
 }
 
 const STRUCTURAL_PWSH_SET: ReadonlySet<string> = new Set(['pwsh', 'pwsh.exe', 'powershell', 'powershell.exe']);
-const STRUCTURAL_SHELL_SET: ReadonlySet<string> = new Set(['pwsh', 'pwsh.exe', 'powershell', 'powershell.exe', 'cmd', 'cmd.exe', 'bash', 'bash.exe', 'sh', 'sh.exe', 'wsl', 'wsl.exe']);
+const STRUCTURAL_SHELL_SET: ReadonlySet<string> = new Set([
+  'pwsh', 'pwsh.exe', 'powershell', 'powershell.exe', 'cmd', 'cmd.exe',
+  'bash', 'bash.exe', 'sh', 'sh.exe', 'zsh', 'zsh.exe', 'ash', 'ash.exe', 'dash', 'dash.exe',
+  'wsl', 'wsl.exe',
+]);
 const STRUCTURAL_PROMPT_AUTH_SET: ReadonlySet<string> = new Set(['su', 'su.exe', 'passwd', 'passwd.exe', 'chsh', 'chsh.exe', 'runas', 'runas.exe', 'watch', 'watch.exe']);
 const STRUCTURAL_STDIN_TOOLS_SET: ReadonlySet<string> = new Set(['cat', 'cat.exe', 'wc', 'wc.exe', 'head', 'head.exe', 'tail', 'tail.exe', 'sort', 'sort.exe', 'uniq', 'uniq.exe', 'tee', 'tee.exe', 'find', 'find.exe', 'findstr', 'findstr.exe', 'gpg', 'gpg.exe']);
 const STRUCTURAL_AWK_SED_JQ_SET: ReadonlySet<string> = new Set(['awk', 'gawk', 'sed', 'sed.exe', 'jq', 'jq.exe', 'yq', 'yq.exe']);
@@ -378,7 +393,7 @@ function guardShellAndInteractiveTools(ctx: ExecutionContext, derived: Structura
   }
   if (cmd === 'tail' || cmd === 'tail.exe') {
     if (hasTailFollowFlag(args)) exitBlockedStructural(`'tail -f' runs indefinitely. Blocking execution to prevent agent hanging.`);
-    return true;
+    return false;
   }
   if (cmd === 'journalctl' || cmd === 'journalctl.exe') {
     if (hasJournalctlFollowFlag(args)) exitBlockedStructural(`'journalctl -f' runs indefinitely. Blocking execution.`);
@@ -411,18 +426,21 @@ const STRUCTURAL_STDIN_AND_ROUTE_CANDIDATES: ReadonlySet<string> = new Set([
   ...AGENT_NATIVE_TOOL_SET, ...ECOSYSTEM_MCP_TOOL_SET,
 ]);
 
+const GPG_HELP_VALUE_FLAGS = new Set(['-o', '--output', '-r', '--recipient', '-u', '--local-user', '--homedir', '--passphrase-fd', '--passphrase-file']);
+
 function guardStdinAndRoutingTools(ctx: ExecutionContext, derived: StructuralDerived): void {
   const { cmd, cmdBasename, originalCmd, args, isCommand, hasStdin } = derived;
   const origBaseLower = originalCmd.endsWith('.exe') ? originalCmd.slice(0, -4) : originalCmd;
   if (!STRUCTURAL_STDIN_AND_ROUTE_CANDIDATES.has(cmd) && !STRUCTURAL_STDIN_AND_ROUTE_CANDIDATES.has(originalCmd) && !STRUCTURAL_STDIN_AND_ROUTE_CANDIDATES.has(origBaseLower)) return;
   if (isCommand && !hasStdin && STRUCTURAL_STDIN_TOOLS_SET.has(cmd) && derived.positionalArgs.length === 0) {
-    if (hasPreDoubleDashHelpOrVersion(args, cmd)) return;
-    const ddIdx = (cmd === 'gpg' || cmd === 'gpg.exe') ? args.indexOf('--') : -1;
-    if ((cmd === 'gpg' || cmd === 'gpg.exe') && (ddIdx === -1 ? args : args.slice(0, ddIdx)).some(a => GPG_NON_STDIN_FLAGS.has(a))) return;
+    const isGpg = cmd === 'gpg' || cmd === 'gpg.exe';
+    if (hasPreDoubleDashHelpOrVersion(args, cmd, isGpg ? GPG_HELP_VALUE_FLAGS : undefined)) return;
+    const ddIdx = isGpg ? args.indexOf('--') : -1;
+    if (isGpg && (ddIdx === -1 ? args : args.slice(0, ddIdx)).some(a => GPG_NON_STDIN_FLAGS.has(a))) return;
     exitBlockedStructural(`'${cmd.replace(/\.exe$/, '')}' called without file arguments and no stdin. It will hang indefinitely.`);
   }
   if (isCommand && !hasStdin && (cmd === 'xargs' || cmd === 'xargs.exe')) {
-    if (!hasPreDoubleDashHelpOrVersion(args, cmd) && !hasXargsArgFile(args)) exitBlockedStructural(`'xargs' reads from stdin, but no stdin payload was provided. It will hang indefinitely.`);
+    if (!hasXargsHelpOrVersionFlag(args) && !hasXargsArgFile(args)) exitBlockedStructural(`'xargs' reads from stdin, but no stdin payload was provided. It will hang indefinitely.`);
     return;
   }
   if (isCommand && !hasStdin && STRUCTURAL_AWK_SED_JQ_SET.has(cmd)) {

@@ -209,6 +209,30 @@ export function mergeGitEnv(
   return merged;
 }
 
+const PATHSPEC_GLOBAL_FLAGS: ReadonlySet<string> = new Set([
+  '--icase-pathspecs', '--literal-pathspecs', '--glob-pathspecs', '--noglob-pathspecs',
+]);
+
+function extractCoreWorktreeVal(
+  kv: string,
+  fromEnvConfig: boolean,
+  payloadEnv: Record<string, string | undefined> | undefined,
+  baseCwd: string | undefined,
+): string | undefined {
+  const eq = kv.indexOf('=');
+  if (eq <= 0) return undefined;
+  const key = kv.slice(0, eq).trim().replace(PATHSPEC_OUTER_QUOTES_RE, '').toLowerCase();
+  if (key !== 'core.worktree') return undefined;
+  const rhs = kv.slice(eq + 1).trim();
+  const rawVal = fromEnvConfig ? (payloadEnv?.[rhs] ?? process.env[rhs] ?? '') : rhs;
+  if (rawVal.length === 0) return undefined;
+  return baseCwd !== undefined && !path.isAbsolute(rawVal) ? path.resolve(baseCwd, rawVal) : rawVal;
+}
+
+const SKIP_TOP_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '-C', '--attr-source', '--namespace', '--exec-path', '--super-prefix',
+]);
+
 export function extractGitDirWorkTreeFlags(
   topArgs: readonly string[],
   payloadEnv: Record<string, string | undefined> | undefined,
@@ -227,6 +251,7 @@ export function extractGitDirWorkTreeFlags(
     baseCwd !== undefined && val.length > 0 && !path.isAbsolute(val) ? path.resolve(baseCwd, val) : val;
   const flags: string[] = [];
   let workTreeOverride: string | undefined;
+  let hasLocationOverride = false;
   for (let i = 0; i < topArgs.length; i++) {
     const arg = topArgs[i];
     if (arg === undefined) continue;
@@ -235,29 +260,34 @@ export function extractGitDirWorkTreeFlags(
       if (next !== undefined) {
         const resolvedNext = resolveFlagVal(next);
         flags.push(arg, resolvedNext);
+        hasLocationOverride = true;
         if (arg === '--work-tree' && resolvedNext.length > 0) workTreeOverride = resolvedNext;
         i++;
       }
-    } else if (
-      arg === '-C' ||
-      arg === '-c' ||
-      arg === '--attr-source' ||
-      arg === '--namespace' ||
-      arg === '--exec-path' ||
-      arg === '--config-env' ||
-      arg === '--super-prefix'
-    ) {
+    } else if (PATHSPEC_GLOBAL_FLAGS.has(arg)) {
+      flags.push(arg);
+    } else if (arg === '-c' || arg === '--config-env') {
+      const next = topArgs[i + 1];
+      const wt = next !== undefined ? extractCoreWorktreeVal(next, arg === '--config-env', payloadEnv, baseCwd) : undefined;
+      if (wt !== undefined) { flags.push('-c', `core.worktree=${wt}`); hasLocationOverride = true; workTreeOverride = wt; }
+      i++;
+    } else if ((arg.startsWith('-c') && arg.length > 2) || arg.startsWith('--config-env=')) {
+      const isEnvCfg = arg.startsWith('--config-env=');
+      const wt = extractCoreWorktreeVal(arg.slice(isEnvCfg ? 13 : 2), isEnvCfg, payloadEnv, baseCwd);
+      if (wt !== undefined) { flags.push('-c', `core.worktree=${wt}`); hasLocationOverride = true; workTreeOverride = wt; }
+    } else if (SKIP_TOP_VALUE_FLAGS.has(arg)) {
       i++;
     } else if (arg.startsWith('--git-dir=') || arg.startsWith('--work-tree=')) {
       const eqIdx = arg.indexOf('=');
       const key = arg.slice(0, eqIdx);
       const val = resolveFlagVal(arg.slice(eqIdx + 1));
       flags.push(`${key}=${val}`);
+      hasLocationOverride = true;
       if (key === '--work-tree' && val.length > 0) workTreeOverride = val;
     }
   }
   const hasEnvOverride = hasNonEmptyEnv('GIT_DIR') || hasNonEmptyEnv('GIT_WORK_TREE');
-  return { flags, hasGitOverride: flags.length > 0 || hasEnvOverride, workTreeOverride };
+  return { flags, hasGitOverride: hasLocationOverride || hasEnvOverride, workTreeOverride };
 }
 
 export function resolveEffectiveGitRepoRoot(
@@ -298,10 +328,37 @@ export interface BroadGitAddScanOptions {
   gitOverrideFlags: readonly string[];
   hasGitOverride: boolean;
   payloadEnv: Record<string, string | undefined> | undefined;
+  allowIgnoredAgents?: boolean;
+}
+
+function scanCollapsedIgnoredDirs(
+  ignoredDirs: readonly string[],
+  repoRoot: string,
+  gitOverrideFlags: readonly string[],
+  env: NodeJS.ProcessEnv,
+  allowIgnoredAgents = false,
+): void {
+  const BATCH_SIZE = 200;
+  for (let i = 0; i < ignoredDirs.length; i += BATCH_SIZE) {
+    const chunk = ignoredDirs.slice(i, i + BATCH_SIZE);
+    const res = spawnSync('git', [...gitOverrideFlags, '-c', 'core.quotepath=false', 'ls-files', '-z', '-o', '-i', '--exclude-standard', '--', ...chunk], {
+      cwd: repoRoot, encoding: 'utf8', timeout: 10000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env,
+    });
+    if (res.error !== undefined || res.status !== 0 || typeof res.stdout !== 'string') {
+      blockGitAdd('Pre-stage ignored-directory scan failed while checking broad git add -f targets.', 'Stage explicit tracked paths instead of force-adding ignored directories.');
+      return;
+    }
+    for (const file of res.stdout.split('\0')) {
+      if (!file) continue;
+      if (isPrivateRuntimePath(file) || isSensitiveSecretPath(file) || (!allowIgnoredAgents && AGENTS_PATH_RE.test(file))) {
+        blockGitAdd(`Refusing broad 'git add -f': ignored directory contains sensitive or private path '${file}'.`, 'Remove -f and stage explicit tracked paths only.');
+      }
+    }
+  }
 }
 
 export function scanBroadGitAddForBlockedPaths(opts: BroadGitAddScanOptions): void {
-  const { gitCwd, repoRoot, targets, hasFullRepoScan, hasForce, isUpdateOnly, gitOverrideFlags, hasGitOverride, payloadEnv } = opts;
+  const { gitCwd, repoRoot, targets, hasFullRepoScan, hasForce, isUpdateOnly, gitOverrideFlags, hasGitOverride, payloadEnv, allowIgnoredAgents = false } = opts;
   if (!hasGitOverride && fs.lstatSync(path.join(repoRoot, '.git'), { throwIfNoEntry: false }) === undefined) {
     return;
   }
@@ -319,6 +376,7 @@ export function scanBroadGitAddForBlockedPaths(opts: BroadGitAddScanOptions): vo
     return;
   }
   const parts = res.stdout.split('\0');
+  const ignoredDirs: string[] = [];
   for (let i = 0; i < parts.length; ) {
     const part = parts[i];
     if (!part) { i++; continue; }
@@ -327,9 +385,13 @@ export function scanBroadGitAddForBlockedPaths(opts: BroadGitAddScanOptions): vo
     if (isUpdateOnly && (idxSt === '?' || wtSt === '?' || idxSt === '!' || wtSt === '!')) { i += 1; continue; }
     const filepath = part.substring(3);
     const isIgnoredForce = hasForce && idxSt === '!' && wtSt === '!';
-    if (idxSt !== 'D' && wtSt !== 'D' && (isPrivateRuntimePath(filepath) || isSensitiveSecretPath(filepath) || (isIgnoredForce && AGENTS_PATH_RE.test(filepath)))) {
-      blockGitAdd(`Refusing broad 'git add': matches sensitive or private path '${filepath}'.`, 'Add secrets/scratch to .gitignore and stage explicit tracked paths only.');
+    if (idxSt !== 'D' && wtSt !== 'D') {
+      if (isPrivateRuntimePath(filepath) || isSensitiveSecretPath(filepath) || (!allowIgnoredAgents && isIgnoredForce && AGENTS_PATH_RE.test(filepath))) {
+        blockGitAdd(`Refusing broad 'git add': matches sensitive or private path '${filepath}'.`, 'Add secrets/scratch to .gitignore and stage explicit tracked paths only.');
+      }
+      if (isIgnoredForce && filepath.endsWith('/')) ignoredDirs.push(filepath);
     }
     i += idxSt === 'R' || idxSt === 'C' || wtSt === 'R' || wtSt === 'C' ? 2 : 1;
   }
+  if (ignoredDirs.length > 0) scanCollapsedIgnoredDirs(ignoredDirs, repoRoot, gitOverrideFlags, env, allowIgnoredAgents);
 }

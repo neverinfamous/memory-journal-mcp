@@ -6,7 +6,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { StreamManager } from './stream-manager.js';
 import { checkPrompt } from './prompt-detector.js';
 import { type ExecPayload } from './schema.js';
-import { DEFAULT_MAX_BUFFER, INFINITE_MAX_BUFFER, appendOutputTail, closeStreamsWithTimeout, createConfiguredOutputStream, extractEnvelope, hasAnsiTuiSequence, hasWebhookStream, isEnvelopeObject, parseEnvelopeFromTail, pauseStreamUntilDrained } from './io-utils.js';
+import { DEFAULT_MAX_BUFFER, INFINITE_MAX_BUFFER, TAIL_TRIM_LENGTH, appendOutputTail, closeStreamsWithTimeout, createConfiguredOutputStream, extractEnvelope, hasAnsiTuiSequence, hasWebhookStream, isEnvelopeObject, parseEnvelopeFromTail, pauseStreamUntilDrained } from './io-utils.js';
 import { recordAgentIssue } from './utils.js';
 
 const STDIN_CHUNK_SIZE = 64 * 1024;
@@ -19,7 +19,10 @@ export class IOController {
   private stdoutDecoder = new StringDecoder('utf8');
   private stderrDecoder = new StringDecoder('utf8');
   private _stdoutTail = '';
+  private _envelopeTail = '';
   private _stderrTail = '';
+  private _stdoutAnsiTail = '';
+  private _stderrAnsiTail = '';
   private _lastParsedEnvelope: Record<string, unknown> | null = null;
   private consumedEnvelopeIsLatest = false;
   private pendingStdout = '';
@@ -32,7 +35,9 @@ export class IOController {
   public getParsedEnvelope(): Record<string, unknown> | null {
     if (!this.payload.expectJsonEnvelope) return null;
     
-    const tailToParse = this.consumedEnvelopeIsLatest ? this.pendingStdout : (this.pendingStdout || this._stdoutTail);
+    const tailToParse = this.consumedEnvelopeIsLatest
+      ? this.pendingStdout
+      : (this.pendingStdout || this._envelopeTail || this._stdoutTail);
     if (tailToParse.trim().length > 0) {
       const current = parseEnvelopeFromTail(tailToParse);
       if (current) return current;
@@ -201,7 +206,7 @@ export class IOController {
   private evaluatePromptStall(decodedChunk: string = this._stdoutTail): void {
     if (this.payload.bypassInterceptors) return;
     if (this.payload.stdin && !this.isStdinClosed && !this.isStdinBroken) return;
-    if (decodedChunk.includes('\u001b[?') && hasAnsiTuiSequence(decodedChunk)) {
+    if ((decodedChunk.includes('\u001b[?') || decodedChunk.includes('\u009b?')) && hasAnsiTuiSequence(decodedChunk)) {
       this.aborted = true;
       this.onStall('Execution stalled: Process attempted to enter an interactive alternate screen buffer or TUI.');
       return;
@@ -307,7 +312,13 @@ export class IOController {
       if (totalLen > this.payload.maxBuffer) { this.aborted = true; this.onMaxBuffer(`Output exceeded maxBuffer of ${this.payload.maxBuffer} bytes.`); return false; }
       return true;
     }
-    if (this.payload.truncateOutputLength !== undefined) return true;
+    const maxTruncatedCombined = 100 * 1024 * 1024;
+    if (this.payload.truncateOutputLength !== undefined) {
+      const limit = Math.max(DEFAULT_MAX_BUFFER, Math.min(this.payload.truncateOutputLength * 2, maxTruncatedCombined));
+      const totalLen = this.streamManager.getBufferedLength(false) + this.pendingStdout.length + this.streamManager.getBufferedLength(true);
+      if (totalLen > limit) { this.aborted = true; this.onMaxBuffer(`Output exceeded maxBuffer of ${limit} bytes.`); return false; }
+      return true;
+    }
     const outMax = this.outStream !== undefined ? INFINITE_MAX_BUFFER : DEFAULT_MAX_BUFFER;
     const errMax = this.errStream !== undefined ? INFINITE_MAX_BUFFER : DEFAULT_MAX_BUFFER;
     const combinedMax = (this.outStream !== undefined || this.errStream !== undefined) ? (outMax + errMax) : DEFAULT_MAX_BUFFER;
@@ -337,23 +348,48 @@ export class IOController {
   private updateEnvelopeTail(decoded: string): void {
     this._stdoutTail = appendOutputTail(this._stdoutTail, decoded);
     if (!this.payload.expectJsonEnvelope) return;
+    const nextEnv = this._envelopeTail + decoded;
+    this._envelopeTail = decoded.length >= 65536
+      ? decoded.slice(-65536)
+      : (nextEnv.length > 131072 ? nextEnv.slice(-65536) : nextEnv);
     if (this.consumedEnvelopeIsLatest && this.pendingStdout.length === 0) return;
-    const candidate = this.consumedEnvelopeIsLatest ? this.pendingStdout : (this.pendingStdout || this._stdoutTail);
+    const candidate = this.consumedEnvelopeIsLatest
+      ? this.pendingStdout
+      : (this.pendingStdout || this._envelopeTail || this._stdoutTail);
     if (!this.endsWithBraceTrimmed(candidate)) return;
     const parsed = parseEnvelopeFromTail(candidate);
     if (!parsed) return;
     this._lastParsedEnvelope = parsed;
-    if (candidate === this._stdoutTail) this.consumedEnvelopeIsLatest = false;
+    if (candidate === this._stdoutTail || candidate === this._envelopeTail) this.consumedEnvelopeIsLatest = false;
   }
 
   private processData(isErr: boolean, data: Buffer): void {
     if (this.aborted) return;
     this._lastDataTime = Date.now();
-    let decoded = isErr ? this.stderrDecoder.write(data) : this.stdoutDecoder.write(data);
-    if (!isErr && this.payload.expectJsonEnvelope) decoded = this.processEnvelopeStreaming(decoded);
+    const rawDecoded = isErr ? this.stderrDecoder.write(data) : this.stdoutDecoder.write(data);
+    const prevRawTail = isErr ? this._stderrAnsiTail : this._stdoutAnsiTail;
+    if (!this.payload.bypassInterceptors) {
+      const escIdx = Math.max(prevRawTail.lastIndexOf('\u001b'), prevRawTail.lastIndexOf('\u009b'));
+      const seam = escIdx !== -1 ? prevRawTail.slice(escIdx) + rawDecoded.slice(0, 256) : '';
+      const hasDecodedTui = (rawDecoded.includes('\u001b[?') || rawDecoded.includes('\u009b?')) && hasAnsiTuiSequence(rawDecoded);
+      const hasSeamTui = seam.length > 0 && (seam.includes('\u001b[?') || seam.includes('\u009b?')) && hasAnsiTuiSequence(seam);
+      if (hasDecodedTui || hasSeamTui) {
+        this.aborted = true;
+        this.onStall('Execution stalled: Process attempted to enter an interactive alternate screen buffer or TUI.');
+        return;
+      }
+    }
+    const nextRawTail = rawDecoded.length >= 256 ? rawDecoded.slice(-256) : (prevRawTail + rawDecoded).slice(-256);
+    if (isErr) this._stderrAnsiTail = nextRawTail;
+    else this._stdoutAnsiTail = nextRawTail;
+    let decoded = rawDecoded;
+    if (!isErr && this.payload.expectJsonEnvelope) decoded = this.processEnvelopeStreaming(rawDecoded);
     if (isErr) this._stderrTail = appendOutputTail(this._stderrTail, decoded);
     else this.updateEnvelopeTail(decoded);
-    this.evaluatePromptStall(decoded);
+    const promptCandidate = (!isErr && this.payload.expectJsonEnvelope && decoded.length === 0 && this.pendingStdout.length > 0)
+      ? this.pendingStdout.slice(-TAIL_TRIM_LENGTH)
+      : (isErr ? this._stderrTail : this._stdoutTail);
+    this.evaluatePromptStall(promptCandidate);
     if (this.aborted) return;
     this.resetStallTimer();
     const str = this.streamManager.processChunk(isErr, decoded);
@@ -362,7 +398,7 @@ export class IOController {
       this.streamManager.addLength(isErr, str.length);
       if (!this.enforceBufferLimits()) return;
       pauseStreamUntilDrained(isErr ? this.child.stderr : this.child.stdout, this.streamManager.writeData(isErr, str, this.payload.stdoutFile, this.payload.stderrFile));
-    } else if (decoded.length > 0) {
+    } else if (rawDecoded.length > 0) {
       this.enforceBufferLimits();
     }
   }

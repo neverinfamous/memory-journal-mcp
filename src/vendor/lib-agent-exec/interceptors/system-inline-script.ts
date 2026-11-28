@@ -39,7 +39,7 @@ export function rewriteInlineInterpreterScripts(ctx: ExecutionContext, isCommand
     if (hasInlineFlag && hasExternalScratchScript) break;
   }
   if (!hasInlineFlag && !hasExternalScratchScript) return;
-  const { cwd, skipHostProbe } = resolveInlineCwd(ctx);
+  const { cwd, skipHostProbe } = resolveInlineCwd(ctx, interpreterName);
   if (hasInlineFlag) {
     const rewritten = rewriteInlineScriptToTempFile({
       interpreterName,
@@ -68,17 +68,30 @@ function normalizeHostMntPath(raw: string): string {
   return process.platform === 'win32' && INLINE_WIN_MNT_RE.test(raw) ? convertToWindowsPath(raw) : raw;
 }
 
-function resolveInlineCwd(ctx: ExecutionContext): { cwd: string; skipHostProbe: boolean } {
+function extractBunCwdArg(args: readonly string[]): string | undefined {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined || a === '--' || JS_INLINE_FLAG_SET.has(a) || a.startsWith('--eval=') || a.startsWith('--print=') || hasJsShortInlineCluster(a)) break;
+    if (a.startsWith('--cwd=')) return a.slice('--cwd='.length).trim();
+    if (a === '--cwd' && args[i + 1] !== undefined) return args[i + 1]?.trim();
+  }
+  return undefined;
+}
+
+function resolveInlineCwd(ctx: ExecutionContext, interpreterName: string): { cwd: string; skipHostProbe: boolean } {
   const payloadCwd = ctx.payload.cwd?.trim();
-  const isNonHostPosix = process.platform === 'win32'
-    && payloadCwd !== undefined
-    && ((payloadCwd.startsWith('/') && !INLINE_NON_HOST_MNT_RE.test(payloadCwd)) || payloadCwd.startsWith('~'));
-  if (isNonHostPosix) return { cwd: process.cwd(), skipHostProbe: true };
-  if (payloadCwd !== undefined && payloadCwd.length > 0) {
-    return { cwd: path.resolve(normalizeHostMntPath(payloadCwd)), skipHostProbe: false };
+  const isNonHostPosixPath = (p: string | undefined): boolean => process.platform === 'win32'
+    && p !== undefined && ((p.startsWith('/') && !INLINE_NON_HOST_MNT_RE.test(p)) || p.startsWith('~'));
+  if (isNonHostPosixPath(payloadCwd)) return { cwd: process.cwd(), skipHostProbe: true };
+  const baseCwd = payloadCwd !== undefined && payloadCwd.length > 0
+    ? path.resolve(normalizeHostMntPath(payloadCwd))
+    : (ctx.cwd !== undefined && ctx.cwd.length > 0 ? path.resolve(normalizeHostMntPath(ctx.cwd)) : process.cwd());
+  if (interpreterName === 'bun') {
+    const bunCwd = extractBunCwdArg(ctx.args);
+    if (bunCwd !== undefined && bunCwd.length > 0) {
+      if (isNonHostPosixPath(bunCwd)) return { cwd: process.cwd(), skipHostProbe: true };
+      return { cwd: path.resolve(baseCwd, normalizeHostMntPath(bunCwd)), skipHostProbe: false };
+    }
   }
-  if (ctx.cwd !== undefined && ctx.cwd.length > 0) {
-    return { cwd: path.resolve(normalizeHostMntPath(ctx.cwd)), skipHostProbe: false };
-  }
-  return { cwd: process.cwd(), skipHostProbe: false };
+  return { cwd: baseCwd, skipHostProbe: false };
 }

@@ -2,14 +2,38 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+const CMD_SWITCH_CONCAT_RE = /^(?:\/(?:[daquse]|f:(?:on|off)|e:(?:on|off)|v:(?:on|off)|t:[0-9a-f]{2}))*\/([crk])(?::|=)?(.*)$/i;
+
+export function parseCmdExeSwitchArg(arg: string): { kind: 'c' | 'k'; rest: string } | null {
+  const m = CMD_SWITCH_CONCAT_RE.exec(arg);
+  if (m === null || m[1] === undefined) return null;
+  const sw = m[1].toLowerCase();
+  return { kind: sw === 'k' ? 'k' : 'c', rest: m[2] ?? '' };
+}
+
+export function findCmdExeCommandSwitchIndex(args: readonly string[]): number {
+  for (let i = 0; i < args.length; i++) {
+    const raw = args[i] ?? '';
+    if (raw === '--') return -1;
+    const parsed = parseCmdExeSwitchArg(raw);
+    if (parsed !== null && parsed.kind === 'c') return i;
+  }
+  return -1;
+}
+
 export function formatForCmdExe(args: string[]): string[] {
-  if (args[0]?.toLowerCase() !== '/c') return args;
-  const originalCmdAndArgs = args.slice(1);
-  for (const arg of originalCmdAndArgs) {
+  const switchIdx = findCmdExeCommandSwitchIndex(args);
+  if (switchIdx === -1) return args;
+  for (const arg of args) {
     if (arg.includes('\n') || arg.includes('\r')) {
       throw new Error('cmd.exe arguments must not contain newline or carriage return characters.');
     }
   }
+  const switchArg = args[switchIdx] ?? '';
+  const tail = args.slice(switchIdx + 1);
+  const parsed = parseCmdExeSwitchArg(switchArg);
+  const inlineFirst = parsed !== null ? parsed.rest : '';
+  const originalCmdAndArgs = inlineFirst.length > 0 ? [inlineFirst, ...tail] : tail;
   const crtJoined = originalCmdAndArgs.map(arg => {
     let crtArg = arg;
     if (/[ \t\v"]/.test(arg) || arg.length === 0) {
@@ -30,14 +54,23 @@ export function formatForCmdExe(args: string[]): string[] {
       inQuotes = !inQuotes;
       commandLine += char;
     } else if (char === '%') {
-      commandLine += inQuotes ? '"^%"' : '^%';
+      if (inQuotes) {
+        let trailingSlashes = 0;
+        for (let k = commandLine.length - 1; k >= 0 && commandLine[k] === '\\'; k--) {
+          trailingSlashes++;
+        }
+        if (trailingSlashes > 0) commandLine += '\\'.repeat(trailingSlashes);
+        commandLine += '"^%"';
+      } else {
+        commandLine += '^%';
+      }
     } else if (!inQuotes && /[&|<>^]/.test(char)) {
       commandLine += '^' + char;
     } else {
       commandLine += char;
     }
   }
-  return ['/d', '/s', '/c', `"${commandLine}"`];
+  return ['/d', '/v:off', '/s', '/c', `"${commandLine}"`];
 }
 
 const WIN_DRIVE_PATH_RE = /^([a-zA-Z]):[/\\]+(.*)/;

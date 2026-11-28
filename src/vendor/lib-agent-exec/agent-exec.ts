@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { decodePayloadBuffer } from './utils.js';
+import { readBoundedNoFollowBuffer, hasUnsafeWin32PathSyntax } from './path-safety.js';
 import { getAgentExecReadmeUrl } from './interceptors/utils.js';
 import {
   hasTopLevelCliFlag,
@@ -67,7 +68,9 @@ function readPayloadInput(rawArg: string): ReadPayloadResult {
   const maxPayloadSize = getMaxPayloadSize();
   const unwrapped = unwrapQuotedJsonInput(rawArg);
   if (unwrapped.startsWith('base64:')) {
-    const buf = Buffer.from(unwrapped.slice(7), 'base64');
+    const rawB64 = unwrapped.slice(7);
+    if (rawB64.length > Math.ceil(maxPayloadSize * 4 / 3) + 4) fatalError(`Payload exceeds ${maxPayloadSize} bytes limit.`);
+    const buf = Buffer.from(rawB64, 'base64');
     if (buf.length > maxPayloadSize) fatalError(`Payload exceeds ${maxPayloadSize} bytes limit.`);
     return { content: decodePayloadBuffer(buf), isFileOnDisk: false };
   }
@@ -75,10 +78,14 @@ function readPayloadInput(rawArg: string): ReadPayloadResult {
     if (Buffer.byteLength(unwrapped, 'utf8') > maxPayloadSize) fatalError(`Payload exceeds ${maxPayloadSize} bytes limit.`);
     return { content: unwrapped, isFileOnDisk: false };
   }
-  const absPayloadPath = path.resolve(rawArg.trim());
+  const trimmedPathArg = rawArg.trim();
+  if (hasUnsafeWin32PathSyntax(trimmedPathArg)) {
+    fatalError('Unsafe payload path.');
+  }
+  const absPayloadPath = path.resolve(trimmedPathArg);
   let stats: fs.Stats | undefined;
   try {
-    stats = fs.statSync(absPayloadPath, { throwIfNoEntry: false });
+    stats = fs.lstatSync(absPayloadPath, { throwIfNoEntry: false });
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'ENAMETOOLONG' && code !== 'EINVAL') {
@@ -98,11 +105,11 @@ function readPayloadInput(rawArg: string): ReadPayloadResult {
     console.error(`\n   💡 AGENT HINT: You passed a raw command directly to agent-exec.ts instead of a payload file.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-wrapping command into JSON payload... (Frictionless Recovery)\x1b[0m`);
     return { content: '', isFileOnDisk: false, preParsed: { type: 'command', target: 'windows', command: positionals[0], args: positionals.slice(1) } };
   }
-  if (!stats.isFile()) fatalError(`Payload path must be a regular file.`);
+  if (stats.isSymbolicLink() || !stats.isFile()) fatalError(`Payload path must be a regular file.`);
   if (stats.size > maxPayloadSize) fatalError(`Payload file exceeds ${maxPayloadSize} bytes limit.`);
   let payloadBuf: Buffer;
   try {
-    payloadBuf = fs.readFileSync(absPayloadPath);
+    payloadBuf = readBoundedNoFollowBuffer(absPayloadPath, maxPayloadSize);
   } catch (err) {
     fatalError(`Failed to read payload file: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -197,14 +204,6 @@ try {
 }
 
 try {
-  const scriptDir = path.dirname(fileURLToPath(import.meta.url));
-  await loadWorkspacePlugins(
-    interceptorsPaths,
-    [process.cwd(), scriptDir],
-    (resolvedPath) => fatalError(`Interceptor plugin must be loaded from within the workspace: ${resolvedPath}`),
-    (resolvedPath, err) => fatalError(`Failed to load interceptor plugin at ${resolvedPath}: ${err instanceof Error ? err.message : String(err)}`),
-  );
-
   const { content: payloadStr, isFileOnDisk: isFile, preParsed } = readPayloadInput(payloadPath);
   const absPayloadForExt = isFile ? path.resolve(payloadPath) : '';
   let rawPayload: unknown;
@@ -240,6 +239,16 @@ try {
   }
 
   const payload = parseResult.data;
+  if (payload.bypassInterceptors === true && process.env['AGENT_EXEC_ALLOW_BYPASS'] !== '1') {
+    delete payload.bypassInterceptors;
+  }
+  const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+  await loadWorkspacePlugins(
+    interceptorsPaths,
+    [process.cwd(), scriptDir],
+    (resolvedPath) => fatalError(`Interceptor plugin must be loaded from within the workspace: ${resolvedPath}`),
+    (resolvedPath, err) => fatalError(`Failed to load interceptor plugin at ${resolvedPath}: ${err instanceof Error ? err.message : String(err)}`),
+  );
   isJson = isJson || Boolean(payload.expectJsonEnvelope);
   if (targetOverride !== undefined) {
     const normalized = normalizeTarget(targetOverride);

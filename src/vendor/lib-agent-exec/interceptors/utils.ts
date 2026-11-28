@@ -129,12 +129,14 @@ const JQ_TWO_ARG_FLAGS = new Set(['--arg', '--argjson', '--slurpfile', '--rawfil
 const JQ_TWO_ARG_FILE_FLAGS = new Set(['--slurpfile', '--rawfile', '--argfile']);
 const JQ_ONE_ARG_FLAGS = new Set(['-L', '--library-path', '--indent']);
 
-export function hasPreDoubleDashHelpOrVersion(args: readonly string[], cmdBasename = ''): boolean {
+export function hasPreDoubleDashHelpOrVersion(args: readonly string[], cmdBasename = '', valueFlags?: ReadonlySet<string>): boolean {
   let base: string | undefined;
-  for (const a of args) {
-    if (a === '--') break;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined || a === '--') break;
     if (a === '--help' || a === '--version') return true;
     if (a === '-V' && (base ??= cmdBasename.length === 0 ? '' : path.basename(cmdBasename).toLowerCase().replace(/\.exe$/, '')) !== 'sort') return true;
+    if (valueFlags !== undefined && valueFlags.has(a)) i++;
   }
   return false;
 }
@@ -157,7 +159,9 @@ export function hasTailFollowFlag(args: readonly string[]): boolean {
       i++;
       continue;
     }
-    if (a === '-f' || a === '-F' || a === '--follow' || a.startsWith('--follow=')) return true;
+    const eqIdx = a.indexOf('=');
+    const head = eqIdx === -1 ? a : a.slice(0, eqIdx);
+    if (a === '-f' || a === '-F' || (head.length >= 3 && '--follow'.startsWith(head))) return true;
     if (TAIL_SHORT_FOLLOW_RE.test(a)) return true;
   }
   return false;
@@ -413,6 +417,29 @@ export function hasXargsArgFile(args: readonly string[]): boolean {
     for (let k = 0; k < shortBody.length; k++) {
       const ch = shortBody[k];
       if (ch === 'a') return true;
+      if (ch !== undefined && 'dEIiLlnePRSs'.includes(ch)) {
+        consumesNext = k === shortBody.length - 1 && 'dEILnPRSs'.includes(ch);
+        break;
+      }
+    }
+    if (consumesNext) i++;
+  }
+  return false;
+}
+
+export function hasXargsHelpOrVersionFlag(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined || a === '--' || !a.startsWith('-')) break;
+    if (a === '--help' || a === '--version') return true;
+    if (a.startsWith('--')) {
+      if (!a.includes('=') && XARGS_REQ_VALUE_LONG_FLAGS.has(a)) i++;
+      continue;
+    }
+    const shortBody = a.slice(1);
+    let consumesNext = false;
+    for (let k = 0; k < shortBody.length; k++) {
+      const ch = shortBody[k];
       if (ch !== undefined && 'dEIiLlnePRSs'.includes(ch)) {
         consumesNext = k === shortBody.length - 1 && 'dEILnPRSs'.includes(ch);
         break;

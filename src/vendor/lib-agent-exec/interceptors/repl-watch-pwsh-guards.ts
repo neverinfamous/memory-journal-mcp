@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { escapePwshSingleQuoted } from '../command-utils.js';
-import { PWSH_UI_REGEX, findPwshCommandIndex } from './repl-tui-constants.js';
+import { NODE_VALUE_FLAGS, PWSH_UI_REGEX, findPwshCommandIndex } from './repl-tui-constants.js';
+import { stripPwshBacktickEscapes } from './repl-runtime-parsers.js';
 import { stripCommentAndQuoteSpansForShellScan } from './repl-script-scanner.js';
 import type { ExecutionContext } from './types.js';
 import { getAgentExecReadmeUrl, hasTailFollowFlag } from './utils.js';
@@ -18,12 +19,18 @@ const PM_DELEGATE_SUBCMD_SET: ReadonlySet<string> = new Set(['exec', 'dlx', 'x']
 const PM2_BLOCKED_SUBCMD_SET: ReadonlySet<string> = new Set(['logs', 'monit', 'dash']);
 const PWSH_CLI_SET: ReadonlySet<string> = new Set(['pwsh', 'pwsh.exe', 'powershell', 'powershell.exe']);
 const RUNNER_PRE_FLAGS: ReadonlySet<string> = new Set([
-  '-r', '--require', '--import', '--loader', '--experimental-loader',
+  ...NODE_VALUE_FLAGS,
+  '-r', '--require', '--import', '--loader', '--experimental-loader', '--preload',
   '-C', '--conditions', '--input-type', '--env-file', '--env-file-if-exists',
-  '--watch-path', '--redirect-warnings', '--diagnostic-dir', '--heapsnapshot-signal',
+  '--watch-path', '--watch-kill-signal', '--redirect-warnings', '--diagnostic-dir', '--heapsnapshot-signal',
   '--openssl-config', '--icu-data-dir', '--title', '--max-old-space-size',
   '--dir', '--cwd', '--prefix', '--filter', '-F', '-c', '--config',
   '--tsconfig', '--tsconfig-override', '--userconfig', '-w', '--workspace',
+  '-d', '--define', '-l', '--shell', '--elide-lines',
+  '--registry', '--cache', '--loglevel', '--globalconfig', '--store-dir',
+  '--reporter', '--mutex', '--network-timeout', '--tag', '--access', '--otp', '--scope', '--auth-type',
+  '--import-map', '--lock', '--cert', '--ext', '--location', '--seed', '--log-level', '--v8-flags',
+  '--root', '-t', '--test-name-pattern', '--testnamepattern', '--mode', '--environment', '--pool', '--project', '--outputfile', '--output-file',
 ]);
 
 function blockWatchExecution(hint: string, details: readonly string[] = []): never {
@@ -34,6 +41,16 @@ function blockWatchExecution(hint: string, details: readonly string[] = []): nev
 
 const PWSH_EVAL_EQ_RE = /^--(?:eval|print)=/;
 const SPACE_OR_TAB_RE = /[ \t]/;
+const FALSY_WATCH_VAL_SET: ReadonlySet<string> = new Set(['false', '0', 'no', 'off']);
+
+function isActiveWatchFlag(norm: string): boolean {
+  const eq = norm.indexOf('=');
+  const key = eq === -1 ? norm : norm.slice(0, eq);
+  if (key !== '--watch' && key !== '--hot' && key !== '--watch-path' && key !== '--watch-hmr' && key !== '--watchall') return false;
+  return eq === -1 || !FALSY_WATCH_VAL_SET.has(norm.slice(eq + 1));
+}
+
+const WATCH_SUBCMD_TOOLS: ReadonlySet<string> = new Set(['tsx', 'vitest']);
 
 function scanRunnerWatchContext(baseNoExt: string, args: readonly string[]): { pos0: string | undefined; pos1: string | undefined; sawPreWatch: boolean } {
   let pos0: string | undefined;
@@ -42,6 +59,9 @@ function scanRunnerWatchContext(baseNoExt: string, args: readonly string[]): { p
   let hasTestFwd = false;
   let sawPreWatch = false;
   let pastDoubleDash = false;
+  let sawWatchToolPos = WATCH_SUBCMD_TOOLS.has(baseNoExt);
+  let watchToolFirstPosConsumed = false;
+  let watchToolExpectFlagVal = false;
   const isDirectTestRunner = baseNoExt === 'vitest' || baseNoExt === 'jest';
   const isExecRunner = EXEC_RUNNER_BASES_SET.has(baseNoExt);
   const isJsRuntime = baseNoExt === 'node' || baseNoExt === 'bun' || baseNoExt === 'deno';
@@ -51,31 +71,71 @@ function scanRunnerWatchContext(baseNoExt: string, args: readonly string[]): { p
     if (a === undefined) continue;
     if (!pastDoubleDash && a === '--') { pastDoubleDash = true; continue; }
     if (pastDoubleDash) {
-      if (!isDirectTestRunner && !isExecRunner && !hasTestFwd) break;
       const lowPost = a.toLowerCase();
-      if (lowPost === '--watch' || lowPost === '--watch=true' || lowPost === '--watch-path' || lowPost.startsWith('--watch-path=')) {
+      const normPost = lowPost.startsWith('--') ? `--${lowPost.slice(2).replaceAll('_', '-')}` : lowPost;
+      if ((isDirectTestRunner || isExecRunner || isPkgRunner || (baseNoExt === 'bun' && pos0 !== undefined) || hasTestFwd || sawWatchToolPos) && isActiveWatchFlag(normPost)) {
         sawPreWatch = true;
         break;
+      }
+      if (sawWatchToolPos && !watchToolFirstPosConsumed) {
+        if (watchToolExpectFlagVal) { watchToolExpectFlagVal = false; continue; }
+        const eq = normPost.indexOf('=');
+        const rawPostFlag = eq === -1 ? normPost : normPost.slice(0, eq);
+        if (a.startsWith('-')) {
+          watchToolExpectFlagVal = eq === -1 && (RUNNER_PRE_FLAGS.has(a) || RUNNER_PRE_FLAGS.has(rawPostFlag));
+          continue;
+        }
+        if (posCount === 0) pos0 = a;
+        else if (posCount === 1) pos1 = a;
+        posCount++;
+        if (lowPost === 'watch') { sawPreWatch = true; break; }
+        watchToolFirstPosConsumed = true;
+      } else if (!a.startsWith('-')) {
+        if (posCount === 0) pos0 = a;
+        else if (posCount === 1) pos1 = a;
+        posCount++;
+        if (!sawWatchToolPos && WATCH_SUBCMD_TOOLS.has(lowPost.replace(/\.(?:exe|cmd)$/, ''))) {
+          sawWatchToolPos = true;
+        }
       }
       continue;
     }
     if (a.startsWith('-')) {
       const low = a.toLowerCase();
-      if (low === '--watch' || low === '--watch=true' || low === '--watch-path' || low.startsWith('--watch-path=')) sawPreWatch = true;
-      if (isJsRuntime && (low === '-e' || low === '--eval' || low === '-p' || low === '--print' || PWSH_EVAL_EQ_RE.test(low))) break;
-      if (!a.includes('=') && (RUNNER_PRE_FLAGS.has(a) || (isPkgRunner && (a === '-p' || a === '--package')))) i++;
+      const norm = low.startsWith('--') ? `--${low.slice(2).replaceAll('_', '-')}` : low;
+      if (isActiveWatchFlag(norm)) sawPreWatch = true;
+      if (isJsRuntime && (norm === '-e' || norm === '--eval' || norm === '-p' || norm === '--print' || PWSH_EVAL_EQ_RE.test(norm))) break;
+      const eq = norm.indexOf('=');
+      const rawFlag = eq === -1 ? norm : norm.slice(0, eq);
+      if (eq === -1 && (RUNNER_PRE_FLAGS.has(a) || RUNNER_PRE_FLAGS.has(rawFlag) || (isPkgRunner && (a === '-p' || a === '--package')))) i++;
       continue;
     }
     if (posCount === 0) pos0 = a;
     else if (posCount === 1) pos1 = a;
     posCount++;
-    if (!hasTestFwd && TEST_FWD_POS_SET.has(a.toLowerCase())) hasTestFwd = true;
+    const lowArg = a.toLowerCase();
+    const argToolBase = lowArg.replace(/\.(?:exe|cmd)$/, '');
+    if (!hasTestFwd && TEST_FWD_POS_SET.has(lowArg)) hasTestFwd = true;
     const nextAfter = args[i + 1]?.toLowerCase();
-    if (a.toLowerCase() === 'tsx' && (nextAfter === 'watch' || nextAfter === '--watch')) sawPreWatch = true;
+    if (WATCH_SUBCMD_TOOLS.has(argToolBase) && (nextAfter === 'watch' || nextAfter === '--watch')) sawPreWatch = true;
+    if (sawWatchToolPos && !watchToolFirstPosConsumed) {
+      if (lowArg === 'watch') sawPreWatch = true;
+      watchToolFirstPosConsumed = true;
+    } else if (!sawWatchToolPos && WATCH_SUBCMD_TOOLS.has(argToolBase)) {
+      sawWatchToolPos = true;
+    }
     if (baseNoExt === 'node' && posCount === 1) break;
   }
   return { pos0, pos1, sawPreWatch };
 }
+
+const PM2_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '-n', '--name', '-i', '--instances', '-u', '--user', '--uid', '--gid', '--cwd',
+  '-l', '--log', '-o', '--output', '-e', '--error', '--pid', '-p', '--port',
+  '--lines', '--namespace', '--max-memory-restart', '--interpreter', '--interpreter-args',
+  '--node-args', '--log-type', '--log-date-format', '--cron', '--cron-restart',
+  '--watch-delay', '--restart-delay', '--max-restarts', '--min-uptime', '--kill-timeout', '--listen-timeout',
+]);
 
 export function checkPriorityWatchAndShellGuards(ctx: ExecutionContext): void {
   const { cmdBasename, args, envOverrides, payload } = ctx;
@@ -87,8 +147,8 @@ export function checkPriorityWatchAndShellGuards(ctx: ExecutionContext): void {
   }
   if (RUNNER_CMDS_FOR_WATCH.has(baseNoExt)) {
     const { pos0, pos1, sawPreWatch } = scanRunnerWatchContext(baseNoExt, args);
-    if (baseNoExt === 'tsx' && (pos0 === 'watch' || sawPreWatch)) {
-      blockWatchExecution(`'tsx ${sawPreWatch ? '--watch' : 'watch'}' runs indefinitely. Blocking execution.`);
+    if (WATCH_SUBCMD_TOOLS.has(baseNoExt) && (pos0 === 'watch' || sawPreWatch)) {
+      blockWatchExecution(`'${baseNoExt} ${sawPreWatch && pos0 !== 'watch' ? '--watch' : 'watch'}' runs indefinitely. Blocking execution.`);
     }
     if (payload.type === 'command') {
       const delegated = EXEC_RUNNER_BASES_SET.has(baseNoExt) ? pos0 : (pos0 !== undefined && PM_DELEGATE_SUBCMD_SET.has(pos0) ? pos1 : pos0);
@@ -106,7 +166,16 @@ export function checkPriorityWatchAndShellGuards(ctx: ExecutionContext): void {
   if (baseNoExt === 'pm2') {
     const ddIdx = args.indexOf('--');
     const pre = ddIdx === -1 ? args : args.slice(0, ddIdx);
-    const firstPm2Sub = pre.find(a => !a.startsWith('-'));
+    let firstPm2Sub: string | undefined;
+    for (let i = 0; i < pre.length; i++) {
+      const a = pre[i] ?? '';
+      if (a.startsWith('-')) {
+        if (!a.includes('=') && PM2_VALUE_FLAGS.has(a)) i++;
+        continue;
+      }
+      firstPm2Sub = a;
+      break;
+    }
     if (firstPm2Sub !== undefined && PM2_BLOCKED_SUBCMD_SET.has(firstPm2Sub)) {
       blockWatchExecution(`'pm2 ${firstPm2Sub}' is interactive/runs indefinitely. Blocking execution.`);
     }
@@ -119,13 +188,20 @@ export function checkPriorityWatchAndShellGuards(ctx: ExecutionContext): void {
     envOverrides['POWERSHELL_TELEMETRY_OPTOUT'] = '1';
     envOverrides['DOTNET_CLI_TELEMETRY_OPTOUT'] = '1';
     const { cmdIdx, boundary } = findPwshCommandIndex(args);
-    if (args.slice(0, boundary).some(a => a.toLowerCase() === '-noexit')) {
+    if (args.slice(0, boundary).some(a => {
+      const l = a.toLowerCase();
+      const colonIdx = l.indexOf(':');
+      const head = colonIdx !== -1 ? l.slice(0, colonIdx) : l;
+      const val = colonIdx !== -1 ? l.slice(colonIdx + 1) : '';
+      return head.length >= 4 && '-noexit'.startsWith(head) && val !== 'false' && val !== '$false' && val !== '0';
+    })) {
       blockWatchExecution(`'pwsh -NoExit' prevents the shell from exiting and will hang indefinitely. Blocking execution.`);
     }
     if (cmdIdx !== -1) {
       const cmdTok = args[cmdIdx] ?? '';
       const inlineBody = cmdTok.includes(':') ? [cmdTok.slice(cmdTok.indexOf(':') + 1), ...args.slice(cmdIdx + 1)].join(' ') : args.slice(cmdIdx + 1).join(' ');
-      if (inlineBody.length > 0 && PWSH_UI_REGEX.test(inlineBody) && PWSH_UI_REGEX.test(stripCommentAndQuoteSpansForShellScan(inlineBody))) {
+      const normBody = stripPwshBacktickEscapes(inlineBody);
+      if (normBody.length > 0 && PWSH_UI_REGEX.test(normBody) && PWSH_UI_REGEX.test(stripPwshBacktickEscapes(stripCommentAndQuoteSpansForShellScan(inlineBody, true)))) {
         blockWatchExecution(`PowerShell UI cmdlets like Get-Credential or Out-GridView will hang headlessly. Blocking execution.`);
       }
     }
@@ -140,9 +216,11 @@ export function encodeInlinePwshInvocation(ctx: ExecutionContext): void {
   const { cmdIdx: cIndex, boundary: initialBoundary } = findPwshCommandIndex(args);
   let flagBoundary = initialBoundary;
   const cmdTok = cIndex !== -1 ? (args[cIndex] ?? '') : '';
+  const cmdHead = (cmdTok.includes(':') ? cmdTok.slice(0, cmdTok.indexOf(':')) : cmdTok).toLowerCase();
+  const isCwaFlag = cmdHead === '-cwa' || (cmdHead.length >= 9 && '-commandwithargs'.startsWith(cmdHead));
   const colonBody = cmdTok.includes(':') ? cmdTok.slice(cmdTok.indexOf(':') + 1) : '';
   const isStdinDashCommand = colonBody.length === 0 && args[cIndex + 1] === '-' && cIndex + 2 === args.length;
-  if (cIndex !== -1 && !isStdinDashCommand && (colonBody.length > 0 || cIndex + 1 < args.length)) {
+  if (cIndex !== -1 && !isCwaFlag && !isStdinDashCommand && (colonBody.length > 0 || cIndex + 1 < args.length)) {
     const scriptArgs = colonBody.length > 0 ? [colonBody, ...args.slice(cIndex + 1)] : args.slice(cIndex + 1);
     const safeArgs = scriptArgs.map((a) => (!SPACE_OR_TAB_RE.test(a) || (a.startsWith("'") && a.endsWith("'")) || (a.startsWith('"') && a.endsWith('"')) || a.startsWith('$(') || a.startsWith('@(') ? a : `'${escapePwshSingleQuoted(a)}'`));
     const scriptBody = scriptArgs.length === 1 ? (scriptArgs[0] ?? '') : safeArgs.join(' ');

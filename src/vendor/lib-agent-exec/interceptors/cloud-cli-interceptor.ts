@@ -18,6 +18,7 @@ const GCLOUD_VALUE_FLAGS: ReadonlySet<string> = new Set([
 ]);
 const CARGO_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '--manifest-path', '--target-dir', '--package', '-p', '--features', '--bin',
+  '-Z', '--color', '--config', '-C', '--explain', '--target', '-j', '--jobs', '--message-format',
 ]);
 const AWS_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '--profile', '--region', '--output', '--endpoint-url',
@@ -88,7 +89,8 @@ function handleCloudAndPackageAuth(cmdBasename: string, baseCmd: string, args: s
 
   if (baseCmd === 'cargo') {
     const cargoPos = collectCliSubcommands(args, CARGO_VALUE_FLAGS);
-    if (cargoPos[0] === 'login' || cargoPos[0] === 'publish') {
+    const cargoSub = cargoPos[0]?.startsWith('+') ? cargoPos[1] : cargoPos[0];
+    if (cargoSub === 'login' || cargoSub === 'publish') {
       exitBlocked(`'cargo login/publish' is interactive. Blocking execution.`);
     }
     return;

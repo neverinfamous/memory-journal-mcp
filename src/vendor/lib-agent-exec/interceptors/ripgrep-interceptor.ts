@@ -11,6 +11,7 @@ import {
   inspectCombinedShortFlag,
 } from '../command-utils.js';
 import { emitInterceptBanner, resolveNativeBinary } from '../utils.js';
+import { getAgentExecReadmeUrl } from './utils.js';
 import { normalizeRipgrepInvocation } from './ripgrep-flag-normalize.js';
 import { healRipgrepPatternShape, readRipgrepSearchFlags } from './ripgrep-pattern-heal.js';
 import { statPathKindOnDisk } from './search-path-utils.js';
@@ -304,8 +305,24 @@ function pruneNonExistentMultiTargets(
   console.error(`   🛠️ AUTONOMOUS HEALING: Skipping non-existent 'rg' target(s) so search proceeds cleanly against ${existingCount} existing target(s)... (Frictionless Recovery)`);
 }
 
+function assertNoUnsafeRipgrepExecFlags(args: readonly string[]): void {
+  for (let i = 0; i < args.length; i++) {
+    const raw = args[i];
+    if (raw === undefined || raw === '--') break;
+    const a = (raw.length >= 2 && ((raw[0] === '"' && raw[raw.length - 1] === '"') || (raw[0] === "'" && raw[raw.length - 1] === "'")))
+      ? raw.slice(1, -1)
+      : raw;
+    if (a === '--pre' || a.startsWith('--pre=') || a === '--hostname-bin' || a.startsWith('--hostname-bin=')) {
+      console.error(`\n   💡 AGENT HINT: 'rg ${a.split('=')[0]}' invokes an external preprocessor/command outside interceptors.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Blocking external execution flag (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
+      process.exit(1);
+    }
+  }
+}
+
 export function handleRipgrepInterception(ctx: ExecutionContext, hasStdin: boolean): void {
+  assertNoUnsafeRipgrepExecFlags(ctx.args);
   const unbundledFlags = normalizeRipgrepInvocation(ctx);
+  assertNoUnsafeRipgrepExecFlags(ctx.args);
   const flags = readRipgrepSearchFlags(ctx);
   let kindCache: Map<string, 'dir' | 'file' | 'none'> | undefined;
   const getKindCache = (): Map<string, 'dir' | 'file' | 'none'> => (kindCache ??= new Map<string, 'dir' | 'file' | 'none'>());

@@ -1,6 +1,10 @@
 // @ts-nocheck
 import { type ChildProcess, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import path from 'node:path';
+import { isWslEnvCommand, sanitizeInnerWslEnvArgs } from './wsl-env-sanitizer.js';
+
+export { sanitizeInnerWslEnvArgs };
 
 export const processManagerHooks: { onKill?: (pid: number) => void }[] = [];
 
@@ -120,7 +124,91 @@ function killWindowsDescendantsFallback(rootPid: number): void {
   }
 }
 
-const WSL_UUID_ARG = /^AGENT_EXEC_WSL_UUID=[0-9a-f-]+$/i;
+export const WSL_UUID_ARG = /^AGENT_EXEC_WSL_UUID=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const WSL_PREFIX_VAL_FLAGS: ReadonlySet<string> = new Set(['-d', '--distribution', '-u', '--user', '--cd', '--shell-type']);
+const WSL_TILDE_SH_SCRIPT = 'cd -- "$1" && shift && exec "$@"';
+const WSL_MGMT_FLAGS: ReadonlySet<string> = new Set([
+  '-l', '--list', '--status', '--shutdown', '-t', '--terminate', '--unregister',
+  '--export', '--import', '--import-in-place', '-s', '--set-default', '--set-version',
+  '--set-default-version', '--update', '--install', '--mount', '--unmount', '--manage',
+  '-v', '--version', '-h', '--help',
+]);
+
+const WSL_UUID_NAME_PREFIX = 'AGENT_EXEC_WSL_UUID=';
+
+export function findWslEnvUuidArg(args: readonly string[]): string | undefined {
+  let cmdStartIdx = -1;
+  for (let i = 0; i < args.length; i++) {
+    const low = (args[i] ?? '').toLowerCase();
+    if (low === '--' || low === '-e' || low === '--exec') { cmdStartIdx = i + 1; break; }
+    if (WSL_PREFIX_VAL_FLAGS.has(low)) { i++; continue; }
+    if (low.startsWith('-')) continue;
+    cmdStartIdx = i;
+    break;
+  }
+  if (cmdStartIdx === -1 || cmdStartIdx >= args.length) return undefined;
+  if (
+    args[cmdStartIdx] === 'sh'
+    && args[cmdStartIdx + 1] === '-c'
+    && args[cmdStartIdx + 2] === WSL_TILDE_SH_SCRIPT
+    && args[cmdStartIdx + 3] === '_'
+    && cmdStartIdx + 5 < args.length
+  ) {
+    cmdStartIdx += 5;
+  }
+  if (!isWslEnvCommand(args[cmdStartIdx] ?? '')) return undefined;
+  let foundUuid: string | undefined;
+  let uuidCount = 0;
+  for (let j = cmdStartIdx + 1; j < args.length; j++) {
+    const tok = args[j] ?? '';
+    if (tok.startsWith('-') || tok.startsWith('=') || !tok.includes('=')) break;
+    if (tok.startsWith(WSL_UUID_NAME_PREFIX)) {
+      uuidCount++;
+      foundUuid = WSL_UUID_ARG.test(tok) ? tok : undefined;
+    }
+  }
+  return uuidCount === 1 ? foundUuid : undefined;
+}
+
+export function isWslManagementCommand(args: readonly string[]): boolean {
+  let sawMgmt = false;
+  for (let i = 0; i < args.length; i++) {
+    const low = (args[i] ?? '').toLowerCase();
+    if (low === '--' || low === '-e' || low === '--exec') return sawMgmt && i + 1 >= args.length;
+    if (WSL_PREFIX_VAL_FLAGS.has(low)) { i++; continue; }
+    if (WSL_MGMT_FLAGS.has(low) || low.startsWith('--install=') || low.startsWith('--mount=')) { sawMgmt = true; continue; }
+    if (low.startsWith('-')) continue;
+    return sawMgmt;
+  }
+  return sawMgmt;
+}
+
+export function injectUuidIntoDirectWslArgs(args: string[]): string[] {
+  if (isWslManagementCommand(args)) return args;
+  let execMarkerIdx = -1;
+  let hasExecFlag = false;
+  let cmdStartIdx = -1;
+  for (let i = 0; i < args.length; i++) {
+    const low = (args[i] ?? '').toLowerCase();
+    if (low === '--') { execMarkerIdx = i; cmdStartIdx = i + 1; break; }
+    if (low === '-e' || low === '--exec') { hasExecFlag = true; execMarkerIdx = i; cmdStartIdx = i + 1; break; }
+    if (WSL_PREFIX_VAL_FLAGS.has(low)) { i++; continue; }
+    if (low.startsWith('-')) continue;
+    cmdStartIdx = i;
+    break;
+  }
+  if (cmdStartIdx === -1 || cmdStartIdx >= args.length) return args;
+  const prefix = hasExecFlag ? args.slice(0, execMarkerIdx + 1) : [...args.slice(0, execMarkerIdx !== -1 ? execMarkerIdx : cmdStartIdx), '-e'];
+  const envPair = `AGENT_EXEC_WSL_UUID=${crypto.randomUUID()}`;
+  const rawRest = args.slice(cmdStartIdx);
+  const rest = (
+    rawRest[0] === 'sh' && rawRest[1] === '-c' && rawRest[2] === WSL_TILDE_SH_SCRIPT && rawRest[3] === '_' && rawRest.length > 5
+  )
+    ? [...rawRest.slice(0, 5), ...sanitizeInnerWslEnvArgs(rawRest.slice(5), envPair)]
+    : sanitizeInnerWslEnvArgs(rawRest, envPair);
+  const wrapped = (rest[0] ?? '').includes('=') ? ['sh', '-c', 'exec "$@"', '_', ...rest] : rest;
+  return [...prefix, 'env', envPair, ...wrapped];
+}
 
 export function extractWslDistroArgs(spawnargs: readonly string[]): string[] {
   for (let i = 0; i < spawnargs.length; i++) {
@@ -139,11 +227,13 @@ export function extractWslDistroArgs(spawnargs: readonly string[]): string[] {
 }
 
 function killWslProcessGroup(spawnargs: readonly string[]): void {
-  const uuidArg = spawnargs.find((arg) => arg.startsWith('AGENT_EXEC_WSL_UUID='));
-  if (uuidArg === undefined || !WSL_UUID_ARG.test(uuidArg)) return;
+  const firstBase = path.basename(spawnargs[0] ?? '').toLowerCase().replace(/\.exe$/, '');
+  const wslArgs = firstBase === 'wsl' ? spawnargs.slice(1) : spawnargs;
+  const uuidArg = findWslEnvUuidArg(wslArgs);
+  if (uuidArg === undefined) return;
   try {
     const distroArgs = extractWslDistroArgs(spawnargs);
-    const killScript = `pids=$(grep -l -z '${uuidArg}' /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3); if [ -n "$pids" ]; then for pid in $pids; do kill -9 -$pid 2>/dev/null || kill -9 $pid 2>/dev/null; done; fi`;
+    const killScript = `pids=$(grep -l -z -F -x '${uuidArg}' /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3); if [ -n "$pids" ]; then for pid in $pids; do kill -9 -$pid 2>/dev/null || kill -9 $pid 2>/dev/null; done; fi`;
     spawnSync('wsl.exe', [...distroArgs, '-u', 'root', '-e', 'sh', '-c', killScript], { stdio: 'ignore', timeout: 10000, windowsHide: true });
   } catch (err: unknown) {
     logUnexpectedKillError('WSL process group kill', err);
@@ -183,7 +273,7 @@ function killWindowsTree(child: ChildProcess, pid: number, parentGone: boolean):
   }
   if (parentGone) {
     const alive = isPidStillRunning(pid);
-    if (alive || (child.killed && !alreadySwept)) {
+    if (alive || !alreadySwept) {
       sweptWinChildren.add(child);
       killWindowsDescendantsFallback(pid);
     }
@@ -199,7 +289,7 @@ function killWindowsTree(child: ChildProcess, pid: number, parentGone: boolean):
   }
 }
 
-function killUnixTree(child: ChildProcess, pid: number, force = true): void {
+function killUnixTree(child: ChildProcess, pid: number, force = true, parentGone = false): void {
   const signal = force ? 'SIGKILL' : 'SIGTERM';
   let killedGroup = false;
   try {
@@ -208,7 +298,7 @@ function killUnixTree(child: ChildProcess, pid: number, force = true): void {
   } catch (err: unknown) {
     logUnexpectedKillError(`process.kill -${pid} ${signal}`, err);
   }
-  if (!killedGroup) {
+  if (!killedGroup && !parentGone) {
     try {
       process.kill(pid, signal);
     } catch (err: unknown) {
@@ -216,10 +306,12 @@ function killUnixTree(child: ChildProcess, pid: number, force = true): void {
     }
   }
   if (force) {
-    try {
-      child.kill('SIGKILL');
-    } catch (err: unknown) {
-      logUnexpectedKillError(`child.kill SIGKILL pid ${pid}`, err);
+    if (!parentGone) {
+      try {
+        child.kill('SIGKILL');
+      } catch (err: unknown) {
+        logUnexpectedKillError(`child.kill SIGKILL pid ${pid}`, err);
+      }
     }
     return;
   }
@@ -250,5 +342,5 @@ export function killProcessTree(child: ChildProcess, force = true): void {
     }
   }
   if (process.platform === 'win32') killWindowsTree(child, pid, parentGone);
-  else killUnixTree(child, pid, force);
+  else killUnixTree(child, pid, force, parentGone);
 }

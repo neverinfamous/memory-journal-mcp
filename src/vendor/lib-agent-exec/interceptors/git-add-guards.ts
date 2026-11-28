@@ -94,17 +94,20 @@ export function isWholesaleAgentsIgnore(pattern: string | null, sourceFile?: str
     const normSource = sourceFile.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
     return normSource === '.agents/.gitignore' || normSource.endsWith('/.agents/.gitignore');
   }
-  return false;
+  const agentsIdx = norm.toLowerCase().lastIndexOf('/.agents');
+  return agentsIdx !== -1 && WHOLESALE_AGENTS_PATTERNS.has(norm.slice(agentsIdx + 1));
 }
 
-function isContainedNormalizedPath(normCandidate: string, normBase: string): boolean {
-  if (normCandidate.length < normBase.length) return false;
-  const rel = path.relative(normBase, normCandidate);
+function isContainedNormalizedPath(normCandidate: string, normBase: string, ignoreCase = process.platform === 'win32'): boolean {
+  const cand = ignoreCase ? normCandidate.toLowerCase() : normCandidate;
+  const base = ignoreCase ? normBase.toLowerCase() : normBase;
+  if (cand.length < base.length) return false;
+  const rel = path.relative(base, cand);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !rel.startsWith('../') && !path.isAbsolute(rel));
 }
 
-function isSameFsPath(a: string, b: string): boolean {
-  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+function isSameFsPath(a: string, b: string, ignoreCase = process.platform === 'win32'): boolean {
+  return ignoreCase ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
 const REGEX_META_ESCAPE_RE = /[.+^${}()|\\]/;
@@ -305,6 +308,7 @@ interface AddSpecScanState {
   broadScanTargets: string[];
   agentsProbes: PendingAgentsProbe[];
   hasFullRepoScan: boolean;
+  hasIcasePathspecs: boolean;
   anyBroadOrWildcard: boolean;
   hasNonAgentsPath: boolean;
   hasPositivePath: boolean;
@@ -340,16 +344,17 @@ function processAddPathSpec(rawSpec: string, state: AddSpecScanState): void {
   const normAbs = process.platform === 'win32' ? absResolved.toLowerCase() : absResolved;
   if (isSameFsPath(absResolved, state.repoRoot) || isContainedNormalizedPath(state.normRepoRoot, normAbs)) {
     state.hasFullRepoScan = true;
-  } else if (!state.hasFullRepoScan && (GLOB_META_RE.test(magic.cleaned) || magic.hasNonLiteralMagic || isDirTarget())) {
+  } else if (!state.hasFullRepoScan && (GLOB_META_RE.test(magic.cleaned) || magic.hasNonLiteralMagic || isDirTarget() || (state.hasIcasePathspecs && magic.cleaned.length > 0))) {
     const targetSpec = magic.hasNonLiteralMagic ? rawSpec.trim().replace(ADD_SPEC_QUOTES_RE, '') : (magic.isTopRooted ? `:/${magic.cleaned}` : magic.cleaned);
     state.broadScanTargets.push(targetSpec);
   }
   const normRel = posixNorm.replace(TRAILING_SLASHES_RE, '');
   const relToRoot = path.relative(state.repoRoot, absResolved).replace(ADD_REL_BSLASH_RE, '/');
   const isWildcardAgents = isWildcardTargetingAgents(relToRoot);
-  const isAgentsDir = isSameFsPath(absResolved, state.rootAgentsDir) || (checkReal && isSameFsPath(realResolved, state.rootAgentsDir));
-  const normReal = checkReal ? (process.platform === 'win32' ? realResolved.toLowerCase() : realResolved) : '';
-  const inAgentsDir = isContainedNormalizedPath(normAbs, state.normRootAgentsDir) || (checkReal && isContainedNormalizedPath(normReal, state.normRootAgentsDir));
+  const ignoreCase = state.hasIcasePathspecs || process.platform === 'win32';
+  const isAgentsDir = isSameFsPath(absResolved, state.rootAgentsDir, ignoreCase) || (checkReal && isSameFsPath(realResolved, state.rootAgentsDir, ignoreCase));
+  const normReal = checkReal ? (ignoreCase ? realResolved.toLowerCase() : realResolved) : '';
+  const inAgentsDir = isContainedNormalizedPath(normAbs, state.normRootAgentsDir, ignoreCase) || (checkReal && isContainedNormalizedPath(normReal, state.normRootAgentsDir, ignoreCase));
   const isWildcardOrRootGlob = BROAD_ADD_GLOBS.has(normRel) || BROAD_ADD_GLOBS.has(posixNorm) || isWildcardAgents;
   const isBroadOrWildcard = isWildcardOrRootGlob || isSameFsPath(absResolved, state.repoRoot) || isAgentsDir || isContainedNormalizedPath(state.normRootAgentsDir, normAbs) || (inAgentsDir && isDirTarget());
   if (isBroadOrWildcard) state.anyBroadOrWildcard = true;
@@ -383,8 +388,8 @@ export function healGitAddForceFlag(
       blockGitAdd("Refusing 'git add --pathspec-from-file': reading pathspecs externally bypasses pre-stage secret and scratch checks.", "Pass explicit tracked file paths directly to 'git add'.");
     }
     if (!hasForce && (matchesGitLongOpt(a, '--force', 3) || GIT_ADD_FORCE_RE.test(a))) hasForce = true;
-    if (!hasBroadAll && (a === '-A' || matchesGitLongOpt(a, '--all', 4) || matchesGitLongOpt(a, '--no-ignore-removal', 13) || ALL_ADD_FLAG_RE.test(a))) hasBroadAll = true;
-    if (!hasUpdateFlag && (matchesGitLongOpt(a, '--update', 4) || matchesGitLongOpt(a, '--renormalize', 5) || UPDATE_ADD_FLAG_RE.test(a))) hasUpdateFlag = true;
+    if (!hasBroadAll && (a === '-A' || matchesGitLongOpt(a, '--all', 3) || matchesGitLongOpt(a, '--no-ignore-removal', 13) || matchesGitLongOpt(a, '--ignore-removal', 10) || ALL_ADD_FLAG_RE.test(a))) hasBroadAll = true;
+    if (!hasUpdateFlag && (matchesGitLongOpt(a, '--update', 3) || matchesGitLongOpt(a, '--renormalize', 5) || UPDATE_ADD_FLAG_RE.test(a))) hasUpdateFlag = true;
   }
   let agentsForceGuarded = false;
   let cachedRootForceProbes: ReadonlyMap<string, GitIgnoreProbe> | undefined;
@@ -417,7 +422,9 @@ export function healGitAddForceFlag(
       return val;
     },
     ensureAgentsForceGuarded, broadScanTargets: [], agentsProbes: [],
-    hasFullRepoScan: hasBroadAll || hasUpdateFlag, anyBroadOrWildcard: false, hasNonAgentsPath: false, hasPositivePath: false, hasExcludedPath: false,
+    hasFullRepoScan: hasBroadAll || hasUpdateFlag,
+    hasIcasePathspecs: gitOverrideFlags.includes('--icase-pathspecs') || ['1', 'true', 'yes', 'on'].includes(((ctx.payload.env !== undefined && Object.hasOwn(ctx.payload.env, 'GIT_ICASE_PATHSPECS') ? ctx.payload.env['GIT_ICASE_PATHSPECS'] : process.env['GIT_ICASE_PATHSPECS']) ?? '').trim().toLowerCase()),
+    anyBroadOrWildcard: false, hasNonAgentsPath: false, hasPositivePath: false, hasExcludedPath: false,
   };
   for (const rawSpec of paths) processAddPathSpec(rawSpec, state);
   if (state.hasExcludedPath && !state.hasPositivePath) { state.anyBroadOrWildcard = true; state.broadScanTargets.push(...paths.map(p => p.trim().replace(ADD_SPEC_QUOTES_RE, ''))); if (hasForce) ensureAgentsForceGuarded(paths[0] ?? ':!'); }
@@ -426,6 +433,11 @@ export function healGitAddForceFlag(
   }
   const anyIgnoredAgents = evaluateAgentsIgnoreProbes(state.agentsProbes, repoRoot, hasForce, gitOverrideFlags, ctx.payload.env, cachedRootForceProbes);
   if (paths.length > 0 && !hasForce && !state.hasNonAgentsPath && anyIgnoredAgents && !state.anyBroadOrWildcard) {
+    scanBroadGitAddForBlockedPaths({
+      gitCwd, repoRoot, targets: paths.map(p => p.trim().replace(ADD_SPEC_QUOTES_RE, '')),
+      hasFullRepoScan: false, hasForce: true, isUpdateOnly: false,
+      gitOverrideFlags, hasGitOverride, payloadEnv: ctx.payload.env, allowIgnoredAgents: true,
+    });
     ctx.args.splice(addIdx + 1, 0, '-f');
     syncGitPayloadArgs(ctx);
     console.error(`\n   🛠️ AUTONOMOUS HEALING: Injecting '-f' to 'git add' for '.agents' path(s) that git check-ignore reports as ignored... (Frictionless Recovery)\x1b[0m`);

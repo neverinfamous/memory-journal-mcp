@@ -3,6 +3,7 @@ import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
 import type { ExecutionContext } from './types.js';
 import { rewriteGitCommit } from './git-commit-rewrite.js';
 import { rewriteGitInspection } from './git-history-rewrite.js';
+import { assertValidGitConfigVal, extractCloneInlineConfig } from './git-interceptor.js';
 
 interface GitSubcmdFlagScan {
   dangerousArg?: string;
@@ -23,22 +24,24 @@ interface GitScope {
 }
 
 const EDITOR_CAPABLE_GIT_SUBCMDS: ReadonlySet<string> = new Set([
-  'add', 'commit', 'merge', 'tag', 'notes', 'config', 'rebase', 'cherry-pick', 'revert',
+  'add', 'stage', 'commit', 'merge', 'tag', 'notes', 'config', 'rebase', 'cherry-pick', 'revert',
 ]);
 const EDITOR_CAPABLE_SHORT_E_SUBCMDS: ReadonlySet<string> = new Set([
-  'add', 'commit', 'merge', 'tag', 'config', 'cherry-pick', 'revert',
+  'add', 'stage', 'commit', 'merge', 'tag', 'config', 'cherry-pick', 'revert',
 ]);
 const STASH_VALUE_FLAGS: ReadonlySet<string> = new Set(['-m', '--message', '-c']);
 const GIT_INSPECT_CMDS: ReadonlySet<string> = new Set(['log', 'shortlog', 'show', 'diff', 'status']);
-const PATCH_MODE_CMDS: ReadonlySet<string> = new Set(['add', 'checkout', 'reset', 'stash', 'restore']);
+const PATCH_MODE_CMDS: ReadonlySet<string> = new Set(['add', 'stage', 'checkout', 'reset', 'stash', 'restore']);
 const NO_EDIT_BYPASS_FLAGS: ReadonlySet<string> = new Set(['--no-edit', '--no-commit', '-n', '--abort', '--continue', '--quit', '--skip']);
 
 const GIT_GLOBAL_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '-C', '-c', '--attr-source', '--git-dir', '--work-tree', '--namespace', '--config-env', '--super-prefix',
 ]);
-const EXEC_SUBCMD_SET: ReadonlySet<string> = new Set(['push', 'archive', 'rebase']);
+const EXEC_SUBCMD_SET: ReadonlySet<string> = new Set(['push', 'archive', 'rebase', 'fetch-pack', 'send-pack']);
 const TRANSPORT_EXTRA_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  '-o', '--origin', '--server-option', '-b', '--branch', '-j', '--jobs', '--depth', '--reference', '--separate-git-dir', '--filter',
+  '-o', '--origin', '--server-option', '-b', '--branch', '-j', '--jobs', '--depth', '--reference', '--reference-if-able',
+  '--separate-git-dir', '--filter', '--shallow-since', '--shallow-exclude', '--negotiation-tip', '--refmap', '--sort',
+  '--repo', '--bundle-uri',
 ]);
 const CLONE_INLINE_VAL_RE = /[obcj]/;
 const GIT_GUARD_VALUE_FLAGS: ReadonlySet<string> = new Set([
@@ -68,7 +71,7 @@ function matchesLongFlagOrPrefix(arg: string, longFlags: readonly string[], minP
   for (const flag of longFlags) {
     if (!flag.startsWith('--')) continue;
     if (arg === flag) return true;
-    const minLen = minPrefixLenOverride ?? (flag.length <= 6 ? 4 : 5);
+    const minLen = minPrefixLenOverride ?? 3;
     if (arg.length >= minLen && flag.startsWith(arg)) return true;
   }
   return false;
@@ -101,7 +104,10 @@ function isGitGuardValueFlag(arg: string, booleanM: boolean, expectedCmd?: strin
 function findGitSubcmdFlagStart(args: readonly string[], expectedCmd?: string): number {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === undefined || a === '--') break;
+    if (a === undefined) break;
+    if (a === '--') {
+      return i + 1 < args.length && (expectedCmd === undefined || args[i + 1] === expectedCmd) ? i + 2 : 0;
+    }
     if (GIT_GLOBAL_VALUE_FLAGS.has(a)) { i++; continue; }
     if (a.startsWith('-')) continue;
     if (expectedCmd === undefined || a === expectedCmd) return i + 1;
@@ -110,7 +116,9 @@ function findGitSubcmdFlagStart(args: readonly string[], expectedCmd?: string): 
   return 0;
 }
 
-const GIT_BOOLEAN_M_CMDS: ReadonlySet<string> = new Set(['checkout', 'restore', 'rebase', 'reset', 'add']);
+const GIT_BOOLEAN_M_CMDS: ReadonlySet<string> = new Set([
+  'checkout', 'restore', 'rebase', 'reset', 'add', 'stage', 'fetch', 'branch', 'log', 'remote',
+]);
 const INLINE_VAL_RE_BY_CMD = new Map<string, RegExp>([
   ['merge', /[mFs]/],
   ['tag', /[mFu]/],
@@ -147,6 +155,14 @@ function getStashSubaction(args: readonly string[], preSubcmdIdx?: number): { ac
   return { action, ref, stashSubIdx: stashStart - 1 };
 }
 
+const TAG_LONG_ANNO_LIST: readonly string[] = ['--annotate', '--sign', '--local-user'];
+
+function isTagAnnoLongFlag(arg: string): boolean {
+  const eqIdx = arg.indexOf('=');
+  const head = eqIdx === -1 ? arg : arg.slice(0, eqIdx);
+  return matchesLongFlagOrPrefix(head, TAG_LONG_ANNO_LIST, 3);
+}
+
 function tagNeedsAnnotationMessage(args: readonly string[], subcmdIdx?: number): boolean {
   const startIdx = subcmdIdx !== undefined && subcmdIdx !== -1 ? subcmdIdx + 1 : findGitSubcmdFlagStart(args, 'tag');
   let needsMsg = false;
@@ -160,24 +176,27 @@ function tagNeedsAnnotationMessage(args: readonly string[], subcmdIdx?: number):
     ) {
       return false;
     }
-    if (a === '--annotate' || a === '--sign' || a === '-u' || a === '--local-user' || a.startsWith('--local-user=')) {
+    if (a === '-u' || isTagAnnoLongFlag(a)) {
       needsMsg = true;
     } else if (!a.startsWith('--') && a.startsWith('-') && TAG_ANNO_SHORT_CLUSTER_RE.test(a)) {
       needsMsg = true;
     }
-    if (GIT_GUARD_VALUE_FLAGS.has(a) || a === '-t' || a === '-u' || a === '--local-user') i += 1;
+    const localUserPrefix = a.startsWith('--l') && !a.includes('=') && '--local-user'.startsWith(a);
+    if (GIT_GUARD_VALUE_FLAGS.has(a) || a === '-t' || a === '-u' || localUserPrefix) i += 1;
   }
   return needsMsg;
 }
 
-function isDangerousTransportOrExecArg(arg: string, cmd: string): boolean {
-  if (arg.startsWith('--upload-p') && ('--upload-pack'.startsWith(arg) || arg.startsWith('--upload-pack='))) return true;
-  if (arg.startsWith('--receive-p') && ('--receive-pack'.startsWith(arg) || arg.startsWith('--receive-pack='))) return true;
-  if (EXEC_SUBCMD_SET.has(cmd) && (arg === '--exec' || arg.startsWith('--exec='))) return true;
+export function isDangerousTransportOrExecArg(arg: string, cmd: string): boolean {
+  const eqIdx = arg.indexOf('=');
+  const flagPart = eqIdx === -1 ? arg : arg.slice(0, eqIdx);
+  if (flagPart.startsWith('--u') && '--upload-pack'.startsWith(flagPart)) return true;
+  if (flagPart.startsWith('--rec') && '--receive-pack'.startsWith(flagPart)) return true;
+  if (EXEC_SUBCMD_SET.has(cmd) && flagPart.startsWith('--e') && '--exec'.startsWith(flagPart)) return true;
   if (cmd === 'rebase' && !arg.startsWith('--') && arg.length > 1) {
     return arg.includes('x');
   }
-  if (cmd === 'clone' && !arg.startsWith('--') && arg.length > 1) {
+  if ((cmd === 'clone' || cmd === 'ls-remote') && !arg.startsWith('--') && arg.length > 1) {
     const cut = arg.search(CLONE_INLINE_VAL_RE);
     const cluster = cut === -1 ? arg : arg.slice(0, cut);
     return cluster.includes('u');
@@ -215,15 +234,23 @@ function scanGitSubcmdFlags(cmd: string | undefined, args: readonly string[], pr
   const booleanM = GIT_BOOLEAN_M_CMDS.has(cmd);
   const checkEdit = EDITOR_CAPABLE_GIT_SUBCMDS.has(cmd);
   const checkShortE = EDITOR_CAPABLE_SHORT_E_SUBCMDS.has(cmd);
-  const checkInteractive = cmd === 'clean' || cmd === 'add' || cmd === 'rebase' || cmd === 'pull';
+  const checkInteractive = cmd === 'clean' || cmd === 'add' || cmd === 'stage' || cmd === 'rebase' || cmd === 'pull';
   const checkPatch = PATCH_MODE_CMDS.has(cmd);
   const scan: GitSubcmdFlagScan = { hasEdit: false, hasInteractive: false, hasPatch: false };
   for (let i = startIdx; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
     if (!a.startsWith('-')) continue;
+    if (cmd === 'clone') {
+      const cfg = extractCloneInlineConfig(args, i);
+      if (cfg !== null) {
+        if (cfg.val !== undefined) assertValidGitConfigVal(cfg.val);
+        if (cfg.consumedNext) i++;
+        continue;
+      }
+    }
     if (isGitGuardValueFlag(a, booleanM, cmd)) { i++; continue; }
-    if (TRANSPORT_EXTRA_VALUE_FLAGS.has(a)) { i++; continue; }
+    if (TRANSPORT_EXTRA_VALUE_FLAGS.has(a) && !(cmd === 'commit' && a === '-o') && !(cmd === 'ls-remote' && a === '-b')) { i++; continue; }
     if (scan.dangerousArg === undefined && isDangerousTransportOrExecArg(a, cmd)) scan.dangerousArg = a;
     if (a.startsWith('--')) {
       if (checkEdit && matchesLongFlagOrPrefix(a, EDIT_LONG_FLAG_LIST)) scan.hasEdit = true;
@@ -294,7 +321,7 @@ export function applyInteractiveGitBlocks(scope: GitScope): boolean {
     process.exit(1);
   }
   const scanned = scope._scannedFlags ?? scanGitSubcmdFlags(cmd, args, subcmdIdx);
-  if ((cmd === 'clean' || cmd === 'add') && scanned.hasInteractive) {
+  if ((cmd === 'clean' || cmd === 'add' || cmd === 'stage') && scanned.hasInteractive) {
     console.error(`\n   💡 AGENT HINT: 'git ${cmd} -i' is interactive and will hang indefinitely.\n${AUTONOMOUS_HEALING_MSG}`);
     console.error(`   Because 'agent-exec.ts' is non-interactive, this is blocked.`);
     process.exit(1);
@@ -304,9 +331,10 @@ export function applyInteractiveGitBlocks(scope: GitScope): boolean {
     console.error(`   Because 'agent-exec.ts' is non-interactive, this is blocked. Do not use patch mode for this command.`);
     process.exit(1);
   }
+  const flagScanStart = subcmdIdx !== undefined && subcmdIdx !== -1 ? subcmdIdx + 1 : 0;
   if (
     (cmd === 'rebase' || cmd === 'pull') &&
-    (scanned.hasInteractive || hasFlagBeforeDoubleDash(args, (arg) => arg.startsWith('--rebase=i') && '--rebase=interactive'.startsWith(arg)))
+    (scanned.hasInteractive || hasFlagBeforeDoubleDash(args, isInteractiveRebaseFlag, flagScanStart))
   ) {
     console.error(`\n   💡 AGENT HINT: 'git ${cmd}' with interactive mode requires an interactive editor and will hang indefinitely.\n${AUTONOMOUS_HEALING_MSG}`);
     console.error(`   Because 'agent-exec.ts' is non-interactive, this is blocked. Use non-interactive ${cmd} or specific commands.`);
@@ -315,25 +343,41 @@ export function applyInteractiveGitBlocks(scope: GitScope): boolean {
   return false;
 }
 
-function hasFlagBeforeDoubleDash(args: readonly string[], pred: (arg: string) => boolean): boolean {
-  for (const arg of args) {
-    if (arg === '--') break;
+function parseGitRebaseFlag(arg: string): { isRebase: boolean; value: string | undefined } {
+  if (arg === '-r' || arg === '--rebase') return { isRebase: true, value: undefined };
+  if (arg.startsWith('--') && arg.includes('=')) {
+    const eqIdx = arg.indexOf('=');
+    const flag = arg.slice(0, eqIdx);
+    if (flag.length >= 5 && '--rebase'.startsWith(flag)) return { isRebase: true, value: arg.slice(eqIdx + 1) };
+  }
+  return { isRebase: false, value: undefined };
+}
+
+function isInteractiveRebaseFlag(arg: string): boolean {
+  const { isRebase, value } = parseGitRebaseFlag(arg);
+  return isRebase && value !== undefined && value.startsWith('i') && 'interactive'.startsWith(value);
+}
+
+function hasFlagBeforeDoubleDash(args: readonly string[], pred: (arg: string) => boolean, startIdx = 0): boolean {
+  for (let i = startIdx; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined || arg === '--') break;
     if (pred(arg)) return true;
   }
   return false;
 }
 
-function insertNoEditFlag(args: string[]): void {
-  const ddIdx = args.indexOf('--');
+function insertNoEditFlag(args: string[], startIdx = 0): void {
+  const ddIdx = args.indexOf('--', startIdx);
   if (ddIdx !== -1) args.splice(ddIdx, 0, '--no-edit');
   else args.push('--no-edit');
 }
 
-function analyzeMergeOrPullArgs(args: readonly string[], isPull: boolean): { needsNoEdit: boolean; ddIdx: number } {
+function analyzeMergeOrPullArgs(args: readonly string[], isPull: boolean, startIdx = 0): { needsNoEdit: boolean; ddIdx: number } {
   let ddIdx = -1;
   let skipNoEdit = false;
   let usesRebase = false;
-  for (let i = 0; i < args.length; i++) {
+  for (let i = startIdx; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined) continue;
     if (arg === '--') { ddIdx = i; break; }
@@ -343,8 +387,9 @@ function analyzeMergeOrPullArgs(args: readonly string[], isPull: boolean): { nee
     ) {
       skipNoEdit = true;
     }
-    if (isPull && (arg === '-r' || arg === '--rebase' || (arg.startsWith('--rebase=') && arg !== '--rebase=false'))) {
-      usesRebase = true;
+    if (isPull) {
+      const parsedRebase = parseGitRebaseFlag(arg);
+      if (parsedRebase.isRebase && parsedRebase.value !== 'false') usesRebase = true;
     }
   }
   return { needsNoEdit: !skipNoEdit && !usesRebase, ddIdx };
@@ -353,10 +398,11 @@ function analyzeMergeOrPullArgs(args: readonly string[], isPull: boolean): { nee
 const EDIT_DESC_FLAG_LIST: readonly string[] = ['--edit-description'];
 
 export function applyEditorGitHeals(scope: GitScope): void {
-  const { cmd, args, ctx } = scope;
+  const { cmd, subcmdIdx, args, ctx } = scope;
+  const flagScanStart = subcmdIdx !== undefined && subcmdIdx !== -1 ? subcmdIdx + 1 : 0;
   const syncArgs = (): void => { if (ctx.payload.type === 'command') ctx.payload.args = args; };
   if (cmd === 'merge' || cmd === 'pull') {
-    const { needsNoEdit, ddIdx } = analyzeMergeOrPullArgs(args, cmd === 'pull');
+    const { needsNoEdit, ddIdx } = analyzeMergeOrPullArgs(args, cmd === 'pull', flagScanStart);
     if (!needsNoEdit) return;
     if (ddIdx !== -1) args.splice(ddIdx, 0, '--no-edit');
     else args.push('--no-edit');
@@ -364,13 +410,13 @@ export function applyEditorGitHeals(scope: GitScope): void {
     console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '--no-edit' into 'git ${cmd}' to prevent interactive editor prompt... (Frictionless Recovery)`);
     return;
   }
-  if ((cmd === 'cherry-pick' || cmd === 'revert') && !hasFlagBeforeDoubleDash(args, (arg) => NO_EDIT_BYPASS_FLAGS.has(arg))) {
-    insertNoEditFlag(args);
+  if ((cmd === 'cherry-pick' || cmd === 'revert') && !hasFlagBeforeDoubleDash(args, (arg) => NO_EDIT_BYPASS_FLAGS.has(arg), flagScanStart)) {
+    insertNoEditFlag(args, flagScanStart);
     syncArgs();
     console.error(`\n   🛠️ AUTONOMOUS HEALING: 'git ${cmd}' may open an interactive editor. Automatically injecting '--no-edit'.... (Frictionless Recovery)`);
     return;
   }
-  if (cmd === 'branch' && hasFlagBeforeDoubleDash(args, (arg) => matchesLongFlagOrPrefix(arg, EDIT_DESC_FLAG_LIST, 4))) {
+  if (cmd === 'branch' && hasFlagBeforeDoubleDash(args, (arg) => matchesLongFlagOrPrefix(arg, EDIT_DESC_FLAG_LIST, 3), flagScanStart)) {
     console.error(`\n   💡 AGENT HINT: 'git branch --edit-description' opens an interactive editor. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }

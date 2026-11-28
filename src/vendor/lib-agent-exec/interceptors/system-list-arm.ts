@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { convertToWindowsPath, convertToWslPath } from '../command-utils.js';
+import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import { emitInterceptBanner } from '../utils.js';
 import { handleFindInterception } from './search-interceptor.js';
 import type { ExecutionContext } from './types.js';
@@ -85,8 +86,12 @@ function rewriteRecursiveListToFind(ctx: ExecutionContext, isWindowsListCmd: boo
     const hostCwd = /^\/mnt\/[a-zA-Z](?:\/|$)/.test(rawCwd) ? convertToWindowsPath(rawCwd) : rawCwd;
     const isWinNonHostPath = (val: string): boolean =>
       process.platform === 'win32' && (val.startsWith('/') || val.startsWith('~'));
-    const isExistingDir = !(isWinNonHostPath(hostPattern) || isWinNonHostPath(hostCwd))
-      && fs.statSync(path.resolve(hostCwd, hostPattern), { throwIfNoEntry: false })?.isDirectory() === true;
+    const hasUnsafeProbePath = hasUnsafeWin32PathSyntax(hostPattern) || hasUnsafeWin32PathSyntax(hostCwd);
+    const resolvedProbe = hasUnsafeProbePath ? '' : path.resolve(hostCwd, hostPattern);
+    const isExistingDir = !hasUnsafeProbePath
+      && !hasUnsafeWin32PathSyntax(resolvedProbe)
+      && !(isWinNonHostPath(hostPattern) || isWinNonHostPath(hostCwd))
+      && fs.statSync(resolvedProbe, { throwIfNoEntry: false })?.isDirectory() === true;
     if (isExistingDir) return false;
   }
   applyFindRewrite(ctx, located.targetPath, located.pattern, false);

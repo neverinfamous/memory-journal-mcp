@@ -416,6 +416,9 @@ export class ProcessController {
     if (this.isFinished) return Promise.resolve();
     this.isFinished = true;
     this.clearActiveTimersAndHandlers();
+    if (this.timedOut && process.platform !== 'win32' && this.child?.pid !== undefined) {
+      killProcessTree(this.child);
+    }
     if (code === 255 && path.basename(this.cmd).toLowerCase() === 'wsl.exe' && !this.hasRetriedWsl && !signal && !this.timedOut && !this.abortedInternally) {
       this.retryWslLaunch();
       return Promise.resolve();

@@ -14,7 +14,44 @@ const RG_VALUE_FLAG_SET: ReadonlySet<string> = new Set(RG_VALUE_FLAGS);
 const GREP_VALUE_FLAG_SET: ReadonlySet<string> = new Set(FLAGS_WITH_ARG_BY_TOOL['grep'] ?? []);
 const PATTERN_FLAG_SET: ReadonlySet<string> = new Set(['-e', '--regexp', '-f', '--file']);
 const STANDALONE_REDIR_RE = /^(?:\d*>>?|\d*<<?|<&|>&|&>|&>>)$/;
-const SEGMENT_TOKEN_RE = /(?:[^\s"'`]|"[^"]*"|'[^']*'|`[^`]*`)+/g;
+
+function findStrictQuotedEnd(input: string, openIdx: number, quote: string): number {
+  let i = openIdx + 1;
+  while (i < input.length) {
+    const inner = input[i];
+    if (inner === '\\' && quote !== "'" && i + 1 < input.length) { i += 2; continue; }
+    if (inner === quote) return i + 1;
+    i++;
+  }
+  return -1;
+}
+
+/**
+ * [INTENT]: Escape-aware quote-strict shell segment tokenizer so \" and nested quotes never lose delimiters across rewrites.
+ */
+export function tokenizeShellSpansStrict(input: string): Array<{ raw: string; start: number; end: number }> | null {
+  const spans: Array<{ raw: string; start: number; end: number }> = [];
+  let i = 0;
+  const len = input.length;
+  while (i < len) {
+    while (i < len && /\s/.test(input[i] ?? '')) i++;
+    if (i >= len) break;
+    const start = i;
+    while (i < len && !/\s/.test(input[i] ?? '')) {
+      const ch = input[i];
+      if (ch === '"' || ch === "'" || ch === '`') {
+        const end = findStrictQuotedEnd(input, i, ch);
+        if (end === -1) return null;
+        i = end;
+        continue;
+      }
+      if (ch === '\\' && i + 1 < len) { i += 2; continue; }
+      i++;
+    }
+    spans.push({ raw: input.slice(start, i), start, end: i });
+  }
+  return spans;
+}
 
 const BUNDLED_SEARCH_FLAGS_REGEX = /(?:^|[;&|\s])(?:rg|ripgrep|grep|egrep|fgrep)\s+(["'])(-[^"'\r\n]+)\1/ig;
 const BUNDLED_FLAG_TOK_STICKY_RE = /-[a-zA-Z0-9_-]+(?:\s+\d+(?=\s+\S))?/y;
@@ -116,6 +153,7 @@ export function healEvalGrepSegment(
   const grepDirMatch = trimmedSegment.match(/^(?:grep|egrep|fgrep)\s+(.*)$/i);
   if (grepDirMatch === null) return;
   const tokens = shellTokens(grepDirMatch[1] ?? '');
+  if (tokens === null) return;
   const cwd = resolveEvalSearchCwd(payload, baseCwd);
   const kindCache = new Map<string, 'dir' | 'file' | 'none'>();
   const dirCache = new Map<string, boolean>();
@@ -159,6 +197,7 @@ export function healEvalRgSegment(
   const rgDirMatch = trimmedSegment.match(/^(?:rg|ripgrep)\s+(.*)$/i);
   if (rgDirMatch === null) return;
   const rawTokens = shellTokens(rgDirMatch[1] ?? '');
+  if (rawTokens === null) return;
   const banners: string[] = [];
   const { segment: updatedRgSegment0, tokens: postTokens } = rewriteRgExtendedFlag(trimmedSegment, rawTokens, banners);
   const cwd = resolveEvalSearchCwd(payload, baseCwd);
@@ -192,29 +231,25 @@ export function healEvalRgSegment(
 }
 
 function rebuildSegmentWithTokenReplacement(segment: string, tokenIdx: number, replacement: string): string {
-  const outTokens: string[] = [];
-  SEGMENT_TOKEN_RE.lastIndex = 0;
-  let idx = 0;
+  const spans = tokenizeShellSpansStrict(segment);
+  if (spans === null) return segment;
+  const outParts: string[] = [];
   let lastEnd = 0;
-  for (const m of segment.matchAll(SEGMENT_TOKEN_RE)) {
-    const start = m.index ?? 0;
-    const raw = m[0];
-    const rawGap = segment.slice(lastEnd, start);
-    const gap = lastEnd === 0 ? rawGap.trimStart() : (rawGap.length > 0 ? ' ' : '');
+  for (let idx = 0; idx < spans.length; idx++) {
+    const span = spans[idx];
+    if (span === undefined) continue;
+    const gap = segment.slice(lastEnd, span.start);
     if (idx === tokenIdx) {
-      if (replacement.length > 0) {
-        outTokens.push(gap, replacement);
-      }
+      if (replacement.length > 0) outParts.push(gap, replacement);
     } else {
-      const needSpace = outTokens.length > 0 && gap === '' && lastEnd > 0;
-      outTokens.push(needSpace ? ' ' : gap, raw);
+      const needSpace = outParts.length > 0 && gap.length === 0 && lastEnd > 0;
+      outParts.push(needSpace ? ' ' : gap, span.raw);
     }
-    lastEnd = start + raw.length;
-    idx++;
+    lastEnd = span.end;
   }
   const tail = segment.slice(lastEnd).trimEnd();
-  if (tail.length > 0) outTokens.push(tail);
-  return outTokens.join('').trim();
+  if (tail.length > 0) outParts.push(tail);
+  return outParts.join('').trim();
 }
 
 function stepRgExtendedRewrite(
@@ -258,15 +293,18 @@ function rewriteRgExtendedFlag(segment: string, tokens: readonly string[], banne
     currentSegment = res.segment;
     if (res.kind === 'stripped') strippedAny = true;
     else rewroteAny = true;
-    currentTokens = shellTokens(currentSegment.replace(/^(?:rg|ripgrep)\s+/i, ''));
+    const nextTokens = shellTokens(currentSegment.replace(/^(?:rg|ripgrep)\s+/i, ''));
+    if (nextTokens === null) break;
+    currentTokens = nextTokens;
   }
   if (strippedAny) banners.push(`\n   🛠️ AUTONOMOUS HEALING: Stripped incomplete/ambiguous '-E' encoding flag in eval 'rg'... (Frictionless Recovery)\x1b[0m`);
   if (rewroteAny) banners.push(`\n   🛠️ AUTONOMOUS HEALING: Detected grep-style '-E' flag in eval 'rg'. Rewriting to '-e'... (Frictionless Recovery)\x1b[0m`);
   return { segment: currentSegment, tokens: currentTokens };
 }
 
-function shellTokens(rest: string): string[] {
-  return rest.match(/(?:[^\s"'`]|"[^"]*"|'[^']*'|`[^`]*`)+/g) ?? [];
+function shellTokens(rest: string): string[] | null {
+  const spans = tokenizeShellSpansStrict(rest);
+  return spans !== null ? spans.map(s => s.raw) : null;
 }
 
 function isRedirectionToken(token: string): boolean {

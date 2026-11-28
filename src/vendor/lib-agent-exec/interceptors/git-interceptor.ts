@@ -2,7 +2,7 @@
 import path from 'node:path';
 import { convertToWindowsPath, convertToWslPath } from '../command-utils.js';
 import { type ExecutionContext } from './types.js';
-import { applyEarlyGitGuards, applyEditorGitHeals, applyInteractiveGitBlocks } from './git-guards.js';
+import { applyEarlyGitGuards, applyEditorGitHeals, applyInteractiveGitBlocks, isDangerousTransportOrExecArg } from './git-guards.js';
 import { syncGitPayloadArgs } from './git-add-guards.js';
 
 const GIT_VALUE_FLAGS = new Set([
@@ -21,6 +21,12 @@ const GIT_SUBCMD_VALUE_FLAGS = new Set([
   '-C', '--reuse-message', '--reedit-message', '--fixup', '--squash',
   '-t', '--template', '--cleanup', '--trailer', '--pathspec-from-file',
   '-U', '--unified', '--inter-hunk-context',
+  '-o', '--origin', '--push-option', '--server-option', '--prefix', '--branch',
+  '--reference', '--reference-if-able', '--separate-git-dir', '--filter', '--depth', '-j', '--jobs',
+  '--shallow-since', '--shallow-exclude', '--negotiation-tip', '--refmap', '--sort',
+  '--repo', '--bundle-uri', '--orphan', '--revision',
+  '-s', '--strategy', '-X', '--strategy-option', '--onto', '--chmod',
+  '-u', '--local-user', '--upload-pack', '--receive-pack', '--exec', '-x',
 ]);
 
 const GIT_TOP_LONG_VALUE_FLAGS: readonly string[] = [...GIT_VALUE_FLAGS].filter((f) => f.startsWith('--'));
@@ -34,7 +40,7 @@ function isLongValueFlagPrefix(arg: string, longFlags: readonly string[]): boole
   });
 }
 
-const SUBCMD_SHORT_VALUE_CLUSTER_RE = /^-[a-zA-Z]*[mFCctU]$/;
+const SUBCMD_SHORT_VALUE_CLUSTER_RE = /^-[a-zA-Z]*[mFCctUojuxsX]$/;
 const DANGEROUS_CORE_CONFIG_NAMES: ReadonlySet<string> = new Set([
   'hookspath', 'fsmonitor', 'sshcommand', 'gitproxy',
   'alternaterefscommand', 'askpass', 'editor', 'pager',
@@ -70,7 +76,11 @@ function isDangerousGitConfigKey(rawKey: string): boolean {
   if (section === 'core') return DANGEROUS_CORE_CONFIG_NAMES.has(name);
   if (section === 'sequence') return name === 'editor';
   if (section === 'credential') return name === 'helper';
-  if (section === 'gpg') return name === 'program';
+  if (section === 'gpg') return name === 'program' || name === 'defaultkeycommand';
+  if (section === 'sendemail') return name === 'sendmailcmd';
+  if (section === 'difftool' || section === 'mergetool' || section === 'browser' || section === 'man') return name === 'cmd';
+  if (section === 'tar' && hasSub) return name === 'command';
+  if (section === 'trailer' && hasSub) return name === 'cmd';
   if (section === 'include') return name === 'path';
   if (section === 'includeif') return hasSub && name === 'path';
   if (section === 'diff') return name === 'external' || (hasSub && (name === 'command' || name === 'textconv'));
@@ -101,7 +111,7 @@ interface GitPrefixScan {
   beforeDoubleDash: boolean;
 }
 
-function assertValidGitConfigVal(configVal: string): void {
+export function assertValidGitConfigVal(configVal: string): void {
   const strippedVal = stripWrappingQuotes(configVal);
   const eqIdx = findConfigEqualsIndex(strippedVal);
   const rawKey = stripWrappingQuotes((eqIdx === -1 ? strippedVal : strippedVal.slice(0, eqIdx)).trim());
@@ -109,6 +119,55 @@ function assertValidGitConfigVal(configVal: string): void {
   const safeLabel = rawKey.replace(/[\0\r\n]+/g, ' ');
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Blocked unsafe inline git config '-c ${safeLabel}' (cannot override aliases, hooks, fsmonitor, sshCommand, or credential helpers).`);
   process.exit(1);
+}
+
+const CLONE_SHORT_OTHER_VAL_RE = /^[obju]$/;
+
+export function extractCloneInlineConfig(args: readonly string[], idx: number): { val: string | undefined; consumedNext: boolean } | null {
+  const a = args[idx] ?? '';
+  const eqIdx = a.indexOf('=');
+  const flagPart = eqIdx === -1 ? a : a.slice(0, eqIdx);
+  if (a === '-c' || (flagPart.startsWith('--co') && '--config'.startsWith(flagPart))) {
+    return { val: eqIdx !== -1 ? a.slice(eqIdx + 1) : args[idx + 1], consumedNext: eqIdx === -1 };
+  }
+  if (!a.startsWith('-') || a.startsWith('--') || a.length < 2) return null;
+  for (let k = 1; k < a.length; k++) {
+    const ch = a.charAt(k);
+    if (CLONE_SHORT_OTHER_VAL_RE.test(ch)) return null;
+    if (ch === 'c') {
+      return k + 1 < a.length
+        ? { val: a.slice(k + 1), consumedNext: false }
+        : { val: args[idx + 1], consumedNext: true };
+    }
+  }
+  return null;
+}
+
+function checkCloneInlineConfig(cmd: string, args: readonly string[], idx: number): { handled: boolean; nextIdx: number } {
+  if (cmd !== 'clone') return { handled: false, nextIdx: idx };
+  const cfg = extractCloneInlineConfig(args, idx);
+  if (cfg === null) return { handled: false, nextIdx: idx };
+  if (cfg.val !== undefined) assertValidGitConfigVal(cfg.val);
+  return { handled: true, nextIdx: cfg.consumedNext ? idx + 1 : idx };
+}
+
+function shouldSkipSubcmdHelp(cmd: string | undefined, subcmdIdx: number, args: readonly string[]): boolean {
+  if (cmd === undefined || subcmdIdx === -1) return false;
+  let sawHelp = false;
+  let hasDangerousExec = false;
+  for (let j = subcmdIdx + 1; j < args.length; j++) {
+    const a = args[j];
+    if (a === undefined || a === '--') break;
+    const cloneCfg = checkCloneInlineConfig(cmd, args, j);
+    if (cloneCfg.handled) { j = cloneCfg.nextIdx; continue; }
+    if (isDangerousTransportOrExecArg(a, cmd)) hasDangerousExec = true;
+    if (a === '--help') sawHelp = true;
+    const isSubcmdValue = (cmd === 'clean' && a === '-e') || (cmd === 'config' && a === '-f');
+    if (isSubcmdValue || GIT_SUBCMD_VALUE_FLAGS.has(a) || (!a.startsWith('--') && SUBCMD_SHORT_VALUE_CLUSTER_RE.test(a)) || isLongValueFlagPrefix(a, GIT_SUBCMD_LONG_VALUE_FLAGS)) {
+      j += 1;
+    }
+  }
+  return sawHelp && !hasDangerousExec;
 }
 
 function scanGitPrefixAndHelp(args: readonly string[]): GitPrefixScan {
@@ -154,18 +213,8 @@ function scanGitPrefixAndHelp(args: readonly string[]): GitPrefixScan {
     }
     i += 1;
   }
-  if (hasTopHelp) return { skipHelp: true, hasCFlag, hasNoPager, cmd, subcmdIdx, beforeDoubleDash };
-  if (beforeDoubleDash) {
-    for (let j = subcmdIdx + 1; j < args.length; j++) {
-      const a = args[j];
-      if (a === undefined || a === '--') break;
-      if (a === '--help') return { skipHelp: true, hasCFlag, hasNoPager, cmd, subcmdIdx, beforeDoubleDash };
-      if (GIT_SUBCMD_VALUE_FLAGS.has(a) || (!a.startsWith('--') && SUBCMD_SHORT_VALUE_CLUSTER_RE.test(a)) || isLongValueFlagPrefix(a, GIT_SUBCMD_LONG_VALUE_FLAGS)) {
-        j += 1;
-      }
-    }
-  }
-  return { skipHelp: false, hasCFlag, hasNoPager, cmd, subcmdIdx, beforeDoubleDash };
+  const skipHelp = hasTopHelp || shouldSkipSubcmdHelp(cmd, subcmdIdx, args);
+  return { skipHelp, hasCFlag, hasNoPager, cmd, subcmdIdx, beforeDoubleDash };
 }
 
 const GIT_MNT_PATH_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
@@ -270,8 +319,8 @@ export function gitInterceptor(ctx: ExecutionContext): void {
     ctx.payload.cwd = targetCwd;
   }
 
-  const { cmd: gitSubCmd, subcmdIdx, beforeDoubleDash } = prefix.hasCFlag ? findGitSubcommand(args) : prefix;
-  const scope = { cmd: gitSubCmd, ...(beforeDoubleDash ? { subcmdIdx } : {}), args, ctx, targetCwd, rawCwd, explicitCwd };
+  const { cmd: gitSubCmd, subcmdIdx } = prefix.hasCFlag ? findGitSubcommand(args) : prefix;
+  const scope = { cmd: gitSubCmd, ...(subcmdIdx !== -1 ? { subcmdIdx } : {}), args, ctx, targetCwd, rawCwd, explicitCwd };
   const earlyHandled = applyEarlyGitGuards(scope);
   const stillGitLower = ctx.cmdBasename.toLowerCase();
   const stillGit = stillGitLower === 'git' || stillGitLower === 'git.exe';

@@ -3,8 +3,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DEFAULT_ENV_ENTRIES, IMMUTABLE_ENV_OVERRIDES } from './environment.js';
+import { DEFAULT_ENV_ENTRIES, DEFAULT_ENV_VARS, hasUnsafeNodeOptions, IMMUTABLE_ENV_OVERRIDES, isBlockedPayloadEnvKey } from './environment.js';
+import type { ExecPayload } from './schema.js';
 import { convertToWindowsPath, convertToWslPath } from './path-convert.js';
+import { hasUnsafeWin32PathSyntax, readSmallNoFollowFile } from './path-safety.js';
 
 let cachedDefaultWslEnvPairMap: ReadonlyMap<string, { val: string; pair: string }> | undefined;
 function getDefaultWslEnvPairMap(): ReadonlyMap<string, { val: string; pair: string }> {
@@ -68,7 +70,8 @@ export function appendWslEnvArgs(out: string[], payloadEnv?: Record<string, unkn
       const strVal = typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? String(v) : '';
       if (strVal.length === 0 && typeof v !== 'string') continue;
       const upperKey = k.toUpperCase();
-      if (upperKey === 'AGENT_EXEC_WSL_UUID' || IMMUTABLE_ENV_OVERRIDES.has(upperKey)) continue;
+      if (IMMUTABLE_ENV_OVERRIDES.has(upperKey) || isBlockedPayloadEnvKey(upperKey)) continue;
+      if (upperKey === 'NODE_OPTIONS' && hasUnsafeNodeOptions(strVal)) continue;
       if (upperKey === 'PATH') {
         hasExplicitPath = true;
         const wslPathVal = /[a-zA-Z]:[/\\]/.test(strVal)
@@ -92,6 +95,12 @@ export function appendWslEnvArgs(out: string[], payloadEnv?: Record<string, unkn
       continue;
     }
     const upperKey = k.toUpperCase();
+    if (upperKey !== 'AGENT_EXEC_INLINE_CWD' && (IMMUTABLE_ENV_OVERRIDES.has(upperKey) || isBlockedPayloadEnvKey(upperKey))) {
+      continue;
+    }
+    if (upperKey === 'NODE_OPTIONS' && hasUnsafeNodeOptions(v)) {
+      continue;
+    }
     if (upperKey === 'PATH') {
       hasExplicitPath = true;
       const wslPathVal = /[a-zA-Z]:[/\\]/.test(v)
@@ -129,12 +138,14 @@ function normalizePkgCwd(rawDir: string): string {
     : rawDir;
 }
 
-function resolvePkgScriptDir(payloadCwd: string | undefined, dirFlagVal: string | undefined): string {
+function resolvePkgScriptDir(payloadCwd: string | undefined, dirFlagVal: string | undefined): string | null {
   const normBase = payloadCwd !== undefined && payloadCwd.length > 0 ? normalizePkgCwd(payloadCwd) : process.cwd();
   const baseCwd = path.resolve(normBase);
   if (dirFlagVal === undefined || dirFlagVal.length === 0) return baseCwd;
+  if (hasUnsafeWin32PathSyntax(dirFlagVal)) return null;
   const normFlag = normalizePkgCwd(dirFlagVal);
-  return path.isAbsolute(normFlag) ? path.normalize(normFlag) : path.resolve(baseCwd, normFlag);
+  const resolved = path.isAbsolute(normFlag) ? path.normalize(normFlag) : path.resolve(baseCwd, normFlag);
+  return hasUnsafeWin32PathSyntax(resolved) ? null : resolved;
 }
 
 const PKG_SCRIPT_MANAGERS = new Set(['pnpm', 'npm', 'bun', 'yarn']);
@@ -151,14 +162,15 @@ const PKG_SCRIPTS_CACHE_LIMIT = 64;
 const PKG_SCRIPTS_TTL_MS = 2000;
 
 export function readCachedPkgScripts(pkgPath: string): Map<string, string> | null {
+  if (hasUnsafeWin32PathSyntax(pkgPath)) return null;
   const bypassTtl = process.env['NODE_ENV'] === 'test' && process.env['BENCHMARK'] !== 'true';
   const cached = PKG_SCRIPTS_CACHE.get(pkgPath);
   const now = bypassTtl ? 0 : Date.now();
   if (!bypassTtl && cached !== undefined && (now - cached.checkedAt) < PKG_SCRIPTS_TTL_MS) {
     return cached.scripts;
   }
-  const st = fs.statSync(pkgPath, { throwIfNoEntry: false });
-  if (st === undefined || !st.isFile()) {
+  const st = fs.lstatSync(pkgPath, { throwIfNoEntry: false });
+  if (st === undefined || st.isSymbolicLink() || !st.isFile() || st.size > 1_048_576) {
     if (!bypassTtl) {
       if (PKG_SCRIPTS_CACHE.size >= PKG_SCRIPTS_CACHE_LIMIT) PKG_SCRIPTS_CACHE.clear();
       PKG_SCRIPTS_CACHE.set(pkgPath, { mtimeMs: -1, size: -1, checkedAt: now, scripts: null });
@@ -169,7 +181,8 @@ export function readCachedPkgScripts(pkgPath: string): Map<string, string> | nul
     cached.checkedAt = now;
     return cached.scripts;
   }
-  const rawContent = fs.readFileSync(pkgPath, 'utf8');
+  const rawContent = readSmallNoFollowFile(pkgPath, 1_048_576);
+  if (rawContent === null) return null;
   const clean = rawContent.charCodeAt(0) === 0xfeff ? rawContent.slice(1) : rawContent;
   const parsedPkg: unknown = JSON.parse(clean);
   let scriptsMap: Map<string, string> | null = null;
@@ -191,9 +204,11 @@ export function readCachedPkgScripts(pkgPath: string): Map<string, string> | nul
  * [INTENT]: Look up a cached package.json script directly when the directory and script name are already resolved.
  */
 export function lookupCachedPackageScript(baseDir: string, scriptName: string): string {
-  if (!scriptName) return '';
+  if (!scriptName || hasUnsafeWin32PathSyntax(baseDir)) return '';
   try {
-    const pkgPath = path.join(path.resolve(normalizePkgCwd(baseDir)), 'package.json');
+    const resolvedDir = path.resolve(normalizePkgCwd(baseDir));
+    if (hasUnsafeWin32PathSyntax(resolvedDir)) return '';
+    const pkgPath = path.join(resolvedDir, 'package.json');
     return readCachedPkgScripts(pkgPath)?.get(scriptName) ?? '';
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
@@ -232,7 +247,9 @@ export function getUnderlyingPackageScript(cmdBasename: string, args: string[] |
   const scriptName = (nonFlagArgs[0] === 'run' || nonFlagArgs[0] === 'exec') ? nonFlagArgs[1] : nonFlagArgs[0];
   if (!scriptName) return '';
   try {
-    const pkgPath = path.join(resolvePkgScriptDir(payloadCwd, dirFlagVal), 'package.json');
+    const scriptDir = resolvePkgScriptDir(payloadCwd, dirFlagVal);
+    if (scriptDir === null) return '';
+    const pkgPath = path.join(scriptDir, 'package.json');
     return readCachedPkgScripts(pkgPath)?.get(scriptName) ?? '';
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
@@ -308,8 +325,8 @@ function parseWindowsPathDirs(pathEnv: string, entry: WindowsPathCacheEntry): st
   const dirs: string[] = [];
   const seenDirs = new Set<string>();
   for (const rawDir of pathEnv.split(path.delimiter)) {
-    const p = rawDir.trim().replace(/^"|"$/g, '');
-    if (p.length === 0) continue;
+    const p = rawDir.trim().replace(/^"+|"+$/g, '');
+    if (p.length === 0 || hasUnsafeWin32PathSyntax(p)) continue;
     const dirKey = p.toLowerCase();
     if (seenDirs.has(dirKey)) continue;
     seenDirs.add(dirKey);
@@ -320,6 +337,10 @@ function parseWindowsPathDirs(pathEnv: string, entry: WindowsPathCacheEntry): st
 }
 
 export function resolveWindowsCommand(cmd: string, cwd: string, payloadEnv?: Record<string, string | undefined>): string {
+  const trimmedCmd = cmd.trim();
+  if (hasUnsafeWin32PathSyntax(cmd) || (process.platform === 'win32' && /[. ]$/.test(path.basename(trimmedCmd)))) {
+    throw new Error('Refusing unsafe Win32 UNC/device/ADS/drive-relative or trailing-dot path command.');
+  }
   if (process.platform !== 'win32') return cmd;
   if (cmd.includes('\\') || cmd.includes('/')) {
     const useRelCache = process.env['BENCHMARK'] === 'true' || process.env['NODE_ENV'] !== 'test';
@@ -343,7 +364,10 @@ export function resolveWindowsCommand(cmd: string, cwd: string, payloadEnv?: Rec
     return resolvedOut;
   }
 
-  const payloadPathEnv = readCiPath(payloadEnv) ?? '';
+  const rawPayloadPathEnv = readCiPath(payloadEnv) ?? '';
+  const payloadPathEnv = rawPayloadPathEnv.length > 0
+    ? rawPayloadPathEnv.split(path.delimiter).filter(seg => { const s = seg.trim().replace(/^"+|"+$/g, ''); return s.length > 0 && !hasUnsafeWin32PathSyntax(s); }).join(path.delimiter)
+    : '';
   const processPathEnv = readCiPath(process.env) ?? '';
   const pathEnv = payloadPathEnv.length > 0
     ? (processPathEnv.length > 0 ? `${payloadPathEnv}${path.delimiter}${processPathEnv}` : payloadPathEnv)
@@ -359,7 +383,7 @@ export function resolveWindowsCommand(cmd: string, cwd: string, payloadEnv?: Rec
   if (!cmdLower.endsWith('.ps1') && typeof Bun !== 'undefined' && typeof Bun.which === 'function') {
     triedBunWhich = true;
     const bunHit = Bun.which(cmd, { PATH: pathEnv });
-    if (bunHit !== null && isExistingWindowsCommandFile(bunHit)) resolved = bunHit;
+    if (bunHit !== null && !hasUnsafeWin32PathSyntax(bunHit) && isExistingWindowsCommandFile(bunHit)) resolved = bunHit;
   }
   if (resolved === cmd && !(triedBunWhich && hasExt)) {
     const extsToCheck: readonly string[] = hasExt ? [''] : (triedBunWhich ? ['.ps1'] : WIN_RESOLVE_EXTS);
@@ -383,4 +407,51 @@ export function resolveWindowsCommand(cmd: string, cwd: string, payloadEnv?: Rec
   if (pathEntry.cmds.size >= WINDOWS_CMD_PER_PATH_LIMIT) pathEntry.cmds.clear();
   pathEntry.cmds.set(cmdLower, resolved);
   return resolved;
+}
+
+let cachedDefaultEnvUpperSet: ReadonlySet<string> | undefined;
+let cachedDefaultEnvKeySet: ReadonlySet<string> | undefined;
+const getDefaultEnvUpperSet = (): ReadonlySet<string> => (cachedDefaultEnvUpperSet ??= new Set(DEFAULT_ENV_ENTRIES.map(([, , upper]) => upper)));
+const getDefaultEnvKeySet = (): ReadonlySet<string> => (cachedDefaultEnvKeySet ??= new Set(DEFAULT_ENV_ENTRIES.map(([k]) => k)));
+
+function applyDefaultEnvFastPath(envOverrides: Record<string, string>): void {
+  const existingKeys = Object.keys(envOverrides);
+  if (existingKeys.length === 0) { Object.assign(envOverrides, DEFAULT_ENV_VARS); return; }
+  const prevNodeOpts = envOverrides['NODE_OPTIONS'];
+  const preserved: Array<[string, string]> = [];
+  for (const k of existingKeys) { const val = envOverrides[k]; if (k !== 'NODE_OPTIONS' && val !== undefined) preserved.push([k, val]); }
+  Object.assign(envOverrides, DEFAULT_ENV_VARS);
+  for (const [k, val] of preserved) envOverrides[k] = val;
+  if (prevNodeOpts !== undefined && prevNodeOpts.length > 0) {
+    const defNodeOpts = DEFAULT_ENV_VARS['NODE_OPTIONS'] ?? '';
+    envOverrides['NODE_OPTIONS'] = prevNodeOpts.includes(defNodeOpts) ? prevNodeOpts : `${defNodeOpts} ${prevNodeOpts}`;
+  }
+}
+
+function collectOverlappingEnvKeys(payloadEnv: ExecPayload['env'], isWin: boolean): Set<string> | null {
+  if (payloadEnv === undefined) return null;
+  const targetSet = isWin ? getDefaultEnvUpperSet() : getDefaultEnvKeySet();
+  for (const k in payloadEnv) {
+    if (!Object.hasOwn(payloadEnv, k) || payloadEnv[k] === undefined) continue;
+    const norm = isWin ? k.toUpperCase() : k;
+    if (!targetSet.has(norm)) continue;
+    const keys = new Set<string>();
+    for (const k2 in payloadEnv) if (Object.hasOwn(payloadEnv, k2) && payloadEnv[k2] !== undefined) keys.add(isWin ? k2.toUpperCase() : k2);
+    return keys;
+  }
+  return null;
+}
+
+export function applyDefaultEnvOverrides(envOverrides: Record<string, string>, payloadEnv: ExecPayload['env']): void {
+  const isWin = process.platform === 'win32';
+  const explicitKeys = collectOverlappingEnvKeys(payloadEnv, isWin);
+  if (explicitKeys === null) { applyDefaultEnvFastPath(envOverrides); return; }
+  for (const [k, v, upper] of DEFAULT_ENV_ENTRIES) {
+    const overriddenByPayload = explicitKeys.has(isWin ? upper : k) && !IMMUTABLE_ENV_OVERRIDES.has(upper);
+    if (k === 'NODE_OPTIONS' && envOverrides[k] !== undefined && envOverrides[k].length > 0) {
+      if (!envOverrides[k].includes(v)) envOverrides[k] = `${v} ${envOverrides[k]}`;
+    } else if (!overriddenByPayload && !(k in envOverrides)) {
+      envOverrides[k] = v;
+    }
+  }
 }

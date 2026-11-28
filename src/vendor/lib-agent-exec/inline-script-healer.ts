@@ -4,13 +4,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { hasUnsafeNodeOptions } from './environment.js';
 import { createCodeScanState, healStrippedSqlTemplateLiterals, stepCodeScanState } from './eval-healer.js';
 import { healEvalCodePathHallucinations } from './path-eval-healer.js';
 import { emitInterceptBanner } from './utils.js';
 
 const RESOLVER_MODULE_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), 'cwd-module-resolver.mjs');
 const RESOLVER_MODULE_URL = pathToFileURL(RESOLVER_MODULE_PATH).href;
-const RESOLVER_IMPORT_FLAG = `--import=${RESOLVER_MODULE_URL}`;
+export const RESOLVER_IMPORT_FLAG = `--import=${RESOLVER_MODULE_URL}`;
 let resolverModuleExists: boolean | undefined;
 function isResolverModuleAvailable(): boolean {
   resolverModuleExists ??= fs.existsSync(RESOLVER_MODULE_PATH);
@@ -55,8 +56,19 @@ const INTERPRETER_INLINE_FLAGS: Record<string, ReadonlySet<string>> = {
 const NODE_VAL_FLAG_SET: ReadonlySet<string> = new Set([
   '-r', '--require', '--import', '--loader', '--experimental-loader',
   '-C', '--conditions', '--input-type', '--env-file', '--env-file-if-exists',
+  '--title', '--diagnostic-dir', '--icu-data-dir', '--redirect-warnings',
+  '--report-directory', '--report-filename', '--report-signal',
+  '--dns-result-order', '--disable-warning', '--max-http-header-size',
+  '--max-old-space-size', '--heapsnapshot-signal', '--heapsnapshot-near-heap-limit',
+  '--max-semi-space-size', '--cpu-prof-interval', '--openssl-config',
+  '--watch-path', '--experimental-policy', '--policy-integrity',
 ]);
-const BUN_VAL_FLAG_SET: ReadonlySet<string> = new Set(['-r', '--preload', '--conditions', '--env-file', '--cwd', '--config', '-c']);
+const BUN_VAL_FLAG_SET: ReadonlySet<string> = new Set([
+  '-r', '--preload', '--conditions', '--env-file', '--cwd', '--config', '-c',
+  '--filter', '--port', '--shell', '--elide-lines', '--define', '-L',
+  '--main-fields', '--extension-order', '--jsx', '--jsx-factory', '--jsx-fragment',
+  '--jsx-import-source', '--user-agent',
+]);
 const TSX_VAL_FLAG_SET: ReadonlySet<string> = new Set(['-r', '--require', '--import', '--tsconfig', '--conditions', '--env-file']);
 const TSNODE_VAL_FLAG_SET: ReadonlySet<string> = new Set(['-r', '--require', '-P', '--project', '-O', '--compiler-options']);
 const PY_VAL_FLAG_SET: ReadonlySet<string> = new Set(['-W', '-X']);
@@ -223,9 +235,14 @@ export function configureCwdModuleResolution(
 
   if (CWD_MODULE_RUNTIMES.has(interpreterName.toLowerCase()) && isResolverModuleAvailable()) {
     envOverrides['AGENT_EXEC_INLINE_CWD'] = path.resolve(cwd);
+    const overrideNodeOptions = readEnvCaseInsensitive(envOverrides, 'NODE_OPTIONS');
+    const rawPayloadNodeOptions = readEnvCaseInsensitive(payloadEnv, 'NODE_OPTIONS');
+    const safePayloadNodeOptions = rawPayloadNodeOptions !== undefined && !hasUnsafeNodeOptions(rawPayloadNodeOptions)
+      ? rawPayloadNodeOptions
+      : undefined;
     const baseNodeOptions =
-      readEnvCaseInsensitive(envOverrides, 'NODE_OPTIONS') ??
-      readEnvCaseInsensitive(payloadEnv, 'NODE_OPTIONS') ??
+      overrideNodeOptions ??
+      safePayloadNodeOptions ??
       readEnvCaseInsensitive(process.env, 'NODE_OPTIONS') ??
       '';
     const trimmed = baseNodeOptions.trim();
@@ -379,7 +396,7 @@ export function rewriteInlineScriptToTempFile(params: {
 
   const tmpFile = path.join(
     os.tmpdir(),
-    `.agent_inline_script_${Date.now()}_${crypto.randomUUID().slice(0, 8)}.${ext}`
+    `.agent_inline_script_${Date.now()}_${crypto.randomUUID()}.${ext}`
   );
 
   const skipValidFileRewrite = target !== 'wsl2' && SKIP_VALID_FILE_INTERPRETERS.has(interpreterName);
@@ -402,7 +419,7 @@ export function rewriteInlineScriptToTempFile(params: {
     configureCwdModuleResolution(envOverrides, cwd, interpreterName, target, payloadEnv);
   }
 
-  fs.writeFileSync(tmpFile, fileContent, { mode: 0o600 });
+  fs.writeFileSync(tmpFile, fileContent, { flag: 'wx', mode: 0o600 });
   registerTempScriptCleanup(tmpFile);
 
   const absFlagIdx = startIdx + flagIdx;

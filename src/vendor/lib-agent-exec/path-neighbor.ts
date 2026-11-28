@@ -1,5 +1,5 @@
 // @ts-nocheck
-import type { Dirent } from 'node:fs';
+import fs, { type Dirent } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -12,10 +12,12 @@ import {
   isIgnoredEntryName,
   isRepositoryRoot,
   normalizedEntryKey,
+  normalizeMntPathForHost,
   statPathKind,
   type PathProbeCache,
 } from './path-healer.js';
 import { getFileCandidates } from './path-neighbor-candidates.js';
+import { isPathContained } from './path-safety.js';
 
 const PREFERRED_DIRS: ReadonlySet<string> = new Set(['tools', 'src', 'handlers', 'lib']);
 const TRIAL_EXTS = ['.ts', '.js', '.mjs', '.tsx', '.jsx', '.json'] as const;
@@ -262,18 +264,22 @@ function isTempRoot(dir: string): boolean {
   return (process.platform === 'win32' ? resolved.toLowerCase() : resolved) === RESOLVED_TMP_ROOT_KEY;
 }
 
-function isBoundaryRoot(dir: string, cache?: PathProbeCache): boolean {
-  return isFileSystemRoot(dir) || isRepositoryRoot(dir, cache) || isTempRoot(dir);
+function isBoundaryRoot(dir: string, cache?: PathProbeCache, boundaryCwd?: string): boolean {
+  if (isFileSystemRoot(dir) || isRepositoryRoot(dir, cache) || isTempRoot(dir)) return true;
+  if (boundaryCwd === undefined) return false;
+  const parent = path.dirname(dir);
+  return parent !== dir && !isPathContained(parent, boundaryCwd);
 }
 
-function shallowSearchRoots(parentDir: string, grandparentDir: string, parentIsRoot: boolean, grandparentIsRoot: boolean, cache?: PathProbeCache): string[] {
+function shallowSearchRoots(parentDir: string, grandparentDir: string, parentIsRoot: boolean, grandparentIsRoot: boolean, cache?: PathProbeCache, boundaryCwd?: string): string[] {
   // [INVARIANT]: Never climb out of a top-level directory (e.g., src/) across the repository root into sibling trees (e.g., test-server/).
-  const pending = [parentDir, parentIsRoot || grandparentIsRoot ? null : grandparentDir];
+  const gpAllowed = !parentIsRoot && !grandparentIsRoot && (boundaryCwd === undefined || isPathContained(grandparentDir, boundaryCwd));
+  const pending = [parentDir, gpAllowed ? grandparentDir : null];
   return pending.filter((dir): dir is string => dir !== null && !isFileSystemRoot(dir) && !isTempRoot(dir) && !isIgnoredEntryName(path.basename(dir), true) && cachedReaddirSync(dir, cache) !== null);
 }
 
-function matchShallowScan(parentDir: string, grandparentDir: string, parentIsRoot: boolean, grandparentIsRoot: boolean, filename: string, allowDirectories: boolean, cache?: PathProbeCache): string | null {
-  const roots = shallowSearchRoots(parentDir, grandparentDir, parentIsRoot, grandparentIsRoot, cache);
+function matchShallowScan(parentDir: string, grandparentDir: string, parentIsRoot: boolean, grandparentIsRoot: boolean, filename: string, allowDirectories: boolean, cache?: PathProbeCache, boundaryCwd?: string): string | null {
+  const roots = shallowSearchRoots(parentDir, grandparentDir, parentIsRoot, grandparentIsRoot, cache, boundaryCwd);
   if (roots.length === 0) return null;
   let hasSubdir = false;
   for (const root of roots) {
@@ -293,20 +299,34 @@ function matchShallowScan(parentDir: string, grandparentDir: string, parentIsRoo
   return null;
 }
 
-export function findNeighborFilePath(resolved: string, allowDirectories = false, cache?: PathProbeCache): string | null {
+function validateNeighborCandidate(candidate: string | null, boundaryCwd: string | undefined): string | null {
+  if (candidate === null) return null;
+  if (boundaryCwd === undefined) return candidate;
+  if (!isPathContained(candidate, boundaryCwd)) return null;
+  try {
+    return isPathContained(fs.realpathSync.native(candidate), fs.realpathSync.native(boundaryCwd)) ? candidate : null;
+  } catch {
+    return null;
+  }
+}
+
+export function findNeighborFilePath(resolved: string, allowDirectories = false, cache?: PathProbeCache, cwd?: string): string | null {
   const filename = path.basename(resolved);
   if (filename.length === 0 || filename === '.' || filename === '..') return null;
+  const boundaryCwd = cwd !== undefined ? path.resolve(normalizeMntPathForHost(cwd)) : undefined;
+  if (boundaryCwd !== undefined && !isPathContained(resolved, boundaryCwd)) return null;
   const parentDir = path.dirname(resolved);
   const inParent = matchInParent(parentDir, filename, allowDirectories, cache);
-  if (inParent !== null) return inParent;
+  if (inParent !== null) return validateNeighborCandidate(inParent, boundaryCwd);
   const grandparentDir = path.dirname(parentDir);
-  const parentIsRoot = isBoundaryRoot(parentDir, cache);
+  const parentIsRoot = isBoundaryRoot(parentDir, cache, boundaryCwd);
   const inGrandOrSub = matchInGrandparent(parentIsRoot, grandparentDir, filename, allowDirectories, cache)
     ?? matchInParentSubdirs(parentDir, filename, allowDirectories, cache)
     ?? matchMissingParent(parentIsRoot, parentDir, grandparentDir, filename, allowDirectories, cache);
-  if (inGrandOrSub !== null) return inGrandOrSub;
+  if (inGrandOrSub !== null) return validateNeighborCandidate(inGrandOrSub, boundaryCwd);
   const greatGrandparentDir = path.dirname(grandparentDir);
-  const grandparentIsRoot = parentIsRoot || isBoundaryRoot(grandparentDir, cache);
-  return (isTempRoot(greatGrandparentDir) ? null : matchGreatGrandparent(parentIsRoot, grandparentIsRoot, grandparentDir, greatGrandparentDir, resolved, filename, allowDirectories, cache))
-    ?? matchShallowScan(parentDir, grandparentDir, parentIsRoot, grandparentIsRoot, filename, allowDirectories, cache);
+  const grandparentIsRoot = parentIsRoot || isBoundaryRoot(grandparentDir, cache, boundaryCwd);
+  const found = (isTempRoot(greatGrandparentDir) ? null : matchGreatGrandparent(parentIsRoot, grandparentIsRoot, grandparentDir, greatGrandparentDir, resolved, filename, allowDirectories, cache))
+    ?? matchShallowScan(parentDir, grandparentDir, parentIsRoot, grandparentIsRoot, filename, allowDirectories, cache, boundaryCwd);
+  return validateNeighborCandidate(found, boundaryCwd);
 }

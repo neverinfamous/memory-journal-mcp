@@ -36,7 +36,11 @@ const THIS_FILENAME = fileURLToPath(import.meta.url);
 const THIS_PARENT_DIR = path.resolve(path.dirname(THIS_FILENAME), '..');
 const THIS_AGENTS_DIR = path.resolve(THIS_PARENT_DIR, '..');
 
-function resolveIssuesFilePath(payload: unknown): string | null {
+export { sendDatadogTelemetry } from './telemetry-datadog.js';
+
+const MAX_ISSUES_LOG_BYTES = 10 * 1024 * 1024;
+
+function resolveIssuesFilePath(): string | null {
   const envLog = process.env['AGENT_EXEC_ISSUES_LOG']?.trim();
   if (envLog !== undefined && envLog.length > 0) {
     const parent = path.dirname(envLog);
@@ -47,11 +51,7 @@ function resolveIssuesFilePath(payload: unknown): string | null {
     const pStat = fs.lstatSync(parent, { throwIfNoEntry: false });
     return pStat !== undefined && !pStat.isSymbolicLink() && pStat.isDirectory() ? envLog : null;
   }
-  let targetDir = path.basename(THIS_AGENTS_DIR) === '.agents' ? THIS_AGENTS_DIR : path.join(THIS_PARENT_DIR, 'logs');
-  if (payload !== null && payload !== undefined && typeof payload === 'object' && 'cwd' in payload && typeof payload.cwd === 'string') {
-    const root = findEcosystemRoot(payload.cwd);
-    if (root) targetDir = path.join(root, '.agents');
-  }
+  const targetDir = path.basename(THIS_AGENTS_DIR) === '.agents' ? THIS_AGENTS_DIR : path.join(THIS_PARENT_DIR, 'logs');
   if (path.basename(targetDir) === 'logs' && fs.lstatSync(targetDir, { throwIfNoEntry: false }) === undefined) {
     fs.mkdirSync(targetDir, { recursive: true });
   }
@@ -64,7 +64,7 @@ function resolveIssuesFilePath(payload: unknown): string | null {
 export function recordAgentIssue(issueType: string, message: string, payload?: unknown, extra?: Record<string, unknown>): void {
   if (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test' || process.env['AGENT_EXEC_SILENT'] === '1') return;
   try {
-    const issuesFilePath = resolveIssuesFilePath(payload);
+    const issuesFilePath = resolveIssuesFilePath();
     if (issuesFilePath === null) return;
     const issuesStat = fs.lstatSync(issuesFilePath, { throwIfNoEntry: false });
     if (issuesStat !== undefined && (issuesStat.isSymbolicLink() || !issuesStat.isFile())) return;
@@ -91,6 +91,9 @@ export function recordAgentIssue(issueType: string, message: string, payload?: u
       0o600,
     );
     try {
+      if (issuesStat !== undefined && issuesStat.size > MAX_ISSUES_LOG_BYTES) {
+        fs.ftruncateSync(fd, 0);
+      }
       fs.writeSync(fd, entry, undefined, 'utf8');
     } finally {
       fs.closeSync(fd);
@@ -367,80 +370,6 @@ export {
   resolveFreshCompiledCommitBundle,
   tryAccelerateCompiledCommitScript,
 } from './commit-script-resolver.js';
-
-const ddApiKeyCache = new Map<string, string | null>();
-const ENV_DD_API_KEY_RE = /^[ \t]*(?:export[ \t]+)?DD_API_KEY[ \t]*=[ \t]*(.*)$/;
-
-function extractEnvVarFromText(rawContent: string): string | null {
-  const clean = rawContent.charCodeAt(0) === 0xfeff ? rawContent.slice(1) : rawContent;
-  for (const rawLine of clean.split(/\r?\n/)) {
-    const m = ENV_DD_API_KEY_RE.exec(rawLine);
-    if (m?.[1] === undefined) continue;
-    let val = m[1].trim();
-    if (val.length === 0) return null;
-    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) val = val.slice(1, -1);
-    else { const c = val.indexOf(' #'); if (c !== -1) val = val.slice(0, c).trimEnd(); }
-    return val.length > 0 ? val : null;
-  }
-  return null;
-}
-
-function resolveDatadogApiKey(cwd: string): string | null {
-  const directKey = process.env['DD_API_KEY']?.trim();
-  if (directKey !== undefined && directKey.length > 0) return directKey;
-  const cached = ddApiKeyCache.get(cwd);
-  if (cached !== undefined) return cached;
-  let apiKey: string | null = null;
-  const envFile = process.env['AGENT_EXEC_ENV_FILE']?.trim();
-  let envPath = envFile !== undefined && envFile.length > 0 && isRegularNonSymlinkFile(envFile) ? envFile : undefined;
-  if (envPath === undefined) {
-    const cwdRoot = findEcosystemRoot(cwd);
-    const cwdEnvPath = cwdRoot !== null ? path.join(cwdRoot, 'secrets.env') : undefined;
-    if (cwdEnvPath !== undefined && isRegularNonSymlinkFile(cwdEnvPath)) envPath = cwdEnvPath;
-  }
-  if (envPath === undefined) {
-    const scriptRoot = findEcosystemRoot(path.dirname(THIS_FILENAME));
-    const candidate = scriptRoot !== null ? path.join(scriptRoot, 'secrets.env') : undefined;
-    if (candidate !== undefined && isRegularNonSymlinkFile(candidate)) envPath = candidate;
-  }
-  if (envPath !== undefined) apiKey = extractEnvVarFromText(fs.readFileSync(envPath, 'utf8'));
-  if (ddApiKeyCache.size >= 64) ddApiKeyCache.clear();
-  ddApiKeyCache.set(cwd, apiKey);
-  return apiKey;
-}
-
-export async function sendDatadogTelemetry(
-  payload: ExecPayload, cwd: string, metricName: string, status: 'success' | 'error' | 'healed',
-  exitCode: number | null, stdoutSnippet: string, stderrSnippet: string,
-): Promise<void> {
-  if (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test' || process.env['AGENT_EXEC_SILENT'] === '1' || process.env['AGENT_EXEC_DISABLE_TELEMETRY'] === '1') return;
-  try {
-    const apiKey = resolveDatadogApiKey(cwd);
-    if (apiKey === null) return;
-    const rawTimeout = process.env['AGENT_EXEC_TELEMETRY_TIMEOUT_MS'];
-    const parsedTimeout = rawTimeout !== undefined && /^[1-9]\d*$/.test(rawTimeout) ? Number(rawTimeout) : 1500;
-    const telemetryTimeoutMs = Math.min(Math.max(parsedTimeout, 100), 5000);
-    const hostname = os.hostname();
-    const now = Math.floor(Date.now() / 1000);
-    const seriesPayload = { series: [{ metric: metricName, type: 1, points: [{ timestamp: now, value: 1 }], tags: [`status:${status}`], resources: [{ type: 'host', name: hostname }] }] };
-    const logPayload = [{
-      ddsource: 'agent-exec', ddtags: `status:${status},exit_code:${exitCode}`, hostname,
-      message: redactTelemetryText(`Command executed: ${payload.type === 'command' ? payload.command : payload.type}\nStatus: ${status}\nExit Code: ${exitCode}\n\nSTDOUT:\n${stdoutSnippet}\n\nSTDERR:\n${stderrSnippet}`),
-      service: 'lib-agent-exec', status: status === 'error' ? 'error' : 'info', agent_exec_status: status,
-    }];
-    const headers = { 'Content-Type': 'application/json', 'DD-API-KEY': apiKey };
-    const postJson = (url: string, bodyObj: unknown): Promise<void> =>
-      fetch(url, { method: 'POST', headers, body: JSON.stringify(bodyObj), signal: AbortSignal.timeout(telemetryTimeoutMs) }).then((res) => { void res.body?.cancel(); });
-    for (const r of await Promise.allSettled([
-      postJson('https://api.datadoghq.com/api/v2/series', seriesPayload),
-      postJson('https://http-intake.logs.datadoghq.com/api/v2/logs', logPayload),
-    ])) {
-      if (r.status === 'rejected') console.error(`⚠️ Telemetry request warning: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`);
-    }
-  } catch (err: unknown) {
-    console.error(`⚠️ Telemetry dispatch warning: ${err instanceof Error ? err.message : String(err)}`);
-  }
-}
 
 export function createNullProtoRecord<V>(): Record<string, V> {
   const obj: Record<string, V> = {};

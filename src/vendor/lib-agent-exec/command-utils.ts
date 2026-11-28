@@ -10,11 +10,11 @@ export { tryHealJsonPayload } from './json-payload-healer.js';
 export { appendWslEnvArgs, buildWslEnvArgs, getUnderlyingPackageScript, resolveWindowsCommand } from './command-env-utils.js';
 
 export const isPwsh = (cmd: string): boolean => {
-  const low = cmd.toLowerCase();
+  const low = cmd.toLowerCase().replace(/[. ]+$/, '');
   return low === 'pwsh' || low === 'pwsh.exe' || low === 'powershell' || low === 'powershell.exe';
 };
 export const isCmd = (cmd: string): boolean => {
-  const low = cmd.toLowerCase();
+  const low = cmd.toLowerCase().replace(/[. ]+$/, '');
   return low === 'cmd' || low === 'cmd.exe';
 };
 
@@ -208,8 +208,8 @@ export const FLAGS_WITH_ARG_BY_TOOL: Record<string, string[]> = {
   fgrep: ['-A', '-B', '-C', '-m', '-e', '-f', '-d', '-D', '--after-context', '--before-context', '--context', '--max-count', '--regexp', '--file', '--directories', '--devices', '--exclude', '--include', '--exclude-dir', '--exclude-from', '--include-from', '--label'],
   rg: [...RG_VALUE_FLAGS],
   sed: ['-e', '-f', '--expression', '--file'],
-  awk: ['-F', '-v', '-f', '-W', '--field-separator', '--assign', '--file'],
-  gawk: ['-F', '-v', '-f', '-W', '--field-separator', '--assign', '--file'],
+  awk: ['-F', '-v', '-f', '-e', '-W', '--field-separator', '--assign', '--file', '--source'],
+  gawk: ['-F', '-v', '-f', '-e', '-W', '--field-separator', '--assign', '--file', '--source'],
   jq: ['-L', '--library-path', '-f', '--from-file', '--indent'],
   yq: ['-f', '--from-file'],
   head: ['-n', '--lines', '-c', '--bytes'],
@@ -221,7 +221,7 @@ export const FLAGS_WITH_ARG_BY_TOOL: Record<string, string[]> = {
 export const FLAGS_WITH_ARG_SET_BY_TOOL: Record<string, ReadonlySet<string>> = Object.fromEntries(
   Object.entries(FLAGS_WITH_ARG_BY_TOOL).map(([tool, flags]) => [tool, new Set(flags)]),
 );
-const JQ_TWO_ARG_FLAGS = new Set(['--arg', '--argjson', '--slurpfile', '--rawfile', '--argfile']);
+export const JQ_TWO_ARG_FLAGS: ReadonlySet<string> = new Set(['--arg', '--argjson', '--slurpfile', '--rawfile', '--argfile']);
 const PATTERN_FLAG_SET = new Set(['-e', '--regexp', '--expression']);
 const SHORT_VALUE_CHARS_BY_TOOL: Record<string, string> = {
   grep: 'efmdDABC',
@@ -229,8 +229,8 @@ const SHORT_VALUE_CHARS_BY_TOOL: Record<string, string> = {
   fgrep: 'efmdDABC',
   rg: 'ABCMdefgjmrtTE',
   sed: 'ef',
-  awk: 'FvfW',
-  gawk: 'FvfW',
+  awk: 'FvfWe',
+  gawk: 'FvfWe',
   jq: 'Lf',
   yq: 'f',
   head: 'nc',
@@ -330,9 +330,9 @@ function isAttachedPatternOrFileFlag(arg: string, includePattern: boolean): bool
 }
 
 const SEARCH_FIXED_STRINGS_FLAGS: ReadonlySet<string> = new Set(['-F', '--fixed-strings']);
-const SEARCH_FIXED_STRINGS_SHORT_RE = /^-[a-zA-Z]*F[a-zA-Z]*$/;
+const SEARCH_FIXED_STRINGS_SHORT_RE = /^-[a-zA-EG-Z]*F[a-zA-Z]*$/;
 const SEARCH_PCRE2_FLAGS: ReadonlySet<string> = new Set(['-P', '--pcre2', '--perl-regexp']);
-const SEARCH_PCRE2_SHORT_RE = /^-[a-zA-Z]*P[a-zA-Z]*$/;
+const SEARCH_PCRE2_SHORT_RE = /^-[a-zA-OQ-Z]*P[a-zA-Z]*$/;
 
 export function scanSearchMatcherFlags(cmd: string, args: readonly string[]): { fixedStrings: boolean; pcre2: boolean } {
   const base = path.basename(cmd).toLowerCase().replace(/\.exe$/, '');

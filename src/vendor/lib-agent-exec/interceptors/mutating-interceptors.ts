@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { convertToWindowsPath, convertToWslPath } from '../command-utils.js';
+import { isPathContained } from '../path-safety.js';
 import { type ExecutionContext } from './types.js';
 import { getAgentExecReadmeUrl, hasJournalctlFollowFlag } from './utils.js';
 import { sanitizeJqInvocation } from './jq-sanitizer.js';
@@ -96,7 +97,12 @@ function findMutatingGitSubcommand(args: readonly string[]): { subcmdIndex: numb
   let i = 0;
   while (i < args.length) {
     const a = args[i];
-    if (a === undefined || a === '--') break;
+    if (a === undefined) break;
+    if (a === '--') {
+      return i + 1 < args.length
+        ? { subcmdIndex: i + 1, subcmd: args[i + 1] }
+        : { subcmdIndex: i, subcmd: undefined };
+    }
     if (a === '-C' || GIT_TOP_VALUE_FLAGS.has(a)) {
       i += 2;
     } else if (a.startsWith('-')) {
@@ -111,9 +117,9 @@ function findMutatingGitSubcommand(args: readonly string[]): { subcmdIndex: numb
 const SUDO_VALUE_FLAGS = new Set([
   '-u', '--user', '-g', '--group', '-h', '--host', '-p', '--prompt',
   '-r', '--role', '-t', '--type', '-C', '--close-from', '-D', '--chdir',
-  '-T', '--command-timeout', '-U', '--other-user',
+  '-T', '--command-timeout', '-U', '--other-user', '-R', '--chroot', '-a', '--auth-type',
 ]);
-const SUDO_SHORT_VALUE_CHARS = new Set(['u', 'g', 'h', 'p', 'r', 't', 'C', 'D', 'T', 'U']);
+const SUDO_SHORT_VALUE_CHARS = new Set(['u', 'g', 'h', 'p', 'r', 't', 'C', 'D', 'T', 'U', 'R', 'a']);
 
 function hasSudoNonInteractiveFlag(args: readonly string[]): boolean {
   for (let i = 0; i < args.length; i++) {
@@ -160,6 +166,21 @@ function isValidGitDir(dirPath: string, dirConfirmed = false): boolean {
   return isRegularNonSymlinkFile(path.join(dirPath, 'HEAD'));
 }
 
+function isPathChainNoSymlinks(leafDir: string, rootDir: string): boolean {
+  const isWin = process.platform === 'win32';
+  const normRoot = isWin ? rootDir.toLowerCase() : rootDir;
+  let cur = path.resolve(leafDir);
+  while (isPathContained(cur, rootDir)) {
+    const st = fs.lstatSync(cur, { throwIfNoEntry: false });
+    if (st === undefined || st.isSymbolicLink() || !st.isDirectory()) return false;
+    if ((isWin ? cur.toLowerCase() : cur) === normRoot) return true;
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return false;
+}
+
 export function resolveGitIndexLockPath(lockRoot: string, preStat?: fs.Stats): string | null {
   const dotGitPath = path.join(lockRoot, '.git');
   const dotGitStat = preStat ?? fs.lstatSync(dotGitPath, { throwIfNoEntry: false });
@@ -173,8 +194,14 @@ export function resolveGitIndexLockPath(lockRoot: string, preStat?: fs.Stats): s
       const match = /^gitdir:[ \t]*([^\r\n]+)$/im.exec(content);
       const rawDir = match?.[1]?.trim();
       if (rawDir !== undefined && rawDir.length > 0) {
-        const resolvedGitDir = path.resolve(lockRoot, rawDir);
-        return isValidGitDir(resolvedGitDir) ? path.join(resolvedGitDir, 'index.lock') : null;
+        const resolvedLockRoot = path.resolve(lockRoot);
+        const resolvedGitDir = path.resolve(resolvedLockRoot, rawDir);
+        const realLockRoot = fs.realpathSync.native(resolvedLockRoot);
+        const realGitDir = fs.realpathSync.native(resolvedGitDir);
+        if (!isPathContained(realGitDir, realLockRoot) || !isPathChainNoSymlinks(resolvedGitDir, resolvedLockRoot)) {
+          return null;
+        }
+        return isValidGitDir(realGitDir) ? path.join(realGitDir, 'index.lock') : null;
       }
     } catch (err: unknown) {
       const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
@@ -244,7 +271,7 @@ function healGitMutatingCommand(ctx: ExecutionContext, matchedArgs: readonly str
     cleanupStaleGitIndexLock(lockRoot);
   }
   if (subcmd === 'rm' && ctx.payload.target !== 'wsl2') healGitRmStagedDeletions(ctx, gitCwd, subcmdIndex);
-  else if (subcmd === 'add') {
+  else if (subcmd === 'add' || subcmd === 'stage') {
     const preLen = ctx.args.length;
     const preOverrides = ctx.payload.target !== 'wsl2' || hasLocalGitCwd
       ? extractGitDirWorkTreeFlags(ctx.args.slice(0, subcmdIndex), ctx.payload.env, gitCwd)
@@ -259,8 +286,8 @@ function healGitMutatingCommand(ctx: ExecutionContext, matchedArgs: readonly str
     } else if (!rewritten) validateNonHostWslAddPaths(gitCwd, ctx.args.slice(subcmdIndex + 1));
   }
   if (subcmd !== 'branch' || ctx.payload.target === 'wsl2' || !hasLocalGitCwd) return;
-  const ddIdx = matchedArgs.indexOf('--');
-  const bFlags = ddIdx === -1 ? matchedArgs : matchedArgs.slice(0, ddIdx);
+  const ddIdx = matchedArgs.indexOf('--', subcmdIndex + 1);
+  const bFlags = ddIdx === -1 ? matchedArgs.slice(subcmdIndex + 1) : matchedArgs.slice(subcmdIndex + 1, ddIdx);
   const isReadBranchRemote =
     (bFlags.includes('-r') || bFlags.includes('--remotes'))
     && !bFlags.some(a => a === '-d' || a === '-D' || a === '--delete' || a === '-h' || a === '--help');

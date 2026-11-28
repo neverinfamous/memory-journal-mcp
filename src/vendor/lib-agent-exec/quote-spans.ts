@@ -10,6 +10,9 @@ export interface NonCodeSpanOptions {
   includeRegexLiterals?: boolean;
   allowMultilineQuotes?: boolean;
   noSingleQuoteEscape?: boolean;
+  respectOpenQuoteEscapes?: boolean;
+  ansiCSingleQuoteEscapes?: boolean;
+  pwshQuoteMode?: boolean;
 }
 
 function skipWhitespaceBackwardsIndex(source: string, idx: number): number {
@@ -53,12 +56,10 @@ function findClosingRegexSlashEnd(source: string, index: number): { end: number;
   return { end: -1, failedEol: source.length };
 }
 
-function closeRegexLiteral(source: string, index: number): number {
-  const res = findClosingRegexSlashEnd(source, index);
-  if (res.end === -1) return index;
-  let i = res.end + 1;
-  while (i < source.length && isAsciiLetter(source.charCodeAt(i))) i += 1;
-  return i;
+interface NonCodeCursor {
+  nextNlIdx: number;
+  nextExprIdx: number;
+  failedRegexEolOffset: number;
 }
 
 type TemplateFrame = { kind: 'template' } | { kind: 'expr'; depth: number };
@@ -75,11 +76,6 @@ function stepTemplateBody(source: string, i: number, stack: TemplateFrame[]): nu
     return i + 1;
   }
   return i + 1;
-}
-
-interface NonCodeCursor {
-  nextNlIdx: number;
-  nextExprIdx: number;
 }
 
 function stepTemplateExpr(
@@ -101,9 +97,14 @@ function stepTemplateExpr(
     const endBlock = source.indexOf('*/', i + 2);
     return endBlock === -1 ? source.length : endBlock + 2;
   }
-  if (includeRegexLiterals && ch === '/' && looksLikeRegexStart(source, i)) {
-    const regexEnd = closeRegexLiteral(source, i + 1);
-    if (regexEnd > i + 1) return regexEnd;
+  if (includeRegexLiterals && ch === '/' && source[i + 1] !== '/' && source[i + 1] !== '*' && i > cursor.failedRegexEolOffset && looksLikeRegexStart(source, i)) {
+    const regexCheck = findClosingRegexSlashEnd(source, i + 1);
+    if (regexCheck.end !== -1) {
+      let end = regexCheck.end + 1;
+      while (end < source.length && isAsciiLetter(source.charCodeAt(end))) end += 1;
+      return end;
+    }
+    cursor.failedRegexEolOffset = regexCheck.failedEol;
   }
   if (ch === "'" || ch === '"') return closeQuote(source, i + 1, ch, options, cursor);
   if (ch === '`') {
@@ -118,9 +119,9 @@ function stepTemplateExpr(
   return i + 1;
 }
 
-function hasOddBackslashesBefore(str: string, idx: number, floor: number): boolean {
+function hasOddBackslashesBefore(str: string, idx: number, floor: number, escCode = 92): boolean {
   let count = 0;
-  for (let k = idx - 1; k >= floor && str.charCodeAt(k) === 92; k--) count++;
+  for (let k = idx - 1; k >= floor && str.charCodeAt(k) === escCode; k--) count++;
   return (count & 1) === 1;
 }
 
@@ -160,7 +161,7 @@ const SPAN_QUOTES_ONLY_RE = /['"`]/g;
 export function buildNonCodeSpans(source: string, options: NonCodeSpanOptions = {}): Span[] {
   const { includeHashComments = false, includeSlashComments = true, includeRegexLiterals = true } = options;
   const spans: Span[] = [];
-  const cursor: NonCodeCursor = { nextNlIdx: -2, nextExprIdx: -2 };
+  const cursor: NonCodeCursor = { nextNlIdx: -2, nextExprIdx: -2, failedRegexEolOffset: -1 };
   let index = 0;
   let failedRegexEolOffset = -1;
   const delimRe = includeHashComments
@@ -206,6 +207,12 @@ export function buildNonCodeSpans(source: string, options: NonCodeSpanOptions = 
       failedRegexEolOffset = regexCheck.failedEol;
     }
     if (ch === "'" || ch === '"' || ch === '`') {
+      const isPwsh = options.pwshQuoteMode === true;
+      if (ch === '`' && isPwsh) { index += 1; continue; }
+      if (options.respectOpenQuoteEscapes === true && hasOddBackslashesBefore(source, index, 0, isPwsh ? 96 : 92)) {
+        index += 1;
+        continue;
+      }
       const start = index;
       const quote = ch;
       index = quote === '`' ? closeTemplateLiteral(source, index + 1, options, cursor) : closeQuote(source, index + 1, quote, options, cursor);
@@ -218,7 +225,10 @@ export function buildNonCodeSpans(source: string, options: NonCodeSpanOptions = 
 }
 
 function closeQuote(source: string, index: number, quote: string, options: NonCodeSpanOptions | undefined, cursor: NonCodeCursor): number {
-  const escapes = !(quote === "'" && options?.noSingleQuoteEscape === true);
+  const isPwsh = options?.pwshQuoteMode === true;
+  const escCode = isPwsh ? 96 : 92;
+  const isAnsiC = !isPwsh && quote === "'" && options?.ansiCSingleQuoteEscapes === true && index >= 2 && source[index - 2] === '$' && !hasOddBackslashesBefore(source, index - 2, 0);
+  const escapes = quote === "'" ? (isAnsiC || options?.noSingleQuoteEscape !== true) : true;
   const checkNewline = quote !== '`' && options?.allowMultilineQuotes !== true;
   let pos = index;
   while (pos < source.length) {
@@ -231,11 +241,11 @@ function closeQuote(source: string, index: number, quote: string, options: NonCo
       nlIdx = cursor.nextNlIdx;
     }
     if (nlIdx !== -1 && (qIdx === -1 || nlIdx < qIdx)) {
-      if (escapes && hasOddBackslashesBefore(source, nlIdx, index)) { pos = nlIdx + 1; continue; }
+      if (escapes && hasOddBackslashesBefore(source, nlIdx, index, escCode)) { pos = nlIdx + 1; continue; }
       return nlIdx;
     }
     if (qIdx === -1) return source.length;
-    if (escapes && hasOddBackslashesBefore(source, qIdx, index)) { pos = qIdx + 1; continue; }
+    if (escapes && hasOddBackslashesBefore(source, qIdx, index, escCode)) { pos = qIdx + 1; continue; }
     return qIdx + 1;
   }
   return source.length;

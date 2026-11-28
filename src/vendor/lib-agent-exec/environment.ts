@@ -1,5 +1,6 @@
 // @ts-nocheck
 import path from 'node:path';
+import { hasUnsafeWin32PathSyntax } from './path-safety.js';
 import { recordAgentIssue } from './utils.js';
 
 
@@ -130,14 +131,101 @@ export const IMMUTABLE_ENV_OVERRIDES: ReadonlySet<string> = new Set([
   'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0',
   'GIT_CONFIG_KEY_1', 'GIT_CONFIG_VALUE_1', 'GIT_CONFIG_KEY_2', 'GIT_CONFIG_VALUE_2',
   'GIT_CONFIG_KEY_3', 'GIT_CONFIG_VALUE_3',
+  'NPM_CONFIG_FOREGROUND_SCRIPTS', 'NPM_CONFIG_SCRIPT_SHELL', 'NPM_CONFIG_USERCONFIG', 'NPM_CONFIG_GLOBALCONFIG',
+  'PNPM_CONFIG_FOREGROUND_SCRIPTS', 'PNPM_CONFIG_SCRIPT_SHELL', 'PNPM_CONFIG_USERCONFIG', 'PNPM_CONFIG_GLOBALCONFIG',
   'PYTHONUNBUFFERED', 'FORCE_COLOR', 'TERM', 'GPG_TTY',
-  'NPM_CONFIG_INTERACTIVE', 'DEBIAN_FRONTEND', 'TF_IN_AUTOMATION', 'NONINTERACTIVE',
+  'NPM_CONFIG_INTERACTIVE', 'PNPM_CONFIG_INTERACTIVE', 'DEBIAN_FRONTEND', 'TF_IN_AUTOMATION', 'NONINTERACTIVE',
   'POETRY_INTERACTIVE', 'PIP_NO_INPUT', 'PYTHON_TEST_NO_INPUT'
 ]);
 
 export interface BuiltEnvironmentWithIndex {
   env: Record<string, string | undefined>;
   upperKeysMap: Map<string, string> | undefined;
+}
+
+const BLOCKED_PAYLOAD_ENV_EXACT: ReadonlySet<string> = new Set([
+  'AGENT_EXEC_WSL_UUID',
+  'PYTHONSTARTUP', 'PYTHONPATH', 'PERL5OPT', 'PERL5LIB', 'RUBYOPT', 'RUBYLIB',
+  'JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS',
+  'BUN_OPTIONS', 'BASH_ENV', 'ENV', 'SHELL', 'COMSPEC', 'ZDOTDIR', 'PSMODULEPATH',
+  'OPENSSL_CONF', 'OPENSSL_ENGINES',
+  'NODE_TLS_REJECT_UNAUTHORIZED', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
+  'NPM_CONFIG_NODE_OPTIONS', 'NPM_CONFIG_STRICT_SSL', 'NPM_CONFIG_CAFILE',
+  'NPM_CONFIG_PROXY', 'NPM_CONFIG_HTTPS_PROXY', 'NPM_CONFIG_INIT_MODULE',
+  'PNPM_CONFIG_NODE_OPTIONS', 'PNPM_CONFIG_STRICT_SSL', 'PNPM_CONFIG_CAFILE',
+  'PNPM_CONFIG_PROXY', 'PNPM_CONFIG_HTTPS_PROXY', 'PNPM_CONFIG_INIT_MODULE',
+  'GIT_EXEC_PATH', 'GIT_EXTERNAL_DIFF', 'GIT_TEMPLATE_DIR',
+  'GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE',
+  'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_PROXY_COMMAND', 'GIT_CONFIG', 'GIT_ATTR_SOURCE', 'GIT_SSH', 'GIT_ALLOW_PROTOCOL',
+]);
+const BLOCKED_PAYLOAD_ENV_PREFIXES = ['AGENT_EXEC_', 'LD_', 'DYLD_', 'GIT_CONFIG_', 'BASH_FUNC_'] as const;
+const UNSAFE_NODE_OPTION_EXACT: ReadonlySet<string> = new Set([
+  '-r', '--require', '--import', '--loader', '--experimental-loader',
+  '-e', '--eval', '-p', '--print', '--openssl-config',
+  '--experimental-policy', '--policy-integrity', '--redirect-warnings',
+  '--snapshot-blob', '--tls-keylog', '--localstorage-file', '--experimental-package-map', '--experimental-vfs',
+  '--test-global-setup', '--test-reporter', '--test-reporter-destination',
+  '--watch', '--watch-path', '--watch-preserve-output', '--watch-kill-signal',
+  '--inspect', '--inspect-brk', '--inspect-wait', '--inspect-port', '--debug-port',
+]);
+
+function tokenizeNodeOptions(val: string): string[] | null {
+  const tokens: string[] = [];
+  let current = '';
+  let inDoubleQuote = false;
+  let hasToken = false;
+  for (let i = 0; i < val.length; i++) {
+    const ch = val.charAt(i);
+    if (inDoubleQuote) {
+      if (ch === '\\' && i + 1 < val.length) { current += val.charAt(++i); continue; }
+      if (ch === '"') { inDoubleQuote = false; continue; }
+      current += ch;
+      continue;
+    }
+    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') {
+      if (hasToken) { tokens.push(current); current = ''; hasToken = false; }
+      continue;
+    }
+    hasToken = true;
+    if (ch === '"') { inDoubleQuote = true; continue; }
+    if (ch === '\\' && i + 1 < val.length) { current += val.charAt(++i); continue; }
+    current += ch;
+  }
+  if (inDoubleQuote) return null;
+  if (hasToken) tokens.push(current);
+  return tokens;
+}
+
+export function isBlockedPayloadEnvKey(upperKey: string): boolean {
+  const normKey = (upperKey.startsWith('NPM_CONFIG_') || upperKey.startsWith('PNPM_CONFIG_')) ? upperKey.replaceAll('-', '_') : upperKey;
+  if (IMMUTABLE_ENV_OVERRIDES.has(normKey) && upperKey !== normKey) return true;
+  if (BLOCKED_PAYLOAD_ENV_EXACT.has(normKey)) return true;
+  return BLOCKED_PAYLOAD_ENV_PREFIXES.some(prefix => normKey.startsWith(prefix));
+}
+
+function isUnsafeNodeOptionToken(tok: string): boolean {
+  const eqIdx = tok.indexOf('=');
+  const rawFlag = (eqIdx === -1 ? tok : tok.slice(0, eqIdx)).toLowerCase();
+  const normFlag = rawFlag.startsWith('--') ? `--${rawFlag.slice(2).replaceAll('_', '-')}` : rawFlag;
+  return UNSAFE_NODE_OPTION_EXACT.has(normFlag) || normFlag.startsWith('--inspect-') || normFlag.startsWith('--watch-');
+}
+
+export function hasUnsafeNodeOptions(val: string, allowedExactToken?: string): boolean {
+  const tokens = tokenizeNodeOptions(val);
+  if (tokens === null) return true;
+  for (const tok of tokens) {
+    if (allowedExactToken !== undefined && tok === allowedExactToken) continue;
+    if (isUnsafeNodeOptionToken(tok)) return true;
+  }
+  const rawWhitespaceTokens = val.trim().split(/\s+/);
+  for (const rawTok of rawWhitespaceTokens) {
+    if (rawTok.length === 0) continue;
+    if (allowedExactToken !== undefined && rawTok === allowedExactToken) continue;
+    if (isUnsafeNodeOptionToken(rawTok)) return true;
+  }
+  return false;
 }
 
 export function buildEnvironmentWithIndex(
@@ -182,9 +270,10 @@ export function buildEnvironmentWithIndex(
       if (!Object.hasOwn(payloadEnv, key)) continue;
       const value = payloadEnv[key];
       const upper = key.toUpperCase();
-      if (IMMUTABLE_ENV_OVERRIDES.has(upper)) {
-        recordAgentIssue('IMMUTABLE_ENV_OVERRIDE', `Agent attempted to override immutable env var: ${key}`, { envVar: key });
-        console.error(`\n   💡 AGENT HINT: The environment variable '${key}' is immutable to prevent hanging and cannot be overridden.`);
+      if (IMMUTABLE_ENV_OVERRIDES.has(upper) || isBlockedPayloadEnvKey(upper)) {
+        const label = IMMUTABLE_ENV_OVERRIDES.has(upper) ? 'immutable to prevent hanging' : 'protected';
+        recordAgentIssue('IMMUTABLE_ENV_OVERRIDE', `Agent attempted to override ${label} env var: ${key}`, { envVar: key });
+        console.error(`\n   💡 AGENT HINT: The environment variable '${key}' is ${label} and cannot be overridden.`);
         continue;
       }
 
@@ -197,10 +286,20 @@ export function buildEnvironmentWithIndex(
       const isNodeOpts = isWin ? upper === 'NODE_OPTIONS' : actualKey === 'NODE_OPTIONS';
       const isPath = isWin ? upper === 'PATH' : actualKey === 'PATH';
 
+      if (isNodeOpts && hasUnsafeNodeOptions(valStr)) {
+        recordAgentIssue('IMMUTABLE_ENV_OVERRIDE', `Agent attempted to inject unsafe NODE_OPTIONS loader flag`, { envVar: key });
+        console.error(`\n   💡 AGENT HINT: Unsafe NODE_OPTIONS loader flags (--require/-r/--import/--loader/-e/-p) cannot be set via payload.env.`);
+        continue;
+      }
       if (isNodeOpts && env[actualKey] && valStr) {
         setEnv(actualKey, `${env[actualKey]} ${valStr}`, upper);
-      } else if (isPath && env[actualKey] && valStr) {
-        setEnv(actualKey, `${valStr}${path.delimiter}${env[actualKey]}`, upper);
+      } else if (isPath) {
+        const sanitizedPath = isWin
+          ? valStr.split(path.delimiter).filter(s => { const clean = s.trim().replace(/^"+|"+$/g, ''); return clean.length > 0 && !hasUnsafeWin32PathSyntax(clean); }).join(path.delimiter)
+          : valStr;
+        if (sanitizedPath.length === 0) continue;
+        if (env[actualKey]) setEnv(actualKey, `${sanitizedPath}${path.delimiter}${env[actualKey]}`, upper);
+        else setEnv(actualKey, sanitizedPath, upper);
       } else {
         setEnv(actualKey, valStr, upper);
       }

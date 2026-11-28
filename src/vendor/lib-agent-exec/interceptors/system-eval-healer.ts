@@ -7,7 +7,7 @@ import { resolveHistoryScript } from './git-history-rewrite.js';
 import { getAgentExecReadmeUrl, splitFirstShellSegment } from './utils.js';
 import { parseGrepSearchArgs } from './search-interceptor.js';
 import { AGENT_NATIVE_TOOL_SET, ECOSYSTEM_MCP_TOOL_SET } from './types.js';
-import { healEvalGrepSegment, healEvalRgSegment, unbundleQuotedSearchFlags } from './system-eval-search-healer.js';
+import { healEvalGrepSegment, healEvalRgSegment, tokenizeShellSpansStrict, unbundleQuotedSearchFlags } from './system-eval-search-healer.js';
 
 type EvalPayload = Extract<ExecPayload, { type: 'eval' }>;
 type SplitSegment = { firstSegment: string; remainder: string };
@@ -110,7 +110,9 @@ function healGrepSearchCli(payload: EvalPayload, trimmedCode: string, baseCwd: s
   if (grepSearchCliMatch === null) return false;
   const rawArgs = (grepSearchCliMatch[1] ?? '').trim();
   if (rawArgs.length === 0 || /^\(\s*\)$/.test(rawArgs)) return false;
-  const cleanTokens = shellTokens(rawArgs).map(token => stripWrappingQuotes(token));
+  const strictTokens = shellTokens(rawArgs);
+  if (strictTokens === null) return false;
+  const cleanTokens = strictTokens.map(token => stripWrappingQuotes(token));
   const parsed = parseGrepSearchArgs(cleanTokens, baseCwd);
   if (parsed.pattern.length > 0) {
     writeGrepSearchRg(payload, parsed.pattern, parsed.searchPath, parsed.isCaseInsensitive, parsed.isWord, parsed.isRegex);
@@ -258,7 +260,9 @@ function healGitInspectEval(
   const gitInspectMatch = firstSegment.trim().match(/^git\s+(status|log|shortlog|diff)\b(.*)$/i);
   if (gitInspectMatch === null || gitInspectMatch[1] === undefined) return;
   const gitSubCmd = gitInspectMatch[1].toLowerCase();
-  const restTokens = shellTokens(gitInspectMatch[2] ?? '').map(token => stripWrappingQuotes(token));
+  const strictRest = shellTokens(gitInspectMatch[2] ?? '');
+  if (strictRest === null) return;
+  const restTokens = strictRest.map(token => stripWrappingQuotes(token));
   const extraArgs = parseSupportedGitInspectArgs(gitSubCmd, restTokens);
   if (extraArgs === null) return;
   const script = resolveHistoryScript(baseCwd, baseCwd, baseCwd);
@@ -308,6 +312,7 @@ function healBroadFindEval(payload: EvalPayload, getSplit: (code: string) => Spl
   const findBodyMatch = trimmedFirst.match(/^find\s+(.+)$/i);
   if (findBodyMatch?.[1] === undefined) return;
   const tokens = shellTokens(findBodyMatch[1]);
+  if (tokens === null) return;
   const leadFlags: string[] = [];
   let idx = 0;
   while (idx < tokens.length) {
@@ -432,8 +437,9 @@ function blockNativeEvalTools(trimmedCode: string): void {
   }
 }
 
-function shellTokens(rest: string): string[] {
-  return rest.match(/(?:[^\s"'`]|"[^"]*"|'[^']*'|`[^`]*`)+/g) ?? [];
+function shellTokens(rest: string): string[] | null {
+  const spans = tokenizeShellSpansStrict(rest);
+  return spans !== null ? spans.map(s => s.raw) : null;
 }
 
 function stripWrappingQuotes(token: string): string {

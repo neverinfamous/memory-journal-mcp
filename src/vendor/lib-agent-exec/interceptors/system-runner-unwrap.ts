@@ -2,7 +2,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { convertToWindowsPath, healFragmentedQuotes } from '../command-utils.js';
-import { nestedAgentExec } from './system-timeout-flags.js';
+import { hasUnsafeWin32PathSyntax, readSmallNoFollowFile } from '../path-safety.js';
+import { isNestedAgentExecArgs } from '../windows-wrapper-utils.js';
+import { NODE_VALUE_FLAGS } from './repl-runtime-parsers.js';
+import { findNestedAgentExecScript, nestedAgentExec } from './system-timeout-flags.js';
 import type { ExecutionContext } from './types.js';
 
 const PACKAGE_RUNNER_SET: ReadonlySet<string> = new Set(['bun', 'pnpm', 'npm', 'npx', 'yarn', 'bunx', 'pnpx', 'node', 'tsx', 'ts-node']);
@@ -22,7 +25,9 @@ export function healFragmentedQuoteArgs(ctx: ExecutionContext): void {
 }
 
 const RUNNER_DIR_VALUE_FLAGS = new Set(['--cwd', '--dir', '-C', '--prefix']);
-const RUNNER_SKIP_VALUE_FLAGS = new Set(['-p', '--package', '-r', '--require', '--import', '--preload', '--env-file', '--conditions', '--tsconfig', '--tsconfig-override']);
+const RUNNER_SKIP_VALUE_FLAGS = new Set([
+  '-p', '--package', ...NODE_VALUE_FLAGS, '-e', '--eval', '--print',
+]);
 const RUNNER_UNWRAP_SUBCMDS = new Set(['run', 'exec', 'x', 'dlx']);
 const JS_RUNTIME_RUNNERS = new Set(['bun', 'node', 'tsx', 'ts-node']);
 
@@ -50,6 +55,7 @@ export function unwrapPackageRunnerShell(ctx: ExecutionContext): boolean | undef
       if (!isJsRuntime || sawSubcmd) runIdx += 1;
       break;
     }
+    if (a === '-') return undefined;
     const low = a.toLowerCase();
     if (low === '-e' || low === '--eval' || low === '--print' || low.startsWith('--eval=') || low.startsWith('--print=') || (isJsRuntime && low === '-p')) {
       return undefined;
@@ -66,9 +72,14 @@ export function unwrapPackageRunnerShell(ctx: ExecutionContext): boolean | undef
       runIdx += 1;
       continue;
     }
-    if (RUNNER_SKIP_VALUE_FLAGS.has(a)) { runIdx += 2; continue; }
+    const eqIdx = a.indexOf('=');
+    const flagKey = eqIdx === -1 ? a : a.slice(0, eqIdx);
+    if (RUNNER_SKIP_VALUE_FLAGS.has(flagKey) || ((!isJsRuntime || pkgBase === 'bun') && flagKey === '-c')) {
+      runIdx += eqIdx === -1 ? 2 : 1;
+      continue;
+    }
     if (a.startsWith('-')) { runIdx += 1; continue; }
-    if (!sawSubcmd && RUNNER_UNWRAP_SUBCMDS.has(low)) {
+    if (!sawSubcmd && RUNNER_UNWRAP_SUBCMDS.has(low) && (!isJsRuntime || (pkgBase === 'bun' && (low === 'run' || low === 'x')))) {
       sawSubcmd = true;
       runIdx += 1;
       continue;
@@ -80,7 +91,7 @@ export function unwrapPackageRunnerShell(ctx: ExecutionContext): boolean | undef
     rebindPackageRunnerToShell(ctx, possibleShell, runIdx, targetDir);
     return undefined;
   }
-  if (nestedAgentExec(ctx.args, runIdx)) {
+  if (nestedAgentExec(ctx.args, 0, ctx.cmdBasename)) {
     extendNestedAgentExec(ctx);
     return true;
   }
@@ -107,8 +118,21 @@ function rebindPackageRunnerToShell(ctx: ExecutionContext, possibleShell: string
 }
 
 function extendNestedAgentExec(ctx: ExecutionContext): void {
-  ctx.payload.bypassInterceptors = true;
   const rawPayloadCwd = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0 ? ctx.payload.cwd : undefined;
+  const isNonHostPosixWslCwd = ctx.payload.target === 'wsl2' && rawPayloadCwd !== undefined &&
+    (rawPayloadCwd.startsWith('~') || (rawPayloadCwd.startsWith('/') && !/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(rawPayloadCwd)));
+  const effectiveCwd = rawPayloadCwd ?? (ctx.cwd ?? process.cwd());
+  const isCanon = !isNonHostPosixWslCwd && isNestedAgentExecArgs(ctx.cmdBasename, ctx.args, effectiveCwd);
+  let allowSyntheticStub = false;
+  if (!isCanon && !isNonHostPosixWslCwd) {
+    const match = findNestedAgentExecScript(ctx.args, 0, ctx.cmdBasename);
+    if (match !== null && !match.usedPackageFlag && !hasUnsafeWin32PathSyntax(match.script) && /\.agents[\\/](?:scripts|dist[\\/]agent-exec)[\\/]agent-exec\.(?:ts|js)$/i.test(match.script)) {
+      allowSyntheticStub = fs.lstatSync(path.resolve(effectiveCwd, match.script), { throwIfNoEntry: false }) === undefined;
+    }
+  }
+  if (isCanon || allowSyntheticStub) {
+    ctx.payload.bypassInterceptors = true;
+  }
   const hostPayloadCwd = rawPayloadCwd !== undefined
     ? (process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(rawPayloadCwd)
         ? convertToWindowsPath(rawPayloadCwd)
@@ -162,18 +186,10 @@ function keywordFloor(text: string): number {
 }
 
 function timeoutFloorForJsonFile(filePath: string, baseCwd: string): number {
-  if (!filePath.endsWith('.json')) return 0;
-  try {
-    const resolved = path.resolve(baseCwd, filePath);
-    const st = fs.statSync(resolved, { throwIfNoEntry: false });
-    if (st === undefined || !st.isFile() || st.size > 512 * 1024) return 0;
-    const fileContent = fs.readFileSync(resolved, 'utf8');
-    return Math.max(readTimeoutMsField(fileContent), keywordFloor(fileContent));
-  } catch (err: unknown) {
-    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-    if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES') {
-      console.error(`⚠️ Timeout floor read error (${filePath}): ${err instanceof Error ? err.message : String(err)}`);
-    }
-    return 0;
-  }
+  if (!filePath.endsWith('.json') || hasUnsafeWin32PathSyntax(filePath)) return 0;
+  const resolved = path.resolve(baseCwd, filePath);
+  if (hasUnsafeWin32PathSyntax(resolved)) return 0;
+  const fileContent = readSmallNoFollowFile(resolved, 512 * 1024);
+  if (fileContent === null) return 0;
+  return Math.max(readTimeoutMsField(fileContent), keywordFloor(fileContent));
 }
