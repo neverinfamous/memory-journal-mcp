@@ -124,8 +124,9 @@ dmypy.json
 *.swo
 *~
 
-# Local agent runtime scratch/telemetry (never tracked)
+# Local agent rules & runtime scratch/telemetry (never tracked)
 .agents/
+AGENTS.md
 
 # OS files
 .DS_Store
