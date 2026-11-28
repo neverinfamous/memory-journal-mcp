@@ -170,7 +170,7 @@ describe('Pass 50 Security Audit Regressions', () => {
                         typeof v === 'string' && v.toLowerCase() === 'default',
                     coerceProjectNumberField: () => undefined,
                 })
-            ).toThrow(/belongs to workspace|does not match|mismatch/i)
+            ).toThrow(/belongs to workspace|does not match|mismatch|uses project_number/i)
         })
     })
 

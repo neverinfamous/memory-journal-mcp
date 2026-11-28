@@ -40,13 +40,23 @@ export const VERSION_AWARE_TOOL_NAMES = new Set([
 // ============================================================================
 
 export const ExecuteCodeSchema = z.preprocess((val) => {
-    if (getRequestContext()?.agentHealing === false) return val
-    if (typeof val === 'string') return { code: val }
-    if (isRecord(val)) {
-        if (val['dry_run'] === undefined && val['dryRun'] !== undefined) {
-            return { ...val, dry_run: val['dryRun'] }
+    if (isRecord(val) && val['dry_run'] === undefined) {
+        const dryVals: unknown[] = []
+        for (const [k, v] of Object.entries(val)) {
+            if (v !== undefined && k.replace(/_/g, '').toLowerCase() === 'dryrun') {
+                dryVals.push(v)
+            }
+        }
+        if (
+            dryVals.length > 0 &&
+            typeof dryVals[0] === 'boolean' &&
+            dryVals.every((v) => v === dryVals[0])
+        ) {
+            return { ...val, dry_run: dryVals[0] }
         }
     }
+    if (getRequestContext()?.agentHealing === false) return val
+    if (typeof val === 'string') return { code: val }
     return val
 }, z.object({
     code: z.string().optional(),
@@ -100,7 +110,7 @@ export const ExecuteCodeSchema = z.preprocess((val) => {
     repository: z.string().optional(),
     session_id: z.string().optional(),
     sessionId: z.string().optional(),
-    dry_run: z.boolean().optional(),
+    dry_run: z.boolean().optional().default(false),
     dryRun: z.boolean().optional(),
     context: z.unknown().optional(),
     timeout_ms: POSITIVE_TIMEOUT,

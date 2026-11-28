@@ -223,7 +223,9 @@ export function resolveActiveBriefingConfig(
         sessionCtx.workspaceId !== undefined || sessionCtx.projectNumber !== undefined
     if (!hasSessionOverride) {
         const cached = activeBriefingConfigCache.get(briefingConfig)
-        if (cached?.roots === allowedIoRoots) return cached.resolved
+        if (cached !== undefined) {
+            if (cached.roots === allowedIoRoots) return cached.resolved
+        }
     }
     const resolvedRegistry = briefingConfig.projectRegistry
     const { resolvedDefaultWs, resolvedDefaultProj } = resolveActiveScopeDefaults(

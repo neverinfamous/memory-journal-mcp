@@ -2,8 +2,18 @@ import type { IDatabaseAdapter } from '../../../database/core/interfaces.js'
 import type { JournalEntry, RelationshipType } from '../../../types/index.js'
 import type { VectorSearchManager } from '../../../vector/vector-search-manager/index.js'
 import { isoDaysAgo } from '../../../database/sqlite-adapter/graph-pivots.js'
-import { previewLabel } from '../../resources/core/briefing/graph-pivots-section.js'
+import { extractPreview } from '../../resources/core/briefing/preview-helpers.js'
+import { sliceUntrustedInline } from '../../resources/fencing-helpers.js'
 import { logger } from '../../../utils/logger.js'
+
+const SUGGESTED_LINK_PREVIEW_LENGTH = 60
+
+function previewLabel(content: string): string {
+    return sliceUntrustedInline(
+        extractPreview(content, SUGGESTED_LINK_PREVIEW_LENGTH, { firstLineOnly: true }),
+        SUGGESTED_LINK_PREVIEW_LENGTH + 1
+    )
+}
 
 export interface SuggestedLink {
     targetId: number

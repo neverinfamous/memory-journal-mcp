@@ -5,13 +5,14 @@
  * and create_entry / dry-run suggested_links.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
+import { disposeCodemodeResources } from '../../src/handlers/tools/codemode/singleton-state.js'
 import { callTool } from '../../src/handlers/tools/index.js'
 import { readResource } from '../../src/handlers/resources/index.js'
 import {
@@ -89,6 +90,10 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         db.close()
         teamDb.close()
         fs.rmSync(tmpDir, { recursive: true, force: true })
+    })
+
+    afterAll(() => {
+        disposeCodemodeResources()
     })
 
     async function seedEntry(
