@@ -141,10 +141,10 @@ test.describe('Stdio Transport & SDK Boundary Parity', () => {
         rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     })
 
-    test('stdio initialize instructions expose canonical Active Tools (108)', () => {
+    test('stdio initialize instructions expose canonical Active Tools (109)', () => {
         const instructions = client.getInstructions() ?? ''
         expect(instructions).toContain('Essential Behaviors')
-        expect(instructions).toContain('## Active Tools (108)')
+        expect(instructions).toContain('## Active Tools (109)')
     })
 
     test('stdio pipe framing accepts 50,000-char create_entry and rejects 50,001 / 100,001 chars cleanly', async () => {

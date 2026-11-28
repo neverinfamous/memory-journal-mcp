@@ -288,6 +288,15 @@ function resolveAliasedKey(startKey: string, value: unknown, ctx: KeyContext): s
         }
         return startKey
     }
+    if (startKey === 'target') {
+        if (
+            isExactMethod(methodLower, MERGE_TAG_METHODS_LOWER) ||
+            (methodLower === undefined && value !== 'personal' && value !== 'team' && value !== 'both')
+        ) {
+            return alias
+        }
+        return startKey
+    }
     if (startKey === 'path') {
         const pathKey = pathAliasReplacement(methodLower)
         if (pathKey === 'keep') return alias

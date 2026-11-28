@@ -124,7 +124,8 @@ Entry mutations, vector index management, tag maintenance, and audit log search.
 | `batch_create_entries` | Create multiple journal entries at once (Max 50 per batch). Ideal for data imports or bulk processing.                                                                  |
 | `batch_update_entries` | Update multiple existing journal entries in a single transaction (Max 50 per batch). Pass `expected_version` per entry for optimistic locking.                                                                                    |
 | `batch_delete_entries` | Delete multiple existing journal entries in a single transaction (Max 50 per batch).                                                                                    |
-| `run_auto_prune`       | Manually trigger the auto-prune background job to soft-delete or hard-delete stale entries based on importance thresholds and configured intervals.                    |
+| `run_auto_prune`       | Manually trigger the auto-prune background job to soft-delete or hard-delete stale entries based on importance thresholds and configured intervals (`target`: `'personal'` \| `'team'` \| `'both'`). |
+| `optimize_database`    | Run physical SQLite integrity/foreign-key checks, prune dead zero-usage tags, clean stale vectors, compact FTS5 indexes, refresh query planner stats, checkpoint WAL, and conditionally `VACUUM`. |
 | `search_audit_log`     | Search operational telemetry audit logs by tool name, user, date range, status, or category. Returns the most recent matches up to the limit.                          |
 
 ---

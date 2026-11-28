@@ -3,7 +3,7 @@ import type {
     Relationship,
     RelationshipType,
 } from '../../types/index.js'
-import type { IDatabaseAdapter } from '../core/interfaces.js'
+import type { IDatabaseAdapter, OptimizeDatabaseOptions, OptimizeDatabaseResult } from '../core/interfaces.js'
 import type {
     ActiveThreadRow,
     OpenBlockerEdge,
@@ -227,6 +227,10 @@ export class AdapterDelegates extends AdapterBaseDelegates {
         projectNumber?: number
     }): ReturnType<IDatabaseAdapter['executeDataLifecycle']> {
         return this.lifecycleOps.executeDataLifecycle(options)
+    }
+
+    optimizeDatabase(options?: OptimizeDatabaseOptions): OptimizeDatabaseResult {
+        return this.maintenanceOps.optimizeDatabase(options)
     }
 
     // Insights & Analytics

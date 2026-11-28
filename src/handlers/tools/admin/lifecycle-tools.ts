@@ -1,9 +1,17 @@
 
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
+import type { OptimizeDatabaseOptions, OptimizeDatabaseResult } from '../../../database/core/interfaces.js'
 import { ValidationError } from '../../../types/errors.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { resolveAutoPruneScope } from '../../../utils/workspace-resolver.js'
-import { RunAutoPruneSchema, RunAutoPruneSchemaMcp, RunAutoPruneOutputSchema } from './schemas.js'
+import {
+    RunAutoPruneSchema,
+    RunAutoPruneSchemaMcp,
+    RunAutoPruneOutputSchema,
+    OptimizeDatabaseSchema,
+    OptimizeDatabaseSchemaMcp,
+    OptimizeDatabaseOutputSchema,
+} from './schemas.js'
 import { runAutoPrune } from '../../../server/auto-prune.js'
 
 
@@ -37,20 +45,19 @@ function resolveLifecyclePruneScope(
     })
 }
 
-async function executeRunAutoPrune(
-    params: unknown,
-    context: ToolContext
-): Promise<Record<string, unknown>> {
-    const { db, config } = context
-    const parsed = RunAutoPruneSchema.parse(params)
+async function runSingleDbPrune(
+    targetDb: ToolContext['db'],
+    parsed: ReturnType<typeof RunAutoPruneSchema.parse>,
+    config: ToolContext['config'],
+    pruneScope: { workspaceId: string; projectNumber?: number }
+): ReturnType<typeof runAutoPrune> {
     const archiveDays = parsed.archive_older_than_days ?? config?.archiveOlderThanDays ?? 0
     const pruneDays = parsed.prune_older_than_days ?? config?.pruneOlderThanDays ?? 0
     const hardDeleteDays = parsed.hard_delete_older_than_days ?? config?.hardDeleteOlderThanDays ?? 0
     const threshold = parsed.importance_threshold ?? config?.pruneImportanceThreshold ?? 0.15
-    const pruneScope = resolveLifecyclePruneScope(parsed, config)
     const excludeTags = config?.pruneExcludeTags
 
-    const pruneResult = await runAutoPrune(db, {
+    return runAutoPrune(targetDb, {
         archiveOlderThanDays: archiveDays,
         pruneOlderThanDays: pruneDays,
         hardDeleteOlderThanDays: hardDeleteDays,
@@ -60,20 +67,104 @@ async function executeRunAutoPrune(
         workspaceId: pruneScope.workspaceId,
         ...(pruneScope.projectNumber !== undefined ? { projectNumber: pruneScope.projectNumber } : {}),
     })
+}
 
-    if (pruneResult.aborted === true) {
+function buildPruneAbortResponse(
+    error: string,
+    dryRun: boolean,
+    counts: { archivedCount: number; prunedCount: number; hardDeletedCount: number },
+    backupFile?: string | null
+): Record<string, unknown> {
+    return {
+        success: false,
+        error,
+        code: 'INTERNAL_ERROR',
+        category: 'internal',
+        recoverable: true,
+        archivedCount: counts.archivedCount,
+        prunedCount: counts.prunedCount,
+        hardDeletedCount: counts.hardDeletedCount,
+        ...(backupFile ? { backupFile } : {}),
+        dryRun,
+    }
+}
+
+async function resolveTeamPruneExtra(
+    parsed: ReturnType<typeof RunAutoPruneSchema.parse>,
+    context: ToolContext,
+    pruneScope: { workspaceId: string; projectNumber?: number },
+    personalResult: Awaited<ReturnType<typeof runAutoPrune>>
+): Promise<{ teamExtra?: Record<string, unknown>; abortResponse?: Record<string, unknown> }> {
+    if (parsed.target !== 'both') return { teamExtra: {} }
+    if (!context.teamDb) return { teamExtra: { teamSkippedReason: 'team_db_not_configured' } }
+
+    const teamRes = await runSingleDbPrune(context.teamDb, parsed, context.config, pruneScope)
+    if (teamRes.aborted === true) {
         return {
-            success: false,
-            error: 'Safety backup failed and no rows were changed.',
-            code: 'INTERNAL_ERROR',
-            category: 'internal',
-            recoverable: true,
-            archivedCount: pruneResult.archivedCount,
-            prunedCount: pruneResult.prunedCount,
-            hardDeletedCount: pruneResult.hardDeletedCount,
+            abortResponse: buildPruneAbortResponse(
+                'Team safety backup failed after personal prune.',
+                parsed.dry_run,
+                personalResult,
+                personalResult.backupFile
+            ),
+        }
+    }
+    return {
+        teamExtra: {
+            teamResult: {
+                archivedCount: teamRes.archivedCount,
+                prunedCount: teamRes.prunedCount,
+                hardDeletedCount: teamRes.hardDeletedCount,
+                ...(teamRes.backupFile ? { backupFile: teamRes.backupFile } : {}),
+            },
+        },
+    }
+}
+
+async function executeRunAutoPrune(
+    params: unknown,
+    context: ToolContext
+): Promise<Record<string, unknown>> {
+    const { db, teamDb, config } = context
+    const parsed = RunAutoPruneSchema.parse(params)
+    const pruneScope = resolveLifecyclePruneScope(parsed, config)
+
+    if (parsed.target === 'team') {
+        if (!teamDb) {
+            return {
+                success: false,
+                error: 'Team database is not configured.',
+                code: 'CONFIGURATION_ERROR',
+                category: 'configuration',
+                recoverable: false,
+            }
+        }
+        const teamRes = await runSingleDbPrune(teamDb, parsed, config, pruneScope)
+        if (teamRes.aborted === true) {
+            return buildPruneAbortResponse('Team safety backup failed and no rows were changed.', parsed.dry_run, {
+                archivedCount: 0,
+                prunedCount: 0,
+                hardDeletedCount: 0,
+            })
+        }
+        return {
+            success: true,
+            archivedCount: teamRes.archivedCount,
+            prunedCount: teamRes.prunedCount,
+            hardDeletedCount: teamRes.hardDeletedCount,
+            backupFile: teamRes.backupFile || undefined,
             dryRun: parsed.dry_run,
         }
     }
+
+    const pruneResult = await runSingleDbPrune(db, parsed, config, pruneScope)
+    if (pruneResult.aborted === true) {
+        return buildPruneAbortResponse('Safety backup failed and no rows were changed.', parsed.dry_run, pruneResult)
+    }
+
+    const teamOutcome = await resolveTeamPruneExtra(parsed, context, pruneScope, pruneResult)
+    if (teamOutcome.abortResponse !== undefined) return teamOutcome.abortResponse
+
     return {
         success: true,
         archivedCount: pruneResult.archivedCount,
@@ -81,6 +172,94 @@ async function executeRunAutoPrune(
         hardDeletedCount: pruneResult.hardDeletedCount,
         backupFile: pruneResult.backupFile || undefined,
         dryRun: parsed.dry_run,
+        ...teamOutcome.teamExtra,
+    }
+}
+
+function formatSingleTargetOptimizeResponse(
+    target: 'personal' | 'team',
+    result: OptimizeDatabaseResult
+): Record<string, unknown> {
+    const healthy = result.integrityOk && result.foreignKeysOk
+    return {
+        success: healthy,
+        target,
+        ...(target === 'team' ? { team: result } : { personal: result }),
+        ...result,
+        ...(!healthy
+            ? {
+                  error: 'SQLite integrity or foreign key check failed; no mutations were performed.',
+                  code: 'INTERNAL_ERROR',
+                  category: 'internal',
+                  recoverable: false,
+              }
+            : {}),
+    }
+}
+
+function executeOptimizeDatabase(
+    params: unknown,
+    context: ToolContext
+): Record<string, unknown> {
+    const parsed = OptimizeDatabaseSchema.parse(params)
+    const opts: OptimizeDatabaseOptions = {
+        vacuum: parsed.vacuum,
+        dryRun: parsed.dry_run,
+        ...(parsed.freelist_threshold !== undefined
+            ? { freelistThreshold: parsed.freelist_threshold }
+            : {}),
+    }
+
+    const optimizeTarget = (targetDb: ToolContext['db']): OptimizeDatabaseResult => {
+        if (typeof targetDb.optimizeDatabase !== 'function') {
+            throw new Error('optimizeDatabase is not supported by this database adapter.')
+        }
+        return targetDb.optimizeDatabase(opts)
+    }
+
+    if (parsed.target === 'team') {
+        if (!context.teamDb) {
+            return {
+                success: false,
+                error: 'Team database is not configured.',
+                code: 'CONFIGURATION_ERROR',
+                category: 'configuration',
+                recoverable: false,
+            }
+        }
+        return formatSingleTargetOptimizeResponse('team', optimizeTarget(context.teamDb))
+    }
+
+    const personalRes = optimizeTarget(context.db)
+    if (parsed.target === 'personal') {
+        return formatSingleTargetOptimizeResponse('personal', personalRes)
+    }
+
+    const personalHealthy = personalRes.integrityOk && personalRes.foreignKeysOk
+    if (!context.teamDb) {
+        return {
+            ...formatSingleTargetOptimizeResponse('personal', personalRes),
+            target: 'both',
+            teamSkippedReason: 'team_db_not_configured',
+        }
+    }
+
+    const teamRes = optimizeTarget(context.teamDb)
+    const healthy = personalHealthy && teamRes.integrityOk && teamRes.foreignKeysOk
+    return {
+        success: healthy,
+        target: 'both',
+        personal: personalRes,
+        team: teamRes,
+        dryRun: parsed.dry_run,
+        ...(!healthy
+            ? {
+                  error: 'SQLite integrity or foreign key check failed; no mutations were performed.',
+                  code: 'INTERNAL_ERROR',
+                  category: 'internal',
+                  recoverable: false,
+              }
+            : {}),
     }
 }
 
@@ -106,6 +285,27 @@ export function getLifecycleTools(context: ToolContext): ToolDefinition[] {
                     return formatHandlerError(err)
                 }
             }
-        }
+        },
+        {
+            name: 'optimize_database',
+            title: 'Optimize Database',
+            description: 'Run physical SQLite integrity/foreign-key checks, prune dead zero-usage tags, clean stale vectors, compact FTS5 indexes, refresh query planner stats, checkpoint WAL, and conditionally VACUUM.',
+            group: 'admin',
+            inputSchema: OptimizeDatabaseSchemaMcp,
+            outputSchema: OptimizeDatabaseOutputSchema,
+            annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: false,
+            },
+            handler: (params: unknown) => {
+                try {
+                    return executeOptimizeDatabase(params, context)
+                } catch (err) {
+                    return formatHandlerError(err)
+                }
+            },
+        },
     ]
 }

@@ -68,6 +68,7 @@ In Code Mode (`mj_execute_code`), you do NOT have native MCP tool schemas. You m
 - `batchUpdateEntries(params)`
 - `batchDeleteEntries(params)`
 - `runAutoPrune(params)`
+- `optimizeDatabase(params)`
 - `searchAuditLog(params)`
 
 ### `mj.github`

@@ -292,6 +292,7 @@ export async function evaluateWorkspaceAnchors(options: {
     rawProj: number | undefined
     resolvedEntryId: number | undefined
     sessionId?: string | undefined
+    includeInvalidated?: boolean | undefined
     registry: ToolHandlerConfig['projectRegistry'] | undefined
     maxRecentEntries?: number | undefined
     maxCommitsPerAnchor?: number | undefined
@@ -301,7 +302,7 @@ export async function evaluateWorkspaceAnchors(options: {
         | undefined
 }): Promise<{ rows: StalenessCheckRow[]; skipped: boolean }> {
     const {
-        db, wsId, rawWs, rawProj, resolvedEntryId, sessionId, registry, maxRecentEntries,
+        db, wsId, rawWs, rawProj, resolvedEntryId, sessionId, includeInvalidated = false, registry, maxRecentEntries,
         maxCommitsPerAnchor = 25, countCommitsSince, prefetchCommitsSince,
     } = options
     const canonicalWs = findCanonicalRegistryKey(wsId, registry) ?? wsId
@@ -327,7 +328,10 @@ export async function evaluateWorkspaceAnchors(options: {
     const anchorJobs: { anchor: { id?: number; anchorPath: string; status: AnchorStatus }; entryTimestamp: string }[] = []
     for (const target of targets) {
         const anchors = anchorsByEntry !== undefined ? (anchorsByEntry.get(target.id) ?? []) : db.getAnchorsByEntryId(target.id, wsId)
-        for (const anchor of anchors) anchorJobs.push({ anchor, entryTimestamp: target.timestamp })
+        for (const anchor of anchors) {
+            if (!includeInvalidated && anchor.status === 'invalidated') continue
+            anchorJobs.push({ anchor, entryTimestamp: target.timestamp })
+        }
     }
 
     const fastLookup = await resolvePrefetchedLookup(anchorJobs, registryPath, maxCommitsPerAnchor, prefetchCommitsSince)
@@ -377,6 +381,8 @@ const CheckEntryStalenessParseSchema = z
         project_number: coercedPositiveInt.optional(),
         projectNumber: coercedPositiveInt.optional(),
         session_id: z.string().max(255).optional(),
+        include_invalidated: z.boolean().optional(),
+        includeInvalidated: z.boolean().optional(),
     })
     .strict()
 
@@ -390,6 +396,13 @@ function assertNoStalenessAliasConflicts(parsed: z.infer<typeof CheckEntryStalen
         parsed.project_number !== parsed.projectNumber
     ) {
         throw new ValidationError("Conflicting values provided for 'project_number' and 'projectNumber'.")
+    }
+    if (
+        parsed.include_invalidated !== undefined &&
+        parsed.includeInvalidated !== undefined &&
+        parsed.include_invalidated !== parsed.includeInvalidated
+    ) {
+        throw new ValidationError("Conflicting values provided for 'include_invalidated' and 'includeInvalidated'.")
     }
     const wsA = parsed.workspace_id?.trim()
     const wsB = parsed.workspaceId?.trim()
@@ -411,6 +424,7 @@ export async function runCheckEntryStaleness(
         const resolvedEntryId = parsed.entry_id ?? parsed.entryId
         const rawWs = (parsed.workspace_id ?? parsed.workspaceId)?.trim()
         const rawProj = parsed.project_number ?? parsed.projectNumber
+        const includeInvalidated = parsed.include_invalidated ?? parsed.includeInvalidated ?? false
         const registry = context.config?.projectRegistry ?? loadProjectRegistryFromConfig()
         const targetWorkspaces = resolveStalenessTargetWorkspaces(context.db, rawWs, rawProj, resolvedEntryId, registry, context.config)
 
@@ -424,6 +438,7 @@ export async function runCheckEntryStaleness(
                     rawWs,
                     rawProj,
                     resolvedEntryId,
+                    includeInvalidated,
                     ...(parsed.session_id !== undefined ? { sessionId: parsed.session_id } : {}),
                     registry,
                     maxRecentEntries,

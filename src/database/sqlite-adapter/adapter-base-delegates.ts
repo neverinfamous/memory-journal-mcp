@@ -17,6 +17,7 @@ import { HealthOperations } from './health-operations.js'
 import { LifecycleOperations } from './lifecycle-operations.js'
 import { InsightsOperations } from './insights-operations.js'
 import { VectorOperations } from './vector-operations.js'
+import { MaintenanceOperations } from './maintenance-operations.js'
 import { runImmediateWriteTx } from './row-helpers.js'
 
 export class AdapterBaseDelegates {
@@ -31,6 +32,7 @@ export class AdapterBaseDelegates {
     protected lifecycleOps: LifecycleOperations
     protected insightsOps: InsightsOperations
     protected vectorOps: VectorOperations
+    protected maintenanceOps: MaintenanceOperations
 
     constructor(dbPath: string, config?: ToolHandlerConfig, adapterOptions?: { backupsDir?: string }) {
         this.connection = new NativeConnectionManager(dbPath, adapterOptions?.backupsDir)
@@ -44,6 +46,7 @@ export class AdapterBaseDelegates {
         this.lifecycleOps = new LifecycleOperations(this.connection)
         this.insightsOps = new InsightsOperations(this.connection)
         this.vectorOps = new VectorOperations(this.connection)
+        this.maintenanceOps = new MaintenanceOperations(this.connection, this.vectorOps)
     }
 
     async initialize(): Promise<void> {

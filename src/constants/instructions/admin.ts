@@ -3,10 +3,10 @@ export const ADMIN_HELP = `# Admin Operations
 
 ### Auto-Prune
 
-Auto-prune is opt-in: it runs on startup only when retention day thresholds (\`> 0\`) are configured, or on demand via \`run_auto_prune({ dry_run })\`.
-- **Two-Stage Retention & Composite Importance**: Evaluates composite importance scores (default threshold \`0.15\`; \`pruneExcludeTags\` defaults to \`[]\` — explicitly exempt recommended tags like \`architecture,important,keep,never-prune,reference\` via \`--prune-exclude-tags\`) across archive (\`--archive-older-than-days\`), soft-delete (\`--prune-older-than-days\`), and hard-delete (\`--hard-delete-older-than-days\`) stages. Automatically creates a \`pre-prune-*\` backup before mutating.
+- **Auto-Prune**: \`run_auto_prune({ dry_run, target })\` evaluates composite importance scores (default threshold \`0.15\`; \`pruneExcludeTags\` defaults to \`[]\` — explicitly exempt recommended tags like \`architecture,important,keep,never-prune,reference\` via \`--prune-exclude-tags\`) across archive, soft-delete, and hard-delete stages on \`personal\` (default), \`team\`, or \`both\` databases. Automatically creates a \`pre-prune-*\` backup before mutating.
+- **Physical Database Maintenance**: \`optimize_database({ target, vacuum, freelist_threshold, dry_run })\` verifies \`PRAGMA integrity_check\` and \`PRAGMA foreign_key_check\` fail-closed before deleting zero-usage \`tags\`, reconciling \`tags.usage_count\`, cleaning stale vectors, running FTS5 \`'optimize'\`, refreshing planner stats (\`PRAGMA optimize\`), checkpointing WAL (\`wal_checkpoint(TRUNCATE)\`), and conditionally running \`VACUUM\` (when freelist ratio meets threshold and \`>= 2x\` disk space is free).
 - **Exclusion Rules**: Exempt tags via \`--prune-exclude-tags <tags>\` (or \`pruneExcludeTags\` in config).
-- **Dry Run**: Preview candidates without mutating via \`--prune-dry-run\` (CLI) or \`run_auto_prune({ dry_run: true })\` (MCP/Code Mode).
+- **Dry Run**: Preview candidates without mutating via \`--prune-dry-run\` (CLI), \`run_auto_prune({ dry_run: true })\`, or \`optimize_database({ dry_run: true })\` (MCP/Code Mode).
 
 ### Real-Time Subscriptions
 
@@ -26,7 +26,7 @@ The server supports the standard MCP \`resources/subscribe\` capability. You can
 - **Entry Mutations**: \`update_entry\`, \`delete_entry\`, \`restore_entry\`
 - **Batch Operations**: \`batch_create_entries\`, \`batch_update_entries\`, \`batch_delete_entries\`
 - **Vector Index**: \`rebuild_vector_index\`, \`add_to_vector_index\`
-- **Maintenance**: \`merge_tags\`, \`run_auto_prune\`
+- **Maintenance**: \`merge_tags\`, \`run_auto_prune\`, \`optimize_database\`
 - **Auditing**: \`search_audit_log\`
 
 `;

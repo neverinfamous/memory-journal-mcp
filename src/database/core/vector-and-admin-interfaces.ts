@@ -138,6 +138,37 @@ export interface DataLifecycleResult {
     }
 }
 
+export interface OptimizeDatabaseOptions {
+    vacuum?: 'auto' | 'always' | 'never' | undefined
+    freelistThreshold?: number | undefined
+    dryRun?: boolean | undefined
+}
+
+export interface OptimizeDatabaseResult {
+    integrityOk: boolean
+    integrityErrors?: string[]
+    foreignKeysOk: boolean
+    foreignKeyViolations: number
+    deadTagsPruned: number
+    tagCountsReconciled: number
+    staleVectorsCleaned: number
+    ftsOptimized: boolean
+    plannerOptimized: boolean
+    walCheckpointed: boolean
+    walBusy: number
+    walLogPages: number
+    walCheckpointedPages: number
+    vacuumed: boolean
+    vacuumSkippedReason?: string
+    sizeBytesBefore: number
+    sizeBytesAfter: number
+    pageCountBefore: number
+    pageCountAfter: number
+    freelistCountBefore: number
+    freelistCountAfter: number
+    dryRun: boolean
+}
+
 export interface RelationshipHubRow {
     entryId: number
     content: string
@@ -205,8 +236,9 @@ export interface IDatabaseVectorAndAdminAdapter {
     getVectorCount(): number
     cleanupStaleVectors(): void
 
-    // Auto-Prune
+    // Auto-Prune & Maintenance
     executeDataLifecycle(options: DataLifecycleOptions): DataLifecycleResult
+    optimizeDatabase?(options?: OptimizeDatabaseOptions): OptimizeDatabaseResult
     executeInTransaction<T>(cb: () => T): T
     getRelationshipHubs(limit: number, workspaceId?: string): RelationshipHubRow[]
     getOrphanCount(workspaceId?: string): number

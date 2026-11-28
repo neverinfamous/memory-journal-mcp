@@ -56,6 +56,10 @@ const CheckEntryStalenessInputSchemaMcp = z.object({
         .describe(
             'Optional session filter (when explicitly passed without entry_id, limits recent-entry staleness scan to that session; not auto-inherited from top-level mj_execute_code session_id).'
         ),
+    include_invalidated: z
+        .boolean()
+        .optional()
+        .describe("Include anchors already marked 'invalidated' in the check (default: false)."),
 })
 const CheckEntryStalenessOutputSchema = z
     .object({

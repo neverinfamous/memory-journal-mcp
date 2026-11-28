@@ -52,7 +52,7 @@ export function verifyWildcardUpdateSourceProject(
             code: 'RESOURCE_NOT_FOUND',
             category: 'resource',
             suggestion:
-                "🛠️ AUTONOMOUS HEALING: Cross-workspace moves from another project are blocked when mj_execute_code pins a different top-level project_number. Re-run mj_execute_code with workspace_id: '*' (omitting top-level project_number) and call mj.admin.updateEntry({ entry_id, workspace_id: '*', target_workspace_id }) without inner project_number.",
+                "🛠️ AUTONOMOUS HEALING: Cross-workspace moves from another project are blocked when mj_execute_code pins a different top-level project_number. Re-run mj_execute_code scoped to the source entry's concrete workspace_id and project_number (or pass direct update_entry) and call mj.admin.updateEntry({ entry_id, workspace_id: '*', target_workspace_id }) without inner project_number.",
             recoverable: true,
         }
     }

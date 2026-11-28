@@ -115,6 +115,7 @@ export const RunAutoPruneSchema = z
                 return Number.isSafeInteger(parsed) && String(parsed) === trimmed ? parsed : v
             }, z.number().int().positive())
             .optional(),
+        target: z.enum(['personal', 'team', 'both']).optional().default('personal'),
     })
     .strict()
 
@@ -149,8 +150,99 @@ export const RunAutoPruneSchemaMcp = z
         project_number: relaxedNumber()
             .optional()
             .describe('Optional project number to scope pruning.'),
+        target: z
+            .enum(['personal', 'team', 'both'])
+            .optional()
+            .describe("Which database to prune: 'personal' (default), 'team', or 'both'."),
     })
     .strict()
+
+const DatabaseOptimizeMetricsSchema = z.object({
+    integrityOk: z.boolean(),
+    integrityErrors: z.array(z.string()).optional(),
+    foreignKeysOk: z.boolean(),
+    foreignKeyViolations: z.number(),
+    deadTagsPruned: z.number(),
+    tagCountsReconciled: z.number(),
+    staleVectorsCleaned: z.number(),
+    ftsOptimized: z.boolean(),
+    plannerOptimized: z.boolean(),
+    walCheckpointed: z.boolean(),
+    walBusy: z.number(),
+    walLogPages: z.number(),
+    walCheckpointedPages: z.number(),
+    vacuumed: z.boolean(),
+    vacuumSkippedReason: z.string().optional(),
+    sizeBytesBefore: z.number(),
+    sizeBytesAfter: z.number(),
+    pageCountBefore: z.number(),
+    pageCountAfter: z.number(),
+    freelistCountBefore: z.number(),
+    freelistCountAfter: z.number(),
+    dryRun: z.boolean(),
+})
+
+export const OptimizeDatabaseSchema = z
+    .object({
+        target: z.enum(['personal', 'team', 'both']).optional().default('personal'),
+        vacuum: z.enum(['auto', 'always', 'never']).optional().default('auto'),
+        freelist_threshold: z.preprocess(coerceNonNegativeDecimal, z.number().min(0).max(1)).optional(),
+        dry_run: z.boolean().optional().default(false),
+    })
+    .strict()
+
+export const OptimizeDatabaseSchemaMcp = z
+    .object({
+        target: z
+            .enum(['personal', 'team', 'both'])
+            .optional()
+            .describe("Which database to optimize: 'personal' (default), 'team', or 'both'."),
+        vacuum: z
+            .enum(['auto', 'always', 'never'])
+            .optional()
+            .describe("VACUUM policy: 'auto' (freelist >= threshold, default), 'always', or 'never'."),
+        freelist_threshold: relaxedNumber()
+            .optional()
+            .describe('Freelist-to-total page ratio threshold for auto VACUUM (0.0 - 1.0, default: 0.10).'),
+        dry_run: z
+            .boolean()
+            .optional()
+            .describe('If true, checks integrity/FKs and reports candidate counts without mutating.'),
+    })
+    .strict()
+
+export const OptimizeDatabaseOutputSchema = z
+    .object({
+        success: z.boolean().optional(),
+        target: z.enum(['personal', 'team', 'both']).optional(),
+        personal: DatabaseOptimizeMetricsSchema.optional(),
+        team: DatabaseOptimizeMetricsSchema.optional(),
+        teamSkippedReason: z.string().optional(),
+        integrityOk: z.boolean().optional(),
+        integrityErrors: z.array(z.string()).optional(),
+        foreignKeysOk: z.boolean().optional(),
+        foreignKeyViolations: z.number().optional(),
+        deadTagsPruned: z.number().optional(),
+        tagCountsReconciled: z.number().optional(),
+        staleVectorsCleaned: z.number().optional(),
+        ftsOptimized: z.boolean().optional(),
+        plannerOptimized: z.boolean().optional(),
+        walCheckpointed: z.boolean().optional(),
+        walBusy: z.number().optional(),
+        walLogPages: z.number().optional(),
+        walCheckpointedPages: z.number().optional(),
+        vacuumed: z.boolean().optional(),
+        vacuumSkippedReason: z.string().optional(),
+        sizeBytesBefore: z.number().optional(),
+        sizeBytesAfter: z.number().optional(),
+        pageCountBefore: z.number().optional(),
+        pageCountAfter: z.number().optional(),
+        freelistCountBefore: z.number().optional(),
+        freelistCountAfter: z.number().optional(),
+        dryRun: z.boolean().optional(),
+        error: z.string().optional(),
+    })
+    .extend(ErrorFieldsMixin.shape)
 
 export const RebuildVectorIndexOutputSchema = z
     .object({
@@ -189,6 +281,15 @@ export const RunAutoPruneOutputSchema = z
         hardDeletedCount: z.number().optional(),
         backupFile: z.string().optional(),
         dryRun: z.boolean().optional(),
+        teamResult: z
+            .object({
+                archivedCount: z.number(),
+                prunedCount: z.number(),
+                hardDeletedCount: z.number(),
+                backupFile: z.string().optional(),
+            })
+            .optional(),
+        teamSkippedReason: z.string().optional(),
         error: z.string().optional(),
     })
     .extend(ErrorFieldsMixin.shape)
