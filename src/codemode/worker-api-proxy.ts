@@ -31,6 +31,7 @@ import {
     createContextNamespaceProxy,
 } from './proxy-namespaces.js'
 import { resolveFallbackSchema, wrapRootApiProxy } from './worker/api-proxy-trap.js'
+import { createContextProxy } from './worker/namespace-shims.js'
 
 function getPropOrSnake(obj: unknown, snake: string, camel: string): unknown {
     if ((typeof obj === 'object' && obj !== null) || typeof obj === 'function') {
@@ -297,7 +298,8 @@ function attachVirtualNamespaces(
     safeRpcCall: (group: string, method: string, args: unknown[]) => Promise<unknown>,
     invokeRpc: (group: string, method: string, args: unknown[]) => Promise<unknown>,
     contextObj?: Record<string, unknown>,
-    isAlreadyDeepFrozen = false
+    isAlreadyDeepFrozen = false,
+    healingEnabled = true
 ): void {
     api['schema'] = createSchemaProxy(safeRpcCall)
     api['help'] = () => {
@@ -311,6 +313,11 @@ function attachVirtualNamespaces(
         })
     }
     api['describe'] = api['help']
+
+    if (!healingEnabled) {
+        api['context'] = createContextProxy(contextObj, isAlreadyDeepFrozen, false)
+        return
+    }
 
     const projectsProxy = createProjectsProxy(methods, invokeRpc)
     api['projects'] = projectsProxy
@@ -415,7 +422,7 @@ export function buildApiProxy(
         }
     }
 
-    attachVirtualNamespaces(api, methods, safeRpcCall, invokeRpc, contextObj, isAlreadyDeepFrozen)
+    attachVirtualNamespaces(api, methods, safeRpcCall, invokeRpc, contextObj, isAlreadyDeepFrozen, healingEnabled)
     return wrapRootApiProxy(
         api,
         methods,

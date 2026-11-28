@@ -359,7 +359,11 @@ function createPromptBlockedFn(prop: string): (_promptName?: string) => Promise<
         })
 }
 
-function resolveContextProxyProp(target: Record<string, unknown>, prop: string | symbol): unknown {
+function resolveContextProxyProp(
+    target: Record<string, unknown>,
+    prop: string | symbol,
+    healingEnabled: boolean
+): unknown {
     if (Object.hasOwn(target, prop)) {
         return Reflect.get(target, prop)
     }
@@ -372,7 +376,9 @@ function resolveContextProxyProp(target: Record<string, unknown>, prop: string |
     }
     if (prop === 'toString') return () => stringifyContextTarget(target)
     if (prop === 'toJSON') return () => target
-    if (prop === 'get' || prop === 'getContext' || prop === 'get_context') {
+    if (prop === 'get') return createContextGetFn(target)
+    if (!healingEnabled) return undefined
+    if (prop === 'getContext' || prop === 'get_context') {
         return createContextGetFn(target)
     }
     // [INVARIANT]: Outer MCP parameter normalization converts camelCase keys inside `context`
@@ -392,7 +398,8 @@ function resolveContextProxyProp(target: Record<string, unknown>, prop: string |
 
 export function createContextProxy(
     contextObj?: Record<string, unknown>,
-    isAlreadyDeepFrozen = false
+    isAlreadyDeepFrozen = false,
+    healingEnabled = true
 ): Record<string, unknown> {
     const target =
         contextObj !== undefined
@@ -401,7 +408,7 @@ export function createContextProxy(
                 : deepFreezeContextClone(contextObj)
             : Object.freeze({})
     return new Proxy(target, {
-        get: (t, prop): unknown => resolveContextProxyProp(t, prop),
+        get: (t, prop): unknown => resolveContextProxyProp(t, prop, healingEnabled),
         ...READONLY_MUTATION_TRAPS,
     })
 }

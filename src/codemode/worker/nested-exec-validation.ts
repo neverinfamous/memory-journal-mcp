@@ -421,3 +421,23 @@ export function uniqueWorkspaceForProjectNum(
     }
     return matched
 }
+
+export function resolveNestedBooleanFlag(
+    argRec: Record<string, unknown> | undefined,
+    normalizedName: string,
+    conflictError: string
+): { value: boolean } | { error: string } {
+    if (argRec === undefined) return { value: false }
+    const vals: boolean[] = []
+    for (const [k, v] of Object.entries(argRec)) {
+        if (k.replace(/_/g, '').toLowerCase() !== normalizedName || v === undefined) continue
+        if (typeof v !== 'boolean') {
+            return { error: `Invalid value for '${k}': must be a boolean.` }
+        }
+        vals.push(v)
+    }
+    if (vals.length > 1 && vals.some((v) => v !== vals[0])) {
+        return { error: conflictError }
+    }
+    return { value: vals[0] === true }
+}

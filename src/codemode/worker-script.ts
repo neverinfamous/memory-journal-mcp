@@ -107,7 +107,7 @@ function createVmExecutionContext(options: VmExecutionContextOptions): vm.Contex
     const updateMemoryFn = createUpdateMemoryFn(shimMj)
     updateMemoryFnHolder.current = updateMemoryFn
 
-    const frozenContext = createContextProxy(frozenContextObj, true)
+    const frozenContext = createContextProxy(frozenContextObj, true, healingEnabled)
     const vmContextRef: { current?: vm.Context } = {}
     const runIsolatedNestedCode = createIsolatedNestedRunner(
         options,
@@ -118,6 +118,7 @@ function createVmExecutionContext(options: VmExecutionContextOptions): vm.Contex
     const executeCodeFn = createSandboxExecutor({
         shimMj, vmContextRef, timeoutMs, maxResultSize, readonlyMode, dryRunMode, useTestDbMode,
         pinnedWorkspaceRaw, pinnedProjectRaw, projectRegistryRaw, runIsolatedNestedCode, activeTimers,
+        ...(executionLifecycle !== undefined ? { executionLifecycle } : {}),
         ...(healingEnabled !== undefined ? { healingEnabled } : {}),
         ...(options.nestedDepth !== undefined ? { nestedDepth: options.nestedDepth } : {}),
     })

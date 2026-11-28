@@ -4961,4 +4961,123 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         expect(compacted['boxed']).toBe('intrinsic-ok')
         expect('sym' in compacted).toBe(false)
     })
+
+    it('enforces Pass 38 post-teardown executeCode lifecycle blocking and agentHealing:false virtual namespace/context parity', async () => {
+        const { runWithAuthContext } = await import('../../src/auth/auth-context.js')
+        const p38Reg = {
+            'repo-a': { path: path.join(tmpDir, 'repo-a'), project_number: 5 },
+        }
+        const p38Auth = {
+            authenticated: true,
+            claims: { sub: 'p38-rate-bucket', scopes: ['full'], exp: 9999999999, iat: 1 },
+        }
+        const toolCfg = { codemodeEnabled: true, runtime: new ServerRuntime(), projectRegistry: p38Reg }
+
+        // 1. Post-teardown executeCode() inside nested isolated toJSON() must fail cleanly & never leak an orphaned timeout onto the next pooled execution
+        const nestedEgress = (await runWithAuthContext(p38Auth, () =>
+            callTool(
+                'mj_execute_code',
+                {
+                    workspace_id: 'repo-a',
+                    project_number: 5,
+                    code: `
+                        const out = await executeCode({
+                            code: 'return { toJSON() { void executeCode("await new Promise(() => {})").catch(() => {}); return 1; } }',
+                            timeout: 40,
+                        });
+                        return out;
+                    `,
+                },
+                db,
+                undefined,
+                undefined,
+                toolCfg
+            )
+        )) as { success?: boolean; result?: unknown }
+        expect(nestedEgress.success).toBe(true)
+        expect(nestedEgress.result).toBe(1)
+
+        // Immediately run a subsequent execution on the pool spanning > 40ms to verify no orphaned timeout crashes it
+        const followUp = (await runWithAuthContext(p38Auth, () =>
+            callTool(
+                'mj_execute_code',
+                {
+                    workspace_id: 'repo-a',
+                    project_number: 5,
+                    code: `await sleep(80); return 'pool-healthy';`,
+                },
+                db,
+                undefined,
+                undefined,
+                toolCfg
+            )
+        )) as { success?: boolean; result?: unknown }
+        expect(followUp.success).toBe(true)
+        expect(followUp.result).toBe('pool-healthy')
+
+        // 2. Top-level post-teardown executeCode() inside toJSON() triggers postCloseActivity / fails without executing post-close JS
+        const topEgress = (await runWithAuthContext(p38Auth, () =>
+            callTool(
+                'mj_execute_code',
+                {
+                    workspace_id: 'repo-a',
+                    project_number: 5,
+                    code: `return { toJSON() { void executeCode('return 123').catch(() => {}); return 'top-ok'; } };`,
+                },
+                db,
+                undefined,
+                undefined,
+                toolCfg
+            )
+        )) as { success?: boolean; result?: unknown }
+        expect(topEgress.success).toBe(true)
+        expect(topEgress.result).toBe('top-ok')
+
+        // 3. agentHealing:false suppresses mj.getDatabase/projects/tags/system/getContext and context collection/camelCase fallbacks
+        const strictRes = (await runWithAuthContext(p38Auth, () =>
+            callTool(
+                'mj_execute_code',
+                {
+                    workspace_id: 'repo-a',
+                    project_number: 5,
+                    context: { snake_key: 'present' },
+                    code: `
+                        return {
+                            getDatabase: typeof mj.getDatabase,
+                            projects: typeof mj.projects,
+                            tags: typeof mj.tags,
+                            system: typeof mj.system,
+                            getContext: typeof mj.getContext,
+                            help: typeof mj.help,
+                            ctxExact: context.snake_key,
+                            ctxCamel: typeof context.snakeKey,
+                            ctxEntries: typeof context.entries,
+                            ctxGetContext: typeof context.getContext,
+                            mjCtxExact: mj.context.snake_key,
+                            mjCtxEntries: typeof mj.context.entries,
+                        };
+                    `,
+                },
+                db,
+                undefined,
+                undefined,
+                { codemodeEnabled: true, agentHealing: false, runtime: new ServerRuntime(), projectRegistry: p38Reg }
+            )
+        )) as { success?: boolean; result?: Record<string, unknown> }
+        expect(strictRes.success).toBe(true)
+        expect(strictRes.result).toEqual({
+            getDatabase: 'undefined',
+            projects: 'undefined',
+            tags: 'undefined',
+            system: 'undefined',
+            getContext: 'undefined',
+            help: 'function',
+            ctxExact: 'present',
+            ctxCamel: 'undefined',
+            ctxEntries: 'undefined',
+            ctxGetContext: 'undefined',
+            mjCtxExact: 'present',
+            mjCtxEntries: 'undefined',
+        })
+    })
 })

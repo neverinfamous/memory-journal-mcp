@@ -12,6 +12,7 @@ import { DEFAULT_SECURITY_CONFIG } from '../types.js'
 import { hasUnbalancedClosingDelimiter, stripCommentsAndStrings } from '../security-stripper.js'
 import { parseStringContextPayload } from '../shared-context-parsers.js'
 import { runWithNestedRpcOverrides, type ScopedRpcOverrides } from './nested-exec-runner.js'
+import type { ExecutionLifecycleState } from './sandbox-globals.js'
 import { getOrCompileVmScript } from './script-and-metadata-cache.js'
 import {
     dispatchSynthesizedNestedEntry,
@@ -35,6 +36,7 @@ import {
     isProjectStringValue,
     parseProjectNumberCandidate,
     readNarrowedWorkspace,
+    resolveNestedBooleanFlag,
     uniqueWorkspaceForProjectNum,
     validateNestedExecScope,
 } from './nested-exec-validation.js'
@@ -73,6 +75,7 @@ export interface SandboxExecutorOptions {
     projectRegistryRaw: unknown
     runIsolatedNestedCode: RunIsolatedNestedFn
     activeTimers?: Set<NodeJS.Timeout>
+    executionLifecycle?: ExecutionLifecycleState
     healingEnabled?: boolean | undefined
     nestedDepth?: number
 }
@@ -321,7 +324,15 @@ interface ExecuteValidatedNestedParams {
     vmContextRef: { current?: vm.Context }
     runIsolatedNestedCode: RunIsolatedNestedFn
     activeTimers: Set<NodeJS.Timeout> | undefined
+    executionLifecycle: ExecutionLifecycleState | undefined
     healingEnabled: boolean | undefined
+}
+
+function assertLifecycleActive(lifecycle?: ExecutionLifecycleState): void {
+    if (lifecycle?.ended === true) {
+        lifecycle.postCloseActivity = true
+        throw new Error('Sandbox execution has already ended')
+    }
 }
 
 const fastPathDepthStorage = new AsyncLocalStorage<number>()
@@ -346,26 +357,6 @@ function buildFastPathRpcOverrides(
         ...(isolation?.autoVersion !== undefined ? { autoVersion: isolation.autoVersion } : {}),
     }
     return Object.keys(raw).length > 0 ? raw : undefined
-}
-
-function resolveNestedBooleanFlag(
-    argRec: Record<string, unknown> | undefined,
-    normalizedName: string,
-    conflictError: string
-): { value: boolean } | { error: string } {
-    if (argRec === undefined) return { value: false }
-    const vals: boolean[] = []
-    for (const [k, v] of Object.entries(argRec)) {
-        if (k.replace(/_/g, '').toLowerCase() !== normalizedName || v === undefined) continue
-        if (typeof v !== 'boolean') {
-            return { error: `Invalid value for '${k}': must be a boolean.` }
-        }
-        vals.push(v)
-    }
-    if (vals.length > 1 && vals.some((v) => v !== vals[0])) {
-        return { error: conflictError }
-    }
-    return { value: vals[0] === true }
 }
 
 async function runValidatedNestedCall(p: ExecuteValidatedNestedParams): Promise<unknown> {
@@ -397,6 +388,7 @@ async function runValidatedNestedCall(p: ExecuteValidatedNestedParams): Promise<
     const fastPathRpcOverrides = buildFastPathRpcOverrides(
         p, narrowed, effectiveReadonly, effectiveDryRun, effectiveUseTestDb, isolation
     )
+    assertLifecycleActive(p.executionLifecycle)
     const shortcutTimeoutMs = isolation?.timeoutMs ?? p.timeoutMs
     const shortcutMaxResult = isolation?.maxResultSize ?? p.maxResultSize
     const shortcut = await runWithNestedRpcOverrides(fastPathRpcOverrides, () =>
@@ -412,6 +404,7 @@ async function runValidatedNestedCall(p: ExecuteValidatedNestedParams): Promise<
             p.activeTimers
         )
     )
+    assertLifecycleActive(p.executionLifecycle)
     if (shortcut.handled) return enforceNestedResultLimit(shortcut.value, shortcutMaxResult)
 
     const compiled = validateAndWrapNestedCode(shortcut.codeToExec, shortcut.isQueryOnlyArg)
@@ -432,11 +425,21 @@ async function runValidatedNestedCall(p: ExecuteValidatedNestedParams): Promise<
             compiled.wrapped, effectiveReadonly, effectiveDryRun, effectiveUseTestDb, escalatedOverrides
         )
     }
+    return runFastPathNestedVm(p, compiled.wrapped, currentVmCtx, fastPathRpcOverrides)
+}
+
+async function runFastPathNestedVm(
+    p: ExecuteValidatedNestedParams,
+    wrapped: string,
+    currentVmCtx: vm.Context,
+    fastPathRpcOverrides: ScopedRpcOverrides | undefined
+): Promise<unknown> {
+    assertLifecycleActive(p.executionLifecycle)
     const rawResult: unknown = await runWithNestedRpcOverrides(fastPathRpcOverrides, () =>
         fastPathDepthStorage.run(p.currentDepth + 1, () =>
             raceWithSandboxTimeout<unknown>(
                 Promise.resolve(
-                    getOrCompileVmScript(compiled.wrapped).runInContext(currentVmCtx, { timeout: p.timeoutMs })
+                    getOrCompileVmScript(wrapped).runInContext(currentVmCtx, { timeout: p.timeoutMs })
                 ),
                 p.timeoutMs,
                 p.activeTimers
@@ -454,7 +457,7 @@ export function createSandboxExecutor(options: SandboxExecutorOptions): (...args
     const {
         shimMj, vmContextRef, timeoutMs, maxResultSize, readonlyMode, dryRunMode, useTestDbMode,
         pinnedWorkspaceRaw, pinnedProjectRaw, projectRegistryRaw, runIsolatedNestedCode, activeTimers,
-        healingEnabled, nestedDepth,
+        executionLifecycle, healingEnabled, nestedDepth,
     } = options
     const baseDepth = nestedDepth ?? 0
     const pinnedWorkspace =
@@ -467,6 +470,7 @@ export function createSandboxExecutor(options: SandboxExecutorOptions): (...args
             : undefined
 
     return async (...rawArgs: unknown[]): Promise<unknown> => {
+        assertLifecycleActive(executionLifecycle)
         const currentDepth = Math.max(fastPathDepthStorage.getStore() ?? 0, baseDepth)
         if (currentDepth >= MAX_NESTED_FASTPATH_DEPTH) {
             throw new Error(
@@ -479,7 +483,7 @@ export function createSandboxExecutor(options: SandboxExecutorOptions): (...args
             arg: snap.arg, argRec: snap.argRec, rawNestedCode: readExecutableCode(snap.arg),
             currentDepth, timeoutMs, maxResultSize, readonlyMode, dryRunMode, useTestDbMode,
             pinnedWorkspace, pinnedProjectNumber, projectRegistryRaw, shimMj, vmContextRef,
-            runIsolatedNestedCode, activeTimers, healingEnabled,
+            runIsolatedNestedCode, activeTimers, executionLifecycle, healingEnabled,
         })
     }
 }
