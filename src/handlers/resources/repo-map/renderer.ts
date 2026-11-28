@@ -15,6 +15,18 @@ import type {
 } from './types.js'
 
 const HEADER_SAFE_RE = /[\r\n\u2028\u2029\p{Cc}]+/gu
+const PREFERRED_DRILL_DIRS = new Set(['src', 'app', 'apps', 'packages', 'lib', 'workers'])
+
+function selectDrillTarget(nodes: readonly RepoMapNode[], relSubpath: string): string {
+    const dirs = nodes.filter((node) => node.isDirectory)
+    const preferred = dirs.find((node) => PREFERRED_DRILL_DIRS.has(node.name.toLowerCase()))
+    if (preferred !== undefined) return preferred.relPath
+    const nonHidden = dirs.find((node) => !node.name.startsWith('.'))
+    if (nonHidden !== undefined) return nonHidden.relPath
+    const firstDir = dirs[0]
+    if (firstDir !== undefined) return firstDir.relPath
+    return relSubpath || 'src'
+}
 
 function sanitizeInlineFragment(raw: string, maxLen = 80): string {
     return raw.replace(HEADER_SAFE_RE, ' ').replace(/\s+/g, ' ').trim().slice(0, maxLen)
@@ -54,7 +66,6 @@ interface TreeRenderState {
     lines: string[]
     renderedRows: number
     omittedRows: number
-    firstDrillDir: string | null
 }
 
 function renderNodes(
@@ -78,9 +89,6 @@ function renderNodes(
         const comment = node.label !== null ? `  # ${node.label}` : ''
         state.lines.push(`${prefix}${connector}${displayName}${meta}${comment}`)
         state.renderedRows += 1
-        if (node.isDirectory && state.firstDrillDir === null) {
-            state.firstDrillDir = node.relPath
-        }
         if (node.children.length > 0) {
             const childPrefix = `${prefix}${isLast ? '    ' : '│   '}`
             renderNodes(node.children, childPrefix, input, state)
@@ -117,7 +125,6 @@ export function renderRepoMapMarkdown(input: RepoMapRenderInput): string {
         lines: [],
         renderedRows: 0,
         omittedRows: 0,
-        firstDrillDir: null,
     }
     renderNodes(input.scan.nodes, '', input, state)
 
@@ -166,7 +173,7 @@ export function renderRepoMapMarkdown(input: RepoMapRenderInput): string {
         out.push('', markUntrustedContent(state.lines.join('\n')))
     }
 
-    const drillTarget = state.firstDrillDir ?? (input.scan.relSubpath || 'src')
+    const drillTarget = selectDrillTarget(input.scan.nodes, input.scan.relSubpath)
     const safeDrillTarget = encodeURIComponent(drillTarget).replace(/%2F/g, '/')
     out.push(
         '',

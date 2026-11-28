@@ -194,6 +194,7 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             { ...briefingConfig, defaultWorkspaceId: 'demo-repo' }
         )
         expect(String(aliasRes.data)).toContain('# Repo Map · demo-repo · root')
+        expect(String(aliasRes.data)).toContain('Drill down: `memory://repo-map/demo-repo?path=src&depth=2`')
     })
 
     it('rejects wildcard, forbidden keys, invalid query params, and path traversal fail-closed', async () => {
