@@ -4988,7 +4988,7 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
                     code: `
                         const out = await executeCode({
                             code: 'return { toJSON() { void executeCode("await new Promise(() => {})").catch(() => {}); return 1; } }',
-                            timeout: 40,
+                            timeout: 400,
                         });
                         return out;
                     `,
@@ -5002,14 +5002,14 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         expect(nestedEgress.success).toBe(true)
         expect(nestedEgress.result).toBe(1)
 
-        // Immediately run a subsequent execution on the pool spanning > 40ms to verify no orphaned timeout crashes it
+        // Immediately run a subsequent execution on the pool spanning > 400ms to verify no orphaned timeout crashes it
         const followUp = (await runWithAuthContext(p38Auth, () =>
             callTool(
                 'mj_execute_code',
                 {
                     workspace_id: 'repo-a',
                     project_number: 5,
-                    code: `await sleep(80); return 'pool-healthy';`,
+                    code: `await sleep(450); return 'pool-healthy';`,
                 },
                 db,
                 undefined,

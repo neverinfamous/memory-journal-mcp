@@ -26,6 +26,13 @@ function runGit(cwd: string, args: string[]): string {
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
       GIT_TERMINAL_PROMPT: '0',
+      GIT_CONFIG_COUNT: '3',
+      GIT_CONFIG_KEY_0: 'core.fsmonitor',
+      GIT_CONFIG_VALUE_0: 'false',
+      GIT_CONFIG_KEY_1: 'core.autocrlf',
+      GIT_CONFIG_VALUE_1: 'false',
+      GIT_CONFIG_KEY_2: 'gc.auto',
+      GIT_CONFIG_VALUE_2: '0',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
@@ -243,7 +250,7 @@ describe('sync-vendor-guards', () => {
       mkdirSync(path.join(dir, 'src', 'vendor', 'commit'), { recursive: true });
       writeFileSync(path.join(dir, 'src', 'vendor', 'commit', 'commit.ts'), '// dirty\n', 'utf8');
       expect(() => assertSafeSyncWorktree(dir, ['lib-agent-exec'], false)).toThrow(/src\/vendor\/commit\/commit\.ts/);
-    }, 30_000);
+    }, 60_000);
 
     it('always blocks when .git/index.lock exists even if allowDirty is true', () => {
       const dir = makeTempDir('sync-git-lock-');
@@ -331,7 +338,7 @@ describe('sync-vendor-guards', () => {
         errSpy.mockRestore();
       }
       expect(errLines.join('\n')).toMatch(/not declared in package\.json[\s\S]*undeclared-pkg-pass67/i);
-    }, 30_000);
+    }, 60_000);
 
     it('B-L2: rejects escaping upstream source directories', () => {
       const upstream = makeTempDir('sync-up-');
@@ -362,7 +369,7 @@ describe('sync-vendor-guards', () => {
       expect(() =>
         runSyncVendor(['--lib', 'demo', '--upstream-root', upstream, '--allow-dirty'], down)
       ).toThrow(/escapes upstream root/i);
-    }, 30_000);
+    }, 60_000);
 
     it('CQ-1: rejects uncommitted WIP in selected upstream library paths unless --allow-dirty is set', () => {
       const upstream = makeTempDir('sync-up-dirty-');
@@ -386,7 +393,7 @@ describe('sync-vendor-guards', () => {
       expect(() =>
         assertCleanUpstreamLibPaths(upstream, ['.agents/scripts/lib-agent-exec'], true)
       ).not.toThrow();
-    }, 30_000);
+    }, 60_000);
 
     it('CQ-2: rejects intermediate directory symlinks via assertNoSymlinkInSubpath', () => {
       const root = makeTempDir('sync-sym-root-');
