@@ -2,7 +2,7 @@ import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { extractAuditScopeFromUri } from '../../../src/audit/audit-query-helpers.js'
 import { DatabaseAdapter } from '../../../src/database/sqlite-adapter/index.js'
@@ -15,6 +15,7 @@ import {
 } from '../../../src/handlers/resources/repo-map/index.js'
 import { isSecretFileName } from '../../../src/handlers/resources/repo-map/scanner.js'
 import type { BriefingConfig } from '../../../src/handlers/resources/shared.js'
+import { ServerRuntime } from '../../../src/utils/maintenance-lock.js'
 
 describe('memory://repo-map & memory://repo-map/{+repo}', () => {
     let tmpRoot: string
@@ -253,6 +254,72 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             briefingConfig
         )
         expect(String(remoteOnly.data)).toContain('no local path')
+    })
+
+    it('never falls back to the server process cwd over HTTP/stateless transports but keeps it for stdio', async () => {
+        const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(repoDir)
+        try {
+            const httpRuntime = new ServerRuntime()
+            httpRuntime.networkTransport = true
+            for (const uri of [
+                'memory://repo-map',
+                'memory://repo-map/default',
+                'memory://repo-map/demo-repo-unregistered',
+            ]) {
+                const res = await readResource(
+                    uri,
+                    db,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    { defaultWorkspaceId: 'demo-repo-unregistered' },
+                    httpRuntime
+                )
+                const md = String(res.data)
+                expect(md).toMatch(/no local path|unresolved/)
+                expect(md).not.toContain('AGENT_README.md')
+                expect(md).not.toContain('package.json')
+            }
+
+            const stdioRes = await readResource(
+                'memory://repo-map/default?depth=1&include_git=false',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                {},
+                new ServerRuntime()
+            )
+            expect(String(stdioRes.data)).toContain('package.json')
+        } finally {
+            cwdSpy.mockRestore()
+        }
+    })
+
+    it('excludes credential directories and extra secret names from the tree', async () => {
+        fs.mkdirSync(path.join(repoDir, '.ssh'), { recursive: true })
+        fs.writeFileSync(path.join(repoDir, '.ssh', 'known_hosts'), 'host\n', 'utf8')
+        fs.writeFileSync(path.join(repoDir, '.git-credentials'), 'https://u:p@h\n', 'utf8')
+        fs.writeFileSync(path.join(repoDir, 'prod.tfvars'), 'x=1\n', 'utf8')
+        for (const name of ['.git-credentials', '.pgpass', 'terraform.tfstate', 'prod.tfvars']) {
+            expect(isSecretFileName(name)).toBe(true)
+        }
+        const res = await readResource(
+            'memory://repo-map/demo-repo?depth=2&include_git=false',
+            db,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            briefingConfig
+        )
+        const md = String(res.data)
+        expect(md).not.toContain('.ssh')
+        expect(md).not.toContain('known_hosts')
+        expect(md).not.toContain('.git-credentials')
+        expect(md).not.toContain('prod.tfvars')
     })
 
     it('parses single-pass git recency output and bubbles newest dates to parent directories', () => {

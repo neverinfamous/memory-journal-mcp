@@ -156,13 +156,13 @@ memory-journal-mcp/
 ├── src/                                     # Memory Journal MCP Server TypeScript source
 │   ├── audit/ (9 files)                     # AuditInterceptor and JSONL audit log writers
 │   ├── auth/ (15 files)                     # OAuth 2.1, JWKS, and scope validation middleware
-│   ├── cli/ (34 files)                      # CLI option parsing, config loading, and admin subcommands
+│   ├── cli/ (35 files)                      # CLI option parsing, config loading, and admin subcommands
 │   ├── codemode/ (81 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges
 │   ├── constants/ (32 files)                # Markdown SSoT and generated server instruction modules
 │   ├── database/ (94 files)                 # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
 │   ├── filtering/ (3 files)                 # Dynamic tool-group filter parser and presets
 │   ├── github/ (18 files)                   # GitHub Issues, PRs, Actions, and Projects v2 client
-│   ├── handlers/ (241 files)                # MCP tools, resources, prompts, schemas, and healers
+│   ├── handlers/ (242 files)                # MCP tools, resources, prompts, schemas, and healers
 │   ├── markdown/ (14 files)                 # Markdown journal export/import formatters
 │   ├── observability/ (8 files)             # OpenTelemetry metrics, server (:9465), and trace helpers
 │   ├── server/ (26 files)                   # MCP server factory, briefing, and capability wiring

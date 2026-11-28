@@ -119,6 +119,12 @@ export class ServerRuntime {
     public teamDefaultRole: 'admin' | 'member' | 'viewer' | 'denied' = 'denied'
     public pendingVectorInit: Promise<void> | null = null
     public disposeVectorManagers: ((timeoutMs?: number) => Promise<void>) | null = null
+    /**
+     * [BOUNDARY] `true` when serving remote clients (`--transport http` or `--stateless`). Resource
+     * handlers must not expose the server process's working directory (`process.cwd()`) to remote
+     * callers; only registry-configured `path` entries are scanned in this mode.
+     */
+    public networkTransport = false
 }
 
 // Legacy Fallbacks removed. Consumers MUST provide a valid ServerRuntime to use MaintenanceManager logic.

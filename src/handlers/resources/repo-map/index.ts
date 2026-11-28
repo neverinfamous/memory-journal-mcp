@@ -175,6 +175,15 @@ interface ResolvedRepoTarget {
     unresolvedRepo?: string | undefined
 }
 
+/**
+ * [BOUNDARY] Local-cwd fallback for stdio servers only. Over HTTP/stateless transports the server's
+ * working directory belongs to the host, not the caller, so no path is returned (callers then see
+ * the "no local path" guidance and must configure a registry `path`).
+ */
+function localCwdPath(context: ResourceContext): { repoPath?: string | undefined } {
+    return context.runtime?.networkTransport === true ? {} : { repoPath: process.cwd() }
+}
+
 function resolveRepoMapTarget(
     context: ResourceContext,
     repo: string | undefined
@@ -193,7 +202,7 @@ function resolveRepoMapTarget(
                 ...(entry?.path !== undefined ? { repoPath: entry.path } : {}),
             }
         }
-        return { workspaceId: ws, repoPath: process.cwd() }
+        return { workspaceId: ws, ...localCwdPath(context) }
     }
 
     const trimmed = repo.trim()
@@ -222,7 +231,7 @@ function resolveRepoMapTarget(
     }
 
     if (trimmed.toLowerCase() === 'default') {
-        return { workspaceId: 'default', repoPath: process.cwd() }
+        return { workspaceId: 'default', ...localCwdPath(context) }
     }
 
     const configuredDefaultWs = context.briefingConfig?.defaultWorkspaceId?.trim()
@@ -231,11 +240,15 @@ function resolveRepoMapTarget(
         !isForbiddenProjectKey(configuredDefaultWs) &&
         sameWorkspaceScope(configuredDefaultWs, trimmed, registry)
     ) {
-        return { workspaceId: configuredDefaultWs, repoPath: process.cwd() }
+        return { workspaceId: configuredDefaultWs, ...localCwdPath(context) }
     }
 
-    if (!hasRegistry && path.basename(process.cwd()).toLowerCase() === trimmed.toLowerCase()) {
-        return { workspaceId: trimmed, repoPath: process.cwd() }
+    if (
+        context.runtime?.networkTransport !== true &&
+        !hasRegistry &&
+        path.basename(process.cwd()).toLowerCase() === trimmed.toLowerCase()
+    ) {
+        return { workspaceId: trimmed, ...localCwdPath(context) }
     }
 
     return { workspaceId: trimmed, unresolvedRepo: trimmed }

@@ -309,6 +309,7 @@ async function setupCoreDatabasesAndAudit(options: ServerOptions, runtime: Serve
 export async function initializeDependencies(options: ServerOptions): Promise<ServerContext> {
     const runtime = new ServerRuntime()
     runtime.teamDefaultRole = options.teamDefaultRole ?? 'denied'
+    runtime.networkTransport = options.transport === 'http' || options.statelessHttp === true
     let primaryDb: IDatabaseAdapter | undefined
     let testDb: IDatabaseAdapter | undefined
     let primaryTeamDb: IDatabaseAdapter | undefined
