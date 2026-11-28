@@ -31,8 +31,11 @@ test.describe('E2E MCP Subscriptions', () => {
     })
 
     test.afterAll(async () => {
-        await client.close()
-        stopServer(PORT)
+        try {
+            if (client) await client.close()
+        } finally {
+            await stopServer(PORT)
+        }
     })
 
     test.beforeEach(() => {

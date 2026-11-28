@@ -14,10 +14,13 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import type { TestInfo } from '@playwright/test'
 import { expect } from '@playwright/test'
-import { ChildProcess, spawn } from 'node:child_process'
+import { ChildProcess, execFile, execFileSync, spawn } from 'node:child_process'
 import { createWriteStream, mkdirSync, type WriteStream } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
+
+const execFileAsync = promisify(execFile)
 
 export const DEFAULT_PORT = 3105
 
@@ -231,6 +234,86 @@ interface ManagedServer {
 
 const managedServers = new Map<number, ManagedServer>()
 
+function killProcessTreeSync(proc: ChildProcess): void {
+    if (proc.exitCode !== null) return
+    try {
+        proc.kill('SIGKILL')
+    } catch {
+        // Process already exited
+    }
+    if (process.platform === 'win32' && proc.pid !== undefined) {
+        try {
+            execFileSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], {
+                stdio: 'ignore',
+                windowsHide: true,
+                timeout: 5000,
+            })
+        } catch {
+            // Process already exited
+        }
+    }
+}
+
+async function terminateChildProcess(proc: ChildProcess, gracefulMs = 3000): Promise<void> {
+    if (proc.exitCode !== null) return
+
+    const exitPromise = new Promise<boolean>((resolve) => {
+        proc.once('exit', () => resolve(true))
+    })
+
+    try {
+        proc.kill('SIGTERM')
+    } catch {
+        return
+    }
+
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const exited = await Promise.race([
+        exitPromise,
+        new Promise<boolean>((resolve) => {
+            timer = setTimeout(() => resolve(false), gracefulMs)
+            timer.unref()
+        }),
+    ])
+    if (timer !== undefined) clearTimeout(timer)
+
+    if (!exited && proc.exitCode === null) {
+        try {
+            proc.kill('SIGKILL')
+        } catch {
+            // Already exited
+        }
+        if (process.platform === 'win32' && proc.pid !== undefined) {
+            try {
+                await execFileAsync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], {
+                    windowsHide: true,
+                    timeout: 5000,
+                })
+            } catch {
+                // Already exited
+            }
+        }
+        let killTimer: ReturnType<typeof setTimeout> | undefined
+        await Promise.race([
+            exitPromise,
+            new Promise<void>((resolve) => {
+                killTimer = setTimeout(resolve, 2000)
+                killTimer.unref()
+            }),
+        ])
+        if (killTimer !== undefined) clearTimeout(killTimer)
+    }
+}
+
+// [INVARIANT] Safety net: if a Playwright worker exits abruptly, terminate any still-tracked child servers.
+process.once('exit', () => {
+    for (const server of managedServers.values()) {
+        killProcessTreeSync(server.process)
+        server.logStream?.end()
+    }
+    managedServers.clear()
+})
+
 /**
  * Start an MCP server as a child process with custom CLI args.
  * Waits for /health to become reachable before returning.
@@ -245,6 +328,10 @@ export async function startServer(
     dbSuffix?: string,
     options?: { cwd?: string; env?: Record<string, string | undefined> }
 ): Promise<void> {
+    if (managedServers.has(port)) {
+        await stopServer(port)
+    }
+
     const e2eOutputDir = join(process.cwd(), '.test-output', 'e2e')
     mkdirSync(e2eOutputDir, { recursive: true })
     const suffix = dbSuffix ? `${dbSuffix}-${port}` : String(port)
@@ -306,20 +393,28 @@ export async function startServer(
         await delay(50)
     }
 
-    serverProcess.kill()
-    logStream.end()
-    managedServers.delete(port)
+    await stopServer(port)
     throw new Error(`Server on port ${port} did not start within timeout`)
 }
 
 /**
- * Stop a managed server by port number.
+ * Stop a managed server by port number and wait for its process tree to exit.
  */
-export function stopServer(port: number): void {
+export async function stopServer(port: number): Promise<void> {
     const server = managedServers.get(port)
-    if (server) {
-        server.process.kill('SIGTERM')
+    if (!server) return
+    managedServers.delete(port)
+    try {
+        await terminateChildProcess(server.process)
+    } finally {
         server.logStream?.end()
-        managedServers.delete(port)
     }
+}
+
+/**
+ * Stop all managed servers tracked by this worker.
+ */
+export async function stopAllServers(): Promise<void> {
+    const ports = Array.from(managedServers.keys())
+    await Promise.allSettled(ports.map((port) => stopServer(port)))
 }

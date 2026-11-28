@@ -52,10 +52,13 @@ test.describe('Tool Filter Presets', () => {
     })
 
     test.afterAll(async () => {
-        await client.close()
-        stopServer(PRESET_PORT)
-        if (fs.existsSync(tempConfigPath)) {
-            fs.unlinkSync(tempConfigPath)
+        try {
+            if (client) await client.close()
+        } finally {
+            await stopServer(PRESET_PORT)
+            if (fs.existsSync(tempConfigPath)) {
+                fs.unlinkSync(tempConfigPath)
+            }
         }
     })
 

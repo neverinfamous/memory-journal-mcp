@@ -46,9 +46,12 @@ test.describe('Audit Token Summary Accuracy', () => {
     })
 
     test.afterAll(async () => {
-        await client.close()
-        stopServer(port)
-        await cleanupAuditFiles(logPath)
+        try {
+            if (client) await client.close()
+        } finally {
+            await stopServer(port)
+            await cleanupAuditFiles(logPath)
+        }
     })
 
     test('memory://audit summary accurately aggregates tool token estimates', async () => {

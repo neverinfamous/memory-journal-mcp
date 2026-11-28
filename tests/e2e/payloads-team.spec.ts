@@ -31,8 +31,11 @@ test.describe('Payload Contracts: Team Tools (no TEAM_DB_PATH)', () => {
     })
 
     test.afterAll(async () => {
-        await client.close()
-        await stopServer(NO_TEAM_PORT)
+        try {
+            if (client) await client.close()
+        } finally {
+            await stopServer(NO_TEAM_PORT)
+        }
     })
 
     function expectConfigError(payload: Record<string, unknown>): void {

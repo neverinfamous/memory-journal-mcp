@@ -36,7 +36,7 @@ const createWebServerConfig = (workerIndex: number) => {
             }),
         },
         url: `http://localhost:${port}/health`,
-        reuseExistingServer: !process.env.CI,
+        reuseExistingServer: process.env.PW_REUSE_SERVER === 'true',
         timeout: 60000,
         stdout: 'pipe' as const,
         stderr: 'pipe' as const,
@@ -45,6 +45,7 @@ const createWebServerConfig = (workerIndex: number) => {
 
 export default defineConfig({
     testDir: './tests/e2e',
+    globalTeardown: './tests/e2e/global-teardown.ts',
     timeout: 60000,
     outputDir: '.test-output/playwright',
     // [INTENT] Run spec files in parallel across workers while keeping tests within a file

@@ -42,10 +42,13 @@ test.describe('Payload Contracts: GitHub Config Degradation', () => {
     })
 
     test.afterAll(async () => {
-        if (client) {
-            await client.close()
+        try {
+            if (client) {
+                await client.close()
+            }
+        } finally {
+            await stopServer(GITHUB_DEGRADE_PORT)
         }
-        stopServer(GITHUB_DEGRADE_PORT)
     })
 
     test('get_github_issues returns requiresUserInput: true without auto-detect env', async () => {

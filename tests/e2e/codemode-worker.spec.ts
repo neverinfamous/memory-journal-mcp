@@ -25,9 +25,12 @@ test.describe('Code Mode Worker-Thread Execution', () => {
     })
 
     test.afterAll(async () => {
-        if (client) await client.close()
-        stopServer(WORKER_PORT)
-        delete process.env.CODEMODE_WORKER
+        try {
+            if (client) await client.close()
+        } finally {
+            await stopServer(WORKER_PORT)
+            delete process.env.CODEMODE_WORKER
+        }
     })
 
     test('should successfully execute simple expressions in worker sandbox', async () => {

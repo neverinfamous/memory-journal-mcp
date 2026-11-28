@@ -93,8 +93,22 @@ test.describe('Payload Contracts: Team Tools (Happy Path)', () => {
     })
 
     test.afterAll(async () => {
-        await client.close()
-        serverProcess.kill('SIGTERM')
+        try {
+            if (client) await client.close()
+        } finally {
+            if (serverProcess && serverProcess.exitCode === null) {
+                const proc = serverProcess
+                const exitPromise = new Promise<void>((resolve) => {
+                    proc.once('exit', () => resolve())
+                })
+                proc.kill('SIGTERM')
+                await Promise.race([exitPromise, delay(3000)])
+                if (proc.exitCode === null) {
+                    proc.kill('SIGKILL')
+                    await Promise.race([exitPromise, delay(2000)])
+                }
+            }
+        }
     })
 
     // --- Core ---

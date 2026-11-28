@@ -73,8 +73,11 @@ test.describe('Audit Log Rotation Stress', () => {
             const rotatedCount = await countRotatedFiles()
             expect(rotatedCount).toBeLessThanOrEqual(5)
         } finally {
-            if (client) await client.close()
-            stopServer(port)
+            try {
+                if (client) await client.close()
+            } finally {
+                await stopServer(port)
+            }
 
             await rm(logPath, { force: true }).catch(() => {})
             for (let i = 1; i <= 6; i++) {

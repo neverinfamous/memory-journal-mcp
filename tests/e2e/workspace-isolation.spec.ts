@@ -12,8 +12,8 @@ test.describe('Workspace Isolation', () => {
         client = await createClient(WS_PORT)
     })
 
-    test.afterAll(() => {
-        stopServer(WS_PORT)
+    test.afterAll(async () => {
+        await stopServer(WS_PORT)
     })
 
     test('should isolate entries by workspace', async () => {

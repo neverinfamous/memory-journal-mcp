@@ -59,10 +59,13 @@ test.describe('memory://instructions filter gating', () => {
     })
 
     test.afterAll(async () => {
-        await client.close()
-        stopServer(INSTR_PORT)
-        if (fs.existsSync(tempConfigPath)) {
-            fs.unlinkSync(tempConfigPath)
+        try {
+            if (client) await client.close()
+        } finally {
+            await stopServer(INSTR_PORT)
+            if (fs.existsSync(tempConfigPath)) {
+                fs.unlinkSync(tempConfigPath)
+            }
         }
     })
 

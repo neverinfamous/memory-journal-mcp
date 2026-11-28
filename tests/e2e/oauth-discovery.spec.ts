@@ -53,9 +53,12 @@ test.describe('OAuth 2.1 Discovery', () => {
             )
         })
 
-        test.afterAll(() => {
-            stopServer(OAUTH_PORT)
-            if (mockIssuerServer) mockIssuerServer.close()
+        test.afterAll(async () => {
+            try {
+                await stopServer(OAUTH_PORT)
+            } finally {
+                if (mockIssuerServer) mockIssuerServer.close()
+            }
         })
 
         test('/.well-known/oauth-protected-resource should return RFC 9728 metadata', async () => {

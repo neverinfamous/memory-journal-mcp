@@ -84,9 +84,12 @@ test.describe('Audit Log', () => {
         })
 
         test.afterAll(async () => {
-            await client.close()
-            stopServer(port)
-            await cleanupAuditFiles(logPath)
+            try {
+                if (client) await client.close()
+            } finally {
+                await stopServer(port)
+                await cleanupAuditFiles(logPath)
+            }
         })
 
         test('read-scoped tool calls are NOT logged', async () => {
@@ -188,9 +191,12 @@ test.describe('Audit Log', () => {
             expect(typeof entry?.durationMs).toBe('number')
             expect(entry?.args).toBeDefined()
         } finally {
-            if (client) await client.close()
-            stopServer(port)
-            await cleanupAuditFiles(logPath)
+            try {
+                if (client) await client.close()
+            } finally {
+                await stopServer(port)
+                await cleanupAuditFiles(logPath)
+            }
         }
     })
 
@@ -217,9 +223,12 @@ test.describe('Audit Log', () => {
             expect(readEntry?.user == null).toBe(true)
             expect(readEntry?.scopes).toEqual([])
         } finally {
-            if (client) await client.close()
-            stopServer(port)
-            await cleanupAuditFiles(logPath)
+            try {
+                if (client) await client.close()
+            } finally {
+                await stopServer(port)
+                await cleanupAuditFiles(logPath)
+            }
         }
     })
 
@@ -258,9 +267,12 @@ test.describe('Audit Log', () => {
             expect(rawFile).toContain('delete_entry')
             expect(rawFile).toContain('create_entry')
         } finally {
-            if (client) await client.close()
-            stopServer(port)
-            await cleanupAuditFiles(logPath)
+            try {
+                if (client) await client.close()
+            } finally {
+                await stopServer(port)
+                await cleanupAuditFiles(logPath)
+            }
         }
     })
 })

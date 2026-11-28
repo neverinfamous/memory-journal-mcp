@@ -317,8 +317,11 @@ test.describe('Errors: Team', () => {
     })
 
     test.afterAll(async () => {
-        if (client) await client.close()
-        await stopServer(TEAM_EXT_PORT)
+        try {
+            if (client) await client.close()
+        } finally {
+            await stopServer(TEAM_EXT_PORT)
+        }
     })
 
     test('team_get_entry_by_id with nonexistent ID → structured error', async () => {

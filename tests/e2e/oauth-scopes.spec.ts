@@ -131,11 +131,23 @@ test.describe('OAuth 2.1 Scope Enforcement E2E', () => {
     })
 
     test.afterAll(async () => {
-        if (serverProcess) {
-            serverProcess.kill('SIGTERM')
-        }
-        if (jwksServer) {
-            await closeServer(jwksServer)
+        try {
+            if (serverProcess && serverProcess.exitCode === null) {
+                const proc = serverProcess
+                const exitPromise = new Promise<void>((resolve) => {
+                    proc.once('exit', () => resolve())
+                })
+                proc.kill('SIGTERM')
+                await Promise.race([exitPromise, delay(3000)])
+                if (proc.exitCode === null) {
+                    proc.kill('SIGKILL')
+                    await Promise.race([exitPromise, delay(2000)])
+                }
+            }
+        } finally {
+            if (jwksServer) {
+                await closeServer(jwksServer)
+            }
         }
     })
 

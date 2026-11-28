@@ -22,8 +22,8 @@ test.describe('HTTP/SSE Streaming', () => {
         await startServer(STREAM_PORT, [])
     })
 
-    test.afterAll(() => {
-        stopServer(STREAM_PORT)
+    test.afterAll(async () => {
+        await stopServer(STREAM_PORT)
     })
 
     test.describe('Streamable HTTP (GET /mcp)', () => {

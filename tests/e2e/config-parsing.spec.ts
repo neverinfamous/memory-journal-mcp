@@ -27,10 +27,13 @@ test.describe('Configuration File Parsing', () => {
     })
 
     test.afterAll(async () => {
-        await client.close()
-        stopServer(port)
-        if (fs.existsSync(testConfigPath)) {
-            fs.unlinkSync(testConfigPath)
+        try {
+            if (client) await client.close()
+        } finally {
+            await stopServer(port)
+            if (fs.existsSync(testConfigPath)) {
+                fs.unlinkSync(testConfigPath)
+            }
         }
     })
 

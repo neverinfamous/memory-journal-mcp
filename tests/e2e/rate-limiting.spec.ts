@@ -86,8 +86,8 @@ test.describe('Rate Limiting', () => {
             })
         })
 
-        test.afterAll(() => {
-            stopServer(lowLimitPort)
+        test.afterAll(async () => {
+            await stopServer(lowLimitPort)
         })
 
         test('should return 429 after exceeding rate limit', async () => {
