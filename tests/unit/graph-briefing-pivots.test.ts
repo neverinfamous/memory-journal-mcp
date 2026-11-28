@@ -776,6 +776,50 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         expect(pivots?.dirtyTouchedDecisions).toEqual([decisionId])
     })
 
+    it('counts only high-signal stale anchors: excludes commit-narrative/low-signal entries, orders decisions first, and isolates workspaces', async () => {
+        const staleAnchor = (id: number, ws = 'test-ws'): void => {
+            const anchor = db.getAnchorsByEntryId(id, ws)[0]
+            expect(anchor?.id).toBeDefined()
+            db.updateAnchorStatus(anchor!.id!, 'stale', ws)
+        }
+        const highImpactId = await seedEntry('High impact note', {
+            entry_type: 'technical_note',
+            impact_score: 0.9,
+            anchors: [{ anchor_path: 'src/a.ts', anchor_type: 'file' }],
+        })
+        const decisionId = await seedEntry('Older decision', {
+            entry_type: 'project_decision',
+            anchors: [{ anchor_path: 'src/b.ts', anchor_type: 'file' }],
+        })
+        const narrativeId = await seedEntry('Commit narrative', {
+            entry_type: 'technical_note',
+            impact_score: 0.9,
+            tags: ['Commit-Narrative'],
+            anchors: [{ anchor_path: 'src/c.ts', anchor_type: 'file' }],
+        })
+        const lowSignalId = await seedEntry('Low signal note', {
+            entry_type: 'technical_note',
+            impact_score: 0.1,
+            anchors: [{ anchor_path: 'src/d.ts', anchor_type: 'file' }],
+        })
+        const foreignId = db.createEntry({
+            content: 'Foreign decision',
+            workspaceId: 'other-ws',
+            entryType: 'project_decision',
+            anchors: [{ anchorPath: 'src/e.ts', anchorType: 'file' }],
+        }).id
+        for (const id of [highImpactId, decisionId, narrativeId, lowSignalId]) staleAnchor(id)
+        staleAnchor(foreignId, 'other-ws')
+
+        const pivots = buildGraphPivots({ db } as never, 'test-ws', [], [], undefined, [])
+        // Decision sorts first despite the lower id than the later high-impact note.
+        expect(highImpactId).toBeLessThan(decisionId)
+        expect(pivots?.staleAnchors).toEqual({
+            totalStaleEntries: 2,
+            entryIds: [decisionId, highImpactId],
+        })
+    })
+
     it('enforces zero-SQL on clean dirtyPaths, workspace/soft-delete isolation, Windows path normalization, and end-to-end briefing rendering', async () => {
         // Seed in test-ws: a project_decision, a commit-narrative on the same file, and an open blocker
         const decisionId = await seedEntry('Auth boundary decision', {

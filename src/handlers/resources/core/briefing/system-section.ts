@@ -28,7 +28,7 @@ import {
     formatBriefingLocalTime,
     parseGitCommitLines,
     readCodeMapPathAsync,
-    readRepoIndicatorsAsync,
+    readLocalCheckAsync,
     resolveProjectRoot,
 } from './system-section-helpers.js'
 
@@ -338,8 +338,9 @@ export async function buildBriefingSystemSummary(
         }
     }
     const root = targetRepoPath === null ? null : (targetRepoPath || resolveProjectRoot())
-    const [indicators, gitHistory, testHealth, lastReleaseDaysAgo] = await Promise.all([
-        readRepoIndicatorsAsync(root),
+    const [codeMapPath, localCheck, gitHistory, testHealth, lastReleaseDaysAgo] = await Promise.all([
+        loadCachedCodeMapPathAsync(targetRepoPath),
+        readLocalCheckAsync(root),
         loadCachedGitHistoryAsync(config?.commitCount ?? 3, targetRepoPath),
         loadCachedTestHealthAsync(targetRepoPath),
         loadCachedLastReleaseDaysAgoAsync(targetRepoPath),
@@ -355,11 +356,11 @@ export async function buildBriefingSystemSummary(
         filterSummary,
         isReadonly,
         ioRootCount,
-        hasCodeMap: indicators.hasCodeMap,
-        codeMapPath: indicators.codeMapPath,
+        hasCodeMap: codeMapPath !== null,
+        codeMapPath,
         hasLocalRepo,
         lastReleaseDaysAgo,
-        localCheck: indicators.localCheck,
+        localCheck,
         workspaceId: activeWorkspaceId ?? config?.defaultWorkspaceId,
     }
 }

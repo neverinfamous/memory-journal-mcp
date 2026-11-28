@@ -46,6 +46,13 @@ const IGNORED_DIR_NAMES = new Set([
     '.idea',
     '.vscode',
     'out',
+    '.ssh',
+    '.aws',
+    '.gnupg',
+    '.kube',
+    '.docker',
+    '.azure',
+    '.terraform',
 ])
 
 const SECRET_EXACT_NAMES = new Set([
@@ -58,6 +65,10 @@ const SECRET_EXACT_NAMES = new Set([
     '.npmrc',
     '.netrc',
     '.pypirc',
+    '.git-credentials',
+    '.pgpass',
+    'terraform.tfstate',
+    'terraform.tfstate.backup',
     'id_rsa',
     'id_ed25519',
     'id_ecdsa',
@@ -65,7 +76,7 @@ const SECRET_EXACT_NAMES = new Set([
 ])
 
 const SAFE_ENV_TEMPLATE_RE = /^\.(?:env|dev\.vars)\.(?:example|sample|template)$/i
-const SECRET_EXT_RE = /\.(?:pem|key|p12|pfx|jks|keystore)$/i
+const SECRET_EXT_RE = /\.(?:pem|key|p12|pfx|jks|keystore|tfvars)$/i
 const SECRET_KEY_PREFIX_RE = /^(?:id_rsa|id_ed25519|id_ecdsa|id_dsa)\./i
 const CONTROL_CHAR_RE = /\p{Cc}/u
 const WIN_DRIVE_RE = /^[A-Za-z]:/

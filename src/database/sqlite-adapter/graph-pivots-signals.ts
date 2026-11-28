@@ -23,6 +23,19 @@ export interface StaleAnchorSummary {
 
 const MAX_DIRTY_PATH_LOOKUP = 20
 
+/**
+ * [INVARIANT] Single shared high-signal predicate over alias `m` (`memory_journal`) used by both the
+ * stale-anchor summary and the dirty-path pivot so the two briefing signals cannot drift apart.
+ * Commit-narrative entries are auto-anchored to hot files and flip to `stale` after any later commit,
+ * so they are excluded as noise.
+ */
+const HIGH_SIGNAL_ENTRY_SQL = `(m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR COALESCE(m.impact_score, 0) >= 0.7)`
+const NOT_COMMIT_NARRATIVE_SQL = `NOT EXISTS (
+                    SELECT 1 FROM entry_tags et
+                    CROSS JOIN tags t ON t.id = et.tag_id
+                    WHERE et.entry_id = m.id AND LOWER(t.name) = 'commit-narrative'
+                )`
+
 function scopeOf(workspaceId: string | undefined): { scoped: boolean; id: string } {
     const id = effectiveWorkspace(workspaceId)
     return { scoped: id !== '*', id }
@@ -76,8 +89,9 @@ export function queryOpenBlockers(
 }
 
 /**
- * Count distinct live in-scope entries carrying persisted `status = 'stale'` anchors in a single
- * pass over partial covering index `idx_entry_anchors_stale`.
+ * Count distinct live in-scope high-signal entries (non-`commit-narrative`) carrying persisted
+ * `status = 'stale'` anchors via partial index `idx_entry_anchors_stale`. `project_decision` rows
+ * sort first, with a deterministic `id DESC` tie-breaker.
  */
 export function queryStaleAnchorSummary(
     db: Database,
@@ -92,12 +106,15 @@ export function queryStaleAnchorSummary(
         .prepare<unknown[], { entry_id: number; total_cnt: number }>(
             `SELECT sub.entry_id AS entry_id, COUNT(*) OVER() AS total_cnt
              FROM (
-                 SELECT DISTINCT ea.entry_id AS entry_id
+                 SELECT DISTINCT ea.entry_id AS entry_id,
+                        CASE WHEN m.entry_type = 'project_decision' THEN 0 ELSE 1 END AS prio
                  FROM entry_anchors ea
                  CROSS JOIN memory_journal m ON m.id = ea.entry_id AND m.deleted_at IS NULL${wsClause}
                  WHERE ea.status = 'stale'
+                   AND ${HIGH_SIGNAL_ENTRY_SQL}
+                   AND ${NOT_COMMIT_NARRATIVE_SQL}
              ) sub
-             ORDER BY sub.entry_id DESC
+             ORDER BY sub.prio ASC, sub.entry_id DESC
              LIMIT ?`
         )
         .all(...params)
@@ -150,12 +167,8 @@ export function queryAnchoredEntriesForPaths(
                     CASE WHEN m.entry_type = 'project_decision' THEN 0 ELSE 1 END AS prio
              FROM matched_entries me
              CROSS JOIN memory_journal m ON m.id = me.entry_id AND m.deleted_at IS NULL${wsClause}
-             WHERE (m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR COALESCE(m.impact_score, 0) >= 0.7)
-               AND NOT EXISTS (
-                   SELECT 1 FROM entry_tags et
-                   CROSS JOIN tags t ON t.id = et.tag_id
-                   WHERE et.entry_id = m.id AND LOWER(t.name) = 'commit-narrative'
-               )
+             WHERE ${HIGH_SIGNAL_ENTRY_SQL}
+                AND ${NOT_COMMIT_NARRATIVE_SQL}
              ORDER BY prio ASC, m.id DESC
              LIMIT ?`
         )

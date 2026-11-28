@@ -19,6 +19,7 @@ import { isRecord } from '../../../../utils/type-guards.js'
 import { sliceUntrustedInline } from '../../fencing-helpers.js'
 import { getSanitizedGitEnv } from '../../../tools/git-workdir.js'
 import { clipPreview } from './preview-helpers.js'
+import { CODE_MAP_CANDIDATES } from '../../repo-map/types.js'
 import type { GitHistorySummary } from './system-section.js'
 
 const MAX_COMMIT_SUBJECT_LEN = 120
@@ -170,23 +171,29 @@ export async function fetchGitHistoryFromRepoAsync(
     return parseGitCommitLines(stdout, commitCount)
 }
 
-const BRIEFING_CODE_MAP_CANDIDATES = [
-    'test-server/code-map.md',
-    'docs/code-map.md',
-    'code-map.md',
-] as const
-
 /** Probe standard code-map locations under `root`, returning the first matching relative POSIX path. */
 export async function readCodeMapPathAsync(root: string | null): Promise<string | null> {
     if (root === null) return null
     const checks = await Promise.all(
-        BRIEFING_CODE_MAP_CANDIDATES.map((relPath) =>
+        CODE_MAP_CANDIDATES.map((relPath) =>
             fsPromises
                 .access(path.join(root, ...relPath.split('/')))
                 .then(() => relPath, () => null)
         )
     )
     return checks.find((p): p is NonNullable<typeof p> => p !== null) ?? null
+}
+
+/** Read `.test-output/health-status.json` `ok` flag (null when absent/invalid). */
+export async function readLocalCheckAsync(root: string | null): Promise<boolean | null> {
+    if (root === null) return null
+    return fsPromises
+        .readFile(path.join(root, '.test-output', 'health-status.json'), 'utf-8')
+        .then((content) => {
+            const parsed: unknown = JSON.parse(content)
+            return isRecord(parsed) && typeof parsed['ok'] === 'boolean' ? parsed['ok'] : null
+        })
+        .catch(() => null)
 }
 
 /** Async non-blocking repository indicator probe for briefing system summary. */
@@ -196,14 +203,9 @@ export async function readRepoIndicatorsAsync(root: string | null): Promise<{
     localCheck: boolean | null
 }> {
     if (root === null) return { hasCodeMap: false, codeMapPath: null, localCheck: null }
-    const codeMapPromise = readCodeMapPathAsync(root)
-    const healthPromise = fsPromises
-        .readFile(path.join(root, '.test-output', 'health-status.json'), 'utf-8')
-        .then((content) => {
-            const parsed: unknown = JSON.parse(content)
-            return isRecord(parsed) && typeof parsed['ok'] === 'boolean' ? parsed['ok'] : null
-        })
-        .catch(() => null)
-    const [codeMapPath, localCheck] = await Promise.all([codeMapPromise, healthPromise])
+    const [codeMapPath, localCheck] = await Promise.all([
+        readCodeMapPathAsync(root),
+        readLocalCheckAsync(root),
+    ])
     return { hasCodeMap: codeMapPath !== null, codeMapPath, localCheck }
 }
