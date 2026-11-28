@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Resources
 
-**Scope:** All 54 resources — 37 static resources (including aliases), 17 template resources (happy path + error paths).
+**Scope:** All 57 resources — 36 static resources (including aliases), 21 template resources (happy path + error paths).
 
 **Prerequisites:**
 

@@ -550,7 +550,7 @@ Each file below registers tools with `group` labels. The `index.ts` barrel compo
 
 ## Resources
 
-> **Note**: The server registers 54 total resources (26 static, 19 templates, and 9 backward-compatibility alias endpoints such as `memory://status`, `memory://tools`, `memory://journal/recent`, and `memory://agent-id/{+repo}`), all listed below.
+> **Note**: The server registers 57 total resources (26 static, 21 templates, and 10 backward-compatibility alias endpoints such as `memory://status`, `memory://tools`, `memory://journal/recent`, and `memory://agent-id/{+repo}`), all listed below.
 
 ### Registered Resources
 
