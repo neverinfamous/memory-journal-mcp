@@ -322,11 +322,29 @@ function walkDirectoryLevel(
     return { nodes, fileCount: totalFiles }
 }
 
+/**
+ * [BOUNDARY] Re-verify immediately before walking that `targetDir` is still a real (non-symlink)
+ * directory contained in `canonicalRoot`, narrowing the check-then-use window after
+ * `resolveSafeSubpath` (a directory swapped for a symlink in between is rejected).
+ */
+export function isStillContainedDirectory(canonicalRoot: string, targetDir: string): boolean {
+    try {
+        if (fs.lstatSync(targetDir).isSymbolicLink()) return false
+        return isPathContained(canonicalRoot, fs.realpathSync.native(targetDir))
+    } catch {
+        return false
+    }
+}
+
 export function scanRepositoryTree(
     targetDir: string,
     relSubpath: string,
-    maxDepth: number
+    maxDepth: number,
+    canonicalRoot?: string
 ): { nodes: RepoMapNode[]; totalFiles: number; walkTruncated: boolean } {
+    if (canonicalRoot !== undefined && !isStillContainedDirectory(canonicalRoot, targetDir)) {
+        return { nodes: [], totalFiles: 0, walkTruncated: true }
+    }
     const budget: WalkBudget = { visited: 0, truncated: false }
     const result = walkDirectoryLevel(targetDir, relSubpath, 1, maxDepth, budget)
     return {

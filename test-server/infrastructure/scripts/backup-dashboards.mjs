@@ -10,9 +10,11 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const configDir = join(__dirname, '..', 'config');
 
+// Dashboard IDs default to the maintainer's Datadog org; override with DD_DASHBOARD_ID_OVERVIEW and
+// DD_DASHBOARD_ID_AI to back up your own dashboards.
 const DASHBOARDS = [
-    { id: 'my6-q9k-682', file: 'datadog-dashboard.json' },
-    { id: '79q-b3r-jhu', file: 'datadog-ai-dashboard.json' },
+    { id: process.env.DD_DASHBOARD_ID_OVERVIEW?.trim() || 'my6-q9k-682', file: 'datadog-dashboard.json' },
+    { id: process.env.DD_DASHBOARD_ID_AI?.trim() || '79q-b3r-jhu', file: 'datadog-ai-dashboard.json' },
 ];
 
 const METADATA_KEYS = new Set([

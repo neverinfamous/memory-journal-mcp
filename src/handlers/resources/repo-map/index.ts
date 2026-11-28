@@ -319,7 +319,7 @@ export async function generateRepoMapMarkdown(params: GenerateRepoMapParams): Pr
         const gitPromise = params.options.includeGit
             ? fetchGitRecencyAsync(canonicalRoot)
             : Promise.resolve(null)
-        const tree = scanRepositoryTree(sub.targetDir, sub.relPosix, params.options.depth)
+        const tree = scanRepositoryTree(sub.targetDir, sub.relPosix, params.options.depth, canonicalRoot)
         const { labels: staticLabels, source: staticLabelSource } = parseStaticTreeLabels(canonicalRoot)
         const headerLabelsUsed = hydrateNodeLabels(canonicalRoot, tree.nodes, staticLabels)
         const codeMap = detectCodeMapSummary(canonicalRoot)

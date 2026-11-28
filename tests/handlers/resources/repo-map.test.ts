@@ -13,7 +13,11 @@ import {
     clearRepoMapCache,
     parseRepoMapQueryOptions,
 } from '../../../src/handlers/resources/repo-map/index.js'
-import { isSecretFileName } from '../../../src/handlers/resources/repo-map/scanner.js'
+import {
+    isSecretFileName,
+    isStillContainedDirectory,
+    scanRepositoryTree,
+} from '../../../src/handlers/resources/repo-map/scanner.js'
 import type { BriefingConfig } from '../../../src/handlers/resources/shared.js'
 import { ServerRuntime } from '../../../src/utils/maintenance-lock.js'
 
@@ -295,6 +299,56 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             expect(String(stdioRes.data)).toContain('package.json')
         } finally {
             cwdSpy.mockRestore()
+        }
+    })
+
+    it('keeps the briefing from probing the server cwd over HTTP while stdio keeps its local pointers', async () => {
+        const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(repoDir)
+        try {
+            const httpRuntime = new ServerRuntime()
+            httpRuntime.networkTransport = true
+            const http = await readResource(
+                'memory://briefing',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                {},
+                httpRuntime
+            )
+            expect(JSON.stringify(http.data)).not.toContain('memory://repo-map')
+            expect(JSON.stringify(http.data)).not.toContain('Code map:')
+
+            const stdio = await readResource(
+                'memory://briefing',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                {},
+                new ServerRuntime()
+            )
+            expect(JSON.stringify(stdio.data)).toContain('memory://repo-map')
+        } finally {
+            cwdSpy.mockRestore()
+        }
+    })
+
+    it('rejects a scan target that is swapped for a link outside the repository before walking', () => {
+        const linkPath = path.join(repoDir, 'swapped-link')
+        fs.symlinkSync(outsideDir, linkPath, 'junction')
+        try {
+            expect(isStillContainedDirectory(repoDir, path.join(repoDir, 'src'))).toBe(true)
+            expect(isStillContainedDirectory(repoDir, linkPath)).toBe(false)
+            expect(scanRepositoryTree(linkPath, 'swapped-link', 2, repoDir)).toEqual({
+                nodes: [],
+                totalFiles: 0,
+                walkTruncated: true,
+            })
+        } finally {
+            fs.rmSync(linkPath, { recursive: true, force: true })
         }
     })
 

@@ -89,22 +89,12 @@ export function queryOpenBlockers(
 }
 
 /**
- * Count distinct live in-scope high-signal entries (non-`commit-narrative`) carrying persisted
- * `status = 'stale'` anchors via partial index `idx_entry_anchors_stale`. `project_decision` rows
- * sort first, with a deterministic `id DESC` tie-breaker.
+ * SQL for {@link queryStaleAnchorSummary}; exported so the query-plan test exercises the exact
+ * production statement (index usage must not regress to a table scan).
  */
-export function queryStaleAnchorSummary(
-    db: Database,
-    limit: number,
-    workspaceId?: string
-): StaleAnchorSummary {
-    if (limit <= 0) return { totalStaleEntries: 0, entryIds: [] }
-    const { scoped, id: ws } = scopeOf(workspaceId)
+export function buildStaleAnchorSummarySql(scoped: boolean): string {
     const wsClause = scoped ? ' AND m.workspace_id = ?' : ''
-    const params: unknown[] = [...(scoped ? [ws] : []), limit]
-    const rows = db
-        .prepare<unknown[], { entry_id: number; total_cnt: number }>(
-            `SELECT sub.entry_id AS entry_id, COUNT(*) OVER() AS total_cnt
+    return `SELECT sub.entry_id AS entry_id, COUNT(*) OVER() AS total_cnt
              FROM (
                  SELECT DISTINCT ea.entry_id AS entry_id,
                         CASE WHEN m.entry_type = 'project_decision' THEN 0 ELSE 1 END AS prio
@@ -116,7 +106,23 @@ export function queryStaleAnchorSummary(
              ) sub
              ORDER BY sub.prio ASC, sub.entry_id DESC
              LIMIT ?`
-        )
+}
+
+/**
+ * Count distinct live in-scope high-signal entries (non-`commit-narrative`) carrying persisted
+ * `status = 'stale'` anchors via partial index `idx_entry_anchors_stale`. `project_decision` rows
+ * sort first, with a deterministic `id DESC` tie-breaker.
+ */
+export function queryStaleAnchorSummary(
+    db: Database,
+    limit: number,
+    workspaceId?: string
+): StaleAnchorSummary {
+    if (limit <= 0) return { totalStaleEntries: 0, entryIds: [] }
+    const { scoped, id: ws } = scopeOf(workspaceId)
+    const params: unknown[] = [...(scoped ? [ws] : []), limit]
+    const rows = db
+        .prepare<unknown[], { entry_id: number; total_cnt: number }>(buildStaleAnchorSummarySql(scoped))
         .all(...params)
     if (rows.length === 0) return { totalStaleEntries: 0, entryIds: [] }
     return {

@@ -5,6 +5,7 @@ import { MigrationManager } from '../../src/database/migrations/migration-manage
 import { Migration009AddEntryVersion } from '../../src/database/migrations/009-add-entry-version.js'
 import { Migration010AddAuthorAliases } from '../../src/database/migrations/010-add-author-aliases.js'
 import { Migration011AddWorkspaceId } from '../../src/database/migrations/011-add-workspace-id.js'
+import { buildStaleAnchorSummarySql } from '../../src/database/sqlite-adapter/graph-pivots-signals.js'
 
 describe('Database Migration Framework', () => {
     it('should initialize a fresh database with all migrations applied', () => {
@@ -247,17 +248,17 @@ describe('Database Migration Framework', () => {
             .all() as { detail: string }[]
         expect(blockerPlan.some((p) => p.detail.includes('idx_relationships_blocked_by'))).toBe(true)
 
-        const stalePlan = db
-            .prepare(
-                `EXPLAIN QUERY PLAN
-                 SELECT DISTINCT ea.entry_id
-                 FROM entry_anchors ea
-                 WHERE ea.status = 'stale'
-                 ORDER BY ea.entry_id DESC
-                 LIMIT 3`
-            )
-            .all() as { detail: string }[]
-        expect(stalePlan.some((p) => p.detail.includes('idx_entry_anchors_stale'))).toBe(true)
+        // The production stale-anchor statement (high-signal + commit-narrative exclusion + decisions first)
+        // must drive from idx_entry_anchors_stale and reach memory_journal by primary key, never by scan.
+        for (const scoped of [true, false]) {
+            const stalePlan = db
+                .prepare(`EXPLAIN QUERY PLAN ${buildStaleAnchorSummarySql(scoped)}`)
+                .all(...(scoped ? ['ws', 3] : [3])) as { detail: string }[]
+            const details = stalePlan.map((p) => p.detail)
+            expect(details.some((d) => d.includes('idx_entry_anchors_stale'))).toBe(true)
+            expect(details.some((d) => /SCAN (ea|entry_anchors)(?!.*idx_entry_anchors_stale)/.test(d))).toBe(false)
+            expect(details.some((d) => /SCAN (m|memory_journal)\b/.test(d))).toBe(false)
+        }
 
         db.close()
     })

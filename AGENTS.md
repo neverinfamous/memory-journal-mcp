@@ -18,6 +18,8 @@
 
 ## Domain Invariants (SQLite, Code Mode & Benchmarks)
 
+- **Bundled Skills:** `skills/{memory-journal-mcp,opentelemetry,datadog}/` are served over SEP-2640 and whitelisted explicitly in `package.json` `files` (never a blanket `skills/`). `skills/datadog/**` sub-skills and `LICENSE` are vendored read-only from `adamic` via `sync-memory-journal-skills.ts` (edit only `SKILL.md` and `NOTICE.md` here); every skill must load with zero warnings (`tests/server/bundled-skills.test.ts`) and stay 100% path-neutral.
+
 - **SQLite:** Set `PRAGMA trusted_schema = OFF` on every connection, wrap read-then-write mutations and migrations in `.immediate()` transactions, pair `PRAGMA integrity_check` with `PRAGMA foreign_key_check`, fail closed on `wal_checkpoint(TRUNCATE)` (`busy === 0`), exclude self-loops (`from_entry_id != to_entry_id`), add deterministic `, id DESC` tie-breakers, bucket `IN (...)` binds (`<= 500`, `<= 240`/side on dual `OR ... IN` or `json_each(?)`), and mark multi-ref CTEs `AS MATERIALIZED`.
 - **Code Mode & Dual Schemas:** Place `"use strict";` at line 1 (not solely inside an IIFE), close RPC bridges/timers and latch `ended = true` before egress `toJSON()` or error formatting, snapshot VM objects into bounded null-prototype clones, never put `.default()` on canonical keys in relaxed SDK schemas when handlers promote aliases post-parse, and verify `splitting: false` + `external` parity on `dist/worker-script.js`.
 - **Benchmarks:** Run Vitest benchmarks with `--no-file-parallelism` on realistic seeded data (with runtime `logger.setLevel('error')` + post-seed `ANALYZE`).

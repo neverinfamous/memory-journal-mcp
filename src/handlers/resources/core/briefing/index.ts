@@ -320,8 +320,11 @@ export async function buildBriefingData(
 
     const journalWorkspaceId = activeWorkspaceId || config.defaultWorkspaceId?.trim() || 'default'
     const hasExplicitTarget = targetRepo !== undefined && targetRepo.trim() !== ''
+    // [BOUNDARY] Over HTTP/stateless transports the server's working directory belongs to the host, so
+    // local git/CHANGELOG/code-map/health probes only run for registry-configured repo paths.
     const suppressSystemCwd =
         hasExplicitTarget ||
+        context.runtime?.networkTransport === true ||
         (activeWorkspaceId !== undefined &&
             activeWorkspaceId !== '*' &&
             activeRepoPath === undefined &&
