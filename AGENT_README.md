@@ -152,7 +152,7 @@ memory-journal-mcp/
 │   ├── update-code-map.ts                   # Regenerates test-server/code-map.md from live registries
 │   ├── vendor-doc-neutralizer.ts            # Strips host-local references from synced vendor docs
 │   └── vendor-import-scanner.ts             # Lightweight comment/string-aware ESM module specifier scanner for sync-vendor
-├── skills/ (1 file)                         # Bundled SEP-2640 memory-journal-mcp agent skill
+├── skills/ (66 files)                       # Bundled SEP-2640 agent skills (memory-journal-mcp, datadog, opentelemetry)
 ├── src/                                     # Memory Journal MCP Server TypeScript source
 │   ├── audit/ (9 files)                     # AuditInterceptor and JSONL audit log writers
 │   ├── auth/ (15 files)                     # OAuth 2.1, JWKS, and scope validation middleware

@@ -1,7 +1,10 @@
+import * as fs from 'node:fs'
+import * as path from 'node:path'
 import { describe, it, expect } from 'vitest'
 import { McpServer, InMemoryTransport } from '@modelcontextprotocol/server'
 import { Client } from '@modelcontextprotocol/client'
 import { SkillsClient } from '@modelcontextprotocol/client/ext/skills'
+import { loadSkills } from '@modelcontextprotocol/server/ext/skills/node'
 import {
     resolveBundledSkillsDir,
     loadBundledSkillCatalog,
@@ -84,5 +87,63 @@ describe('Bundled SEP-2640 Skills over MCP', () => {
         )
 
         await Promise.all([client.close(), server.close()])
+    })
+
+    it('bundles memory-journal-mcp, datadog, and opentelemetry skills that all load without warnings', async () => {
+        const dir = resolveBundledSkillsDir()
+        expect(dir).toBeDefined()
+        if (!dir) return
+        const warnings: string[] = []
+        const catalog = await loadSkills(dir, {
+            onWarning: (warning) => warnings.push(`${warning.path}: ${warning.message}`),
+        })
+        expect(warnings).toEqual([])
+        const uris = catalog.entries.map((e) => e.uri)
+        expect(uris).toContain('skill://memory-journal-mcp/SKILL.md')
+        expect(uris).toContain('skill://datadog/SKILL.md')
+        expect(uris).toContain('skill://opentelemetry/SKILL.md')
+        expect(uris).toContain('skill://datadog/dd-pup/SKILL.md')
+        for (const entry of catalog.entries) {
+            expect(entry.frontmatter.description.length).toBeLessThanOrEqual(1024)
+        }
+    })
+
+    it('lists every bundled top-level skill explicitly in package.json files (no blanket skills/)', () => {
+        const dir = resolveBundledSkillsDir()
+        expect(dir).toBeDefined()
+        if (!dir) return
+        const pkg = JSON.parse(
+            fs.readFileSync(path.join(path.dirname(dir), 'package.json'), 'utf8')
+        ) as { files?: string[] }
+        const files = pkg.files ?? []
+        expect(files).not.toContain('skills/')
+        const skillDirs = fs
+            .readdirSync(dir, { withFileTypes: true })
+            .filter((d) => d.isDirectory())
+            .map((d) => d.name)
+        expect(skillDirs.length).toBeGreaterThanOrEqual(3)
+        for (const name of skillDirs) {
+            expect(files).toContain(`skills/${name}/`)
+        }
+    })
+
+    it('keeps every bundled skill file free of machine-local paths and private aliases', () => {
+        const dir = resolveBundledSkillsDir()
+        expect(dir).toBeDefined()
+        if (!dir) return
+        const forbidden = /[A-Za-z]:\\Users\\|\/Users\/(?!me\/)[a-z]|\/home\/[a-z]|\/mnt\/[a-z]\/Users\//i
+        const offenders: string[] = []
+        const walk = (current: string): void => {
+            for (const item of fs.readdirSync(current, { withFileTypes: true })) {
+                const full = path.join(current, item.name)
+                if (item.isDirectory()) {
+                    walk(full)
+                } else if (/\.(md|py|json|ya?ml|txt|csv)$/i.test(item.name)) {
+                    if (forbidden.test(fs.readFileSync(full, 'utf8'))) offenders.push(full)
+                }
+            }
+        }
+        walk(dir)
+        expect(offenders).toEqual([])
     })
 })

@@ -18,7 +18,7 @@ export const CORE_INSTRUCTIONS = `# memory-journal-mcp
 
 ## Help Resources
 
-- **Agent Skill:** The bundled SEP-2640 skill (\`skill://memory-journal-mcp/SKILL.md\`, also loadable as \`memory-journal-mcp\` where skills are supported) provides static workflow and Code Mode contracts.
+- **Agent Skills:** Bundled SEP-2640 skills (\`skill://memory-journal-mcp/SKILL.md\`, \`skill://datadog/SKILL.md\` with \`dd-*\` sub-skills, and \`skill://opentelemetry/SKILL.md\`; also loadable by name where skills are supported) provide static workflow, Code Mode, and observability contracts.
 - **Dynamic Help:** Read \`memory://help\` for the tool group index and static topics (\`gotchas\`, \`templates\`).
 - **Gotchas:** Read \`memory://help/gotchas\` for critical usage patterns, heuristics, and session summary rules.
 - **Templates:** Read \`memory://help/templates\` for required session-summary and entry content templates.

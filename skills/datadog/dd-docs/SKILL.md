@@ -1,0 +1,48 @@
+---
+name: dd-docs
+description: Look up Datadog documentation, limits, and feature availability. Prefer search_datadog_documentation when that MCP tool is available, then one Markdown page from docs.datadoghq.com/llms.txt. For API reference, use pup docs api (v2.x+). Do NOT use for non-Datadog libraries or local codebase documentation.
+metadata:
+  version: "1.1.0"
+  author: datadog-labs
+  repository: https://github.com/datadog-labs/agent-skills
+  tags: datadog,docs,llms.txt,dd-docs
+  alwaysApply: "false"
+---
+
+# Datadog Docs
+
+Use the smallest source that answers the question, then stop. Cite the page URL you used.
+
+1. `search_datadog_documentation` is available → Search.
+2. The question is an API endpoint or request schema, and search did not answer it → API.
+3. Otherwise → Page.
+
+## Search
+
+`search_datadog_documentation` (MCP toolset `documentation`, no extra permission) returns at most 10 source passages with links. It does not write an answer. It supports English, French, Japanese, Korean, and Spanish. 
+
+Call `read_datadog_documentation` with one source URL or document id only when a passage is not enough. It returns long pages in parts; stop at the part that answers.
+
+If the tool is not in your tool list, skip this section. Enabling the toolset is a separate setup task.
+
+## API
+
+On `pup v2.x+` (unavailable in local `pup 1.6.2` — fall back to Search or Page above), Pup reads the live API reference without auth. Commands, smallest first:
+
+```bash
+pup docs api <topic> --operations
+pup docs api <topic>
+```
+
+The operations list is the small result. Fetch `pup docs api <topic> <operation>` only when you need that operation's request schema: the page includes every sample. Skip `pup docs api` with no topic.
+
+## Page
+
+`https://docs.datadoghq.com/llms.txt` is the section index. Open the one section index it links to, then fetch one page by appending `.md`:
+
+```
+https://docs.datadoghq.com/monitors/llms.txt
+https://docs.datadoghq.com/monitors.md
+```
+
+Documentation is served from `docs.datadoghq.com`. Site-specific values, such as API endpoints, are selected on that page.

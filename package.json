@@ -11,6 +11,8 @@
   "files": [
     "dist/",
     "skills/memory-journal-mcp/",
+    "skills/datadog/",
+    "skills/opentelemetry/",
     "LICENSE",
     "README.md"
   ],
