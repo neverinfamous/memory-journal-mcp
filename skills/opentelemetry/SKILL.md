@@ -21,8 +21,8 @@ Production standards for instrumenting applications to achieve high-fidelity obs
   - Database queries
   - GenAI observability (LLM calls, token exchanges, tool invocations)
   - Background task executions
-- **Semantic Conventions**: Use standardized span attributes (for example `http.method`, `http.status_code`, `db.system`). Do not invent custom attribute names when standard ones exist.
-- **GenAI Semantic Conventions**: When tracing LLM interactions, agent orchestration, or Model Context Protocol (MCP) tool calls, use the official `gen_ai.*` conventions (for example `gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.prompt_tokens`) so observability vendors such as Datadog can map and analyze AI token usage and latency.
+- **Semantic Conventions**: Use standardized span attributes (for example `http.request.method`, `http.response.status_code`, `db.system.name`, `db.query.text`). Do not invent custom attribute names when standard ones exist.
+- **GenAI Semantic Conventions**: When tracing LLM interactions, agent orchestration, or Model Context Protocol (MCP) tool calls, use the official `gen_ai.*` conventions (for example `gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`) so observability vendors such as Datadog can map and analyze AI token usage and latency.
 
 ## 2. Span Implementation Guidelines
 
@@ -33,13 +33,14 @@ Production standards for instrumenting applications to achieve high-fidelity obs
 // Example: Creating a Span in Node.js
 tracer.startActiveSpan('database.query', (span) => {
   try {
-    span.setAttribute('db.statement', queryText)
+    span.setAttribute('db.query.text', queryText)
     const result = db.execute(queryText)
     span.setStatus({ code: SpanStatusCode.OK })
     return result
-  } catch (error) {
-    span.recordException(error)
-    span.setStatus({ code: SpanStatusCode.ERROR, message: error.message })
+  } catch (error: unknown) {
+    const err = error instanceof Error ? error : new Error(String(error))
+    span.recordException(err)
+    span.setStatus({ code: SpanStatusCode.ERROR, message: err.message })
     throw error
   } finally {
     span.end()
