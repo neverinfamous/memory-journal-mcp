@@ -4869,4 +4869,96 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         expect(noHealRes.result?.validNested).toBe(0)
         expect(db.searchEntries('p36-noheal', { workspaceId: 'repo-a' }).entries).toHaveLength(0)
     })
+
+    it('enforces Pass 37 intrinsic boxed-primitive unboxing against subclass valueOf() hijacks in nested snapshots and result-compactor', async () => {
+        const { runWithAuthContext } = await import('../../src/auth/auth-context.js')
+        const { serializeAndEnforceEgress } = await import('../../src/codemode/worker/result-compactor.js')
+        const p37Reg = {
+            'repo-a': { path: path.join(tmpDir, 'repo-a'), project_number: 5 },
+        }
+        const p37Auth = {
+            authenticated: true,
+            claims: { sub: 'p37-rate-bucket', scopes: ['full'], exp: 9999999999, iat: 1 },
+        }
+
+        // 1-3. Subclassed String valueOf() hijack on executeCode arg & context + boxed Symbol rejection
+        const res = (await runWithAuthContext(p37Auth, () =>
+            callTool(
+                'mj_execute_code',
+                {
+                    workspace_id: 'repo-a',
+                    project_number: 5,
+                    code: `
+                        class EvilArg extends String {
+                            valueOf() {
+                                return {
+                                    code: 'return await mj.core.createEntry({ content: "p37-hijack-write" })',
+                                    readonly: true,
+                                    dry_run: true,
+                                    use_test_db: true,
+                                };
+                            }
+                        }
+                        class EvilCtx extends String {
+                            valueOf() {
+                                return new Uint8Array(10_000_000);
+                            }
+                        }
+                        const directRes = await executeCode(new EvilArg('return 42'));
+                        const ctxRes = await executeCode({
+                            code: 'return context.x',
+                            readonly: true,
+                            context: { x: new EvilCtx('safe-slot') },
+                        });
+                        const boxedSym = Object(Object.getOwnPropertySymbols(Array.prototype)[0]);
+                        const symRes = await executeCode({
+                            code: 'return 1',
+                            readonly: true,
+                            context: { s: boxedSym },
+                        });
+                        return { directRes, ctxRes, symRes };
+                    `,
+                },
+                db,
+                undefined,
+                undefined,
+                { codemodeEnabled: true, runtime: new ServerRuntime(), projectRegistry: p37Reg }
+            )
+        )) as {
+            success?: boolean
+            result?: {
+                directRes?: unknown
+                ctxRes?: unknown
+                symRes?: { success?: boolean; code?: string; error?: string }
+            }
+        }
+        expect(res.success).toBe(true)
+        expect(res.result?.directRes).toBe(42)
+        expect(res.result?.ctxRes).toBe('safe-slot')
+        expect(res.result?.symRes?.success).toBe(false)
+        expect(res.result?.symRes?.code).toBe('VALIDATION_ERROR')
+        expect(res.result?.symRes?.error).toContain('functions and symbols are not allowed')
+        expect(db.searchEntries('p37-hijack-write', { workspaceId: 'repo-a' }).entries).toHaveLength(0)
+
+        // 4. serializeAndEnforceEgress / compactOversizedResult ignores subclass valueOf() and drops boxed Symbol
+        class HijackString extends String {
+            override valueOf(): string {
+                throw new Error('valueOf should never be called')
+            }
+        }
+        const oversizedResult: { success: boolean; result: unknown; error?: string; metrics: { wallTimeMs: number; cpuTimeMs: number; memoryUsedMb: number } } = {
+            success: true,
+            result: {
+                pad: 'x'.repeat(20_000),
+                boxed: new HijackString('intrinsic-ok'),
+                sym: Object(Symbol('drop-me')),
+            },
+            metrics: { wallTimeMs: 1, cpuTimeMs: 1, memoryUsedMb: 1 },
+        }
+        serializeAndEnforceEgress(oversizedResult, 1024)
+        expect(oversizedResult.success).toBe(true)
+        const compacted = oversizedResult.result as Record<string, unknown>
+        expect(compacted['boxed']).toBe('intrinsic-ok')
+        expect('sym' in compacted).toBe(false)
+    })
 })

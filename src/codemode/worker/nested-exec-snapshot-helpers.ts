@@ -83,6 +83,18 @@ const MAX_SNAPSHOT_DEPTH = 12
 const MAX_SNAPSHOT_NODES = 2_000
 const MAX_SNAPSHOT_BYTES = 128 * 1024
 
+/** Unboxes boxed primitives via intrinsic slot accessors without invoking subclass `valueOf()` overrides. */
+function unboxPrimitiveSafely(
+    val: object
+): { isSymbol: true } | { isSymbol: false; prim: string | number | boolean | bigint } | undefined {
+    if (utilTypes.isStringObject(val)) return { isSymbol: false, prim: String.prototype.valueOf.call(val) }
+    if (utilTypes.isNumberObject(val)) return { isSymbol: false, prim: Number.prototype.valueOf.call(val) }
+    if (utilTypes.isBooleanObject(val)) return { isSymbol: false, prim: Boolean.prototype.valueOf.call(val) }
+    if (utilTypes.isBigIntObject(val)) return { isSymbol: false, prim: BigInt.prototype.valueOf.call(val) }
+    if (utilTypes.isSymbolObject(val)) return { isSymbol: true }
+    return undefined
+}
+
 interface SnapshotBudget {
     remaining: number
     remainingBytes: number
@@ -132,15 +144,20 @@ function guardBinaryOrBoxedSnapshotValue(
         }
         throw new Error('Nested executeCode argument does not support binary buffers')
     }
-    if (utilTypes.isBoxedPrimitive(val)) {
-        const prim = val.valueOf()
-        if (typeof prim === 'string') {
-            budget.remainingBytes -= Buffer.byteLength(prim, 'utf8')
+    const boxed = unboxPrimitiveSafely(val)
+    if (boxed !== undefined) {
+        if (boxed.isSymbol) {
+            throw new Error(
+                'Nested executeCode arguments must be plain data (functions and symbols are not allowed)'
+            )
+        }
+        if (typeof boxed.prim === 'string') {
+            budget.remainingBytes -= Buffer.byteLength(boxed.prim, 'utf8')
             if (budget.remainingBytes < 0) {
                 throw new Error('Nested executeCode argument exceeds snapshot byte limit')
             }
         }
-        return { handled: true, unboxed: prim }
+        return { handled: true, unboxed: boxed.prim }
     }
     return { handled: false }
 }

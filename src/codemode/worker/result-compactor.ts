@@ -122,6 +122,17 @@ function compactOversizedObject(
  * Primitive strings and numbers are deliberately left uncompacted so that raw
  * string contract tests reject properly with structured aggregation guidance.
  */
+function unboxPrimitiveSafely(
+    val: object
+): { isSymbol: true } | { isSymbol: false; prim: string | number | boolean | bigint } | undefined {
+    if (utilTypes.isStringObject(val)) return { isSymbol: false, prim: String.prototype.valueOf.call(val) }
+    if (utilTypes.isNumberObject(val)) return { isSymbol: false, prim: Number.prototype.valueOf.call(val) }
+    if (utilTypes.isBooleanObject(val)) return { isSymbol: false, prim: Boolean.prototype.valueOf.call(val) }
+    if (utilTypes.isBigIntObject(val)) return { isSymbol: false, prim: BigInt.prototype.valueOf.call(val) }
+    if (utilTypes.isSymbolObject(val)) return { isSymbol: true }
+    return undefined
+}
+
 export function compactOversizedResult(
     rawVal: unknown,
     limitBytes: number,
@@ -166,8 +177,10 @@ export function compactOversizedResult(
         if (ArrayBuffer.isView(val) || utilTypes.isAnyArrayBuffer(val)) {
             return `[BinaryData(${String(val.byteLength)} bytes) truncated by Code Mode result size guardrail]`
         }
-        if (utilTypes.isBoxedPrimitive(val)) {
-            const prim = val.valueOf()
+        const boxed = unboxPrimitiveSafely(val)
+        if (boxed !== undefined) {
+            if (boxed.isSymbol) return undefined
+            const prim = boxed.prim
             if (typeof prim === 'string' && prim.length > TRUNCATED_STRING_THRESHOLD_CHARS) {
                 return `${prim.slice(0, TRUNCATED_STRING_PREVIEW_CHARS)}... [truncated by Code Mode result size guardrail]`
             }
