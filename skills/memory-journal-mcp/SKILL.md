@@ -91,5 +91,6 @@ Every manual journal entry (`mj.core.createEntry`) **MUST** populate:
 
 ## 5. Self-Healing Telemetry & Architecture References
 
+- **Bundled Observability Skills:** Read `skill://opentelemetry/SKILL.md` and `skill://datadog/SKILL.md` (or `skills/{opentelemetry,datadog}/`) when configuring OTLP/Prometheus telemetry, structured logs, or Datadog integration.
 - **Dual-Schema Validation & Code Mode Architecture:** See `AGENT_README.md` and `test-server/code-map.md`.
 - **MCP Friction Telemetry:** MCP schema/validation errors are auto-logged server-side (and transport errors by client lifecycle hooks when configured) to `logs/agent-issues.jsonl`; log additional reproducible bugs in `session-summary` `## Unfinished / Blocked`.
