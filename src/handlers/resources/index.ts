@@ -18,6 +18,7 @@ export type { ResourceContext, ResourceResult, InternalResourceDef } from './sha
 
 import { getCoreResourceDefinitions } from './core/index.js'
 import { getDynamicGraphResourceDefinitions } from './graph.js'
+import { getRepoMapResourceDefinitions } from './repo-map/index.js'
 import { getGitHubResourceDefinitions } from './github.js'
 import { getTemplateResourceDefinitions } from './templates.js'
 import { getAgentContextResource, getAgentIdResource } from './core/agent-context.js'
@@ -185,6 +186,7 @@ export async function readResource(
 const RESOURCE_URI_ALIASES: Record<string, string> = {
     'memory://journal/recent': 'memory://recent',
     'memory://journal/briefing': 'memory://briefing',
+    'memory://journal/repo-map': 'memory://repo-map',
     'memory://entries/recent': 'memory://recent',
     'memory://status': 'memory://health',
     'memory://server': 'memory://health',
@@ -239,6 +241,7 @@ function getAllResourceDefinitions(runtime?: ServerRuntime): IndexedResourceSet 
     const coreResources = [
         ...getCoreResourceDefinitions(),
         ...getDynamicGraphResourceDefinitions(),
+        ...getRepoMapResourceDefinitions(),
         ...getGitHubResourceDefinitions(),
         ...getTemplateResourceDefinitions(),
         getAgentContextResource(),

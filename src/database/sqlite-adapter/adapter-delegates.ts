@@ -11,6 +11,7 @@ import type {
     RecentNeighborhood,
     StaleAnchorSummary,
 } from './graph-pivots.js'
+import type { RepoMapAnchorSummary } from './repo-map-anchors.js'
 import type { DigestSnapshot } from './entries/digest.js'
 import { AdapterBaseDelegates } from './adapter-base-delegates.js'
 
@@ -108,6 +109,14 @@ export class AdapterDelegates extends AdapterBaseDelegates {
         workspaceId?: string
     ): number[] {
         return this.relationshipsMgr.getAnchoredEntriesForPaths(dirtyPaths, limit, workspaceId)
+    }
+
+    getRepoMapAnchors(
+        workspaceId?: string,
+        projectNumber?: number,
+        limit?: number
+    ): RepoMapAnchorSummary {
+        return this.relationshipsMgr.getRepoMapAnchors(workspaceId, projectNumber, limit)
     }
 
     // Backups & Health

@@ -16,6 +16,7 @@ import {
     adminPruneOptionsSchema,
     adminAuditSearchOptionsSchema,
     adminRebuildIndexOptionsSchema,
+    adminRepoMapOptionsSchema,
 } from './schemas.js'
 
 /**
@@ -204,6 +205,33 @@ function registerAdminMaintenanceCommands(adminCmd: Command): void {
     )
 }
 
+function registerAdminRepoMapCommand(adminCmd: Command): void {
+    const repoMapCmd = adminCmd
+        .command('repo-map')
+        .description('Render a live repository map (mirrors memory://repo-map/{+repo})')
+    withGroup(repoMapCmd, 'Command Options', (cmd: Command) => {
+        cmd
+            .option('--repo <name>', 'Registered repository/workspace name')
+            .option('--path <subpath>', 'Relative subdirectory inside the repository')
+            .option('--depth <n>', 'Directory traversal depth (1-4, default 2)')
+            .option('--max-entries <n>', 'Maximum rendered tree rows (1-250, default 120)')
+            .option('--git', 'Include single-pass git recency overlay (default)')
+            .option('--no-git', 'Skip git recency overlay')
+            .option('--anchors', 'Include SQLite entry_anchors overlay (default)')
+            .option('--no-anchors', 'Skip SQLite entry_anchors overlay')
+    })
+    addOutputOptions(repoMapCmd)
+    addCoreOptions(repoMapCmd)
+    addDatabaseOptions(repoMapCmd)
+    addWorkspaceScopeOptions(repoMapCmd)
+    repoMapCmd.action(
+        withValidation(
+            adminRepoMapOptionsSchema,
+            lazyAction(async () => (await import('./commands/admin-repo-map.js')).repoMapAction)
+        )
+    )
+}
+
 export function registerAdminCommands(program: Command): void {
     const adminCmd = program.command('admin').description('Database administration utilities')
     addAgentInstructions(adminCmd,
@@ -213,4 +241,5 @@ export function registerAdminCommands(program: Command): void {
     )
     registerAdminStorageCommands(adminCmd)
     registerAdminMaintenanceCommands(adminCmd)
+    registerAdminRepoMapCommand(adminCmd)
 }

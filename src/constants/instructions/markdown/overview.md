@@ -13,6 +13,7 @@
 | Project staleness| `memory://staleness`        |
 | Agent context   | `memory://agent-context/{+repo}` (`?session_id=<id>` lists link targets) |
 | Graph neighborhood| `memory://graph/{+repo}` |
+| Repo map        | `memory://repo-map/{+repo}` (`?path=&depth=1-4`, live counts/git/anchors + `code-map.md`) |
 | Companion context| `memory://rules` · `memory://skills` · `memory://workflows` |
 
 ## Help Resources

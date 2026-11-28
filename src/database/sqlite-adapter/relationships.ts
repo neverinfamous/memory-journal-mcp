@@ -20,6 +20,10 @@ import {
     type RecentNeighborhood,
     type StaleAnchorSummary,
 } from './graph-pivots.js'
+import {
+    queryRepoMapAnchors,
+    type RepoMapAnchorSummary,
+} from './repo-map-anchors.js'
 
 export class RelationshipsManager {
     private ctx: NativeConnectionManager
@@ -331,5 +335,13 @@ export class RelationshipsManager {
         workspaceId?: string
     ): number[] {
         return queryAnchoredEntriesForPaths(this.db, dirtyPaths, limit, workspaceId)
+    }
+
+    getRepoMapAnchors(
+        workspaceId?: string,
+        projectNumber?: number,
+        limit?: number
+    ): RepoMapAnchorSummary {
+        return queryRepoMapAnchors(this.db, workspaceId, projectNumber, limit)
     }
 }

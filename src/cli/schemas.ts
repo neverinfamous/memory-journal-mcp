@@ -340,4 +340,13 @@ export const adminRebuildIndexOptionsSchema = z.object({
     team: z.boolean().optional()
 }).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(workspaceOptionsSchema.shape).extend(outputOptionsSchema.shape)
 
+export const adminRepoMapOptionsSchema = z.object({
+    repo: z.string().optional(),
+    path: z.string().optional(),
+    depth: safeCoercePositiveInt,
+    maxEntries: safeCoercePositiveInt,
+    git: z.boolean().optional(),
+    anchors: z.boolean().optional(),
+}).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(workspaceOptionsSchema.shape).extend(outputOptionsSchema.shape)
+
 

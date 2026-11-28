@@ -96,6 +96,8 @@ function buildFallbackSystemContext(
         isReadonly: filterConfig ? isFilterEffectivelyReadOnly(filterConfig) : false,
         ioRootCount: config.allowedIoRoots?.length ?? 0,
         hasCodeMap: false,
+        codeMapPath: null,
+        hasLocalRepo: false,
         lastReleaseDaysAgo: null,
         localCheck: null,
         workspaceId,
@@ -248,6 +250,8 @@ function renderBriefingUserMessage(params: {
         teamConfigured: !!context.teamDb,
         githubConfigured,
         ioRootCount: system.ioRootCount,
+        hasLocalRepo: system.hasLocalRepo,
+        ...(system.codeMapPath !== null ? { codeMapPath: system.codeMapPath } : {}),
         workspaceId: journal.workspaceId ?? system.workspaceId,
         deprecationWarnings: context.runtime?.metrics?.getDeprecationWarnings() ?? [],
     })

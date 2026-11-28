@@ -7,6 +7,7 @@ import type {
     RecentNeighborhood,
     StaleAnchorSummary,
 } from '../sqlite-adapter/graph-pivots.js'
+import type { RepoMapAnchorSummary } from '../sqlite-adapter/repo-map-anchors.js'
 
 export interface VectorSearchRow {
     entry_id: number
@@ -265,4 +266,9 @@ export interface IDatabaseVectorAndAdminAdapter {
         limit: number,
         workspaceId?: string
     ): number[]
+    getRepoMapAnchors?(
+        workspaceId?: string,
+        projectNumber?: number,
+        limit?: number
+    ): RepoMapAnchorSummary
 }

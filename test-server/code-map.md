@@ -585,6 +585,7 @@ Each file below registers tools with `group` labels. The `index.ts` barrel compo
 | `memory://issues/{issue_number}/entries` | Issue Entries |
 | `memory://journal/briefing` | Initial Briefing (alias) |
 | `memory://journal/recent` | Recent Entries (alias) |
+| `memory://journal/repo-map` | Repo Map (alias) |
 | `memory://kanban/{+repo}/{project_number}` | Kanban Board (Dynamic) |
 | `memory://kanban/{project_number}` | Kanban Board |
 | `memory://metrics/latency` | Metrics Latency |
@@ -599,6 +600,8 @@ Each file below registers tools with `group` labels. The `index.ts` barrel compo
 | `memory://prs/{pr_number}/entries` | PR Entries |
 | `memory://prs/{pr_number}/timeline` | PR Timeline |
 | `memory://recent` | Recent Entries |
+| `memory://repo-map` | Repo Map |
+| `memory://repo-map/{+repo}` | Repo Map (Dynamic) |
 | `memory://rules` | Rules File |
 | `memory://server` | Server Health (alias) |
 | `memory://significant` | Significant Entries |

@@ -51,6 +51,8 @@ export interface BriefingUserMessageOptions {
     teamConfigured?: boolean | undefined
     githubConfigured?: boolean | undefined
     ioRootCount?: number | undefined
+    hasLocalRepo?: boolean | undefined
+    codeMapPath?: string | null | undefined
     deprecationWarnings?: string[] | undefined
     workspaceId?: string | undefined
 }
@@ -154,6 +156,18 @@ export function buildGithubParts(opts: BriefingUserMessageOptions, ciDisplay: st
         githubParts.push(
             `Dirty (${String(local.modified)}M, ${String(local.untracked)}U)${touchedSuffix}`
         )
+    }
+    const navParts: string[] = []
+    if (opts.hasLocalRepo === true) {
+        const wsSlug = opts.workspaceId ? sanitizeDisplayIdentifier(opts.workspaceId) : undefined
+        const mapUri = wsSlug ? `memory://repo-map/${wsSlug}` : 'memory://repo-map'
+        navParts.push(`Map: \`${mapUri}\``)
+    }
+    if (opts.codeMapPath !== undefined && opts.codeMapPath !== null && opts.codeMapPath !== '') {
+        navParts.push(`Code map: \`${escapeCell(opts.codeMapPath)}\``)
+    }
+    if (navParts.length > 0) {
+        githubParts.push(navParts.join(' · '))
     }
     return githubParts
 }

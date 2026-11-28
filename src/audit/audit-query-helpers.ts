@@ -323,7 +323,13 @@ function extractRepoPathFromResourceUrl(parsed: URL): string | undefined {
     const host = parsed.hostname.toLowerCase()
     const stripped = parsed.pathname.replace(/^\/+/, '').trim()
     if (stripped.length === 0) return undefined
-    if (host === 'briefing' || host === 'agent-context' || host === 'agent-id' || host === 'graph') {
+    if (
+        host === 'briefing' ||
+        host === 'agent-context' ||
+        host === 'agent-id' ||
+        host === 'graph' ||
+        host === 'repo-map'
+    ) {
         return stripped
     }
     if (host === 'actions' && stripped.startsWith('recent/')) {

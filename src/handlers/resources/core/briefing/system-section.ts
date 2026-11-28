@@ -27,6 +27,7 @@ import {
     fetchGitHistoryFromRepoAsync,
     formatBriefingLocalTime,
     parseGitCommitLines,
+    readCodeMapPathAsync,
     readRepoIndicatorsAsync,
     resolveProjectRoot,
 } from './system-section-helpers.js'
@@ -79,6 +80,10 @@ export interface SystemContext {
     ioRootCount: number
     /** Whether code-map.md exists in the project root */
     hasCodeMap: boolean
+    /** Relative POSIX path to detected code-map.md, if any */
+    codeMapPath: string | null
+    /** Whether a local repository root was resolved for this workspace */
+    hasLocalRepo: boolean
     /** Days elapsed since the last tagged release in CHANGELOG.md */
     lastReleaseDaysAgo: number | null
     /** Status of the local lint/tsc check, if available */
@@ -127,6 +132,7 @@ const CACHE_TTL_MS = 60_000
 const CACHE_MAX_ENTRIES = 32
 const cachedGitHistory = new Map<string, TtlCacheEntry<GitHistorySummary | null>>()
 const cachedTestHealth = new Map<string, TtlCacheEntry<TestHealth | null>>()
+const cachedCodeMapPath = new Map<string, TtlCacheEntry<string | null>>()
 
 function normalizeCacheRoot(root: string): string {
     const resolved = path.resolve(root)
@@ -273,6 +279,16 @@ async function loadCachedLastReleaseDaysAgoAsync(
     }
 }
 
+async function loadCachedCodeMapPathAsync(targetPath?: string | null): Promise<string | null> {
+    if (targetPath === null) return null
+    const root = targetPath || resolveProjectRoot()
+    const cacheKey = normalizeCacheRoot(root)
+    const cached = getCached(cachedCodeMapPath, cacheKey)
+    if (cached.hit) return cached.value
+    const found = await readCodeMapPathAsync(root).catch(() => null)
+    return setCached(cachedCodeMapPath, cacheKey, found)
+}
+
 /**
  * Build system-level context asynchronously for briefing reads.
  */
@@ -286,9 +302,13 @@ export async function buildBriefingSystemSummary(
 ): Promise<SystemContext> {
     const isReadonly = filterConfig ? isFilterEffectivelyReadOnly(filterConfig) : false
     const ioRootCount = config?.allowedIoRoots?.length ?? 0
+    const hasLocalRepo = targetRepoPath !== null
     if (options?.lite === true) {
         // [INTENT] Skip localTime/toolCount/filterSummary in lite briefing mode: never rendered.
-        const gitHistory = await loadCachedGitHistoryAsync(config?.commitCount ?? 3, targetRepoPath)
+        const [gitHistory, codeMapPath] = await Promise.all([
+            loadCachedGitHistoryAsync(config?.commitCount ?? 3, targetRepoPath),
+            loadCachedCodeMapPathAsync(targetRepoPath),
+        ])
         return {
             version: VERSION,
             toolCount: 0,
@@ -300,7 +320,9 @@ export async function buildBriefingSystemSummary(
             filterSummary: null,
             isReadonly,
             ioRootCount,
-            hasCodeMap: false,
+            hasCodeMap: codeMapPath !== null,
+            codeMapPath,
+            hasLocalRepo,
             lastReleaseDaysAgo: null,
             localCheck: null,
             workspaceId: activeWorkspaceId ?? config?.defaultWorkspaceId,
@@ -334,6 +356,8 @@ export async function buildBriefingSystemSummary(
         isReadonly,
         ioRootCount,
         hasCodeMap: indicators.hasCodeMap,
+        codeMapPath: indicators.codeMapPath,
+        hasLocalRepo,
         lastReleaseDaysAgo,
         localCheck: indicators.localCheck,
         workspaceId: activeWorkspaceId ?? config?.defaultWorkspaceId,
