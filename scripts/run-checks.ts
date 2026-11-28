@@ -45,7 +45,8 @@ const WALK_TARGETS: readonly { dir: string; includeMarkdown: boolean; isSrc: boo
     { dir: 'src', includeMarkdown: false, isSrc: true },
     { dir: 'scripts', includeMarkdown: false, isSrc: false },
     { dir: 'tests', includeMarkdown: false, isSrc: false },
-    { dir: 'skills', includeMarkdown: true, isSrc: false },
+    { dir: join('skills', 'memory-journal-mcp'), includeMarkdown: true, isSrc: false },
+    { dir: join('skills', 'opentelemetry'), includeMarkdown: true, isSrc: false },
 ]
 
 const CODE_EXT_RE = /\.(ts|tsx|js|mjs|cjs)$/
