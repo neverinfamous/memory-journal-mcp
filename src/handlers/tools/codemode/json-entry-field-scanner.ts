@@ -222,3 +222,35 @@ export function stripNestedPropBlocks(code: string): string {
     }
     return out.join('')
 }
+
+/**
+ * Replaces quoted string values with `""` while preserving quoted property keys (those immediately
+ * followed by `:`) so control-flag scanners never match tokens embedded inside tag/string values.
+ */
+export function stripNonKeyStringLiterals(code: string): string {
+    const out: string[] = []
+    let i = 0
+    while (i < code.length) {
+        const ch = code[i] ?? ''
+        if (ch === "'" || ch === '"' || ch === '`') {
+            let j = i + 1
+            let escaped = false
+            while (j < code.length) {
+                const c = code[j] ?? ''
+                if (escaped) escaped = false
+                else if (c === '\\') escaped = true
+                else if (c === ch) break
+                j++
+            }
+            const end = j < code.length ? j + 1 : code.length
+            let k = end
+            while (k < code.length && /\s/.test(code[k] ?? '')) k++
+            out.push(code[k] === ':' ? code.slice(i, end) : '""')
+            i = end
+            continue
+        }
+        out.push(ch)
+        i++
+    }
+    return out.join('')
+}

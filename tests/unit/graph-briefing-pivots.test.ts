@@ -4492,4 +4492,92 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         expect(String(defaultCtxSearch)).toContain('"workspace_id":"default"')
         expect(String(defaultCtxSearch)).not.toContain('"project_number":5')
     })
+
+    it('enforces Pass 32 valid-JS runtime error preservation, no backtick-recovery flag hijacking, non-entry broken JS isolation, and quoted-string/tag stripping in fuzzy control-flag scans', async () => {
+        const { callTool } = await import('../../src/handlers/tools/index.js')
+        const { runWithAuthContext } = await import('../../src/auth/auth-context.js')
+        const p32Reg = {
+            'memory-journal-mcp': { path: path.join(os.tmpdir(), 'p32-mj'), project_number: 5 },
+        }
+        const toolCfg = { codemodeEnabled: true, runtime: new ServerRuntime(), projectRegistry: p32Reg }
+        const p32Auth = {
+            authenticated: true,
+            claims: { sub: 'p32-rate-bucket', scopes: ['full'], exp: 9999999999, iat: 1 },
+        }
+
+        // 1. Valid JS runtime error with non-literal `{ readonly: flag }` is not clobbered by VALIDATION_ERROR
+        const validJsErr = (await runWithAuthContext(p32Auth, () =>
+            callTool(
+                'mj_execute_code',
+                {
+                    workspace_id: 'memory-journal-mcp',
+                    project_number: 5,
+                    code: `const flag = true; const cfg = { readonly: flag }; ({}).missing();`,
+                },
+                db,
+                undefined,
+                undefined,
+                toolCfg
+            )
+        )) as { success?: boolean; code?: string; error?: string }
+        expect(validJsErr.success).toBe(false)
+        expect(validJsErr.code).not.toBe('VALIDATION_ERROR')
+        expect(String(validJsErr.error)).toContain('is not a function')
+
+        // 2. Non-entry broken JS with `{ readonly: flag }` is not clobbered by fuzzy entry control-flag validation
+        const nonEntryBroken = (await runWithAuthContext(p32Auth, () =>
+            callTool(
+                'mj_execute_code',
+                {
+                    workspace_id: 'memory-journal-mcp',
+                    project_number: 5,
+                    code: `const flag = true; const cfg = { readonly: flag }; const x = (1 + 2;`,
+                },
+                db,
+                undefined,
+                undefined,
+                toolCfg
+            )
+        )) as { success?: boolean; code?: string }
+        expect(nonEntryBroken.success).toBe(false)
+        expect(nonEntryBroken.code).not.toBe('VALIDATION_ERROR')
+
+        // 3. Valid-JS accidental tagged-template recovery is not hijacked by unrelated `const cfg = { dry_run: true }`
+        const backtickHeal = (await runWithAuthContext(p32Auth, () =>
+            callTool(
+                'mj_execute_code',
+                {
+                    workspace_id: 'memory-journal-mcp',
+                    project_number: 5,
+                    code: 'const cfg = { dry_run: true }; return await mj.core.createEntry({ content: `p32-backtick-live `.world` done` });',
+                },
+                db,
+                undefined,
+                undefined,
+                toolCfg
+            )
+        )) as { success?: boolean; simulated?: boolean }
+        expect(backtickHeal.success).toBe(true)
+        expect(backtickHeal.simulated).toBeUndefined()
+        expect(db.searchEntries('p32-backtick-live', { workspaceId: 'memory-journal-mcp' }).entries).toHaveLength(1)
+
+        // 4. Broken entry call with `"readonly: true "` inside tags recovers cleanly without false readonly/VALIDATION_ERROR
+        const tagStringBroken = (await runWithAuthContext(p32Auth, () =>
+            callTool(
+                'mj_execute_code',
+                {
+                    workspace_id: 'memory-journal-mcp',
+                    project_number: 5,
+                    code: `mj.core.createEntry({ content: "p32-tag-broken", tags: ["audit", "readonly: true "] )`,
+                },
+                db,
+                undefined,
+                undefined,
+                toolCfg
+            )
+        )) as { success?: boolean; code?: string; error?: string }
+        expect(tagStringBroken.error).toBeUndefined()
+        expect(tagStringBroken.success).toBe(true)
+        expect(db.searchEntries('p32-tag-broken', { workspaceId: 'memory-journal-mcp' }).entries).toHaveLength(1)
+    })
 })

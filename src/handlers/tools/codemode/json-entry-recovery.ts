@@ -13,6 +13,7 @@ import {
     scanQuotedFieldLinear,
     stripJsCommentsPreservingStrings,
     stripNestedPropBlocks,
+    stripNonKeyStringLiterals,
     type FieldMatchSpan,
 } from './json-entry-field-scanner.js'
 import { stripCommentsAndStrings } from '../../../codemode/security.js'
@@ -370,9 +371,10 @@ export function extractFuzzyEntryControlFlags(
     if (!code || typeof code !== 'string' || code.length > MAX_FUZZY_ENTRY_RECOVERY_LENGTH) {
         return undefined
     }
+    if (detectRecoverableEntryCall(code) === null) return undefined
     const commentFree = stripJsCommentsPreservingStrings(code)
     const cleanScan = extractRecoveredEntryContentAndTitle(commentFree)?.scanCode ?? commentFree
-    const topLevelScanCode = stripNestedPropBlocks(cleanScan)
+    const topLevelScanCode = stripNonKeyStringLiterals(stripNestedPropBlocks(cleanScan))
     const out: { readonly?: boolean; dryRun?: boolean; useTestDb?: boolean } = {}
     let found = false
     for (const [prop, re, conflictMsg] of FUZZY_CONTROL_FLAG_SPECS) {
@@ -406,7 +408,7 @@ function populateRecoveredScoresAndStatuses(
     const isPersonalMatch = /\b(?:is_personal|isPersonal)\s*:\s*(true|false)\b/i.exec(topLevelScanCode)
     const shareTeamMatch = /\b(?:share_with_team|shareWithTeam)\s*:\s*(true|false)\b/i.exec(topLevelScanCode)
     let useTestDbSeen: boolean | undefined
-    for (const m of topLevelScanCode.matchAll(/(?:^|[\s,{])['"]?(_*u_*s_*e_*t_*e_*s_*t_*d_*b_*)['"]?\s*:\s*([^,\s});]+)/gi)) {
+    for (const m of stripNonKeyStringLiterals(topLevelScanCode).matchAll(/(?:^|[\s,{])['"]?(_*u_*s_*e_*t_*e_*s_*t_*d_*b_*)['"]?\s*:\s*([^,\s});]+)/gi)) {
         const rawTok = (m[2] ?? '').trim().toLowerCase()
         if (rawTok !== 'true' && rawTok !== 'false') {
             throw new ValidationError(`Invalid value for '${m[1] ?? 'use_test_db'}': must be a boolean.`)

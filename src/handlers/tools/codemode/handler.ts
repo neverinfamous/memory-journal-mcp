@@ -169,10 +169,13 @@ async function runSandboxWithAutonomousRecovery(opts: RecoveryRunOptions): Promi
         if (opts.forbidMutatingRecovery === true || opts.getMutated() || !opts.healingEnabled || execResult.success || typeof execResult.error !== 'string') return
         if (!isRecoverableSyntaxError(execResult.error)) return
         const originalInput = opts.originalCode ?? opts.executionCode
-        const recoveryFlags = extractJsonRecoveryControlFlags(originalInput, opts.rawParams)
+        const isAlreadyValidJs = isValidJsScript(opts.executionCode)
+        const recoveryFlags = isAlreadyValidJs
+            ? undefined
+            : extractJsonRecoveryControlFlags(originalInput, opts.rawParams)
         const effectiveReadonly = opts.isSandboxReadonly || recoveryFlags?.readonly === true
         const recoveredCode = runWithScopedRegistry(opts.projectRegistry, () =>
-            isValidJsScript(opts.executionCode)
+            isAlreadyValidJs
                 ? healTemplateBackticksOnRuntimeError(opts.executionCode)
                 : extractAndRecoverSqlCode(originalInput) ??
                   (!effectiveReadonly ? extractAndRecoverEntryCode(originalInput) : null) ??
