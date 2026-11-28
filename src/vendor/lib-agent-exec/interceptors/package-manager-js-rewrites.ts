@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { convertToWindowsPath } from '../command-utils.js';
+import { lookupCachedPackageScript } from '../command-env-utils.js';
 import { type ExecutionContext } from './types.js';
 import { scanPkgPositionals } from './utils.js';
 
@@ -158,6 +159,25 @@ function isBunLockProject(hostEffectiveDir: string): boolean {
   return value;
 }
 
+const BUN_UNSUPPORTED_PM_SUBCMDS: ReadonlySet<string> = new Set([
+  'config', 'store', 'env', 'setup', 'server', 'doctor', 'root', 'prefix',
+  'licenses', 'whoami', 'login', 'logout', 'token', 'access', 'owner', 'team',
+  'ping', 'search', 'view', 'info', 'help',
+]);
+const BUN_REWRITE_KNOWN_SUBCMDS: ReadonlySet<string> = new Set([
+  'install', 'i', 'add', 'remove', 'rm', 'uninstall', 'ci', 'run', 'test', 'start',
+  'exec', 'x', 'dlx', 'update', 'up', 'upgrade', 'outdated', 'audit', 'link', 'unlink',
+  'build', 'publish', 'pack', 'pm', 'patch', 'create', 'init', 'dedupe', 'why', 'list', 'ls',
+]);
+
+function shouldRewritePmToBun(subCmd: string | undefined, isYarn: boolean, argsLen: number, hostEffectiveDir: string): boolean {
+  if (subCmd === undefined) return isYarn && argsLen === 0;
+  const low = subCmd.toLowerCase();
+  if (BUN_UNSUPPORTED_PM_SUBCMDS.has(low)) return false;
+  if (BUN_REWRITE_KNOWN_SUBCMDS.has(low)) return true;
+  return lookupCachedPackageScript(hostEffectiveDir, subCmd).length > 0;
+}
+
 export function rewriteJsPackageManager(
   ctx: ExecutionContext,
   cmdBasename: string,
@@ -200,7 +220,7 @@ export function rewriteJsPackageManager(
       }
       console.error(`\n   🛠️ AUTONOMOUS HEALING: Transparently rewriting '${`${cmdBasename} ${subCmd ?? ''}`.trim()}' to pnpm... (Frictionless Recovery)`);
     }
-  } else if (isBunProject && (isNpm || isYarn || isPnpm)) {
+  } else if (isBunProject && (isNpm || isYarn || isPnpm) && shouldRewritePmToBun(subCmd, isYarn, args.length, hostEffectiveDir)) {
     translateToBunArgs(args, subCmd, firstPosIdx, isNpm, isYarn);
     if (subCmd === 'exec' || subCmd === 'x' || subCmd === 'dlx') {
       pmExecRewrittenToBunPayloads.add(ctx.payload);

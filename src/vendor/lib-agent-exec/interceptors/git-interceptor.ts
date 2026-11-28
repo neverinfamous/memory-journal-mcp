@@ -161,7 +161,7 @@ function shouldSkipSubcmdHelp(cmd: string | undefined, subcmdIdx: number, args: 
     const cloneCfg = checkCloneInlineConfig(cmd, args, j);
     if (cloneCfg.handled) { j = cloneCfg.nextIdx; continue; }
     if (isDangerousTransportOrExecArg(a, cmd)) hasDangerousExec = true;
-    if (a === '--help') sawHelp = true;
+    if (a === '--help' || (a === '-h' && cmd !== 'grep' && cmd !== 'show-ref')) sawHelp = true;
     const isSubcmdValue = (cmd === 'clean' && a === '-e') || (cmd === 'config' && a === '-f');
     if (isSubcmdValue || GIT_SUBCMD_VALUE_FLAGS.has(a) || (!a.startsWith('--') && SUBCMD_SHORT_VALUE_CLUSTER_RE.test(a)) || isLongValueFlagPrefix(a, GIT_SUBCMD_LONG_VALUE_FLAGS)) {
       j += 1;

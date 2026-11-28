@@ -21,7 +21,9 @@ export function findCmdExeCommandSwitchIndex(args: readonly string[]): number {
   return -1;
 }
 
-export function formatForCmdExe(args: string[]): string[] {
+const BATCH_CMD_EXT_RE = /\.(?:bat|cmd)$/i;
+
+export function formatForCmdExe(args: string[], forBatchFile?: boolean): string[] {
   const switchIdx = findCmdExeCommandSwitchIndex(args);
   if (switchIdx === -1) return args;
   for (const arg of args) {
@@ -34,6 +36,8 @@ export function formatForCmdExe(args: string[]): string[] {
   const parsed = parseCmdExeSwitchArg(switchArg);
   const inlineFirst = parsed !== null ? parsed.rest : '';
   const originalCmdAndArgs = inlineFirst.length > 0 ? [inlineFirst, ...tail] : tail;
+  const targetCmd = (originalCmdAndArgs[0] ?? '').replace(/^"+|"+$/g, '');
+  const isBatchTarget = forBatchFile ?? BATCH_CMD_EXT_RE.test(targetCmd);
   const crtJoined = originalCmdAndArgs.map(arg => {
     let crtArg = arg;
     if (/[ \t\v"]/.test(arg) || arg.length === 0) {
@@ -47,6 +51,9 @@ export function formatForCmdExe(args: string[]): string[] {
   }).join(' ');
   let commandLine = '';
   let inQuotes = false;
+  // [INVARIANT]: Batch files (.bat/.cmd) re-parse unquoted %* metacharacters after outer cmd.exe strips one caret layer;
+  // triple-caret escaping (^^^|) preserves a live caret into %* so |/&/<>/^ never execute as a shell pipe (preventing BatBadBut / OpenWith.exe popups).
+  const metaEscapePrefix = isBatchTarget ? '^^^' : '^';
   for (let i = 0; i < crtJoined.length; i++) {
     const char = crtJoined[i];
     if (char === undefined) continue;
@@ -65,7 +72,7 @@ export function formatForCmdExe(args: string[]): string[] {
         commandLine += '^%';
       }
     } else if (!inQuotes && /[&|<>^]/.test(char)) {
-      commandLine += '^' + char;
+      commandLine += metaEscapePrefix + char;
     } else {
       commandLine += char;
     }

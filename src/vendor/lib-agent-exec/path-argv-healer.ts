@@ -258,6 +258,25 @@ function commitMultiTargetSplit(
   );
 }
 
+function trySplitJoinedMultiTarget(
+  args: string[],
+  base: string,
+  index: number,
+  arg: string,
+  cwd: string,
+  skip: Set<number>,
+  syncArgs: () => void,
+  probeCache: PathProbeCache,
+  ensureResolved: GetResolvedState,
+): boolean {
+  if (!MULTI_TARGET_FILE_TOOLS.has(base)) return false;
+  const splitParts = splitJoinedFileArg(arg, cwd, probeCache);
+  if (splitParts === null) return false;
+  const { resolvedArgs: rArgs, resolvedCounts: rCounts } = ensureResolved();
+  commitMultiTargetSplit(args, rArgs, rCounts, skip, index, arg, splitParts, cwd, syncArgs);
+  return true;
+}
+
 function healFileToolArgs(args: string[], base: string, cwd: string, skip: Set<number>, syncArgs: () => void, probeCache: PathProbeCache): void {
   let recurseDirArg: string | null = null;
   let pendingGrepRecurse = false;
@@ -280,7 +299,10 @@ function healFileToolArgs(args: string[], base: string, cwd: string, skip: Set<n
     const arg = args[index];
     if (shouldSkipArg(arg) || arg === undefined) continue;
     const rawPath = stripEdgeQuotes(arg);
-    if (hasUnsafeWin32PathSyntax(rawPath)) continue;
+    if (hasUnsafeWin32PathSyntax(rawPath)) {
+      if (rawPath.includes(' ') && trySplitJoinedMultiTarget(args, base, index, arg, cwd, skip, syncArgs, probeCache, ensureResolved)) index -= 1;
+      continue;
+    }
     const lastCh = rawPath.charCodeAt(rawPath.length - 1);
     const hadTrailingSlash = lastCh === 47 || lastCh === 92;
     const isWslPath = rawPath.charCodeAt(0) === 47 && WSL_DRIVE_MNT_RE.test(rawPath);
@@ -289,31 +311,15 @@ function healFileToolArgs(args: string[], base: string, cwd: string, skip: Set<n
     if (hasUnsafeWin32PathSyntax(resolved)) continue;
     const existingKind = statPathKind(resolved, probeCache);
     if (existingKind !== null) {
-      if (existingKind === 'dir' && isGrepTool && !grepHasRecurse) {
-        pendingGrepRecurse = true;
-        recurseDirArg ??= arg;
-      }
+      if (existingKind === 'dir' && isGrepTool && !grepHasRecurse) { pendingGrepRecurse = true; recurseDirArg ??= arg; }
       continue;
     }
-    if (MULTI_TARGET_FILE_TOOLS.has(base)) {
-      const splitParts = splitJoinedFileArg(arg, cwd, probeCache);
-      if (splitParts !== null) {
-        const { resolvedArgs: rArgs, resolvedCounts: rCounts } = ensureResolved();
-        commitMultiTargetSplit(args, rArgs, rCounts, skip, index, arg, splitParts, cwd, syncArgs);
-        index -= 1;
-        continue;
-      }
-    }
+    if (trySplitJoinedMultiTarget(args, base, index, arg, cwd, skip, syncArgs, probeCache, ensureResolved)) { index -= 1; continue; }
     if (isPathContained(resolved, cwd)) cachedDirentMap(path.dirname(resolved), probeCache);
     const modularResult = healModularDirectory(args, base, index, arg, rawPath, resolved, cwd, skip, syncArgs, markDuplicate, probeCache, ensureResolved, grepHasRecurse);
-    if (modularResult.handled) {
-      if (modularResult.needsRecurse) pendingGrepRecurse = true;
-      continue;
-    }
-    const extensionResult = healAddedExtension(args, index, arg, resolved, hadTrailingSlash, cwd, isWslPath, isSearchOrListTool, skip, syncArgs, markDuplicate, probeCache, ensureResolved);
-    if (extensionResult !== 'none') continue;
-    const swappedResult = healSwappedExtension(args, index, arg, resolved, hadTrailingSlash, cwd, isWslPath, isSearchOrListTool, skip, syncArgs, markDuplicate, probeCache, ensureResolved);
-    if (swappedResult !== 'none') continue;
+    if (modularResult.handled) { if (modularResult.needsRecurse) pendingGrepRecurse = true; continue; }
+    if (healAddedExtension(args, index, arg, resolved, hadTrailingSlash, cwd, isWslPath, isSearchOrListTool, skip, syncArgs, markDuplicate, probeCache, ensureResolved) !== 'none') continue;
+    if (healSwappedExtension(args, index, arg, resolved, hadTrailingSlash, cwd, isWslPath, isSearchOrListTool, skip, syncArgs, markDuplicate, probeCache, ensureResolved) !== 'none') continue;
     if (healNeighborArg(args, base, index, arg, rawPath, resolved, hadTrailingSlash, cwd, isWslPath, skip, syncArgs, markDuplicate, probeCache, ensureResolved, grepHasRecurse)) {
       pendingGrepRecurse = true;
     }

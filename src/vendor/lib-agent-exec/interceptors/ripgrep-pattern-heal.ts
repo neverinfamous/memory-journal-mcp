@@ -9,7 +9,7 @@ function isRgSeparateValueFlag(arg: string): boolean {
   return inspectCombinedShortFlag('rg', arg, RG_VALUE_FLAGS).takesSeparateValue;
 }
 
-const KNOWN_RG_LONG_FLAGS = new Set([
+export const KNOWN_RG_LONG_FLAGS = new Set([
   '--auto-hybrid-regex', '--binary', '--block-buffered', '--byte-offset', '--case-sensitive',
   '--color', '--colors', '--column', '--context-separator', '--count', '--count-matches',
   '--crlf', '--debug', '--dfa-size-limit', '--engine', '--field-context-separator',

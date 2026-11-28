@@ -347,18 +347,19 @@ function applyRecursiveGrepGuards(ctx: ExecutionContext, isRecursive: boolean, t
 }
 
 export function handleGrepInterception(ctx: ExecutionContext, hasStdin: boolean): void {
+  const effectiveHasStdin = hasStdin || typeof ctx.payload.stdin === 'string';
   unbundleSearchCommandArgs(ctx);
-  routeGrepToWsl(ctx, hasStdin);
+  routeGrepToWsl(ctx, effectiveHasStdin);
   const scanned = scanGrepArgs(ctx.args, ctx.cmdBasename);
   if (scanned.hasHelpOrVersion) return;
   const { hasPatternFlag, isRecursive: preRecursive } = scanned;
   const kindCache = new Map<string, 'dir' | 'file' | 'none'>();
-  let positionalArgs = recombineGrepStdinPattern(ctx, hasStdin, hasPatternFlag, scanned.positionalArgs);
-  positionalArgs = recombineGrepMultiwordPattern(ctx, hasStdin, hasPatternFlag, positionalArgs, kindCache);
-  positionalArgs = swapGrepReversedArgs(ctx, hasStdin, hasPatternFlag, positionalArgs, kindCache);
-  blockEmptyGrep(ctx, hasStdin, hasPatternFlag, positionalArgs);
-  const isRecursive = ensureGrepRecursiveSearch(ctx, hasStdin, hasPatternFlag, positionalArgs, kindCache, preRecursive);
+  let positionalArgs = recombineGrepStdinPattern(ctx, effectiveHasStdin, hasPatternFlag, scanned.positionalArgs);
+  positionalArgs = recombineGrepMultiwordPattern(ctx, effectiveHasStdin, hasPatternFlag, positionalArgs, kindCache);
+  positionalArgs = swapGrepReversedArgs(ctx, effectiveHasStdin, hasPatternFlag, positionalArgs, kindCache);
+  blockEmptyGrep(ctx, effectiveHasStdin, hasPatternFlag, positionalArgs);
+  const isRecursive = ensureGrepRecursiveSearch(ctx, effectiveHasStdin, hasPatternFlag, positionalArgs, kindCache, preRecursive);
   convertGrepPathsForWsl(ctx);
   const targetPaths = hasPatternFlag ? positionalArgs : positionalArgs.slice(1);
-  applyRecursiveGrepGuards(ctx, !hasStdin && isRecursive, targetPaths);
+  applyRecursiveGrepGuards(ctx, !effectiveHasStdin && isRecursive, targetPaths);
 }

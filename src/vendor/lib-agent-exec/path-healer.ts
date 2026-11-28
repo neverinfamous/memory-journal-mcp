@@ -280,7 +280,7 @@ export function formatHealedPath(originalArg: string, candidatePath: string, cwd
 const JOINED_PATH_EXT_RE = /\.[a-zA-Z0-9]{1,8}$/;
 
 function isJoinedPathToken(token: string, cwd: string, cache?: PathProbeCache): { pathLike: boolean; exists: boolean } {
-  if (token.length === 0 || token.startsWith('-')) return { pathLike: false, exists: false };
+  if (token.length === 0 || token.startsWith('-') || hasUnsafeWin32PathSyntax(token)) return { pathLike: false, exists: false };
   const hostToken = WSL_DRIVE_MNT_RE.test(token) ? normalizeMntPathForHost(token) : token;
   let exists = false;
   try {

@@ -453,16 +453,36 @@ function findPwshInlineScriptStartIndex(cmd: string, args: readonly string[]): n
   return -1;
 }
 
+function collectSearchLiteralQuoteExemptIndices(cmd: string, args: readonly string[]): Set<number> | null {
+  if (!SEARCH_BASENAMES.has(path.basename(cmd).toLowerCase())) return null;
+  let exempt: Set<number> | null = null;
+  let hasFixed = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] ?? '';
+    if (a === '--') break;
+    if (!a.startsWith('-')) continue;
+    if (a === '-F' || a === '--fixed-strings' || (!a.startsWith('--') && a.slice(1).includes('F'))) hasFixed = true;
+    if ((a === '-e' || a === '--regexp') && i + 1 < args.length) {
+      if (hasFixed || !/\s/.test((args[i + 1] ?? '').slice(1, -1))) (exempt ??= new Set()).add(i + 1);
+      i++;
+    }
+  }
+  const patIdx = findPatternExprIndex(cmd, args);
+  if (patIdx !== -1 && (hasFixed || !/\s/.test((args[patIdx] ?? '').slice(1, -1)))) (exempt ??= new Set()).add(patIdx);
+  return exempt;
+}
+
 export function stripRedundantArgQuotes(cmd: string, args: string[], payload?: ExecPayload): string[] {
   if (!args.some((a) => a.length >= 2 && (a[0] === '"' || a[0] === "'"))) return args;
   const exemptArgJson = collectArgJsonValueIndices(cmd, args);
+  const exemptSearchPattern = collectSearchLiteralQuoteExemptIndices(cmd, args);
   const inlineScriptIdx = findWslShellInlineScriptIndex(cmd, args);
   const pwshInlineStart = findPwshInlineScriptStartIndex(cmd, args);
   let cleaned: string[] | null = null;
   for (let idx = 0; idx < args.length; idx++) {
     const arg = args[idx] ?? '';
     let nextArg = arg;
-    if (!exemptArgJson.has(idx) && idx !== inlineScriptIdx && (pwshInlineStart === -1 || idx < pwshInlineStart) && arg.length >= 2) {
+    if (!exemptArgJson.has(idx) && exemptSearchPattern?.has(idx) !== true && idx !== inlineScriptIdx && (pwshInlineStart === -1 || idx < pwshInlineStart) && arg.length >= 2) {
       const q = arg[0];
       if ((q === '"' || q === "'") && arg.indexOf(q, 1) === arg.length - 1) {
         nextArg = arg.slice(1, -1);

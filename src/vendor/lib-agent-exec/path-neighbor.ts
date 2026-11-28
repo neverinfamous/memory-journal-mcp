@@ -72,7 +72,7 @@ function collectChildMatches(rootDir: string, filename: string, allowDirectories
   const matches: string[] = [];
   const entries = cachedReaddirSync(rootDir, cache);
   if (entries === null) return matches;
-  for (const entry of getCachedSubdirs(entries, false)) {
+  for (const entry of getCachedSubdirs(entries, true)) {
     matches.push(...getFileCandidates(path.join(rootDir, entry.name), filename, allowDirectories, true, undefined, true, cache));
   }
   return matches;

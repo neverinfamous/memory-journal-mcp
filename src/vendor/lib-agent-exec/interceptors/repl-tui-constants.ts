@@ -344,7 +344,7 @@ function isBodySegmentInteractiveRepl(base: string, restArgs: readonly string[])
       if (eq === -1 && ((isJs && (NODE_VALUE_FLAGS.has(rawKey) || NODE_VALUE_FLAGS.has(normKey) || ((base === 'bun' || base === 'deno') && rawKey === '-c'))) || (base === 'lua' && rawKey === '-l') || (!isJs && !isPy && base !== 'lua' && (CONTAINER_SHELL_VALUE_FLAGS.has(rawKey) || (CONTAINER_SHELL_COMBINED_O_RE.test(rawKey) && !rawKey.slice(1).includes('c')))))) { i++; continue; }
       if (a.startsWith('-') || a.startsWith('+')) continue;
       if (isJs && (((base === 'bun' || base === 'deno') && a === 'repl') || (base === 'tsx' && a === 'watch') || (base === 'node' && a === 'inspect'))) return true;
-      if (isJs && !skippedJsSubcmd && BODY_JS_SUBCMDS.has(a)) { skippedJsSubcmd = true; continue; }
+      if (isJs && !skippedJsSubcmd && BODY_JS_SUBCMDS.has(a)) { skippedJsSubcmd = true; sawJsExec = true; continue; }
       if (!isJs && !isPy && base !== 'lua' && sawShellStdin) return true;
       return false;
     }

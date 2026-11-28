@@ -22,6 +22,7 @@ const FILE_EXT_ALNUM_RE = /\.[a-zA-Z0-9]{1,6}$/;
 const MNT_PREFIX_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/;
 const MNT_CAPTURE_RE = /^\/mnt\/([a-zA-Z])(?:\/(.*))?$/;
 const DOT_STAR_NO_SLASH_RE = /(?<![/\\])\.\*/;
+const MULTI_DOT_EXT_GLOB_RE = /^[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+\.\*$/;
 const GLOB_SIMPLE_TOKEN_RE = /^[*?a-zA-Z0-9_.-]+$/;
 const WS_ANY_RE = /\s/;
 
@@ -93,8 +94,8 @@ export function isGlobPathArg(arg: string, cwd?: string, cache?: Map<string, 'di
   if (!WIN_DRIVE_OR_DOT_PATH_RE.test(arg) && hasBackslashRegexEscape(arg, cwd, cache)) {
     return false;
   }
-  if (DOT_STAR_NO_SLASH_RE.test(arg)) return false;
-  return arg.includes('/') || arg.includes('\\') || FILE_EXT_SHORT_RE.test(arg) || GLOB_SIMPLE_TOKEN_RE.test(arg);
+  if (DOT_STAR_NO_SLASH_RE.test(arg) && !MULTI_DOT_EXT_GLOB_RE.test(arg)) return false;
+  return arg.includes('/') || arg.includes('\\') || FILE_EXT_SHORT_RE.test(arg) || MULTI_DOT_EXT_GLOB_RE.test(arg) || GLOB_SIMPLE_TOKEN_RE.test(arg);
 }
 
 export function hasUriOrNonDriveColon(value: string): boolean {

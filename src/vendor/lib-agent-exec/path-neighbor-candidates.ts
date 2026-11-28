@@ -360,7 +360,7 @@ function collectStemSynonyms(dir: string, baseStem: string, baseExt: string, res
 }
 
 function collectModularDirectory(dir: string, baseStem: string, baseExt: string, allowDirs: boolean, results: string[], probeChild: ChildKindProbe, cache?: PathProbeCache): void {
-  if (results.length > 0 || baseExt.length === 0) return;
+  if (results.length > 0 || baseExt.length === 0 || !CODE_EXT_RE.test(baseExt)) return;
   if (probeChild(baseStem) === 'dir') pushBarrelMatch(results, path.join(dir, baseStem), allowDirs, true, cache, true);
 }
 

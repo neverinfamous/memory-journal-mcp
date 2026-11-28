@@ -320,6 +320,7 @@ function assertNoUnsafeRipgrepExecFlags(args: readonly string[]): void {
 }
 
 export function handleRipgrepInterception(ctx: ExecutionContext, hasStdin: boolean): void {
+  const effectiveHasStdin = hasStdin || typeof ctx.payload.stdin === 'string';
   assertNoUnsafeRipgrepExecFlags(ctx.args);
   const unbundledFlags = normalizeRipgrepInvocation(ctx);
   assertNoUnsafeRipgrepExecFlags(ctx.args);
@@ -327,7 +328,7 @@ export function handleRipgrepInterception(ctx: ExecutionContext, hasStdin: boole
   let kindCache: Map<string, 'dir' | 'file' | 'none'> | undefined;
   const getKindCache = (): Map<string, 'dir' | 'file' | 'none'> => (kindCache ??= new Map<string, 'dir' | 'file' | 'none'>());
   const shapeState = { mutated: false };
-  const hasHelpOrVersion = healRipgrepPatternShape(ctx, hasStdin, flags, getKindCache, shapeState);
+  const hasHelpOrVersion = healRipgrepPatternShape(ctx, effectiveHasStdin, flags, getKindCache, shapeState);
   const postShapeFlags = shapeState.mutated ? readRipgrepSearchFlags(ctx) : flags;
   const pcreShifted = healRipgrepPcre2Lookarounds(ctx, postShapeFlags.hasPatternFlag, postShapeFlags.hasFiles, hasHelpOrVersion, postShapeFlags.patternIdx);
   const routePatternIdx = pcreShifted && postShapeFlags.patternIdx !== -1 ? postShapeFlags.patternIdx + 1 : postShapeFlags.patternIdx;
@@ -339,6 +340,6 @@ export function handleRipgrepInterception(ctx: ExecutionContext, hasStdin: boole
   const reusedPostShape = ctx.args === preRouteArgs && ctx.args.length === preRouteLen && ctx.args.length === prePruneLen;
   const updatedFlags = reusedPostShape ? postShapeFlags : readRipgrepSearchFlags(ctx);
   const finalPatternIdx = reusedPostShape ? routePatternIdx : updatedFlags.patternIdx;
-  appendRipgrepDefaultTarget(ctx, hasStdin, hasHelpOrVersion, updatedFlags.hasPatternFlag, updatedFlags.hasFiles, updatedFlags.positionalArgs);
+  appendRipgrepDefaultTarget(ctx, effectiveHasStdin, hasHelpOrVersion, updatedFlags.hasPatternFlag, updatedFlags.hasFiles, updatedFlags.positionalArgs);
   finalizeRipgrepArgs(ctx, unbundledFlags, hasHelpOrVersion, finalPatternIdx);
 }

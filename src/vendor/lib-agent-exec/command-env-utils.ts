@@ -383,7 +383,14 @@ export function resolveWindowsCommand(cmd: string, cwd: string, payloadEnv?: Rec
   if (!cmdLower.endsWith('.ps1') && typeof Bun !== 'undefined' && typeof Bun.which === 'function') {
     triedBunWhich = true;
     const bunHit = Bun.which(cmd, { PATH: pathEnv });
-    if (bunHit !== null && !hasUnsafeWin32PathSyntax(bunHit) && isExistingWindowsCommandFile(bunHit)) resolved = bunHit;
+    if (
+      bunHit !== null
+      && WIN_CMD_SCRIPT_EXTS.has(path.extname(bunHit).toLowerCase())
+      && !hasUnsafeWin32PathSyntax(bunHit)
+      && isExistingWindowsCommandFile(bunHit)
+    ) {
+      resolved = bunHit;
+    }
   }
   if (resolved === cmd && !(triedBunWhich && hasExt)) {
     const extsToCheck: readonly string[] = hasExt ? [''] : (triedBunWhich ? ['.ps1'] : WIN_RESOLVE_EXTS);
