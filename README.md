@@ -189,7 +189,7 @@ Control which tools are exposed using any of the 3 configuration sources (preced
 | `analytics`     | Statistics, cross-project insights                                                                                                                                                                  |
 | `relationships` | Link entries, visualize graphs                                                                                                                                                                      |
 | `io`            | JSON/Markdown export, Markdown directory import/export, and external knowledge base import (Notion, Obsidian, Logseq)                                                                               |
-| `admin`         | Update configuration, project registry management, entry update/delete/restore, rebuild/add to vector index, merge tags, search audit log, auto-prune, bulk operations (batch create/update/delete) |
+| `admin`         | Update configuration, project registry management, entry update/delete/restore, rebuild/add to vector index, merge tags, search audit log, auto-prune, database optimization (`optimize_database`), bulk operations (batch create/update/delete) |
 | `github`        | Issues, PRs, context, Kanban, **Milestones**, **Insights**, **issue lifecycle**, **Copilot Reviews**                                                                                                |
 | `git`           | Commit history, search, release info, patterns, staleness checks                                                                                                                                    |
 | `backup`        | Backup, list, restore, cleanup                                                                                                                                                                      |
@@ -575,7 +575,7 @@ Keep project memory self-cleaning, drift-free, and self-healing across stdio and
 
 - **Session Hooks & Issue Telemetry** — Pair client `SessionStart` / `PostToolUse` hooks (Google Antigravity `hooks.json`, Cursor `.cursor/hooks.json`) with built-in server error telemetry (`logs/agent-issues.jsonl`) to inject `workspace_id` + `project_number` context at startup and capture validation friction automatically.
 - **`CMS-02`: NREM Memory Consolidation (`optimize-journal`)** — Unattended closed-loop, self-improving NREM curation: timestamped backups, unassigned entry migration, Git/GitHub ground-truth & anchor staleness checks, episodic-to-semantic compaction, tag/graph defrag, auto-pruning, vector index parity, physical SQLite optimization (`optimize_database`), and proactive prompt/code/doc fixes behind a conditional targeted gate.
-- **`CMS-04`: REM Meta-Cognitive Supervisor (`cms-rem-supervisor`)** — Control-Plane safety audit: automatic restoration of erroneously soft-deleted high-value entries, `logs/agent-issues.jsonl` telemetry mining, and batched schema/prompt healing behind a Dirty-Tree Conditional Validation Gate.
+- **`CMS-04`: REM Meta-Cognitive Supervisor (`cms-rem-supervisor`)** — Meta-Plane closed-loop supervisor: automatic restoration of erroneously soft-deleted high-value entries, `logs/agent-issues.jsonl` telemetry mining, and proactive code/schema/prompt/doc healing behind a Targeted Code-vs-Docs Single-Pass Validation Gate.
 
 Trigger either workflow on demand or via scheduled background agents in **Cursor**, **Google Antigravity**, **Claude Code**, or **Windsurf**:
 

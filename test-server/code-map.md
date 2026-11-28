@@ -223,6 +223,7 @@ src/
 │       ├── health-operations.ts          # Adapter health checks & table stats
 │       ├── insights-operations.ts        # Analytics & digest adapter facade
 │       ├── lifecycle-operations.ts       # Auto-prune SQL CTE lifecycle execution
+│       ├── maintenance-operations.ts     # Physical SQLite maintenance (integrity/FK, dead tags, FTS5, WAL, VACUUM)
 │       ├── schema-errors.ts              # SQLite constraint/schema error mapping
 │       ├── vector-operations.ts          # sqlite-vec storage & lookup operations
 │       ├── insights/                     # Insight query modules
@@ -369,7 +370,7 @@ src/
     │   │   ├── batch-tools.ts            # Batch admin tools (batch_create/update/delete_entries)
     │   │   ├── batch-create-helpers.ts   # Batch create validation & vector indexing helpers
     │   │   ├── batch-vector-helpers.ts   # Workspace-scoped batch delete & vector cleanup helpers
-    │   │   ├── lifecycle-tools.ts        # run_auto_prune handler
+    │   │   ├── lifecycle-tools.ts        # run_auto_prune and optimize_database handlers
     │   │   ├── project-tools.ts          # Project registry CRUD handlers
     │   │   ├── misc-tools.ts             # Misc admin tools (merge_tags, search_audit_log)
     │   │   ├── vector-tools.ts           # Vector admin tools (rebuild_vector_index, add_to_vector_index)
@@ -838,7 +839,7 @@ The E2E test `tests/e2e/zod-sweep.spec.ts` calls every tool with `{}` and assert
 | File / Directory                                       | Purpose                                                                                                                                              |
 | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `test-server/README.md`                                | Agent testing orchestration doc                                                                                                                      |
-| `test-server/tool-reference.md`                        | Categorized 108-tool inventory                                                                                                                       |
+| `test-server/tool-reference.md`                        | Categorized 109-tool inventory                                                                                                                       |
 | `test-server/code-map.md`                              | This file — agent-optimized codebase navigation                                                                                                      |
 | `test-server/test-preflight.md`                        | Pre-test verification checklist                                                                                                                      |
 | `test-server/standard/`                                | Deterministic Direct MCP test track (65 modular `test-*.md` files / 68 `.md` total incl. `coordinator-workflow.md`)                                  |

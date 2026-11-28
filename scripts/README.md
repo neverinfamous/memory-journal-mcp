@@ -26,6 +26,9 @@
 | `vendor-doc-neutralizer.ts` | Strips host-local `.agents/scripts` invocations from synced vendor Markdown docs so vendored copies stay path-neutral. | Imported by `scripts/sync-vendor.ts` |
 | `vendor-import-scanner.ts` | Lightweight comment/string/template/regex-aware ESM module specifier scanner used by `sync-vendor.ts` (avoiding `typescript` compiler cold-start overhead). | Imported by `scripts/sync-vendor.ts` |
 | `print-summary.ts` | Utility to test the `session-summary` prompt generation output using the current repository context. | `pnpm exec tsx scripts/print-summary.ts` |
+| `sync-vendor-workflow.ts` | Drift detection and upstream diff workflow helpers imported by `scripts/sync-vendor.ts`. | Imported by `scripts/sync-vendor.ts` |
+| `update-badges-commit.ts` | Stages and commits updated README badge changes imported by `scripts/update-badges.ts`. | Imported by `scripts/update-badges.ts` |
+| `update-badges-metrics.ts` | Parses Vitest coverage and Playwright E2E metrics imported by `scripts/update-badges.ts`. | Imported by `scripts/update-badges.ts` |
 
 ## Best Practices
 
