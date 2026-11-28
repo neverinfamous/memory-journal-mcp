@@ -124,9 +124,13 @@ function buildOptimizeWorkflowOptionsSection(
     optionCHeading: string,
     targetProject: string | undefined,
     limitDisplay: string,
+    isAutonomousFull: boolean,
     targetScope?: { workspaceId: string; projectNumber?: number }
 ): string {
     const autoPruneArg = formatAutoPruneScopeArg(targetScope ?? targetProject)
+    const reportPart5Heading = isAutonomousFull
+        ? '5. **Comprehensive Multi-Agent Domain Audit, Episodic Compaction & Noise Pruning (Advanced Tier - Executed Automatically)**:'
+        : '5. **Comprehensive Multi-Agent Domain Audit, Episodic Compaction & Noise Pruning (Advanced Tier - Presented to User for Choice)**:'
     return `## Workflow Execution Options
 
 ### Option A: Quick Health & Priority Workspace Unassigned Audit (Executed Automatically)
@@ -178,7 +182,7 @@ Every execution report MUST follow this exact 5-part Markdown layout plus the Re
 4. **The 3 Optimization Workflow Options**:
    - Detailed breakdown of Option A (Safety Backup & Priority Unassigned Scan - Executed Automatically).
    - Detailed breakdown of Option B (Ground-Truth, Staleness & Targeted Quality Dimension Audit - Executed Automatically).
-5. **Comprehensive Multi-Agent Domain Audit, Episodic Compaction & Noise Pruning (Advanced Tier)**:
+${reportPart5Heading}
    - Domain-based subagent partitioning description.
    - 5-Dimension single-pass optimization, episodic compaction & noise pruning breakdown.
    - Subagent parallelization & parent agent resource reclamation guarantee.
@@ -280,6 +284,7 @@ function buildOptimizePromptResponse(params: {
         optionCHeading,
         params.targetProject,
         limitDisplay,
+        params.isAutonomousFull,
         params.targetScope
     )
 

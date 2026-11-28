@@ -205,6 +205,9 @@ describe('Prompt Handlers', () => {
             const quickText = quickRes.messages[0]?.content.text ?? ''
             expect(quickText).toContain('INTERACTIVE HANDOVER FOR COMPREHENSIVE MULTI-AGENT DOMAIN AUDIT')
             expect(quickText).toContain('while (processed < 500)')
+            expect(quickText).toContain(
+                'Comprehensive Multi-Agent Domain Audit, Episodic Compaction & Noise Pruning (Advanced Tier - Presented to User for Choice)'
+            )
 
             const fullRes = await getPrompt(
                 'optimize-journal',
@@ -214,6 +217,9 @@ describe('Prompt Handlers', () => {
             const fullText = fullRes.messages[0]?.content.text ?? ''
             expect(fullText).toContain('UNATTENDED FULL-DEPTH EXECUTION PROTOCOL')
             expect(fullText).toContain('for (let _page = 0; _page < 200; _page++)')
+            expect(fullText).toContain(
+                'Comprehensive Multi-Agent Domain Audit, Episodic Compaction & Noise Pruning (Advanced Tier - Executed Automatically)'
+            )
             expect(fullText).not.toContain('INTERACTIVE HANDOVER FOR COMPREHENSIVE MULTI-AGENT DOMAIN AUDIT')
         })
 
