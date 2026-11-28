@@ -24,11 +24,21 @@ const SYNC_SCRATCH_BUFFER = Buffer.allocUnsafe(STREAM_READ_CHUNK_BYTES);
 const UNBORN_HEAD_REGEX = /unknown revision|ambiguous argument 'HEAD'|bad revision 'HEAD'|needed a single revision/i;
 const NEWLINE_SPLIT_REGEX = /\r?\n/;
 
-function formatGitStatusFailure(err: unknown, status?: number | null, stderr?: string): Error {
+function isGitTimeoutError(err: Error): boolean {
+  const code = 'code' in err ? err.code : undefined;
+  const killed = 'killed' in err ? err.killed : undefined;
+  const signal = 'signal' in err ? err.signal : undefined;
+  return code === 'ETIMEDOUT' || (killed === true && (signal === 'SIGTERM' || signal === 'SIGKILL'));
+}
+
+export function formatGitStatusFailure(err: unknown, status?: number | null, stderr?: string): Error {
   if (err instanceof Error && 'code' in err && err.code === 'ENOENT') {
     return new Error(JSON.stringify({ error: 'GitExecutableNotFound', message: 'The git binary is missing from the environment PATH.' }), { cause: err });
   }
   if (err instanceof Error) {
+    if (isGitTimeoutError(err)) {
+      return new Error(`Git status timed out after ${GIT_TIMEOUT_MS}ms (large working tree; pass --path <subdir> to scope the scan).`, { cause: err });
+    }
     const stderrProp = 'stderr' in err && typeof err.stderr === 'string' ? err.stderr.trim() : '';
     return new Error(`Git status failed: ${scrubCredentialUrls(stderrProp || err.message)}`, { cause: err });
   }
