@@ -562,7 +562,7 @@ export OAUTH_CLOCK_TOLERANCE=60
 memory-journal-mcp --transport http --port 3000
 ```
 
-> **Note:** OAuth is opt-in. When not enabled, the server falls back to simple token authentication via `MCP_AUTH_TOKEN` environment variable, or runs without authentication. For a turnkey local Keycloak 26.4.7 OAuth 2.1 Compose setup, see [`examples/oauth-keycloak/`](examples/oauth-keycloak/README.md).
+> **Note:** OAuth is opt-in. When not enabled, the server falls back to simple token authentication via `MCP_AUTH_TOKEN` environment variable, or runs without authentication. For a turnkey local Keycloak 26.8.2 OAuth 2.1 Compose setup, see [`examples/oauth-keycloak/`](examples/oauth-keycloak/README.md).
 
 ### 🔄 Session Management
 
@@ -792,7 +792,7 @@ pnpm run test:e2e  # End-to-end HTTP/SSE transport tests
 ## 📚 Documentation & Resources
 
 - **[GitHub Wiki](https://github.com/neverinfamous/memory-journal-mcp/wiki)** - Complete documentation
-- **[Examples & Deployment Templates](examples/README.md)** - Prometheus/Grafana/Loki/Datadog stack, Keycloak 26.4.7 OAuth 2.1, and YAML config
+- **[Examples & Deployment Templates](examples/README.md)** - Prometheus/Grafana/Loki/Datadog stack, Keycloak 26.8.2 OAuth 2.1, and YAML config
 - **[Automations Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)** - Nightly CMS consolidation (`CMS-02`), REM self-healing supervisor (`CMS-04`), and cross-client scheduling
 - **[Deployment Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Deployment)** - CI/CD pipeline, environments, and version bump checklist
 - **[Docker Hub](https://hub.docker.com/r/writenotenow/memory-journal-mcp)** - Container images

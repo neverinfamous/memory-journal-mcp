@@ -1,4 +1,4 @@
-# Local OAuth 2.1 Development Stack: Keycloak 26.4.7 + memory-journal-mcp
+# Local OAuth 2.1 Development Stack: Keycloak 26.8.2 + memory-journal-mcp
 #
 # Usage:
 #   docker compose -f examples/oauth-keycloak/docker-compose.yml up -d
@@ -17,9 +17,11 @@
 
 services:
   keycloak:
-    image: quay.io/keycloak/keycloak:26.4.7
+    image: quay.io/keycloak/keycloak:26.8.2
     container_name: mj-keycloak-dev
-    command: ['start-dev', '--import-realm']
+    # Keycloak 26.6+ binds dev mode to localhost by default; bind all interfaces so the
+    # published ports (8080/3000) are reachable from the Docker host.
+    command: ['start-dev', '--import-realm', '--http-host=0.0.0.0']
     environment:
       - KC_BOOTSTRAP_ADMIN_USERNAME=${KC_BOOTSTRAP_ADMIN_USERNAME:-admin}
       - KC_BOOTSTRAP_ADMIN_PASSWORD=${KC_BOOTSTRAP_ADMIN_PASSWORD:-admin}

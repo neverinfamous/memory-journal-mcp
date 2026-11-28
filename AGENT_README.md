@@ -128,7 +128,7 @@ memory-journal-mcp/
 ├── .github/ (19 files)                      # GitHub Actions CI, Docker, CodeQL, and Dependabot workflows
 ├── examples/                                # Portable monitoring, Keycloak OAuth, and YAML config templates
 │   ├── configs/ (2 files)                   # Annotated YAML configuration example and precedence guide
-│   ├── oauth-keycloak/ (3 files)            # Local Keycloak 26.4.7 OAuth 2.1 Compose stack and realm export
+│   ├── oauth-keycloak/ (3 files)            # Local Keycloak 26.8.2 OAuth 2.1 Compose stack and realm export
 │   ├── observability/ (15 files)            # Prometheus, Grafana, Loki, Alloy, and Datadog AD templates
 │   └── README.md                            # Examples index and deployment cross-links
 ├── releases/ (45 files)                     # Release notes archive

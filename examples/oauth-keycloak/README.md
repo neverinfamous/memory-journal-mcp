@@ -1,6 +1,6 @@
 # Keycloak OAuth 2.1 Local Development Guide
 
-Run `memory-journal-mcp` over HTTP/SSE with full OAuth 2.1 JWT/JWKS validation backed by **Keycloak 26.4.7**.
+Run `memory-journal-mcp` over HTTP/SSE with full OAuth 2.1 JWT/JWKS validation backed by **Keycloak 26.8.2**.
 
 > [!WARNING]
 > This setup is for **local development only** (`start-dev`, plaintext loopback issuer, and a sample dev client secret). See the production hardening checklist at the bottom before exposing over a network.
@@ -9,7 +9,7 @@ Run `memory-journal-mcp` over HTTP/SSE with full OAuth 2.1 JWT/JWKS validation b
 
 ## Included Files
 
-- [`docker-compose.yml`](./docker-compose.yml) — Launches Keycloak 26.4.7 (`:8080`) with realm auto-import and `memory-journal-mcp` (`:3000`) sharing its loopback network namespace.
+- [`docker-compose.yml`](./docker-compose.yml) — Launches Keycloak 26.8.2 (`:8080`) with realm auto-import and `memory-journal-mcp` (`:3000`) sharing its loopback network namespace.
 - [`realm-export.json`](./realm-export.json) — Pre-configured `mcp` realm defining all 6 canonical scopes (`read`, `write`, `team`, `audit`, `admin`, `full`), the confidential `memory-journal-client` service-account client, and an OIDC Audience Mapper setting `aud: "memory-journal-mcp"`.
 
 ---
@@ -24,7 +24,7 @@ Wait until both `mj-keycloak-dev` (`9000/health/ready`) and `mj-mcp-oauth-dev` (
 
 ## Option B: Local Keycloak Binary + Host `memory-journal-mcp`
 
-If you already run Keycloak 26.4.7 locally on the host:
+If you already run Keycloak 26.8.2 locally on the host:
 
 ```bash
 # Terminal 1: Start Keycloak in dev mode importing realm-export.json
@@ -41,6 +41,9 @@ memory-journal-mcp --transport http --port 3000 --metrics-export prometheus
 ```
 
 ---
+
+> [!NOTE]
+> **Upgrading from 26.4.x:** Keycloak 26.6+ binds `start-dev` to `localhost` by default, so the Compose file passes `--http-host=0.0.0.0` (needed for the published ports). For Option B on the host, loopback binding is sufficient. The bundled realm uses `http://localhost` redirect URIs, which is fine unless you enable the `secure-client-uris` client-policy executor (it requires HTTPS as of 26.6). If you reuse an existing `mj_oauth_data`/Keycloak volume, a minor-version upgrade requires a full shutdown (no mixed-version rolling).
 
 ## Verify OAuth 2.1 Flows (`curl`)
 

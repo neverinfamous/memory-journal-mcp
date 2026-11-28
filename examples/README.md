@@ -7,7 +7,7 @@ Deployment, authentication, configuration, and observability templates for `memo
 | Path | Purpose |
 | --- | --- |
 | [`observability/`](./observability/) | Self-hosted Prometheus, Grafana, Loki, Grafana Alloy, and Datadog OpenMetrics Autodiscovery v2 monitoring stack with pre-provisioned overview, AI efficiency, and audit-log dashboards. |
-| [`oauth-keycloak/`](./oauth-keycloak/) | Local Keycloak 26.4.7 OAuth 2.1 development stack with imported `mcp` realm, all 6 canonical scopes (`read`, `write`, `team`, `audit`, `admin`, `full`), Audience Mapper (`aud: memory-journal-mcp`), and `curl` verification flow. |
+| [`oauth-keycloak/`](./oauth-keycloak/) | Local Keycloak 26.8.2 OAuth 2.1 development stack with imported `mcp` realm, all 6 canonical scopes (`read`, `write`, `team`, `audit`, `admin`, `full`), Audience Mapper (`aud: memory-journal-mcp`), and `curl` verification flow. |
 | [`configs/`](./configs/) | Annotated multi-repo YAML configuration (`memory-journal.config.yaml`) and precedence/hot-reload guide. |
 
 ## Root Quick-Start Files
