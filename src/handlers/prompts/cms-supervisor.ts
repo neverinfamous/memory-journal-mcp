@@ -150,7 +150,7 @@ ${markUntrustedContent(params.deletedSnippet)}
    - Confirm \`0\` unassigned (\`workspaceId === 'default'\` or \`projectNumber <= 0\`) entries exist across \`workspace_id: '*'\` via \`mj.core.getRecentEntries({ workspace_id: 'default', limit: 50 })\` and cursor-paginated \`mj.core.getRecentEntries({ workspace_id: '*', limit: 100 })\` (never call \`search_entries\` without a \`query\` or non-default filter).
    - Check vector index parity via \`await mj.search.getVectorIndexStats({})\`; if vector count drifts from active entry count, run \`await mj.admin.rebuildVectorIndex({ workspace_id: '*' })\`.
 
-### Phase B — Cross-Run Experience, Telemetry Mining & Automation Self-Improvement
+### Phase B — Cross-Run Experience, Telemetry Mining & Closed-Loop Self-Improvement
 1. Inspect \`logs/agent-issues.jsonl\` and \`logs/mcp-audit.jsonl\` for recurring tool validation failures, parameter hallucinations, or unhandled edge cases.
 2. Review the **Root-Cause Investigation** section of the latest \`CMS-02\` maintenance entry and recent \`session-summary\` \`## Unfinished / Blocked\` sections across projects.
 3. Follow the **Two-Tier Healing Hierarchy** — **Prevent** first (coerce, normalize, or alias hallucinatory inputs seamlessly), **Mitigate** only when safe inference risks data loss (throw pre-validation error prefixed verbatim with \`🛠️ AUTONOMOUS HEALING: \`) — across the **6 Architectural Healing Layers**:
@@ -160,7 +160,8 @@ ${markUntrustedContent(params.deletedSnippet)}
    - **Layer 4**: \`METHOD_ALIASES\` (\`src/codemode/constants/method-aliases.ts\`) obeying the same-group resolution invariant (every alias resolves to a real method in its own group).
    - **Layer 5**: CLI synonyms, catch-all args, and \`addHelpText\` guardrails.
    - **Layer 6**: Native tools first, verify apparent line-shift type errors with \`pnpm run typecheck\`, and never pass \`-CommandType Application\` to \`Get-Command\` under PowerShell proxy functions.
-4. Check and update \`memory-journal-mcp\` documentation as needed and appropriate when schemas, tools, Code Mode aliases, CLI flags, prompts, or supervisor rules change (\`AGENT_README.md\`, \`README.md\`, \`DOCKER_README.md\` strictly \`< 25,000\` chars, \`SECURITY.md\`, bundled \`skills/memory-journal-mcp/SKILL.md\`, \`src/constants/instructions/markdown/*.md\` compiled via \`pnpm run generate:instructions\`, \`test-server/code-map.md\` via \`pnpm run generate:code-map\`, \`test-server/tool-reference.md\`, \`test-server/prompts-reference.md\`, and affected wiki pages including \`Automations.md\`).
+4. **Closed-Loop Self-Improvement**: Beyond logged telemetry failures, proactively implement any deterministic bug fixes, workflow/prompt/tool/schema/instruction optimizations, or automation/doc/sidecar improvements noticed during the run (including this \`cms-rem-supervisor\` prompt, \`optimize-journal\`, client automation configs, and connected docs) on clean unlocked repositories without touching foreign WIP.
+5. Check and update \`memory-journal-mcp\` documentation as needed and appropriate when schemas, tools, Code Mode aliases, CLI flags, prompts, or supervisor rules change (\`AGENT_README.md\`, \`README.md\`, \`DOCKER_README.md\` strictly \`< 25,000\` chars, \`SECURITY.md\`, bundled \`skills/memory-journal-mcp/SKILL.md\`, \`src/constants/instructions/markdown/*.md\` compiled via \`pnpm run generate:instructions\`, \`test-server/code-map.md\` via \`pnpm run generate:code-map\`, \`test-server/tool-reference.md\`, \`test-server/prompts-reference.md\`, and affected wiki pages including \`Automations.md\`).
 
 ### Phase C — Batched Adaptation & Targeted Single-Pass Validation Gate
 > [!IMPORTANT]
