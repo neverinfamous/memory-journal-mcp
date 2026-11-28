@@ -333,14 +333,15 @@ describe('Pass 80 Audit — Code Mode, ReDoS, Authz Ordering, Importer & CLI', (
                 {}
             )
             const intercepted = handlers.get('tools/call')
-            const denied = await runWithAuthContext({ claims: { scopes: ['read'] } } as never, () =>
+            const denied = (await runWithAuthContext({ claims: { scopes: ['read'] } } as never, () =>
                 intercepted?.(
                     { method: 'tools/call', params: { name: 'create_entry_minimal', arguments: { content: 'hi', project_number: -5 } } },
                     {}
                 )
-            )
-            expect(origCalls).toEqual(['create_entry'])
-            expect((denied as { isError?: boolean }).isError).toBe(true)
+            )) as { isError?: boolean; structuredContent?: { code?: string } }
+            expect(origCalls).toEqual([])
+            expect(denied.isError).toBe(true)
+            expect(denied.structuredContent?.code).toBe('PERMISSION_DENIED')
         } finally {
             cfgMgr.close()
         }

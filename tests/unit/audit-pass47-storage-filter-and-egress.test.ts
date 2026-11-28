@@ -134,19 +134,22 @@ describe('Pass 47 Security Audit — Storage, Filter & Egress Parity', () => {
             )
             const toolCallHandler = handlers.get('tools/call')
             expect(toolCallHandler).toBeDefined()
-            const res = await runWithAuthContext(
+            const reqParams = { name: 'delete_entry', arguments: { entryId: 99 } }
+            const res = (await runWithAuthContext(
                 { authenticated: true, scopes: ['read'], claims: { sub: 'u-m6', scope: 'read' } },
                 () =>
                     toolCallHandler?.(
                         {
                             method: 'tools/call',
-                            params: { name: 'delete_entry', arguments: { entryId: 99 } },
+                            params: reqParams,
                         },
                         {}
                     ) ?? Promise.resolve(undefined)
-            )
-            expect(res).toEqual({ interceptedPreHeal: true })
-            expect(capturedArgs).toEqual({ entryId: 99 })
+            )) as { isError?: boolean; structuredContent?: { code?: string } }
+            expect(res.isError).toBe(true)
+            expect(res.structuredContent?.code).toBe('PERMISSION_DENIED')
+            expect(capturedArgs).toBeUndefined()
+            expect(reqParams.arguments).toEqual({ entryId: 99 })
         } finally {
             db.close()
         }

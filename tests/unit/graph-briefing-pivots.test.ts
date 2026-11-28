@@ -4580,4 +4580,138 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         expect(tagStringBroken.success).toBe(true)
         expect(db.searchEntries('p32-tag-broken', { workspaceId: 'memory-journal-mcp' }).entries).toHaveLength(1)
     })
+
+    it('enforces Pass 33 pre-validation PERMISSION_DENIED and TOOL_DISABLED on real McpServer tools/call with invalid args and audit denial logging', async () => {
+        const { createServerInstance } = await import('../../src/server/mcp-server/tool-registration/register-tools.js')
+        const { ConfigManager } = await import('../../src/utils/config-manager.js')
+        const { getTools } = await import('../../src/handlers/tools/index.js')
+        const { parseToolFilter } = await import('../../src/filtering/tool-filter.js')
+        const { runWithAuthContext } = await import('../../src/auth/auth-context.js')
+        const prevTeamAuthor = process.env['TEAM_AUTHOR']
+        delete process.env['TEAM_AUTHOR']
+
+        const denials: { target: string; reason: string }[] = []
+        const srvRuntime = new ServerRuntime()
+        srvRuntime.auditLogger = {
+            logDenial: (target: string, reason: string) => {
+                denials.push({ target, reason })
+            },
+        } as unknown as ServerRuntime['auditLogger']
+
+        const cfgManager = new ConfigManager({
+            briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+        })
+        const handlerCfg: ToolHandlerConfig = { runtime: srvRuntime, codemodeEnabled: true }
+        const allTools = getTools(db, null, undefined, undefined, handlerCfg, teamDb)
+        const allToolNames = new Set(allTools.map((t) => t.name))
+        const server = createServerInstance(
+            { db, teamDb, configManager: cfgManager, runtime: srvRuntime, allowedIoRoots: [tmpDir] },
+            { name: 'test-p33', version: '1.0.0', transport: 'stdio', codemodeEnabled: true },
+            [],
+            [],
+            allTools,
+            allToolNames,
+            handlerCfg
+        )
+        const handlers = (
+            server.server as unknown as {
+                _requestHandlers: Map<string, (req: unknown, extra: unknown) => Promise<unknown>>
+            }
+        )._requestHandlers
+        const callHandler = handlers.get('tools/call')
+        if (callHandler === undefined) throw new Error('Expected tools/call handler')
+
+        const readAuth = {
+            authenticated: true,
+            scopes: ['read'],
+            claims: { sub: 'p33-reader', scopes: ['read'], exp: 9999999999, iat: 1 },
+        }
+        const teamAuth = {
+            authenticated: true,
+            scopes: ['team'],
+            claims: { sub: 'p33-team', scopes: ['team'], exp: 9999999999, iat: 1 },
+        }
+
+        try {
+            // 1. OAuth read-only caller with invalid Zod arg types / refine failures gets PERMISSION_DENIED + audit denial
+            const readCases: { name: string; args: Record<string, unknown>; expectedTarget: string }[] = [
+                { name: 'delete_entry', args: { permanent: 'yes' }, expectedTarget: 'delete_entry' },
+                { name: 'mj_execute_code', args: { timeout: 'bad' }, expectedTarget: 'mj_execute_code' },
+                { name: 'execute_code', args: { timeout: 'bad' }, expectedTarget: 'mj_execute_code' },
+                { name: 'update_entry', args: {}, expectedTarget: 'update_entry' },
+            ]
+            for (const c of readCases) {
+                const res = (await runWithAuthContext(readAuth, () =>
+                    callHandler({ method: 'tools/call', params: { name: c.name, arguments: c.args } }, {})
+                )) as { isError?: boolean; structuredContent?: { code?: string } }
+                expect(res.isError).toBe(true)
+                expect(res.structuredContent?.code).toBe('PERMISSION_DENIED')
+            }
+
+            // 2. Capabilities-gated admin team tool denied for team-only token even with invalid args
+            const capDenied = (await runWithAuthContext(teamAuth, () =>
+                callHandler(
+                    { method: 'tools/call', params: { name: 'team_export_markdown', arguments: { output_dir: 123 } } },
+                    {}
+                )
+            )) as { isError?: boolean; structuredContent?: { code?: string } }
+            expect(capDenied.isError).toBe(true)
+            expect(capDenied.structuredContent?.code).toBe('PERMISSION_DENIED')
+
+            // 3. Unauthenticated team_* calls with invalid args / empty refine payload get PERMISSION_DENIED + audit denial
+            for (const c of [
+                { name: 'team_create_entry', args: { content: 123 } },
+                { name: 'team_update_entry', args: {} },
+            ]) {
+                const res = (await callHandler(
+                    { method: 'tools/call', params: { name: c.name, arguments: c.args } },
+                    {}
+                )) as { isError?: boolean; structuredContent?: { code?: string } }
+                expect(res.isError).toBe(true)
+                expect(res.structuredContent?.code).toBe('PERMISSION_DENIED')
+            }
+            expect(denials.map((d) => d.target)).toEqual([
+                'delete_entry',
+                'mj_execute_code',
+                'mj_execute_code',
+                'update_entry',
+                'team_export_markdown',
+                'team_create_entry',
+                'team_update_entry',
+            ])
+            expect(denials.slice(-2).every((d) => d.reason === 'Unauthenticated team access')).toBe(true)
+
+            // 4. Filter-blocked registered tools & aliases with invalid args / empty refine payload get TOOL_DISABLED (not VALIDATION_ERROR)
+            cfgManager.updateConfig({
+                rawToolFilter: 'readonly',
+                toolFilterConfig: parseToolFilter('readonly'),
+            })
+            for (const c of [
+                { name: 'delete_entry', args: { permanent: 'yes' } },
+                { name: 'create_entry_minimal', args: { project_number: 'bad' } },
+                { name: 'update_entry', args: {} },
+            ]) {
+                const res = (await callHandler(
+                    { method: 'tools/call', params: { name: c.name, arguments: c.args } },
+                    {}
+                )) as { isError?: boolean; structuredContent?: { code?: string } }
+                expect(res.isError).toBe(true)
+                expect(res.structuredContent?.code).toBe('TOOL_DISABLED')
+            }
+            cfgManager.updateConfig({
+                rawToolFilter: 'codemode',
+                toolFilterConfig: parseToolFilter('codemode'),
+                codemodeInternalFullAccess: false,
+            })
+            const codemodeBlocked = (await callHandler(
+                { method: 'tools/call', params: { name: 'delete_entry', arguments: { permanent: 'yes' } } },
+                {}
+            )) as { isError?: boolean; structuredContent?: { code?: string } }
+            expect(codemodeBlocked.isError).toBe(true)
+            expect(codemodeBlocked.structuredContent?.code).toBe('TOOL_DISABLED')
+        } finally {
+            cfgManager.close()
+            if (prevTeamAuthor !== undefined) process.env['TEAM_AUTHOR'] = prevTeamAuthor
+        }
+    })
 })
