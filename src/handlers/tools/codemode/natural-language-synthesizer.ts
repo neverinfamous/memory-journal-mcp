@@ -119,18 +119,25 @@ export function parseProjectNumberField(
 /** Resolve workspace/project scope from a primary entry/context bag while preventing outer project inheritance across mismatched explicit workspaces. */
 export function resolveCompatibleInheritedScope(
     primary: Record<string, unknown>,
-    secondary: Record<string, unknown>
+    secondary: Record<string, unknown>,
+    allowDefaultProjForward = true
 ): { projVal: number | string | undefined; wsVal: string | undefined } {
     const entryWs = readWorkspaceField(primary, {})
     const outerWs = readWorkspaceField(secondary, {})
     const entryProj = parseProjectNumberField(primary, {})
     const outerProj = parseProjectNumberField(secondary, {})
-    const wsDiffersFromOuter =
-        entryWs !== undefined &&
-        (outerWs !== undefined
-            ? entryWs.trim().toLowerCase() !== outerWs.trim().toLowerCase()
-            : entryWs.trim().toLowerCase() === 'default')
-    const projVal = entryProj ?? (!wsDiffersFromOuter ? outerProj : undefined)
+    const compatibleWs =
+        entryWs === undefined || entryWs.trim().toLowerCase() === outerWs?.trim().toLowerCase()
+    const outerIsDefault = outerWs?.trim().toLowerCase() === 'default'
+    const entryIsDefault = entryWs?.trim().toLowerCase() === 'default'
+    const outerIsDefaultWithoutEntryWs = entryWs === undefined && outerIsDefault
+    const allowOuterProj =
+        entryProj === undefined &&
+        outerProj !== undefined &&
+        compatibleWs &&
+        (!entryIsDefault || outerIsDefault) &&
+        (!outerIsDefaultWithoutEntryWs || allowDefaultProjForward)
+    const projVal = entryProj ?? (allowOuterProj ? outerProj : undefined)
     const wsVal = entryWs ?? (entryProj === undefined ? outerWs : undefined)
     return { projVal, wsVal }
 }

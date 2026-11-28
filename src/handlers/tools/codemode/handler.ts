@@ -114,9 +114,9 @@ function extractJsonRecoveryControlFlags(
         try {
             parsed = JSON.parse(trimmed)
         } catch {
-            return undefined
+            parsed = undefined
         }
-        return isRecord(parsed) ? collectRecoveryContainerFlags(parsed, outerRec) : undefined
+        if (isRecord(parsed)) return collectRecoveryContainerFlags(parsed, outerRec)
     }
     const fuzzy = extractFuzzyEntryControlFlags(trimmed)
     if (fuzzy === undefined) return undefined

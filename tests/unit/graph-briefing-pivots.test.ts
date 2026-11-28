@@ -4404,4 +4404,92 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
             expect(roBlocked.code).toBe('PERMISSION_DENIED')
         }
     })
+
+    it('enforces Pass 31 brace-wrapped broken JS recovery control flags and inherited-scope parity in natural-language/context recovery', async () => {
+        const { callTool } = await import('../../src/handlers/tools/index.js')
+        const { runWithAuthContext } = await import('../../src/auth/auth-context.js')
+        const { recoverFromContextField } = await import(
+            '../../src/handlers/tools/codemode/context-payload-recovery.js'
+        )
+        const { resolveCompatibleInheritedScope } = await import(
+            '../../src/handlers/tools/codemode/natural-language-synthesizer.js'
+        )
+        const p31Reg = {
+            'memory-journal-mcp': { path: path.join(os.tmpdir(), 'p31-mj'), project_number: 5 },
+            other_repo: { path: path.join(os.tmpdir(), 'p31-other'), project_number: 16 },
+        }
+        const toolCfg = { codemodeEnabled: true, runtime: new ServerRuntime(), projectRegistry: p31Reg }
+        const p31Auth = {
+            authenticated: true,
+            claims: { sub: 'p31-rate-bucket', scopes: ['full'], exp: 9999999999, iat: 1 },
+        }
+
+        // 1. Brace-wrapped broken JS falls through JSON.parse error to extractFuzzyEntryControlFlags
+        const braceRo = (await runWithAuthContext(p31Auth, () =>
+            callTool(
+                'mj_execute_code',
+                {
+                    workspace_id: 'memory-journal-mcp',
+                    project_number: 5,
+                    code: `{ mj.core.createEntry({ content: "p31-brace-ro", readonly: true, dry_run: true ) }`,
+                },
+                db,
+                undefined,
+                undefined,
+                toolCfg
+            )
+        )) as { success?: boolean }
+        expect(braceRo.success).toBe(false)
+        expect(db.searchEntries('p31-brace-ro', { workspaceId: 'memory-journal-mcp' }).entries).toHaveLength(0)
+
+        const braceDry = (await runWithAuthContext(p31Auth, () =>
+            callTool(
+                'mj_execute_code',
+                {
+                    workspace_id: 'memory-journal-mcp',
+                    project_number: 5,
+                    code: `{ mj.core.createEntry({ content: "p31-brace-dry", dry_run: true ) }`,
+                },
+                db,
+                undefined,
+                undefined,
+                toolCfg
+            )
+        )) as { success?: boolean; simulated?: boolean; error?: string }
+        expect(braceDry.error).toBeUndefined()
+        expect(braceDry).toMatchObject({ success: true, simulated: true })
+        expect(db.searchEntries('p31-brace-dry', { workspaceId: 'memory-journal-mcp' }).entries).toHaveLength(0)
+
+        const braceConflict = (await runWithAuthContext(p31Auth, () =>
+            callTool(
+                'mj_execute_code',
+                {
+                    workspace_id: 'memory-journal-mcp',
+                    project_number: 5,
+                    use_test_db: true,
+                    code: `{ mj.core.createEntry({ content: "p31-brace-conflict", use_test_db: false ) }`,
+                },
+                db,
+                undefined,
+                undefined,
+                toolCfg
+            )
+        )) as { success?: boolean; code?: string }
+        expect(braceConflict.success).toBe(false)
+        expect(braceConflict.code).toBe('VALIDATION_ERROR')
+
+        // 2. resolveCompatibleInheritedScope never leaks outer project_number onto explicit child workspace when outer workspace is omitted
+        expect(
+            resolveCompatibleInheritedScope({ workspace_id: 'other_repo', query: 'audit' }, { project_number: 5 }, false)
+        ).toEqual({ wsVal: 'other_repo', projVal: undefined })
+
+        // 3. context.query recovery never forwards outer default project_number
+        const defaultCtxSearch = recoverFromContextField(
+            { query: 'p31-default-search' },
+            { workspace_id: 'default', project_number: 5 }
+        )
+        expect(typeof defaultCtxSearch).toBe('string')
+        expect(String(defaultCtxSearch)).toContain('"workspace_id":"default"')
+        expect(String(defaultCtxSearch)).not.toContain('"project_number":5')
+    })
 })

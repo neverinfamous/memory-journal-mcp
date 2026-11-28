@@ -126,11 +126,11 @@ export function recoverFromContextField(
         const recoveredCtx = extractAndRecoverRecordCode(ctxVal, outerParams)
         return recoveredCtx ?? recoveryValidationFailure(unrecoverableMessage)
     }
-    const { wsVal, projVal } = resolveCompatibleInheritedScope(ctxVal, outerFallback)
     if (typeof ctxVal['query'] === 'string' && ctxVal['query'].trim().length > 0) {
         if (Buffer.byteLength(ctxVal['query'], 'utf-8') > MAX_RECOVERED_CONTEXT_CODE_BYTES) {
             return oversizedContextFailure()
         }
+        const { wsVal, projVal } = resolveCompatibleInheritedScope(ctxVal, outerFallback, false)
         const searchPayload: Record<string, unknown> = { query: ctxVal['query'] }
         if (wsVal !== undefined) searchPayload['workspace_id'] = wsVal
         if (projVal !== undefined) searchPayload['project_number'] = projVal
@@ -141,6 +141,7 @@ export function recoverFromContextField(
             ? synthesized
             : oversizedContextFailure()
     }
+    const { wsVal, projVal } = resolveCompatibleInheritedScope(ctxVal, outerFallback, true)
     const rawBody =
         typeof ctxVal['content'] === 'string'
             ? ctxVal['content']
