@@ -38,7 +38,7 @@ This document maps each standard testing prompt to the specific MCP tool groups 
 | `test-team-aliases.md` | `full` |
 | `test-team-analytics.md` | `team` |
 | `test-team-backup.md` | `team` |
-| `test-team-crud.md` | `team` |
+| `test-team-crud.md` | `search`, `team` |
 | `test-team-io.md` | `team` |
 | `test-team-mutations.md` | `admin`, `team` |
 | `test-team-rbac.md` | `team`, `admin` |

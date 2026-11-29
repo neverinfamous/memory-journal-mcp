@@ -41,22 +41,22 @@ describe('CMS-04 REM Healing (2026-11-28)', () => {
     describe('2. check_entry_staleness repo healing and bounded limit support', () => {
         it('strips redundant matching repo key and promotes repo to workspace_id when unset', () => {
             const redundant = applyArgInterceptions('check_entry_staleness', [
-                { workspace_id: 'adamic', project_number: 16, repo: 'adamic', limit: 10 },
+                { workspace_id: 'my-repo', project_number: 1, repo: 'my-repo', limit: 10 },
             ])
             expect('args' in redundant).toBe(true)
             if ('args' in redundant) {
                 expect(redundant.args[0]).toEqual({
-                    workspace_id: 'adamic',
-                    project_number: 16,
+                    workspace_id: 'my-repo',
+                    project_number: 1,
                     limit: 10,
                 })
             }
 
-            const promoted = applyArgInterceptions('checkEntryStaleness', [{ repo: 'adamic', limit: 5 }])
+            const promoted = applyArgInterceptions('checkEntryStaleness', [{ repo: 'my-repo', limit: 5 }])
             expect('args' in promoted).toBe(true)
             if ('args' in promoted) {
                 expect(promoted.args[0]).toEqual({
-                    workspace_id: 'adamic',
+                    workspace_id: 'my-repo',
                     limit: 5,
                 })
             }
@@ -64,7 +64,7 @@ describe('CMS-04 REM Healing (2026-11-28)', () => {
 
         it('preserves conflicting repo key so strict validation fails closed', () => {
             const conflicting = applyArgInterceptions('check_entry_staleness', [
-                { workspace_id: 'adamic', repo: 'other-repo' },
+                { workspace_id: 'my-repo', repo: 'other-repo' },
             ])
             expect('args' in conflicting).toBe(true)
             if ('args' in conflicting) {
@@ -86,13 +86,13 @@ describe('CMS-04 REM Healing (2026-11-28)', () => {
                 db: mockDb,
                 config: {
                     projectRegistry: {
-                        adamic: { path: process.cwd(), project_number: 16 },
+                        'my-repo': { path: process.cwd(), project_number: 1 },
                     },
                 },
             } as unknown as ToolContext
 
             const ok = (await runCheckEntryStaleness(
-                { workspace_id: 'adamic', project_number: 16, limit: 10 },
+                { workspace_id: 'my-repo', project_number: 1, limit: 10 },
                 context,
                 () => Promise.resolve(0)
             )) as { success: boolean; results?: unknown[] }
@@ -100,7 +100,7 @@ describe('CMS-04 REM Healing (2026-11-28)', () => {
             expect(getRecentLimits).toEqual([10])
 
             const tooLarge = (await runCheckEntryStaleness(
-                { workspace_id: 'adamic', project_number: 16, limit: 999 },
+                { workspace_id: 'my-repo', project_number: 1, limit: 999 },
                 context,
                 () => Promise.resolve(0)
             )) as { success: boolean; code?: string }

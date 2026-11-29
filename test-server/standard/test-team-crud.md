@@ -23,7 +23,6 @@
 ---
 
 ## Phase 14A: Team CRUD & Search
-- **Required Tool Groups:** `admin`, `codemode`, `team`
 - Seed data from `test-seed.md` must be present (S11, S12 for cross-DB; S15–S17 for team cross-project insights). `TEAM_DB_PATH` configured. MCP server instructions auto-injected.
 - Clean up any test artifacts generated during the run (e.g., the `tmp_team_md` directory and its contents).
 
