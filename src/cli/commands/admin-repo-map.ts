@@ -77,6 +77,9 @@ export function resolveCliRepoTarget(
     }
 
     const defaultWs = serverOptions.defaultWorkspaceId?.trim() || 'default'
+    if (defaultWs === '*' || isForbiddenProjectKey(defaultWs)) {
+        throw new Error(`Invalid default workspace '${defaultWs}' for admin repo-map.`)
+    }
     const matchedDefault = exactRegistryKey(defaultWs, registry)
     if (matchedDefault !== undefined && registry !== undefined) {
         const entry = registry[matchedDefault]

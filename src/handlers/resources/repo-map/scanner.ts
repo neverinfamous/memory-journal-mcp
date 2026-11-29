@@ -107,6 +107,18 @@ function isPathContained(canonicalRoot: string, candidatePath: string): boolean 
     return candCmp.startsWith(prefix)
 }
 
+function hasRestrictedSegments(segments: readonly string[]): boolean {
+    let accPrefix = ''
+    for (const seg of segments) {
+        if (seg === '' || seg === '.' || seg === '..') return true
+        accPrefix = accPrefix === '' ? seg : `${accPrefix}/${seg}`
+        if (IGNORED_DIR_NAMES.has(seg.toLowerCase()) || isIgnoredRelPath(accPrefix)) {
+            return true
+        }
+    }
+    return false
+}
+
 export function resolveSafeSubpath(
     canonicalRoot: string,
     rawSubpath: string | undefined
@@ -129,27 +141,34 @@ export function resolveSafeSubpath(
     }
     const normalized = trimmed.replace(/\\/g, '/').replace(/\/+$/g, '')
     const segments = normalized.split('/')
-    let accPrefix = ''
     for (const seg of segments) {
         if (seg === '' || seg === '.' || seg === '..') {
             return { ok: false, error: 'Invalid path parameter: traversal or empty path segment rejected.' }
         }
-        accPrefix = accPrefix === '' ? seg : `${accPrefix}/${seg}`
-        if (IGNORED_DIR_NAMES.has(seg.toLowerCase()) || isIgnoredRelPath(accPrefix)) {
-            return { ok: false, error: 'Requested subpath targets an ignored or restricted directory.' }
-        }
+    }
+    if (hasRestrictedSegments(segments)) {
+        return { ok: false, error: 'Requested subpath targets an ignored or restricted directory.' }
     }
     const candidate = path.resolve(canonicalRoot, ...segments)
     try {
-        const lstat = fs.lstatSync(candidate)
-        if (lstat.isSymbolicLink() || !lstat.isDirectory()) {
-            return { ok: false, error: 'Requested subpath is not a regular directory.' }
+        // Walk each prefix segment with lstatSync so intra-repo symlinks cannot bridge into ignored dirs.
+        let currentPath = canonicalRoot
+        for (const seg of segments) {
+            currentPath = path.join(currentPath, seg)
+            const segStat = fs.lstatSync(currentPath)
+            if (segStat.isSymbolicLink() || !segStat.isDirectory()) {
+                return { ok: false, error: 'Requested subpath is not a regular directory.' }
+            }
         }
         const realCandidate = fs.realpathSync.native(candidate)
         if (!isPathContained(canonicalRoot, realCandidate)) {
             return { ok: false, error: 'Requested subpath escapes repository root.' }
         }
-        return { ok: true, targetDir: realCandidate, relPosix: segments.join('/') }
+        const resolvedRel = path.relative(canonicalRoot, realCandidate).replace(/\\/g, '/')
+        if (resolvedRel !== '' && hasRestrictedSegments(resolvedRel.split('/'))) {
+            return { ok: false, error: 'Requested subpath targets an ignored or restricted directory.' }
+        }
+        return { ok: true, targetDir: realCandidate, relPosix: resolvedRel !== '' ? resolvedRel : segments.join('/') }
     } catch {
         return { ok: false, error: `Requested subpath '${normalized}' does not exist.` }
     }

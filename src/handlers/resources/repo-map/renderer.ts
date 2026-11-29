@@ -68,6 +68,14 @@ interface TreeRenderState {
     omittedRows: number
 }
 
+function countSubtreeNodes(node: RepoMapNode): number {
+    let total = 1
+    for (const child of node.children) {
+        total += countSubtreeNodes(child)
+    }
+    return total
+}
+
 function renderNodes(
     nodes: readonly RepoMapNode[],
     prefix: string,
@@ -79,7 +87,7 @@ function renderNodes(
         const node = nodes[i]
         if (node === undefined) continue
         if (state.renderedRows >= maxEntries) {
-            state.omittedRows += 1
+            state.omittedRows += countSubtreeNodes(node)
             continue
         }
         const isLast = i === nodes.length - 1

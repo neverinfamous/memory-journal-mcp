@@ -5,6 +5,10 @@
  * unreleased summary, test health, and localTime for the briefing.
  */
 
+import * as crypto from 'node:crypto'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
 import { describe, it, expect, vi } from 'vitest'
 import {
     parseTestHealth,
@@ -229,5 +233,25 @@ describe('buildBriefingSystemSummary', () => {
             lowImpact: 0,
             avgConfidence: 1.0,
         })
+    })
+
+    it('readCodeMapPathAsync ignores directory and symlink candidates (F6)', async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `mj-codemap-lstat-${crypto.randomUUID()}-`))
+        try {
+            const testServerDir = path.join(tmpRoot, 'test-server')
+            fs.mkdirSync(path.join(testServerDir, 'code-map.md'), { recursive: true })
+            const targetFile = path.join(tmpRoot, 'real-map.md')
+            fs.writeFileSync(targetFile, '# Map\n', 'utf8')
+            const linkPath = path.join(tmpRoot, 'code-map.md')
+            try {
+                fs.symlinkSync(targetFile, linkPath, 'file')
+            } catch {
+                // Skip symlink creation if OS denies file symlinks; directory check still runs.
+            }
+            const detected = await systemSectionHelpers.readCodeMapPathAsync(tmpRoot)
+            expect(detected).toBeNull()
+        } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true })
+        }
     })
 })

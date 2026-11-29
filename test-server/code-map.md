@@ -224,6 +224,7 @@ src/
 │       ├── insights-operations.ts        # Analytics & digest adapter facade
 │       ├── lifecycle-operations.ts       # Auto-prune SQL CTE lifecycle execution
 │       ├── maintenance-operations.ts     # Physical SQLite maintenance (integrity/FK, dead tags, FTS5, WAL, VACUUM)
+│       ├── repo-map-anchors.ts           # Indexed entry_anchors aggregation for memory://repo-map
 │       ├── schema-errors.ts              # SQLite constraint/schema error mapping
 │       ├── vector-operations.ts          # sqlite-vec storage & lookup operations
 │       ├── insights/                     # Insight query modules

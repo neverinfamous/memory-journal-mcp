@@ -102,5 +102,10 @@ describe('Repo Map Anchor Aggregation (queryRepoMapAnchors)', () => {
         // Deleted and cross-project/cross-workspace paths excluded
         expect(summary.byPath.has('src/handlers/repo-map/deleted.ts')).toBe(false)
         expect(summary.byPath.has('src/handlers/repo-map/other-project.ts')).toBe(false)
+
+        // NaN limit falls back safely to bounded default rather than unbounded LIMIT NULL
+        const nanSummary = db.getRepoMapAnchors('repo-alpha', 10, Number.NaN)
+        expect(nanSummary.distinctPaths).toBe(2)
+        expect(nanSummary.totalActive).toBe(3)
     })
 })

@@ -193,6 +193,14 @@ function resolveRepoMapTarget(
 
     if (repo === undefined || repo.trim() === '') {
         const ws = resourceWorkspace(context)
+        if (ws === '*' || isForbiddenProjectKey(ws)) {
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                ws === '*'
+                    ? "Wildcard '*' is not supported for memory://repo-map. Specify a concrete repository name."
+                    : `Invalid repository name '${ws}' for memory://repo-map.`
+            )
+        }
         const matched = exactRegistryKey(ws, registry)
         if (matched !== undefined && registry !== undefined) {
             const entry = registry[matched]

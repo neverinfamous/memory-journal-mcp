@@ -14,9 +14,11 @@ import {
     clearRepoMapCache,
     parseRepoMapQueryOptions,
 } from '../../../src/handlers/resources/repo-map/index.js'
+import { renderRepoMapMarkdown } from '../../../src/handlers/resources/repo-map/renderer.js'
 import {
     isSecretFileName,
     isStillContainedDirectory,
+    resolveSafeSubpath,
     scanRepositoryTree,
 } from '../../../src/handlers/resources/repo-map/scanner.js'
 import type { BriefingConfig } from '../../../src/handlers/resources/shared.js'
@@ -601,5 +603,162 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
         expect(() => resolveCliRepoTarget({ repo: '__proto__' }, registryConfig)).toThrow(
             /Invalid repository name/
         )
+        expect(() => resolveCliRepoTarget({}, { defaultWorkspaceId: '*' })).toThrow(
+            /Invalid default workspace/
+        )
+        expect(() => resolveCliRepoTarget({}, { defaultWorkspaceId: '__proto__' })).toThrow(
+            /Invalid default workspace/
+        )
+    })
+
+    it('blocks intra-repo intermediate symlinks/junctions bridging into ignored or restricted directories (F1)', () => {
+        const symDir = fs.mkdtempSync(
+            path.join(os.tmpdir(), `mj-repo-map-intrasym-${crypto.randomUUID()}-`)
+        )
+        const canonicalRoot = fs.realpathSync.native(symDir)
+        const aliasPath = path.join(canonicalRoot, 'alias')
+        try {
+            fs.mkdirSync(path.join(canonicalRoot, '.ssh', 'keys'), { recursive: true })
+            fs.mkdirSync(path.join(canonicalRoot, '.agents', 'scratch', 'sub'), { recursive: true })
+            fs.writeFileSync(path.join(canonicalRoot, '.ssh', 'keys', 'id.pub'), 'ssh-ed25519\n', 'utf8')
+            fs.writeFileSync(path.join(canonicalRoot, '.agents', 'scratch', 'sub', 'tmp.ts'), '// tmp\n', 'utf8')
+
+            const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+            fs.symlinkSync(path.join(canonicalRoot, '.ssh'), aliasPath, linkType)
+            expect(resolveSafeSubpath(canonicalRoot, 'alias')).toEqual({
+                ok: false,
+                error: 'Requested subpath is not a regular directory.',
+            })
+            expect(resolveSafeSubpath(canonicalRoot, 'alias/keys')).toEqual({
+                ok: false,
+                error: 'Requested subpath is not a regular directory.',
+            })
+        } finally {
+            fs.rmSync(aliasPath, { recursive: true, force: true })
+            fs.rmSync(symDir, { recursive: true, force: true })
+        }
+    })
+
+    it('rejects wildcard defaultWorkspaceId in CLI, safely ignores * in bare memory://repo-map, and masks * in briefing Map URI (F3)', async () => {
+        const bareRes = await readResource(
+            'memory://repo-map',
+            db,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            { defaultWorkspaceId: '*' }
+        )
+        expect(String(bareRes.data)).toContain('# Repo Map · default ·')
+        await expect(
+            readResource('memory://repo-map/*', db, undefined, undefined, undefined, undefined, briefingConfig)
+        ).rejects.toThrow(/Wildcard '\*' is not supported/)
+
+        const masked = formatUserMessage({
+            repoName: 'demo-repo',
+            branchName: 'main',
+            ciStatus: 'passing',
+            totalEntries: 0,
+            latestPreviews: [],
+            github: null,
+            workspaceId: '*',
+            hasLocalRepo: true,
+            codeMapPath: null,
+        })
+        expect(masked).toContain('Map: `memory://repo-map`')
+        expect(masked).not.toContain('memory://repo-map/_')
+    })
+
+    it('parses 16-char and 64-char SHA-256 commit hashes in git recency output (F5)', () => {
+        const sha16 = '0123456789abcdef'
+        const sha64 = 'a'.repeat(64)
+        const parsed = parseGitRecencyOutput(
+            [
+                `COMMIT:${sha16}\t2026-11-29`,
+                'src/a.ts',
+                '',
+                `COMMIT:${sha64}\t2026-11-28`,
+                'src/b.ts',
+            ].join('\n')
+        )
+        expect(parsed.byFile.get('src/a.ts')).toEqual({ sha: sha16, date: '2026-11-29' })
+        expect(parsed.byFile.get('src/b.ts')).toEqual({ sha: sha64, date: '2026-11-28' })
+    })
+
+    it('counts descendants of omitted sibling directories in omittedRows when maxEntries truncates tree (F7)', () => {
+        const md = renderRepoMapMarkdown({
+            workspaceId: 'demo-repo',
+            scan: {
+                canonicalRoot: '/tmp/demo-repo',
+                relSubpath: '',
+                totalFiles: 4,
+                walkTruncated: false,
+                codeMap: null,
+                staticLabelSource: null,
+                headerLabelsUsed: 0,
+                nodes: [
+                    {
+                        name: 'dirA',
+                        relPath: 'dirA',
+                        isDirectory: true,
+                        fileCount: 1,
+                        label: null,
+                        labelSource: null,
+                        children: [
+                            {
+                                name: 'a.ts',
+                                relPath: 'dirA/a.ts',
+                                isDirectory: false,
+                                fileCount: 1,
+                                label: null,
+                                labelSource: null,
+                                children: [],
+                            },
+                        ],
+                    },
+                    {
+                        name: 'dirB',
+                        relPath: 'dirB',
+                        isDirectory: true,
+                        fileCount: 3,
+                        label: null,
+                        labelSource: null,
+                        children: [
+                            {
+                                name: 'b1.ts',
+                                relPath: 'dirB/b1.ts',
+                                isDirectory: false,
+                                fileCount: 1,
+                                label: null,
+                                labelSource: null,
+                                children: [],
+                            },
+                            {
+                                name: 'b2.ts',
+                                relPath: 'dirB/b2.ts',
+                                isDirectory: false,
+                                fileCount: 1,
+                                label: null,
+                                labelSource: null,
+                                children: [],
+                            },
+                            {
+                                name: 'b3.ts',
+                                relPath: 'dirB/b3.ts',
+                                isDirectory: false,
+                                fileCount: 1,
+                                label: null,
+                                labelSource: null,
+                                children: [],
+                            },
+                        ],
+                    },
+                ],
+            },
+            options: { depth: 3, maxEntries: 2, includeGit: false, includeAnchors: false },
+            gitRecency: { gitAvailable: false, byFile: new Map(), byDirDate: new Map() },
+            anchors: null,
+        })
+        expect(md).toContain('... (+4 omitted at max_entries=2)')
     })
 })

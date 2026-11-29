@@ -177,8 +177,8 @@ export async function readCodeMapPathAsync(root: string | null): Promise<string 
     const checks = await Promise.all(
         CODE_MAP_CANDIDATES.map((relPath) =>
             fsPromises
-                .access(path.join(root, ...relPath.split('/')))
-                .then(() => relPath, () => null)
+                .lstat(path.join(root, ...relPath.split('/')))
+                .then((stat) => (!stat.isSymbolicLink() && stat.isFile() ? relPath : null), () => null)
         )
     )
     return checks.find((p): p is NonNullable<typeof p> => p !== null) ?? null

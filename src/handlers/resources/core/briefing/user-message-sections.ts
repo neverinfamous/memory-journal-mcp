@@ -13,6 +13,7 @@ import {
     type BriefingToolNaming,
 } from './graph-pivots-section.js'
 import { fenceNonCanonicalRefOrKey } from '../../../../utils/security-utils.js'
+import { isForbiddenProjectKey } from '../../../../utils/write-scope.js'
 import {
     escapeCell,
     escapeLinkLabel,
@@ -159,7 +160,11 @@ export function buildGithubParts(opts: BriefingUserMessageOptions, ciDisplay: st
     }
     const navParts: string[] = []
     if (opts.hasLocalRepo === true) {
-        const wsSlug = opts.workspaceId ? sanitizeDisplayIdentifier(opts.workspaceId) : undefined
+        const rawWs = opts.workspaceId?.trim()
+        const wsSlug =
+            rawWs !== undefined && rawWs !== '' && rawWs !== '*' && !isForbiddenProjectKey(rawWs)
+                ? sanitizeDisplayIdentifier(rawWs)
+                : undefined
         const mapUri = wsSlug ? `memory://repo-map/${wsSlug}` : 'memory://repo-map'
         navParts.push(`Map: \`${mapUri}\``)
     }
