@@ -7,7 +7,7 @@ This document maps each standard testing prompt to the specific MCP tool groups 
 | `test-config-reload.md` | `full` |
 | `test-core-admin-backup.md` | `admin`, `backup`, `core`, `search` |
 | `test-core-admin-batch.md` | `admin`, `core` |
-| `test-core-admin-system.md` | `admin`, `core` |
+| `test-core-admin-system.md` | `admin`, `core`, `search` |
 | `test-core-crud-create.md` | `admin`, `core`, `github` |
 | `test-core-crud-read.md` | `full` |
 | `test-core-infra.md` | `analytics`, `core` |
@@ -33,7 +33,7 @@ This document maps each standard testing prompt to the specific MCP tool groups 
 | `test-payload-optimization-limits.md` | `core`, `github`, `search` |
 | `test-resources-static.md` | `analytics`, `core`, `github` |
 | `test-resources-template.md` | `analytics`, `core`, `github` |
-| `test-schemas.md` | `admin`, `analytics`, `backup`, `core`, `github`, `io`, `relationships`, `search`, `team` |
+| `test-schemas.md` | `admin`, `analytics`, `backup`, `core`, `git`, `github`, `io`, `relationships`, `search`, `team` |
 | `test-seed.md` | `full` |
 | `test-team-aliases.md` | `full` |
 | `test-team-analytics.md` | `team` |
