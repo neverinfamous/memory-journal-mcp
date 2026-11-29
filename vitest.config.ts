@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
@@ -7,7 +8,14 @@ const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const TESTS_DIR = path.join(ROOT_DIR, 'tests')
 const CHDIR_PATTERN = /\bprocess\.chdir\b/
 const ISOLATION_PATTERN =
-    /\bvi\.(?:mock|doMock|stubGlobal|stubEnv|resetModules|useFakeTimers)\b/
+    /\bvi\.(?:mock|doMock|stubGlobal|resetModules|useFakeTimers)\b/
+
+const rawMaxWorkers = process.env['VITEST_MAX_WORKERS']?.trim() ?? ''
+const parsedMaxWorkers = /^[1-9]\d*$/.test(rawMaxWorkers) ? Number(rawMaxWorkers) : Number.NaN
+const defaultMaxWorkers =
+    Number.isSafeInteger(parsedMaxWorkers) && parsedMaxWorkers > 0
+        ? parsedMaxWorkers
+        : Math.min(4, Math.max(2, Math.floor(os.cpus().length / 2)))
 
 /**
  * Files free of module mocks/env-writes that still mutate shared module singletons
@@ -77,9 +85,10 @@ export default defineConfig({
         },
         hookTimeout: 30000,
         testTimeout: 30000,
+        teardownTimeout: 10000,
         pool: 'threads',
         fileParallelism: true,
-        maxWorkers: '75%',
+        maxWorkers: defaultMaxWorkers,
         projects: [
             ...(chdirTestFiles.length > 0
                 ? [

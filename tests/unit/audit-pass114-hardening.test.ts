@@ -196,18 +196,21 @@ describe('Security Audit Pass 114 Hardening', () => {
         expect(entryErrObj.error).not.toContain('/Users/alice')
         expect(entryErrObj.error).not.toContain('tok_leak_123')
 
-        const teamRecent = getTeamResourceDefinitions().find((r) => r.uri === 'memory://team/recent')!
-        const teamResText = (await teamRecent.handler('memory://team/recent', {
+        const teamStats = getTeamResourceDefinitions().find((r) => r.uri === 'memory://team/statistics')!
+        const teamStatsRes = teamStats.handler('memory://team/statistics', {
             db: {} as never,
+            briefingConfig: { defaultProjectNumber: 1 },
             teamDb: {
-                getRecentEntries: vi.fn().mockReturnValue([]),
+                getStatistics: vi.fn().mockReturnValue({ totalEntries: 0 }),
                 getAuthorStatistics: vi.fn().mockImplementation(() => {
                     throw secretErr
                 }),
             } as never,
-        })) as string
-        expect(teamResText).not.toContain('/Users/alice')
-        expect(teamResText).not.toContain('tok_leak_123')
+        }) as { data: { degraded?: boolean; warning?: string } }
+        expect(teamStatsRes.data.degraded).toBe(true)
+        expect(typeof teamStatsRes.data.warning).toBe('string')
+        expect(teamStatsRes.data.warning).not.toContain('/Users/alice')
+        expect(teamStatsRes.data.warning).not.toContain('tok_leak_123')
 
         const deleteEntryTool = getCoreTools({
             db: {

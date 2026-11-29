@@ -32,10 +32,12 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+    vi.unstubAllEnvs()
     vi.restoreAllMocks()
     restoreEnvSnapshot(testEnvSnapshot)
 })
 
 afterAll(() => {
+    vi.unstubAllEnvs()
     restoreEnvSnapshot(baselineEnv)
 })

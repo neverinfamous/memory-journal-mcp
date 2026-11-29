@@ -4,7 +4,7 @@ import * as http from 'node:http'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import * as jose from 'jose'
-import type { McpServer } from '@modelcontextprotocol/server'
+import { ProtocolError, ProtocolErrorCode, type McpServer } from '@modelcontextprotocol/server'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { NativeConnectionManager } from '../../src/database/sqlite-adapter/native-connection.js'
 import { AliasManager } from '../../src/database/sqlite-adapter/aliases.js'
@@ -291,8 +291,27 @@ describe('Pass 60 Code-Quality Audit Remediations (H1–H2, M2–M4, M9–M11, L
             expect(getAnalyticsSnapshots(native, 'digest', 2, 'memory-journal-mcp').map((s) => s.id)).toEqual([id2, id1])
 
             process.env['STALENESS_ACTIVE_HOURS'] = '24abc'
-            const staleRes = await readResource('memory://staleness', adapter, undefined, undefined, undefined, undefined, { projectRegistry: TEMP_REGISTRY }, rt)
-            expect((staleRes.data as { success?: boolean }).success).toBe(false)
+            let stalenessCaught: unknown
+            try {
+                await readResource(
+                    'memory://staleness',
+                    adapter,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    { projectRegistry: TEMP_REGISTRY },
+                    rt
+                )
+            } catch (err: unknown) {
+                stalenessCaught = err
+            }
+            expect(stalenessCaught).toBeInstanceOf(ProtocolError)
+            if (!(stalenessCaught instanceof ProtocolError)) {
+                throw new Error('Expected ProtocolError')
+            }
+            expect(stalenessCaught.code).toBe(ProtocolErrorCode.InternalError)
+            expect(stalenessCaught.message).toMatch(/STALENESS_ACTIVE_HOURS/)
         } finally {
             adapter.close()
             conn.close()
