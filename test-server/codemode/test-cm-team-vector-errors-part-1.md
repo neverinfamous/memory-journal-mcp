@@ -38,13 +38,13 @@ let addResult = { success: false }
 if (recent.success && recent.entries && recent.entries.length > 0) {
   addResult = await mj.team.teamAddToVectorIndex({
     workspace_id: "test-ws",
-    id: recent.entries[0].id,
+    entry_id: recent.entries[0].id,
   })
 }
 
 const addBad = await mj.team.teamAddToVectorIndex({
   workspace_id: "test-ws",
-  id: 999999,
+  entry_id: 999999,
 })
 
 const search = await mj.team.teamSemanticSearch({
@@ -55,7 +55,7 @@ let relatedById = { entries: [] }
 if (recent.success && recent.entries && recent.entries.length > 0) {
   relatedById = await mj.team.teamSemanticSearch({
     workspace_id: "test-ws",
-    id: recent.entries[0].id,
+    entry_id: recent.entries[0].id,
   })
 }
 const strict = await mj.team.teamSemanticSearch({

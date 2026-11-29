@@ -38,14 +38,14 @@ const rebuildEmpty = await mj.admin.rebuildVectorIndex({})
 const auditEmpty = await mj.admin.searchAuditLog({})
 
 // Domain errors
-const updateBadId = await mj.admin.updateEntry({ id: 999999, content: 'fail' })
-const deleteBadId = await mj.admin.deleteEntry({ id: 999999 })
+const updateBadId = await mj.admin.updateEntry({ entry_id: 999999, content: 'fail' })
+const deleteBadId = await mj.admin.deleteEntry({ entry_id: 999999 })
 const mergeSame = await mj.admin.mergeTags({ source_tag: 'same', target_tag: 'same' })
-const addVecBadId = await mj.admin.addToVectorIndex({ id: 999999 })
+const addVecBadId = await mj.admin.addToVectorIndex({ entry_id: 999999 })
 
 // Type mismatches
-const updateStrId = await mj.admin.updateEntry({ id: 'abc', content: 'fail' })
-const deleteStrId = await mj.admin.deleteEntry({ id: 'abc' })
+const updateStrId = await mj.admin.updateEntry({ entry_id: 'abc', content: 'fail' })
+const deleteStrId = await mj.admin.deleteEntry({ entry_id: 'abc' })
 const auditLimitStr = await mj.admin.searchAuditLog({ limit: 'abc' })
 const auditLimitNeg = await mj.admin.searchAuditLog({ limit: -1 })
 

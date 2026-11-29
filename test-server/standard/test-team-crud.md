@@ -35,8 +35,8 @@
 | Explicit author    | `team_create_entry(workspace_id: "test-ws", content: "...", author: "TestBot")`              | `author: "TestBot"` in response                             |
 | With tags          | `team_create_entry(workspace_id: "test-ws", content: "...", tags: ["team-test"])`            | Entry created with tags                                     |
 | With issue linking | `team_create_entry(workspace_id: "test-ws", content: "...", issue_number: <N>)`              | `issueUrl` auto-populated from cached repo info             |
-| With entry type    | `team_create_entry(workspace_id: "test-ws", content: "...", type: "project_decision")` | Entry type set correctly                                    |
-| Invalid type | `team_create_entry(workspace_id: "test-ws", content: "...", type: "invalid")`          | Structured error: `{ success: false, error: "..." }`        |
+| With entry type    | `team_create_entry(workspace_id: "test-ws", content: "...", entry_type: "project_decision")` | Entry type set correctly                                    |
+| Invalid type | `team_create_entry(workspace_id: "test-ws", content: "...", entry_type: "invalid")`          | Structured error: `{ success: false, error: "..." }`        |
 
 ### 14.2 Team Batch Operations
 
@@ -44,7 +44,7 @@
 | ------------------ | -------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
 | Team Batch Create  | `team_batch_create_entries(workspace_id: "test-ws", entries: [{ content: "T1" }, { content: "T2" }])` | `success: true`, returns array of new entry IDs with `author` |
 | Team Batch Limit   | `team_batch_create_entries(workspace_id: "test-ws", entries: [51 items])`                    | Structured error: `{ success: false, error: "..." }`        |
-| Team Batch Update  | `team_batch_update_entries(workspace_id: "test-ws", updates: [{ id: <id1>, content: "U1" }])`   | `success: true` and array of updated IDs                    |
+| Team Batch Update  | `team_batch_update_entries(workspace_id: "test-ws", updates: [{ entry_id: <id1>, content: "U1" }])`   | `success: true` and array of updated IDs                    |
 | Team Batch Delete  | `team_batch_delete_entries(workspace_id: "test-ws", entry_ids: [<id1>, <id2>])`              | `success: true` and count of deleted entries                |
 
 ### 14.3 Team Read Tools
@@ -72,10 +72,10 @@
 
 | Test             | Command/Action                                                                          | Expected Result                                                  |
 | ---------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| Get by ID        | `team_get_entry_by_id(workspace_id: "test-ws", id: <team_entry_id>)`                    | `success: true`, `entry` with `author`, optional `relationships` |
+| Get by ID        | `team_get_entry_by_id(workspace_id: "test-ws", entry_id: <team_entry_id>)`              | `success: true`, `entry` with `author`, optional `relationships` |
 | With importance  | Inspect response                                                                        | `importance` object with `score` (0.0-1.0) and `breakdown`       |
-| No relationships | `team_get_entry_by_id(workspace_id: "test-ws", id: <id>, include_relationships: false)` | Response omits `relationships` array                             |
-| Nonexistent ID   | `team_get_entry_by_id(workspace_id: "test-ws", id: 999999)`                             | Structured error: `{ success: false, error: "..." }`             |
+| No relationships | `team_get_entry_by_id(workspace_id: "test-ws", entry_id: <id>, include_relationships: false)` | Response omits `relationships` array                             |
+| Nonexistent ID   | `team_get_entry_by_id(workspace_id: "test-ws", entry_id: 999999)`                       | Structured error: `{ success: false, error: "..." }`             |
 
 ### 14.5 Team Tags
 
@@ -89,6 +89,6 @@
 | Test             | Command/Action                                                                                                          | Expected Result                                      |
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
 | Basic date range | `team_search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31")`                        | Returns `entries` array with `author` field, `count` |
-| With type  | `team_search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", type: "standup")` | Only `standup` entries returned                      |
+| With type  | `team_search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", entry_type: "standup")` | Only `standup` entries returned                      |
 | With tags filter | `team_search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", tags: ["standup"])`     | Only entries with `standup` tag                      |
 | Invalid date     | `team_search_by_date_range(workspace_id: "test-ws", start_date: "Jan 1", end_date: "Jan 31")`                                 | Structured error with YYYY-MM-DD hint                |

@@ -152,7 +152,7 @@ The `memory-journal-mcp` uses `better-sqlite3` (native SQLite) in WAL mode. Lock
 
 1. Run `rebuild_vector_index` to re-index all entries
 2. Check `get_vector_index_stats` — if `itemCount: 0`, the index is empty
-3. The first index build triggers ML model download (~30MB) — verify network access
+3. The first index build triggers ML model download (~80–90MB) — verify network access
 
 ### Team tools return "Team database not configured"
 

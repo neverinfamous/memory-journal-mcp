@@ -39,9 +39,9 @@ const errors = {}
 
 // Core errors
 errors.createEmpty = await mj.core.createEntry({ workspace_id: "test-ws", content: '' })
-errors.getNotFound = await mj.core.getEntryById({ id: 999999 })
-errors.updateNotFound = await mj.admin.updateEntry({ id: 999999, content: 'x' })
-errors.deleteNotFound = await mj.admin.deleteEntry({ id: 999999, expected_version: 1 })
+errors.getNotFound = await mj.core.getEntryById({ entry_id: 999999 })
+errors.updateNotFound = await mj.admin.updateEntry({ entry_id: 999999, content: 'x' })
+errors.deleteNotFound = await mj.admin.deleteEntry({ entry_id: 999999, expected_version: 1 })
 
 // Relationship errors
 errors.linkBadSource = await mj.relationships.linkEntries({
@@ -49,7 +49,7 @@ errors.linkBadSource = await mj.relationships.linkEntries({
   to_entry_id: 1,
   relationship_type: 'references',
 })
-errors.vizNotFound = await mj.relationships.visualizeRelationships({ id: 999999 })
+errors.vizNotFound = await mj.relationships.visualizeRelationships({ entry_id: 999999 })
 
 // GitHub errors
 errors.issueNotFound = await mj.github.getGithubIssue({ issue_number: 999999 })
@@ -68,21 +68,21 @@ errors.mergeNonexistent = await mj.admin.mergeTags({
   source_tag: 'nonexistent-xyz-abc',
   target_tag: 'test',
 })
-errors.addVectorBad = await mj.admin.addToVectorIndex({ id: 999999 })
+errors.addVectorBad = await mj.admin.addToVectorIndex({ entry_id: 999999 })
 
 // Team errors
 errors.teamGetNotFound = await mj.team.teamGetEntryById({
   workspace_id: "test-ws",
-  id: 999999,
+  entry_id: 999999,
 })
 errors.teamUpdateNotFound = await mj.team.teamUpdateEntry({
   workspace_id: "test-ws",
-  id: 999999,
+  entry_id: 999999,
   content: 'x',
 })
 errors.teamDeleteNotFound = await mj.team.teamDeleteEntry({
   workspace_id: "test-ws",
-  id: 999999,
+  entry_id: 999999,
   expected_version: 1,
 })
 errors.teamLinkBad = await mj.team.teamLinkEntries({
@@ -95,7 +95,7 @@ errors.teamLinkBad = await mj.team.teamLinkEntries({
 // Team vector errors (only true error paths)
 errors.teamAddVectorBad = await mj.team.teamAddToVectorIndex({
   workspace_id: "test-ws",
-  id: 999999,
+  entry_id: 999999,
 })
 
 // Verify all errors are structured (not raw throws)
@@ -142,8 +142,8 @@ const cm4Entries = entries.entries.filter(
 )
 const results = []
 for (const e of cm4Entries) {
-  const getVersion = await mj.core.getEntryById({ id: e.id })
-  const del = await mj.admin.deleteEntry({ id: e.id, permanent: true, expected_version: getVersion.entry?.version ?? 1 })
+  const getVersion = await mj.core.getEntryById({ entry_id: e.id })
+  const del = await mj.admin.deleteEntry({ entry_id: e.id, permanent: true, expected_version: getVersion.entry?.version ?? 1 })
   results.push({ id: e.id, deleted: del.success })
 }
 
@@ -156,10 +156,10 @@ const teamEntries = await mj.team.teamSearch({
 if (teamEntries.success) {
   for (const e of teamEntries.entries ?? []) {
     if (e.content?.includes('CM4')) {
-      const getVersion = await mj.team.teamGetEntryById({ workspace_id: "test-ws", id: e.id })
+      const getVersion = await mj.team.teamGetEntryById({ workspace_id: "test-ws", entry_id: e.id })
       const del = await mj.team.teamDeleteEntry({
         workspace_id: "test-ws",
-        id: e.id,
+        entry_id: e.id,
         expected_version: getVersion.entry?.version ?? 1,
       })
       results.push({ id: e.id, source: 'team', deleted: del.success })

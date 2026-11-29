@@ -52,7 +52,7 @@
 | `get_statistics` date filter         | `get_statistics(start_date: "2099-01-01", end_date: "2099-12-31")`                             | ⚠️ Should return 0 entries. If returns all, handler ignores date filter |
 | `export_entries` tag filter          | `export_entries(format: "json", tags: ["nonexistent-tag-xyz"], limit: 100)`                    | Should return 0 entries. If returns all, filter is ignored              |
 | `export_entries` date filter         | `export_entries(format: "json", start_date: "2099-01-01", limit: 100)`                         | Should return 0 entries. If returns all, date filter is ignored         |
-| `search_by_date_range` with filters  | `search_by_date_range(workspace_id: "test-ws", ..., type: "nonexistent_type")`                 | Structured validation error rejecting the invalid enum value            |
+| `search_by_date_range` with filters  | `search_by_date_range(workspace_id: "test-ws", ..., entry_type: "nonexistent_type")`           | Structured validation error rejecting the invalid enum value            |
 | `get_recent_entries` personal filter | `get_recent_entries(workspace_id: "test-ws", limit: 100, is_personal: true)` vs `is_personal: false` | Results should be mutually exclusive                                    |
 
 ---
@@ -63,7 +63,7 @@ After testing, permanently delete all entries created during Phase 12.2. Since n
 
 | Cleanup Step       | Command/Action                                                     |
 | ------------------ | ------------------------------------------------------------------ |
-| Purge test entries | Call `delete_entry(id: N, permanent: true)` for all test IDs |
+| Purge test entries | Call `delete_entry(entry_id: N, permanent: true)` for all test IDs |
 
 ---
 

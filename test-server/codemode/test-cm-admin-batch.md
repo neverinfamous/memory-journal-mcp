@@ -42,7 +42,7 @@ const [id1, id2] = bCreated.entryIds
 // Batch Update
 const bUpdated = await mj.admin.batchUpdateEntries({
   updates: [
-    { id: id1, content: 'CM4 batch entry 1 updated' }
+    { entry_id: id1, content: 'CM4 batch entry 1 updated' }
   ]
 })
 

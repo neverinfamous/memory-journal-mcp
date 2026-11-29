@@ -29,14 +29,14 @@ Create entries with specific data, then read them back to verify nothing is lost
 
 | Test                   | Create Action                                                                                                                                                                                                                     | Read-Back Verification                                                        |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| All fields persist     | `create_entry(content: "RT1", type: "technical_note", tags: ["rt-test"], pr_number: 42, pr_status: "open", workflow_run_id: 100, workflow_name: "CI", workflow_status: "completed", workspace_id: "test-ws", is_personal: false)` | `get_entry_by_id` — verify every field matches exactly                        |
+| All fields persist     | `create_entry(content: "RT1", entry_type: "technical_note", tags: ["rt-test"], pr_number: 42, pr_status: "open", workflow_run_id: 100, workflow_name: "CI", workflow_status: "completed", workspace_id: "test-ws", is_personal: false)` | `get_entry_by_id` — verify every field matches exactly                        |
 | Unicode content        | `create_entry(workspace_id: "test-ws", content: "日本語テスト 🎉 Ñoño — em dash")`                                                                                                                                                      | `get_entry_by_id` — verify content is byte-identical                          |
 | Long content           | `create_entry(workspace_id: "test-ws", content: <10,000+ char string>)`                                                                                                                                                                 | `get_entry_by_id` — verify content length matches                             |
 | 12.6 Bad Expected Version | `update_entry(entry_id: <history_id>, content: "bad version", expected_version: 9999)` | Fails with `VERSION_CONFLICT` (version mismatch) |
-| 12.7 Revision Eviction | Update entry 12 times to produce 12 revisions, then `get_entry_history(id: <history_id>)` | Returns ≤10 revisions (oldest evicted). The first two snapshot contents are no longer present. |
+| 12.7 Revision Eviction | Update entry 12 times to produce 12 revisions, then `get_entry_history(entry_id: <history_id>)` | Returns ≤10 revisions (oldest evicted). The first two snapshot contents are no longer present. |
 | Multiline content      | `create_entry(workspace_id: "test-ws", content: "Line 1\nLine 2\nLine 3")`                                                                                                                                                              | `get_entry_by_id` — verify newlines preserved                                 |
 | HTML-like content      | `create_entry(workspace_id: "test-ws", content: "<script>alert('xss')</script>")`                                                                                                                                                       | `get_entry_by_id` — content stored as-is (no sanitization of journal content) |
-| Update preserves unset | `create_entry(workspace_id: "test-ws", content: "Original", tags: ["a","b"])` then `update_entry(workspace_id: "test-ws", id: N, content: "Updated")`                                                                                   | `get_entry_by_id` — tags still `["a","b"]`, only content changed              |
+| Update preserves unset | `create_entry(workspace_id: "test-ws", content: "Original", tags: ["a","b"])` then `update_entry(workspace_id: "test-ws", entry_id: N, content: "Updated")`                                                                             | `get_entry_by_id` — tags still `["a","b"]`, only content changed              |
 
 ### 12.1.2 Boundary Values
 
@@ -75,7 +75,7 @@ After testing, permanently delete all entries created during Phase 12.1. Since n
 
 | Cleanup Step       | Command/Action                                                     |
 | ------------------ | ------------------------------------------------------------------ |
-| Purge test entries | Call `delete_entry(id: N, permanent: true)` for all test IDs |
+| Purge test entries | Call `delete_entry(entry_id: N, permanent: true)` for all test IDs |
 
 ---
 

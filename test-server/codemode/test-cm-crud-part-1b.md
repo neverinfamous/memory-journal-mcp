@@ -32,8 +32,8 @@ Test core CRUD operations through the Code Mode `mj.*` API bridge: create, read,
 // Test code:
 const recent = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 1 })
 const id = recent.entries[0].id
-const full = await mj.core.getEntryById({ id: id })
-const noRels = await mj.core.getEntryById({ id: id, include_relationships: false })
+const full = await mj.core.getEntryById({ entry_id: id })
+const noRels = await mj.core.getEntryById({ entry_id: id, include_relationships: false })
 return {
   hasEntryType: typeof full.entry?.entryType === 'string',
   hasContent: typeof full.entry?.content === 'string',
@@ -61,12 +61,12 @@ return {
 const created = await mj.core.createEntry({ workspace_id: "test-ws",  content: 'CM3 update test' })
 const id = created.entry.id
 const updated = await mj.admin.updateEntry({
-  id: id,
+  entry_id: id,
   content: 'CM3 updated content',
   tags: ['codemode3-updated'],
-  type: 'bug_fix',
+  entry_type: 'bug_fix',
 })
-const verify = await mj.core.getEntryById({ id: id })
+const verify = await mj.core.getEntryById({ entry_id: id })
 return {
   updateSuccess: updated.success,
   newContent: verify.entry?.content,

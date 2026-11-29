@@ -28,7 +28,7 @@
 | Vector index stats     | `get_vector_index_stats`                                           | Shows `itemCount`, `modelName`, `dimensions`                                        |
 | Rebuild index          | `rebuild_vector_index`                                             | `entriesIndexed` > 0 (indexes seed entries)                                         |
 | Semantic query         | `semantic_search(query: "improving performance")`                  | ≥ 1 result — S7, S10 semantically similar                                           |
-| Related by ID          | `semantic_search(id: <S7_id>)`                               | Returns S10 natively, no query string required, bypassing inference                 |
+| Related by ID          | `semantic_search(entry_id: <S7_id>)`                         | Returns S10 natively, no query string required, bypassing inference                 |
 | Custom threshold       | `semantic_search(query: "performance", similarity_threshold: 0.5)` | Fewer results than default threshold (0.25)                                         |
 | Personal filter        | `semantic_search(query: "test", is_personal: true)`                | Only personal entries in results                                                    |
 | Tags filter            | `semantic_search(query: "test", tags: ["testing"])`                | Only entries with "testing" tag in results                                          |

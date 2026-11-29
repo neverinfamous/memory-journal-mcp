@@ -43,8 +43,8 @@ Test the readonly mode enforcement: read operations succeed, write operations ar
 | Test                 | Code (readonly: true)                                                            | Expected Result                                                     |
 | -------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
 | Create entry blocked | `return await mj.core.createEntry({workspace_id: "test-ws", content: "should fail"});` | ⚠️ Verify: either method doesn't exist (TypeError) or returns error |
-| Update entry blocked | `return await mj.admin.updateEntry({id: 1, content: "fail"});`             | ⚠️ Verify: blocked or error                                         |
-| Delete entry blocked | `return await mj.admin.deleteEntry({id: 999999, expected_version: 1});`                         | ⚠️ Verify: blocked or error                                         |
+| Update entry blocked | `return await mj.admin.updateEntry({entry_id: 1, content: "fail"});`       | ⚠️ Verify: blocked or error                                         |
+| Delete entry blocked | `return await mj.admin.deleteEntry({entry_id: 999999, expected_version: 1});` | ⚠️ Verify: blocked or error                                       |
 
 ### 18.3 Default Mode Allows Writes
 
@@ -56,7 +56,7 @@ Test the readonly mode enforcement: read operations succeed, write operations ar
 
 | Test                   | Code                                                                      | Expected Result |
 | ---------------------- | ------------------------------------------------------------------------- | --------------- |
-| Clean up test artifact | `return await mj.admin.deleteEntry({id: <ID_FROM_PREVIOUS_STEP>, expected_version: 1});` | `success: true` |
+| Clean up test artifact | `return await mj.admin.deleteEntry({entry_id: <ID_FROM_PREVIOUS_STEP>, expected_version: 1});` | `success: true` |
 
 ---
 

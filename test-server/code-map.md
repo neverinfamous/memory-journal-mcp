@@ -697,11 +697,11 @@ All errors extend `MemoryJournalMcpError` (defined in `src/types/errors.ts`). Ev
 MemoryJournalMcpError (errors.ts)
 ├── ConnectionError         code: CONNECTION_FAILED       category: connection      recoverable: true
 ├── QueryError              code: QUERY_FAILED            category: query
-├── ValidationError         code: VALIDATION_FAILED       category: validation
+├── ValidationError         code: VALIDATION_ERROR        category: validation
 ├── ResourceNotFoundError   code: RESOURCE_NOT_FOUND      category: resource         accepts: resourceType, identifier
 ├── ConfigurationError      code: CONFIGURATION_ERROR     category: configuration
 ├── PermissionError         code: PERMISSION_DENIED       category: permission
-├── ConflictError           code: CONFLICT                category: conflict
+├── ConflictError           code: VERSION_CONFLICT        category: conflict
 ├── AuthorizationError      code: AUTHORIZATION_FAILED    category: authorization
 └── AggregateMcpError       code: AGGREGATE_ERROR         category: internal
 ```

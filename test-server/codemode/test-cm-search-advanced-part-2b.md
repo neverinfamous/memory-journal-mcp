@@ -32,7 +32,7 @@ Test semantic search, analytics, and vector index operations through the Code Mo
 // Test code:
 const created = await mj.core.createEntry({ workspace_id: "test-ws", content: 'CM3 search archiving pagination test' })
 const id = created.entry.id
-await mj.admin.updateEntry({ id: id, is_archived: true })
+await mj.admin.updateEntry({ entry_id: id, is_archived: true })
 
 const searchArchivedOff = await mj.search.searchEntries({ workspace_id: "test-ws", query: "search archiving pagination", include_archived: false })
 const isArchivedHidden = !searchArchivedOff.entries?.some(e => e.id === id)
@@ -44,7 +44,7 @@ const searchPagPage1 = await mj.search.searchEntries({ workspace_id: "test-ws", 
 const hasSearchCursor = typeof searchPagPage1.next_cursor === 'string'
 
 // Clean up
-await mj.admin.deleteEntry({ id: id, permanent: true })
+await mj.admin.deleteEntry({ entry_id: id, permanent: true })
 
 return {
   isArchivedHidden,

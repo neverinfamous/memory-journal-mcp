@@ -59,7 +59,7 @@ const createNumContent = await mj.team.teamCreateEntry({
 })
 const updateStrId = await mj.team.teamUpdateEntry({
   workspace_id: "test-ws",
-  id: 'abc',
+  entry_id: 'abc',
   content: 'test',
 })
 const teamSearchTypeMismatch = await mj.team.teamSearch({ workspace_id: "test-ws", query: 123 })

@@ -30,8 +30,8 @@ Test core CRUD operations through the Code Mode `mj.*` API bridge: create, read,
 
 | Test               | Code                                                                         | Expected Result                                       |
 | ------------------ | ---------------------------------------------------------------------------- | ----------------------------------------------------- |
-| Nonexistent ID     | `return await mj.admin.updateEntry({ id: 999999, content: "fail" });`  | `{ success: false, error: "Entry 999999 not found" }` |
-| Invalid type | `return await mj.admin.updateEntry({ id: 1, type: "invalid" });` | `{ success: false, error: "..." }`                    |
+| Nonexistent ID     | `return await mj.admin.updateEntry({ entry_id: 999999, content: "fail" });` | `{ success: false, error: "Entry 999999 not found" }` |
+| Invalid type | `return await mj.admin.updateEntry({ entry_id: 1, entry_type: "invalid" });` | `{ success: false, error: "..." }` |
 | Expect Version Error | `return await mj.admin.updateEntry({ entry_id: 1, expected_version: 0 });` | `{ success: false, code: "VALIDATION_ERROR" }` |
 
 ### 20.7 Delete Entry
@@ -40,15 +40,15 @@ Test core CRUD operations through the Code Mode `mj.*` API bridge: create, read,
 // Test code:
 const created = await mj.core.createEntry({ workspace_id: "test-ws",  content: 'CM3 delete test' })
 const id = created.entry.id
-const soft = await mj.admin.deleteEntry({ id: id, permanent: false })
+const soft = await mj.admin.deleteEntry({ entry_id: id, permanent: false })
 const searchAfterSoft = await mj.search.searchEntries({
   workspace_id: "test-ws",
   query: 'CM3 delete test',
   limit: 5,
 })
 const hiddenFromSearch = !searchAfterSoft.entries.some((e) => e.id === id)
-const perm = await mj.admin.deleteEntry({ id: id, permanent: true })
-const notFound = await mj.admin.deleteEntry({ id: 999999 })
+const perm = await mj.admin.deleteEntry({ entry_id: id, permanent: true })
+const notFound = await mj.admin.deleteEntry({ entry_id: 999999 })
 return {
   softSuccess: soft.success,
   hiddenFromSearch,

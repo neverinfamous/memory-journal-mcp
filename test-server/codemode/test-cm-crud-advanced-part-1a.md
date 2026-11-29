@@ -34,12 +34,12 @@ const created = await mj.core.createEntry({ workspace_id: "test-ws",  content: '
 const id = created.entry.id
 
 // Toggle to non-personal
-const toggled = await mj.admin.updateEntry({ id: id, is_personal: false })
-const verify1 = await mj.core.getEntryById({ id: id })
+const toggled = await mj.admin.updateEntry({ entry_id: id, is_personal: false })
+const verify1 = await mj.core.getEntryById({ entry_id: id })
 
 // Toggle back to personal
-const toggledBack = await mj.admin.updateEntry({ id: id, is_personal: true })
-const verify2 = await mj.core.getEntryById({ id: id })
+const toggledBack = await mj.admin.updateEntry({ entry_id: id, is_personal: true })
+const verify2 = await mj.core.getEntryById({ entry_id: id })
 
 return {
   toggleSuccess: toggled.success,
@@ -69,8 +69,8 @@ return {
 const created = await mj.core.createEntry({ workspace_id: "test-ws",  content: 'CM3 history test v1' })
 const id = created.entry.id
 
-await mj.admin.updateEntry({ id: id, content: 'CM3 history test v2' })
-await mj.admin.updateEntry({ id: id, content: 'CM3 history test v3' })
+await mj.admin.updateEntry({ entry_id: id, content: 'CM3 history test v2' })
+await mj.admin.updateEntry({ entry_id: id, content: 'CM3 history test v3' })
 
 const history = await mj.core.getEntryHistory({ entry_id: id })
 

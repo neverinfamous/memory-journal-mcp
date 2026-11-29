@@ -1,7 +1,7 @@
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import type { McpServer } from '@modelcontextprotocol/server'
+import { ProtocolError, ProtocolErrorCode, type McpServer } from '@modelcontextprotocol/server'
 import BetterSqlite3 from 'better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -253,6 +253,16 @@ describe('Cross-Subsystem Integration: MCP Protocol, Subscriptions & Data Lifecy
         const notifiedAfterUnsub = sendResourceUpdatedSpy.mock.calls.map((c) => c[0].uri)
         expect(notifiedAfterUnsub).toContain('memory://briefing')
         expect(notifiedAfterUnsub).not.toContain('memory://recent')
+
+        await expect(
+            subscribeHandler(
+                { method: 'resources/subscribe', params: { uri: 'memory://does-not-exist' } },
+                { sessionId: 'test-session' }
+            )
+        ).rejects.toSatisfy(
+            (err: unknown) =>
+                err instanceof ProtocolError && err.code === ProtocolErrorCode.ResourceNotFound
+        )
     })
 
     it('dynamically updates active tool filter via update_configuration and reflects in tools/list', async () => {

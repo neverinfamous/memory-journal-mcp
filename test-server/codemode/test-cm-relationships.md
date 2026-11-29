@@ -126,11 +126,11 @@ return {
 const r = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 1 })
 const id = r.entries[0].id
 
-const viz = await mj.relationships.visualizeRelationships({ id: id })
+const viz = await mj.relationships.visualizeRelationships({ entry_id: id })
 const vizTags = await mj.relationships.visualizeRelationships({ tags: ['architecture'] })
-const vizDeep = await mj.relationships.visualizeRelationships({ id: id, depth: 3 })
-const vizLimit = await mj.relationships.visualizeRelationships({ id: id, limit: 5 })
-const vizBad = await mj.relationships.visualizeRelationships({ id: 999999 })
+const vizDeep = await mj.relationships.visualizeRelationships({ entry_id: id, depth: 3 })
+const vizLimit = await mj.relationships.visualizeRelationships({ entry_id: id, limit: 5 })
+const vizBad = await mj.relationships.visualizeRelationships({ entry_id: 999999 })
 return {
   hasMermaid: typeof viz.mermaid === 'string' && viz.mermaid.length > 0,
   hasLegend: !!viz.legend,
@@ -165,7 +165,7 @@ for (const e of cmEntries.entries) {
     e.content?.includes('Code Mode') &&
     (e.tags?.includes('codemode-test') || e.tags?.includes('codemode-pipeline-test'))
   ) {
-    const del = await mj.admin.deleteEntry({ id: e.id, permanent: true })
+    const del = await mj.admin.deleteEntry({ entry_id: e.id, permanent: true })
     results.push({ id: e.id, deleted: del.success })
   }
 }

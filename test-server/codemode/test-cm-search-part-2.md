@@ -76,7 +76,7 @@ const withType = await mj.search.searchByDateRange({
   workspace_id: "test-ws",
   start_date: '2026-01-01',
   end_date: '2026-12-31',
-  type: 'planning',
+  entry_type: 'planning',
 })
 const withTags = await mj.search.searchByDateRange({
   workspace_id: "test-ws",

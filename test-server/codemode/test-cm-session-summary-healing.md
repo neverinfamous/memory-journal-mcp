@@ -34,7 +34,7 @@ Test that mangled headers (`## Accomplishments`) or completely missing headers i
 const entry1 = await mj.core.createEntry({
   workspace_id: "test-ws",
   tags: ['session-summary'],
-  type: 'retrospective',
+  entry_type: 'retrospective',
   auto_context: { commits: ['abc1234'] },
   content: `
 ## Accomplishments
@@ -52,14 +52,14 @@ const entry1 = await mj.core.createEntry({
 const entry2 = await mj.team.teamCreateEntry({
   workspace_id: "test-ws",
   tags: ['session-summary'],
-  type: 'retrospective',
+  entry_type: 'retrospective',
   auto_context: { commits: ['abc1234'] },
   content: `This is just a flat blob of text. I forgot to use any headers.`
 });
 
 // Test 3: mj.team.teamUpdateEntry healing headers
 const updateRes = await mj.team.teamUpdateEntry({
-  id: entry2.id ?? entry2.entry?.id,
+  entry_id: entry2.id ?? entry2.entry?.id,
   workspace_id: "test-ws",
   content: `
 ## Done
@@ -82,8 +82,8 @@ const hasContext2 = entry2.entry?.content?.includes('## Context for Next Session
 const hasAccomplished3 = updateRes.entry?.content?.includes('## Accomplished');
 
 // Cleanup
-await mj.admin.deleteEntry({ id: entry1.id ?? entry1.entry?.id, permanent: true });
-await mj.team.teamDeleteEntry({ workspace_id: "test-ws", id: entry2.id ?? entry2.entry?.id, expected_version: updateRes.entry?.version ?? 2 });
+await mj.admin.deleteEntry({ entry_id: entry1.id ?? entry1.entry?.id, permanent: true });
+await mj.team.teamDeleteEntry({ workspace_id: "test-ws", entry_id: entry2.id ?? entry2.entry?.id, expected_version: updateRes.entry?.version ?? 2 });
 
 return {
   test1Success: entry1.success,

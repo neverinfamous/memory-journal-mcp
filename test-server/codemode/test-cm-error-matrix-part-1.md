@@ -44,9 +44,9 @@ const getHistoryEmpty = await mj.core.getEntryHistory({})
 // Type mismatches
 const contentNum = await mj.core.createEntry({ workspace_id: "test-ws", content: 123 })
 const limitStr = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 'abc' })
-const idStr = await mj.core.getEntryById({ id: 'abc' })
+const idStr = await mj.core.getEntryById({ entry_id: 'abc' })
 const limitNeg = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: -1 })
-const historyIdStr = await mj.core.getEntryHistory({ id: 'abc' })
+const historyIdStr = await mj.core.getEntryHistory({ entry_id: 'abc' })
 
 return {
   createEmpty: createEmpty.success === false,

@@ -36,20 +36,20 @@ Test semantic search, analytics, and vector index operations through the Code Mo
 const e1 = await mj.core.createEntry({
   workspace_id: "test-ws",
   content: 'IMPSORT_TEST_LOW: no significance, no relationships',
-  type: 'test_entry',
+  entry_type: 'test_entry',
   tags: ['importance-sort-test'],
 })
 const e2 = await mj.core.createEntry({
   workspace_id: "test-ws",
   content: 'IMPSORT_TEST_HIGH: milestone with relationships',
-  type: 'test_entry',
+  entry_type: 'test_entry',
   tags: ['importance-sort-test'],
   significance_type: 'milestone',
 })
 const e3 = await mj.core.createEntry({
   workspace_id: "test-ws",
   content: 'IMPSORT_TEST_MED: decision with causal link',
-  type: 'test_entry',
+  entry_type: 'test_entry',
   tags: ['importance-sort-test'],
   significance_type: 'decision',
 })
@@ -115,9 +115,9 @@ const tsDateRange = await mj.search.searchByDateRange({
 })
 
 // Cleanup
-await mj.admin.deleteEntry({ id: e1.entry.id, permanent: true })
-await mj.admin.deleteEntry({ id: e2.entry.id, permanent: true })
-await mj.admin.deleteEntry({ id: e3.entry.id, permanent: true })
+await mj.admin.deleteEntry({ entry_id: e1.entry.id, permanent: true })
+await mj.admin.deleteEntry({ entry_id: e2.entry.id, permanent: true })
+await mj.admin.deleteEntry({ entry_id: e3.entry.id, permanent: true })
 
 return {
   searchImportance: {

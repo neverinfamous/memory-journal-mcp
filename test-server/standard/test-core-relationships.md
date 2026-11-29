@@ -34,11 +34,11 @@
 | Visualize               | `visualize_relationships(entry_id: <A>)`                                                                            | JSON object with `mermaid` string field containing diagram, `entry_count`, `relationship_count`, `legend` |
 | Link with description   | `link_entries(from_entry_id: <A>, to_entry_id: <C>, relationship_type: "implements", description: "Implements the plan")` | Relationship created with `description` field                                                             |
 | Reverse duplicate       | `link_entries(from_entry_id: <B>, to_entry_id: <A>, relationship_type: "references")`                                     | Succeeds — only same-direction duplicates are checked (confirmed)                                         |
-| Visualize nonexistent   | `visualize_relationships(id: 999999)`                                                                               | Returns `message: "Entry 999999 not found"`                                                               |
+| Visualize nonexistent   | `visualize_relationships(entry_id: 999999)`                                                                               | Returns `message: "Entry 999999 not found"`                                                               |
 | Visualize by tags       | `visualize_relationships(tags: ["test"])`                                                                                 | Diagram scoped to entries with "test" tag                                                                 |
-| Visualize depth 3       | `visualize_relationships(id: <A>, depth: 3)`                                                                        | Deeper traversal than default `depth: 2`                                                                  |
-| Visualize custom limit  | `visualize_relationships(id: <A>, limit: 5)`                                                                        | Diagram limited to 5 entries                                                                              |
-| Graph resource          | Read `memory://graph/recent`                                                                                              | Raw Mermaid text (`text/plain` MIME), arrows harmonized with `visualize_relationships`                    |
+| Visualize depth 3       | `visualize_relationships(entry_id: <A>, depth: 3)`                                                                        | Deeper traversal than default `depth: 2`                                                                  |
+| Visualize custom limit  | `visualize_relationships(entry_id: <A>, limit: 5)`                                                                        | Diagram limited to 5 entries                                                                              |
+| Graph resource          | Read `memory://graph`                                                                                                     | Compact Markdown (`text/markdown` MIME) neighborhood edge list, degrees, and unlinked entry IDs           |
 
 ### 4.2 Causal Relationship Types
 
@@ -48,7 +48,7 @@
 | resolved type     | `link_entries(from_entry_id: <A>, to_entry_id: <B>, relationship_type: "resolved")`   | Relationship created with `resolved` type                                             |
 | caused type       | `link_entries(from_entry_id: <A>, to_entry_id: <B>, relationship_type: "caused")`     | Relationship created with `caused` type                                               |
 | Causal viz arrows | `visualize_relationships(entry_id: <A>)`                                              | Mermaid shows `--x` (blocked_by), `==>` (resolved), `-.->` (caused) arrows            |
-| Graph harmonized  | Read `memory://graph/recent`                                                          | Raw Mermaid `text/plain`: `--x`, `==>`, `-.->` for causal types, `-->` for references |
+| Graph neighborhood| Read `memory://graph`                                                                 | Markdown (`text/markdown`): `- #from -<type>-> #to` edges including causal types      |
 
 ---
 
@@ -60,4 +60,4 @@
 - Causal relationship types (`blocked_by`, `resolved`, `caused`) create correctly
 - `link_entries` returns `success: false` for nonexistent entry IDs
 - `visualize_relationships` shows distinct arrows for causal types
-- `memory://graph/recent` uses harmonized arrows matching `visualize_relationships`
+- `memory://graph` returns the compact Markdown neighborhood edge list (`text/markdown`) covering recent edges and causal relationship types

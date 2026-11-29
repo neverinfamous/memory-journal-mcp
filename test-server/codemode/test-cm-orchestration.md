@@ -127,9 +127,9 @@ const entry = await mj.core.createEntry({
   workspace_id: "test-ws",
   content: 'Code Mode pipeline test: semantic indexing verification ZQJKM',
   tags: ['codemode-pipeline-test'],
-  type: 'technical_note',
+  entry_type: 'technical_note',
 })
-await mj.admin.addToVectorIndex({ id: entry.entry.id })
+await mj.admin.addToVectorIndex({ entry_id: entry.entry.id })
 const found = await mj.search.semanticSearch({
   query: 'semantic indexing verification',
   limit: 5,

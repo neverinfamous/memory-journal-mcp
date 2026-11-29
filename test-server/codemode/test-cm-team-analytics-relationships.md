@@ -70,7 +70,7 @@ const dup = await mj.team.teamLinkEntries({
   to_entry_id: b,
   relationship_type: 'references',
 })
-const viz = await mj.team.teamVisualizeRelationships({ workspace_id: "test-ws", id: a })
+const viz = await mj.team.teamVisualizeRelationships({ workspace_id: "test-ws", entry_id: a })
 const vizTag = await mj.team.teamVisualizeRelationships({
   workspace_id: "test-ws",
   tag: 'codemode4-team-test',

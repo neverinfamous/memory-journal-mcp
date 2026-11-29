@@ -10,6 +10,24 @@ const toolMapData = JSON.parse(fs.readFileSync(toolMapPath, 'utf8'));
 const reverseMap = {};
 const isCheckMode = process.argv.includes('--check');
 const driftedFiles = [];
+const missingHeaderFiles = [];
+
+const templatePath = path.join(__dirname, 'prompt-template.md');
+const PREREQUISITES_BLOCK_RE = /\*\*Prerequisites:\*\*[\s\S]*?(?=\r?\n---)/;
+
+function injectPromptBoilerplate(text, filePath, toolExecutionInstruction) {
+  if (!fs.existsSync(templatePath)) return text;
+  if (!PREREQUISITES_BLOCK_RE.test(text)) {
+    const rel = path.relative(path.join(__dirname, '..'), filePath);
+    missingHeaderFiles.push(rel);
+    driftedFiles.push(`${rel} (missing **Prerequisites:** ... --- header)`);
+    return text;
+  }
+  const templateContent = fs
+    .readFileSync(templatePath, 'utf8')
+    .replace('{{TOOL_EXECUTION_INSTRUCTION}}', toolExecutionInstruction);
+  return text.replace(PREREQUISITES_BLOCK_RE, templateContent.trim());
+}
 
 function writeIfChanged(filePath, oldContent, newContent) {
   if (oldContent === newContent) return false;
@@ -268,13 +286,11 @@ for (const file of standardFiles) {
   fixedContent = fixedContent.replace(/team_create_entry\(workspace_id: "alpha", content: "Team alpha plan", workspace_id: "test-ws"\)/g, 'team_create_entry(workspace_id: "alpha", content: "Team alpha plan")');
 
   // Inject boilerplate from prompt-template.md
-  const templatePath = path.join(__dirname, 'prompt-template.md');
-  if (fs.existsSync(templatePath)) {
-    let templateContent = fs.readFileSync(templatePath, 'utf8');
-    templateContent = templateContent.replace('{{TOOL_EXECUTION_INSTRUCTION}}', '**Use direct MCP tools exclusively.** Do NOT use Code Mode (`mj_execute_code`) for these tests. Code Mode tests are handled separately in the `codemode` track. If you must use a script to supplement a test, use a standard Node/shell script.');
-    // Replace everything from **Prerequisites:** up to the first --- separator
-    fixedContent = fixedContent.replace(/\*\*Prerequisites:\*\*[\s\S]*?(?=\n---)/, templateContent.trim());
-  }
+  fixedContent = injectPromptBoilerplate(
+    fixedContent,
+    filePath,
+    '**Use direct MCP tools exclusively.** Do NOT use Code Mode (`mj_execute_code`) for these tests. Code Mode tests are handled separately in the `codemode` track. If you must use a script to supplement a test, use a standard Node/shell script.'
+  );
 
   if (assignedTools.length > 0 && file.startsWith('test-tool-group-')) {
     const toolsString = assignedTools.map(t => `\`${t}\``).join(', ');
@@ -413,12 +429,11 @@ for (const file of codemodeFiles) {
 
 
   // Inject boilerplate from prompt-template.md for codemode files
-  const templatePath = path.join(__dirname, 'prompt-template.md');
-  if (fs.existsSync(templatePath)) {
-    let templateContent = fs.readFileSync(templatePath, 'utf8');
-    templateContent = templateContent.replace('{{TOOL_EXECUTION_INSTRUCTION}}', '**Use codemode directly for all tests, NOT the terminal or scripts!**\n- Code Mode is included in all tool filtering presets by default.');
-    fixedContent = fixedContent.replace(/\*\*Prerequisites:\*\*[\s\S]*?(?=\n---)/, templateContent.trim());
-  }
+  fixedContent = injectPromptBoilerplate(
+    fixedContent,
+    filePath,
+    '**Use codemode directly for all tests, NOT the terminal or scripts!**\n- Code Mode is included in all tool filtering presets by default.'
+  );
 
   fixedContent = fixFormatting(fixedContent);
   
@@ -437,5 +452,12 @@ if (isCheckMode) {
   }
   console.log('All test prompt files match standardize-prompts.mjs.');
 } else {
+  if (missingHeaderFiles.length > 0) {
+    console.error('Standardize failed — files missing **Prerequisites:** ... --- header:');
+    for (const mf of missingHeaderFiles) {
+      console.error(`  - ${mf}`);
+    }
+    process.exit(1);
+  }
   console.log(`Standardized ${updated} test prompt files based on tool-map.json.`);
 }

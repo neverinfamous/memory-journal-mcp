@@ -39,7 +39,7 @@ const created = await mj.team.teamCreateEntry({
   workspace_id: "test-ws",
   content: 'CM4 team entry test',
   tags: ['codemode4-team-test'],
-  type: 'standup',
+  entry_type: 'standup',
 })
 if (!created.success) return { createSuccess: false, error: created.error }
 

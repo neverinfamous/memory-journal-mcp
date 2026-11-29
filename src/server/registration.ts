@@ -6,7 +6,7 @@
  */
 
 import type { GetPromptResult, McpServer } from '@modelcontextprotocol/server'
-import { ResourceTemplate } from '@modelcontextprotocol/server'
+import { ProtocolError, ProtocolErrorCode, ResourceTemplate } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 
 import type { IDatabaseAdapter } from '../database/core/interfaces.js'
@@ -15,7 +15,11 @@ import { auditOperation } from '../audit/interceptor.js'
 import { extractAuditScopeFromArgs } from '../audit/audit-query-helpers.js'
 import type { ServerRuntime } from '../utils/maintenance-lock.js'
 import { isRecord } from '../utils/type-guards.js'
-import { ConfigurationError } from '../types/errors.js'
+import {
+    ConfigurationError,
+    ResourceNotFoundError,
+    ValidationError,
+} from '../types/errors.js'
 import { enforceAccessBoundary } from '../auth/validation.js'
 import type { BriefingConfig } from '../handlers/resources/shared.js'
 import type { GitHubIntegration } from '../github/github-integration/index.js'
@@ -273,15 +277,29 @@ function createPromptCallback(
                     const args = extractPromptStringArgs(providedArgs)
                     const resolvedBriefingConfig =
                         typeof briefingConfig === 'function' ? briefingConfig() : briefingConfig
-                    const promptResult = await getPrompt(
-                        promptDef.name,
-                        args,
-                        db,
-                        teamDb,
-                        github,
-                        resolvedBriefingConfig,
-                        runtime
-                    )
+                    let promptResult
+                    try {
+                        promptResult = await getPrompt(
+                            promptDef.name,
+                            args,
+                            db,
+                            teamDb,
+                            github,
+                            resolvedBriefingConfig,
+                            runtime
+                        )
+                    } catch (error) {
+                        if (error instanceof ProtocolError) {
+                            throw error
+                        }
+                        if (
+                            error instanceof ValidationError ||
+                            error instanceof ResourceNotFoundError
+                        ) {
+                            throw new ProtocolError(ProtocolErrorCode.InvalidParams, error.message)
+                        }
+                        throw error
+                    }
                     return {
                         messages: promptResult.messages.map((m) => ({
                             role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const),

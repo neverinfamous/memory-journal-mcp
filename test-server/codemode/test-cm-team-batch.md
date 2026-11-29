@@ -45,7 +45,7 @@ const [id1, id2] = bCreated.entryIds
 const bUpdated = await mj.team.teamBatchUpdateEntries({
   workspace_id: "test-ws",
   updates: [
-    { id: id1, content: 'CM4 team batch 1 updated' }
+    { entry_id: id1, content: 'CM4 team batch 1 updated' }
   ]
 })
 

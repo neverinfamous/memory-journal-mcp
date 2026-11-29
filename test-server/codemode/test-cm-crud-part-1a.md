@@ -33,7 +33,7 @@ Test core CRUD operations through the Code Mode `mj.*` API bridge: create, read,
 const entry = await mj.core.createEntry({
   workspace_id: "test-ws",
   content: 'CM3 full-params test entry',
-  type: 'technical_note',
+  entry_type: 'technical_note',
   tags: ['codemode3-test', 'full-params'],
   pr_number: 99,
   pr_status: 'open',
@@ -133,7 +133,7 @@ return {
 
 | Test                 | Code                                                                                                      | Expected Result                                        |
 | -------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| Invalid type   | `return await mj.core.createEntry({ workspace_id: "test-ws", content: "test", type: "invalid" });`        | `{ success: false, error: "..." }` listing valid types |
+| Invalid type   | `return await mj.core.createEntry({ workspace_id: "test-ws", content: "test", entry_type: "invalid" });`  | `{ success: false, error: "..." }` listing valid types |
 | Invalid significance | `return await mj.core.createEntry({ workspace_id: "test-ws", content: "test", significance_type: "invalid" });` | `{ success: false, error: "..." }` listing valid types |
 | Empty content        | `return await mj.core.createEntry({ workspace_id: "test-ws", content: "" });`                                   | `{ success: false, error: "..." }` min length error    |
 

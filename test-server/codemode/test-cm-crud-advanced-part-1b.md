@@ -32,14 +32,14 @@ Test core CRUD operations through the Code Mode mj.* API bridge (Advanced cases)
 // Test code:
 const created = await mj.core.createEntry({ workspace_id: "test-ws",  content: 'CM3 recovery test' })
 const id = created.entry.id
-await mj.admin.deleteEntry({ id: id, permanent: false })
+await mj.admin.deleteEntry({ entry_id: id, permanent: false })
 const deletedList = await mj.search.listDeletedEntries({ workspace_id: "test-ws" })
 const isDeleted = deletedList.entries?.some(e => e.id === id)
-const restored = await mj.admin.restoreEntry({ id: id })
+const restored = await mj.admin.restoreEntry({ entry_id: id })
 const verifyDeleted = await mj.search.listDeletedEntries({ workspace_id: "test-ws" })
 const isNoLongerDeleted = !verifyDeleted.entries?.some(e => e.id === id)
 
-const archived = await mj.admin.updateEntry({ id: id, is_archived: true })
+const archived = await mj.admin.updateEntry({ entry_id: id, is_archived: true })
 const archivedOff = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 10, include_archived: false })
 const isArchivedHidden = !archivedOff.entries?.some(e => e.id === id)
 const archivedOn = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 10, include_archived: true })
@@ -76,7 +76,7 @@ const id = created.entry.id
 const v1 = created.entry.version
 
 const update1 = await mj.admin.updateEntry({
-  id: id,
+  entry_id: id,
   expected_version: v1,
   content: 'CM3 locking update 1'
 })
@@ -84,7 +84,7 @@ const v2 = update1.entry?.version
 
 let conflictCaught = false
 const update2 = await mj.admin.updateEntry({
-  id: id,
+  entry_id: id,
   expected_version: v1, // deliberately stale
   content: 'CM3 locking update 2'
 })

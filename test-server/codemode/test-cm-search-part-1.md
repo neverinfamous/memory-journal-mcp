@@ -70,7 +70,7 @@ const personal = await mj.search.searchEntries({
   is_personal: true,
 })
 const tagged = await mj.search.searchEntries({ workspace_id: "test-ws", tags: ['testing'] })
-const typed = await mj.search.searchEntries({ workspace_id: "test-ws", type: 'planning' })
+const typed = await mj.search.searchEntries({ workspace_id: "test-ws", entry_type: 'planning' })
 const dated = await mj.search.searchEntries({
   workspace_id: "test-ws",
   start_date: '2026-01-01',

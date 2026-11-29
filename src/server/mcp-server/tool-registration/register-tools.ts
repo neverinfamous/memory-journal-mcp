@@ -1,5 +1,7 @@
 import {
     McpServer,
+    ProtocolError,
+    ProtocolErrorCode,
     type CallToolResult,
     type StandardSchemaWithJSON,
     type ToolAnnotations,
@@ -7,6 +9,7 @@ import {
 } from '@modelcontextprotocol/server'
 import { callTool } from '../../../handlers/tools/index.js'
 import { validateResourceSubscription } from '../../../handlers/resources/index.js'
+import { ResourceNotFoundError } from '../../../types/errors.js'
 import type { BriefingConfig } from '../../../handlers/resources/shared.js'
 import type { ToolRegistration, ToolHandlerConfig } from '../../../types/index.js'
 import {
@@ -297,12 +300,19 @@ function attachResourceAndSubscriptionHandlers(
             context.configManager.getConfig().briefingConfig,
             context.allowedIoRoots
         )
-        validateResourceSubscription(
-            request.params.uri,
-            context.runtime,
-            context.teamDb ?? undefined,
-            liveBriefing
-        )
+        try {
+            validateResourceSubscription(
+                request.params.uri,
+                context.runtime,
+                context.teamDb ?? undefined,
+                liveBriefing
+            )
+        } catch (error) {
+            if (error instanceof ResourceNotFoundError) {
+                throw new ProtocolError(ProtocolErrorCode.ResourceNotFound, error.message)
+            }
+            throw error
+        }
 
         if (
             (options.transport === 'http' || options.statelessHttp === true) &&

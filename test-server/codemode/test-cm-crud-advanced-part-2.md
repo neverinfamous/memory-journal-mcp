@@ -41,7 +41,7 @@ const injected = await mj.core.createEntry({
 })
 
 // Cleanup
-await mj.admin.deleteEntry({ id: injected.id, permanent: true })
+await mj.admin.deleteEntry({ entry_id: injected.id, permanent: true })
 
 return {
   injectedSuccess: injected.success,
@@ -96,12 +96,12 @@ const entry = await mj.core.createEntry({ workspace_id: "test-ws", content: 'Aut
 
 // Update WITHOUT providing expectedVersion - should succeed because of outer `auto_version: true`
 const updated = await mj.admin.updateEntry({
-  id: entry.id,
+  entry_id: entry.id,
   content: 'Auto version updated'
 })
 
 // Cleanup
-await mj.admin.deleteEntry({ id: entry.id, permanent: true })
+await mj.admin.deleteEntry({ entry_id: entry.id, permanent: true })
 
 return {
   updatedSuccess: updated.success
@@ -123,7 +123,7 @@ const entry = await mj.core.createEntry({
 })
 
 // Cleanup
-await mj.admin.deleteEntry({ id: entry.id, permanent: true })
+await mj.admin.deleteEntry({ entry_id: entry.id, permanent: true })
 
 return {
   stringResolveSuccess: entry.success,
