@@ -24,9 +24,12 @@ const CODE_FENCE_RE = /```[^\r\n]*\r?\n([\s\S]*?)```/g
 const TREE_LINE_RE = /^([│\s]*)(?:├──|└──)\s+(.+)$/
 const COMMENT_SPLIT_RE = /\s+#\s+(.+)$/
 const COUNT_SUFFIX_RE = /\s+\(\d+\s+files?\)$/i
+const TODO_LABEL_RE = /^TODO(?:\s*:|\b)/i
 const MD_H1_RE = /^#\s+(.+)$/m
-const INTENT_TAG_RE = /\[INTENT\]\s*([^\r\n*]+)/i
+const INTENT_TAG_RE = /\[INTENT\]:?\s*([^\r\n*]+)/i
 const JSDOC_BLOCK_RE = /^\/\*\*([\s\S]*?)\*\//
+const PKG_DESC_RE = /"description"\s*:\s*"((?:[^"\\\r\n]|\\.)+)"/
+const CODE_EXT_RE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/
 const CONTROL_CHARS_RE = /[\r\n\u2028\u2029\p{Cc}]+/gu
 
 function sanitizeLabel(raw: string): string | null {
@@ -74,7 +77,7 @@ function parseTreeCommentLabels(treeText: string): Map<string, string> {
         const relPosix = stack.slice(0, depth + 1).join('/')
         if (commentMatch?.[1] !== undefined) {
             const label = sanitizeLabel(commentMatch[1])
-            if (label !== null) {
+            if (label !== null && !TODO_LABEL_RE.test(label)) {
                 labels.set(relPosix, label)
             }
         }
@@ -102,8 +105,10 @@ export function parseStaticTreeLabels(canonicalRoot: string): {
 
 function extractMarkdownTitle(head: string): string | null {
     const stripped = head
+        .replace(/^\uFEFF/, '')
         .replace(/^---[\s\S]*?---\r?\n/, '')
         .replace(/<!--[\s\S]*?-->/g, '')
+        .replace(/<!--[\s\S]*$/, '')
     const match = MD_H1_RE.exec(stripped)
     return match?.[1] !== undefined ? sanitizeLabel(match[1]) : null
 }
@@ -126,8 +131,20 @@ function extractCodeHeader(head: string): string | null {
 }
 
 function extractPackageJsonDescription(head: string): string | null {
-    const descMatch = /"description"\s*:\s*"([^"\r\n]+)"/.exec(head)
-    return descMatch?.[1] !== undefined ? sanitizeLabel(descMatch[1]) : null
+    const descMatch = PKG_DESC_RE.exec(head)
+    return descMatch?.[1] !== undefined
+        ? sanitizeLabel(descMatch[1].replace(/\\(["\\/])/g, '$1'))
+        : null
+}
+
+export function isHeaderExtractablePath(relPosix: string): boolean {
+    const lower = relPosix.toLowerCase()
+    return (
+        lower === 'package.json' ||
+        lower.endsWith('/package.json') ||
+        lower.endsWith('.md') ||
+        CODE_EXT_RE.test(lower)
+    )
 }
 
 export function extractDeterministicFileLabel(
@@ -144,7 +161,7 @@ export function extractDeterministicFileLabel(
     if (lower.endsWith('.md')) {
         return extractMarkdownTitle(head)
     }
-    if (/\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/.test(lower)) {
+    if (CODE_EXT_RE.test(lower)) {
         return extractCodeHeader(head)
     }
     return null
@@ -157,6 +174,7 @@ export function hydrateNodeLabels(
     maxHeaderReads = MAX_HEADER_READS
 ): number {
     let headerReads = 0
+    let headerLabelsUsed = 0
 
     function visit(list: RepoMapNode[]): void {
         for (const node of list) {
@@ -164,12 +182,17 @@ export function hydrateNodeLabels(
             if (curated !== undefined) {
                 node.label = curated
                 node.labelSource = 'static'
-            } else if (!node.isDirectory && headerReads < maxHeaderReads) {
+            } else if (
+                !node.isDirectory &&
+                headerReads < maxHeaderReads &&
+                isHeaderExtractablePath(node.relPath)
+            ) {
                 headerReads += 1
                 const inferred = extractDeterministicFileLabel(canonicalRoot, node.relPath)
                 if (inferred !== null) {
                     node.label = inferred
                     node.labelSource = 'header'
+                    headerLabelsUsed += 1
                 }
             }
             if (node.children.length > 0) {
@@ -179,5 +202,5 @@ export function hydrateNodeLabels(
     }
 
     visit(nodes)
-    return headerReads
+    return headerLabelsUsed
 }

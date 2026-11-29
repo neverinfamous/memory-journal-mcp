@@ -7,7 +7,7 @@
  */
 
 import { markUntrustedContent } from '../../../utils/security-utils.js'
-import { sanitizeDisplayIdentifier } from '../fencing-helpers.js'
+import { fenceUntrustedInline, sanitizeDisplayIdentifier } from '../fencing-helpers.js'
 import type {
     CodeMapSummary,
     RepoMapNode,
@@ -110,7 +110,7 @@ function renderCodeMapLine(codeMap: CodeMapSummary): string {
             details.push(`sections: ${safeSections}`)
         }
     }
-    const suffix = details.length > 0 ? ` (${details.join(' · ')})` : ''
+    const suffix = details.length > 0 ? ` (${fenceUntrustedInline(details.join(' · '))})` : ''
     return `Code map: \`${codeMap.relPath}\`${suffix}`
 }
 

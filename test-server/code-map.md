@@ -35,7 +35,7 @@ src/
 │   ├── server-options-groups.ts          # Grouped briefing/auth/team server option resolvers
 │   ├── server-options-scope.ts           # Workspace/project startup scope resolution helpers
 │   ├── server-options-parsers.ts         # Structured option parsers (project registry, team DBs, IO roots)
-│   └── commands/                         # CLI subcommand handlers (serve, entry, entry-payload*, exec, search, admin, io, analytics, visualize, project, db-helper)
+│   └── commands/                         # CLI subcommand handlers (serve, entry, entry-payload*, exec, search, admin, admin-repo-map, io, analytics, visualize, project, db-helper)
 ├── index.ts                              # Barrel re-export for library consumers
 ├── version.ts                            # Version SSoT — reads package.json, exports VERSION
 │
@@ -451,6 +451,13 @@ src/
     │   ├── templates-kanban.ts           # Kanban board template resource (memory://kanban/{project_number})
     │   ├── template-helpers.ts           # Template URI parameter & project resolution helpers
     │   ├── tools-catalog.ts              # memory://tools/available catalog resource
+    │   ├── repo-map/                     # Live repository map resource (memory://repo-map/{+repo})
+    │   │   ├── index.ts                  # Resource handler, target resolver, and 60s bounded LRU scan cache
+    │   │   ├── scanner.ts                # Bounded filesystem scanner, realpath containment, secret exclusion
+    │   │   ├── labels.ts                 # AGENT_README.md tree labels + deterministic header fallback extractor
+    │   │   ├── git-recency.ts            # Single-pass cached git log recency overlay
+    │   │   ├── renderer.ts               # Compact single-fenced Markdown tree renderer
+    │   │   └── types.ts                  # Traversal, cache, and rendering constants/types
     │   └── core/
     │       ├── index.ts                  # Core static resources barrel
     │       ├── agent-context.ts          # memory://agent-context/{+repo} repo-scoped session recovery

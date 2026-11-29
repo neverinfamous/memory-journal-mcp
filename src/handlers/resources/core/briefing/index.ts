@@ -305,6 +305,29 @@ function settleBriefingSystemSection(
     return buildFallbackSystemContext(config, journalWorkspaceId, filterConfig)
 }
 
+function resolveSystemRepoPath(
+    context: ResourceContext,
+    config: typeof DEFAULT_BRIEFING_CONFIG,
+    hasRegistry: boolean,
+    activeRepoPath: string | undefined,
+    activeWorkspaceId: string | undefined,
+    targetRepo: string | undefined
+): string | null | undefined {
+    const hasExplicitTarget = targetRepo !== undefined && targetRepo.trim() !== ''
+    // [BOUNDARY] Over HTTP/stateless transports the server's working directory belongs to the host, so
+    // local git/CHANGELOG/code-map/health probes only run for registry-configured repo paths.
+    const suppressSystemCwd =
+        hasExplicitTarget ||
+        context.runtime?.networkTransport === true ||
+        (activeWorkspaceId !== undefined &&
+            activeWorkspaceId !== '*' &&
+            activeRepoPath === undefined &&
+            (activeWorkspaceId !== 'default' ||
+                hasRegistry ||
+                config.defaultWorkspaceId?.trim().toLowerCase() === 'default'))
+    return activeRepoPath ?? (suppressSystemCwd ? null : undefined)
+}
+
 export async function buildBriefingData(
     context: ResourceContext,
     targetRepo?: string,
@@ -319,19 +342,14 @@ export async function buildBriefingData(
     }
 
     const journalWorkspaceId = activeWorkspaceId || config.defaultWorkspaceId?.trim() || 'default'
-    const hasExplicitTarget = targetRepo !== undefined && targetRepo.trim() !== ''
-    // [BOUNDARY] Over HTTP/stateless transports the server's working directory belongs to the host, so
-    // local git/CHANGELOG/code-map/health probes only run for registry-configured repo paths.
-    const suppressSystemCwd =
-        hasExplicitTarget ||
-        context.runtime?.networkTransport === true ||
-        (activeWorkspaceId !== undefined &&
-            activeWorkspaceId !== '*' &&
-            activeRepoPath === undefined &&
-            (activeWorkspaceId !== 'default' ||
-                hasRegistry ||
-                config.defaultWorkspaceId?.trim().toLowerCase() === 'default'))
-    const systemRepoPath = activeRepoPath ?? (suppressSystemCwd ? null : undefined)
+    const systemRepoPath = resolveSystemRepoPath(
+        context,
+        config,
+        hasRegistry,
+        activeRepoPath,
+        activeWorkspaceId,
+        targetRepo
+    )
 
     // [INTENT] Start network/git work first so the synchronous SQLite journal queries overlap it.
     const settledPromise = Promise.allSettled([
