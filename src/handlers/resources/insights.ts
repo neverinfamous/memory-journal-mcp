@@ -122,7 +122,7 @@ export const teamCollaborationResource: InternalResourceDef = {
         const lastModified = new Date().toISOString()
 
         if (!context.teamDb) {
-            throw new ProtocolError(ProtocolErrorCode.InternalError,  'Team database not configured — set TEAM_DB_PATH to enable.')
+            throw new ProtocolError(ProtocolErrorCode.ResourceNotFound, 'Team database not configured — set TEAM_DB_PATH to enable.')
         }
 
         const wsId = resourceWorkspace(context)

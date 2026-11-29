@@ -33,7 +33,7 @@ Test all 4 payload optimization features via Code Mode: Kanban throttling (`summ
 const failures = []
 
 // Summary mode: items should be empty, itemCount present
-const summary = await mj.github.getKanbanBoard({ workspace_id: "test-ws", summary_only: true })
+const summary = await mj.github.getKanbanBoard({ project_number: 5, summary_only: true })
 if (summary.columns) {
   if (!summary.summaryOnly) failures.push('summaryOnly flag not set')
   for (const col of summary.columns) {
@@ -47,7 +47,7 @@ if (summary.columns) {
 }
 
 // Item limit: truncated flag on columns exceeding limit
-const limited = await mj.github.getKanbanBoard({ workspace_id: "test-ws", item_limit: 2 })
+const limited = await mj.github.getKanbanBoard({ project_number: 5, item_limit: 2 })
 if (limited.columns) {
   for (const col of limited.columns) {
     if (col.items?.length > 2)
@@ -60,13 +60,13 @@ if (limited.columns) {
 }
 
 // Zero limit = summary mode
-const zeroLimit = await mj.github.getKanbanBoard({ workspace_id: "test-ws", item_limit: 0 })
+const zeroLimit = await mj.github.getKanbanBoard({ project_number: 5, item_limit: 0 })
 if (zeroLimit.columns && !zeroLimit.summaryOnly) {
   failures.push('item_limit: 0 should set summaryOnly: true')
 }
 
 // Default (no params) — itemCount always present
-const defaultBoard = await mj.github.getKanbanBoard({ workspace_id: "test-ws" })
+const defaultBoard = await mj.github.getKanbanBoard({ project_number: 5 })
 if (defaultBoard.columns) {
   for (const col of defaultBoard.columns) {
     if (typeof col.itemCount !== 'number')

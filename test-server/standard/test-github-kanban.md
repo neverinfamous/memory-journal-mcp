@@ -26,10 +26,10 @@
 
 | Test                | Command/Action                                                                     | Expected Result                                                       |
 | ------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| Get board           | `get_kanban_board(workspace_id: "test-ws")`                                              | Returns board structure with columns/items                            |
+| Get board           | `get_kanban_board(project_number: 5)`                                              | Returns board structure with columns/items                            |
 | Kanban resource     | Read `memory://kanban/5`                                                           | JSON board data                                                       |
-| Move item           | `move_kanban_item(workspace_id: "test-ws", item_id: <id>, target_status: "In Progress")` | Item status updated                                                   |
-| Move invalid status | `move_kanban_item(workspace_id: "test-ws", item_id: <id>, target_status: "Nonexistent")` | Structured error with `availableStatuses` array listing valid options |
+| Move item           | `move_kanban_item(project_number: 5, item_id: <id>, target_status: "In Progress")` | Item status updated                                                   |
+| Move invalid status | `move_kanban_item(project_number: 5, item_id: <id>, target_status: "Nonexistent")` | Structured error with `availableStatuses` array listing valid options |
 | Board nonexistent   | `get_kanban_board(project_number: 99999)`                                          | Structured error: `{ error: "Project #99999 not found..." }`          |
 
 ---

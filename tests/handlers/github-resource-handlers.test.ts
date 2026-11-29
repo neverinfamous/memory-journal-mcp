@@ -4,11 +4,13 @@
  * Tests GitHub-dependent resources using a mock GitHubIntegration object.
  */
 
+import * as os from 'node:os'
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { readResource } from '../../src/handlers/resources/index.js'
+import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/shared.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
-import type { GitHubIntegration } from '../../src/github/github-integration/index.js'
+import { GitHubIntegration } from '../../src/github/github-integration/index.js'
 
 vi.mock('../../src/git/index.js', () => ({
     GitHistoryClient: vi.fn().mockImplementation(() => ({
@@ -695,6 +697,67 @@ describe('GitHub Resource Handlers', () => {
             expect(data.kanbanSummary!['Todo']).toBe(2)
             expect(data.kanbanSummary!['Done']).toBe(1)
             expect(data.milestones).toBeDefined()
+        })
+    })
+
+    describe('resolveScopedGitHubRepo ProtocolError parity', () => {
+        it('rejects malformed {+repo} syntax with ProtocolError(-32602)', async () => {
+            let caught: unknown
+            try {
+                await readResource(
+                    'memory://github/status/bad/repo/extra',
+                    db,
+                    undefined,
+                    undefined,
+                    null
+                )
+            } catch (err: unknown) {
+                caught = err
+            }
+            expect(caught).toBeInstanceOf(ProtocolError)
+            if (!(caught instanceof ProtocolError)) {
+                throw new Error('Expected ProtocolError')
+            }
+            expect(caught.code).toBe(ProtocolErrorCode.InvalidParams)
+            expect(caught.message).toContain('Invalid repository name format')
+        })
+
+        it('rejects owner mismatch on {+repo} with ProtocolError(-32602)', async () => {
+            const getRepoInfoSpy = vi
+                .spyOn(GitHubIntegration.prototype, 'getRepoInfo')
+                .mockResolvedValueOnce({
+                    owner: 'testowner',
+                    repo: 'testrepo',
+                    branch: 'main',
+                    remoteUrl: null,
+                })
+            let caught: unknown
+            try {
+                await readResource(
+                    'memory://github/status/wrongowner/testrepo',
+                    db,
+                    undefined,
+                    undefined,
+                    null,
+                    undefined,
+                    {
+                        ...DEFAULT_BRIEFING_CONFIG,
+                        projectRegistry: {
+                            testrepo: { path: os.tmpdir(), project_number: 1 },
+                        },
+                    }
+                )
+            } catch (err: unknown) {
+                caught = err
+            } finally {
+                getRepoInfoSpy.mockRestore()
+            }
+            expect(caught).toBeInstanceOf(ProtocolError)
+            if (!(caught instanceof ProtocolError)) {
+                throw new Error('Expected ProtocolError')
+            }
+            expect(caught.code).toBe(ProtocolErrorCode.InvalidParams)
+            expect(caught.message).toContain('Repository owner mismatch')
         })
     })
 })

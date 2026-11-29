@@ -73,9 +73,12 @@ function isAuditResourceUri(normalizedTarget: string): boolean {
 
 function classifyAccessTarget(
     targetName: string,
-    targetType: 'resource' | 'tool' | 'prompt',
+    targetType: 'resource' | 'tool' | 'prompt' | 'protocol',
     capabilities?: AccessCapabilities
 ): { isTeam: boolean; isAudit: boolean; isAdmin: boolean } {
+    if (targetType === 'protocol') {
+        return { isTeam: false, isAudit: false, isAdmin: false }
+    }
     const normalizedTarget =
         targetType === 'resource' ? canonicalizeMemoryResourceUri(targetName) : targetName.trim()
     const normalizedPrompt =
@@ -97,7 +100,7 @@ function classifyAccessTarget(
 
 function assertTeamAccessBoundary(
     targetName: string,
-    targetType: 'resource' | 'tool' | 'prompt',
+    targetType: 'resource' | 'tool' | 'prompt' | 'protocol',
     auth: ReturnType<typeof getAuthContext>,
     auditLogger?: AuditLogger | null
 ): void {
@@ -124,7 +127,7 @@ function assertTeamAccessBoundary(
 
 function resolveTargetRequiredScope(
     targetName: string,
-    targetType: 'resource' | 'tool' | 'prompt',
+    targetType: 'resource' | 'tool' | 'prompt' | 'protocol',
     classification: { isTeam: boolean; isAudit: boolean; isAdmin: boolean },
     capabilities?: AccessCapabilities
 ): string {
@@ -156,7 +159,7 @@ function scopeToDenialCategory(requiredScope: string): AuditCategory {
 }
 
 /**
- * Enforces unified access boundaries for tools and resources.
+ * Enforces unified access boundaries for tools, resources, prompts, and protocol list methods.
  *
  * 1. Team Boundary Check (Fail-closed):
  *    Requires either a TEAM_AUTHOR environment variable or an active, valid OAuth session.
@@ -165,7 +168,7 @@ function scopeToDenialCategory(requiredScope: string): AuditCategory {
  */
 export function enforceAccessBoundary(
     targetName: string,
-    targetType: 'resource' | 'tool' | 'prompt',
+    targetType: 'resource' | 'tool' | 'prompt' | 'protocol',
     capabilities?: AccessCapabilities,
     auditLogger?: AuditLogger | null
 ): void {

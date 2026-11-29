@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import {
     digestInsightsResource,
     teamCollaborationResource,
@@ -57,10 +58,18 @@ describe('Insights Resources', () => {
     describe('memory://insights/team-collaboration', () => {
         it('should return not configured if no teamDb', async () => {
             const context = {} as unknown as ResourceContext
-            expect(() => teamCollaborationResource.handler(
-                'memory://insights/team-collaboration',
-                context
-            )).toThrow('Team database not configured')
+            let caught: unknown
+            try {
+                teamCollaborationResource.handler('memory://insights/team-collaboration', context)
+            } catch (err: unknown) {
+                caught = err
+            }
+            expect(caught).toBeInstanceOf(ProtocolError)
+            if (!(caught instanceof ProtocolError)) {
+                throw new Error('Expected ProtocolError')
+            }
+            expect(caught.message).toContain('Team database not configured')
+            expect(caught.code).toBe(ProtocolErrorCode.ResourceNotFound)
         })
 
         it('should return matrix if teamDb provides it', () => {

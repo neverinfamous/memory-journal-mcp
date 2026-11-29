@@ -4,7 +4,9 @@
  * Shared types, helpers, and utilities used by all resource group modules.
  */
 
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
+import { isRecord } from '../../utils/type-guards.js'
 export {
     safeDecodeUriSegment,
     fenceUntrustedInline,
@@ -143,7 +145,22 @@ export async function resolveScopedGitHubRepo(
     const lastModified = new Date().toISOString()
     const trimmedTarget = targetRepo?.trim()
     if (trimmedTarget !== undefined && trimmedTarget !== '') {
-        return resolveGitHubRepo(context.github, context.briefingConfig, trimmedTarget, context.runtime)
+        const resolved = await resolveGitHubRepo(
+            context.github,
+            context.briefingConfig,
+            trimmedTarget,
+            context.runtime
+        )
+        if (
+            isResourceError(resolved) &&
+            isRecord(resolved.data) &&
+            typeof resolved.data['error'] === 'string' &&
+            (resolved.data['error'] === 'Invalid repository name format' ||
+                resolved.data['error'].startsWith('Repository owner mismatch:'))
+        ) {
+            throw new ProtocolError(ProtocolErrorCode.InvalidParams, resolved.data['error'])
+        }
+        return resolved
     }
     const ws = resourceWorkspace(context)
     const reg = context.briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()

@@ -1,9 +1,15 @@
 import { describe, it, expect, vi } from 'vitest'
+import { z } from 'zod'
 import { registerResources, registerPrompts } from '../../src/server/registration.js'
 import { createResourceReadHandler } from '../../src/server/mcp-server/tool-registration/register-tools-helpers.js'
+import { createServerInstance } from '../../src/server/mcp-server/tool-registration/register-tools.js'
 import { McpServer, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
-import { ConfigurationError } from '../../src/types/errors.js'
+import { ConfigurationError, PermissionError } from '../../src/types/errors.js'
+import { runWithAuthContext } from '../../src/auth/auth-context.js'
+import { ConfigManager } from '../../src/utils/config-manager.js'
+import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/shared.js'
 import type { IDatabaseAdapter } from '../../src/database/core/interfaces.js'
+import type { ToolHandlerConfig, ToolRegistration } from '../../src/types/index.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
 import type { ServerContext, ServerOptions } from '../../src/server/mcp-server/types.js'
 
@@ -138,6 +144,144 @@ describe('Registration Helpers', () => {
                     )
                 }
             )
+        })
+    })
+
+    describe('OAuth read scope on list handlers and resources/unsubscribe', () => {
+        function getRequestHandler(
+            server: McpServer,
+            method: string
+        ): (req: unknown, extra: unknown) => unknown {
+            const rawServer: unknown = server.server
+            if (typeof rawServer === 'object' && rawServer !== null && '_requestHandlers' in rawServer) {
+                const handlers = rawServer._requestHandlers
+                if (handlers instanceof Map) {
+                    const found: unknown = handlers.get(method)
+                    if (typeof found === 'function') {
+                        return found as (req: unknown, extra: unknown) => unknown
+                    }
+                }
+            }
+            throw new Error(`Request handler not found: ${method}`)
+        }
+
+        function createTestServerWithHandlers(): McpServer {
+            const runtime = new ServerRuntime()
+            const configManager = new ConfigManager({
+                rawToolFilter: undefined,
+                toolFilterConfig: null,
+                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+            })
+            runtime.configManager = configManager
+            const context = {
+                db: {} as unknown as IDatabaseAdapter,
+                teamDb: null,
+                runtime,
+                vectorManager: undefined,
+                github: undefined,
+                configManager,
+                allowedIoRoots: [],
+            } as unknown as ServerContext
+            const options: ServerOptions = { transport: 'stdio', dbPath: ':memory:' }
+            const sampleTool: ToolRegistration = {
+                name: 'get_recent_entries',
+                title: 'Recent Entries',
+                description: 'Read recent entries',
+                group: 'core',
+                inputSchema: z.object({}),
+                annotations: { readOnlyHint: true },
+                handler: async () => ({ entries: [] }),
+            }
+            const resources = [
+                {
+                    name: 'briefing',
+                    uri: 'memory://briefing',
+                    mimeType: 'application/json',
+                    handler: () => ({ data: {} }),
+                },
+                {
+                    name: 'help-group',
+                    uri: 'memory://help/{group}',
+                    mimeType: 'text/markdown',
+                    handler: () => ({ data: '' }),
+                },
+            ]
+            const prompts = [{ name: 'load-briefing', description: 'Load briefing' }]
+            return createServerInstance(
+                context,
+                options,
+                prompts,
+                resources,
+                [sampleTool],
+                new Set([sampleTool.name]),
+                {} as ToolHandlerConfig
+            )
+        }
+
+        it('rejects OAuth tokens lacking read scope on tools/list, resources/list, resources/templates/list, prompts/list, and resources/unsubscribe', async () => {
+            const server = createTestServerWithHandlers()
+            const extra = { sessionId: 'oauth-test', mcpReq: { requestState: () => undefined } }
+            const noReadAuth = {
+                authenticated: true,
+                scopes: [],
+                claims: { sub: 'no-read-user', scopes: [] },
+            }
+            const readAuth = {
+                authenticated: true,
+                scopes: ['read'],
+                claims: { sub: 'read-user', scopes: ['read'] },
+            }
+
+            const cases: { method: string; req: Record<string, unknown> }[] = [
+                { method: 'tools/list', req: { method: 'tools/list', params: {} } },
+                { method: 'resources/list', req: { method: 'resources/list', params: {} } },
+                {
+                    method: 'resources/templates/list',
+                    req: { method: 'resources/templates/list', params: {} },
+                },
+                { method: 'prompts/list', req: { method: 'prompts/list', params: {} } },
+                {
+                    method: 'resources/unsubscribe',
+                    req: { method: 'resources/unsubscribe', params: { uri: 'memory://recent' } },
+                },
+            ]
+
+            await runWithAuthContext(noReadAuth, async () => {
+                for (const c of cases) {
+                    const handler = getRequestHandler(server, c.method)
+                    await expect(
+                        Promise.resolve().then(() => handler(c.req, extra))
+                    ).rejects.toThrow(PermissionError)
+                }
+            })
+
+            await runWithAuthContext(readAuth, async () => {
+                for (const c of cases) {
+                    const handler = getRequestHandler(server, c.method)
+                    const result = await Promise.resolve().then(() => handler(c.req, extra))
+                    expect(result).toBeDefined()
+                }
+            })
+        })
+
+        it('rejects oversized URIs on resources/unsubscribe with ProtocolError(-32602)', async () => {
+            const server = createTestServerWithHandlers()
+            const handler = getRequestHandler(server, 'resources/unsubscribe')
+            const oversizedUri = `memory://recent?q=${'a'.repeat(8192)}`
+            let caught: unknown
+            try {
+                await handler(
+                    { method: 'resources/unsubscribe', params: { uri: oversizedUri } },
+                    { sessionId: 'stdio' }
+                )
+            } catch (err: unknown) {
+                caught = err
+            }
+            expect(caught).toBeInstanceOf(ProtocolError)
+            if (!(caught instanceof ProtocolError)) {
+                throw new Error('Expected ProtocolError')
+            }
+            expect(caught.code).toBe(ProtocolErrorCode.InvalidParams)
         })
     })
 })

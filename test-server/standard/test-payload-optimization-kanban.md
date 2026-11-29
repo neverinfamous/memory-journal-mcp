@@ -28,12 +28,12 @@
 
 | #   | Test                 | Command                                                                   | Expected Result                                                                                |
 | --- | -------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| 1   | Summary mode         | `get_kanban_board(workspace_id: "test-ws", summary_only: true)`                 | `summaryOnly: true`, all columns have `items: []`, each column has `itemCount ≥ 0`             |
-| 2   | Item limit           | `get_kanban_board(workspace_id: "test-ws", item_limit: 2)`                      | Columns with >2 items show `truncated: true`, `items.length ≤ 2`, `itemCount` shows full count |
-| 3   | Zero limit = summary | `get_kanban_board(workspace_id: "test-ws", item_limit: 0)`                      | Same behavior as `summary_only: true` — empty items, `summaryOnly: true`                       |
-| 4   | Default throttling   | `get_kanban_board(workspace_id: "test-ws")`                                     | Default `item_limit: 25` applied. `itemCount` present on all columns                           |
-| 5   | Over-limit rejected  | `get_kanban_board(workspace_id: "test-ws", item_limit: 101)`                    | Structured validation error (max 100)                                                          |
-| 6   | Combined params      | `get_kanban_board(workspace_id: "test-ws", summary_only: false, item_limit: 5)` | `summaryOnly` is `false` or absent, items present but capped at 5 per column                   |
+| 1   | Summary mode         | `get_kanban_board(project_number: 5, summary_only: true)`                 | `summaryOnly: true`, all columns have `items: []`, each column has `itemCount ≥ 0`             |
+| 2   | Item limit           | `get_kanban_board(project_number: 5, item_limit: 2)`                      | Columns with >2 items show `truncated: true`, `items.length ≤ 2`, `itemCount` shows full count |
+| 3   | Zero limit = summary | `get_kanban_board(project_number: 5, item_limit: 0)`                      | Same behavior as `summary_only: true` — empty items, `summaryOnly: true`                       |
+| 4   | Default throttling   | `get_kanban_board(project_number: 5)`                                     | Default `item_limit: 25` applied. `itemCount` present on all columns                           |
+| 5   | Over-limit rejected  | `get_kanban_board(project_number: 5, item_limit: 101)`                    | Structured validation error (max 100)                                                          |
+| 6   | Combined params      | `get_kanban_board(project_number: 5, summary_only: false, item_limit: 5)` | `summaryOnly` is `false` or absent, items present but capped at 5 per column                   |
 
 ## Success Criteria
 

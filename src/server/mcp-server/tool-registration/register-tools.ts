@@ -23,8 +23,13 @@ import { VERSION } from '../../../version.js'
 import { globalSubscriptionManager } from '../../subscription-manager.js'
 import { logger } from '../../../utils/logger.js'
 import { isRecord } from '../../../utils/type-guards.js'
+import { enforceAccessBoundary } from '../../../auth/validation.js'
 import type { ServerContext, ServerOptions } from '../types.js'
-import { attachListToolsInterceptor, type RequestHandlerMap } from './list-interceptor.js'
+import {
+    attachListToolsInterceptor,
+    attachReadScopeListInterceptors,
+    type RequestHandlerMap,
+} from './list-interceptor.js'
 import { attachCallToolInterceptor } from './call-interceptor.js'
 import { ALREADY_HEALED_ARGS, ALREADY_HEALED_REQUESTS } from './healed-args-marker.js'
 import {
@@ -327,6 +332,18 @@ function attachResourceAndSubscriptionHandlers(
     })
 
     server.server.setRequestHandler('resources/unsubscribe', (request, extra) => {
+        if (Buffer.byteLength(request.params.uri, 'utf8') > 8192) {
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                'Resource URI exceeds maximum length of 8192 bytes'
+            )
+        }
+        enforceAccessBoundary(
+            request.params.uri,
+            'resource',
+            undefined,
+            context.runtime.auditLogger
+        )
         const sessionId = (extra as { sessionId?: string } | undefined)?.sessionId
         if (
             (options.transport === 'http' || options.statelessHttp === true) &&
@@ -394,7 +411,14 @@ export function createServerInstance(
     registerPrompts(server, prompts, db, teamDb ?? undefined, runtime, context.github, resolveLiveBriefingConfig)
 
     const requestHandlers = getRequestHandlers(server.server)
-    attachListToolsInterceptor(requestHandlers, configManager, allToolNames, readOnlyHints)
+    attachListToolsInterceptor(
+        requestHandlers,
+        configManager,
+        allToolNames,
+        readOnlyHints,
+        context.runtime.auditLogger
+    )
+    attachReadScopeListInterceptors(requestHandlers, context.runtime.auditLogger)
     attachCallToolInterceptor(requestHandlers, context, options, prompts, allTools, allToolNames, customToolHandlerConfig, readOnlyHints)
     attachStdioCloseCleanup(server)
     return server

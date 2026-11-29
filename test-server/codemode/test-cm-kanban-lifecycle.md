@@ -46,7 +46,7 @@ try {
   const createResult = await mj.github.createGithubIssueWithEntry({
     title: 'CM6 Test Kanban',
     body: 'Test kanban body',
-    workspace_id: "test-ws",
+    project_number: PROJECT_NUM,
     tags: ['test-kanban']
   })
   if (!createResult.success) throw new Error('Could not create issue')
@@ -55,7 +55,7 @@ try {
 
   // 2. Remove from default Kanban to test direct linkage
   const initBoard = await mj.github.getKanbanBoard({
-    workspace_id: PROJECT_NUM,
+    project_number: PROJECT_NUM,
     owner: OWNER,
     repo: REPO,
   })
@@ -69,7 +69,7 @@ try {
   }
   if (initItemId) {
     const deleteInitResult = await mj.github.deleteKanbanItem({
-      workspace_id: PROJECT_NUM,
+      project_number: PROJECT_NUM,
       item_id: initItemId,
       owner: OWNER,
       repo: REPO,
@@ -82,7 +82,7 @@ try {
 
   // Now add it back to test addKanbanItem
   const addResult = await mj.github.addKanbanItem({
-    workspace_id: PROJECT_NUM,
+    project_number: PROJECT_NUM,
     issue_number: testIssue,
     owner: OWNER,
     repo: REPO,
@@ -93,7 +93,7 @@ try {
 
   // 3. Move across statuses
   const projectInfo = await mj.github.getKanbanBoard({
-    workspace_id: PROJECT_NUM,
+    project_number: PROJECT_NUM,
     owner: OWNER,
     repo: REPO,
   })
@@ -102,7 +102,7 @@ try {
   const targetOption = projectInfo.statusOptions.find((o) => o.name === 'Ready')
 
   const moveResult = await mj.github.moveKanbanItem({
-    workspace_id: PROJECT_NUM,
+    project_number: PROJECT_NUM,
     item_id: addResult.itemId,
     target_status: targetOption.name,
     owner: OWNER,
@@ -122,7 +122,7 @@ try {
     }
 
     const verifyProject = await mj.github.getKanbanBoard({
-      workspace_id: PROJECT_NUM,
+      project_number: PROJECT_NUM,
       owner: OWNER,
       repo: REPO,
     })
@@ -156,7 +156,7 @@ try {
 
   // 5. Tear down
   const deleteResult = await mj.github.deleteKanbanItem({
-    workspace_id: PROJECT_NUM,
+    project_number: PROJECT_NUM,
     item_id: addResult.itemId,
     owner: OWNER,
     repo: REPO,
@@ -167,7 +167,7 @@ try {
 
   await mj.github.closeGithubIssueWithEntry({
     issue_number: testIssue,
-    workspace_id: PROJECT_NUM,
+    project_number: PROJECT_NUM,
     resolution_notes: 'Testing complete',
     comment: 'Testing complete'
   })

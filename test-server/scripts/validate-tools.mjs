@@ -114,6 +114,62 @@ for (const files of Object.values(toolMapData.toolMap)) {
     }
 }
 
+const GITHUB_KANBAN_CALL_RE =
+    /\b(?:mj\.github\.(?:getKanbanBoard|moveKanbanItem|addKanbanItem|deleteKanbanItem|createGithubIssueWithEntry|closeGithubIssueWithEntry)|get_kanban_board|move_kanban_item|add_kanban_item|delete_kanban_item|create_github_issue_with_entry|close_github_issue_with_entry)\s*\(/g
+
+function extractParenBody(source, openParenIdx) {
+    let depth = 0
+    let quote = null
+    for (let i = openParenIdx; i < source.length; i++) {
+        const ch = source[i]
+        if (quote !== null) {
+            if (ch === '\\') {
+                i++
+                continue
+            }
+            if (ch === quote) quote = null
+            continue
+        }
+        if (ch === '"' || ch === "'") {
+            quote = ch
+            continue
+        }
+        if (ch === '(') depth++
+        else if (ch === ')') {
+            depth--
+            if (depth === 0) return source.slice(openParenIdx + 1, i)
+        }
+    }
+    return source.slice(openParenIdx + 1)
+}
+
+function checkGithubKanbanWorkspaceParamDrift() {
+    const violations = []
+    for (const track of ['standard', 'codemode']) {
+        const dir = join(projectDir, 'test-server', track)
+        const files = readdirSync(dir).filter((f) => f.startsWith('test-') && f.endsWith('.md'))
+        for (const file of files) {
+            const content = readFileSync(join(dir, file), 'utf8')
+            for (const match of content.matchAll(GITHUB_KANBAN_CALL_RE)) {
+                const openIdx = match.index + match[0].length - 1
+                const body = extractParenBody(content, openIdx)
+                if (/\bworkspace_id\s*:\s*(?:"test-ws"|'test-ws'|\d+|PROJECT_NUM)\b/.test(body)) {
+                    const line = content.slice(0, match.index).split('\n').length
+                    violations.push(`${track}/${file}:${line}`)
+                }
+            }
+        }
+    }
+    if (violations.length > 0) {
+        console.error(
+            'GitHub/Kanban workspace_id drift detected (use project_number instead):',
+            violations
+        )
+        return false
+    }
+    return true
+}
+
 const totalToolsMismatch = toolMapData.coverage?.totalTools !== mapTools.length
 const testedToolsMismatch = toolMapData.coverage?.testedTools !== mapTools.length
 const missingToolsMismatch = toolMapData.coverage?.missingTools !== 0
@@ -136,6 +192,7 @@ const usabilityWorkflowOk = checkWorkflowParity(
     'test-server/usability',
     'usability'
 )
+const githubKanbanParamsOk = checkGithubKanbanWorkspaceParamDrift()
 
 console.log(`Live TOOL_GROUPS tools: ${liveTools.length}`)
 console.log(`Reference tools: ${ssotTools.length}`)
@@ -182,7 +239,8 @@ if (
     missingToolsMismatch ||
     !standardWorkflowOk ||
     !codemodeWorkflowOk ||
-    !usabilityWorkflowOk
+    !usabilityWorkflowOk ||
+    !githubKanbanParamsOk
 ) {
     process.exit(1)
 }

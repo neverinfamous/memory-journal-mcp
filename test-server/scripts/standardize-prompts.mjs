@@ -273,7 +273,16 @@ for (const file of standardFiles) {
   fixedContent = fixedContent.replace(/- \*\*CRITICAL:\*\* You MUST pass `use_test_db: true`[\s\S]*?instead of production\.\r?\n/g, '');
   fixedContent = fixedContent.replace(/> \*\*CRITICAL:\*\* You MUST pass `use_test_db: true`[\s\S]*?instead of production\./g, '');
 
-  fixedContent = fixedContent.replace(/project #5/gi, 'workspace test-ws');
+  const PROJECT_5_KEEP_STANDARD = new Set([
+    'test-github-issue-cycle.md',
+    'test-github-kanban.md',
+    'test-github-milestones.md',
+    'test-payload-optimization-kanban.md',
+    'test-seed.md',
+  ]);
+  if (!PROJECT_5_KEEP_STANDARD.has(file)) {
+    fixedContent = fixedContent.replace(/project #5/gi, 'workspace test-ws');
+  }
 
   if (file === 'test-github-issue-cycle.md' || file === 'test-github-kanban.md' || file === 'test-github-milestones.md') {
     fixedContent = fixedContent.replace(/\bDEFAULT_WORKSPACE_ID\b/g, 'DEFAULT_PROJECT_NUMBER');
@@ -431,7 +440,15 @@ for (const file of codemodeFiles) {
   // Fix project_number: pNum in getProject/updateProject/deleteProject
   fixedContent = fixedContent.replace(/project_number: pNum/g, 'name: pNum');
 
-  fixedContent = fixedContent.replace(/project #5/gi, 'workspace test-ws');
+  const PROJECT_5_KEEP_CODEMODE = new Set([
+    'test-cm-github-part-1.md',
+    'test-cm-github-part-2b.md',
+    'test-cm-kanban-lifecycle.md',
+    'test-cm-payload-optimization-part-1.md',
+  ]);
+  if (!PROJECT_5_KEEP_CODEMODE.has(file)) {
+    fixedContent = fixedContent.replace(/project #5/gi, 'workspace test-ws');
+  }
 
   if (file === 'test-cm-error-matrix-part-3.md') {
     fixedContent = fixedContent.replace(

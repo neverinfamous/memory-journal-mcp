@@ -35,7 +35,7 @@ const created = await mj.github.createGithubIssueWithEntry({
   title: 'CM4 Test: Code Mode Issue',
   body: 'Created via Code Mode test',
   labels: ['test'],
-  workspace_id: "test-ws",
+  project_number: 5,
   tags: ['codemode4-test'],
 })
 const issueNum = created.issue?.number
@@ -45,7 +45,7 @@ const closed = await mj.github.closeGithubIssueWithEntry({
   resolution_notes: 'CM4 test complete',
   comment: 'Closing via Code Mode',
   move_to_done: true,
-  workspace_id: "test-ws",
+  project_number: 5,
 })
 
 const alreadyClosed = await mj.github.closeGithubIssueWithEntry({
@@ -157,7 +157,7 @@ return {
 
 | Cleanup Step      | Code                                                                                                                                                                                                           |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Verify no orphans | `const b = await mj.github.getKanbanBoard({ workspace_id: "test-ws" }); const testItems = b.columns?.flatMap(c => c.items ?? []).filter(i => i.title?.includes("CM4")); return { orphans: testItems?.length ?? 0 };` |
+| Verify no orphans | `const b = await mj.github.getKanbanBoard({ project_number: 5 }); const testItems = b.columns?.flatMap(c => c.items ?? []).filter(i => i.title?.includes("CM4")); return { orphans: testItems?.length ?? 0 };` |
 
 ---
 
