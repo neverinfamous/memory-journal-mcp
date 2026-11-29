@@ -121,9 +121,10 @@ test.describe('E2E Resource Reads: Template Resources', () => {
             const result = await readTemplateResource('memory://kanban/1')
             // It might gracefully degrade and return a stringified JSON error
             expect(result).toMatch(/(error|Project #1 not found)/)
-        } catch (error: any) {
+        } catch (error: unknown) {
             // Or it might throw an MCP error depending on the handler layer
-            expect(error.message).toMatch(/(GitHub API not available|Bad credentials|Not Found)/)
+            const msg = error instanceof Error ? error.message : String(error)
+            expect(msg).toMatch(/(GitHub API not available|Bad credentials|Not Found)/)
         }
     })
 
@@ -131,8 +132,9 @@ test.describe('E2E Resource Reads: Template Resources', () => {
         try {
             const result = await readTemplateResource('memory://kanban/1/diagram')
             expect(result).toMatch(/(error|Project #1 not found)/)
-        } catch (error: any) {
-            expect(error.message).toMatch(/(Invalid project number|GitHub API not available|Bad credentials|Not Found)/)
+        } catch (error: unknown) {
+            const msg = error instanceof Error ? error.message : String(error)
+            expect(msg).toMatch(/(Invalid project number|GitHub API not available|Bad credentials|Not Found)/)
         }
     })
 
@@ -140,8 +142,14 @@ test.describe('E2E Resource Reads: Template Resources', () => {
         try {
             const result = await readTemplateResource('memory://milestones/1')
             expect(result).toMatch(/(error|Project #1 not found|Milestone #1 not found)/)
-        } catch (error: any) {
-            expect(error.message).toMatch(/(GitHub API not available|Bad credentials|Not Found)/)
+        } catch (error: unknown) {
+            const msg = error instanceof Error ? error.message : String(error)
+            expect(msg).toMatch(/(GitHub API not available|Bad credentials|Not Found)/)
         }
+    })
+
+    test('memory://repo-map/default returns valid markdown response', async () => {
+        const text = await readTemplateResource('memory://repo-map/default?depth=1&include_git=false')
+        expect(text).toContain('# Repo Map ·')
     })
 })

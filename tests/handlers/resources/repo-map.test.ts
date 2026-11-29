@@ -5,6 +5,7 @@ import * as path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { extractAuditScopeFromUri } from '../../../src/audit/audit-query-helpers.js'
+import { resolveCliRepoTarget } from '../../../src/cli/commands/admin-repo-map.js'
 import { DatabaseAdapter } from '../../../src/database/sqlite-adapter/index.js'
 import { formatUserMessage } from '../../../src/handlers/resources/core/briefing/user-message.js'
 import { readResource } from '../../../src/handlers/resources/index.js'
@@ -514,5 +515,91 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             edgeConfig
         )
         expect(String(assetsRes.data)).not.toContain('header fallback')
+    })
+
+    it('rejects direct ?path= targeting ignored or restricted directories case-insensitively', async () => {
+        const restrictedDir = fs.mkdtempSync(
+            path.join(os.tmpdir(), `mj-repo-map-restricted-${crypto.randomUUID()}-`)
+        )
+        try {
+            fs.mkdirSync(path.join(restrictedDir, 'src'), { recursive: true })
+            fs.mkdirSync(path.join(restrictedDir, '.ssh'), { recursive: true })
+            fs.mkdirSync(path.join(restrictedDir, '.AWS'), { recursive: true })
+            fs.mkdirSync(path.join(restrictedDir, '.git'), { recursive: true })
+            fs.mkdirSync(path.join(restrictedDir, '.Agents', 'Scratch'), { recursive: true })
+            fs.writeFileSync(path.join(restrictedDir, 'src', 'index.ts'), 'export const ok = true\n', 'utf8')
+            fs.writeFileSync(path.join(restrictedDir, '.ssh', 'known_hosts'), 'example.com\n', 'utf8')
+            fs.writeFileSync(path.join(restrictedDir, '.AWS', 'config'), '[default]\n', 'utf8')
+            fs.writeFileSync(path.join(restrictedDir, '.git', 'config'), '[core]\n', 'utf8')
+            fs.writeFileSync(
+                path.join(restrictedDir, '.Agents', 'Scratch', 'temp.ts'),
+                '// secret scratch\n',
+                'utf8'
+            )
+
+            const restrictedConfig: BriefingConfig = {
+                projectRegistry: {
+                    'restricted-repo': { path: restrictedDir, project_number: 88 },
+                },
+            }
+
+            for (const badPath of ['.ssh', '.SSH', '.aws', '.AWS', '.git', '.agents/scratch', '.Agents/Scratch']) {
+                await expect(
+                    readResource(
+                        `memory://repo-map/restricted-repo?path=${encodeURIComponent(badPath)}&include_git=false`,
+                        db,
+                        undefined,
+                        undefined,
+                        undefined,
+                        undefined,
+                        restrictedConfig
+                    )
+                ).rejects.toThrow(/ignored or restricted directory/i)
+            }
+
+            const rootRes = await readResource(
+                'memory://repo-map/restricted-repo?depth=3&include_git=false',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                restrictedConfig
+            )
+            const rootMd = String(rootRes.data)
+            expect(rootMd).toContain('1 files')
+            expect(rootMd).not.toContain('.AWS')
+            expect(rootMd).not.toContain('Scratch')
+            expect(rootMd).not.toContain('temp.ts')
+        } finally {
+            fs.rmSync(restrictedDir, { recursive: true, force: true })
+        }
+    })
+
+    it('resolves CLI repo targets and fails closed for remote-only default projects', () => {
+        const registryConfig = {
+            defaultWorkspaceId: 'remote-default',
+            projectRegistry: {
+                'local-proj': { path: repoDir, project_number: 42 },
+                'remote-default': { project_number: 99 },
+            },
+        }
+
+        expect(() => resolveCliRepoTarget({}, registryConfig)).toThrow(
+            /Registered project 'remote-default' has no local 'path' configured/
+        )
+        expect(resolveCliRepoTarget({ repo: 'local-proj' }, registryConfig)).toEqual({
+            workspaceId: 'local-proj',
+            projectNumber: 42,
+            repoPath: repoDir,
+        })
+        expect(() => resolveCliRepoTarget({ repo: '   ' }, registryConfig)).toThrow(/Invalid --repo/)
+        expect(() => resolveCliRepoTarget({ workspace: '   ' }, registryConfig)).toThrow(
+            /Invalid --workspace/
+        )
+        expect(() => resolveCliRepoTarget({ repo: '*' }, registryConfig)).toThrow(/Wildcard '\*'/)
+        expect(() => resolveCliRepoTarget({ repo: '__proto__' }, registryConfig)).toThrow(
+            /Invalid repository name/
+        )
     })
 })

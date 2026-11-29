@@ -29,7 +29,7 @@ import { getCliCommandDb as getDb } from './db-helper.js'
 
 type RepoMapCliOptions = z.infer<typeof adminRepoMapOptionsSchema>
 
-function resolveCliRepoTarget(
+export function resolveCliRepoTarget(
     options: RepoMapCliOptions,
     serverOptions: Awaited<ReturnType<typeof getDb>>['serverOptions']
 ): { workspaceId: string; projectNumber?: number | undefined; repoPath: string } {
@@ -80,12 +80,13 @@ function resolveCliRepoTarget(
     const matchedDefault = exactRegistryKey(defaultWs, registry)
     if (matchedDefault !== undefined && registry !== undefined) {
         const entry = registry[matchedDefault]
-        if (entry?.path !== undefined && entry.path.trim() !== '') {
-            return {
-                workspaceId: matchedDefault,
-                ...(entry.project_number !== undefined ? { projectNumber: entry.project_number } : {}),
-                repoPath: entry.path,
-            }
+        if (entry?.path === undefined || entry.path.trim() === '') {
+            throw new Error(`Registered project '${matchedDefault}' has no local 'path' configured.`)
+        }
+        return {
+            workspaceId: matchedDefault,
+            ...(entry.project_number !== undefined ? { projectNumber: entry.project_number } : {}),
+            repoPath: entry.path,
         }
     }
     return {

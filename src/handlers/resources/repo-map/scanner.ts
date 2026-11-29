@@ -95,7 +95,8 @@ export function isSecretFileName(fileName: string): boolean {
 }
 
 function isIgnoredRelPath(relPosix: string): boolean {
-    return relPosix === '.agents/scratch' || relPosix.endsWith('/.agents/scratch')
+    const lower = relPosix.toLowerCase()
+    return lower === '.agents/scratch' || lower.endsWith('/.agents/scratch')
 }
 
 function isPathContained(canonicalRoot: string, candidatePath: string): boolean {
@@ -128,9 +129,14 @@ export function resolveSafeSubpath(
     }
     const normalized = trimmed.replace(/\\/g, '/').replace(/\/+$/g, '')
     const segments = normalized.split('/')
+    let accPrefix = ''
     for (const seg of segments) {
         if (seg === '' || seg === '.' || seg === '..') {
             return { ok: false, error: 'Invalid path parameter: traversal or empty path segment rejected.' }
+        }
+        accPrefix = accPrefix === '' ? seg : `${accPrefix}/${seg}`
+        if (IGNORED_DIR_NAMES.has(seg.toLowerCase()) || isIgnoredRelPath(accPrefix)) {
+            return { ok: false, error: 'Requested subpath targets an ignored or restricted directory.' }
         }
     }
     const candidate = path.resolve(canonicalRoot, ...segments)
@@ -231,7 +237,7 @@ function countFilesRecursive(
         if (entry.isSymbolicLink()) continue
         const relPath = relPrefix === '' ? entry.name : `${relPrefix}/${entry.name}`
         if (entry.isDirectory()) {
-            if (IGNORED_DIR_NAMES.has(entry.name) || isIgnoredRelPath(relPath)) continue
+            if (IGNORED_DIR_NAMES.has(entry.name.toLowerCase()) || isIgnoredRelPath(relPath)) continue
             count += countFilesRecursive(path.join(dirPath, entry.name), relPath, budget)
         } else if (entry.isFile()) {
             if (isSecretFileName(entry.name)) continue
@@ -277,7 +283,7 @@ function walkDirectoryLevel(
         if (entry.isSymbolicLink()) continue
         const relPath = relPrefix === '' ? entry.name : `${relPrefix}/${entry.name}`
         if (entry.isDirectory()) {
-            if (IGNORED_DIR_NAMES.has(entry.name) || isIgnoredRelPath(relPath)) continue
+            if (IGNORED_DIR_NAMES.has(entry.name.toLowerCase()) || isIgnoredRelPath(relPath)) continue
             const childPath = path.join(dirPath, entry.name)
             if (currentDepth < maxDepth) {
                 const sub = walkDirectoryLevel(childPath, relPath, currentDepth + 1, maxDepth, budget)
