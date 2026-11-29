@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import { EventEmitter } from 'node:events'
 import type { Request, Response } from 'express'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { callTool } from '../../src/handlers/tools/index.js'
 import { readResource } from '../../src/handlers/resources/index.js'
@@ -90,18 +91,26 @@ describe('Pass 44 Audit — Team Fencing, Vector Scope, HTTP DoS, Path Safety & 
         expect(mergeRes['success']).toBe(false)
         expect(mergeRes['code']).toBe('VALIDATION_ERROR')
 
-        const teamRecentRes = await readResource(
-            'memory://team/recent',
-            db,
-            undefined,
-            null,
-            undefined,
-            teamDb,
-            {} as never
-        )
-        expect((teamRecentRes.data as Record<string, unknown>)['error']).toContain(
-            'Missing project_number'
-        )
+        let teamRecentCaught: unknown
+        try {
+            await readResource(
+                'memory://team/recent',
+                db,
+                undefined,
+                null,
+                undefined,
+                teamDb,
+                {} as never
+            )
+        } catch (err: unknown) {
+            teamRecentCaught = err
+        }
+        expect(teamRecentCaught).toBeInstanceOf(ProtocolError)
+        if (!(teamRecentCaught instanceof ProtocolError)) {
+            throw new Error('Expected ProtocolError')
+        }
+        expect(teamRecentCaught.code).toBe(ProtocolErrorCode.InvalidParams)
+        expect(teamRecentCaught.message).toContain('Missing project_number')
 
         await expect(
             getPrompt(

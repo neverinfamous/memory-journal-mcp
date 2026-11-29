@@ -1,3 +1,4 @@
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { ICON_MILESTONE } from '../../constants/icons.js'
 import { withPriority, ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
 import { markUntrustedContent } from '../../utils/security-utils.js'
@@ -78,20 +79,17 @@ async function handleGitHubMilestoneDetailResource(
         !Number.isSafeInteger(milestoneNumber) ||
         milestoneNumber <= 0
     ) {
-        return {
-            data: { error: 'Invalid milestone number', code: -32002 },
-            annotations: { lastModified },
-        }
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid milestone number')
     }
     const resolved = await resolveScopedGitHubRepo(context, targetRepo)
     if (isResourceError(resolved)) return resolved
     const { owner, repo, github } = resolved
     const milestone = await github.getMilestone(owner, repo, milestoneNumber)
     if (!milestone) {
-        return {
-            data: { error: `Milestone #${String(milestoneNumber)} not found`, code: -32002 },
-            annotations: { lastModified },
-        }
+        throw new ProtocolError(
+            ProtocolErrorCode.ResourceNotFound,
+            `Milestone #${String(milestoneNumber)} not found`
+        )
     }
     const responseData = {
         repository: `${owner}/${repo}`,

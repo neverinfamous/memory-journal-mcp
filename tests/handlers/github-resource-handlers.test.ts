@@ -5,6 +5,7 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { readResource } from '../../src/handlers/resources/index.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import type { GitHubIntegration } from '../../src/github/github-integration/index.js'
@@ -282,20 +283,28 @@ describe('GitHub Resource Handlers', () => {
             expect(data.milestone.completionPercentage).toBe(67)
         })
 
-        it('should return error for not found milestone', async () => {
+        it('should reject missing milestone with ResourceNotFound', async () => {
             const github = createMockGitHub({
                 getMilestone: vi.fn().mockResolvedValue(null),
             })
-            const result = await readResource(
-                'memory://milestones/999',
-                db,
-                undefined,
-                undefined,
-                github
-            )
-
-            const data = result.data as { error: string }
-            expect(data.error).toContain('not found')
+            let caught: unknown
+            try {
+                await readResource(
+                    'memory://milestones/999',
+                    db,
+                    undefined,
+                    undefined,
+                    github
+                )
+            } catch (err: unknown) {
+                caught = err
+            }
+            expect(caught).toBeInstanceOf(ProtocolError)
+            if (!(caught instanceof ProtocolError)) {
+                throw new Error('Expected ProtocolError')
+            }
+            expect(caught.code).toBe(ProtocolErrorCode.ResourceNotFound)
+            expect(caught.message).toContain('not found')
         })
     })
 

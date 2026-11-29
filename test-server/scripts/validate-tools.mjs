@@ -131,6 +131,11 @@ const codemodeWorkflowOk = checkWorkflowParity(
     'test-server/codemode',
     'codemode'
 )
+const usabilityWorkflowOk = checkWorkflowParity(
+    ['test-server/usability/coordinator-workflow.md'],
+    'test-server/usability',
+    'usability'
+)
 
 console.log(`Live TOOL_GROUPS tools: ${liveTools.length}`)
 console.log(`Reference tools: ${ssotTools.length}`)
@@ -176,7 +181,8 @@ if (
     testedToolsMismatch ||
     missingToolsMismatch ||
     !standardWorkflowOk ||
-    !codemodeWorkflowOk
+    !codemodeWorkflowOk ||
+    !usabilityWorkflowOk
 ) {
     process.exit(1)
 }

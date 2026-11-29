@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { getStalenessResourceDefinitions } from '../../../src/handlers/resources/staleness.js'
 import type { ResourceContext } from '../../../src/handlers/resources/shared.js'
 
@@ -122,8 +123,18 @@ describe('Staleness Resources', () => {
             const definitions = getStalenessResourceDefinitions()
             const handler = definitions.find(d => d.uri === 'memory://staleness/{project_number}')!.handler
 
-            const result = handler('memory://staleness/abc', context) as any
-            expect(result.data.error).toBe('Project number must be a valid integer')
+            let caught: unknown
+            try {
+                handler('memory://staleness/abc', context)
+            } catch (err: unknown) {
+                caught = err
+            }
+            expect(caught).toBeInstanceOf(ProtocolError)
+            if (!(caught instanceof ProtocolError)) {
+                throw new Error('Expected ProtocolError')
+            }
+            expect(caught.code).toBe(ProtocolErrorCode.InvalidParams)
+            expect(caught.message).toBe('Project number must be a valid integer')
         })
 
         it('fences non-canonical workspace names in ambiguous project errors', () => {

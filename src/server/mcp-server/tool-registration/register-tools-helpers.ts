@@ -2,7 +2,7 @@ import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { readResource } from '../../../handlers/resources/index.js'
 import type { ToolHandlerConfig } from '../../../types/index.js'
-import { ValidationError } from '../../../types/errors.js'
+import { ResourceNotFoundError, ValidationError } from '../../../types/errors.js'
 import type { DEFAULT_BRIEFING_CONFIG } from '../../../handlers/resources/shared.js'
 import { globalSubscriptionManager } from '../../subscription-manager.js'
 import { logAgentIssue } from '../../../utils/issue-logger.js'
@@ -334,6 +334,25 @@ function normalizeRfc3339(ts: string): string {
 }
 
 /**
+ * Map domain/validation resource-read exceptions to JSON-RPC ProtocolError codes.
+ */
+function mapResourceReadError(error: unknown): never {
+    if (error instanceof ProtocolError) {
+        throw error
+    }
+    if (error instanceof ResourceNotFoundError) {
+        throw new ProtocolError(ProtocolErrorCode.ResourceNotFound, error.message)
+    }
+    if (error instanceof ValidationError) {
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, error.message)
+    }
+    if (error instanceof z.ZodError) {
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, formatZodError(error))
+    }
+    throw error
+}
+
+/**
  * Create the MCP resource read callback bound to live config and runtime metrics.
  */
 export function createResourceReadHandler(
@@ -406,16 +425,7 @@ export function createResourceReadHandler(
             }
         } catch (error) {
             runtime.metrics.recordResourceRead(uri.href, true)
-            if (error instanceof ProtocolError) {
-                throw error
-            }
-            if (error instanceof ValidationError) {
-                throw new ProtocolError(ProtocolErrorCode.InvalidParams, error.message)
-            }
-            if (error instanceof z.ZodError) {
-                throw new ProtocolError(ProtocolErrorCode.InvalidParams, formatZodError(error))
-            }
-            throw error
+            mapResourceReadError(error)
         }
     }
 }

@@ -3,7 +3,7 @@
  *
  * Resources with URI templates (parameterized):
  * projects/{number}/timeline, issues/{issue_number}/entries, prs/{pr_number}/entries,
- * prs/{pr_number}/timeline, kanban/{project_number}, kanban/{project_number}/diagram
+ * prs/{pr_number}/timeline, kanban/{project_number}
  */
 
 import { ICON_ISSUE, ICON_PR } from '../../constants/icons.js'

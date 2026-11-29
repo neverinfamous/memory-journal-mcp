@@ -1,4 +1,4 @@
-import { ProtocolError } from '@modelcontextprotocol/server'
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { ICON_CLOCK } from '../../constants/icons.js'
 import { withPriority, ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
@@ -145,23 +145,29 @@ function handleStalenessOverviewResource(_uri: string, context: ResourceContext)
         return { data: withResourceTokenMeta(responseData) }
     } catch (error) {
         if (error instanceof ProtocolError) throw error
-        return { data: { ...formatHandlerError(error), code: -32603 } }
+        throw new ProtocolError(ProtocolErrorCode.InternalError, formatHandlerError(error).error)
     }
 }
 
-function parseStalenessProjectNumber(uri: string): number | ResourceResult {
+function parseStalenessProjectNumber(uri: string): number {
     const match = /^memory:\/\/staleness\/([^/?#]+)$/.exec(getBaseUri(uri))
     const rawId = match?.[1]
     if (rawId === undefined) {
-        return { data: { error: 'Invalid project number in URI', code: -32002 } }
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid project number in URI')
     }
     const matchedId = safeDecodeUriSegment(rawId).trim()
     if (!/^[1-9]\d*$/.test(matchedId)) {
-        return { data: { error: 'Project number must be a valid integer', code: -32002 } }
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Project number must be a valid integer'
+        )
     }
     const parsed = Number.parseInt(matchedId, 10)
     if (!Number.isSafeInteger(parsed) || parsed <= 0) {
-        return { data: { error: 'Project number must be a valid integer', code: -32002 } }
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Project number must be a valid integer'
+        )
     }
     return parsed
 }
@@ -207,9 +213,7 @@ function countRecentWeekEntries(
 
 function handleProjectStalenessResource(uri: string, context: ResourceContext): ResourceResult {
     try {
-        const parsed = parseStalenessProjectNumber(uri)
-        if (typeof parsed !== 'number') return parsed
-        const projectNumber = parsed
+        const projectNumber = parseStalenessProjectNumber(uri)
 
         const registry =
             context.briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig() ?? {}
@@ -279,7 +283,7 @@ function handleProjectStalenessResource(uri: string, context: ResourceContext): 
         return { data: withResourceTokenMeta(responseData) }
     } catch (error) {
         if (error instanceof ProtocolError) throw error
-        return { data: { ...formatHandlerError(error), code: -32603 } }
+        throw new ProtocolError(ProtocolErrorCode.InternalError, formatHandlerError(error).error)
     }
 }
 

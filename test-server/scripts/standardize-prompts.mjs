@@ -193,7 +193,6 @@ for (const file of files) {
   updatedContent = updatedContent.replace(/\n>\s*\n> \*\*CRITICAL:\*\* You MUST pass `use_test_db: true`[\s\S]*?instead of production\./g, '');
   updatedContent = updatedContent.replace(/- \*\*CRITICAL:\*\* You MUST pass `use_test_db: true`[\s\S]*?instead of production\.\r?\n/g, '');
   
-  updatedContent = updatedContent.replace(/\bDEFAULT_PROJECT_NUMBER\b/g, 'DEFAULT_WORKSPACE_ID');
   updatedContent = updatedContent.replace(/project #5/gi, 'workspace test-ws');
   
   // Fix logic flaw: replace local verification block with the master boilerplate from prompt-template.md
@@ -274,8 +273,22 @@ for (const file of standardFiles) {
   fixedContent = fixedContent.replace(/- \*\*CRITICAL:\*\* You MUST pass `use_test_db: true`[\s\S]*?instead of production\.\r?\n/g, '');
   fixedContent = fixedContent.replace(/> \*\*CRITICAL:\*\* You MUST pass `use_test_db: true`[\s\S]*?instead of production\./g, '');
 
-  fixedContent = fixedContent.replace(/\bDEFAULT_PROJECT_NUMBER\b/g, 'DEFAULT_WORKSPACE_ID');
   fixedContent = fixedContent.replace(/project #5/gi, 'workspace test-ws');
+
+  if (file === 'test-github-issue-cycle.md' || file === 'test-github-kanban.md' || file === 'test-github-milestones.md') {
+    fixedContent = fixedContent.replace(/\bDEFAULT_WORKSPACE_ID\b/g, 'DEFAULT_PROJECT_NUMBER');
+    fixedContent = fixedContent.replace(/error:\s*"workspace_id required when move_to_done is true"/g, 'error: "project_number required when move_to_done is true"');
+  }
+  if (file === 'test-github-kanban.md') {
+    fixedContent = fixedContent.replace(/^\| Kanban diagram[^\n]*memory:\/\/kanban\/5\/diagram[^\n]*(?:\r?\n)/gm, '');
+    fixedContent = fixedContent.replace(/get_kanban_board\(workspace_id:\s*99999\)/g, 'get_kanban_board(project_number: 99999)');
+  }
+  if (file === 'test-tool-group-search-part1.md' || file === 'test-tool-group-search-part2.md') {
+    fixedContent = fixedContent.replace(
+      /\r?\n- Agent reports the Total Token Estimate in the final summary \(using the `memory:\/\/metrics\/tokens` and `memory:\/\/metrics\/summary` server resources, DO NOT use scripts to parse filesystem responses\)\. The tokens tracked should only count the estimated tokens that actually entered the context window\./g,
+      ''
+    );
+  }
 
   // Fix legacy hallucinated note in admin tests (add to standardDir loop)
   fixedContent = fixedContent.replace(/> \*\*Note:\*\* `?registerProject`? is an Admin method but is intentionally exposed exclusively via Code Mode API[^\n]*\n(?:> [^\n]*\n)*/g, '');
@@ -418,9 +431,20 @@ for (const file of codemodeFiles) {
   // Fix project_number: pNum in getProject/updateProject/deleteProject
   fixedContent = fixedContent.replace(/project_number: pNum/g, 'name: pNum');
 
-  // Preserve valid project_number references while keeping legacy workspace env var updates
-  fixedContent = fixedContent.replace(/\bDEFAULT_PROJECT_NUMBER\b/g, 'DEFAULT_WORKSPACE_ID');
   fixedContent = fixedContent.replace(/project #5/gi, 'workspace test-ws');
+
+  if (file === 'test-cm-error-matrix-part-3.md') {
+    fixedContent = fixedContent.replace(
+      /mj\.github\.getKanbanBoard\(\{\s*workspace_id:\s*99999\s*\}\)/g,
+      'mj.github.getKanbanBoard({ project_number: 99999 })'
+    );
+  }
+  if (file === 'test-cm-hallucination-smoothing-part-2.md') {
+    fixedContent = fixedContent.replace(
+      /await mj\.admin\.deleteEntry\(\{\s*id:\s*createResult\.id,\s*permanent:\s*true\s*\}\)/g,
+      'await mj.admin.deleteEntry({ entry_id: createResult.id, permanent: true })'
+    );
+  }
 
   // Fix Codemode admin projects hallucinated properties and returns
   fixedContent = fixedContent.replace(/repo_name:\s*'test-codemode-project',\s*metadata:\s*\{\s*framework:\s*'react'\s*\}/g, "name: 'test-codemode-project',\n  absolute_path: '/tmp/test-codemode-project'");

@@ -74,6 +74,7 @@ import { AUDIT_PROMPT_REVISION } from '../../src/handlers/prompts/adversarial-au
 import { getSecurityAuditPromptDefinition } from '../../src/handlers/prompts/adversarial-security.js'
 import { ValidationError } from '../../src/types/errors.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 
 function field(obj: unknown, key: string): unknown {
     return typeof obj === 'object' && obj !== null ? Reflect.get(obj, key) : undefined
@@ -247,13 +248,22 @@ describe('Pass 46 Storage, Auth, Filter Parity & Transport Regressions', () => {
             ).rejects.toThrow(ValidationError)
 
             const statsDef = getTeamResourceDefinitions().find((r) => r.uri === 'memory://team/statistics')
-            const statsRes = await statsDef?.handler('memory://team/statistics', {
-                db: personalDb,
-                teamDb,
-                briefingConfig: { projectRegistry: REGISTRY },
-                runtime: { teamDefaultRole: 'viewer' },
-            })
-            expect(field(statsRes?.data, 'code')).toBe(-32602)
+            let statsCaught: unknown
+            try {
+                await statsDef?.handler('memory://team/statistics', {
+                    db: personalDb,
+                    teamDb,
+                    briefingConfig: { projectRegistry: REGISTRY },
+                    runtime: { teamDefaultRole: 'viewer' },
+                })
+            } catch (err: unknown) {
+                statsCaught = err
+            }
+            expect(statsCaught).toBeInstanceOf(ProtocolError)
+            if (!(statsCaught instanceof ProtocolError)) {
+                throw new Error('Expected ProtocolError')
+            }
+            expect(statsCaught.code).toBe(ProtocolErrorCode.InvalidParams)
 
             const collabDef = getInsightResourceDefinitions().find(
                 (r) => r.uri === 'memory://insights/team-collaboration'

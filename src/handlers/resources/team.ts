@@ -1,3 +1,4 @@
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { ICON_CLOCK, ICON_TEAM } from '../../constants/icons.js'
 import {
     withPriority,
@@ -74,28 +75,20 @@ export function enforceTeamResourceRbac(context: ResourceContext, wsId: string):
 
 function handleTeamRecentResource(_uri: string, context: ResourceContext): ResourceResult {
     if (!context.teamDb) {
-        return {
-            data: {
-                error: 'Team database not configured. Set TEAM_DB_PATH to enable.',
-                entries: [],
-                count: 0,
-                code: -32002,
-            },
-        }
+        throw new ProtocolError(
+            ProtocolErrorCode.ResourceNotFound,
+            'Team database not configured. Set TEAM_DB_PATH to enable.'
+        )
     }
 
     const wsId = resourceWorkspace(context)
     const projectNumber = resourceProjectNumber(context, wsId)
     enforceTeamResourceRbac(context, wsId)
     if (projectNumber === undefined) {
-        return {
-            data: {
-                error: 'Missing project_number for team resource read. Configure DEFAULT_PROJECT_NUMBER, register the workspace in projectRegistry, or read memory://agent-context/{repo} first.',
-                entries: [],
-                count: 0,
-                code: -32602,
-            },
-        }
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Missing project_number for team resource read. Configure DEFAULT_PROJECT_NUMBER, register the workspace in projectRegistry, or read memory://agent-context/{repo} first.'
+        )
     }
     const { entries } = context.teamDb.getRecentEntries(
         10,
@@ -145,13 +138,10 @@ function handleTeamRecentResource(_uri: string, context: ResourceContext): Resou
 
 function handleTeamStatisticsResource(_uri: string, context: ResourceContext): ResourceResult {
     if (!context.teamDb) {
-        return {
-            data: {
-                error: 'Team database not configured. Set TEAM_DB_PATH to enable.',
-                configured: false,
-                code: -32002,
-            },
-        }
+        throw new ProtocolError(
+            ProtocolErrorCode.ResourceNotFound,
+            'Team database not configured. Set TEAM_DB_PATH to enable.'
+        )
     }
 
     const wsId = resourceWorkspace(context)
@@ -161,12 +151,10 @@ function handleTeamStatisticsResource(_uri: string, context: ResourceContext): R
     const hasActiveRegistry =
         resolvedRegistry !== undefined && Object.keys(resolvedRegistry).length > 0
     if ((wsId === '*' || hasActiveRegistry) && projectNumber === undefined) {
-        return {
-            data: {
-                error: 'Missing project_number for team statistics resource read. Configure DEFAULT_PROJECT_NUMBER, register the workspace in projectRegistry, or read memory://agent-context/{repo} first.',
-                code: -32602,
-            },
-        }
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Missing project_number for team statistics resource read. Configure DEFAULT_PROJECT_NUMBER, register the workspace in projectRegistry, or read memory://agent-context/{repo} first.'
+        )
     }
     const stats = context.teamDb.getStatistics(
         'week',

@@ -33,16 +33,34 @@ const missingInSSoT = [...mapTools].filter(t => !ssotTools.has(t));
 console.log('Missing in tool-map.json (needs to be added to tests):', missingInMap);
 console.log('Extra in tool-map.json (not in SSoT):', missingInSSoT);
 
-// Check if any tool has no usability tests
+// Check if any tool lacks usability, standard, or codemode tests
 const usabilityMissing = [];
+const standardMissing = [];
+const codemodeMissing = [];
 for (const [tool, files] of Object.entries(toolMap.toolMap)) {
     if (tool === 'mj_execute_code') continue;
     const hasUsability = files.some(f => f.startsWith('test-usability-'));
+    const hasCodemode = files.some(f => f.startsWith('test-cm-') || f === 'test-git.md');
+    const hasStandard = files.some(f => !f.startsWith('test-usability-') && !f.startsWith('test-cm-') && f !== 'test-git.md');
     if (!hasUsability) {
         usabilityMissing.push(tool);
     }
+    if (!hasStandard) {
+        standardMissing.push(tool);
+    }
+    if (!hasCodemode) {
+        codemodeMissing.push(tool);
+    }
 }
 console.log('Tools missing usability test files:', usabilityMissing);
-if (missingInMap.length > 0 || missingInSSoT.length > 0 || usabilityMissing.length > 0) {
+console.log('Tools missing standard test files:', standardMissing);
+console.log('Tools missing codemode test files:', codemodeMissing);
+if (
+    missingInMap.length > 0 ||
+    missingInSSoT.length > 0 ||
+    usabilityMissing.length > 0 ||
+    standardMissing.length > 0 ||
+    codemodeMissing.length > 0
+) {
     process.exit(1);
 }

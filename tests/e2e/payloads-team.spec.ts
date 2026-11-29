@@ -225,27 +225,15 @@ test.describe('Payload Contracts: Team Tools (no TEAM_DB_PATH)', () => {
     })
 
     // --- Team resources (no TEAM_DB_PATH in test env) ---
-    test('should read memory://team/recent', async () => {
-        const response = await client.readResource({ uri: 'memory://team/recent' })
-
-        expect(response.contents).toBeDefined()
-        expect(response.contents.length).toBeGreaterThan(0)
-
-        const text = (response.contents[0] as { text: string }).text
-        const parsed = JSON.parse(text)
-        // Without team DB, should return a not-configured indicator
-        expect(typeof parsed).toBe('object')
+    test('should reject memory://team/recent with resource-not-found error when TEAM_DB_PATH is not configured', async () => {
+        await expect(client.readResource({ uri: 'memory://team/recent' })).rejects.toThrow(
+            /Team database not configured/
+        )
     })
 
-    test('should read memory://team/statistics', async () => {
-        const response = await client.readResource({ uri: 'memory://team/statistics' })
-
-        expect(response.contents).toBeDefined()
-        expect(response.contents.length).toBeGreaterThan(0)
-
-        const text = (response.contents[0] as { text: string }).text
-        const parsed = JSON.parse(text)
-        // Without team DB, should return a not-configured indicator
-        expect(typeof parsed).toBe('object')
+    test('should reject memory://team/statistics with resource-not-found error when TEAM_DB_PATH is not configured', async () => {
+        await expect(client.readResource({ uri: 'memory://team/statistics' })).rejects.toThrow(
+            /Team database not configured/
+        )
     })
 })

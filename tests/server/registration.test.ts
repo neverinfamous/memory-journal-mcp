@@ -1,9 +1,11 @@
 import { describe, it, expect, vi } from 'vitest'
 import { registerResources, registerPrompts } from '../../src/server/registration.js'
+import { createResourceReadHandler } from '../../src/server/mcp-server/tool-registration/register-tools-helpers.js'
 import { McpServer, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { ConfigurationError } from '../../src/types/errors.js'
 import type { IDatabaseAdapter } from '../../src/database/core/interfaces.js'
-import type { ServerRuntime } from '../../src/utils/maintenance-lock.js'
+import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
+import type { ServerContext, ServerOptions } from '../../src/server/mcp-server/types.js'
 
 describe('Registration Helpers', () => {
     describe('registerResources', () => {
@@ -27,6 +29,41 @@ describe('Registration Helpers', () => {
 
             const handler = vi.mocked(server.registerResource).mock.calls[0][3] as Function
             await expect(handler(new URL('test://static'))).rejects.toThrow(ConfigurationError)
+        })
+
+        it('translates ResourceNotFoundError into ProtocolError(-32002) in createResourceReadHandler', async () => {
+            const runtime = new ServerRuntime()
+            const readHandler = createResourceReadHandler(
+                {
+                    db: {} as unknown as IDatabaseAdapter,
+                    vectorManager: undefined,
+                    github: undefined,
+                    teamDb: null,
+                    runtime,
+                    configManager: {
+                        getConfig: () => ({
+                            toolFilterConfig: {
+                                enabledTools: new Set<string>(),
+                                rules: [],
+                            },
+                            briefingConfig: {},
+                        }),
+                    },
+                } as unknown as ServerContext,
+                {} as ServerOptions
+            )
+
+            let caught: unknown
+            try {
+                await readHandler(new URL('memory://nonexistent-resource-path'), 'application/json')
+            } catch (err: unknown) {
+                caught = err
+            }
+            expect(caught).toBeInstanceOf(ProtocolError)
+            if (!(caught instanceof ProtocolError)) {
+                throw new Error('Expected ProtocolError')
+            }
+            expect(caught.code).toBe(ProtocolErrorCode.ResourceNotFound)
         })
     })
 
