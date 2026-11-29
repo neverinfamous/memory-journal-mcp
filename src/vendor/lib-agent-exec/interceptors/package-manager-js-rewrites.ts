@@ -102,6 +102,22 @@ function normalizeCwdFlagForPnpm(args: string[], firstPosIdx: number): void {
 
 const PNPM_COMPAT_SUBCMD_SET: ReadonlySet<string> = new Set(['run', 'test', 'start']);
 const YARN_ADD_RM_SET: ReadonlySet<string> = new Set(['add', 'remove']);
+const PNPM_BOOTSTRAP_SPEC_RE = /^pnpm@\d+\.\d+\.\d+$/;
+
+/**
+ * [INTENT] The one npm command that must stay npm: `npm install -g pnpm@<exact.semver>`.
+ * [INVARIANT] pnpm's own post-install step (native binary link) only runs under npm; rewriting this
+ * to `pnpm add -g` produces a broken Windows install. Everything else still rewrites to pnpm.
+ */
+function isPnpmBootstrapInstall(args: readonly string[], nonFlagArgs: readonly string[]): boolean {
+  const sub = nonFlagArgs[0];
+  return (
+    (sub === 'install' || sub === 'i' || sub === 'add') &&
+    nonFlagArgs.length === 2 &&
+    PNPM_BOOTSTRAP_SPEC_RE.test(nonFlagArgs[1] ?? '') &&
+    args.some((a) => a === '-g' || a === '--global')
+  );
+}
 
 function applyNpmOrYarnToPnpm(
   args: string[],
@@ -112,6 +128,7 @@ function applyNpmOrYarnToPnpm(
 ): boolean {
   const subCmd = nonFlagArgs[0];
   let converted = false;
+  if (isNpm && isPnpmBootstrapInstall(args, nonFlagArgs)) return false;
   if (isNpm) {
     if (subCmd === 'install' && nonFlagArgs.length === 1) converted = true;
     else if (subCmd === 'install' && nonFlagArgs.length > 1 && firstPosIdx !== -1) { args[firstPosIdx] = 'add'; converted = true; }
