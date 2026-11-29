@@ -136,7 +136,8 @@ function extractEvalSearchPositionals(tokens: readonly string[], isRg: boolean):
 }
 
 function resolveEvalSearchCwd(payload: EvalPayload, baseCwd?: string | (() => string)): string | undefined {
-  if (payload.cwd !== undefined && payload.cwd.length > 0 && !payload.cwd.startsWith('/') && !payload.cwd.startsWith('~')) {
+  const allowSlashCwd = process.platform !== 'win32' || payload.cwd === undefined || !payload.cwd.startsWith('/') || payload.cwd.startsWith('/mnt/');
+  if (payload.cwd !== undefined && payload.cwd.length > 0 && allowSlashCwd && !payload.cwd.startsWith('~')) {
     return payload.cwd;
   }
   return typeof baseCwd === 'function' ? baseCwd() : baseCwd;

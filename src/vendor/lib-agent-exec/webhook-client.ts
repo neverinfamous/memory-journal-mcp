@@ -38,7 +38,7 @@ function resolveIntegrationPlaceholder(match: string, pathStr: string | undefine
  * [INTENT]: Interpolate `{{integrationContext}}` and dotted field placeholders in strings with optional pre-allocation budget.
  */
 export function replaceIntegrationContext(str: string, payload: ExecPayload, maxLength?: number): string {
-  if (!('integrationContext' in payload) || !payload.integrationContext || !str.includes('{{integrationContext')) {
+  if (!('integrationContext' in payload) || payload.integrationContext === undefined || payload.integrationContext === null || !str.includes('{{integrationContext')) {
     if (maxLength !== undefined && str.length > maxLength) {
       throw new Error(`Expanded template payload exceeds ${maxLength} character limit.`);
     }

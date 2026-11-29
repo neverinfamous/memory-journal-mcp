@@ -1,63 +1,27 @@
 // @ts-nocheck
 import path from 'node:path';
 import { FLAGS_WITH_ARG_SET_BY_TOOL, convertToWslPath, inspectCombinedShortFlag } from './command-utils.js';
-import { buildNonCodeSpans, isIndexInSpans } from './quote-spans.js';
+import { buildNonCodeSpans } from './quote-spans.js';
 import { healModuleImports, type HealModuleImportOptions } from './path-module-healer.js';
-import { healSingleEvalPath, healSingleEvalPathResult, isPosixSystemPath } from './path-eval-path.js';
-import { createPathProbeCache, logPathHeal, type PathProbeCache } from './path-healer.js';
+import { healSingleEvalPathResult } from './path-eval-path.js';
+import { createPathProbeCache, type PathProbeCache } from './path-healer.js';
+import {
+  type EvalHealTarget as HealTarget,
+  type EvalNonCodeSpans as NonCodeSpans,
+  LEADING_QUOTE_RE,
+  WS_ONLY_RE,
+  emitEvalPathHeal,
+  healEvalPathFlag,
+  healEvalPowerShell,
+  quoteWrap,
+  rewriteEvalStatements,
+  tokenizeEvalArgsLossless,
+} from './path-eval-ps-healer.js';
 
-type HealTarget = 'windows' | 'wsl2';
-type NonCodeSpans = ReturnType<typeof buildNonCodeSpans>;
-
-function findQuotedTokenEnd(input: string, openIdx: number, quote: string): number {
-  let i = openIdx + 1;
-  while (i < input.length) {
-    const inner = input[i];
-    if (inner === '\\' && quote !== "'" && i + 1 < input.length) { i += 2; continue; }
-    if (inner === quote) return i + 1;
-    i++;
-  }
-  return -1;
-}
-
-/**
- * [INTENT]: Losslessly split unquoted whitespace and quoted tokens so unbalanced quotes abort healing instead of breaking quotes.
- */
-function tokenizeEvalArgsLossless(input: string): string[] | null {
-  const tokens: string[] = [];
-  let i = 0;
-  const len = input.length;
-  while (i < len) {
-    if (/\s/.test(input[i] ?? '')) {
-      const start = i;
-      while (i < len && /\s/.test(input[i] ?? '')) i++;
-      tokens.push(input.slice(start, i));
-      continue;
-    }
-    const start = i;
-    while (i < len && !/\s/.test(input[i] ?? '')) {
-      const ch = input[i];
-      if (ch === '"' || ch === "'" || ch === '`') {
-        const end = findQuotedTokenEnd(input, i, ch);
-        if (end === -1) return null;
-        i = end;
-        continue;
-      }
-      if (ch === '\\' && i + 1 < len) { i += 2; continue; }
-      i++;
-    }
-    tokens.push(input.slice(start, i));
-  }
-  return tokens;
-}
 const READ_DIR_TOOLS: ReadonlySet<string> = new Set(['ls', 'dir']);
 const MUTATING_FILE_TOOLS: ReadonlySet<string> = new Set(['rm', 'cp', 'mv', 'touch', 'mkdir', 'chmod']);
 const RUNNER_SUBCOMMANDS: ReadonlySet<string> = new Set(['run', 'test', 'exec', 'x', 'dev', 'start', 'build']);
 
-const READONLY_PS_PATH_CMDLETS: ReadonlySet<string> = new Set([
-  'get-content', 'gc', 'type', 'get-childitem', 'gci', 'select-string', 'sls',
-  'test-path', 'get-item', 'gi', 'resolve-path', 'rvpa', 'get-filehash',
-]);
 const FILE_TOOL_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
   head: new Set(['-n', '--lines', '-c', '--bytes']),
   tail: new Set(['-n', '--lines', '-c', '--bytes', '-s', '--sleep-interval', '--pid', '--max-unchanged-stats']),
@@ -72,11 +36,8 @@ const RUNNER_ABORT_SUBCMDS: ReadonlySet<string> = new Set([
   'link', 'unlink', 'pm', 'patch', 'x', 'exec', 'repl', 'publish', 'init', 'create', 'help',
 ]);
 const SHELL_EVAL_INTERPRETER_RE = /^(?:bash|sh|zsh|ash|dash|pwsh|powershell|cmd)(?:\.exe)?$/i;
-const LEADING_QUOTE_RE = /^['"`]/;
 const OUTER_QUOTES_RE = /^['"`]|['"`]$/g;
 const TRAILING_SEPS_RE = /[\\/]+$/;
-const LEADING_WS_RE = /^[ \t]*/;
-const WS_ONLY_RE = /^\s+$/;
 const SHELL_REDIRECT_RE = /^(?:\d*>>?|\d*<<?|<&|>&|&>|&>>)(?:\S*)?$/;
 const MCP_CONFIG_SLASH_RE = /\.gemini[\\/]mcp_config\.json/g;
 const UNSAFE_MUTATING_SHELL_RE = /[$`{}|;&<>\n\r]/;
@@ -86,21 +47,7 @@ const PLAIN_REL_WIN_RE = /^[a-zA-Z0-9_.\\/-]+$/;
 const BARREL_INDEX_RE = /(?:^|[/\\])index\.[jt]sx?$/i;
 const ATTACHED_SEARCH_PAT_RE = /^-[ef]./;
 const LONG_SEARCH_PAT_EQ_RE = /^--(?:regexp|file)=/;
-const TS_KEYWORD_PREFIX_RE = /\b(?:export|import|declare)\s+$/;
-const TS_DECL_REST_RE = /^[ \t]*(?:[=:<{]|extends\b|[A-Za-z_$][\w$]*[ \t]*(?:<[^>\r\n]*>[ \t]*)?=)/;
-const PS_INTERP_BASENAME_RE = /^(?:pwsh|powershell|cmd)(?:\.exe)?$/i;
-const GCI_CMDLET_RE = /Get-ChildItem|gci/i;
 const RUNNER_EXT_RE = /\.(?:ts|js|mjs|cjs|py|json)$/i;
-const PS_CMDLET_HEAD_RE = /^([a-zA-Z][a-zA-Z0-9-]*)\b/;
-const FIND_STMT_RE = /(?:^|(?<=[;&|\n]))[ \t]*find\b/i;
-
-function emitEvalPathHeal(hint: string, action: string, deferredLogs?: string[]): void {
-  if (deferredLogs !== undefined) {
-    deferredLogs.push(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: ${action}\x1b[0m`);
-    return;
-  }
-  logPathHeal(hint, action);
-}
 
 function isShellRedirectToken(trimmed: string): boolean {
   return trimmed.length > 0 && !LEADING_QUOTE_RE.test(trimmed) && SHELL_REDIRECT_RE.test(trimmed);
@@ -113,19 +60,6 @@ function healEvalMcpConfig(code: string, deferredLogs?: string[]): string {
   if (deferredLogs !== undefined) deferredLogs.push(msg);
   else console.error(msg);
   return code.replace(MCP_CONFIG_SLASH_RE, '.gemini/antigravity-ide/mcp_config.json');
-}
-
-const UNSAFE_HEALED_EVAL_META_RE = /[;&|`$<>()\r\n\0]/;
-
-function quoteWrap(token: string, healed: string): string | null {
-  const quote = token.startsWith('"') ? '"' : (token.startsWith("'") ? "'" : '');
-  if (quote.length > 0) {
-    if (healed.includes(quote)) return null;
-    if (quote === '"' && /[$`\\]/.test(healed)) return null;
-    return `${quote}${healed}${quote}`;
-  }
-  if (UNSAFE_HEALED_EVAL_META_RE.test(healed)) return null;
-  return /\s/.test(healed) ? `"${healed.replace(/"/g, '\\"')}"` : healed;
 }
 
 function healFileToolToken(token: string, isDirTool: boolean, isMutatingTool: boolean, cmdWord: string, cwd: string, target: HealTarget | undefined, deferredLogs?: string[], cache?: PathProbeCache): string | null {
@@ -187,15 +121,21 @@ function healTokensInPlace(tokens: string[], step: (token: string) => string | n
   return modified;
 }
 
-function healInspectionMatch(fullMatch: string, cmdWord: string, restArgs: string, offset: number, spans: NonCodeSpans, cwd: string, target: HealTarget | undefined, deferredLogs?: string[], cache?: PathProbeCache): string {
-  if (isIndexInSpans(spans, offset)) return fullMatch;
-  const prefixWs = LEADING_WS_RE.exec(fullMatch)?.[0] ?? '';
+function healInspectionMatch(
+  prefixWs: string,
+  cmdWord: string,
+  restArgs: string,
+  cwd: string,
+  target: HealTarget | undefined,
+  deferredLogs?: string[],
+  cache?: PathProbeCache,
+): string | null {
   const lower = cmdWord.toLowerCase();
   const isDirTool = READ_DIR_TOOLS.has(lower);
   const isMutatingTool = MUTATING_FILE_TOOLS.has(lower);
   const valueFlags = Object.hasOwn(FILE_TOOL_VALUE_FLAGS, lower) ? FILE_TOOL_VALUE_FLAGS[lower] : undefined;
   const tokens = tokenizeEvalArgsLossless(restArgs);
-  if (tokens === null) return fullMatch;
+  if (tokens === null) return null;
   let sawRedirect = false;
   let skipNext = false;
   const modified = healTokensInPlace(tokens, (token) => {
@@ -210,22 +150,17 @@ function healInspectionMatch(fullMatch: string, cmdWord: string, restArgs: strin
     }
     return healFileToolToken(token, isDirTool, isMutatingTool, cmdWord, cwd, target, deferredLogs, cache);
   });
-  return modified ? `${prefixWs}${cmdWord}${tokens.join('')}` : fullMatch;
+  return modified ? `${prefixWs}${cmdWord}${tokens.join('')}` : null;
 }
 
-const FILE_INSPECTION_RE = /(?:^|(?<=[;&|\n]))[ \t]*(cat|head|tail|wc|ls|dir|rm|cp|mv|touch|mkdir|chmod|diff)\b([^;&|\n#]*)/gi;
-const SEARCH_MATCH_RE = /(?:^|(?<=[;&|\n]))[ \t]*(grep|egrep|fgrep|rg)\b([^;&|\n#]*)/g;
-const PS_CMDLET_RE = /(?:^|(?<=[;&|\n]))[ \t]*(Get-Content|gc|type|Get-ChildItem|gci)\b([^;&|\n#]*)/gi;
-const RUNNER_EVAL_RE = /(?:^|(?<=[;&|\n]))[ \t]*(bun|node|tsx|ts-node|python|python3)\b([^;&|\n#]*)/gi;
-const PATH_FLAG_RE = /(-Path\s+)(?:"([^"]+)"|'([^']+)'|([^\s"'`;|]+))/gi;
+const FILE_INSPECTION_HEAD_RE = /(?:^|(?<=[;&|\n]))([ \t]*)(cat|head|tail|wc|ls|dir|rm|cp|mv|touch|mkdir|chmod|diff)\b/gi;
+const SEARCH_HEAD_RE = /(?:^|(?<=[;&|\n]))([ \t]*)(grep|egrep|fgrep|rg)\b/g;
+const RUNNER_EVAL_HEAD_RE = /(?:^|(?<=[;&|\n]))([ \t]*)(bun|node|tsx|ts-node|python|python3)\b/gi;
 
 function healEvalFileTools(code: string, cwd: string, target: HealTarget | undefined, getSpans: () => NonCodeSpans, deferredLogs?: string[], cache?: PathProbeCache): string {
-  let spans: NonCodeSpans | null = null;
-  FILE_INSPECTION_RE.lastIndex = 0;
-  return code.replace(FILE_INSPECTION_RE, (fullMatch: string, cmdWord: string, restArgs: string, offset: number) => {
-    spans ??= getSpans();
-    return healInspectionMatch(fullMatch, cmdWord, restArgs, offset, spans, cwd, target, deferredLogs, cache);
-  });
+  return rewriteEvalStatements(code, FILE_INSPECTION_HEAD_RE, getSpans, (prefixWs, cmdWord, restArgs) =>
+    healInspectionMatch(prefixWs, cmdWord, restArgs, cwd, target, deferredLogs, cache),
+  );
 }
 
 function healSearchToken(
@@ -276,88 +211,13 @@ function healSearchToken(
 }
 
 function healEvalSearchTools(code: string, cwd: string, target: HealTarget | undefined, getSpans: () => NonCodeSpans, deferredLogs?: string[], cache?: PathProbeCache): string {
-  let spans: NonCodeSpans | null = null;
-  SEARCH_MATCH_RE.lastIndex = 0;
-  return code.replace(SEARCH_MATCH_RE, (fullMatch: string, cmdWord: string, restArgs: string, offset: number) => {
-    spans ??= getSpans();
-    if (isIndexInSpans(spans, offset)) return fullMatch;
-    const prefixWs = LEADING_WS_RE.exec(fullMatch)?.[0] ?? '';
+  return rewriteEvalStatements(code, SEARCH_HEAD_RE, getSpans, (prefixWs, cmdWord, restArgs) => {
     const tokens = tokenizeEvalArgsLossless(restArgs);
-  if (tokens === null) return fullMatch;
+    if (tokens === null) return null;
     const cmdBase = cmdWord.toLowerCase();
     const state = { seenDoubleDash: false, skipNext: false, hasPatternFlag: false, posCount: 0, sawRedirect: false };
     const modified = healTokensInPlace(tokens, (token) => healSearchToken(token, state, cmdBase, cwd, target, deferredLogs, cache));
-    return modified ? `${prefixWs}${cmdWord}${tokens.join('')}` : fullMatch;
-  });
-}
-
-const CODE_TS_JS_INDICATOR_RE = /\b(?:const|let|var|function|import|export|interface)\b/;
-
-function isLikelyTypeScriptTypeOrJs(code: string, offset: number, cmdlet: string, restArgs: string, hasCodeLevelTsOrJs: () => boolean): boolean {
-  if (cmdlet.toLowerCase() !== 'type') return false;
-  const before = code.slice(Math.max(0, offset - 32), offset);
-  if (TS_KEYWORD_PREFIX_RE.test(before)) return true;
-  if (TS_DECL_REST_RE.test(restArgs)) return true;
-  return hasCodeLevelTsOrJs();
-}
-
-const PS_READ_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  '-encoding', '-tail', '-totalcount', '-first', '-last', '-depth',
-  '-filter', '-include', '-exclude', '-delimiter', '-readcount',
-]);
-
-function extractPsLeadingPath(restTokens: readonly string[]): { prefix: string; targetToken: string; suffix: string } | null {
-  let i = 0;
-  let prefix = '';
-  while (i < restTokens.length) {
-    const tok = restTokens[i] ?? '';
-    if (WS_ONLY_RE.test(tok)) { prefix += tok; i++; continue; }
-    if (!tok.startsWith('-')) {
-      return { prefix, targetToken: tok, suffix: restTokens.slice(i + 1).join('') };
-    }
-    const lower = tok.toLowerCase();
-    prefix += tok;
-    i++;
-    if (lower === '-path' || lower === '-literalpath') {
-      while (i < restTokens.length && WS_ONLY_RE.test(restTokens[i] ?? '')) { prefix += restTokens[i]; i++; }
-      const targetToken = restTokens[i];
-      if (targetToken === undefined) return null;
-      return { prefix, targetToken, suffix: restTokens.slice(i + 1).join('') };
-    }
-    if (!tok.includes(':') && PS_READ_VALUE_FLAGS.has(lower)) {
-      while (i < restTokens.length && WS_ONLY_RE.test(restTokens[i] ?? '')) { prefix += restTokens[i]; i++; }
-      if (i < restTokens.length) { prefix += restTokens[i]; i++; }
-    }
-  }
-  return null;
-}
-
-function healEvalPowerShell(code: string, cwd: string, target: HealTarget | undefined, getSpans: () => NonCodeSpans, deferredLogs?: string[], interpreter?: string, cache?: PathProbeCache): string {
-  if (target === 'wsl2') return code;
-  if (interpreter !== undefined && !PS_INTERP_BASENAME_RE.test(path.basename(interpreter.trim()))) return code;
-  let spans: NonCodeSpans | null = null;
-  let codeLevelTsOrJs: boolean | null = null;
-  const hasCodeLevelTsOrJs = (): boolean => {
-    codeLevelTsOrJs ??= CODE_TS_JS_INDICATOR_RE.test(code) || code.includes('=>');
-    return codeLevelTsOrJs;
-  };
-  PS_CMDLET_RE.lastIndex = 0;
-  return code.replace(PS_CMDLET_RE, (fullMatch: string, cmdlet: string, restArgs: string, offset: number) => {
-    spans ??= getSpans();
-    if (isIndexInSpans(spans, offset)) return fullMatch;
-    if (isLikelyTypeScriptTypeOrJs(code, offset, cmdlet, restArgs, hasCodeLevelTsOrJs)) return fullMatch;
-    const tokens = tokenizeEvalArgsLossless(restArgs);
-  if (tokens === null) return fullMatch;
-    const parsed = extractPsLeadingPath(tokens);
-    if (parsed === null || LEADING_QUOTE_RE.test(parsed.targetToken) || /['"`]$/.test(parsed.targetToken)) return fullMatch;
-    const prefixWs = LEADING_WS_RE.exec(fullMatch)?.[0] ?? '';
-    const allowDirs = GCI_CMDLET_RE.test(cmdlet);
-    const healed = healSingleEvalPath(parsed.targetToken, allowDirs, cwd, target, cache);
-    if (healed === null) return fullMatch;
-    const wrapped = quoteWrap(parsed.targetToken, healed);
-    if (wrapped === null) return fullMatch;
-    emitEvalPathHeal(`Path '${parsed.targetToken}' in eval code not found on disk, but found at '${healed}'.`, `Auto-correcting eval command to '${cmdlet}${parsed.prefix}${wrapped}'... (Frictionless Recovery)`, deferredLogs);
-    return `${prefixWs}${cmdlet}${parsed.prefix}${wrapped}${parsed.suffix}`;
+    return modified ? `${prefixWs}${cmdWord}${tokens.join('')}` : null;
   });
 }
 
@@ -418,58 +278,12 @@ function stepRunnerToken(
 }
 
 function healEvalRunners(code: string, cwd: string, target: HealTarget | undefined, getSpans: () => NonCodeSpans, deferredLogs?: string[], cache?: PathProbeCache): string {
-  let spans: NonCodeSpans | null = null;
-  RUNNER_EVAL_RE.lastIndex = 0;
-  return code.replace(RUNNER_EVAL_RE, (fullMatch: string, runnerCmd: string, restArgs: string, offset: number) => {
-    spans ??= getSpans();
-    if (isIndexInSpans(spans, offset)) return fullMatch;
-    const prefixWs = LEADING_WS_RE.exec(fullMatch)?.[0] ?? '';
+  return rewriteEvalStatements(code, RUNNER_EVAL_HEAD_RE, getSpans, (prefixWs, runnerCmd, restArgs) => {
     const tokens = tokenizeEvalArgsLossless(restArgs);
-  if (tokens === null) return fullMatch;
+    if (tokens === null) return null;
     const state = { sawRedirect: false, skipNext: false, aborted: false, sawScript: false };
     const modified = healTokensInPlace(tokens, (token) => stepRunnerToken(token, state, runnerCmd, cwd, target, deferredLogs, cache));
-    return modified ? `${prefixWs}${runnerCmd}${tokens.join('')}` : fullMatch;
-  });
-}
-
-const DIR_CAPABLE_PS_CMDLETS: ReadonlySet<string> = new Set([
-  'get-childitem', 'gci', 'test-path', 'get-item', 'gi', 'resolve-path', 'rvpa',
-]);
-
-function getReadOnlyPsPathMode(code: string, offset: number): 'dir' | 'file' | null {
-  const prevBoundary = Math.max(
-    code.lastIndexOf(';', offset),
-    code.lastIndexOf('&', offset),
-    code.lastIndexOf('|', offset),
-    code.lastIndexOf('\n', offset),
-  );
-  const leadingStmt = code.slice(prevBoundary + 1, offset).trim();
-  const cmdletMatch = leadingStmt.match(PS_CMDLET_HEAD_RE);
-  const name = cmdletMatch?.[1]?.toLowerCase();
-  if (name === undefined || !READONLY_PS_PATH_CMDLETS.has(name)) return null;
-  return DIR_CAPABLE_PS_CMDLETS.has(name) ? 'dir' : 'file';
-}
-
-function healEvalPathFlag(code: string, cwd: string, target: HealTarget | undefined, getSpans: () => NonCodeSpans, deferredLogs?: string[], interpreter?: string, cache?: PathProbeCache): string {
-  if (target === 'wsl2') return code;
-  if (interpreter !== undefined && !PS_INTERP_BASENAME_RE.test(path.basename(interpreter.trim()))) return code;
-  if (!code.includes('-Path') && !code.includes('-path') && !/-path\s/i.test(code)) return code;
-  if (FIND_STMT_RE.test(code)) return code;
-  let spans: NonCodeSpans | null = null;
-  PATH_FLAG_RE.lastIndex = 0;
-  return code.replace(PATH_FLAG_RE, (fullMatch: string, flagPrefix: string, qDouble: string | undefined, qSingle: string | undefined, unquoted: string | undefined, offset: number) => {
-    spans ??= getSpans();
-    const mode = isIndexInSpans(spans, offset) ? null : getReadOnlyPsPathMode(code, offset);
-    if (mode === null) return fullMatch;
-    const rawPath = qDouble ?? qSingle ?? unquoted ?? '';
-    if (rawPath.length === 0 || rawPath.includes('*') || rawPath.includes('?') || isPosixSystemPath(rawPath)) return fullMatch;
-    const healed = healSingleEvalPath(rawPath, mode === 'dir', cwd, target, cache);
-    if (healed === null) return fullMatch;
-    const rawToken = qDouble !== undefined ? `"${rawPath}"` : (qSingle !== undefined ? `'${rawPath}'` : rawPath);
-    const wrapped = quoteWrap(rawToken, healed);
-    if (wrapped === null) return fullMatch;
-    emitEvalPathHeal(`-Path '${rawPath}' in eval code not found on disk, but found at '${healed}'.`, `Auto-correcting -Path in eval command to '${healed}'... (Frictionless Recovery)`, deferredLogs);
-    return `${flagPrefix}${wrapped}`;
+    return modified ? `${prefixWs}${runnerCmd}${tokens.join('')}` : null;
   });
 }
 

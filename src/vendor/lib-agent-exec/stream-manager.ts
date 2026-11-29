@@ -31,9 +31,9 @@ interface StreamState {
 const EMPTY_WRITABLES: Writable[] = [];
 
 export class StreamManager {
-  private state = {
-    out: { ansiBuffer: '', lineBuffer: '', lineDirty: false, flushedResolved: '', length: 0, truncated: false } as StreamState,
-    err: { ansiBuffer: '', lineBuffer: '', lineDirty: false, flushedResolved: '', length: 0, truncated: false } as StreamState
+  private state: { out: StreamState; err: StreamState } = {
+    out: { ansiBuffer: '', lineBuffer: '', lineDirty: false, flushedResolved: '', length: 0, truncated: false },
+    err: { ansiBuffer: '', lineBuffer: '', lineDirty: false, flushedResolved: '', length: 0, truncated: false }
   };
 
   constructor(

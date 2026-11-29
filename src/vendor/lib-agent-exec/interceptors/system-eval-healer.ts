@@ -16,7 +16,8 @@ const BROAD_FIND_OPT_OUT_FLAGS: ReadonlySet<string> = new Set(['-maxdepth', '-de
 const FIND_ACTION_RE = /(?:^|\s)(?:-print0?|-printf|-quit|-ls|-delete|-exec(?:dir)?|-ok(?:dir)?|-fprint0?|-fprintf)\b/i;
 
 function resolveEvalBaseCwd(payload: EvalPayload, fallbackCwd?: string): string {
-  let payloadCwd = payload.cwd !== undefined && payload.cwd.length > 0 && !payload.cwd.startsWith('~') && (!payload.cwd.startsWith('/') || payload.cwd.startsWith('/mnt/'))
+  const allowSlashCwd = process.platform !== 'win32' || payload.cwd === undefined || !payload.cwd.startsWith('/') || payload.cwd.startsWith('/mnt/');
+  let payloadCwd = payload.cwd !== undefined && payload.cwd.length > 0 && !payload.cwd.startsWith('~') && allowSlashCwd
     ? payload.cwd
     : undefined;
   if (payloadCwd !== undefined && payloadCwd.startsWith('/mnt/') && process.platform === 'win32') {
@@ -380,7 +381,8 @@ function healUnquotedRgPattern(
   const { firstSegment, remainder } = getSplit(payload.code);
   const rgHead = firstSegment.trimStart().match(/^rg\s+(.*)$/i);
   if (rgHead?.[1] === undefined) return;
-  const tokens = rgHead[1].split(/\s+/);
+  const tokens = shellTokens(rgHead[1]);
+  if (tokens === null) return;
   const flagTokens: string[] = [];
   const posTokens: string[] = [];
   for (let i = 0; i < tokens.length; i++) {

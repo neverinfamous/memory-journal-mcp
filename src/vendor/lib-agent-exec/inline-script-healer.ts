@@ -23,6 +23,10 @@ const SKIP_VALID_FILE_INTERPRETERS: ReadonlySet<string> = new Set(['node', 'tsx'
 const TEMP_FILES_TO_CLEANUP = new Set<string>();
 let exitCleanupRegistered = false;
 
+export function untrackTempScript(filePath: string): void {
+  TEMP_FILES_TO_CLEANUP.delete(filePath);
+}
+
 function registerTempScriptCleanup(tmpFile: string): void {
   TEMP_FILES_TO_CLEANUP.add(tmpFile);
   if (exitCleanupRegistered) return;
@@ -240,10 +244,14 @@ export function configureCwdModuleResolution(
     const safePayloadNodeOptions = rawPayloadNodeOptions !== undefined && !hasUnsafeNodeOptions(rawPayloadNodeOptions)
       ? rawPayloadNodeOptions
       : undefined;
+    const rawHostNodeOptions = readEnvCaseInsensitive(process.env, 'NODE_OPTIONS');
+    const safeHostNodeOptions = rawHostNodeOptions !== undefined && !hasUnsafeNodeOptions(rawHostNodeOptions, RESOLVER_IMPORT_FLAG)
+      ? rawHostNodeOptions
+      : undefined;
     const baseNodeOptions =
       overrideNodeOptions ??
       safePayloadNodeOptions ??
-      readEnvCaseInsensitive(process.env, 'NODE_OPTIONS') ??
+      safeHostNodeOptions ??
       '';
     const trimmed = baseNodeOptions.trim();
     envOverrides['NODE_OPTIONS'] = trimmed.includes(RESOLVER_MODULE_URL)

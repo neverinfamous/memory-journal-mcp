@@ -2,6 +2,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
+import { untrackTempPayloadScript } from './command-payload-builders.js';
+import { untrackTempScript } from './inline-script-healer.js';
 import { IOController } from './io-controller.js';
 import { killProcessTree } from './process-manager.js';
 import { type ExecPayload } from './schema.js';
@@ -30,6 +32,7 @@ export class ProcessController {
   private treeKillAttempted = false;
   private timeoutTimer: NodeJS.Timeout | null = null;
   private forceKillTimer: NodeJS.Timeout | null = null;
+  private ultimateExitTimer: NodeJS.Timeout | null = null;
   private daemonCheckInterval: NodeJS.Timeout | null = null;
   private retryTimer: NodeJS.Timeout | null = null;
   private cleanupProcessHandlers: (() => void)[] = [];
@@ -94,9 +97,14 @@ export class ProcessController {
     if (!this.tempScriptPath) return;
     try {
       fs.unlinkSync(this.tempScriptPath);
+      untrackTempScript(this.tempScriptPath);
+      untrackTempPayloadScript(this.tempScriptPath);
     } catch (err: unknown) {
       const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-      if (code !== 'ENOENT' && !this.isJson) {
+      if (code === 'ENOENT') {
+        untrackTempScript(this.tempScriptPath);
+        untrackTempPayloadScript(this.tempScriptPath);
+      } else if (!this.isJson) {
         console.error(`⚠️ Temp script cleanup error: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
@@ -109,6 +117,7 @@ export class ProcessController {
     this.cleanupProcessHandlers = [];
     if (this.timeoutTimer) { clearTimeout(this.timeoutTimer); this.timeoutTimer = null; }
     if (this.forceKillTimer) { clearTimeout(this.forceKillTimer); this.forceKillTimer = null; }
+    if (this.ultimateExitTimer) { clearTimeout(this.ultimateExitTimer); this.ultimateExitTimer = null; }
     if (this.retryTimer) { clearTimeout(this.retryTimer); this.retryTimer = null; }
     if (this.daemonCheckInterval) { clearTimeout(this.daemonCheckInterval); this.daemonCheckInterval = null; }
   }
@@ -294,10 +303,12 @@ export class ProcessController {
         if (this.child && !(process.platform === 'win32' && this.treeKillAttempted)) killProcessTree(this.child);
         this.ioController?.destroyStreams();
         void this.handleFinish(null, 'SIGKILL', false);
-        setTimeout(() => {
+        this.ultimateExitTimer = setTimeout(() => {
+          this.ultimateExitTimer = null;
           if (!this.isJson) console.error(`${this.timedOut ? 'ℹ️' : '❌'} Ultimate fallback: Process exit forced.`);
           process.exit(1);
-        }, TIMEOUT_EXIT_FORCE_MS).unref();
+        }, TIMEOUT_EXIT_FORCE_MS);
+        this.ultimateExitTimer.unref();
       }, FORCE_KILL_DELAY_MS);
     }, timeoutMs);
   }

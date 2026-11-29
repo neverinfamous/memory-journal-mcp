@@ -230,7 +230,12 @@ function cleanupStaleGitIndexLock(lockRoot: string): void {
     lockPath = candidate;
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-    if (code !== 'ENOTDIR') return;
+    if (code !== 'ENOTDIR') {
+      if (code !== 'ENOENT') {
+        console.error(`⚠️ Git index.lock stat warning (${candidate}): ${err instanceof Error ? err.message : String(err)}`);
+      }
+      return;
+    }
     const dotGitStat = fs.lstatSync(dotGitPath, { throwIfNoEntry: false });
     if (dotGitStat === undefined || dotGitStat.isSymbolicLink() || dotGitStat.isDirectory()) return;
     lockPath = resolveGitIndexLockPath(lockRoot, dotGitStat);

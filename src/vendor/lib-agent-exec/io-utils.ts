@@ -139,6 +139,31 @@ function isLineStartAt(text: string, idx: number): boolean {
   return idx === 0 || text[idx - 1] === '\n' || text[idx - 1] === '\r';
 }
 
+const MAX_ENVELOPE_LINE_STARTS = 64;
+
+function isCompleteBraceSpanEndingAt(tail: string, startIdx: number, lastIdx: number): boolean {
+  let braceCount = 0;
+  let inString = false;
+  let escape = false;
+  for (let i = startIdx; i <= lastIdx; i++) {
+    const ch = tail[i];
+    if (escape) { escape = false; continue; }
+    if (inString) {
+      if (ch === '\\') escape = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (braceCount > 0 && ch === '"') { inString = true; continue; }
+    if (ch === '{') {
+      braceCount++;
+    } else if (ch === '}' && braceCount > 0) {
+      braceCount--;
+      if (braceCount === 0) return i === lastIdx;
+    }
+  }
+  return false;
+}
+
 export function extractEnvelope(tail: string): EnvelopeMatch | null {
   let lastIdx = tail.length - 1;
   while (lastIdx >= 0) {
@@ -154,39 +179,27 @@ export function extractEnvelope(tail: string): EnvelopeMatch | null {
     if (singleLine !== null) return singleLine;
   }
 
-  let braceCount = 0;
-  let startIdx = -1;
-  let inString = false;
-  let escape = false;
-  let candidateStart = -1;
-  let candidateEnd = -1;
-
-  for (let i = 0; i <= lastIdx; i++) {
-    const char = tail[i];
-    if (escape) { escape = false; continue; }
-    if (inString) {
-      if (char === '\\') escape = true;
-      else if (char === '"') inString = false;
-      continue;
-    }
-    if (braceCount > 0 && char === '"') { inString = true; continue; }
-
-    if (char === '{') {
-      if (braceCount === 0) startIdx = i;
-      braceCount++;
-    } else if (char === '}' && braceCount > 0) {
-      braceCount--;
-      if (braceCount === 0 && startIdx !== -1) {
-        candidateStart = startIdx;
-        candidateEnd = i + 1;
-        startIdx = -1;
+  // Scan backwards across column-0 '{' starts so prior unmatched braces cannot poison trailing multi-line envelopes.
+  let searchPos = lineStart;
+  let candidatesTried = 0;
+  while (searchPos >= 0 && candidatesTried < MAX_ENVELOPE_LINE_STARTS) {
+    if (tail[searchPos] === '{' && isLineStartAt(tail, searchPos)) {
+      candidatesTried += 1;
+      if (isCompleteBraceSpanEndingAt(tail, searchPos, lastIdx)) {
+        const match = tryParseEnvelopeCandidate(tail, searchPos, lastIdx + 1);
+        if (match !== null) return match;
       }
     }
+    if (searchPos === 0) break;
+    let scanFrom = searchPos - 1;
+    if (tail[scanFrom] === '\n') scanFrom -= 1;
+    if (scanFrom >= 0 && tail[scanFrom] === '\r') scanFrom -= 1;
+    const prevNl = scanFrom >= 0 ? tail.lastIndexOf('\n', scanFrom) : -1;
+    const prevCr = scanFrom >= 0 ? tail.lastIndexOf('\r', scanFrom) : -1;
+    const prevBreak = Math.max(prevNl, prevCr);
+    searchPos = prevBreak === -1 ? 0 : prevBreak + 1;
   }
-
-  if (candidateStart === -1 || !isLineStartAt(tail, candidateStart)) return null;
-  if (candidateEnd <= lastIdx && tail.slice(candidateEnd, lastIdx + 1).trim().length > 0) return null;
-  return tryParseEnvelopeCandidate(tail, candidateStart, candidateEnd);
+  return null;
 }
 
 export function parseEnvelopeFromTail(tailStr: string): Record<string, unknown> | null {

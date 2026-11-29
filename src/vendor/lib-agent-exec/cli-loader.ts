@@ -1,13 +1,77 @@
 // @ts-nocheck
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildEnvironmentWithIndex, DEFAULT_ENV_VARS, hasUnsafeNodeOptions, IMMUTABLE_ENV_OVERRIDES } from './environment.js';
 import type { ExecPayload } from './schema.js';
 import { RESOLVER_IMPORT_FLAG } from './inline-script-healer.js';
 import { convertToWindowsPath } from './path-convert.js';
 import { hasUnsafeWin32PathSyntax } from './path-safety.js';
+import { getAgentExecReadmeUrl } from './interceptors/utils.js';
 import type { ExecutionContext } from './interceptors/types.js';
+
+const CLI_SCRIPT_FILE_EXTS = new Set(['.ts', '.js', '.mjs', '.cjs', '.py', '.sh', '.bash', '.ps1', '.bat', '.cmd']);
+const CLI_NON_EXEC_FILE_EXTS = new Set(['.sql', '.txt', '.md', '.jsonl', '.log', '.csv', '.xml', '.html', '.yaml', '.yml', '.env']);
+
+function cliErrorCodeOf(err: unknown): string | undefined {
+  return err !== null && typeof err === 'object' && 'code' in err && typeof err.code === 'string'
+    ? err.code
+    : undefined;
+}
+
+export function resolvePackageVersion(metaUrl: string): string {
+  try {
+    const baseDir = path.dirname(fileURLToPath(metaUrl));
+    const candidates = [
+      path.resolve(baseDir, '../package.json'),
+      path.resolve(baseDir, '../../package.json'),
+    ];
+    const pkgPath = candidates.find((p) => fs.statSync(p, { throwIfNoEntry: false }) !== undefined);
+    if (pkgPath !== undefined) {
+      const pkg: unknown = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+      if (pkg !== null && typeof pkg === 'object' && 'version' in pkg && typeof pkg.version === 'string') {
+        return pkg.version;
+      }
+    }
+  } catch (err: unknown) {
+    const code = cliErrorCodeOf(err);
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+      console.error(`⚠️ Failed reading version package.json: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return '1.0.0';
+}
+
+export function printVersionAndExit(isJson: boolean, metaUrl: string): never {
+  const version = resolvePackageVersion(metaUrl);
+  console.log(isJson ? JSON.stringify({ version }) : version);
+  process.exit(0);
+}
+
+export function healDiskFileFallback(
+  payloadPath: string,
+  absPayloadPath: string,
+  ext: string,
+  positionals: readonly string[],
+  isJson: boolean,
+  onBlockText: (msg: string) => never,
+): unknown {
+  if (CLI_SCRIPT_FILE_EXTS.has(ext)) {
+    console.error(`\n   💡 AGENT HINT: You passed a script file directly to agent-exec.ts instead of a JSON payload.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-wrapping script into JSON payload... (Frictionless Recovery)\x1b[0m`);
+    return { type: 'script', scriptPath: absPayloadPath, args: positionals.slice(1) };
+  }
+  if (CLI_NON_EXEC_FILE_EXTS.has(ext)) {
+    const msg = `'${payloadPath}' is a data/text file, not an executable binary or JSON payload.`;
+    if (isJson) onBlockText(msg);
+    console.error(`\n   💡 AGENT HINT: ${msg}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Use 'read_file' to view file contents or an appropriate database tool. Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
+    process.exit(1);
+  }
+  if (ext !== '.json' && positionals[0] !== undefined) {
+    console.error(`\n   💡 AGENT HINT: You passed a non-JSON file directly to agent-exec.ts instead of a payload file.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-wrapping into command payload... (Frictionless Recovery)\x1b[0m`);
+    return { type: 'command', command: positionals[0], args: positionals.slice(1) };
+  }
+  return undefined;
+}
 
 const ALLOWED_PLUGIN_EXTS: ReadonlySet<string> = new Set(['.js', '.mjs', '.cjs', '.ts']);
 
@@ -146,19 +210,31 @@ function normalizeShortVersionCluster(tok: string): string {
   return head.includes('V') ? `${head.replace(/V/g, 'v')}${tok.slice(stopIdx)}` : tok;
 }
 
+function isTopLevelPayloadPositional(token: string): boolean {
+  const trimmed = token.trim();
+  return /^['"]?\s*(?:\{|```)/.test(trimmed) || trimmed.startsWith('base64:') || path.extname(trimmed).toLowerCase() === '.json';
+}
+
 export function hasTopLevelCliFlag(
   argv: readonly string[],
   predicate: (token: string) => boolean,
 ): boolean {
+  let seenPositionalPayload = false;
   for (let i = 0; i < argv.length; i++) {
     const tok = argv[i];
     if (tok === undefined || tok === '--') break;
     if (predicate(tok)) return true;
-    if (inspectCliFlagToken(tok).consumesNext) {
+    const flagInfo = inspectCliFlagToken(tok);
+    if (flagInfo.attachesPayload) seenPositionalPayload = true;
+    if (flagInfo.consumesNext) {
       i += 1;
       continue;
     }
     if (tok.startsWith('-')) continue;
+    if (!seenPositionalPayload && isTopLevelPayloadPositional(tok)) {
+      seenPositionalPayload = true;
+      continue;
+    }
     break;
   }
   return false;
@@ -166,13 +242,21 @@ export function hasTopLevelCliFlag(
 
 export function normalizeTopLevelVersionArg(argv: readonly string[]): string[] {
   const out = [...argv];
+  let seenPositionalPayload = false;
   for (let i = 0; i < out.length; i++) {
     const tok = out[i];
     if (tok === undefined || tok === '--') break;
     const normalized = normalizeShortVersionCluster(tok);
     if (normalized !== tok) out[i] = normalized;
-    if (inspectCliFlagToken(tok).consumesNext) { i += 1; continue; }
-    if (!tok.startsWith('-')) break;
+    const flagInfo = inspectCliFlagToken(tok);
+    if (flagInfo.attachesPayload) seenPositionalPayload = true;
+    if (flagInfo.consumesNext) { i += 1; continue; }
+    if (tok.startsWith('-')) continue;
+    if (!seenPositionalPayload && isTopLevelPayloadPositional(tok)) {
+      seenPositionalPayload = true;
+      continue;
+    }
+    break;
   }
   return out;
 }
@@ -216,14 +300,39 @@ export function splitRawCommandInvocation(rawArgv: readonly string[]): {
   }
   if (firstPosIdx === -1) return { flagArgs: [...rawArgv], rawPositionals: null };
   const firstPos = (rawArgv[firstPosIdx] ?? '').trim();
-  const isJsonOrFile =
-    /^['"]?\s*(?:\{|```)/.test(firstPos) ||
-    firstPos.startsWith('base64:') ||
-    path.extname(firstPos).toLowerCase() === '.json';
-  if (!isJsonOrFile && !hasExplicitSourceFlag) {
+  if (!isTopLevelPayloadPositional(firstPos) && !hasExplicitSourceFlag) {
     return { flagArgs: rawArgv.slice(0, firstPosIdx), rawPositionals: rawArgv.slice(firstPosIdx) };
   }
   return { flagArgs: [...rawArgv], rawPositionals: null };
+}
+
+const DEFAULT_MAX_PAYLOAD_BYTES = 10 * 1024 * 1024;
+
+export function getMaxPayloadBytes(): number {
+  const raw = process.env['AGENT_EXEC_MAX_PAYLOAD_SIZE']?.trim() ?? '';
+  if (/^[1-9]\d*$/.test(raw)) {
+    const parsed = Number(raw);
+    if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
+  }
+  return DEFAULT_MAX_PAYLOAD_BYTES;
+}
+
+export function formatPayloadLimit(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${Math.round(bytes / (1024 * 1024))}MB limit`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)}KB limit`;
+  return `${bytes} bytes limit`;
+}
+
+export function unwrapQuotedJsonInput(rawArg: string): string {
+  const cleaned = rawArg.trim();
+  if (
+    (cleaned.startsWith("'") && cleaned.endsWith("'") && cleaned.length >= 2) ||
+    (cleaned.startsWith('"') && cleaned.endsWith('"') && cleaned.length >= 2)
+  ) {
+    const inner = cleaned.slice(1, -1).trim();
+    if (inner.startsWith('{') || inner.startsWith('```')) return inner;
+  }
+  return cleaned;
 }
 
 export function parseTimeoutOverride(cliTimeout: string | number | undefined): number | undefined {

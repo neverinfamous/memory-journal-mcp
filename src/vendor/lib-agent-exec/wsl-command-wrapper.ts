@@ -1,9 +1,14 @@
 // @ts-nocheck
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  collectArgJsonValueIndices,
+  collectSearchLiteralQuoteExemptIndices,
+  findWslShellInlineScriptIndex,
+  stripRedundantArgQuotes,
+} from './arg-quote-stripper.js';
 import { hasBalancedWrappingQuotes } from './regex-healer.js';
-import { BUILT_INS, recordAgentIssue } from './utils.js';
-import { findPosixShellCAndBody } from './interceptors/system-command-context.js';
+import { BUILT_INS } from './utils.js';
 import { sanitizeInnerWslEnvArgs } from './process-manager.js';
 import {
   FLAGS_WITH_ARG_SET_BY_TOOL,
@@ -19,13 +24,15 @@ import {
 } from './command-utils.js';
 import type { ExecPayload } from './schema.js';
 
+export { collectArgJsonValueIndices, findWslShellInlineScriptIndex, stripRedundantArgQuotes };
+
 const GREP_BASENAMES = new Set(['grep', 'grep.exe']);
 const BUILT_INS_SET: ReadonlySet<string> = new Set(BUILT_INS);
 const SEARCH_BASENAMES = new Set(['grep', 'grep.exe', 'egrep', 'fgrep', 'rg', 'rg.exe']);
 const WSL_PATTERN_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
   sed: new Set(['-e', '--expression']),
-  awk: new Set(['-F', '--field-separator', '-v', '--assign']),
-  gawk: new Set(['-F', '--field-separator', '-v', '--assign']),
+  awk: new Set(['-F', '--field-separator', '-v', '--assign', '-e', '--source']),
+  gawk: new Set(['-F', '--field-separator', '-v', '--assign', '-e', '--source']),
   grep: new Set(['-e', '--regexp']),
   egrep: new Set(['-e', '--regexp']),
   fgrep: new Set(['-e', '--regexp']),
@@ -42,11 +49,11 @@ const GREP_MATCHER_FLAGS: ReadonlySet<string> = new Set([
 const GREP_SHORT_MATCHER_CLUSTER_RE = /^-[a-zA-DH-OQ-Z]*[EGPF][a-zA-Z]*$/;
 
 const EMPTY_INDEX_SET: ReadonlySet<number> = new Set();
-const WSL_PATTERN_FLAG_SET: ReadonlySet<string> = new Set(['-e', '--regexp', '--expression']);
-const PATTERN_FLAG_TOOL_SET: ReadonlySet<string> = new Set(['rg', 'grep', 'egrep', 'fgrep', 'sed']);
+const WSL_PATTERN_FLAG_SET: ReadonlySet<string> = new Set(['-e', '--regexp', '--expression', '--source']);
+const PATTERN_FLAG_TOOL_SET: ReadonlySet<string> = new Set(['rg', 'grep', 'egrep', 'fgrep', 'sed', 'awk', 'gawk']);
 
 function hasAttachedPatternOrFileFlag(arg: string, isPatternFlagTool: boolean): boolean {
-  if (isPatternFlagTool && ((arg.startsWith('-e') && arg.length > 2 && !arg.startsWith('--')) || arg.startsWith('--regexp=') || arg.startsWith('--expression='))) return true;
+  if (isPatternFlagTool && ((arg.startsWith('-e') && arg.length > 2 && !arg.startsWith('--')) || arg.startsWith('--regexp=') || arg.startsWith('--expression=') || arg.startsWith('--source='))) return true;
   return (arg.startsWith('-f') && arg.length > 2 && !arg.startsWith('--')) || arg.startsWith('--file=') || arg.startsWith('--from-file=');
 }
 
@@ -96,24 +103,6 @@ function hasOddTrailingBackslashes(pattern: string): boolean {
   let slashes = 0;
   for (let i = pattern.length - 2; i >= 0 && pattern[i] === '\\'; i--) slashes += 1;
   return slashes % 2 === 1;
-}
-
-export function collectArgJsonValueIndices(cmd: string, args: readonly string[]): ReadonlySet<number> {
-  const base = path.basename(cmd).toLowerCase().replace(/\.exe$/, '');
-  if (base !== 'jq' && base !== 'yq') return EMPTY_INDEX_SET;
-  let out: Set<number> | null = null;
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === undefined || a === '--') break;
-    if (a === '--argjson' && i + 2 < args.length) {
-      out ??= new Set();
-      out.add(i + 2);
-      i += 2;
-    } else if (a === '--arg' || a === '--slurpfile' || a === '--rawfile') {
-      i += 2;
-    }
-  }
-  return out ?? EMPTY_INDEX_SET;
 }
 
 interface SearchMatcherFlags {
@@ -225,16 +214,9 @@ function escapeWslRegexLineEndings(localCmd: string, localArgs: string[], patter
   return resolvedCmd;
 }
 
-const POSIX_INLINE_SHELLS = new Set(['sh', 'bash', 'zsh', 'ash', 'dash']);
 const ATTACHED_REDIR_RE = /^([0-9]?>>?|[0-9]?<)(.+)$/;
 const DECIMAL_VER_TARGET_RE = /^\d+\.\d+(?:\.\d+)*(?:-[A-Za-z0-9.]+)?$/;
 const FD_REDIR_TARGET_RE = /^&(?:\d+|-)$/;
-
-export function findWslShellInlineScriptIndex(cmdName: string, cmdArgs: readonly string[]): number {
-  const base = path.basename(cmdName).toLowerCase().replace(/\.exe$/, '');
-  if (!POSIX_INLINE_SHELLS.has(base)) return -1;
-  return findPosixShellCAndBody(cmdArgs).bodyIdx;
-}
 
 export function normalizeWslCommandArgs(cmd: string, args: string[]): { cmd: string; args: string[] } {
   const wslCmd = convertToWslPath(cmd);
@@ -242,11 +224,12 @@ export function normalizeWslCommandArgs(cmd: string, args: string[]): { cmd: str
   const baseNoExe = baseCmd.endsWith('.exe') ? baseCmd.slice(0, -4) : baseCmd;
   const patternExprIdx = findPatternExprIndex(wslCmd, args);
   const exempt = collectWslPathExemptIndices(wslCmd, args, patternExprIdx);
+  const searchLiteralExempt = collectSearchLiteralQuoteExemptIndices(wslCmd, args);
   const argJsonValues = baseNoExe === 'jq' || baseNoExe === 'yq' ? collectArgJsonValueIndices(wslCmd, args) : null;
   const inlineScriptIdx = findWslShellInlineScriptIndex(baseNoExe, args);
 
   const wslArgs = args.map((a, idx) => {
-    if ((inlineScriptIdx !== -1 && idx === inlineScriptIdx) || argJsonValues?.has(idx) === true) return a;
+    if ((inlineScriptIdx !== -1 && idx === inlineScriptIdx) || argJsonValues?.has(idx) === true || searchLiteralExempt?.has(idx) === true) return a;
     let cleaned = a;
     if (
       (cleaned.startsWith('"') && hasBalancedWrappingQuotes(cleaned, '"')) ||
@@ -367,6 +350,39 @@ const WSL_WIN_DRIVE_RE = /[a-zA-Z]:[/\\]/;
 
 const WSL_EDGE_QUOTES_RE = /^['"]|['"]$/g;
 
+function rewriteWslShellEntrypoint(
+  wslCmdIn: string,
+  wslArgsIn: string[],
+  hasWslCmdSep: boolean,
+  wslCmdBase: string,
+  payload: ExecPayload,
+  tempScriptPath: string | null,
+): { cmd: string; args: string[] } {
+  if (wslCmdIn.includes(':') && WSL_WIN_DRIVE_RE.test(wslCmdIn)) {
+    return { cmd: convertToWslPath(wslCmdIn), args: wslArgsIn };
+  }
+  if (wslCmdBase === 'python' || wslCmdBase === 'python.exe') {
+    const pyCmd = hasWslCmdSep ? `${wslCmdIn.slice(0, wslCmdIn.length - wslCmdBase.length)}python3` : 'python3';
+    return { cmd: pyCmd, args: wslArgsIn };
+  }
+  if (!isPwsh(wslCmdBase) && !isCmd(wslCmdBase)) {
+    return { cmd: wslCmdIn, args: wslArgsIn };
+  }
+  if (tempScriptPath !== null && tempScriptPath.length > 0) {
+    const trailingScriptArgs = (payload.type === 'script' || payload.type === 'eval') && Array.isArray(payload.args)
+      ? payload.args.map(a => convertToWslPath(a)) : [];
+    return { cmd: 'bash', args: [convertToWslPath(tempScriptPath), ...trailingScriptArgs] };
+  }
+  const inlineIdx = findEmbeddedShellInlineIdx(wslCmdBase, wslArgsIn);
+  if (inlineIdx === -1) return { cmd: wslCmdIn, args: wslArgsIn };
+  const flagTok = wslArgsIn[inlineIdx] ?? '';
+  const colonIdx = flagTok.indexOf(':');
+  const inlinePart = colonIdx !== -1 ? flagTok.slice(colonIdx + 1) : '';
+  const restPart = wslArgsIn.slice(inlineIdx + 1).join(' ');
+  const script = inlinePart.length > 0 ? (restPart.length > 0 ? `${inlinePart} ${restPart}` : inlinePart) : restPart;
+  return script.length > 0 ? { cmd: 'bash', args: ['-c', script] } : { cmd: wslCmdIn, args: wslArgsIn };
+}
+
 export function wrapFinalWslCommand(
   cmd: string,
   args: string[],
@@ -398,28 +414,7 @@ export function wrapFinalWslCommand(
     const exempt = collectWslPathExemptIndices(wslCmdBaseNoExe, args);
     wslArgs = args.map((arg, idx) => (idx <= inlineScriptIdx || exempt.has(idx) || (!arg.includes(':') && !arg.includes('\\')) ? arg : convertToWslPath(arg)));
   }
-  if (wslCmd.includes(':') && WSL_WIN_DRIVE_RE.test(wslCmd)) {
-    wslCmd = convertToWslPath(wslCmd);
-  } else if (wslCmdBase === 'python' || wslCmdBase === 'python.exe') {
-    wslCmd = hasWslCmdSep ? `${wslCmd.slice(0, wslCmd.length - wslCmdBase.length)}python3` : 'python3';
-  } else if (isPwsh(wslCmdBase) || isCmd(wslCmdBase)) {
-    if (tempScriptPath !== null && tempScriptPath.length > 0) {
-      wslCmd = 'bash';
-      const trailingScriptArgs = (payload.type === 'script' || payload.type === 'eval') && Array.isArray(payload.args)
-        ? payload.args.map(a => convertToWslPath(a)) : [];
-      wslArgs = [convertToWslPath(tempScriptPath), ...trailingScriptArgs];
-    } else {
-      const inlineIdx = findEmbeddedShellInlineIdx(wslCmdBase, wslArgs);
-      if (inlineIdx !== -1) {
-        const flagTok = wslArgs[inlineIdx] ?? '';
-        const colonIdx = flagTok.indexOf(':');
-        const inlinePart = colonIdx !== -1 ? flagTok.slice(colonIdx + 1) : '';
-        const restPart = wslArgs.slice(inlineIdx + 1).join(' ');
-        const script = inlinePart.length > 0 ? (restPart.length > 0 ? `${inlinePart} ${restPart}` : inlinePart) : restPart;
-        if (script.length > 0) { wslCmd = 'bash'; wslArgs = ['-c', script]; }
-      }
-    }
-  }
+  ({ cmd: wslCmd, args: wslArgs } = rewriteWslShellEntrypoint(wslCmd, wslArgs, hasWslCmdSep, wslCmdBase, payload, tempScriptPath));
 
   const isTildeScript = payload.type === 'script' && tempScriptPath === null && payload.scriptPath.startsWith('~/');
   const finalArgs: string[] = isTildeSubdir
@@ -436,66 +431,4 @@ export function wrapFinalWslCommand(
   else if (effCmd.includes('=')) finalArgs.push('sh', '-c', 'exec "$@"', '_', effCmd, ...effArgs);
   else finalArgs.push(effCmd, ...effArgs);
   return { cmd: 'wsl.exe', args: finalArgs };
-}
-
-const PWSH_QUOTE_EXEMPT_BOUNDARY_FLAGS: ReadonlySet<string> = new Set([
-  '--', '-file', '-f', '-encodedcommand', '-ec', '-en',
-]);
-
-function findPwshInlineScriptStartIndex(cmd: string, args: readonly string[]): number {
-  if (!isPwsh(path.basename(cmd))) return -1;
-  for (let i = 0; i < args.length; i++) {
-    const low = (args[i] ?? '').toLowerCase();
-    const head = low.includes(':') ? low.slice(0, low.indexOf(':')) : low;
-    if (PWSH_QUOTE_EXEMPT_BOUNDARY_FLAGS.has(head)) return -1;
-    if (head === '-c' || head === '-command') return i + 1;
-  }
-  return -1;
-}
-
-function collectSearchLiteralQuoteExemptIndices(cmd: string, args: readonly string[]): Set<number> | null {
-  if (!SEARCH_BASENAMES.has(path.basename(cmd).toLowerCase())) return null;
-  let exempt: Set<number> | null = null;
-  let hasFixed = false;
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i] ?? '';
-    if (a === '--') break;
-    if (!a.startsWith('-')) continue;
-    if (a === '-F' || a === '--fixed-strings' || (!a.startsWith('--') && a.slice(1).includes('F'))) hasFixed = true;
-    if ((a === '-e' || a === '--regexp') && i + 1 < args.length) {
-      if (hasFixed || !/\s/.test((args[i + 1] ?? '').slice(1, -1))) (exempt ??= new Set()).add(i + 1);
-      i++;
-    }
-  }
-  const patIdx = findPatternExprIndex(cmd, args);
-  if (patIdx !== -1 && (hasFixed || !/\s/.test((args[patIdx] ?? '').slice(1, -1)))) (exempt ??= new Set()).add(patIdx);
-  return exempt;
-}
-
-export function stripRedundantArgQuotes(cmd: string, args: string[], payload?: ExecPayload): string[] {
-  if (!args.some((a) => a.length >= 2 && (a[0] === '"' || a[0] === "'"))) return args;
-  const exemptArgJson = collectArgJsonValueIndices(cmd, args);
-  const exemptSearchPattern = collectSearchLiteralQuoteExemptIndices(cmd, args);
-  const inlineScriptIdx = findWslShellInlineScriptIndex(cmd, args);
-  const pwshInlineStart = findPwshInlineScriptStartIndex(cmd, args);
-  let cleaned: string[] | null = null;
-  for (let idx = 0; idx < args.length; idx++) {
-    const arg = args[idx] ?? '';
-    let nextArg = arg;
-    if (!exemptArgJson.has(idx) && exemptSearchPattern?.has(idx) !== true && idx !== inlineScriptIdx && (pwshInlineStart === -1 || idx < pwshInlineStart) && arg.length >= 2) {
-      const q = arg[0];
-      if ((q === '"' || q === "'") && arg.indexOf(q, 1) === arg.length - 1) {
-        nextArg = arg.slice(1, -1);
-        if (cleaned === null) cleaned = args.slice(0, idx);
-      }
-    }
-    if (cleaned !== null) cleaned.push(nextArg);
-  }
-  if (cleaned !== null) {
-    recordAgentIssue('UNNECESSARY_QUOTES', 'Arguments wrapped in quotes were detected', payload ?? { args });
-    console.error(`\n   💡 AGENT HINT: Arguments wrapped in quotes were detected.`);
-    console.error(`   Because 'shell: false' is used, quotes are NOT needed for spaces. Auto-healing by stripping wrapping quotes...`);
-    return cleaned;
-  }
-  return args;
 }

@@ -55,10 +55,16 @@ function formatEnvSplitToken(tok: string): string {
   return !tok.includes("'") && !tok.includes('\\') ? `'${tok}'` : `"${tok.replace(/([\\"$])/g, '\\$1')}"`;
 }
 
+export class WslEnvSanitizerError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'WslEnvSanitizerError';
+  }
+}
+
 function sanitizeSplitArgValue(rawSplit: string, envPair: string, clearsEnv: boolean, depth: number): string {
   if (depth >= 7) {
-    console.error('❌ Security Block: Excessive nested env -S split-string recursion in WSL invocation.');
-    process.exit(1);
+    throw new WslEnvSanitizerError('Security Block: Excessive nested env -S split-string recursion in WSL invocation.');
   }
   const splitToks = tokenizeEnvSplitString(rawSplit);
   return sanitizeInnerWslEnvArgs(['env', ...splitToks], envPair, clearsEnv, depth + 1).slice(1).map(formatEnvSplitToken).join(' ');

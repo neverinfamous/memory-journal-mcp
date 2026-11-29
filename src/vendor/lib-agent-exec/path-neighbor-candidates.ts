@@ -27,24 +27,23 @@ const TEST_FILE_RE = /\.(?:test|spec)\.(?:ts|js|tsx|jsx|mjs|cjs)$/i;
 
 type ChildKindProbe = (name: string) => 'file' | 'dir' | null;
 
+function resolveDirEntryMap(dir: string, getEntries: () => readonly Dirent[] | null, cache?: PathProbeCache): Map<string, Dirent> | null {
+  if (cache !== undefined) return cachedDirentMap(dir, cache);
+  const entries = getEntries();
+  if (entries === null) return null;
+  const entryMap = new Map<string, Dirent>();
+  const isWin = process.platform === 'win32';
+  for (const entry of entries) {
+    entryMap.set(isWin ? entry.name.toLowerCase() : entry.name, entry);
+  }
+  return entryMap;
+}
+
 function createDirProbe(dir: string, getEntries: () => readonly Dirent[] | null, cache?: PathProbeCache, _useSharedMap = false): ChildKindProbe {
   let entryMap: Map<string, Dirent> | null | undefined;
   return (name: string): 'file' | 'dir' | null => {
     if (entryMap === undefined) {
-      if (cache !== undefined) {
-        entryMap = cachedDirentMap(dir, cache);
-      } else {
-        const entries = getEntries();
-        if (entries === null) {
-          entryMap = null;
-        } else {
-          entryMap = new Map();
-          const isWin = process.platform === 'win32';
-          for (const entry of entries) {
-            entryMap.set(isWin ? entry.name.toLowerCase() : entry.name, entry);
-          }
-        }
-      }
+      entryMap = resolveDirEntryMap(dir, getEntries, cache);
     }
     if (entryMap === null) return statPathKind(path.join(dir, name), cache);
     const lookupKey = process.platform === 'win32' ? name.toLowerCase() : name;

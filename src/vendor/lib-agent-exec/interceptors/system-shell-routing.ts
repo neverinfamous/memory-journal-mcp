@@ -194,7 +194,9 @@ function classifyShellPayload(payload: ExecPayload): ShellPayloadClassification 
       : { isShell: false };
   }
   if (payload.type === 'script' && typeof payload.scriptPath === 'string') {
-    if (payload.interpreter) return { isShell: SHELL_INTERPRETER_SET.has(normalizeInterpreterBase(payload.interpreter)) };
+    if (payload.interpreter !== undefined && payload.interpreter !== null) {
+      return { isShell: SHELL_INTERPRETER_SET.has(normalizeInterpreterBase(payload.interpreter)) };
+    }
     return { isShell: SHELL_SCRIPT_EXT_SET.has(path.extname(payload.scriptPath).toLowerCase()) };
   }
   return { isShell: false };
@@ -278,7 +280,7 @@ function switchShellToolTarget(payload: ExecPayload, scriptContent: string, clas
   const detected = classification.precomputedDetectedAlias !== undefined ? classification.precomputedDetectedAlias : detectShellToolAlias(scriptContent);
   if (detected === undefined) return;
   payload.target = 'wsl2';
-  if (!payload.interpreter || WINDOWS_INTERPRETER_SET.has(normalizeInterpreterBase(payload.interpreter))) {
+  if (payload.interpreter === undefined || payload.interpreter.length === 0 || WINDOWS_INTERPRETER_SET.has(normalizeInterpreterBase(payload.interpreter))) {
     payload.interpreter = 'bash';
   }
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Shell command/script using '${detected}' detected. Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`);

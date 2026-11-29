@@ -322,8 +322,13 @@ export function inspectCombinedShortFlag(
   };
 }
 
-function isAttachedPatternOrFileFlag(arg: string, includePattern: boolean): boolean {
-  if (includePattern && ((arg.startsWith('-e') && arg.length > 2 && !arg.startsWith('--')) || arg.startsWith('--regexp=') || arg.startsWith('--expression='))) {
+function isAttachedPatternOrFileFlag(arg: string, includePattern: boolean, base = ''): boolean {
+  if (includePattern && (
+    (arg.startsWith('-e') && arg.length > 2 && !arg.startsWith('--'))
+    || arg.startsWith('--regexp=')
+    || arg.startsWith('--expression=')
+    || ((base === 'awk' || base === 'gawk') && arg.startsWith('--source='))
+  )) {
     return true;
   }
   return (arg.startsWith('-f') && arg.length > 2 && !arg.startsWith('--')) || arg.startsWith('--file=') || arg.startsWith('--from-file=');
@@ -387,15 +392,16 @@ export function findPatternExprIndex(cmd: string, args: readonly string[]): numb
   if (!toolFlags) return -1;
 
   // When pattern/script is supplied via flag or inline operand, remaining positionals are paths.
-  const isPatternFlagTool = base === 'rg' || base === 'grep' || base === 'egrep' || base === 'fgrep' || base === 'sed';
+  const isAwk = base === 'awk' || base === 'gawk';
+  const isPatternFlagTool = base === 'rg' || base === 'grep' || base === 'egrep' || base === 'fgrep' || base === 'sed' || isAwk;
   let patternSuppliedByFlag = false;
   let seenDoubleDash = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined) continue;
     if (!seenDoubleDash && a === '--') { seenDoubleDash = true; continue; }
-    if (!seenDoubleDash && isPatternFlagTool && PATTERN_FLAG_SET.has(a) && i + 1 < args.length) return i + 1;
-    if (!seenDoubleDash && isAttachedPatternOrFileFlag(a, isPatternFlagTool)) { patternSuppliedByFlag = true; continue; }
+    if (!seenDoubleDash && isPatternFlagTool && (PATTERN_FLAG_SET.has(a) || (isAwk && a === '--source')) && i + 1 < args.length) return i + 1;
+    if (!seenDoubleDash && isAttachedPatternOrFileFlag(a, isPatternFlagTool, base)) { patternSuppliedByFlag = true; continue; }
     if (!seenDoubleDash && (base === 'jq' || base === 'yq') && JQ_TWO_ARG_FLAGS.has(a)) { i += 2; continue; }
     const shortInfo = !seenDoubleDash ? inspectCombinedShortFlag(base, a, toolFlags) : null;
     if (shortInfo !== null) {

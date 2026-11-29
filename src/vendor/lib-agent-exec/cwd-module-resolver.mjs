@@ -10,8 +10,12 @@ function isSafeLocalInlineCwd(dir) {
   if (!path.isAbsolute(dir)) return false;
   const checkPart = /^[a-zA-Z]:[/\\]/.test(dir) ? dir.slice(2) : dir;
   if (checkPart.includes(':')) return false;
-  const st = fs.lstatSync(dir, { throwIfNoEntry: false });
-  return st !== undefined && !st.isSymbolicLink() && st.isDirectory();
+  try {
+    const st = fs.lstatSync(dir, { throwIfNoEntry: false });
+    return st !== undefined && !st.isSymbolicLink() && st.isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 function buildTmpPrefixes() {

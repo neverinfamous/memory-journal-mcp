@@ -11,6 +11,13 @@ const INLINE_WIN_MNT_RE = /^\/?mnt\/[a-zA-Z](?:\/|$)/i;
 const INLINE_NON_HOST_MNT_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/;
 
 const JS_INLINE_FLAG_SET: ReadonlySet<string> = new Set(['-e', '-p', '--eval', '--print']);
+const INLINE_PRE_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '-r', '--require', '--import', '-C', '--conditions', '--env-file', '--env-file-if-exists',
+  '--input-type', '--tsconfig', '--tsconfig-override', '--loader', '-L', '--title', '--cwd',
+  '--disable-warning', '--dns-result-order', '--max-old-space-size', '--max-http-header-size',
+  '--diagnostic-dir', '--icu-data-dir', '--report-directory', '--report-filename', '--report-signal',
+  '--port', '-W', '-X', '--check-hash-based-pycs', '-Q', '-m',
+]);
 
 function hasJsShortInlineCluster(arg: string): boolean {
   return arg.length > 1 && arg.startsWith('-') && !arg.startsWith('--') && (arg.includes('e') || arg.includes('p'));
@@ -27,15 +34,26 @@ export function rewriteInlineInterpreterScripts(ctx: ExecutionContext, isCommand
   const isPython = interpreterName === 'python' || interpreterName === 'python3';
   let hasInlineFlag = false;
   let hasExternalScratchScript = false;
-  for (const arg of ctx.args) {
-    if (!hasInlineFlag) {
-      if (isPython) {
-        if (hasPyInlineFlag(arg)) hasInlineFlag = true;
-      } else if (JS_INLINE_FLAG_SET.has(arg) || arg.startsWith('--eval=') || arg.startsWith('--print=') || hasJsShortInlineCluster(arg)) {
-        hasInlineFlag = true;
-      }
-    }
+  let stopInlineFlagScan = false;
+  for (let i = 0; i < ctx.args.length; i++) {
+    const arg = ctx.args[i];
+    if (arg === undefined) continue;
     if (!hasExternalScratchScript && GEMINI_SCRATCH_RE.test(arg)) hasExternalScratchScript = true;
+    if (!stopInlineFlagScan && !hasInlineFlag) {
+      if (arg === '--') { stopInlineFlagScan = true; continue; }
+      const matchedInline = isPython
+        ? hasPyInlineFlag(arg)
+        : (JS_INLINE_FLAG_SET.has(arg) || arg.startsWith('--eval=') || arg.startsWith('--print=') || hasJsShortInlineCluster(arg));
+      if (matchedInline) { hasInlineFlag = true; continue; }
+      if (!arg.includes('=') && INLINE_PRE_VALUE_FLAGS.has(arg)) {
+        if (i + 1 < ctx.args.length && !hasExternalScratchScript && GEMINI_SCRATCH_RE.test(ctx.args[i + 1] ?? '')) {
+          hasExternalScratchScript = true;
+        }
+        i++;
+        continue;
+      }
+      if (!arg.startsWith('-')) stopInlineFlagScan = true;
+    }
     if (hasInlineFlag && hasExternalScratchScript) break;
   }
   if (!hasInlineFlag && !hasExternalScratchScript) return;

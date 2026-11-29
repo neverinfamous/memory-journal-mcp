@@ -7,16 +7,19 @@ import { decodePayloadBuffer } from './utils.js';
 import { readBoundedNoFollowBuffer, hasUnsafeWin32PathSyntax } from './path-safety.js';
 import { getAgentExecReadmeUrl } from './interceptors/utils.js';
 import {
+  getMaxPayloadBytes,
   hasTopLevelCliFlag,
+  healDiskFileFallback,
   loadWorkspacePlugins,
   mergeFinalEnvironment,
   normalizeTopLevelVersionArg,
   parseTimeoutOverride,
+  printVersionAndExit,
   resolveAndValidateCwd,
   splitRawCommandInvocation,
+  unwrapQuotedJsonInput,
 } from './cli-loader.js';
 
-const DEFAULT_MAX_PAYLOAD_SIZE = 10 * 1024 * 1024;
 let payloadPath = '';
 let hasExplicitPayloadFlag = false;
 let interceptorsPaths: string[] = [];
@@ -39,33 +42,14 @@ function fatalError(msg: string, details?: string[]): never {
   process.exit(1);
 }
 
-function getMaxPayloadSize(): number {
-  const raw = process.env['AGENT_EXEC_MAX_PAYLOAD_SIZE']?.trim() ?? '';
-  if (/^[1-9]\d*$/.test(raw)) {
-    const envSize = Number(raw);
-    if (Number.isSafeInteger(envSize) && envSize > 0) return envSize;
-  }
-  return DEFAULT_MAX_PAYLOAD_SIZE;
-}
-
-function unwrapQuotedJsonInput(rawArg: string): string {
-  const cleaned = rawArg.trim();
-  if ((cleaned.startsWith("'") && cleaned.endsWith("'") && cleaned.length >= 2) ||
-      (cleaned.startsWith('"') && cleaned.endsWith('"') && cleaned.length >= 2)) {
-    const inner = cleaned.slice(1, -1).trim();
-    if (inner.startsWith('{') || inner.startsWith('```')) return inner;
-  }
-  return cleaned;
-}
-
 interface ReadPayloadResult {
   content: string;
   isFileOnDisk: boolean;
-  preParsed?: Record<string, unknown>;
+  preParsed?: unknown;
 }
 
 function readPayloadInput(rawArg: string): ReadPayloadResult {
-  const maxPayloadSize = getMaxPayloadSize();
+  const maxPayloadSize = getMaxPayloadBytes();
   const unwrapped = unwrapQuotedJsonInput(rawArg);
   if (unwrapped.startsWith('base64:')) {
     const rawB64 = unwrapped.slice(7);
@@ -163,8 +147,7 @@ try {
 
   if (typeof values['version'] === 'string' || values['version'] === true) {
     if (values['version'] === true) {
-      console.log(isJson ? JSON.stringify({ version: '1.0.0' }) : '1.0.0');
-      process.exit(0);
+      printVersionAndExit(isJson, import.meta.url);
     }
   }
   if (values['help'] === true) {
@@ -203,30 +186,32 @@ try {
   showUsageError(err instanceof Error ? err.message : String(err), isJson);
 }
 
+async function parseOrHealRawPayload(payloadStr: string, isFile: boolean, absPayloadForExt: string): Promise<unknown> {
+  try {
+    return JSON.parse(payloadStr);
+  } catch (parseErr) {
+    const ext = isFile ? path.extname(absPayloadForExt).toLowerCase() : '';
+    const diskFallback = isFile && !hasExplicitPayloadFlag
+      ? healDiskFileFallback(payloadPath, absPayloadForExt, ext, positionals, isJson, fatalError)
+      : undefined;
+    if (diskFallback !== undefined) return diskFallback;
+    if (isFile && ext === '.json') throw parseErr;
+    const { tryHealJsonPayload } = await import('./command-utils.js');
+    const healed: unknown = tryHealJsonPayload(payloadStr);
+    if (healed !== null && healed !== undefined) {
+      console.error(`\n   💡 AGENT HINT: Malformed JSON payload detected.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-healed malformed JSON payload string... (Frictionless Recovery)\x1b[0m`);
+      return healed;
+    }
+    throw parseErr;
+  }
+}
+
 try {
   const { content: payloadStr, isFileOnDisk: isFile, preParsed } = readPayloadInput(payloadPath);
   const absPayloadForExt = isFile ? path.resolve(payloadPath) : '';
-  let rawPayload: unknown;
-  if (preParsed !== undefined) {
-    rawPayload = preParsed;
-  } else {
-    try {
-      rawPayload = JSON.parse(payloadStr);
-    } catch (parseErr) {
-      const ext = isFile ? path.extname(absPayloadForExt).toLowerCase() : '';
-      let healed: unknown = null;
-      if (!isFile || ext !== '.json') {
-        const { tryHealJsonPayload } = await import('./command-utils.js');
-        healed = tryHealJsonPayload(payloadStr);
-      }
-      if (healed !== null && healed !== undefined) {
-        console.error(`\n   💡 AGENT HINT: Malformed JSON payload detected.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-healed malformed JSON payload string... (Frictionless Recovery)\x1b[0m`);
-        rawPayload = healed;
-      } else {
-        throw parseErr;
-      }
-    }
-  }
+  const rawPayload: unknown = preParsed !== undefined
+    ? preParsed
+    : await parseOrHealRawPayload(payloadStr, isFile, absPayloadForExt);
   const [{ PayloadSchema, normalizeTarget }, { buildCommand }, { executeCommand }] = await Promise.all([
     import('./schema.js'),
     import('./command-builder.js'),

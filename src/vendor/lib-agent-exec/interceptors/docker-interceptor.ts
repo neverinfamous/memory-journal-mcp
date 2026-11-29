@@ -381,17 +381,33 @@ const KUBECTL_LOGS_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '--tail', '--since', '--since-time', '--limit-bytes', '--max-log-requests', '--pod-running-timeout',
 ]);
 
+function classifyContainerLogsShortCluster(arg: string, valueFlags: ReadonlySet<string>): 'follow' | 'consumesNext' | 'none' {
+  for (let j = 1; j < arg.length; j++) {
+    const ch = arg[j] ?? '';
+    if (ch === 'f') return 'follow';
+    if (valueFlags.has(`-${ch}`)) {
+      return j === arg.length - 1 ? 'consumesNext' : 'none';
+    }
+  }
+  return 'none';
+}
+
 function hasContainerLogsFollowFlag(args: readonly string[], valueFlags: ReadonlySet<string>): boolean {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
     if (valueFlags.has(a)) { i++; continue; }
     if (a === '-f' || a === '--follow') return true;
-    if (a.startsWith('--follow=')) {
-      const v = a.slice('--follow='.length).toLowerCase();
-      return v !== 'false' && v !== '0' && v !== 'no' && v !== 'off';
+    if (a.startsWith('--follow=') || a.startsWith('-f=')) {
+      const v = a.slice(a.indexOf('=') + 1).toLowerCase();
+      if (v !== 'false' && v !== '0' && v !== 'no' && v !== 'off') return true;
+      continue;
     }
-    if (!a.startsWith('--') && a.startsWith('-') && a.slice(1).includes('f')) return true;
+    if (!a.startsWith('--') && a.startsWith('-')) {
+      const res = classifyContainerLogsShortCluster(a, valueFlags);
+      if (res === 'follow') return true;
+      if (res === 'consumesNext') i++;
+    }
   }
   return false;
 }

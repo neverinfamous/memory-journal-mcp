@@ -1,7 +1,7 @@
 // @ts-nocheck
 import fs from 'node:fs';
 import path from 'node:path';
-import { convertToWindowsPath } from '../command-utils.js';
+import { convertToWindowsPath, convertToWslPath } from '../command-utils.js';
 import { lookupCachedPackageScript } from '../command-env-utils.js';
 import { type ExecutionContext } from './types.js';
 import { scanPkgPositionals } from './utils.js';
@@ -20,15 +20,19 @@ const INTERACTIVE_STRIP_SUBCMDS = new Set([
 const STOP_STRIP_TOKENS = new Set(['--', 'exec', 'dlx', 'x', 'run']);
 
 function resolveTargetProjectDir(baseDir: string, nextDir: string): string {
-  if (nextDir === '~' || nextDir.startsWith('~/') || nextDir.startsWith('/')) return nextDir;
-  if (baseDir === '~' || baseDir.startsWith('~/')) return path.posix.join(baseDir, nextDir);
-  if (baseDir.startsWith('/')) return path.posix.resolve(baseDir, nextDir);
-  return path.resolve(baseDir, nextDir);
+  const normalizedNext = baseDir.startsWith('/') && path.win32.isAbsolute(nextDir)
+    ? convertToWslPath(nextDir)
+    : nextDir;
+  if (normalizedNext === '~' || normalizedNext.startsWith('~/') || normalizedNext.startsWith('/')) return normalizedNext;
+  if (baseDir === '~' || baseDir.startsWith('~/')) return path.posix.join(baseDir, normalizedNext);
+  if (baseDir.startsWith('/')) return path.posix.resolve(baseDir, normalizedNext);
+  return path.resolve(baseDir, normalizedNext);
 }
 
 export const pmExecRewrittenToBunPayloads = new WeakSet<object>();
 
 export function resolvePackageProjectDir(args: readonly string[], defaultDir: string): string {
+  let resolvedDir = defaultDir;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
@@ -36,18 +40,20 @@ export function resolvePackageProjectDir(args: readonly string[], defaultDir: st
     if (a.includes('=')) {
       const eqMatch = a.match(LOCKFILE_DIR_EQ_RE);
       if (eqMatch?.[1] !== undefined) {
-        return resolveTargetProjectDir(defaultDir, eqMatch[1]);
+        resolvedDir = resolveTargetProjectDir(resolvedDir, eqMatch[1]);
+        continue;
       }
     }
     if (a.startsWith('-C') && a.length > 2 && a[2] !== '=') {
-      return resolveTargetProjectDir(defaultDir, a.slice(2));
+      resolvedDir = resolveTargetProjectDir(resolvedDir, a.slice(2));
+      continue;
     }
     if (LOCKFILE_DIR_FLAGS.has(a) && i + 1 < args.length) {
       const nextVal = args[i + 1];
-      if (nextVal !== undefined && nextVal.length > 0) {
-        return resolveTargetProjectDir(defaultDir, nextVal);
-      }
       i++;
+      if (nextVal !== undefined && nextVal.length > 0) {
+        resolvedDir = resolveTargetProjectDir(resolvedDir, nextVal);
+      }
       continue;
     }
     if (NON_DIR_PKG_VALUE_FLAGS.has(a)) {
@@ -55,7 +61,7 @@ export function resolvePackageProjectDir(args: readonly string[], defaultDir: st
       continue;
     }
   }
-  return defaultDir;
+  return resolvedDir;
 }
 
 function translateToBunArgs(args: string[], subCmd: string | undefined, firstPosIdx: number, isNpm: boolean, isYarn: boolean): void {

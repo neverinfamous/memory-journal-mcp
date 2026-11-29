@@ -1,0 +1,106 @@
+// @ts-nocheck
+import { convertToWslPath } from './command-utils.js';
+import {
+  type ExecutionContext,
+  cloudCliInterceptor,
+  dockerInterceptor,
+  gitInterceptor,
+  packageManagerInterceptor,
+  replTuiInterceptor,
+  systemInterceptor,
+} from './interceptors/index.js';
+import { pmExecRewrittenToBunPayloads } from './interceptors/package-manager-js-rewrites.js';
+import { unwrapShellWrapperChain } from './interceptors/repl-tui-constants.js';
+import type { ExecPayload } from './schema.js';
+
+export const customInterceptors: Array<(ctx: ExecutionContext) => void> = [];
+
+const SHELL_RUNNER_SET = new Set(['pwsh', 'powershell', 'sh', 'bash', 'cmd', 'wsl']);
+export const CMD_EXT_STRIP_RE = /\.(exe|cmd|bat|com|ps1)$/i;
+const OUTER_DIR_FLAG_RE = /(?:^|[\s=])-(?:[a-zA-Z0-9]*[CDR]|-(?:dir|cwd|prefix|chdir|chroot|[cC][dD])(?:=|\s|$))/;
+const INLINE_ENV_S_FLAG_RE = /^-[i0v]*S$/;
+const INLINE_PM_C_FLAG_RE = /^-[a-bd-oq-zA-Z]*c$/;
+
+function dispatchSingleCommandInterceptors(ctx: ExecutionContext, runSystem: boolean): void {
+  if (runSystem) systemInterceptor(ctx);
+  gitInterceptor(ctx);
+  dockerInterceptor(ctx);
+  packageManagerInterceptor(ctx);
+  cloudCliInterceptor(ctx);
+  replTuiInterceptor(ctx);
+}
+
+function runWrappedInnerInterceptors(ctx: ExecutionContext): void {
+  if (ctx.payload.type !== 'command') return;
+  const origBase = ctx.cmdBasename.replace(/^.*[/\\]/, '').toLowerCase();
+  const unwrapped = unwrapShellWrapperChain(origBase, ctx.args, pmExecRewrittenToBunPayloads.has(ctx.payload) ? true : 'exec-only');
+  if (unwrapped.cmdBasename === origBase || unwrapped.cmdBasename.length === 0) return;
+  const innerOffset = ctx.args.length - unwrapped.args.length;
+  const origInnerLen = unwrapped.args.length;
+  const isWslWrapper = origBase === 'wsl' || origBase === 'wsl.exe' || unwrapped.viaWsl;
+  const prevFlag = innerOffset >= 2 ? (ctx.args[innerOffset - 2] ?? '') : '';
+  const innerMatchesSlice = innerOffset >= 1
+    && (ctx.args[innerOffset - 1] ?? '').replace(/^.*[/\\]/, '').toLowerCase() === unwrapped.cmdBasename
+    && unwrapped.args.every((a, i) => ctx.args[innerOffset + i] === a)
+    && prevFlag !== '-c' && prevFlag !== '--call' && prevFlag !== '-S' && prevFlag !== '--split-string'
+    && !INLINE_ENV_S_FLAG_RE.test(prevFlag) && !INLINE_PM_C_FLAG_RE.test(prevFlag);
+  const shadowPayload: Extract<ExecPayload, { type: 'command' }> = {
+    ...ctx.payload, type: 'command', command: unwrapped.cmdBasename, args: [...unwrapped.args], ...(isWslWrapper ? { target: 'wsl2' } : {}),
+  };
+  const shadowCtx: ExecutionContext = {
+    cmdBasename: unwrapped.cmdBasename, args: shadowPayload.args ?? [], envOverrides: { ...ctx.envOverrides }, payload: shadowPayload, ...(ctx.cwd !== undefined ? { cwd: ctx.cwd } : {}),
+  };
+  dispatchSingleCommandInterceptors(shadowCtx, true);
+  const cmdChanged = shadowCtx.cmdBasename !== unwrapped.cmdBasename;
+  const cwdChanged = shadowPayload.cwd !== ctx.payload.cwd;
+  const hasOuterDirFlag = innerOffset >= 2 && ctx.args.slice(0, innerOffset - 1).some(a => OUTER_DIR_FLAG_RE.test(a));
+  const skipCwdSplice = cwdChanged && ((isWslWrapper && ctx.payload.target !== 'wsl2') || hasOuterDirFlag);
+  const canReplaceCmd = cmdChanged && innerMatchesSlice && !skipCwdSplice;
+  if (innerMatchesSlice && !skipCwdSplice && (!cmdChanged || canReplaceCmd)) {
+    const mapWslPath = isWslWrapper && process.platform === 'win32' && ctx.payload.target !== 'wsl2';
+    const splicedArgs = mapWslPath ? shadowCtx.args.map(a => (/^[a-zA-Z]:[/\\]/.test(a) && !unwrapped.args.includes(a) ? convertToWslPath(a) : a)) : shadowCtx.args;
+    const nextCmd = canReplaceCmd && mapWslPath && /^[a-zA-Z]:[/\\]/.test(shadowCtx.cmdBasename) ? convertToWslPath(shadowCtx.cmdBasename) : shadowCtx.cmdBasename;
+    if (canReplaceCmd) ctx.args.splice(innerOffset - 1, origInnerLen + 1, nextCmd, ...splicedArgs);
+    else ctx.args.splice(innerOffset, origInnerLen, ...splicedArgs);
+    ctx.payload.args = ctx.args;
+  }
+  if (!cmdChanged || canReplaceCmd || !innerMatchesSlice) {
+    Object.assign(ctx.envOverrides, shadowCtx.envOverrides);
+    if (!isWslWrapper && shadowPayload.target === 'wsl2') ctx.payload.target = 'wsl2';
+    if (innerMatchesSlice && !hasOuterDirFlag && cwdChanged && shadowPayload.cwd !== undefined && (!isWslWrapper || ctx.payload.target === 'wsl2')) ctx.payload.cwd = shadowPayload.cwd;
+    if (shadowPayload.timeoutMs !== undefined && ctx.payload.timeoutMs !== 0 && (ctx.payload.timeoutMs === undefined || shadowPayload.timeoutMs > ctx.payload.timeoutMs)) ctx.payload.timeoutMs = shadowPayload.timeoutMs;
+    if (shadowPayload.bypassInterceptors !== undefined) ctx.payload.bypassInterceptors = shadowPayload.bypassInterceptors;
+  }
+}
+
+function runBuiltInInterceptors(ctx: ExecutionContext, initialInterceptedBase: string): void {
+  const currentBase = ctx.cmdBasename.replace(CMD_EXT_STRIP_RE, '');
+  const hasTemplateOverride = ctx.payload.templateOverride !== undefined;
+  const isCmdRewrite = ctx.payload.type === 'command' && currentBase !== initialInterceptedBase && !SHELL_RUNNER_SET.has(currentBase);
+  dispatchSingleCommandInterceptors(ctx, hasTemplateOverride || isCmdRewrite);
+  runWrappedInnerInterceptors(ctx);
+}
+
+export function runCommandInterceptors(
+  ctx: ExecutionContext,
+  callerBypassed: boolean,
+  isNestedAgentExec: boolean,
+  initialInterceptedBase: string,
+): void {
+  if (!isNestedAgentExec && !callerBypassed) {
+    if (ctx.payload.templateOverride !== undefined && (ctx.payload.type === 'command' || ctx.payload.type === 'script')) {
+      const shadowPayload: ExecPayload = { ...ctx.payload, type: 'command', command: ctx.cmdBasename, args: [...ctx.args] };
+      const shadowCtx: ExecutionContext = { ...ctx, payload: shadowPayload };
+      runBuiltInInterceptors(shadowCtx, '');
+      ctx.cmdBasename = shadowCtx.cmdBasename;
+      ctx.args = shadowCtx.args;
+      ctx.payload.target = shadowPayload.target;
+      ctx.payload.cwd = shadowPayload.cwd;
+      if (shadowPayload.timeoutMs !== undefined && ctx.payload.timeoutMs !== 0 && (ctx.payload.timeoutMs === undefined || shadowPayload.timeoutMs > ctx.payload.timeoutMs)) ctx.payload.timeoutMs = shadowPayload.timeoutMs;
+      if (shadowPayload.bypassInterceptors !== undefined) ctx.payload.bypassInterceptors = shadowPayload.bypassInterceptors;
+    } else {
+      runBuiltInInterceptors(ctx, initialInterceptedBase);
+    }
+  }
+  for (const interceptor of customInterceptors) interceptor(ctx);
+}

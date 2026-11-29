@@ -90,6 +90,9 @@ function isGitGuardValueFlag(arg: string, booleanM: boolean, expectedCmd?: strin
   if (
     GIT_GUARD_VALUE_FLAGS.has(arg) ||
     (arg === '-t' && (expectedCmd === 'commit' || expectedCmd === 'tag')) ||
+    (expectedCmd === 'grep' && (arg === '-e' || arg === '-f')) ||
+    (expectedCmd === 'clean' && arg === '-e') ||
+    (expectedCmd === 'config' && arg === '-f') ||
     (expectedCmd === 'commit' && (
       arg === '-U' ||
       matchesLongFlagOrPrefix(arg, UNIFIED_FLAG_LIST, 5) ||
@@ -381,9 +384,18 @@ function analyzeMergeOrPullArgs(args: readonly string[], isPull: boolean, startI
     const arg = args[i];
     if (arg === undefined) continue;
     if (arg === '--') { ddIdx = i; break; }
+    if (arg === '-m' || arg === '--message' || arg === '-F' || arg === '--file') {
+      skipNoEdit = true;
+      i++;
+      continue;
+    }
+    if (arg === '-s' || arg === '--strategy' || arg === '-X' || arg === '--strategy-option') {
+      i++;
+      continue;
+    }
     if (
       arg === '--no-edit' || arg === '--abort' || arg === '--continue' || arg === '--quit' ||
-      arg === '-m' || arg.startsWith('-m') || arg === '--message' || arg.startsWith('--message=')
+      arg.startsWith('-m') || arg.startsWith('--message=')
     ) {
       skipNoEdit = true;
     }

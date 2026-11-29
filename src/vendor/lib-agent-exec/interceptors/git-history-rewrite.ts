@@ -421,13 +421,20 @@ export function rewriteGitInspection(
   };
   const prewarmKnownPaths = (candidates: readonly string[]): void => {
     const needRefProbe: string[] = [];
+    const safeExists = (targetPath: string): boolean => {
+      try {
+        return fs.existsSync(targetPath);
+      } catch {
+        return false;
+      }
+    };
     for (const argStr of candidates) {
       if (knownPathCache.has(argStr)) continue;
       if (HEAD_REV_SUFFIX_RE.test(argStr)) { knownPathCache.set(argStr, false); continue; }
       const p1 = path.resolve(targetCwd, argStr);
-      if (fs.existsSync(p1)) { knownPathCache.set(argStr, true); continue; }
+      if (safeExists(p1)) { knownPathCache.set(argStr, true); continue; }
       const p2 = path.resolve(cwd, argStr);
-      if (p2 !== p1 && fs.existsSync(p2)) { knownPathCache.set(argStr, true); continue; }
+      if (p2 !== p1 && safeExists(p2)) { knownPathCache.set(argStr, true); continue; }
       if (SEMVER_TAG_RE.test(argStr) || REMOTE_OR_REF_PREFIX_RE.test(argStr)) { knownPathCache.set(argStr, false); continue; }
       if (argStr.includes('/') || argStr.includes('\\') || argStr.includes('.')) {
         if (argStr.startsWith('-') || argStr.includes('\\')) knownPathCache.set(argStr, true);

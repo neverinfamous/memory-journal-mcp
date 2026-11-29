@@ -90,24 +90,24 @@ export function applyPackageManagerTimeouts(
   hostEffectiveDir?: string,
 ): void {
   if (isPackageResolution) {
-    emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Disabling stall interceptors and extending timeout for package installation/resolution command to prevent false positive aborts.`);
     ctx.payload.bypassInterceptors = true;
     if (shouldBumpTimeout(ctx.payload.timeoutMs, 300000)) ctx.payload.timeoutMs = 300000;
+    emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Disabling stall interceptors and extending timeout for package installation/resolution command to prevent false positive aborts.`);
     return;
   }
   const nonInlineArgs = stripInlineCodeArgs(cmdBasename, args);
   const { hasDet, hasBackup, hasPw, hasCovArg, hasBuildArg, hasQualArg } = scanPmTimeoutArgs(nonInlineArgs);
   if (hasDet) {
-    emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Disabling stall interceptors and extending timeout for deterministic workflow script to prevent false positive aborts.`);
     ctx.payload.bypassInterceptors = true;
     const detTimeout = ctx.payload.target === 'wsl2' ? 90000 : (hasBackup ? 1500000 : 240000);
     if (shouldBumpTimeout(ctx.payload.timeoutMs, detTimeout)) ctx.payload.timeoutMs = detTimeout;
+    emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Disabling stall interceptors and extending timeout for deterministic workflow script to prevent false positive aborts.`);
     return;
   }
   if ((targetScript !== undefined && targetScript.length > 0 && PLAYWRIGHT_E2E_RE.test(targetScript)) || hasPw) {
-    emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Disabling stall interceptors and extending timeout for Playwright/E2E test to prevent false positive aborts.`);
     ctx.payload.bypassInterceptors = true;
     if (shouldBumpTimeout(ctx.payload.timeoutMs, 600000)) ctx.payload.timeoutMs = 600000;
+    emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Disabling stall interceptors and extending timeout for Playwright/E2E test to prevent false positive aborts.`);
     return;
   }
   const subLower = subCmd?.toLowerCase() ?? '';
@@ -130,16 +130,15 @@ export function applyPackageManagerTimeouts(
     }
   }
   if (underlyingScript.length > 0 && PLAYWRIGHT_SCRIPT_RE.test(underlyingScript)) {
-    emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Disabling stall interceptors and extending timeout for Playwright/E2E test to prevent false positive aborts.`);
     ctx.payload.bypassInterceptors = true;
     if (shouldBumpTimeout(ctx.payload.timeoutMs, 600000)) ctx.payload.timeoutMs = 600000;
+    emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Disabling stall interceptors and extending timeout for Playwright/E2E test to prevent false positive aborts.`);
     return;
   }
   const isCoverage = Boolean((targetScript && COVERAGE_TARGET_RE.test(targetScript)) || hasCovArg || (underlyingScript && COVERAGE_SCRIPT_RE.test(underlyingScript)));
   const isBuildCommand = Boolean((targetScript && BUILD_TARGET_RE.test(targetScript)) || hasBuildArg || (underlyingScript && BUILD_SCRIPT_RE.test(underlyingScript)));
   if (!isLongRunningPmQuality(targetScript, hasQualArg, underlyingScript, isCoverage, isBuildCommand)) return;
 
-  emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Disabling stall interceptors and extending timeout for quality command to prevent false positive aborts.`);
   ctx.payload.bypassInterceptors = true;
   const combinedScript = targetScript ? `${targetScript} ${underlyingScript}` : underlyingScript;
   const effectiveDir = hostEffectiveDir ?? ctx.payload.cwd ?? ctx.cwd;
@@ -147,4 +146,5 @@ export function applyPackageManagerTimeouts(
     ? wslQualityTimeout(cmdBasename, nonInlineArgs, combinedScript, isCoverage, isBuildCommand, effectiveDir)
     : windowsQualityTimeout(cmdBasename, args, nonInlineArgs, combinedScript, isCoverage, isBuildCommand, effectiveDir);
   if (shouldBumpTimeout(ctx.payload.timeoutMs, targetTimeout)) ctx.payload.timeoutMs = targetTimeout;
+  emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Disabling stall interceptors and extending timeout for quality command to prevent false positive aborts.`);
 }

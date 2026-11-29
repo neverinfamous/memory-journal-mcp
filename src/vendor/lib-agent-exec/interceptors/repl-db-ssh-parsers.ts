@@ -1,0 +1,177 @@
+// @ts-nocheck
+import { isSshConsumingShortArg } from './repl-shell-quote-utils.js';
+
+export const REDIS_OPTION_WITH_ARG: ReadonlySet<string> = new Set([
+  '-h', '-p', '-s', '-a', '-u', '--user', '--pass', '-n', '-r', '-i', '-d',
+  '--sni', '--cacert', '--cacertdir', '--cert', '--key', '--ldb',
+  '--pattern', '--rdb', '--count', '--intrinsic-latency', '--tls-ciphers', '--tls-ciphersuites',
+]);
+
+export const SSH_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '-B', '-b', '-c', '-D', '-E', '-e', '-F', '-I', '-i', '-J', '-L', '-l', '-m',
+  '-O', '-o', '-p', '-P', '-Q', '-R', '-S', '-W', '-w',
+]);
+
+export const DB_CLIENT_BASE_NAMES: ReadonlySet<string> = new Set([
+  'mysql', 'psql', 'sqlite3', 'sqlite', 'redis-cli', 'mongo', 'mongosh',
+]);
+
+export const SQLITE_VALUE_FLAGS = new Set([
+  '-separator', '-nullvalue', '-newline', '-init', '-cmd', '-vfs', '-mmap', '-maxsize', '-nonce',
+]);
+export const SQLITE_TWO_ARG_FLAGS = new Set(['-lookaside', '-pagecache']);
+
+function matchesFlagOrPrefix(arg: string, exactFlags: readonly string[], allowShortPrefix = false): boolean {
+  for (const flag of exactFlags) {
+    if (arg === flag || arg.startsWith(`${flag}=`)) return true;
+    if (allowShortPrefix && flag.length === 2 && flag.startsWith('-') && !flag.startsWith('--') && arg.startsWith(flag) && arg.length > 2) return true;
+  }
+  return false;
+}
+
+function countSqlitePositionals(args: readonly string[]): number {
+  let count = 0;
+  let seenDoubleDash = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined) continue;
+    if (!seenDoubleDash && a === '--') { seenDoubleDash = true; continue; }
+    if (!seenDoubleDash && a.startsWith('-')) {
+      const norm = a.startsWith('--') ? a.slice(1) : a;
+      if (!a.includes('=')) {
+        if (SQLITE_TWO_ARG_FLAGS.has(norm)) i += 2;
+        else if (SQLITE_VALUE_FLAGS.has(norm)) i += 1;
+      }
+      continue;
+    }
+    count++;
+  }
+  return count;
+}
+
+const SQLITE_BATCH_FLAGS = ['-cmd', '--cmd', '-batch', '--batch'] as const;
+const PSQL_NONINT_FLAGS = ['-c', '--command', '-f', '--file'] as const;
+const MYSQL_NONINT_FLAGS = ['-e', '--execute'] as const;
+const MONGO_NONINT_FLAGS = ['--eval', '-f', '--file'] as const;
+const REDIS_EVAL_FLAGS = ['--eval'] as const;
+
+export const PSQL_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '-d', '--dbname', '-h', '--host', '-p', '--port', '-U', '--username',
+  '-v', '--variable', '--set', '-o', '--output', '-F', '--field-separator',
+  '-R', '--record-separator', '-L', '--log-file', '-T', '--table-attr', '-P', '--pset',
+]);
+export const MYSQL_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '-h', '--host', '-P', '--port', '-u', '--user', '-p', '--password',
+  '-D', '--database', '-S', '--socket', '--protocol', '--defaults-file',
+  '--defaults-extra-file', '--default-character-set', '--ssl-ca', '--ssl-cert', '--ssl-key',
+]);
+
+const MYSQL_SHORT_VAL_CHARS = 'hPuDSe';
+const PSQL_SHORT_VAL_CHARS = 'dhpUvoFRLTPcf';
+
+export function isDbPasswordPromptShortCluster(arg: string, mode: 'mysql' | 'psql'): boolean {
+  if (!arg.startsWith('-') || arg.startsWith('--') || arg.length < 2) return false;
+  if (mode === 'mysql') {
+    for (let i = 1; i < arg.length; i++) {
+      const ch = arg[i] ?? '';
+      if (ch === 'p') return i === arg.length - 1;
+      if (MYSQL_SHORT_VAL_CHARS.includes(ch)) return false;
+    }
+    return false;
+  }
+  for (let i = 1; i < arg.length; i++) {
+    const ch = arg[i] ?? '';
+    if (ch === 'W') return true;
+    if (PSQL_SHORT_VAL_CHARS.includes(ch)) return false;
+  }
+  return false;
+}
+
+export function hasMongoInteractivePasswordPrompt(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined || arg === '--') break;
+    if (arg === '-p' || arg === '--password') {
+      const next = args[i + 1];
+      if (next === undefined || next === '--' || next.startsWith('-')) return true;
+      i++;
+      continue;
+    }
+    if (!arg.includes('=') && (arg === '--eval' || arg === '-f' || arg === '--file' || arg === '-u' || arg === '--username' || arg === '--authenticationDatabase' || arg === '--host' || arg === '--port')) {
+      i++;
+    }
+  }
+  return false;
+}
+
+export function hasMongoNonInteractiveExec(args: readonly string[], extraOkFlags: readonly string[] = []): boolean {
+  if (hasMongoInteractivePasswordPrompt(args)) return false;
+  let foundExec = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined || arg === '--') break;
+    if (arg === '--shell') return false;
+    if (matchesFlagOrPrefix(arg, MONGO_NONINT_FLAGS, false) || matchesFlagOrPrefix(arg, extraOkFlags, false)) {
+      foundExec = true;
+      if (!arg.includes('=') && (arg === '--eval' || arg === '-f' || arg === '--file')) i++;
+    }
+  }
+  return foundExec;
+}
+
+function hasDbExecFlagBeforeDoubleDash(
+  args: readonly string[],
+  execFlags: readonly string[],
+  valueFlags: ReadonlySet<string>,
+  promptMode: 'mysql' | 'psql' | null = null,
+): boolean {
+  let foundExec = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined || arg === '--') break;
+    if (promptMode === 'mysql' && (isDbPasswordPromptShortCluster(arg, 'mysql') || arg === '--password')) return false;
+    if (promptMode === 'psql' && (isDbPasswordPromptShortCluster(arg, 'psql') || arg === '--password')) return false;
+    if (!foundExec && matchesFlagOrPrefix(arg, execFlags, true)) foundExec = true;
+    if (arg.startsWith('-') && !arg.includes('=') && (valueFlags.has(arg) || (arg.length === 2 && valueFlags.has(arg)))) i++;
+  }
+  return foundExec;
+}
+
+export function isDbNonInteractive(cmd: string, args: readonly string[]): boolean {
+  const base = cmd.replace(/\.exe$/, '');
+  if (base === 'sqlite3' || base === 'sqlite') {
+    if (args.some(arg => matchesFlagOrPrefix(arg, SQLITE_BATCH_FLAGS, false))) return true;
+    return countSqlitePositionals(args) >= 2;
+  }
+  if (base === 'psql') return hasDbExecFlagBeforeDoubleDash(args, PSQL_NONINT_FLAGS, PSQL_VALUE_FLAGS, 'psql');
+  if (base === 'mysql') return hasDbExecFlagBeforeDoubleDash(args, MYSQL_NONINT_FLAGS, MYSQL_VALUE_FLAGS, 'mysql');
+  if (base === 'mongo' || base === 'mongosh') return hasMongoNonInteractiveExec(args);
+  if (base === 'redis-cli') {
+    if (args.some(arg => matchesFlagOrPrefix(arg, REDIS_EVAL_FLAGS, false))) return true;
+    const nonOptionArgs: string[] = [];
+    for (let i = 0; i < args.length; i++) {
+      const curr = args[i];
+      if (curr === undefined) continue;
+      if (curr === '--') { nonOptionArgs.push(...args.slice(i + 1)); break; }
+      if (curr.startsWith('-')) { if (!curr.includes('=') && REDIS_OPTION_WITH_ARG.has(curr) && i + 1 < args.length) i++; continue; }
+      nonOptionArgs.push(curr);
+    }
+    return nonOptionArgs.length > 0;
+  }
+  return false;
+}
+
+export function collectSshPositionals(args: readonly string[], cmdBase = ''): string[] {
+  const positionals: string[] = [];
+  const isSftp = cmdBase === 'sftp' || cmdBase === 'sftp.exe';
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined) continue;
+    // OpenSSH stops parsing ssh flags at the destination host so remote command flags like -f/-i/-n stay intact.
+    if (positionals.length > 0 && !isSftp) { positionals.push(...args.slice(i)); break; }
+    if (arg === '--') { positionals.push(...args.slice(i + 1)); break; }
+    if (arg.startsWith('-')) { if ((isSshConsumingShortArg(arg) || (isSftp && arg === '-s')) && i + 1 < args.length) i++; continue; }
+    positionals.push(arg);
+  }
+  return positionals;
+}

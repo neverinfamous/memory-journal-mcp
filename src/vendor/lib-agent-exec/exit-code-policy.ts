@@ -84,8 +84,8 @@ function splitUnquotedOperators(segment: string, op: '||' | '&&' | '|', isWindow
   return parts;
 }
 
-function stripUnquotedHashComments(rawScript: string, isWindowsShell = false): string {
-  if (!rawScript.includes('#')) return rawScript;
+function stripUnquotedHashComments(rawScript: string, isWindowsShell = false, skipHashComments = false): string {
+  if (skipHashComments || !rawScript.includes('#')) return rawScript;
   let out = '';
   let lastCopied = 0;
   let quote: '"' | "'" | null = null;
@@ -112,8 +112,8 @@ function stripUnquotedHashComments(rawScript: string, isWindowsShell = false): s
 
 const PRIOR_EARLY_EXIT_RE = /\b(?:set\s+(?:-[a-zA-Z]*[eu]|-o\s+(?:errexit|pipefail|nounset))|exit|return|throw)\b|\$ErrorActionPreference\s*=\s*['"]?Stop['"]?/i;
 
-function splitUnquotedStatements(rawScript: string, isWindowsShell = false): string[] {
-  const commentFree = stripUnquotedHashComments(rawScript, isWindowsShell);
+function splitUnquotedStatements(rawScript: string, isWindowsShell = false, skipHashComments = false): string[] {
+  const commentFree = stripUnquotedHashComments(rawScript, isWindowsShell, skipHashComments);
   const stmts: string[] = [];
   let quote: '"' | "'" | null = null;
   let escape = false;
@@ -150,8 +150,8 @@ function splitUnquotedStatements(rawScript: string, isWindowsShell = false): str
   return stmts;
 }
 
-function extractFinalShellSegment(rawScript: string, isWindowsShell = false, implicitStopOnError = false): string {
-  const stmts = splitUnquotedStatements(rawScript, isWindowsShell);
+function extractFinalShellSegment(rawScript: string, isWindowsShell = false, implicitStopOnError = false, skipHashComments = false): string {
+  const stmts = splitUnquotedStatements(rawScript, isWindowsShell, skipHashComments);
   if (stmts.length > 1) {
     const prior = stmts.slice(0, -1);
     if (prior.some(stmt => PRIOR_EARLY_EXIT_RE.test(stmt) || (implicitStopOnError && !BENIGN_AND_SETUP_RE.test(stmt.trim())))) {
@@ -264,6 +264,7 @@ function extractWrapperFinalTokens(cmd: string, args: readonly string[]): { tool
     return { tool: innerBase, args: inner.slice(1) };
   }
   const isWinShell = cmd === 'cmd' || cmd === 'cmd.exe' || WIN_PWSH_SHELLS.has(cmd);
+  const isCmdShell = cmd === 'cmd' || cmd === 'cmd.exe';
   let scriptText: string | null = null;
   if (POSIX_WRAPPER_SHELLS.has(cmd)) {
     scriptText = extractPosixShellScriptText(args);
@@ -275,7 +276,7 @@ function extractWrapperFinalTokens(cmd: string, args: readonly string[]): { tool
     scriptText = extractPwshScriptText(args);
   }
   if (scriptText === null) return null;
-  const tokens = splitUnquotedTokens(extractFinalShellSegment(scriptText, isWinShell, WIN_PWSH_SHELLS.has(cmd)), isWinShell);
+  const tokens = splitUnquotedTokens(extractFinalShellSegment(scriptText, isWinShell, WIN_PWSH_SHELLS.has(cmd), isCmdShell), isWinShell);
   const rawTool = tokens[0];
   return rawTool !== undefined ? { tool: commandBasename(rawTool), args: tokens.slice(1) } : null;
 }
@@ -299,8 +300,9 @@ function extractFinalTokensFromPayload(payload: ExecPayload): { tool: string; ar
     const baseInterp = payload.target === 'wsl2' && (rawBase === 'ps1' || rawBase === 'bat') ? 'bash' : rawBase;
     if (!SHELL_EVAL_INTERPRETERS.has(baseInterp)) return null;
     const isPwshEval = WIN_PWSH_SHELLS.has(baseInterp);
-    const isWinShell = baseInterp === 'cmd' || baseInterp === 'cmd.exe' || baseInterp === 'bat' || isPwshEval;
-    const tokens = splitUnquotedTokens(extractFinalShellSegment(payload.code, isWinShell, isPwshEval), isWinShell);
+    const isCmdShell = baseInterp === 'cmd' || baseInterp === 'cmd.exe' || baseInterp === 'bat';
+    const isWinShell = isCmdShell || isPwshEval;
+    const tokens = splitUnquotedTokens(extractFinalShellSegment(payload.code, isWinShell, isPwshEval, isCmdShell), isWinShell);
     if (tokens.length === 0) return null;
     const rawTool = tokens[0] ?? '';
     return { tool: commandBasename(rawTool), args: tokens.slice(1) };

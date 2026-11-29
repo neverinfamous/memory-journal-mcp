@@ -92,6 +92,10 @@ const SCRIPT_INTERPRETER_ALIASES: Readonly<Record<string, string>> = {
 const tempPayloadScripts = new Set<string>();
 let tempCleanupRegistered = false;
 
+export function untrackTempPayloadScript(filePath: string): void {
+  tempPayloadScripts.delete(filePath);
+}
+
 function trackTempPayloadScript(filePath: string): void {
   tempPayloadScripts.add(filePath);
   if (tempCleanupRegistered) return;

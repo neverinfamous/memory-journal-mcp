@@ -175,7 +175,12 @@ function coerceScalarString(value: unknown, fallback = ''): string {
   return fallback;
 }
 
-function stripMetadataAndWarnArgs(obj: Record<string, unknown>, keys: readonly string[]): boolean {
+function emitOrBufferHealingLog(msg: string, deferredLogs?: string[]): void {
+  if (deferredLogs !== undefined) deferredLogs.push(msg);
+  else console.error(msg);
+}
+
+function stripMetadataAndWarnArgs(obj: Record<string, unknown>, keys: readonly string[], deferredLogs?: string[]): boolean {
   let deleted = false;
   for (const k of keys) {
     if (METADATA_KEY_SET.has(k) && !KNOWN_PAYLOAD_KEYS.has(k)) {
@@ -188,7 +193,7 @@ function stripMetadataAndWarnArgs(obj: Record<string, unknown>, keys: readonly s
       item => item === null || item === undefined || typeof item === 'number' || typeof item === 'boolean'
     );
     if (hasInvalidItem) {
-      console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Sanitizing args array (filtering null/undefined and coercing primitives to strings)... (Frictionless Recovery)\x1b[0m`);
+      emitOrBufferHealingLog(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Sanitizing args array (filtering null/undefined and coercing primitives to strings)... (Frictionless Recovery)\x1b[0m`, deferredLogs);
     }
   }
   if (Object.hasOwn(obj, 'target') && typeof obj['target'] === 'string') {
@@ -198,7 +203,7 @@ function stripMetadataAndWarnArgs(obj: Record<string, unknown>, keys: readonly s
   return deleted;
 }
 
-function tryTranslateSearchPayload(obj: Record<string, unknown>, keys: readonly string[]): void {
+function tryTranslateSearchPayload(obj: Record<string, unknown>, keys: readonly string[], deferredLogs?: string[]): void {
   let hasSearchKey = false;
   let hasSearchCleanupKey = false;
   for (const k of keys) {
@@ -222,8 +227,8 @@ function tryTranslateSearchPayload(obj: Record<string, unknown>, keys: readonly 
     obj['command'] = 'rg';
     obj['target'] = 'wsl2';
     obj['args'] = rgArgs;
-    console.error(`\n   💡 AGENT HINT: Search parameters passed directly as JSON payload.`);
-    console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating search payload to ripgrep (rg) command... (Frictionless Recovery)\x1b[0m`);
+    emitOrBufferHealingLog(`\n   💡 AGENT HINT: Search parameters passed directly as JSON payload.`, deferredLogs);
+    emitOrBufferHealingLog(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating search payload to ripgrep (rg) command... (Frictionless Recovery)\x1b[0m`, deferredLogs);
   }
   if (hasSearchCleanupKey) {
     for (const k of keys) {
@@ -391,7 +396,7 @@ function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return typeof val === 'object' && val !== null && !Array.isArray(val);
 }
 
-export const PayloadSchema = z.preprocess((val) => {
+function preprocessPayloadInput(val: unknown, deferredLogs: string[]): unknown {
   if (!isPlainRecord(val)) return val;
   let allKnown = true; let hasInvalidArgs = false;
   let rawType: unknown; let rawTarget: unknown;
@@ -419,22 +424,36 @@ export const PayloadSchema = z.preprocess((val) => {
     (rawTarget === undefined || rawTarget === 'windows' || rawTarget === 'wsl2')
   ) {
     if (hasInvalidArgs) {
-      console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Sanitizing args array (filtering null/undefined and coercing primitives to strings)... (Frictionless Recovery)\x1b[0m`);
+      deferredLogs.push(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Sanitizing args array (filtering null/undefined and coercing primitives to strings)... (Frictionless Recovery)\x1b[0m`);
     }
     return val;
   }
   const obj: Record<string, unknown> = { ...val };
   const initialKeys = Object.keys(obj);
-  const strippedChanged = stripMetadataAndWarnArgs(obj, initialKeys);
+  const strippedChanged = stripMetadataAndWarnArgs(obj, initialKeys, deferredLogs);
   if (!allKnown) {
     const synonymsChanged = normalizeFieldSynonyms(obj);
-    if (initialKeys.some(k => SEARCH_KEY_CLEAN_SET.has(k))) tryTranslateSearchPayload(obj, strippedChanged || synonymsChanged ? Object.keys(obj) : initialKeys);
+    if (initialKeys.some(k => SEARCH_KEY_CLEAN_SET.has(k))) tryTranslateSearchPayload(obj, strippedChanged || synonymsChanged ? Object.keys(obj) : initialKeys, deferredLogs);
   }
   const rawObjType = obj['type'];
   if (typeof rawObjType === 'string') { if (!KNOWN_TYPES.has(rawObjType)) resolveExplicitTypeString(obj, rawObjType); } else inferMissingPayloadType(obj);
   finalizeTypedPayloadFields(obj);
   return obj;
-}, rawPayloadUnion);
+}
+
+export const PayloadSchema = z.preprocess(
+  (val) => {
+    const deferredLogs: string[] = [];
+    const normalized = preprocessPayloadInput(val, deferredLogs);
+    if (deferredLogs.length > 0 && rawPayloadUnion.safeParse(normalized).success) {
+      for (const line of deferredLogs) {
+        console.error(line);
+      }
+    }
+    return normalized;
+  },
+  rawPayloadUnion,
+);
 export type ExecPayload = z.infer<typeof rawPayloadUnion>;
 const NON_BLANK_CLI_STRING = safeString.refine(val => val.trim().length > 0, "value must not be empty");
 const NON_BLANK_CLI_PATH = safePathString.refine(val => val.trim().length > 0, "value must not be empty");

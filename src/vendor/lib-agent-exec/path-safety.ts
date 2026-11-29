@@ -63,9 +63,7 @@ export function readBoundedNoFollowBuffer(filePath: string, maxBytes: number): B
   }
   const lst = fs.lstatSync(filePath, { throwIfNoEntry: false });
   if (lst === undefined) {
-    const err = new Error(`ENOENT: no such file, lstat '${filePath}'`) as NodeJS.ErrnoException;
-    err.code = 'ENOENT';
-    throw err;
+    throw Object.assign(new Error(`ENOENT: no such file, lstat '${filePath}'`), { code: 'ENOENT' });
   }
   if (lst.isSymbolicLink() || !lst.isFile()) {
     throw new Error(`Refusing symlink or non-regular file: ${filePath}`);

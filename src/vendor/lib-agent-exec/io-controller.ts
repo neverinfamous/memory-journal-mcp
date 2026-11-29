@@ -40,7 +40,7 @@ export class IOController {
       : (this.pendingStdout || this._envelopeTail || this._stdoutTail);
     if (tailToParse.trim().length > 0) {
       const current = parseEnvelopeFromTail(tailToParse);
-      if (current) return current;
+      if (current !== null) return current;
     }
     
     return this._lastParsedEnvelope;
@@ -69,7 +69,7 @@ export class IOController {
 
     let parsedEnvelope = false;
     const result = extractEnvelope(tail);
-    if (result) {
+    if (result !== null) {
        let leadWs = 0;
        while (leadWs < this.pendingStdout.length && this.pendingStdout.charCodeAt(leadWs) <= 32) leadWs++;
        const idx = leadWs + result.start;
@@ -313,7 +313,7 @@ export class IOController {
       return true;
     }
     const maxTruncatedCombined = 100 * 1024 * 1024;
-    if (this.payload.truncateOutputLength !== undefined) {
+    if (this.payload.truncateOutputLength !== undefined && this.payload.truncateOutputLength > 0) {
       const limit = Math.max(DEFAULT_MAX_BUFFER, Math.min(this.payload.truncateOutputLength * 2, maxTruncatedCombined));
       const totalLen = this.streamManager.getBufferedLength(false) + this.pendingStdout.length + this.streamManager.getBufferedLength(true);
       if (totalLen > limit) { this.aborted = true; this.onMaxBuffer(`Output exceeded maxBuffer of ${limit} bytes.`); return false; }

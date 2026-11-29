@@ -51,7 +51,7 @@ function findAncestorRepoCommitScript(startDir: string): string | null {
   return null;
 }
 
-const COMMIT_MNT_PATH_RE = /^\/?mnt\/[a-zA-Z](?:\/|$)/i;
+const COMMIT_MNT_PATH_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
 
 function normalizeHostSearchDir(dir: string): string {
   return process.platform === 'win32' && COMMIT_MNT_PATH_RE.test(dir)
@@ -117,7 +117,12 @@ function resolveCommitScript(targetCwd: string, rawCwd: string, spawnCwd: string
         const siblingCommit = path.join(parentRoot, entry.name, '.agents', 'scripts', 'commit.ts');
         if (isRegularNonSymlinkFile(siblingCommit)) return siblingCommit;
       }
-    } catch { /* unreadable parent dir; ignore sibling scan */ }
+    } catch (err: unknown) {
+      const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+        console.error(`⚠️ Git commit sibling search warning (${parentRoot}): ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
   }
   return null;
 }
@@ -203,9 +208,11 @@ function applyCommitWrapper(
   if (ctx.payload.timeoutMs !== 0 && (ctx.payload.timeoutMs === undefined || ctx.payload.timeoutMs < minTimeout)) {
     ctx.payload.timeoutMs = minTimeout;
   }
-  const isWslTildeCwd = ctx.payload.target === 'wsl2' && (targetCwd === '~' || targetCwd.startsWith('~/'));
+  const isWslTarget = ctx.payload.target === 'wsl2';
+  const isWslTildeCwd = isWslTarget && (targetCwd === '~' || targetCwd.startsWith('~/'));
   if (!isWslTildeCwd && (explicitCwd !== undefined || !isSameResolvedPath(targetCwd, spawnCwd) || !isSameResolvedPath(targetCwd, process.cwd()))) {
-    ctx.args.push('--cwd', targetCwd);
+    const forwardedCwd = isWslTarget && path.win32.isAbsolute(targetCwd) ? convertToWslPath(targetCwd) : targetCwd;
+    ctx.args.push('--cwd', forwardedCwd);
   }
   if ('command' in ctx.payload) {
     ctx.payload.command = ctx.cmdBasename;

@@ -300,6 +300,7 @@ function tryAcquireReclaimMutex(reclaimDir: string, isPidAliveFn: (pid: number) 
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== undefined && code !== 'EEXIST') {
       console.error(`⚠️ Reclaim mutex error: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
     }
     pruneStaleReclaimDir(reclaimDir, isPidAliveFn);
     return false;
@@ -344,7 +345,15 @@ function sleepSyncBrief(ms: number): void {
   } catch { /* fallback no-op if Atomics unavailable */ }
 }
 
-function createOwnershipRelease(lockPath: string, token: string, isPidAliveFn: (pid: number) => boolean = isPidAlive): () => void {
+function unlinkOwnedLockIfMatched(lockPath: string, token: string): void {
+  const lockText = readSmallNoFollowFile(lockPath, 4096);
+  const record = lockText !== null ? parseLockRecord(lockText) : null;
+  if (record !== null && record.token === token && record.pid === process.pid) {
+    fs.unlinkSync(lockPath);
+  }
+}
+
+function createOwnershipRelease(lockPath: string, token: string, isPidAliveFn: (pid: number) => boolean = isPidAlive, isJson?: boolean): () => void {
   let released = false;
   return () => {
     if (released) return;
@@ -355,17 +364,24 @@ function createOwnershipRelease(lockPath: string, token: string, isPidAliveFn: (
       if (tryAcquireReclaimMutex(reclaimDir, isPidAliveFn)) { acquiredReclaim = true; break; }
       sleepSyncBrief(15);
     }
-    if (!acquiredReclaim) return;
+    if (!acquiredReclaim) {
+      if (isJson !== true) {
+        console.error(`⚠️ Validation lock release skipped: reclaim mutex busy for ${path.basename(lockPath)}.`);
+      }
+      return;
+    }
     try {
-      const lockText = readSmallNoFollowFile(lockPath, 4096);
-      const record = lockText !== null ? parseLockRecord(lockText) : null;
-      if (record !== null && record.token === token) fs.unlinkSync(lockPath);
+      unlinkOwnedLockIfMatched(lockPath, token);
     } catch (err: unknown) {
-      if (!isIgnorableLockFsError(err)) console.error(`⚠️ Lock ownership release error: ${err instanceof Error ? err.message : String(err)}`);
+      if (!isIgnorableLockFsError(err) && isJson !== true) {
+        console.error(`⚠️ Lock ownership release error: ${err instanceof Error ? err.message : String(err)}`);
+      }
     } finally {
       try { fs.rmdirSync(reclaimDir); }
       catch (err: unknown) {
-        if (!isIgnorableLockFsError(err)) console.error(`⚠️ Reclaim dir cleanup error: ${err instanceof Error ? err.message : String(err)}`);
+        if (!isIgnorableLockFsError(err) && isJson !== true) {
+          console.error(`⚠️ Reclaim dir cleanup error: ${err instanceof Error ? err.message : String(err)}`);
+        }
       }
     }
   };
@@ -424,7 +440,7 @@ export async function acquireValidationLock(options: AcquireValidationLockOption
     if (step === 'acquired') {
       return {
         done: true,
-        value: { lockPath, scopeKey, kind: options.classification.kind, release: createOwnershipRelease(lockPath, token, isPidAliveFn) },
+        value: { lockPath, scopeKey, kind: options.classification.kind, release: createOwnershipRelease(lockPath, token, isPidAliveFn, options.isJson) },
       };
     }
     if (step === 'fatal') return { done: true, value: null };

@@ -174,6 +174,7 @@ function healFindPrePrunePasses(ctx: ExecutionContext): boolean {
   let hasEmptyExecArg = false;
   let missingNameIdx = -1;
   let mutated = false;
+  const healingBanners: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined) continue;
@@ -196,7 +197,7 @@ function healFindPrePrunePasses(ctx: ExecutionContext): boolean {
       else if (typeVal !== undefined && !FIND_TYPE_SPEC_RE.test(typeVal)) {
         args[i] = '-name';
         mutated = true;
-        console.error(`\n   🛠️ AUTONOMOUS HEALING: 'find -type ${typeVal}' is invalid. Rewriting to '-name ${typeVal}'... (Frictionless Recovery)\x1b[0m`);
+        healingBanners.push(`\n   🛠️ AUTONOMOUS HEALING: 'find -type ${typeVal}' is invalid. Rewriting to '-name ${typeVal}'... (Frictionless Recovery)\x1b[0m`);
       }
       continue;
     }
@@ -208,17 +209,18 @@ function healFindPrePrunePasses(ctx: ExecutionContext): boolean {
     }
   }
   if (hasEmptyExecArg) {
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected empty argument in 'find -exec' (PowerShell {} scriptblock conversion). Rewriting to '{}'... (Frictionless Recovery)\x1b[0m`);
+    healingBanners.push(`\n   🛠️ AUTONOMOUS HEALING: Detected empty argument in 'find -exec' (PowerShell {} scriptblock conversion). Rewriting to '{}'... (Frictionless Recovery)\x1b[0m`);
   }
   if (missingNameIdx !== -1) {
     const pat = args[missingNameIdx];
     if (pat !== undefined) {
       args.splice(missingNameIdx, 1, '-name', pat);
       mutated = true;
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected wildcard pattern '${pat}' without -name flag. Auto-injecting '-name' flag... (Frictionless Recovery)\x1b[0m`);
+      healingBanners.push(`\n   🛠️ AUTONOMOUS HEALING: Detected wildcard pattern '${pat}' without -name flag. Auto-injecting '-name' flag... (Frictionless Recovery)\x1b[0m`);
     }
   }
   if (mutated) syncFindPayloadArgs(ctx);
+  for (const msg of healingBanners) console.error(msg);
   return hasPruneSkipFlag;
 }
 
@@ -294,6 +296,7 @@ function dispatchFindExecTarget(
   subArgs: string[],
   depth: number,
 ): number {
+  const effectiveCwd = ctx.payload.cwd ?? ctx.cwd;
   const subBase = execCmd.replace(/^.*[/\\]/, '').toLowerCase();
   const subCtx: ExecutionContext = {
     cmdBasename: subBase,
@@ -303,7 +306,7 @@ function dispatchFindExecTarget(
       type: 'command',
       command: execCmd,
       args: [...subArgs],
-      ...(ctx.cwd !== undefined ? { cwd: ctx.cwd } : {}),
+      ...(effectiveCwd !== undefined ? { cwd: effectiveCwd } : {}),
       ...(ctx.payload.target !== undefined ? { target: ctx.payload.target } : {}),
     },
     cwd: subCwd,
@@ -331,7 +334,7 @@ function dispatchFindExecTarget(
           type: 'command',
           command: targetBase,
           args: [...unwrapped.args],
-          ...(ctx.cwd !== undefined ? { cwd: ctx.cwd } : {}),
+          ...(effectiveCwd !== undefined ? { cwd: effectiveCwd } : {}),
           ...(ctx.payload.target !== undefined ? { target: ctx.payload.target } : {}),
         },
         cwd: subCwd,
@@ -359,6 +362,7 @@ const FIND_ONE_ARG_PREDICATES: ReadonlySet<string> = new Set([
 
 function guardFindActions(ctx: ExecutionContext, depth = 0): void {
   const { args } = ctx;
+  const effectiveCwd = ctx.payload.cwd ?? ctx.cwd;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined) continue;
@@ -374,7 +378,7 @@ function guardFindActions(ctx: ExecutionContext, depth = 0): void {
       const execCmd = args[i + 1];
       if (execCmd !== undefined && execCmd !== ';' && execCmd !== '\\;' && execCmd !== '+' && !execCmd.includes('{}')) {
         const subArgs = args.slice(i + 2, endIdx);
-        const subCwd = ctx.cwd ?? process.cwd();
+        const subCwd = effectiveCwd ?? process.cwd();
         endIdx += dispatchFindExecTarget(ctx, subCwd, i + 2, execCmd, subArgs, depth);
       }
       i = endIdx;
@@ -410,6 +414,7 @@ export function guardFindCommandsInShellBody(
   if (!hasPotentialFindAction(rawBody) && (!rawBody.includes('${') || !hasPotentialFindAction(normalizePosixParamExpansions(rawBody)))) return;
   const cleanBody = normalizePosixParamExpansions(stripFindCommentSpans(rawBody, spans));
   if (!hasPotentialFindAction(cleanBody)) return;
+  const effectiveCwd = ctx.payload.cwd ?? ctx.cwd;
   for (const seg of splitUnquotedShellSegments(cleanBody)) {
     if (!hasPotentialFindAction(seg)) continue;
     const rawToks = expandAttachedWrapperTokens(tokenizeShellSegment(seg));
@@ -427,10 +432,10 @@ export function guardFindCommandsInShellBody(
         type: 'command',
         command: 'find',
         args: findArgs,
-        ...(ctx.cwd !== undefined ? { cwd: ctx.cwd } : {}),
+        ...(effectiveCwd !== undefined ? { cwd: effectiveCwd } : {}),
         ...(ctx.payload.target !== undefined ? { target: ctx.payload.target } : {}),
       },
-      ...(ctx.cwd !== undefined ? { cwd: ctx.cwd } : {}),
+      ...(effectiveCwd !== undefined ? { cwd: effectiveCwd } : {}),
     };
     guardFindActions(findCtx, depth);
   }

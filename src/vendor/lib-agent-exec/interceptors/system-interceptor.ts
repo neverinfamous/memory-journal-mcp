@@ -75,11 +75,13 @@ export function systemInterceptor(ctx: ExecutionContext): void {
     ? resolveInlineCommand(derived.args, derived.cmdBasename)
     : NO_INLINE_COMMAND;
   const preStructCmd = ctx.cmdBasename.toLowerCase();
+  let activeDerived = derived;
   runStructuralInterceptors(ctx, derived, inline);
   if (ctx.payload.type === 'command' && (preStructCmd === 'wsl' || preStructCmd === 'wsl.exe')) {
     const postStructCmd = ctx.cmdBasename.toLowerCase();
     if (postStructCmd !== preStructCmd && postStructCmd !== 'wsl' && postStructCmd !== 'wsl.exe') {
       const uDerived = buildSystemCommandContext(ctx);
+      activeDerived = uDerived;
       const uSync: DerivedSyncState = {
         cmdBasename: ctx.cmdBasename,
         ctxArgsRef: ctx.args,
@@ -93,5 +95,5 @@ export function systemInterceptor(ctx: ExecutionContext): void {
       runStructuralInterceptors(ctx, uDerived, NO_INLINE_COMMAND);
     }
   }
-  rewriteInlineInterpreterScripts(ctx, derived.isCommand, derived.originalCmd);
+  rewriteInlineInterpreterScripts(ctx, activeDerived.isCommand, activeDerived.originalCmd);
 }

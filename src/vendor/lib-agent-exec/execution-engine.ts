@@ -27,24 +27,69 @@ function errorCodeOf(err: unknown): string | undefined {
     : undefined;
 }
 
-function pruneExpiredMutexDir(mutexPath: string): void {
-  try {
-    const st = fs.lstatSync(mutexPath, { throwIfNoEntry: false });
-    if (st !== undefined && Date.now() - st.mtimeMs > 15000) {
-      fs.rmdirSync(mutexPath);
+function tryClearWslPruneFlag(pruneFlag: string): void {
+  const pStat = fs.lstatSync(pruneFlag, { throwIfNoEntry: false });
+  if (pStat === undefined) return;
+  const rawPid = readSmallNoFollowFile(pruneFlag, 64)?.trim() ?? '';
+  const pid = parsePositiveSafeInt(rawPid);
+  if ((pid !== null && !isPidAlive(pid)) || Date.now() - pStat.mtimeMs > 5000) {
+    try { fs.unlinkSync(pruneFlag); } catch (err: unknown) {
+      const code = errorCodeOf(err);
+      if (code !== 'ENOENT') console.error(`⚠️ WSL mutex prune flag cleanup error: ${err instanceof Error ? err.message : String(err)}`);
     }
+  }
+}
+
+function pruneExpiredMutexDir(mutexPath: string): void {
+  const st = fs.lstatSync(mutexPath, { throwIfNoEntry: false });
+  if (st === undefined) return;
+  const ownerPath = `${mutexPath}.owner`;
+  const preOwner = readSmallNoFollowFile(ownerPath, 128);
+  const prePid = preOwner !== null ? parsePositiveSafeInt(preOwner.split(':')[0] ?? '') : null;
+  if (prePid !== null && isPidAlive(prePid)) return;
+  if (prePid === null && Date.now() - st.mtimeMs <= 15000) return;
+
+  const pruneFlag = `${mutexPath}.prune`;
+  try {
+    fs.writeFileSync(pruneFlag, String(process.pid), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+  } catch (err: unknown) {
+    const code = errorCodeOf(err);
+    if (code === 'EEXIST') tryClearWslPruneFlag(pruneFlag);
+    else console.error(`⚠️ WSL mutex prune lock error: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  try {
+    const curStat = fs.lstatSync(mutexPath, { throwIfNoEntry: false });
+    if (curStat === undefined) return;
+    const rawOwner = readSmallNoFollowFile(ownerPath, 128);
+    const ownerPid = rawOwner !== null ? parsePositiveSafeInt(rawOwner.split(':')[0] ?? '') : null;
+    if (ownerPid !== null && isPidAlive(ownerPid)) return;
+    if (ownerPid === null && Date.now() - curStat.mtimeMs <= 15000) return;
+    try { fs.unlinkSync(ownerPath); } catch (err: unknown) {
+      if (errorCodeOf(err) !== 'ENOENT') console.error(`⚠️ WSL mutex owner prune error: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    fs.rmdirSync(mutexPath);
   } catch (err: unknown) {
     const code = errorCodeOf(err);
     if (code !== 'ENOENT' && code !== 'ENOTEMPTY' && code !== 'EBUSY') {
       console.error(`⚠️ WSL mutex prune error: ${err instanceof Error ? err.message : String(err)}`);
     }
+  } finally {
+    try { fs.unlinkSync(pruneFlag); } catch (err: unknown) {
+      if (errorCodeOf(err) !== 'ENOENT') console.error(`⚠️ WSL mutex prune flag unlink error: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 }
 
-async function tryAcquireMutex(mutexPath: string, deadlineMs: number): Promise<boolean> {
+async function tryAcquireMutex(mutexPath: string, deadlineMs: number, ownerToken = ''): Promise<boolean> {
   return runAsyncUntil<boolean>(async () => {
     try {
-      fs.mkdirSync(mutexPath); // Atomic operation
+      fs.mkdirSync(mutexPath, { mode: 0o700 }); // Atomic operation
+      try {
+        fs.writeFileSync(`${mutexPath}.owner`, `${process.pid}:${ownerToken}`, { encoding: 'utf8', mode: 0o600 });
+      } catch (ownerErr: unknown) {
+        console.error(`⚠️ WSL mutex owner write error: ${ownerErr instanceof Error ? ownerErr.message : String(ownerErr)}`);
+      }
       return { done: true, value: true };
     } catch (err: unknown) {
       const code = errorCodeOf(err);
@@ -60,7 +105,19 @@ async function tryAcquireMutex(mutexPath: string, deadlineMs: number): Promise<b
   });
 }
 
-function releaseMutexDir(mutexPath: string): void {
+function releaseMutexDir(mutexPath: string, ownerToken = ''): void {
+  const ownerPath = `${mutexPath}.owner`;
+  try {
+    const rawOwner = readSmallNoFollowFile(ownerPath, 128);
+    if (rawOwner !== null && rawOwner.trim() === `${process.pid}:${ownerToken}`) {
+      fs.unlinkSync(ownerPath);
+    }
+  } catch (err: unknown) {
+    const code = errorCodeOf(err);
+    if (code !== 'ENOENT') {
+      console.error(`⚠️ WSL mutex owner release error: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
   try {
     fs.rmdirSync(mutexPath);
   } catch (err: unknown) {
@@ -132,11 +189,12 @@ export async function acquireWslLock(maxConcurrent = 4, timeoutMs = 30000, isJso
   }
 
   const mutexPath = path.join(WSL_LOCK_DIR, 'mutex.dir');
+  const mutexOwnerToken = crypto.randomUUID();
   const lockFile = path.join(WSL_LOCK_DIR, `${Date.now()}-${crypto.randomUUID()}.lock`);
   const deadlineMs = Date.now() + timeoutMs;
 
   return runAsyncUntil<string>(async () => {
-    const acquiredMutex = await tryAcquireMutex(mutexPath, deadlineMs);
+    const acquiredMutex = await tryAcquireMutex(mutexPath, deadlineMs, mutexOwnerToken);
     if (!acquiredMutex) return { done: true, value: '' };
     let writeFailed = false;
     try {
@@ -149,7 +207,7 @@ export async function acquireWslLock(maxConcurrent = 4, timeoutMs = 30000, isJso
       writeFailed = true;
       if (!isJson) console.error(`⚠️ WSL lock file write failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
-      releaseMutexDir(mutexPath);
+      releaseMutexDir(mutexPath, mutexOwnerToken);
     }
     if (writeFailed || Date.now() >= deadlineMs) return { done: true, value: '' };
     await new Promise(resolve => setTimeout(resolve, 100 + Math.random() * 100));
