@@ -741,7 +741,7 @@ describe('McpServer', function () {
             spyCall.mockRestore()
         })
 
-        it('should handle schema partial() or passthrough() throws gracefully', async function () {
+        it('should handle schema partial() or loose() throws gracefully', async function () {
             const spy = vi.spyOn(toolsModule, 'getTools').mockReturnValueOnce([
                 {
                     name: 'fake_tool',
@@ -752,7 +752,7 @@ describe('McpServer', function () {
                         },
                     },
                     outputSchema: {
-                        passthrough: function () {
+                        loose: function () {
                             throw new Error('output schema blowup')
                         },
                     },
