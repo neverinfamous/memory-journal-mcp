@@ -2,8 +2,9 @@
 # Multi-stage build for optimized production image
 #
 # Security Notes:
-# - Last Docker Scout scan: 2026-11-17 on node:26.13.1-alpine3.23, 0 critical / 1 high / 2 medium.
-#   All three are Alpine OS packages with no fixed package yet (accepted until fixed;
+# - Last Docker Scout scan: 2026-11-29 on node:26.13.1-alpine3.23
+#   (`--only-fixed --only-severity critical,high`): 0 critical / 0 high.
+#   Previously recorded Alpine OS findings had no fixed package (accepted until fixed;
 #   re-check with `docker scout cves` on each base image or Alpine package update):
 #     - git 2.52.1-r0      HIGH   CVE-2025-66413  (Git for Windows NTLM; Alpine marks it unfixed. The November 2026 Git CVEs are fixed in 2.52.1.)
 #     - busybox 1.37.0-r30 MEDIUM CVE-2025-60876
