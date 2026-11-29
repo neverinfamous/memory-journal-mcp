@@ -110,12 +110,9 @@ services:
       - loki_data:/loki
     ports:
       - '3100:3100'
+    # grafana/loki:3.7+ is a distroless image without wget/curl; probe http://localhost:3100/ready externally.
     healthcheck:
-      test: ['CMD', 'wget', '--spider', '-q', 'http://localhost:3100/ready']
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 15s
+      disable: true
     networks:
       - mj-monitoring-net
 
@@ -136,7 +133,7 @@ services:
       - mj_data:/var/log/memory-journal:ro
     depends_on:
       loki:
-        condition: service_healthy
+        condition: service_started
     networks:
       - mj-monitoring-net
 

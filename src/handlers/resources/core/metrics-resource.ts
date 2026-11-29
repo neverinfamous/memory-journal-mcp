@@ -1,8 +1,8 @@
 /**
  * Metrics Resource Handlers
  *
- * Serves the four memory://metrics/* resources from the global
- * MetricsAccumulator singleton. All payloads use YAML/key-value text
+ * Serves the six memory://metrics/* resources from
+ * ServerRuntime.metrics. All payloads use YAML/key-value text
  * for token efficiency (mcp-builder §1.1).
  *
  * Resources:
@@ -11,6 +11,7 @@
  *   memory://metrics/resources — MEDIUM_PRIORITY — per-resource read frequency breakdown
  *   memory://metrics/system    — MEDIUM_PRIORITY — process memory, uptime, Node version
  *   memory://metrics/users     — LOW_PRIORITY    — per-user call count breakdown
+ *   memory://metrics/latency   — LOW_PRIORITY    — per-tool p50/p95/p99 latency percentiles
  */
 
 // Removed globalMetrics import
