@@ -47,6 +47,10 @@
 | Kanban by repo   | `memory://kanban/<repo>/5`     | Kanban board scoped to specific repository                                                                                          |
 | Milestone by repo| `memory://milestones/<repo>/<N>` | Milestone detail scoped to specific repository                                                                                      |
 | Staleness project| `memory://staleness/5`         | Staleness details scoped to specific project                                                                                        |
+| Graph by repo    | `memory://graph/<repo>`        | Repo-scoped 14-day relationship neighborhood, degrees, and unlinked IDs                                                             |
+| Repo map by repo | `memory://repo-map/<repo>`     | Repo-scoped directory tree, live counts, git recency, and SQLite entry anchors                                                      |
+| Agent ID by repo | `memory://agent-id/<repo>`     | Repo-scoped agent context alias (`memory://agent-id/{+repo}`)                                                                       |
+| Help group detail| `memory://help/<group>`        | Per-group tool listing with parameters, descriptions, and annotations (test with `memory://help/core`)                              |
 
 ### 1.3 Template Resources — Error Paths
 
@@ -58,6 +62,8 @@
 | Nonexistent PR timeline    | `memory://prs/999999/timeline`     | Graceful response with empty/null `prMetadata`                  |
 | Nonexistent Kanban         | `memory://kanban/99999`            | Error or empty board (no crash)                                 |
 | Nonexistent milestone      | `memory://milestones/999999`       | Error or empty milestone data (no crash)                        |
+| Unknown help group         | `memory://help/nonexistentgroup`   | `-32602` `InvalidParams` error with `"not found"` guidance      |
+| Unknown repo map           | `memory://repo-map/nonexistent-repo-xyz` | Graceful not-found / invalid-repo error (no crash)        |
 
 ---
 
@@ -66,9 +72,9 @@
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
 - Agent reports the Total Token Estimate in the final summary (using `_meta.tokenEstimate` from responses). The tokens tracked should only count the estimated tokens that actually entered the context window.
-- All 37 static resources return valid data
-- All 17 template resources work with valid parameters
-- All 17 template resources handle invalid/nonexistent IDs gracefully (no crashes)
+- All 36 static resources return valid data
+- All 21 template resources work with valid parameters
+- All 21 template resources handle invalid/nonexistent IDs gracefully (no crashes)
 - `memory://significant` includes `importance` field and is sorted by importance (primary) then timestamp (secondary)
 - `memory://instructions` references all tools and key resources
 

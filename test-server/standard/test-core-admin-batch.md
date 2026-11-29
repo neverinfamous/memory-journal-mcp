@@ -32,6 +32,8 @@
 | Batch Update          | `batch_update_entries(updates: [{ id: <id1>, content: "U1" }, { id: <id2>, content: "U2" }])` | `success: true` and array of IDs       |
 | Batch Delete          | `batch_delete_entries(entry_ids: [<id1>, <id2>])`           | `success: true` and count of deleted entries                                     |
 | Run Auto Prune        | `run_auto_prune(workspace_id: "test-ws")`                         | `success: true` and count of pruned (hard-deleted) entries                       |
+| Optimize Database     | `optimize_database(target: "personal", vacuum: "auto", freelist_threshold: 0.1, dry_run: true)` | `success: true`, `dryRun: true`, integrity/FK checks, and page/freelist metrics |
+| Optimize Invalid Thresh | `optimize_database(freelist_threshold: 1.5)`                    | Structured `VALIDATION_ERROR` (`freelist_threshold` must be `0.0`–`1.0`)         |
 
 ## Success Criteria
 
@@ -46,3 +48,4 @@
 - `batch_delete_entries` soft-deletes multiple entries atomically
 - `search_audit_log` successfully returns filtered audit logs
 - `update_configuration` successfully modifies runtime config and returns `updated` keys
+- `optimize_database` executes `dry_run: true` returning integrity/FK/WAL/freelist stats and rejects invalid `freelist_threshold` values

@@ -1,10 +1,22 @@
-import { describe, it, expect } from 'vitest'
-import { McpServer, InMemoryTransport } from '@modelcontextprotocol/server'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { z } from 'zod'
+import { McpServer, InMemoryTransport, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { Client } from '@modelcontextprotocol/client'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/database-adapter.js'
 import { CreateEntrySchema, CreateEntrySchemaMcp } from '../../src/handlers/tools/core/schemas.js'
 import { TeamCreateEntrySchema, TeamCreateEntrySchemaMcp } from '../../src/handlers/tools/team/schemas/core-search-schemas.js'
-import { LinkEntriesSchema, LinkEntriesSchemaMcp } from '../../src/handlers/tools/relationship-schemas.js'
+import {
+    LinkEntriesSchema,
+    LinkEntriesSchemaMcp,
+    VisualizeInputSchemaMcp,
+} from '../../src/handlers/tools/relationship-schemas.js'
+import {
+    GitAnalyzePatternsOptionsSchema,
+    GitHistoryOptionsSchemaMcp,
+    GitReleaseInfoOptionsSchemaMcp,
+    GitSearchOptionsSchemaMcp,
+    GitUnreleasedOptionsSchema,
+} from '../../src/handlers/tools/git-schemas.js'
 import { FROM_ENTRY_ID_RELATIONSHIP_ERROR } from '../../src/handlers/tools/schemas/entry-constants.js'
 import { callTool, getTools } from '../../src/handlers/tools/index.js'
 import { getCoreTools } from '../../src/handlers/tools/core/tools.js'
@@ -17,6 +29,11 @@ import { registerResources } from '../../src/server/registration.js'
 import { METHOD_ALIASES } from '../../src/codemode/constants/method-aliases.js'
 import { handleGetPrompt } from '../../src/handlers/tools/core/dummy-healing/mcp-prompt-fallbacks.js'
 import { normalizeAndAliasToolCall } from '../../src/server/mcp-server/tool-registration/call-arg-normalizer.js'
+import {
+    isStandardSchemaWithJson,
+    relaxInputSchemaForMcp,
+} from '../../src/server/mcp-server/tool-registration/schema-relaxation.js'
+import { logger } from '../../src/utils/logger.js'
 
 describe('Dynamic Audit Remediation (2026-11-26)', () => {
     it('B-L1: normalizes continues/evolves synonyms and rejects from_entry_id with directional guidance', () => {
@@ -347,5 +364,75 @@ describe('Dynamic Audit Remediation (2026-11-26)', () => {
         } finally {
             db.close()
         }
+    })
+
+    describe('Dynamic Audit 2026-11-29 (B1-B3)', () => {
+        afterEach(() => {
+            vi.restoreAllMocks()
+        })
+
+        it('B1 & B2: relaxInputSchemaForMcp relaxes all 109 registered tool schemas and refined ZodPipe schemas without fallback warnings', async () => {
+            const warnSpy = vi.spyOn(logger, 'warning')
+            const db = new DatabaseAdapter(':memory:')
+            await db.initialize()
+            try {
+                const tools = getTools(db, null)
+                expect(tools.length).toBeGreaterThanOrEqual(109)
+
+                for (const tool of tools) {
+                    const relaxed = relaxInputSchemaForMcp(tool.inputSchema)
+                    expect(isStandardSchemaWithJson(relaxed)).toBe(true)
+                    if (isStandardSchemaWithJson(relaxed)) {
+                        const jsonSchema = relaxed['~standard'].jsonSchema.input({
+                            target: 'draft-2020-12',
+                        })
+                        expect(typeof jsonSchema).toBe('object')
+                    }
+                    if (relaxed instanceof z.ZodType) {
+                        const parsed = relaxed.safeParse({ unknown_extra_key: 'allow-to-handler' })
+                        expect(parsed.success).toBe(true)
+                    }
+                }
+
+                // Refined ZodObject + ZodTransform schemas must relax cleanly and accept unknown keys + alias conflicts
+                const directSamples: Array<[unknown, Record<string, unknown>]> = [
+                    [LinkEntriesSchemaMcp, { from_entry_id: 1, source_id: 2, use_test_db: true }],
+                    [VisualizeInputSchemaMcp, { entry_id: 1, id: 2, use_test_db: true }],
+                    [GitHistoryOptionsSchemaMcp, { maxCount: 5, limit: 10, use_test_db: true }],
+                    [GitSearchOptionsSchemaMcp, { query: 'x', sortBy: 'date', sort_by: 'impact', use_test_db: true }],
+                    [GitUnreleasedOptionsSchema, { maxCount: 5, limit: 10, use_test_db: true }],
+                    [GitAnalyzePatternsOptionsSchema, { maxCount: 5, limit: 10, use_test_db: true }],
+                    [GitReleaseInfoOptionsSchemaMcp, { project_number: 'not-a-num', use_test_db: true }],
+                ]
+                for (const [schema, sample] of directSamples) {
+                    const relaxed = relaxInputSchemaForMcp(schema)
+                    expect(relaxed).toBeInstanceOf(z.ZodType)
+                    if (relaxed instanceof z.ZodType) {
+                        expect(relaxed.safeParse(sample).success).toBe(true)
+                    }
+                }
+                expect(warnSpy).not.toHaveBeenCalled()
+            } finally {
+                db.close()
+            }
+        })
+
+        it('B3: unknown memory://help/{group} throws InvalidParams (-32602) with not-found guidance', async () => {
+            const db = new DatabaseAdapter(':memory:')
+            await db.initialize()
+            let caught: unknown
+            try {
+                await readResource('memory://help/nonexistentgroup', db)
+            } catch (err: unknown) {
+                caught = err
+            } finally {
+                db.close()
+            }
+            expect(caught).toBeInstanceOf(ProtocolError)
+            if (caught instanceof ProtocolError) {
+                expect(caught.code).toBe(ProtocolErrorCode.InvalidParams)
+                expect(caught.message).toContain('not found')
+            }
+        })
     })
 })

@@ -28,7 +28,7 @@
 | Resource          | URI                                    | Test                                                                                                                                |
 | ----------------- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | Briefing          | `memory://briefing`                    | Returns pre-formatted Markdown string containing a dense 2-column context table                                |
-| Instructions      | `memory://instructions`                | Full server instructions — verify it references enabled tools (up to 108) and key resources                                      |
+| Instructions      | `memory://instructions`                | Full server instructions — verify it references enabled tools (up to 109) and key resources                                      |
 | Recent entries    | `memory://recent`                      | Read, verify 10 entries with typed fields                                                                                           |
 | Significant       | `memory://significant`                 | Verify entries have `importance`, sorted by importance (primary), timestamp (secondary)                                             |
 | Significant order | `memory://significant`                 | Compare adjacent entries: `entries[0].importance >= entries[1].importance` etc.                                                     |
@@ -39,11 +39,12 @@
 | Team recent       | `memory://team/recent`                 | Author-enriched entries, `source: "team"`, `count`                                                                                  |
 | Team statistics   | `memory://team/statistics`             | `configured: true`, `authors` array with `{ author, count }`, `source: "team"`                                                      |
 | Help index        | `memory://help`                        | Lists all tool groups with counts, descriptions, and `totalTools`                                                                   |
-| Help group detail | `memory://help/{group}`                | Per-group tool listing with parameters, descriptions, and annotations (test with `memory://help/core`)                              |
+| Graph neighborhood| `memory://graph`                       | Summary of recent 14-day relationships, node degrees, and unlinked entry IDs                                                        |
+| Repo map          | `memory://repo-map`                    | Directory tree, live file counts, cached git recency, and SQLite entry anchors                                                      |
+| Tools catalog     | `memory://tools/available`             | Runtime summary of active tool filter state and currently enabled tools                                                             |
 | Rules             | `memory://rules`                       | Rules file content (requires `RULES_FILE_PATH`); graceful empty if not set                                                          |
 | Workflows         | `memory://workflows`                   | Workflow summary (requires `MEMORY_JOURNAL_WORKFLOW_SUMMARY` or `--workflow-summary`); throws `-32602` `InvalidParams` when not set |
 | Skills            | `memory://skills`                      | Indexed skills listing (bundled shipped skills + user-configured skills via `SKILLS_DIR_PATH`) |
-
 | Metrics summary   | `memory://metrics/summary`             | Session metrics: tool calls, token estimates, cache hits, uptime                                                                    |
 | Metrics tokens    | `memory://metrics/tokens`              | Token breakdown: per-tool token usage and totals                                                                                    |
 | Metrics system    | `memory://metrics/system`              | System metrics: memory usage, database stats, vector index health                                                                   |
@@ -54,6 +55,20 @@
 | Insights digest   | `memory://insights/digest`             | Cross-project digest snapshot (graceful empty if no digest available)                                                               |
 | Insights team     | `memory://insights/team-collaboration` | Team collaboration matrix with `authorActivity` and `impactFactor` (graceful if team DB not configured)                             |
 | Project staleness | `memory://staleness`                   | Overview of staleness across all projects                                                                                           |
+
+### 1.1b Static Alias Resources (9 aliases — 36 static total)
+
+| Alias URI                    | Canonical Target              | Verification                                                    |
+| ---------------------------- | ----------------------------- | --------------------------------------------------------------- |
+| `memory://journal/recent`    | `memory://recent`             | Resolves recent entries payload identically                     |
+| `memory://journal/briefing`  | `memory://briefing`           | Resolves briefing Markdown table identically                    |
+| `memory://journal/repo-map`  | `memory://repo-map`           | Resolves repo map payload identically                           |
+| `memory://entries/recent`    | `memory://recent`             | Resolves recent entries payload identically                     |
+| `memory://status`            | `memory://health`             | Resolves server health stats identically                        |
+| `memory://server`            | `memory://health`             | Resolves server health stats identically                        |
+| `memory://tools`             | `memory://help`               | Resolves tool group help index identically                      |
+| `memory://agent-id`          | `memory://agent-context/default` | Resolves sticky/active session context cleanly               |
+| `memory://agent-context`     | `memory://agent-context/default` | Resolves sticky/active session context cleanly               |
 
 ---
 

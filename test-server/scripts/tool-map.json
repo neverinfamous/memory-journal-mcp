@@ -1,7 +1,7 @@
 {
   "coverage": {
-    "totalTools": 108,
-    "testedTools": 108,
+    "totalTools": 109,
+    "testedTools": 109,
     "missingTools": 0,
     "percentage": "100.00%"
   },
@@ -570,6 +570,12 @@
       "test-kanban-lifecycle.md",
       "test-tool-group-github-part1.md",
       "test-usability-github-kanban-part2.md"
+    ],
+    "optimize_database": [
+      "test-cm-admin-core.md",
+      "test-core-admin-batch.md",
+      "test-tool-group-admin-part4.md",
+      "test-usability-admin-system-part1.md"
     ],
     "rebuild_vector_index": [
       "test-cm-error-matrix-part-2a.md",

@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Admin Tool Group
 
-**Scope:** Deterministic verification of Admin operations (`get_project`, `search_audit_log`) against strict error handling constraints.
+**Scope:** Deterministic verification of Admin operations (`get_project`, `optimize_database`, `search_audit_log`) against strict error handling constraints.
 
 **Prerequisites:**
 
@@ -27,6 +27,7 @@
 | --------------------- | ---------------- | ---------------------------------------------- | --------------------------------- | ----------------- |
 | `get_project`         | Fetch registered | `name: "nonexistent-proj-999"`                 | ⚠️ Should return validation error | `name: 123`       |
 | `search_audit_log`    | Query recent log | `limit: 1001` (exceeds max limit 1000)         | Should succeed (defaults)         | `limit: "abc"`    |
+| `optimize_database`   | `dry_run: true`  | `freelist_threshold: 1.5` (`VALIDATION_ERROR`) / `target: "team"` without Team DB (`CONFIGURATION_ERROR`) | Should succeed (`target: 'personal'`, `vacuum: 'auto'`, `dry_run: false`) | `vacuum: "invalid"` or `freelist_threshold: "abc"` |
 
 
 ### Specific Domain Checks

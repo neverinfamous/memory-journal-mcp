@@ -1,7 +1,7 @@
 # Standard Feature Tests
 
 ## Value Proposition
-**Validate Capabilities Instantly.** Ensure rock-solid reliability across 108 MCP tools. Catch regressions early. Maintain perfect data integrity. Empower AI agents with deterministic, isolated test workflows.
+**Validate Capabilities Instantly.** Ensure rock-solid reliability across 109 MCP tools. Catch regressions early. Maintain perfect data integrity. Empower AI agents with deterministic, isolated test workflows.
 
 > **This README is optimized for AI agent consumption.**
 
@@ -21,7 +21,7 @@ Certain boundary and transport checks (such as 50 KB+ payloads, stdio pipe frami
 | --- | --- | --- |
 | `tests/e2e/boundary.spec.ts` + `tests/e2e/security.spec.ts` | Verifies HTTP `413 Payload Too Large` (`> 1 MB`) and `create_entry` `50k`/`50,001`/`100k` length + type-mismatch boundaries | `test-integrity-part1.md` |
 | `tests/e2e/stdio-transport.spec.ts` | Verifies stdio pipe `content` capacity (`50k`/`50,001`/`100k`) and SDK/team Zod coercion boundaries without `-32602` leakage | `test-integrity-part2.md` |
-| `tests/handlers/tool-output-schemas.test.ts` + `tests/e2e/tools.spec.ts` | Verifies all 107 standard tools define `outputSchema` and advertise schemas/annotations over MCP `tools/list` | `test-schemas.md` |
+| `tests/handlers/tool-output-schemas.test.ts` + `tests/e2e/tools.spec.ts` | Verifies all 108 standard tools define `outputSchema` and advertise schemas/annotations over MCP `tools/list` | `test-schemas.md` |
 | `tests/e2e/subscriptions.spec.ts` | Validates MCP real-time resource subscriptions on `memory://recent` and `memory://briefing` | `test-core-infra.md` |
 
 ## Track Token Consumption

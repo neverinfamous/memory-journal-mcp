@@ -228,7 +228,7 @@ async function handleHelpGroupResource(
     const availableGroups = [...new Set(tools.map((t) => t.group))].sort()
     const staticKeys = [...HELP_CONTENT.keys()]
     throw new ProtocolError(
-        ProtocolErrorCode.InternalError,
+        ProtocolErrorCode.InvalidParams,
         `Group "${groupName}" not found. Available groups: ${availableGroups.join(', ')}. Static help: ${staticKeys.join(', ')}.`
     )
 }

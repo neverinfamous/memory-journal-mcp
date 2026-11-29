@@ -53,8 +53,8 @@
 - `search_entries` `mode: 'fts'` phrase, prefix, and boolean operators work correctly
 - `search_entries` gracefully falls back to LIKE for FTS5-unsafe queries (single quotes, `%`)
 - `search_entries` gracefully falls back to fuzzy Levenshtein matching when `fuzzy_match` is true and FTS yields zero results
-- `search_entries` filters work: `issueNumber`, `prStatus`, `workflowRunId`, `workspace_id`, `isPersonal`, `tags`, `type`, `start_date`, `end_date`
-- `search_by_date_range` filters work: `type`, `tags`, `isPersonal`, `workspace_id`
+- `search_entries` filters work: `issue_number`, `pr_status`, `workflow_run_id`, `workspace_id`, `is_personal`, `tags`, `entry_type`, `start_date`, `end_date`
+- `search_by_date_range` filters work: `entry_type`, `tags`, `is_personal`, `workspace_id`
 - `search_by_date_range` rejects non-YYYY-MM-DD date strings with structured errors
 - `search_entries` rejects queries exceeding 250 characters with structured Zod errors
 - Cross-DB merging includes `source: 'personal' | 'team'` marker

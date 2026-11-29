@@ -2,7 +2,7 @@
 
 Test tag management, configuration, staleness, and pruning operations via Code Mode.
 
-**Scope:** 1 tool (`mj_execute_code`), Phase 27.1, 27.5, 27.6 — ~6 test cases.
+**Scope:** 1 tool (`mj_execute_code`), Phase 27.1, 27.5, 27.6 — ~7 test cases.
 
 **Prerequisites:**
 
@@ -105,7 +105,7 @@ return {
 | `configChangeKeys`    | `true`   |
 | `revertSuccess`       | `true`   |
 
-### 27.6 Staleness & Auto Prune
+### 27.6 Staleness, Auto Prune & Database Optimization
 
 ```javascript
 // Test code:
@@ -119,10 +119,23 @@ const prune = await mj.admin.runAutoPrune({
   dry_run: true
 })
 
+// optimizeDatabase (dry_run + boundary check)
+const optDry = await mj.admin.optimizeDatabase({
+  target: "personal",
+  vacuum: "auto",
+  freelist_threshold: 0.1,
+  dry_run: true
+})
+const optBadThreshold = await mj.admin.optimizeDatabase({
+  freelist_threshold: 1.5
+})
+
 return {
   markStaleSuccess: markStale.success || markStale.code === "RESOURCE_NOT_FOUND",
   pruneSuccess: prune.success,
-  pruneHasCounts: prune.prunedCount !== undefined
+  pruneHasCounts: prune.prunedCount !== undefined,
+  optDrySuccess: optDry.success && optDry.dryRun === true && optDry.integrityOk === true,
+  optBadRejected: optBadThreshold.success === false
 }
 ```
 
@@ -131,6 +144,8 @@ return {
 | `markStaleSuccess`    | `true`   |
 | `pruneSuccess`        | `true`   |
 | `pruneHasCounts`      | `true`   |
+| `optDrySuccess`       | `true`   |
+| `optBadRejected`      | `true`   |
 
 ---
 
@@ -142,3 +157,4 @@ return {
 - `updateConfiguration` correctly updates server configuration via Code Mode
 - `markAnchorsStale` successfully marks anchors as stale or safely ignores missing entries
 - `runAutoPrune` executes dry-run successfully and returns stats
+- `optimizeDatabase` executes `dry_run: true` returning integrity/FK/WAL/freelist stats and rejects invalid `freelist_threshold` values

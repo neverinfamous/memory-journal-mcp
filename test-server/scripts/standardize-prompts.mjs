@@ -353,6 +353,7 @@ const codemodeHallucinationFixes = {
 };
 
 const HALLUCINATION_TEST_ALLOWLIST = new Set([
+  'test-cm-api-discovery.md',
   'test-cm-hallucination-smoothing-part-1.md',
   'test-cm-hallucination-smoothing-part-2.md',
 ]);
