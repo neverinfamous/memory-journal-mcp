@@ -1,9 +1,12 @@
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
+import { z } from 'zod'
 import { readResource } from '../../../handlers/resources/index.js'
 import type { ToolHandlerConfig } from '../../../types/index.js'
+import { ValidationError } from '../../../types/errors.js'
 import type { DEFAULT_BRIEFING_CONFIG } from '../../../handlers/resources/shared.js'
 import { globalSubscriptionManager } from '../../subscription-manager.js'
 import { logAgentIssue } from '../../../utils/issue-logger.js'
-import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { formatHandlerError, formatZodError } from '../../../utils/error-helpers.js'
 import { getSerializedPayloadJson } from '../../../observability/token-estimator.js'
 import { findCanonicalRegistryKey, getActiveSessionProject } from '../../../utils/workspace-resolver.js'
 import {
@@ -403,6 +406,15 @@ export function createResourceReadHandler(
             }
         } catch (error) {
             runtime.metrics.recordResourceRead(uri.href, true)
+            if (error instanceof ProtocolError) {
+                throw error
+            }
+            if (error instanceof ValidationError) {
+                throw new ProtocolError(ProtocolErrorCode.InvalidParams, error.message)
+            }
+            if (error instanceof z.ZodError) {
+                throw new ProtocolError(ProtocolErrorCode.InvalidParams, formatZodError(error))
+            }
             throw error
         }
     }

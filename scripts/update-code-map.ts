@@ -141,7 +141,24 @@ export function buildToolsMarkdownTable(): string {
 
 export function buildResourcesMarkdownTable(): string {
     const resources = getResources().filter(isResourceSummary)
-    let resourcesMd = '| URI | Name |\n| --- | ---- |\n'
+    let staticCount = 0
+    let staticAliases = 0
+    let templateCount = 0
+    let templateAliases = 0
+    for (const res of resources) {
+        const isAlias = res.name.includes('(alias)')
+        if (res.uri.includes('{')) {
+            templateCount++
+            if (isAlias) templateAliases++
+        } else {
+            staticCount++
+            if (isAlias) staticAliases++
+        }
+    }
+    const staticCanonical = staticCount - staticAliases
+    const templateCanonical = templateCount - templateAliases
+    const summaryLine = `> **Registered count**: ${String(resources.length)} total resources (${String(staticCount)} static = ${String(staticCanonical)} canonical + ${String(staticAliases)} aliases; ${String(templateCount)} templates = ${String(templateCanonical)} canonical + ${String(templateAliases)} ${templateAliases === 1 ? 'alias' : 'aliases'}).`
+    let resourcesMd = `${summaryLine}\n\n| URI | Name |\n| --- | ---- |\n`
     const sortedResources = [...resources].sort((a, b) => STR_COLLATOR.compare(a.uri, b.uri))
     for (const res of sortedResources) {
         resourcesMd += `| \`${res.uri}\` | ${res.name} |\n`

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'fs'
+import { existsSync, readdirSync, readFileSync } from 'fs'
 import { dirname, join } from 'path'
 import { fileURLToPath } from 'url'
 
@@ -46,6 +46,47 @@ for (const line of reference.split('\n')) {
     inToolTable = false
 }
 
+function findDuplicates(items) {
+    const seen = new Set()
+    const dupes = []
+    for (const item of items) {
+        if (seen.has(item)) dupes.push(item)
+        seen.add(item)
+    }
+    return dupes
+}
+
+function checkWorkflowParity(workflowRelPaths, trackRelDir, label) {
+    const workflowFiles = []
+    for (const rel of workflowRelPaths) {
+        const content = readFileSync(join(projectDir, rel), 'utf8')
+        for (const match of content.matchAll(/^\d+\.\s+`([^`]+\.md)`/gm)) {
+            if (match[1] !== undefined) workflowFiles.push(match[1])
+        }
+    }
+    const diskFiles = readdirSync(join(projectDir, trackRelDir)).filter(
+        (f) => f.startsWith('test-') && f.endsWith('.md')
+    )
+    const workflowSet = new Set(workflowFiles)
+    const diskSet = new Set(diskFiles)
+    const duplicates = findDuplicates(workflowFiles)
+    const missingOnDisk = workflowFiles.filter((f) => !diskSet.has(f))
+    const missingInWorkflow = diskFiles.filter((f) => !workflowSet.has(f))
+    const ok =
+        duplicates.length === 0 && missingOnDisk.length === 0 && missingInWorkflow.length === 0
+    if (!ok) {
+        console.error(`${label} coordinator-workflow parity error:`, {
+            duplicates,
+            missingOnDisk,
+            missingInWorkflow,
+        })
+    }
+    return ok
+}
+
+const CODEMODE_NON_PREFIX_FILES = new Set(['test-git.md'])
+const liveDupes = findDuplicates(liveTools)
+const refDupes = findDuplicates(ssotTools)
 const mapTools = Object.keys(toolMapData.toolMap)
 const missingInRefFromLive = liveTools.filter((tool) => !ssotTools.includes(tool))
 const extraInRefFromLive = ssotTools.filter((tool) => !liveTools.includes(tool))
@@ -61,30 +102,44 @@ for (const files of Object.values(toolMapData.toolMap)) {
     for (const file of files) {
         if (checkedFiles.has(file)) continue
         checkedFiles.add(file)
-        if (file.startsWith('test-cm-')) {
-            if (!existsSync(join(projectDir, 'test-server', 'codemode', file))) {
-                missingPromptFiles.push(`codemode/${file}`)
-            }
-        } else if (file.startsWith('test-usability-')) {
-            if (!existsSync(join(projectDir, 'test-server', 'usability', file))) {
-                missingPromptFiles.push(`usability/${file}`)
-            }
-        } else if (
-            !existsSync(join(projectDir, 'test-server', 'standard', file)) &&
-            !existsSync(join(projectDir, 'test-server', 'codemode', file))
-        ) {
-            missingPromptFiles.push(`standard|codemode/${file}`)
+        const subdir =
+            file.startsWith('test-cm-') || CODEMODE_NON_PREFIX_FILES.has(file)
+                ? 'codemode'
+                : file.startsWith('test-usability-')
+                  ? 'usability'
+                  : 'standard'
+        if (!existsSync(join(projectDir, 'test-server', subdir, file))) {
+            missingPromptFiles.push(`${subdir}/${file}`)
         }
     }
 }
 
 const totalToolsMismatch = toolMapData.coverage?.totalTools !== mapTools.length
+const testedToolsMismatch = toolMapData.coverage?.testedTools !== mapTools.length
+const missingToolsMismatch = toolMapData.coverage?.missingTools !== 0
+const standardWorkflowOk = checkWorkflowParity(
+    ['test-server/standard/coordinator-workflow.md'],
+    'test-server/standard',
+    'standard'
+)
+const codemodeWorkflowOk = checkWorkflowParity(
+    [
+        'test-server/codemode/coordinator-workflow-part-1.md',
+        'test-server/codemode/coordinator-workflow-part-2.md',
+        'test-server/codemode/coordinator-workflow-part-3.md',
+    ],
+    'test-server/codemode',
+    'codemode'
+)
 
 console.log(`Live TOOL_GROUPS tools: ${liveTools.length}`)
 console.log(`Reference tools: ${ssotTools.length}`)
 console.log(`Map tools: ${mapTools.length}`)
 console.log('Missing in map:', missingInMap)
 console.log('Missing in SSoT:', missingInSSoT)
+if (liveDupes.length > 0 || refDupes.length > 0) {
+    console.error('Duplicate tools detected:', { liveDupes, refDupes })
+}
 if (missingInRefFromLive.length > 0 || extraInRefFromLive.length > 0) {
     console.error('tool-reference.md drift vs tool-constants.ts:', {
         missingInRefFromLive,
@@ -100,13 +155,16 @@ if (missingFromLiveInMap.length > 0 || extraInMapFromLive.length > 0) {
 if (missingPromptFiles.length > 0) {
     console.error('Missing prompt files referenced in tool-map.json:', missingPromptFiles)
 }
-if (totalToolsMismatch) {
-    console.error(
-        `coverage.totalTools (${String(toolMapData.coverage?.totalTools)}) !== mapTools.length (${String(mapTools.length)})`
-    )
+if (totalToolsMismatch || testedToolsMismatch || missingToolsMismatch) {
+    console.error('tool-map.json coverage summary mismatch:', {
+        coverage: toolMapData.coverage,
+        mapToolCount: mapTools.length,
+    })
 }
 
 if (
+    liveDupes.length > 0 ||
+    refDupes.length > 0 ||
     missingInRefFromLive.length > 0 ||
     extraInRefFromLive.length > 0 ||
     missingInMap.length > 0 ||
@@ -114,7 +172,11 @@ if (
     missingFromLiveInMap.length > 0 ||
     extraInMapFromLive.length > 0 ||
     missingPromptFiles.length > 0 ||
-    totalToolsMismatch
+    totalToolsMismatch ||
+    testedToolsMismatch ||
+    missingToolsMismatch ||
+    !standardWorkflowOk ||
+    !codemodeWorkflowOk
 ) {
     process.exit(1)
 }

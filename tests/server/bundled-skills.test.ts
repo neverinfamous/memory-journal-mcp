@@ -115,6 +115,10 @@ describe('Bundled SEP-2640 Skills over MCP', () => {
         const pkg = JSON.parse(
             fs.readFileSync(path.join(path.dirname(dir), 'package.json'), 'utf8')
         ) as { files?: string[] }
+        const codeMap = fs.readFileSync(
+            path.join(path.dirname(dir), 'test-server', 'code-map.md'),
+            'utf8'
+        )
         const files = pkg.files ?? []
         expect(files).not.toContain('skills/')
         const skillDirs = fs
@@ -124,6 +128,7 @@ describe('Bundled SEP-2640 Skills over MCP', () => {
         expect(skillDirs.length).toBeGreaterThanOrEqual(3)
         for (const name of skillDirs) {
             expect(files).toContain(`skills/${name}/`)
+            expect(codeMap).toContain(`${name}/`)
         }
     })
 

@@ -16,6 +16,7 @@ vi.mock('@huggingface/transformers', () => ({
     env: { allowRemoteModels: false, localModelPath: '' },
 }))
 
+import { AuditLogger } from '../../src/audit/index.js'
 import { DatabaseAdapterFactory } from '../../src/database/adapter-factory.js'
 import { getGitHubIntegration } from '../../src/github/github-integration/index.js'
 import { getPrompts } from '../../src/handlers/prompts/index.js'
@@ -263,6 +264,29 @@ describe('Cross-Subsystem Integration: MCP Protocol, Subscriptions & Data Lifecy
             (err: unknown) =>
                 err instanceof ProtocolError && err.code === ProtocolErrorCode.ResourceNotFound
         )
+
+        const readResourceHandler = getRequestHandler(server, 'resources/read')
+        const auditLogger = new AuditLogger({
+            enabled: true,
+            logPath: path.join(tempDir, 'audit.jsonl'),
+            redact: false,
+            auditReads: false,
+        })
+        runtime.auditLogger = auditLogger
+        try {
+            await expect(
+                readResourceHandler(
+                    { method: 'resources/read', params: { uri: 'memory://audit?project_number=abc' } },
+                    { sessionId: 'test-session' }
+                )
+            ).rejects.toSatisfy(
+                (err: unknown) =>
+                    err instanceof ProtocolError && err.code === ProtocolErrorCode.InvalidParams
+            )
+        } finally {
+            runtime.auditLogger = null
+            await auditLogger.close()
+        }
     })
 
     it('dynamically updates active tool filter via update_configuration and reflects in tools/list', async () => {

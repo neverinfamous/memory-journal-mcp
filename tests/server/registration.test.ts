@@ -55,7 +55,11 @@ describe('Registration Helpers', () => {
 
             registerPrompts(
                 server,
-                [{ name: 'nonexistent-prompt' }, { name: 'prepare-standup' }],
+                [
+                    { name: 'nonexistent-prompt' },
+                    { name: 'prepare-standup' },
+                    { name: 'adversarial-plan-review' },
+                ],
                 mockDb,
                 undefined,
                 mockRuntime
@@ -81,6 +85,19 @@ describe('Registration Helpers', () => {
                         err instanceof ProtocolError &&
                         err.code === ProtocolErrorCode.InvalidParams &&
                         /maximum length/i.test(err.message)
+                    )
+                }
+            )
+
+            const zodInvalidHandler = vi.mocked(server.registerPrompt).mock.calls[2]?.[2] as (
+                args: unknown
+            ) => Promise<unknown>
+            await expect(zodInvalidHandler({ depth: 'invalid' })).rejects.toSatisfy(
+                (err: unknown) => {
+                    return (
+                        err instanceof ProtocolError &&
+                        err.code === ProtocolErrorCode.InvalidParams &&
+                        err.message.length > 0
                     )
                 }
             )

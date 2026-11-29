@@ -49,7 +49,7 @@
 
 | Test        | Command/Action                                                        | Expected Result                 |
 | ----------- | --------------------------------------------------------------------- | ------------------------------- |
-| Purge entry | `team_delete_entry(workspace_id: "test-ws", entry_id: <id>, permanent: true)` | Test entry permanently removed  |
+| Purge entry | `team_batch_delete_entries(workspace_id: "test-ws", entry_ids: [<id>], permanent: true)` | Test entry permanently removed  |
 
 ---
 

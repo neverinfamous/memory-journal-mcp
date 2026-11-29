@@ -20,6 +20,7 @@ import {
     ResourceNotFoundError,
     ValidationError,
 } from '../types/errors.js'
+import { formatZodError } from '../utils/error-helpers.js'
 import { enforceAccessBoundary } from '../auth/validation.js'
 import type { BriefingConfig } from '../handlers/resources/shared.js'
 import type { GitHubIntegration } from '../github/github-integration/index.js'
@@ -297,6 +298,12 @@ function createPromptCallback(
                             error instanceof ResourceNotFoundError
                         ) {
                             throw new ProtocolError(ProtocolErrorCode.InvalidParams, error.message)
+                        }
+                        if (error instanceof z.ZodError) {
+                            throw new ProtocolError(
+                                ProtocolErrorCode.InvalidParams,
+                                formatZodError(error)
+                            )
                         }
                         throw error
                     }

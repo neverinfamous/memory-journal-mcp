@@ -507,8 +507,15 @@ src/
         └── cms-supervisor.ts             # REM Meta-Cognitive Supervisor prompt (cms-rem-supervisor)
 
 skills/
-└── memory-journal-mcp/
-    └── SKILL.md                          # Bundled SEP-2640 MCP skill (Code Mode workflows, 7-dimension quality, briefings)
+├── README.md                             # Bundled skills overview & MCP resource index
+├── datadog/                              # Datadog monitoring, logs, APM & pup CLI skill + vendored sub-skills
+│   ├── LICENSE
+│   ├── NOTICE.md
+│   └── SKILL.md
+├── memory-journal-mcp/
+│   └── SKILL.md                          # Bundled SEP-2640 MCP skill (Code Mode workflows, 7-dimension quality, briefings)
+└── opentelemetry/
+    └── SKILL.md                          # OpenTelemetry GenAI/MCP observability & Prometheus hygiene skill
 ```
 
 ---
@@ -558,11 +565,11 @@ Each file below registers tools with `group` labels. The `index.ts` barrel compo
 
 ## Resources
 
-> **Note**: The server registers 57 total resources (26 static, 21 templates, and 10 backward-compatibility alias endpoints such as `memory://status`, `memory://tools`, `memory://journal/recent`, and `memory://agent-id/{+repo}`), all listed below.
-
 ### Registered Resources
 
 <!-- BEGIN: RESOURCES -->
+> **Registered count**: 57 total resources (36 static = 27 canonical + 9 aliases; 21 templates = 20 canonical + 1 alias).
+
 | URI | Name |
 | --- | ---- |
 | `memory://actions/recent` | Recent Actions |

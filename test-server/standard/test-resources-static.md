@@ -42,7 +42,7 @@
 | Graph neighborhood| `memory://graph`                       | Summary of recent 14-day relationships, node degrees, and unlinked entry IDs                                                        |
 | Repo map          | `memory://repo-map`                    | Directory tree, live file counts, cached git recency, and SQLite entry anchors                                                      |
 | Tools catalog     | `memory://tools/available`             | Runtime summary of active tool filter state and currently enabled tools                                                             |
-| Rules             | `memory://rules`                       | Rules file content (requires `RULES_FILE_PATH`); graceful empty if not set                                                          |
+| Rules             | `memory://rules`                       | Rules file content (requires `RULES_FILE_PATH`); throws `-32602` `InvalidParams` when not set                                     |
 | Workflows         | `memory://workflows`                   | Workflow summary (requires `MEMORY_JOURNAL_WORKFLOW_SUMMARY` or `--workflow-summary`); throws `-32602` `InvalidParams` when not set |
 | Skills            | `memory://skills`                      | Indexed skills listing (bundled shipped skills + user-configured skills via `SKILLS_DIR_PATH`) |
 | Metrics summary   | `memory://metrics/summary`             | Session metrics: tool calls, token estimates, cache hits, uptime                                                                    |
@@ -52,8 +52,8 @@
 | Metrics latency   | `memory://metrics/latency`             | Per-tool latency percentiles (p50/p95/p99) with min/max bounds                                                                      |
 | Metrics resources | `memory://metrics/resources`           | Resource read telemetry (counts, error rates, timestamps) per accessed URI                                                          |
 | Audit log         | `memory://audit`                       | Last 50 audit entries with tool name, timestamp, and result                                                                         |
-| Insights digest   | `memory://insights/digest`             | Cross-project digest snapshot (graceful empty if no digest available)                                                               |
-| Insights team     | `memory://insights/team-collaboration` | Team collaboration matrix with `authorActivity` and `impactFactor` (graceful if team DB not configured)                             |
+| Insights digest   | `memory://insights/digest`             | Cross-project digest snapshot (throws `-32603` `InternalError` when no digest is available)                                         |
+| Insights team     | `memory://insights/team-collaboration` | Team collaboration matrix with `authorActivity` and `impactFactor` (throws `-32603` `InternalError` when `TEAM_DB_PATH` is not configured) |
 | Project staleness | `memory://staleness`                   | Overview of staleness across all projects                                                                                           |
 
 ### 1.1b Static Alias Resources (9 aliases — 36 static total)
