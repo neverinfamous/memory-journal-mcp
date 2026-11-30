@@ -210,6 +210,44 @@ describe('mj_execute_code Tool Handler', () => {
             expect(result.success).toBe(false)
             expect(result.error).toContain('Security validation failed')
         })
+
+        it('should reject bare require("fs"), import("fs"), return import("fs"), and unreturned require("fs").writeFileSync', async () => {
+            for (const code of [
+                "require('fs')",
+                "import('fs')",
+                "return import('fs')",
+                "require('fs').writeFileSync('/etc/passwd', '...')",
+                "import('fs').writeFileSync('/etc/passwd', '...')",
+            ]) {
+                const result = (await callTool('mj_execute_code', { code }, db)) as {
+                    success: boolean
+                    code?: string
+                    error?: string
+                }
+                expect(result.success, `Expected rejection for: ${code}`).toBe(false)
+                expect(result.code).toBe('SECURITY_VIOLATION')
+                expect(result.error).toContain('Security validation failed')
+            }
+        })
+
+        it('should strip standalone package side-effect imports only when executable code remains', async () => {
+            const { rewriteModuleImportsAndExports } = await import(
+                '../../src/handlers/tools/codemode/code-healer-rewrites.js'
+            )
+            const withBody = rewriteModuleImportsAndExports(
+                "await import('memory-journal-mcp');\nreturn await mj.core.listTags();"
+            )
+            expect(withBody).toContain('/* auto-healed dynamic import */')
+            expect(withBody).toContain('return await mj.core.listTags();')
+
+            const barePkg = (await callTool(
+                'mj_execute_code',
+                { code: "import('mcp')" },
+                db
+            )) as { success: boolean; code?: string; error?: string }
+            expect(barePkg.success).toBe(false)
+            expect(barePkg.code).toBe('SECURITY_VIOLATION')
+        })
     })
 
     // =========================================================================

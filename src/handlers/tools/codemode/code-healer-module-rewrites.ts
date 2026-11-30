@@ -78,6 +78,37 @@ function rewriteDefaultExportFunction(src: string, existingSpans?: readonly NonC
     return src
 }
 
+const BARE_PACKAGE_DYNAMIC_IMPORT_RE =
+    /^[ \t]*(?:await\s+)?import\s*\(\s*['"](?:memory-journal(?:-mcp)?|sqlite-journal|mcp|@modelcontextprotocol\/[^'"\n]{1,200})['"]\s*\);?[ \t]*$/gm
+const BARE_PACKAGE_REQUIRE_RE =
+    /^[ \t]*require\s*\(\s*['"](?:memory-journal(?:-mcp)?|sqlite-journal|mcp|@modelcontextprotocol\/[^'"\n]{1,200})['"]\s*\);?[ \t]*$/gm
+
+function hasExecutableCodeOutsideComments(src: string): boolean {
+    const spans = buildNonCodeSpans(src)
+    let pos = 0
+    for (const [start, end] of spans) {
+        if (start > pos && /\S/.test(src.slice(pos, start))) return true
+        const first = src[start]
+        const second = src[start + 1]
+        const isComment =
+            first === '<' ||
+            first === '-' ||
+            (first === '/' && (second === '/' || second === '*'))
+        if (!isComment) return true
+        pos = end
+    }
+    return pos < src.length && /\S/.test(src.slice(pos))
+}
+
+/**
+ * [INVARIANT] Only strip unassigned side-effect package imports on standalone lines when other
+ * executable code remains; never strip `fs`/`path` or standalone calls into empty comments.
+ */
+function stripBarePackageStatement(src: string, pattern: RegExp, comment: string): string {
+    const candidate = replaceOutsideNonCode(src, pattern, () => comment)
+    return candidate !== src && hasExecutableCodeOutsideComments(candidate) ? candidate : src
+}
+
 /** Rewrite top-level ESM/CommonJS module statements outside string literals and comments into `mj` bindings. */
 export function rewriteModuleImportsAndExports(src: string): string {
     let executionCode = src
@@ -101,10 +132,10 @@ export function rewriteModuleImportsAndExports(src: string): string {
             /(?:const|let|var)\s+(\{[^}\n]{0,300}\}|[\w$]+)\s*=\s*(?:await\s+)?import\s*\(\s*['"]([^'"\n]{1,300})['"]\s*\);?/g,
             (_m: string, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'dynamic import')
         )
-        executionCode = replaceOutsideNonCode(
+        executionCode = stripBarePackageStatement(
             executionCode,
-            /(?:await\s+)?import\s*\(\s*['"](?:fs|node:fs|path|node:path|memory-journal(?:-mcp)?|sqlite-journal|mcp|@modelcontextprotocol\/[^'"\n]{1,200})['"]\s*\);?/g,
-            () => '/* auto-healed dynamic import */'
+            BARE_PACKAGE_DYNAMIC_IMPORT_RE,
+            '/* auto-healed dynamic import */'
         )
         executionCode = replaceOutsideNonCode(
             executionCode,
@@ -118,10 +149,10 @@ export function rewriteModuleImportsAndExports(src: string): string {
             /(?:const|let|var)\s+(\{[^}\n]{0,300}\}|[\w$]+)\s*=\s*require\s*\(\s*['"]([^'"\n]{1,300})['"]\s*\);?/g,
             (_m: string, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'require')
         )
-        executionCode = replaceOutsideNonCode(
+        executionCode = stripBarePackageStatement(
             executionCode,
-            /^[ \t]*require\s*\(\s*['"](?:fs|node:fs|path|node:path|memory-journal(?:-mcp)?|sqlite-journal|mcp|@modelcontextprotocol\/[^'"\n]{1,200})['"]\s*\);?/gm,
-            () => '/* auto-healed require */'
+            BARE_PACKAGE_REQUIRE_RE,
+            '/* auto-healed require */'
         )
     }
     return executionCode

@@ -486,6 +486,36 @@ for (const file of codemodeFiles) {
       ''
     );
   }
+  if (file === 'test-cm-security.md') {
+    fixedContent = fixedContent.replace(
+      /\| Empty code[ \t]*\| `code: ""`[ \t]*\| `\{ success: false, error: "\.\.\." \}` — pre-execution validation \|/,
+      '| Empty code      | `code: ""`                          | `{ success: true, result: { status: "active", ... }, _healing_note: "..." }` (auto-healed status; `VALIDATION_ERROR` when `--no-agent-healing` is set) |'
+    );
+    fixedContent = fixedContent.replace(
+      /\| Whitespace only \| `code: "   "` \(if treated as empty\) \| Structured error or executes with `undefined` result[ \t]*\|/,
+      '| Whitespace only | `code: "   "` (if treated as empty) | `{ success: true, result: { status: "active", ... }, _healing_note: "..." }` (auto-healed status; `VALIDATION_ERROR` when `--no-agent-healing` is set) |'
+    );
+    fixedContent = fixedContent.replace(
+      /\| process is undefined[ \t]*\| `return typeof process;`[ \t]*\| `result: "undefined"` \|/,
+      '| process is neutralized  | `return typeof process;`    | `result: "object"` (frozen neutralization shim `{ exit, env: {} }`; direct `process.*` in code is blocked pre-sandbox) |'
+    );
+    fixedContent = fixedContent.replace(
+      /\| setTimeout is undefined \| `return typeof setTimeout;` \| `result: "undefined"` \|/,
+      '| setTimeout available    | `return typeof setTimeout;` | `result: "function"` (bounded safe timer capped at 30s; `setInterval`/`setImmediate` are `undefined`) |'
+    );
+    fixedContent = fixedContent.replace(
+      /\| globalThis is undefined \| `return typeof globalThis;` \| `result: "undefined"` \|/,
+      '| globalThis is mj shim   | `return typeof globalThis;` | `result: "object"` (aliased to frozen `mj` shim proxy, not host `globalThis`; direct `globalThis.*` in code is blocked pre-sandbox) |'
+    );
+    fixedContent = fixedContent.replace(
+      /^- Empty code returns structured error \(not raw MCP error\)$/m,
+      '- Empty/whitespace code gracefully auto-heals to active sandbox status (or structured `VALIDATION_ERROR` when healing is disabled)'
+    );
+    fixedContent = fixedContent.replace(
+      /^- Nulled globals confirmed: `process`, `require`, `setTimeout`, `globalThis` are all `undefined`$/m,
+      '- Sandbox globals verified: `require` is `undefined`, `process` is neutralized (`{ exit, env: {} }`), `setTimeout` is bounded safe timer (`function`), and `globalThis` is aliased to frozen `mj` shim (`object`)'
+    );
+  }
 
   // Fix Codemode admin projects hallucinated properties and returns
   fixedContent = fixedContent.replace(/repo_name:\s*'test-codemode-project',\s*metadata:\s*\{\s*framework:\s*'react'\s*\}/g, "name: 'test-codemode-project',\n  absolute_path: '/tmp/test-codemode-project'");

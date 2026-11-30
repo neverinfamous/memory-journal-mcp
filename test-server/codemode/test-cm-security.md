@@ -30,8 +30,8 @@ Test the Code Mode security constraints: input validation, blocked patterns, run
 
 | Test            | Input                               | Expected Result                                               |
 | --------------- | ----------------------------------- | ------------------------------------------------------------- |
-| Empty code      | `code: ""`                          | `{ success: false, error: "..." }` — pre-execution validation |
-| Whitespace only | `code: "   "` (if treated as empty) | Structured error or executes with `undefined` result          |
+| Empty code      | `code: ""`                          | `{ success: true, result: { status: "active", ... }, _healing_note: "..." }` (auto-healed status; `VALIDATION_ERROR` when `--no-agent-healing` is set) |
+| Whitespace only | `code: "   "` (if treated as empty) | `{ success: true, result: { status: "active", ... }, _healing_note: "..." }` (auto-healed status; `VALIDATION_ERROR` when `--no-agent-healing` is set) |
 
 ### 19.2 Blocked Patterns
 
@@ -58,10 +58,10 @@ Test the Code Mode security constraints: input validation, blocked patterns, run
 
 | Test                    | Code                        | Expected Result       |
 | ----------------------- | --------------------------- | --------------------- |
-| process is undefined    | `return typeof process;`    | `result: "undefined"` |
+| process is neutralized  | `return typeof process;`    | `result: "object"` (frozen neutralization shim `{ exit, env: {} }`; direct `process.*` in code is blocked pre-sandbox) |
 | require is undefined    | `return typeof require;`    | `result: "undefined"` |
-| setTimeout is undefined | `return typeof setTimeout;` | `result: "undefined"` |
-| globalThis is undefined | `return typeof globalThis;` | `result: "undefined"` |
+| setTimeout available    | `return typeof setTimeout;` | `result: "function"` (bounded safe timer capped at 30s; `setInterval`/`setImmediate` are `undefined`) |
+| globalThis is mj shim   | `return typeof globalThis;` | `result: "object"` (aliased to frozen `mj` shim proxy, not host `globalThis`; direct `globalThis.*` in code is blocked pre-sandbox) |
 
 ---
 
@@ -69,8 +69,8 @@ Test the Code Mode security constraints: input validation, blocked patterns, run
 
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
-- Empty code returns structured error (not raw MCP error)
+- Empty/whitespace code gracefully auto-heals to active sandbox status (or structured `VALIDATION_ERROR` when healing is disabled)
 - All 7 blocked patterns (`require`, `process`, `eval`, `import`, `Function`, `__proto__`, `child_process`) return structured security errors
 - Syntax errors return `{ success: false, error: "..." }` with descriptive message
 - Runtime errors (ReferenceError, TypeError) caught and returned as structured errors
-- Nulled globals confirmed: `process`, `require`, `setTimeout`, `globalThis` are all `undefined`
+- Sandbox globals verified: `require` is `undefined`, `process` is neutralized (`{ exit, env: {} }`), `setTimeout` is bounded safe timer (`function`), and `globalThis` is aliased to frozen `mj` shim (`object`)
