@@ -29,7 +29,7 @@ Test all 4 payload optimization features via Code Mode: Kanban throttling (`summ
 ### 30.1 Kanban Throttling
 
 ```javascript
-// Test code (Execute with mj_execute_code repo parameter: 'memory-journal-mcp'):
+// Test code (Execute with mj_execute_code workspace_id: 'memory-journal-mcp', project_number: 5, repo: 'memory-journal-mcp'):
 const failures = []
 
 // Summary mode: items should be empty, itemCount present
@@ -38,9 +38,9 @@ if (summary.columns) {
   if (!summary.summaryOnly) failures.push('summaryOnly flag not set')
   for (const col of summary.columns) {
     if (col.items?.length > 0)
-      failures.push(`summaryMode: column "${col.name}" has ${col.items.length} items, expected 0`)
+      failures.push(`summaryMode: column "${col.status}" has ${col.items.length} items, expected 0`)
     if (typeof col.itemCount !== 'number')
-      failures.push(`summaryMode: column "${col.name}" missing itemCount`)
+      failures.push(`summaryMode: column "${col.status}" missing itemCount`)
   }
 } else if (summary.success !== false) {
   failures.push('summary mode returned no columns and no error')
@@ -51,11 +51,11 @@ const limited = await mj.github.getKanbanBoard({ project_number: 5, item_limit: 
 if (limited.columns) {
   for (const col of limited.columns) {
     if (col.items?.length > 2)
-      failures.push(`itemLimit: column "${col.name}" has ${col.items.length} items, expected ≤2`)
+      failures.push(`itemLimit: column "${col.status}" has ${col.items.length} items, expected ≤2`)
     if (typeof col.itemCount !== 'number')
-      failures.push(`itemLimit: column "${col.name}" missing itemCount`)
+      failures.push(`itemLimit: column "${col.status}" missing itemCount`)
     if (col.itemCount > 2 && col.truncated !== true)
-      failures.push(`itemLimit: column "${col.name}" should be truncated`)
+      failures.push(`itemLimit: column "${col.status}" should be truncated`)
   }
 }
 
@@ -70,7 +70,7 @@ const defaultBoard = await mj.github.getKanbanBoard({ project_number: 5 })
 if (defaultBoard.columns) {
   for (const col of defaultBoard.columns) {
     if (typeof col.itemCount !== 'number')
-      failures.push(`default: column "${col.name}" missing itemCount`)
+      failures.push(`default: column "${col.status}" missing itemCount`)
   }
 }
 
@@ -92,7 +92,7 @@ return {
 ### 30.2 Body Truncation
 
 ```javascript
-// Test code (Execute with mj_execute_code repo parameter: 'memory-journal-mcp'):
+// Test code (Execute with mj_execute_code workspace_id: 'memory-journal-mcp', project_number: 5, repo: 'memory-journal-mcp'):
 const failures = []
 
 // Get a known issue for testing
