@@ -32,11 +32,11 @@ Test core CRUD operations through the Code Mode mj.* API bridge (Advanced cases)
 
 ```javascript
 // Test code:
-// NOTE: To test this properly, you must provide `workspace_id: "test-ws"` as a parameter
+// NOTE: To test this properly, you must provide `workspace_id: "test-ws"` and `project_number: 999` as parameters
 // to the OUTER `mj_execute_code` schema, NOT inside this javascript payload.
 
 const injected = await mj.core.createEntry({
-  // Deliberately omitting workspace_id here to test auto-injection from the wrapper
+  // Deliberately omitting workspace_id and project_number here to test auto-injection from the wrapper
   content: 'Sandbox wrapper injection test'
 })
 
@@ -45,7 +45,7 @@ await mj.admin.deleteEntry({ entry_id: injected.id, permanent: true })
 
 return {
   injectedSuccess: injected.success,
-  injectedProjectNumber: injected.projectNumber === 5
+  injectedProjectNumber: injected.projectNumber === 999
 }
 ```
 
@@ -61,18 +61,18 @@ return {
 // Create some entries
 const b = await mj.admin.batchCreateEntries({
   entries: [
-    { workspace_id: "test-ws", content: 'Pagination 1' },
-    { workspace_id: "test-ws", content: 'Pagination 2' }
+    { workspace_id: "ws-pagination", project_number: 999, content: 'Pagination 1' },
+    { workspace_id: "ws-pagination", project_number: 999, content: 'Pagination 2' }
   ]
 })
 
 // Page 1 (limit 1)
-const page1 = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 1 })
+const page1 = await mj.core.getRecentEntries({ workspace_id: "ws-pagination", limit: 1 })
 // Page 2 (limit 10)
-const page2 = await mj.core.getRecentEntries({ workspace_id: "test-ws", cursor: page1.next_cursor, limit: 10 })
+const page2 = await mj.core.getRecentEntries({ workspace_id: "ws-pagination", cursor: page1.next_cursor, limit: 10 })
 
 // Cleanup
-await mj.admin.batchDeleteEntries({ entry_ids: b.entryIds })
+await mj.admin.batchDeleteEntries({ entry_ids: b.entryIds, workspace_id: "ws-pagination", project_number: 999, permanent: true })
 
 return {
   page1HasMore: page1.hasMore,
@@ -89,10 +89,10 @@ return {
 
 ```javascript
 // Test code:
-// NOTE: To test this properly, you must provide `auto_version: true` as a parameter
+// NOTE: To test this properly, you must provide `workspace_id: "test-ws"`, `project_number: 999`, and `auto_version: true` as parameters
 // to the OUTER `mj_execute_code` schema.
 
-const entry = await mj.core.createEntry({ workspace_id: "test-ws", content: 'Auto version test' })
+const entry = await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: 'Auto version test' })
 
 // Update WITHOUT providing expectedVersion - should succeed because of outer `auto_version: true`
 const updated = await mj.admin.updateEntry({
@@ -116,25 +116,36 @@ return {
 
 ```javascript
 // Test code:
-// Provide workspace_id as a string instead of a number
+// Provide workspace_id as a string with explicit project_number, and also verify numeric workspace_id string coercion
 const entry = await mj.core.createEntry({
   workspace_id: "test-ws",
+  project_number: 999,
   content: 'String resolve test'
+})
+const numericEntry = await mj.core.createEntry({
+  workspace_id: 5,
+  project_number: 999,
+  content: 'Numeric workspace_id resolve test'
 })
 
 // Cleanup
-await mj.admin.deleteEntry({ entry_id: entry.id, permanent: true })
+await mj.admin.deleteEntry({ entry_id: entry.id, workspace_id: "test-ws", project_number: 999, permanent: true })
+await mj.admin.deleteEntry({ entry_id: numericEntry.id, workspace_id: 5, project_number: 999, permanent: true })
 
 return {
   stringResolveSuccess: entry.success,
-  resolvedProjectNumber: entry.projectNumber === 5
+  resolvedProjectNumber: entry.projectNumber === 999,
+  numericResolveSuccess: numericEntry.success,
+  numericWorkspaceCoerced: numericEntry.workspaceId === "5"
 }
 ```
 
-| Check                   | Expected |
-| ----------------------- | -------- |
-| `stringResolveSuccess`  | `true`   |
-| `resolvedProjectNumber` | `true`   |
+| Check                     | Expected |
+| ------------------------- | -------- |
+| `stringResolveSuccess`    | `true`   |
+| `resolvedProjectNumber`   | `true`   |
+| `numericResolveSuccess`   | `true`   |
+| `numericWorkspaceCoerced` | `true`   |
 
 ---
 

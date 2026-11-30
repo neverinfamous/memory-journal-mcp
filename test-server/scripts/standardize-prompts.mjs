@@ -566,6 +566,32 @@ for (const file of codemodeFiles) {
       'const created = await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: \'CM3 history test v1\' })'
     );
   }
+  if (file === 'test-cm-crud-advanced-part-2.md') {
+    fixedContent = fixedContent.replace(
+      /\/\/ NOTE: To test this properly, you must provide `workspace_id: "test-ws"` as a parameter\r?\n\/\/ to the OUTER `mj_execute_code` schema, NOT inside this javascript payload\./,
+      '// NOTE: To test this properly, you must provide `workspace_id: "test-ws"` and `project_number: 999` as parameters\n// to the OUTER `mj_execute_code` schema, NOT inside this javascript payload.'
+    );
+    fixedContent = fixedContent.replace(
+      /\/\/ Deliberately omitting workspace_id here to test auto-injection from the wrapper/,
+      '// Deliberately omitting workspace_id and project_number here to test auto-injection from the wrapper'
+    );
+    fixedContent = fixedContent.replace(
+      /injectedProjectNumber: injected\.projectNumber === 5/,
+      'injectedProjectNumber: injected.projectNumber === 999'
+    );
+    fixedContent = fixedContent.replace(
+      /const b = await mj\.admin\.batchCreateEntries\(\{\r?\n  entries: \[\r?\n    \{ workspace_id: "test-ws", content: 'Pagination 1' \},\r?\n    \{ workspace_id: "test-ws", content: 'Pagination 2' \}\r?\n  \]\r?\n\}\)\r?\n\r?\n\/\/ Page 1 \(limit 1\)\r?\nconst page1 = await mj\.core\.getRecentEntries\(\{ workspace_id: "test-ws", limit: 1 \}\)\r?\n\/\/ Page 2 \(limit 10\)\r?\nconst page2 = await mj\.core\.getRecentEntries\(\{ workspace_id: "test-ws", cursor: page1\.next_cursor, limit: 10 \}\)\r?\n\r?\n\/\/ Cleanup\r?\nawait mj\.admin\.batchDeleteEntries\(\{ entry_ids: b\.entryIds \}\)/,
+      'const b = await mj.admin.batchCreateEntries({\n  entries: [\n    { workspace_id: "ws-pagination", project_number: 999, content: \'Pagination 1\' },\n    { workspace_id: "ws-pagination", project_number: 999, content: \'Pagination 2\' }\n  ]\n})\n\n// Page 1 (limit 1)\nconst page1 = await mj.core.getRecentEntries({ workspace_id: "ws-pagination", limit: 1 })\n// Page 2 (limit 10)\nconst page2 = await mj.core.getRecentEntries({ workspace_id: "ws-pagination", cursor: page1.next_cursor, limit: 10 })\n\n// Cleanup\nawait mj.admin.batchDeleteEntries({ entry_ids: b.entryIds, workspace_id: "ws-pagination", project_number: 999, permanent: true })'
+    );
+    fixedContent = fixedContent.replace(
+      /\/\/ NOTE: To test this properly, you must provide `auto_version: true` as a parameter\r?\n\/\/ to the OUTER `mj_execute_code` schema\.\r?\n\r?\nconst entry = await mj\.core\.createEntry\(\{ workspace_id: "test-ws", content: 'Auto version test' \}\)/,
+      '// NOTE: To test this properly, you must provide `workspace_id: "test-ws"`, `project_number: 999`, and `auto_version: true` as parameters\n// to the OUTER `mj_execute_code` schema.\n\nconst entry = await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: \'Auto version test\' })'
+    );
+    fixedContent = fixedContent.replace(
+      /\/\/ Provide workspace_id as a string instead of a number\r?\nconst entry = await mj\.core\.createEntry\(\{\r?\n  workspace_id: "test-ws",\r?\n  content: 'String resolve test'\r?\n\}\)\r?\n\r?\n\/\/ Cleanup\r?\nawait mj\.admin\.deleteEntry\(\{ entry_id: entry\.id, permanent: true \}\)\r?\n\r?\nreturn \{\r?\n  stringResolveSuccess: entry\.success,\r?\n  resolvedProjectNumber: entry\.projectNumber === 5\r?\n\}\r?\n```\r?\n\r?\n\| Check                   \| Expected \|\r?\n\| ----------------------- \| -------- \|\r?\n\| `stringResolveSuccess`  \| `true`   \|\r?\n\| `resolvedProjectNumber` \| `true`   \|/,
+      '// Provide workspace_id as a string with explicit project_number, and also verify numeric workspace_id string coercion\nconst entry = await mj.core.createEntry({\n  workspace_id: "test-ws",\n  project_number: 999,\n  content: \'String resolve test\'\n})\nconst numericEntry = await mj.core.createEntry({\n  workspace_id: 5,\n  project_number: 999,\n  content: \'Numeric workspace_id resolve test\'\n})\n\n// Cleanup\nawait mj.admin.deleteEntry({ entry_id: entry.id, workspace_id: "test-ws", project_number: 999, permanent: true })\nawait mj.admin.deleteEntry({ entry_id: numericEntry.id, workspace_id: 5, project_number: 999, permanent: true })\n\nreturn {\n  stringResolveSuccess: entry.success,\n  resolvedProjectNumber: entry.projectNumber === 999,\n  numericResolveSuccess: numericEntry.success,\n  numericWorkspaceCoerced: numericEntry.workspaceId === "5"\n}\n```\n\n| Check                     | Expected |\n| ------------------------- | -------- |\n| `stringResolveSuccess`    | `true`   |\n| `resolvedProjectNumber`   | `true`   |\n| `numericResolveSuccess`   | `true`   |\n| `numericWorkspaceCoerced` | `true`   |'
+    );
+  }
 
   // Fix Codemode admin projects hallucinated properties and returns
   fixedContent = fixedContent.replace(/repo_name:\s*'test-codemode-project',\s*metadata:\s*\{\s*framework:\s*'react'\s*\}/g, "name: 'test-codemode-project',\n  absolute_path: '/tmp/test-codemode-project'");
