@@ -7,7 +7,7 @@
 
 **[GitHub](https://github.com/neverinfamous/memory-journal-mcp)** • **[Wiki](https://github.com/neverinfamous/memory-journal-mcp/wiki)** • **[Changelog](https://github.com/neverinfamous/memory-journal-mcp/blob/main/CHANGELOG.md)** • **[Release Article](https://adamic.tech/articles/memory-journal-mcp-server)**
 
-> **Value Proposition:** Keep project context across AI sessions. Recall past decisions, hand work off through GitHub, and resume without rebuilding the history by hand.
+> **Value Proposition:** Your own private, encrypted SQLite project memory — portable across Claude, Cursor, Copilot, Antigravity, and any MCP client. Recall past decisions, load adaptive session briefings, and hand work off through GitHub without rebuilding history by hand.
 
 **Experience true context-aware development:**
 
