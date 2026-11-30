@@ -3,7 +3,7 @@ import * as path from 'node:path'
 import type { ToolHandlerConfig } from '../../types/index.js'
 import { ValidationError } from '../../types/errors.js'
 import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
-import { assertSafeDirectoryPath } from '../../utils/security-utils.js'
+import { assertSafeDirectoryPath, PathTraversalError } from '../../utils/security-utils.js'
 import {
     cwdMatchesRegistryPath,
     findCanonicalRegistryKey,
@@ -112,6 +112,31 @@ export function assertConsistentGitScope(
     }
 }
 
+const PATH_LIKE_GIT_TARGET_RE = /[/\\:%~]|^\s|\s$|^\.|\.$|\.\./
+
+function isPathLikeGitTarget(target: string): boolean {
+    return target.includes('\0') || PATH_LIKE_GIT_TARGET_RE.test(target)
+}
+
+function assertSafeGitTargetDirectory(target: string, allowedRoots: string[]): boolean {
+    try {
+        assertSafeDirectoryPath(target, allowedRoots)
+        return fs.existsSync(target)
+    } catch (err: unknown) {
+        // [INVARIANT] Plain unregistered workspace names (e.g. 'test-ws') are not directory paths;
+        // when server cwd is outside allowedRoots, let non-path-like targets fall through to ValidationError
+        // while still rejecting path-like traversals, encodings, ADS colons, and Windows device names.
+        if (
+            !isPathLikeGitTarget(target) &&
+            err instanceof PathTraversalError &&
+            err.message.includes('Directory path escapes allowed sandbox boundaries:')
+        ) {
+            return false
+        }
+        throw err
+    }
+}
+
 export function resolveExplicitGitTarget(
     target: string | undefined,
     pNum: number | undefined,
@@ -136,11 +161,8 @@ export function resolveExplicitGitTarget(
                 }
             }
         }
-        if (allowedRoots.length > 0) {
-            assertSafeDirectoryPath(target, allowedRoots)
-            if (fs.existsSync(target)) {
-                return target
-            }
+        if (allowedRoots.length > 0 && assertSafeGitTargetDirectory(target, allowedRoots)) {
+            return target
         }
         throw new ValidationError(
             `Git repository '${target}' did not resolve to an existing path. ${formatRegisteredReposHint(registry)} Pass repo, project_number, or a registered cwd.`
