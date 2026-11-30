@@ -271,7 +271,9 @@ function resolveAliasedKey(startKey: string, value: unknown, ctx: KeyContext): s
     if (startKey === 'user' && (methodLower === 'search_audit_log' || methodLower === 'searchauditlog')) {
         return startKey
     }
-    if ((startKey === 'title' || startKey === 'body') && isGithubTool) return startKey
+    if ((startKey === 'title' || startKey === 'body' || startKey === 'comment') && isGithubTool) {
+        return startKey
+    }
     if (
         startKey === 'keep' &&
         !(methodName !== undefined && hasMethodToken(methodName, 'cleanup') && hasMethodToken(methodName, 'backups'))

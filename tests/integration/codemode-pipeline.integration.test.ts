@@ -74,6 +74,7 @@ describe('Cross-Subsystem Integration: Code Mode End-to-End Pipeline', () => {
     })
 
     afterEach(async () => {
+        vi.restoreAllMocks()
         if (savedTeamAuthor === undefined) {
             delete process.env['TEAM_AUTHOR']
         } else {
@@ -405,5 +406,140 @@ describe('Cross-Subsystem Integration: Code Mode End-to-End Pipeline', () => {
         expect(auditedTools).toContain('get_recent_entries')
         expect(auditedTools).toContain('team_create_entry')
         expect(auditedTools).toContain('mj_execute_code')
+    })
+
+    it('executes GitHub issue lifecycle with comment, resolution_notes, and move_to_done through Code Mode', async () => {
+        const config = createConfig({
+            codemodeInternalFullAccess: true,
+            projectRegistry: {
+                'alpha-repo': { path: '', project_number: 101 },
+            },
+        })
+        const github = getGitHubIntegration('.', runtime)
+        let issueState: 'OPEN' | 'CLOSED' = 'OPEN'
+
+        vi.spyOn(github, 'isApiAvailable').mockReturnValue(true)
+        const repoInfo = {
+            owner: 'testowner',
+            repo: 'alpha-repo',
+            branch: 'main',
+            remoteUrl: 'https://github.com/testowner/alpha-repo.git',
+        }
+        vi.spyOn(github, 'getRepoInfo').mockResolvedValue(repoInfo)
+        vi.spyOn(github, 'getCachedRepoInfo').mockReturnValue(repoInfo)
+        vi.spyOn(github, 'createIssue').mockResolvedValue({
+            number: 665,
+            title: 'CM4 Test: Code Mode Issue',
+            url: 'https://github.com/testowner/alpha-repo/issues/665',
+            nodeId: 'ISSUE_NODE_665',
+        })
+        vi.spyOn(github, 'getIssue').mockImplementation(() =>
+            Promise.resolve({
+                number: 665,
+                title: 'CM4 Test: Code Mode Issue',
+                url: 'https://github.com/testowner/alpha-repo/issues/665',
+                state: issueState,
+                nodeId: 'ISSUE_NODE_665',
+                body: 'Created via Code Mode test',
+                labels: ['test'],
+                assignees: [],
+                createdAt: '2026-11-30T00:00:00Z',
+                updatedAt: '2026-11-30T00:00:00Z',
+                closedAt: issueState === 'CLOSED' ? '2026-11-30T00:01:00Z' : null,
+                commentsCount: 0,
+            })
+        )
+        const closeIssueSpy = vi.spyOn(github, 'closeIssue').mockImplementation(() => {
+            issueState = 'CLOSED'
+            return Promise.resolve({
+                success: true,
+                url: 'https://github.com/testowner/alpha-repo/issues/665',
+            })
+        })
+        vi.spyOn(github, 'getProjectKanban').mockResolvedValue({
+            projectId: 'PVT_101',
+            projectNumber: 101,
+            projectTitle: 'Alpha Board',
+            statusFieldId: 'FIELD_STATUS',
+            statusOptions: [
+                { id: 'OPT_BACKLOG', name: 'Backlog', color: 'GREEN' },
+                { id: 'OPT_DONE', name: 'Done', color: 'ORANGE' },
+            ],
+            columns: [],
+            totalItems: 0,
+        })
+        vi.spyOn(github, 'addProjectItem').mockResolvedValue({
+            success: true,
+            itemId: 'PVTI_665',
+        })
+        vi.spyOn(github, 'moveProjectItem').mockResolvedValue({ success: true })
+
+        const script = `
+            const created = await mj.github.createGithubIssueWithEntry({
+                title: 'CM4 Test: Code Mode Issue',
+                body: 'Created via Code Mode test',
+                labels: ['test'],
+                project_number: 101,
+                tags: ['codemode4-test'],
+            });
+            const issueNum = created.issue?.number;
+            const closed = await mj.github.closeGithubIssueWithEntry({
+                issue_number: issueNum,
+                resolution_notes: 'CM4 test complete',
+                comment: 'Closing via Code Mode',
+                move_to_done: true,
+                project_number: 101,
+            });
+            const alreadyClosed = await mj.github.closeGithubIssueWithEntry({
+                issue_number: issueNum,
+            });
+            return {
+                createSuccess: created.success,
+                issueNumber: issueNum,
+                hasJournal: !!created.journalEntry,
+                hasProject: !!created.project,
+                closeSuccess: closed.success,
+                closeHasKanban: !!closed.kanban,
+                kanbanMoved: closed.kanban?.moved,
+                alreadyClosedError: alreadyClosed.success === false,
+                alreadyClosedMsg: alreadyClosed.error,
+            };
+        `
+
+        const res = await callTool(
+            'mj_execute_code',
+            {
+                code: script,
+                repo: 'alpha-repo',
+                workspace_id: 'alpha-repo',
+                project_number: 101,
+            },
+            db,
+            vectorManager,
+            github,
+            config,
+            undefined,
+            teamDb,
+            teamVectorManager
+        )
+
+        expect(getProp(res, 'error')).toBeUndefined()
+        expect(res).toMatchObject({ success: true })
+        const resultObj = getProp(res, 'result')
+        expect(getProp(resultObj, 'createSuccess')).toBe(true)
+        expect(getProp(resultObj, 'issueNumber')).toBe(665)
+        expect(getProp(resultObj, 'hasJournal')).toBe(true)
+        expect(getProp(resultObj, 'hasProject')).toBe(true)
+        expect(getProp(resultObj, 'closeSuccess')).toBe(true)
+        expect(getProp(resultObj, 'closeHasKanban')).toBe(true)
+        expect(getProp(resultObj, 'kanbanMoved')).toBe(true)
+        expect(getProp(resultObj, 'alreadyClosedError')).toBe(true)
+        expect(String(getProp(resultObj, 'alreadyClosedMsg'))).toContain('already closed')
+        expect(closeIssueSpy).toHaveBeenCalledWith(
+            'testowner',
+            'alpha-repo',
+            665,
+            'Closing via Code Mode'
+        )
     })
 })

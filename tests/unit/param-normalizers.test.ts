@@ -550,6 +550,35 @@ describe('src/codemode/api/param-normalizer.ts (convertKeysToSnakeCase & normali
         ).toBe('Closing')
         expect(
             convertKeysToSnakeCase(
+                {
+                    issue_number: 42,
+                    resolution_notes: 'CM4 test complete',
+                    comment: 'Closing via Code Mode',
+                    move_to_done: true,
+                    project_number: 5,
+                },
+                'closeGithubIssueWithEntry'
+            )
+        ).toEqual({
+            issue_number: 42,
+            resolution_notes: 'CM4 test complete',
+            comment: 'Closing via Code Mode',
+            move_to_done: true,
+            project_number: 5,
+        })
+        expect(
+            convertKeysToSnakeCase(
+                { issue_number: 42, comment: 'Closing via snake_case' },
+                'close_github_issue_with_entry'
+            )['comment']
+        ).toBe('Closing via snake_case')
+        expect(
+            convertKeysToSnakeCase({ issue_number: 42, comment: 'Closing via alias' }, 'closeIssue')[
+                'comment'
+            ]
+        ).toBe('Closing via alias')
+        expect(
+            convertKeysToSnakeCase(
                 { source: '1', target: '2', type: 'references', message: 'linked' },
                 'linkEntries'
             )
