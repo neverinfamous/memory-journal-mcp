@@ -244,8 +244,10 @@ src/
 ├── vendor/                     # Vendored internal packages
 └── vector/                     # Semantic search (sqlite-vec + transformers)
 
-skills/                         # Bundled agent skills (MCP & CLI)
-└── memory-journal-mcp/         # Bundled agent skill shipped with npm and served via SEP-2640
+skills/                         # Bundled agent skills (MCP & CLI, shipped with npm and served via SEP-2640)
+├── memory-journal-mcp/         # Code Mode, multi-repo briefing, graph recall, & 7-dim entries
+├── datadog/                    # Datadog monitoring, OpenMetrics v2, & vendored dd-* sub-skills
+└── opentelemetry/              # OpenTelemetry traces/metrics/logs & Prometheus /metrics hygiene
 ```
 
 ## 🤝 Community

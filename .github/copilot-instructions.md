@@ -75,7 +75,7 @@ Most JSON resource responses include `_meta.tokenEstimate` using the `Math.ceil(
 - **Docker Tags**: `docker-publish.yml` publishes `docker.io/writenotenow/memory-journal-mcp`. The multi-arch manifest is tagged `latest`, `v<package.json version>`, and `sha-<short>`. Platform images are tagged `sha-<short>-amd64` and `sha-<short>-arm64` before the manifest merge. Keep `DOCKER_README.md` within Docker Hub's 25,000-character full-description limit.
 - **Dual-Schema Pattern**: All schemas must separate stringified input from strict internal domain types. Zod schemas are used.
 - **Vendor Sync**: Ensure vendored libraries in `src/vendor/` (`lib-agent-exec` and `lib-git-history`, tracked in `src/vendor/VENDOR.json`) are kept in sync via `pnpm run sync:vendor` and validated via `pnpm run check:vendor-deps` (executed via `tsx scripts/sync-vendor.ts`).
-- **Guardrails**: `GOTCHAS_HELP` (`src/constants/instructions/gotchas.ts`) documents critical usage gotchas (covering search/query, backup/restore, GitHub/Kanban, content formatting, and sandbox execution), `memory://briefing` injects the session initialization guardrail, `healAgentHallucinations` (`src/handlers/tools/schemas/hallucination-healer.ts`) autonomously normalizes malformed tool arguments, and the session briefing health alert includes the string `Consider running mj-mcp-optimize`, which is not a bin, script, tool, or prompt. The maintenance prompt is `optimize-journal`.
+- **Guardrails**: `GOTCHAS_HELP` (`src/constants/instructions/gotchas.ts`) documents critical usage gotchas (covering search/query, backup/restore, GitHub/Kanban, content formatting, and sandbox execution), `memory://briefing` injects the session initialization guardrail, `healAgentHallucinations` (`src/handlers/tools/schemas/hallucination-healer.ts`) autonomously normalizes malformed tool arguments, and the session briefing health alert references the `optimize-journal` maintenance prompt.
 - **Code Mode Error Proxy**: Code Mode API, Promise, and Worker proxies intercept and enrich errors with the `🛠️ AUTONOMOUS HEALING:` guidance prefix, while `worker-result-proxy.ts` prefixes `.error` with `[${code}]`.
 
 ## Architecture
@@ -130,7 +130,7 @@ src/
 | `test-server/tool-reference.md`          | Categorized tool inventory                       |
 | `CONTRIBUTING.md`                        | Development setup and PR guidelines                  |
 
-Do not copy tool, prompt, or resource totals out of `test-server/code-map.md` or `test-server/tool-reference.md`. Those blurbs still say 108 tools and 28 resources. Inventory is `getAllToolNames().length` and `getResources()`. Group membership belongs in `TOOL_GROUPS`.
+Do not copy tool, prompt, or resource totals out of `test-server/code-map.md` or `test-server/tool-reference.md`. Inventory is `getAllToolNames().length` and `getResources()`. Group membership belongs in `TOOL_GROUPS`.
 
 ## Review Checklist
 

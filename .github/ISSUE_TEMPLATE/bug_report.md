@@ -36,12 +36,12 @@ A clear and concise description of what actually happened.
 **System:**
 
 - OS: [e.g. Windows 11, macOS 14, Ubuntu 22.04]
-- Python Version: [e.g. 3.11.5]
+- Node.js Version: [e.g. 24.x, 26.x]
 - Docker Version: [e.g. 24.0.6] (if using Docker)
 
 **Memory Journal MCP:**
 
-- Version/Tag: [e.g. :lite, :latest, commit hash]
+- Version/Tag: [e.g. v9.1.0, :latest, sha-<short>]
 - Installation Method: [Docker Hub, local build, manual]
 
 ## 📋 Configuration

@@ -4,7 +4,7 @@
   "additionalTeamDbs": {
     "other-team": "/path/to/data/other_team.db"
   },
-  "teamDefaultRole": "viewer",
+  "teamDefaultRole": "denied",
   "teamAdmin": "your_username",
   "defaultWorkspaceId": "default",
   "projectRegistry": {

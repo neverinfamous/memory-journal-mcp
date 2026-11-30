@@ -63,7 +63,7 @@ create_entry({
 
 ```bash
 # Example command or configuration
-docker run memory-journal-mcp --new-feature
+docker run writenotenow/memory-journal-mcp --new-feature
 ```
 
 ## 🔀 Alternatives Considered

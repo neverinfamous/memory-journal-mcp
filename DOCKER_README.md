@@ -160,7 +160,7 @@ mkdir data
 
 Add this to your `~/.cursor/mcp.json`, Claude Desktop config, or equivalent:
 
-### Basic Configuration
+#### Basic Configuration
 
 > 💡 **Tip:** `npx memory-journal-mcp project create <name> --path <path> [--number <project-number>]` updates `projectRegistry` in `memory-journal.config.json` (default `~/.gemini/config/memory-journal.config.json`, or `MEMORY_JOURNAL_CONFIG`); a client `PROJECT_REGISTRY` env var overrides it.
 
@@ -186,7 +186,7 @@ Add this to your `~/.cursor/mcp.json`, Claude Desktop config, or equivalent:
 }
 ```
 
-### Advanced Configuration (Recommended)
+#### Advanced Configuration (Recommended)
 
 ```json
 {
@@ -227,7 +227,7 @@ Add this to your `~/.cursor/mcp.json`, Claude Desktop config, or equivalent:
 }
 ```
 
-### 📋 Customizing the Session Briefing
+#### 📋 Customizing the Session Briefing
 
 The `memory://briefing` resource is dynamically assembled with zero-waste `0`/`false` suppression (skipping disabled API/SQL/git calls), actionable `Config` alerts, 14-day graph pivots (blockers, stale anchors, dirty-file overlap), and `History-Impact` commit velocity. Tune three dimensions:
 
@@ -237,7 +237,7 @@ The `memory://briefing` resource is dynamically assembled with zero-waste `0`/`f
 
 Set `RULES_FILE_PATH` and `SKILLS_DIR_PATH` to surface agent rules and skills as companion resources. In multi-repo setups, agents read `memory://briefing/{+repo}` for repo-scoped context.
 
-**[Full briefing customization guide with presets →](https://github.com/neverinfamous/memory-journal-mcp#customizing-the-session-briefing)**
+**[Full briefing customization guide with presets →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Configuration#session-briefing-customization)**
 
 **Variants** (modify the config array above):
 
@@ -308,6 +308,10 @@ Schedule nightly **[Agentic CMS Automations →](https://github.com/neverinfamou
 For production deployments, enable full OAuth 2.1 support on the HTTP transport (opt-in via `--oauth-enabled`). Features include RFC 9728/8414 discovery, JWKS token validation, and granular scopes.
 
 **[See the OAuth 2.1 Setup Guide in the Wiki →](https://github.com/neverinfamous/memory-journal-mcp/wiki/HTTP-Transport#configuration-reference)**
+
+### 🛡️ Image Security, Tags & Permissions
+
+Multi-arch images (`linux/amd64`, `linux/arm64`) publish as `latest`, `v<version>`, and `sha-<short>` with SBOMs, build provenance, and Docker Scout CVE gating. Containers run as non-root `appuser:appgroup` (UID/GID `1001`) with mode `700` on `/app/data` and `/app/logs`.
 
 ## 📄 License
 

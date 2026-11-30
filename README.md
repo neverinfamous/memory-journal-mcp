@@ -10,7 +10,6 @@
 **[📚 Full Documentation (Wiki)](https://github.com/neverinfamous/memory-journal-mcp/wiki)** • **[Changelog](CHANGELOG.md)** • **[Security](SECURITY.md)** • **[Release Article](https://adamic.tech/articles/memory-journal-mcp-server)**
 
 > [!TIP]
-> **Value Proposition**
 > Bridge disconnected AI sessions seamlessly. Enable persistent project memory instantly. Automate handoffs with robust GitHub integration. Keep project context across AI sessions. Recall past decisions, hand work off through GitHub, and resume without rebuilding the history by hand.
 
 **🚀 Quick Deploy:**
@@ -250,11 +249,13 @@ This exposes only `mj_execute_code` and `update_configuration` to the client's `
 
 _Note: Configuration is resolved using strict precedence: `CLI flags > Environment Variables > Config File > Defaults` (see [`memory-journal-config-example.json`](memory-journal-config-example.json), [`examples/configs/memory-journal.config.yaml`](examples/configs/memory-journal.config.yaml), [`mcp-config-example.json`](mcp-config-example.json), and [`examples/`](examples/README.md))._
 
-> 🛠️ **Debugging Configuration:** Run `memory-journal-mcp --dump-config` (or pass `--dump-config` as an arg) to print the fully resolved configuration payload with automatically redacted secrets. This is the primary method for diagnosing overriding issues.
+> [!NOTE]
+> **Debugging configuration:** Run `memory-journal-mcp --dump-config` (or pass `--dump-config` as an arg) to print the fully resolved configuration payload with automatically redacted secrets. This is the primary method for diagnosing overriding issues.
 
 ### Configure Basics Quickly
 
-> 💡 **Tip:** `npx memory-journal-mcp project create <name> --path <repo-path> [--number <project-number>]` writes `projectRegistry` to `memory-journal.config.json` (default `~/.gemini/config/memory-journal.config.json`, or `MEMORY_JOURNAL_CONFIG`). It does not edit the `PROJECT_REGISTRY` environment variable. A `PROJECT_REGISTRY` value in the MCP client overrides the file. Leave `PROJECT_REGISTRY` unset so the server loads that file.
+> [!TIP]
+> `npx memory-journal-mcp project create <name> --path <repo-path> [--number <project-number>]` writes `projectRegistry` to `memory-journal.config.json` (default `~/.gemini/config/memory-journal.config.json`, or `MEMORY_JOURNAL_CONFIG`). It does not edit the `PROJECT_REGISTRY` environment variable. A `PROJECT_REGISTRY` value in the MCP client overrides the file. Leave `PROJECT_REGISTRY` unset so the server loads that file.
 
 ```json
 {
@@ -274,8 +275,6 @@ _Note: Configuration is resolved using strict precedence: `CLI flags > Environme
 ### Power Up with Advanced Configuration
 
 Showcasing the full power of the server, including Multi-Project Routing, Team Collaboration, Copilot awareness, and Context Injections.
-
-> 💡 **Tip:** `npx memory-journal-mcp project create <name> --path <repo-path> [--number <project-number>]` writes `projectRegistry` to `memory-journal.config.json` (default `~/.gemini/config/memory-journal.config.json`, or `MEMORY_JOURNAL_CONFIG`). It does not edit the `PROJECT_REGISTRY` environment variable. A `PROJECT_REGISTRY` value in the MCP client overrides the file. Leave `PROJECT_REGISTRY` unset so the server loads that file.
 
 ```json
 {
@@ -311,7 +310,8 @@ Showcasing the full power of the server, including Multi-Project Routing, Team C
 }
 ```
 
-> 💡 **Tip:** Optimize your context window! **Journal entries** (`BRIEFING_ENTRY_COUNT`) should complement Git commits — capture the *why*, rejected alternatives, invariants, and open risks rather than restating commit diffs. **Session summaries** (`BRIEFING_SUMMARY_COUNT`) surface high-level retrospectives across AI sessions.
+> [!TIP]
+> Optimize your context window! **Journal entries** (`BRIEFING_ENTRY_COUNT`) should complement Git commits — capture the *why*, rejected alternatives, invariants, and open risks rather than restating commit diffs. **Session summaries** (`BRIEFING_SUMMARY_COUNT`) surface high-level retrospectives across AI sessions.
 
 ### 📋 Customizing the Session Briefing
 
@@ -388,8 +388,7 @@ Restart your MCP client and start journaling!
 ### Connect Remotely with HTTP/SSE Transport
 
 > [!IMPORTANT]
-> **Security Posture: Stdio vs HTTP (Fail-Closed Startup Guards)**
->
+> Stdio and HTTP/SSE transports follow distinct security postures (HTTP enforces three fail-closed startup guards):
 > - **Stdio (Default):** Runs implicitly within the secure boundaries of your local IDE or command-line environment. No explicit authentication is required because the execution context is already trusted (`ALLOWED_IO_ROOTS` defaults to fail-closed `[]` unless configured).
 > - **HTTP/SSE (`--transport http`):** Exposes the server over a network socket and enforces **three fail-closed startup guards**:
 >   1. **Mandatory Filesystem Boundary (`ALLOWED_IO_ROOTS` / `--allowed-io-roots`):** Always required in HTTP mode so filesystem boundaries are explicitly declared.
@@ -471,7 +470,8 @@ memory-journal-mcp --transport http --port 3000 --stateless --allowed-io-roots /
 
 Startup auto-prune enforces two-stage data lifecycle hygiene automatically on boot (`0` = disabled), and one-shot `admin` CLI subcommands handle database maintenance (`backup`, `restore`, `vacuum`, `prune`, `rebuild-index`) without running a background scheduler inside the MCP server.
 
-> **Note:** For recurring automation across IDE sessions, use client-driven **[Nightly CMS Automations →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)** (`CMS-02` / `CMS-04`) or OS-level scheduling (`cron`, Windows Task Scheduler) invoking `memory-journal-mcp admin <command>` or `mj_execute_code` tools directly.
+> [!NOTE]
+> For recurring automation across IDE sessions, use client-driven **[Nightly CMS Automations →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)** (`CMS-02` / `CMS-04`) or OS-level scheduling (`cron`, Windows Task Scheduler) invoking `memory-journal-mcp admin <command>` or `mj_execute_code` tools directly.
 
 ```bash
 memory-journal-mcp --archive-older-than-days 90 \
@@ -562,7 +562,8 @@ export OAUTH_CLOCK_TOLERANCE=60
 memory-journal-mcp --transport http --port 3000
 ```
 
-> **Note:** OAuth is opt-in. When not enabled, the server falls back to simple token authentication via `MCP_AUTH_TOKEN` environment variable, or runs without authentication. For a turnkey local Keycloak 26.8.2 OAuth 2.1 Compose setup, see [`examples/oauth-keycloak/`](examples/oauth-keycloak/README.md).
+> [!NOTE]
+> OAuth is opt-in. When not enabled, the server falls back to simple token authentication via `MCP_AUTH_TOKEN` environment variable, or runs without authentication. For a turnkey local Keycloak 26.8.2 OAuth 2.1 Compose setup, see [`examples/oauth-keycloak/`](examples/oauth-keycloak/README.md).
 
 ### 🔄 Session Management
 
@@ -608,9 +609,11 @@ Trigger either workflow on demand or via scheduled background agents in **Cursor
 | `TRANSPORT` / `PORT` / `MCP_HOST` / `STATELESS`                                                                                                                                             | Transport mode (`stdio` or `http`; CLI: `--transport`), HTTP port (`--port`, default: `3000`), bind address (`--server-host`, fallback: `HOST`, default: `localhost`), and stateless HTTP mode (`--stateless`, default: `false`)                                       |
 | `CORS_ORIGIN` / `MCP_CORS_ORIGIN` / `MCP_RATE_LIMIT_MAX`                                                                                                                                    | Allowed CORS origins (`--cors-origin`) and per-IP/minute HTTP rate limit (default: `100`)                                                                                                                                                                              |
 | `GITHUB_TOKEN`                                                                                                                                                                              | Personal access token for GitHub integrations                                                                                                                                                                                                                          |
+| `GITHUB_HOST`                                                                                                                                                                               | Hostname used in constructed GitHub issue URLs (default: `github.com`; set for GitHub Enterprise)                                                                                                                                                                      |
 | `DEFAULT_PROJECT_NUMBER`                                                                                                                                                                    | Default GitHub Project number for issue auto-assignment (CLI: `--default-project`)                                                                                                                                                                                     |
 | `PROJECT_REGISTRY`                                                                                                                                                                          | JSON map of repo names to local paths and project numbers                                                                                                                                                                                                              |
 | `EMBEDDING_MODEL`                                                                                                                                                                           | HuggingFace transformers model for semantic search (CLI: `--embedding-model`, default: `Xenova/all-MiniLM-L6-v2`)                                                                                                                                                      |
+| `EMBEDDING_CACHE_DIR`                                                                                                                                                                       | Directory for cached HuggingFace ONNX model weights (default: `<dirname(DB_PATH)>/.cache/huggingface`)                                                                                                                                                                 |
 | `AUTO_REBUILD_INDEX`                                                                                                                                                                        | Rebuild vector search index on startup (`true`/`false`, CLI: `--auto-rebuild-index`)                                                                                                                                                                                   |
 | **Security & Tooling**                                                                                                                                                                      |                                                                                                                                                                                                                                                                        |
 | `ALLOWED_IO_ROOTS`                                                                                                                                                                          | Comma-separated paths for Code Mode and IO filesystem boundaries (fail-closed in stdio; mandatory when `--transport http` is used)                                                                                                                                     |
@@ -628,17 +631,17 @@ Trigger either workflow on demand or via scheduled background agents in **Cursor
 | `BRIEFING_IMPORTANCE_THRESHOLD`                                                                                                                                                             | Minimum importance score for briefing entries (default: 0.3)                                                                                                                                                                                                           |
 | `BRIEFING_INCLUDE_TEAM`                                                                                                                                                                     | Include entries from the team database (default: false)                                                                                                                                                                                                                |
 | `BRIEFING_GRAPH`                                                                                                                                                                            | Include relationship graph pivots & 14-day linkage hints in `memory://briefing` (default: true; disable via `false` or `--no-briefing-graph`)                                                                                                                          |
-| `BRIEFING_INSIGHTS`                                                                                                                                                                         | Include the Insights row (GitHub repo stats/traffic + analytics digest) in `memory://briefing`; `false` skips those API calls (default: true; disable via `false` or `--no-briefing-insights`)                                      |
+| `BRIEFING_INSIGHTS`                                                                                                                                                                         | Include the Insights row (GitHub repo stats/traffic + analytics digest) in `memory://briefing`; `false` skips those API calls (default: true; disable via `false` or `--no-briefing-insights`)                                                                         |
 | `BRIEFING_ISSUE_COUNT` / `BRIEFING_PR_COUNT` / `BRIEFING_PR_STATUS`                                                                                                                         | GitHub Issues (default: `0`), PRs (default: `0`), and PR status breakdown (default: `false`) in briefing                                                                                                                                                               |
 | `BRIEFING_MILESTONE_COUNT`                                                                                                                                                                  | GitHub Milestones to list with titles (default: `3`)                                                                                                                                                                                                                   |
-| `BRIEFING_WORKFLOW_COUNT` / `BRIEFING_WORKFLOW_STATUS` / `BRIEFING_COPILOT_REVIEWS`                                                                                                         | CI workflow runs (default: `0`), status breakdown (default: `false`), and Copilot review state (default: `false`)                                                                                                                                                      |
+| `BRIEFING_WORKFLOW_COUNT` / `BRIEFING_WORKFLOW_STATUS` / `BRIEFING_COPILOT_REVIEWS` (alias: `BRIEFING_COPILOT`)                                                                             | CI workflow runs (default: `0`), status breakdown (default: `false`), and Copilot review state (default: `false`; `BRIEFING_COPILOT_REVIEWS` wins if both are set)                                                                                                     |
 | `STALENESS_ACTIVE_HOURS` / `STALENESS_RECENT_DAYS` / `STALENESS_STALE_DAYS`                                                                                                                 | Thresholds for `memory://staleness` project classification (defaults: `24`h / `7`d / `30`d)                                                                                                                                                                            |
 | `RULES_FILE_PATH` / `SKILLS_DIR_PATH` / `MEMORY_JOURNAL_WORKFLOW_SUMMARY`                                                                                                                   | Injected behavioral rules, skills index, and workflow summary (`memory-journal.config.{yaml,yml,json}` keys: `"rulesFile"`, `"skillsDir"`, `"workflowSummary"`)                                                                                                        |
 | **OAuth (HTTP Mode)**                                                                                                                                                                       |                                                                                                                                                                                                                                                                        |
 | `OAUTH_ENABLED`                                                                                                                                                                             | Enable OAuth 2.1 authentication (default: false)                                                                                                                                                                                                                       |
 | `OAUTH_ISSUER` / `OAUTH_AUDIENCE` / `OAUTH_JWKS_URI` / `OAUTH_CLOCK_TOLERANCE` / `PUBLIC_ORIGIN` / `OAUTH_ALLOW_PLAINTEXT_LOOPBACK`                                                         | OAuth token verification parameters (clock tolerance default: 60s), non-loopback RFC 9728 public origin (`--public-origin`), and local dev plaintext loopback issuer flag (`--oauth-allow-plaintext-loopback`)                                                         |
 | **Telemetry & Administration**                                                                                                                                                              |                                                                                                                                                                                                                                                                        |
-| `AUDIT_LOG_PATH` / `AUDIT_REDACT` / `AUDIT_READS` / `AUDIT_LOG_MAX_SIZE`                                                                                                                    | Path to JSONL audit log file, argument/result redaction, read-call logging, and rotation size limit (default: 10MB)                                                                                                                                                    |
+| `AUDIT_LOG_PATH` (fallback: `MEMORY_JOURNAL_AUDIT_LOG`) / `AUDIT_REDACT` / `AUDIT_READS` / `AUDIT_LOG_MAX_SIZE`                                                                             | Path to JSONL audit log file (or `stderr`), argument/result redaction, read-call logging, and rotation size limit (default: 10MB)                                                                                                                                      |
 | `METRICS_EXPORT` / `PERSIST_METRICS` / `METRICS_PATH` / `MJ_METRICS_PORT` / `MJ_METRICS_HOST`                                                                                               | Prometheus export (`METRICS_EXPORT=prometheus` auto-starts the standalone metrics server on `127.0.0.1:9465` in addition to mounting `/metrics` on the HTTP transport — skipped fail-closed when OAuth 2.1 is enabled without `--auth-token`/`MCP_AUTH_TOKEN`), disk-persisted metrics (`--persist-metrics`, `--metrics-path`), and dedicated scrape port/host |
 | `ARCHIVE_OLDER_THAN_DAYS` / `PRUNE_OLDER_THAN_DAYS` / `HARD_DELETE_OLDER_THAN_DAYS` / `PRUNE_IMPORTANCE_THRESHOLD` / `PRUNE_DRY_RUN` / `PRUNE_EXCLUDE_TAGS` | Startup lifecycle archiving and pruning (days default: `0` = disabled), importance threshold (default: `0.15`), dry-run (default: `false`), and exclusion tags                                                                                                     |
 | `DEBUG` / `DISABLE_ISSUE_LOGGING`                                                                                                                                                           | Append `details.internal_message` to structured `formatHandlerError()` payloads when `DEBUG=true` (use `LOG_LEVEL=debug` for verbose logging), and suppress automated runtime issue logging                                                                           |
@@ -769,7 +772,8 @@ pnpm run test:e2e  # End-to-end HTTP/SSE transport tests
 
 ### Security
 
-> **Note**: When updating schemas or validation logic, please refer to the `/zod` skill for best practices on Standard Schema and Safe Parsing.
+> [!NOTE]
+> When updating schemas or validation logic, follow Zod 4 Standard Schema and safe parsing best practices.
 
 - **Deterministic error handling** - Every tool returns structured `{success, error, code, category, suggestion, recoverable}` responses with actionable context — no raw exceptions, no silent failures, no misleading messages
 - **Local-first** - All data stored locally, no external API calls (except optional GitHub)
