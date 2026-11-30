@@ -52,19 +52,27 @@ const bUpdated = await mj.team.teamBatchUpdateEntries({
 // Batch Delete
 const bDeleted = await mj.team.teamBatchDeleteEntries({
   workspace_id: "test-ws",
-  entry_ids: [id1, id2]
+  entry_ids: [id1, id2],
+  permanent: true
 })
 
 // Verify Aliases
-const bAliasCreated = await mj.team.teamBatchCreateEntries({
+const bAliasCreated = await mj.team.batchCreate({
   workspace_id: "test-ws",
-  entries: [
+  items: [
     { content: 'CM4 team alias 1' }
   ]
 })
-await mj.team.teamBatchDeleteEntries({
+const bAliasUpdated = await mj.team.batchUpdate({
   workspace_id: "test-ws",
-  entry_ids: bAliasCreated.entryIds
+  items: [
+    { id: bAliasCreated.entryIds[0], content: 'CM4 team alias 1 updated' }
+  ]
+})
+const bAliasDeleted = await mj.team.batchDelete({
+  workspace_id: "test-ws",
+  ids: bAliasCreated.entryIds,
+  permanent: true
 })
 
 return {
@@ -73,7 +81,7 @@ return {
   bUpdateSuccess: bUpdated.success,
   bDeleteSuccess: bDeleted.success,
   bDeleteCount: bDeleted.deletedCount === 2,
-  aliasSuccess: bAliasCreated.success
+  aliasSuccess: bAliasCreated.success && bAliasUpdated.success && bAliasDeleted.success
 }
 ```
 
