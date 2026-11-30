@@ -276,3 +276,32 @@ function deepFreezeContextRecord(
 export function deepFreezeContextClone(value: Record<string, unknown>): Record<string, unknown> {
     return deepFreezeContextRecord(value, new WeakMap<object, unknown>())
 }
+
+export function isDictLike(obj: Record<string, unknown>): boolean {
+    if (Object.hasOwn(obj, 'error') || Object.hasOwn(obj, 'success')) return false
+    for (const k of Object.keys(obj)) {
+        if (!k.startsWith('_')) return true
+    }
+    return false
+}
+
+export function dictToItems(obj: Record<string, unknown>): unknown[] {
+    const items: unknown[] = []
+    for (const [key, item] of Object.entries(obj)) {
+        if (key.startsWith('_')) continue
+        if (isObject(item)) {
+            const name = typeof item['name'] === 'string' && item['name'].length > 0 ? item['name'] : key
+            const desc = typeof item['description'] === 'string' ? item['description'] : ''
+            const projNum = item['project_number'] ?? item['projectNumber']
+            const mapped: Record<string, unknown> = { ...item, name, description: desc }
+            if (projNum !== undefined) {
+                mapped['project_number'] = projNum
+                mapped['projectNumber'] = projNum
+            }
+            items.push(mapped)
+        } else {
+            items.push({ name: key, description: '', value: item })
+        }
+    }
+    return items
+}

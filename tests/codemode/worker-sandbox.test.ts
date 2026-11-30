@@ -671,4 +671,50 @@ describe('WorkerSandboxPool', () => {
         pool.dispose()
         expect(pool['pool'].length).toBe(0)
     })
+
+    it('should allow non-mutating sort/reverse on API result arrays while still blocking push', async () => {
+        const sandbox = new WorkerSandbox()
+        try {
+            const bindings = {
+                core: {
+                    list_tags: async () => ({
+                        success: true,
+                        tags: [
+                            { name: 'low', count: 1 },
+                            { name: 'top', count: 9 },
+                            { name: 'mid', count: 4 },
+                        ],
+                    }),
+                },
+            }
+            const sortRes = await sandbox.execute(
+                `
+                const tagList = await mj.core.listTags({});
+                const topTags = (tagList.tags || []).sort((a, b) => b.count - a.count).slice(0, 2);
+                const reversed = (tagList.tags || []).reverse().map((t) => t.name);
+                return { topNames: topTags.map((t) => t.name), reversed, originalFirst: tagList.tags[0].name };
+                `,
+                bindings
+            )
+            expect(sortRes.success).toBe(true)
+            expect(sortRes.result).toEqual({
+                topNames: ['top', 'mid'],
+                reversed: ['mid', 'top', 'low'],
+                originalFirst: 'low',
+            })
+
+            const pushRes = await sandbox.execute(
+                `
+                const tagList = await mj.core.listTags({});
+                tagList.tags.push({ name: 'bad', count: 1 });
+                return tagList.tags;
+                `,
+                bindings
+            )
+            expect(pushRes.success).toBe(false)
+            expect(pushRes.error).toContain("Array mutator method 'push'")
+        } finally {
+            sandbox.dispose()
+        }
+    })
 })

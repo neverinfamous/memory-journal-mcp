@@ -176,6 +176,31 @@ describe('Code Mode Extended Coverage', () => {
             // Mutator methods throw helpful validation error
             expect(() => (entriesRes['push'] as () => void)()).toThrow(/Array mutator method/)
 
+            // Non-mutating .sort() and .reverse() work on both array and object proxies without mutating sources
+            const rawTags = [
+                { name: 'alpha', count: 1 },
+                { name: 'beta', count: 5 },
+                { name: 'gamma', count: 3 },
+            ]
+            const tagRes = wrapResult({ success: true, tags: rawTags }) as {
+                tags: Array<{ name: string; count: number }>
+                sort: (cmp: (a: { count: number }, b: { count: number }) => number) => Array<{ name: string; count: number }>
+                reverse: () => Array<{ name: string; count: number }>
+            }
+            const topTwo = tagRes.tags.sort((a, b) => b.count - a.count).slice(0, 2)
+            expect(topTwo.map((t) => t.name)).toEqual(['beta', 'gamma'])
+            expect(tagRes.sort((a, b) => b.count - a.count).slice(0, 1).map((t) => t.name)).toEqual(['beta'])
+            expect(tagRes.tags.reverse().map((t) => t.name)).toEqual(['gamma', 'beta', 'alpha'])
+            expect(tagRes.reverse().map((t) => t.name)).toEqual(['gamma', 'beta', 'alpha'])
+            expect(rawTags.map((t) => t.name)).toEqual(['alpha', 'beta', 'gamma'])
+
+            const failedTagRes = wrapResult({ success: false, error: 'Tag query failed', tags: [] }) as {
+                sort: () => unknown
+                reverse: () => unknown
+            }
+            expect(() => failedTagRes.sort()).toThrow('Tag query failed')
+            expect(() => failedTagRes.reverse()).toThrow('Tag query failed')
+
             // 5. Single entry & single project shims
             const singleEntry = wrapResult({
                 success: true,

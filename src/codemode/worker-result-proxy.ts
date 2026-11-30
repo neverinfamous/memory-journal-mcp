@@ -8,7 +8,9 @@
 
 import {
     IMMUTABLE_PROXY_TRAPS,
+    dictToItems,
     isCallable,
+    isDictLike,
     resolvePaginationAndStatsProp,
     resolveWrappedAliasProp,
 } from './worker/result-proxy-aliases.js'
@@ -32,15 +34,18 @@ const ITERATOR_COLLECTION_KEYS: ReadonlySet<string> = new Set([
 const FAILED_ARRAY_METHODS: ReadonlySet<string> = new Set([
     'find', 'map', 'filter', 'reduce', 'reduceRight', 'forEach', 'some', 'every',
     'flatMap', 'includes', 'indexOf', 'findIndex', 'findLast', 'findLastIndex', 'join',
-    'at', 'concat', 'flat', 'with', 'slice',
+    'at', 'concat', 'flat', 'with', 'slice', 'toSorted', 'toReversed', 'sort', 'reverse',
 ])
 
 const SUCCESS_ARRAY_METHODS: ReadonlySet<string> = new Set([
-    ...FAILED_ARRAY_METHODS, 'keys', 'values', 'entries',
+    'find', 'map', 'filter', 'reduce', 'reduceRight', 'forEach', 'some', 'every',
+    'flatMap', 'includes', 'indexOf', 'findIndex', 'findLast', 'findLastIndex', 'join',
+    'at', 'concat', 'flat', 'with', 'slice', 'toSorted', 'toReversed',
+    'keys', 'values', 'entries',
 ])
 
 const MUTATOR_ARRAY_METHODS: ReadonlySet<string> = new Set([
-    'push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'copyWithin', 'fill',
+    'push', 'pop', 'shift', 'unshift', 'splice', 'copyWithin', 'fill',
 ])
 
 const ARRAY_SELF_ALIASES: ReadonlySet<string> = new Set([
@@ -56,35 +61,6 @@ const DIGITS_RE = /^\d+$/
 
 const isObject = (val: unknown): val is Record<string, unknown> =>
     typeof val === 'object' && val !== null && !Array.isArray(val)
-
-const isDictLike = (obj: Record<string, unknown>): boolean => {
-    if (Object.hasOwn(obj, 'error') || Object.hasOwn(obj, 'success')) return false
-    for (const k of Object.keys(obj)) {
-        if (!k.startsWith('_')) return true
-    }
-    return false
-}
-
-const dictToItems = (obj: Record<string, unknown>): unknown[] => {
-    const items: unknown[] = []
-    for (const [key, item] of Object.entries(obj)) {
-        if (key.startsWith('_')) continue
-        if (isObject(item)) {
-            const name = typeof item['name'] === 'string' && item['name'].length > 0 ? item['name'] : key
-            const desc = typeof item['description'] === 'string' ? item['description'] : ''
-            const projNum = item['project_number'] ?? item['projectNumber']
-            const mapped: Record<string, unknown> = { ...item, name, description: desc }
-            if (projNum !== undefined) {
-                mapped['project_number'] = projNum
-                mapped['projectNumber'] = projNum
-            }
-            items.push(mapped)
-        } else {
-            items.push({ name: key, description: '', value: item })
-        }
-    }
-    return items
-}
 
 function findPrimaryArrayKey(
     targetRecord: Record<string, unknown>,
@@ -107,6 +83,33 @@ function bindArrayMethod(arr: unknown[], prop: string): ((...args: unknown[]) =>
         return method.bind(arr)
     }
     return undefined
+}
+
+type SortComparator = (a: unknown, b: unknown) => number
+
+/**
+ * [INTENT] Allow `.sort()` and `.reverse()` on read-only API result arrays via
+ * shallow copy + wrapped return value so cached/immutable proxy targets stay unmutated.
+ */
+function createNonMutatingOrderMethod(
+    arr: unknown[],
+    method: 'sort' | 'reverse'
+): (compareFn?: SortComparator) => unknown {
+    if (method === 'reverse') {
+        return () => wrapResult([...arr].reverse())
+    }
+    return (compareFn?: SortComparator) => {
+        if (compareFn !== undefined && typeof compareFn !== 'function') {
+            throw new TypeError('The comparison function must be either a function or undefined')
+        }
+        const copy = [...arr]
+        if (compareFn !== undefined) {
+            copy.sort(compareFn)
+        } else {
+            copy.sort()
+        }
+        return wrapResult(copy)
+    }
 }
 
 function failedResultMessage(target: object): string {
@@ -169,6 +172,14 @@ function createArrayResultProxy(arr: unknown[]): object {
                         `🛠️ AUTONOMOUS HEALING: [VALIDATION_ERROR] CodeMode Proxy Error: Array mutator method '${prop}' is not allowed on API results. Modifying local arrays does not update the server state. You MUST use the appropriate API tool (e.g., mj.core.updateEntry, mj.admin.batchUpdateEntries) to persist changes.`
                     )
                 }
+            }
+            if (prop === 'sort' || prop === 'reverse') {
+                let orderFn = boundMethods.get(prop)
+                if (orderFn === undefined) {
+                    orderFn = createNonMutatingOrderMethod(target, prop)
+                    boundMethods.set(prop, orderFn)
+                }
+                return orderFn
             }
             if (prop in target) {
                 const val: unknown = Reflect.get(target, prop, receiver)
@@ -288,26 +299,36 @@ function resolveLengthOrIndexAccess(
     return { matched: false }
 }
 
+function resolveForwardableArray(targetRecord: Record<string, unknown>): unknown[] | undefined {
+    const primaryArr = findPrimaryArray(targetRecord)
+    if (primaryArr !== undefined) return primaryArr
+    if ('project' in targetRecord && isObject(targetRecord['project'])) {
+        return [targetRecord['project']]
+    }
+    if ('projects' in targetRecord && isObject(targetRecord['projects'])) {
+        return dictToItems(targetRecord['projects'])
+    }
+    if (isDictLike(targetRecord)) {
+        return dictToItems(targetRecord)
+    }
+    return undefined
+}
+
 function resolveArrayMethodForwarding(
     targetRecord: Record<string, unknown>,
     prop: string | symbol
 ): ArrayForwardMatch {
-    if (typeof prop === 'string' && SUCCESS_ARRAY_METHODS.has(prop)) {
-        const primaryArr = findPrimaryArray(targetRecord)
-        if (primaryArr !== undefined) {
-            const bound = bindArrayMethod(primaryArr, prop)
-            if (bound !== undefined) return { matched: true, value: bound }
-        }
-        if ('project' in targetRecord && isObject(targetRecord['project'])) {
-            const bound = bindArrayMethod([targetRecord['project']], prop)
-            if (bound !== undefined) return { matched: true, value: bound }
-        }
-        if ('projects' in targetRecord && isObject(targetRecord['projects'])) {
-            const bound = bindArrayMethod(dictToItems(targetRecord['projects']), prop)
-            if (bound !== undefined) return { matched: true, value: bound }
-        }
-        if (isDictLike(targetRecord)) {
-            const bound = bindArrayMethod(dictToItems(targetRecord), prop)
+    if (
+        prop === 'sort' ||
+        prop === 'reverse' ||
+        (typeof prop === 'string' && SUCCESS_ARRAY_METHODS.has(prop))
+    ) {
+        const arr = resolveForwardableArray(targetRecord)
+        if (arr !== undefined) {
+            if (prop === 'sort' || prop === 'reverse') {
+                return { matched: true, value: createNonMutatingOrderMethod(arr, prop) }
+            }
+            const bound = bindArrayMethod(arr, prop)
             if (bound !== undefined) return { matched: true, value: bound }
         }
         const keys = Object.keys(targetRecord).join(', ') || 'none'
