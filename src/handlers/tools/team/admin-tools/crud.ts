@@ -304,6 +304,22 @@ function executeTeamDeleteEntry(
 // Tool Definitions
 // ============================================================================
 
+function teamRestoreNotFoundResponse(
+    entryId: number,
+    error: string,
+    suggestion: string
+): Record<string, unknown> {
+    return {
+        success: false,
+        entryId,
+        error,
+        code: 'RESOURCE_NOT_FOUND',
+        category: 'resource',
+        suggestion,
+        recoverable: true,
+    }
+}
+
 async function executeTeamRestoreEntry(
     teamDb: NonNullable<ToolContext['teamDb']>,
     context: ToolContext,
@@ -335,11 +351,11 @@ async function executeTeamRestoreEntry(
         (existing.projectNumber !== projectNumber &&
             !canRealignOrphanedRegisteredProject(context, wsId, projectNumber, existing))
     ) {
-        return {
-            success: false,
-            entryId: entry_id,
-            error: `Team entry ${String(entry_id)} not found or lacks permission for project ${projectNumber}`,
-        }
+        return teamRestoreNotFoundResponse(
+            entry_id,
+            `Team entry ${String(entry_id)} not found or lacks permission for project ${String(projectNumber)}`,
+            'Verify the team entry ID and project number, and try again'
+        )
     }
 
     const denied = checkSingleTeamOwnership(teamDb, context, entry_id, 'restore', wsId)
@@ -347,11 +363,11 @@ async function executeTeamRestoreEntry(
 
     const success = teamDb.restoreEntry(entry_id, wsId)
     if (!success) {
-        return {
-            success: false,
-            entryId: entry_id,
-            error: `Team entry ${String(entry_id)} not found or not deleted`,
-        }
+        return teamRestoreNotFoundResponse(
+            entry_id,
+            `Team entry ${String(entry_id)} not found or not deleted`,
+            'Verify the team entry ID and that it is currently soft-deleted'
+        )
     }
 
     let indexStatus: string | undefined

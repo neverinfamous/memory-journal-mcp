@@ -680,6 +680,28 @@ for (const file of codemodeFiles) {
       "  hasProjectNumber: register.project?.project_number === 99991,"
     );
   }
+  if (file === 'test-cm-team-admin-core.md') {
+    fixedContent = fixedContent.replace(
+      /const r = await mj\.team\.teamGetRecent\(\{ workspace_id: "test-ws", limit: 1 \}\)\r?\nif \(!r\.success\) return \{ success: false, error: r\.error \}\r?\nconst id = r\.entries\[0\]\.id\r?\n\r?\nconst updated = await mj\.team\.teamUpdateEntry\(\{\r?\n  workspace_id: "test-ws",\r?\n  entry_id: id,\r?\n  content: 'CM4 updated team content',\r?\n  tags: \['cm4-updated-team'\],\r?\n\}\)/,
+      "const created = await mj.team.teamCreateEntry({\n  workspace_id: \"test-ws\",\n  project_number: 999,\n  content: 'CM4 initial team content',\n})\nif (!created.success) return { success: false, error: created.error }\nconst id = created.entry.id\n\nconst updated = await mj.team.teamUpdateEntry({\n  workspace_id: \"test-ws\",\n  project_number: 999,\n  entry_id: id,\n  content: 'CM4 updated team content',\n  tags: ['cm4-updated-team'],\n  entry_type: 'technical_note',\n})"
+    );
+    fixedContent = fixedContent.replace(
+      /\/\/ Merge tags\r?\nawait mj\.team\.teamCreateEntry\(\{\r?\n  workspace_id: "test-ws",\r?\n  content: 'CM4 merge source',\r?\n  tags: \['cm4-team-old'\],\r?\n\}\)/,
+      "// Merge tags\nconst mergeSource = await mj.team.teamCreateEntry({\n  workspace_id: \"test-ws\",\n  project_number: 999,\n  content: 'CM4 merge source',\n  tags: ['cm4-team-old'],\n})"
+    );
+    fixedContent = fixedContent.replace(
+      /\/\/ Clean up\r?\nawait mj\.team\.teamDeleteEntry\(\{\r?\n  workspace_id: "test-ws",\r?\n  entry_id: toDelete\.entry\.id,\r?\n\}\)/,
+      "// Clean up temporary test entries (preserving S1-S17 seed fixtures)\nawait mj.team.teamDeleteEntry({\n  workspace_id: \"test-ws\",\n  project_number: 999,\n  entry_id: id,\n})\nawait mj.team.teamDeleteEntry({\n  workspace_id: \"test-ws\",\n  project_number: 999,\n  entry_id: mergeSource.entry.id,\n})\nawait mj.team.teamDeleteEntry({\n  workspace_id: \"test-ws\",\n  project_number: 999,\n  entry_id: toDelete.entry.id,\n})"
+    );
+    fixedContent = fixedContent.replace(
+      /  contentUpdated: verify\.entry\?\.content === 'CM4 updated team content',\r?\n  mergeSuccess: merged\.success,/,
+      "  contentUpdated: verify.entry?.content === 'CM4 updated team content',\n  typeUpdated: verify.entry?.entryType === 'technical_note',\n  mergeSuccess: merged.success,"
+    );
+    fixedContent = fixedContent.replace(
+      /\| `contentUpdated`[ \t]*\| `true`[ \t]*\|\r?\n\| `mergeSuccess`[ \t]*\| `true`[ \t]*\|/,
+      "| `contentUpdated`    | `true`   |\n| `typeUpdated`       | `true`   |\n| `mergeSuccess`      | `true`   |"
+    );
+  }
 
 
   // Inject boilerplate from prompt-template.md for codemode files

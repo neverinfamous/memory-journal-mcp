@@ -30,15 +30,21 @@ Test team administration (update, delete, merge tags, restore) through Code Mode
 
 ```javascript
 // Test code:
-const r = await mj.team.teamGetRecent({ workspace_id: "test-ws", limit: 1 })
-if (!r.success) return { success: false, error: r.error }
-const id = r.entries[0].id
+const created = await mj.team.teamCreateEntry({
+  workspace_id: "test-ws",
+  project_number: 999,
+  content: 'CM4 initial team content',
+})
+if (!created.success) return { success: false, error: created.error }
+const id = created.entry.id
 
 const updated = await mj.team.teamUpdateEntry({
   workspace_id: "test-ws",
+  project_number: 999,
   entry_id: id,
   content: 'CM4 updated team content',
   tags: ['cm4-updated-team'],
+  entry_type: 'technical_note',
 })
 const verify = await mj.team.teamGetEntryById({
   workspace_id: "test-ws",
@@ -58,8 +64,9 @@ if (!update2.success && update2.error?.includes('VERSION_CONFLICT')) {
   conflictCaught = true
 }
 // Merge tags
-await mj.team.teamCreateEntry({
+const mergeSource = await mj.team.teamCreateEntry({
   workspace_id: "test-ws",
+  project_number: 999,
   content: 'CM4 merge source',
   tags: ['cm4-team-old'],
 })
@@ -107,9 +114,20 @@ const verifyArchived = await mj.team.teamGetEntryById({
 })
 const isArchived = verifyArchived.entry?.isArchived === true
 
-// Clean up
+// Clean up temporary test entries (preserving S1-S17 seed fixtures)
 await mj.team.teamDeleteEntry({
   workspace_id: "test-ws",
+  project_number: 999,
+  entry_id: id,
+})
+await mj.team.teamDeleteEntry({
+  workspace_id: "test-ws",
+  project_number: 999,
+  entry_id: mergeSource.entry.id,
+})
+await mj.team.teamDeleteEntry({
+  workspace_id: "test-ws",
+  project_number: 999,
   entry_id: toDelete.entry.id,
 })
 
@@ -119,6 +137,7 @@ const hasCursor = typeof pag1.next_cursor === 'string'
 return {
   updateSuccess: updated.success,
   contentUpdated: verify.entry?.content === 'CM4 updated team content',
+  typeUpdated: verify.entry?.entryType === 'technical_note',
   mergeSuccess: merged.success,
   oldTagGone: oldGone,
   newTagExists: newExists,
@@ -136,6 +155,7 @@ return {
 | ------------------- | -------- |
 | `updateSuccess`     | `true`   |
 | `contentUpdated`    | `true`   |
+| `typeUpdated`       | `true`   |
 | `mergeSuccess`      | `true`   |
 | `oldTagGone`        | `true`   |
 | `newTagExists`      | `true`   |
