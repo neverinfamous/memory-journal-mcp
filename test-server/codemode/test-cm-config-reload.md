@@ -23,12 +23,13 @@ This document provides a guided walkthrough for testing the dynamic configuratio
 ---
 
 ## Verification Requirements
-- Clean test database: `mcp_test_db.db`
-- Server running with Code Mode enabled and an initial config file.
+- Seeded test database (`mcp_test_db.db` via `use_test_db: true` with `workspace_id: "test-ws"`, `project_number: 999`; note `update_configuration` updates the running server's live `ConfigManager` globally regardless of `use_test_db`).
+- Server running with Code Mode enabled. Calling `mj.admin.updateConfiguration(...)` inside `mj_execute_code` requires `--codemode-internal-full-access` (`codemodeInternalFullAccess: true`); otherwise `update_configuration` is stripped/blocked inside Code Mode (`PERMISSION_DENIED`) and must be called via the host MCP tool `update_configuration` directly.
+- Disk persistence only occurs when the server was launched with `--config <path>` (or `MEMORY_JOURNAL_CONFIG`); otherwise `ConfigManager` applies updates in-memory only.
 
 ## Step 1: Execute Config Update via Code Mode
 
-Use `mj_execute_code` to call `update_configuration` programmatically:
+Use `mj_execute_code` (with `use_test_db: true`) to call `update_configuration` programmatically (when `--codemode-internal-full-access` is enabled; otherwise call the host `update_configuration` MCP tool directly):
 
 ```javascript
 const result = await mj.admin.updateConfiguration({
@@ -46,12 +47,24 @@ return result;
 
 ## Step 2: Verify Internal Configuration Changes
 
-Read the `memory://briefing` resource natively using the host MCP client (outside of Code Mode, as Code Mode properly restricts direct resource reads) and verify the output reflects the updated briefing settings and entries.
+Read `memory://briefing` and `memory://health` natively using the host MCP client (outside of Code Mode, as Code Mode restricts direct resource reads) and verify:
+- `memory://briefing` `Latest:` shows up to 5 entries (`briefing_entries: 5`), graph pivots (`↔N` entry degrees, `→#id` commit refs, `Unlinked`, `Active threads`, `Stale anchors`) are omitted in favor of the legacy `Graph` stats row (`briefing_graph: false`), and direct tool hints (e.g., `(view: get_entry_by_id)`) reflect enabled `core` tools.
+- `memory://health` confirms `toolFilter.filterString === "core,search"` (`enabledCount: 17`).
 
 ## Step 3: Verify Persistence
 
-Use the standard `read_file` tool from your host environment to read the configuration file (e.g. `./mcp-config.json`) and assert that the values were correctly persisted by `ConfigManager`.
+If the server was started with an explicit non-secret test `--config <path>` file (see `mcp-config-example.json` / `memory-journal-config-example.json` templates; `./mcp-config.json` does not exist by default), use `read_file` from the host environment to confirm `toolFilter`, `briefingEntries`, and `briefingGraph` were persisted by `ConfigManager`. (If running in-memory without `--config`, or against a restricted host config file, verify persistence via `tests/unit/config-and-project-tools.test.ts` instead.)
 
-*(Note: `require('fs')` is correctly blocked by the Code Mode sandbox security policies, so persistence verification must be performed by the host client natively).*
+*(Note: Direct `require('fs')` is blocked by Code Mode security validation (`SECURITY_VIOLATION`), and auto-healed `const fs = require('fs')` binds to the virtual `safeFsShim` which reads only `context.content` or `""`, never host disk, so disk verification must be performed natively when applicable.)*
 
-Verify the JSON payload matches the requested updates.
+## Step 4: Restore Baseline Configuration
+
+Restore the live server configuration back to baseline and verify `memory://health` confirms `toolFilter.filterString === "codemode"`:
+
+```javascript
+return await mj.admin.updateConfiguration({
+  briefing_graph: true,
+  tool_filter: 'codemode',
+  briefing_entries: 10
+});
+```
