@@ -158,9 +158,9 @@ memory-journal-mcp/
 │   ├── update-code-map.ts                   # Regenerates test-server/code-map.md from live registries
 │   ├── vendor-doc-neutralizer.ts            # Strips host-local references from synced vendor docs
 │   └── vendor-import-scanner.ts             # Lightweight comment/string-aware ESM module specifier scanner for sync-vendor
-├── skills/ (67 files)                       # Bundled SEP-2640 agent skills (memory-journal-mcp, datadog, opentelemetry)
+├── skills/ (68 files)                       # Bundled SEP-2640 agent skills (memory-journal-mcp, datadog, opentelemetry)
 ├── src/                                     # Memory Journal MCP Server TypeScript source
-│   ├── audit/ (9 files)                     # AuditInterceptor and JSONL audit log writers
+│   ├── audit/ (10 files)                    # AuditInterceptor and JSONL audit log writers
 │   ├── auth/ (15 files)                     # OAuth 2.1, JWKS, and scope validation middleware
 │   ├── cli/ (35 files)                      # CLI option parsing, config loading, and admin subcommands
 │   ├── codemode/ (81 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges
@@ -176,7 +176,7 @@ memory-journal-mcp/
 │   ├── types/ (8 files)                     # Core journal, relationship, and protocol TypeScript types
 │   ├── utils/ (39 files)                    # Security, error formatting, token estimation, and path helpers
 │   ├── vector/ (10 files)                   # Embedding provider and hybrid vector similarity index
-│   ├── vendor/ (144 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
+│   ├── vendor/ (145 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
 │   ├── index.ts                             # Library public API entrypoint (CLI/server startup is src/cli/index.ts)
 │   └── version.ts                           # Runtime package.json version loader
 ├── test-server/                             # Manual QA coordinators, Docker infra, and code maps
@@ -199,14 +199,14 @@ memory-journal-mcp/
 │   ├── e2e/ (71 files)                      # Playwright MCP protocol, transport, and OAuth E2E specs
 │   ├── filtering/ (1 file)                  # Tool filtering preset tests
 │   ├── github/ (9 files)                    # GitHub API integration and mocking tests
-│   ├── handlers/ (66 files)                 # Tool, resource, prompt, and schema handler tests
+│   ├── handlers/ (67 files)                 # Tool, resource, prompt, and schema handler tests
 │   ├── integration/ (5 files)               # End-to-end database/server integration specs
 │   ├── markdown/ (6 files)                  # Markdown export/import round-trip tests
 │   ├── observability/ (6 files)             # Metrics and telemetry endpoint tests
 │   ├── security/ (3 files)                  # Injection, path traversal, and SSRF guard tests
 │   ├── server/ (8 files)                    # Server wiring, briefing, and startup tests
 │   ├── transports/ (6 files)                # HTTP/SSE/stdio transport tests
-│   ├── unit/ (179 files)                    # Focused unit tests including vendor-doc-neutralizer
+│   ├── unit/ (182 files)                    # Focused unit tests including vendor-doc-neutralizer
 │   ├── utils/ (12 files)                    # Utility and validation tests
 │   ├── vector/ (5 files)                    # Embedding and vector search tests
 │   ├── build-externals.test.ts              # Built dist/ externals verification test
