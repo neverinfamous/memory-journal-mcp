@@ -339,33 +339,39 @@ You control exactly what additional content your agent sees across three dimensi
 **Minimal (fast sessions)** — Reduce briefing to bare essentials for quick interactions:
 
 ```json
-"BRIEFING_ENTRY_COUNT": "1",
-"BRIEFING_SUMMARY_COUNT": "0",
-"MEMORY_JOURNAL_MCP_TOOL_FILTER": "essential"
+{
+  "BRIEFING_ENTRY_COUNT": "1",
+  "BRIEFING_SUMMARY_COUNT": "0",
+  "MEMORY_JOURNAL_MCP_TOOL_FILTER": "essential"
+}
 ```
 
 **Full Context (onboarding agents)** — Maximize context for agents unfamiliar with the project:
 
 ```json
-"BRIEFING_ENTRY_COUNT": "5",
-"BRIEFING_SUMMARY_COUNT": "3",
-"BRIEFING_INCLUDE_TEAM": "true",
-"BRIEFING_ISSUE_COUNT": "5",
-"BRIEFING_PR_COUNT": "3",
-"BRIEFING_PR_STATUS": "true",
-"BRIEFING_COPILOT_REVIEWS": "true",
-"MEMORY_JOURNAL_MCP_TOOL_FILTER": "full"
+{
+  "BRIEFING_ENTRY_COUNT": "5",
+  "BRIEFING_SUMMARY_COUNT": "3",
+  "BRIEFING_INCLUDE_TEAM": "true",
+  "BRIEFING_ISSUE_COUNT": "5",
+  "BRIEFING_PR_COUNT": "3",
+  "BRIEFING_PR_STATUS": "true",
+  "BRIEFING_COPILOT_REVIEWS": "true",
+  "MEMORY_JOURNAL_MCP_TOOL_FILTER": "full"
+}
 ```
 
 **DevOps-Heavy** — Emphasize CI/CD and GitHub state for infrastructure workflows:
 
 ```json
-"BRIEFING_WORKFLOW_COUNT": "5",
-"BRIEFING_WORKFLOW_STATUS": "true",
-"BRIEFING_ISSUE_COUNT": "3",
-"BRIEFING_PR_COUNT": "3",
-"BRIEFING_PR_STATUS": "true",
-"BRIEFING_COPILOT_REVIEWS": "true"
+{
+  "BRIEFING_WORKFLOW_COUNT": "5",
+  "BRIEFING_WORKFLOW_STATUS": "true",
+  "BRIEFING_ISSUE_COUNT": "3",
+  "BRIEFING_PR_COUNT": "3",
+  "BRIEFING_PR_STATUS": "true",
+  "BRIEFING_COPILOT_REVIEWS": "true"
+}
 ```
 
 </details>

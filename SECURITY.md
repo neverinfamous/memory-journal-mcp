@@ -386,12 +386,13 @@ chmod 700 /shared/team-data
   "args": [
     "-e",
     "DB_PATH=/app/data/custom.db"
-    // NO sensitive data in env vars
-    // NO API keys
-    // NO credentials
   ]
 }
 ```
+
+- **NO sensitive data in env vars**
+- **NO API keys**
+- **NO credentials**
 
 ### **Secrets Management**
 
