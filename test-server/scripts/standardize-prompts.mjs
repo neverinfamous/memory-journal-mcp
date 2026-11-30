@@ -61,6 +61,12 @@ function fixHallucinations(text) {
   return fixed;
 }
 
+function normalizeLatencyPercentileKeys(text) {
+  return text
+    .replace(/`p50Ms`, `p95Ms`, `p99Ms`, `minMs`, `maxMs`/g, '`p50_ms`, `p95_ms`, `p99_ms`, `min_ms`, `max_ms`')
+    .replace(/`p50Ms`, `p95Ms`, `p99Ms`/g, '`p50_ms`, `p95_ms`, `p99_ms`');
+}
+
 function fixFormatting(text) {
   let fixed = text;
   // Fix bad regex replace resulting in > workspace_id: "test-ws", > content:
@@ -298,6 +304,15 @@ for (const file of standardFiles) {
       ''
     );
   }
+  if (file === 'test-core-infra.md' || file === 'test-resources-template.md') {
+    fixedContent = normalizeLatencyPercentileKeys(fixedContent);
+  }
+  if (file === 'test-core-relationships.md') {
+    fixedContent = fixedContent.replace(
+      /`entry_count`, `relationship_count`, `legend`/g,
+      '`entry_count`, `relationship_count`, `nodes`, `edges`'
+    );
+  }
 
   // Fix legacy hallucinated note in admin tests (add to standardDir loop)
   fixedContent = fixedContent.replace(/> \*\*Note:\*\* `?registerProject`? is an Admin method but is intentionally exposed exclusively via Code Mode API[^\n]*\n(?:> [^\n]*\n)*/g, '');
@@ -489,14 +504,7 @@ for (const file of codemodeFiles) {
       /- `fetch` is explicitly `undefined` \(Code Mode cannot scrape `\/metrics` directly\)/,
       '- `fetch()` is blocked with a 403 `VALIDATION_ERROR` response object (Code Mode cannot scrape `/metrics` directly)'
     );
-    fixedContent = fixedContent.replace(
-      /`p50Ms`, `p95Ms`, `p99Ms`, `minMs`, `maxMs`/g,
-      '`p50_ms`, `p95_ms`, `p99_ms`, `min_ms`, `max_ms`'
-    );
-    fixedContent = fixedContent.replace(
-      /`p50Ms`, `p95Ms`, `p99Ms`/g,
-      '`p50_ms`, `p95_ms`, `p99_ms`'
-    );
+    fixedContent = normalizeLatencyPercentileKeys(fixedContent);
     fixedContent = fixedContent.replace(
       /^- Verified index schema via `_executeRawQueryUnsafe` check returning all three new composite and partial indexes\r?\n/gm,
       ''

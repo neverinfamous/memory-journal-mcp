@@ -36,7 +36,7 @@
 | Enhanced analytics | `get_statistics`       | Returns `decisionDensity`, `relationshipComplexity`, `activityTrend`, `causalMetrics`           |
 | Database Indexes   | Run raw check via SQLite or verify in health/schema checks | `idx_memory_journal_active_timestamp`, `idx_memory_journal_active_recent`, `idx_memory_journal_type_timestamp` exist |
 | Repo Auto-Resolve  | `create_entry(content: "auto-resolve", repo: "memory-journal-mcp")` | `success: true` with `projectNumber: 5` auto-resolved from the project registry. *(Note: Requires memory-journal-mcp to be in registry)* |
-| Latency resource   | Read `memory://metrics/latency` | Returns per-tool percentile data (`p50Ms`, `p95Ms`, `p99Ms`, `minMs`, `maxMs`, `count`) after prior tool calls, or graceful empty note if no tool calls have been recorded |
+| Latency resource   | Read `memory://metrics/latency` | Returns per-tool percentile data (`p50_ms`, `p95_ms`, `p99_ms`, `min_ms`, `max_ms`, `count`) after prior tool calls, or graceful empty note if no tool calls have been recorded |
 
 ### 1.2 Briefing Resource
 
