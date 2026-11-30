@@ -136,13 +136,21 @@ const DEDUP_COMMITS_RE = /^#+\s+Commits/gim
 
 const SYNONYM_ACCOMPLISHED_RE =
     /^#+\s+(?:Accomplishments|Completed|Done|What I did|What we did)\s*$/gim
-const SYNONYM_UNFINISHED_RE = /^#+\s+(?:Blockers|Unfinished|Unfinished\/?Blocked|Blocked)\s*$/gim
+const SYNONYM_UNFINISHED_RE =
+    /^#+\s+(?:Blockers|Unfinished|Unfinished(?:\s*\/\s*)?Blocked|Blocked)\s*$/gim
 const SYNONYM_CONTEXT_RE = /^#+\s+(?:Next Session|Context|Next steps)\s*$/gim
 const SYNONYM_COMMITS_RE = /^#+\s+(?:Commit History|Git Commits)\s*$/gim
 const LEVEL_ACCOMPLISHED_RE = /^(?:#|#{3,})\s+Accomplished\s*$/gim
 const LEVEL_UNFINISHED_RE = /^(?:#|#{3,})\s+Unfinished \/ Blocked\s*$/gim
 const LEVEL_CONTEXT_RE = /^(?:#|#{3,})\s+Context for Next Session\s*$/gim
 const LEVEL_COMMITS_RE = /^(?:#|#{3,})\s+Commits\s*$/gim
+const ACCOMPLISHED_LIKE_HEADER_RE =
+    /^#+\s+(?:Accomplished|Accomplishments|Completed|Done|What I did|What we did)\b/im
+
+/** True when markdown content includes a canonical or synonym Accomplished H1+ heading. */
+export function hasAccomplishedLikeHeader(content: string): boolean {
+    return ACCOMPLISHED_LIKE_HEADER_RE.test(content)
+}
 
 const COLLAPSE_ACCOMPLISHED_RE = /(?:^#+[ \t]+Accomplished[ \t]*\r?\n-[ \t]*(?:None\.?[ \t]*)?(?:\r?\n|$)){2,}/gim
 const COLLAPSE_UNFINISHED_RE = /(?:^#+[ \t]+Unfinished \/ Blocked[ \t]*\r?\n-[ \t]*(?:None\.?[ \t]*)?(?:\r?\n|$)){2,}/gim

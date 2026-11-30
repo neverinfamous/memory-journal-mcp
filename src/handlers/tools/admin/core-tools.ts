@@ -4,7 +4,11 @@ import { autoIndexEntry } from '../../../utils/vector-index-helpers.js'
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import { activeProjectRegistry } from '../../../utils/write-scope.js'
 import { findCanonicalRegistryKey } from '../../../utils/workspace-registry-match.js'
-import { coerceSignificanceAlias } from '../schemas.js'
+import {
+    coerceSignificanceAlias,
+    healExistingSessionSummaryUpdateContent,
+    shouldLookupEntryForSessionSummaryHealing,
+} from '../schemas.js'
 import {
     UpdateEntrySchema,
     UpdateEntrySchemaMcp,
@@ -14,9 +18,35 @@ import {
     DeleteEntryOutputSchema,
 } from './schemas.js'
 import { createRestoreEntryTool, projectOwnershipMismatch } from './restore-entry-tool.js'
-import { canonicalTargetWorkspace, resolveUpdateScope } from './update-scope-helpers.js'
+import {
+    canonicalTargetWorkspace,
+    resolveUpdateScope,
+    type UpdateEntryParsed,
+} from './update-scope-helpers.js'
 
 export { canonicalTargetWorkspace, projectOwnershipMismatch }
+
+function resolveHealedUpdateContent(
+    input: UpdateEntryParsed,
+    existing: ReturnType<ToolContext['db']['getEntryById']> | undefined,
+    wsId: string,
+    db: ToolContext['db']
+): string | undefined {
+    let existingForHealing = existing
+    if (
+        existingForHealing === undefined &&
+        typeof db.getEntryById === 'function' &&
+        shouldLookupEntryForSessionSummaryHealing(input.content, input.tags, input.entry_type)
+    ) {
+        existingForHealing = db.getEntryById(input.entry_id, wsId)
+    }
+    return healExistingSessionSummaryUpdateContent({
+        content: input.content,
+        existingTags: existingForHealing?.tags,
+        inputTags: input.tags,
+        inputEntryType: input.entry_type,
+    })
+}
 
 async function executeUpdateEntry(
     params: unknown,
@@ -31,8 +61,10 @@ async function executeUpdateEntry(
         return scope.errorResponse
     }
 
+    const content = resolveHealedUpdateContent(input, scope.existing, scope.wsId, db)
+
     const entry = db.updateEntry(input.entry_id, {
-        content: input.content,
+        content,
         entryType: input.entry_type,
         isPersonal: input.is_personal,
         tags: input.tags,

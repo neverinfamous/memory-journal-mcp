@@ -3,6 +3,7 @@
  */
 
 import {
+    hasAccomplishedLikeHeader,
     healAutoContext,
     healSessionSummaryContent,
     logNormalizerDebug,
@@ -155,11 +156,7 @@ export function healSessionSummaryPayload(obj: Record<string, unknown>): boolean
         modified = true
     }
     if (typeof obj['content'] === 'string' && /^#+\s+/m.test(obj['content'])) {
-        const hasAccomplishedLikeHeader =
-            /^#+\s+(?:Accomplished|Accomplishments|Completed|Done|What I did|What we did)\b/im.test(
-                obj['content']
-            )
-        if (!isUpdate || hasAccomplishedLikeHeader) {
+        if (!isUpdate || hasAccomplishedLikeHeader(obj['content'])) {
             const healed = healSessionSummaryContent(obj['content'], {
                 normalizeSynonyms: true,
                 usePeriodOnNone: true,

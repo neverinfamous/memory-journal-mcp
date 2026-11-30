@@ -17,6 +17,7 @@ import {
 } from './hallucination-healer-scope.js'
 import {
     ENTRY_TYPES,
+    MAX_CONTENT_LENGTH,
     SIGNIFICANCE_TYPES,
     coerceSignificanceAlias,
     KEY_ALIAS_MAP,
@@ -34,7 +35,11 @@ import {
 } from './hallucination-healer-search.js'
 import { logger } from '../../../utils/logger.js'
 import { getRequestContext } from '../../../utils/request-context.js'
-import { setNormalizerDebugLogger } from '../../../codemode/normalizers/shared-utils.js'
+import {
+    hasAccomplishedLikeHeader,
+    healSessionSummaryContent,
+    setNormalizerDebugLogger,
+} from '../../../codemode/normalizers/shared-utils.js'
 
 setNormalizerDebugLogger((message, context) => {
     logger.debug(message, context)
@@ -396,4 +401,45 @@ export function healAgentHallucinations(val: unknown): unknown {
     if (healWorkspaceAndProjectContext(obj)) modified = true
 
     return modified ? obj : val
+}
+
+/** True when an update omitted `tags` yet carries an Accomplished-like section heading. */
+export function shouldLookupEntryForSessionSummaryHealing(
+    content: string | undefined,
+    inputTags: readonly string[] | undefined,
+    inputEntryType: string | undefined
+): boolean {
+    if (content === undefined || inputTags !== undefined) return false
+    if (inputEntryType !== undefined && inputEntryType !== 'retrospective') return false
+    if (getRequestContext()?.agentHealing === false) return false
+    return hasAccomplishedLikeHeader(content)
+}
+
+/** Heal session-summary headers on updates whose target entry is an active session-summary. */
+export function healExistingSessionSummaryUpdateContent(params: {
+    content: string | undefined
+    existingTags?: readonly string[] | undefined
+    inputTags?: readonly string[] | undefined
+    inputEntryType?: string | undefined
+}): string | undefined {
+    const { content, existingTags, inputTags, inputEntryType } = params
+    if (content === undefined) return undefined
+    if (getRequestContext()?.agentHealing === false) return content
+    if (inputEntryType !== undefined && inputEntryType !== 'retrospective') return content
+    const effectiveTags = inputTags ?? existingTags
+    if (!Array.isArray(effectiveTags) || !effectiveTags.includes('session-summary')) {
+        return content
+    }
+    if (
+        effectiveTags.includes('semantic-summary') ||
+        effectiveTags.includes('cms-02-nrem-consolidation')
+    ) {
+        return content
+    }
+    if (!hasAccomplishedLikeHeader(content)) return content
+    const healed = healSessionSummaryContent(content, {
+        normalizeSynonyms: true,
+        usePeriodOnNone: false,
+    })
+    return healed.length <= MAX_CONTENT_LENGTH ? healed : content
 }

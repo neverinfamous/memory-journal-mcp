@@ -4,6 +4,7 @@ import { sendProgress } from '../../../utils/progress-utils.js'
 import { resolveProjectContext } from '../../../utils/workspace-resolver.js'
 import { collectIndexWorkspaces, indexBatchEntries } from '../batch-indexing.js'
 import { resolveWriteWorkspaceId } from '../write-workspace.js'
+import { healExistingSessionSummaryUpdateContent } from '../schemas.js'
 import { findWildcardProjectMismatches, inheritBatchProjectNumber } from './batch-vector-helpers.js'
 import { canonicalTargetWorkspace } from './core-tools.js'
 import { BatchUpdateEntriesSchema } from './schemas.js'
@@ -82,7 +83,7 @@ export function mapBatchUpdateInputItem(
     u: BatchUpdateItem,
     input: BatchUpdateInput,
     context: ToolContext,
-    prefetchedById?: ReadonlyMap<number, { workspaceId?: string }>
+    prefetchedById?: ReadonlyMap<number, { workspaceId?: string; tags?: string[] }>
 ): Parameters<ToolContext['db']['updateEntries']>[0][number] {
     const { resolvedWs, projectNumberForUpdate, targetWorkspaceId } = resolveBatchUpdateItemScope(
         u,
@@ -90,10 +91,16 @@ export function mapBatchUpdateInputItem(
         context,
         prefetchedById
     )
+    const content = healExistingSessionSummaryUpdateContent({
+        content: u.content,
+        existingTags: prefetchedById?.get(u.entry_id)?.tags,
+        inputTags: u.tags,
+        inputEntryType: u.entry_type,
+    })
 
     return {
         id: u.entry_id,
-        content: u.content,
+        content,
         entryType: u.entry_type,
         isPersonal: u.is_personal,
         tags: u.tags,

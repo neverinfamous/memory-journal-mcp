@@ -28,6 +28,7 @@ import {
     validateTeamEntryWorkspaceScope,
 } from './batch-prefetch-helpers.js'
 import { inheritBatchProjectNumber } from '../../admin/batch-vector-helpers.js'
+import { healExistingSessionSummaryUpdateContent } from '../../schemas.js'
 import { missingProjectNumberResponse, type TeamDbInstance } from './batch-delete-helpers.js'
 
 type TeamBatchUpdateInput = z.infer<typeof TeamBatchUpdateEntriesSchema>['updates'][number]
@@ -37,11 +38,18 @@ function buildSingleTeamUpdateItem(
     projectNumber: number,
     explicitWs: string | undefined,
     existingWorkspaceId: string | undefined,
+    existingTags: readonly string[] | undefined,
     context: ToolContext
 ): Parameters<TeamDbInstance['updateEntries']>[0][number] {
+    const content = healExistingSessionSummaryUpdateContent({
+        content: u.content,
+        existingTags,
+        inputTags: u.tags,
+        inputEntryType: u.entry_type,
+    })
     return {
         id: u.entry_id,
-        content: u.content,
+        content,
         entryType: u.entry_type,
         tags: u.tags,
         significanceType: u.significance_type,
@@ -163,7 +171,14 @@ function validateSingleTeamBatchUpdate(
     }
     return {
         status: 'ok',
-        item: buildSingleTeamUpdateItem(u, projectNumber, explicitWs, existing.workspaceId, context),
+        item: buildSingleTeamUpdateItem(
+            u,
+            projectNumber,
+            explicitWs,
+            existing.workspaceId,
+            existing.tags,
+            context
+        ),
     }
 }
 

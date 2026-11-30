@@ -1,4 +1,4 @@
-import { isRecord, healSessionSummaryContent } from './shared-utils.js'
+import { isRecord, healSessionSummaryContent, hasAccomplishedLikeHeader } from './shared-utils.js'
 
 const CREATE_METHODS = new Set([
     'create_entry', 'createEntry', 'team_create_entry', 'teamCreateEntry',
@@ -282,12 +282,20 @@ function normalizeCreateAndSummaryArgs(
             obj['tags'] = tags.filter((t) => t !== 'session-summary')
         }
         const effectiveTags = Array.isArray(obj['tags']) ? obj['tags'] : undefined
+        const content = obj['content']
+        const isUpdateWithOnlyNonAccomplishedHeaders =
+            UPDATE_ENTRY_METHODS.has(methodName) &&
+            typeof content === 'string' &&
+            /^#+\s+/m.test(content) &&
+            !hasAccomplishedLikeHeader(content)
         if (
-            typeof obj['content'] === 'string' &&
+            typeof content === 'string' &&
+            content.trim() !== '' &&
             !isSemanticCompaction &&
+            !isUpdateWithOnlyNonAccomplishedHeaders &&
             (effectiveTags?.includes('session-summary') || entryType === 'retrospective')
         ) {
-            obj['content'] = healSessionSummaryContent(obj['content'], { normalizeSynonyms: true, usePeriodOnNone: false })
+            obj['content'] = healSessionSummaryContent(content, { normalizeSynonyms: true, usePeriodOnNone: false })
         }
     }
     return undefined

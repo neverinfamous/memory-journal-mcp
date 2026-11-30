@@ -23,6 +23,7 @@ import {
     resolveTeamMutationProjectNumber,
 } from './team-pk-scope-helpers.js'
 import { createTeamMergeTagsTool } from './merge-tags-tool.js'
+import { healExistingSessionSummaryUpdateContent } from '../../schemas.js'
 import {
      hasNonProjectTeamUpdateFields,
     TeamUpdateEntrySchema,
@@ -140,10 +141,16 @@ async function executeTeamUpdateEntry(
     const input = TeamUpdateEntrySchema.parse(params)
     const scope = resolveTeamUpdateScope(teamDb, context, input)
     if ('errorResponse' in scope) return scope.errorResponse
-    const { wsId, projectNumber, author } = scope
+    const { wsId, projectNumber, existing, author } = scope
+    const content = healExistingSessionSummaryUpdateContent({
+        content: input.content,
+        existingTags: existing.tags,
+        inputTags: input.tags,
+        inputEntryType: input.entry_type,
+    })
 
     const updated = teamDb.updateEntry(input.entry_id, {
-        content: input.content,
+        content,
         entryType: input.entry_type,
         tags: input.tags,
         significanceType: input.significance_type,

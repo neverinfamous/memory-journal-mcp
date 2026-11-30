@@ -191,7 +191,8 @@ function healSessionAndCommitMetadata(result: Record<string, unknown>): void {
         Array.isArray(result['tags']) &&
         result['tags'].includes('session-summary') &&
         'content' in result &&
-        typeof result['content'] === 'string'
+        typeof result['content'] === 'string' &&
+        result['content'].trim() !== ''
     ) {
         result['content'] = healSessionSummaryContent(result['content'], {
             normalizeSynonyms: false,

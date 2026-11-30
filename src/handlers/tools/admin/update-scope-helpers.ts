@@ -99,7 +99,13 @@ function resolveMoveUpdateScope(
     targetWorkspaceId: string,
     db: ToolContext['db'],
     config: ToolContext['config']
-): { wsId: string; projectNumberForUpdate: number | null | undefined } | { errorResponse: Record<string, unknown> } {
+):
+    | {
+          wsId: string
+          projectNumberForUpdate: number | null | undefined
+          existing?: ReturnType<ToolContext['db']['getEntryById']>
+      }
+    | { errorResponse: Record<string, unknown> } {
     const trimmedInputWs = input.workspace_id?.trim()
     const hasGetById = typeof db.getEntryById === 'function'
     const needsLookup =
@@ -166,7 +172,7 @@ function resolveMoveUpdateScope(
     }
     const projectNumberForUpdate =
         input.project_number === null ? null : (targetResolved.projectNumber ?? null)
-    return { wsId, projectNumberForUpdate }
+    return { wsId, projectNumberForUpdate, ...(scoped !== undefined ? { existing: scoped } : {}) }
 }
 
 /** Resolve source and destination workspace/project scope for `update_entry`. */
@@ -175,7 +181,13 @@ export function resolveUpdateScope(
     targetWorkspaceId: string | undefined,
     db: ToolContext['db'],
     config: ToolContext['config']
-): { wsId: string; projectNumberForUpdate: number | null | undefined } | { errorResponse: Record<string, unknown> } {
+):
+    | {
+          wsId: string
+          projectNumberForUpdate: number | null | undefined
+          existing?: ReturnType<ToolContext['db']['getEntryById']>
+      }
+    | { errorResponse: Record<string, unknown> } {
     if (targetWorkspaceId !== undefined) {
         return resolveMoveUpdateScope(input, targetWorkspaceId, db, config)
     }
@@ -228,5 +240,9 @@ export function resolveUpdateScope(
         }
         projectNumberForUpdate ??= input.project_number
     }
-    return { wsId, projectNumberForUpdate }
+    return {
+        wsId,
+        projectNumberForUpdate,
+        ...(prefetchedEntry !== undefined ? { existing: prefetchedEntry } : {}),
+    }
 }
