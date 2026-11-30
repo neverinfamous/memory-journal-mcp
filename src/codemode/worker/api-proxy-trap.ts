@@ -6,6 +6,7 @@ import { METHOD_ALIASES } from '../api-constants.js'
 import {
     API_OWN_KEYS,
     LAZY_TOP_LEVEL_METHOD_NAMES,
+    getCanonicalHelpGroups,
     wrapPromise,
     attachMethodIntrospection,
     createFactoryFnProxy,
@@ -119,7 +120,7 @@ function resolveReadonlyOrUnknownRoot(ctx: ApiRootTrapContext, prop: string): un
         }
     }
 
-    const available = Object.keys(ctx.methods).filter((k) => k !== '_topLevel').join(', ')
+    const available = getCanonicalHelpGroups(ctx.methods).join(', ')
     let reason = `Group or property '${prop}' is not found on 'mj'. Available groups: ${available}. Use mj.help() for more info.`
     const normalized = prop.replace(/^mj_/, '').replace(/_/g, '-')
     const isPrompt =

@@ -15,6 +15,7 @@ import {
     LAZY_GROUP_METHOD_NAMES,
     LAZY_TOP_LEVEL_METHOD_NAMES,
     type CachedGroupMeta,
+    getCanonicalHelpGroups,
     getOrBuildWorkerMethodsMeta,
     wrapPromise,
     attachMethodIntrospection,
@@ -303,7 +304,7 @@ function attachVirtualNamespaces(
 ): void {
     api['schema'] = createSchemaProxy(safeRpcCall)
     api['help'] = () => {
-        const groups = Object.keys(methods).filter((g) => g !== '_topLevel' && g !== 'memory' && g !== 'entries')
+        const groups = getCanonicalHelpGroups(methods)
         let totalMethods = 0
         for (const group of groups) totalMethods += methods[group]?.length ?? 0
         return Promise.resolve({

@@ -207,6 +207,28 @@ export const LAZY_GROUP_METHOD_NAMES = Symbol('lazyGroupMethodNames')
 export const LAZY_TOP_LEVEL_METHOD_NAMES = Symbol('lazyTopLevelMethodNames')
 export const API_OWN_KEYS = Symbol('apiOwnKeys')
 
+/**
+ * [INVARIANT] Non-canonical virtual/alias/interceptor keys in `methods` that remain
+ * RPC-authorized for direct access (`mj.export`, `mj.gitApi`, `mj.memory`, `mj.entries`,
+ * `mj.Agent`) but must be excluded from `mj.help()` and unknown-group hints.
+ * Keep synchronized with non-canonical object properties in `sandbox-bindings.ts`.
+ */
+export const NON_CANONICAL_HELP_GROUPS: ReadonlySet<string> = new Set([
+    '_topLevel',
+    'memory',
+    'entries',
+    'export',
+    'gitApi',
+    'Agent',
+])
+
+/**
+ * Returns canonical tool group names from a Code Mode `methods` map.
+ */
+export function getCanonicalHelpGroups(methods: Record<string, string[]>): string[] {
+    return Object.keys(methods).filter((g) => !NON_CANONICAL_HELP_GROUPS.has(g))
+}
+
 export interface CachedGroupMeta {
     frozenMethods: readonly string[]
     domainMethods: readonly string[]

@@ -13,6 +13,8 @@
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { JournalApi, toolNameToMethodName, createJournalApi } from '../../src/codemode/api/index.js'
+import { buildApiProxy } from '../../src/codemode/worker-api-proxy.js'
+import { getAllowedMethodMetadata } from '../../src/codemode/worker-rpc-handler.js'
 import type { ToolDefinition } from '../../src/types/index.js'
 
 // =============================================================================
@@ -392,5 +394,58 @@ describe('createJournalApi', () => {
         const api1 = new JournalApi(tools)
         const api2 = createJournalApi(tools)
         expect(api1.getGroups()).toEqual(api2.getGroups())
+    })
+})
+
+describe('Worker buildApiProxy help() group parity', () => {
+    it('returns only the 10 canonical groups from mj.help() while keeping alias namespaces callable', async () => {
+        const tools = [...createMinimalToolSet(), createMockTool('get_commit_history', 'git')]
+        const api = createJournalApi(tools)
+        const bindings = api.createSandboxBindings()
+        const { methodList } = getAllowedMethodMetadata(bindings)
+        const rpcCall = vi.fn().mockResolvedValue({ success: true })
+        const mj = buildApiProxy(rpcCall, methodList)
+
+        const help = (await (mj['help'] as () => Promise<unknown>)()) as {
+            groups: string[]
+            totalMethods: number
+            usage: string
+        }
+
+        expect(help.groups).toHaveLength(10)
+        expect(help.groups).toEqual(
+            expect.arrayContaining([
+                'core',
+                'search',
+                'analytics',
+                'relationships',
+                'io',
+                'admin',
+                'github',
+                'backup',
+                'team',
+                'git',
+            ])
+        )
+        for (const nonCanonical of ['export', 'gitApi', 'memory', 'entries', 'Agent', '_topLevel']) {
+            expect(help.groups).not.toContain(nonCanonical)
+        }
+        const expectedTotal = help.groups.reduce(
+            (sum, group) => sum + (methodList[group]?.length ?? 0),
+            0
+        )
+        expect(help.totalMethods).toBe(expectedTotal)
+
+        // Alias namespaces remain callable even though excluded from mj.help().groups
+        const exportNs = mj['export'] as Record<string, () => Promise<Record<string, unknown>>>
+        expect((await exportNs['exportEntries']!())['success']).toBe(true)
+        const gitApiNs = mj['gitApi'] as Record<string, () => Promise<Record<string, unknown>>>
+        expect((await gitApiNs['getCommitHistory']!())['success']).toBe(true)
+
+        // Unknown-group hint lists only canonical groups
+        const unknownFn = mj['nonexistentNamespace'] as () => Promise<Record<string, unknown>>
+        const unknownRes = await unknownFn()
+        expect(unknownRes['error']).not.toContain('gitApi')
+        expect(unknownRes['error']).not.toContain('Agent')
     })
 })
