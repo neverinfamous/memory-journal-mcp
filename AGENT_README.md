@@ -148,7 +148,7 @@ memory-journal-mcp/
 │   ├── README.md                            # Repository scripts usage reference
 │   ├── run-checks.ts                        # Runs sequential lint, line-limit, and typecheck gates
 │   ├── sync-vendor-guards.ts                # Safety lock and path-neutrality checks for vendor sync
-│   ├── sync-vendor-workflow.ts              # Drift detection and upstream diff workflow for vendor sync
+│   ├── sync-vendor-workflow.ts              # Drift detection, manifest reconciliation, orphan pruning, and verify gates for vendor sync
 │   ├── sync-vendor.ts                       # Syncs lib-agent-exec/lib-git-history/commit from upstream
 │   ├── test-import.ts                       # Smoke checks compiled tool, resource, and prompt imports
 │   ├── update-badges-commit.ts              # Stages and commits updated README badge changes
@@ -175,7 +175,7 @@ memory-journal-mcp/
 │   ├── types/ (8 files)                     # Core journal, relationship, and protocol TypeScript types
 │   ├── utils/ (39 files)                    # Security, error formatting, token estimation, and path helpers
 │   ├── vector/ (10 files)                   # Embedding provider and hybrid vector similarity index
-│   ├── vendor/ (143 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
+│   ├── vendor/ (144 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
 │   ├── index.ts                             # Library public API entrypoint (CLI/server startup is src/cli/index.ts)
 │   └── version.ts                           # Runtime package.json version loader
 ├── test-server/                             # Manual QA coordinators, Docker infra, and code maps
