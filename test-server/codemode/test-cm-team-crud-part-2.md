@@ -35,7 +35,7 @@ Test team CRUD operations, error paths, and date range search through Code Mode.
 
 | Test               | Code                                                                                                                                                      | Expected Result                    |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| Invalid type | `return await mj.team.teamCreateEntry({ workspace_id: "test-ws", content: "test", entry_type: "invalid" });`                       | `{ success: false, error: "..." }` |
+| Invalid type       | `return await mj.team.teamCreateEntry({ workspace_id: "test-ws", project_number: 999, content: "test", entry_type: "invalid" });`           | `{ success: true, entry: { entryType: "other", tags: ["invalid"] } }` (auto-healed under default `agentHealing`; `VALIDATION_ERROR` listing valid types when `--no-agent-healing` is set) |
 | Nonexistent get    | `return await mj.team.teamGetEntryById({ workspace_id: "test-ws", entry_id: 999999 });`                                                | `{ success: false, error: "..." }` |
 | Nonexistent update | `return await mj.team.teamUpdateEntry({ workspace_id: "test-ws", entry_id: 999999, content: "x" });`                                   | `{ success: false, error: "..." }` |
 | Nonexistent delete | `return await mj.team.teamDeleteEntry({ workspace_id: "test-ws", entry_id: 999999 });`                                                 | `{ success: false, error: "..." }` |
@@ -100,7 +100,7 @@ return {
 - `team_get_entry_by_id(workspace_id: "test-ws")` returns entry detail with `importance` and optional `relationships`
 - `team_list_tags` returns tag list from team database
 - `team_search_by_date_range(workspace_id: "test-ws")` filters by date range, type, and tags
-- Invalid `type` on team create returns structured error
+- Invalid `entry_type` on team create auto-heals to `entryType: "other"` with tag `["invalid"]` under default `agentHealing` (returns `VALIDATION_ERROR` when `--no-agent-healing` is set)
 - Nonexistent IDs return structured errors for get, update, delete, link
 - Invalid date range returns structured error with format hint
 - Merge same tag returns structured error

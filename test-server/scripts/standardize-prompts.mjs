@@ -552,6 +552,16 @@ for (const file of codemodeFiles) {
       '| Invalid type | `return await mj.admin.updateEntry({ entry_id: 1, entry_type: "invalid" });` | `{ success: true, entry: { entryType: "other", ... } }` (auto-healed under default `agentHealing` without overwriting existing tags; `VALIDATION_ERROR` listing valid types when `--no-agent-healing` is set) |'
     );
   }
+  if (file === 'test-cm-team-crud-part-2.md') {
+    fixedContent = fixedContent.replace(
+      /\| Invalid type\s*\| `return await mj\.team\.teamCreateEntry\(\{ workspace_id: "test-ws", content: "test", entry_type: "invalid" \}\);`\s*\|\s*`\{ success: false, error: "\.\.\." \}`\s*\|/,
+      '| Invalid type       | `return await mj.team.teamCreateEntry({ workspace_id: "test-ws", project_number: 999, content: "test", entry_type: "invalid" });`           | `{ success: true, entry: { entryType: "other", tags: ["invalid"] } }` (auto-healed under default `agentHealing`; `VALIDATION_ERROR` listing valid types when `--no-agent-healing` is set) |'
+    );
+    fixedContent = fixedContent.replace(
+      /^- Invalid `type` on team create returns structured error$/m,
+      '- Invalid `entry_type` on team create auto-heals to `entryType: "other"` with tag `["invalid"]` under default `agentHealing` (returns `VALIDATION_ERROR` when `--no-agent-healing` is set)'
+    );
+  }
   if (file === 'test-cm-crud-advanced-part-1a.md') {
     fixedContent = fixedContent.replace(
       /const created = await mj\.core\.createEntry\(\{ workspace_id: "test-ws",\s+content: 'CM3 personal toggle test' \}\)/,
