@@ -473,6 +473,18 @@ for (const file of codemodeFiles) {
       /- `fetch` is explicitly `undefined` \(Code Mode cannot scrape `\/metrics` directly\)/,
       '- `fetch()` is blocked with a 403 `VALIDATION_ERROR` response object (Code Mode cannot scrape `/metrics` directly)'
     );
+    fixedContent = fixedContent.replace(
+      /`p50Ms`, `p95Ms`, `p99Ms`, `minMs`, `maxMs`/g,
+      '`p50_ms`, `p95_ms`, `p99_ms`, `min_ms`, `max_ms`'
+    );
+    fixedContent = fixedContent.replace(
+      /`p50Ms`, `p95Ms`, `p99Ms`/g,
+      '`p50_ms`, `p95_ms`, `p99_ms`'
+    );
+    fixedContent = fixedContent.replace(
+      /^- Verified index schema via `_executeRawQueryUnsafe` check returning all three new composite and partial indexes\r?\n/gm,
+      ''
+    );
   }
 
   // Fix Codemode admin projects hallucinated properties and returns
