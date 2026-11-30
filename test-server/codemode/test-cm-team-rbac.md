@@ -26,6 +26,9 @@ Test team member management tools and role-based access limits through Code Mode
 
 ## Phase 28: Team RBAC via Code Mode
 
+> [!NOTE]
+> If `mj.team.teamListMembers({})` returns `count: 0`, first-admin RBAC bootstrap is active: `teamAddMember` rejects non-`admin` first members with `QUERY_FAILED`. Verify that guard or bootstrap your active `TEAM_AUTHOR` / OAuth caller identity with `role: 'admin'` first before adding `cm_test_viewer` (`role: 'viewer'`). Clean up temporary non-admin test members afterward (`teamRemoveMember` intentionally blocks removing your own caller identity with `VALIDATION_ERROR`).
+
 ### 28.16 Team Member Management
 
 ```javascript
@@ -104,9 +107,9 @@ return {
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
 - `mj.team.teamAddMember` successfully adds a member with the given role.
-- `mj.team.teamAddMember` rejects duplicate usernames by throwing an error.
+- `mj.team.teamAddMember` rejects duplicate usernames with a structured error (`success: false`).
 - `mj.team.teamGetMember` retrieves the correct member details.
 - `mj.team.teamUpdateMemberRole` successfully changes an existing member's role.
 - `mj.team.teamListMembers` includes the newly added member in the output array.
 - `mj.team.teamRemoveMember` permanently deletes the member from the database.
-- `mj.team.teamGetMember` rejects nonexistent usernames by throwing an error.
+- `mj.team.teamGetMember` rejects nonexistent usernames with a structured error (`success: false`).

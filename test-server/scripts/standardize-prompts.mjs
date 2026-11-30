@@ -738,6 +738,20 @@ for (const file of codemodeFiles) {
       '- `mj.team.teamRemoveAuthorAlias` rejects nonexistent aliases with a structured error (`success: false`).'
     );
   }
+  if (file === 'test-cm-team-rbac.md') {
+    fixedContent = fixedContent.replace(
+      /## Phase 28: Team RBAC via Code Mode\r?\n\r?\n### 28\.16 Team Member Management/,
+      '## Phase 28: Team RBAC via Code Mode\n\n> [!NOTE]\n> If `mj.team.teamListMembers({})` returns `count: 0`, first-admin RBAC bootstrap is active: `teamAddMember` rejects non-`admin` first members with `QUERY_FAILED`. Verify that guard or bootstrap your active `TEAM_AUTHOR` / OAuth caller identity with `role: \'admin\'` first before adding `cm_test_viewer` (`role: \'viewer\'`). Clean up temporary non-admin test members afterward (`teamRemoveMember` intentionally blocks removing your own caller identity with `VALIDATION_ERROR`).\n\n### 28.16 Team Member Management'
+    );
+    fixedContent = fixedContent.replace(
+      /- `mj\.team\.teamAddMember` rejects duplicate usernames by throwing an error\./,
+      '- `mj.team.teamAddMember` rejects duplicate usernames with a structured error (`success: false`).'
+    );
+    fixedContent = fixedContent.replace(
+      /- `mj\.team\.teamGetMember` rejects nonexistent usernames by throwing an error\./,
+      '- `mj.team.teamGetMember` rejects nonexistent usernames with a structured error (`success: false`).'
+    );
+  }
 
 
   // Inject boilerplate from prompt-template.md for codemode files
