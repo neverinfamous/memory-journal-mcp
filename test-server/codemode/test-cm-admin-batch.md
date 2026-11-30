@@ -52,13 +52,18 @@ const bDeleted = await mj.admin.batchDeleteEntries({
 })
 
 // Verify Aliases (Hallucination Fallbacks)
-const bAliasCreated = await mj.admin.batchCreateEntries({
+const bAliasCreated = await mj.admin.bulkCreate({
   entries: [
     { workspace_id: "test-ws", content: 'CM4 alias entry 1' }
   ]
 })
+await mj.admin.batchDelete({
+  entryIds: bAliasCreated.entryIds,
+  permanent: true
+})
 await mj.admin.batchDeleteEntries({
-  entry_ids: bAliasCreated.entryIds
+  entry_ids: [id1, id2],
+  permanent: true
 })
 
 return {
@@ -100,6 +105,8 @@ return {
 
 | Check                 | Expected |
 | --------------------- | -------- |
+| `auditByToolSuccess`  | `true`   |
+| `auditByToolCount`    | `true`   |
 | `auditByLimitSuccess` | `true`   |
 | `auditByLimitCount`   | `true`   |
 
@@ -108,5 +115,5 @@ return {
 ## Success Criteria
 
 - Admin batch operations (`batchCreateEntries`, `batchUpdateEntries`, `batchDeleteEntries`) execute successfully via Code Mode
-- Code Mode correctly resolves fallback aliases like `mj.admin.batchCreateEntries`
+- Code Mode correctly resolves fallback aliases like `mj.admin.bulkCreate`, `mj.admin.batchDelete`, and `entryIds`
 - `searchAuditLog` successfully queries and limits audit telemetry

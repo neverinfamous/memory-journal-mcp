@@ -58,7 +58,7 @@ const UPDATE_ENTRY_METHODS: ReadonlySet<string> = new Set([
 const DELETE_ENTRY_METHODS: ReadonlySet<string> = new Set([
     'delete_entry', 'deleteEntry', 'team_delete_entry', 'teamDeleteEntry',
 ])
-const BATCH_DELETE_ID_ALIASES = ['ids', 'id', 'items', 'entries'] as const
+const BATCH_DELETE_ID_ALIASES = ['entryIds', 'ids', 'entry_id', 'entryId', 'id', 'items', 'entries'] as const
 const UPDATE_CONTENT_ALIASES = ['text', 'message', 'description'] as const
 const UPDATE_FORBIDDEN_KEYS = ['q', 'query', 'path', 'mode', 'search'] as const
 const CREATE_CONTENT_ALIASES = [

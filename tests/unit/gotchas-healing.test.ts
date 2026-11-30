@@ -127,6 +127,15 @@ describe('H1-H6 Gotchas Auto-Healing Regressions', () => {
             const bdBare = BatchDeleteEntriesSchema.parse(['10', '#20'])
             expect(bdBare.entry_ids).toEqual([10, 20])
 
+            const bdEntryIds = BatchDeleteEntriesSchema.parse({ entryIds: ['10', '#20'] })
+            expect(bdEntryIds.entry_ids).toEqual([10, 20])
+
+            const bdSingleEntryId = BatchDeleteEntriesSchema.parse({ entry_id: '15' })
+            expect(bdSingleEntryId.entry_ids).toEqual([15])
+
+            const bdCamelSingleEntryId = BatchDeleteEntriesSchema.parse({ entryId: 16 })
+            expect(bdCamelSingleEntryId.entry_ids).toEqual([16])
+
             const tbcBare = TeamBatchCreateEntriesSchema.parse([{ content: 'Team item' }])
             expect(tbcBare.entries).toHaveLength(1)
 
@@ -135,6 +144,9 @@ describe('H1-H6 Gotchas Auto-Healing Regressions', () => {
 
             const tbdBare = TeamBatchDeleteEntriesSchema.parse(['30', '#40'])
             expect(tbdBare.entry_ids).toEqual([30, 40])
+
+            const tbdEntryIds = TeamBatchDeleteEntriesSchema.parse({ entryIds: [31, '32'] })
+            expect(tbdEntryIds.entry_ids).toEqual([31, 32])
         })
 
         it('normalizes { items } and #ID string arrays in Code Mode batch interceptions', () => {
@@ -154,6 +166,18 @@ describe('H1-H6 Gotchas Auto-Healing Regressions', () => {
             expect('args' in bd).toBe(true)
             if ('args' in bd) {
                 expect(bd.args[0]).toEqual({ entry_ids: [11, 22] })
+            }
+
+            const bdEntryIds = applyArgInterceptions('batchDeleteEntries', [{ entryIds: ['11', '#22'] }])
+            expect('args' in bdEntryIds).toBe(true)
+            if ('args' in bdEntryIds) {
+                expect(bdEntryIds.args[0]).toEqual({ entry_ids: [11, 22] })
+            }
+
+            const bdSingle = applyArgInterceptions('batchDeleteEntries', [{ entryId: '#33' }])
+            expect('args' in bdSingle).toBe(true)
+            if ('args' in bdSingle) {
+                expect(bdSingle.args[0]).toEqual({ entry_ids: [33] })
             }
 
             expect('error' in applyArgInterceptions('batchDeleteEntries', [['10', 'not-an-id']])).toBe(

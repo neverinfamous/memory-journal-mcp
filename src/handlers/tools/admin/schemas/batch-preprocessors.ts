@@ -215,7 +215,7 @@ export function preprocessBatchDeleteIds(val: unknown): unknown {
     if (isRecord(val)) {
         const obj: Record<string, unknown> = { ...val }
         normalizeRootBatchAliases(obj)
-        for (const aliasKey of ['ids', 'id', 'items', 'entries'] as const) {
+        for (const aliasKey of ['entryIds', 'ids', 'entry_id', 'entryId', 'id', 'items', 'entries'] as const) {
             if (obj[aliasKey] !== undefined && obj['entry_ids'] === undefined) {
                 const raw = obj[aliasKey]
                 obj['entry_ids'] = Array.isArray(raw) ? raw : [raw]
