@@ -32,6 +32,7 @@ Test search, semantic search, date range, analytics, and vector index operations
 > ```javascript
 > await mj.core.createEntry({
 >   workspace_id: "test-ws",
+>   project_number: 999,
 >   content: "This is a test's string with 100% coverage",
 >   issue_number: 44,
 >   pr_status: 'merged',
@@ -43,9 +44,16 @@ Test search, semantic search, date range, analytics, and vector index operations
 ### 21.3 Cross-DB Search
 
 ```javascript
-// Test code:
+// Test code (pass project_number: 999 so active projectRegistry unlocks team DB merging):
 const results = await mj.search.searchEntries({
   workspace_id: "test-ws",
+  project_number: 999,
+  query: 'auth*',
+  limit: 20,
+})
+const mirrored = await mj.search.searchEntries({
+  workspace_id: "test-ws",
+  project_number: 999,
   query: 'architecture',
   limit: 20,
 })
@@ -54,14 +62,18 @@ return {
   totalResults: results.entries.length,
   hasPersonal: sources.includes('personal'),
   hasTeam: sources.includes('team'),
+  mirroredResults: mirrored.entries.length,
+  hasAlsoInTeam: mirrored.entries.some((e) => typeof e.alsoInTeam === 'number'),
 }
 ```
 
-| Check          | Expected     |
-| -------------- | ------------ |
-| `totalResults` | ≥ 2          |
-| `hasPersonal`  | `true` (S1)  |
-| `hasTeam`      | `true` (S11) |
+| Check             | Expected                                                                              |
+| ----------------- | ------------------------------------------------------------------------------------- |
+| `totalResults`    | ≥ 2                                                                                   |
+| `hasPersonal`     | `true` (S1, S8)                                                                       |
+| `hasTeam`         | `true` (S12, S16 — non-mirrored team hits)                                            |
+| `mirroredResults` | ≥ 2 (S1, S11)                                                                         |
+| `hasAlsoInTeam`   | `true` (S11 `share_with_team: true` mirror collapses onto personal with `alsoInTeam`) |
 
 ### 21.4 Search by Date Range
 
@@ -92,6 +104,7 @@ const withPersonal = await mj.search.searchByDateRange({
 })
 const withProject = await mj.search.searchByDateRange({
   workspace_id: "test-ws",
+  project_number: 999,
   start_date: '2026-01-01',
   end_date: '2026-12-31',
 })
@@ -111,7 +124,7 @@ return {
 | `typeAllPlanning` | `true` (if any planning entries exist) |
 | `tagCount`        | ≥ 1 (entries with "deploy" tag)        |
 | `personalCount`   | ≥ 0                                    |
-| `projectCount`    | ≥ 0 (entries linked to workspace test-ws)     |
+| `projectCount`    | ≥ 1 (entries linked to workspace test-ws / project 999, including team) |
 
 ### 21.5 Search by Date Range & Input — Error Paths
 

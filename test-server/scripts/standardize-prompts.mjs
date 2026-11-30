@@ -592,6 +592,24 @@ for (const file of codemodeFiles) {
       '// Provide workspace_id as a string with explicit project_number, and also verify numeric workspace_id string coercion\nconst entry = await mj.core.createEntry({\n  workspace_id: "test-ws",\n  project_number: 999,\n  content: \'String resolve test\'\n})\nconst numericEntry = await mj.core.createEntry({\n  workspace_id: 5,\n  project_number: 999,\n  content: \'Numeric workspace_id resolve test\'\n})\n\n// Cleanup\nawait mj.admin.deleteEntry({ entry_id: entry.id, workspace_id: "test-ws", project_number: 999, permanent: true })\nawait mj.admin.deleteEntry({ entry_id: numericEntry.id, workspace_id: 5, project_number: 999, permanent: true })\n\nreturn {\n  stringResolveSuccess: entry.success,\n  resolvedProjectNumber: entry.projectNumber === 999,\n  numericResolveSuccess: numericEntry.success,\n  numericWorkspaceCoerced: numericEntry.workspaceId === "5"\n}\n```\n\n| Check                     | Expected |\n| ------------------------- | -------- |\n| `stringResolveSuccess`    | `true`   |\n| `resolvedProjectNumber`   | `true`   |\n| `numericResolveSuccess`   | `true`   |\n| `numericWorkspaceCoerced` | `true`   |'
     );
   }
+  if (file === 'test-cm-search-part-2.md') {
+    fixedContent = fixedContent.replace(
+      /await mj\.core\.createEntry\(\{\r?\n>   workspace_id: "test-ws",\r?\n>   content: "This is a test's string with 100% coverage",/,
+      'await mj.core.createEntry({\n>   workspace_id: "test-ws",\n>   project_number: 999,\n>   content: "This is a test\'s string with 100% coverage",'
+    );
+    fixedContent = fixedContent.replace(
+      /### 21\.3 Cross-DB Search\r?\n\r?\n```javascript\r?\n\/\/ Test code:\r?\nconst results = await mj\.search\.searchEntries\(\{\r?\n  workspace_id: "test-ws",\r?\n  query: 'architecture',\r?\n  limit: 20,\r?\n\}\)\r?\nconst sources = results\.entries\.map\(\(e\) => e\.source\)\r?\nreturn \{\r?\n  totalResults: results\.entries\.length,\r?\n  hasPersonal: sources\.includes\('personal'\),\r?\n  hasTeam: sources\.includes\('team'\),\r?\n\}\r?\n```\r?\n\r?\n\| Check          \| Expected     \|\r?\n\| -------------- \| ------------ \|\r?\n\| `totalResults` \| ≥ 2          \|\r?\n\| `hasPersonal`  \| `true` \(S1\)  \|\r?\n\| `hasTeam`      \| `true` \(S11\) \|/,
+      '### 21.3 Cross-DB Search\n\n```javascript\n// Test code (pass project_number: 999 so active projectRegistry unlocks team DB merging):\nconst results = await mj.search.searchEntries({\n  workspace_id: "test-ws",\n  project_number: 999,\n  query: \'auth*\',\n  limit: 20,\n})\nconst mirrored = await mj.search.searchEntries({\n  workspace_id: "test-ws",\n  project_number: 999,\n  query: \'architecture\',\n  limit: 20,\n})\nconst sources = results.entries.map((e) => e.source)\nreturn {\n  totalResults: results.entries.length,\n  hasPersonal: sources.includes(\'personal\'),\n  hasTeam: sources.includes(\'team\'),\n  mirroredResults: mirrored.entries.length,\n  hasAlsoInTeam: mirrored.entries.some((e) => typeof e.alsoInTeam === \'number\'),\n}\n```\n\n| Check             | Expected                                                                              |\n| ----------------- | ------------------------------------------------------------------------------------- |\n| `totalResults`    | ≥ 2                                                                                   |\n| `hasPersonal`     | `true` (S1, S8)                                                                       |\n| `hasTeam`         | `true` (S12, S16 — non-mirrored team hits)                                            |\n| `mirroredResults` | ≥ 2 (S1, S11)                                                                         |\n| `hasAlsoInTeam`   | `true` (S11 `share_with_team: true` mirror collapses onto personal with `alsoInTeam`) |'
+    );
+    fixedContent = fixedContent.replace(
+      /const withProject = await mj\.search\.searchByDateRange\(\{\r?\n  workspace_id: "test-ws",\r?\n  start_date: '2026-01-01',\r?\n  end_date: '2026-12-31',\r?\n\}\)/,
+      'const withProject = await mj.search.searchByDateRange({\n  workspace_id: "test-ws",\n  project_number: 999,\n  start_date: \'2026-01-01\',\n  end_date: \'2026-12-31\',\n})'
+    );
+    fixedContent = fixedContent.replace(
+      /\| `projectCount`[ \t]*\| ≥ 0 \(entries linked to workspace test-ws\)[ \t]*\|/,
+      '| `projectCount`    | ≥ 1 (entries linked to workspace test-ws / project 999, including team) |'
+    );
+  }
 
   // Fix Codemode admin projects hallucinated properties and returns
   fixedContent = fixedContent.replace(/repo_name:\s*'test-codemode-project',\s*metadata:\s*\{\s*framework:\s*'react'\s*\}/g, "name: 'test-codemode-project',\n  absolute_path: '/tmp/test-codemode-project'");
