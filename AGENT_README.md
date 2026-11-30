@@ -11,6 +11,7 @@
 The Memory Journal MCP is a multi-tenant SQLite-backed MCP server. It provides tools for journal management, GitHub integration, analytics, vector search, and team collaboration.
 
 **Critical Reference Files:**
+
 - **Code Map**: `test-server/code-map.md` - Start here for any architectural questions. It documents the directory tree, handler-to-tool mappings, error hierarchy, and key constants.
 - **Tool Reference**: `test-server/tool-reference.md` - Complete reference of all tools organized into logical tool groups.
 - **Security Policy**: `SECURITY.md` - Defines strict security and validation boundaries.
@@ -37,6 +38,7 @@ When modifying the codebase, you must adhere strictly to these architectural pat
 The MCP SDK has a known limitation: it validates inputs against our schemas *before* our handler code runs. If an SDK validation fails, it throws an opaque `-32602 InvalidParams` error that completely bypasses our internal, user-friendly error formatting.
 
 To solve this, we use the **Dual-Schema Pattern**. Every tool must define two Zod schemas:
+
 - **SDK-Facing (`inputSchema`)**: Extremely relaxed. `register-tools.ts` applies `.partial().loose()` to `inputSchema` (and `.loose()` to `outputSchema`) at SDK registration time while `list-interceptor.ts` filters `tools/list` against the active tool filter, allowing `{}` or missing fields to pass through the SDK boundary. Any SDK-level `-32602` validation errors on preprocessed/piped schemas are intercepted by `call-interceptor.ts` and converted into structured `{ success: false, code: "VALIDATION_ERROR" }` responses.
 - **Handler-Internal**: Extremely strict. Inside the tool handler, the `try/catch` block uses a rigid schema with exact requirements.
 
@@ -63,11 +65,12 @@ export const handler = async (params: unknown) => {
 }
 ```
 
-All errors must extend `MemoryJournalMcpError` (`ValidationError`, `ResourceNotFoundError`, `QueryError`, `ConnectionError`, `ConfigurationError`, `PermissionError` re-exported from `src/types/index.js`; `AuthorizationError`, `ConflictError`, `AggregateMcpError` exported directly from `src/types/errors.js`; `SecurityError`, `InvalidDateFormatError`, `PathTraversalError` in `src/utils/security-utils.js`; and `OAuthError` (plus concrete `OAuthError` subclasses in `src/auth/errors.js`)).
+All errors must extend `MemoryJournalMcpError` (`ValidationError`, `ResourceNotFoundError`, `QueryError`, `ConnectionError`, `ConfigurationError`, `PermissionError` re-exported from `src/types/index.ts`; `AuthorizationError`, `ConflictError`, `AggregateMcpError` exported directly from `src/types/errors.ts`; `SecurityError`, `InvalidDateFormatError`, `PathTraversalError` in `src/utils/security-utils.ts`; and `OAuthError` (plus concrete `OAuthError` subclasses in `src/auth/errors.ts`)).
 
 ### 3. Multi-Tenancy & `workspace_id`
 
 The server supports strict data isolation using `workspace_id`.
+
 - All CRUD, Search, and Analytics tools accept a `workspace_id`. 
 - If omitted, the server auto-resolves `workspace_id` from `project_number` (via `PROJECT_REGISTRY`) or `process.cwd()` before falling back to `DEFAULT_WORKSPACE_ID` (default: `default`).
 - The `workspace_id` is assigned upon creation and cannot be overwritten directly on standard updates; cross-workspace entry migration uses `update_entry` with `workspace_id: '*'` and `target_workspace_id` (omitting `project_number` when `target_workspace_id` is registered so destination `project_number` resolves automatically without triggering source-project ownership rejection).
@@ -85,6 +88,7 @@ The server supports strict data isolation using `workspace_id`.
 
 Read the workspace briefing via `memory://briefing/{+repo}` (or use the `load-briefing` prompt / fallback `memory://briefing`) at session start, and must NOT autonomously execute tasks listed in the briefing.
 When provided, the briefing contains:
+
 - `memory://briefing` (or `memory://briefing/{+repo}` for multi-repo environments)
 - This provides ~350–450 tokens of high-value ambient context: GitHub CI status, active milestones, live `Map: memory://repo-map/{+repo}` and conditional `Code map:` pointers, recent git commits & `History-Impact` velocity, and compact graph pivots (degrees on recent/summary IDs, deduplicated active graph threads, unresolved `Blocked:` edges, `Stale anchors:`/`Dirty touches:` anchor pivots, commit→entry map, 14d linkage rate; disable via `--no-briefing-graph` / `BRIEFING_GRAPH=false` or `--no-briefing-insights` / `BRIEFING_INSIGHTS=false`). (Server/DB health lives in `memory://health`.)
 - A repo-scoped briefing read pins the session's active workspace/project scope; append `?pin_session=false` (e.g. `memory://briefing/{+repo}?pin_session=false`) to preview a secondary repo without re-pinning.
@@ -111,6 +115,7 @@ Review it thoroughly before proceeding. Read `memory://repo-map` / `memory://rep
 ## 💻 Execution & OS Boundaries
 
 Development is optimized for **Windows Native Orchestration** using PowerShell. However, you MUST cross the boundary into **WSL (e.g., via `pnpm run test:wsl` / `pnpm run test:e2e:wsl`)** for:
+
 - **Native compilation**: Building SQLite C-bindings if `node-gyp` fails on Windows.
 - **CRLF Isolation**: Resolving string matching or `simple-git` errors caused by Windows line endings (`\r\n`).
 - **Forensic parsing**: Chaining complex tools (`grep`, `awk`) against massive Playwright E2E trace logs.
@@ -171,7 +176,7 @@ memory-journal-mcp/
 │   ├── utils/ (39 files)                    # Security, error formatting, token estimation, and path helpers
 │   ├── vector/ (10 files)                   # Embedding provider and hybrid vector similarity index
 │   ├── vendor/ (143 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
-│   ├── index.ts                             # CLI and server startup entrypoint
+│   ├── index.ts                             # Library public API entrypoint (CLI/server startup is src/cli/index.ts)
 │   └── version.ts                           # Runtime package.json version loader
 ├── test-server/                             # Manual QA coordinators, Docker infra, and code maps
 │   ├── codemode/ (57 files)                 # Code Mode manual test prompts and coordinator workflow

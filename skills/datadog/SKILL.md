@@ -23,6 +23,7 @@ Guide for interacting with Datadog through the `pup` CLI, configuring Datadog Ag
 
 > [!CAUTION]
 > **HITL GATE**: Stop and ask the user for explicit confirmation before:
+>
 > - Creating or modifying downtimes (`pup downtime create`)
 > - Muting/deleting monitors or modifying production dashboards/alerting state
 > - Trusting unlisted hostnames via `--trust-site` or `trusted_sites` (verify the exact hostname first so API credentials never leak to a lookalike host)

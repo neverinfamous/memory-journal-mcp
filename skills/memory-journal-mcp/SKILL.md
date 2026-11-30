@@ -63,6 +63,7 @@ Static operational anchor for `memory-journal-mcp` Code Mode (`mj_execute_code`)
 ## 3. 7-Dimension Entry Quality & Auto-Prune Guardrails
 
 Every manual journal entry (`mj.core.createEntry`) **MUST** populate:
+
 1. **`workspace_id`**: Exact repository name (e.g., `"my-repo"`).
 2. **`project_number`**: Numeric project ID from `memory://briefing/{+repo}` or `memory://agent-context/{+repo}`.
 3. **`session_id`**: Active conversation UUID (when running inside an agent harness).

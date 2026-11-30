@@ -143,7 +143,7 @@ services:
       - PORT=3000
       - TRANSPORT=http
       - STATELESS=
-      - MCP_AUTH_TOKEN=${MCP_AUTH_TOKEN:?MCP_AUTH_TOKEN is required for HTTP transport in production}
+      - MCP_AUTH_TOKEN=${MCP_AUTH_TOKEN:-}
       - MCP_AUTH_SCOPES=
       - CORS_ORIGIN=
       - MCP_RATE_LIMIT_MAX=

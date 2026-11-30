@@ -399,7 +399,7 @@ chmod 700 /shared/team-data
 **Core local (`stdio`) operation requires no secrets:**
 
 - No API keys, passwords, or tokens required for local journaling
-- Optional features use `GITHUB_TOKEN` (GitHub API integration; or `gh auth`), `MCP_AUTH_TOKEN` (HTTP Bearer auth), and `MJ_DB_ENCRYPTION_KEY` / `DB_ENCRYPTION_KEY` (SQLCipher at-rest encryption; read via env vars only, including in `scripts/encrypt-db.ts`)
+- Optional features use `GITHUB_TOKEN` (GitHub API integration), `MCP_AUTH_TOKEN` (HTTP Bearer auth), and `MJ_DB_ENCRYPTION_KEY` / `DB_ENCRYPTION_KEY` (SQLCipher at-rest encryption; read via env vars only, including in `scripts/encrypt-db.ts`)
 - CLI secret flags, auth headers, and sensitive keys are redacted across logger output (`src/utils/logger.ts`), audit egress (`scrubAuditArgs`, `sanitizeAuditEntryForEgress`), and batched `logs/agent-issues.jsonl` (`sanitizeIssueInput` in `src/utils/issue-logger.ts`), while `ConfigManager` baseline provenance (`config-manager-baselines.ts`, `config-manager-persist.ts`) prevents CLI/env secrets from persisting to config files
 
 ## 🔄 **CI/CD Security**

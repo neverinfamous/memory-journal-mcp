@@ -395,6 +395,7 @@ Restart your MCP client and start journaling!
 
 > [!IMPORTANT]
 > Stdio and HTTP/SSE transports follow distinct security postures (HTTP enforces three fail-closed startup guards):
+>
 > - **Stdio (Default):** Runs implicitly within the secure boundaries of your local IDE or command-line environment. No explicit authentication is required because the execution context is already trusted (`ALLOWED_IO_ROOTS` defaults to fail-closed `[]` unless configured).
 > - **HTTP/SSE (`--transport http`):** Exposes the server over a network socket and enforces **three fail-closed startup guards**:
 >   1. **Mandatory Filesystem Boundary (`ALLOWED_IO_ROOTS` / `--allowed-io-roots`):** Always required in HTTP mode so filesystem boundaries are explicitly declared.
