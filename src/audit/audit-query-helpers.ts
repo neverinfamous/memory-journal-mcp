@@ -16,6 +16,12 @@ import {
     ADMIN_PROMPT_NAMES, canonicalizeMemoryResourceUri,
     normalizePromptAliasForScope, TEAM_PROMPT_NAMES,
 } from '../auth/scope-map.js'
+import {
+    extractBatchArgsScope,
+    firstDefinedNonBlank,
+    firstNonEmptyString,
+} from './audit-batch-scope.js'
+export { firstDefinedNonBlank, firstNonEmptyString } from './audit-batch-scope.js'
 import type { AuditCategory, AuditEntry } from './types.js'
 
 export interface AuditScopeMetadata {
@@ -275,16 +281,6 @@ export function applyActiveSessionScopeFallback(
     }
 }
 
-export function firstNonEmptyString(a: unknown, b: unknown, c: unknown): string | undefined {
-    if (typeof a === 'string' && a.trim() !== '') return a
-    if (typeof b === 'string' && b.trim() !== '') return b
-    return typeof c === 'string' && c.trim() !== '' ? c : undefined
-}
-export function firstDefinedNonBlank(a: unknown, b: unknown): unknown {
-    if (a !== undefined && !(typeof a === 'string' && a.trim() === '')) return a
-    return b !== undefined && !(typeof b === 'string' && b.trim() === '') ? b : undefined
-}
-
 /** Extract optional workspaceId / projectNumber from tool arguments and optional active session context. */
 export function extractAuditScopeFromArgs(
     args: unknown,
@@ -296,6 +292,7 @@ export function extractAuditScopeFromArgs(
     let projectNumber: number | undefined
     let explicitWildcardWorkspace = false
     let explicitZeroProject = false
+    let suppressBatchFallback = false
 
     if (isRecord(args)) {
         const rawWs = firstNonEmptyString(args['workspace_id'], args['workspaceId'], args['workspace'])
@@ -308,13 +305,29 @@ export function extractAuditScopeFromArgs(
         const parsedProject = parsePositiveProjectNumber(rawProj)
         if (parsedProject !== undefined) projectNumber = parsedProject
         else if (rawProj !== undefined) explicitZeroProject = true
+
+        if (
+            (workspaceId === undefined && !explicitWildcardWorkspace) ||
+            (projectNumber === undefined && !explicitZeroProject)
+        ) {
+            const batchScope = extractBatchArgsScope(args)
+            if (workspaceId === undefined && !explicitWildcardWorkspace) {
+                if (batchScope.explicitWildcardWorkspace) explicitWildcardWorkspace = true
+                else if (batchScope.workspaceId !== undefined) workspaceId = batchScope.workspaceId
+            }
+            if (projectNumber === undefined && !explicitZeroProject) {
+                if (batchScope.explicitZeroProject) explicitZeroProject = true
+                else if (batchScope.projectNumber !== undefined) projectNumber = batchScope.projectNumber
+            }
+            suppressBatchFallback = batchScope.suppressFallback
+        }
     }
 
     const baseScope: AuditScopeMetadata = {
         ...(workspaceId !== undefined ? { workspaceId } : {}),
         ...(projectNumber !== undefined ? { projectNumber } : {}),
     }
-    if (skipSessionFallback) return baseScope
+    if (skipSessionFallback || suppressBatchFallback) return baseScope
     return applyActiveSessionScopeFallback(baseScope, reqCtx, explicitWildcardWorkspace, runtime, explicitZeroProject)
 }
 

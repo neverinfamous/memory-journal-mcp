@@ -124,10 +124,51 @@ function enforceDispatcherElementBounds(
     }
 }
 
+function resolveCodemodeAuditSessionProject(
+    scopeRes: {
+        effectiveWorkspaceId: string | undefined
+        effectiveProjectId: number | string | undefined
+        effectiveExplicitWorkspace: boolean | undefined
+    },
+    explicitProject: boolean | undefined,
+    rpcOverrides: ReturnType<typeof getRpcExecutionOverrides>
+): { workspaceId?: string; projectNumber?: number } | undefined {
+    const ws = scopeRes.effectiveWorkspaceId?.trim()
+    const proj =
+        typeof scopeRes.effectiveProjectId === 'number' &&
+        Number.isSafeInteger(scopeRes.effectiveProjectId) &&
+        scopeRes.effectiveProjectId > 0
+            ? scopeRes.effectiveProjectId
+            : undefined
+    const hasScopedOverride =
+        scopeRes.effectiveExplicitWorkspace === true ||
+        explicitProject === true ||
+        rpcOverrides?.workspaceId !== undefined ||
+        rpcOverrides?.projectNumber !== undefined ||
+        ws === '*' ||
+        (ws !== undefined && ws !== '' && ws.toLowerCase() !== 'default') ||
+        proj !== undefined
+    if (!hasScopedOverride) return undefined
+    const validWs = ws !== undefined && ws !== '' && ws !== '*' ? ws : undefined
+    return {
+        ...(validWs !== undefined ? { workspaceId: validWs } : {}),
+        ...(proj !== undefined ? { projectNumber: proj } : {}),
+    }
+}
+
+function sameEphemeralSessionProject(
+    a: { workspaceId?: string; projectNumber?: number } | undefined,
+    b: { workspaceId?: string; projectNumber?: number } | undefined
+): boolean {
+    if (a === undefined || b === undefined) return a === b
+    return a.workspaceId === b.workspaceId && a.projectNumber === b.projectNumber
+}
+
 function runInAdjustedRequestContext(
     callUseTestDb: boolean,
     rpcOverrides: ReturnType<typeof getRpcExecutionOverrides>,
     effectiveUseSessionIdInCtx: string | undefined,
+    codemodeSessionProject: { workspaceId?: string; projectNumber?: number } | undefined,
     executeWithScope: () => Promise<unknown>
 ): Promise<unknown> {
     const existingReqCtx = getRequestContext()
@@ -135,12 +176,18 @@ function runInAdjustedRequestContext(
     const needTestDbCtx = effectiveUseTestDb && existingReqCtx?.useTestDb !== true
     const needSessCtx =
         effectiveUseSessionIdInCtx !== undefined && existingReqCtx?.sessionId !== effectiveUseSessionIdInCtx
-    if (!needTestDbCtx && !needSessCtx) return executeWithScope()
+    const needEphemeralProject =
+        codemodeSessionProject !== undefined &&
+        !sameEphemeralSessionProject(existingReqCtx?.ephemeralSessionProject, codemodeSessionProject)
+    if (!needTestDbCtx && !needSessCtx && !needEphemeralProject) return executeWithScope()
     return requestContextStorage.run(
         {
             ...(existingReqCtx ?? {}),
             ...(effectiveUseTestDb ? { useTestDb: true } : {}),
             ...(effectiveUseSessionIdInCtx !== undefined ? { sessionId: effectiveUseSessionIdInCtx } : {}),
+            ...(codemodeSessionProject !== undefined
+                ? { ephemeralSessionProject: codemodeSessionProject }
+                : {}),
         },
         executeWithScope
     )
@@ -269,10 +316,16 @@ async function executeDispatcherCall(
                   maintenanceManager.withActiveJob(executeWithScope, tool.name === 'restore_backup')
             : executeWithScope
 
+    const codemodeSessionProject = resolveCodemodeAuditSessionProject(
+        scopeRes,
+        explicitProject,
+        rpcOverrides
+    )
     return runInAdjustedRequestContext(
         callUseTestDb,
         rpcOverrides,
         scopeRes.effectiveUseSessionIdInCtx,
+        codemodeSessionProject,
         runTracked
     )
 }
