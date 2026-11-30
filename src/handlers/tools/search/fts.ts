@@ -181,6 +181,35 @@ function querySingleFtsStore(
     })
 }
 
+/** Align FTS highlight snippets to the deduplicated, limit-capped merged entries in display order. */
+function alignMergedHighlights(
+    merged: readonly EntryWithSource[],
+    personalHighlights: { id: number; snippet: string }[] | undefined,
+    teamHighlights: { id: number; snippet: string }[] | undefined
+): { id: number; snippet: string }[] | undefined {
+    if (personalHighlights === undefined && teamHighlights === undefined) {
+        return undefined
+    }
+    const pById = new Map<number, { id: number; snippet: string }>()
+    for (const h of personalHighlights ?? []) {
+        pById.set(h.id, h)
+    }
+    const tById = new Map<number, { id: number; snippet: string }>()
+    for (const h of teamHighlights ?? []) {
+        tById.set(h.id, h)
+    }
+    const aligned: { id: number; snippet: string }[] = []
+    for (const entry of merged) {
+        const entryId = entry['id']
+        if (typeof entryId !== 'number') continue
+        const highlight = entry.source === 'team' ? tById.get(entryId) : pById.get(entryId)
+        if (highlight !== undefined) {
+            aligned.push(highlight)
+        }
+    }
+    return aligned
+}
+
 function mergeFtsStoreResults(
     personalResult: ReturnType<IDatabaseAdapter['searchEntries']>,
     teamResult: ReturnType<IDatabaseAdapter['searchEntries']>,
@@ -229,14 +258,10 @@ function mergeFtsStoreResults(
         encodeCompound: encodeCompoundCursor,
     })
 
-    let mergedHighlights: { id: number; snippet: string }[] | undefined
-    if (options.includeHighlights) {
-        const pHighlights = personalResult.highlights ?? []
-        const tHighlights = teamResult.highlights ?? []
-        if (pHighlights.length > 0 || tHighlights.length > 0) {
-            mergedHighlights = [...pHighlights, ...tHighlights]
-        }
-    }
+    const mergedHighlights =
+        options.includeHighlights === true
+            ? alignMergedHighlights(merged, personalResult.highlights, teamResult.highlights)
+            : undefined
 
     return {
         entries: merged,
