@@ -1,8 +1,8 @@
 # Re-Test memory-journal-mcp — Code Mode: Team Vector, Insights & Cross-Tool Errors
 
-Test team vector search, cross-project insights, and comprehensive cross-tool error path verification through Code Mode.
+Test team vector search and cross-project insights through Code Mode.
 
-**Scope:** 1 tool (`mj_execute_code`), Phase 28.10–28.11 — ~10 test cases covering team vector operations, insights, and cross-tool structured error verification via Code Mode.
+**Scope:** 1 tool (`mj_execute_code`), Phase 28.9 (Part 1 of 2) — team vector operations and cross-project insights via Code Mode (see `test-cm-team-vector-errors-part-2.md` for Phases 28.10–28.11 cross-tool structured error verification).
 
 **Prerequisites:**
 
@@ -29,7 +29,7 @@ Test team vector search, cross-project insights, and comprehensive cross-tool er
 ### 28.9 Team Vector & Cross-Project Insights
 
 ```javascript
-// Test code:
+// Test code (execute with mj_execute_code use_test_db: true, workspace_id: "test-ws", project_number: 999):
 const rebuild = await mj.team.teamRebuildVectorIndex({})
 const stats = await mj.team.teamGetVectorIndexStats({})
 
@@ -87,19 +87,20 @@ return {
 }
 ```
 
-| Check                  | Expected                                                                  |
-| ---------------------- | ------------------------------------------------------------------------- |
-| `rebuildSuccess`       | `true`                                                                    |
-| `entriesIndexed`       | Number > 0                                                                |
-| `vectorAvailable`      | `true`                                                                    |
-| `searchCount`          | ≥ 1                                                                       |
-| `relatedCount`         | ≥ 1                                                                       |
-| `strictFewer`          | `true`                                                                    |
-| `addSuccess`           | `true`                                                                    |
-| `addBadError`          | `true`                                                                    |
-| `insightsHasProjects`  | `true`                                                                    |
-| `insightsProjectCount` | ≥ 1 (project 5 visible with seed entries S15–S17; 0 if team seed missing) |
-| `filteredInsights`     | `project_count ≥ 0` (≥ 1 if S15–S17 fall within date range)               |
+| Check                  | Expected                                                                               |
+| ---------------------- | -------------------------------------------------------------------------------------- |
+| `rebuildSuccess`       | `true`                                                                                 |
+| `entriesIndexed`       | `Number ≥ 0` (`0` if all entries are already auto-indexed; `> 0` if unindexed entries exist) |
+| `vectorAvailable`      | `true`                                                                                 |
+| `vectorItemCount`      | `≥ 1` (when team seed entries are indexed)                                             |
+| `searchCount`          | ≥ 1                                                                                    |
+| `relatedCount`         | ≥ 1                                                                                    |
+| `strictFewer`          | `true`                                                                                 |
+| `addSuccess`           | `true`                                                                                 |
+| `addBadError`          | `true`                                                                                 |
+| `insightsHasProjects`  | `true`                                                                                 |
+| `insightsProjectCount` | ≥ 1 (project `999` visible with `test-ws` team seed entries; `0` if team seed missing) |
+| `filteredInsights`     | `true` (`project_count ≥ 0`; ≥ 1 if team seed entries fall within date range)          |
 
 
 
