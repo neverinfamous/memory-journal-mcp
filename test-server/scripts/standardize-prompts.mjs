@@ -462,6 +462,18 @@ for (const file of codemodeFiles) {
       'await mj.admin.deleteEntry({ entry_id: createResult.id, permanent: true })'
     );
   }
+  if (file === 'test-cm-sandbox-basics-part-1.md') {
+    fixedContent = fixedContent.replace(
+      /\| Fetch unavailable \| `return typeof fetch;`[ \t]*\| `\{ success: true, result: "undefined" \}`[ \t]*\|/,
+      '| Fetch blocked (403) | `return await fetch("http://localhost:3000/metrics");` | `{ success: true, result: { success: false, code: "VALIDATION_ERROR", ok: false, status: 403, ... } }` |'
+    );
+  }
+  if (file === 'test-cm-sandbox-basics-part-2.md') {
+    fixedContent = fixedContent.replace(
+      /- `fetch` is explicitly `undefined` \(Code Mode cannot scrape `\/metrics` directly\)/,
+      '- `fetch()` is blocked with a 403 `VALIDATION_ERROR` response object (Code Mode cannot scrape `/metrics` directly)'
+    );
+  }
 
   // Fix Codemode admin projects hallucinated properties and returns
   fixedContent = fixedContent.replace(/repo_name:\s*'test-codemode-project',\s*metadata:\s*\{\s*framework:\s*'react'\s*\}/g, "name: 'test-codemode-project',\n  absolute_path: '/tmp/test-codemode-project'");

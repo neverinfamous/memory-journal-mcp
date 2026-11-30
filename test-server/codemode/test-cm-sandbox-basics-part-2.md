@@ -64,7 +64,7 @@ After the preceding test phases have executed several tool calls, verify that th
 - Circular object references are safely serialized as "[Circular]" without crashing
 - Async/await resolves correctly inside sandbox
 - Built-in constructors available: JSON, Math, Date, Array, Map, Set, RegExp
-- `fetch` is explicitly `undefined` (Code Mode cannot scrape `/metrics` directly)
+- `fetch()` is blocked with a 403 `VALIDATION_ERROR` response object (Code Mode cannot scrape `/metrics` directly)
 - `mj_execute_code` gracefully handles omitting the `code` parameter without a raw error
 - `metrics` field present with `wallTimeMs`, `cpuTimeMs`, `memoryUsedMb`
 - Custom `timeout` parameter accepted and enforced

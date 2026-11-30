@@ -50,7 +50,7 @@ Test the Code Mode sandbox (`mj_execute_code`) fundamentals: expression evaluati
 | Date available    | `return typeof Date;`                                | `{ success: true, result: "function" }`     |
 | Map/Set available | `const m = new Map(); m.set("a", 1); return m.size;` | `{ success: true, result: 1 }`              |
 | RegExp available  | `return /test/.test("testing");`                     | `{ success: true, result: true }`           |
-| Fetch unavailable | `return typeof fetch;`                               | `{ success: true, result: "undefined" }`    |
+| Fetch blocked (403) | `return await fetch("http://localhost:3000/metrics");` | `{ success: true, result: { success: false, code: "VALIDATION_ERROR", ok: false, status: 403, ... } }` |
 
 ### 16.3 Execution Metrics
 
