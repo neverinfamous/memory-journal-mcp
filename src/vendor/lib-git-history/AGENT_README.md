@@ -1,23 +1,22 @@
 # `lib-git-history` CLI & Library Specification
 
-Zero-shell Git history, diff, and working-tree extractor producing deterministic JSON (or Markdown changelogs) for programmatic inspection.
+Zero-shell Git history, diff, and working-tree extractor producing deterministic JSON (plus Markdown/Slack/custom outputs) for programmatic inspection.
 
 ## CLI Entrypoint
 
-Run via `bun ./bin/get-git-history-json.ts [options]` (or `bun ./src/cli.ts [options]`):
+Run via `bun ./bin/get-git-history-json.ts [options]` (or the installed `git-history-json` binary; `src/cli.ts` is the CLI flag parser, validator & help printer, not a standalone runner):
 
-- `--cwd <dir>`: Repository root directory to inspect (fail-closed if blank or non-directory).
-- `--uncommitted`: Emit JSON summary of staged, unstaged, untracked, and conflicted working-tree files (with optional `--stats` / `--diff`).
-- `-n <N>` / `--max-count <N>`: Positive integer commit limit.
-- `--summary`: Lightweight output omitting patch bodies and exhaustive path arrays.
-- `--stats`: Include per-commit or uncommitted file insertion/deletion counts and `fileCount`.
-- `--diff`: Include bounded patch hunks.
-- `--commit <rev>` / `--range <a..b>`: Inspect specific commits or ranges.
-- `--path <file>` / `--author <pattern>` / `--since <expr>` / `--until <expr>` / `--search <regex>`: Filter history safely via explicit git argument arrays.
-- `--shortlog`: Group commits by author.
-- `--changelog`: Emit Markdown changelog grouped by Conventional Commit types.
-- `--`: Explicit end-of-options separator so positional revisions or paths are never misinterpreted as flags.
+- **Filtering:** `-n, --limit <n>`, `-r, --range <range>`, `--since`/`--after <date>`, `--until`/`--before <date>`, `-a, --author <name>`, `-p, --path <path>`
+- **Semantic filtering:** `-c, --category <cat>`, `-t, --type <type>`, `-b, --breaking`, `--impact <impact>`, `--confidence <conf>`, `--changelog-only`
+- **Search:** `-s, --search <query>` (commit message substring), `-g, --grep <query>` (commit message regex), `-G, --patch-search <q>` (diff regex via `git log -G`), `-S, --pickaxe <query>` (diff string changes via `git log -S`)
+- **Content & formatting:** `--uncommitted`, `-f, --format <fmt>` (`json`, `json-array`, `markdown`, `slack`, or custom formatter script), `--summary`, `--stats`, `--no-body`, `--include-patch`, `--jsonl`, `-U, --diff-context <n>`, `--max-body-length <n>`, `--max-patch-length <n>`
+- **Git behavior & integration:** `--first-parent`, `--include-merges`, `--all`, `--reverse`, `--diff-filter <filter>`, `--issue-tracker <url>`, `--issue-pattern <regex>`, `--mailmap <file>`, `--slack-map <file>`, `--package-version`, `--cwd <dir>`, `--stream-to-file <file>`, `--cache`, `-h, --help`
 
 ## Library API
 
-Exports typed entrypoints from `src/index.ts` and `src/cli.ts` for in-process callers needing validated structured git metadata without shell spawning.
+Exports typed entrypoints defined in `package.json`:
+
+- `.` (`./src/parser.ts`): Commit history parser
+- `./runner` (`./src/git-runner.ts`): Zero-shell `execFileSync` git runner
+- `./schema` (`./src/schema.ts`): Strict Zod v4 schemas and `CliArgs` types
+- `./uncommitted` (`./src/uncommitted.ts`): Uncommitted working-tree status & diffstat extractor
