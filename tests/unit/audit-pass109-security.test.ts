@@ -183,7 +183,7 @@ describe('Pass 109 Security Audit Regressions', () => {
 
     describe('AP1–AP2: Pass 109 prompt revision and security gates', () => {
         it('bumps AUDIT_PROMPT_REVISION and embeds Pass 109 gates', async () => {
-            expect(AUDIT_PROMPT_REVISION).toBe('2026-11-28-audit-pass119')
+            expect(AUDIT_PROMPT_REVISION).toBe('2026-11-30-audit-pass120')
             const secDef = getSecurityAuditPromptDefinition()
             const rendered = await Promise.resolve(
                 secDef.handler(
@@ -192,7 +192,7 @@ describe('Pass 109 Security Audit Regressions', () => {
                 )
             )
             const text = rendered.messages[0]?.content.text ?? ''
-            expect(text).toContain('Prompt revision: 2026-11-28-audit-pass119')
+            expect(text).toContain('Prompt revision: 2026-11-30-audit-pass120')
             expect(text).toContain('optional/nullable quantifiers')
             expect(text).toContain('unified block/concise-arrow scope stack')
         })
