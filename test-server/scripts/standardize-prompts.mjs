@@ -632,6 +632,28 @@ for (const file of codemodeFiles) {
       '| `searchTimestamp.hasScores`        | `true` — `search_entries` always includes `importanceScore` |'
     );
   }
+  if (file === 'test-cm-relationships.md') {
+    fixedContent = fixedContent.replace(
+      /hasLegend:\s*!!viz\.legend,/,
+      'hasNodes: Array.isArray(viz.nodes) && viz.nodes.length > 0,\n  hasEdges: Array.isArray(viz.edges),'
+    );
+    fixedContent = fixedContent.replace(
+      /\| `hasLegend`[ \t]*\| `true`[ \t]*\|/,
+      '| `hasNodes`    | `true`   |\n| `hasEdges`    | `true`   |'
+    );
+    fixedContent = fixedContent.replace(
+      /- `visualize_relationships` returns Mermaid with legend, supports tags\/depth\/limit filters/,
+      '- `visualize_relationships` returns Mermaid with `nodes`/`edges`, supports tags/depth/limit filters'
+    );
+    fixedContent = fixedContent.replace(
+      /const cmEntries = await mj\.search\.searchEntries\(\{\s*workspace_id:\s*"test-ws",\s*query:\s*'CodeMode',\s*limit:\s*50\s*\}\)/,
+      'const cmEntries = await mj.search.searchEntries({ workspace_id: "test-ws", project_number: 999, query: \'Code Mode\', limit: 50 })'
+    );
+    fixedContent = fixedContent.replace(
+      /const del = await mj\.admin\.deleteEntry\(\{\s*entry_id:\s*e\.id,\s*permanent:\s*true\s*\}\)/,
+      'const del = await mj.admin.deleteEntry({ entry_id: e.id, workspace_id: "test-ws", project_number: 999, permanent: true })'
+    );
+  }
 
   // Fix Codemode admin projects hallucinated properties and returns
   fixedContent = fixedContent.replace(/repo_name:\s*'test-codemode-project',\s*metadata:\s*\{\s*framework:\s*'react'\s*\}/g, "name: 'test-codemode-project',\n  absolute_path: '/tmp/test-codemode-project'");

@@ -133,7 +133,8 @@ const vizLimit = await mj.relationships.visualizeRelationships({ entry_id: id, l
 const vizBad = await mj.relationships.visualizeRelationships({ entry_id: 999999 })
 return {
   hasMermaid: typeof viz.mermaid === 'string' && viz.mermaid.length > 0,
-  hasLegend: !!viz.legend,
+  hasNodes: Array.isArray(viz.nodes) && viz.nodes.length > 0,
+  hasEdges: Array.isArray(viz.edges),
   entryCount: viz.entry_count,
   relCount: viz.relationship_count,
   tagVizHasMermaid: typeof vizTags.mermaid === 'string',
@@ -146,7 +147,8 @@ return {
 | Check         | Expected |
 | ------------- | -------- |
 | `hasMermaid`  | `true`   |
-| `hasLegend`   | `true`   |
+| `hasNodes`    | `true`   |
+| `hasEdges`    | `true`   |
 | `entryCount`  | ≥ 1      |
 | `badNotFound` | `true`   |
 
@@ -158,14 +160,14 @@ After testing, remove all entries created during Phases 22-24:
 
 ```javascript
 // Cleanup code:
-const cmEntries = await mj.search.searchEntries({ workspace_id: "test-ws", query: 'CodeMode', limit: 50 })
+const cmEntries = await mj.search.searchEntries({ workspace_id: "test-ws", project_number: 999, query: 'Code Mode', limit: 50 })
 const results = []
 for (const e of cmEntries.entries) {
   if (
     e.content?.includes('Code Mode') &&
     (e.tags?.includes('codemode-test') || e.tags?.includes('codemode-pipeline-test'))
   ) {
-    const del = await mj.admin.deleteEntry({ entry_id: e.id, permanent: true })
+    const del = await mj.admin.deleteEntry({ entry_id: e.id, workspace_id: "test-ws", project_number: 999, permanent: true })
     results.push({ id: e.id, deleted: del.success })
   }
 }
@@ -182,5 +184,5 @@ return { cleaned: results.length, details: results }
 - `link_entries` with `description` persists the description
 - Duplicate detection returns `duplicate: true`
 - Nonexistent IDs return `success: false` with descriptive message
-- `visualize_relationships` returns Mermaid with legend, supports tags/depth/limit filters
+- `visualize_relationships` returns Mermaid with `nodes`/`edges`, supports tags/depth/limit filters
 - Nonexistent entry ID returns "not found" message
