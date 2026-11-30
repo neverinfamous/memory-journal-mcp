@@ -628,6 +628,51 @@ describe('WorkerSandbox', () => {
             sandbox.dispose()
         }
     })
+
+    it('should unwrap result proxies in indexOf, includes, and lastIndexOf inside WorkerSandbox', async () => {
+        const sandbox = new WorkerSandbox()
+        try {
+            const alphaEntry = { id: 10, content: 'alpha' }
+            const betaEntry = { id: 20, content: 'beta' }
+            const bindings = {
+                search: {
+                    search_entries: async () => ({
+                        success: true,
+                        entries: [alphaEntry, betaEntry, alphaEntry],
+                    }),
+                },
+            }
+            const res = await sandbox.execute(
+                `
+                const listResult = await mj.search.searchEntries({ query: 'alpha' });
+                const first = listResult[0];
+                const second = listResult.entries[1];
+                return {
+                    objIndexOf: listResult.indexOf(first),
+                    objIndexOfOffset: listResult.indexOf(first, 1),
+                    objIncludes: listResult.includes(first),
+                    objLastIndexOf: listResult.lastIndexOf(first),
+                    arrIndexOf: listResult.entries.indexOf(second),
+                    arrIncludes: listResult.entries.includes(first),
+                    arrLastIndexOf: listResult.entries.lastIndexOf(first),
+                };
+                `,
+                bindings
+            )
+            expect(res.success).toBe(true)
+            expect(res.result).toEqual({
+                objIndexOf: 0,
+                objIndexOfOffset: 2,
+                objIncludes: true,
+                objLastIndexOf: 2,
+                arrIndexOf: 1,
+                arrIncludes: true,
+                arrLastIndexOf: 2,
+            })
+        } finally {
+            sandbox.dispose()
+        }
+    })
 })
 describe('WorkerSandboxPool', () => {
     it('should create and execute using pool', async () => {

@@ -79,13 +79,17 @@ const result = await (async () => {
   // 3. getConfig()
   const cfg = await getConfig()
   
-  // 4. readResource URI handler
-  let uriError = false
-  try {
-    await readResource('memory://recent')
-  } catch (e) {
-    uriError = e.message.includes('mj.core.getRecentEntries')
-  }
+  // 4. readResource URI handler (known top-level URI delegates; mj.core.readResource & unmapped URIs return structured guidance errors)
+  const delegatedResource = await readResource('memory://recent')
+  const coreResource = await mj.core.readResource('memory://recent')
+  const unmappedResource = await readResource('memory://significant')
+  const uriError =
+    delegatedResource.success === true &&
+    Array.isArray(delegatedResource.entries) &&
+    coreResource.success === false &&
+    coreResource.error.includes('mj.core.getRecentEntries') &&
+    unmappedResource.success === false &&
+    unmappedResource.error.includes('mj.search.searchEntries')
   
   // 5. Array proxy interception & hardened Code Mode array proxies
   // Use createEntry instead of searchEntries to correctly test Non-Array Proxy Error
@@ -109,7 +113,7 @@ const result = await (async () => {
     const inc = listResult.includes ? listResult.includes(item) : false
     const mapRes = listResult.map ? listResult.map(x => x) : []
     const filRes = listResult.filter ? listResult.filter(x => true) : []
-    arrayProxiesHardened = typeof len === 'number' && Array.isArray(mapRes) && Array.isArray(filRes)
+    arrayProxiesHardened = typeof len === 'number' && len > 0 && item != null && idx === 0 && inc === true && Array.isArray(mapRes) && Array.isArray(filRes)
   } catch (e) {
     arrayProxiesHardened = false
   }
@@ -135,7 +139,7 @@ return result
 | ---------------------- | -------- |
 | `templateValue`        | `"Auto return template: 2"` |
 | `configHasDb`          | `true`   |
-| `uriErrorHandled`      | `true` (intercepted URI read) |
+| `uriErrorHandled`      | `true` (delegated known URI & structured guidance error on `mj.core.readResource` / unmapped URI) |
 | `proxyErrorHandled`    | `true` (intercepted `.forEach`) |
 | `arrayProxiesHardened` | `true` (supports `.length`, `[0]`, `.map`, etc.) |
 | `contextAvailable`     | `true` (when passed via outer schema) |
@@ -152,7 +156,7 @@ return result
 - Cross-group constructor wiring works (`mj.search.semanticSearch`, `mj.search.getVectorIndexStats`, `mj.admin.searchAuditLog`, `mj.search.listDeletedEntries`)
 - `sleep()` and `setTimeout` globals exist and resolve in Sandbox
 - `await getConfig()` returns server configuration inside Sandbox
-- `readResource("memory://...")` throws a structured guidance error pointing to tools
+- `readResource("memory://...")` delegates known top-level URIs and returns a structured guidance error pointing to tools for `mj.core.readResource` / unmapped URIs
 - Calling `.forEach()` on a tool response object throws a specific `CodeMode Non-Array Proxy Error`
 - Newly hardened array proxies support `.length`, `[0]`, `.indexOf`, `.includes`, `.map`, and `.filter` natively
 - The outer `context` parameter value is accessible inside the Sandbox via the `context` variable

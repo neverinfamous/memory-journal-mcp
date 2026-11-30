@@ -8,6 +8,8 @@
 
 import {
     IMMUTABLE_PROXY_TRAPS,
+    SEARCH_ELEMENT_METHODS,
+    bindArrayMethod,
     dictToItems,
     isCallable,
     isDictLike,
@@ -33,13 +35,13 @@ const ITERATOR_COLLECTION_KEYS: ReadonlySet<string> = new Set([
 
 const FAILED_ARRAY_METHODS: ReadonlySet<string> = new Set([
     'find', 'map', 'filter', 'reduce', 'reduceRight', 'forEach', 'some', 'every',
-    'flatMap', 'includes', 'indexOf', 'findIndex', 'findLast', 'findLastIndex', 'join',
+    'flatMap', 'includes', 'indexOf', 'lastIndexOf', 'findIndex', 'findLast', 'findLastIndex', 'join',
     'at', 'concat', 'flat', 'with', 'slice', 'toSorted', 'toReversed', 'sort', 'reverse',
 ])
 
 const SUCCESS_ARRAY_METHODS: ReadonlySet<string> = new Set([
     'find', 'map', 'filter', 'reduce', 'reduceRight', 'forEach', 'some', 'every',
-    'flatMap', 'includes', 'indexOf', 'findIndex', 'findLast', 'findLastIndex', 'join',
+    'flatMap', 'includes', 'indexOf', 'lastIndexOf', 'findIndex', 'findLast', 'findLastIndex', 'join',
     'at', 'concat', 'flat', 'with', 'slice', 'toSorted', 'toReversed',
     'keys', 'values', 'entries',
 ])
@@ -75,14 +77,6 @@ function findPrimaryArrayKey(
         arrayCount++
     }
     return arrayCount === 1 ? soleArrayKey : undefined
-}
-
-function bindArrayMethod(arr: unknown[], prop: string): ((...args: unknown[]) => unknown) | undefined {
-    const method: unknown = Reflect.get(arr, prop)
-    if (isCallable(method)) {
-        return method.bind(arr)
-    }
-    return undefined
 }
 
 type SortComparator = (a: unknown, b: unknown) => number
@@ -186,7 +180,10 @@ function createArrayResultProxy(arr: unknown[]): object {
                 if (isCallable(val)) {
                     let bound = boundMethods.get(prop)
                     if (bound === undefined) {
-                        bound = val.bind(target)
+                        bound =
+                            typeof prop === 'string' && SEARCH_ELEMENT_METHODS.has(prop)
+                                ? (bindArrayMethod(target, prop, unwrapResultProxy) ?? val.bind(target))
+                                : val.bind(target)
                         boundMethods.set(prop, bound)
                     }
                     return bound
@@ -328,7 +325,7 @@ function resolveArrayMethodForwarding(
             if (prop === 'sort' || prop === 'reverse') {
                 return { matched: true, value: createNonMutatingOrderMethod(arr, prop) }
             }
-            const bound = bindArrayMethod(arr, prop)
+            const bound = bindArrayMethod(arr, prop, unwrapResultProxy)
             if (bound !== undefined) return { matched: true, value: bound }
         }
         const keys = Object.keys(targetRecord).join(', ') || 'none'

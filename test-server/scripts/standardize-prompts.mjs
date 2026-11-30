@@ -461,6 +461,22 @@ for (const file of codemodeFiles) {
       /await mj\.admin\.deleteEntry\(\{\s*id:\s*createResult\.id,\s*permanent:\s*true\s*\}\)/g,
       'await mj.admin.deleteEntry({ entry_id: createResult.id, permanent: true })'
     );
+    fixedContent = fixedContent.replace(
+      /  \/\/ 4\. readResource URI handler\r?\n  let uriError = false\r?\n  try \{\r?\n    await readResource\('memory:\/\/recent'\)\r?\n  \} catch \(e\) \{\r?\n    uriError = e\.message\.includes\('mj\.core\.getRecentEntries'\)\r?\n  \}/,
+      "  // 4. readResource URI handler (known top-level URI delegates; mj.core.readResource & unmapped URIs return structured guidance errors)\n  const delegatedResource = await readResource('memory://recent')\n  const coreResource = await mj.core.readResource('memory://recent')\n  const unmappedResource = await readResource('memory://significant')\n  const uriError =\n    delegatedResource.success === true &&\n    Array.isArray(delegatedResource.entries) &&\n    coreResource.success === false &&\n    coreResource.error.includes('mj.core.getRecentEntries') &&\n    unmappedResource.success === false &&\n    unmappedResource.error.includes('mj.search.searchEntries')"
+    );
+    fixedContent = fixedContent.replace(
+      /    arrayProxiesHardened = typeof len === 'number' && Array\.isArray\(mapRes\) && Array\.isArray\(filRes\)/,
+      '    arrayProxiesHardened = typeof len === \'number\' && len > 0 && item != null && idx === 0 && inc === true && Array.isArray(mapRes) && Array.isArray(filRes)'
+    );
+    fixedContent = fixedContent.replace(
+      /\| `uriErrorHandled`[ \t]*\| `true` \(intercepted URI read\)[ \t]*\|/,
+      '| `uriErrorHandled`      | `true` (delegated known URI & structured guidance error on `mj.core.readResource` / unmapped URI) |'
+    );
+    fixedContent = fixedContent.replace(
+      /^- `readResource\("memory:\/\/\.\.\."\)` throws a structured guidance error pointing to tools$/m,
+      '- `readResource("memory://...")` delegates known top-level URIs and returns a structured guidance error pointing to tools for `mj.core.readResource` / unmapped URIs'
+    );
   }
   if (file === 'test-cm-sandbox-basics-part-1.md') {
     fixedContent = fixedContent.replace(

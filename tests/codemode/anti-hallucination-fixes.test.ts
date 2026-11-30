@@ -86,6 +86,38 @@ describe('Anti-Hallucination Fixes', () => {
             expect(wrapped.data.slice(0, 1)).toEqual([{ id: 1 }])
             expect(wrapped.items.map((i: any) => i.id)).toEqual([1, 2])
         })
+
+        it('should unwrap wrapped element proxies in indexOf, includes, and lastIndexOf', () => {
+            const item1 = { id: 1 }
+            const item2 = Object.freeze({ id: 2 })
+            const rawResult = { success: true, entries: [item1, item2, item1], count: 3 }
+            const wrapped = wrapResult(rawResult) as any
+
+            const firstWrapped = wrapped[0]
+            const secondWrapped = wrapped.entries[1]
+
+            // Forwarded object-level array search methods
+            expect(wrapped.indexOf(firstWrapped)).toBe(0)
+            expect(wrapped.indexOf(firstWrapped, 1)).toBe(2)
+            expect(wrapped.includes(firstWrapped)).toBe(true)
+            expect(wrapped.includes(secondWrapped)).toBe(true)
+            expect(wrapped.includes(firstWrapped, 3)).toBe(false)
+            expect(wrapped.lastIndexOf(firstWrapped)).toBe(2)
+            expect(wrapped.lastIndexOf(secondWrapped, 0)).toBe(-1)
+            expect(wrapped.includes()).toBe(false)
+
+            // Direct array proxy search methods
+            expect(wrapped.entries.indexOf(firstWrapped)).toBe(0)
+            expect(wrapped.entries.indexOf(secondWrapped)).toBe(1)
+            expect(wrapped.entries.includes(secondWrapped)).toBe(true)
+            expect(wrapped.entries.lastIndexOf(firstWrapped)).toBe(2)
+            expect(wrapped.entries.includes()).toBe(false)
+
+            // Unwrapped item from find/map still matches
+            const found = wrapped.find((e: { id: number }) => e.id === 2)
+            expect(wrapped.indexOf(found)).toBe(1)
+            expect(wrapped.entries.includes(found)).toBe(true)
+        })
     })
 
     describe('readResource Transparent Delegation', () => {

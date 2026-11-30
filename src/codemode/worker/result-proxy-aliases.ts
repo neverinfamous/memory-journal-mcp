@@ -305,3 +305,36 @@ export function dictToItems(obj: Record<string, unknown>): unknown[] {
     }
     return items
 }
+
+export const SEARCH_ELEMENT_METHODS: ReadonlySet<string> = new Set([
+    'indexOf',
+    'includes',
+    'lastIndexOf',
+])
+
+/**
+ * Bind an Array method to its backing array, unwrapping wrapped result proxies
+ * for strict-equality element lookup methods (`indexOf`, `includes`, `lastIndexOf`).
+ */
+export function bindArrayMethod(
+    arr: unknown[],
+    prop: string,
+    unwrapFn: (val: unknown) => unknown
+): ((...args: unknown[]) => unknown) | undefined {
+    const method: unknown = Reflect.get(arr, prop)
+    if (!isCallable(method)) return undefined
+    if (SEARCH_ELEMENT_METHODS.has(prop)) {
+        return (...args: unknown[]): unknown => {
+            if (args.length === 0) {
+                return Reflect.apply(method, arr, args)
+            }
+            const unwrappedFirst = unwrapFn(args[0])
+            return Reflect.apply(
+                method,
+                arr,
+                args.length === 1 ? [unwrappedFirst] : [unwrappedFirst, ...args.slice(1)]
+            )
+        }
+    }
+    return (...args: unknown[]): unknown => Reflect.apply(method, arr, args)
+}
