@@ -220,6 +220,10 @@ describe('Prompt Handlers', () => {
             expect(fullText).toContain(
                 'Comprehensive Multi-Agent Domain Audit, Episodic Compaction & Noise Pruning (Advanced Tier - Executed Automatically)'
             )
+            expect(fullText).toContain('auto_index: false')
+            expect(fullText).toContain('non-commit, non-summary entries older than')
+            expect(fullText).toContain('keep')
+            expect(fullText).toContain('ephemeral auto-prune breadcrumbs')
             expect(fullText).not.toContain('INTERACTIVE HANDOVER FOR COMPREHENSIVE MULTI-AGENT DOMAIN AUDIT')
         })
 
