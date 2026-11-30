@@ -27,7 +27,7 @@ projectRegistry:
     project_number: 2
 
 # Tool Exposure & Code Mode Sandbox
-# Runtime hot-reloadable via fs.watch or update_configuration (codemodeInternalFullAccess can only tighten unless started true)
+# toolFilter reloads via fs.watch or update_configuration; codemodeInternalFullAccess reloads via fs.watch only (ratcheted fail-closed unless started true)
 toolFilter: codemode
 codemodeInternalFullAccess: true
 codemodeMaxResultSize: 102400

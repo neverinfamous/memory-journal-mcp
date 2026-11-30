@@ -53,11 +53,11 @@ All tool handlers catch errors and return structured error objects via `formatHa
 Every tool error return matches `{ success: false, error, code, category, suggestion?, recoverable, details? }` to ensure agents get classification, remediation hints, and recoverability signals.
 
 - **Never** throw raw `McpError` exceptions from tool handlers which cause agents to crash.
-- **Always** return `formatHandlerError(error)` from tool `catch` blocks; the registration layer (`src/server/mcp-server/tool-registration/`) wraps the structured JSON object into `{ content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], structuredContent: result }` (when `outputSchema` is defined on the tool) without setting `isError: true` on caught structured domain errors so clients parse the structured payload cleanly.
+- **Always** return `formatHandlerError(error)` from tool `catch` blocks; the registration layer (`src/server/mcp-server/tool-registration/register-tools.ts`) serializes via `getSerializedPayloadJson(result)` (compact JSON) into `{ content: [{ type: 'text', text: ... }] }` (alongside `structuredContent: result` when `outputSchema` is defined) and sets `isError: true` whenever `result['success'] === false` or an exception is caught.
 
 ### Token Estimation
 
-Most JSON resource responses include `_meta.tokenEstimate` using the `Math.ceil(JSON.stringify(responseData).length / 4)` heuristic (alongside `annotations.lastModified` where applicable), while tool call and resource observability in `src/observability/token-estimator.ts` use content-type-aware UTF-8 byte-to-token ratios (`4.0` bytes/token for prose, `2.8` for JSON, `3.2` for code).
+Most JSON resource responses include `_meta.tokenEstimate` via `withResourceTokenMeta()` (`src/handlers/resources/shared.ts`) / `injectTokenEstimate()` (`src/observability/token-estimator.ts`) using `BYTES_PER_TOKEN_JSON` (`2.8` UTF-8 bytes/token, alongside `annotations.lastModified` where applicable), while tool call and resource observability in `src/observability/token-estimator.ts` use content-type-aware UTF-8 byte-to-token ratios (`4.0` bytes/token for prose, `2.8` for JSON, `3.2` for code).
 
 ### Database
 
@@ -125,7 +125,7 @@ src/
 
 | File                                     | Purpose                                              |
 | ---------------------------------------- | ---------------------------------------------------- |
-| `src/constants/server-instructions.ts` | Server instructions (`generateStandardInstructions()`, `generateCodeModeInstructions()`, `SERVER_INSTRUCTIONS`, and `HELP_CONTENT` map; compiled from `src/constants/instructions/markdown/*.md` into `src/constants/instructions/*.ts` via `pnpm run generate:instructions`) |
+| `src/constants/server-instructions.ts` | Server instructions (`generateStandardInstructions()`, `generateCodeModeInstructions()`, and `HELP_CONTENT` map; compiled from `src/constants/instructions/markdown/*.md` into `src/constants/instructions/*.ts` via `pnpm run generate:instructions`) |
 | `test-server/code-map.md`                | File → tool/handler mapping                          |
 | `test-server/tool-reference.md`          | Categorized tool inventory                       |
 | `CONTRIBUTING.md`                        | Development setup and PR guidelines                  |
