@@ -123,12 +123,12 @@
             "type": "prometheus",
             "uid": "prometheus_datasource"
           },
-          "expr": "(((sum(increase(mcp_tool_tokens_by_name_total[$__range]))) / 1000000) * 2)",
-          "legendFormat": "Gemini 3.1 ($)",
+          "expr": "(((sum(increase(mcp_tool_tokens_by_name_total[$__range]))) / 1000000) * 3)",
+          "legendFormat": "Gemini 4 Neon ($)",
           "refId": "A"
         }
       ],
-      "title": "Total Cost (Gemini 3.1) ($)",
+      "title": "Total Cost (Gemini 4 Neon) ($)",
       "type": "stat"
     },
     {
@@ -183,12 +183,12 @@
             "type": "prometheus",
             "uid": "prometheus_datasource"
           },
-          "expr": "(((sum(increase(mcp_tool_tokens_by_name_total[$__range]))) / 1000000) * 5)",
-          "legendFormat": "Claude 4.8 ($)",
+          "expr": "(((sum(increase(mcp_tool_tokens_by_name_total[$__range]))) / 1000000) * 4)",
+          "legendFormat": "Claude Opus 5.5 ($)",
           "refId": "A"
         }
       ],
-      "title": "Total Cost (Claude 4.8) ($)",
+      "title": "Total Cost (Claude Opus 5.5) ($)",
       "type": "stat"
     },
     {
@@ -243,12 +243,12 @@
             "type": "prometheus",
             "uid": "prometheus_datasource"
           },
-          "expr": "(((sum(increase(mcp_tool_tokens_by_name_total[$__range]))) / 1000000) * 5)",
-          "legendFormat": "GPT-5.5 ($)",
+          "expr": "(((sum(increase(mcp_tool_tokens_by_name_total[$__range]))) / 1000000) * 8)",
+          "legendFormat": "GPT-6.2 Astra ($)",
           "refId": "A"
         }
       ],
-      "title": "Total Cost (GPT-5.5) ($)",
+      "title": "Total Cost (GPT-6.2 Astra) ($)",
       "type": "stat"
     },
     {
@@ -303,12 +303,12 @@
             "type": "prometheus",
             "uid": "prometheus_datasource"
           },
-          "expr": "(((sum(increase(mcp_tool_tokens_by_name_total[$__range]))) / 1000000) * 6)",
-          "legendFormat": "Claude Sonnet 5 ($)",
+          "expr": "(((sum(increase(mcp_tool_tokens_by_name_total[$__range]))) / 1000000) * 2)",
+          "legendFormat": "Claude Sonnet 5.5 ($)",
           "refId": "A"
         }
       ],
-      "title": "Total Cost (Claude Sonnet 5) ($)",
+      "title": "Total Cost (Claude Sonnet 5.5) ($)",
       "type": "stat"
     },
     {
@@ -363,12 +363,12 @@
             "type": "prometheus",
             "uid": "prometheus_datasource"
           },
-          "expr": "(((sum(increase(mcp_tool_tokens_by_name_total[$__range]))) / 1000000) * 30)",
-          "legendFormat": "Claude Fable 5 ($)",
+          "expr": "(((sum(increase(mcp_tool_tokens_by_name_total[$__range]))) / 1000000) * 8)",
+          "legendFormat": "Claude Fable 5.2 ($)",
           "refId": "A"
         }
       ],
-      "title": "Total Cost (Claude Fable 5) ($)",
+      "title": "Total Cost (Claude Fable 5.2) ($)",
       "type": "stat"
     },
     {
