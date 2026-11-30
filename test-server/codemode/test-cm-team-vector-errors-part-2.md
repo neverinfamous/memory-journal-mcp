@@ -34,7 +34,7 @@ Test team vector search, cross-project insights, and comprehensive cross-tool er
 > Verify that tool errors propagate as structured handler errors through the Code Mode API bridge — not as raw MCP errors or unhandled exceptions.
 
 ```javascript
-// Test code — batch error path testing (Execute with mj_execute_code repo parameter: 'memory-journal-mcp'):
+// Test code — batch error path testing (Execute with mj_execute_code workspace_id: "test-ws", project_number: 999):
 const errors = {}
 
 // Core errors
@@ -52,9 +52,9 @@ errors.linkBadSource = await mj.relationships.linkEntries({
 errors.vizNotFound = await mj.relationships.visualizeRelationships({ entry_id: 999999 })
 
 // GitHub errors
-errors.issueNotFound = await mj.github.getGithubIssue({ issue_number: 999999 })
-errors.prNotFound = await mj.github.getGithubPr({ pr_number: 999999 })
-errors.msNotFound = await mj.github.getGithubMilestone({ milestone_number: 999999 })
+errors.issueNotFound = await mj.github.getGithubIssue({ repo: 'memory-journal-mcp', issue_number: 999999 })
+errors.prNotFound = await mj.github.getGithubPr({ repo: 'memory-journal-mcp', pr_number: 999999 })
+errors.msNotFound = await mj.github.getGithubMilestone({ repo: 'memory-journal-mcp', milestone_number: 999999 })
 
 // Backup errors
 errors.restoreNotFound = await mj.backup.restoreBackup({
@@ -136,29 +136,43 @@ After testing, remove all entries and backups created during Phases 25-27:
 
 ```javascript
 // Cleanup code:
-const entries = await mj.search.searchEntries({ workspace_id: "test-ws", query: 'CM4', limit: 50 })
-const cm4Entries = entries.entries.filter(
-  (e) => e.content?.includes('CM4') || e.tags?.some((t) => t.startsWith('codemode4'))
+const entries = await mj.search.searchEntries({
+  workspace_id: "test-ws",
+  project_number: 999,
+  query: 'CM4',
+  include_team: false,
+  limit: 50,
+})
+const cm4Entries = (entries.entries ?? []).filter(
+  (e) => e.source !== 'team' && (e.content?.includes('CM4') || e.tags?.some((t) => t.startsWith('codemode4')))
 )
 const results = []
 for (const e of cm4Entries) {
-  const getVersion = await mj.core.getEntryById({ entry_id: e.id })
-  const del = await mj.admin.deleteEntry({ entry_id: e.id, permanent: true, expected_version: getVersion.entry?.version ?? 1 })
+  const getVersion = await mj.core.getEntryById({ workspace_id: "test-ws", project_number: 999, entry_id: e.id })
+  const del = await mj.admin.deleteEntry({
+    workspace_id: "test-ws",
+    project_number: 999,
+    entry_id: e.id,
+    permanent: true,
+    expected_version: getVersion.entry?.version ?? 1,
+  })
   results.push({ id: e.id, deleted: del.success })
 }
 
 // Clean up team entries created during Phase 28
 const teamEntries = await mj.team.teamSearch({
   workspace_id: "test-ws",
+  project_number: 999,
   query: 'CM4',
   limit: 50,
 })
 if (teamEntries.success) {
   for (const e of teamEntries.entries ?? []) {
     if (e.content?.includes('CM4')) {
-      const getVersion = await mj.team.teamGetEntryById({ workspace_id: "test-ws", entry_id: e.id })
+      const getVersion = await mj.team.teamGetEntryById({ workspace_id: "test-ws", project_number: 999, entry_id: e.id })
       const del = await mj.team.teamDeleteEntry({
         workspace_id: "test-ws",
+        project_number: 999,
         entry_id: e.id,
         expected_version: getVersion.entry?.version ?? 1,
       })
