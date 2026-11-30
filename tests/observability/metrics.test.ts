@@ -2,8 +2,17 @@
  * Tests for src/observability/metrics.ts
  */
 
+import { promises as fs } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import * as os from 'node:os'
+import { join } from 'node:path'
 import { describe, it, expect, beforeEach } from 'vitest'
 import { MetricsAccumulator } from '../../src/observability/metrics.js'
+import {
+    cleanupStaleMetricsTempFiles,
+    readMetricsSnapshotFile,
+    writeMetricsSnapshotFile,
+} from '../../src/observability/metrics-persistence.js'
 
 describe('MetricsAccumulator', () => {
     let acc: MetricsAccumulator
@@ -323,6 +332,85 @@ describe('MetricsAccumulator', () => {
             expect(entry?.readCount).toBe(5)
             expect(entry?.errorCount).toBe(1)
             expect(entry?.lastReadAt).toBe('2026-11-24T02:00:00.000Z')
+        })
+    })
+
+    describe('metrics-persistence stale temp file cleanup', () => {
+        it('removes stale metrics temp siblings while preserving fresh, unrelated, and non-regular entries', async () => {
+            const tmpDir = join(os.tmpdir(), `mj-metrics-tmp-${randomUUID()}`)
+            await fs.mkdir(tmpDir, { recursive: true })
+            try {
+                const targetPath = join(tmpDir, 'mj-production_metrics.json')
+                await fs.writeFile(targetPath, '{"live":true}', 'utf8')
+
+                const staleTmp = join(tmpDir, 'mj-production_metrics.json.1234.1700000000000.abcdef12.tmp')
+                const freshTmp = join(tmpDir, 'mj-production_metrics.json.5678.1700000000000.12345678.tmp')
+                const unrelatedTmp = join(tmpDir, 'other_file.json.1234.1700000000000.abcdef12.tmp')
+                const dirNamedLikeTmp = join(
+                    tmpDir,
+                    'mj-production_metrics.json.9999.1700000000000.deadbeef.tmp'
+                )
+                const symlinkNamedLikeTmp = join(
+                    tmpDir,
+                    'mj-production_metrics.json.8888.1700000000000.cafebabe.tmp'
+                )
+
+                await fs.writeFile(staleTmp, '{}', 'utf8')
+                await fs.writeFile(freshTmp, '{}', 'utf8')
+                await fs.writeFile(unrelatedTmp, '{}', 'utf8')
+                await fs.mkdir(dirNamedLikeTmp)
+
+                const nowMs = Date.now()
+                const staleDate = new Date(nowMs - 10 * 60 * 1000)
+                await fs.utimes(staleTmp, staleDate, staleDate)
+                await fs.utimes(unrelatedTmp, staleDate, staleDate)
+                await fs.utimes(dirNamedLikeTmp, staleDate, staleDate)
+
+                let createdSymlink = false
+                try {
+                    await fs.symlink(targetPath, symlinkNamedLikeTmp)
+                    createdSymlink = true
+                } catch {
+                    // Windows without Developer Mode may forbid symlinks (EPERM)
+                }
+
+                const removed = await cleanupStaleMetricsTempFiles(targetPath, 5 * 60 * 1000, nowMs)
+                expect(removed).toBe(1)
+
+                await expect(fs.lstat(staleTmp)).rejects.toThrow()
+                await expect(fs.lstat(freshTmp)).resolves.toBeDefined()
+                await expect(fs.lstat(unrelatedTmp)).resolves.toBeDefined()
+                await expect(fs.lstat(targetPath)).resolves.toBeDefined()
+                expect((await fs.lstat(dirNamedLikeTmp)).isDirectory()).toBe(true)
+                if (createdSymlink) {
+                    expect((await fs.lstat(symlinkNamedLikeTmp)).isSymbolicLink()).toBe(true)
+                }
+            } finally {
+                await fs.rm(tmpDir, { recursive: true, force: true })
+            }
+        })
+
+        it('sweeps stale temp siblings automatically when readMetricsSnapshotFile() loads a snapshot', async () => {
+            const tmpDir = join(os.tmpdir(), `mj-metrics-read-${randomUUID()}`)
+            await fs.mkdir(tmpDir, { recursive: true })
+            try {
+                const targetPath = join(tmpDir, 'mj-production_metrics.json')
+                await writeMetricsSnapshotFile(targetPath, '{"toolData":[]}')
+
+                const entriesAfterWrite = await fs.readdir(tmpDir)
+                expect(entriesAfterWrite).toEqual(['mj-production_metrics.json'])
+
+                const staleTmp = join(tmpDir, 'mj-production_metrics.json.4242.1700000000000.feedface.tmp')
+                await fs.writeFile(staleTmp, '{"stale":true}', 'utf8')
+                const staleDate = new Date(Date.now() - 10 * 60 * 1000)
+                await fs.utimes(staleTmp, staleDate, staleDate)
+
+                const loaded = await readMetricsSnapshotFile(targetPath)
+                expect(loaded).toBe('{"toolData":[]}')
+                await expect(fs.lstat(staleTmp)).rejects.toThrow()
+            } finally {
+                await fs.rm(tmpDir, { recursive: true, force: true })
+            }
         })
     })
 })

@@ -1,13 +1,32 @@
 import { constants as fsConstants, promises as fs } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { dirname } from 'node:path'
+import { basename, dirname, join } from 'node:path'
+import { logger } from '../utils/logger.js'
 
 export const MAX_METRICS_SNAPSHOT_BYTES = 10 * 1024 * 1024
+export const DEFAULT_STALE_TMP_AGE_MS = 5 * 60 * 1000
+const WINDOWS_RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES'])
+const MAX_RENAME_RETRIES = 3
 
 function readErrCode(error: unknown): string | undefined {
     return typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
         ? error.code
         : undefined
+}
+
+function escapeRegexLiteral(value: string): string {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function buildMetricsTempFilePattern(fileName: string): RegExp {
+    return new RegExp(`^${escapeRegexLiteral(fileName)}\\.\\d+\\.\\d+\\.[0-9a-f]{8}\\.tmp$`)
+}
+
+function delayUnref(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+        const timer = setTimeout(resolve, ms)
+        timer.unref()
+    })
 }
 
 async function assertSafeMetricsTarget(filePath: string, allowMissing: boolean): Promise<void> {
@@ -22,29 +41,104 @@ async function assertSafeMetricsTarget(filePath: string, allowMissing: boolean):
     }
 }
 
+async function renameMetricsTempFile(tmpPath: string, filePath: string, attempt = 0): Promise<void> {
+    try {
+        await fs.rename(tmpPath, filePath)
+    } catch (err: unknown) {
+        const code = readErrCode(err)
+        if (
+            process.platform === 'win32' &&
+            code !== undefined &&
+            WINDOWS_RETRYABLE_RENAME_CODES.has(code) &&
+            attempt < MAX_RENAME_RETRIES
+        ) {
+            await delayUnref(25 * (attempt + 1))
+            await renameMetricsTempFile(tmpPath, filePath, attempt + 1)
+            return
+        }
+        throw err
+    }
+}
+
+/**
+ * Best-effort cleanup of orphaned `*.<pid>.<ts>.<hex>.tmp` siblings older than `maxAgeMs`.
+ * Skips symlinks and non-regular files via `lstat`; never throws.
+ */
+export async function cleanupStaleMetricsTempFiles(
+    filePath: string,
+    maxAgeMs = DEFAULT_STALE_TMP_AGE_MS,
+    nowMs = Date.now()
+): Promise<number> {
+    const dir = dirname(filePath)
+    const pattern = buildMetricsTempFilePattern(basename(filePath))
+    let entries: string[]
+    try {
+        entries = await fs.readdir(dir)
+    } catch (err: unknown) {
+        if (readErrCode(err) !== 'ENOENT') {
+            logger.debug('Failed to list directory for stale metrics temp cleanup', {
+                module: 'Metrics',
+                error: err instanceof Error ? err.message : String(err),
+            })
+        }
+        return 0
+    }
+    const candidates = entries.filter((name) => pattern.test(name))
+    if (candidates.length === 0) return 0
+
+    const results = await Promise.allSettled(
+        candidates.map(async (name): Promise<boolean> => {
+            const candidatePath = join(dir, name)
+            const info = await fs.lstat(candidatePath)
+            if (info.isSymbolicLink() || !info.isFile()) return false
+            if (nowMs - info.mtimeMs < maxAgeMs) return false
+            await fs.rm(candidatePath, { force: true })
+            return true
+        })
+    )
+    let removed = 0
+    for (const res of results) {
+        if (res.status === 'fulfilled' && res.value) {
+            removed++
+        } else if (res.status === 'rejected') {
+            logger.debug('Skipped stale metrics temp file during cleanup', {
+                module: 'Metrics',
+                error: res.reason instanceof Error ? res.reason.message : String(res.reason),
+            })
+        }
+    }
+    return removed
+}
+
 /** Atomically writes metrics state to `filePath` with `0o600` permissions and symlink protection. */
 export async function writeMetricsSnapshotFile(filePath: string, state: string): Promise<void> {
     await assertSafeMetricsTarget(filePath, true)
     const tmpPath = `${filePath}.${String(process.pid)}.${String(Date.now())}.${randomUUID().slice(0, 8)}.tmp`
-    let wroteTemp = false
+    let attemptedTempWrite = false
     try {
         await fs.mkdir(dirname(filePath), { recursive: true, mode: 0o700 })
+        attemptedTempWrite = true
         await fs.writeFile(tmpPath, state, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
-        wroteTemp = true
         if (process.platform !== 'win32') {
             await fs.chmod(tmpPath, 0o600)
         }
-        await fs.rename(tmpPath, filePath)
+        await renameMetricsTempFile(tmpPath, filePath)
     } catch (error) {
-        if (wroteTemp) {
-            await fs.rm(tmpPath, { force: true }).catch(() => undefined)
+        if (attemptedTempWrite) {
+            await fs.rm(tmpPath, { force: true }).catch((rmErr: unknown) => {
+                logger.debug('Failed to clean up temporary metrics snapshot file', {
+                    module: 'Metrics',
+                    error: rmErr instanceof Error ? rmErr.message : String(rmErr),
+                })
+            })
         }
         throw error
     }
 }
 
-/** Reads a metrics snapshot without following symlinks and enforces a 10 MB size ceiling. */
+/** Reads a metrics snapshot without following symlinks, sweeping stale temp files and enforcing a 10 MB cap. */
 export async function readMetricsSnapshotFile(filePath: string): Promise<string | undefined> {
+    await cleanupStaleMetricsTempFiles(filePath)
     try {
         await assertSafeMetricsTarget(filePath, false)
     } catch (err: unknown) {
