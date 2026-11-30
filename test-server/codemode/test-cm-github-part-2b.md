@@ -126,8 +126,8 @@ const stars = await mj.github.getRepoInsights({})
 const traffic = await mj.github.getRepoInsights({ sections: 'traffic' })
 const all = await mj.github.getRepoInsights({ sections: 'all' })
 
-// Copilot reviews (use a dynamic PR number)
-const prs = await mj.github.getGithubPrs({ limit: 1 })
+// Copilot reviews (use a dynamic PR number across open/closed PRs)
+const prs = await mj.github.getGithubPrs({ state: 'all', limit: 1 })
 const prNum = prs.pullRequests?.[0]?.number
 let reviewed = null
 if (prNum) {
@@ -155,9 +155,11 @@ return {
 > [!IMPORTANT]
 > Run after all Phase 25 tests. Check for any unclosed test issues or milestones.
 
-| Cleanup Step      | Code                                                                                                                                                                                                           |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Verify no orphans | `const b = await mj.github.getKanbanBoard({ project_number: 5 }); const testItems = b.columns?.flatMap(c => c.items ?? []).filter(i => i.title?.includes("CM4")); return { orphans: testItems?.length ?? 0 };` |
+| Cleanup Step             | Code                                                                                                                                                                                                                                                              |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Remove test Kanban items | `const b = await mj.github.getKanbanBoard({ project_number: 5 }); const testItems = b.columns?.flatMap(c => c.items ?? []).filter(i => i.title?.includes("CM4")) ?? []; for (const item of testItems) { await mj.github.deleteKanbanItem({ project_number: 5, item_id: item.id }); } return { removed: testItems.length };` |
+| Delete test DB entries   | `const hits = await mj.search.searchEntries({ query: "CM4 Test: Code Mode Issue", mode: "fts", is_personal: true, include_team: false, limit: 10 }); const ids = (hits.entries ?? []).filter(e => e.content?.includes("CM4 Test: Code Mode Issue")).map(e => e.id); for (const entry_id of ids) { await mj.core.deleteEntry({ entry_id, permanent: true }); } return { deleted: ids };` |
+| Verify no orphans        | `const b = await mj.github.getKanbanBoard({ project_number: 5 }); const testItems = b.columns?.flatMap(c => c.items ?? []).filter(i => i.title?.includes("CM4")); return { orphans: testItems?.length ?? 0 };`                                                    |
 
 ---
 
