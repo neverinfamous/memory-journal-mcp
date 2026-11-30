@@ -162,6 +162,71 @@ describe('sync-vendor workflow enhancements', () => {
     expect(() => runSyncVendor(['--drift', '--check', '--upstream-root', upstream], downstream)).toThrow(/Cannot combine/);
     expect(() => runSyncVendor(['--drift', '--stage', '--upstream-root', upstream], downstream)).toThrow(/Cannot combine/);
     expect(() => runSyncVendor(['--check', '--stage', '--upstream-root', upstream], downstream)).toThrow(/Cannot combine/);
+    expect(() => runSyncVendor(['--sync-manifest', '--drift', '--upstream-root', upstream], downstream)).toThrow(/Cannot combine/);
+    expect(() => runSyncVendor(['--sync-manifest', '--check', '--upstream-root', upstream], downstream)).toThrow(/Cannot combine/);
+    expect(() => runSyncVendor(['--verify', '--drift', '--upstream-root', upstream], downstream)).toThrow(/Cannot combine/);
+    expect(() => runSyncVendor(['--verify', '--check', '--upstream-root', upstream], downstream)).toThrow(/Cannot combine/);
+  });
+
+  it('auto-discovers transitive imports, prunes removed upstream files, and stages deletions with --sync-manifest --stage', () => {
+    const { upstream, downstream } = seedUpstreamAndDownstream(makeTempDir);
+    mkdirSync(path.join(upstream, 'src-lib', 'sub'), { recursive: true });
+    writeFileSync(path.join(upstream, 'src-lib', 'index.ts'), "export * from './sub/used.js';\n", 'utf8');
+    writeFileSync(path.join(upstream, 'src-lib', 'sub', 'used.ts'), 'export const used = 1;\n', 'utf8');
+    writeFileSync(path.join(upstream, 'src-lib', 'sub', 'unused.ts'), 'export const unused = 2;\n', 'utf8');
+    writeFileSync(path.join(upstream, 'src-lib', 'obsolete.ts'), 'export const old = true;\n', 'utf8');
+    commitAll(upstream, 'feat: add sub module and obsolete');
+
+    writeFileSync(
+      path.join(downstream, 'src', 'vendor', 'VENDOR.json'),
+      JSON.stringify(
+        { libs: { 'demo-lib': { source: 'src-lib', files: ['README.md', 'index.ts', 'obsolete.ts', 'sub/used.ts'] } } },
+        null,
+        2
+      ) + '\n',
+      'utf8'
+    );
+    const silentLogs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((msg: unknown) => silentLogs.push(String(msg)));
+    runSyncVendor(['--upstream-root', upstream, '--json'], downstream);
+    commitAll(downstream, 'chore: sync initial vendor files');
+
+    runGit(upstream, ['rm', '-q', 'src-lib/obsolete.ts']);
+    writeFileSync(path.join(upstream, 'src-lib', 'sub', 'transitive.ts'), 'export const leaf = 42;\n', 'utf8');
+    writeFileSync(path.join(upstream, 'src-lib', 'sub', 'used.ts'), "export { leaf as used } from './transitive.js';\n", 'utf8');
+    writeFileSync(path.join(upstream, 'src-lib', 'orphan.ts'), 'export const orphan = true;\n', 'utf8');
+    commitAll(upstream, 'refactor: replace obsolete with transitive');
+
+    runSyncVendor(['--upstream-root', upstream, '--sync-manifest', '--stage', '--json'], downstream);
+    const out = JSON.parse(silentLogs[silentLogs.length - 1] ?? '{}') as {
+      addedManifestFiles?: string[];
+      removedManifestFiles?: string[];
+      prunedFiles?: string[];
+      changedFiles: string[];
+    };
+
+    expect(out.addedManifestFiles).toEqual(['demo-lib/sub/transitive.ts']);
+    expect(out.removedManifestFiles).toEqual(['demo-lib/obsolete.ts']);
+    expect(out.prunedFiles).toEqual(['src/vendor/demo-lib/obsolete.ts']);
+    expect(existsSync(path.join(downstream, 'src', 'vendor', 'demo-lib', 'sub', 'transitive.ts'))).toBe(true);
+    expect(existsSync(path.join(downstream, 'src', 'vendor', 'demo-lib', 'obsolete.ts'))).toBe(false);
+    expect(existsSync(path.join(downstream, 'src', 'vendor', 'demo-lib', 'sub', 'unused.ts'))).toBe(false);
+    expect(existsSync(path.join(downstream, 'src', 'vendor', 'demo-lib', 'orphan.ts'))).toBe(false);
+
+    const staged = runGit(downstream, ['diff', '--cached', '--name-only']).trim().split(/\r?\n/).sort();
+    expect(staged).toEqual([
+      'src/vendor/VENDOR.json',
+      'src/vendor/demo-lib/obsolete.ts',
+      'src/vendor/demo-lib/sub/transitive.ts',
+      'src/vendor/demo-lib/sub/used.ts',
+    ]);
+
+    const manifest = JSON.parse(readFileSync(path.join(downstream, 'src', 'vendor', 'VENDOR.json'), 'utf8')) as {
+      libs: Record<string, { files: string[] }>;
+    };
+    expect(manifest.libs['demo-lib']?.files).toEqual(['README.md', 'index.ts', 'sub/transitive.ts', 'sub/used.ts']);
+
+    runSyncVendor(['--drift', '--upstream-root', upstream, '--json'], downstream);
   });
 
   it('syncs and checks drift across multiple sibling upstream repositories independently', () => {

@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync, statSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { readdirSync, readFileSync, rmSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { assertNoSymlinkInSubpath } from './sync-vendor-guards.js';
+import { collectModuleSpecifiers } from './vendor-import-scanner.js';
 
 export interface VendorManifestLibLike {
   source: string;
@@ -13,6 +14,90 @@ export interface VendorManifestLibLike {
 
 export interface VendorManifestLike {
   libs: Record<string, VendorManifestLibLike>;
+}
+
+function hasUpstreamLibFiles(rootDir: string, libConfig: VendorManifestLibLike): boolean {
+  const sourceDir = join(rootDir, libConfig.source);
+  if (statSync(sourceDir, { throwIfNoEntry: false })?.isDirectory() !== true) return false;
+  const probeFile = libConfig.files[0];
+  return probeFile === undefined || statSync(join(sourceDir, probeFile), { throwIfNoEntry: false })?.isFile() === true;
+}
+
+function resolveCandidateWithHint(baseRoot: string, libConfig: VendorManifestLibLike): string | undefined {
+  if (hasUpstreamLibFiles(baseRoot, libConfig)) return baseRoot;
+  if (libConfig.upstreamHint !== undefined) {
+    const hinted = join(baseRoot, libConfig.upstreamHint);
+    if (hasUpstreamLibFiles(hinted, libConfig)) return hinted;
+  }
+  return undefined;
+}
+
+function resolveUpstreamRootForLib(
+  cwd: string,
+  lib: string,
+  libConfig: VendorManifestLibLike,
+  explicit?: string
+): string {
+  if (explicit !== undefined) {
+    if (explicit.trim() === '') throw new Error('Invalid blank --upstream-root path.');
+    const resolved = resolve(cwd, explicit);
+    return resolveCandidateWithHint(resolved, libConfig) ?? resolved;
+  }
+  const perLibEnvKey = `VENDOR_UPSTREAM_${lib.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`;
+  for (const configured of [process.env[perLibEnvKey], process.env['VENDOR_UPSTREAM_ROOT']]) {
+    if (configured !== undefined && configured.trim() !== '') {
+      const resolved = resolve(cwd, configured);
+      return resolveCandidateWithHint(resolved, libConfig) ?? resolved;
+    }
+  }
+  const parentDir = resolve(cwd, '..');
+  if (statSync(parentDir, { throwIfNoEntry: false })?.isDirectory() === true) {
+    if (libConfig.upstreamHint !== undefined) {
+      const hinted = join(parentDir, libConfig.upstreamHint);
+      if (hasUpstreamLibFiles(hinted, libConfig)) return hinted;
+    }
+    const entries = readdirSync(parentDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const candidate = join(parentDir, entry.name);
+      if (hasUpstreamLibFiles(candidate, libConfig)) return candidate;
+    }
+  }
+  throw new Error(
+    `Upstream vendor repository for '${lib}' not found. Pass --upstream-root <path> or set ${perLibEnvKey} / VENDOR_UPSTREAM_ROOT.`
+  );
+}
+
+function readUpstreamHeadSha(upstreamRoot: string): string {
+  return execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: upstreamRoot,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  }).trim();
+}
+
+export function resolveLibUpstreams(
+  cwd: string,
+  libsToSync: readonly string[],
+  manifest: VendorManifestLike,
+  explicit?: string,
+  withHeadSha = true
+): Map<string, ResolvedLibUpstream> {
+  const result = new Map<string, ResolvedLibUpstream>();
+  const shaCache = new Map<string, string>();
+  for (const lib of libsToSync) {
+    const libConfig = manifest.libs[lib];
+    if (libConfig === undefined) continue;
+    const upstreamRoot = resolveUpstreamRootForLib(cwd, lib, libConfig, explicit);
+    let headSha = shaCache.get(upstreamRoot);
+    if (headSha === undefined) {
+      headSha = withHeadSha ? readUpstreamHeadSha(upstreamRoot) : '';
+      shaCache.set(upstreamRoot, headSha);
+    }
+    result.set(lib, { upstreamRoot, headSha });
+  }
+  return result;
 }
 
 export interface ResolvedLibUpstream {
@@ -176,4 +261,161 @@ export function formatDriftReport(report: VendorDriftReport): string {
   }
   lines.push(report.drifted ? 'Status: DRIFT DETECTED' : 'Status: UP TO DATE');
   return lines.join('\n');
+}
+
+export interface ManifestReconcileResult {
+  addedFiles: string[];
+  removedFiles: string[];
+}
+
+function tryEnqueueRelativeTarget(
+  sourceDir: string,
+  upstreamResolved: string,
+  srcFile: string,
+  specifier: string,
+  lib: string,
+  seen: Set<string>,
+  queue: string[],
+  added: string[]
+): void {
+  const rawTarget = resolve(dirname(srcFile), specifier);
+  const candidates = specifier.endsWith('.js') ? [rawTarget, `${rawTarget.slice(0, -3)}.ts`] : [rawTarget];
+  for (const candidate of candidates) {
+    const rel = relative(sourceDir, candidate);
+    if (rel === '' || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) continue;
+    const st = statSync(candidate, { throwIfNoEntry: false });
+    if (st?.isFile() !== true) continue;
+    assertNoSymlinkInSubpath(upstreamResolved, candidate, `vendor source ${lib}`);
+    const relPosix = toPosixRelPath(sourceDir, candidate);
+    if (!seen.has(relPosix)) {
+      seen.add(relPosix);
+      queue.push(relPosix);
+      added.push(`${lib}/${relPosix}`);
+    }
+    break;
+  }
+}
+
+/**
+ * [INTENT] Reconcile selected library file lists in VENDOR.json against upstream sources:
+ * prune removed upstream files and transitively enqueue newly imported relative modules.
+ */
+export function reconcileManifestFiles(
+  _cwd: string,
+  upstreams: ReadonlyMap<string, ResolvedLibUpstream>,
+  libsToSync: readonly string[],
+  manifest: VendorManifestLike
+): ManifestReconcileResult {
+  const addedFiles: string[] = [];
+  const removedFiles: string[] = [];
+  for (const lib of libsToSync) {
+    const libConfig = manifest.libs[lib];
+    const resolvedUpstream = upstreams.get(lib);
+    if (libConfig === undefined || resolvedUpstream === undefined) continue;
+    const upstreamResolved = resolve(resolvedUpstream.upstreamRoot);
+    const sourceDir = resolveContainmentPath(upstreamResolved, libConfig.source, `Vendor library source path (${lib})`);
+    const seen = new Set<string>();
+    const queue: string[] = [];
+    const addedForLib: string[] = [];
+    const removedForLib: string[] = [];
+
+    for (const file of libConfig.files) {
+      const srcFile = resolveContainmentPath(sourceDir, file, `Vendor source path (${lib})`);
+      assertNoSymlinkInSubpath(upstreamResolved, srcFile, `vendor source ${lib}`);
+      if (statSync(srcFile, { throwIfNoEntry: false })?.isFile() === true) {
+        seen.add(file);
+        queue.push(file);
+      } else {
+        removedForLib.push(`${lib}/${file}`);
+      }
+    }
+
+    for (let i = 0; i < queue.length; i++) {
+      const relFile = queue[i];
+      if (relFile === undefined || !relFile.endsWith('.ts')) continue;
+      const srcFile = resolveContainmentPath(sourceDir, relFile, `Vendor source path (${lib})`);
+      for (const spec of collectModuleSpecifiers(readFileSync(srcFile, 'utf8'))) {
+        if (!spec.startsWith('.')) continue;
+        tryEnqueueRelativeTarget(sourceDir, upstreamResolved, srcFile, spec, lib, seen, queue, addedForLib);
+      }
+    }
+
+    if (addedForLib.length > 0 || removedForLib.length > 0) {
+      libConfig.files = [...seen].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      addedFiles.push(...addedForLib);
+      removedFiles.push(...removedForLib);
+    }
+  }
+  return { addedFiles, removedFiles };
+}
+
+function pruneDirRecursive(
+  cwd: string,
+  vendorRoot: string,
+  destDir: string,
+  curDir: string,
+  lib: string,
+  allowedSet: ReadonlySet<string>,
+  pruned: string[]
+): void {
+  const entries = readdirSync(curDir, { withFileTypes: true });
+  for (const entry of entries) {
+    const fullPath = join(curDir, entry.name);
+    if (entry.isSymbolicLink()) {
+      assertNoSymlinkInSubpath(vendorRoot, fullPath, `vendor destination ${lib}`);
+      continue;
+    }
+    if (entry.isDirectory()) {
+      pruneDirRecursive(cwd, vendorRoot, destDir, fullPath, lib, allowedSet, pruned);
+      if (readdirSync(fullPath).length === 0) rmdirSync(fullPath);
+      continue;
+    }
+    if (!entry.isFile()) continue;
+    const relInsideLib = toPosixRelPath(destDir, fullPath);
+    if (allowedSet.has(relInsideLib)) continue;
+    resolveContainmentPath(destDir, relInsideLib, `Vendor prune path (${lib})`);
+    unlinkSync(fullPath);
+    pruned.push(toPosixRelPath(cwd, fullPath));
+  }
+}
+
+export function pruneOrphanedVendorFiles(
+  cwd: string,
+  libsToSync: readonly string[],
+  manifest: VendorManifestLike
+): string[] {
+  const vendorRoot = resolve(join(cwd, 'src', 'vendor'));
+  const pruned: string[] = [];
+  for (const lib of libsToSync) {
+    const libConfig = manifest.libs[lib];
+    if (libConfig === undefined) continue;
+    const destDir = resolveContainmentPath(vendorRoot, lib, `Vendor library destination path (${lib})`);
+    if (statSync(destDir, { throwIfNoEntry: false })?.isDirectory() !== true) continue;
+    pruneDirRecursive(cwd, vendorRoot, destDir, destDir, lib, new Set(libConfig.files), pruned);
+  }
+  return pruned;
+}
+
+export function getVendorSelfTestFiles(rawLib?: string): string[] {
+  const base = [
+    'tests/unit/sync-vendor-guards.test.ts',
+    'tests/unit/sync-vendor-workflow.test.ts',
+    'tests/unit/vendor-doc-neutralizer.test.ts',
+    'tests/unit/vendor-agent-exec-smoke.test.ts',
+  ];
+  return rawLib === 'lib-agent-exec' ? base : ['tests/unit/git-tools.test.ts', ...base];
+}
+
+export function runVendorVerifyGates(cwd: string): void {
+  const runNodeStep = (args: string[]): void => {
+    execFileSync(process.execPath, args, { cwd, stdio: 'inherit', shell: false, windowsHide: true });
+  };
+  runNodeStep([join(cwd, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'scripts/run-checks.ts', 'lint']);
+  runNodeStep([join(cwd, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'scripts/run-checks.ts', 'typecheck']);
+  rmSync(join(cwd, 'dist'), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  runNodeStep([join(cwd, 'node_modules', 'tsup', 'dist', 'cli-default.js')]);
+  runNodeStep([
+    join(cwd, 'node_modules', '@typescript', 'native-preview', 'lib', 'tsgo.js'),
+    '--project', 'tsconfig.build.json', '--emitDeclarationOnly',
+  ]);
 }
