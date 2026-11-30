@@ -6,7 +6,7 @@ import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { callTool } from '../../src/handlers/tools/index.js'
 import { resolveGitWorkingDir } from '../../src/handlers/tools/git-workdir.js'
@@ -117,6 +117,40 @@ describe('resolveGitWorkingDir explicit target resolution', () => {
             })
         } finally {
             db.close()
+        }
+    })
+
+    it('rejects unregistered plain workspace names even when process.cwd() is inside a registered repo', () => {
+        const regDir = makeTempDir('mj-git-workdir-cwd-reg-')
+        const subDir = path.join(regDir, 'sub-pkg')
+        const fakeWsDir = path.join(regDir, 'test-ws')
+        fs.mkdirSync(subDir, { recursive: true })
+        fs.mkdirSync(fakeWsDir, { recursive: true })
+
+        const config: ToolHandlerConfig = {
+            projectRegistry: {
+                'registered-repo': { path: regDir, project_number: 15 },
+            },
+        }
+
+        const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(regDir)
+        try {
+            expect(() => resolveGitWorkingDir({ workspace_id: 'test-ws' }, config)).toThrow(
+                /Git repository 'test-ws' did not resolve to an existing path/
+            )
+            expect(() =>
+                resolveGitWorkingDir({ workspace_id: 'test-ws', project_number: 999 }, config)
+            ).toThrow(/Git repository 'test-ws' did not resolve to an existing path/)
+            expect(() => resolveGitWorkingDir({ repo: 'sub-pkg' }, config)).toThrow(
+                /Git repository 'sub-pkg' did not resolve to an existing path/
+            )
+            expect(() => resolveGitWorkingDir({ repo: '..' }, config)).toThrow(PathTraversalError)
+            expect(() =>
+                resolveGitWorkingDir({ repo: '.', project_number: 999 }, config)
+            ).toThrow(/does not match registered project 15/)
+            expect(resolveGitWorkingDir({ repo: subDir }, config)).toBe(regDir)
+        } finally {
+            cwdSpy.mockRestore()
         }
     })
 })

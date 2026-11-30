@@ -458,5 +458,30 @@ describe('Git Tools Handler', () => {
             expect(pkgRow?.newStatus).toBe('stale')
             expect(pkgRow?.commitsSince).toBe(1)
         })
+
+        it('advertises includeInvalidated in inputSchema and rejects unknown or conflicting keys', async () => {
+            context.config = {
+                defaultWorkspaceId: 'default',
+                projectRegistry: {
+                    default: { path: process.cwd() },
+                },
+            }
+            const tools = getGitTools(context)
+            const tool = tools.find((t) => t.name === 'check_entry_staleness')
+            if (tool === undefined) throw new Error('check_entry_staleness missing')
+            expect(tool.inputSchema).toBeDefined()
+            const parsedCamel = tool.inputSchema!.safeParse({ includeInvalidated: true })
+            expect(parsedCamel.success).toBe(true)
+            const parsedUnknown = tool.inputSchema!.safeParse({ bogusKey: 1 })
+            expect(parsedUnknown.success).toBe(false)
+
+            const conflictRes = (await tool.handler({
+                include_invalidated: true,
+                includeInvalidated: false,
+            })) as { success: boolean; code?: string; error?: string }
+            expect(conflictRes.success).toBe(false)
+            expect(conflictRes.code).toBe('VALIDATION_ERROR')
+            expect(conflictRes.error).toContain('include_invalidated')
+        })
     })
 })

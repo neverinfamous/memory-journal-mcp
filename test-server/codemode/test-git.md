@@ -24,14 +24,26 @@
 
 ## Phase 14: Git Integration Code Mode
 
-| Test                  | Code Execution snippet                                              | Expected Result                                          |
-| --------------------- | ------------------------------------------------------------------- | -------------------------------------------------------- |
-| Get commit history    | `mj.git.getCommitHistory({ maxCount: 5 })`                          | Returns last 5 commits                                   |
-| Search commits        | `mj.git.searchCommits({ query: "initial" })`                        | Returns commits matching "initial"                       |
-| Get release info      | `mj.git.getReleaseInfo({})`                                         | Returns info for the latest release                      |
-| Get unreleased commits| `mj.git.getUnreleasedCommits({})`                                   | Returns unreleased commits                               |
-| Analyze commit pattern| `mj.git.analyzeCommitPatterns({ maxCount: 30 })`                    | Returns commit analytics for last 30 commits             |
-| Check entry staleness | `mj.git.checkEntryStaleness({ entry_id: 1 })`                       | Returns staleness info for entry                         |
+> **Scope & Payload Notes:**
+> - **Repository Scope:** The 5 git history tools and `checkEntryStaleness` require a registered repository workspace (e.g., `workspace_id: "memory-journal-mcp", project_number: 5`, or `repo: "memory-journal-mcp"`). By contrast, `test-seed.md` seed entries reside in unregistered `workspace_id: "test-ws"` (`project_number: 999`), which has no registered repository path.
+> - **Mutating Check:** `mj.git.checkEntryStaleness` mutates `entry_anchors.status` in SQLite (`readOnlyHint: false`), so it is omitted when `mj_execute_code` runs with `readonly: true`.
+> - **100KB Output Limit:** On `memory-journal-mcp`, `searchCommits({ query: "initial" })` (~112KB) and `getUnreleasedCommits({})` (~299KB) exceed the default 100KB serialization cap if returned unaggregated. Pass `summary: true`, a smaller `maxCount`, `max_result_size: 524288`, or summarize inside Code Mode.
+
+| Test                  | Code Execution snippet                                                                 | Expected Result                                                                                                                                      |
+| --------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Get commit history    | `mj.git.getCommitHistory({ maxCount: 5 })`                                             | Returns last 5 commits (in registered repo scope)                                                                                                    |
+| Search commits        | `mj.git.searchCommits({ query: "initial", summary: true })`                            | Returns commits matching `"initial"` (omit `summary: true` only with `max_result_size: 524288` or small `maxCount`)                                   |
+| Get release info      | `mj.git.getReleaseInfo({ ref: "v9.1.0" })` (or `{}` for `HEAD`)                        | Returns up to 10 commits at `ref` (defaults to `HEAD` when omitted; pass latest SemVer tag from `getUnreleasedCommits` for a release)                |
+| Get unreleased commits| `mj.git.getUnreleasedCommits({ summary: true })`                                       | Returns `changelog.latestTag` and unreleased commits since the latest SemVer tag (pass `max_result_size: 524288` if omitting `summary: true`)        |
+| Analyze commit pattern| `mj.git.analyzeCommitPatterns({ maxCount: 30 })`                                       | Returns commit analytics (`totalCommits: 30`, `byType`, `byAuthor`, `byCategory`, `totalInsertions`, `totalDeletions`, `totalImpact`)                |
+| Check entry staleness | Create throwaway anchored entry in `memory-journal-mcp`, run `mj.git.checkEntryStaleness({ entry_id })`, then `mj.memory.deleteEntry({ entry_id, permanent: true })` (plus `{ entry_id: 1, workspace_id: "*" }`) | Evaluates anchor statuses (`valid` / `stale` / `invalidated`); `{ entry_id: 1 }` fails in `test-ws` (no repo path) and skips cleanly under `workspace_id: "*"` (`skippedWorkspaces: ["test-ws"]`) |
+
+### Schema Strictness & Boundary Validation
+
+Verify via `mj_execute_code` (remembering that accessing collection properties such as `.commits` or `.results` on a failed proxy throws in the sandbox):
+- **Strict mode:** Extra unknown keys (e.g. `{ maxCount: 2, bogusKey: 123 }`) reject with `Unrecognized key` across all 6 tools.
+- **Numeric bounds:** `maxCount` rejects `0`, `-1`, `'abc'`, and `> 10000` (`> 5000` for `getUnreleasedCommits`); `checkEntryStaleness` rejects `entry_id <= 0`, non-integer `entry_id`, `limit <= 0`, and `limit > 50`.
+- **String & git safety guards:** `searchCommits` rejects empty or missing `query` (`>= 1` char); `getCommitHistory` / `getReleaseInfo` reject leading-hyphen `ref` values (`--exec=...`, `--help`) and path traversal (`../../etc/passwd`); unregistered `workspace_id: "test-ws"` rejects instead of falling back to `process.cwd()`.
 
 ---
 

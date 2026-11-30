@@ -63,15 +63,22 @@ export function parseGitProjectNumber(raw: number | string | undefined): number 
 
 function findMatchedRegistryKey(
     registry: NonNullable<ToolHandlerConfig['projectRegistry']>,
-    target: string
+    target: string,
+    allowBareExistingDir = false
 ): string | undefined {
-    return (
+    const byKey =
         findCanonicalRegistryKey(target, registry) ??
-        (Object.hasOwn(registry, target) ? target : undefined) ??
-        Object.entries(registry).find(
-            ([, entry]) => Boolean(entry.path) && cwdMatchesRegistryPath(entry.path, target)
-        )?.[0]
-    )
+        (Object.hasOwn(registry, target) ? target : undefined)
+    if (byKey !== undefined) return byKey
+    const trimmed = target.trim()
+    if (trimmed === '..') return undefined
+    const allowCwdMatch = isPathLikeGitTarget(target)
+        ? fs.existsSync(target)
+        : allowBareExistingDir && fs.existsSync(target)
+    if (!allowCwdMatch) return undefined
+    return Object.entries(registry).find(
+        ([, entry]) => Boolean(entry.path) && cwdMatchesRegistryPath(entry.path, target)
+    )?.[0]
 }
 
 export function assertConsistentGitScope(
@@ -137,6 +144,23 @@ function assertSafeGitTargetDirectory(target: string, allowedRoots: string[]): b
     }
 }
 
+function findRegistryRootForPath(
+    registry: ToolHandlerConfig['projectRegistry'],
+    target: string
+): string | undefined {
+    if (!registry) return undefined
+    for (const regEntry of Object.values(registry)) {
+        if (
+            regEntry.path !== '' &&
+            cwdMatchesRegistryPath(regEntry.path, target) &&
+            fs.existsSync(regEntry.path)
+        ) {
+            return regEntry.path
+        }
+    }
+    return undefined
+}
+
 export function resolveExplicitGitTarget(
     target: string | undefined,
     pNum: number | undefined,
@@ -155,14 +179,13 @@ export function resolveExplicitGitTarget(
             if (entry?.path !== undefined && entry.path !== '' && fs.existsSync(entry.path)) {
                 return entry.path
             }
-            for (const regEntry of Object.values(registry)) {
-                if (regEntry.path !== '' && cwdMatchesRegistryPath(regEntry.path, target) && fs.existsSync(regEntry.path)) {
-                    return regEntry.path
-                }
-            }
         }
-        if (allowedRoots.length > 0 && assertSafeGitTargetDirectory(target, allowedRoots)) {
-            return target
+        if (
+            allowedRoots.length > 0 &&
+            assertSafeGitTargetDirectory(target, allowedRoots) &&
+            isPathLikeGitTarget(target)
+        ) {
+            return findRegistryRootForPath(registry, target) ?? target
         }
         throw new ValidationError(
             `Git repository '${target}' did not resolve to an existing path. ${formatRegisteredReposHint(registry)} Pass repo, project_number, or a registered cwd.`
@@ -296,7 +319,7 @@ function validateExplicitGitCwd(
         throw new Error(`Git working directory does not exist: ${cwdPath}`)
     }
     if (registry && (pNum !== undefined || target !== undefined)) {
-        const cwdMatch = findMatchedRegistryKey(registry, cwdPath)
+        const cwdMatch = findMatchedRegistryKey(registry, cwdPath, true)
         if (cwdMatch === undefined) {
             const targetReg = target !== undefined ? findMatchedRegistryKey(registry, target) : undefined
             if (targetReg !== undefined) {

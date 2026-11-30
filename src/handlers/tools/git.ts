@@ -66,7 +66,11 @@ const CheckEntryStalenessInputSchemaMcp = z.object({
         .boolean()
         .optional()
         .describe("Include anchors already marked 'invalidated' in the check (default: false)."),
-})
+    includeInvalidated: z
+        .boolean()
+        .optional()
+        .describe("Include anchors already marked 'invalidated' in the check (alias for include_invalidated)."),
+}).strict()
 const CheckEntryStalenessOutputSchema = z
     .object({
         success: z.boolean().optional(),
