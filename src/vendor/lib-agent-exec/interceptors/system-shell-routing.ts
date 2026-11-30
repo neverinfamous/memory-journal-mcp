@@ -36,18 +36,17 @@ function routeNetworkCommandString(payload: ExecPayload): void {
 
 function stripLeadingComments(content: string): { commentFree: string; spans: ReturnType<typeof buildNonCodeSpans> } {
   const spans = buildNonCodeSpans(content, { includeHashComments: true, includeSlashComments: false, includeRegexLiterals: false });
-  const hashChunks: string[] = [];
+  let hashChunks: string[] | null = null;
   let cursor = 0;
   for (const span of spans) {
     if (content[span.start] !== '#' || span.start < cursor) continue;
-    hashChunks.push(content.slice(cursor, span.start));
-    const seg = content.slice(span.start, span.end);
-    hashChunks.push(seg.includes('\n') ? seg.replace(/[^\n]/g, ' ') : ' '.repeat(seg.length));
+    hashChunks ??= [];
+    hashChunks.push(content.slice(cursor, span.start), ' '.repeat(span.end - span.start));
     cursor = span.end;
   }
-  hashChunks.push(content.slice(cursor));
+  if (hashChunks !== null) hashChunks.push(content.slice(cursor));
   // Strip full-line `//` comments outside strings/heredocs while preserving URLs (`https://...`) and globs (`/tmp/*`).
-  const partiallyClean = hashChunks.length > 1 ? hashChunks.join('') : content;
+  const partiallyClean = hashChunks !== null ? hashChunks.join('') : content;
   if (!partiallyClean.includes('//')) return { commentFree: partiallyClean, spans };
   const lines = partiallyClean.split('\n');
   let offset = 0;
@@ -69,9 +68,16 @@ function extractShellCommandHeads(scriptContent: string): Array<{ head: string; 
   const { commentFree, spans } = stripLeadingComments(scriptContent);
   const segments: string[] = [];
   let start = 0;
+  let spanIdx = 0;
   for (let i = 0; i < commentFree.length; i++) {
+    while (spanIdx < spans.length && (spans[spanIdx]?.end ?? 0) <= i) spanIdx++;
+    const curSpan = spans[spanIdx];
+    if (curSpan !== undefined && i >= curSpan.start && i < curSpan.end) {
+      i = curSpan.end - 1;
+      continue;
+    }
     const ch = commentFree[i];
-    if ((ch === '\n' || ch === ';' || ch === '&' || ch === '|') && !isIndexInSpans(spans, i)) {
+    if (ch === '\n' || ch === ';' || ch === '&' || ch === '|') {
       segments.push(commentFree.slice(start, i));
       start = i + 1;
     }

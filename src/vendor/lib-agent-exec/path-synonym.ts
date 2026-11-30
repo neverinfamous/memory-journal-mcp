@@ -1,19 +1,13 @@
 // @ts-nocheck
-import fs from 'node:fs';
 import path from 'node:path';
 import { BUILD_TO_SRC_SWAPS, DIRECTORY_SYNONYMS, cachedDirentMap, isDirectoryPath, normalizeMntPathForHost, statPathKind, type PathProbeCache } from './path-healer.js';
 import { getFileCandidates } from './path-neighbor-candidates.js';
-import { isPathContained } from './path-safety.js';
+import { isPathContained, isRealPathContained } from './path-safety.js';
 
-function validateSynonymCandidate(candidate: string | null, boundaryCwd: string | undefined): string | null {
+function validateSynonymCandidate(candidate: string | null, boundaryCwd: string | undefined, cache?: PathProbeCache): string | null {
   if (candidate === null) return null;
   if (boundaryCwd === undefined) return candidate;
-  if (!isPathContained(candidate, boundaryCwd)) return null;
-  try {
-    return isPathContained(fs.realpathSync.native(candidate), fs.realpathSync.native(boundaryCwd)) ? candidate : null;
-  } catch {
-    return null;
-  }
+  return isRealPathContained(candidate, boundaryCwd, cache?.realpaths) ? candidate : null;
 }
 
 const BUILD_OUTPUT_DIRS: ReadonlySet<string> = new Set(['dist', 'build', 'out']);
@@ -66,7 +60,7 @@ export function resolvePathWithDirectorySynonyms(resolvedPath: string, allowDire
   if (depth > 4) return null;
   const boundaryCwd = cwd !== undefined ? path.resolve(normalizeMntPathForHost(cwd)) : undefined;
   if (boundaryCwd !== undefined && !isPathContained(resolvedPath, boundaryCwd)) return null;
-  if (isExistingAllowed(resolvedPath, allowDirectories, cache)) return validateSynonymCandidate(resolvedPath, boundaryCwd);
+  if (isExistingAllowed(resolvedPath, allowDirectories, cache)) return validateSynonymCandidate(resolvedPath, boundaryCwd, cache);
   const parentDir = path.dirname(resolvedPath);
   if (statPathKind(parentDir, cache) !== null) {
     if (!allowDirectories) return null;
@@ -76,7 +70,7 @@ export function resolvePathWithDirectorySynonyms(resolvedPath: string, allowDire
     if (cache !== undefined) cachedDirentMap(parentDir, cache);
     for (const syn of synonyms) {
       const candidate = path.join(parentDir, syn);
-      if (isDirectoryPath(candidate, cache)) return validateSynonymCandidate(candidate, boundaryCwd);
+      if (isDirectoryPath(candidate, cache)) return validateSynonymCandidate(candidate, boundaryCwd, cache);
     }
     return null;
   }
@@ -101,7 +95,7 @@ export function resolvePathWithDirectorySynonyms(resolvedPath: string, allowDire
   const lowerSeg = seg.toLowerCase();
   const synonyms = Object.hasOwn(DIRECTORY_SYNONYMS, lowerSeg) ? DIRECTORY_SYNONYMS[lowerSeg] ?? [] : [];
   if (synonyms.length === 0) return null;
-  return validateSynonymCandidate(resolveSegmentSynonyms(current, synonyms, remaining, allowDirectories, cache, depth, cwd), boundaryCwd);
+  return validateSynonymCandidate(resolveSegmentSynonyms(current, synonyms, remaining, allowDirectories, cache, depth, cwd), boundaryCwd, cache);
 }
 
 const COMPILED_JS_EXT_RE = /\.(?:js|mjs|cjs)$/i;
@@ -164,7 +158,7 @@ export function resolveBuildSrcSwap(resolvedPath: string, allowDirectories = fal
       const swapParent = path.dirname(targetPath.slice(0, actualIdx + sep1.length + from.length));
       if (swapParent.length > 0) cachedDirentMap(swapParent, cache);
     }
-    const hit = validateSynonymCandidate(firstSwapHit(targetPath, regex, from, eligibleToList, sep1, sep2, actualIdx, allowDirectories, cache), boundaryCwd);
+    const hit = validateSynonymCandidate(firstSwapHit(targetPath, regex, from, eligibleToList, sep1, sep2, actualIdx, allowDirectories, cache), boundaryCwd, cache);
     if (hit !== null) return hit;
   }
   return null;

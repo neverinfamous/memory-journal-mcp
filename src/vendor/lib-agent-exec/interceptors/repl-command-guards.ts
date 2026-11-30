@@ -8,7 +8,7 @@ import {
 } from './repl-help-flags.js';
 import { isNodeShortEvalCluster, isPerlDebuggerFlag, isPerlExecShortCluster, isPerlValueShortCluster, isPwshValueFlag, isRubyExecFlagArg, isRubyValueShortCluster } from './repl-runtime-parsers.js';
 import {
-  NODE_VALUE_FLAGS, PWSH_EXEC_FLAGS, PY_VALUE_FLAGS, REPL_COMMANDS, TUI_COMMANDS, collectSshPositionals,
+  BODY_PM_WRAPPERS, NODE_VALUE_FLAGS, PWSH_EXEC_FLAGS, PY_VALUE_FLAGS, REPL_COMMANDS, TUI_COMMANDS, collectSshPositionals,
   hasCmdInteractiveKSwitch, hasLuaInteractiveFlag, hasNodeDebuggerArg, hasPythonPdbArg, hasSftpBatchFileFlag,
   isAdbShellInteractive, isDbNonInteractive, isPythonValueShortCluster, isWslNonInteractive,
   unwrapBodyPmWrapperTokens, unwrapShellWrapperChain,
@@ -364,6 +364,8 @@ function findWrappedJsDebuggerTarget(cmdBasename: string, args: readonly string[
       const mode = curCmd.startsWith('deno') ? 'deno' : (curCmd.startsWith('bun') ? 'bun' : 'none');
       if (hasNodeDebuggerArg(curArgs, curCmd.startsWith('node'), mode)) return curCmd;
     }
+    const pmBase = curCmd.replace(/\.(?:exe|cmd)$/i, '');
+    if (!BODY_PM_WRAPPERS.has(pmBase)) break;
     const pm = unwrapBodyPmWrapperTokens([curCmd, ...curArgs]);
     if (pm === null) break;
     curCmd = pm.base;
@@ -426,7 +428,10 @@ export function guardDirectCommandMode(ctx: ExecutionContext): void {
   }
   const checkCommandOrOverride = payload.type === 'command' || (payload.type === 'script' && payload.templateOverride !== undefined);
   if (checkCommandOrOverride) {
-    checkDirectOrWrappedJsDebugger(cmdBasename, args, targetCmd, targetArgs, payload.type === 'command');
+    const canBeDebugged = !isDirectTarget || DEBUGGABLE_JS_CLI_SET.has(targetCmd) || BODY_PM_WRAPPERS.has(targetCmd.replace(/\.(?:exe|cmd)$/i, ''));
+    if (canBeDebugged) {
+      checkDirectOrWrappedJsDebugger(cmdBasename, args, targetCmd, targetArgs, payload.type === 'command');
+    }
   }
   if (checkCommandOrOverride && PYTHON_CLI_SET.has(targetCmd) && hasPythonPdbArg(targetArgs)) {
     blockExecution(`You attempted to start Python with a debugger (-m pdb).`, [`Because 'agent-exec.ts' is non-interactive, this will hang indefinitely.`]);

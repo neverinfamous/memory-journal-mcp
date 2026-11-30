@@ -168,18 +168,24 @@ function checkCloneInlineConfig(cmd: string, args: readonly string[], idx: numbe
   return { handled: true, nextIdx: cfg.consumedNext ? idx + 1 : idx };
 }
 
+const SUBCMD_SHORT_ALPHA_RE = /^-[a-zA-Z]+$/;
+
 function shouldSkipSubcmdHelp(cmd: string | undefined, subcmdIdx: number, args: readonly string[]): boolean {
   if (cmd === undefined || subcmdIdx === -1) return false;
   let sawHelp = false;
   let hasDangerousExec = false;
+  const isClone = cmd === 'clone';
   for (let j = subcmdIdx + 1; j < args.length; j++) {
     const a = args[j];
     if (a === undefined || a === '--') break;
-    const cloneCfg = checkCloneInlineConfig(cmd, args, j);
-    if (cloneCfg.handled) { j = cloneCfg.nextIdx; continue; }
+    if (!a.startsWith('-')) continue;
+    if (isClone) {
+      const cloneCfg = checkCloneInlineConfig(cmd, args, j);
+      if (cloneCfg.handled) { j = cloneCfg.nextIdx; continue; }
+    }
     if (isDangerousTransportOrExecArg(a, cmd)) hasDangerousExec = true;
     if (a === '--help' || (a === '-h' && cmd !== 'grep' && cmd !== 'show-ref' && cmd !== 'ls-remote')) sawHelp = true;
-    const isScopedShortVal = !a.startsWith('--') && /^-[a-zA-Z]+$/.test(a) && isScopedSubcmdShortValueChar(cmd, a[a.length - 1] ?? '');
+    const isScopedShortVal = !a.startsWith('--') && SUBCMD_SHORT_ALPHA_RE.test(a) && isScopedSubcmdShortValueChar(cmd, a[a.length - 1] ?? '');
     const isCommitSquash = cmd === 'commit' && a.startsWith('--squ') && !a.includes('=') && '--squash'.startsWith(a);
     if (isScopedShortVal || isCommitSquash || GIT_SUBCMD_VALUE_FLAGS.has(a) || (!a.startsWith('--') && SUBCMD_SHORT_VALUE_CLUSTER_RE.test(a)) || isLongValueFlagPrefix(a, GIT_SUBCMD_LONG_VALUE_FLAGS)) {
       j += 1;

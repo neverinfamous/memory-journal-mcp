@@ -54,7 +54,6 @@ export function maybeSplitJoinedTestArgs(
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected space-separated test file paths in a single argument. Splitting into individual arguments... (Frictionless Recovery)`);
 }
 
-// Safe pre-script nested flags imported from ../windows-wrapper-utils.js
 const NESTED_RUNNER_SUBCMDS = new Set(['run', 'exec', 'x', 'dlx']);
 const NESTED_JS_WRAPPERS = new Set(['bun', 'node', 'tsx', 'ts-node', 'deno']);
 const NESTED_DISALLOWED_FLAGS = new Set([

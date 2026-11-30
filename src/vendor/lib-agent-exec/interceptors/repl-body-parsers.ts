@@ -30,7 +30,6 @@ const REDIR_OP_ONLY_RE = /^(?:[0-9]*|&)?(?:>>?|<<<?|<)$/;
 const REDIR_OP_ATTACHED_RE = /^(?:[0-9]*|&)?(?:>>?|<<<?|<).+/;
 const MID_REDIR_OP_RE = /^(?:>>?|<<<?|<)$/;
 
-// WSL_SESSION_VALUE_FLAGS imported from ./repl-runtime-parsers.js
 export const SHELL_BODY_WRAPPER_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
   sudo: new Set(['-u', '--user', '-g', '--group', '-h', '--host', '-p', '--prompt', '-r', '--role', '-t', '--type', '-C', '--close-from', '-D', '--chdir', '-T', '--command-timeout', '-U', '--other-user', '-R', '--chroot', '-a', '--auth-type']),
   env: new Set(['-u', '--unset', '-C', '--chdir', '-a', '--argv0']),
@@ -125,8 +124,8 @@ export function findUnwrappedBodyCmdIndex(rawTokens: readonly string[], virtualT
       if ((activeWrapper === 'sudo' || activeWrapper === 'env') && ENV_ASSIGN_RE.test(tok)) { cmdIdx++; continue; }
       activeWrapper = null;
     }
-    if (ENV_ASSIGN_RE.test(tok)) { cmdIdx++; continue; }
-    if (SHELL_BODY_REDIR_RE.test(tok)) { cmdIdx += SHELL_BODY_BARE_REDIR_RE.test(tok) ? 2 : 1; continue; }
+    if (tok.includes('=') && ENV_ASSIGN_RE.test(tok)) { cmdIdx++; continue; }
+    if ((tok.includes('<') || tok.includes('>')) && SHELL_BODY_REDIR_RE.test(tok)) { cmdIdx += SHELL_BODY_BARE_REDIR_RE.test(tok) ? 2 : 1; continue; }
     if (SHELL_BODY_CONTROL_PREFIXES.has(tok)) {
       if (tok === 'command' || tok === 'builtin') {
         const nextIdx = advanceShellBuiltinCommand(rawTokens, totalLen, cmdIdx, tok, virtualTail);
@@ -155,12 +154,22 @@ const NON_SUBSHELL_STOP_SET: ReadonlySet<string> = new Set([
 ]);
 
 function isStopCommandToken(tok: string): boolean {
-  if (tok === '<<<' || SHELL_BODY_REDIR_RE.test(tok) || ENV_ASSIGN_RE.test(tok) || SHELL_BODY_WRAPPERS.has(wrapperBase(tok)) || SHELL_BODY_CONTROL_PREFIXES.has(tok)) return false;
-  const clean = normalizeShellCmdToken(tok.replace(/^['"]|['"]$/g, ''));
-  const rPos = clean.search(/[<>]/), cmdPart = rPos > 0 ? clean.slice(0, rPos) : clean;
+  if (tok === '<<<'
+    || ((tok.includes('<') || tok.includes('>')) && SHELL_BODY_REDIR_RE.test(tok))
+    || (tok.includes('=') && ENV_ASSIGN_RE.test(tok))
+    || SHELL_BODY_WRAPPERS.has(wrapperBase(tok))
+    || SHELL_BODY_CONTROL_PREFIXES.has(tok)) {
+    return false;
+  }
+  const hasEdgeQuote = tok.length >= 2 && (tok[0] === "'" || tok[0] === '"' || tok[tok.length - 1] === "'" || tok[tok.length - 1] === '"');
+  const unquoted = hasEdgeQuote ? tok.replace(/^['"]|['"]$/g, '') : tok;
+  const clean = normalizeShellCmdToken(unquoted);
+  const rPos = clean.includes('<') || clean.includes('>') ? clean.search(/[<>]/) : -1;
+  const cmdPart = rPos > 0 ? clean.slice(0, rPos) : clean;
   const slash = cmdPart.lastIndexOf('/');
   const bslash = cmdPart.lastIndexOf('\\');
-  const tail = cmdPart.slice(Math.max(slash, bslash) + 1).toLowerCase().replace(/\.exe$/, '');
+  const rawTail = cmdPart.slice(Math.max(slash, bslash) + 1).toLowerCase();
+  const tail = rawTail.endsWith('.exe') ? rawTail.slice(0, -4) : rawTail;
   return !NON_SUBSHELL_STOP_SET.has(tail);
 }
 

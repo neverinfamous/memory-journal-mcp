@@ -61,6 +61,9 @@ function isPathWithTrailingSlash(s: string, cwd?: string): boolean {
   if (/^[a-zA-Z]:\\/i.test(s) || /^\.\.?\\/.test(s) || /^\\\\/.test(s)) {
     return true;
   }
+  if (s.includes('{{') || s.includes('}}')) {
+    return false;
+  }
   const withoutTrailing = (s.endsWith('\\') || s.endsWith('/')) ? s.slice(0, -1) : s;
   if (withoutTrailing.includes('/') || withoutTrailing.includes('\\')) {
     const strippedEscapes = strippedPathSeparators(s);
@@ -194,7 +197,7 @@ function captureInnerSplit(next: string, matchedType: FragmentKind, pattern: Reg
 }
 
 const MULTI_QUOTE_RE = /^([^\\]+)\\(.+)$/;
-const INTERNAL_CLOSE_RE = /^([^\\]+)\\(\).*|[|:;,\]].*)$/;
+const INTERNAL_CLOSE_RE = /^([^\\]+)\\(\).*|[|:;,}\]].*)$/;
 
 const DRIVE_SLASH_PREFIX_RE = /^[a-zA-Z]:\\/i;
 const REL_SLASH_PREFIX_RE = /^\.\.?\\/;
@@ -232,7 +235,7 @@ function matchNextFragment(
   return null;
 }
 
-const HYPHEN_INTERNAL_CLOSE_RE = /^(-[a-zA-Z0-9_-]+)\\([|):;,\]].*)$/;
+const HYPHEN_INTERNAL_CLOSE_RE = /^(-[a-zA-Z0-9_-]+)\\([|):;,}\]].*)$/;
 
 function matchHyphenClosingFragment(next: string): FragmentBody | null {
   if (endsWithUnescapedBackslash(next) && !next.includes('/') && !strippedPathSeparators(next).includes('\\')) {

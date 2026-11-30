@@ -13,7 +13,7 @@ import { recordAgentIssue } from './utils.js';
 
 const EMPTY_INDEX_SET: ReadonlySet<number> = new Set();
 const POSIX_INLINE_SHELLS = new Set(['sh', 'bash', 'zsh', 'ash', 'dash']);
-const SEARCH_BASENAMES = new Set(['grep', 'grep.exe', 'egrep', 'fgrep', 'rg', 'rg.exe']);
+const SEARCH_BASENAMES = new Set(['grep', 'egrep', 'fgrep', 'rg']);
 const PWSH_QUOTE_EXEMPT_BOUNDARY_FLAGS: ReadonlySet<string> = new Set([
   '--', '-file', '-f', '-encodedcommand', '-ec', '-en',
 ]);
@@ -55,7 +55,7 @@ function findPwshInlineScriptStartIndex(cmd: string, args: readonly string[]): n
 
 export function collectSearchLiteralQuoteExemptIndices(cmd: string, args: readonly string[]): Set<number> | null {
   const base = path.basename(cmd).toLowerCase().replace(/\.exe$/, '');
-  if (!SEARCH_BASENAMES.has(path.basename(cmd).toLowerCase())) return null;
+  if (!SEARCH_BASENAMES.has(base)) return null;
   const hasFixed = scanSearchMatcherFlags(cmd, args).fixedStrings;
   const valueFlags = Object.hasOwn(FLAGS_WITH_ARG_SET_BY_TOOL, base) ? FLAGS_WITH_ARG_SET_BY_TOOL[base] : undefined;
   let exempt: Set<number> | null = null;

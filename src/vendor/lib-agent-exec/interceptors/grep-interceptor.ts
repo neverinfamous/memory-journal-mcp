@@ -15,15 +15,18 @@ import {
   isSecondExistingTargetOnly,
   statPathKindOnDisk,
 } from './search-path-utils.js';
+import { stripExeForWsl } from './system-command-context.js';
 import { type ExecutionContext } from './types.js';
 
 function routeGrepToWsl(ctx: ExecutionContext, hasStdin: boolean): void {
-  if (process.platform !== 'win32' || ctx.payload.target === 'wsl2') return;
-  ctx.payload.target = 'wsl2';
-  const msg = hasStdin
-    ? `\n   💡 AGENT INTERCEPT: Search command with stdin detected. Switching execution target to WSL2... (Frictionless Recovery)`
-    : `\n   💡 AGENT INTERCEPT: '${ctx.cmdBasename}' search command detected. Switching execution target to WSL2... (Frictionless Recovery)`;
-  emitInterceptBanner(msg);
+  if (process.platform === 'win32' && ctx.payload.target !== 'wsl2') {
+    ctx.payload.target = 'wsl2';
+    const msg = hasStdin
+      ? `\n   💡 AGENT INTERCEPT: Search command with stdin detected. Switching execution target to WSL2... (Frictionless Recovery)`
+      : `\n   💡 AGENT INTERCEPT: '${ctx.cmdBasename}' search command detected. Switching execution target to WSL2... (Frictionless Recovery)`;
+    emitInterceptBanner(msg);
+  }
+  stripExeForWsl(ctx);
 }
 
 const DEFAULT_GREP_VALUE_FLAGS: ReadonlySet<string> = new Set(FLAGS_WITH_ARG_BY_TOOL['grep'] ?? []);

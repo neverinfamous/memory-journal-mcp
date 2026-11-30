@@ -110,6 +110,7 @@
         "interceptors/system-timeouts.ts",
         "interceptors/types.ts",
         "interceptors/utils.ts",
+        "interceptors/wsl-exec-unwrap.ts",
         "io-controller.ts",
         "io-utils.ts",
         "json-payload-healer.ts",
@@ -147,8 +148,8 @@
         "wsl-command-wrapper.ts",
         "wsl-env-sanitizer.ts"
       ],
-      "syncedAt": "2026-11-30T04:03:13.689Z",
-      "syncedFromCommit": "8dfc2a6ab5ce3cb63a98e12d0baf4651c27de3c9"
+      "syncedAt": "2026-11-30T12:39:47.506Z",
+      "syncedFromCommit": "9c4d3ec9ebd9ba1e0c72f9c589ed678801bd37a1"
     },
     "commit": {
       "source": ".agents/scripts",

@@ -239,20 +239,18 @@ export function configureCwdModuleResolution(
 
   if (CWD_MODULE_RUNTIMES.has(interpreterName.toLowerCase()) && isResolverModuleAvailable()) {
     envOverrides['AGENT_EXEC_INLINE_CWD'] = path.resolve(cwd);
-    const overrideNodeOptions = readEnvCaseInsensitive(envOverrides, 'NODE_OPTIONS');
-    const rawPayloadNodeOptions = readEnvCaseInsensitive(payloadEnv, 'NODE_OPTIONS');
-    const safePayloadNodeOptions = rawPayloadNodeOptions !== undefined && !hasUnsafeNodeOptions(rawPayloadNodeOptions)
-      ? rawPayloadNodeOptions
-      : undefined;
-    const rawHostNodeOptions = readEnvCaseInsensitive(process.env, 'NODE_OPTIONS');
-    const safeHostNodeOptions = rawHostNodeOptions !== undefined && !hasUnsafeNodeOptions(rawHostNodeOptions, RESOLVER_IMPORT_FLAG)
-      ? rawHostNodeOptions
-      : undefined;
-    const baseNodeOptions =
-      overrideNodeOptions ??
-      safePayloadNodeOptions ??
-      safeHostNodeOptions ??
-      '';
+    let baseNodeOptions = readEnvCaseInsensitive(envOverrides, 'NODE_OPTIONS');
+    if (baseNodeOptions === undefined) {
+      const rawPayloadNodeOptions = readEnvCaseInsensitive(payloadEnv, 'NODE_OPTIONS');
+      if (rawPayloadNodeOptions !== undefined && !hasUnsafeNodeOptions(rawPayloadNodeOptions)) {
+        baseNodeOptions = rawPayloadNodeOptions;
+      } else {
+        const rawHostNodeOptions = readEnvCaseInsensitive(process.env, 'NODE_OPTIONS');
+        baseNodeOptions = rawHostNodeOptions !== undefined && !hasUnsafeNodeOptions(rawHostNodeOptions, RESOLVER_IMPORT_FLAG)
+          ? rawHostNodeOptions
+          : '';
+      }
+    }
     const trimmed = baseNodeOptions.trim();
     envOverrides['NODE_OPTIONS'] = trimmed.includes(RESOLVER_MODULE_URL)
       ? trimmed

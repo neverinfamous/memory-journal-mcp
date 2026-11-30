@@ -23,12 +23,21 @@ const GLOB_EXCLUDE_DIR_REGEXES: ReadonlyMap<string, RegExp> = new Map(
 );
 
 function getActiveExcludeDirsForPattern(pattern: string): ReadonlySet<string> | null {
-  let active: Set<string> | null = null;
-  for (const [dir, re] of GLOB_EXCLUDE_DIR_REGEXES) {
-    if (!re.test(pattern)) {
-      active ??= new Set();
-      active.add(dir);
-    }
+  let matchedDirCount = 0;
+  let excludedMask = 0;
+  let bit = 1;
+  for (const [, re] of GLOB_EXCLUDE_DIR_REGEXES) {
+    if (re.test(pattern)) matchedDirCount++;
+    else excludedMask |= bit;
+    bit <<= 1;
+  }
+  if (excludedMask === 0) return null;
+  if (matchedDirCount === 0) return GLOB_EXCLUDE_DIRS;
+  const active = new Set<string>();
+  bit = 1;
+  for (const [dir] of GLOB_EXCLUDE_DIR_REGEXES) {
+    if ((excludedMask & bit) !== 0) active.add(dir);
+    bit <<= 1;
   }
   return active;
 }

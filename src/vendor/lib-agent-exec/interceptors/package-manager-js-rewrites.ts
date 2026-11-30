@@ -111,9 +111,8 @@ const YARN_ADD_RM_SET: ReadonlySet<string> = new Set(['add', 'remove']);
 const PNPM_BOOTSTRAP_SPEC_RE = /^pnpm@\d+\.\d+\.\d+$/;
 
 /**
- * [INTENT] The one npm command that must stay npm: `npm install -g pnpm@<exact.semver>`.
- * [INVARIANT] pnpm's own post-install step (native binary link) only runs under npm; rewriting this
- * to `pnpm add -g` produces a broken Windows install. Everything else still rewrites to pnpm.
+ * [INTENT]: Keep `npm install|i|add -g pnpm@<exact.semver>` on npm across both pnpm and bun rewrite branches.
+ * [INVARIANT]: pnpm's post-install native binary link only runs under npm; rewriting to pnpm/bun breaks Windows installs.
  */
 function isPnpmBootstrapInstall(args: readonly string[], nonFlagArgs: readonly string[]): boolean {
   const sub = nonFlagArgs[0];

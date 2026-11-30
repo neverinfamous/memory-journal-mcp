@@ -70,9 +70,12 @@ function normalizeBundledGrepParserArgs(args: string[]): string[] {
       normalizedArgs.push(...args.slice(i));
       break;
     }
-    if (arg.startsWith('-') && arg.includes(' ') && canUnbundleGrepParserArg(tokenizeArgs(arg))) {
-      normalizedArgs.push(...tokenizeArgs(arg));
-      continue;
+    if (arg.startsWith('-') && arg.includes(' ')) {
+      const tokens = tokenizeArgs(arg);
+      if (canUnbundleGrepParserArg(tokens)) {
+        normalizedArgs.push(...tokens);
+        continue;
+      }
     }
     normalizedArgs.push(arg);
     const low = arg.toLowerCase();

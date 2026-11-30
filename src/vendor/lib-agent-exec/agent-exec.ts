@@ -93,7 +93,7 @@ function readPayloadInput(rawArg: string): ReadPayloadResult {
   if (stats.size > maxPayloadSize) fatalError(`Payload file exceeds ${maxPayloadSize} bytes limit.`);
   let payloadBuf: Buffer;
   try {
-    payloadBuf = readBoundedNoFollowBuffer(absPayloadPath, maxPayloadSize);
+    payloadBuf = readBoundedNoFollowBuffer(absPayloadPath, maxPayloadSize, true);
   } catch (err) {
     fatalError(`Failed to read payload file: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -145,10 +145,8 @@ try {
     ? (validTimeoutMs === undefined ? rawTimeoutMs : (hasInvalidSecondaryTimeout ? rawTimeout : rawTimeoutMs))
     : (typeof rawTimeout === 'string' ? rawTimeout : undefined);
 
-  if (typeof values['version'] === 'string' || values['version'] === true) {
-    if (values['version'] === true) {
-      printVersionAndExit(isJson, import.meta.url);
-    }
+  if (values['version'] === true) {
+    printVersionAndExit(isJson, import.meta.url);
   }
   if (values['help'] === true) {
     const { showHelp } = await import('./help.js');

@@ -47,7 +47,7 @@ export class IOController {
   }
   
   // [INTENT]: Extracts JSON envelope data from the final output chunk without truncating the standard logs. 
-  // [INVARIANT]: The payload must strictly match JsonEnvelopeSchema. Invalid JSON is gracefully printed to stdout instead of crashing.
+  // [INVARIANT]: Validates envelope shape via extractEnvelope/isEnvelopeObject; non-envelope stdout is returned verbatim to the caller.
   private finalizeStdout(decoded: string): string {
     if (!this.payload.expectJsonEnvelope) return decoded;
     this.pendingStdout += decoded;
@@ -344,10 +344,12 @@ export class IOController {
   private updateEnvelopeTail(decoded: string): void {
     this._stdoutTail = appendOutputTail(this._stdoutTail, decoded);
     if (!this.payload.expectJsonEnvelope) return;
-    const nextEnv = this._envelopeTail + decoded;
-    this._envelopeTail = decoded.length >= 65536
-      ? decoded.slice(-65536)
-      : (nextEnv.length > 131072 ? nextEnv.slice(-65536) : nextEnv);
+    if (decoded.length >= 65536) {
+      this._envelopeTail = decoded.slice(-65536);
+    } else {
+      const nextEnv = this._envelopeTail + decoded;
+      this._envelopeTail = nextEnv.length > 131072 ? nextEnv.slice(-65536) : nextEnv;
+    }
     if (this.consumedEnvelopeIsLatest && this.pendingStdout.length === 0) return;
     const candidate = this.consumedEnvelopeIsLatest
       ? this.pendingStdout

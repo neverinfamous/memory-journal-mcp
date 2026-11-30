@@ -181,7 +181,7 @@ export function readCachedPkgScripts(pkgPath: string): Map<string, string> | nul
     cached.checkedAt = now;
     return cached.scripts;
   }
-  const rawContent = readSmallNoFollowFile(pkgPath, 1_048_576);
+  const rawContent = readSmallNoFollowFile(pkgPath, 1_048_576, true);
   if (rawContent === null) return null;
   const clean = rawContent.charCodeAt(0) === 0xfeff ? rawContent.slice(1) : rawContent;
   const parsedPkg: unknown = JSON.parse(clean);
@@ -358,6 +358,10 @@ function scanWindowsPathDirs(cmd: string, pathEnv: string, pathEntry: WindowsPat
 }
 
 export function resolveWindowsCommand(cmd: string, cwd: string, payloadEnv?: Record<string, string | undefined>): string {
+  if (process.platform === 'win32' && payloadEnv === undefined && cmd.length > 0 && !cmd.includes('\\') && !cmd.includes('/') && !cmd.includes(':') && !cmd.includes(' ') && !cmd.endsWith('.')) {
+    const cached = getWindowsPathCacheEntry(readCiPath(process.env) ?? '').cmds.get(cmd.toLowerCase());
+    if (cached !== undefined) return cached;
+  }
   const trimmedCmd = cmd.trim();
   if (hasUnsafeWin32PathSyntax(cmd) || (process.platform === 'win32' && /[. ]$/.test(path.basename(trimmedCmd)))) {
     throw new Error('Refusing unsafe Win32 UNC/device/ADS/drive-relative or trailing-dot path command.');

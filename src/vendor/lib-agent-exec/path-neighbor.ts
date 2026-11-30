@@ -1,5 +1,5 @@
 // @ts-nocheck
-import fs, { type Dirent } from 'node:fs';
+import { type Dirent } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -17,7 +17,7 @@ import {
   type PathProbeCache,
 } from './path-healer.js';
 import { getFileCandidates } from './path-neighbor-candidates.js';
-import { isPathContained } from './path-safety.js';
+import { isPathContained, isRealPathContained } from './path-safety.js';
 
 const PREFERRED_DIRS: ReadonlySet<string> = new Set(['tools', 'src', 'handlers', 'lib']);
 const TRIAL_EXTS = ['.ts', '.js', '.mjs', '.tsx', '.jsx', '.json'] as const;
@@ -300,15 +300,10 @@ function matchShallowScan(parentDir: string, grandparentDir: string, parentIsRoo
   return null;
 }
 
-function validateNeighborCandidate(candidate: string | null, boundaryCwd: string | undefined): string | null {
+function validateNeighborCandidate(candidate: string | null, boundaryCwd: string | undefined, cache?: PathProbeCache): string | null {
   if (candidate === null) return null;
   if (boundaryCwd === undefined) return candidate;
-  if (!isPathContained(candidate, boundaryCwd)) return null;
-  try {
-    return isPathContained(fs.realpathSync.native(candidate), fs.realpathSync.native(boundaryCwd)) ? candidate : null;
-  } catch {
-    return null;
-  }
+  return isRealPathContained(candidate, boundaryCwd, cache?.realpaths) ? candidate : null;
 }
 
 export function findNeighborFilePath(resolved: string, allowDirectories = false, cache?: PathProbeCache, cwd?: string): string | null {
@@ -318,16 +313,16 @@ export function findNeighborFilePath(resolved: string, allowDirectories = false,
   if (boundaryCwd !== undefined && !isPathContained(resolved, boundaryCwd)) return null;
   const parentDir = path.dirname(resolved);
   const inParent = matchInParent(parentDir, filename, allowDirectories, cache);
-  if (inParent !== null) return validateNeighborCandidate(inParent, boundaryCwd);
+  if (inParent !== null) return validateNeighborCandidate(inParent, boundaryCwd, cache);
   const grandparentDir = path.dirname(parentDir);
   const parentIsRoot = isBoundaryRoot(parentDir, cache, boundaryCwd);
   const inGrandOrSub = matchInGrandparent(parentIsRoot, grandparentDir, filename, allowDirectories, cache)
     ?? matchInParentSubdirs(parentDir, filename, allowDirectories, cache)
     ?? matchMissingParent(parentIsRoot, parentDir, grandparentDir, filename, allowDirectories, cache);
-  if (inGrandOrSub !== null) return validateNeighborCandidate(inGrandOrSub, boundaryCwd);
+  if (inGrandOrSub !== null) return validateNeighborCandidate(inGrandOrSub, boundaryCwd, cache);
   const greatGrandparentDir = path.dirname(grandparentDir);
   const grandparentIsRoot = parentIsRoot || isBoundaryRoot(grandparentDir, cache, boundaryCwd);
   const found = (isTempRoot(greatGrandparentDir) ? null : matchGreatGrandparent(parentIsRoot, grandparentIsRoot, grandparentDir, greatGrandparentDir, resolved, filename, allowDirectories, cache))
     ?? matchShallowScan(parentDir, grandparentDir, parentIsRoot, grandparentIsRoot, filename, allowDirectories, cache, boundaryCwd);
-  return validateNeighborCandidate(found, boundaryCwd);
+  return validateNeighborCandidate(found, boundaryCwd, cache);
 }

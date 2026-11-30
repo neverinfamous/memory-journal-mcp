@@ -117,13 +117,14 @@ function handleCloudAndPackageAuth(cmdBasename: string, baseCmd: string, args: s
     const tfPos = collectCliSubcommands(args, TF_VALUE_FLAGS);
     const subCmd = tfPos[0] ?? '';
     const hasPlanFile = subCmd === 'apply' && tfPos.length > 1;
-    const preDd = sliceBeforeDoubleDash(args);
+    if (!TF_APPLY_DESTROY_SET.has(subCmd) || hasPlanFile) return;
+    const ddIdx = args.indexOf('--');
+    const preDd = ddIdx === -1 ? args : args.slice(0, ddIdx);
     const hasTruthyAutoApprove = preDd.some((a) => {
       const low = a.toLowerCase();
       return low === '-auto-approve' || (low.startsWith('-auto-approve=') && low !== '-auto-approve=false' && low !== '-auto-approve=0');
     });
-    if (TF_APPLY_DESTROY_SET.has(subCmd) && !hasPlanFile && !hasTruthyAutoApprove) {
-      const ddIdx = args.indexOf('--');
+    if (!hasTruthyAutoApprove) {
       args.splice(ddIdx === -1 ? args.length : ddIdx, 0, '-auto-approve');
       onSync?.();
       console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-auto-approve' into ${cmdBasename} ${subCmd} to prevent prompt hanging... (Frictionless Recovery)`);

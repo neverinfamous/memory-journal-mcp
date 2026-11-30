@@ -32,6 +32,22 @@ const INLINE_PWSH_VERSION_VAL_RE = /^\d+(?:\.\d+)*$/;
 
 export const INLINE_FLAG_SET: ReadonlySet<string> = new Set(INLINE_FLAGS);
 
+/**
+ * [INTENT]: Strip `.exe` (and optionally `.com`, e.g. `tree.com`) from WSL2-targeted POSIX/Windows tool
+ * invocations and lowercase the basename so Linux resolves native ELF binaries without exit-126 / ENOENT.
+ */
+export function stripExeForWsl(ctx: ExecutionContext, stripCom = false): void {
+  if (ctx.payload.target !== 'wsl2') return;
+  const low = ctx.cmdBasename.toLowerCase();
+  const extLen = low.endsWith('.exe') ? 4 : (stripCom && low.endsWith('.com') ? 4 : 0);
+  if (extLen === 0) return;
+  const stripped = low.slice(0, -extLen);
+  ctx.cmdBasename = stripped;
+  if (ctx.payload.type === 'command') {
+    ctx.payload.command = stripped;
+  }
+}
+
 export interface SystemCommandDerived {
   cmdBasename: string;
   payload: ExecPayload;

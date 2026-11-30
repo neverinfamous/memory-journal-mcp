@@ -29,13 +29,13 @@ function replaceSecretMatch(
   return quote !== undefined ? `${prefix}${quote}[REDACTED]${quote}` : `${prefix}[REDACTED]`;
 }
 
-/**
- * [INTENT]: Scrub URL credentials, auth headers, and secret key-value fields before writing logs/telemetry.
- */
 const AUTH_SCHEME_FAST_RE = /\b(?:Bearer|Basic|Token|ApiKey|Digest|OAuth|Negotiate|AWS4-HMAC-SHA256)\s/i;
 const COOKIE_FAST_RE = /cookie/i;
 const SECRET_WORD_FAST_RE = /token|secret|pass(?:w|phrase)|credential|key|auth|cookie|x-api/i;
 
+/**
+ * [INTENT]: Scrub URL credentials, auth headers, and secret key-value fields before writing logs/telemetry.
+ */
 export function redactTelemetryText(value: string): string {
   const bounded = value.length > MAX_LOGGED_STRING * 4 ? value.slice(0, MAX_LOGGED_STRING * 4) : value;
   if (bounded.length < 5) return truncateForLog(bounded);
@@ -64,10 +64,6 @@ export function redactTelemetryText(value: string): string {
   return truncateForLog(redacted);
 }
 
-/**
- * [INTENT]: Redacted, size-bounded, cycle-safe deep copy of an arbitrary payload for issue logs.
- * [INVARIANT]: Never writes values of secret-like keys (env tokens, API keys), functions, or secret strings to disk.
- */
 const MAX_REDACT_ITEMS = 200;
 const MAX_REDACT_NODES = 2000;
 
@@ -95,6 +91,10 @@ function redactArrayForLog(
   return outArr;
 }
 
+/**
+ * [INTENT]: Redacted, size-bounded, cycle-safe deep copy of an arbitrary payload for issue logs.
+ * [INVARIANT]: Never writes values of secret-like keys (env tokens, API keys), functions, or secret strings to disk.
+ */
 export function redactPayloadForLog(
   value: unknown,
   depth = 0,

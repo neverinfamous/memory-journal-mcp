@@ -219,6 +219,7 @@ export function hasUnsafeNodeOptions(val: string, allowedExactToken?: string): b
     if (allowedExactToken !== undefined && tok === allowedExactToken) continue;
     if (isUnsafeNodeOptionToken(tok)) return true;
   }
+  if (!val.includes('"') && !val.includes('\\')) return false;
   const rawWhitespaceTokens = val.trim().split(/\s+/);
   for (const rawTok of rawWhitespaceTokens) {
     if (rawTok.length === 0) continue;
@@ -252,8 +253,7 @@ export function buildEnvironmentWithIndex(
   for (const key in process.env) {
     if (!Object.hasOwn(process.env, key)) continue;
     const value = process.env[key];
-    // 🛠️ AUTONOMOUS HEALING: Strip the AntiGravity dummy token from the host environment
-    // so that native tools like `git` and `gh` fall back to the user's keychain instead of failing.
+    // [INTENT]: Strip the host dummy GITHUB_TOKEN so native `git` and `gh` fall back to the user's keychain.
     const upper = key.toUpperCase();
     if (upper === 'GITHUB_TOKEN' && value === 'github_pat_antigravitydummytoken') {
       continue;

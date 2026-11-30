@@ -102,17 +102,29 @@ const QUOTED_FLAG_HEAD_CMDS: ReadonlySet<string> = new Set([
   'lua', 'r', 'scala', 'clojure', 'sbcl', 'kdb', 'q', 'erl', 'ghci', 'iex', 'irssi', 'pry', 'tinker', 'hugs', 'openssl',
 ]);
 
-const SAFE_GLUED_TRAILING_CHAR_RE = /^[A-Za-z0-9_:=./+-]$/;
+export function isQuotedFlagHeadCmd(segHeadBase: string): boolean {
+  return QUOTED_FLAG_HEAD_CMDS.has(segHeadBase);
+}
+
+function isSafeGluedTrailingCode(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || (code >= 48 && code <= 57)
+    || code === 95 || code === 58 || code === 61 || code === 46 || code === 47 || code === 43 || code === 45;
+}
 
 export function readTrailingShellWord(body: string, start: number): string {
-  let out = '';
-  for (let i = start; i < body.length; i++) {
-    const ch = body.charAt(i);
-    if (ch === "'" || ch === '"') continue;
-    if (!SAFE_GLUED_TRAILING_CHAR_RE.test(ch)) break;
-    out += ch;
+  let out: string | null = null;
+  let segStart = start;
+  let i = start;
+  for (; i < body.length; i++) {
+    const code = body.charCodeAt(i);
+    if (code === 39 || code === 34) {
+      out = (out ?? '') + body.slice(segStart, i);
+      segStart = i + 1;
+      continue;
+    }
+    if (!isSafeGluedTrailingCode(code)) break;
   }
-  return out;
+  return out === null ? body.slice(segStart, i) : out + body.slice(segStart, i);
 }
 
 export function shouldUnwrapQuotedFlagOrSubcmd(segActive: boolean, segHeadBase: string, rawInner: string, gluedPrev = '', gluedNext = ''): boolean {

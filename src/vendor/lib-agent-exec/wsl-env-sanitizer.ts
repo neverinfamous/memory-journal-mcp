@@ -5,6 +5,8 @@ const WSL_UUID_NAME_PREFIX = 'AGENT_EXEC_WSL_UUID=';
 const ENV_SPLIT_ESCAPE_MAP: Readonly<Record<string, string>> = { _: ' ', n: '\n', r: '\r', t: '\t', f: '\f', v: '\v' };
 
 export function isWslEnvCommand(tok: string): boolean {
+  if (tok === 'env') return true;
+  if (tok.length < 3 || !/env/i.test(tok)) return false;
   const norm = path.posix.normalize(tok.replace(/\\/g, '/').toLowerCase());
   return path.posix.basename(norm) === 'env';
 }

@@ -37,13 +37,13 @@ export function collectGitPathspecs(afterArgs: readonly string[]): Array<{ offse
   return specs;
 }
 
-/**
- * [INTENT]: Query git's index in one batched call to detect deleted files that are already staged as `D`.
- */
 const STAGED_DEL_GLOB_META_RE = /[*?[\]]/;
 const STAGED_DEL_QUOTES_RE = /^['"]|['"]$/g;
 const STAGED_DEL_BSLASH_RE = /\\/g;
 
+/**
+ * [INTENT]: Query git's index in one batched call to detect deleted files that are already staged as `D`.
+ */
 export function findAlreadyStagedGitDeletions(
   gitCwd: string,
   rawPathspecs: readonly string[],

@@ -174,13 +174,15 @@ function unquotedContainsOperator(arg: string, isShell: boolean, isPkgMgr: boole
 }
 
 function operatorIsUnsafe(strippedAngle: string, op: string, isShell: boolean, isPkgMgr: boolean): boolean {
+  if (!strippedAngle.includes(op)) return false;
   let checkStr = strippedAngle;
   if (op === '>') {
     checkStr = checkStr.replace(/=>/g, '').replace(/->/g, '');
+    if (!checkStr.includes(op)) return false;
   } else if (op === '<') {
     checkStr = checkStr.replace(/<-/g, '');
+    if (!checkStr.includes(op)) return false;
   }
-  if (!checkStr.includes(op)) return false;
   const hasSpacesAround = checkStr.includes(` ${op} `) || checkStr.startsWith(`${op} `) || checkStr.endsWith(` ${op}`);
   if (checkStr.trim() === op) return true;
   if (isShell) return true;

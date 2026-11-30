@@ -233,13 +233,13 @@ export function hasJqFromFileFlag(args: readonly string[]): boolean {
   return false;
 }
 
+const INLINE_WIN_EXT_RE = /\.(?:exe|cmd|bat)$/i;
+const INLINE_CMD_ALL_EXT_RE = /\.(?:exe|cmd|bat|com|ps1)$/i;
+
 /**
  * [INTENT]: Exclude inline code bodies (`-e "..."`, `--eval=...`) and rewritten temp script paths from
  * quality-gate/test keyword regexes so JS/TS eval snippets mentioning "test"/"check" never trigger 240s timeouts or stall bypasses.
  */
-const INLINE_WIN_EXT_RE = /\.(?:exe|cmd|bat)$/i;
-const INLINE_CMD_ALL_EXT_RE = /\.(?:exe|cmd|bat|com|ps1)$/i;
-
 export function stripInlineCodeArgs(cmdBasename: string, args: readonly string[]): readonly string[] {
   const base = cmdBasename.replace(INLINE_CMD_ALL_EXT_RE, '').toLowerCase();
   let activeInterp: 'js' | 'py' | null = JS_INTERPRETERS.has(base) ? 'js' : (PY_INTERPRETERS.has(base) ? 'py' : null);

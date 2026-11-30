@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findEcosystemScript } from '../utils.js';
-import { rewriteGitStatus } from './git-status-rewrite.js';
+import { parseRewritableGitStatus, rewriteGitStatus } from './git-status-rewrite.js';
 import type { ExecutionContext } from './types.js';
 
 const HISTORY_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -418,9 +418,17 @@ export function rewriteGitInspection(
   if (cmd === 'diff' && args.includes('--no-index')) return;
   const subcmdIdx = preSubcmdIdx !== undefined && preSubcmdIdx !== -1 ? preSubcmdIdx : findGitSubcommandIndex(args, cmd);
   if (hasCustomGitTreeFlags(args, subcmdIdx)) return;
+  const cwd = ctx.payload.cwd || ctx.cwd || process.cwd();
+  if (cmd === 'status') {
+    if (ctx.payload.target === 'wsl2') return;
+    const parsedStatus = parseRewritableGitStatus(args, subcmdIdx);
+    if (!parsedStatus.rewritable) return;
+    const scriptCandidate = resolveHistoryScript(targetCwd, rawCwd, cwd);
+    if (scriptCandidate !== null) rewriteGitStatus(ctx, args, subcmdIdx, scriptCandidate, targetCwd, explicitCwd, cwdDiffers, syncGitCommandPayload, parsedStatus);
+    return;
+  }
   const ddIdx = findGitDoubleDashIndex(args, subcmdIdx === -1 ? 0 : subcmdIdx + 1);
   if (ctx.payload.target === 'wsl2' && ((cmd !== 'diff' && cmd !== 'show') || ddIdx !== -1)) return;
-  const cwd = ctx.payload.cwd || ctx.cwd || process.cwd();
   let probeCwdChecked = false;
   let probeCwdVal: string | undefined;
   const getProbeCwd = (): string | undefined => {
@@ -470,10 +478,6 @@ export function rewriteGitInspection(
   if (leaveNative) { injectDiffPathSeparator(ctx, cmd, knownPath, subcmdIdx, prewarmKnownPaths); return; }
   const scriptCandidate = resolveHistoryScript(targetCwd, rawCwd, cwd);
   if (scriptCandidate === null) { injectDiffPathSeparator(ctx, cmd, knownPath, subcmdIdx, prewarmKnownPaths); return; }
-  if (cmd === 'status') {
-    rewriteGitStatus(ctx, args, subcmdIdx, scriptCandidate, targetCwd, explicitCwd, cwdDiffers, syncGitCommandPayload);
-    return;
-  }
   if (process.platform === 'win32') ctx.payload.target = 'windows';
   seedHistoryArgs(ctx, cmd, scriptCandidate, targetCwd, explicitCwd);
   const startIdx = subcmdIdx !== -1 ? subcmdIdx + 1 : 0;

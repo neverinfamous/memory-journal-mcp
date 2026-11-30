@@ -14,6 +14,7 @@ function hasKey<K extends string>(obj: object, key: K): obj is object & Record<K
 }
 
 const INTEGRATION_CONTEXT_RE = /\{\{integrationContext(?:\.([a-zA-Z0-9_.]+))?\}\}/g;
+const INTEGRATION_CONTEXT_BOUNDED_RE = new RegExp(INTEGRATION_CONTEXT_RE.source, 'g');
 
 function resolveIntegrationPlaceholder(match: string, pathStr: string | undefined, payload: ExecPayload, getContextStr: () => string): string {
   if (!pathStr) return getContextStr();
@@ -50,7 +51,8 @@ export function replaceIntegrationContext(str: string, payload: ExecPayload, max
     return str.replace(INTEGRATION_CONTEXT_RE, (match: string, pathStr: string | undefined) =>
       resolveIntegrationPlaceholder(match, pathStr, payload, getContextStr));
   }
-  const re = new RegExp(INTEGRATION_CONTEXT_RE.source, 'g');
+  INTEGRATION_CONTEXT_BOUNDED_RE.lastIndex = 0;
+  const re = INTEGRATION_CONTEXT_BOUNDED_RE;
   const parts: string[] = [];
   let lastIndex = 0;
   let totalLen = 0;

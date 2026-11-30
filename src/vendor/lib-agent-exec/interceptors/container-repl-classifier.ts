@@ -45,7 +45,7 @@ const MONGO_URI_PREFIX_RE = /^mongodb(?:\+srv)?:\/\//i;
 const JS_MODULE_EXT_RE = /\.(?:[cm]?js)$/i;
 
 const JS_RUNTIME_VALUE_FLAGS = new Set([...NODE_VALUE_FLAGS, '-e', '--eval', '-p', '--print']);
-const JS_SHORT_VALUE_CHARS: ReadonlySet<string> = new Set(['e', 'p', 'r', 'c', 'C', 'L']);
+const JS_SHORT_VALUE_CHARS: ReadonlySet<string> = new Set(['e', 'p', 'r', 'C', 'L']);
 const PYTHON_VALUE_FLAGS = new Set(['-W', '-X', '--check-hash-based-pycs']);
 const RUBY_VALUE_FLAGS = new Set(['-r', '-I', '-C', '-E', '-K', '-F', '-0', '--encoding']);
 const PERL_VALUE_FLAGS = new Set(['-I', '-M', '-m', '-C', '-x', '-0']);
@@ -225,13 +225,14 @@ function scanPythonPreScriptFlags(args: readonly string[]): { hasInteractive: bo
   return { hasInteractive, hasPdb: false, hasExecOrScript: hasVersionOrHelp };
 }
 
-function hasJsShortInteractiveFlag(arg: string): boolean {
+function hasJsShortInteractiveFlag(arg: string, baseCmd: string): boolean {
   if (arg.startsWith('--') || !arg.startsWith('-') || arg.length < 2) return false;
+  const isBunOrDeno = baseCmd === 'bun' || baseCmd === 'deno';
   for (let j = 1; j < arg.length; j++) {
     const ch = arg[j] ?? '';
     if (ch === 'i') return true;
     // Stop scanning short-flag clusters once a value-taking flag or '=' begins its payload.
-    if (ch === '=' || JS_SHORT_VALUE_CHARS.has(ch)) return false;
+    if (ch === '=' || JS_SHORT_VALUE_CHARS.has(ch) || (isBunOrDeno && ch === 'c')) return false;
   }
   return false;
 }
@@ -279,7 +280,7 @@ function isContainerJsRuntimeNonInteractive(baseCmd: string, containerCmdArgs: r
       || normFlag === '--inspect' || normFlag === '--inspect-brk'
       || normFlag === '--inspect-wait' || normFlag === '--inspect-port'
       || normFlag === '-i' || normFlag === '--interactive'
-      || hasJsShortInteractiveFlag(a)
+      || hasJsShortInteractiveFlag(a, baseCmd)
     ) {
       return false;
     }

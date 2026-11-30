@@ -5,6 +5,7 @@ import { convertToWindowsPath, convertToWslPath } from '../command-utils.js';
 import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import { emitInterceptBanner } from '../utils.js';
 import { handleFindInterception } from './search-interceptor.js';
+import { stripExeForWsl } from './system-command-context.js';
 import type { ExecutionContext } from './types.js';
 
 const WRAPPER_SHELL_SET: ReadonlySet<string> = new Set(['sh', 'bash', 'pwsh', 'powershell', 'cmd']);
@@ -181,9 +182,12 @@ function splitPatternPath(patternArg: string): { targetPath: string; pattern: st
 }
 
 function renameDirToLs(ctx: ExecutionContext, isWindowsListCmd: boolean): void {
-  if (!isWindowsListCmd) return;
-  ctx.cmdBasename = 'ls';
-  if (ctx.payload.type === 'command') ctx.payload.command = 'ls';
+  if (isWindowsListCmd) {
+    ctx.cmdBasename = 'ls';
+    if (ctx.payload.type === 'command') ctx.payload.command = 'ls';
+    return;
+  }
+  stripExeForWsl(ctx, true);
 }
 
 function cleanWindowsListArgs(args: string[], isWindowsListCmd: boolean): string[] {

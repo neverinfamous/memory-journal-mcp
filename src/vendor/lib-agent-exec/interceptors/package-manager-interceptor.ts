@@ -4,7 +4,7 @@ import { convertToWindowsPath } from '../command-utils.js';
 import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
 import { type ExecutionContext } from './types.js';
 import { resolvePackageProjectDir, rewriteJsPackageManager, stripScopedInteractiveFlags } from './package-manager-js-rewrites.js';
-import { applyPackageManagerTimeouts } from './package-manager-timeouts.js';
+import { applyPackageManagerTimeouts, isDlxPackageResolution } from './package-manager-timeouts.js';
 import {
   healMissingAgentScriptArgs,
   rewriteToolBinary,
@@ -278,7 +278,10 @@ function handleCoreJsPm(
   }
 
   const subCmdLower = subCmd !== undefined ? subCmd.toLowerCase() : (isYarn ? 'install' : '');
-  const isPackageResolution = PM_PKG_RESOLUTION_SET.has(subCmdLower);
+  const isDlxPmResolution = (subCmdLower === 'dlx' || subCmdLower === 'x')
+    && firstPosIdx !== -1
+    && isDlxPackageResolution(args, firstPosIdx + 1, PM_HELP_VALUE_FLAGS, CORE_PM_VALUE_FLAGS, PM_PKG_RESOLUTION_SET);
+  const isPackageResolution = PM_PKG_RESOLUTION_SET.has(subCmdLower) || isDlxPmResolution;
   const targetScript = (subCmd === 'run' || subCmd === 'exec') ? nonFlagArgs[1] : subCmd;
   applyPackageManagerTimeouts(ctx, cmdBasename, args, isPackageResolution, targetScript, subCmd, hostEffectiveDir);
 }
@@ -384,7 +387,8 @@ function handleRunnerPm(ctx: ExecutionContext, cmdBasename: string, args: string
   }
   ctx.envOverrides['CI'] = '1';
   if (runnerTarget !== undefined && TEST_RUNNER_ARG_RE.test(runnerTarget)) splitJoinedTestTargetArgs(ctx, args);
-  applyPackageManagerTimeouts(ctx, cmdBasename, args, false, undefined, 'exec', preResolvedHostDir);
+  const isRunnerPmResolution = isDlxPackageResolution(args, 0, PM_HELP_VALUE_FLAGS, CORE_PM_VALUE_FLAGS, PM_PKG_RESOLUTION_SET);
+  applyPackageManagerTimeouts(ctx, cmdBasename, args, isRunnerPmResolution, undefined, 'exec', preResolvedHostDir);
   if (cmdBasename.startsWith('npx')) {
     const scanLimit = firstNonFlagIdx !== -1 ? firstNonFlagIdx : ((() => { const dd = args.indexOf('--'); return dd === -1 ? args.length : dd; })());
     let hasYes = false;

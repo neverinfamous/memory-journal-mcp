@@ -108,13 +108,24 @@ function resolveBundledOrEnvScript(scriptName: string): string | null {
   return null;
 }
 
-function isBoundaryStopDir(dir: string): boolean {
-  const resolved = path.resolve(dir);
+let cachedBoundaryRoots: { tmpRoot: string; homeRoot: string; realTmp: string; realHome: string } | null = null;
+
+function getBoundaryRoots(): { tmpRoot: string; homeRoot: string; realTmp: string; realHome: string } {
   const tmpRoot = path.resolve(os.tmpdir());
   const homeRoot = path.resolve(os.homedir());
-  const realDir = tryRealpathNative(resolved) ?? resolved;
+  if (cachedBoundaryRoots !== null && cachedBoundaryRoots.tmpRoot === tmpRoot && cachedBoundaryRoots.homeRoot === homeRoot) {
+    return cachedBoundaryRoots;
+  }
   const realTmp = tryRealpathNative(tmpRoot) ?? tmpRoot;
   const realHome = tryRealpathNative(homeRoot) ?? homeRoot;
+  cachedBoundaryRoots = { tmpRoot, homeRoot, realTmp, realHome };
+  return cachedBoundaryRoots;
+}
+
+function isBoundaryStopDir(dir: string, preResolvedRealDir?: string): boolean {
+  const resolved = path.resolve(dir);
+  const { tmpRoot, homeRoot, realTmp, realHome } = getBoundaryRoots();
+  const realDir = preResolvedRealDir ?? tryRealpathNative(resolved) ?? resolved;
   if (process.platform === 'win32') {
     const low = resolved.toLowerCase();
     const realLow = realDir.toLowerCase();
@@ -128,13 +139,13 @@ function findAncestorAgentScript(projectDir: string, scriptName: string): string
   if (fs.lstatSync(path.join(projectDir, '.git'), { throwIfNoEntry: false }) !== undefined) return null;
   let ancestorDir = path.dirname(path.resolve(projectDir));
   for (let depth = 0; depth < 12; depth++) {
-    if (isBoundaryStopDir(ancestorDir)) break;
+    const realAncestor = tryRealpathNative(ancestorDir);
+    if (isBoundaryStopDir(ancestorDir, realAncestor ?? undefined)) break;
     const parent = path.dirname(ancestorDir);
     if (parent === ancestorDir) break;
     const scriptsDir = path.join(ancestorDir, 'scripts');
     const candidate = path.join(scriptsDir, scriptName);
     if (isNonSymlinkDir(scriptsDir) && isRegularNonSymlinkFile(candidate)) {
-      const realAncestor = tryRealpathNative(ancestorDir);
       if (realAncestor !== null && isContainedInRealRoot(candidate, realAncestor)) return candidate;
     }
     if (fs.lstatSync(path.join(ancestorDir, '.git'), { throwIfNoEntry: false }) !== undefined) break;

@@ -16,6 +16,13 @@ import type { ExecPayload } from './schema.js';
 export const customInterceptors: Array<(ctx: ExecutionContext) => void> = [];
 
 const SHELL_RUNNER_SET = new Set(['pwsh', 'powershell', 'sh', 'bash', 'cmd', 'wsl']);
+const WRAPPER_OR_PM_CHAIN_SET: ReadonlySet<string> = new Set([
+  'sudo', 'sudo.exe', 'env', 'env.exe', 'timeout', 'timeout.exe', 'doas', 'nohup', 'stdbuf',
+  'time', 'exec', 'wsl', 'wsl.exe', 'nice', 'nice.exe', 'ionice', 'ionice.exe', 'setsid', 'chrt', 'taskset',
+  'npx', 'npx.exe', 'npx.cmd', 'pnpx', 'pnpx.exe', 'pnpx.cmd', 'bunx', 'bunx.exe', 'bunx.cmd',
+  'pnpm', 'pnpm.exe', 'pnpm.cmd', 'npm', 'npm.exe', 'npm.cmd', 'yarn', 'yarn.exe', 'yarn.cmd',
+  'bun', 'bun.exe', 'bun.cmd',
+]);
 export const CMD_EXT_STRIP_RE = /\.(exe|cmd|bat|com|ps1)$/i;
 const OUTER_DIR_FLAG_RE = /(?:^|[\s=])-(?:[a-zA-Z0-9]*[CDR]|-(?:dir|cwd|prefix|chdir|chroot|[cC][dD])(?:=|\s|$))/;
 const INLINE_ENV_S_FLAG_RE = /^-[i0v]*S$/;
@@ -32,7 +39,10 @@ function dispatchSingleCommandInterceptors(ctx: ExecutionContext, runSystem: boo
 
 function runWrappedInnerInterceptors(ctx: ExecutionContext): void {
   if (ctx.payload.type !== 'command') return;
-  const origBase = ctx.cmdBasename.replace(/^.*[/\\]/, '').toLowerCase();
+  const origBase = (ctx.cmdBasename.includes('/') || ctx.cmdBasename.includes('\\')
+    ? ctx.cmdBasename.replace(/^.*[/\\]/, '')
+    : ctx.cmdBasename).toLowerCase();
+  if (!WRAPPER_OR_PM_CHAIN_SET.has(origBase)) return;
   const unwrapped = unwrapShellWrapperChain(origBase, ctx.args, pmExecRewrittenToBunPayloads.has(ctx.payload) ? true : 'exec-only');
   if (unwrapped.cmdBasename === origBase || unwrapped.cmdBasename.length === 0) return;
   const innerOffset = ctx.args.length - unwrapped.args.length;
@@ -65,7 +75,9 @@ function runWrappedInnerInterceptors(ctx: ExecutionContext): void {
     ctx.payload.args = ctx.args;
   }
   if (!cmdChanged || canReplaceCmd || !innerMatchesSlice) {
-    Object.assign(ctx.envOverrides, shadowCtx.envOverrides);
+    for (const [k, v] of Object.entries(shadowCtx.envOverrides)) {
+      if (ctx.envOverrides[k] !== v) ctx.envOverrides[k] = v;
+    }
     if (!isWslWrapper && shadowPayload.target === 'wsl2') ctx.payload.target = 'wsl2';
     if (innerMatchesSlice && !hasOuterDirFlag && cwdChanged && shadowPayload.cwd !== undefined && (!isWslWrapper || ctx.payload.target === 'wsl2')) ctx.payload.cwd = shadowPayload.cwd;
     if (shadowPayload.timeoutMs !== undefined && ctx.payload.timeoutMs !== 0 && (ctx.payload.timeoutMs === undefined || shadowPayload.timeoutMs > ctx.payload.timeoutMs)) ctx.payload.timeoutMs = shadowPayload.timeoutMs;

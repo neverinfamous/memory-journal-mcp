@@ -312,7 +312,9 @@ function finalizeBuiltCommand(params: FinalizedCommandParams): {
     CMD_RUNNERS.has(cmdBasename) && isNestedAgentExecArgs(cmdBasename, args, cwd);
   runCommandInterceptors(ctx, callerBypassedInterceptors, isNestedAgentExec, initialInterceptedBase);
 
-  if (ctx.cmdBasename && ctx.cmdBasename !== cmdBasename) cmd = ctx.cmdBasename;
+  if (ctx.cmdBasename && ctx.cmdBasename !== cmdBasename && path.basename(cmd).toLowerCase() !== ctx.cmdBasename.toLowerCase()) {
+    cmd = ctx.cmdBasename;
+  }
   let finalCmdBaseLower = cmd === preInterceptorCmd ? cmdBasename : undefined;
   if (cmd !== preInterceptorCmd || payload.target !== preInterceptorTarget) {
     assertSafePayloadCwd(payload, exitWithError);
@@ -411,14 +413,22 @@ export function buildCommand(
   const evalInterpreterDefaulted = payload.type === 'eval' && (payload.interpreter === undefined || payload.interpreter.trim().length === 0);
   let initialInterceptedBase = '';
   if (!callerBypassedInterceptors) {
-    const initialCtx: ExecutionContext = { cmdBasename: cmdBaseLower, args: payload.args !== undefined ? [...payload.args] : [], envOverrides, payload, cwd };
+    const ctxArgs = payload.type === 'command' ? (payload.args ?? []) : (payload.args !== undefined ? [...payload.args] : []);
+    const initialCtx: ExecutionContext = { cmdBasename: cmdBaseLower, args: ctxArgs, envOverrides, payload, cwd };
+    const preBase = cmdBaseLower.replace(CMD_EXT_STRIP_RE, '');
     systemInterceptor(initialCtx);
-    initialInterceptedBase = cmdBaseLower.replace(CMD_EXT_STRIP_RE, '');
+    initialInterceptedBase = preBase;
     if (payload.type === 'command') {
       payload.args = initialCtx.args;
       if (initialCtx.cmdBasename.length > 0 && initialCtx.cmdBasename !== cmdBaseLower) {
-        payload.command = initialCtx.cmdBasename;
+        if (path.basename(payload.command).toLowerCase() !== initialCtx.cmdBasename.toLowerCase()) {
+          payload.command = initialCtx.cmdBasename;
+        }
         cmdBaseLower = path.basename(payload.command).toLowerCase();
+        // [INTENT]: `systemInterceptor` already executed the full inner pipeline when unwrapping `wsl -e`.
+        if (preBase === 'wsl' && cmdBaseLower !== preBase) {
+          initialInterceptedBase = cmdBaseLower.replace(CMD_EXT_STRIP_RE, '');
+        }
       }
     }
   }

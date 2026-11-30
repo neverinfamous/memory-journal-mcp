@@ -9,7 +9,7 @@ import {
 } from './arg-quote-stripper.js';
 import { hasBalancedWrappingQuotes } from './regex-healer.js';
 import { BUILT_INS } from './utils.js';
-import { sanitizeInnerWslEnvArgs } from './process-manager.js';
+import { isWslEnvCommand, sanitizeInnerWslEnvArgs } from './wsl-env-sanitizer.js';
 import {
   FLAGS_WITH_ARG_SET_BY_TOOL,
   convertToWslPath,
@@ -425,9 +425,13 @@ export function wrapFinalWslCommand(
   const envStartIdx = finalArgs.length;
   appendWslEnvArgs(finalArgs, payload.env, envOverrides);
   const uuidPair = finalArgs[envStartIdx];
-  const [effCmd = wslCmd, ...effArgs] = (uuidPair !== undefined && !wslCmd.includes('='))
-    ? sanitizeInnerWslEnvArgs([wslCmd, ...wslArgs], uuidPair)
-    : [wslCmd, ...wslArgs];
+  let effCmd = wslCmd;
+  let effArgs = wslArgs;
+  if (uuidPair !== undefined && !wslCmd.includes('=') && isWslEnvCommand(wslCmd)) {
+    const sanitized = sanitizeInnerWslEnvArgs([wslCmd, ...wslArgs], uuidPair);
+    effCmd = sanitized[0] ?? wslCmd;
+    effArgs = sanitized.slice(1);
+  }
   const innerArgs = isTildeScript ? wrapTildeScriptArgs(effCmd, effArgs, payload, tempScriptPath) : null;
   if (innerArgs !== null) finalArgs.push(...innerArgs);
   else if (effCmd.includes('=')) finalArgs.push('sh', '-c', 'exec "$@"', '_', effCmd, ...effArgs);

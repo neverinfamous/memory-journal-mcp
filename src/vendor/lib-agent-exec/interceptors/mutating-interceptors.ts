@@ -41,10 +41,6 @@ const MUTATING_MNT_PREFIX_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
 const RM_SHORT_INTERACTIVE_CLUSTER_RE = /^-[a-zA-Z]*[iI][a-zA-Z]*$/;
 const RM_STRIP_I_RE = /[iI]/g;
 
-/**
- * [INTENT]: Resolve effective git working directory (honoring top-level `-C <dir>`) and locate the git subcommand
- * before `gitInterceptor` strips `-C`, preventing false matches on arguments like `git remote add`.
- */
 function isPosixOrTildePath(p: string): boolean {
   return p.startsWith('/') || p === '~' || p.startsWith('~/');
 }
@@ -66,6 +62,10 @@ function resolveMutatingGitDir(next: string, currentCwd: string): string {
   return path.isAbsolute(normalized) ? normalized : path.resolve(currentCwd, normalized);
 }
 
+/**
+ * [INTENT]: Resolve effective git working directory (honoring top-level `-C <dir>`) before `gitInterceptor`
+ * strips `-C`, paired with `findMutatingGitSubcommand` to avoid false matches like `git remote add`.
+ */
 function parseGitCwd(ctx: ExecutionContext, subcmdIndex: number): string {
   const rawPayloadCwd = ctx.payload.cwd;
   const convertedPayloadCwd = rawPayloadCwd !== undefined && rawPayloadCwd.length > 0 && MUTATING_MNT_PREFIX_RE.test(rawPayloadCwd) && process.platform === 'win32'

@@ -9,9 +9,12 @@ Universal CLI command wrapper and PowerShell proxy executor supporting synchrono
 
 ## Command Modes & Flags
 
-- `--payload <file>` or positional `<payload.json>`: Execute a validated `ExecPayload` JSON file (`type: "command" | "script" | "eval"`, optional `cwd`, `target: "windows" | "wsl2"`, `timeoutMs`, `stallTimeoutMs`, `stdoutFile`, `stderrFile`, `stdin`, `keepPayload`, `bypassInterceptors`, webhook flags).
-- `wsl2 <subcommand> [...]`: Direct WSL2 execution payloads use `"target": "wsl2"`. Inline script evaluation inside WSL2 passes through path-translation and inline-script healers.
-- `-h` / `--help`: Display CLI help and usage notes.
+- `-p, --payload <json|file>`, `--payloadPath <path>`, or positional `<payload.json>`: Execute a validated `ExecPayload` JSON string or file (`type: "command" | "script" | "eval"`, optional `cwd`, `target: "windows" | "wsl2"`, `timeoutMs`, `stallTimeoutMs`, `stdoutFile`, `stderrFile`, `stdin`, `keepPayload`, `bypassInterceptors`, webhook flags).
+- `--base64 <b64>`: Execute a base64-encoded UTF-8 `ExecPayload` JSON string.
+- `-t, --target <wsl2|win>`: Override the execution target runtime (`windows` or `wsl2`); inline script evaluation inside WSL2 passes through path-translation and inline-script healers.
+- `--cwd <dir>` / `--timeout, --timeoutMs <ms>`: Override payload working directory or execution timeout in milliseconds.
+- `--plugin <path>` / `--interceptors <path>`: Load workspace or custom interceptor plugin modules.
+- `-v, -V, --version` / `-h, --help` / `--json`: Display CLI version or structured/plain usage manual.
 
 ## Environment Overrides
 

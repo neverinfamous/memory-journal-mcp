@@ -24,18 +24,14 @@ function hasNativeOnlyStatusFlag(arg: string): boolean {
   return false;
 }
 
-export function rewriteGitStatus(
-  ctx: ExecutionContext,
-  args: readonly string[],
-  subcmdIdx: number,
-  scriptToInvoke: string,
-  targetCwd: string,
-  explicitCwd: string | undefined,
-  cwdDiffers: (targetCwd: string, explicitCwd: string | undefined) => boolean,
-  syncGitCommandPayload: (ctx: ExecutionContext) => void,
-): boolean {
+export interface ParsedGitStatusRewrite {
+  rewritable: boolean;
+  pathspec: string | undefined;
+}
+
+export function parseRewritableGitStatus(args: readonly string[], subcmdIdx: number): ParsedGitStatusRewrite {
   const startIdx = subcmdIdx !== -1 ? subcmdIdx + 1 : 0;
-  const pathspecs: string[] = [];
+  let pathspec: string | undefined;
   let afterDoubleDash = false;
   for (let i = startIdx; i < args.length; i++) {
     const arg = args[i];
@@ -45,17 +41,33 @@ export function rewriteGitStatus(
       continue;
     }
     if (!afterDoubleDash && arg.startsWith('-')) {
-      if (hasNativeOnlyStatusFlag(arg)) return false;
+      if (hasNativeOnlyStatusFlag(arg)) return { rewritable: false, pathspec: undefined };
       continue;
     }
-    pathspecs.push(arg);
+    if (pathspec !== undefined) return { rewritable: false, pathspec: undefined };
+    pathspec = arg;
   }
-  if (pathspecs.length > 1) return false;
+  return { rewritable: true, pathspec };
+}
+
+export function rewriteGitStatus(
+  ctx: ExecutionContext,
+  args: readonly string[],
+  subcmdIdx: number,
+  scriptToInvoke: string,
+  targetCwd: string,
+  explicitCwd: string | undefined,
+  cwdDiffers: (targetCwd: string, explicitCwd: string | undefined) => boolean,
+  syncGitCommandPayload: (ctx: ExecutionContext) => void,
+  preParsed?: ParsedGitStatusRewrite,
+): boolean {
+  const parsed = preParsed ?? parseRewritableGitStatus(args, subcmdIdx);
+  if (!parsed.rewritable) return false;
   if (process.platform === 'win32') ctx.payload.target = 'windows';
   ctx.cmdBasename = 'bun';
   ctx.args = [scriptToInvoke, '--uncommitted', '--stats'];
   if (cwdDiffers(targetCwd, explicitCwd)) ctx.args.push('--cwd', targetCwd);
-  if (pathspecs[0] !== undefined) ctx.args.push('--path', pathspecs[0]);
+  if (parsed.pathspec !== undefined) ctx.args.push('--path', parsed.pathspec);
   syncGitCommandPayload(ctx);
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'git status' to '${scriptToInvoke} --uncommitted --stats'... (Frictionless Recovery)`);
   return true;

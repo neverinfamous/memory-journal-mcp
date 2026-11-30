@@ -24,10 +24,6 @@ export function isPidAlive(pid: number): boolean {
 const isPidStillRunning = isPidAlive;
 const sweptWinChildren = new WeakSet<ChildProcess>();
 
-/**
- * [INTENT]: Enumerate Windows parent->children PID edges via CIM (`Win32_Process`) when `taskkill /T` fails
- * under concurrent WMI contention (`wmic.exe` is removed on Windows 11 24H2+).
- */
 function rememberChild(parentMap: Map<number, number[]>, rawLine: string): void {
   const line = rawLine.trim();
   if (line.length === 0) return;
@@ -99,6 +95,10 @@ function killPidBatchHard(targetPids: readonly number[]): void {
   }
 }
 
+/**
+ * [INTENT]: Enumerate Windows parent->children PID edges via CIM (`Win32_Process`) when `taskkill /T` fails
+ * under concurrent WMI contention (`wmic.exe` is removed on Windows 11 24H2+).
+ */
 function killWindowsDescendantsFallback(rootPid: number): void {
   try {
     const ps = spawnSync(

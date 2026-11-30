@@ -135,7 +135,7 @@ function scanKubectlExecOrRun(
 ): { containerCmd?: string; containerCmdArgs: string[]; strippedArgs?: string[] } {
   const ddIdx = args.indexOf('--');
   const endIdx = ddIdx === -1 ? args.length : ddIdx;
-  const newArgs: string[] | null = stripTty ? [] : null;
+  let newArgs: string[] | null = null;
   const postSubPos: Array<{ tok: string; origIdx: number }> = [];
   let stripped = false;
   let hasCommandFlag = false;
@@ -169,13 +169,12 @@ function scanKubectlExecOrRun(
       const val = eq === -1 ? '' : low.slice(eq + 1);
       const activeBool = eq === -1 || (val !== 'false' && val !== '0');
       if (((key === '--tty' || key === '-t') && activeBool) || (!hasStdin && (key === '--stdin' || key === '-i') && activeBool)) {
-        stripped = true;
-        continue;
+        newArgs ??= args.slice(0, i); stripped = true; continue;
       }
     }
     const cluster = parseKubectlShortCluster(a, stripTty ? hasStdin : true);
     if (cluster !== null) {
-      if (cluster.stripped) stripped = true;
+      if (cluster.stripped) { newArgs ??= args.slice(0, i); stripped = true; }
       if (cluster.hasFilenameFlag) usedFilenameFlag = true;
       if (cluster.nextTok !== null) newArgs?.push(cluster.nextTok);
       if (cluster.consumesNext && i + 1 < endIdx) { const next = args[++i]; if (next !== undefined) newArgs?.push(next); }
@@ -184,25 +183,21 @@ function scanKubectlExecOrRun(
     newArgs?.push(a);
   }
 
-  let containerCmd: string | undefined;
-  let containerCmdArgs: string[] = [];
+  let containerCmd: string | undefined, containerCmdArgs: string[] = [];
   const cmdPosIdx = subCmd === 'exec' && usedFilenameFlag ? 0 : 1;
   if ((subCmd === 'exec' || hasCommandFlag) && postSubPos.length > cmdPosIdx) {
     const cmdPos = postSubPos[cmdPosIdx];
     if (cmdPos !== undefined) {
       containerCmd = cmdPos.tok;
-      const tailAfterDd = ddIdx !== -1 ? args.slice(ddIdx + 1) : [];
-      containerCmdArgs = [...args.slice(cmdPos.origIdx + 1, endIdx), ...tailAfterDd];
+      containerCmdArgs = [...args.slice(cmdPos.origIdx + 1, endIdx), ...(ddIdx !== -1 ? args.slice(ddIdx + 1) : [])];
     }
   } else if (ddIdx !== -1 && ddIdx + 1 < args.length) {
-    containerCmd = args[ddIdx + 1];
-    containerCmdArgs = args.slice(ddIdx + 2);
+    containerCmd = args[ddIdx + 1]; containerCmdArgs = args.slice(ddIdx + 2);
   }
-  const trailing = ddIdx !== -1 ? args.slice(ddIdx) : [];
   return {
     ...(containerCmd !== undefined ? { containerCmd } : {}),
     containerCmdArgs,
-    ...(stripped && newArgs !== null ? { strippedArgs: [...newArgs, ...trailing] } : {}),
+    ...(stripped && newArgs !== null ? { strippedArgs: ddIdx !== -1 ? [...newArgs, ...args.slice(ddIdx)] : newArgs } : {}),
   };
 }
 

@@ -361,8 +361,22 @@ export function dockerInterceptor(ctx: ExecutionContext): void {
   }
 }
 
+const SLASH_PREFIX_RE = /^.*[/\\]/;
+const WIN_EXEC_EXT_RE = /\.(?:exe|cmd|bat)$/;
 const BODY_CONTAINER_FAST_RE = /\b(?:docker|docker-compose|podman|podman-compose|kubectl)\b/i;
-const BODY_CONTAINER_OBFUSCATED_RE = /['"\\]/;
+const BODY_CONTAINER_OBFUSCATED_RE_G = /['"\\]/g;
+
+function normalizeContainerCmdBase(tok: string): string {
+  const norm = normalizeShellCmdToken(tok);
+  const slashed = (norm.includes('/') || norm.includes('\\') ? norm.replace(SLASH_PREFIX_RE, '') : norm).toLowerCase();
+  return slashed.endsWith('.exe') || slashed.endsWith('.cmd') || slashed.endsWith('.bat') ? slashed.replace(WIN_EXEC_EXT_RE, '') : slashed;
+}
+
+function hasContainerCommandCandidate(text: string, checkParamExp: boolean): boolean {
+  if (BODY_CONTAINER_FAST_RE.test(text) || text.includes("$'") || (checkParamExp && text.includes('${'))) return true;
+  return (text.includes("'") || text.includes('"') || text.includes('\\')) && BODY_CONTAINER_FAST_RE.test(text.replace(BODY_CONTAINER_OBFUSCATED_RE_G, ''));
+}
+
 const DOCKER_LOGS_VALUE_FLAGS: ReadonlySet<string> = new Set(['-n', '--tail', '--since', '--until']);
 const KUBECTL_LOGS_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '-c', '--container', '-l', '--selector', '-n', '--namespace', '--context', '--kubeconfig',
@@ -407,17 +421,21 @@ function guardSingleContainerSegment(tokens: readonly string[], hasStdin: boolea
   const cmdIdx = findUnwrappedBodyCmdIndex(tokens);
   if (cmdIdx >= tokens.length) return;
   let effectiveTokens: readonly string[] = tokens.slice(cmdIdx);
-  const firstBase = normalizeShellCmdToken(effectiveTokens[0] ?? '').replace(/^.*[/\\]/, '').toLowerCase().replace(/\.(?:exe|cmd|bat)$/, '');
-  if (BODY_PM_WRAPPERS.has(firstBase)) {
+  let base = normalizeContainerCmdBase(effectiveTokens[0] ?? '');
+  if (BODY_PM_WRAPPERS.has(base)) {
     const pm = unwrapBodyPmWrapperTokens(effectiveTokens);
     if (pm === null) return;
     const postTokens = [pm.base, ...pm.args];
     effectiveTokens = postTokens.slice(findUnwrappedBodyCmdIndex(postTokens));
     if (effectiveTokens.length === 0) return;
+    base = normalizeContainerCmdBase(effectiveTokens[0] ?? '');
   }
-  const base = normalizeShellCmdToken(effectiveTokens[0] ?? '').replace(/^.*[/\\]/, '').toLowerCase().replace(/\.(?:exe|cmd|bat)$/, '');
+  const isKubectl = base === 'kubectl';
+  const isDockerCmd = !isKubectl && DOCKER_CMD_SET.has(base);
+  const isComposeCmd = !isKubectl && !isDockerCmd && DOCKER_COMPOSE_CMD_SET.has(base);
+  if (!isKubectl && !isDockerCmd && !isComposeCmd) return;
   const segArgs = effectiveTokens.slice(1);
-  if (base === 'kubectl') {
+  if (isKubectl) {
     const sub = extractKubectlSubcommand(segArgs);
     if (sub === undefined) return;
     if (hasKubectlHelpFlag(segArgs, sub)) return;
@@ -432,8 +450,6 @@ function guardSingleContainerSegment(tokens: readonly string[], hasStdin: boolea
     }
     return;
   }
-  if (!DOCKER_CMD_SET.has(base) && !DOCKER_COMPOSE_CMD_SET.has(base)) return;
-  const isComposeCmd = DOCKER_COMPOSE_CMD_SET.has(base);
   const { isHelp, firstSub, firstIdx } = inspectLeadingDockerHelpAndFirstSub(segArgs, isComposeCmd);
   if (isHelp || firstSub === undefined) return;
   const isComposePlugin = !isComposeCmd && firstSub === 'compose';
@@ -459,7 +475,7 @@ export function guardContainerCommandsInShellBody(
   hasStdin: boolean,
   onContainerInnerBody?: (base: string, args: readonly string[]) => void,
 ): void {
-  if (!BODY_CONTAINER_FAST_RE.test(rawBody) && !BODY_CONTAINER_OBFUSCATED_RE.test(rawBody)) return;
+  if (!hasContainerCommandCandidate(rawBody, true)) return;
   let scanText = rawBody;
   if (spans.length > 0) {
     let parts: string[] | null = null, last = 0;
@@ -472,9 +488,9 @@ export function guardContainerCommandsInShellBody(
     if (parts !== null) { parts.push(rawBody.slice(last)); scanText = parts.join(''); }
   }
   const normalizedScan = normalizePosixParamExpansions(scanText);
-  if (!BODY_CONTAINER_FAST_RE.test(normalizedScan) && !BODY_CONTAINER_OBFUSCATED_RE.test(normalizedScan)) return;
+  if (!hasContainerCommandCandidate(normalizedScan, false)) return;
   for (const seg of splitUnquotedShellSegments(normalizedScan)) {
-    if (!BODY_CONTAINER_FAST_RE.test(seg) && !BODY_CONTAINER_OBFUSCATED_RE.test(seg)) continue;
+    if (!hasContainerCommandCandidate(seg, false)) continue;
     const tokens = tokenizeShellSegment(seg);
     if (tokens.length > 0) guardSingleContainerSegment(tokens, hasStdin, onContainerInnerBody);
   }

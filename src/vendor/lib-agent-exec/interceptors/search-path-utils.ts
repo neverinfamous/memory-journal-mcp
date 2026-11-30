@@ -202,8 +202,6 @@ function rejectsDirectoryCandidate(arg: string): boolean {
     || arg.includes('|');
 }
 
-// [INTENT]: Distinguishes directory targets from patterns and single-file paths in rg/grep interceptors.
-// [INVARIANT]: Must NOT assume arbitrary POSIX paths without trailing '/' (e.g., '/var/log/syslog', '/etc/os-release', '/proc/cpuinfo') are directories on Windows hosts, and must NOT misclassify Windows backslash paths (e.g., 'D:\Docs\project\src' containing '\D' and '\s') as regex escapes.
 export function statPathKindOnDisk(arg: string, cwd?: string, cache?: Map<string, 'dir' | 'file' | 'none'>): 'dir' | 'file' | 'none' {
   try {
     const baseDir = cwd !== undefined && cwd.length > 0 ? path.resolve(normalizeSearchHostPath(cwd)) : process.cwd();
@@ -214,6 +212,8 @@ export function statPathKindOnDisk(arg: string, cwd?: string, cache?: Map<string
   }
 }
 
+// [INTENT]: Distinguishes directory targets from patterns and single-file paths in rg/grep interceptors.
+// [INVARIANT]: Must NOT assume arbitrary POSIX paths without trailing '/' (e.g., '/var/log/syslog', '/etc/os-release', '/proc/cpuinfo') are directories on Windows hosts, and must NOT misclassify Windows backslash paths (e.g., 'D:\Docs\project\src' containing '\D' and '\s') as regex escapes.
 export function isLikelyDirectoryArg(arg: string, cwd?: string, cache?: Map<string, 'dir' | 'file' | 'none'>): boolean {
   if (rejectsDirectoryCandidate(arg)) return false;
   if (process.platform === 'win32' && MNT_PREFIX_RE.test(arg)) return isWin32MntDirectory(arg, cache);

@@ -36,6 +36,11 @@ const BUNDLED_COMMIT_FALLBACKS: readonly string[] = [
   path.resolve(COMMIT_DIR, '../../commit/commit.js'),
   path.resolve(COMMIT_DIR, '../commit/commit.js'),
 ];
+const SIBLING_COMMIT_ROOTS: readonly string[] = [
+  path.resolve(COMMIT_DIR, '../../..'),
+  path.resolve(COMMIT_DIR, '../..'),
+];
+let cachedFallbackCommitScript: { value: string | null; expiresAt: number } | undefined;
 
 function findAncestorRepoCommitScript(startDir: string): string | null {
   let current = path.resolve(startDir);
@@ -57,6 +62,39 @@ function normalizeHostSearchDir(dir: string): string {
   return process.platform === 'win32' && COMMIT_MNT_PATH_RE.test(dir)
     ? convertToWindowsPath(dir)
     : dir;
+}
+
+function scanSiblingCommitScripts(): string | null {
+  for (const parentRoot of SIBLING_COMMIT_ROOTS) {
+    try {
+      for (const entry of fs.readdirSync(parentRoot, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+        const siblingCommit = path.join(parentRoot, entry.name, '.agents', 'scripts', 'commit.ts');
+        if (isRegularNonSymlinkFile(siblingCommit)) return siblingCommit;
+      }
+    } catch (err: unknown) {
+      const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+        console.error(`⚠️ Git commit sibling search warning (${parentRoot}): ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+  return null;
+}
+
+function resolveFallbackCommitScript(): string | null {
+  const bypass = process.env['BENCHMARK'] !== 'true' && (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test');
+  const now = Date.now();
+  if (!bypass && cachedFallbackCommitScript !== undefined && now < cachedFallbackCommitScript.expiresAt) {
+    return cachedFallbackCommitScript.value;
+  }
+  let resolvedFallback: string | null = null;
+  for (const candidate of BUNDLED_COMMIT_FALLBACKS) {
+    if (isRegularNonSymlinkFile(candidate)) { resolvedFallback = candidate; break; }
+  }
+  resolvedFallback ??= scanSiblingCommitScripts();
+  if (!bypass) cachedFallbackCommitScript = { value: resolvedFallback, expiresAt: now + 2000 };
+  return resolvedFallback;
 }
 
 function resolveCommitScript(targetCwd: string, rawCwd: string, spawnCwd: string, extraSearchDir?: string): string | null {
@@ -107,24 +145,7 @@ function resolveCommitScript(targetCwd: string, rawCwd: string, spawnCwd: string
   if (envCommit !== undefined && envCommit.length > 0 && (envCommit.endsWith('.ts') || envCommit.endsWith('.js')) && isRegularNonSymlinkFile(envCommit)) {
     return envCommit;
   }
-  for (const candidate of BUNDLED_COMMIT_FALLBACKS) {
-    if (isRegularNonSymlinkFile(candidate)) return candidate;
-  }
-  for (const parentRoot of [path.resolve(COMMIT_DIR, '../../..'), path.resolve(COMMIT_DIR, '../..')]) {
-    try {
-      for (const entry of fs.readdirSync(parentRoot, { withFileTypes: true })) {
-        if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
-        const siblingCommit = path.join(parentRoot, entry.name, '.agents', 'scripts', 'commit.ts');
-        if (isRegularNonSymlinkFile(siblingCommit)) return siblingCommit;
-      }
-    } catch (err: unknown) {
-      const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
-        console.error(`⚠️ Git commit sibling search warning (${parentRoot}): ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
-  }
-  return null;
+  return resolveFallbackCommitScript();
 }
 
 function isPosixStylePath(p: string): boolean {
@@ -202,7 +223,7 @@ function applyCommitWrapper(
     if (p.startsWith('-')) addArgs.push(`--add=${p}`);
     else addArgs.push('--add', p);
   }
-  ctx.args = [entryScript, ...msgArgs, '--impact', '0.5', '--confidence', '0.5', '--validation', 'passed', ...addArgs];
+  ctx.args = [entryScript, ...msgArgs, '--impact', '0.5', '--confidence', '0.5', '--validation', 'none', '--no-history', ...addArgs];
   ctx.payload.bypassInterceptors = true;
   const minTimeout = ctx.payload.target === 'wsl2' ? 90000 : 240000;
   if (ctx.payload.timeoutMs !== 0 && (ctx.payload.timeoutMs === undefined || ctx.payload.timeoutMs < minTimeout)) {

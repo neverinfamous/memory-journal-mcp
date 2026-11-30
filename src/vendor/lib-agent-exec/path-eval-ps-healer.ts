@@ -42,20 +42,24 @@ function findQuotedTokenEnd(input: string, openIdx: number, quote: string): numb
   return -1;
 }
 
+function isWsCode(c: number): boolean {
+  return c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12;
+}
+
 /** [INTENT]: Losslessly split unquoted whitespace and quoted tokens so unbalanced quotes abort healing instead of breaking quotes. */
 export function tokenizeEvalArgsLossless(input: string): string[] | null {
   const tokens: string[] = [];
   let i = 0;
   const len = input.length;
   while (i < len) {
-    if (/\s/.test(input[i] ?? '')) {
+    if (isWsCode(input.charCodeAt(i))) {
       const start = i;
-      while (i < len && /\s/.test(input[i] ?? '')) i++;
+      while (i < len && isWsCode(input.charCodeAt(i))) i++;
       tokens.push(input.slice(start, i));
       continue;
     }
     const start = i;
-    while (i < len && !/\s/.test(input[i] ?? '')) {
+    while (i < len && !isWsCode(input.charCodeAt(i))) {
       const ch = input[i];
       if (ch === '"' || ch === "'" || ch === '`') {
         const end = findQuotedTokenEnd(input, i, ch);

@@ -127,14 +127,21 @@ function unwrapEnvSplitStringArg(curArgs: readonly string[], idx: number): { cmd
 }
 
 export function unwrapShellWrapperChain(cmdBasename: string, args: readonly string[], includePm: boolean | 'exec-only' = true): { cmdBasename: string; args: string[]; viaWsl: boolean } {
-  let curBase = cmdBasename.replace(/^.*[/\\]/, '').toLowerCase(), curArgs = [...args], viaWsl = false;
+  const slashNorm = cmdBasename.includes('/') || cmdBasename.includes('\\') ? cmdBasename.replace(/^.*[/\\]/, '') : cmdBasename;
+  let curBase = slashNorm.toLowerCase();
+  let curArgs: readonly string[] = args;
+  let cloned = false;
+  let viaWsl = false;
   for (let depth = 0; depth < 16; depth++) {
     if (!SHELL_WRAPPER_CHAIN_SET.has(curBase)) {
       if (includePm === false) break;
+      const cleanBase = extractSlashCmdBase(curBase);
+      if (!BODY_PM_WRAPPERS.has(cleanBase)) break;
       const pm = unwrapBodyPmWrapperTokens([curBase, ...curArgs], includePm !== 'exec-only');
       if (pm === null) break;
       curBase = pm.base;
       curArgs = pm.args;
+      cloned = true;
       continue;
     }
     const noExt = curBase.replace(/\.(?:exe|cmd)$/i, '');
@@ -155,7 +162,7 @@ export function unwrapShellWrapperChain(cmdBasename: string, args: readonly stri
       if (noExt === 'wsl' && (flagKey === '-e' || flagKey === '--exec')) { nextIdx = i + 1; break; }
       if (noExt === 'env') {
         const envSplit = unwrapEnvSplitStringArg(curArgs, i);
-        if (envSplit !== null) { curBase = envSplit.cmdBasename; curArgs = envSplit.args; nextIdx = -2; break; }
+        if (envSplit !== null) { curBase = envSplit.cmdBasename; curArgs = envSplit.args; cloned = true; nextIdx = -2; break; }
       }
       if ((noExt === 'taskset' || noExt === 'chrt') && (a === '-p' || a === '--pid')) sawPidFlag = true;
       if ((valFlags !== undefined && valFlags.has(flagKey)) || isWrapperConsumingShortCluster(noExt, a)) { i++; continue; }
@@ -168,10 +175,11 @@ export function unwrapShellWrapperChain(cmdBasename: string, args: readonly stri
     if (nextIdx === -2) continue;
     if (nextIdx === -1 || curArgs[nextIdx] === undefined) break;
     const innerCmd = curArgs[nextIdx] ?? '';
-    curBase = innerCmd.replace(/^.*[/\\]/, '').toLowerCase();
+    curBase = (innerCmd.includes('/') || innerCmd.includes('\\') ? innerCmd.replace(/^.*[/\\]/, '') : innerCmd).toLowerCase();
     curArgs = curArgs.slice(nextIdx + 1);
+    cloned = true;
   }
-  return { cmdBasename: curBase, args: curArgs, viaWsl };
+  return { cmdBasename: curBase, args: cloned ? [...curArgs] : [...args], viaWsl };
 }
 
 const BODY_JS_SUBCMDS: ReadonlySet<string> = new Set(['run', 'test', 'bench', 'serve', 'task', 'eval', 'x', 'exec']);

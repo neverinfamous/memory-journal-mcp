@@ -296,6 +296,7 @@ async function acquireExecutionLocks(
     }
   };
 
+  // [INVARIANT]: Acquire the per-project validation lock before the WSL concurrency lock (released LIFO) so validation waits never hold a scarce WSL slot.
   const logicalCmd = payload.type === 'command' ? payload.command : cmd;
   const logicalArgs = payload.type === 'command' ? (payload.args ?? []) : args;
   const classification = classifyValidationCommand(logicalCmd, logicalArgs);

@@ -5,6 +5,7 @@ import { getAgentExecReadmeUrl, getUnquoted, hasJournalctlFollowFlag, hasJqShort
 import { isGrepMissingInputTarget } from './grep-arg-parser.js';
 import { handleRipgrepInterception, parseGrepSearchArgs } from './search-interceptor.js';
 import { isPwshEncodedCommandFlag, isPwshFileFlag, isPwshInlineStopFlag } from './system-command-context.js';
+import { tryUnwrapDirectWslExec, unwrapWslExecToInnerCommand } from './wsl-exec-unwrap.js';
 
 const EMBEDDED_WIN_SHELL_CMDS = new Set(['pwsh', 'pwsh.exe', 'powershell', 'powershell.exe', 'cmd', 'cmd.exe']);
 
@@ -119,44 +120,6 @@ function parseClauseHeads(stripped: string): Array<{ head: string; argCount: num
   return results;
 }
 
-const WSL_PREFIX_VALUE_FLAGS = new Set(['-d', '--distribution', '-u', '--user', '--cd', '--shell-type']);
-const WSL_UNWRAP_BLOCKERS = WSL_PREFIX_VALUE_FLAGS;
-
-function inspectWslExecPrefix(args: readonly string[]): { execIdx: number; cdDir: string | undefined; hasPrefixOverride: boolean } {
-  let cdDir: string | undefined;
-  let hasPrefixOverride = false;
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i] ?? '';
-    const low = a.toLowerCase();
-    if (low === '--') break;
-    if (low === '-e' || low === '--exec') return { execIdx: i, cdDir, hasPrefixOverride };
-    if (WSL_PREFIX_VALUE_FLAGS.has(low)) {
-      if (low === '--cd') cdDir = args[i + 1];
-      else if (WSL_UNWRAP_BLOCKERS.has(low)) hasPrefixOverride = true;
-      i++;
-      continue;
-    }
-    if (low.startsWith('--distribution=') || low.startsWith('--user=') || low.startsWith('--shell-type=')) hasPrefixOverride = true;
-    else if (low.startsWith('--cd=')) cdDir = a.slice(5);
-  }
-  return { execIdx: -1, cdDir, hasPrefixOverride };
-}
-
-function unwrapWslExecToInnerCommand(ctx: ExecutionContext, args: readonly string[]): boolean {
-  if (ctx.payload.type !== 'command') return false;
-  const { execIdx, cdDir, hasPrefixOverride } = inspectWslExecPrefix(args);
-  if (hasPrefixOverride || execIdx === -1 || execIdx + 1 >= args.length) return false;
-  const innerCmd = args[execIdx + 1];
-  if (innerCmd === undefined || innerCmd.length === 0) return false;
-  if (cdDir !== undefined && cdDir.length > 0) ctx.payload.cwd = cdDir;
-  const normalized = innerCmd.replace(/^.*[/\\]/, '');
-  ctx.cmdBasename = normalized;
-  ctx.args = args.slice(execIdx + 2);
-  ctx.payload.command = normalized;
-  ctx.payload.args = ctx.args;
-  return true;
-}
-
 function switchEmbeddedShellToWsl(
   ctx: ExecutionContext, originalCmd: string, inlineFlag: string, innerCmdStr: string, reason: string, args: readonly string[],
 ): void {
@@ -213,6 +176,8 @@ function rewriteEmbeddedShellTargetToWsl(
     switchEmbeddedShellToWsl(ctx, originalCmd, inlineFlag, innerCmdStr, 'Directory list command in shell string detected.', args);
     return;
   }
+
+  if (tryUnwrapDirectWslExec(ctx, originalCmd, inlineFlag, args, STRUCTURAL_SHELL_SET)) return;
 
   const wrappedShell = (cmdBasename === 'wsl.exe' || cmdBasename === 'wsl') ? (args.find((a: string) => WRAPPED_SHELL_BASES.has(a.toLowerCase())) || cmdBasename) : cmdBasename;
   console.error(`\n   💡 AGENT HINT: You attempted to run an inline shell command (${wrappedShell} ${inlineFlag}). This is an agent hallucination.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);

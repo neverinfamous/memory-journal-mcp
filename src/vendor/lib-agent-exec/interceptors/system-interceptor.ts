@@ -87,6 +87,9 @@ export function systemInterceptor(ctx: ExecutionContext): void {
         ctxArgsRef: ctx.args,
         ctxArgsSnapshot: uDerived.embeddedArgs.length > 0 ? [...ctx.args] : null,
       };
+      extendPayloadTimeouts(uDerived, resolvedCwd);
+      healPathHallucinations(ctx);
+      syncDerivedArgs(ctx, uDerived, uSync);
       runMutatingInterceptors(ctx, uDerived);
       syncDerivedArgs(ctx, uDerived, uSync);
       runSystemCommandArms(ctx, uDerived);

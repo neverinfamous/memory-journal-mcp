@@ -118,16 +118,73 @@ function extractLastThreeNonEmptyLines(clean: string): string {
   return sliceStart < sliceEnd ? clean.slice(sliceStart, sliceEnd) : '';
 }
 
-const INQUIRER_Q_RE = /(?:^|\n)[ \t]*\?[ \t]/;
+const INQUIRER_Q_RE = /(?:^|[\r\n])[ \t]*\?[ \t]/;
+// [INTENT]: On Windows non-UTF8 consoles, CLI progress spinners (e.g. pnpm v12 lockfile verification)
+// render as `? Verifying lockfile against supply-chain policies (0/316 entries)...` (often with CRLF or `\r` frames) and can pause > 2s.
+const NON_INTERACTIVE_SPINNER_LINE_RE = /^[ \t]*\?[ \t]+(?:verifying|resolving|downloading|fetching|installing|updating|loading|checking|building|compiling|linking|extracting|preparing|scanning|analyzing|syncing|connecting|migrating)\b[^\r\n?[\]]*(?:…|\.\.\.)[ \t]*$/;
+const SPINNER_INTERACTIVE_CHOICE_RE = /\(\s*(?:yes|y)\s*\/\s*(?:no|n)\s*\)/;
+
+function isNonInteractiveSpinnerFrame(frame: string): boolean {
+  return NON_INTERACTIVE_SPINNER_LINE_RE.test(frame) && !SPINNER_INTERACTIVE_CHOICE_RE.test(frame);
+}
+
+function stripSpinnerFramesInLine(line: string): string | null {
+  if (!line.includes('\r')) {
+    return isNonInteractiveSpinnerFrame(line) ? null : line;
+  }
+  const frames = line.split('\r');
+  let keptFrames: string[] | null = null;
+  let strippedAny = false;
+  for (let i = 0; i < frames.length; i++) {
+    const frame = frames[i] ?? '';
+    if (frame.length === 0) {
+      if (keptFrames !== null) keptFrames.push(frame);
+      continue;
+    }
+    if (isNonInteractiveSpinnerFrame(frame)) {
+      if (!strippedAny) {
+        keptFrames = frames.slice(0, i);
+        strippedAny = true;
+      }
+      continue;
+    }
+    if (keptFrames !== null) keptFrames.push(frame);
+  }
+  if (!strippedAny) return line;
+  const nonEmpty = keptFrames?.filter((f) => f.length > 0) ?? [];
+  return nonEmpty.length > 0 ? nonEmpty.join('\r') : null;
+}
+
+function stripNonInteractiveSpinnerLines(text: string): string {
+  if (!text.includes('?') || (!text.includes('...') && !text.includes('…'))) return text;
+  if (!INQUIRER_Q_RE.test(text)) return text;
+  const lines = text.split('\n');
+  let kept: string[] | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? '';
+    const nextLine = stripSpinnerFramesInLine(line);
+    if (nextLine !== line) {
+      kept ??= lines.slice(0, i);
+      if (nextLine !== null) kept.push(nextLine);
+      continue;
+    }
+    if (kept !== null) kept.push(line);
+  }
+  return kept !== null ? kept.join('\n') : text;
+}
 
 export function checkPrompt(tail: string): boolean {
   const boundedTail = tail.length > 2048 ? tail.slice(-2048) : tail;
   const clean = boundedTail.includes('\u001b') || boundedTail.includes('\u009b') ? stripVTControlCharacters(boundedTail) : boundedTail;
-  const lower = extractLastThreeNonEmptyLines(clean).toLowerCase();
+  const rawLower = extractLastThreeNonEmptyLines(clean).toLowerCase();
+  if (rawLower.length === 0) return false;
 
-  if (!PROMPT_PREFILTER_SYMBOLS_RE.test(lower) && !PROMPT_PREFILTER_WORDS_RE.test(lower)) {
+  if (!PROMPT_PREFILTER_SYMBOLS_RE.test(rawLower) && !PROMPT_PREFILTER_WORDS_RE.test(rawLower)) {
     return false;
   }
+
+  const lower = stripNonInteractiveSpinnerLines(rawLower);
+  if (lower.length === 0) return false;
 
   if (lower.includes('?') && INQUIRER_Q_RE.test(lower) && hasInquirerPromptLine(lower)) return true;
   return PROMPT_PATTERNS_DEFAULT_RE.test(lower) || PROMPT_PATTERNS_MULTILINE_RE.test(lower);

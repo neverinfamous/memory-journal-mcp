@@ -20,7 +20,8 @@ const SCRIPT_NON_SHELL_INTERP_RE = /^(?:bun|node|nodejs|tsx|ts-node|js|ts|python
 const SCRIPT_BIN_EXT_RE = /\.(?:exe|cmd)$/i;
 const SCRIPT_KNOWN_DET_RE = /(?:commit\.(?:ts|js)|get-git-history-json\.ts|backup-conversations\.ts)/i;
 const SCRIPT_PW_E2E_RE = /(?:playwright|cypress|\be2e\b|test:e2e)/i;
-const SCRIPT_DOCKER_BIN_RE = /(?:docker|docker-compose|podman)/i;
+const SCRIPT_DOCKER_BIN_RE = /\b(?:docker(?:-compose)?|podman)\b/i;
+const SCRIPT_SYSTEMCTL_RE = /\bsystemctl\b/i;
 const SCRIPT_DOCKER_SCOUT_RE = /\bscout\b/i;
 const SCRIPT_DOCKER_LIFECYCLE_RE = /\b(?:build|pull|push|up|down|restart|recreate|load|save|import|export|prune)\b|Health\.Status/i;
 const SCRIPT_RECREATE_ECO_RE = /recreate-ecosystem/i;
@@ -125,6 +126,9 @@ function wslScriptTimeout(payload: ExecPayload): number {
   }
   if (SCRIPT_SEARCH_RE.test(codeOrScript)) {
     return searchBannerTimeout(payload, 90000, `\n   💡 AGENT INTERCEPT: Detected file search across mounted filesystem in WSL2 eval payload. Auto-extending timeout to 90s...`);
+  }
+  if (hasDockerTool || SCRIPT_SYSTEMCTL_RE.test(codeOrScript)) {
+    return searchBannerTimeout(payload, 90000, `\n   💡 AGENT INTERCEPT: Detected Docker/systemd inspection in WSL2 eval payload. Auto-extending timeout to 90s...`);
   }
   return 30000;
 }

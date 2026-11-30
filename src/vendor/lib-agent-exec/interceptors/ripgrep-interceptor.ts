@@ -100,8 +100,13 @@ function preferNativeOrWslRipgrep(ctx: ExecutionContext, patternIdx: number): vo
   for (let i = 0; i < ctx.args.length; i++) {
     const arg = ctx.args[i];
     if (arg === undefined) continue;
+    if (arg.startsWith('/')) {
+      hasPotentialPosixPath = true;
+      break;
+    }
+    if (!arg.includes('/')) continue;
     const attached = splitAttachedRgPathFlag(arg);
-    if (arg.startsWith('/') || (attached !== null && attached.val.startsWith('/'))) {
+    if (attached !== null && attached.val.startsWith('/')) {
       hasPotentialPosixPath = true;
       break;
     }
@@ -339,8 +344,11 @@ function assertNoUnsafeRipgrepExecFlags(args: readonly string[]): void {
 export function handleRipgrepInterception(ctx: ExecutionContext, hasStdin: boolean): void {
   const effectiveHasStdin = hasStdin || typeof ctx.payload.stdin === 'string';
   assertNoUnsafeRipgrepExecFlags(ctx.args);
+  const preArgs = ctx.args;
   const unbundledFlags = normalizeRipgrepInvocation(ctx);
-  assertNoUnsafeRipgrepExecFlags(ctx.args);
+  if (unbundledFlags || ctx.args !== preArgs) {
+    assertNoUnsafeRipgrepExecFlags(ctx.args);
+  }
   const flags = readRipgrepSearchFlags(ctx);
   let kindCache: Map<string, 'dir' | 'file' | 'none'> | undefined;
   const getKindCache = (): Map<string, 'dir' | 'file' | 'none'> => (kindCache ??= new Map<string, 'dir' | 'file' | 'none'>());

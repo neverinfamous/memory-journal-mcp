@@ -165,10 +165,6 @@ function getCachedDirEntryNames(state: NativeBinaryCacheState, dir: string, isWi
   }
 }
 
-/**
- * [INTENT]: Memoized PATH x PATHEXT lookup for a native binary (no child process spawn).
- * Returns the absolute path, or null when the binary is not installed natively.
- */
 function isWindowsSymlinkExecFallback(full: string): boolean {
   try {
     const lst = fs.lstatSync(full, { throwIfNoEntry: false });
@@ -196,6 +192,10 @@ function isAccessibleExecutable(full: string, isWin: boolean): boolean {
   }
 }
 
+/**
+ * [INTENT]: Memoized PATH x PATHEXT lookup for a native binary (no child process spawn).
+ * Returns the absolute path, or null when the binary is not installed natively.
+ */
 export function resolveNativeBinary(name: string): string | null {
   const state = getNativeBinaryCacheState();
   const isWin = process.platform === 'win32';

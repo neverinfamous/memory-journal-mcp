@@ -131,10 +131,11 @@ export interface PathProbeCache {
   dirents: Map<string, readonly fs.Dirent[] | null>;
   direntMaps: Map<string, Map<string, fs.Dirent> | null>;
   kinds: Map<string, 'file' | 'dir' | null>;
+  realpaths: Map<string, string | null>;
 }
 
 export function createPathProbeCache(): PathProbeCache {
-  return { dirents: new Map(), direntMaps: new Map(), kinds: new Map() };
+  return { dirents: new Map(), direntMaps: new Map(), kinds: new Map(), realpaths: new Map() };
 }
 
 export function cachedDirentMap(dirPath: string, cache?: PathProbeCache): Map<string, fs.Dirent> | null {
@@ -173,10 +174,12 @@ function resolveKindFromDirentCache(targetPath: string, cache: PathProbeCache): 
 }
 
 export function statPathKind(targetPath: string, cache?: PathProbeCache): 'file' | 'dir' | null {
-  if (hasUnsafeWin32PathSyntax(targetPath)) return null;
   if (cache !== undefined) {
     const cached = cache.kinds.get(targetPath);
     if (cached !== undefined) return cached;
+  }
+  if (hasUnsafeWin32PathSyntax(targetPath)) return null;
+  if (cache !== undefined) {
     const direntHit = resolveKindFromDirentCache(targetPath, cache);
     if (direntHit !== undefined) {
       cache.kinds.set(targetPath, direntHit);
@@ -198,11 +201,11 @@ export function statPathKind(targetPath: string, cache?: PathProbeCache): 'file'
 }
 
 export function cachedReaddirSync(dirPath: string, cache?: PathProbeCache): readonly fs.Dirent[] | null {
-  if (hasUnsafeWin32PathSyntax(dirPath)) return null;
   if (cache !== undefined) {
     const cached = cache.dirents.get(dirPath);
     if (cached !== undefined) return cached;
   }
+  if (hasUnsafeWin32PathSyntax(dirPath)) return null;
   let entries: readonly fs.Dirent[] | null = null;
   try {
     entries = fs.readdirSync(dirPath, { withFileTypes: true });

@@ -197,7 +197,7 @@ export class ProcessController {
   }
 
   // [INTENT]: Resolves zombie processes where the main shell exits but leaves a background daemon holding stdout/stderr open.
-  // [SIDE-EFFECT]: Forcibly destroys IO streams and kills the process tree if stalls exceed DAEMON_EXIT_STALL_MS.
+  // [SIDE-EFFECT]: Destroys IO streams once idle exceeds DAEMON_DATA_STALL_MS or elapsed exceeds DAEMON_EXIT_STALL_MS; kills process tree only when exit code !== 0.
   // [AGENT-HINT]: Do NOT decrease this timeout, or you will prematurely kill valid background compilation tasks.
   private onChildExit(code: number | null, signal: NodeJS.Signals | null): void {
     if (this.daemonCheckInterval) {

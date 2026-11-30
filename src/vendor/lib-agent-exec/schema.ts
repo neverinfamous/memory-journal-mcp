@@ -441,19 +441,27 @@ function preprocessPayloadInput(val: unknown, deferredLogs: string[]): unknown {
   return obj;
 }
 
+let pendingSchemaDeferredLogs: string[] | null = null;
+
 export const PayloadSchema = z.preprocess(
   (val) => {
+    pendingSchemaDeferredLogs = null;
     const deferredLogs: string[] = [];
     const normalized = preprocessPayloadInput(val, deferredLogs);
-    if (deferredLogs.length > 0 && rawPayloadUnion.safeParse(normalized).success) {
-      for (const line of deferredLogs) {
-        console.error(line);
-      }
-    }
+    if (deferredLogs.length > 0) pendingSchemaDeferredLogs = deferredLogs;
     return normalized;
   },
   rawPayloadUnion,
-);
+).transform((parsed) => {
+  if (pendingSchemaDeferredLogs !== null) {
+    const logs = pendingSchemaDeferredLogs;
+    pendingSchemaDeferredLogs = null;
+    for (const line of logs) {
+      console.error(line);
+    }
+  }
+  return parsed;
+});
 export type ExecPayload = z.infer<typeof rawPayloadUnion>;
 const NON_BLANK_CLI_STRING = safeString.refine(val => val.trim().length > 0, "value must not be empty");
 const NON_BLANK_CLI_PATH = safePathString.refine(val => val.trim().length > 0, "value must not be empty");

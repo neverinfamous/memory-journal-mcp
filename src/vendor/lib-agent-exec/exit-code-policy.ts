@@ -377,7 +377,7 @@ export function isGracefulExitAnalysis(analysis: ExitCodeAnalysis): boolean {
 }
 
 /**
- * [INVARIANT]: Only exit code 1 from grep, egrep, rg, diff, git diff, and npm/pnpm outdated
+ * [INVARIANT]: Only exit code 1 from grep, egrep, rg, git grep, diff, git diff, and npm/pnpm outdated
  * is a non-match or informational success. Exit codes >= 2 are never rewritten.
  */
 export function analyzeExitCode1(

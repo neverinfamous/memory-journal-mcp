@@ -357,7 +357,7 @@ function skipBacktickEnd(code: string, start: number, state: CodeScanState): num
   return code.length - 1;
 }
 
-// [INTENT]: Shared single-character string/comment/regex/template-expr scanner so nested heuristics skip literals and comments.
+// [INTENT]: Shared jump-index string/comment/regex/template-expr scanner returning the span end index to skip (or null for active code).
 export function stepCodeScanState(code: string, i: number, state: CodeScanState): number | null {
   if (!state.inBlockComment && !state.inBacktick && !state.inLineComment && !state.inRegex && !state.inSingle && !state.inDouble) {
     const c = code.charCodeAt(i);

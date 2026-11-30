@@ -20,11 +20,43 @@ const QUALITY_ARG_RE = /(?:vitest|jest|playwright|cypress|test|lint|typecheck|ts
 const QUALITY_SCRIPT_RE = /(?:vitest|jest|playwright|cypress|eslint|tsc|typecheck|test)/i;
 const MNT_DRIVE_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/;
 const SCRIPT_FILE_EXT_RE = /\.(?:[cm]?[jt]sx?|py|sh|ps1)$/i;
+const DLX_PM_SPEC_RE = /^(?:pnpm|npm|yarn|bun)(?:@[^\s]+)?$/i;
 const NON_SCRIPT_PM_SUBCMDS: ReadonlySet<string> = new Set([
   'exec', 'dlx', 'x', 'outdated', 'audit', 'remove', 'rm', 'uninstall', 'init', 'create',
   'why', 'ls', 'list', 'info', 'view', 'pack', 'publish', 'login',
   'adduser', 'config', 'store', 'whoami', 'prune', 'cache', 'link', 'unlink',
 ]);
+
+export function isDlxPackageResolution(
+  args: readonly string[],
+  startIdx: number,
+  preTargetValueFlags: ReadonlySet<string>,
+  postTargetValueFlags: ReadonlySet<string>,
+  resolutionSubcmds: ReadonlySet<string>,
+): boolean {
+  let pkgTarget: string | undefined;
+  let seenDoubleDash = false;
+  for (let i = startIdx; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined) break;
+    if (!seenDoubleDash && a === '--') {
+      seenDoubleDash = true;
+      continue;
+    }
+    if (!seenDoubleDash && a.startsWith('-')) {
+      if (pkgTarget === undefined && preTargetValueFlags.has(a)) i++;
+      else if (pkgTarget !== undefined && postTargetValueFlags.has(a)) i++;
+      continue;
+    }
+    if (pkgTarget === undefined) {
+      if (!DLX_PM_SPEC_RE.test(a)) return false;
+      pkgTarget = a;
+      continue;
+    }
+    return resolutionSubcmds.has(a.toLowerCase());
+  }
+  return false;
+}
 
 function shouldBumpTimeout(current: number | undefined, floor: number): boolean {
   return current === undefined || (current > 0 && current < floor);

@@ -48,7 +48,7 @@ function firstExtensionFile(targetPath: string, cache?: PathProbeCache): string 
 const JS_EXT_REPLACE_RE = /\.([mc]?)js$/i;
 
 function resolveMissingModule(targetPath: string, cache?: PathProbeCache, cwd?: string): string | null {
-  const isAllowed = (p: string): boolean => cwd === undefined || isRealPathContained(p, cwd);
+  const isAllowed = (p: string): boolean => cwd === undefined || isRealPathContained(p, cwd, cache?.realpaths);
   if (cwd !== undefined && !isPathContained(targetPath, cwd)) return null;
   const asTs = targetPath.replace(JS_EXT_REPLACE_RE, '.$1ts');
   if (asTs !== targetPath) {
@@ -61,8 +61,8 @@ function resolveMissingModule(targetPath: string, cache?: PathProbeCache, cwd?: 
   }
   const withExt = asTs === targetPath ? firstExtensionFile(targetPath, cache) : null;
   if (withExt !== null) return isAllowed(withExt) ? withExt : null;
-  const fallback = resolveBuildSrcSwap(targetPath, false, cache, cwd) ?? findNeighborFilePath(targetPath, false, cache, cwd);
-  return fallback !== null && isAllowed(fallback) ? fallback : null;
+  // [INVARIANT]: Both resolveBuildSrcSwap and findNeighborFilePath enforce realpath containment when cwd is defined.
+  return resolveBuildSrcSwap(targetPath, false, cache, cwd) ?? findNeighborFilePath(targetPath, false, cache, cwd);
 }
 
 function encodePosixFileUrl(wslPath: string): string {
@@ -123,7 +123,7 @@ function healModulePathDetailed(
     targetPath = resolvedMissing;
   } else if (kind === 'dir') {
     const barrel = firstNonDirectoryBarrel(targetPath, probeCache);
-    if (barrel !== null && isRealPathContained(barrel, windowsCwd)) targetPath = barrel;
+    if (barrel !== null && isRealPathContained(barrel, windowsCwd, probeCache.realpaths)) targetPath = barrel;
     else return { healed: rawPath, wasExactFile: false };
   } else {
     wasExactFile = true;

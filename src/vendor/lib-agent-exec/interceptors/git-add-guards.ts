@@ -101,7 +101,10 @@ export function isWholesaleAgentsIgnore(pattern: string | null, sourceFile?: str
 function isContainedNormalizedPath(normCandidate: string, normBase: string, ignoreCase = process.platform === 'win32'): boolean {
   const cand = ignoreCase ? normCandidate.toLowerCase() : normCandidate;
   const base = ignoreCase ? normBase.toLowerCase() : normBase;
-  if (cand.length < base.length) return false;
+  if (cand === base) return true;
+  if (cand.length <= base.length) return false;
+  const sep = base.endsWith(path.sep) ? '' : path.sep;
+  if (!cand.startsWith(base + sep)) return false;
   const rel = path.relative(base, cand);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !rel.startsWith('../') && !path.isAbsolute(rel));
 }

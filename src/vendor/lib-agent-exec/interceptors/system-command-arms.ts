@@ -4,7 +4,7 @@ import { collectWslPathExemptIndices } from '../wsl-command-wrapper.js';
 import { emitInterceptBanner, resolveNativeBinary } from '../utils.js';
 import { handleGrepInterception, handleRipgrepInterception, handleFindInterception } from './search-interceptor.js';
 import type { SystemCommandDerived } from './system-command-context.js';
-import { isPwshFileFlag, isPwshInlineStopFlag } from './system-command-context.js';
+import { isPwshFileFlag, isPwshInlineStopFlag, stripExeForWsl } from './system-command-context.js';
 import { handleListArm } from './system-list-arm.js';
 import type { ExecutionContext } from './types.js';
 import { hasPreDoubleDashHelpOrVersion, scanJqExternalFlags } from './utils.js';
@@ -21,6 +21,11 @@ const POSIX_TOOL_CMD_SET: ReadonlySet<string> = new Set([
 ]);
 const PWSH_CMD_SET: ReadonlySet<string> = new Set(['pwsh', 'pwsh.exe', 'powershell', 'powershell.exe']);
 const ATTACHED_JQ_MNT_RE = /^(-[a-zA-Z]*[fL])(\/mnt\/[a-zA-Z](?:\/.*|$))/i;
+const SED_SPLIT_RANGE_RE = /^(\d+)\s+(\d+|\$)([pd=!q])$/;
+const CURL_BOOL_BEFORE_O_SEP_RE = /^-[sSLfkiIvN46GO]*o$/;
+const CURL_BOOL_BEFORE_O_NUL_RE = /^(-[sSLfkiIvN46GO]*o)nul$/i;
+const WGET_BOOL_BEFORE_O_SEP_RE = /^-[qnvckrNp]*[Oo]$/;
+const WGET_BOOL_BEFORE_O_NUL_RE = /^(-[qnvckrNp]*[Oo])nul$/i;
 
 export function runSystemCommandArms(ctx: ExecutionContext, derived: SystemCommandDerived, activePositionalArgs?: string[]): void {
   const { cmd, originalCmd, isCommand, hasStdin, embeddedArgs, cmdBasename } = derived;
@@ -53,6 +58,7 @@ function handleCatArm(ctx: ExecutionContext, cmd: string, hasStdin: boolean, act
     ctx.payload.target = 'wsl2';
     emitInterceptBanner(`\n   💡 AGENT INTERCEPT: 'cat' file inspection command detected. Switching execution target to WSL2... (Frictionless Recovery)`);
   }
+  stripExeForWsl(ctx);
   if (hasPreDoubleDashHelpOrVersion(ctx.args)) return;
   if (!hasStdin && activePositionalArgs.length === 0) {
     console.error(`\n   💡 AGENT HINT: 'cat' called without file arguments and no stdin. It will hang indefinitely.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Provide a file argument or use view_file.\x1b[0m`);
@@ -90,18 +96,74 @@ function handleGrepArm(
   derived.grepValidated = true;
 }
 
+function isSeparateOutputFlag(arg: string, isWget: boolean): boolean {
+  if (isWget) {
+    return arg === '-O' || arg === '--output-document' || arg === '-o' || arg === '--output-file'
+      || WGET_BOOL_BEFORE_O_SEP_RE.test(arg);
+  }
+  return arg === '-o' || arg === '--output' || CURL_BOOL_BEFORE_O_SEP_RE.test(arg);
+}
+
+function rewriteAttachedNullOutputFlag(arg: string, isWget: boolean): string | null {
+  const low = arg.toLowerCase();
+  if (isWget) {
+    if (low === '--output-document=nul') return '--output-document=/dev/null';
+    if (low === '--output-file=nul') return '--output-file=/dev/null';
+    const m = WGET_BOOL_BEFORE_O_NUL_RE.exec(arg);
+    return m?.[1] !== undefined ? `${m[1]}/dev/null` : null;
+  }
+  if (low === '--output=nul') return '--output=/dev/null';
+  const m = CURL_BOOL_BEFORE_O_NUL_RE.exec(arg);
+  return m?.[1] !== undefined ? `${m[1]}/dev/null` : null;
+}
+
+function normalizeCurlAndWslArgs(ctx: ExecutionContext, isWget: boolean): void {
+  let out: string[] | null = null;
+  let seenDoubleDash = false;
+  for (let i = 0; i < ctx.args.length; i++) {
+    const arg = ctx.args[i] ?? '';
+    if (!seenDoubleDash && arg === '--') {
+      seenDoubleDash = true;
+      if (out !== null) out.push(arg);
+      continue;
+    }
+    if (!seenDoubleDash && isSeparateOutputFlag(arg, isWget) && i + 1 < ctx.args.length) {
+      const nextRaw = ctx.args[i + 1] ?? '';
+      const nextMapped = nextRaw.toLowerCase() === 'nul' ? '/dev/null' : convertToWslPath(nextRaw);
+      if (nextMapped !== nextRaw && out === null) out = ctx.args.slice(0, i);
+      if (out !== null) out.push(arg, nextMapped);
+      i++;
+      continue;
+    }
+    const attachedNull = !seenDoubleDash ? rewriteAttachedNullOutputFlag(arg, isWget) : null;
+    const nextArg = attachedNull ?? convertToWslPath(arg);
+    if (nextArg !== arg && out === null) out = ctx.args.slice(0, i);
+    if (out !== null) out.push(nextArg);
+  }
+  if (out !== null) {
+    ctx.args = out;
+    syncCtxPayloadArgs(ctx);
+  }
+}
+
 function handleCurlArm(ctx: ExecutionContext, cmdBasename: string): void {
+  const low = cmdBasename.toLowerCase();
+  // [INTENT]: Explicit `curl.exe` / `wget.exe` bypass PowerShell's Invoke-WebRequest alias and
+  // execute natively on Windows when installed (avoiding WSL2 interop exit-126 Permission denied).
+  if ((low === 'curl.exe' || low === 'wget.exe') && process.platform === 'win32' && ctx.payload.target !== 'wsl2' && resolveNativeBinary(low) !== null) {
+    return;
+  }
   if (process.platform === 'win32' && ctx.payload.target !== 'wsl2') {
     ctx.payload.target = 'wsl2';
     emitInterceptBanner(`\n   💡 AGENT INTERCEPT: '${cmdBasename}' network command detected. Switching execution target to WSL2... (Frictionless Recovery)`);
   }
-  const low = cmdBasename.toLowerCase();
   if (low === 'invoke-webrequest' || low === 'iwr') {
     ctx.cmdBasename = 'curl';
     if (ctx.payload.type === 'command') ctx.payload.command = 'curl';
   }
+  stripExeForWsl(ctx);
   if (ctx.payload.target === 'wsl2') {
-    convertAllCtxArgsToWsl(ctx);
+    normalizeCurlAndWslArgs(ctx, ctx.cmdBasename.toLowerCase() === 'wget');
   }
 }
 
@@ -158,6 +220,7 @@ function handleJqArm(ctx: ExecutionContext, cmd: string): void {
     return;
   }
   if (ctx.payload.target === 'wsl2') {
+    stripExeForWsl(ctx);
     convertWslCommandArgs(ctx, ctx.cmdBasename);
   }
 }
@@ -172,6 +235,7 @@ function collectJqExternalFiles(args: readonly string[], posArgs: readonly strin
 function routeWindowsJq(ctx: ExecutionContext): void {
   if (resolveNativeBinary('jq') === null) {
     ctx.payload.target = 'wsl2';
+    stripExeForWsl(ctx);
     convertWslCommandArgs(ctx, ctx.cmdBasename);
     emitInterceptBanner(`\n   💡 AGENT INTERCEPT: No native 'jq' binary on PATH. Switching execution target to WSL2... (Frictionless Recovery)`);
     return;
@@ -184,6 +248,7 @@ function routeWindowsJq(ctx: ExecutionContext): void {
     );
     if (targetsLinuxOnlyPath) {
       ctx.payload.target = 'wsl2';
+      stripExeForWsl(ctx);
       convertWslCommandArgs(ctx, ctx.cmdBasename);
       emitInterceptBanner(`\n   💡 AGENT INTERCEPT: 'jq' targets a Linux-only POSIX path. Switching execution target to WSL2... (Frictionless Recovery)`);
       return;
@@ -221,17 +286,104 @@ function routeWindowsJq(ctx: ExecutionContext): void {
   }
 }
 
+function healSedSplitRangeToken(expr: string): string | null {
+  const m = SED_SPLIT_RANGE_RE.exec(expr);
+  return m !== null && m[1] !== undefined && m[2] !== undefined && m[3] !== undefined
+    ? `${m[1]},${m[2]}${m[3]}`
+    : null;
+}
+
+function healSedNextArg(args: readonly string[], idx: number, setAt: (i: number, v: string) => void): void {
+  const next = args[idx];
+  if (next === undefined) return;
+  const healed = healSedSplitRangeToken(next);
+  if (healed !== null) setAt(idx, healed);
+}
+
+function inspectSedFlagArg(
+  args: readonly string[],
+  i: number,
+  arg: string,
+  sedValueFlags: ReadonlySet<string> | undefined,
+  setAt: (idx: number, val: string) => void,
+): { hasExplicitScript: boolean; advance: number } {
+  if (arg.startsWith('--expression=')) {
+    const healed = healSedSplitRangeToken(arg.slice('--expression='.length));
+    if (healed !== null) setAt(i, `--expression=${healed}`);
+    return { hasExplicitScript: true, advance: 0 };
+  }
+  if (arg.startsWith('--file=')) return { hasExplicitScript: true, advance: 0 };
+  if (arg === '-e' || arg === '--expression') {
+    healSedNextArg(args, i + 1, setAt);
+    return { hasExplicitScript: true, advance: 1 };
+  }
+  if (arg === '-f' || arg === '--file') return { hasExplicitScript: true, advance: 1 };
+  const shortInfo = inspectCombinedShortFlag('sed', arg, sedValueFlags);
+  if (shortInfo.tailChar === 'e') {
+    if (shortInfo.hasAttachedValue) {
+      const healed = healSedSplitRangeToken(arg.slice(shortInfo.shortPrefix.length));
+      if (healed !== null) setAt(i, `${shortInfo.shortPrefix}${healed}`);
+      return { hasExplicitScript: true, advance: 0 };
+    }
+    if (shortInfo.takesSeparateValue) {
+      healSedNextArg(args, i + 1, setAt);
+      return { hasExplicitScript: true, advance: 1 };
+    }
+    return { hasExplicitScript: true, advance: 0 };
+  }
+  if (shortInfo.tailChar === 'f') {
+    return { hasExplicitScript: true, advance: shortInfo.takesSeparateValue ? 1 : 0 };
+  }
+  return { hasExplicitScript: false, advance: shortInfo.takesSeparateValue ? 1 : 0 };
+}
+
+function healSedPowerShellRangeArgs(ctx: ExecutionContext): void {
+  const sedValueFlags = FLAGS_WITH_ARG_SET_BY_TOOL['sed'];
+  let out: string[] | null = null;
+  let hasExplicitScriptFlag = false;
+  let firstPosIdx = -1;
+  let seenDoubleDash = false;
+  const setAt = (idx: number, val: string): void => {
+    out ??= [...ctx.args];
+    out[idx] = val;
+  };
+  for (let i = 0; i < ctx.args.length; i++) {
+    const arg = ctx.args[i];
+    if (arg === undefined) continue;
+    if (!seenDoubleDash && arg === '--') { seenDoubleDash = true; continue; }
+    if (!seenDoubleDash && arg.startsWith('-') && arg.length > 1) {
+      const res = inspectSedFlagArg(ctx.args, i, arg, sedValueFlags, setAt);
+      if (res.hasExplicitScript) hasExplicitScriptFlag = true;
+      i += res.advance;
+      continue;
+    }
+    if (firstPosIdx === -1) firstPosIdx = i;
+  }
+  if (!hasExplicitScriptFlag && firstPosIdx !== -1) {
+    const healed = healSedSplitRangeToken(ctx.args[firstPosIdx] ?? '');
+    if (healed !== null) setAt(firstPosIdx, healed);
+  }
+  if (out !== null) {
+    ctx.args = out;
+    syncCtxPayloadArgs(ctx);
+    console.error(`\n   🛠️ AUTONOMOUS HEALING: Restored comma in PowerShell-split sed address range... (Frictionless Recovery)\x1b[0m`);
+  }
+}
+
 function handlePosixToolArm(ctx: ExecutionContext, cmdBasename: string): void {
   if (process.platform === 'win32' && ctx.payload.target !== 'wsl2') {
     ctx.payload.target = 'wsl2';
     emitInterceptBanner(`\n   💡 AGENT INTERCEPT: '${cmdBasename}' natively fails, lacks features, or is not installed on Windows. Switching execution target to WSL2... (Frictionless Recovery)`);
   }
-  const cmdLower = cmdBasename.toLowerCase();
-  if (cmdLower === 'find' || cmdLower === 'find.exe') {
+  stripExeForWsl(ctx);
+  const cmdLower = ctx.cmdBasename.toLowerCase();
+  if (cmdLower === 'find') {
     handleFindInterception(ctx);
+  } else if (cmdLower === 'sed') {
+    healSedPowerShellRangeArgs(ctx);
   }
   if (ctx.payload.target === 'wsl2') {
-    convertWslCommandArgs(ctx, cmdBasename);
+    convertWslCommandArgs(ctx, ctx.cmdBasename);
   }
 }
 
