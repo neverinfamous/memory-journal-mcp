@@ -516,6 +516,36 @@ for (const file of codemodeFiles) {
       '- Sandbox globals verified: `require` is `undefined`, `process` is neutralized (`{ exit, env: {} }`), `setTimeout` is bounded safe timer (`function`), and `globalThis` is aliased to frozen `mj` shim (`object`)'
     );
   }
+  if (file === 'test-cm-crud-part-1a.md') {
+    fixedContent = fixedContent.replace(
+      /const entry = await mj\.core\.createEntry\(\{\r?\n  workspace_id: "test-ws",\r?\n  content: 'CM3 full-params test entry',/,
+      'const entry = await mj.core.createEntry({\n  workspace_id: "test-ws",\n  project_number: 999,\n  content: \'CM3 full-params test entry\','
+    );
+    fixedContent = fixedContent.replace(
+      /\| `projectNumber`\s*\|\s*`5`\s*\|/,
+      '| `projectNumber`  | `999`              |'
+    );
+    fixedContent = fixedContent.replace(
+      /const entry = await mj\.core\.createEntry\(\{\r?\n  workspace_id: "test-ws",\r?\n  content: 'CM3 shared entry for team verification',/,
+      'const entry = await mj.core.createEntry({\n  workspace_id: "test-ws",\n  project_number: 999,\n  content: \'CM3 shared entry for team verification\','
+    );
+    fixedContent = fixedContent.replace(
+      /const entryA = await mj\.core\.createEntry\(\{\r?\n  content: 'CM3 workspace-a entry',\r?\n  workspace_id: 'ws-a'\r?\n\}\)/,
+      'const entryA = await mj.core.createEntry({\n  content: \'CM3 workspace-a entry\',\n  workspace_id: \'ws-a\',\n  project_number: 999\n})'
+    );
+    fixedContent = fixedContent.replace(
+      /\| Invalid type\s*\| `return await mj\.core\.createEntry\(\{ workspace_id: "test-ws", content: "test", entry_type: "invalid" \}\);`\s*\|\s*`\{ success: false, error: "\.\.\." \}` listing valid types\s*\|/,
+      '| Invalid type         | `return await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: "test", entry_type: "invalid" });`        | `{ success: true, entry: { entryType: "other", tags: ["invalid"] } }` (auto-healed under default `agentHealing`; `VALIDATION_ERROR` listing valid types when `--no-agent-healing` is set) |'
+    );
+    fixedContent = fixedContent.replace(
+      /\| Invalid significance\s*\| `return await mj\.core\.createEntry\(\{ workspace_id: "test-ws", content: "test", significance_type: "invalid" \}\);`\s*\|\s*`\{ success: false, error: "\.\.\." \}` listing valid types\s*\|/,
+      '| Invalid significance | `return await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: "test", significance_type: "invalid" });` | `{ success: true, entry: { significanceType: null, tags: ["significance:invalid"] } }` (auto-healed under default `agentHealing`; `VALIDATION_ERROR` listing valid types when `--no-agent-healing` is set) |'
+    );
+    fixedContent = fixedContent.replace(
+      /\| Empty content\s*\| `return await mj\.core\.createEntry\(\{ workspace_id: "test-ws", content: "" \}\);`\s*\|\s*`\{ success: false, error: "\.\.\." \}` min length error\s*\|/,
+      '| Empty content        | `return await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: "" });`                                   | `{ success: false, error: "..." }` min length error (`VALIDATION_ERROR`) |'
+    );
+  }
 
   // Fix Codemode admin projects hallucinated properties and returns
   fixedContent = fixedContent.replace(/repo_name:\s*'test-codemode-project',\s*metadata:\s*\{\s*framework:\s*'react'\s*\}/g, "name: 'test-codemode-project',\n  absolute_path: '/tmp/test-codemode-project'");

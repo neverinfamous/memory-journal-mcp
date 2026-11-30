@@ -32,6 +32,7 @@ Test core CRUD operations through the Code Mode `mj.*` API bridge: create, read,
 // Test code:
 const entry = await mj.core.createEntry({
   workspace_id: "test-ws",
+  project_number: 999,
   content: 'CM3 full-params test entry',
   entry_type: 'technical_note',
   tags: ['codemode3-test', 'full-params'],
@@ -65,7 +66,7 @@ return {
 | `workflowRunId`  | `555`              |
 | `workflowName`   | `"test-ci"`        |
 | `workflowStatus` | `"completed"`      |
-| `projectNumber`  | `5`                |
+| `projectNumber`  | `999`              |
 | `isPersonal`     | `false`            |
 
 ### 20.2 Create with share_with_team
@@ -74,6 +75,7 @@ return {
 // Test code:
 const entry = await mj.core.createEntry({
   workspace_id: "test-ws",
+  project_number: 999,
   content: 'CM3 shared entry for team verification',
   share_with_team: true,
   tags: ['codemode3-team'],
@@ -99,7 +101,8 @@ return {
 // Create an entry in workspace ws-a
 const entryA = await mj.core.createEntry({
   content: 'CM3 workspace-a entry',
-  workspace_id: 'ws-a'
+  workspace_id: 'ws-a',
+  project_number: 999
 })
 
 // Search in workspace ws-b (should be empty for our string)
@@ -133,9 +136,9 @@ return {
 
 | Test                 | Code                                                                                                      | Expected Result                                        |
 | -------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| Invalid type   | `return await mj.core.createEntry({ workspace_id: "test-ws", content: "test", entry_type: "invalid" });`  | `{ success: false, error: "..." }` listing valid types |
-| Invalid significance | `return await mj.core.createEntry({ workspace_id: "test-ws", content: "test", significance_type: "invalid" });` | `{ success: false, error: "..." }` listing valid types |
-| Empty content        | `return await mj.core.createEntry({ workspace_id: "test-ws", content: "" });`                                   | `{ success: false, error: "..." }` min length error    |
+| Invalid type         | `return await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: "test", entry_type: "invalid" });`        | `{ success: true, entry: { entryType: "other", tags: ["invalid"] } }` (auto-healed under default `agentHealing`; `VALIDATION_ERROR` listing valid types when `--no-agent-healing` is set) |
+| Invalid significance | `return await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: "test", significance_type: "invalid" });` | `{ success: true, entry: { significanceType: null, tags: ["significance:invalid"] } }` (auto-healed under default `agentHealing`; `VALIDATION_ERROR` listing valid types when `--no-agent-healing` is set) |
+| Empty content        | `return await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: "" });`                                   | `{ success: false, error: "..." }` min length error (`VALIDATION_ERROR`) |
 
 ## Success Criteria
 
