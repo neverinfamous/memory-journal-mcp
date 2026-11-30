@@ -7,7 +7,14 @@ import type { ToolContext } from '../../../types/index.js'
 import { ftsSearch } from './fts.js'
 import { hybridSearch } from './hybrid.js'
 import { isTeamDbReady } from './helpers.js'
-import { cursorOffset, pageRows, rankByImportance, rankByBlendedScore } from './semantic-branch.js'
+import {
+    attachImportance,
+    cursorOffset,
+    pageRows,
+    rankByImportance,
+    rankByBlendedScore,
+} from './semantic-branch.js'
+import { MAX_QUERY_LIMIT } from '../schemas.js'
 import type { SearchEntriesSchema } from './schemas.js'
 
 type SearchInput = z.infer<typeof SearchEntriesSchema>
@@ -49,7 +56,8 @@ export async function runHybridSearch(params: HybridBranchParams): Promise<Recor
     const hybridOffset = cursorOffset(input.cursor)
     const needed = input.limit + hybridOffset + 1
     const rerankByImportance = input.sort_by === 'blended' || input.sort_by === 'importance'
-    const candidateLimit = rerankByImportance ? Math.min(needed * 2, 500) : needed
+    // [INVARIANT] Keep the candidate pool invariant across pages when post-ranking by importance/blended.
+    const candidateLimit = rerankByImportance ? MAX_QUERY_LIMIT : needed
     const { entries: hybridEntries, fusionScores, degraded } = await hybridSearch(query, db, vectorManager, {
         ...searchOptions,
         // [INVARIANT] Over-fetch one row past the page so pageRows can emit next_cursor.
@@ -78,10 +86,11 @@ export async function runHybridSearch(params: HybridBranchParams): Promise<Recor
     }
 
     const hybridPage = pageRows(hybridEntries, input.cursor, input.limit)
+    const entriesWithScores = attachImportance(db, hybridPage.page, wsId, readyTeamDb)
     return {
         success: true,
-        entries: hybridPage.page,
-        count: hybridPage.page.length,
+        entries: entriesWithScores,
+        count: entriesWithScores.length,
         searchMode: isAuto ? 'hybrid (auto)' : 'hybrid',
         degraded: degraded === true,
         facets,

@@ -4,6 +4,7 @@
 
 import type { z } from 'zod'
 import type { JournalEntry, ToolContext } from '../../../types/index.js'
+import { ValidationError } from '../../../types/errors.js'
 import type { SemanticSearchResult } from '../../../vector/vector-search-manager/index.js'
 import {
     passMetadataFilters,
@@ -14,6 +15,7 @@ import {
 } from './helpers.js'
 import { decodeCursor, encodeCursor } from '../../../database/sqlite-adapter/entries/search/cursor.js'
 import { progressiveSearchVectorResults } from './semantic-candidate-hydration.js'
+import { MAX_QUERY_LIMIT } from '../schemas.js'
 import type { SearchEntriesSchema } from './schemas.js'
 
 type SearchInput = z.infer<typeof SearchEntriesSchema>
@@ -34,12 +36,19 @@ function hasSemanticPostFilters(input: SearchInput): boolean {
     )
 }
 
-/** Offset encoded in a pagination cursor (0 when absent or invalid). */
+/** Offset encoded in a pagination cursor (0 when absent). Rejects malformed or keyset cursors. */
 export function cursorOffset(cursor: string | undefined): number {
     if (cursor === undefined || cursor.length === 0) return 0
     const decoded = decodeCursor(cursor)
-    if (decoded !== null && 'offset' in decoded) return decoded.offset
-    return 0
+    if (decoded === null) {
+        throw new ValidationError('Invalid pagination cursor. Re-run the search without a cursor.')
+    }
+    if ('t' in decoded) {
+        throw new ValidationError(
+            'Timestamp keyset cursor cannot be used with semantic or hybrid search; omit cursor or re-run from page 1.'
+        )
+    }
+    return decoded.offset
 }
 
 /** Slice `rows` for the page named by `cursor`, returning a cursor for the next page if any. */
@@ -65,21 +74,24 @@ interface SemanticSearchParams {
 }
 
 /** Hydrate `importanceScore` onto ranked entries via a single lightweight score lookup per DB. */
-function attachImportance(
+export function attachImportance(
     db: ToolContext['db'],
     ranked: EntryWithSource[],
     wsId: string,
     teamDb?: ToolContext['teamDb']
 ): EntryWithSource[] {
+    if (ranked.length === 0) return ranked
     const personalIds: number[] = []
     const teamIds: number[] = []
     for (const entry of ranked) {
+        if (typeof entry['importanceScore'] === 'number') continue
         const id = entry['id']
         if (typeof id === 'number') {
             if (entry.source === 'team') teamIds.push(id)
             else personalIds.push(id)
         }
     }
+    if (personalIds.length === 0 && teamIds.length === 0) return ranked
     const fetchScores = (
         store: ToolContext['db'],
         ids: number[]
@@ -91,17 +103,22 @@ function attachImportance(
             for (const [id, imp] of raw) scores.set(id, imp.score)
             return scores
         }
-        const full = store.getEntriesByIdsWithImportance(ids, wsId)
-        const scores = new Map<number, number>()
-        for (const [id, item] of full) scores.set(id, item.importance.score)
-        return scores
+        if (typeof store.getEntriesByIdsWithImportance === 'function') {
+            const full = store.getEntriesByIdsWithImportance(ids, wsId)
+            const scores = new Map<number, number>()
+            for (const [id, item] of full) scores.set(id, item.importance.score)
+            return scores
+        }
+        return undefined
     }
     const personalScores = fetchScores(db, personalIds)
     const teamScores = teamDb !== undefined ? fetchScores(teamDb, teamIds) : undefined
     return ranked.map((entry) => {
+        if (typeof entry['importanceScore'] === 'number') return entry
         const id = entry['id']
         const map = entry.source === 'team' ? teamScores : personalScores
-        const score = typeof id === 'number' ? (map?.get(id) ?? 0) : 0
+        if (map === undefined) return entry
+        const score = typeof id === 'number' ? (map.get(id) ?? 0) : 0
         return { ...entry, importanceScore: Math.round(score * 100) / 100 }
     })
 }
@@ -254,7 +271,8 @@ export async function runSemanticSearch(
     const needed = input.limit + cursorOffset(input.cursor) + 1
     const postFiltersActive = hasSemanticPostFilters(input)
     const rerankByImportance = input.sort_by === 'blended' || input.sort_by === 'importance'
-    const targetCount = rerankByImportance ? Math.min(needed * 2, 500) : needed
+    // [INVARIANT] Keep the candidate pool invariant across pages when post-ranking by importance/blended.
+    const targetCount = rerankByImportance ? MAX_QUERY_LIMIT : needed
     const internalLimit = postFiltersActive
         ? Math.min(Math.max(targetCount * 10, 100), 1000)
         : Math.min(targetCount * 2, 1000)
@@ -298,5 +316,11 @@ export async function runSemanticSearch(
     if (input.sort_by === 'blended') ranked = rankByBlendedScore(db, ranked, wsId, relevanceMap, teamDb)
     else if (input.sort_by === 'importance') ranked = rankByImportance(db, ranked, wsId, teamDb)
 
-    return { ...pageRows(ranked, input.cursor, input.limit), degraded }
+    const paged = pageRows(ranked, input.cursor, input.limit)
+    const page = rerankByImportance ? paged.page : attachImportance(db, paged.page, wsId, teamDb)
+    return {
+        page,
+        ...(paged.nextCursor !== undefined ? { nextCursor: paged.nextCursor } : {}),
+        degraded,
+    }
 }
