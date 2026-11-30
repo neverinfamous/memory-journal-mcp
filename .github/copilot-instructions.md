@@ -62,7 +62,7 @@ Most JSON resource responses include `_meta.tokenEstimate` via `withResourceToke
 ### Database
 
 - Versioned schema migrations in `src/database/migrations/` (orchestrated by `src/database/migrations/migration-manager.ts` using native better-sqlite3)
-- Native connection tuning in `src/database/sqlite-adapter/native-connection.ts`: WAL mode, `busy_timeout = 5000`, `cache_size = -64000` (64MB), `sqlite-vec` `vec0` `chunk_size=256`, and a 256-entry bounded LRU prepared-statement cache (`installStatementCache`) with automatic DDL invalidation
+- Native connection tuning in `src/database/sqlite-adapter/native-connection.ts` and `src/database/sqlite-adapter/connection-pragmas.ts`: WAL mode, `busy_timeout = 5000`, `cache_size = -64000` (64MB), `sqlite-vec` `vec0` `chunk_size=256`, and a 256-entry bounded LRU prepared-statement cache (`installStatementCache`) with automatic DDL invalidation
 - Backward compatible with self-healing legacy database retrofitting — never break existing data
 - Consider index implications and virtual table join order (`CROSS JOIN` when driving from `fts_content` / `vec0`) for new queries
 
@@ -74,7 +74,7 @@ Most JSON resource responses include `_meta.tokenEstimate` via `withResourceToke
 - **YAML Frontmatter**: Supported natively in entry commands (`memory-journal-mcp entry create`).
 - **Docker Tags**: `docker-publish.yml` publishes `docker.io/writenotenow/memory-journal-mcp`. The multi-arch manifest is tagged `latest`, `v<package.json version>`, and `sha-<short>`. Platform images are tagged `sha-<short>-amd64` and `sha-<short>-arm64` before the manifest merge. Keep `DOCKER_README.md` within Docker Hub's 25,000-character full-description limit.
 - **Dual-Schema Pattern**: All schemas must separate stringified input from strict internal domain types. Zod schemas are used.
-- **Vendor Sync**: Ensure vendored libraries in `src/vendor/` (`lib-agent-exec` and `lib-git-history`, tracked in `src/vendor/VENDOR.json`) are kept in sync via `pnpm run sync:vendor` and validated via `pnpm run check:vendor-deps` (executed via `tsx scripts/sync-vendor.ts`).
+- **Vendor Sync**: Ensure vendored libraries and scripts in `src/vendor/` (`commit`, `lib-agent-exec`, and `lib-git-history`, tracked in `src/vendor/VENDOR.json`) are kept in sync via `pnpm run sync:vendor` and validated via `pnpm run check:vendor-deps` (executed via `tsx scripts/sync-vendor.ts`).
 - **Guardrails**: `GOTCHAS_HELP` (`src/constants/instructions/gotchas.ts`) documents critical usage gotchas (covering search/query, backup/restore, GitHub/Kanban, content formatting, and sandbox execution), `memory://briefing` injects the session initialization guardrail, `healAgentHallucinations` (`src/handlers/tools/schemas/hallucination-healer.ts`) autonomously normalizes malformed tool arguments, and the session briefing health alert references the `optimize-journal` maintenance prompt.
 - **Code Mode Error Proxy**: Code Mode API, Promise, and Worker proxies intercept and enrich errors with the `🛠️ AUTONOMOUS HEALING:` guidance prefix, while `worker-result-proxy.ts` prefixes `.error` with `[${code}]`.
 
@@ -115,7 +115,7 @@ src/
 │   └── http/                   # HTTP/SSE transport (modularized)
 ├── types/                      # Type definitions + barrel
 ├── utils/                      # Config resolver/manager, workspace resolver, security utils, logger, error helpers, maintenance lock
-├── vendor/                     # Vendored internal packages (lib-agent-exec, lib-git-history)
+├── vendor/                     # Vendored internal packages/scripts (commit, lib-agent-exec, lib-git-history)
 ├── vector/
 │   └── vector-search-manager/  # Semantic search (sqlite-vec + transformers)
 └── version.ts                  # Version SSoT (reads package.json)
