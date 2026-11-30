@@ -100,14 +100,14 @@ function buildExecutionBanner(isAutonomousFull: boolean): string {
 > **UNATTENDED FULL-DEPTH EXECUTION PROTOCOL (\`CMS-02\` NREM CONSOLIDATION — MANDATORY)**:
 > \`mode: 'full'\` or \`autoRun: true\` is active. You MUST **execute all phases (Option A, Option B, AND Option C / Comprehensive Multi-Agent Domain Audit, Episodic-to-Semantic Compaction, Tag Consolidation & Graph Defrag)** continuously across ALL projects (\`workspace_id: '*'\`) and ALL historical entries without stopping.
 > - **DO NOT** pause to ask the user for confirmation, approval, or thoroughness preferences.
-> - **Data-Plane First & Closed-Loop Self-Improvement**: Mutate SQLite and Vector Index via MCP tools only and skip builds/tests during database curation. When you notice deterministic bugs or improvements in prompts, tools, schemas, instructions, or docs during the run, apply them cleanly on unlocked repos after curation using a targeted single-pass validation gate (skipping builds/tests when only data or markdown docs changed).`
+> - **Data-Plane First & Post-Run Closed-Loop Self-Improvement**: Mutate SQLite and Vector Index via MCP tools only and skip builds/tests during database curation. After completing curation, actively reflect on friction, edge cases, redundant steps, or better checks from this run and proactively refine BOTH this \`optimize-journal\` prompt AND its executing client automation/sidecar prompt (plus schemas, instructions, or docs) cleanly on unlocked repos using a targeted single-pass validation gate (skipping builds/tests when only data or markdown docs changed).`
     }
     return `> [!IMPORTANT]
 > **AUTOMATED INITIAL EXECUTION PROTOCOL (MANDATORY)**:
 > When this prompt starts, you MUST **automatically execute Option A and Option B** first without waiting for additional user instructions:
 > 1. **Option A (Safety Backup & Priority Unassigned Scan)**: Immediately create a database safety backup via \`backup_journal\` and run the unassigned workspace scan across all projects (\`workspace_id: '*'\`). If any default/unassigned entries are found, auto-repair/migrate them immediately and formulate a root-cause analysis.
 > 2. **Option B (Targeted Quality Dimension Scan)**: Perform a fast baseline scan of recent entries lacking relationships, trust/impact scores, or technical subsystem tags.
-> 3. **Report Initial Findings**: Present the mandatory health summary, safety backup details, and unassigned status to the user.
+> 3. **Report Initial Findings**: Present the mandatory health summary, safety backup details, unassigned status, and any observed prompt/automation self-improvement proposals (awaiting user approval before editing files in interactive mode) to the user.
 
 > [!TIP]
 > **INTERACTIVE HANDOVER FOR COMPREHENSIVE MULTI-AGENT DOMAIN AUDIT**:

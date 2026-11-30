@@ -238,6 +238,7 @@ An entry is considered incomplete and worthy of auditing/enrichment if it lacks 
 Do NOT use \`search_entries\` to dump the database. Use these pre-optimized Code Mode scripts in \`mj_execute_code\` for fast, sandboxed execution:
 
 ### 1. Scan for Unassigned / Default Workspace Entries (Automated Option A)
+> Pass \`readonly: true\` on the outer \`mj_execute_code\` call for wildcard (\`workspace_id: '*'\`) read scans.
 \`\`\`javascript
 const unassigned = [];
 let cursor = undefined;

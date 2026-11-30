@@ -144,11 +144,11 @@ ${markUntrustedContent(params.deletedSnippet)}
 
 ### Phase A — Post-NREM Supervisor Audit & Safety Rollback
 1. **Verify \`CMS-02\` Pruning Safety**:
-   - Inspect the recent soft-deleted entries above (or query \`await mj.search.listDeletedEntries({ limit: 50, workspace_id: '*' })\` and \`await mj.admin.searchAuditLog({ limit: 100, category: 'write' })\` via \`mj_execute_code\`).
-   - If any soft-deleted entry from the last \`${String(params.lookbackHours)}h\` has \`significanceType !== null\`, \`impactScore >= 0.5\`, or active relationships, ${params.autoRestore ? `**immediately restore it** via \`await mj.admin.restoreEntry({ entry_id, workspace_id: '*' })\` and record the false-positive pruning pattern.` : `**do NOT restore it automatically** (\`autoRestore\` is off): list it as a restore candidate with its id, workspace, and reason, and record the false-positive pruning pattern for user review.`}
+   - Run the inspection pass with \`readonly: true\` on \`mj_execute_code\`: inspect the recent soft-deleted entries above (or query \`await mj.search.listDeletedEntries({ limit: 50, workspace_id: '*' })\` and \`await mj.admin.searchAuditLog({ limit: 100, category: 'write' })\`).
+   - If any soft-deleted entry from the last \`${String(params.lookbackHours)}h\` has \`significanceType !== null\`, \`impactScore >= 0.5\`, or active relationships, ${params.autoRestore ? `run a separate concrete-scope write call to **immediately restore it** via \`await mj.admin.restoreEntry({ entry_id, workspace_id: '*' })\` and record the false-positive pruning pattern.` : `**do NOT restore it automatically** (\`autoRestore\` is off): list it as a restore candidate with its id, workspace, and reason, and record the false-positive pruning pattern for user review.`}
 2. **Global Invariant Verification**:
    - Confirm \`0\` unassigned (\`workspaceId === 'default'\` or \`projectNumber <= 0\`) entries exist across \`workspace_id: '*'\` via \`mj.core.getRecentEntries({ workspace_id: 'default', limit: 50 })\` and cursor-paginated \`mj.core.getRecentEntries({ workspace_id: '*', limit: 100 })\` (never call \`search_entries\` without a \`query\` or non-default filter).
-   - Check vector index parity via \`await mj.search.getVectorIndexStats({})\`; if vector count drifts from active entry count, run \`await mj.admin.rebuildVectorIndex({ workspace_id: '*' })\`.
+   - Check vector index parity via \`await mj.search.getVectorIndexStats({})\`; if vector count drifts from active entry count, run \`await mj.admin.rebuildVectorIndex({ workspace_id: '*' })\` in a concrete-scope write call.
 
 ### Phase B — Cross-Run Experience, Telemetry Mining & Closed-Loop Self-Improvement
 1. Inspect \`logs/agent-issues.jsonl\` and \`logs/mcp-audit.jsonl\` for recurring tool validation failures, parameter hallucinations, or unhandled edge cases.
@@ -179,13 +179,13 @@ ${markUntrustedContent(params.deletedSnippet)}
      1. Targeted \`pnpm exec eslint <modified-files>\`
      2. \`pnpm run typecheck\`
      3. Targeted \`pnpm exec vitest run <affected-test-files>\`
-     4. **ONLY when runtime \`src/\` or markdown instructions changed**: \`pnpm run build\`, then \`PLAYWRIGHT_WORKERS=1 pnpm exec playwright test <affected-e2e-specs>\`
+     4. **ONLY when runtime \`src/\` or markdown instructions changed**: \`pnpm run build\` (restart the MCP server after \`dist/\` rebuilds), then \`pnpm exec playwright test --workers=1 <affected-e2e-specs>\` (clean up orphaned test/browser processes after \`vitest\`/\`playwright\`, preserving the test exit code)
    - Commit **ONLY explicit paths modified by this \`CMS-04\` run** (never \`git add .\` or \`--add .\`) via \`commit.ts\` (\`--add <changed_files>\`) in hook-guarded workspaces, or explicit \`git commit -m "fix(cms): <summary>" -- <changed_files>\` in standalone hosts.
 5. If any wiki pages (e.g., \`Automations.md\`, \`Prompts.md\`, \`Tools.md\`) or client automation configs (\`AGENTS.md\`, \`sidecars/\`) were improved, commit those explicit changes separately in their respective repositories.
 
 ### Phase D — Telemetry Cleanup & Supervisor Journal Entry
-1. If \`logs/agent-issues.jsonl\` contained issues that were resolved and validated in Phase C, clear \`logs/agent-issues.jsonl\`.
-2. Log the completed supervisor run in \`memory-journal-mcp\` (${params.supervisorProjectLabel}) using \`mj.core.createEntry\` with:
+1. If \`logs/agent-issues.jsonl\` contained issues that were resolved and validated in Phase C, truncate it safely in-place via \`node -e "require('node:fs').truncateSync('logs/agent-issues.jsonl', 0)"\` (never unlink or use shell \`Clear-Content\` while the server holds the file handle).
+2. Log the completed supervisor run in \`memory-journal-mcp\` (${params.supervisorProjectLabel}, Personal DB — omit \`share_with_team\`) using \`mj.core.createEntry\` with:
    - \`workspace_id: 'memory-journal-mcp'\`, ${params.supervisorProjectField}
    - \`entry_type: 'maintenance'\`
    - \`significance_type: 'milestone'\`

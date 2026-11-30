@@ -40,6 +40,11 @@ describe('adversarial-audit-skill prompt', () => {
         expect(text).toContain('None needed')
         expect(text).toContain('**Optional (Skip by default)**')
 
+        expect(text).toContain('executing automation/sidecar prompt')
+        expect(text).toContain('interactive HITL')
+        expect(text).toContain('repo-local workflow skills')
+        expect(text).not.toContain('pairStoredScope')
+        expect(text).not.toContain('Detector 3 (complexity)')
         expect(text).not.toContain('C:\\Users')
         expect(text).not.toContain('invoke_subagent')
         expect(text).not.toContain('bun path/to/commit.ts')
@@ -48,6 +53,9 @@ describe('adversarial-audit-skill prompt', () => {
         const buildText = buildRes.messages[0]?.content.text ?? ''
         expect(buildText).toContain('closed-loop self-improvement')
         expect(buildText).toContain('wrapped starter prompts')
+        expect(buildText).toContain('executing automation/sidecar prompt')
+        expect(buildText).toContain('Self-Improvement Proposals')
+        expect(buildText).not.toContain('pairStoredScope')
         expect(buildText).not.toContain('C:\\Users')
 
         const copilotRes = await getPrompt('adversarial-audit-skill', { copilot: 'true' }, db)
