@@ -131,7 +131,8 @@ services:
     extra_hosts:
       - "host.docker.internal:${MJ_SCRAPE_HOST:-host-gateway}"
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       - DD_API_KEY=${DD_API_KEY}
       - DD_SITE=datadoghq.com

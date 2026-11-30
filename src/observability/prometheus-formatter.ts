@@ -12,11 +12,11 @@ const LABEL_ESCAPE_CHECK_RE = /[\\\n\r"]/
 const LABEL_SANITIZE_CHECK_RE = /[^a-zA-Z0-9_]/
 
 /**
- * Escapes characters for Prometheus label values: \, ", and \n.
+ * Escapes characters for Prometheus 0.0.4 label values: \, ", and \n (\r / \r\n normalized to \n).
  */
 function escapeLabelValue(value: string): string {
     if (!LABEL_ESCAPE_CHECK_RE.test(value)) return value
-    return value.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/"/g, '\\"')
+    return value.replace(/\\/g, '\\\\').replace(/\r\n?/g, '\\n').replace(/\n/g, '\\n').replace(/"/g, '\\"')
 }
 
 /**

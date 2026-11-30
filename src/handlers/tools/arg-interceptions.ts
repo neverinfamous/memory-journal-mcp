@@ -302,6 +302,47 @@ function extractSafeUseTestDb(
     return { cleanArgs: rest, useTest: seenBool === true }
 }
 
+function invokeNonRecordIntercepted(
+    toolName: string,
+    rawParams: unknown,
+    innerHandler: (args: unknown) => Promise<unknown>,
+    config?: ToolHandlerConfig
+): Promise<unknown> {
+    const metricsInstance = config?.runtime?.metrics
+    const metricsCall =
+        metricsInstance !== undefined
+            ? (): Promise<unknown> =>
+                  wrapWithMetrics(toolName, () => innerHandler(rawParams), metricsInstance)({})
+            : (): Promise<unknown> => innerHandler(rawParams)
+    const interceptor = config?.runtime?.auditInterceptor ?? null
+    return interceptor !== null && interceptor !== undefined
+        ? interceptor.around(toolName, {}, metricsCall)
+        : metricsCall()
+}
+
+function runWithOptionalContext(
+    useTest: boolean,
+    projectRegistry: ToolHandlerConfig['projectRegistry'],
+    fn: () => Promise<unknown>
+): Promise<unknown> {
+    const hasScopedRegistry = projectRegistry !== undefined
+    if (!useTest && !hasScopedRegistry) return fn()
+    const existing = getRequestContext()
+    const needsTestDb = useTest && existing?.useTestDb !== true
+    const needsRegistry =
+        hasScopedRegistry &&
+        (existing?.hasProjectRegistry !== true || existing.projectRegistry !== projectRegistry)
+    if (!needsTestDb && !needsRegistry) return fn()
+    return requestContextStorage.run(
+        {
+            ...existing,
+            ...(needsTestDb ? { useTestDb: true } : {}),
+            ...(needsRegistry ? { hasProjectRegistry: true, projectRegistry } : {}),
+        },
+        fn
+    )
+}
+
 /** Wrap a tool handler with metrics, audit interceptor, and `use_test_db` context isolation. */
 export function wrapToolHandlerWithInterceptors(
     toolName: string,
@@ -322,58 +363,23 @@ export function wrapToolHandlerWithInterceptors(
                   metricsInstance
               )
             : innerHandler
-
-    const interceptor =
-        config?.runtime !== undefined && config.runtime !== null
-            ? config.runtime.auditInterceptor
-            : null
-
+    const interceptor = config?.runtime?.auditInterceptor ?? null
     const runIntercepted = (args: Record<string, unknown>): Promise<unknown> =>
         interceptor !== null && interceptor !== undefined
             ? interceptor.around(toolName, args, () => metricsWrapped(args))
             : metricsWrapped(args)
 
     return async (params: unknown): Promise<unknown> => {
-        const hasScopedRegistry = config?.projectRegistry !== undefined
         if (!isRecord(params)) {
-            if (hasScopedRegistry) {
-                const existing = getRequestContext()
-                const needsRegistry =
-                    existing?.hasProjectRegistry !== true ||
-                    existing.projectRegistry !== config.projectRegistry
-                if (needsRegistry) {
-                    return await requestContextStorage.run(
-                        { ...existing, hasProjectRegistry: true, projectRegistry: config.projectRegistry },
-                        () => innerHandler(params)
-                    )
-                }
-            }
-            return await innerHandler(params)
+            return await runWithOptionalContext(false, config?.projectRegistry, () =>
+                invokeNonRecordIntercepted(toolName, params, innerHandler, config)
+            )
         }
         const extracted = extractSafeUseTestDb(toolName, params)
         if ('errorResponse' in extracted) return extracted.errorResponse
-        const { cleanArgs, useTest } = extracted
-        if (useTest || hasScopedRegistry) {
-            const existing = getRequestContext()
-            const needsTestDb = useTest && existing?.useTestDb !== true
-            const needsRegistry =
-                hasScopedRegistry &&
-                (existing?.hasProjectRegistry !== true ||
-                    existing.projectRegistry !== config.projectRegistry)
-            if (needsTestDb || needsRegistry) {
-                return await requestContextStorage.run(
-                    {
-                        ...existing,
-                        ...(needsTestDb ? { useTestDb: true } : {}),
-                        ...(needsRegistry
-                            ? { hasProjectRegistry: true, projectRegistry: config.projectRegistry }
-                            : {}),
-                    },
-                    () => runIntercepted(cleanArgs)
-                )
-            }
-        }
-        return await runIntercepted(cleanArgs)
+        return await runWithOptionalContext(extracted.useTest, config?.projectRegistry, () =>
+            runIntercepted(extracted.cleanArgs)
+        )
     }
 }
 

@@ -105,7 +105,7 @@ export const metricsTokensResource: InternalResourceDef = {
         const rows = breakdown
             .map(
                 (t) =>
-                    `  - tool: ${t.toolName}\n` +
+                    `  - tool: ${fenceNonCanonicalRefOrKey(t.toolName)}\n` +
                     `    calls: ${t.callCount}\n` +
                     `    input_tokens: ${t.inputTokens}\n` +
                     `    output_tokens: ${t.outputTokens}\n` +
@@ -270,7 +270,7 @@ export const metricsLatencyResource: InternalResourceDef = {
         const rows = summary
             .map(
                 (t) =>
-                    `  - tool: ${t.toolName}\n` +
+                    `  - tool: ${fenceNonCanonicalRefOrKey(t.toolName)}\n` +
                     `    count: ${String(t.count)}\n` +
                     `    p50_ms: ${String(t.p50Ms)}\n` +
                     `    p95_ms: ${String(t.p95Ms)}\n` +
@@ -287,7 +287,7 @@ export const metricsLatencyResource: InternalResourceDef = {
 }
 
 // ============================================================================
-// Convenience: all four metrics resources
+// Convenience: all six metrics resources
 // ============================================================================
 
 export function getMetricsResourceDefinitions(): InternalResourceDef[] {

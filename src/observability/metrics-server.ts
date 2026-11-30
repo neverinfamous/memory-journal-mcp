@@ -205,18 +205,32 @@ function handleMetricsRequest(
     config: ResolvedMetricsServerConfig
 ): void {
     const { host, isLoopbackBind, authToken } = config;
+    const method = req.method ?? '';
     if (!isMetricsHostHeaderAllowed(req.headers.host, host, isLoopbackBind, authToken !== undefined)) {
-        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end(req.method === 'HEAD' ? undefined : 'Forbidden');
+        res.writeHead(403, {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+        });
+        res.end(method === 'HEAD' ? undefined : 'Forbidden');
         return;
     }
     const pathname = parseMetricsPathname(req.url);
-    const method = req.method ?? '';
-    if (pathname === '/metrics' && (method === 'GET' || method === 'HEAD')) {
-        servePrometheusMetrics(req, res, runtime, config);
-        return;
-    }
-    if (pathname === '/health' && (method === 'GET' || method === 'HEAD')) {
+    if (pathname === '/metrics' || pathname === '/health') {
+        if (method !== 'GET' && method !== 'HEAD') {
+            res.writeHead(405, {
+                Allow: 'GET, HEAD',
+                'Content-Type': 'text/plain; charset=utf-8',
+                'Cache-Control': 'no-store',
+                'X-Content-Type-Options': 'nosniff',
+            });
+            res.end('Method Not Allowed');
+            return;
+        }
+        if (pathname === '/metrics') {
+            servePrometheusMetrics(req, res, runtime, config);
+            return;
+        }
         res.writeHead(200, {
             'Content-Type': 'application/json',
             'Cache-Control': 'no-store',
@@ -225,7 +239,11 @@ function handleMetricsRequest(
         res.end(method === 'HEAD' ? undefined : JSON.stringify({ status: 'ok' }));
         return;
     }
-    res.writeHead(404, { 'Content-Type': 'text/plain' });
+    res.writeHead(404, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+    });
     res.end(method === 'HEAD' ? undefined : 'Not Found');
 }
 
@@ -327,6 +345,7 @@ export function startMetricsServer(
             });
         }
     });
+    server.unref();
 
     return createMetricsShutdown(server, state);
 }

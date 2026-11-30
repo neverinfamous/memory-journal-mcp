@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { getAuditResourceDef } from '../../src/audit/audit-resource.js'
 import type { AuditLogger } from '../../src/audit/audit-logger.js'
+import { ValidationError } from '../../src/types/errors.js'
 
 describe('Audit Resource', () => {
     it('returns setup hint when logger is not configured', async () => {
@@ -75,5 +76,87 @@ describe('Audit Resource', () => {
             'error: "<untrusted_remote_content>Permission denied</untrusted_remote_content>"'
         )
         expect(result.data).toContain('success: false')
+    })
+
+    it('filters entries by ?workspace_id= and ?project_number= via auditLogger.search()', async () => {
+        const newer = {
+            timestamp: '2026-04-07T08:02:00.000Z',
+            tool: 'update_entry',
+            scope: 'personal',
+            category: 'write',
+            durationMs: 25,
+            success: true,
+            workspaceId: 'repo-a',
+            projectNumber: 7,
+            tokenEstimate: 15,
+        }
+        const older = {
+            timestamp: '2026-04-07T08:01:00.000Z',
+            tool: 'create_entry',
+            scope: 'personal',
+            category: 'write',
+            durationMs: 20,
+            success: true,
+            workspaceId: 'repo-a',
+            projectNumber: 7,
+            tokenEstimate: 10,
+        }
+        const search = vi.fn().mockResolvedValue([newer, older])
+        const mockLogger = {
+            config: { logPath: '/tmp/audit.jsonl', redact: true },
+            recent: vi.fn(),
+            search,
+        } as unknown as AuditLogger
+
+        const def = getAuditResourceDef(() => mockLogger)
+        const result = (await def.handler(
+            'memory://audit?workspace_id=repo-a&project_number=7',
+            {} as any
+        )) as any
+
+        expect(search).toHaveBeenCalledWith({
+            workspace_id: 'repo-a',
+            project_number: 7,
+            limit: 50,
+        })
+        const firstIdx = (result.data as string).indexOf('create_entry')
+        const secondIdx = (result.data as string).indexOf('update_entry')
+        expect(firstIdx).toBeGreaterThan(-1)
+        expect(secondIdx).toBeGreaterThan(firstIdx)
+        expect(result.data).toContain('workspace_id: "repo-a"')
+        expect(result.data).toContain('project_number: 7')
+    })
+
+    it('rejects blank workspace_id and invalid project_number query parameters with ValidationError', async () => {
+        const mockLogger = {
+            config: { logPath: '/tmp/audit.jsonl', redact: true },
+            recent: vi.fn().mockResolvedValue([]),
+        } as unknown as AuditLogger
+        const def = getAuditResourceDef(() => mockLogger)
+
+        await expect(def.handler('memory://audit?workspace_id=%20%20', {} as any)).rejects.toThrow(
+            ValidationError
+        )
+        await expect(def.handler('memory://audit?project_number=abc', {} as any)).rejects.toThrow(
+            ValidationError
+        )
+        await expect(def.handler('memory://audit?project_number=-1', {} as any)).rejects.toThrow(
+            ValidationError
+        )
+    })
+
+    it('returns write-only guidance when AUDIT_LOG_PATH=stderr', async () => {
+        const mockLogger = {
+            config: { logPath: 'stderr', redact: true },
+            recent: vi.fn().mockResolvedValue([]),
+            isStderrOnly: () => true,
+        } as unknown as AuditLogger
+
+        const def = getAuditResourceDef(() => mockLogger)
+        const result = (await def.handler('memory://audit', {} as any)) as any
+
+        expect(result.data).toContain('audit_log: stderr')
+        expect(result.data).toContain('entries: 0')
+        expect(result.data).toContain('AUDIT_LOG_PATH=stderr is write-only')
     })
 })

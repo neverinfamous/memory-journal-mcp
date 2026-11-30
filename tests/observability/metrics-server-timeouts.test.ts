@@ -26,9 +26,10 @@ function getFreeLoopbackPort(): Promise<number> {
     })
 }
 
-async function httpGetOnce(
+async function httpRequestOnce(
     port: number,
-    reqPath: string
+    reqPath: string,
+    method = 'GET'
 ): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
     const attempt = (): Promise<{
         status: number
@@ -37,7 +38,7 @@ async function httpGetOnce(
     }> =>
         new Promise((resolve, reject) => {
             const req = http.request(
-                { hostname: '127.0.0.1', port, path: reqPath, method: 'GET' },
+                { hostname: '127.0.0.1', port, path: reqPath, method },
                 (res) => {
                     const chunks: Buffer[] = []
                     res.on('data', (chunk: Buffer) => chunks.push(chunk))
@@ -71,26 +72,49 @@ async function httpGetOnce(
 }
 
 describe('startMetricsServer timeouts & routing', () => {
-    it('serves /metrics (200), /health (200), and /invalid (404), then shuts down cleanly', async () => {
+    it('serves /metrics (200), /health (200), /invalid (404), HEAD, and 405 for non-GET/HEAD', async () => {
         const runtime = new ServerRuntime()
         runtime.metrics.recordResourceRead('memory://briefing/sample-repo?pin_session=false')
         const port = await getFreeLoopbackPort()
         const stop = startMetricsServer(runtime, port)
 
         try {
-            const metricsRes = await httpGetOnce(port, '/metrics')
+            const metricsRes = await httpRequestOnce(port, '/metrics')
             expect(metricsRes.status).toBe(200)
             expect(metricsRes.headers['content-type']).toBe('text/plain; version=0.0.4; charset=utf-8')
             expect(metricsRes.body).toContain(
                 'mcp_resource_reads_total{resource="memory://briefing/sample-repo"} 1'
             )
 
-            const invalidRes = await httpGetOnce(port, '/invalid')
-            expect(invalidRes.status).toBe(404)
+            const headMetricsRes = await httpRequestOnce(port, '/metrics', 'HEAD')
+            expect(headMetricsRes.status).toBe(200)
+            expect(headMetricsRes.headers['content-type']).toBe(
+                'text/plain; version=0.0.4; charset=utf-8'
+            )
+            expect(headMetricsRes.body).toBe('')
 
-            const healthRes = await httpGetOnce(port, '/health')
+            const invalidRes = await httpRequestOnce(port, '/invalid')
+            expect(invalidRes.status).toBe(404)
+            expect(invalidRes.headers['cache-control']).toBe('no-store')
+            expect(invalidRes.headers['x-content-type-options']).toBe('nosniff')
+
+            const healthRes = await httpRequestOnce(port, '/health')
             expect(healthRes.status).toBe(200)
             expect(JSON.parse(healthRes.body)).toEqual({ status: 'ok' })
+
+            const headHealthRes = await httpRequestOnce(port, '/health', 'HEAD')
+            expect(headHealthRes.status).toBe(200)
+            expect(headHealthRes.body).toBe('')
+
+            const postMetricsRes = await httpRequestOnce(port, '/metrics', 'POST')
+            expect(postMetricsRes.status).toBe(405)
+            expect(postMetricsRes.headers['allow']).toBe('GET, HEAD')
+            expect(postMetricsRes.headers['cache-control']).toBe('no-store')
+            expect(postMetricsRes.headers['x-content-type-options']).toBe('nosniff')
+
+            const postHealthRes = await httpRequestOnce(port, '/health', 'POST')
+            expect(postHealthRes.status).toBe(405)
+            expect(postHealthRes.headers['allow']).toBe('GET, HEAD')
         } finally {
             await stop()
         }

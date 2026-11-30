@@ -188,7 +188,8 @@ describe('Pass 45 Storage, Transport, Filter & CLI Regressions', () => {
         const metrics = new MetricsAccumulator()
         metrics.recordUser('alice\rinjected')
         const prom = formatPrometheusMetrics(metrics, { includeUserBreakdown: true })
-        expect(prom).toContain('alice\\rinjected')
+        expect(prom).toContain('alice\\ninjected')
+        expect(prom).not.toContain('alice\\rinjected')
         expect(prom).not.toMatch(/alice\rinjected/)
     })
 
