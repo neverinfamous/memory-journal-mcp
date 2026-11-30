@@ -719,6 +719,20 @@ for (const file of codemodeFiles) {
   fixedContent = fixedContent.replace(/metadata:\s*\{\s*framework:\s*'nextjs'\s*\}/g, "absolute_path: '/tmp/test-codemode-project-v2'");
   fixedContent = fixedContent.replace(/const pNum = register\.projectNumber/g, "const pNum = register.project?.name");
 
+  if (file === 'test-cm-io.md') {
+    fixedContent = fixedContent.replace(
+      /\/\/ Test code:\r?\nconst MOCK_DIR = '\/workspace\/memory-journal-mcp\/test-server\/codemode\/cm_test_export'\r?\n\r?\n\/\/ Export 5 entries to temporary directory\r?\nconst exportResult = await mj\.io\.exportMarkdown\(\{\r?\n  output_dir: MOCK_DIR,\r?\n  limit: 5,\r?\n\}\)\r?\n\r?\n\/\/ Run dry-run import on the sandbox folder\r?\nconst importResult = await mj\.io\.importMarkdown\(\{\r?\n  source_dir: MOCK_DIR,\r?\n  dry_run: true,\r?\n\}\)\r?\n\r?\n\/\/ Path Traversal Security\r?\nconst traversal = await mj\.io\.exportMarkdown\(\{\r?\n  output_dir: '\.\.\/\.\.\/\.\.\/etc\/shadow',\r?\n  limit: 1,\r?\n\}\)/,
+      "// Test code (if ALLOWED_IO_ROOTS excludes /workspace/memory-journal-mcp, substitute a throwaway path inside an active ALLOWED_IO_ROOTS root and delete the exported folder afterward):\nconst MOCK_DIR = '/workspace/memory-journal-mcp/test-server/codemode/cm_test_export'\n\n// Export 5 entries to temporary directory\nconst exportResult = await mj.io.exportMarkdown({\n  output_dir: MOCK_DIR,\n  limit: 5,\n})\nif (!exportResult.success) return { success: false, error: exportResult.error }\n\n// Run dry-run import on the sandbox folder\nconst importResult = await mj.io.importMarkdown({\n  source_dir: MOCK_DIR,\n  dry_run: true,\n})\nif (!importResult.success) return { success: false, error: importResult.error }\n\n// Path Traversal Security\nconst traversal = await mj.io.exportMarkdown({\n  output_dir: '../../../etc/shadow',\n  limit: 1,\n})"
+    );
+    fixedContent = fixedContent.replace(
+      /\/\/ Test code:\r?\nconst MOCK_DIR = '\/workspace\/memory-journal-mcp\/test-server\/codemode\/cm_test_export'\r?\n\r?\n\/\/ Note: Test depends on some files existing in the mock dir\r?\nconst externalResult = await mj\.io\.importExternal\(\{\r?\n  source_dir: MOCK_DIR,\r?\n  source_format: 'notion',\r?\n  dry_run: true,\r?\n\}\)/,
+      "// Test code (if ALLOWED_IO_ROOTS excludes /workspace/memory-journal-mcp, substitute the same throwaway path inside an active ALLOWED_IO_ROOTS root and delete the exported folder after Phase 26.3):\nconst MOCK_DIR = '/workspace/memory-journal-mcp/test-server/codemode/cm_test_export'\n\n// Note: Test depends on some files existing in the mock dir\nconst externalResult = await mj.io.importExternal({\n  source_dir: MOCK_DIR,\n  source_format: 'notion',\n  dry_run: true,\n})\nif (!externalResult.success) return { success: false, error: externalResult.error }"
+    );
+    fixedContent = fixedContent.replace(
+      /- `exportMarkdown` cleanly halts and throws structured errors attempting dir traversal or lacking `ALLOWED_IO_ROOTS` permission\./,
+      "- `exportMarkdown` cleanly halts and returns structured errors (`success: false`, `code: 'PATH_TRAVERSAL'`) when attempting dir traversal or lacking `ALLOWED_IO_ROOTS` permission."
+    );
+  }
   if (file === 'test-cm-admin-projects.md') {
     fixedContent = fixedContent.replace(
       /\/\/ Test code:\r?\n\/\/ 1\. Register project\r?\nconst register = await mj\.admin\.registerProject\(\{\r?\n  name: 'test-codemode-project',\r?\n  absolute_path: '\/tmp\/test-codemode-project'\r?\n\}\)\r?\nconst pNum = register\.project\?\.name/,

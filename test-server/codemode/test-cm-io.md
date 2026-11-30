@@ -61,7 +61,7 @@ return {
 ### 26.2 Markdown File Orchestration
 
 ```javascript
-// Test code:
+// Test code (if ALLOWED_IO_ROOTS excludes /workspace/memory-journal-mcp, substitute a throwaway path inside an active ALLOWED_IO_ROOTS root and delete the exported folder afterward):
 const MOCK_DIR = '/workspace/memory-journal-mcp/test-server/codemode/cm_test_export'
 
 // Export 5 entries to temporary directory
@@ -69,12 +69,14 @@ const exportResult = await mj.io.exportMarkdown({
   output_dir: MOCK_DIR,
   limit: 5,
 })
+if (!exportResult.success) return { success: false, error: exportResult.error }
 
 // Run dry-run import on the sandbox folder
 const importResult = await mj.io.importMarkdown({
   source_dir: MOCK_DIR,
   dry_run: true,
 })
+if (!importResult.success) return { success: false, error: importResult.error }
 
 // Path Traversal Security
 const traversal = await mj.io.exportMarkdown({
@@ -106,7 +108,7 @@ return {
 ### 26.3 External Imports (`importExternal`)
 
 ```javascript
-// Test code:
+// Test code (if ALLOWED_IO_ROOTS excludes /workspace/memory-journal-mcp, substitute the same throwaway path inside an active ALLOWED_IO_ROOTS root and delete the exported folder after Phase 26.3):
 const MOCK_DIR = '/workspace/memory-journal-mcp/test-server/codemode/cm_test_export'
 
 // Note: Test depends on some files existing in the mock dir
@@ -115,6 +117,7 @@ const externalResult = await mj.io.importExternal({
   source_format: 'notion',
   dry_run: true,
 })
+if (!externalResult.success) return { success: false, error: externalResult.error }
 
 return {
   externalSuccess: externalResult.success,
@@ -139,4 +142,4 @@ return {
 - `mj.io.exportMarkdown` securely sanitizes output paths and rejects `../` traversal attempts.
 - `mj.io.importMarkdown` successfully identifies `.md` files and provides simulated dry-run statistics.
 - `mj.io.importExternal` gracefully parses external `.md` files with dry-run support.
-- `exportMarkdown` cleanly halts and throws structured errors attempting dir traversal or lacking `ALLOWED_IO_ROOTS` permission.
+- `exportMarkdown` cleanly halts and returns structured errors (`success: false`, `code: 'PATH_TRAVERSAL'`) when attempting dir traversal or lacking `ALLOWED_IO_ROOTS` permission.
