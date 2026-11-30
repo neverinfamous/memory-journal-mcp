@@ -63,6 +63,7 @@ export type RawCommitBatchItem = {
   inlineNumstats?: NumstatCommitMap;
 };
 
+// [INVARIANT]: Slice RECORD_START_FIELDS from front and RECORD_END_FIELDS from back so embedded FIELD_SEPARATOR sequences in commit bodies never shift trailing indices.
 function extractRecordParts(commitBlock: string): string[] | null {
   const parts: string[] = [];
   const sepLen = FIELD_SEPARATOR.length;

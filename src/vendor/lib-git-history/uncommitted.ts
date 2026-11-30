@@ -171,6 +171,7 @@ function parseUncommittedNumstat(numstat: string): Map<string, UncommittedNumsta
     const ins = part.slice(0, tab1);
     const del = part.slice(tab1 + 1, tab2);
     let file = part.slice(tab2 + 1);
+    // [INVARIANT]: git diff --numstat -z emits \0<old>\0<new>\0 (reversed vs status -z), so i += 2 skips oldPath to key by newPath.
     if (file === '') {
       i += 2;
       file = parts[i] ?? '';
@@ -360,7 +361,7 @@ function runGitDiffBoundedAsync(gitArgs: string[], cwd: string, maxPatchLen: num
     let resolveStderr: (() => void) | undefined;
     const stderrSettled = new Promise<void>((r) => { if (stderrEnded) r(); else resolveStderr = r; });
     const finishStderr = (): void => { if (!stderrEnded) { stderrEnded = true; resolveStderr?.(); } };
-    const killChild = (): void => { try { child.kill('SIGKILL'); } catch { /* ignore */ } };
+    const killChild = (): void => { try { child.kill('SIGKILL'); } catch { /* process may have already exited */ } };
     const timer = setTimeout(() => { timedOut = true; killChild(); }, GIT_TIMEOUT_MS);
     timer.unref();
     const finish = (err: Error | null, res?: BoundedDiffResult): void => {
@@ -384,12 +385,16 @@ function runGitDiffBoundedAsync(gitArgs: string[], cwd: string, maxPatchLen: num
     child.on('close', (code) => {
       if (!capped && timedOut) { finish(new Error(`git diff timed out after ${GIT_TIMEOUT_MS}ms`)); return; }
       if (!capped && code !== 0) {
-        const cleanErr = scrubCredentialUrls(errText.trim()) || `git diff exited ${code ?? 'unknown'}`;
-        if (stderrEnded) { finish(Object.assign(new Error(cleanErr), { stderr: cleanErr })); return; }
+        // [INVARIANT]: Read errText after stderrSettled so unborn-HEAD stderr draining behind child close is never dropped.
+        const buildErr = (): Error => {
+          const cleanErr = scrubCredentialUrls(errText.trim()) || `git diff exited ${code ?? 'unknown'}`;
+          return Object.assign(new Error(cleanErr), { stderr: cleanErr });
+        };
+        if (stderrEnded) { finish(buildErr()); return; }
         let dt: ReturnType<typeof setTimeout> | undefined;
         const cap = new Promise<void>((r) => { dt = setTimeout(r, 2000); dt.unref(); });
         void Promise.race([stderrSettled, cap]).finally(() => { if (dt !== undefined) clearTimeout(dt); })
-          .then(() => finish(Object.assign(new Error(cleanErr), { stderr: cleanErr })));
+          .then(() => finish(buildErr()));
         return;
       }
       const firstChunk = chunks.length === 1 ? chunks[0] : undefined;

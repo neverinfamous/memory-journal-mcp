@@ -20,7 +20,7 @@ export function unregisterActiveProcess(proc: ChildProcess): void {
 export function cleanupActiveProcesses(): void {
   for (const proc of activeChildProcesses) {
     if (proc.exitCode === null && proc.signalCode === null && !proc.killed) {
-      try { proc.kill('SIGKILL'); } catch { /* ignore */ }
+      try { proc.kill('SIGKILL'); } catch { /* process may have already exited */ }
     }
   }
 }
@@ -149,7 +149,7 @@ export function readContainedTextFileSync(rootDir: string, rawPath: string, maxB
     }
     return { ok: true, realPath: check.realPath, content: buf.toString('utf8', 0, offset) };
   } finally {
-    try { fs.closeSync(fd); } catch { /* ignore */ }
+    try { fs.closeSync(fd); } catch { /* best-effort fd close */ }
   }
 }
 
@@ -175,6 +175,7 @@ export function openContainedWriteFd(rootDir: string, rawPath: string): Containe
     return { ok: false, reason: `Refusing to write to symlink or non-regular file: ${safeTarget}` };
   }
   const noFollow = fs.constants.O_NOFOLLOW;
+  // [INVARIANT]: Omit O_TRUNC from openFlags and call ftruncateSync only after fstat and Win32 symlink-race verification.
   const openFlags = lstat
     ? fs.constants.O_WRONLY | (noFollow ?? 0)
     : fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (noFollow ?? 0);
@@ -198,7 +199,7 @@ export function openContainedWriteFd(rootDir: string, rawPath: string): Containe
     fs.ftruncateSync(fd, 0);
     return { ok: true, fd, targetPath: safeTarget };
   } catch (err: unknown) {
-    try { fs.closeSync(fd); } catch { /* ignore */ }
+    try { fs.closeSync(fd); } catch { /* best-effort fd close on error */ }
     return { ok: false, reason: err instanceof Error ? err.message : String(err) };
   }
 }
@@ -237,6 +238,7 @@ export function assertValidLockedGitArgs(lockedArgs: readonly string[]): void {
     }
     if (pastEndOfOptions) continue;
     if (arg === '--') { pastEndOfOptions = true; prevWasDashC = false; continue; }
+    // [BOUNDARY]: -c is whitelisted only as git log's combined-diff flag; prevWasDashC blocks following key=value config injection.
     if (prevWasDashC && /^[a-z0-9_.-]+=/i.test(arg)) throw new Error(`Unsafe git -c config argument: ${arg}`);
     prevWasDashC = arg === '-c';
     if (!arg.startsWith('-')) continue;

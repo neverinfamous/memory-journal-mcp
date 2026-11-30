@@ -158,12 +158,13 @@ export function setupGitProcessLifecycle(proc: ReturnType<typeof spawn>, ac: Abo
   const processComplete = createProcessCompletionPromise(proc, ac, stderr, (err) => {
     streamError = err;
   });
+  // [INVARIANT]: Attach no-op handler so early generator exit or abort before awaiting processComplete cannot cause UnhandledPromiseRejection.
   processComplete.catch(() => {});
 
   const cleanup = (): void => {
     clearTimeouts();
     if (proc.exitCode === null && proc.signalCode === null && !proc.killed) {
-      try { proc.kill('SIGKILL'); } catch { /* ignore */ }
+      try { proc.kill('SIGKILL'); } catch { /* process may have already exited */ }
     }
     activeProcesses.delete(proc);
   };
@@ -210,7 +211,7 @@ export function getGitTagRange(cwd: string = process.cwd()): { range: string; is
     }
     return { range: `${tagName}..HEAD`, isFallback: false, headSha };
   } catch {
-    // Ignore and fallback
+    // Unborn HEAD or missing git history falls back to HEAD
   }
   return { range: 'HEAD', isFallback: true, headSha };
 }
@@ -331,7 +332,7 @@ export async function* streamGitRecords(
   const stdout = proc.stdout;
   if (!stdout || !proc.stderr || (hasStdin && !proc.stdin)) {
     activeProcesses.delete(proc);
-    try { proc.kill('SIGKILL'); } catch { /* ignore */ }
+    try { proc.kill('SIGKILL'); } catch { /* process may have already exited */ }
     throw new Error('Missing stdio');
   }
 
@@ -389,7 +390,7 @@ export async function* spawnGitBinaryStream(
   const proc = spawnGitWithEnoentGuard(args, cwd, ac.signal, hasStdin);
   if (!proc.stdout || !proc.stderr || (hasStdin && !proc.stdin)) {
     activeProcesses.delete(proc);
-    try { proc.kill('SIGKILL'); } catch { /* ignore */ }
+    try { proc.kill('SIGKILL'); } catch { /* process may have already exited */ }
     throw new Error('Missing stdio');
   }
   if (stdinShas && proc.stdin) writeStdinShas(proc.stdin, stdinShas);

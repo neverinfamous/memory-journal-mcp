@@ -101,6 +101,7 @@ function parseCategoryList(val: string, categories: string[]): void {
   }
 }
 
+// [INVARIANT]: Push guards allow <= MAX_ARRAY_LENGTH (one over cap) so enforceMaxArray detects overflow, logs a truncation warning, and trims.
 function enforceMaxArray(arr: unknown[], name: string, sha: string): void {
   if (arr.length > MAX_ARRAY_LENGTH) {
     console.warn(

@@ -23,6 +23,7 @@ export interface BinaryStreamState {
   cappedPrefix?: Buffer | null;
 }
 
+// [INVARIANT]: Callers must push `textChunk` onto `chunks` as the last element before calling; loop starts at `chunks.length - 2`.
 export function hasCrossChunkTextBoundary(chunks: string[], textChunk: string, recordSeparator: string): boolean {
   const needed = recordSeparator.length - 1;
   if (needed <= 0) return false;
@@ -147,6 +148,7 @@ export function drainTextChunks(
   return records;
 }
 
+// [INVARIANT]: Callers must push `buf` onto `chunks` as the last element before calling; loop starts at `chunks.length - 2`.
 export function hasCrossChunkBoundary(chunks: Buffer[], buf: Buffer, boundary: Buffer): boolean {
   const needed = boundary.length - 1;
   if (needed <= 0) return false;

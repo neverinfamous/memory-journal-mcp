@@ -28,7 +28,7 @@ let isReadOnly = false;
 const dbStates = new WeakMap<Database, DbRuntimeState>();
 const MAX_STMT_CACHE_SIZE = 32;
 
-const finalizeStatement = (stmt: SqlStatement): void => { try { stmt.finalize(); } catch { /* ignore */ } };
+const finalizeStatement = (stmt: SqlStatement): void => { try { stmt.finalize(); } catch { /* statement or db may already be finalized/closed */ } };
 
 function getOrCreateDbState(database: Database, readonly = false): DbRuntimeState {
   let state = dbStates.get(database);
@@ -237,6 +237,7 @@ const hasValidCommitsSchema = (nextDb: Database): boolean => isValidSqliteCommit
 
 function initializeSchema(nextDb: Database): void {
   nextDb.exec('PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16384; PRAGMA foreign_keys = OFF;');
+  // [INVARIANT]: Double-check schema version before and inside BEGIN IMMEDIATE to skip warm-read write locks while preventing concurrent DDL races.
   if (readUserVersion(nextDb) === CACHE_SCHEMA_VERSION && hasValidCommitsSchema(nextDb)) return;
   nextDb.exec('BEGIN IMMEDIATE;');
   try {
@@ -252,7 +253,7 @@ function initializeSchema(nextDb: Database): void {
       );
     }
     nextDb.exec('COMMIT;');
-  } catch (err: unknown) { try { nextDb.exec('ROLLBACK;'); } catch { /* ignore */ } throw err; }
+  } catch (err: unknown) { try { nextDb.exec('ROLLBACK;'); } catch { /* best-effort rollback before rethrowing err */ } throw err; }
 }
 
 /** [INTENT]: Open an isolated cache Database handle without mutating the module singleton. */
@@ -273,7 +274,7 @@ export function openScopedCache(dbPath: string, readonly = false, expectedRootDi
       initializeSchema(nextDb);
       if (!isMemory) safeChmodSqliteFiles(targetPath);
     }
-  } catch (err: unknown) { try { nextDb.close(); } catch { /* ignore */ } throw err; }
+  } catch (err: unknown) { try { nextDb.close(); } catch { /* best-effort close before rethrowing err */ } throw err; }
   getOrCreateDbState(nextDb, readonly && !isMemory);
   return nextDb;
 }
@@ -304,7 +305,7 @@ export function closeCache(targetDb?: Database): void {
       for (const stmt of state.stmtCache.values()) finalizeStatement(stmt);
       state.stmtCache.clear(); state.insertTx = null; state.patchUpdateTx = null;
     }
-    if (optimize) { try { activeDb.exec('PRAGMA optimize;'); } catch { /* ignore */ } }
+    if (optimize) { try { activeDb.exec('PRAGMA optimize;'); } catch { /* best-effort planner hint on close; do not block activeDb.close() */ } }
     activeDb.close();
   } finally {
     dbStates.delete(activeDb);

@@ -344,6 +344,7 @@ function inspectLeadingSlice(
   return { unsafe: false, nullable, wordBarrier: allWordBarrier, anchored: allAnchored && !nullable, wordOnly: allWordOnly };
 }
 
+// [INVARIANT]: hasBarrier requires a non-nullable ASCII-word atom before unbounded non-word loops to prevent O(N^2) leading-branch ReDoS.
 function inspectLeadingBranch(
   pattern: string,
   start: number,

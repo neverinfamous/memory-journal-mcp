@@ -76,7 +76,7 @@ export function assertSafeSqlitePath(targetPath: string, expectedRootDir?: strin
 
 export function safeChmodSqliteFiles(targetPath: string): void {
   for (const suffix of ['', '-wal', '-shm', '-journal']) {
-    try { fs.chmodSync(`${targetPath}${suffix}`, 0o600); } catch { /* ignore */ }
+    try { fs.chmodSync(`${targetPath}${suffix}`, 0o600); } catch { /* sidecar may not exist or chmod unsupported on Win32 */ }
   }
 }
 

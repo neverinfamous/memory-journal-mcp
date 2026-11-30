@@ -71,6 +71,7 @@ export const IMPACT_LOW = 0.2;
 const FLATTEN_SCRATCH_CHARS = 4096;
 const FLATTEN_SCRATCH = Buffer.allocUnsafe(FLATTEN_SCRATCH_CHARS * 2);
 
+// [INVARIANT]: Detaches slices from multi-MB stream buffers to avoid sliced-string retention; must stay sync because it reuses FLATTEN_SCRATCH.
 export function flattenString(str: string): string {
   const len = str.length;
   if (len <= 1) return str;

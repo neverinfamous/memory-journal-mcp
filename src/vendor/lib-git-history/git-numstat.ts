@@ -36,6 +36,7 @@ function parseNumstatRecord(recordBuf: Buffer, shaEnd: number): NumstatCommitMap
       i++;
       continue;
     }
+    // [INVARIANT]: In --numstat -z, renames emit "<ins>\t<del>\t\0<old>\0<new>\0", so parseNumstatLineIntoMap consumes 2 extra NUL tokens via readUntilNul.
     parseNumstatLineIntoMap(readUntilNul(), readUntilNul, currentMap);
   }
 

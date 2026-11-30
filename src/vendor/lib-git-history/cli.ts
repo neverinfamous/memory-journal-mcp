@@ -178,6 +178,7 @@ export function parseArguments(): CliArgs {
       }
       const next = rawArgs[i + 1];
       const optName = curr.startsWith('--') && !curr.includes('=') ? curr.slice(2) : '';
+      // [BOUNDARY]: Join numeric tokens into --flag=value before parseArgs so negative numbers reach validateCliValues instead of failing as unknown short flags.
       if (next && optName !== '' && STRING_CLI_OPTIONS.has(optName) && NUMERIC_ARG_REGEX.test(next)) {
         args.push(`${curr}=${next}`);
         i++;
@@ -187,11 +188,9 @@ export function parseArguments(): CliArgs {
     }
     const { values } = parseArgs({ args, options: CLI_OPTIONS, strict: true });
 
-    // Map before/after aliases
     if (values.before && !values.until) values.until = values.before;
     if (values.after && !values.since) values.since = values.after;
 
-    // Remove aliases to ensure a single source of truth in the returned object
     delete values.before;
     delete values.after;
     if (typeof values.format === 'string') {
