@@ -29,40 +29,76 @@ Test team administration (update, delete, merge tags), analytics, relationships,
 ### 28.7 Team IO & Export
 
 ```javascript
-// Test code:
-const jsonExport = await mj.team.teamExportEntries({ workspace_id: "test-ws", format: 'json', limit: 5 })
+// Test code (if ALLOWED_IO_ROOTS excludes /workspace/memory-journal-mcp, substitute a throwaway path inside an active ALLOWED_IO_ROOTS root and delete the exported folder afterward):
+const jsonExport = await mj.team.teamExportEntries({
+  workspace_id: "test-ws",
+  project_number: 999,
+  format: 'json',
+  limit: 5,
+})
 const mdExport = await mj.team.teamExportEntries({
   workspace_id: "test-ws",
+  project_number: 999,
   format: 'markdown',
   limit: 5,
 })
+const tagExport = await mj.team.teamExportEntries({
+  workspace_id: "test-ws",
+  project_number: 999,
+  format: 'json',
+  tags: ['project'],
+  limit: 5,
+})
+
+// Isolate markdown export/import round-trip to a caller-owned workspace so team_import_markdown
+// does not attempt to overwrite foreign-authored S15-S17 seed fixtures when RBAC is inactive.
+const IO_WS = 'ws-cm4-team-io'
+const ioEntry = await mj.team.teamCreateEntry({
+  workspace_id: IO_WS,
+  project_number: 999,
+  content: 'CM4 team IO export/import caller-owned entry',
+  tags: ['cm4-team-io'],
+})
+if (!ioEntry.success) return { success: false, error: ioEntry.error }
 
 const MOCK_DIR = '/workspace/memory-journal-mcp/test-server/codemode/cm_team_export'
 
 const ioExport = await mj.team.teamExportMarkdown({
   output_dir: MOCK_DIR,
   limit: 5,
-  workspace_id: "test-ws",
+  workspace_id: IO_WS,
+  project_number: 999,
 })
 
 const ioImport = await mj.team.teamImportMarkdown({
   source_dir: MOCK_DIR,
   dry_run: true,
-  workspace_id: "test-ws",
+  workspace_id: IO_WS,
+  project_number: 999,
 })
 
 const ioExtImport = await mj.team.teamImportExternal({
   source_dir: MOCK_DIR,
   source_format: 'obsidian',
   dry_run: true,
-  workspace_id: "test-ws",
+  workspace_id: IO_WS,
+  project_number: 999,
 })
+
+await mj.team.teamDeleteEntry({
+  workspace_id: IO_WS,
+  project_number: 999,
+  entry_id: ioEntry.entry.id,
+})
+
 if (!jsonExport.success) return { success: false, error: jsonExport.error }
 if (!mdExport.success) return { success: false, error: mdExport.error }
+if (!tagExport.success) return { success: false, error: tagExport.error }
 
 return {
   jsonHasData: typeof jsonExport.data === 'string',
   mdHasData: typeof mdExport.data === 'string',
+  tagFilterSuccess: tagExport.success,
   ioExportSuccess: ioExport.success,
   ioExportedCount: ioExport.exported_count ?? 0,
   ioImportSuccess: ioImport.success,
@@ -75,6 +111,7 @@ return {
 | ----------------- | -------- |
 | `jsonHasData`     | `true`   |
 | `mdHasData`       | `true`   |
+| `tagFilterSuccess` | `true`  |
 | `ioExportSuccess` | `true`   |
 | `ioImportSuccess` | `true` (dry run successful) |
 | `ioImportDryRun`  | `true`   |
@@ -113,7 +150,10 @@ return {
 
 ```javascript
 // Test code:
-const matrix = await mj.team.teamGetCollaborationMatrix({})
+const matrix = await mj.team.teamGetCollaborationMatrix({
+  workspace_id: "test-ws",
+  project_number: 999,
+})
 if (!matrix.success) return { success: false, error: matrix.error }
 
 // Return key properties to prove Code Mode boundary bindings work seamlessly
@@ -147,6 +187,7 @@ return {
 - `team_link_entries(workspace_id: "test-ws")` creates relationships with duplicate detection
 - `team_visualize_relationships(workspace_id: "test-ws")` returns Mermaid diagram with node/edge counts
 - `team_export_entries(workspace_id: "test-ws")` exports JSON and markdown with filters
+- `team_export_markdown`, `team_import_markdown`, and `team_import_external` complete markdown round-trips within `ALLOWED_IO_ROOTS` for caller-owned workspaces
 - `team_backup` creates named and auto-named backups
 - `team_list_backups` returns backup metadata
 - `team_get_collaboration_matrix` correctly streams analytics through Code Mode bindings
