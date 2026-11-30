@@ -30,6 +30,8 @@ describe('adversarial-audit-skill prompt', () => {
         const text = defaultRes.messages[0]?.content.text ?? ''
 
         expect(text).toContain('Closed-Loop Self-Improvement')
+        expect(text).toContain('closed-loop self-improvement')
+        expect(text).toContain('wrapped starter prompts')
         expect(text).toContain('AP1')
         expect(text).toContain('SK1')
         expect(text).toContain('adversarial-build-skill')
@@ -41,6 +43,12 @@ describe('adversarial-audit-skill prompt', () => {
         expect(text).not.toContain('C:\\Users')
         expect(text).not.toContain('invoke_subagent')
         expect(text).not.toContain('bun path/to/commit.ts')
+
+        const buildRes = await getPrompt('adversarial-build-skill', {}, db)
+        const buildText = buildRes.messages[0]?.content.text ?? ''
+        expect(buildText).toContain('closed-loop self-improvement')
+        expect(buildText).toContain('wrapped starter prompts')
+        expect(buildText).not.toContain('C:\\Users')
 
         const copilotRes = await getPrompt('adversarial-audit-skill', { copilot: 'true' }, db)
         const copilotText = copilotRes.messages[0]?.content.text ?? ''
