@@ -15,7 +15,7 @@ Report exactly what you received in the MCP server instructions during initializ
 - Character count of the instructions
 - Does it mention `memory://briefing`? (It should)
 - Does it contain Code Mode namespace reference (`mj.*`)? (Omitted at `essential`; present at `detailed`/`full` when Code Mode is enabled)
-- What instruction tier does the content suggest? (`essential` ~2KB, `detailed` ~3KB, `full` ~8KB)
+- What instruction tier does the content suggest? (`essential` omits Code Mode reference; `detailed` ~21KB with Code Mode; `full` includes all topic references)
 
 ## Step 2: Resource Access
 

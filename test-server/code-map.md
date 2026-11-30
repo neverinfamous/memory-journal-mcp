@@ -4,7 +4,7 @@
 
 > **Agent-optimized navigation reference.** Read this before searching the codebase. Covers directory layout, handler→tool mapping, resources, prompts, error hierarchy, and key constants.
 >
-> Last updated: November 26, 2026
+> Last updated: November 30, 2026
 
 ---
 
@@ -302,6 +302,7 @@ src/
 │
 ├── vendor/                               # Synchronized external tooling from upstream vendor tooling (scripts/sync-vendor.ts)
 │   ├── VENDOR.json                       # Upstream commit & sync manifest
+│   ├── commit/                           # Vendored conventional commit CLI and Memory Journal bridge
 │   ├── lib-agent-exec/                   # Safe command execution proxy & interceptors
 │   └── lib-git-history/                  # Deterministic git log/uncommitted extraction library
 │
@@ -513,7 +514,8 @@ skills/
 │   ├── NOTICE.md
 │   └── SKILL.md
 ├── memory-journal-mcp/
-│   └── SKILL.md                          # Bundled SEP-2640 MCP skill (Code Mode workflows, 7-dimension quality, briefings)
+│   ├── SKILL.md                          # Bundled SEP-2640 MCP skill (Code Mode workflows, 7-dimension quality, briefings)
+│   └── references/commit-workflow.md     # Portable conventional commit CLI & scoring workflow reference
 └── opentelemetry/
     └── SKILL.md                          # OpenTelemetry GenAI/MCP observability & Prometheus hygiene skill
 ```
