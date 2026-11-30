@@ -465,6 +465,21 @@ for (const file of codemodeFiles) {
     fixedContent = fixedContent.replace(/project #5/gi, 'workspace test-ws');
   }
 
+  if (file === 'test-cm-github-part-1.md') {
+    fixedContent = fixedContent.replace(
+      /const issueNum = issues\.issues\?\.\[0\]\?\.number\r?\n/,
+      'const issueNum = issues.issues?.[0]?.number ?? closedIssues.issues?.[0]?.number\n'
+    );
+    fixedContent = fixedContent.replace(
+      /  issueMilestoneField: typeof issues\.issues\?\.\[0\]\?\.milestone,/,
+      '  issueMilestoneField: typeof (issues.issues?.[0] ?? closedIssues.issues?.[0])?.milestone,'
+    );
+    fixedContent = fixedContent.replace(
+      /\| Nonexistent Kanban[ \t]*\| `return await mj\.github\.getKanbanBoard\(\{ project_number: 99999 \}\);`[ \t]*\| Structured error with project not found[ \t]*\|/,
+      '| Nonexistent Kanban    | `return await mj.github.getKanbanBoard({ project_number: 99999 });`        | Structured `VALIDATION_ERROR` (`uses project_number 5, not 99999`) under pinned `memory-journal-mcp` scope, or `RESOURCE_NOT_FOUND` (`Project #99999 not found...`) under `workspace_id: "*", readonly: true` with `owner: "neverinfamous"` |'
+    );
+  }
+
   if (file === 'test-cm-error-matrix-part-3.md') {
     fixedContent = fixedContent.replace(
       /mj\.github\.getKanbanBoard\(\{\s*workspace_id:\s*99999\s*\}\)/g,

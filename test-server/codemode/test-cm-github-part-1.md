@@ -41,7 +41,7 @@ const closedPrs = await mj.github.getGithubPrs({ state: 'closed', limit: 2 })
 const milestones = await mj.github.getGithubMilestones({})
 
 // Single-item lookups (use known numbers from context)
-const issueNum = issues.issues?.[0]?.number
+const issueNum = issues.issues?.[0]?.number ?? closedIssues.issues?.[0]?.number
 const prNum = prs.pullRequests?.[0]?.number ?? closedPrs.pullRequests?.[0]?.number
 const singleIssue = issueNum ? await mj.github.getGithubIssue({ issue_number: issueNum }) : null
 const singlePr = prNum ? await mj.github.getGithubPr({ pr_number: prNum }) : null
@@ -50,7 +50,7 @@ return {
   contextHasRepo: !!ctx.repoName,
   contextHasBranch: !!ctx.branch,
   issueCount: issues.count,
-  issueMilestoneField: typeof issues.issues?.[0]?.milestone,
+  issueMilestoneField: typeof (issues.issues?.[0] ?? closedIssues.issues?.[0])?.milestone,
   closedIssueCount: closedIssues.count,
   prCount: prs.count,
   closedPrCount: closedPrs.count,
@@ -74,7 +74,7 @@ return {
 | Nonexistent issue     | `return await mj.github.getGithubIssue({ issue_number: 999999 });`         | `{ error: "Issue #999999 not found" }`     |
 | Nonexistent PR        | `return await mj.github.getGithubPr({ pr_number: 999999 });`               | `{ error: "PR #999999 not found" }`        |
 | Nonexistent milestone | `return await mj.github.getGithubMilestone({ milestone_number: 999999 });` | `{ error: "Milestone #999999 not found" }` |
-| Nonexistent Kanban    | `return await mj.github.getKanbanBoard({ project_number: 99999 });`        | Structured error with project not found    |
+| Nonexistent Kanban    | `return await mj.github.getKanbanBoard({ project_number: 99999 });`        | Structured `VALIDATION_ERROR` (`uses project_number 5, not 99999`) under pinned `memory-journal-mcp` scope, or `RESOURCE_NOT_FOUND` (`Project #99999 not found...`) under `workspace_id: "*", readonly: true` with `owner: "neverinfamous"` |
 
 ### 25.3 Kanban Tools
 
