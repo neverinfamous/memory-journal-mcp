@@ -28,9 +28,34 @@ export function extractKubectlSubcommand(args: readonly string[]): { subCmd: str
 
 export const KUBECTL_INTERACTIVE_SUBCMDS: ReadonlySet<string> = new Set(['edit', 'attach', 'debug']);
 const KUBECTL_FOLLOW_EQ_FALSY_RE = /^-f=(?:false|0)$/i;
-const KUBECTL_FOLLOW_CLUSTER_RE = /^-[fpti]*f[fpti]*$/;
-const KUBECTL_FOLLOW_CLUSTER_EQ_RE = /^(-[fpti]+)f=(.*)$/;
 const KUBECTL_FALSY_VAL_RE = /^(?:false|0)$/i;
+
+function stripFollowFromKubectlShortCluster(arg: string): { changed: boolean; nextTok: string | null } {
+  if (arg.startsWith('--') || !arg.startsWith('-') || arg.length < 2) return { changed: false, nextTok: arg };
+  const eqIdx = arg.indexOf('=');
+  const head = eqIdx === -1 ? arg : arg.slice(0, eqIdx);
+  const eqVal = eqIdx === -1 ? '' : arg.slice(eqIdx + 1);
+  let kept = '';
+  let stripped = false;
+  for (let j = 1; j < head.length; j++) {
+    const ch = head[j] ?? '';
+    if (ch !== 'f' && KUBECTL_SHORT_VALUE_CHARS.has(ch)) {
+      return stripped ? { changed: true, nextTok: `-${kept}${arg.slice(j)}` } : { changed: false, nextTok: arg };
+    }
+    if (ch !== 'f') {
+      kept += ch;
+      continue;
+    }
+    if (eqIdx !== -1 && j === head.length - 1) {
+      if (KUBECTL_FALSY_VAL_RE.test(eqVal)) return { changed: false, nextTok: arg };
+      return { changed: true, nextTok: kept.length > 0 ? `-${kept}` : null };
+    }
+    stripped = true;
+  }
+  if (!stripped) return { changed: false, nextTok: arg };
+  const suffix = eqIdx === -1 ? '' : arg.slice(eqIdx);
+  return { changed: true, nextTok: kept.length > 0 ? `-${kept}${suffix}` : null };
+}
 
 function stripFollowFlag(args: string[], startIdx: number, endIdx: number): { stripped: boolean; removedCount: number } {
   let stripped = false;
@@ -42,17 +67,11 @@ function stripFollowFlag(args: string[], startIdx: number, endIdx: number): { st
       args.splice(i, 1);
       stripped = true;
       removedCount++;
-    } else if (KUBECTL_FOLLOW_CLUSTER_RE.test(a)) {
-      const rest = a.replaceAll('f', '');
-      if (rest === '-') { args.splice(i, 1); removedCount++; }
-      else args[i] = rest;
-      stripped = true;
     } else {
-      const m = KUBECTL_FOLLOW_CLUSTER_EQ_RE.exec(a);
-      if (m !== null && !KUBECTL_FALSY_VAL_RE.test(m[2] ?? '')) {
-        const rest = (m[1] ?? '').replaceAll('f', '');
-        if (rest === '-') { args.splice(i, 1); removedCount++; }
-        else args[i] = rest;
+      const cluster = stripFollowFromKubectlShortCluster(a);
+      if (cluster.changed) {
+        if (cluster.nextTok === null) { args.splice(i, 1); removedCount++; }
+        else args[i] = cluster.nextTok;
         stripped = true;
       }
     }
@@ -76,6 +95,7 @@ const KUBECTL_SHORT_VALUE_CHARS: ReadonlySet<string> = new Set(['c', 'n', 'f', '
 function parseKubectlShortCluster(
   arg: string,
   hasStdin: boolean,
+  fIsBoolean = false,
 ): { stripped: boolean; nextTok: string | null; consumesNext: boolean; hasFilenameFlag: boolean } | null {
   if (arg.startsWith('--') || !arg.startsWith('-') || arg.length < 2) return null;
   const eqIdx = arg.indexOf('=');
@@ -86,7 +106,7 @@ function parseKubectlShortCluster(
   let stripped = false;
   for (let j = 1; j < head.length; j++) {
     const ch = head[j] ?? '';
-    if (KUBECTL_SHORT_VALUE_CHARS.has(ch)) {
+    if (KUBECTL_SHORT_VALUE_CHARS.has(ch) && !(fIsBoolean && ch === 'f')) {
       return {
         stripped,
         nextTok: `-${prefix}${arg.slice(j)}`,
@@ -125,6 +145,11 @@ function scanKubectlExecOrRun(
     const a = args[i];
     if (a === undefined) continue;
     if (i === subIdx) { newArgs?.push(a); continue; }
+    const cmdPosIdx = subCmd === 'exec' && usedFilenameFlag ? 0 : 1;
+    if (i > subIdx && (subCmd === 'exec' || hasCommandFlag) && postSubPos.length > cmdPosIdx) {
+      newArgs?.push(a);
+      continue;
+    }
     const eq = a.indexOf('=');
     const key = eq === -1 ? a : a.slice(0, eq);
     if (key === '-f' || key === '--filename') usedFilenameFlag = true;
@@ -162,15 +187,16 @@ function scanKubectlExecOrRun(
   let containerCmd: string | undefined;
   let containerCmdArgs: string[] = [];
   const cmdPosIdx = subCmd === 'exec' && usedFilenameFlag ? 0 : 1;
-  if (ddIdx !== -1 && ddIdx + 1 < args.length) {
-    containerCmd = args[ddIdx + 1];
-    containerCmdArgs = args.slice(ddIdx + 2);
-  } else if ((subCmd === 'exec' || hasCommandFlag) && postSubPos.length > cmdPosIdx) {
+  if ((subCmd === 'exec' || hasCommandFlag) && postSubPos.length > cmdPosIdx) {
     const cmdPos = postSubPos[cmdPosIdx];
     if (cmdPos !== undefined) {
       containerCmd = cmdPos.tok;
-      containerCmdArgs = args.slice(cmdPos.origIdx + 1, endIdx);
+      const tailAfterDd = ddIdx !== -1 ? args.slice(ddIdx + 1) : [];
+      containerCmdArgs = [...args.slice(cmdPos.origIdx + 1, endIdx), ...tailAfterDd];
     }
+  } else if (ddIdx !== -1 && ddIdx + 1 < args.length) {
+    containerCmd = args[ddIdx + 1];
+    containerCmdArgs = args.slice(ddIdx + 2);
   }
   const trailing = ddIdx !== -1 ? args.slice(ddIdx) : [];
   return {
@@ -201,16 +227,65 @@ function guardKubectlExecOrRun(args: string[], subCmd: string, subIdx: number, c
   }
 }
 
-export function handleKubectlInterception(args: string[], ctx?: ExecutionContext): void {
+function hasKubectlExecRunHelpFlag(args: readonly string[], subCmd: string, subIdx: number): boolean {
+  let hasCommandFlag = false;
+  let usedFilenameFlag = false;
+  let postPos = 0;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
-    if (a === '--help' || a === '-h') return;
-    if (KUBECTL_GLOBAL_VALUE_FLAGS.has(a) || KUBECTL_SUBCMD_VALUE_FLAGS.has(a)) {
-      i++;
+    if (a === '-h' || a === '--help') return true;
+    if (i === subIdx) continue;
+    const eq = a.indexOf('=');
+    const key = eq === -1 ? a : a.slice(0, eq);
+    if (i > subIdx && (key === '-f' || key === '--filename')) usedFilenameFlag = true;
+    const isValFlag = i < subIdx
+      ? (eq === -1 && KUBECTL_GLOBAL_VALUE_FLAGS.has(a))
+      : (eq === -1 && (KUBECTL_GLOBAL_VALUE_FLAGS.has(a) || KUBECTL_EXEC_RUN_VALUE_FLAGS.has(a)));
+    if (isValFlag) { i++; continue; }
+    if (i > subIdx && key === '--command' && (eq === -1 || a.slice(eq + 1).toLowerCase() === 'true' || a.slice(eq + 1) === '1')) {
+      hasCommandFlag = true;
+      continue;
+    }
+    if (!a.startsWith('-')) {
+      postPos++;
+      const cmdPosLimit = subCmd === 'exec' && usedFilenameFlag ? 0 : 1;
+      if ((subCmd === 'exec' || hasCommandFlag) && postPos > cmdPosLimit) return false;
+      continue;
+    }
+    const cluster = i > subIdx ? parseKubectlShortCluster(a, true) : null;
+    if (cluster !== null) {
+      if (cluster.hasFilenameFlag) usedFilenameFlag = true;
+      if (cluster.consumesNext) i++;
     }
   }
+  return false;
+}
+
+export function hasKubectlHelpFlag(args: readonly string[], sub: { subCmd: string; idx: number } | undefined): boolean {
+  if (sub !== undefined && (sub.subCmd === 'exec' || sub.subCmd === 'run')) {
+    return hasKubectlExecRunHelpFlag(args, sub.subCmd, sub.idx);
+  }
+  const isLogs = sub?.subCmd === 'logs';
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined || a === '--') break;
+    if (a === '--help' || a === '-h') return true;
+    const inSub = sub !== undefined && i > sub.idx;
+    const isSubVal = inSub && KUBECTL_SUBCMD_VALUE_FLAGS.has(a) && !(isLogs && a === '-f');
+    if (!a.includes('=') && (KUBECTL_GLOBAL_VALUE_FLAGS.has(a) || isSubVal)) {
+      i++;
+    } else if (inSub) {
+      const cluster = parseKubectlShortCluster(a, true, isLogs);
+      if (cluster !== null && cluster.consumesNext) i++;
+    }
+  }
+  return false;
+}
+
+export function handleKubectlInterception(args: string[], ctx?: ExecutionContext): void {
   const sub = extractKubectlSubcommand(args);
+  if (hasKubectlHelpFlag(args, sub)) return;
   if (sub !== undefined && KUBECTL_INTERACTIVE_SUBCMDS.has(sub.subCmd)) {
     console.error(`\n   💡 AGENT HINT: 'kubectl ${sub.subCmd}' is highly interactive and will hang. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);

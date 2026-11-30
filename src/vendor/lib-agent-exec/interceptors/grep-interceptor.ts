@@ -320,7 +320,15 @@ function convertGrepPathsForWsl(ctx: ExecutionContext): void {
   let out: string[] | null = null;
   for (let i = 0; i < ctx.args.length; i++) {
     const arg = ctx.args[i] ?? '';
-    const converted = exempt.has(i) ? arg : convertToWslPath(arg);
+    let converted = arg;
+    if (!exempt.has(i)) {
+      const shortInfo = !arg.startsWith('--') && arg.startsWith('-') && arg.length > 2
+        ? inspectCombinedShortFlag(base, arg, valueFlags)
+        : null;
+      converted = shortInfo !== null && shortInfo.hasAttachedValue && shortInfo.tailChar === 'f'
+        ? `${shortInfo.shortPrefix}${convertToWslPath(arg.slice(shortInfo.shortPrefix.length))}`
+        : convertToWslPath(arg);
+    }
     if (converted !== arg && out === null) out = ctx.args.slice(0, i);
     if (out !== null) out.push(converted);
   }

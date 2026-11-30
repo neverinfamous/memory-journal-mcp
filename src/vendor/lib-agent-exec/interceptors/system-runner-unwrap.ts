@@ -119,26 +119,25 @@ function rebindPackageRunnerToShell(ctx: ExecutionContext, possibleShell: string
 
 function extendNestedAgentExec(ctx: ExecutionContext): void {
   const rawPayloadCwd = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0 ? ctx.payload.cwd : undefined;
-  const isNonHostPosixWslCwd = ctx.payload.target === 'wsl2' && rawPayloadCwd !== undefined &&
+  const isNonHostPosixWslCwd = rawPayloadCwd !== undefined && (ctx.payload.target === 'wsl2' || process.platform === 'win32') &&
     (rawPayloadCwd.startsWith('~') || (rawPayloadCwd.startsWith('/') && !/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(rawPayloadCwd)));
-  const effectiveCwd = rawPayloadCwd ?? (ctx.cwd ?? process.cwd());
-  const isCanon = !isNonHostPosixWslCwd && isNestedAgentExecArgs(ctx.cmdBasename, ctx.args, effectiveCwd);
+  const hostPayloadCwd = rawPayloadCwd !== undefined
+    ? (process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(rawPayloadCwd)
+        ? convertToWindowsPath(rawPayloadCwd)
+        : (isNonHostPosixWslCwd ? undefined : rawPayloadCwd))
+    : undefined;
+  const baseCwd = hostPayloadCwd ?? (ctx.cwd !== undefined && ctx.cwd.length > 0 ? ctx.cwd : process.cwd());
+  const isCanon = !isNonHostPosixWslCwd && isNestedAgentExecArgs(ctx.cmdBasename, ctx.args, baseCwd);
   let allowSyntheticStub = false;
   if (!isCanon && !isNonHostPosixWslCwd) {
     const match = findNestedAgentExecScript(ctx.args, 0, ctx.cmdBasename);
     if (match !== null && !match.usedPackageFlag && !hasUnsafeWin32PathSyntax(match.script) && /\.agents[\\/](?:scripts|dist[\\/]agent-exec)[\\/]agent-exec\.(?:ts|js)$/i.test(match.script)) {
-      allowSyntheticStub = fs.lstatSync(path.resolve(effectiveCwd, match.script), { throwIfNoEntry: false }) === undefined;
+      allowSyntheticStub = fs.lstatSync(path.resolve(baseCwd, match.script), { throwIfNoEntry: false }) === undefined;
     }
   }
   if (isCanon || allowSyntheticStub) {
     ctx.payload.bypassInterceptors = true;
   }
-  const hostPayloadCwd = rawPayloadCwd !== undefined
-    ? (process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(rawPayloadCwd)
-        ? convertToWindowsPath(rawPayloadCwd)
-        : (process.platform === 'win32' && rawPayloadCwd.startsWith('/') ? undefined : rawPayloadCwd))
-    : undefined;
-  const baseCwd = hostPayloadCwd ?? (ctx.cwd !== undefined && ctx.cwd.length > 0 ? ctx.cwd : process.cwd());
   let nestedTimeout = 180000;
   for (const arg of ctx.args) {
     nestedTimeout = Math.max(nestedTimeout, timeoutFloorForArg(arg, baseCwd));

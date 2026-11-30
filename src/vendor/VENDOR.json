@@ -64,6 +64,7 @@
         "interceptors/git-history-rewrite.ts",
         "interceptors/git-interceptor.ts",
         "interceptors/git-staged-deletions.ts",
+        "interceptors/git-status-rewrite.ts",
         "interceptors/grep-arg-parser.ts",
         "interceptors/grep-exclusions.ts",
         "interceptors/grep-interceptor.ts",
@@ -146,8 +147,8 @@
         "wsl-command-wrapper.ts",
         "wsl-env-sanitizer.ts"
       ],
-      "syncedAt": "2026-11-29T23:00:45.017Z",
-      "syncedFromCommit": "883ecaad9d3cd990ada865d9d7b45d2034c24238"
+      "syncedAt": "2026-11-30T04:03:13.689Z",
+      "syncedFromCommit": "8dfc2a6ab5ce3cb63a98e12d0baf4651c27de3c9"
     },
     "commit": {
       "source": ".agents/scripts",

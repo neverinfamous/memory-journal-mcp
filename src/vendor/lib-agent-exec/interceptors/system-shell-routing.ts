@@ -222,7 +222,7 @@ function routeShellToolAliases(payload: ExecPayload, baseCwd?: string): void {
 }
 
 function normalizeWinPathIfMnt(p: string): string {
-  return process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/.test(p) ? convertToWindowsPath(p) : p;
+  return process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(p) ? convertToWindowsPath(p) : p;
 }
 
 const SCRIPT_BODY_BY_PAYLOAD = new WeakMap<ExecPayload, { key: string; body: string | null }>();

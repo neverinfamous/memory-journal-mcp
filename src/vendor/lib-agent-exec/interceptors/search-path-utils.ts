@@ -8,7 +8,7 @@ const EXTENSIONLESS_FILENAMES_REGEX = /^(?:Makefile|Dockerfile|Containerfile|Pro
 export const KNOWN_POSIX_ROOT_DIRS_REGEX = /^\/(?:etc|var|var\/log|tmp|usr|usr\/local|opt|home|root|srv|bin|sbin|lib|lib64|dev|proc|sys|run)$/;
 const UNAMBIGUOUS_REGEX_META_RE = /[()*+?[\]^$|{}]/;
 const NON_GLOB_REGEX_META_RE = /[()+[\]^$|{}]/;
-const STRUCTURED_PATH_PREFIX_RE = /^(?:\.{1,2}[/\\]|node_modules[/\\]|\.pnpm[/\\]|\/mnt\/[a-zA-Z][/\\]|[a-zA-Z]:[/\\])/;
+const STRUCTURED_PATH_PREFIX_RE = /^(?:\.{1,2}[/\\]|node_modules[/\\]|\.pnpm[/\\]|\/mnt\/[a-zA-Z][/\\]|[a-zA-Z]:[/\\])/i;
 const BACKSLASH_REGEX_ESC_RE = /\\[bBwWdDsSnrtv0()[\]{}.*+?^$|\-.]/;
 const WIN_DRIVE_OR_DOT_PATH_RE = /^[a-zA-Z]:[/\\]|^\.{1,2}[/\\]/;
 const WIN_DRIVE_SLASH_RE = /^[a-zA-Z]:[/\\]/;
@@ -19,12 +19,16 @@ const KNOWN_ROOT_SEG_RE = /^(?:src|tests?|docs?|scripts?|packages?|apps?|lib|dis
 const URI_OR_DRIVE_COLON_RE = /^[a-zA-Z]:(?:[/\\]|$)/;
 const FILE_EXT_SHORT_RE = /\.[a-zA-Z0-9_-]{1,6}$/;
 const FILE_EXT_ALNUM_RE = /\.[a-zA-Z0-9]{1,6}$/;
-const MNT_PREFIX_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/;
-const MNT_CAPTURE_RE = /^\/mnt\/([a-zA-Z])(?:\/(.*))?$/;
+const MNT_PREFIX_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
+const MNT_CAPTURE_RE = /^\/mnt\/([a-zA-Z])(?:\/(.*))?$/i;
 const DOT_STAR_NO_SLASH_RE = /(?<![/\\])\.\*/;
 const MULTI_DOT_EXT_GLOB_RE = /^[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+\.\*$/;
 const GLOB_SIMPLE_TOKEN_RE = /^[*?a-zA-Z0-9_.-]+$/;
 const WS_ANY_RE = /\s/;
+
+function normalizeSearchHostPath(val: string): string {
+  return process.platform === 'win32' && MNT_PREFIX_RE.test(val) ? convertToWindowsPath(val) : val;
+}
 
 export function hasUnambiguousRegexMeta(arg: string): boolean {
   return UNAMBIGUOUS_REGEX_META_RE.test(arg) || arg.includes('|');
@@ -50,8 +54,8 @@ function isIgnorableSearchFsError(err: unknown): boolean {
 
 export function existsOnDisk(arg: string, cwd?: string): boolean {
   try {
-    const baseDir = cwd !== undefined && cwd.length > 0 ? path.resolve(cwd) : process.cwd();
-    return fs.existsSync(path.resolve(baseDir, arg));
+    const baseDir = cwd !== undefined && cwd.length > 0 ? path.resolve(normalizeSearchHostPath(cwd)) : process.cwd();
+    return fs.existsSync(path.resolve(baseDir, normalizeSearchHostPath(arg)));
   } catch (err: unknown) {
     if (!isIgnorableSearchFsError(err)) console.error(`⚠️ Path exists check warning (${arg}): ${err instanceof Error ? err.message : String(err)}`);
     return false;
@@ -123,10 +127,11 @@ export function isSecondExistingTargetOnly(
     ) {
       return true;
     }
-    const baseDir = cwd !== undefined && cwd.length > 0 ? path.resolve(cwd) : process.cwd();
-    const normFirst = process.platform === 'win32' && MNT_PREFIX_RE.test(first) ? convertToWindowsPath(first) : first;
+    const baseDir = cwd !== undefined && cwd.length > 0 ? path.resolve(normalizeSearchHostPath(cwd)) : process.cwd();
+    const normFirst = normalizeSearchHostPath(first);
+    const normSecond = normalizeSearchHostPath(second);
     const resolvedFirst = path.resolve(baseDir, normFirst);
-    const resolvedSecond = path.resolve(baseDir, second);
+    const resolvedSecond = path.resolve(baseDir, normSecond);
     const secondKind = cachedStatByPath(resolvedSecond, cache);
     if (secondKind === 'none') return false;
     if (cachedStatByPath(resolvedFirst, cache) === 'none') return true;
@@ -148,8 +153,8 @@ function statIsDirectory(target: string, cache?: Map<string, 'dir' | 'file' | 'n
 }
 
 function resolveExistingDirectory(arg: string, cwd?: string, cache?: Map<string, 'dir' | 'file' | 'none'>): boolean | undefined {
-  const baseDir = cwd !== undefined && cwd.length > 0 ? path.resolve(cwd) : process.cwd();
-  return statIsDirectory(path.resolve(baseDir, arg), cache, true);
+  const baseDir = cwd !== undefined && cwd.length > 0 ? path.resolve(normalizeSearchHostPath(cwd)) : process.cwd();
+  return statIsDirectory(path.resolve(baseDir, normalizeSearchHostPath(arg)), cache, true);
 }
 
 function structuredTrailingSepDirectory(arg: string): boolean {
@@ -201,8 +206,8 @@ function rejectsDirectoryCandidate(arg: string): boolean {
 // [INVARIANT]: Must NOT assume arbitrary POSIX paths without trailing '/' (e.g., '/var/log/syslog', '/etc/os-release', '/proc/cpuinfo') are directories on Windows hosts, and must NOT misclassify Windows backslash paths (e.g., 'D:\Docs\project\src' containing '\D' and '\s') as regex escapes.
 export function statPathKindOnDisk(arg: string, cwd?: string, cache?: Map<string, 'dir' | 'file' | 'none'>): 'dir' | 'file' | 'none' {
   try {
-    const baseDir = cwd !== undefined && cwd.length > 0 ? path.resolve(cwd) : process.cwd();
-    return cachedStatByPath(path.resolve(baseDir, arg), cache);
+    const baseDir = cwd !== undefined && cwd.length > 0 ? path.resolve(normalizeSearchHostPath(cwd)) : process.cwd();
+    return cachedStatByPath(path.resolve(baseDir, normalizeSearchHostPath(arg)), cache);
   } catch (err: unknown) {
     if (!isIgnorableSearchFsError(err)) console.error(`⚠️ Path stat check warning (${arg}): ${err instanceof Error ? err.message : String(err)}`);
     return 'none';

@@ -384,7 +384,7 @@ function handleRunnerPm(ctx: ExecutionContext, cmdBasename: string, args: string
   }
   ctx.envOverrides['CI'] = '1';
   if (runnerTarget !== undefined && TEST_RUNNER_ARG_RE.test(runnerTarget)) splitJoinedTestTargetArgs(ctx, args);
-  applyPackageManagerTimeouts(ctx, cmdBasename, args, false, undefined);
+  applyPackageManagerTimeouts(ctx, cmdBasename, args, false, undefined, 'exec', preResolvedHostDir);
   if (cmdBasename.startsWith('npx')) {
     const scanLimit = firstNonFlagIdx !== -1 ? firstNonFlagIdx : ((() => { const dd = args.indexOf('--'); return dd === -1 ? args.length : dd; })());
     let hasYes = false;

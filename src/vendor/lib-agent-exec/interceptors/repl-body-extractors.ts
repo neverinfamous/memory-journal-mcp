@@ -118,7 +118,7 @@ function resolveShellBodyStartIndices(tokens: readonly string[], shellStartIdx: 
   if (suOrEnvBody) return { posixBodyIdx: shellStartIdx, winBodyStartIdx: -1 };
   const head = tokens[shellStartIdx];
   if (head === undefined) return { posixBodyIdx: -1, winBodyStartIdx: -1 };
-  const base = path.basename(head).toLowerCase().replace(POSIX_SHELL_EXT_RE, '');
+  const base = path.posix.basename(head.replace(/\\/g, '/')).toLowerCase().replace(POSIX_SHELL_EXT_RE, '');
   const tail = tokens.slice(shellStartIdx + 1);
   if (POSIX_SHELL_BASE_SET.has(base)) {
     const { bodyIdx } = findPosixShellCAndBody(tail);
@@ -209,6 +209,36 @@ function extractPmWrapperBody(baseNoExt: string, args: readonly string[]): strin
   return null;
 }
 
+function extractSuCommandArg(args: readonly string[], idx: number): { matched: true; body: string | null } | { matched: false; isHelp: boolean } {
+  const a = args[idx] ?? '';
+  if (a === '--help' || a === '--version' || a === '-h' || a === '-V') return { matched: false, isHelp: true };
+  if (a === '--command') return idx + 1 < args.length ? { matched: true, body: args[idx + 1] ?? null } : { matched: false, isHelp: false };
+  if (a.startsWith('--command=')) return { matched: true, body: a.slice('--command='.length) };
+  const suFlag = parseSuCommandShortFlag(a);
+  if (suFlag === null) return { matched: false, isHelp: false };
+  const body = suFlag.attached.length > 0 ? suFlag.attached : (idx + 1 < args.length ? (args[idx + 1] ?? null) : null);
+  return { matched: true, body };
+}
+
+function extractEnvSplitBody(args: readonly string[], idx: number): string | null {
+  const a = args[idx] ?? '';
+  const envFlag = parseEnvSplitShortFlag(a);
+  let takesNext = false;
+  let splitVal: string | null = null;
+  if (a === '--split-string' || (envFlag !== null && envFlag.attached.length === 0)) {
+    takesNext = true;
+    splitVal = args[idx + 1] ?? null;
+  } else if (a.startsWith('--split-string=')) {
+    splitVal = a.slice(15);
+  } else if (envFlag !== null) {
+    splitVal = envFlag.attached;
+  }
+  if (splitVal === null) return null;
+  const tailStart = idx + (takesNext ? 2 : 1);
+  if (tailStart >= args.length) return `env ${splitVal}`;
+  return `env ${splitVal} ${joinArgvPreservingQuotes(args.slice(tailStart))}`;
+}
+
 function extractUnixWrapperBody(baseNoExt: string, args: readonly string[]): string | null {
   if (!Object.hasOwn(SHELL_BODY_WRAPPER_VALUE_FLAGS, baseNoExt)) return null;
   const valueFlags = SHELL_BODY_WRAPPER_VALUE_FLAGS[baseNoExt];
@@ -219,19 +249,18 @@ function extractUnixWrapperBody(baseNoExt: string, args: readonly string[]): str
     const a = args[i];
     if (a === undefined) continue;
     const skipDdPos = (baseNoExt === 'timeout' || ((baseNoExt === 'taskset' || baseNoExt === 'chrt') && !sawPidFlag)) && !skippedWrapperPositional ? 2 : 1;
-    if (a === '--') return baseNoExt === 'su' ? (sawSuHelp ? null : 'bash') : (i + skipDdPos < args.length ? joinArgvPreservingQuotes(args.slice(i + skipDdPos)) : null);
+    if (a === '--') {
+      if (baseNoExt === 'su') return sawSuHelp ? null : 'bash';
+      return i + skipDdPos < args.length ? joinArgvPreservingQuotes(args.slice(i + skipDdPos)) : null;
+    }
     if (baseNoExt === 'su') {
-      if (a === '--help' || a === '--version' || a === '-h' || a === '-V') sawSuHelp = true;
-      if (a === '--command' && i + 1 < args.length) return args[i + 1] ?? null;
-      if (a.startsWith('--command=')) return a.slice('--command='.length);
-      const suFlag = parseSuCommandShortFlag(a);
-      if (suFlag !== null) return suFlag.attached.length > 0 ? suFlag.attached : (i + 1 < args.length ? args[i + 1] ?? null : null);
+      const suCmd = extractSuCommandArg(args, i);
+      if (suCmd.matched) return suCmd.body;
+      if (suCmd.isHelp) sawSuHelp = true;
     }
     if (baseNoExt === 'env') {
-      const envFlag = parseEnvSplitShortFlag(a);
-      const takesNext = a === '--split-string' || (envFlag !== null && envFlag.attached.length === 0);
-      const splitVal = takesNext ? (args[i + 1] ?? null) : (a.startsWith('--split-string=') ? a.slice(15) : (envFlag !== null ? envFlag.attached : null));
-      if (splitVal !== null) return ['env', splitVal, ...(i + (takesNext ? 2 : 1) < args.length ? [joinArgvPreservingQuotes(args.slice(i + (takesNext ? 2 : 1)))] : [])].join(' ');
+      const splitBody = extractEnvSplitBody(args, i);
+      if (splitBody !== null) return splitBody;
     }
     if ((baseNoExt === 'sudo' && isSudoInteractiveFlag(a)) || (baseNoExt === 'doas' && isDoasInteractiveFlag(a))) return 'bash';
     if ((baseNoExt === 'taskset' || baseNoExt === 'chrt') && (a === '-p' || a === '--pid')) sawPidFlag = true;

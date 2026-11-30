@@ -144,10 +144,11 @@ function buildDirectCommandPayload(
   replaceTemplates: (str: string) => string,
   callerBypassedInterceptors: boolean,
   cmdBaseLower?: string,
+  alreadyStrippedQuotes = false,
 ): { cmd: string; args: string[] } {
   let localCmd = p.command;
   let localArgs = callerBypassedInterceptors ? [...(p.args ?? [])] : (p.args ?? []);
-  if (p.target === 'wsl2') ({ cmd: localCmd, args: localArgs } = normalizeWslCommandArgs(localCmd, localArgs));
+  if (p.target === 'wsl2') ({ cmd: localCmd, args: localArgs } = normalizeWslCommandArgs(localCmd, localArgs, alreadyStrippedQuotes));
   else sanitizeWinRgPattern(localCmd, localArgs, cmdBaseLower);
   if (p.templateOverride) {
     const wrapped = wrapBuiltinOrShellCommand(localCmd, localArgs, p.target);
@@ -160,6 +161,7 @@ const BUNX_RUNNER_SET = BUNX_NAMES;
 
 function reconcilePostInterceptorWslTarget(
   cmd: string, args: string[], wasWsl: boolean, resolvedWinCmd: string | null, origCmdBeforeWinResolve: string, payload: ExecPayload,
+  alreadyStrippedQuotes = false,
 ): { cmd: string; args: string[] } {
   if (wasWsl || payload.target !== 'wsl2' || payload.type !== 'command') return { cmd, args };
   let nextCmd = cmd;
@@ -167,7 +169,7 @@ function reconcilePostInterceptorWslTarget(
     const raw = (resolvedWinCmd !== null && nextCmd === resolvedWinCmd) ? origCmdBeforeWinResolve : nextCmd;
     nextCmd = path.basename(raw).replace(/\.(?:exe|cmd|bat)$/i, '');
   }
-  return normalizeWslCommandArgs(nextCmd, args);
+  return normalizeWslCommandArgs(nextCmd, args, alreadyStrippedQuotes);
 }
 
 function classifyPayloadCwd(rawCwd: string, target?: string): { rawPayloadCwd: string; isMntPath: boolean; isPosixInternalCwd: boolean } {
@@ -189,6 +191,21 @@ interface FinalizedCommandParams {
   cmd: string; args: string[]; tempScriptPath: string | null; payload: ExecPayload; cwd: string;
   envOverrides: Record<string, string>; callerBypassedInterceptors: boolean; initialInterceptedBase: string;
   evalInterpreterDefaulted: boolean; exitWithError: (message: string) => never; cmdBaseLower?: string;
+  alreadyStrippedQuotes?: boolean;
+}
+
+function mergeShimNodePath(
+  shimNodePath: string,
+  envOverrides: Record<string, string>,
+  payloadEnv: Record<string, string | undefined> | undefined,
+): string {
+  const payloadNpEntry = payloadEnv !== undefined
+    ? Object.entries(payloadEnv).find(([k]) => k.toLowerCase() === 'node_path')?.[1]
+    : undefined;
+  const parts = [shimNodePath, envOverrides['NODE_PATH'], payloadNpEntry, process.env['NODE_PATH']]
+    .flatMap(v => (v !== undefined && v.length > 0 ? v.split(path.delimiter) : []))
+    .filter(seg => seg.length > 0);
+  return [...new Set(parts)].join(path.delimiter);
 }
 
 function wrapWindowsBatchOrPs1(
@@ -196,15 +213,16 @@ function wrapWindowsBatchOrPs1(
   args: string[],
   cwd: string,
   envOverrides: Record<string, string>,
+  payloadEnv?: Record<string, string | undefined>,
 ): { cmd: string; args: string[] } {
   const lowerCmd = cmd.toLowerCase();
   const isWinBatch = lowerCmd.endsWith('.bat') || lowerCmd.endsWith('.cmd') || lowerCmd.endsWith('.ps1') || (process.platform === 'win32' && WIN_BATCH_TOOLS.has(lowerCmd));
   if (!isWinBatch) return { cmd, args };
   const shimResolved = lowerCmd.endsWith('.cmd') ? resolveNodeCmdShim(cmd) : null;
   if (shimResolved !== null) {
-    if (shimResolved.nodePath !== undefined && envOverrides['NODE_PATH'] === undefined) {
-      const baseNp = process.env['NODE_PATH'];
-      envOverrides['NODE_PATH'] = baseNp !== undefined && baseNp.length > 0 ? `${shimResolved.nodePath}${path.delimiter}${baseNp}` : shimResolved.nodePath;
+    if (shimResolved.nodePath !== undefined) {
+      const merged = mergeShimNodePath(shimResolved.nodePath, envOverrides, payloadEnv);
+      if (merged.length > 0) envOverrides['NODE_PATH'] = merged;
     }
     return { cmd: shimResolved.cmd, args: [...shimResolved.argsPrefix, ...args] };
   }
@@ -229,19 +247,24 @@ function resolvePostBuildCwd(payload: ExecPayload, cwd: string, exitWithError: (
 function applyPlatformAndBatchWraps(
   cmdIn: string, argsIn: string[], payload: ExecPayload, cwd: string, envOverrides: Record<string, string>,
   tempScriptPath: string | null, callerBypassedInterceptors: boolean, preCmdBase?: string,
+  alreadyStrippedQuotes = false,
 ): { cmd: string; args: string[] } {
   let cmd = cmdIn, args = argsIn;
+  let wrappedByBuiltin = false;
   if (payload.type === 'command' && !payload.templateOverride) {
     const beforeCmd = cmd;
     ({ cmd, args } = wrapBuiltinOrShellCommand(cmd, args, payload.target));
+    wrappedByBuiltin = cmd !== beforeCmd || args !== argsIn;
     if (payload.target === 'wsl2' && !callerBypassedInterceptors && cmd === 'sh' && args[0] === '-c' && (beforeCmd !== 'sh' || argsIn[0] !== '-c')) {
       replTuiInterceptor({ cmdBasename: 'sh', args, envOverrides, payload, cwd });
     }
   }
   const cmdBase = cmd === cmdIn && preCmdBase !== undefined ? preCmdBase : path.basename(cmd).toLowerCase();
-  if (!callerBypassedInterceptors && !payload.templateOverride) args = stripRedundantArgQuotes(cmdBase, args, payload);
+  if (!callerBypassedInterceptors && !payload.templateOverride && (!alreadyStrippedQuotes || wrappedByBuiltin)) {
+    args = stripRedundantArgQuotes(cmdBase, args, payload);
+  }
   if (payload.target !== 'wsl2' && isCmd(cmdBase) && findCmdExeCommandSwitchIndex(args) !== -1) args = formatForCmdExe(args);
-  if (payload.target !== 'wsl2') ({ cmd, args } = wrapWindowsBatchOrPs1(cmd, args, cwd, envOverrides));
+  if (payload.target !== 'wsl2') ({ cmd, args } = wrapWindowsBatchOrPs1(cmd, args, cwd, envOverrides, payload.env));
   if (payload.target === 'wsl2') ({ cmd, args } = wrapFinalWslCommand(cmd, args, payload, cwd, envOverrides, tempScriptPath));
   else if (path.basename(cmd).toLowerCase().replace(/\.exe$/, '') === 'wsl') args = injectUuidIntoDirectWslArgs(args);
   return { cmd, args };
@@ -261,6 +284,7 @@ function finalizeBuiltCommand(params: FinalizedCommandParams): {
 } {
   let { cmd, args } = params;
   const { tempScriptPath, payload, cwd, envOverrides, callerBypassedInterceptors, initialInterceptedBase, evalInterpreterDefaulted, exitWithError } = params;
+  const alreadyStrippedQuotes = params.alreadyStrippedQuotes === true;
 
   const wasWsl = payload.target === 'wsl2';
   const origCmdBeforeWinResolve = cmd;
@@ -306,11 +330,11 @@ function finalizeBuiltCommand(params: FinalizedCommandParams): {
     ctx.args = postWrapped.args;
     finalCmdBaseLower = undefined;
   }
-  const reconciled = reconcilePostInterceptorWslTarget(cmd, ctx.args, wasWsl, resolvedWinCmd, origCmdBeforeWinResolve, payload);
+  const reconciled = reconcilePostInterceptorWslTarget(cmd, ctx.args, wasWsl, resolvedWinCmd, origCmdBeforeWinResolve, payload, alreadyStrippedQuotes);
   if (reconciled.cmd !== cmd) finalCmdBaseLower = undefined;
   let platformWrapped: { cmd: string; args: string[] };
   try {
-    platformWrapped = applyPlatformAndBatchWraps(reconciled.cmd, reconciled.args, payload, cwd, envOverrides, tempScriptPath, callerBypassedInterceptors, finalCmdBaseLower);
+    platformWrapped = applyPlatformAndBatchWraps(reconciled.cmd, reconciled.args, payload, cwd, envOverrides, tempScriptPath, callerBypassedInterceptors, finalCmdBaseLower, alreadyStrippedQuotes);
   } catch (err: unknown) {
     if (err instanceof WslEnvSanitizerError) exitWithError(err.message);
     throw err;
@@ -327,9 +351,10 @@ function dispatchBuildPayload(
   replaceTemplates: (str: string) => string,
   exitWithError: (message: string) => never,
   cmdBaseLower?: string,
+  alreadyStrippedQuotes = false,
 ): { cmd: string; args: string[]; tempScriptPath: string | null } {
   switch (payload.type) {
-    case 'command': return { ...buildDirectCommandPayload(payload, replaceTemplates, callerBypassedInterceptors, cmdBaseLower), tempScriptPath: null };
+    case 'command': return { ...buildDirectCommandPayload(payload, replaceTemplates, callerBypassedInterceptors, cmdBaseLower, alreadyStrippedQuotes), tempScriptPath: null };
     case 'script': return buildScriptPayload(payload, cwd, replaceTemplates, exitWithError);
     case 'eval': return buildEvalPayload(payload, cwd, envOverrides, callerBypassedInterceptors, exitWithError);
   }
@@ -377,7 +402,8 @@ export function buildCommand(
     }
   }
   let cmdBaseLower = payload.type === 'command' ? path.basename(payload.command).toLowerCase() : '';
-  if (payload.type === 'command' && !callerBypassedInterceptors && !payload.templateOverride && payload.args !== undefined && payload.args.length > 0) {
+  const alreadyStrippedQuotes = payload.type === 'command' && !callerBypassedInterceptors && !payload.templateOverride && payload.args !== undefined && payload.args.length > 0;
+  if (alreadyStrippedQuotes && payload.args !== undefined) {
     payload.args = stripRedundantArgQuotes(cmdBaseLower, payload.args, payload);
   }
   rejectUnsafePosixPipes(payload, isJson, exitWithError, cmdBaseLower);
@@ -396,11 +422,12 @@ export function buildCommand(
       }
     }
   }
-  const built = dispatchBuildPayload(payload, cwd, envOverrides, callerBypassedInterceptors, replaceTemplates, exitWithError, cmdBaseLower);
+  const built = dispatchBuildPayload(payload, cwd, envOverrides, callerBypassedInterceptors, replaceTemplates, exitWithError, cmdBaseLower, alreadyStrippedQuotes);
   const finalCmdBaseLower = payload.type === 'command' && !payload.templateOverride && built.cmd === payload.command ? cmdBaseLower : undefined;
   return finalizeBuiltCommand({
     cmd: built.cmd, args: built.args, tempScriptPath: built.tempScriptPath,
     payload, cwd, envOverrides, callerBypassedInterceptors, initialInterceptedBase, evalInterpreterDefaulted, exitWithError,
+    alreadyStrippedQuotes,
     ...(finalCmdBaseLower !== undefined ? { cmdBaseLower: finalCmdBaseLower } : {}),
   });
 }

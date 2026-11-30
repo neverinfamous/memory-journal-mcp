@@ -105,12 +105,17 @@ async function tryAcquireMutex(mutexPath: string, deadlineMs: number, ownerToken
   });
 }
 
-function releaseMutexDir(mutexPath: string, ownerToken = ''): void {
+export function releaseMutexDir(mutexPath: string, ownerToken = ''): void {
   const ownerPath = `${mutexPath}.owner`;
+  let isOwnedByOther = false;
   try {
     const rawOwner = readSmallNoFollowFile(ownerPath, 128);
-    if (rawOwner !== null && rawOwner.trim() === `${process.pid}:${ownerToken}`) {
-      fs.unlinkSync(ownerPath);
+    if (rawOwner !== null) {
+      if (rawOwner.trim() === `${process.pid}:${ownerToken}`) {
+        fs.unlinkSync(ownerPath);
+      } else {
+        isOwnedByOther = true;
+      }
     }
   } catch (err: unknown) {
     const code = errorCodeOf(err);
@@ -118,6 +123,7 @@ function releaseMutexDir(mutexPath: string, ownerToken = ''): void {
       console.error(`⚠️ WSL mutex owner release error: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
+  if (isOwnedByOther) return;
   try {
     fs.rmdirSync(mutexPath);
   } catch (err: unknown) {

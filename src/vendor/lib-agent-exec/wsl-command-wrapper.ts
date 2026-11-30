@@ -218,7 +218,7 @@ const ATTACHED_REDIR_RE = /^([0-9]?>>?|[0-9]?<)(.+)$/;
 const DECIMAL_VER_TARGET_RE = /^\d+\.\d+(?:\.\d+)*(?:-[A-Za-z0-9.]+)?$/;
 const FD_REDIR_TARGET_RE = /^&(?:\d+|-)$/;
 
-export function normalizeWslCommandArgs(cmd: string, args: string[]): { cmd: string; args: string[] } {
+export function normalizeWslCommandArgs(cmd: string, args: string[], alreadyStrippedQuotes = false): { cmd: string; args: string[] } {
   const wslCmd = convertToWslPath(cmd);
   const baseCmd = path.basename(wslCmd).toLowerCase();
   const baseNoExe = baseCmd.endsWith('.exe') ? baseCmd.slice(0, -4) : baseCmd;
@@ -232,8 +232,10 @@ export function normalizeWslCommandArgs(cmd: string, args: string[]): { cmd: str
     if ((inlineScriptIdx !== -1 && idx === inlineScriptIdx) || argJsonValues?.has(idx) === true || searchLiteralExempt?.has(idx) === true) return a;
     let cleaned = a;
     if (
-      (cleaned.startsWith('"') && hasBalancedWrappingQuotes(cleaned, '"')) ||
-      (cleaned.startsWith("'") && hasBalancedWrappingQuotes(cleaned, "'"))
+      !alreadyStrippedQuotes && (
+        (cleaned.startsWith('"') && hasBalancedWrappingQuotes(cleaned, '"')) ||
+        (cleaned.startsWith("'") && hasBalancedWrappingQuotes(cleaned, "'"))
+      )
     ) {
       cleaned = cleaned.slice(1, -1);
     }

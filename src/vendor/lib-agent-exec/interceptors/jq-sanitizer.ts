@@ -105,7 +105,7 @@ function stripJqPreambleNoise(raw: string): SanitizedJqText {
       if (++tagScanProbes > MAX_TAG_CANDIDATE_ATTEMPTS) break;
       const contentStart = openMatch.index + openMatch[0].length;
       let closeIdx = raw.indexOf(`</${tagName}>`, contentStart);
-      if (closeIdx === -1 && tagName !== lowerTag) {
+      if (closeIdx === -1) {
         lowerRaw ??= raw.toLowerCase();
         closeIdx = lowerRaw.indexOf(`</${lowerTag}>`, contentStart);
       }
@@ -139,7 +139,7 @@ function stripJqPreambleNoise(raw: string): SanitizedJqText {
       }
     }
   }
-  if (raw.includes('[WARNING:') || raw.includes('<database_output>')) {
+  if (/\[WARNING:|<database_output>/i.test(raw)) {
     const cleaned = raw
       .replace(/\[WARNING:[^[\]]*\]/gi, '')
       .replace(/<database_output>/gi, '')
@@ -171,7 +171,7 @@ function sanitizeJqStdin(ctx: ExecutionContext): void {
 }
 
 const JQ_MNT_WIN_RE = /^\/?mnt\/[a-zA-Z](?:\/|$)/i;
-const JQ_MNT_ABS_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/;
+const JQ_MNT_ABS_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
 
 function resolveJqFileArg(fileArg: string, cwd: string): { isWslPath: boolean; resolvedFile: string } {
   const rawFile = fileArg.replace(/^['"]|['"]$/g, '');
@@ -217,11 +217,13 @@ export function sanitizeJqInvocation(ctx: ExecutionContext, args: string[]): voi
   for (const argIdx of fileIndices) {
     const fileArg = ctx.args[argIdx];
     if (!fileArg || fileArg.startsWith('-')) continue;
-    if (process.platform === 'win32' && ((fileArg.startsWith('/') && !JQ_MNT_WIN_RE.test(fileArg)) || fileArg.startsWith('~'))) {
+    const unquotedArg = fileArg.replace(/^['"]|['"]$/g, '');
+    if (!unquotedArg || unquotedArg.startsWith('-')) continue;
+    if (process.platform === 'win32' && ((unquotedArg.startsWith('/') && !JQ_MNT_WIN_RE.test(unquotedArg)) || unquotedArg.startsWith('~'))) {
       continue;
     }
-    if (hasUnsafeWin32PathSyntax(fileArg)) continue;
-    const { isWslPath, resolvedFile } = resolveJqFileArg(fileArg, cwd);
+    if (hasUnsafeWin32PathSyntax(unquotedArg)) continue;
+    const { isWslPath, resolvedFile } = resolveJqFileArg(unquotedArg, cwd);
     if (hasUnsafeWin32PathSyntax(resolvedFile)) continue;
     try {
       let rawContent: string;

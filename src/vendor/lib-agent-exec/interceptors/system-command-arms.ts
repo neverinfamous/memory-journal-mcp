@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { convertToWindowsPath, convertToWslPath, getPositionalArgs } from '../command-utils.js';
+import { FLAGS_WITH_ARG_SET_BY_TOOL, convertToWindowsPath, convertToWslPath, getPositionalArgs, inspectCombinedShortFlag } from '../command-utils.js';
 import { collectWslPathExemptIndices } from '../wsl-command-wrapper.js';
 import { emitInterceptBanner, resolveNativeBinary } from '../utils.js';
 import { handleGrepInterception, handleRipgrepInterception, handleFindInterception } from './search-interceptor.js';
@@ -20,7 +20,7 @@ const POSIX_TOOL_CMD_SET: ReadonlySet<string> = new Set([
   'uniq', 'uniq.exe', 'tee', 'tee.exe',
 ]);
 const PWSH_CMD_SET: ReadonlySet<string> = new Set(['pwsh', 'pwsh.exe', 'powershell', 'powershell.exe']);
-const ATTACHED_JQ_MNT_RE = /^(-[a-zA-Z]*[fL])(\/mnt\/[a-zA-Z](?:\/.*|$))/;
+const ATTACHED_JQ_MNT_RE = /^(-[a-zA-Z]*[fL])(\/mnt\/[a-zA-Z](?:\/.*|$))/i;
 
 export function runSystemCommandArms(ctx: ExecutionContext, derived: SystemCommandDerived, activePositionalArgs?: string[]): void {
   const { cmd, originalCmd, isCommand, hasStdin, embeddedArgs, cmdBasename } = derived;
@@ -126,10 +126,22 @@ function convertAllCtxArgsToWsl(ctx: ExecutionContext): void {
 function convertWslCommandArgs(ctx: ExecutionContext, cmdBasename: string): void {
   if (!ctx.args.some(a => a.includes(':') || a.includes('\\'))) return;
   const exempt = collectWslPathExemptIndices(cmdBasename, ctx.args);
+  const isJq = cmdBasename.toLowerCase().replace(/\.exe$/, '') === 'jq';
+  const jqValueFlags = isJq ? FLAGS_WITH_ARG_SET_BY_TOOL['jq'] : undefined;
+  const ddIdx = ctx.args.indexOf('--');
   let out: string[] | null = null;
   for (let i = 0; i < ctx.args.length; i++) {
     const arg = ctx.args[i] ?? '';
-    const converted = exempt.has(i) ? arg : convertToWslPath(arg);
+    let converted = arg;
+    if (!exempt.has(i)) {
+      const beforeDd = ddIdx === -1 || i < ddIdx;
+      const shortInfo = isJq && beforeDd && !arg.startsWith('--') && arg.startsWith('-') && arg.length > 2
+        ? inspectCombinedShortFlag('jq', arg, jqValueFlags)
+        : null;
+      converted = shortInfo !== null && shortInfo.hasAttachedValue && (shortInfo.tailChar === 'f' || shortInfo.tailChar === 'L')
+        ? `${shortInfo.shortPrefix}${convertToWslPath(arg.slice(shortInfo.shortPrefix.length))}`
+        : convertToWslPath(arg);
+    }
     if (converted !== arg && out === null) out = ctx.args.slice(0, i);
     if (out !== null) out.push(converted);
   }
@@ -150,7 +162,7 @@ function handleJqArm(ctx: ExecutionContext, cmd: string): void {
   }
 }
 
-const POSIX_MNT_ARG_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/;
+const POSIX_MNT_ARG_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
 
 function collectJqExternalFiles(args: readonly string[], posArgs: readonly string[]): string[] {
   const { hasFromFile, files, libraryPaths } = scanJqExternalFlags(args);
@@ -177,7 +189,7 @@ function routeWindowsJq(ctx: ExecutionContext): void {
       return;
     }
   }
-  if (!ctx.args.some(a => a.includes('/mnt/'))) return;
+  if (!ctx.args.some(a => /\/mnt\//i.test(a))) return;
   const exempt = collectWslPathExemptIndices(ctx.cmdBasename, ctx.args);
   let out: string[] | null = null;
   for (let idx = 0; idx < ctx.args.length; idx++) {

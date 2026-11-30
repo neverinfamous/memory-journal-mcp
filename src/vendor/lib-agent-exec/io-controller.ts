@@ -70,18 +70,17 @@ export class IOController {
     let parsedEnvelope = false;
     const result = extractEnvelope(tail);
     if (result !== null) {
-       let leadWs = 0;
-       while (leadWs < this.pendingStdout.length && this.pendingStdout.charCodeAt(leadWs) <= 32) leadWs++;
+       const leadWs = this.pendingStdout.length - this.pendingStdout.trimStart().length;
        const idx = leadWs + result.start;
        const afterEnv = this.pendingStdout.slice(leadWs + result.end);
        if (afterEnv.trim().length === 0) {
           parsedEnvelope = true;
           this._lastParsedEnvelope = result.parsed;
           this.consumedEnvelopeIsLatest = true;
-          this.pendingStdout = this.pendingStdout.slice(0, idx);
-          if (this.pendingStdout.length > 0 && !this.pendingStdout.endsWith('\n')) {
-             this.pendingStdout += '\n';
-          }
+          const beforeEnv = this.pendingStdout.slice(0, idx);
+          this.pendingStdout = beforeEnv.trim().length === 0
+            ? ''
+            : (beforeEnv.endsWith('\n') ? beforeEnv : `${beforeEnv}\n`);
        }
     }
     if (!parsedEnvelope) {
@@ -330,11 +329,8 @@ export class IOController {
   }
 
   private firstNonWhitespaceCharCode(text: string): number {
-    for (let i = 0; i < text.length; i++) {
-      const code = text.charCodeAt(i);
-      if (code !== 32 && code !== 9 && code !== 10 && code !== 13 && code !== 11 && code !== 12) return code;
-    }
-    return -1;
+    const trimmed = text.trimStart();
+    return trimmed.length > 0 ? trimmed.charCodeAt(0) : -1;
   }
 
   private endsWithBraceTrimmed(text: string): boolean {

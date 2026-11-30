@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { FLAGS_WITH_ARG_BY_TOOL, RG_VALUE_FLAGS, extractLeadingShortFlags, inspectCombinedShortFlag } from '../command-utils.js';
+import { FLAGS_WITH_ARG_BY_TOOL, RG_VALUE_FLAGS, convertToWindowsPath, extractLeadingShortFlags, inspectCombinedShortFlag } from '../command-utils.js';
 import { isCachedJsOrTsCode, isCachedPythonCode, isCachedShellCommandScript } from './system-shell-routing.js';
 import { buildNonCodeSpans, isIndexInSpans } from '../quote-spans.js';
 import type { ExecPayload } from '../schema.js';
@@ -7,6 +7,7 @@ import { isKnownRgEncoding, splitRgExtendedCluster } from './ripgrep-flag-normal
 import { GREP_EXCLUDE_DIRS, collectTargetPathSegments } from './grep-exclusions.js';
 import { splitFirstShellSegment } from './utils.js';
 import { isLikelyDirectoryArg } from './search-interceptor.js';
+import { isKnownSearchLongFlagForTool } from './search-flag-unpack.js';
 import { isSecondExistingTargetOnly } from './search-path-utils.js';
 
 type EvalPayload = Extract<ExecPayload, { type: 'eval' }>;
@@ -53,17 +54,33 @@ export function tokenizeShellSpansStrict(input: string): Array<{ raw: string; st
   return spans;
 }
 
-const BUNDLED_SEARCH_FLAGS_REGEX = /(?:^|[;&|\s])(?:rg|ripgrep|grep|egrep|fgrep)\s+(["'])(-[^"'\r\n]+)\1/ig;
+const BUNDLED_SEARCH_FLAGS_REGEX = /(?:^|[;&|\s])(rg|ripgrep|grep|egrep|fgrep)\s+(["'])(-[^"'\r\n]+)\2/ig;
 const BUNDLED_FLAG_TOK_STICKY_RE = /-[a-zA-Z0-9_-]+(?:\s+\d+(?=\s+\S))?/y;
 
-function splitBundledFlagsAndPattern(inner: string): { flags: string; pattern: string } | null {
+function splitBundledFlagsAndPattern(inner: string, isRg: boolean): { flags: string; pattern: string } | null {
+  const shortValFlags = isRg ? RG_VALUE_FLAG_SET : GREP_VALUE_FLAG_SET;
   let pos = 0;
   let flagsEnd = -1;
   while (pos < inner.length) {
     BUNDLED_FLAG_TOK_STICKY_RE.lastIndex = pos;
     const tokMatch = BUNDLED_FLAG_TOK_STICKY_RE.exec(inner);
     if (tokMatch === null) break;
-    const nextPos = pos + tokMatch[0].length;
+    const tok = tokMatch[0];
+    const wsInTok = tok.search(/\s/);
+    const flagHead = wsInTok === -1 ? tok : tok.slice(0, wsInTok);
+    let takesVal: boolean;
+    if (flagHead.startsWith('--')) {
+      const lowHead = flagHead.toLowerCase();
+      if (!isKnownSearchLongFlagForTool(lowHead, isRg)) break;
+      takesVal = shortValFlags.has(lowHead);
+      if (takesVal && wsInTok === -1) break;
+    } else {
+      if (!/^-[a-zA-Z0-9]+$/.test(flagHead)) break;
+      const shortInfo = inspectCombinedShortFlag(isRg ? 'rg' : 'grep', flagHead, shortValFlags);
+      if (shortInfo.hasAttachedValue || (shortInfo.takesSeparateValue && wsInTok === -1)) break;
+      takesVal = shortInfo.takesSeparateValue;
+    }
+    const nextPos = pos + (takesVal ? tok.length : flagHead.length);
     let wsEnd = nextPos;
     while (wsEnd < inner.length && /\s/.test(inner[wsEnd] ?? '')) wsEnd++;
     if (wsEnd === nextPos || wsEnd >= inner.length) break;
@@ -82,10 +99,12 @@ export function unbundleQuotedSearchFlags(payload: EvalPayload): void {
   let spans: ReturnType<typeof buildNonCodeSpans> | undefined;
   let unbundled = false;
   BUNDLED_SEARCH_FLAGS_REGEX.lastIndex = 0;
-  const updated = payload.code.replace(BUNDLED_SEARCH_FLAGS_REGEX, (full: string, q: string, rawInner: string, offset: number) => {
+  const updated = payload.code.replace(BUNDLED_SEARCH_FLAGS_REGEX, (full: string, tool: string, q: string, rawInner: string, offset: number) => {
     spans ??= buildNonCodeSpans(payload.code, { includeHashComments: true });
     if (isIndexInSpans(spans, offset)) return full;
-    const parsed = splitBundledFlagsAndPattern(rawInner);
+    const lowerTool = tool.toLowerCase();
+    const isRg = lowerTool === 'rg' || lowerTool === 'ripgrep';
+    const parsed = splitBundledFlagsAndPattern(rawInner, isRg);
     if (parsed === null) return full;
     const qStr = `${q}${rawInner}${q}`;
     const qAt = full.lastIndexOf(qStr);
@@ -135,10 +154,13 @@ function extractEvalSearchPositionals(tokens: readonly string[], isRg: boolean):
   return { nonFlagTokens, hasPatternFlag, hasRecursiveFlag };
 }
 
+const MNT_CWD_PREFIX_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
+
 function resolveEvalSearchCwd(payload: EvalPayload, baseCwd?: string | (() => string)): string | undefined {
-  const allowSlashCwd = process.platform !== 'win32' || payload.cwd === undefined || !payload.cwd.startsWith('/') || payload.cwd.startsWith('/mnt/');
+  const isMntCwd = payload.cwd !== undefined && MNT_CWD_PREFIX_RE.test(payload.cwd);
+  const allowSlashCwd = process.platform !== 'win32' || payload.cwd === undefined || !payload.cwd.startsWith('/') || isMntCwd;
   if (payload.cwd !== undefined && payload.cwd.length > 0 && allowSlashCwd && !payload.cwd.startsWith('~')) {
-    return payload.cwd;
+    return process.platform === 'win32' && isMntCwd ? convertToWindowsPath(payload.cwd) : payload.cwd;
   }
   return typeof baseCwd === 'function' ? baseCwd() : baseCwd;
 }
@@ -407,7 +429,7 @@ function isRecursiveBroadGrep(hasRecursiveFlag: boolean, targetPaths: string[]):
 
 function isBroadGrepPath(clean: string): boolean {
   if (clean === '.' || clean === './' || clean === '..' || clean === '../') return true;
-  if (clean.startsWith('./.') || clean.startsWith('.agents') || clean.startsWith('/mnt/')) return true;
+  if (clean.startsWith('./.') || clean.startsWith('.agents') || /^\/mnt\//i.test(clean)) return true;
   return /^[a-zA-Z]:/.test(clean);
 }
 

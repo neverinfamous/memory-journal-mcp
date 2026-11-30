@@ -235,18 +235,20 @@ export function normalizeGhJsonAndJqArgs(
         onSync?.();
         console.error(`\n   🛠️ AUTONOMOUS HEALING: Normalizing gh --json fields from '${jsonVal}' to '${normalized}'... (Frictionless Recovery)`);
       }
-    } else if (currentArg === '--jq' && i + 1 < limit) {
+    } else if ((currentArg === '--jq' || currentArg === '-q') && i + 1 < limit) {
       const jqArg = args[i + 1];
       if (jqArg !== undefined && jqArg.includes('\\"')) {
         const normalized = unescapeJqQuotes(jqArg);
         if (normalized !== jqArg) { args[i + 1] = normalized; onSync?.(); console.error(`\n   🛠️ AUTONOMOUS HEALING: Healing escaped quotes in gh --jq expression from '${jqArg}' to '${normalized}'... (Frictionless Recovery)`); }
       }
       i++;
-    } else if (currentArg.startsWith('--jq=')) {
-      const jqVal = currentArg.slice('--jq='.length);
+    } else if (currentArg.startsWith('--jq=') || currentArg.startsWith('-q=')) {
+      const eqIdx = currentArg.indexOf('=');
+      const jqPrefix = currentArg.slice(0, eqIdx + 1);
+      const jqVal = currentArg.slice(eqIdx + 1);
       if (jqVal.includes('\\"')) {
         const normalized = unescapeJqQuotes(jqVal);
-        if (normalized !== jqVal) { args[i] = `--jq=${normalized}`; onSync?.(); console.error(`\n   🛠️ AUTONOMOUS HEALING: Healing escaped quotes in gh --jq expression from '${jqVal}' to '${normalized}'... (Frictionless Recovery)`); }
+        if (normalized !== jqVal) { args[i] = `${jqPrefix}${normalized}`; onSync?.(); console.error(`\n   🛠️ AUTONOMOUS HEALING: Healing escaped quotes in gh --jq expression from '${jqVal}' to '${normalized}'... (Frictionless Recovery)`); }
       }
     } else if (currentArg.startsWith('-')) {
       const cluster = unpackGhShortCluster(currentArg, posArgs);
@@ -301,12 +303,12 @@ function handleGhPrAndRepoCreateGuards(
 ): boolean {
   if (subCmd1 === 'pr' && subCmd2 === 'create') {
     if (hasGhSubcmdFlag(preArgs, GH_EDITOR_FLAGS, 'truthy-bool', posArgs)) exitBlockedGh(`'gh pr create -e/--editor' opens an interactive editor and will hang. Blocking execution.`);
-    const hasFill = hasGhSubcmdFlag(preArgs, GH_FILL_FLAGS, false, posArgs);
+    const hasFill = hasGhSubcmdFlag(preArgs, GH_FILL_FLAGS, 'truthy-bool', posArgs);
     if (!hasFill && !(hasFlagWithPrefix(GH_TITLE_FLAG_SET) && hasFlagWithPrefix(GH_BODY_FLAG_SET))) exitBlockedGh(`'gh pr create' is interactive without '--fill' ('-f'), or BOTH '--title' and '--body'. Blocking execution to prevent hanging.`);
     return true;
   }
   if (subCmd1 === 'pr' && subCmd2 === 'merge') {
-    if (!hasGhSubcmdFlag(preArgs, GH_MERGE_FLAGS, false, posArgs)) exitBlockedGh(`'gh pr merge' requires a merge strategy (--merge, --squash, --rebase, --auto) to be non-interactive. Blocking execution.`);
+    if (!hasGhSubcmdFlag(preArgs, GH_MERGE_FLAGS, 'truthy-bool', posArgs)) exitBlockedGh(`'gh pr merge' requires a merge strategy (--merge, --squash, --rebase, --auto) to be non-interactive. Blocking execution.`);
     return true;
   }
   if (subCmd1 === 'issue' && subCmd2 === 'create') {
@@ -315,11 +317,11 @@ function handleGhPrAndRepoCreateGuards(
     return true;
   }
   if (subCmd1 === 'repo' && subCmd2 === 'create') {
-    if (!hasGhSubcmdFlag(preArgs, GH_VISIBILITY_FLAGS, false, posArgs)) exitBlockedGh(`'gh repo create' is interactive without visibility flags (--public/--private). Blocking execution.`);
+    if (!hasGhSubcmdFlag(preArgs, GH_VISIBILITY_FLAGS, 'truthy-bool', posArgs)) exitBlockedGh(`'gh repo create' is interactive without visibility flags (--public/--private). Blocking execution.`);
     return true;
   }
   if (subCmd1 === 'pr' && subCmd2 === 'review') {
-    if (!hasGhSubcmdFlag(preArgs, GH_REVIEW_FLAGS, false, posArgs)) exitBlockedGh(`'gh pr review' is interactive without a review type flag (--approve/--request-changes/--comment). Blocking execution.`);
+    if (!hasGhSubcmdFlag(preArgs, GH_REVIEW_FLAGS, 'truthy-bool', posArgs)) exitBlockedGh(`'gh pr review' is interactive without a review type flag (--approve/--request-changes/--comment). Blocking execution.`);
     return true;
   }
   return false;
@@ -334,19 +336,19 @@ function handleGhReleaseRepoSecretGuards(
   hasFlagWithPrefix: (flags: ReadonlySet<string>) => boolean,
 ): boolean {
   if (subCmd1 === 'auth' && (subCmd2 === 'login' || subCmd2 === 'refresh')) {
-    if (!hasGhSubcmdFlag(preArgs, GH_WITH_TOKEN_FLAGS, false, posArgs)) exitBlockedGh(`'gh auth ${subCmd2}' is highly interactive. Provide a token via stdin and use '--with-token'.`);
+    if (!hasGhSubcmdFlag(preArgs, GH_WITH_TOKEN_FLAGS, 'truthy-bool', posArgs)) exitBlockedGh(`'gh auth ${subCmd2}' is highly interactive. Provide a token via stdin and use '--with-token'.`);
     return true;
   }
   if (subCmd1 === 'release' && subCmd2 === 'create') {
-    if (!hasFlagWithPrefix(GH_RELEASE_FLAG_SET) && !hasGhSubcmdFlag(preArgs, GH_NOTES_GEN_FLAGS, false, posArgs)) exitBlockedGh(`'gh release create' is interactive without release notes flags (--title, --notes, --notes-file, -F, -t, -n, --generate-notes, --notes-from-tag). Blocking execution.`);
+    if (!hasFlagWithPrefix(GH_RELEASE_FLAG_SET) && !hasGhSubcmdFlag(preArgs, GH_NOTES_GEN_FLAGS, 'truthy-bool', posArgs)) exitBlockedGh(`'gh release create' is interactive without release notes flags (--title, --notes, --notes-file, -F, -t, -n, --generate-notes, --notes-from-tag). Blocking execution.`);
     return true;
   }
   if (subCmd1 === 'release' && subCmd2 === 'delete') {
-    if (!hasGhSubcmdFlag(preArgs, GH_YES_SHORT_LONG_FLAGS, false, posArgs)) exitBlockedGh(`'gh release delete' is interactive without '--yes'. Blocking execution.`);
+    if (!hasGhSubcmdFlag(preArgs, GH_YES_SHORT_LONG_FLAGS, 'truthy-bool', posArgs)) exitBlockedGh(`'gh release delete' is interactive without '--yes'. Blocking execution.`);
     return true;
   }
   if (subCmd1 === 'repo' && subCmd2 === 'delete') {
-    if (!hasGhSubcmdFlag(preArgs, GH_YES_LONG_FLAGS, false, posArgs)) exitBlockedGh(`'gh repo delete' is interactive without '--yes'. Blocking execution.`);
+    if (!hasGhSubcmdFlag(preArgs, GH_YES_LONG_FLAGS, 'truthy-bool', posArgs)) exitBlockedGh(`'gh repo delete' is interactive without '--yes'. Blocking execution.`);
     return true;
   }
   if ((subCmd1 === 'secret' || subCmd1 === 'variable') && subCmd2 === 'set') {

@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { FLAGS_WITH_ARG_SET_BY_TOOL, inspectCombinedShortFlag, tokenizeArgs } from '../command-utils.js';
+import { isKnownSearchLongFlagForTool } from './search-flag-unpack.js';
 import { hasBackslashRegexEscape, hasUriOrNonDriveColon, isSecondExistingTargetOnly, statPathKindOnDisk } from './search-path-utils.js';
 
 export interface ParsedGrepSearchArgs {
@@ -41,17 +42,47 @@ function createGrepScanState(): GrepScanState {
   };
 }
 
+const GREP_PARSER_KNOWN_LONG_FLAGS: ReadonlySet<string> = new Set([
+  '--regexp', '--is-regex', '--case-insensitive', '--word', '--word-regexp',
+]);
+const GREP_PARSER_SKIP_NEXT_FLAGS: ReadonlySet<string> = new Set([
+  '-e', '--regexp', '-p', ...GREP_PATTERN_VALUE_FLAG_SET, ...GREP_DIR_VALUE_FLAG_SET,
+]);
+
+function canUnbundleGrepParserArg(tokens: readonly string[]): boolean {
+  const head = tokens[0];
+  if (tokens.length <= 1 || head === undefined || !BUNDLED_GREP_FLAG_HEAD_RE.test(head)) return false;
+  const low = head.toLowerCase();
+  if (head.startsWith('--')) {
+    return GREP_PATTERN_VALUE_FLAG_SET.has(low) || GREP_DIR_VALUE_FLAG_SET.has(low)
+      || GREP_PARSER_KNOWN_LONG_FLAGS.has(low) || isKnownSearchLongFlagForTool(low, false);
+  }
+  if (!/^-[a-zA-Z0-9]+$/.test(head)) return false;
+  return !inspectCombinedShortFlag('grep', head, FLAGS_WITH_ARG_SET_BY_TOOL['grep'] ?? GREP_PARSER_SKIP_NEXT_FLAGS).hasAttachedValue;
+}
+
 function normalizeBundledGrepParserArgs(args: string[]): string[] {
   const normalizedArgs: string[] = [];
-  for (const arg of args) {
-    if (arg.startsWith('-') && arg.includes(' ')) {
-      const tokens = tokenizeArgs(arg);
-      if (tokens.length > 1 && tokens[0] !== undefined && BUNDLED_GREP_FLAG_HEAD_RE.test(tokens[0])) {
-        normalizedArgs.push(...tokens);
-        continue;
-      }
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined) continue;
+    if (arg === '--') {
+      normalizedArgs.push(...args.slice(i));
+      break;
+    }
+    if (arg.startsWith('-') && arg.includes(' ') && canUnbundleGrepParserArg(tokenizeArgs(arg))) {
+      normalizedArgs.push(...tokenizeArgs(arg));
+      continue;
     }
     normalizedArgs.push(arg);
+    const low = arg.toLowerCase();
+    if (!arg.includes('=') && (GREP_PARSER_SKIP_NEXT_FLAGS.has(low) || (low === '--is-regex' && !(args[i + 1] ?? '').startsWith('-')))) {
+      const nextArg = args[i + 1];
+      if (nextArg !== undefined) {
+        normalizedArgs.push(nextArg);
+        i++;
+      }
+    }
   }
   return normalizedArgs;
 }
@@ -255,6 +286,7 @@ export function isGrepMissingInputTarget(args: readonly string[], positionalArgs
     if (!a.startsWith('-')) continue;
     if (a === '--regexp' || a.startsWith('--regexp=') || a === '--file' || a.startsWith('--file=')) {
       hasPattern = true;
+      if (a === '--regexp' || a === '--file') i++;
     } else if (a === '--recursive' || a === '--dereference-recursive' || a === '--directories=recurse' || a === '-d=recurse' || a === '-drecurse') {
       hasRecursive = true;
     } else if ((a === '-d' || a === '--directories') && args[i + 1] === 'recurse') {

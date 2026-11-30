@@ -35,7 +35,7 @@ export function collectArgJsonValueIndices(cmd: string, args: readonly string[])
       out ??= new Set();
       out.add(i + 2);
       i += 2;
-    } else if (a === '--arg' || a === '--slurpfile' || a === '--rawfile') {
+    } else if (a === '--arg' || a === '--argfile' || a === '--slurpfile' || a === '--rawfile') {
       i += 2;
     }
   }

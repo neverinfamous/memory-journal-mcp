@@ -295,6 +295,7 @@ function matchShallowScan(parentDir: string, grandparentDir: string, parentIsRoo
     const skipDir = scannedParent && root === grandparentDir ? parentDir : undefined;
     scanShallow(root, 0, meta, allowDirectories, matches, budget, cache, skipDir, root === parentDir ? 2 : 1);
     if (matches.length === 1) return matches[0] ?? null;
+    if (matches.length > 1) return null;
   }
   return null;
 }

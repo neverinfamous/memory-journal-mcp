@@ -450,21 +450,29 @@ export function hasXargsHelpOrVersionFlag(args: readonly string[]): boolean {
   return false;
 }
 
-const SSH_KEYGEN_OTHER_VALUE_CHARS: ReadonlySet<string> = new Set(['b', 'C', 'D', 'E', 'F', 'I', 'M', 'm', 'n', 'O', 'P', 'R', 'r', 't', 'V', 'Z', 'z']);
+const SSH_KEYGEN_NON_KEYGEN_MODES: ReadonlySet<string> = new Set(['l', 'F', 'R', 'H', 'B', 'G', 'T', 'Y', '?']);
+const SSH_KEYGEN_OTHER_VALUE_CHARS: ReadonlySet<string> = new Set(['b', 'C', 'D', 'E', 'I', 'M', 'm', 'n', 'O', 'r', 't', 'V', 'Z', 'z']);
 
-/** [INTENT]: Verify `ssh-keygen` has both `-f` (file) and `-N` (passphrase) before `--` without counting operands as flags. */
+/** [INTENT]: Verify `ssh-keygen` uses non-interactive mode flags or required passphrase/file args before `--`. */
 export function hasSshKeygenNonInteractiveFlags(args: readonly string[]): boolean {
   let hasF = false;
   let hasN = false;
+  let hasLowerP = false;
+  let hasUpperP = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
+    if (a === '--help') return true;
     if (!a.startsWith('-') || a.startsWith('--')) continue;
     const shortBody = a.slice(1);
     for (let k = 0; k < shortBody.length; k++) {
       const ch = shortBody[k] ?? '';
-      if (ch === 'f' || ch === 'N') {
-        if (ch === 'f') hasF = true; else hasN = true;
+      if (SSH_KEYGEN_NON_KEYGEN_MODES.has(ch)) return true;
+      if (ch === 'p') { hasLowerP = true; continue; }
+      if (ch === 'f' || ch === 'N' || ch === 'P') {
+        if (ch === 'f') hasF = true;
+        else if (ch === 'N') hasN = true;
+        else hasUpperP = true;
         if (k === shortBody.length - 1) i++;
         break;
       }
@@ -474,5 +482,5 @@ export function hasSshKeygenNonInteractiveFlags(args: readonly string[]): boolea
       }
     }
   }
-  return hasF && hasN;
+  return hasF && hasN && (!hasLowerP || hasUpperP);
 }

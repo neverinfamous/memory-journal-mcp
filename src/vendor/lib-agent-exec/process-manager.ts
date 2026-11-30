@@ -211,17 +211,21 @@ export function injectUuidIntoDirectWslArgs(args: string[]): string[] {
 }
 
 export function extractWslDistroArgs(spawnargs: readonly string[]): string[] {
-  for (let i = 0; i < spawnargs.length; i++) {
+  const startIdx = /^wsl(?:\.exe)?$/i.test(path.basename(spawnargs[0] ?? '')) ? 1 : 0;
+  for (let i = startIdx; i < spawnargs.length; i++) {
     const arg = spawnargs[i];
     if (arg === undefined) continue;
-    if (arg === '--' || arg === '-e' || arg === '--exec') break;
-    if ((arg === '-d' || arg === '--distribution') && spawnargs[i + 1] !== undefined) {
+    const low = arg.toLowerCase();
+    if (low === '--' || low === '-e' || low === '--exec') break;
+    if ((low === '-d' || low === '--distribution') && spawnargs[i + 1] !== undefined) {
       return ['-d', spawnargs[i + 1] ?? ''];
     }
-    if (arg.startsWith('--distribution=')) {
+    if (low.startsWith('--distribution=')) {
       const distro = arg.slice('--distribution='.length);
       if (distro.length > 0) return ['-d', distro];
     }
+    if (!arg.startsWith('-')) break;
+    if (WSL_PREFIX_VAL_FLAGS.has(low)) i++;
   }
   return [];
 }

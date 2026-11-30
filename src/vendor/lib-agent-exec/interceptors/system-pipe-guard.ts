@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { parseCmdExeSwitchArg } from '../path-convert.js';
 import type { SystemCommandDerived } from './system-command-context.js';
 import {
   EXACT_SHELL_CHARS,
@@ -6,6 +7,7 @@ import {
   INLINE_FLAG_SET,
   PATTERN_TOOL_SET,
   findPosixShellCAndBody,
+  isPwshInlineStopFlag,
 } from './system-command-context.js';
 import { getAgentExecReadmeUrl, getUnquoted } from './utils.js';
 
@@ -120,6 +122,10 @@ function argumentHasUnsafeShell(arg: string, index: number, args: string[], isSh
   if (previous !== undefined) {
     const prevLower = previous.toLowerCase();
     if (INLINE_FLAG_SET.has(prevLower)) return false;
+    if ((cmdLower === 'cmd' || cmdLower === 'cmd.exe')) {
+      const prevCmdSwitch = parseCmdExeSwitchArg(previous);
+      if (prevCmdSwitch !== null && prevCmdSwitch.rest.length === 0) return false;
+    }
     if (isShell && SHELL_SHORT_FLAG_ALPHA_RE.test(previous) && prevLower.includes('c')) return false;
     if (TEXT_DATA_FLAG_SET.has(prevLower)) return false;
   }
@@ -139,18 +145,19 @@ function argumentHasUnsafeShell(arg: string, index: number, args: string[], isSh
 function startsWithInlineFlag(arg: string, isShell: boolean, cmdLower: string): boolean {
   const eqIdx = arg.indexOf('=');
   if (eqIdx > 0 && INLINE_FLAG_SET.has(arg.slice(0, eqIdx).toLowerCase())) return true;
-  const isPwsh = cmdLower === 'pwsh' || cmdLower === 'pwsh.exe' || cmdLower === 'powershell' || cmdLower === 'powershell.exe';
-  if (isShell && isPwsh) {
-    const colonIdx = arg.indexOf(':');
-    if (colonIdx > 0 && INLINE_FLAG_SET.has(arg.slice(0, colonIdx).toLowerCase())) return true;
-  }
   if (!isShell) return false;
+  const isPwsh = cmdLower === 'pwsh' || cmdLower === 'pwsh.exe' || cmdLower === 'powershell' || cmdLower === 'powershell.exe';
+  if (isPwsh) {
+    const colonIdx = arg.indexOf(':');
+    if (colonIdx > 0 && colonIdx + 1 < arg.length) {
+      const head = arg.slice(0, colonIdx).toLowerCase();
+      return INLINE_FLAG_SET.has(head) || isPwshInlineStopFlag(head);
+    }
+    return false;
+  }
   const lower = arg.toLowerCase();
   if (cmdLower === 'cmd' || cmdLower === 'cmd.exe') {
     return /^(?:\/(?:[daquse]|f:(?:on|off)|e:(?:on|off)|v:(?:on|off)|t:[0-9a-f]{2}))*\/[crk](?:[:=]?.)+/i.test(lower);
-  }
-  if (isPwsh) {
-    return (lower.startsWith('-c:') && arg.length > 3) || (lower.startsWith('-command:') && arg.length > 9);
   }
   return lower.startsWith('-c') && arg.length > 2;
 }

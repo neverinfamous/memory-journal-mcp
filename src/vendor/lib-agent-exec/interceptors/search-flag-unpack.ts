@@ -34,6 +34,10 @@ function isKnownSearchLongFlag(head: string, shortBase: 'rg' | 'grep', baseFlags
   return shortBase === 'rg' ? KNOWN_RG_LONG_FLAGS.has(head) : KNOWN_GREP_LONG_FLAGS.has(head);
 }
 
+export function isKnownSearchLongFlagForTool(head: string, isRg: boolean): boolean {
+  return isKnownSearchLongFlag(head, isRg ? 'rg' : 'grep', isRg ? RG_UNPACK_VALUE_FLAG_SET : GREP_UNPACK_VALUE_FLAG_SET);
+}
+
 function unpackBundledArg(arg: string, shortBase: 'rg' | 'grep', baseFlags: ReadonlySet<string>): string[] | undefined {
   if (!arg.startsWith('-') || !arg.includes(' ')) return undefined;
   const tokens = tokenizeArgs(arg);

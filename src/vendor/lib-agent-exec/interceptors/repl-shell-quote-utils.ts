@@ -25,6 +25,7 @@ export const SHELL_BODY_REDIR_RE = /^(?:[0-9]+|&)?(?:>>?|<>|<&|>&|<<<?)\S*$/;
 export const SHELL_BODY_BARE_REDIR_RE = /^(?:[0-9]+|&)?(?:>>?|<>|<&|>&|<<<?)$/;
 const WIN_BS_PATH_RE = /^(?:[A-Za-z]:\\|\\\\|\.\.?\\|[^-\s][^\\\s]*\\[^\\\s]*(?:\\|\.(?:exe|cmd|bat)$))/i;
 const SSH_SHORT_VALUE_CHARS: ReadonlySet<string> = new Set(['B', 'b', 'c', 'D', 'E', 'e', 'F', 'I', 'i', 'J', 'L', 'l', 'm', 'O', 'o', 'p', 'P', 'Q', 'R', 'S', 'W', 'w']);
+const SFTP_SHORT_VALUE_CHARS: ReadonlySet<string> = new Set(['B', 'b', 'c', 'D', 'E', 'e', 'F', 'I', 'i', 'J', 'L', 'l', 'm', 'O', 'o', 'P', 'Q', 'R', 'S', 's', 'W', 'w']);
 const SUDO_SHORT_VALUE_CHARS: ReadonlySet<string> = new Set(['u', 'g', 'h', 'p', 'r', 't', 'C', 'D', 'T', 'U', 'R', 'a']);
 
 export function isSudoInteractiveFlag(arg: string): boolean {
@@ -65,7 +66,8 @@ const WRAPPER_SHORT_VALUE_CHARS: Readonly<Record<string, ReadonlySet<string>>> =
   su: new Set(['s', 'g', 'G', 'w']), timeout: new Set(['k', 's']), ionice: new Set(['c', 'n']), exec: new Set(['a']),
 };
 
-export const isSshConsumingShortArg = (arg: string): boolean => isShortClusterConsumingNext(arg, SSH_SHORT_VALUE_CHARS, 2);
+export const isSshConsumingShortArg = (arg: string, isSftp = false): boolean =>
+  isShortClusterConsumingNext(arg, isSftp ? SFTP_SHORT_VALUE_CHARS : SSH_SHORT_VALUE_CHARS, 2);
 export const isSudoConsumingShortCluster = (arg: string): boolean => isShortClusterConsumingNext(arg, SUDO_SHORT_VALUE_CHARS, 3);
 export const isEnvConsumingShortCluster = (arg: string): boolean => isShortClusterConsumingNext(arg, ENV_SHORT_VALUE_CHARS, 3);
 export const isDoasConsumingShortCluster = (arg: string): boolean => isShortClusterConsumingNext(arg, DOAS_SHORT_VALUE_CHARS, 3);

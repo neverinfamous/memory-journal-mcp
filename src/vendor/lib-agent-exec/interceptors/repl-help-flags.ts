@@ -1,6 +1,6 @@
 // @ts-nocheck
-import { REDIS_OPTION_WITH_ARG, SSH_VALUE_FLAGS } from './repl-db-ssh-parsers.js';
-import { NODE_VALUE_FLAGS, isPwshValueFlag, isPythonValueShortCluster } from './repl-runtime-parsers.js';
+import { REDIS_OPTION_WITH_ARG, SSH_VALUE_FLAGS, inspectDbShortCluster } from './repl-db-ssh-parsers.js';
+import { NODE_VALUE_FLAGS, isNodeShortEvalCluster, isPerlExecShortCluster, isPerlValueShortCluster, isPwshValueFlag, isPythonValueShortCluster, isRubyValueShortCluster } from './repl-runtime-parsers.js';
 import { isSshConsumingShortArg } from './repl-shell-quote-utils.js';
 
 export const SSH_CLIENT_SET: ReadonlySet<string> = new Set(['ssh', 'ssh.exe', 'sftp', 'sftp.exe']);
@@ -47,8 +47,10 @@ export const INTERACTIVE_STRIP_TARGET_SET: ReadonlySet<string> = new Set([
 export const RUBY_PERL_CLI_SET: ReadonlySet<string> = new Set(['ruby', 'ruby.exe', 'ruby.cmd', 'perl', 'perl.exe', 'perl.cmd']);
 const NON_V_OTHER_REPLS: ReadonlySet<string> = new Set(['ghci', 'ghci.exe', 'erl', 'erl.exe', 'r', 'r.exe']);
 const HELP_LOWER_FLAG_SET: ReadonlySet<string> = new Set(['--version', '-version', '--help', '-help', '-?', '/?']);
+const EMPTY_HELP_VALUE_FLAGS: ReadonlySet<string> = new Set();
 
 function resolveHelpValueFlags(lowerCmd: string): ReadonlySet<string> {
+  if (lowerCmd === 'sftp' || lowerCmd === 'sftp.exe') return EMPTY_HELP_VALUE_FLAGS;
   if (DB_CLIENTS.has(lowerCmd)) return DB_HELP_VALUE_FLAGS;
   if (SSH_TELNET_CLIENTS.has(lowerCmd)) return SSH_VALUE_FLAGS;
   if (JS_RUNTIME_CLI_SET.has(lowerCmd)) return NODE_HELP_VALUE_FLAGS;
@@ -75,6 +77,14 @@ export function isHelpOrVersion(cmdBasename: string, args: readonly string[]): b
   const isCmdShell = lowerCmd === 'cmd' || lowerCmd === 'cmd.exe';
   const isPwshCmd = PWSH_CLI_SET.has(lowerCmd);
   const isPosixShell = POSIX_SHELL_CLI_SET.has(lowerCmd);
+  const isPhp = lowerCmd === 'php' || lowerCmd === 'php.exe';
+  const isLua = lowerCmd === 'lua' || lowerCmd === 'lua.exe';
+  const isSftp = lowerCmd === 'sftp' || lowerCmd === 'sftp.exe';
+  const dbClusterMode = (lowerCmd === 'psql' || lowerCmd === 'psql.exe')
+    ? 'psql'
+    : ((lowerCmd === 'mysql' || lowerCmd === 'mysql.exe') ? 'mysql' : null);
+  const stopsAtPositional = isPosixShell || PYTHON_CLI_SET.has(lowerCmd) || RUBY_PERL_CLI_SET.has(lowerCmd)
+    || isPhp || isLua || lowerCmd === 'node' || lowerCmd === 'node.exe' || lowerCmd === 'node.cmd';
   const valueFlags = resolveHelpValueFlags(lowerCmd);
   const vMeansVersion = !isPosixShell && !isPwshCmd && !PYTHON_CLI_SET.has(lowerCmd)
     && !SSH_TELNET_CLIENTS.has(lowerCmd)
@@ -93,22 +103,35 @@ export function isHelpOrVersion(cmdBasename: string, args: readonly string[]): b
       if (PWSH_VERSION_VAL_RE.test(args[i + 1] ?? '')) { i++; continue; }
       if (lower === '-v' && (lowerCmd === 'pwsh' || lowerCmd === 'pwsh.exe') && i === args.length - 1) return true;
     }
-    if (HELP_LOWER_FLAG_SET.has(lower) || arg === '-V' || arg === '-VV') return true;
+    if (HELP_LOWER_FLAG_SET.has(lower) || (!isPosixShell && (arg === '-V' || arg === '-VV'))) return true;
     if (arg === '-h' && !isDb && !isPosixShell) return true;
     if (lower === '-v' && vMeansVersion) return true;
+    if (dbClusterMode !== null && !arg.startsWith('--') && arg.startsWith('-') && arg.length > 1) {
+      const dbCluster = inspectDbShortCluster(arg, dbClusterMode);
+      if (dbCluster.hasVersion) return true;
+      if (dbCluster.consumesNext) { i++; continue; }
+    }
     const checkArg = isPwshCmd ? lower : arg;
+    const isExtraOtherValueFlag = (isLua && arg === '-l')
+      || (isPhp && (arg === '-d' || arg === '-z' || arg === '--php-ini' || arg === '--define' || arg === '--zend-extension'))
+      || ((lowerCmd.startsWith('ruby')) && (arg === '-E' || arg === '--encoding' || arg === '-K'));
     if (
       valueFlags.has(checkArg) ||
+      isExtraOtherValueFlag ||
       (isPwshCmd && isPwshValueFlag(lower)) ||
       isShellOptionWithArg(lowerCmd, arg) ||
       (isDb && arg === '-h') ||
-      ((lowerCmd === 'psql' || lowerCmd === 'psql.exe') && arg === '-v') ||
-      ((lowerCmd === 'sftp' || lowerCmd === 'sftp.exe') && arg === '-s') ||
+      (dbClusterMode === 'psql' && arg === '-v') ||
+      (JS_RUNTIME_CLI_SET.has(lowerCmd) && isNodeShortEvalCluster(arg)) ||
+      (lowerCmd.startsWith('perl') && (isPerlExecShortCluster(arg) || isPerlValueShortCluster(arg))) ||
+      (lowerCmd.startsWith('ruby') && isRubyValueShortCluster(arg)) ||
       (lowerCmd.startsWith('python') && isPythonValueShortCluster(arg)) ||
-      (SSH_TELNET_CLIENTS.has(lowerCmd) && isSshConsumingShortArg(arg))
+      (SSH_TELNET_CLIENTS.has(lowerCmd) && isSshConsumingShortArg(arg, isSftp))
     ) {
       i++;
+      continue;
     }
+    if (stopsAtPositional && !arg.startsWith('-') && !(isPosixShell && arg.startsWith('+'))) break;
   }
   return false;
 }

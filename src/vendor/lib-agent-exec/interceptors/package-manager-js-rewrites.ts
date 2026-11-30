@@ -243,7 +243,12 @@ export function rewriteJsPackageManager(
       }
       console.error(`\n   🛠️ AUTONOMOUS HEALING: Transparently rewriting '${`${cmdBasename} ${subCmd ?? ''}`.trim()}' to pnpm... (Frictionless Recovery)`);
     }
-  } else if (isBunProject && (isNpm || isYarn || isPnpm) && shouldRewritePmToBun(subCmd, isYarn, args.length, hostEffectiveDir)) {
+  } else if (
+    isBunProject
+    && (isNpm || isYarn || isPnpm)
+    && !(isNpm && isPnpmBootstrapInstall(args, nonFlagArgs))
+    && shouldRewritePmToBun(subCmd, isYarn, args.length, hostEffectiveDir)
+  ) {
     translateToBunArgs(args, subCmd, firstPosIdx, isNpm, isYarn);
     if (subCmd === 'exec' || subCmd === 'x' || subCmd === 'dlx') {
       pmExecRewrittenToBunPayloads.add(ctx.payload);

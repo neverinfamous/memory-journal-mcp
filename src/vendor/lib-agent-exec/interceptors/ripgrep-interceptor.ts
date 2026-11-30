@@ -71,6 +71,12 @@ function splitAttachedRgPathFlag(arg: string): { prefix: string; val: string } |
   for (const prefix of RG_ATTACHED_PATH_PREFIXES) {
     if (arg.startsWith(prefix)) return { prefix, val: arg.slice(prefix.length) };
   }
+  if (!arg.startsWith('--') && arg.startsWith('-') && arg.length > 2) {
+    const shortInfo = inspectCombinedShortFlag('rg', arg, RG_VALUE_FLAG_SET);
+    if (shortInfo.hasAttachedValue && shortInfo.tailChar === 'f') {
+      return { prefix: shortInfo.shortPrefix, val: arg.slice(shortInfo.shortPrefix.length) };
+    }
+  }
   return null;
 }
 
@@ -93,7 +99,9 @@ function preferNativeOrWslRipgrep(ctx: ExecutionContext, patternIdx: number): vo
   let hasPotentialPosixPath = false;
   for (let i = 0; i < ctx.args.length; i++) {
     const arg = ctx.args[i];
-    if (arg !== undefined && (arg.startsWith('/') || arg.startsWith('--file=/') || arg.startsWith('--ignore-file=/'))) {
+    if (arg === undefined) continue;
+    const attached = splitAttachedRgPathFlag(arg);
+    if (arg.startsWith('/') || (attached !== null && attached.val.startsWith('/'))) {
       hasPotentialPosixPath = true;
       break;
     }
@@ -150,7 +158,11 @@ function finalizeRipgrepArgs(ctx: ExecutionContext, unbundledFlags: boolean, has
     let out: string[] | null = null;
     for (let i = 0; i < ctx.args.length; i++) {
       const arg = ctx.args[i] ?? '';
-      const converted = exempt.has(i) ? arg : convertToWslPath(arg);
+      let converted = arg;
+      if (!exempt.has(i)) {
+        const attached = splitAttachedRgPathFlag(arg);
+        converted = attached !== null ? `${attached.prefix}${convertToWslPath(attached.val)}` : convertToWslPath(arg);
+      }
       if (converted !== arg && out === null) out = ctx.args.slice(0, i);
       if (out !== null) out.push(converted);
     }
@@ -315,6 +327,11 @@ function assertNoUnsafeRipgrepExecFlags(args: readonly string[]): void {
     if (a === '--pre' || a.startsWith('--pre=') || a === '--hostname-bin' || a.startsWith('--hostname-bin=')) {
       console.error(`\n   💡 AGENT HINT: 'rg ${a.split('=')[0]}' invokes an external preprocessor/command outside interceptors.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Blocking external execution flag (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
       process.exit(1);
+    }
+    if (a.startsWith('-') && !a.includes('=')) {
+      if (RG_VALUE_FLAG_SET.has(a) || (!a.startsWith('--') && inspectCombinedShortFlag('rg', a, RG_VALUE_FLAG_SET).takesSeparateValue)) {
+        i++;
+      }
     }
   }
 }

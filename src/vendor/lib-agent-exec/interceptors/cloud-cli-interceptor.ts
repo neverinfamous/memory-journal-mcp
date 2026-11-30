@@ -117,15 +117,14 @@ function handleCloudAndPackageAuth(cmdBasename: string, baseCmd: string, args: s
     const tfPos = collectCliSubcommands(args, TF_VALUE_FLAGS);
     const subCmd = tfPos[0] ?? '';
     const hasPlanFile = subCmd === 'apply' && tfPos.length > 1;
-    if (TF_APPLY_DESTROY_SET.has(subCmd) && !hasPlanFile && !sliceBeforeDoubleDash(args).includes('-auto-approve')) {
-      let subIdx = -1;
-      for (let k = 0; k < args.length; k++) {
-        const a = args[k];
-        if (a === undefined || a === '--') break;
-        if (TF_VALUE_FLAGS.has(a)) { k++; continue; }
-        if (!a.startsWith('-')) { subIdx = k; break; }
-      }
-      args.splice(subIdx !== -1 ? subIdx + 1 : args.length, 0, '-auto-approve');
+    const preDd = sliceBeforeDoubleDash(args);
+    const hasTruthyAutoApprove = preDd.some((a) => {
+      const low = a.toLowerCase();
+      return low === '-auto-approve' || (low.startsWith('-auto-approve=') && low !== '-auto-approve=false' && low !== '-auto-approve=0');
+    });
+    if (TF_APPLY_DESTROY_SET.has(subCmd) && !hasPlanFile && !hasTruthyAutoApprove) {
+      const ddIdx = args.indexOf('--');
+      args.splice(ddIdx === -1 ? args.length : ddIdx, 0, '-auto-approve');
       onSync?.();
       console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-auto-approve' into ${cmdBasename} ${subCmd} to prevent prompt hanging... (Frictionless Recovery)`);
     }
@@ -172,7 +171,7 @@ function scanGhPreDashFlags(args: readonly string[], posArgs: readonly string[])
     if (!arg.startsWith('-')) continue;
     if (arg === '--help' || (arg === '-h' && !isRepoHomepage)) { hasHelp = true; return { hasHelp, hasWeb, ddIdx, sawJson, sawJq }; }
     if (arg === '--json' || arg.startsWith('--json=')) sawJson = true;
-    else if (arg === '--jq' || arg.startsWith('--jq=')) sawJq = true;
+    else if (arg === '--jq' || arg.startsWith('--jq=') || arg === '-q' || arg.startsWith('-q=')) sawJq = true;
     if (arg === '--web' || (arg === '-w' && !isRunListWorkflow)) hasWeb = true;
     else if (arg.includes('=')) {
       const lowArg = arg.toLowerCase();
@@ -197,12 +196,12 @@ function scanGhPreDashFlags(args: readonly string[], posArgs: readonly string[])
   return { hasHelp, hasWeb, ddIdx, sawJson, sawJq };
 }
 
-function hasPreDashHelpFlag(args: readonly string[], valueFlags: ReadonlySet<string>): boolean {
+function hasPreDashHelpFlag(args: readonly string[], valueFlags: ReadonlySet<string>, allowSingleDashHelp = false): boolean {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined || arg === '--') break;
     if (!arg.startsWith('-')) continue;
-    if (arg === '--help' || arg === '-h') return true;
+    if (arg === '--help' || arg === '-h' || (allowSingleDashHelp && arg === '-help')) return true;
     if (valueFlags.has(arg)) i++;
   }
   return false;
@@ -325,13 +324,14 @@ export function cloudCliInterceptor({ cmdBasename, args, envOverrides, payload }
       const activePosArgs = apiHealed ? collectCliSubcommands(safeArgs, GH_VALUE_FLAGS) : ghPosArgs;
       const jsonNorm = (ghPre.sawJson || ghPre.sawJq)
         ? normalizeGhJsonAndJqArgs(safeArgs, syncArgs, activePosArgs, apiHealed ? undefined : ghPre.ddIdx)
-        : { spliced: false, sawJson: false, nextDdIdx: ghPre.ddIdx };
-      handleGhCommandGuards(safeArgs, activePosArgs, payload.stdin, syncArgs, jsonNorm.sawJson, jsonNorm.nextDdIdx);
+        : { spliced: false, sawJson: false, nextDdIdx: apiHealed ? safeArgs.indexOf('--') : ghPre.ddIdx };
+      const finalPosArgs = jsonNorm.spliced ? collectCliSubcommands(safeArgs, GH_VALUE_FLAGS) : activePosArgs;
+      handleGhCommandGuards(safeArgs, finalPosArgs, payload.stdin, syncArgs, jsonNorm.sawJson, jsonNorm.nextDdIdx);
     }
     return;
   }
 
-  if (hasPreDashHelpFlag(safeArgs, resolveValueFlagsForHelp(baseCmd))) return;
+  if (hasPreDashHelpFlag(safeArgs, resolveValueFlagsForHelp(baseCmd), baseCmd === 'terraform' || baseCmd === 'tofu')) return;
   handleCloudAndPackageAuth(cmdBasename, baseCmd, safeArgs, syncArgs);
   handleInfraAuthGuards(baseCmd, safeArgs, envOverrides);
 }

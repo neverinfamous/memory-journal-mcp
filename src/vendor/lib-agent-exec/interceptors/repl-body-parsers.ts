@@ -2,7 +2,7 @@
 import {
   DB_CLIENT_BASE_NAMES, MYSQL_VALUE_FLAGS, PSQL_VALUE_FLAGS, REDIS_OPTION_WITH_ARG, SQLITE_TWO_ARG_FLAGS,
   SQLITE_VALUE_FLAGS, SSH_VALUE_FLAGS, collectSshPositionals, hasMongoInteractivePasswordPrompt,
-  hasMongoNonInteractiveExec, isDbNonInteractive, isDbPasswordPromptShortCluster,
+  hasMongoNonInteractiveExec, hasSftpBatchFileFlag, inspectDbShortCluster, isDbNonInteractive, isDbPasswordPromptShortCluster,
 } from './repl-db-ssh-parsers.js';
 import {
   NODE_VALUE_FLAGS, PWSH_EXEC_FLAGS, PY_VALUE_FLAGS, WSL_SESSION_VALUE_FLAGS,
@@ -19,7 +19,7 @@ export {
   PY_VALUE_FLAGS, REDIS_OPTION_WITH_ARG, SHELL_BODY_CONTROL_PREFIXES, SHELL_BODY_WRAPPERS, SQLITE_TWO_ARG_FLAGS,
   SQLITE_VALUE_FLAGS, SSH_VALUE_FLAGS, collectSshPositionals, expandAttachedWrapperTokens, findPwshCommandIndex,
   hasCmdInteractiveKSwitch, hasLuaInteractiveFlag, hasMongoInteractivePasswordPrompt, hasMongoNonInteractiveExec,
-  hasNodeDebuggerArg, hasPythonPdbArg, isBodyScriptingReplInteractive, isBodyWinShellOrWslInteractive, isDbNonInteractive,
+  hasNodeDebuggerArg, hasPythonPdbArg, hasSftpBatchFileFlag, inspectDbShortCluster, isBodyScriptingReplInteractive, isBodyWinShellOrWslInteractive, isDbNonInteractive,
   isDbPasswordPromptShortCluster, isDoasInteractiveFlag, isPythonValueShortCluster, isSshConsumingShortArg,
   isSudoInteractiveFlag, isWrapperConsumingShortCluster, isWslNonInteractive, normalizeShellCmdToken,
   parseEnvSplitShortFlag, parseSuCommandShortFlag, wrapperBase,
@@ -280,19 +280,41 @@ const BODY_DB_HELP_VALUE_FLAGS: ReadonlySet<string> = new Set([
 
 function hasDbOrSshHelpFlag(base: string, rest: readonly string[]): boolean {
   const isDb = DB_CLIENT_BASE_NAMES.has(base), isSsh = SSH_CLIENT_BASE_NAMES.has(base);
+  const isDbClusterCmd = base === 'psql' || base === 'mysql';
+  const isSftp = base === 'sftp';
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (a === undefined || a === '--') break;
     if (a === '--help' || a === '--version' || a === '-help' || a === '-version' || a === '-V' || (base === 'redis-cli' && a === '-v')) return true;
+    if (isDbClusterCmd && !a.startsWith('--') && a.startsWith('-') && a.length > 1) {
+      const cluster = inspectDbShortCluster(a, base);
+      if (cluster.hasVersion) return true;
+      if (cluster.consumesNext) { i++; continue; }
+    }
     if (isDb && ((base === 'sqlite3' || base === 'sqlite') && SQLITE_TWO_ARG_FLAGS.has(a.startsWith('--') ? a.slice(1) : a))) { i += 2; continue; }
     if (isDb && (BODY_DB_HELP_VALUE_FLAGS.has(a) || (base === 'psql' && a === '-v'))) { i++; continue; }
-    if (isSsh && (isSshConsumingShortArg(a) || (base === 'sftp' && a === '-s'))) { i++; continue; }
+    if (isSsh && isSshConsumingShortArg(a, isSftp)) { i++; continue; }
+  }
+  return false;
+}
+
+const PIPED_DB_EXEC_VALUE_FLAGS: ReadonlySet<string> = new Set(['-c', '--command', '-f', '--file', '-e', '--execute']);
+
+function pipedSqlHasPasswordPrompt(mode: 'mysql' | 'psql', rest: readonly string[]): boolean {
+  const valueFlags = mode === 'mysql' ? MYSQL_VALUE_FLAGS : PSQL_VALUE_FLAGS;
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a === undefined || a === '--') break;
+    if (a === '--password' || isDbPasswordPromptShortCluster(a, mode)) return true;
+    if (!a.startsWith('-')) continue;
+    if (!a.startsWith('--') && inspectDbShortCluster(a, mode).consumesNext) { i++; continue; }
+    if (!a.includes('=') && (valueFlags.has(a) || PIPED_DB_EXEC_VALUE_FLAGS.has(a))) i++;
   }
   return false;
 }
 
 function hasPipedDbPasswordPrompt(base: string, rest: readonly string[]): boolean {
-  if (base === 'mysql' || base === 'psql') return rest.some((a) => a === '--password' || isDbPasswordPromptShortCluster(a, base));
+  if (base === 'mysql' || base === 'psql') return pipedSqlHasPasswordPrompt(base, rest);
   return (base === 'mongo' || base === 'mongosh') && hasMongoInteractivePasswordPrompt(rest);
 }
 
@@ -334,7 +356,7 @@ export function findInteractiveDbOrSshInBody(body: string): string | null {
     const rest = rawTokens.slice(cmdIdx + 1);
     if (hasDbOrSshHelpFlag(base, rest)) continue;
     if (DB_CLIENT_BASE_NAMES.has(base) && ((isPiped || hasInputRedir) ? hasPipedDbPasswordPrompt(base, rest) : !isDbNonInteractive(base, rest))) return base;
-    if (SSH_CLIENT_BASE_NAMES.has(base) && (base === 'ftp' || base === 'telnet' || collectSshPositionals(rest, base).length < 2)) return base;
+    if (SSH_CLIENT_BASE_NAMES.has(base) && !(base === 'sftp' && hasSftpBatchFileFlag(rest)) && (base === 'ftp' || base === 'telnet' || collectSshPositionals(rest, base).length < 2)) return base;
   }
   return null;
 }

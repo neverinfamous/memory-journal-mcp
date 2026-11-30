@@ -119,6 +119,23 @@ export function hasMongoNonInteractiveExec(args: readonly string[], extraOkFlags
   return foundExec;
 }
 
+const DB_EXEC_VALUE_FLAGS: ReadonlySet<string> = new Set(['-c', '--command', '-f', '--file', '-e', '--execute']);
+
+export function inspectDbShortCluster(arg: string, mode: 'mysql' | 'psql'): { hasExec: boolean; hasVersion: boolean; consumesNext: boolean } {
+  const valChars = mode === 'mysql' ? MYSQL_SHORT_VAL_CHARS : PSQL_SHORT_VAL_CHARS;
+  for (let i = 1; i < arg.length; i++) {
+    const ch = arg[i] ?? '';
+    if (ch === 'V') return { hasExec: false, hasVersion: true, consumesNext: false };
+    if ((mode === 'mysql' && ch === 'e') || (mode === 'psql' && (ch === 'c' || ch === 'f'))) {
+      return { hasExec: true, hasVersion: false, consumesNext: i === arg.length - 1 };
+    }
+    if (valChars.includes(ch) || (mode === 'mysql' && ch === 'p')) {
+      return { hasExec: false, hasVersion: false, consumesNext: i === arg.length - 1 };
+    }
+  }
+  return { hasExec: false, hasVersion: false, consumesNext: false };
+}
+
 function hasDbExecFlagBeforeDoubleDash(
   args: readonly string[],
   execFlags: readonly string[],
@@ -131,8 +148,14 @@ function hasDbExecFlagBeforeDoubleDash(
     if (arg === undefined || arg === '--') break;
     if (promptMode === 'mysql' && (isDbPasswordPromptShortCluster(arg, 'mysql') || arg === '--password')) return false;
     if (promptMode === 'psql' && (isDbPasswordPromptShortCluster(arg, 'psql') || arg === '--password')) return false;
+    if (promptMode !== null && arg.startsWith('-') && !arg.startsWith('--') && arg.length > 1) {
+      const cluster = inspectDbShortCluster(arg, promptMode);
+      if (cluster.hasExec) foundExec = true;
+      if (cluster.consumesNext) i++;
+      continue;
+    }
     if (!foundExec && matchesFlagOrPrefix(arg, execFlags, true)) foundExec = true;
-    if (arg.startsWith('-') && !arg.includes('=') && (valueFlags.has(arg) || (arg.length === 2 && valueFlags.has(arg)))) i++;
+    if (arg.startsWith('-') && !arg.includes('=') && (valueFlags.has(arg) || (execFlags.includes(arg) && DB_EXEC_VALUE_FLAGS.has(arg)))) i++;
   }
   return foundExec;
 }
@@ -170,8 +193,33 @@ export function collectSshPositionals(args: readonly string[], cmdBase = ''): st
     // OpenSSH stops parsing ssh flags at the destination host so remote command flags like -f/-i/-n stay intact.
     if (positionals.length > 0 && !isSftp) { positionals.push(...args.slice(i)); break; }
     if (arg === '--') { positionals.push(...args.slice(i + 1)); break; }
-    if (arg.startsWith('-')) { if ((isSshConsumingShortArg(arg) || (isSftp && arg === '-s')) && i + 1 < args.length) i++; continue; }
+    if (arg.startsWith('-')) { if (isSshConsumingShortArg(arg, isSftp) && i + 1 < args.length) i++; continue; }
     positionals.push(arg);
   }
   return positionals;
+}
+
+const SFTP_NON_BATCH_VALUE_CHARS: ReadonlySet<string> = new Set([
+  'B', 'c', 'D', 'E', 'e', 'F', 'I', 'i', 'J', 'L', 'l', 'm', 'O', 'o', 'P', 'Q', 'R', 'S', 's', 'W', 'w',
+]);
+
+export function hasSftpBatchFileFlag(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined || arg === '--') break;
+    if (!arg.startsWith('-') || arg.startsWith('--') || arg.length < 2) continue;
+    for (let k = 1; k < arg.length; k++) {
+      const ch = arg[k] ?? '';
+      if (ch === 'b') {
+        if (k < arg.length - 1) return arg.slice(k + 1) !== '-';
+        const next = args[i + 1];
+        return next !== undefined && next.length > 0 && next !== '-' && next !== '--';
+      }
+      if (SFTP_NON_BATCH_VALUE_CHARS.has(ch)) {
+        if (k === arg.length - 1) i++;
+        break;
+      }
+    }
+  }
+  return false;
 }

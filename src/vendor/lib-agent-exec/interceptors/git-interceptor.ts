@@ -2,7 +2,7 @@
 import path from 'node:path';
 import { convertToWindowsPath, convertToWslPath } from '../command-utils.js';
 import { type ExecutionContext } from './types.js';
-import { applyEarlyGitGuards, applyEditorGitHeals, applyInteractiveGitBlocks, isDangerousTransportOrExecArg } from './git-guards.js';
+import { GIT_BOOLEAN_M_CMDS, applyEarlyGitGuards, applyEditorGitHeals, applyInteractiveGitBlocks, isDangerousTransportOrExecArg } from './git-guards.js';
 import { syncGitPayloadArgs } from './git-add-guards.js';
 
 const GIT_VALUE_FLAGS = new Set([
@@ -16,17 +16,17 @@ const GIT_VALUE_FLAGS = new Set([
 ]);
 
 const GIT_SUBCMD_VALUE_FLAGS = new Set([
-  '-m', '--message', '-S', '-G', '-F', '--file', '--grep', '--author', '--date',
-  '--format', '--pretty', '-n', '--max-count', '-c', '--config', '-b', '-B',
-  '-C', '--reuse-message', '--reedit-message', '--fixup', '--squash',
-  '-t', '--template', '--cleanup', '--trailer', '--pathspec-from-file',
+  '--message', '-G', '-F', '--file', '--grep', '--author', '--date',
+  '--format', '--pretty', '--max-count', '-c', '--config', '-B',
+  '-C', '--reuse-message', '--reedit-message', '--fixup',
+  '--template', '--cleanup', '--trailer', '--pathspec-from-file',
   '-U', '--unified', '--inter-hunk-context',
-  '-o', '--origin', '--push-option', '--server-option', '--prefix', '--branch',
+  '--origin', '--push-option', '--server-option', '--prefix', '--branch',
   '--reference', '--reference-if-able', '--separate-git-dir', '--filter', '--depth', '-j', '--jobs',
   '--shallow-since', '--shallow-exclude', '--negotiation-tip', '--refmap', '--sort',
   '--repo', '--bundle-uri', '--orphan', '--revision',
-  '-s', '--strategy', '-X', '--strategy-option', '--onto', '--chmod',
-  '-u', '--local-user', '--upload-pack', '--receive-pack', '--exec', '-x',
+  '--strategy', '-X', '--strategy-option', '--onto', '--chmod',
+  '--local-user', '--upload-pack', '--receive-pack', '--exec',
 ]);
 
 const GIT_TOP_LONG_VALUE_FLAGS: readonly string[] = [...GIT_VALUE_FLAGS].filter((f) => f.startsWith('--'));
@@ -40,7 +40,24 @@ function isLongValueFlagPrefix(arg: string, longFlags: readonly string[]): boole
   });
 }
 
-const SUBCMD_SHORT_VALUE_CLUSTER_RE = /^-[a-zA-Z]*[mFCctUojuxsX]$/;
+const SUBCMD_SHORT_VALUE_CLUSTER_RE = /^-[a-zA-Z]*[FCcUjX]$/;
+
+function isScopedSubcmdShortValueChar(cmd: string, ch: string): boolean {
+  switch (ch) {
+    case 'm': return !GIT_BOOLEAN_M_CMDS.has(cmd);
+    case 'n': return cmd === 'log' || cmd === 'shortlog' || cmd === 'rev-list' || cmd === 'format-patch';
+    case 'S': return cmd === 'log' || cmd === 'diff' || cmd === 'show' || cmd === 'rev-list';
+    case 't': return cmd === 'commit';
+    case 's': return cmd === 'merge' || cmd === 'pull' || cmd === 'rebase';
+    case 'o': return cmd === 'clone' || cmd === 'push' || cmd === 'fetch';
+    case 'u': return cmd === 'tag';
+    case 'b': return cmd === 'checkout' || cmd === 'clone' || cmd === 'worktree' || cmd === 'submodule';
+    case 'x': return cmd === 'rebase';
+    case 'e': return cmd === 'clean' || cmd === 'grep';
+    case 'f': return cmd === 'config' || cmd === 'grep';
+    default: return false;
+  }
+}
 const DANGEROUS_CORE_CONFIG_NAMES: ReadonlySet<string> = new Set([
   'hookspath', 'fsmonitor', 'sshcommand', 'gitproxy',
   'alternaterefscommand', 'askpass', 'editor', 'pager',
@@ -161,9 +178,10 @@ function shouldSkipSubcmdHelp(cmd: string | undefined, subcmdIdx: number, args: 
     const cloneCfg = checkCloneInlineConfig(cmd, args, j);
     if (cloneCfg.handled) { j = cloneCfg.nextIdx; continue; }
     if (isDangerousTransportOrExecArg(a, cmd)) hasDangerousExec = true;
-    if (a === '--help' || (a === '-h' && cmd !== 'grep' && cmd !== 'show-ref')) sawHelp = true;
-    const isSubcmdValue = (cmd === 'clean' && a === '-e') || (cmd === 'config' && a === '-f') || (cmd === 'grep' && (a === '-e' || a === '-f'));
-    if (isSubcmdValue || GIT_SUBCMD_VALUE_FLAGS.has(a) || (!a.startsWith('--') && SUBCMD_SHORT_VALUE_CLUSTER_RE.test(a)) || isLongValueFlagPrefix(a, GIT_SUBCMD_LONG_VALUE_FLAGS)) {
+    if (a === '--help' || (a === '-h' && cmd !== 'grep' && cmd !== 'show-ref' && cmd !== 'ls-remote')) sawHelp = true;
+    const isScopedShortVal = !a.startsWith('--') && /^-[a-zA-Z]+$/.test(a) && isScopedSubcmdShortValueChar(cmd, a[a.length - 1] ?? '');
+    const isCommitSquash = cmd === 'commit' && a.startsWith('--squ') && !a.includes('=') && '--squash'.startsWith(a);
+    if (isScopedShortVal || isCommitSquash || GIT_SUBCMD_VALUE_FLAGS.has(a) || (!a.startsWith('--') && SUBCMD_SHORT_VALUE_CLUSTER_RE.test(a)) || isLongValueFlagPrefix(a, GIT_SUBCMD_LONG_VALUE_FLAGS)) {
       j += 1;
     }
   }

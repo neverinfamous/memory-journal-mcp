@@ -422,7 +422,7 @@ export function resolveEvalExecutionTarget(p: Extract<ExecPayload, { type: 'eval
     const interpBase = path.basename(effectiveInterpreter.replace(/\\/g, '/')).toLowerCase();
     if (isPwsh(interpBase) || isCmd(interpBase) || interpBase === 'ps1' || interpBase === 'bat') effectiveInterpreter = 'bash';
   }
-  const currentInterp = (effectiveInterpreter ?? (p.target === 'wsl2' ? 'bash' : 'bun')).toLowerCase();
+  const currentInterp = path.basename((effectiveInterpreter ?? (p.target === 'wsl2' ? 'bash' : 'bun')).replace(/\\/g, '/')).toLowerCase();
   let checkedTopLevelReturn: boolean | undefined;
   if (SHELL_INTERPRETERS.has(currentInterp)) {
     const classified = classifyShellPsAndJs(p.code);

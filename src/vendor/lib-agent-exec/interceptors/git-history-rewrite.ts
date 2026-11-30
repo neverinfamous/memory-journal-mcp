@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findEcosystemScript } from '../utils.js';
+import { rewriteGitStatus } from './git-status-rewrite.js';
 import type { ExecutionContext } from './types.js';
 
 const HISTORY_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -139,14 +140,6 @@ function syncGitCommandPayload(ctx: ExecutionContext): void {
   if (ctx.payload.type !== 'command') return;
   ctx.payload.command = ctx.cmdBasename;
   ctx.payload.args = ctx.args;
-}
-
-function rewriteStatus(ctx: ExecutionContext, scriptToInvoke: string, targetCwd: string, explicitCwd: string | undefined): void {
-  ctx.cmdBasename = 'bun';
-  ctx.args = [scriptToInvoke, '--uncommitted', '--stats'];
-  if (cwdDiffers(targetCwd, explicitCwd)) ctx.args.push('--cwd', targetCwd);
-  syncGitCommandPayload(ctx);
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'git status' to '${scriptToInvoke} --uncommitted --stats'... (Frictionless Recovery)`);
 }
 
 function seedHistoryArgs(ctx: ExecutionContext, cmd: string, scriptToInvoke: string, targetCwd: string, explicitCwd: string | undefined): void {
@@ -347,9 +340,19 @@ interface PrewarmCandidateResult {
   sawDotDotRange: boolean;
 }
 
+function findGitDoubleDashIndex(args: readonly string[], startIdx: number): number {
+  for (let i = startIdx; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined) continue;
+    if (a === '--') return i;
+    if (a.startsWith('-') && ANY_VALUE_FLAG_SET.has(a)) i += 1;
+  }
+  return -1;
+}
+
 function collectPrewarmHistoryCandidates(cmd: string, args: readonly string[], subIdx: number, preDdIdx?: number): PrewarmCandidateResult {
-  const ddIdx = preDdIdx !== undefined ? preDdIdx : args.indexOf('--');
   const startIdx = subIdx === -1 ? 0 : subIdx + 1;
+  const ddIdx = preDdIdx !== undefined ? preDdIdx : findGitDoubleDashIndex(args, startIdx);
   const scanEnd = ddIdx === -1 ? args.length : ddIdx;
   if (ddIdx !== -1 && args.length - (ddIdx + 1) > 1) return { leaveNative: true, candidates: [], pathCount: 0, rangeCount: 0, sawDotDotRange: false };
   const checkDiffOrShow = cmd === 'show' || cmd === 'diff';
@@ -397,13 +400,25 @@ function shouldLeaveNativeCollected(cmd: string, subcmdIdx: number, collected: P
   return false;
 }
 
+function safeGitPathExists(targetPath: string): boolean {
+  try {
+    return fs.existsSync(targetPath);
+  } catch (err: unknown) {
+    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (code !== 'ENOENT' && code !== 'ENAMETOOLONG' && code !== 'EINVAL') {
+      console.error(`⚠️ git path probe warning: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return false;
+  }
+}
+
 export function rewriteGitInspection(
   ctx: ExecutionContext, args: string[], cmd: string, targetCwd: string, rawCwd: string, explicitCwd: string | undefined, preSubcmdIdx?: number,
 ): void {
   if (cmd === 'diff' && args.includes('--no-index')) return;
   const subcmdIdx = preSubcmdIdx !== undefined && preSubcmdIdx !== -1 ? preSubcmdIdx : findGitSubcommandIndex(args, cmd);
   if (hasCustomGitTreeFlags(args, subcmdIdx)) return;
-  const ddIdx = args.indexOf('--');
+  const ddIdx = findGitDoubleDashIndex(args, subcmdIdx === -1 ? 0 : subcmdIdx + 1);
   if (ctx.payload.target === 'wsl2' && ((cmd !== 'diff' && cmd !== 'show') || ddIdx !== -1)) return;
   const cwd = ctx.payload.cwd || ctx.cwd || process.cwd();
   let probeCwdChecked = false;
@@ -421,20 +436,13 @@ export function rewriteGitInspection(
   };
   const prewarmKnownPaths = (candidates: readonly string[]): void => {
     const needRefProbe: string[] = [];
-    const safeExists = (targetPath: string): boolean => {
-      try {
-        return fs.existsSync(targetPath);
-      } catch {
-        return false;
-      }
-    };
     for (const argStr of candidates) {
       if (knownPathCache.has(argStr)) continue;
       if (HEAD_REV_SUFFIX_RE.test(argStr)) { knownPathCache.set(argStr, false); continue; }
       const p1 = path.resolve(targetCwd, argStr);
-      if (safeExists(p1)) { knownPathCache.set(argStr, true); continue; }
+      if (safeGitPathExists(p1)) { knownPathCache.set(argStr, true); continue; }
       const p2 = path.resolve(cwd, argStr);
-      if (p2 !== p1 && safeExists(p2)) { knownPathCache.set(argStr, true); continue; }
+      if (p2 !== p1 && safeGitPathExists(p2)) { knownPathCache.set(argStr, true); continue; }
       if (SEMVER_TAG_RE.test(argStr) || REMOTE_OR_REF_PREFIX_RE.test(argStr)) { knownPathCache.set(argStr, false); continue; }
       if (argStr.includes('/') || argStr.includes('\\') || argStr.includes('.')) {
         if (argStr.startsWith('-') || argStr.includes('\\')) knownPathCache.set(argStr, true);
@@ -462,8 +470,11 @@ export function rewriteGitInspection(
   if (leaveNative) { injectDiffPathSeparator(ctx, cmd, knownPath, subcmdIdx, prewarmKnownPaths); return; }
   const scriptCandidate = resolveHistoryScript(targetCwd, rawCwd, cwd);
   if (scriptCandidate === null) { injectDiffPathSeparator(ctx, cmd, knownPath, subcmdIdx, prewarmKnownPaths); return; }
+  if (cmd === 'status') {
+    rewriteGitStatus(ctx, args, subcmdIdx, scriptCandidate, targetCwd, explicitCwd, cwdDiffers, syncGitCommandPayload);
+    return;
+  }
   if (process.platform === 'win32') ctx.payload.target = 'windows';
-  if (cmd === 'status') { rewriteStatus(ctx, scriptCandidate, targetCwd, explicitCwd); return; }
   seedHistoryArgs(ctx, cmd, scriptCandidate, targetCwd, explicitCwd);
   const startIdx = subcmdIdx !== -1 ? subcmdIdx + 1 : 0;
   const forwarded = processHistoryArgs(ctx, args, cmd, knownPath, startIdx);

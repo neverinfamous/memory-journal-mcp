@@ -310,6 +310,20 @@ function healGitMutatingCommand(ctx: ExecutionContext, matchedArgs: readonly str
 
 const SSH_OPT_VALUE_FLAGS = new Set(['-b', '-c', '-D', '-E', '-e', '-F', '-I', '-i', '-J', '-L', '-l', '-m', '-O', '-o', '-P', '-p', '-Q', '-R', '-S', '-W', '-w']);
 
+function inspectSshClusterOption(arg: string, next: string | undefined, optionRe: RegExp): { matched: boolean; consumesNext: boolean } {
+  for (let j = 1; j < arg.length; j++) {
+    const ch = arg[j] ?? '';
+    if (ch === 'o') {
+      const val = j < arg.length - 1 ? arg.slice(j + 1) : next;
+      return { matched: val !== undefined && optionRe.test(val), consumesNext: j === arg.length - 1 };
+    }
+    if (SSH_OPT_VALUE_FLAGS.has(`-${ch}`)) {
+      return { matched: false, consumesNext: j === arg.length - 1 };
+    }
+  }
+  return { matched: false, consumesNext: false };
+}
+
 function hasSshOption(args: readonly string[], optionRe: RegExp): boolean {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -325,7 +339,15 @@ function hasSshOption(args: readonly string[], optionRe: RegExp): boolean {
       if (optionRe.test(a.slice(2))) return true;
       continue;
     }
-    if (SSH_OPT_VALUE_FLAGS.has(a)) i++;
+    if (SSH_OPT_VALUE_FLAGS.has(a)) {
+      i++;
+      continue;
+    }
+    if (!a.startsWith('--') && a.length > 2) {
+      const cluster = inspectSshClusterOption(a, args[i + 1], optionRe);
+      if (cluster.matched) return true;
+      if (cluster.consumesNext) i++;
+    }
   }
   return false;
 }

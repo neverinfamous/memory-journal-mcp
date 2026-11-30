@@ -2,8 +2,8 @@
 import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
 import {
   BODY_BATCH_REPLS, MYSQL_VALUE_FLAGS, NODE_VALUE_FLAGS, PSQL_VALUE_FLAGS, SQLITE_TWO_ARG_FLAGS, SQLITE_VALUE_FLAGS, TUI_COMMANDS,
-  hasLuaInteractiveFlag, hasMongoInteractivePasswordPrompt, hasMongoNonInteractiveExec, hasPreDashSuCommand, isBodyBatchReplInteractive,
-  isContainerShellNonInteractive, isDbPasswordPromptShortCluster, unwrapShellWrapperChain,
+  hasLuaInteractiveFlag, hasMongoInteractivePasswordPrompt, hasMongoNonInteractiveExec, hasPreDashSuCommand, inspectDbShortCluster,
+  isBodyBatchReplInteractive, isContainerShellNonInteractive, isDbPasswordPromptShortCluster, unwrapShellWrapperChain,
 } from './repl-tui-constants.js';
 import { isContainerPwshNonInteractive } from './repl-runtime-parsers.js';
 
@@ -39,7 +39,7 @@ const MYSQL_OK_FLAGS = ['-e', '--execute', '-V', '--version', '--help'] as const
 const JS_RUNTIME_OK_FLAGS = ['-e', '--eval', '--print', '-p', '-v', '--version', '-h', '--help'] as const;
 const RUBY_OK_FLAGS = ['-e', '-v', '--version', '-h', '--help'] as const;
 const PERL_OK_FLAGS = ['-e', '-E', '-v', '--version', '-h', '--help'] as const;
-const PHP_OK_FLAGS = ['-r', '-f', '--file', '-v', '--version', '-h', '--help'] as const;
+const PHP_OK_FLAGS = ['-r', '-f', '--file', '-v', '--version', '--ini', '-h', '--help'] as const;
 const GENERIC_OK_FLAGS = ['-e', '-v', '--version', '-h', '--help'] as const;
 const MONGO_URI_PREFIX_RE = /^mongodb(?:\+srv)?:\/\//i;
 const JS_MODULE_EXT_RE = /\.(?:[cm]?js)$/i;
@@ -91,13 +91,36 @@ function matchesContainerFlagOrPrefix(arg: string, exactFlags: readonly string[]
   return false;
 }
 
+const EMPTY_FLAG_SET: ReadonlySet<string> = new Set();
+const REDIS_OK_VALUE_FLAGS: ReadonlySet<string> = new Set([...(DB_CONN_VALUE_FLAGS_BY_CMD['redis-cli'] ?? []), '--eval']);
+
+function hasDbOkFlagBeforeDash(
+  args: readonly string[],
+  okFlags: readonly string[],
+  valueFlags: ReadonlySet<string>,
+  twoArgFlags: ReadonlySet<string>,
+  normalizeLongDash = false,
+): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined || a === '--') break;
+    if (matchesContainerFlagOrPrefix(a, okFlags, false)) return true;
+    if (a.startsWith('-') && !a.includes('=')) {
+      const norm = normalizeLongDash && a.startsWith('--') ? a.slice(1) : a;
+      if (twoArgFlags.has(norm)) i += 2;
+      else if (valueFlags.has(norm)) i += 1;
+    }
+  }
+  return false;
+}
+
 function isContainerDbNonInteractive(baseCmd: string, containerCmdArgs: readonly string[]): boolean {
   if (baseCmd === 'sqlite3') {
-    if (containerCmdArgs.some(a => matchesContainerFlagOrPrefix(a, SQLITE_OK_FLAGS, false))) return true;
+    if (hasDbOkFlagBeforeDash(containerCmdArgs, SQLITE_OK_FLAGS, SQLITE_VALUE_FLAGS, SQLITE_TWO_ARG_FLAGS, true)) return true;
     return collectNonConnDbPositionals(baseCmd, containerCmdArgs).length >= 2;
   }
   if (baseCmd === 'redis-cli') {
-    if (containerCmdArgs.some(a => matchesContainerFlagOrPrefix(a, REDIS_OK_FLAGS, false))) return true;
+    if (hasDbOkFlagBeforeDash(containerCmdArgs, REDIS_OK_FLAGS, REDIS_OK_VALUE_FLAGS, EMPTY_FLAG_SET)) return true;
     return collectNonConnDbPositionals(baseCmd, containerCmdArgs).length >= 1;
   }
   if (baseCmd === 'mongosh' || baseCmd === 'mongo') {
@@ -111,19 +134,39 @@ function isContainerDbNonInteractive(baseCmd: string, containerCmdArgs: readonly
   }
   if (baseCmd === 'psql' || baseCmd === 'mysql') {
     const okFlags = baseCmd === 'psql' ? PSQL_OK_FLAGS : MYSQL_OK_FLAGS;
-    const isMysql = baseCmd === 'mysql';
-    const isPostgres = baseCmd === 'psql';
-    const valFlags = isPostgres ? PSQL_VALUE_FLAGS : MYSQL_VALUE_FLAGS;
+    const dbMode = baseCmd === 'psql' ? 'psql' : 'mysql';
+    const valFlags = baseCmd === 'psql' ? PSQL_VALUE_FLAGS : MYSQL_VALUE_FLAGS;
+    const execValFlags = baseCmd === 'psql' ? PSQL_EXEC_VALUE_FLAGS : MYSQL_EXEC_VALUE_FLAGS;
     let foundExec = false;
     for (let i = 0; i < containerCmdArgs.length; i++) {
       const a = containerCmdArgs[i];
       if (a === undefined || a === '--') break;
-      if (isMysql && (isDbPasswordPromptShortCluster(a, 'mysql') || a === '--password')) return false;
-      if (isPostgres && (isDbPasswordPromptShortCluster(a, 'psql') || a === '--password')) return false;
+      if (isDbPasswordPromptShortCluster(a, dbMode) || a === '--password') return false;
+      if (!a.startsWith('--') && a.startsWith('-') && a.length > 1) {
+        const cluster = inspectDbShortCluster(a, dbMode);
+        if (cluster.hasExec || cluster.hasVersion) foundExec = true;
+        if (cluster.consumesNext) i++;
+        continue;
+      }
       if (!foundExec && matchesContainerFlagOrPrefix(a, okFlags)) foundExec = true;
-      if (a.startsWith('-') && !a.includes('=') && valFlags.has(a)) i++;
+      if (a.startsWith('-') && !a.includes('=') && (valFlags.has(a) || execValFlags.has(a))) i++;
     }
     return foundExec;
+  }
+  return false;
+}
+
+const PSQL_EXEC_VALUE_FLAGS: ReadonlySet<string> = new Set(['-c', '--command', '-f', '--file']);
+const MYSQL_EXEC_VALUE_FLAGS: ReadonlySet<string> = new Set(['-e', '--execute']);
+const PERL_SHORT_VALUE_CHARS: ReadonlySet<string> = new Set(['I', 'M', 'm', 'C', 'x', 'e', 'E']);
+
+function isPerlDebuggerShortCluster(arg: string): boolean {
+  if (arg === '-d') return true;
+  if (arg.startsWith('--') || !arg.startsWith('-') || arg.length < 2 || arg.includes(':')) return false;
+  for (let i = 1; i < arg.length; i++) {
+    const ch = arg[i] ?? '';
+    if (PERL_SHORT_VALUE_CHARS.has(ch)) return false;
+    if (ch === 'd') return true;
   }
   return false;
 }
@@ -134,7 +177,7 @@ function hasContainerPerlDebuggerFlag(args: readonly string[]): boolean {
     if (a === undefined || a === '--') break;
     if (PERL_VALUE_FLAGS.has(a) || a === '-e' || a === '-E') { i++; continue; }
     if (a.startsWith('-e') || a.startsWith('-E')) continue;
-    if (a === '-d' || (!a.startsWith('--') && a.startsWith('-') && !a.includes(':') && /^-[a-zA-Z]*d/.test(a))) return true;
+    if (isPerlDebuggerShortCluster(a)) return true;
     if (!a.startsWith('-')) break;
   }
   return false;
@@ -193,6 +236,30 @@ function hasJsShortInteractiveFlag(arg: string): boolean {
   return false;
 }
 
+const CONTAINER_JS_SUBCMDS: ReadonlySet<string> = new Set(['run', 'test', 'dev', 'build', 'x', 'task', 'serve', 'watch', 'repl']);
+
+function jsShortClusterConsumesNext(arg: string, baseCmd: string): boolean {
+  if (!arg.startsWith('-') || arg.startsWith('--') || arg.length < 3 || arg.includes('=')) return false;
+  const isBunOrDeno = baseCmd === 'bun' || baseCmd === 'deno';
+  for (let j = 1; j < arg.length; j++) {
+    const ch = arg[j] ?? '';
+    if ((ch !== 'p' && JS_SHORT_VALUE_CHARS.has(ch)) || (isBunOrDeno && ch === 'c')) return j === arg.length - 1;
+    if (ch === 'p' && j === arg.length - 1) return true;
+  }
+  return false;
+}
+
+function hasContainerPhpInteractiveFlag(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined || a === '--') break;
+    if (a === '-a' || a === '--interactive') return true;
+    if (PHP_VALUE_FLAGS.has(a)) { i++; continue; }
+    if (!a.startsWith('-')) break;
+  }
+  return false;
+}
+
 function isContainerJsRuntimeNonInteractive(baseCmd: string, containerCmdArgs: readonly string[]): boolean {
   const ddIdx = containerCmdArgs.indexOf('--');
   const limit = ddIdx === -1 ? containerCmdArgs.length : ddIdx;
@@ -217,14 +284,34 @@ function isContainerJsRuntimeNonInteractive(baseCmd: string, containerCmdArgs: r
       return false;
     }
     if (!hasOkFlag && matchesContainerFlagOrPrefix(a, JS_RUNTIME_OK_FLAGS)) hasOkFlag = true;
-    if (eqIdx === -1 && (JS_RUNTIME_VALUE_FLAGS.has(a) || JS_RUNTIME_VALUE_FLAGS.has(normFlag) || ((baseCmd === 'bun' || baseCmd === 'deno') && a === '-c'))) { i++; continue; }
+    if (eqIdx === -1 && (JS_RUNTIME_VALUE_FLAGS.has(a) || JS_RUNTIME_VALUE_FLAGS.has(normFlag) || ((baseCmd === 'bun' || baseCmd === 'deno') && a === '-c') || jsShortClusterConsumesNext(a, baseCmd))) { i++; continue; }
     if (a.startsWith('-')) continue;
-    if (firstPos === undefined) firstPos = a;
+    if (firstPos === undefined) {
+      firstPos = a;
+      if ((baseCmd === 'node' && firstPos !== 'inspect') || (baseCmd !== 'node' && !CONTAINER_JS_SUBCMDS.has(firstPos))) {
+        break;
+      }
+    }
   }
   if ((baseCmd === 'bun' && firstPos === 'repl') || (baseCmd === 'deno' && firstPos === 'repl') || (baseCmd === 'tsx' && firstPos === 'watch') || (baseCmd === 'node' && firstPos === 'inspect')) {
     return false;
   }
   return hasOkFlag || firstPos !== undefined || (ddIdx !== -1 && ddIdx + 1 < containerCmdArgs.length);
+}
+
+function hasContainerOkFlagBeforeDash(
+  args: readonly string[],
+  okFlags: readonly string[],
+  valueFlags: ReadonlySet<string>,
+): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined || a === '--') break;
+    if (matchesContainerFlagOrPrefix(a, okFlags)) return true;
+    if (!a.includes('=') && valueFlags.has(a)) { i++; continue; }
+    if (!a.startsWith('-')) break;
+  }
+  return false;
 }
 
 export function isContainerCmdNonInteractive(
@@ -241,16 +328,16 @@ export function isContainerCmdNonInteractive(
     const pyFlags = scanPythonPreScriptFlags(containerCmdArgs);
     return !pyFlags.hasInteractive && !pyFlags.hasPdb && pyFlags.hasExecOrScript;
   }
-  if (CONTAINER_RUBY.has(baseCmd)) return containerCmdArgs.some(a => matchesContainerFlagOrPrefix(a, RUBY_OK_FLAGS)) || hasContainerScriptPositional(containerCmdArgs, RUBY_VALUE_FLAGS);
-  if (CONTAINER_PERL.has(baseCmd)) return !hasContainerPerlDebuggerFlag(containerCmdArgs) && (containerCmdArgs.some(a => matchesContainerFlagOrPrefix(a, PERL_OK_FLAGS)) || hasContainerScriptPositional(containerCmdArgs, PERL_VALUE_FLAGS));
-  if (CONTAINER_PHP.has(baseCmd)) return containerCmdArgs.some(a => matchesContainerFlagOrPrefix(a, PHP_OK_FLAGS)) || hasContainerScriptPositional(containerCmdArgs, PHP_VALUE_FLAGS);
+  if (CONTAINER_RUBY.has(baseCmd)) return hasContainerOkFlagBeforeDash(containerCmdArgs, RUBY_OK_FLAGS, RUBY_VALUE_FLAGS) || hasContainerScriptPositional(containerCmdArgs, RUBY_VALUE_FLAGS);
+  if (CONTAINER_PERL.has(baseCmd)) return !hasContainerPerlDebuggerFlag(containerCmdArgs) && (hasContainerOkFlagBeforeDash(containerCmdArgs, PERL_OK_FLAGS, PERL_VALUE_FLAGS) || hasContainerScriptPositional(containerCmdArgs, PERL_VALUE_FLAGS));
+  if (CONTAINER_PHP.has(baseCmd)) return !hasContainerPhpInteractiveFlag(containerCmdArgs) && (hasContainerOkFlagBeforeDash(containerCmdArgs, PHP_OK_FLAGS, PHP_VALUE_FLAGS) || hasContainerScriptPositional(containerCmdArgs, PHP_VALUE_FLAGS));
   if (CONTAINER_DB_REPLS.has(baseCmd)) return isContainerDbNonInteractive(baseCmd, containerCmdArgs);
   if (baseCmd === 'su') return hasPreDashSuCommand(containerCmdArgs, true);
   if (baseCmd === 'ghci') return containerCmdArgs.some(a => a === '-e' || a.startsWith('-e=') || a === '--eval' || a === '--version' || a === '--help' || a === '-V');
   if (baseCmd === 'iex') return containerCmdArgs.some(a => a === '--version' || a === '-v' || a === '--help' || a === '-h');
   if (baseCmd === 'erl') return containerCmdArgs.some(a => a === '-noshell' || a === '-eval' || a === '-s' || a === '-run' || a === '-version' || a === '-help');
   if (BODY_BATCH_REPLS.has(baseCmd)) return containerCmdArgs.some(a => a === '--version' || a === '-v' || a === '--help' || a === '-h') || !isBodyBatchReplInteractive(containerCmdArgs);
-  if (baseCmd === 'lua') return !hasLuaInteractiveFlag(containerCmdArgs) && (containerCmdArgs.some(a => matchesContainerFlagOrPrefix(a, GENERIC_OK_FLAGS)) || hasContainerScriptPositional(containerCmdArgs, LUA_VALUE_FLAGS));
+  if (baseCmd === 'lua') return !hasLuaInteractiveFlag(containerCmdArgs) && (hasContainerOkFlagBeforeDash(containerCmdArgs, GENERIC_OK_FLAGS, LUA_VALUE_FLAGS) || hasContainerScriptPositional(containerCmdArgs, LUA_VALUE_FLAGS));
   return containerCmdArgs.some(a => matchesContainerFlagOrPrefix(a, GENERIC_OK_FLAGS)) || containerCmdArgs.some(a => !a.startsWith('-'));
 }
 

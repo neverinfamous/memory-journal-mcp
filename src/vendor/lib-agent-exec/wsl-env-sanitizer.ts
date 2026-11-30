@@ -180,6 +180,7 @@ export function sanitizeInnerWslEnvArgs(
         if (handleShortEnvCluster(a, cur, idxRef, envPair, state, out, depth)) continue;
         out.push(a);
       }
+      // [INVARIANT]: GNU coreutils `env` checks `argv[optind] == "-"` after `getopt_long` stops at `--`, so `env -- -` clears the environment.
       if (cur[idxRef.idx] === '-') {
         state.clearsEnv = true; state.handledViaSplit = false; out.push('-'); idxRef.idx++;
       }

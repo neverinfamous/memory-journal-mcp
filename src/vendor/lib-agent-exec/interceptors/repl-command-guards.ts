@@ -6,13 +6,15 @@ import {
   RUBY_PERL_CLI_SET, SHORT_TI_CLUSTER_RE, SHORT_TI_FLAGS_GLOBAL_RE, SHORT_TI_FLAGS_RE, SSH_CLIENT_SET,
   isHelpOrVersion,
 } from './repl-help-flags.js';
-import { isPwshValueFlag } from './repl-runtime-parsers.js';
+import { isNodeShortEvalCluster, isPerlDebuggerFlag, isPerlExecShortCluster, isPerlValueShortCluster, isPwshValueFlag, isRubyExecFlagArg, isRubyValueShortCluster } from './repl-runtime-parsers.js';
 import {
   NODE_VALUE_FLAGS, PWSH_EXEC_FLAGS, PY_VALUE_FLAGS, REPL_COMMANDS, TUI_COMMANDS, collectSshPositionals,
-  hasCmdInteractiveKSwitch, hasLuaInteractiveFlag, hasNodeDebuggerArg, hasPythonPdbArg, isAdbShellInteractive,
-  isDbNonInteractive, isPythonValueShortCluster, isWslNonInteractive, unwrapBodyPmWrapperTokens, unwrapShellWrapperChain,
+  hasCmdInteractiveKSwitch, hasLuaInteractiveFlag, hasNodeDebuggerArg, hasPythonPdbArg, hasSftpBatchFileFlag,
+  isAdbShellInteractive, isDbNonInteractive, isPythonValueShortCluster, isWslNonInteractive,
+  unwrapBodyPmWrapperTokens, unwrapShellWrapperChain,
 } from './repl-tui-constants.js';
 import { checkPriorityWatchAndShellGuards, encodeInlinePwshInvocation } from './repl-watch-pwsh-guards.js';
+import { isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag } from './system-command-context.js';
 import type { ExecutionContext } from './types.js';
 import { getAgentExecReadmeUrl } from './utils.js';
 
@@ -103,13 +105,14 @@ function stripNonSshInteractiveFlags(cmdBasename: string, args: string[]): void 
       if (arg.startsWith('-') && arg.slice(1).includes('c')) { newArgs?.push(...args.slice(i + 1)); break; }
       continue;
     }
-    if (isJsRuntime && (arg === '-e' || arg === '-p' || arg === '--eval' || arg === '--print')) {
+    if (isJsRuntime && (arg === '-e' || arg === '-p' || arg === '--eval' || arg === '--print' || isNodeShortEvalCluster(arg))) {
       newArgs?.push(arg);
       if (i + 1 < args.length) { const nextVal = args[++i]; if (nextVal !== undefined) newArgs?.push(nextVal); }
       continue;
     }
     if (isStopFlagForRuntime(lower, isPosixShell, arg)) { newArgs?.push(...args.slice(i)); break; }
-    if (arg === '-i' || arg === '--interactive' || ((lower === 'php' || lower === 'php.exe') && arg === '-a')) {
+    const isPhp = lower === 'php' || lower === 'php.exe';
+    if ((!isPhp && arg === '-i') || arg === '--interactive' || (isPhp && arg === '-a')) {
       newArgs ??= args.slice(0, i);
       stripped = true;
       continue;
@@ -161,9 +164,9 @@ function hasRuntimeExecutionArg(
   args: readonly string[],
   valueFlags: ReadonlySet<string>,
   execFlags: readonly string[],
-  options: { isSlashSwitch?: boolean; caseSensitiveShort?: boolean; useColonBoundary?: boolean; requireExecFlag?: boolean; noShortPrefix?: boolean; valueFlagMatcher?: (flag: string) => boolean } = {},
+  options: { isSlashSwitch?: boolean; caseSensitiveShort?: boolean; useColonBoundary?: boolean; requireExecFlag?: boolean; noShortPrefix?: boolean; valueFlagMatcher?: (flag: string) => boolean; execFlagMatcher?: (flag: string) => boolean } = {},
 ): boolean {
-  const { isSlashSwitch = false, caseSensitiveShort = false, useColonBoundary = false, requireExecFlag = false, noShortPrefix = false, valueFlagMatcher } = options;
+  const { isSlashSwitch = false, caseSensitiveShort = false, useColonBoundary = false, requireExecFlag = false, noShortPrefix = false, valueFlagMatcher, execFlagMatcher } = options;
   let sawShellStdin = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -185,7 +188,7 @@ function hasRuntimeExecutionArg(
     const isCombinedShellO = valueFlags === SHELL_VALUE_FLAGS
       && POSIX_O_CLUSTER_RE.test(arg)
       && !(arg.startsWith('-') && arg.slice(1).includes('c'));
-    if (valueFlags === SHELL_VALUE_FLAGS && !arg.startsWith('--') && arg.startsWith('-') && !isCombinedShellO && !arg.slice(1).includes('c') && arg.slice(1).includes('s')) {
+    if (valueFlags === SHELL_VALUE_FLAGS && !arg.startsWith('--') && arg.startsWith('-') && !arg.slice(1).includes('c') && arg.slice(1).includes('s')) {
       sawShellStdin = true;
     }
     if (
@@ -198,41 +201,63 @@ function hasRuntimeExecutionArg(
     }
     const candidate = caseSensitiveShort ? arg : arg.toLowerCase();
     if (valueFlags === PY_VALUE_FLAGS && !arg.startsWith('--') && PY_SHORT_CM_EXEC_RE.test(arg)) return true;
-    if (matchesAttachedRuntimeExec(candidate, execFlags, useColonBoundary, noShortPrefix)) return true;
+    if (matchesAttachedRuntimeExec(candidate, execFlags, useColonBoundary, noShortPrefix) || execFlagMatcher?.(candidate) === true) return true;
   }
   return false;
 }
 
 const SHELL_VALUE_FLAGS: ReadonlySet<string> = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file']);
 const RUBY_VALUE_FLAGS: ReadonlySet<string> = new Set(['-r', '-I', '-F', '-C', '-K', '-E', '--encoding']);
-const PERL_VALUE_FLAGS: ReadonlySet<string> = new Set(['-r', '-I', '-F', '-C', '-K', '-x']);
+const PERL_VALUE_FLAGS: ReadonlySet<string> = new Set(['-I', '-F']);
 const PHP_VALUE_FLAGS: ReadonlySet<string> = new Set(['-d', '-c', '-z', '--php-ini', '--define', '--zend-extension']);
 
 const FTP_TELNET_CLI_SET: ReadonlySet<string> = new Set(['ftp', 'ftp.exe', 'telnet', 'telnet.exe']);
 const NODE_EXEC_FLAGS = ['-e', '--eval', '-p', '--print'] as const;
 const PY_EXEC_FLAGS = ['-c', '-m'] as const;
 const SHELL_EXEC_FLAGS = ['-c'] as const;
+const POSIX_SHELL_CLUSTER_C_RE = /^-[a-np-zA-NP-Z]*c/;
+const isPosixShellExecFlag = (arg: string): boolean => arg === '--command'
+  || arg.startsWith('--command=')
+  || (!arg.startsWith('--') && POSIX_SHELL_CLUSTER_C_RE.test(arg));
 const PWSH_EXEC_ARG_FLAGS = ['-c', '-command', '-file', '-f', '-ec', '-encodedcommand', '-en'] as const;
 const RUBY_EXEC_FLAGS = ['-e'] as const;
 const PERL_EXEC_FLAGS = ['-e', '-E'] as const;
-const PHP_EXEC_FLAGS = ['-r'] as const;
+const PERL_NON_EXEC_VALUE_CHARS: ReadonlySet<string> = new Set(['I', 'F', 'M', 'm', 'i', 'x', 'C']);
+function isPerlExecFlagArg(arg: string): boolean {
+  if (arg === '-e' || arg === '-E') return true;
+  if (arg.startsWith('--') || !arg.startsWith('-') || arg.length < 2) return false;
+  for (let i = 1; i < arg.length; i++) {
+    const ch = arg[i] ?? '';
+    if (ch === 'e' || ch === 'E') return true;
+    if (PERL_NON_EXEC_VALUE_CHARS.has(ch)) return false;
+  }
+  return false;
+}
+const PHP_EXEC_FLAGS = ['-r', '-i', '--info', '--ini', '-m', '--modules'] as const;
 const CMD_EXEC_FLAGS = ['/c', '/r'] as const;
 const ALWAYS_INTERACTIVE_REPL_SET: ReadonlySet<string> = new Set(['irb', 'pry', 'iex', 'tinker', 'ghci', 'hugs']);
 const LUA_VALUE_FLAGS: ReadonlySet<string> = new Set(['-l']);
 const LUA_EXEC_FLAGS = ['-e'] as const;
 const BATCH_SCRIPT_REPL_SET: ReadonlySet<string> = new Set(['scala', 'clojure', 'sbcl', 'kdb', 'q', 'r']);
-const BATCH_SCRIPT_VALUE_FLAGS: ReadonlySet<string> = new Set(['-e', '--eval', '-f', '--file', '--script', '--load', '-cp', '--classpath', '-classpath', '-encoding', '--encoding', '-i', '-M', '-X', '-T', '-A']);
+const BATCH_SCRIPT_VALUE_FLAGS: ReadonlySet<string> = new Set(['--load', '-cp', '--classpath', '-classpath', '-encoding', '--encoding', '-i', '-T', '-A']);
 const BATCH_SCRIPT_EXEC_FLAGS = ['-e', '--eval', '-c', '-f', '--file', '--script', '--batch', '--slave', '-M', '-X'] as const;
 
 const DENO_BUN_VALUE_FLAGS: ReadonlySet<string> = new Set([...NODE_VALUE_FLAGS, '-c']);
+
+function isPwshColonExecArg(candidate: string): boolean {
+  const sepIdx = candidate.search(/[:=]/);
+  if (sepIdx <= 0 || sepIdx + 1 >= candidate.length) return false;
+  const head = candidate.slice(0, sepIdx);
+  return isPwshCommandFlag(head) || isPwshFileFlag(head) || isPwshEncodedCommandFlag(head);
+}
 
 function hasPerlDebuggerFlag(args: readonly string[]): boolean {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
-    if (PERL_VALUE_FLAGS.has(a) || a === '-e' || a === '-E') { i++; continue; }
+    if (isPerlDebuggerFlag(a)) return true;
+    if (PERL_VALUE_FLAGS.has(a) || isPerlValueShortCluster(a) || a === '-e' || a === '-E' || isPerlExecShortCluster(a)) { i++; continue; }
     if (a.startsWith('-e') || a.startsWith('-E')) continue;
-    if (a === '-d' || (!a.startsWith('--') && a.startsWith('-') && !a.includes(':') && /^-[a-zA-Z]*d/.test(a))) return true;
     if (!a.startsWith('-')) break;
   }
   return false;
@@ -244,7 +269,7 @@ function getReplBlockReason(cmdBasename: string, args: readonly string[], skipDe
   if (JS_RUNTIME_CLI_SET.has(lower)) {
     const mode = lower.startsWith('deno') ? 'deno' : (lower.startsWith('bun') ? 'bun' : 'none');
     if (!skipDebuggerCheck && DEBUGGABLE_JS_CLI_SET.has(lower) && hasNodeDebuggerArg(args, lower.startsWith('node'), mode)) return 'with a debugging flag';
-    if (hasRuntimeExecutionArg(args, mode !== 'none' ? DENO_BUN_VALUE_FLAGS : NODE_VALUE_FLAGS, NODE_EXEC_FLAGS, { caseSensitiveShort: true, noShortPrefix: true })) return null;
+    if (hasRuntimeExecutionArg(args, mode !== 'none' ? DENO_BUN_VALUE_FLAGS : NODE_VALUE_FLAGS, NODE_EXEC_FLAGS, { caseSensitiveShort: true, noShortPrefix: true, execFlagMatcher: isNodeShortEvalCluster })) return null;
     return isHelpOrVersion(cmdBasename, args) ? null : 'with only flags and no script execution flags';
   }
   if (DB_CLIENTS.has(lower)) {
@@ -252,6 +277,7 @@ function getReplBlockReason(cmdBasename: string, args: readonly string[], skipDe
     return isHelpOrVersion(cmdBasename, args) ? null : 'as a DB client without execution flags';
   }
   if (SSH_CLIENT_SET.has(lower)) {
+    if ((lower === 'sftp' || lower === 'sftp.exe') && hasSftpBatchFileFlag(args)) return null;
     if (collectSshPositionals(args, lower).length >= 2) return null;
     return isHelpOrVersion(cmdBasename, args) ? null : 'as a naked shell/connection without commands';
   }
@@ -261,17 +287,17 @@ function getReplBlockReason(cmdBasename: string, args: readonly string[], skipDe
     return isHelpOrVersion(cmdBasename, args) ? null : 'with only flags and no script execution flags';
   }
   if (POSIX_SHELL_CLI_SET.has(lower)) {
-    if (hasRuntimeExecutionArg(args, SHELL_VALUE_FLAGS, SHELL_EXEC_FLAGS, { caseSensitiveShort: true })) return null;
+    if (hasRuntimeExecutionArg(args, SHELL_VALUE_FLAGS, SHELL_EXEC_FLAGS, { caseSensitiveShort: true, execFlagMatcher: isPosixShellExecFlag })) return null;
     return isHelpOrVersion(cmdBasename, args) ? null : 'with only flags and no script execution flags';
   }
   if (PWSH_CLI_SET.has(lower)) {
-    if (hasRuntimeExecutionArg(args, PWSH_EXEC_FLAGS, PWSH_EXEC_ARG_FLAGS, { useColonBoundary: true, valueFlagMatcher: isPwshValueFlag })) return null;
+    if (hasRuntimeExecutionArg(args, PWSH_EXEC_FLAGS, PWSH_EXEC_ARG_FLAGS, { useColonBoundary: true, valueFlagMatcher: isPwshValueFlag, execFlagMatcher: isPwshColonExecArg })) return null;
     return isHelpOrVersion(cmdBasename, args) ? null : 'with only flags and no script execution flags';
   }
   if (RUBY_PERL_CLI_SET.has(lower)) {
     const isPerl = lower.startsWith('perl');
     if (isPerl && !isHelpOrVersion(cmdBasename, args) && hasPerlDebuggerFlag(args)) return 'with interactive debugger flag (-d)';
-    if (hasRuntimeExecutionArg(args, isPerl ? PERL_VALUE_FLAGS : RUBY_VALUE_FLAGS, isPerl ? PERL_EXEC_FLAGS : RUBY_EXEC_FLAGS, { caseSensitiveShort: true })) return null;
+    if (hasRuntimeExecutionArg(args, isPerl ? PERL_VALUE_FLAGS : RUBY_VALUE_FLAGS, isPerl ? PERL_EXEC_FLAGS : RUBY_EXEC_FLAGS, { caseSensitiveShort: true, execFlagMatcher: isPerl ? isPerlExecFlagArg : isRubyExecFlagArg, valueFlagMatcher: isPerl ? isPerlValueShortCluster : isRubyValueShortCluster })) return null;
     return isHelpOrVersion(cmdBasename, args) ? null : 'with only flags and no script execution flags';
   }
   if (lower === 'php' || lower === 'php.exe') {
@@ -295,13 +321,21 @@ function getReplBlockReason(cmdBasename: string, args: readonly string[], skipDe
     if (isAdbShellInteractive(args)) return isHelpOrVersion(cmdBasename, args) ? null : 'as interactive adb shell without command';
     return null;
   }
+  return getSecondaryReplBlockReason(lower, cmdBasename, args);
+}
+
+function getSecondaryReplBlockReason(lower: string, cmdBasename: string, args: readonly string[]): string | null {
   const baseNoExt = lower.endsWith('.exe') ? lower.slice(0, -4) : lower;
   if (baseNoExt === 'lua') {
     if (hasRuntimeExecutionArg(args, LUA_VALUE_FLAGS, LUA_EXEC_FLAGS, { caseSensitiveShort: true })) return null;
     return isHelpOrVersion(cmdBasename, args) ? null : 'with only flags and no script execution flags';
   }
   if (ALWAYS_INTERACTIVE_REPL_SET.has(baseNoExt)) {
-    if (baseNoExt === 'ghci' && args.some(a => a === '-e' || a.startsWith('-e=') || a === '--eval')) return null;
+    if (baseNoExt === 'ghci') {
+      const ddIdx = args.indexOf('--');
+      const preDd = ddIdx === -1 ? args : args.slice(0, ddIdx);
+      if (preDd.some(a => a === '-e' || a.startsWith('-e=') || a === '--eval')) return null;
+    }
     return isHelpOrVersion(cmdBasename, args) ? null : 'as an interactive REPL';
   }
   if (baseNoExt === 'erl') {
@@ -338,12 +372,24 @@ function findWrappedJsDebuggerTarget(cmdBasename: string, args: readonly string[
   return null;
 }
 
-function hasJsPreDoubleDashInteractiveFlag(args: readonly string[]): boolean {
-  const ddIdx = args.indexOf('--');
-  const limit = ddIdx === -1 ? args.length : ddIdx;
-  for (let i = 0; i < limit; i++) {
+const JS_WRAPPER_SUBCMDS: ReadonlySet<string> = new Set(['run', 'test', 'bench', 'serve', 'task', 'eval', 'x', 'exec']);
+
+function hasJsPreDoubleDashInteractiveFlag(args: readonly string[], targetCmd: string): boolean {
+  const isBunOrDeno = targetCmd.startsWith('bun') || targetCmd.startsWith('deno');
+  const valFlags = isBunOrDeno ? DENO_BUN_VALUE_FLAGS : NODE_VALUE_FLAGS;
+  let skippedSubcmd = !isBunOrDeno;
+  for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === '-i' || a?.toLowerCase() === '--interactive') return true;
+    if (a === undefined || a === '--') break;
+    if (a === '-i' || a.toLowerCase() === '--interactive') return true;
+    if (!a.includes('=') && (valFlags.has(a) || a === '-e' || a === '--eval' || a === '-p' || a === '--print' || isNodeShortEvalCluster(a))) {
+      i++;
+      continue;
+    }
+    if (!a.startsWith('-')) {
+      if (!skippedSubcmd && JS_WRAPPER_SUBCMDS.has(a)) { skippedSubcmd = true; continue; }
+      break;
+    }
   }
   return false;
 }
@@ -394,7 +440,7 @@ export function guardDirectCommandMode(ctx: ExecutionContext): void {
   if (isDirectTarget) {
     stripNonSshInteractiveFlags(cmdBasename, args);
     payload.args = args;
-  } else if (JS_RUNTIME_CLI_SET.has(targetCmd) && hasJsPreDoubleDashInteractiveFlag(targetArgs)) {
+  } else if (JS_RUNTIME_CLI_SET.has(targetCmd) && hasJsPreDoubleDashInteractiveFlag(targetArgs, targetCmd)) {
     blockExecution(`You attempted to start ${targetCmd} with interactive flag (-i/--interactive).`, [`Because 'agent-exec.ts' is non-interactive, this will hang indefinitely.`]);
   }
   const evalArgs = isDirectTarget ? args : targetArgs;

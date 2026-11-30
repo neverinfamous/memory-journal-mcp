@@ -11,7 +11,7 @@ export const EXACT_SHELL_CHAR_SET: ReadonlySet<string> = new Set(EXACT_SHELL_CHA
 export const PATTERN_TOOLS: readonly string[] = [
   'grep', 'grep.exe', 'egrep', 'fgrep', 'rg', 'rg.exe', 'jq', 'jq.exe', 'yq', 'yq.exe',
   'sed', 'sed.exe', 'awk', 'gawk', 'find', 'find.exe', 'fd', 'fd.exe', 'fdfind', 'fdfind.exe',
-  'node', 'node.exe', 'python', 'python.exe', 'sqlite3', 'sqlite3.exe', 'tail', 'tail.exe', 'head', 'head.exe',
+  'node', 'node.exe', 'python', 'python.exe', 'python3', 'python3.exe', 'sqlite3', 'sqlite3.exe', 'tail', 'tail.exe', 'head', 'head.exe',
   'wc', 'wc.exe', 'sort', 'sort.exe', 'uniq', 'uniq.exe', 'tee', 'tee.exe',
 ];
 export const PATTERN_TOOL_SET: ReadonlySet<string> = new Set(PATTERN_TOOLS);

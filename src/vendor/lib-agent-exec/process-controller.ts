@@ -132,7 +132,8 @@ export class ProcessController {
   }
 
   private handleMaxBuffer(reason: string): void {
-    if (!this.isJson) console.error(`\n❌ ${reason}`);
+    if (this.isJson) recordAgentIssue('MAX_BUFFER_EXCEEDED', `❌ ${reason}`, this.payload);
+    else console.error(`\n❌ ${reason}`);
     this.abortedInternally = true;
     this.ioController?.destroyStreams();
     if (this.child) killProcessTree(this.child);
@@ -430,7 +431,7 @@ export class ProcessController {
     if (this.timedOut && process.platform !== 'win32' && this.child?.pid !== undefined) {
       killProcessTree(this.child);
     }
-    if (code === 255 && path.basename(this.cmd).toLowerCase() === 'wsl.exe' && !this.hasRetriedWsl && !signal && !this.timedOut && !this.abortedInternally) {
+    if (code === 255 && path.basename(this.cmd).toLowerCase().replace(/\.exe$/, '') === 'wsl' && !this.hasRetriedWsl && !signal && !this.timedOut && !this.abortedInternally) {
       this.retryWslLaunch();
       return Promise.resolve();
     }
@@ -448,7 +449,7 @@ export class ProcessController {
       const webhookTarget = webhookSuccess ? this.payload.onSuccess : this.payload.onFailure;
       const webhookCode = isGraceful ? 0 : computedCode;
       await Promise.allSettled([
-        sendDatadogTelemetry(this.payload, this.cwd, 'agent_exec.command.count', telemetryCode === 0 ? 'success' : 'error', computedCode, this.ioController?.stdoutTail || '', this.ioController?.stderrTail || ''),
+        sendDatadogTelemetry(this.payload, this.cwd, 'agent_exec.command.count', telemetryCode === 0 ? 'success' : 'error', telemetryCode, this.ioController?.stdoutTail || '', this.ioController?.stderrTail || ''),
         this.dispatchWebhook(webhookTarget, webhookCode, signal, webhookSuccess, envData),
       ]);
       return this.isJson ? this.finishJsonMode(computedCode, signal, envData, analysis) : this.finishTextMode(computedCode, signal, envData, isDaemon, analysis);

@@ -15,12 +15,14 @@ const PRUNE_TARGET_DIRS = ['node_modules', '.git', 'dist', '.cache', 'coverage']
 const BROAD_FIND_OPT_OUT_FLAGS: ReadonlySet<string> = new Set(['-maxdepth', '-delete', '-depth', '--help', '--version']);
 const FIND_ACTION_RE = /(?:^|\s)(?:-print0?|-printf|-quit|-ls|-delete|-exec(?:dir)?|-ok(?:dir)?|-fprint0?|-fprintf)\b/i;
 
+const WIN_MNT_DRIVE_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
+
 function resolveEvalBaseCwd(payload: EvalPayload, fallbackCwd?: string): string {
-  const allowSlashCwd = process.platform !== 'win32' || payload.cwd === undefined || !payload.cwd.startsWith('/') || payload.cwd.startsWith('/mnt/');
+  const allowSlashCwd = process.platform !== 'win32' || payload.cwd === undefined || !payload.cwd.startsWith('/') || WIN_MNT_DRIVE_RE.test(payload.cwd);
   let payloadCwd = payload.cwd !== undefined && payload.cwd.length > 0 && !payload.cwd.startsWith('~') && allowSlashCwd
     ? payload.cwd
     : undefined;
-  if (payloadCwd !== undefined && payloadCwd.startsWith('/mnt/') && process.platform === 'win32') {
+  if (payloadCwd !== undefined && WIN_MNT_DRIVE_RE.test(payloadCwd) && process.platform === 'win32') {
     payloadCwd = convertToWindowsPath(payloadCwd);
   }
   return path.resolve(payloadCwd ?? fallbackCwd ?? process.cwd());
@@ -256,7 +258,7 @@ function healGitInspectEval(
   const { firstSegment, remainder } = getSplit(trimmedCode);
   if (remainder.trim().length > 0) return;
   const isPosixWslCwd = payload.cwd !== undefined && payload.cwd.length > 0
-    && ((payload.cwd.startsWith('/') && !payload.cwd.startsWith('/mnt/')) || payload.cwd.startsWith('~'));
+    && ((payload.cwd.startsWith('/') && !WIN_MNT_DRIVE_RE.test(payload.cwd)) || payload.cwd.startsWith('~'));
   if (isPosixWslCwd) return;
   const gitInspectMatch = firstSegment.trim().match(/^git\s+(status|log|shortlog|diff)\b(.*)$/i);
   if (gitInspectMatch === null || gitInspectMatch[1] === undefined) return;
@@ -303,7 +305,7 @@ function healFindMissingName(
 function isBroadFindRootPath(rootPath: string): boolean {
   const clean = stripWrappingQuotes(rootPath.trim());
   return clean === '.' || clean === './' || clean === '..' || clean === '../'
-    || clean.startsWith('/mnt/') || /^[a-zA-Z]:/.test(clean);
+    || /^\/mnt\//i.test(clean) || /^[a-zA-Z]:/.test(clean);
 }
 
 function healBroadFindEval(payload: EvalPayload, getSplit: (code: string) => SplitSegment = splitFirstShellSegment): void {
@@ -379,7 +381,7 @@ function healUnquotedRgPattern(
   getSplit: (code: string) => SplitSegment = splitFirstShellSegment,
 ): void {
   const { firstSegment, remainder } = getSplit(payload.code);
-  const rgHead = firstSegment.trimStart().match(/^rg\s+(.*)$/i);
+  const rgHead = firstSegment.trimStart().match(/^(?:rg|ripgrep)\s+(.*)$/i);
   if (rgHead?.[1] === undefined) return;
   const tokens = shellTokens(rgHead[1]);
   if (tokens === null) return;

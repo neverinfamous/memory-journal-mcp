@@ -129,7 +129,7 @@ function isAnchoredDirectoryArg(arg: string): boolean {
     || arg.startsWith('.\\') || arg.startsWith('..\\')
     || arg.endsWith('/') || arg.endsWith('\\')
     || /^[a-zA-Z]:[/\\]?/.test(arg)
-    || /^\/mnt\/[a-zA-Z](?:\/|$)/.test(arg)
+    || /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(arg)
     || KNOWN_POSIX_ROOT_DIRS_REGEX.test(arg);
 }
 
@@ -401,11 +401,10 @@ export function healRipgrepPatternShape(
 ): boolean {
   let localCache: Map<string, 'dir' | 'file' | 'none'> | undefined = typeof kindCacheOrGetter === 'function' ? undefined : kindCacheOrGetter;
   const getCache = (): Map<string, 'dir' | 'file' | 'none'> => (localCache ??= typeof kindCacheOrGetter === 'function' ? kindCacheOrGetter() : new Map<string, 'dir' | 'file' | 'none'>());
-  const preSwapFirst = ctx.args[0], preSwapSecond = ctx.args[1];
   const swapped = !hasStdin && !flags.hasPatternFlag && !flags.hasFiles && flags.positionalArgs.length === 2
     ? swapRipgrepReversedArgs(ctx, hasStdin, flags.hasPatternFlag, flags.hasFiles, flags.positionalArgs, getCache())
     : flags.positionalArgs;
-  let mutated = ctx.args[0] !== preSwapFirst || ctx.args[1] !== preSwapSecond;
+  let mutated = swapped !== flags.positionalArgs;
   const preGlobLen = ctx.args.length;
   const positionalArgs = !hasStdin && !flags.hasPatternFlag && !flags.hasFiles && flags.hasGlob
     ? injectRipgrepFilesForGlobs(ctx, hasStdin, flags.hasPatternFlag, flags.hasFiles, flags.hasGlob, swapped, getCache())

@@ -244,7 +244,8 @@ export function getUnderlyingPackageScript(cmdBasename: string, args: string[] |
     if (a.startsWith('-')) continue;
     nonFlagArgs.push(a);
   }
-  const scriptName = (nonFlagArgs[0] === 'run' || nonFlagArgs[0] === 'exec') ? nonFlagArgs[1] : nonFlagArgs[0];
+  if (nonFlagArgs[0] === 'exec' || nonFlagArgs[0] === 'dlx') return '';
+  const scriptName = nonFlagArgs[0] === 'run' ? nonFlagArgs[1] : nonFlagArgs[0];
   if (!scriptName) return '';
   try {
     const scriptDir = resolvePkgScriptDir(payloadCwd, dirFlagVal);
@@ -336,6 +337,26 @@ function parseWindowsPathDirs(pathEnv: string, entry: WindowsPathCacheEntry): st
   return dirs;
 }
 
+function scanWindowsPathDirs(cmd: string, pathEnv: string, pathEntry: WindowsPathCacheEntry, extsToCheck: readonly string[]): string {
+  const dirs = parseWindowsPathDirs(pathEnv, pathEntry);
+  const checkDirExists = extsToCheck.length > 1;
+  for (const p of dirs) {
+    if (checkDirExists) {
+      let exists = pathEntry.dirExists.get(p);
+      if (exists === undefined) {
+        exists = fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() === true;
+        pathEntry.dirExists.set(p, exists);
+      }
+      if (!exists) continue;
+    }
+    for (const ext of extsToCheck) {
+      const fullPath = path.join(p, cmd + ext);
+      if (isExistingWindowsCommandFile(fullPath)) return fullPath;
+    }
+  }
+  return cmd;
+}
+
 export function resolveWindowsCommand(cmd: string, cwd: string, payloadEnv?: Record<string, string | undefined>): string {
   const trimmedCmd = cmd.trim();
   if (hasUnsafeWin32PathSyntax(cmd) || (process.platform === 'win32' && /[. ]$/.test(path.basename(trimmedCmd)))) {
@@ -357,7 +378,7 @@ export function resolveWindowsCommand(cmd: string, cwd: string, payloadEnv?: Rec
       }
     }
     if (resolvedOut === cmd && isExistingWindowsCommandFile(resolvedRel)) resolvedOut = resolvedRel;
-    if (useRelCache) {
+    if (useRelCache && resolvedOut !== cmd) {
       if (WINDOWS_REL_CMD_CACHE.size >= WINDOWS_REL_CMD_CACHE_LIMIT) WINDOWS_REL_CMD_CACHE.clear();
       WINDOWS_REL_CMD_CACHE.set(relKey, resolvedOut);
     }
@@ -380,6 +401,7 @@ export function resolveWindowsCommand(cmd: string, cwd: string, payloadEnv?: Rec
   const hasExt = WIN_CMD_SCRIPT_EXTS.has(path.extname(cmdLower));
   let resolved = cmd;
   let triedBunWhich = false;
+  let bunHitRejected = false;
   if (!cmdLower.endsWith('.ps1') && typeof Bun !== 'undefined' && typeof Bun.which === 'function') {
     triedBunWhich = true;
     const bunHit = Bun.which(cmd, { PATH: pathEnv });
@@ -390,26 +412,13 @@ export function resolveWindowsCommand(cmd: string, cwd: string, payloadEnv?: Rec
       && isExistingWindowsCommandFile(bunHit)
     ) {
       resolved = bunHit;
+    } else if (bunHit !== null) {
+      bunHitRejected = true;
     }
   }
-  if (resolved === cmd && !(triedBunWhich && hasExt)) {
-    const extsToCheck: readonly string[] = hasExt ? [''] : (triedBunWhich ? ['.ps1'] : WIN_RESOLVE_EXTS);
-    const dirs = parseWindowsPathDirs(pathEnv, pathEntry);
-    const checkDirExists = extsToCheck.length > 1;
-    outer: for (const p of dirs) {
-      if (checkDirExists) {
-        let exists = pathEntry.dirExists.get(p);
-        if (exists === undefined) {
-          exists = fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() === true;
-          pathEntry.dirExists.set(p, exists);
-        }
-        if (!exists) continue;
-      }
-      for (const ext of extsToCheck) {
-        const fullPath = path.join(p, cmd + ext);
-        if (isExistingWindowsCommandFile(fullPath)) { resolved = fullPath; break outer; }
-      }
-    }
+  if (resolved === cmd && (bunHitRejected || !(triedBunWhich && hasExt))) {
+    const extsToCheck: readonly string[] = hasExt ? [''] : ((triedBunWhich && !bunHitRejected) ? ['.ps1'] : WIN_RESOLVE_EXTS);
+    resolved = scanWindowsPathDirs(cmd, pathEnv, pathEntry, extsToCheck);
   }
   if (pathEntry.cmds.size >= WINDOWS_CMD_PER_PATH_LIMIT) pathEntry.cmds.clear();
   pathEntry.cmds.set(cmdLower, resolved);

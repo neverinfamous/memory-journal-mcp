@@ -301,7 +301,7 @@ export function hasNodeDebuggerArg(args: readonly string[], allowInspectSubcmd =
     const eqIdx = arg.indexOf('=');
     const rawFlag = (eqIdx === -1 ? arg : arg.slice(0, eqIdx)).toLowerCase();
     const normFlag = rawFlag.startsWith('--') ? `--${rawFlag.slice(2).replaceAll('_', '-')}` : rawFlag;
-    if (arg === '-e' || arg === '-p' || normFlag === '--eval' || normFlag === '--print') {
+    if (arg === '-e' || arg === '-p' || normFlag === '--eval' || normFlag === '--print' || isNodeShortEvalCluster(arg)) {
       canInspectSubcmd = false;
       if (eqIdx === -1) i++;
       continue;
@@ -373,6 +373,7 @@ export function isBodyWinShellOrWslInteractive(base: string, restArgs: readonly 
     const val = cIdx === -1 ? '' : low.slice(cIdx + 1);
     if (head.length >= 4 && '-noexit'.startsWith(head) && val !== 'false' && val !== '$false' && val !== '0') return true;
     if (head === '-?' || head === '/?' || head === '-help' || head === '--help' || head === '-h') return false;
+    if (low === '-v' && i === restArgs.length - 1) return false;
     if (isPwshFileFlag(head) || isPwshEncodedCommandFlag(head)) return false;
     if (isPwshCommandFlag(head)) return val.length === 0 && i + 1 >= restArgs.length;
     if (isPwshValueFlag(low)) { i++; continue; }
@@ -382,7 +383,7 @@ export function isBodyWinShellOrWslInteractive(base: string, restArgs: readonly 
 }
 
 const PHP_VALUE_FLAGS: ReadonlySet<string> = new Set(['-c', '-d', '-z', '--php-ini', '--define', '--zend-extension']);
-const PHP_NON_INT_FLAGS: ReadonlySet<string> = new Set(['-v', '--version', '-h', '--help', '-i', '--info', '-m', '--modules', '-r', '-f', '-l', '-B', '-R', '-F', '-E']);
+const PHP_NON_INT_FLAGS: ReadonlySet<string> = new Set(['-v', '--version', '-h', '--help', '-i', '--info', '--ini', '-m', '--modules', '-r', '-f', '-l', '-B', '-R', '-F', '-E']);
 const LUA_SHORT_INTERACTIVE_RE = /^-[^el]*i/;
 
 export function hasLuaInteractiveFlag(args: readonly string[]): boolean {
@@ -397,8 +398,73 @@ export function hasLuaInteractiveFlag(args: readonly string[]): boolean {
   return false;
 }
 
-const PERL_BODY_VALUE_FLAGS: ReadonlySet<string> = new Set(['-I', '-r', '-C', '-F', '-K', '-x']);
+const PERL_BODY_VALUE_FLAGS: ReadonlySet<string> = new Set(['-I', '-F']);
 const RUBY_BODY_VALUE_FLAGS: ReadonlySet<string> = new Set(['-I', '-r', '-C', '-F', '-K', '-E', '--encoding']);
+const RUBY_NON_EXEC_VALUE_CHARS: ReadonlySet<string> = new Set(['I', 'r', 'C', 'F', 'K', 'E']);
+const RUBY_EXEC_STOP_CHARS: ReadonlySet<string> = new Set(['e']);
+const PERL_SHORT_VALUE_CHARS: ReadonlySet<string> = new Set(['I', 'F', 'M', 'm', 'i', 'x', 'C', 'e', 'E']);
+const PERL_TRAILING_VAL_CHARS: ReadonlySet<string> = new Set(['I', 'F']);
+const NODE_SHORT_EVAL_ALPHA_RE = /^-[a-zA-Z]{2,}$/;
+
+export function isNodeShortEvalCluster(arg: string): boolean {
+  if (!NODE_SHORT_EVAL_ALPHA_RE.test(arg)) return false;
+  for (let i = 1; i < arg.length; i++) {
+    const ch = arg[i] ?? '';
+    if (ch === 'e' || ch === 'p') return true;
+    if (ch === 'r' || ch === 'C') return false;
+  }
+  return false;
+}
+
+function matchesTrailingShortChar(arg: string, endChars: ReadonlySet<string>, stopChars: ReadonlySet<string>): boolean {
+  if (arg.startsWith('--') || !arg.startsWith('-') || arg.length < 3) return false;
+  for (let i = 1; i < arg.length; i++) {
+    const ch = arg[i] ?? '';
+    if (endChars.has(ch)) return i === arg.length - 1;
+    if (stopChars.has(ch)) return false;
+  }
+  return false;
+}
+
+export const isPerlValueShortCluster = (arg: string): boolean => matchesTrailingShortChar(arg, PERL_TRAILING_VAL_CHARS, PERL_SHORT_VALUE_CHARS);
+export const isRubyValueShortCluster = (arg: string): boolean => matchesTrailingShortChar(arg, RUBY_NON_EXEC_VALUE_CHARS, RUBY_EXEC_STOP_CHARS);
+
+export function isRubyExecFlagArg(arg: string): boolean {
+  if (arg === '-e') return true;
+  if (arg.startsWith('--') || !arg.startsWith('-') || arg.length < 2) return false;
+  for (let i = 1; i < arg.length; i++) {
+    const ch = arg[i] ?? '';
+    if (ch === 'e') return true;
+    if (RUBY_NON_EXEC_VALUE_CHARS.has(ch)) return false;
+  }
+  return false;
+}
+
+export function inspectPerlExecShortCluster(arg: string): { isExec: boolean; consumesNext: boolean } {
+  if (arg.startsWith('--') || !arg.startsWith('-') || arg.length < 2) return { isExec: false, consumesNext: false };
+  for (let i = 1; i < arg.length; i++) {
+    const ch = arg[i] ?? '';
+    if (ch === 'e' || ch === 'E') return { isExec: true, consumesNext: i === arg.length - 1 };
+    if (PERL_SHORT_VALUE_CHARS.has(ch)) return { isExec: false, consumesNext: false };
+  }
+  return { isExec: false, consumesNext: false };
+}
+
+export function isPerlExecShortCluster(arg: string): boolean {
+  const res = inspectPerlExecShortCluster(arg);
+  return res.isExec && res.consumesNext;
+}
+
+export function isPerlDebuggerFlag(arg: string): boolean {
+  if (arg === '-d') return true;
+  if (arg.startsWith('--') || !arg.startsWith('-') || arg.length < 2) return false;
+  for (let i = 1; i < arg.length; i++) {
+    const ch = arg[i] ?? '';
+    if (PERL_SHORT_VALUE_CHARS.has(ch)) return false;
+    if (ch === 'd') return arg[i + 1] !== ':';
+  }
+  return false;
+}
 
 export function isBodyScriptingReplInteractive(base: string, restArgs: readonly string[]): boolean {
   const isPhp = base === 'php';
@@ -408,12 +474,24 @@ export function isBodyScriptingReplInteractive(base: string, restArgs: readonly 
     const a = restArgs[i] ?? '';
     if (a === '--') return isPerl && sawPerlExec ? false : i + 1 >= restArgs.length;
     if (isPhp && (a === '-a' || a === '--interactive')) return true;
-    if (isPerl && (a === '-d' || (!a.startsWith('--') && !a.includes(':') && /^-[a-zA-Z]*d/.test(a)))) return true;
+    if (isPerl && isPerlDebuggerFlag(a)) return true;
     if (a === '-v' || a === '-V' || a === '--version' || a === '-h' || a === '--help') return false;
-    if (isPerl && (a.startsWith('-e') || a.startsWith('-E'))) { sawPerlExec = true; if (a === '-e' || a === '-E') i++; continue; }
-    const isExec = isPhp ? (PHP_NON_INT_FLAGS.has(a) || a.startsWith('-r') || a.startsWith('-f')) : (a.startsWith('-e') && !a.startsWith('--'));
+    if (isPerl) {
+      if (a.startsWith('-e') || a.startsWith('-E')) {
+        sawPerlExec = true;
+        if (a === '-e' || a === '-E') i++;
+        continue;
+      }
+      const perlExec = inspectPerlExecShortCluster(a);
+      if (perlExec.isExec) {
+        sawPerlExec = true;
+        if (perlExec.consumesNext) i++;
+        continue;
+      }
+    }
+    const isExec = isPhp ? (PHP_NON_INT_FLAGS.has(a) || a.startsWith('-r') || a.startsWith('-f')) : (!isPerl && isRubyExecFlagArg(a));
     if (isExec) return false;
-    if (isPhp ? PHP_VALUE_FLAGS.has(a) : (isPerl ? PERL_BODY_VALUE_FLAGS.has(a) : RUBY_BODY_VALUE_FLAGS.has(a))) { i++; continue; }
+    if (isPhp ? PHP_VALUE_FLAGS.has(a) : (isPerl ? (PERL_BODY_VALUE_FLAGS.has(a) || isPerlValueShortCluster(a)) : (RUBY_BODY_VALUE_FLAGS.has(a) || isRubyValueShortCluster(a)))) { i++; continue; }
     if (a.startsWith('-')) continue;
     return false;
   }

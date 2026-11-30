@@ -95,9 +95,9 @@ export function applyDockerWslRoutingAndTimeouts(
       return;
     }
     if (!hasExplicitDockerHost(args, payload.env) && !hasWindowsDockerEnginePipe()) {
-      emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Windows Docker Desktop pipe not found; routing Docker command to WSL2 engine...`);
       payload.target = 'wsl2';
       normalizeWslDockerBinaryName(ctx);
+      emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Windows Docker Desktop pipe not found; routing Docker command to WSL2 engine...`);
     }
   } else if (payload.target === 'wsl2') {
     normalizeWslDockerBinaryName(ctx);
@@ -106,11 +106,11 @@ export function applyDockerWslRoutingAndTimeouts(
   if (isDockerBuild || isDockerScout) {
     const minTimeout = isDockerScout ? 1800000 : 600000;
     const timeoutMsg = isDockerScout ? '1800s' : '600s';
-    emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Disabling stall interceptors and extending timeout to ${timeoutMsg} for Docker ${isDockerScout ? 'scout' : 'build'}.`);
     payload.bypassInterceptors = true;
     if (payload.timeoutMs !== 0 && (payload.timeoutMs === undefined || payload.timeoutMs < minTimeout)) {
       payload.timeoutMs = minTimeout;
     }
+    emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Disabling stall interceptors and extending timeout to ${timeoutMsg} for Docker ${isDockerScout ? 'scout' : 'build'}.`);
   }
 }
 
@@ -164,10 +164,44 @@ export const PRUNE_CATEGORY_SET: ReadonlySet<string> = new Set(['system', 'image
 export const COMPOSE_GLOBAL_VALUE_FLAGS = new Set(['-f', '--file', '-p', '--project-name', '--profile', '--env-file', '--project-directory', '--progress', '--ansi', '--parallel']);
 export const EMPTY_DOCKER_FLAG_SET: ReadonlySet<string> = new Set();
 const DOCKER_SUBCMD_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  '--detach-keys', '--checkpoint', '--checkpoint-dir', '-u', '--username', '--password', '--password-stdin',
+  '--detach-keys', '--checkpoint', '--checkpoint-dir', '-u', '--username', '--password',
   '--since', '--until', '--tail', '-n', '--format', '--filter', '-f', '--output', '-o', '--context',
 ]);
 const BODY_FALSY_RE = /^(?:false|0)$/i;
+
+export function stripShortBoolFlagCluster(
+  arg: string,
+  targetChar: string,
+  allowedHeadRe: RegExp,
+  stopBeforeChar?: string,
+): { changed: boolean; nextTok: string | null } {
+  if (arg.startsWith('--') || !arg.startsWith('-') || arg.length < 2) return { changed: false, nextTok: arg };
+  const eqIdx = arg.indexOf('=');
+  const head = eqIdx === -1 ? arg : arg.slice(0, eqIdx);
+  const eqVal = eqIdx === -1 ? '' : arg.slice(eqIdx + 1);
+  const stopIdx = stopBeforeChar !== undefined ? head.indexOf(stopBeforeChar, 1) : -1;
+  const scanHead = stopIdx !== -1 ? head.slice(0, stopIdx) : head;
+  if (scanHead.length < 2 || !allowedHeadRe.test(scanHead) || !scanHead.includes(targetChar)) {
+    return { changed: false, nextTok: arg };
+  }
+  let kept = '';
+  let stripped = false;
+  for (let j = 1; j < head.length; j++) {
+    const ch = head[j] ?? '';
+    if (stopBeforeChar !== undefined && ch === stopBeforeChar) {
+      return stripped ? { changed: true, nextTok: `-${kept}${arg.slice(j)}` } : { changed: false, nextTok: arg };
+    }
+    if (ch !== targetChar) { kept += ch; continue; }
+    if (eqIdx !== -1 && j === head.length - 1) {
+      if (BODY_FALSY_RE.test(eqVal)) return { changed: false, nextTok: arg };
+      return { changed: true, nextTok: kept.length > 0 ? `-${kept}` : null };
+    }
+    stripped = true;
+  }
+  if (!stripped) return { changed: false, nextTok: arg };
+  const suffix = eqIdx === -1 ? '' : arg.slice(eqIdx);
+  return { changed: true, nextTok: kept.length > 0 ? `-${kept}${suffix}` : null };
+}
 const BODY_START_IA_CLUSTER_RE = /^-[a-zA-Z]*[ia][a-zA-Z]*$/;
 const BODY_START_EQ_RE = /^-[a-zA-Z]+=/;
 const BODY_START_IA_RE = /[ia]/;
@@ -238,20 +272,25 @@ export function inspectLeadingDockerHelpAndFirstSub(args: readonly string[], isC
   let firstSub: string | undefined;
   let firstIdx = -1;
   let inRunOrExec = false;
+  let isBoolForceActive = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
     if (a === '--help' || (firstSub === undefined && a === '-h')) return { isHelp: true, firstSub, firstIdx };
     const activeFlags = inRunOrExec ? DOCKER_VALUE_FLAG_SET : ((isComposeCmd || firstSub === 'compose') ? COMPOSE_GLOBAL_VALUE_FLAGS : DOCKER_GLOBAL_VALUE_FLAGS);
-    if (consumesNextDockerGlobalFlag(a, activeFlags) || (firstSub !== undefined && DOCKER_SUBCMD_VALUE_FLAGS.has(a)) || (inRunOrExec && absorbsNextDockerShortValue(a))) { i++; continue; }
+    const isBoolForce = a === '-f' && isBoolForceActive;
+    if (!isBoolForce && (consumesNextDockerGlobalFlag(a, activeFlags) || (firstSub !== undefined && DOCKER_SUBCMD_VALUE_FLAGS.has(a)) || (inRunOrExec && absorbsNextDockerShortValue(a)))) { i++; continue; }
     if (a.startsWith('-')) continue;
     if (inRunOrExec) return { isHelp: false, firstSub, firstIdx };
     if (firstSub === undefined) {
       firstSub = a;
       firstIdx = i;
       if (a === 'run' || a === 'exec') inRunOrExec = true;
+      if (a === 'logs' || a === 'rm' || a === 'prune') isBoolForceActive = true;
       continue;
     }
+    if ((firstSub === 'compose' || firstSub === 'container') && (a === 'logs' || a === 'rm' || a === 'prune')) isBoolForceActive = true;
+    if (a === 'prune' && (firstSub === 'buildx' || PRUNE_CATEGORY_SET.has(firstSub))) isBoolForceActive = true;
     if ((firstSub === 'container' || firstSub === 'compose') && (a === 'run' || a === 'exec')) inRunOrExec = true;
   }
   return { isHelp: false, firstSub, firstIdx };

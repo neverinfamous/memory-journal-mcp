@@ -338,6 +338,7 @@ function prependPythonSysPath(scriptContent: string): string {
   const lines = scriptContent.split('\n');
   let insertIdx = 0;
   let inFutureParens = false;
+  let inFutureContinuation = false;
   let inDocstring: string | null = null;
   let pastHeader = false;
   while (insertIdx < lines.length) {
@@ -349,6 +350,11 @@ function prependPythonSysPath(scriptContent: string): string {
     }
     if (inFutureParens) {
       if (trimmed.includes(')')) inFutureParens = false;
+      insertIdx++;
+      continue;
+    }
+    if (inFutureContinuation) {
+      inFutureContinuation = trimmed.endsWith('\\');
       insertIdx++;
       continue;
     }
@@ -365,6 +371,7 @@ function prependPythonSysPath(scriptContent: string): string {
     }
     if (/^from\s+__future__\s+import\b/.test(trimmed)) {
       if (trimmed.includes('(') && !trimmed.includes(')')) inFutureParens = true;
+      else if (trimmed.endsWith('\\')) inFutureContinuation = true;
       pastHeader = true;
       insertIdx++;
       continue;

@@ -113,6 +113,12 @@ function countEscapedDoubleQuotes(s: string): number {
   return count;
 }
 
+function hasOddTrailingBackslashes(s: string): boolean {
+  let count = 0;
+  for (let i = s.length - 1; i >= 0 && s[i] === '\\'; i--) count++;
+  return count % 2 === 1;
+}
+
 function quoteKind(current: string): QuoteKind | null {
   if (current.length > 2 && current.startsWith('\\"') && countEscapedDoubleQuotes(current) % 2 === 1) {
     return 'escaped-double';
@@ -129,7 +135,7 @@ function quoteKind(current: string): QuoteKind | null {
 function quoteCloses(kind: QuoteKind, next: string): boolean {
   if (kind === 'escaped-double') {
     return (next.endsWith('\\"') && countEscapedDoubleQuotes(next) % 2 === 1)
-      || (next.endsWith('"') && !next.endsWith('\\"') && countUnescapedQuotes(next, '"') % 2 === 1);
+      || (next.endsWith('"') && !hasOddTrailingBackslashes(next.slice(0, -1)) && countUnescapedQuotes(next, '"') % 2 === 1);
   }
   if (kind === 'plain-double') {
     return (next.endsWith('"') && countUnescapedQuotes(next, '"') % 2 === 1)
@@ -148,13 +154,13 @@ function findClosingQuoteIndex(args: readonly string[], start: number, kind: Quo
 }
 
 function normalizeJoinedQuotes(joined: string): string {
-  if (joined.startsWith('\\"') && joined.endsWith('\\"')) {
+  if (joined.startsWith('\\"') && joined.endsWith('\\"') && hasOddTrailingBackslashes(joined.slice(0, -1))) {
     return `"${joined.slice(2, -2)}"`;
   }
   if (joined.startsWith('\\"') && joined.endsWith('"')) {
     return `"${joined.slice(2, -1)}"`;
   }
-  if (joined.startsWith('"') && joined.endsWith('\\"')) {
+  if (joined.startsWith('"') && joined.endsWith('\\"') && hasOddTrailingBackslashes(joined.slice(0, -1))) {
     return `"${joined.slice(1, -2)}"`;
   }
   return joined;

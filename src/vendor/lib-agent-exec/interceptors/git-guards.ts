@@ -44,15 +44,17 @@ const TRANSPORT_EXTRA_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '--repo', '--bundle-uri',
 ]);
 const CLONE_INLINE_VAL_RE = /[obcj]/;
+const REBASE_INLINE_VAL_RE = /[SsXC]/;
 const GIT_GUARD_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '-m', '--message', '-F', '--file', '-am', '-C', '-c', '--author', '--date',
-  '--template', '--cleanup', '--trailer', '--fixup', '--squash', '--reuse-message', '--reedit-message',
+  '--template', '--cleanup', '--trailer', '--fixup', '--reuse-message', '--reedit-message',
 ]);
 const GIT_GUARD_LONG_VALUE_FLAGS: readonly string[] = [
   '--message', '--file', '--author', '--date', '--template', '--cleanup',
-  '--trailer', '--fixup', '--squash', '--reuse-message', '--reedit-message',
+  '--trailer', '--fixup', '--reuse-message', '--reedit-message',
 ];
 const UNIFIED_FLAG_LIST: readonly string[] = ['--unified'];
+const SQUASH_FLAG_LIST: readonly string[] = ['--squash'];
 const SHORT_FLAG_RE_BY_CHARS: Readonly<Record<string, RegExp>> = {
   e: /^-[a-zA-Z]*e[a-zA-Z]*$/,
   i: /^-[a-zA-Z]*i[a-zA-Z]*$/,
@@ -95,6 +97,7 @@ function isGitGuardValueFlag(arg: string, booleanM: boolean, expectedCmd?: strin
     (expectedCmd === 'config' && arg === '-f') ||
     (expectedCmd === 'commit' && (
       arg === '-U' ||
+      matchesLongFlagOrPrefix(arg, SQUASH_FLAG_LIST, 5) ||
       matchesLongFlagOrPrefix(arg, UNIFIED_FLAG_LIST, 5) ||
       (arg.startsWith('--inter-') && '--inter-hunk-context'.startsWith(arg))
     ))
@@ -119,8 +122,8 @@ function findGitSubcmdFlagStart(args: readonly string[], expectedCmd?: string): 
   return 0;
 }
 
-const GIT_BOOLEAN_M_CMDS: ReadonlySet<string> = new Set([
-  'checkout', 'restore', 'rebase', 'reset', 'add', 'stage', 'fetch', 'branch', 'log', 'remote',
+export const GIT_BOOLEAN_M_CMDS: ReadonlySet<string> = new Set([
+  'checkout', 'restore', 'rebase', 'reset', 'add', 'stage', 'fetch', 'branch', 'log', 'remote', 'show', 'diff',
 ]);
 const INLINE_VAL_RE_BY_CMD = new Map<string, RegExp>([
   ['merge', /[mFs]/],
@@ -190,17 +193,30 @@ function tagNeedsAnnotationMessage(args: readonly string[], subcmdIdx?: number):
   return needsMsg;
 }
 
+const UPLOAD_PACK_SUBCMDS: ReadonlySet<string> = new Set(['clone', 'fetch', 'fetch-pack', 'ls-remote', 'pull', 'archive']);
+const RECEIVE_PACK_SUBCMDS: ReadonlySet<string> = new Set(['push', 'send-pack']);
+
 export function isDangerousTransportOrExecArg(arg: string, cmd: string): boolean {
+  if (!arg.startsWith('-')) return false;
   const eqIdx = arg.indexOf('=');
   const flagPart = eqIdx === -1 ? arg : arg.slice(0, eqIdx);
-  if (flagPart.startsWith('--u') && '--upload-pack'.startsWith(flagPart)) return true;
-  if (flagPart.startsWith('--rec') && '--receive-pack'.startsWith(flagPart)) return true;
+  const uploadMin = UPLOAD_PACK_SUBCMDS.has(cmd) ? '--u' : '--upl';
+  const receiveMin = RECEIVE_PACK_SUBCMDS.has(cmd) ? '--rec' : '--rece';
+  if (flagPart.startsWith(uploadMin) && '--upload-pack'.startsWith(flagPart)) return true;
+  if (flagPart.startsWith(receiveMin) && '--receive-pack'.startsWith(flagPart)) return true;
   if (EXEC_SUBCMD_SET.has(cmd) && flagPart.startsWith('--e') && '--exec'.startsWith(flagPart)) return true;
   if (cmd === 'rebase' && !arg.startsWith('--') && arg.length > 1) {
-    return arg.includes('x');
+    const cut = arg.search(REBASE_INLINE_VAL_RE);
+    const cluster = cut === -1 ? arg : arg.slice(0, cut);
+    return cluster.includes('x');
   }
-  if ((cmd === 'clone' || cmd === 'ls-remote') && !arg.startsWith('--') && arg.length > 1) {
+  if (cmd === 'clone' && !arg.startsWith('--') && arg.length > 1) {
     const cut = arg.search(CLONE_INLINE_VAL_RE);
+    const cluster = cut === -1 ? arg : arg.slice(0, cut);
+    return cluster.includes('u');
+  }
+  if (cmd === 'ls-remote' && !arg.startsWith('--') && arg.length > 1) {
+    const cut = arg.indexOf('o');
     const cluster = cut === -1 ? arg : arg.slice(0, cut);
     return cluster.includes('u');
   }

@@ -15,9 +15,11 @@ import {
   hasDockerStartInteractiveFlag,
   inspectLeadingDockerHelpAndFirstSub,
   splitDockerMultiTargets,
+  stripShortBoolFlagCluster,
   walkSubcommands,
 } from './docker-lifecycle-guards.js';
 import { extractDockerRunExecCommand, guardContainerCommandTarget, guardDockerTtyAndRepl } from './docker-tty-repl-guard.js';
+import { hasKubectlHelpFlag } from './kubectl-interceptor.js';
 import { normalizePosixParamExpansions } from './repl-runtime-parsers.js';
 import { BODY_PM_WRAPPERS, findUnwrappedBodyCmdIndex, normalizeShellCmdToken, splitUnquotedShellSegments, tokenizeShellSegment, unwrapBodyPmWrapperTokens } from './repl-tui-constants.js';
 import { type ExecutionContext } from './types.js';
@@ -58,11 +60,9 @@ function injectPlainProgressIfMissing(args: string[], composeBuildIdx = -1, onSy
 }
 
 const SHORT_FOLLOW_CLUSTER_RE = /^-[a-zA-Z]*f[a-zA-Z]*$/;
-const SHORT_FOLLOW_EQ_RE = /^(-[a-zA-Z]+)f=(.*)$/;
-const FALSY_BOOL_VAL_RE = /^(?:false|0)$/i;
-const SHORT_N_DIGITS_RE = /^-n\d+$/;
-const WATCH_CLUSTER_RE = /^-[dVw]*w[dVw]*$/;
-const WATCH_CLUSTER_EQ_RE = /^(-[dVw]+)w=(.*)$/;
+const SHORT_FOLLOW_HEAD_RE = /^-[a-zA-Z]+$/;
+const SHORT_N_DIGITS_RE = /^-[a-zA-Z]*n\d+$/;
+const WATCH_HEAD_RE = /^-[dVw]+$/;
 const SHORT_W_EQ_FALSY_RE = /^-w=(?:false|0)$/i;
 const DETACH_SHORT_RE = /^-[a-zA-Z]*d[a-zA-Z]*$/;
 
@@ -77,17 +77,11 @@ function stripFollowFromLogsArgs(args: string[], startIdx: number, endIdx: numbe
       args.splice(i, 1);
       stripped = true;
       removedCount++;
-    } else if (SHORT_FOLLOW_CLUSTER_RE.test(a)) {
-      const rest = a.replaceAll('f', '');
-      if (rest === '-') { args.splice(i, 1); removedCount++; }
-      else args[i] = rest;
-      stripped = true;
     } else {
-      const m = SHORT_FOLLOW_EQ_RE.exec(a);
-      if (m !== null && !FALSY_BOOL_VAL_RE.test(m[2] ?? '')) {
-        const rest = (m[1] ?? '').replaceAll('f', '');
-        if (rest === '-') { args.splice(i, 1); removedCount++; }
-        else args[i] = rest;
+      const cluster = stripShortBoolFlagCluster(a, 'f', SHORT_FOLLOW_HEAD_RE, 'n');
+      if (cluster.changed) {
+        if (cluster.nextTok === null) { args.splice(i, 1); removedCount++; }
+        else args[i] = cluster.nextTok;
         stripped = true;
       }
     }
@@ -131,17 +125,11 @@ function stripWatchFromComposeUpArgs(args: string[], composeSubIdx: number, endI
     if (a === '--watch' || a === '-w' || (a.startsWith('--watch=') && a.toLowerCase() !== '--watch=false' && a !== '--watch=0') || (a.startsWith('-w=') && !SHORT_W_EQ_FALSY_RE.test(a))) {
       args.splice(i, 1);
       strippedWatch = true;
-    } else if (WATCH_CLUSTER_RE.test(a)) {
-      const rest = a.replaceAll('w', '');
-      if (rest === '-') args.splice(i, 1);
-      else args[i] = rest;
-      strippedWatch = true;
     } else {
-      const m = WATCH_CLUSTER_EQ_RE.exec(a);
-      if (m !== null && !FALSY_BOOL_VAL_RE.test(m[2] ?? '')) {
-        const rest = (m[1] ?? '').replaceAll('w', '');
-        if (rest === '-') args.splice(i, 1);
-        else args[i] = rest;
+      const cluster = stripShortBoolFlagCluster(a, 'w', WATCH_HEAD_RE);
+      if (cluster.changed) {
+        if (cluster.nextTok === null) args.splice(i, 1);
+        else args[i] = cluster.nextTok;
         strippedWatch = true;
       }
     }
@@ -382,11 +370,14 @@ const KUBECTL_LOGS_VALUE_FLAGS: ReadonlySet<string> = new Set([
 ]);
 
 function classifyContainerLogsShortCluster(arg: string, valueFlags: ReadonlySet<string>): 'follow' | 'consumesNext' | 'none' {
-  for (let j = 1; j < arg.length; j++) {
-    const ch = arg[j] ?? '';
-    if (ch === 'f') return 'follow';
+  const eqIdx = arg.indexOf('=');
+  const flagPart = eqIdx === -1 ? arg : arg.slice(0, eqIdx);
+  const falsyEqVal = eqIdx !== -1 && /^(?:false|0|no|off)$/i.test(arg.slice(eqIdx + 1));
+  for (let j = 1; j < flagPart.length; j++) {
+    const ch = flagPart[j] ?? '';
+    if (ch === 'f') return falsyEqVal && j === flagPart.length - 1 ? 'none' : 'follow';
     if (valueFlags.has(`-${ch}`)) {
-      return j === arg.length - 1 ? 'consumesNext' : 'none';
+      return eqIdx === -1 && j === flagPart.length - 1 ? 'consumesNext' : 'none';
     }
   }
   return 'none';
@@ -429,6 +420,7 @@ function guardSingleContainerSegment(tokens: readonly string[], hasStdin: boolea
   if (base === 'kubectl') {
     const sub = extractKubectlSubcommand(segArgs);
     if (sub === undefined) return;
+    if (hasKubectlHelpFlag(segArgs, sub)) return;
     if (KUBECTL_INTERACTIVE_SUBCMDS.has(sub.subCmd) || (sub.subCmd === 'logs' && hasContainerLogsFollowFlag(segArgs.slice(sub.idx + 1), KUBECTL_LOGS_VALUE_FLAGS))) {
       console.error(`\n   💡 AGENT HINT: 'kubectl ${sub.subCmd}' is interactive or streams indefinitely. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
       process.exit(1);
