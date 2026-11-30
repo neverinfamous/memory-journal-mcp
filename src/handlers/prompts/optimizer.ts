@@ -119,6 +119,54 @@ function buildExecutionBanner(isAutonomousFull: boolean): string {
 > - *"Run Multi-Agent Audit focusing on missing relationships and noise pruning"*`
 }
 
+function buildMandatoryReportSection(isAutonomousFull: boolean): string {
+    const reportIntro = isAutonomousFull
+        ? 'Every execution report MUST follow this exact 5-part Markdown layout (omit the Reference Parameters Addendum in unattended `full` / `autoRun` mode):'
+        : 'Every execution report MUST follow this exact 5-part Markdown layout plus the Reference Parameters Addendum:'
+    const parts4And5 = isAutonomousFull
+        ? `4. **Executed Consolidation Phases (All Enabled by Default)**:
+   - Phase 1 (Safety Backups & Retention): backup filenames, sizes, and retention count (Personal + Team when configured).
+   - Phase 2 (Ground-Truth Verification, Staleness Sweep & 7-Dimension Calibration): Git/GitHub verification summary, anchors checked/valid/stale/invalidated, normalized types, and batch trust/impact/tag enrichment counts.
+   - Phase 3 (Parallel Domain Audit, Episodic Compaction, Graph Defrag, Global Tag Merge & Auto-Prune): workspace subagent partitioning and immediate \`manage_subagents\` \`kill\` reclamation confirmation, semantic summaries created and fragments archived, orphan links created, global synonym tag merges, auto-prune counts, and Team DB parity.
+5. **Closed-Loop Self-Improvement & CMS-04 Handoff**:
+   - Proactive code, prompt, schema, instruction, documentation, or sidecar improvements implemented on clean locked repos (local commit SHAs + Targeted Code-vs-Docs Gate results, or \`"No code/doc edits required"\`).
+   - Any unresolvable blockers logged to \`logs/agent-issues.jsonl\` or surfaced for \`CMS-04\` triage (or \`"None"\`).`
+        : `4. **Default Workflow Options (Options A & B — Enabled by Default)**:
+   - Detailed breakdown of Option A (Safety Backup & Priority Unassigned Scan - Executed Automatically).
+   - Detailed breakdown of Option B (Ground-Truth, Staleness & Targeted Quality Dimension Audit - Executed Automatically).
+5. **Option C: Comprehensive Multi-Agent Domain Audit, Episodic Compaction & Noise Pruning (Available Next Step — On Request)**:
+   - Domain-based subagent partitioning description.
+   - 5-Dimension single-pass optimization, episodic compaction & noise pruning breakdown.
+   - Subagent parallelization & parent agent resource reclamation guarantee.`
+    const referenceAddendum = isAutonomousFull
+        ? ''
+        : `
+
+---
+
+### Addendum: Optimization Reference Parameters
+Include the reference table of configurable prompt parameters (\`mode\`, \`targetDimension\`, \`project\`, \`limit\`, \`lookback\`, \`autoRun\`) formatted with single-line markdown table rows:
+| Parameter | Type / Values | Default | Purpose |
+| :--- | :--- | :---: | :--- |
+| \`mode\` | \`'quick'\` \\| \`'targeted'\` \\| \`'full'\` | \`'quick'\` | Controls overall execution depth (\`'full'\` runs all tiers non-interactively). |
+| \`targetDimension\` | \`'unassigned'\` \\| \`'relationships'\` \\| \`'scores'\` \\| \`'tags'\` \\| \`'legacy-commits'\` \\| \`'all'\` | \`'all'\` | Narrows optimization to specific quality defects. |
+| \`project\` | Project name or number (e.g., \`'mysql-mcp'\` or \`9\`) | \`undefined\` (all) | Restricts analysis/pruning to a single project domain. |
+| \`limit\` | Number (\`0\` = unlimited, or \`1 – 50000\`) | \`500\` (\`0\` in \`full\`/\`autoRun\`) | Processing cap for entry auditing (\`0\` scans all history). |
+| \`lookback\` | Number (\`1 – 2000\`) | \`10\` | Recent unverified entry lookback window. |
+| \`autoRun\` | Boolean (\`true\` \\| \`false\`) | \`false\` | Enables unattended maximum-depth execution without stopping. |`
+
+    return `## Mandatory Report Structure
+${reportIntro}
+1. **Global Database Health & Resource Metrics**: Summary of total entries (active vs archived), unique tags, active relationships & avg density, relationship types breakdown, orphan count & %, DB/Vector Index health (Personal + Team when configured), and **SQLite Physical Maintenance** (\`mj.admin.optimizeDatabase({ target: 'both', vacuum: 'auto' })\`: Personal + Team \`integrity_check\`, \`foreign_key_check\`, dead tags pruned, stale vectors cleaned, FTS5/\`PRAGMA optimize\`, WAL truncate status, \`VACUUM\` executed or skipped reason, and DB size before/after).
+2. **Project & Workspace Matrix Table**: A complete table listing entry counts and unassigned status across ALL registered projects (Note: Always retrieve global multi-project breakdown using \`mj.analytics.getStatistics({ project_breakdown: true, workspace_id: '*' })\` or \`mj.analytics.getCrossProjectInsights({ workspace_id: '*' })\`):
+   | Project Name | Project # | Total Entries | Unassigned / Default | Status |
+3. **Unassigned / Default Workspace Investigation & Fix Plan**:
+   - Details of any migrated entries.
+   - Root cause analysis explaining how the misallocation occurred.
+   - Actionable fix plan / task recommendations to prevent future occurrences (or "Zero unassigned entries found" if clear).
+${parts4And5}${referenceAddendum}`
+}
+
 function buildOptimizeWorkflowOptionsSection(
     targetDimension: string,
     optionCHeading: string,
@@ -128,9 +176,7 @@ function buildOptimizeWorkflowOptionsSection(
     targetScope?: { workspaceId: string; projectNumber?: number }
 ): string {
     const autoPruneArg = formatAutoPruneScopeArg(targetScope ?? targetProject)
-    const reportPart5Heading = isAutonomousFull
-        ? '5. **Comprehensive Multi-Agent Domain Audit, Episodic Compaction & Noise Pruning (Advanced Tier - Executed Automatically)**:'
-        : '5. **Comprehensive Multi-Agent Domain Audit, Episodic Compaction & Noise Pruning (Advanced Tier - Presented to User for Choice)**:'
+    const mandatoryReport = buildMandatoryReportSection(isAutonomousFull)
     return `## Workflow Execution Options
 
 ### Option A: Quick Health & Priority Workspace Unassigned Audit (Executed Automatically)
@@ -170,35 +216,7 @@ ${optionCHeading}
 
 ---
 
-## Mandatory Report Structure
-Every execution report MUST follow this exact 5-part Markdown layout plus the Reference Parameters Addendum:
-1. **Global Database Health & Resource Metrics**: Summary of total entries, unique tags, active relationships & avg density, relationship types breakdown, orphan count & %, and DB/Vector Index health.
-2. **Project & Workspace Matrix Table**: A complete table listing entry counts and unassigned status across ALL registered projects (Note: Always retrieve global multi-project breakdown using \`mj.analytics.getStatistics({ project_breakdown: true, workspace_id: '*' })\` or \`mj.analytics.getCrossProjectInsights({ workspace_id: '*' })\`):
-   | Project Name | Project # | Total Entries | Unassigned / Default | Status |
-3. **Unassigned / Default Workspace Investigation & Fix Plan**:
-   - Details of any migrated entries.
-   - Root cause analysis explaining how the misallocation occurred.
-   - Actionable fix plan / task recommendations to prevent future occurrences (or "Zero unassigned entries found" if clear).
-4. **The 3 Optimization Workflow Options**:
-   - Detailed breakdown of Option A (Safety Backup & Priority Unassigned Scan - Executed Automatically).
-   - Detailed breakdown of Option B (Ground-Truth, Staleness & Targeted Quality Dimension Audit - Executed Automatically).
-${reportPart5Heading}
-   - Domain-based subagent partitioning description.
-   - 5-Dimension single-pass optimization, episodic compaction & noise pruning breakdown.
-   - Subagent parallelization & parent agent resource reclamation guarantee.
-
----
-
-### Addendum: Optimization Reference Parameters
-Include the reference table of configurable prompt parameters (\`mode\`, \`targetDimension\`, \`project\`, \`limit\`, \`lookback\`, \`autoRun\`) formatted with single-line markdown table rows:
-| Parameter | Type / Values | Default | Purpose |
-| :--- | :--- | :---: | :--- |
-| \`mode\` | \`'quick'\` \\| \`'targeted'\` \\| \`'full'\` | \`'quick'\` | Controls overall execution depth (\`'full'\` runs all tiers non-interactively). |
-| \`targetDimension\` | \`'unassigned'\` \\| \`'relationships'\` \\| \`'scores'\` \\| \`'tags'\` \\| \`'legacy-commits'\` \\| \`'all'\` | \`'all'\` | Narrows optimization to specific quality defects. |
-| \`project\` | Project name or number (e.g., \`'mysql-mcp'\` or \`9\`) | \`undefined\` (all) | Restricts analysis/pruning to a single project domain. |
-| \`limit\` | Number (\`0\` = unlimited, or \`1 – 50000\`) | \`500\` (\`0\` in \`full\`/\`autoRun\`) | Processing cap for entry auditing (\`0\` scans all history). |
-| \`lookback\` | Number (\`1 – 2000\`) | \`10\` | Recent unverified entry lookback window. |
-| \`autoRun\` | Boolean (\`true\` \\| \`false\`) | \`false\` | Enables unattended maximum-depth execution without stopping. |`
+${mandatoryReport}`
 }
 
 function parseOptimizePromptArgs(rawArgs: Record<string, string>): {
