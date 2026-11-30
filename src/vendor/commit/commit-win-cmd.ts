@@ -66,6 +66,7 @@ function escapeCmdPercent(cmdLine: string, inQuotes: boolean): string {
   return `${cmdLine}${bs > 0 ? '\\'.repeat(bs) : ''}"^%"`;
 }
 
+// [INVARIANT]: cmd.exe expands %VAR% even inside quotes (escapeCmdPercent splits quotes + doubles trailing CRT backslashes), and /s /c strips the outer "..." wrapper.
 export function buildWinCmdExeLine(command: string, cliArgs: readonly string[]): string {
   const tokens = [command, ...cliArgs];
   for (const raw of tokens) {
@@ -106,6 +107,7 @@ export function spawnJournalCliSubprocess(
     ...(dryRunLinks === true ? ['--dry-run-links'] : []),
   ];
   let childEnv: NodeJS.ProcessEnv = process.env;
+  // [BOUNDARY]: Delete PROJECT_REGISTRY so explicit MEMORY_JOURNAL_CONFIG wins; route .cmd/.bat via cmd.exe /d /v:off /s /c + windowsVerbatimArguments (no shell: true or AutoRun/!VAR!).
   if (effectiveConfig !== undefined) {
     childEnv = { ...process.env, MEMORY_JOURNAL_CONFIG: effectiveConfig };
     delete childEnv['PROJECT_REGISTRY'];

@@ -365,9 +365,6 @@ export function findTrackedIndexPaths(
   return new Set(findTrackedIndexPathMap(cwd, targetPaths, resolvedGitDir).keys());
 }
 
-/**
- * [INTENT]: Detect when a single `--add <path>` target has already been staged as deleted (`D  <path>`).
- */
 export function isAlreadyStagedDeletion(cwd: string, targetPath: string): boolean {
   return findAlreadyStagedDeletions(cwd, [targetPath]).has(targetPath);
 }
@@ -380,7 +377,7 @@ export function isGlobTarget(p: string): boolean {
 
 /**
  * [INTENT]: Pre-stage scan for directory or glob `--add` targets so untracked/modified
- * scratch files nested under `--add sub` or `--add .` abort BEFORE mutating `.git/index`.
+ * scratch or sensitive files nested under `--add sub` or `--add .` abort BEFORE mutating `.git/index`.
  */
 export function findScratchInDirOrGlobTargets(cwd: string, targetPaths: readonly string[]): string[] {
   const targets: string[] = [];

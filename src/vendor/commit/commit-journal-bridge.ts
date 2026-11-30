@@ -217,6 +217,7 @@ export function resolveMemoryJournalCli(
   if (selfCli !== null) return { command: 'node', prefixArgs: [selfCli] };
   const localCli = path.join(cwd, 'dist', 'cli.js');
   if (isTrustedPackageCli(localCli, cwd)) return { command: 'node', prefixArgs: [localCli] };
+  // [BOUNDARY]: Block sibling ../memory-journal-mcp hijacking when cwd is a direct child of shared os.tmpdir().
   if (!isDirectChildOfSystemTmp(cwd)) {
     const siblingMjDir = path.resolve(cwd, '..', 'memory-journal-mcp');
     const siblingCli = path.join(siblingMjDir, 'dist', 'cli.js');
@@ -363,6 +364,7 @@ export async function tryCreateJournalEntryInProcess(
   if (createInProcess === null) {
     return false;
   }
+  // [SIDE-EFFECT]: Non-reentrant process-global chdir/env/exitCode mutation held across await createInProcess; delete PROJECT_REGISTRY so explicit configPath wins.
   const prevCwd = process.cwd();
   const prevExitCode = process.exitCode;
   const trimmedConfig = configPath?.trim();

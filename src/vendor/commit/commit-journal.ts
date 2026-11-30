@@ -140,7 +140,7 @@ const CR_RE = /\r/g;
 const LINE_BREAK_RE = /[\r\n]/g;
 const COMMIT_SHA_RE = /^[0-9a-f]{7,40}$/i;
 
-// [INTENT]: Resolves deterministic workspace_id and project_number from memory-journal.config.json projectRegistry so commit.ts --journal never falls back to keyword-alias matching.
+// [INTENT]: Resolves deterministic workspace_id and project_number from PROJECT_REGISTRY / memory-journal.config.{json,yaml,yml} so commit.ts --journal never falls back to keyword-alias matching.
 export function resolveJournalTarget(
   cwd: string,
   explicitProjectNumber?: number,
@@ -239,6 +239,7 @@ export function generateHistoryEntry(
       .replace(CRLF_RE, '\n')
       .replace(CR_RE, '\n')
       .split('\n')
+      // [INVARIANT]: Blank lines terminate git trailer blocks; replace empty lines with U+200B + 2-space folding to preserve multi-paragraph History-Entry trailers.
       .map(line => line.trim() === '' ? '\u200B' : line)
       .join('\n')
       .replace(/\n/g, '\n  ');
@@ -366,6 +367,7 @@ export async function createJournalEntry(
 ): Promise<void> {
   if (!args.journal) {
     const ignoredFlags: string[] = [];
+    if (args['journal-project'] !== undefined) ignoredFlags.push('--journal-project');
     if (args['dry-run-links'] === true) ignoredFlags.push('--dry-run-links');
     if (args.relate !== undefined && args.relate.length > 0) ignoredFlags.push('--relate');
     if (args.tags !== undefined && args.tags.length > 0) ignoredFlags.push('--tags');

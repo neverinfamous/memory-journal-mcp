@@ -21,7 +21,7 @@ import {
 export { cliSchema, CANONICAL_RELATION_TYPES, findAlreadyStagedDeletions, isAlreadyStagedDeletion };
 
 const COMMIT_MSG_PREFIX = 'commit-msg-';
-/** [INVARIANT]: Keep in sync with lib-agent-exec mutating-interceptors STALE_INDEX_LOCK_MS (5 minutes). */
+/** [INVARIANT]: 5-minute stale-lock threshold; keep aligned with external git-hook stale-lock cleaners. */
 const STALE_LOCK_MS = 5 * 60 * 1000;
 
 function healStaleIndexLock(resolvedGitDir: string): void {

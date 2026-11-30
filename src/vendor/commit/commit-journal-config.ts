@@ -212,6 +212,7 @@ function parseConfigText(cleanContent: string, effectiveConfigPath: string): unk
   return JSON.parse(cleanContent);
 }
 
+// [INVARIANT]: 5-tier config precedence across readCachedConfigEntry/getDefaultConfigPath: configPath > PROJECT_REGISTRY > MEMORY_JOURNAL_CONFIG > repo-local cwd > global defaults.
 function readCachedConfigEntry(configPath?: string, cwd?: string): CachedConfigEntry | undefined {
   const trimmedConfigPath = configPath?.trim();
   const hasExplicitConfigPath = trimmedConfigPath !== undefined && trimmedConfigPath.length > 0;

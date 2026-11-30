@@ -104,6 +104,7 @@ function cleanupAllPrivateTempDirs(): void {
   }
 }
 
+// [SIDE-EFFECT]: Detaches signal handlers and re-raises process.kill(process.pid, signal) after temp cleanup so callers observe native signal exit (128+sig fallback).
 function onTerminationSignal(signal: NodeJS.Signals): void {
   cleanupAllPrivateTempDirs();
   detachSignalHooks();
@@ -285,6 +286,7 @@ export function parseStagedStatus(
     } else if (indexStatus !== ' ' && indexStatus !== '?') {
       hasStagedFiles = true;
       stagedFiles.push(filepath);
+      // [INVARIANT]: Staged deletions (D) bypass scratch/sensitive guards so accidentally tracked secrets can be removed; R/C entries consume two NUL-separated records below.
       if (indexStatus !== 'D') {
         if (isScratchPath(filepath)) stagedScratchFiles.push(filepath);
         else if (isSensitiveRepoPath(filepath)) stagedSensitiveFiles.push(filepath);

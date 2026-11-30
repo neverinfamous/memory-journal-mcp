@@ -191,7 +191,7 @@ function normalizeRelateSpecs(val: unknown): unknown {
   return specs;
 }
 
-// [BOUNDARY]: Strict Zod CLI schema boundary. [INVARIANT]: All inputs must be coerced and validated here. Do NOT implement manual validation downstream.
+// [BOUNDARY]: Strict Zod CLI flag schema boundary. [INVARIANT]: Coerce and validate CLI flag values here (alias/bullet normalization runs upstream; OS/filesystem path-safety checks run downstream via assertSafeCliPath).
 export const cliSchema = z.object({
   msg: z.preprocess(
     normalizeCommitMsg,
@@ -213,7 +213,7 @@ export const cliSchema = z.object({
   'no-history': z.boolean().default(false),
   help: z.boolean().default(false),
   impact: z.preprocess(parseStrictScoreNumber, z.number().min(0.0).max(1.0)),
-  // [INTENT]: Kept in cliSchema for usability SSoT extraction parity (`verify-ssot.ts`); runtime CLI normalizes `--trust` to `--confidence` before parsing.
+  // [INTENT]: Kept in cliSchema for schema-extraction parity; runtime CLI normalizes `--trust` to `--confidence` before parsing.
   trust: z.preprocess(parseStrictScoreNumber, z.number().min(0.0).max(1.0)).optional(),
   confidence: z.preprocess(parseStrictScoreNumber, z.number().min(0.0).max(1.0)),
   validation: z.preprocess((val) => {

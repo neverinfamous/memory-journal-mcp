@@ -78,6 +78,7 @@ export function normalizeLineEndings(text: string): string {
   return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 }
 
+// [INVARIANT]: parseCanonicalPositiveInt/parseStrictScoreNumber return NaN (never throwing) so Zod emits invalid_type matched by formatZodValidationIssue.
 export function parseCanonicalPositiveInt(val: unknown): unknown {
   if (val === undefined) return undefined;
   if (typeof val === 'number') {
