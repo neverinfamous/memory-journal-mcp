@@ -666,6 +666,16 @@ for (const file of codemodeFiles) {
       '| `searchTimestamp.hasScores`        | `true` — `search_entries` always includes `importanceScore` |'
     );
   }
+  if (file === 'test-cm-orchestration.md') {
+    fixedContent = fixedContent.replace(
+      /\/\/ Test code \(Execute with mj_execute_code repo parameter: 'memory-journal-mcp'\):/g,
+      '// Test code (Execute with mj_execute_code workspace_id: "test-ws", project_number: 999):'
+    );
+    fixedContent = fixedContent.replace(
+      /const issues = await mj\.github\.getGithubIssues\(\{ limit: 3 \}\)/,
+      "const issues = await mj.github.getGithubIssues({ repo: 'memory-journal-mcp', limit: 3 })"
+    );
+  }
   if (file === 'test-cm-relationships.md') {
     fixedContent = fixedContent.replace(
       /hasLegend:\s*!!viz\.legend,/,
