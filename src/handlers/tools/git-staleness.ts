@@ -16,10 +16,13 @@ import {
 } from '../../utils/workspace-resolver.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import {
+    assertAnchorWithinRealWorkspaceRoot,
     formatStalenessResponse,
-    isEnoent,
+    isOutsideRoot,
+    resolveCompanionWikiRoot,
     resolvePrefetchedLookup,
     stalenessFailure,
+    type CompanionWikiFallback,
     type PrefetchedCommitFiles,
     type StalenessCheckRow,
 } from './git-staleness-prefetch.js'
@@ -64,38 +67,36 @@ async function pathExistsAsync(targetPath: string): Promise<boolean> {
     }
 }
 
-function isOutsideRoot(rootPath: string, candidatePath: string): boolean {
-    const relPath =
-        process.platform === 'win32'
-            ? path.relative(rootPath.toLowerCase(), candidatePath.toLowerCase())
-            : path.relative(rootPath, candidatePath)
-    return relPath === '..' || relPath.startsWith('..' + path.sep) || path.isAbsolute(relPath)
-}
-
-async function assertAnchorWithinRealWorkspaceRoot(
+async function resolveAnchorExistenceWithWikiFallback(
     resolvedRoot: string,
     fullPath: string,
+    relAnchorFile: string,
     rawAnchorPath: string,
-    precomputedRealRoot?: string
-): Promise<boolean> {
-    try {
-        if ((await fs.promises.lstat(fullPath)).isSymbolicLink()) {
-            throw new Error(`Path traversal detected: ${rawAnchorPath}`)
+    precomputedRealRoot: string | undefined,
+    countCommitsSince: (anchorPath: string, since: string) => Promise<number>,
+    wikiFallback: CompanionWikiFallback | undefined
+): Promise<{ isDeleted: boolean; activeCountCommits: (anchorPath: string, since: string) => Promise<number> }> {
+    const isDeleted = await assertAnchorWithinRealWorkspaceRoot(
+        resolvedRoot,
+        fullPath,
+        rawAnchorPath,
+        precomputedRealRoot
+    )
+    if (isDeleted && wikiFallback !== undefined) {
+        const wikiFullPath = path.resolve(wikiFallback.wikiRoot, relAnchorFile)
+        if (!isOutsideRoot(wikiFallback.wikiRoot, wikiFullPath)) {
+            const wikiDeleted = await assertAnchorWithinRealWorkspaceRoot(
+                wikiFallback.wikiRoot,
+                wikiFullPath,
+                rawAnchorPath,
+                wikiFallback.wikiRealRoot
+            )
+            if (!wikiDeleted) {
+                return { isDeleted: false, activeCountCommits: wikiFallback.countCommitsSince }
+            }
         }
-        const [realRoot, realFull] = await Promise.all([
-            precomputedRealRoot !== undefined
-                ? Promise.resolve(precomputedRealRoot)
-                : fs.promises.realpath(resolvedRoot).catch(() => resolvedRoot),
-            fs.promises.realpath(fullPath),
-        ])
-        if (isOutsideRoot(realRoot, realFull)) {
-            throw new Error(`Path traversal detected: ${rawAnchorPath}`)
-        }
-        return false
-    } catch (err) {
-        if (isEnoent(err)) return true
-        throw err
     }
+    return { isDeleted, activeCountCommits: countCommitsSince }
 }
 
 export async function evaluateAnchorStaleness(
@@ -106,7 +107,8 @@ export async function evaluateAnchorStaleness(
     countCommitsSince: (anchorPath: string, since: string) => Promise<number>,
     workspaceId: string | undefined,
     precomputedRealRoot?: string,
-    pendingUpdates?: { anchorId: number; status: AnchorStatus }[]
+    pendingUpdates?: { anchorId: number; status: AnchorStatus }[],
+    wikiFallback?: CompanionWikiFallback
 ): Promise<StalenessCheckRow> {
     try {
         const resolvedRoot = path.resolve(workspaceRoot)
@@ -122,11 +124,14 @@ export async function evaluateAnchorStaleness(
             throw new Error(`Path traversal detected: ${anchor.anchorPath}`)
         }
 
-        const isDeleted = await assertAnchorWithinRealWorkspaceRoot(
+        const { isDeleted, activeCountCommits } = await resolveAnchorExistenceWithWikiFallback(
             resolvedRoot,
             fullPath,
+            relAnchorFile,
             anchor.anchorPath,
-            precomputedRealRoot
+            precomputedRealRoot,
+            countCommitsSince,
+            wikiFallback
         )
         let commitsSince = 0
         let newStatus: AnchorStatus = anchor.status
@@ -134,7 +139,7 @@ export async function evaluateAnchorStaleness(
         if (isDeleted) {
             newStatus = 'invalidated'
         } else {
-            commitsSince = await countCommitsSince(relAnchorFile, entryTimestamp)
+            commitsSince = await activeCountCommits(relAnchorFile, entryTimestamp)
             if (commitsSince > 0) {
                 newStatus = 'stale'
             } else if (anchor.status === 'pending') {
@@ -243,11 +248,15 @@ async function runAnchorChunkSettled(
     cachedCountCommits: (anchorPath: string, since: string) => Promise<number>,
     wsId: string,
     precomputedRealRoot: string,
-    pendingUpdates: { anchorId: number; status: AnchorStatus }[]
+    pendingUpdates: { anchorId: number; status: AnchorStatus }[],
+    wikiFallback?: CompanionWikiFallback
 ): Promise<StalenessCheckRow[]> {
     return awaitAllSettledOrThrow(
         chunk.map(({ anchor, entryTimestamp }) =>
-            evaluateAnchorStaleness(db, anchor, entryTimestamp, registryPath, cachedCountCommits, wsId, precomputedRealRoot, pendingUpdates)
+            evaluateAnchorStaleness(
+                db, anchor, entryTimestamp, registryPath, cachedCountCommits,
+                wsId, precomputedRealRoot, pendingUpdates, wikiFallback
+            )
         )
     )
 }
@@ -259,7 +268,8 @@ async function runAnchorChunksSequentially(
     cachedCountCommits: (anchorPath: string, since: string) => Promise<number>,
     wsId: string,
     precomputedRealRoot: string,
-    pendingUpdates: { anchorId: number; status: AnchorStatus }[]
+    pendingUpdates: { anchorId: number; status: AnchorStatus }[],
+    wikiFallback?: CompanionWikiFallback
 ): Promise<StalenessCheckRow[]> {
     const STALENESS_CONCURRENCY = 8
     const chunks: (typeof anchorJobs)[] = []
@@ -277,11 +287,31 @@ async function runAnchorChunksSequentially(
                 cachedCountCommits,
                 wsId,
                 precomputedRealRoot,
-                pendingUpdates
+                pendingUpdates,
+                wikiFallback
             ))
         )
     }, Promise.resolve())
     return rows
+}
+
+function buildCachedCommitCounter(
+    repoRoot: string,
+    countCommitsSince: (anchorPath: string, since: string, cwd: string) => Promise<number>,
+    fastLookup?: (anchorPath: string, since: string) => number | undefined
+): (anchorPath: string, since: string) => Promise<number> {
+    const cache = new Map<string, Promise<number>>()
+    return (anchorPath: string, since: string): Promise<number> => {
+        const fastCount = fastLookup?.(anchorPath, since)
+        if (fastCount !== undefined) return Promise.resolve(fastCount)
+        const key = `${anchorPath}\0${since}`
+        let pending = cache.get(key)
+        if (pending === undefined) {
+            pending = countCommitsSince(anchorPath, since, repoRoot)
+            cache.set(key, pending)
+        }
+        return pending
+    }
 }
 
 /** Evaluate all anchors in a single workspace and report whether it was skipped for missing a path. */
@@ -317,10 +347,13 @@ export async function evaluateWorkspaceAnchors(options: {
     }
 
     const resolvedRoot = path.resolve(registryPath)
-    const [precomputedRealRoot, targets] = [
-        await fs.promises.realpath(resolvedRoot).catch(() => resolvedRoot),
-        collectStalenessTargetsForWorkspace(db, wsId, rawWs, rawProj, resolvedEntryId, maxRecentEntries ?? 20, sessionId),
-    ]
+    const [precomputedRealRoot, companionWiki] = await Promise.all([
+        fs.promises.realpath(resolvedRoot).catch(() => resolvedRoot),
+        resolveCompanionWikiRoot(resolvedRoot),
+    ])
+    const targets = collectStalenessTargetsForWorkspace(
+        db, wsId, rawWs, rawProj, resolvedEntryId, maxRecentEntries ?? 20, sessionId
+    )
     const anchorsByEntry =
         targets.length > 0 && typeof db.getAnchorsByEntryIds === 'function'
             ? db.getAnchorsByEntryIds(targets.map((t) => t.id), wsId)
@@ -335,18 +368,15 @@ export async function evaluateWorkspaceAnchors(options: {
     }
 
     const fastLookup = await resolvePrefetchedLookup(anchorJobs, registryPath, maxCommitsPerAnchor, prefetchCommitsSince)
-    const commitCountCache = new Map<string, Promise<number>>()
-    const cachedCountCommits = (anchorPath: string, since: string): Promise<number> => {
-        const fastCount = fastLookup?.(anchorPath, since)
-        if (fastCount !== undefined) return Promise.resolve(fastCount)
-        const key = `${anchorPath}\0${since}`
-        let pending = commitCountCache.get(key)
-        if (pending === undefined) {
-            pending = countCommitsSince(anchorPath, since, registryPath)
-            commitCountCache.set(key, pending)
-        }
-        return pending
-    }
+    const cachedCountCommits = buildCachedCommitCounter(registryPath, countCommitsSince, fastLookup)
+    const wikiFallback: CompanionWikiFallback | undefined =
+        companionWiki !== undefined
+            ? {
+                  wikiRoot: companionWiki.wikiRoot,
+                  wikiRealRoot: companionWiki.wikiRealRoot,
+                  countCommitsSince: buildCachedCommitCounter(companionWiki.wikiRoot, countCommitsSince),
+              }
+            : undefined
     const pendingUpdates: { anchorId: number; status: AnchorStatus }[] = []
     const rows = await runAnchorChunksSequentially(
         db,
@@ -355,7 +385,8 @@ export async function evaluateWorkspaceAnchors(options: {
         cachedCountCommits,
         wsId,
         precomputedRealRoot,
-        pendingUpdates
+        pendingUpdates,
+        wikiFallback
     )
     if (pendingUpdates.length > 0) {
         const flushUpdates = (): void => {

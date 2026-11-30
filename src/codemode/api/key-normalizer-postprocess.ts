@@ -258,6 +258,13 @@ function flattenFilterObject(result: Record<string, unknown>): void {
     delete result['filter']
 }
 
+// [INVARIANT] `mark_anchors_stale` uses `updates: [{ id, status }]` with `.strict()`
+// anchor-item validation; never inject journal-entry `workspace_id`/`project_number` keys into it.
+const SKIP_BATCH_SCOPE_PROPAGATION_METHODS = new Set<string>([
+    'markanchorsstale',
+    'mark_anchors_stale',
+])
+
 /** Apply post-conversion normalization for anchors, tags, relationships, commits, and filters. */
 export function postProcessNormalizedKeys(result: Record<string, unknown>, methodLower?: string): void {
     flattenFilterObject(result)
@@ -298,6 +305,8 @@ export function postProcessNormalizedKeys(result: Record<string, unknown>, metho
         delete result['commits']
     }
 
-    propagateBatchProjectNumber(result)
+    if (methodLower === undefined || !SKIP_BATCH_SCOPE_PROPAGATION_METHODS.has(methodLower)) {
+        propagateBatchProjectNumber(result)
+    }
     healSessionAndCommitMetadata(result)
 }

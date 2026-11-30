@@ -24,8 +24,10 @@ import {
 import { createNullProtoRecord, isRecord } from './type-guards.js'
 
 const MAX_ERROR_DETAILS_SCRUB_DEPTH = 6
+// [INVARIANT] Require non-word boundary before Windows drive letters and reject `://` schemes
+// so MCP/web URIs like `memory://briefing/<repo>` and `https://...` are never corrupted.
 export const HOST_FILESYSTEM_PATH_RE =
-    /(?<![a-zA-Z]:\/\/)(?:[A-Za-z]:[\\/][\w./\\-]+|\\\\[\w.-]+\\[\w./\\-]+|(?<![\w:/])\/(?:Users|home|var|tmp|private|etc|opt|mnt|root|app|data|srv)\/[\w./-]+)/g
+    /(?<![\w]:\/\/)(?:(?<![\w])[A-Za-z]:(?:\\|\/(?!\/))[\w./\\-]+|\\\\[\w.-]+\\[\w./\\-]+|(?<![\w:/])\/(?:Users|home|var|tmp|private|etc|opt|mnt|root|app|data|srv)\/[\w./-]+)/g
 
 function scrubObjectRecord(
     value: object,
@@ -132,7 +134,7 @@ export function formatZodError(error: ZodError): string {
 
 export function sanitizeErrorMessageForResponse(message: string): string {
     return sanitizeErrorForLogging(sliceForLogScrub(message)).replace(
-        /(?:[A-Za-z]:)?(?:[\\/][\w.-]+)+[\\/]?/g,
+        /(?<![\w])(?:[A-Za-z]:(?:\\|\/(?!\/))[\w.-]*(?:[\\/][\w.-]+)*[\\/]?|(?<![:/])(?:[\\/][\w.-]+)+[\\/]?)/g,
         '<sanitized_path>'
     )
 }

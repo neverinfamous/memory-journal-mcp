@@ -5,9 +5,76 @@
  * within project modularization budgets.
  */
 
+import * as fs from 'node:fs'
+import * as path from 'node:path'
 import type { AnchorStatus } from '../../types/index.js'
 import { mcpLogger } from '../../utils/mcp-logger.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
+
+export interface CompanionWikiFallback {
+    wikiRoot: string
+    wikiRealRoot: string
+    countCommitsSince: (anchorPath: string, since: string) => Promise<number>
+}
+
+export function isOutsideRoot(rootPath: string, candidatePath: string): boolean {
+    const relPath =
+        process.platform === 'win32'
+            ? path.relative(rootPath.toLowerCase(), candidatePath.toLowerCase())
+            : path.relative(rootPath, candidatePath)
+    return relPath === '..' || relPath.startsWith('..' + path.sep) || path.isAbsolute(relPath)
+}
+
+export async function assertAnchorWithinRealWorkspaceRoot(
+    resolvedRoot: string,
+    fullPath: string,
+    rawAnchorPath: string,
+    precomputedRealRoot?: string
+): Promise<boolean> {
+    try {
+        if ((await fs.promises.lstat(fullPath)).isSymbolicLink()) {
+            throw new Error(`Path traversal detected: ${rawAnchorPath}`)
+        }
+        const [realRoot, realFull] = await Promise.all([
+            precomputedRealRoot !== undefined
+                ? Promise.resolve(precomputedRealRoot)
+                : fs.promises.realpath(resolvedRoot).catch(() => resolvedRoot),
+            fs.promises.realpath(fullPath),
+        ])
+        if (isOutsideRoot(realRoot, realFull)) {
+            throw new Error(`Path traversal detected: ${rawAnchorPath}`)
+        }
+        return false
+    } catch (err) {
+        if (isEnoent(err)) return true
+        throw err
+    }
+}
+
+/**
+ * Detect a sibling `<repo>.wiki` git repository (non-symlink directory containing `.git`)
+ * so wiki `.md` anchors logged under the parent project workspace resolve accurately
+ * instead of false-invalidating against the main repo root.
+ */
+export async function resolveCompanionWikiRoot(
+    resolvedRoot: string
+): Promise<{ wikiRoot: string; wikiRealRoot: string } | undefined> {
+    const wikiRoot = `${resolvedRoot}.wiki`
+    try {
+        const stat = await fs.promises.lstat(wikiRoot)
+        if (stat.isSymbolicLink() || !stat.isDirectory()) return undefined
+        await fs.promises.access(path.join(wikiRoot, '.git'))
+        const wikiRealRoot = await fs.promises.realpath(wikiRoot).catch(() => wikiRoot)
+        return { wikiRoot, wikiRealRoot }
+    } catch (err: unknown) {
+        if (!isEnoent(err)) {
+            mcpLogger.debug('GitStaleness', 'Companion wiki repo check skipped', {
+                error: err instanceof Error ? err.message : String(err),
+            })
+        }
+        return undefined
+    }
+}
 
 export interface StalenessCheckRow {
     anchorId: number
