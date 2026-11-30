@@ -104,7 +104,7 @@ COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/vec0.so ./vec0.so
 COPY --from=builder /app/prod_modules/node_modules ./node_modules
 COPY skills ./skills
-COPY package*.json ./
+COPY package.json ./
 COPY LICENSE ./
 
 # Create writable data and logs directories while leaving /app read-only to appuser
@@ -123,6 +123,10 @@ ENV MCP_HOST=0.0.0.0
 # Switch to non-root user
 USER appuser
 
+# Expose default HTTP transport port and declare persistent data volume
+EXPOSE 3000
+VOLUME ["/app/data"]
+
 # Health check — validates Node.js runtime is responsive (sufficient for stdio mode,
 # which is the default transport). For HTTP mode, override in docker-compose.yml with:
 #   healthcheck:
@@ -136,8 +140,11 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
 # Run the MCP server
 ENTRYPOINT ["node", "dist/cli.js"]
 
-# Labels for Docker Hub
-LABEL maintainer="Adamic.tech"
-LABEL description="Memory Journal MCP Server - Project context management for AI-assisted development"
+# OCI & MCP Registry Labels
+LABEL org.opencontainers.image.title="Memory Journal MCP Server"
+LABEL org.opencontainers.image.description="Memory Journal MCP Server - Project context management for AI-assisted development"
 LABEL org.opencontainers.image.source="https://github.com/neverinfamous/memory-journal-mcp"
+LABEL org.opencontainers.image.documentation="https://github.com/neverinfamous/memory-journal-mcp/wiki"
+LABEL org.opencontainers.image.vendor="Adamic.tech"
+LABEL org.opencontainers.image.licenses="MIT"
 LABEL io.modelcontextprotocol.server.name="io.github.neverinfamous/memory-journal-mcp"
