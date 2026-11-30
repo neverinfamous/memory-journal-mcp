@@ -31,7 +31,7 @@ Test core CRUD operations through the Code Mode `mj.*` API bridge: create, read,
 | Test               | Code                                                                         | Expected Result                                       |
 | ------------------ | ---------------------------------------------------------------------------- | ----------------------------------------------------- |
 | Nonexistent ID     | `return await mj.admin.updateEntry({ entry_id: 999999, content: "fail" });` | `{ success: false, error: "Entry 999999 not found" }` |
-| Invalid type | `return await mj.admin.updateEntry({ entry_id: 1, entry_type: "invalid" });` | `{ success: false, error: "..." }` |
+| Invalid type | `return await mj.admin.updateEntry({ entry_id: 1, entry_type: "invalid" });` | `{ success: true, entry: { entryType: "other", ... } }` (auto-healed under default `agentHealing` without overwriting existing tags; `VALIDATION_ERROR` listing valid types when `--no-agent-healing` is set) |
 | Expect Version Error | `return await mj.admin.updateEntry({ entry_id: 1, expected_version: 0 });` | `{ success: false, code: "VALIDATION_ERROR" }` |
 
 ### 20.7 Delete Entry

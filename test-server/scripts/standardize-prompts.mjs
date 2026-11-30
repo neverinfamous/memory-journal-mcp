@@ -546,6 +546,12 @@ for (const file of codemodeFiles) {
       '| Empty content        | `return await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: "" });`                                   | `{ success: false, error: "..." }` min length error (`VALIDATION_ERROR`) |'
     );
   }
+  if (file === 'test-cm-crud-part-2a.md') {
+    fixedContent = fixedContent.replace(
+      /\| Invalid type\s*\| `return await mj\.admin\.updateEntry\(\{ entry_id: 1, entry_type: "invalid" \}\);`\s*\|\s*`\{ success: false, error: "\.\.\." \}`\s*\|/,
+      '| Invalid type | `return await mj.admin.updateEntry({ entry_id: 1, entry_type: "invalid" });` | `{ success: true, entry: { entryType: "other", ... } }` (auto-healed under default `agentHealing` without overwriting existing tags; `VALIDATION_ERROR` listing valid types when `--no-agent-healing` is set) |'
+    );
+  }
 
   // Fix Codemode admin projects hallucinated properties and returns
   fixedContent = fixedContent.replace(/repo_name:\s*'test-codemode-project',\s*metadata:\s*\{\s*framework:\s*'react'\s*\}/g, "name: 'test-codemode-project',\n  absolute_path: '/tmp/test-codemode-project'");
