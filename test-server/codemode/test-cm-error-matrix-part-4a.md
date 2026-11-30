@@ -74,17 +74,43 @@ return {
   updateEmptyError: updateEmpty.success === false,
   deleteEmptyError: deleteEmpty.success === false,
   mergeEmptyError: mergeEmpty.success === false,
-  
+  linkEmptyError: linkEmpty.success === false,
+  vizOk: vizEmpty.success === false || Array.isArray(vizEmpty.nodes),
+  exportOk: exportEmpty.success === false || typeof exportEmpty.count === 'number',
+  backupOk: backupEmpty.success === false || typeof backupEmpty.filename === 'string',
+  listBackupsOk: listBackupsEmpty.success === false || Array.isArray(listBackupsEmpty.backups),
+  semanticEmptyError: semanticEmpty.success === false,
+  vecStatsOk: vecStatsEmpty.success === false || typeof vecStatsEmpty.available === 'boolean',
+  statsOk: statsEmpty.success === false || typeof statsEmpty.totalEntries === 'number',
+  insightsOk: insightsEmpty.success === false || Array.isArray(insightsEmpty.projects),
+  crossTeamSearchTypeMismatchError: crossTeamSearchTypeMismatch.success === false,
+  createNumContentError: createNumContent.success === false,
+  updateStrIdError: updateStrId.success === false,
+  teamSearchTypeMismatchError: teamSearchTypeMismatch.success === false,
 }
 ```
 
-| Check                   | Expected                              |
-| ----------------------- | ------------------------------------- |
-| `createEmptyError`      | `true` (content required)             |
-| `getByIdEmptyError`     | `true` (id required)            |
-| `recentOk`              | `true` (uses defaults)                |
-| `tagsOk`                | `true` (no params needed)             |
-| `dateRangeEmptyError`   | `true` (start/end date required)      |
-| `updateEmptyError`      | `true` (id required)            |
-| `deleteEmptyError`      | `true` (id required)            |
-| `mergeEmptyError`       | `true` (source/target required)       |
+| Check                              | Expected                                          |
+| ---------------------------------- | ------------------------------------------------- |
+| `createEmptyError`                 | `true` (content required)                         |
+| `getByIdEmptyError`                | `true` (entry_id required)                        |
+| `recentOk`                         | `true` (uses defaults)                            |
+| `searchHandled`                    | `true` (returns entries or team DB error)         |
+| `tagsOk`                           | `true` (no params needed)                         |
+| `dateRangeEmptyError`              | `true` (start/end date required)                  |
+| `updateEmptyError`                 | `true` (entry_id required)                        |
+| `deleteEmptyError`                 | `true` (entry_id required)                        |
+| `mergeEmptyError`                  | `true` (source/target required)                   |
+| `linkEmptyError`                   | `true` (from_entry_id/to_entry_id required)       |
+| `vizOk`                            | `true` (returns nodes or team DB error)           |
+| `exportOk`                         | `true` (returns export payload or team DB error)  |
+| `backupOk`                         | `true` (creates backup or team DB error)          |
+| `listBackupsOk`                    | `true` (lists backups or team DB error)           |
+| `semanticEmptyError`               | `true` (query or entry_id required)               |
+| `vecStatsOk`                       | `true` (returns availability or team DB error)    |
+| `statsOk`                          | `true` (returns statistics or team DB error)      |
+| `insightsOk`                       | `true` (returns project insights or team DB error)|
+| `crossTeamSearchTypeMismatchError` | `true` (query required and team_dbs must be array)|
+| `createNumContentError`            | `true` (content must be string)                   |
+| `updateStrIdError`                 | `true` (entry_id must be numeric)                 |
+| `teamSearchTypeMismatchError`      | `true` (query must be string)                     |
