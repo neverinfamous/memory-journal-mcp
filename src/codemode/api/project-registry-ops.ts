@@ -3,6 +3,7 @@
  */
 
 import * as path from 'node:path'
+import type { ErrorCategory } from '../../types/error-types.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { isRecord, safeString } from '../normalizers/shared-utils.js'
 import {
@@ -39,6 +40,25 @@ function readRegistryConfig(configOpts?: RegistryOpsConfig): {
 
 function registryError(err: unknown): string {
     return sanitizeErrorForLogging(err instanceof Error ? err.message : String(err))
+}
+
+interface RegistryOpResult {
+    success: boolean
+    message?: string
+    warning?: string
+    error?: string
+    code?: string
+    category?: ErrorCategory
+    recoverable?: boolean
+}
+
+function registryFail(
+    error: string,
+    code: string,
+    category: ErrorCategory,
+    recoverable: boolean
+): RegistryOpResult {
+    return { success: false, error, code, category, recoverable }
 }
 
 function saveRegistryConfig(configPath: string, config: Record<string, unknown>): void {
@@ -172,8 +192,8 @@ export function createRegisterProjectFn(
     coreApi: GroupApiRecord,
     allowedIoRoots?: string[],
     configOpts?: RegistryOpsConfig
-): (...args: unknown[]) => Promise<{ success: boolean; message?: string; warning?: string; error?: string }> {
-    return async (...args: unknown[]): Promise<{ success: boolean; message?: string; warning?: string; error?: string }> => {
+): (...args: unknown[]) => Promise<RegistryOpResult> {
+    return async (...args: unknown[]): Promise<RegistryOpResult> => {
         const name = safeString(args[0] ?? '').trim()
         const absolutePath = safeString(args[1] ?? '').trim()
         const rawProjectNumber = args[2]
@@ -183,13 +203,13 @@ export function createRegisterProjectFn(
                 : undefined
 
         if (rawProjectNumber !== undefined && rawProjectNumber !== null && projectNumber === undefined) {
-            return { success: false, error: 'Invalid project_number: expected a positive integer.' }
+            return registryFail('Invalid project_number: expected a positive integer.', 'VALIDATION_ERROR', 'validation', true)
         }
         if (isForbiddenProjectKey(name)) {
-            return { success: false, error: `Invalid project name: '${name}'` }
+            return registryFail(`Invalid project name: '${name}'`, 'VALIDATION_ERROR', 'validation', true)
         }
         if (!isValidProjectPath(absolutePath, allowedIoRoots)) {
-            return { success: false, error: `Invalid project path: '${absolutePath}'. Must be a local absolute path.` }
+            return registryFail(`Invalid project path: '${absolutePath}'. Must be a local absolute path.`, 'VALIDATION_ERROR', 'validation', true)
         }
 
         let configPath: string
@@ -201,11 +221,11 @@ export function createRegisterProjectFn(
             config = loaded.config
             registry = loaded.registry
         } catch (err) {
-            return { success: false, error: registryError(err) }
+            return registryFail(registryError(err), 'CONFIGURATION_ERROR', 'configuration', false)
         }
         const conflict = checkRegistryConflicts(registry, name, projectNumber)
         if (conflict !== undefined) {
-            return { success: false, error: conflict }
+            return registryFail(conflict, 'CONFLICT', 'conflict', true)
         }
         const entry: Record<string, unknown> = { path: resolveCanonicalDirPath(absolutePath) }
         if (projectNumber !== undefined) {
@@ -216,7 +236,7 @@ export function createRegisterProjectFn(
             saveRegistryConfig(configPath, config)
             configOpts?.onRegistryUpdate?.({ ...registry })
         } catch (err) {
-            return { success: false, error: registryError(err) }
+            return registryFail(registryError(err), 'CONFIGURATION_ERROR', 'configuration', false)
         }
 
         return recordProjectInitEntry(coreApi, name, projectNumber)
@@ -226,12 +246,8 @@ export function createRegisterProjectFn(
 export function createUpdateProjectFn(
     allowedIoRoots?: string[],
     configOpts?: RegistryOpsConfig
-): (...args: unknown[]) => Promise<{
-    success: boolean
-    message?: string
-    error?: string
-}> {
-    return (...args: unknown[]): Promise<{ success: boolean; message?: string; error?: string }> => {
+): (...args: unknown[]) => Promise<RegistryOpResult> {
+    return (...args: unknown[]): Promise<RegistryOpResult> => {
         const name = safeString(args[0] ?? '').trim()
         const newName = typeof args[1] === 'string' && args[1].trim() !== '' ? args[1].trim() : undefined
         const absolutePath =
@@ -243,13 +259,13 @@ export function createUpdateProjectFn(
                 : undefined
 
         if (rawProjectNumber !== undefined && rawProjectNumber !== null && projectNumber === undefined) {
-            return Promise.resolve({ success: false, error: 'Invalid project_number: expected a positive integer.' })
+            return Promise.resolve(registryFail('Invalid project_number: expected a positive integer.', 'VALIDATION_ERROR', 'validation', true))
         }
         if (isForbiddenProjectKey(name) || (newName !== undefined && isForbiddenProjectKey(newName))) {
-            return Promise.resolve({ success: false, error: 'Invalid project name.' })
+            return Promise.resolve(registryFail('Invalid project name.', 'VALIDATION_ERROR', 'validation', true))
         }
         if (absolutePath !== undefined && !isValidProjectPath(absolutePath, allowedIoRoots)) {
-            return Promise.resolve({ success: false, error: `Invalid project path: '${absolutePath}'.` })
+            return Promise.resolve(registryFail(`Invalid project path: '${absolutePath}'.`, 'VALIDATION_ERROR', 'validation', true))
         }
 
         let configPath: string
@@ -261,7 +277,7 @@ export function createUpdateProjectFn(
             config = loaded.config
             registry = loaded.registry
         } catch (err) {
-            return Promise.resolve({ success: false, error: registryError(err) })
+            return Promise.resolve(registryFail(registryError(err), 'CONFIGURATION_ERROR', 'configuration', false))
         }
         const guardReg = toGuardRegistry(registry)
         const existingKey = Object.hasOwn(registry, name)
@@ -269,12 +285,12 @@ export function createUpdateProjectFn(
             : findCanonicalRegistryKey(name, guardReg)
         const rawProject = existingKey !== undefined ? registry[existingKey] : undefined
         if (existingKey === undefined || !isRecord(rawProject)) {
-            return Promise.resolve({ success: false, error: `🛠️ AUTONOMOUS HEALING: Project not found: '${name}'` })
+            return Promise.resolve(registryFail(`🛠️ AUTONOMOUS HEALING: Project not found: '${name}'`, 'RESOURCE_NOT_FOUND', 'resource', true))
         }
         const targetName = newName ?? existingKey
         const conflict = checkRegistryConflicts(registry, targetName, projectNumber, existingKey)
         if (conflict !== undefined) {
-            return Promise.resolve({ success: false, error: conflict })
+            return Promise.resolve(registryFail(conflict, 'CONFLICT', 'conflict', true))
         }
 
         const updatedProject: Record<string, unknown> = { ...rawProject }
@@ -288,22 +304,18 @@ export function createUpdateProjectFn(
             saveRegistryConfig(configPath, config)
             configOpts?.onRegistryUpdate?.(nextRegistry)
         } catch (err) {
-            return Promise.resolve({ success: false, error: registryError(err) })
+            return Promise.resolve(registryFail(registryError(err), 'CONFIGURATION_ERROR', 'configuration', false))
         }
 
         return Promise.resolve({ success: true, message: `Project '${targetName}' updated.` })
     }
 }
 
-export function createDeleteProjectFn(configOpts?: RegistryOpsConfig): (...args: unknown[]) => Promise<{
-    success: boolean
-    message?: string
-    error?: string
-}> {
-    return (...args: unknown[]): Promise<{ success: boolean; message?: string; error?: string }> => {
+export function createDeleteProjectFn(configOpts?: RegistryOpsConfig): (...args: unknown[]) => Promise<RegistryOpResult> {
+    return (...args: unknown[]): Promise<RegistryOpResult> => {
         const name = safeString(args[0] ?? '').trim()
         if (isForbiddenProjectKey(name)) {
-            return Promise.resolve({ success: false, error: `Invalid project name: '${name}'` })
+            return Promise.resolve(registryFail(`Invalid project name: '${name}'`, 'VALIDATION_ERROR', 'validation', true))
         }
         let configPath: string
         let config: Record<string, unknown>
@@ -314,14 +326,14 @@ export function createDeleteProjectFn(configOpts?: RegistryOpsConfig): (...args:
             config = loaded.config
             registry = loaded.registry
         } catch (err) {
-            return Promise.resolve({ success: false, error: registryError(err) })
+            return Promise.resolve(registryFail(registryError(err), 'CONFIGURATION_ERROR', 'configuration', false))
         }
 
         const existingKey = Object.hasOwn(registry, name)
             ? name
             : findCanonicalRegistryKey(name, toGuardRegistry(registry))
         if (existingKey === undefined || !isRecord(registry[existingKey])) {
-            return Promise.resolve({ success: false, error: `🛠️ AUTONOMOUS HEALING: Project not found: '${name}'` })
+            return Promise.resolve(registryFail(`🛠️ AUTONOMOUS HEALING: Project not found: '${name}'`, 'RESOURCE_NOT_FOUND', 'resource', true))
         }
 
         const nextRegistry = Object.fromEntries(
@@ -332,7 +344,7 @@ export function createDeleteProjectFn(configOpts?: RegistryOpsConfig): (...args:
             saveRegistryConfig(configPath, config)
             configOpts?.onRegistryUpdate?.(nextRegistry)
         } catch (err) {
-            return Promise.resolve({ success: false, error: registryError(err) })
+            return Promise.resolve(registryFail(registryError(err), 'CONFIGURATION_ERROR', 'configuration', false))
         }
 
         return Promise.resolve({ success: true, message: `Project '${existingKey}' deleted.` })
@@ -369,19 +381,11 @@ export function createListProjectsFn(
             mcpLogger.warning('codemode', 'Registry read failed', {
                 error: registryError(err),
             })
-            return Promise.resolve({
-                success: false,
-                error: registryError(err),
-                code: 'REGISTRY_UNAVAILABLE',
-            })
+            return Promise.resolve(registryFail(registryError(err), 'REGISTRY_UNAVAILABLE', 'configuration', false))
         }
         const startup = parseProjectRegistry()
         if (startup !== undefined && startup.length > 0) return Promise.resolve(startup)
-        return Promise.resolve({
-            success: false,
-            error: 'Project registry is unavailable',
-            code: 'REGISTRY_UNAVAILABLE',
-        })
+        return Promise.resolve(registryFail('Project registry is unavailable', 'REGISTRY_UNAVAILABLE', 'configuration', false))
     }
 }
 

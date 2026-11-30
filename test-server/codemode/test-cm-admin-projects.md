@@ -29,11 +29,12 @@ Test project CRUD operations via Code Mode.
 ### Project CRUD
 
 ```javascript
-// Test code:
+// Test code (if ALLOWED_IO_ROOTS excludes /tmp, substitute a throwaway path inside an active ALLOWED_IO_ROOTS root):
 // 1. Register project
 const register = await mj.admin.registerProject({
   name: 'test-codemode-project',
-  absolute_path: '/tmp/test-codemode-project'
+  absolute_path: '/tmp/test-codemode-project',
+  project_number: 99991
 })
 const pNum = register.project?.name
 
@@ -60,7 +61,7 @@ if (pNum) {
 
 return {
   registerSuccess: register.success,
-  hasProjectNumber: !!pNum,
+  hasProjectNumber: register.project?.project_number === 99991,
   getSuccess: getP?.success,
   updateSuccess: updateP?.success,
   listCount: Object.keys(listP.projects ?? {}).length > 0,

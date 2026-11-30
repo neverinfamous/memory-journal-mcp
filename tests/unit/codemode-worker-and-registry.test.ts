@@ -380,7 +380,11 @@ describe('Code Mode Worker Core & Project Registry Ops', () => {
             const mockCreateEntry = vi.fn().mockResolvedValue({ success: true })
             const registerFn = createRegisterProjectFn({ createEntry: mockCreateEntry })
 
-            expect((await registerFn('', tmpDir)).success).toBe(false)
+            const regEmpty = await registerFn('', tmpDir)
+            expect(regEmpty.success).toBe(false)
+            expect(regEmpty.code).toBe('VALIDATION_ERROR')
+            expect(regEmpty.category).toBe('validation')
+            expect(regEmpty.recoverable).toBe(true)
             expect((await registerFn('__proto__', tmpDir)).success).toBe(false)
             expect((await registerFn('alpha', 'relative/path')).success).toBe(false)
 
@@ -388,9 +392,22 @@ describe('Code Mode Worker Core & Project Registry Ops', () => {
             expect(regRes.success).toBe(true)
             expect(mockCreateEntry).toHaveBeenCalled()
 
+            const regCaseConflict = await registerFn('ALPHA', tmpDir, 11)
+            expect(regCaseConflict.success).toBe(false)
+            expect(regCaseConflict.code).toBe('CONFLICT')
+            expect(regCaseConflict.category).toBe('conflict')
+
+            const regNumConflict = await registerFn('beta', tmpDir, 10)
+            expect(regNumConflict.success).toBe(false)
+            expect(regNumConflict.code).toBe('CONFLICT')
+            expect(regNumConflict.category).toBe('conflict')
+
             const updateFn = createUpdateProjectFn()
             expect((await updateFn('', 'beta')).success).toBe(false)
-            expect((await updateFn('nonexistent', 'beta')).success).toBe(false)
+            const updMissing = await updateFn('nonexistent', 'beta')
+            expect(updMissing.success).toBe(false)
+            expect(updMissing.code).toBe('RESOURCE_NOT_FOUND')
+            expect(updMissing.category).toBe('resource')
             expect(
                 (await updateFn('alpha', 'alpha-renamed', 'bad/relative/path')).success
             ).toBe(false)
@@ -415,7 +432,10 @@ describe('Code Mode Worker Core & Project Registry Ops', () => {
 
             const deleteFn = createDeleteProjectFn()
             expect((await deleteFn('')).success).toBe(false)
-            expect((await deleteFn('missing-proj')).success).toBe(false)
+            const delMissing = await deleteFn('missing-proj')
+            expect(delMissing.success).toBe(false)
+            expect(delMissing.code).toBe('RESOURCE_NOT_FOUND')
+            expect(delMissing.category).toBe('resource')
             const delRes = await deleteFn('alpha-renamed')
             expect(delRes.success).toBe(true)
         })

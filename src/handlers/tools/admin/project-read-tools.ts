@@ -23,6 +23,44 @@ export interface RegistryKeyChange {
     projectNumber?: number | null | undefined
 }
 
+export function projectValidationError(
+    error: string,
+    suggestion = 'Check project parameters and try again.'
+): Record<string, unknown> {
+    return {
+        success: false,
+        error,
+        code: 'VALIDATION_ERROR',
+        category: 'validation',
+        suggestion,
+        recoverable: true,
+    }
+}
+
+export function projectNotFoundError(name: string): Record<string, unknown> {
+    return {
+        success: false,
+        error: `🛠️ AUTONOMOUS HEALING: Project not found: '${name}'`,
+        code: 'RESOURCE_NOT_FOUND',
+        category: 'resource',
+        suggestion:
+            'Call list_projects (or mj.admin.listProjects()) to verify the project name or project_number and try again.',
+        recoverable: true,
+    }
+}
+
+export function projectConflictError(error: string): Record<string, unknown> {
+    return {
+        success: false,
+        error,
+        code: 'CONFLICT',
+        category: 'conflict',
+        suggestion:
+            'Use update_project to modify the existing project or choose a unique project name and project_number.',
+        recoverable: true,
+    }
+}
+
 /** Rewrites/clears session defaults that pointed at a renamed/deleted project. */
 export function applyDefaultsChange(
     target: { defaultWorkspaceId?: string | undefined; defaultProjectNumber?: number | undefined },
@@ -207,19 +245,19 @@ function resolveProjectMatch(
     const rawProjNum = (parsed as Record<string, unknown>)['project_number']
     if (rawProjNum !== undefined && typeof rawProjNum !== 'number' && typeof rawProjNum !== 'string') {
         return {
-            error: {
-                success: false,
-                error: `🛠️ AUTONOMOUS HEALING: Invalid project_number: '${JSON.stringify(rawProjNum) ?? typeof rawProjNum}'`,
-            },
+            error: projectValidationError(
+                `🛠️ AUTONOMOUS HEALING: Invalid project_number: '${JSON.stringify(rawProjNum) ?? typeof rawProjNum}'`,
+                'Pass a positive integer for project_number.'
+            ),
         }
     }
     const parsedProjNum = coerceRegistryProjectNumber(rawProjNum)
     if (rawProjNum !== undefined && parsedProjNum === undefined) {
         return {
-            error: {
-                success: false,
-                error: `🛠️ AUTONOMOUS HEALING: Invalid project_number: '${JSON.stringify(rawProjNum) ?? typeof rawProjNum}'`,
-            },
+            error: projectValidationError(
+                `🛠️ AUTONOMOUS HEALING: Invalid project_number: '${JSON.stringify(rawProjNum) ?? typeof rawProjNum}'`,
+                'Pass a positive integer for project_number.'
+            ),
         }
     }
     const nameProjNum = coerceRegistryProjectNumber(parsed.name)
@@ -230,19 +268,19 @@ function resolveProjectMatch(
         projectInfo.id !== parsedProjNum
     ) {
         return {
-            error: {
-                success: false,
-                error: `🛠️ AUTONOMOUS HEALING: Project '${foundName}' uses project_number ${String(projectInfo.project_number ?? projectInfo.id)}, not ${String(parsedProjNum)}.`,
-            },
+            error: projectValidationError(
+                `🛠️ AUTONOMOUS HEALING: Project '${foundName}' uses project_number ${String(projectInfo.project_number ?? projectInfo.id)}, not ${String(parsedProjNum)}.`,
+                'Omit project_number or pass the matching project_number for that project.'
+            ),
         }
     }
     if (!projectInfo && nameProjNum !== undefined) {
         if (nameProjNum !== undefined && parsedProjNum !== undefined && nameProjNum !== parsedProjNum) {
             return {
-                error: {
-                    success: false,
-                    error: `🛠️ AUTONOMOUS HEALING: Conflicting project_number values '${parsed.name}' and ${String(parsedProjNum)}.`,
-                },
+                error: projectValidationError(
+                    `🛠️ AUTONOMOUS HEALING: Conflicting project_number values '${parsed.name}' and ${String(parsedProjNum)}.`,
+                    'Pass a single consistent project name or project_number.'
+                ),
             }
         }
         const matched = lookupProjectByNumber(registry, parsedProjNum ?? nameProjNum)
@@ -252,7 +290,7 @@ function resolveProjectMatch(
         }
     }
     if (!projectInfo) {
-        return { error: { success: false, error: `🛠️ AUTONOMOUS HEALING: Project not found: '${parsed.name}'` } }
+        return { error: projectNotFoundError(parsed.name) }
     }
     return { foundName, projectInfo }
 }
@@ -264,12 +302,15 @@ function executeGetProject(
 ): Record<string, unknown> {
     const parsed = GetProjectSchemaMcp.parse(params)
     if (isForbiddenProjectKey(parsed.name)) {
-        return { success: false, error: `Invalid project name: '${parsed.name}'` }
+        return projectValidationError(
+            `Invalid project name: '${parsed.name}'`,
+            'Provide a non-empty project name other than "*" or reserved keys.'
+        )
     }
     const registry = resolveLiveRegistry(context, deps.loadConfig)
     const match = resolveProjectMatch(parsed, registry, deps.coerceRegistryProjectNumber)
     if (match.error !== undefined || match.projectInfo === undefined || match.foundName === undefined) {
-        return match.error ?? { success: false, error: `🛠️ AUTONOMOUS HEALING: Project not found: '${parsed.name}'` }
+        return match.error ?? projectNotFoundError(parsed.name)
     }
     const resolvedId = match.projectInfo.project_number ?? match.projectInfo.id
     return {

@@ -565,13 +565,50 @@ describe('ConfigManager & Configuration Tools', () => {
             expect(getByNum.success).toBe(true)
             expect(getByNum.project.name).toBe('test-proj')
 
-            // 3. Get nonexistent project
+            // 3. Get nonexistent project (structured RESOURCE_NOT_FOUND payload)
             const getMissing = (await getTool.handler({ name: 'missing' })) as {
                 success: boolean
                 error: string
+                code?: string
+                category?: string
+                recoverable?: boolean
+                suggestion?: string
             }
             expect(getMissing.success).toBe(false)
             expect(getMissing.error).toContain('Project not found')
+            expect(getMissing.code).toBe('RESOURCE_NOT_FOUND')
+            expect(getMissing.category).toBe('resource')
+            expect(getMissing.recoverable).toBe(true)
+            expect(getMissing.suggestion).toBeDefined()
+
+            // 3b. Register validation & conflict structured errors
+            const regBadPath = (await registerTool.handler({
+                name: 'bad-path',
+                absolute_path: 'relative/path',
+            })) as { success: boolean; code?: string; category?: string; recoverable?: boolean }
+            expect(regBadPath.success).toBe(false)
+            expect(regBadPath.code).toBe('VALIDATION_ERROR')
+            expect(regBadPath.category).toBe('validation')
+            expect(regBadPath.recoverable).toBe(true)
+
+            const regCaseConflict = (await registerTool.handler({
+                name: 'TEST-PROJ',
+                absolute_path: '/workspace/test-proj-dup',
+            })) as { success: boolean; code?: string; category?: string; recoverable?: boolean }
+            expect(regCaseConflict.success).toBe(false)
+            expect(regCaseConflict.code).toBe('CONFLICT')
+            expect(regCaseConflict.category).toBe('conflict')
+            expect(regCaseConflict.recoverable).toBe(true)
+
+            const regNumConflict = (await registerTool.handler({
+                name: 'other-proj',
+                absolute_path: '/workspace/other-proj',
+                project_number: 10,
+            })) as { success: boolean; code?: string; category?: string; recoverable?: boolean }
+            expect(regNumConflict.success).toBe(false)
+            expect(regNumConflict.code).toBe('CONFLICT')
+            expect(regNumConflict.category).toBe('conflict')
+            expect(regNumConflict.recoverable).toBe(true)
 
             // 4. List projects
             const listRes = (await listTool.handler({})) as {
@@ -601,9 +638,12 @@ describe('ConfigManager & Configuration Tools', () => {
             const updMissing = (await updateTool.handler({
                 name: 'missing',
                 absolute_path: '/foo',
-            })) as { success: boolean; error: string }
+            })) as { success: boolean; error: string; code?: string; category?: string; recoverable?: boolean }
             expect(updMissing.success).toBe(false)
             expect(updMissing.error).toContain('Project not found')
+            expect(updMissing.code).toBe('RESOURCE_NOT_FOUND')
+            expect(updMissing.category).toBe('resource')
+            expect(updMissing.recoverable).toBe(true)
 
             // 7. Delete project
             const delRes = (await deleteTool.handler({ name: 'renamed-proj' })) as {
@@ -617,9 +657,15 @@ describe('ConfigManager & Configuration Tools', () => {
             const delMissing = (await deleteTool.handler({ name: 'renamed-proj' })) as {
                 success: boolean
                 error: string
+                code?: string
+                category?: string
+                recoverable?: boolean
             }
             expect(delMissing.success).toBe(false)
             expect(delMissing.error).toContain('Project not found')
+            expect(delMissing.code).toBe('RESOURCE_NOT_FOUND')
+            expect(delMissing.category).toBe('resource')
+            expect(delMissing.recoverable).toBe(true)
         })
 
         it('does not overwrite a truncated project registry', async () => {

@@ -10,6 +10,9 @@ import {
 import {
     applyDefaultsChange,
     getProjectReadTools,
+    projectConflictError,
+    projectNotFoundError,
+    projectValidationError,
     readLiveProjectRegistry,
     readRegistryObject,
     syncManagerRegistry,
@@ -102,6 +105,12 @@ function invalidProjectNumber(raw: number | string | undefined): boolean {
     return raw !== undefined && coerceRegistryProjectNumber(raw) === undefined
 }
 
+function invalidProjectPathSuggestion(allowedRoots?: string[]): string {
+    return allowedRoots !== undefined
+        ? 'Provide an absolute local directory path inside ALLOWED_IO_ROOTS (no relative segments, symlinks, or system directories).'
+        : 'Provide an absolute local directory path (no relative segments, symlinks, or system directories).'
+}
+
 function handleRegisterProject(
     params: unknown,
     context: ToolContext,
@@ -110,13 +119,22 @@ function handleRegisterProject(
     const parsed = RegisterProjectSchemaMcp.parse(params)
     const cleanName = parsed.name.trim()
     if (invalidProjectNumber(parsed.project_number)) {
-        return { success: false, error: 'project_number must be a positive integer' }
+        return projectValidationError(
+            'project_number must be a positive integer',
+            'Pass a positive integer for project_number.'
+        )
     }
     if (cleanName === '' || isForbiddenProjectKey(cleanName)) {
-        return { success: false, error: `Invalid project name: '${parsed.name}'` }
+        return projectValidationError(
+            `Invalid project name: '${parsed.name}'`,
+            'Provide a non-empty project name other than "*" or reserved keys.'
+        )
     }
     if (!isValidProjectPath(parsed.absolute_path, allowedRoots)) {
-        return { success: false, error: `Invalid or unsafe project path: '${parsed.absolute_path}'` }
+        return projectValidationError(
+            `Invalid or unsafe project path: '${parsed.absolute_path}'`,
+            invalidProjectPathSuggestion(allowedRoots)
+        )
     }
 
     const diskConfig = loadConfig(context)
@@ -127,20 +145,18 @@ function handleRegisterProject(
 
     const keyConflict = findCaseInsensitiveKeyConflict(mergedRegistry, cleanName, cleanName)
     if (keyConflict !== undefined) {
-        return {
-            success: false,
-            error: `Project '${keyConflict}' already exists (conflicts with '${cleanName}').`,
-        }
+        return projectConflictError(
+            `Project '${keyConflict}' already exists (conflicts with '${cleanName}').`
+        )
     }
 
     const coercedNum = coerceRegistryProjectNumber(parsed.project_number)
     if (coercedNum !== undefined) {
         const numConflict = findProjectNumberConflict(mergedRegistry, coercedNum, [cleanName])
         if (numConflict !== undefined) {
-            return {
-                success: false,
-                error: `Project number ${String(coercedNum)} is already assigned to project '${numConflict}'.`,
-            }
+            return projectConflictError(
+                `Project number ${String(coercedNum)} is already assigned to project '${numConflict}'.`
+            )
         }
     }
 
@@ -176,51 +192,34 @@ function handleRegisterProject(
     }
 }
 
-function validateUpdateProjectInputs(
+function validateUpdateRenameTarget(
     parsed: ReturnType<typeof UpdateProjectSchemaMcp.parse>,
     mergedRegistry: RegistryMap,
-    allowedRoots?: string[]
-): { error?: Record<string, unknown>; targetName?: string; resolvedName?: string; coercedUpdateNum?: number } {
-    if (invalidProjectNumber(parsed.project_number)) {
-        return { error: { success: false, error: 'project_number must be a positive integer' } }
-    }
-    if (
-        isForbiddenProjectKey(parsed.name) ||
-        (parsed.new_name !== undefined && isForbiddenProjectKey(parsed.new_name))
-    ) {
-        return { error: { success: false, error: 'Invalid project name.' } }
-    }
-    if (parsed.absolute_path !== undefined && !isValidProjectPath(parsed.absolute_path, allowedRoots)) {
-        return {
-            error: { success: false, error: `Invalid or unsafe project path: '${parsed.absolute_path}'` },
-        }
-    }
-    const resolvedName = Object.hasOwn(mergedRegistry, parsed.name)
-        ? parsed.name
-        : findCanonicalRegistryKey(parsed.name, mergedRegistry)
-    if (resolvedName === undefined || !mergedRegistry[resolvedName]) {
-        return { error: { success: false, error: `🛠️ AUTONOMOUS HEALING: Project not found: '${parsed.name}'` } }
-    }
+    resolvedName: string
+): { error?: Record<string, unknown>; targetName?: string; coercedUpdateNum?: number } {
     const targetName = parsed.new_name !== undefined ? parsed.new_name.trim() : resolvedName
     if (isForbiddenProjectKey(targetName)) {
-        return { error: { success: false, error: 'Invalid target project name.' } }
+        return {
+            error: projectValidationError(
+                'Invalid target project name.',
+                'Provide a non-empty project name other than "*" or reserved keys.'
+            ),
+        }
     }
     if (targetName !== resolvedName) {
         if (Object.hasOwn(mergedRegistry, targetName)) {
             return {
-                error: {
-                    success: false,
-                    error: `Project '${targetName}' already exists; refusing to overwrite it.`,
-                },
+                error: projectConflictError(
+                    `Project '${targetName}' already exists; refusing to overwrite it.`
+                ),
             }
         }
         const renameConflict = findCaseInsensitiveKeyConflict(mergedRegistry, targetName, resolvedName)
         if (renameConflict !== undefined) {
             return {
-                error: {
-                    success: false,
-                    error: `Project '${renameConflict}' already exists (conflicts with '${targetName}'); refusing to overwrite it.`,
-                },
+                error: projectConflictError(
+                    `Project '${renameConflict}' already exists (conflicts with '${targetName}'); refusing to overwrite it.`
+                ),
             }
         }
     }
@@ -232,16 +231,60 @@ function validateUpdateProjectInputs(
         ])
         if (numConflict !== undefined) {
             return {
-                error: {
-                    success: false,
-                    error: `Project number ${String(coercedUpdateNum)} is already assigned to project '${numConflict}'.`,
-                },
+                error: projectConflictError(
+                    `Project number ${String(coercedUpdateNum)} is already assigned to project '${numConflict}'.`
+                ),
             }
         }
     }
-    return coercedUpdateNum !== undefined
-        ? { targetName, resolvedName, coercedUpdateNum }
-        : { targetName, resolvedName }
+    return coercedUpdateNum !== undefined ? { targetName, coercedUpdateNum } : { targetName }
+}
+
+function validateUpdateProjectInputs(
+    parsed: ReturnType<typeof UpdateProjectSchemaMcp.parse>,
+    mergedRegistry: RegistryMap,
+    allowedRoots?: string[]
+): { error?: Record<string, unknown>; targetName?: string; resolvedName?: string; coercedUpdateNum?: number } {
+    if (invalidProjectNumber(parsed.project_number)) {
+        return {
+            error: projectValidationError(
+                'project_number must be a positive integer',
+                'Pass a positive integer for project_number.'
+            ),
+        }
+    }
+    if (
+        isForbiddenProjectKey(parsed.name) ||
+        (parsed.new_name !== undefined && isForbiddenProjectKey(parsed.new_name))
+    ) {
+        return {
+            error: projectValidationError(
+                'Invalid project name.',
+                'Provide a non-empty project name other than "*" or reserved keys.'
+            ),
+        }
+    }
+    if (parsed.absolute_path !== undefined && !isValidProjectPath(parsed.absolute_path, allowedRoots)) {
+        return {
+            error: projectValidationError(
+                `Invalid or unsafe project path: '${parsed.absolute_path}'`,
+                invalidProjectPathSuggestion(allowedRoots)
+            ),
+        }
+    }
+    const resolvedName = Object.hasOwn(mergedRegistry, parsed.name)
+        ? parsed.name
+        : findCanonicalRegistryKey(parsed.name, mergedRegistry)
+    if (resolvedName === undefined || !mergedRegistry[resolvedName]) {
+        return { error: projectNotFoundError(parsed.name) }
+    }
+    const targetRes = validateUpdateRenameTarget(parsed, mergedRegistry, resolvedName)
+    if (targetRes.error !== undefined || targetRes.targetName === undefined) {
+        return targetRes.error !== undefined ? { error: targetRes.error } : { error: projectValidationError('Invalid update project input') }
+    }
+    return targetRes.coercedUpdateNum !== undefined
+        ? { targetName: targetRes.targetName, resolvedName, coercedUpdateNum: targetRes.coercedUpdateNum }
+        : { targetName: targetRes.targetName, resolvedName }
 }
 
 function handleUpdateProject(
@@ -262,7 +305,7 @@ function handleUpdateProject(
         validation.targetName === undefined ||
         validation.resolvedName === undefined
     ) {
-        return validation.error ?? { success: false, error: 'Invalid update project input' }
+        return validation.error ?? projectValidationError('Invalid update project input')
     }
 
     const { targetName, resolvedName, coercedUpdateNum } = validation
@@ -303,7 +346,10 @@ function handleUpdateProject(
 function handleDeleteProject(params: unknown, context: ToolContext): Record<string, unknown> {
     const parsed = DeleteProjectSchemaMcp.parse(params)
     if (isForbiddenProjectKey(parsed.name)) {
-        return { success: false, error: `Invalid project name: '${parsed.name}'` }
+        return projectValidationError(
+            `Invalid project name: '${parsed.name}'`,
+            'Provide a non-empty project name other than "*" or reserved keys.'
+        )
     }
     const diskConfig = loadConfig(context)
     const diskRegistry: RegistryMap = readRegistryObject(diskConfig['projectRegistry']) ?? {}
@@ -315,7 +361,7 @@ function handleDeleteProject(params: unknown, context: ToolContext): Record<stri
         ? parsed.name
         : findCanonicalRegistryKey(parsed.name, mergedRegistry)
     if (resolvedName === undefined || !mergedRegistry[resolvedName]) {
-        return { success: false, error: `🛠️ AUTONOMOUS HEALING: Project not found: '${parsed.name}'` }
+        return projectNotFoundError(parsed.name)
     }
 
     const previousProjNum = mergedRegistry[resolvedName]?.project_number
