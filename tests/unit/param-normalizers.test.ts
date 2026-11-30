@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { applyArgInterceptions, isRecord } from '../../src/codemode/param-normalizer.js'
 import { convertKeysToSnakeCase, normalizeParams } from '../../src/codemode/api/param-normalizer.js'
+import { SearchEntriesSchema } from '../../src/handlers/tools/search/schemas.js'
 
 describe('src/codemode/param-normalizer.ts (applyArgInterceptions)', () => {
     it('normalizes raw strings and positional args', () => {
@@ -262,11 +263,43 @@ describe('src/codemode/param-normalizer.ts (applyArgInterceptions)', () => {
         if ('args' in searchOk) {
             const arg = searchOk.args[0] as Record<string, unknown>
             expect(arg['query']).toBe('term')
+            expect(arg['q']).toBeUndefined()
             expect(arg['start_date']).toBe('2026-01-01')
             expect(arg['end_date']).toBeDefined()
             expect(arg['limit']).toBe(10)
             expect(arg['fuzzy_match']).toBe(true)
             expect(arg['auto_correct']).toBe(true)
+            expect(
+                SearchEntriesSchema.safeParse(convertKeysToSnakeCase(arg, 'searchEntries')).success
+            ).toBe(true)
+        }
+
+        for (const aliasKey of ['q', 'search', 'text', 'pattern', 'Query'] as const) {
+            const res = applyArgInterceptions('search_entries', [
+                { workspace_id: 'test-ws', [aliasKey]: 'Alias' },
+            ])
+            expect('args' in res).toBe(true)
+            if ('args' in res) {
+                const arg = res.args[0] as Record<string, unknown>
+                expect(arg['query']).toBe('Alias')
+                expect(arg[aliasKey]).toBeUndefined()
+                expect(
+                    SearchEntriesSchema.safeParse(convertKeysToSnakeCase(arg, 'searchEntries'))
+                        .success
+                ).toBe(true)
+            }
+        }
+
+        const conflictSearch = applyArgInterceptions('search_entries', [
+            { workspace_id: 'test-ws', query: 'alpha', q: 'beta' },
+        ])
+        expect('args' in conflictSearch).toBe(true)
+        if ('args' in conflictSearch) {
+            const arg = conflictSearch.args[0] as Record<string, unknown>
+            expect(arg['q']).toBe('beta')
+            expect(
+                SearchEntriesSchema.safeParse(convertKeysToSnakeCase(arg, 'searchEntries')).success
+            ).toBe(false)
         }
 
         expect(

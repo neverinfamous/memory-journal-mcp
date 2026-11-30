@@ -149,6 +149,7 @@ const FILE_GREP_SEARCH_METHODS = new Set([
 const NON_QUERY_SEARCH_METHODS = new Set([
     'search_by_date_range', 'searchByDateRange', 'team_search_by_date_range', 'teamSearchByDateRange', 'search_audit_log', 'searchAuditLog',
 ])
+const SEARCH_QUERY_ALIAS_KEYS = ['Query', 'pattern', 'text', 'search', 'q'] as const
 
 export function normalizeSearchGrepAliases(methodName: string, obj: Record<string, unknown>): void {
     const isSearchOrGrepOrFind =
@@ -158,8 +159,16 @@ export function normalizeSearchGrepAliases(methodName: string, obj: Record<strin
     if (!isSearchOrGrepOrFind) return
 
     if (obj['query'] === undefined && !NON_QUERY_SEARCH_METHODS.has(methodName)) {
-        const q = obj['Query'] ?? obj['pattern'] ?? obj['text'] ?? obj['search'] ?? obj['q']
-        if (typeof q === 'string') obj['query'] = q
+        for (const key of SEARCH_QUERY_ALIAS_KEYS) {
+            const candidate = obj[key]
+            if (typeof candidate === 'string') {
+                obj['query'] = candidate
+                // [INVARIANT] Delete the promoted alias so strict Zod schemas (e.g. SearchEntriesSchema)
+                // do not reject the residual key as unrecognized.
+                Reflect.deleteProperty(obj, key)
+                break
+            }
+        }
     }
 
     if (!FILE_GREP_SEARCH_METHODS.has(methodName)) return
