@@ -12,9 +12,16 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { JournalApi, toolNameToMethodName, createJournalApi } from '../../src/codemode/api/index.js'
+import { z } from 'zod'
+import {
+    JournalApi,
+    toolNameToMethodName,
+    createJournalApi,
+    createGroupApi,
+} from '../../src/codemode/api/index.js'
 import { buildApiProxy } from '../../src/codemode/worker-api-proxy.js'
 import { getAllowedMethodMetadata } from '../../src/codemode/worker-rpc-handler.js'
+import { ValidationError } from '../../src/types/errors.js'
 import type { ToolDefinition } from '../../src/types/index.js'
 
 // =============================================================================
@@ -447,5 +454,50 @@ describe('Worker buildApiProxy help() group parity', () => {
         const unknownRes = await unknownFn()
         expect(unknownRes['error']).not.toContain('gitApi')
         expect(unknownRes['error']).not.toContain('Agent')
+    })
+})
+
+describe('createGroupApi structured error propagation', () => {
+    it('formats MemoryJournalMcpError and ZodError with category and recoverable fields', async () => {
+        const kanbanTool = createMockTool('get_kanban_board', 'github')
+        const zodTool = createMockTool('get_github_issue', 'github', () => {
+            z.object({ issue_number: z.number() }).parse({})
+            return { success: true }
+        })
+        const genericErrTool = createMockTool('get_github_pr', 'github', () => {
+            throw new TypeError('unexpected failure')
+        })
+
+        const groupFromDispatcher = createGroupApi('github', [kanbanTool], async () => {
+            throw new ValidationError("workspace 'memory-journal-mcp' uses project_number 5, not 99999.")
+        })
+        const dispatchFn = groupFromDispatcher['getKanbanBoard']
+        expect(typeof dispatchFn).toBe('function')
+        const validationRes = (await dispatchFn!({ project_number: 99999 })) as Record<string, unknown>
+        expect(validationRes).toMatchObject({
+            success: false,
+            code: 'VALIDATION_ERROR',
+            category: 'validation',
+            recoverable: false,
+        })
+        expect(String(validationRes['error'])).toContain('uses project_number 5, not 99999')
+        expect(typeof validationRes['suggestion']).toBe('string')
+
+        const directGroup = createGroupApi('github', [zodTool, genericErrTool])
+        const zodRes = (await directGroup['getGithubIssue']!({})) as Record<string, unknown>
+        expect(zodRes).toMatchObject({
+            success: false,
+            code: 'VALIDATION_ERROR',
+            category: 'validation',
+            recoverable: false,
+        })
+
+        const typeErrRes = (await directGroup['getGithubPr']!({})) as Record<string, unknown>
+        expect(typeErrRes).toMatchObject({
+            success: false,
+            code: 'TypeError',
+            category: 'internal',
+            recoverable: false,
+        })
     })
 })

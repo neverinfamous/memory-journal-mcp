@@ -5,7 +5,10 @@
  * and help() for discoverability.
  */
 
+import { ZodError } from 'zod'
 import type { ToolDefinition } from '../../types/index.js'
+import { MemoryJournalMcpError } from '../../types/errors.js'
+import { formatHandlerError } from '../../utils/error-helpers.js'
 import {
     METHOD_ALIASES,
     GROUP_EXAMPLES,
@@ -100,6 +103,13 @@ function invokeGroupToolMethod(
                 : normalizedParams
             return await Promise.resolve(tool.handler(cleanDirectParams))
         } catch (error) {
+            if (
+                error instanceof MemoryJournalMcpError ||
+                error instanceof ZodError ||
+                (typeof AggregateError !== 'undefined' && error instanceof AggregateError)
+            ) {
+                return formatHandlerError(error)
+            }
             return {
                 success: false,
                 error: sanitizeErrorForLogging(
@@ -111,6 +121,8 @@ function invokeGroupToolMethod(
                         : error instanceof Error
                           ? error.name
                           : undefined,
+                category: 'internal',
+                recoverable: false,
             }
         }
     }
