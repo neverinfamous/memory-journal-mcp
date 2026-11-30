@@ -552,6 +552,20 @@ for (const file of codemodeFiles) {
       '| Invalid type | `return await mj.admin.updateEntry({ entry_id: 1, entry_type: "invalid" });` | `{ success: true, entry: { entryType: "other", ... } }` (auto-healed under default `agentHealing` without overwriting existing tags; `VALIDATION_ERROR` listing valid types when `--no-agent-healing` is set) |'
     );
   }
+  if (file === 'test-cm-crud-advanced-part-1a.md') {
+    fixedContent = fixedContent.replace(
+      /const created = await mj\.core\.createEntry\(\{ workspace_id: "test-ws",\s+content: 'CM3 personal toggle test' \}\)/,
+      'const created = await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: \'CM3 personal toggle test\' })'
+    );
+    fixedContent = fixedContent.replace(
+      /\| issueUrl auto-populated \| `const ctx = await mj\.github\.getGithubContext\(\{\}\); const r = await mj\.core\.createEntry\(\{ workspace_id: "test-ws", content: "CM3 issue link", issue_number: 1 \}\); return \{ success: r\.success, issueUrl: r\.entry\?\.issueUrl \};` \| `success: true`, `issueUrl` contains github URL or is auto-populated \|/,
+      '| issueUrl auto-populated | `const ctx = await mj.github.getGithubContext({ repo: "memory-journal-mcp" }); const r = await mj.core.createEntry({ workspace_id: "memory-journal-mcp", project_number: 5, content: "CM3 issue link", issue_number: 1 }); return { success: r.success, issueUrl: r.entry?.issueUrl };` | `success: true`, `issueUrl` contains github URL or is auto-populated (uses registered repo `memory-journal-mcp` / `project_number: 5`, since unregistered `test-ws` deliberately blocks CWD GitHub URL auto-population) |'
+    );
+    fixedContent = fixedContent.replace(
+      /const created = await mj\.core\.createEntry\(\{ workspace_id: "test-ws",\s+content: 'CM3 history test v1' \}\)/,
+      'const created = await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: \'CM3 history test v1\' })'
+    );
+  }
 
   // Fix Codemode admin projects hallucinated properties and returns
   fixedContent = fixedContent.replace(/repo_name:\s*'test-codemode-project',\s*metadata:\s*\{\s*framework:\s*'react'\s*\}/g, "name: 'test-codemode-project',\n  absolute_path: '/tmp/test-codemode-project'");

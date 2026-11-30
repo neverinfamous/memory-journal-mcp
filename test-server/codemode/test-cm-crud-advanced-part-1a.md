@@ -30,7 +30,7 @@ Test core CRUD operations through the Code Mode mj.* API bridge (Advanced cases)
 
 ```javascript
 // Test code:
-const created = await mj.core.createEntry({ workspace_id: "test-ws",  content: 'CM3 personal toggle test' })
+const created = await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: 'CM3 personal toggle test' })
 const id = created.entry.id
 
 // Toggle to non-personal
@@ -60,13 +60,13 @@ return {
 
 | Test                    | Code                                                                                                                                                                                                                                       | Expected Result                                                      |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
-| issueUrl auto-populated | `const ctx = await mj.github.getGithubContext({}); const r = await mj.core.createEntry({ workspace_id: "test-ws", content: "CM3 issue link", issue_number: 1 }); return { success: r.success, issueUrl: r.entry?.issueUrl };` | `success: true`, `issueUrl` contains github URL or is auto-populated |
+| issueUrl auto-populated | `const ctx = await mj.github.getGithubContext({ repo: "memory-journal-mcp" }); const r = await mj.core.createEntry({ workspace_id: "memory-journal-mcp", project_number: 5, content: "CM3 issue link", issue_number: 1 }); return { success: r.success, issueUrl: r.entry?.issueUrl };` | `success: true`, `issueUrl` contains github URL or is auto-populated (uses registered repo `memory-journal-mcp` / `project_number: 5`, since unregistered `test-ws` deliberately blocks CWD GitHub URL auto-population) |
 
 ### 20.13 Get Entry History
 
 ```javascript
 // Test code:
-const created = await mj.core.createEntry({ workspace_id: "test-ws",  content: 'CM3 history test v1' })
+const created = await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: 'CM3 history test v1' })
 const id = created.entry.id
 
 await mj.admin.updateEntry({ entry_id: id, content: 'CM3 history test v2' })
