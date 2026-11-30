@@ -4,7 +4,7 @@ metadata:
   version: "2.1.0"
   tags: "agent-skill"
 description: >-
-  Guidelines and Code Mode contracts for Memory Journal MCP (memory-journal-mcp): multi-repo briefing/agent-context, graph-first hybrid recall, 7-dimension entries, relationships, and structured session summaries. Use when calling mj_execute_code, memory:// resources, or entry CLI workflows. Do NOT use for generic SQLite queries or unrelated repo tasks.
+  Guidelines and Code Mode contracts for Memory Journal MCP (memory-journal-mcp): multi-repo briefing/agent-context, graph-first hybrid recall, 7-dimension entries, relationships, and structured session summaries. Use when calling mj_execute_code, memory:// resources, or commit/entry CLI workflows. Do NOT use for generic SQLite queries or plain git workflows without memory-journal.
 ---
 # Memory Journal MCP Guidelines (`v9.1.0+`)
 
@@ -80,6 +80,7 @@ Every manual journal entry (`mj.core.createEntry`) **MUST** populate:
 
 ## 4. Commit Narratives, CLI & Session Summary Guardrails
 
+- **Bundled Commit CLI (`memory-journal-mcp commit`):** Stage explicit paths (`--add <path>`, never `--add .`), enforce scratch/sensitive/conflict guards, emit `History-*` trailers, and optionally create linked journal entries (`--journal`) via `memory-journal-mcp commit --msg "type(scope): subject" --impact <0.0-1.0> --confidence <0.0-1.0> --validation <passed|none|failed> --add <path> [--no-history | --history "<why>" | --history-file <path>] [--journal --session-id <id>]`. See [references/commit-workflow.md](references/commit-workflow.md) for the full `commit` / `quickcommit` workflow, flag reference, and scoring guide.
 - **CLI Attribution (`entry create`):** `memory-journal-mcp entry create` resolves project context from explicit `-p`/`--project`/`--workspace-id` or `--metadata` first, then a registered `process.cwd()` path match in `projectRegistry` (supports `--significance <type>`, `--related-to`, `anchors` frontmatter/metadata or `--auto-context` extraction, `--auto-link` / `auto_link: true` heuristic linking, `--no-auto-link`, and `--dry-run-links`). Content and tag keywords do not select the project.
 - **Commit Narratives:** Any entry tagged `"commit-narrative"` **MUST** include `auto_context` with a non-empty `commits` array (`{ commits: ["<sha>"] }`).
 - **Session Summaries:**

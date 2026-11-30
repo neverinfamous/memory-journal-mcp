@@ -151,7 +151,7 @@ export function resolveJournalTarget(
     result.projectNumber = explicitProjectNumber;
   }
 
-  const entries = readNormalizedMemoryJournalRegistry(configPath);
+  const entries = readNormalizedMemoryJournalRegistry(configPath, cwd);
   if (entries === undefined) {
     return result;
   }

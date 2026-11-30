@@ -5,8 +5,74 @@ import { VALID_CATEGORIES } from './commit-journal.js';
 import { redactSensitiveText } from './commit-security.js';
 
 export const VALIDATION_STATES = ['passed', 'none', 'failed'] as const;
+export const CANONICAL_SIGNIFICANCE_TYPES = [
+  'milestone',
+  'breakthrough',
+  'decision',
+  'architecture',
+  'lesson_learned',
+  'blocker_resolved',
+  'release',
+  'security',
+] as const;
+const CANONICAL_SIGNIFICANCE_SET: ReadonlySet<string> = new Set(CANONICAL_SIGNIFICANCE_TYPES);
+const SIGNIFICANCE_ALIAS_MAP: Readonly<Record<string, (typeof CANONICAL_SIGNIFICANCE_TYPES)[number]>> = {
+  important: 'milestone',
+  major: 'breakthrough',
+  critical: 'security',
+  learning: 'lesson_learned',
+  key_decision: 'decision',
+  resolved: 'blocker_resolved',
+  architectural: 'architecture',
+};
 export const CANONICAL_POSITIVE_INT_RE = /^[1-9]\d*$/;
 const CANONICAL_DECIMAL_RE = /^-?(?:\d+(?:\.\d+)?|\.\d+)$/;
+
+export function resolveJournalSignificance(
+  raw: string
+): { valid: boolean; canonical?: (typeof CANONICAL_SIGNIFICANCE_TYPES)[number]; aliased?: boolean } {
+  const trimmed = raw.trim();
+  const lower = trimmed.toLowerCase();
+  if (CANONICAL_SIGNIFICANCE_SET.has(lower)) {
+    const matched = CANONICAL_SIGNIFICANCE_TYPES.find((t) => t === lower);
+    if (matched !== undefined) {
+      return { valid: true, canonical: matched, aliased: trimmed !== matched };
+    }
+  }
+  if (Object.hasOwn(SIGNIFICANCE_ALIAS_MAP, lower)) {
+    const mapped = SIGNIFICANCE_ALIAS_MAP[lower];
+    if (mapped !== undefined) {
+      return { valid: true, canonical: mapped, aliased: true };
+    }
+  }
+  return { valid: false };
+}
+
+export function resolveCommitInvocationLabel(argv1: string | undefined = process.argv[1]): string {
+  if (argv1 === undefined || argv1.trim().length === 0) return 'commit';
+  const normalized = argv1.replace(/\\/g, '/').toLowerCase();
+  if (
+    normalized.endsWith('/dist/cli.js') ||
+    normalized.endsWith('/src/cli/index.ts') ||
+    normalized.endsWith('/dist/cli/index.js') ||
+    /(?:^|\/)memory-journal-mcp(?:\.(?:cmd|exe|ps1|js))?$/.test(normalized)
+  ) {
+    return 'memory-journal-mcp commit';
+  }
+  if (
+    normalized.endsWith('/scripts/commit.ts') &&
+    !normalized.includes('/.agents/scripts/commit.ts')
+  ) {
+    return 'pnpm exec tsx scripts/commit.ts';
+  }
+  if (
+    normalized.endsWith('/dist/vendor/commit/commit.js') ||
+    normalized.endsWith('/src/vendor/commit/commit.ts')
+  ) {
+    return 'pnpm exec tsx scripts/commit.ts';
+  }
+  return 'bun commit.ts';
+}
 
 export function normalizeLineEndings(text: string): string {
   return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
@@ -68,37 +134,42 @@ export function getErrorMessage(error: unknown): string {
   return redactSensitiveText(String(error));
 }
 
-export function showHelpAndExit(): never {
-  console.log(`Usage: bun commit.ts [commit message] [options]
+export function formatHelpText(argv1: string | undefined = process.argv[1]): string {
+  const invocation = resolveCommitInvocationLabel(argv1);
+  return `Usage: ${invocation} [commit message] [options]
 
 Options:
   --msg, -m <string>     Conventional commit message (alias: --message; or provide as first positional argument)
   --history <string>     History narrative. Prefix with 'Category: ' to explicitly set category.
   --history-file <path>  Path to a file containing the history narrative (prevents shell escaping issues).
   --no-history           Skip history entry for trivial changes.
-  --impact <number>      Impact score (0.0 to 1.0).
+  --impact <number>      Impact score (0.0 to 1.0). [REQUIRED]
   --trust <number>       Trust score (0.0 to 1.0) (deprecated, prefer --confidence).
-  --confidence <number>  Confidence score (0.0 to 1.0).
-  --validation <string>  Validation status ('passed', 'none', 'failed').
-  --significance <string> Significance type (e.g. 'milestone', 'security', 'breakthrough').
+  --confidence <number>  Confidence score (0.0 to 1.0). [REQUIRED]
+  --validation <string>  Validation status ('passed', 'none', 'failed'). [REQUIRED]
+  --significance <string> Significance type (${CANONICAL_SIGNIFICANCE_TYPES.map((t) => `'${t}'`).join(' | ')}).
   --category <string>    Explicit category override (e.g. 'Added', 'Fixed').
   --add <path>           Explicitly stage these files before committing. Can be used multiple times (or provide as additional positional arguments).
   --cwd <path>           Explicit working directory for the git command.
   --journal              Automatically create a memory journal entry for this commit (auto-populates file anchors).
   --journal-project <id> Specify the project ID for the journal entry (auto-resolved from projectRegistry if omitted).
   --session-id <id>      Conversation/session ID to attach to the automated journal entry.
-  --tags <tag>           Add tag(s) to the automated journal entry (alias: --tag; repeatable or comma-separated).
-  --relate <id[:type]>   Link commit journal entry to an existing entry (e.g. '14653:evolves_from'; repeatable/comma-separated; aliases resolves/depends_on/relates_to supported).
+  --tags <tag>           Add tag(s) to the automated journal entry (alias: --tag; repeatable or comma-separated; max 100 chars/tag).
+  --relate <id[:type]>   Link commit journal entry to an existing entry (e.g. '14653:evolves_from'; repeatable/comma-separated; aliases resolves/depends_on/relates_to/related_to/builds_on supported).
   --no-auto-link         Disable frontmatter auto_link: true heuristic linking in the automated journal entry.
   --dry-run-links        Forward --dry-run-links to memory-journal-mcp entry create (preview suggested_links without persisting).
   --help                 Show this help message.
   
 🤖 AI AGENT INSTRUCTIONS:
-- MULTI-LINE HISTORY: ALWAYS write history to your conversation scratch dir (e.g. \`<scratch_dir>/hist.txt\`) and use \`--history-file <path>\` instead of \`--history\` to prevent shell escaping failures.
+- MULTI-LINE HISTORY: ALWAYS write history to a temporary file outside the repo (e.g. \`<scratch_dir>/hist.txt\`) and use \`--history-file <path>\` instead of \`--history\` to prevent shell escaping failures.
 - MESSAGE FORMAT: The commit message (\`--msg\` or first positional argument) MUST strictly follow conventional commits: \`type(scope): subject\`.
 - REQUIRED FLAGS: You MUST provide \`--impact\`, \`--confidence\`, and \`--validation\`.
 - STAGING: Stage ONLY explicit modified files using \`--add <path>\` (or additional positional arguments) to keep commits atomic; avoid wildcard \`--add .\`.
-- EXAMPLE: bun commit.ts "fix(cli): resolve option errors" --history-file "<scratch_dir>/hist.txt" --impact 0.6 --confidence 1.0 --validation passed --add "src/index.ts"`);
+- EXAMPLE: ${invocation} "fix(cli): resolve option errors" --history-file "<scratch_dir>/hist.txt" --impact 0.6 --confidence 1.0 --validation passed --add "src/index.ts"`;
+}
+
+export function showHelpAndExit(): never {
+  console.log(formatHelpText());
   process.exit(0);
 }
 

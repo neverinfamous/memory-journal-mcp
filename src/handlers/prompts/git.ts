@@ -1,7 +1,7 @@
 /**
  * Memory Journal MCP Server - Git History Prompts
  *
- * Prompts: commit (git-history-commit)
+ * Prompts: commit, quickcommit
  */
 
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
@@ -11,42 +11,43 @@ import type { InternalPromptDef } from './index.js'
 
 const VALID_COMMIT_VALIDATIONS = new Set(['lint', 'none', 'full'])
 
-const COMMIT_INVOCATION_BODY = `Stage your changes and commit. If your environment provides \`commit.ts\` (available via proxy interceptors or at \`scripts/commit.ts\`), use it as the primary commit method. Otherwise, fall back to standard \`git commit\` with conventional commit format.
+const COMMIT_INVOCATION_BODY = `Stage your changes and commit. Use the bundled \`memory-journal-mcp commit\` CLI as the primary commit method (or a repository-local wrapper such as \`pnpm exec tsx scripts/commit.ts\` if present). Otherwise, fall back to standard \`git commit\` with Conventional Commits format.
 
 > [!WARNING]
-> **DO NOT USE \`git add .\` OR \`git commit -a\`**. You MUST only stage the specific files you modified (e.g., \`git add src/foo.ts\`) to avoid committing in-progress work from other agents or humans. Only use \`git add .\` if the user explicitly asks you to commit everything.
+> **DO NOT USE \`git add .\`, \`git commit -a\`, OR \`--add .\`**. Stage ONLY the specific files you modified (e.g., \`--add src/foo.ts\`) to avoid committing in-progress work from other agents or humans. Only stage all files if the user explicitly asks you to commit everything.
 
 > [!WARNING]
-> **Scratch File Guard:** \`commit.ts\` will **abort** if files matching \`scratch/\`, \`scratch.ts\`, or \`scratch.js\` are staged. Ensure temporary files are written to the isolated scratch directory (\`<appDataDir>\\\\brain\\\\<conversation-id>\\\\scratch\\\\\`) and never staged for commit.
+> **Scratch & Sensitive File Guards:** \`memory-journal-mcp commit\` **aborts before staging** if targets or staged files match scratch paths (\`scratch/\`, \`.agents/scratch/\`, \`*scratch.[cm]?[jt]s\`), sensitive files (\`.env*\` excluding templates, \`secrets.env\`, \`*.pem\`, \`*.key\`, \`*.p12\`, \`*.pfx\`, \`id_ed25519\`/\`id_rsa\`, \`*issues.jsonl\`, \`.agents/cache/\`), or unmerged conflict states. Write temporary files (including \`--history-file\` payloads) to a temporary directory outside the repository.
 
-> **🛠️ AUTONOMOUS HEALING - PowerShell Operators:** If you are executing commands natively in Windows PowerShell, you MUST use semicolons (\`;\`) to chain commands. DO NOT use Unix shell operators like \`&&\` or \`||\`, as they will throw a ParserError.
+> **PowerShell Note:** When running commands in Windows PowerShell 5.1, separate sequential commands with semicolons (\`;\`) rather than \`&&\` or \`||\`.
 
-**\`commit.ts\` CLI Reference:**
-\`\`\`
-pnpm exec tsx scripts/commit.ts --msg "type(scope): subject" --impact <0.1-1.0> --confidence <0.1-1.0> --validation <passed|none|failed> --add <path> [--add <path2>]
+**\`memory-journal-mcp commit\` CLI Reference:**
+\`\`\`bash
+memory-journal-mcp commit --msg "type(scope): subject" --impact <0.0-1.0> --confidence <0.0-1.0> --validation <passed|none|failed> --add <path> [--add <path2>] [--no-history | --history "<summary>" | --history-file <path>] [--journal]
 \`\`\`
 
 Key flags:
-- \`--msg\` / \`-m\`: Conventional commit subject (\`type(scope): message\`). Also accepted as the first positional argument.
-- \`--impact\`: Blast radius score (0.0–1.0). Defaults to 0.5 if omitted.
-- \`--confidence\`: Testing rigor score (0.0–1.0). Defaults to 1.0 if omitted. **Note:** \`--trust\` is deprecated; use \`--confidence\`.
-- \`--validation\`: Validation state (\`passed\`, \`none\`, \`failed\`). Auto-heals common aliases (\`pass\`→\`passed\`, \`fail\`→\`failed\`, \`skip\`→\`none\`).
-- \`--add\`: File paths to stage (repeatable, or pass as additional positional arguments after the message).
-- \`--journal\`: Create an automated memory journal entry for this commit (project and workspace context are auto-resolved from active directory).
-- \`--journal-project <id>\`: Optionally override the project ID for the journal entry (auto-enables \`--journal\`).
-- \`--history-file <path>\`: Path to a text file containing the history narrative (avoids shell escaping issues with multi-line text). Write to your scratch directory first.
+- \`--msg\` / \`-m\` / \`--message\` **(Required)**: Conventional commit subject (\`type(scope): subject\`). Also accepted as the first positional argument.
+- \`--impact <0.0-1.0>\` **(Required)**: Blast radius score. Must be provided explicitly (no default).
+- \`--confidence <0.0-1.0>\` **(Required)**: Verification rigor score. Must be provided explicitly (no default; \`--trust\` is deprecated).
+- \`--validation <passed|none|failed>\` **(Required)**: Validation outcome (\`passed\`, \`none\`, or \`failed\`; aliases \`pass\`→\`passed\`, \`fail\`→\`failed\`, \`skip\`→\`none\`). Distinct from this prompt's \`validation\` parameter (\`lint\` / \`none\` / \`full\`).
+- \`--add <path>\`: Explicit file path to stage (repeatable, or pass as additional positional arguments after the subject).
+- \`--history "<text>"\` / \`--history-file <path>\` / \`--no-history\`: Narrative for the \`History-Entry\` trailer and journal body. For multi-line text, write to a temp file outside the repo and pass \`--history-file\`; pass \`--no-history\` on trivial changes to avoid missing-history warnings.
+- \`--journal\`: Create an automated \`commit-narrative\` journal entry with committed file \`anchors\` and \`auto_link: true\` (\`workspace_id\` and \`project_number\` auto-resolve from config/CWD).
+- \`--journal-project <id>\`: Optionally assert/override the numeric project ID for the journal entry (auto-enables \`--journal\` and rejects cross-workspace conflicts).
+- \`--session-id <id>\`, \`--tags <tag>\`, \`--relate <id[:type]>\`, \`--significance <type>\`, \`--category <cat>\`, \`--cwd <path>\`, \`--no-auto-link\`, \`--dry-run-links\`: Optional journal attribution, linking, and working-directory controls.
 
-**Scoring Guide (CRITICAL: Do NOT just rubber-stamp 1.0!):**
-- \`impact\`: 0.1 (trivial docs/chores) | 0.5 (standard features/fixes) | 0.9+ (core architecture)
-- \`confidence\`: 
-  - 0.3-0.5: Unverified, experimental, or complex changes without tests.
-  - 0.6-0.8: Standard changes, logic looks sound but full E2E validation was skipped (e.g., validation=none or lint).
-  - 0.9-1.0: Rigorously tested, proven (validation=full), or completely trivial (like a typo fix).
-- \`validation\`: 'passed', 'none', or 'failed'`
+**Scoring Guide (CRITICAL: Do NOT rubber-stamp 1.0!):**
+- \`--impact\`: \`0.1-0.2\` (trivial docs/chores) | \`0.3-0.5\` (standard fixes/features) | \`0.6-0.8\` (cross-module features) | \`0.9-1.0\` (core architecture/breaking/security)
+- \`--confidence\`:
+  - \`0.3-0.5\`: Unverified, experimental, or complex changes without tests (\`--validation none\`).
+  - \`0.6-0.8\`: Standard changes where lint/typecheck passed (prompt \`validation=lint\`, \`--validation passed\`) but full tests/E2E were skipped.
+  - \`0.9-1.0\`: Rigorously verified with full checks/tests (prompt \`validation=full\`, \`--validation passed\`) or trivial edits (e.g., typo fixes).
+- \`--validation\`: \`passed\` (gates ran and passed), \`none\` (gates intentionally skipped, e.g. \`quickcommit\` or prompt \`validation=none\`), or \`failed\` (gates failed).`
 
 const JOURNAL_ENTRY_BODY = `For substantive changes (impact > 0.4), ensure a journal entry is created:
-- **Primary:** Pass \`--journal\` to \`commit.ts\` to automate journal creation as part of the commit (workspace context is auto-resolved).
-- **Fallback:** If your environment does not have \`commit.ts\`, manually create the entry via Code Mode (\`mj.core.createEntry\`) or the journal MCP's \`create-entry\` prompt.`
+- **Primary:** Pass \`--journal\` (and \`--session-id <id>\` / \`--relate <id>:<type>\` when applicable) to \`memory-journal-mcp commit\` to automate journal creation, file \`anchors\`, and heuristic linking.
+- **Fallback:** Without the commit wrapper, create the entry via Code Mode (\`mj.core.createEntry\`), \`create_entry\`, \`memory-journal-mcp entry create\`, or the \`create-entry\` prompt with explicit \`workspace_id\`, \`project_number\`, \`session_id\`, \`tags: ["commit-narrative", ...]\`, heuristic scores (\`impact_score\`, \`trust_score\`, \`validation_status\`), and \`auto_context: { commits: ["<sha>"] }\`.`
 
 function buildCommitPromptDefinition(): InternalPromptDef {
     return {
@@ -115,7 +116,7 @@ function buildQuickCommitPromptDefinition(): InternalPromptDef {
         handler: (_args: Record<string, string> | undefined, _db: IDatabaseAdapter) => {
             const promptText = `# Quick Commit Workflow
 
-For non-application file changes (configuration, documentation, Markdown, text files, or changes already verified externally). Skips lint/typecheck. Use the \`commit\` prompt for application source code.
+For non-application file changes (configuration, documentation, Markdown, text files, or changes already verified externally). Skips lint/typecheck — pass \`--validation none\` (and \`--no-history\` for trivial edits unless recording a substantive narrative). Use the \`commit\` prompt for application source code.
 
 ## 1. Commit Invocation
 ${COMMIT_INVOCATION_BODY}

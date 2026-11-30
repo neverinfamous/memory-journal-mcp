@@ -5,12 +5,14 @@ import { match } from 'ts-pattern';
 import { VALID_CATEGORIES, TYPE_TO_CATEGORY, capitalizeCategory, isValidCategory } from './commit-journal.js';
 import {
   CANONICAL_POSITIVE_INT_RE,
+  CANONICAL_SIGNIFICANCE_TYPES,
   VALIDATION_STATES,
   fatalError,
   getErrorMessage,
   normalizeLineEndings,
   parseCanonicalPositiveInt,
   parseStrictScoreNumber,
+  resolveJournalSignificance,
   showHelpAndExit,
   formatZodValidationIssue,
 } from './commit-cli-help.js';
@@ -27,6 +29,8 @@ const RELATION_TYPE_ALIASES: Record<string, (typeof CANONICAL_RELATION_TYPES)[nu
   resolves: 'resolved',
   depends_on: 'blocked_by',
   relates_to: 'references',
+  related_to: 'references',
+  builds_on: 'evolves_from',
 };
 
 export const CONVENTIONAL_COMMIT_REGEX = /^([a-zA-Z0-9_-]+)(?:\(([^)]+)\))?(!)?:\s+(\S.*)$/;
@@ -294,7 +298,7 @@ export const cliSchema = z.object({
     }
     return normalized;
   }, z.array(
-    z.string().min(1).max(128).refine(
+    z.string().min(1).max(100).refine(
       (s) => !SINGLE_LINE_BREAK_RE.test(s) && !hasDisallowedControlChars(s),
       { message: 'Tags must not contain newlines or control characters.' }
     )
@@ -308,10 +312,29 @@ export const cliSchema = z.object({
   ),
   'no-auto-link': z.boolean().default(false),
   'dry-run-links': z.boolean().default(false),
-}).strict().transform((data) => {
+}).strict().superRefine((data, ctx) => {
+  const effectiveJournal = data.journal || data['journal-project'] !== undefined;
+  if (effectiveJournal && data.significance !== undefined) {
+    const resolved = resolveJournalSignificance(data.significance);
+    if (!resolved.valid) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['significance'],
+        message: `Invalid --significance '${data.significance}' for --journal. Expected one of: ${CANONICAL_SIGNIFICANCE_TYPES.join(', ')}.`,
+      });
+    }
+  }
+}).transform((data) => {
   if (data['journal-project'] !== undefined && !data.journal) {
     console.warn("⚠️ AUTONOMOUS HEALING: --journal-project provided without --journal flag. Automatically enabling --journal.");
     data.journal = true;
+  }
+  if (data.journal && data.significance !== undefined) {
+    const resolved = resolveJournalSignificance(data.significance);
+    if (resolved.valid && resolved.canonical !== undefined && resolved.aliased === true) {
+      console.warn(`⚠️ AUTONOMOUS HEALING: Normalized --significance '${data.significance}' to '${resolved.canonical}'.`);
+      data.significance = resolved.canonical;
+    }
   }
   return data;
 });

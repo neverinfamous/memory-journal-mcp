@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 import { assertSafeCliPath, redactSensitiveText } from './commit-security.js';
 
@@ -83,10 +84,39 @@ function normalizeRegistryEntryPaths(
     : { normalizedPath };
 }
 
-export function getDefaultConfigPath(): string {
+const YAML_CONFIG_EXT_RE = /\.ya?ml$/i;
+
+function getGlobalDefaultConfigCandidates(): string[] {
+  const home = os.homedir();
+  return [
+    path.join(home, '.gemini', 'config', 'memory-journal.config.json'),
+    path.join(home, '.gemini', 'config', 'memory-journal.config.yaml'),
+    path.join(home, '.memory-journal', 'config.json'),
+  ];
+}
+
+function getLocalConfigCandidates(cwd: string): string[] {
+  const resolvedCwd = path.resolve(cwd);
+  return [
+    path.join(resolvedCwd, 'memory-journal.config.yaml'),
+    path.join(resolvedCwd, 'memory-journal.config.yml'),
+    path.join(resolvedCwd, 'memory-journal.config.json'),
+  ];
+}
+
+export function getDefaultConfigPath(cwd?: string): string {
   const envConfig = process.env['MEMORY_JOURNAL_CONFIG'];
   if (envConfig !== undefined && envConfig.trim().length > 0) {
     return path.resolve(envConfig.trim());
+  }
+  const candidates = [
+    ...(cwd !== undefined && cwd.trim().length > 0 ? getLocalConfigCandidates(cwd) : []),
+    ...getGlobalDefaultConfigCandidates(),
+  ];
+  for (const candidate of candidates) {
+    if (fs.lstatSync(candidate, { throwIfNoEntry: false }) !== undefined) {
+      return candidate;
+    }
   }
   return path.join(os.homedir(), '.gemini', 'config', 'memory-journal.config.json');
 }
@@ -119,13 +149,81 @@ function sanitizeProjectRegistry(raw: unknown, configPath: string): ProjectRegis
 }
 
 const MAX_CONFIG_FILE_BYTES = 5 * 1024 * 1024;
+let cachedEnvRegistryRaw: string | undefined;
+let cachedEnvRegistryEntry: CachedConfigEntry | undefined;
 
-function readCachedConfigEntry(configPath?: string): CachedConfigEntry | undefined {
+function buildNormalizedEntries(
+  projectRegistry: ProjectRegistry | undefined,
+  baseDir: string
+): readonly NormalizedRegistryEntry[] | undefined {
+  if (projectRegistry === undefined) return undefined;
+  return Object.entries(projectRegistry).map(([workspaceId, entry]) => {
+    const paths = normalizeRegistryEntryPaths(entry.path, baseDir);
+    return {
+      workspaceId,
+      normalizedPath: paths.normalizedPath,
+      ...(paths.canonicalNormalizedPath !== undefined
+        ? { canonicalNormalizedPath: paths.canonicalNormalizedPath }
+        : {}),
+      ...(entry.project_number !== undefined ? { projectNumber: entry.project_number } : {}),
+    };
+  });
+}
+
+function readEnvProjectRegistryEntry(cwd?: string): CachedConfigEntry | undefined {
+  const rawEnv = process.env['PROJECT_REGISTRY'];
+  if (rawEnv === undefined || rawEnv.trim().length === 0) {
+    cachedEnvRegistryRaw = undefined;
+    cachedEnvRegistryEntry = undefined;
+    return undefined;
+  }
+  if (rawEnv.length > MAX_CONFIG_FILE_BYTES) {
+    console.warn('⚠️ Ignoring PROJECT_REGISTRY env var: exceeds 5 MiB limit.');
+    return undefined;
+  }
+  const cacheKey = `${cwd !== undefined ? path.resolve(cwd) : process.cwd()}\0${rawEnv}`;
+  if (cachedEnvRegistryRaw === cacheKey && cachedEnvRegistryEntry !== undefined) {
+    return cachedEnvRegistryEntry;
+  }
+  try {
+    const parsedJson: unknown = JSON.parse(rawEnv);
+    const projectRegistry = sanitizeProjectRegistry(parsedJson, 'PROJECT_REGISTRY');
+    const baseDir = cwd !== undefined && cwd.trim().length > 0 ? path.resolve(cwd) : process.cwd();
+    const entry: CachedConfigEntry = {
+      mtimeMs: 0,
+      size: rawEnv.length,
+      projectRegistry,
+      normalizedEntries: buildNormalizedEntries(projectRegistry, baseDir),
+    };
+    cachedEnvRegistryRaw = cacheKey;
+    cachedEnvRegistryEntry = entry;
+    return entry;
+  } catch (err: unknown) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    console.warn(`⚠️ Failed to parse PROJECT_REGISTRY env var: ${redactSensitiveText(rawMsg)}`);
+    return undefined;
+  }
+}
+
+function parseConfigText(cleanContent: string, effectiveConfigPath: string): unknown {
+  if (YAML_CONFIG_EXT_RE.test(effectiveConfigPath)) {
+    return parseYaml(cleanContent, { maxAliasCount: 25 });
+  }
+  return JSON.parse(cleanContent);
+}
+
+function readCachedConfigEntry(configPath?: string, cwd?: string): CachedConfigEntry | undefined {
   const trimmedConfigPath = configPath?.trim();
-  const effectiveConfigPath =
-    trimmedConfigPath !== undefined && trimmedConfigPath.length > 0
-      ? path.resolve(trimmedConfigPath)
-      : getDefaultConfigPath();
+  const hasExplicitConfigPath = trimmedConfigPath !== undefined && trimmedConfigPath.length > 0;
+  if (!hasExplicitConfigPath) {
+    const envEntry = readEnvProjectRegistryEntry(cwd);
+    if (envEntry?.projectRegistry !== undefined) {
+      return envEntry;
+    }
+  }
+  const effectiveConfigPath = hasExplicitConfigPath
+    ? path.resolve(trimmedConfigPath)
+    : getDefaultConfigPath(cwd);
 
   try {
     assertSafeCliPath(effectiveConfigPath, 'config');
@@ -155,27 +253,14 @@ function readCachedConfigEntry(configPath?: string): CachedConfigEntry | undefin
   try {
     const rawContent = fs.readFileSync(effectiveConfigPath, 'utf-8');
     const cleanContent = rawContent.charCodeAt(0) === 0xfeff ? rawContent.slice(1) : rawContent;
-    const parsedJson: unknown = JSON.parse(cleanContent);
+    const parsedJson: unknown = parseConfigText(cleanContent, effectiveConfigPath);
     const rawRegistry =
       parsedJson !== null && typeof parsedJson === 'object' && !Array.isArray(parsedJson) && 'projectRegistry' in parsedJson
         ? parsedJson.projectRegistry
         : undefined;
     const projectRegistry = sanitizeProjectRegistry(rawRegistry, effectiveConfigPath);
     const configDir = path.dirname(effectiveConfigPath);
-    const normalizedEntries =
-      projectRegistry !== undefined
-        ? Object.entries(projectRegistry).map(([workspaceId, entry]) => {
-            const paths = normalizeRegistryEntryPaths(entry.path, configDir);
-            return {
-              workspaceId,
-              normalizedPath: paths.normalizedPath,
-              ...(paths.canonicalNormalizedPath !== undefined
-                ? { canonicalNormalizedPath: paths.canonicalNormalizedPath }
-                : {}),
-              ...(entry.project_number !== undefined ? { projectNumber: entry.project_number } : {}),
-            };
-          })
-        : undefined;
+    const normalizedEntries = buildNormalizedEntries(projectRegistry, configDir);
     if (configCache.size >= MAX_CONFIG_CACHE_ENTRIES && !configCache.has(effectiveConfigPath)) {
       const oldestKey = configCache.keys().next().value;
       if (oldestKey !== undefined) {
@@ -202,14 +287,16 @@ function readCachedConfigEntry(configPath?: string): CachedConfigEntry | undefin
 
 /**
  * [INTENT]: Memoized config loader keyed by `(effectiveConfigPath, mtimeMs, size)` so a single
- * commit does not repeatedly read, JSON.parse, and Zod-validate `memory-journal.config.json`.
+ * commit does not repeatedly read, parse, and Zod-validate `memory-journal.config.{json,yaml,yml}`.
+ * Deliberately omits `cwd` local config discovery so untrusted repositories cannot hijack CLI binary resolution.
  */
 export function readMemoryJournalRegistry(configPath?: string): ProjectRegistry | undefined {
   return readCachedConfigEntry(configPath)?.projectRegistry;
 }
 
 export function readNormalizedMemoryJournalRegistry(
-  configPath?: string
+  configPath?: string,
+  cwd?: string
 ): readonly NormalizedRegistryEntry[] | undefined {
-  return readCachedConfigEntry(configPath)?.normalizedEntries;
+  return readCachedConfigEntry(configPath, cwd)?.normalizedEntries;
 }

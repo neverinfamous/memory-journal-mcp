@@ -153,18 +153,18 @@
     "commit": {
       "source": ".agents/scripts",
       "files": [
-        "commit.ts",
-        "commit-git-paths.ts",
-        "commit-cli-schema.ts",
         "commit-cli-help.ts",
-        "commit-journal.ts",
+        "commit-cli-schema.ts",
+        "commit-git-paths.ts",
         "commit-journal-bridge.ts",
         "commit-journal-config.ts",
+        "commit-journal.ts",
         "commit-security.ts",
-        "commit-win-cmd.ts"
+        "commit-win-cmd.ts",
+        "commit.ts"
       ],
-      "syncedAt": "2026-11-28T04:12:16.302Z",
-      "syncedFromCommit": "3fbbec472b5dd2721650fe24dd915c0816212a48"
+      "syncedAt": "2026-11-30T05:46:30.938Z",
+      "syncedFromCommit": "c22500de18b643065749d645c5a996a15b3d4640"
     }
   }
 }
