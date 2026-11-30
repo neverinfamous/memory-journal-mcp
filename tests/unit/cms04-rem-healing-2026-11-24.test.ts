@@ -246,6 +246,51 @@ describe('CMS-04 REM Healing (2026-11-24)', () => {
             expect(new Set(mirrored.keys).size).toBe(25)
             expect(mirrored.keys).toHaveLength(25)
         })
+
+        it('preserves FTS5 BM25 rank order when paginating merged personal+team queries so older higher-rank hits are not skipped or duplicated', async () => {
+            const highRankOlder = personalDb.createEntry({
+                content: 'Architecture architecture architecture core blueprint',
+                entryType: 'project_decision',
+                workspaceId: 'repo-alpha',
+                projectNumber: 5,
+                timestamp: '2026-06-10T10:00:00.000Z',
+            })
+            teamDb.createEntry({
+                content: 'Architecture architecture architecture core blueprint',
+                entryType: 'project_decision',
+                workspaceId: 'repo-alpha',
+                projectNumber: 5,
+                timestamp: '2026-06-10T10:00:05.000Z',
+                originPersonalId: highRankOlder.id,
+            })
+            const lowerRankNewer = personalDb.createEntry({
+                content: 'Minor note mentioning architecture once',
+                entryType: 'technical_note',
+                workspaceId: 'repo-alpha',
+                projectNumber: 5,
+                timestamp: '2026-06-11T10:00:00.000Z',
+            })
+
+            const ftsPages = await collectAllPages(
+                'search_entries',
+                {
+                    query: 'architecture',
+                    mode: 'fts',
+                    workspace_id: 'repo-alpha',
+                    project_number: 5,
+                    limit: 1,
+                    include_team: true,
+                },
+                personalDb,
+                teamDb,
+                config
+            )
+            expect(ftsPages.pageCounts).toEqual([1, 1])
+            expect(ftsPages.keys).toEqual([
+                `personal:${String(highRankOlder.id)}`,
+                `personal:${String(lowerRankNewer.id)}`,
+            ])
+        })
     })
 
     describe('2. Create-payload significance_type: null healing', () => {

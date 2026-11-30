@@ -189,6 +189,17 @@ function mergeFtsStoreResults(
     query: string | undefined,
     teamDb?: IDatabaseAdapter
 ): FtsSearchResponse {
+    const isTeamDegraded = 'degraded' in teamResult && teamResult.degraded === true
+    const isPersonalDegraded = 'degraded' in personalResult && personalResult.degraded === true
+    const hasTextQuery = typeof query === 'string' && query.trim().length > 0
+    // [INVARIANT] FTS5 SQL queries sort by `fts.rank` when `sortBy` is `'timestamp'` (default) or `'blended'`.
+    // Preserving SQL rank order across personal+team merge keeps OFFSET cursor pagination aligned.
+    const preserveFtsRankOrder =
+        hasTextQuery &&
+        options.sortBy !== 'importance' &&
+        (!isPersonalDegraded || !isTeamDegraded)
+    const mergeSortBy: 'timestamp' | 'importance' | 'preserve' | undefined =
+        options.sortBy === 'blended' || preserveFtsRankOrder ? 'preserve' : options.sortBy
     const merged = mergeAndDedup(
         personalResult.entries.map((e) => ({ ...e, source: 'personal' as const })),
         teamResult.entries.map((e) => ({
@@ -199,12 +210,9 @@ function mergeFtsStoreResults(
             source: 'team' as const,
         })),
         options.limit,
-        options.sortBy === 'blended' ? 'preserve' : options.sortBy,
+        mergeSortBy,
         teamDb
     )
-    const isTeamDegraded = 'degraded' in teamResult && teamResult.degraded === true
-    const isPersonalDegraded = 'degraded' in personalResult && personalResult.degraded === true
-    const hasTextQuery = typeof query === 'string' && query.trim().length > 0
     const useKeyset =
         !hasTextQuery && options.sortBy !== 'importance' && options.sortBy !== 'blended'
     const compoundNextCursor = computeMergedCompoundCursor({

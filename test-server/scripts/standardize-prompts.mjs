@@ -610,6 +610,28 @@ for (const file of codemodeFiles) {
       '| `projectCount`    | ≥ 1 (entries linked to workspace test-ws / project 999, including team) |'
     );
   }
+  if (file === 'test-cm-search-advanced-part-2a.md') {
+    fixedContent = fixedContent.replace(
+      /const tsRecent = await mj\.core\.getRecentEntries\(\{\s*workspace_id:\s*"test-ws",(?:\s*project_number:\s*999,)?\s*limit:\s*5\s*\}\)/,
+      'const tsRecent = await mj.core.getRecentEntries({ workspace_id: "test-ws", project_number: 999, limit: 5 })'
+    );
+    fixedContent = fixedContent.replace(
+      /(\n  \{\s*workspace_id:\s*"test-ws",|\{\r?\n  workspace_id:\s*"test-ws",)(?!\s*project_number:)/g,
+      '$1\n  project_number: 999,'
+    );
+    fixedContent = fixedContent.replace(
+      /await mj\.admin\.deleteEntry\(\{\s*entry_id:\s*(e[123]\.entry\.id),\s*permanent:\s*true\s*\}\)/g,
+      'await mj.admin.deleteEntry({ entry_id: $1, workspace_id: "test-ws", project_number: 999, permanent: true })'
+    );
+    fixedContent = fixedContent.replace(
+      /searchTimestamp:\s*\{\s*noScores:\s*tsSearch\.entries\?\.every\(\(e\)\s*=>\s*e\.importanceScore\s*===\s*undefined\),?\s*\},/,
+      'searchTimestamp: {\n    hasScores: tsSearch.entries?.every((e) => typeof e.importanceScore === \'number\'),\n  },'
+    );
+    fixedContent = fixedContent.replace(
+      /\| `searchTimestamp\.noScores`\s*\|\s*`true` — no `importanceScore` \(zero overhead\)\s*\|/,
+      '| `searchTimestamp.hasScores`        | `true` — `search_entries` always includes `importanceScore` |'
+    );
+  }
 
   // Fix Codemode admin projects hallucinated properties and returns
   fixedContent = fixedContent.replace(/repo_name:\s*'test-codemode-project',\s*metadata:\s*\{\s*framework:\s*'react'\s*\}/g, "name: 'test-codemode-project',\n  absolute_path: '/tmp/test-codemode-project'");

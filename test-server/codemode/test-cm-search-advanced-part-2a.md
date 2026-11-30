@@ -35,12 +35,14 @@ Test semantic search, analytics, and vector index operations through the Code Mo
 // Setup: create test entries with different importance profiles
 const e1 = await mj.core.createEntry({
   workspace_id: "test-ws",
+  project_number: 999,
   content: 'IMPSORT_TEST_LOW: no significance, no relationships',
   entry_type: 'test_entry',
   tags: ['importance-sort-test'],
 })
 const e2 = await mj.core.createEntry({
   workspace_id: "test-ws",
+  project_number: 999,
   content: 'IMPSORT_TEST_HIGH: milestone with relationships',
   entry_type: 'test_entry',
   tags: ['importance-sort-test'],
@@ -48,6 +50,7 @@ const e2 = await mj.core.createEntry({
 })
 const e3 = await mj.core.createEntry({
   workspace_id: "test-ws",
+  project_number: 999,
   content: 'IMPSORT_TEST_MED: decision with causal link',
   entry_type: 'test_entry',
   tags: ['importance-sort-test'],
@@ -73,6 +76,7 @@ await mj.relationships.linkEntries({
 // T1: search_entries with sort_by: 'importance'
 const impSearch = await mj.search.searchEntries({
   workspace_id: "test-ws",
+  project_number: 999,
   query: 'IMPSORT_TEST',
   sort_by: 'importance',
   mode: 'fts',
@@ -82,6 +86,7 @@ const impSearch = await mj.search.searchEntries({
 // T2: search_entries with default sortBy (timestamp)
 const tsSearch = await mj.search.searchEntries({
   workspace_id: "test-ws",
+  project_number: 999,
   query: 'IMPSORT_TEST',
   limit: 10,
 })
@@ -89,17 +94,19 @@ const tsSearch = await mj.search.searchEntries({
 // T3: get_recent_entries with sort_by: 'importance'
 const impRecent = await mj.core.getRecentEntries({
   workspace_id: "test-ws",
+  project_number: 999,
   limit: 5,
   sort_by: 'importance',
 })
 
 // T4: get_recent_entries with default sortBy (timestamp)
-const tsRecent = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 5 })
+const tsRecent = await mj.core.getRecentEntries({ workspace_id: "test-ws", project_number: 999, limit: 5 })
 
 // T5: search_by_date_range with sort_by: 'importance'
 const today = new Date().toISOString().split('T')[0]
 const impDateRange = await mj.search.searchByDateRange({
   workspace_id: "test-ws",
+  project_number: 999,
   start_date: '2026-01-01',
   end_date: today,
   sort_by: 'importance',
@@ -109,15 +116,16 @@ const impDateRange = await mj.search.searchByDateRange({
 // T6: search_by_date_range with default sortBy (timestamp)
 const tsDateRange = await mj.search.searchByDateRange({
   workspace_id: "test-ws",
+  project_number: 999,
   start_date: '2026-01-01',
   end_date: today,
   limit: 5,
 })
 
 // Cleanup
-await mj.admin.deleteEntry({ entry_id: e1.entry.id, permanent: true })
-await mj.admin.deleteEntry({ entry_id: e2.entry.id, permanent: true })
-await mj.admin.deleteEntry({ entry_id: e3.entry.id, permanent: true })
+await mj.admin.deleteEntry({ entry_id: e1.entry.id, workspace_id: "test-ws", project_number: 999, permanent: true })
+await mj.admin.deleteEntry({ entry_id: e2.entry.id, workspace_id: "test-ws", project_number: 999, permanent: true })
+await mj.admin.deleteEntry({ entry_id: e3.entry.id, workspace_id: "test-ws", project_number: 999, permanent: true })
 
 return {
   searchImportance: {
@@ -128,7 +136,7 @@ return {
     ),
   },
   searchTimestamp: {
-    noScores: tsSearch.entries?.every((e) => e.importanceScore === undefined),
+    hasScores: tsSearch.entries?.every((e) => typeof e.importanceScore === 'number'),
   },
   recentImportance: {
     hasScores: impRecent.entries?.every((e) => typeof e.importanceScore === 'number'),
@@ -155,7 +163,7 @@ return {
 | ---------------------------------- | --------------------------------------------- |
 | `searchImportance.hasScores`       | `true` — every entry has `importanceScore`    |
 | `searchImportance.orderCorrect`    | `true` — descending importance order          |
-| `searchTimestamp.noScores`         | `true` — no `importanceScore` (zero overhead) |
+| `searchTimestamp.hasScores`        | `true` — `search_entries` always includes `importanceScore` |
 | `recentImportance.hasScores`       | `true` — every entry has `importanceScore`    |
 | `recentImportance.orderCorrect`    | `true` — descending importance order          |
 | `recentTimestamp.noScores`         | `true` — no `importanceScore` (zero overhead) |
