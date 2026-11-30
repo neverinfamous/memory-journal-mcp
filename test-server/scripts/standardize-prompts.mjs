@@ -720,6 +720,24 @@ for (const file of codemodeFiles) {
       "- `team_export_entries(workspace_id: \"test-ws\")` exports JSON and markdown with filters\n- `team_export_markdown`, `team_import_markdown`, and `team_import_external` complete markdown round-trips within `ALLOWED_IO_ROOTS` for caller-owned workspaces\n- `team_backup` creates named and auto-named backups"
     );
   }
+  if (file === 'test-cm-team-aliases.md') {
+    fixedContent = fixedContent.replace(
+      /let duplicateCaught = false;\r?\ntry \{\r?\n  const dup = await mj\.team\.teamAddAuthorAlias\(\{\r?\n    alias: 'cm_alias',\r?\n    canonical_author: 'cm_canon'\r?\n  \}\)\r?\n  const __ = dup\.alias\r?\n\} catch \(error\) \{\r?\n  duplicateCaught = true;\r?\n\}/,
+      "let duplicateCaught = false;\nconst dup = await mj.team.teamAddAuthorAlias({\n  alias: 'cm_alias',\n  canonical_author: 'cm_canon'\n})\nif (dup.success === false && dup.error) {\n  duplicateCaught = true;\n}"
+    );
+    fixedContent = fixedContent.replace(
+      /let notFoundCaught = false;\r?\ntry \{\r?\n  const nf = await mj\.team\.teamRemoveAuthorAlias\(\{\r?\n    alias: 'cm_alias'\r?\n  \}\)\r?\n  const __ = nf\.alias\r?\n\} catch \(error\) \{\r?\n  notFoundCaught = true;\r?\n\}/,
+      "let notFoundCaught = false;\nconst nf = await mj.team.teamRemoveAuthorAlias({\n  alias: 'cm_alias'\n})\nif (nf.success === false && nf.error) {\n  notFoundCaught = true;\n}"
+    );
+    fixedContent = fixedContent.replace(
+      /- `mj\.team\.teamAddAuthorAlias` rejects duplicate aliases by throwing an error\./,
+      '- `mj.team.teamAddAuthorAlias` rejects duplicate aliases with a structured error (`success: false`).'
+    );
+    fixedContent = fixedContent.replace(
+      /- `mj\.team\.teamRemoveAuthorAlias` rejects nonexistent aliases by throwing an error\./,
+      '- `mj.team.teamRemoveAuthorAlias` rejects nonexistent aliases with a structured error (`success: false`).'
+    );
+  }
 
 
   // Inject boilerplate from prompt-template.md for codemode files

@@ -36,13 +36,11 @@ const added = await mj.team.teamAddAuthorAlias({
 })
 
 let duplicateCaught = false;
-try {
-  const dup = await mj.team.teamAddAuthorAlias({
-    alias: 'cm_alias',
-    canonical_author: 'cm_canon'
-  })
-  const __ = dup.alias
-} catch (error) {
+const dup = await mj.team.teamAddAuthorAlias({
+  alias: 'cm_alias',
+  canonical_author: 'cm_canon'
+})
+if (dup.success === false && dup.error) {
   duplicateCaught = true;
 }
 
@@ -65,12 +63,10 @@ const removed = await mj.team.teamRemoveAuthorAlias({
 })
 
 let notFoundCaught = false;
-try {
-  const nf = await mj.team.teamRemoveAuthorAlias({
-    alias: 'cm_alias'
-  })
-  const __ = nf.alias
-} catch (error) {
+const nf = await mj.team.teamRemoveAuthorAlias({
+  alias: 'cm_alias'
+})
+if (nf.success === false && nf.error) {
   notFoundCaught = true;
 }
 
@@ -106,10 +102,10 @@ return {
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
 - `mj.team.teamAddAuthorAlias` successfully adds an alias.
-- `mj.team.teamAddAuthorAlias` rejects duplicate aliases by throwing an error.
+- `mj.team.teamAddAuthorAlias` rejects duplicate aliases with a structured error (`success: false`).
 - `mj.team.teamResolveAuthor` resolves a known alias.
 - `mj.team.teamResolveAuthor` passes through an unknown author.
 - `mj.team.teamListAuthorAliases` includes the newly added alias in the output array.
 - `mj.team.teamConsolidateAuthors` successfully updates old entries.
 - `mj.team.teamRemoveAuthorAlias` permanently deletes the alias from the database.
-- `mj.team.teamRemoveAuthorAlias` rejects nonexistent aliases by throwing an error.
+- `mj.team.teamRemoveAuthorAlias` rejects nonexistent aliases with a structured error (`success: false`).
