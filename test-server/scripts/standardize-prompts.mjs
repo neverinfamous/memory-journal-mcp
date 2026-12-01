@@ -535,6 +535,10 @@ for (const file of standardFiles) {
       ].join('\n')
     );
     fixedContent = fixedContent.replace(
+      /\| \*\*admin\*\*  \| `update_entry`\s*\| `entry_id: 999999, content: "x"`\s*\| `success:false`, `code:"RESOURCE_NOT_FOUND"`, `recoverable:true`\s*\|/,
+      '| **admin**  | `update_entry`                         | `workspace_id: "test-ws", entry_id: 999999, content: "x"` | `success:false`, `code:"RESOURCE_NOT_FOUND"`, `recoverable:true`                   |'
+    );
+    fixedContent = fixedContent.replace(
       /\| \*\*admin\*\*  \| `batch_update_entries`\s*\| `updates: \[\{ entry_id: 999999, content: "x" \}\]`\s*\| `success:false`, `code:"AGGREGATE_ERROR"`, `aggregatedErrors` array returned\s*\|/,
       '| **admin**  | `batch_update_entries`                       | `workspace_id: "test-ws", project_number: 999, updates: [{ entry_id: 999999, content: "x" }]` | `success:false`, `code:"AGGREGATE_ERROR"`, `aggregated_errors` array returned |'
     );
