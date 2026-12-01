@@ -80,15 +80,15 @@ Control which tools and tool groups are exposed using `MEMORY_JOURNAL_MCP_TOOL_F
 - **Environment variable**: `MEMORY_JOURNAL_MCP_TOOL_FILTER` (`TOOL_FILTER` is not read)
 - **`memory-journal.config.{yaml,yml,json}` key**: `"toolFilter"`
 
-| Filter               | Use Case                 |
-| -------------------- | ------------------------ |
-| `full`               | All tools (default)      |
-| `starter`            | Core + search + codemode |
-| `essential`          | Minimal footprint        |
-| `codemode`           | Code Mode sandbox only (`mj_execute_code`, `update_configuration`) |
-| `readonly`           | Exposes `core`, `search`, `analytics`, `relationships`, `io`, `git`, `codemode`, dropping non-`readOnlyHint` tools (`update_configuration` and `mj_execute_code` stay registered). |
-| `-github`            | Exclude a group          |
-| `-github,-analytics` | Exclude multiple groups  |
+| Filter | Use Case |
+| --- | --- |
+| `full` | All tools (default) |
+| `starter` | Core + search + codemode |
+| `essential` | Minimal footprint |
+| `codemode` | Code Mode sandbox only (`mj_execute_code`, `update_configuration`) |
+| `readonly` | Exposes `core`, `search`, `analytics`, `relationships`, `io`, `git`, `codemode`, dropping non-`readOnlyHint` tools (`update_configuration` and `mj_execute_code` stay registered). |
+| `-github` | Exclude a group |
+| `-github,-analytics` | Exclude multiple groups |
 
 **Filter Syntax:** `shortcut` or `group` or `tool_name` (whitelist mode) · `-group` (disable group) · `-tool` (disable tool) · `+tool` (re-enable after group disable)
 
@@ -102,19 +102,19 @@ Control which tools and tool groups are exposed using `MEMORY_JOURNAL_MCP_TOOL_F
 
 ### 🛠️ **MCP Tools**
 
-| Group           | Description                                                                                                                                                                                       |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `codemode`      | Code Mode (sandboxed code execution) 🌟 **Recommended**                                                                                                                                           |
-| `core`          | Entry creation/read/history, tags, resource & briefing helpers, anchor staleness, test                                                                                                            |
-| `search`        | Text search, date range, semantic, vector stats, deleted entries, cross-team                                                                                                                      |
-| `analytics`     | Statistics, cross-project insights                                                                                                                                                                |
-| `relationships` | Link entries, visualize graphs (`include_content: false` default, `source: "team"`)                                                                                                             |
-| `io`            | JSON/Markdown export, Markdown directory import/export, and external import (Notion, Obsidian, Logseq)                                                                                            |
-| `admin`         | Update configuration, project registry, update, delete, restore, rebuild/add to vector index, merge tags, audit log, auto-prune, optimize_database, bulk ops                                                  |
-| `github`        | Issues, PRs, context, Kanban, **Milestones**, **Insights**, **issue lifecycle**, **Copilot Reviews**                                                                                              |
-| `git`           | Commit history, search, release info, patterns, staleness checks                                                                                                                                  |
-| `backup`        | Backup, list, restore, cleanup                                                                                                                                                                    |
-| `team`          | CRUD, search, stats, relationships, IO, backup, vector search, cross-project insights, matrix, RBAC members, author aliases (requires `TEAM_DB_PATH`) |
+| Group | Description |
+| --- | --- |
+| `codemode` | Code Mode (sandboxed code execution) 🌟 **Recommended** |
+| `core` | Entry creation/read/history, tags, resource & briefing helpers, anchor staleness, test |
+| `search` | Text search, date range, semantic, vector stats, deleted entries, cross-team |
+| `analytics` | Statistics, cross-project insights |
+| `relationships` | Link entries, visualize graphs (`include_content: false` default, `source: "team"`) |
+| `io` | JSON/Markdown export, Markdown directory import/export, and external import (Notion, Obsidian, Logseq) |
+| `admin` | Update configuration, project registry, update, delete, restore, rebuild/add to vector index, merge tags, audit log, auto-prune, optimize_database, bulk ops |
+| `github` | Issues, PRs, context, Kanban, **Milestones**, **Insights**, **issue lifecycle**, **Copilot Reviews** |
+| `git` | Commit history, search, release info, patterns, staleness checks |
+| `backup` | Backup, list, restore, cleanup |
+| `team` | CRUD, search, stats, relationships, IO, backup, vector search, cross-project insights, matrix, RBAC members, author aliases (requires `TEAM_DB_PATH`) |
 
 **[Complete tools reference →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Tools)**
 
