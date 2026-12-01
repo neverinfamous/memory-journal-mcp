@@ -134,4 +134,65 @@ describe('Team Alias Tools', () => {
             expect(result.success).toBe(true)
         })
     })
+
+    describe('author boundary validation & round-trip consistency', () => {
+        it('rejects >100-char aliases and control characters to prevent sanitizeAuthor round-trip truncation', async () => {
+            const addTool = getTool('team_add_author_alias')
+            const removeTool = getTool('team_remove_author_alias')
+            const listTool = getTool('team_list_author_aliases')
+            const resolveTool = getTool('team_resolve_author')
+            const consolidateTool = getTool('team_consolidate_authors')
+
+            const over100 = 'a'.repeat(101)
+            const withControl = 'alice\nbob'
+            const withSeparator = 'alice\u2028bob'
+
+            const invalidPayloads: Array<[ReturnType<typeof getTool>, Record<string, unknown>]> = [
+                [addTool, { alias: over100, canonical_author: 'canon' }],
+                [addTool, { alias: 'valid', canonical_author: over100 }],
+                [addTool, { alias: withControl, canonical_author: 'canon' }],
+                [addTool, { alias: 'valid', canonical_author: withSeparator }],
+                [removeTool, { alias: over100 }],
+                [removeTool, { alias: withControl }],
+                [listTool, { canonical_author: over100 }],
+                [listTool, { canonical_author: withControl }],
+                [resolveTool, { author: over100 }],
+                [resolveTool, { author: withControl }],
+                [consolidateTool, { canonical_author: over100 }],
+                [consolidateTool, { canonical_author: withControl }],
+            ]
+
+            for (const [tool, payload] of invalidPayloads) {
+                const res = (await tool.handler(payload)) as {
+                    success: boolean
+                    code?: string
+                }
+                expect(res.success).toBe(false)
+                expect(res.code).toBe('VALIDATION_ERROR')
+            }
+            expect(mockContext.teamDb!.addAuthorAlias).not.toHaveBeenCalled()
+            expect(mockContext.teamDb!.removeAuthorAlias).not.toHaveBeenCalled()
+        })
+
+        it('permits exactly 100-char author identifiers without truncation', async () => {
+            const exactly100 = 'a'.repeat(100)
+            const canon100 = 'c'.repeat(100)
+            mockContext.teamDb!.addAuthorAlias = vi.fn().mockReturnValue({
+                id: 1,
+                alias: exactly100,
+                canonicalAuthor: canon100,
+                createdAt: '2026-12-01',
+                createdBy: 'test_admin',
+            })
+            const tool = getTool('team_add_author_alias')
+            const res = (await tool.handler({
+                alias: exactly100,
+                canonical_author: canon100,
+            })) as { success: boolean; alias?: { alias: string; canonicalAuthor: string } }
+
+            expect(res.success).toBe(true)
+            expect(res.alias?.alias).toBe(exactly100)
+            expect(res.alias?.canonicalAuthor).toBe(canon100)
+        })
+    })
 })

@@ -67,6 +67,21 @@ const createAliasPreprocessor =
         return modified ? obj : val
     }
 
+const MAX_AUTHOR_LENGTH = 100
+const AUTHOR_CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/u
+
+function strictAuthorField(description: string): z.ZodString {
+    return z
+        .string()
+        .trim()
+        .min(1)
+        .max(MAX_AUTHOR_LENGTH)
+        .refine((v) => !AUTHOR_CONTROL_CHAR_RE.test(v), {
+            message: 'Author identifiers must not contain control characters',
+        })
+        .describe(description)
+}
+
 const WORKSPACE_FIELD_DESC =
     'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
 
@@ -74,18 +89,12 @@ export const AddAuthorAliasSchema = z.preprocess(
     createAliasPreprocessor('add'),
     z
         .object({
-            alias: z
-                .string()
-                .trim()
-                .min(1)
-                .max(255)
-                .describe('The raw author name to map (e.g., "Alex" or "GitHub: octocat")'),
-            canonical_author: z
-                .string()
-                .trim()
-                .min(1)
-                .max(255)
-                .describe('The canonical author identity to map the alias to (e.g., "alex-dev")'),
+            alias: strictAuthorField(
+                'The raw author name to map (e.g., "Alex" or "GitHub: octocat"; 1-100 chars, no control characters)'
+            ),
+            canonical_author: strictAuthorField(
+                'The canonical author identity to map the alias to (e.g., "alex-dev"; 1-100 chars, no control characters)'
+            ),
             project_number: StrictProjectNumberSchema,
             workspace_id: z.string().max(255).optional().describe(WORKSPACE_FIELD_DESC),
         })
@@ -97,16 +106,16 @@ export const AddAuthorAliasSchemaMcp = z.preprocess(
     z.object({
         alias: z
             .string()
-            .min(1)
-            .max(255)
             .optional()
-            .describe('The raw author name to map (e.g., "Alex" or "GitHub: octocat")'),
+            .describe(
+                'The raw author name to map (e.g., "Alex" or "GitHub: octocat"; 1-100 chars, no control characters)'
+            ),
         canonical_author: z
             .string()
-            .min(1)
-            .max(255)
             .optional()
-            .describe('The canonical author identity to map the alias to (e.g., "alex-dev")'),
+            .describe(
+                'The canonical author identity to map the alias to (e.g., "alex-dev"; 1-100 chars, no control characters)'
+            ),
         project_number: relaxedNumber().optional().describe('GitHub Project number'),
         workspace_id: z.string().optional().describe(WORKSPACE_FIELD_DESC),
     }).strict()
@@ -132,7 +141,7 @@ export const RemoveAuthorAliasSchema = z.preprocess(
     createAliasPreprocessor('remove'),
     z
         .object({
-            alias: z.string().trim().min(1).max(255).describe('The alias mapping to remove'),
+            alias: strictAuthorField('The alias mapping to remove (1-100 chars, no control characters)'),
             project_number: StrictProjectNumberSchema,
             workspace_id: z.string().max(255).optional().describe(WORKSPACE_FIELD_DESC),
         })
@@ -142,7 +151,10 @@ export const RemoveAuthorAliasSchema = z.preprocess(
 export const RemoveAuthorAliasSchemaMcp = z.preprocess(
     createAliasPreprocessor('remove'),
     z.object({
-        alias: z.string().min(1).max(255).optional().describe('The alias mapping to remove'),
+        alias: z
+            .string()
+            .optional()
+            .describe('The alias mapping to remove (1-100 chars, no control characters)'),
         project_number: relaxedNumber().optional().describe('GitHub Project number'),
         workspace_id: z.string().optional().describe(WORKSPACE_FIELD_DESC),
     }).strict()
@@ -159,13 +171,9 @@ export const ListAuthorAliasesSchema = z.preprocess(
     createAliasPreprocessor('list'),
     z
         .object({
-            canonical_author: z
-                .string()
-                .trim()
-                .min(1)
-                .max(255)
-                .optional()
-                .describe('Optional canonical author to filter aliases by'),
+            canonical_author: strictAuthorField(
+                'Optional canonical author to filter aliases by (1-100 chars, no control characters)'
+            ).optional(),
             project_number: StrictProjectNumberSchema,
             workspace_id: z.string().max(255).optional().describe(WORKSPACE_FIELD_DESC),
         })
@@ -175,7 +183,12 @@ export const ListAuthorAliasesSchema = z.preprocess(
 export const ListAuthorAliasesSchemaMcp = z.preprocess(
     createAliasPreprocessor('list'),
     z.object({
-        canonical_author: z.string().optional().describe('Optional canonical author to filter aliases by'),
+        canonical_author: z
+            .string()
+            .optional()
+            .describe(
+                'Optional canonical author to filter aliases by (1-100 chars, no control characters)'
+            ),
         project_number: relaxedNumber().optional().describe('GitHub Project number'),
         workspace_id: z.string().optional().describe(WORKSPACE_FIELD_DESC),
     }).strict()
@@ -203,12 +216,7 @@ export const ResolveAuthorSchema = z.preprocess(
     createAliasPreprocessor('resolve'),
     z
         .object({
-            author: z
-                .string()
-                .trim()
-                .min(1)
-                .max(255)
-                .describe('The raw author name to resolve'),
+            author: strictAuthorField('The raw author name to resolve (1-100 chars, no control characters)'),
             project_number: StrictProjectNumberSchema,
             workspace_id: z.string().max(255).optional().describe(WORKSPACE_FIELD_DESC),
         })
@@ -218,7 +226,10 @@ export const ResolveAuthorSchema = z.preprocess(
 export const ResolveAuthorSchemaMcp = z.preprocess(
     createAliasPreprocessor('resolve'),
     z.object({
-        author: z.string().min(1).optional().describe('The raw author name to resolve'),
+        author: z
+            .string()
+            .optional()
+            .describe('The raw author name to resolve (1-100 chars, no control characters)'),
         project_number: relaxedNumber().optional().describe('GitHub Project number'),
         workspace_id: z.string().optional().describe(WORKSPACE_FIELD_DESC),
     }).strict()
@@ -238,14 +249,9 @@ export const ConsolidateAuthorsSchema = z.preprocess(
     createAliasPreprocessor('consolidate'),
     z
         .object({
-            canonical_author: z
-                .string()
-                .trim()
-                .min(1)
-                .max(255)
-                .describe(
-                    "The canonical author name. All entries matching any of this author's aliases will be updated to use this canonical name."
-                ),
+            canonical_author: strictAuthorField(
+                "The canonical author name. All entries matching any of this author's aliases will be updated to use this canonical name (1-100 chars, no control characters)."
+            ),
             project_number: StrictProjectNumberSchema,
             workspace_id: z.string().max(255).optional().describe(WORKSPACE_FIELD_DESC),
         })
@@ -257,11 +263,9 @@ export const ConsolidateAuthorsSchemaMcp = z.preprocess(
     z.object({
         canonical_author: z
             .string()
-            .min(1)
-            .max(255)
             .optional()
             .describe(
-                "The canonical author name. All entries matching any of this author's aliases will be updated to use this canonical name."
+                "The canonical author name. All entries matching any of this author's aliases will be updated to use this canonical name (1-100 chars, no control characters)."
             ),
         project_number: relaxedNumber().optional().describe('GitHub Project number'),
         workspace_id: z.string().optional().describe(WORKSPACE_FIELD_DESC),

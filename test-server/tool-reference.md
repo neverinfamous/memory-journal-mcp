@@ -277,7 +277,7 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 | `team_remove_author_alias` | Remove an existing author alias mapping. Admins only.                                                                                                     |
 | `team_list_author_aliases` | List all author aliases and their canonical mappings. Admins only.                                                                                    |
 | `team_resolve_author`      | Resolve a given author name to its canonical identity based on existing aliases. Returns the original name if no alias exists. Admins only.               |
-| `team_consolidate_authors` | Retroactively update existing team entries and relationships to use the canonical author name for a given alias or canonical target. Admins only.         |
+| `team_consolidate_authors` | Retroactively rewrite existing team entries matching an author's aliases to the canonical author name. Admins only.         |
 
 ---
 
