@@ -100,14 +100,16 @@ function normalizeSingleBatchCreateItem(
     const itemIsDefaultWs = itemWs?.toLowerCase() === 'default'
     const topIsDefaultWs = typeof topWs === 'string' && topWs.trim().toLowerCase() === 'default'
     const itemNamesSameOrNoWs =
-        (itemWs === undefined ||
-            itemWs === '' ||
-            (typeof topWs === 'string' && itemWs.toLowerCase() === topWs.trim().toLowerCase())) &&
+        (rawItemWs === undefined ||
+            (itemWs !== undefined &&
+                itemWs !== '' &&
+                typeof topWs === 'string' &&
+                itemWs.toLowerCase() === topWs.trim().toLowerCase())) &&
         (itemRepo === undefined ||
             itemRepo === '' ||
             (typeof topWs === 'string' && itemRepo.toLowerCase() === topWs.trim().toLowerCase()))
     if (
-        (itemWs === undefined || itemWs === '') &&
+        rawItemWs === undefined &&
         (itemRepo === undefined || itemRepo === '') &&
         !itemHasExplicitProj &&
         topWs !== undefined
@@ -118,7 +120,7 @@ function normalizeSingleBatchCreateItem(
         !itemHasExplicitProj &&
         topProj !== undefined &&
         !itemIsDefaultWs &&
-        !(topIsDefaultWs && (itemWs === undefined || itemWs === '')) &&
+        !(topIsDefaultWs && rawItemWs === undefined) &&
         itemNamesSameOrNoWs
     ) {
         item['project_number'] = topProj

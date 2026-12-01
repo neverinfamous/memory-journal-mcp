@@ -99,3 +99,12 @@ export const StrictProjectNumberSchema = z
             })
     )
     .optional()
+
+/** Strict non-empty, non-whitespace workspace identifier validator for handler boundaries. */
+export const StrictWorkspaceIdSchema = z
+    .string()
+    .min(1, 'workspace_id (repository name) is required')
+    .max(255)
+    .refine((v) => v.trim().length > 0, {
+        message: 'workspace_id cannot be empty or whitespace.',
+    })

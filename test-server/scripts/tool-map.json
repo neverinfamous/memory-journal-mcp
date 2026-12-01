@@ -33,7 +33,6 @@
       "test-cm-error-matrix-part-2b.md",
       "test-cm-team-vector-errors-part-2.md",
       "test-core-admin-backup.md",
-      "test-core-admin-batch.md",
       "test-core-admin-system.md",
       "test-tool-group-backup-part1.md",
       "test-usability-backup-part1.md"
@@ -479,7 +478,6 @@
       "test-cm-error-matrix-part-1.md",
       "test-cm-orchestration.md",
       "test-cm-team-crud-part-2.md",
-      "test-core-admin-batch.md",
       "test-core-admin-system.md",
       "test-integrity-part1.md",
       "test-tool-group-core-part1.md",
@@ -496,7 +494,6 @@
       "test-cm-team-admin-core.md",
       "test-cm-team-admin-part-2.md",
       "test-cm-team-vector-errors-part-2.md",
-      "test-core-admin-batch.md",
       "test-core-admin-system.md",
       "test-errors-prompts.md",
       "test-integrity-part1.md",
@@ -594,7 +591,6 @@
       "test-cm-error-matrix-part-2b.md",
       "test-cm-team-vector-errors-part-2.md",
       "test-core-admin-backup.md",
-      "test-core-admin-batch.md",
       "test-core-admin-system.md",
       "test-errors-prompts.md",
       "test-tool-group-backup-part2.md",
@@ -622,7 +618,6 @@
       "test-cm-error-matrix-part-2a.md",
       "test-cm-hallucination-smoothing-part-2.md",
       "test-cm-sandbox-basics-part-2.md",
-      "test-core-admin-batch.md",
       "test-core-admin-system.md",
       "test-tool-group-admin-part4.md",
       "test-usability-admin-system-part2.md"
@@ -1037,7 +1032,6 @@
       "test-cm-config-reload.md",
       "test-config-reload.md",
       "test-core-admin-backup.md",
-      "test-core-admin-batch.md",
       "test-core-admin-system.md",
       "test-tool-group-admin-part2.md",
       "test-usability-admin-system-part2.md"

@@ -10,6 +10,7 @@ import {
     MAX_CONTENT_LENGTH,
     BatchResultOutputSchema,
     StrictProjectNumberSchema,
+    StrictWorkspaceIdSchema,
     healAgentHallucinations,
 } from '../../schemas.js'
 import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
@@ -94,7 +95,7 @@ export const UpdateEntrySchema = z.preprocess(
             is_archived: z.boolean().optional(),
             expected_version: z.preprocess(coerceIntString, z.number().int().positive()).optional(),
             auto_context: z.string().max(100_000).nullable().optional(),
-            workspace_id: z.string().max(255).optional(),
+            workspace_id: StrictWorkspaceIdSchema.optional(),
             target_workspace_id: z
                 .string()
                 .max(255)
@@ -213,7 +214,7 @@ export const DeleteEntrySchema = z.preprocess(
                 .preprocess(coerceIntString, z.number().int().positive())
                 .optional()
                 .describe('REQUIRED for concurrency safety'),
-            workspace_id: z.string().max(255).optional(),
+            workspace_id: StrictWorkspaceIdSchema.optional(),
         })
         .strict()
 )
@@ -253,7 +254,7 @@ export const BatchCreateEntriesSchema = z.preprocess(
             entries: z.array(CreateEntrySchema).min(1).max(MAX_BATCH_SIZE),
             auto_index: z.boolean().optional().default(true),
             project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-            workspace_id: z.string().max(255).optional(),
+            workspace_id: StrictWorkspaceIdSchema.optional(),
         })
         .strict()
 )
@@ -279,7 +280,7 @@ export const BatchUpdateEntriesSchema = z.preprocess(
             updates: z.array(UpdateEntrySchema).min(1).max(MAX_BATCH_SIZE),
             auto_index: z.boolean().optional().default(true),
             project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-            workspace_id: z.string().max(255).optional(),
+            workspace_id: StrictWorkspaceIdSchema.optional(),
         })
         .strict()
 )
@@ -305,7 +306,7 @@ export const BatchDeleteEntriesSchema = z.preprocess(
             entry_ids: z.array(z.number().int().positive()).min(1).max(MAX_BATCH_SIZE),
             permanent: z.boolean().optional().default(false),
             project_number: z.preprocess(coerceIntString, z.number().int().positive()).optional(),
-            workspace_id: z.string().max(255).optional(),
+            workspace_id: StrictWorkspaceIdSchema.optional(),
         })
         .strict()
 )

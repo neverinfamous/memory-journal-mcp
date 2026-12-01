@@ -251,4 +251,107 @@ describe('Admin Batch Tool Handlers', () => {
             expect(db.getEntryById(entry_ids[1])).toBeNull()
         })
     })
+
+    describe('strict validation, blank workspace_id preservation, and lifecycle boundaries', () => {
+        it('preserves and rejects item-level blank/whitespace workspace_id even with root workspace_id', async () => {
+            for (const badWs of ['', '   '] as const) {
+                const res = (await callTool(
+                    'batch_create_entries',
+                    {
+                        workspace_id: 'default',
+                        project_number: 1,
+                        entries: [{ content: 'Blank ws item', workspace_id: badWs }],
+                    },
+                    db,
+                    vectorManager
+                )) as { success: boolean; code?: string; error?: string }
+
+                expect(res.success).toBe(false)
+                expect(res.code).toBe('VALIDATION_ERROR')
+            }
+        })
+
+        it('rejects blank/whitespace root workspace_id across batch tools', async () => {
+            const createRes = (await callTool(
+                'batch_create_entries',
+                {
+                    workspace_id: '   ',
+                    project_number: 1,
+                    entries: [{ workspace_id: 'default', content: 'Valid item' }],
+                },
+                db,
+                vectorManager
+            )) as { success: boolean; code?: string }
+            expect(createRes.success).toBe(false)
+            expect(createRes.code).toBe('VALIDATION_ERROR')
+
+            const updateRes = (await callTool(
+                'batch_update_entries',
+                {
+                    workspace_id: '',
+                    updates: [{ entry_id: 1, content: 'Updated' }],
+                },
+                db,
+                vectorManager
+            )) as { success: boolean; code?: string }
+            expect(updateRes.success).toBe(false)
+            expect(updateRes.code).toBe('VALIDATION_ERROR')
+
+            const deleteRes = (await callTool(
+                'batch_delete_entries',
+                {
+                    workspace_id: '   ',
+                    entry_ids: [1],
+                },
+                db,
+                vectorManager
+            )) as { success: boolean; code?: string }
+            expect(deleteRes.success).toBe(false)
+            expect(deleteRes.code).toBe('VALIDATION_ERROR')
+        })
+
+        it('rejects strict unknown keys and non-numeric strings on batch and lifecycle tools', async () => {
+            const cases: Array<[string, Record<string, unknown>]> = [
+                [
+                    'batch_create_entries',
+                    {
+                        workspace_id: 'default',
+                        project_number: 1,
+                        unknown_key_xyz: 123,
+                        entries: [{ content: 'x' }],
+                    },
+                ],
+                [
+                    'batch_update_entries',
+                    {
+                        workspace_id: 'default',
+                        project_number: 1,
+                        updates: [{ entry_id: 'abc', content: 'x' }],
+                    },
+                ],
+                [
+                    'batch_delete_entries',
+                    {
+                        workspace_id: 'default',
+                        project_number: 1,
+                        entry_ids: ['abc'],
+                    },
+                ],
+                ['run_auto_prune', { workspace_id: 'default', dry_run: true, unknown_key_xyz: 123 }],
+                ['run_auto_prune', { workspace_id: 'default', dry_run: true, importance_threshold: 'abc' }],
+                ['optimize_database', { freelist_threshold: 1.5 }],
+                ['optimize_database', { freelist_threshold: 'abc' }],
+                ['optimize_database', { unknown_key_xyz: 123 }],
+            ]
+
+            for (const [toolName, args] of cases) {
+                const res = (await callTool(toolName, args, db, vectorManager)) as {
+                    success: boolean
+                    code?: string
+                }
+                expect(res.success).toBe(false)
+                expect(res.code).toBe('VALIDATION_ERROR')
+            }
+        })
+    })
 })
