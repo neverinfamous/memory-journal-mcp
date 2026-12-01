@@ -853,6 +853,17 @@ describe('ConfigManager & Configuration Tools', () => {
             }
             expect(getTooLong.success).toBe(false)
             expect(getTooLong.code).toBe('VALIDATION_ERROR')
+
+            const delEmpty = (await deleteTool.handler({})) as { success: boolean; code?: string }
+            expect(delEmpty.success).toBe(false)
+            expect(delEmpty.code).toBe('VALIDATION_ERROR')
+
+            const delNonString = (await deleteTool.handler({ name: 123 })) as {
+                success: boolean
+                code?: string
+            }
+            expect(delNonString.success).toBe(false)
+            expect(delNonString.code).toBe('VALIDATION_ERROR')
         })
 
         it('registers exact-case duplicates idempotently while preserving project_number', async () => {

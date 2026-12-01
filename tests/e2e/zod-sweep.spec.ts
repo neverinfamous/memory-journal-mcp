@@ -130,7 +130,7 @@ test.describe('Zod Sweep: Relationships', () => {
 // =============================================================================
 
 test.describe('Zod Sweep: Admin', () => {
-    const tools = ['update_entry', 'delete_entry', 'merge_tags', 'add_to_vector_index']
+    const tools = ['update_entry', 'delete_entry', 'delete_project', 'merge_tags', 'add_to_vector_index']
 
     for (const tool of tools) {
         test(`${tool}({}) → handler error`, async () => {

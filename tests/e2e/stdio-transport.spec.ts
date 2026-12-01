@@ -196,6 +196,7 @@ test.describe('Stdio Transport & SDK Boundary Parity', () => {
         const invalidCases: Array<[string, Record<string, unknown>]> = [
             ['create_entry', { workspace_id: 'memory-journal-mcp', project_number: 5, content: true }],
             ['create_entry', { workspace_id: 'memory-journal-mcp', project_number: 5, content: ['array'] }],
+            ['delete_project', { name: 123 }],
             ['team_create_entry', { workspace_id: 'memory-journal-mcp', project_number: 5, content: 123 }],
             ['team_search', { workspace_id: 'memory-journal-mcp', project_number: 5, query: 123 }],
         ]

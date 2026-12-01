@@ -42,6 +42,20 @@ describe('audit pass 20 — admin/relationship project isolation', () => {
         expect(deleteEntry).not.toHaveBeenCalled()
     })
 
+    it('delete_entry rejects blank/whitespace workspace_id with VALIDATION_ERROR', async () => {
+        const deleteEntry = vi.fn().mockReturnValue(true)
+        const db = {
+            getEntryByIdIncludeDeleted: vi.fn(),
+            deleteEntry,
+        } as unknown as Db
+        for (const badWs of ['', '   '] as const) {
+            const res = (await callTool('delete_entry', { entry_id: 1, workspace_id: badWs }, db)) as Record<string, unknown>
+            expect(res['success']).toBe(false)
+            expect(res['code']).toBe('VALIDATION_ERROR')
+        }
+        expect(deleteEntry).not.toHaveBeenCalled()
+    })
+
     it('restore_entry refuses an entry owned by another project (H4)', async () => {
         const restoreEntry = vi.fn().mockReturnValue(true)
         const db = {

@@ -23,27 +23,33 @@
 
 ## 1. Zod Boundary & Type Mismatch Matrix
 
-| Tool                  | Happy Path       | Domain Error Test                              | Zod Empty Param (`{}`)            | Zod Type Mismatch |
-| --------------------- | ---------------- | ---------------------------------------------- | --------------------------------- | ----------------- |
-| `delete_entry`        | Soft delete      | `entry_id: 999999` (not found)                 | ⚠️ Should return validation error | `entry_id: "abc"` |
-| `delete_project`      | Delete test proj | `name: "nonexistent-proj-999"`                 | ⚠️ Should return validation error | `name: 123`       |
-| `list_projects`       | List projects    | N/A                                            | Should succeed (defaults)         | `unknown_key: "abc"` |
+> [!NOTE]
+> - **Disposable Entries (`delete_entry`)**: Create a disposable entry (`workspace_id: "test-ws"`, `project_number: 999`) for soft-delete and Soft Delete Integrity testing so `S1–S17` seed fixtures remain intact, and permanently delete it afterward (`delete_entry(..., permanent: true)`).
+> - **Disk Registry & `ALLOWED_IO_ROOTS` (`delete_project`)**: `register_project` and `delete_project` mutate the disk project registry regardless of `use_test_db: true`. Record baseline `list_projects` first, register only a throwaway project using an `ALLOWED_IO_ROOTS`-valid path (`<allowed_root>/test-proj`), run `delete_project`, and confirm `list_projects` matches the exact baseline afterward.
+> - **IDE / `PreToolUse` Pre-Validation**: Client JSON Schema validation blocks `delete_project({ name: 123 })` (`DeleteProjectSchemaMcp.name` is `string`) and `PreToolUse` blocks `delete_entry({})` lacking `workspace_id`; test `delete_entry({ workspace_id: "test-ws" })` directly and verify raw MCP `{}` and non-string type-mismatch handling via `tests/e2e/zod-sweep.spec.ts`, `tests/e2e/numeric-coercion.spec.ts`, `tests/e2e/stdio-transport.spec.ts`, and `tests/unit/config-and-project-tools.test.ts`.
+
+| Tool             | Happy Path                                              | Domain Error Test                                                                                                   | Zod Empty Param (`{}`)                                                   | Zod Type Mismatch                                                            |
+| ---------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| `delete_entry`   | Soft delete disposable entry (`workspace_id: "test-ws"`) | `entry_id: 999999` (`RESOURCE_NOT_FOUND`), mismatched `project_number` (`RESOURCE_NOT_FOUND`), blank `workspace_id` (`VALIDATION_ERROR`) | `VALIDATION_ERROR` (`zod-sweep` / `delete_entry({ workspace_id: "test-ws" })`) | `entry_id: "abc"` (`VALIDATION_ERROR`)                                       |
+| `delete_project` | Delete throwaway proj (after baseline snapshot)         | `name: "nonexistent-proj-999"` (`RESOURCE_NOT_FOUND`), `"   "` / `"*"` / control chars (`VALIDATION_ERROR`)         | `VALIDATION_ERROR` (`delete_project({})`)                                | `name: 123` (client-blocked; `VALIDATION_ERROR` over raw MCP / `stdio-transport`) |
+| `list_projects`  | List registered projects                                | N/A                                                                                                                 | Should succeed (defaults)                                                | `unknown_key: "abc"` (`VALIDATION_ERROR`)                                    |
 
 ### Specific Domain Checks
 
-- **Same-Tag Merging**: Ensure `merge_tags` where `source_tag` == `target_tag` returns a structured error.
-- **Unavailable Vector**: Triggering `add_to_vector_index` without an initialized vector db should gracefully reject with `{success: false}`.
+- **Soft Delete Permanence & Concurrency (`delete_entry`)**: Verify mismatched `expected_version` returns `CONCURRENCY_ERROR`, soft-deleted entries reject a repeat `permanent: false` call with `RESOURCE_NOT_FOUND`, and `permanent: true` removes soft-deleted entries permanently.
+- **Forbidden Project Keys & Baseline Restoration (`delete_project`, `list_projects`)**: Verify `delete_project` rejects `"   "`, `"*"`, control characters, and `.strict()` unknown keys with `VALIDATION_ERROR`, and confirm `list_projects` matches the exact pre-test baseline (`projects`, `items`, `data`) after throwaway cleanup.
 
 ## 2. Integrity & Boundary Testing
 
-| Test                  | Action         | Verification                                                            |
-| --------------------- | -------------- | ----------------------------------------------------------------------- |
-| Soft Delete Integrity | `delete_entry` | Entry hidden from standard views.                                       |
+| Test                  | Action                                                                                          | Verification                                                                                                                                                 |
+| --------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Soft Delete Integrity | Soft-delete disposable entry via `delete_entry`, check standard/deleted views, then `permanent: true` | Hidden from `get_entry_by_id` (`RESOURCE_NOT_FOUND`), `get_recent_entries`, `search_entries`, and `semantic_search`; visible in `list_deleted_entries`; removed on `permanent: true`. |
 
 ## Success Criteria
 
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
 - Agent reports the Total Token Estimate in the final summary (using `_meta.tokenEstimate` from responses). The tokens tracked should only count the estimated tokens that actually entered the context window.
-- Administrative mutations correctly block non-existent targets.
-- Vector integrations fallback safely without MCP crashes.
+- Administrative mutations (`delete_entry`, `delete_project`) return structured `RESOURCE_NOT_FOUND` for non-existent targets and `VALIDATION_ERROR` for empty, forbidden, or type-mismatched inputs without raw `-32602` leakage.
+- Soft-deleted entries are hidden from standard read/search/vector views (`get_entry_by_id`, `get_recent_entries`, `search_entries`, `semantic_search`) and disposable test entries are cleaned up via `permanent: true`.
+- `list_projects` succeeds with defaults, rejects `.strict()` unknown keys (`VALIDATION_ERROR`), and matches the exact pre-test baseline after throwaway `delete_project` cleanup.
