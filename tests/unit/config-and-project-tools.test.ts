@@ -274,6 +274,55 @@ describe('ConfigManager & Configuration Tools', () => {
                 mgr.close()
             }
         })
+
+        it('hot-reloads external file edits made immediately after updateConfig(persist=true)', async () => {
+            const cfgPath = path.join(tmpDir, 'immediate-reload.json')
+            fs.writeFileSync(
+                cfgPath,
+                JSON.stringify({ toolFilter: 'starter', briefingEntries: 2 }),
+                'utf-8'
+            )
+            const mgr = new ConfigManager(
+                {
+                    rawToolFilter: 'starter',
+                    toolFilterConfig: null,
+                    briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, entryCount: 2 },
+                },
+                cfgPath
+            )
+            try {
+                mgr.updateConfig(
+                    {
+                        rawToolFilter: 'full,-github',
+                        briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, entryCount: 5 },
+                    },
+                    true,
+                    { mutatedFields: { rawToolFilter: true, briefingKeys: ['entryCount'] } }
+                )
+                const disk = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as Record<string, unknown>
+                expect(disk['briefingEntries']).toBe(5)
+
+                fs.writeFileSync(
+                    cfgPath,
+                    JSON.stringify(
+                        { ...disk, toolFilter: 'codemode', briefingEntries: 9 },
+                        null,
+                        2
+                    ),
+                    'utf-8'
+                )
+
+                await vi.waitFor(
+                    () => {
+                        expect(mgr.getConfig().rawToolFilter).toBe('codemode')
+                        expect(mgr.getConfig().briefingConfig.entryCount).toBe(9)
+                    },
+                    { timeout: 4000, interval: 50 }
+                )
+            } finally {
+                mgr.close()
+            }
+        })
     })
 
     describe('update_configuration Tool & Schema', () => {

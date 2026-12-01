@@ -24,8 +24,10 @@ import {
     type ConfigProvenanceState,
 } from './config-manager-reload.js'
 import {
+    parseRawConfigFileWithContent,
     parseRawConfigObjectFromFile,
     persistDynamicConfigToFile,
+    type RawConfigFileReadResult,
 } from './config-manager-persist.js'
 
 export type {
@@ -48,8 +50,7 @@ export class ConfigManager extends EventEmitter {
     private configFilePath?: string | undefined
     private watcher: fs.FSWatcher | undefined
     private debounceTimer?: ReturnType<typeof setTimeout> | undefined
-    private isWriting = false
-    private suppressSelfWatchUntil = 0
+    private lastPersistedContent: string | undefined
     private closed = false
     /** True when the current rawToolFilter originated from the config file or was explicitly mutated. */
     private toolFilterFromFile = false
@@ -117,6 +118,13 @@ export class ConfigManager extends EventEmitter {
         }
     }
 
+    private readRawConfigWithContent(): RawConfigFileReadResult {
+        if (!this.configFilePath) {
+            return { parsed: null, rawContent: undefined, missing: true }
+        }
+        return parseRawConfigFileWithContent(this.configFilePath, this.isYamlConfigPath())
+    }
+
     public getConfig(): DynamicConfig {
         return this.config
     }
@@ -168,6 +176,9 @@ export class ConfigManager extends EventEmitter {
         persist = false,
         options?: UpdateConfigOptions
     ): string | undefined {
+        if (!persist) {
+            this.lastPersistedContent = undefined
+        }
         const prevConfig = this.config
         let nextConfig: DynamicConfig = { ...this.config, ...newConfig }
         if ('rawToolFilter' in newConfig) {
@@ -272,9 +283,12 @@ export class ConfigManager extends EventEmitter {
 
     private persistToFile(): string | undefined {
         if (!this.configFilePath) return undefined
-        this.isWriting = true
+        if (this.debounceTimer !== undefined) {
+            clearTimeout(this.debounceTimer)
+            this.debounceTimer = undefined
+        }
         try {
-            persistDynamicConfigToFile(
+            this.lastPersistedContent = persistDynamicConfigToFile(
                 this.configFilePath,
                 this.isYamlConfigPath(),
                 this.config,
@@ -301,9 +315,6 @@ export class ConfigManager extends EventEmitter {
             const message = e instanceof Error ? e.message : String(e)
             logger.error('Failed to persist configuration to file', { module: 'ConfigManager', error: message })
             return message
-        } finally {
-            this.suppressSelfWatchUntil = Date.now() + 250
-            this.isWriting = false
         }
         return undefined
     }
@@ -313,8 +324,10 @@ export class ConfigManager extends EventEmitter {
         const shouldRewatch = state.pendingRename
         state.pendingRename = false
         try {
+            const status = this.reloadFromFile()
             if (
                 shouldRewatch &&
+                status === 'processed' &&
                 this.watcher !== undefined &&
                 this.configFilePath !== undefined &&
                 fs.lstatSync(this.configFilePath, { throwIfNoEntry: false }) !== undefined
@@ -323,7 +336,6 @@ export class ConfigManager extends EventEmitter {
                 this.watcher = undefined
                 this.watchFile()
             }
-            this.reloadFromFile()
         } catch (err: unknown) {
             logger.error('Failed to reload config file', {
                 module: 'ConfigManager',
@@ -337,12 +349,7 @@ export class ConfigManager extends EventEmitter {
         try {
             const state = { pendingRename: false }
             this.watcher = fs.watch(this.configFilePath, { persistent: false }, (eventType) => {
-                if (
-                    (eventType !== 'change' && eventType !== 'rename') ||
-                    this.isWriting ||
-                    Date.now() < this.suppressSelfWatchUntil ||
-                    this.closed
-                ) {
+                if ((eventType !== 'change' && eventType !== 'rename') || this.closed) {
                     return
                 }
                 if (eventType === 'rename') state.pendingRename = true
@@ -371,16 +378,23 @@ export class ConfigManager extends EventEmitter {
         }
     }
 
-    private reloadFromFile(): void {
-        if (
-            !this.configFilePath ||
-            fs.lstatSync(this.configFilePath, { throwIfNoEntry: false }) === undefined
-        ) {
-            return
-        }
-
+    private reloadFromFile(): 'skipped' | 'processed' {
         try {
-            const parsed = this.readRawConfigObject()
+            const readResult = this.readRawConfigWithContent()
+            if (readResult.missing) {
+                return 'skipped'
+            }
+            // [INVARIANT] Deduplicate self-writes by exact serialized content instead of dropping
+            // timed watch events so external edits arriving immediately after persistToFile still reload.
+            if (
+                this.lastPersistedContent !== undefined &&
+                readResult.rawContent === this.lastPersistedContent
+            ) {
+                return 'skipped'
+            }
+            this.lastPersistedContent = undefined
+
+            const parsed = readResult.parsed
             if (parsed === null) {
                 throw new Error('Configuration file root must be a JSON/YAML object')
             }
@@ -435,11 +449,14 @@ export class ConfigManager extends EventEmitter {
                 this.defaultWorkspaceIdFromFile = scopeOutcome.defaultWorkspaceIdFromFile
                 this.defaultProjectNumberFromFile = scopeOutcome.defaultProjectNumberFromFile
             }
+            return 'processed'
         } catch (e: unknown) {
+            this.lastPersistedContent = undefined
             logger.error('Error hot-reloading config file', {
                 module: 'ConfigManager',
                 error: e instanceof Error ? e.message : String(e),
             })
+            return 'processed'
         }
     }
 }

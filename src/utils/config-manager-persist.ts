@@ -71,25 +71,40 @@ export function serializeConfigObject(
     return (stringifyYaml as (value: unknown) => string)(parsed)
 }
 
-export function parseRawConfigObjectFromFile(
+export interface RawConfigFileReadResult {
+    parsed: Record<string, unknown> | null
+    rawContent: string | undefined
+    missing: boolean
+}
+
+export function parseRawConfigFileWithContent(
     configPath: string,
     isYaml: boolean
-): Record<string, unknown> | null {
+): RawConfigFileReadResult {
     try {
         const loaded = readSafeRegularConfigTextSync(configPath)
-        if (loaded === undefined) return null
+        if (loaded === undefined) {
+            return { parsed: null, rawContent: undefined, missing: true }
+        }
         const content = loaded.content
         const raw: unknown = isYaml
             ? (parseYaml as (text: string) => unknown)(content)
             : JSON.parse(content)
         if (!isRecord(raw)) {
-            return null
+            return { parsed: null, rawContent: content, missing: false }
         }
-        return raw
+        return { parsed: raw, rawContent: content, missing: false }
     } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err)
         throw new RegistryConfigError(`Configuration file could not be parsed: ${message}`)
     }
+}
+
+export function parseRawConfigObjectFromFile(
+    configPath: string,
+    isYaml: boolean
+): Record<string, unknown> | null {
+    return parseRawConfigFileWithContent(configPath, isYaml).parsed
 }
 
 export function writeTempAndRenameConfig(
@@ -125,7 +140,7 @@ export function persistDynamicConfigToFile(
     config: DynamicConfig,
     provenance: PersistProvenanceFlags,
     onYamlCommentWarning: () => void
-): void {
+): string {
     const loaded = readSafeRegularConfigTextSync(configPath)
     if (loaded === undefined) {
         throw new Error('Configuration file not found')
@@ -142,4 +157,5 @@ export function persistDynamicConfigToFile(
     const serialized = serializeConfigObject(parsed, isYaml)
     // [INVARIANT] Atomic temp+rename so a crash or concurrent reader never sees a truncated config.
     writeTempAndRenameConfig(configPath, serialized)
+    return serialized
 }
