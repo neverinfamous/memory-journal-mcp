@@ -206,7 +206,7 @@ export const TeamCreateEntrySchemaMcp = z.preprocess(
             project_number: relaxedNumber()
                 .optional()
                 .describe(
-                    'Numeric project ID (e.g., 1, 14). This is now optional; workspace_id is preferred.'
+                    'Numeric project ID (e.g., 1, 14). Auto-resolved when workspace_id is a registered project; REQUIRED for unregistered workspaces.'
                 ),
             workspace_id: z
                 .string()

@@ -23,12 +23,16 @@
 
 ## Phase 17: Workspace Isolation
 
+> [!NOTE]
+> - Because `"alpha"` and `"beta"` are unregistered workspaces, pass `project_number: 999` on `create_entry`, `team_create_entry`, and `team_search` (and verify `create_entry` / `team_create_entry` / `team_search` reject unregistered workspaces without `project_number` with `VALIDATION_ERROR`). Sharing `project_number: 999` across `"alpha"`, `"beta"`, and `"test-ws"` verifies strict `workspace_id` tenant isolation even within the same `project_number`.
+> - Permanently delete disposable `"alpha"` and `"beta"` entries afterward (`delete_entry(..., permanent: true)` and `team_batch_delete_entries(..., permanent: true)`) so `S1–S17` seed fixtures remain intact.
+
 ### 17.1 Workspace Initialization
 
 | Test | Command/Action | Expected Result |
 | --- | --- | --- |
-| Create in Alpha | `create_entry(workspace_id: "alpha", content: "Initial research on neural networks for NLP.")` | `success: true`, entry created with `workspaceId: "alpha"` |
-| Create in Beta | `create_entry(workspace_id: "beta", content: "Quarterly financial projections for Q3.")` | `success: true`, entry created with `workspaceId: "beta"` |
+| Create in Alpha | `create_entry(workspace_id: "alpha", project_number: 999, content: "Initial research on neural networks for NLP.")` | `success: true`, entry created with `workspaceId: "alpha"`, `projectNumber: 999` |
+| Create in Beta | `create_entry(workspace_id: "beta", project_number: 999, content: "Quarterly financial projections for Q3.")` | `success: true`, entry created with `workspaceId: "beta"`, `projectNumber: 999` |
 
 ### 17.2 Recent Entries Isolation
 
@@ -68,8 +72,8 @@
 
 | Test | Command/Action | Expected Result |
 | --- | --- | --- |
-| Team create | `team_create_entry(workspace_id: "alpha", content: "Team alpha plan")` | Entry created in alpha team DB |
-| Team search | `team_search(workspace_id: "beta", query: "alpha")` | Returns 0 entries |
+| Team create | `team_create_entry(workspace_id: "alpha", project_number: 999, content: "Team alpha plan")` | Entry created in alpha team DB (`workspaceId: "alpha"`, `projectNumber: 999`) |
+| Team search | `team_search(workspace_id: "beta", project_number: 999, query: "alpha")` | Returns 0 entries |
 
 ---
 

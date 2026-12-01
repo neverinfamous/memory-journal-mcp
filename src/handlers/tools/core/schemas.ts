@@ -161,7 +161,7 @@ export const CreateEntrySchemaMcp = z.preprocess(
         significance_type: z.string().optional(),
         workspace_id: z.string().min(1, 'workspace_id is required').describe('REQUIRED. Repository workspace name (e.g. "my-repo"). Do not use numeric project IDs or "workspace" as the key.'),
         project_number: relaxedNumber().optional().describe(
-            'Numeric project ID (e.g., 1, 14). This is now optional; workspace_id is preferred.'
+            'Numeric project ID (e.g., 1, 14). Auto-resolved when workspace_id is a registered project; REQUIRED for unregistered workspaces.'
         ),
         project_owner: z.string().optional(),
         issue_number: relaxedNumber().optional(),
