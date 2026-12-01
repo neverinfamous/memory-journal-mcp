@@ -101,6 +101,18 @@ test.describe('Numeric Coercion: Admin', () => {
     test('add_to_vector_index with entry_id: "abc" → handler error', async () => {
         await assertNumericCoercion('add_to_vector_index', { entry_id: 'abc' })
     })
+
+    test('get_project with project_number: "abc" → handler error', async () => {
+        await assertNumericCoercion('get_project', { project_number: 'abc' })
+    })
+
+    test('search_audit_log with limit: "abc" → handler error', async () => {
+        await assertNumericCoercion('search_audit_log', { limit: 'abc' })
+    })
+
+    test('optimize_database with freelist_threshold: "abc" → handler error', async () => {
+        await assertNumericCoercion('optimize_database', { freelist_threshold: 'abc' })
+    })
 })
 
 // =============================================================================

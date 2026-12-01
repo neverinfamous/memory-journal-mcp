@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { coerceIntString, relaxedNumber } from '../../schemas.js'
+import { coerceIntString, relaxedNumber, StrictWorkspaceIdSchema } from '../../schemas.js'
 import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
 import { isRecord } from '../../../../utils/type-guards.js'
 import { getRequestContext } from '../../../../utils/request-context.js'
@@ -63,7 +63,7 @@ export const SearchAuditLogSchema = z.preprocess(
             category: z.enum(['read', 'write', 'admin', 'team', 'audit']).optional(),
             limit: z.preprocess(coerceIntString, z.number().int().min(1).max(1000)).optional().default(100),
             project_number: z.preprocess(coerceIntString, z.number().int().positive()).optional(),
-            workspace_id: z.string().max(255).optional(),
+            workspace_id: StrictWorkspaceIdSchema.optional(),
         })
         .strict()
 )

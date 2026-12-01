@@ -16,6 +16,8 @@ import {
 import { getProjectTools } from '../../src/handlers/tools/admin/project-tools.js'
 import { getLifecycleTools } from '../../src/handlers/tools/admin/lifecycle-tools.js'
 import { getMiscTools } from '../../src/handlers/tools/admin/misc-tools.js'
+import { SearchAuditLogSchema } from '../../src/handlers/tools/admin/schemas/project-and-ops-schemas.js'
+import { callTool } from '../../src/handlers/tools/index.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import {
     getActiveSessionProject,
@@ -1045,6 +1047,73 @@ describe('ConfigManager & Configuration Tools', () => {
             })) as { success: boolean; count: number }
             expect(enabledRes.success).toBe(true)
             expect(enabledRes.count).toBe(1)
+        })
+
+        it('enforces StrictWorkspaceIdSchema and strict boundary validation on search_audit_log and get_project via callTool', async () => {
+            expect(SearchAuditLogSchema.safeParse({ workspace_id: '' }).success).toBe(false)
+            expect(SearchAuditLogSchema.safeParse({ workspace_id: '   ' }).success).toBe(false)
+            expect(SearchAuditLogSchema.safeParse({ workspace_id: '*' }).success).toBe(true)
+
+            const runtime = new ServerRuntime()
+            const mockSearch = vi.fn().mockResolvedValue([])
+            Object.assign(runtime, { auditLogger: { search: mockSearch } })
+            const toolCfg: ToolHandlerConfig = {
+                runtime,
+                projectRegistry: {
+                    'memory-journal-mcp': { path: tmpDir, project_number: 5 },
+                },
+            }
+
+            const defaultAudit = (await callTool(
+                'search_audit_log',
+                {},
+                db,
+                undefined,
+                undefined,
+                toolCfg
+            )) as { success: boolean; count?: number }
+            expect(defaultAudit.success).toBe(true)
+            expect(defaultAudit.count).toBe(0)
+            expect(mockSearch).toHaveBeenCalledWith(expect.objectContaining({ limit: 100 }))
+
+            for (const badAuditArgs of [
+                { limit: 1001 },
+                { limit: 0 },
+                { limit: 'abc' },
+                { project_number: 'abc' },
+                { workspace_id: '   ' },
+                { unknown_key_xyz: 123 },
+            ] as Record<string, unknown>[]) {
+                const res = (await callTool(
+                    'search_audit_log',
+                    badAuditArgs,
+                    db,
+                    undefined,
+                    undefined,
+                    toolCfg
+                )) as { success: boolean; code?: string }
+                expect(res.success).toBe(false)
+                expect(res.code).toBe('VALIDATION_ERROR')
+            }
+
+            for (const badProjArgs of [
+                {},
+                { name: 123 },
+                { name: 'bad\nproj' },
+                { project_number: 'abc' },
+                { name: 'memory-journal-mcp', unknown_key_xyz: 123 },
+            ] as Record<string, unknown>[]) {
+                const res = (await callTool(
+                    'get_project',
+                    badProjArgs,
+                    db,
+                    undefined,
+                    undefined,
+                    toolCfg
+                )) as { success: boolean; code?: string }
+                expect(res.success).toBe(false)
+                expect(res.code).toBe('VALIDATION_ERROR')
+            }
         })
     })
 })

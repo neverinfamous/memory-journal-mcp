@@ -140,6 +140,7 @@ test.describe('Zod Sweep: Admin', () => {
         'register_project',
         'update_project',
         'delete_project',
+        'get_project',
         'merge_tags',
         'add_to_vector_index',
     ]

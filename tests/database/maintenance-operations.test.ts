@@ -6,8 +6,9 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { MaintenanceOperations } from '../../src/database/sqlite-adapter/maintenance-operations.js'
 import { VectorOperations } from '../../src/database/sqlite-adapter/vector-operations.js'
-import { getTools } from '../../src/handlers/tools/index.js'
+import { getTools, callTool } from '../../src/handlers/tools/index.js'
 import { getLifecycleTools } from '../../src/handlers/tools/admin/lifecycle-tools.js'
+import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
 import { runCheckEntryStaleness } from '../../src/handlers/tools/git-staleness.js'
 import { convertKeysToSnakeCase } from '../../src/codemode/api/key-normalizer.js'
 
@@ -264,5 +265,57 @@ describe('Physical SQLite Maintenance & Optimization', () => {
             source_tag: 'old-tag',
             target_tag: 'new-tag',
         })
+    })
+
+    it('returns CONFIGURATION_ERROR for target: "team" without teamDb, skips team on target: "both", defaults {} cleanly, and rejects vacuum: "invalid"', async () => {
+        const runtime = new ServerRuntime()
+        const teamMissing = (await callTool(
+            'optimize_database',
+            { target: 'team' },
+            db,
+            undefined,
+            undefined,
+            { runtime }
+        )) as { success: boolean; code?: string }
+        expect(teamMissing.success).toBe(false)
+        expect(teamMissing.code).toBe('CONFIGURATION_ERROR')
+
+        const bothMissingTeam = (await callTool(
+            'optimize_database',
+            { target: 'both', dry_run: true },
+            db,
+            undefined,
+            undefined,
+            { runtime }
+        )) as { success: boolean; target?: string; teamSkippedReason?: string; dryRun?: boolean }
+        expect(bothMissingTeam.success).toBe(true)
+        expect(bothMissingTeam.target).toBe('both')
+        expect(bothMissingTeam.teamSkippedReason).toBe('team_db_not_configured')
+        expect(bothMissingTeam.dryRun).toBe(true)
+
+        const defaultsRes = (await callTool(
+            'optimize_database',
+            {},
+            db,
+            undefined,
+            undefined,
+            { runtime }
+        )) as { success: boolean; target?: string; dryRun?: boolean; integrityOk?: boolean; foreignKeysOk?: boolean }
+        expect(defaultsRes.success).toBe(true)
+        expect(defaultsRes.target).toBe('personal')
+        expect(defaultsRes.dryRun).toBe(false)
+        expect(defaultsRes.integrityOk).toBe(true)
+        expect(defaultsRes.foreignKeysOk).toBe(true)
+
+        const badVacuum = (await callTool(
+            'optimize_database',
+            { vacuum: 'invalid' },
+            db,
+            undefined,
+            undefined,
+            { runtime }
+        )) as { success: boolean; code?: string }
+        expect(badVacuum.success).toBe(false)
+        expect(badVacuum.code).toBe('VALIDATION_ERROR')
     })
 })
