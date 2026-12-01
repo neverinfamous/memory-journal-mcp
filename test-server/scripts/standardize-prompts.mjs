@@ -333,8 +333,8 @@ for (const file of standardFiles) {
     fixedContent = fixedContent.replace(/`project_number: 5`/g, '`project_number: 999`');
     fixedContent = fixedContent.replace(/for project 5\b/g, 'for project 999');
     fixedContent = fixedContent.replace(
-      /\| Cross-DB merged\s*\| `search_entries\(workspace_id: "test-ws", query: "architecture"\)`\s*\| At least 1 result includes `source: 'team'` \(S11\); use `auth\*` for cross-DB results spanning both DBs\s*\|/,
-      '| Cross-DB merged             | `search_entries(workspace_id: "test-ws", project_number: 999, query: "auth*")` | ≥ 2 results spanning `source: \'personal\'` (S1, S8) and `source: \'team\'` (S12, S16); `query: "architecture"` collapses mirrored S11 onto personal with `alsoInTeam` |'
+      /\| Cross-DB merged\s*\| `search_entries\([^\n`]+\)`\s*\| [^\n]+\|/,
+      '| Cross-DB merged             | `search_entries(workspace_id: "test-ws", project_number: 999, query: "auth*", limit: 50)` | ≥ 2 results spanning `source: \'personal\'` (S1, S8) and `source: \'team\'` (S12, S16) (use `limit: 50` so accumulated personal runs do not crowd out team hits under `preserve` FTS rank order); `query: "architecture", limit: 50` collapses mirrored S11 onto personal with `alsoInTeam` |'
     );
     fixedContent = fixedContent.replace(
       /\| Rebuild vector index\s*\| `rebuild_vector_index`\s*\| `entriesIndexed` > 0\s*\|/,
@@ -353,8 +353,8 @@ for (const file of standardFiles) {
       '| Team cross-project insights | `team_get_cross_project_insights(workspace_id: "test-ws", project_number: 999)` | `project_count ≥ 1`, project `999` appears with `entry_count ≥ 3` |'
     );
     fixedContent = fixedContent.replace(
-      /^- Cross-DB search includes `source: 'team'` entries$/m,
-      '- Cross-DB search (`project_number: 999`, `query: "auth*"`) includes `source: \'team\'` entries'
+      /^- Cross-DB search[^\n]*includes `source: 'team'` entries$/m,
+      '- Cross-DB search (`project_number: 999`, `query: "auth*"`, `limit: 50`) includes `source: \'team\'` entries'
     );
     fixedContent = fixedContent.replace(
       /^- Vector index rebuilt with `entriesIndexed > 0`$/m,

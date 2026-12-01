@@ -89,7 +89,7 @@ After creating all 17 entries, verify the seed data is searchable:
 | --------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | FTS5 indexed                | `search_entries(workspace_id: "test-ws", query: "architecture")` | ≥ 1 result (S1 or S11 depending on BM25 rank); use phrase `"authentication architecture"` to ensure S1 specifically |
 | Filters work                | `search_entries(workspace_id: "test-ws", issue_number: 44)`      | ≥ 1 result (S7)                                                                                                     |
-| Cross-DB merged             | `search_entries(workspace_id: "test-ws", project_number: 999, query: "auth*")` | ≥ 2 results spanning `source: 'personal'` (S1, S8) and `source: 'team'` (S12, S16); `query: "architecture"` collapses mirrored S11 onto personal with `alsoInTeam` |
+| Cross-DB merged             | `search_entries(workspace_id: "test-ws", project_number: 999, query: "auth*", limit: 50)` | ≥ 2 results spanning `source: 'personal'` (S1, S8) and `source: 'team'` (S12, S16) (use `limit: 50` so accumulated personal runs do not crowd out team hits under `preserve` FTS rank order); `query: "architecture", limit: 50` collapses mirrored S11 onto personal with `alsoInTeam` |
 | Rebuild vector index        | `rebuild_vector_index(workspace_id: "test-ws", project_number: 999)` | `success: true`, `entriesIndexed >= 0` (`0` when entries were auto-indexed at creation; `get_vector_index_stats({})` confirms `itemCount > 0`) |
 | Semantic search             | `semantic_search(workspace_id: "test-ws", query: "improving performance")`          | ≥ 1 result (S7, S10 should be semantically similar)                                                                 |
 | Cross-project insights      | `get_cross_project_insights({})`                                             | `project_count ≥ 1`, project `999` appears with `entry_count ≥ 3` |
@@ -105,7 +105,7 @@ After creating all 17 entries, verify the seed data is searchable:
 - All 17 seed entries (S1–S17) created successfully
 - FTS5 search returns results for `"architecture"` query
 - Filter search returns results for `issue_number: 44`
-- Cross-DB search (`project_number: 999`, `query: "auth*"`) includes `source: 'team'` entries
+- Cross-DB search (`project_number: 999`, `query: "auth*"`, `limit: 50`) includes `source: 'team'` entries
 - Vector index rebuilt (`success: true`, `entriesIndexed >= 0`) and `get_vector_index_stats` shows `itemCount > 0`
 - Semantic search (`workspace_id: "test-ws"`) returns results for `"improving performance"`
 - `get_cross_project_insights` returns `project_count ≥ 1` (project `999` with `entry_count ≥ 3`)
