@@ -184,4 +184,33 @@ describe('Backup Manager Edge Cases', () => {
             if (fs.existsSync(f)) fs.unlinkSync(f)
         }
     })
+
+    it('should validate nonexistent, invalid extension, and corrupt backups without leaving temp files', async () => {
+        await expect(db.validateRestoreTarget('nonexistent.db')).rejects.toThrow('Backup not found')
+        await expect(db.validateRestoreTarget('bad.txt')).rejects.toThrow('.db extension')
+
+        const backupsDir = path.join(testDir, 'backups')
+        const corruptPath = path.join(backupsDir, 'corrupt-preflight.db')
+        fs.writeFileSync(corruptPath, 'not a valid sqlite file')
+        try {
+            await expect(db.validateRestoreTarget('corrupt-preflight.db')).rejects.toThrow(
+                'invalid or corrupt'
+            )
+            const leftover = fs
+                .readdirSync(testDir)
+                .filter((name) => name.includes('preflight_tmp'))
+            expect(leftover).toEqual([])
+        } finally {
+            if (fs.existsSync(corruptPath)) fs.unlinkSync(corruptPath)
+        }
+    })
+
+    it('should not leave restore_tmp sidecar files after restoreFromFile', async () => {
+        const backup = await db.exportToFile('clean-restore-sidecars')
+        await db.restoreFromFile(backup.filename)
+        const leftoverRestoreTmp = fs
+            .readdirSync(testDir)
+            .filter((name) => name.includes('restore_tmp'))
+        expect(leftoverRestoreTmp).toEqual([])
+    })
 })

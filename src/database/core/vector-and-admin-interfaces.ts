@@ -185,6 +185,7 @@ export interface IDatabaseVectorAndAdminAdapter {
     exportToFile(backupName?: string): Promise<BackupExportResult>
     listBackups(): BackupFileInfo[]
     deleteOldBackups(keepCount: number): DeleteOldBackupsResult
+    validateRestoreTarget?(filename: string): Promise<void>
     restoreFromFile(filename: string, runtime?: unknown): Promise<RestoreBackupResult>
     getHealthStatus(): DatabaseHealthStatus
 

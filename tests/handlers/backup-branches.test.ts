@@ -227,6 +227,23 @@ describe('backup tools — branch coverage', () => {
             >
             expect(result['success']).toBe(false)
         })
+
+        it('should skip pre-restore export when validateRestoreTarget fails', async () => {
+            const db = createMockDb({
+                validateRestoreTarget: vi
+                    .fn()
+                    .mockRejectedValue(new Error('Backup not found: missing.db')),
+            })
+            const handler = getHandler(db, 'restore_backup')
+
+            const result = (await handler({ filename: 'missing.db', confirm: true })) as Record<
+                string,
+                unknown
+            >
+            expect(result['success']).toBe(false)
+            expect(db.exportToFile).not.toHaveBeenCalled()
+            expect(db.restoreFromFile).not.toHaveBeenCalled()
+        })
     })
 
     // ========================================================================

@@ -5,6 +5,7 @@ import type { IDatabaseAdapter } from './interfaces.js'
 const ASYNC_ADAPTER_METHODS = new Set<PropertyKey>([
     'initialize',
     'exportToFile',
+    'validateRestoreTarget',
     'restoreFromFile',
 ])
 

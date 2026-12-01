@@ -139,6 +139,10 @@ export class AdapterDelegates extends AdapterBaseDelegates {
         return this.backupMgr.deleteOldBackups(keepCount)
     }
 
+    async validateRestoreTarget(filename: string): Promise<void> {
+        return this.backupMgr.validateRestoreTarget(filename)
+    }
+
     async restoreFromFile(
         filename: string,
         runtime?: unknown

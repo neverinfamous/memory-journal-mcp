@@ -16,7 +16,7 @@ import {
     releaseRestoreLock,
     resolveValidatedRestorePath,
     rollbackFailedRestore,
-    unlinkBestEffort,
+    unlinkWithSidecars,
     writeVerifiedBackupFile,
 } from './backup-helpers.js'
 
@@ -246,6 +246,29 @@ export class BackupManager {
         return { deleted, failed, kept: toKeep.length }
     }
 
+    /**
+     * Validate restore target path, containment, and SQLite integrity without
+     * mutating the live database or creating sidecars in backupsDir.
+     */
+    async validateRestoreTarget(filename: string): Promise<void> {
+        if (this.ctx.getDbPath() === ':memory:') {
+            throw new ValidationError(
+                "Restore failed: cannot restore file backup into an in-memory (':memory:') database"
+            )
+        }
+        const backupsDir = this.ctx.getBackupsDir()
+        const backupPath = await resolveValidatedRestorePath(backupsDir, filename, {
+            skipIntegrityCheck: true,
+        })
+        const preflightTempPath = `${this.ctx.getDbPath()}.preflight_tmp_${randomUUID()}`
+        try {
+            await copyRegularFileNoFollow(backupPath, preflightTempPath)
+            await assertIncomingBackupIntact(preflightTempPath)
+        } finally {
+            await unlinkWithSidecars(preflightTempPath)
+        }
+    }
+
     async restoreFromFile(
         filename: string,
         runtime?: unknown
@@ -289,7 +312,7 @@ export class BackupManager {
 
             return { restoredFrom: filename, previousEntryCount, newEntryCount }
         } catch (err) {
-            await unlinkBestEffort(stagedTempPath)
+            await unlinkWithSidecars(stagedTempPath)
             throw err
         } finally {
             releaseRestoreLock(lockDir, lockFile, lockToken)
@@ -303,8 +326,10 @@ export class BackupManager {
 
         try {
             await applySwappedDatabase(this.ctx, tempDbPath)
-            await unlinkBestEffort(oldDbBackupPath)
-            await unlinkBestEffort(tempDbPath)
+            await Promise.all([
+                unlinkWithSidecars(oldDbBackupPath),
+                unlinkWithSidecars(tempDbPath),
+            ])
         } catch (error) {
             await rollbackFailedRestore(this.ctx, oldDbBackupPath, tempDbPath, error)
         }

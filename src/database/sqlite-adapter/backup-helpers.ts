@@ -50,6 +50,15 @@ export async function unlinkBestEffort(filePath: string): Promise<void> {
     }
 }
 
+/** Unlink a database artifact along with any SQLite `-wal` and `-shm` sidecar files. */
+export async function unlinkWithSidecars(filePath: string): Promise<void> {
+    await Promise.all([
+        unlinkBestEffort(filePath),
+        unlinkBestEffort(`${filePath}-wal`),
+        unlinkBestEffort(`${filePath}-shm`),
+    ])
+}
+
 /** Verify a SQLite backup file opens cleanly and passes `PRAGMA integrity_check`. */
 export async function assertIncomingBackupIntact(backupPath: string): Promise<void> {
     try {
@@ -144,12 +153,12 @@ async function stageAndVerifyBackup(
         await chmodOwnerOnlyBestEffort(tempBackupPath)
         await assertIncomingBackupIntact(tempBackupPath)
         await fs.promises.rename(tempBackupPath, backupPath)
-        await unlinkBestEffort(`${tempBackupPath}-wal`)
-        await unlinkBestEffort(`${tempBackupPath}-shm`)
+        await Promise.all([
+            unlinkBestEffort(`${tempBackupPath}-wal`),
+            unlinkBestEffort(`${tempBackupPath}-shm`),
+        ])
     } catch (err) {
-        await unlinkBestEffort(tempBackupPath)
-        await unlinkBestEffort(`${tempBackupPath}-wal`)
-        await unlinkBestEffort(`${tempBackupPath}-shm`)
+        await unlinkWithSidecars(tempBackupPath)
         throw err
     }
 }
@@ -316,8 +325,7 @@ export async function preparePreRestoreSnapshot(
         await copyRegularFileNoFollow(ctx.getDbPath(), oldDbBackupPath)
         await chmodOwnerOnlyBestEffort(oldDbBackupPath)
     } catch (prepErr) {
-        await unlinkBestEffort(oldDbBackupPath)
-        await unlinkBestEffort(tempDbPath)
+        await Promise.all([unlinkWithSidecars(oldDbBackupPath), unlinkWithSidecars(tempDbPath)])
         try {
             await ctx.initialize()
         } catch (reinitErr) {
@@ -339,6 +347,10 @@ export async function applySwappedDatabase(
     const dbPath = ctx.getDbPath()
     try {
         await fs.promises.rename(tempDbPath, dbPath)
+        await Promise.all([
+            unlinkBestEffort(`${tempDbPath}-wal`),
+            unlinkBestEffort(`${tempDbPath}-shm`),
+        ])
     } catch (renameErr) {
         // Fallback to copyFile if atomic rename fails (e.g., Windows EBUSY or cross-device links)
         logger.debug('Atomic rename failed during restore swap; falling back to copyFile', {
@@ -348,7 +360,7 @@ export async function applySwappedDatabase(
         })
         await fs.promises.copyFile(tempDbPath, dbPath)
         await chmodOwnerOnlyBestEffort(dbPath)
-        await unlinkBestEffort(tempDbPath)
+        await unlinkWithSidecars(tempDbPath)
     }
 
     await unlinkBestEffort(`${dbPath}-wal`)
@@ -422,7 +434,7 @@ export async function rollbackFailedRestore(
     ctx.closeDbBeforeRestore()
 
     const rollbackSuccess = await tryRollbackCopy(ctx, oldDbBackupPath)
-    await unlinkBestEffort(tempDbPath)
+    await unlinkWithSidecars(tempDbPath)
 
     if (!rollbackSuccess) {
         try {
@@ -440,6 +452,6 @@ export async function rollbackFailedRestore(
     }
 
     await ctx.initialize()
-    await unlinkBestEffort(oldDbBackupPath)
+    await unlinkWithSidecars(oldDbBackupPath)
     throw error
 }

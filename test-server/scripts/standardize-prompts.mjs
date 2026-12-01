@@ -598,6 +598,41 @@ for (const file of standardFiles) {
       '| Team search | `team_search(workspace_id: "beta", project_number: 999, query: "alpha")` | Returns 0 entries |'
     );
   }
+  if (file === 'test-core-admin-backup.md') {
+    fixedContent = fixedContent.replace(
+      /\*\*Scope:\*\* Tag management, entry export, and backup\/restore operations\./,
+      '**Scope:** Backup and restore operations (`backup_journal`, `list_backups`, `cleanup_backups`, `restore_backup`).'
+    );
+    const backupBody = [
+      '### 5.2 Backup & Restore',
+      '',
+      '> [!NOTE]',
+      '> To verify `revertedChanges.entries` alongside `revertedChanges.tagMerges`, create a disposable entry after `test-backup` before running `restore_backup(filename: "test-backup.db", confirm: true)` (the restore reverts the disposable entry so `S1–S17` stay intact), and clean up temporary test backup files afterward.',
+      '',
+      '| Test                  | Command/Action                                              | Expected Result                                                                                    |',
+      '| --------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |',
+      '| Create backup         | `backup_journal(name: "test-backup")`                       | Backup file created with `success`, `filename`, `path`, `sizeBytes`                                |',
+      '| Auto-named backup     | `backup_journal`                                            | Backup created with auto-generated timestamped name                                                |',
+      '| List backups          | `list_backups`                                              | Shows backup files with metadata including `path` field                                            |',
+      '| Cleanup backups       | `cleanup_backups(keep_count: 5)`                            | Deletes old backups beyond the 5 most recent (or reports `deletedCount: 0` when ≤ 5 exist)         |',
+      '| Backup path traversal | `backup_journal(name: "../../etc/passwd")`                  | Structured error: `{ success: false, error: "..." }` with `code: "PATH_TRAVERSAL"`                 |',
+      '| Restore backup        | `restore_backup(filename: "test-backup.db", confirm: true)` | Restores + `revertedChanges` field (`tagMerges`, and `entries` when entry count changed)           |',
+      '| Restore nonexistent   | `restore_backup(filename: "nonexistent.db", confirm: true)` | Structured error: `{ success: false, error: "Backup not found: ...", code: "RESOURCE_NOT_FOUND" }` |',
+      '',
+      '## Success Criteria',
+      '',
+      '> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.',
+      '',
+      '- Agent reports the Total Token Estimate in the final summary (using `_meta.tokenEstimate` from responses). The tokens tracked should only count the estimated tokens that actually entered the context window.',
+      '- `backup_journal` creates named and auto-named backups with `success`, `filename`, `path`, and `sizeBytes`',
+      '- `list_backups` returns backup metadata including `path` and `backupsDirectory`',
+      '- `cleanup_backups(keep_count: 5)` enforces retention count cleanly',
+      '- `backup_journal` rejects names containing path traversal characters (`../`) with structured `PATH_TRAVERSAL` errors',
+      '- `restore_backup` restores from `"test-backup.db"` with `confirm: true`, returning `revertedChanges`',
+      '- `restore_backup` with nonexistent filename returns structured `RESOURCE_NOT_FOUND` error (`"Backup not found: ..."`) without creating orphan `pre_restore_*` snapshots',
+    ].join('\n');
+    fixedContent = fixedContent.replace(/### 5\.2 Backup & Restore[\s\S]*$/, backupBody);
+  }
 
   // Inject boilerplate from prompt-template.md
   fixedContent = injectPromptBoilerplate(
