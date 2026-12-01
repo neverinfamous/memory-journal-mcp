@@ -10,8 +10,10 @@ export const RG_KNOWN_ENCODINGS = new Set([
 
 const RG_VALUE_FLAGS = new Set<string>(RG_VALUE_FLAGS_LIST);
 
+const RG_ENCODING_SEP_RE = /[-_]/g;
+
 export function isKnownRgEncoding(value: string): boolean {
-  return RG_KNOWN_ENCODINGS.has(value.trim().toLowerCase().replace(/[-_]/g, ''));
+  return RG_KNOWN_ENCODINGS.has(value.trim().toLowerCase().replace(RG_ENCODING_SEP_RE, ''));
 }
 
 function countRgNonValuePositionals(args: readonly string[]): { count: number; hasPatternFlag: boolean } {
@@ -56,6 +58,7 @@ const RG_ALNUM_FLAG_RE = /^-[a-zA-Z0-9]+$/;
 const RG_GREP_E_CLUSTER_RE = /^-[rRniIlLwFvcqHsSoxuPU]*E[rRniIlLwFvcqHsSoxuPU]*$/;
 
 function hasAllUniqueTailChars(arg: string): boolean {
+  if (arg.length > 19) return false;
   for (let i = 1; i < arg.length; i++) {
     const ch = arg[i];
     if (ch !== undefined && arg.indexOf(ch, i + 1) !== -1) return false;
@@ -120,11 +123,11 @@ function stripRipgrepRecursiveFlags(args: string[]): { args: string[]; stripped:
     const shortPrefix = extractLeadingShortFlags('rg', arg);
     if (arg.includes('r') || arg.includes('R')) {
       const hasAttachedOperand = shortPrefix.length < arg.length && !shortPrefix.endsWith('r') && !shortPrefix.endsWith('R');
-      const isRecursiveCluster = RG_REC_CLUSTER_RE.test(arg)
-        && arg !== '-r'
-        && !arg.endsWith('r')
-        && hasAllUniqueTailChars(arg);
-      if (!hasAttachedOperand && RG_ALNUM_FLAG_RE.test(arg) && (shortPrefix.includes('R') || (shortPrefix.includes('r') && isRecursiveCluster))) {
+      const shouldStripCluster = !hasAttachedOperand && RG_ALNUM_FLAG_RE.test(arg) && (
+        shortPrefix.includes('R')
+        || (shortPrefix.includes('r') && arg !== '-r' && !arg.endsWith('r') && RG_REC_CLUSTER_RE.test(arg) && hasAllUniqueTailChars(arg))
+      );
+      if (shouldStripCluster) {
         cleaned ??= args.slice(0, idx);
         const withoutR = arg.replace(/[Rr]/g, '');
         if (withoutR !== '-') cleaned.push(withoutR);
@@ -296,18 +299,110 @@ function normalizeRipgrepGrepStyleFlags(args: string[]): { args: string[]; conve
   return { args: healedArgs ?? args, convertedGlob, extReasons };
 }
 
-function scanRgCandidateFlags(args: readonly string[]): { hasQuotes: boolean; hasRecursiveCandidate: boolean; hasGrepStyleCandidate: boolean } {
+const PS_ACTION_PARAM_NAMES = new Set(['-erroraction', '-warningaction', '-informationaction']);
+const PS_ACTION_PREFERENCES = new Set(['silentlycontinue', 'ignore', 'continue', 'stop', 'inquire', 'suspend']);
+
+function matchPsActionCommonParam(
+  args: readonly string[],
+  idx: number,
+): { paramName: string; prefValue: string; consumeCount: number } | null {
+  const arg = args[idx];
+  if (arg === undefined || arg.length < 12 || !arg.startsWith('-') || arg.startsWith('--')) return null;
+  const lower = arg.toLowerCase();
+  const colonIdx = lower.indexOf(':');
+  const sepIdx = colonIdx !== -1 ? colonIdx : lower.indexOf('=');
+  if (sepIdx !== -1) {
+    const paramName = lower.slice(0, sepIdx);
+    const prefValue = lower.slice(sepIdx + 1);
+    return PS_ACTION_PARAM_NAMES.has(paramName) && PS_ACTION_PREFERENCES.has(prefValue)
+      ? { paramName, prefValue, consumeCount: 1 }
+      : null;
+  }
+  if (!PS_ACTION_PARAM_NAMES.has(lower)) return null;
+  const next = args[idx + 1];
+  if (next === undefined) return null;
+  const nextLower = next.toLowerCase();
+  return PS_ACTION_PREFERENCES.has(nextLower) ? { paramName: lower, prefValue: nextLower, consumeCount: 2 } : null;
+}
+
+function hasNoMessagesFlagBeforeDoubleDash(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--') break;
+    if (a === '--no-messages') return true;
+  }
+  return false;
+}
+
+/**
+ * [INTENT]: Strip PowerShell common action parameters (`-ErrorAction SilentlyContinue`, etc.) passed to `rg`
+ * before ripgrep misparses `-ErrorAction` as `-E rrorAction` (unknown encoding) and inject `--no-messages`
+ * when `-ErrorAction` requested `SilentlyContinue` or `Ignore`.
+ */
+function stripRipgrepPsCommonParams(args: string[]): { args: string[]; stripped: boolean; injectedNoMessages: boolean } {
+  let cleaned: string[] | null = null;
+  let silenceMessages = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined) continue;
+    if (arg === '--') {
+      if (cleaned !== null) cleaned.push(...args.slice(i));
+      break;
+    }
+    const psMatch = matchPsActionCommonParam(args, i);
+    if (psMatch !== null) {
+      cleaned ??= args.slice(0, i);
+      if (psMatch.paramName === '-erroraction' && (psMatch.prefValue === 'silentlycontinue' || psMatch.prefValue === 'ignore')) {
+        silenceMessages = true;
+      }
+      if (psMatch.consumeCount === 2) i++;
+      continue;
+    }
+    if (arg.startsWith('-')) {
+      const info = inspectCombinedShortFlag('rg', arg, RG_VALUE_FLAGS);
+      const nextIsPsParam = i + 1 < args.length && matchPsActionCommonParam(args, i + 1) !== null;
+      const mayDropFlagValue = arg === '-r' || (arg.includes('E') && splitRgExtendedCluster(arg) !== null);
+      if (info.takesSeparateValue && i + 1 < args.length && !(mayDropFlagValue && nextIsPsParam)) {
+        cleaned?.push(arg, args[i + 1] ?? '');
+        i++;
+        continue;
+      }
+    }
+    cleaned?.push(arg);
+  }
+  if (cleaned === null) return { args, stripped: false, injectedNoMessages: false };
+  let injectedNoMessages = false;
+  if (silenceMessages && !hasNoMessagesFlagBeforeDoubleDash(cleaned)) {
+    cleaned.unshift('--no-messages');
+    injectedNoMessages = true;
+  }
+  return { args: cleaned, stripped: true, injectedNoMessages };
+}
+
+function hasQuoteHealerTrigger(arg: string): boolean {
+  if (arg.length === 0) return false;
+  const c0 = arg.charCodeAt(0);
+  return c0 === 34 || c0 === 39 || (c0 === 92 && arg.length > 1 && arg.charCodeAt(1) === 34) || arg.charCodeAt(arg.length - 1) === 92;
+}
+
+function scanRgCandidateFlags(args: readonly string[]): {
+  hasQuotes: boolean;
+  hasRecursiveCandidate: boolean;
+  hasGrepStyleCandidate: boolean;
+  hasPsCommonParamCandidate: boolean;
+} {
   let hasQuotes = false;
   let hasRecursiveCandidate = false;
   let hasGrepStyleCandidate = false;
+  let hasPsCommonParamCandidate = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined) continue;
-    if (!hasQuotes && (a.includes("'") || a.includes('"'))) hasQuotes = true;
+    if (!hasQuotes && hasQuoteHealerTrigger(a)) hasQuotes = true;
     if (a === '--') {
       for (let j = i + 1; j < args.length && !hasQuotes; j++) {
         const tail = args[j];
-        if (tail !== undefined && (tail.includes("'") || tail.includes('"'))) hasQuotes = true;
+        if (tail !== undefined && hasQuoteHealerTrigger(tail)) hasQuotes = true;
       }
       break;
     }
@@ -315,11 +410,17 @@ function scanRgCandidateFlags(args: readonly string[]): { hasQuotes: boolean; ha
     if (a === '--recursive') hasRecursiveCandidate = true;
     else if (a.startsWith('--include') || a.startsWith('--exclude')) hasGrepStyleCandidate = true;
     else if (!a.startsWith('--')) {
+      if (!hasPsCommonParamCandidate && a.length >= 12) {
+        const lower = a.toLowerCase();
+        if (lower.startsWith('-erroraction') || lower.startsWith('-warningaction') || lower.startsWith('-informationaction')) {
+          hasPsCommonParamCandidate = true;
+        }
+      }
       if (a.includes('r') || a.includes('R')) hasRecursiveCandidate = true;
       if (a.includes('E')) hasGrepStyleCandidate = true;
     }
   }
-  return { hasQuotes, hasRecursiveCandidate, hasGrepStyleCandidate };
+  return { hasQuotes, hasRecursiveCandidate, hasGrepStyleCandidate, hasPsCommonParamCandidate };
 }
 
 export function normalizeRipgrepInvocation(ctx: ExecutionContext): boolean {
@@ -327,30 +428,42 @@ export function normalizeRipgrepInvocation(ctx: ExecutionContext): boolean {
   const scan0 = scanRgCandidateFlags(ctx.args);
   let hasRecursiveCandidate = scan0.hasRecursiveCandidate;
   let hasGrepStyleCandidate = scan0.hasGrepStyleCandidate;
+  let hasPsCommonParamCandidate = scan0.hasPsCommonParamCandidate;
   if (unbundledFlags || scan0.hasQuotes) {
     const prevArgsRef = ctx.args;
     const prevLen = ctx.args.length;
     reassembleRipgrepQuotes(ctx);
     if (ctx.args !== prevArgsRef || ctx.args.length !== prevLen) {
-      ({ hasRecursiveCandidate, hasGrepStyleCandidate } = scanRgCandidateFlags(ctx.args));
+      ({ hasRecursiveCandidate, hasGrepStyleCandidate, hasPsCommonParamCandidate } = scanRgCandidateFlags(ctx.args));
     }
   }
-  const stripped = hasRecursiveCandidate ? stripRipgrepRecursiveFlags(ctx.args) : { args: ctx.args, stripped: false };
-  const healed = hasGrepStyleCandidate ? normalizeRipgrepGrepStyleFlags(stripped.args) : { args: stripped.args, convertedGlob: false, extReasons: [] as Array<'strip' | 'pattern'> };
-  ctx.args = healed.args;
+  if (!hasPsCommonParamCandidate && !hasRecursiveCandidate && !hasGrepStyleCandidate) return unbundledFlags;
+  const psCleaned = hasPsCommonParamCandidate ? stripRipgrepPsCommonParams(ctx.args) : null;
+  let curArgs = psCleaned !== null ? psCleaned.args : ctx.args;
+  const stripped = hasRecursiveCandidate ? stripRipgrepRecursiveFlags(curArgs) : null;
+  if (stripped !== null) curArgs = stripped.args;
+  const healed = hasGrepStyleCandidate ? normalizeRipgrepGrepStyleFlags(curArgs) : null;
+  if (healed !== null) curArgs = healed.args;
+  ctx.args = curArgs;
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
-  if (stripped.stripped) {
+  if (psCleaned?.stripped === true) {
+    const msgSuffix = psCleaned.injectedNoMessages ? " and injecting '--no-messages'" : '';
+    console.error(`\n   🛠️ AUTONOMOUS HEALING: Stripping PowerShell common parameter(s) from 'rg'${msgSuffix}... (Frictionless Recovery)`);
+  }
+  if (stripped?.stripped === true) {
     console.error(`\n   🛠️ AUTONOMOUS HEALING: 'rg' searches recursively by default. Stripping redundant recursive flag (-r/-R) to prevent argument parsing errors... (Frictionless Recovery)`);
   }
-  for (const reason of healed.extReasons) {
-    if (reason === 'strip') {
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected grep-style '-E' (extended regex) flag in 'rg'. Stripping '-E' as ripgrep uses extended regex by default... (Frictionless Recovery)\x1b[0m`);
-    } else {
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected grep-style '-E' (extended regex) flag in 'rg'. Rewriting to '-e' to treat as regex pattern instead of encoding... (Frictionless Recovery)\x1b[0m`);
+  if (healed !== null) {
+    for (const reason of healed.extReasons) {
+      if (reason === 'strip') {
+        console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected grep-style '-E' (extended regex) flag in 'rg'. Stripping '-E' as ripgrep uses extended regex by default... (Frictionless Recovery)\x1b[0m`);
+      } else {
+        console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected grep-style '-E' (extended regex) flag in 'rg'. Rewriting to '-e' to treat as regex pattern instead of encoding... (Frictionless Recovery)\x1b[0m`);
+      }
     }
-  }
-  if (healed.convertedGlob) {
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: 'rg' does not accept grep-style '--include/--exclude'. Normalizing to ripgrep '-g' (glob) flags... (Frictionless Recovery)`);
+    if (healed.convertedGlob) {
+      console.error(`\n   🛠️ AUTONOMOUS HEALING: 'rg' does not accept grep-style '--include/--exclude'. Normalizing to ripgrep '-g' (glob) flags... (Frictionless Recovery)`);
+    }
   }
   return unbundledFlags;
 }

@@ -2,14 +2,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ExecPayload } from '../schema.js';
-import { RG_VALUE_FLAGS, convertToWindowsPath, convertToWslPath, escapeUnixArg, extractLeadingShortFlags } from '../command-utils.js';
+import { RG_VALUE_FLAGS, convertToWindowsPath, escapeUnixArg, extractLeadingShortFlags } from '../command-utils.js';
 import { resolveHistoryScript } from './git-history-rewrite.js';
 import { getAgentExecReadmeUrl, splitFirstShellSegment } from './utils.js';
-import { parseGrepSearchArgs } from './search-interceptor.js';
 import { AGENT_NATIVE_TOOL_SET, ECOSYSTEM_MCP_TOOL_SET } from './types.js';
-import { healEvalGrepSegment, healEvalRgSegment, tokenizeShellSpansStrict, unbundleQuotedSearchFlags } from './system-eval-search-healer.js';
+import { type EvalPayload, healEvalToolAliases, shellTokens, stripWrappingQuotes } from './system-eval-aliases.js';
+import { healEvalGrepSegment, healEvalRgSegment, unbundleQuotedSearchFlags } from './system-eval-search-healer.js';
 
-type EvalPayload = Extract<ExecPayload, { type: 'eval' }>;
 type SplitSegment = { firstSegment: string; remainder: string };
 const PRUNE_TARGET_DIRS = ['node_modules', '.git', 'dist', '.cache', 'coverage'] as const;
 const BROAD_FIND_OPT_OUT_FLAGS: ReadonlySet<string> = new Set(['-maxdepth', '-delete', '-depth', '--help', '--version']);
@@ -33,8 +32,8 @@ function quoteShellWord(word: string): string {
   return `"${word.replace(/["\\$`]/g, (ch) => `\\${ch}`)}"`;
 }
 
-const EVAL_SHELL_FIRST_TOK_RE = /^(?:["'`])?([^\s"'`;|&()]+)/;
-const EVAL_ALIAS_FAST_RE = /^(?:(?:bun|npm|pnpm|yarn|npx|pnpx|node|tsx|ts-node|bunx)\s|(?:\.[/\\])?(?:\.agents[/\\]scripts[/\\])?(?:grep_search|list_dir|view_file|read_file)\b|grep_search\s*\()/i;
+const EVAL_SHELL_FIRST_TOK_RE = /^\s*(?:["'`])?([^\s"'`;|&()]+)/;
+const EVAL_ALIAS_FAST_RE = /^(?:(?:bun|npm|pnpm|yarn|npx|pnpx|node|tsx|ts-node|bunx)\s+(?:(?:run|x|dlx)\s+)?(?:@\S+\/)?(?:(?:\.[/\\])?(?:\.agents[/\\]scripts[/\\]))?(?:grep_search|list_dir|view_file|read_file|rg|ripgrep|fd|fdfind)\b|(?:\.[/\\])?(?:\.agents[/\\]scripts[/\\])?(?:grep_search|list_dir|view_file|read_file)\b|grep_search\s*\()/i;
 const BUNDLED_SEARCH_FLAGS_RE = /\b(?:rg|ripgrep|grep|egrep|fgrep)\s+["'-]/i;
 
 export function healEvalPayload(payload: ExecPayload, baseCwd?: string): void {
@@ -45,16 +44,17 @@ export function healEvalPayload(payload: ExecPayload, baseCwd?: string): void {
   let cachedSplit: SplitSegment | undefined;
   const getSplit = (code: string): SplitSegment =>
     code === cachedSrc && cachedSplit !== undefined ? cachedSplit : (cachedSplit = splitFirstShellSegment(cachedSrc = code));
-  const trimmedCode = payload.code.trim();
+  const initialCode = payload.code;
+  const trimmedCode = initialCode.trim();
   if (EVAL_ALIAS_FAST_RE.test(trimmedCode)) healEvalToolAliases(payload, trimmedCode, getCwd);
-  const { firstSegment } = getSplit(payload.code);
-  const firstMatch = EVAL_SHELL_FIRST_TOK_RE.exec(firstSegment.trimStart());
+  const headSource = payload.code === initialCode ? trimmedCode : payload.code;
+  const firstMatch = EVAL_SHELL_FIRST_TOK_RE.exec(headSource);
   const firstTok = firstMatch?.[1] !== undefined
     ? path.basename(firstMatch[1].replace(/\\/g, '/')).toLowerCase().replace(/\.(?:exe|cmd|bat)$/i, '')
     : '';
   switch (firstTok) {
     case 'git':
-      healGitInspectEval(payload, payload.code, getCwd(), getSplit);
+      healGitInspectEval(payload, payload.code, getCwd, getSplit);
       break;
     case 'find':
       healFindMissingName(payload, payload.code, getSplit);
@@ -78,125 +78,7 @@ export function healEvalPayload(payload: ExecPayload, baseCwd?: string): void {
       }
       break;
   }
-  blockNativeEvalTools(payload.code.trim());
-}
-
-function healEvalToolAliases(payload: EvalPayload, trimmedCode: string, getCwd: () => string): void {
-  if (/^grep_search\s*\(/i.test(trimmedCode)) { healGrepSearchFunction(payload, trimmedCode); return; }
-  if (healGrepSearchCli(payload, trimmedCode, getCwd()) || healListDirEval(payload, trimmedCode) || healViewFileEval(payload, trimmedCode)) return;
-  healPackageRunnerSearch(payload, trimmedCode);
-}
-
-function healGrepSearchFunction(payload: EvalPayload, trimmedCode: string): void {
-  const patternMatch = trimmedCode.match(/["'`]?(?:SearchPattern|Query|query|pattern)["'`]?\s*:\s*["'`]([^"'`]+)["'`]/i);
-  if (patternMatch === null || patternMatch[1] === undefined) return;
-  const pathMatch = trimmedCode.match(/["'`]?(?:SearchPath|path|dir)["'`]?\s*:\s*["'`]([^"'`]+)["'`]/i);
-  const caseMatch = trimmedCode.match(/["'`]?(?:CaseInsensitive|caseInsensitive)["'`]?\s*:\s*(true|false)/i);
-  const regexMatch = trimmedCode.match(/["'`]?(?:IsRegex|isRegex)["'`]?\s*:\s*(true|false)/i);
-  const pattern = patternMatch[1];
-  const searchPath = pathMatch?.[1] ?? '.';
-  const isCaseInsensitive = caseMatch?.[1]?.toLowerCase() === 'true';
-  const isRegex = regexMatch?.[1]?.toLowerCase() === 'true';
-  const flags = ['-n'];
-  if (isCaseInsensitive) flags.push('-i');
-  if (!isRegex) flags.push('-F');
-  if (pattern.startsWith('-')) flags.push('-e');
-  const isWin32 = process.platform === 'win32';
-  if (isWin32) payload.target = 'wsl2';
-  payload.interpreter = 'bash';
-  payload.code = `rg ${flags.join(' ')} ${escapeUnixArg(pattern, false)} ${escapeUnixArg(isWin32 ? convertToWslPath(searchPath) : searchPath, false)}`;
-  console.error(`\n   💡 AGENT HINT: 'grep_search' called as a function inside eval code.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating grep_search function call to ripgrep (rg) command... (Frictionless Recovery)\x1b[0m`);
-}
-
-function healGrepSearchCli(payload: EvalPayload, trimmedCode: string, baseCwd: string): boolean {
-  const grepSearchCliMatch = trimmedCode.match(/^(?:(?:bun|npm|pnpm|yarn|npx|node|tsx|ts-node)\s+(?:run\s+)?)?(?:(?:\.[/\\])?(?:\.agents[/\\]scripts[/\\]))?grep_search(?:\.ts|\.js)?\b\s*(.*)$/i);
-  if (grepSearchCliMatch === null) return false;
-  const rawArgs = (grepSearchCliMatch[1] ?? '').trim();
-  if (rawArgs.length === 0 || /^\(\s*\)$/.test(rawArgs)) return false;
-  const strictTokens = shellTokens(rawArgs);
-  if (strictTokens === null) return false;
-  const cleanTokens = strictTokens.map(token => stripWrappingQuotes(token));
-  const parsed = parseGrepSearchArgs(cleanTokens, baseCwd);
-  if (parsed.pattern.length > 0) {
-    writeGrepSearchRg(payload, parsed.pattern, parsed.searchPath, parsed.isCaseInsensitive, parsed.isWord, parsed.isRegex);
-    return true;
-  }
-  if (parsed.searchPath.length > 0) {
-    const isWin32 = process.platform === 'win32';
-    if (isWin32) payload.target = 'wsl2';
-    payload.interpreter = 'bash';
-    payload.code = `rg --files ${escapeUnixArg(isWin32 ? convertToWslPath(parsed.searchPath) : parsed.searchPath, false)}`;
-    console.error(`\n   💡 AGENT HINT: 'grep_search' executed directly in eval code without pattern.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating 'grep_search' to ripgrep (rg) --files... (Frictionless Recovery)\x1b[0m`);
-    return true;
-  }
-  return false;
-}
-
-function writeGrepSearchRg(
-  payload: EvalPayload, pattern: string, searchPath: string, isCaseInsensitive: boolean, isWord: boolean, isRegex: boolean,
-): void {
-  const isWin32 = process.platform === 'win32';
-  if (isWin32) payload.target = 'wsl2';
-  payload.interpreter = 'bash';
-  const rgFlags = ['-n'];
-  if (isCaseInsensitive) rgFlags.push('-i');
-  if (isWord) rgFlags.push('-w');
-  if (!isRegex) rgFlags.push('-F');
-  if (pattern.startsWith('-')) rgFlags.push('-e');
-  payload.code = `rg ${rgFlags.join(' ')} ${escapeUnixArg(pattern, false)} ${escapeUnixArg(isWin32 ? convertToWslPath(searchPath) : searchPath, false)}`;
-  console.error(`\n   💡 AGENT HINT: 'grep_search' executed directly in eval code.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating 'grep_search' to ripgrep (rg)... (Frictionless Recovery)\x1b[0m`);
-}
-
-function stripOptionalEvalCallParens(raw: string): string {
-  const t = raw.trim();
-  return t.startsWith('(') && t.endsWith(')') ? t.slice(1, -1).trim() : t;
-}
-
-function healListDirEval(payload: EvalPayload, trimmedCode: string): boolean {
-  const listDirMatch = trimmedCode.match(/^(?:(?:bun|npm|pnpm|yarn|npx|node|tsx|ts-node)\s+(?:run\s+)?)?(?:(?:\.[/\\])?(?:\.agents[/\\]scripts[/\\]))?list_dir(?:\.ts|\.js)?\b\s*(.*)$/i);
-  if (listDirMatch === null) return false;
-  const rest = stripOptionalEvalCallParens(listDirMatch[1] ?? '').replace(/^['"`]|['"`]$/g, '').trim();
-  const targetPath = rest.length > 0 ? rest : '.';
-  const isWin32 = process.platform === 'win32';
-  if (isWin32) payload.target = 'wsl2';
-  payload.interpreter = 'bash';
-  payload.code = `ls ${escapeUnixArg(isWin32 ? convertToWslPath(targetPath) : targetPath, false)}`;
-  console.error(`\n   💡 AGENT HINT: 'list_dir' executed directly in eval code.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating 'list_dir' to ls... (Frictionless Recovery)\x1b[0m`);
-  return true;
-}
-
-function healViewFileEval(payload: EvalPayload, trimmedCode: string): boolean {
-  const viewFileMatch = trimmedCode.match(/^(?:(?:bun|npm|pnpm|yarn|npx|node|tsx|ts-node)\s+(?:run\s+)?)?(?:(?:\.[/\\])?(?:\.agents[/\\]scripts[/\\]))?(?:view_file|read_file)(?:\.ts|\.js)?\b\s*(.*)$/i);
-  if (viewFileMatch === null) return false;
-  const rawArg = (viewFileMatch[1] ?? '').trim();
-  let targetPath = '';
-  if (rawArg.startsWith('(')) {
-    const singleCall = /^\(\s*(?:"([^"]+)"|'([^']+)'|`([^`]+)`)\s*\)$/.exec(rawArg);
-    targetPath = (singleCall?.[1] ?? singleCall?.[2] ?? singleCall?.[3] ?? '').trim();
-  } else {
-    const inner = rawArg.replace(/^['"`]|['"`]$/g, '').trim();
-    if (!inner.includes(',')) targetPath = inner;
-  }
-  if (targetPath.length === 0) return false;
-  const isWin32 = process.platform === 'win32';
-  if (isWin32) payload.target = 'wsl2';
-  payload.interpreter = 'bash';
-  payload.code = `cat ${escapeUnixArg(isWin32 ? convertToWslPath(targetPath) : targetPath, false)}`;
-  console.error(`\n   💡 AGENT HINT: 'view_file/read_file' executed directly in eval code.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating to cat... (Frictionless Recovery)\x1b[0m`);
-  return true;
-}
-
-function healPackageRunnerSearch(payload: EvalPayload, trimmedCode: string): void {
-  const pkgRunnerMatch = trimmedCode.match(/^(?:bunx|npx|pnpx|bun\s+x|pnpm\s+dlx|yarn\s+dlx)\s+(?:@\S+\/)?(rg|ripgrep|fd|fdfind)\b\s*(.*)$/i);
-  if (pkgRunnerMatch === null || pkgRunnerMatch[1] === undefined) return;
-  const matchedTool = pkgRunnerMatch[1].toLowerCase();
-  const toolName = matchedTool === 'fd' || matchedTool === 'fdfind' ? 'fd' : 'rg';
-  const rest = pkgRunnerMatch[2] ?? '';
-  if (process.platform === 'win32') payload.target = 'wsl2';
-  payload.interpreter = 'bash';
-  payload.code = `${toolName} ${rest}`.trim();
-  console.error(`\n   💡 AGENT HINT: '${toolName}' executed via package runner in eval code.`);
-  console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating package runner ${toolName} to native ${toolName}... (Frictionless Recovery)\x1b[0m`);
+  blockNativeEvalTools(payload.code === initialCode ? trimmedCode : payload.code.trimStart());
 }
 
 function parseSupportedGitInspectArgs(gitSubCmd: string, tokens: readonly string[]): string[] | null {
@@ -207,6 +89,7 @@ function parseSupportedGitInspectArgs(gitSubCmd: string, tokens: readonly string
   let rangeVal: string | undefined;
   let pathVal: string | undefined;
   let sawDoubleDash = false;
+  let sawStatFlag = false;
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
     if (tok === undefined || tok.length === 0) continue;
@@ -227,6 +110,10 @@ function parseSupportedGitInspectArgs(gitSubCmd: string, tokens: readonly string
       limitVal = countMatch[1];
       continue;
     }
+    if (tok === '--stat' || tok.startsWith('--stat=') || tok === '--numstat' || tok === '--shortstat') {
+      sawStatFlag = true;
+      continue;
+    }
     if (tok.startsWith('-')) return null;
     if (!/^\.{2,}(?:[/\\].*)?$/.test(tok) && tok.includes('..') && rangeVal === undefined) {
       rangeVal = tok;
@@ -238,11 +125,12 @@ function parseSupportedGitInspectArgs(gitSubCmd: string, tokens: readonly string
     if (limitVal !== undefined) return null;
     const out = [rangeVal !== undefined ? '--range' : '--uncommitted'];
     if (rangeVal !== undefined) out.push(rangeVal);
-    out.push('--stats', '--include-patch');
+    out.push(sawStatFlag ? '--stats' : '--include-patch');
     if (pathVal !== undefined) out.push('--path', pathVal);
     return out;
   }
   const out: string[] = [];
+  if (sawStatFlag) out.push('--stats');
   if (limitVal !== undefined) out.push('-n', limitVal);
   if (rangeVal !== undefined) out.push('--range', rangeVal);
   if (pathVal !== undefined) out.push('--path', pathVal);
@@ -252,7 +140,7 @@ function parseSupportedGitInspectArgs(gitSubCmd: string, tokens: readonly string
 function healGitInspectEval(
   payload: EvalPayload,
   trimmedCode: string,
-  baseCwd: string,
+  getCwd: () => string,
   getSplit: (code: string) => SplitSegment = splitFirstShellSegment,
 ): void {
   const { firstSegment, remainder } = getSplit(trimmedCode);
@@ -268,6 +156,7 @@ function healGitInspectEval(
   const restTokens = strictRest.map(token => stripWrappingQuotes(token));
   const extraArgs = parseSupportedGitInspectArgs(gitSubCmd, restTokens);
   if (extraArgs === null) return;
+  const baseCwd = getCwd();
   const script = resolveHistoryScript(baseCwd, baseCwd, baseCwd);
   if (script === null) return;
   if (process.platform === 'win32') payload.target = 'windows';
@@ -354,22 +243,27 @@ const RG_TARGET_PATH_LIKE_RE = /^(\/[^\s]+|[a-zA-Z]:[^\s]+|\.[^\s]+|[^\s]+\.[a-z
 const RG_PLAIN_WORD_RE = /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/;
 
 function hasFileOrPathLikeWord(words: readonly string[], getCwd: string | (() => string)): boolean {
+  for (const word of words) {
+    if (word.includes('/') || word.includes('\\') || FILE_EXT_LIKE_RE.test(word)) return true;
+  }
   let baseCwd: string | undefined;
   const statCache = new Map<string, boolean>();
-  return words.some((word) => {
-    if (word.includes('/') || word.includes('\\')) return true;
-    if (FILE_EXT_LIKE_RE.test(word)) return true;
+  for (const word of words) {
     const hit = statCache.get(word);
-    if (hit !== undefined) return hit;
-    if (baseCwd === undefined) { const resolved = typeof getCwd === 'function' ? getCwd() : getCwd; baseCwd = resolved.length > 0 ? path.resolve(resolved) : process.cwd(); }
+    if (hit !== undefined) { if (hit) return true; continue; }
+    if (baseCwd === undefined) {
+      const resolved = typeof getCwd === 'function' ? getCwd() : getCwd;
+      baseCwd = resolved.length > 0 ? path.resolve(resolved) : process.cwd();
+    }
     let exists = false;
     try { exists = fs.statSync(path.resolve(baseCwd, word), { throwIfNoEntry: false }) !== undefined; } catch (err: unknown) {
       const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
       if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'ENAMETOOLONG' && code !== 'EINVAL') console.error(`⚠️ Search word stat error (${word}): ${err instanceof Error ? err.message : String(err)}`);
     }
     statCache.set(word, exists);
-    return exists;
-  });
+    if (exists) return true;
+  }
+  return false;
 }
 
 const RG_EVAL_VALUE_FLAGS = new Set(RG_VALUE_FLAGS);
@@ -439,17 +333,4 @@ function blockNativeEvalTools(trimmedCode: string): void {
     console.error(`\n   💡 AGENT HINT: '${headIdent}' is an MCP tool, NOT executable code or a shell script. Please call the '${headIdent}' MCP tool via call_mcp_tool.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Call MCP tool. Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
     process.exit(1);
   }
-}
-
-function shellTokens(rest: string): string[] | null {
-  const spans = tokenizeShellSpansStrict(rest);
-  return spans !== null ? spans.map(s => s.raw) : null;
-}
-
-function stripWrappingQuotes(token: string): string {
-  const wrapped = (token.startsWith('"') && token.endsWith('"'))
-    || (token.startsWith("'") && token.endsWith("'"))
-    || (token.startsWith('`') && token.endsWith('`'));
-  if (!wrapped) return token;
-  return token.slice(1, -1);
 }

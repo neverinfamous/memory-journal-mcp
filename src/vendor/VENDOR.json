@@ -61,6 +61,7 @@
         "interceptors/git-commit-args.ts",
         "interceptors/git-commit-rewrite.ts",
         "interceptors/git-guards.ts",
+        "interceptors/git-history-args.ts",
         "interceptors/git-history-rewrite.ts",
         "interceptors/git-interceptor.ts",
         "interceptors/git-staged-deletions.ts",
@@ -92,12 +93,14 @@
         "interceptors/ripgrep-flag-normalize.ts",
         "interceptors/ripgrep-interceptor.ts",
         "interceptors/ripgrep-pattern-heal.ts",
+        "interceptors/ripgrep-pattern-modes.ts",
         "interceptors/search-flag-unpack.ts",
         "interceptors/search-interceptor.ts",
         "interceptors/search-path-utils.ts",
         "interceptors/structural-interceptors.ts",
         "interceptors/system-command-arms.ts",
         "interceptors/system-command-context.ts",
+        "interceptors/system-eval-aliases.ts",
         "interceptors/system-eval-healer.ts",
         "interceptors/system-eval-search-healer.ts",
         "interceptors/system-inline-script.ts",
@@ -135,6 +138,7 @@
         "prompt-detector.ts",
         "quote-healer.ts",
         "quote-spans.ts",
+        "quote-sql-healer.ts",
         "redaction.ts",
         "regex-healer.ts",
         "schema.ts",
@@ -148,8 +152,8 @@
         "wsl-command-wrapper.ts",
         "wsl-env-sanitizer.ts"
       ],
-      "syncedAt": "2026-11-30T12:39:47.506Z",
-      "syncedFromCommit": "9c4d3ec9ebd9ba1e0c72f9c589ed678801bd37a1"
+      "syncedAt": "2026-12-01T09:09:57.522Z",
+      "syncedFromCommit": "4b2fbd5ea6fc79f1d1f314b18ef519a21d1d39c1"
     },
     "commit": {
       "source": ".agents/scripts",
