@@ -436,6 +436,37 @@ for (const file of standardFiles) {
     ].join('\n');
     fixedContent = fixedContent.replace(/## Verification Requirements[\s\S]*$/, body);
   }
+  if (file === 'test-core-crud-read.md') {
+    if (!fixedContent.includes('Use disposable entries')) {
+      fixedContent = fixedContent.replace(
+        /### 2\.2 Read & Update\r?\n\r?\n\| Test/,
+        [
+          '### 2.2 Read & Update',
+          '',
+          '> [!NOTE]',
+          '> Use disposable entries (`project_number: 999`, `workspace_id: "test-ws"`) for `<N>`, `<N_new>`, and `<test_id>` so `S1–S17` seed fixtures remain intact; link `<N>` to a seed entry (e.g., via `relationships`) to verify `include_relationships`, and clean up disposable entries afterward.',
+          '',
+          '| Test',
+        ].join('\n')
+      );
+    }
+    fixedContent = fixedContent.replace(
+      /\| Update invalid type\s*\| `update_entry\(workspace_id: "test-ws", entry_id: <N>, entry_type: "invalid"\)`\s*\| Structured error listing valid enum values\s*\|/,
+      '| Update invalid type       | `update_entry(workspace_id: "test-ws", entry_id: <N>, entry_type: "invalid")`           | `{ success: true, entry: { entryType: "other", ... } }` (auto-healed under default `agentHealing` without overwriting existing tags; `VALIDATION_ERROR` listing valid types when `--no-agent-healing` is set) |'
+    );
+    fixedContent = fixedContent.replace(
+      /\| History of new entry\s*\| `get_entry_history\(workspace_id: "test-ws", entry_id: <N>\)`\s*\| Returns empty list \(0 revisions\)\s*\|/,
+      '| History of new entry      | `get_entry_history(workspace_id: "test-ws", entry_id: <N_new>)` (fresh unedited entry) | Returns empty list (0 revisions)                                         |'
+    );
+    fixedContent = fixedContent.replace(
+      /\| History after update\s*\| `update_entry\(\.\.\., content: "Changed"\); get_entry_history\(\.\.\.\)`\s*\| Returns 1 revision with `revisionId: 1` and previous content snapshot\|/,
+      '| History after update      | `update_entry(workspace_id: "test-ws", entry_id: <N_new>, content: "Changed"); get_entry_history(workspace_id: "test-ws", entry_id: <N_new>)` | Returns 1 revision with `revisionId: 1` and previous content snapshot |'
+    );
+    fixedContent = fixedContent.replace(
+      /\| Restore nonexistent\s*\| `restore_entry\(workspace_id: "test-ws", entry_id: 999999\)`\s*\| Structured error: `\{ success: false, error: "Entry 999999 not found" \}`\s*\|/,
+      '| Restore nonexistent       | `restore_entry(workspace_id: "test-ws", entry_id: 999999)`                                                                              | Structured error: `{ success: false, error: "Entry 999999 not found or not deleted" }`        |'
+    );
+  }
 
   // Fix legacy hallucinated note in admin tests (add to standardDir loop)
   fixedContent = fixedContent.replace(/> \*\*Note:\*\* `?registerProject`? is an Admin method but is intentionally exposed exclusively via Code Mode API[^\n]*\n(?:> [^\n]*\n)*/g, '');

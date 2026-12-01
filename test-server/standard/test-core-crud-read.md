@@ -24,6 +24,9 @@
 
 ### 2.2 Read & Update
 
+> [!NOTE]
+> Use disposable entries (`project_number: 999`, `workspace_id: "test-ws"`) for `<N>`, `<N_new>`, and `<test_id>` so `S1–S17` seed fixtures remain intact; link `<N>` to a seed entry (e.g., via `relationships`) to verify `include_relationships`, and clean up disposable entries afterward.
+
 | Test                      | Command/Action                                                                    | Expected Result                                                          |
 | ------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | Get by ID                 | `get_entry_by_id(workspace_id: "test-ws", entry_id: <N>)`                               | Returns `structuredContent` with relationships                           |
@@ -37,9 +40,9 @@
 | Update nonexistent        | `update_entry(workspace_id: "test-ws", entry_id: 999999, tags: ["x"])`                  | Returns `{ success: false, error: "Entry 999999 not found" }`            |
 | Update with version       | `update_entry(workspace_id: "test-ws", entry_id: <N>, expected_version: <v>, content: "V2")` | Update succeeds; version increments                                      |
 | Update conflict           | `update_entry(workspace_id: "test-ws", entry_id: <N>, expected_version: <stale_v>, content: "V3")` | Returns `VERSION_CONFLICT` error with latest entry payload               |
-| Update invalid type       | `update_entry(workspace_id: "test-ws", entry_id: <N>, entry_type: "invalid")`           | Structured error listing valid enum values                               |
-| History of new entry      | `get_entry_history(workspace_id: "test-ws", entry_id: <N>)`                             | Returns empty list (0 revisions)                                         |
-| History after update      | `update_entry(..., content: "Changed"); get_entry_history(...)`                   | Returns 1 revision with `revisionId: 1` and previous content snapshot|
+| Update invalid type       | `update_entry(workspace_id: "test-ws", entry_id: <N>, entry_type: "invalid")`           | `{ success: true, entry: { entryType: "other", ... } }` (auto-healed under default `agentHealing` without overwriting existing tags; `VALIDATION_ERROR` listing valid types when `--no-agent-healing` is set) |
+| History of new entry      | `get_entry_history(workspace_id: "test-ws", entry_id: <N_new>)` (fresh unedited entry) | Returns empty list (0 revisions)                                         |
+| History after update      | `update_entry(workspace_id: "test-ws", entry_id: <N_new>, content: "Changed"); get_entry_history(workspace_id: "test-ws", entry_id: <N_new>)` | Returns 1 revision with `revisionId: 1` and previous content snapshot |
 | History nonexistent entry | `get_entry_history(workspace_id: "test-ws", entry_id: 999999)`                          | Returns empty list or structured error                                   |
 | Get recent                | `get_recent_entries(workspace_id: "test-ws", limit: 5)`                                 | Returns `structuredContent` array                                        |
 | Get recent (personal)     | `get_recent_entries(workspace_id: "test-ws", limit: 5, is_personal: true)`              | Only personal entries returned                                           |
@@ -60,7 +63,7 @@
 | List deleted initially    | `list_deleted_entries(workspace_id: "test-ws")`                                                                                         | Returns empty list or list of previously soft-deleted entries                             |
 | Soft delete for recovery   | `delete_entry(workspace_id: "test-ws", entry_id: <test_id>, permanent: false)`                                                          | Entry hidden from standard queries; appears in `list_deleted_entries`                     |
 | Restore entry             | `restore_entry(workspace_id: "test-ws", entry_id: <test_id>)`                                                                           | Entry restored (`is_deleted = 0`); no longer in `list_deleted_entries`; visible in search |
-| Restore nonexistent       | `restore_entry(workspace_id: "test-ws", entry_id: 999999)`                                                                              | Structured error: `{ success: false, error: "Entry 999999 not found" }`                   |
+| Restore nonexistent       | `restore_entry(workspace_id: "test-ws", entry_id: 999999)`                                                                              | Structured error: `{ success: false, error: "Entry 999999 not found or not deleted" }`        |
 | Set archived              | `update_entry(workspace_id: "test-ws", entry_id: <test_id>, is_archived: true)`                                                         | `isArchived` set to `true` (verified via `get_entry_by_id`)                               |
 | Get recent (archived off) | `get_recent_entries(workspace_id: "test-ws", limit: 10, include_archived: false)` (or omit parameter)                                   | Default search/recent excludes archived entry                                             |
 | Get recent (archived on)  | `get_recent_entries(workspace_id: "test-ws", limit: 10, include_archived: true)`                                                        | Returns the archived entry in the list                                                    |
