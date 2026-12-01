@@ -22,6 +22,10 @@
 ---
 ## Filters
 
+> [!NOTE]
+> - Use a disposable archived entry (`workspace_id: "test-ws"`, `project_number: 999`, containing `"test"`, `is_archived: true`) to verify `include_archived: false` vs `true` while keeping `S1–S17` intact, then permanently delete it afterward.
+> - When `projectRegistry` is active, pass `project_number: 999` alongside `workspace_id: "test-ws"` on `search_entries` / `search_by_date_range` to enable cross-DB team merging (`source: 'team'`, `alsoInTeam`).
+
 | Test                  | Command/Action                                                                                                      | Expected Result                                                                                                                                                                               |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Filter by issue       | `search_entries(workspace_id: "test-ws", issue_number: 44)`                                                               | Returns entries linked to issue #44                                                                                                                                                           |
@@ -33,7 +37,7 @@
 | Filter by entry_type  | `search_entries(workspace_id: "test-ws", entry_type: "planning")`                                                         | Only entries with entry_type "planning" returned (S6, S13)                                                                                                                                    |
 | Filter by date        | `search_entries(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31")`                               | Results constrained to the specified date range                                                                                                                                               |
 | Date range + type     | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", entry_type: "planning")` | Only "planning" entries in date range                                                                                                                                                         |
-| Date range + tags     | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", tags: ["test"])`         | Only entries with "test" tag in date range                                                                                                                                                    |
+| Date range + tags     | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", tags: ["testing"])`      | Only entries with "testing" tag in date range (S6, S9)                                                                                                                                        |
 | Date range + personal | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", is_personal: true)`      | Only personal entries in date range                                                                                                                                                         |
 | Date range + project  | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31")`                         | Only workspace test-ws entries in date range                                                                                                                                                         |
 | Inverted date range   | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-12-31", end_date: "2026-01-01")`                         | Returns `{ success: false, error: "Invalid date range: start_date (...) is after end_date (...)", code: "VALIDATION_ERROR", suggestion: "Ensure start_date is before or equal to end_date" }` |
@@ -41,7 +45,7 @@
 | Importance sort       | `search_entries(workspace_id: "test-ws", query: "architecture", sort_by: "importance")`                                   | Results sorted by `importanceScore` DESC with `importanceScore` field on every entry                                                                                                          |
 | Importance sort rcnt  | `get_recent_entries(workspace_id: "test-ws", limit: 5, sort_by: "importance")`                                            | Results sorted by `importanceScore` DESC with `importanceScore` field on every entry                                                                                                          |
 | Importance sort date  | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", sort_by: "importance")`  | Results sorted by `importanceScore` DESC with `importanceScore` field on every entry                                                                                                          |
-| Default no overhead   | `search_entries(workspace_id: "test-ws", query: "architecture")`                                                          | No `importanceScore` field present on entries (default `sort_by: 'timestamp'`)                                                                                                                |
+| Default no overhead   | `get_recent_entries(workspace_id: "test-ws", limit: 5)` / `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31")` | No `importanceScore` field present on entries (default `sort_by: 'timestamp'`; `search_entries` always attaches `importanceScore`)                                                        |
 | Search (archived off) | `search_entries(workspace_id: "test-ws", query: "test", include_archived: false)` (or omit)                              | Excludes archived entries from FTS/semantic results                                                                             |
 | Search (archived on)  | `search_entries(workspace_id: "test-ws", query: "test", include_archived: true)`                                              | Returns archived entries alongside active entries in results                                                                   |
 | Search date range arch | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", include_archived: true)` | Returns archived entries matching date range                                                                                  |
@@ -62,7 +66,7 @@
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
 - Agent reports the Total Token Estimate in the final summary (using `_meta.tokenEstimate` from responses). The tokens tracked should only count the estimated tokens that actually entered the context window.
-- `search_entries` with `mode: 'auto'` correctly identifies conversational prompts and bridges keyword + semantic via Reciprocal Rank Fusion
+- `search_entries` with `mode: 'auto'` routes questions to `semantic (auto)` and 3+ word multi-term queries to `hybrid (auto)` via Reciprocal Rank Fusion
 - `search_entries` `mode: 'fts'` phrase, prefix, and boolean operators work correctly
 - `search_entries` gracefully falls back to LIKE for FTS5-unsafe queries (single quotes, `%`)
 - `search_entries` gracefully falls back to fuzzy Levenshtein matching when `fuzzy_match` is true and FTS yields zero results
@@ -74,12 +78,12 @@
 - `search_entries` with `sort_by: 'importance'` returns entries with `importanceScore` field sorted descending
 - `get_recent_entries` with `sort_by: 'importance'` returns entries with `importanceScore` field sorted descending
 - `search_by_date_range` with `sort_by: 'importance'` returns entries with `importanceScore` field sorted descending
-- Default `sort_by` (timestamp) produces zero overhead — no `importanceScore` field present
+- Default `sort_by` (timestamp) produces zero overhead on `get_recent_entries` and `search_by_date_range` — no `importanceScore` field present (`search_entries` always attaches `importanceScore`)
 - `search_entries` and `search_by_date_range` correctly respect the `include_archived` filter
 - Keyset cursor pagination (`cursor` & `next_cursor`) works reliably across FTS, semantic, and date range search modes
 - `search_entries` with `include_highlights: true` returns snippets with FTS query terms highlighted
 - `search_entries` with `include_facets: true` returns aggregate tag and entry-type distribution counts
-- Hybrid mode properly supports `ftsWeight` and `semanticWeight` dynamic biasing multipliers
+- Hybrid mode properly supports `fts_weight` / `semantic_weight` (`ftsWeight` / `semanticWeight`) dynamic biasing multipliers
 - FTS query parser safely preserves balanced double-quotes for true phrase matching without crashing
 - `exact_match: true` successfully maps to `fuzzy_match: false` resulting in exact matching
 - `exact_match: false` successfully maps to `fuzzy_match: true` resulting in Levenshtein matching

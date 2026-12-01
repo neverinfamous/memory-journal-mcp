@@ -467,6 +467,42 @@ for (const file of standardFiles) {
       '| Restore nonexistent       | `restore_entry(workspace_id: "test-ws", entry_id: 999999)`                                                                              | Structured error: `{ success: false, error: "Entry 999999 not found or not deleted" }`        |'
     );
   }
+  if (file === 'test-core-search-filters-part1.md') {
+    if (!fixedContent.includes('Use a disposable archived entry')) {
+      fixedContent = fixedContent.replace(
+        /## Filters\r?\n\r?\n\| Test/,
+        [
+          '## Filters',
+          '',
+          '> [!NOTE]',
+          '> - Use a disposable archived entry (`workspace_id: "test-ws"`, `project_number: 999`, containing `"test"`, `is_archived: true`) to verify `include_archived: false` vs `true` while keeping `S1–S17` intact, then permanently delete it afterward.',
+          '> - When `projectRegistry` is active, pass `project_number: 999` alongside `workspace_id: "test-ws"` on `search_entries` / `search_by_date_range` to enable cross-DB team merging (`source: \'team\'`, `alsoInTeam`).',
+          '',
+          '| Test',
+        ].join('\n')
+      );
+    }
+    fixedContent = fixedContent.replace(
+      /\| Date range \+ tags\s*\| `search_by_date_range\(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", tags: \["test"\]\)`\s*\| Only entries with "test" tag in date range\s*\|/,
+      '| Date range + tags     | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", tags: ["testing"])`      | Only entries with "testing" tag in date range (S6, S9)                                                                                                                                        |'
+    );
+    fixedContent = fixedContent.replace(
+      /\| Default no overhead\s*\| `search_entries\(workspace_id: "test-ws", query: "architecture"\)`\s*\| No `importanceScore` field present on entries \(default `sort_by: 'timestamp'`\)\s*\|/,
+      '| Default no overhead   | `get_recent_entries(workspace_id: "test-ws", limit: 5)` / `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31")` | No `importanceScore` field present on entries (default `sort_by: \'timestamp\'`; `search_entries` always attaches `importanceScore`)                                                        |'
+    );
+    fixedContent = fixedContent.replace(
+      /^- `search_entries` with `mode: 'auto'` correctly identifies conversational prompts and bridges keyword \+ semantic via Reciprocal Rank Fusion$/m,
+      "- `search_entries` with `mode: 'auto'` routes questions to `semantic (auto)` and 3+ word multi-term queries to `hybrid (auto)` via Reciprocal Rank Fusion"
+    );
+    fixedContent = fixedContent.replace(
+      /^- Default `sort_by` \(timestamp\) produces zero overhead — no `importanceScore` field present$/m,
+      '- Default `sort_by` (timestamp) produces zero overhead on `get_recent_entries` and `search_by_date_range` — no `importanceScore` field present (`search_entries` always attaches `importanceScore`)'
+    );
+    fixedContent = fixedContent.replace(
+      /^- Hybrid mode properly supports `ftsWeight` and `semanticWeight` dynamic biasing multipliers$/m,
+      '- Hybrid mode properly supports `fts_weight` / `semantic_weight` (`ftsWeight` / `semanticWeight`) dynamic biasing multipliers'
+    );
+  }
 
   // Fix legacy hallucinated note in admin tests (add to standardDir loop)
   fixedContent = fixedContent.replace(/> \*\*Note:\*\* `?registerProject`? is an Admin method but is intentionally exposed exclusively via Code Mode API[^\n]*\n(?:> [^\n]*\n)*/g, '');
