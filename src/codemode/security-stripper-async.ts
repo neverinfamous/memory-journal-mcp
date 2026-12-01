@@ -37,6 +37,7 @@ export interface AsyncBodyTracker {
     pendingAsyncMode: PendingAsyncMode
     pendingAsyncSingleParam: boolean
     parenIsAsync: ParenAsyncKind[]
+    parenPushesNonAsyncParam: boolean[]
     lastParenAsync: ParenAsyncKind
     pendingArrowBodyAsync: boolean | null
     bracketDepth: number
@@ -62,6 +63,7 @@ export function createAsyncBodyTracker(): AsyncBodyTracker {
         pendingAsyncMode: 'none',
         pendingAsyncSingleParam: false,
         parenIsAsync: [],
+        parenPushesNonAsyncParam: [],
         lastParenAsync: 'none',
         pendingArrowBodyAsync: null,
         bracketDepth: 0,
@@ -155,7 +157,7 @@ export function onQuotedLiteralAsync(prevToken: string, tracker: AsyncBodyTracke
     resetPendingAsyncFlags(tracker)
 }
 
-export function onOpenParenAsync(tracker: AsyncBodyTracker): void {
+export function onOpenParenAsync(tracker: AsyncBodyTracker, pushesNonAsyncParam = false): void {
     const kind: ParenAsyncKind =
         tracker.pendingAsyncMode === 'fn_only'
             ? 'fn'
@@ -163,11 +165,26 @@ export function onOpenParenAsync(tracker: AsyncBodyTracker): void {
               ? 'arrow_only'
               : 'none'
     tracker.parenIsAsync.push(kind)
+    tracker.parenPushesNonAsyncParam.push(pushesNonAsyncParam)
+    if (pushesNonAsyncParam) {
+        tracker.scopeStack.push({
+            async: false,
+            kind: 'block',
+            braceDepth: 0,
+            parenDepth: 0,
+            bracketDepth: 0,
+            templateDepth: 0,
+            ternaryDepth: 0,
+        })
+    }
     resetPendingAsyncFlags(tracker)
 }
 
 export function onCloseParenAsync(tracker: AsyncBodyTracker): void {
     tracker.lastParenAsync = tracker.parenIsAsync.pop() ?? 'none'
+    if (tracker.parenPushesNonAsyncParam.pop() === true && tracker.scopeStack.length > 1) {
+        if (tracker.scopeStack.at(-1)?.kind === 'block') tracker.scopeStack.pop()
+    }
 }
 
 export function onArrowAsync(prevToken: string, tracker: AsyncBodyTracker): void {
@@ -305,12 +322,24 @@ export function handleAsyncPunctuation(
 
 const CONTROL_HEADER_KEYWORDS = /^(?:if|while|for|with|catch|switch)$/
 
+function isNonAsyncObjMethodParen(state: ForOfStateLike, isCtrl: boolean): boolean {
+    if (isCtrl || state.asyncTracker.pendingAsyncMode === 'fn_only') return false
+    const topBrace = state.braceStack.at(-1)
+    if (topBrace === undefined || topBrace.stmtInterior || topBrace.isClassBody || topBrace.inPropValue) {
+        return false
+    }
+    return (
+        state.parenKind.length === topBrace.parenDepth &&
+        state.asyncTracker.bracketDepth === topBrace.bracketDepth &&
+        state.templateBraces.length === topBrace.templateDepth
+    )
+}
+
 function handleOpenParenPunctuation(
     prevToken: string,
     state: ForOfStateLike,
     isAtPendingClassTop: () => { isDecl: boolean; braceDepth: number; parenDepth: number; inExtends: boolean } | undefined
 ): string {
-    onOpenParenAsync(state.asyncTracker)
     const clsTop = isAtPendingClassTop()
     if (clsTop !== undefined && !clsTop.inExtends) state.pendingClasses.pop()
     const inStmtInterior = state.braceStack.at(-1)?.stmtInterior !== false
@@ -319,6 +348,9 @@ function handleOpenParenPunctuation(
     const isCtrl = isFor || (inStmtInterior && CONTROL_HEADER_KEYWORDS.test(prevToken))
     const isFnDecl = !isCtrl && state.pendingFnDecl
     const isFnExpr = !isCtrl && state.pendingFnExpr
+    const isNonAsyncFnParam = (isFnDecl || isFnExpr) && state.asyncTracker.pendingAsyncMode !== 'fn_only'
+    const pushesNonAsyncParam = isNonAsyncFnParam || isNonAsyncObjMethodParen(state, isCtrl)
+    onOpenParenAsync(state.asyncTracker, pushesNonAsyncParam)
     state.parenCtrl.push(isCtrl)
     state.parenKind.push(isFor ? 'for' : isCtrl ? 'ctrl' : isFnDecl ? 'decl' : 'expr')
     state.parenBraceDepth.push(state.braceStack.length)
@@ -344,7 +376,6 @@ export function handleParenOrBracePunctuation(
 ): string | null {
     if (ch === '(') return handleOpenParenPunctuation(prevToken, state, isAtPendingClassTop)
     if (ch === ')') {
-        onCloseParenAsync(state.asyncTracker)
         state.parenCtrl.pop()
         const kind = state.parenKind.pop()
         state.parenBraceDepth.pop()
@@ -359,6 +390,7 @@ export function handleParenOrBracePunctuation(
             state.parenKind.length,
             state.templateBraces.length
         )
+        onCloseParenAsync(state.asyncTracker)
         if (kind === 'for' || kind === 'ctrl') return ')ctrl'
         return isFnDecl ? ')decl' : ')'
     }

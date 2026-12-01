@@ -268,7 +268,17 @@ function handleOpenBrace(prevToken: string, state: DelimiterState): string {
         state.asyncTracker
     )
 
-    state.braceStack.push({ stmtInterior, closesAsBlock, isClassBody, isSwitchBody, popsAsyncBody })
+    state.braceStack.push({
+        stmtInterior,
+        closesAsBlock,
+        isClassBody,
+        isSwitchBody,
+        popsAsyncBody,
+        inPropValue: false,
+        parenDepth: state.parenKind.length,
+        bracketDepth: state.asyncTracker.bracketDepth,
+        templateDepth: state.templateBraces.length,
+    })
     resetNonMemberPendingFlags(state)
     return '{'
 }
@@ -382,8 +392,25 @@ function trackPunctuationTokenInner(ch: string, prevToken: string, state: Delimi
     return ch
 }
 
+function updateObjectPropValueState(tok: string, state: DelimiterState): void {
+    const top = state.braceStack.at(-1)
+    if (
+        top === undefined ||
+        top.stmtInterior ||
+        top.isClassBody ||
+        state.parenKind.length !== top.parenDepth ||
+        state.asyncTracker.bracketDepth !== top.bracketDepth ||
+        state.templateBraces.length !== top.templateDepth
+    ) {
+        return
+    }
+    if (tok === ':' || tok === '=' || tok === '...') top.inPropValue = true
+    else if (tok === ',') top.inPropValue = false
+}
+
 export function trackPunctuationToken(ch: string, prevToken: string, state: DelimiterState): string {
     const tok = trackPunctuationTokenInner(ch, prevToken, state)
+    updateObjectPropValueState(tok, state)
     state.lastToken = tok
     return tok
 }

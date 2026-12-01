@@ -6,6 +6,10 @@ export interface BraceFrame {
     isClassBody: boolean
     isSwitchBody: boolean
     popsAsyncBody: boolean
+    inPropValue: boolean
+    parenDepth: number
+    bracketDepth: number
+    templateDepth: number
 }
 
 export interface DepthTuple {

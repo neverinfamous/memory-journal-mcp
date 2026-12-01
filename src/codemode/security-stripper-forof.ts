@@ -66,7 +66,14 @@ export function isValidForOfLhsBeforeOf(prevToken: string, prevPrevToken: string
 
 export interface ForOfStateLike {
     parenKind: ('for' | 'ctrl' | 'decl' | 'expr')[]
-    braceStack: readonly { stmtInterior: boolean }[]
+    braceStack: readonly {
+        stmtInterior: boolean
+        isClassBody: boolean
+        inPropValue: boolean
+        parenDepth: number
+        bracketDepth: number
+        templateDepth: number
+    }[]
     parenBraceDepth: number[]
     awaitingForParen: boolean
     pendingLabel: boolean

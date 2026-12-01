@@ -276,7 +276,7 @@ export class MembersManager {
                 isActive = row !== undefined
             } else {
                 const results = this.db.exec(sql)
-                isActive = getSingleRow(results) !== undefined
+                isActive = getSingleRow(results) !== null
             }
         } catch (error) {
             if (isMissingTableError(error)) {
