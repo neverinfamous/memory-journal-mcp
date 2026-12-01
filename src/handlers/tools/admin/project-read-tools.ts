@@ -1,7 +1,10 @@
 import type { ToolDefinition, ToolContext, ProjectRegistryEntry } from '../../../types/index.js'
 import { ConfigManager } from '../../../utils/config-manager.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
-import { isForbiddenProjectKey } from '../../../utils/project-registry-guards.js'
+import {
+    PROJECT_KEY_CONTROL_CHAR_RE,
+    isForbiddenProjectKey,
+} from '../../../utils/project-registry-guards.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { findCanonicalRegistryKey } from '../../../utils/workspace-resolver.js'
 import { GetProjectSchemaMcp, ListProjectsSchemaMcp, ProjectOutputSchema } from './schemas.js'
@@ -35,6 +38,26 @@ export function projectValidationError(
         suggestion,
         recoverable: true,
     }
+}
+
+export function projectInvalidNameError(rawName: string): Record<string, unknown> {
+    const detail = PROJECT_KEY_CONTROL_CHAR_RE.test(rawName)
+        ? 'Invalid project name: project names must not contain control characters.'
+        : `Invalid project name: '${rawName}'`
+    return projectValidationError(
+        detail,
+        'Provide a non-empty project name other than "*" or reserved keys.'
+    )
+}
+
+export function projectInvalidPathError(
+    rawPath: string,
+    suggestion: string
+): Record<string, unknown> {
+    const detail = PROJECT_KEY_CONTROL_CHAR_RE.test(rawPath)
+        ? 'Invalid or unsafe project path: project paths must not contain control characters.'
+        : `Invalid or unsafe project path: '${rawPath}'`
+    return projectValidationError(detail, suggestion)
 }
 
 export function projectNotFoundError(name: string): Record<string, unknown> {
@@ -302,10 +325,7 @@ function executeGetProject(
 ): Record<string, unknown> {
     const parsed = GetProjectSchemaMcp.parse(params)
     if (isForbiddenProjectKey(parsed.name)) {
-        return projectValidationError(
-            `Invalid project name: '${parsed.name}'`,
-            'Provide a non-empty project name other than "*" or reserved keys.'
-        )
+        return projectInvalidNameError(parsed.name)
     }
     const registry = resolveLiveRegistry(context, deps.loadConfig)
     const match = resolveProjectMatch(parsed, registry, deps.coerceRegistryProjectNumber)

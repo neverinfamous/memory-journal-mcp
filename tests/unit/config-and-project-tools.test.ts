@@ -781,6 +781,102 @@ describe('ConfigManager & Configuration Tools', () => {
             await deleteTool.handler({ name: 'session-proj-v2' })
             expect(getActiveSessionProject(runtime)).toEqual({})
         })
+
+        it('rejects strict unknown keys, control chars, out-of-bounds lengths, and non-positive numbers across project tools', async () => {
+            const tools = getProjectTools(context)
+            const registerTool = tools.find((t) => t.name === 'register_project')!
+            const updateTool = tools.find((t) => t.name === 'update_project')!
+            const deleteTool = tools.find((t) => t.name === 'delete_project')!
+            const listTool = tools.find((t) => t.name === 'list_projects')!
+            const getTool = tools.find((t) => t.name === 'get_project')!
+            const validPath = path.join(tmpDir, 'valid-proj')
+
+            for (const [tool, args] of [
+                [listTool, { unknown_key_xyz: 123 }],
+                [getTool, { name: 'valid-proj', unknown_key_xyz: 123 }],
+                [registerTool, { name: 'valid-proj', absolute_path: validPath, unknown_key_xyz: 123 }],
+                [updateTool, { name: 'valid-proj', unknown_key_xyz: 123 }],
+                [deleteTool, { name: 'valid-proj', unknown_key_xyz: 123 }],
+            ] as const) {
+                const res = (await tool.handler(args)) as { success: boolean; code?: string; error?: string }
+                expect(res.success).toBe(false)
+                expect(res.code).toBe('VALIDATION_ERROR')
+                expect(res.error).toContain('unknown_key_xyz')
+            }
+
+            const regCtrlName = (await registerTool.handler({
+                name: 'bad\nproj',
+                absolute_path: validPath,
+            })) as { success: boolean; code?: string; error?: string }
+            expect(regCtrlName.success).toBe(false)
+            expect(regCtrlName.code).toBe('VALIDATION_ERROR')
+            expect(regCtrlName.error).not.toContain('\n')
+            expect(regCtrlName.error).toContain('control characters')
+
+            const regCtrlPath = (await registerTool.handler({
+                name: 'good-proj',
+                absolute_path: `${validPath}\u0001`,
+            })) as { success: boolean; code?: string; error?: string }
+            expect(regCtrlPath.success).toBe(false)
+            expect(regCtrlPath.code).toBe('VALIDATION_ERROR')
+            expect(regCtrlPath.error).not.toContain('\u0001')
+            expect(regCtrlPath.error).toContain('control characters')
+
+            const updCtrlNewName = (await updateTool.handler({
+                name: 'good-proj',
+                new_name: 'bad\r\nproj',
+            })) as { success: boolean; code?: string }
+            expect(updCtrlNewName.success).toBe(false)
+            expect(updCtrlNewName.code).toBe('VALIDATION_ERROR')
+
+            const delCtrlName = (await deleteTool.handler({ name: 'bad\u0007proj' })) as {
+                success: boolean
+                code?: string
+                error?: string
+            }
+            expect(delCtrlName.success).toBe(false)
+            expect(delCtrlName.code).toBe('VALIDATION_ERROR')
+            expect(delCtrlName.error).toContain('control characters')
+
+            const getCtrlName = (await getTool.handler({ name: 'bad\nproj' })) as {
+                success: boolean
+                code?: string
+                error?: string
+            }
+            expect(getCtrlName.success).toBe(false)
+            expect(getCtrlName.code).toBe('VALIDATION_ERROR')
+            expect(getCtrlName.error).toContain('control characters')
+
+            const getTooLong = (await getTool.handler({ name: 'x'.repeat(256) })) as {
+                success: boolean
+                code?: string
+            }
+            expect(getTooLong.success).toBe(false)
+            expect(getTooLong.code).toBe('VALIDATION_ERROR')
+        })
+
+        it('registers exact-case duplicates idempotently while preserving project_number', async () => {
+            const tools = getProjectTools(context)
+            const registerTool = tools.find((t) => t.name === 'register_project')!
+            const pathA = path.join(tmpDir, 'idem-a')
+            const pathB = path.join(tmpDir, 'idem-b')
+
+            const first = (await registerTool.handler({
+                name: 'idem-proj',
+                absolute_path: pathA,
+                project_number: 777,
+            })) as { success: boolean; project?: { path: string; project_number?: number } }
+            expect(first.success).toBe(true)
+            expect(first.project?.project_number).toBe(777)
+
+            const second = (await registerTool.handler({
+                name: 'idem-proj',
+                absolute_path: pathB,
+            })) as { success: boolean; project?: { path: string; project_number?: number } }
+            expect(second.success).toBe(true)
+            expect(second.project?.path).toBe(pathB)
+            expect(second.project?.project_number).toBe(777)
+        })
     })
 
     describe('Lifecycle & Misc Admin Tools', () => {

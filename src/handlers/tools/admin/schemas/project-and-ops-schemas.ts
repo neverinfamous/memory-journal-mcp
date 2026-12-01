@@ -366,7 +366,10 @@ export const GetProjectSchemaMcp = z.preprocess(
     },
     z
         .object({
-            name: z.string().describe('The key/name or project number of the project to retrieve.'),
+            name: z
+                .string()
+                .max(255)
+                .describe('The key/name or project number of the project to retrieve.'),
             project_number: relaxedNumber().optional(),
         })
         .strict()

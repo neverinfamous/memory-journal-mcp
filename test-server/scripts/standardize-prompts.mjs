@@ -722,6 +722,46 @@ for (const file of standardFiles) {
     ].join('\n');
     fixedContent = fixedContent.replace(/## Phase 7: Admin & Backup Tools[\s\S]*$/, systemBody);
   }
+  if (file === 'test-core-project-admin.md') {
+    const projectAdminBody = [
+      '## Phase 8: Project Admin Tools',
+      '',
+      '### 8.1 Project Management',
+      '',
+      '> [!NOTE]',
+      '> - `register_project`, `update_project`, and `delete_project` mutate the disk project registry regardless of `use_test_db: true`. Call `list_projects` first to record the baseline registry, use only throwaway names (`"test-proj"`, `"updated-proj"`, `"test-proj-2"`), and run `delete_project` cleanup + re-verify `list_projects` matches baseline afterward.',
+      '> - When `ALLOWED_IO_ROOTS` excludes `/tmp` (e.g., Windows hosts with explicit `ALLOWED_IO_ROOTS`), `"/tmp/test-proj"` returns `VALIDATION_ERROR` (`Invalid or unsafe project path: \'/tmp/test-proj\'`); verify that rejection and substitute a throwaway path inside an active `ALLOWED_IO_ROOTS` root (`<allowed_root>/test-proj`) so the CRUD lifecycle executes cleanly.',
+      '',
+      '| Test                    | Command/Action                                                                                                     | Expected Result                                                                                                          |',
+      '| ----------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |',
+      '| Baseline snapshot       | `list_projects`                                                                                                    | Returns baseline `projects`, `items`, and `data` arrays so post-test restoration can be verified                         |',
+      '| Register new project    | `register_project(name: "test-proj", absolute_path: "<allowed_root>/test-proj", project_number: 99991)`            | `{ success: true, project: { name: "test-proj", path: "...", project_number: 99991, projectName: "test-proj" } }` (no `workspace_id` field) |',
+      '| List projects           | `list_projects`                                                                                                    | Returns all projects including `"test-proj"` in `projects`, `items`, and `data`                                          |',
+      '| Get project             | `get_project(name: "test-proj")` and `get_project(project_number: 99991)`                                          | Returns `"test-proj"` details; mismatched `get_project(name: "test-proj", project_number: 99992)` returns `VALIDATION_ERROR` |',
+      '| Update project          | `update_project(name: "test-proj", new_name: "updated-proj", absolute_path: "<allowed_root>/updated-proj", project_number: 99992)` | Project is renamed to `"updated-proj"` with updated `path` and `project_number: 99992`                   |',
+      '| Delete project          | `delete_project(name: "updated-proj")`                                                                             | `{ success: true, message: "Project \'updated-proj\' deleted." }`                                                        |',
+      '| Get deleted project     | `get_project(name: "updated-proj")`                                                                                | `{ success: false, code: "RESOURCE_NOT_FOUND", error: "🛠️ AUTONOMOUS HEALING: Project not found: \'updated-proj\'" }`   |',
+      '| Register duplicate      | `register_project(name: "test-proj", absolute_path: "<allowed_root>/test-proj", project_number: 99991)` twice, then `"TEST-PROJ"` and `project_number: 99991` on `"test-proj-2"` | Exact-case second call succeeds idempotently (`idempotentHint: true`); `"TEST-PROJ"` and duplicate `project_number` return `CONFLICT` (`code: "CONFLICT"`). Clean up `"test-proj"` with `delete_project`. |',
+      '| Invalid project update  | `update_project(name: "ghost")`                                                                                    | `{ success: false, code: "RESOURCE_NOT_FOUND", error: "🛠️ AUTONOMOUS HEALING: Project not found: \'ghost\'" }`          |',
+      '| Boundary & path checks  | `register_project` / `update_project` with `"/tmp/test-proj"` (outside `ALLOWED_IO_ROOTS`), `"relative/path"`, `".."`, `"C:\\\\Windows\\\\System32"`, `project_number: 0` / `"abc"`, or blank/`"*"`/control-char/`>255`-char `name` | Structured `VALIDATION_ERROR` across `register_project`, `update_project`, `get_project`, and `delete_project`           |',
+      '| Strict unknown keys     | `register_project` / `list_projects` / `get_project` / `update_project` / `delete_project` with `unknown_key_xyz: 123` | Structured `VALIDATION_ERROR` (`Unrecognized key: "unknown_key_xyz"`)                                                   |',
+      '',
+      '---',
+      '',
+      '## Success Criteria',
+      '',
+      '> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.',
+      '',
+      '- Agent reports the Total Token Estimate in the final summary (using `_meta.tokenEstimate` from responses). The tokens tracked should only count the estimated tokens that actually entered the context window.',
+      '- `register_project` registers `"test-proj"` inside `ALLOWED_IO_ROOTS` and returns `{ success: true, project: { name, path, ... } }` (without hallucinated `workspace_id`).',
+      '- `list_projects` includes `"test-proj"` while registered and matches the exact baseline after `delete_project` cleanup.',
+      '- `get_project` retrieves `"test-proj"` by `name` or `project_number`, rejects mismatched `name` + `project_number` (`VALIDATION_ERROR`), and returns `RESOURCE_NOT_FOUND` after deletion.',
+      '- `update_project` renames/updates registered projects cleanly and returns `RESOURCE_NOT_FOUND` for missing targets (`"ghost"`).',
+      '- Exact-case duplicate `register_project` succeeds idempotently while case-insensitive name collisions and duplicate `project_number` values reject with `CONFLICT`.',
+      '- Path traversal, system directories, out-of-root paths (such as `/tmp/test-proj` when excluded by `ALLOWED_IO_ROOTS`), blank/control-char/over-length names, invalid `project_number`, and `.strict()` unknown keys reject with structured `VALIDATION_ERROR`.',
+    ].join('\n');
+    fixedContent = fixedContent.replace(/## Phase 8: Project Admin Tools[\s\S]*$/, projectAdminBody);
+  }
 
   // Inject boilerplate from prompt-template.md
   fixedContent = injectPromptBoilerplate(

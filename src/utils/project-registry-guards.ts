@@ -6,7 +6,11 @@ import {
     hasWinReservedDeviceSegment,
 } from './path-safety.js'
 import { assertSafeDirectoryPath } from './security-utils.js'
-export { isForbiddenProjectKey } from './workspace-registry-match.js'
+import {
+    PROJECT_KEY_CONTROL_CHAR_RE,
+    isForbiddenProjectKey,
+} from './workspace-registry-match.js'
+export { PROJECT_KEY_CONTROL_CHAR_RE, isForbiddenProjectKey }
 
 const WIN_DRIVE_PATH_RE = /^[A-Za-z]:[\\/]/
 const ENCODED_TRAVERSAL_RE = /%(?:2f|5c|2e|00)/i
@@ -104,7 +108,7 @@ function hasUnsafeExistingAncestor(
  * filesystem roots, OS system directories, symlinks/non-directory ancestors, and `allowedRoots` escapes.
  */
 export function isValidProjectPath(p: string, allowedRoots?: string[]): boolean {
-    if (p === '' || /[\0\r\n\t]/.test(p) || /^[\\/]{2}/.test(p.trimStart())) {
+    if (p === '' || PROJECT_KEY_CONTROL_CHAR_RE.test(p) || /^[\\/]{2}/.test(p.trimStart())) {
         return false
     }
     if (

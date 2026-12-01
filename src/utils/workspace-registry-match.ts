@@ -32,10 +32,18 @@ const SENTINEL_PROJECT_KEYS: readonly string[] = ['default', 'test']
 
 const FORBIDDEN_PROJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
-/** Return true when a workspace/registry key is empty, wildcard, or a prototype pollution key. */
+/** Control characters and Unicode line/paragraph separators disallowed in project names and paths. */
+export const PROJECT_KEY_CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/u
+
+/** Return true when a workspace/registry key is empty, wildcard, control-char tainted, or a prototype pollution key. */
 export function isForbiddenProjectKey(key: string): boolean {
     const trimmed = key.trim()
-    return trimmed === '' || trimmed === '*' || FORBIDDEN_PROJECT_KEYS.has(trimmed)
+    return (
+        trimmed === '' ||
+        trimmed === '*' ||
+        FORBIDDEN_PROJECT_KEYS.has(trimmed) ||
+        PROJECT_KEY_CONTROL_CHAR_RE.test(key)
+    )
 }
 
 /** Trim and reject forbidden (`''`, `'*'`, prototype-pollution) default workspace IDs. */

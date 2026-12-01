@@ -13,6 +13,7 @@ import {
 } from '../../utils/registry-config-file.js'
 import { mcpLogger } from '../../utils/mcp-logger.js'
 import {
+    PROJECT_KEY_CONTROL_CHAR_RE,
     findCaseInsensitiveKeyConflict,
     findProjectNumberConflict,
     isForbiddenProjectKey,
@@ -59,6 +60,20 @@ function registryFail(
     recoverable: boolean
 ): RegistryOpResult {
     return { success: false, error, code, category, recoverable }
+}
+
+function invalidRegistryNameError(name: string): RegistryOpResult {
+    const msg = PROJECT_KEY_CONTROL_CHAR_RE.test(name)
+        ? 'Invalid project name: project names must not contain control characters.'
+        : `Invalid project name: '${name}'`
+    return registryFail(msg, 'VALIDATION_ERROR', 'validation', true)
+}
+
+function invalidRegistryPathError(absolutePath: string, suffix = ''): RegistryOpResult {
+    const msg = PROJECT_KEY_CONTROL_CHAR_RE.test(absolutePath)
+        ? 'Invalid project path: project paths must not contain control characters.'
+        : `Invalid project path: '${absolutePath}'.${suffix}`
+    return registryFail(msg, 'VALIDATION_ERROR', 'validation', true)
 }
 
 function saveRegistryConfig(configPath: string, config: Record<string, unknown>): void {
@@ -206,10 +221,10 @@ export function createRegisterProjectFn(
             return registryFail('Invalid project_number: expected a positive integer.', 'VALIDATION_ERROR', 'validation', true)
         }
         if (isForbiddenProjectKey(name)) {
-            return registryFail(`Invalid project name: '${name}'`, 'VALIDATION_ERROR', 'validation', true)
+            return invalidRegistryNameError(name)
         }
         if (!isValidProjectPath(absolutePath, allowedIoRoots)) {
-            return registryFail(`Invalid project path: '${absolutePath}'. Must be a local absolute path.`, 'VALIDATION_ERROR', 'validation', true)
+            return invalidRegistryPathError(absolutePath, ' Must be a local absolute path.')
         }
 
         let configPath: string
@@ -265,7 +280,7 @@ export function createUpdateProjectFn(
             return Promise.resolve(registryFail('Invalid project name.', 'VALIDATION_ERROR', 'validation', true))
         }
         if (absolutePath !== undefined && !isValidProjectPath(absolutePath, allowedIoRoots)) {
-            return Promise.resolve(registryFail(`Invalid project path: '${absolutePath}'.`, 'VALIDATION_ERROR', 'validation', true))
+            return Promise.resolve(invalidRegistryPathError(absolutePath))
         }
 
         let configPath: string
@@ -315,7 +330,7 @@ export function createDeleteProjectFn(configOpts?: RegistryOpsConfig): (...args:
     return (...args: unknown[]): Promise<RegistryOpResult> => {
         const name = safeString(args[0] ?? '').trim()
         if (isForbiddenProjectKey(name)) {
-            return Promise.resolve(registryFail(`Invalid project name: '${name}'`, 'VALIDATION_ERROR', 'validation', true))
+            return Promise.resolve(invalidRegistryNameError(name))
         }
         let configPath: string
         let config: Record<string, unknown>

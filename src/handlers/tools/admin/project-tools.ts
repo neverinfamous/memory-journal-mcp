@@ -11,6 +11,8 @@ import {
     applyDefaultsChange,
     getProjectReadTools,
     projectConflictError,
+    projectInvalidNameError,
+    projectInvalidPathError,
     projectNotFoundError,
     projectValidationError,
     readLiveProjectRegistry,
@@ -125,14 +127,11 @@ function handleRegisterProject(
         )
     }
     if (cleanName === '' || isForbiddenProjectKey(cleanName)) {
-        return projectValidationError(
-            `Invalid project name: '${parsed.name}'`,
-            'Provide a non-empty project name other than "*" or reserved keys.'
-        )
+        return projectInvalidNameError(parsed.name)
     }
     if (!isValidProjectPath(parsed.absolute_path, allowedRoots)) {
-        return projectValidationError(
-            `Invalid or unsafe project path: '${parsed.absolute_path}'`,
+        return projectInvalidPathError(
+            parsed.absolute_path,
             invalidProjectPathSuggestion(allowedRoots)
         )
     }
@@ -266,8 +265,8 @@ function validateUpdateProjectInputs(
     }
     if (parsed.absolute_path !== undefined && !isValidProjectPath(parsed.absolute_path, allowedRoots)) {
         return {
-            error: projectValidationError(
-                `Invalid or unsafe project path: '${parsed.absolute_path}'`,
+            error: projectInvalidPathError(
+                parsed.absolute_path,
                 invalidProjectPathSuggestion(allowedRoots)
             ),
         }
@@ -346,10 +345,7 @@ function handleUpdateProject(
 function handleDeleteProject(params: unknown, context: ToolContext): Record<string, unknown> {
     const parsed = DeleteProjectSchemaMcp.parse(params)
     if (isForbiddenProjectKey(parsed.name)) {
-        return projectValidationError(
-            `Invalid project name: '${parsed.name}'`,
-            'Provide a non-empty project name other than "*" or reserved keys.'
-        )
+        return projectInvalidNameError(parsed.name)
     }
     const diskConfig = loadConfig(context)
     const diskRegistry: RegistryMap = readRegistryObject(diskConfig['projectRegistry']) ?? {}
