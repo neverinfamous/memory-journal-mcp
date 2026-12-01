@@ -1,4 +1,5 @@
 import { POSITIONAL_PARAM_MAP } from '../constants/examples-and-params.js'
+import { MemoryJournalMcpError } from '../../types/errors.js'
 import { normalizeEntrySortByValue, healAnchorsField } from '../../handlers/tools/schemas/hallucination-healer-fields.js'
 import { isRecord } from './shared-utils.js'
 import {
@@ -122,10 +123,36 @@ function normalizeSingleBatchCreateItem(
     ) {
         item['project_number'] = topProj
     }
-    resolveCreateEntryProjectContext(item)
+    const projCtxError = tryResolveCreateEntryProjectContext(item)
+    if (projCtxError !== undefined) return projCtxError
     synthesizeEntryMutationFields(item)
     healAnchorsField(item)
     return { item }
+}
+
+function tryResolveCreateEntryProjectContext(
+    obj: Record<string, unknown>
+): { error: Record<string, unknown> } | undefined {
+    try {
+        resolveCreateEntryProjectContext(obj)
+        return undefined
+    } catch (err: unknown) {
+        if (err instanceof MemoryJournalMcpError) {
+            const resp = err.toResponse()
+            return {
+                error: {
+                    success: resp.success,
+                    error: resp.error,
+                    code: resp.code,
+                    category: resp.category,
+                    ...(resp.suggestion !== undefined ? { suggestion: resp.suggestion } : {}),
+                    recoverable: resp.recoverable,
+                    ...(resp.details !== undefined ? { details: resp.details } : {}),
+                },
+            }
+        }
+        throw err
+    }
 }
 
 function normalizeBatchCreateItems(
@@ -264,10 +291,12 @@ export function applyGenericInterceptions(
     if (aliasError !== undefined) return aliasError
 
     if (CREATE_ENTRY_METHODS.has(methodName)) {
-        resolveCreateEntryProjectContext(obj)
+        const projCtxError = tryResolveCreateEntryProjectContext(obj)
+        if (projCtxError !== undefined) return projCtxError
         healAnchorsField(obj)
     } else if (BATCH_CREATE_ENTRY_METHODS.has(methodName)) {
-        resolveCreateEntryProjectContext(obj)
+        const projCtxError = tryResolveCreateEntryProjectContext(obj)
+        if (projCtxError !== undefined) return projCtxError
         const batchError = normalizeBatchCreateItems(obj)
         if (batchError !== undefined) return batchError
     }

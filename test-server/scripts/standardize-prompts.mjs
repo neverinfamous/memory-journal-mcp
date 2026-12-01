@@ -313,6 +313,66 @@ for (const file of standardFiles) {
       '`entry_count`, `relationship_count`, `nodes`, `edges`'
     );
   }
+  if (file === 'test-seed.md') {
+    fixedContent = fixedContent.replace(
+      /(\| S(?:[1-9]|1[01])\s*\| `create_entry`\s*\|[^|\n]*`workspace_id: "test-ws"`, )(?![^|\n]*`project_number:)/g,
+      '$1`project_number: 999`, '
+    );
+    fixedContent = fixedContent.replace(
+      /\| S12 \| `team_create_entry\(workspace_id: "test-ws"\)` \| /g,
+      '| S12 | `team_create_entry` | `workspace_id: "test-ws"`, `project_number: 999`, '
+    );
+    fixedContent = fixedContent.replace(
+      /\| S(1[5-7]) \| `team_create_entry\(workspace_id: "test-ws"\)` \| /g,
+      '| S$1 | `team_create_entry` | '
+    );
+    fixedContent = fixedContent.replace(
+      /S7 already has `workspace_id: "test-ws"` — add S13–S14/g,
+      'S7 already has `workspace_id: "test-ws"`, `project_number: 999` — add S13–S14'
+    );
+    fixedContent = fixedContent.replace(/`project_number: 5`/g, '`project_number: 999`');
+    fixedContent = fixedContent.replace(/for project 5\b/g, 'for project 999');
+    fixedContent = fixedContent.replace(
+      /\| Cross-DB merged\s*\| `search_entries\(workspace_id: "test-ws", query: "architecture"\)`\s*\| At least 1 result includes `source: 'team'` \(S11\); use `auth\*` for cross-DB results spanning both DBs\s*\|/,
+      '| Cross-DB merged             | `search_entries(workspace_id: "test-ws", project_number: 999, query: "auth*")` | ≥ 2 results spanning `source: \'personal\'` (S1, S8) and `source: \'team\'` (S12, S16); `query: "architecture"` collapses mirrored S11 onto personal with `alsoInTeam` |'
+    );
+    fixedContent = fixedContent.replace(
+      /\| Rebuild vector index\s*\| `rebuild_vector_index`\s*\| `entriesIndexed` > 0\s*\|/,
+      '| Rebuild vector index        | `rebuild_vector_index(workspace_id: "test-ws", project_number: 999)` | `success: true`, `entriesIndexed >= 0` (`0` when entries were auto-indexed at creation; `get_vector_index_stats({})` confirms `itemCount > 0`) |'
+    );
+    fixedContent = fixedContent.replace(
+      /\| Semantic search\s*\| `semantic_search\(query: "improving performance"\)`/g,
+      '| Semantic search             | `semantic_search(workspace_id: "test-ws", query: "improving performance")`'
+    );
+    fixedContent = fixedContent.replace(
+      /\| Cross-project insights\s*\| `get_cross_project_insights\(\{\}\)`\s*\| `project_count ≥ 1`, project 5 appears with `entryCount ≥ 3`\s*\|/,
+      '| Cross-project insights      | `get_cross_project_insights({})`                                             | `project_count ≥ 1`, project `999` appears with `entry_count ≥ 3` |'
+    );
+    fixedContent = fixedContent.replace(
+      /\| Team cross-project insights\s*\| `team_get_cross_project_insights\(\{\}\)`\s*\| `project_count ≥ 1`, project 5 appears with `entryCount ≥ 3`\s*\|/,
+      '| Team cross-project insights | `team_get_cross_project_insights(workspace_id: "test-ws", project_number: 999)` | `project_count ≥ 1`, project `999` appears with `entry_count ≥ 3` |'
+    );
+    fixedContent = fixedContent.replace(
+      /^- Cross-DB search includes `source: 'team'` entries$/m,
+      '- Cross-DB search (`project_number: 999`, `query: "auth*"`) includes `source: \'team\'` entries'
+    );
+    fixedContent = fixedContent.replace(
+      /^- Vector index rebuilt with `entriesIndexed > 0`$/m,
+      '- Vector index rebuilt (`success: true`, `entriesIndexed >= 0`) and `get_vector_index_stats` shows `itemCount > 0`'
+    );
+    fixedContent = fixedContent.replace(
+      /^- Semantic search returns results for `"improving performance"`$/m,
+      '- Semantic search (`workspace_id: "test-ws"`) returns results for `"improving performance"`'
+    );
+    fixedContent = fixedContent.replace(
+      /^- `get_cross_project_insights` returns `project_count ≥ 1` \(project 5 with ≥ 3 entries\)$/m,
+      '- `get_cross_project_insights` returns `project_count ≥ 1` (project `999` with `entry_count ≥ 3`)'
+    );
+    fixedContent = fixedContent.replace(
+      /^- `team_get_cross_project_insights` returns `project_count ≥ 1` \(project 5 with ≥ 3 entries\)$/m,
+      '- `team_get_cross_project_insights` (`workspace_id: "test-ws", project_number: 999`) returns `project_count ≥ 1` (project `999` with `entry_count ≥ 3`)'
+    );
+  }
 
   // Fix legacy hallucinated note in admin tests (add to standardDir loop)
   fixedContent = fixedContent.replace(/> \*\*Note:\*\* `?registerProject`? is an Admin method but is intentionally exposed exclusively via Code Mode API[^\n]*\n(?:> [^\n]*\n)*/g, '');

@@ -7,9 +7,20 @@ import { parseSqlStatement } from '../../src/codemode/sql-positional-binder.js'
 import { extractAndRecoverPreparedStatementCode } from '../../src/handlers/tools/codemode/sql-recovery.js'
 import { deepCamelToSnake } from '../../src/handlers/tools/codemode/secure-dispatcher.js'
 import { recoverStructuredJsonCode } from '../../src/handlers/tools/codemode/json-entry-structured.js'
+import { applyArgInterceptions } from '../../src/codemode/param-normalizer.js'
 import { resolveCreateEntryProjectContext } from '../../src/codemode/normalizers/generic-field-aliases.js'
+import {
+    captureActiveProjectRegistryState,
+    restoreActiveProjectRegistryState,
+    setActiveProjectRegistry,
+} from '../../src/codemode/normalizers/project-alias-helpers.js'
 import { resolveCodeModeSessionContext } from '../../src/handlers/tools/codemode/session-context.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
+import { attachCallToolInterceptor } from '../../src/server/mcp-server/tool-registration/call-interceptor.js'
+import { ConfigManager } from '../../src/utils/config-manager.js'
+import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
+import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/shared.js'
+import { ValidationError } from '../../src/types/errors.js'
 
 describe('SQL positional binding (C4)', () => {
     it('binds ? placeholders by column instead of grabbing the first number as entry_id', () => {
@@ -113,6 +124,78 @@ describe('Code Mode scope isolation (C3/H6)', () => {
             expect(defaultRes.workspaceId).toBe('default')
             expect(defaultRes.projectId).toBeUndefined()
             expect(defaultRes.numericProjectId).toBeUndefined()
+        }
+    })
+
+    it('returns structured VALIDATION_ERROR instead of throwing on conflicting workspace_id and project_number in create interceptions', async () => {
+        const reg = { 'memory-journal-mcp': { path: '/repo/mj', project_number: 5 } }
+        const prev = captureActiveProjectRegistryState()
+        setActiveProjectRegistry(reg)
+        try {
+            for (const methodName of ['create_entry', 'team_create_entry'] as const) {
+                const res = applyArgInterceptions(methodName, [
+                    { workspace_id: 'test-ws', project_number: 5, content: 'seed' },
+                ])
+                expect('error' in res).toBe(true)
+                if ('error' in res) {
+                    expect(res.error['success']).toBe(false)
+                    expect(res.error['code']).toBe('VALIDATION_ERROR')
+                    expect(res.error['error']).toContain("belongs to workspace 'memory-journal-mcp'")
+                }
+            }
+            const batchRes = applyArgInterceptions('batch_create_entries', [
+                { entries: [{ workspace_id: 'test-ws', project_number: 5, content: 'seed' }] },
+            ])
+            expect('error' in batchRes).toBe(true)
+            if ('error' in batchRes) {
+                expect(batchRes.error['code']).toBe('VALIDATION_ERROR')
+            }
+        } finally {
+            restoreActiveProjectRegistryState(prev)
+        }
+
+        const cfgMgr = new ConfigManager({
+            briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, projectRegistry: reg },
+        })
+        const handlers = new Map<string, (req: unknown, extra: unknown) => Promise<unknown>>()
+        handlers.set('tools/call', async () => {
+            throw new ValidationError('synthetic handler ValidationError')
+        })
+        try {
+            attachCallToolInterceptor(
+                handlers,
+                { db: {} as never, configManager: cfgMgr, runtime: new ServerRuntime(), allowedIoRoots: [] },
+                { name: 'test', version: '1.0.0', transport: 'stdio' },
+                [],
+                [{ name: 'create_entry' } as never, { name: 'team_create_entry' } as never, { name: 'other_tool' } as never],
+                new Set(['create_entry', 'team_create_entry', 'other_tool']),
+                {}
+            )
+            const callTool = handlers.get('tools/call')
+            expect(callTool).toBeDefined()
+            if (callTool !== undefined) {
+                for (const name of ['create_entry', 'team_create_entry'] as const) {
+                    const out = (await callTool(
+                        {
+                            method: 'tools/call',
+                            params: { name, arguments: { workspace_id: 'test-ws', project_number: 5, content: 'seed' } },
+                        },
+                        {}
+                    )) as { isError?: boolean; structuredContent?: Record<string, unknown> }
+                    expect(out.isError).toBe(true)
+                    expect(out.structuredContent?.['success']).toBe(false)
+                    expect(out.structuredContent?.['code']).toBe('VALIDATION_ERROR')
+                }
+                const thrownOut = (await callTool(
+                    { method: 'tools/call', params: { name: 'other_tool', arguments: {} } },
+                    {}
+                )) as { isError?: boolean; structuredContent?: Record<string, unknown> }
+                expect(thrownOut.isError).toBe(true)
+                expect(thrownOut.structuredContent?.['code']).toBe('VALIDATION_ERROR')
+                expect(thrownOut.structuredContent?.['error']).toBe('synthetic handler ValidationError')
+            }
+        } finally {
+            cfgMgr.close()
         }
     })
 })

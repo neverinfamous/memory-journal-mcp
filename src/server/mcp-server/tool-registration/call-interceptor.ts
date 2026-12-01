@@ -26,8 +26,9 @@ import {
     assertToolFilterAllowsCall,
     isAutonomousShimBlockedByFilter,
 } from '../../../handlers/tools/dummy-filter-helpers.js'
+import { ZodError } from 'zod'
 import { enforceAccessBoundary } from '../../../auth/validation.js'
-import { AuthorizationError, PermissionError } from '../../../types/errors.js'
+import { AuthorizationError, MemoryJournalMcpError, PermissionError } from '../../../types/errors.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import type { PromptDefinition } from '../../registration.js'
@@ -398,6 +399,21 @@ async function executeInterceptedToolCall(
     } catch (error: unknown) {
         const handled = toThrownValidationResponse(error, request)
         if (handled !== undefined) return handled
+        if (error instanceof MemoryJournalMcpError || error instanceof ZodError) {
+            const errorResult = { ...formatHandlerError(error) }
+            const reqObj = isRecord(request) ? request : undefined
+            const reqParams =
+                reqObj !== undefined && isRecord(reqObj['params']) ? reqObj['params'] : undefined
+            const action = typeof reqParams?.['name'] === 'string' ? reqParams['name'] : 'unknown'
+            const input = isRecord(reqParams?.['arguments']) ? reqParams['arguments'] : {}
+            logAgentIssue({
+                source: 'MCP',
+                action,
+                input,
+                error: errorResult.error,
+            })
+            return formatTokenEstimatedError(errorResult, true)
+        }
         throw error
     }
 }
