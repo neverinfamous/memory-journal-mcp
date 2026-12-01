@@ -11,6 +11,10 @@ import {
     sanitizeErrorMessageForResponse,
 } from '../../src/utils/error-helpers.js'
 import { evaluateWorkspaceAnchors } from '../../src/handlers/tools/git-staleness.js'
+import {
+    normalizeRelationshipTypeInput,
+    preprocessRelationshipItem,
+} from '../../src/handlers/tools/schemas/entry-constants.js'
 import { isRecord } from '../../src/utils/type-guards.js'
 import type { ToolHandlerConfig } from '../../src/types/index.js'
 
@@ -138,5 +142,21 @@ describe('CMS-04 REM Self-Healing Regressions (Part 2)', () => {
         } finally {
             fs.rmSync(tmpBase, { recursive: true, force: true })
         }
+    })
+
+    it('normalizes relationship type synonyms like documents and follows_up while preserving caused_by', () => {
+        expect(normalizeRelationshipTypeInput('documents')).toBe('clarifies')
+        expect(normalizeRelationshipTypeInput('explains')).toBe('clarifies')
+        expect(normalizeRelationshipTypeInput('summarizes')).toBe('clarifies')
+        expect(normalizeRelationshipTypeInput('follows_up')).toBe('evolves_from')
+        expect(normalizeRelationshipTypeInput('related-to')).toBe('relates_to')
+        expect(normalizeRelationshipTypeInput('caused_by')).toBe('caused_by')
+
+        expect(
+            preprocessRelationshipItem({ target_id: 17337, relation_type: 'documents' })
+        ).toEqual({
+            targetId: 17337,
+            relationType: 'clarifies',
+        })
     })
 })
