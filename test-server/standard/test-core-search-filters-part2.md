@@ -22,12 +22,16 @@
 ---
 ## Importance, Pagination, Highlights & Hybrid Ranking
 
+> [!NOTE]
+> - Use a disposable archived entry (`workspace_id: "test-ws"`, `project_number: 999`, containing `"test"`, `is_archived: true`) to verify `include_archived: false` vs `true`, and a disposable `commit-narrative` entry (`workspace_id: "test-ws"`, `project_number: 999`, `tags: ["commit-narrative"]`, `auto_context: '{"commits":["0000000"]}'`) to verify `exclude_tags: ["commit-narrative"]` while keeping `S1–S17` intact, then permanently delete them afterward.
+> - When `projectRegistry` is active, pass `project_number: 999` alongside `workspace_id: "test-ws"` on `search_entries` / `search_by_date_range` to enable cross-DB team merging (`source: 'team'`, `alsoInTeam`).
+
 | Test                   | Command/Action                                                                                                      | Expected Result                                                                                                                                                                               |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Importance sort        | `search_entries(workspace_id: "test-ws", query: "architecture", sort_by: "importance")`                             | Results sorted by `importanceScore` DESC with `importanceScore` field on every entry                                                                                                          |
 | Importance sort rcnt   | `get_recent_entries(workspace_id: "test-ws", limit: 5, sort_by: "importance")`                                      | Results sorted by `importanceScore` DESC with `importanceScore` field on every entry                                                                                                          |
 | Importance sort date   | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", sort_by: "importance")` | Results sorted by `importanceScore` DESC with `importanceScore` field on every entry                                                                                                     |
-| Default no overhead    | `search_entries(workspace_id: "test-ws", query: "architecture")`                                                    | No `importanceScore` field present on entries (default `sort_by: 'timestamp'`)                                                                                                                |
+| Default no overhead   | `get_recent_entries(workspace_id: "test-ws", limit: 5)` / `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31")` | No `importanceScore` field present on entries (default `sort_by: 'timestamp'`; `search_entries` always attaches `importanceScore`)                                                        |
 | Search (archived off)  | `search_entries(workspace_id: "test-ws", query: "test", include_archived: false)` (or omit)                         | Excludes archived entries from FTS/semantic results                                                                                                                                           |
 | Search (archived on)   | `search_entries(workspace_id: "test-ws", query: "test", include_archived: true)`                                    | Returns archived entries alongside active entries in results                                                                                                                                  |
 | Search date range arch | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", include_archived: true)` | Returns archived entries matching date range                                                                                                                                              |
@@ -49,7 +53,7 @@
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
 - Agent reports the Total Token Estimate in the final summary (using `_meta.tokenEstimate` from responses). The tokens tracked should only count the estimated tokens that actually entered the context window.
-- `search_entries` with `mode: 'auto'` correctly identifies conversational prompts and bridges keyword + semantic via Reciprocal Rank Fusion
+- `search_entries` with `mode: 'auto'` routes questions to `semantic (auto)` and 3+ word multi-term queries to `hybrid (auto)` via Reciprocal Rank Fusion
 - `search_entries` `mode: 'fts'` phrase, prefix, and boolean operators work correctly
 - `search_entries` gracefully falls back to LIKE for FTS5-unsafe queries (single quotes, `%`)
 - `search_entries` gracefully falls back to fuzzy Levenshtein matching when `fuzzy_match` is true and FTS yields zero results
@@ -61,12 +65,12 @@
 - `search_entries` with `sort_by: 'importance'` returns entries with `importanceScore` field sorted descending
 - `get_recent_entries` with `sort_by: 'importance'` returns entries with `importanceScore` field sorted descending
 - `search_by_date_range` with `sort_by: 'importance'` returns entries with `importanceScore` field sorted descending
-- Default `sort_by` (timestamp) produces zero overhead — no `importanceScore` field present
+- Default `sort_by` (timestamp) produces zero overhead on `get_recent_entries` and `search_by_date_range` — no `importanceScore` field present (`search_entries` always attaches `importanceScore`)
 - `search_entries` and `search_by_date_range` correctly respect the `include_archived` filter
 - Keyset cursor pagination (`cursor` & `next_cursor`) works reliably across FTS, semantic, and date range search modes
 - `search_entries` with `include_highlights: true` returns snippets with FTS query terms highlighted
 - `search_entries` with `include_facets: true` returns aggregate tag and entry-type distribution counts
-- Hybrid mode properly supports `ftsWeight` and `semanticWeight` dynamic biasing multipliers
+- Hybrid mode properly supports `fts_weight` / `semantic_weight` (`ftsWeight` / `semanticWeight`) dynamic biasing multipliers
 - FTS query parser safely preserves balanced double-quotes for true phrase matching without crashing
 - `exact_match: true` successfully maps to `fuzzy_match: false` resulting in exact matching
 - `exact_match: false` successfully maps to `fuzzy_match: true` resulting in Levenshtein matching

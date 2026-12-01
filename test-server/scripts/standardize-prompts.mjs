@@ -467,19 +467,31 @@ for (const file of standardFiles) {
       '| Restore nonexistent       | `restore_entry(workspace_id: "test-ws", entry_id: 999999)`                                                                              | Structured error: `{ success: false, error: "Entry 999999 not found or not deleted" }`        |'
     );
   }
-  if (file === 'test-core-search-filters-part1.md') {
+  if (file === 'test-core-search-filters-part1.md' || file === 'test-core-search-filters-part2.md') {
     if (!fixedContent.includes('Use a disposable archived entry')) {
+      const archivedNote =
+        file === 'test-core-search-filters-part2.md'
+          ? [
+              '## Importance, Pagination, Highlights & Hybrid Ranking',
+              '',
+              '> [!NOTE]',
+              '> - Use a disposable archived entry (`workspace_id: "test-ws"`, `project_number: 999`, containing `"test"`, `is_archived: true`) to verify `include_archived: false` vs `true`, and a disposable `commit-narrative` entry (`workspace_id: "test-ws"`, `project_number: 999`, `tags: ["commit-narrative"]`, `auto_context: \'{"commits":["0000000"]}\'`) to verify `exclude_tags: ["commit-narrative"]` while keeping `S1–S17` intact, then permanently delete them afterward.',
+              '> - When `projectRegistry` is active, pass `project_number: 999` alongside `workspace_id: "test-ws"` on `search_entries` / `search_by_date_range` to enable cross-DB team merging (`source: \'team\'`, `alsoInTeam`).',
+              '',
+              '| Test',
+            ].join('\n')
+          : [
+              '## Filters',
+              '',
+              '> [!NOTE]',
+              '> - Use a disposable archived entry (`workspace_id: "test-ws"`, `project_number: 999`, containing `"test"`, `is_archived: true`) to verify `include_archived: false` vs `true` while keeping `S1–S17` intact, then permanently delete it afterward.',
+              '> - When `projectRegistry` is active, pass `project_number: 999` alongside `workspace_id: "test-ws"` on `search_entries` / `search_by_date_range` to enable cross-DB team merging (`source: \'team\'`, `alsoInTeam`).',
+              '',
+              '| Test',
+            ].join('\n');
       fixedContent = fixedContent.replace(
-        /## Filters\r?\n\r?\n\| Test/,
-        [
-          '## Filters',
-          '',
-          '> [!NOTE]',
-          '> - Use a disposable archived entry (`workspace_id: "test-ws"`, `project_number: 999`, containing `"test"`, `is_archived: true`) to verify `include_archived: false` vs `true` while keeping `S1–S17` intact, then permanently delete it afterward.',
-          '> - When `projectRegistry` is active, pass `project_number: 999` alongside `workspace_id: "test-ws"` on `search_entries` / `search_by_date_range` to enable cross-DB team merging (`source: \'team\'`, `alsoInTeam`).',
-          '',
-          '| Test',
-        ].join('\n')
+        /## (?:Filters|Importance, Pagination, Highlights & Hybrid Ranking)\r?\n\r?\n\| Test/,
+        archivedNote
       );
     }
     fixedContent = fixedContent.replace(
