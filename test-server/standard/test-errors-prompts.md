@@ -46,17 +46,22 @@ pnpm run test:prompts
 
 Every tool must return `{success: false, error, code, category, suggestion, recoverable}` for errors — **never raw MCP exceptions**. Verify the pattern across representative tools from each group.
 
+> [!NOTE]
+> Under default `agentHealing`, invalid `entry_type` values auto-heal to `entryType: "other"` + tag `["invalid"]`; test `content: ""` (or pass `--no-agent-healing`) for `VALIDATION_ERROR`, and clean up any disposable entries created by auto-healing (`delete_entry(..., permanent: true)` / `team_batch_delete_entries(..., permanent: true)`) so `S1–S17` remain intact.
+
 | Group      | Tool                                   | Error Trigger                                      | Expected Result                                                                    |
 | ---------- | -------------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| **core**   | `create_entry`                         | `entry_type: "invalid"`                            | `success:false`, `code:"VALIDATION_ERROR"`, `category:"validation"`, enum in error |
+| **core**   | `create_entry`                               | `workspace_id: "test-ws", project_number: 999, content: ""`                 | `success:false`, `code:"VALIDATION_ERROR"`, `category:"validation"` |
+| **core**   | `create_entry`                               | `workspace_id: "test-ws", project_number: 999, content: "x", entry_type: "invalid"` | `{ success: true, entry: { entryType: "other", tags: ["invalid"] } }` (auto-healed under default `agentHealing`; `VALIDATION_ERROR` listing valid types when `--no-agent-healing` is set) |
 | **core**   | `get_entry_by_id`                      | `entry_id: 999999`                                 | `success:false`, `code:"RESOURCE_NOT_FOUND"`, `category:"resource"`                |
 | **search** | `search_by_date_range`                 | `start_date: "2026-12-31", end_date: "2026-01-01"` | `success:false`, `code:"VALIDATION_ERROR"`, `suggestion` with date hint            |
 | **admin**  | `update_entry`                         | `entry_id: 999999, content: "x"`                   | `success:false`, `code:"RESOURCE_NOT_FOUND"`, `recoverable:true`                   |
-| **admin**  | `batch_update_entries`                 | `updates: [{ entry_id: 999999, content: "x" }]`    | `success:false`, `code:"AGGREGATE_ERROR"`, `aggregatedErrors` array returned      |
+| **admin**  | `batch_update_entries`                       | `workspace_id: "test-ws", project_number: 999, updates: [{ entry_id: 999999, content: "x" }]` | `success:false`, `code:"AGGREGATE_ERROR"`, `aggregated_errors` array returned |
 | **admin**  | `merge_tags`                           | `source_tag: "x", target_tag: "x"`                 | `success:false`, same-tag error with `category:"validation"`                       |
-| **backup** | `restore_backup`                       | `filename: "nonexistent.db"`                       | `success:false`, `code:"RESOURCE_NOT_FOUND"`, `details.resourceType`               |
-| **github** | `get_github_issue`                     | `issue_number: 999999`                             | `success:false`, `code:"RESOURCE_NOT_FOUND"`, `category:"resource"`                |
-| **team**   | `team_create_entry(workspace_id: "test-ws")` | `entry_type: "invalid"`                            | `success:false`, `code:"VALIDATION_ERROR"`, enum listed in error                   |
+| **backup** | `restore_backup`                             | `filename: "nonexistent.db", confirm: true`                                 | `success:false`, `code:"RESOURCE_NOT_FOUND"`, `details.resourceType` |
+| **github** | `get_github_issue`                           | `repo: "memory-journal-mcp", issue_number: 999999`                          | `success:false`, `code:"RESOURCE_NOT_FOUND"`, `category:"resource"` |
+| **team**   | `team_create_entry(workspace_id: "test-ws")` | `project_number: 999, content: ""`                                          | `success:false`, `code:"VALIDATION_ERROR"`, `category:"validation"` |
+| **team**   | `team_create_entry(workspace_id: "test-ws")` | `project_number: 999, content: "x", entry_type: "invalid"`                  | `{ success: true, entry: { entryType: "other", tags: ["invalid"] } }` (auto-healed under default `agentHealing`; `VALIDATION_ERROR` listing valid types when `--no-agent-healing` is set) |
 | **team**   | `team_update_entry(workspace_id: "test-ws")` | `entry_id: 999999, content: "x"`                   | `success:false`, `code:"RESOURCE_NOT_FOUND"`, `recoverable:true`                   |
 
 *Note: Team tools requiring `TEAM_AUTHOR` and protocol-level boundary validations are verified automatically by running `pnpm exec playwright test tests/e2e/stdio-transport.spec.ts`.*

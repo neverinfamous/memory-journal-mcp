@@ -515,6 +515,45 @@ for (const file of standardFiles) {
       '- Hybrid mode properly supports `fts_weight` / `semantic_weight` (`ftsWeight` / `semanticWeight`) dynamic biasing multipliers'
     );
   }
+  if (file === 'test-errors-prompts.md') {
+    if (!fixedContent.includes('clean up any disposable entries')) {
+      fixedContent = fixedContent.replace(
+        /Every tool must return `\{success: false, error, code, category, suggestion, recoverable\}` for errors — \*\*never raw MCP exceptions\*\*\. Verify the pattern across representative tools from each group\./,
+        [
+          'Every tool must return `{success: false, error, code, category, suggestion, recoverable}` for errors — **never raw MCP exceptions**. Verify the pattern across representative tools from each group.',
+          '',
+          '> [!NOTE]',
+          '> Under default `agentHealing`, invalid `entry_type` values auto-heal to `entryType: "other"` + tag `["invalid"]`; test `content: ""` (or pass `--no-agent-healing`) for `VALIDATION_ERROR`, and clean up any disposable entries created by auto-healing (`delete_entry(..., permanent: true)` / `team_batch_delete_entries(..., permanent: true)`) so `S1–S17` remain intact.',
+        ].join('\n')
+      );
+    }
+    fixedContent = fixedContent.replace(
+      /\| \*\*core\*\*   \| `create_entry`\s*\| `entry_type: "invalid"`\s*\| `success:false`, `code:"VALIDATION_ERROR"`, `category:"validation"`, enum in error \|/,
+      [
+        '| **core**   | `create_entry`                               | `workspace_id: "test-ws", project_number: 999, content: ""`                 | `success:false`, `code:"VALIDATION_ERROR"`, `category:"validation"` |',
+        '| **core**   | `create_entry`                               | `workspace_id: "test-ws", project_number: 999, content: "x", entry_type: "invalid"` | `{ success: true, entry: { entryType: "other", tags: ["invalid"] } }` (auto-healed under default `agentHealing`; `VALIDATION_ERROR` listing valid types when `--no-agent-healing` is set) |',
+      ].join('\n')
+    );
+    fixedContent = fixedContent.replace(
+      /\| \*\*admin\*\*  \| `batch_update_entries`\s*\| `updates: \[\{ entry_id: 999999, content: "x" \}\]`\s*\| `success:false`, `code:"AGGREGATE_ERROR"`, `aggregatedErrors` array returned\s*\|/,
+      '| **admin**  | `batch_update_entries`                       | `workspace_id: "test-ws", project_number: 999, updates: [{ entry_id: 999999, content: "x" }]` | `success:false`, `code:"AGGREGATE_ERROR"`, `aggregated_errors` array returned |'
+    );
+    fixedContent = fixedContent.replace(
+      /\| \*\*backup\*\* \| `restore_backup`\s*\| `filename: "nonexistent\.db"`\s*\| `success:false`, `code:"RESOURCE_NOT_FOUND"`, `details\.resourceType`\s*\|/,
+      '| **backup** | `restore_backup`                             | `filename: "nonexistent.db", confirm: true`                                 | `success:false`, `code:"RESOURCE_NOT_FOUND"`, `details.resourceType` |'
+    );
+    fixedContent = fixedContent.replace(
+      /\| \*\*github\*\* \| `get_github_issue`\s*\| `issue_number: 999999`\s*\| `success:false`, `code:"RESOURCE_NOT_FOUND"`, `category:"resource"`\s*\|/,
+      '| **github** | `get_github_issue`                           | `repo: "memory-journal-mcp", issue_number: 999999`                          | `success:false`, `code:"RESOURCE_NOT_FOUND"`, `category:"resource"` |'
+    );
+    fixedContent = fixedContent.replace(
+      /\| \*\*team\*\*   \| `team_create_entry\(workspace_id: "test-ws"\)` \| `entry_type: "invalid"`\s*\| `success:false`, `code:"VALIDATION_ERROR"`, enum listed in error\s*\|/,
+      [
+        '| **team**   | `team_create_entry(workspace_id: "test-ws")` | `project_number: 999, content: ""`                                          | `success:false`, `code:"VALIDATION_ERROR"`, `category:"validation"` |',
+        '| **team**   | `team_create_entry(workspace_id: "test-ws")` | `project_number: 999, content: "x", entry_type: "invalid"`                  | `{ success: true, entry: { entryType: "other", tags: ["invalid"] } }` (auto-healed under default `agentHealing`; `VALIDATION_ERROR` listing valid types when `--no-agent-healing` is set) |',
+      ].join('\n')
+    );
+  }
 
   // Fix legacy hallucinated note in admin tests (add to standardDir loop)
   fixedContent = fixedContent.replace(/> \*\*Note:\*\* `?registerProject`? is an Admin method but is intentionally exposed exclusively via Code Mode API[^\n]*\n(?:> [^\n]*\n)*/g, '');
