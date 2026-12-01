@@ -7,7 +7,7 @@ import { getRequestContext } from '../../../utils/request-context.js'
 import { autoIndexEntry } from '../../../utils/vector-index-helpers.js'
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
-import { coerceIntString, relaxedNumber } from '../schemas.js'
+import { coerceIntString, relaxedNumber, StrictWorkspaceIdSchema } from '../schemas.js'
 
 /**
  * [INVARIANT] When a caller supplies project_number, the target entry must belong to that
@@ -43,7 +43,7 @@ const RestoreEntryStrictSchema = z.preprocess(
         .object({
             entry_id: z.preprocess(coerceIntString, z.number().int().positive()),
             project_number: z.preprocess(coerceIntString, z.number().int().positive()).optional(),
-            workspace_id: z.string().max(255).optional(),
+            workspace_id: StrictWorkspaceIdSchema.optional(),
         })
         .strict()
 )

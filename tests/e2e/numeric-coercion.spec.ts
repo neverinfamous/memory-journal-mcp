@@ -94,6 +94,10 @@ test.describe('Numeric Coercion: Admin', () => {
         await assertNumericCoercion('delete_entry', { entry_id: 'abc' })
     })
 
+    test('restore_entry with entry_id: "abc" → handler error', async () => {
+        await assertNumericCoercion('restore_entry', { entry_id: 'abc' })
+    })
+
     test('add_to_vector_index with entry_id: "abc" → handler error', async () => {
         await assertNumericCoercion('add_to_vector_index', { entry_id: 'abc' })
     })

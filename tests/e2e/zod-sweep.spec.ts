@@ -133,6 +133,11 @@ test.describe('Zod Sweep: Admin', () => {
     const tools = [
         'update_entry',
         'delete_entry',
+        'restore_entry',
+        'batch_create_entries',
+        'batch_update_entries',
+        'batch_delete_entries',
+        'register_project',
         'update_project',
         'delete_project',
         'merge_tags',

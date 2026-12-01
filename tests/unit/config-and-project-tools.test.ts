@@ -964,6 +964,24 @@ describe('ConfigManager & Configuration Tools', () => {
             expect(zeroCandidateRes.archivedCount).toBe(0)
             expect(zeroCandidateRes.backupFile).toBeUndefined()
 
+            const emptyDefaultsRes = (await pruneTool.handler({})) as {
+                success: boolean
+                dryRun: boolean
+                archivedCount: number
+                prunedCount: number
+                hardDeletedCount: number
+            }
+            expect(emptyDefaultsRes.success).toBe(true)
+            expect(emptyDefaultsRes.dryRun).toBe(false)
+            expect(emptyDefaultsRes.archivedCount).toBe(0)
+
+            const negDaysRes = (await pruneTool.handler({
+                prune_older_than_days: -1,
+                dry_run: true,
+            })) as { success: boolean; code?: string }
+            expect(negDaysRes.success).toBe(false)
+            expect(negDaysRes.code).toBe('VALIDATION_ERROR')
+
             const oldEntry = db.createEntry({
                 content: 'Old candidate entry',
                 entryType: 'personal_reflection',

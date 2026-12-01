@@ -86,6 +86,39 @@ describe('audit pass 20 — admin/relationship project isolation', () => {
         expect(restoreEntry).not.toHaveBeenCalled()
     })
 
+    it('restore_entry rejects blank/whitespace workspace_id with VALIDATION_ERROR', async () => {
+        const restoreEntry = vi.fn().mockReturnValue(true)
+        const db = {
+            getEntryByIdIncludeDeleted: vi.fn(),
+            restoreEntry,
+        } as unknown as Db
+        for (const badWs of ['', '   '] as const) {
+            const res = (await callTool('restore_entry', { entry_id: 1, workspace_id: badWs }, db)) as Record<string, unknown>
+            expect(res['success']).toBe(false)
+            expect(res['code']).toBe('VALIDATION_ERROR')
+        }
+        expect(restoreEntry).not.toHaveBeenCalled()
+    })
+
+    it('rebuild_vector_index rejects blank/whitespace workspace_id with VALIDATION_ERROR', async () => {
+        const rebuildIndex = vi.fn()
+        const db = {} as unknown as Db
+        const vectorManager = { rebuildIndex } as unknown as Parameters<typeof rawCallTool>[3]
+        for (const badWs of ['', '   '] as const) {
+            const res = (await rawCallTool(
+                'rebuild_vector_index',
+                { workspace_id: badWs },
+                db,
+                vectorManager,
+                undefined,
+                testConfig
+            )) as Record<string, unknown>
+            expect(res['success']).toBe(false)
+            expect(res['code']).toBe('VALIDATION_ERROR')
+        }
+        expect(rebuildIndex).not.toHaveBeenCalled()
+    })
+
     it('link_entries refuses to link entries outside the requested project (H4)', async () => {
         const linkEntries = vi.fn()
         const db = {

@@ -66,7 +66,7 @@ export const RebuildVectorIndexSchemaMcp = z
 export const RebuildVectorIndexStrictSchema = z
     .object({
         project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-        workspace_id: z.string().max(255).optional(),
+        workspace_id: StrictWorkspaceIdSchema.optional(),
         session_id: z.string().max(255).optional(),
     })
     .strict()
