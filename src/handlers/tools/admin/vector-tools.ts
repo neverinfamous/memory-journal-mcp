@@ -6,7 +6,12 @@ import {
     RebuildVectorIndexOutputSchema,
     AddToVectorIndexOutputSchema,
 } from './schemas.js'
-import { coerceIntString, relaxedNumber, StrictProjectNumberSchema } from '../schemas.js'
+import {
+    coerceIntString,
+    relaxedNumber,
+    StrictProjectNumberSchema,
+    StrictWorkspaceIdSchema,
+} from '../schemas.js'
 import { logger } from '../../../utils/logger.js'
 import { sanitizeErrorForLogging } from '../../../utils/security-utils.js'
 import { isRecord } from '../../../utils/type-guards.js'
@@ -45,7 +50,7 @@ export const AddToVectorIndexSchema = z.preprocess(
         .object({
             entry_id: z.preprocess(coerceIntString, z.number().int().positive()),
             project_number: z.preprocess(coerceIntString, z.number().int().positive()).optional(),
-            workspace_id: z.string().max(255).optional(),
+            workspace_id: StrictWorkspaceIdSchema.optional(),
         })
         .strict()
 )

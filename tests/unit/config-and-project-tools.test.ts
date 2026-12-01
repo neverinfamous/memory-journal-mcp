@@ -428,8 +428,22 @@ describe('ConfigManager & Configuration Tools', () => {
             expect(bc.insights).toBe(false)
         })
 
-        it('should reject out-of-range briefing_importance_threshold', () => {
+        it('should reject out-of-range briefing_importance_threshold and non-numeric briefing_entries, and allow empty no-op', async () => {
             expect(() => updateConfigurationSchema.parse({ briefing_importance_threshold: 1.5 })).toThrow()
+            expect(() => updateConfigurationSchema.parse({ briefing_entries: 'abc' })).toThrow()
+
+            const mgr = new ConfigManager({
+                rawToolFilter: 'full',
+                toolFilterConfig: null,
+                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+            })
+            try {
+                const noop = await handleUpdateConfiguration({}, { runtime: { configManager: mgr } as never })
+                expect(noop.success).toBe(true)
+                expect(noop.updated).toEqual([])
+            } finally {
+                mgr.close()
+            }
         })
 
         it('should roll back file provenance when persistToFile fails so unrelated reloads do not clobber in-memory updates', () => {
@@ -853,6 +867,17 @@ describe('ConfigManager & Configuration Tools', () => {
             }
             expect(getTooLong.success).toBe(false)
             expect(getTooLong.code).toBe('VALIDATION_ERROR')
+
+            const updEmpty = (await updateTool.handler({})) as { success: boolean; code?: string }
+            expect(updEmpty.success).toBe(false)
+            expect(updEmpty.code).toBe('VALIDATION_ERROR')
+
+            const updNonString = (await updateTool.handler({ name: 123 })) as {
+                success: boolean
+                code?: string
+            }
+            expect(updNonString.success).toBe(false)
+            expect(updNonString.code).toBe('VALIDATION_ERROR')
 
             const delEmpty = (await deleteTool.handler({})) as { success: boolean; code?: string }
             expect(delEmpty.success).toBe(false)
