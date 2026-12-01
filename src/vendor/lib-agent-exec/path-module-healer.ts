@@ -176,6 +176,7 @@ const REQUIRE_CALL_RE = /\brequire\s*\(\s*(['"])(\.[^'"]+)\1\s*\)/g;
 const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*(['"])(\.[^'"]+)\1((?:\s*,[^)]{0,512})?)\)/g;
 
 function healRequireCalls(code: string, cwd: string, target: HealTarget | undefined, skipValid: boolean, state: ModuleHealState, getSpans: () => NonCodeSpans, cache: ModuleDetailCache): string {
+  if (!code.includes(')')) return code;
   REQUIRE_CALL_RE.lastIndex = 0;
   return code.replace(REQUIRE_CALL_RE, (fullMatch: string, _quote: string, relPath: string, offset: number) => {
     if (isIndexInSpans(getSpans(), offset)) return fullMatch;
@@ -187,6 +188,7 @@ function healRequireCalls(code: string, cwd: string, target: HealTarget | undefi
 }
 
 function healDynamicImports(code: string, cwd: string, target: HealTarget | undefined, skipValid: boolean, state: ModuleHealState, getSpans: () => NonCodeSpans, cache: ModuleDetailCache): string {
+  if (!code.includes(')')) return code;
   DYNAMIC_IMPORT_RE.lastIndex = 0;
   return code.replace(DYNAMIC_IMPORT_RE, (fullMatch: string, quote: string, relPath: string, extraArgs: string | undefined, offset: number) => {
     if (isIndexInSpans(getSpans(), offset)) return fullMatch;

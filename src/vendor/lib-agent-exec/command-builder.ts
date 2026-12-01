@@ -413,7 +413,8 @@ export function buildCommand(
   const evalInterpreterDefaulted = payload.type === 'eval' && (payload.interpreter === undefined || payload.interpreter.trim().length === 0);
   let initialInterceptedBase = '';
   if (!callerBypassedInterceptors) {
-    const ctxArgs = payload.type === 'command' ? (payload.args ?? []) : (payload.args !== undefined ? [...payload.args] : []);
+    // [INVARIANT]: Clone caller args before interceptors mutate `ctx.args` in place, even when copy-on-write healers return the input array unchanged.
+    const ctxArgs = payload.args !== undefined ? [...payload.args] : [];
     const initialCtx: ExecutionContext = { cmdBasename: cmdBaseLower, args: ctxArgs, envOverrides, payload, cwd };
     const preBase = cmdBaseLower.replace(CMD_EXT_STRIP_RE, '');
     systemInterceptor(initialCtx);
