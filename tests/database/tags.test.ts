@@ -134,4 +134,12 @@ describe('TagsManager', () => {
     it('should throw on merging a non-existent tag', () => {
         expect(() => manager.mergeTags('ghostTag', 'targetTag')).toThrow(/not found/i)
     })
+
+    it('should reject blank, oversized, or control-character tags in mergeTags', () => {
+        expect(() => manager.mergeTags('   ', 'targetTag')).toThrow(/empty or whitespace/i)
+        expect(() => manager.mergeTags('sourceTag', '   ')).toThrow(/empty or whitespace/i)
+        expect(() => manager.mergeTags('a'.repeat(101), 'targetTag')).toThrow(/at most 100/i)
+        expect(() => manager.mergeTags('bad\u0001tag', 'targetTag')).toThrow(/control characters/i)
+        expect(() => manager.mergeTags('sourceTag', 'bad\ntag')).toThrow(/control characters/i)
+    })
 })

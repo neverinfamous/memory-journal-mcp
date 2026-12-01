@@ -206,6 +206,39 @@ describe('Tool Handler Coverage', () => {
             expect(result.success).toBe(false)
             expect(result.error).toContain('Tag not found: nonexistent_src_xyz')
         })
+
+        it('should reject case-insensitive/trimmed same-tag, blank/control-char tags, blank workspace_id, and strict unknown keys', async () => {
+            const invalidCases: Record<string, unknown>[] = [
+                { source_tag: 'Same-Tag', target_tag: 'same-tag' },
+                { source_tag: ' same-tag ', target_tag: 'same-tag' },
+                { source_tag: '', target_tag: 'valid-tag' },
+                { source_tag: '   ', target_tag: 'valid-tag' },
+                { source_tag: 'valid-tag', target_tag: '   ' },
+                { source_tag: 'bad\u0001tag', target_tag: 'valid-tag' },
+                { source_tag: 'valid-tag', target_tag: 'bad\ntag' },
+                { source_tag: 'a'.repeat(101), target_tag: 'valid-tag' },
+                { source_tag: 'valid-tag', target_tag: 'a'.repeat(101) },
+                { source_tag: 'valid-tag', target_tag: 'other-tag', workspace_id: '' },
+                { source_tag: 'valid-tag', target_tag: 'other-tag', workspace_id: '   ' },
+                { source_tag: 'valid-tag', target_tag: 'other-tag', unknown_key_xyz: 123 },
+            ]
+            for (const args of invalidCases) {
+                const res = (await callTool('merge_tags', args, db)) as {
+                    success: boolean
+                    code?: string
+                }
+                expect(res.success).toBe(false)
+                expect(res.code).toBe('VALIDATION_ERROR')
+            }
+
+            const wildcardRes = (await callTool(
+                'merge_tags',
+                { source_tag: 'nonexistent_wildcard_src', target_tag: 'x', workspace_id: '*' },
+                db
+            )) as { success: boolean; code?: string }
+            expect(wildcardRes.success).toBe(false)
+            expect(wildcardRes.code).toBe('RESOURCE_NOT_FOUND')
+        })
     })
 
     // ========================================================================

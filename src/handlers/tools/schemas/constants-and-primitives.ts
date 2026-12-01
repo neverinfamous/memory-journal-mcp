@@ -4,6 +4,7 @@
 
 import { z } from 'zod'
 import { isRecord } from '../../../utils/type-guards.js'
+import { MAX_TAG_LENGTH, TAG_CONTROL_CHAR_RE } from '../../../types/entities.js'
 import {
     FROM_ENTRY_ID_RELATIONSHIP_ERROR,
     hasRelationshipSourceKey,
@@ -107,4 +108,14 @@ export const StrictWorkspaceIdSchema = z
     .max(255)
     .refine((v) => v.trim().length > 0, {
         message: 'workspace_id cannot be empty or whitespace.',
+    })
+
+/** Strict tag-name validator for tag-mutation boundaries (trimmed, 1-100 chars, no control characters). */
+export const StrictTagNameSchema = z
+    .string()
+    .trim()
+    .min(1, 'Tag name cannot be empty or whitespace.')
+    .max(MAX_TAG_LENGTH, `Tag name must be at most ${String(MAX_TAG_LENGTH)} characters.`)
+    .refine((v) => !TAG_CONTROL_CHAR_RE.test(v), {
+        message: 'Tag names must not contain control characters',
     })

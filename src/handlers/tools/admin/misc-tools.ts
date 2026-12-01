@@ -6,7 +6,12 @@ import { sanitizeAuditEntryForEgress } from '../../../audit/audit-resource.js'
 import { ValidationError } from '../../../types/errors.js'
 import { resolveWriteWorkspaceId } from '../write-workspace.js'
 import { activeProjectRegistry, alignedProjectFilter, pairStoredScope } from '../../../utils/write-scope.js'
-import { relaxedNumber, StrictProjectNumberSchema } from '../schemas.js'
+import {
+    relaxedNumber,
+    StrictProjectNumberSchema,
+    StrictTagNameSchema,
+    StrictWorkspaceIdSchema,
+} from '../schemas.js'
 import { healAgentHallucinations } from '../schemas/hallucination-healer.js'
 import {
     MergeTagsOutputSchema,
@@ -56,14 +61,14 @@ export const MergeTagsSchema = z
     .object({
         source_tag: z.preprocess(
             (v) => (typeof v === 'number' && Number.isFinite(v) ? String(v) : v),
-            z.string().min(1)
+            StrictTagNameSchema
         ),
         target_tag: z.preprocess(
             (v) => (typeof v === 'number' && Number.isFinite(v) ? String(v) : v),
-            z.string().min(1)
+            StrictTagNameSchema
         ),
         project_number: StrictProjectNumberSchema.optional(),
-        workspace_id: z.string().max(255).optional(),
+        workspace_id: StrictWorkspaceIdSchema.optional(),
     })
     .strict()
 
@@ -78,7 +83,7 @@ function executeMergeTags(
         const input = MergeTagsSchema.parse(healedParams)
         const { source_tag, target_tag } = input
 
-        if (source_tag === target_tag) {
+        if (source_tag.toLowerCase() === target_tag.toLowerCase()) {
             return {
                 success: false,
                 sourceTag: source_tag,

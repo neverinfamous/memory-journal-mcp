@@ -246,6 +246,12 @@ export interface CreateTeamEntryInput extends CreateEntryInput {
     workspaceId?: string | undefined
 }
 
+/** Maximum character length for a tag name */
+export const MAX_TAG_LENGTH = 100
+
+/** Control characters and Unicode line/paragraph separators disallowed in tag names */
+export const TAG_CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/u
+
 /**
  * Common hallucinated tags -> canonical tags
  */

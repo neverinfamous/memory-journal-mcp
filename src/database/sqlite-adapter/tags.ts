@@ -4,7 +4,7 @@ import { ResourceNotFoundError, QueryError, ValidationError } from '../../types/
 import type { Tag } from '../../types/index.js'
 import type { NativeConnectionManager } from './native-connection.js'
 import { effectiveWorkspace } from '../workspace-scope.js'
-import { TAG_ALIASES } from '../../types/entities.js'
+import { MAX_TAG_LENGTH, TAG_ALIASES, TAG_CONTROL_CHAR_RE } from '../../types/entities.js'
 import { bucketInParams, runImmediateWriteTx } from './row-helpers.js'
 
 const hasDeletedAtCache = new WeakMap<Database, boolean>()
@@ -186,7 +186,20 @@ export class TagsManager {
         workspaceId?: string,
         projectNumber?: number
     ): { entriesUpdated: number; sourceDeleted: boolean } {
-        if (sourceTag.trim().toLowerCase() === targetTag.trim().toLowerCase()) {
+        const trimmedSource = sourceTag.trim()
+        const trimmedTarget = targetTag.trim()
+        if (trimmedSource.length === 0 || trimmedTarget.length === 0) {
+            throw new ValidationError('Tag name cannot be empty or whitespace.')
+        }
+        if (trimmedSource.length > MAX_TAG_LENGTH || trimmedTarget.length > MAX_TAG_LENGTH) {
+            throw new ValidationError(
+                `Tag name must be at most ${String(MAX_TAG_LENGTH)} characters.`
+            )
+        }
+        if (TAG_CONTROL_CHAR_RE.test(trimmedSource) || TAG_CONTROL_CHAR_RE.test(trimmedTarget)) {
+            throw new ValidationError('Tag names must not contain control characters')
+        }
+        if (trimmedSource.toLowerCase() === trimmedTarget.toLowerCase()) {
             throw new ValidationError(
                 `Cannot merge tag '${sourceTag}' into itself ('${targetTag}').`
             )
@@ -199,7 +212,7 @@ export class TagsManager {
         const scopedProject = projectNumber
 
         const result = runImmediateWriteTx(this.db, () => {
-            const sourceTagId = this.resolveSourceTagId(sourceTag)
+            const sourceTagId = this.resolveSourceTagId(trimmedSource)
             const entryIds = this.selectSourceTagEntryIds(
                 sourceTagId,
                 scopedWorkspace,
@@ -209,9 +222,9 @@ export class TagsManager {
                 (scopedWorkspace !== undefined || scopedProject !== undefined) &&
                 entryIds.length === 0
             ) {
-                throw new ResourceNotFoundError('Tag', sourceTag)
+                throw new ResourceNotFoundError('Tag', trimmedSource)
             }
-            const targetTagId = this.ensureTargetTagId(sourceTagId, targetTag)
+            const targetTagId = this.ensureTargetTagId(sourceTagId, trimmedTarget)
             const entriesUpdated = this.linkTargetTagToEntries(targetTagId, entryIds)
             const sourceDeleted = this.detachSourceTag(sourceTagId, entryIds)
             return { entriesUpdated, sourceDeleted }
@@ -221,7 +234,11 @@ export class TagsManager {
         logger.info('Tags merged', {
             module: 'SqliteAdapter',
             operation: 'mergeTags',
-            context: { sourceTag, targetTag, entriesUpdated: result.entriesUpdated },
+            context: {
+                sourceTag: trimmedSource,
+                targetTag: trimmedTarget,
+                entriesUpdated: result.entriesUpdated,
+            },
         })
 
         return result

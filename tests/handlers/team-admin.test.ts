@@ -551,5 +551,32 @@ describe('Team Admin Tool Handlers', () => {
             expect(result.success).toBe(false)
             expect(result.error).toContain('Team database not configured')
         })
+
+        it('should reject case-insensitive same-tag, blank/control-char tags, blank workspace_id, and strict unknown keys', async () => {
+            const invalidCases: Record<string, unknown>[] = [
+                { source_tag: 'Same-Tag', target_tag: 'same-tag', project_number: 1 },
+                { source_tag: '   ', target_tag: 'valid-tag', project_number: 1 },
+                { source_tag: 'valid-tag', target_tag: '   ', project_number: 1 },
+                { source_tag: 'bad\u0001tag', target_tag: 'valid-tag', project_number: 1 },
+                { source_tag: 'valid-tag', target_tag: 'bad\ntag', project_number: 1 },
+                { source_tag: 'a'.repeat(101), target_tag: 'valid-tag', project_number: 1 },
+                { source_tag: 'valid-tag', target_tag: 'other-tag', project_number: 1, workspace_id: '   ' },
+                { source_tag: 'valid-tag', target_tag: 'other-tag', project_number: 1, unknown_key_xyz: 123 },
+            ]
+            for (const args of invalidCases) {
+                const res = (await callTool(
+                    'team_merge_tags',
+                    args,
+                    personalDb,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    teamDb
+                )) as { success: boolean; code?: string }
+                expect(res.success).toBe(false)
+                expect(res.code).toBe('VALIDATION_ERROR')
+            }
+        })
     })
 })

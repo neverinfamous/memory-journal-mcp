@@ -37,7 +37,7 @@ export function createTeamMergeTagsTool(context: ToolContext): ToolDefinition {
                         "Wildcard workspace_id '*' is not supported for team_merge_tags. Specify a concrete workspace_id."
                     )
                 }
-                if (source_tag === target_tag) {
+                if (source_tag.toLowerCase() === target_tag.toLowerCase()) {
                     return {
                         success: false,
                         error: 'Source and target tags must be different',

@@ -7,6 +7,8 @@ import {
     coerceIntString,
     relaxedNumber,
     StrictProjectNumberSchema,
+    StrictTagNameSchema,
+    StrictWorkspaceIdSchema,
     MAX_BATCH_SIZE,
     BatchResultOutputSchema,
     healAgentHallucinations,
@@ -252,10 +254,10 @@ export const TeamRestoreEntrySchemaMcp = z.preprocess(
 /** team_merge_tags — strict */
 export const TeamMergeTagsSchema = z
     .object({
-        source_tag: z.string().min(1),
-        target_tag: z.string().min(1),
+        source_tag: StrictTagNameSchema,
+        target_tag: StrictTagNameSchema,
         project_number: StrictProjectNumberSchema.optional(),
-        workspace_id: z.string().max(255).optional(),
+        workspace_id: StrictWorkspaceIdSchema.optional(),
     })
     .strict()
 
