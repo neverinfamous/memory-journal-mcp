@@ -6,7 +6,8 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
-import { callTool as _callTool } from '../../src/handlers/tools/index.js'
+import { callTool as _callTool, getTools } from '../../src/handlers/tools/index.js'
+import { relaxInputSchemaForMcp } from '../../src/server/mcp-server/tool-registration/schema-relaxation.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import type { GitHubIntegration } from '../../src/github/github-integration/index.js'
 
@@ -1828,6 +1829,45 @@ describe('GitHub Tool Handlers', () => {
                 expect(res.success, JSON.stringify(args)).toBe(false)
                 expect(res.code, JSON.stringify(args)).toBe('VALIDATION_ERROR')
             }
+        })
+
+        it('accepts due_on: null on create_github_milestone MCP schema and handler, and promotes milestone_id alias', async () => {
+            const github = createMockGitHub()
+            const tools = getTools(db, null, undefined, github)
+            const createDef = tools.find((t) => t.name === 'create_github_milestone')
+            expect(createDef).toBeDefined()
+            const relaxed = relaxInputSchemaForMcp(createDef?.inputSchema) as {
+                safeParse: (val: unknown) => { success: boolean }
+            }
+            expect(relaxed.safeParse({ title: 'No Due Date', due_on: null }).success).toBe(true)
+
+            const created = (await callTool(
+                'create_github_milestone',
+                { title: 'No Due Date', due_on: null },
+                db,
+                undefined,
+                github
+            )) as { success?: boolean }
+            expect(created.success).toBe(true)
+
+            const byAlias = (await callTool(
+                'get_github_milestone',
+                { milestone_id: 1 },
+                db,
+                undefined,
+                github
+            )) as { milestone?: { number?: number } }
+            expect(byAlias.milestone?.number).toBe(1)
+
+            const aliasConflict = (await callTool(
+                'get_github_milestone',
+                { milestone_number: 1, milestone_id: 2 },
+                db,
+                undefined,
+                github
+            )) as { success?: boolean; code?: string }
+            expect(aliasConflict.success).toBe(false)
+            expect(aliasConflict.code).toBe('VALIDATION_ERROR')
         })
     })
 })

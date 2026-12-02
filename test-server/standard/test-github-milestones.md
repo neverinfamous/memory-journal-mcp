@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — GitHub Integration (Milestones)
 
-**Scope:** GitHub write tools — issue lifecycle, Kanban mutations, milestones lifecycle, and test cleanup.
+**Scope:** GitHub milestone read/CRUD lifecycle (`get_github_milestones`, `get_github_milestone`, `create_github_milestone`, `update_github_milestone`, `delete_github_milestone`), milestone MCP resources (`memory://github/milestones/{+repo}`, `memory://milestones/{+repo}/{number}`), and strict validation/scope boundaries (using `use_test_db: true` and a disposable `[TEST]` milestone cleaned up afterward).
 
 **Prerequisites:**
 
@@ -25,29 +25,36 @@
 ### 13.4 Milestone Tools
 
 > [!CAUTION]
-> These tools **create, modify, and delete real GitHub milestones**. Clean up test milestones after testing.
+> These tools **create, modify, and delete real GitHub milestones**. Clean up all disposable `[TEST]` milestones after testing.
 
-| Test                 | Command/Action                                                                                   | Expected Result                                                                                                   |
-| -------------------- | ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| List milestones      | `get_github_milestones(state: "open")`                                                           | Returns milestones array with `completionPercentage`, `openIssues`                                              |
-| List all states      | `get_github_milestones(state: "all")`                                                            | Returns both open and closed milestones                                                                           |
-| Get milestone detail | `get_github_milestone(milestone_number: <N>)`                                                    | Returns single milestone with full metadata                                                                       |
-| Create milestone     | `create_github_milestone(title: "Test Milestone", description: "Testing", due_on: "YYYY-MM-DD")` | Returns `success: true`, created milestone with number and URL (⚠️ `due_on` must be `YYYY-MM-DD`, not ISO 8601)   |
-| Update milestone     | `update_github_milestone(milestone_number: <new>, description: "Updated description")`           | Returns `success: true`, updated milestone                                                                        |
-| Close milestone      | `update_github_milestone(milestone_number: <new>, state: "closed")`                              | Milestone state changed to `closed`                                                                               |
-| Delete milestone     | `delete_github_milestone(milestone_number: <new>, confirm: true)`                                | Returns `success: true`, milestone removed from GitHub                                                            |
-| Get nonexistent      | `get_github_milestone(milestone_number: 999999)`                                                 | Structured error: `{ error: "Milestone #999999 not found" }`                                                      |
-| Milestone resource   | Read `memory://github/milestones/memory-journal-mcp`                                             | Static resource lists open milestones with completion %                                                           |
-| Milestone detail     | Read `memory://milestones/memory-journal-mcp/<N>`                                                | Template resource shows milestone with completion %, openIssues + closedIssues counts, and hint for issue details |
+> [!NOTE]
+> - Pass `use_test_db: true` on ALL Direct MCP calls (`get_github_milestones`, `get_github_milestone`, `create_github_milestone`, `update_github_milestone`, `delete_github_milestone`) so `mj-production.db` and `memory-journal-team.db` remain untouched.
+> - When running outside repo CWD with multi-project `projectRegistry`, pass explicit `workspace_id: "memory-journal-mcp"` (or `repo` / `project_number: 5`) for happy paths, and use repo-scoped resource URIs (`memory://github/milestones/memory-journal-mcp`, `memory://milestones/memory-journal-mcp/<N>`). Omitting target repo on tools returns `CONFIGURATION_ERROR` (`requiresUserInput: true`), and unscoped `memory://github/milestones` / `memory://milestones/<N>` fail closed (`Workspace 'default' does not have a registered repository path.`).
+> - `due_on` accepts both `YYYY-MM-DD` and ISO-8601 timestamps (as well as `null` to omit/clear).
+> - Clean up any disposable milestone with `delete_github_milestone(milestone_number: <new>, confirm: true, workspace_id: "memory-journal-mcp", use_test_db: true)` and confirm `memory://github/milestones/memory-journal-mcp` and `get_github_milestones(state: "all")` contain only baseline milestones (`#2`, `#87`, `#130` open; `#115` closed; zero `[TEST]` / `Test Milestone` artifacts).
+
+| Test                    | Command/Action                                                                                                     | Expected Result                                                                                                         |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| List milestones         | `get_github_milestones(state: "open", workspace_id: "memory-journal-mcp", use_test_db: true)`                      | Returns open milestones array with `completionPercentage`, `openIssues`, `closedIssues`                                 |
+| List all & closed       | `get_github_milestones(state: "all" / "closed", workspace_id: "memory-journal-mcp", use_test_db: true)`            | Returns open+closed / closed milestones                                                                                 |
+| Get milestone detail    | `get_github_milestone(milestone_number: <N>, workspace_id: "memory-journal-mcp", use_test_db: true)`               | Returns single milestone with full fenced metadata and `completionPercentage`                                           |
+| Create milestone        | `create_github_milestone(title: "[TEST] Milestone Verification", description: "Testing", due_on: "2027-01-15", workspace_id: "memory-journal-mcp", use_test_db: true)` | Returns `success: true`, created milestone with number and URL (`YYYY-MM-DD`, ISO-8601, or `null` accepted)             |
+| Update milestone        | `update_github_milestone(milestone_number: <new>, title: "[TEST] Milestone Updated", description: "Updated", due_on: "2027-02-20T12:00:00Z", workspace_id: "memory-journal-mcp", use_test_db: true)` | Returns `success: true`, updated milestone with fenced metadata                                                         |
+| Clear due_on & close    | `update_github_milestone(milestone_number: <new>, due_on: null, ...)` then `update_github_milestone(milestone_number: <new>, state: "closed", ...)` | `dueOn` clears to `null`, then milestone `state` transitions to `"closed"`                                              |
+| Delete milestone        | `delete_github_milestone(milestone_number: <new>, confirm: true, workspace_id: "memory-journal-mcp", use_test_db: true)` | Returns `success: true`, milestone removed from GitHub                                                                  |
+| Nonexistent milestone   | `get_github_milestone(milestone_number: 999999, ...)`, `update_github_milestone(milestone_number: 999999, ...)`, `delete_github_milestone(milestone_number: 999999, confirm: true, ...)` | `get_github_milestone` returns `RESOURCE_NOT_FOUND` (`"Milestone #999999 not found"`); `update`/`delete` return `GITHUB_API_ERROR` (`category: "github"`) |
+| Milestone resources     | Read `memory://github/milestones/memory-journal-mcp` (plus `memory://github/milestones`, `memory://github/milestones/nonexistent-repo`, `memory://github/milestones/bad/repo/extra`) | Scoped resource lists open milestones with completion %; unscoped/unregistered return structured `error`; invalid slug throws `Invalid repository name format` |
+| Milestone detail res    | Read `memory://milestones/memory-journal-mcp/<N>` (plus `.../999999`, `.../abc`, `.../0`, `memory://milestones/wrongowner/memory-journal-mcp/<N>`) | Returns milestone with `completionPercentage`, `openIssues`, `closedIssues`, and `hint`; `999999` rejects `not found`; `abc`/`0` reject `Invalid milestone number`; owner mismatch rejects |
+| Strict validation/scope | Omitted target (`CONFIGURATION_ERROR`), unregistered workspace, conflicting aliases, `workspace_id: "*"` (allowed with `repo` on reads, rejected on writes), blank fields, unknown `.strict()` keys, bounds (`0`/`-1`/`"abc"`, `limit: 0`/`101`), invalid `due_on` (`2026-02-30`), `confirm: false` | Structured `VALIDATION_ERROR` / `CONFIGURATION_ERROR` with zero raw `-32602` leakage                                     |
 
 ### 13.7 GitHub Test Cleanup
 
 > [!IMPORTANT]
-> After GitHub testing, ensure all test artifacts are removed. Use the checklist below.
+> After GitHub testing, ensure all disposable `[TEST]` milestones are deleted and baseline milestones remain intact.
 
-| Cleanup Step           | Command/Action                                                    |
-| ---------------------- | ----------------------------------------------------------------- |
-| Verify no orphans      | Close/delete any temporary test issues or milestones created above |
+| Cleanup Step           | Command/Action                                                                                                      |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Verify no orphans      | Re-read `memory://github/milestones/memory-journal-mcp` and `get_github_milestones(state: "all", workspace_id: "memory-journal-mcp", use_test_db: true)` to confirm baseline only |
 
 ---
 
@@ -56,11 +63,8 @@
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
 - Agent reports the Total Token Estimate in the final summary (using `_meta.tokenEstimate` from responses). The tokens tracked should only count the estimated tokens that actually entered the context window.
-- GitHub issue lifecycle tools create/close issues correctly
-- `create_github_issue_with_entry` with `body`, `labels`, `initial_status`, `entry_content` works
-- `create_github_issue_with_entry` with `milestone_number` assigns issue to milestone
-- `close_github_issue_with_entry` returns structured error for already-closed issues
-- `close_github_issue_with_entry` with `move_to_done: true` behavior correct with/without `DEFAULT_PROJECT_NUMBER`
-- Milestone CRUD lifecycle works end-to-end (create → update → close → delete)
-- `memory://milestones/{repo}/{number}` returns milestone with completion %, issue counts, and hint
-- All GitHub test artifacts cleaned up after testing
+- `get_github_milestones` (`open`, `closed`, `all`) and `get_github_milestone` return fenced milestone data with `completionPercentage` and issue counts, and return `RESOURCE_NOT_FOUND` for nonexistent milestones (`999999`).
+- Milestone CRUD lifecycle works end-to-end (`create_github_milestone` → `update_github_milestone` including `due_on: null` & `state: "closed"` → `delete_github_milestone` with `confirm: true`).
+- `memory://github/milestones/{+repo}` and `memory://milestones/{+repo}/{number}` return open milestones and milestone detail with completion %, issue counts, and hint, while invalid/nonexistent/owner-mismatched URIs fail cleanly.
+- Strict schema and scope guards reject omitted/unregistered targets, conflicting aliases, `workspace_id: "*"` on writes, blank fields, unknown `.strict()` keys, invalid `due_on`/bounds, and `confirm: false` without raw `-32602` leakage.
+- All disposable `[TEST]` milestones are deleted after testing, leaving baseline milestones intact.

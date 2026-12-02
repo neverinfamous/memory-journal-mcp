@@ -360,6 +360,20 @@ describe('src/codemode/param-normalizer.ts (applyArgInterceptions)', () => {
         const ghMs = applyArgInterceptions('create_github_milestone', [{ message: 'v1' }])
         if ('args' in ghMs) expect(ghMs.args[0]).toEqual({ title: 'v1' })
 
+        const ghMsId = applyArgInterceptions('get_github_milestone', [{ milestone_id: 2 }])
+        if ('args' in ghMsId) expect(ghMsId.args[0]).toEqual({ milestone_number: 2 })
+
+        const ghMsIdConflict = applyArgInterceptions('update_github_milestone', [
+            { milestone_number: 2, milestone_id: 3, title: 'x' },
+        ])
+        if ('args' in ghMsIdConflict) {
+            expect(ghMsIdConflict.args[0]).toEqual({
+                milestone_number: 2,
+                milestone_id: 3,
+                title: 'x',
+            })
+        }
+
         const ghClose = applyArgInterceptions('close_github_issue_with_entry', [
             { text: 'c1', description: 'res1' },
         ])

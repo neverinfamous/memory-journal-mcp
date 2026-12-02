@@ -931,6 +931,15 @@ describe('MilestonesManager — branch coverage', () => {
             expect(result).not.toBeNull()
         })
 
+        it('should return null when GitHub returns 404 on update', async () => {
+            const notFoundErr = Object.assign(new Error('Not Found'), { status: 404 })
+            client.octokit = {
+                issues: { updateMilestone: vi.fn().mockRejectedValue(notFoundErr) },
+            } as never
+            const result = await milestones.updateMilestone('o', 'r', 999, { title: 'x' })
+            expect(result).toBeNull()
+        })
+
         it('should handle API error', async () => {
             client.octokit = {
                 issues: { updateMilestone: vi.fn().mockRejectedValue(new Error('fail')) },

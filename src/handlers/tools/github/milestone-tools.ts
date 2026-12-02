@@ -76,7 +76,11 @@ const MilestoneCreateSchemaMcp = z.object({
     ...githubScopeInputFields,
     title: z.string().optional().describe('Milestone title'),
     description: z.string().optional().describe('Milestone description'),
-    due_on: z.string().optional().describe('Due date in YYYY-MM-DD format (optional)'),
+    due_on: z
+        .string()
+        .nullable()
+        .optional()
+        .describe('Due date in YYYY-MM-DD or ISO-8601 format (optional, or null)'),
     owner: z.string().optional().describe('LEAVE EMPTY to auto-detect'),
     repo: z.string().optional().describe('LEAVE EMPTY to auto-detect'),
 })
@@ -102,7 +106,11 @@ const MilestoneUpdateSchemaMcp = z.object({
     milestone_number: relaxedNumber().optional().describe('Milestone number to update'),
     title: z.string().optional().describe('New title'),
     description: z.string().optional().describe('New description'),
-    due_on: z.string().nullable().optional().describe('New due date in YYYY-MM-DD format (or null to clear)'),
+    due_on: z
+        .string()
+        .nullable()
+        .optional()
+        .describe('New due date in YYYY-MM-DD or ISO-8601 format (or null to clear)'),
     state: z.string().optional().describe('Set to "closed" to close the milestone'),
     owner: z.string().optional().describe('LEAVE EMPTY to auto-detect'),
     repo: z.string().optional().describe('LEAVE EMPTY to auto-detect'),

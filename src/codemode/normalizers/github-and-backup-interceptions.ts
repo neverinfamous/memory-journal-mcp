@@ -187,13 +187,17 @@ function mapKanbanAndMilestoneKeepAliases(methodName: string, obj: Record<string
             delete obj['keep']
         }
     }
-    if (
-        SINGULAR_MILESTONE_METHODS.has(methodName) &&
-        obj['keep'] !== undefined &&
-        obj['milestone_number'] === undefined
-    ) {
-        obj['milestone_number'] = obj['keep']
-        delete obj['keep']
+    if (SINGULAR_MILESTONE_METHODS.has(methodName)) {
+        for (const alias of ['keep', 'milestone_id'] as const) {
+            const val = obj[alias]
+            if (val === undefined) continue
+            if (obj['milestone_number'] === undefined) {
+                obj['milestone_number'] = val
+                Reflect.deleteProperty(obj, alias)
+            } else if (alias === 'milestone_id' && Object.is(obj['milestone_number'], val)) {
+                Reflect.deleteProperty(obj, alias)
+            }
+        }
     }
 }
 

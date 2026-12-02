@@ -209,6 +209,9 @@ export class MilestonesManager {
 
             return mapGitHubMilestone(ms)
         } catch (error) {
+            if (error instanceof Error && 'status' in error && error.status === 404) {
+                return null
+            }
             logger.error('Failed to update milestone', {
                 module: 'GitHub',
                 entityId: milestoneNumber,
