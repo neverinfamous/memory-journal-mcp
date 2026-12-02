@@ -211,3 +211,31 @@ test.describe('Numeric Coercion: Team', () => {
         })
     })
 })
+
+// =============================================================================
+// Git Group — numeric maxCount and project_number parameters
+// =============================================================================
+
+test.describe('Numeric Coercion: Git', () => {
+    test('get_commit_history with maxCount: "abc" → handler error', async () => {
+        await assertNumericCoercion('get_commit_history', {
+            repo: 'memory-journal-mcp',
+            maxCount: 'abc',
+        })
+    })
+
+    test('search_commits with maxCount: "abc" → handler error', async () => {
+        await assertNumericCoercion('search_commits', {
+            repo: 'memory-journal-mcp',
+            query: 'feat',
+            maxCount: 'abc',
+        })
+    })
+
+    test('get_release_info with project_number: "abc" → handler error', async () => {
+        await assertNumericCoercion('get_release_info', {
+            repo: 'memory-journal-mcp',
+            project_number: 'abc',
+        })
+    })
+})

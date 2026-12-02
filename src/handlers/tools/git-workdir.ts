@@ -365,7 +365,23 @@ function validateExplicitGitCwd(
     return cwdPath
 }
 
+function assertNonBlankGitTargetFields(input: GitWorkingDirInput): void {
+    for (const [key, val] of [
+        ['repo', input.repo],
+        ['repo_name', input.repo_name],
+        ['workspace_id', input.workspace_id],
+        ['workspaceId', input.workspaceId],
+    ] as const) {
+        if (val?.trim() === '') {
+            throw new ValidationError(
+                `Invalid ${key} '${val}': expected a non-empty repository or workspace identifier.`
+            )
+        }
+    }
+}
+
 export function resolveGitWorkingDir(input: GitWorkingDirInput, config?: ToolHandlerConfig): string {
+    assertNonBlankGitTargetFields(input)
     const registry = config?.projectRegistry ?? loadProjectRegistryFromConfig()
     assertNoConflictingGitTargets(input, registry)
     const rawTarget = input.repo ?? input.repo_name ?? input.workspace_id ?? input.workspaceId

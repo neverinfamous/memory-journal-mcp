@@ -104,7 +104,7 @@ async function executeGetCommitHistory(
     context: ToolContext
 ): Promise<Record<string, unknown> | ErrorResponse> {
     try {
-        const parsedMcp = GitHistoryOptionsSchemaMcp.parse(params)
+        const parsedMcp = GitHistoryOptionsSchemaMcp.parse(params ?? {})
         const input = GitHistoryOptionsSchema.parse(parsedMcp)
         const cwd = resolveGitWorkingDir(input, context.config)
         if (input.uncommitted === true) {
@@ -145,7 +145,7 @@ async function executeSearchCommits(
     context: ToolContext
 ): Promise<Record<string, unknown> | ErrorResponse> {
     try {
-        const parsedMcp = GitSearchOptionsSchemaMcp.parse(params)
+        const parsedMcp = GitSearchOptionsSchemaMcp.parse(params ?? {})
         const input = GitSearchOptionsSchema.parse(parsedMcp)
         const cwd = resolveGitWorkingDir(input, context.config)
         await sendProgress(context.progress, 0, 1, `Searching commits for "${input.query}"...`)
@@ -161,7 +161,7 @@ async function executeGetReleaseInfo(
     context: ToolContext
 ): Promise<Record<string, unknown> | ErrorResponse> {
     try {
-        const parsedMcp = GitReleaseInfoOptionsSchemaMcp.parse(params)
+        const parsedMcp = GitReleaseInfoOptionsSchemaMcp.parse(params ?? {})
         const input = GitReleaseInfoOptionsSchema.parse(parsedMcp)
         const cwd = resolveGitWorkingDir(input, context.config)
         await sendProgress(context.progress, 0, 1, 'Fetching release info...')

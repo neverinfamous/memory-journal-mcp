@@ -135,6 +135,23 @@ function applyCommitFilterSort(commits: CommitEntry[], input: FetchCommitsInput)
     return processed
 }
 
+function mapGitExecError(err: unknown, cwd: string): never {
+    const msg = err instanceof Error ? err.message : String(err)
+    if (/not a git repository/i.test(msg)) {
+        throw new ValidationError(
+            `Git command failed because '${cwd}' is not a valid git repository. Pass a registered repo, project_number, or valid git cwd.`
+        )
+    }
+    if (
+        /unknown revision|bad revision|ambiguous argument|does not have any commits yet|is outside repository|regular expression|invalid .*reg(?:ex|ular)|unmatched\s+\[|unmatched\s+\(|unmatched\s+\\?\{|trailing backslash|invalid range end|invalid preceding|premature end of|command line, .*:/i.test(
+            msg
+        )
+    ) {
+        throw new ValidationError(msg)
+    }
+    throw err
+}
+
 /** Stream and parse git log records with semantic filters (returns raw structs for analytics). */
 export async function fetchCommits(
     input: FetchCommitsInput,
@@ -173,20 +190,7 @@ export async function fetchCommits(
             if (parsed) batch.push(parsed)
         }
     } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        if (/not a git repository/i.test(msg)) {
-            throw new ValidationError(
-                `Git command failed because '${cwd}' is not a valid git repository. Pass a registered repo, project_number, or valid git cwd.`
-            )
-        }
-        if (
-            /unknown revision|bad revision|ambiguous argument|does not have any commits yet|regular expression|invalid .*reg(?:ex|ular)|unmatched\s+\[|unmatched\s+\(|unmatched\s+\\?\{|trailing backslash|invalid range end|invalid preceding|premature end of|command line, .*:/i.test(
-                msg
-            )
-        ) {
-            throw new ValidationError(msg)
-        }
-        throw err
+        mapGitExecError(err, cwd)
     }
 
     const canPreFilter =
@@ -403,9 +407,13 @@ export async function fetchUncommittedWorkingTree(
     cwd: string,
     pathFilter?: string
 ): Promise<CommitEntry> {
-    return fenceCommitEntry(
-        await getUncommittedStateAsync(pathFilter !== undefined ? { path: pathFilter } : {}, cwd)
-    )
+    try {
+        return fenceCommitEntry(
+            await getUncommittedStateAsync(pathFilter !== undefined ? { path: pathFilter } : {}, cwd)
+        )
+    } catch (err) {
+        mapGitExecError(err, cwd)
+    }
 }
 
 /** Fence a git tag string at MCP egress when it contains markup/control/whitespace characters. */

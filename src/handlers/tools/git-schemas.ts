@@ -19,22 +19,33 @@ function coerceCanonicalProject(v: number | string | undefined): number | undefi
     return parsePositiveProjectNumber(v) ?? Number.NaN
 }
 
+const strictNonBlankString = (fieldName: string, maxLen: number): z.ZodString =>
+    z
+        .string()
+        .min(1, `${fieldName} cannot be empty or whitespace.`)
+        .max(maxLen)
+        .refine((v) => v.trim().length > 0, {
+            message: `${fieldName} cannot be empty or whitespace.`,
+        })
+
+const StrictGitTargetSchema = strictNonBlankString('Repository or workspace identifier', 255)
+
 export const GitHistoryOptionsSchema = z.object({
-    ref: z.string().max(255).optional(),
-    path: z.string().max(500).optional(),
+    ref: strictNonBlankString('ref', 255).optional(),
+    path: strictNonBlankString('path', 500).optional(),
     maxCount: z.number().int().positive().max(10000).optional(),
-    since: z.string().max(64).optional(),
+    since: strictNonBlankString('since', 64).optional(),
     sortBy: z.enum(['date', 'impact']).optional(),
-    scope: z.string().max(255).optional(),
+    scope: strictNonBlankString('scope', 255).optional(),
     techDebtAudit: z.boolean().optional(),
     summary: z.boolean().optional(),
     uncommitted: z.boolean().optional(),
-    repo: z.string().max(255).optional(),
-    repo_name: z.string().max(255).optional(),
-    workspace_id: z.string().max(255).optional(),
-    workspaceId: z.string().max(255).optional(),
+    repo: StrictGitTargetSchema.optional(),
+    repo_name: StrictGitTargetSchema.optional(),
+    workspace_id: StrictGitTargetSchema.optional(),
+    workspaceId: StrictGitTargetSchema.optional(),
     project_number: StrictProjectNumberSchema.optional(),
-    cwd: z.string().max(500).optional(),
+    cwd: strictNonBlankString('cwd', 500).optional(),
 }).strict()
 
 function checkMaxCountConflicts(
@@ -125,18 +136,18 @@ export const GitHistoryOptionsSchemaMcp = z
     })
 
 export const GitSearchOptionsSchema = z.object({
-    query: z.string().min(1).max(500),
+    query: strictNonBlankString('query', 500),
     maxCount: z.number().int().positive().max(10000).optional(),
     sortBy: z.enum(['date', 'impact']).optional(),
-    scope: z.string().max(255).optional(),
+    scope: strictNonBlankString('scope', 255).optional(),
     techDebtAudit: z.boolean().optional(),
     summary: z.boolean().optional(),
-    repo: z.string().max(255).optional(),
-    repo_name: z.string().max(255).optional(),
-    workspace_id: z.string().max(255).optional(),
-    workspaceId: z.string().max(255).optional(),
+    repo: StrictGitTargetSchema.optional(),
+    repo_name: StrictGitTargetSchema.optional(),
+    workspace_id: StrictGitTargetSchema.optional(),
+    workspaceId: StrictGitTargetSchema.optional(),
     project_number: StrictProjectNumberSchema.optional(),
-    cwd: z.string().max(500).optional(),
+    cwd: strictNonBlankString('cwd', 500).optional(),
 }).strict()
 
 export const GitSearchOptionsSchemaMcp = z
@@ -176,13 +187,13 @@ export const GitSearchOptionsSchemaMcp = z
 
 export const GitReleaseInfoOptionsSchema = z
     .object({
-        ref: z.string().max(255).optional(),
-        repo: z.string().max(255).optional(),
-        repo_name: z.string().max(255).optional(),
-        workspace_id: z.string().max(255).optional(),
-        workspaceId: z.string().max(255).optional(),
+        ref: strictNonBlankString('ref', 255).optional(),
+        repo: StrictGitTargetSchema.optional(),
+        repo_name: StrictGitTargetSchema.optional(),
+        workspace_id: StrictGitTargetSchema.optional(),
+        workspaceId: StrictGitTargetSchema.optional(),
         project_number: StrictProjectNumberSchema.optional(),
-        cwd: z.string().max(500).optional(),
+        cwd: strictNonBlankString('cwd', 500).optional(),
     })
     .strict()
 
@@ -197,10 +208,13 @@ export const GitReleaseInfoOptionsSchemaMcp = z
         cwd: z.string().optional().describe('Working directory path for git operations'),
     })
     .strict()
-    .transform((d) => ({
-        ...d,
-        project_number: coerceCanonicalProject(d.project_number),
-    }))
+    .transform(({ project_number: rawProject, ...rest }) => {
+        const resolvedProject = coerceCanonicalProject(rawProject)
+        return {
+            ...rest,
+            ...(resolvedProject !== undefined ? { project_number: resolvedProject } : {}),
+        }
+    })
 
 export const GitUnreleasedOptionsSchema = z
     .object({

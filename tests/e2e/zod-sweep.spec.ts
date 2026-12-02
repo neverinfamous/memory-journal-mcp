@@ -217,6 +217,20 @@ test.describe('Zod Sweep: Team', () => {
 })
 
 // =============================================================================
+// Git Group (tools with required params)
+// =============================================================================
+
+test.describe('Zod Sweep: Git', () => {
+    const tools = ['search_commits']
+
+    for (const tool of tools) {
+        test(`${tool}({}) → handler error`, async () => {
+            await assertZodHandlerError(tool)
+        })
+    }
+})
+
+// =============================================================================
 // GitHub Group (tools with required params)
 // =============================================================================
 
