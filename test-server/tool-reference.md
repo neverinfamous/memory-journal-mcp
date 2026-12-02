@@ -166,9 +166,9 @@ Commit history mining, release tracking, and commit analytics using vendored `li
 | `get_commit_history`      | Fetch repository commit history (or pass `uncommitted: true` for working-tree status/diffstat).                                            |
 | `search_commits`          | Search commit messages within the repository (`git log --grep`).                                                                          |
 | `get_release_info`        | Get the latest 10 commits at a git reference (branch, tag, or commit; defaults to HEAD).                                                   |
-| `get_unreleased_commits`  | Track commits that have been merged since the last release tag.                                                                            |
-| `analyze_commit_patterns` | Analyze commit history to identify frequent contributors and frequently modified files.                                                    |
-| `check_entry_staleness`   | Evaluate journal entry staleness by cross-referencing with recent git commits or branch activity.                                          |
+| `get_unreleased_commits`  | Track commits since the latest reachable SemVer tag (default 100, max 5000; falls back to recent commits when untagged).                  |
+| `analyze_commit_patterns` | Analyze commit history for type, author, breaking-change, line-delta, impact, and category breakdowns (default `maxCount`: 50, max 10000). |
+| `check_entry_staleness`   | Evaluate journal entry anchor staleness against git history (requires a registered `projectRegistry` path for the target workspace).       |
 
 ---
 

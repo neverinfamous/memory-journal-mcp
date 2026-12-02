@@ -81,6 +81,9 @@ const ALIAS_CONFLICT_SLOTS: ReadonlyMap<string, readonly [string, string]> = new
     ['sort_by', ['sort_by', 'sortBy']],
     ['max_count', ['max_count', 'maxCount']],
     ['tech_debt_audit', ['tech_debt_audit', 'techDebtAudit']],
+    ['entry_id', ['entry_id', 'entryId']],
+    ['include_invalidated', ['include_invalidated', 'includeInvalidated']],
+    ['session_id', ['session_id', 'sessionId']],
 ])
 
 function preserveCamelSnakeAliasConflict(

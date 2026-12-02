@@ -2,7 +2,6 @@ import { execFile } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { promisify } from 'node:util'
-import { z } from 'zod'
 
 const execFileAsync = promisify(execFile)
 import type { AnchorStatus, ToolContext, ToolHandlerConfig } from '../../types/index.js'
@@ -14,7 +13,10 @@ import {
     loadProjectRegistryFromConfig,
     resolveWorkspaceId,
 } from '../../utils/workspace-resolver.js'
-import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
+import {
+    assertNoStalenessAliasConflicts,
+    CheckEntryStalenessParseSchema,
+} from './git-schemas.js'
 import {
     assertAnchorWithinRealWorkspaceRoot,
     formatStalenessResponse,
@@ -53,7 +55,13 @@ export async function readLatestGitTag(cwd: string): Promise<string | null> {
         return described === '' || described.startsWith('-') ? null : described
     } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err)
-        if (`${message}\n${stderrText(err)}`.includes('No names found')) return null
+        const combined = `${message}\n${stderrText(err)}`
+        if (combined.includes('No names found')) return null
+        if (/not a git repository/i.test(combined)) {
+            throw new ValidationError(
+                `Git command failed because '${cwd}' is not a valid git repository. Pass a registered repo, project_number, or valid git cwd.`
+            )
+        }
         throw err
     }
 }
@@ -402,54 +410,6 @@ export async function evaluateWorkspaceAnchors(options: {
     return { rows, skipped: false }
 }
 
-const coercedPositiveInt = z.preprocess(
-    (v) => (typeof v === 'string' ? (parseCanonicalPositiveInt(v) ?? v) : v),
-    z.number().int().positive()
-)
-
-const CheckEntryStalenessParseSchema = z
-    .object({
-        entry_id: coercedPositiveInt.optional(),
-        entryId: coercedPositiveInt.optional(),
-        workspace_id: z.string().max(255).optional(),
-        workspaceId: z.string().max(255).optional(),
-        project_number: coercedPositiveInt.optional(),
-        projectNumber: coercedPositiveInt.optional(),
-        session_id: z.string().max(255).optional(),
-        include_invalidated: z.boolean().optional(),
-        includeInvalidated: z.boolean().optional(),
-        limit: z.preprocess(
-            (v) => (typeof v === 'string' ? (parseCanonicalPositiveInt(v) ?? v) : v),
-            z.number().int().positive().max(50)
-        ).optional(),
-    })
-    .strict()
-
-function assertNoStalenessAliasConflicts(parsed: z.infer<typeof CheckEntryStalenessParseSchema>): void {
-    if (parsed.entry_id !== undefined && parsed.entryId !== undefined && parsed.entry_id !== parsed.entryId) {
-        throw new ValidationError("Conflicting values provided for 'entry_id' and 'entryId'.")
-    }
-    if (
-        parsed.project_number !== undefined &&
-        parsed.projectNumber !== undefined &&
-        parsed.project_number !== parsed.projectNumber
-    ) {
-        throw new ValidationError("Conflicting values provided for 'project_number' and 'projectNumber'.")
-    }
-    if (
-        parsed.include_invalidated !== undefined &&
-        parsed.includeInvalidated !== undefined &&
-        parsed.include_invalidated !== parsed.includeInvalidated
-    ) {
-        throw new ValidationError("Conflicting values provided for 'include_invalidated' and 'includeInvalidated'.")
-    }
-    const wsA = parsed.workspace_id?.trim()
-    const wsB = parsed.workspaceId?.trim()
-    if (wsA !== undefined && wsB !== undefined && wsA.toLowerCase() !== wsB.toLowerCase()) {
-        throw new ValidationError("Conflicting values provided for 'workspace_id' and 'workspaceId'.")
-    }
-}
-
 /** Execute `check_entry_staleness` across target workspaces and format the aggregate result. */
 export async function runCheckEntryStaleness(
     params: unknown,
@@ -458,7 +418,7 @@ export async function runCheckEntryStaleness(
     prefetchCommits?: (since: string, cwd: string, maxCount: number) => Promise<PrefetchedCommitFiles[]>
 ): Promise<unknown> {
     try {
-        const parsed = CheckEntryStalenessParseSchema.parse(params)
+        const parsed = CheckEntryStalenessParseSchema.parse(params ?? {})
         assertNoStalenessAliasConflicts(parsed)
         const resolvedEntryId = parsed.entry_id ?? parsed.entryId
         const rawWs = (parsed.workspace_id ?? parsed.workspaceId)?.trim()

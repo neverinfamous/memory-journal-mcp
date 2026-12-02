@@ -247,10 +247,18 @@ export function normalizeProjectAliases(
             }
         }
     }
-    if (typeof obj['workspaceId'] === 'string') {
+    const hasCanonicalNonBlankWs = typeof rawWs === 'string' && rawWs.trim() !== ''
+    if (
+        typeof obj['workspaceId'] === 'string' &&
+        (!hasCanonicalNonBlankWs || obj['workspaceId'].trim() !== '')
+    ) {
         Reflect.deleteProperty(obj, 'workspaceId')
     }
-    if (obj['workspace_id'] !== undefined && typeof obj['workspace'] === 'string') {
+    if (
+        obj['workspace_id'] !== undefined &&
+        typeof obj['workspace'] === 'string' &&
+        (!hasCanonicalNonBlankWs || obj['workspace'].trim() !== '')
+    ) {
         Reflect.deleteProperty(obj, 'workspace')
     }
     for (const projKey of ['projectNumber', 'project_id', 'projectId'] as const) {

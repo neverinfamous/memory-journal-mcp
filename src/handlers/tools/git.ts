@@ -7,8 +7,9 @@ import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { resolveGitWorkingDir, runCheckEntryStaleness } from './git-staleness.js'
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
-import { relaxedNumber, StrictProjectNumberSchema } from './schemas.js'
+import { StrictProjectNumberSchema } from './schemas.js'
 import {
+    CheckEntryStalenessInputSchemaMcp,
     GitAnalyzePatternsOptionsSchema,
     GitHistoryOptionsSchema,
     GitHistoryOptionsSchemaMcp,
@@ -29,6 +30,8 @@ import {
 } from './git-commit-helpers.js'
 
 export {
+    CheckEntryStalenessInputSchemaMcp,
+    CheckEntryStalenessParseSchema,
     GitAnalyzePatternsOptionsSchema,
     GitHistoryOptionsSchema,
     GitHistoryOptionsSchemaMcp,
@@ -43,34 +46,6 @@ export {
 const MaxUnreleasedCountSchema = z.number().int().positive().max(5000)
 const MaxPatternCommitsSchema = z.number().int().positive().max(10000)
 const OptionalStrictProjectNumberSchema = StrictProjectNumberSchema.optional()
-const CheckEntryStalenessInputSchemaMcp = z.object({
-    entry_id: relaxedNumber().optional().describe('The ID of the journal entry to check'),
-    entryId: relaxedNumber().optional().describe('The ID of the journal entry to check (alias for entry_id)'),
-    workspace_id: z
-        .string()
-        .optional()
-        .describe('Workspace identifier (defaults to current project). Anti-Hallucination Hint: use workspace_id rather than repo.'),
-    workspaceId: z.string().optional().describe('Workspace identifier alias'),
-    project_number: relaxedNumber().optional().describe('Numeric project identifier'),
-    projectNumber: relaxedNumber().optional().describe('Numeric project identifier alias'),
-    limit: relaxedNumber()
-        .optional()
-        .describe('Maximum recent entries per workspace to scan when entry_id is omitted (1-50; capped at 20 single-workspace, 8 multi-workspace).'),
-    session_id: z
-        .string()
-        .optional()
-        .describe(
-            'Optional session filter (when explicitly passed without entry_id, limits recent-entry staleness scan to that session; not auto-inherited from top-level mj_execute_code session_id).'
-        ),
-    include_invalidated: z
-        .boolean()
-        .optional()
-        .describe("Include anchors already marked 'invalidated' in the check (default: false)."),
-    includeInvalidated: z
-        .boolean()
-        .optional()
-        .describe("Include anchors already marked 'invalidated' in the check (alias for include_invalidated)."),
-}).strict()
 const CheckEntryStalenessOutputSchema = z
     .object({
         success: z.boolean().optional(),
