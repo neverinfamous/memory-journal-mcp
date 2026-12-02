@@ -360,6 +360,7 @@ test.describe('Stdio Transport & SDK Boundary Parity', () => {
             ['team_delete_entry', { workspace_id: 'memory-journal-mcp', project_number: 5, entry_id: 1, expected_version: 'abc' }],
             ['team_delete_entry', { workspace_id: 'memory-journal-mcp', project_number: 5, entry_id: 1, unknown_key_xyz: 123 }],
             ['team_list_deleted_entries', { workspace_id: '   ', project_number: 5 }],
+            ['team_list_deleted_entries', { workspace_id: '*', project_number: 5 }],
             ['team_list_deleted_entries', { workspace_id: 'memory-journal-mcp', limit: 0 }],
             ['team_list_deleted_entries', { workspace_id: 'memory-journal-mcp', limit: 501 }],
             ['team_list_deleted_entries', { workspace_id: 'memory-journal-mcp', limit: 'abc' }],

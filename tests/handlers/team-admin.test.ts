@@ -739,6 +739,7 @@ describe('Team Admin Tool Handlers', () => {
                 ['team_restore_entry', { entry_id: entryId, workspace_id: 'test-ws', project_number: 999, unknown_key_xyz: 123 }],
                 ['team_list_deleted_entries', { workspace_id: '', project_number: 999 }],
                 ['team_list_deleted_entries', { workspace_id: '   ', project_number: 999 }],
+                ['team_list_deleted_entries', { workspace_id: '*', project_number: 999 }],
                 ['team_list_deleted_entries', { workspace_id: 'test-ws' }],
                 ['team_list_deleted_entries', { workspace_id: 'test-ws', project_number: 999, limit: 0 }],
                 ['team_list_deleted_entries', { workspace_id: 'test-ws', project_number: 999, limit: 501 }],

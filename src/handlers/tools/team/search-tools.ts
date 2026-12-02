@@ -5,6 +5,7 @@
  */
 
 import type { JournalEntry, ToolDefinition, ToolContext } from '../../../types/index.js'
+import { ValidationError } from '../../../types/errors.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import { TEAM_DB_ERROR_RESPONSE, batchFetchAuthors, resolveTeamProjectNumber } from './helpers.js'
@@ -146,6 +147,11 @@ function executeTeamListDeletedEntries(
     params: unknown
 ): unknown {
     const { limit, offset, project_number, workspace_id } = TeamListDeletedEntriesSchema.parse(params)
+    if (workspace_id?.trim() === '*') {
+        throw new ValidationError(
+            "Wildcard workspace_id '*' is not supported for team_list_deleted_entries. Specify a concrete workspace_id."
+        )
+    }
     const wsId = resolveWorkspaceId(workspace_id, project_number, context.config)
     const projectNumber = resolveTeamProjectNumber(
         context,
