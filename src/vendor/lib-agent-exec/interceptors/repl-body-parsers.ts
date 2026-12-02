@@ -1,12 +1,14 @@
 // @ts-nocheck
 import {
   DB_CLIENT_BASE_NAMES, MYSQL_VALUE_FLAGS, PSQL_VALUE_FLAGS, REDIS_OPTION_WITH_ARG, SQLITE_TWO_ARG_FLAGS,
-  SQLITE_VALUE_FLAGS, SSH_VALUE_FLAGS, collectSshPositionals, hasMongoInteractivePasswordPrompt,
+  SQLITE_VALUE_FLAGS, SSH_VALUE_FLAGS, collectSshPositionals, getDbHelpValueFlags, hasMongoInteractivePasswordPrompt,
   hasMongoNonInteractiveExec, hasSftpBatchFileFlag, inspectDbShortCluster, isDbNonInteractive, isDbPasswordPromptShortCluster,
 } from './repl-db-ssh-parsers.js';
 import {
   NODE_VALUE_FLAGS, PWSH_EXEC_FLAGS, PY_VALUE_FLAGS, WSL_SESSION_VALUE_FLAGS,
-  findPwshCommandIndex, hasCmdInteractiveKSwitch, hasLuaInteractiveFlag, hasNodeDebuggerArg, hasPythonPdbArg, isBodyScriptingReplInteractive, isBodyWinShellOrWslInteractive, isPythonValueShortCluster, isWslNonInteractive,
+  findPwshCommandIndex, hasCmdInteractiveKSwitch, hasLuaInteractiveFlag, hasNodeDebuggerArg, hasPythonPdbArg,
+  isBodyScriptingReplInteractive, isBodyWinShellOrWslInteractive, isPerlDebuggerFlag, isPerlExecShortCluster,
+  isPerlValueShortCluster, isPythonValueShortCluster, isWslNonInteractive,
 } from './repl-runtime-parsers.js';
 import {
   ENV_ASSIGN_RE, SHELL_BODY_BARE_REDIR_RE, SHELL_BODY_CONTROL_PREFIXES, SHELL_BODY_REDIR_RE, SHELL_BODY_WRAPPERS,
@@ -279,14 +281,6 @@ function hasInteractiveSuInTokens(rawTokens: readonly string[], cmdIdx: number):
 
 const DB_SSH_SUDO_FAST_RE = /\b(?:sudo|doas|su|mysql|psql|sqlite3?|redis-cli|mongo(?:sh)?|ssh|sftp|ftp|telnet)\b/i;
 
-const BODY_DB_HELP_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  ...REDIS_OPTION_WITH_ARG, '-separator', '--separator', '-nullvalue', '--nullvalue', '-newline', '--newline',
-  '-init', '--init', '-cmd', '--cmd', '-vfs', '--vfs', '-mmap', '--mmap', '-maxsize', '--maxsize', '-nonce', '--nonce',
-  '-h', '-p', '-P', '-u', '-U', '-d', '-D', '--dbname', '--database', '--user', '--password', '--host', '--port',
-  '-c', '--command', '-e', '--execute', '-f', '--file',
-  '-o', '--output', '-F', '--field-separator', '-R', '--record-separator', '-L', '--log-file', '-T', '--table-attr', '-P', '--pset', '-v', '--variable', '--set',
-]);
-
 function hasDbOrSshHelpFlag(base: string, rest: readonly string[]): boolean {
   const isDb = DB_CLIENT_BASE_NAMES.has(base), isSsh = SSH_CLIENT_BASE_NAMES.has(base);
   const isDbClusterCmd = base === 'psql' || base === 'mysql';
@@ -301,7 +295,7 @@ function hasDbOrSshHelpFlag(base: string, rest: readonly string[]): boolean {
       if (cluster.consumesNext) { i++; continue; }
     }
     if (isDb && ((base === 'sqlite3' || base === 'sqlite') && SQLITE_TWO_ARG_FLAGS.has(a.startsWith('--') ? a.slice(1) : a))) { i += 2; continue; }
-    if (isDb && (BODY_DB_HELP_VALUE_FLAGS.has(a) || (base === 'psql' && a === '-v'))) { i++; continue; }
+    if (isDb && (getDbHelpValueFlags(base).has(a) || (base === 'psql' && a === '-v'))) { i++; continue; }
     if (isSsh && isSshConsumingShortArg(a, isSftp)) { i++; continue; }
   }
   return false;
@@ -322,7 +316,7 @@ function pipedSqlHasPasswordPrompt(mode: 'mysql' | 'psql', rest: readonly string
   return false;
 }
 
-function hasPipedDbPasswordPrompt(base: string, rest: readonly string[]): boolean {
+export function hasPipedDbPasswordPrompt(base: string, rest: readonly string[]): boolean {
   if (base === 'mysql' || base === 'psql') return pipedSqlHasPasswordPrompt(base, rest);
   return (base === 'mongo' || base === 'mongosh') && hasMongoInteractivePasswordPrompt(rest);
 }
@@ -368,4 +362,24 @@ export function findInteractiveDbOrSshInBody(body: string): string | null {
     if (SSH_CLIENT_BASE_NAMES.has(base) && !(base === 'sftp' && hasSftpBatchFileFlag(rest)) && (base === 'ftp' || base === 'telnet' || collectSshPositionals(rest, base).length < 2)) return base;
   }
   return null;
+}
+
+export function hasPipedNonStdinDebuggerFlag(base: string, segRest: string): boolean {
+  const tokens = stripOutputRedirections(tokenizeShellSegment(segRest));
+  if (base === 'node' || base === 'bun' || base === 'deno' || base === 'tsx' || base === 'ts-node') {
+    const mode = base === 'deno' ? 'deno' : (base === 'bun' ? 'bun' : 'none');
+    return hasNodeDebuggerArg(tokens, base === 'node', mode);
+  }
+  if (base === 'python' || base === 'python3') return hasPythonPdbArg(tokens);
+  if (base === 'perl') {
+    for (let i = 0; i < tokens.length; i++) {
+      const a = tokens[i];
+      if (a === undefined || a === '--') break;
+      if (isPerlDebuggerFlag(a)) return true;
+      if (a === '-I' || a === '-F' || isPerlValueShortCluster(a) || a === '-e' || a === '-E' || isPerlExecShortCluster(a)) { i++; continue; }
+      if (a.startsWith('-e') || a.startsWith('-E')) continue;
+      if (!a.startsWith('-')) break;
+    }
+  }
+  return false;
 }

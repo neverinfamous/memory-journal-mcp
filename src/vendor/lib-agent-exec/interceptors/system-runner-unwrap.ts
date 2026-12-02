@@ -9,7 +9,7 @@ import { findNestedAgentExecScript, nestedAgentExec } from './system-timeout-fla
 import type { ExecutionContext } from './types.js';
 
 const PACKAGE_RUNNER_SET: ReadonlySet<string> = new Set(['bun', 'pnpm', 'npm', 'npx', 'yarn', 'bunx', 'pnpx', 'node', 'tsx', 'ts-node']);
-const DIRECT_SHELL_SET: ReadonlySet<string> = new Set(['pwsh', 'powershell', 'cmd', 'bash', 'sh', 'wsl']);
+const DIRECT_SHELL_SET: ReadonlySet<string> = new Set(['pwsh', 'powershell', 'cmd', 'bash', 'sh', 'zsh', 'ash', 'dash', 'wsl']);
 
 export function healFragmentedQuoteArgs(ctx: ExecutionContext): void {
   const originalArgs = ctx.args;
@@ -66,9 +66,14 @@ export function unwrapPackageRunnerShell(ctx: ExecutionContext): boolean | undef
       runIdx += 2;
       continue;
     }
-    const dirEqMatch = /^(--(?:cwd|dir|prefix))=(.+)$/.exec(a);
+    const dirEqMatch = /^(--(?:cwd|dir|prefix)|-C)=(.+)$/.exec(a);
     if (dirEqMatch?.[2] !== undefined) {
       targetDir = dirEqMatch[2];
+      runIdx += 1;
+      continue;
+    }
+    if (a.startsWith('-C') && a.length > 2 && a[2] !== '=') {
+      targetDir = a.slice(2);
       runIdx += 1;
       continue;
     }
@@ -86,7 +91,7 @@ export function unwrapPackageRunnerShell(ctx: ExecutionContext): boolean | undef
     }
     break;
   }
-  const possibleShell = ctx.args[runIdx]?.toLowerCase().replace(/\.(exe|cmd)$/i, '');
+  const possibleShell = ctx.args[runIdx]?.replace(/^.*[/\\]/, '').toLowerCase().replace(/\.(exe|cmd)$/i, '');
   if (possibleShell !== undefined && possibleShell.length > 0 && DIRECT_SHELL_SET.has(possibleShell)) {
     rebindPackageRunnerToShell(ctx, possibleShell, runIdx, targetDir);
     return undefined;
@@ -119,35 +124,40 @@ function rebindPackageRunnerToShell(ctx: ExecutionContext, possibleShell: string
 
 function extendNestedAgentExec(ctx: ExecutionContext): void {
   const rawPayloadCwd = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0 ? ctx.payload.cwd : undefined;
-  const isNonHostPosixWslCwd = rawPayloadCwd !== undefined && (ctx.payload.target === 'wsl2' || process.platform === 'win32') &&
-    (rawPayloadCwd.startsWith('~') || (rawPayloadCwd.startsWith('/') && !/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(rawPayloadCwd)));
-  const hostPayloadCwd = rawPayloadCwd !== undefined
-    ? (process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(rawPayloadCwd)
-        ? convertToWindowsPath(rawPayloadCwd)
-        : (isNonHostPosixWslCwd ? undefined : rawPayloadCwd))
+  const effectiveRawCwd = rawPayloadCwd ?? (ctx.cwd !== undefined && ctx.cwd.length > 0 ? ctx.cwd : undefined);
+  const isNonHostPosixWslCwd = effectiveRawCwd !== undefined && (ctx.payload.target === 'wsl2' || process.platform === 'win32') &&
+    (effectiveRawCwd.startsWith('~') || (effectiveRawCwd.startsWith('/') && !/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(effectiveRawCwd)));
+  const hostEffectiveCwd = effectiveRawCwd !== undefined
+    ? (process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(effectiveRawCwd)
+        ? convertToWindowsPath(effectiveRawCwd)
+        : (isNonHostPosixWslCwd ? undefined : effectiveRawCwd))
     : undefined;
-  const baseCwd = hostPayloadCwd ?? (ctx.cwd !== undefined && ctx.cwd.length > 0 ? ctx.cwd : process.cwd());
-  const isCanon = !isNonHostPosixWslCwd && isNestedAgentExecArgs(ctx.cmdBasename, ctx.args, baseCwd);
+  const baseCwd = hostEffectiveCwd ?? process.cwd();
+  const hasSafeBaseCwd = !baseCwd.includes('\0') && !hasUnsafeWin32PathSyntax(baseCwd);
+  const isCanon = !isNonHostPosixWslCwd && hasSafeBaseCwd && isNestedAgentExecArgs(ctx.cmdBasename, ctx.args, baseCwd);
   let allowSyntheticStub = false;
-  if (!isCanon && !isNonHostPosixWslCwd) {
+  if (!isCanon && !isNonHostPosixWslCwd && hasSafeBaseCwd) {
     const match = findNestedAgentExecScript(ctx.args, 0, ctx.cmdBasename);
-    if (match !== null && !match.usedPackageFlag && !hasUnsafeWin32PathSyntax(match.script) && /\.agents[\\/](?:scripts|dist[\\/]agent-exec)[\\/]agent-exec\.(?:ts|js)$/i.test(match.script)) {
-      allowSyntheticStub = fs.lstatSync(path.resolve(baseCwd, match.script), { throwIfNoEntry: false }) === undefined;
+    if (match !== null && !match.usedPackageFlag && !match.script.includes('\0') && !hasUnsafeWin32PathSyntax(match.script) && /\.agents[\\/](?:scripts|dist[\\/]agent-exec)[\\/]agent-exec\.(?:ts|js)$/i.test(match.script)) {
+      const resolvedStub = path.resolve(baseCwd, match.script);
+      allowSyntheticStub = !hasUnsafeWin32PathSyntax(resolvedStub)
+        && fs.lstatSync(resolvedStub, { throwIfNoEntry: false }) === undefined;
     }
   }
   if (isCanon || allowSyntheticStub) {
     ctx.payload.bypassInterceptors = true;
   }
+  const canProbeHostJson = !isNonHostPosixWslCwd && hasSafeBaseCwd;
   let nestedTimeout = 180000;
   for (const arg of ctx.args) {
-    nestedTimeout = Math.max(nestedTimeout, timeoutFloorForArg(arg, baseCwd));
+    nestedTimeout = Math.max(nestedTimeout, timeoutFloorForArg(arg, baseCwd, canProbeHostJson));
   }
   ctx.payload.timeoutMs = ctx.payload.timeoutMs === 0 ? 0 : Math.max(ctx.payload.timeoutMs ?? nestedTimeout, nestedTimeout);
 }
 
-function timeoutFloorForArg(arg: unknown, baseCwd: string): number {
+function timeoutFloorForArg(arg: unknown, baseCwd: string, canProbeHostJson = true): number {
   if (typeof arg !== 'string') return 0;
-  return Math.max(readLooseTimeout(arg), readFlagTimeout(arg), keywordFloor(arg), timeoutFloorForJsonFile(arg, baseCwd));
+  return Math.max(readLooseTimeout(arg), readFlagTimeout(arg), keywordFloor(arg), canProbeHostJson ? timeoutFloorForJsonFile(arg, baseCwd) : 0);
 }
 
 function readLooseTimeout(text: string): number {
@@ -186,7 +196,13 @@ function keywordFloor(text: string): number {
 
 function timeoutFloorForJsonFile(filePath: string, baseCwd: string): number {
   if (!filePath.endsWith('.json') || hasUnsafeWin32PathSyntax(filePath)) return 0;
-  const resolved = path.resolve(baseCwd, filePath);
+  if (process.platform === 'win32' && ((filePath.startsWith('/') && !/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(filePath)) || filePath === '~' || filePath.startsWith('~/'))) {
+    return 0;
+  }
+  const hostFile = process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(filePath)
+    ? convertToWindowsPath(filePath)
+    : filePath;
+  const resolved = path.resolve(baseCwd, hostFile);
   if (hasUnsafeWin32PathSyntax(resolved)) return 0;
   const fileContent = readSmallNoFollowFile(resolved, 512 * 1024);
   if (fileContent === null) return 0;

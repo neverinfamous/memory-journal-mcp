@@ -4,8 +4,10 @@ import path from 'node:path';
 import { convertToWindowsPath } from '../path-convert.js';
 import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import type { ExecPayload } from '../schema.js';
-import { NESTED_NODE_ONLY_VALUE_FLAGS, NESTED_SAFE_BOOL_FLAGS, NESTED_SAFE_VALUE_FLAGS } from '../windows-wrapper-utils.js';
+import { findNestedAgentExecScript, nestedAgentExec } from './system-nested-agent-exec.js';
 import { stripInlineCodeArgs } from './utils.js';
+
+export { findNestedAgentExecScript, nestedAgentExec };
 
 const NON_RUNNER_CLI_SET: ReadonlySet<string> = new Set([
   'rg', 'ripgrep', 'grep', 'egrep', 'fgrep', 'select-string',
@@ -54,90 +56,6 @@ export function maybeSplitJoinedTestArgs(
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected space-separated test file paths in a single argument. Splitting into individual arguments... (Frictionless Recovery)`);
 }
 
-const NESTED_RUNNER_SUBCMDS = new Set(['run', 'exec', 'x', 'dlx']);
-const NESTED_JS_WRAPPERS = new Set(['bun', 'node', 'tsx', 'ts-node', 'deno']);
-const NESTED_DISALLOWED_FLAGS = new Set([
-  '-r', '--require', '--import', '--preload', '--env-file', '--env-file-if-exists',
-  '--loader', '--experimental-loader', '-c', '--config', '--config-file',
-  '--experimental-config-file', '--experimental-default-config-file', '--openssl-config',
-  '--snapshot-blob', '--build-snapshot-config', '--build-sea', '--experimental-sea-config',
-  '--vfs-load', '--experimental-vfs', '--experimental-package-map', '--tls-keylog', '--localstorage-file',
-  '--redirect-warnings', '--experimental-policy', '--policy-integrity',
-  '--test', '--test-global-setup', '--test-reporter', '--test-reporter-destination',
-  '--watch', '--hot', '--inspect', '--inspect-brk', '--inspect-wait', '--inspect-port', '--debug-port',
-  '-e', '--eval', '--print', '--run', '-d', '--define', '--tsconfig', '--tsconfig-override',
-]);
-const CANONICAL_AGENT_EXEC_SUFFIX_RE = /(?:^|\/)(?:\.agents\/(?:scripts|dist\/agent-exec)|bin|dist)\/agent-exec\.(?:ts|js)$/;
-
-const NESTED_PKG_NAME_SET = new Set(['tsx', 'ts-node']);
-
-export function findNestedAgentExecScript(
-  args: readonly string[],
-  startIdx = 0,
-  outerCmdBasename?: string,
-): { script: string; usedPackageFlag: boolean } | null {
-  let sawSubcmd = false;
-  let sawWrapper = false;
-  let usedPackageFlag = false;
-  let sawFilter = false;
-  const outerBase = outerCmdBasename !== undefined ? path.basename(outerCmdBasename).toLowerCase().replace(/\.(?:exe|cmd|bat)$/i, '') : undefined;
-  const isOuterJsRuntime = outerBase !== undefined && NESTED_JS_WRAPPERS.has(outerBase);
-  const isPkgExecOuter = outerBase === 'npx' || outerBase === 'pnpx' || outerBase === 'bunx';
-  const isPmOuter = outerBase === 'pnpm' || outerBase === 'npm' || outerBase === 'yarn';
-  for (let i = startIdx; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === undefined) continue;
-    const low = arg.toLowerCase();
-    if (arg === '--' || arg === '-') return null;
-    if (!arg.startsWith('-')) {
-      const allowSubcmd = outerBase === undefined ? NESTED_RUNNER_SUBCMDS.has(low) : ((outerBase === 'bun' && low === 'run') || (isPmOuter && (low === 'exec' || low === 'dlx')));
-      if (!sawSubcmd && !sawWrapper && allowSubcmd) { sawSubcmd = true; continue; }
-      const normArgPath = arg.replace(/\\/g, '/').toLowerCase();
-      const base = path.basename(arg).toLowerCase();
-      if (base === 'agent-exec.ts' || base === 'agent-exec.js') {
-        if (sawFilter && !path.isAbsolute(arg)) return null;
-        const canon = normArgPath === 'agent-exec.ts' || normArgPath === 'agent-exec.js' || CANONICAL_AGENT_EXEC_SUFFIX_RE.test(normArgPath);
-        return canon ? { script: arg, usedPackageFlag } : null;
-      }
-      const noExt = base.replace(/\.(?:exe|cmd)$/i, '');
-      const allowInner = outerBase === undefined || isPkgExecOuter || (isPmOuter && sawSubcmd);
-      if (!sawWrapper && allowInner && NESTED_JS_WRAPPERS.has(noExt)) { sawWrapper = true; continue; }
-      return null;
-    }
-    const eqIdx = low.indexOf('=');
-    const origRawFlag = eqIdx === -1 ? arg : arg.slice(0, eqIdx);
-    const rawFlag = eqIdx === -1 ? low : low.slice(0, eqIdx);
-    const normFlag = rawFlag.startsWith('--') ? `--${rawFlag.slice(2).replaceAll('_', '-')}` : rawFlag;
-    if (NESTED_DISALLOWED_FLAGS.has(rawFlag) || NESTED_DISALLOWED_FLAGS.has(normFlag) || normFlag.startsWith('--inspect-') || normFlag.startsWith('--watch-')) return null;
-    if (rawFlag === '-p' || normFlag === '--package') {
-      if (isOuterJsRuntime || sawWrapper || (outerBase !== undefined && !isPkgExecOuter)) return null;
-      const pkgVal = (eqIdx === -1 ? args[++i] : low.slice(eqIdx + 1))?.toLowerCase();
-      if (pkgVal === undefined || !NESTED_PKG_NAME_SET.has(pkgVal)) return null;
-      usedPackageFlag = true;
-      continue;
-    }
-    if (!rawFlag.startsWith('--') && rawFlag.length >= 2 && /[epridc]/i.test(rawFlag.slice(1))) return null;
-    const isFilter = rawFlag === '--filter' || normFlag === '--filter' || origRawFlag === '-F';
-    if (isFilter && outerBase !== undefined && outerBase !== 'pnpm') return null;
-    const isSafeCond = (outerBase === undefined || isOuterJsRuntime || outerBase === 'bun' || eqIdx !== -1)
-      && (NESTED_SAFE_VALUE_FLAGS.has(arg) || NESTED_SAFE_VALUE_FLAGS.has(rawFlag) || NESTED_SAFE_VALUE_FLAGS.has(normFlag));
-    const isNodeOnlyVal = (outerBase === 'node' || eqIdx !== -1)
-      && (NESTED_NODE_ONLY_VALUE_FLAGS.has(rawFlag) || NESTED_NODE_ONLY_VALUE_FLAGS.has(normFlag));
-    if (isSafeCond || isNodeOnlyVal || isFilter) {
-      if (isFilter) sawFilter = true;
-      if (eqIdx === -1) i++;
-      continue;
-    }
-    if (eqIdx === -1 && (NESTED_SAFE_BOOL_FLAGS.has(arg) || NESTED_SAFE_BOOL_FLAGS.has(rawFlag) || NESTED_SAFE_BOOL_FLAGS.has(normFlag))) continue;
-    return null;
-  }
-  return null;
-}
-
-export function nestedAgentExec(args: readonly string[], startIdx = 0, outerCmdBasename?: string): boolean {
-  return findNestedAgentExecScript(args, startIdx, outerCmdBasename) !== null;
-}
-
 const DOCKER_BIN_RE = /(?:docker|docker-compose|podman)/i;
 const DOCKER_SCOUT_RE = /scout/i;
 const DOCKER_BUILD_SUBCMD_RE = /^(?:build|pull|push|up|down|restart|recreate|load|save|import|export|prune)$/i;
@@ -154,15 +72,41 @@ const COVERAGE_ARG_RE = /(?:coverage|--coverage|test:coverage)/i;
 const COVERAGE_FLAG_RE = /(?:coverage|--coverage)/i;
 const QUALITY_SIGNAL_RE = /(?:typecheck|tsc|lint|check|build|test|vitest|jest)/i;
 const CODE_TARGET_EXT_RE = /\.(?:ts|js|tsx|jsx|json|mjs|cjs)$/i;
+const LINT_CODE_EXT_RE = /\.(?:ts|js|tsx|jsx|json|mjs|cjs|mts|cts)$/i;
 const TEST_SPEC_FILE_RE = /\.(?:test|spec)\.[a-zA-Z0-9]+$/i;
 const LARGE_FILE_HINT_RE = /(?:api\.ts|codemode|bundle|generated)/i;
-const TEST_DIR_PATH_RE = /(?:^|[/\\])(?:tests?|__tests__)(?:[/\\][^\s.]*)?$/i;
+const TEST_DIR_SEGMENT_RE = /^(?:tests?|__tests__)$/i;
 const FILE_EXT_TAIL_RE = /\.[a-zA-Z0-9_-]+$/i;
 const TEST_RUNNER_ARG_PAT_RE = /(?:vitest|jest|pytest|playwright|cypress|^test(?::.*|-.*)?$|^coverage(?::.*)?$)/i;
 const TEST_RUNNER_CMD_PAT_RE = /(?:vitest|jest|pytest|playwright|cypress)/i;
 const LINT_CHECK_RE = /(?:lint|check)/i;
+const ISOLATE_FLAG_RE = /--isolate\b/;
+const BAIL_VALUE_RE = /^(?:\d+|true|false)$/i;
 const WS_SPLIT_RE = /\s+/;
+const WS_ANY_RE = /\s/;
 const WIN_BIN_EXT_STRIP_RE = /\.(?:exe|cmd|bat)$/i;
+
+/**
+ * [INTENT]: Strictly linear O(N) replacement for unanchored `TEST_DIR_PATH_RE` (avoiding quadratic
+ * backtracking on repeated `/test.../test.ts` inputs): returns true iff `arg` has no whitespace,
+ * contains a `test`/`tests`/`__tests__` path segment, and no subsequent segment contains `.`.
+ */
+function isTestDirPath(arg: string): boolean {
+  if (arg.length === 0 || WS_ANY_RE.test(arg)) return false;
+  let end = arg.length;
+  while (end > 0 && (arg.charCodeAt(end - 1) === 47 || arg.charCodeAt(end - 1) === 92)) end--;
+  if (end === 0) return false;
+  let segEnd = end;
+  for (let i = end - 1; i >= -1; i--) {
+    if (i === -1 || arg.charCodeAt(i) === 47 || arg.charCodeAt(i) === 92) {
+      const seg = arg.slice(i + 1, segEnd);
+      if (TEST_DIR_SEGMENT_RE.test(seg)) return true;
+      if (seg.includes('.')) return false;
+      segEnd = i;
+    }
+  }
+  return false;
+}
 
 export function isNonRunnerCli(cmdBasename: string): boolean {
   return NON_RUNNER_CLI_SET.has(cmdBasename.toLowerCase().replace(WIN_BIN_EXT_STRIP_RE, ''));
@@ -263,27 +207,47 @@ export function windowsCommandProfile(
 }
 
 const HUGE_TEST_DIR_FILE_THRESHOLD = 40;
+const HUGE_TEST_DIR_CACHE_TTL_MS = 2000;
+const HUGE_TEST_DIR_CACHE_MAX = 64;
 const WIN_MNT_DRIVE_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
+const HUGE_TEST_DIR_CACHE = new Map<string, { value: boolean; expiresAt: number }>();
+
+function isWinNonHostPosixPath(p: string): boolean {
+  return process.platform === 'win32' && ((p.startsWith('/') && !WIN_MNT_DRIVE_RE.test(p)) || p.startsWith('~'));
+}
 
 function isHugeSingleTestDir(testDirs: readonly string[], hostCwd?: string): boolean {
   if (testDirs.length !== 1 || hostCwd === undefined || hostCwd.length === 0) return false;
   const dirArg = testDirs[0];
-  if (dirArg === undefined) return false;
-  if (process.platform === 'win32' && ((hostCwd.startsWith('/') && !WIN_MNT_DRIVE_RE.test(hostCwd)) || hostCwd.startsWith('~'))) {
-    return false;
-  }
+  if (dirArg === undefined || isWinNonHostPosixPath(dirArg) || isWinNonHostPosixPath(hostCwd)) return false;
   const baseCwd = process.platform === 'win32' && WIN_MNT_DRIVE_RE.test(hostCwd) ? convertToWindowsPath(hostCwd) : hostCwd;
   const targetDir = process.platform === 'win32' && WIN_MNT_DRIVE_RE.test(dirArg) ? convertToWindowsPath(dirArg) : dirArg;
-  if (hasUnsafeWin32PathSyntax(dirArg) || hasUnsafeWin32PathSyntax(baseCwd) || hasUnsafeWin32PathSyntax(targetDir)) return false;
+  if (
+    hasUnsafeWin32PathSyntax(dirArg)
+    || hasUnsafeWin32PathSyntax(baseCwd)
+    || (targetDir !== dirArg && hasUnsafeWin32PathSyntax(targetDir))
+  ) {
+    return false;
+  }
   const resolvedDir = path.resolve(baseCwd, targetDir);
   if (hasUnsafeWin32PathSyntax(resolvedDir)) return false;
+  const bypassCache = process.env['BENCHMARK'] !== 'true' && (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test');
+  const now = bypassCache ? 0 : Date.now();
+  if (!bypassCache) {
+    const cached = HUGE_TEST_DIR_CACHE.get(resolvedDir);
+    if (cached !== undefined && cached.expiresAt > now) return cached.value;
+  }
+  let isHuge = false;
   try {
     const entries = fs.readdirSync(resolvedDir);
     let testFileMatches = 0;
     for (const name of entries) {
       if (TEST_SPEC_FILE_RE.test(name)) {
         testFileMatches++;
-        if (testFileMatches >= HUGE_TEST_DIR_FILE_THRESHOLD) return true;
+        if (testFileMatches >= HUGE_TEST_DIR_FILE_THRESHOLD) {
+          isHuge = true;
+          break;
+        }
       }
     }
   } catch (err: unknown) {
@@ -292,7 +256,11 @@ function isHugeSingleTestDir(testDirs: readonly string[], hostCwd?: string): boo
       console.error(`⚠️ Test directory probe error (${targetDir}): ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  return false;
+  if (!bypassCache) {
+    if (HUGE_TEST_DIR_CACHE.size >= HUGE_TEST_DIR_CACHE_MAX) HUGE_TEST_DIR_CACHE.clear();
+    HUGE_TEST_DIR_CACHE.set(resolvedDir, { value: isHuge, expiresAt: now + HUGE_TEST_DIR_CACHE_TTL_MS });
+  }
+  return isHuge;
 }
 
 export function wslQualityTimeout(
@@ -304,7 +272,8 @@ export function wslQualityTimeout(
   hostCwd?: string,
 ): number {
   const gate = qualityGate(cmdBasename, nonInlineArgs, underlyingScript);
-  const isLargeTestBatch = gate.testDirCount > 1 || (gate.testDirCount >= 1 && gate.testFileCount + gate.testDirCount > 1) || gate.testFileCount >= 5;
+  const totalDirTargets = gate.testDirCount + gate.colocatedDirCount;
+  const isLargeTestBatch = totalDirTargets > 1 || (totalDirTargets >= 1 && gate.testFileCount >= 1) || gate.testFileCount >= 5;
   if (gate.isFullLintOrCheck || gate.hasLargeFile || isBuildCommand) return 360000;
   if (isCoverage || isLargeTestBatch || isHugeSingleTestDir(gate.testDirs, hostCwd)) return 300000;
   if (gate.testFileCount > 1 || gate.testDirCount > 0 || gate.isFullSuite) return 180000;
@@ -321,8 +290,9 @@ export function windowsQualityTimeout(
   hostCwd?: string,
 ): number {
   const gate = qualityGate(cmdBasename, nonInlineArgs, underlyingScript);
-  const isLargeTestBatch = gate.testDirCount > 1 || (gate.testDirCount >= 1 && gate.testFileCount + gate.testDirCount > 1) || gate.testFileCount >= 5;
-  const isIsolatedFullSuite = gate.isFullSuite && (args.includes('--isolate') || /--isolate\b/.test(underlyingScript));
+  const totalDirTargets = gate.testDirCount + gate.colocatedDirCount;
+  const isLargeTestBatch = totalDirTargets > 1 || (totalDirTargets >= 1 && gate.testFileCount >= 1) || gate.testFileCount >= 5;
+  const isIsolatedFullSuite = gate.isFullSuite && (args.includes('--isolate') || ISOLATE_FLAG_RE.test(underlyingScript));
   if (gate.isFullLintOrCheck || gate.hasLargeFile || isIsolatedFullSuite || isCoverage || gate.isFullSuite || isBuildCommand || isHugeSingleTestDir(gate.testDirs, hostCwd)) return 600000;
   if (isLargeTestBatch) return 480000;
   if (gate.testDirCount > 0) return 360000;
@@ -339,6 +309,7 @@ function knownDeterministic(cmdBasename: string, args: string[], isNonRunnerCli:
 interface QualityGate {
   testFileCount: number;
   testDirCount: number;
+  colocatedDirCount: number;
   testDirs: string[];
   targetFileCount: number;
   hasLargeFile: boolean;
@@ -348,49 +319,61 @@ interface QualityGate {
 
 const LINT_DIR_TARGET_RE = /^(?:\.{1,2}|src|tests?|__tests__|scripts|packages|apps|lib|\.agents)$/i;
 const LINT_RUNNER_WORDS = new Set(['run', 'exec', 'x', 'dlx', 'eslint', 'lint', 'check']);
-const LINT_SKIP_VALUE_FLAGS = new Set([
+const QUALITY_VALUE_FLAGS = new Set([
   '-C', '--dir', '--cwd', '--prefix', '-F', '--filter',
   '-c', '--config', '-f', '--format', '--ext', '-o', '--output-file',
   '--cache-location', '--cache-strategy', '--ignore-path', '--ignore-pattern', '--max-warnings',
+  '--root', '--project', '-t', '--testNamePattern', '--test-name-pattern', '-g', '--grep',
+  '--reporter', '--outputFile', '--maxWorkers', '--minWorkers', '--pool', '--mode',
+  '--timeout', '--concurrency', '--rerun-each',
 ]);
+
+function consumesNextQualityValue(arg: string, nextArg: string | undefined): boolean {
+  if (arg.includes('=')) return false;
+  if (arg === '--bail') return nextArg !== undefined && BAIL_VALUE_RE.test(nextArg);
+  return QUALITY_VALUE_FLAGS.has(arg);
+}
+
+function isColocatedTestDirArg(arg: string): boolean {
+  if (arg.startsWith('-') || WS_ANY_RE.test(arg) || TEST_RUNNER_WORD_SET.has(arg.toLowerCase()) || FILE_EXT_TAIL_RE.test(arg)) return false;
+  return arg.includes('/') || arg.includes('\\');
+}
 
 function isLintDirTargetArg(arg: string): boolean {
   if (arg.startsWith('-') || LINT_RUNNER_WORDS.has(arg.toLowerCase())) return false;
-  if (/\.(?:ts|js|tsx|jsx|json|mjs|cjs|mts|cts)$/i.test(arg)) return false;
+  if (LINT_CODE_EXT_RE.test(arg)) return false;
   if (arg.endsWith('/') || arg.endsWith('\\')) return true;
-  const trimmed = arg.replace(/[\\/]+$/, '');
-  return LINT_DIR_TARGET_RE.test(trimmed);
-}
-
-function hasLintDirTargetArg(nonInlineArgs: readonly string[]): boolean {
-  for (let i = 0; i < nonInlineArgs.length; i++) {
-    const arg = nonInlineArgs[i];
-    if (arg === undefined) continue;
-    if (arg === '--') return nonInlineArgs.slice(i + 1).some(isLintDirTargetArg);
-    if (arg.startsWith('-')) {
-      if (!arg.includes('=') && LINT_SKIP_VALUE_FLAGS.has(arg)) i += 1;
-      continue;
-    }
-    if (isLintDirTargetArg(arg)) return true;
-  }
-  return false;
+  return LINT_DIR_TARGET_RE.test(arg);
 }
 
 function qualityGate(cmdBasename: string, nonInlineArgs: readonly string[], underlyingScript: string): QualityGate {
   let testFileCount = 0;
   let testDirCount = 0;
+  let colocatedDirCount = 0;
   const testDirs: string[] = [];
   let targetFileCount = 0;
   let hasLargeFile = false;
+  let hasLintDirTarget = false;
   let hasTestRunnerArg = TEST_RUNNER_CMD_PAT_RE.test(cmdBasename) || (underlyingScript.length > 0 && TEST_RUNNER_CMD_PAT_RE.test(underlyingScript));
   let hasLintArg = LINT_CHECK_RE.test(cmdBasename) || (underlyingScript.length > 0 && LINT_CHECK_RE.test(underlyingScript));
-  for (const arg of nonInlineArgs) {
+  let seenDoubleDash = false;
+  for (let i = 0; i < nonInlineArgs.length; i++) {
+    const arg = nonInlineArgs[i];
+    if (arg === undefined) continue;
+    if (!seenDoubleDash && arg === '--') { seenDoubleDash = true; continue; }
+    if (!seenDoubleDash && arg.startsWith('-')) {
+      if (consumesNextQualityValue(arg, nonInlineArgs[i + 1])) i += 1;
+      continue;
+    }
+    if (!hasLintDirTarget && isLintDirTargetArg(arg)) hasLintDirTarget = true;
     if (TEST_SPEC_FILE_RE.test(arg)) testFileCount++;
     if (isTestDirArg(arg)) {
       testDirCount++;
       testDirs.push(arg);
+    } else if (hasTestRunnerArg && isColocatedTestDirArg(arg)) {
+      colocatedDirCount++;
     }
-    if (!arg.startsWith('-') && CODE_TARGET_EXT_RE.test(arg)) {
+    if (CODE_TARGET_EXT_RE.test(arg)) {
       targetFileCount++;
       if (!hasLargeFile && LARGE_FILE_HINT_RE.test(arg)) hasLargeFile = true;
     }
@@ -401,18 +384,19 @@ function qualityGate(cmdBasename: string, nonInlineArgs: readonly string[], unde
   return {
     testFileCount,
     testDirCount,
+    colocatedDirCount,
     testDirs,
     targetFileCount,
     hasLargeFile,
     isFullSuite,
-    isFullLintOrCheck: hasLintArg && (targetFileCount === 0 || hasLintDirTargetArg(nonInlineArgs)),
+    isFullLintOrCheck: hasLintArg && (targetFileCount === 0 || hasLintDirTarget),
   };
 }
 
 function isTestDirArg(arg: string): boolean {
   if (arg.startsWith('-') || TEST_RUNNER_WORD_SET.has(arg.toLowerCase())) return false;
-  if (!TEST_DIR_PATH_RE.test(arg)) return false;
-  return !FILE_EXT_TAIL_RE.test(arg);
+  if (FILE_EXT_TAIL_RE.test(arg)) return false;
+  return isTestDirPath(arg);
 }
 
 function isNamedTestRunner(cmdBasename: string, nonInlineArgs: readonly string[], underlyingScript: string): boolean {
@@ -425,11 +409,24 @@ function isJoinedTestSplitTarget(cmdBasename: string, args: string[], underlying
   return isNamedTestRunner(cmdBasename, args, underlyingScript);
 }
 
-function expandJoinedTestArgs(args: string[]): string[] | null {
+function expandJoinedTestArgs(args: readonly string[]): string[] | null {
   let expandedArgs: string[] | null = null;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined) continue;
+    if (arg === '--') {
+      expandedArgs?.push(...args.slice(i));
+      break;
+    }
+    if (arg.startsWith('-')) {
+      expandedArgs?.push(arg);
+      if (consumesNextQualityValue(arg, args[i + 1]) && i + 1 < args.length) {
+        const nextVal = args[i + 1];
+        if (nextVal !== undefined) expandedArgs?.push(nextVal);
+        i += 1;
+      }
+      continue;
+    }
     const parts = splitTestTargetArg(arg);
     if (parts !== null) {
       expandedArgs ??= args.slice(0, i);
@@ -442,12 +439,15 @@ function expandJoinedTestArgs(args: string[]): string[] | null {
 }
 
 function splitTestTargetArg(arg: string): string[] | null {
-  if (arg.startsWith('-') || !arg.includes(' ')) return null;
-  const parts = arg.trim().split(WS_SPLIT_RE);
+  const trimmed = arg.trim();
+  if (trimmed.length === 0 || trimmed.startsWith('-') || !WS_ANY_RE.test(trimmed)) return null;
+  const parts = trimmed.split(WS_SPLIT_RE);
   if (parts.length <= 1) return null;
   const allTestTargets = parts.every(part =>
-    TEST_SPEC_FILE_RE.test(part) ||
-    TEST_DIR_PATH_RE.test(part),
+    !part.startsWith('-')
+    && !part.includes('=')
+    && !hasUnsafeWin32PathSyntax(part)
+    && (TEST_SPEC_FILE_RE.test(part) || isTestDirPath(part)),
   );
   if (!allTestTargets) return null;
   return parts;

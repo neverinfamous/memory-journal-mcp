@@ -178,17 +178,21 @@ function healFindPrePrunePasses(ctx: ExecutionContext): boolean {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined) continue;
-    if (FIND_PRUNE_SKIP_FLAGS.has(arg)) hasPruneSkipFlag = true;
+    if (execIdx === -1 && FIND_PRUNE_SKIP_FLAGS.has(arg)) hasPruneSkipFlag = true;
     if (execOnlyIdx === -1 && FIND_EXEC_ONLY_SET.has(arg)) {
       execOnlyIdx = i;
       if (arg === '-exec' || arg === '-execdir') execIdx = i;
     } else if (execIdx === -1 && (arg === '-exec' || arg === '-execdir')) {
       execIdx = i;
     }
-    if (execIdx !== -1 && i > execIdx && (arg === '' || arg === '""' || arg === "''")) {
-      args[i] = '{}';
-      mutated = true;
-      hasEmptyExecArg = true;
+    if (execIdx !== -1 && i > execIdx) {
+      if (arg === ';' || arg === '\\;' || (arg === '+' && i > execIdx + 1 && args[i - 1] === '{}')) {
+        execIdx = -1;
+      } else if (arg === '' || arg === '""' || arg === "''") {
+        args[i] = '{}';
+        mutated = true;
+        hasEmptyExecArg = true;
+      }
     }
     if (execOnlyIdx === -1 && arg === '-type' && i + 1 < args.length) {
       const typeVal = args[i + 1];
@@ -278,7 +282,11 @@ function runFindTargetInterceptors(targetCtx: ExecutionContext, targetBase: stri
     handleRipgrepInterception(targetCtx, false);
   } else if (FIND_CONTAINER_TARGET_SET.has(targetBase)) {
     dockerInterceptor(targetCtx);
-  } else if ((targetBase === 'find' || targetBase === 'find.exe') && depth < 8) {
+  } else if (targetBase === 'find' || targetBase === 'find.exe') {
+    if (depth >= 8) {
+      console.error(`\n   💡 AGENT HINT: Nested 'find -exec find' exceeded maximum inspection depth (8).\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
+      process.exit(1);
+    }
     guardFindActions(targetCtx, depth + 1);
   }
   const derived = buildSystemCommandContext(targetCtx);
@@ -323,8 +331,9 @@ function dispatchFindExecTarget(
   const unwrapped = unwrapShellWrapperChain(subBase, subCtx.args, true);
   const targetBase = unwrapped.cmdBasename;
   const innerOffset = subCtx.args.length - unwrapped.args.length;
+  const canSpliceInner = innerOffset >= 0 && unwrapped.args.every((a, idx) => subCtx.args[innerOffset + idx] === a);
   const origInnerLen = unwrapped.args.length;
-  const targetCtx: ExecutionContext = targetBase === subBase
+  const targetCtx: ExecutionContext = !unwrapped.wasUnwrapped && targetBase === subBase
     ? subCtx
     : {
         cmdBasename: targetBase,
@@ -343,7 +352,7 @@ function dispatchFindExecTarget(
   runFindTargetInterceptors(targetCtx, targetBase, depth);
   const outNoExt = targetCtx.cmdBasename.toLowerCase().replace(/\.exe$/, '');
   const tgtNoExt = targetBase.toLowerCase().replace(/\.exe$/, '');
-  if (outNoExt === tgtNoExt && (targetCtx.args.length !== preTargetArgs.length || targetCtx.args.some((a, idx) => a !== preTargetArgs[idx]))) {
+  if (canSpliceInner && outNoExt === tgtNoExt && (targetCtx.args.length !== preTargetArgs.length || targetCtx.args.some((a, idx) => a !== preTargetArgs[idx]))) {
     ctx.args.splice(argStartIdx + innerOffset, origInnerLen, ...targetCtx.args);
     if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
     totalDelta += targetCtx.args.length - origInnerLen;
@@ -374,7 +383,12 @@ function guardFindActions(ctx: ExecutionContext, depth = 0): void {
     }
     if ((a === '-exec' || a === '-execdir') && i + 1 < args.length) {
       let endIdx = i + 1;
-      while (endIdx < args.length && args[endIdx] !== ';' && args[endIdx] !== '\\;' && args[endIdx] !== '+') endIdx++;
+      while (
+        endIdx < args.length
+        && args[endIdx] !== ';'
+        && args[endIdx] !== '\\;'
+        && !(args[endIdx] === '+' && endIdx > i + 1 && args[endIdx - 1] === '{}')
+      ) endIdx++;
       const execCmd = args[i + 1];
       if (execCmd !== undefined && execCmd !== ';' && execCmd !== '\\;' && execCmd !== '+' && !execCmd.includes('{}')) {
         const subArgs = args.slice(i + 2, endIdx);
@@ -411,12 +425,13 @@ export function guardFindCommandsInShellBody(
   depth: number,
   spans?: readonly { start: number; end: number }[],
 ): void {
-  if (!hasPotentialFindAction(rawBody) && (!rawBody.includes('${') || !hasPotentialFindAction(normalizePosixParamExpansions(rawBody)))) return;
+  const hasAnsiC = rawBody.includes("$'");
+  if (!hasAnsiC && !hasPotentialFindAction(rawBody) && (!rawBody.includes('${') || !hasPotentialFindAction(normalizePosixParamExpansions(rawBody)))) return;
   const cleanBody = normalizePosixParamExpansions(stripFindCommentSpans(rawBody, spans));
-  if (!hasPotentialFindAction(cleanBody)) return;
+  if (!hasAnsiC && !hasPotentialFindAction(cleanBody)) return;
   const effectiveCwd = ctx.payload.cwd ?? ctx.cwd;
   for (const seg of splitUnquotedShellSegments(cleanBody)) {
-    if (!hasPotentialFindAction(seg)) continue;
+    if (!seg.includes("$'") && !hasPotentialFindAction(seg)) continue;
     const rawToks = expandAttachedWrapperTokens(tokenizeShellSegment(seg));
     const cmdIdx = findUnwrappedBodyCmdIndex(rawToks);
     const rawCmd = rawToks[cmdIdx];

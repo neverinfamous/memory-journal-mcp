@@ -1,10 +1,8 @@
 // @ts-nocheck
-import fs from 'node:fs';
-import path from 'node:path';
-import { convertToWindowsPath, convertToWslPath } from '../command-utils.js';
-import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
+import { convertToWslPath } from '../command-utils.js';
 import { emitInterceptBanner } from '../utils.js';
 import { handleFindInterception } from './search-interceptor.js';
+import { statPathKindOnDisk } from './search-path-utils.js';
 import { stripExeForWsl } from './system-command-context.js';
 import type { ExecutionContext } from './types.js';
 
@@ -108,18 +106,14 @@ function rewriteRecursiveListToFind(ctx: ExecutionContext, isWindowsListCmd: boo
   const isCandidateDirFilePattern = !isGlobPattern && isWindowsListCmd && !located.pattern.startsWith('.') && /\.[a-zA-Z0-9_-]+$/.test(located.pattern);
   if (!isGlobPattern && !isCandidateDirFilePattern) return false;
   if (!isGlobPattern) {
-    const isWin32 = process.platform === 'win32';
-    const hostPattern = isWin32 && /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(patternArg) ? convertToWindowsPath(patternArg) : patternArg;
-    const rawCwd = ctx.payload.cwd ?? ctx.cwd ?? process.cwd();
-    const hostCwd = isWin32 && /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(rawCwd) ? convertToWindowsPath(rawCwd) : rawCwd;
+    const rawCwd = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0
+      ? ctx.payload.cwd
+      : (ctx.cwd !== undefined && ctx.cwd.length > 0 ? ctx.cwd : process.cwd());
     const isWinNonHostPath = (val: string): boolean =>
-      process.platform === 'win32' && (val.startsWith('/') || val.startsWith('~'));
-    const hasUnsafeProbePath = hasUnsafeWin32PathSyntax(hostPattern) || hasUnsafeWin32PathSyntax(hostCwd);
-    const resolvedProbe = hasUnsafeProbePath ? '' : path.resolve(hostCwd, hostPattern);
-    const isExistingDir = !hasUnsafeProbePath
-      && !hasUnsafeWin32PathSyntax(resolvedProbe)
-      && !(isWinNonHostPath(hostPattern) || isWinNonHostPath(hostCwd))
-      && fs.statSync(resolvedProbe, { throwIfNoEntry: false })?.isDirectory() === true;
+      process.platform === 'win32' && ((val.startsWith('/') && !/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(val)) || val.startsWith('~'));
+    const isExistingDir = !isWinNonHostPath(patternArg)
+      && !isWinNonHostPath(rawCwd)
+      && statPathKindOnDisk(patternArg, rawCwd) === 'dir';
     if (isExistingDir) return false;
   }
   applyFindRewrite(ctx, located.targetPath, located.pattern, false);
@@ -131,7 +125,10 @@ function applyFindRewrite(ctx: ExecutionContext, targetPath: string, pattern: st
   ctx.cmdBasename = 'find';
   const ddIdx = ctx.args.indexOf('--');
   const preDd = ddIdx === -1 ? ctx.args : ctx.args.slice(0, ddIdx);
-  const newArgs = [targetPath];
+  const safeTarget = targetPath.startsWith('-') || targetPath === '!' || targetPath === '(' || targetPath === ')'
+    ? `./${targetPath}`
+    : targetPath;
+  const newArgs = [safeTarget];
   if (limitDepth) newArgs.push('-maxdepth', '1');
   if (preDd.some(arg => arg.toLowerCase() === '-file')) newArgs.push('-type', 'f');
   if (preDd.some(arg => arg.toLowerCase() === '-directory')) newArgs.push('-type', 'd');

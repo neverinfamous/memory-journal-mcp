@@ -80,7 +80,7 @@ function isNestedInlineShellTarget(
     return true;
   }
   const unwrapped = unwrapShellWrapperChain(innerBase, innerArgs, 'exec-only');
-  if (unwrapped.cmdBasename.length === 0 || unwrapped.cmdBasename === innerBase) return false;
+  if (unwrapped.cmdBasename.length === 0 || !unwrapped.wasUnwrapped) return false;
   return structuralShellSet.has(unwrapped.cmdBasename)
     && resolveInlineCommand(unwrapped.args, unwrapped.cmdBasename).hasInlineCmd;
 }

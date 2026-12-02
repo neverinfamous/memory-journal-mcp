@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import type { ExecutionContext } from './types.js';
 import {
   PATHSPEC_FROM_FILE_RE,
@@ -9,7 +10,7 @@ import {
   mergeGitEnv,
 } from './git-add-broad-scan.js';
 
-const SKIP_STAGED_DEL_SHORT_RE = /^-[nvfipeuANU]*[nipe][nvfipeuANU]*$/;
+const SKIP_STAGED_DEL_SHORT_RE = /^-[vfuANU]*[nipe][nvfipeuANU]*$/;
 
 /**
  * [INTENT]: Keep `ctx.payload.args` synchronized with mutated `ctx.args` ahead of any AUTONOMOUS HEALING log.
@@ -52,19 +53,29 @@ export function findAlreadyStagedGitDeletions(
   lstatCache?: Map<string, fs.Stats | null>,
 ): Set<string> {
   const stagedDeletions = new Set<string>();
+  if (gitCwd.length === 0 || hasUnsafeWin32PathSyntax(gitCwd)) return stagedDeletions;
   const missingTargets: Array<{ original: string; relPosix: string }> = [];
   for (const rawPathspec of rawPathspecs) {
     const cleaned = rawPathspec.trim().replace(STAGED_DEL_QUOTES_RE, '');
-    if (cleaned.length === 0 || cleaned === '.' || cleaned === '..' || cleaned.startsWith(':') || STAGED_DEL_GLOB_META_RE.test(cleaned)) continue;
+    if (cleaned.length === 0 || cleaned.includes('\0') || hasUnsafeWin32PathSyntax(cleaned) || cleaned === '.' || cleaned === '..' || cleaned.startsWith(':') || STAGED_DEL_GLOB_META_RE.test(cleaned)) continue;
     const absPath = path.resolve(gitCwd, cleaned);
+    if (hasUnsafeWin32PathSyntax(absPath)) continue;
+    const rel = path.relative(gitCwd, absPath);
+    if (rel === '' || rel === '.' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) continue;
     let st = lstatCache?.get(absPath);
     if (st === undefined) {
-      st = fs.lstatSync(absPath, { throwIfNoEntry: false }) ?? null;
+      try {
+        st = fs.lstatSync(absPath, { throwIfNoEntry: false }) ?? null;
+      } catch (err: unknown) {
+        const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+        if (code !== 'ENOENT' && code !== 'EINVAL' && code !== 'ENAMETOOLONG') {
+          console.error(`⚠️ git staged-deletion lstat warning (${absPath}): ${err instanceof Error ? err.message : String(err)}`);
+        }
+        continue;
+      }
       lstatCache?.set(absPath, st);
     }
     if (st !== null) continue;
-    const rel = path.relative(gitCwd, absPath);
-    if (rel === '' || rel === '.' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) continue;
     missingTargets.push({ original: rawPathspec, relPosix: rel.replace(STAGED_DEL_BSLASH_RE, '/') });
   }
   if (missingTargets.length === 0) return stagedDeletions;
@@ -110,7 +121,7 @@ export function healGitRmStagedDeletions(ctx: ExecutionContext, gitCwd: string, 
   if (paths.length > 0 && findAlreadyStagedGitDeletions(gitCwd, paths, gitOverrideFlags, ctx.payload.env).size > 0) {
     ctx.args.splice(rmIdx + 1, 0, '--ignore-unmatch');
     syncGitPayloadArgs(ctx);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Injecting '--ignore-unmatch' into 'git rm' for already-staged deletion(s)... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n   🛠️ AUTONOMOUS HEALING: Injecting '--ignore-unmatch' into 'git rm' for already-staged deletion(s)... (Frictionless Recovery)`);
   }
 }
 
@@ -158,12 +169,12 @@ export function healGitAddStagedDeletions(
       if (item !== undefined) ctx.args.splice(item.argIndex, 1);
     }
     syncGitPayloadArgs(ctx);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Omitting already-staged deletion(s) from 'git add' pathspecs to prevent exit 128... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n   🛠️ AUTONOMOUS HEALING: Omitting already-staged deletion(s) from 'git add' pathspecs to prevent exit 128... (Frictionless Recovery)`);
     return false;
   }
   const prefixFlags = ctx.args.slice(0, addIdx);
   ctx.args.splice(0, ctx.args.length, ...prefixFlags, 'ls-files', '--stage', '--', ...stagedDeleted.map(s => s.value));
   syncGitPayloadArgs(ctx);
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Pathspec(s) passed to 'git add' are already staged as deleted; treating as idempotent no-op to prevent exit 128... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n   🛠️ AUTONOMOUS HEALING: Pathspec(s) passed to 'git add' are already staged as deleted; treating as idempotent no-op to prevent exit 128... (Frictionless Recovery)`);
   return true;
 }

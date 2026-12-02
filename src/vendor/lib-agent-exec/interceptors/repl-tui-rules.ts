@@ -27,8 +27,8 @@ export const PWSH_UI_CMDLETS: readonly string[] = ['Get-Credential', 'Show-Comma
 
 const PATH_PREFIX = `(?:[^\\s;|&\`'"]*[\\\\/])?`;
 const PWSH_PRE_C_FLAGS = `(?:[ \\t]+-(?!c\\b|command\\b|cwa\\b|commandw[a-z]*\\b|ec\\b|en\\b|encodedcommand\\b)[a-zA-Z]+(?:[ \\t]+[^-\\s;|&'"][^\\s;|&'"]*)?)*`;
-const POSIX_PRE_C_FLAGS = `(?:[ \\t]+(?:--(?:rcfile|init-file)[ \\t]+[^\\s;|&]+|--(?!(?:command|interactive)\\b)[a-zA-Z0-9_.-]+(?:=[^\\s;|&]+)?|[+-][oO][ \\t]+[^\\s;|&]+|[-+][a-bd-zA-Z]+))*`;
-const SHELL_WRAPPER_PREFIX = `(?:${PATH_PREFIX}(?:(?:pwsh|powershell)(?:\\.exe)?${PWSH_PRE_C_FLAGS}\\s+(?:(?:-cwa|-command(?:withargs)?|-c|-command)(?:\\s+|:)|\\/[cr](?:\\s+|[=:]))|(?:bash|sh|zsh|ash|dash)(?:\\.exe)?${POSIX_PRE_C_FLAGS}\\s+(?:-[a-np-zA-NP-Z]*c(?:\\s+|(?=['"]))|--command(?:\\s+|=))|(?:cmd|wsl)(?:\\.exe)?\\s+\\/[cr](?:\\s+|[=:]))(?:['"]\\s*)?)?`;
+export const POSIX_PRE_C_FLAGS = `(?:[ \\t]+(?:--(?:rcfile|init-file)[ \\t]+[^\\s;|&]+|--(?!(?:command|interactive|rcfile|init-file)\\b)[a-zA-Z0-9_.-]+(?:=[^\\s;|&]+)?|[+-][a-bd-np-zA-BD-NP-Z]*[oO][a-bd-zA-BD-Z]*[ \\t]+[^\\s;|&]+|[-+][a-bd-np-zA-BD-NP-Z]+))*`;
+const SHELL_WRAPPER_PREFIX = `(?:${PATH_PREFIX}(?:(?:pwsh|powershell)(?:\\.exe)?${PWSH_PRE_C_FLAGS}\\s+(?:(?:-cwa|-command(?:withargs)?|-c|-command)(?:\\s+|:)|\\/[cr](?:\\s+|[=:]))|(?:bash|sh|zsh|ash|dash)(?:\\.exe)?${POSIX_PRE_C_FLAGS}\\s+(?:(?!-command\\b)(?:-[a-bd-np-zA-BD-NP-Z]*c[a-np-zA-NP-Z]*|-[a-bd-np-zA-BD-NP-Z]*(?:c[a-np-zA-NP-Z]*[oO]|[oO][a-bd-np-zA-BD-NP-Z]*c)[a-zA-Z]*[ \\t]+[^\\s;|&'"]+)(?:\\s+|(?=['"]))|--command(?:\\s+|=))|(?:cmd|wsl)(?:\\.exe)?\\s+\\/[cr](?:\\s+|[=:]))(?:['"]\\s*)?)?`;
 const SU_WRAPPER_PREFIX = `(?:su[ \\t]+(?:-[^\\s]*[ \\t]+)*(?:[^\\s-][^\\s]*[ \\t]+)?(?:-[lmpt]*c[ \\t]*|--command(?:=[ \\t]*|[ \\t]+))(?:['"][ \\t]*)?)?`;
 const ENV_SPLIT_PREFIX = `(?:env[ \\t]+(?:(?:-[i0v]*S[ \\t]*|--split-string(?:=[ \\t]*|[ \\t]+))(?:['"][ \\t]*)?)?)?`;
 export const CMD_PREFIX_SOURCE = `(?:^|[;\\n&|{}\`]|\\$\\()\\s*(?:['"]\\s*)?${SHELL_WRAPPER_PREFIX}(?:(?:sudo|env|doas|time|timeout|stdbuf|nohup|exec)\\s+)*${ENV_SPLIT_PREFIX}${SU_WRAPPER_PREFIX}(?:su\\s+)?(?:['"]\\s*)?`;
@@ -62,11 +62,13 @@ const REPL_FAST_NAMES = REPL_COMMANDS.filter(c => !DB_CLIENT_BASE_NAMES.has(c.to
 export const REPL_FAST_REGEX = new RegExp(`(?:--inspect|--debug[_-]port|\\b(?:${REPL_FAST_NAMES.join('|')}|m?pdb|inspect)\\b|(?<![-/])\\b[qr]\\b)`, 'i');
 
 const NON_FLAG_INTERACTIVE_PATTERN = `(?:--inspect(?:[_-](?:brk|wait|port))?(?:\\b(?![-_]))|--debug[_-]port(?:\\b(?![-_]))|-[a-zA-Z]*m\\s*pdb\\b)`;
+const POSIX_LOOKBEHIND = `(?:bash|sh|zsh|ash|dash)(?:\\.exe)?`;
 const SHELL_PY_INTERACTIVE = `(?:bash|sh|zsh|ash|dash|python3?|node)(?:\\.exe|\\.cmd)?`;
 const OPT_PRE_FLAGS = `(?:[ \\t]+(?!(?:-c|-e|-m|--command|--eval)\\b)[-+][a-zA-Z0-9_.:-]+(?:=[^\\s;|&]+)?(?:[ \\t]+[^-+\\s;|&][^\\s;|&]*)?)*`;
+const POSIX_OPT_PRE_FLAGS = `(?:[ \\t]+(?:--(?:rcfile|init-file)(?:[ \\t]+|=)[^\\s;|&]+|--(?!(?:command|interactive|rcfile|init-file)\\b)[a-zA-Z0-9_.-]+(?:=[^\\s;|&]+)?|[+-][a-np-zA-NP-Z]*[oO][a-zA-Z]*[ \\t]+[^\\s;|&]+|[-+][a-np-zA-NP-Z]+))*`;
 
 export const INTERACTIVE_FLAG_REGEX = new RegExp(
-  `(${CMD_PREFIX_SOURCE})(${PATH_PREFIX})(?:(${SHELL_PY_INTERACTIVE})${OPT_PRE_FLAGS}[ \\t]+(?:-(?:[a-zA-Z]*i[a-zA-Z]*)|--interactive)(?=\\s|$|[;)|&><])|(${REPL_PATTERN})${OPT_PRE_FLAGS}[ \\t]+${NON_FLAG_INTERACTIVE_PATTERN})`,
+  `(${CMD_PREFIX_SOURCE})(${PATH_PREFIX})(?:(${SHELL_PY_INTERACTIVE})(?:(?<=${POSIX_LOOKBEHIND})${POSIX_OPT_PRE_FLAGS}|(?<!${POSIX_LOOKBEHIND})${OPT_PRE_FLAGS})[ \\t]+(?:-(?:[a-zA-Z]*i[a-zA-Z]*)|--interactive)(?=\\s|$|[;)|&><])|(${REPL_PATTERN})${OPT_PRE_FLAGS}[ \\t]+${NON_FLAG_INTERACTIVE_PATTERN})`,
   'i',
 );
 let cachedGlobalInteractiveFlagRegex: RegExp | undefined;
@@ -100,13 +102,13 @@ export const JOURNALCTL_FOLLOW_REGEX = /\b[jJ]ournalctl(?:\.[eE][xX][eE])?\b[^;\
 export const DOCKER_LOGS_REGEX = /\b(?:docker(?:-compose)?|podman(?:-compose)?|kubectl)(?:\.exe)?\b(?:[ \t]+(?!logs\b)[^\s;|&]+)*[ \t]+logs\b(?:[ \t]+(?!(?:-[a-zA-Z]*f[a-zA-Z]*\b|--follow\b)(?!=(?:false|0|no|off)\b))[^\s;|&]+)*[ \t]+(?:-[a-zA-Z]*f[a-zA-Z]*\b|--follow\b)(?!=(?:false|0|no|off)\b)/i;
 export const NODE_WATCH_REGEX = /\b(?:node|bun|deno|tsx|npx|pnpx|bunx|yarn|pnpm|npm|vitest|jest)(?:\.exe|\.cmd)?\b[^\n;|&]*(?:--watch(?:[_-](?:path|hmr)|all)?|--hot)\b(?!=(?:false|0|no|off)\b)/i;
 export const WATCH_TOOL_REGEX = new RegExp(`${CMD_PREFIX_SOURCE}${PATH_PREFIX}(?:nodemon|ts-node-dev)(?:\\.exe|\\.cmd)?\\b`, 'i');
-export const TSX_WATCH_REGEX = /\b(?:tsx|vitest)(?:\.exe|\.cmd)?[ \t]+(?:--?[a-zA-Z0-9_.-]+(?:=[^\s;|&]+)?[ \t]+(?:[^-\s;|&`'"()][^\s;|&`'"()]*[ \t]+)?)*(?:watch|--watch)\b/i;
+export const TSX_WATCH_REGEX = /\b(?:tsx|vitest)(?:\.exe|\.cmd)?[ \t]+(?:--?[a-zA-Z0-9_.-]+(?:=[^\s;|&]+)?[ \t]+(?:[^-\s;|&`'"()][^\s;|&`'"()]*[ \t]+)?)*(?:watch|--watch)\b(?!=(?:false|0|no|off)\b)/i;
 export const PM2_INTERACTIVE_REGEX = /\bpm2(?:\.exe|\.cmd)?(?:[ \t]+(?:--?[a-zA-Z0-9_.-]+(?:=[^\s;|&]+)?(?:[ \t]+(?!(?:logs|monit|dash)\b)[^-\s;|&`'"()][^\s;|&`'"()]*)?))*[ \t]+(?:logs|monit|dash)\b/i;
 export const BUN_REPL_REGEX = /\b(?:bun|deno)(?:\.exe|\.cmd)?\s+repl\b/i;
 export const CMD_PAUSE_REGEX = /(?:^|[;&|\n]\s*)pause\b/i;
 export const PWSH_NO_EXIT_REGEX = /\b(?:pwsh|powershell)(?:\.exe)?\s+[^\n;|&]*-noe(?:x(?:it?)?)?\b(?!:(?:\$?false|0)\b)/i;
 export const PWSH_UI_REGEX = /\b(?:Get-Credential|Show-Command|Out-GridView|Read-Host|PromptForChoice)\b/i;
-export const INLINE_SHELL_REGEX = new RegExp(`${CMD_PREFIX_SOURCE}(?:[^\\s;|&\`'"]*[\\\\/])?(?:(?:pwsh(?:\\.exe)?|powershell(?:\\.exe)?)(?:['"]|\\b)${PWSH_PRE_C_FLAGS}\\s+(?:-c|-command|-cwa|-commandwithargs|-ec|-encodedcommand|-en)\\b|(?:bash(?:\\.exe)?|sh(?:\\.exe)?)(?:['"]|\\b)${POSIX_PRE_C_FLAGS}\\s+(?:-[a-np-zA-NP-Z]*c|-command)\\b|cmd(?:\\.exe)?(?:['"]|\\b)\\s+(?:\\/[^\\s;|&]+\\s+)*(?:\\/[^\\s;|&/]+)*\\/[cr](?:\\b|\\S)|wsl(?:\\.exe)?(?:['"]|\\b)\\s+(?:-c|-command|\\/[cr]|-e|--exec)\\b)`, 'i');
+export const INLINE_SHELL_REGEX = new RegExp(`${CMD_PREFIX_SOURCE}(?:[^\\s;|&\`'"]*[\\\\/])?(?:(?:pwsh(?:\\.exe)?|powershell(?:\\.exe)?)(?:['"]|\\b)${PWSH_PRE_C_FLAGS}\\s+(?:-c|-command|-cwa|-commandwithargs|-ec|-encodedcommand|-en)\\b|(?:bash(?:\\.exe)?|sh(?:\\.exe)?|zsh(?:\\.exe)?|ash(?:\\.exe)?|dash(?:\\.exe)?)(?:['"]|\\b)${POSIX_PRE_C_FLAGS}\\s+(?:(?!-command\\b)-[a-bd-zA-BD-Z]*c[a-zA-Z]*|--command)\\b|cmd(?:\\.exe)?(?:['"]|\\b)\\s+(?:\\/[^\\s;|&]+\\s+)*(?:\\/[^\\s;|&/]+)*\\/[cr](?:\\b|\\S)|wsl(?:\\.exe)?(?:['"]|\\b)\\s+(?:-c|-command|\\/[cr]|-e|--exec)\\b)`, 'i');
 export const IMPLICIT_PWSH_REGEX = new RegExp(`${CMD_PREFIX_SOURCE}(?:[^\\s;|&\`'"]*[\\\\/])?(?:pwsh(?:\\.exe)?|powershell(?:\\.exe)?)(?:['"]|\\b)\\s+(?:-(?:nologo|noprofile|noninteractive|mta|sta|noexit|(?:executionpolicy|ep|workingdirectory|wd|inputformat|if|outputformat|of|configurationname|settingsfile|custompipename)\\s+\\S+|version\\s+\\d+(?:\\.\\d+)*)\\s+)*(?!-(?:nologo|noprofile|noninteractive|mta|sta|noexit|executionpolicy|ep|workingdirectory|wd|inputformat|if|outputformat|of|configurationname|settingsfile|custompipename|file|help|version|\\?|h|v)\\b|-(?:file|f)(?:\\s+\\S|:\\S)|--?(?:help|version)\\b)(?!\\/\\?)\\S+`, 'i');
 
 export interface ShellBodyBlockRule {
@@ -130,7 +132,7 @@ export const SHELL_BODY_BLOCK_RULES: readonly ShellBodyBlockRule[] = [
   { re: CMD_PAUSE_REGEX, fastRe: /\bpause\b/i, hint: "'pause' in cmd waits for a keypress and will hang indefinitely. Blocking execution." },
   { re: PWSH_NO_EXIT_REGEX, fastRe: /-noe(?:x(?:it?)?)?\b/i, hint: 'PowerShell -NoExit or UI cmdlets will hang headlessly. Blocking execution.' },
   { re: PWSH_UI_REGEX, fastRe: /(?:get-credential|show-command|out-gridview|read-host|promptforchoice)/i, hint: 'PowerShell -NoExit or UI cmdlets will hang headlessly. Blocking execution.' },
-  { re: INLINE_SHELL_REGEX, fastRe: /\b(?:pwsh|powershell|bash|sh|cmd|wsl)\b/i, hint: 'You attempted to run an inline shell command inside an eval/script payload. This is an agent hallucination.', detail: 'Please use the proper execution payloads (type: "command" or type: "eval" with target: "wsl2") instead of nesting shell wrappers.', nonWslOnly: true },
+  { re: INLINE_SHELL_REGEX, fastRe: /\b(?:pwsh|powershell|bash|sh|zsh|ash|dash|cmd|wsl)\b/i, hint: 'You attempted to run an inline shell command inside an eval/script payload. This is an agent hallucination.', detail: 'Please use the proper execution payloads (type: "command" or type: "eval" with target: "wsl2") instead of nesting shell wrappers.', nonWslOnly: true },
   { re: IMPLICIT_PWSH_REGEX, fastRe: /\b(?:pwsh|powershell)\b/i, hint: 'You attempted to run an inline shell command implicitly via powershell.', detail: 'This bypasses the agent-exec robustness interceptors and risks hanging the process.', nonWslOnly: true },
 ];
 
@@ -145,7 +147,7 @@ export function isAdbShellInteractive(restArgs: readonly string[]): boolean {
     const a = restArgs[i] ?? '';
     if (a === '--') break;
     if (!sawShell) {
-      if (a === '-s' || a === '-H' || a === '-P' || a === '-L') { i++; continue; }
+      if (a === '-s' || a === '-H' || a === '-P' || a === '-L' || a === '-t') { i++; continue; }
       if (a.startsWith('-')) continue;
       if (a === 'shell') { sawShell = true; continue; }
       return false;
@@ -158,7 +160,7 @@ export function isAdbShellInteractive(restArgs: readonly string[]): boolean {
 }
 
 export const BODY_BATCH_REPLS: ReadonlySet<string> = new Set(['scala', 'clojure', 'sbcl', 'kdb', 'q', 'r']);
-const BODY_BATCH_VALUE_FLAGS: ReadonlySet<string> = new Set(['-e', '--eval', '-f', '--file', '--script', '--load', '-cp', '-classpath', '--classpath', '-encoding', '--encoding', '-i', '-M', '-X', '-T', '-A']);
+const BODY_BATCH_VALUE_FLAGS: ReadonlySet<string> = new Set(['--load', '-cp', '-classpath', '--classpath', '-encoding', '--encoding', '-i', '-T', '-A']);
 const BODY_BATCH_EXEC_FLAGS: ReadonlySet<string> = new Set(['-e', '--eval', '-c', '-f', '--file', '--script', '--batch', '--slave', '-M', '-X']);
 
 export function isBodyBatchReplInteractive(restArgs: readonly string[]): boolean {

@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { convertToWindowsPath } from '../command-utils.js';
+import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 
 const EXTENSIONLESS_FILENAMES_REGEX = /^(?:Makefile|Dockerfile|Containerfile|Procfile|Gemfile|Rakefile|Brewfile|Vagrantfile|Jenkinsfile|Justfile|LICENSE|README|CHANGELOG|AUTHORS|CODEOWNERS|OWNERS)$/i;
 
@@ -52,10 +53,36 @@ function isIgnorableSearchFsError(err: unknown): boolean {
   return code === 'ENOENT' || code === 'ENOTDIR' || code === 'ENAMETOOLONG' || code === 'EINVAL' || code === 'EACCES';
 }
 
+function hasUnsafeSearchFsPath(rawPath: string): boolean {
+  return rawPath.includes('\0') || hasUnsafeWin32PathSyntax(rawPath);
+}
+
+function isWin32NonHostPosixPath(rawPath: string): boolean {
+  return process.platform === 'win32'
+    && ((rawPath.startsWith('/') && !MNT_PREFIX_RE.test(rawPath)) || rawPath === '~' || rawPath.startsWith('~/'));
+}
+
+function resolveSafeSearchTarget(arg: string, cwd?: string): string | undefined {
+  if (isWin32NonHostPosixPath(arg) || hasUnsafeSearchFsPath(arg)) return undefined;
+  const normArg = normalizeSearchHostPath(arg);
+  if (hasUnsafeSearchFsPath(normArg)) return undefined;
+  let baseDir = process.cwd();
+  if (cwd !== undefined && cwd.length > 0) {
+    if (isWin32NonHostPosixPath(cwd) || hasUnsafeSearchFsPath(cwd)) return undefined;
+    const normCwd = normalizeSearchHostPath(cwd);
+    if (hasUnsafeSearchFsPath(normCwd)) return undefined;
+    baseDir = path.resolve(normCwd);
+  }
+  if (hasUnsafeSearchFsPath(baseDir)) return undefined;
+  const resolved = path.resolve(baseDir, normArg);
+  return hasUnsafeSearchFsPath(resolved) ? undefined : resolved;
+}
+
 export function existsOnDisk(arg: string, cwd?: string): boolean {
   try {
-    const baseDir = cwd !== undefined && cwd.length > 0 ? path.resolve(normalizeSearchHostPath(cwd)) : process.cwd();
-    return fs.existsSync(path.resolve(baseDir, normalizeSearchHostPath(arg)));
+    const resolved = resolveSafeSearchTarget(arg, cwd);
+    if (resolved === undefined) return false;
+    return fs.existsSync(resolved);
   } catch (err: unknown) {
     if (!isIgnorableSearchFsError(err)) console.error(`⚠️ Path exists check warning (${arg}): ${err instanceof Error ? err.message : String(err)}`);
     return false;
@@ -107,6 +134,7 @@ export function hasUriOrNonDriveColon(value: string): boolean {
 }
 
 function cachedStatByPath(resolvedTarget: string, cache?: Map<string, 'dir' | 'file' | 'none'>): 'dir' | 'file' | 'none' {
+  if (hasUnsafeSearchFsPath(resolvedTarget)) return 'none';
   if (cache !== undefined) {
     const hit = cache.get(resolvedTarget);
     if (hit !== undefined) return hit;
@@ -121,19 +149,18 @@ export function isSecondExistingTargetOnly(
   first: string, second: string, cwd?: string, cache?: Map<string, 'dir' | 'file' | 'none'>,
 ): boolean {
   try {
+    const resolvedSecond = resolveSafeSearchTarget(second, cwd);
+    if (resolvedSecond === undefined) return false;
     if (
       isGlobPathArg(second, cwd, cache)
       && (second.includes('/') || second.includes('\\') || FILE_EXT_SHORT_RE.test(second))
     ) {
       return true;
     }
-    const baseDir = cwd !== undefined && cwd.length > 0 ? path.resolve(normalizeSearchHostPath(cwd)) : process.cwd();
-    const normFirst = normalizeSearchHostPath(first);
-    const normSecond = normalizeSearchHostPath(second);
-    const resolvedFirst = path.resolve(baseDir, normFirst);
-    const resolvedSecond = path.resolve(baseDir, normSecond);
     const secondKind = cachedStatByPath(resolvedSecond, cache);
     if (secondKind === 'none') return false;
+    const resolvedFirst = resolveSafeSearchTarget(first, cwd);
+    if (resolvedFirst === undefined) return true;
     if (cachedStatByPath(resolvedFirst, cache) === 'none') return true;
     return first !== '.' && first !== '..' && secondKind === 'file';
   } catch (err: unknown) {
@@ -143,8 +170,10 @@ export function isSecondExistingTargetOnly(
 }
 
 function statIsDirectory(target: string, cache?: Map<string, 'dir' | 'file' | 'none'>, alreadyResolved = false): boolean | undefined {
+  if (hasUnsafeSearchFsPath(target)) return undefined;
   try {
-    const kind = cachedStatByPath(alreadyResolved ? target : path.resolve(target), cache);
+    const resolved = alreadyResolved ? target : path.resolve(target);
+    const kind = cachedStatByPath(resolved, cache);
     return kind === 'none' ? undefined : kind === 'dir';
   } catch (err: unknown) {
     if (!isIgnorableSearchFsError(err)) console.error(`⚠️ Dir stat warning (${target}): ${err instanceof Error ? err.message : String(err)}`);
@@ -153,8 +182,9 @@ function statIsDirectory(target: string, cache?: Map<string, 'dir' | 'file' | 'n
 }
 
 function resolveExistingDirectory(arg: string, cwd?: string, cache?: Map<string, 'dir' | 'file' | 'none'>): boolean | undefined {
-  const baseDir = cwd !== undefined && cwd.length > 0 ? path.resolve(normalizeSearchHostPath(cwd)) : process.cwd();
-  return statIsDirectory(path.resolve(baseDir, normalizeSearchHostPath(arg)), cache, true);
+  const resolved = resolveSafeSearchTarget(arg, cwd);
+  if (resolved === undefined) return undefined;
+  return statIsDirectory(resolved, cache, true);
 }
 
 function structuredTrailingSepDirectory(arg: string): boolean {
@@ -176,9 +206,11 @@ function lacksFileExtension(arg: string): boolean {
 }
 
 function isWin32MntDirectory(arg: string, cache?: Map<string, 'dir' | 'file' | 'none'>): boolean {
+  if (hasUnsafeSearchFsPath(arg)) return false;
   const winMapped = arg.replace(MNT_CAPTURE_RE, (_match, drive: string, rest?: string) =>
     `${drive.toUpperCase()}:\\${(rest ?? '').replace(/\//g, '\\')}`
   );
+  if (hasUnsafeSearchFsPath(winMapped)) return false;
   const existing = statIsDirectory(winMapped, cache);
   if (existing !== undefined) return existing;
   return lacksFileExtension(arg);
@@ -204,8 +236,9 @@ function rejectsDirectoryCandidate(arg: string): boolean {
 
 export function statPathKindOnDisk(arg: string, cwd?: string, cache?: Map<string, 'dir' | 'file' | 'none'>): 'dir' | 'file' | 'none' {
   try {
-    const baseDir = cwd !== undefined && cwd.length > 0 ? path.resolve(normalizeSearchHostPath(cwd)) : process.cwd();
-    return cachedStatByPath(path.resolve(baseDir, normalizeSearchHostPath(arg)), cache);
+    const resolved = resolveSafeSearchTarget(arg, cwd);
+    if (resolved === undefined) return 'none';
+    return cachedStatByPath(resolved, cache);
   } catch (err: unknown) {
     if (!isIgnorableSearchFsError(err)) console.error(`⚠️ Path stat check warning (${arg}): ${err instanceof Error ? err.message : String(err)}`);
     return 'none';

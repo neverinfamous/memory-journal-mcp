@@ -329,12 +329,15 @@ export function gitInterceptor(ctx: ExecutionContext): void {
   const prefix = scanGitPrefixAndHelp(args);
   if (prefix.skipHelp) return;
 
-  const isPosixWslCwd = payload.target === 'wsl2'
-    && typeof ctx.payload.cwd === 'string'
-    && (ctx.payload.cwd.startsWith('/') || ctx.payload.cwd.startsWith('~'));
-  const rawCwd = isPosixWslCwd && ctx.payload.cwd !== undefined
+  const baseCwdCandidate = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0
     ? ctx.payload.cwd
-    : (ctx.payload.cwd ? path.resolve(ctx.payload.cwd) : (typeof ctx.cwd === 'string' && ctx.cwd.length > 0 ? path.resolve(ctx.cwd) : process.cwd()));
+    : (typeof ctx.cwd === 'string' && ctx.cwd.length > 0 ? ctx.cwd : undefined);
+  const isPosixWslCwd = payload.target === 'wsl2'
+    && baseCwdCandidate !== undefined
+    && (baseCwdCandidate.startsWith('/') || baseCwdCandidate.startsWith('~'));
+  const rawCwd = baseCwdCandidate !== undefined
+    ? (isPosixWslCwd ? baseCwdCandidate : path.resolve(baseCwdCandidate))
+    : process.cwd();
   const { targetCwd, explicitCwd } = prefix.hasCFlag
     ? applyGitCFlags(args, rawCwd, payload.target === 'wsl2')
     : { targetCwd: rawCwd, explicitCwd: undefined };

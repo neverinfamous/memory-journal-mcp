@@ -157,24 +157,30 @@ export function tokenizeShellSegment(seg: string): string[] {
   let cur = '';
   let quote = '';
   let esc = false;
+  let hasToken = false;
   for (let i = 0; i < seg.length; i++) {
     const ch = seg.charAt(i);
-    if (esc) { cur += ch; esc = false; continue; }
+    if (esc) { cur += ch; esc = false; hasToken = true; continue; }
     if (quote === '"') { if (ch === '\\') { esc = true; continue; } if (ch === '"') { quote = ''; continue; } cur += ch; continue; }
     if (quote === "'") { if (ch === "'") { quote = ''; continue; } cur += ch; continue; }
-    if (ch === '\\') { esc = true; continue; }
+    if (ch === '\\') { esc = true; hasToken = true; continue; }
     if (ch === '$' && seg[i + 1] === "'") {
       const { decoded, nextIdx } = consumeAnsiCSingleQuoted(seg, i + 2);
       cur += decoded;
+      hasToken = true;
       i = nextIdx;
       continue;
     }
-    if (ch === '$' && seg[i + 1] === '"') { quote = '"'; i++; continue; }
-    if (ch === "'" || ch === '"') { quote = ch; continue; }
-    if (ch === ' ' || ch === '\t' || ch === '\r') { if (cur.length > 0) { tokens.push(cur); cur = ''; } continue; }
+    if (ch === '$' && seg[i + 1] === '"') { quote = '"'; hasToken = true; i++; continue; }
+    if (ch === "'" || ch === '"') { quote = ch; hasToken = true; continue; }
+    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+      if (hasToken) { tokens.push(cur); cur = ''; hasToken = false; }
+      continue;
+    }
     cur += ch;
+    hasToken = true;
   }
-  if (cur.length > 0) tokens.push(cur);
+  if (hasToken) tokens.push(cur);
   return tokens;
 }
 
@@ -202,7 +208,10 @@ function splitShellSegmentsInto(text: string, segments: string[], depth: number)
       }
       if (quote === '"') {
         if (ch === '\\') { esc = true; }
-        else if (ch === '"') {
+        else if (ch === '$' && text[i + 1] === '(') {
+          const end = findDoubleQuotedParenSubstEnd(text, i + 2);
+          i = end < text.length ? end : text.length - 1;
+        } else if (ch === '"') {
           flushDoubleQuotedSubstitutions(text, dqStart, i, segments, depth);
           quote = '';
           dqStart = -1;

@@ -417,7 +417,8 @@ function mapInterpreterExtension(interp: string, fallback: string): string {
 }
 
 export function resolveEvalExecutionTarget(p: Extract<ExecPayload, { type: 'eval' }>): EvalExecutionTarget {
-  let effectiveInterpreter = p.interpreter;
+  const rawInterp = p.interpreter?.trim();
+  let effectiveInterpreter = rawInterp !== undefined && rawInterp.length > 0 ? rawInterp : undefined;
   if (p.target === 'wsl2' && effectiveInterpreter !== undefined) {
     const interpBase = path.basename(effectiveInterpreter.replace(/\\/g, '/')).toLowerCase();
     if (isPwsh(interpBase) || isCmd(interpBase) || interpBase === 'ps1' || interpBase === 'bat') effectiveInterpreter = 'bash';

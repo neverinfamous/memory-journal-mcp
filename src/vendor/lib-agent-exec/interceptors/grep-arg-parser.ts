@@ -20,6 +20,7 @@ const GREP_DIR_FLAGS_FOR_P_SET: ReadonlySet<string> = new Set(['-d', '--dir', '-
 const GREP_PATTERN_FLAGS_FOR_P_SET: ReadonlySet<string> = new Set(['-s', '--symbol', '--pattern', '-q', '--query', '--targetcontent', '--target-content']);
 const BUNDLED_GREP_FLAG_HEAD_RE = /^--?[a-zA-Z0-9-]+$/;
 const GREP_SHORT_CLUSTER_RE = /^-[rnwivclLqhHsoEFGP]+$/;
+const BOOL_LITERAL_RE = /^(?:true|false|1|0|yes|no)$/i;
 
 interface GrepScanState {
   isCaseInsensitive: boolean;
@@ -98,7 +99,14 @@ function isCaseInsensitiveFlag(arg: string, lower: string): boolean {
 function consumeRegexFlag(state: GrepScanState, args: string[], index: number, lower: string): number {
   state.isRegex = true;
   const nextArg = args[index + 1];
-  if (lower !== '--is-regex' && nextArg !== undefined && (lower === '-e' || lower === '--regexp' || !nextArg.startsWith('-'))) {
+  if (lower === '--is-regex') {
+    if (nextArg !== undefined && BOOL_LITERAL_RE.test(nextArg)) {
+      state.isRegex = parseOptionalBoolFlagVal(nextArg);
+      return index + 1;
+    }
+    return index;
+  }
+  if (nextArg !== undefined && (lower === '-e' || lower === '--regexp' || !nextArg.startsWith('-'))) {
     state.pattern = nextArg;
     return index + 1;
   }
@@ -171,7 +179,7 @@ function applyGrepSearchFlag(state: GrepScanState, args: string[], index: number
       state.isCaseInsensitive = parseOptionalBoolFlagVal(flagVal);
       return index;
     }
-    if (flagKey === '--word-regexp') {
+    if (flagKey === '--word' || flagKey === '--word-regexp') {
       state.isWord = parseOptionalBoolFlagVal(flagVal);
       return index;
     }
@@ -199,7 +207,7 @@ function applyGrepSearchFlag(state: GrepScanState, args: string[], index: number
     state.isCaseInsensitive = true;
     return index;
   }
-  if (lower === '-w' || lower === '--word-regexp') {
+  if (lower === '-w' || lower === '--word' || lower === '--word-regexp') {
     state.isWord = true;
     return index;
   }

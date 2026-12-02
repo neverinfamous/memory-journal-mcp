@@ -95,7 +95,10 @@ export function systemInterceptor(ctx: ExecutionContext): void {
       runSystemCommandArms(ctx, uDerived);
       syncDerivedArgs(ctx, uDerived, uSync);
       blockUnsafePipes(uDerived);
-      runStructuralInterceptors(ctx, uDerived, NO_INLINE_COMMAND);
+      const uInline = uDerived.isCommand && SHELL_NAME_SET.has(uDerived.originalCmd)
+        ? resolveInlineCommand(uDerived.args, uDerived.cmdBasename)
+        : NO_INLINE_COMMAND;
+      runStructuralInterceptors(ctx, uDerived, uInline);
     }
   }
   rewriteInlineInterpreterScripts(ctx, activeDerived.isCommand, activeDerived.originalCmd);

@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { FLAGS_WITH_ARG_BY_TOOL, RG_VALUE_FLAGS, convertToWindowsPath, extractLeadingShortFlags, inspectCombinedShortFlag } from '../command-utils.js';
+import { FLAGS_WITH_ARG_BY_TOOL, RG_VALUE_FLAGS, extractLeadingShortFlags, inspectCombinedShortFlag } from '../command-utils.js';
 import { isCachedJsOrTsCode, isCachedPythonCode, isCachedShellCommandScript } from './system-shell-routing.js';
 import { buildNonCodeSpans, isIndexInSpans } from '../quote-spans.js';
 import type { ExecPayload } from '../schema.js';
@@ -154,14 +154,8 @@ function extractEvalSearchPositionals(tokens: readonly string[], isRg: boolean):
   return { nonFlagTokens, hasPatternFlag, hasRecursiveFlag };
 }
 
-const MNT_CWD_PREFIX_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
-
 function resolveEvalSearchCwd(payload: EvalPayload, baseCwd?: string | (() => string)): string | undefined {
-  const isMntCwd = payload.cwd !== undefined && MNT_CWD_PREFIX_RE.test(payload.cwd);
-  const allowSlashCwd = process.platform !== 'win32' || payload.cwd === undefined || !payload.cwd.startsWith('/') || isMntCwd;
-  if (payload.cwd !== undefined && payload.cwd.length > 0 && allowSlashCwd && !payload.cwd.startsWith('~')) {
-    return process.platform === 'win32' && isMntCwd ? convertToWindowsPath(payload.cwd) : payload.cwd;
-  }
+  if (payload.cwd !== undefined && payload.cwd.length > 0) return payload.cwd;
   return typeof baseCwd === 'function' ? baseCwd() : baseCwd;
 }
 
@@ -345,8 +339,9 @@ function swapFirstAdjacentPair(segment: string, first: string, second: string): 
     if (firstIdx === -1) return null;
     let wsIdx = firstIdx + first.length;
     while (wsIdx < segment.length && /\s/.test(segment[wsIdx] ?? '')) wsIdx++;
-    if (wsIdx > firstIdx + first.length && segment.startsWith(second, wsIdx)) {
-      return `${segment.slice(0, firstIdx)}${second} ${first}${segment.slice(wsIdx + second.length)}`;
+    const endIdx = wsIdx + second.length;
+    if ((firstIdx === 0 || /\s/.test(segment[firstIdx - 1] ?? '')) && wsIdx > firstIdx + first.length && segment.startsWith(second, wsIdx) && (endIdx === segment.length || /\s/.test(segment[endIdx] ?? ''))) {
+      return `${segment.slice(0, firstIdx)}${second} ${first}${segment.slice(endIdx)}`;
     }
     pos = firstIdx + 1;
   }

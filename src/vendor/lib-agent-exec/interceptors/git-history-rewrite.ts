@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
-import { findEcosystemScript } from '../utils.js';
+import { findEcosystemScript, safeLstatSync } from '../utils.js';
 import {
   DOTS_ONLY_RE,
   HISTORY_ANY_VALUE_FLAG_SET,
@@ -28,7 +28,7 @@ let cachedFallbackHistoryPath: string | null | undefined;
 const HISTORY_SCRIPT_CACHE = new Map<string, { value: string | null; expiresAt: number }>();
 
 function isRegularNonSymlinkFile(candidate: string): boolean {
-  const stat = fs.lstatSync(candidate, { throwIfNoEntry: false });
+  const stat = safeLstatSync(candidate);
   return stat !== undefined && !stat.isSymbolicLink() && stat.isFile();
 }
 
@@ -51,7 +51,7 @@ export function resolveHistoryScript(targetCwd: string, rawCwd: string, cwd: str
   let resolved: string | null = null;
   const checked = new Set<string>();
   for (const dir of [targetCwd, rawCwd, cwd]) {
-    if (checked.has(dir)) continue;
+    if (dir.length === 0 || hasUnsafeWin32PathSyntax(dir) || checked.has(dir)) continue;
     checked.add(dir);
     if ((resolved = findEcosystemScript(dir, 'get-git-history-json.ts')) !== null) break;
   }
@@ -90,17 +90,19 @@ function resolvesAsGitRef(argStr: string, probeCwd: string | undefined): boolean
 
 function isKnownGitPath(argStr: string, targetCwd: string, cwd: string, getProbeCwd: () => string | undefined): boolean {
   if (HEAD_REV_SUFFIX_RE.test(argStr)) return false;
-  try {
-    const p1 = path.resolve(targetCwd, argStr);
-    if (fs.existsSync(p1)) return true;
-    if (cwd !== targetCwd) {
-      const p2 = path.resolve(cwd, argStr);
-      if (p2 !== p1 && fs.existsSync(p2)) return true;
-    }
-  } catch (err: unknown) {
-    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-    if (code !== 'ENOENT' && code !== 'ENAMETOOLONG' && code !== 'EINVAL') {
-      console.error(`⚠️ git path probe warning: ${err instanceof Error ? err.message : String(err)}`);
+  if (!hasUnsafeWin32PathSyntax(argStr)) {
+    try {
+      const p1 = path.resolve(targetCwd, argStr);
+      if (!hasUnsafeWin32PathSyntax(targetCwd) && !hasUnsafeWin32PathSyntax(p1) && fs.existsSync(p1)) return true;
+      if (cwd !== targetCwd && !hasUnsafeWin32PathSyntax(cwd)) {
+        const p2 = path.resolve(cwd, argStr);
+        if (p2 !== p1 && !hasUnsafeWin32PathSyntax(p2) && fs.existsSync(p2)) return true;
+      }
+    } catch (err: unknown) {
+      const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+      if (code !== 'ENOENT' && code !== 'ENAMETOOLONG' && code !== 'EINVAL') {
+        console.error(`⚠️ git path probe warning: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
   }
   if (SEMVER_TAG_RE.test(argStr) || REMOTE_OR_REF_PREFIX_RE.test(argStr)) return false;
@@ -164,7 +166,7 @@ function findGitSubcommandIndex(args: readonly string[], cmd: string): number {
 function batchProbeGitRefs(candidates: readonly string[], probeCwd: string | undefined): Map<string, boolean> {
   const results = new Map<string, boolean>();
   if (candidates.length === 0 || probeCwd === undefined) return results;
-  const batchable = Array.from(new Set(candidates.filter((c) => !c.includes('\n') && !c.includes('\r'))));
+  const batchable = Array.from(new Set(candidates.filter((c) => !/\s/.test(c))));
   if (batchable.length < 2) return results;
   try {
     const res = spawnSync('git', ['--no-pager', '-c', 'core.fsmonitor=false', 'cat-file', '--batch-check=%(objecttype)'], {
@@ -177,7 +179,7 @@ function batchProbeGitRefs(candidates: readonly string[], probeCwd: string | und
     const lines = res.stdout.split(/\r?\n/);
     for (let i = 0; i < batchable.length; i++) {
       const argStr = batchable[i];
-      if (argStr !== undefined) results.set(argStr, (lines[i] ?? '').length > 0 && !(lines[i] ?? '').endsWith(' missing'));
+      if (argStr !== undefined) results.set(argStr, lines[i] === 'commit');
     }
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
@@ -266,7 +268,7 @@ function collectPrewarmHistoryCandidates(cmd: string, args: readonly string[], s
       break;
     }
     if (cmd === 'diff' && NATIVE_GIT_DIFF_FLAGS.has(arg)) return { leaveNative: true, candidates: [], pathCount, rangeCount, sawDotDotRange, ddIdx };
-    if (checkLogL && (arg === '-L' || arg.startsWith('-L'))) return { leaveNative: true, candidates: [], pathCount, rangeCount, sawDotDotRange, ddIdx };
+    if (checkLogL && arg.startsWith('-L')) return { leaveNative: true, candidates: [], pathCount, rangeCount, sawDotDotRange, ddIdx };
     if (arg.startsWith('-')) {
       if (HISTORY_ANY_VALUE_FLAG_SET.has(arg)) i += 1;
       continue;
@@ -278,7 +280,7 @@ function collectPrewarmHistoryCandidates(cmd: string, args: readonly string[], s
     } else if (arg.includes('..')) {
       rangeCount += 1;
       sawDotDotRange = true;
-      if (rangeCount >= 2 && (cmd !== 'diff' || sawDotDotRange || rangeCount >= 3)) return { leaveNative: true, candidates: [], pathCount, rangeCount, sawDotDotRange, ddIdx };
+      if (rangeCount >= 2) return { leaveNative: true, candidates: [], pathCount, rangeCount, sawDotDotRange, ddIdx };
     } else {
       candidates.push(arg);
     }
@@ -317,6 +319,19 @@ function safeGitPathExists(targetPath: string): boolean {
   }
 }
 
+function isExistingDir(dir: string): boolean {
+  if (dir.length === 0 || dir.includes('\0') || hasUnsafeWin32PathSyntax(dir)) return false;
+  try {
+    return fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() === true;
+  } catch (err: unknown) {
+    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES' && code !== 'EPERM' && code !== 'ENAMETOOLONG' && code !== 'EINVAL') {
+      console.error(`⚠️ git cwd probe warning (${dir}): ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return false;
+  }
+}
+
 function prewarmGitPathCache(
   candidates: readonly string[],
   knownPathCache: Map<string, boolean>,
@@ -329,11 +344,13 @@ function prewarmGitPathCache(
   for (const argStr of candidates) {
     if (knownPathCache.has(argStr)) continue;
     if (HEAD_REV_SUFFIX_RE.test(argStr)) { knownPathCache.set(argStr, false); continue; }
-    const p1 = path.resolve(targetCwd, argStr);
-    if (safeGitPathExists(p1)) { knownPathCache.set(argStr, true); continue; }
-    if (cwd !== targetCwd) {
-      const p2 = path.resolve(cwd, argStr);
-      if (p2 !== p1 && safeGitPathExists(p2)) { knownPathCache.set(argStr, true); continue; }
+    if (!hasUnsafeWin32PathSyntax(argStr)) {
+      const p1 = path.resolve(targetCwd, argStr);
+      if (!hasUnsafeWin32PathSyntax(targetCwd) && !hasUnsafeWin32PathSyntax(p1) && safeGitPathExists(p1)) { knownPathCache.set(argStr, true); continue; }
+      if (cwd !== targetCwd && !hasUnsafeWin32PathSyntax(cwd)) {
+        const p2 = path.resolve(cwd, argStr);
+        if (p2 !== p1 && !hasUnsafeWin32PathSyntax(p2) && safeGitPathExists(p2)) { knownPathCache.set(argStr, true); continue; }
+      }
     }
     if (SEMVER_TAG_RE.test(argStr) || REMOTE_OR_REF_PREFIX_RE.test(argStr)) { knownPathCache.set(argStr, false); continue; }
     if (argStr.includes('/') || argStr.includes('\\') || argStr.includes('.')) {
@@ -378,7 +395,7 @@ export function rewriteGitInspection(
   const getProbeCwd = (): string | undefined => {
     if (probeCwdChecked) return probeCwdVal;
     probeCwdChecked = true;
-    return (probeCwdVal = fs.statSync(targetCwd, { throwIfNoEntry: false })?.isDirectory() === true ? targetCwd : (fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory() === true ? cwd : undefined));
+    return (probeCwdVal = isExistingDir(targetCwd) ? targetCwd : (isExistingDir(cwd) ? cwd : undefined));
   };
   let knownPathCache: Map<string, boolean> | undefined;
   const getCache = (): Map<string, boolean> => (knownPathCache ??= new Map<string, boolean>());
@@ -408,7 +425,10 @@ export function rewriteGitInspection(
   const forwarded = processHistoryArgs(ctx, args, cmd, knownPath, startIdx);
   if (cmd === 'diff' && forwarded.rangeArg === undefined) ctx.args.push('--uncommitted');
   if (forwarded.rangeArg !== undefined) ctx.args.push('--range', forwarded.rangeArg);
-  if (forwarded.pathArg !== undefined) ctx.args.push('--path', forwarded.pathArg);
+  if (forwarded.pathArg !== undefined) {
+    if (forwarded.pathArg.startsWith('-')) ctx.args.push(`--path=${forwarded.pathArg}`);
+    else ctx.args.push('--path', forwarded.pathArg);
+  }
   syncGitCommandPayload(ctx);
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'git ${cmd}' to '${scriptCandidate}' to prevent text dumps... (Frictionless Recovery)`);
 }

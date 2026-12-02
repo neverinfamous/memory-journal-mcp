@@ -280,6 +280,7 @@ function pruneStaleReclaimDir(reclaimDir: string, isPidAliveFn: (pid: number) =>
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code === 'EEXIST') tryClearStalePruneFlag(pruneFlag, isPidAliveFn);
+    else if (!isIgnorableLockFsError(err)) console.error(`⚠️ Reclaim prune lock error: ${err instanceof Error ? err.message : String(err)}`);
     return;
   }
   try {

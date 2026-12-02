@@ -1,6 +1,6 @@
 // @ts-nocheck
 import path from 'node:path';
-import { convertToWindowsPath, convertToWslPath, extractLeadingShortFlags, FLAGS_WITH_ARG_BY_TOOL, inspectCombinedShortFlag } from '../command-utils.js';
+import { convertToWslPath, extractLeadingShortFlags, FLAGS_WITH_ARG_BY_TOOL, inspectCombinedShortFlag } from '../command-utils.js';
 import { emitInterceptBanner } from '../utils.js';
 import { injectRecursiveGrepExclusions } from './grep-exclusions.js';
 import { unbundleSearchCommandArgs } from './search-flag-unpack.js';
@@ -118,17 +118,7 @@ function collectGrepPositionalIndices(cmdBasename: string, args: readonly string
 }
 
 function resolveGrepHostCwd(ctx: ExecutionContext): string | undefined {
-  const raw = ctx.payload.cwd;
-  if (raw !== undefined && raw.length > 0) {
-    if (process.platform === 'win32') {
-      if ((raw.startsWith('/') && !/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(raw)) || raw.startsWith('~')) {
-        return ctx.cwd;
-      }
-      if (/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(raw)) return convertToWindowsPath(raw);
-    }
-    return raw;
-  }
-  return ctx.cwd;
+  return ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0 ? ctx.payload.cwd : ctx.cwd;
 }
 
 function replacePositionalSlice(ctx: ExecutionContext, replaceCount: number, combinedPattern: string): void {
@@ -233,7 +223,7 @@ function grepCommandName(ctx: ExecutionContext): string {
   return ctx.cmdBasename.replace(/\.exe$/, '');
 }
 
-function injectGrepMissingTarget(ctx: ExecutionContext, isRecursive: boolean, hasDotTarget: boolean): boolean {
+function injectGrepMissingTarget(ctx: ExecutionContext, isRecursive: boolean): boolean {
   if (!isRecursive) {
     ctx.args.unshift('-r');
     ctx.args.push('.');
@@ -242,11 +232,9 @@ function injectGrepMissingTarget(ctx: ExecutionContext, isRecursive: boolean, ha
     console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-injecting '-r' and '.' to search current directory recursively... (Frictionless Recovery)\x1b[0m`);
     return true;
   }
-  if (!hasDotTarget) {
-    ctx.args.push('.');
-    if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
-    emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Recursive '${grepCommandName(ctx)}' missing target directory argument. Auto-appending '.' as target directory... (Frictionless Recovery)`);
-  }
+  ctx.args.push('.');
+  if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
+  emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Recursive '${grepCommandName(ctx)}' missing target directory argument. Auto-appending '.' as target directory... (Frictionless Recovery)`);
   return isRecursive;
 }
 
@@ -260,7 +248,7 @@ function ensureGrepRecursiveSearch(
 ): boolean {
   if (hasStdin) return isRecursive;
   const targetFileArgs = hasPatternFlag ? positionalArgs : positionalArgs.slice(1);
-  if (targetFileArgs.length === 0) return injectGrepMissingTarget(ctx, isRecursive, targetFileArgs.includes('.'));
+  if (targetFileArgs.length === 0) return injectGrepMissingTarget(ctx, isRecursive);
   const cwd = resolveGrepHostCwd(ctx);
   if (isRecursive || !targetFileArgs.some((arg) => isLikelyDirectoryArg(arg, cwd, kindCache))) return isRecursive;
   ctx.args.unshift('-r');

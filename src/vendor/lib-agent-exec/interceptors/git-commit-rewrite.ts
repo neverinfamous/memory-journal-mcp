@@ -2,8 +2,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AUTONOMOUS_HEALING_MSG, findEcosystemScript, resolveFreshCompiledCommitBundle } from '../utils.js';
+import { AUTONOMOUS_HEALING_MSG, findEcosystemScript, resolveFreshCompiledCommitBundle, safeLstatSync } from '../utils.js';
 import { convertToWindowsPath, convertToWslPath } from '../command-utils.js';
+import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import { tryRealpath } from './git-add-broad-scan.js';
 import { parseGitCommitArgs, readCommitMessage } from './git-commit-args.js';
 import type { ExecutionContext } from './types.js';
@@ -14,12 +15,12 @@ const COMMIT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const MAX_ANCESTOR_WALK_DEPTH = 12;
 
 function isRegularNonSymlinkFile(filePath: string): boolean {
-  const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
+  const st = safeLstatSync(filePath);
   return st !== undefined && !st.isSymbolicLink() && st.isFile();
 }
 
 function isNonSymlinkDir(dirPath: string): boolean {
-  const st = fs.lstatSync(dirPath, { throwIfNoEntry: false });
+  const st = safeLstatSync(dirPath);
   return st !== undefined && !st.isSymbolicLink() && st.isDirectory();
 }
 
@@ -43,12 +44,13 @@ const SIBLING_COMMIT_ROOTS: readonly string[] = [
 let cachedFallbackCommitScript: { value: string | null; expiresAt: number } | undefined;
 
 function findAncestorRepoCommitScript(startDir: string): string | null {
+  if (startDir.length === 0 || startDir.includes('\0') || hasUnsafeWin32PathSyntax(startDir)) return null;
   let current = path.resolve(startDir);
   for (let depth = 0; depth < MAX_ANCESTOR_WALK_DEPTH; depth++) {
     const scriptsDir = path.join(current, 'scripts');
     const candidate = path.join(scriptsDir, 'commit.ts');
     if (isNonSymlinkDir(scriptsDir) && isRegularNonSymlinkFile(candidate)) return candidate;
-    if (fs.lstatSync(path.join(current, '.git'), { throwIfNoEntry: false }) !== undefined) return null;
+    if (safeLstatSync(path.join(current, '.git')) !== undefined) return null;
     const parent = path.dirname(current);
     if (parent === current) return null;
     current = parent;
@@ -69,8 +71,10 @@ function scanSiblingCommitScripts(): string | null {
     try {
       for (const entry of fs.readdirSync(parentRoot, { withFileTypes: true })) {
         if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
-        const siblingCommit = path.join(parentRoot, entry.name, '.agents', 'scripts', 'commit.ts');
-        if (isRegularNonSymlinkFile(siblingCommit)) return siblingCommit;
+        const agentsDir = path.join(parentRoot, entry.name, '.agents');
+        const scriptsDir = path.join(agentsDir, 'scripts');
+        const siblingCommit = path.join(scriptsDir, 'commit.ts');
+        if (isNonSymlinkDir(agentsDir) && isNonSymlinkDir(scriptsDir) && isRegularNonSymlinkFile(siblingCommit)) return siblingCommit;
       }
     } catch (err: unknown) {
       const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
@@ -107,18 +111,20 @@ function resolveCommitScript(targetCwd: string, rawCwd: string, spawnCwd: string
   const localAgentPath = path.join(localAgentsScriptsDir, 'commit.ts');
   const localScriptsDir = path.join(hostTarget, 'scripts');
   const localScriptsPath = path.join(localScriptsDir, 'commit.ts');
+  const hostTargetSafe = !hasUnsafeWin32PathSyntax(hostTarget);
   const sameAsSpawnCwd = isSameResolvedPath(hostTarget, hostSpawn);
-  const hostHasAgents = isNonSymlinkDir(localAgentsDir);
+  const hostHasAgents = hostTargetSafe && isNonSymlinkDir(localAgentsDir);
   if (hostHasAgents && isNonSymlinkDir(localAgentsScriptsDir) && isRegularNonSymlinkFile(localAgentPath)) {
     return sameAsSpawnCwd ? './.agents/scripts/commit.ts' : localAgentPath;
   }
-  if (isNonSymlinkDir(localScriptsDir) && isRegularNonSymlinkFile(localScriptsPath)) {
+  if (hostTargetSafe && isNonSymlinkDir(localScriptsDir) && isRegularNonSymlinkFile(localScriptsPath)) {
     return sameAsSpawnCwd ? './scripts/commit.ts' : localScriptsPath;
   }
   const searchDirs: string[] = [];
   const seenDirs = new Set<string>();
   const rawSearchDirs = hostExtra !== undefined ? [hostTarget, hostRaw, hostSpawn, hostExtra] : [hostTarget, hostRaw, hostSpawn];
   for (const dir of rawSearchDirs) {
+    if (dir.length === 0 || dir.includes('\0') || hasUnsafeWin32PathSyntax(dir)) continue;
     const norm = path.resolve(dir);
     const key = process.platform === 'win32' ? norm.toLowerCase() : norm;
     if (!seenDirs.has(key)) {
@@ -131,7 +137,7 @@ function resolveCommitScript(targetCwd: string, rawCwd: string, spawnCwd: string
   for (const dir of searchDirs) {
     const key = process.platform === 'win32' ? dir.toLowerCase() : dir;
     if (key === hostTargetKey) {
-      if (fs.lstatSync(path.join(dir, '.git'), { throwIfNoEntry: false }) !== undefined) continue;
+      if (safeLstatSync(path.join(dir, '.git')) !== undefined) continue;
       const parent = path.dirname(dir);
       if (parent === dir) continue;
       const found = (hostHasAgents ? null : findEcosystemScript(parent, 'commit.ts')) || findAncestorRepoCommitScript(parent);
@@ -142,7 +148,7 @@ function resolveCommitScript(targetCwd: string, rawCwd: string, spawnCwd: string
     if (found) return found;
   }
   const envCommit = process.env['AGENT_EXEC_COMMIT_SCRIPT']?.trim();
-  if (envCommit !== undefined && envCommit.length > 0 && (envCommit.endsWith('.ts') || envCommit.endsWith('.js')) && isRegularNonSymlinkFile(envCommit)) {
+  if (envCommit !== undefined && envCommit.length > 0 && (envCommit.endsWith('.ts') || envCommit.endsWith('.js')) && !hasUnsafeWin32PathSyntax(envCommit) && isRegularNonSymlinkFile(envCommit)) {
     return envCommit;
   }
   return resolveFallbackCommitScript();
@@ -157,8 +163,11 @@ function resolvePrefixPath(baseDir: string, rawVal: string, isWsl2: boolean): st
     if (rawVal === '~' || rawVal.startsWith('~/')) return rawVal;
     if (path.win32.isAbsolute(rawVal)) return path.posix.resolve(convertToWslPath(rawVal));
     if (rawVal.startsWith('/')) return path.posix.resolve(rawVal);
-    if (baseDir === '~' || baseDir.startsWith('~/')) return path.posix.join(baseDir, rawVal);
-    if (baseDir.startsWith('/')) return path.posix.resolve(baseDir, rawVal);
+    const posixVal = rawVal.replace(/\\/g, '/');
+    if (baseDir === '~' || baseDir.startsWith('~/')) return path.posix.join(baseDir, posixVal);
+    if (baseDir.startsWith('/')) return path.posix.resolve(baseDir, posixVal);
+    const posixBase = path.win32.isAbsolute(baseDir) ? convertToWslPath(baseDir) : convertToWslPath(path.resolve(baseDir));
+    return path.posix.resolve(posixBase, posixVal);
   }
   return path.resolve(baseDir, rawVal);
 }
@@ -169,12 +178,14 @@ function isRelativeSelfOrDescendant(rel: string, sep: string): boolean {
 
 function isPathInsideDir(childDir: string, parentDir: string, isWsl2: boolean): boolean {
   if (isWsl2 && (isPosixStylePath(childDir) || isPosixStylePath(parentDir))) {
-    if (childDir.startsWith('/') && parentDir.startsWith('/')) {
-      const rel = path.posix.relative(path.posix.resolve(parentDir), path.posix.resolve(childDir));
+    const normChildWsl = path.win32.isAbsolute(childDir) ? convertToWslPath(childDir) : childDir;
+    const normParentWsl = path.win32.isAbsolute(parentDir) ? convertToWslPath(parentDir) : parentDir;
+    if (normChildWsl.startsWith('/') && normParentWsl.startsWith('/')) {
+      const rel = path.posix.relative(path.posix.resolve(normParentWsl), path.posix.resolve(normChildWsl));
       return isRelativeSelfOrDescendant(rel, '/') && !path.posix.isAbsolute(rel);
     }
-    if ((childDir === '~' || childDir.startsWith('~/')) && (parentDir === '~' || parentDir.startsWith('~/'))) {
-      const rel = path.posix.relative(path.posix.normalize(parentDir), path.posix.normalize(childDir));
+    if ((normChildWsl === '~' || normChildWsl.startsWith('~/')) && (normParentWsl === '~' || normParentWsl.startsWith('~/'))) {
+      const rel = path.posix.relative(path.posix.normalize(normParentWsl), path.posix.normalize(normChildWsl));
       return isRelativeSelfOrDescendant(rel, '/') && !path.posix.isAbsolute(rel);
     }
     return false;
@@ -188,6 +199,7 @@ function isPathInsideDir(childDir: string, parentDir: string, isWsl2: boolean): 
   const normParent = path.resolve(parentDir);
   const normChild = path.resolve(childDir);
   if (isUnderHost(normParent, normChild)) return true;
+  if (hasUnsafeWin32PathSyntax(normParent) || hasUnsafeWin32PathSyntax(normChild)) return false;
   const realParent = tryRealpath(normParent);
   const realChild = tryRealpath(normChild);
   return realParent !== null && realChild !== null && isUnderHost(realParent, realChild);

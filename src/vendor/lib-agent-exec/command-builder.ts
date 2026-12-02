@@ -157,8 +157,6 @@ function buildDirectCommandPayload(
   return { cmd: localCmd, args: localArgs };
 }
 
-const BUNX_RUNNER_SET = BUNX_NAMES;
-
 function reconcilePostInterceptorWslTarget(
   cmd: string, args: string[], wasWsl: boolean, resolvedWinCmd: string | null, origCmdBeforeWinResolve: string, payload: ExecPayload,
   alreadyStrippedQuotes = false,
@@ -291,7 +289,7 @@ function finalizeBuiltCommand(params: FinalizedCommandParams): {
   let resolvedWinCmd: string | null = null;
   let cmdBaseLower = params.cmdBaseLower ?? path.basename(cmd).toLowerCase();
   if (!wasWsl) {
-    if (BUNX_RUNNER_SET.has(cmdBaseLower)) { cmd = 'bun'; args = ['x', ...args]; cmdBaseLower = 'bun'; }
+    if (BUNX_NAMES.has(cmdBaseLower)) { cmd = 'bun'; args = ['x', ...args]; cmdBaseLower = 'bun'; }
     if (!BUILT_IN_SET.has(cmd.toLowerCase())) {
       const candidate = resolveWindowsCommand(cmd, cwd, payload.env);
       if (candidate !== cmd) { resolvedWinCmd = candidate; cmd = candidate; cmdBaseLower = path.basename(cmd).toLowerCase(); }
@@ -319,7 +317,7 @@ function finalizeBuiltCommand(params: FinalizedCommandParams): {
   if (cmd !== preInterceptorCmd || payload.target !== preInterceptorTarget) {
     assertSafePayloadCwd(payload, exitWithError);
     if (payload.target !== 'wsl2' && !BUILT_IN_SET.has(cmd.toLowerCase()) && (cmd !== preInterceptorCmd || preInterceptorTarget === 'wsl2')) {
-      if (BUNX_RUNNER_SET.has(path.basename(cmd).toLowerCase())) {
+      if (BUNX_NAMES.has(path.basename(cmd).toLowerCase())) {
         cmd = 'bun';
         ctx.args = ['x', ...ctx.args];
         if (payload.type === 'command') { payload.command = cmd; payload.args = ctx.args; }

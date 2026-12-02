@@ -197,7 +197,8 @@ export function buildScriptPayload(
     }
   }
 
-  let localCmd = p.interpreter ? resolveInterpreterAlias(p.interpreter) : inferScriptInterpreter(scriptFile);
+  const rawInterp = p.interpreter?.trim();
+  let localCmd = rawInterp !== undefined && rawInterp.length > 0 ? resolveInterpreterAlias(rawInterp) : inferScriptInterpreter(scriptFile);
   let localCmdBase = path.basename(localCmd).toLowerCase().replace(/\.exe$/i, '');
   if (p.target === 'wsl2' && WSL_SHELL_ALIAS_SET.has(localCmdBase)) {
     localCmd = 'bash';

@@ -1,90 +1,27 @@
 // @ts-nocheck
 import { z } from 'zod';
-import { hasUnsafeControlChars, hasUnsafeWin32PathSyntax } from './path-safety.js';
+import { hasUnsafeControlChars } from './path-safety.js';
+import {
+  FORBIDDEN_ENV_KEYS,
+  INT32_MAX,
+  MAX_BUFFER_BYTES,
+  MAX_WEBHOOK_TEMPLATE_BYTES,
+  TARGET_WINDOWS_ALIASES,
+  TARGET_WSL2_ALIASES,
+  envRecordSchema,
+  isUnknownArray,
+  lenientBoolean,
+  noNullString,
+  normalizeTarget,
+  safeOutputTargetString,
+  safePathString,
+  safeString,
+  safeStringArray,
+  targetNormalizeSchema,
+  webhookHeaderRecordSchema,
+} from './schema-primitives.js';
 
-const INT32_MAX = 2147483647;
-const MAX_BUFFER_BYTES = 100 * 1024 * 1024;
-const MAX_WEBHOOK_TEMPLATE_BYTES = 256 * 1024;
-
-const UNSAFE_STRING_CHAR_RE = /[\0\r\uFEFF]/;
-
-// [BOUNDARY]: This Zod schema is the absolute system boundary for payload validation. 
-// [INVARIANT]: All downstream modules MUST trust these sanitized strings. DO NOT write secondary manual validation checks for null bytes or carriage returns in the execution engine.
-const noNullString = z.string().refine(val => !val.includes('\0'), "Must not contain null bytes");
-const safeString = z.string().superRefine((val, ctx) => {
-  if (!UNSAFE_STRING_CHAR_RE.test(val)) return;
-  if (val.includes('\0')) ctx.addIssue({ code: 'custom', message: 'Must not contain null bytes' });
-  if (val.includes('\r')) ctx.addIssue({ code: 'custom', message: 'Must not contain carriage returns' });
-  if (val.includes('\uFEFF')) ctx.addIssue({ code: 'custom', message: 'Must not contain BOMs' });
-});
-const safePathString = safeString.max(1024).refine(
-  val => !hasUnsafeWin32PathSyntax(val),
-  'Path must not use UNC/device prefixes, alternate data streams, or reserved DOS device names',
-);
-const safeOutputTargetString = safeString.max(1024).refine(
-  val => /^https?:\/\//i.test(val) || !hasUnsafeWin32PathSyntax(val),
-  'Output target must not use UNC/device prefixes, alternate data streams, or reserved DOS device names',
-);
-
-function isUnknownArray(val: unknown): val is unknown[] {
-  return Array.isArray(val);
-}
-
-const safeStringArray = z.preprocess((val) => {
-  if (isUnknownArray(val)) {
-    if (val.length > 1000) return val;
-    for (let i = 0; i < val.length; i++) {
-      if (typeof val[i] !== 'string') {
-        return val.filter((item): item is NonNullable<unknown> => item !== null && item !== undefined).map((item): unknown => (typeof item === 'number' || typeof item === 'boolean') ? String(item) : item);
-      }
-    }
-  }
-  return val;
-}, z.array(safeString).max(1000));
-
-const lenientBoolean = z.union([z.boolean(), z.literal("true"), z.literal("false")]).transform(val => val === true || val === "true");
-
-export const TARGET_WSL2_ALIASES = ['wsl', 'wsl2', 'linux', 'ubuntu', 'debian', 'posix', 'bash', 'sh', 'zsh'] as const;
-export const TARGET_WINDOWS_ALIASES = ['native', 'win', 'win32', 'win64', 'windows', 'pwsh', 'powershell', 'powershell.exe', 'pwsh.exe', 'cmd', 'cmd.exe', 'bat', 'ps', 'ps1', 'dos', 'host', 'local', 'default'] as const;
-
-const TARGET_WSL2_ALIAS_SET: ReadonlySet<string> = new Set(TARGET_WSL2_ALIASES);
-const TARGET_WINDOWS_ALIAS_SET: ReadonlySet<string> = new Set(TARGET_WINDOWS_ALIASES);
-
-export function normalizeTarget(raw: string): "windows" | "wsl2" | null {
-  if (raw === 'windows' || raw === 'wsl2') return raw;
-  const v = raw.trim().toLowerCase();
-  if (TARGET_WSL2_ALIAS_SET.has(v)) return 'wsl2';
-  if (TARGET_WINDOWS_ALIAS_SET.has(v)) return 'windows';
-  return null;
-}
-
-export const targetNormalizeSchema = z.preprocess(val => {
-  if (val === 'windows' || val === 'wsl2') return val;
-  if (typeof val === 'string') {
-    return normalizeTarget(val) ?? val;
-  }
-  return val;
-}, z.union([z.literal("windows"), z.literal("wsl2")]));
-
-const FORBIDDEN_ENV_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-
-const envKeySchema = safeString.min(1, 'env key must not be empty')
-  .refine(val => !/[=\r\n\0]/.test(val), 'env variable name must not contain = or control characters')
-  .refine(val => !FORBIDDEN_ENV_KEYS.has(val), 'env variable name must not be a reserved prototype property');
-const envValueSchema = z.union([z.string(), z.number(), z.boolean()]).transform(String).pipe(safeString);
-const webhookHeaderKeySchema = safeString.min(1, 'webhook header name must not be empty')
-  .refine(val => !/[\r\n\0]/.test(val), 'webhook header name must not contain CR, LF, or null bytes')
-  .refine(val => !FORBIDDEN_ENV_KEYS.has(val), 'webhook header name must not be a reserved prototype property');
-const webhookHeaderValueSchema = envValueSchema.refine(val => !val.includes('\n'), 'webhook header value must not contain LF');
-
-function makeSafeRecordSchema(field: string, reservedMsg: string, keySchema: z.ZodType<string>, valSchema: z.ZodType<string>): z.ZodType<Record<string, string>> {
-  return z.unknown()
-    .refine((raw): raw is Record<string, unknown> => typeof raw === 'object' && raw !== null && !Array.isArray(raw), `${field} must be an object`)
-    .refine((raw) => !Object.keys(raw).some(k => FORBIDDEN_ENV_KEYS.has(k)), reservedMsg)
-    .pipe(z.record(keySchema, valSchema));
-}
-const envRecordSchema = makeSafeRecordSchema('env', 'env variable name must not be a reserved prototype property', envKeySchema, envValueSchema);
-const webhookHeaderRecordSchema = makeSafeRecordSchema('webhookHeaders', 'webhook header name must not be a reserved prototype property', webhookHeaderKeySchema, webhookHeaderValueSchema);
+export { TARGET_WSL2_ALIASES, TARGET_WINDOWS_ALIASES, normalizeTarget, targetNormalizeSchema };
 
 const basePayloadSchema = z.object({
   args: safeStringArray.optional(),
@@ -129,7 +66,7 @@ const basePayloadSchema = z.object({
     }
   }).pipe(noNullString.max(MAX_WEBHOOK_TEMPLATE_BYTES)).optional(),
   webhookMethod: z.union([z.literal("GET"), z.literal("POST"), z.literal("PUT"), z.literal("PATCH"), z.literal("DELETE")]).optional(),
-  webhookTimeoutMs: z.number().int().nonnegative().transform(val => Math.min(val, INT32_MAX)).optional(),
+  webhookTimeoutMs: z.number().int().positive().transform(val => Math.min(val, INT32_MAX)).optional(),
   expectJsonEnvelope: lenientBoolean.optional(),
 }).strict();
 
@@ -143,12 +80,12 @@ const rawPayloadUnion = z.discriminatedUnion("type", [
   basePayloadSchema.extend({
     type: z.literal("script"),
     scriptPath: safePathString.refine(val => val.trim().length > 0, "scriptPath must not be empty"),
-    interpreter: safePathString.optional(),
+    interpreter: safePathString.refine(val => val.trim().length > 0, "interpreter must not be empty").optional(),
   }),
   basePayloadSchema.extend({
     type: z.literal("eval"),
     code: noNullString.max(10 * 1024 * 1024, "code exceeds maximum allowed length of 10MB").refine(val => val.trim().length > 0, "code must not be empty"),
-    interpreter: safePathString.optional(),
+    interpreter: safePathString.refine(val => val.trim().length > 0, "interpreter must not be empty").optional(),
   })
 ]);
 

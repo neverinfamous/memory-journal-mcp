@@ -51,10 +51,15 @@ function parseAttachedHistoryLimit(arg: string): string | undefined {
   return undefined;
 }
 
+function pushFlagValue(out: string[], dest: string, val: string): void {
+  if (val.startsWith('-')) out.push(`${dest}=${val}`);
+  else out.push(dest, val);
+}
+
 function pushAttached(out: string[], arg: string, rule: FlagRule): boolean {
   const prefix = rule.attachedPrefix;
   if (prefix === undefined || !arg.startsWith(prefix) || arg.length <= prefix.length) return false;
-  out.push(rule.dest, arg.slice(prefix.length));
+  pushFlagValue(out, rule.dest, arg.slice(prefix.length));
   return true;
 }
 
@@ -65,7 +70,7 @@ function consumePairedFlag(args: string[], index: number, out: string[]): { next
   if (exactRule !== undefined) {
     const next = args[index + 1];
     if (next === undefined) return { nextIdx: index, dest: exactRule.dest };
-    out.push(exactRule.dest, next);
+    pushFlagValue(out, exactRule.dest, next);
     return { nextIdx: index + 1, dest: exactRule.dest };
   }
   if (arg.startsWith('--')) {
@@ -73,7 +78,7 @@ function consumePairedFlag(args: string[], index: number, out: string[]): { next
     if (eqIdx > 2) {
       const eqRule = PAIRED_FLAG_BY_EQ_KEY.get(arg.slice(0, eqIdx));
       if (eqRule !== undefined) {
-        out.push(eqRule.dest, arg.slice(eqIdx + 1));
+        pushFlagValue(out, eqRule.dest, arg.slice(eqIdx + 1));
         return { nextIdx: index, dest: eqRule.dest };
       }
     }

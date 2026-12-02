@@ -96,7 +96,7 @@ export function buildSystemCommandContext(ctx: ExecutionContext): SystemCommandD
     : cmdBasename.trim();
   const embeddedArgs = !isIntactExecutablePath && rawCmdStr.includes(' ') ? rawCmdStr.split(/\s+/).slice(1) : [];
   const combinedArgs = embeddedArgs.length === 0 ? args : [...embeddedArgs, ...args];
-  const hasStdin = !!payload.stdin;
+  const hasStdin = payload.stdin !== undefined && payload.stdin.length > 0;
   const originalCmd = !hasSpace && payloadCmdTrim.toLowerCase() === cmd ? cmd : resolveOriginalCmd(payload, cmd);
   let cachedArgsRef = combinedArgs;
   let cachedCmdRef = cmdBasename;

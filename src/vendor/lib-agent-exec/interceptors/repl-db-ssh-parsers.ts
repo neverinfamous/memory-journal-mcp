@@ -87,6 +87,37 @@ export function isDbPasswordPromptShortCluster(arg: string, mode: 'mysql' | 'psq
   return false;
 }
 
+export const MONGO_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '--eval', '-f', '--file', '-u', '--username', '--authenticationDatabase', '--host', '--port',
+]);
+
+const PSQL_HELP_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  ...PSQL_VALUE_FLAGS, '-c', '--command', '-f', '--file',
+]);
+const MYSQL_HELP_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  ...MYSQL_VALUE_FLAGS, '-e', '--execute',
+]);
+const MONGO_HELP_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  ...MONGO_VALUE_FLAGS, '-p', '--password',
+]);
+const REDIS_HELP_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  ...REDIS_OPTION_WITH_ARG, '--eval',
+]);
+const SQLITE_HELP_VALUE_FLAGS: ReadonlySet<string> = new Set(
+  [...SQLITE_VALUE_FLAGS].flatMap(f => [f, `-${f}`]),
+);
+const EMPTY_DB_HELP_VALUE_FLAGS: ReadonlySet<string> = new Set();
+
+export function getDbHelpValueFlags(cmd: string): ReadonlySet<string> {
+  const base = cmd.toLowerCase().replace(/\.exe$/, '');
+  if (base === 'psql') return PSQL_HELP_VALUE_FLAGS;
+  if (base === 'mysql') return MYSQL_HELP_VALUE_FLAGS;
+  if (base === 'mongo' || base === 'mongosh') return MONGO_HELP_VALUE_FLAGS;
+  if (base === 'redis-cli') return REDIS_HELP_VALUE_FLAGS;
+  if (base === 'sqlite3' || base === 'sqlite') return SQLITE_HELP_VALUE_FLAGS;
+  return EMPTY_DB_HELP_VALUE_FLAGS;
+}
+
 export function hasMongoInteractivePasswordPrompt(args: readonly string[]): boolean {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -97,7 +128,7 @@ export function hasMongoInteractivePasswordPrompt(args: readonly string[]): bool
       i++;
       continue;
     }
-    if (!arg.includes('=') && (arg === '--eval' || arg === '-f' || arg === '--file' || arg === '-u' || arg === '--username' || arg === '--authenticationDatabase' || arg === '--host' || arg === '--port')) {
+    if (!arg.includes('=') && MONGO_VALUE_FLAGS.has(arg)) {
       i++;
     }
   }
@@ -114,6 +145,10 @@ export function hasMongoNonInteractiveExec(args: readonly string[], extraOkFlags
     if (matchesFlagOrPrefix(arg, MONGO_NONINT_FLAGS, false) || matchesFlagOrPrefix(arg, extraOkFlags, false)) {
       foundExec = true;
       if (!arg.includes('=') && (arg === '--eval' || arg === '-f' || arg === '--file')) i++;
+      continue;
+    }
+    if (!arg.includes('=') && (arg === '-p' || arg === '--password' || MONGO_VALUE_FLAGS.has(arg))) {
+      i++;
     }
   }
   return foundExec;
@@ -160,22 +195,37 @@ function hasDbExecFlagBeforeDoubleDash(
   return foundExec;
 }
 
+function hasSqliteBatchFlag(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined || a === '--') break;
+    if (!a.startsWith('-')) continue;
+    if (matchesFlagOrPrefix(a, SQLITE_BATCH_FLAGS, false)) return true;
+    const norm = a.startsWith('--') ? a.slice(1) : a;
+    if (!a.includes('=')) {
+      if (SQLITE_TWO_ARG_FLAGS.has(norm)) i += 2;
+      else if (SQLITE_VALUE_FLAGS.has(norm)) i += 1;
+    }
+  }
+  return false;
+}
+
 export function isDbNonInteractive(cmd: string, args: readonly string[]): boolean {
   const base = cmd.replace(/\.exe$/, '');
   if (base === 'sqlite3' || base === 'sqlite') {
-    if (args.some(arg => matchesFlagOrPrefix(arg, SQLITE_BATCH_FLAGS, false))) return true;
+    if (hasSqliteBatchFlag(args)) return true;
     return countSqlitePositionals(args) >= 2;
   }
   if (base === 'psql') return hasDbExecFlagBeforeDoubleDash(args, PSQL_NONINT_FLAGS, PSQL_VALUE_FLAGS, 'psql');
   if (base === 'mysql') return hasDbExecFlagBeforeDoubleDash(args, MYSQL_NONINT_FLAGS, MYSQL_VALUE_FLAGS, 'mysql');
   if (base === 'mongo' || base === 'mongosh') return hasMongoNonInteractiveExec(args);
   if (base === 'redis-cli') {
-    if (args.some(arg => matchesFlagOrPrefix(arg, REDIS_EVAL_FLAGS, false))) return true;
     const nonOptionArgs: string[] = [];
     for (let i = 0; i < args.length; i++) {
       const curr = args[i];
       if (curr === undefined) continue;
       if (curr === '--') { nonOptionArgs.push(...args.slice(i + 1)); break; }
+      if (matchesFlagOrPrefix(curr, REDIS_EVAL_FLAGS, false)) return true;
       if (curr.startsWith('-')) { if (!curr.includes('=') && REDIS_OPTION_WITH_ARG.has(curr) && i + 1 < args.length) i++; continue; }
       nonOptionArgs.push(curr);
     }

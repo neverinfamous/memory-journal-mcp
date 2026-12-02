@@ -379,7 +379,7 @@ export function scanBroadGitAddForBlockedPaths(opts: BroadGitAddScanOptions): vo
   const ignoredDirs: string[] = [];
   for (let i = 0; i < parts.length; ) {
     const part = parts[i];
-    if (!part) { i++; continue; }
+    if (part === undefined || part.length === 0) { i++; continue; }
     const idxSt = part[0];
     const wtSt = part[1];
     if (isUpdateOnly && (idxSt === '?' || wtSt === '?' || idxSt === '!' || wtSt === '!')) { i += 1; continue; }

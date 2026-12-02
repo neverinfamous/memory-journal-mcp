@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ExecPayload } from '../schema.js';
 import { RG_VALUE_FLAGS, convertToWindowsPath, escapeUnixArg, extractLeadingShortFlags } from '../command-utils.js';
+import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import { resolveHistoryScript } from './git-history-rewrite.js';
 import { getAgentExecReadmeUrl, splitFirstShellSegment } from './utils.js';
 import { AGENT_NATIVE_TOOL_SET, ECOSYSTEM_MCP_TOOL_SET } from './types.js';
@@ -17,14 +18,23 @@ const FIND_ACTION_RE = /(?:^|\s)(?:-print0?|-printf|-quit|-ls|-delete|-exec(?:di
 const WIN_MNT_DRIVE_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
 
 function resolveEvalBaseCwd(payload: EvalPayload, fallbackCwd?: string): string {
+  const isUnsafeWin32 = (p: string): boolean => process.platform === 'win32' && hasUnsafeWin32PathSyntax(p);
   const allowSlashCwd = process.platform !== 'win32' || payload.cwd === undefined || !payload.cwd.startsWith('/') || WIN_MNT_DRIVE_RE.test(payload.cwd);
-  let payloadCwd = payload.cwd !== undefined && payload.cwd.length > 0 && !payload.cwd.startsWith('~') && allowSlashCwd
+  let payloadCwd = payload.cwd !== undefined && payload.cwd.length > 0 && !payload.cwd.startsWith('~') && allowSlashCwd && !isUnsafeWin32(payload.cwd)
     ? payload.cwd
     : undefined;
   if (payloadCwd !== undefined && WIN_MNT_DRIVE_RE.test(payloadCwd) && process.platform === 'win32') {
     payloadCwd = convertToWindowsPath(payloadCwd);
   }
-  return path.resolve(payloadCwd ?? fallbackCwd ?? process.cwd());
+  let hostFallback = fallbackCwd !== undefined && fallbackCwd.length > 0 && !fallbackCwd.startsWith('~')
+    && (process.platform !== 'win32' || !fallbackCwd.startsWith('/') || WIN_MNT_DRIVE_RE.test(fallbackCwd))
+    && !isUnsafeWin32(fallbackCwd)
+    ? fallbackCwd
+    : undefined;
+  if (hostFallback !== undefined && WIN_MNT_DRIVE_RE.test(hostFallback) && process.platform === 'win32') {
+    hostFallback = convertToWindowsPath(hostFallback);
+  }
+  return path.resolve(payloadCwd ?? hostFallback ?? process.cwd());
 }
 
 // [INVARIANT]: Quote the whole find -name operand so an embedded quote cannot break out of the word.
@@ -146,7 +156,7 @@ function healGitInspectEval(
   const { firstSegment, remainder } = getSplit(trimmedCode);
   if (remainder.trim().length > 0) return;
   const isPosixWslCwd = payload.cwd !== undefined && payload.cwd.length > 0
-    && ((payload.cwd.startsWith('/') && !WIN_MNT_DRIVE_RE.test(payload.cwd)) || payload.cwd.startsWith('~'));
+    && ((process.platform === 'win32' && payload.cwd.startsWith('/') && !WIN_MNT_DRIVE_RE.test(payload.cwd)) || payload.cwd.startsWith('~'));
   if (isPosixWslCwd) return;
   const gitInspectMatch = firstSegment.trim().match(/^git\s+(status|log|shortlog|diff)\b(.*)$/i);
   if (gitInspectMatch === null || gitInspectMatch[1] === undefined) return;
@@ -256,9 +266,11 @@ function hasFileOrPathLikeWord(words: readonly string[], getCwd: string | (() =>
       baseCwd = resolved.length > 0 ? path.resolve(resolved) : process.cwd();
     }
     let exists = false;
-    try { exists = fs.statSync(path.resolve(baseCwd, word), { throwIfNoEntry: false }) !== undefined; } catch (err: unknown) {
-      const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-      if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'ENAMETOOLONG' && code !== 'EINVAL') console.error(`⚠️ Search word stat error (${word}): ${err instanceof Error ? err.message : String(err)}`);
+    if (!word.includes('\0') && !baseCwd.includes('\0') && !(process.platform === 'win32' && (hasUnsafeWin32PathSyntax(word) || hasUnsafeWin32PathSyntax(baseCwd)))) {
+      try { exists = fs.statSync(path.resolve(baseCwd, word), { throwIfNoEntry: false }) !== undefined; } catch (err: unknown) {
+        const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+        if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'ENAMETOOLONG' && code !== 'EINVAL') console.error(`⚠️ Search word stat error (${word}): ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
     statCache.set(word, exists);
     if (exists) return true;

@@ -59,12 +59,12 @@ function injectPlainProgressIfMissing(args: string[], composeBuildIdx = -1, onSy
   onSync?.();
 }
 
-const SHORT_FOLLOW_CLUSTER_RE = /^-[a-zA-Z]*f[a-zA-Z]*$/;
+const SHORT_FOLLOW_CLUSTER_RE = /^-[a-eg-zA-Z]*f[a-zA-Z]*$/;
 const SHORT_FOLLOW_HEAD_RE = /^-[a-zA-Z]+$/;
 const SHORT_N_DIGITS_RE = /^-[a-zA-Z]*n\d+$/;
 const WATCH_HEAD_RE = /^-[dVw]+$/;
 const SHORT_W_EQ_FALSY_RE = /^-w=(?:false|0)$/i;
-const DETACH_SHORT_RE = /^-[a-zA-Z]*d[a-zA-Z]*$/;
+const DETACH_SHORT_RE = /^-[a-ce-zA-Z]*d[a-zA-Z]*$/;
 
 function stripFollowFromLogsArgs(args: string[], startIdx: number, endIdx: number): { stripped: boolean; removedCount: number } {
   let stripped = false;
@@ -73,7 +73,7 @@ function stripFollowFromLogsArgs(args: string[], startIdx: number, endIdx: numbe
     const a = args[i];
     if (a === undefined) continue;
     const low = a.toLowerCase();
-    if (a === '-f' || a === '--follow' || (low.startsWith('--follow=') && low !== '--follow=false' && a !== '--follow=0') || (a.startsWith('-f=') && low !== '-f=false' && a !== '-f=0')) {
+    if (a === '-f' || a === '--follow' || (low.startsWith('--follow=') && low !== '--follow=false' && low !== '--follow=0') || (a.startsWith('-f=') && low !== '-f=false' && low !== '-f=0')) {
       args.splice(i, 1);
       stripped = true;
       removedCount++;
@@ -113,7 +113,7 @@ function handleDockerLogsCmd(cmdBasename: string, args: string[], ctx: Execution
     if (logsIdx !== -1) args.splice(logsIdx + 1, 0, '--tail', '1000');
     else args.push('--tail', '1000');
     if (ctx.payload.type === 'command') ctx.payload.args = args;
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: '${cmdBasename} logs' called without a limit. Automatically appending '--tail 1000' to prevent output from exceeding maxBuffer... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n   🛠️ AUTONOMOUS HEALING: '${cmdBasename} logs' called without a limit. Automatically appending '--tail 1000' to prevent output from exceeding maxBuffer... (Frictionless Recovery)`);
   }
 }
 
@@ -246,7 +246,7 @@ function guardNonInteractiveDockerSubcmds(
       console.error(`   Because 'agent-exec.ts' is non-interactive, this will hang waiting for a username. Blocking execution.`);
       process.exit(1);
     }
-    if (hasPasswordStdin && (!stdin || stdin.trim().length === 0)) {
+    if (hasPasswordStdin && (stdin === undefined || stdin.trim().length === 0)) {
       console.error(`\n   💡 AGENT HINT: 'docker login --password-stdin' requires credentials via stdin.\n${AUTONOMOUS_HEALING_MSG}`);
       console.error(`   You provided the flag but no valid 'stdin' payload. Blocking execution to prevent hanging.`);
       process.exit(1);
@@ -286,7 +286,7 @@ function guardNonInteractiveDockerSubcmds(
     handleDockerLogsCmd(cmdBasename, args, ctx, resolvedLogsIdx);
   }
   if (isComposeOrPlugin) guardDockerComposeSubcmd(ctx, args, composeSubCmd, composeSubIdx);
-  if (isDockerCmd && (subCmd === 'prune' || secondSubPos === 'prune' || (isBuildxPlugin && buildxSubCmd === 'prune'))) {
+  if (isDockerCmd && (secondSubPos === 'prune' || (isBuildxPlugin && buildxSubCmd === 'prune'))) {
     guardDockerPrune(args, isDockerCmd, subCmd, secondSubPos, isBuildxPlugin, buildxSubCmd, getPreArgs(), syncArgs);
   }
 }
@@ -383,10 +383,12 @@ const KUBECTL_LOGS_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '--tail', '--since', '--since-time', '--limit-bytes', '--max-log-requests', '--pod-running-timeout',
 ]);
 
+const CONTAINER_LOGS_FALSY_RE = /^(?:false|0|no|off)$/i;
+
 function classifyContainerLogsShortCluster(arg: string, valueFlags: ReadonlySet<string>): 'follow' | 'consumesNext' | 'none' {
   const eqIdx = arg.indexOf('=');
   const flagPart = eqIdx === -1 ? arg : arg.slice(0, eqIdx);
-  const falsyEqVal = eqIdx !== -1 && /^(?:false|0|no|off)$/i.test(arg.slice(eqIdx + 1));
+  const falsyEqVal = eqIdx !== -1 && CONTAINER_LOGS_FALSY_RE.test(arg.slice(eqIdx + 1));
   for (let j = 1; j < flagPart.length; j++) {
     const ch = flagPart[j] ?? '';
     if (ch === 'f') return falsyEqVal && j === flagPart.length - 1 ? 'none' : 'follow';
@@ -457,7 +459,7 @@ function guardSingleContainerSegment(tokens: readonly string[], hasStdin: boolea
   const containerSub = firstSub === 'container' || firstSub === 'system' ? walkSubcommands(segArgs, firstIdx + 1, EMPTY_DOCKER_FLAG_SET) : undefined;
   const effSub = isComposePlugin || isComposeCmd ? composeSub.sub : (containerSub?.sub ?? firstSub);
   const logsSubIdx = isComposePlugin || isComposeCmd ? composeSub.idx : (containerSub?.idx ?? firstIdx);
-  if (effSub === 'attach' || effSub === 'events' || effSub === 'wait' || ((isComposeCmd || isComposePlugin) && effSub === 'watch') || (effSub === 'stats' && !segArgs.includes('--no-stream')) || (effSub === 'logs' && hasContainerLogsFollowFlag(segArgs.slice(logsSubIdx + 1), DOCKER_LOGS_VALUE_FLAGS))) {
+  if (effSub === 'attach' || effSub === 'events' || effSub === 'wait' || ((isComposeCmd || isComposePlugin) && effSub === 'watch') || (effSub === 'stats' && !(segArgs.includes('--') ? segArgs.slice(0, segArgs.indexOf('--')) : segArgs).includes('--no-stream')) || (effSub === 'logs' && hasContainerLogsFollowFlag(segArgs.slice(logsSubIdx + 1), DOCKER_LOGS_VALUE_FLAGS))) {
     console.error(`\n   💡 AGENT HINT: '${base} ${effSub}' blocks or streams indefinitely. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }

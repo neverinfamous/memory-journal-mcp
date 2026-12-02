@@ -101,7 +101,7 @@ export function resolvePathWithDirectorySynonyms(resolvedPath: string, allowDire
 const COMPILED_JS_EXT_RE = /\.(?:js|mjs|cjs)$/i;
 const BUILD_SRC_ANY_RE = /[\\/](?:dist|build|out|src)[\\/]/i;
 
-function firstSwapHit(resolvedPath: string, _regex: RegExp, from: string, toList: readonly string[], sep1: string, sep2: string, matchIdx: number, allowDirectories: boolean, cache?: PathProbeCache): string | null {
+function firstSwapHit(resolvedPath: string, from: string, toList: readonly string[], sep1: string, sep2: string, matchIdx: number, allowDirectories: boolean, cache?: PathProbeCache): string | null {
   const isSrcToBuild = from.toLowerCase() === 'src';
   const prefix = resolvedPath.slice(0, matchIdx) + sep1;
   const suffix = sep2 + resolvedPath.slice(matchIdx + sep1.length + from.length + sep2.length);
@@ -158,7 +158,7 @@ export function resolveBuildSrcSwap(resolvedPath: string, allowDirectories = fal
       const swapParent = path.dirname(targetPath.slice(0, actualIdx + sep1.length + from.length));
       if (swapParent.length > 0) cachedDirentMap(swapParent, cache);
     }
-    const hit = validateSynonymCandidate(firstSwapHit(targetPath, regex, from, eligibleToList, sep1, sep2, actualIdx, allowDirectories, cache), boundaryCwd, cache);
+    const hit = validateSynonymCandidate(firstSwapHit(targetPath, from, eligibleToList, sep1, sep2, actualIdx, allowDirectories, cache), boundaryCwd, cache);
     if (hit !== null) return hit;
   }
   return null;

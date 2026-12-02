@@ -1,6 +1,6 @@
 // @ts-nocheck
 import fs from 'node:fs';
-import path from 'node:path';
+import { hasUnsafeWin32PathSyntax } from './path-safety.js';
 
 const CMD_SWITCH_CONCAT_RE = /^(?:\/(?:[daquse]|f:(?:on|off)|e:(?:on|off)|v:(?:on|off)|t:[0-9a-f]{2}))*\/([crk])(?::|=)?(.*)$/i;
 
@@ -99,13 +99,13 @@ export function convertToWslPath(winPath: string): string {
     return winPath;
   }
 
-  if (path.win32.isAbsolute(winPath)) {
+  if (WIN_DRIVE_PATH_RE.test(winPath)) {
     return transformWinDriveToWsl(winPath);
   }
 
   if (winPath.length > 2 && ((winPath.startsWith('"') && winPath.endsWith('"')) || (winPath.startsWith("'") && winPath.endsWith("'")))) {
     const inner = winPath.slice(1, -1);
-    if (path.win32.isAbsolute(inner)) {
+    if (WIN_DRIVE_PATH_RE.test(inner)) {
       const q = winPath[0] ?? '"';
       return `${q}${transformWinDriveToWsl(inner)}${q}`;
     }
@@ -118,18 +118,19 @@ export function convertToWslPath(winPath: string): string {
 
     if (value.length > 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) {
       const inner = value.slice(1, -1);
-      if (path.win32.isAbsolute(inner)) {
+      if (WIN_DRIVE_PATH_RE.test(inner)) {
         const q = value[0] ?? '"';
         return `${prefix}${q}${transformWinDriveToWsl(inner)}${q}`;
       }
     }
-    if (path.win32.isAbsolute(value)) {
+    if (WIN_DRIVE_PATH_RE.test(value)) {
       return `${prefix}${transformWinDriveToWsl(value)}`;
     }
     if (value.includes('\\')) {
       if (SPECIAL_SHELL_META_RE.test(value) || ESCAPED_SHELL_META_RE.test(value)) return winPath;
       const trimmedVal = value.trim();
       if (prefix.endsWith(':') && !WIN_DRIVE_PREFIX_RE.test(trimmedVal)) return winPath;
+      if (hasUnsafeWin32PathSyntax(trimmedVal)) return winPath;
       if ((value.includes(' ') || trimmedVal.endsWith('\\')) && !fs.existsSync(trimmedVal)) return winPath;
       return `${prefix}${value.replace(/\\/g, '/')}`;
     }
@@ -137,6 +138,7 @@ export function convertToWslPath(winPath: string): string {
 
   if (!winPath.startsWith('-') && winPath.includes('\\')) {
     if (SPECIAL_SHELL_META_RE.test(winPath) || ESCAPED_SHELL_META_RE.test(winPath)) return winPath;
+    if (hasUnsafeWin32PathSyntax(winPath)) return winPath;
     if ((winPath.includes(' ') || winPath.endsWith('\\')) && !fs.existsSync(winPath)) return winPath;
     return winPath.replace(/\\/g, '/');
   }
@@ -144,7 +146,7 @@ export function convertToWslPath(winPath: string): string {
   return winPath;
 }
 
-const MNT_WIN_RE = /^\/?mnt\/([a-zA-Z])(?:\/(.*))?$/i;
+const MNT_WIN_RE = /^\/mnt\/([a-zA-Z])(?:\/(.*))?$/i;
 
 export function convertToWindowsPath(wslPath: string): string {
   if (!wslPath || typeof wslPath !== 'string') {

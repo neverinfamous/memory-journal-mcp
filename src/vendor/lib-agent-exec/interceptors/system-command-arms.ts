@@ -36,7 +36,7 @@ export function runSystemCommandArms(ctx: ExecutionContext, derived: SystemComma
     }
     handleCatArm(ctx, cmd, hasStdin, activePositionalArgs ?? derived.positionalArgs);
   } else if (GREP_ORIG_SET.has(originalCmd)) {
-    handleGrepArm(ctx, derived, cmd, cmdBasename, originalCmd, embeddedArgs, hasStdin);
+    handleGrepArm(ctx, derived, cmd, originalCmd, embeddedArgs, hasStdin);
   } else if (LIST_ORIG_SET.has(originalCmd)) {
     handleListArm(ctx, cmd, cmdBasename);
   } else if (CURL_ORIG_SET.has(originalCmd)) {
@@ -73,7 +73,6 @@ function handleGrepArm(
   ctx: ExecutionContext,
   derived: SystemCommandDerived,
   cmd: string,
-  cmdBasename: string,
   originalCmd: string,
   embeddedArgs: string[],
   hasStdin: boolean,
@@ -88,7 +87,7 @@ function handleGrepArm(
       ctx.payload.args = ctx.args;
     }
   }
-  if (cmdBasename.toLowerCase().startsWith('select-string')) {
+  if (ctx.cmdBasename.toLowerCase().startsWith('select-string')) {
     if (ctx.payload.type === 'command') ctx.payload.command = 'grep';
     ctx.cmdBasename = 'grep';
   }
@@ -274,8 +273,6 @@ function routeWindowsJq(ctx: ExecutionContext): void {
       } else if (POSIX_MNT_ARG_RE.test(arg)) {
         nextArg = convertToWindowsPath(arg);
       }
-    } else if (!exempt.has(idx) && POSIX_MNT_ARG_RE.test(arg)) {
-      nextArg = convertToWindowsPath(arg);
     }
     if (nextArg !== arg && out === null) out = ctx.args.slice(0, idx);
     if (out !== null) out.push(nextArg);

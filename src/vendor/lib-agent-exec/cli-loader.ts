@@ -350,14 +350,20 @@ export function parseTimeoutOverride(cliTimeout: string | number | undefined): n
 }
 
 export function resolveAndValidateCwd(payload: ExecPayload, onInvalidCwd: (cwd: string) => never): string {
+  let hostMntCwdForStat: string | undefined;
   if (payload.cwd !== undefined && typeof payload.cwd === 'string') {
     const unquotedCwd = payload.cwd.trim().replace(/^['"]|['"]$/g, '').trim();
     if (process.platform === 'win32' && /^\/?mnt\/[a-zA-Z](?:\/.*)?$/i.test(unquotedCwd)) {
-      const origCwd = payload.cwd;
-      const converted = convertToWindowsPath(unquotedCwd);
-      payload.cwd = converted;
-      console.error(`\n   💡 AGENT HINT: Provided cwd '${origCwd}' is a WSL mount path.`);
-      console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-converting WSL cwd to Windows path... (Frictionless Recovery)\x1b[0m`);
+      const normalizedMnt = unquotedCwd.startsWith('/') ? unquotedCwd : `/${unquotedCwd}`;
+      const converted = convertToWindowsPath(normalizedMnt);
+      if (payload.target === 'wsl2' && unquotedCwd.startsWith('/')) {
+        hostMntCwdForStat = converted;
+      } else {
+        const origCwd = payload.cwd;
+        payload.cwd = converted;
+        console.error(`\n   💡 AGENT HINT: Provided cwd '${origCwd}' is a WSL mount path.`);
+        console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-converting WSL cwd to Windows path... (Frictionless Recovery)\x1b[0m`);
+      }
     }
   }
 
@@ -375,7 +381,7 @@ export function resolveAndValidateCwd(payload: ExecPayload, onInvalidCwd: (cwd: 
     onInvalidCwd(trimmedCwd);
   }
   const cwd = trimmedCwd !== undefined && trimmedCwd.length > 0
-    ? (isPosixInternalCwd ? process.cwd() : path.resolve(trimmedCwd))
+    ? (isPosixInternalCwd ? process.cwd() : path.resolve(hostMntCwdForStat ?? trimmedCwd))
     : process.cwd();
 
   if (!isPosixInternalCwd) {
@@ -388,7 +394,7 @@ export function resolveAndValidateCwd(payload: ExecPayload, onInvalidCwd: (cwd: 
       onInvalidCwd(cwd);
     }
   }
-  if (!isPosixInternalCwd && trimmedCwd !== undefined && trimmedCwd.length > 0) {
+  if (!isPosixInternalCwd && hostMntCwdForStat === undefined && trimmedCwd !== undefined && trimmedCwd.length > 0) {
     payload.cwd = cwd;
   }
   return cwd;

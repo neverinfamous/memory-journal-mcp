@@ -11,8 +11,10 @@ import {
   rewriteTsxInvocation,
   splitJoinedTestTargetArgs,
   translateNativeOrDlxTool,
+  translateNativeOrMcpTarget,
   tryAccelerateCommitForPm,
 } from './package-manager-tool-rewrites.js';
+import { nestedAgentExec } from './system-timeout-flags.js';
 
 const CORE_JS_PM_CMDS = new Set(['npm', 'npm.cmd', 'npm.exe', 'pnpm', 'pnpm.cmd', 'pnpm.exe', 'yarn', 'yarn.cmd', 'yarn.exe', 'bun', 'bun.cmd', 'bun.exe']);
 const RUNNER_CMDS = new Set(['npx', 'npx.cmd', 'npx.exe', 'pnpx', 'pnpx.cmd', 'pnpx.exe', 'bunx', 'bunx.cmd', 'bunx.exe']);
@@ -369,6 +371,9 @@ function handleRunnerPm(ctx: ExecutionContext, cmdBasename: string, args: string
     rewriteToolBinary(ctx, cmdBasename, args, runnerTarget, firstNonFlagIdx);
     return;
   }
+  if (runnerTarget !== undefined && translateNativeOrMcpTarget(ctx, cmdBasename, args, runnerTarget, firstNonFlagIdx)) {
+    return;
+  }
   if (cmdBasename.startsWith('npx') && runnerTarget === 'tsx') {
     const prefixFlags = collectPnpmCompatPrefixFlags(args, firstNonFlagIdx);
     ctx.cmdBasename = process.platform === 'win32' && ctx.payload.target !== 'wsl2' ? 'pnpm.cmd' : 'pnpm';
@@ -415,30 +420,37 @@ const ALL_PM_INTERCEPTOR_CMDS: ReadonlySet<string> = new Set([
 
 export function packageManagerInterceptor(ctx: ExecutionContext): void {
   const { cmdBasename, envOverrides, args } = ctx;
-  if (!ALL_PM_INTERCEPTOR_CMDS.has(cmdBasename)) return;
+  const cmdLower = cmdBasename.toLowerCase();
+  if (!ALL_PM_INTERCEPTOR_CMDS.has(cmdLower)) return;
 
-  const isPosixWslCwd = ctx.payload.target === 'wsl2' && ctx.payload.cwd !== undefined && (ctx.payload.cwd.startsWith('/') || ctx.payload.cwd.startsWith('~'));
-  const projectDir = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0
-    ? (isPosixWslCwd ? ctx.payload.cwd : path.resolve(ctx.payload.cwd))
-    : (ctx.cwd !== undefined && ctx.cwd.length > 0 ? path.resolve(ctx.cwd) : process.cwd());
+  const baseCwdCandidate = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0
+    ? ctx.payload.cwd
+    : (ctx.cwd !== undefined && ctx.cwd.length > 0 ? ctx.cwd : undefined);
+  const isPosixWslCwd = ctx.payload.target === 'wsl2'
+    && baseCwdCandidate !== undefined
+    && (baseCwdCandidate.startsWith('/') || baseCwdCandidate.startsWith('~'));
+  const projectDir = baseCwdCandidate !== undefined
+    ? (isPosixWslCwd ? baseCwdCandidate : path.resolve(toHostFsPathIfWin32(baseCwdCandidate)))
+    : process.cwd();
   let targetProjectDir: string | undefined;
   let isAgentExecSelfCall = false;
-  if (ALL_JS_PM_CMDS.has(cmdBasename)) {
+  if (ALL_JS_PM_CMDS.has(cmdLower)) {
     targetProjectDir = toHostFsPathIfWin32(resolvePackageProjectDir(args, projectDir));
-    isAgentExecSelfCall = healMissingAgentScriptArgs(args, targetProjectDir, ctx.payload);
-    if (tryAccelerateCommitForPm(ctx, cmdBasename, args, targetProjectDir)) return;
+    isAgentExecSelfCall = nestedAgentExec(args, 0, cmdLower);
+    if (!isAgentExecSelfCall) healMissingAgentScriptArgs(args, targetProjectDir, ctx.payload);
+    if (tryAccelerateCommitForPm(ctx, cmdLower, args, targetProjectDir)) return;
   }
-  if (hasPackageManagerHelpFlag(args, cmdBasename)) return;
-  if (CORE_JS_PM_CMDS.has(cmdBasename)) { handleCoreJsPm(ctx, cmdBasename, args, projectDir, targetProjectDir, isAgentExecSelfCall); return; }
-  if (RUNNER_CMDS.has(cmdBasename)) { handleRunnerPm(ctx, cmdBasename, args, projectDir, targetProjectDir); return; }
+  if (hasPackageManagerHelpFlag(args, cmdLower)) return;
+  if (CORE_JS_PM_CMDS.has(cmdLower)) { handleCoreJsPm(ctx, cmdLower, args, projectDir, targetProjectDir, isAgentExecSelfCall); return; }
+  if (RUNNER_CMDS.has(cmdLower)) { handleRunnerPm(ctx, cmdLower, args, projectDir, targetProjectDir); return; }
 
-  applySystemPackageFlags(ctx, cmdBasename, args, envOverrides);
+  applySystemPackageFlags(ctx, cmdLower, args, envOverrides);
 
-  if (cmdBasename === 'corepack' || cmdBasename === 'corepack.cmd' || cmdBasename === 'corepack.exe') {
+  if (cmdLower === 'corepack' || cmdLower === 'corepack.cmd' || cmdLower === 'corepack.exe') {
     envOverrides['COREPACK_ENABLE_DOWNLOAD_PROMPT'] = '0';
     envOverrides['COREPACK_ENABLE_STRICT'] = '0';
   }
-  if (cmdBasename === 'uv' || cmdBasename === 'uv.exe' || cmdBasename === 'uvx' || cmdBasename === 'uvx.exe') {
+  if (cmdLower === 'uv' || cmdLower === 'uv.exe' || cmdLower === 'uvx' || cmdLower === 'uvx.exe') {
     envOverrides['UV_NO_PROGRESS'] = '1';
   }
 }

@@ -106,8 +106,7 @@ function extractLastThreeNonEmptyLines(clean: string): string {
       if (hasNonWs) count++;
       if (count >= 3) break;
     } else {
-      if (isLast) sliceEnd = nl >= 0 ? nl : 0;
-      else if (sliceStart < sliceEnd) skippedBlank = true;
+      if (sliceStart < sliceEnd) skippedBlank = true;
       else sliceEnd = nl >= 0 ? nl : 0;
     }
     isLast = false;

@@ -146,7 +146,7 @@ function hasGhSubcmdFlag(
         if (targets.has(key)) return true;
       } else {
         const lowVal = a.slice(eqIdx + 1).toLowerCase();
-        if (targets.has(key.toLowerCase()) && lowVal !== 'false' && lowVal !== '0') return true;
+        if (targets.has(key.startsWith('--') ? key.toLowerCase() : key) && lowVal !== 'false' && lowVal !== '0') return true;
       }
     }
     const cluster = unpackGhShortCluster(a, posArgs);
@@ -229,7 +229,7 @@ export function normalizeGhJsonAndJqArgs(
     } else if (currentArg.startsWith('--json=')) {
       sawJson = true;
       const jsonVal = currentArg.slice('--json='.length);
-      if (jsonVal.includes(' ') || jsonVal.includes(', ')) {
+      if (GH_WS_RE.test(jsonVal) || jsonVal.includes(',,') || jsonVal.startsWith(',') || jsonVal.endsWith(',')) {
         const normalized = jsonVal.trim().split(GH_JSON_SPLIT_RE).filter(Boolean).join(',');
         args[i] = `--json=${normalized}`;
         onSync?.();
@@ -370,7 +370,7 @@ function handleGhEditAndRunGuards(
       console.error(`\n   💡 AGENT HINT: If the job is still in progress, 'gh run view --log' will fail with code 1. Do NOT poll in a tight loop. Instead, use your 'schedule' tool to set a 60-second timer to wait asynchronously.\n`);
       process.exit(1);
     }
-    if (!(preSawJson ?? hasFlagWithPrefix(GH_JSON_SET_FLAGS)) && !hasGhSubcmdFlag(preArgs, GH_RUN_VIEW_BYPASS_FLAGS, true, posArgs)) {
+    if (!(preSawJson ?? hasFlagWithPrefix(GH_JSON_SET_FLAGS)) && !hasGhSubcmdFlag(preArgs, GH_RUN_VIEW_BYPASS_FLAGS, 'truthy-bool', posArgs)) {
       pushGhFlagsBeforeDash(args, '--json', 'databaseId,name,status,conclusion,url');
       onSync?.();
       console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '--json' into gh run view command to output structured data... (Frictionless Recovery)`);

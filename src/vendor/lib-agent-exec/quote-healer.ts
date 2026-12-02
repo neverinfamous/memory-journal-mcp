@@ -1,83 +1,21 @@
 // @ts-nocheck
-import fs from 'node:fs';
-import path from 'node:path';
 import { convertToWindowsPath } from './path-convert.js';
+import { hasUnsafeWin32PathSyntax } from './path-safety.js';
+import {
+  type FragmentMatch,
+  MANGLED_QUOTE_LEFT_DELIMS,
+  REGEX_SINGLE_CHAR_ESCAPES,
+  WIN_MNT_PREFIX_RE,
+  endsWithUnescapedBackslash,
+  extractTrailingInlineQuoteOpen,
+  findFragmentEnd,
+  hasOddPrecedingBackslashes,
+  isPathWithTrailingSlash,
+  isWinDriveColonBeforeSlash,
+} from './quote-fragment-match.js';
 import { healSqlTokenList } from './quote-sql-healer.js';
 
-type FragmentKind = 'pure-slash' | 'multi-quote' | 'escaped-paren' | 'slash-paren' | 'leading-slash' | 'internal-slash' | 'internal-close';
-
-interface FragmentBody {
-  matchedType: FragmentKind;
-  internalWord: string;
-  internalRest: string;
-}
-
-interface FragmentMatch extends FragmentBody {
-  endIdx: number;
-}
-
 type QuoteKind = 'escaped-double' | 'plain-double' | 'single';
-
-function endsWithUnescapedBackslash(s: string): boolean {
-  if (!s.endsWith('\\')) return false;
-  let count = 0;
-  for (let j = s.length - 1; j >= 0 && s[j] === '\\'; j--) {
-    count++;
-  }
-  return count % 2 === 1;
-}
-
-const ROOT_REL_WIN_PATH_RE = /^[a-zA-Z0-9_-]+[\\/]/;
-const STRIPPED_PATH_ESC_RE = /\\(?:[.*+?^${}()|[\]\\"'`~<>:;!@#%&=,\-_/wWdDsSbB0-9])/g;
-const PATH_QUOTE_META_RE = /[|<>"`']/;
-const WIN_MNT_PREFIX_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
-const DRIVE_SLASH_PREFIX_RE = /^[a-zA-Z]:\\/i;
-const REL_SLASH_PREFIX_RE = /^\.\.?\\/;
-
-function startsWithUnescapedBackslash(s: string): boolean {
-  if (!s.startsWith('\\') || s.startsWith('\\\\')) return false;
-  // Ignore root-relative Windows directory paths like \Windows\System32 or \Users\
-  return !ROOT_REL_WIN_PATH_RE.test(s.slice(1));
-}
-
-function strippedPathSeparators(s: string): string {
-  const withoutTrailing = (s.endsWith('\\') || s.endsWith('/')) ? s.slice(0, -1) : s;
-  return withoutTrailing.replace(STRIPPED_PATH_ESC_RE, '');
-}
-
-function isPathWithTrailingSlash(s: string, getBaseCwd: () => string | null): boolean {
-  if (PATH_QUOTE_META_RE.test(s) || s.includes('===') || s.includes('!==')) {
-    return false;
-  }
-  if (DRIVE_SLASH_PREFIX_RE.test(s) || REL_SLASH_PREFIX_RE.test(s) || s.startsWith('\\\\')) {
-    return true;
-  }
-  if (s.includes('{{') || s.includes('}}')) {
-    return false;
-  }
-  const hasTrailingSlash = s.endsWith('\\') || s.endsWith('/');
-  const withoutTrailing = hasTrailingSlash ? s.slice(0, -1) : s;
-  if (withoutTrailing.includes('/') || withoutTrailing.includes('\\')) {
-    const strippedEscapes = withoutTrailing.replace(STRIPPED_PATH_ESC_RE, '');
-    if (strippedEscapes.includes('\\') || strippedEscapes.includes('/')) {
-      return true;
-    }
-  }
-  if (hasTrailingSlash && withoutTrailing.length > 0 && !s.startsWith('-')) {
-    const baseCwd = getBaseCwd();
-    if (baseCwd === null) return false;
-    try {
-      const candidate = path.resolve(baseCwd, withoutTrailing);
-      return fs.statSync(candidate, { throwIfNoEntry: false })?.isDirectory() === true;
-    } catch (err: unknown) {
-      const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-      if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'ENAMETOOLONG' && code !== 'EINVAL' && code !== 'EACCES') {
-        console.error(`⚠️ Quote healer path probe error: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
-  }
-  return false;
-}
 
 function countUnescapedQuotes(s: string, target: '"' | "'"): number {
   let count = 0;
@@ -102,12 +40,6 @@ function countEscapedDoubleQuotes(s: string): number {
     }
   }
   return count;
-}
-
-function hasOddPrecedingBackslashes(s: string, idx: number, minIdx = 0): boolean {
-  let count = 0;
-  for (let k = idx - 1; k >= minIdx && s.charCodeAt(k) === 92; k--) count++;
-  return count % 2 === 1;
 }
 
 function quoteKind(current: string): QuoteKind | null {
@@ -157,14 +89,19 @@ function normalizeJoinedQuotes(joined: string): string {
   return joined;
 }
 
+function quoteKindBit(kind: QuoteKind): number {
+  return kind === 'escaped-double' ? 1 : (kind === 'plain-double' ? 2 : 4);
+}
+
 function mergeSplitQuotes(inputArgs: string[]): string[] {
-  const unclosedKinds = new Set<QuoteKind>();
+  let unclosedMask = 0;
   let out: string[] | null = null;
   let quoteIdx = 0;
   while (quoteIdx < inputArgs.length) {
     const current = inputArgs[quoteIdx];
     const kind = current === undefined ? null : quoteKind(current);
-    if (kind !== null && !unclosedKinds.has(kind)) {
+    const bit = kind === null ? 0 : quoteKindBit(kind);
+    if (kind !== null && (unclosedMask & bit) === 0) {
       const matchingIdx = findClosingQuoteIndex(inputArgs, quoteIdx, kind);
       if (matchingIdx !== -1) {
         out ??= inputArgs.slice(0, quoteIdx);
@@ -172,7 +109,7 @@ function mergeSplitQuotes(inputArgs: string[]): string[] {
         quoteIdx = matchingIdx + 1;
         continue;
       }
-      unclosedKinds.add(kind);
+      unclosedMask |= bit;
     }
     if (out !== null && current !== undefined) out.push(current);
     quoteIdx++;
@@ -180,92 +117,7 @@ function mergeSplitQuotes(inputArgs: string[]): string[] {
   return out ?? inputArgs;
 }
 
-function captureInnerSplit(next: string, matchedType: FragmentKind, pattern: RegExp): FragmentBody | null {
-  const matched = next.match(pattern);
-  if (matched === null || matched[1] === undefined || matched[2] === undefined) return null;
-  return { matchedType, internalWord: matched[1], internalRest: matched[2] };
-}
-
-const MULTI_QUOTE_RE = /^([^\\]+)\\(.+)$/;
-const INTERNAL_CLOSE_RE = /^([^\\]+)\\(\).*|[|:;,}\]].*)$/;
-const INTERNAL_DELIM_SLASH_RE = /\\(?:\||\s)/;
-
-function matchNextFragment(
-  next: string,
-  checkIsPath: (candidate: string) => boolean,
-): FragmentBody | null {
-  if (endsWithUnescapedBackslash(next) && !next.startsWith('-') && !next.includes('/')) {
-    const hasInternalDelimSlash = INTERNAL_DELIM_SLASH_RE.test(next);
-    if (
-      !hasInternalDelimSlash
-      && !DRIVE_SLASH_PREFIX_RE.test(next)
-      && !REL_SLASH_PREFIX_RE.test(next)
-      && !next.startsWith('\\\\')
-      && !strippedPathSeparators(next).includes('\\')
-      && !checkIsPath(next)
-    ) {
-      return { matchedType: 'pure-slash', internalWord: '', internalRest: '' };
-    }
-    const multi = captureInnerSplit(next, 'multi-quote', MULTI_QUOTE_RE);
-    if (multi !== null && !checkIsPath(next)) return multi;
-  }
-  const internalClose = next.includes('\\') ? captureInnerSplit(next, 'internal-close', INTERNAL_CLOSE_RE) : null;
-  if (internalClose !== null && !checkIsPath(next)) return internalClose;
-  if (next.endsWith('\\)') && hasOddPrecedingBackslashes(next, next.length - 1)) {
-    return { matchedType: 'escaped-paren', internalWord: '', internalRest: '' };
-  }
-  if (next.endsWith('/)')) {
-    return { matchedType: 'slash-paren', internalWord: '', internalRest: '' };
-  }
-  if (startsWithUnescapedBackslash(next)) {
-    return { matchedType: 'leading-slash', internalWord: '', internalRest: '' };
-  }
-  if (next.includes('\\ ')) {
-    const slashSpaceIdx = next.indexOf('\\ ');
-    return {
-      matchedType: 'internal-slash',
-      internalWord: next.slice(0, slashSpaceIdx),
-      internalRest: next.slice(slashSpaceIdx + 1),
-    };
-  }
-  return null;
-}
-
-const HYPHEN_INTERNAL_CLOSE_RE = /^(-[a-zA-Z0-9_-]+)\\([|):;,}\]].*)$/;
-
-function matchHyphenClosingFragment(next: string): FragmentBody | null {
-  if (endsWithUnescapedBackslash(next) && !next.includes('/') && !strippedPathSeparators(next).includes('\\')) {
-    return { matchedType: 'pure-slash', internalWord: '', internalRest: '' };
-  }
-  return captureInnerSplit(next, 'internal-close', HYPHEN_INTERNAL_CLOSE_RE);
-}
-
-function findFragmentEnd(
-  currentArgs: readonly string[],
-  start: number,
-  checkIsPath: (candidate: string) => boolean,
-): FragmentMatch | null {
-  for (let j = start + 1; j < currentArgs.length; j++) {
-    const next = currentArgs[j];
-    if (next === undefined) break;
-    if (next.startsWith('-')) {
-      if (j === start + 1) {
-        const hyphenMatch = matchHyphenClosingFragment(next);
-        if (hyphenMatch !== null) return { endIdx: j, ...hyphenMatch };
-      }
-      return null;
-    }
-    const matched = matchNextFragment(next, checkIsPath);
-    if (matched !== null) return { endIdx: j, ...matched };
-  }
-  return null;
-}
-
-const MANGLED_QUOTE_LEFT_DELIMS = new Set([' ', '\t', '|', '=', ':', ',', ';', '(', '{', '!']);
 const MANGLED_QUOTE_RIGHT_DELIMS = new Set([' ', '\t', '\r', '\n', '|', ')', ']', '}', ',', ';', ':']);
-const REGEX_SINGLE_CHAR_ESCAPES = new Set([
-  'b', 'B', 'd', 'D', 's', 'S', 'w', 'W', 'n', 'r', 't', 'f', 'v', '0', 'A', 'Z', 'z', 'G', 'K', 'R',
-]);
 
 function isMangledQuoteInnerChar(code: number): boolean {
   return (code >= 97 && code <= 122)
@@ -289,7 +141,12 @@ function healInternalMangledQuotes(rest: string): string {
   for (let i = 0; i < rest.length; i++) {
     if (rest.charCodeAt(i) !== 92) continue;
     const prevCh = i > 0 ? rest[i - 1] : undefined;
-    if (prevCh !== undefined && (!MANGLED_QUOTE_LEFT_DELIMS.has(prevCh) || hasOddPrecedingBackslashes(rest, i - 1, lastCopied))) {
+    if (
+      prevCh !== undefined
+      && (!MANGLED_QUOTE_LEFT_DELIMS.has(prevCh)
+        || isWinDriveColonBeforeSlash(rest, i)
+        || hasOddPrecedingBackslashes(rest, i - 1, lastCopied))
+    ) {
       continue;
     }
     let j = i + 1;
@@ -358,20 +215,23 @@ function makeLazyBaseCwd(cwd?: string): () => string | null {
       && ((cwd.startsWith('/') && !WIN_MNT_PREFIX_RE.test(cwd)) || cwd.startsWith('~'))) {
       return (cached = null);
     }
-    return (cached = cwd !== undefined && cwd.length > 0
+    const resolved = cwd !== undefined && cwd.length > 0
       ? (process.platform === 'win32' && WIN_MNT_PREFIX_RE.test(cwd) ? convertToWindowsPath(cwd) : cwd)
-      : process.cwd());
+      : process.cwd();
+    return (cached = hasUnsafeWin32PathSyntax(resolved) ? null : resolved);
   };
 }
 
 function healBackslashFragments(inputArgs: string[], cwd?: string): string[] {
-  const pathCache = new Map<string, boolean>();
+  let pathCache: Map<string, boolean> | undefined;
   const getBaseCwd = makeLazyBaseCwd(cwd);
   const checkIsPath = (candidate: string): boolean => {
-    const hit = pathCache.get(candidate);
-    if (hit !== undefined) return hit;
+    if (pathCache !== undefined) {
+      const hit = pathCache.get(candidate);
+      if (hit !== undefined) return hit;
+    }
     const val = isPathWithTrailingSlash(candidate, getBaseCwd);
-    pathCache.set(candidate, val);
+    (pathCache ??= new Map<string, boolean>()).set(candidate, val);
     return val;
   };
   let out: string[] | null = null;
@@ -392,10 +252,13 @@ function healBackslashFragments(inputArgs: string[], cwd?: string): string[] {
     const match = findFragmentEnd(inputArgs, i, checkIsPath);
     const lastArg = match === null ? undefined : inputArgs[match.endIdx];
     if (match === null || lastArg === undefined) {
-      // [INTENT]: All following non-hyphen tokens before the barrier lacked a closing fragment, so skip re-scanning them from later trailing-`\` tokens.
+      // [INTENT]: All following non-hyphen tokens before the barrier lacked a closing fragment,
+      // except `horizon - 1` when followed by a hyphen token (since `matchHyphenClosingFragment`
+      // only matches at `j === start + 1`).
       let horizon = i + 1;
       while (horizon < inputArgs.length && !(inputArgs[horizon]?.startsWith('-') ?? true)) horizon++;
-      deadScanHorizon = horizon - 1;
+      const stoppedAtHyphen = horizon < inputArgs.length && inputArgs[horizon]?.startsWith('-') === true;
+      deadScanHorizon = Math.max(deadScanHorizon, stoppedAtHyphen ? horizon - 2 : horizon - 1);
       if (out !== null) out.push(current);
       i++;
       continue;
@@ -405,12 +268,27 @@ function healBackslashFragments(inputArgs: string[], cwd?: string): string[] {
     let cursor = match.endIdx;
     while (true) {
       const tail = pieces[pieces.length - 1] ?? '';
-      if (!endsWithUnescapedBackslash(tail) || isPathWithTrailingSlash(tail, getBaseCwd)) break;
+      let nextPrefix: string | undefined;
+      let leadWords: string[] | undefined;
+      if (endsWithUnescapedBackslash(tail) && !checkIsPath(tail)) {
+        nextPrefix = tail.slice(0, -1);
+        leadWords = [];
+      } else {
+        const inlineOpen = extractTrailingInlineQuoteOpen(tail);
+        if (inlineOpen !== null) {
+          nextPrefix = inlineOpen.prefix;
+          leadWords = [inlineOpen.leadWord];
+        }
+      }
+      if (nextPrefix === undefined || leadWords === undefined) break;
       const nextMatch = findFragmentEnd(inputArgs, cursor, checkIsPath);
       const nextLast = nextMatch === null ? undefined : inputArgs[nextMatch.endIdx];
       if (nextMatch === null || nextLast === undefined) break;
-      pieces[pieces.length - 1] = tail.slice(0, -1);
-      pieces.push(reassembleFragment('', inputArgs.slice(cursor + 1, nextMatch.endIdx), nextLast, nextMatch));
+      pieces[pieces.length - 1] = nextPrefix;
+      const middle = leadWords.length > 0
+        ? [...leadWords, ...inputArgs.slice(cursor + 1, nextMatch.endIdx)]
+        : inputArgs.slice(cursor + 1, nextMatch.endIdx);
+      pieces.push(reassembleFragment('', middle, nextLast, nextMatch));
       cursor = nextMatch.endIdx;
     }
     out.push(pieces.length === 1 ? (pieces[0] ?? '') : pieces.join(''));

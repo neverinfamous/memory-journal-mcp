@@ -67,7 +67,10 @@ export function rewriteGitStatus(
   ctx.cmdBasename = 'bun';
   ctx.args = [scriptToInvoke, '--uncommitted', '--stats'];
   if (cwdDiffers(targetCwd, explicitCwd)) ctx.args.push('--cwd', targetCwd);
-  if (parsed.pathspec !== undefined) ctx.args.push('--path', parsed.pathspec);
+  if (parsed.pathspec !== undefined) {
+    if (parsed.pathspec.startsWith('-')) ctx.args.push(`--path=${parsed.pathspec}`);
+    else ctx.args.push('--path', parsed.pathspec);
+  }
   syncGitCommandPayload(ctx);
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'git status' to '${scriptToInvoke} --uncommitted --stats'... (Frictionless Recovery)`);
   return true;

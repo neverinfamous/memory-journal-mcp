@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { escapePwshSingleQuoted } from '../command-utils.js';
 import { NODE_VALUE_FLAGS, PWSH_UI_REGEX, findPwshCommandIndex } from './repl-tui-constants.js';
-import { stripPwshBacktickEscapes } from './repl-runtime-parsers.js';
+import { isPwshValueFlag, stripPwshBacktickEscapes } from './repl-runtime-parsers.js';
 import { stripCommentAndQuoteSpansForShellScan } from './repl-script-scanner.js';
 import type { ExecutionContext } from './types.js';
 import { getAgentExecReadmeUrl, hasTailFollowFlag } from './utils.js';
@@ -188,14 +188,18 @@ export function checkPriorityWatchAndShellGuards(ctx: ExecutionContext): void {
     envOverrides['POWERSHELL_TELEMETRY_OPTOUT'] = '1';
     envOverrides['DOTNET_CLI_TELEMETRY_OPTOUT'] = '1';
     const { cmdIdx, boundary } = findPwshCommandIndex(args);
-    if (args.slice(0, boundary).some(a => {
-      const l = a.toLowerCase();
+    for (let i = 0; i < boundary; i++) {
+      const l = (args[i] ?? '').toLowerCase();
       const colonIdx = l.indexOf(':');
       const head = colonIdx !== -1 ? l.slice(0, colonIdx) : l;
       const val = colonIdx !== -1 ? l.slice(colonIdx + 1) : '';
-      return head.length >= 4 && '-noexit'.startsWith(head) && val !== 'false' && val !== '$false' && val !== '0';
-    })) {
-      blockWatchExecution(`'pwsh -NoExit' prevents the shell from exiting and will hang indefinitely. Blocking execution.`);
+      if (head.length >= 4 && '-noexit'.startsWith(head) && val !== 'false' && val !== '$false' && val !== '0') {
+        blockWatchExecution(`'pwsh -NoExit' prevents the shell from exiting and will hang indefinitely. Blocking execution.`);
+      }
+      const consumesNext = l.length >= 2 && '-version'.startsWith(l)
+        ? /^\d+(?:\.\d+)*$/.test(args[i + 1] ?? '')
+        : isPwshValueFlag(l);
+      if (consumesNext) i++;
     }
     if (cmdIdx !== -1) {
       const cmdTok = args[cmdIdx] ?? '';

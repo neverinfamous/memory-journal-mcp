@@ -1,13 +1,8 @@
 // @ts-nocheck
-import {
-  RG_VALUE_FLAGS,
-  hasSearchFixedStringsFlag,
-  hasSearchPcre2Flag,
-  inspectCombinedShortFlag,
-} from '../command-utils.js';
+import { inspectCombinedShortFlag } from '../command-utils.js';
+import { RG_VALUE_FLAG_SET } from './ripgrep-hyphen-heal.js';
 import { type ExecutionContext } from './types.js';
 
-const RG_VALUE_FLAG_SET: ReadonlySet<string> = new Set(RG_VALUE_FLAGS);
 const POSIX_CLASS_STICKY_RE = /:\^?[a-zA-Z]{1,16}:]/y;
 
 /**
@@ -20,6 +15,10 @@ export function containsPcre2Lookaround(pattern: string): boolean {
     const ch = pattern[i];
     if (ch === '\\') { i++; continue; }
     if (inCharClass) {
+      if (ch === '[' && pattern[i + 1] === ':') {
+        POSIX_CLASS_STICKY_RE.lastIndex = i + 1;
+        if (POSIX_CLASS_STICKY_RE.test(pattern)) { i = POSIX_CLASS_STICKY_RE.lastIndex - 1; continue; }
+      }
       if (ch === ']') inCharClass = false;
       continue;
     }
@@ -36,6 +35,69 @@ export function containsPcre2Lookaround(pattern: string): boolean {
     }
   }
   return false;
+}
+
+const CLASS_OPEN_NONE = 0;
+const CLASS_OPEN_BRACKET = 1;
+const CLASS_OPEN_CARET = 2;
+
+/**
+ * [INTENT]: Strictly linear-time O(N) scanner detecting patterns where Rust regex's nested character-class
+ * rules leave `[...]` unclosed (`rustDepth > 0`) while PCRE2's flat character-class rules close cleanly
+ * (e.g. `\bas\s+[A-Z{[]|:\s*any\b`), so `rg` can auto-enable `--pcre2` instead of exiting code 2.
+ */
+export function needsPcre2ForFlatCharClass(pattern: string): boolean {
+  const firstOpen = pattern.indexOf('[');
+  if (firstOpen === -1 || pattern.indexOf('[', firstOpen + 1) === -1) return false;
+  let inFlatClass = false;
+  let flatJustOpened: number = CLASS_OPEN_NONE;
+  let rustDepth = 0;
+  let rustJustOpened: number = CLASS_OPEN_NONE;
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === '\\') {
+      flatJustOpened = CLASS_OPEN_NONE;
+      rustJustOpened = CLASS_OPEN_NONE;
+      i++;
+    } else if (ch === '[') {
+      let consumedPosix = false;
+      if ((inFlatClass || rustDepth > 0) && pattern[i + 1] === ':') {
+        POSIX_CLASS_STICKY_RE.lastIndex = i + 1;
+        if (POSIX_CLASS_STICKY_RE.test(pattern)) {
+          i = POSIX_CLASS_STICKY_RE.lastIndex - 1;
+          flatJustOpened = CLASS_OPEN_NONE;
+          rustJustOpened = CLASS_OPEN_NONE;
+          consumedPosix = true;
+        }
+      }
+      if (!consumedPosix) {
+        if (!inFlatClass) {
+          inFlatClass = true;
+          flatJustOpened = CLASS_OPEN_BRACKET;
+        } else {
+          flatJustOpened = CLASS_OPEN_NONE;
+        }
+        rustDepth++;
+        rustJustOpened = CLASS_OPEN_BRACKET;
+      }
+    } else if (ch === '^') {
+      flatJustOpened = inFlatClass && flatJustOpened === CLASS_OPEN_BRACKET ? CLASS_OPEN_CARET : CLASS_OPEN_NONE;
+      rustJustOpened = rustDepth > 0 && rustJustOpened === CLASS_OPEN_BRACKET ? CLASS_OPEN_CARET : CLASS_OPEN_NONE;
+    } else if (ch === ']') {
+      if (inFlatClass) {
+        if (flatJustOpened !== CLASS_OPEN_NONE) flatJustOpened = CLASS_OPEN_NONE;
+        else inFlatClass = false;
+      }
+      if (rustDepth > 0) {
+        if (rustJustOpened !== CLASS_OPEN_NONE) rustJustOpened = CLASS_OPEN_NONE;
+        else rustDepth--;
+      }
+    } else {
+      flatJustOpened = CLASS_OPEN_NONE;
+      rustJustOpened = CLASS_OPEN_NONE;
+    }
+  }
+  return !inFlatClass && rustDepth > 0;
 }
 
 function isHexNewlineBrace(pattern: string, start: number): boolean {
@@ -147,32 +209,51 @@ function collectRipgrepPatterns(args: readonly string[], hasPatternFlag: boolean
   return patterns;
 }
 
-function hasExplicitRgEngineOverride(args: readonly string[]): boolean {
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === undefined || arg === '--') break;
-    if (!arg.startsWith('-')) continue;
-    if (arg === '--no-pcre2' || arg === '--engine' || arg.startsWith('--engine=')) return true;
-    if (inspectCombinedShortFlag('rg', arg, RG_VALUE_FLAG_SET).takesSeparateValue) i++;
-  }
-  return false;
+interface RipgrepModeFlags {
+  fixedStrings: boolean;
+  pcre2: boolean;
+  engineOverride: boolean;
+  multiline: boolean;
 }
 
-function hasRipgrepMultilineFlag(args: readonly string[]): boolean {
+function scanRipgrepModeFlags(args: readonly string[]): RipgrepModeFlags {
+  let fixedStrings = false;
+  let pcre2 = false;
+  let engineOverride = false;
+  let multiline = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined || arg === '--') break;
-    if (arg === '--multiline' || arg === '--no-multiline') return true;
     if (!arg.startsWith('-')) continue;
+    if (arg === '--fixed-strings') { fixedStrings = true; continue; }
+    if (arg === '--no-fixed-strings') { fixedStrings = false; continue; }
+    if (arg === '--pcre2') { pcre2 = true; continue; }
+    if (arg === '--no-pcre2' || arg === '--engine' || arg.startsWith('--engine=')) {
+      engineOverride = true;
+      if (arg === '--engine') i++;
+      continue;
+    }
+    if (arg === '--multiline' || arg === '--no-multiline') { multiline = true; continue; }
     const info = inspectCombinedShortFlag('rg', arg, RG_VALUE_FLAG_SET);
-    if (!arg.startsWith('--') && info.shortPrefix.includes('U')) return true;
+    if (!arg.startsWith('--')) {
+      if (info.shortPrefix.includes('F')) fixedStrings = true;
+      if (info.shortPrefix.includes('P')) pcre2 = true;
+      if (info.shortPrefix.includes('U')) multiline = true;
+    }
     if (info.takesSeparateValue) i++;
   }
-  return false;
+  return { fixedStrings, pcre2, engineOverride, multiline };
 }
 
 function mayContainNewlinePattern(pat: string): boolean {
-  return pat.includes('\n') || pat.includes('\\n') || pat.includes('\\x') || pat.includes('\\u') || pat.includes('\\U');
+  if (pat.includes('\n')) return true;
+  if (!pat.includes('\\')) return false;
+  return pat.includes('\\n') || pat.includes('\\x') || pat.includes('\\u') || pat.includes('\\U');
+}
+
+function mayNeedFlatCharClassPcre2(pat: string): boolean {
+  const first = pat.indexOf('[');
+  return first !== -1 && pat.indexOf('[', first + 1) !== -1;
 }
 
 export function healRipgrepPatternModes(
@@ -185,35 +266,41 @@ export function healRipgrepPatternModes(
   if (hasHelpOrVersion || hasFiles) return 0;
   if (!hasPatternFlag) {
     const singlePat = patternIdx !== -1 ? ctx.args[patternIdx] : undefined;
-    if (singlePat === undefined || (!singlePat.includes('(?') && !mayContainNewlinePattern(singlePat))) return 0;
+    if (
+      singlePat === undefined
+      || (!singlePat.includes('(?') && !mayNeedFlatCharClassPcre2(singlePat) && !mayContainNewlinePattern(singlePat))
+    ) {
+      return 0;
+    }
   }
   const patterns = collectRipgrepPatterns(ctx.args, hasPatternFlag, patternIdx);
   if (patterns.length === 0) return 0;
   const mayLookaround = patterns.some((pat) => pat.includes('(?'));
+  const mayFlatClass = patterns.some(mayNeedFlatCharClassPcre2);
   const mayNewline = patterns.some(mayContainNewlinePattern);
-  if (!mayLookaround && !mayNewline) return 0;
-  if (hasSearchFixedStringsFlag('rg', ctx.args)) return 0;
+  if (!mayLookaround && !mayFlatClass && !mayNewline) return 0;
+  const needsLookaround = mayLookaround && patterns.some((pat) => pat.includes('(?') && containsPcre2Lookaround(pat));
+  const needsFlatClass = !needsLookaround && mayFlatClass && patterns.some((pat) => mayNeedFlatCharClassPcre2(pat) && needsPcre2ForFlatCharClass(pat));
+  if (!needsLookaround && !needsFlatClass && !mayNewline) return 0;
+  const modeFlags = scanRipgrepModeFlags(ctx.args);
+  if (modeFlags.fixedStrings) return 0;
   let shifted = 0;
-  const alreadyPcre2 = hasSearchPcre2Flag('rg', ctx.args);
-  let effectivePcre2 = alreadyPcre2;
-  if (
-    mayLookaround
-    && patterns.some((pat) => pat.includes('(?') && containsPcre2Lookaround(pat))
-    && !alreadyPcre2
-    && !hasExplicitRgEngineOverride(ctx.args)
-  ) {
+  let effectivePcre2 = modeFlags.pcre2;
+  if ((needsLookaround || needsFlatClass) && !modeFlags.pcre2 && !modeFlags.engineOverride) {
     ctx.args.unshift('--pcre2');
     shifted++;
     effectivePcre2 = true;
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected PCRE2 look-around syntax in 'rg' pattern. Automatically injecting '--pcre2'... (Frictionless Recovery)`);
+    if (ctx.payload.type === 'command') ctx.payload.args = [...ctx.args];
+    const reason = needsLookaround
+      ? "Detected PCRE2 look-around syntax in 'rg' pattern"
+      : "Detected PCRE2-style unescaped '[' inside character class in 'rg' pattern";
+    console.error(`\n   🛠️ AUTONOMOUS HEALING: ${reason}. Automatically injecting '--pcre2'... (Frictionless Recovery)`);
   }
-  if (mayNewline && patterns.some((pat) => containsRipgrepLiteralNewline(pat, effectivePcre2)) && !hasRipgrepMultilineFlag(ctx.args)) {
+  if (mayNewline && !modeFlags.multiline && patterns.some((pat) => containsRipgrepLiteralNewline(pat, effectivePcre2))) {
     ctx.args.unshift('--multiline');
     shifted++;
+    if (ctx.payload.type === 'command') ctx.payload.args = [...ctx.args];
     console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected literal newline in 'rg' regex pattern. Automatically injecting '--multiline'... (Frictionless Recovery)`);
-  }
-  if (shifted > 0 && ctx.payload.type === 'command') {
-    ctx.payload.args = [...ctx.args];
   }
   return shifted;
 }

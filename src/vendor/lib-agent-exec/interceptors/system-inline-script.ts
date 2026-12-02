@@ -2,6 +2,7 @@
 import path from 'node:path';
 import { convertToWindowsPath } from '../command-utils.js';
 import { configureCwdModuleResolution, rewriteInlineScriptToTempFile } from '../inline-script-healer.js';
+import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import type { ExecutionContext } from './types.js';
 
 const INLINE_INTERPRETER_SET: ReadonlySet<string> = new Set(['node', 'bun', 'python', 'python3', 'tsx', 'ts-node']);
@@ -144,17 +145,29 @@ function extractBunCwdArg(args: readonly string[]): string | undefined {
 
 function resolveInlineCwd(ctx: ExecutionContext, interpreterName: string): { cwd: string; skipHostProbe: boolean } {
   const payloadCwd = ctx.payload.cwd?.trim();
+  const ctxCwd = ctx.cwd?.trim();
   const isNonHostPosixPath = (p: string | undefined): boolean => process.platform === 'win32'
     && p !== undefined && ((p.startsWith('/') && !INLINE_NON_HOST_MNT_RE.test(p)) || p.startsWith('~'));
-  if (isNonHostPosixPath(payloadCwd)) return { cwd: process.cwd(), skipHostProbe: true };
-  const baseCwd = payloadCwd !== undefined && payloadCwd.length > 0
-    ? path.resolve(normalizeHostMntPath(payloadCwd))
-    : (ctx.cwd !== undefined && ctx.cwd.length > 0 ? path.resolve(normalizeHostMntPath(ctx.cwd)) : process.cwd());
+  const isUnsafeOrNonHost = (p: string | undefined): boolean =>
+    p !== undefined && p.length > 0 && (hasUnsafeWin32PathSyntax(p) || isNonHostPosixPath(p));
+  if (isUnsafeOrNonHost(payloadCwd)) return { cwd: process.cwd(), skipHostProbe: true };
+  let baseCwd: string;
+  if (payloadCwd !== undefined && payloadCwd.length > 0) {
+    baseCwd = path.resolve(normalizeHostMntPath(payloadCwd));
+  } else if (ctxCwd !== undefined && ctxCwd.length > 0) {
+    if (isUnsafeOrNonHost(ctxCwd)) return { cwd: process.cwd(), skipHostProbe: true };
+    baseCwd = path.resolve(normalizeHostMntPath(ctxCwd));
+  } else {
+    baseCwd = process.cwd();
+  }
+  if (hasUnsafeWin32PathSyntax(baseCwd)) return { cwd: process.cwd(), skipHostProbe: true };
   if (interpreterName === 'bun') {
     const bunCwd = extractBunCwdArg(ctx.args);
     if (bunCwd !== undefined && bunCwd.length > 0) {
-      if (isNonHostPosixPath(bunCwd)) return { cwd: process.cwd(), skipHostProbe: true };
-      return { cwd: path.resolve(baseCwd, normalizeHostMntPath(bunCwd)), skipHostProbe: false };
+      if (isUnsafeOrNonHost(bunCwd)) return { cwd: process.cwd(), skipHostProbe: true };
+      const resolvedBunCwd = path.resolve(baseCwd, normalizeHostMntPath(bunCwd));
+      if (hasUnsafeWin32PathSyntax(resolvedBunCwd)) return { cwd: process.cwd(), skipHostProbe: true };
+      return { cwd: resolvedBunCwd, skipHostProbe: false };
     }
   }
   return { cwd: baseCwd, skipHostProbe: false };

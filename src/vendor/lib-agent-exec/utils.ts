@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
+import { hasUnsafeWin32PathSyntax } from './path-safety.js';
 
 import { redactTelemetryText, redactPayloadForLog, sanitizeLoggedIssuePayload } from './redaction.js';
 import { sendWebhookWithReporter, type WebhookVars } from './webhook-client.js';
@@ -43,6 +44,7 @@ const MAX_ISSUES_LOG_BYTES = 10 * 1024 * 1024;
 function resolveIssuesFilePath(): string | null {
   const envLog = process.env['AGENT_EXEC_ISSUES_LOG']?.trim();
   if (envLog !== undefined && envLog.length > 0) {
+    if (envLog.includes('\0') || hasUnsafeWin32PathSyntax(envLog)) return null;
     const parent = path.dirname(envLog);
     if (fs.lstatSync(parent, { throwIfNoEntry: false }) === undefined && path.basename(parent) === 'logs') {
       const grand = fs.lstatSync(path.dirname(parent), { throwIfNoEntry: false });
@@ -283,13 +285,29 @@ export async function sendWebhook(
   await sendWebhookWithReporter(payload, urls, vars, isJson, recordAgentIssue);
 }
 
+const EXPECTED_LSTAT_CODES = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ENAMETOOLONG', 'EINVAL', 'ERR_INVALID_ARG_VALUE']);
+
+/** [INTENT]: Bounded lstat helper that rejects NUL/unsafe Win32 paths and swallows expected FS probe errors. */
+export function safeLstatSync(targetPath: string): fs.Stats | undefined {
+  if (targetPath.length === 0 || targetPath.includes('\0') || hasUnsafeWin32PathSyntax(targetPath)) return undefined;
+  try {
+    return fs.lstatSync(targetPath, { throwIfNoEntry: false });
+  } catch (err: unknown) {
+    const code = errorCodeOf(err);
+    if (typeof code !== 'string' || !EXPECTED_LSTAT_CODES.has(code)) {
+      console.error(`⚠️ FS lstat probe warning (${targetPath}): ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return undefined;
+  }
+}
+
 function isNonSymlinkDir(dirPath: string): boolean {
-  const st = fs.lstatSync(dirPath, { throwIfNoEntry: false });
+  const st = safeLstatSync(dirPath);
   return st !== undefined && !st.isSymbolicLink() && st.isDirectory();
 }
 
 function isRegularNonSymlinkFile(filePath: string): boolean {
-  const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
+  const st = safeLstatSync(filePath);
   return st !== undefined && !st.isSymbolicLink() && st.isFile();
 }
 
@@ -323,6 +341,7 @@ function isUnderTempRoot(resolvedDir: string): boolean {
 }
 
 export function findEcosystemRoot(startDir: string): string | null {
+  if (startDir.length === 0 || startDir.includes('\0') || hasUnsafeWin32PathSyntax(startDir)) return null;
   const startResolved = path.resolve(startDir);
   const skipCache = isUnderTempRoot(startResolved) && process.env['BENCHMARK'] !== 'true';
   if (!skipCache) {
@@ -337,7 +356,7 @@ export function findEcosystemRoot(startDir: string): string | null {
       result = current;
       break;
     }
-    if (fs.lstatSync(path.join(current, '.git'), { throwIfNoEntry: false }) !== undefined) {
+    if (safeLstatSync(path.join(current, '.git')) !== undefined) {
       break;
     }
     const parent = path.dirname(current);

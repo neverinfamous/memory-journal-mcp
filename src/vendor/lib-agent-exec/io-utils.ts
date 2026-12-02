@@ -36,7 +36,7 @@ export function createConfiguredOutputStream(
     let stream: fs.WriteStream | Writable;
     if (/^https?:\/\//i.test(expanded)) {
       if (validateWebhookUrl(expanded) === null) throw new Error('Invalid or unsafe webhook stream URL.');
-      stream = createWebhookStream(expanded, payload);
+      stream = createWebhookStream(expanded, payload, kind);
     } else {
       if (hasUnsafeWin32PathSyntax(expanded)) {
         throw new Error(`Unsafe ${kind} path syntax.`);
@@ -164,6 +164,22 @@ function isCompleteBraceSpanEndingAt(tail: string, startIdx: number, lastIdx: nu
   return false;
 }
 
+function skipHorizontalWs(text: string, idx: number, limit: number): number {
+  let i = idx;
+  while (i <= limit && (text[i] === ' ' || text[i] === '\t')) i += 1;
+  return i;
+}
+
+function stepBackLineStart(text: string, lineStart: number): number {
+  let scanFrom = lineStart - 1;
+  if (text[scanFrom] === '\n') scanFrom -= 1;
+  if (scanFrom >= 0 && text[scanFrom] === '\r') scanFrom -= 1;
+  const prevNl = scanFrom >= 0 ? text.lastIndexOf('\n', scanFrom) : -1;
+  const prevCr = scanFrom >= 0 ? text.lastIndexOf('\r', scanFrom) : -1;
+  const prevBreak = Math.max(prevNl, prevCr);
+  return prevBreak === -1 ? 0 : prevBreak + 1;
+}
+
 export function extractEnvelope(tail: string): EnvelopeMatch | null {
   let lastIdx = tail.length - 1;
   while (lastIdx >= 0) {
@@ -173,31 +189,28 @@ export function extractEnvelope(tail: string): EnvelopeMatch | null {
   }
   if (lastIdx < 0 || tail[lastIdx] !== '}') return null;
 
-  const lineStart = tail.lastIndexOf('\n', lastIdx) + 1;
-  if (tail[lineStart] === '{') {
-    const singleLine = tryParseEnvelopeCandidate(tail, lineStart, lastIdx + 1);
+  const lineStart = Math.max(tail.lastIndexOf('\n', lastIdx), tail.lastIndexOf('\r', lastIdx)) + 1;
+  const firstNonWs = skipHorizontalWs(tail, lineStart, lastIdx);
+  if (tail[firstNonWs] === '{') {
+    const singleLine = tryParseEnvelopeCandidate(tail, firstNonWs, lastIdx + 1);
     if (singleLine !== null) return singleLine;
   }
+  if (lineStart === 0) return null;
 
-  // Scan backwards across column-0 '{' starts so prior unmatched braces cannot poison trailing multi-line envelopes.
-  let searchPos = lineStart;
+  // Scan backwards across line-start '{' (ignoring leading horizontal whitespace) so prior unmatched braces cannot poison trailing multi-line envelopes.
+  let searchPos = stepBackLineStart(tail, lineStart);
   let candidatesTried = 0;
   while (searchPos >= 0 && candidatesTried < MAX_ENVELOPE_LINE_STARTS) {
-    if (tail[searchPos] === '{' && isLineStartAt(tail, searchPos)) {
+    const bracePos = skipHorizontalWs(tail, searchPos, lastIdx);
+    if (tail[bracePos] === '{' && isLineStartAt(tail, searchPos)) {
       candidatesTried += 1;
-      if (isCompleteBraceSpanEndingAt(tail, searchPos, lastIdx)) {
-        const match = tryParseEnvelopeCandidate(tail, searchPos, lastIdx + 1);
+      if (isCompleteBraceSpanEndingAt(tail, bracePos, lastIdx)) {
+        const match = tryParseEnvelopeCandidate(tail, bracePos, lastIdx + 1);
         if (match !== null) return match;
       }
     }
     if (searchPos === 0) break;
-    let scanFrom = searchPos - 1;
-    if (tail[scanFrom] === '\n') scanFrom -= 1;
-    if (scanFrom >= 0 && tail[scanFrom] === '\r') scanFrom -= 1;
-    const prevNl = scanFrom >= 0 ? tail.lastIndexOf('\n', scanFrom) : -1;
-    const prevCr = scanFrom >= 0 ? tail.lastIndexOf('\r', scanFrom) : -1;
-    const prevBreak = Math.max(prevNl, prevCr);
-    searchPos = prevBreak === -1 ? 0 : prevBreak + 1;
+    searchPos = stepBackLineStart(tail, searchPos);
   }
   return null;
 }
@@ -236,6 +249,7 @@ function buildWebhookStreamConfig(payload: ExecPayload): WebhookStreamConfig {
 function dispatchWebhookChunk(
   filePath: string,
   payload: ExecPayload,
+  kind: 'STDOUT' | 'STDERR',
   data: Buffer,
   inFlightReqs: Set<Promise<void>>,
   pinnedTargetPromise: Promise<Awaited<ReturnType<typeof resolvePinnedWebhookTarget>>>,
@@ -247,7 +261,7 @@ function dispatchWebhookChunk(
     bodyPayload = renderWebhookTemplate(
       payload.webhookPayloadTemplate,
       'integrationContext' in payload ? payload.integrationContext : null,
-      { stdout: chunkStr, stderr: chunkStr, success: true, code: null, signal: null },
+      { stdout: kind === 'STDOUT' ? chunkStr : '', stderr: kind === 'STDERR' ? chunkStr : '', success: true, code: null, signal: null },
     );
   }
   const reqInit: PinnedWebhookRequestInit = { method: config.method, headers: config.headers, timeoutMs: config.timeoutMs };
@@ -275,7 +289,7 @@ function dispatchWebhookChunk(
 const MAX_IN_FLIGHT_WEBHOOK_CHUNKS = 8;
 const MAX_WEBHOOK_BATCH_BYTES = 256 * 1024;
 
-export function createWebhookStream(filePath: string, payload: ExecPayload): Writable {
+export function createWebhookStream(filePath: string, payload: ExecPayload, kind: 'STDOUT' | 'STDERR' = 'STDOUT'): Writable {
   let buffer: Buffer[] = [];
   let bufferedBytes = 0;
   let timer: NodeJS.Timeout | null = null;
@@ -289,7 +303,7 @@ export function createWebhookStream(filePath: string, payload: ExecPayload): Wri
       timer = null;
     }
   };
-  const sendChunk = (data: Buffer): Promise<void> => dispatchWebhookChunk(filePath, payload, data, inFlightReqs, pinnedTargetPromise, webhookConfig);
+  const sendChunk = (data: Buffer): Promise<void> => dispatchWebhookChunk(filePath, payload, kind, data, inFlightReqs, pinnedTargetPromise, webhookConfig);
   const flushBuffered = (): Promise<void> | null => {
     clearFlushTimer();
     if (buffer.length === 0) return null;

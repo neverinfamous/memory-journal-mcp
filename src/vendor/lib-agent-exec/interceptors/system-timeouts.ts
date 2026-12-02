@@ -197,9 +197,10 @@ function applyWindowsCommandTimeout(derived: SystemCommandDerived, baseCwd?: str
   if (!nonRunner) maybeSplitJoinedTestArgs(cmdBasename, args, underlyingScript, payload, isNestedAgentExec);
   const profile = windowsCommandProfile(cmdBasename, args, underlyingScript, isNestedAgentExec, nonRunner);
   if (profile.isPlaywright || profile.isDocker) {
+    const shouldLog = payload.timeoutMs !== 0 && (payload.timeoutMs === undefined || payload.timeoutMs < 600000);
     payload.timeoutMs = applyMinTimeoutFloor(payload.timeoutMs, 600000);
     payload.bypassInterceptors = true;
-    if (profile.isInfraOrchestration) {
+    if (profile.isInfraOrchestration && shouldLog) {
       emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Detected ecosystem orchestration script ('recreate-ecosystem'). Auto-extending timeout to 600s...`);
     }
     return;

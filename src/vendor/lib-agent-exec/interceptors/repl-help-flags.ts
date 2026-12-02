@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { REDIS_OPTION_WITH_ARG, SSH_VALUE_FLAGS, inspectDbShortCluster } from './repl-db-ssh-parsers.js';
+import { SQLITE_TWO_ARG_FLAGS, SSH_VALUE_FLAGS, getDbHelpValueFlags, inspectDbShortCluster } from './repl-db-ssh-parsers.js';
 import { NODE_VALUE_FLAGS, isNodeShortEvalCluster, isPerlExecShortCluster, isPerlValueShortCluster, isPwshValueFlag, isPythonValueShortCluster, isRubyValueShortCluster } from './repl-runtime-parsers.js';
 import { isSshConsumingShortArg } from './repl-shell-quote-utils.js';
 
@@ -12,12 +12,6 @@ const SSH_TELNET_CLIENTS: ReadonlySet<string> = new Set(['ssh', 'ssh.exe', 'sftp
 const NON_V_DB_CLIENTS: ReadonlySet<string> = new Set([
   'mysql', 'mysql.exe', 'psql', 'psql.exe', 'sqlite3', 'sqlite3.exe', 'sqlite', 'sqlite.exe',
   'mongo', 'mongo.exe', 'mongosh', 'mongosh.exe',
-]);
-const DB_HELP_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  ...REDIS_OPTION_WITH_ARG, '-separator', '-nullvalue', '-newline', '-init', '-cmd',
-  '-h', '-p', '-P', '-u', '-U', '-d', '-D', '--dbname', '--database', '--user', '--password', '--host', '--port',
-  '-c', '--command', '-e', '--execute', '-f', '--file',
-  '-o', '--output', '-F', '--field-separator', '-R', '--record-separator', '-L', '--log-file', '-T', '--table-attr', '--pset', '-v', '--variable', '--set',
 ]);
 const NODE_HELP_VALUE_FLAGS: ReadonlySet<string> = new Set([...NODE_VALUE_FLAGS, '-e', '--eval', '-p', '--print']);
 const PYTHON_HELP_VALUE_FLAGS: ReadonlySet<string> = new Set(['-c', '-m', '-W', '-X', '-Q']);
@@ -51,7 +45,7 @@ const EMPTY_HELP_VALUE_FLAGS: ReadonlySet<string> = new Set();
 
 function resolveHelpValueFlags(lowerCmd: string): ReadonlySet<string> {
   if (lowerCmd === 'sftp' || lowerCmd === 'sftp.exe') return EMPTY_HELP_VALUE_FLAGS;
-  if (DB_CLIENTS.has(lowerCmd)) return DB_HELP_VALUE_FLAGS;
+  if (DB_CLIENTS.has(lowerCmd)) return getDbHelpValueFlags(lowerCmd);
   if (SSH_TELNET_CLIENTS.has(lowerCmd)) return SSH_VALUE_FLAGS;
   if (JS_RUNTIME_CLI_SET.has(lowerCmd)) return NODE_HELP_VALUE_FLAGS;
   if (PYTHON_CLI_SET.has(lowerCmd)) return PYTHON_HELP_VALUE_FLAGS;
@@ -80,6 +74,7 @@ export function isHelpOrVersion(cmdBasename: string, args: readonly string[]): b
   const isPhp = lowerCmd === 'php' || lowerCmd === 'php.exe';
   const isLua = lowerCmd === 'lua' || lowerCmd === 'lua.exe';
   const isSftp = lowerCmd === 'sftp' || lowerCmd === 'sftp.exe';
+  const isSqlite = lowerCmd === 'sqlite3' || lowerCmd === 'sqlite3.exe' || lowerCmd === 'sqlite' || lowerCmd === 'sqlite.exe';
   const dbClusterMode = (lowerCmd === 'psql' || lowerCmd === 'psql.exe')
     ? 'psql'
     : ((lowerCmd === 'mysql' || lowerCmd === 'mysql.exe') ? 'mysql' : null);
@@ -106,6 +101,7 @@ export function isHelpOrVersion(cmdBasename: string, args: readonly string[]): b
     if (HELP_LOWER_FLAG_SET.has(lower) || (!isPosixShell && (arg === '-V' || arg === '-VV'))) return true;
     if (arg === '-h' && !isDb && !isPosixShell) return true;
     if (lower === '-v' && vMeansVersion) return true;
+    if (isSqlite && SQLITE_TWO_ARG_FLAGS.has(arg.startsWith('--') ? arg.slice(1) : arg)) { i += 2; continue; }
     if (dbClusterMode !== null && !arg.startsWith('--') && arg.startsWith('-') && arg.length > 1) {
       const dbCluster = inspectDbShortCluster(arg, dbClusterMode);
       if (dbCluster.hasVersion) return true;
@@ -118,7 +114,7 @@ export function isHelpOrVersion(cmdBasename: string, args: readonly string[]): b
     if (
       valueFlags.has(checkArg) ||
       isExtraOtherValueFlag ||
-      (isPwshCmd && isPwshValueFlag(lower)) ||
+      (isPwshCmd && !(lower.length >= 2 && '-version'.startsWith(lower)) && isPwshValueFlag(lower)) ||
       isShellOptionWithArg(lowerCmd, arg) ||
       (isDb && arg === '-h') ||
       (dbClusterMode === 'psql' && arg === '-v') ||

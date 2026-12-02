@@ -48,7 +48,7 @@ export function normalizePosixParamExpansions(text: string, depth = 0): string {
   return last === 0 ? text : `${out}${text.slice(last)}`;
 }
 
-export function isContainerPwshNonInteractive(args: readonly string[]): boolean {
+export function isContainerPwshNonInteractive(args: readonly string[], hasStdin = false): boolean {
   const { cmdIdx, boundary } = findPwshCommandIndex(args);
   let sawHelpOrBareV = false;
   for (let i = 0; i < boundary; i++) {
@@ -61,11 +61,11 @@ export function isContainerPwshNonInteractive(args: readonly string[]): boolean 
     else if (a.length >= 2 && '-version'.startsWith(a)) {
       if (PWSH_VER_NUM_RE.test(args[i + 1] ?? '')) i++;
       else if (a === '-v' && i === boundary - 1) sawHelpOrBareV = true;
-    }
+    } else if (isPwshValueFlag(a)) i++;
   }
   const bLow = (args[boundary] ?? '').toLowerCase();
   const bHead = bLow.includes(':') ? bLow.slice(0, bLow.indexOf(':')) : bLow;
-  if (cmdIdx === -1) return sawHelpOrBareV || isPwshFileFlag(bHead) || isPwshEncodedCommandFlag(bHead);
+  if (cmdIdx === -1) return hasStdin || sawHelpOrBareV || isPwshFileFlag(bHead) || isPwshEncodedCommandFlag(bHead);
   const cmdTok = args[cmdIdx] ?? '';
   const body = cmdTok.includes(':') ? [cmdTok.slice(cmdTok.indexOf(':') + 1), ...args.slice(cmdIdx + 1)].join(' ') : args.slice(cmdIdx + 1).join(' ');
   return !CONTAINER_PWSH_UI_RE.test(stripPwshBacktickEscapes(body));
@@ -276,7 +276,7 @@ export function findPwshCommandIndex(args: readonly string[]): { cmdIdx: number;
     const head = low.includes(':') ? low.slice(0, low.indexOf(':')) : low;
     if (head === '--' || isPwshFileFlag(head) || isPwshEncodedCommandFlag(head)) return { cmdIdx: -1, boundary: i };
     if (isPwshCommandFlag(head)) return { cmdIdx: i, boundary: i };
-    if (isPwshValueFlag(low)) i++;
+    if (low.length >= 2 && '-version'.startsWith(low) ? PWSH_VER_NUM_RE.test(args[i + 1] ?? '') : isPwshValueFlag(low)) i++;
   }
   return { cmdIdx: -1, boundary: args.length };
 }
@@ -376,7 +376,7 @@ export function isBodyWinShellOrWslInteractive(base: string, restArgs: readonly 
     if (low === '-v' && i === restArgs.length - 1) return false;
     if (isPwshFileFlag(head) || isPwshEncodedCommandFlag(head)) return false;
     if (isPwshCommandFlag(head)) return val.length === 0 && i + 1 >= restArgs.length;
-    if (isPwshValueFlag(low)) { i++; continue; }
+    if (low.length >= 2 && '-version'.startsWith(low) ? PWSH_VER_NUM_RE.test(restArgs[i + 1] ?? '') : isPwshValueFlag(low)) { i++; continue; }
     if (!low.startsWith('-')) return false;
   }
   return true;

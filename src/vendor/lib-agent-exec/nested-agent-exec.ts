@@ -35,10 +35,21 @@ export const NESTED_NODE_ONLY_VALUE_FLAGS: ReadonlySet<string> = new Set([
 export const NESTED_SAFE_VALUE_FLAGS: ReadonlySet<string> = new Set(['--conditions']);
 const NESTED_JS_PRINT_RUNNERS = new Set(['bun', 'bun.exe', 'node', 'node.exe', 'tsx', 'tsx.cmd', 'ts-node', 'ts-node.cmd']);
 const NESTED_SHORT_UNSAFE_RE = /[epric]/i;
+const OUTER_BIN_EXT_RE = /\.(?:exe|cmd|bat)$/i;
+const WIN_DRIVE_ABS_RE = /^[a-zA-Z]:[/\\]/;
+
+function isStrictAbsolutePath(p: string): boolean {
+  return process.platform === 'win32' ? WIN_DRIVE_ABS_RE.test(p) : p.startsWith('/');
+}
+
+function isBareExecutableToken(tok: string): boolean {
+  return !tok.includes('/') && !tok.includes('\\') && !tok.includes(':');
+}
 
 export function isNestedAgentExecArgs(cmdBasename: string, args: readonly string[], cwd: string): boolean {
-  const outerBase = path.basename(cmdBasename).toLowerCase().replace(/\.(?:exe|cmd|bat)$/i, '');
+  const outerBase = path.basename(cmdBasename).toLowerCase().replace(OUTER_BIN_EXT_RE, '');
   const isDirectJs = outerBase === 'node' || outerBase === 'tsx' || outerBase === 'ts-node';
+  const isConditionsRunner = outerBase === 'node' || outerBase === 'bun' || outerBase === 'tsx';
   const isPkgExec = outerBase === 'npx' || outerBase === 'pnpx' || outerBase === 'bunx';
   const isPm = outerBase === 'pnpm' || outerBase === 'npm' || outerBase === 'yarn';
   if (!isDirectJs && outerBase !== 'bun' && !isPkgExec && !isPm) return false;
@@ -49,29 +60,36 @@ export function isNestedAgentExecArgs(cmdBasename: string, args: readonly string
     const eqIdx = a.indexOf('=');
     const rawFlag = eqIdx === -1 ? a : a.slice(0, eqIdx);
     const lowFlag = rawFlag.toLowerCase();
-    const normFlag = lowFlag.startsWith('--') ? `--${lowFlag.slice(2).replaceAll('_', '-')}` : lowFlag;
+    const normFlag = lowFlag.startsWith('--')
+      ? (lowFlag.includes('_') ? `--${lowFlag.slice(2).replaceAll('_', '-')}` : lowFlag)
+      : rawFlag;
     if (NESTED_DISALLOWED_EXACT.has(rawFlag) || NESTED_DISALLOWED_EXACT.has(normFlag) || normFlag.startsWith('--inspect-')) return false;
     if (a.startsWith('-') && !a.startsWith('--') && a.length >= 2) {
       const shortTail = a.slice(1);
       if (NESTED_SHORT_UNSAFE_RE.test(shortTail) || shortTail.includes('d')) return false;
     }
-    const isPnpmFilter = outerBase === 'pnpm' && (rawFlag === '--filter' || normFlag === '--filter' || rawFlag === '-F');
-    const isSafeVal = ((isDirectJs || outerBase === 'bun' || eqIdx !== -1) && (NESTED_SAFE_VALUE_FLAGS.has(rawFlag) || NESTED_SAFE_VALUE_FLAGS.has(normFlag)))
+    const isPnpmFilter = outerBase === 'pnpm' && !sawSubcmd && !sawInnerRunner && (rawFlag === '--filter' || normFlag === '--filter' || rawFlag === '-F');
+    const isSafeVal = ((isConditionsRunner || eqIdx !== -1) && (NESTED_SAFE_VALUE_FLAGS.has(rawFlag) || NESTED_SAFE_VALUE_FLAGS.has(normFlag)))
       || ((outerBase === 'node' || eqIdx !== -1) && (NESTED_NODE_ONLY_VALUE_FLAGS.has(rawFlag) || NESTED_NODE_ONLY_VALUE_FLAGS.has(normFlag)));
     if (isSafeVal || isPnpmFilter || NESTED_RUNNER_VALUE_FLAGS.has(a) || NESTED_RUNNER_VALUE_FLAGS.has(normFlag)) {
       if (!isSafeVal && !isPnpmFilter) return false;
       if (isPnpmFilter) sawFilter = true;
-      if (eqIdx === -1) i++;
+      if (eqIdx === -1) {
+        const nextVal = args[i + 1];
+        if (nextVal === undefined || nextVal.startsWith('-')) return false;
+        i++;
+      }
       continue;
     }
     if (a.startsWith('-')) {
-      if (eqIdx === -1 && (NESTED_SAFE_BOOL_FLAGS.has(rawFlag) || NESTED_SAFE_BOOL_FLAGS.has(normFlag))) continue;
+      const boolKey = rawFlag.startsWith('--') ? normFlag : rawFlag;
+      if (eqIdx === -1 && NESTED_SAFE_BOOL_FLAGS.has(boolKey)) continue;
       return false;
     }
     if (!sawSubcmd && ((outerBase === 'bun' && lowFlag === 'run') || (isPm && (lowFlag === 'exec' || lowFlag === 'dlx')))) { sawSubcmd = true; continue; }
     const base = path.basename(a).toLowerCase();
-    if (!sawInnerRunner && (isPkgExec || (isPm && sawSubcmd)) && NESTED_JS_PRINT_RUNNERS.has(base)) { sawInnerRunner = true; continue; }
-    return (base === 'agent-exec.ts' || base === 'agent-exec.js') && (!sawFilter || path.isAbsolute(a)) && isCanonicalAgentExecPath(a, cwd);
+    if (!sawInnerRunner && (isPkgExec || (isPm && sawSubcmd)) && isBareExecutableToken(a) && NESTED_JS_PRINT_RUNNERS.has(base)) { sawInnerRunner = true; continue; }
+    return (base === 'agent-exec.ts' || base === 'agent-exec.js') && (!sawFilter || isStrictAbsolutePath(a)) && isCanonicalAgentExecPath(a, cwd);
   }
   return false;
 }

@@ -1,25 +1,27 @@
 // @ts-nocheck
 import path from 'node:path';
 import {
-  RG_VALUE_FLAGS,
   convertToWindowsPath,
   convertToWslPath,
   getPositionalArgIndices,
   inspectCombinedShortFlag,
 } from '../command-utils.js';
+import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import { emitInterceptBanner, resolveNativeBinary } from '../utils.js';
 import { getAgentExecReadmeUrl } from './utils.js';
 import { normalizeRipgrepInvocation } from './ripgrep-flag-normalize.js';
-import { healRipgrepPatternShape, readRipgrepSearchFlags } from './ripgrep-pattern-heal.js';
+import { RG_VALUE_FLAG_SET } from './ripgrep-hyphen-heal.js';
+import { type RipgrepPatternShapeState, healRipgrepPatternShape, readRipgrepSearchFlags } from './ripgrep-pattern-heal.js';
 import {
   containsPcre2Lookaround,
   containsRipgrepLiteralNewline,
   healRipgrepPatternModes,
+  needsPcre2ForFlatCharClass,
 } from './ripgrep-pattern-modes.js';
 import { statPathKindOnDisk } from './search-path-utils.js';
 import { type ExecutionContext } from './types.js';
 
-export { containsPcre2Lookaround, containsRipgrepLiteralNewline };
+export { containsPcre2Lookaround, containsRipgrepLiteralNewline, needsPcre2ForFlatCharClass };
 
 const RG_NON_PATH_VALUE_FLAGS = new Set([
   '-e', '--regexp', '-r', '--replace', '-g', '--glob', '--iglob',
@@ -31,8 +33,8 @@ const RG_NON_PATH_ATTACHED_KEY_SET: ReadonlySet<string> = new Set([
   '--path-separator', '--context-separator', '--field-context-separator', '--field-match-separator',
 ]);
 
-const RG_VALUE_FLAG_SET: ReadonlySet<string> = new Set(RG_VALUE_FLAGS);
 const WIN_MNT_PREFIX_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
+const RG_SHORT_CLUSTER_RE = /^-[a-zA-Z0-9]+$/;
 
 function isAttachedLongRgNonPathFlag(arg: string): boolean {
   if (!arg.startsWith('--')) return false;
@@ -138,13 +140,18 @@ function appendRipgrepDefaultTarget(
 ): void {
   if (hasStdin || (hasHelpOrVersion && !hasFiles)) return;
   const patternOrFilesMode = hasPatternFlag || hasFiles;
-  const targetPositionals = patternOrFilesMode ? updatedPositional : updatedPositional.slice(1);
-  if (targetPositionals.includes('.')) return;
   const needsDot = (patternOrFilesMode && updatedPositional.length === 0) || (!patternOrFilesMode && updatedPositional.length === 1);
   if (!needsDot) return;
   ctx.args.push('.');
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
   emitInterceptBanner(`\n   💡 AGENT INTERCEPT: 'rg' missing target directory argument. Auto-appending '.' as target directory... (Frictionless Recovery)`);
+}
+
+function convertRgArgToWsl(arg: string): string {
+  const attached = splitAttachedRgPathFlag(arg);
+  const candidate = attached !== null ? attached.val : arg;
+  if (hasUnsafeWin32PathSyntax(candidate)) return arg;
+  return attached !== null ? `${attached.prefix}${convertToWslPath(candidate)}` : convertToWslPath(candidate);
 }
 
 function finalizeRipgrepArgs(ctx: ExecutionContext, unbundledFlags: boolean, hasHelpOrVersion: boolean, patternIdx: number): void {
@@ -160,11 +167,7 @@ function finalizeRipgrepArgs(ctx: ExecutionContext, unbundledFlags: boolean, has
       let out: string[] | null = null;
       for (let i = 0; i < ctx.args.length; i++) {
         const arg = ctx.args[i] ?? '';
-        let converted = arg;
-        if (!exempt.has(i) && (arg.includes(':') || arg.includes('\\'))) {
-          const attached = splitAttachedRgPathFlag(arg);
-          converted = attached !== null ? `${attached.prefix}${convertToWslPath(attached.val)}` : convertToWslPath(arg);
-        }
+        const converted = (!exempt.has(i) && (arg.includes(':') || arg.includes('\\'))) ? convertRgArgToWsl(arg) : arg;
         if (converted !== arg && out === null) out = ctx.args.slice(0, i);
         if (out !== null) out.push(converted);
       }
@@ -247,8 +250,10 @@ function assertNoUnsafeRipgrepExecFlags(args: readonly string[]): void {
       console.error(`\n   💡 AGENT HINT: 'rg ${a.split('=')[0]}' invokes an external preprocessor/command outside interceptors.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Blocking external execution flag (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
       process.exit(1);
     }
-    if (a.startsWith('-') && !a.includes('=')) {
-      if (RG_VALUE_FLAG_SET.has(a) || (!a.startsWith('--') && inspectCombinedShortFlag('rg', a, RG_VALUE_FLAG_SET).takesSeparateValue)) {
+    // [INVARIANT]: Only advance past a flag's value operand when the raw token is an unquoted live flag,
+    // so quoted patterns like `'"-e"' --pre=evil` cannot swallow and hide `--pre=evil`.
+    if (raw === a && raw.startsWith('-') && !raw.includes('=')) {
+      if (RG_VALUE_FLAG_SET.has(raw) || (!raw.startsWith('--') && RG_SHORT_CLUSTER_RE.test(raw) && inspectCombinedShortFlag('rg', raw, RG_VALUE_FLAG_SET).takesSeparateValue)) {
         i++;
       }
     }
@@ -266,9 +271,9 @@ export function handleRipgrepInterception(ctx: ExecutionContext, hasStdin: boole
   const flags = readRipgrepSearchFlags(ctx);
   let kindCache: Map<string, 'dir' | 'file' | 'none'> | undefined;
   const getKindCache = (): Map<string, 'dir' | 'file' | 'none'> => (kindCache ??= new Map<string, 'dir' | 'file' | 'none'>());
-  const shapeState = { mutated: false };
+  const shapeState: RipgrepPatternShapeState = { mutated: false };
   const hasHelpOrVersion = healRipgrepPatternShape(ctx, effectiveHasStdin, flags, getKindCache, shapeState);
-  const postShapeFlags = shapeState.mutated ? readRipgrepSearchFlags(ctx) : flags;
+  const postShapeFlags = shapeState.mutated ? (shapeState.flags ?? readRipgrepSearchFlags(ctx)) : flags;
   const modeShift = healRipgrepPatternModes(ctx, postShapeFlags.hasPatternFlag, postShapeFlags.hasFiles, hasHelpOrVersion, postShapeFlags.patternIdx);
   const routePatternIdx = modeShift > 0 && postShapeFlags.patternIdx !== -1 ? postShapeFlags.patternIdx + modeShift : postShapeFlags.patternIdx;
   preferNativeOrWslRipgrep(ctx, routePatternIdx);
@@ -279,4 +284,5 @@ export function handleRipgrepInterception(ctx: ExecutionContext, hasStdin: boole
     appendRipgrepDefaultTarget(ctx, effectiveHasStdin, hasHelpOrVersion, updatedFlags.hasPatternFlag, updatedFlags.hasFiles, updatedFlags.positionalArgs);
   }
   finalizeRipgrepArgs(ctx, unbundledFlags, hasHelpOrVersion, finalPatternIdx);
+  assertNoUnsafeRipgrepExecFlags(ctx.args);
 }

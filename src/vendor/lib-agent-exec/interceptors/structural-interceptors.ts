@@ -54,11 +54,23 @@ function isAwkSedJqSafeWithoutMorePositionals(cmd: string, args: readonly string
   const flags = ddIdx === -1 ? args : args.slice(0, ddIdx);
   const isSedOrAwk = base === 'sed' || base === 'awk' || base === 'gawk';
   const toolFlags = Object.hasOwn(FLAGS_WITH_ARG_SET_BY_TOOL, base) ? FLAGS_WITH_ARG_SET_BY_TOOL[base] : undefined;
-  let hasExprOrFileFlag = false;
+  let hasHelpOrVersion = false;
   for (let i = 0; i < flags.length; i++) {
     const a = flags[i];
     if (a === undefined) continue;
     if ((base === 'jq' || base === 'yq') && JQ_TWO_ARG_FLAGS.has(a)) { i += 2; continue; }
+    if ((base === 'jq' || base === 'yq' || base === 'sed') && (a === '-h' || a === '--help' || a === '--version' || a === '-V')) {
+      hasHelpOrVersion = true;
+    } else if (
+      (base === 'awk' || base === 'gawk')
+      && (
+        a === '-V' || a === '--version' || a === '--help'
+        || a === '-Wversion' || a === '-Whelp'
+        || (a === '-W' && (flags[i + 1] === 'version' || flags[i + 1] === 'help'))
+      )
+    ) {
+      hasHelpOrVersion = true;
+    }
     const shortInfo = inspectCombinedShortFlag(base, a, toolFlags);
     if (
       (shortInfo.shortPrefix.length > 1 && (shortInfo.shortPrefix.includes('f') || (isSedOrAwk && shortInfo.shortPrefix.includes('e')))) ||
@@ -68,21 +80,13 @@ function isAwkSedJqSafeWithoutMorePositionals(cmd: string, args: readonly string
       a === '--from-file' || a.startsWith('--from-file=') ||
       a === '--source' || a.startsWith('--source=')
     ) {
-      hasExprOrFileFlag = true;
-      break;
+      if (positionalArgs.length >= 1) return true;
     }
     if (shortInfo.takesSeparateValue || (toolFlags !== undefined && toolFlags.has(a))) i++;
   }
-  if (hasExprOrFileFlag && positionalArgs.length >= 1) return true;
-  if (base === 'jq' || base === 'yq') {
-    return hasJqShortOrLongFlag(args, 'n', '--null-input') || flags.some(a => a === '--help' || a === '-h' || a === '--version' || a === '-V');
-  }
-  if (base === 'sed') {
-    return flags.includes('-h') || flags.includes('--help') || flags.includes('--version') || flags.includes('-V');
-  }
-  if (base === 'awk' || base === 'gawk') {
-    return flags.includes('-V') || flags.includes('--version') || flags.includes('-W') || flags.includes('--help') || args.some(a => a.includes('BEGIN'));
-  }
+  if (hasHelpOrVersion) return true;
+  if (base === 'jq' || base === 'yq') return hasJqShortOrLongFlag(args, 'n', '--null-input');
+  if (base === 'awk' || base === 'gawk') return args.some(a => a.includes('BEGIN'));
   return false;
 }
 
@@ -228,7 +232,7 @@ function translateNativeToolInvocation(ctx: ExecutionContext, originalCmd: strin
   }
   if (toolName === 'view_file' || toolName === 'read_file') {
     const fileArg = args.find(a => !a.startsWith('-'));
-    if (fileArg) {
+    if (fileArg !== undefined && fileArg.length > 0) {
       ctx.cmdBasename = 'cat';
       ctx.args = [isWin32 ? convertToWslPath(fileArg) : fileArg];
       if (isWin32) ctx.payload.target = 'wsl2';
@@ -399,7 +403,11 @@ function guardStdinAndRoutingTools(ctx: ExecutionContext, derived: StructuralDer
   if (!STRUCTURAL_STDIN_AND_ROUTE_CANDIDATES.has(cmd) && !STRUCTURAL_STDIN_AND_ROUTE_CANDIDATES.has(originalCmd) && !STRUCTURAL_STDIN_AND_ROUTE_CANDIDATES.has(origBaseLower)) return;
   if (isCommand && !hasStdin && STRUCTURAL_STDIN_TOOLS_SET.has(cmd) && derived.positionalArgs.length === 0) {
     const isGpg = cmd === 'gpg' || cmd === 'gpg.exe';
-    if (hasPreDoubleDashHelpOrVersion(args, cmd, isGpg ? GPG_HELP_VALUE_FLAGS : undefined)) return;
+    const base = cmd.toLowerCase().replace(/\.exe$/, '');
+    const helpValFlags = isGpg
+      ? GPG_HELP_VALUE_FLAGS
+      : (Object.hasOwn(FLAGS_WITH_ARG_SET_BY_TOOL, base) ? FLAGS_WITH_ARG_SET_BY_TOOL[base] : undefined);
+    if (hasPreDoubleDashHelpOrVersion(args, cmd, helpValFlags)) return;
     const ddIdx = isGpg ? args.indexOf('--') : -1;
     if (isGpg && (ddIdx === -1 ? args : args.slice(0, ddIdx)).some(a => GPG_NON_STDIN_FLAGS.has(a))) return;
     exitBlockedStructural(`'${cmd.replace(/\.exe$/, '')}' called without file arguments and no stdin. It will hang indefinitely.`);

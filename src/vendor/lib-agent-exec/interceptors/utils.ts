@@ -141,13 +141,13 @@ export function hasPreDoubleDashHelpOrVersion(args: readonly string[], cmdBasena
   return false;
 }
 
-const TAIL_SHORT_FOLLOW_RE = /^(?:-(?:[a-zA-Z]*|\d+[bckm]?)|\+\d+[bckm]?)[fF][a-zA-Z0-9]*$/;
+const TAIL_SHORT_FOLLOW_RE = /^(?:-(?:[a-eg-zA-EG-Z]*|\d+[bckm]?)|\+\d+[bckm]?)[fF][a-zA-Z0-9]*$/;
 const JOURNALCTL_SHORT_FOLLOW_RE = /^-[exqrkaobml]*f/;
 const JQ_SHORT_L_ANY_RE = /^-[a-zA-Z]*L/;
 const JQ_SHORT_L_EXACT_RE = /^-[a-zA-Z]*L$/;
 const JQ_SHORT_F_EXACT_RE = /^-[a-zA-Z]*f$/;
-const JQ_SHORT_F_ATTACHED_RE = /^-[a-zA-Z]*f(.+)$/;
-const JQ_SHORT_L_ATTACHED_RE = /^-[a-zA-Z]*L(.+)$/;
+const JQ_SHORT_F_ATTACHED_RE = /^-[a-eg-zA-Z]*f(.+)$/;
+const JQ_SHORT_L_ATTACHED_RE = /^-[a-zA-KM-Z]*L(.+)$/;
 const ALPHA_LEAD_RE = /^[a-zA-Z]/;
 const ALPHA_CHAR_RE = /[a-zA-Z]/;
 
@@ -405,8 +405,7 @@ const XARGS_REQ_VALUE_LONG_FLAGS = new Set([
 export function hasXargsArgFile(args: readonly string[]): boolean {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === undefined || a === '--') break;
-    if (!a.startsWith('-')) break;
+    if (a === undefined || a === '--' || a === '-' || !a.startsWith('-')) break;
     if (a === '--arg-file' || a.startsWith('--arg-file=')) return true;
     if (a.startsWith('--')) {
       if (!a.includes('=') && XARGS_REQ_VALUE_LONG_FLAGS.has(a)) i++;
@@ -417,8 +416,8 @@ export function hasXargsArgFile(args: readonly string[]): boolean {
     for (let k = 0; k < shortBody.length; k++) {
       const ch = shortBody[k];
       if (ch === 'a') return true;
-      if (ch !== undefined && 'dEIiLlnePRSs'.includes(ch)) {
-        consumesNext = k === shortBody.length - 1 && 'dEILnPRSs'.includes(ch);
+      if (ch !== undefined && 'adEIiLlnePRSs'.includes(ch)) {
+        consumesNext = k === shortBody.length - 1 && 'adEILnPRSs'.includes(ch);
         break;
       }
     }
@@ -430,7 +429,7 @@ export function hasXargsArgFile(args: readonly string[]): boolean {
 export function hasXargsHelpOrVersionFlag(args: readonly string[]): boolean {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === undefined || a === '--' || !a.startsWith('-')) break;
+    if (a === undefined || a === '--' || a === '-' || !a.startsWith('-')) break;
     if (a === '--help' || a === '--version') return true;
     if (a.startsWith('--')) {
       if (!a.includes('=') && XARGS_REQ_VALUE_LONG_FLAGS.has(a)) i++;
@@ -440,8 +439,8 @@ export function hasXargsHelpOrVersionFlag(args: readonly string[]): boolean {
     let consumesNext = false;
     for (let k = 0; k < shortBody.length; k++) {
       const ch = shortBody[k];
-      if (ch !== undefined && 'dEIiLlnePRSs'.includes(ch)) {
-        consumesNext = k === shortBody.length - 1 && 'dEILnPRSs'.includes(ch);
+      if (ch !== undefined && 'adEIiLlnePRSs'.includes(ch)) {
+        consumesNext = k === shortBody.length - 1 && 'adEILnPRSs'.includes(ch);
         break;
       }
     }

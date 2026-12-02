@@ -5,7 +5,7 @@ import path from 'node:path';
 
 const UNC_OR_DEVICE_RE = /^[/\\]{2}/;
 const DRIVE_PREFIX_RE = /^[a-zA-Z]:/;
-const DOS_DEVICE_RE = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9]|LPT[1-9])[ .]*(?:\..*)?$/i;
+const DOS_DEVICE_RE = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9]|LPT[1-9]) *(?:\.[\s\S]*)?$/i;
 
 function isDosDeviceSegmentCandidate(rawPath: string, segStart: number, segEnd: number): boolean {
   let cleanEnd = segEnd;
@@ -26,6 +26,7 @@ function isDosDeviceSegmentCandidate(rawPath: string, segStart: number, segEnd: 
  * NTFS Alternate Data Streams (`file:stream`), and DOS reserved device names (`NUL`, `CON`, `COM1`, etc.).
  */
 export function hasUnsafeWin32PathSyntax(inputPath: string): boolean {
+  if (inputPath.includes('\0')) return true;
   const rawPath = inputPath.trim();
   if (rawPath.length === 0) return false;
   if (UNC_OR_DEVICE_RE.test(rawPath)) return true;
@@ -217,6 +218,9 @@ export function hasUnsafeControlChars(
  * [INTENT]: Safely open an output redirect file (`0o600`, `O_NOFOLLOW`, regular file check, optional root containment).
  */
 export function openSafeOutputStreamFd(outPath: string, containmentRoot?: string): number {
+  if (hasUnsafeWin32PathSyntax(outPath) || (containmentRoot !== undefined && hasUnsafeWin32PathSyntax(containmentRoot))) {
+    throw new Error(`Unsafe output file path syntax: ${outPath}`);
+  }
   const resolvedOut = path.resolve(outPath);
   if (hasUnsafeWin32PathSyntax(resolvedOut)) {
     throw new Error(`Unsafe output file path syntax: ${outPath}`);

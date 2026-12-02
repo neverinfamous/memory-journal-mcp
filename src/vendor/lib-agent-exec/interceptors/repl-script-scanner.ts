@@ -343,7 +343,7 @@ function isNonShellCodeBody(payload: ExecutionContext['payload'], rawBody: strin
   return !isCachedShellCommandScript(payload, rawBody) && (isCachedJsOrTsCode(payload, rawBody, precomputedSpans) || isCachedPythonCode(payload, rawBody));
 }
 
-const INTERACTIVE_FLAG_FAST_RE = /(?:(?:^|[\s;|&(])-[a-zA-Z]*i|--interactive|--inspect|--debug[_-]port|\bpdb\b)/i;
+const INTERACTIVE_FLAG_FAST_RE = /(?:(?:^|[\s;|&(])-[a-zA-Z]*i|--interactive|--inspect|--debug[_-]port|(?:-[a-zA-Z]*m|\b)pdb\b)/i;
 const NODE_INSPECT_FAST_RE = /\binspect\b/i;
 
 function findBlockedReplName(body: string, skipBareRepl = false, skipBareScan = false): string | null {
@@ -377,7 +377,9 @@ function scanShellBody(ctx: ExecutionContext, rawBody: string, label: string, de
     fusedReplCmd = fused.replCmd;
   } else if (checkTui) { const tuiCmd = findBlockedTuiOrReplInBody(getUnwrappedDb(), 'tui'); if (tuiCmd !== null) blockInteractive(tuiCmd); }
   const replCmd = checkRepl ? (findBlockedReplName(getUnwrappedDb(), hasSingleCmdStdin, canFuseBare) ?? fusedReplCmd) : null; if (replCmd !== null) blockInteractive(replCmd);
-  const dbOrSshCmd = findInteractiveDbOrSshInBody(dbSanitized.includes('\\') ? getUnwrappedDb() : dbSanitized); if (dbOrSshCmd !== null) blockInteractive(dbOrSshCmd);
+  const dbOrSshCmd = findInteractiveDbOrSshInBody(dbSanitized)
+    ?? (dbSanitized.includes('\\') ? findInteractiveDbOrSshInBody(getUnwrappedDb()) : null);
+  if (dbOrSshCmd !== null) blockInteractive(dbOrSshCmd);
   const pmWatch = findPmWrappedWatchInBody(getUnwrappedDb()); if (pmWatch !== null) blockScriptPattern(`You passed '${pmWatch}' inside ${label}.`, 'Continuous watch commands will hang indefinitely.');
   const isWslTarget = ctx.payload.target === 'wsl2';
   const watchBody = dbSanitized !== sanitized || dbSanitized.includes('\\') ? getUnwrappedDb() : body;

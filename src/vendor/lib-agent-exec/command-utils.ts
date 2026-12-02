@@ -114,7 +114,7 @@ export function escapePwshSingleQuoted(value: string): string {
 export function buildPwshWrapper(cmd: string, args: string[]): { cmd: string; args: string[] } {
   const escapedCmd = escapePwshSingleQuoted(cmd);
   const escapedArgs = args.map(a => `'${escapePwshSingleQuoted(a)}'`).join(' ');
-  const scriptContent = `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;\n$OutputEncoding = [System.Text.Encoding]::UTF8;\n$ErrorActionPreference = 'Continue';\n$ProgressPreference = 'SilentlyContinue'; $ConfirmPreference = 'None';\n& '${escapedCmd}' ${escapedArgs}\n$__ok = $?\nif ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE } elseif (-not $__ok) { exit 1 } else { exit 0 }`;
+  const scriptContent = `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;\n$OutputEncoding = [System.Text.Encoding]::UTF8;\n$ErrorActionPreference = 'Continue';\n$ProgressPreference = 'SilentlyContinue'; $ConfirmPreference = 'None';\n& '${escapedCmd}' ${escapedArgs}\n$__ok = $?\nif ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE } elseif (-not $__ok) { exit 1 } else { exit 0 }`;
   const encoded = Buffer.from(scriptContent, 'utf16le').toString('base64');
   return {
     cmd: 'pwsh.exe',

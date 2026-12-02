@@ -16,7 +16,7 @@ const PKG_MANAGER_SET: ReadonlySet<string> = new Set([
   'bun', 'bun.exe', 'bunx', 'bunx.cmd', 'bunx.exe', 'npx', 'npx.cmd', 'npx.exe', 'pnpx', 'pnpx.cmd', 'pnpx.exe',
 ]);
 const SHELL_CMD_SET: ReadonlySet<string> = new Set([
-  'pwsh', 'powershell', 'bash', 'bash.exe', 'sh', 'sh.exe', 'zsh', 'zsh.exe', 'cmd', 'pwsh.exe', 'powershell.exe', 'cmd.exe',
+  'pwsh', 'powershell', 'bash', 'bash.exe', 'sh', 'sh.exe', 'zsh', 'zsh.exe', 'ash', 'ash.exe', 'dash', 'dash.exe', 'cmd', 'pwsh.exe', 'powershell.exe', 'cmd.exe',
 ]);
 const TEXT_DATA_FLAG_SET: ReadonlySet<string> = new Set([
   '-m', '--message', '--msg',
@@ -89,7 +89,7 @@ function isGitPatternOperand(derived: SystemCommandDerived): boolean {
   return sub === 'grep' || sub === 'log' || sub === 'diff';
 }
 
-const POSIX_SHELL_CMDS = new Set(['bash', 'bash.exe', 'sh', 'sh.exe', 'zsh', 'zsh.exe']);
+const POSIX_SHELL_CMDS = new Set(['bash', 'bash.exe', 'sh', 'sh.exe', 'zsh', 'zsh.exe', 'ash', 'ash.exe', 'dash', 'dash.exe']);
 
 export function blockUnsafePipes(derived: SystemCommandDerived): void {
   if (derived.payload.type !== 'command' || derived.payload.target === 'wsl2') return;
@@ -122,6 +122,7 @@ function argumentHasUnsafeShell(arg: string, index: number, args: string[], isSh
   if (previous !== undefined) {
     const prevLower = previous.toLowerCase();
     if (INLINE_FLAG_SET.has(prevLower)) return false;
+    if (isShell && (cmdLower === 'pwsh' || cmdLower === 'pwsh.exe' || cmdLower === 'powershell' || cmdLower === 'powershell.exe') && isPwshInlineStopFlag(prevLower)) return false;
     if ((cmdLower === 'cmd' || cmdLower === 'cmd.exe')) {
       const prevCmdSwitch = parseCmdExeSwitchArg(previous);
       if (prevCmdSwitch !== null && prevCmdSwitch.rest.length === 0) return false;
@@ -157,7 +158,7 @@ function startsWithInlineFlag(arg: string, isShell: boolean, cmdLower: string): 
   }
   const lower = arg.toLowerCase();
   if (cmdLower === 'cmd' || cmdLower === 'cmd.exe') {
-    return /^(?:\/(?:[daquse]|f:(?:on|off)|e:(?:on|off)|v:(?:on|off)|t:[0-9a-f]{2}))*\/[crk](?:[:=]?.)+/i.test(lower);
+    return /^(?:\/(?:[daquse]|f:(?:on|off)|e:(?:on|off)|v:(?:on|off)|t:[0-9a-f]{2}))*\/[crk].+/i.test(lower);
   }
   return lower.startsWith('-c') && arg.length > 2;
 }

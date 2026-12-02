@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { convertToWindowsPath, convertToWslPath } from '../command-utils.js';
 import { lookupCachedPackageScript } from '../command-env-utils.js';
+import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import { type ExecutionContext } from './types.js';
 import { scanPkgPositionals } from './utils.js';
 
@@ -24,8 +25,9 @@ function resolveTargetProjectDir(baseDir: string, nextDir: string): string {
     ? convertToWslPath(nextDir)
     : nextDir;
   if (normalizedNext === '~' || normalizedNext.startsWith('~/') || normalizedNext.startsWith('/')) return normalizedNext;
-  if (baseDir === '~' || baseDir.startsWith('~/')) return path.posix.join(baseDir, normalizedNext);
-  if (baseDir.startsWith('/')) return path.posix.resolve(baseDir, normalizedNext);
+  const posixNext = normalizedNext.replace(/\\/g, '/');
+  if (baseDir === '~' || baseDir.startsWith('~/')) return path.posix.join(baseDir, posixNext);
+  if (baseDir.startsWith('/')) return path.posix.resolve(baseDir, posixNext);
   return path.resolve(baseDir, normalizedNext);
 }
 
@@ -155,7 +157,7 @@ function applyNpmOrYarnToPnpm(
 }
 
 const MNT_DRIVE_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
-const INTERACTIVE_SHORT_I_RE = /^-[a-zA-Z]*i[a-zA-Z]*$/;
+const INTERACTIVE_SHORT_I_RE = /^-[a-hj-zA-Z]*i[a-zA-Z]*$/;
 
 function toHostFsPath(p: string): string {
   return process.platform === 'win32' && MNT_DRIVE_RE.test(p) ? convertToWindowsPath(p) : p;
@@ -166,6 +168,8 @@ const MAX_BUN_LOCK_CACHE_SIZE = 64;
 const BUN_LOCK_CACHE = new Map<string, { value: boolean; ts: number }>();
 
 function isBunLockProject(hostEffectiveDir: string): boolean {
+  if (process.platform === 'win32' && ((hostEffectiveDir.startsWith('/') && !MNT_DRIVE_RE.test(hostEffectiveDir)) || hostEffectiveDir === '~' || hostEffectiveDir.startsWith('~/'))) return false;
+  if (hasUnsafeWin32PathSyntax(hostEffectiveDir)) return false;
   const bypassCache = process.env['BENCHMARK'] !== 'true' && (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test');
   const cacheKey = process.platform === 'win32' ? hostEffectiveDir.toLowerCase() : hostEffectiveDir;
   if (!bypassCache) {

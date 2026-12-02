@@ -9,7 +9,7 @@ import {
   isWrapperConsumingShortCluster, parseEnvSplitShortFlag, parseSuCommandShortFlag,
 } from './repl-tui-constants.js';
 import { quoteArgvToken } from './repl-shell-quote-utils.js';
-import { findPosixShellCAndBody, isPwshCommandFlag } from './system-command-context.js';
+import { findPosixShellCAndBody } from './system-command-context.js';
 import { readCachedScriptFile } from './system-shell-routing.js';
 import type { ExecutionContext } from './types.js';
 
@@ -73,11 +73,21 @@ function extractContainerShellTail(containerCmd: string | null, containerCmdArgs
     return bodyIdx !== -1 && containerCmdArgs[bodyIdx] !== undefined ? { body: containerCmdArgs[bodyIdx], isPwsh: false } : null;
   }
   if (WIN_SHELL_BASE_SET.has(baseCmd)) {
-    const cIdx = containerCmdArgs.findIndex(a => (baseCmd === 'cmd' ? /^\/c(?:$|[=:])/i.test(a) : isPwshCommandFlag((a.toLowerCase().split(':')[0] ?? a.toLowerCase()))));
-    if (cIdx !== -1) {
-      const first = containerCmdArgs[cIdx] ?? '';
-      const tail = baseCmd !== 'cmd' && first.includes(':') ? [first.slice(first.indexOf(':') + 1), ...containerCmdArgs.slice(cIdx + 1)] : containerCmdArgs.slice(cIdx + 1);
-      if (tail.length > 0) return { body: unwrapBalancedOuterQuotes(tail.join(' ').trim()), isPwsh: baseCmd !== 'cmd' };
+    if (baseCmd === 'cmd') {
+      const cIdx = containerCmdArgs.findIndex(a => CMD_SLASH_C_RE.test(a));
+      if (cIdx !== -1) {
+        const m = CMD_SLASH_C_RE.exec(containerCmdArgs[cIdx] ?? '');
+        const attached = m?.[1] !== undefined && m[1].length > 0 ? [m[1]] : [];
+        const tail = [...attached, ...containerCmdArgs.slice(cIdx + 1)];
+        if (tail.length > 0) return { body: unwrapBalancedOuterQuotes(tail.join(' ').trim()), isPwsh: false };
+      }
+    } else {
+      const { cmdIdx } = findPwshCommandIndex(containerCmdArgs);
+      if (cmdIdx !== -1) {
+        const first = containerCmdArgs[cmdIdx] ?? '';
+        const tail = first.includes(':') ? [first.slice(first.indexOf(':') + 1), ...containerCmdArgs.slice(cmdIdx + 1)] : containerCmdArgs.slice(cmdIdx + 1);
+        if (tail.length > 0) return { body: unwrapBalancedOuterQuotes(tail.join(' ').trim()), isPwsh: true };
+      }
     }
   }
   return { body: joinArgvPreservingQuotes([containerCmd, ...containerCmdArgs]), isPwsh: false };
@@ -95,7 +105,7 @@ export function extractDockerContainerBody(cmdArgs: readonly string[], isKubectl
     if (expectingEntrypointVal) { expectingEntrypointVal = false; if (arg.trim().length > 0) capturedEntrypoint = arg; continue; }
     if (skipNextValue) { skipNextValue = false; continue; }
     if (!pastDoubleDash && containerCmd === null && arg === '--') { pastDoubleDash = true; continue; }
-    if (!pastDoubleDash && (arg === '-T' || arg === '--no-TTY')) continue;
+    if (!pastDoubleDash && containerName === null && (arg === '-T' || arg === '--no-TTY')) continue;
     if (!pastDoubleDash && containerName === null && arg.startsWith('-')) {
       if (arg === '--entrypoint') { expectingEntrypointVal = true; continue; }
       if (arg.startsWith('--entrypoint=')) {
@@ -306,7 +316,7 @@ export function extractDirectCommandBody(cmdBasename: string, args: readonly str
     const m = CMD_SLASH_C_RE.exec(args[idx] ?? '');
     const tail = m?.[1] ?? '';
     const parts = tail.length > 0 ? [tail, ...args.slice(idx + 1)] : args.slice(idx + 1);
-    return parts.filter(p => p.length > 0).length > 0 ? parts.join(' ').trim() : null;
+    return parts.filter(p => p.length > 0).length > 0 ? unwrapBalancedOuterQuotes(parts.join(' ').trim()) : null;
   }
   if (baseNoExt === 'ssh') { const pos = collectSshPositionals(args, 'ssh'); return pos.length >= 2 ? pos.slice(1).join(' ') : null; }
   return DOCKER_CONTAINER_CMDS.has(baseNoExt) ? (extractDockerContainerBody(args, baseNoExt === 'kubectl')?.body ?? null) : extractWrapperScriptBody(baseNoExt, args);

@@ -199,26 +199,25 @@ export function sanitizeJqInvocation(ctx: ExecutionContext, args: string[]): voi
   if (injectedDot) return;
 
   const rawPayloadCwd = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0 ? ctx.payload.cwd : undefined;
-  if (process.platform === 'win32' && rawPayloadCwd !== undefined &&
-    ((rawPayloadCwd.startsWith('/') && !JQ_MNT_WIN_RE.test(rawPayloadCwd)) || rawPayloadCwd.startsWith('~'))) {
+  const rawCtxCwd = ctx.cwd !== undefined && ctx.cwd.length > 0 ? ctx.cwd : undefined;
+  const effectiveRawCwd = rawPayloadCwd ?? rawCtxCwd;
+  if (process.platform === 'win32' && effectiveRawCwd !== undefined &&
+    ((effectiveRawCwd.startsWith('/') && !JQ_MNT_WIN_RE.test(effectiveRawCwd)) || effectiveRawCwd.startsWith('~'))) {
     return;
   }
   const finalPosIndices = posIndices ?? getPositionalArgIndices('jq', ctx.args);
   const fileIndices = hasFilterFile ? finalPosIndices : finalPosIndices.slice(1);
   if (fileIndices.length === 0) return;
-  const normPayloadCwd = rawPayloadCwd !== undefined && process.platform === 'win32' && JQ_MNT_WIN_RE.test(rawPayloadCwd)
-    ? convertToWindowsPath(rawPayloadCwd)
-    : rawPayloadCwd;
-  const hostCtxCwd = ctx.cwd !== undefined && ctx.cwd.length > 0 ? ctx.cwd : undefined;
-  const cwd = normPayloadCwd !== undefined
-    ? path.resolve(normPayloadCwd)
-    : (hostCtxCwd !== undefined ? path.resolve(hostCtxCwd) : process.cwd());
+  const resolvedBaseCwd = effectiveRawCwd !== undefined && process.platform === 'win32' && JQ_MNT_WIN_RE.test(effectiveRawCwd)
+    ? convertToWindowsPath(effectiveRawCwd)
+    : effectiveRawCwd;
+  const cwd = resolvedBaseCwd !== undefined ? path.resolve(resolvedBaseCwd) : process.cwd();
 
   for (const argIdx of fileIndices) {
     const fileArg = ctx.args[argIdx];
-    if (!fileArg || fileArg.startsWith('-')) continue;
+    if (fileArg === undefined || fileArg.length === 0 || fileArg.startsWith('-')) continue;
     const unquotedArg = fileArg.replace(/^['"]|['"]$/g, '');
-    if (!unquotedArg || unquotedArg.startsWith('-')) continue;
+    if (unquotedArg.length === 0 || unquotedArg.startsWith('-')) continue;
     if (process.platform === 'win32' && ((unquotedArg.startsWith('/') && !JQ_MNT_WIN_RE.test(unquotedArg)) || unquotedArg.startsWith('~'))) {
       continue;
     }
@@ -245,7 +244,7 @@ export function sanitizeJqInvocation(ctx: ExecutionContext, args: string[]): voi
       fs.writeFileSync(tmpSanitized, result.cleaned, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
       registerJqTempFile(tmpSanitized);
 
-      const newFileArg = isWslPath ? convertToWslPath(tmpSanitized) : tmpSanitized;
+      const newFileArg = (isWslPath || (process.platform === 'win32' && ctx.payload.target === 'wsl2')) ? convertToWslPath(tmpSanitized) : tmpSanitized;
       ctx.args[argIdx] = newFileArg;
       if (ctx.payload.type === 'command') {
         ctx.payload.args = [...ctx.args];

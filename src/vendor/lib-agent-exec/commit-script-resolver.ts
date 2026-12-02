@@ -53,6 +53,7 @@ function resolveBundledOrEnvScript(scriptName: string): string | null {
     if (
       envVal !== undefined &&
       envVal.length > 0 &&
+      !envVal.includes('\0') &&
       !hasUnsafeWin32PathSyntax(envVal) &&
       (envVal.endsWith('.ts') || envVal.endsWith('.js')) &&
       isNonSymlinkDir(path.dirname(envVal)) &&
@@ -155,7 +156,7 @@ function findAncestorAgentScript(projectDir: string, scriptName: string): string
 }
 
 export function resolveAgentScriptFallback(rawArg: string, projectDir: string): string | null {
-  if (hasUnsafeWin32PathSyntax(rawArg) || hasUnsafeWin32PathSyntax(projectDir)) return null;
+  if (rawArg.includes('\0') || projectDir.includes('\0') || hasUnsafeWin32PathSyntax(rawArg) || hasUnsafeWin32PathSyntax(projectDir)) return null;
   const matchResult = rawArg.match(AGENT_SCRIPT_REF_RE);
   if (matchResult === null) return null;
   if (fs.lstatSync(path.resolve(projectDir, rawArg), { throwIfNoEntry: false }) !== undefined) return null;
@@ -275,7 +276,7 @@ export function resolveFreshCompiledCommitBundle(
 }
 
 function packageUsesTsxCommitScript(projectDir: string): boolean {
-  if (hasUnsafeWin32PathSyntax(projectDir)) return false;
+  if (projectDir.includes('\0') || hasUnsafeWin32PathSyntax(projectDir)) return false;
   const pkgPath = path.join(projectDir, 'package.json');
   const st = fs.lstatSync(pkgPath, { throwIfNoEntry: false });
   if (st === undefined || st.isSymbolicLink() || !st.isFile() || st.size > MAX_PACKAGE_JSON_BYTES) {
@@ -448,8 +449,11 @@ function getCanonicalAgentExecPaths(): ReadonlySet<string> {
 }
 
 export function isCanonicalAgentExecPath(arg: string, cwd: string): boolean {
-  if (hasUnsafeWin32PathSyntax(arg)) return false;
+  if (arg.includes('\0') || cwd.includes('\0') || hasUnsafeWin32PathSyntax(arg) || hasUnsafeWin32PathSyntax(cwd)) {
+    return false;
+  }
   const resolved = path.resolve(cwd, arg);
+  if (hasUnsafeWin32PathSyntax(resolved)) return false;
   if (!isRegularNonSymlinkFile(resolved)) return false;
   const rp = tryRealpathNative(resolved);
   return rp !== null && getCanonicalAgentExecPaths().has(process.platform === 'win32' ? rp.toLowerCase() : rp);

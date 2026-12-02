@@ -1,9 +1,9 @@
 // @ts-nocheck
-import fs from 'node:fs';
 import path from 'node:path';
 import type { ExecPayload } from '../schema.js';
 import { convertToWindowsPath } from '../command-utils.js';
 import { isJavaScriptOrTypeScriptCode, isPowerShellCode, isPythonCode, isShellCommandScript } from '../eval-healer.js';
+import { hasUnsafeWin32PathSyntax, readSmallNoFollowFile } from '../path-safety.js';
 import { buildNonCodeSpans, isIndexInSpans } from '../quote-spans.js';
 
 const NETWORK_ALIAS_SET: ReadonlySet<string> = new Set(['curl', 'wget', 'invoke-webrequest', 'iwr']);
@@ -253,24 +253,25 @@ export function readCachedScriptFile(
   if (process.platform === 'win32' && typeof payload.cwd === 'string' && payload.cwd.startsWith('~')) return null;
   const normPayloadCwd = payload.cwd !== undefined && payload.cwd.length > 0 ? normalizeWinPathIfMnt(payload.cwd) : undefined;
   if (process.platform === 'win32' && normPayloadCwd !== undefined && normPayloadCwd.startsWith('/')) return null;
-  const rawCwd = normPayloadCwd !== undefined
-    ? normPayloadCwd
-    : (baseCwd !== undefined && baseCwd.length > 0 ? normalizeWinPathIfMnt(baseCwd) : process.cwd());
+  let rawCwd: string;
+  if (normPayloadCwd !== undefined) {
+    rawCwd = normPayloadCwd;
+  } else if (baseCwd !== undefined && baseCwd.length > 0) {
+    if (process.platform === 'win32' && baseCwd.startsWith('~')) return null;
+    const normBaseCwd = normalizeWinPathIfMnt(baseCwd);
+    if (process.platform === 'win32' && normBaseCwd.startsWith('/')) return null;
+    rawCwd = normBaseCwd;
+  } else {
+    rawCwd = process.cwd();
+  }
+  if (hasUnsafeWin32PathSyntax(normScript) || hasUnsafeWin32PathSyntax(rawCwd)) return null;
   const resolved = path.resolve(rawCwd, normScript);
+  if (hasUnsafeWin32PathSyntax(resolved)) return null;
   const cached = getCachedPayloadScriptBody(payload, resolved);
   if (cached !== undefined) return cached;
-  try {
-    const st = fs.statSync(resolved, { throwIfNoEntry: false });
-    const body = st !== undefined && st.isFile() && st.size <= 512 * 1024 ? fs.readFileSync(resolved, 'utf8') : null;
-    setCachedPayloadScriptBody(payload, resolved, body);
-    return body;
-  } catch (err: unknown) {
-    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-    if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES' && code !== 'ENAMETOOLONG' && code !== 'EINVAL') {
-      console.error(`⚠️ Shell script read warning (${resolved}): ${err instanceof Error ? err.message : String(err)}`);
-    }
-    return null;
-  }
+  const body = readSmallNoFollowFile(resolved, 512 * 1024);
+  setCachedPayloadScriptBody(payload, resolved, body);
+  return body;
 }
 
 function readShellScriptContent(payload: ExecPayload, baseCwd?: string): string {

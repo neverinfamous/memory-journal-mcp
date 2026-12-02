@@ -39,7 +39,7 @@ function resolveDirEntryMap(dir: string, getEntries: () => readonly Dirent[] | n
   return entryMap;
 }
 
-function createDirProbe(dir: string, getEntries: () => readonly Dirent[] | null, cache?: PathProbeCache, _useSharedMap = false): ChildKindProbe {
+function createDirProbe(dir: string, getEntries: () => readonly Dirent[] | null, cache?: PathProbeCache): ChildKindProbe {
   let entryMap: Map<string, Dirent> | null | undefined;
   return (name: string): 'file' | 'dir' | null => {
     if (entryMap === undefined) {
@@ -256,6 +256,9 @@ function collectTokenPermutationCandidates(
     for (const entry of fileBucket.files) {
       if (extensionAccepted(entry.name, base, baseExt)) normFallback.push(path.join(dir, entry.name));
     }
+    for (const entry of fileBucket.others) {
+      if (extensionAccepted(entry.name, base, baseExt)) normFallback.push(path.join(dir, entry.name));
+    }
   }
   return normFallback.length > 0 ? normFallback : null;
 }
@@ -372,7 +375,7 @@ export function getFileCandidates(dir: string, base: string, allowDirs = false, 
     cachedEntries = cachedReaddirSync(dir, cache);
     return cachedEntries;
   };
-  const probeChild = createDirProbe(dir, getEntries, cache, preReadEntries === undefined);
+  const probeChild = createDirProbe(dir, getEntries, cache);
   const exactKind = preReadEntries !== undefined || cache !== undefined ? probeChild(base) : statPathKind(exact, cache);
   if (exactKind === 'file' || (allowDirs && exactKind === 'dir')) return [exact];
   const baseExt = extnameLower(base);

@@ -3,11 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { convertToWindowsPath, convertToWslPath } from '../command-utils.js';
-import { isPathContained } from '../path-safety.js';
+import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import { type ExecutionContext } from './types.js';
 import { getAgentExecReadmeUrl, hasJournalctlFollowFlag } from './utils.js';
 import { sanitizeJqInvocation } from './jq-sanitizer.js';
 import { extractGitDirWorkTreeFlags } from './git-add-broad-scan.js';
+import { cleanupStaleGitIndexLock, resolveGitIndexLockPath } from './git-lock-cleanup.js';
 import {
   STALE_INDEX_LOCK_MS,
   collectGitPathspecs,
@@ -26,6 +27,7 @@ import {
 
 export {
   STALE_INDEX_LOCK_MS,
+  resolveGitIndexLockPath,
   probeGitIgnore,
   isWholesaleAgentsIgnore,
   findAlreadyStagedGitDeletions,
@@ -67,16 +69,15 @@ function resolveMutatingGitDir(next: string, currentCwd: string): string {
  * strips `-C`, paired with `findMutatingGitSubcommand` to avoid false matches like `git remote add`.
  */
 function parseGitCwd(ctx: ExecutionContext, subcmdIndex: number): string {
-  const rawPayloadCwd = ctx.payload.cwd;
-  const convertedPayloadCwd = rawPayloadCwd !== undefined && rawPayloadCwd.length > 0 && MUTATING_MNT_PREFIX_RE.test(rawPayloadCwd) && process.platform === 'win32'
-    ? convertToWindowsPath(rawPayloadCwd)
-    : rawPayloadCwd;
-  let gitCwd =
-    convertedPayloadCwd !== undefined && convertedPayloadCwd.length > 0
-      ? (isPosixOrTildePath(convertedPayloadCwd) ? convertedPayloadCwd : path.resolve(convertedPayloadCwd))
-      : ctx.cwd !== undefined && ctx.cwd.length > 0
-        ? (isPosixOrTildePath(ctx.cwd) ? ctx.cwd : path.resolve(ctx.cwd))
-        : process.cwd();
+  const rawBaseCwd = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0
+    ? ctx.payload.cwd
+    : (ctx.cwd !== undefined && ctx.cwd.length > 0 ? ctx.cwd : undefined);
+  const convertedBaseCwd = rawBaseCwd !== undefined && MUTATING_MNT_PREFIX_RE.test(rawBaseCwd) && process.platform === 'win32'
+    ? convertToWindowsPath(rawBaseCwd)
+    : rawBaseCwd;
+  let gitCwd = convertedBaseCwd !== undefined
+    ? (isPosixOrTildePath(convertedBaseCwd) ? convertedBaseCwd : path.resolve(convertedBaseCwd))
+    : process.cwd();
   for (let i = 0; i < subcmdIndex; i++) {
     const a = ctx.args[i];
     if (a === undefined) break;
@@ -151,110 +152,7 @@ const WIN_PING_T_RE = /^[-/]t$/i;
 const UNIX_PING_C_RE = /^-c\d+$/;
 const RM_FORCE_SHORT_RE = /^-([a-zA-Z]*f[a-zA-Z]*)$/;
 
-const MAX_DOT_GIT_FILE_BYTES = 4096;
-
-function isRegularNonSymlinkFile(filePath: string): boolean {
-  const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
-  return st !== undefined && !st.isSymbolicLink() && st.isFile();
-}
-
-function isValidGitDir(dirPath: string, dirConfirmed = false): boolean {
-  if (!dirConfirmed) {
-    const dirStat = fs.lstatSync(dirPath, { throwIfNoEntry: false });
-    if (dirStat === undefined || dirStat.isSymbolicLink() || !dirStat.isDirectory()) return false;
-  }
-  return isRegularNonSymlinkFile(path.join(dirPath, 'HEAD'));
-}
-
-function isPathChainNoSymlinks(leafDir: string, rootDir: string): boolean {
-  const isWin = process.platform === 'win32';
-  const normRoot = isWin ? rootDir.toLowerCase() : rootDir;
-  let cur = path.resolve(leafDir);
-  while (isPathContained(cur, rootDir)) {
-    const st = fs.lstatSync(cur, { throwIfNoEntry: false });
-    if (st === undefined || st.isSymbolicLink() || !st.isDirectory()) return false;
-    if ((isWin ? cur.toLowerCase() : cur) === normRoot) return true;
-    const parent = path.dirname(cur);
-    if (parent === cur) break;
-    cur = parent;
-  }
-  return false;
-}
-
-export function resolveGitIndexLockPath(lockRoot: string, preStat?: fs.Stats): string | null {
-  const dotGitPath = path.join(lockRoot, '.git');
-  const dotGitStat = preStat ?? fs.lstatSync(dotGitPath, { throwIfNoEntry: false });
-  if (dotGitStat === undefined || dotGitStat.isSymbolicLink()) return null;
-  if (dotGitStat.isDirectory()) {
-    return isValidGitDir(dotGitPath, true) ? path.join(dotGitPath, 'index.lock') : null;
-  }
-  if (dotGitStat.isFile() && dotGitStat.size <= MAX_DOT_GIT_FILE_BYTES) {
-    try {
-      const content = fs.readFileSync(dotGitPath, 'utf8');
-      const match = /^gitdir:[ \t]*([^\r\n]+)$/im.exec(content);
-      const rawDir = match?.[1]?.trim();
-      if (rawDir !== undefined && rawDir.length > 0) {
-        const resolvedLockRoot = path.resolve(lockRoot);
-        const resolvedGitDir = path.resolve(resolvedLockRoot, rawDir);
-        const realLockRoot = fs.realpathSync.native(resolvedLockRoot);
-        const realGitDir = fs.realpathSync.native(resolvedGitDir);
-        if (!isPathContained(realGitDir, realLockRoot) || !isPathChainNoSymlinks(resolvedGitDir, resolvedLockRoot)) {
-          return null;
-        }
-        return isValidGitDir(realGitDir) ? path.join(realGitDir, 'index.lock') : null;
-      }
-    } catch (err: unknown) {
-      const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-      if (code !== 'ENOENT' && code !== 'EISDIR') {
-        console.error(`⚠️ .git pointer read warning (${dotGitPath}): ${err instanceof Error ? err.message : String(err)}`);
-      }
-      return null;
-    }
-  }
-  return null;
-}
-
-function cleanupStaleGitIndexLock(lockRoot: string): void {
-  const dotGitPath = path.join(lockRoot, '.git');
-  const candidate = path.join(dotGitPath, 'index.lock');
-  let lockPath: string | null;
-  let lockStats: fs.Stats | undefined;
-  try {
-    lockStats = fs.lstatSync(candidate, { throwIfNoEntry: false });
-    if (lockStats === undefined) return;
-    if (lockStats.isSymbolicLink() || !lockStats.isFile()) return;
-    if (Date.now() - lockStats.mtimeMs <= STALE_INDEX_LOCK_MS) return;
-    const dotGitStat = fs.lstatSync(dotGitPath, { throwIfNoEntry: false });
-    if (dotGitStat === undefined || dotGitStat.isSymbolicLink() || !dotGitStat.isDirectory()) return;
-    if (!isValidGitDir(dotGitPath, true)) return;
-    lockPath = candidate;
-  } catch (err: unknown) {
-    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-    if (code !== 'ENOTDIR') {
-      if (code !== 'ENOENT') {
-        console.error(`⚠️ Git index.lock stat warning (${candidate}): ${err instanceof Error ? err.message : String(err)}`);
-      }
-      return;
-    }
-    const dotGitStat = fs.lstatSync(dotGitPath, { throwIfNoEntry: false });
-    if (dotGitStat === undefined || dotGitStat.isSymbolicLink() || dotGitStat.isDirectory()) return;
-    lockPath = resolveGitIndexLockPath(lockRoot, dotGitStat);
-    if (lockPath === null) return;
-    lockStats = fs.lstatSync(lockPath, { throwIfNoEntry: false });
-    if (lockStats === undefined || lockStats.isSymbolicLink() || !lockStats.isFile()) return;
-  }
-  const ageMs = Date.now() - lockStats.mtimeMs;
-  if (ageMs <= STALE_INDEX_LOCK_MS) return;
-  try {
-    fs.unlinkSync(lockPath);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected stale '.git/index.lock' (age: ${Math.round(ageMs / 1000)}s). Removing lock to prevent exit 128... (Frictionless Recovery)\x1b[0m`);
-  } catch (err: unknown) {
-    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-    if (code !== 'ENOENT') {
-      console.error(`⚠️ Stale git index.lock removal failed: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-}
+// Extracted to git-lock-cleanup.ts to enforce path-safety syscall ordering and <= 450L ceiling.
 
 const READ_ONLY_GIT_SUBCMDS: ReadonlySet<string> = new Set([
   'status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'ls-tree', 'cat-file', 'describe',
@@ -262,37 +160,52 @@ const READ_ONLY_GIT_SUBCMDS: ReadonlySet<string> = new Set([
   'name-rev', 'merge-base', 'rev-list',
 ]);
 
-function healGitMutatingCommand(ctx: ExecutionContext, matchedArgs: readonly string[]): void {
+function isSafeLocalDirectory(dir: string): boolean {
+  if (process.platform === 'win32' && hasUnsafeWin32PathSyntax(dir)) return false;
+  try {
+    return fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() === true;
+  } catch (err: unknown) {
+    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EINVAL' && code !== 'ENAMETOOLONG') {
+      console.error(`⚠️ git cwd probe warning (${dir}): ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return false;
+  }
+}
+
+function healGitMutatingCommand(ctx: ExecutionContext): void {
   const { subcmdIndex, subcmd } = findMutatingGitSubcommand(ctx.args);
   if (subcmd === undefined || READ_ONLY_GIT_SUBCMDS.has(subcmd)) return;
   const gitCwd = parseGitCwd(ctx, subcmdIndex);
   const isNonHostPosixCwd = process.platform === 'win32'
     && ((gitCwd.startsWith('/') && !MUTATING_MNT_PREFIX_RE.test(gitCwd)) || gitCwd.startsWith('~'));
-  const hasLocalGitCwd = !isNonHostPosixCwd && fs.statSync(gitCwd, { throwIfNoEntry: false })?.isDirectory() === true;
+  const isUnsafeWin32Cwd = process.platform === 'win32' && hasUnsafeWin32PathSyntax(gitCwd);
+  const hasLocalGitCwd = !isNonHostPosixCwd && !isUnsafeWin32Cwd && isSafeLocalDirectory(gitCwd);
   let preResolvedRepoRoot: string | undefined;
   if (hasLocalGitCwd) {
     const lockRoot = findGitRepoRoot(gitCwd);
     preResolvedRepoRoot = lockRoot;
     cleanupStaleGitIndexLock(lockRoot);
   }
-  if (subcmd === 'rm' && ctx.payload.target !== 'wsl2') healGitRmStagedDeletions(ctx, gitCwd, subcmdIndex);
+  const allowHostGitProbes = !isUnsafeWin32Cwd && (ctx.payload.target !== 'wsl2' || hasLocalGitCwd);
+  if (subcmd === 'rm' && ctx.payload.target !== 'wsl2' && !isUnsafeWin32Cwd) healGitRmStagedDeletions(ctx, gitCwd, subcmdIndex);
   else if (subcmd === 'add' || subcmd === 'stage') {
     const preLen = ctx.args.length;
-    const preOverrides = ctx.payload.target !== 'wsl2' || hasLocalGitCwd
+    const preOverrides = allowHostGitProbes
       ? extractGitDirWorkTreeFlags(ctx.args.slice(0, subcmdIndex), ctx.payload.env, gitCwd)
       : undefined;
     const prePathspecs = collectGitPathspecs(ctx.args.slice(subcmdIndex + 1));
     const lstatCache = new Map<string, fs.Stats | null>();
-    const rewritten = ctx.payload.target !== 'wsl2'
+    const rewritten = !isUnsafeWin32Cwd && ctx.payload.target !== 'wsl2'
       ? healGitAddStagedDeletions(ctx, gitCwd, subcmdIndex, preOverrides?.flags, prePathspecs, lstatCache)
       : false;
-    if (!rewritten && (ctx.payload.target !== 'wsl2' || hasLocalGitCwd)) {
+    if (!rewritten && allowHostGitProbes) {
       healGitAddForceFlag(ctx, gitCwd, subcmdIndex, preResolvedRepoRoot, preOverrides, ctx.args.length === preLen ? prePathspecs : undefined, lstatCache);
     } else if (!rewritten) validateNonHostWslAddPaths(gitCwd, ctx.args.slice(subcmdIndex + 1));
   }
   if (subcmd !== 'branch' || ctx.payload.target === 'wsl2' || !hasLocalGitCwd) return;
-  const ddIdx = matchedArgs.indexOf('--', subcmdIndex + 1);
-  const bFlags = ddIdx === -1 ? matchedArgs.slice(subcmdIndex + 1) : matchedArgs.slice(subcmdIndex + 1, ddIdx);
+  const ddIdx = ctx.args.indexOf('--', subcmdIndex + 1);
+  const bFlags = ddIdx === -1 ? ctx.args.slice(subcmdIndex + 1) : ctx.args.slice(subcmdIndex + 1, ddIdx);
   const isReadBranchRemote =
     (bFlags.includes('-r') || bFlags.includes('--remotes'))
     && !bFlags.some(a => a === '-d' || a === '-D' || a === '--delete' || a === '-h' || a === '--help');
@@ -308,23 +221,23 @@ function healGitMutatingCommand(ctx: ExecutionContext, matchedArgs: readonly str
   }
 }
 
-const SSH_OPT_VALUE_FLAGS = new Set(['-b', '-c', '-D', '-E', '-e', '-F', '-I', '-i', '-J', '-L', '-l', '-m', '-O', '-o', '-P', '-p', '-Q', '-R', '-S', '-W', '-w']);
+const SSH_OPT_VALUE_FLAGS = new Set(['-B', '-b', '-c', '-D', '-E', '-e', '-F', '-I', '-i', '-J', '-L', '-l', '-m', '-O', '-o', '-P', '-p', '-Q', '-R', '-S', '-W', '-w']);
 
-function inspectSshClusterOption(arg: string, next: string | undefined, optionRe: RegExp): { matched: boolean; consumesNext: boolean } {
+function inspectSshClusterOption(arg: string, next: string | undefined, optionRe: RegExp, isSftp = false, isScpOrSftp = false): { matched: boolean; consumesNext: boolean } {
   for (let j = 1; j < arg.length; j++) {
     const ch = arg[j] ?? '';
     if (ch === 'o') {
       const val = j < arg.length - 1 ? arg.slice(j + 1) : next;
       return { matched: val !== undefined && optionRe.test(val), consumesNext: j === arg.length - 1 };
     }
-    if (SSH_OPT_VALUE_FLAGS.has(`-${ch}`)) {
+    if ((SSH_OPT_VALUE_FLAGS.has(`-${ch}`) && !(isScpOrSftp && ch === 'p')) || (isSftp && ch === 's')) {
       return { matched: false, consumesNext: j === arg.length - 1 };
     }
   }
   return { matched: false, consumesNext: false };
 }
 
-function hasSshOption(args: readonly string[], optionRe: RegExp): boolean {
+function hasSshOption(args: readonly string[], optionRe: RegExp, isSftp = false, isScpOrSftp = false): boolean {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
@@ -339,12 +252,12 @@ function hasSshOption(args: readonly string[], optionRe: RegExp): boolean {
       if (optionRe.test(a.slice(2))) return true;
       continue;
     }
-    if (SSH_OPT_VALUE_FLAGS.has(a)) {
+    if ((SSH_OPT_VALUE_FLAGS.has(a) && !(isScpOrSftp && a === '-p')) || (isSftp && a === '-s')) {
       i++;
       continue;
     }
     if (!a.startsWith('--') && a.length > 2) {
-      const cluster = inspectSshClusterOption(a, args[i + 1], optionRe);
+      const cluster = inspectSshClusterOption(a, args[i + 1], optionRe, isSftp, isScpOrSftp);
       if (cluster.matched) return true;
       if (cluster.consumesNext) i++;
     }
@@ -383,12 +296,15 @@ function healRmCommand(ctx: ExecutionContext): void {
 }
 
 function healSshCommand(ctx: ExecutionContext, cmdBasename: string, args: readonly string[]): void {
+  const base = cmdBasename.toLowerCase().replace(/\.exe$/, '');
+  const isSftp = base === 'sftp';
+  const isScpOrSftp = isSftp || base === 'scp';
   let mutated = false;
-  if (!hasSshOption(args, SSH_STRICT_HOST_KEY_RE)) {
+  if (!hasSshOption(args, SSH_STRICT_HOST_KEY_RE, isSftp, isScpOrSftp)) {
     ctx.args.unshift('-o', 'StrictHostKeyChecking=accept-new');
     mutated = true;
   }
-  if (!hasSshOption(args, SSH_BATCH_MODE_YES_RE)) {
+  if (!hasSshOption(args, SSH_BATCH_MODE_YES_RE, isSftp, isScpOrSftp)) {
     ctx.args.unshift('-o', 'BatchMode=yes');
     syncGitPayloadArgs(ctx);
     console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-o BatchMode=yes' into ${cmdBasename} command to prevent password prompt hanging.... (Frictionless Recovery)`);
@@ -416,14 +332,20 @@ function healPingCommand(ctx: ExecutionContext, cmd: string, args: readonly stri
 
 function healJournalctlCommand(ctx: ExecutionContext, cmdBasename: string, args: readonly string[]): void {
   if (hasJournalctlFollowFlag(args)) return;
+  let effectiveCmd = cmdBasename;
   if (process.platform === 'win32' && ctx.payload.target !== 'wsl2') {
     ctx.payload.target = 'wsl2';
+    if (ctx.cmdBasename.toLowerCase().endsWith('.exe')) {
+      ctx.cmdBasename = ctx.cmdBasename.slice(0, -4);
+      effectiveCmd = ctx.cmdBasename;
+      if (ctx.payload.type === 'command') ctx.payload.command = ctx.cmdBasename;
+    }
     console.error(`\n   🛠️ AUTONOMOUS HEALING: 'journalctl' requires Linux systemd. Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`);
   }
   if (!args.includes('--no-pager')) {
     ctx.args.unshift('--no-pager');
     syncGitPayloadArgs(ctx);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '--no-pager' into ${cmdBasename} command to prevent pager hanging... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '--no-pager' into ${effectiveCmd} command to prevent pager hanging... (Frictionless Recovery)\x1b[0m`);
   }
 }
 
@@ -463,7 +385,7 @@ export function runMutatingInterceptors(
       return;
     case 'git':
     case 'git.exe':
-      healGitMutatingCommand(ctx, args);
+      healGitMutatingCommand(ctx);
       return;
     case 'jq':
     case 'jq.exe':
