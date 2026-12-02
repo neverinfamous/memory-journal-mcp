@@ -282,14 +282,41 @@ test.describe('Errors: Backup', () => {
         }
     })
 
-    test('cleanup_backups with keep_count: 0 → structured error or valid cleanup', async () => {
+    test('cleanup_backups with keep_count: 0, "abc", and conflicting aliases → structured VALIDATION_ERROR', async () => {
         const client = await createClient()
         try {
-            const p = await callToolAndParse(client, 'cleanup_backups', {
+            const p0 = await callToolAndParse(client, 'cleanup_backups', {
                 keep_count: 0,
             })
-            // Accept either error (keep_count must be > 0) or success
-            expect(typeof p).toBe('object')
+            expectHandlerError(p0)
+            expect(p0.code).toBe('VALIDATION_ERROR')
+
+            const pStr = await callToolAndParse(client, 'cleanup_backups', {
+                keep_count: 'abc',
+            })
+            expectHandlerError(pStr)
+            expect(pStr.code).toBe('VALIDATION_ERROR')
+
+            const pConflict = await callToolAndParse(client, 'cleanup_backups', {
+                keep: 2,
+                limit: 10,
+            })
+            expectHandlerError(pConflict)
+            expect(pConflict.code).toBe('VALIDATION_ERROR')
+        } finally {
+            await client.close()
+        }
+    })
+
+    test('restore_backup with path traversal without confirm: true → Invalid backup filename', async () => {
+        const client = await createClient()
+        try {
+            const p = await callToolAndParse(client, 'restore_backup', {
+                filename: '../escape.db',
+            })
+            expectHandlerError(p)
+            expect(p.code).toBe('VALIDATION_ERROR')
+            expect(String(p.error)).toContain('Invalid backup filename')
         } finally {
             await client.close()
         }

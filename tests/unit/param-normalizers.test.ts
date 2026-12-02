@@ -387,12 +387,26 @@ describe('src/codemode/param-normalizer.ts (applyArgInterceptions)', () => {
         // Backups
         const bk1 = applyArgInterceptions('backup_journal', [{ description: 'daily' }])
         if ('args' in bk1) expect(bk1.args[0]).toEqual({ name: 'daily' })
+        const bkConflict = applyArgInterceptions('backup_journal', [
+            { description: 'a', message: 'b' },
+        ])
+        if ('args' in bkConflict) expect(bkConflict.args[0]).toEqual({ name: 'a', message: 'b' })
         expect('error' in applyArgInterceptions('list_backups', [{ q: 'x' }])).toBe(true)
         expect('error' in applyArgInterceptions('list_backups', [{ limit: 5 }])).toBe(true)
         const bkRestore = applyArgInterceptions('restore_backup', [{ path: 'b.db' }])
         if ('args' in bkRestore) expect(bkRestore.args[0]).toEqual({ filename: 'b.db' })
+        const bkRestoreConflict = applyArgInterceptions('restore_backup', [
+            { path: 'a.db', file: 'b.db' },
+        ])
+        if ('args' in bkRestoreConflict) {
+            expect(bkRestoreConflict.args[0]).toEqual({ filename: 'a.db', file: 'b.db' })
+        }
         const bkClean = applyArgInterceptions('cleanup_backups', [{ keep: 3 }])
         if ('args' in bkClean) expect(bkClean.args[0]).toEqual({ keep_count: 3 })
+        const bkCleanConflict = applyArgInterceptions('cleanup_backups', [{ keep: 2, limit: 10 }])
+        if ('args' in bkCleanConflict) {
+            expect(bkCleanConflict.args[0]).toEqual({ keep_count: 2, limit: 10 })
+        }
     })
 
     it('handles single ID, batch, link_entries, merge_tags, audit, recent, tags, member, and alias tools', () => {

@@ -212,6 +212,25 @@ function splitOwnerRepoSlug(obj: Record<string, unknown>): void {
 }
 
 const BACKUP_NAME_ALIASES = ['description', 'message', 'text', 'path', 'q', 'keep', 'mode'] as const
+const BACKUP_RESTORE_ALIASES = ['path', 'file', 'text', 'message', 'description', 'q', 'keep', 'mode'] as const
+const BACKUP_CLEANUP_ALIASES = ['keep', 'limit', 'q', 'mode', 'text', 'message', 'description', 'path'] as const
+
+function promoteFirstBackupAlias(
+    obj: Record<string, unknown>,
+    aliases: readonly string[],
+    canonicalKey: string
+): void {
+    if (obj[canonicalKey] !== undefined) return
+    for (const k of aliases) {
+        const val = obj[k]
+        if (val !== undefined && obj[canonicalKey] === undefined) {
+            obj[canonicalKey] = val
+            Reflect.deleteProperty(obj, k)
+        } else if (val === undefined) {
+            Reflect.deleteProperty(obj, k)
+        }
+    }
+}
 
 function applyGithubInterceptions(
     methodName: string,
@@ -280,12 +299,7 @@ function applyBackupInterceptions(
     const obj = alreadyCloned ? rawObj : { ...rawObj }
 
     if (BACKUP_CREATE_METHODS.has(methodName)) {
-        if (obj['name'] === undefined) {
-            for (const k of BACKUP_NAME_ALIASES) {
-                if (obj[k] !== undefined && obj['name'] === undefined) obj['name'] = obj[k]
-                Reflect.deleteProperty(obj, k)
-            }
-        }
+        promoteFirstBackupAlias(obj, BACKUP_NAME_ALIASES, 'name')
     }
 
     if (BACKUP_LIST_METHODS.has(methodName)) {
@@ -326,21 +340,11 @@ function applyBackupInterceptions(
     }
 
     if (BACKUP_RESTORE_METHODS.has(methodName)) {
-        if (obj['filename'] === undefined) {
-            for (const k of ['path', 'file', 'text', 'message', 'description', 'q', 'keep', 'mode']) {
-                if (obj[k] !== undefined && obj['filename'] === undefined) obj['filename'] = obj[k]
-                Reflect.deleteProperty(obj, k)
-            }
-        }
+        promoteFirstBackupAlias(obj, BACKUP_RESTORE_ALIASES, 'filename')
     }
 
     if (BACKUP_CLEANUP_METHODS.has(methodName)) {
-        if (obj['keep_count'] === undefined) {
-            for (const k of ['keep', 'limit', 'q', 'mode', 'text', 'message', 'description', 'path']) {
-                if (obj[k] !== undefined && obj['keep_count'] === undefined) obj['keep_count'] = obj[k]
-                Reflect.deleteProperty(obj, k)
-            }
-        }
+        promoteFirstBackupAlias(obj, BACKUP_CLEANUP_ALIASES, 'keep_count')
     }
 
     return { obj }

@@ -290,6 +290,37 @@ describe('backup tools — branch coverage', () => {
             expect(db.exportToFile).not.toHaveBeenCalled()
             expect(db.restoreFromFile).not.toHaveBeenCalled()
         })
+
+        it('should reject traversal, encoded traversal, colons, control chars, and whitespace before confirm check', async () => {
+            const db = createMockDb()
+            const handler = getHandler(db, 'restore_backup')
+
+            for (const badName of [
+                '../escape.db',
+                '..\\escape.db',
+                '/etc/passwd',
+                '%2e%2e%2fescape.db',
+                'C:escape.db',
+                'bad\nname.db',
+            ]) {
+                const res = (await handler({ filename: badName })) as Record<string, unknown>
+                expect(res['success']).toBe(false)
+                expect(res['error']).toBe('Invalid backup filename')
+            }
+
+            const wsRes = (await handler({ filename: '   ' })) as Record<string, unknown>
+            expect(wsRes['success']).toBe(false)
+            expect(String(wsRes['error'])).toContain('filename cannot be empty')
+
+            const confirmRes = (await handler({
+                filename: 'nonexistent.db',
+                confirm: false,
+            })) as Record<string, unknown>
+            expect(confirmRes['success']).toBe(false)
+            expect(String(confirmRes['error'])).toContain('confirm: true')
+            expect(db.exportToFile).not.toHaveBeenCalled()
+            expect(db.restoreFromFile).not.toHaveBeenCalled()
+        })
     })
 
     // ========================================================================

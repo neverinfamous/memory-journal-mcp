@@ -23,20 +23,32 @@
 
 ## 1. Zod Boundary & Type Mismatch Matrix
 
-| Tool              | Domain Error Test                           | Zod Empty Param (`{}`)       | Zod Type Mismatch   |
-| ----------------- | ------------------------------------------- | ---------------------------- | ------------------- |
-| `cleanup_backups` | `keep_count: 0` (min 1 violation)           | Should succeed (default keep)| `keep_count: "abc"` |
-| `restore_backup`  | `filename: "../escape.db"` (path traversal) | ⚠️ Should return validation error | `filename: 123` |
+> [!NOTE]
+> - **Test DB, Seed & Backup Cleanup**: Pass `use_test_db: true` on EVERY live Direct MCP call (`backup_journal`, `list_backups`, `restore_backup`, `cleanup_backups`, `export_entries`) so production DBs and `data/backups` stay untouched. Before running `restore_backup` with `confirm: true` on `testDb`, take fresh `testDb` backups first so `test-ws` `S1–S17` seed entries stay intact, then remove temporary test backup files in `data/test/backups-test-test` afterward (`list_backups({ use_test_db: true }).total === 0`).
+> - **Client / `PreToolUse` Pre-Validation**: Verify raw MCP `{}` calls, JSON schema type mismatches, lock/rollback recovery, and restore sidecar cleanup via `tests/e2e/payloads-backup.spec.ts`, `tests/e2e/payloads-backup-restore.spec.ts`, `tests/e2e/errors-extended.spec.ts`, `tests/e2e/zod-sweep.spec.ts`, `tests/handlers/backup-branches.test.ts`, `tests/database/sqlite-adapter-backup.test.ts`, and `tests/unit/param-normalizers.test.ts`.
+
+| Tool              | Happy Path                                                                                             | Domain Error Test                                                                                                                                             | Zod Empty Param (`{}`)                               | Zod Type Mismatch                                                                                         |
+| ----------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `cleanup_backups` | Prune older `testDb` snapshots (`keep_count: 1` / `"3"` -> `deletedCount`, `keptCount`)                | `keep_count: 0` / `-1` / `1001` (`VALIDATION_ERROR`), conflicting aliases (`keep: 2, limit: 10`), `unknown_key_xyz: 123` (`VALIDATION_ERROR`)                 | Should succeed (default `keep_count: 5`)             | `keep_count: "abc"` / `""` / `1.5` / `true` (`VALIDATION_ERROR`)                                          |
+| `restore_backup`  | Restore `testDb` from fresh snapshot with `confirm: true` (`revertedChanges`, `previousEntryCount`)    | `filename: "../escape.db"` / `"%2e%2e%2fescape.db"` / `"C:escape.db"` / `"bad\nname.db"` / `"   "` (immediate `VALIDATION_ERROR` even without `confirm`), `confirm: false` on valid name (`VALIDATION_ERROR` requiring `confirm: true`), `nonexistent.db` + `confirm: true` (`RESOURCE_NOT_FOUND` with no orphan `pre_restore_*`), `"backup.txt"` / `"CON.db"` (`VALIDATION_ERROR`), conflicting aliases (`path: "a.db", file: "b.db"`) | `VALIDATION_ERROR` (`filename` required; `zod-sweep`) | `filename: 123` (`VALIDATION_ERROR`), `unknown_key_xyz: 123` (`VALIDATION_ERROR`)                         |
 
 ### Specific Domain Checks
 
-- **Cleanup Count Limitation**: `cleanup_backups(keep_count: 0)`. Verify structural error block due to Zod min limit (should be min 1).
+- **Cleanup Count Limitation**: `cleanup_backups(keep_count: 0)` and `keep_count: -1` / `1001` / `1.5` / `"abc"` reject with structured `VALIDATION_ERROR`, while `keep_count: "3"` coerces to `3` and `{}` defaults to `keep_count: 5`.
+- **Restore Path Safety & Confirmation Order**: Unsafe filenames (`../escape.db`, encoded `%2e%2e%2f`, `:`, control characters, whitespace-only `"   "`) reject immediately with `VALIDATION_ERROR` even when `confirm` is omitted or `false`, while valid-format filenames with `confirm: false` reject with `VALIDATION_ERROR` requiring `confirm: true`, and missing `.db` backups with `confirm: true` return `RESOURCE_NOT_FOUND` without creating orphan `pre_restore_*` snapshots.
+
+## 2. Integrity & Boundary Testing
+
+| Test                                  | Action                                                                                                                               | Verification                                                                                                                          |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Restore Round-Trip & Retention Prune  | Call `restore_backup` (`confirm: true`) on one of 2 fresh `testDb` snapshots (`backup_journal`), verify `pre_restore_*` creation, then call `cleanup_backups` (`keep_count: 1`) | `restore_backup` returns `revertedChanges`; `cleanup_backups` deletes the 2 oldest backups (`deletedCount: 2, keptCount: 1`); `S1–S17` intact. |
+| Strict Aliases & Error Bounds         | Call `restore_backup` (`path` + `file`) and `cleanup_backups` (`keep` + `limit`) with conflicting aliases and `.strict()` unknown keys | Conflicting aliases are never silently swallowed; every invalid call returns structured `{ success: false, code: "VALIDATION_ERROR" }`. |
 
 ## Success Criteria
 
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
 - Agent reports the Total Token Estimate in the final summary (using `_meta.tokenEstimate` from responses). The tokens tracked should only count the estimated tokens that actually entered the context window.
-- Agent reports the Total Token Estimate in the final summary (using `_meta.tokenEstimate` from responses).
-- Restricting malicious or absent file paths in Backup tools.
-- Filter boundaries strictly enforced without silent omissions.
+- `cleanup_backups` enforces integer bounds (`1..1000`), defaults `{}` to `keep_count: 5`, coerces valid integer strings (`"3"`), and rejects `0`, negatives, floats, `"abc"`, conflicting aliases, and unknown `.strict()` keys with structured `VALIDATION_ERROR`.
+- `restore_backup` rejects malicious, traversal, control-character, whitespace-only, non-`.db`, Windows-reserved, empty `{}`, type-mismatched (`filename: 123`), conflicting-alias, and `.strict()` unknown-key inputs with structured `VALIDATION_ERROR`, enforces `confirm: true`, and returns `RESOURCE_NOT_FOUND` for missing files without creating orphan `pre_restore_*` snapshots.
+- `test-ws` `S1–S17` seed entries remain intact and `data/test/backups-test-test` is cleaned up (`list_backups({ use_test_db: true }).total === 0`).

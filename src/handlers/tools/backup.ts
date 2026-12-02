@@ -172,7 +172,11 @@ async function notifyRestoreProgressComplete(
 }
 
 const RestoreBackupSchema = z.object({
-    filename: z.string().min(1, 'filename cannot be empty').max(255),
+    filename: z
+        .string()
+        .min(1, 'filename cannot be empty')
+        .max(255)
+        .refine((v) => v.trim().length > 0, { message: 'filename cannot be empty' }),
     confirm: z.boolean().optional(),
 }).strict()
 const BackupJournalSchemaMcp = z.object({
@@ -210,6 +214,16 @@ async function executeRestoreBackup(
     const { db, progress, config, vectorManager } = context
     const input = RestoreBackupSchema.parse(params ?? {})
 
+    if (
+        input.filename.includes('..') ||
+        input.filename.includes('/') ||
+        input.filename.includes('\\') ||
+        input.filename.includes(':') ||
+        /%(?:2f|5c|2e|00)/i.test(input.filename) ||
+        BACKUP_CONTROL_CHAR_RE.test(input.filename)
+    ) {
+        throw new ValidationError('Invalid backup filename', { filename: input.filename })
+    }
     if (!input.confirm) {
         return {
             success: false,
@@ -219,14 +233,6 @@ async function executeRestoreBackup(
             suggestion: 'Set confirm: true to proceed with restore',
             recoverable: true,
         }
-    }
-    if (
-        input.filename.includes('..') ||
-        input.filename.includes('/') ||
-        input.filename.includes('\\') ||
-        BACKUP_CONTROL_CHAR_RE.test(input.filename)
-    ) {
-        throw new ValidationError('Invalid backup filename', { filename: input.filename })
     }
 
     // Capture progress context values BEFORE any async operations
