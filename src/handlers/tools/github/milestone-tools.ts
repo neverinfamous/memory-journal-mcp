@@ -46,6 +46,7 @@ import {
 import {
     githubOwnerRepoParseFields,
     githubScopeInputFields,
+    rejectWildcardWorkspaceWrite,
     resolveOwnerRepo,
 } from './helpers.js'
 
@@ -215,6 +216,11 @@ async function executeCreateGitHubMilestone(
 ): Promise<Record<string, unknown> | ErrorResponse> {
     try {
         const input = MilestoneCreateSchema.parse(params)
+        const wildcardErr = rejectWildcardWorkspaceWrite(
+            input.workspace_id,
+            'create milestones'
+        )
+        if (wildcardErr !== undefined) return wildcardErr
         const resolved = await resolveOwnerRepo(context, input, 'should I create this milestone in')
         if ('error' in resolved) return resolved.response
 
@@ -257,6 +263,11 @@ async function executeUpdateGitHubMilestone(
 ): Promise<Record<string, unknown> | ErrorResponse> {
     try {
         const input = MilestoneUpdateSchema.parse(params)
+        const wildcardErr = rejectWildcardWorkspaceWrite(
+            input.workspace_id,
+            'update milestones'
+        )
+        if (wildcardErr !== undefined) return wildcardErr
         const resolved = await resolveOwnerRepo(context, input, 'should I update this milestone in')
         if ('error' in resolved) return resolved.response
 
@@ -310,6 +321,11 @@ async function executeDeleteGitHubMilestone(
 ): Promise<Record<string, unknown> | ErrorResponse> {
     try {
         const input = MilestoneDeleteSchema.parse(params)
+        const wildcardErr = rejectWildcardWorkspaceWrite(
+            input.workspace_id,
+            'delete milestones'
+        )
+        if (wildcardErr !== undefined) return wildcardErr
         const resolved = await resolveOwnerRepo(
             context,
             input,

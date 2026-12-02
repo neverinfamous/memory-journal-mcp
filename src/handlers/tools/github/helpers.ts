@@ -21,12 +21,13 @@ import {
     isValidGitHubRepoSlug,
     isValidGitHubSlugPart,
     parseRepoSlug,
+    rejectWildcardWorkspaceWrite,
     resolveGitHubRegistryScope,
     resolveProjectNumber,
     type RegistryScopeResolution,
 } from './repo-scope-helpers.js'
 
-export { resolveProjectNumber }
+export { rejectWildcardWorkspaceWrite, resolveProjectNumber }
 
 /**
  * [INTENT] Registry scope selectors shared by GitHub tools so `resolveOwnerRepo` can target the

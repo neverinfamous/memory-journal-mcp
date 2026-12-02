@@ -105,7 +105,6 @@ export const StrictProjectNumberSchema = z
 export const strictNonBlankString = (fieldName: string, maxLen: number): z.ZodString =>
     z
         .string()
-        .min(1, `${fieldName} cannot be empty or whitespace.`)
         .max(maxLen)
         .refine((v) => v.trim().length > 0, {
             message: `${fieldName} cannot be empty or whitespace.`,

@@ -9,6 +9,7 @@ import { fenceUntrustedInline } from '../../resources/shared.js'
 import { coerceIntString, strictNonBlankString } from '../schemas.js'
 import {
     githubOwnerRepoParseFields,
+    rejectWildcardWorkspaceWrite,
     resolveOwner,
     resolveOwnerRepo,
     resolveProjectNumber,
@@ -132,49 +133,104 @@ function formatKanbanBoardResponse(
     }
 }
 
+function kanbanMutationError(
+    error: string,
+    extra: Record<string, unknown>
+): Record<string, unknown> {
+    return {
+        success: false,
+        ...extra,
+        error,
+        code: 'GITHUB_API_ERROR',
+        category: 'github',
+        suggestion:
+            'Verify the target exists on this project board and GITHUB_TOKEN has project write permissions.',
+        recoverable: true,
+    }
+}
+
+async function resolveKanbanBoardForOwner(
+    context: ToolContext,
+    input: {
+        owner?: string | undefined
+        repo?: string | undefined
+        project_number?: number | undefined
+        workspace_id?: string | undefined
+    },
+    options?: {
+        requireUserInput?: boolean
+        notFoundHint?: boolean
+    }
+): Promise<
+    | { board: KanbanBoard; projectNum: number; github: NonNullable<ToolContext['github']> }
+    | { errorResponse: Record<string, unknown> }
+> {
+    const resolved = await resolveOwner(
+        context,
+        input.owner,
+        input.repo,
+        undefined,
+        input.project_number,
+        input.workspace_id
+    )
+    if ('error' in resolved) return { errorResponse: resolved.response }
+
+    const effectiveRepo = resolved.repo ?? input.repo
+    const projectNum = resolveProjectNumber(
+        context,
+        effectiveRepo,
+        input.project_number,
+        resolved.owner,
+        resolved.detectedOwner
+    )
+    if (projectNum === undefined) {
+        return {
+            errorResponse: options?.requireUserInput
+                ? {
+                      ...MISSING_PROJECT_NUMBER_ERROR,
+                      requiresUserInput: true,
+                      instruction:
+                          'Ask the user: "What is the GitHub Project number for this repository? (Usually found in the URL: projects/<number>)"',
+                  }
+                : MISSING_PROJECT_NUMBER_ERROR,
+        }
+    }
+
+    const board = await resolved.github.getProjectKanban(
+        resolved.owner,
+        projectNum,
+        effectiveRepo
+    )
+    if (!board) {
+        return {
+            errorResponse: options?.notFoundHint
+                ? kanbanBoardNotFoundResponse(projectNum, resolved.owner)
+                : {
+                      success: false,
+                      error: `Project #${String(projectNum)} not found`,
+                      code: 'RESOURCE_NOT_FOUND',
+                      category: 'resource',
+                      suggestion: 'Verify the project number and owner.',
+                      recoverable: true,
+                  },
+        }
+    }
+
+    return { board, projectNum, github: resolved.github }
+}
+
 export async function handleGetKanbanBoard(
     context: ToolContext,
     params: unknown
 ): Promise<unknown> {
     try {
         const input = GetKanbanBoardSchema.parse(params)
-        const resolved = await resolveOwner(
-            context,
-            input.owner,
-            input.repo,
-            undefined,
-            input.project_number,
-            input.workspace_id
-        )
-        if ('error' in resolved) return resolved.response
-
-        const effectiveRepo = resolved.repo ?? input.repo
-        const projectNum = resolveProjectNumber(
-            context,
-            effectiveRepo,
-            input.project_number,
-            resolved.owner,
-            resolved.detectedOwner
-        )
-        if (projectNum === undefined) {
-            return {
-                ...MISSING_PROJECT_NUMBER_ERROR,
-                requiresUserInput: true,
-                instruction:
-                    'Ask the user: "What is the GitHub Project number for this repository? (Usually found in the URL: projects/<number>)"',
-            }
-        }
-
-        const board = await resolved.github.getProjectKanban(
-            resolved.owner,
-            projectNum,
-            effectiveRepo
-        )
-        if (!board) {
-            return kanbanBoardNotFoundResponse(projectNum, resolved.owner)
-        }
-
-        return formatKanbanBoardResponse(board, input.summary_only, input.item_limit)
+        const scoped = await resolveKanbanBoardForOwner(context, input, {
+            requireUserInput: true,
+            notFoundHint: true,
+        })
+        if ('errorResponse' in scoped) return scoped.errorResponse
+        return formatKanbanBoardResponse(scoped.board, input.summary_only, input.item_limit)
     } catch (err) {
         return formatHandlerError(err)
     }
@@ -186,49 +242,21 @@ export async function handleMoveKanbanItem(
 ): Promise<unknown> {
     try {
         const input = MoveKanbanItemSchema.parse(params)
-        const resolved = await resolveOwner(
-            context,
-            input.owner,
-            input.repo,
-            undefined,
-            input.project_number,
-            input.workspace_id
-        )
-        if ('error' in resolved) return resolved.response
+        const wildcardErr = rejectWildcardWorkspaceWrite(input.workspace_id, 'move Kanban items')
+        if (wildcardErr !== undefined) return wildcardErr
 
-        const effectiveRepo = resolved.repo ?? input.repo
-        const projectNum = resolveProjectNumber(
-            context,
-            effectiveRepo,
-            input.project_number,
-            resolved.owner,
-            resolved.detectedOwner
-        )
-        if (projectNum === undefined) return MISSING_PROJECT_NUMBER_ERROR
+        const scoped = await resolveKanbanBoardForOwner(context, input)
+        if ('errorResponse' in scoped) return scoped.errorResponse
+        const { board, projectNum, github } = scoped
 
-        const board = await resolved.github.getProjectKanban(
-            resolved.owner,
-            projectNum,
-            effectiveRepo
-        )
-        if (!board) {
-            return {
-                success: false,
-                error: `Project #${String(projectNum)} not found`,
-                code: 'RESOURCE_NOT_FOUND',
-                category: 'resource',
-                suggestion: 'Verify the project number and owner.',
-                recoverable: true,
-            }
-        }
-
+        const trimmedTargetStatus = input.target_status.trim()
         const statusOption = board.statusOptions.find(
-            (opt) => opt.name.toLowerCase() === input.target_status.toLowerCase()
+            (opt) => opt.name.toLowerCase() === trimmedTargetStatus.toLowerCase()
         )
         if (!statusOption) {
             return {
                 success: false,
-                error: `Status "${input.target_status}" not found`,
+                error: `Status "${trimmedTargetStatus}" not found`,
                 availableStatuses: board.statusOptions.map((o) => fenceKanbanStatus(o.name)),
                 code: 'VALIDATION_ERROR',
                 category: 'validation',
@@ -237,20 +265,25 @@ export async function handleMoveKanbanItem(
             }
         }
 
-        const result = await resolved.github.moveProjectItem(
+        const result = await github.moveProjectItem(
             board.projectId,
             input.item_id,
             board.statusFieldId,
             statusOption.id
         )
         const fencedStatus = fenceKanbanStatus(statusOption.name)
+        if (!result.success) {
+            return kanbanMutationError(
+                result.error ?? `Failed to move item ${input.item_id} to "${fencedStatus}"`,
+                { itemId: input.item_id, projectNumber: projectNum }
+            )
+        }
         return {
-            success: result.success,
+            success: true,
             itemId: input.item_id,
             newStatus: fencedStatus,
             projectNumber: projectNum,
-            message: result.success ? `Moved item to "${fencedStatus}"` : undefined,
-            error: result.error,
+            message: `Moved item to "${fencedStatus}"`,
         }
     } catch (err) {
         return formatHandlerError(err)
@@ -263,6 +296,12 @@ export async function handleAddKanbanItem(
 ): Promise<unknown> {
     try {
         const input = AddKanbanItemSchema.parse(params)
+        const wildcardErr = rejectWildcardWorkspaceWrite(
+            input.workspace_id,
+            'add Kanban items'
+        )
+        if (wildcardErr !== undefined) return wildcardErr
+
         const resolved = await resolveOwnerRepo(context, input)
         if ('error' in resolved) return resolved.response
 
@@ -309,14 +348,18 @@ export async function handleAddKanbanItem(
         }
 
         const result = await resolved.github.addProjectItem(board.projectId, nodeId)
+        if (!result.success) {
+            return kanbanMutationError(
+                result.error ??
+                    `Failed to add Issue/PR #${String(input.issue_number)} to Project #${String(projectNum)}`,
+                { projectNumber: projectNum }
+            )
+        }
         return {
-            success: result.success,
+            success: true,
             itemId: result.itemId,
             projectNumber: projectNum,
-            message: result.success
-                ? `Added Issue/PR #${String(input.issue_number)} to Project #${projectNum}`
-                : undefined,
-            error: result.error,
+            message: `Added Issue/PR #${String(input.issue_number)} to Project #${projectNum}`,
         }
     } catch (err) {
         return formatHandlerError(err)
@@ -329,50 +372,26 @@ export async function handleDeleteKanbanItem(
 ): Promise<unknown> {
     try {
         const input = DeleteKanbanItemSchema.parse(params)
-        const resolved = await resolveOwner(
-            context,
-            input.owner,
-            input.repo,
-            undefined,
-            input.project_number,
-            input.workspace_id
-        )
-        if ('error' in resolved) return resolved.response
+        const wildcardErr = rejectWildcardWorkspaceWrite(input.workspace_id, 'delete Kanban items')
+        if (wildcardErr !== undefined) return wildcardErr
 
-        const effectiveRepo = resolved.repo ?? input.repo
-        const projectNum = resolveProjectNumber(
-            context,
-            effectiveRepo,
-            input.project_number,
-            resolved.owner,
-            resolved.detectedOwner
-        )
-        if (projectNum === undefined) return MISSING_PROJECT_NUMBER_ERROR
+        const scoped = await resolveKanbanBoardForOwner(context, input)
+        if ('errorResponse' in scoped) return scoped.errorResponse
+        const { board, projectNum, github } = scoped
 
-        const board = await resolved.github.getProjectKanban(
-            resolved.owner,
-            projectNum,
-            effectiveRepo
-        )
-        if (!board) {
-            return {
-                success: false,
-                error: `Project #${String(projectNum)} not found`,
-                code: 'RESOURCE_NOT_FOUND',
-                category: 'resource',
-                recoverable: true,
-            }
+        const result = await github.deleteProjectItem(board.projectId, input.item_id)
+        if (!result.success) {
+            return kanbanMutationError(
+                result.error ??
+                    `Failed to delete item ${input.item_id} from Project #${String(projectNum)}`,
+                { itemId: input.item_id, projectNumber: projectNum }
+            )
         }
-
-        const result = await resolved.github.deleteProjectItem(board.projectId, input.item_id)
         return {
-            success: result.success,
+            success: true,
             itemId: input.item_id,
             projectNumber: projectNum,
-            message: result.success
-                ? `Deleted item ${input.item_id} from Project #${projectNum}`
-                : undefined,
-            error: result.error,
+            message: `Deleted item ${input.item_id} from Project #${projectNum}`,
         }
     } catch (err) {
         return formatHandlerError(err)

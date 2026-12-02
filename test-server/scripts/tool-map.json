@@ -75,7 +75,6 @@
       "test-cm-github-part-2b.md",
       "test-cm-kanban-lifecycle.md",
       "test-github-issue-cycle.md",
-      "test-github-kanban.md",
       "test-github-milestones.md",
       "test-tool-group-github-part2.md",
       "test-usability-github-issue-cycle.md"
@@ -172,6 +171,7 @@
     ],
     "delete_kanban_item": [
       "test-cm-kanban-lifecycle.md",
+      "test-github-kanban.md",
       "test-kanban-lifecycle.md",
       "test-tool-group-github-part1.md",
       "test-usability-github-kanban-part1.md"

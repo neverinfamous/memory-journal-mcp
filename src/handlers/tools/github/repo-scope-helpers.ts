@@ -49,6 +49,20 @@ export function githubScopeValidationError(error: string): {
     }
 }
 
+export function rejectWildcardWorkspaceWrite(
+    workspaceId: string | undefined,
+    action: string
+): Record<string, unknown> | undefined {
+    if (workspaceId?.trim() !== '*') return undefined
+    return {
+        success: false,
+        error: `workspace_id '*' is a read-only wildcard and cannot be used to ${action}.`,
+        code: 'VALIDATION_ERROR',
+        category: 'validation',
+        recoverable: true,
+    }
+}
+
 export const VALID_GITHUB_SLUG_RE = /^[A-Za-z0-9_.-]{1,100}$/
 
 export function isValidGitHubSlugPart(part: string): boolean {

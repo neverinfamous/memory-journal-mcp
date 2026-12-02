@@ -1682,5 +1682,152 @@ describe('GitHub Tool Handlers', () => {
             expect(res.success).toBe(false)
             expect(res.code).toBe('VALIDATION_ERROR')
         })
+
+        it('rejects read-only wildcard workspace_id "*" on Kanban and milestone mutations even with project_number', async () => {
+            const github = createMockGitHub({
+                getProjectKanban: vi.fn().mockResolvedValue({
+                    projectId: 'PVT_1',
+                    projectTitle: 'Board',
+                    statusFieldId: 'FIELD_1',
+                    statusOptions: [{ id: 'OPT_DONE', name: 'Done' }],
+                    columns: [],
+                    totalItems: 0,
+                }),
+            })
+            const cfg = {
+                runtime: {
+                    maintenanceManager: {
+                        withActiveJob: (fn: any) => fn(),
+                        acquireMaintenanceLock: async () => {},
+                        releaseMaintenanceLock: () => {},
+                    },
+                },
+                io: { allowedRoots: [process.cwd()] },
+                projectRegistry: {
+                    testrepo: { path: '', project_number: 5 },
+                },
+            }
+
+            const readRes = (await callTool(
+                'get_kanban_board',
+                { project_number: 5, workspace_id: '*' },
+                db,
+                undefined,
+                github,
+                cfg
+            )) as { projectId?: string }
+            expect(readRes.projectId).toBe('PVT_1')
+
+            const writeCases: Array<[string, Record<string, unknown>]> = [
+                ['move_kanban_item', { project_number: 5, workspace_id: '*', item_id: 'PVTI_1', target_status: 'Done' }],
+                ['add_kanban_item', { project_number: 5, workspace_id: '*', issue_number: 1 }],
+                ['delete_kanban_item', { project_number: 5, workspace_id: '*', item_id: 'PVTI_1' }],
+                ['create_github_milestone', { project_number: 5, workspace_id: '*', title: 'v2' }],
+                ['update_github_milestone', { project_number: 5, workspace_id: '*', milestone_number: 1, state: 'closed' }],
+                ['delete_github_milestone', { project_number: 5, workspace_id: '*', milestone_number: 1, confirm: true }],
+            ]
+            for (const [toolName, args] of writeCases) {
+                const res = (await callTool(toolName, args, db, undefined, github, cfg)) as {
+                    success: boolean
+                    code?: string
+                    error?: string
+                }
+                expect(res.success, `${toolName} should fail on wildcard`).toBe(false)
+                expect(res.code, `${toolName} code`).toBe('VALIDATION_ERROR')
+                expect(res.error).toContain('read-only wildcard')
+            }
+        })
+
+        it('returns structured GITHUB_API_ERROR without newStatus on Kanban mutation failures and trims target_status', async () => {
+            const github = createMockGitHub({
+                getProjectKanban: vi.fn().mockResolvedValue({
+                    projectId: 'PVT_1',
+                    projectTitle: 'Board',
+                    statusFieldId: 'FIELD_1',
+                    statusOptions: [{ id: 'OPT_DONE', name: 'Done' }],
+                    columns: [],
+                    totalItems: 0,
+                }),
+                moveProjectItem: vi
+                    .fn()
+                    .mockResolvedValueOnce({ success: false, error: 'Node not found' })
+                    .mockResolvedValueOnce({ success: true }),
+                addProjectItem: vi.fn().mockResolvedValue({ success: false, error: 'Add failed' }),
+                deleteProjectItem: vi.fn().mockResolvedValue({ success: false, error: 'Delete failed' }),
+            })
+
+            const moveFail = (await callTool(
+                'move_kanban_item',
+                { project_number: 1, item_id: 'BAD_ID', target_status: 'Done' },
+                db,
+                undefined,
+                github
+            )) as Record<string, unknown>
+            expect(moveFail['success']).toBe(false)
+            expect(moveFail['code']).toBe('GITHUB_API_ERROR')
+            expect(moveFail['category']).toBe('github')
+            expect(moveFail['recoverable']).toBe(true)
+            expect(moveFail['newStatus']).toBeUndefined()
+
+            const moveTrimOk = (await callTool(
+                'move_kanban_item',
+                { project_number: 1, item_id: 'PVTI_1', target_status: '  done  ' },
+                db,
+                undefined,
+                github
+            )) as { success: boolean; newStatus: string }
+            expect(moveTrimOk.success).toBe(true)
+            expect(moveTrimOk.newStatus).toBe('Done')
+
+            const addFail = (await callTool(
+                'add_kanban_item',
+                { project_number: 1, issue_number: 1 },
+                db,
+                undefined,
+                github
+            )) as Record<string, unknown>
+            expect(addFail['success']).toBe(false)
+            expect(addFail['code']).toBe('GITHUB_API_ERROR')
+
+            const delFail = (await callTool(
+                'delete_kanban_item',
+                { project_number: 1, item_id: 'BAD_ID' },
+                db,
+                undefined,
+                github
+            )) as Record<string, unknown>
+            expect(delFail['success']).toBe(false)
+            expect(delFail['code']).toBe('GITHUB_API_ERROR')
+        })
+
+        it('deduplicates empty-string strictNonBlankString error messages and validates kanban bounds', async () => {
+            const github = createMockGitHub()
+            const emptyRes = (await callTool(
+                'get_kanban_board',
+                { project_number: 1, owner: '' },
+                db,
+                undefined,
+                github
+            )) as { success: boolean; code?: string; error?: string }
+            expect(emptyRes.success).toBe(false)
+            expect(emptyRes.code).toBe('VALIDATION_ERROR')
+            expect(emptyRes.error).toBe('owner: owner cannot be empty or whitespace.')
+
+            for (const args of [
+                { project_number: 0 },
+                { project_number: -1 },
+                { project_number: 'abc' },
+                { project_number: 1, item_limit: -1 },
+                { project_number: 1, item_limit: 101 },
+                { project_number: 1, unknown_key: 'abc' },
+            ]) {
+                const res = (await callTool('get_kanban_board', args, db, undefined, github)) as {
+                    success: boolean
+                    code?: string
+                }
+                expect(res.success, JSON.stringify(args)).toBe(false)
+                expect(res.code, JSON.stringify(args)).toBe('VALIDATION_ERROR')
+            }
+        })
     })
 })
