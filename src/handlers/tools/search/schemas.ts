@@ -246,9 +246,10 @@ export const SemanticSearchSchema = z.preprocess(
         .preprocess(coerceIntString, z.number().int().positive())
         .optional()
         .describe('Filter results by GitHub Actions workflow run ID'),
-    tags: z.array(z.string()).optional().describe('Filter results by tags'),
+    tags: z.array(z.string().max(100)).max(100).optional().describe('Filter results by tags'),
     exclude_tags: z
-        .array(z.string())
+        .array(z.string().max(100))
+        .max(100)
         .optional()
         .describe('Exclude entries having any of these tags'),
     entry_type: z.enum(ENTRY_TYPES).optional().describe('Filter results by entry type'),
@@ -293,9 +294,10 @@ export const SemanticSearchSchemaMcp = z.preprocess(
     issue_number: relaxedNumber().optional().describe('Filter results by GitHub issue number'),
     pr_number: relaxedNumber().optional().describe('Filter results by GitHub PR number'),
     workflow_run_id: relaxedNumber().optional().describe('Filter results by GitHub Actions workflow run ID'),
-    tags: z.array(z.string()).optional().describe('Filter results by tags'),
+    tags: z.array(z.string().max(100)).max(100).optional().describe('Filter results by tags'),
     exclude_tags: z
-        .array(z.string())
+        .array(z.string().max(100))
+        .max(100)
         .optional()
         .describe('Exclude entries having any of these tags'),
     entry_type: z.string().optional().describe('Filter results by entry type'),

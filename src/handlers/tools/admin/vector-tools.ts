@@ -37,9 +37,18 @@ export const AddToVectorIndexSchemaMcp = z.preprocess(
     preprocessVectorEntryId,
     z
         .object({
-            entry_id: relaxedNumber().optional(),
-            project_number: relaxedNumber().optional(),
-            workspace_id: z.string().optional(),
+            entry_id: relaxedNumber()
+                .optional()
+                .describe('ID of the existing journal entry to add to the vector index'),
+            project_number: relaxedNumber()
+                .optional()
+                .describe('Optional numeric project ID to scope the entry lookup'),
+            workspace_id: z
+                .string()
+                .optional()
+                .describe(
+                    'Optional workspace isolation identifier (e.g. "alpha", or "*" for any workspace). Do not use numeric project IDs or "workspace" as the key.'
+                ),
         })
         .strict()
 )
@@ -49,7 +58,7 @@ export const AddToVectorIndexSchema = z.preprocess(
     z
         .object({
             entry_id: z.preprocess(coerceIntString, z.number().int().positive()),
-            project_number: z.preprocess(coerceIntString, z.number().int().positive()).optional(),
+            project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
             workspace_id: StrictWorkspaceIdSchema.optional(),
         })
         .strict()
@@ -57,9 +66,20 @@ export const AddToVectorIndexSchema = z.preprocess(
 
 export const RebuildVectorIndexSchemaMcp = z
     .object({
-        project_number: relaxedNumber().optional(),
-        workspace_id: z.string().optional(),
-        session_id: z.string().max(255).optional(),
+        project_number: relaxedNumber()
+            .optional()
+            .describe('Optional numeric project ID to scope the vector index rebuild'),
+        workspace_id: z
+            .string()
+            .optional()
+            .describe(
+                'Optional workspace isolation identifier (e.g. "alpha", or "*" for all workspaces). Do not use numeric project IDs or "workspace" as the key.'
+            ),
+        session_id: z
+            .string()
+            .max(255)
+            .optional()
+            .describe('Optional agent session ID for diagnostic logging'),
     })
     .strict()
 
@@ -77,7 +97,7 @@ async function executeRebuildVectorIndex(
 ): Promise<Record<string, unknown> | ErrorResponse> {
     const { vectorManager } = context
     try {
-        const parsed = RebuildVectorIndexStrictSchema.parse(params)
+        const parsed = RebuildVectorIndexStrictSchema.parse(params ?? {})
         if (!vectorManager) {
             return {
                 success: false,
@@ -140,7 +160,9 @@ async function executeAddToVectorIndex(
 ): Promise<Record<string, unknown> | ErrorResponse> {
     const { db, vectorManager } = context
     try {
-        const { entry_id, project_number, workspace_id } = AddToVectorIndexSchema.parse(params)
+        const { entry_id, project_number, workspace_id } = AddToVectorIndexSchema.parse(
+            params ?? {}
+        )
         if (!vectorManager) {
             return {
                 success: false,
@@ -153,12 +175,17 @@ async function executeAddToVectorIndex(
                 recoverable: false,
             }
         }
-        const wsId = resolveWorkspaceId(workspace_id, project_number, context.config)
+        const isWildcard = workspace_id?.trim() === '*'
+        const registry = activeProjectRegistry(context.config?.projectRegistry)
+        const wsId = isWildcard
+            ? '*'
+            : resolveWorkspaceId(workspace_id, project_number, context.config)
+        const effectiveProject = alignedProjectFilter(wsId, project_number, registry)
         let entry = db.getEntryById(entry_id, wsId)
         if (!entry && workspace_id === undefined && project_number === undefined) {
             entry = db.getEntryById(entry_id, '*')
         }
-        if (!entry || (project_number !== undefined && entry.projectNumber !== project_number)) {
+        if (!entry || (effectiveProject !== undefined && entry.projectNumber !== effectiveProject)) {
             return {
                 success: false,
                 entryId: entry_id,

@@ -17,6 +17,7 @@ import {
     TagOutputSchema,
     coerceIntString,
     relaxedNumber,
+    StrictWorkspaceIdSchema,
 } from './schemas.js'
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
 
@@ -213,7 +214,7 @@ const GetStatisticsSchema = z.object({
     start_date: z.string().refine(isValidCalendarDate, DATE_FORMAT_MESSAGE).optional(),
     end_date: z.string().refine(isValidCalendarDate, DATE_FORMAT_MESSAGE).optional(),
     project_breakdown: z.boolean().optional().default(false),
-    workspace_id: z.string().max(255).optional(),
+    workspace_id: StrictWorkspaceIdSchema.optional(),
     project_number: z.unknown().optional(), // Allow injected project_number
 }).strict()
 
@@ -258,8 +259,8 @@ const GetStatisticsSchemaMcp = z.object({
         .describe(
             'Time-bucket granularity: "day", "week" (default), or "month". Anti-Hallucination Hint: entriesByType is always included automatically; do not pass "type" or "entry_type" as group_by.'
         ),
-    start_date: z.string().optional(),
-    end_date: z.string().optional(),
+    start_date: z.string().optional().describe('Filter statistics on or after this date (YYYY-MM-DD)'),
+    end_date: z.string().optional().describe('Filter statistics on or before this date (YYYY-MM-DD)'),
     project_breakdown: z.boolean().optional().default(false).describe('Set to true to return multi-project entry breakdown across all registered projects (workspace_id: "*").'),
     workspace_id: z.string().optional().describe('Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'),
     project_number: z.unknown().optional().describe('Numeric project ID (or registered project name) used to resolve the workspace and filter statistics to that project. Use project_breakdown: true for a per-project breakdown.'),
@@ -285,7 +286,7 @@ const CrossProjectInsightsInputSchema = z.object({
         .optional()
         .default(3)
         .describe('Minimum entries to include project'),
-    workspace_id: z.string().max(255).optional(),
+    workspace_id: StrictWorkspaceIdSchema.optional(),
     project_number: z.unknown().optional(), // Allow injected project_number
 }).strict()
 
@@ -333,7 +334,7 @@ function executeGetStatistics(
             project_breakdown,
             workspace_id,
             project_number,
-        } = GetStatisticsSchema.parse(omitNonStrictStatisticsKeys(params))
+        } = GetStatisticsSchema.parse(omitNonStrictStatisticsKeys(params ?? {}))
         if (start_date !== undefined && end_date !== undefined && start_date > end_date) {
             throw new ValidationError(`Invalid date range: start_date (${start_date}) is after end_date (${end_date})`, {
                 suggestion: 'Ensure start_date is before or equal to end_date',
@@ -372,7 +373,9 @@ function executeGetCrossProjectInsights(
     context: ToolContext
 ): Record<string, unknown> | ErrorResponse {
     try {
-        const input = CrossProjectInsightsInputSchema.parse(omitNonStrictCrossProjectKeys(params))
+        const input = CrossProjectInsightsInputSchema.parse(
+            omitNonStrictCrossProjectKeys(params ?? {})
+        )
         if (
             input.start_date !== undefined &&
             input.end_date !== undefined &&
