@@ -246,6 +246,8 @@ describe('search FTS, date-range, and semantic strict validation coverage', () =
 
             const wireCases: Array<[string, Record<string, unknown>]> = [
                 ['get_recent_entries', { workspace_id: 'memory-journal-mcp', cursor: 'a'.repeat(501) }],
+                ['get_recent_entries', { workspace_id: 'memory-journal-mcp', cursor: encodeCursor({ t: '2026-12-01T00:00:00.000Z', id: 1 }), offset: 1 }],
+                ['get_recent_entries', { workspace_id: 'memory-journal-mcp', cursor: '10', offset: 20 }],
                 ['get_recent_entries', { workspace_id: 'memory-journal-mcp', exclude_tags: ['a'.repeat(101)] }],
                 ['search_entries', {}],
                 ['search_entries', { query: 'arch', workspace_id: '   ' }],

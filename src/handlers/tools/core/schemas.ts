@@ -18,6 +18,7 @@ import {
     StrictTagNameSchema,
     StrictWorkspaceIdSchema,
     preprocessRelationshipItem,
+    rejectConflictingCursorOffset,
     rejectRelationshipSourceOnlyKey,
     relationshipTypeEnumError,
 } from '../schemas.js'
@@ -340,15 +341,7 @@ export const GetRecentEntriesSchema = z.preprocess(
         exclude_tags: z.array(z.string().max(100)).max(50).optional(),
     })
         .strict()
-        .superRefine((data, ctx) => {
-            if (data.cursor !== undefined && /^(?:0|[1-9]\d*)$/.test(data.cursor.trim())) {
-                ctx.addIssue({
-                    code: 'custom',
-                    message: 'Conflicting cursor and offset values specified',
-                    path: ['cursor'],
-                })
-            }
-        })
+        .superRefine(rejectConflictingCursorOffset)
 )
 
 export const GetRecentEntriesSchemaMcp = z.preprocess(

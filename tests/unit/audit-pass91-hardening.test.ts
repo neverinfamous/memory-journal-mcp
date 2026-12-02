@@ -12,6 +12,7 @@ import type { McpServer } from '@modelcontextprotocol/server'
 import type { Command } from 'commander'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
+import { encodeCursor } from '../../src/database/sqlite-adapter/entries/search/cursor.js'
 import type { IDatabaseConnection } from '../../src/database/core/interfaces.js'
 import { writeVerifiedBackupFile } from '../../src/database/sqlite-adapter/backup-helpers.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
@@ -267,6 +268,15 @@ describe('Pass 91 Audit — Pass 12 Remediations', () => {
         expect(GetRecentEntriesSchema.parse({ cursor: '10', offset: '10' })).toMatchObject({ offset: 10 })
         expect(() => GetRecentEntriesSchema.parse({ cursor: '10', offset: 20 })).toThrow()
         expect(() => TeamGetRecentSchema.parse({ cursor: '10', offset: 20 })).toThrow()
+
+        const keysetCursor = encodeCursor({ t: '2026-12-01T00:00:00.000Z', id: 1 })
+        const offsetCursor = encodeCursor({ offset: 5 })
+        expect(GetRecentEntriesSchema.parse({ cursor: keysetCursor })).toMatchObject({ cursor: keysetCursor, offset: 0 })
+        expect(GetRecentEntriesSchema.parse({ cursor: keysetCursor, offset: 0 })).toMatchObject({ cursor: keysetCursor, offset: 0 })
+        expect(() => GetRecentEntriesSchema.parse({ cursor: keysetCursor, offset: 1 })).toThrow('Conflicting cursor and offset values specified')
+        expect(() => GetRecentEntriesSchema.parse({ cursor: offsetCursor, offset: 10 })).toThrow('Conflicting cursor and offset values specified')
+        expect(() => TeamGetRecentSchema.parse({ cursor: keysetCursor, offset: 1 })).toThrow('Conflicting cursor and offset values specified')
+        expect(() => TeamGetRecentSchema.parse({ cursor: offsetCursor, offset: 10 })).toThrow('Conflicting cursor and offset values specified')
 
         const interceptedMatch = applyDomainToolInterceptions('get_recent_entries', [{ cursor: '12', offset: '12' }])
         expect('args' in interceptedMatch && (interceptedMatch.args[0] as Record<string, unknown>)['cursor']).toBeUndefined()

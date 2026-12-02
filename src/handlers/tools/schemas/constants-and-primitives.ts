@@ -53,6 +53,21 @@ export function rejectRelationshipSourceOnlyKey(item: unknown, ctx: z.Refinement
     }
 }
 
+/** Reject `cursor` + `offset` combinations when numeric cursor differs from offset or an opaque cursor accompanies a positive offset. */
+export function rejectConflictingCursorOffset(
+    data: { readonly cursor?: string | undefined; readonly offset: number },
+    ctx: z.RefinementCtx
+): void {
+    const c = data.cursor
+    if (c !== undefined && c !== '' && (/^(?:0|[1-9]\d*)$/.test(c.trim()) || data.offset > 0)) {
+        ctx.addIssue({
+            code: 'custom',
+            message: 'Conflicting cursor and offset values specified',
+            path: ['cursor'],
+        })
+    }
+}
+
 /**
  * Relaxed numeric schema for MCP SDK inputSchema registration.
  */
