@@ -29,6 +29,7 @@ import {
     coerceIntString,
     relaxedNumber,
     StrictProjectNumberSchema,
+    StrictWorkspaceIdSchema,
     ENTRY_TYPES,
     SOURCE_FORMATS,
 } from '../schemas.js'
@@ -37,7 +38,7 @@ import {
 // Schemas
 // ============================================================================
 
-const TeamExportMarkdownSchemaMcp = z.object({
+export const TeamExportMarkdownSchemaMcp = z.object({
     output_dir: z.string().optional().describe('Target directory for .md files'),
     start_date: z.string().optional().describe('Start date filter (YYYY-MM-DD)'),
     end_date: z.string().optional().describe('End date filter (YYYY-MM-DD)'),
@@ -62,15 +63,21 @@ const TeamExportMarkdownOutputSchema = z
 
 const TeamImportMarkdownSchema = z
     .object({
-        source_dir: z.string().min(1).max(500),
+        source_dir: z
+            .string()
+            .min(1)
+            .max(500)
+            .refine((v) => v.trim().length > 0, {
+                message: 'source_dir cannot be empty or whitespace.',
+            }),
         dry_run: z.boolean().optional().default(false),
         project_number: StrictProjectNumberSchema.optional(),
         limit: z.preprocess(coerceIntString, z.number().int().min(1).max(500)).optional().default(100),
-        workspace_id: z.string().max(255).optional(),
+        workspace_id: StrictWorkspaceIdSchema.optional(),
     })
     .strict()
 
-const TeamImportMarkdownSchemaMcp = z.object({
+export const TeamImportMarkdownSchemaMcp = z.object({
     source_dir: z.string().optional().describe('Directory containing .md files to import'),
     dry_run: z
         .boolean()
@@ -104,17 +111,23 @@ const TeamImportMarkdownOutputSchema = z
 
 const TeamImportExternalSchema = z
     .object({
-        source_dir: z.string().min(1).max(500),
+        source_dir: z
+            .string()
+            .min(1)
+            .max(500)
+            .refine((v) => v.trim().length > 0, {
+                message: 'source_dir cannot be empty or whitespace.',
+            }),
         source_format: z.enum(SOURCE_FORMATS),
         dry_run: z.boolean().optional().default(false),
         project_number: StrictProjectNumberSchema.optional(),
         limit: z.preprocess(coerceIntString, z.number().int().min(1).max(500)).optional().default(100),
         default_entry_type: z.enum(ENTRY_TYPES).optional(),
-        workspace_id: z.string().max(255).optional(),
+        workspace_id: StrictWorkspaceIdSchema.optional(),
     })
     .strict()
 
-const TeamImportExternalSchemaMcp = z.object({
+export const TeamImportExternalSchemaMcp = z.object({
     source_dir: z.string().optional().describe('Directory containing files to import'),
     source_format: z.string().optional().describe('Source format (notion, obsidian, logseq)'),
     dry_run: z
@@ -147,7 +160,7 @@ async function executeTeamImportMarkdown(
     context: ToolContext,
     params: unknown
 ): Promise<unknown> {
-    const input = TeamImportMarkdownSchema.parse(params)
+    const input = TeamImportMarkdownSchema.parse(params ?? {})
     const { wsId, projectNumber, lockedWsId } = resolveTeamImportScope(
         input.source_dir,
         input.workspace_id,
@@ -207,7 +220,7 @@ async function executeTeamImportExternal(
     context: ToolContext,
     params: unknown
 ): Promise<unknown> {
-    const input = TeamImportExternalSchema.parse(params)
+    const input = TeamImportExternalSchema.parse(params ?? {})
     const { wsId, projectNumber, lockedWsId } = resolveTeamImportScope(
         input.source_dir,
         input.workspace_id,
@@ -300,7 +313,7 @@ export function getTeamIoTools(context: ToolContext): ToolDefinition[] {
             handler: async (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_IO_NOT_CONFIGURED }
-                    const input = TeamExportMarkdownSchema.parse(params)
+                    const input = TeamExportMarkdownSchema.parse(params ?? {})
                     return await executeTeamExportMarkdown(context, teamDb, input)
                 } catch (err) {
                     return formatHandlerError(err)

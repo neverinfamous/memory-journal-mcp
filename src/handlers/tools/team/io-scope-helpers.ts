@@ -9,6 +9,7 @@ import * as path from 'node:path'
 import { z } from 'zod'
 import type { EntryType, JournalEntry, ToolContext } from '../../../types/index.js'
 import { AggregateMcpError, ValidationError } from '../../../types/errors.js'
+import { sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import { getAuthContext } from '../../../auth/auth-context.js'
 import { resolveAuthenticatedAuthor } from '../../../utils/security-utils.js'
 import { sendProgress } from '../../../utils/progress-utils.js'
@@ -33,18 +34,25 @@ import {
     DATE_MIN_SENTINEL,
     isValidCalendarDate,
     StrictProjectNumberSchema,
+    StrictWorkspaceIdSchema,
 } from '../schemas.js'
 import { batchFetchAuthors, resolveTeamProjectNumber } from './helpers.js'
 
 export const TeamExportMarkdownSchema = z
     .object({
-        output_dir: z.string().min(1).max(500),
+        output_dir: z
+            .string()
+            .min(1)
+            .max(500)
+            .refine((v) => v.trim().length > 0, {
+                message: 'output_dir cannot be empty or whitespace.',
+            }),
         start_date: z.string().refine(isValidCalendarDate, DATE_FORMAT_MESSAGE).optional(),
         end_date: z.string().refine(isValidCalendarDate, DATE_FORMAT_MESSAGE).optional(),
         tags: z.array(z.string().max(100)).max(100).optional(),
         project_number: StrictProjectNumberSchema.optional(),
         limit: z.preprocess(coerceIntString, z.number().int().min(1).max(500)).optional().default(100),
-        workspace_id: z.string().max(255).optional(),
+        workspace_id: StrictWorkspaceIdSchema.optional(),
     })
     .strict()
 
@@ -254,7 +262,7 @@ async function readAndConvertSingleExternalFile(
         return {
             status: 'error',
             file: filename,
-            error: err instanceof Error ? err.message : String(err),
+            error: sanitizeErrorMessageForResponse(err instanceof Error ? err.message : String(err)),
         }
     } finally {
         if (handle) await Promise.resolve(handle.close()).catch(() => undefined)

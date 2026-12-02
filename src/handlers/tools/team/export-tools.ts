@@ -142,7 +142,7 @@ async function executeTeamExportEntries(
     teamDb: TeamDbInstance,
     params: unknown
 ): Promise<Record<string, unknown>> {
-    const input = TeamExportEntriesSchema.parse(params)
+    const input = TeamExportEntriesSchema.parse(params ?? {})
     const { format, start_date, end_date, project_number, workspace_id } = input
     const { progress } = context
 
