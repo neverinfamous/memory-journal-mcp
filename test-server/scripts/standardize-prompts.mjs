@@ -289,6 +289,7 @@ for (const file of standardFiles) {
     'test-kanban-lifecycle.md',
     'test-payload-optimization-kanban.md',
     'test-seed.md',
+    'test-tool-group-github-part1.md',
   ]);
   if (!PROJECT_5_KEEP_STANDARD.has(file)) {
     fixedContent = fixedContent.replace(/project #5/gi, 'workspace test-ws');
@@ -1961,6 +1962,52 @@ for (const file of standardFiles) {
       /(?:## Phase 14: Git Integration \(6 tools\)|## 1\. Zod Boundary & Type Mismatch Matrix)[\s\S]*$/,
       gitPart2Body
     );
+  }
+  if (file === 'test-tool-group-github-part1.md') {
+    const githubPart1Body = [
+      '## 1. Zod Boundary & Type Mismatch Matrix',
+      '',
+      '> [!NOTE]',
+      '> - **Test DB, Scope & Disposable Cleanup**: Pass `use_test_db: true` on EVERY live Direct MCP call (`get_github_issues`, `get_github_prs`, `get_github_issue`, `get_github_pr`, `get_github_context`, `get_kanban_board`, `move_kanban_item`, `add_kanban_item`, `delete_kanban_item`, `create_github_issue_with_entry`) so `mj-production.db` and `memory-journal-team.db` remain untouched. Pass `workspace_id: "memory-journal-mcp"` and `project_number: 5` for happy paths when running outside repo CWD under multi-workspace `projectRegistry`. For mutation checks, create a disposable `[TEST]` issue (`create_github_issue_with_entry`), exercise `move_kanban_item` / `delete_kanban_item` / `add_kanban_item`, then remove any temporary Project #5 item (`delete_kanban_item`) and delete the disposable issue (`gh issue delete <N> --yes`) so Project #5 returns to baseline (`totalItems: 10`, zero open issues).',
+      '> - **Client / `PreToolUse` Pre-Validation**: Client JSON Schema validation blocks non-matching JSON schema types (`include_comments: "true"`, `summary_only: "true"`, `item_id: 123`, `target_status: 123`, `title: 123`, `workspace_id: 123`) before transport. Verify raw MCP `{}` and non-string type mismatches via `tests/e2e/zod-sweep.spec.ts`, `tests/e2e/stdio-transport.spec.ts`, `tests/e2e/payloads-github.spec.ts`, `tests/e2e/payloads-github-degradation.spec.ts`, `tests/handlers/github-tool-handlers.test.ts`, and `tests/handlers/tool-output-schemas.test.ts`.',
+      '',
+      '| Tool | Happy Path | Domain Error Test | Zod Empty Param (`{}`) | Zod Type Mismatch |',
+      '| ---- | ---------- | ----------------- | ---------------------- | ----------------- |',
+      '| `get_github_issues` | `workspace_id: "memory-journal-mcp", state: "open" / "closed", limit: 5` (also `repo: "neverinfamous/memory-journal-mcp"` / `project_number: 5`) | Nonexistent repo (`RESOURCE_NOT_FOUND`), `limit: 0` / `501`, `state: "invalid"`, `q: "bug"`, blank `workspace_id` / `owner` / `repo`, `workspace_id: "*"` alone / `"default"`, `repo: "../../etc"` (`VALIDATION_ERROR`) | Succeeds in repo CWD (`limit: 20`, `state: "open"`); returns `CONFIGURATION_ERROR` (`requiresUserInput: true`) under multi-workspace `projectRegistry` outside repo CWD | `limit: "abc"`, `project_number: "abc"`, `unknown_key_xyz: 123` (`VALIDATION_ERROR`); `workspace_id: 123` (`stdio-transport`) |',
+      '| `get_github_prs` | `workspace_id: "memory-journal-mcp", state: "all" / "closed", limit: 5` (also `repo: "neverinfamous/memory-journal-mcp"`) | Nonexistent repo (`RESOURCE_NOT_FOUND`), `limit: 0` / `501`, `state: "invalid"`, `q: "fix"`, blank `owner` / `repo` / `workspace_id`, `workspace_id: "*"` alone / `"default"` (`VALIDATION_ERROR`) | Succeeds in repo CWD (`limit: 20`, `state: "open"`); returns `CONFIGURATION_ERROR` (`requiresUserInput: true`) under multi-workspace `projectRegistry` outside repo CWD | `limit: "abc"`, `project_number: "abc"`, `unknown_key_xyz: 123` (`VALIDATION_ERROR`); `workspace_id: 123` (`stdio-transport`) |',
+      '| `get_github_issue` | `issue_number: 622, include_comments: true, truncate_body: 50, workspace_id: "memory-journal-mcp"` (plus `issue_id` alias and string `"622"`) | `issue_number: 999999` (`RESOURCE_NOT_FOUND`), `issue_number: 0` / `-1`, `truncate_body: -1` / `100001`, conflicting `issue_number` + `issue_id`, blank `workspace_id` (`VALIDATION_ERROR`) | `VALIDATION_ERROR` (`issue_number` required; `zod-sweep` / `get_github_issue({ use_test_db: true })`) | `issue_number: "abc"` / `1.5`, `truncate_body: "abc"`, `include_comments: "true"`, `unknown_key_xyz: 123` (`VALIDATION_ERROR`) |',
+      '| `get_github_pr` | `pr_number: 663, truncate_body: 50, workspace_id: "memory-journal-mcp"` (plus `pr_id` alias) | `pr_number: 999999` (`RESOURCE_NOT_FOUND`), `pr_number: 0` / `-1`, `truncate_body: -1` / `100001`, conflicting `pr_number` + `pr_id`, blank `workspace_id` (`VALIDATION_ERROR`) | `VALIDATION_ERROR` (`pr_number` required; `zod-sweep` / `get_github_pr({ use_test_db: true })`) | `pr_number: "abc"` / `1.5`, `truncate_body: "abc"`, `unknown_key_xyz: 123` (`VALIDATION_ERROR`) |',
+      '| `get_github_context` | `workspace_id: "memory-journal-mcp", project_number: 5` (also `repo: "neverinfamous/memory-journal-mcp"`) | `owner` only (`CONFIGURATION_ERROR`), `path: "src"`, blank `repo` / `workspace_id`, `workspace_id: "*"` alone, unregistered `workspace_id` (`VALIDATION_ERROR`); nonexistent repo degrades (`degraded`, `warning`) | Should succeed (returns repo context in git CWD; degrades gracefully to `{ repoName: null, issueCount: 0, ... }` outside git repo) | `project_number: "abc"`, `unknown_key_xyz: 123` (`VALIDATION_ERROR`); `workspace_id: 123` (`stdio-transport`) |',
+      '| `get_kanban_board` | `project_number: 5, workspace_id: "memory-journal-mcp"` (`summary_only: true`, `item_limit: 0` / `2`, and `project_number: 5, workspace_id: "*"` read) | `project_number: 99999` without `owner` (`VALIDATION_ERROR`); `project_number: 99999, owner: "neverinfamous"` (`RESOURCE_NOT_FOUND`); mismatched `workspace_id`/`project_number`, `item_limit: -1` / `101`, `workspace_id: "*"` alone (`VALIDATION_ERROR`) | Returns `CONFIGURATION_ERROR` (`requiresUserInput: true`) under multi-workspace `projectRegistry` outside repo CWD | `project_number: "abc"`, `item_limit: "abc"` / `1.5`, `summary_only: "true"`, `unknown_key_xyz: 123` (`VALIDATION_ERROR`) |',
+      '| `move_kanban_item` | `project_number: 5, item_id: <temp_id>, target_status: "In Progress", workspace_id: "memory-journal-mcp"` | `target_status: "Nonexistent"` (`VALIDATION_ERROR` with `availableStatuses`), `item_id: "nonexistent-item-999"` (`GITHUB_API_ERROR`), blank `item_id` / `target_status`, `workspace_id: "*"` (`VALIDATION_ERROR`) | `VALIDATION_ERROR` (`item_id` and `target_status` required; `zod-sweep`) | `project_number: "abc"`, `item_id: 123`, `target_status: 123`, `unknown_key_xyz: 123` (`VALIDATION_ERROR`) |',
+      '| `add_kanban_item` | `issue_number: <temp>, project_number: 5, workspace_id: "memory-journal-mcp"` (idempotent on re-call) | `issue_number: 999999` (`RESOURCE_NOT_FOUND`), `issue_number: 0` / `-1`, conflicting `issue_number` + `issue_id`, `workspace_id: "*"` (`VALIDATION_ERROR`) | `VALIDATION_ERROR` (`issue_number` required; `zod-sweep`) | `issue_number: "abc"`, `project_number: "abc"`, `unknown_key_xyz: 123` (`VALIDATION_ERROR`) |',
+      '| `delete_kanban_item` | `project_number: 5, item_id: <temp_id>, workspace_id: "memory-journal-mcp"` (untethers item; underlying issue stays `OPEN`) | `item_id: "nonexistent-item-999"` (`GITHUB_API_ERROR`, `category: "github"`), blank `item_id`, `workspace_id: "*"` (`VALIDATION_ERROR`) | `VALIDATION_ERROR` (`item_id` required; `zod-sweep`) | `project_number: "abc"`, `item_id: 123`, `unknown_key_xyz: 123` (`VALIDATION_ERROR`) |',
+      '| `create_github_issue_with_entry` | `title: "[TEST] ...", project_number: 5, initial_status: "Ready", workspace_id: "memory-journal-mcp"` (also `journal_content` alias) | Blank `title` / `initial_status`, `labels: [""]`, `assignees: ["   "]`, `tags: ["   "]`, `milestone_number: 0`, conflicting `entry_content` + `journal_content`, `workspace_id: "*"`, mismatched scope (`VALIDATION_ERROR`) | `VALIDATION_ERROR` (`title` required; `zod-sweep`) | `title: 123`, `milestone_number: "abc"`, `project_number: "abc"`, `unknown_key_xyz: 123` (`VALIDATION_ERROR`) |',
+      '',
+      '### Specific Domain Checks',
+      '',
+      '- **OutputSchema Compliance (`move_kanban_item`)**: For `move_kanban_item(target_status: "Nonexistent")`, the error response returns `availableStatuses` (`VALIDATION_ERROR`) without triggering a `-32602` OutputSchema validation error (`MoveKanbanItemOutputSchema` and `tests/handlers/tool-output-schemas.test.ts`).',
+      '- **`get_kanban_board(99999)` & `delete_kanban_item` Error Contracts**: Under active `projectRegistry`, `get_kanban_board({ project_number: 99999 })` without `owner` fails closed with `VALIDATION_ERROR` (`project_number 99999 is not registered in projectRegistry...`), while explicit `owner: "neverinfamous"` returns `RESOURCE_NOT_FOUND`; `delete_kanban_item` with an invalid GraphQL node ID returns `GITHUB_API_ERROR` (`category: "github"`).',
+      '- **Alias & Scope Interceptions**: `issue_id` (`get_github_issue`, `add_kanban_item`), `pr_id` (`get_github_pr`), and `journal_content` (`create_github_issue_with_entry`) promote cleanly when canonical keys are absent, reject conflicts with `VALIDATION_ERROR`, and `get_github_issues`/`get_github_prs` reject `q`/`query`/`search` while `get_github_context` rejects `path`.',
+      '',
+      '## 2. Integrity & Boundary Testing',
+      '',
+      '| Test | Action | Verification |',
+      '| ---- | ------ | ------------ |',
+      '| Issue & Kanban Lifecycle | Call `create_github_issue_with_entry` (`title: "[TEST] ..."`, `project_number: 5`, `initial_status: "Ready"`, `use_test_db: true`), `get_kanban_board`, `move_kanban_item` (`"Nonexistent"` then `"In Progress"`), `delete_kanban_item`, `get_github_issue` (`OPEN`), `add_kanban_item` (twice for idempotency), then clean up (`delete_kanban_item` + `gh issue delete <N> --yes`) | Lifecycle succeeds end-to-end, `availableStatuses` passes OutputSchema validation, underlying issue survives `delete_kanban_item`, and cleanup restores Project #5 baseline (`totalItems: 10`, zero open issues). |',
+      '| Scope, Wildcards & Blanks | Call `get_github_issues`, `get_github_prs`, `get_github_context`, `get_kanban_board`, and write tools with omitted repo (`CONFIGURATION_ERROR` / graceful degradation on `get_github_context`), blank `owner`/`repo`/`workspace_id`, `"default"`, `repo: "../../etc"`, unregistered/mismatched scope, and `workspace_id: "*"` (alone on reads, any on writes) | Every invalid or unauthorized scope fails closed (`VALIDATION_ERROR` / `CONFIGURATION_ERROR`) without silently mutating production or fallback targets. |',
+      '| Bounds, Conflicts & Strict Keys | Call `get_github_issues`, `get_github_prs`, `get_github_issue`, `get_github_pr`, `get_github_context`, `get_kanban_board`, `move_kanban_item`, `add_kanban_item`, `delete_kanban_item`, and `create_github_issue_with_entry` with out-of-range numbers, invalid enums/strings, alias conflicts (`issue_number`+`issue_id`, `pr_number`+`pr_id`, `entry_content`+`journal_content`, `use_test_db`+`useTestDb`), and `unknown_key_xyz: 123` | Every invalid call returns structured `{ success: false }` (`VALIDATION_ERROR`) with zero raw `-32602` leakage. |',
+      '',
+      '## Success Criteria',
+      '',
+      '> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.',
+      '',
+      '- GitHub proxying safely catches 404s and 401s from the Octokit API.',
+      '- OutputSchemas are not broken by enriched error states (`availableStatuses` on `move_kanban_item`).',
+      '- All 10 GitHub part1 tools pass happy-path, alias, scope/wildcard, numeric/string bound, and `.strict()` unknown-key checks with `use_test_db: true` and zero raw `-32602` leakage.',
+      '- Disposable `[TEST]` issues and Kanban items are cleaned up afterward, restoring Project #5 baseline (`totalItems: 10`, zero open issues).',
+    ].join('\n');
+    fixedContent = fixedContent.replace(/## 1\. Zod Boundary & Type Mismatch Matrix[\s\S]*$/, githubPart1Body);
   }
 
   // Inject boilerplate from prompt-template.md
