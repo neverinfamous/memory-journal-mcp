@@ -193,6 +193,28 @@ describe('Help Resource Handlers', () => {
         expect(result.data.helpContent).toContain('get_kanban_board')
     })
 
+    it('should return text/markdown mimeType for static help topics (gotchas, templates)', async () => {
+        const defs = getHelpResourceDefinitions()
+        const groupHelp = defs.find((d) => d.uri === 'memory://help/{group}')
+        expect(groupHelp).toBeDefined()
+
+        for (const topic of ['gotchas', 'templates']) {
+            const result = (await groupHelp!.handler(`memory://help/${topic}`, getContext())) as {
+                data: unknown
+                mimeType?: string
+            }
+            expect(typeof result.data).toBe('string')
+            expect(result.mimeType).toBe('text/markdown')
+        }
+
+        const core = (await groupHelp!.handler('memory://help/core', getContext())) as {
+            data: unknown
+            mimeType?: string
+        }
+        expect(core.mimeType).toBeUndefined()
+        expect(typeof core.data).toBe('object')
+    })
+
     describe('Schema parsing edge cases', () => {
         it('should handle invalid inputSchema in extractParameters', () => {
             expect(extractParameters(null)).toEqual([])

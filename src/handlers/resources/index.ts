@@ -10,6 +10,7 @@ import type { ToolFilterConfig } from '../../filtering/tool-filter.js'
 import type { GitHubIntegration } from '../../github/github-integration/index.js'
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
+import { isRecord } from '../../utils/type-guards.js'
 import { enforceAccessBoundary } from '../../auth/validation.js'
 
 // Re-export shared types
@@ -101,16 +102,11 @@ export function getResources(): object[] {
  * Check if a result is a ResourceResult with annotations
  */
 function isResourceResult(result: unknown): result is ResourceResult {
-    return (
-        result !== null &&
-        typeof result === 'object' &&
-        'data' in result &&
-        (result as Record<string, unknown>)['data'] !== undefined
-    )
+    return isRecord(result) && result['data'] !== undefined
 }
 
 /**
- * Read a resource by URI - returns data and optional annotations
+ * Read a resource by URI - returns data and optional annotations/mimeType
  */
 export async function readResource(
     uri: string,
@@ -121,7 +117,11 @@ export async function readResource(
     teamDb?: IDatabaseAdapter,
     briefingConfig?: BriefingConfig,
     runtime?: ServerRuntime
-): Promise<{ data: unknown; annotations?: { lastModified?: string | undefined } | undefined }> {
+): Promise<{
+    data: unknown
+    mimeType?: string | undefined
+    annotations?: { lastModified?: string | undefined } | undefined
+}> {
     if (Buffer.byteLength(uri, 'utf8') > 8192) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
@@ -152,7 +152,11 @@ export async function readResource(
         // Pass full URI (with query params) to handler so it can parse them
         const result = await Promise.resolve(exactMatch.handler(uri, context))
         if (isResourceResult(result)) {
-            return { data: result.data, annotations: result.annotations }
+            return {
+                data: result.data,
+                ...(result.mimeType !== undefined ? { mimeType: result.mimeType } : {}),
+                annotations: result.annotations,
+            }
         }
         return { data: result }
     }
@@ -170,7 +174,11 @@ export async function readResource(
 
         const result = await Promise.resolve(templateMatch.handler(uri, context))
         if (isResourceResult(result)) {
-            return { data: result.data, annotations: result.annotations }
+            return {
+                data: result.data,
+                ...(result.mimeType !== undefined ? { mimeType: result.mimeType } : {}),
+                annotations: result.annotations,
+            }
         }
         return { data: result }
     }

@@ -71,6 +71,17 @@ function isRepoLevelGitFailure(err: unknown): boolean {
     return /not a git repository/i.test(stderr) || /not a git repository/i.test(msg)
 }
 
+function dedupeCommitsByHash(commits: readonly RawGitCommit[]): RawGitCommit[] {
+    const seen = new Set<string>()
+    const unique: RawGitCommit[] = []
+    for (const commit of commits) {
+        if (seen.has(commit.hash)) continue
+        seen.add(commit.hash)
+        unique.push(commit)
+    }
+    return unique
+}
+
 async function fetchCommitsBatched(
     validHashes: string[],
     git: ReturnType<typeof simpleGit>
@@ -78,7 +89,7 @@ async function fetchCommitsBatched(
     if (validHashes.length === 0) return []
     try {
         const log = await git.log(['--no-walk=unsorted', ...validHashes, '--'])
-        if (log.all.length > 0) return [...log.all]
+        if (log.all.length > 0) return dedupeCommitsByHash(log.all)
     } catch (err) {
         if (validHashes.length <= 1 || isRepoLevelGitFailure(err)) {
             logger.warning('Skipping commit enrichment after batched git failure', {
@@ -117,7 +128,7 @@ async function fetchCommitsBatched(
             }),
         Promise.resolve()
     )
-    return fetched
+    return dedupeCommitsByHash(fetched)
 }
 
 export async function enrichCommits(
@@ -132,7 +143,15 @@ export async function enrichCommits(
     const git = simpleGit(gitOptions)
     const enriched: EnrichedCommit[] = []
 
-    const validHashes = commitHashes.filter((hash) => /^[0-9a-fA-F]{7,40}$/.test(hash))
+    const seenInputHashes = new Set<string>()
+    const validHashes: string[] = []
+    for (const hash of commitHashes) {
+        if (!/^[0-9a-fA-F]{7,40}$/.test(hash)) continue
+        const lower = hash.toLowerCase()
+        if (seenInputHashes.has(lower)) continue
+        seenInputHashes.add(lower)
+        validHashes.push(hash)
+    }
     const cachedRepoInfo = github?.getCachedRepoInfo()
     const repoInfoPromise =
         github && (cachedRepoInfo === undefined || cachedRepoInfo === null)

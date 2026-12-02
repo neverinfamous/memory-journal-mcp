@@ -380,6 +380,7 @@ export interface ResourceContext {
  */
 export interface ResourceResult {
     data: unknown
+    mimeType?: string | undefined
     annotations?: {
         lastModified?: string | undefined // ISO 8601 timestamp
     } | undefined

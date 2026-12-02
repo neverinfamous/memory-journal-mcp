@@ -355,8 +355,15 @@ describe('Registration Helpers', () => {
                 )
                 expect(recentResult).toBeDefined()
 
+                const templatesResult = (await handler(
+                    { method: 'resources/read', params: { uri: 'memory://help/templates' } },
+                    extra
+                )) as { contents: { uri: string; mimeType: string; text: string }[] }
+                expect(templatesResult.contents[0]?.mimeType).toBe('text/markdown')
+                expect(templatesResult.contents[0]?.text).toContain('# Content Templates')
+
                 const summary = runtime.metrics.getSummary()
-                expect(summary.totalResourceReads).toBe(3)
+                expect(summary.totalResourceReads).toBe(4)
                 expect(summary.resourceBreakdown['memory://nonexistent']).toEqual(
                     expect.objectContaining({ readCount: 1, errorCount: 1 })
                 )
@@ -364,6 +371,9 @@ describe('Registration Helpers', () => {
                     expect.objectContaining({ readCount: 1, errorCount: 1 })
                 )
                 expect(summary.resourceBreakdown['memory://recent']).toEqual(
+                    expect.objectContaining({ readCount: 1, errorCount: 0 })
+                )
+                expect(summary.resourceBreakdown['memory://help/templates']).toEqual(
                     expect.objectContaining({ readCount: 1, errorCount: 0 })
                 )
             } finally {

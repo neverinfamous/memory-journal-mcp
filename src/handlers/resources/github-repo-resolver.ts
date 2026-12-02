@@ -27,7 +27,12 @@ export function resolveTargetRepoGithub(
     lastModified: string
 ): ResolvedTargetGithub | ResourceResult {
     const targetRepo = rawTargetRepo.trim()
-    if (!/^@?[a-zA-Z0-9_.-]+(\/[a-zA-Z0-9_.-]+)?$/.test(targetRepo)) {
+    const cleanSlug = targetRepo.startsWith('@') ? targetRepo.slice(1) : targetRepo
+    const slugSegments = cleanSlug.split('/')
+    if (
+        !/^@?[a-zA-Z0-9_.-]+(\/[a-zA-Z0-9_.-]+)?$/.test(targetRepo) ||
+        slugSegments.some((segment) => segment === '.' || segment === '..')
+    ) {
         return {
             data: { error: 'Invalid repository name format' },
             annotations: { lastModified },

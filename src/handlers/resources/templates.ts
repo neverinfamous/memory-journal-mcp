@@ -18,12 +18,13 @@ import {
     withResourceTokenMeta,
 } from './shared.js'
 import { getKanbanTemplateDefinitions } from './templates-kanban.js'
-import { parseSessionCommitContext } from '../../types/auto-context.js'
 import { enrichCommits } from '../../github/commit-references/index.js'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import {
     resolveProjectScope,
+    collectProjectCommitMetadata,
     collectUniqueCommits,
+    collapseShortCommitPrefixes,
     resolveCommitGithub,
     fenceEnrichedCommits,
     groupCommitsByIssue,
@@ -83,7 +84,16 @@ function handleIssueEntriesResource(uri: string, context: ResourceContext): unkn
         issueNumber,
         limit: 100,
     })
-    return withTokenMeta({ issueNumber, entries, count: entries.length })
+    return withTokenMeta({
+        issueNumber,
+        entries,
+        count: entries.length,
+        ...(entries.length === 0
+            ? {
+                  hint: 'No journal entries linked to this issue. Use create_entry with issue_number to link entries.',
+              }
+            : {}),
+    })
 }
 
 function handlePrEntriesResource(uri: string, context: ResourceContext): unknown {
@@ -244,34 +254,18 @@ async function handleProjectCommitsResource(
         projectNumber,
         limit: 200,
     })
-    const commits: string[] = []
-    const metadata: Record<string, unknown>[] = []
-
-    for (const entry of entries) {
-        if (!entry.tags.includes('session-summary') && !entry.tags.includes('commit-narrative')) {
-            continue
-        }
-        const ctx = parseSessionCommitContext(entry.autoContext)
-        if (ctx && ctx.commits.length > 0) {
-            commits.push(...ctx.commits)
-            metadata.push({
-                entryId: entry.id,
-                timestamp: entry.timestamp,
-                commits: ctx.commits,
-                branch: ctx.branch ? fenceUntrustedInline(ctx.branch) : ctx.branch,
-                pr: ctx.pr,
-                repo: ctx.repo ? fenceUntrustedInline(ctx.repo) : ctx.repo,
-            })
-        }
-    }
-
-    const uniqueCommits = Array.from(new Set(commits))
+    const { rawUniqueCommits, metadata } = collectProjectCommitMetadata(entries)
     const enrichedCommits =
-        uniqueCommits.length > 0 && scope.cwd !== undefined
+        rawUniqueCommits.length > 0 && scope.cwd !== undefined
             ? fenceEnrichedCommits(
-                  await enrichCommits(scope.cwd, uniqueCommits, resolveCommitGithub(context, scope))
+                  await enrichCommits(
+                      scope.cwd,
+                      rawUniqueCommits,
+                      resolveCommitGithub(context, scope)
+                  )
               )
             : []
+    const uniqueCommits = collapseShortCommitPrefixes(rawUniqueCommits, enrichedCommits)
 
     return withTokenMeta({
         projectNumber,

@@ -152,4 +152,42 @@ test.describe('E2E Resource Reads: Template Resources', () => {
         const text = await readTemplateResource('memory://repo-map/default?depth=1&include_git=false')
         expect(text).toContain('# Repo Map ·')
     })
+
+    test('memory://help/gotchas and memory://help/templates return text/markdown mimeType', async () => {
+        for (const uri of ['memory://help/gotchas', 'memory://help/templates']) {
+            const response = await client.readResource({ uri })
+            expect(response.contents[0]?.mimeType).toBe('text/markdown')
+        }
+        const coreResp = await client.readResource({ uri: 'memory://help/core' })
+        expect(coreResp.contents[0]?.mimeType).toBe('application/json')
+    })
+
+    test('memory://issues/999999/entries returns empty array with hint', async () => {
+        const text = await readTemplateResource('memory://issues/999999/entries')
+        const parsed = JSON.parse(text) as { issueNumber: number; count: number; hint?: string }
+        expect(parsed.issueNumber).toBe(999999)
+        expect(parsed.count).toBe(0)
+        expect(parsed.hint).toContain('No journal entries linked to this issue')
+    })
+
+    test('template boundary & error paths reject cleanly with structured MCP errors', async () => {
+        await expect(client.readResource({ uri: 'memory://issues/55' })).rejects.toThrow(
+            /Resource not found/i
+        )
+        await expect(client.readResource({ uri: 'memory://prs/67' })).rejects.toThrow(
+            /Resource not found/i
+        )
+        await expect(client.readResource({ uri: 'memory://milestones/abc' })).rejects.toThrow(
+            /Invalid milestone number/i
+        )
+        await expect(client.readResource({ uri: 'memory://staleness/abc' })).rejects.toThrow(
+            /Project number must be a valid integer/i
+        )
+        await expect(
+            client.readResource({ uri: 'memory://repo-map/default?path=../../etc' })
+        ).rejects.toThrow(/traversal/i)
+        await expect(client.readResource({ uri: 'memory://briefing/*' })).rejects.toThrow(
+            /Wildcard '\*' is not supported/i
+        )
+    })
 })

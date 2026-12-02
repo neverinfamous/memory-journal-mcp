@@ -418,7 +418,7 @@ export function createResourceReadHandler(
                 contents: [
                     {
                         uri: uri.href,
-                        mimeType,
+                        mimeType: result.mimeType ?? mimeType,
                         text: dataStr,
                         ...(normalizedAnnotations !== undefined
                             ? { annotations: normalizedAnnotations }

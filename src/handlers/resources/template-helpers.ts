@@ -88,6 +88,33 @@ export function collectUniqueCommits(entries: JournalEntry[]): string[] {
     return Array.from(new Set(commits))
 }
 
+/** Collect raw commit SHAs and fenced per-entry metadata from session/commit entries. */
+export function collectProjectCommitMetadata(entries: JournalEntry[]): {
+    rawUniqueCommits: string[]
+    metadata: Record<string, unknown>[]
+} {
+    const commits: string[] = []
+    const metadata: Record<string, unknown>[] = []
+    for (const entry of entries) {
+        if (!entry.tags.includes('session-summary') && !entry.tags.includes('commit-narrative')) {
+            continue
+        }
+        const ctx = parseSessionCommitContext(entry.autoContext)
+        if (ctx && ctx.commits.length > 0) {
+            commits.push(...ctx.commits)
+            metadata.push({
+                entryId: entry.id,
+                timestamp: entry.timestamp,
+                commits: ctx.commits,
+                branch: ctx.branch ? fenceUntrustedInline(ctx.branch) : ctx.branch,
+                pr: ctx.pr,
+                repo: ctx.repo ? fenceUntrustedInline(ctx.repo) : ctx.repo,
+            })
+        }
+    }
+    return { rawUniqueCommits: Array.from(new Set(commits)), metadata }
+}
+
 /** Resolve the GitHub integration scoped to a project registry path (H20). */
 export function resolveCommitGithub(
     context: ResourceContext,
@@ -148,13 +175,41 @@ export function fenceEnrichedCommits(commits: EnrichedCommit[]): EnrichedCommit[
     }))
 }
 
+/** Collapse short (< 40 hex) commit prefixes when their full 40-char SHA is also present. */
+export function collapseShortCommitPrefixes(
+    rawUniqueCommits: readonly string[],
+    enrichedCommits: readonly EnrichedCommit[]
+): string[] {
+    const fullHashesInInput = new Set(
+        rawUniqueCommits.filter((h) => /^[0-9a-fA-F]{40}$/.test(h)).map((h) => h.toLowerCase())
+    )
+    if (fullHashesInInput.size === 0) return [...rawUniqueCommits]
+    const enrichedHashSet = new Set(enrichedCommits.map((c) => c.hash.toLowerCase()))
+    return rawUniqueCommits.filter((hash) => {
+        if (hash.length >= 40) return true
+        const lower = hash.toLowerCase()
+        for (const full of fullHashesInInput) {
+            if (
+                full.startsWith(lower) &&
+                (enrichedCommits.length === 0 || enrichedHashSet.has(full))
+            ) {
+                return false
+            }
+        }
+        return true
+    })
+}
+
 export function groupCommitsByIssue(enrichedCommits: EnrichedCommit[]): IssueGroup[] {
     const issues = new Map<number, IssueGroup>()
+    const seenHashesByIssue = new Map<number, Set<string>>()
     for (const commit of enrichedCommits) {
+        const commitHashKey = commit.hash.toLowerCase()
         for (const ref of commit.references) {
             if (ref.type !== 'issue') continue
             let group = issues.get(ref.number)
-            if (group === undefined) {
+            let seenHashes = seenHashesByIssue.get(ref.number)
+            if (group === undefined || seenHashes === undefined) {
                 group = {
                     number: ref.number,
                     ...(ref.title !== undefined ? { title: fenceUntrustedInline(ref.title) } : {}),
@@ -169,9 +224,14 @@ export function groupCommitsByIssue(enrichedCommits: EnrichedCommit[]): IssueGro
                         : {}),
                     commits: [],
                 }
+                seenHashes = new Set<string>()
                 issues.set(ref.number, group)
+                seenHashesByIssue.set(ref.number, seenHashes)
             }
-            group.commits.push(toCommitSummary(commit))
+            if (!seenHashes.has(commitHashKey)) {
+                seenHashes.add(commitHashKey)
+                group.commits.push(toCommitSummary(commit))
+            }
         }
     }
     return Array.from(issues.values())
@@ -179,20 +239,28 @@ export function groupCommitsByIssue(enrichedCommits: EnrichedCommit[]): IssueGro
 
 export function groupCommitsByPr(enrichedCommits: EnrichedCommit[]): PrGroup[] {
     const prs = new Map<number, PrGroup>()
+    const seenHashesByPr = new Map<number, Set<string>>()
     for (const commit of enrichedCommits) {
+        const commitHashKey = commit.hash.toLowerCase()
         for (const ref of commit.references) {
             if (ref.type !== 'pull_request') continue
             let group = prs.get(ref.number)
-            if (group === undefined) {
+            let seenHashes = seenHashesByPr.get(ref.number)
+            if (group === undefined || seenHashes === undefined) {
                 group = {
                     number: ref.number,
                     ...(ref.title !== undefined ? { title: fenceUntrustedInline(ref.title) } : {}),
                     ...(ref.state !== undefined ? { state: fenceUntrustedInline(ref.state) } : {}),
                     commits: [],
                 }
+                seenHashes = new Set<string>()
                 prs.set(ref.number, group)
+                seenHashesByPr.set(ref.number, seenHashes)
             }
-            group.commits.push(toCommitSummary(commit))
+            if (!seenHashes.has(commitHashKey)) {
+                seenHashes.add(commitHashKey)
+                group.commits.push(toCommitSummary(commit))
+            }
         }
     }
     return Array.from(prs.values())

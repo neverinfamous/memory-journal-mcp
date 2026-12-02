@@ -191,7 +191,7 @@ async function handleHelpGroupResource(
     // [INVARIANT] Static-only topics (e.g., `gotchas`, `templates`) do not belong to any tool
     // group; return them immediately without triggering the lazy tools/index.js dynamic import.
     if (staticContent !== undefined && !Object.hasOwn(GROUP_DESCRIPTIONS, groupName)) {
-        return { data: staticContent }
+        return { data: staticContent, mimeType: 'text/markdown' }
     }
 
     let rawTools: MinimalToolDef[]
@@ -199,7 +199,7 @@ async function handleHelpGroupResource(
         rawTools = await getAllToolDefinitionsAsync(context)
     } catch (err: unknown) {
         if (staticContent !== undefined && isStaleModuleNotFoundError(err)) {
-            return { data: staticContent }
+            return { data: staticContent, mimeType: 'text/markdown' }
         }
         throw err
     }
@@ -222,7 +222,7 @@ async function handleHelpGroupResource(
     }
 
     if (staticContent) {
-        return { data: staticContent }
+        return { data: staticContent, mimeType: 'text/markdown' }
     }
 
     const availableGroups = [...new Set(tools.map((t) => t.group))].sort()
