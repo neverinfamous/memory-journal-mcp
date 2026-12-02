@@ -111,7 +111,7 @@ function executeDateRangeSearch(
     context: ToolContext
 ): Record<string, unknown> {
     const { db, teamDb } = context
-    const input = SearchByDateRangeSchema.parse(params)
+    const input = SearchByDateRangeSchema.parse(params ?? {})
     const wsId = resolveWorkspaceId(input.workspace_id, input.project_number, context.config)
     const projectNumber = alignedProjectFilter(
         wsId,

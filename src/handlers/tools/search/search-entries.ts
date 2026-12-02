@@ -264,8 +264,8 @@ export function getSearchEntriesTool(context: ToolContext): ToolDefinition[] {
             },
             handler: async (params: unknown): Promise<Record<string, unknown>> => {
                 try {
-                    const input = SearchEntriesSchema.parse(params)
-                    const prepared = buildSearchEntriesContext(context, input, params)
+                    const input = SearchEntriesSchema.parse(params ?? {})
+                    const prepared = buildSearchEntriesContext(context, input, params ?? {})
                     return await dispatchSearchStrategy(context, input, prepared)
                 } catch (err) {
                     if (err instanceof PermissionError) throw err

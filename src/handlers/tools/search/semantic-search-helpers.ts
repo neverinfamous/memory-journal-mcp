@@ -333,7 +333,7 @@ export async function executeSemanticSearch(
 ): Promise<Record<string, unknown> | ReturnType<typeof formatHandlerError>> {
     const { vectorManager } = context
     try {
-        const rawInput = SemanticSearchSchema.parse(params)
+        const rawInput = SemanticSearchSchema.parse(params ?? {})
         const trimmedQuery = rawInput.query?.trim()
         const input: SemanticSearchInput = { ...rawInput }
         if (trimmedQuery !== undefined && trimmedQuery !== '') {

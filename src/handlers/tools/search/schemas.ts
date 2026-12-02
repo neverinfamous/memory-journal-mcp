@@ -9,6 +9,8 @@ import {
     relaxedNumber,
     MAX_QUERY_LIMIT,
     healSearchPayload,
+    StrictProjectNumberSchema,
+    StrictWorkspaceIdSchema,
 } from '../schemas.js'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
 
@@ -33,9 +35,9 @@ export const SearchEntriesSchema = z.preprocess(
             'Search strategy: auto (default, heuristic-based), fts (FTS5 keyword), semantic (vector), hybrid (RRF fusion of FTS5+vector)'
         ),
     limit: z.preprocess(coerceIntString, z.number().int().min(1).max(MAX_QUERY_LIMIT)).optional().default(10),
-    workspace_id: z.string().max(255).optional(),
+    workspace_id: StrictWorkspaceIdSchema.optional(),
     is_personal: z.boolean().optional(),
-    project_number: z.preprocess(coerceIntString, z.number().int().positive()).optional(),
+    project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
     issue_number: z.preprocess(coerceIntString, z.number().int().positive()).optional(),
     pr_number: z.preprocess(coerceIntString, z.number().int().positive()).optional(),
     pr_status: z.enum(['draft', 'open', 'merged', 'closed']).optional(),
@@ -90,23 +92,23 @@ export const SearchEntriesSchemaMcp = z.preprocess(
         .describe(
             'Search strategy: auto (default, heuristic-based), fts (FTS5 keyword), semantic (vector), hybrid (RRF fusion of FTS5+vector)'
         ),
-    limit: relaxedNumber().optional().default(10),
+    limit: relaxedNumber().optional().default(10).describe(`Maximum entries to return (1-${String(MAX_QUERY_LIMIT)}, default: 10)`),
     workspace_id: z.string().optional().describe('Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key. [ANTI-HALLUCINATION] If an entry is missing, it might belong to another workspace. Set workspace_id: "*" to search globally.'),
-    is_personal: z.boolean().optional(),
-    project_number: relaxedNumber().optional(),
-    issue_number: relaxedNumber().optional(),
-    pr_number: relaxedNumber().optional(),
-    pr_status: z.string().optional(),
-    workflow_run_id: relaxedNumber().optional(),
-    tags: z.array(z.string().max(100)).max(100).optional(),
+    is_personal: z.boolean().optional().describe('Filter by personal (true) vs non-personal (false) entries'),
+    project_number: relaxedNumber().optional().describe('Optional numeric project ID to filter results'),
+    issue_number: relaxedNumber().optional().describe('Filter results by GitHub issue number'),
+    pr_number: relaxedNumber().optional().describe('Filter results by GitHub pull request number'),
+    pr_status: z.string().optional().describe('Filter results by pull request status (draft, open, merged, closed)'),
+    workflow_run_id: relaxedNumber().optional().describe('Filter results by GitHub Actions workflow run ID'),
+    tags: z.array(z.string().max(100)).max(100).optional().describe('Filter results by tags (matches entries with any of the listed tags)'),
     exclude_tags: z
         .array(z.string().max(100))
         .max(100)
         .optional()
         .describe('Exclude entries having any of these tags'),
-    entry_type: z.string().optional(),
-    start_date: z.string().optional(),
-    end_date: z.string().optional(),
+    entry_type: z.string().optional().describe('Filter results by entry type'),
+    start_date: z.string().optional().describe('Filter results on or after this date (YYYY-MM-DD)'),
+    end_date: z.string().optional().describe('Filter results on or before this date (YYYY-MM-DD)'),
     sort_by: z
         .string()
         .optional()
@@ -116,7 +118,7 @@ export const SearchEntriesSchemaMcp = z.preprocess(
         .boolean()
         .optional()
         .describe('Include team entries in the search results (default: true)'),
-    include_archived: z.boolean().optional().default(false),
+    include_archived: z.boolean().optional().default(false).describe('Include archived entries in results (default: false)'),
     include_facets: z.boolean().optional().default(false).describe('Include facet distributions (tags, entry types) for the search results'),
     include_highlights: z.boolean().optional().default(false).describe('Include snippets with matched terms highlighted (only applies to fts mode)'),
     fts_weight: relaxedNumber().optional().default(1.0).describe('Weight multiplier for FTS5 results in hybrid search (default: 1.0)'),
@@ -156,9 +158,9 @@ export const SearchByDateRangeSchema = z.preprocess(
         .max(100)
         .optional()
         .describe('Exclude entries having any of these tags'),
-    workspace_id: z.string().max(255).optional(),
+    workspace_id: StrictWorkspaceIdSchema.optional(),
     is_personal: z.boolean().optional(),
-    project_number: z.preprocess(coerceIntString, z.number().int().positive()).optional(),
+    project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
     issue_number: z.preprocess(coerceIntString, z.number().int().positive()).optional(),
     pr_number: z.preprocess(coerceIntString, z.number().int().positive()).optional(),
     workflow_run_id: z.preprocess(coerceIntString, z.number().int().positive()).optional(),
@@ -189,20 +191,20 @@ export const SearchByDateRangeSchemaMcp = z.preprocess(
         { message: "🛠️ AUTONOMOUS HEALING: search_by_date_range requires 'start_date' and 'end_date' (YYYY-MM-DD). To get all recent entries without a date range, use the 'search_entries' or 'get_recent_entries' tool instead." }
     ).describe('[REQUIRED] End date (use `end_date`, not `end`). Must provide an ISO-8601 date string (e.g. YYYY-MM-DD).'),
     cursor: z.string().max(500).optional().describe('Cursor for pagination'),
-    entry_type: z.string().optional(),
-    tags: z.array(z.string().max(100)).max(100).optional(),
+    entry_type: z.string().optional().describe('Filter results by entry type'),
+    tags: z.array(z.string().max(100)).max(100).optional().describe('Filter results by tags (matches entries with any of the listed tags)'),
     exclude_tags: z
         .array(z.string().max(100))
         .max(100)
         .optional()
         .describe('Exclude entries having any of these tags'),
     workspace_id: z.string().optional().describe('Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'),
-    is_personal: z.boolean().optional(),
-    project_number: relaxedNumber().optional(),
-    issue_number: relaxedNumber().optional(),
-    pr_number: relaxedNumber().optional(),
-    workflow_run_id: relaxedNumber().optional(),
-    limit: relaxedNumber().optional().default(500),
+    is_personal: z.boolean().optional().describe('Filter by personal (true) vs non-personal (false) entries'),
+    project_number: relaxedNumber().optional().describe('Optional numeric project ID to filter results'),
+    issue_number: relaxedNumber().optional().describe('Filter results by GitHub issue number'),
+    pr_number: relaxedNumber().optional().describe('Filter results by GitHub pull request number'),
+    workflow_run_id: relaxedNumber().optional().describe('Filter results by GitHub Actions workflow run ID'),
+    limit: relaxedNumber().optional().default(500).describe(`Maximum entries to return (1-${String(MAX_QUERY_LIMIT)}, default: 500)`),
     sort_by: z
         .string()
         .optional()
@@ -212,7 +214,7 @@ export const SearchByDateRangeSchemaMcp = z.preprocess(
         .boolean()
         .optional()
         .describe('Include team entries in the search results (default: true)'),
-    include_archived: z.boolean().optional().default(false),
+    include_archived: z.boolean().optional().default(false).describe('Include archived entries in results (default: false)'),
 }).strict())
 
 /** Strict schema — used inside handler for structured Zod errors */
@@ -228,11 +230,9 @@ export const SemanticSearchSchema = z.preprocess(
         ),
     limit: z.preprocess(coerceIntString, z.number().int().min(1).max(MAX_QUERY_LIMIT)).optional().default(10),
     similarity_threshold: z.preprocess(coerceFiniteNumberString, z.number().min(0).max(1)).optional().default(0.25),
-    workspace_id: z.string().max(255).optional(),
+    workspace_id: StrictWorkspaceIdSchema.optional(),
     is_personal: z.boolean().optional(),
-    project_number: z
-        .preprocess(coerceIntString, z.number().int().positive())
-        .optional()
+    project_number: StrictProjectNumberSchema.optional()
         .describe('Filter results by project number'),
     issue_number: z
         .preprocess(coerceIntString, z.number().int().positive())
@@ -285,10 +285,10 @@ export const SemanticSearchSchemaMcp = z.preprocess(
         .describe(
             'Find entries related to this entry ID (uses existing embedding, skips re-embedding)'
         ),
-    limit: relaxedNumber().optional().default(10),
-    similarity_threshold: relaxedNumber().optional().default(0.25),
+    limit: relaxedNumber().optional().default(10).describe(`Maximum entries to return (1-${String(MAX_QUERY_LIMIT)}, default: 10)`),
+    similarity_threshold: relaxedNumber().optional().default(0.25).describe('Minimum cosine similarity score (0.0-1.0, default: 0.25)'),
     workspace_id: z.string().optional().describe('Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'),
-    is_personal: z.boolean().optional(),
+    is_personal: z.boolean().optional().describe('Filter by personal (true) vs non-personal (false) entries'),
     project_number: relaxedNumber().optional().describe('Filter results by project number'),
     issue_number: relaxedNumber().optional().describe('Filter results by GitHub issue number'),
     pr_number: relaxedNumber().optional().describe('Filter results by GitHub PR number'),
@@ -310,7 +310,7 @@ export const SemanticSearchSchemaMcp = z.preprocess(
         .boolean()
         .optional()
         .describe('Include team entries in the search results (default: true)'),
-    include_archived: z.boolean().optional().default(false),
+    include_archived: z.boolean().optional().default(false).describe('Include archived entries in results (default: false)'),
 }).strict())
 
 // ============================================================================
