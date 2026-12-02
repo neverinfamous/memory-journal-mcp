@@ -256,11 +256,7 @@ function initializeSchema(nextDb: Database): void {
   } catch (err: unknown) { try { nextDb.exec('ROLLBACK;'); } catch { /* best-effort rollback before rethrowing err */ } throw err; }
 }
 
-/** [INTENT]: Open an isolated cache Database handle without mutating the module singleton. */
-export function openScopedCache(dbPath: string, readonly = false, expectedRootDir?: string): Database {
-  const isMemory = dbPath === ':memory:';
-  const targetPath = isMemory ? ':memory:' : resolve(dbPath);
-  if (!isMemory) assertSafeSqlitePath(targetPath, expectedRootDir);
+function openScopedCacheValidated(targetPath: string, isMemory: boolean, readonly: boolean): Database {
   if (!isMemory && !readonly) {
     try { mkdirSync(dirname(targetPath), { recursive: true, mode: 0o700 }); }
     catch (err: unknown) { if (!isErrnoException(err) || err.code !== 'EEXIST') throw err; }
@@ -279,16 +275,21 @@ export function openScopedCache(dbPath: string, readonly = false, expectedRootDi
   return nextDb;
 }
 
+/** [INTENT]: Open an isolated cache Database handle without mutating the module singleton. */
+export function openScopedCache(dbPath: string, readonly = false, expectedRootDir?: string): Database {
+  const isMemory = dbPath === ':memory:';
+  const targetPath = isMemory ? ':memory:' : resolve(dbPath);
+  if (!isMemory) assertSafeSqlitePath(targetPath, expectedRootDir);
+  return openScopedCacheValidated(targetPath, isMemory, readonly);
+}
+
 export function initCache(dbPath?: string, readonly = false, expectedRootDir?: string): Database {
   const rawPath = dbPath || join(process.cwd(), '.agents', 'cache', 'git-history.db');
   const isMemory = rawPath === ':memory:';
   const targetPath = isMemory ? ':memory:' : resolve(rawPath);
   if (!isMemory) assertSafeSqlitePath(targetPath, expectedRootDir);
-  if (db) {
-    if (targetPath === currentDbPath && isReadOnly === (readonly && !isMemory)) return db;
-    closeCache();
-  }
-  const nextDb = openScopedCache(targetPath, readonly, expectedRootDir);
+  if (db) { if (targetPath === currentDbPath && isReadOnly === (readonly && !isMemory)) return db; closeCache(); }
+  const nextDb = openScopedCacheValidated(targetPath, isMemory, readonly);
   db = nextDb; currentDbPath = targetPath; isReadOnly = readonly && !isMemory;
   return nextDb;
 }

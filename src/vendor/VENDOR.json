@@ -25,8 +25,8 @@
         "uncommitted.ts",
         "AGENT_README.md"
       ],
-      "syncedAt": "2026-12-02T12:14:02.918Z",
-      "syncedFromCommit": "d6ee7f93a2201a66bd6bd01aa056b0d060a8bb8d"
+      "syncedAt": "2026-12-02T19:55:28.954Z",
+      "syncedFromCommit": "f688944ac045c1aa9418a97ec1c9f660095b61b2"
     },
     "lib-agent-exec": {
       "source": "src",

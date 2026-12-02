@@ -387,7 +387,7 @@ function consumeBinaryChunk(
   rawChunk: unknown, state: BinaryStreamState, boundary: Buffer, maxBufferLimit: number, truncateAtBytes?: number,
 ): Buffer[] | null {
   const buf: Buffer = Buffer.isBuffer(rawChunk)
-    ? Buffer.from(rawChunk.buffer, rawChunk.byteOffset, rawChunk.byteLength)
+    ? rawChunk
     : Buffer.from(typeof rawChunk === 'string' || rawChunk instanceof Uint8Array ? rawChunk : String(rawChunk));
   state.chunks.push(buf);
   state.chunksLength += buf.length;

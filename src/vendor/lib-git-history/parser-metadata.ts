@@ -94,7 +94,7 @@ export function matchesRawRecordFilters(
       return false;
     }
   }
-  const rawCats = raw.metadataObj['category'];
+  const rawCats = args.category ? raw.metadataObj['category'] : undefined;
   const cats = Array.isArray(rawCats) ? rawCats.filter((c): c is string => typeof c === 'string') : undefined;
   if (!matchesTrailerFilters(args, cats, raw.type, raw.metadataObj)) return false;
   if (args.breaking && !raw.isBreaking) return false;

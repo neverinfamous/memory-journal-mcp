@@ -111,6 +111,13 @@ function enforceMaxArray(arr: unknown[], name: string, sha: string): void {
   }
 }
 
+function pushLazy(arr: string[], val: string): string[] {
+  if (arr.length > MAX_ARRAY_LENGTH) return arr;
+  if (arr === EMPTY_STRING_ARRAY) return [val];
+  arr.push(val);
+  return arr;
+}
+
 function applyFallbackTrailer(
   key: string,
   val: string,
@@ -119,8 +126,9 @@ function applyFallbackTrailer(
 ): void {
   const niceKey = REFERENCE_TRAILER_LABELS.get(key);
   if (niceKey !== undefined) {
-    if (val && state.references.length <= MAX_ARRAY_LENGTH) state.references.push(`${niceKey}: ${val}`);
+    if (val) state.references = pushLazy(state.references, `${niceKey}: ${val}`);
   } else if (colonIdx !== -1) {
+    if (state.customTrailers === EMPTY_STRING_ARRAY_RECORD) state.customTrailers = createNullProtoRecord<string[]>();
     let arr = state.customTrailers[key];
     if (!arr) { arr = []; state.customTrailers[key] = arr; }
     if (arr.length <= MAX_ARRAY_LENGTH) arr.push(val);
@@ -137,12 +145,15 @@ function applySingleTrailer(
     case 'history-category':
     case 'changelog-category':
     case 'category':
-      if (state.categories.length <= MAX_ARRAY_LENGTH) parseCategoryList(val, state.categories);
+      if (state.categories.length <= MAX_ARRAY_LENGTH) {
+        if (state.categories === EMPTY_STRING_ARRAY) state.categories = [];
+        parseCategoryList(val, state.categories);
+      }
       break;
     case 'history-entry':
     case 'changelog-entry':
     case 'entry':
-      if (state.entriesParsed.length <= MAX_ARRAY_LENGTH) state.entriesParsed.push(val);
+      state.entriesParsed = pushLazy(state.entriesParsed, val);
       break;
     case 'history-significance':
     case 'changelog-significance':
@@ -188,19 +199,15 @@ function applySingleTrailer(
       if (val.trim()) state.breakingChangeDescription = val;
       break;
     case 'co-authored-by': {
-      if (!val.includes(',')) {
-        const trimmed = val.trim();
-        if (trimmed && state.coAuthors.length <= MAX_ARRAY_LENGTH) state.coAuthors.push(trimmed);
-        break;
-      }
-      for (const part of val.split(',')) {
+      const parts = val.includes(',') ? val.split(',') : [val];
+      for (const part of parts) {
         const trimmed = part.trim();
-        if (trimmed && state.coAuthors.length <= MAX_ARRAY_LENGTH) state.coAuthors.push(trimmed);
+        if (trimmed) state.coAuthors = pushLazy(state.coAuthors, trimmed);
       }
       break;
     }
     case 'reviewed-by':
-      if (val && state.reviewers.length <= MAX_ARRAY_LENGTH) state.reviewers.push(val);
+      if (val) state.reviewers = pushLazy(state.reviewers, val);
       break;
     default:
       applyFallbackTrailer(key, val, colonIdx, state);
@@ -217,13 +224,13 @@ export function parseTrailersBlock(rawTrailers: string, sha: string): ParsedTrai
   }
 
   const state: ParsedTrailersResult = {
-    categories: [],
-    entriesParsed: [],
-    references: [],
-    coAuthors: [],
-    reviewers: [],
+    categories: EMPTY_STRING_ARRAY,
+    entriesParsed: EMPTY_STRING_ARRAY,
+    references: EMPTY_STRING_ARRAY,
+    coAuthors: EMPTY_STRING_ARRAY,
+    reviewers: EMPTY_STRING_ARRAY,
     metadataObj: createNullProtoRecord<unknown>(),
-    customTrailers: createNullProtoRecord<string[]>(),
+    customTrailers: EMPTY_STRING_ARRAY_RECORD,
     trailersObj: createNullProtoRecord<string>(),
     isBreaking: false,
     breakingChangeDescription: undefined,
@@ -259,15 +266,17 @@ export function parseTrailersBlock(rawTrailers: string, sha: string): ParsedTrai
     applySingleTrailer(key, flatVal, colonIdx, state);
   }
 
-  enforceMaxArray(state.categories, 'categories', sha);
-  enforceMaxArray(state.entriesParsed, 'entriesParsed', sha);
-  enforceMaxArray(state.references, 'references', sha);
-  enforceMaxArray(state.coAuthors, 'coAuthors', sha);
-  enforceMaxArray(state.reviewers, 'reviewers', sha);
-  for (const k in state.customTrailers) {
-    const customList = state.customTrailers[k];
-    if (customList !== undefined) {
-      enforceMaxArray(customList, `customTrailers[${k}]`, sha);
+  if (state.categories !== EMPTY_STRING_ARRAY) enforceMaxArray(state.categories, 'categories', sha);
+  if (state.entriesParsed !== EMPTY_STRING_ARRAY) enforceMaxArray(state.entriesParsed, 'entriesParsed', sha);
+  if (state.references !== EMPTY_STRING_ARRAY) enforceMaxArray(state.references, 'references', sha);
+  if (state.coAuthors !== EMPTY_STRING_ARRAY) enforceMaxArray(state.coAuthors, 'coAuthors', sha);
+  if (state.reviewers !== EMPTY_STRING_ARRAY) enforceMaxArray(state.reviewers, 'reviewers', sha);
+  if (state.customTrailers !== EMPTY_STRING_ARRAY_RECORD) {
+    for (const k in state.customTrailers) {
+      const customList = state.customTrailers[k];
+      if (customList !== undefined) {
+        enforceMaxArray(customList, `customTrailers[${k}]`, sha);
+      }
     }
   }
 

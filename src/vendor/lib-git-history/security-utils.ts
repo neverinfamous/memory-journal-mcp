@@ -306,20 +306,24 @@ export function scrubCredentialUrls(text: string): string {
   return text.replace(CREDENTIAL_URL_RE, '$1***@');
 }
 
-export function isSafeHttpUrl(url: string): boolean {
-  if (!url || hasControlChar(url) || /\s/.test(url) || url.includes('\\')) return false;
+export function parseSafeHttpUrl(url: string): URL | null {
+  if (!url || hasControlChar(url) || /\s/.test(url) || url.includes('\\')) return null;
   const schemeEnd = url.indexOf('://');
-  if (schemeEnd === -1) return false;
+  if (schemeEnd === -1) return null;
   const afterScheme = url.slice(schemeEnd + 3);
   const authEnd = afterScheme.search(/[/?#]/);
   const authority = authEnd === -1 ? afterScheme : afterScheme.slice(0, authEnd);
-  if (authority.includes('@')) return false;
+  if (authority.includes('@')) return null;
   try {
     const parsed = new URL(url);
-    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname.length > 0 && !parsed.username && !parsed.password;
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname.length > 0 && !parsed.username && !parsed.password ? parsed : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function isSafeHttpUrl(url: string): boolean {
+  return parseSafeHttpUrl(url) !== null;
 }
 
 export function isSafeRepoHost(host: string): boolean {
@@ -354,8 +358,8 @@ export function isValidSlackId(id: string): boolean {
 }
 
 export function escapeMarkdownUrl(url: string): string | null {
-  if (!isSafeHttpUrl(url)) return null;
-  return new URL(url).href.replace(MARKDOWN_URL_ESCAPE_RE, (ch) => encodeURIComponent(ch));
+  const parsed = parseSafeHttpUrl(url);
+  return parsed ? parsed.href.replace(MARKDOWN_URL_ESCAPE_RE, (ch) => encodeURIComponent(ch)) : null;
 }
 
 function isUnsafeDisplayChar(c: number, flattenNewlines: boolean): boolean {

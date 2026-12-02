@@ -198,11 +198,8 @@ function consumeFileStatusToken(
   return true;
 }
 
-function createEmptyFilesResult(
-  inlineNumstatMode: boolean,
-): { rawFiles: RawFileItem[]; trueFileCount: number; inlineNumstats?: NumstatCommitMap } {
-  return inlineNumstatMode ? { rawFiles: [], trueFileCount: 0, inlineNumstats: new Map() } : { rawFiles: [], trueFileCount: 0 };
-}
+const createEmptyFilesResult = (inlineNumstatMode: boolean): { rawFiles: RawFileItem[]; trueFileCount: number; inlineNumstats?: NumstatCommitMap } =>
+  inlineNumstatMode ? { rawFiles: [], trueFileCount: 0, inlineNumstats: new Map() } : { rawFiles: [], trueFileCount: 0 };
 
 function parseFilesBlock(
   filesBlock: string, sha: string, inlineNumstatMode: boolean, countOnly = false,
