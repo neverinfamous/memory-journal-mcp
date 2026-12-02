@@ -2296,6 +2296,49 @@ for (const file of standardFiles) {
     ].join('\n');
     fixedContent = fixedContent.replace(/## 16\.2 Body Truncation[\s\S]*$/, bodyTruncationBody);
   }
+  if (file === 'test-payload-optimization-limits.md') {
+    fixedContent = fixedContent.replace(
+      /\*\*Scope:\*\* [^\n]+/,
+      '**Scope:** `MAX_QUERY_LIMIT` (`500`) enforcement, O(1) keyset cursor pagination (`cursor` / canonical `next_cursor`), and strict schema/boundary validation across `get_recent_entries`, `get_github_issues`, `get_github_prs`, `search_entries`, and `search_by_date_range` (using `use_test_db: true`).'
+    );
+    const limitsBody = [
+      '## 16.3 MAX_QUERY_LIMIT & Cursor Pagination',
+      '',
+      '> [!NOTE]',
+      '> - Pass `use_test_db: true` on EVERY Direct MCP call so `mj-production.db` and `memory-journal-team.db` stay untouched, and pass `workspace_id: "memory-journal-mcp"` (or `project_number: 5`) for GitHub tools under multi-workspace `projectRegistry`.',
+      '> - `MAX_QUERY_LIMIT` is `500` — enforced on `get_recent_entries`, `get_github_issues`, `get_github_prs`, `search_entries`, and `search_by_date_range`.',
+      '> - Core and Search tools support O(1) keyset pagination via `cursor` and canonical snake_case `next_cursor` (camelCase `nextCursor` is never emitted).',
+      '',
+      '| #   | Test                | Command                                                                                                 | Expected Result                                                                |',
+      '| --- | ------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |',
+      '| 14  | Under limit         | `get_recent_entries(workspace_id: "test-ws", limit: 100, use_test_db: true)`                            | Accepted, returns `<= 100` entries                                             |',
+      '| 15  | At limit            | `get_recent_entries(workspace_id: "test-ws", limit: 500, use_test_db: true)` (also GitHub & search tools) | Accepted, returns `<= 500` entries across all 5 paginated tools                |',
+      '| 16  | Over limit (core)   | `get_recent_entries(workspace_id: "test-ws", limit: 501, use_test_db: true)`                            | Structured `VALIDATION_ERROR` (`<=500`), zero raw `-32602` leakage             |',
+      '| 17  | Over limit (issues) | `get_github_issues(workspace_id: "memory-journal-mcp", limit: 501, use_test_db: true)`                  | Structured `VALIDATION_ERROR` (`<=500`), zero raw `-32602` leakage             |',
+      '| 18  | Over limit (PRs)    | `get_github_prs(workspace_id: "memory-journal-mcp", limit: 501, use_test_db: true)`                     | Structured `VALIDATION_ERROR` (`<=500`), zero raw `-32602` leakage             |',
+      '| 19  | Over limit (search) | `search_entries(workspace_id: "test-ws", query: "test", limit: 501, use_test_db: true)` (also `search_by_date_range`) | Structured `VALIDATION_ERROR` (`<=500`), zero raw `-32602` leakage             |',
+      '| 20  | Cursor keyset (1)   | `get_recent_entries(workspace_id: "test-ws", limit: 1, use_test_db: true)`                              | Returns 1 entry, canonical `next_cursor` (no `nextCursor`), and `hasMore: true` |',
+      '| 21  | Cursor keyset (2)   | `get_recent_entries(workspace_id: "test-ws", limit: 1, cursor: "<next_cursor_from_test_20>", use_test_db: true)` | Returns distinct next entry and a new canonical `next_cursor`                  |',
+      '',
+      '### 16.3.1 Strict Schema & Boundary Validation',
+      '',
+      '| Test                    | Command/Action                                                                                                     | Expected Result                                                                                                  |',
+      '| ----------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |',
+      '| Invalid limits          | `limit: 0`, `-1`, `1.5`, `"abc"`, `501` across `get_recent_entries`, `search_entries`, `search_by_date_range`, `get_github_issues`, `get_github_prs` | Structured `VALIDATION_ERROR` referencing min (`>=1`), int, or max (`<=500`) with zero raw `-32602` leakage      |',
+      '| Cursors & strict keys   | Malformed `cursor` (`"not-valid-base64!"`), conflicting `cursor` + `offset`, and `unknown_key_xyz: 123`             | Structured `VALIDATION_ERROR` (`Invalid cursor format`, conflicting cursor/offset, unrecognized key), no `-32602` |',
+      '',
+      '---',
+      '',
+      '## Success Criteria',
+      '',
+      '> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.',
+      '',
+      '- `limit: 500` is accepted across `get_recent_entries`, `get_github_issues`, `get_github_prs`, `search_entries`, and `search_by_date_range`',
+      '- `limit: 501` (plus `0`, `-1`, `1.5`, `"abc"`), malformed cursors, conflicting `cursor`+`offset`, and `.strict()` unknown keys return structured `VALIDATION_ERROR` with zero raw `-32602` leakage',
+      '- Keyset cursor pagination traverses distinct entries cleanly with canonical `next_cursor` (no `nextCursor`)',
+    ].join('\n');
+    fixedContent = fixedContent.replace(/## 16\.3 MAX_QUERY_LIMIT[\s\S]*$/, limitsBody);
+  }
   if (file === 'test-payload-optimization-codemode.md') {
     fixedContent = fixedContent.replace(
       /\*\*Scope:\*\* [^\n]+/,
