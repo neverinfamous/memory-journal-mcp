@@ -75,6 +75,19 @@ test.describe('Numeric Coercion: Core', () => {
     test('list_tags with project_number: "abc" → handler error', async () => {
         await assertNumericCoercion('list_tags', { project_number: 'abc' })
     })
+
+    test('mark_anchors_stale with updates[].id: "abc" and project_number: "abc" → handler error', async () => {
+        await assertNumericCoercion('mark_anchors_stale', {
+            workspace_id: 'memory-journal-mcp',
+            project_number: 5,
+            updates: [{ id: 'abc', status: 'stale' }],
+        })
+        await assertNumericCoercion('mark_anchors_stale', {
+            workspace_id: 'test-ws',
+            project_number: 'abc',
+            updates: [{ id: 999999, status: 'stale' }],
+        })
+    })
 })
 
 // =============================================================================

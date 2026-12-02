@@ -210,6 +210,23 @@ test.describe('Stdio Transport & SDK Boundary Parity', () => {
             ['get_entry_history', { workspace_id: 'memory-journal-mcp', entry_id: 'abc' }],
             ['list_tags', { workspace_id: '   ' }],
             ['list_tags', { workspace_id: 'memory-journal-mcp', project_number: 'abc' }],
+            ['mark_anchors_stale', { updates: 'abc' }],
+            ['mark_anchors_stale', { updates: [] }],
+            ['mark_anchors_stale', { workspace_id: '   ', updates: [{ id: 999999, status: 'stale' }] }],
+            ['mark_anchors_stale', { workspace_id: 'memory-journal-mcp', updates: [{ id: 'abc', status: 'stale' }] }],
+            ['mark_anchors_stale', { workspace_id: 'memory-journal-mcp', updates: [{ id: 1, status: 'invalid_status' }] }],
+            ['mark_anchors_stale', { workspace_id: 'memory-journal-mcp', updates: [{ id: 1, status: 'stale', unknown_item_key: 1 }] }],
+            ['mark_anchors_stale', { workspace_id: 'memory-journal-mcp', updates: [{ id: 1, entry_id: 2, status: 'stale' }] }],
+            ['mark_anchors_stale', { workspace_id: 'memory-journal-mcp', updates: [{ id: 1, status: 'stale' }], unknown_key_xyz: 123 }],
+            ['test_error_handling', {}],
+            ['test_error_handling', { error_type: 'invalid' }],
+            ['test_error_handling', { error_type: 123 }],
+            ['test_error_handling', { error_type: 'zod', unknown_key_xyz: 123 }],
+            ['test_error_handling', { error_type: 'generic', message: 'A'.repeat(50_001) }],
+            ['test_simple', { message: 123 }],
+            ['test_simple', { unknown_key_xyz: 123 }],
+            ['test_simple', { message: 'A'.repeat(50_001) }],
+            ['trigger_progress', { unknown_key_xyz: 123 }],
             ['batch_create_entries', { workspace_id: 'memory-journal-mcp', project_number: 5, entries: 'abc' }],
             ['batch_update_entries', { workspace_id: 'memory-journal-mcp', project_number: 5, updates: 'abc' }],
             ['batch_delete_entries', { workspace_id: 'memory-journal-mcp', project_number: 5, entry_ids: 'abc' }],
@@ -233,7 +250,7 @@ test.describe('Stdio Transport & SDK Boundary Parity', () => {
             const parsed = parseRawToolPayload(res)
             expect(parsed.rawText, `${toolName} leaked -32602`).not.toContain('-32602')
             expectHandlerError(parsed.payload)
-            expect(parsed.payload['code'], `${toolName} code`).toBe('VALIDATION_ERROR')
+            expect(parsed.payload['code'], `${toolName} (${JSON.stringify(args)}) code`).toBe('VALIDATION_ERROR')
         }
     })
 

@@ -2,7 +2,7 @@ import { z } from 'zod'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
-import { coerceIntString, MAX_QUERY_LIMIT, relaxedNumber, StrictProjectNumberSchema } from '../schemas.js'
+import { coerceIntString, MAX_QUERY_LIMIT, relaxedNumber, StrictProjectNumberSchema, StrictWorkspaceIdSchema } from '../schemas.js'
 import { coerceAnchorStatusAlias } from '../schemas/hallucination-healer-fields.js'
 import { activeProjectRegistry, alignedProjectFilter } from '../../../utils/write-scope.js'
 import { isRecord } from '../../../utils/type-guards.js'
@@ -84,7 +84,7 @@ export const MarkAnchorsStaleSchema = z.preprocess(
                 )
                 .min(1)
                 .max(MAX_QUERY_LIMIT),
-            workspace_id: z.string().max(255).optional(),
+            workspace_id: StrictWorkspaceIdSchema.optional(),
             project_number: StrictProjectNumberSchema.optional(),
         })
         .strict()
@@ -95,14 +95,31 @@ export const MarkAnchorsStaleSchemaMcp = z.preprocess(
     z.object({
         updates: z
             .array(
-                z.object({
-                    id: relaxedNumber(),
-                    status: z.string(),
-                })
+                z
+                    .object({
+                        id: relaxedNumber()
+                            .optional()
+                            .describe('Numeric entry_anchors.id (not entry_id)'),
+                        status: z
+                            .string()
+                            .optional()
+                            .describe(
+                                'New anchor status: "pending", "valid", "stale", "invalidated", or "unresolvable"'
+                            ),
+                    })
+                    .loose()
             )
-            .optional(),
-        workspace_id: z.string().optional(),
-        project_number: relaxedNumber().optional(),
+            .optional()
+            .describe('Array of anchor updates ({ id, status }). Must contain 1 to 500 items.'),
+        workspace_id: z
+            .string()
+            .optional()
+            .describe(
+                'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
+            ),
+        project_number: relaxedNumber()
+            .optional()
+            .describe('Optional numeric project ID to scope the anchor update'),
     })
 )
 
@@ -134,7 +151,7 @@ export function getStalenessTools(context: ToolContext): ToolDefinition[] {
             },
             handler: (params: unknown) => {
                 try {
-                    const input = MarkAnchorsStaleSchema.parse(params)
+                    const input = MarkAnchorsStaleSchema.parse(params ?? {})
                     const wsId = resolveWriteWorkspaceId(
                         input.workspace_id,
                         input.project_number,
