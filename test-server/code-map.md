@@ -4,7 +4,7 @@
 
 > **Agent-optimized navigation reference.** Read this before searching the codebase. Covers directory layout, handler→tool mapping, resources, prompts, error hierarchy, and key constants.
 >
-> Last updated: November 30, 2026
+> Last updated: December 2, 2026
 
 ---
 
@@ -312,16 +312,22 @@ src/
     │   ├── schemas.ts                    # Shared schema barrel (re-exports schemas/ sub-modules)
     │   ├── schemas/                      # Anti-hallucination healing & shared Zod schemas
     │   │   ├── constants-and-primitives.ts # Canonical entry types, tags, numeric coercion primitives
+    │   │   ├── entry-constants.ts        # Shared entry validation & relationship constants
     │   │   ├── hallucination-healer.ts   # Pre-validation payload normalizer & alias healer
+    │   │   ├── hallucination-healer-anchors.ts # Anchor array & path/symbol normalization helpers
     │   │   ├── hallucination-healer-fields.ts # Title, autoContext & relationship field healers
     │   │   ├── hallucination-healer-scope.ts # Workspace/project scope healing rules
+    │   │   ├── hallucination-healer-search.ts # Search & filter query parameter healing helpers
     │   │   └── output-schemas.ts         # Shared structured output Zod schemas
     │   ├── error-fields-mixin.ts         # Re-export stub → canonical SSoT at utils/errors/error-response-fields.ts
     │   ├── arg-interceptions.ts          # Tool-level argument alias interceptions
     │   ├── batch-indexing.ts             # Shared vector batch indexing helpers
     │   ├── write-workspace.ts            # Canonical write workspace/project resolver
     │   ├── git.ts                        # Git History tool group (commit history, release info, changelog, staleness)
+    │   ├── git-commit-helpers.ts         # Commit history formatting, trailer & range helpers
     │   ├── git-staleness.ts              # Anchor staleness resolution & evaluation helpers
+    │   ├── git-staleness-prefetch.ts     # Batched git staleness pre-fetch helpers
+    │   ├── git-workdir.ts                # Working-tree uncommitted status & path containment helpers
     │   ├── git-schemas.ts                # Git History Zod input/output schemas
     │   ├── core/                         # Core tool group
     │   │   ├── index.ts                  # Barrel
@@ -382,13 +388,17 @@ src/
     │   │   ├── index.ts                  # Barrel
     │   │   ├── schemas.ts                # Code Mode Zod input/output schemas
     │   │   ├── handler.ts                # mj_execute_code handler (sandbox dispatch, project registry resolution)
+    │   │   ├── invocation-store.ts       # Bounded invocation payload & result metadata store
     │   │   ├── secure-dispatcher.ts      # Validated Code Mode execution dispatcher
     │   │   ├── code-healer.ts            # AST/regex code repair before sandbox eval
     │   │   ├── json-entry-recovery.ts    # JSON-to-entry recovery synthesis
+    │   │   ├── json-entry-scope.ts       # Workspace/project scope normalization for JSON payloads
     │   │   ├── json-entry-structured.ts  # Structured JSON payload recovery
     │   │   ├── natural-language-synthesizer.ts # Natural language instruction healing
+    │   │   ├── payload-byte-bounds.ts    # UTF-8 byte & depth bounds for Code Mode payloads
     │   │   ├── payload-synthesizer.ts    # Fallback payload synthesizer
     │   │   ├── sandbox-user-context.ts   # Per-execution user/workspace context extraction
+    │   │   ├── session-alias-conflicts.ts # Canonical vs alias conflict checks for session flags
     │   │   ├── session-context.ts        # Code Mode session state tracking
     │   │   ├── singleton-state.ts        # Code Mode singleton state (sandbox pool, session context)
     │   │   └── sql-recovery.ts           # SQL-in-Code-Mode rewriting & recovery
