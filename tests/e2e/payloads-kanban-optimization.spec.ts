@@ -10,7 +10,7 @@
 
 import { test, expect } from './test-fixture.js'
 import type { Client } from '@modelcontextprotocol/client'
-import { createClient } from './helpers.js'
+import { callToolRaw, createClient, expectHandlerError } from './helpers.js'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -140,5 +140,28 @@ test.describe('Payload Contracts: Kanban Optimization (E2E)', () => {
         })
         const payload = parseResponse(getText(response))
         expectValidResponse(payload)
+    })
+
+    test('get_kanban_board rejects out-of-range, type-mismatched, conflicting, and strict-unknown params with VALIDATION_ERROR', async () => {
+        const invalidCases: Record<string, unknown>[] = [
+            { project_number: 5, item_limit: 101 },
+            { project_number: 5, item_limit: -1 },
+            { project_number: 5, item_limit: 1.5 },
+            { project_number: 5, item_limit: '05' },
+            { project_number: 5, item_limit: 'abc' },
+            { project_number: 5, item_limit: '' },
+            { project_number: 5, summary_only: 'true' },
+            { project_number: 5, unknown_key_xyz: 123 },
+            { project_number: 5, use_test_db: true, useTestDb: false },
+        ]
+
+        for (const args of invalidCases) {
+            const raw = await callToolRaw(client, 'get_kanban_board', args)
+            const rawText = getText(raw)
+            expect(rawText, `${JSON.stringify(args)} leaked -32602`).not.toContain('-32602')
+            const payload = parseResponse(rawText)
+            expectHandlerError(payload)
+            expect(payload['code'], JSON.stringify(args)).toBe('VALIDATION_ERROR')
+        }
     })
 })
