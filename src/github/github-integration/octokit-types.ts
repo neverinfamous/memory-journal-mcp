@@ -265,7 +265,7 @@ export interface OctokitClient {
             }) => Promise<{
                 data: {
                     id: number
-                    user?: { login: string } | null
+                    user?: { login: string; type?: string | null } | null
                     state: string
                     body?: string | null
                     submitted_at?: string | null
@@ -280,7 +280,7 @@ export interface OctokitClient {
             }) => Promise<{
                 data: {
                     id: number
-                    user?: { login: string } | null
+                    user?: { login: string; type?: string | null } | null
                     body?: string | null
                     path: string
                     line?: number | null

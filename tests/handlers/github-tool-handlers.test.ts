@@ -1869,5 +1869,133 @@ describe('GitHub Tool Handlers', () => {
             expect(aliasConflict.success).toBe(false)
             expect(aliasConflict.code).toBe('VALIDATION_ERROR')
         })
+
+        it('validates get_copilot_reviews, relaxed get_repo_insights sections, and issue_id/pr_id aliases', async () => {
+            const github = createMockGitHub({
+                getCopilotReviewSummary: vi.fn().mockResolvedValue({
+                    prNumber: 10,
+                    state: 'commented',
+                    commentCount: 1,
+                    comments: [{ body: 'Check null', path: 'src/index.ts', line: 5 }],
+                }),
+            })
+
+            const tools = getTools(db, null, undefined, github)
+            const insightsDef = tools.find((t) => t.name === 'get_repo_insights')
+            const relaxedInsights = relaxInputSchemaForMcp(insightsDef?.inputSchema) as {
+                safeParse: (val: unknown) => { success: boolean }
+            }
+            expect(relaxedInsights.safeParse({ sections: 'invalid' }).success).toBe(true)
+
+            const invalidSections = (await callTool(
+                'get_repo_insights',
+                { sections: 'invalid' },
+                db,
+                undefined,
+                github
+            )) as { success?: boolean; code?: string }
+            expect(invalidSections.success).toBe(false)
+            expect(invalidSections.code).toBe('VALIDATION_ERROR')
+
+            const invalidSectionArr = (await callTool(
+                'get_repo_insights',
+                { sections: ['stars', 'invalid'] },
+                db,
+                undefined,
+                github
+            )) as { success?: boolean; code?: string }
+            expect(invalidSectionArr.success).toBe(false)
+            expect(invalidSectionArr.code).toBe('VALIDATION_ERROR')
+
+            const copilotOk = (await callTool(
+                'get_copilot_reviews',
+                { pr_id: 10 },
+                db,
+                undefined,
+                github
+            )) as { prNumber?: number; commentCount?: number; state?: string }
+            expect(copilotOk.prNumber).toBe(10)
+            expect(copilotOk.state).toBe('commented')
+            expect(copilotOk.commentCount).toBe(1)
+
+            const copilotNoGh = (await callTool(
+                'get_copilot_reviews',
+                { pr_number: 10 },
+                db,
+                undefined,
+                undefined
+            )) as { success?: boolean; code?: string; error?: string }
+            expect(copilotNoGh.success).toBe(false)
+            expect(copilotNoGh.code).toBe('CONFIGURATION_ERROR')
+            expect(copilotNoGh.error).toContain('GitHub integration not available')
+
+            const noRepoGithub = createMockGitHub({
+                getRepoInfo: vi.fn().mockResolvedValue({ owner: null, repo: null, branch: null }),
+            })
+            const copilotNoRepo = (await callTool(
+                'get_copilot_reviews',
+                { pr_number: 10 },
+                db,
+                undefined,
+                noRepoGithub
+            )) as { success?: boolean; code?: string; requiresUserInput?: boolean }
+            expect(copilotNoRepo.success).toBe(false)
+            expect(copilotNoRepo.code).toBe('CONFIGURATION_ERROR')
+            expect(copilotNoRepo.requiresUserInput).toBe(true)
+
+            const copilotMissingPrGithub = createMockGitHub({
+                getPullRequest: vi.fn().mockResolvedValue(null),
+                getCopilotReviewSummary: vi.fn().mockRejectedValue(new Error('Not Found')),
+            })
+            const copilotNotFound = (await callTool(
+                'get_copilot_reviews',
+                { pr_number: 999999 },
+                db,
+                undefined,
+                copilotMissingPrGithub
+            )) as { success?: boolean; code?: string }
+            expect(copilotNotFound.success).toBe(false)
+            expect(copilotNotFound.code).toBe('RESOURCE_NOT_FOUND')
+
+            const issueByAlias = (await callTool(
+                'get_github_issue',
+                { issue_id: 1 },
+                db,
+                undefined,
+                github
+            )) as { issue?: { number?: number } }
+            expect(issueByAlias.issue?.number).toBe(1)
+
+            const prByAlias = (await callTool(
+                'get_github_pr',
+                { pr_id: 10 },
+                db,
+                undefined,
+                github
+            )) as { pullRequest?: { number?: number } }
+            expect(prByAlias.pullRequest?.number).toBe(10)
+
+            for (const [toolName, args] of [
+                ['get_github_issue', { issue_number: 1, issue_id: 2 }],
+                ['get_github_issue', { issue_number: 0 }],
+                ['get_github_issue', { issue_number: 'abc' }],
+                ['get_github_issue', { issue_number: 1, truncate_body: -1 }],
+                ['get_github_pr', { pr_number: 10, pr_id: 11 }],
+                ['get_github_pr', { pr_number: 0 }],
+                ['get_github_pr', { pr_number: 'abc' }],
+                ['get_copilot_reviews', { pr_number: 10, pr_id: 11 }],
+                ['get_copilot_reviews', { pr_number: 0 }],
+                ['get_copilot_reviews', { pr_number: 'abc' }],
+                ['get_copilot_reviews', { pr_number: 10, workspace_id: '   ' }],
+                ['get_copilot_reviews', { pr_number: 10, unknown_key: 123 }],
+            ] as const) {
+                const res = (await callTool(toolName, args, db, undefined, github)) as {
+                    success?: boolean
+                    code?: string
+                }
+                expect(res.success, `${toolName} ${JSON.stringify(args)}`).toBe(false)
+                expect(res.code, `${toolName} ${JSON.stringify(args)}`).toBe('VALIDATION_ERROR')
+            }
+        })
     })
 })

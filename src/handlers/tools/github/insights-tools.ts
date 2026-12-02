@@ -17,11 +17,14 @@ import { githubOwnerRepoParseFields, githubScopeInputFields, resolveOwnerRepo } 
 const INSIGHT_SECTIONS = ['stars', 'traffic', 'referrers', 'paths', 'all'] as const
 type InsightSectionKey = 'stars' | 'traffic' | 'referrers' | 'paths'
 type RepoInsightsResult = z.infer<typeof RepoInsightsOutputSchema>
+const InsightSectionEnumSchema = z.enum(INSIGHT_SECTIONS)
 
 const RepoInsightsInputSchema = z
     .object({
         sections: z
-            .union([z.enum(INSIGHT_SECTIONS), z.array(z.enum(INSIGHT_SECTIONS))])
+            .union([InsightSectionEnumSchema, z.array(InsightSectionEnumSchema)], {
+                error: 'Invalid section; expected one of "stars"|"traffic"|"referrers"|"paths"|"all"',
+            })
             .optional()
             .default('stars'),
         ...githubOwnerRepoParseFields,
@@ -160,13 +163,10 @@ async function executeGetRepoInsights(context: ToolContext, params: unknown): Pr
 const RepoInsightsSchemaMcp = z.object({
     ...githubScopeInputFields,
     sections: z
-        .union([
-            z.enum(INSIGHT_SECTIONS),
-            z.array(z.enum(INSIGHT_SECTIONS)),
-        ])
+        .union([z.string(), z.array(z.string())])
         .optional()
         .describe(
-            'Data section to return (default: stars). Use "all" for full payload.'
+            'Data section to return: stars (default), traffic, referrers, paths, or all. Use "all" for full payload.'
         ),
     owner: z
         .string()

@@ -28,12 +28,15 @@ function normalizeReviewState(state: string): GitHubReview['state'] {
 }
 
 export class PullRequestsManager {
-    /** Known Copilot bot login patterns */
-    private static readonly COPILOT_BOT_PATTERNS = [
+    /** Known Copilot bot logins across PR reviews (`[bot]`) and REST review comments (`Copilot`). */
+    private static readonly COPILOT_BOT_PATTERNS: ReadonlySet<string> = new Set([
         'copilot-pull-request-reviewer[bot]',
+        'copilot-pull-request-reviewer',
         'github-copilot[bot]',
+        'github-copilot',
         'copilot[bot]',
-    ]
+        'copilot',
+    ])
 
     constructor(private client: GitHubClient) {}
 
@@ -144,9 +147,11 @@ export class PullRequestsManager {
         }
     }
 
-    private static isCopilotAuthor(login: string): boolean {
-        const lower = login.toLowerCase()
-        return PullRequestsManager.COPILOT_BOT_PATTERNS.some((p) => lower === p)
+    private static isCopilotAuthor(login: string, userType?: string | null): boolean {
+        if (userType !== undefined && userType !== null && userType.toLowerCase() !== 'bot') {
+            return false
+        }
+        return PullRequestsManager.COPILOT_BOT_PATTERNS.has(login.toLowerCase())
     }
 
     async getReviews(owner: string, repo: string, prNumber: number): Promise<GitHubReview[]> {
@@ -170,7 +175,10 @@ export class PullRequestsManager {
                 state: normalizeReviewState(r.state),
                 body: r.body ?? '',
                 submittedAt: r.submitted_at ?? r.commit_id ?? new Date().toISOString(),
-                isCopilot: PullRequestsManager.isCopilotAuthor(r.user?.login ?? ''),
+                isCopilot: PullRequestsManager.isCopilotAuthor(
+                    r.user?.login ?? '',
+                    r.user?.type
+                ),
             }))
 
             this.client.setCache(cacheKey, reviews)
@@ -212,7 +220,10 @@ export class PullRequestsManager {
                 line: c.line ?? c.original_line ?? null,
                 side: c.side ?? 'RIGHT',
                 createdAt: c.created_at,
-                isCopilot: PullRequestsManager.isCopilotAuthor(c.user?.login ?? ''),
+                isCopilot: PullRequestsManager.isCopilotAuthor(
+                    c.user?.login ?? '',
+                    c.user?.type
+                ),
             }))
 
             this.client.setCache(cacheKey, comments)
@@ -247,7 +258,10 @@ export class PullRequestsManager {
                 if (latest.state === 'APPROVED') state = 'approved'
                 else if (latest.state === 'CHANGES_REQUESTED') state = 'changes_requested'
                 else if (latest.state === 'COMMENTED') state = 'commented'
+                else if (copilotComments.length > 0) state = 'commented'
             }
+        } else if (copilotComments.length > 0) {
+            state = 'commented'
         }
 
         return {

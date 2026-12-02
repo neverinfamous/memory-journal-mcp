@@ -374,6 +374,31 @@ describe('src/codemode/param-normalizer.ts (applyArgInterceptions)', () => {
             })
         }
 
+        const ghIssueId = applyArgInterceptions('get_github_issue', [{ issue_id: '42' }])
+        if ('args' in ghIssueId) expect(ghIssueId.args[0]).toEqual({ issue_number: 42 })
+
+        const ghIssueConflict = applyArgInterceptions('get_github_issue', [
+            { issue_number: 42, issue_id: 43 },
+        ])
+        if ('args' in ghIssueConflict) {
+            expect(ghIssueConflict.args[0]).toEqual({ issue_number: 42, issue_id: 43 })
+        }
+
+        const ghPrId = applyArgInterceptions('get_github_pr', [{ pr_id: '10' }])
+        if ('args' in ghPrId) expect(ghPrId.args[0]).toEqual({ pr_number: 10 })
+
+        const ghCopilotPullNum = applyArgInterceptions('get_copilot_reviews', [
+            { pull_number: 541 },
+        ])
+        if ('args' in ghCopilotPullNum) expect(ghCopilotPullNum.args[0]).toEqual({ pr_number: 541 })
+
+        const ghPrConflict = applyArgInterceptions('get_copilot_reviews', [
+            { pr_number: 541, pr_id: 542 },
+        ])
+        if ('args' in ghPrConflict) {
+            expect(ghPrConflict.args[0]).toEqual({ pr_number: 541, pr_id: 542 })
+        }
+
         const ghClose = applyArgInterceptions('close_github_issue_with_entry', [
             { text: 'c1', description: 'res1' },
         ])

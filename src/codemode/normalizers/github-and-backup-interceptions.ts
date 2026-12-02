@@ -66,6 +66,25 @@ const SINGULAR_MILESTONE_METHODS: ReadonlySet<string> = new Set([
     'delete_github_milestone',
     'deleteGithubMilestone',
 ])
+const SINGULAR_ISSUE_METHODS: ReadonlySet<string> = new Set([
+    'get_github_issue',
+    'getGithubIssue',
+    'close_github_issue_with_entry',
+    'closeGithubIssueWithEntry',
+    'add_kanban_item',
+    'addKanbanItem',
+])
+const SINGULAR_PR_METHODS: ReadonlySet<string> = new Set([
+    'get_github_pr',
+    'getGithubPr',
+    'get_copilot_reviews',
+    'getCopilotReviews',
+])
+const MILESTONE_CONFLICT_AWARE_ALIASES: ReadonlySet<string> = new Set(['milestone_id'])
+const ISSUE_NUMBER_ALIASES = ['issue_id', 'issue'] as const
+const ISSUE_CONFLICT_AWARE_ALIASES: ReadonlySet<string> = new Set(ISSUE_NUMBER_ALIASES)
+const PR_NUMBER_ALIASES = ['pr_id', 'pull_number', 'pull_request_id', 'pr'] as const
+const PR_CONFLICT_AWARE_ALIASES: ReadonlySet<string> = new Set(PR_NUMBER_ALIASES)
 
 export function applyGithubAndBackupInterceptions(
     methodName: string,
@@ -156,6 +175,24 @@ function mapGithubTextKeys(methodName: string, obj: Record<string, unknown>): vo
     }
 }
 
+function remapSingularNumberAliases(
+    obj: Record<string, unknown>,
+    canonicalKey: string,
+    aliases: readonly string[],
+    conflictAwareAliases: ReadonlySet<string>
+): void {
+    for (const alias of aliases) {
+        const val = obj[alias]
+        if (val === undefined) continue
+        if (obj[canonicalKey] === undefined) {
+            obj[canonicalKey] = val
+            Reflect.deleteProperty(obj, alias)
+        } else if (conflictAwareAliases.has(alias) && Object.is(obj[canonicalKey], val)) {
+            Reflect.deleteProperty(obj, alias)
+        }
+    }
+}
+
 function mapKanbanAndMilestoneKeepAliases(methodName: string, obj: Record<string, unknown>): void {
     if (methodName === 'get_kanban_board' || methodName === 'getKanbanBoard') {
         for (const k of ['keep', 'path']) {
@@ -188,16 +225,28 @@ function mapKanbanAndMilestoneKeepAliases(methodName: string, obj: Record<string
         }
     }
     if (SINGULAR_MILESTONE_METHODS.has(methodName)) {
-        for (const alias of ['keep', 'milestone_id'] as const) {
-            const val = obj[alias]
-            if (val === undefined) continue
-            if (obj['milestone_number'] === undefined) {
-                obj['milestone_number'] = val
-                Reflect.deleteProperty(obj, alias)
-            } else if (alias === 'milestone_id' && Object.is(obj['milestone_number'], val)) {
-                Reflect.deleteProperty(obj, alias)
-            }
-        }
+        remapSingularNumberAliases(
+            obj,
+            'milestone_number',
+            ['keep', 'milestone_id'],
+            MILESTONE_CONFLICT_AWARE_ALIASES
+        )
+    }
+    if (SINGULAR_ISSUE_METHODS.has(methodName)) {
+        remapSingularNumberAliases(
+            obj,
+            'issue_number',
+            ISSUE_NUMBER_ALIASES,
+            ISSUE_CONFLICT_AWARE_ALIASES
+        )
+    }
+    if (SINGULAR_PR_METHODS.has(methodName)) {
+        remapSingularNumberAliases(
+            obj,
+            'pr_number',
+            PR_NUMBER_ALIASES,
+            PR_CONFLICT_AWARE_ALIASES
+        )
     }
 }
 

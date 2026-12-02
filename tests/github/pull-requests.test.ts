@@ -331,5 +331,76 @@ describe('PullRequestsManager', () => {
 
             expect(result.state).toBe('changes_requested')
         })
+
+        it('should match REST comment login "Copilot" (Bot) and exclude type User', async () => {
+            const client = createMockClient()
+            client.octokit!.rest.pulls.listReviews.mockResolvedValue({
+                data: [
+                    {
+                        id: 10,
+                        user: { login: 'copilot-pull-request-reviewer[bot]', type: 'Bot' },
+                        state: 'COMMENTED',
+                        body: 'Overview',
+                        submitted_at: '2025-01-01',
+                    },
+                ],
+            })
+            client.octokit!.rest.pulls.listReviewComments.mockResolvedValue({
+                data: [
+                    {
+                        id: 101,
+                        user: { login: 'Copilot', type: 'Bot' },
+                        body: 'Inline finding from Copilot',
+                        path: 'src/a.ts',
+                        line: 12,
+                        side: 'RIGHT',
+                        created_at: '2025-01-01',
+                    },
+                    {
+                        id: 102,
+                        user: { login: 'Copilot', type: 'User' },
+                        body: 'Should not match non-bot user',
+                        path: 'src/b.ts',
+                        line: 5,
+                        side: 'RIGHT',
+                        created_at: '2025-01-01',
+                    },
+                ],
+            })
+
+            const mgr = new PullRequestsManager(client as never)
+            const result = await mgr.getCopilotReviewSummary('owner', 'repo', 541)
+
+            expect(result.state).toBe('commented')
+            expect(result.commentCount).toBe(1)
+            expect(result.comments).toHaveLength(1)
+            expect(result.comments[0]!.body).toBe('Inline finding from Copilot')
+            expect(result.comments[0]!.path).toBe('src/a.ts')
+            expect(result.comments[0]!.line).toBe(12)
+        })
+
+        it('should set state=commented when Copilot comments exist without review entries', async () => {
+            const client = createMockClient()
+            client.octokit!.rest.pulls.listReviews.mockResolvedValue({ data: [] })
+            client.octokit!.rest.pulls.listReviewComments.mockResolvedValue({
+                data: [
+                    {
+                        id: 201,
+                        user: { login: 'Copilot', type: 'Bot' },
+                        body: 'Orphaned inline comment',
+                        path: 'src/c.ts',
+                        line: 8,
+                        side: 'RIGHT',
+                        created_at: '2025-01-01',
+                    },
+                ],
+            })
+
+            const mgr = new PullRequestsManager(client as never)
+            const result = await mgr.getCopilotReviewSummary('owner', 'repo', 1)
+
+            expect(result.state).toBe('commented')
+            expect(result.commentCount).toBe(1)
+        })
     })
 })

@@ -133,8 +133,8 @@ const GetGitHubIssuesSchemaMcp = z.object({
     ...githubScopeInputFields,
     owner: z.string().optional().describe('Repository owner - LEAVE EMPTY to auto-detect from git. Only specify if user explicitly provides.'),
     repo: z.string().optional().describe('Repository name - LEAVE EMPTY to auto-detect from git. Accepts repository name or full "owner/repo" slug.'),
-    state: z.string().optional().default('open'),
-    limit: relaxedNumber().optional().default(20),
+    state: z.string().optional().default('open').describe('Filter by state: open (default), closed, or all'),
+    limit: relaxedNumber().optional().default(20).describe('Max items to return (1-500, default 20)'),
 })
 const GetGitHubListInputSchema = z.object({
     ...githubOwnerRepoParseFields,
@@ -143,7 +143,7 @@ const GetGitHubListInputSchema = z.object({
 }).strict()
 const GetGitHubIssueSchemaMcp = z.object({
     ...githubScopeInputFields,
-    issue_number: relaxedNumber().optional(),
+    issue_number: relaxedNumber().optional().describe('Issue number'),
     owner: z.string().optional().describe('LEAVE EMPTY to auto-detect from git'),
     repo: z.string().optional().describe('LEAVE EMPTY to auto-detect from git'),
     truncate_body: relaxedNumber().optional().default(800).describe('Max characters for body text (0 = full body, default 800). Reduces token usage.'),
@@ -151,7 +151,7 @@ const GetGitHubIssueSchemaMcp = z.object({
 })
 const GetGitHubPrSchemaMcp = z.object({
     ...githubScopeInputFields,
-    pr_number: relaxedNumber().optional(),
+    pr_number: relaxedNumber().optional().describe('Pull request number'),
     owner: z.string().optional().describe('LEAVE EMPTY to auto-detect from git'),
     repo: z.string().optional().describe('LEAVE EMPTY to auto-detect from git'),
     truncate_body: relaxedNumber().optional().default(800).describe('Max characters for body text (0 = full body, default 800). Reduces token usage.'),

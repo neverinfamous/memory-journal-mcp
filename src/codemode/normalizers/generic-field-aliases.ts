@@ -21,8 +21,9 @@ export {
 const NUMERIC_ID_KEYS = [
     'entry_id', 'entryId', 'id', 'from_entry_id', 'fromEntryId', 'to_entry_id', 'toEntryId',
     'project_number', 'projectNumber', 'project_id', 'projectId',
-    'issue_number', 'issueNumber', 'pr_number', 'prNumber',
-    'milestone_number', 'milestoneNumber', 'offset', 'limit',
+    'issue_number', 'issueNumber', 'issue_id', 'issueId',
+    'pr_number', 'prNumber', 'pr_id', 'prId', 'pull_number', 'pullNumber', 'pull_request_id', 'pullRequestId',
+    'milestone_number', 'milestoneNumber', 'milestone_id', 'milestoneId', 'offset', 'limit',
 ]
 
 function isReadonlyAliasKey(key: string): boolean {

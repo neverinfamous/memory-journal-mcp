@@ -238,6 +238,7 @@ test.describe('Zod Sweep: GitHub', () => {
     const tools = [
         'get_github_issue',
         'get_github_pr',
+        'get_copilot_reviews',
         'create_github_issue_with_entry',
         'close_github_issue_with_entry',
         'move_kanban_item',
