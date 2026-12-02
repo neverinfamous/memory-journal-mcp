@@ -14,6 +14,7 @@ import { ErrorFieldsMixin } from './error-fields-mixin.js'
 import { logger } from '../../utils/logger.js'
 import * as path from 'node:path'
 import { ValidationError } from '../../types/errors.js'
+import { BACKUP_CONTROL_CHAR_RE } from '../../database/sqlite-adapter/backup-helpers.js'
 
 // ============================================================================
 // Output Schemas
@@ -178,7 +179,18 @@ const BackupJournalSchemaMcp = z.object({
     name: z.string().max(255).optional().describe('Custom backup name (optional, defaults to timestamp). Anti-Hallucination Hint: You can use positional args like mj.backup.backupJournal("my_name").'),
     compress: z.boolean().optional().describe('Anti-Hallucination Hint: Compression is natively handled by the database engine. This parameter is safely ignored.'),
 }).strict()
-const BackupJournalSchema = z.object({ name: z.string().max(255).optional(), compress: z.boolean().optional() }).strict()
+const BackupJournalSchema = z
+    .object({
+        name: z
+            .string()
+            .max(255)
+            .refine((v) => !BACKUP_CONTROL_CHAR_RE.test(v), {
+                message: 'Invalid or unsafe backup filename.',
+            })
+            .optional(),
+        compress: z.boolean().optional(),
+    })
+    .strict()
 const ListBackupsSchemaMcp = z.object({}).strict()
 const RestoreBackupSchemaMcp = z.object({
     filename: z.string().max(255).optional().describe('Backup filename to restore from (e.g., backup_2025-01-01.db). Anti-Hallucination Hint: Property is strictly `filename`, not `file`. You can pass positional args: mj.backup.restoreBackup("filename.db", true).'),
@@ -196,7 +208,7 @@ async function executeRestoreBackup(
     context: ToolContext
 ): Promise<Record<string, unknown> | ErrorResponse> {
     const { db, progress, config, vectorManager } = context
-    const input = RestoreBackupSchema.parse(params)
+    const input = RestoreBackupSchema.parse(params ?? {})
 
     if (!input.confirm) {
         return {
@@ -212,7 +224,7 @@ async function executeRestoreBackup(
         input.filename.includes('..') ||
         input.filename.includes('/') ||
         input.filename.includes('\\') ||
-        input.filename.includes('\0')
+        BACKUP_CONTROL_CHAR_RE.test(input.filename)
     ) {
         throw new ValidationError('Invalid backup filename', { filename: input.filename })
     }
@@ -257,7 +269,7 @@ async function executeBackupJournal(
     context: ToolContext
 ): Promise<Record<string, unknown> | ErrorResponse> {
     try {
-        const input = BackupJournalSchema.parse(params)
+        const input = BackupJournalSchema.parse(params ?? {})
         const progress = context.progress
         await sendProgress(progress, 0, 2, 'Creating backup...')
         const result = await context.db.exportToFile(input.name)
@@ -307,7 +319,7 @@ function executeCleanupBackups(
     context: ToolContext
 ): Record<string, unknown> | ErrorResponse {
     try {
-        const { keep_count } = CleanupBackupsSchema.parse(params)
+        const { keep_count } = CleanupBackupsSchema.parse(params ?? {})
         const result = context.db.deleteOldBackups(keep_count)
         const hasFailed = result.failed !== undefined && result.failed.length > 0
         const allFailed = result.deleted.length === 0 && hasFailed

@@ -205,6 +205,21 @@ describe('Backup Manager Edge Cases', () => {
         }
     })
 
+    it('should reject control characters in exportToFile and validateRestoreTarget without leaving temp files', async () => {
+        await expect(db.exportToFile('bad\nname')).rejects.toThrow('Invalid or unsafe backup filename')
+        await expect(db.exportToFile('bad\rname')).rejects.toThrow('Invalid or unsafe backup filename')
+        await expect(db.validateRestoreTarget('bad\nname.db')).rejects.toThrow(
+            'Invalid or unsafe backup filename'
+        )
+        const backupsDir = path.join(testDir, 'backups')
+        if (fs.existsSync(backupsDir)) {
+            const leftoverTmp = fs
+                .readdirSync(backupsDir)
+                .filter((name) => /\.tmp(?:-(?:wal|shm))?$/i.test(name))
+            expect(leftoverTmp).toEqual([])
+        }
+    })
+
     it('should not leave restore_tmp sidecar files after restoreFromFile', async () => {
         const backup = await db.exportToFile('clean-restore-sidecars')
         await db.restoreFromFile(backup.filename)

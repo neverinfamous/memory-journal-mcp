@@ -185,12 +185,15 @@ export async function writeVerifiedBackupFile(
     )
 }
 
+/** Control characters and Unicode line/paragraph separators disallowed in backup filenames */
+export const BACKUP_CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/u
+
 const WIN_RESERVED_RESTORE_RE =
     /^(?:CON|PRN|AUX|NUL|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])(?:\s*\..*)?\s*$/i
 
 function hasUnsafeRestoreSegment(name: string): boolean {
     return (
-        name.includes('\0') ||
+        BACKUP_CONTROL_CHAR_RE.test(name) ||
         name.includes(':') ||
         /[. ]$/.test(name) ||
         /%(?:2f|5c|2e|00)/i.test(name) ||

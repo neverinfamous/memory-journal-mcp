@@ -11,6 +11,7 @@ import {
     applySwappedDatabase,
     assertIncomingBackupIntact,
     assertWalCheckpointComplete,
+    BACKUP_CONTROL_CHAR_RE,
     countActiveEntries,
     preparePreRestoreSnapshot,
     releaseRestoreLock,
@@ -58,7 +59,7 @@ export class BackupManager {
         const backupsDir = this.ctx.getBackupsDir()
 
         if (backupName) {
-            if (backupName.includes('\0') || ENCODED_TRAVERSAL_RE.test(backupName)) {
+            if (BACKUP_CONTROL_CHAR_RE.test(backupName) || ENCODED_TRAVERSAL_RE.test(backupName)) {
                 throw new ValidationError('Invalid or unsafe backup filename.')
             }
             assertNoPathTraversal(backupName)
