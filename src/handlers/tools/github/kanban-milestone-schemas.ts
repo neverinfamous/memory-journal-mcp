@@ -9,7 +9,7 @@ const KanbanItemOutputSchema = z.object({
     id: z.string(),
     title: z.string(),
     url: z.string(),
-    type: z.enum(['ISSUE', 'PULL_REQUEST', 'DRAFT_ISSUE']),
+    type: z.enum(['ISSUE', 'PULL_REQUEST', 'DRAFT_ISSUE', 'REDACTED']),
     status: z.string().nullable(),
     number: z.number().optional(),
     labels: z.array(z.string()).optional(),

@@ -18,7 +18,7 @@ export interface ProjectV2Data {
         pageInfo?: { hasNextPage: boolean }
         nodes: {
             id: string
-            type: 'ISSUE' | 'PULL_REQUEST' | 'DRAFT_ISSUE'
+            type: 'ISSUE' | 'PULL_REQUEST' | 'DRAFT_ISSUE' | 'REDACTED'
             createdAt: string
             updatedAt: string
             fieldValues: {
@@ -55,7 +55,7 @@ export function groupItemsIntoColumns(
         const content = item.content
         const projectItem: ProjectV2Item = {
             id: item.id,
-            title: content?.title ?? 'Draft Issue',
+            title: content?.title ?? (item.type === 'REDACTED' ? 'Redacted Item' : 'Draft Issue'),
             url: content?.url ?? '',
             type: item.type,
             status: rawStatus ?? 'No Status',

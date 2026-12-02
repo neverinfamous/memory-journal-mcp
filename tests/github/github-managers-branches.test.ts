@@ -171,6 +171,51 @@ describe('ProjectsManager — branch coverage', () => {
             expect(result!.columns[0]!.items[0]!.title).toBe('Draft Issue')
         })
 
+        it('should map REDACTED items with null content to Redacted Item', async () => {
+            client.graphqlWithAuth = vi.fn().mockResolvedValue({
+                user: {
+                    projectV2: {
+                        id: 'P1',
+                        title: 'Test',
+                        fields: {
+                            nodes: [
+                                {
+                                    id: 'SF1',
+                                    name: 'Status',
+                                    options: [{ id: 'opt1', name: 'Todo' }],
+                                },
+                            ],
+                        },
+                        items: {
+                            nodes: [
+                                {
+                                    id: 'item-redacted',
+                                    type: 'REDACTED',
+                                    createdAt: '2025-01-01',
+                                    updatedAt: '2025-01-01',
+                                    fieldValues: {
+                                        nodes: [],
+                                    },
+                                    content: null,
+                                },
+                            ],
+                        },
+                    },
+                },
+            })
+            const result = await projects.getProjectKanban('owner', 1)
+            expect(result).not.toBeNull()
+            const noStatus = result?.columns.find((c) => c.status === 'No Status')
+            expect(noStatus).toBeDefined()
+            expect(noStatus?.items[0]).toMatchObject({
+                id: 'item-redacted',
+                title: 'Redacted Item',
+                type: 'REDACTED',
+                url: '',
+                status: 'No Status',
+            })
+        })
+
         it('should put items with unknown status into No Status column', async () => {
             client.graphqlWithAuth = vi.fn().mockResolvedValue({
                 user: {

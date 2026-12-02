@@ -186,7 +186,7 @@ export interface ProjectV2Item {
     id: string
     title: string
     url: string
-    type: 'ISSUE' | 'PULL_REQUEST' | 'DRAFT_ISSUE'
+    type: 'ISSUE' | 'PULL_REQUEST' | 'DRAFT_ISSUE' | 'REDACTED'
     status: string | null
     number?: number | undefined
     labels?: string[] | undefined
