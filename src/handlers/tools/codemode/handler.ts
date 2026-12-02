@@ -50,6 +50,37 @@ export {
     extractAndRecoverPreparedStatementCode,
 }
 
+const DROPPED_CONTEXT_ACCESS_RE = /\b(?:context|ctx)\s*(?:\.|\[)/
+const DROPPED_CONTEXT_ERROR_RE =
+    /(?:is not iterable|cannot read propert|cannot destructure|is not a function|is undefined)/i
+
+function isDroppedNullContext(rawContext: unknown): 'null' | '[null]' | null {
+    if (rawContext === null) return 'null'
+    if (Array.isArray(rawContext) && rawContext.length > 0 && rawContext.every((item) => item === null)) {
+        return '[null]'
+    }
+    return null
+}
+
+function enrichDroppedContextError(
+    rawError: string,
+    rawContext: unknown,
+    executionCode: string,
+    healingEnabled: boolean
+): string {
+    if (!healingEnabled) return rawError
+    const droppedKind = isDroppedNullContext(rawContext)
+    if (droppedKind === null) return rawError
+    if (!DROPPED_CONTEXT_ACCESS_RE.test(executionCode) || !DROPPED_CONTEXT_ERROR_RE.test(rawError)) {
+        return rawError
+    }
+    return (
+        `🛠️ AUTONOMOUS HEALING: \`context\` arrived as ${droppedKind} (the MCP client serializer dropped or null-coerced the nested value). ` +
+        `Pass nested objects/arrays as a JSON string in \`context\` (Code Mode auto-parses JSON strings into \`context.*\`) or inline the data in \`code\`. ` +
+        `Original error: ${rawError}`
+    )
+}
+
 function isRecoverableSyntaxError(errorMessage: string): boolean {
     const errLower = errorMessage.toLowerCase()
     return (
@@ -364,11 +395,17 @@ async function executeCodeModeHandler(
             forbidMutatingRecovery: payloadRes.fromQuerySource === true,
             onRecoveredDryRun: () => { recoveredDryRun = true },
         })
+        const sanitizedError =
+            typeof execResult?.error === 'string'
+                ? sanitizeErrorForLogging(
+                      enrichDroppedContextError(execResult.error, input.context, executionCode, healingEnabled)
+                  )
+                : execResult?.error
         return {
             success: Boolean(execResult?.success),
             executionTimeMs: Math.round((performance.now() - start) * 100) / 100,
             result: execResult?.result,
-            error: typeof execResult?.error === 'string' ? sanitizeErrorForLogging(execResult.error) : execResult?.error,
+            error: sanitizedError,
             metrics: execResult?.metrics,
             simulated: finalIsDryRun || recoveredDryRun ? true : undefined,
             project_id: sessionRes.projectId,

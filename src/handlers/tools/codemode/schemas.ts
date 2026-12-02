@@ -189,10 +189,15 @@ export const ExecuteCodeSchemaMcp = z.object({
         .describe(
             'If true, state-modifying API calls (create_entry, update_entry, etc.) will be skipped, returning simulated success.'
         ),
-    context: z.unknown()
+    context: z.union([
+        z.record(z.string(), z.unknown()),
+        z.string(),
+        z.array(z.unknown()),
+        z.null(),
+    ])
         .optional()
         .describe(
-            'A JSON object, string, or array to pass variables directly into the sandbox (accessible via `context` inside JS code). Use this to pass file contents, external text, or complex entry objects into Code Mode without requiring `fs` or dynamic `require()`.'
+            'A JSON object, JSON string, or array to pass variables directly into the sandbox (accessible via `context` inside JS code). Use this to pass file contents, external text, or complex entry objects into Code Mode without requiring `fs` or dynamic `require()`. Tip: When passing nested arrays of objects across MCP clients, a JSON string (e.g. `JSON.stringify({ plan: [...] })`) is auto-parsed into `context.*` and avoids client-side null coercion.'
         ),
     readonly: z
         .boolean()

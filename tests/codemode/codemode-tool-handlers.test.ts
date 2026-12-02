@@ -289,5 +289,44 @@ describe('mj_execute_code Tool Handler', () => {
             expect(result.success).toBe(false)
             expect(result.error).toContain('Security validation failed')
         })
+
+        it('should expose explicit union schema for context and emit autonomous healing when client serializes context as null or [null]', async () => {
+            const { ExecuteCodeSchemaMcp } = await import(
+                '../../src/handlers/tools/codemode/schemas.js'
+            )
+            expect(ExecuteCodeSchemaMcp.shape.context.safeParse({ plan: [1, 2] }).success).toBe(true)
+            expect(ExecuteCodeSchemaMcp.shape.context.safeParse('{"plan":[1,2]}').success).toBe(true)
+            expect(ExecuteCodeSchemaMcp.shape.context.safeParse([1, 2]).success).toBe(true)
+            expect(ExecuteCodeSchemaMcp.shape.context.safeParse(null).success).toBe(true)
+
+            const nullRes = (await callTool(
+                'mj_execute_code',
+                { code: 'for (const item of context.plan) { return item; }', context: null },
+                db
+            )) as { success: boolean; error?: string }
+            expect(nullRes.success).toBe(false)
+            expect(nullRes.error).toContain('🛠️ AUTONOMOUS HEALING')
+            expect(nullRes.error).toContain('arrived as null')
+
+            const nullArrRes = (await callTool(
+                'mj_execute_code',
+                { code: 'for (const item of context.plan) { return item; }', context: [null] },
+                db
+            )) as { success: boolean; error?: string }
+            expect(nullArrRes.success).toBe(false)
+            expect(nullArrRes.error).toContain('🛠️ AUTONOMOUS HEALING')
+            expect(nullArrRes.error).toContain('arrived as [null]')
+
+            const jsonStrRes = (await callTool(
+                'mj_execute_code',
+                {
+                    code: 'return context.plan.map((n) => n * 2);',
+                    context: JSON.stringify({ plan: [3, 4] }),
+                },
+                db
+            )) as { success: boolean; result?: number[] }
+            expect(jsonStrRes.success).toBe(true)
+            expect(jsonStrRes.result).toEqual([6, 8])
+        })
     })
 })
