@@ -251,11 +251,30 @@ describe('git-part1 strict schema, workdir, and wire validation coverage', () =>
             )
             expect(happySearch['success']).toBe(true)
 
+            const equivalentAliases = parseMcpToolPayload(
+                await client.callTool({
+                    name: 'get_commit_history',
+                    arguments: {
+                        repo: 'test-repo',
+                        maxCount: 2,
+                        max_count: '2',
+                        sortBy: 'date',
+                        sort_by: 'date',
+                        techDebtAudit: false,
+                        tech_debt_audit: false,
+                    },
+                })
+            )
+            expect(equivalentAliases['success']).toBe(true)
+
             const wireErrorCases: Array<[string, Record<string, unknown>]> = [
                 ['get_commit_history', { workspace_id: '   ' }],
                 ['get_commit_history', { repo: '' }],
                 ['get_commit_history', { repo: 'test-repo', maxCount: 'abc' }],
                 ['get_commit_history', { repo: 'test-repo', maxCount: 10001 }],
+                ['get_commit_history', { repo: 'test-repo', maxCount: 2, max_count: 5 }],
+                ['get_commit_history', { repo: 'test-repo', sortBy: 'date', sort_by: 'impact' }],
+                ['get_commit_history', { repo: 'test-repo', techDebtAudit: true, tech_debt_audit: false }],
                 ['get_commit_history', { repo: 'test-repo', ref: 123 }],
                 ['get_commit_history', { repo: 'test-repo', uncommitted: 'true' }],
                 ['get_commit_history', { repo: 'test-repo', path: '   ' }],
@@ -274,6 +293,9 @@ describe('git-part1 strict schema, workdir, and wire validation coverage', () =>
                 ['search_commits', { repo: 'test-repo', query: '[' }],
                 ['search_commits', { workspace_id: '   ', query: 'feat' }],
                 ['search_commits', { repo: 'test-repo', query: 'feat', maxCount: 'abc' }],
+                ['search_commits', { repo: 'test-repo', query: 'feat', maxCount: 2, max_count: 5 }],
+                ['search_commits', { repo: 'test-repo', query: 'feat', sortBy: 'date', sort_by: 'impact' }],
+                ['search_commits', { repo: 'test-repo', query: 'feat', techDebtAudit: true, tech_debt_audit: false }],
                 ['search_commits', { repo: 'test-repo', query: 'feat', unknown_key: 'abc' }],
             ]
 

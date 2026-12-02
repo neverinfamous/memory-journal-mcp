@@ -75,12 +75,15 @@ function preserveBooleanFlagAliasConflict(
     return true
 }
 
-const SCOPE_CONFLICT_SLOTS: ReadonlyMap<string, readonly [string, string]> = new Map([
+const ALIAS_CONFLICT_SLOTS: ReadonlyMap<string, readonly [string, string]> = new Map([
     ['workspace_id', ['workspace_id', 'workspaceId']],
     ['project_number', ['project_number', 'projectNumber']],
+    ['sort_by', ['sort_by', 'sortBy']],
+    ['max_count', ['max_count', 'maxCount']],
+    ['tech_debt_audit', ['tech_debt_audit', 'techDebtAudit']],
 ])
 
-function preserveScopeAliasConflict(
+function preserveCamelSnakeAliasConflict(
     obj: Record<string, unknown>,
     newObj: Record<string, unknown>,
     k: string,
@@ -89,7 +92,7 @@ function preserveScopeAliasConflict(
     depth: number
 ): boolean {
     if (v === undefined) return false
-    const slot = SCOPE_CONFLICT_SLOTS.get(snakeKey)
+    const slot = ALIAS_CONFLICT_SLOTS.get(snakeKey)
     if (slot === undefined) return false
     const [primary, secondary] = slot
     const hasConflict = Object.entries(obj).some(
@@ -140,7 +143,7 @@ export function deepCamelToSnake(
         if (depth <= 2 && preserveBooleanFlagAliasConflict(obj, newObj, k, snakeKey, v)) {
             continue
         }
-        if (depth <= 2 && preserveScopeAliasConflict(obj, newObj, k, snakeKey, v, depth)) {
+        if (depth <= 2 && preserveCamelSnakeAliasConflict(obj, newObj, k, snakeKey, v, depth)) {
             continue
         }
         if (k !== snakeKey && Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined) {

@@ -334,6 +334,9 @@ test.describe('Stdio Transport & SDK Boundary Parity', () => {
             ['get_commit_history', { repo: '' }],
             ['get_commit_history', { repo: 'memory-journal-mcp', maxCount: 'abc' }],
             ['get_commit_history', { repo: 'memory-journal-mcp', maxCount: 10001 }],
+            ['get_commit_history', { repo: 'memory-journal-mcp', maxCount: 2, max_count: 5 }],
+            ['get_commit_history', { repo: 'memory-journal-mcp', sortBy: 'date', sort_by: 'impact' }],
+            ['get_commit_history', { repo: 'memory-journal-mcp', techDebtAudit: true, tech_debt_audit: false }],
             ['get_commit_history', { repo: 'memory-journal-mcp', ref: 123 }],
             ['get_commit_history', { repo: 'memory-journal-mcp', uncommitted: 'true' }],
             ['get_commit_history', { repo: 'memory-journal-mcp', path: '../../etc/passwd' }],
@@ -347,6 +350,8 @@ test.describe('Stdio Transport & SDK Boundary Parity', () => {
             ['search_commits', { repo: 'memory-journal-mcp', query: 123 }],
             ['search_commits', { workspace_id: '   ', query: 'feat' }],
             ['search_commits', { repo: 'memory-journal-mcp', query: 'feat', maxCount: 'abc' }],
+            ['search_commits', { repo: 'memory-journal-mcp', query: 'feat', maxCount: 2, max_count: 5 }],
+            ['search_commits', { repo: 'memory-journal-mcp', query: 'feat', sortBy: 'date', sort_by: 'impact' }],
             ['search_commits', { repo: 'memory-journal-mcp', query: 'feat', unknown_key_xyz: 123 }],
         ]
         for (const [toolName, args] of invalidCases) {
