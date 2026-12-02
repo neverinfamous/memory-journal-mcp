@@ -43,6 +43,8 @@ describe('adversarial-audit-skill prompt', () => {
         expect(text).toContain('executing automation/sidecar prompt')
         expect(text).toContain('interactive HITL')
         expect(text).toContain('repo-local workflow skills')
+        expect(text).toContain('subagent lifecycle safety')
+        expect(text).toContain('detached-child cleanup')
         expect(text).not.toContain('pairStoredScope')
         expect(text).not.toContain('Detector 3 (complexity)')
         expect(text).not.toContain('C:\\Users')

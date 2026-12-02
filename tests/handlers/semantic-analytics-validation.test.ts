@@ -85,7 +85,15 @@ describe('semantic, vector admin, and analytics strict validation coverage', () 
 
     afterEach(() => {
         db.close()
-        fs.rmSync(tmpDir, { recursive: true, force: true })
+        try {
+            fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+        } catch (err: unknown) {
+            const code =
+                err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined
+            if (code !== 'EPERM' && code !== 'EBUSY' && code !== 'ENOENT') {
+                throw err
+            }
+        }
     })
 
     it('enforces tag bounds on SemanticSearchSchema and .describe() on all MCP input schemas', () => {
@@ -104,9 +112,11 @@ describe('semantic, vector admin, and analytics strict validation coverage', () 
                 exclude_tags: Array(101).fill('a'),
             }).success
         ).toBe(false)
+        // Relaxed *SchemaMcp intentionally omits .max() on tags so over-length values reach
+        // handler-side SemanticSearchSchema and return structured VALIDATION_ERROR without -32602.
         expect(
             SemanticSearchSchemaMcp.safeParse({ query: 'perf', tags: ['a'.repeat(101)] }).success
-        ).toBe(false)
+        ).toBe(true)
 
         expect(
             AddToVectorIndexSchema.safeParse({ entry_id: 1, workspace_id: '   ' }).success
