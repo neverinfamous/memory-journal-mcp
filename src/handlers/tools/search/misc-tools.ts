@@ -7,7 +7,12 @@ import { activeProjectRegistry, alignedProjectFilter } from '../../../utils/writ
 import { parsePositiveProjectNumber } from '../../../utils/safe-positive-int.js'
 import { VectorStatsOutputSchema } from './schemas.js'
 import { coerceIntString } from '../schemas/constants-and-primitives.js'
-import { EntriesListOutputSchema, MAX_QUERY_LIMIT, relaxedNumber } from '../schemas.js'
+import {
+    EntriesListOutputSchema,
+    MAX_QUERY_LIMIT,
+    relaxedNumber,
+    StrictWorkspaceIdSchema,
+} from '../schemas.js'
 
 function preprocessProjectNumber(val: unknown): unknown {
     if (val === undefined) return undefined
@@ -15,12 +20,18 @@ function preprocessProjectNumber(val: unknown): unknown {
     return parsed ?? Number.NaN
 }
 
-const EmptyStrictSchema = z.object({}).strict()
+export const EmptyStrictSchema = z.object({}).strict()
 
-const ListDeletedEntriesMcpSchema = z
+export const ListDeletedEntriesMcpSchema = z
     .object({
-        limit: relaxedNumber().optional().default(50),
-        offset: relaxedNumber().optional().default(0),
+        limit: relaxedNumber()
+            .optional()
+            .default(50)
+            .describe(`Maximum entries to return (1-${String(MAX_QUERY_LIMIT)}, default: 50)`),
+        offset: relaxedNumber()
+            .optional()
+            .default(0)
+            .describe('Zero-based offset for pagination (default: 0)'),
         workspace_id: z.string().optional().describe('Filter by workspace ID, or "*" for all workspaces'),
         workspaceId: z.string().optional().describe('Workspace identifier alias'),
         project_number: relaxedNumber().optional().describe('Filter by numeric project ID'),
@@ -28,15 +39,15 @@ const ListDeletedEntriesMcpSchema = z
     })
     .strict()
 
-const ListDeletedEntriesStrictSchema = z
+export const ListDeletedEntriesStrictSchema = z
     .object({
         limit: z.preprocess(
             coerceIntString,
             z.number().int().min(1).max(MAX_QUERY_LIMIT).optional().default(50)
         ),
         offset: z.preprocess(coerceIntString, z.number().int().min(0).optional().default(0)),
-        workspace_id: z.string().max(255).optional(),
-        workspaceId: z.string().max(255).optional(),
+        workspace_id: StrictWorkspaceIdSchema.optional(),
+        workspaceId: StrictWorkspaceIdSchema.optional(),
         project_number: z.preprocess(preprocessProjectNumber, z.number().int().positive().optional()),
         projectNumber: z.preprocess(preprocessProjectNumber, z.number().int().positive().optional()),
     })
@@ -92,7 +103,7 @@ function executeGetVectorIndexStats(
 
 function executeListDeletedEntries(context: ToolContext, params: unknown): unknown {
     try {
-        const parsed = ListDeletedEntriesStrictSchema.parse(params)
+        const parsed = ListDeletedEntriesStrictSchema.parse(params ?? {})
         if (
             parsed.workspace_id !== undefined &&
             parsed.workspaceId !== undefined &&
