@@ -325,6 +325,26 @@ test.describe('Stdio Transport & SDK Boundary Parity', () => {
             ['team_get_collaboration_matrix', { workspace_id: 'memory-journal-mcp', limit: true }],
             ['team_get_collaboration_matrix', { workspace_id: 'memory-journal-mcp', limit: 101 }],
             ['team_get_collaboration_matrix', { workspace_id: 'memory-journal-mcp', unknown_key_xyz: 123 }],
+            ['team_backup', { workspace_id: '' }],
+            ['team_backup', { workspace_id: '   ' }],
+            ['team_backup', { workspace_id: 123 }],
+            ['team_backup', { project_number: 0 }],
+            ['team_backup', { project_number: true }],
+            ['team_backup', { name: 123 }],
+            ['team_backup', { name: 'foo\nbar' }],
+            ['team_backup', { name: 'a'.repeat(256) }],
+            ['team_backup', { name: '%2e%2e' }],
+            ['team_backup', { session_id: 'sess-1' }],
+            ['team_backup', { unknown_key_xyz: 123 }],
+            ['team_list_backups', { workspace_id: '' }],
+            ['team_list_backups', { workspace_id: '   ' }],
+            ['team_list_backups', { workspace_id: 123 }],
+            ['team_list_backups', { project_number: 0 }],
+            ['team_list_backups', { project_number: true }],
+            ['team_list_backups', { limit: 5 }],
+            ['team_list_backups', { q: 'x' }],
+            ['team_list_backups', { session_id: 'sess-1' }],
+            ['team_list_backups', { unknown_key_xyz: 123 }],
             ['export_entries', { workspace_id: '   ' }],
             ['export_entries', { limit: 'abc' }],
             ['export_entries', { start_date: 123 }],
@@ -465,6 +485,15 @@ test.describe('Stdio Transport & SDK Boundary Parity', () => {
             expect(parsed.rawText, `${toolName} leaked -32602`).not.toContain('-32602')
             expectHandlerError(parsed.payload)
             expect(parsed.payload['code'], `${toolName} (${JSON.stringify(args)}) code`).toBe('VALIDATION_ERROR')
+        }
+
+        for (const badName of ['../escape', 'CON']) {
+            const res = await callToolRaw(client, 'team_backup', { name: badName })
+            const parsed = parseRawToolPayload(res)
+            expect(parsed.rawText, `team_backup(${badName}) leaked -32602`).not.toContain('-32602')
+            expectHandlerError(parsed.payload)
+            expect(parsed.payload['code'], `team_backup(${badName}) code`).toBe('PATH_TRAVERSAL')
+            expect(parsed.payload['category'], `team_backup(${badName}) category`).toBe('validation')
         }
     })
 

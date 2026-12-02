@@ -1886,6 +1886,26 @@ for (const file of standardFiles) {
     ].join('\n');
     fixedContent = fixedContent.replace(/### 14\.8 Team Analytics[\s\S]*$/, teamAnalyticsBody);
   }
+  if (file === 'test-team-backup.md') {
+    const teamBackupBody = [
+      '### 14.13 Team Backup',
+      '',
+      '> [!NOTE]',
+      '> - **Test DB & Cleanup Isolation**: Pass `use_test_db: true` on EVERY live Direct MCP call (`team_backup`, `team_list_backups`, including scoped `{ workspace_id: "test-ws", project_number: 999 }` checks) so primary `memory-journal-team.db` stays untouched, and delete temporary `.db` backup files created in the test backups directory (`backups-team-test-*`) afterward.',
+      '> - **Client / `PreToolUse` Pre-Validation**: Non-matching JSON Schema types (e.g., `name: 123`, `workspace_id: 123`, `project_number: true`) blocked before transport are verified via `tests/handlers/team-data.test.ts` and `tests/e2e/stdio-transport.spec.ts`.',
+      '',
+      '| Test                       | Command/Action                                                                                                                               | Expected Result                                                                                                  |',
+      '| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |',
+      '| Named backup               | `team_backup(name: "team-test-backup", use_test_db: true)`                                                                                   | `success: true`, `filename`, `path`, `sizeBytes`                                                                 |',
+      '| Auto-named backup          | `team_backup(use_test_db: true)`                                                                                                             | Backup created with auto-generated timestamped name                                                              |',
+      '| List backups               | `team_list_backups(use_test_db: true)`                                                                                                       | `backups` array with metadata, `total`, `backupsDirectory`                                                       |',
+      '| Scoped database-wide hints | `team_backup(workspace_id: "test-ws", project_number: 999, name: "team-test-scoped", use_test_db: true)` & `team_list_backups(...)`          | Succeeds and returns `scopeNote` (`"Database-wide team backup"` / `"Database-wide team backups"`)                |',
+      '| Strict & boundary limits   | Pass `workspace_id: ""` / `"   "`, `project_number: 0` / `"01"` / `"abc"`, `unknown_key_xyz: 123`, `name: "foo\\nbar"` / `>255` chars / `"../escape"` / `"CON"` / `"%2e%2e"`, and `team_list_backups` `limit: 5` / `q: "x"` | Returns structured `VALIDATION_ERROR` or `PATH_TRAVERSAL` (`category: "validation"`; never `BACKUP_FAILED` or raw `-32602`), and `team_list_backups` names `team_list_backups` in interception errors |',
+      '',
+      '---',
+    ].join('\n');
+    fixedContent = fixedContent.replace(/### 14\.13 Team Backup[\s\S]*$/, teamBackupBody);
+  }
   if (file === 'test-tool-group-admin-part2.md') {
     const adminPart2Body = [
       '## 1. Zod Boundary & Type Mismatch Matrix',

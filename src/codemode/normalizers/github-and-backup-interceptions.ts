@@ -375,7 +375,7 @@ function applyBackupInterceptions(
             return {
                 error: {
                     success: false,
-                    error: 'list_backups does not support search queries or other parameters. It lists all available backups.',
+                    error: `${methodName} does not support search queries or other parameters. It lists all available backups.`,
                     code: 'VALIDATION_ERROR',
                     category: 'validation',
                     suggestion: 'Remove these parameters.',
@@ -387,7 +387,7 @@ function applyBackupInterceptions(
             return {
                 error: {
                     success: false,
-                    error: 'list_backups does not support a limit parameter.',
+                    error: `${methodName} does not support a limit parameter.`,
                     code: 'VALIDATION_ERROR',
                     category: 'validation',
                     suggestion: 'Remove the limit parameter.',

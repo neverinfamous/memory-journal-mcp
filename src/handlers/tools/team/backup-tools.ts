@@ -4,16 +4,17 @@
  * Tools: team_backup, team_list_backups
  */
 
-import { z } from 'zod'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
+import { MemoryJournalMcpError } from '../../../types/errors.js'
 import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import { sendProgress } from '../../../utils/progress-utils.js'
 import { TEAM_DB_ERROR_RESPONSE } from './helpers.js'
-import { relaxedNumber, StrictProjectNumberSchema } from '../schemas.js'
 import {
     TeamBackupSchema,
     TeamBackupSchemaMcp,
     TeamBackupOutputSchema,
+    TeamListBackupsSchema,
+    TeamListBackupsSchemaMcp,
     TeamBackupsListOutputSchema,
 } from './schemas.js'
 import * as path from 'node:path'
@@ -21,20 +22,6 @@ import * as path from 'node:path'
 // ============================================================================
 // Tool Definitions
 // ============================================================================
-
-const TeamListBackupsStrictSchema = z
-    .object({
-        project_number: StrictProjectNumberSchema.optional(),
-        workspace_id: z.string().max(255).optional(),
-    })
-    .strict()
-
-const TeamListBackupsSchemaMcp = z
-    .object({
-        project_number: relaxedNumber().optional(),
-        workspace_id: z.string().optional(),
-    })
-    .loose()
 
 async function executeTeamBackup(
     teamDb: NonNullable<ToolContext['teamDb']>,
@@ -50,6 +37,9 @@ async function executeTeamBackup(
     try {
         result = await teamDb.exportToFile(input.name)
     } catch (exportErr) {
+        if (exportErr instanceof MemoryJournalMcpError) {
+            throw exportErr
+        }
         return {
             success: false,
             error: sanitizeErrorMessageForResponse(
@@ -81,7 +71,7 @@ function executeTeamListBackups(
     teamDb: NonNullable<ToolContext['teamDb']>,
     params: unknown
 ): unknown {
-    const parsed = TeamListBackupsStrictSchema.parse(params ?? {})
+    const parsed = TeamListBackupsSchema.parse(params ?? {})
 
     const backups = teamDb.listBackups()
     const maskedBackups = backups.map((b) => ({
@@ -97,10 +87,9 @@ function executeTeamListBackups(
         ...(parsed.project_number !== undefined || parsed.workspace_id !== undefined
             ? { scopeNote: 'Database-wide team backups' }
             : {}),
-        hint:
-            backups.length === 0
-                ? 'No team backups found. Use team_backup to create one.'
-                : undefined,
+        ...(backups.length === 0
+            ? { hint: 'No team backups found. Use team_backup to create one.' }
+            : {}),
     }
 }
 

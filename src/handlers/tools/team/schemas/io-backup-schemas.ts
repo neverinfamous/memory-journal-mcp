@@ -6,8 +6,10 @@ import {
     DATE_FORMAT_MESSAGE,
     isValidCalendarDate,
     StrictProjectNumberSchema,
+    StrictWorkspaceIdSchema,
 } from '../../schemas.js'
 import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
+import { BACKUP_CONTROL_CHAR_RE } from '../../../../database/sqlite-adapter/backup-helpers.js'
 
 /** team_export_entries — strict */
 export const TeamExportEntriesSchema = z
@@ -50,11 +52,37 @@ export const TeamBackupSchemaMcp = z.object({
 /** team_backup — strict */
 export const TeamBackupSchema = z
     .object({
-        name: z.string().max(255).optional().describe('Optional custom backup filename stem'),
-        project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-        workspace_id: z.string().max(255).optional(),
+        name: z
+            .string()
+            .max(255)
+            .refine((v) => !BACKUP_CONTROL_CHAR_RE.test(v), {
+                message: 'Invalid or unsafe backup filename.',
+            })
+            .optional()
+            .describe('Optional custom backup filename stem'),
+        project_number: StrictProjectNumberSchema.optional(),
+        workspace_id: StrictWorkspaceIdSchema.optional(),
     })
     .strict()
+
+/** team_list_backups — strict */
+export const TeamListBackupsSchema = z
+    .object({
+        project_number: StrictProjectNumberSchema.optional(),
+        workspace_id: StrictWorkspaceIdSchema.optional(),
+    })
+    .strict()
+
+/** team_list_backups — relaxed */
+export const TeamListBackupsSchemaMcp = z.object({
+    project_number: relaxedNumber()
+        .optional()
+        .describe('Ignored (database-wide backup listing).'),
+    workspace_id: z
+        .string()
+        .optional()
+        .describe('Ignored (database-wide backup listing).'),
+})
 
 export const TeamExportOutputSchema = z
     .object({
