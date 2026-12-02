@@ -67,6 +67,14 @@ test.describe('Numeric Coercion: Core', () => {
     test('get_recent_entries with limit: "abc" → handler error or coerced default', async () => {
         await assertNumericCoercion('get_recent_entries', { limit: 'abc' })
     })
+
+    test('get_entry_history with entry_id: "abc" → handler error', async () => {
+        await assertNumericCoercion('get_entry_history', { entry_id: 'abc' })
+    })
+
+    test('list_tags with project_number: "abc" → handler error', async () => {
+        await assertNumericCoercion('list_tags', { project_number: 'abc' })
+    })
 })
 
 // =============================================================================

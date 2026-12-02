@@ -266,7 +266,7 @@ export const GetEntryByIdSchema = z.preprocess(
         entry_id: z.preprocess(coerceIntString, z.number().int().positive()),
         include_relationships: z.boolean().optional().default(true),
         project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-        workspace_id: z.string().max(255).optional(),
+        workspace_id: StrictWorkspaceIdSchema.optional(),
         source: z.enum(['personal', 'team']).optional(),
     }).strict()
 )
@@ -274,10 +274,10 @@ export const GetEntryByIdSchema = z.preprocess(
 export const GetEntryByIdSchemaMcp = z.object({
     entry_id: relaxedNumber().optional().describe('The numeric ID of the entry to retrieve'),
     include_relationships: z.boolean().optional().default(true).describe('If true, includes all linked relationships (causal, related) in the response'),
-    project_number: relaxedNumber().optional(),
+    project_number: relaxedNumber().optional().describe('Optional numeric project ID to scope the lookup'),
     workspace_id: z.string().optional().describe('Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key. [ANTI-HALLUCINATION] If an entry returns RESOURCE_NOT_FOUND, it might belong to another workspace. Set workspace_id: "*" to search globally.'),
     source: z.string().optional().describe("Store to read from: 'personal' (default) or 'team' (delegates to team_get_entry_by_id with Team RBAC)"),
-    uri: z.string().optional(),
+    uri: z.string().optional().describe('Optional MCP resource URI alias (e.g., "memory://entries/123")'),
 })
 
 export const EntryByIdOutputSchema = z
@@ -327,7 +327,7 @@ export const GetRecentEntriesSchema = z.preprocess(
     z.object({
         limit: z.preprocess(coerceIntString, z.number().int().min(1).max(MAX_SEARCH_LIMIT)).optional().default(10),
         project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-        workspace_id: z.string().max(255).optional(),
+        workspace_id: StrictWorkspaceIdSchema.optional(),
         is_personal: z.boolean().optional(),
         sort_by: z
             .enum(['timestamp', 'importance'])
@@ -358,17 +358,17 @@ export const GetRecentEntriesSchemaMcp = z.preprocess(
             .optional()
             .default(10)
             .describe(`Maximum entries to return (max ${String(MAX_SEARCH_LIMIT)})`),
-        project_number: relaxedNumber().optional(),
+        project_number: relaxedNumber().optional().describe('Optional numeric project ID to filter results'),
         workspace_id: z.string().optional().describe('Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'),
-        is_personal: z.boolean().optional(),
+        is_personal: z.boolean().optional().describe('Filter by personal (true) vs non-personal (false) entries'),
         sort_by: z
             .string()
             .optional()
             .default('timestamp')
             .describe('Sort results by timestamp (default) or importance score'),
-        cursor: z.string().max(500).optional(),
+        cursor: z.string().max(500).optional().describe('Pagination cursor returned by a previous page'),
         offset: relaxedNumber().optional().default(0).describe('Zero-based offset for pagination (used when cursor is not provided)'),
-        include_archived: z.boolean().optional().default(false),
+        include_archived: z.boolean().optional().default(false).describe('Include archived entries in results'),
         exclude_tags: z.array(z.string().max(100)).max(50).optional().describe('Exclude entries having any of these tags'),
     })
 )
@@ -381,13 +381,13 @@ export const GetEntryHistorySchema = z
     .object({
         entry_id: z.preprocess(coerceIntString, z.number().int().positive()),
         project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-        workspace_id: z.string().max(255).optional(),
+        workspace_id: StrictWorkspaceIdSchema.optional(),
     })
     .strict()
 
 export const GetEntryHistorySchemaMcp = z.object({
     entry_id: relaxedNumber().optional().describe('The numeric ID of the entry'),
-    project_number: relaxedNumber().optional(),
+    project_number: relaxedNumber().optional().describe('Optional numeric project ID to scope the lookup'),
     workspace_id: z.string().optional().describe('Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'),
 })
 
@@ -438,13 +438,13 @@ export const GetRecentEntriesOutputSchema = z
 export const ListTagsSchema = z
     .object({
         project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-        workspace_id: z.string().max(255).optional(),
+        workspace_id: StrictWorkspaceIdSchema.optional(),
     })
     .strict()
 
 export const ListTagsSchemaMcp = z.object({
-    project_number: relaxedNumber().optional(),
-    workspace_id: z.string().optional(),
+    project_number: relaxedNumber().optional().describe('Optional numeric project ID to filter tag usage counts'),
+    workspace_id: z.string().optional().describe('Optional workspace isolation identifier (e.g. "alpha", or "*" for all workspaces).'),
 })
 
 export const TestSimpleSchema = z

@@ -194,6 +194,7 @@ test.describe('Stdio Transport & SDK Boundary Parity', () => {
         expectHandlerError(missing.payload)
 
         const invalidCases: Array<[string, Record<string, unknown>]> = [
+            ['create_entry', { workspace_id: 'memory-journal-mcp', project_number: 5, content: 123 }],
             ['create_entry', { workspace_id: 'memory-journal-mcp', project_number: 5, content: true }],
             ['create_entry', { workspace_id: 'memory-journal-mcp', project_number: 5, content: ['array'] }],
             ['create_entry', { workspace_id: '   ', project_number: 5, content: 'blank ws' }],
@@ -201,6 +202,14 @@ test.describe('Stdio Transport & SDK Boundary Parity', () => {
             ['create_entry', { workspace_id: 'memory-journal-mcp', project_number: 5, content: 'ctrl tag', tags: ['bad\u0001tag'] }],
             ['create_entry', { workspace_id: 'memory-journal-mcp', project_number: 5, content: 'bad pr', pr_number: 'abc' }],
             ['create_entry', { workspace_id: 'memory-journal-mcp', project_number: 5, content: 'strict extra', random_field: 'ignore_me' }],
+            ['get_entry_by_id', { workspace_id: '   ', entry_id: 1 }],
+            ['get_entry_by_id', { workspace_id: 'memory-journal-mcp', entry_id: 'abc' }],
+            ['get_recent_entries', { workspace_id: '   ' }],
+            ['get_recent_entries', { workspace_id: 'memory-journal-mcp', limit: 'abc' }],
+            ['get_entry_history', { workspace_id: '   ', entry_id: 1 }],
+            ['get_entry_history', { workspace_id: 'memory-journal-mcp', entry_id: 'abc' }],
+            ['list_tags', { workspace_id: '   ' }],
+            ['list_tags', { workspace_id: 'memory-journal-mcp', project_number: 'abc' }],
             ['batch_create_entries', { workspace_id: 'memory-journal-mcp', project_number: 5, entries: 'abc' }],
             ['batch_update_entries', { workspace_id: 'memory-journal-mcp', project_number: 5, updates: 'abc' }],
             ['batch_delete_entries', { workspace_id: 'memory-journal-mcp', project_number: 5, entry_ids: 'abc' }],

@@ -159,7 +159,7 @@ function executeGetRecentEntries(
     context: ToolContext
 ): Record<string, unknown> | ErrorResponse {
     try {
-        const input = GetRecentEntriesSchema.parse(params)
+        const input = GetRecentEntriesSchema.parse(params ?? {})
         const wsId = resolveWorkspaceId(input.workspace_id, input.project_number, context.config)
         const projectNumber = alignedProjectFilter(
             wsId,

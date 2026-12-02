@@ -88,7 +88,7 @@ async function assertZodHandlerError(toolName: string) {
 // =============================================================================
 
 test.describe('Zod Sweep: Core', () => {
-    const tools = ['create_entry', 'get_entry_by_id']
+    const tools = ['create_entry', 'get_entry_by_id', 'get_entry_history']
 
     for (const tool of tools) {
         test(`${tool}({}) → handler error`, async () => {
