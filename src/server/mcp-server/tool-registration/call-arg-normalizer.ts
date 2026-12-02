@@ -29,11 +29,9 @@ import {
 } from './create-scope-interceptor.js'
 import type { resolveActiveBriefingConfig } from './register-tools-helpers.js'
 import { ALREADY_HEALED_ARGS } from './healed-args-marker.js'
+import { deepCamelToSnake, FORBIDDEN_KEYS, isPlainRecord } from './call-arg-snake.js'
 
-export { ALREADY_HEALED_ARGS }
-
-const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
-const UPPERCASE_RE = /[A-Z]/
+export { ALREADY_HEALED_ARGS, deepCamelToSnake }
 
 const ALIASED_EXECUTE_CODE_NAMES = new Set([
     'mysql_execute_code',
@@ -89,131 +87,11 @@ const ALIASED_LIST_DIR_NAMES = new Set(
 const EXECUTE_CODE_OPAQUE_KEYS = new Set(['context'])
 const GET_PROMPT_OPAQUE_KEYS = new Set(['arguments'])
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function toSnakeKey(key: string): string {
-    if (!UPPERCASE_RE.test(key)) return key
-    return key
-        .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
-        .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-        .toLowerCase()
-}
-
 function resolveOpaqueTopLevelKeys(toolName: string | undefined): ReadonlySet<string> | undefined {
     if (toolName === undefined || toolName === '') return undefined
     if (EXECUTE_CODE_TOOL_NAMES.has(toolName)) return EXECUTE_CODE_OPAQUE_KEYS
     if (GET_PROMPT_TOOL_NAMES.has(toolName)) return GET_PROMPT_OPAQUE_KEYS
     return undefined
-}
-
-const OPAQUE_ANY_DEPTH_KEYS = new Set(['auto_context', 'prompt'])
-
-function needsSnakeCaseNormalization(
-    value: unknown,
-    depth: number,
-    opaqueTopLevelKeys?: ReadonlySet<string>
-): boolean {
-    if (depth > 12) return false
-    if (Array.isArray(value)) {
-        return value.some((item) => needsSnakeCaseNormalization(item, depth + 1))
-    }
-    if (!isPlainRecord(value)) return false
-    for (const k in value) {
-        if (!Object.hasOwn(value, k)) continue
-        if (FORBIDDEN_KEYS.has(k)) return true
-        if (UPPERCASE_RE.test(k)) return true
-        if (
-            OPAQUE_ANY_DEPTH_KEYS.has(k) ||
-            (depth === 0 && opaqueTopLevelKeys?.has(k) === true)
-        ) {
-            continue
-        }
-        if (needsSnakeCaseNormalization(value[k], depth + 1)) return true
-    }
-    return false
-}
-
-const BOOLEAN_CONFLICT_SLOTS: readonly [string, string, string][] = [
-    ['readonly', 'readonly', 'read_only'],
-    ['dryrun', 'dry_run', 'dryRun'],
-    ['usetestdb', 'use_test_db', 'useTestDb'],
-]
-
-function preserveBooleanFlagAliasConflict(
-    obj: Record<string, unknown>,
-    newObj: Record<string, unknown>,
-    k: string,
-    snakeKey: string,
-    v: unknown
-): boolean {
-    if (v === undefined) return false
-    const norm = snakeKey.replace(/_/g, '').toLowerCase()
-    const slot = BOOLEAN_CONFLICT_SLOTS.find(([n]) => n === norm)
-    if (slot === undefined) return false
-    const hasConflict = Object.entries(obj).some(
-        ([rk, rv]) =>
-            rk !== k &&
-            rk.replace(/_/g, '').toLowerCase() === norm &&
-            rv !== undefined &&
-            (typeof v !== 'boolean' || typeof rv !== 'boolean' || rv !== v)
-    )
-    if (!hasConflict) return false
-    const [, primary, secondary] = slot
-    if (newObj[primary] === undefined) newObj[primary] = v
-    else if (typeof v !== 'boolean' || newObj[primary] !== v) newObj[secondary] = v
-    return true
-}
-
-/**
- * Recursively normalize camelCase/PascalCase object keys to snake_case while honoring
- * explicit `snake_case` precedence, undefined collisions, and opaque bag fields.
- */
-export function deepCamelToSnake(
-    obj: unknown,
-    depth = 0,
-    opaqueTopLevelKeys?: ReadonlySet<string>
-): unknown {
-    if (depth > 12) return obj
-    if (Array.isArray(obj)) {
-        if (depth === 0 && !needsSnakeCaseNormalization(obj, 0, opaqueTopLevelKeys)) return obj
-        return obj.map((item) => deepCamelToSnake(item, depth + 1))
-    }
-    if (!isPlainRecord(obj)) return obj
-    if (depth === 0 && !needsSnakeCaseNormalization(obj, 0, opaqueTopLevelKeys)) return obj
-
-    const newObj: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(obj)) {
-        if (FORBIDDEN_KEYS.has(k)) continue
-        const snakeKey = toSnakeKey(k)
-        if (FORBIDDEN_KEYS.has(snakeKey)) continue
-        if (depth <= 2 && preserveBooleanFlagAliasConflict(obj, newObj, k, snakeKey, v)) {
-            continue
-        }
-        if (k !== snakeKey && Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined) {
-            continue
-        }
-        if (v === undefined && Object.hasOwn(newObj, snakeKey) && newObj[snakeKey] !== undefined) {
-            continue
-        }
-        if (
-            k !== snakeKey &&
-            v === undefined &&
-            (Object.hasOwn(obj, snakeKey) || Object.hasOwn(newObj, snakeKey))
-        ) {
-            continue
-        }
-        if (
-            OPAQUE_ANY_DEPTH_KEYS.has(snakeKey) ||
-            (depth === 0 && opaqueTopLevelKeys?.has(snakeKey) === true)
-        ) {
-            newObj[snakeKey] = v
-            continue
-        }
-        newObj[snakeKey] = deepCamelToSnake(v, depth + 1)
-    }
-    return newObj
 }
 
 function isSingleSlashRepoSlug(value: string): boolean {

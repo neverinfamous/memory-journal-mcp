@@ -22,6 +22,7 @@ import {
     ListDeletedEntriesStrictSchema,
 } from '../../src/handlers/tools/search/misc-tools.js'
 import { createServerInstance } from '../../src/server/mcp-server/tool-registration/register-tools.js'
+import { deepCamelToSnake } from '../../src/server/mcp-server/tool-registration/call-arg-normalizer.js'
 import type { ToolHandlerConfig } from '../../src/types/index.js'
 import { ConfigManager } from '../../src/utils/config-manager.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
@@ -376,6 +377,25 @@ describe('search-part2 strict schema, handler, and wire validation coverage', ()
             new Set(tools.map((t) => t.name)),
             { briefingConfig: testBriefingConfig, runtime }
         )
+        expect(
+            deepCamelToSnake({ workspace_id: 'alpha', workspaceId: 'beta' })
+        ).toEqual({ workspace_id: 'alpha', workspaceId: 'beta' })
+        expect(
+            deepCamelToSnake({ workspaceId: 'beta', workspace_id: 'alpha' })
+        ).toEqual({ workspace_id: 'alpha', workspaceId: 'beta' })
+        expect(
+            deepCamelToSnake({ workspace_id: 'alpha', workspaceId: 'alpha', WorkspaceId: 'beta' })
+        ).toEqual({ workspace_id: 'alpha', workspaceId: 'beta' })
+        expect(
+            deepCamelToSnake({ workspace_id: 'alpha', workspaceId: 'alpha' })
+        ).toEqual({ workspace_id: 'alpha' })
+        expect(
+            deepCamelToSnake({ project_number: 5, projectNumber: 9 })
+        ).toEqual({ project_number: 5, projectNumber: 9 })
+        expect(
+            deepCamelToSnake({ projectNumber: 9, project_number: 5 })
+        ).toEqual({ project_number: 5, projectNumber: 9 })
+
         const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
         const client = new Client({ name: 'search-part2-wire-test', version: '1.0.0' })
         try {
@@ -405,6 +425,10 @@ describe('search-part2 strict schema, handler, and wire validation coverage', ()
                 ['get_vector_index_stats', { unknown_key_xyz: 123 }],
                 ['list_deleted_entries', { workspace_id: '   ' }],
                 ['list_deleted_entries', { workspaceId: '   ' }],
+                ['list_deleted_entries', { workspace_id: 'memory-journal-mcp', workspaceId: 'other' }],
+                ['list_deleted_entries', { workspaceId: 'other', workspace_id: 'memory-journal-mcp' }],
+                ['list_deleted_entries', { project_number: 5, projectNumber: 9 }],
+                ['list_deleted_entries', { projectNumber: 9, project_number: 5 }],
                 ['list_deleted_entries', { limit: 501 }],
                 ['list_deleted_entries', { limit: 'abc' }],
                 ['list_deleted_entries', { offset: -1 }],
