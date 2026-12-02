@@ -18,7 +18,6 @@
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
 4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary.
-   - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
 ## 1. Zod Boundary & Type Mismatch Matrix
@@ -51,7 +50,6 @@
 
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
-- Agent reports the Total Token Estimate in the final summary (using `_meta.tokenEstimate` from responses). The tokens tracked should only count the estimated tokens that actually entered the context window.
 - `get_project` returns registered projects cleanly by `name` or `project_number`, returns `RESOURCE_NOT_FOUND` for non-existent projects, and rejects empty `{}`, forbidden/control-char names, mismatched/invalid `project_number`, non-string `name`, and `.strict()` unknown keys with `VALIDATION_ERROR` without `-32602` leakage.
 - `search_audit_log` succeeds with defaults (`{}`) and filtered queries, and rejects out-of-range/non-numeric `limit`, invalid/reversed `date_range`, blank `workspace_id`, mismatched `project_number`, and `.strict()` unknown keys with `VALIDATION_ERROR`.
 - `optimize_database` executes `dry_run: true` and default `{}` cleanly against the isolated test DB (`integrityOk: true`, `foreignKeysOk: true`, `S1–S17` and baseline tags intact), rejects invalid `freelist_threshold`/`vacuum`/unknown keys (`VALIDATION_ERROR`), and returns `CONFIGURATION_ERROR` for `target: "team"` when Team DB is unconfigured (`tests/database/maintenance-operations.test.ts`).

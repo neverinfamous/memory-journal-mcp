@@ -40,6 +40,6 @@ To avoid context exhaustion, the test queue has been split into multiple parts:
 
 Please execute the parts in order.
 
-## Telemetry Collection
+## Summary Reporting
 
-When the suite finishes, compile the **Total Token Estimate** and resource metrics (e.g., `memory://metrics/summary`) from all subagents into a final report for the user. Also, report the **Total Number of Issues Fixed** during the entire suite.
+When the suite finishes, report the **Total Number of Issues Fixed** and any blocking defects or unresolved infrastructure absences during the entire suite (token metrics are collected externally via Datadog and Grafana).

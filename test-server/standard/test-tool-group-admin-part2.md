@@ -18,7 +18,6 @@
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
 4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary.
-   - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
 ## 1. Zod Boundary & Type Mismatch Matrix
@@ -54,7 +53,6 @@
 
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
-- Agent reports the Total Token Estimate in the final summary (using `_meta.tokenEstimate` from responses). The tokens tracked should only count the estimated tokens that actually entered the context window.
 - Administrative mutations (`add_to_vector_index`, `merge_tags`, `update_entry`, `update_project`) block nonexistent targets with `RESOURCE_NOT_FOUND` and reject empty, forbidden, blank-workspace, or type-mismatched inputs with structured `VALIDATION_ERROR` without raw `-32602` leakage.
 - `update_configuration` applies `briefing_entries` / `tool_filter` updates cleanly, handles `{}` as a no-op, rejects invalid bounds/types (`VALIDATION_ERROR`), and is restored to baseline (`tool_filter: "full"`, `briefing_entries: 10`, `briefing_graph: true`) verified via `memory://health`.
 - Vector integrations (`add_to_vector_index`) handle both active indexing and unavailable-vector fallback (`{ success: false, code: "CONFIGURATION_ERROR" }`) safely without MCP crashes.

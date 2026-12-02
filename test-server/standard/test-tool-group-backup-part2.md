@@ -18,7 +18,6 @@
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
 4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary.
-   - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
 ## 1. Zod Boundary & Type Mismatch Matrix
@@ -48,7 +47,6 @@
 
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
-- Agent reports the Total Token Estimate in the final summary (using `_meta.tokenEstimate` from responses). The tokens tracked should only count the estimated tokens that actually entered the context window.
 - `cleanup_backups` enforces integer bounds (`1..1000`), defaults `{}` to `keep_count: 5`, coerces valid integer strings (`"3"`), and rejects `0`, negatives, floats, `"abc"`, conflicting aliases, and unknown `.strict()` keys with structured `VALIDATION_ERROR`.
 - `restore_backup` rejects malicious, traversal, control-character, whitespace-only, non-`.db`, Windows-reserved, empty `{}`, type-mismatched (`filename: 123`), conflicting-alias, and `.strict()` unknown-key inputs with structured `VALIDATION_ERROR`, enforces `confirm: true`, and returns `RESOURCE_NOT_FOUND` for missing files without creating orphan `pre_restore_*` snapshots.
 - `test-ws` `S1–S17` seed entries remain intact and `data/test/backups-test-test` is cleaned up (`list_backups({ use_test_db: true }).total === 0`).
