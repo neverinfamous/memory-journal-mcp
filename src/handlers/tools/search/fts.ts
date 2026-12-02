@@ -8,6 +8,7 @@
 import type { IDatabaseAdapter } from '../../../database/core/interfaces.js'
 import type { EntryType, ToolHandlerConfig } from '../../../types/index.js'
 import { sanitizeAuthor } from '../../../utils/security-utils.js'
+import { isRecord } from '../../../utils/type-guards.js'
 import {
     calcPerDbLimit,
     canAccessTeamSilently,
@@ -63,24 +64,26 @@ export function decodeCompoundCursor(cursor: string): { p?: string; t?: string }
     try {
         const decoded = Buffer.from(cursor, 'base64').toString('utf8')
         const parsed: unknown = JSON.parse(decoded)
-        if (
-            typeof parsed !== 'object' ||
-            parsed === null ||
-            Array.isArray(parsed) ||
-            (!('p' in parsed) && !('t' in parsed))
-        ) {
+        if (!isRecord(parsed)) {
             return null
         }
-        const raw = parsed as { p?: unknown; t?: unknown }
+        const keys = Object.keys(parsed)
+        // [INVARIANT] Reject extra keys (e.g. single-store keyset { t, id }) so single-DB cursors never misroute into compound pagination.
+        if (keys.length === 0 || keys.some((k) => k !== 'p' && k !== 't')) {
+            return null
+        }
+        const p = parsed['p']
+        const t = parsed['t']
         if (
-            (raw.p !== undefined && typeof raw.p !== 'string') ||
-            (raw.t !== undefined && typeof raw.t !== 'string')
+            (p !== undefined && typeof p !== 'string') ||
+            (t !== undefined && typeof t !== 'string') ||
+            (p === undefined && t === undefined)
         ) {
             return null
         }
         return {
-            ...(raw.p !== undefined ? { p: raw.p } : {}),
-            ...(raw.t !== undefined ? { t: raw.t } : {}),
+            ...(p !== undefined ? { p } : {}),
+            ...(t !== undefined ? { t } : {}),
         }
     } catch {
         return null

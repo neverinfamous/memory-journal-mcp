@@ -2251,6 +2251,48 @@ for (const file of standardFiles) {
     ].join('\n');
     fixedContent = fixedContent.replace(/## 16\.2 Body Truncation[\s\S]*$/, bodyTruncationBody);
   }
+  if (file === 'test-payload-optimization-codemode.md') {
+    fixedContent = fixedContent.replace(
+      /\*\*Scope:\*\* [^\n]+/,
+      '**Scope:** Direct MCP verification of Section 16.4 payload optimization contracts — compact `_meta.tokenEstimate` presence, `get_github_issue` body truncation, `MAX_QUERY_LIMIT` (`500`) enforcement, O(1) keyset cursor pagination (`next_cursor`), and strict schema/boundary validation (using `use_test_db: true`).'
+    );
+    const section164Body = [
+      '## 16.4 Result Size Cap & Truncation (Direct MCP)',
+      '',
+      '> [!NOTE]',
+      '> - Pass `use_test_db: true` on EVERY Direct MCP call (`get_recent_entries`, `search_entries`, `search_by_date_range`, `get_github_issue`, `get_github_prs`, `get_kanban_board`) so `mj-production.db` and `memory-journal-team.db` stay untouched, and pass `workspace_id: "memory-journal-mcp"` (or `project_number: 5`) for GitHub tools under multi-workspace `projectRegistry`.',
+      '> - Dedicated Direct MCP tracks cover Kanban throttling (`test-payload-optimization-kanban.md` §16.1), full body/comment truncation (`test-payload-optimization-body.md` §16.2), and full `MAX_QUERY_LIMIT` (`test-payload-optimization-limits.md` §16.3); Code Mode\'s 100KB `mj_execute_code` cap is tested in `test-cm-payload-optimization-part-1.md` / `part-2.md`.',
+      '> - Issue `#55` has a 1,260-char raw body, so `truncate_body: 200` sets `issue.bodyTruncated: true` and `issue.bodyFullLength: 1260` (wrapping the sliced excerpt + truncation suffix in `<untrusted_remote_content>`).',
+      '> - Verify `_meta.tokenEstimate` presence on responses as a payload contract check without collecting or summing per-round token counts (Datadog and Grafana track token telemetry externally).',
+      '',
+      '| #   | Test              | Command                                                                                                                               | Expected Result                                                                                     |',
+      '| --- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |',
+      '| 20  | Small result      | `get_recent_entries(workspace_id: "test-ws", limit: 2, use_test_db: true)`                                                            | Returns 2 entries, `next_cursor`, `hasMore: true`, and numeric `_meta.tokenEstimate`                |',
+      '| 21  | Body truncation   | `get_github_issue(issue_number: 55, truncate_body: 200, workspace_id: "memory-journal-mcp", use_test_db: true)`                       | Body truncated cleanly (`bodyTruncated: true`, `bodyFullLength: 1260`) inside `<untrusted_remote_content>` |',
+      '| 22  | Query limit cap   | `search_entries(workspace_id: "test-ws", limit: 501, use_test_db: true)` (also `get_recent_entries`, `search_by_date_range`, `get_github_prs` with `limit: 501`, and `get_kanban_board` with `item_limit: 101`) | Structured `VALIDATION_ERROR` enforcing `MAX_QUERY_LIMIT` (500) / Kanban `item_limit` (100) without `-32602` |',
+      '| 23  | Cursor pagination | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", limit: 2, use_test_db: true)` -> pass returned `next_cursor` as `cursor` on page 2 (also `get_recent_entries` & `search_entries`) | Page 1 returns 2 entries + `next_cursor`; page 2 advances deterministically with distinct entries and no overlap (`search_entries` omits duplicate `nextCursor`) |',
+      '',
+      '### 16.4.1 Strict Schema & Boundary Validation',
+      '',
+      '| Test                       | Command/Action                                                                                                                                      | Expected Result                                                                              |',
+      '| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |',
+      '| Cursor & range boundaries  | Malformed `cursor: "not-valid-cursor-xyz"`, over-length `cursor` (`501` chars), keyset `cursor` with `sort_by: "importance"`, conflicting numeric `cursor` + `offset`, and reversed `start_date: "2026-12-31", end_date: "2026-01-01"` | Every invalid call returns structured `VALIDATION_ERROR` with zero raw `-32602` leakage |',
+      '| Strict unknown keys & tags | `unknown_key_xyz: 123` and over-length `tags` / `exclude_tags` (`101` chars) on `get_recent_entries`, `search_entries`, and `search_by_date_range` | Rejected inside the handler with structured `VALIDATION_ERROR` and zero `-32602` leakage |',
+      '',
+      '---',
+      '',
+      '## Success Criteria',
+      '',
+      '> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.',
+      '',
+      '- `get_recent_entries(workspace_id: "test-ws", limit: 2, use_test_db: true)` returns a compact payload with `_meta.tokenEstimate` present',
+      '- `get_github_issue(issue_number: 55, truncate_body: 200, workspace_id: "memory-journal-mcp", use_test_db: true)` truncates cleanly with `bodyTruncated: true` and `bodyFullLength: 1260`',
+      '- `MAX_QUERY_LIMIT` (`500`) is enforced with structured `VALIDATION_ERROR` on `search_entries`, `get_recent_entries`, `search_by_date_range`, and `get_github_prs` (plus `item_limit: 101` on `get_kanban_board`)',
+      '- O(1) keyset cursor pagination returns `next_cursor` (without duplicate `nextCursor`) and traverses page 1 -> page 2 distinctly with zero overlap',
+      '- Invalid/over-length cursors, `sort_by: "importance"` keyset cursor mismatches, conflicting cursor/offset values, reversed date ranges, and unknown `.strict()` keys return `VALIDATION_ERROR` without `-32602` leakage',
+    ].join('\n');
+    fixedContent = fixedContent.replace(/## 16\.4 Result Size Cap[\s\S]*$/, section164Body);
+  }
 
   // Inject boilerplate from prompt-template.md
   fixedContent = injectPromptBoilerplate(

@@ -84,7 +84,7 @@ export const SearchEntriesSchemaMcp = z.preprocess(
     preprocessSearchPayload,
     z.object({
     query: z.string().optional().describe('The search query string (use `query`, not `q`)'),
-    cursor: z.string().max(500).optional().describe('Cursor for pagination'),
+    cursor: z.string().optional().describe('Cursor for pagination'),
     mode: z
         .string()
         .optional()
@@ -100,10 +100,9 @@ export const SearchEntriesSchemaMcp = z.preprocess(
     pr_number: relaxedNumber().optional().describe('Filter results by GitHub pull request number'),
     pr_status: z.string().optional().describe('Filter results by pull request status (draft, open, merged, closed)'),
     workflow_run_id: relaxedNumber().optional().describe('Filter results by GitHub Actions workflow run ID'),
-    tags: z.array(z.string().max(100)).max(100).optional().describe('Filter results by tags (matches entries with any of the listed tags)'),
+    tags: z.array(z.string()).optional().describe('Filter results by tags (matches entries with any of the listed tags)'),
     exclude_tags: z
-        .array(z.string().max(100))
-        .max(100)
+        .array(z.string())
         .optional()
         .describe('Exclude entries having any of these tags'),
     entry_type: z.string().optional().describe('Filter results by entry type'),
@@ -190,12 +189,11 @@ export const SearchByDateRangeSchemaMcp = z.preprocess(
         (val): val is string => val !== undefined,
         { message: "🛠️ AUTONOMOUS HEALING: search_by_date_range requires 'start_date' and 'end_date' (YYYY-MM-DD). To get all recent entries without a date range, use the 'search_entries' or 'get_recent_entries' tool instead." }
     ).describe('[REQUIRED] End date (use `end_date`, not `end`). Must provide an ISO-8601 date string (e.g. YYYY-MM-DD).'),
-    cursor: z.string().max(500).optional().describe('Cursor for pagination'),
+    cursor: z.string().optional().describe('Cursor for pagination'),
     entry_type: z.string().optional().describe('Filter results by entry type'),
-    tags: z.array(z.string().max(100)).max(100).optional().describe('Filter results by tags (matches entries with any of the listed tags)'),
+    tags: z.array(z.string()).optional().describe('Filter results by tags (matches entries with any of the listed tags)'),
     exclude_tags: z
-        .array(z.string().max(100))
-        .max(100)
+        .array(z.string())
         .optional()
         .describe('Exclude entries having any of these tags'),
     workspace_id: z.string().optional().describe('Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'),
@@ -294,10 +292,9 @@ export const SemanticSearchSchemaMcp = z.preprocess(
     issue_number: relaxedNumber().optional().describe('Filter results by GitHub issue number'),
     pr_number: relaxedNumber().optional().describe('Filter results by GitHub PR number'),
     workflow_run_id: relaxedNumber().optional().describe('Filter results by GitHub Actions workflow run ID'),
-    tags: z.array(z.string().max(100)).max(100).optional().describe('Filter results by tags'),
+    tags: z.array(z.string()).optional().describe('Filter results by tags'),
     exclude_tags: z
-        .array(z.string().max(100))
-        .max(100)
+        .array(z.string())
         .optional()
         .describe('Exclude entries having any of these tags'),
     entry_type: z.string().optional().describe('Filter results by entry type'),

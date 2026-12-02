@@ -366,10 +366,10 @@ export const GetRecentEntriesSchemaMcp = z.preprocess(
             .optional()
             .default('timestamp')
             .describe('Sort results by timestamp (default) or importance score'),
-        cursor: z.string().max(500).optional().describe('Pagination cursor returned by a previous page'),
+        cursor: z.string().optional().describe('Pagination cursor returned by a previous page'),
         offset: relaxedNumber().optional().default(0).describe('Zero-based offset for pagination (used when cursor is not provided)'),
         include_archived: z.boolean().optional().default(false).describe('Include archived entries in results'),
-        exclude_tags: z.array(z.string().max(100)).max(50).optional().describe('Exclude entries having any of these tags'),
+        exclude_tags: z.array(z.string()).optional().describe('Exclude entries having any of these tags'),
     })
 )
 

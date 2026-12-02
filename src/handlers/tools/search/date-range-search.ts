@@ -14,17 +14,16 @@ type DateRangeInput = ReturnType<typeof SearchByDateRangeSchema.parse>
 
 function resolveDateRangeCursors(
     cursor: string | undefined,
-    includeTeam: boolean,
-    isPersonal: boolean | undefined
+    hasReadyTeamDb: boolean
 ): {
     personalCursor: string | undefined
     teamCursor: string | undefined
     personalExhausted: boolean
     teamExhausted: boolean
 } {
-    if (cursor && includeTeam && isPersonal !== true) {
+    if (cursor !== undefined && cursor.length > 0 && hasReadyTeamDb) {
         const compound = decodeCompoundCursor(cursor)
-        if (compound) {
+        if (compound !== null) {
             return {
                 personalCursor: compound.p,
                 teamCursor: compound.t,
@@ -142,7 +141,7 @@ function executeDateRangeSearch(
     const hasReadyTeamDb = includeTeam && input.is_personal !== true && isTeamDbReady(teamDb)
     // [INVARIANT] A compound cursor with a missing side means that side is exhausted; never restart it at page 1.
     const { personalCursor, teamCursor, personalExhausted, teamExhausted } =
-        resolveDateRangeCursors(input.cursor, includeTeam, input.is_personal)
+        resolveDateRangeCursors(input.cursor, hasReadyTeamDb)
     const perDbLimit = calcPerDbLimit(input.limit, hasReadyTeamDb)
     const emptyPage: ReturnType<typeof db.searchByDateRange> = { entries: [] }
     const personalEntries = personalExhausted

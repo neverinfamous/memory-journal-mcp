@@ -6,9 +6,14 @@ import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport } from '@modelcontextprotocol/server'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
+import { encodeCursor } from '../../src/database/sqlite-adapter/entries/search/cursor.js'
 import { GitHubIntegration } from '../../src/github/github-integration/index.js'
 import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/shared.js'
 import { callTool, getTools } from '../../src/handlers/tools/index.js'
+import {
+    decodeCompoundCursor,
+    encodeCompoundCursor,
+} from '../../src/handlers/tools/search/fts.js'
 import {
     SearchByDateRangeSchema,
     SearchByDateRangeSchemaMcp,
@@ -240,16 +245,25 @@ describe('search FTS, date-range, and semantic strict validation coverage', () =
             await Promise.all([server.connect(serverTransport), client.connect(clientTransport)])
 
             const wireCases: Array<[string, Record<string, unknown>]> = [
+                ['get_recent_entries', { workspace_id: 'memory-journal-mcp', cursor: 'a'.repeat(501) }],
+                ['get_recent_entries', { workspace_id: 'memory-journal-mcp', exclude_tags: ['a'.repeat(101)] }],
                 ['search_entries', {}],
                 ['search_entries', { query: 'arch', workspace_id: '   ' }],
                 ['search_entries', { query: 'arch', unknown_key_xyz: 123 }],
                 ['search_entries', { query: 'arch', limit: 'abc' }],
                 ['search_entries', { query: 'a'.repeat(251) }],
+                ['search_entries', { query: 'arch', cursor: 'a'.repeat(501) }],
+                ['search_entries', { query: 'arch', tags: ['a'.repeat(101)] }],
+                ['search_entries', { query: 'arch', exclude_tags: ['a'.repeat(101)] }],
                 ['search_by_date_range', {}],
                 ['search_by_date_range', { start_date: '2026-01-01', end_date: '2026-01-31', workspace_id: '   ' }],
                 ['search_by_date_range', { start_date: '2026-01-01', end_date: '2026-01-31', unknown_key_xyz: 123 }],
                 ['search_by_date_range', { start_date: '2026-01-01', end_date: '2026-01-31', limit: 501 }],
+                ['search_by_date_range', { start_date: '2026-01-01', end_date: '2026-01-31', cursor: 'a'.repeat(501) }],
+                ['search_by_date_range', { start_date: '2026-01-01', end_date: '2026-01-31', tags: ['a'.repeat(101)] }],
                 ['search_by_date_range', { start_date: '2026-02-30', end_date: '2026-03-01' }],
+                ['semantic_search', { query: 'arch', tags: ['a'.repeat(101)] }],
+                ['semantic_search', { query: 'arch', exclude_tags: ['a'.repeat(101)] }],
             ]
 
             for (const [toolName, args] of wireCases) {
@@ -258,9 +272,93 @@ describe('search FTS, date-range, and semantic strict validation coverage', () =
                 )
                 expect(payload['success'], `${toolName} ${JSON.stringify(args)}`).toBe(false)
                 expect(payload['code'], `${toolName} ${JSON.stringify(args)}`).toBe('VALIDATION_ERROR')
+                if (toolName !== 'search_by_date_range' || Object.keys(args).length > 0) {
+                    expect(
+                        String(payload['error'] ?? ''),
+                        `${toolName} leaked SDK wrapper for ${JSON.stringify(args)}`
+                    ).not.toContain('Invalid arguments for tool')
+                }
             }
         } finally {
             await Promise.all([client.close(), server.close()])
         }
+    })
+
+    it('omits duplicate nextCursor on search_entries and advances search_by_date_range keyset pages distinctly', async () => {
+        for (let i = 0; i < 4; i++) {
+            db.createEntry({
+                content: `Cursor pagination fixture entry ${String(i)}`,
+                workspaceId: 'ws-cursor',
+                projectNumber: 1,
+            })
+        }
+
+        const ftsRes = readPayload(
+            await callTool(
+                'search_entries',
+                { query: 'Cursor pagination fixture', workspace_id: 'ws-cursor', limit: 2 },
+                db,
+                undefined,
+                undefined,
+                config
+            )
+        )
+        expect(ftsRes['success']).toBe(true)
+        expect(ftsRes['count']).toBe(2)
+        expect(typeof ftsRes['next_cursor']).toBe('string')
+        expect(ftsRes['nextCursor']).toBeUndefined()
+
+        const page1 = readPayload(
+            await callTool(
+                'search_by_date_range',
+                {
+                    workspace_id: 'ws-cursor',
+                    start_date: '2020-01-01',
+                    end_date: '2030-12-31',
+                    limit: 2,
+                },
+                db,
+                undefined,
+                undefined,
+                config
+            )
+        )
+        expect(page1['success']).toBe(true)
+        expect(page1['count']).toBe(2)
+        expect(typeof page1['next_cursor']).toBe('string')
+
+        const page2 = readPayload(
+            await callTool(
+                'search_by_date_range',
+                {
+                    workspace_id: 'ws-cursor',
+                    start_date: '2020-01-01',
+                    end_date: '2030-12-31',
+                    limit: 2,
+                    cursor: page1['next_cursor'],
+                },
+                db,
+                undefined,
+                undefined,
+                config
+            )
+        )
+        expect(page2['success']).toBe(true)
+        expect(page2['count']).toBe(2)
+        const ids1 = (Array.isArray(page1['entries']) ? page1['entries'] : []).map(
+            (e) => (isRecord(e) ? e['id'] : undefined)
+        )
+        const ids2 = (Array.isArray(page2['entries']) ? page2['entries'] : []).map(
+            (e) => (isRecord(e) ? e['id'] : undefined)
+        )
+        expect(new Set([...ids1, ...ids2]).size).toBe(4)
+    })
+
+    it('rejects single-store keyset { t, id } cursors in decodeCompoundCursor while preserving compound { t } cursors', () => {
+        const singleStoreKeyset = encodeCursor({ t: '2026-12-02T00:00:00.000Z', id: 3 })
+        expect(decodeCompoundCursor(singleStoreKeyset)).toBeNull()
+
+        const teamOnlyCompound = encodeCompoundCursor(undefined, singleStoreKeyset)
+        expect(decodeCompoundCursor(teamOnlyCompound)).toEqual({ t: singleStoreKeyset })
     })
 })

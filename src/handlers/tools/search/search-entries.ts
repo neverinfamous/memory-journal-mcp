@@ -7,19 +7,13 @@ import { PermissionError, ValidationError } from '../../../types/errors.js'
 import { resolveSearchMode } from './auto.js'
 import { ftsSearch } from './fts.js'
 import { resolveAuthorizedIncludeTeam } from './helpers.js'
-import { runHybridSearch, runFtsSearch } from './hybrid-branch.js'
+import { runHybridSearch, runFtsSearch, formatFtsToolResponse, type Facets } from './hybrid-branch.js'
 import { SearchEntriesSchema, SearchEntriesSchemaMcp } from './schemas.js'
 import { EntriesListOutputSchema } from '../schemas.js'
 import { runSemanticSearch } from './semantic-branch.js'
 
 type SearchEntriesInput = z.infer<typeof SearchEntriesSchema>
 type FtsSearchOptions = Parameters<typeof ftsSearch>[3]
-
-interface Facets {
-    tags: { name: string; count: number }[]
-    entryTypes: { name: string; count: number }[]
-    degraded?: boolean
-}
 
 function mergeFacetBuckets(
     personal: { name: string; count: number }[],
@@ -202,16 +196,7 @@ async function dispatchSearchStrategy(
     if (effectiveMode === 'semantic') {
         if (!context.vectorManager) {
             const result = ftsSearch(input.query, context.db, context.teamDb, searchOptions)
-            return {
-                ...result,
-                success: true,
-                entries: result.entries,
-                count: result.entries.length,
-                searchMode: 'fts (fallback)',
-                degraded: true,
-                facets,
-                ...(result.nextCursor !== undefined ? { next_cursor: result.nextCursor } : {}),
-            }
+            return formatFtsToolResponse(result, 'fts (fallback)', true, facets)
         }
         const semanticPage = await runSemanticSearch({
             context,

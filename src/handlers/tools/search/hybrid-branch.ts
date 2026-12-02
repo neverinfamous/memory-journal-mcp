@@ -4,7 +4,7 @@
 
 import type { z } from 'zod'
 import type { ToolContext } from '../../../types/index.js'
-import { ftsSearch } from './fts.js'
+import { ftsSearch, type FtsSearchResponse } from './fts.js'
 import { hybridSearch } from './hybrid.js'
 import { isTeamDbReady } from './helpers.js'
 import {
@@ -19,9 +19,30 @@ import type { SearchEntriesSchema } from './schemas.js'
 
 type SearchInput = z.infer<typeof SearchEntriesSchema>
 type FtsSearchOptions = Parameters<typeof ftsSearch>[3]
-interface Facets {
+export interface Facets {
     tags: { name: string; count: number }[]
     entryTypes: { name: string; count: number }[]
+    degraded?: boolean
+}
+
+/** Format an FTS search result for MCP output without leaking internal `nextCursor`. */
+export function formatFtsToolResponse(
+    result: FtsSearchResponse,
+    searchMode: string,
+    degraded: boolean,
+    facets: Facets | undefined
+): Record<string, unknown> {
+    const { nextCursor, ...rest } = result
+    return {
+        ...rest,
+        success: true,
+        entries: rest.entries,
+        count: rest.entries.length,
+        searchMode,
+        degraded,
+        facets,
+        ...(nextCursor !== undefined ? { next_cursor: nextCursor } : {}),
+    }
 }
 
 interface HybridBranchParams {
@@ -42,16 +63,7 @@ export async function runHybridSearch(params: HybridBranchParams): Promise<Recor
     if (!vectorManager) {
         // Fallback to FTS when vector search is unavailable
         const result = ftsSearch(input.query, db, readyTeamDb, searchOptions)
-        return {
-            ...result,
-            success: true,
-            entries: result.entries,
-            count: result.entries.length,
-            searchMode: 'fts (fallback)',
-            degraded: true,
-            facets,
-            ...(result.nextCursor !== undefined ? { next_cursor: result.nextCursor } : {}),
-        }
+        return formatFtsToolResponse(result, 'fts (fallback)', true, facets)
     }
     const hybridOffset = cursorOffset(input.cursor)
     const needed = input.limit + hybridOffset + 1
@@ -108,15 +120,10 @@ export function runFtsSearch(
 ): Record<string, unknown> {
     const readyTeamDb = isTeamDbReady(context.teamDb) ? context.teamDb : undefined
     const result = ftsSearch(input.query, context.db, readyTeamDb, searchOptions)
-    return {
-        ...result,
-        success: true,
-        searchMode: isAuto ? 'fts (auto)' : 'fts',
-        degraded: result.degraded ?? false,
-        next_cursor: result.nextCursor,
-        highlights: result.highlights,
-        suggestions: result.suggestions,
-        correctedQuery: result.correctedQuery,
-        facets,
-    }
+    return formatFtsToolResponse(
+        result,
+        isAuto ? 'fts (auto)' : 'fts',
+        result.degraded ?? false,
+        facets
+    )
 }
