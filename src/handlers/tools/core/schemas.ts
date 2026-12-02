@@ -449,7 +449,12 @@ export const ListTagsSchemaMcp = z.object({
 
 export const TestSimpleSchema = z
     .object({
-        message: z.string().optional().default('Hello'),
+        message: z
+            .string()
+            .max(MAX_CONTENT_LENGTH)
+            .optional()
+            .default('Hello')
+            .describe('Optional message to echo back'),
     })
     .strict()
 

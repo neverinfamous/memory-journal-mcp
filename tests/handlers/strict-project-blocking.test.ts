@@ -100,6 +100,37 @@ describe('Strict Project Blocking in Entry Creation', () => {
         expect(res.entry.projectNumber).toBe(99)
     })
 
+    it('auto-resolves repo-only create_entry using projectRegistry without explicit workspace_id or project_number', async () => {
+        const registryConfig = {
+            runtime: mockConfig.runtime,
+            io: mockConfig.io,
+            projectRegistry: {
+                'memory-journal-mcp': {
+                    path: os.tmpdir(),
+                    project_number: 5,
+                },
+            },
+        }
+        const res = (await callTool(
+            'create_entry',
+            {
+                content: 'auto-resolve',
+                repo: 'memory-journal-mcp',
+            },
+            db,
+            undefined,
+            undefined,
+            registryConfig
+        )) as {
+            success: boolean
+            entry?: { workspaceId?: string; projectNumber?: number }
+        }
+
+        expect(res.success).toBe(true)
+        expect(res.entry?.workspaceId).toBe('memory-journal-mcp')
+        expect(res.entry?.projectNumber).toBe(5)
+    })
+
     it('blocks team_create_entry when project_number cannot be resolved', async () => {
         process.env['TEAM_AUTHOR'] = 'test-author'
         const res = await callTool('team_create_entry', {

@@ -94,9 +94,12 @@ describe('Targeted Gap Closure', () => {
     // ========================================================================
 
     describe('test_simple', () => {
-        it('should return default message when no param', async () => {
+        it('should return default message when no param or undefined', async () => {
             const result = (await callTool('test_simple', {}, db)) as { message: string }
             expect(result.message).toContain('Echo: Hello')
+
+            const undefResult = (await callTool('test_simple', undefined, db)) as { message: string }
+            expect(undefResult.message).toContain('Echo: Hello')
         })
 
         it('should return custom message', async () => {
@@ -104,6 +107,61 @@ describe('Targeted Gap Closure', () => {
                 message: string
             }
             expect(result.message).toContain('World')
+        })
+
+        it('should reject unrecognized keys and oversized messages with VALIDATION_ERROR', async () => {
+            const unknownKey = (await callTool('test_simple', { message: 'ok', extra: 1 }, db)) as {
+                success: boolean
+                code: string
+                error: string
+            }
+            expect(unknownKey.success).toBe(false)
+            expect(unknownKey.code).toBe('VALIDATION_ERROR')
+            expect(unknownKey.error).toContain('extra')
+
+            const oversized = (await callTool(
+                'test_simple',
+                { message: 'x'.repeat(50_001) },
+                db
+            )) as { success: boolean; code: string }
+            expect(oversized.success).toBe(false)
+            expect(oversized.code).toBe('VALIDATION_ERROR')
+        })
+    })
+
+    describe('test_error_handling', () => {
+        it('should reject empty args, invalid error_type, unknown keys, and oversized message with VALIDATION_ERROR', async () => {
+            const emptyRes = (await callTool('test_error_handling', {}, db)) as {
+                success: boolean
+                code: string
+            }
+            expect(emptyRes.success).toBe(false)
+            expect(emptyRes.code).toBe('VALIDATION_ERROR')
+
+            const invalidType = (await callTool(
+                'test_error_handling',
+                { error_type: 'invalid_type' },
+                db
+            )) as { success: boolean; code: string }
+            expect(invalidType.success).toBe(false)
+            expect(invalidType.code).toBe('VALIDATION_ERROR')
+
+            const unknownKey = (await callTool(
+                'test_error_handling',
+                { error_type: 'zod', unknown_key_xyz: 123 },
+                db
+            )) as { success: boolean; code: string; error: string }
+            expect(unknownKey.success).toBe(false)
+            expect(unknownKey.code).toBe('VALIDATION_ERROR')
+            expect(unknownKey.error).toContain('unknown_key_xyz')
+
+            const oversizedMsg = (await callTool(
+                'test_error_handling',
+                { error_type: 'generic', message: 'x'.repeat(50_001) },
+                db
+            )) as { success: boolean; code: string }
+            expect(oversizedMsg.success).toBe(false)
+            expect(oversizedMsg.code).toBe('VALIDATION_ERROR')
         })
     })
 

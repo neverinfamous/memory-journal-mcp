@@ -4,6 +4,7 @@ import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { sendProgress } from '../../../utils/progress-utils.js'
 import { MemoryJournalMcpError } from '../../../types/errors.js'
+import { MAX_CONTENT_LENGTH } from '../schemas.js'
 import { TestSimpleSchema, TestSimpleOutputSchema } from './schemas.js'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
 
@@ -14,9 +15,32 @@ const TriggerProgressInputSchema = z.object({}).strict()
 const TriggerProgressOutputSchema = z
     .object({ success: z.boolean().optional(), message: z.string().optional() })
     .extend(ErrorFieldsMixin.shape)
-const TestErrorHandlingInputSchema = z.object({
-    error_type: z.enum(['zod', 'type', 'database', 'generic', 'memory_journal']),
-    message: z.string().optional().default('Test error message'),
+const TestErrorHandlingInputSchema = z
+    .object({
+        error_type: z
+            .enum(['zod', 'type', 'database', 'generic', 'memory_journal'])
+            .describe(
+                'Simulated error type: "zod", "type", "database", "generic", or "memory_journal"'
+            ),
+        message: z
+            .string()
+            .max(MAX_CONTENT_LENGTH)
+            .optional()
+            .default('Test error message')
+            .describe('Custom error message for the simulated error'),
+    })
+    .strict()
+const TestErrorHandlingInputSchemaMcp = z.object({
+    error_type: z
+        .string()
+        .optional()
+        .describe(
+            'Simulated error type: "zod", "type", "database", "generic", or "memory_journal"'
+        ),
+    message: z
+        .string()
+        .optional()
+        .describe('Custom error message for the simulated error'),
 })
 const TestErrorHandlingOutputSchema = z.object({}).extend(ErrorFieldsMixin.shape)
 const TestErrorHandlingZodDemoSchema = z.object({ required_field: z.string() })
@@ -50,7 +74,7 @@ async function executeTriggerProgress(
 
 function executeTestErrorHandling(params: unknown): Record<string, unknown> | ErrorResponse {
     try {
-        const input = TestErrorHandlingInputSchema.parse(params)
+        const input = TestErrorHandlingInputSchema.parse(params ?? {})
 
         if (input.error_type === 'database') {
             const err = new Error(`SQLITE_CONSTRAINT: ${input.message}`)
@@ -100,7 +124,7 @@ export function getDiagnosticTools(context: ToolContext): ToolDefinition[] {
             },
             handler: (params: unknown) => {
                 try {
-                    const input = TestSimpleSchema.parse(params)
+                    const input = TestSimpleSchema.parse(params ?? {})
                     return {
                         success: true,
                         message: `Echo: ${input.message}`,
@@ -133,7 +157,7 @@ export function getDiagnosticTools(context: ToolContext): ToolDefinition[] {
             description:
                 'Throws a specific type of error to verify the server formats and returns them correctly over MCP.',
             group: 'core',
-            inputSchema: TestErrorHandlingInputSchema,
+            inputSchema: TestErrorHandlingInputSchemaMcp,
             outputSchema: TestErrorHandlingOutputSchema,
             annotations: {
                 readOnlyHint: true,
