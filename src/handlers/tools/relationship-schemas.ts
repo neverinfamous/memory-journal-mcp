@@ -7,6 +7,8 @@ import {
     RelationshipOutputSchema,
     relaxedNumber,
     StrictProjectNumberSchema,
+    StrictTagNameSchema,
+    StrictWorkspaceIdSchema,
     relationshipTypeEnumError,
 } from './schemas.js'
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
@@ -75,7 +77,7 @@ export const LinkEntriesSchema = z
             .default('references'),
         description: z.string().max(2000).optional(),
         project_number: StrictProjectNumberSchema.optional(),
-        workspace_id: z.string().max(255).optional(),
+        workspace_id: StrictWorkspaceIdSchema.optional(),
     })
     .strict()
 
@@ -83,20 +85,32 @@ export const LinkEntriesSchemaMcp = z
     .object({
         from_entry_id: relaxedNumber().optional().describe('ID of the source entry. Anti-Hallucination Hint: use from_entry_id, not sourceId'),
         to_entry_id: relaxedNumber().optional().describe('ID of the target entry. Anti-Hallucination Hint: use to_entry_id, not targetId'),
-        from: relaxedNumber().optional(),
-        to: relaxedNumber().optional(),
-        from_id: relaxedNumber().optional(),
-        to_id: relaxedNumber().optional(),
-        source_id: relaxedNumber().optional(),
-        target_id: relaxedNumber().optional(),
-        project_number: relaxedNumber().optional(),
-        workspace_id: z.string().optional(),
-        relationship_type: z.string().optional(),
-        type: z.string().optional(),
-        rel: z.string().optional(),
-        description: z.string().max(2000).optional(),
-        message: z.string().optional(),
-        text: z.string().optional(),
+        from: relaxedNumber().optional().describe('Alias for from_entry_id (source entry ID)'),
+        to: relaxedNumber().optional().describe('Alias for to_entry_id (target entry ID)'),
+        from_id: relaxedNumber().optional().describe('Alias for from_entry_id (source entry ID)'),
+        to_id: relaxedNumber().optional().describe('Alias for to_entry_id (target entry ID)'),
+        source_id: relaxedNumber().optional().describe('Alias for from_entry_id (source entry ID)'),
+        target_id: relaxedNumber().optional().describe('Alias for to_entry_id (target entry ID)'),
+        project_number: relaxedNumber().optional().describe('Optional numeric project ID to scope the relationship'),
+        workspace_id: z
+            .string()
+            .optional()
+            .describe('Optional workspace isolation identifier (e.g. "alpha"). Do not use blank strings or "*".'),
+        relationship_type: z
+            .string()
+            .optional()
+            .describe(
+                'Relationship type: evolves_from, references (default), implements, clarifies, response_to, blocked_by, resolved, or caused'
+            ),
+        type: z.string().optional().describe('Alias for relationship_type'),
+        rel: z.string().optional().describe('Alias for relationship_type'),
+        description: z
+            .string()
+            .max(2000)
+            .optional()
+            .describe('Optional description explaining the relationship (max 2000 chars)'),
+        message: z.string().optional().describe('Alias for description'),
+        text: z.string().optional().describe('Alias for description'),
     })
     .strict()
     .superRefine((data, ctx) => {
@@ -148,7 +162,12 @@ export const VisualizeInputSchema = z
             .positive()
             .optional()
             .describe('Specific entry ID to visualize (shows connected entries)'),
-        tags: z.array(z.string().max(100)).max(100).optional().describe('Filter entries by tags'),
+        tags: z
+            .array(StrictTagNameSchema)
+            .min(1, 'tags cannot be empty.')
+            .max(100)
+            .optional()
+            .describe('Filter entries by tags'),
         relationship_type: z
             .enum([
                 'evolves_from',
@@ -175,7 +194,7 @@ export const VisualizeInputSchema = z
             .default('both')
             .describe("Output shape: 'mermaid' (diagram only), 'edges' (nodes + edges arrays, no diagram), or 'both' (default)"),
         project_number: StrictProjectNumberSchema.optional(),
-        workspace_id: z.string().max(255).optional(),
+        workspace_id: StrictWorkspaceIdSchema.optional(),
         source: z.enum(['personal', 'team']).optional(),
     })
     .strict()
@@ -186,26 +205,26 @@ export const VisualizeInputSchemaMcp = z
         entry_id: relaxedNumber()
             .optional()
             .describe('Specific entry ID to visualize (shows connected entries)'),
-        id: relaxedNumber().optional(),
+        id: relaxedNumber().optional().describe('Alias for entry_id'),
         tags: z.array(z.string().max(100)).max(100).optional().describe('Filter entries by tags'),
-        q: z.string().max(500).optional(),
-        text: z.string().max(500).optional(),
-        message: z.string().max(500).optional(),
-        description: z.string().max(2000).optional(),
+        q: z.string().max(500).optional().describe('Tag query alias (maps to single-tag filter)'),
+        text: z.string().max(500).optional().describe('Tag query alias (maps to single-tag filter)'),
+        message: z.string().max(500).optional().describe('Tag query alias (maps to single-tag filter)'),
+        description: z.string().max(2000).optional().describe('Tag query alias (maps to single-tag filter)'),
         relationship_type: z
             .string()
             .optional()
             .describe('Filter to show only this relationship type (e.g., blocked_by, implements)'),
-        type: z.string().optional(),
-        rel: z.string().optional(),
-        depth: relaxedNumber().optional().describe('Relationship traversal depth'),
-        path: relaxedNumber().optional(),
+        type: z.string().optional().describe('Alias for relationship_type'),
+        rel: z.string().optional().describe('Alias for relationship_type'),
+        depth: relaxedNumber().optional().describe('Relationship traversal depth (1-3, default: 2)'),
+        path: relaxedNumber().optional().describe('Alias for depth'),
         limit: relaxedNumber()
             .optional()
             .describe(
                 'Maximum entries to include (1-500, default: 20). Anti-Hallucination Hint: Values > 500 will be auto-clamped to 500.'
             ),
-        keep: relaxedNumber().optional(),
+        keep: relaxedNumber().optional().describe('Alias for limit'),
         include_content: z
             .boolean()
             .optional()
@@ -214,8 +233,11 @@ export const VisualizeInputSchemaMcp = z
             .string()
             .optional()
             .describe("Output shape: 'mermaid' (diagram only), 'edges' (nodes + edges arrays, no diagram), or 'both' (default)"),
-        project_number: relaxedNumber().optional(),
-        workspace_id: z.string().optional(),
+        project_number: relaxedNumber().optional().describe('Optional numeric project ID to scope visualization'),
+        workspace_id: z
+            .string()
+            .optional()
+            .describe('Optional workspace isolation identifier (e.g. "alpha", or "*" for all workspaces). Do not use blank strings.'),
         source: z.string().optional().describe("Store to visualize: 'personal' (default) or 'team'"),
     })
     .strict()
@@ -227,7 +249,9 @@ export const VisualizeInputSchemaMcp = z
             ctx
         )
         addConflictIfDifferent(
-            [data.relationship_type, data.type, data.rel],
+            [data.relationship_type, data.type, data.rel].map((v) =>
+                v !== undefined ? normalizeLinkRelationship(v) : undefined
+            ),
             ['relationship_type'],
             "Conflicting values provided for 'relationship_type', 'type', or 'rel'.",
             ctx
@@ -264,9 +288,9 @@ export const VisualizeInputSchemaMcp = z
         let extractedTags = data.tags
         if (!extractedTags) {
             const queryVal = [q, text, message, description].find(
-                (v): v is string => v !== undefined && v !== ''
+                (v): v is string => v !== undefined
             )
-            if (queryVal) extractedTags = [queryVal]
+            if (queryVal !== undefined) extractedTags = [queryVal]
         }
         const rawLimit = data.limit ?? keep
         const numLimit = coerceRelaxed(rawLimit)
@@ -276,10 +300,11 @@ export const VisualizeInputSchemaMcp = z
                 : Number.isSafeInteger(numLimit) && numLimit >= 1
                   ? Math.min(numLimit, 500)
                   : numLimit
+        const rawRel = data.relationship_type ?? type ?? rel
         return {
             ...data,
             entry_id: coerceCanonicalId(data.entry_id ?? id),
-            relationship_type: data.relationship_type ?? type ?? rel,
+            relationship_type: rawRel !== undefined ? normalizeLinkRelationship(rawRel) : undefined,
             depth: coerceRelaxed(data.depth ?? path) ?? 2,
             project_number: coerceCanonicalId(data.project_number),
             limit: clampedLimit,

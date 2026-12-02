@@ -315,6 +315,21 @@ test.describe('Stdio Transport & SDK Boundary Parity', () => {
             ['import_external', { source_dir: './.test-output/e2e-stdio-io', source_format: 123 }],
             ['import_external', { source_dir: './.test-output/e2e-stdio-io', source_format: 'invalid' }],
             ['import_external', { source_dir: './.test-output/e2e-stdio-io', source_format: 'notion', workspace_id: '   ' }],
+            ['link_entries', {}],
+            ['link_entries', { from_entry_id: 'abc', to_entry_id: 1, workspace_id: 'memory-journal-mcp', project_number: 5 }],
+            ['link_entries', { from_entry_id: 1, to_entry_id: 2, workspace_id: '   ' }],
+            ['link_entries', { from_entry_id: 1, to_entry_id: 2, workspace_id: '*' }],
+            ['link_entries', { from_entry_id: 1, to_entry_id: 2, description: 'A'.repeat(2001), workspace_id: 'memory-journal-mcp', project_number: 5 }],
+            ['link_entries', { from_entry_id: 1, to_entry_id: 2, unknown_key_xyz: 123 }],
+            ['visualize_relationships', { entry_id: 'abc' }],
+            ['visualize_relationships', { workspace_id: '   ' }],
+            ['visualize_relationships', { depth: 4 }],
+            ['visualize_relationships', { limit: 0 }],
+            ['visualize_relationships', { tags: [] }],
+            ['visualize_relationships', { tags: ['   '] }],
+            ['visualize_relationships', { tags: ['a'.repeat(101)] }],
+            ['visualize_relationships', { q: 'a'.repeat(501) }],
+            ['visualize_relationships', { unknown_key_xyz: 123 }],
         ]
         for (const [toolName, args] of invalidCases) {
             const res = await callToolRaw(client, toolName, args)
