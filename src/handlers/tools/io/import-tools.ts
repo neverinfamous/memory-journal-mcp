@@ -166,7 +166,7 @@ async function executeImportExternal(
     context: ToolContext
 ): Promise<Record<string, unknown>> {
     const { db, progress } = context
-    const input = ImportExternalSchema.parse(params)
+    const input = ImportExternalSchema.parse(params ?? {})
     const rejectedExternal = wildcardWriteRejection(input.workspace_id)
     if (rejectedExternal !== undefined) return rejectedExternal
     const { wsId, effectiveProjectNum } = resolveImportScope(input, context.config)
@@ -216,7 +216,7 @@ async function executeImportMarkdown(
     context: ToolContext
 ): Promise<unknown> {
     const { db } = context
-    const input = ImportMarkdownSchema.parse(params)
+    const input = ImportMarkdownSchema.parse(params ?? {})
     const rejectedImport = wildcardWriteRejection(input.workspace_id)
     if (rejectedImport !== undefined) return rejectedImport
     const { wsId, effectiveProjectNum } = resolveImportScope(input, context.config)

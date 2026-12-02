@@ -203,11 +203,15 @@ function applyIoInterceptions(
         if (obj[key] !== undefined) {
             let didMap = false
             if (isExportMd) {
-                if (obj['output_dir'] === undefined) obj['output_dir'] = obj[key]
-                didMap = true
+                if (obj['output_dir'] === undefined) {
+                    obj['output_dir'] = obj[key]
+                    didMap = true
+                }
             } else if ((isImportMd || isExternal) && !(key === 'source' && isExternal)) {
-                if (obj['source_dir'] === undefined) obj['source_dir'] = obj[key]
-                didMap = true
+                if (obj['source_dir'] === undefined) {
+                    obj['source_dir'] = obj[key]
+                    didMap = true
+                }
             }
             if (didMap) Reflect.deleteProperty(obj, key)
         }

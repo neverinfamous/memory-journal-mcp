@@ -111,7 +111,7 @@ async function executeExportEntries(
     context: ToolContext
 ): Promise<Record<string, unknown>> {
     const { db, progress } = context
-    const input = ExportEntriesSchema.parse(params)
+    const input = ExportEntriesSchema.parse(params ?? {})
     const wsId = resolveWorkspaceId(input.workspace_id, input.project_number, context.config)
     const projectNumber = alignedProjectFilter(
         wsId,
@@ -142,7 +142,7 @@ async function executeExportMarkdown(
     context: ToolContext
 ): Promise<Record<string, unknown>> {
     const { db, progress } = context
-    const input = ExportMarkdownSchema.parse(params)
+    const input = ExportMarkdownSchema.parse(params ?? {})
     const rejectedExport = wildcardWriteRejection(input.workspace_id)
     if (rejectedExport !== undefined) return rejectedExport
     const wsId = resolveWorkspaceId(input.workspace_id, input.project_number, context.config)

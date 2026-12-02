@@ -11,6 +11,7 @@ import {
     coerceIntString,
     relaxedNumber,
     StrictProjectNumberSchema,
+    StrictWorkspaceIdSchema,
 } from '../schemas.js'
 
 const DIR_ALIAS_KEYS = ['path', 'filepath', 'target_dir', 'dir'] as const
@@ -73,7 +74,7 @@ export const ExportEntriesSchema = z.preprocess(
         .default(100)
         .describe('Maximum entries to export (default: 100)'),
     project_number: StrictProjectNumberSchema.optional(),
-    workspace_id: z.string().max(255).optional(),
+    workspace_id: StrictWorkspaceIdSchema.optional(),
     }).strict()
 )
 
@@ -83,15 +84,15 @@ export const ExportEntriesSchemaMcp = z.preprocess(
     z.object({
 
     format: z.string().optional().default('json').describe('Export format (json or markdown). Anti-Hallucination Hint: Do NOT use type, use format.'),
-    start_date: z.string().optional(),
-    end_date: z.string().optional(),
-    entry_types: z.array(z.string()).optional(),
-    tags: z.array(z.string()).optional(),
+    start_date: z.string().optional().describe('Start date filter (YYYY-MM-DD)'),
+    end_date: z.string().optional().describe('End date filter (YYYY-MM-DD)'),
+    entry_types: z.array(z.string()).optional().describe('Filter by entry types'),
+    tags: z.array(z.string()).optional().describe('Filter by tags'),
     limit: relaxedNumber()
         .optional()
         .default(100)
         .describe('Maximum entries to export (default: 100)'),
-    project_number: relaxedNumber().optional(),
+    project_number: relaxedNumber().optional().describe('Optional numeric project ID to filter entries'),
     workspace_id: z.string().optional().describe('Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'),
     }).strict()
 )
@@ -120,14 +121,18 @@ export const ExportMarkdownSchema = z.preprocess(
     (val: unknown) => preprocessDirAlias(val, 'output_dir'),
     z.object({
 
-    output_dir: z.string().min(1).max(500),
+    output_dir: z
+        .string()
+        .min(1)
+        .max(500)
+        .refine((v) => v.trim().length > 0, { message: 'output_dir cannot be empty or whitespace.' }),
     start_date: z.string().refine(isValidCalendarDate, DATE_FORMAT_MESSAGE).optional(),
     end_date: z.string().refine(isValidCalendarDate, DATE_FORMAT_MESSAGE).optional(),
     entry_types: z.array(z.enum(ENTRY_TYPES)).max(50).optional(),
     tags: z.array(z.string().max(100)).max(100).optional(),
     limit: z.preprocess(coerceIntString, z.number().int().min(1).max(500)).optional().default(100),
     project_number: StrictProjectNumberSchema.optional(),
-    workspace_id: z.string().max(255).optional(),
+    workspace_id: StrictWorkspaceIdSchema.optional(),
     }).strict()
 )
 
@@ -145,7 +150,7 @@ export const ExportMarkdownSchemaMcp = z.preprocess(
         .optional()
         .default(100)
         .describe('Max entries to export (default: 100, max: 500)'),
-    project_number: relaxedNumber().optional(),
+    project_number: relaxedNumber().optional().describe('Optional numeric project ID to filter entries'),
     workspace_id: z.string().optional().describe('Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'),
     }).strict()
 )
@@ -169,11 +174,15 @@ export const ImportMarkdownSchema = z.preprocess(
     (val: unknown) => preprocessDirAlias(val, 'source_dir'),
     z.object({
 
-    source_dir: z.string().min(1).max(500),
+    source_dir: z
+        .string()
+        .min(1)
+        .max(500)
+        .refine((v) => v.trim().length > 0, { message: 'source_dir cannot be empty or whitespace.' }),
     dry_run: z.boolean().optional().default(false),
     limit: z.preprocess(coerceIntString, z.number().int().min(1).max(500)).optional().default(100),
     project_number: StrictProjectNumberSchema.optional(),
-    workspace_id: z.string().max(255).optional(),
+    workspace_id: StrictWorkspaceIdSchema.optional(),
     }).strict()
 )
 
@@ -192,7 +201,7 @@ export const ImportMarkdownSchemaMcp = z.preprocess(
         .optional()
         .default(100)
         .describe('Max files to process (default: 100, max: 500)'),
-    project_number: relaxedNumber().optional(),
+    project_number: relaxedNumber().optional().describe('Optional numeric project ID for imported entries'),
     workspace_id: z.string().optional().describe('Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'),
     }).strict()
 )
@@ -226,13 +235,17 @@ export const ImportExternalSchema = z.preprocess(
     (val: unknown) => preprocessDirAlias(val, 'source_dir', true),
     z.object({
 
-    source_dir: z.string().min(1).max(500),
+    source_dir: z
+        .string()
+        .min(1)
+        .max(500)
+        .refine((v) => v.trim().length > 0, { message: 'source_dir cannot be empty or whitespace.' }),
     source_format: z.enum(SOURCE_FORMATS),
     dry_run: z.boolean().optional().default(false),
     limit: z.preprocess(coerceIntString, z.number().int().min(1).max(500)).optional().default(100),
     default_entry_type: z.enum(ENTRY_TYPES).optional(),
     project_number: StrictProjectNumberSchema.optional(),
-    workspace_id: z.string().max(255).optional(),
+    workspace_id: StrictWorkspaceIdSchema.optional(),
     }).strict()
 )
 
@@ -256,7 +269,7 @@ export const ImportExternalSchemaMcp = z.preprocess(
         .string()
         .optional()
         .describe('Fallback entry type if heuristics cannot determine one'),
-    project_number: relaxedNumber().optional(),
+    project_number: relaxedNumber().optional().describe('Optional numeric project ID for imported entries'),
     workspace_id: z.string().optional().describe('Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'),
     }).strict()
 )

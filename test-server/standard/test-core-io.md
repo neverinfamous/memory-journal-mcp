@@ -23,35 +23,49 @@
 
 ## Phase 6: IO Tools
 
+> [!NOTE]
+> - **Test DB & Seed Isolation**: Pass `use_test_db: true` on EVERY live Direct MCP call (`export_entries`, `export_markdown`, `import_markdown`, `import_external`) so `mj-production.db` and `data/` stay untouched. Pass `workspace_id: "test-ws"` on `export_entries` and `export_markdown` so `projectRegistry` does not redirect away from `S1–S14` seed fixtures.
+> - **IO Sandbox (`ALLOWED_IO_ROOTS`) & Cleanup**: `export_markdown` refuses OS temp directories (`os.tmpdir()`). If `ALLOWED_IO_ROOTS` excludes `/workspace/memory-journal-mcp`, substitute a throwaway folder inside an active `ALLOWED_IO_ROOTS` root (or scratch dir when inside `ALLOWED_IO_ROOTS`) and delete ALL temporary exported/imported files afterward. Isolate `invalid.md` / `dry_run: false` writes into an empty throwaway folder or `"test-io-tmp"` so `test-ws` `S1–S17` and baseline `18` tags stay untouched.
+> - **Client / `PreToolUse` Pre-Validation**: Verify raw `{}` calls, non-string schema type mismatches (`output_dir: 123`, `source_dir: 123`, `source_format: 123`), 5 MB `export_entries` payload truncation (`truncated: true`), and `ALLOWED_IO_ROOTS` failures via `tests/e2e/zod-sweep.spec.ts`, `tests/e2e/io-boundaries.spec.ts`, `tests/e2e/payloads-io.spec.ts`, `tests/e2e/boundary.spec.ts`, `tests/e2e/stdio-transport.spec.ts`, `tests/handlers/io-validation.test.ts`, `tests/handlers/io-tools.test.ts`, and `tests/unit/entity-lookups-revisions-and-io.test.ts`.
+
 ### 1. Legacy Export (`export_entries`)
 
-| Test            | Command/Action                                                         | Expected Result                                                       |
-| --------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| Export JSON     | `export_entries(format: "json", limit: 5)`                             | JSON export with `entries` array                                      |
-| Export JSON Lrg | `export_entries(format: "json", limit: 5000)`                          | JSON export with `truncated: true` flag set (if 5MB payload exceeded) |
-| Export markdown | `export_entries(format: "markdown", limit: 5)`                         | Markdown export with `content` string                                 |
-| Export with tag | `export_entries(format: "json", tags: ["architecture"], limit: 10)`    | Only entries with "architecture" tag returned                         |
-| Export future   | `export_entries(format: "json", start_date: "2099-01-01", limit: 100)` | Returns 0 entries (date filter enforced)                              |
+| Test            | Command/Action                                                                            | Expected Result                                                                               |
+| --------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Export JSON     | `export_entries(workspace_id: "test-ws", format: "json", limit: 5)`                       | JSON export with `entries` array (`count <= 5`)                                               |
+| Export JSON Lrg | `export_entries(workspace_id: "test-ws", format: "json", limit: 5000)`                    | JSON export (`truncated: true` if >5 MB payload exceeded; verified in `io-validation.test.ts`) |
+| Export markdown | `export_entries(workspace_id: "test-ws", format: "markdown", limit: 5)`                   | Markdown export with `content` string                                                         |
+| Export with tag | `export_entries(workspace_id: "test-ws", format: "json", tags: ["architecture"], limit: 10)` | Only entries with `"architecture"` tag returned                                              |
+| Export future   | `export_entries(workspace_id: "test-ws", format: "json", start_date: "2099-01-01", limit: 100)` | Returns 0 entries (date filter enforced)                                                 |
+| Wildcard read   | `export_entries(workspace_id: "*", format: "json", limit: 5)`                             | Read-only wildcard export succeeds across all workspaces                                      |
 
 ### 2. Markdown File Orchestration (`export_markdown` & `import_markdown`)
 
-| Test                   | Command/Action                                                                                                             | Expected Result                        |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| Setup temp dir         | Use run_command or write_to_file to ensure a temp test folder exists (`test_export`)                                       | Temporary directory is ready           |
-| Basic Export Map       | `export_markdown(output_dir: "/workspace/memory-journal-mcp/test-server/standard/test_export", limit: 5)`      | Outputs `exported_count` matching limit |
-| View Exported Node     | `run_command` (cat/get-content) on one of the exported files in `test_export`                                              | Validates JSON frontmatter generated   |
-| Import Dry Run         | `import_markdown(source_dir: "/workspace/memory-journal-mcp/test-server/standard/test_export", dry_run: true)` | Returns structured count of items      |
-| Create Invalid File    | Use `write_to_file` to create `invalid.md` in `test_export` with `type: "invalid_type"` in its YAML frontmatter.     | File created successfully              |
-| Import Aggregated Error| `import_markdown(source_dir: "/workspace/memory-journal-mcp/test-server/standard/test_export", dry_run: false)`| Returns structured ErrorResponse with `code: AGGREGATE_ERROR` and an `aggregatedErrors` array of objects (containing `message` and optionally `name`) for each item failure |
-| Path Traversal Defense | `export_markdown(output_dir: "../../etc/passwd")`                                                                          | Structured error rejecting `..` paths  |
+| Test                    | Command/Action                                                                                                     | Expected Result                                                                                                                                      |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Setup temp dir          | Ensure a throwaway folder exists inside `ALLOWED_IO_ROOTS` (e.g., `<allowed_root>/test_export`)                    | Temporary directory is ready                                                                                                                         |
+| Basic Export Map        | `export_markdown(workspace_id: "test-ws", output_dir: "<allowed_root>/test_export", limit: 5)`                     | Outputs `exported_count` matching limit (`5`)                                                                                                        |
+| View Exported Node      | Read one of the exported `.md` files in `test_export`                                                              | Validates JSON frontmatter (`mj_id`, `entry_type`, `tags`, `workspace_id`, `source`) generated inside `---` fences                                   |
+| Import Dry Run          | `import_markdown(source_dir: "<allowed_root>/test_export", dry_run: true)`                                         | Returns structured counts (`created: 0`, `updated: 5`, `dry_run: true`)                                                                              |
+| Create Invalid File     | Create `invalid.md` in an isolated throwaway folder (e.g., `test_export_agg`) with YAML `type: "invalid_type"` (and test JSON `{"entry_type": "invalid_type"}` separately) | Test fixture created without mutating `test-ws`                                                                     |
+| Import Aggregated Error | `import_markdown(source_dir: "<allowed_root>/test_export_agg", dry_run: false)`                                    | YAML frontmatter rejects with `code: "AGGREGATE_ERROR"` and `aggregated_errors` (`[{ message, file }]`); JSON invalid `entry_type` rejects with transactional `VALIDATION_ERROR` |
+| Path Traversal Defense  | `export_markdown(output_dir: "../../etc/passwd")`, `import_markdown(source_dir: "../../etc/passwd")`               | Structured `PATH_TRAVERSAL` error rejecting `..` and out-of-root paths                                                                               |
 
 ### 3. External Tool Orchestration (`import_external`)
 
-| Test                   | Command/Action                                                                                                             | Expected Result                        |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| Import External Notion | `import_external(source_dir: "/workspace/memory-journal-mcp/test-server/standard/test_export", source_format: "notion", dry_run: true)` | Returns structured count of items      |
-| Import External Obsidian| `import_external(source_dir: "/workspace/memory-journal-mcp/test-server/standard/test_export", source_format: "obsidian", dry_run: true)` | Returns structured count of items      |
-| Import External Logseq | `import_external(source_dir: "/workspace/memory-journal-mcp/test-server/standard/test_export", source_format: "logseq", dry_run: true)` | Returns structured count of items      |
+| Test                     | Command/Action                                                                                     | Expected Result                   |
+| ------------------------ | -------------------------------------------------------------------------------------------------- | --------------------------------- |
+| Import External Notion   | `import_external(source_dir: "<allowed_root>/test_export", source_format: "notion", dry_run: true)` | Returns structured count of items |
+| Import External Obsidian | `import_external(source_dir: "<allowed_root>/test_export", source_format: "obsidian", dry_run: true)` | Returns structured count of items |
+| Import External Logseq   | `import_external(source_dir: "<allowed_root>/test_export", source_format: "logseq", dry_run: true)` | Returns structured count of items |
+
+### 4. Strict Schema & Boundary Validation
+
+| Test                            | Command/Action                                                                                                     | Expected Result                                                                                                           |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| Blank / wildcard workspace      | Pass `workspace_id: ""` / `"   "` across all 4 IO tools; pass `workspace_id: "*"` to `export_markdown`, `import_markdown`, `import_external` | Fails closed with structured `VALIDATION_ERROR` (`StrictWorkspaceIdSchema` / wildcard write rejection)                    |
+| Missing required / whitespace   | Call `{}` on `export_markdown`, `import_markdown`, `import_external`; pass `output_dir: "   "` / `source_dir: "   "` | Structured `VALIDATION_ERROR` (no raw `-32602` leakage)                                                                   |
+| Type mismatches, aliases & keys | Pass `limit: "abc"` / `0` / `5001` (`501` on file IO), `start_date: "2026-02-30"`, `start_date > end_date`, `source_format: "invalid"`, `output_dir` + conflicting `path`, and `unknown_key_xyz: 123` | Every invalid or conflicting call returns structured `VALIDATION_ERROR` without silent alias swallowing                   |
 
 ---
 
@@ -60,9 +74,8 @@
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
 - Agent reports the Total Token Estimate in the final summary (using `_meta.tokenEstimate` from responses). The tokens tracked should only count the estimated tokens that actually entered the context window.
-- `export_markdown` reliably targets OS local directories and generates correctly named files.
-- `import_markdown` gracefully executes dry run detection parsing.
+- `export_markdown` reliably targets `ALLOWED_IO_ROOTS` directories (refusing `os.tmpdir()` and `..` / out-of-root paths with structured security errors) and generates JSON-frontmattered `.md` files.
+- `import_markdown` gracefully executes dry-run detection parsing (`dry_run: true`) and returns structured `AGGREGATE_ERROR` with `aggregated_errors` (`[{ "message": "...", "file": "..." }]`) on file parse failures and `VALIDATION_ERROR` on invalid `entry_type`.
 - `import_external` gracefully handles Notion, Obsidian, and Logseq formats parsing and dry runs.
-- `import_markdown` successfully aggregates partial failures (e.g., `invalid.md`) into a structured `AGGREGATE_ERROR` response with an `aggregatedErrors` array of specific item failures (e.g., `[{ "message": "..." }]`).
-- IO tooling throws structured path traversal errors `..` on local directory injections or when missing `ALLOWED_IO_ROOTS`.
-- Large JSON exports return `truncated: true` to prevent memory exhaustion when the payload exceeds 5MB.
+- `StrictWorkspaceIdSchema`, non-whitespace directory paths, conflicting alias rejection, `.strict()` unknown keys, date/calendar checks, and numeric bounds reject invalid inputs with structured `VALIDATION_ERROR` (never raw `-32602`).
+- Large JSON exports return `truncated: true` to prevent memory exhaustion when the payload exceeds 5MB (`tests/handlers/io-validation.test.ts`), and all temporary export/import folders are removed.

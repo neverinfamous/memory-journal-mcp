@@ -173,6 +173,20 @@ test.describe('Zod Sweep: Backup', () => {
 })
 
 // =============================================================================
+// IO Group (tools with required params)
+// =============================================================================
+
+test.describe('Zod Sweep: IO', () => {
+    const tools = ['export_markdown', 'import_markdown', 'import_external']
+
+    for (const tool of tools) {
+        test(`${tool}({}) → handler error`, async () => {
+            await assertZodHandlerError(tool)
+        })
+    }
+})
+
+// =============================================================================
 // Code Mode
 // =============================================================================
 
