@@ -1630,4 +1630,57 @@ describe('GitHub Tool Handlers', () => {
             expect(typeof result.newEntryCount).toBe('number')
         })
     })
+
+    // ========================================================================
+    // GitHub strict blank/whitespace & conflicting alias validation
+    // ========================================================================
+
+    describe('GitHub strict blank and conflict validation', () => {
+        it('rejects empty/whitespace owner, repo, workspace_id, titles, and kanban fields with VALIDATION_ERROR', async () => {
+            const github = createMockGitHub()
+            const invalidCases: Array<[string, Record<string, unknown>]> = [
+                ['get_github_milestones', { owner: '' }],
+                ['get_github_milestones', { repo: '   ' }],
+                ['get_github_milestones', { workspace_id: '' }],
+                ['create_github_milestone', { title: '   ' }],
+                ['update_github_milestone', { milestone_number: 1, title: '' }],
+                ['update_github_milestone', { milestone_number: 1, title: '   ' }],
+                ['create_github_issue_with_entry', { title: '   ' }],
+                ['create_github_issue_with_entry', { title: 'Valid', initial_status: '   ' }],
+                ['create_github_issue_with_entry', { title: 'Valid', labels: [''] }],
+                ['create_github_issue_with_entry', { title: 'Valid', tags: ['   '] }],
+                ['close_github_issue_with_entry', { issue_number: 1, owner: '' }],
+                ['move_kanban_item', { project_number: 1, item_id: '   ', target_status: 'Done' }],
+                ['move_kanban_item', { project_number: 1, item_id: 'PVTI_1', target_status: '   ' }],
+                ['delete_kanban_item', { project_number: 1, item_id: '   ' }],
+            ]
+
+            for (const [toolName, args] of invalidCases) {
+                const res = (await callTool(toolName, args, db, undefined, github)) as {
+                    success: boolean
+                    code?: string
+                }
+                expect(res.success, `${toolName} ${JSON.stringify(args)}`).toBe(false)
+                expect(res.code, `${toolName} code`).toBe('VALIDATION_ERROR')
+            }
+        })
+
+        it('rejects conflicting entry_content and journal_content even when text is provided', async () => {
+            const github = createMockGitHub()
+            const res = (await callTool(
+                'create_github_issue_with_entry',
+                {
+                    title: 'Valid title',
+                    text: 'Issue body text',
+                    entry_content: 'Content A',
+                    journal_content: 'Content B',
+                },
+                db,
+                undefined,
+                github
+            )) as { success: boolean; code?: string }
+            expect(res.success).toBe(false)
+            expect(res.code).toBe('VALIDATION_ERROR')
+        })
+    })
 })

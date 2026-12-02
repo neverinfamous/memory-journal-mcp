@@ -11,7 +11,7 @@ import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { milestoneCompletionPct, fenceUntrustedInline } from '../../resources/shared.js'
 import { markUntrustedContent } from '../../../utils/security-utils.js'
-import { isValidCalendarDate, MAX_CONTENT_LENGTH } from '../schemas.js'
+import { isValidCalendarDate, MAX_CONTENT_LENGTH, strictNonBlankString } from '../schemas.js'
 
 const MAX_MILESTONE_DESC_CHARS = 4000
 
@@ -43,7 +43,11 @@ import {
     UpdateMilestoneOutputSchema,
     DeleteMilestoneOutputSchema,
 } from './schemas.js'
-import { githubScopeInputFields, githubScopeParseFields, resolveOwnerRepo } from './helpers.js'
+import {
+    githubOwnerRepoParseFields,
+    githubScopeInputFields,
+    resolveOwnerRepo,
+} from './helpers.js'
 
 const MilestonesListSchemaMcp = z.object({
     ...githubScopeInputFields,
@@ -55,9 +59,7 @@ const MilestonesListSchemaMcp = z.object({
 const MilestonesListSchema = z.object({
     state: z.enum(['open', 'closed', 'all']).optional().default('open'),
     limit: z.preprocess(coerceIntString, z.number().int().min(1).max(100)).optional().default(20),
-    owner: z.string().optional(),
-    repo: z.string().optional(),
-    ...githubScopeParseFields,
+    ...githubOwnerRepoParseFields,
 }).strict()
 const MilestoneGetSchemaMcp = z.object({
     ...githubScopeInputFields,
@@ -67,9 +69,7 @@ const MilestoneGetSchemaMcp = z.object({
 })
 const MilestoneGetSchema = z.object({
     milestone_number: z.preprocess(coerceIntString, z.number().int().positive()),
-    owner: z.string().optional(),
-    repo: z.string().optional(),
-    ...githubScopeParseFields,
+    ...githubOwnerRepoParseFields,
 }).strict()
 const MilestoneCreateSchemaMcp = z.object({
     ...githubScopeInputFields,
@@ -91,12 +91,10 @@ const isValidDueOn = (val: string): boolean => {
 const DUE_ON_MESSAGE = 'due_on must be YYYY-MM-DD or an ISO-8601 timestamp'
 
 const MilestoneCreateSchema = z.object({
-    title: z.string().min(1).max(255),
+    title: strictNonBlankString('title', 255),
     description: z.string().max(MAX_CONTENT_LENGTH).optional(),
     due_on: z.string().refine(isValidDueOn, DUE_ON_MESSAGE).nullable().optional(),
-    owner: z.string().max(255).optional(),
-    repo: z.string().max(255).optional(),
-    ...githubScopeParseFields,
+    ...githubOwnerRepoParseFields,
 }).strict()
 const MilestoneUpdateSchemaMcp = z.object({
     ...githubScopeInputFields,
@@ -110,13 +108,11 @@ const MilestoneUpdateSchemaMcp = z.object({
 })
 const MilestoneUpdateSchema = z.object({
     milestone_number: z.preprocess(coerceIntString, z.number().int().positive()),
-    title: z.string().max(255).optional(),
+    title: strictNonBlankString('title', 255).optional(),
     description: z.string().max(MAX_CONTENT_LENGTH).optional(),
     due_on: z.string().refine(isValidDueOn, DUE_ON_MESSAGE).nullable().optional(),
     state: z.enum(['open', 'closed']).optional(),
-    owner: z.string().max(255).optional(),
-    repo: z.string().max(255).optional(),
-    ...githubScopeParseFields,
+    ...githubOwnerRepoParseFields,
 }).strict()
 const MilestoneDeleteSchemaMcp = z.object({
     ...githubScopeInputFields,
@@ -128,9 +124,7 @@ const MilestoneDeleteSchemaMcp = z.object({
 const MilestoneDeleteSchema = z.object({
     milestone_number: z.preprocess(coerceIntString, z.number().int().positive()),
     confirm: z.literal(true),
-    owner: z.string().optional(),
-    repo: z.string().optional(),
-    ...githubScopeParseFields,
+    ...githubOwnerRepoParseFields,
 }).strict()
 
 // ============================================================================

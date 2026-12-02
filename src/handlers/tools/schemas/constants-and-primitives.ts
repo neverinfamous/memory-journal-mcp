@@ -101,14 +101,18 @@ export const StrictProjectNumberSchema = z
     )
     .optional()
 
+/** Strict non-empty, non-whitespace string validator for handler boundaries. */
+export const strictNonBlankString = (fieldName: string, maxLen: number): z.ZodString =>
+    z
+        .string()
+        .min(1, `${fieldName} cannot be empty or whitespace.`)
+        .max(maxLen)
+        .refine((v) => v.trim().length > 0, {
+            message: `${fieldName} cannot be empty or whitespace.`,
+        })
+
 /** Strict non-empty, non-whitespace workspace identifier validator for handler boundaries. */
-export const StrictWorkspaceIdSchema = z
-    .string()
-    .min(1, 'workspace_id (repository name) is required')
-    .max(255)
-    .refine((v) => v.trim().length > 0, {
-        message: 'workspace_id cannot be empty or whitespace.',
-    })
+export const StrictWorkspaceIdSchema = strictNonBlankString('workspace_id', 255)
 
 /** Strict tag-name validator for tag-mutation boundaries (trimmed, 1-100 chars, no control characters). */
 export const StrictTagNameSchema = z

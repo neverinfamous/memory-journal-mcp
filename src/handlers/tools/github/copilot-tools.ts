@@ -9,7 +9,7 @@ import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { CopilotReviewsOutputSchema } from './schemas.js'
 import { coerceIntString, relaxedNumber } from '../schemas.js'
-import { githubScopeInputFields, githubScopeParseFields, resolveOwnerRepo } from './helpers.js'
+import { githubOwnerRepoParseFields, githubScopeInputFields, resolveOwnerRepo } from './helpers.js'
 import { ensureBlockFenced, ensureInlineFenced } from './fencing-helpers.js'
 
 const MAX_COPILOT_COMMENT_BODY_CHARS = 8000
@@ -34,9 +34,7 @@ const GetCopilotReviewsInputSchema = z.object({
 const GetCopilotReviewsStrictSchema = z
     .object({
         pr_number: z.preprocess(coerceIntString, z.number().int().positive()),
-        owner: z.string().optional(),
-        repo: z.string().optional(),
-        ...githubScopeParseFields,
+        ...githubOwnerRepoParseFields,
     })
     .strict()
 

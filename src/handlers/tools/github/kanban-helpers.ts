@@ -6,9 +6,9 @@ import { z } from 'zod'
 import type { KanbanBoard, ToolContext } from '../../../types/index.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { fenceUntrustedInline } from '../../resources/shared.js'
-import { coerceIntString } from '../schemas.js'
+import { coerceIntString, strictNonBlankString } from '../schemas.js'
 import {
-    githubScopeParseFields,
+    githubOwnerRepoParseFields,
     resolveOwner,
     resolveOwnerRepo,
     resolveProjectNumber,
@@ -25,10 +25,7 @@ export const MISSING_PROJECT_NUMBER_ERROR = {
 
 const GetKanbanBoardSchema = z
     .object({
-        project_number: githubScopeParseFields.project_number,
-        owner: z.string().optional(),
-        repo: z.string().optional(),
-        workspace_id: githubScopeParseFields.workspace_id,
+        ...githubOwnerRepoParseFields,
         summary_only: z.boolean().optional().default(false),
         item_limit: z
             .preprocess((val) => {
@@ -45,32 +42,23 @@ const GetKanbanBoardSchema = z
 
 const MoveKanbanItemSchema = z
     .object({
-        project_number: githubScopeParseFields.project_number,
-        item_id: z.string().min(1),
-        target_status: z.string().min(1),
-        owner: z.string().optional(),
-        repo: z.string().optional(),
-        workspace_id: githubScopeParseFields.workspace_id,
+        ...githubOwnerRepoParseFields,
+        item_id: strictNonBlankString('item_id', 255),
+        target_status: strictNonBlankString('target_status', 255),
     })
     .strict()
 
 const AddKanbanItemSchema = z
     .object({
-        project_number: githubScopeParseFields.project_number,
+        ...githubOwnerRepoParseFields,
         issue_number: z.preprocess(coerceIntString, z.number().int().positive()),
-        owner: z.string().optional(),
-        repo: z.string().optional(),
-        workspace_id: githubScopeParseFields.workspace_id,
     })
     .strict()
 
 const DeleteKanbanItemSchema = z
     .object({
-        project_number: githubScopeParseFields.project_number,
-        item_id: z.string().min(1),
-        owner: z.string().optional(),
-        repo: z.string().optional(),
-        workspace_id: githubScopeParseFields.workspace_id,
+        ...githubOwnerRepoParseFields,
+        item_id: strictNonBlankString('item_id', 255),
     })
     .strict()
 

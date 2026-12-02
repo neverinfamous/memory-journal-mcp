@@ -211,6 +211,10 @@ export class IssuesManager {
             throw error
         } finally {
             this.client.invalidateCache(`issues:${owner}:${repo}`)
+            if (milestone !== undefined) {
+                this.client.invalidateCache(`milestones:${owner}:${repo}`)
+                this.client.invalidateCache(`milestone:${owner}:${repo}:${String(milestone)}`)
+            }
             this.client.invalidateCache('context:')
         }
     }
@@ -266,6 +270,8 @@ export class IssuesManager {
             this.client.invalidateCache(
                 `issue-comments:${owner}:${repo}:${String(issueNumber)}:`
             )
+            this.client.invalidateCache(`milestones:${owner}:${repo}`)
+            this.client.invalidateCache(`milestone:${owner}:${repo}`)
             this.client.invalidateCache('context:')
         }
     }

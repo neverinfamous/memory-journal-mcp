@@ -9,9 +9,15 @@ import { isRecord } from '../../../utils/type-guards.js'
 import { autoIndexEntry } from '../../../utils/vector-index-helpers.js'
 import { getRequestContext } from '../../../utils/request-context.js'
 import { fenceUntrustedInline } from '../../resources/shared.js'
-import { coerceIntString, MAX_CONTENT_LENGTH, relaxedNumber, StrictProjectNumberSchema } from '../schemas.js'
+import {
+    coerceIntString,
+    MAX_CONTENT_LENGTH,
+    relaxedNumber,
+    strictNonBlankString,
+    StrictTagNameSchema,
+} from '../schemas.js'
 import { CreateGitHubIssueWithEntryOutputSchema } from './schemas.js'
-import { resolveOwnerRepo } from './helpers.js'
+import { githubOwnerRepoParseFields, resolveOwnerRepo } from './helpers.js'
 import { addIssueToProject, type IssueProjectResult } from './create-issue-project.js'
 import {
     detectScopeMismatch,
@@ -40,18 +46,15 @@ const CreateIssueHandlerInputSchema = z.preprocess(
     },
     z
         .object({
-            title: z.string().min(1).max(500),
+            title: strictNonBlankString('title', 500),
             body: z.string().max(MAX_CONTENT_LENGTH).optional(),
-            labels: z.array(z.string().max(100)).max(50).optional(),
-            assignees: z.array(z.string().max(100)).max(50).optional(),
+            labels: z.array(strictNonBlankString('label', 100)).max(50).optional(),
+            assignees: z.array(strictNonBlankString('assignee', 100)).max(50).optional(),
             milestone_number: z.preprocess(coerceIntString, z.number().int().positive()).optional(),
-            project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema),
-            workspace_id: z.string().max(255).optional(),
-            initial_status: z.string().max(255).optional(),
-            owner: z.string().max(255).optional(),
-            repo: z.string().max(255).optional(),
+            ...githubOwnerRepoParseFields,
+            initial_status: strictNonBlankString('initial_status', 255).optional(),
             entry_content: z.string().max(MAX_CONTENT_LENGTH).optional(),
-            tags: z.array(z.string().max(100)).max(50).optional(),
+            tags: z.array(StrictTagNameSchema).max(50).optional(),
         })
         .strict()
 )

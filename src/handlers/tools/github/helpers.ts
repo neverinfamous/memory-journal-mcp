@@ -9,7 +9,13 @@ import { findCanonicalRegistryKey } from '../../../utils/workspace-resolver.js'
 import { markUntrustedContentInline } from '../../../utils/security-utils.js'
 import { getRpcExecutionOverrides } from '../../../codemode/rpc-context.js'
 import { z } from 'zod'
-import { coerceIntString, relaxedNumber, StrictProjectNumberSchema } from '../schemas.js'
+import {
+    coerceIntString,
+    relaxedNumber,
+    strictNonBlankString,
+    StrictProjectNumberSchema,
+    StrictWorkspaceIdSchema,
+} from '../schemas.js'
 import {
     githubScopeValidationError,
     isValidGitHubRepoSlug,
@@ -37,8 +43,14 @@ export const githubScopeInputFields = {
 }
 
 export const githubScopeParseFields = {
-    workspace_id: z.string().max(255).optional(),
+    workspace_id: StrictWorkspaceIdSchema.optional(),
     project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
+}
+
+export const githubOwnerRepoParseFields = {
+    owner: strictNonBlankString('owner', 255).optional(),
+    repo: strictNonBlankString('repo', 255).optional(),
+    ...githubScopeParseFields,
 }
 
 function githubUnavailableResponse(): { error: true; response: Record<string, unknown> } {
@@ -168,6 +180,15 @@ async function resolveScopeAndGithub(
       }
     | { error: true; response: Record<string, unknown> }
 > {
+    if (inputOwner?.trim() === '') {
+        return githubScopeValidationError('owner cannot be empty or whitespace.')
+    }
+    if (inputRepo?.trim() === '') {
+        return githubScopeValidationError('repo cannot be empty or whitespace.')
+    }
+    if (inputWorkspaceId?.trim() === '') {
+        return githubScopeValidationError('workspace_id cannot be empty or whitespace.')
+    }
     const slug = parseRepoSlug(inputRepo)
     const initialRepo = slug.repo ?? inputRepo
     const parsedOwner = inputOwner ?? slug.owner

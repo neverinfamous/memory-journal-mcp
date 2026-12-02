@@ -12,7 +12,7 @@ import {
     markUntrustedContentInline,
 } from '../../../utils/security-utils.js'
 import { RepoInsightsOutputSchema } from './schemas.js'
-import { githubScopeInputFields, githubScopeParseFields, resolveOwnerRepo } from './helpers.js'
+import { githubOwnerRepoParseFields, githubScopeInputFields, resolveOwnerRepo } from './helpers.js'
 
 const INSIGHT_SECTIONS = ['stars', 'traffic', 'referrers', 'paths', 'all'] as const
 type InsightSectionKey = 'stars' | 'traffic' | 'referrers' | 'paths'
@@ -24,9 +24,7 @@ const RepoInsightsInputSchema = z
             .union([z.enum(INSIGHT_SECTIONS), z.array(z.enum(INSIGHT_SECTIONS))])
             .optional()
             .default('stars'),
-        owner: z.string().optional(),
-        repo: z.string().optional(),
-        ...githubScopeParseFields,
+        ...githubOwnerRepoParseFields,
     })
     .strict()
 

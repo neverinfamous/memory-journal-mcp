@@ -16,8 +16,8 @@ import {
 } from './schemas.js'
 import {
     fenceIssueMilestone,
+    githubOwnerRepoParseFields,
     githubScopeInputFields,
-    githubScopeParseFields,
     resolveOwnerRepo,
 } from './helpers.js'
 import {
@@ -33,9 +33,7 @@ import { createGitHubContextTool } from './context-tool.js'
 const GetGitHubIssueInputSchema = z
     .object({
         issue_number: z.preprocess(coerceIntString, z.number().int().positive()),
-        owner: z.string().optional(),
-        repo: z.string().optional(),
-        ...githubScopeParseFields,
+        ...githubOwnerRepoParseFields,
         truncate_body: z.preprocess(coerceIntString, z.number().int().min(0).max(100000)).optional().default(800),
         include_comments: z.boolean().optional().default(false),
     })
@@ -139,9 +137,7 @@ const GetGitHubIssuesSchemaMcp = z.object({
     limit: relaxedNumber().optional().default(20),
 })
 const GetGitHubListInputSchema = z.object({
-    owner: z.string().optional(),
-    repo: z.string().optional(),
-    ...githubScopeParseFields,
+    ...githubOwnerRepoParseFields,
     state: z.enum(['open', 'closed', 'all']).optional().default('open'),
     limit: z.preprocess(coerceIntString, z.number().int().min(1).max(MAX_QUERY_LIMIT)).optional().default(20),
 }).strict()
@@ -162,9 +158,7 @@ const GetGitHubPrSchemaMcp = z.object({
 })
 const GetGitHubPrInputSchema = z.object({
     pr_number: z.preprocess(coerceIntString, z.number().int().positive()),
-    owner: z.string().optional(),
-    repo: z.string().optional(),
-    ...githubScopeParseFields,
+    ...githubOwnerRepoParseFields,
     truncate_body: z.preprocess(coerceIntString, z.number().int().min(0).max(100000)).optional().default(800),
 }).strict()
 

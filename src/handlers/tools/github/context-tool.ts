@@ -6,8 +6,8 @@ import { fenceNonCanonicalRefOrKey, sanitizeRemoteUrl } from '../../../utils/sec
 import { GitHubContextOutputSchema } from './schemas.js'
 import {
     fenceIssueMilestone,
+    githubOwnerRepoParseFields,
     githubScopeInputFields,
-    githubScopeParseFields,
     resolveOwnerRepo,
 } from './helpers.js'
 import {
@@ -26,9 +26,7 @@ const GetGitHubContextInputSchema = z.object({
 
 const ContextInputSchema = z
     .object({
-        owner: z.string().optional(),
-        repo: z.string().optional(),
-        ...githubScopeParseFields,
+        ...githubOwnerRepoParseFields,
     })
     .strict()
 
