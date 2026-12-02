@@ -196,6 +196,11 @@ test.describe('Stdio Transport & SDK Boundary Parity', () => {
         const invalidCases: Array<[string, Record<string, unknown>]> = [
             ['create_entry', { workspace_id: 'memory-journal-mcp', project_number: 5, content: true }],
             ['create_entry', { workspace_id: 'memory-journal-mcp', project_number: 5, content: ['array'] }],
+            ['create_entry', { workspace_id: '   ', project_number: 5, content: 'blank ws' }],
+            ['create_entry', { workspace_id: 'memory-journal-mcp', project_number: 5, content: 'blank tag', tags: ['   '] }],
+            ['create_entry', { workspace_id: 'memory-journal-mcp', project_number: 5, content: 'ctrl tag', tags: ['bad\u0001tag'] }],
+            ['create_entry', { workspace_id: 'memory-journal-mcp', project_number: 5, content: 'bad pr', pr_number: 'abc' }],
+            ['create_entry', { workspace_id: 'memory-journal-mcp', project_number: 5, content: 'strict extra', random_field: 'ignore_me' }],
             ['batch_create_entries', { workspace_id: 'memory-journal-mcp', project_number: 5, entries: 'abc' }],
             ['batch_update_entries', { workspace_id: 'memory-journal-mcp', project_number: 5, updates: 'abc' }],
             ['batch_delete_entries', { workspace_id: 'memory-journal-mcp', project_number: 5, entry_ids: 'abc' }],

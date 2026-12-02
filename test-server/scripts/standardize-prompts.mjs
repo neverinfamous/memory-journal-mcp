@@ -436,6 +436,55 @@ for (const file of standardFiles) {
     ].join('\n');
     fixedContent = fixedContent.replace(/## Verification Requirements[\s\S]*$/, body);
   }
+  if (file === 'test-core-crud-create.md') {
+    fixedContent = fixedContent.replace(
+      /\*\*Scope:\*\* Create, read, update, and delete entry operations \(24 core tools — CRUD subset\)\./,
+      '**Scope:** Entry creation, optional metadata persistence, and strict input validation (`create_entry`, with `get_github_context` pre-check for `issueUrl` auto-population).'
+    );
+    const crudCreateBody = [
+      '## Phase 2: Entry CRUD Operations',
+      '',
+      '### 2.1 Create Entry',
+      '',
+      '> [!NOTE]',
+      '> - Pass `workspace_id: "test-ws"` and `project_number: 999` on valid writes (unregistered `"test-ws"` requires `project_number`; omitting `project_number` on `"test-ws"` exercises the `Create No Project` rejection).',
+      '> - `PreToolUse` / client schema pre-validation denies omitted, blank, or `"*"` top-level `workspace_id` on `create_entry`; verify omitted `workspace_id` (`create_entry({})`), explicit blank/non-string `workspace_id` with registered `project_number` / `MCP_WORKSPACE_ID`, type mismatches (`content: true`, `content: ["array"]`), and `--no-agent-healing` strict enum rejections via `tests/handlers/strict-project-blocking.test.ts`, `tests/handlers/tool-handler-coverage.test.ts`, `tests/e2e/zod-sweep.spec.ts`, `tests/e2e/stdio-transport.spec.ts`, `tests/e2e/boundary.spec.ts`, and `tests/e2e/numeric-coercion.spec.ts`.',
+      '> - Permanently delete all disposable personal entries afterward (`batch_delete_entries(..., permanent: true)` / `delete_entry(..., permanent: true)`, including any `"memory-journal-mcp"` entry created for `issueUrl auto-pop`) AND permanently remove any `share_with_team: true` copy from Team DB (`team_batch_delete_entries(..., permanent: true)`), confirming `S1–S17` and baseline `18` tags in `"test-ws"` remain intact.',
+      '',
+      '| Test                          | Command/Action                                                                                                                                                             | Expected Result                                                                                                                                                  |',
+      '| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |',
+      '| Minimal create                | `create_entry(workspace_id: "test-ws", project_number: 999, content: "Test entry")`                                                                                        | Returns `{ success: true, id, entry }`                                                                                                                           |',
+      '| Full create                   | `create_entry(workspace_id: "test-ws", project_number: 999, content: "...", entry_type: "planning", tags: ["test"], impact_score: 0.4, trust_score: 0.9, validation_status: "passed")` | Entry created with metadata and tags                                                                                                                             |',
+      '| With GitHub linking           | `create_entry(workspace_id: "test-ws", project_number: 999, content: "...", issue_number: <N>)`                                                                            | Entry links `issueNumber: <N>` (`issueUrl` remains `null` on unregistered `"test-ws"`)                                                                           |',
+      '| issueUrl auto-pop             | `get_github_context(repo: "memory-journal-mcp")` then `create_entry(workspace_id: "memory-journal-mcp", project_number: 5, content: "...", issue_number: <N>)` (omit `issue_url`) | `issueUrl` auto-populated from registered repo info (`https://github.com/neverinfamous/memory-journal-mcp/issues/<N>`); unregistered `"test-ws"` blocks CWD auto-pop |',
+      '| Invalid entry_type            | `create_entry(workspace_id: "test-ws", project_number: 999, content: "test", entry_type: "invalid")`                                                                       | `{ success: true, entry: { entryType: "other", tags: ["invalid"] } }` (auto-healed under default `agentHealing`; `VALIDATION_ERROR` listing valid types under `--no-agent-healing`) |',
+      '| Invalid significance          | `create_entry(workspace_id: "test-ws", project_number: 999, content: "test", significance_type: "invalid")`                                                                | `{ success: true, entry: { significanceType: null, tags: ["significance:invalid"] } }` (auto-healed under default `agentHealing`; `VALIDATION_ERROR` listing valid types under `--no-agent-healing`) |',
+      '| With PR fields                | `create_entry(workspace_id: "test-ws", project_number: 999, content: "PR test", pr_number: 67, pr_status: "merged")`                                                       | Entry created with `prNumber: 67`, `prStatus: "merged"` persisted                                                                                                |',
+      '| With workflow fields          | `create_entry(workspace_id: "test-ws", project_number: 999, content: "CI test", workflow_run_id: 123, workflow_name: "CI", workflow_status: "completed")`                  | Entry created with all workflow fields persisted                                                                                                                 |',
+      '| With project_owner            | `create_entry(workspace_id: "test-ws", project_number: 999, content: "...", project_owner: "neverinfamous")`                                                               | Entry created with `projectOwner: "neverinfamous"` persisted                                                                                                     |',
+      '| Explicit auto_context         | `create_entry(workspace_id: "test-ws", project_number: 999, content: "Explicit context", auto_context: "{\\"commits\\":[\\"abc1234\\"]}")`                                  | Entry created with serialized `autoContext` JSON                                                                                                                 |',
+      '| share_with_team               | `create_entry(workspace_id: "test-ws", project_number: 999, content: "Shared entry", share_with_team: true)`                                                               | Entry in personal DB + team DB; response has `sharedWithTeam: true`, `author` (clean up both personal and team copies)                                           |',
+      '| Default Type                  | `create_entry(workspace_id: "test-ws", project_number: 999, content: "Type omitted")`                                                                                      | `entryType` defaults to `"personal_reflection"`                                                                                                                  |',
+      '| Unrecognized Fields           | `create_entry(workspace_id: "test-ws", project_number: 999, content: "...", random_field: "ignore_me")`                                                                    | Structured `VALIDATION_ERROR` rejecting unrecognized key (`Unrecognized key: "random_field"`)                                                                    |',
+      '| Blank / control-char & bounds | `create_entry(workspace_id: "test-ws", project_number: 999, ...)` with `content: ""`, `tags: ["   "]`, `tags: ["bad\\u0001tag"]`, `tags: ["bad\\ntag"]`, `pr_status: "invalid"`, `pr_number: "abc"`, `pr_number: 0`, `impact_score: 1.5` (plus blank `workspace_id` via Vitest/E2E) | Structured `VALIDATION_ERROR` rejecting each invalid input without `-32602` leakage                                                                              |',
+      '| Create No Project             | `create_entry(workspace_id: "test-ws", content: "No project test")` (unregistered workspace without `project_number`)                                                      | Fails with `VALIDATION_ERROR` (`"Missing or unresolvable project_number..."`); omitted `workspace_id` / `{}` covered via `strict-project-blocking.test.ts` and `zod-sweep.spec.ts` (note: active `DEFAULT_WORKSPACE_ID` / `DEFAULT_PROJECT_NUMBER` or CWD `projectRegistry` resolves omitted scope) |',
+      '',
+      '---',
+      '',
+      '## Success Criteria',
+      '',
+      '> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.',
+      '',
+      '- Agent reports the Total Token Estimate in the final summary (using `_meta.tokenEstimate` from responses). The tokens tracked should only count the estimated tokens that actually entered the context window.',
+      '- `create_entry` persists all optional fields (`tags`, `pr_number`/`pr_status`, `workflow_*`, `projectOwner`, `autoContext`, default `entryType: "personal_reflection"`).',
+      '- `create_entry` with `share_with_team: true` creates entries in both personal and team DBs (`sharedWithTeam: true`, `author`).',
+      '- `create_entry` auto-heals invalid `entry_type`/`significance_type` under default `agentHealing` (`entryType: "other"` / `significanceType: null` + tag) and rejects them with `VALIDATION_ERROR` listing valid enum values when `--no-agent-healing` is set.',
+      '- `create_entry` with `issue_number` auto-populates `issueUrl` for registered workspaces (`memory-journal-mcp`, `project_number: 5`) after `get_github_context` while leaving `issueUrl: null` on unregistered `"test-ws"`.',
+      '- `create_entry` rejects `.strict()` unrecognized keys, empty `content`, blank/control-character `tags`, blank/non-string `workspace_id`, invalid field bounds/coercions, and unresolvable project scope (`VALIDATION_ERROR`) without `-32602` leakage.',
+      '- All disposable personal and team test entries are permanently cleaned up, leaving `S1–S17` and baseline `18` tags in `"test-ws"` intact.',
+    ].join('\n');
+    fixedContent = fixedContent.replace(/## Phase 2: Entry CRUD Operations[\s\S]*$/, crudCreateBody);
+  }
   if (file === 'test-core-crud-read.md') {
     if (!fixedContent.includes('Use disposable entries')) {
       fixedContent = fixedContent.replace(

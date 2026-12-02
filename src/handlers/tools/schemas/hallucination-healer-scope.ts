@@ -207,6 +207,12 @@ export function inferWorkspaceAndProject(
     obj: Record<string, unknown>,
     projectRegistry?: Record<string, ProjectRegistryEntry>
 ): boolean {
+    if (
+        obj['workspace_id'] !== undefined &&
+        (typeof obj['workspace_id'] !== 'string' || obj['workspace_id'].trim() === '')
+    ) {
+        return false
+    }
     let modified = false
     const registry = projectRegistry ?? getActiveProjectRegistry() ?? loadProjectRegistryFromConfig()
     const rawWs = typeof obj['workspace_id'] === 'string' ? obj['workspace_id'].trim() : undefined

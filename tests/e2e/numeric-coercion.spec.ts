@@ -51,6 +51,15 @@ async function assertNumericCoercion(toolName: string, args: Record<string, unkn
 // =============================================================================
 
 test.describe('Numeric Coercion: Core', () => {
+    test('create_entry with pr_number: "abc" → handler error', async () => {
+        await assertNumericCoercion('create_entry', {
+            workspace_id: 'default',
+            project_number: 1,
+            content: 'numeric coercion pr test',
+            pr_number: 'abc',
+        })
+    })
+
     test('get_entry_by_id with entry_id: "abc" → handler error', async () => {
         await assertNumericCoercion('get_entry_by_id', { entry_id: 'abc' })
     })

@@ -15,6 +15,7 @@ import {
     relaxedNumber,
     healAgentHallucinations,
     StrictProjectNumberSchema,
+    StrictTagNameSchema,
     StrictWorkspaceIdSchema,
     preprocessRelationshipItem,
     rejectRelationshipSourceOnlyKey,
@@ -35,7 +36,7 @@ export const CreateEntrySchema = z.preprocess(
     z.object({
         entry_type: z.enum(ENTRY_TYPES).optional().default('personal_reflection'),
         content: z.string().min(1).max(MAX_CONTENT_LENGTH),
-        tags: z.array(z.string().max(100)).max(100).optional(),
+        tags: z.array(StrictTagNameSchema).max(100).optional(),
         is_personal: z.boolean().optional().default(true),
         significance_type: z.enum(SIGNIFICANCE_TYPES).optional(),
         workspace_id: StrictWorkspaceIdSchema.optional(),

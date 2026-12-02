@@ -575,6 +575,139 @@ describe('Tool Handler Coverage', () => {
 
             expect(result.error).toBeDefined()
         })
+
+        it('rejects blank, whitespace, and control-character tags while trimming valid tags', async () => {
+            for (const badTag of ['', '   ', 'bad\u0001tag', 'bad\ntag'] as const) {
+                const res = (await callTool(
+                    'create_entry',
+                    {
+                        workspace_id: 'default',
+                        project_number: 1,
+                        content: 'Tag boundary check',
+                        tags: [badTag],
+                    },
+                    db
+                )) as { success: boolean; code?: string }
+                expect(res.success).toBe(false)
+                expect(res.code).toBe('VALIDATION_ERROR')
+            }
+
+            const ok = (await callTool(
+                'create_entry',
+                {
+                    workspace_id: 'default',
+                    project_number: 1,
+                    content: 'Trimmed tag check',
+                    tags: ['  trimmed-tag  '],
+                },
+                db
+            )) as { success: boolean; entry?: { tags: string[] } }
+            expect(ok.success).toBe(true)
+            expect(ok.entry?.tags).toContain('trimmed-tag')
+        })
+
+        it('preserves and rejects explicit blank or non-string workspace_id even with registered project_number or MCP_WORKSPACE_ID', async () => {
+            const savedWs = process.env['MCP_WORKSPACE_ID']
+            process.env['MCP_WORKSPACE_ID'] = 'memory-journal-mcp'
+            try {
+                const registryConfig = {
+                    runtime: {
+                        maintenanceManager: {
+                            withActiveJob: (fn: () => unknown) => fn(),
+                            acquireMaintenanceLock: async () => {},
+                            releaseMaintenanceLock: () => {},
+                        },
+                    },
+                    io: { allowedRoots: [process.cwd()] },
+                    projectRegistry: {
+                        'memory-journal-mcp': { path: process.cwd(), project_number: 5 },
+                    },
+                }
+
+                for (const badArgs of [
+                    { workspace_id: '', project_number: 5, content: 'Blank ws with proj' },
+                    { workspace_id: '   ', project_number: 5, content: 'Whitespace ws with proj' },
+                    { workspace_id: 123, project_number: 5, content: 'Numeric ws with proj' },
+                    { workspace_id: '   ', content: 'Whitespace ws with env' },
+                ]) {
+                    const res = (await callTool(
+                        'create_entry',
+                        badArgs,
+                        db,
+                        undefined,
+                        undefined,
+                        registryConfig
+                    )) as { success: boolean; code?: string }
+                    expect(res.success).toBe(false)
+                    expect(res.code).toBe('VALIDATION_ERROR')
+                }
+            } finally {
+                if (savedWs !== undefined) process.env['MCP_WORKSPACE_ID'] = savedWs
+                else delete process.env['MCP_WORKSPACE_ID']
+            }
+        })
+
+        it('rejects invalid enum values under agentHealing: false and rejects strict unknown keys', async () => {
+            const strictConfig = {
+                agentHealing: false,
+                runtime: {
+                    maintenanceManager: {
+                        withActiveJob: (fn: () => unknown) => fn(),
+                        acquireMaintenanceLock: async () => {},
+                        releaseMaintenanceLock: () => {},
+                    },
+                },
+                io: { allowedRoots: [process.cwd()] },
+            }
+
+            const badType = (await callTool(
+                'create_entry',
+                {
+                    workspace_id: 'default',
+                    project_number: 1,
+                    content: 'Strict enum test',
+                    entry_type: 'invalid',
+                },
+                db,
+                undefined,
+                undefined,
+                strictConfig
+            )) as { success: boolean; code?: string; error?: string }
+            expect(badType.success).toBe(false)
+            expect(badType.code).toBe('VALIDATION_ERROR')
+            expect(badType.error).toContain('personal_reflection')
+
+            const badSig = (await callTool(
+                'create_entry',
+                {
+                    workspace_id: 'default',
+                    project_number: 1,
+                    content: 'Strict sig test',
+                    significance_type: 'invalid',
+                },
+                db,
+                undefined,
+                undefined,
+                strictConfig
+            )) as { success: boolean; code?: string; error?: string }
+            expect(badSig.success).toBe(false)
+            expect(badSig.code).toBe('VALIDATION_ERROR')
+            expect(badSig.error).toContain('milestone')
+
+            const extraKey = (await callTool(
+                'create_entry',
+                {
+                    workspace_id: 'default',
+                    project_number: 1,
+                    content: 'Strict unknown key test',
+                    random_field: 'ignore_me',
+                },
+                db
+            )) as { success: boolean; code?: string; error?: string }
+            expect(extraKey.success).toBe(false)
+            expect(extraKey.code).toBe('VALIDATION_ERROR')
+            expect(extraKey.error).toContain('random_field')
+        })
     })
 
     // ========================================================================

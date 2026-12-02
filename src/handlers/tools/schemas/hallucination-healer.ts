@@ -25,6 +25,7 @@ import {
 } from './constants-and-primitives.js'
 import { parsePositiveProjectNumber } from '../../../utils/safe-positive-int.js'
 import { isRecord } from '../../../utils/type-guards.js'
+import { MAX_TAG_LENGTH, TAG_CONTROL_CHAR_RE } from '../../../types/entities.js'
 import {
     normalizeTagsField,
     mapKnownEntryTypeAlias,
@@ -183,8 +184,11 @@ function healTagsAndEntryType(obj: Record<string, unknown>): boolean {
                 obj['significance_type'] = mapped.significanceType
             }
             modified = true
-        } else if (!ENTRY_TYPE_SET.has(obj['entry_type'])) {
-            const cleanedTag = etLower.replace(/^[^a-z0-9]+/, '').replace(/_/g, '-')
+        } else if (!ENTRY_TYPE_SET.has(obj['entry_type']) && !TAG_CONTROL_CHAR_RE.test(obj['entry_type'])) {
+            const cleanedTag = etLower
+                .replace(/^[^a-z0-9]+/, '')
+                .replace(/_/g, '-')
+                .slice(0, MAX_TAG_LENGTH)
             if (cleanedTag.length > 0) appendHealedTag(obj, cleanedTag)
             obj['entry_type'] = 'other'
             modified = true
@@ -200,9 +204,14 @@ function healTagsAndEntryType(obj: Record<string, unknown>): boolean {
         coerceSignificanceAlias(obj)
 
         if (typeof obj['significance_type'] === 'string') {
-            if (!SIGNIFICANCE_TYPE_SET.has(obj['significance_type'])) {
+            if (
+                !SIGNIFICANCE_TYPE_SET.has(obj['significance_type']) &&
+                !TAG_CONTROL_CHAR_RE.test(obj['significance_type'])
+            ) {
                 const badSig = obj['significance_type'].toLowerCase().trim()
-                appendHealedTag(obj, `significance:${badSig}`)
+                if (badSig.length > 0) {
+                    appendHealedTag(obj, `significance:${badSig}`.slice(0, MAX_TAG_LENGTH))
+                }
                 delete obj['significance_type']
             }
         }

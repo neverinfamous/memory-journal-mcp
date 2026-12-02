@@ -8,7 +8,7 @@ This document maps each standard testing prompt to the specific MCP tool groups 
 | `test-core-admin-backup.md` | `admin`, `backup`, `core`, `search` |
 | `test-core-admin-batch.md` | `admin`, `core` |
 | `test-core-admin-system.md` | `admin`, `core`, `search` |
-| `test-core-crud-create.md` | `admin`, `core`, `github` |
+| `test-core-crud-create.md` | `admin`, `core`, `github`, `team` |
 | `test-core-crud-read.md` | `full` |
 | `test-core-infra.md` | `analytics`, `core` |
 | `test-core-io.md` | `io` |
