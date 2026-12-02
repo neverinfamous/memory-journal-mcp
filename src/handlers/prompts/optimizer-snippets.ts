@@ -240,17 +240,19 @@ Do NOT use \`search_entries\` to dump the database. Use these pre-optimized Code
 ### 1. Scan for Unassigned / Default Workspace Entries (Automated Option A)
 > Pass \`readonly: true\` on the outer \`mj_execute_code\` call for wildcard (\`workspace_id: '*'\`) read scans.
 \`\`\`javascript
+const { projects = {} } = await mj.admin.listProjects({});
 const unassigned = [];
 let cursor = undefined;
 let processed = 0;
 
 ${scanLoopCondition} {
-  const res = await mj.core.getRecentEntries({ limit: 100, cursor, workspace_id: '*' });
+  const res = await mj.core.getRecentEntries({ limit: 100, cursor, workspace_id: '*', include_archived: true });
   if (!res.entries || res.entries.length === 0) break;
   
   for (const entry of res.entries) {
-    if (!entry.projectNumber || entry.projectNumber <= 0 || entry.workspaceId === 'default' || !entry.projectName) {
-      unassigned.push({ id: entry.id, type: entry.entryType, workspace: entry.workspaceId, project: entry.projectNumber, snippet: entry.content ? entry.content.slice(0, 100) : '' });
+    const expectedProj = projects[entry.workspaceId]?.project_number;
+    if (!entry.projectNumber || entry.projectNumber <= 0 || entry.workspaceId === 'default' || !entry.projectName || (expectedProj !== undefined && entry.projectNumber !== expectedProj)) {
+      unassigned.push({ id: entry.id, type: entry.entryType, workspace: entry.workspaceId, project: entry.projectNumber, expectedProject: expectedProj ?? null, snippet: entry.content ? entry.content.slice(0, 100) : '' });
     }
   }
   

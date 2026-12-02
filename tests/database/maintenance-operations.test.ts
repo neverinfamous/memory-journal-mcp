@@ -252,6 +252,47 @@ describe('Physical SQLite Maintenance & Optimization', () => {
         ])
     })
 
+    it('heals previously invalidated anchors back to valid when include_invalidated is true and file exists with 0 commits', async () => {
+        fs.mkdirSync(path.join(tempDir, 'src'), { recursive: true })
+        fs.writeFileSync(path.join(tempDir, 'src', 'restored.ts'), 'export const ok = true\n')
+
+        const entry = db.createEntry({
+            content: 'Entry with restored anchor',
+            workspaceId: 'test-ws',
+            projectNumber: 1,
+            anchors: [
+                { anchorPath: 'src/restored.ts', anchorType: 'file', status: 'invalidated' },
+            ],
+        })
+
+        const cfg = {
+            projectRegistry: {
+                'test-ws': { path: tempDir, project_number: 1 },
+            },
+        }
+        const countCommits = async (): Promise<number> => 0
+
+        const res = (await runCheckEntryStaleness(
+            {
+                entry_id: entry.id,
+                workspace_id: 'test-ws',
+                project_number: 1,
+                include_invalidated: true,
+            },
+            { db, progress: null, config: cfg },
+            countCommits
+        )) as { results?: { path: string; oldStatus: string; newStatus: string }[] }
+
+        expect(res.results).toEqual([
+            expect.objectContaining({
+                path: 'src/restored.ts',
+                oldStatus: 'invalidated',
+                newStatus: 'valid',
+            }),
+        ])
+        expect(db.getAnchorsByEntryId(entry.id, 'test-ws')[0]?.status).toBe('valid')
+    })
+
     it('preserves target parameter in Code Mode normalization for optimizeDatabase and runAutoPrune while keeping mergeTags alias', () => {
         expect(convertKeysToSnakeCase({ target: 'both', dryRun: true }, 'optimizeDatabase')).toEqual({
             target: 'both',

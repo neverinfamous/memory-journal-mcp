@@ -142,7 +142,11 @@ export async function evaluateAnchorStaleness(
             commitsSince = await activeCountCommits(relAnchorFile, entryTimestamp)
             if (commitsSince > 0) {
                 newStatus = 'stale'
-            } else if (anchor.status === 'pending') {
+            } else if (
+                anchor.status === 'pending' ||
+                anchor.status === 'invalidated' ||
+                anchor.status === 'unresolvable'
+            ) {
                 newStatus = 'valid'
             }
         }
