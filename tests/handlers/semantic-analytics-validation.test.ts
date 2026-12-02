@@ -202,9 +202,22 @@ describe('semantic, vector admin, and analytics strict validation coverage', () 
             ['get_cross_project_insights', { workspace_id: '' }],
             ['get_cross_project_insights', { workspace_id: '   ' }],
             ['get_cross_project_insights', { project_number: 0 }],
+            ['get_cross_project_insights', { project_number: -1 }],
+            ['get_cross_project_insights', { project_number: 1.5 }],
+            ['get_cross_project_insights', { project_number: '01' }],
+            ['get_cross_project_insights', { project_number: 'abc' }],
+            ['get_cross_project_insights', { project_number: '' }],
             ['get_cross_project_insights', { min_entries: 0 }],
+            ['get_cross_project_insights', { min_entries: -1 }],
+            ['get_cross_project_insights', { min_entries: 1.5 }],
+            ['get_cross_project_insights', { min_entries: '0' }],
+            ['get_cross_project_insights', { min_entries: 'abc' }],
+            ['get_cross_project_insights', { start_date: '' }],
             ['get_cross_project_insights', { start_date: '2026-02-30' }],
             ['get_cross_project_insights', { start_date: '2026-12-31', end_date: '2026-01-01' }],
+            ['get_cross_project_insights', { workspace_id: 'memory-journal-mcp', project_number: 999 }],
+            ['get_cross_project_insights', { limit: 5 }],
+            ['get_cross_project_insights', { query: 'x' }],
             ['get_cross_project_insights', { unknown_key_xyz: 123 }],
         ]
         for (const [toolName, args] of analyticsInvalid) {
@@ -227,6 +240,33 @@ describe('semantic, vector admin, and analytics strict validation coverage', () 
             await callTool('get_cross_project_insights', undefined, db, undefined, undefined, config)
         )
         expect(insightsUndef['success']).toBe(true)
+
+        const insightsFuture = readPayload(
+            await callTool(
+                'get_cross_project_insights',
+                { start_date: '2099-01-01', end_date: '2099-12-31', min_entries: '1' },
+                db,
+                undefined,
+                undefined,
+                config
+            )
+        )
+        expect(insightsFuture['success']).toBe(true)
+        expect(insightsFuture['project_count']).toBe(0)
+        expect(insightsFuture['projects']).toEqual([])
+
+        const insightsStrProj = readPayload(
+            await callTool(
+                'get_cross_project_insights',
+                { project_number: '5', min_entries: '1' },
+                db,
+                undefined,
+                undefined,
+                config
+            )
+        )
+        expect(insightsStrProj['success']).toBe(true)
+        expect(insightsStrProj['project_count']).toBe(1)
 
         const statsWildcard = readPayload(
             await callTool('get_statistics', { workspace_id: '*' }, db, undefined, undefined, config)
@@ -330,7 +370,13 @@ describe('semantic, vector admin, and analytics strict validation coverage', () 
                 ['get_statistics', { timeframe: 'invalid' }],
                 ['get_statistics', { unknown_key_xyz: 123 }],
                 ['get_cross_project_insights', { workspace_id: '   ' }],
+                ['get_cross_project_insights', { start_date: 123 }],
+                ['get_cross_project_insights', { end_date: 123 }],
                 ['get_cross_project_insights', { min_entries: 0 }],
+                ['get_cross_project_insights', { min_entries: true }],
+                ['get_cross_project_insights', { min_entries: 'abc' }],
+                ['get_cross_project_insights', { limit: 5 }],
+                ['get_cross_project_insights', { unknown_key_xyz: 123 }],
             ]
 
             for (const [toolName, args] of wireCases) {

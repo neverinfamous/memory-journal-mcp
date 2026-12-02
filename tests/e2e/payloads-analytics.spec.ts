@@ -59,9 +59,31 @@ test.describe('Payload Contracts: Analytics', () => {
         })
     })
 
-    test('get_cross_project_insights returns insights', async () => {
+    test('get_cross_project_insights returns insights and enforces date/min_entries bounds', async () => {
         const payload = await callToolAndParse(client, 'get_cross_project_insights', {})
         expectSuccess(payload)
-        expect(typeof payload).toBe('object')
+        expect(typeof payload.project_count).toBe('number')
+        expect(typeof payload.total_entries).toBe('number')
+        expect(Array.isArray(payload.projects)).toBe(true)
+        expect(Array.isArray(payload.inactive_projects)).toBe(true)
+        expect(typeof payload.inactiveThresholdDays).toBe('number')
+        expect(Array.isArray(payload.time_distribution)).toBe(true)
+
+        const future = await callToolAndParse(client, 'get_cross_project_insights', {
+            start_date: '2099-01-01',
+            end_date: '2099-12-31',
+        })
+        expectSuccess(future)
+        expect(future.project_count).toBe(0)
+        expect(future.total_entries).toBe(0)
+        expect(future.projects).toEqual([])
+        expect(future.time_distribution).toEqual([])
+
+        const highThreshold = await callToolAndParse(client, 'get_cross_project_insights', {
+            min_entries: 9999,
+        })
+        expectSuccess(highThreshold)
+        expect(highThreshold.project_count).toBe(0)
+        expect(highThreshold.projects).toEqual([])
     })
 })
