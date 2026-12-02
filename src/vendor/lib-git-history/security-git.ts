@@ -170,7 +170,7 @@ function formatConfigFailure(err: unknown, status?: number | null, stderr?: stri
   return new Error(`Git filter config inspection failed: ${scrubCredentialUrls(detail)}`, err instanceof Error ? { cause: err } : undefined);
 }
 
-/** [INTENT]: Inspect `user.(name|email)` and neutralize repo-configured `filter.<driver>.*` hooks in 1 config invocation. */
+/** [INTENT]: Inspect `user.(name|email)`, validate `core.worktree`, and neutralize `core.excludesfile` / `filter.<driver>.*` in 1 config call. */
 export function buildSafeUncommittedGitContext(cwd: string, baseEnv?: NodeJS.ProcessEnv): SafeUncommittedGitContext {
   const res = spawnSync('git', FILTER_CONFIG_ARGS, {
     cwd,

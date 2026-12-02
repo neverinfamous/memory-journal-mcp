@@ -75,7 +75,7 @@ export const entrySchema = z.object({
     action: z.string().nullable()
   }).strict()).max(MAX_ARRAY_LENGTH).optional(),
   slackId: z.string().optional(),
-  validationErrors: z.array(z.unknown()).max(200).transform((arr) => arr.map((v) => copySafePlainValue(v))).optional(),
+  validationErrors: z.array(z.unknown()).max(MAX_ARRAY_LENGTH).transform((arr) => arr.map((v) => copySafePlainValue(v))).optional(),
   isCorrupted: z.boolean().optional(),
 }).strict();
 

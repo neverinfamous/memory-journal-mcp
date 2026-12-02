@@ -7,7 +7,8 @@ import type { CommitEntry, FileStatus } from './schema.js';
 import type { CliArgs } from './cli.js';
 import {
   DEFAULT_MAX_PATCH_LEN, GIT_CMD_MAX_BUFFER, GIT_TIMEOUT_MS,
-  flattenString, getLanguage, truncateSafely, wantsPatchOutput,
+  flattenString, getLanguage, parseNumstatLineIntoMap, truncateSafely, wantsPatchOutput,
+  type NumstatCommitMap,
 } from './constants.js';
 import { buildSafeUncommittedGitContext, buildSafeUncommittedGitContextAsync } from './security-git.js';
 import {
@@ -23,6 +24,8 @@ const UNTRACKED_ASYNC_CONCURRENCY = 8;
 const SYNC_SCRATCH_BUFFER = Buffer.allocUnsafe(STREAM_READ_CHUNK_BYTES);
 const UNBORN_HEAD_REGEX = /unknown revision|ambiguous argument 'HEAD'|bad revision 'HEAD'|needed a single revision/i;
 const NEWLINE_SPLIT_REGEX = /\r?\n/;
+const UNCOMMITTED_STATUS_PREFIX = ['--no-optional-locks', '--no-pager', '-c', 'core.fsmonitor=false', '-c', 'core.attributesFile=', '-c', 'color.ui=false', '-c', 'color.status=false', '-c', 'status.submoduleSummary=false', '-c', 'diff.ignoreSubmodules=all', 'status', '-z', '--porcelain', '--ignore-submodules=all'] as const;
+const UNCOMMITTED_DIFF_PREFIX = ['--no-optional-locks', '--no-pager', '-c', 'core.fsmonitor=false', '-c', 'core.attributesFile=', '-c', 'diff.orderFile=/dev/null', '-c', 'diff.external=', '-c', 'diff.submodule=short', '-c', 'diff.ignoreSubmodules=all', '-c', 'color.ui=false', '-c', 'color.diff=false', 'diff', '--submodule=short', '--ignore-submodules=all', '--no-ext-diff', '--no-textconv', '--no-color'] as const;
 
 function isGitTimeoutError(err: Error): boolean {
   const code = 'code' in err ? err.code : undefined;
@@ -44,7 +47,7 @@ export function formatGitStatusFailure(err: unknown, status?: number | null, std
   }
   const errDetail = typeof err === 'string' || typeof err === 'number' || typeof err === 'boolean'
     ? String(err)
-    : (err instanceof Error ? err.message : (JSON.stringify(err) ?? 'unknown error'));
+    : (JSON.stringify(err) ?? 'unknown error');
   const detail = stderr?.trim() || (err !== undefined && err !== null ? errDetail : 'unknown error');
   return new Error(`Git status failed with code ${status ?? 'unknown'}: ${scrubCredentialUrls(detail)}`);
 }
@@ -76,6 +79,13 @@ function countNewlinesInSlice(buf: Buffer, len: number): number {
   return newlines;
 }
 
+function warnUntrackedReadError(relFile: string, err: unknown): number {
+  if (err instanceof Error && 'code' in err && err.code === 'ENOENT') return 0;
+  const detail = err instanceof Error ? err.message : String(err);
+  console.warn(`[lib-git-history] Warning: Failed to read untracked file '${sanitizeLogText(relFile)}': ${sanitizeLogText(scrubCredentialUrls(detail))}`);
+  return 0;
+}
+
 function countUntrackedLines(realCwd: string, relFile: string): number {
   try {
     const check = assertContainedExistingFile(realCwd, relFile, MAX_UNTRACKED_STAT_BYTES, realCwd);
@@ -100,8 +110,8 @@ function countUntrackedLines(realCwd: string, relFile: string): number {
     } finally {
       fs.closeSync(fd);
     }
-  } catch {
-    return 0;
+  } catch (err: unknown) {
+    return warnUntrackedReadError(relFile, err);
   }
 }
 
@@ -134,8 +144,8 @@ async function countUntrackedLinesAsync(realCwd: string, relFile: string, shared
     } finally {
       await handle.close();
     }
-  } catch {
-    return 0;
+  } catch (err: unknown) {
+    return warnUntrackedReadError(relFile, err);
   }
 }
 
@@ -155,34 +165,15 @@ function parseGitUserConfig(stdout: string): { author: string; email: string } {
   return { author, email };
 }
 
-type UncommittedNumstat = { insertions: number; deletions: number; isBinary?: boolean };
-
-function parseUncommittedNumstat(numstat: string): Map<string, UncommittedNumstat> {
-  const numstatsMap = new Map<string, UncommittedNumstat>();
+function parseUncommittedNumstat(numstat: string): NumstatCommitMap {
+  const numstatsMap: NumstatCommitMap = new Map();
   if (!numstat) return numstatsMap;
   const parts = numstat.split('\0');
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    if (!part) continue;
-    const tab1 = part.indexOf('\t');
-    if (tab1 === -1) continue;
-    const tab2 = part.indexOf('\t', tab1 + 1);
-    if (tab2 === -1) continue;
-    const ins = part.slice(0, tab1);
-    const del = part.slice(tab1 + 1, tab2);
-    let file = part.slice(tab2 + 1);
-    // [INVARIANT]: git diff --numstat -z emits \0<old>\0<new>\0 (reversed vs status -z), so i += 2 skips oldPath to key by newPath.
-    if (file === '') {
-      i += 2;
-      file = parts[i] ?? '';
-    }
-    if (!file) continue;
-    const isBinary = ins === '-' || del === '-';
-    numstatsMap.set(file, {
-      insertions: ins === '-' ? 0 : parseInt(ins, 10) || 0,
-      deletions: del === '-' ? 0 : parseInt(del, 10) || 0,
-      ...(isBinary ? { isBinary: true } : {}),
-    });
+  let i = 0;
+  const readNext = (): string | null => (i < parts.length ? (parts[i++] ?? '') : null);
+  while (i < parts.length) {
+    const part = parts[i++];
+    if (part) parseNumstatLineIntoMap(part, readNext, numstatsMap);
   }
   return numstatsMap;
 }
@@ -210,13 +201,14 @@ function parseStatusEntries(nameStatus: string): ParsedStatusEntry[] {
 type UncommittedFilesResult = { files: FileStatus[]; fileCount: number; totalInsertions: number; totalDeletions: number };
 
 function buildFilesFromEntries(
-  entries: ParsedStatusEntry[], numstatsMap: Map<string, UncommittedNumstat>, untrackedCounts: Map<string, number>, omitFiles = false,
+  entries: ParsedStatusEntry[], numstatsMap: NumstatCommitMap, untrackedCounts: Map<string, number>, omitFiles = false,
 ): UncommittedFilesResult {
   const files: FileStatus[] = [];
   let totalInsertions = 0;
   let totalDeletions = 0;
   for (const { mappedStatus, isUntracked, file, oldFile } of entries) {
-    const stats = numstatsMap.get(file) ?? { insertions: isUntracked ? (untrackedCounts.get(file) ?? 0) : 0, deletions: 0 };
+    const stats: { insertions: number; deletions: number; isBinary?: boolean } =
+      numstatsMap.get(file) ?? { insertions: isUntracked ? (untrackedCounts.get(file) ?? 0) : 0, deletions: 0 };
     totalInsertions += stats.insertions;
     totalDeletions += stats.deletions;
     if (omitFiles) continue;
@@ -232,7 +224,7 @@ function buildFilesFromEntries(
 }
 
 function parseUncommittedFiles(
-  cwd: string, nameStatus: string, numstatsMap: Map<string, UncommittedNumstat>, omitFiles = false,
+  cwd: string, nameStatus: string, numstatsMap: NumstatCommitMap, omitFiles = false,
 ): UncommittedFilesResult {
   const entries = parseStatusEntries(nameStatus);
   if (entries.length === 0) return { files: [], fileCount: 0, totalInsertions: 0, totalDeletions: 0 };
@@ -245,7 +237,7 @@ function parseUncommittedFiles(
 }
 
 async function parseUncommittedFilesAsync(
-  cwd: string, nameStatus: string, numstatsMap: Map<string, UncommittedNumstat>, omitFiles = false,
+  cwd: string, nameStatus: string, numstatsMap: NumstatCommitMap, omitFiles = false,
 ): Promise<UncommittedFilesResult> {
   const entries = parseStatusEntries(nameStatus);
   if (entries.length === 0) return { files: [], fileCount: 0, totalInsertions: 0, totalDeletions: 0 };
@@ -329,21 +321,20 @@ export function getUncommittedState(args: CliArgs, cwd: string = process.cwd()):
   const execOpts = { cwd, env, encoding: 'utf-8' as const, stdio: ['ignore', 'pipe', 'pipe'] as ('ignore' | 'pipe')[], maxBuffer: GIT_CMD_MAX_BUFFER, timeout: GIT_TIMEOUT_MS, windowsHide: true as const };
   const pathFilter = args.path ? ['--', args.path] : [];
   const untrackedFlag = args['no-body'] ? '-uno' : '-uall';
-  const statusRes = spawnSync('git', ['--no-optional-locks', '--no-pager', '-c', 'core.fsmonitor=false', '-c', 'core.attributesFile=', '-c', 'color.ui=false', '-c', 'color.status=false', '-c', 'status.submoduleSummary=false', '-c', 'diff.ignoreSubmodules=all', 'status', '-z', '--porcelain', '--ignore-submodules=all', untrackedFlag, ...pathFilter], execOpts);
+  const statusRes = spawnSync('git', [...UNCOMMITTED_STATUS_PREFIX, untrackedFlag, ...pathFilter], execOpts);
   if (statusRes.error || statusRes.status !== 0) {
     throw formatGitStatusFailure(statusRes.error, statusRes.status, typeof statusRes.stderr === 'string' ? statusRes.stderr : '');
   }
   const nameStatus = statusRes.stdout;
   const skipDiffs = Boolean(args['no-body']) || nameStatus === '';
-  const diffPrefix = ['--no-optional-locks', '--no-pager', '-c', 'core.fsmonitor=false', '-c', 'core.attributesFile=', '-c', 'diff.orderFile=/dev/null', '-c', 'diff.external=', '-c', 'diff.submodule=short', '-c', 'diff.ignoreSubmodules=all', '-c', 'color.ui=false', '-c', 'color.diff=false', 'diff', '--submodule=short', '--ignore-submodules=all', '--no-ext-diff', '--no-textconv', '--no-color'];
   const numstat = skipDiffs ? '' : (runSyncDiffWithUnbornFallback(
-    [...diffPrefix, '--numstat', '-z', 'HEAD', ...pathFilter],
-    [...diffPrefix, '--cached', '--numstat', '-z', ...pathFilter], execOpts) ?? '');
+    [...UNCOMMITTED_DIFF_PREFIX, '--numstat', '-z', 'HEAD', ...pathFilter],
+    [...UNCOMMITTED_DIFF_PREFIX, '--cached', '--numstat', '-z', ...pathFilter], execOpts) ?? '');
   const wantPatch = !skipDiffs && wantsPatchOutput(args);
   const diffCtx = diffContext !== undefined ? [`-U${diffContext}`] : [];
   const patch = wantPatch ? runSyncDiffWithUnbornFallback(
-    [...diffPrefix, ...diffCtx, 'HEAD', ...pathFilter],
-    [...diffPrefix, '--cached', ...diffCtx, ...pathFilter], execOpts) : undefined;
+    [...UNCOMMITTED_DIFF_PREFIX, ...diffCtx, 'HEAD', ...pathFilter],
+    [...UNCOMMITTED_DIFF_PREFIX, '--cached', ...diffCtx, ...pathFilter], execOpts) : undefined;
   const filesResult = args['no-body']
     ? { files: [], fileCount: 0, totalInsertions: 0, totalDeletions: 0 }
     : parseUncommittedFiles(cwd, nameStatus, parseUncommittedNumstat(numstat), Boolean(args.summary));
@@ -416,12 +407,11 @@ export async function getUncommittedStateAsync(args: CliArgs, cwd: string = proc
   const diffCtx = diffContext !== undefined ? [`-U${diffContext}`] : [];
   const maxPatchLen = resolveMaxPatchLen(args);
   const runGit = (gitArgs: string[]): Promise<string> => execFileAsync('git', gitArgs, execOpts).then(r => r.stdout);
-  const diffPrefix = ['--no-optional-locks', '--no-pager', '-c', 'core.fsmonitor=false', '-c', 'core.attributesFile=', '-c', 'diff.orderFile=/dev/null', '-c', 'diff.external=', '-c', 'diff.submodule=short', '-c', 'diff.ignoreSubmodules=all', '-c', 'color.ui=false', '-c', 'color.diff=false', 'diff', '--submodule=short', '--ignore-submodules=all', '--no-ext-diff', '--no-textconv', '--no-color'];
 
   const [statusRes, numstatRes, patchRes] = await Promise.allSettled([
-    runGit(['--no-optional-locks', '--no-pager', '-c', 'core.fsmonitor=false', '-c', 'core.attributesFile=', '-c', 'color.ui=false', '-c', 'color.status=false', '-c', 'status.submoduleSummary=false', '-c', 'diff.ignoreSubmodules=all', 'status', '-z', '--porcelain', '--ignore-submodules=all', untrackedFlag, ...pathFilter]),
-    skipDiffs ? Promise.resolve('') : runGit([...diffPrefix, '--numstat', '-z', 'HEAD', ...pathFilter]),
-    wantPatch ? runGitDiffBoundedAsync([...diffPrefix, ...diffCtx, 'HEAD', ...pathFilter], cwd, maxPatchLen, env) : Promise.resolve<BoundedDiffResult | undefined>(undefined),
+    runGit([...UNCOMMITTED_STATUS_PREFIX, untrackedFlag, ...pathFilter]),
+    skipDiffs ? Promise.resolve('') : runGit([...UNCOMMITTED_DIFF_PREFIX, '--numstat', '-z', 'HEAD', ...pathFilter]),
+    wantPatch ? runGitDiffBoundedAsync([...UNCOMMITTED_DIFF_PREFIX, ...diffCtx, 'HEAD', ...pathFilter], cwd, maxPatchLen, env) : Promise.resolve<BoundedDiffResult | undefined>(undefined),
   ]);
   if (statusRes.status === 'rejected') throw formatGitStatusFailure(statusRes.reason);
 
@@ -433,8 +423,8 @@ export async function getUncommittedStateAsync(args: CliArgs, cwd: string = proc
 
   if (needsNumstatFallback || needsPatchFallback) {
     const [cachedNumstat, cachedPatch] = await Promise.allSettled([
-      needsNumstatFallback ? runGit([...diffPrefix, '--cached', '--numstat', '-z', ...pathFilter]) : Promise.resolve(numstat),
-      needsPatchFallback ? runGitDiffBoundedAsync([...diffPrefix, '--cached', ...diffCtx, ...pathFilter], cwd, maxPatchLen, env) : Promise.resolve(patchResult),
+      needsNumstatFallback ? runGit([...UNCOMMITTED_DIFF_PREFIX, '--cached', '--numstat', '-z', ...pathFilter]) : Promise.resolve(numstat),
+      needsPatchFallback ? runGitDiffBoundedAsync([...UNCOMMITTED_DIFF_PREFIX, '--cached', ...diffCtx, ...pathFilter], cwd, maxPatchLen, env) : Promise.resolve(patchResult),
     ]);
     if (needsNumstatFallback) {
       if (cachedNumstat.status === 'fulfilled') numstat = cachedNumstat.value;

@@ -172,12 +172,16 @@ export function setupGitProcessLifecycle(proc: ReturnType<typeof spawn>, ac: Abo
   return { resetTimeout, processComplete, getStreamError: () => streamError, clearTimeouts, cleanup };
 }
 
+const UNBORN_HEAD_RE = /unknown revision|ambiguous argument 'HEAD'|bad revision 'HEAD'|needed a single revision/i;
+
 export function getHeadSha(cwd: string = process.cwd()): string {
-  const execOpts = { cwd, encoding: 'utf-8' as const, stdio: ['ignore', 'pipe', 'pipe'] as ('ignore' | 'pipe')[], timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_CMD_MAX_BUFFER, windowsHide: true };
   try {
-    return execFileSync('git', ['--no-pager', 'rev-parse', 'HEAD'], execOpts).trim() || 'HEAD';
-  } catch {
-    return 'HEAD';
+    return execFileSync('git', ['--no-pager', 'rev-parse', 'HEAD'], { cwd, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'], timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_CMD_MAX_BUFFER, windowsHide: true }).trim() || 'HEAD';
+  } catch (err: unknown) {
+    if (isErrnoException(err) && (err.code === 'ENOENT' || err.code === 'ETIMEDOUT')) throw err;
+    const msg = `${err instanceof Error ? err.message : String(err)} ${err instanceof Error && 'stderr' in err ? String(err.stderr) : ''}`;
+    if (UNBORN_HEAD_RE.test(msg)) return 'HEAD';
+    throw err;
   }
 }
 
@@ -379,6 +383,29 @@ export async function* streamGitRecords(
   } finally { cleanup(); }
 }
 
+function consumeBinaryChunk(
+  rawChunk: unknown, state: BinaryStreamState, boundary: Buffer, maxBufferLimit: number, truncateAtBytes?: number,
+): Buffer[] | null {
+  const buf: Buffer = Buffer.isBuffer(rawChunk)
+    ? Buffer.from(rawChunk.buffer, rawChunk.byteOffset, rawChunk.byteLength)
+    : Buffer.from(typeof rawChunk === 'string' || rawChunk instanceof Uint8Array ? rawChunk : String(rawChunk));
+  state.chunks.push(buf);
+  state.chunksLength += buf.length;
+  const hasBoundary = buf.indexOf(boundary) !== -1 || (state.chunksLength > buf.length && hasCrossChunkBoundary(state.chunks, buf, boundary));
+  if (hasBoundary) return drainBinaryChunks(state, boundary, maxBufferLimit, truncateAtBytes);
+  if (state.droppingMassiveRecord) { retainBoundaryTailFromChunks(state, boundary.length); return null; }
+  if (truncateAtBytes !== undefined && state.chunksLength > 0 && state.chunksLength >= truncateAtBytes) {
+    captureChunksPrefixAndDrop(state, boundary.length, truncateAtBytes);
+    return null;
+  }
+  if (state.chunksLength >= maxBufferLimit) {
+    console.warn(`Warning: Git binary buffer exceeded ${Math.round(maxBufferLimit / 1024 / 1024)}MB. Dropping buffer to prevent memory exhaustion.`);
+    state.droppingMassiveRecord = true;
+    retainBoundaryTailFromChunks(state, boundary.length);
+  }
+  return null;
+}
+
 export async function* spawnGitBinaryStream(
   args: string[], boundaryStr: string, stdinShas?: string,
   maxBufferLimit: number = GIT_STREAM_BUFFER_DEFAULT, cwd: string = process.cwd(), truncateAtBytes?: number,
@@ -403,21 +430,8 @@ export async function* spawnGitBinaryStream(
         const streamError = getStreamError();
         if (streamError) throw streamError;
         resetTimeout();
-        const chunk: unknown = rawChunk;
-        const buf: Buffer = Buffer.isBuffer(chunk)
-          ? Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
-          : Buffer.from(typeof chunk === 'string' || chunk instanceof Uint8Array ? chunk : String(chunk));
-        state.chunks.push(buf);
-        state.chunksLength += buf.length;
-        const hasBoundary = buf.indexOf(boundary) !== -1 || (state.chunksLength > buf.length && hasCrossChunkBoundary(state.chunks, buf, boundary));
-        if (hasBoundary) yield* drainBinaryChunks(state, boundary, maxBufferLimit, truncateAtBytes);
-        else if (state.droppingMassiveRecord) retainBoundaryTailFromChunks(state, boundary.length);
-        else if (truncateAtBytes !== undefined && state.chunksLength >= truncateAtBytes) captureChunksPrefixAndDrop(state, boundary.length, truncateAtBytes);
-        else if (state.chunksLength >= maxBufferLimit) {
-          console.warn(`Warning: Git binary buffer exceeded ${Math.round(maxBufferLimit / 1024 / 1024)}MB. Dropping buffer to prevent memory exhaustion.`);
-          state.droppingMassiveRecord = true;
-          retainBoundaryTailFromChunks(state, boundary.length);
-        }
+        const emitted = consumeBinaryChunk(rawChunk, state, boundary, maxBufferLimit, truncateAtBytes);
+        if (emitted) yield* emitted;
       }
     } catch (err: unknown) {
       const streamError = getStreamError();

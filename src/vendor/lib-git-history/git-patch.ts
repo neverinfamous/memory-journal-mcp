@@ -78,6 +78,26 @@ function truncateOversizedPatch(
   return { patch: processedDiffs.filter(Boolean).join('\n'), truncated };
 }
 
+function formatPatchEntry(
+  recordBuf: Buffer,
+  startOffset: number,
+  maxPatchLen: number,
+  streamCapped: boolean,
+): { patch: string; truncated: boolean } {
+  if (recordBuf.length - startOffset <= maxPatchLen && !streamCapped) {
+    return { patch: recordBuf.toString('utf-8', startOffset).trim(), truncated: false };
+  }
+  if (maxPatchLen === 0 && !streamCapped && isWhitespaceOnlyBuffer(recordBuf, startOffset)) {
+    return { patch: '', truncated: false };
+  }
+  const truncatedRes = truncateOversizedPatch(recordBuf, startOffset, maxPatchLen);
+  if (streamCapped && !truncatedRes.truncated) {
+    const suffix = '...[patch truncated due to length]';
+    return { patch: truncatedRes.patch ? `${truncatedRes.patch}\n${suffix}` : suffix, truncated: true };
+  }
+  return truncatedRes;
+}
+
 export async function getPatchMap(
   lockedArgs: string[],
   args: CliArgs,
@@ -107,21 +127,13 @@ export async function getPatchMap(
   const map = new Map<string, { patch: string; truncated: boolean }>();
   const parsedMaxPatchLen = args['max-patch-length'];
   const maxPatchLen = (parsedMaxPatchLen !== undefined && !Number.isNaN(parsedMaxPatchLen) && parsedMaxPatchLen >= 0) ? parsedMaxPatchLen : DEFAULT_MAX_PATCH_LEN;
+  // [INVARIANT]: Converts UTF-16 maxPatchLen to a 4x UTF-8 byte cap + 4KB header slack; recordBuf.length >= truncateAtBytes serves as the streamCapped sentinel.
   const truncateAtBytes = Math.min(GIT_STREAM_BUFFER_DEFAULT, Math.max(4096, maxPatchLen * 4 + 4096));
 
   for await (const recordBuf of spawnGitBinaryStream(patchArgs, PATCH_BOUNDARY_STR, stdinShas, GIT_STREAM_BUFFER_DEFAULT, cwd, truncateAtBytes)) {
     const { sha: hash, shaEnd: hashEnd } = extractShaFromBuffer(recordBuf);
     if (!hash) continue;
-    const patchByteLen = recordBuf.length - (hashEnd + 1);
-    if (patchByteLen > maxPatchLen) {
-      if (maxPatchLen === 0 && isWhitespaceOnlyBuffer(recordBuf, hashEnd + 1)) {
-        map.set(hash, { patch: '', truncated: false });
-      } else {
-        map.set(hash, truncateOversizedPatch(recordBuf, hashEnd + 1, maxPatchLen));
-      }
-    } else {
-      map.set(hash, { patch: recordBuf.toString('utf-8', hashEnd + 1).trim(), truncated: false });
-    }
+    map.set(hash, formatPatchEntry(recordBuf, hashEnd + 1, maxPatchLen, recordBuf.length >= truncateAtBytes));
   }
 
   return map;

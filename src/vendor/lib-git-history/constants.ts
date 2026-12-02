@@ -185,6 +185,7 @@ export function parseNumstatLineIntoMap(
     ? { insertions: ins, deletions: del, path: newPath, isBinary: true }
     : { insertions: ins, deletions: del, path: newPath };
   currentMap.set(newPath, stats);
+  // [INVARIANT]: Renamed files alias one shared NumstatEntry under both keys; consumers must deduplicate .values() when in NUMSTAT_MAPS_WITH_ALIASES.
   if (oldPath) {
     currentMap.set(flattenString(oldPath), stats);
     NUMSTAT_MAPS_WITH_ALIASES.add(currentMap);

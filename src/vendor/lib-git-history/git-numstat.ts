@@ -17,8 +17,8 @@ import {
 
 export { NUMSTAT_MAPS_WITH_ALIASES, parseNumstatLineIntoMap, type NumstatEntry, type NumstatCommitMap };
 
-function parseNumstatRecord(recordBuf: Buffer, shaEnd: number): NumstatCommitMap {
-  const currentMap: NumstatCommitMap = new Map();
+function parseNumstatRecord(recordBuf: Buffer, shaEnd: number, existing?: NumstatCommitMap): NumstatCommitMap {
+  const currentMap: NumstatCommitMap = existing ?? new Map<string, NumstatEntry>();
   let i = shaEnd;
   if (i < recordBuf.length && (recordBuf[i] === CHAR_NEWLINE || recordBuf[i] === CHAR_NULL)) i++;
 
@@ -57,7 +57,7 @@ export async function getNumstatMap(lockedArgs: string[], stdinShas?: string, cw
   for await (const recordBuf of spawnGitBinaryStream(numstatArgs, NUMSTAT_BOUNDARY_STR, stdinShas, GIT_STREAM_BUFFER_DEFAULT, cwd)) {
     const { sha: currentSha, shaEnd } = extractShaFromBuffer(recordBuf);
     if (!currentSha) continue;
-    map.set(currentSha, parseNumstatRecord(recordBuf, shaEnd));
+    map.set(currentSha, parseNumstatRecord(recordBuf, shaEnd, map.get(currentSha)));
   }
 
   return map;

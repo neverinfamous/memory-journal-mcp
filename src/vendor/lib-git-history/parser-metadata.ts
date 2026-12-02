@@ -95,7 +95,7 @@ export function matchesRawRecordFilters(
     }
   }
   const rawCats = raw.metadataObj['category'];
-  const cats = Array.isArray(rawCats) ? (rawCats as readonly string[]) : undefined;
+  const cats = Array.isArray(rawCats) ? rawCats.filter((c): c is string => typeof c === 'string') : undefined;
   if (!matchesTrailerFilters(args, cats, raw.type, raw.metadataObj)) return false;
   if (args.breaking && !raw.isBreaking) return false;
   const rawEntries = raw.metadataObj['entry'];
@@ -118,6 +118,7 @@ const FALLBACK_EXTRACT_REGEX = /['"]?(?:trust|impact|confidence|data)['"]?\s*:\s
 const HIGH_WORD_RE = /\bhigh\b/g;
 const MEDIUM_WORD_RE = /\bmedium\b/g;
 const LOW_WORD_RE = /\blow\b/g;
+const NAN_WORD_RE = /\bnan\b/i;
 
 function getParsedNumericFilter(filterString: string): ParsedNumericFilter | null {
   const cached = NUMERIC_FILTER_CACHE.get(filterString);
@@ -238,7 +239,7 @@ export function extractNumericMetadata(val: string): number | string | undefined
     }
   }
 
-  if (firstCode === 123 || trimmed.toLowerCase().includes('nan')) {
+  if (firstCode === 123 || NAN_WORD_RE.test(trimmed)) {
     return undefined;
   }
 

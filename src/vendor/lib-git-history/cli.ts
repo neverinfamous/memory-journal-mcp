@@ -188,6 +188,8 @@ export function parseArguments(): CliArgs {
     }
     const { values } = parseArgs({ args, options: CLI_OPTIONS, strict: true });
 
+    if (values.before !== undefined) parseSafeStringArg(values.before, 'before');
+    if (values.after !== undefined) parseSafeStringArg(values.after, 'after');
     if (values.before && !values.until) values.until = values.before;
     if (values.after && !values.since) values.since = values.after;
 

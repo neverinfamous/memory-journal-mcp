@@ -48,6 +48,7 @@ const isFiniteNumOrStr = (v: unknown): boolean => (typeof v === 'number' && Numb
 const isNonNegInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 const isNonEmptyString = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 const isUnknownArray = (v: unknown): v is unknown[] => Array.isArray(v);
+// [INVARIANT]: Hand-validated *_KEYS allowlists and collectCommitEntryIssues must stay in lockstep with src/schema.ts entrySchema.
 const isValidatedEntry = (_obj: Record<string, unknown>, issues: ValidationIssue[] | null): _obj is CommitEntry => issues === null;
 
 function isStringArray(v: unknown, maxLen = MAX_ARRAY_LENGTH): boolean {

@@ -92,6 +92,7 @@ function validateCommitsIndexRow(name: string, tblName: unknown, sql: unknown): 
   return norm === expectedSql;
 }
 
+// [INVARIANT]: Exact normalized DDL check; commits table/index changes must match CANONICAL_COMMITS_TABLE_DDL, EXPECTED_COMMITS_COL_TYPES, and EXPECTED_COMMITS_INDEXES or caches drop as poisoned.
 export function isValidSqliteCommitsSchema(schemaRows: unknown[], colRows: unknown[]): boolean {
   let seenCommitsTable = false;
   for (const row of schemaRows) {

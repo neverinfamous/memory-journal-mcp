@@ -224,7 +224,7 @@ const ALLOWED_LOCKED_GIT_FLAGS: ReadonlySet<string> = new Set([
   '--reverse', '--all', '--full-history', '--full-diff', '--cc', '-m', '--fixed-strings',
 ]);
 const ALLOWED_LOCKED_GIT_PREFIXES = ['--author=', '--grep=', '--since=', '--until=', '--diff-filter=', '-G', '-S'];
-const SAFE_POS_INT_RE = /^[1-9]\d*$/;
+const SAFE_NON_NEG_INT_RE = /^(?:0|[1-9]\d*)$/;
 
 export function assertValidLockedGitArgs(lockedArgs: readonly string[]): void {
   let pastEndOfOptions = false;
@@ -233,7 +233,7 @@ export function assertValidLockedGitArgs(lockedArgs: readonly string[]): void {
   for (const arg of lockedArgs) {
     if (typeof arg !== 'string' || arg.includes('\0')) throw new Error('Invalid NUL or non-string git argument.');
     if (expectLimitCount) {
-      if (!SAFE_POS_INT_RE.test(arg)) throw new Error(`Invalid git -n count: ${arg}`);
+      if (!SAFE_NON_NEG_INT_RE.test(arg)) throw new Error(`Invalid git -n count: ${arg}`);
       expectLimitCount = false; prevWasDashC = false; continue;
     }
     if (pastEndOfOptions) continue;

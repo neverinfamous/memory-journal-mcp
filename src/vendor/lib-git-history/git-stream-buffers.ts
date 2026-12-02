@@ -281,7 +281,7 @@ export function drainBinaryChunks(
   }
 
   const remainingLen = pendingBuffer.length - cursor;
-  if (truncateAtBytes !== undefined && remainingLen >= truncateAtBytes) {
+  if (truncateAtBytes !== undefined && remainingLen > 0 && remainingLen >= truncateAtBytes) {
     capturePrefixAndDrop(state, pendingBuffer, cursor, boundary.length, truncateAtBytes);
     return emitted;
   }
