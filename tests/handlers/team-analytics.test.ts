@@ -5,8 +5,26 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
+import * as crypto from 'node:crypto'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
 import { callTool as _callTool } from '../../src/handlers/tools/index.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
+import { getTeamAnalyticsTools } from '../../src/handlers/tools/team/analytics-tools.js'
+import {
+    TeamGetStatisticsSchemaMcp,
+    TeamStatisticsOutputSchema,
+    TeamCrossProjectInsightsSchemaMcp,
+    TeamCrossProjectInsightsOutputSchema,
+    TeamCollaborationMatrixSchemaMcp,
+    TeamCollaborationMatrixOutputSchema,
+} from '../../src/handlers/tools/team/schemas.js'
+import { getTeamResourceDefinitions } from '../../src/handlers/resources/team.js'
+import { teamCollaborationResource } from '../../src/handlers/resources/insights.js'
+import type { ToolHandlerConfig } from '../../src/types/index.js'
+import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
+import { isRecord } from '../../src/utils/type-guards.js'
 
 const callTool = (
     name: any,
@@ -327,5 +345,233 @@ describe('Team Analytics Tool Handlers', () => {
             expect(result.success).toBe(false)
             expect(result.error).toContain('Team database not configured')
         })
+    })
+})
+
+function expectRecord(val: unknown): Record<string, unknown> {
+    if (!isRecord(val)) {
+        throw new Error(`Expected record object, received ${typeof val}`)
+    }
+    return val
+}
+
+function assertAllFieldsDescribed(schema: unknown): void {
+    const target =
+        isRecord(schema) && 'out' in schema && isRecord(schema['out']) ? schema['out'] : schema
+    if (!isRecord(target) || !isRecord(target['shape'])) {
+        throw new Error('Expected ZodObject with shape')
+    }
+    for (const [key, field] of Object.entries(target['shape'])) {
+        const description =
+            isRecord(field) && typeof field['description'] === 'string'
+                ? field['description']
+                : undefined
+        expect(description, `Missing .describe() on '${key}'`).toBeDefined()
+        expect((description ?? '').trim().length, `Blank .describe() on '${key}'`).toBeGreaterThan(0)
+    }
+}
+
+describe('Team Analytics Hardening, Boundaries & Resources', () => {
+    it('documents all MCP input fields with .describe() and enforces strict boundaries/scope isolation', async () => {
+        assertAllFieldsDescribed(TeamGetStatisticsSchemaMcp)
+        assertAllFieldsDescribed(TeamCrossProjectInsightsSchemaMcp)
+        assertAllFieldsDescribed(TeamCollaborationMatrixSchemaMcp)
+
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `mj-team-analytics-${crypto.randomUUID()}-`))
+        const personalDb = new DatabaseAdapter(path.join(tmpDir, 'personal.db'))
+        const teamDb = new DatabaseAdapter(path.join(tmpDir, 'team.db'))
+        try {
+            await personalDb.initialize()
+            await teamDb.initialize()
+            teamDb.applyTeamSchema()
+
+            const e1 = teamDb.createEntry({
+                content: 'Kickoff aligned',
+                entryType: 'standup',
+                isPersonal: false,
+                workspaceId: 'test-ws',
+                projectNumber: 999,
+                author: 'alice',
+                tags: ['kickoff', 'project'],
+            })
+            const e2 = teamDb.createEntry({
+                content: 'Mid-sprint check-in',
+                entryType: 'standup',
+                isPersonal: false,
+                workspaceId: 'test-ws',
+                projectNumber: 999,
+                author: 'bob',
+                tags: ['standup', 'project'],
+            })
+            const e3 = teamDb.createEntry({
+                content: 'Release review',
+                entryType: 'standup',
+                isPersonal: false,
+                workspaceId: 'test-ws',
+                projectNumber: 999,
+                author: 'alice',
+                tags: ['release', 'project'],
+            })
+            teamDb.linkEntries(e2.id, e1.id, 'references')
+            teamDb.linkEntries(e3.id, e2.id, 'implements')
+
+            const runtime = new ServerRuntime()
+            const config: ToolHandlerConfig = {
+                projectRegistry: {
+                    'memory-journal-mcp': { path: tmpDir, project_number: 5 },
+                },
+                runtime,
+            }
+
+            const invalidCases: Array<[string, Record<string, unknown>]> = [
+                ['team_get_statistics', { workspace_id: '', project_number: 999 }],
+                ['team_get_statistics', { workspace_id: '   ', project_number: 999 }],
+                ['team_get_statistics', { workspace_id: 'test-ws' }],
+                ['team_get_statistics', { workspace_id: '*' }],
+                ['team_get_statistics', { workspace_id: 'default' }],
+                ['team_get_statistics', { workspace_id: 'memory-journal-mcp', project_number: 999 }],
+                ['team_get_statistics', { workspace_id: 'test-ws', project_number: 5 }],
+                ['team_get_statistics', { workspace_id: 'test-ws', project_number: 0 }],
+                ['team_get_statistics', { workspace_id: 'test-ws', project_number: '01' }],
+                ['team_get_statistics', { workspace_id: 'test-ws', project_number: 'abc' }],
+                ['team_get_statistics', { workspace_id: 'test-ws', project_number: 999, group_by: 'year' }],
+                ['team_get_statistics', { workspace_id: 'test-ws', project_number: 999, unknown_key_xyz: 123 }],
+                ['team_get_cross_project_insights', { workspace_id: '', project_number: 999 }],
+                ['team_get_cross_project_insights', { workspace_id: '   ', project_number: 999 }],
+                ['team_get_cross_project_insights', { workspace_id: 'test-ws' }],
+                ['team_get_cross_project_insights', { workspace_id: '*' }],
+                ['team_get_cross_project_insights', { workspace_id: 'default' }],
+                ['team_get_cross_project_insights', { workspace_id: 'memory-journal-mcp', project_number: 999 }],
+                ['team_get_cross_project_insights', { workspace_id: 'test-ws', project_number: 0 }],
+                ['team_get_cross_project_insights', { workspace_id: 'test-ws', project_number: 999, min_entries: 0 }],
+                ['team_get_cross_project_insights', { workspace_id: 'test-ws', project_number: 999, min_entries: -1 }],
+                ['team_get_cross_project_insights', { workspace_id: 'test-ws', project_number: 999, min_entries: 1.5 }],
+                ['team_get_cross_project_insights', { workspace_id: 'test-ws', project_number: 999, min_entries: 'abc' }],
+                ['team_get_cross_project_insights', { workspace_id: 'test-ws', project_number: 999, limit: 0 }],
+                ['team_get_cross_project_insights', { workspace_id: 'test-ws', project_number: 999, limit: 501 }],
+                ['team_get_cross_project_insights', { workspace_id: 'test-ws', project_number: 999, start_date: '' }],
+                ['team_get_cross_project_insights', { workspace_id: 'test-ws', project_number: 999, start_date: '2026-02-30' }],
+                ['team_get_cross_project_insights', { workspace_id: 'test-ws', project_number: 999, start_date: '2026-03-01', end_date: '2026-01-01' }],
+                ['team_get_cross_project_insights', { workspace_id: 'test-ws', project_number: 999, query: 'x' }],
+                ['team_get_cross_project_insights', { workspace_id: 'test-ws', project_number: 999, unknown_key_xyz: 123 }],
+                ['team_get_collaboration_matrix', { workspace_id: '', project_number: 999 }],
+                ['team_get_collaboration_matrix', { workspace_id: '   ', project_number: 999 }],
+                ['team_get_collaboration_matrix', { workspace_id: 'test-ws' }],
+                ['team_get_collaboration_matrix', { workspace_id: '*' }],
+                ['team_get_collaboration_matrix', { workspace_id: 'default' }],
+                ['team_get_collaboration_matrix', { workspace_id: 'memory-journal-mcp', project_number: 999 }],
+                ['team_get_collaboration_matrix', { workspace_id: 'test-ws', project_number: 0 }],
+                ['team_get_collaboration_matrix', { workspace_id: 'test-ws', project_number: '01' }],
+                ['team_get_collaboration_matrix', { workspace_id: 'test-ws', project_number: 999, period: 'year' }],
+                ['team_get_collaboration_matrix', { workspace_id: 'test-ws', project_number: 999, limit: 0 }],
+                ['team_get_collaboration_matrix', { workspace_id: 'test-ws', project_number: 999, limit: 101 }],
+                ['team_get_collaboration_matrix', { workspace_id: 'test-ws', project_number: 999, limit: 1.5 }],
+                ['team_get_collaboration_matrix', { workspace_id: 'test-ws', project_number: 999, limit: 'abc' }],
+                ['team_get_collaboration_matrix', { workspace_id: 'test-ws', project_number: 999, query: 'x' }],
+                ['team_get_collaboration_matrix', { workspace_id: 'test-ws', project_number: 999, unknown_key_xyz: 123 }],
+            ]
+
+            for (const [toolName, args] of invalidCases) {
+                const res = expectRecord(
+                    await _callTool(toolName, args, personalDb, undefined, undefined, config, undefined, teamDb)
+                )
+                expect(res['success'], `${toolName} ${JSON.stringify(args)}`).toBe(false)
+                expect(res['code'], `${toolName} ${JSON.stringify(args)}`).toBe('VALIDATION_ERROR')
+            }
+
+            // Valid calls including session_id, string coercions, crossAuthorLinks/impactFactor, and output schemas
+            const statsRes = expectRecord(
+                await _callTool(
+                    'team_get_statistics',
+                    { workspace_id: 'test-ws', project_number: '999', session_id: 'sess-1', group_by: 'month' },
+                    personalDb,
+                    undefined,
+                    undefined,
+                    config,
+                    undefined,
+                    teamDb
+                )
+            )
+            expect(statsRes['success']).toBe(true)
+            expect(TeamStatisticsOutputSchema.safeParse(statsRes).success).toBe(true)
+
+            const insightsRes = expectRecord(
+                await _callTool(
+                    'team_get_cross_project_insights',
+                    { workspace_id: 'test-ws', project_number: '999', session_id: 'sess-1', min_entries: '3', limit: '10' },
+                    personalDb,
+                    undefined,
+                    undefined,
+                    config,
+                    undefined,
+                    teamDb
+                )
+            )
+            expect(insightsRes['success']).toBe(true)
+            expect(insightsRes['project_count']).toBe(1)
+            expect(TeamCrossProjectInsightsOutputSchema.safeParse(insightsRes).success).toBe(true)
+
+            const matrixRes = expectRecord(
+                await _callTool(
+                    'team_get_collaboration_matrix',
+                    { workspace_id: 'test-ws', project_number: '999', session_id: 'sess-1', period: 'week', limit: '10' },
+                    personalDb,
+                    undefined,
+                    undefined,
+                    config,
+                    undefined,
+                    teamDb
+                )
+            )
+            expect(matrixRes['success']).toBe(true)
+            expect(matrixRes['totalAuthors']).toBe(2)
+            expect(Array.isArray(matrixRes['crossAuthorLinks'])).toBe(true)
+            expect((matrixRes['crossAuthorLinks'] as unknown[]).length).toBe(2)
+            expect((matrixRes['impactFactor'] as unknown[]).length).toBe(2)
+            expect(TeamCollaborationMatrixOutputSchema.safeParse(matrixRes).success).toBe(true)
+
+            // Direct tool handler undefined-params defaulting when no registry blocks project resolution
+            const bareTools = getTeamAnalyticsTools({ db: personalDb, teamDb })
+            for (const tool of bareTools) {
+                const res = expectRecord(await tool.handler(undefined))
+                expect(res['success'], `${tool.name}(undefined)`).toBe(true)
+            }
+
+            // Team resources with seeded alice/bob DB
+            const teamResources = getTeamResourceDefinitions()
+            const recentResDef = teamResources.find((r) => r.uri === 'memory://team/recent')
+            const statsResDef = teamResources.find((r) => r.uri === 'memory://team/statistics')
+            expect(recentResDef).toBeDefined()
+            expect(statsResDef).toBeDefined()
+            const resCtx = {
+                db: personalDb,
+                teamDb,
+                briefingConfig: { defaultWorkspaceId: 'test-ws', defaultProjectNumber: 999 },
+            }
+            const recentPayload = expectRecord(recentResDef?.handler('memory://team/recent', resCtx))
+            const recentData = expectRecord(recentPayload['data'])
+            expect(recentData['source']).toBe('team')
+            expect(recentData['count']).toBe(3)
+
+            const statsResPayload = expectRecord(statsResDef?.handler('memory://team/statistics', resCtx))
+            const statsResData = expectRecord(statsResPayload['data'])
+            expect(statsResData['configured']).toBe(true)
+            expect(statsResData['source']).toBe('team')
+            expect(statsResData['totalEntries']).toBe(3)
+            expect(Array.isArray(statsResData['authors'])).toBe(true)
+
+            const collabResPayload = expectRecord(
+                teamCollaborationResource.handler('memory://insights/team-collaboration', resCtx)
+            )
+            const collabData = expectRecord(collabResPayload['data'])
+            expect(collabData['success']).toBe(true)
+            const nestedMatrix = expectRecord(collabData['matrix'])
+            expect(nestedMatrix['totalAuthors']).toBe(2)
+            expect((nestedMatrix['crossAuthorLinks'] as unknown[]).length).toBe(2)
+        } finally {
+            personalDb.close()
+            teamDb.close()
+            fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+        }
     })
 })

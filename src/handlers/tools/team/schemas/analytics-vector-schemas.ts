@@ -8,6 +8,7 @@ import {
     DATE_FORMAT_MESSAGE,
     isValidCalendarDate,
     StrictProjectNumberSchema,
+    StrictWorkspaceIdSchema,
     relationshipTypeEnumError,
 } from '../../schemas.js'
 import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
@@ -24,13 +25,9 @@ export const TeamGetStatisticsSchema = z
     .object({
         group_by: z.enum(['day', 'week', 'month']).optional().default('week'),
         project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-        workspace_id: z
-            .string()
-            .max(255)
-            .optional()
-            .describe(
-                'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
-            ),
+        workspace_id: StrictWorkspaceIdSchema.optional().describe(
+            'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
+        ),
         session_id: z.string().max(255).optional(),
     })
     .strict()
@@ -45,7 +42,7 @@ export const TeamGetStatisticsSchemaMcp = z.object({
         .describe(
             'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
         ),
-    session_id: z.string().optional(),
+    session_id: z.string().optional().describe('Agent session ID for thread isolation'),
 })
 
 /** team_link_entries — strict */
@@ -157,9 +154,45 @@ export const TeamStatisticsOutputSchema = z
     .object({
         success: z.boolean().optional(),
         totalEntries: z.number().optional(),
-        periodEntries: z.number().optional(),
-        entryTypes: z.record(z.string(), z.number()).optional(),
-        topTags: z.array(z.object({ name: z.string(), count: z.number() })).optional(),
+        entriesByType: z.record(z.string(), z.number()).optional(),
+        entriesByPeriod: z
+            .array(
+                z.object({
+                    period: z.string(),
+                    count: z.number(),
+                })
+            )
+            .optional(),
+        decisionDensity: z
+            .array(
+                z.object({
+                    period: z.string(),
+                    significantCount: z.number(),
+                })
+            )
+            .optional(),
+        relationshipComplexity: z
+            .object({
+                totalRelationships: z.number(),
+                avgPerEntry: z.number(),
+                density: z.number().optional(),
+            })
+            .optional(),
+        activityTrend: z
+            .object({
+                currentPeriod: z.string(),
+                previousPeriod: z.string(),
+                growthPercent: z.number().nullable(),
+            })
+            .optional(),
+        causalMetrics: z
+            .object({
+                blocked_by: z.number(),
+                resolved: z.number(),
+                caused: z.number(),
+            })
+            .optional(),
+        relationshipBreakdown: z.record(z.string(), z.number()).optional(),
         authors: z.array(z.object({ author: z.string(), count: z.number() })).optional(),
         warning: z.string().optional(),
         error: z.string().optional(),
@@ -362,7 +395,7 @@ export const TeamCrossProjectInsightsSchema = z
             .optional()
             .describe('End date (YYYY-MM-DD)'),
         min_entries: z
-            .preprocess(coerceIntString, z.number().int().min(0))
+            .preprocess(coerceIntString, z.number().int().min(1))
             .optional()
             .default(3)
             .describe('Minimum entries to include project'),
@@ -372,13 +405,9 @@ export const TeamCrossProjectInsightsSchema = z
             .default(100)
             .describe('Max projects to return'),
         project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-        workspace_id: z
-            .string()
-            .max(255)
-            .optional()
-            .describe(
-                'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
-            ),
+        workspace_id: StrictWorkspaceIdSchema.optional().describe(
+            'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
+        ),
         session_id: z.string().max(255).optional(),
     })
     .strict()
@@ -396,7 +425,7 @@ export const TeamCrossProjectInsightsSchemaMcp = z.object({
         .describe(
             'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
         ),
-    session_id: z.string().optional(),
+    session_id: z.string().optional().describe('Agent session ID for thread isolation'),
 })
 
 export {

@@ -1,10 +1,16 @@
 import { z } from 'zod'
-import { coerceIntString, relaxedNumber, StrictProjectNumberSchema } from '../../schemas.js'
+import {
+    coerceIntString,
+    relaxedNumber,
+    StrictProjectNumberSchema,
+    StrictWorkspaceIdSchema,
+} from '../../schemas.js'
 import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
 
 export const TeamProjectSummaryOutputSchema = z
     .object({
         project_number: z.number(),
+        projectName: z.string().optional(),
         entry_count: z.number(),
         first_entry: z.string(),
         last_entry: z.string(),
@@ -22,6 +28,7 @@ export const TeamCrossProjectInsightsOutputSchema = z
             .array(
                 z.object({
                     project_number: z.number(),
+                    projectName: z.string().optional(),
                     last_entry_date: z.string(),
                 })
             )
@@ -31,6 +38,7 @@ export const TeamCrossProjectInsightsOutputSchema = z
             .array(
                 z.object({
                     project_number: z.number(),
+                    projectName: z.string().optional(),
                     percentage: z.string(),
                 })
             )
@@ -55,13 +63,10 @@ export const TeamCollaborationMatrixSchema = z
             .default(20)
             .describe('Max authors to include'),
         project_number: StrictProjectNumberSchema.optional(),
-        workspace_id: z
-            .string()
-            .max(255)
-            .optional()
-            .describe(
-                'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
-            ),
+        workspace_id: StrictWorkspaceIdSchema.optional().describe(
+            'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
+        ),
+        session_id: z.string().max(255).optional(),
     })
     .strict()
 
@@ -79,6 +84,7 @@ export const TeamCollaborationMatrixSchemaMcp = z.object({
         .describe(
             'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
         ),
+    session_id: z.string().optional().describe('Agent session ID for thread isolation'),
 })
 
 export const TeamCollaborationMatrixOutputSchema = z

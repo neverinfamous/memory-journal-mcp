@@ -40,7 +40,7 @@ function executeTeamGetStatistics(
     context: ToolContext,
     params: unknown
 ): unknown {
-    const { group_by, project_number, workspace_id } = TeamGetStatisticsSchema.parse(params)
+    const { group_by, project_number, workspace_id } = TeamGetStatisticsSchema.parse(params ?? {})
     const wsId = resolveWorkspaceId(workspace_id, project_number, context.config)
     const registry = activeProjectRegistry(context.config?.projectRegistry)
     const hasActiveRegistry = registry !== undefined && Object.keys(registry).length > 0
@@ -81,7 +81,7 @@ function executeTeamGetCrossProjectInsights(
     context: ToolContext,
     params: unknown
 ): unknown {
-    const input = TeamCrossProjectInsightsSchema.parse(params)
+    const input = TeamCrossProjectInsightsSchema.parse(params ?? {})
     if (
         input.start_date !== undefined &&
         input.end_date !== undefined &&
@@ -155,7 +155,7 @@ function executeTeamGetCollaborationMatrix(
     params: unknown
 ): unknown {
     const { period, limit, project_number, workspace_id } =
-        TeamCollaborationMatrixSchema.parse(params)
+        TeamCollaborationMatrixSchema.parse(params ?? {})
     const workspaceId = resolveWorkspaceId(workspace_id, project_number, context.config)
     const registry = activeProjectRegistry(context.config?.projectRegistry)
     const hasActiveRegistry = registry !== undefined && Object.keys(registry).length > 0
