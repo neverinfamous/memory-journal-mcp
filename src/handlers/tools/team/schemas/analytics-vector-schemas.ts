@@ -8,6 +8,7 @@ import {
     DATE_FORMAT_MESSAGE,
     isValidCalendarDate,
     StrictProjectNumberSchema,
+    StrictTagNameSchema,
     StrictWorkspaceIdSchema,
     relationshipTypeEnumError,
 } from '../../schemas.js'
@@ -50,8 +51,8 @@ export const TeamLinkEntriesSchema = z.preprocess(
     preprocessTeamLinkEntries,
     z
         .object({
-            from_entry_id: z.number().int().positive(),
-            to_entry_id: z.number().int().positive(),
+            from_entry_id: z.preprocess(coerceIntString, z.number().int().positive()),
+            to_entry_id: z.preprocess(coerceIntString, z.number().int().positive()),
             relationship_type: z.preprocess(
                 normalizeTeamLinkRelationshipType,
                 z
@@ -73,7 +74,7 @@ export const TeamLinkEntriesSchema = z.preprocess(
             ),
             description: z.string().max(2000).optional(),
             project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-            workspace_id: z.string().max(255).optional(),
+            workspace_id: StrictWorkspaceIdSchema.optional(),
             session_id: z.string().max(255).optional(),
         })
         .strict()
@@ -114,17 +115,13 @@ export const TeamVisualizeRelationshipsSchema = z.preprocess(
     z
         .object({
             entry_id: z.preprocess(coerceIntString, z.number().int().positive()).optional(),
-            tag: z.string().max(100).optional(),
+            tag: StrictTagNameSchema.optional(),
             depth: z.preprocess(coerceIntString, z.number().int().min(1).max(5)).optional().default(2),
             limit: z.preprocess(coerceIntString, z.number().int().min(1).max(500)).optional(),
             project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-            workspace_id: z
-                .string()
-                .max(255)
-                .optional()
-                .describe(
-                    'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
-                ),
+            workspace_id: StrictWorkspaceIdSchema.optional().describe(
+                'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
+            ),
             session_id: z.string().max(255).optional(),
         })
         .strict()
