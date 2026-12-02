@@ -10,7 +10,7 @@
 
 import { test, expect } from './test-fixture.js'
 import type { Client } from '@modelcontextprotocol/client'
-import { callToolRaw, createClient, expectHandlerError } from './helpers.js'
+import { callToolAndParse, callToolRaw, createClient, expectHandlerError } from './helpers.js'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -142,6 +142,32 @@ test.describe('Payload Contracts: Kanban Optimization (E2E)', () => {
         expectValidResponse(payload)
     })
 
+    test('get_kanban_board with mode: "summary" | "full" → heals to summary_only without VALIDATION_ERROR', async () => {
+        const summaryPayload = await callToolAndParse(client, 'get_kanban_board', {
+            project_number: 1,
+            mode: 'summary',
+        })
+        expectValidResponse(summaryPayload)
+        expect(summaryPayload['code']).not.toBe('VALIDATION_ERROR')
+        if (summaryPayload.columns && Array.isArray(summaryPayload.columns)) {
+            expect(summaryPayload.summaryOnly).toBe(true)
+            for (const col of summaryPayload.columns as Array<Record<string, unknown>>) {
+                expect(col.items).toEqual([])
+                expect(typeof col.itemCount).toBe('number')
+            }
+        }
+
+        const fullPayload = await callToolAndParse(client, 'get_kanban_board', {
+            project_number: 1,
+            mode: 'full',
+        })
+        expectValidResponse(fullPayload)
+        expect(fullPayload['code']).not.toBe('VALIDATION_ERROR')
+        if (fullPayload.columns && Array.isArray(fullPayload.columns)) {
+            expect(fullPayload.summaryOnly).toBeUndefined()
+        }
+    })
+
     test('get_kanban_board rejects out-of-range, type-mismatched, conflicting, and strict-unknown params with VALIDATION_ERROR', async () => {
         const invalidCases: Record<string, unknown>[] = [
             { project_number: 5, item_limit: 101 },
@@ -151,6 +177,10 @@ test.describe('Payload Contracts: Kanban Optimization (E2E)', () => {
             { project_number: 5, item_limit: 'abc' },
             { project_number: 5, item_limit: '' },
             { project_number: 5, summary_only: 'true' },
+            { project_number: 5, summary_only: false, summaryOnly: true },
+            { project_number: 5, item_limit: 2, itemLimit: 5 },
+            { project_number: 5, mode: 'invalid' },
+            { project_number: 5, summary_only: true, mode: 'full' },
             { project_number: 5, unknown_key_xyz: 123 },
             { project_number: 5, use_test_db: true, useTestDb: false },
         ]

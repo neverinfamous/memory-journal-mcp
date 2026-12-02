@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { applyArgInterceptions, isRecord } from '../../src/codemode/param-normalizer.js'
 import { convertKeysToSnakeCase, normalizeParams } from '../../src/codemode/api/param-normalizer.js'
 import { SearchEntriesSchema } from '../../src/handlers/tools/search/schemas.js'
+import { deepCamelToSnake } from '../../src/server/mcp-server/tool-registration/call-arg-snake.js'
 
 describe('src/codemode/param-normalizer.ts (applyArgInterceptions)', () => {
     it('normalizes raw strings and positional args', () => {
@@ -422,6 +423,62 @@ describe('src/codemode/param-normalizer.ts (applyArgInterceptions)', () => {
                 summary_only: true,
             })
         }
+
+        const kbBoardSummary = applyArgInterceptions('get_kanban_board', [
+            { project_number: 5, mode: 'summary' },
+        ])
+        expect('args' in kbBoardSummary).toBe(true)
+        if ('args' in kbBoardSummary) {
+            expect(kbBoardSummary.args[0]).toEqual({ project_number: 5, summary_only: true })
+        }
+
+        const kbBoardFull = applyArgInterceptions('get_kanban_board', [
+            { project_number: 5, mode: 'full' },
+        ])
+        expect('args' in kbBoardFull).toBe(true)
+        if ('args' in kbBoardFull) {
+            expect(kbBoardFull.args[0]).toEqual({ project_number: 5, summary_only: false })
+        }
+
+        const kbBoardInvalidMode = applyArgInterceptions('get_kanban_board', [
+            { project_number: 5, mode: 'invalid' },
+        ])
+        expect('args' in kbBoardInvalidMode).toBe(true)
+        if ('args' in kbBoardInvalidMode) {
+            expect(kbBoardInvalidMode.args[0]).toEqual({ project_number: 5, mode: 'invalid' })
+        }
+
+        const kbBoardModeConflict = applyArgInterceptions('get_kanban_board', [
+            { project_number: 5, summary_only: true, mode: 'full' },
+        ])
+        expect('args' in kbBoardModeConflict).toBe(true)
+        if ('args' in kbBoardModeConflict) {
+            expect(kbBoardModeConflict.args[0]).toEqual({
+                project_number: 5,
+                summary_only: true,
+                mode: 'full',
+            })
+        }
+
+        // call-arg-snake preserves conflicting summary_only/summaryOnly and item_limit/itemLimit
+        expect(
+            deepCamelToSnake({ project_number: 5, summary_only: false, summaryOnly: true })
+        ).toEqual({ project_number: 5, summary_only: false, summaryOnly: true })
+        expect(
+            deepCamelToSnake({ project_number: 5, summaryOnly: true, summary_only: false })
+        ).toEqual({ project_number: 5, summary_only: false, summaryOnly: true })
+        expect(
+            deepCamelToSnake({ project_number: 5, summary_only: true, summaryOnly: true })
+        ).toEqual({ project_number: 5, summary_only: true })
+        expect(
+            deepCamelToSnake({ project_number: 5, item_limit: 2, itemLimit: 5 })
+        ).toEqual({ project_number: 5, item_limit: 2, itemLimit: 5 })
+        expect(
+            deepCamelToSnake({ project_number: 5, itemLimit: 5, item_limit: 2 })
+        ).toEqual({ project_number: 5, item_limit: 2, itemLimit: 5 })
+        expect(
+            deepCamelToSnake({ project_number: 5, item_limit: 2, itemLimit: 2 })
+        ).toEqual({ project_number: 5, item_limit: 2 })
 
         // Backups
         const bk1 = applyArgInterceptions('backup_journal', [{ description: 'daily' }])

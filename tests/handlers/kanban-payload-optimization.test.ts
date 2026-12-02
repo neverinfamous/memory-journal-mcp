@@ -424,6 +424,10 @@ describe('Kanban Payload Optimization', () => {
                 { project_number: 5, item_limit: 'abc' },
                 { project_number: 5, item_limit: '' },
                 { project_number: 5, summary_only: 'true' },
+                { project_number: 5, summary_only: false, summaryOnly: true },
+                { project_number: 5, item_limit: 2, itemLimit: 5 },
+                { project_number: 5, mode: 'invalid' },
+                { project_number: 5, summary_only: true, mode: 'full' },
                 { project_number: 5, unknown_key_xyz: 123 },
             ]
 

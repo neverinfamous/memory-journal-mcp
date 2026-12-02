@@ -429,6 +429,16 @@ test.describe('Stdio Transport & SDK Boundary Parity', () => {
             ['get_copilot_reviews', { workspace_id: 'memory-journal-mcp', pr_number: 1, pr_id: 2 }],
             ['get_copilot_reviews', { workspace_id: '   ', pr_number: 1 }],
             ['get_copilot_reviews', { workspace_id: 'memory-journal-mcp', pr_number: 1, unknown_key_xyz: 123 }],
+            ['get_kanban_board', { workspace_id: '   ', project_number: 5 }],
+            ['get_kanban_board', { workspace_id: 'memory-journal-mcp', project_number: 5, item_limit: -1 }],
+            ['get_kanban_board', { workspace_id: 'memory-journal-mcp', project_number: 5, item_limit: 101 }],
+            ['get_kanban_board', { workspace_id: 'memory-journal-mcp', project_number: 5, item_limit: 1.5 }],
+            ['get_kanban_board', { workspace_id: 'memory-journal-mcp', project_number: 5, item_limit: 'abc' }],
+            ['get_kanban_board', { workspace_id: 'memory-journal-mcp', project_number: 5, summary_only: 'true' }],
+            ['get_kanban_board', { workspace_id: 'memory-journal-mcp', project_number: 5, item_limit: 2, itemLimit: 5 }],
+            ['get_kanban_board', { workspace_id: 'memory-journal-mcp', project_number: 5, summary_only: false, summaryOnly: true }],
+            ['get_kanban_board', { workspace_id: 'memory-journal-mcp', project_number: 5, mode: 'invalid' }],
+            ['get_kanban_board', { workspace_id: 'memory-journal-mcp', project_number: 5, unknown_key_xyz: 123 }],
         ]
         for (const [toolName, args] of invalidCases) {
             const res = await callToolRaw(client, toolName, args)

@@ -312,7 +312,10 @@ function applyGithubInterceptions(
 
     mapKanbanAndMilestoneKeepAliases(methodName, obj)
 
-    if (obj['mode'] !== undefined && obj['summary_only'] === undefined) {
+    if (
+        obj['summary_only'] === undefined &&
+        (obj['mode'] === 'summary' || obj['mode'] === 'full')
+    ) {
         obj['summary_only'] = obj['mode'] === 'summary'
         delete obj['mode']
     }
