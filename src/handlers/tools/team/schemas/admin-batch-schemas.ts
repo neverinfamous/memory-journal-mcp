@@ -79,6 +79,9 @@ export const TeamUpdateEntrySchema = z.preprocess(
                 .string()
                 .min(1)
                 .max(MAX_CONTENT_LENGTH)
+                .refine((val) => val.trim().length > 0, {
+                    message: 'content cannot be empty or whitespace.',
+                })
                 .optional()
                 .refine(
                     (val) => {
@@ -97,9 +100,9 @@ export const TeamUpdateEntrySchema = z.preprocess(
                     }
                 ),
             entry_type: z.enum(ENTRY_TYPES).optional(),
-            tags: z.array(z.string().max(100)).max(100).optional(),
+            tags: z.array(StrictTagNameSchema).max(100).optional(),
             project_number: StrictProjectNumberSchema.optional(),
-            workspace_id: z.string().max(255).optional(),
+            workspace_id: StrictWorkspaceIdSchema.optional(),
             significance_type: z.enum(SIGNIFICANCE_TYPES).nullable().optional(),
             project_owner: z.string().max(255).nullable().optional(),
             issue_number: z.preprocess(coerceIntString, z.number().int().positive()).nullable().optional(),
@@ -191,7 +194,7 @@ export const TeamDeleteEntrySchema = z.preprocess(
         .object({
             entry_id: z.preprocess(coerceIntString, z.number().int().positive()),
             project_number: StrictProjectNumberSchema.optional(),
-            workspace_id: z.string().max(255).optional(),
+            workspace_id: StrictWorkspaceIdSchema.optional(),
             expected_version: z
                 .preprocess(coerceIntString, z.number().int().positive())
                 .optional()
@@ -229,7 +232,7 @@ export const TeamRestoreEntrySchema = z.preprocess(
         .object({
             entry_id: z.preprocess(coerceIntString, z.number().int().positive()),
             project_number: StrictProjectNumberSchema.optional(),
-            workspace_id: z.string().max(255).optional(),
+            workspace_id: StrictWorkspaceIdSchema.optional(),
         })
         .strict()
 )
@@ -262,17 +265,19 @@ export const TeamMergeTagsSchema = z
     .strict()
 
 /** team_merge_tags — relaxed */
-export const TeamMergeTagsSchemaMcp = z.object({
-    source_tag: z.string().optional(),
-    target_tag: z.string().optional(),
-    project_number: relaxedNumber().optional(),
-    workspace_id: z
-        .string()
-        .optional()
-        .describe(
-            'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
-        ),
-})
+export const TeamMergeTagsSchemaMcp = z
+    .object({
+        source_tag: z.string().optional().describe('Tag to merge from (will be deleted).'),
+        target_tag: z.string().optional().describe('Tag to merge into (will be created if not exists).'),
+        project_number: relaxedNumber().optional().describe('Numeric project ID to scope tag merge.'),
+        workspace_id: z
+            .string()
+            .optional()
+            .describe(
+                'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
+            ),
+    })
+    .strict()
 
 export const TeamBatchCreateEntriesSchema = z.preprocess(
     preprocessBatchCreateEntries,
@@ -281,7 +286,7 @@ export const TeamBatchCreateEntriesSchema = z.preprocess(
             entries: z.array(TeamCreateEntrySchema).min(1).max(MAX_BATCH_SIZE),
             auto_index: z.boolean().optional().default(true),
             project_number: StrictProjectNumberSchema.optional(),
-            workspace_id: z.string().max(255).optional(),
+            workspace_id: StrictWorkspaceIdSchema.optional(),
         })
         .strict()
 )
@@ -310,7 +315,7 @@ export const TeamBatchUpdateEntriesSchema = z.preprocess(
             updates: z.array(TeamUpdateEntrySchema).min(1).max(MAX_BATCH_SIZE),
             auto_index: z.boolean().optional().default(true),
             project_number: StrictProjectNumberSchema.optional(),
-            workspace_id: z.string().max(255).optional(),
+            workspace_id: StrictWorkspaceIdSchema.optional(),
         })
         .strict()
 )
@@ -338,7 +343,7 @@ export const TeamBatchDeleteEntriesSchema = z.preprocess(
         .object({
             entry_ids: z.array(z.number().int().positive()).min(1).max(MAX_BATCH_SIZE),
             project_number: StrictProjectNumberSchema.optional(),
-            workspace_id: z.string().max(255).optional(),
+            workspace_id: StrictWorkspaceIdSchema.optional(),
             permanent: z.boolean().optional().default(false),
         })
         .strict()

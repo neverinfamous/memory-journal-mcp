@@ -7,6 +7,7 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { callTool as _callTool } from '../../src/handlers/tools/index.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
+import { isRecord } from '../../src/utils/type-guards.js'
 
 const callTool = (
     name: any,
@@ -577,6 +578,205 @@ describe('Team Admin Tool Handlers', () => {
                 expect(res.success).toBe(false)
                 expect(res.code).toBe('VALIDATION_ERROR')
             }
+        })
+    })
+
+    describe('strict schema and boundary validation for team mutations & deleted-entry listing', () => {
+        it('rejects whitespace-only content, blank/control/oversized tags, blank/wildcard workspace_id, invalid bounds, and unknown keys on team_update_entry', async () => {
+            const createRaw = await callTool(
+                'team_create_entry',
+                {
+                    workspace_id: 'test-ws',
+                    project_number: 999,
+                    content: 'Original team mutation entry',
+                    tags: ['keep-tag'],
+                },
+                personalDb,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                teamDb
+            )
+            const createObj = isRecord(createRaw) ? createRaw : {}
+            expect(createObj['success']).toBe(true)
+            const entryObj = isRecord(createObj['entry']) ? createObj['entry'] : {}
+            const entryId = typeof entryObj['id'] === 'number' ? entryObj['id'] : -1
+            expect(entryId).toBeGreaterThan(0)
+
+            const invalidUpdates: Record<string, unknown>[] = [
+                { entry_id: entryId, workspace_id: 'test-ws', project_number: 999, content: '' },
+                { entry_id: entryId, workspace_id: 'test-ws', project_number: 999, content: '   ' },
+                { entry_id: entryId, workspace_id: 'test-ws', project_number: 999, tags: [''] },
+                { entry_id: entryId, workspace_id: 'test-ws', project_number: 999, tags: ['   '] },
+                { entry_id: entryId, workspace_id: 'test-ws', project_number: 999, tags: ['bad\u0001tag'] },
+                { entry_id: entryId, workspace_id: 'test-ws', project_number: 999, tags: ['a'.repeat(101)] },
+                { entry_id: entryId, workspace_id: '', project_number: 999, content: 'x' },
+                { entry_id: entryId, workspace_id: '   ', project_number: 999, content: 'x' },
+                { entry_id: entryId, workspace_id: '*', project_number: 999, content: 'x' },
+                { entry_id: 0, workspace_id: 'test-ws', project_number: 999, content: 'x' },
+                { entry_id: entryId, workspace_id: 'test-ws', project_number: 0, content: 'x' },
+                { entry_id: entryId, workspace_id: 'test-ws', project_number: 999, expected_version: 0, content: 'x' },
+                { entry_id: entryId, workspace_id: 'test-ws', project_number: 999, impact_score: 1.5 },
+                { entry_id: entryId, workspace_id: 'test-ws', project_number: 999, validation_status: 'invalid' },
+                { entry_id: entryId, workspace_id: 'test-ws', project_number: 999 },
+                { entry_id: entryId, workspace_id: 'test-ws', project_number: 999, content: 'x', unknown_key_xyz: 123 },
+            ]
+
+            for (const args of invalidUpdates) {
+                const resRaw = await callTool(
+                    'team_update_entry',
+                    args,
+                    personalDb,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    teamDb
+                )
+                const res = isRecord(resRaw) ? resRaw : {}
+                expect(res['success'], `Expected failure for ${JSON.stringify(args)}`).toBe(false)
+                expect(res['code'], `Expected VALIDATION_ERROR for ${JSON.stringify(args)}`).toBe('VALIDATION_ERROR')
+            }
+
+            // Verify tags and content remained untouched after rejected mutations
+            const fetched = teamDb.getEntryById(entryId, 'test-ws')
+            expect(fetched?.content).toBe('Original team mutation entry')
+            expect(fetched?.tags).toEqual(['keep-tag'])
+
+            // Verify version increment and VERSION_CONFLICT
+            const v2Raw = await callTool(
+                'team_update_entry',
+                { entry_id: entryId, workspace_id: 'test-ws', project_number: 999, expected_version: 1, content: 'V2' },
+                personalDb,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                teamDb
+            )
+            const v2 = isRecord(v2Raw) ? v2Raw : {}
+            expect(v2['success']).toBe(true)
+
+            const conflictRaw = await callTool(
+                'team_update_entry',
+                { entry_id: entryId, workspace_id: 'test-ws', project_number: 999, expected_version: 1, content: 'V3' },
+                personalDb,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                teamDb
+            )
+            const conflict = isRecord(conflictRaw) ? conflictRaw : {}
+            expect(conflict['success']).toBe(false)
+            expect(conflict['code']).toBe('VERSION_CONFLICT')
+        })
+
+        it('rejects invalid boundaries on team_delete_entry, team_restore_entry, and team_list_deleted_entries', async () => {
+            const createRaw = await callTool(
+                'team_create_entry',
+                {
+                    workspace_id: 'test-ws',
+                    project_number: 999,
+                    content: 'Delete restore lifecycle entry',
+                },
+                personalDb,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                teamDb
+            )
+            const createObj = isRecord(createRaw) ? createRaw : {}
+            const entryObj = isRecord(createObj['entry']) ? createObj['entry'] : {}
+            const entryId = typeof entryObj['id'] === 'number' ? entryObj['id'] : -1
+            expect(entryId).toBeGreaterThan(0)
+
+            // Restoring an active (non-deleted) entry returns RESOURCE_NOT_FOUND
+            const restoreActiveRaw = await callTool(
+                'team_restore_entry',
+                { entry_id: entryId, workspace_id: 'test-ws', project_number: 999 },
+                personalDb,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                teamDb
+            )
+            const restoreActive = isRecord(restoreActiveRaw) ? restoreActiveRaw : {}
+            expect(restoreActive['success']).toBe(false)
+            expect(restoreActive['code']).toBe('RESOURCE_NOT_FOUND')
+
+            // Stale expected_version on team_delete_entry returns CONCURRENCY_ERROR
+            const staleDeleteRaw = await callTool(
+                'team_delete_entry',
+                { entry_id: entryId, workspace_id: 'test-ws', project_number: 999, expected_version: 99 },
+                personalDb,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                teamDb
+            )
+            const staleDelete = isRecord(staleDeleteRaw) ? staleDeleteRaw : {}
+            expect(staleDelete['success']).toBe(false)
+            expect(staleDelete['code']).toBe('CONCURRENCY_ERROR')
+
+            const invalidToolCalls: Array<[string, Record<string, unknown>]> = [
+                ['team_delete_entry', { entry_id: entryId, workspace_id: '', project_number: 999 }],
+                ['team_delete_entry', { entry_id: entryId, workspace_id: '   ', project_number: 999 }],
+                ['team_delete_entry', { entry_id: entryId, workspace_id: '*', project_number: 999 }],
+                ['team_delete_entry', { entry_id: 0, workspace_id: 'test-ws', project_number: 999 }],
+                ['team_delete_entry', { entry_id: entryId, workspace_id: 'test-ws', project_number: 0 }],
+                ['team_delete_entry', { entry_id: entryId, workspace_id: 'test-ws', project_number: 999, expected_version: 0 }],
+                ['team_delete_entry', { entry_id: entryId, workspace_id: 'test-ws', project_number: 999, unknown_key_xyz: 123 }],
+                ['team_restore_entry', { entry_id: entryId, workspace_id: '', project_number: 999 }],
+                ['team_restore_entry', { entry_id: entryId, workspace_id: '   ', project_number: 999 }],
+                ['team_restore_entry', { entry_id: entryId, workspace_id: '*', project_number: 999 }],
+                ['team_restore_entry', { entry_id: 0, workspace_id: 'test-ws', project_number: 999 }],
+                ['team_restore_entry', { entry_id: entryId, workspace_id: 'test-ws', project_number: 0 }],
+                ['team_restore_entry', { entry_id: entryId, workspace_id: 'test-ws', project_number: 999, unknown_key_xyz: 123 }],
+                ['team_list_deleted_entries', { workspace_id: '', project_number: 999 }],
+                ['team_list_deleted_entries', { workspace_id: '   ', project_number: 999 }],
+                ['team_list_deleted_entries', { workspace_id: 'test-ws' }],
+                ['team_list_deleted_entries', { workspace_id: 'test-ws', project_number: 999, limit: 0 }],
+                ['team_list_deleted_entries', { workspace_id: 'test-ws', project_number: 999, limit: 501 }],
+                ['team_list_deleted_entries', { workspace_id: 'test-ws', project_number: 999, offset: -1 }],
+                ['team_list_deleted_entries', { workspace_id: 'test-ws', project_number: 999, unknown_key_xyz: 123 }],
+            ]
+
+            for (const [toolName, args] of invalidToolCalls) {
+                const resRaw = await callTool(
+                    toolName,
+                    args,
+                    personalDb,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    teamDb
+                )
+                const res = isRecord(resRaw) ? resRaw : {}
+                expect(res['success'], `Expected failure for ${toolName} ${JSON.stringify(args)}`).toBe(false)
+                expect(res['code'], `Expected VALIDATION_ERROR for ${toolName} ${JSON.stringify(args)}`).toBe('VALIDATION_ERROR')
+            }
+
+            // Missing project_number on team_list_deleted_entries reports accurate suggestion
+            const missingProjRaw = await callTool(
+                'team_list_deleted_entries',
+                { workspace_id: 'test-ws' },
+                personalDb,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                teamDb
+            )
+            const missingProj = isRecord(missingProjRaw) ? missingProjRaw : {}
+            expect(missingProj['suggestion']).toBe(
+                'Specify a registered workspace_id or explicit project_number.'
+            )
         })
     })
 })

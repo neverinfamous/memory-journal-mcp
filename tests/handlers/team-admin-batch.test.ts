@@ -7,6 +7,7 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { callTool as _callTool } from '../../src/handlers/tools/index.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
+import { isRecord } from '../../src/utils/type-guards.js'
 
 const callTool = (
     name: any,
@@ -383,6 +384,51 @@ describe('Team Admin Batch Tool Handlers', () => {
                 teamDb.removeTeamMember('test-user')
                 teamDb.removeTeamMember('admin-bootstrap')
             }
+        })
+
+        it('rejects blank/wildcard workspace_id, empty/oversized/invalid entry_ids, missing project_number, unknown keys, and reports AGGREGATE_ERROR for missing IDs', async () => {
+            const invalidCases: Record<string, unknown>[] = [
+                { entry_ids: [1], workspace_id: '', project_number: 999 },
+                { entry_ids: [1], workspace_id: '   ', project_number: 999 },
+                { entry_ids: [1], workspace_id: '*', project_number: 999 },
+                { entry_ids: [], workspace_id: 'test-ws', project_number: 999 },
+                { entry_ids: [0], workspace_id: 'test-ws', project_number: 999 },
+                { entry_ids: Array.from({ length: 51 }, (_, i) => i + 1), workspace_id: 'test-ws', project_number: 999 },
+                { entry_ids: [1], workspace_id: 'test-ws', project_number: 0 },
+                { entry_ids: [1], workspace_id: 'test-ws' },
+                { entry_ids: [1], workspace_id: 'test-ws', project_number: 999, unknown_key_xyz: 123 },
+            ]
+            for (const args of invalidCases) {
+                const resRaw = await callTool(
+                    'team_batch_delete_entries',
+                    args,
+                    personalDb,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    teamDb,
+                    teamVector
+                )
+                const res = isRecord(resRaw) ? resRaw : {}
+                expect(res['success'], `Expected failure for ${JSON.stringify(args)}`).toBe(false)
+                expect(res['code'], `Expected VALIDATION_ERROR for ${JSON.stringify(args)}`).toBe('VALIDATION_ERROR')
+            }
+
+            const missingRaw = await callTool(
+                'team_batch_delete_entries',
+                { entry_ids: [999999], workspace_id: 'test-ws', project_number: 999, permanent: true },
+                personalDb,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                teamDb,
+                teamVector
+            )
+            const missing = isRecord(missingRaw) ? missingRaw : {}
+            expect(missing['success']).toBe(false)
+            expect(missing['code']).toBe('AGGREGATE_ERROR')
         })
     })
 })

@@ -159,7 +159,7 @@ function executeTeamListDeletedEntries(
             error: 'Missing project_number. Cross-tenant queries without project_number are not allowed.',
             code: 'VALIDATION_ERROR',
             category: 'validation',
-            suggestion: 'Specify a project_number or workspace_id.',
+            suggestion: 'Specify a registered workspace_id or explicit project_number.',
             recoverable: true,
         }
     }

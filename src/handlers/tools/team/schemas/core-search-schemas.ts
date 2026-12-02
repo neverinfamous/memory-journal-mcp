@@ -15,6 +15,7 @@ import {
     DATE_FORMAT_MESSAGE,
     isValidCalendarDate,
     StrictProjectNumberSchema,
+    StrictWorkspaceIdSchema,
     healAgentHallucinations,
     preprocessRelationshipItem,
     rejectConflictingCursorOffset,
@@ -358,17 +359,22 @@ export const TeamListDeletedEntriesSchema = z
         limit: z.preprocess(coerceIntString, z.number().int().min(1).max(MAX_QUERY_LIMIT)).optional().default(50),
         offset: z.preprocess(coerceIntString, z.number().int().min(0)).optional().default(0),
         project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-        workspace_id: z.string().max(255).optional(),
+        workspace_id: StrictWorkspaceIdSchema.optional(),
     })
     .strict()
 
 /** team_list_deleted_entries — relaxed */
-export const TeamListDeletedEntriesSchemaMcp = z.object({
-    limit: relaxedNumber().optional().default(50).describe('Maximum deleted entries to return (min: 1, default: 50)'),
-    offset: relaxedNumber().optional().default(0).describe('Pagination offset (min: 0, default: 0)'),
-    project_number: relaxedNumber().optional().describe('REQUIRED: project number to scope the query to.'),
-    workspace_id: z.string().optional().describe(WORKSPACE_DESC),
-})
+export const TeamListDeletedEntriesSchemaMcp = z
+    .object({
+        limit: relaxedNumber()
+            .optional()
+            .default(50)
+            .describe(`Maximum deleted entries to return (1-${String(MAX_QUERY_LIMIT)}, default: 50)`),
+        offset: relaxedNumber().optional().default(0).describe('Pagination offset (min: 0, default: 0)'),
+        project_number: relaxedNumber().optional().describe('REQUIRED: project number to scope the query to.'),
+        workspace_id: z.string().optional().describe(WORKSPACE_DESC),
+    })
+    .strict()
 
 /** team_get_entry_by_id — strict */
 export const TeamGetEntryByIdSchema = z

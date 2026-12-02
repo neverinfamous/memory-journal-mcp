@@ -722,6 +722,7 @@
     "team_batch_delete_entries": [
       "test-cm-team-batch.md",
       "test-team-crud.md",
+      "test-team-mutations.md",
       "test-tool-group-team-part2.md",
       "test-usability-team-batch-part1.md"
     ],
