@@ -1653,7 +1653,13 @@ describe('GitHub Tool Handlers', () => {
                 ['close_github_issue_with_entry', { issue_number: 1, owner: '' }],
                 ['move_kanban_item', { project_number: 1, item_id: '   ', target_status: 'Done' }],
                 ['move_kanban_item', { project_number: 1, item_id: 'PVTI_1', target_status: '   ' }],
+                ['add_kanban_item', { project_number: 1, issue_number: 1, owner: '' }],
+                ['add_kanban_item', { project_number: 1, issue_number: 1, repo: '   ' }],
+                ['add_kanban_item', { project_number: 1, issue_number: 1, workspace_id: '   ' }],
                 ['delete_kanban_item', { project_number: 1, item_id: '   ' }],
+                ['delete_kanban_item', { project_number: 1, item_id: 'PVTI_1', owner: '' }],
+                ['delete_kanban_item', { project_number: 1, item_id: 'PVTI_1', repo: '   ' }],
+                ['delete_kanban_item', { project_number: 1, item_id: 'PVTI_1', workspace_id: '' }],
             ]
 
             for (const [toolName, args] of invalidCases) {
@@ -1828,6 +1834,34 @@ describe('GitHub Tool Handlers', () => {
                 }
                 expect(res.success, JSON.stringify(args)).toBe(false)
                 expect(res.code, JSON.stringify(args)).toBe('VALIDATION_ERROR')
+            }
+
+            for (const [toolName, args] of [
+                ['add_kanban_item', {}],
+                ['add_kanban_item', { project_number: 1, issue_number: 0 }],
+                ['add_kanban_item', { project_number: 1, issue_number: -1 }],
+                ['add_kanban_item', { project_number: 1, issue_number: 'abc' }],
+                ['add_kanban_item', { project_number: 1, issue_number: 1, issue_id: 2 }],
+                ['add_kanban_item', { project_number: 1, issue_number: 1, issue: 2 }],
+                ['add_kanban_item', { project_number: 0, issue_number: 1 }],
+                ['add_kanban_item', { project_number: 'abc', issue_number: 1 }],
+                ['add_kanban_item', { project_number: 1, issue_number: 1, unknown_key: 'abc' }],
+                ['move_kanban_item', {}],
+                ['move_kanban_item', { project_number: 0, item_id: 'PVTI_1', target_status: 'Done' }],
+                ['move_kanban_item', { project_number: 'abc', item_id: 'PVTI_1', target_status: 'Done' }],
+                ['move_kanban_item', { project_number: 1, item_id: 'PVTI_1', target_status: 'Done', kanban_item_id: 'PVTI_2' }],
+                ['delete_kanban_item', {}],
+                ['delete_kanban_item', { project_number: 0, item_id: 'PVTI_1' }],
+                ['delete_kanban_item', { project_number: 'abc', item_id: 'PVTI_1' }],
+                ['delete_kanban_item', { project_number: 1, item_id: 'PVTI_1', kanban_item_id: 'PVTI_2' }],
+                ['delete_kanban_item', { project_number: 1, item_id: 'PVTI_1', unknown_key: 'abc' }],
+            ] as const) {
+                const res = (await callTool(toolName, args, db, undefined, github)) as {
+                    success: boolean
+                    code?: string
+                }
+                expect(res.success, `${toolName} ${JSON.stringify(args)}`).toBe(false)
+                expect(res.code, `${toolName} ${JSON.stringify(args)}`).toBe('VALIDATION_ERROR')
             }
         })
 

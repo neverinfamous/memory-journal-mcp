@@ -286,6 +286,7 @@ for (const file of standardFiles) {
     'test-github-kanban.md',
     'test-github-milestones.md',
     'test-github-read.md',
+    'test-kanban-lifecycle.md',
     'test-payload-optimization-kanban.md',
     'test-seed.md',
   ]);
@@ -405,6 +406,58 @@ for (const file of standardFiles) {
       '- Disposable Kanban item and GitHub issue are cleaned up so Project #5 returns cleanly to its baseline (`totalItems: 10`, zero open test issues).',
     ].join('\n');
     fixedContent = fixedContent.replace(/### 13\.3 Kanban Tools[\s\S]*$/, kanbanBody);
+  }
+  if (file === 'test-kanban-lifecycle.md') {
+    fixedContent = fixedContent.replace(
+      /\*\*Scope:\*\* [^\n]+/,
+      '**Scope:** Full Kanban lifecycle (`get_kanban_board`, `add_kanban_item`, `move_kanban_item`, `delete_kanban_item`, plus `get_github_issue` survival check) and strict validation/scope boundaries (using `use_test_db: true` and a fresh disposable `[TEST]` issue cleaned up afterward).'
+    );
+    const kanbanLifecycleBody = [
+      '## 13.5.1 Board Discovery & Payload Optimization',
+      '',
+      '> [!NOTE]',
+      '> - Pass `use_test_db: true` on EVERY Direct MCP call (`get_kanban_board`, `add_kanban_item`, `move_kanban_item`, `delete_kanban_item`, `get_github_issue`) so `mj-production.db` and `memory-journal-team.db` stay untouched.',
+      '> - Pass `workspace_id: "memory-journal-mcp", project_number: 5` (or `repo: "memory-journal-mcp"`) for happy paths in multi-workspace environments. Omitting the target repo/project returns `CONFIGURATION_ERROR` (`requiresUserInput: true`).',
+      '> - Never touch existing Project #5 backlog items: create a fresh disposable `[TEST] Kanban Lifecycle Verification` issue WITHOUT adding it to Project #5 first (`gh issue create --title "[TEST] Kanban Lifecycle Verification" --body "Temporary"`), execute `get_kanban_board` → `add_kanban_item` → `move_kanban_item` → `delete_kanban_item` → `get_github_issue` (confirm `state: "OPEN"`), then delete the temporary issue (`gh issue delete <N> --yes`) and verify Project #5 returns to baseline (`totalItems: 10`, zero open issues).',
+      '',
+      '| #   | Test                                       | Command                                                                                                 | Expected Result                                                                                                               |',
+      '| --- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |',
+      '| 1   | Diagnose columns without pulling full body | `get_kanban_board(summary_only: true, project_number: 5, workspace_id: "memory-journal-mcp", use_test_db: true)` | Returns `summaryOnly: true`, columns with `itemCount` and `items: []`, and `itemDirectory` (`id`, `title`, `status`)          |',
+      '| 2   | Item-limit parity and truncation           | `get_kanban_board(item_limit: 0, ...)` and `get_kanban_board(item_limit: 2, ...)`                       | `item_limit: 0` matches `summary_only: true`; `item_limit: 2` caps column `items` at 2 with `truncated: true` when `itemCount > 2` |',
+      '',
+      '## 13.5.2 Lifecycle: Add -> Move -> Delete',
+      '',
+      '| #   | Test                           | Command                                                                                                                               | Expected Result                                                                                                           |',
+      '| --- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |',
+      '| 3   | Link existing issue to Project | `add_kanban_item(issue_number: <temp>, project_number: 5, workspace_id: "memory-journal-mcp", use_test_db: true)`                     | Returns `success: true`, `itemId`; re-calling on the same issue is idempotent (same `itemId`); `999999` returns `RESOURCE_NOT_FOUND` |',
+      '| 4   | Move issue to target status    | `move_kanban_item(project_number: 5, item_id: "<ID>", target_status: "In Progress", workspace_id: "memory-journal-mcp", use_test_db: true)` | Moves item (`newStatus: "In progress"`); `"Nonexistent"` returns `VALIDATION_ERROR` with `availableStatuses`              |',
+      '| 5   | Untether item from Project     | `delete_kanban_item(project_number: 5, item_id: "<ID>", workspace_id: "memory-journal-mcp", use_test_db: true)` then `get_github_issue(issue_number: <temp>, workspace_id: "memory-journal-mcp", use_test_db: true)` | Removes item from board (`totalItems` returns to `10`) and underlying issue stays `OPEN` (NOT closed)                     |',
+      '',
+      '## 13.5.3 Strict Schema & Boundary Validation',
+      '',
+      '| #   | Test                        | Command/Action                                                                                                                                             | Expected Result                                                                                   |',
+      '| --- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |',
+      '| 6   | Scope, wildcards & blanks   | Omitted target (`CONFIGURATION_ERROR`), unregistered workspace, blank `item_id`/`target_status`/`owner`/`repo`/`workspace_id`, `workspace_id: "*"` (read w/ target OK; alone or on writes rejected) | Structured `CONFIGURATION_ERROR` / `VALIDATION_ERROR` with zero raw `-32602` leakage              |',
+      '| 7   | Bounds, strict & conflicts  | `{}` on required-param tools, `project_number`/`issue_number`: `0`/`-1`/`"abc"`, `item_limit`: `-1`/`101`/`"abc"`/`1.5`, nonexistent `item_id` (`GITHUB_API_ERROR`), conflicting `issue_number`+`issue_id`/`issue`, `unknown_key: "abc"`, type mismatches (`item_id: 123`, `summary_only: "true"`) | Structured `VALIDATION_ERROR` / `GITHUB_API_ERROR` with zero raw `-32602` leakage (`zod-sweep.spec.ts`, `github-tool-handlers.test.ts`) |',
+      '',
+      '### Verification Checks',
+      '',
+      '- `add_kanban_item` resolves integer `issue_number` (issues or PRs) to `nodeId`, is idempotent for already-linked items, and returns `RESOURCE_NOT_FOUND` for missing issues (`999999`).',
+      '- `move_kanban_item` moves items dynamically across columns (case-insensitive, trimmed `target_status`) and returns `availableStatuses` on unknown statuses.',
+      '- `delete_kanban_item` untethers the item from the project without closing the underlying Issue/PR, and temporary `[TEST]` issue cleanup leaves Project #5 at baseline (`totalItems: 10`, zero open issues).',
+      '',
+      '---',
+      '',
+      '## Success Criteria',
+      '',
+      '> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.',
+      '',
+      '- Complete `get_kanban_board` → `add_kanban_item` → `move_kanban_item` → `delete_kanban_item` pipeline succeeds consecutively with `use_test_db: true`.',
+      '- `summary_only: true` and `item_limit: 0` return `summaryOnly: true`, empty column `items`, `itemCount`, and `itemDirectory`.',
+      '- Underlying disposable `[TEST]` issue remains `OPEN` after `delete_kanban_item` and is deleted afterward so Project #5 returns cleanly to baseline (`totalItems: 10`, zero open issues).',
+      '- Strict schema, scope, alias-conflict, wildcard, and boundary checks reject invalid inputs without raw `-32602` leakage.',
+    ].join('\n');
+    fixedContent = fixedContent.replace(/## 13\.5\.1 Board Discovery[\s\S]*$/, kanbanLifecycleBody);
   }
   if (file === 'test-github-milestones.md') {
     fixedContent = fixedContent.replace(
