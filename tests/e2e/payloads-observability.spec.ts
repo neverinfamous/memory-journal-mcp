@@ -307,6 +307,32 @@ test.describe('Payload Contracts: Observability & Audit', () => {
         expect(text).toContain('error_count:')
     })
 
+    test('memory://metrics/resources — tracks unknown memory://nonexistent read errors without crash', async () => {
+        const beforeSummary = getResourceText(
+            await client.readResource({ uri: 'memory://metrics/summary' })
+        )
+        const beforeMatch = /total_resource_reads:\s*(\d+)/.exec(beforeSummary)
+        expect(beforeMatch).not.toBeNull()
+        const beforeReads = parseInt(beforeMatch![1]!, 10)
+
+        await expect(
+            client.readResource({ uri: 'memory://nonexistent' })
+        ).rejects.toThrow(/Resource not found/i)
+
+        const resourcesText = getResourceText(
+            await client.readResource({ uri: 'memory://metrics/resources' })
+        )
+        expect(resourcesText).toMatch(/uri:\s*memory:\/\/nonexistent\s*\n\s*read_count:\s*1\s*\n\s*error_count:\s*1/)
+
+        const afterSummary = getResourceText(
+            await client.readResource({ uri: 'memory://metrics/summary' })
+        )
+        const afterMatch = /total_resource_reads:\s*(\d+)/.exec(afterSummary)
+        expect(afterMatch).not.toBeNull()
+        const afterReads = parseInt(afterMatch![1]!, 10)
+        expect(afterReads).toBeGreaterThanOrEqual(beforeReads + 2)
+    })
+
     // =========================================================================
     // Resource: memory://audit
     // =========================================================================

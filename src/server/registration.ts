@@ -221,7 +221,7 @@ export function registerResources(
         }
     }
 
-    attachResourceQueryHandler(server)
+    attachResourceQueryHandler(server, runtime)
 }
 
 // ============================================================================

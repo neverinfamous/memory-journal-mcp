@@ -19,7 +19,22 @@ import { getBaseUri } from '../handlers/resources/fencing-helpers.js'
 import type { ResourceDefinition, ResourceReadHandler } from './registration.js'
 
 const pendingResourceReadUriStorage = new AsyncLocalStorage<URL>()
+interface ResourceReadTelemetryState {
+    recorded: boolean
+}
+const pendingResourceReadTelemetryStorage = new AsyncLocalStorage<ResourceReadTelemetryState>()
 const wrappedResourceServers = new WeakSet()
+
+/**
+ * Mark the active `resources/read` request as having already recorded its telemetry
+ * in `createResourceReadHandler` so `attachResourceQueryHandler` does not double-count.
+ */
+export function markResourceReadTelemetryRecorded(): void {
+    const state = pendingResourceReadTelemetryStorage.getStore()
+    if (state !== undefined) {
+        state.recorded = true
+    }
+}
 
 type RequestHandler = (request: unknown, extra: unknown) => Promise<unknown>
 type RequestHandlerMap = Map<string, RequestHandler>
@@ -90,11 +105,47 @@ export function createAuditedResourceCallback(
     }
 }
 
+function recordUnrecordedResourceError(
+    runtime: ServerRuntime | undefined,
+    rawUri: string,
+    telemetryState: ResourceReadTelemetryState
+): void {
+    if (
+        runtime === undefined ||
+        telemetryState.recorded ||
+        rawUri.trim() === '' ||
+        Buffer.byteLength(rawUri, 'utf8') > 8_192
+    ) {
+        return
+    }
+    telemetryState.recorded = true
+    runtime.metrics.recordResourceRead(rawUri, true)
+}
+
+async function executeResourceReadWithTelemetry(
+    originalHandler: RequestHandler,
+    request: unknown,
+    extra: unknown,
+    rawUri: string,
+    runtime: ServerRuntime | undefined
+): Promise<unknown> {
+    const telemetryState: ResourceReadTelemetryState = { recorded: false }
+    return pendingResourceReadTelemetryStorage.run(telemetryState, async () => {
+        try {
+            return await originalHandler(request, extra)
+        } catch (error) {
+            recordUnrecordedResourceError(runtime, rawUri, telemetryState)
+            throw error
+        }
+    })
+}
+
 /**
  * Wrap the SDK's `resources/read` request handler so URIs carrying `?query` or `#fragment`
- * match static/template registrations cleanly while forwarding the original URL downstream.
+ * match static/template registrations cleanly while forwarding the original URL downstream,
+ * and unmatched or pre-handler resource read errors still increment resource error telemetry.
  */
-export function attachResourceQueryHandler(server: McpServer): void {
+export function attachResourceQueryHandler(server: McpServer, runtime?: ServerRuntime): void {
     const requestHandlers = getServerRequestHandlers(server)
     if (requestHandlers === undefined) return
     const rawServer = server.server
@@ -121,10 +172,10 @@ export function attachResourceQueryHandler(server: McpServer): void {
         try {
             parsedUri = new URL(rawUri)
         } catch {
-            return originalHandler(request, extra)
+            return executeResourceReadWithTelemetry(originalHandler, request, extra, rawUri, runtime)
         }
         if (!rawUri.includes('?') && !rawUri.includes('#')) {
-            return originalHandler(request, extra)
+            return executeResourceReadWithTelemetry(originalHandler, request, extra, rawUri, runtime)
         }
         const strippedUri = getBaseUri(rawUri)
         const sanitizedRequest = {
@@ -135,7 +186,13 @@ export function attachResourceQueryHandler(server: McpServer): void {
             },
         }
         return pendingResourceReadUriStorage.run(parsedUri, () =>
-            originalHandler(sanitizedRequest, extra)
+            executeResourceReadWithTelemetry(
+                originalHandler,
+                sanitizedRequest,
+                extra,
+                rawUri,
+                runtime
+            )
         )
     })
 }

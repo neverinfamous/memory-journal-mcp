@@ -8,6 +8,7 @@ import { globalSubscriptionManager } from '../../subscription-manager.js'
 import { logAgentIssue } from '../../../utils/issue-logger.js'
 import { formatHandlerError, formatZodError } from '../../../utils/error-helpers.js'
 import { getSerializedPayloadJson } from '../../../observability/token-estimator.js'
+import { markResourceReadTelemetryRecorded } from '../../resource-query-registration.js'
 import { findCanonicalRegistryKey, getActiveSessionProject } from '../../../utils/workspace-resolver.js'
 import {
     activeProjectRegistry,
@@ -396,8 +397,6 @@ export function createResourceReadHandler(
                 runtime
             )
 
-            runtime.metrics.recordResourceRead(uri.href, false)
-
             const dataStr =
                 typeof result.data === 'string'
                     ? result.data
@@ -411,6 +410,10 @@ export function createResourceReadHandler(
                               : {}),
                       }
                     : undefined
+
+            runtime.metrics.recordResourceRead(uri.href, false)
+            markResourceReadTelemetryRecorded()
+
             return {
                 contents: [
                     {
@@ -425,6 +428,7 @@ export function createResourceReadHandler(
             }
         } catch (error) {
             runtime.metrics.recordResourceRead(uri.href, true)
+            markResourceReadTelemetryRecorded()
             mapResourceReadError(error)
         }
     }

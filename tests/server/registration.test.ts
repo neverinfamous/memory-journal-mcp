@@ -7,6 +7,8 @@ import { McpServer, ProtocolError, ProtocolErrorCode } from '@modelcontextprotoc
 import { ConfigurationError, PermissionError } from '../../src/types/errors.js'
 import { runWithAuthContext } from '../../src/auth/auth-context.js'
 import { ConfigManager } from '../../src/utils/config-manager.js'
+import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
+import { getResources } from '../../src/handlers/resources/index.js'
 import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/shared.js'
 import type { IDatabaseAdapter } from '../../src/database/core/interfaces.js'
 import type { ToolHandlerConfig, ToolRegistration } from '../../src/types/index.js'
@@ -282,6 +284,91 @@ describe('Registration Helpers', () => {
                 throw new Error('Expected ProtocolError')
             }
             expect(caught.code).toBe(ProtocolErrorCode.InvalidParams)
+        })
+
+        it('records resource error telemetry for unknown URIs without double-counting matched template errors', async () => {
+            const db = new DatabaseAdapter(':memory:')
+            await db.initialize()
+            try {
+                const runtime = new ServerRuntime()
+                const configManager = new ConfigManager({
+                    rawToolFilter: undefined,
+                    toolFilterConfig: null,
+                    briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+                })
+                runtime.configManager = configManager
+                const context = {
+                    db,
+                    teamDb: null,
+                    runtime,
+                    vectorManager: undefined,
+                    github: undefined,
+                    configManager,
+                    allowedIoRoots: [],
+                } as unknown as ServerContext
+                const options: ServerOptions = { transport: 'stdio', dbPath: ':memory:' }
+                const resourceDefs = getResources().map((r) => {
+                    const def = r as {
+                        uri: string
+                        name: string
+                        title?: string
+                        description?: string
+                        mimeType?: string
+                    }
+                    return {
+                        uri: def.uri,
+                        name: def.name,
+                        ...(def.title !== undefined ? { title: def.title } : {}),
+                        ...(def.description !== undefined ? { description: def.description } : {}),
+                        ...(def.mimeType !== undefined ? { mimeType: def.mimeType } : {}),
+                    }
+                })
+                const server = createServerInstance(
+                    context,
+                    options,
+                    [],
+                    resourceDefs,
+                    [],
+                    new Set<string>(),
+                    {} as ToolHandlerConfig
+                )
+                const handler = getRequestHandler(server, 'resources/read')
+                const extra = { sessionId: 'stdio', mcpReq: { requestState: () => undefined } }
+
+                await expect(
+                    handler(
+                        { method: 'resources/read', params: { uri: 'memory://nonexistent?foo=1' } },
+                        extra
+                    )
+                ).rejects.toThrow(/Resource not found/i)
+
+                await expect(
+                    handler(
+                        { method: 'resources/read', params: { uri: 'memory://help/nonexistentgroup' } },
+                        extra
+                    )
+                ).rejects.toThrow(/not found/i)
+
+                const recentResult = await handler(
+                    { method: 'resources/read', params: { uri: 'memory://recent' } },
+                    extra
+                )
+                expect(recentResult).toBeDefined()
+
+                const summary = runtime.metrics.getSummary()
+                expect(summary.totalResourceReads).toBe(3)
+                expect(summary.resourceBreakdown['memory://nonexistent']).toEqual(
+                    expect.objectContaining({ readCount: 1, errorCount: 1 })
+                )
+                expect(summary.resourceBreakdown['memory://help/nonexistentgroup']).toEqual(
+                    expect.objectContaining({ readCount: 1, errorCount: 1 })
+                )
+                expect(summary.resourceBreakdown['memory://recent']).toEqual(
+                    expect.objectContaining({ readCount: 1, errorCount: 0 })
+                )
+            } finally {
+                db.close()
+            }
         })
     })
 })
