@@ -50,6 +50,14 @@ export const ANALYTICS_METHODS: ReadonlySet<string> = new Set([
     'get_collaboration_matrix', 'getCollaborationMatrix', 'team_get_collaboration_matrix', 'teamGetCollaborationMatrix',
 ])
 
+export const STATISTICS_METHOD_NAMES: ReadonlySet<string> = new Set([
+    'get_statistics', 'getStatistics', 'team_get_statistics', 'teamGetStatistics',
+])
+
+export const CROSS_PROJECT_METHOD_NAMES: ReadonlySet<string> = new Set([
+    'get_cross_project_insights', 'getCrossProjectInsights',
+])
+
 export const LINK_METHODS: ReadonlySet<string> = new Set([
     'link_entries', 'linkEntries', 'team_link_entries', 'teamLinkEntries',
 ])

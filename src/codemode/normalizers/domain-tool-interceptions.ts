@@ -1,6 +1,7 @@
 import { healIncludeArchivedField } from '../../handlers/tools/schemas/hallucination-healer-fields.js'
 import { isRecord } from './shared-utils.js'
 import { applyGithubAndBackupInterceptions } from './github-and-backup-interceptions.js'
+import { applyAnalyticsInterceptions } from './analytics-interceptions.js'
 import {
     ANALYTICS_METHODS,
     CONFIG_METHODS,
@@ -36,9 +37,6 @@ function remapKeys(obj: Record<string, unknown>, fromKeys: string[], targetKey: 
 }
 
 const CONTEXT_PARAM_KEYS = ['maxTokens', 'max_tokens', 'temperature', 'model', 'top_p', 'topP'] as const
-const ANALYTICS_FORBIDDEN_KEYS = ['q', 'query', 'search', 'text', 'message', 'description', 'path', 'keep', 'mode'] as const
-const STATISTICS_METHOD_NAMES = new Set(['get_statistics', 'getStatistics', 'team_get_statistics', 'teamGetStatistics'])
-const CROSS_PROJECT_METHOD_NAMES = new Set(['get_cross_project_insights', 'getCrossProjectInsights'])
 
 function hasAnyKey(obj: Record<string, unknown>, keys: readonly string[]): boolean {
     return keys.some((k) => obj[k] !== undefined)
@@ -71,16 +69,6 @@ function applyConfigInterceptions(
     return { obj }
 }
 
-const STATISTICS_GROUP_BY_SYNONYMS: Readonly<Record<string, 'day' | 'week' | 'month'>> = {
-    daily: 'day',
-    weekly: 'week',
-    monthly: 'month',
-    // entriesByType is always included in get_statistics output; heal common dimension hallucination
-    type: 'week',
-    entry_type: 'week',
-    entrytype: 'week',
-}
-
 function normalizeStalenessRepoKey(obj: Record<string, unknown>): void {
     const rawRepo = obj['repo'] ?? obj['repo_name']
     if (typeof rawRepo !== 'string') return
@@ -97,48 +85,6 @@ function normalizeStalenessRepoKey(obj: Record<string, unknown>): void {
         Reflect.deleteProperty(obj, 'repo')
         Reflect.deleteProperty(obj, 'repo_name')
     }
-}
-
-function applyAnalyticsInterceptions(
-    methodName: string,
-    rawObj: Record<string, unknown>,
-    alreadyCloned = false
-): { obj: Record<string, unknown> } | { error: Record<string, unknown> } {
-    if (hasAnyKey(rawObj, ANALYTICS_FORBIDDEN_KEYS)) {
-        return validationErr(
-            `${methodName} does not support search queries, content parameters, or modes. It returns analytical data.`,
-            'Remove these parameters. Use search_entries or team_search if you want to find specific content.'
-        )
-    }
-
-    if (CROSS_PROJECT_METHOD_NAMES.has(methodName) && rawObj['limit'] !== undefined) {
-        return validationErr('get_cross_project_insights does not accept a limit parameter. It analyzes all projects.', 'Remove the limit parameter.')
-    }
-
-    if (STATISTICS_METHOD_NAMES.has(methodName)) {
-        let obj = rawObj
-        const timeVal = rawObj['time'] ?? rawObj['timeframe'] ?? rawObj['period']
-        if (timeVal !== undefined) {
-            obj = alreadyCloned ? rawObj : { ...rawObj }
-            if (obj['group_by'] === undefined && typeof timeVal === 'string') {
-                const lower = timeVal.toLowerCase()
-                obj['group_by'] = lower === 'day' || lower === 'week' || lower === 'month' ? lower : 'month'
-            }
-            delete obj['time']
-            delete obj['timeframe']
-            delete obj['period']
-        }
-        if (typeof obj['group_by'] === 'string') {
-            const mapped = STATISTICS_GROUP_BY_SYNONYMS[obj['group_by'].trim().toLowerCase()]
-            if (mapped !== undefined) {
-                if (obj === rawObj && !alreadyCloned) obj = { ...rawObj }
-                obj['group_by'] = mapped
-            }
-        }
-        return { obj }
-    }
-
-    return { obj: rawObj }
 }
 
 export function applyDomainToolInterceptions(

@@ -36,6 +36,28 @@ describe('CMS-04 REM Healing (2026-11-28)', () => {
             const invalidRes = applyArgInterceptions('get_statistics', [{ group_by: 'invalid' }])
             expect('args' in invalidRes && (invalidRes.args[0] as Record<string, unknown>)['group_by']).toBe('invalid')
         })
+
+        it('resolves timeframe/period synonyms accurately while preserving conflicts and non-string hints for strict validation', () => {
+            const tfDaily = applyArgInterceptions('get_statistics', [{ timeframe: 'daily' }])
+            expect('args' in tfDaily && tfDaily.args[0]).toEqual({ group_by: 'day' })
+
+            const periodAll = applyArgInterceptions('get_statistics', [{ period: 'all' }])
+            expect('args' in periodAll && periodAll.args[0]).toEqual({ group_by: 'month' })
+
+            const tfInvalid = applyArgInterceptions('get_statistics', [{ timeframe: 'invalid' }])
+            expect('args' in tfInvalid && tfInvalid.args[0]).toEqual({ group_by: 'invalid' })
+
+            const conflictGroupPeriod = applyArgInterceptions('get_statistics', [
+                { group_by: 'day', period: 'month' },
+            ])
+            expect('args' in conflictGroupPeriod && conflictGroupPeriod.args[0]).toEqual({
+                group_by: 'day',
+                period: 'month',
+            })
+
+            const nonStringTf = applyArgInterceptions('get_statistics', [{ timeframe: 123 }])
+            expect('args' in nonStringTf && nonStringTf.args[0]).toEqual({ timeframe: 123 })
+        })
     })
 
     describe('2. check_entry_staleness repo healing and bounded limit support', () => {

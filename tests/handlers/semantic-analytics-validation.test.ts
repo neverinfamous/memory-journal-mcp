@@ -192,6 +192,12 @@ describe('semantic, vector admin, and analytics strict validation coverage', () 
             ['get_statistics', { project_number: 'abc' }],
             ['get_statistics', { start_date: '2026-02-30' }],
             ['get_statistics', { start_date: '2026-12-31', end_date: '2026-01-01' }],
+            ['get_statistics', { group_by: 'invalid' }],
+            ['get_statistics', { group_by: 'day', period: 'month' }],
+            ['get_statistics', { timeframe: 123 }],
+            ['get_statistics', { timeframe: '' }],
+            ['get_statistics', { timeframe: 'invalid' }],
+            ['get_statistics', { timeframe: 'day', period: 'week' }],
             ['get_statistics', { unknown_key_xyz: 123 }],
             ['get_cross_project_insights', { workspace_id: '' }],
             ['get_cross_project_insights', { workspace_id: '   ' }],
@@ -227,6 +233,53 @@ describe('semantic, vector admin, and analytics strict validation coverage', () 
         )
         expect(statsWildcard['success']).toBe(true)
         expect(statsWildcard['totalEntries']).toBe(1)
+
+        const statsTimeframeDaily = readPayload(
+            await callTool(
+                'get_statistics',
+                { workspace_id: 'memory-journal-mcp', timeframe: 'daily' },
+                db,
+                undefined,
+                undefined,
+                config
+            )
+        )
+        expect(statsTimeframeDaily['success']).toBe(true)
+        expect(statsTimeframeDaily['groupBy']).toBe('day')
+
+        const statsBreakdown = readPayload(
+            await callTool(
+                'get_statistics',
+                { project_breakdown: true },
+                db,
+                undefined,
+                undefined,
+                config
+            )
+        )
+        expect(statsBreakdown['success']).toBe(true)
+        const breakdownRows = Array.isArray(statsBreakdown['projectBreakdown'])
+            ? statsBreakdown['projectBreakdown']
+            : []
+        expect(breakdownRows).toHaveLength(1)
+        expect(readPayload(breakdownRows[0])['projectName']).toBe('memory-journal-mcp')
+
+        const statsOutputSchema = getAnalyticsTools({ db, config }).find(
+            (t) => t.name === 'get_statistics'
+        )?.outputSchema
+        expect(
+            statsOutputSchema?.safeParse({
+                success: true,
+                projectBreakdown: [
+                    {
+                        project_number: 5,
+                        name: 'memory-journal-mcp',
+                        projectName: 'memory-journal-mcp',
+                        entry_count: 1,
+                    },
+                ],
+            }).success
+        ).toBe(true)
     })
 
     it('returns structured VALIDATION_ERROR without -32602 over InMemoryTransport MCP wire', async () => {
@@ -271,6 +324,10 @@ describe('semantic, vector admin, and analytics strict validation coverage', () 
                 ['add_to_vector_index', { entry_id: 1, workspace_id: 'memory-journal-mcp', project_number: 999 }],
                 ['rebuild_vector_index', { workspace_id: '   ' }],
                 ['get_statistics', { workspace_id: '   ' }],
+                ['get_statistics', { start_date: 123 }],
+                ['get_statistics', { group_by: 'day', period: 'month' }],
+                ['get_statistics', { timeframe: 123 }],
+                ['get_statistics', { timeframe: 'invalid' }],
                 ['get_statistics', { unknown_key_xyz: 123 }],
                 ['get_cross_project_insights', { workspace_id: '   ' }],
                 ['get_cross_project_insights', { min_entries: 0 }],

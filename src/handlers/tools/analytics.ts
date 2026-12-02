@@ -153,6 +153,7 @@ const StatisticsOutputSchema = z
                 z.object({
                     project_number: z.number(),
                     projectName: z.string().optional(),
+                    name: z.string().optional(),
                     entry_count: z.number(),
                 })
             )
