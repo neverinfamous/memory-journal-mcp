@@ -13,16 +13,46 @@ test.describe.configure({ mode: 'serial' })
 
 test.describe('Payload Contracts: Search', () => {
     let client: Client
+    let primaryEntryId = 0
+    let neighborEntryId = 0
+    const seededSessionId = 'e2e-search-upgrade-session'
 
     test.beforeAll(async () => {
         client = await createClient()
-        // Seed an entry for search tests
-        await callToolAndParse(client, 'create_entry', { workspace_id: 'default', 
+        // Seed entries for search, trigram, structural filter, compact, neighbor, and Code Mode tests
+        const first = await callToolAndParse(client, 'create_entry', {
+            workspace_id: 'default',
             project_number: 1,
-            content: 'Searchable payload contract test entry about performance',
-            entry_type: 'test_entry',
+            session_id: seededSessionId,
+            content:
+                'Searchable payload contract test entry about performance and trigram-only token zxqwerty99 with extra detail to exercise safe truncation and compact mode.',
+            entry_type: 'project_decision',
             tags: ['search-test'],
+            trust_score: 0.9,
+            validation_status: 'passed',
+            anchors: [{ anchor_path: 'src/search/engine.ts', anchor_type: 'file' }],
         })
+        expectSuccess(first)
+        const firstEntry = first['entry'] as { id?: number } | undefined
+        primaryEntryId = firstEntry?.id ?? 0
+
+        const second = await callToolAndParse(client, 'create_entry', {
+            workspace_id: 'default',
+            project_number: 1,
+            session_id: 'e2e-search-neighbor-session',
+            content: 'Linked neighbor entry documenting fallback cascade verification.',
+            entry_type: 'technical_note',
+            tags: ['search-test'],
+            trust_score: 0.4,
+            validation_status: 'none',
+            relationships:
+                primaryEntryId > 0
+                    ? [{ targetId: primaryEntryId, relationType: 'references' }]
+                    : undefined,
+        })
+        expectSuccess(second)
+        const secondEntry = second['entry'] as { id?: number } | undefined
+        neighborEntryId = secondEntry?.id ?? 0
     })
 
     test.afterAll(async () => {
@@ -93,10 +123,122 @@ test.describe('Payload Contracts: Search', () => {
         expect(typeof payload).toBe('object')
     })
 
-    test('get_vector_index_stats returns stats', async () => {
+    test('get_vector_index_stats returns stats including formatVersionStale', async () => {
         const payload = await callToolAndParse(client, 'get_vector_index_stats', {})
         expectSuccess(payload)
         expect(payload.available).toBeDefined()
+        expect(typeof payload['formatVersionStale']).toBe('boolean')
+    })
+
+    test('search_entries cascades to trigram for >=3-char substring with highlights', async () => {
+        const payload = await callToolAndParse(client, 'search_entries', {
+            workspace_id: 'default',
+            project_number: 1,
+            query: 'werty99',
+            mode: 'fts',
+            include_highlights: true,
+        })
+        expectSuccess(payload)
+        expect(payload['matchStrategy']).toBe('trigram')
+        expect(payload['degraded']).toBe(false)
+        expect(Number(payload.count)).toBeGreaterThanOrEqual(1)
+        expect(Array.isArray(payload.highlights)).toBe(true)
+        expect((payload.highlights as unknown[]).length).toBeGreaterThanOrEqual(1)
+    })
+
+    test('search_entries cascades to fts_relaxed unless exact_match is true', async () => {
+        const relaxed = await callToolAndParse(client, 'search_entries', {
+            workspace_id: 'default',
+            project_number: 1,
+            query: 'performance nonexistenttokenzzz',
+            mode: 'fts',
+        })
+        expectSuccess(relaxed)
+        expect(relaxed['matchStrategy']).toBe('fts_relaxed')
+        expect(Number(relaxed.count)).toBeGreaterThanOrEqual(1)
+
+        const exact = await callToolAndParse(client, 'search_entries', {
+            workspace_id: 'default',
+            project_number: 1,
+            query: 'performance nonexistenttokenzzz',
+            mode: 'fts',
+            exact_match: true,
+        })
+        expectSuccess(exact)
+        expect(exact.count).toBe(0)
+    })
+
+    test('search_entries enforces structural filters (anchor_path, trust, validation, session_id)', async () => {
+        const payload = await callToolAndParse(client, 'search_entries', {
+            workspace_id: 'default',
+            project_number: 1,
+            anchor_path: 'src/search/',
+            exclude_invalidated_anchors: true,
+            min_trust_score: 0.8,
+            validation_status: 'passed',
+            session_id: seededSessionId,
+        })
+        expectSuccess(payload)
+        const entries = payload.entries as Array<{ id: number }>
+        expect(entries.some((e) => e.id === primaryEntryId)).toBe(true)
+        expect(entries.some((e) => e.id === neighborEntryId)).toBe(false)
+    })
+
+    test('search_entries supports compact, max_content_chars, and include_neighbors', async () => {
+        const payload = await callToolAndParse(client, 'search_entries', {
+            workspace_id: 'default',
+            project_number: 1,
+            query: 'zxqwerty99',
+            mode: 'fts',
+            compact: true,
+            max_content_chars: 60,
+            include_neighbors: true,
+        })
+        expectSuccess(payload)
+        const entries = payload.entries as Array<Record<string, unknown>>
+        const hit = entries.find((e) => e['id'] === primaryEntryId)
+        expect(hit).toBeDefined()
+        expect(hit?.['truncated']).toBe(true)
+        expect(typeof hit?.['contentLength']).toBe('number')
+        expect(typeof hit?.['content']).toBe('string')
+        expect((hit?.['content'] as string).length).toBeLessThanOrEqual(63)
+        expect(Array.isArray(hit?.['neighbors'])).toBe(true)
+        expect((hit?.['neighbors'] as unknown[]).length).toBeGreaterThanOrEqual(1)
+    })
+
+    test('search_entries hybrid mode emits universal highlights', async () => {
+        const payload = await callToolAndParse(client, 'search_entries', {
+            workspace_id: 'default',
+            project_number: 1,
+            query: 'performance',
+            mode: 'hybrid',
+            include_highlights: true,
+        })
+        expectSuccess(payload)
+        expect(Array.isArray(payload.highlights)).toBe(true)
+        expect((payload.highlights as unknown[]).length).toBeGreaterThanOrEqual(1)
+    })
+
+    test('mj_execute_code top-level session_id does not auto-filter searchEntries', async () => {
+        const payload = await callToolAndParse(client, 'mj_execute_code', {
+            workspace_id: 'default',
+            project_number: 1,
+            session_id: 'ephemeral-unrelated-session-id',
+            readonly: true,
+            code: `
+                const res = await mj.search.searchEntries({
+                    workspace_id: 'default',
+                    project_number: 1,
+                    query: 'zxqwerty99',
+                    mode: 'fts',
+                });
+                return { count: res.count, ids: res.entries.map((e) => e.id) };
+            `,
+        })
+        expectSuccess(payload)
+        const result = payload['result'] as { count?: number; ids?: number[] } | undefined
+        expect(result?.count).toBeGreaterThanOrEqual(1)
+        expect(result?.ids).toContain(primaryEntryId)
     })
 
     test('list_deleted_entries returns { entries, count }', async () => {

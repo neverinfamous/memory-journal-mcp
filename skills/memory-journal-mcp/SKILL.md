@@ -1,7 +1,7 @@
 ---
 name: memory-journal-mcp
 metadata:
-  version: "2.1.1"
+  version: "2.2.0"
   tags: "agent-skill"
 description: >-
   Guidelines and Code Mode contracts for Memory Journal MCP (memory-journal-mcp): multi-repo briefing/agent-context, graph-first hybrid recall, 7-dimension entries, relationships, and structured session summaries. Use when calling mj_execute_code, memory:// resources, or commit/entry CLI workflows. Do NOT use for generic SQLite queries or plain git workflows without memory-journal.
@@ -24,10 +24,10 @@ Static operational anchor for `memory-journal-mcp` Code Mode (`mj_execute_code`)
 - **Top-Level Call Contract:**
   `mj_execute_code({ code, workspace_id, project_number, repo, session_id, context, readonly, dry_run, auto_version, max_result_size, timeout })`
   - **[ALWAYS]** pass explicit **`workspace_id`** (exact repo name) AND **`project_number`** (plus **`repo`** for `mj.git.*` / `mj.github.*` calls) **both** at the top level of `mj_execute_code` **and** on inner `mj.*` mutations — **NEVER** rely on `workspace_id` auto-resolution.
-  - **Session & Versioning:** Pass `session_id` (active conversation UUID) to tag sandbox entries and telemetry (excluded from automatic inner injection on `checkEntryStaleness`, `updateEntry`, and `teamUpdateEntry` unless passed explicitly). `auto_version` defaults to `true`, injecting `expected_version` for optimistic concurrency on entry updates/deletes (personal and team); pass `auto_version: false` only when supplying `expected_version` yourself.
+  - **Session & Versioning:** Pass `session_id` (active conversation UUID) to tag sandbox entries and telemetry (excluded from automatic inner injection on `checkEntryStaleness`, `updateEntry`, `teamUpdateEntry`, `searchEntries`, `teamSearch`, and `crossTeamSearch` unless passed explicitly). `auto_version` defaults to `true`, injecting `expected_version` for optimistic concurrency on entry updates/deletes (personal and team); pass `auto_version: false` only when supplying `expected_version` yourself.
   - **Safe Markdown & Nested Payload Passing (`context`):** Pass multi-line Markdown bodies via `context: { content: "..." }` (reference as `context.content` or `ctx.content` inside `code`) to avoid template-literal and backtick escaping errors; `context` accepts an object, array, or auto-parsed JSON string (prefer `JSON.stringify(...)` for nested arrays of objects to avoid MCP client null coercion).
   - **Execution Guards & Introspection:** Pass `readonly: true` for read-only audits, `dry_run: true` to preview mutations, `max_result_size` to bound large outputs, and `await mj.<group>.<method>.schema()` to inspect unfamiliar parameter schemas at runtime.
-- **Unbiased Pre-Planning Hybrid & Graph Recall:** Omit `sort_by: 'importance'` (or use `sort_by: 'blended'`) and exclude commit noise (both `commit-narrative` and legacy `session-commits` rows) so architectural decisions rank by relevance before expanding the graph. Pass `source: top.source` (or rely on Code Mode silent team fallback auto-routing with `_healed.routedTo`):
+- **Unbiased Pre-Planning Hybrid & Graph Recall:** Omit `sort_by: 'importance'` (or use `sort_by: 'blended'`) and exclude commit noise (both `commit-narrative` and legacy `session-commits` rows) so architectural decisions rank by relevance before expanding the graph. `mode: 'auto'` routes both questions and 3+ word queries to `hybrid (auto)`; `mode: 'fts'` cascades `fts` → `trigram` (≥ 3-char substrings, `degraded: false`) → `fts_relaxed` (unless `exact_match: true`) → `like` (`degraded: true`) and reports `matchStrategy`. Use structural filters (`anchor_path`, `exclude_invalidated_anchors`, `min_trust_score`, `validation_status`, `session_id`), `compact` / `max_content_chars`, `include_neighbors` (tenant-isolated 1-hop summaries), and universal `include_highlights` across all modes; embeddings are chunk-pooled with anchor paths (`getVectorIndexStats().formatVersionStale` flags pre-v2 indexes). Pass `source: top.source` (or rely on Code Mode silent team fallback auto-routing with `_healed.routedTo`):
   ```javascript
   // FTS: tokens containing . / : @ auto-quote as phrases; bare hyphenated tokens split into separate AND terms,
   // so wrap them in double quotes for an exact phrase match (e.g., '"memory-journal-mcp"')

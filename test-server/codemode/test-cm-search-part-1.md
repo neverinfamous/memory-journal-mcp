@@ -48,12 +48,16 @@ Test search, semantic search, date range, analytics, and vector index operations
 | Prefix          | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "auth*" });`                                   | ≥ 2 results (S1, S8)            |
 | FTS5 NOT        | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "deploy NOT staging", mode: "fts" });`         | Returns S3 but NOT S5           |
 | FTS5 OR         | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "deploy OR release", mode: "fts" });`          | ≥ 2 results (S3, S4, S5)        |
+| Trigram substring | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "back", mode: "fts" });` | `matchStrategy: "trigram"`, `degraded: false` (S5/S8) |
+| Relaxed multi-term | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "architecture nonmatchingxyz", mode: "fts" });` | `matchStrategy: "fts_relaxed"` (≥ 1 result); `exact_match: true` returns 0 |
 | LIKE fallback   | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "test's", mode: "fts" });`                     | ≥ 1 result (S6)                 |
 | Special chars   | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "100%", mode: "fts" });`                       | ≥ 1 result (S6)                 |
 | Fuzzy fallback  | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "architeqture", mode: "fts", fuzzy_match: true });` | ≥ 1 result (S1/S11)             |
 | Fuzzy off       | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "architeqture", mode: "fts", fuzzy_match: false });`| 0 results                       |
+| Question auto   | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "how did we fix performance" });`              | `searchMode: "hybrid (auto)"` (RRF bridging FTS+Vector) |
 | Hybrid auto     | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "performance architecture fix" });`              | Heuristic RRF triggering S7     |
 | Forced semantic | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "improving performance", mode: "semantic" });` | Vector similarity bypassing FTS |
+| Session non-inject | Call `mj_execute_code` with top-level `session_id: "ephemeral-cm-session"` running `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "architecture" });` | Returns historical S1/S11 (`search_entries` is NOT auto-filtered by top-level `session_id`) |
 
 ### 21.2 Search Filters
 

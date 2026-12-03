@@ -35,6 +35,9 @@
 | Filter by tags        | `search_entries(workspace_id: "test-ws", tags: ["testing"])`                                                              | Only entries with "testing" tag returned (S6, S9)                                                                                                                                             |
 | Filter by entry_type  | `search_entries(workspace_id: "test-ws", entry_type: "planning")`                                                         | Only entries with entry_type "planning" returned (S6, S13)                                                                                                                                    |
 | Filter by date        | `search_entries(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31")`                               | Results constrained to the specified date range                                                                                                                                               |
+| Filter by anchor_path | `search_entries(workspace_id: "test-ws", anchor_path: "src/auth/", exclude_invalidated_anchors: true)`                    | Returns only entries with non-invalidated anchors under `src/auth/` (case-insensitive, backslash-normalized prefix match)                                                                     |
+| Filter by trust/valid | `search_entries(workspace_id: "test-ws", min_trust_score: 0.7, validation_status: "passed")`                              | Returns only entries with `trustScore >= 0.7` and `validationStatus === "passed"`                                                                                                             |
+| Filter by session_id  | `search_entries(workspace_id: "test-ws", session_id: "<known-session-id>")`                                               | Returns only entries created with that explicit `session_id`                                                                                                                                  |
 | Date range + type     | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", entry_type: "planning")` | Only "planning" entries in date range                                                                                                                                                         |
 | Date range + tags     | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", tags: ["testing"])`      | Only entries with "testing" tag in date range (S6, S9)                                                                                                                                        |
 | Date range + personal | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", is_personal: true)`      | Only personal entries in date range                                                                                                                                                         |
@@ -64,11 +67,11 @@
 
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
-- `search_entries` with `mode: 'auto'` routes questions to `semantic (auto)` and 3+ word multi-term queries to `hybrid (auto)` via Reciprocal Rank Fusion
+- `search_entries` with `mode: 'auto'` routes both questions and 3+ word multi-term queries to `hybrid (auto)` via Reciprocal Rank Fusion
 - `search_entries` `mode: 'fts'` phrase, prefix, and boolean operators work correctly
-- `search_entries` gracefully falls back to LIKE for FTS5-unsafe queries (single quotes, `%`)
+- `search_entries` cascades cleanly through `fts` → `trigram` → `fts_relaxed` → `like` and surfaces `matchStrategy`
 - `search_entries` gracefully falls back to fuzzy Levenshtein matching when `fuzzy_match` is true and FTS yields zero results
-- `search_entries` filters work: `issue_number`, `pr_status`, `workflow_run_id`, `workspace_id`, `is_personal`, `tags`, `entry_type`, `start_date`, `end_date`
+- `search_entries` filters work: `issue_number`, `pr_status`, `workflow_run_id`, `workspace_id`, `is_personal`, `tags`, `entry_type`, `start_date`, `end_date`, `anchor_path`, `exclude_invalidated_anchors`, `min_trust_score`, `validation_status`, `session_id`
 - `search_by_date_range` filters work: `entry_type`, `tags`, `is_personal`, `workspace_id`
 - `search_by_date_range` rejects non-YYYY-MM-DD date strings with structured errors
 - `search_entries` rejects queries exceeding 250 characters with structured Zod errors

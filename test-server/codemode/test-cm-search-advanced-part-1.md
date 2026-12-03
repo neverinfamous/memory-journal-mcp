@@ -60,19 +60,21 @@ return {
   vectorItemCount: stats.itemCount,
   hasModelName: typeof stats.modelName === 'string',
   hasDimensions: typeof stats.dimensions === 'number',
+  hasFormatVersionStale: typeof stats.formatVersionStale === 'boolean',
 }
 ```
 
-| Check                  | Expected                                |
-| ---------------------- | --------------------------------------- |
-| `basicCount`           | ≥ 1                                     |
-| `byIdCount`            | ≥ 1                                     |
-| `strictFewer`          | `true`                                  |
-| `noHintHasQualityHint` | `true` (quality gate hint always shown) |
-| `vectorAvailable`      | `true`                                  |
-| `vectorItemCount`      | Number > 0                              |
-| `hasModelName`         | `true`                                  |
-| `hasDimensions`        | `true`                                  |
+| Check                   | Expected                                |
+| ----------------------- | --------------------------------------- |
+| `basicCount`            | ≥ 1                                     |
+| `byIdCount`             | ≥ 1                                     |
+| `strictFewer`           | `true`                                  |
+| `noHintHasQualityHint`  | `true` (quality gate hint always shown) |
+| `vectorAvailable`       | `true`                                  |
+| `vectorItemCount`       | Number > 0                              |
+| `hasModelName`          | `true`                                  |
+| `hasDimensions`         | `true`                                  |
+| `hasFormatVersionStale` | `true`                                  |
 
 ### 21.7 Analytics
 
