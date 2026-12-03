@@ -36,7 +36,7 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
 
       - name: Install pnpm
-        run: npm install -g pnpm@12.23.0
+        run: npm install -g pnpm@12.25.1
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile || (echo "Retrying in 5s..." && sleep 5 && pnpm install --frozen-lockfile) || (echo "Retrying in 10s..." && sleep 10 && pnpm install --frozen-lockfile)

@@ -2,7 +2,7 @@
 # Multi-stage build for optimized production image
 #
 # Security Notes:
-# - Last Docker Scout scan: 2026-11-29 on node:26.13.1-alpine3.23
+# - Last Docker Scout scan: 2026-12-03 on node:26.13.1-alpine3.23
 #   (`--only-fixed --only-severity critical,high`): 0 critical / 0 high.
 #   Previously recorded Alpine OS findings had no fixed package (accepted until fixed;
 #   re-check with `docker scout cves` on each base image or Alpine package update):
@@ -13,7 +13,7 @@
 # - Runtime vs bundled: the production stage contains only the app (dist/), production node_modules
 #   (`pnpm install --prod`), git/curl/ca-certificates and the Alpine libs upgraded below.
 #   npm and npx are removed from the runtime image; pnpm exists only in the
-#   builder stage (pinned to pnpm@12.23.0 to match pnpm-lock.yaml / pnpm-workspace.yaml).
+#   builder stage (pinned to pnpm@12.25.1 to match pnpm-lock.yaml / pnpm-workspace.yaml).
 # - Dependency pins live in pnpm-workspace.yaml `overrides` (mirrored in package.json) and .pnpmfile.cjs;
 #   .pnpmfile.cjs MUST be copied into every install stage or `--frozen-lockfile` fails the pnpmfile checksum.
 # - Production `pnpm install --prod` has no npm advisory findings. The dev tree still has
@@ -24,13 +24,13 @@ FROM node:26.13.1-alpine3.23 AS builder
 WORKDIR /app
 
 # Install build dependencies and upgrade packages for security
-# Use Alpine edge for latest security patches (curl CVE-2025-14524, zlib CVE-2026-27171, libcrypto3 CVE-2026-45447, expat 2.10.0-r0 for CVE-2026-115506/118370/117610/113351)
-RUN apk add --no-cache python3 make g++ gettext 'git>=2.52.1-r0' sqlite-dev && \
-    apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main 'expat>=2.10.0-r0' 'libexpat>=2.10.0-r0' curl zlib libcrypto3 libssl3 nghttp2-libs && \
+# Use Alpine edge for latest security patches (curl CVE-2025-14524, zlib CVE-2026-27171, libcrypto3/libssl3 >=3.5.10-r0, busybox >=1.37.0-r31, expat 2.10.0-r0)
+RUN apk add --no-cache python3 make g++ gettext 'git>=2.52.1-r0' 'busybox>=1.37.0-r31' sqlite-dev && \
+    apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main 'expat>=2.10.0-r0' 'libexpat>=2.10.0-r0' curl zlib 'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' nghttp2-libs && \
     apk upgrade --no-cache
 
 # Install pnpm to ensure reproducible builds across the ecosystem
-RUN npm install -g pnpm@12.23.0 && npm cache clean --force
+RUN npm install -g pnpm@12.25.1 && npm cache clean --force
 
 # Copy package files first for better layer caching
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc .pnpmfile.cjs ./
@@ -93,9 +93,9 @@ WORKDIR /app
 # Use Alpine edge for curl with CVE fixes (and nghttp2-libs for CVE-2026-27135)
 # Explicit expat/libexpat >=2.10.0-r0 upgrade for CVE-2026-24515, CVE-2026-25210, CVE-2026-115506, CVE-2026-118370, CVE-2026-117610, CVE-2026-113351
 # Explicit zlib upgrade for CVE-2026-27171 (MEDIUM)
-# Explicit libcrypto3/libssl3 upgrade for CVE-2026-45447 (HIGH)
-RUN apk add --no-cache 'git>=2.52.1-r0' ca-certificates && \
-    apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main 'expat>=2.10.0-r0' 'libexpat>=2.10.0-r0' curl zlib libcrypto3 libssl3 nghttp2-libs && \
+# Explicit libcrypto3/libssl3 >=3.5.10-r0 upgrade for CVE-2026-107493/84786/124709/121482/107494 and busybox >=1.37.0-r31 for CVE-2026-140044
+RUN apk add --no-cache 'git>=2.52.1-r0' 'busybox>=1.37.0-r31' ca-certificates && \
+    apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main 'expat>=2.10.0-r0' 'libexpat>=2.10.0-r0' curl zlib 'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' nghttp2-libs && \
     apk upgrade --no-cache && \
     rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
