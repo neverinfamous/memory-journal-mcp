@@ -29,15 +29,30 @@ const GIT_SUBCMD_VALUE_FLAGS = new Set([
   '--local-user', '--upload-pack', '--receive-pack', '--exec',
 ]);
 
-const GIT_TOP_LONG_VALUE_FLAGS: readonly string[] = [...GIT_VALUE_FLAGS].filter((f) => f.startsWith('--'));
-const GIT_SUBCMD_LONG_VALUE_FLAGS: readonly string[] = [...GIT_SUBCMD_VALUE_FLAGS].filter((f) => f.startsWith('--'));
+function buildLongFlagPrefixBuckets(flags: Iterable<string>): ReadonlyMap<string, readonly string[]> {
+  const buckets = new Map<string, string[]>();
+  for (const flag of flags) {
+    if (!flag.startsWith('--') || flag.length < 3) continue;
+    const prefix = flag.slice(0, 3);
+    const list = buckets.get(prefix);
+    if (list !== undefined) list.push(flag);
+    else buckets.set(prefix, [flag]);
+  }
+  return buckets;
+}
 
-function isLongValueFlagPrefix(arg: string, longFlags: readonly string[]): boolean {
+const GIT_TOP_LONG_VALUE_FLAG_BUCKETS = buildLongFlagPrefixBuckets(GIT_VALUE_FLAGS);
+const GIT_SUBCMD_LONG_VALUE_FLAG_BUCKETS = buildLongFlagPrefixBuckets(GIT_SUBCMD_VALUE_FLAGS);
+
+function isLongValueFlagPrefix(arg: string, buckets: ReadonlyMap<string, readonly string[]>): boolean {
   if (!arg.startsWith('--') || arg.includes('=') || arg.length < 3) return false;
-  return longFlags.some((flag) => {
-    if (flag === '--inter-hunk-context' && !arg.startsWith('--inter-')) return false;
-    return flag.startsWith(arg);
-  });
+  const bucket = buckets.get(arg.slice(0, 3));
+  if (bucket === undefined) return false;
+  for (const flag of bucket) {
+    if (flag === '--inter-hunk-context' && !arg.startsWith('--inter-')) continue;
+    if (flag.startsWith(arg)) return true;
+  }
+  return false;
 }
 
 const SUBCMD_SHORT_VALUE_CLUSTER_RE = /^-[a-zA-Z]*[FCcUjX]$/;
@@ -172,6 +187,14 @@ const SUBCMD_SHORT_ALPHA_RE = /^-[a-zA-Z]+$/;
 
 function shouldSkipSubcmdHelp(cmd: string | undefined, subcmdIdx: number, args: readonly string[]): boolean {
   if (cmd === undefined || subcmdIdx === -1) return false;
+  const allowShortH = cmd !== 'grep' && cmd !== 'show-ref' && cmd !== 'ls-remote';
+  let hasHelpCandidate = false;
+  for (let j = subcmdIdx + 1; j < args.length; j++) {
+    const a = args[j];
+    if (a === undefined || a === '--') break;
+    if (a === '--help' || (allowShortH && a === '-h')) { hasHelpCandidate = true; break; }
+  }
+  if (!hasHelpCandidate) return false;
   let sawHelp = false;
   let hasDangerousExec = false;
   const isClone = cmd === 'clone';
@@ -184,10 +207,10 @@ function shouldSkipSubcmdHelp(cmd: string | undefined, subcmdIdx: number, args: 
       if (cloneCfg.handled) { j = cloneCfg.nextIdx; continue; }
     }
     if (isDangerousTransportOrExecArg(a, cmd)) hasDangerousExec = true;
-    if (a === '--help' || (a === '-h' && cmd !== 'grep' && cmd !== 'show-ref' && cmd !== 'ls-remote')) sawHelp = true;
+    if (a === '--help' || (allowShortH && a === '-h')) sawHelp = true;
     const isScopedShortVal = !a.startsWith('--') && SUBCMD_SHORT_ALPHA_RE.test(a) && isScopedSubcmdShortValueChar(cmd, a[a.length - 1] ?? '');
     const isCommitSquash = cmd === 'commit' && a.startsWith('--squ') && !a.includes('=') && '--squash'.startsWith(a);
-    if (isScopedShortVal || isCommitSquash || GIT_SUBCMD_VALUE_FLAGS.has(a) || (!a.startsWith('--') && SUBCMD_SHORT_VALUE_CLUSTER_RE.test(a)) || isLongValueFlagPrefix(a, GIT_SUBCMD_LONG_VALUE_FLAGS)) {
+    if (isScopedShortVal || isCommitSquash || GIT_SUBCMD_VALUE_FLAGS.has(a) || (!a.startsWith('--') && SUBCMD_SHORT_VALUE_CLUSTER_RE.test(a)) || isLongValueFlagPrefix(a, GIT_SUBCMD_LONG_VALUE_FLAG_BUCKETS)) {
       j += 1;
     }
   }
@@ -225,7 +248,7 @@ function scanGitPrefixAndHelp(args: readonly string[]): GitPrefixScan {
     }
     if (a.startsWith('-c') && a.length > 2) { assertValidGitConfigVal(a.slice(2)); i += 1; continue; }
     if (a.startsWith('--config-env=')) { assertValidGitConfigVal(a.slice('--config-env='.length)); i += 1; continue; }
-    if (rawTok === '-C' || a === '-C' || GIT_VALUE_FLAGS.has(a) || GIT_VALUE_FLAGS.has(rawTok) || isLongValueFlagPrefix(a, GIT_TOP_LONG_VALUE_FLAGS)) {
+    if (rawTok === '-C' || a === '-C' || GIT_VALUE_FLAGS.has(a) || GIT_VALUE_FLAGS.has(rawTok) || isLongValueFlagPrefix(a, GIT_TOP_LONG_VALUE_FLAG_BUCKETS)) {
       i += 2;
       continue;
     }
@@ -336,7 +359,11 @@ export function gitInterceptor(ctx: ExecutionContext): void {
     && baseCwdCandidate !== undefined
     && (baseCwdCandidate.startsWith('/') || baseCwdCandidate.startsWith('~'));
   const rawCwd = baseCwdCandidate !== undefined
-    ? (isPosixWslCwd ? baseCwdCandidate : path.resolve(baseCwdCandidate))
+    ? (isPosixWslCwd
+      ? baseCwdCandidate
+      : path.resolve(process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/.test(baseCwdCandidate)
+        ? convertToWindowsPath(baseCwdCandidate)
+        : baseCwdCandidate))
     : process.cwd();
   const { targetCwd, explicitCwd } = prefix.hasCFlag
     ? applyGitCFlags(args, rawCwd, payload.target === 'wsl2')

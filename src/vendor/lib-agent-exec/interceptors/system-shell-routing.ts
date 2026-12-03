@@ -2,9 +2,11 @@
 import path from 'node:path';
 import type { ExecPayload } from '../schema.js';
 import { convertToWindowsPath } from '../command-utils.js';
-import { isJavaScriptOrTypeScriptCode, isPowerShellCode, isPythonCode, isShellCommandScript } from '../eval-healer.js';
+import { classifyEvalCodeCached, getCachedEvalClassificationSpans, isJavaScriptOrTypeScriptCode, isPowerShellCode, isPythonCode } from '../eval-healer.js';
 import { hasUnsafeWin32PathSyntax, readSmallNoFollowFile } from '../path-safety.js';
 import { buildNonCodeSpans, isIndexInSpans } from '../quote-spans.js';
+import { type ShellProgramIR, parseShellProgram } from '../shell-ir/shell-parser.js';
+import { stripPosixLineContinuations, stripPwshLineContinuations } from '../shell-ir/shell-subst.js';
 
 const NETWORK_ALIAS_SET: ReadonlySet<string> = new Set(['curl', 'wget', 'invoke-webrequest', 'iwr']);
 const SHELL_INTERPRETER_SET: ReadonlySet<string> = new Set([
@@ -34,8 +36,14 @@ function routeNetworkCommandString(payload: ExecPayload): void {
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Network request command '${firstToken}' detected in command string. Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`);
 }
 
-function stripLeadingComments(content: string): { commentFree: string; spans: ReturnType<typeof buildNonCodeSpans> } {
-  const spans = buildNonCodeSpans(content, { includeHashComments: true, includeSlashComments: false, includeRegexLiterals: false });
+type PayloadSpans = NonNullable<Parameters<typeof isJavaScriptOrTypeScriptCode>[1]>;
+const PS_SHELL_SPAN_DELIM_RE = /['"`#/]/;
+
+function stripLeadingComments(
+  content: string,
+  precomputedSpans?: PayloadSpans,
+): { commentFree: string; spans: PayloadSpans } {
+  const spans = precomputedSpans ?? buildNonCodeSpans(content, { includeHashComments: true, includeSlashComments: false, includeRegexLiterals: false });
   let hashChunks: string[] | null = null;
   let cursor = 0;
   for (const span of spans) {
@@ -64,8 +72,11 @@ const SLASH_COMMENT_LINE_RE = /^\s*\/\//;
 const SHELL_VAR_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const SHELL_SUBCMD_VAR_RE = /^[A-Za-z_][A-Za-z0-9_]*=["']?(?:\$\(|`)([^\s`()]+)/;
 
-function extractShellCommandHeads(scriptContent: string): Array<{ head: string; segment: string }> {
-  const { commentFree, spans } = stripLeadingComments(scriptContent);
+function extractShellCommandHeads(
+  scriptContent: string,
+  precomputedSpans?: PayloadSpans,
+): Array<{ head: string; segment: string }> {
+  const { commentFree, spans } = stripLeadingComments(scriptContent, precomputedSpans);
   const segments: string[] = [];
   let start = 0;
   let spanIdx = 0;
@@ -120,16 +131,36 @@ function isPosixFindSegment(head: string, segment: string): boolean {
 
 const SHELL_TOOL_ALIAS_FAST_RE = /\b(?:curl|wget|invoke-webrequest|iwr|grep|egrep|fgrep|ls|dir|tree|journalctl|find)\b/i;
 
-function detectShellToolAlias(scriptContent: string): string | undefined {
+function getOrBuildShellCommentSpans(slot: EvalCodeFlags, content: string): PayloadSpans {
+  if (slot.shellCommentSpans !== undefined) return slot.shellCommentSpans;
+  if (slot.psShellSpans !== undefined && !content.includes('//') && !content.includes('/*')) {
+    return (slot.shellCommentSpans = slot.psShellSpans);
+  }
+  return (slot.shellCommentSpans = buildNonCodeSpans(content, {
+    includeHashComments: true,
+    includeSlashComments: false,
+    includeRegexLiterals: false,
+  }));
+}
+
+function detectShellToolAliasCached(payload: ExecPayload, scriptContent: string): string | undefined {
   if (!SHELL_TOOL_ALIAS_FAST_RE.test(scriptContent)) return undefined;
-  const entries = extractShellCommandHeads(scriptContent);
+  const slot = getEvalCodeFlagsSlot(payload, scriptContent);
+  if (slot.detectedAlias !== undefined) return slot.detectedAlias ?? undefined;
+  const entries = extractShellCommandHeads(scriptContent, getOrBuildShellCommentSpans(slot, scriptContent));
+  let found: string | undefined;
   for (const { head, segment } of entries) {
     if (NETWORK_ALIAS_SET.has(head) || FS_SEARCH_ALIAS_SET.has(head) || FS_LIST_ALIAS_SET.has(head) || SYSTEMD_ALIAS_SET.has(head)) {
-      return head;
+      found = head;
+      break;
     }
-    if (isPosixFindSegment(head, segment)) return head;
+    if (isPosixFindSegment(head, segment)) {
+      found = head;
+      break;
+    }
   }
-  return undefined;
+  slot.detectedAlias = found ?? null;
+  return found;
 }
 
 interface EvalCodeFlags {
@@ -138,8 +169,21 @@ interface EvalCodeFlags {
   isJs?: boolean;
   isPy?: boolean;
   isPwsh?: boolean;
+  psShellSpans?: PayloadSpans;
+  jsSpans?: PayloadSpans;
+  shellCommentSpans?: PayloadSpans;
+  detectedAlias?: string | null;
+  checkedSearchExecKey?: string;
+  checkedSearchExecNormKey?: string;
 }
 const EVAL_CODE_FLAGS_BY_PAYLOAD = new WeakMap<ExecPayload, EvalCodeFlags>();
+const PAYLOAD_SHELL_IR_CACHE = new WeakMap<ExecPayload, Map<string, ShellProgramIR>>();
+
+const normalizeSearchExecCode = (code: string, isPwsh: boolean): string => (
+  isPwsh
+    ? (code.includes('`') ? stripPwshLineContinuations(code) : code)
+    : (code.includes('\\') ? stripPosixLineContinuations(code) : code)
+);
 
 function getEvalCodeFlagsSlot(payload: ExecPayload, code: string): EvalCodeFlags {
   let slot = EVAL_CODE_FLAGS_BY_PAYLOAD.get(payload);
@@ -150,9 +194,73 @@ function getEvalCodeFlagsSlot(payload: ExecPayload, code: string): EvalCodeFlags
   return slot;
 }
 
+function getOrBuildPsShellSpans(slot: EvalCodeFlags, code: string): PayloadSpans {
+  if (slot.psShellSpans !== undefined) return slot.psShellSpans;
+  if (!PS_SHELL_SPAN_DELIM_RE.test(code)) return (slot.psShellSpans = []);
+  return (slot.psShellSpans = buildNonCodeSpans(code, {
+    includeHashComments: true,
+    includeSlashComments: true,
+    includeRegexLiterals: false,
+  }));
+}
+
+export function getCachedPayloadShellIr(
+  payload: ExecPayload,
+  body: string,
+  isPwsh: boolean,
+  lineContinuationsStripped = false,
+  normalizeVariables = true,
+): ShellProgramIR {
+  let cache = PAYLOAD_SHELL_IR_CACHE.get(payload);
+  if (cache === undefined) {
+    cache = new Map();
+    PAYLOAD_SHELL_IR_CACHE.set(payload, cache);
+  }
+  const effBody = lineContinuationsStripped ? body : normalizeSearchExecCode(body, isPwsh);
+  const key = `${isPwsh ? '1' : '0'}:${normalizeVariables ? '1' : '0'}:${effBody}`;
+  let ir = cache.get(key);
+  if (ir === undefined) {
+    ir = parseShellProgram(effBody, isPwsh ? 'pwsh' : 'posix', { lineContinuationsStripped: true, normalizeVariables });
+    if (cache.size < 24) cache.set(key, ir);
+  }
+  return ir;
+}
+
+export function markEvalSearchExecChecked(payload: ExecPayload, code: string, isPwsh: boolean): void {
+  const slot = getEvalCodeFlagsSlot(payload, code);
+  const prefix = isPwsh ? '1' : '0';
+  slot.checkedSearchExecKey = `${prefix}:${code}`;
+  const norm = normalizeSearchExecCode(code, isPwsh);
+  slot.checkedSearchExecNormKey = norm === code ? slot.checkedSearchExecKey : `${prefix}:${norm}`;
+}
+
+export function isEvalSearchExecChecked(payload: ExecPayload, code: string, isPwsh: boolean, rawCode?: string): boolean {
+  const slot = EVAL_CODE_FLAGS_BY_PAYLOAD.get(payload);
+  if (slot === undefined || slot.checkedSearchExecKey === undefined) return false;
+  const expectedRaw = rawCode ?? code;
+  if (slot.code !== expectedRaw && (rawCode !== undefined || normalizeSearchExecCode(slot.code, isPwsh) !== code)) return false;
+  const prefix = isPwsh ? '1' : '0';
+  const key = `${prefix}:${code}`;
+  if (slot.checkedSearchExecKey === key || slot.checkedSearchExecNormKey === key) return true;
+  const norm = normalizeSearchExecCode(code, isPwsh);
+  return norm !== code && slot.checkedSearchExecNormKey === `${prefix}:${norm}`;
+}
+
 export function isCachedShellCommandScript(payload: ExecPayload, code: string): boolean {
   const slot = getEvalCodeFlagsSlot(payload, code);
-  return (slot.isShell ??= isShellCommandScript(code));
+  if (slot.isShell !== undefined) return slot.isShell;
+  const cls = classifyEvalCodeCached(payload, code, slot.psShellSpans);
+  slot.isShell = cls.isShell;
+  if (slot.psShellSpans === undefined) {
+    const cachedSpans = getCachedEvalClassificationSpans(payload, code);
+    if (cachedSpans !== undefined) slot.psShellSpans = cachedSpans;
+  }
+  if (!cls.isShell) {
+    slot.isPwsh ??= cls.isPs;
+    slot.isJs ??= cls.isJs;
+    slot.isPy ??= cls.isPy;
+  }
+  return cls.isShell;
 }
 
 export function isCachedJsOrTsCode(
@@ -161,7 +269,9 @@ export function isCachedJsOrTsCode(
   precomputedSpans?: Parameters<typeof isJavaScriptOrTypeScriptCode>[1],
 ): boolean {
   const slot = getEvalCodeFlagsSlot(payload, code);
-  return (slot.isJs ??= isJavaScriptOrTypeScriptCode(code, precomputedSpans));
+  if (slot.isJs !== undefined) return slot.isJs;
+  if (precomputedSpans !== undefined) slot.jsSpans ??= precomputedSpans;
+  return (slot.isJs = isJavaScriptOrTypeScriptCode(code, slot.jsSpans));
 }
 
 export function isCachedPythonCode(payload: ExecPayload, code: string): boolean {
@@ -171,7 +281,12 @@ export function isCachedPythonCode(payload: ExecPayload, code: string): boolean 
 
 export function isCachedPowerShellCode(payload: ExecPayload, code: string): boolean {
   const slot = getEvalCodeFlagsSlot(payload, code);
-  return (slot.isPwsh ??= isPowerShellCode(code));
+  if (slot.isPwsh !== undefined) return slot.isPwsh;
+  if (!code.includes('-') && !code.includes('$')) {
+    slot.isPwsh = false;
+    return false;
+  }
+  return (slot.isPwsh = isPowerShellCode(code, getOrBuildPsShellSpans(slot, code)));
 }
 
 interface ShellPayloadClassification {
@@ -187,14 +302,14 @@ function classifyShellPayload(payload: ExecPayload): ShellPayloadClassification 
       return { isShell: SHELL_INTERPRETER_SET.has(normalizeInterpreterBase(payload.interpreter)) };
     }
     const isShellCmd = isCachedShellCommandScript(payload, payload.code);
-    if ((!isShellCmd && isCachedJsOrTsCode(payload, payload.code)) || isCachedPythonCode(payload, payload.code)) {
+    if (!isShellCmd && (isCachedJsOrTsCode(payload, payload.code) || isCachedPythonCode(payload, payload.code))) {
       return { isShell: false };
     }
     const isPwsh = isCachedPowerShellCode(payload, payload.code);
     if (isShellCmd || isPwsh) {
       return { isShell: true, precomputedIsShellScript: isShellCmd, precomputedIsPwsh: isPwsh };
     }
-    const alias = detectShellToolAlias(payload.code);
+    const alias = detectShellToolAliasCached(payload, payload.code);
     return alias !== undefined
       ? { isShell: true, precomputedIsShellScript: false, precomputedIsPwsh: false, precomputedDetectedAlias: alias }
       : { isShell: false };
@@ -284,11 +399,53 @@ function switchShellToolTarget(payload: ExecPayload, scriptContent: string, clas
   if (process.platform !== 'win32') return;
   if (payload.type !== 'eval' && payload.type !== 'script') return;
   if (payload.type === 'eval' && !(classification.precomputedIsShellScript ?? isCachedShellCommandScript(payload, scriptContent)) && (isCachedJsOrTsCode(payload, scriptContent) || isCachedPythonCode(payload, scriptContent))) return;
-  const detected = classification.precomputedDetectedAlias !== undefined ? classification.precomputedDetectedAlias : detectShellToolAlias(scriptContent);
+  const detected = classification.precomputedDetectedAlias !== undefined ? classification.precomputedDetectedAlias : detectShellToolAliasCached(payload, scriptContent);
   if (detected === undefined) return;
   payload.target = 'wsl2';
   if (payload.interpreter === undefined || payload.interpreter.length === 0 || WINDOWS_INTERPRETER_SET.has(normalizeInterpreterBase(payload.interpreter))) {
     payload.interpreter = 'bash';
   }
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Shell command/script using '${detected}' detected. Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`);
+}
+
+const CODE_INTERPRETERS: ReadonlySet<string> = new Set(['node', 'nodejs', 'bun', 'tsx', 'ts-node', 'js', 'ts', 'javascript', 'typescript', 'python', 'python3', 'py']);
+const CODE_FILE_EXTS: ReadonlySet<string> = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.py']);
+const BODY_SCAN_SHELL_INTERPS: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh', 'ash', 'dash', 'pwsh', 'powershell', 'cmd', 'ps1', 'bat']);
+const BODY_SCAN_SHELL_EXTS: ReadonlySet<string> = new Set(['.sh', '.bash', '.zsh', '.ash', '.dash', '.ps1', '.bat', '.cmd']);
+
+/** [INTENT]: Resolve normalized basename interpreter and lowercase extension once per payload for body-scan routing. */
+export function resolvePayloadInterpAndExt(payload: ExecPayload): { baseInterp: string; scriptExt: string } {
+  if (payload.type !== 'eval' && payload.type !== 'script') return { baseInterp: '', scriptExt: '' };
+  return {
+    baseInterp: path.basename((payload.interpreter ?? '').toLowerCase()).replace(/\.(?:exe|cmd|bat)$/i, ''),
+    scriptExt: payload.type === 'script' ? path.extname(payload.scriptPath).toLowerCase() : '',
+  };
+}
+
+/** [INTENT]: Fast check whether an eval/script payload targets a known non-shell code interpreter or file extension. */
+export function isKnownNonShellPayload(payload: ExecPayload, evalInterpreterDefaulted = false, meta?: { baseInterp: string; scriptExt: string }): boolean {
+  if (payload.type === 'eval' && evalInterpreterDefaulted) return false;
+  if (payload.type === 'eval' || payload.type === 'script') {
+    const { baseInterp, scriptExt } = meta ?? resolvePayloadInterpAndExt(payload);
+    if (baseInterp.length > 0 && CODE_INTERPRETERS.has(baseInterp)) return true;
+    return payload.type === 'script' && CODE_FILE_EXTS.has(scriptExt);
+  }
+  return false;
+}
+
+/** [INTENT]: Skip shell-body scanning when a non-shell eval/script body is verified as JS/TS/Python code. */
+export function isNonShellCodeBody(
+  payload: ExecPayload,
+  rawBody: string,
+  evalInterpreterDefaulted = false,
+  precomputedSpans?: readonly { start: number; end: number }[],
+  meta?: { baseInterp: string; scriptExt: string },
+): boolean {
+  if (payload.type !== 'eval' && payload.type !== 'script') return false;
+  if (!(payload.type === 'eval' && evalInterpreterDefaulted)) {
+    const { baseInterp, scriptExt } = meta ?? resolvePayloadInterpAndExt(payload);
+    if (BODY_SCAN_SHELL_INTERPS.has(baseInterp)) return false;
+    if (payload.type === 'script' && BODY_SCAN_SHELL_EXTS.has(scriptExt)) return false;
+  }
+  return !isCachedShellCommandScript(payload, rawBody) && (isCachedJsOrTsCode(payload, rawBody, precomputedSpans) || isCachedPythonCode(payload, rawBody));
 }

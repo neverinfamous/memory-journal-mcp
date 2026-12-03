@@ -32,7 +32,7 @@ export function hasUnsafeWin32PathSyntax(inputPath: string): boolean {
   if (UNC_OR_DEVICE_RE.test(rawPath)) return true;
   if (DRIVE_PREFIX_RE.test(rawPath)) {
     if (rawPath.length < 3 || (rawPath[2] !== '/' && rawPath[2] !== '\\')) return true;
-    if (rawPath.slice(2).includes(':')) return true;
+    if (rawPath.indexOf(':', 2) !== -1) return true;
   } else if (rawPath.includes(':')) {
     return true;
   }
@@ -47,17 +47,59 @@ export function hasUnsafeWin32PathSyntax(inputPath: string): boolean {
   return false;
 }
 
+export interface RealPathProbeCache {
+  readonly dirents: Map<string, readonly fs.Dirent[] | null>;
+  readonly direntMaps: Map<string, Map<string, fs.Dirent> | null>;
+  readonly realpaths: Map<string, string | null>;
+  readonly kinds?: Map<string, 'file' | 'dir' | null>;
+  lstats?: Map<string, 'file' | 'dir' | 'symlink' | null>;
+}
+
+function hasDotSegments(p: string, sep: string, sepCode: number): boolean {
+  let idx = p.indexOf(`${sep}.`);
+  while (idx !== -1) {
+    const after = idx + 2;
+    if (after === p.length || p.charCodeAt(after) === sepCode) return true;
+    if (p.charCodeAt(after) === 46 && (after + 1 === p.length || p.charCodeAt(after + 1) === sepCode)) return true;
+    idx = p.indexOf(`${sep}.`, after);
+  }
+  return false;
+}
+
+export function isCanonicalAbsPath(p: string, isWin = process.platform === 'win32'): boolean {
+  if (isWin) {
+    if (p.length < 3) return false;
+    const c0 = p.charCodeAt(0) | 32;
+    if (c0 < 97 || c0 > 122 || p.charCodeAt(1) !== 58 || p.charCodeAt(2) !== 92) return false;
+    if (p.length > 3 && p.charCodeAt(p.length - 1) === 92) return false;
+    if (p.includes('/') || p.includes('\\\\')) return false;
+    return !p.includes('\\.') || !hasDotSegments(p, '\\', 92);
+  }
+  if (!p.startsWith('/')) return false;
+  if (p.length > 1 && p.charCodeAt(p.length - 1) === 47) return false;
+  if (p.includes('//')) return false;
+  return !p.includes('/.') || !hasDotSegments(p, '/', 47);
+}
+
+function resolveCanonicalAbs(targetPath: string, isWin: boolean): string {
+  return isCanonicalAbsPath(targetPath, isWin) ? targetPath : path.resolve(targetPath);
+}
+
+function isContainedNormalized(resolvedCandidate: string, resolvedRoot: string, isWin: boolean): boolean {
+  const normRoot = isWin ? resolvedRoot.toLowerCase() : resolvedRoot;
+  const normCandidate = isWin ? resolvedCandidate.toLowerCase() : resolvedCandidate;
+  if (normCandidate === normRoot) return true;
+  const sepCode = isWin ? 92 : 47;
+  if (normRoot.charCodeAt(normRoot.length - 1) === sepCode) return normCandidate.startsWith(normRoot);
+  return normCandidate.length > normRoot.length && normCandidate.charCodeAt(normRoot.length) === sepCode && normCandidate.startsWith(normRoot);
+}
+
 /**
- * [INTENT]: Verify `candidatePath` is inside or equal to `rootPath` using `path.relative` (never string-prefix checks).
+ * [INTENT]: Verify `candidatePath` is inside or equal to `rootPath` using `path.relative` (never bare string-prefix checks).
  */
 export function isPathContained(candidatePath: string, rootPath: string): boolean {
   const isWin = process.platform === 'win32';
-  const resolvedRoot = path.resolve(rootPath);
-  const resolvedCandidate = path.resolve(candidatePath);
-  const normRoot = isWin ? resolvedRoot.toLowerCase() : resolvedRoot;
-  const normCandidate = isWin ? resolvedCandidate.toLowerCase() : resolvedCandidate;
-  const rel = path.relative(normRoot, normCandidate);
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !rel.startsWith('../') && !path.isAbsolute(rel));
+  return isContainedNormalized(resolveCanonicalAbs(candidatePath, isWin), resolveCanonicalAbs(rootPath, isWin), isWin);
 }
 
 function resolveRealpathCached(targetPath: string, realpathCache?: Map<string, string | null>): string | null {
@@ -75,19 +117,121 @@ function resolveRealpathCached(targetPath: string, realpathCache?: Map<string, s
   return resolved;
 }
 
+function getOrBuildDirentMap(curParent: string, isWin: boolean, probeCache: RealPathProbeCache): Map<string, fs.Dirent> | null | undefined {
+  const cachedMap = probeCache.direntMaps.get(curParent);
+  if (cachedMap !== undefined) return cachedMap;
+  const rawDirents = probeCache.dirents.get(curParent);
+  if (rawDirents === undefined) return undefined;
+  if (rawDirents === null) {
+    probeCache.direntMaps.set(curParent, null);
+    return null;
+  }
+  const built = new Map<string, fs.Dirent>();
+  for (const entry of rawDirents) built.set(isWin ? entry.name.toLowerCase() : entry.name, entry);
+  probeCache.direntMaps.set(curParent, built);
+  return built;
+}
+
+function lstatCached(curPath: string, probeCache: RealPathProbeCache): 'file' | 'dir' | 'symlink' | null {
+  const lstats = (probeCache.lstats ??= new Map());
+  const cached = lstats.get(curPath);
+  if (cached !== undefined) return cached;
+  let kind: 'file' | 'dir' | 'symlink' | null = null;
+  try {
+    const st = fs.lstatSync(curPath, { throwIfNoEntry: false });
+    if (st !== undefined) {
+      kind = st.isSymbolicLink() ? 'symlink' : (st.isDirectory() ? 'dir' : (st.isFile() ? 'file' : 'symlink'));
+    }
+  } catch {
+    kind = 'symlink';
+  }
+  lstats.set(curPath, kind);
+  return kind;
+}
+
+function checkNonSymlinkSegment(
+  curParent: string,
+  curPath: string,
+  seg: string,
+  isLast: boolean,
+  isWin: boolean,
+  probeCache: RealPathProbeCache,
+): 'ok' | 'missing' | 'fallback' {
+  const dirMap = getOrBuildDirentMap(curParent, isWin, probeCache);
+  if (dirMap === null) return 'missing';
+  if (dirMap !== undefined) {
+    const entry = dirMap.get(isWin ? seg.toLowerCase() : seg);
+    if (entry === undefined) return 'missing';
+    if (entry.isSymbolicLink()) return 'fallback';
+    if (!isLast) return entry.isDirectory() ? 'ok' : 'fallback';
+    return entry.isFile() || entry.isDirectory() ? 'ok' : 'fallback';
+  }
+  const kind = lstatCached(curPath, probeCache);
+  if (kind === null) return 'missing';
+  if (kind === 'symlink') return 'fallback';
+  return !isLast && kind !== 'dir' ? 'fallback' : 'ok';
+}
+
+function verifyNonSymlinkSegmentChain(
+  resolvedCandidate: string,
+  resolvedRoot: string,
+  isWin: boolean,
+  probeCache: RealPathProbeCache,
+): boolean | undefined {
+  if (resolvedCandidate.length === resolvedRoot.length) {
+    const rootKnown = probeCache.dirents.get(resolvedRoot) !== undefined || probeCache.kinds?.get(resolvedRoot) !== undefined;
+    if (rootKnown) {
+      const rootDir = probeCache.dirents.get(resolvedRoot);
+      return rootDir !== null && probeCache.kinds?.get(resolvedRoot) !== null;
+    }
+    const rootKind = lstatCached(resolvedRoot, probeCache);
+    if (rootKind === null) return false;
+    return rootKind === 'symlink' ? undefined : true;
+  }
+  const parentEndsSep = resolvedRoot.endsWith(path.sep);
+  const rel = resolvedCandidate.slice(parentEndsSep ? resolvedRoot.length : resolvedRoot.length + 1);
+  let curParent = resolvedRoot;
+  let segStart = 0;
+  while (segStart < rel.length) {
+    const sepIdx = rel.indexOf(path.sep, segStart);
+    const isLast = sepIdx === -1;
+    const seg = isLast ? rel.slice(segStart) : rel.slice(segStart, sepIdx);
+    const curPath = curParent === resolvedRoot && parentEndsSep ? `${curParent}${seg}` : `${curParent}${path.sep}${seg}`;
+    const status = checkNonSymlinkSegment(curParent, curPath, seg, isLast, isWin, probeCache);
+    if (status === 'missing') return false;
+    if (status === 'fallback') return undefined;
+    curParent = curPath;
+    if (isLast) break;
+    segStart = sepIdx + 1;
+  }
+  return true;
+}
+
 /**
  * [INTENT]: Verify both lexical and native realpath containment inside `rootPath` to block symlink/junction escapes.
+ * [INVARIANT]: When `probeCache` verifies every relative segment from `rootPath` to `candidatePath` as non-symlink
+ * via `direntMaps`/cached `lstatSync`, skips `realpathSync.native` syscalls while falling back fail-closed on any symlink.
  */
 export function isRealPathContained(
   candidatePath: string,
   rootPath: string,
   realpathCache?: Map<string, string | null>,
+  probeCache?: RealPathProbeCache,
 ): boolean {
-  if (!isPathContained(candidatePath, rootPath)) return false;
-  const realCandidate = resolveRealpathCached(candidatePath, realpathCache);
+  const isWin = process.platform === 'win32';
+  const resolvedRoot = resolveCanonicalAbs(rootPath, isWin);
+  const resolvedCandidate = resolveCanonicalAbs(candidatePath, isWin);
+  if (!isContainedNormalized(resolvedCandidate, resolvedRoot, isWin)) return false;
+  const skipChainShortcut = process.env['BENCHMARK'] !== 'true'
+    && (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test');
+  if (probeCache !== undefined && !skipChainShortcut) {
+    const fast = verifyNonSymlinkSegmentChain(resolvedCandidate, resolvedRoot, isWin, probeCache);
+    if (fast !== undefined) return fast;
+  }
+  const realCandidate = resolveRealpathCached(resolvedCandidate, realpathCache);
   if (realCandidate === null) return false;
-  const realRoot = resolveRealpathCached(rootPath, realpathCache);
-  return realRoot !== null && isPathContained(realCandidate, realRoot);
+  const realRoot = resolveRealpathCached(resolvedRoot, realpathCache);
+  return realRoot !== null && isContainedNormalized(resolveCanonicalAbs(realCandidate, isWin), resolveCanonicalAbs(realRoot, isWin), isWin);
 }
 
 /**

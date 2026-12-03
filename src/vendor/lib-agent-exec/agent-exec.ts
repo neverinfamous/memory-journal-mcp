@@ -5,13 +5,12 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { decodePayloadBuffer } from './utils.js';
 import { readBoundedNoFollowBuffer, hasUnsafeWin32PathSyntax } from './path-safety.js';
-import { getAgentExecReadmeUrl } from './interceptors/utils.js';
+import { getAgentExecReadmeUrl } from './resolver-flag.js';
 import {
   getMaxPayloadBytes,
   hasTopLevelCliFlag,
   healDiskFileFallback,
   loadWorkspacePlugins,
-  mergeFinalEnvironment,
   normalizeTopLevelVersionArg,
   parseTimeoutOverride,
   printVersionAndExit,
@@ -152,13 +151,22 @@ try {
     const { showHelp } = await import('./help.js');
     showHelp(Boolean(values['json']) || isJson);
   }
-  const { agentExecCliArgsSchema } = await import('./schema.js');
+  const hasCandidateInput = typeof values['base64'] === 'string'
+    || typeof values['payload'] === 'string'
+    || typeof values['payloadPath'] === 'string'
+    || positionals.some(p => p.trim().length > 0);
+  if (!hasCandidateInput) {
+    const { showUsageError } = await import('./help.js');
+    showUsageError('Missing payload JSON file path.', Boolean(values['json']) || isJson);
+    process.exit(1);
+  }
   if (typeof values['base64'] === 'string' && values['base64'].trim().length === 0) {
     fatalError('Invalid --base64 value: must not be empty.');
   }
   if (typeof values['payload'] === 'string' && values['payload'].trim().length === 0) {
     fatalError('Invalid --payload value: must not be empty.');
   }
+  const { agentExecCliArgsSchema } = await import('./schema.js');
   const parsedArgs = agentExecCliArgsSchema.parse(values);
   if (parsedArgs.json === true) isJson = true;
   const rawBase64 = typeof parsedArgs.base64 === 'string' ? `base64:${parsedArgs.base64}` : undefined;
@@ -210,10 +218,11 @@ try {
   const rawPayload: unknown = preParsed !== undefined
     ? preParsed
     : await parseOrHealRawPayload(payloadStr, isFile, absPayloadForExt);
-  const [{ PayloadSchema, normalizeTarget }, { buildCommand }, { executeCommand }] = await Promise.all([
+  const [{ PayloadSchema, normalizeTarget }, { buildCommand }, { executeCommand }, { mergeFinalEnvironment }] = await Promise.all([
     import('./schema.js'),
     import('./command-builder.js'),
     import('./execution-engine.js'),
+    import('./environment.js'),
   ]);
   const parseResult = PayloadSchema.safeParse(rawPayload);
   if (!parseResult.success) {

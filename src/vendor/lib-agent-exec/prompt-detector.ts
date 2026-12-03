@@ -25,7 +25,7 @@ const PROMPT_PATTERNS_DEFAULT_RE = new RegExp([
   // REPLs and Shells
   /\((?:pdb|gdb|lldb|cmd)\)\s*$/,
   // Action / Continue Prompts
-  /(?:please enter|press enter|press return|press any key|do you want to|are you sure|type "yes"|type yes|type y|continue\?|proceed\?|would you like to|shall we|do you accept|to proceed, type)/,
+  /(?:please enter|press enter|press return|press any key|do you want to|are you sure|\btype\s+(?:"yes"|yes|y)\b(?:\s+(?:to|or)\b|\s*[:?!.,\]]?\s*$)|continue\?|proceed\?|would you like to|shall we|do you accept|to proceed, type)/,
   /(?:press|hit) (?:any key|enter|return) to (?:continue|exit|quit|abort)/,
   /type 'yes' to confirm/,
   /hit enter to proceed/,

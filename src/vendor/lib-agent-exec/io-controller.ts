@@ -6,7 +6,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { StreamManager } from './stream-manager.js';
 import { checkPrompt } from './prompt-detector.js';
 import { type ExecPayload } from './schema.js';
-import { DEFAULT_MAX_BUFFER, INFINITE_MAX_BUFFER, TAIL_TRIM_LENGTH, appendOutputTail, closeStreamsWithTimeout, createConfiguredOutputStream, extractEnvelope, hasAnsiTuiSequence, hasWebhookStream, isEnvelopeObject, parseEnvelopeFromTail, pauseStreamUntilDrained } from './io-utils.js';
+import { DEFAULT_MAX_BUFFER, INFINITE_MAX_BUFFER, appendOutputTail, closeStreamsWithTimeout, createConfiguredOutputStream, extractEnvelope, hasAnsiTuiSequence, hasWebhookStream, isEnvelopeObject, parseEnvelopeFromTail, pauseStreamUntilDrained } from './io-utils.js';
 import { recordAgentIssue } from './utils.js';
 
 const STDIN_CHUNK_SIZE = 64 * 1024;
@@ -51,6 +51,11 @@ export class IOController {
   private finalizeStdout(decoded: string): string {
     if (!this.payload.expectJsonEnvelope) return decoded;
     this.pendingStdout += decoded;
+    if (this.firstNonWhitespaceCharCode(this.pendingStdout) === -1) {
+      const res = this.pendingStdout;
+      this.pendingStdout = '';
+      return res;
+    }
     
     if (this.pendingStdout.length > PENDING_STDOUT_LIMIT) {
       this._lastParsedEnvelope = null;
@@ -60,19 +65,11 @@ export class IOController {
       return res;
     }
 
-    const tail = this.pendingStdout.trim();
-    if (!tail) {
-       const res = this.pendingStdout;
-       this.pendingStdout = '';
-       return res;
-    }
-
     let parsedEnvelope = false;
-    const result = extractEnvelope(tail);
+    const result = extractEnvelope(this.pendingStdout);
     if (result !== null) {
-       const leadWs = this.pendingStdout.length - this.pendingStdout.trimStart().length;
-       const idx = leadWs + result.start;
-       const afterEnv = this.pendingStdout.slice(leadWs + result.end);
+       const idx = result.start;
+       const afterEnv = this.pendingStdout.slice(result.end);
        if (afterEnv.trim().length === 0) {
           parsedEnvelope = true;
           this._lastParsedEnvelope = result.parsed;
@@ -202,14 +199,17 @@ export class IOController {
     }
   }
 
-  private evaluatePromptStall(decodedChunk: string = this._stdoutTail): void {
+  private evaluatePromptStall(): void {
     if (this.payload.bypassInterceptors) return;
-    if (this.payload.stdin && !this.isStdinClosed && !this.isStdinBroken) return;
-    if ((decodedChunk.includes('\u001b[?') || decodedChunk.includes('\u009b?')) && hasAnsiTuiSequence(decodedChunk)) {
+    if (
+      ((this._stdoutTail.includes('\u001b[?') || this._stdoutTail.includes('\u009b?')) && hasAnsiTuiSequence(this._stdoutTail)) ||
+      ((this._stderrTail.includes('\u001b[?') || this._stderrTail.includes('\u009b?')) && hasAnsiTuiSequence(this._stderrTail))
+    ) {
       this.aborted = true;
       this.onStall('Execution stalled: Process attempted to enter an interactive alternate screen buffer or TUI.');
       return;
     }
+    if (this.payload.stdin && !this.isStdinClosed && !this.isStdinBroken) return;
     if (this.promptDebounceStage === 'debounce' && this.promptStallTimer !== null) {
       this.promptStallTimer.refresh(); return;
     }
@@ -329,16 +329,16 @@ export class IOController {
   }
 
   private firstNonWhitespaceCharCode(text: string): number {
-    const trimmed = text.trimStart();
-    return trimmed.length > 0 ? trimmed.charCodeAt(0) : -1;
-  }
-
-  private endsWithBraceTrimmed(text: string): boolean {
-    for (let i = text.length - 1; i >= 0; i--) {
+    for (let i = 0; i < text.length; i++) {
       const code = text.charCodeAt(i);
-      if (code !== 32 && code !== 9 && code !== 10 && code !== 13) return code === 125;
+      if (code === 32 || (code >= 9 && code <= 13) || code === 0xfeff) continue;
+      if (code > 127) {
+        const trimmed = text.slice(i).trimStart();
+        return trimmed.length > 0 ? trimmed.charCodeAt(0) : -1;
+      }
+      return code;
     }
-    return false;
+    return -1;
   }
 
   private updateEnvelopeTail(decoded: string): void {
@@ -350,15 +350,6 @@ export class IOController {
       const nextEnv = this._envelopeTail + decoded;
       this._envelopeTail = nextEnv.length > 131072 ? nextEnv.slice(-65536) : nextEnv;
     }
-    if (this.consumedEnvelopeIsLatest && this.pendingStdout.length === 0) return;
-    const candidate = this.consumedEnvelopeIsLatest
-      ? this.pendingStdout
-      : (this.pendingStdout || this._envelopeTail || this._stdoutTail);
-    if (!this.endsWithBraceTrimmed(candidate)) return;
-    const parsed = parseEnvelopeFromTail(candidate);
-    if (!parsed) return;
-    this._lastParsedEnvelope = parsed;
-    if (candidate === this._stdoutTail || candidate === this._envelopeTail) this.consumedEnvelopeIsLatest = false;
   }
 
   private processData(isErr: boolean, data: Buffer): void {
@@ -376,18 +367,15 @@ export class IOController {
         this.onStall('Execution stalled: Process attempted to enter an interactive alternate screen buffer or TUI.');
         return;
       }
+      const nextRawTail = rawDecoded.length >= 256 ? rawDecoded.slice(-256) : (prevRawTail + rawDecoded).slice(-256);
+      if (isErr) this._stderrAnsiTail = nextRawTail;
+      else this._stdoutAnsiTail = nextRawTail;
     }
-    const nextRawTail = rawDecoded.length >= 256 ? rawDecoded.slice(-256) : (prevRawTail + rawDecoded).slice(-256);
-    if (isErr) this._stderrAnsiTail = nextRawTail;
-    else this._stdoutAnsiTail = nextRawTail;
     let decoded = rawDecoded;
     if (!isErr && this.payload.expectJsonEnvelope) decoded = this.processEnvelopeStreaming(rawDecoded);
     if (isErr) this._stderrTail = appendOutputTail(this._stderrTail, decoded);
     else this.updateEnvelopeTail(decoded);
-    const promptCandidate = (!isErr && this.payload.expectJsonEnvelope && decoded.length === 0 && this.pendingStdout.length > 0)
-      ? this.pendingStdout.slice(-TAIL_TRIM_LENGTH)
-      : (isErr ? this._stderrTail : this._stdoutTail);
-    this.evaluatePromptStall(promptCandidate);
+    this.evaluatePromptStall();
     if (this.aborted) return;
     this.resetStallTimer();
     const str = this.streamManager.processChunk(isErr, decoded);

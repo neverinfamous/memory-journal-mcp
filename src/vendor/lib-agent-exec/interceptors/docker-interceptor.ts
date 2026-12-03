@@ -1,23 +1,27 @@
 // @ts-nocheck
 import {
   type ShellProgramIR,
-  collectProgramSegmentsRecursive,
+  normalizePosixParamExpansions,
   parseShellProgram,
 } from '../shell-ir/shell-parser.js';
+import { stripPosixLineContinuations, stripPwshLineContinuations } from '../shell-ir/shell-subst.js';
 import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
 import {
   COMPOSE_GLOBAL_VALUE_FLAGS,
   DOCKER_CMD_SET,
   DOCKER_COMPOSE_CMD_SET,
   EMPTY_DOCKER_FLAG_SET,
+  DOCKER_LOGS_VALUE_FLAGS,
   KUBECTL_INTERACTIVE_SUBCMDS,
+  KUBECTL_LOGS_VALUE_FLAGS,
   PRUNE_CATEGORY_SET,
   applyDockerWslRoutingAndTimeouts,
   extractKubectlContainerTarget,
   extractKubectlSubcommand,
   guardShellBodyDockerSubcmds,
   handleKubectlInterception,
-  hasDockerStartInteractiveFlag,
+  hasContainerLogsFollowFlag,
+  hasDockerStartInteractiveFlag, hasPreDoubleDashDockerFlag,
   inspectLeadingDockerHelpAndFirstSub,
   splitDockerMultiTargets,
   stripShortBoolFlagCluster,
@@ -25,7 +29,9 @@ import {
 } from './docker-lifecycle-guards.js';
 import { extractDockerRunExecCommand, guardContainerCommandTarget, guardDockerTtyAndRepl } from './docker-tty-repl-guard.js';
 import { hasKubectlHelpFlag } from './kubectl-interceptor.js';
+import { stripPwshNonDelimBacktickEscapes } from './repl-runtime-parsers.js';
 import { BODY_PM_WRAPPERS, findUnwrappedBodyCmdIndex, normalizeShellCmdToken, unwrapBodyPmWrapperTokens } from './repl-tui-constants.js';
+import { hasSplitIdentifierToken, hasSubstAbutOrLineCont } from './system-eval-aliases.js';
 import { type ExecutionContext } from './types.js';
 
 const KUBECTL_CMD_SET: ReadonlySet<string> = new Set(['kubectl', 'kubectl.exe']);
@@ -338,7 +344,7 @@ export function dockerInterceptor(ctx: ExecutionContext): void {
 
   const isDockerScout = isDockerCmd && subCmd === 'scout';
   if (!lowerCmd.startsWith('podman')) {
-    applyDockerWslRoutingAndTimeouts(ctx, isDockerBuild, isDockerScout);
+    applyDockerWslRoutingAndTimeouts(ctx, isDockerBuild, isDockerScout, helpOrFirst.hasHostFlag);
   }
 
   const isComposeOrPlugin = isComposePlugin || isComposeCmd;
@@ -368,7 +374,8 @@ export function dockerInterceptor(ctx: ExecutionContext): void {
 const SLASH_PREFIX_RE = /^.*[/\\]/;
 const WIN_EXEC_EXT_RE = /\.(?:exe|cmd|bat)$/;
 const BODY_CONTAINER_FAST_RE = /\b(?:docker|docker-compose|podman|podman-compose|kubectl)\b/i;
-const BODY_CONTAINER_OBFUSCATED_RE_G = /['"\\]/g;
+const BODY_CONTAINER_OBFUSCATED_RE_G = /['"\\]+|\$(?:[@*!1-9]|[A-Za-z_][A-Za-z0-9_]*)?/g;
+const BODY_CONTAINER_PWSH_OBFUSCATED_RE_G = /['"`\\]+|\$(?:[@*!1-9]|[A-Za-z_][A-Za-z0-9_]*)?/g;
 
 function normalizeContainerCmdBase(tok: string): string {
   const norm = normalizeShellCmdToken(tok);
@@ -376,63 +383,33 @@ function normalizeContainerCmdBase(tok: string): string {
   return slashed.endsWith('.exe') || slashed.endsWith('.cmd') || slashed.endsWith('.bat') ? slashed.replace(WIN_EXEC_EXT_RE, '') : slashed;
 }
 
-function hasContainerCommandCandidate(text: string, checkParamExp: boolean): boolean {
-  if (BODY_CONTAINER_FAST_RE.test(text) || text.includes("$'") || (checkParamExp && text.includes('${'))) return true;
-  return (text.includes("'") || text.includes('"') || text.includes('\\')) && BODY_CONTAINER_FAST_RE.test(text.replace(BODY_CONTAINER_OBFUSCATED_RE_G, ''));
+function hasContainerLiteralOrSplitCandidate(text: string, isPwsh: boolean): boolean {
+  if (BODY_CONTAINER_FAST_RE.test(text) || (!isPwsh && (text.includes("$'") || text.includes('$"')))) return true;
+  if (!(text.includes("'") || text.includes('"') || text.includes('\\') || text.includes('$') || (isPwsh && text.includes('`')))) return false;
+  return hasSplitIdentifierToken(text, isPwsh, false)
+    && BODY_CONTAINER_FAST_RE.test(text.replace(isPwsh ? BODY_CONTAINER_PWSH_OBFUSCATED_RE_G : BODY_CONTAINER_OBFUSCATED_RE_G, ''));
 }
 
-const DOCKER_LOGS_VALUE_FLAGS: ReadonlySet<string> = new Set(['-n', '--tail', '--since', '--until']);
-const KUBECTL_LOGS_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  '-c', '--container', '-l', '--selector', '-n', '--namespace', '--context', '--kubeconfig',
-  '--tail', '--since', '--since-time', '--limit-bytes', '--max-log-requests', '--pod-running-timeout',
-]);
-
-const CONTAINER_LOGS_FALSY_RE = /^(?:false|0|no|off)$/i;
-
-function classifyContainerLogsShortCluster(arg: string, valueFlags: ReadonlySet<string>): 'follow' | 'consumesNext' | 'none' {
-  const eqIdx = arg.indexOf('=');
-  const flagPart = eqIdx === -1 ? arg : arg.slice(0, eqIdx);
-  const falsyEqVal = eqIdx !== -1 && CONTAINER_LOGS_FALSY_RE.test(arg.slice(eqIdx + 1));
-  for (let j = 1; j < flagPart.length; j++) {
-    const ch = flagPart[j] ?? '';
-    if (ch === 'f') return falsyEqVal && j === flagPart.length - 1 ? 'none' : 'follow';
-    if (valueFlags.has(`-${ch}`)) {
-      return eqIdx === -1 && j === flagPart.length - 1 ? 'consumesNext' : 'none';
-    }
-  }
-  return 'none';
-}
-
-function hasContainerLogsFollowFlag(args: readonly string[], valueFlags: ReadonlySet<string>): boolean {
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === undefined || a === '--') break;
-    if (valueFlags.has(a)) { i++; continue; }
-    if (a === '-f' || a === '--follow') return true;
-    if (a.startsWith('--follow=') || a.startsWith('-f=')) {
-      const v = a.slice(a.indexOf('=') + 1).toLowerCase();
-      if (v !== 'false' && v !== '0' && v !== 'no' && v !== 'off') return true;
-      continue;
-    }
-    if (!a.startsWith('--') && a.startsWith('-')) {
-      const res = classifyContainerLogsShortCluster(a, valueFlags);
-      if (res === 'follow') return true;
-      if (res === 'consumesNext') i++;
-    }
-  }
-  return false;
+function shouldParseContainerBody(text: string, isPwsh: boolean): boolean {
+  if (hasContainerLiteralOrSplitCandidate(text, isPwsh)) return true;
+  if (!hasSubstAbutOrLineCont(text, isPwsh)) return false;
+  const quickNorm = isPwsh
+    ? stripPwshNonDelimBacktickEscapes(stripPwshLineContinuations(text))
+    : normalizePosixParamExpansions(stripPosixLineContinuations(text));
+  return hasContainerLiteralOrSplitCandidate(quickNorm, isPwsh);
 }
 
 function guardSingleContainerSegment(tokens: readonly string[], hasStdin: boolean, onContainerInnerBody?: (base: string, args: readonly string[]) => void): void {
   const cmdIdx = findUnwrappedBodyCmdIndex(tokens);
   if (cmdIdx >= tokens.length) return;
-  let effectiveTokens: readonly string[] = tokens.slice(cmdIdx);
+  let effectiveTokens: readonly string[] = cmdIdx === 0 ? tokens : tokens.slice(cmdIdx);
   let base = normalizeContainerCmdBase(effectiveTokens[0] ?? '');
   if (BODY_PM_WRAPPERS.has(base)) {
     const pm = unwrapBodyPmWrapperTokens(effectiveTokens);
     if (pm === null) return;
     const postTokens = [pm.base, ...pm.args];
-    effectiveTokens = postTokens.slice(findUnwrappedBodyCmdIndex(postTokens));
+    const postIdx = findUnwrappedBodyCmdIndex(postTokens);
+    effectiveTokens = postIdx === 0 ? postTokens : postTokens.slice(postIdx);
     if (effectiveTokens.length === 0) return;
     base = normalizeContainerCmdBase(effectiveTokens[0] ?? '');
   }
@@ -445,12 +422,12 @@ function guardSingleContainerSegment(tokens: readonly string[], hasStdin: boolea
     const sub = extractKubectlSubcommand(segArgs);
     if (sub === undefined) return;
     if (hasKubectlHelpFlag(segArgs, sub)) return;
-    if (KUBECTL_INTERACTIVE_SUBCMDS.has(sub.subCmd) || (sub.subCmd === 'logs' && hasContainerLogsFollowFlag(segArgs.slice(sub.idx + 1), KUBECTL_LOGS_VALUE_FLAGS))) {
+    if (KUBECTL_INTERACTIVE_SUBCMDS.has(sub.subCmd) || (sub.subCmd === 'logs' && hasContainerLogsFollowFlag(segArgs, KUBECTL_LOGS_VALUE_FLAGS, sub.idx + 1))) {
       console.error(`\n   💡 AGENT HINT: 'kubectl ${sub.subCmd}' is interactive or streams indefinitely. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
       process.exit(1);
     }
     if (sub.subCmd === 'exec' || sub.subCmd === 'run') {
-      const tgt = extractKubectlContainerTarget(segArgs);
+      const tgt = extractKubectlContainerTarget(segArgs, sub);
       if (tgt !== null) guardContainerCommandTarget(tgt.containerCmd, tgt.containerCmdArgs, hasStdin, `kubectl ${sub.subCmd}`);
       onContainerInnerBody?.('kubectl', segArgs);
     }
@@ -463,11 +440,11 @@ function guardSingleContainerSegment(tokens: readonly string[], hasStdin: boolea
   const containerSub = firstSub === 'container' || firstSub === 'system' ? walkSubcommands(segArgs, firstIdx + 1, EMPTY_DOCKER_FLAG_SET) : undefined;
   const effSub = isComposePlugin || isComposeCmd ? composeSub.sub : (containerSub?.sub ?? firstSub);
   const logsSubIdx = isComposePlugin || isComposeCmd ? composeSub.idx : (containerSub?.idx ?? firstIdx);
-  if (effSub === 'attach' || effSub === 'events' || effSub === 'wait' || ((isComposeCmd || isComposePlugin) && effSub === 'watch') || (effSub === 'stats' && !(segArgs.includes('--') ? segArgs.slice(0, segArgs.indexOf('--')) : segArgs).includes('--no-stream')) || (effSub === 'logs' && hasContainerLogsFollowFlag(segArgs.slice(logsSubIdx + 1), DOCKER_LOGS_VALUE_FLAGS))) {
+  if (effSub === 'attach' || effSub === 'events' || effSub === 'wait' || ((isComposeCmd || isComposePlugin) && effSub === 'watch') || (effSub === 'stats' && !hasPreDoubleDashDockerFlag(segArgs, '--no-stream')) || (effSub === 'logs' && hasContainerLogsFollowFlag(segArgs, DOCKER_LOGS_VALUE_FLAGS, logsSubIdx + 1))) {
     console.error(`\n   💡 AGENT HINT: '${base} ${effSub}' blocks or streams indefinitely. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }
-  guardShellBodyDockerSubcmds(base, segArgs, firstSub, firstIdx, isComposeCmd, isComposePlugin, composeSub, effSub, hasStdin);
+  guardShellBodyDockerSubcmds(base, segArgs, firstSub, firstIdx, isComposeCmd, isComposePlugin, composeSub, effSub, hasStdin, containerSub?.idx);
   if (effSub === 'run' || effSub === 'exec') {
     const parsed = extractDockerRunExecCommand(segArgs, logsSubIdx >= 0 ? logsSubIdx : undefined);
     if (parsed !== null) guardContainerCommandTarget(parsed.containerCmd, parsed.containerCmdArgs, hasStdin, `${base} ...`);
@@ -483,15 +460,23 @@ export function guardContainerCommandsInShellBody(
   isPwsh = false,
   irOrProvider?: ShellProgramIR | (() => ShellProgramIR),
 ): void {
-  if (!hasContainerCommandCandidate(rawBody, true)) return;
-  const dialect = isPwsh ? 'pwsh' : 'posix';
-  const ir = typeof irOrProvider === 'function'
-    ? irOrProvider()
-    : (irOrProvider ?? parseShellProgram(rawBody, dialect));
-  if (!hasContainerCommandCandidate(ir.normalizedBody, false) && !rawBody.includes("$'") && !rawBody.includes('$"')) return;
-  for (const seg of collectProgramSegmentsRecursive(rawBody, dialect, undefined, ir, 4)) {
-    if (seg.argv.length > 0 && (hasContainerCommandCandidate(seg.rawText, false) || seg.rawText.includes("$'"))) {
-      guardSingleContainerSegment(seg.argv, hasStdin, onContainerInnerBody);
+  if (!shouldParseContainerBody(rawBody, isPwsh)) return;
+  const ir = typeof irOrProvider === 'function' ? irOrProvider() : (irOrProvider ?? parseShellProgram(rawBody, isPwsh ? 'pwsh' : 'posix'));
+  const hasDollarQ = !isPwsh && (rawBody.includes("$'") || rawBody.includes('$"'));
+  if (!hasDollarQ && !hasContainerLiteralOrSplitCandidate(ir.normalizedBody, isPwsh)) return;
+  const visitIr = (curIr: ShellProgramIR, irDepth: number): void => {
+    const curPwsh = curIr.dialect === 'pwsh';
+    for (const seg of curIr.segments) {
+      if (seg.argv.length > 0 && (hasContainerLiteralOrSplitCandidate(seg.rawText, curPwsh) || seg.argv.some(a => BODY_CONTAINER_FAST_RE.test(a)))) {
+        guardSingleContainerSegment(seg.argv, hasStdin, onContainerInnerBody);
+      }
     }
-  }
+    if (irDepth >= 4) return;
+    for (const nested of curIr.nestedSources) {
+      if (nested.kind !== 'heredoc' && shouldParseContainerBody(nested.code, nested.dialect === 'pwsh')) {
+        visitIr(parseShellProgram(nested.code, nested.dialect), irDepth + 1);
+      }
+    }
+  };
+  visitIr(ir, 0);
 }

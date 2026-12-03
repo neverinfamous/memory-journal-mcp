@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { convertToWindowsPath } from '../path-convert.js';
 import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import { findEcosystemScript, safeLstatSync } from '../utils.js';
 import {
@@ -107,7 +108,9 @@ function isKnownGitPath(argStr: string, targetCwd: string, cwd: string, getProbe
   }
   if (SEMVER_TAG_RE.test(argStr) || REMOTE_OR_REF_PREFIX_RE.test(argStr)) return false;
   if (argStr.includes('/') || argStr.includes('\\') || argStr.includes('.')) {
-    return !resolvesAsGitRef(argStr, getProbeCwd());
+    const probeCwd = getProbeCwd();
+    if (probeCwd === undefined) return false;
+    return !resolvesAsGitRef(argStr, probeCwd);
   }
   if (EXTENSIONLESS_REPO_DOC_RE.test(argStr)) return true;
   return false;
@@ -392,10 +395,13 @@ export function rewriteGitInspection(
   }
   let probeCwdChecked = false;
   let probeCwdVal: string | undefined;
+  const toHostDir = (dir: string): string => (process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/.test(dir) ? convertToWindowsPath(dir) : dir);
   const getProbeCwd = (): string | undefined => {
     if (probeCwdChecked) return probeCwdVal;
     probeCwdChecked = true;
-    return (probeCwdVal = isExistingDir(targetCwd) ? targetCwd : (isExistingDir(cwd) ? cwd : undefined));
+    const hostTarget = toHostDir(targetCwd);
+    const hostCwd = toHostDir(cwd);
+    return (probeCwdVal = isExistingDir(hostTarget) ? hostTarget : (isExistingDir(hostCwd) ? hostCwd : undefined));
   };
   let knownPathCache: Map<string, boolean> | undefined;
   const getCache = (): Map<string, boolean> => (knownPathCache ??= new Map<string, boolean>());

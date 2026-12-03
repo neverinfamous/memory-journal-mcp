@@ -112,6 +112,7 @@ function rewriteUnmatchedRgWinGlobs(
   }
   const unmatchedGlobs: string[] = [];
   const extraTargetDirs: string[] = [];
+  const seenTargetDirs = new Set<string>();
   let droppedCount = 0;
   for (const entry of unmatchedEntries) {
     // [INVARIANT]: When concrete non-glob targets already exist, never inject a global `-g` filter for a 0-match glob
@@ -123,7 +124,10 @@ function rewriteUnmatchedRgWinGlobs(
     const split = splitConcreteDirGlobForRg(entry.raw);
     if (split !== null) {
       unmatchedGlobs.push(split.filter);
-      if (!extraTargetDirs.includes(split.targetDir)) extraTargetDirs.push(split.targetDir);
+      if (!seenTargetDirs.has(split.targetDir)) {
+        seenTargetDirs.add(split.targetDir);
+        extraTargetDirs.push(split.targetDir);
+      }
     } else {
       unmatchedGlobs.push(entry.raw);
     }
@@ -335,9 +339,10 @@ export function handleWindowsUnixCommandWrappers(
   // [INTENT]: rg/grep globs expand in-process within Win32 CreateProcessW argv limits; oversized globs degrade to -g filters or shell globs.
   const reserveChars = resolvedCmd.length + 128;
   const preExpansionArgs = [...resolvedArgs];
-  const expansion = expandGlobArgsInProcess(resolvedArgs, globIdxs, globCwd, payload.target === 'wsl2', reserveChars);
+  const abortOnOverflow = cmdBasenameForGlob !== 'rg' || payload.target === 'wsl2';
+  const expansion = expandGlobArgsInProcess(resolvedArgs, globIdxs, globCwd, payload.target === 'wsl2', reserveChars, abortOnOverflow);
   resolvedArgs = expansion.args;
-  if (expansion.overflowed && (cmdBasenameForGlob !== 'rg' || payload.target === 'wsl2')) {
+  if (expansion.overflowed && abortOnOverflow) {
     return wrapUnixGlobThroughShell(cmdBasenameForGlob, preExpansionArgs, getExemptIndices(), payload);
   }
   if (expansion.expandedCount > 0) {
@@ -367,12 +372,23 @@ export function handleWindowsUnixCommandWrappers(
  * [INTENT]: Expand shell-style globs with fs.globSync relative to cwd while excluding build/vendor dirs unless explicitly targeted
  * and enforcing Win32 CreateProcessW serialized argv length budgets so massive expansions never trigger ENAMETOOLONG.
  */
+function exceedsWin32GlobBudget(rawMatches: readonly string[], runningChars: number, pattern: string, toWsl: boolean): boolean {
+  if (toWsl && pattern.startsWith('//')) return false;
+  let rawChars = 0;
+  for (let k = 0; k < rawMatches.length; k++) {
+    rawChars += (rawMatches[k]?.length ?? 0) + 3;
+    if (runningChars + rawChars > MAX_WIN32_ARGV_CHARS) return true;
+  }
+  return false;
+}
+
 export function expandGlobArgsInProcess(
   args: string[],
   globIdxs: number[],
   cwd: string,
   toWsl = false,
   reserveChars = 128,
+  abortOnOverflow = false,
 ): { args: string[]; expandedCount: number; matchCount: number; overflowed?: boolean; overflowedGlobs?: Set<string> } {
   const idxSet = new Set(globIdxs);
   const out: string[] = [];
@@ -381,16 +397,10 @@ export function expandGlobArgsInProcess(
   let overflowed = false;
   const overflowedGlobs = new Set<string>();
   let runningChars = estimateCommandChars('', args.filter((_, idx) => !idxSet.has(idx))) + reserveChars;
-  args.forEach((arg, idx) => {
-    if (!idxSet.has(idx)) {
-      out.push(arg);
-      return;
-    }
-    if (hasUnsafeWin32PathSyntax(arg)) {
-      out.push(arg);
-      runningChars += arg.length + 3;
-      return;
-    }
+  for (let idx = 0; idx < args.length; idx++) {
+    const arg = args[idx] ?? '';
+    if (!idxSet.has(idx)) { out.push(arg); continue; }
+    if (hasUnsafeWin32PathSyntax(arg)) { out.push(arg); runningChars += arg.length + 3; continue; }
     const isWslMount = process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(arg);
     const pattern = (isWslMount ? convertToWindowsPath(arg) : arg).replace(/\\/g, '/');
     const activeExcludeDirs = getActiveExcludeDirsForPattern(pattern);
@@ -398,44 +408,36 @@ export function expandGlobArgsInProcess(
       ? undefined
       : (entryPath: string): boolean => {
           const slashIdx = Math.max(entryPath.lastIndexOf('/'), entryPath.lastIndexOf('\\'));
-          const base = (slashIdx === -1 ? entryPath : entryPath.slice(slashIdx + 1)).toLowerCase();
-          return activeExcludeDirs.has(base);
+          return activeExcludeDirs.has((slashIdx === -1 ? entryPath : entryPath.slice(slashIdx + 1)).toLowerCase());
         };
-    let matches: string[];
+    let rawMatches: string[];
     try {
-      matches = fs.globSync(pattern, excludeOpt === undefined ? { cwd } : { cwd, exclude: excludeOpt }).map(m => m.replace(/\\/g, '/')).sort();
+      rawMatches = fs.globSync(pattern, excludeOpt === undefined ? { cwd } : { cwd, exclude: excludeOpt });
     } catch (err: unknown) {
       const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
       if (code !== 'ENOENT' && code !== 'ENOTDIR') {
         console.error(`⚠️ Glob expansion warning (${pattern}): ${err instanceof Error ? err.message : String(err)}`);
       }
-      matches = [];
+      rawMatches = [];
     }
-    if (matches.length === 0) {
-      out.push(arg);
-      runningChars += arg.length + 3;
-      return;
+    if (rawMatches.length === 0) { out.push(arg); runningChars += arg.length + 3; continue; }
+    if (exceedsWin32GlobBudget(rawMatches, runningChars, pattern, toWsl)) {
+      if (abortOnOverflow) return { args, expandedCount: 0, matchCount: 0, overflowed: true };
+      overflowed = true; overflowedGlobs.add(arg); out.push(arg); runningChars += arg.length + 3; continue;
     }
+    const matches = rawMatches.map(m => m.replace(/\\/g, '/')).sort();
     const mapped = toWsl ? matches.map(m => convertToWslPath(m)) : matches;
     const addedChars = mapped.reduce((sum, m) => sum + m.length + 3, 0);
     if (runningChars + addedChars > MAX_WIN32_ARGV_CHARS) {
-      overflowed = true;
-      overflowedGlobs.add(arg);
-      out.push(arg);
-      runningChars += arg.length + 3;
-      return;
+      if (abortOnOverflow) return { args, expandedCount: 0, matchCount: 0, overflowed: true };
+      overflowed = true; overflowedGlobs.add(arg); out.push(arg); runningChars += arg.length + 3; continue;
     }
     runningChars += addedChars;
     expandedCount++;
     matchCount += matches.length;
     out.push(...mapped);
-  });
-  return {
-    args: out,
-    expandedCount,
-    matchCount,
-    ...(overflowed ? { overflowed: true, overflowedGlobs } : {}),
-  };
+  }
+  return { args: out, expandedCount, matchCount, ...(overflowed ? { overflowed: true, overflowedGlobs } : {}) };
 }
 
 export {

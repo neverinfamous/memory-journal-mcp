@@ -81,7 +81,7 @@ export function readRipgrepSearchFlags(ctx: ExecutionContext): RipgrepSearchFlag
         hasPatternFlag = true;
         if (isFileFlag || shortInfo.tailChar === 'f') sawFileFlag = true;
       }
-      if (!hasNonStandardDashArg && !RG_SHORT_FLAG_RE.test(arg) && !(arg.startsWith('--') && RG_LONG_FLAG_RE.test(arg))) hasNonStandardDashArg = true;
+      if (!hasNonStandardDashArg && !(arg.startsWith('--') ? RG_LONG_FLAG_RE.test(arg) : RG_SHORT_FLAG_RE.test(arg))) hasNonStandardDashArg = true;
       if (!hasHyphenCandidate && !shortInfo.takesSeparateValue && isRgHyphenCandidateFlag(arg)) hasHyphenCandidate = true;
       if (shortInfo.takesSeparateValue) {
         if ((isSeparateE || (shortInfo.tailChar === 'e' && !isFileFlag)) && firstEValIdx === -1 && i + 1 < args.length) firstEValIdx = i + 1;
@@ -120,7 +120,8 @@ function isRipgrepPathLikeWithCache(arg: string, cwd: string | undefined, kindCa
   if (!hasUriOrNonDriveColon(arg) && !WS_CHAR_RE.test(arg)) {
     if (hasUnmistakableStructuredPathPrefix(arg) && !hasUnambiguousRegexMeta(arg.replace(STRIP_STRUCTURED_META_RE, ''))) return true;
     if (!hasUnambiguousRegexMeta(arg)) {
-      const isExplicitRelOrDrive = WIN_DRIVE_SLASH_RE.test(arg) || REL_DOT_SLASH_RE.test(arg);
+      const isExplicitRelOrDrive = (arg.includes(':') && WIN_DRIVE_SLASH_RE.test(arg))
+        || (arg.charCodeAt(0) === 46 && REL_DOT_SLASH_RE.test(arg));
       if ((isExplicitRelOrDrive || !hasBackslashRegexEscape(arg, cwd, kindCache)) && (
         arg === '.' || arg === '..'
         || arg.startsWith('./') || arg.startsWith('../')
@@ -408,6 +409,12 @@ export function healRipgrepPatternShape(
   const hasHelpOrVersion = flags.hasHelpOrVersion || hasFiles;
   const preHyphenLen = ctx.args.length;
   const postShapeFlags = mutated ? readRipgrepSearchFlags(ctx) : flags;
+  let cachedCwd: ReturnType<typeof resolveCtxCwd>;
+  let resolvedCwdOnce = false;
+  const getCtxCwd = (): ReturnType<typeof resolveCtxCwd> => {
+    if (!resolvedCwdOnce) { resolvedCwdOnce = true; cachedCwd = resolveCtxCwd(ctx); }
+    return cachedCwd;
+  };
   healRipgrepHyphenPatterns(
     ctx,
     flags.hasPatternFlag,
@@ -415,7 +422,7 @@ export function healRipgrepPatternShape(
     postShapeFlags.hasDoubleDash,
     postShapeFlags.hasHyphenCandidate,
     postShapeFlags.patternIdx,
-    (arg) => isRipgrepPathLikeWithCache(arg, resolveCtxCwd(ctx), getCache()),
+    (arg) => isRipgrepPathLikeWithCache(arg, getCtxCwd(), getCache()),
   );
   const hyphenMutated = ctx.args.length !== preHyphenLen;
   if (hyphenMutated) mutated = true;

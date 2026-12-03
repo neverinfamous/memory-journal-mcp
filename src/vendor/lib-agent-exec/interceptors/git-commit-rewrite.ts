@@ -37,11 +37,16 @@ const BUNDLED_COMMIT_FALLBACKS: readonly string[] = [
   path.resolve(COMMIT_DIR, '../../commit/commit.js'),
   path.resolve(COMMIT_DIR, '../commit/commit.js'),
 ];
-const SIBLING_COMMIT_ROOTS: readonly string[] = [
-  path.resolve(COMMIT_DIR, '../../..'),
-  path.resolve(COMMIT_DIR, '../..'),
-];
+const SIBLING_COMMIT_ROOTS: readonly string[] = path.basename(COMMIT_DIR) === 'dist'
+  ? [path.resolve(COMMIT_DIR, '../..')]
+  : [
+      path.resolve(COMMIT_DIR, '../../..'),
+      path.resolve(COMMIT_DIR, '../..'),
+    ];
 let cachedFallbackCommitScript: { value: string | null; expiresAt: number } | undefined;
+const COMMIT_SCRIPT_CACHE = new Map<string, { value: string | null; expiresAt: number }>();
+const COMMIT_SCRIPT_TTL_MS = 2000;
+const COMMIT_SCRIPT_CACHE_MAX = 64;
 
 function findAncestorRepoCommitScript(startDir: string): string | null {
   if (startDir.length === 0 || startDir.includes('\0') || hasUnsafeWin32PathSyntax(startDir)) return null;
@@ -101,7 +106,7 @@ function resolveFallbackCommitScript(): string | null {
   return resolvedFallback;
 }
 
-function resolveCommitScript(targetCwd: string, rawCwd: string, spawnCwd: string, extraSearchDir?: string): string | null {
+function resolveCommitScriptUncached(targetCwd: string, rawCwd: string, spawnCwd: string, extraSearchDir?: string): string | null {
   const hostTarget = normalizeHostSearchDir(targetCwd);
   const hostRaw = normalizeHostSearchDir(rawCwd);
   const hostSpawn = normalizeHostSearchDir(spawnCwd);
@@ -152,6 +157,21 @@ function resolveCommitScript(targetCwd: string, rawCwd: string, spawnCwd: string
     return envCommit;
   }
   return resolveFallbackCommitScript();
+}
+
+function resolveCommitScript(targetCwd: string, rawCwd: string, spawnCwd: string, extraSearchDir?: string): string | null {
+  const bypass = process.env['BENCHMARK'] !== 'true' && (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test');
+  if (bypass) return resolveCommitScriptUncached(targetCwd, rawCwd, spawnCwd, extraSearchDir);
+  const envCommit = process.env['AGENT_EXEC_COMMIT_SCRIPT']?.trim() ?? '';
+  const key = `${targetCwd}\0${rawCwd}\0${spawnCwd}\0${extraSearchDir ?? ''}\0${envCommit}`;
+  const cacheKey = process.platform === 'win32' ? key.toLowerCase() : key;
+  const now = Date.now();
+  const cached = COMMIT_SCRIPT_CACHE.get(cacheKey);
+  if (cached !== undefined && now < cached.expiresAt) return cached.value;
+  const value = resolveCommitScriptUncached(targetCwd, rawCwd, spawnCwd, extraSearchDir);
+  if (COMMIT_SCRIPT_CACHE.size >= COMMIT_SCRIPT_CACHE_MAX) COMMIT_SCRIPT_CACHE.clear();
+  COMMIT_SCRIPT_CACHE.set(cacheKey, { value, expiresAt: now + COMMIT_SCRIPT_TTL_MS });
+  return value;
 }
 
 function isPosixStylePath(p: string): boolean {

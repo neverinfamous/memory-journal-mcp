@@ -73,7 +73,7 @@ function healFileToolToken(token: string, isDirTool: boolean, isMutatingTool: bo
     const isPlainRelWin = unquoted.includes('\\') && PLAIN_REL_WIN_RE.test(unquoted);
     if (isDriveWin || isPlainRelWin) {
       const converted = convertToWslPath(unquoted);
-      return converted === unquoted ? null : quoteWrap(token, converted);
+      return converted === unquoted ? null : quoteWrap(token, converted, target);
     }
     return null;
   }
@@ -83,7 +83,7 @@ function healFileToolToken(token: string, isDirTool: boolean, isMutatingTool: bo
   const res = healSingleEvalPathResult(trimmed, isDirTool, cwd, target, cache);
   if (res === null || res.healed === unquoted) return null;
   const { healed, normalizedOnly } = res;
-  const wrapped = quoteWrap(token, healed);
+  const wrapped = quoteWrap(token, healed, target);
   if (wrapped === null) return null;
   const isBarrel = BARREL_INDEX_RE.test(healed) && !BARREL_INDEX_RE.test(trimmed);
   const hint = normalizedOnly
@@ -198,7 +198,7 @@ function healSearchToken(
   if (path.extname(cleanTargetPath).length === 0 && !cleanTargetPath.includes('/') && !cleanTargetPath.includes('\\')) return null;
   const res = healSingleEvalPathResult(token, true, cwd, target, cache);
   if (res === null || res.healed === unquoted) return null;
-  const wrapped = quoteWrap(token, res.healed);
+  const wrapped = quoteWrap(token, res.healed, target);
   if (wrapped === null) return null;
   const hint = res.normalizedOnly
     ? `Search path '${token}' in eval code requires WSL path normalization.`
@@ -230,7 +230,7 @@ function healRunnerToken(token: string, runnerCmd: string, cwd: string, target: 
   if (!isPathLike) return null;
   const res = healSingleEvalPathResult(trimmed, false, cwd, target, cache);
   if (res === null || res.healed === cleanPath) return null;
-  const wrapped = quoteWrap(token, res.healed);
+  const wrapped = quoteWrap(token, res.healed, target);
   if (wrapped === null) return null;
   const hint = res.normalizedOnly
     ? `Script path '${trimmed}' in eval code requires WSL path normalization.`

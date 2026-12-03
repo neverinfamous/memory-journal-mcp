@@ -325,28 +325,40 @@ function processAddPathSpec(rawSpec: string, state: AddSpecScanState): void {
   const posixNorm = path.posix.normalize(magic.cleaned);
   const fsSpec = process.platform === 'win32' && MNT_PREFIX_RE.test(posixNorm) ? convertToWindowsPath(posixNorm) : posixNorm;
   const absResolved = path.resolve(baseDir, fsSpec);
-  const realResolved = state.getCachedRealpath(absResolved);
   const checkPosix = posixNorm !== rawSpec;
   const checkAbs = absResolved !== rawSpec && absResolved !== posixNorm;
-  const checkReal = realResolved !== null && realResolved !== absResolved;
-  if (isPrivateRuntimePath(rawSpec) || (checkPosix && isPrivateRuntimePath(posixNorm)) || (checkAbs && isPrivateRuntimePath(absResolved)) || (checkReal && isPrivateRuntimePath(realResolved))) {
-    blockGitAdd(`Refusing to ${state.hasForce ? 'force-add' : 'add'} '${rawSpec}': scratch/cache directories and *issues.jsonl logs are private runtime state.`, `Remove '${rawSpec}' from 'git add' (and drop -f). Stage explicit tracked paths only.`);
+  const blockPrivate = (): void => blockGitAdd(`Refusing to ${state.hasForce ? 'force-add' : 'add'} '${rawSpec}': scratch/cache directories and *issues.jsonl logs are private runtime state.`, `Remove '${rawSpec}' from 'git add' (and drop -f). Stage explicit tracked paths only.`);
+  const blockSecret = (): void => blockGitAdd(`Refusing to ${state.hasForce ? 'force-add' : 'add'} '${rawSpec}': secrets/env/private key files must never be staged.`, `Remove '${rawSpec}' from 'git add'.`);
+  if (isPrivateRuntimePath(rawSpec) || (checkPosix && isPrivateRuntimePath(posixNorm)) || (checkAbs && isPrivateRuntimePath(absResolved))) {
+    blockPrivate();
+    return;
   }
   const segRaw = getLastPathSeg(rawSpec);
   const segPosix = checkPosix ? getLastPathSeg(posixNorm) : segRaw;
   const segAbs = checkAbs ? getLastPathSeg(absResolved) : segPosix;
-  const segReal = checkReal ? getLastPathSeg(realResolved) : segAbs;
   if (isSensitiveSecretPath(rawSpec) || (checkPosix && segPosix !== segRaw && isSensitiveSecretPath(posixNorm))
-    || (checkAbs && segAbs !== segRaw && segAbs !== segPosix && isSensitiveSecretPath(absResolved))
-    || (checkReal && segReal !== segRaw && segReal !== segPosix && segReal !== segAbs && isSensitiveSecretPath(realResolved))) {
-    blockGitAdd(`Refusing to ${state.hasForce ? 'force-add' : 'add'} '${rawSpec}': secrets/env/private key files must never be staged.`, `Remove '${rawSpec}' from 'git add'.`);
+    || (checkAbs && segAbs !== segRaw && segAbs !== segPosix && isSensitiveSecretPath(absResolved))) {
+    blockSecret();
+    return;
+  }
+  const hasGlobMeta = GLOB_META_RE.test(magic.cleaned);
+  const realResolved = hasGlobMeta || magic.hasNonLiteralMagic ? null : state.getCachedRealpath(absResolved);
+  const checkReal = realResolved !== null && realResolved !== absResolved;
+  if (checkReal && isPrivateRuntimePath(realResolved)) {
+    blockPrivate();
+    return;
+  }
+  const segReal = checkReal ? getLastPathSeg(realResolved) : segAbs;
+  if (checkReal && segReal !== segRaw && segReal !== segPosix && segReal !== segAbs && isSensitiveSecretPath(realResolved)) {
+    blockSecret();
+    return;
   }
   let cachedDirFlag: boolean | undefined;
   const isDirTarget = (): boolean => (cachedDirFlag ??= realResolved !== null && state.getCachedIsDir(realResolved, absResolved));
   const normAbs = process.platform === 'win32' ? absResolved.toLowerCase() : absResolved;
   if (isSameFsPath(absResolved, state.repoRoot) || isContainedNormalizedPath(state.normRepoRoot, normAbs)) {
     state.hasFullRepoScan = true;
-  } else if (!state.hasFullRepoScan && (GLOB_META_RE.test(magic.cleaned) || magic.hasNonLiteralMagic || isDirTarget() || (state.hasIcasePathspecs && magic.cleaned.length > 0))) {
+  } else if (!state.hasFullRepoScan && (hasGlobMeta || magic.hasNonLiteralMagic || isDirTarget() || (state.hasIcasePathspecs && magic.cleaned.length > 0))) {
     const targetSpec = magic.hasNonLiteralMagic ? rawSpec.trim().replace(ADD_SPEC_QUOTES_RE, '') : (magic.isTopRooted ? `:/${magic.cleaned}` : magic.cleaned);
     state.broadScanTargets.push(targetSpec);
   }
@@ -365,6 +377,23 @@ function processAddPathSpec(rawSpec: string, state: AddSpecScanState): void {
   if (!isAgents) { state.hasNonAgentsPath = true; return; }
   const canProbeFromRoot = relToRoot.length > 0 && !relToRoot.startsWith('..');
   state.agentsProbes.push({ rawSpec, probeRoot: canProbeFromRoot ? state.repoRoot : baseDir, probeTarget: canProbeFromRoot ? relToRoot : magic.cleaned, isWildcardOrRootGlob });
+}
+
+function createGitAddDirProbe(lstatCache: Map<string, fs.Stats | null>): (p: string, origAbs?: string) => boolean {
+  const isDirCache = new Map<string, boolean>();
+  return (p: string, origAbs?: string): boolean => {
+    let val = isDirCache.get(p);
+    if (val === undefined) {
+      let lst = lstatCache.get(p) ?? (origAbs !== undefined ? lstatCache.get(origAbs) : undefined);
+      if (lst === undefined) {
+        lst = fs.lstatSync(p, { throwIfNoEntry: false }) ?? null;
+        lstatCache.set(p, lst);
+      }
+      val = lst === null ? false : (!lst.isSymbolicLink() ? lst.isDirectory() : fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() === true);
+      isDirCache.set(p, val);
+    }
+    return val;
+  };
 }
 
 export function healGitAddForceFlag(
@@ -405,25 +434,15 @@ export function healGitAddForceFlag(
   const paths = (preCollectedPathspecs ?? collectGitPathspecs(ctx.args.slice(addIdx + 1))).map(s => s.value);
   const realpathCache = new Map<string, string | null>();
   const parentRealpathCache = new Map<string, string | null>();
-  const isDirCache = new Map<string, boolean>();
+  const lstatCache = preLstatCache ?? new Map<string, fs.Stats | null>();
   const state: AddSpecScanState = {
     repoRoot,
     normRepoRoot: process.platform === 'win32' ? repoRoot.toLowerCase() : repoRoot,
     gitCwd, rootAgentsDir,
     normRootAgentsDir: process.platform === 'win32' ? rootAgentsDir.toLowerCase() : rootAgentsDir,
     hasForce,
-    getCachedRealpath: (p: string): string | null => resolveAddRealpath(p, realpathCache, parentRealpathCache, preLstatCache),
-    getCachedIsDir: (p: string, origAbs?: string): boolean => {
-      let val = isDirCache.get(p);
-      if (val === undefined) {
-        const lst = preLstatCache?.get(p) ?? (origAbs !== undefined ? preLstatCache?.get(origAbs) : undefined);
-        val = lst !== undefined && lst !== null && !lst.isSymbolicLink()
-          ? lst.isDirectory()
-          : fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() === true;
-        isDirCache.set(p, val);
-      }
-      return val;
-    },
+    getCachedRealpath: (p: string): string | null => resolveAddRealpath(p, realpathCache, parentRealpathCache, lstatCache),
+    getCachedIsDir: createGitAddDirProbe(lstatCache),
     ensureAgentsForceGuarded, broadScanTargets: [], agentsProbes: [],
     hasFullRepoScan: hasBroadAll || hasUpdateFlag,
     hasIcasePathspecs: gitOverrideFlags.includes('--icase-pathspecs') || ['1', 'true', 'yes', 'on'].includes(((ctx.payload.env !== undefined && Object.hasOwn(ctx.payload.env, 'GIT_ICASE_PATHSPECS') ? ctx.payload.env['GIT_ICASE_PATHSPECS'] : process.env['GIT_ICASE_PATHSPECS']) ?? '').trim().toLowerCase()),

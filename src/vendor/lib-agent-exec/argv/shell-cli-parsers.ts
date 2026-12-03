@@ -4,8 +4,7 @@
  * and PowerShell (`pwsh`/`powershell`), replacing nested regex lookaheads (`POSIX_PRE_C_FLAGS`,
  * `PWSH_PRE_C_FLAGS`, `IMPLICIT_PWSH_REGEX`).
  */
-import { isPwshValueFlag } from '../interceptors/repl-runtime-parsers.js';
-import { isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag } from '../interceptors/system-command-context.js';
+import { isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag, isPwshValueFlag } from './tool-specs.js';
 
 export interface PosixShellParseInfo {
   readonly sawInteractive: boolean;
@@ -42,91 +41,74 @@ function countPosixOptionConsumers(shortBody: string): number {
   return count;
 }
 
+interface PosixScanState {
+  sawInteractive: boolean;
+  sawInlineC: boolean;
+  sawStdinFlag: boolean;
+}
+
+function buildPosixResult(state: PosixScanState, inlineBody: string | undefined, postCommandArgs: readonly string[]): PosixShellParseInfo {
+  return {
+    sawInteractive: state.sawInteractive,
+    sawInlineC: state.sawInlineC,
+    sawStdinFlag: state.sawStdinFlag,
+    inlineBody,
+    postCommandArgs,
+  };
+}
+
+function stepPosixShortOption(a: string, i: number, args: readonly string[], state: PosixScanState): { done?: PosixShellParseInfo; advance: number } {
+  const shortBody = a.slice(1);
+  const isDash = a.charCodeAt(0) === 45;
+  if (isDash && state.sawInlineC && shortBody.includes('c')) {
+    return { done: buildPosixResult(state, a, args.slice(i + 1)), advance: 0 };
+  }
+  if (isDash && shortBody.includes('i')) state.sawInteractive = true;
+  if (isDash && shortBody.includes('s')) state.sawStdinFlag = true;
+  if (isDash && shortBody.includes('c')) state.sawInlineC = true;
+  return { advance: countPosixOptionConsumers(shortBody) };
+}
+
 /**
  * [INTENT]: Linearly parse POSIX shell (`bash`/`sh`/`zsh`/`ash`/`dash`) options in O(N),
  * handling `-o`/`+o`/`-O`/`+O`, `--rcfile`/`--init-file`, `-co pipefail "cmd"`, `--command=...`,
  * and rejecting PowerShell-style single-dash `-command`.
  */
 export function parsePosixShellInvocation(args: readonly string[]): PosixShellParseInfo {
-  let sawInteractive = false;
-  let sawInlineC = false;
-  let sawStdinFlag = false;
+  const state: PosixScanState = { sawInteractive: false, sawInlineC: false, sawStdinFlag: false };
 
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined) continue;
     if (a === '--') {
-      return {
-        sawInteractive,
-        sawInlineC,
-        sawStdinFlag,
-        inlineBody: sawInlineC ? args[i + 1] : undefined,
-        postCommandArgs: sawInlineC ? args.slice(i + 2) : [],
-      };
+      return buildPosixResult(state, state.sawInlineC ? args[i + 1] : undefined, state.sawInlineC ? args.slice(i + 2) : []);
     }
     const low = a.toLowerCase();
     if (low === '-command') {
-      return { sawInteractive, sawInlineC: false, sawStdinFlag, inlineBody: undefined, postCommandArgs: [] };
+      return buildPosixResult({ ...state, sawInlineC: false }, undefined, []);
     }
-    if (low === '--interactive') {
-      sawInteractive = true;
-      continue;
-    }
+    if (low === '--interactive') { state.sawInteractive = true; continue; }
     if (low === '--command') {
-      if (sawInlineC) {
-        return {
-          sawInteractive,
-          sawInlineC: true,
-          sawStdinFlag,
-          inlineBody: a,
-          postCommandArgs: args.slice(i + 1),
-        };
-      }
-      sawInlineC = true;
+      if (state.sawInlineC) return buildPosixResult(state, a, args.slice(i + 1));
+      state.sawInlineC = true;
       continue;
     }
     if (low.startsWith('--command=')) {
-      return {
-        sawInteractive,
-        sawInlineC: true,
-        sawStdinFlag,
-        inlineBody: sawInlineC ? a : a.slice('--command='.length),
-        postCommandArgs: args.slice(i + 1),
-      };
+      const body = state.sawInlineC ? a : a.slice('--command='.length);
+      return buildPosixResult({ ...state, sawInlineC: true }, body, args.slice(i + 1));
     }
-    if (low === '--rcfile' || low === '--init-file') {
-      i += 1;
-      continue;
-    }
+    if (low === '--rcfile' || low === '--init-file') { i += 1; continue; }
     if (low.startsWith('--')) continue;
     if (POSIX_OPT_ALPHA_RE.test(a)) {
-      const shortBody = a.slice(1);
-      const isDash = a.charCodeAt(0) === 45;
-      if (isDash && sawInlineC && shortBody.includes('c')) {
-        return {
-          sawInteractive,
-          sawInlineC: true,
-          sawStdinFlag,
-          inlineBody: a,
-          postCommandArgs: args.slice(i + 1),
-        };
-      }
-      if (isDash && shortBody.includes('i')) sawInteractive = true;
-      if (isDash && shortBody.includes('s')) sawStdinFlag = true;
-      if (isDash && shortBody.includes('c')) sawInlineC = true;
-      i += countPosixOptionConsumers(shortBody);
+      const step = stepPosixShortOption(a, i, args, state);
+      if (step.done !== undefined) return step.done;
+      i += step.advance;
       continue;
     }
-    return {
-      sawInteractive,
-      sawInlineC,
-      sawStdinFlag,
-      inlineBody: sawInlineC ? a : undefined,
-      postCommandArgs: sawInlineC ? args.slice(i + 1) : [],
-    };
+    return buildPosixResult(state, state.sawInlineC ? a : undefined, state.sawInlineC ? args.slice(i + 1) : []);
   }
 
-  return { sawInteractive, sawInlineC, sawStdinFlag, inlineBody: undefined, postCommandArgs: [] };
+  return buildPosixResult(state, undefined, []);
 }
 
 function isKnownPwshBoolPrefix(head: string): boolean {
@@ -186,6 +168,7 @@ export function parsePwshShellInvocation(args: readonly string[]): PwshShellPars
       return { hasNoExit, kind: 'inline-cmd', hasInlineOperand: hasColon || i + 1 < args.length, inlineBody: parts.join(' ') };
     }
     if (head.length >= 2 && '-version'.startsWith(head)) {
+      if (colonVal !== undefined && PWSH_VER_NUM_RE.test(colonVal)) continue;
       if (colonVal === undefined && PWSH_VER_NUM_RE.test(args[i + 1] ?? '')) i += 1;
       else sawHelp = true;
       continue;

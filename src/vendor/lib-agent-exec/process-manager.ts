@@ -109,7 +109,7 @@ function killWindowsDescendantsFallback(rootPid: number): void {
         '-ExecutionPolicy',
         'Bypass',
         '-Command',
-        'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ParentProcessId),$($_.ProcessId)" }',
+        'Get-CimInstance Win32_Process -Property ParentProcessId,ProcessId | ForEach-Object { "$($_.ParentProcessId),$($_.ProcessId)" }',
       ],
       { encoding: 'utf8', timeout: 10000, windowsHide: true },
     );
@@ -276,8 +276,10 @@ function killWindowsTree(child: ChildProcess, pid: number, parentGone: boolean):
     killWslProcessGroup(spawnargs);
   }
   if (parentGone) {
-    const alive = isPidStillRunning(pid);
-    if (alive || !alreadySwept) {
+    if (isPidStillRunning(pid)) {
+      sweptWinChildren.add(child);
+      if (taskkillTree(pid) === 'failed') killWindowsDescendantsFallback(pid);
+    } else if (!sweptWinChildren.has(child)) {
       sweptWinChildren.add(child);
       killWindowsDescendantsFallback(pid);
     }

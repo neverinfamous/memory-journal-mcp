@@ -201,8 +201,11 @@ function scanKubectlExecOrRun(
   };
 }
 
-export function extractKubectlContainerTarget(args: readonly string[]): { containerCmd: string; containerCmdArgs: string[] } | null {
-  const sub = extractKubectlSubcommand(args);
+export function extractKubectlContainerTarget(
+  args: readonly string[],
+  preSub?: { subCmd: string; idx: number },
+): { containerCmd: string; containerCmdArgs: string[] } | null {
+  const sub = preSub ?? extractKubectlSubcommand(args);
   if (sub === undefined || (sub.subCmd !== 'exec' && sub.subCmd !== 'run')) return null;
   const scanned = scanKubectlExecOrRun(args, sub.subCmd, sub.idx, true, false);
   return scanned.containerCmd !== undefined ? { containerCmd: scanned.containerCmd, containerCmdArgs: scanned.containerCmdArgs } : null;
@@ -258,6 +261,7 @@ function hasKubectlExecRunHelpFlag(args: readonly string[], subCmd: string, subI
 }
 
 export function hasKubectlHelpFlag(args: readonly string[], sub: { subCmd: string; idx: number } | undefined): boolean {
+  if (!args.includes('--help') && !args.includes('-h')) return false;
   if (sub !== undefined && (sub.subCmd === 'exec' || sub.subCmd === 'run')) {
     return hasKubectlExecRunHelpFlag(args, sub.subCmd, sub.idx);
   }

@@ -17,10 +17,11 @@ export {
   unescapeDoubleQuotedInner,
 };
 
+import { ENV_ASSIGN_RE } from '../argv/tool-specs.js';
+export { ENV_ASSIGN_RE };
 const SU_C_FLAG_RE = /^-[lmpt]*c([\s\S]*)$/;
 const ENV_S_FLAG_RE = /^-[i0v]*S([\s\S]*)$/;
 const WRAPPER_DIR_PREFIX_RE = /^.*[\\/]/;
-export const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 export const SHELL_BODY_WRAPPERS: ReadonlySet<string> = new Set(['sudo', 'env', 'su', 'doas', 'time', 'timeout', 'stdbuf', 'nohup', 'exec', 'wsl', 'wsl.exe', 'nice', 'ionice', 'setsid', 'eval', 'chrt', 'taskset']);
 export const SHELL_BODY_CONTROL_PREFIXES: ReadonlySet<string> = new Set(['if', 'then', 'elif', 'else', 'do', 'while', 'until', '!', 'command', 'builtin']);
 export const SHELL_BODY_REDIR_RE = /^(?:[0-9]+|&)?(?:>>?|<>|<&|>&|<<<?|<(?!\())\S*$/;
@@ -206,24 +207,40 @@ function isSafeGluedTrailingCode(code: number): boolean {
     || code === 95 || code === 58 || code === 61 || code === 46 || code === 47 || code === 43 || code === 45;
 }
 
-export function readTrailingShellWord(body: string, start: number): string {
+export function readTrailingShellWord(body: string, start: number, maxOutLen = 64): string | null {
   let out: string | null = null;
+  let outLen = 0;
   let segStart = start;
   let i = start;
-  for (; i < body.length; i++) {
+  const scanLimit = Math.min(body.length, start + maxOutLen * 2 + 16);
+  for (; i < scanLimit; i++) {
     const code = body.charCodeAt(i);
     if (code === 39 || code === 34) {
-      out = (out ?? '') + body.slice(segStart, i);
+      const piece = body.slice(segStart, i);
+      outLen += piece.length;
+      if (outLen > maxOutLen) return null;
+      out = (out ?? '') + piece;
       segStart = i + 1;
       continue;
     }
-    if (!isSafeGluedTrailingCode(code)) break;
+    if (!isSafeGluedTrailingCode(code)) {
+      const tail = body.slice(segStart, i);
+      if (outLen + tail.length > maxOutLen) return null;
+      return out === null ? tail : out + tail;
+    }
   }
-  return out === null ? body.slice(segStart, i) : out + body.slice(segStart, i);
+  if (i < body.length) return null;
+  const tail = body.slice(segStart, i);
+  if (outLen + tail.length > maxOutLen) return null;
+  return out === null ? tail : out + tail;
 }
 
-export function shouldUnwrapQuotedFlagOrSubcmd(segActive: boolean, segHeadBase: string, rawInner: string, gluedPrev = '', gluedNext = ''): boolean {
-  if ((rawInner.length === 0 && gluedPrev.length === 0 && gluedNext.length === 0) || (!segActive && !QUOTED_FLAG_HEAD_CMDS.has(segHeadBase))) return false;
+export function shouldUnwrapQuotedFlagOrSubcmd(
+  segActive: boolean, segHeadBase: string, rawInner: string, gluedPrev = '', gluedNext: string | null = '',
+): boolean {
+  if (gluedNext === null || (!segActive && !QUOTED_FLAG_HEAD_CMDS.has(segHeadBase))) return false;
+  const totalLen = gluedPrev.length + rawInner.length + gluedNext.length;
+  if (totalLen === 0 || totalLen > 64) return false;
   const combined = gluedPrev.length > 0 || gluedNext.length > 0 ? `${gluedPrev}${rawInner}${gluedNext}` : rawInner;
   return QUOTED_SAFE_FLAG_RE.test(combined) || QUOTED_SUBCMD_WORDS.has(combined.toLowerCase()) || (segHeadBase === 'sftp' && combined === '-');
 }
@@ -323,6 +340,7 @@ export function scanLastPlainSegmentDelim(body: string, start: number, end: numb
   let unmatchedCloseIdx = -1;
   for (let i = end - 1; i >= start; i--) {
     const ch = body[i];
+    if (ch !== ')' && ch !== '(' && ch !== '&' && ch !== '\n' && ch !== ';' && ch !== '|' && ch !== '{' && (isPwsh || ch !== '`')) continue;
     if (isEscapedDelimAt(body, i, start, isPwsh)) continue;
     if (ch === ')') { if (parenDepth === 0) unmatchedCloseIdx = i; parenDepth++; continue; }
     if (ch === '(') {

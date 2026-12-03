@@ -37,7 +37,7 @@ export function consumesNextDockerGlobalFlag(arg: string, activeFlags: ReadonlyS
   return false;
 }
 
-function hasExplicitDockerHost(args: readonly string[], payloadEnv: Record<string, string> | undefined): boolean {
+function hasExplicitDockerHostFlag(args: readonly string[]): boolean {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
@@ -45,6 +45,10 @@ function hasExplicitDockerHost(args: readonly string[], payloadEnv: Record<strin
     if (consumesNextDockerGlobalFlag(a, DOCKER_GLOBAL_VALUE_FLAGS)) { i++; continue; }
     if (!a.startsWith('-')) break;
   }
+  return false;
+}
+
+function hasEnvDockerHost(payloadEnv: Record<string, string> | undefined): boolean {
   const hostVal = payloadEnv?.['DOCKER_HOST'] ?? payloadEnv?.['docker_host'] ?? process.env['DOCKER_HOST'];
   return typeof hostVal === 'string' && hostVal.trim().length > 0;
 }
@@ -79,6 +83,7 @@ export function applyDockerWslRoutingAndTimeouts(
   ctx: ExecutionContext,
   isDockerBuild: boolean,
   isDockerScout: boolean,
+  preHasHostFlag?: boolean,
 ): void {
   const { args, payload } = ctx;
 
@@ -94,7 +99,8 @@ export function applyDockerWslRoutingAndTimeouts(
       console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Switching execution target to WSL2 with 1800s timeout... (Frictionless Recovery)\x1b[0m`);
       return;
     }
-    if (!hasExplicitDockerHost(args, payload.env) && !hasWindowsDockerEnginePipe()) {
+    const hasExplicitHost = (preHasHostFlag ?? hasExplicitDockerHostFlag(args)) || hasEnvDockerHost(payload.env);
+    if (!hasExplicitHost && !hasWindowsDockerEnginePipe()) {
       payload.target = 'wsl2';
       normalizeWslDockerBinaryName(ctx);
       emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Windows Docker Desktop pipe not found; routing Docker command to WSL2 engine...`);
@@ -202,13 +208,13 @@ export function stripShortBoolFlagCluster(
   const suffix = eqIdx === -1 ? '' : arg.slice(eqIdx);
   return { changed: true, nextTok: kept.length > 0 ? `-${kept}${suffix}` : null };
 }
-const BODY_START_IA_CLUSTER_RE = /^-[a-zA-Z]*[ia][a-zA-Z]*$/;
+const BODY_START_IA_CLUSTER_RE = /^-[b-hj-zB-HJ-Z]*[ia][a-zA-Z]*$/;
 const BODY_START_EQ_RE = /^-[a-zA-Z]+=/;
 const BODY_START_IA_RE = /[ia]/;
-const BODY_DETACH_SHORT_RE = /^-[a-zA-Z]*d[a-zA-Z]*$/;
-const BODY_WATCH_SHORT_RE = /^-[dVw]*w[dVw]*$/;
-const BODY_WATCH_EQ_RE = /^(-[dVw]*w)=(.*)$/;
-const BODY_FORCE_SHORT_RE = /^-[a-zA-Z]*f[a-zA-Z]*$/;
+const BODY_DETACH_SHORT_RE = /^-[a-ce-zA-Z]*d[a-zA-Z]*$/;
+const BODY_WATCH_SHORT_RE = /^-[dV]*w[dVw]*$/;
+const BODY_WATCH_EQ_RE = /^(-[dV]*w)=(.*)$/;
+const BODY_FORCE_SHORT_RE = /^-[a-eg-zA-Z]*f[a-zA-Z]*$/;
 const BUILDX_VALUE_FLAG_SET: ReadonlySet<string> = new Set(['--builder']);
 
 export function hasDockerStartInteractiveFlag(args: readonly string[], startSubIdx = -1): boolean {
@@ -231,57 +237,98 @@ export function hasDockerStartInteractiveFlag(args: readonly string[], startSubI
   return false;
 }
 
+export function hasPreDoubleDashDockerFlag(args: readonly string[], flag: string): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined || a === '--') return false;
+    if (a === flag) return true;
+  }
+  return false;
+}
+
+function somePreRange(args: readonly string[], startIdx: number, endIdx: number, pred: (a: string) => boolean): boolean {
+  for (let i = startIdx; i < endIdx; i++) {
+    const a = args[i];
+    if (a !== undefined && pred(a)) return true;
+  }
+  return false;
+}
+
+function isHelpArg(a: string): boolean { return a === '-h' || a === '--help'; }
+function isHelpOrDetachArg(a: string): boolean {
+  return a === '-d' || a === '--detach' || a === '--detach=true' || (!a.startsWith('--') && BODY_DETACH_SHORT_RE.test(a));
+}
+function isWatchArg(a: string): boolean {
+  return a === '-w' || a === '--watch' || (a.startsWith('--watch=') && !BODY_FALSY_RE.test(a.slice(8)))
+    || BODY_WATCH_SHORT_RE.test(a) || (BODY_WATCH_EQ_RE.test(a) && !BODY_FALSY_RE.test(a.slice(a.indexOf('=') + 1)));
+}
+function isHelpOrForceArg(a: string): boolean {
+  return a === '-h' || a === '--help' || a === '--force' || BODY_FORCE_SHORT_RE.test(a);
+}
+
 export function guardShellBodyDockerSubcmds(
   base: string, segArgs: readonly string[], firstSub: string, firstIdx: number,
   isComposeCmd: boolean, isComposePlugin: boolean, composeSub: { sub: string | undefined; idx: number },
-  effSub: string | undefined, hasStdin: boolean,
+  effSub: string | undefined, hasStdin: boolean, containerSubIdx?: number,
 ): void {
   const ddIdx = segArgs.indexOf('--');
-  const pre = ddIdx === -1 ? segArgs : segArgs.slice(0, ddIdx);
+  const preEnd = ddIdx === -1 ? segArgs.length : ddIdx;
   const blockSub = (msg: string): never => { console.error(`\n   💡 AGENT HINT: ${msg}\n${AUTONOMOUS_HEALING_MSG}`); process.exit(1); };
   if ((isComposeCmd || isComposePlugin) && effSub === 'up') {
-    const afterUp = pre.slice(Math.max(0, composeSub.idx + 1));
-    if (!afterUp.some(a => a === '-h' || a === '--help')) {
-      if (!afterUp.some(a => a === '-d' || a === '--detach' || a === '--detach=true' || (!a.startsWith('--') && BODY_DETACH_SHORT_RE.test(a)))) blockSub(`'${base} up' without '-d'/'--detach' streams in foreground and hangs indefinitely. Blocking execution.`);
-      if (afterUp.some(a => a === '-w' || a === '--watch' || (a.startsWith('--watch=') && !BODY_FALSY_RE.test(a.slice(8))) || BODY_WATCH_SHORT_RE.test(a) || (BODY_WATCH_EQ_RE.test(a) && !BODY_FALSY_RE.test(a.slice(a.indexOf('=') + 1))))) blockSub(`'${base} up --watch' runs indefinitely in foreground. Blocking execution.`);
+    const afterUpStart = Math.max(0, composeSub.idx + 1);
+    if (!somePreRange(segArgs, afterUpStart, preEnd, isHelpArg)) {
+      if (!somePreRange(segArgs, afterUpStart, preEnd, isHelpOrDetachArg)) blockSub(`'${base} up' without '-d'/'--detach' streams in foreground and hangs indefinitely. Blocking execution.`);
+      if (somePreRange(segArgs, afterUpStart, preEnd, isWatchArg)) blockSub(`'${base} up --watch' runs indefinitely in foreground. Blocking execution.`);
     }
   }
-  if ((isComposeCmd || isComposePlugin) && effSub === 'rm' && !pre.slice(Math.max(0, composeSub.idx + 1)).some(a => a === '-h' || a === '--help' || a === '--force' || BODY_FORCE_SHORT_RE.test(a))) {
+  if ((isComposeCmd || isComposePlugin) && effSub === 'rm' && !somePreRange(segArgs, Math.max(0, composeSub.idx + 1), preEnd, isHelpOrForceArg)) {
     blockSub(`'${base} rm' without '-f'/'--force' prompts interactively. Blocking execution.`);
   }
   if (isComposeCmd || isComposePlugin) return;
-  if (effSub === 'start' && hasDockerStartInteractiveFlag(segArgs, firstSub === 'container' ? walkSubcommands(segArgs, firstIdx + 1, EMPTY_DOCKER_FLAG_SET).idx : firstIdx)) {
-    blockSub(`'${base} start' with interactive/attach flags will hang indefinitely. Blocking execution.`);
+  if (effSub === 'start') {
+    const startIdx = containerSubIdx ?? (firstSub === 'container' ? walkSubcommands(segArgs, firstIdx + 1, EMPTY_DOCKER_FLAG_SET).idx : firstIdx);
+    if (hasDockerStartInteractiveFlag(segArgs, startIdx)) blockSub(`'${base} start' with interactive/attach flags will hang indefinitely. Blocking execution.`);
   }
-  if (firstSub === 'login' && !pre.slice(firstIdx + 1).some(a => a === '-h' || a === '--help')) {
-    const loginArgs = pre.slice(firstIdx + 1);
-    const hasUser = loginArgs.some(a => a === '-u' || a === '--username' || a.startsWith('--username=') || a.startsWith('-u=') || (a.startsWith('-u') && !a.startsWith('--') && a.length > 2));
-    const hasPwStdin = loginArgs.includes('--password-stdin');
-    const hasPwFlag = loginArgs.some(a => a === '-p' || a === '--password' || a.startsWith('--password=') || a.startsWith('-p=') || (a.startsWith('-p') && !a.startsWith('--') && a.length > 2));
+  if (firstSub === 'login' && !somePreRange(segArgs, firstIdx + 1, preEnd, isHelpArg)) {
+    let hasUser = false, hasPwStdin = false, hasPwFlag = false;
+    for (let i = firstIdx + 1; i < preEnd; i++) {
+      const a = segArgs[i];
+      if (a === undefined) continue;
+      if (a === '-u' || a === '--username' || a.startsWith('--username=') || a.startsWith('-u=') || (a.startsWith('-u') && !a.startsWith('--') && a.length > 2)) hasUser = true;
+      if (a === '--password-stdin') hasPwStdin = true;
+      if (a === '-p' || a === '--password' || a.startsWith('--password=') || a.startsWith('-p=') || (a.startsWith('-p') && !a.startsWith('--') && a.length > 2)) hasPwFlag = true;
+    }
     if ((!hasUser && !hasPwStdin) || (hasPwStdin && !hasStdin) || (!hasPwStdin && !hasPwFlag)) {
       blockSub(`'${base} login' without non-interactive credentials will hang prompting. Blocking execution.`);
     }
   }
   const second = PRUNE_CATEGORY_SET.has(firstSub) || firstSub === 'buildx' ? walkSubcommands(segArgs, firstIdx + 1, firstSub === 'buildx' ? BUILDX_VALUE_FLAG_SET : EMPTY_DOCKER_FLAG_SET).sub : undefined;
-  if ((firstSub === 'prune' || second === 'prune') && !pre.slice(firstIdx + 1).some(a => a === '-h' || a === '--help' || a === '--force' || BODY_FORCE_SHORT_RE.test(a))) {
+  if ((firstSub === 'prune' || second === 'prune') && !somePreRange(segArgs, firstIdx + 1, preEnd, isHelpOrForceArg)) {
     blockSub(`'${base} ${firstSub === 'prune' ? 'prune' : `${firstSub} prune`}' without '-f'/'--force' prompts interactively. Blocking execution.`);
   }
 }
 
-export function inspectLeadingDockerHelpAndFirstSub(args: readonly string[], isComposeCmd: boolean): { isHelp: boolean; firstSub: string | undefined; firstIdx: number } {
+export function inspectLeadingDockerHelpAndFirstSub(
+  args: readonly string[],
+  isComposeCmd: boolean,
+): { isHelp: boolean; firstSub: string | undefined; firstIdx: number; hasHostFlag: boolean } {
   let firstSub: string | undefined;
   let firstIdx = -1;
+  let hasHostFlag = false;
   let inRunOrExec = false;
   let isBoolForceActive = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
-    if (a === '--help' || (firstSub === undefined && a === '-h')) return { isHelp: true, firstSub, firstIdx };
+    if (a === '--help' || (firstSub === undefined && a === '-h')) return { isHelp: true, firstSub, firstIdx, hasHostFlag };
+    if (firstSub === undefined && (a === '-H' || a === '--host' || a.startsWith('--host=') || (a.startsWith('-H') && a.length > 2))) {
+      hasHostFlag = true;
+    }
     const activeFlags = inRunOrExec ? DOCKER_VALUE_FLAG_SET : ((isComposeCmd || firstSub === 'compose') ? COMPOSE_GLOBAL_VALUE_FLAGS : DOCKER_GLOBAL_VALUE_FLAGS);
     const isBoolForce = a === '-f' && isBoolForceActive;
     if (!isBoolForce && (consumesNextDockerGlobalFlag(a, activeFlags) || (firstSub !== undefined && DOCKER_SUBCMD_VALUE_FLAGS.has(a)) || (inRunOrExec && absorbsNextDockerShortValue(a)))) { i++; continue; }
     if (a.startsWith('-')) continue;
-    if (inRunOrExec) return { isHelp: false, firstSub, firstIdx };
+    if (inRunOrExec) return { isHelp: false, firstSub, firstIdx, hasHostFlag };
     if (firstSub === undefined) {
       firstSub = a;
       firstIdx = i;
@@ -293,7 +340,7 @@ export function inspectLeadingDockerHelpAndFirstSub(args: readonly string[], isC
     if (a === 'prune' && (firstSub === 'buildx' || PRUNE_CATEGORY_SET.has(firstSub))) isBoolForceActive = true;
     if ((firstSub === 'container' || firstSub === 'compose') && (a === 'run' || a === 'exec')) inRunOrExec = true;
   }
-  return { isHelp: false, firstSub, firstIdx };
+  return { isHelp: false, firstSub, firstIdx, hasHostFlag };
 }
 export function walkSubcommands(args: readonly string[], startIdx: number, valueFlags: ReadonlySet<string>): { sub: string | undefined; idx: number } {
   for (let i = startIdx; i < args.length; i++) {
@@ -304,4 +351,44 @@ export function walkSubcommands(args: readonly string[], startIdx: number, value
     return { sub: a, idx: i };
   }
   return { sub: undefined, idx: -1 };
+}
+
+export const DOCKER_LOGS_VALUE_FLAGS: ReadonlySet<string> = new Set(['-n', '--tail', '--since', '--until']);
+export const KUBECTL_LOGS_VALUE_FLAGS: ReadonlySet<string> = new Set(['-c', '--container', '-l', '--selector', '-n', '--namespace', '--context', '--kubeconfig', '--tail', '--since', '--since-time', '--limit-bytes', '--max-log-requests', '--pod-running-timeout']);
+
+const CONTAINER_LOGS_FALSY_RE = /^(?:false|0|no|off)$/i;
+
+function classifyContainerLogsShortCluster(arg: string, valueFlags: ReadonlySet<string>): 'follow' | 'consumesNext' | 'none' {
+  const eqIdx = arg.indexOf('=');
+  const flagPart = eqIdx === -1 ? arg : arg.slice(0, eqIdx);
+  const falsyEqVal = eqIdx !== -1 && CONTAINER_LOGS_FALSY_RE.test(arg.slice(eqIdx + 1));
+  for (let j = 1; j < flagPart.length; j++) {
+    const ch = flagPart[j] ?? '';
+    if (ch === 'f') return falsyEqVal && j === flagPart.length - 1 ? 'none' : 'follow';
+    if (valueFlags.has(`-${ch}`)) {
+      return eqIdx === -1 && j === flagPart.length - 1 ? 'consumesNext' : 'none';
+    }
+  }
+  return 'none';
+}
+
+/** [INTENT]: Detect blocking `-f` / `--follow` in `docker`/`kubectl` `logs` arguments while respecting value flags and falsy assignments. */
+export function hasContainerLogsFollowFlag(args: readonly string[], valueFlags: ReadonlySet<string>, startIdx = 0): boolean {
+  for (let i = startIdx; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined || a === '--') break;
+    if (valueFlags.has(a)) { i++; continue; }
+    if (a === '-f' || a === '--follow') return true;
+    if (a.startsWith('--follow=') || a.startsWith('-f=')) {
+      const v = a.slice(a.indexOf('=') + 1).toLowerCase();
+      if (v !== 'false' && v !== '0' && v !== 'no' && v !== 'off') return true;
+      continue;
+    }
+    if (!a.startsWith('--') && a.startsWith('-')) {
+      const res = classifyContainerLogsShortCluster(a, valueFlags);
+      if (res === 'follow') return true;
+      if (res === 'consumesNext') i++;
+    }
+  }
+  return false;
 }

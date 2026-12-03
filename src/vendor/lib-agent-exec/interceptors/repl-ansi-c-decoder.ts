@@ -248,9 +248,11 @@ export interface HerestringTailScanners {
 export function scanGluedHerestringTail(
   segTail: string,
   scanners?: HerestringTailScanners,
-): { decodedTail: string; rest: string } {
+  startOffset = 0,
+): { decodedTail: string; rest: string; restStart: number; firstSpanEnd: number } {
   let decodedTail = '';
-  let i = 0;
+  let firstSpanEnd = -1;
+  let i = startOffset;
   while (i < segTail.length) {
     const ch = segTail.charAt(i);
     if (ch === '$' && segTail[i + 1] === '{' && scanners?.findParamEnd !== undefined) {
@@ -280,18 +282,21 @@ export function scanGluedHerestringTail(
       const endIdx = closeIdx === -1 ? segTail.length : closeIdx;
       decodedTail += segTail.slice(i + 1, endIdx);
       i = closeIdx === -1 ? segTail.length : closeIdx + 1;
+      if (firstSpanEnd === -1) firstSpanEnd = i;
       continue;
     }
     if (ch === '$' && segTail[i + 1] === "'") {
       const { decoded, nextIdx } = consumeAnsiCSingleQuoted(segTail, i + 2);
       decodedTail += decoded;
       i = nextIdx + 1;
+      if (firstSpanEnd === -1) firstSpanEnd = i;
       continue;
     }
     if (ch === '"' || (ch === '$' && segTail[i + 1] === '"')) {
       const { decoded, nextIdx } = consumeDoubleQuotedTail(segTail, ch === '$' ? i + 1 : i, scanners?.findDqEnd);
       decodedTail += decoded;
       i = nextIdx;
+      if (firstSpanEnd === -1) firstSpanEnd = i;
       continue;
     }
     if (ch === '\\') {
@@ -302,5 +307,5 @@ export function scanGluedHerestringTail(
     decodedTail += ch;
     i++;
   }
-  return { decodedTail, rest: segTail.slice(i) };
+  return { decodedTail, rest: startOffset === 0 ? segTail.slice(i) : '', restStart: i, firstSpanEnd };
 }

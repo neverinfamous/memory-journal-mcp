@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { unwrapShellWrapperChain } from './repl-tui-constants.js';
+import { isWrapperOrPmCommand, unwrapShellWrapperChain } from './repl-tui-constants.js';
 import { resolveInlineCommand } from './system-command-context.js';
 import type { ExecutionContext } from './types.js';
 
@@ -79,6 +79,7 @@ function isNestedInlineShellTarget(
   if (structuralShellSet.has(innerBase) && resolveInlineCommand(innerArgs, innerBase).hasInlineCmd) {
     return true;
   }
+  if (!isWrapperOrPmCommand(innerBase, true)) return false;
   const unwrapped = unwrapShellWrapperChain(innerBase, innerArgs, 'exec-only');
   if (unwrapped.cmdBasename.length === 0 || !unwrapped.wasUnwrapped) return false;
   return structuralShellSet.has(unwrapped.cmdBasename)

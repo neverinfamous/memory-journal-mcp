@@ -9,7 +9,7 @@ import { getAgentExecReadmeUrl, splitFirstShellSegment } from './utils.js';
 import { AGENT_NATIVE_TOOL_SET, ECOSYSTEM_MCP_TOOL_SET } from './types.js';
 import { type EvalPayload, guardShellBodySearchExecFlags, healEvalToolAliases, shellTokens, stripWrappingQuotes } from './system-eval-aliases.js';
 import { healEvalGrepSegment, healEvalRgSegment, unbundleQuotedSearchFlags } from './system-eval-search-healer.js';
-import { isCachedJsOrTsCode, isCachedPythonCode, isCachedShellCommandScript } from './system-shell-routing.js';
+import { getCachedPayloadShellIr, isCachedJsOrTsCode, isCachedPythonCode, isCachedShellCommandScript, markEvalSearchExecChecked } from './system-shell-routing.js';
 
 type SplitSegment = { firstSegment: string; remainder: string };
 const PRUNE_TARGET_DIRS = ['node_modules', '.git', 'dist', '.cache', 'coverage'] as const;
@@ -101,7 +101,8 @@ export function healEvalPayload(payload: ExecPayload, baseCwd?: string): void {
     EXPLICIT_SHELL_EVAL_INTERPS.has(evalInterp) ||
     (!NON_SHELL_EVAL_INTERPS.has(evalInterp) && (isCachedShellCommandScript(payload, payload.code) || (!isCachedJsOrTsCode(payload, payload.code) && !isCachedPythonCode(payload, payload.code))))
   ) {
-    guardShellBodySearchExecFlags(payload.code, undefined, isPwshEval);
+    guardShellBodySearchExecFlags(payload.code, undefined, isPwshEval, 0, () => getCachedPayloadShellIr(payload, payload.code, isPwshEval, false, true));
+    markEvalSearchExecChecked(payload, payload.code, isPwshEval);
   }
   blockNativeEvalTools(payload.code === initialCode ? trimmedCode : payload.code.trimStart());
 }

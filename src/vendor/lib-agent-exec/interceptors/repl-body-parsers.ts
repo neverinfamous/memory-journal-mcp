@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { SYSTEM_WRAPPER_VALUE_FLAGS } from '../argv/tool-specs.js';
-import { collectProgramSegmentsRecursive } from '../shell-ir/shell-parser.js';
+import { type ShellProgramIR, collectProgramSegmentsRecursive } from '../shell-ir/shell-parser.js';
 import {
   DB_CLIENT_BASE_NAMES, MYSQL_VALUE_FLAGS, PSQL_VALUE_FLAGS, REDIS_OPTION_WITH_ARG, SQLITE_TWO_ARG_FLAGS,
   SQLITE_VALUE_FLAGS, SSH_VALUE_FLAGS, collectSshPositionals, getDbHelpValueFlags, hasMongoInteractivePasswordPrompt,
@@ -19,6 +19,11 @@ import {
 } from './repl-shell-quote-utils.js';
 
 export { countUnclosedParamFallbacks, stripLeadingParamFallback, stripTrailingFallbackBraces };
+
+export function unwrapBodyTokWithDepth(rawTok: string, depth: number): string {
+  const stripped = stripLeadingParamFallback(rawTok);
+  return stripped.endsWith('}') ? stripTrailingFallbackBraces(stripped, depth) : stripped;
+}
 
 export function unwrapBodyTok(tokens: readonly string[], idx: number, rawTok = tokens[idx] ?? ''): string {
   const stripped = stripLeadingParamFallback(rawTok);
@@ -54,16 +59,24 @@ const SHELL_COMMAND_VV_RE = /[vV]/;
 const WRAPPER_DIR_PREFIX_RE = /^.*[\\/]/;
 const WIN_BIN_EXT_RE = /\.(?:exe|cmd|bat)$/i;
 
-export function hasPreDashSuCommand(tokens: readonly string[], allowHelp = false, startIdx = 0): boolean {
+function findFirstPreDashSuCmdIdx(
+  tokens: readonly string[],
+  allowHelp = false,
+  startIdx = 0,
+): { foundIdx: number; scanEnd: number } {
   const suFlags = SHELL_BODY_WRAPPER_VALUE_FLAGS['su'];
   for (let j = startIdx; j < tokens.length; j++) {
     const t = tokens[j] ?? '';
-    if (t === '--') return false;
-    if (t === '--command' || t.startsWith('--command=') || parseSuCommandShortFlag(t) !== null) return true;
-    if (allowHelp && (t === '--help' || t === '--version' || t === '-h' || t === '-V')) return true;
+    if (t === '--') return { foundIdx: -1, scanEnd: j };
+    if (t === '--command' || t.startsWith('--command=') || parseSuCommandShortFlag(t) !== null) return { foundIdx: j, scanEnd: j };
+    if (allowHelp && (t === '--help' || t === '--version' || t === '-h' || t === '-V')) return { foundIdx: j, scanEnd: j };
     if ((suFlags !== undefined && suFlags.has(t)) || isWrapperConsumingShortCluster('su', t)) j++;
   }
-  return false;
+  return { foundIdx: -1, scanEnd: tokens.length };
+}
+
+export function hasPreDashSuCommand(tokens: readonly string[], allowHelp = false, startIdx = 0): boolean {
+  return findFirstPreDashSuCmdIdx(tokens, allowHelp, startIdx).foundIdx !== -1;
 }
 
 function advanceShellBuiltinCommand(
@@ -88,15 +101,30 @@ function advanceShellBuiltinCommand(
   return idx;
 }
 
-export function findUnwrappedBodyCmdIndex(rawTokens: readonly string[], virtualTail?: string): number {
+export function findUnwrappedBodyCmdIndexWithDepth(
+  rawTokens: readonly string[],
+  virtualTail?: string,
+): { cmdIdx: number; fbDepth: number } {
   const totalLen = virtualTail !== undefined ? rawTokens.length + 1 : rawTokens.length;
-  let cmdIdx = 0;
-  let activeWrapper: string | null = null;
-  let skippedPosArg = false;
-  let sawPidFlag = false;
+  let cmdIdx = 0, activeWrapper: string | null = null, skippedPosArg = false, sawPidFlag = false;
+  let fbCursor = 0, fbDepth = 0, suScanEnd = -1, suFoundIdx = -1;
+  const hasCachedPreDashSu = (start: number): boolean => {
+    if (start > suScanEnd) {
+      const res = findFirstPreDashSuCmdIdx(rawTokens, false, start);
+      suFoundIdx = res.foundIdx; suScanEnd = res.scanEnd;
+    }
+    return suFoundIdx >= start;
+  };
+  const syncFbDepth = (targetIdx: number): number => {
+    while (fbCursor < targetIdx && fbCursor < rawTokens.length) {
+      fbDepth = Math.max(0, fbDepth + countUnclosedParamFallbacks(rawTokens[fbCursor] ?? ''));
+      fbCursor++;
+    }
+    return fbDepth;
+  };
   while (cmdIdx < totalLen) {
     const rawTok = (cmdIdx === rawTokens.length ? virtualTail : rawTokens[cmdIdx]) ?? '';
-    let tok = activeWrapper === null ? unwrapBodyTok(rawTokens, cmdIdx, rawTok) : rawTok;
+    let tok = activeWrapper === null ? unwrapBodyTokWithDepth(rawTok, syncFbDepth(cmdIdx)) : rawTok;
     if (activeWrapper === null && tok.length === 0 && rawTok.startsWith('${')) { cmdIdx++; continue; }
     if (activeWrapper !== null) {
       const isWslWrap = activeWrapper === 'wsl' || activeWrapper === 'wsl.exe';
@@ -118,12 +146,12 @@ export function findUnwrappedBodyCmdIndex(rawTokens: readonly string[], virtualT
       if ((wrapperFlags !== undefined && wrapperFlags.has(wrapTok)) || isWrapperConsumingShortCluster(activeWrapper, tok)) { cmdIdx += 2; continue; }
       if (tok.startsWith('-')) { cmdIdx++; continue; }
       const takesPosArg = activeWrapper === 'timeout'
-        || (activeWrapper === 'su' && hasPreDashSuCommand(rawTokens, false, cmdIdx + 1))
+        || (activeWrapper === 'su' && hasCachedPreDashSu(cmdIdx + 1))
         || ((activeWrapper === 'taskset' || activeWrapper === 'chrt') && !sawPidFlag);
       if (!skippedPosArg && takesPosArg) { skippedPosArg = true; cmdIdx++; continue; }
       if ((activeWrapper === 'sudo' || activeWrapper === 'env') && ENV_ASSIGN_RE.test(tok)) { cmdIdx++; continue; }
       activeWrapper = null;
-      tok = unwrapBodyTok(rawTokens, cmdIdx, rawTok);
+      tok = unwrapBodyTokWithDepth(rawTok, syncFbDepth(cmdIdx));
       if (tok.length === 0 && rawTok.startsWith('${')) { cmdIdx++; continue; }
     }
     if (tok.includes('=') && ENV_ASSIGN_RE.test(tok)) { cmdIdx++; continue; }
@@ -142,7 +170,11 @@ export function findUnwrappedBodyCmdIndex(rawTokens: readonly string[], virtualT
     if (SHELL_BODY_WRAPPERS.has(lowTok)) { activeWrapper = lowTok; skippedPosArg = false; sawPidFlag = false; cmdIdx++; continue; }
     break;
   }
-  return cmdIdx;
+  return { cmdIdx, fbDepth: syncFbDepth(cmdIdx) };
+}
+
+export function findUnwrappedBodyCmdIndex(rawTokens: readonly string[], virtualTail?: string): number {
+  return findUnwrappedBodyCmdIndexWithDepth(rawTokens, virtualTail).cmdIdx;
 }
 
 export function isAsciiWs(code: number): boolean {
@@ -233,19 +265,35 @@ export function appendSegmentChunk(
     if (needJoin) tokens[tokens.length - 1] = `${tokens[tokens.length - 1] ?? ''}${word}`; else tokens.push(word);
     endsWithWs = false; needJoin = false;
   }
-  const cmdIdx = findUnwrappedBodyCmdIndex(tokens);
+  const { cmdIdx, fbDepth } = findUnwrappedBodyCmdIndexWithDepth(tokens);
   const wordComplete = endsWithWs || cmdIdx < tokens.length - 1;
-  if (wordComplete && cmdIdx < tokens.length && isStopCommandToken(tokens[cmdIdx] ?? '', tokens, cmdIdx)) return { endsWithWs, active: false, cmdIdx };
+  if (wordComplete && cmdIdx < tokens.length && isStopCommandToken(unwrapBodyTokWithDepth(tokens[cmdIdx] ?? '', fbDepth))) return { endsWithWs, active: false, cmdIdx };
   return { endsWithWs, active: true, cmdIdx };
 }
 
 export function isEnvSplitCommandPrefix(tokens: readonly string[], lastTok: string | undefined): boolean {
-  return lastTok !== undefined && (lastTok === '--split-string' || lastTok === '--split-string=' || parseEnvSplitShortFlag(lastTok)?.attached === '') && tokens.some((t, i) => wrapperBase(unwrapBodyTok(tokens, i, t)) === 'env') && findUnwrappedBodyCmdIndex(tokens, '__CMD__') === tokens.length;
+  if (lastTok === undefined || (lastTok !== '--split-string' && lastTok !== '--split-string=' && parseEnvSplitShortFlag(lastTok)?.attached !== '')) return false;
+  let fbDepth = 0;
+  let hasEnv = false;
+  for (let i = 0; i < tokens.length; i++) {
+    const raw = tokens[i] ?? '';
+    if (wrapperBase(unwrapBodyTokWithDepth(raw, fbDepth)) === 'env') { hasEnv = true; break; }
+    fbDepth = Math.max(0, fbDepth + countUnclosedParamFallbacks(raw));
+  }
+  return hasEnv && findUnwrappedBodyCmdIndex(tokens, '__CMD__') === tokens.length;
 }
 
 export function isSuOrEnvCommandPrefix(tokens: readonly string[], lastTok: string | undefined): boolean {
-  const isSu = lastTok !== undefined && (lastTok === '--command' || lastTok === '--command=' || parseSuCommandShortFlag(lastTok)?.attached === '') && tokens.some((t, i) => wrapperBase(unwrapBodyTok(tokens, i, t)) === 'su');
-  return (isSu && findUnwrappedBodyCmdIndex(tokens, '__CMD__') === tokens.length) || isEnvSplitCommandPrefix(tokens, lastTok);
+  let hasSu = false;
+  if (lastTok !== undefined && (lastTok === '--command' || lastTok === '--command=' || parseSuCommandShortFlag(lastTok)?.attached === '')) {
+    let fbDepth = 0;
+    for (let i = 0; i < tokens.length; i++) {
+      const raw = tokens[i] ?? '';
+      if (wrapperBase(unwrapBodyTokWithDepth(raw, fbDepth)) === 'su') { hasSu = true; break; }
+      fbDepth = Math.max(0, fbDepth + countUnclosedParamFallbacks(raw));
+    }
+  }
+  return (hasSu && findUnwrappedBodyCmdIndex(tokens, '__CMD__') === tokens.length) || isEnvSplitCommandPrefix(tokens, lastTok);
 }
 
 export function stripOutputRedirections(tokens: readonly string[], startIdx = 0): readonly string[] {
@@ -282,7 +330,16 @@ function hasInteractiveSudoOrDoasInTokens(prefixTokens: readonly string[], limit
 }
 
 function hasInteractiveSuInTokens(rawTokens: readonly string[], cmdIdx: number): boolean {
-  for (let i = 0; i < cmdIdx; i++) if (wrapperBase(rawTokens[i] ?? '') === 'su' && !hasPreDashSuCommand(rawTokens, true, i + 1)) return true;
+  let suScanEnd = -1, suFoundIdx = -1;
+  for (let i = 0; i < cmdIdx; i++) {
+    if (wrapperBase(rawTokens[i] ?? '') !== 'su') continue;
+    const start = i + 1;
+    if (start > suScanEnd) {
+      const res = findFirstPreDashSuCmdIdx(rawTokens, true, start);
+      suFoundIdx = res.foundIdx; suScanEnd = res.scanEnd;
+    }
+    if (suFoundIdx < start) return true;
+  }
   return false;
 }
 
@@ -332,10 +389,11 @@ export function hasPipedDbPasswordPrompt(base: string, rest: readonly string[]):
 
 const SSH_BODY_FAST_RE = /\bssh(?:\.exe)?\b/i;
 
-export function extractSshBodiesFromShellBody(body: string): string[] {
+export function extractSshBodiesFromShellBody(body: string, irOrProvider?: ShellProgramIR | (() => ShellProgramIR)): string[] {
   if (!SSH_BODY_FAST_RE.test(body)) return [];
   const out: string[] = [];
-  for (const seg of collectProgramSegmentsRecursive(body, 'posix', { lineContinuationsStripped: true, normalizeVariables: false })) {
+  const preIr = typeof irOrProvider === 'function' ? irOrProvider() : irOrProvider;
+  for (const seg of collectProgramSegmentsRecursive(body, 'posix', { lineContinuationsStripped: true, normalizeVariables: false }, preIr)) {
     const rawTokens = expandAttachedWrapperTokens(seg.argv);
     const cmdIdx = findUnwrappedBodyCmdIndex(rawTokens);
     const cmdTok = rawTokens[cmdIdx];
@@ -348,9 +406,10 @@ export function extractSshBodiesFromShellBody(body: string): string[] {
   return out;
 }
 
-export function findInteractiveDbOrSshInBody(body: string): string | null {
+export function findInteractiveDbOrSshInBody(body: string, irOrProvider?: ShellProgramIR | (() => ShellProgramIR)): string | null {
   if (!DB_SSH_SUDO_FAST_RE.test(body)) return null;
-  for (const seg of collectProgramSegmentsRecursive(body, 'posix', { lineContinuationsStripped: true, normalizeVariables: false })) {
+  const preIr = typeof irOrProvider === 'function' ? irOrProvider() : irOrProvider;
+  for (const seg of collectProgramSegmentsRecursive(body, 'posix', { lineContinuationsStripped: true, normalizeVariables: false }, preIr)) {
     if (seg.argv.length === 0 || !DB_SSH_SUDO_FAST_RE.test(seg.rawText)) continue;
     const rawTokens = expandAttachedWrapperTokens(seg.argv);
     const cmdIdx = findUnwrappedBodyCmdIndex(rawTokens);
@@ -369,8 +428,7 @@ export function findInteractiveDbOrSshInBody(body: string): string | null {
   return null;
 }
 
-export function hasPipedNonStdinDebuggerFlag(base: string, segRest: string): boolean {
-  const tokens = stripOutputRedirections(tokenizeShellSegment(segRest));
+export function hasPipedNonStdinDebuggerFlagInTokens(base: string, tokens: readonly string[]): boolean {
   if (base === 'node' || base === 'bun' || base === 'deno' || base === 'tsx' || base === 'ts-node') {
     const mode = base === 'deno' ? 'deno' : (base === 'bun' ? 'bun' : 'none');
     return hasNodeDebuggerArg(tokens, base === 'node', mode);
@@ -398,4 +456,8 @@ export function hasPipedNonStdinDebuggerFlag(base: string, segRest: string): boo
     }
   }
   return false;
+}
+
+export function hasPipedNonStdinDebuggerFlag(base: string, segRest: string): boolean {
+  return hasPipedNonStdinDebuggerFlagInTokens(base, stripOutputRedirections(tokenizeShellSegment(segRest)));
 }

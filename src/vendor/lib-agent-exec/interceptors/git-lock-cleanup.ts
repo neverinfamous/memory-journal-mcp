@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { hasUnsafeWin32PathSyntax, isPathContained, readSmallNoFollowFile } from '../path-safety.js';
+import { deleteCachedDotGitKind, getCachedDotGitKind, setCachedDotGitKind } from './git-add-broad-scan.js';
 import { STALE_INDEX_LOCK_MS } from './git-add-guards.js';
 
 const MAX_DOT_GIT_FILE_BYTES = 4096;
@@ -108,15 +109,38 @@ export function cleanupStaleGitIndexLock(lockRoot: string): void {
   try {
     lockStats = fs.lstatSync(candidate, { throwIfNoEntry: false });
     if (lockStats === undefined) {
-      const wt = resolveWorktreeIndexLock(lockRoot, dotGitPath);
+      const cachedKind = getCachedDotGitKind(dotGitPath);
+      if (cachedKind === 'dir' || cachedKind === 'none') return;
+      let wt: { lockPath: string; lockStats: fs.Stats } | null = null;
+      if (cachedKind === 'file') {
+        wt = resolveWorktreeIndexLock(lockRoot, dotGitPath);
+      } else {
+        const dotGitStat = fs.lstatSync(dotGitPath, { throwIfNoEntry: false });
+        if (dotGitStat === undefined) {
+          setCachedDotGitKind(dotGitPath, 'none');
+          return;
+        }
+        if (!dotGitStat.isSymbolicLink() && dotGitStat.isDirectory()) {
+          setCachedDotGitKind(dotGitPath, 'dir');
+          return;
+        }
+        if (!dotGitStat.isSymbolicLink() && dotGitStat.isFile()) {
+          setCachedDotGitKind(dotGitPath, 'file');
+          wt = resolveWorktreeIndexLock(lockRoot, dotGitPath);
+        }
+      }
       if (wt === null) return;
       lockPath = wt.lockPath;
       lockStats = wt.lockStats;
     } else {
       if (lockStats.isSymbolicLink() || !lockStats.isFile()) return;
       if (Date.now() - lockStats.mtimeMs <= STALE_INDEX_LOCK_MS) return;
-      const dotGitStat = fs.lstatSync(dotGitPath, { throwIfNoEntry: false });
-      if (dotGitStat === undefined || dotGitStat.isSymbolicLink() || !dotGitStat.isDirectory()) return;
+      const cachedKind = getCachedDotGitKind(dotGitPath);
+      if (cachedKind !== 'dir') {
+        const dotGitStat = fs.lstatSync(dotGitPath, { throwIfNoEntry: false });
+        if (dotGitStat === undefined || dotGitStat.isSymbolicLink() || !dotGitStat.isDirectory()) return;
+        setCachedDotGitKind(dotGitPath, 'dir');
+      }
       if (!isValidGitDir(dotGitPath, true)) return;
       lockPath = candidate;
     }
@@ -128,6 +152,7 @@ export function cleanupStaleGitIndexLock(lockRoot: string): void {
       }
       return;
     }
+    deleteCachedDotGitKind(dotGitPath);
     const wt = resolveWorktreeIndexLock(lockRoot, dotGitPath);
     if (wt === null) return;
     lockPath = wt.lockPath;

@@ -54,12 +54,12 @@ function resolveHelpValueFlags(lowerCmd: string): ReadonlySet<string> {
   return OTHER_REPL_HELP_VALUE_FLAGS;
 }
 
-export const POSIX_O_CLUSTER_RE = /^[-+][a-zA-Z]*[oO][a-zA-Z]*$/;
+export const POSIX_O_CLUSTER_RE = /^[-+][a-np-zA-NP-Z]*[oO][a-zA-Z]*$/;
 const CMD_SLASH_CK_RE = /^(?:\/(?:[daquse]|f:(?:on|off)|e:(?:on|off)|v:(?:on|off)|t:[0-9a-f]{2}))*\/[ckr]/;
 const PWSH_VERSION_VAL_RE = /^\d+(?:\.\d+)*$/;
 export const SHORT_TI_FLAGS_RE = /[ti]/;
 export const SHORT_TI_FLAGS_GLOBAL_RE = /[ti]/g;
-export const SHORT_TI_CLUSTER_RE = /^-([a-zA-Z]*[ti][a-zA-Z]*)$/;
+export const SHORT_TI_CLUSTER_RE = /^-([a-hj-su-zA-Z]*[ti][a-zA-Z]*)$/;
 
 function isShellOptionWithArg(lowerCmd: string, arg: string): boolean {
   return POSIX_SHELL_CLI_SET.has(lowerCmd) && POSIX_O_CLUSTER_RE.test(arg);

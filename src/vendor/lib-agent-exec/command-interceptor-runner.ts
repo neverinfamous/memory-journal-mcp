@@ -57,8 +57,11 @@ function runWrappedInnerInterceptors(ctx: ExecutionContext): void {
   const shadowPayload: Extract<ExecPayload, { type: 'command' }> = {
     ...ctx.payload, type: 'command', command: unwrapped.cmdBasename, args: [...unwrapped.args], ...(isWslWrapper ? { target: 'wsl2' } : {}),
   };
+  const shadowEnvOverrides: Record<string, string> = {};
+  if (ctx.envOverrides['NODE_OPTIONS'] !== undefined) shadowEnvOverrides['NODE_OPTIONS'] = ctx.envOverrides['NODE_OPTIONS'];
+  if (ctx.envOverrides['NODE_PATH'] !== undefined) shadowEnvOverrides['NODE_PATH'] = ctx.envOverrides['NODE_PATH'];
   const shadowCtx: ExecutionContext = {
-    cmdBasename: unwrapped.cmdBasename, args: shadowPayload.args ?? [], envOverrides: { ...ctx.envOverrides }, payload: shadowPayload, ...(ctx.cwd !== undefined ? { cwd: ctx.cwd } : {}),
+    cmdBasename: unwrapped.cmdBasename, args: shadowPayload.args ?? [], envOverrides: shadowEnvOverrides, payload: shadowPayload, ...(ctx.cwd !== undefined ? { cwd: ctx.cwd } : {}),
   };
   dispatchSingleCommandInterceptors(shadowCtx, true);
   const cmdChanged = shadowCtx.cmdBasename !== unwrapped.cmdBasename;
@@ -68,15 +71,18 @@ function runWrappedInnerInterceptors(ctx: ExecutionContext): void {
   const canReplaceCmd = cmdChanged && innerMatchesSlice && !skipCwdSplice;
   if (innerMatchesSlice && !skipCwdSplice && (!cmdChanged || canReplaceCmd)) {
     const mapWslPath = isWslWrapper && process.platform === 'win32' && ctx.payload.target !== 'wsl2';
-    const splicedArgs = mapWslPath ? shadowCtx.args.map(a => (/^[a-zA-Z]:[/\\]/.test(a) && !unwrapped.args.includes(a) ? convertToWslPath(a) : a)) : shadowCtx.args;
+    let unwrappedArgSet: Set<string> | null = null;
+    const splicedArgs = mapWslPath ? shadowCtx.args.map(a => (/^[a-zA-Z]:[/\\]/.test(a) && !(unwrappedArgSet ??= new Set(unwrapped.args)).has(a) ? convertToWslPath(a) : a)) : shadowCtx.args;
     const nextCmd = canReplaceCmd && mapWslPath && /^[a-zA-Z]:[/\\]/.test(shadowCtx.cmdBasename) ? convertToWslPath(shadowCtx.cmdBasename) : shadowCtx.cmdBasename;
     if (canReplaceCmd) ctx.args.splice(innerOffset - 1, origInnerLen + 1, nextCmd, ...splicedArgs);
     else ctx.args.splice(innerOffset, origInnerLen, ...splicedArgs);
     ctx.payload.args = ctx.args;
   }
   if (!cmdChanged || canReplaceCmd || !innerMatchesSlice) {
-    for (const [k, v] of Object.entries(shadowCtx.envOverrides)) {
-      if (ctx.envOverrides[k] !== v) ctx.envOverrides[k] = v;
+    for (const k in shadowCtx.envOverrides) {
+      if (!Object.hasOwn(shadowCtx.envOverrides, k)) continue;
+      const v = shadowCtx.envOverrides[k];
+      if (v !== undefined && ctx.envOverrides[k] !== v) ctx.envOverrides[k] = v;
     }
     if (!isWslWrapper && shadowPayload.target === 'wsl2') ctx.payload.target = 'wsl2';
     if (innerMatchesSlice && !hasOuterDirFlag && cwdChanged && shadowPayload.cwd !== undefined && (!isWslWrapper || ctx.payload.target === 'wsl2')) ctx.payload.cwd = shadowPayload.cwd;

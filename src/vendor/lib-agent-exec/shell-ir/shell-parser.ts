@@ -65,11 +65,51 @@ const POSIX_IDENT_CHAR_RE = /[A-Za-z0-9_]/;
 const POSIX_GLUED_SPECIAL_RE = /^[@*!1-9]$/;
 const POSIX_WORD_BOUND_RE = /^[\s;|&()`<>]$/;
 
+function skipAnsiCSingleQuote(text: string, idx: number): number {
+  let k = idx;
+  while (k < text.length) {
+    if (text[k] === '\\') { k += 2; continue; }
+    if (text[k] === "'") return k;
+    k++;
+  }
+  return text.length - 1;
+}
+
+function skipSingleQuote(text: string, idx: number): number {
+  let k = idx + 1;
+  while (k < text.length && text[k] !== "'") k++;
+  return k < text.length ? k : text.length - 1;
+}
+
+function buildParamSubstCloseMap(text: string, startIdx: number): ReadonlyMap<number, number> {
+  const map = new Map<number, number>();
+  const stack: Array<{ paramStart: number; braceDepth: number }> = [];
+  for (let i = startIdx; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '\\') { i++; continue; }
+    if (ch === '$' && text[i + 1] === "'") { i = skipAnsiCSingleQuote(text, i + 2); continue; }
+    if (ch === "'") { i = skipSingleQuote(text, i); continue; }
+    if (ch === '"') { i = findDoubleQuotedEndWithSubst(text, i, false) - 1; continue; }
+    if (ch === '`') { i = findDoubleQuotedBacktickEnd(text, i + 1); continue; }
+    if (ch === '$' && text[i + 1] === '(') { i = findDoubleQuotedParenSubstEnd(text, i + 2, 0, false); continue; }
+    if (ch === '$' && text[i + 1] === '{') { stack.push({ paramStart: i + 2, braceDepth: 0 }); i++; continue; }
+    const top = stack[stack.length - 1];
+    if (top === undefined) continue;
+    if (ch === '{') { top.braceDepth++; continue; }
+    if (ch !== '}') continue;
+    if (top.braceDepth > 0) { top.braceDepth--; continue; }
+    map.set(top.paramStart, i);
+    stack.pop();
+  }
+  return map;
+}
+
 function expandDollarAt(
   text: string,
   i: number,
   depth: number,
   dropGluedPlus = false,
+  unclosedCache?: { map?: ReadonlyMap<number, number> },
 ): { endIdx: number; replacement: string } | null {
   if (text[i + 1] === '(') {
     let j = i + 2;
@@ -77,8 +117,19 @@ function expandDollarAt(
     if (text[j] === ')') return { endIdx: j + 1, replacement: '' };
   }
   if (text[i + 1] === '{') {
-    const closeIdx = findDoubleQuotedParamSubstEnd(text, i + 2, depth, false);
-    if (closeIdx >= text.length) return null;
+    const startPos = i + 2;
+    let closeIdx: number;
+    if (unclosedCache?.map !== undefined) {
+      const mapped = unclosedCache.map.get(startPos);
+      if (mapped === undefined) return null;
+      closeIdx = mapped;
+    } else {
+      closeIdx = findDoubleQuotedParamSubstEnd(text, startPos, depth, false);
+      if (closeIdx >= text.length) {
+        if (unclosedCache !== undefined) unclosedCache.map = buildParamSubstCloseMap(text, startPos);
+        return null;
+      }
+    }
     const j = closeIdx + 1;
     const inner = text.slice(i + 2, closeIdx);
     const fbMatch = !IFS_PARAM_RE.test(inner) ? PARAM_FALLBACK_RE.exec(inner) : null;
@@ -131,6 +182,7 @@ export function normalizePosixParamExpansions(text: string, depth = 0, dropGlued
   let quote = '';
   let inAnsiC = false;
   let esc = false;
+  const unclosedCache: { map?: ReadonlyMap<number, number> } = {};
   for (let i = 0; i < text.length; i++) {
     const ch = text[i] ?? '';
     if (quote.length > 0) {
@@ -151,7 +203,7 @@ export function normalizePosixParamExpansions(text: string, depth = 0, dropGlued
       continue;
     }
     if (ch !== '$') continue;
-    const expanded = expandDollarAt(text, i, depth, dropGluedPlus);
+    const expanded = expandDollarAt(text, i, depth, dropGluedPlus, unclosedCache);
     if (expanded === null) continue;
     out += `${text.slice(last, i)}${expanded.replacement}`;
     last = expanded.endIdx;
@@ -256,8 +308,11 @@ export function parseShellProgram(
   const normalizedBody = dialect === 'pwsh' && normalizeVars
     ? stripPwshNonDelimBacktickEscapes(commentStrippedBody)
     : lexSource;
-  const lexed = lexShell(lexSource, dialect, { lineContinuationsStripped: true });
-  const mergedSpans = commentSpans.length === 0
+  const lexed = lexShell(lexSource, dialect, {
+    lineContinuationsStripped: true,
+    commentsStripped: lexSource === commentStrippedBody,
+  });
+  const mergedSpans = commentSpans.length === 0 || lexSource !== commentStrippedBody
     ? lexed.nonCodeSpans
     : [...commentSpans, ...lexed.nonCodeSpans].sort((a, b) => a.start - b.start);
   return {

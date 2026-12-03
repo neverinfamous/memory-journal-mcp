@@ -3,7 +3,7 @@ import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
 import {
   BODY_BATCH_REPLS, MYSQL_VALUE_FLAGS, NODE_VALUE_FLAGS, PSQL_VALUE_FLAGS, SQLITE_TWO_ARG_FLAGS, SQLITE_VALUE_FLAGS, TUI_COMMANDS,
   hasLuaInteractiveFlag, hasMongoInteractivePasswordPrompt, hasMongoNonInteractiveExec, hasPreDashSuCommand, inspectDbShortCluster,
-  isBodyBatchReplInteractive, isContainerShellNonInteractive, isDbPasswordPromptShortCluster, unwrapShellWrapperChain,
+  isBodyBatchReplInteractive, isContainerShellNonInteractive, isDbPasswordPromptShortCluster, isWrapperOrPmCommand, unwrapShellWrapperChain,
 } from './repl-tui-constants.js';
 import { isContainerPwshNonInteractive, isNodeShortEvalCluster, isPerlDebuggerFlag, isPerlExecShortCluster, isPerlValueShortCluster, isRubyValueShortCluster } from './repl-runtime-parsers.js';
 
@@ -342,9 +342,11 @@ export function isContainerCmdNonInteractive(
 }
 
 export function guardContainerCommandTarget(containerCmd: string, containerCmdArgs: readonly string[], hasStdin: boolean, label: string): void {
-  const unwrapped = unwrapShellWrapperChain(containerCmd, containerCmdArgs, false);
-  const baseCmd = unwrapped.cmdBasename.replace(/\.exe$/, '');
-  const effectiveCmdArgs = unwrapped.args;
+  const unwrapped = isWrapperOrPmCommand(containerCmd, false)
+    ? unwrapShellWrapperChain(containerCmd, containerCmdArgs, false)
+    : undefined;
+  const baseCmd = (unwrapped !== undefined ? unwrapped.cmdBasename : containerCmd).replace(/\.exe$/, '');
+  const effectiveCmdArgs = unwrapped !== undefined ? unwrapped.args : containerCmdArgs;
   if (CONTAINER_TUI_COMMANDS.has(baseCmd)) {
     const ddIdx = effectiveCmdArgs.indexOf('--');
     const preDd = ddIdx === -1 ? effectiveCmdArgs : effectiveCmdArgs.slice(0, ddIdx);

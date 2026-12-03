@@ -97,6 +97,7 @@
         "interceptors/repl-script-scanner.ts",
         "interceptors/repl-shell-quote-utils.ts",
         "interceptors/repl-shell-wrapper-peeler.ts",
+        "interceptors/repl-tail-deactivation.ts",
         "interceptors/repl-tui-constants.ts",
         "interceptors/repl-tui-interceptor.ts",
         "interceptors/repl-tui-rules.ts",
@@ -156,10 +157,12 @@
         "quote-sql-healer.ts",
         "redaction.ts",
         "regex-healer.ts",
+        "resolver-flag.ts",
         "schema-primitives.ts",
         "schema.ts",
         "shell-ir/shell-lexer.ts",
         "shell-ir/shell-parser.ts",
+        "shell-ir/shell-quote-strip.ts",
         "shell-ir/shell-subst.ts",
         "stream-manager.ts",
         "telemetry-datadog.ts",
@@ -171,8 +174,8 @@
         "wsl-command-wrapper.ts",
         "wsl-env-sanitizer.ts"
       ],
-      "syncedAt": "2026-12-03T00:26:11.750Z",
-      "syncedFromCommit": "dc6c85bca0bbecd2d3d1e3e5287b25ba92f5ccf2"
+      "syncedAt": "2026-12-03T11:28:40.259Z",
+      "syncedFromCommit": "78273951b3dd194d324794923c5608127c3c106a"
     },
     "commit": {
       "source": ".agents/scripts",

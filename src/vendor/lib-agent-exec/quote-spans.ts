@@ -13,6 +13,7 @@ export interface NonCodeSpanOptions {
   respectOpenQuoteEscapes?: boolean;
   ansiCSingleQuoteEscapes?: boolean;
   pwshQuoteMode?: boolean;
+  findSubstDoubleQuoteEnd?: (source: string, openQuoteIdx: number) => number;
 }
 
 function skipWhitespaceBackwardsIndex(source: string, idx: number): number {
@@ -215,7 +216,11 @@ export function buildNonCodeSpans(source: string, options: NonCodeSpanOptions = 
       }
       const start = index;
       const quote = ch;
-      index = quote === '`' ? closeTemplateLiteral(source, index + 1, options, cursor) : closeQuote(source, index + 1, quote, options, cursor);
+      index = quote === '`'
+        ? closeTemplateLiteral(source, index + 1, options, cursor)
+        : (quote === '"' && options.findSubstDoubleQuoteEnd !== undefined
+          ? options.findSubstDoubleQuoteEnd(source, start)
+          : closeQuote(source, index + 1, quote, options, cursor));
       spans.push({ start, end: index });
       continue;
     }

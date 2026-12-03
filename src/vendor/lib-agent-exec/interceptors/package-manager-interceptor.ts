@@ -6,13 +6,13 @@ import { type ExecutionContext } from './types.js';
 import { resolvePackageProjectDir, rewriteJsPackageManager, stripScopedInteractiveFlags } from './package-manager-js-rewrites.js';
 import { applyPackageManagerTimeouts, isDlxPackageResolution } from './package-manager-timeouts.js';
 import {
-  findDlxTargetIndex, healMissingAgentScriptArgs, normalizeSearchPackageSpec,
+  guardCorePmDelegateCallAndShellArgs, healMissingAgentScriptArgs, normalizeSearchPackageSpec,
   rewriteToolBinary, rewriteTsxInvocation, splitJoinedTestTargetArgs,
   translateNativeOrDlxTool, translateNativeOrMcpTarget, tryAccelerateCommitForPm,
 } from './package-manager-tool-rewrites.js';
 import { PNPM_SHELL_MODE_FLAGS, guardPmCallFlagValues, guardShellBodySearchExecFlags } from './system-eval-aliases.js';
 import { nestedAgentExec } from './system-timeout-flags.js';
-import { findFirstPkgSubcmdIndex, isPreSubcmdShortCallCluster } from './utils.js';
+import { isPreSubcmdShortCallCluster } from './utils.js';
 
 const CORE_JS_PM_CMDS = new Set(['npm', 'npm.cmd', 'npm.exe', 'pnpm', 'pnpm.cmd', 'pnpm.exe', 'yarn', 'yarn.cmd', 'yarn.exe', 'bun', 'bun.cmd', 'bun.exe']);
 const RUNNER_CMDS = new Set(['npx', 'npx.cmd', 'npx.exe', 'pnpx', 'pnpx.cmd', 'pnpx.exe', 'bunx', 'bunx.cmd', 'bunx.exe']);
@@ -209,32 +209,6 @@ function hasTestRunnerInvocation(subCmd: string | undefined, nonFlagArgs: readon
   return (subCmd === 'exec' || subCmd === 'run') && nonFlagArgs[1] !== undefined && TEST_RUNNER_ARG_RE.test(nonFlagArgs[1]);
 }
 
-function guardCorePmDelegateCallAndShellArgs(
-  rawCmd: string,
-  cmdBasename: string,
-  args: readonly string[],
-  subCmd: string | undefined,
-  firstRewrittenSub: string | undefined,
-  origIsBun: boolean,
-  isPnpm: boolean,
-): void {
-  if (subCmd !== 'dlx' && subCmd !== 'x' && subCmd !== 'exec' && !(subCmd === 'run' && cmdBasename.startsWith('bun'))) return;
-  const subCmdIdx = findFirstPkgSubcmdIndex(args, origIsBun);
-  if (subCmdIdx === -1) return;
-  const isPnpmCmd = rawCmd.startsWith('pnpm') || isPnpm;
-  const allowPreNpmCall = rawCmd.startsWith('npm') && (subCmd === 'exec' || subCmd === 'x' || firstRewrittenSub === 'exec' || firstRewrittenSub === 'x');
-  if (!isPnpmCmd) guardPmCallFlagValues(args, 0, subCmdIdx, allowPreNpmCall);
-  const targetIdx = findDlxTargetIndex(args, subCmdIdx + 1, isPnpmCmd);
-  if (!isPnpmCmd) {
-    guardPmCallFlagValues(args, subCmdIdx + 1, targetIdx === -1 ? args.length : targetIdx);
-    return;
-  }
-  const isPnpmShellSub = subCmd === 'exec' || subCmd === 'dlx' || firstRewrittenSub === 'exec' || firstRewrittenSub === 'dlx';
-  if (isPnpmShellSub && targetIdx !== -1 && (args.slice(0, subCmdIdx).some(f => f === '--shell-mode' || f === '--shell-mode=true') || args.slice(subCmdIdx + 1, targetIdx).some(f => PNPM_SHELL_MODE_FLAGS.has(f)))) {
-    guardShellBodySearchExecFlags(args.slice(targetIdx).join(' '));
-  }
-}
-
 function handleCoreJsPm(
   ctx: ExecutionContext,
   rawCmd: string,
@@ -256,8 +230,8 @@ function handleCoreJsPm(
 
   const nonFlagArgs = initialPositionals;
   const subCmd = nonFlagArgs[0];
-  guardCorePmDelegateCallAndShellArgs(rawCmd, cmdBasename, args, subCmd, rewrittenNonFlagArgs[0], origIsBun, isPnpm);
-  if (translateNativeOrDlxTool(ctx, cmdBasename, args, subCmd)) return;
+  const targetIdx = guardCorePmDelegateCallAndShellArgs(rawCmd, cmdBasename, args, subCmd, rewrittenNonFlagArgs[0], origIsBun, isPnpm);
+  if (translateNativeOrDlxTool(ctx, cmdBasename, args, subCmd, (rawCmd.startsWith('pnpm') || isPnpm) === (cmdBasename.includes('pnpm') || cmdBasename.includes('pnpx')) ? targetIdx : undefined)) return;
 
   if (subCmd === 'upgrade-interactive') {
     console.error(`\n   💡 AGENT HINT: 'yarn upgrade-interactive' is a TUI tool and will hang. Use 'yarn upgrade' instead.\n${AUTONOMOUS_HEALING_MSG}`);
@@ -475,7 +449,7 @@ export function packageManagerInterceptor(ctx: ExecutionContext): void {
   let isAgentExecSelfCall = false;
   if (ALL_JS_PM_CMDS.has(cmdLower)) {
     targetProjectDir = toHostFsPathIfWin32(resolvePackageProjectDir(args, projectDir));
-    isAgentExecSelfCall = nestedAgentExec(args, 0, cmdLower);
+    isAgentExecSelfCall = args.some(a => a.toLowerCase().includes('agent-exec')) && nestedAgentExec(args, 0, cmdLower);
     if (!isAgentExecSelfCall) healMissingAgentScriptArgs(args, targetProjectDir, ctx.payload);
     if (tryAccelerateCommitForPm(ctx, cmdLower, args, targetProjectDir)) return;
   }

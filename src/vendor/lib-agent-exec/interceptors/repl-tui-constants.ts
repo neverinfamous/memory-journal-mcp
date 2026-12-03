@@ -4,36 +4,48 @@ import {
   type PmIncludeMode,
   type UnwrappedWrapperChain,
   inspectPmWrapperTokens,
+  isWrapperOrPmCommand,
   unwrapCommandWrapperChain,
 } from '../argv/wrapper-unwrapper.js';
+
+export { isWrapperOrPmCommand };
 import {
   ENV_ASSIGN_RE, NODE_VALUE_FLAGS,
   expandAttachedWrapperTokens, findPwshCommandIndex, findUnwrappedBodyCmdIndex, hasLuaInteractiveFlag,
-  hasPipedNonStdinDebuggerFlag, isBodyScriptingReplInteractive, isBodyWinShellOrWslInteractive,
+  hasPipedNonStdinDebuggerFlag, hasPipedNonStdinDebuggerFlagInTokens, isBodyScriptingReplInteractive, isBodyWinShellOrWslInteractive,
   normalizeShellCmdToken, stripOutputRedirections,
 } from './repl-body-parsers.js';
+import { findInteractiveFlagInInvocations, findNodeInspectSubcmdInInvocations } from './repl-command-evaluators.js';
 import { findDoubleQuotedParenSubstEnd, hasStdinRedirection, isWinRelativeExePath, splitUnquotedShellSegments, tokenizeShellSegment, wrapperBase } from './repl-shell-quote-utils.js';
 import { PY_VALUE_FLAGS, checkBodyPythonInteractiveArg, extractPosixHerestringTail, isNodeShortEvalCluster, isPerlExecShortCluster, isPerlValueShortCluster, isPwshValueFlag, isPythonValueShortCluster, isRubyValueShortCluster } from './repl-runtime-parsers.js';
 import { findPosixShellCAndBody } from './system-command-context.js';
 import { peelLeadingShellWrapperText } from './repl-shell-wrapper-peeler.js';
 import {
-  BODY_BATCH_REPLS, NODE_INSPECT_SUBCMD_REGEX, REPL_BASE_SET,
+  BODY_BATCH_REPLS, REPL_BASE_SET,
   SHELL_CLI_BASE_SET, SH_SHORT_I_RE, TUI_BASE_SET,
-  isAdbShellInteractive, isBodyBatchReplInteractive, matchInteractiveFlagInBody,
+  isAdbShellInteractive, isBodyBatchReplInteractive,
 } from './repl-tui-rules.js';
 export * from './repl-body-parsers.js';
 export * from './repl-tui-rules.js';
 export { splitUnquotedShellSegments, tokenizeShellSegment };
 
-const TRAILING_CMD_DELIMS_RE = /['")]+$/;
 const CMD_WIN_EXT_RE = /\.(?:exe|cmd|bat)$/i;
+const stripTrailingCmdDelims = (s: string): string => {
+  let end = s.length;
+  while (end > 0) {
+    const ch = s[end - 1];
+    if (ch !== "'" && ch !== '"' && ch !== ')') break;
+    end--;
+  }
+  return end < s.length ? s.slice(0, end) : s;
+};
 export const BODY_PM_WRAPPERS: ReadonlySet<string> = PM_WRAPPER_BASES;
 const BODY_HELP_FLAGS: ReadonlySet<string> = new Set(['--version', '-version', '--help', '-help', '-V', '-h']);
 const BODY_JS_REPLS: ReadonlySet<string> = new Set(['node', 'bun', 'deno', 'tsx', 'ts-node']);
 const BODY_ALWAYS_INTERACTIVE_REPLS: ReadonlySet<string> = new Set(['irb', 'pry', 'iex', 'tinker', 'ghci', 'hugs', 'ftp', 'telnet']);
 
 const CONTAINER_SHELL_VALUE_FLAGS: ReadonlySet<string> = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file']);
-const CONTAINER_SHELL_COMBINED_O_RE = /^[-+][a-zA-Z]*[oO][a-zA-Z]*$/;
+const CONTAINER_SHELL_COMBINED_O_RE = /^[-+][a-np-zA-NP-Z]*[oO][a-zA-Z]*$/;
 
 export function isContainerShellNonInteractive(args: readonly string[], hasStdin = false): boolean {
   let sawExec = false, sawShellStdin = false;
@@ -55,7 +67,7 @@ export function isContainerShellNonInteractive(args: readonly string[], hasStdin
 
 function extractSlashCmdBase(tok: string): string {
   const slash = Math.max(tok.lastIndexOf('/'), tok.lastIndexOf('\\'));
-  return (slash >= 0 ? tok.slice(slash + 1) : tok).replace(TRAILING_CMD_DELIMS_RE, '').replace(CMD_WIN_EXT_RE, '').toLowerCase();
+  return stripTrailingCmdDelims(slash >= 0 ? tok.slice(slash + 1) : tok).replace(CMD_WIN_EXT_RE, '').toLowerCase();
 }
 
 export function unwrapBodyPmWrapperTokens(tokens: readonly string[], allowRunSub = true): { base: string; args: string[] } | null {
@@ -169,13 +181,15 @@ function hasBodyPreDashHelpFlag(base: string, restArgs: readonly string[]): bool
     if (BODY_HELP_FLAGS.has(a)) return true;
     if (a === '-v' && BODY_V_VERSION_BASES.has(base)) return true;
     if ((base === 'pwsh' || base === 'powershell') && a.toLowerCase() === '-v' && i === restArgs.length - 1) return true;
-    const eq = a.indexOf('=');
-    const rawKey = eq === -1 ? a : a.slice(0, eq);
-    const normKey = rawKey.toLowerCase().startsWith('--') ? `--${rawKey.toLowerCase().slice(2).replaceAll('_', '-')}` : rawKey.toLowerCase();
-    if (eq === -1 && shouldSkipHelpScannerValue(base, rawKey, normKey, isJs, isPosixShell)) { i++; continue; }
     if (!a.startsWith('-') && !(isPosixShell && a.startsWith('+'))) {
       if (stopsAtPos || (isJs && !BODY_JS_SUBCMDS.has(a))) break;
+      continue;
     }
+    const eq = a.indexOf('=');
+    const rawKey = eq === -1 ? a : a.slice(0, eq);
+    const lowRawKey = rawKey.toLowerCase();
+    const normKey = lowRawKey.startsWith('--') ? `--${lowRawKey.slice(2).replaceAll('_', '-')}` : lowRawKey;
+    if (eq === -1 && shouldSkipHelpScannerValue(base, rawKey, normKey, isJs, isPosixShell)) { i++; continue; }
   }
   return false;
 }
@@ -212,8 +226,8 @@ function startsWithShellCliBase(seg: string): boolean {
   return SHELL_CLI_BASE_SET.has(base);
 }
 
-function extractFallbackShellTail(seg: string): string {
-  const segToks = tokenizeShellSegment(seg);
+function extractFallbackShellTail(seg: string, preToks?: readonly string[]): string {
+  const segToks = preToks ?? tokenizeShellSegment(seg);
   const head = wrapperBase(segToks[0] ?? '').replace(CMD_WIN_EXT_RE, '').toLowerCase();
   if (head === 'pwsh' || head === 'powershell') {
     const { cmdIdx } = findPwshCommandIndex(segToks.slice(1));
@@ -231,27 +245,64 @@ function extractFallbackShellTail(seg: string): string {
   return bodyIdx !== -1 ? srcToks.slice(bodyIdx).join(' ').trimStart() : (extractPosixHerestringTail(seg, head, false) ?? seg);
 }
 
-function matchSegmentHeadCmd(body: string, segStart: number, segEnd: number, mode: 'tui' | 'repl'): string | null {
+function checkSegmentReplMatch(
+  base: string,
+  segRest: string,
+  prevIsPipeOrRedir: boolean,
+  hadInputRedir: boolean,
+  pmUnwrapped: boolean,
+  unwrappedArgs: string[] | undefined,
+): string | null {
+  if (!REPL_BASE_SET.has(base)) return null;
+  if (prevIsPipeOrRedir || hadInputRedir || hasStdinRedirection(segRest)) {
+    if (!pmUnwrapped) return hasPipedNonStdinDebuggerFlag(base, segRest) ? base : null;
+    const restTokens = stripOutputRedirections(unwrappedArgs ?? []);
+    const invs = [{ rawCmd: base, base, args: restTokens, isOuterSegmentHead: true }] as const;
+    return (
+      findInteractiveFlagInInvocations(invs, REPL_BASE_SET) !== null
+      || findNodeInspectSubcmdInInvocations(invs) !== null
+      || (base === 'lua' && hasLuaInteractiveFlag(restTokens))
+      || ((base === 'bun' || base === 'deno') && restTokens[0] === 'repl')
+      || hasPipedNonStdinDebuggerFlagInTokens(base, restTokens)
+    ) ? base : null;
+  }
+  if (segRest.length === 0 || segRest === "'" || segRest === '"' || segRest === ')') return base;
+  const endCode = segRest.charCodeAt(segRest.length - 1);
+  const trimmedRest = (endCode === 39 || endCode === 34 || endCode === 41) ? stripTrailingCmdDelims(segRest) : segRest;
+  const rawRest = unwrappedArgs ?? (trimmedRest.length === 0 ? [] : trimmedRest.trim().split(/\s+/));
+  const restTokens = stripOutputRedirections(unwrappedArgs !== undefined ? rawRest : rawRest.filter(Boolean));
+  return restTokens.length === 0 || isBodySegmentInteractiveRepl(base, restTokens) ? base : null;
+}
+
+function matchSegmentHeadCmd(
+  body: string,
+  segStart: number,
+  segEnd: number,
+  checkTui: boolean,
+  checkRepl: boolean,
+): { tuiCmd: string | null; replCmd: string | null } {
   let prevIsPipeOrRedir = false;
-  if (mode === 'repl') {
+  if (checkRepl) {
     let prevIdx = segStart - 1;
     while (prevIdx >= 0 && (body.charCodeAt(prevIdx) === 32 || body.charCodeAt(prevIdx) === 9 || body.charCodeAt(prevIdx) === 13)) prevIdx--;
     const prevCh = prevIdx >= 0 ? body[prevIdx] : '';
     prevIsPipeOrRedir = (prevCh === '|' && (prevIdx === 0 || body[prevIdx - 1] !== '|')) || (prevCh === '&' && prevIdx > 0 && body[prevIdx - 1] === '|') || prevCh === '<';
   }
   let seg = body.slice(segStart, segEnd).trim();
-  if (seg.length === 0) return null;
+  if (seg.length === 0) return { tuiCmd: null, replCmd: null };
   if (startsWithShellCliBase(seg)) {
     const peeled = peelLeadingShellWrapperText(seg);
-    if (peeled.matched) {
-      if (peeled.tail.length === 0) return null;
-      seg = peeled.tail;
-    } else {
-      seg = extractFallbackShellTail(seg);
-    }
+    seg = peeled.matched ? peeled.tail : extractFallbackShellTail(seg, peeled.toks);
+    if (seg.length === 0) return { tuiCmd: null, replCmd: null };
   }
-  while (seg.length > 0 && (seg[0] === "'" || seg[0] === '"' || seg[0] === '(')) seg = seg.slice(1).trimStart();
-  if (seg.length === 0) return null;
+  let leadStart = 0;
+  while (leadStart < seg.length) {
+    const ch = seg.charCodeAt(leadStart);
+    if (ch === 39 || ch === 34 || ch === 40 || ch === 32 || ch === 9 || ch === 10 || ch === 13) { leadStart++; continue; }
+    break;
+  }
+  if (leadStart > 0) seg = seg.slice(leadStart);
+  if (seg.length === 0) return { tuiCmd: null, replCmd: null };
   let wsIdx = 0;
   while (wsIdx < seg.length) {
     const c = seg.charCodeAt(wsIdx);
@@ -259,28 +310,26 @@ function matchSegmentHeadCmd(body: string, segStart: number, segEnd: number, mod
     wsIdx++;
   }
   const rawTok = seg.slice(0, wsIdx), lastCh = rawTok.length > 0 ? rawTok.charCodeAt(rawTok.length - 1) : 0;
-  const cleanTok = normalizeShellCmdToken((lastCh === 39 || lastCh === 34 || lastCh === 41) ? rawTok.replace(TRAILING_CMD_DELIMS_RE, '') : rawTok);
+  const cleanTok = normalizeShellCmdToken((lastCh === 39 || lastCh === 34 || lastCh === 41) ? stripTrailingCmdDelims(rawTok) : rawTok);
   const slash = Math.max(cleanTok.lastIndexOf('/'), cleanTok.lastIndexOf('\\')), rawBase = slash >= 0 ? cleanTok.slice(slash + 1) : cleanTok;
   let base = (rawBase.includes('.') ? rawBase.replace(CMD_WIN_EXT_RE, '') : rawBase).toLowerCase(), segRest = seg.slice(wsIdx).trim();
   if (isWinRelativeExePath(cleanTok) && !TUI_BASE_SET.has(base) && !REPL_BASE_SET.has(base)) base = cleanTok.replace(/\\(.)/g, '$1').replace(CMD_WIN_EXT_RE, '').toLowerCase();
   const hadInputRedir = hasStdinRedirection(segRest);
-  let pmUnwrapped = false, unwrappedArgs: string[] | undefined;
-  if (BODY_PM_WRAPPERS.has(base) && segRest.length > 0) {
-    const tokens = stripOutputRedirections(seg.split(/\s+/).filter(tok => tok.length > 0 && !ENV_ASSIGN_RE.test(tok)));
-    if (mode === 'repl' && !hadInputRedir && !prevIsPipeOrRedir && base === 'bun' && isBodySegmentInteractiveRepl('bun', tokens.slice(1))) return 'bun';
-    const pm = unwrapBodyPmWrapperTokens(tokens);
+  let pmUnwrapped = false, unwrappedArgs: string[] | undefined, pmTokens: readonly string[] | undefined;
+  const origBase = base;
+  if (BODY_PM_WRAPPERS.has(origBase) && segRest.length > 0) {
+    const filtered: string[] = [];
+    for (const tok of seg.split(/\s+/)) if (tok.length > 0 && !ENV_ASSIGN_RE.test(tok)) filtered.push(tok);
+    pmTokens = stripOutputRedirections(filtered);
+    const pm = unwrapBodyPmWrapperTokens(pmTokens);
     if (pm !== null) { pmUnwrapped = true; base = pm.base; unwrappedArgs = pm.args; segRest = pm.args.join(' '); }
   }
-  if (mode === 'tui') return TUI_BASE_SET.has(base) ? base : null;
-  if (!REPL_BASE_SET.has(base)) return null;
-  if (prevIsPipeOrRedir || hadInputRedir || hasStdinRedirection(segRest)) {
-    if (!pmUnwrapped) return hasPipedNonStdinDebuggerFlag(base, segRest) ? base : null;
-    const restTokens = stripOutputRedirections(unwrappedArgs ?? []), rebuilt = `${base} ${restTokens.join(' ')}`;
-    return (matchInteractiveFlagInBody(rebuilt) !== null || NODE_INSPECT_SUBCMD_REGEX.test(rebuilt) || (base === 'lua' && hasLuaInteractiveFlag(restTokens)) || ((base === 'bun' || base === 'deno') && restTokens[0] === 'repl') || hasPipedNonStdinDebuggerFlag(base, restTokens.join(' '))) ? base : null;
+  const tuiCmd = checkTui && TUI_BASE_SET.has(base) ? base : null;
+  if (tuiCmd !== null || !checkRepl) return { tuiCmd, replCmd: null };
+  if (pmTokens !== undefined && !hadInputRedir && !prevIsPipeOrRedir && origBase === 'bun' && isBodySegmentInteractiveRepl('bun', pmTokens.slice(1))) {
+    return { tuiCmd: null, replCmd: 'bun' };
   }
-  if (segRest.length === 0 || segRest === "'" || segRest === '"' || segRest === ')') return base;
-  const restTokens = stripOutputRedirections(unwrappedArgs ?? segRest.replace(TRAILING_CMD_DELIMS_RE, '').split(/\s+/).filter(Boolean));
-  return restTokens.length === 0 || isBodySegmentInteractiveRepl(base, restTokens) ? base : null;
+  return { tuiCmd: null, replCmd: checkSegmentReplMatch(base, segRest, prevIsPipeOrRedir, hadInputRedir, pmUnwrapped, unwrappedArgs) };
 }
 
 export function findBlockedTuiOrReplInBody(body: string, mode: 'tui' | 'repl'): string | null {
@@ -303,15 +352,16 @@ export function findBlockedTuiAndReplInBody(body: string, checkTui: boolean, che
     }
     if (ch !== ';' && ch !== '\n' && ch !== '&' && ch !== '|' && ch !== '{' && ch !== '}' && ch !== '(' && ch !== ')' && ch !== '`') continue;
     if (i > segStart) {
-      if (checkTui) { const tuiHit = matchSegmentHeadCmd(body, segStart, i, 'tui'); if (tuiHit !== null) return { tuiCmd: tuiHit, replCmd }; }
-      if (checkRepl && replCmd === null) { replCmd = matchSegmentHeadCmd(body, segStart, i, 'repl'); if (!checkTui && replCmd !== null) return { tuiCmd: null, replCmd }; }
+      const hit = matchSegmentHeadCmd(body, segStart, i, checkTui, checkRepl && replCmd === null);
+      if (hit.tuiCmd !== null) return { tuiCmd: hit.tuiCmd, replCmd };
+      if (replCmd === null && hit.replCmd !== null) { replCmd = hit.replCmd; if (!checkTui) return { tuiCmd: null, replCmd }; }
     }
     segStart = i + 1;
   }
   return { tuiCmd: null, replCmd };
 }
 
-const PM_WATCH_FAST_RE = /\b(?:nodemon|ts-node-dev|watch)\b/i;
+export const PM_WATCH_FAST_RE = /\b(?:nodemon|ts-node-dev|watch)\b/i;
 
 function isPrePositionalWatchHelp(args: readonly string[]): boolean {
   for (let i = 0; i < args.length; i++) {

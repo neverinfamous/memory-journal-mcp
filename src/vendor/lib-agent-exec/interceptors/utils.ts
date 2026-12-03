@@ -1,29 +1,10 @@
 // @ts-nocheck
-import fs from 'node:fs';
-import path, { dirname, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import path from 'node:path';
+import { getAgentExecReadmeUrl, resolveAgentExecReadmeUrl } from '../resolver-flag.js';
 import { stripQuotedShellText } from '../shell-ir/shell-lexer.js';
 import { splitFirstShellSegmentIR } from '../shell-ir/shell-parser.js';
 
-/** [INTENT]: Resolve AGENT_README.md cleanly for both unbundled source (`lib-agent-exec/interceptors/`) and compiled bundle (`dist/agent-exec/`). */
-export function resolveAgentExecReadmeUrl(moduleUrl = import.meta.url): string {
-  const here = dirname(fileURLToPath(moduleUrl));
-  const candidates = [
-    resolve(here, '..', 'AGENT_README.md'),
-    resolve(here, '..', 'src', 'AGENT_README.md'),
-    resolve(here, '..', '..', 'scripts', 'lib-agent-exec', 'AGENT_README.md'),
-    resolve(here, '..', '..', 'AGENT_README.md'),
-  ];
-  for (const candidate of candidates) {
-    if (fs.statSync(candidate, { throwIfNoEntry: false }) !== undefined) {
-      return pathToFileURL(candidate).href;
-    }
-  }
-  return pathToFileURL(candidates[0] ?? resolve(here, '..', 'AGENT_README.md')).href;
-}
-
-let cachedReadmeUrl: string | undefined;
-export function getAgentExecReadmeUrl(): string { return (cachedReadmeUrl ??= resolveAgentExecReadmeUrl()); }
+export { getAgentExecReadmeUrl, resolveAgentExecReadmeUrl };
 
 /**
  * Safely strips quoted parts linearly without per-character allocations.

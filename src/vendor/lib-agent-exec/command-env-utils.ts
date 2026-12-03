@@ -7,6 +7,7 @@ import { DEFAULT_ENV_ENTRIES, DEFAULT_ENV_VARS, hasUnsafeNodeOptions, IMMUTABLE_
 import type { ExecPayload } from './schema.js';
 import { convertToWindowsPath, convertToWslPath } from './path-convert.js';
 import { hasUnsafeWin32PathSyntax, readSmallNoFollowFile } from './path-safety.js';
+import { stripEdgeDoubleQuotes } from './utils.js';
 
 let cachedDefaultWslEnvPairMap: ReadonlyMap<string, { val: string; pair: string }> | undefined;
 function getDefaultWslEnvPairMap(): ReadonlyMap<string, { val: string; pair: string }> {
@@ -326,7 +327,7 @@ function parseWindowsPathDirs(pathEnv: string, entry: WindowsPathCacheEntry): st
   const dirs: string[] = [];
   const seenDirs = new Set<string>();
   for (const rawDir of pathEnv.split(path.delimiter)) {
-    const p = rawDir.trim().replace(/^"+|"+$/g, '');
+    const p = stripEdgeDoubleQuotes(rawDir.trim());
     if (p.length === 0 || hasUnsafeWin32PathSyntax(p)) continue;
     const dirKey = p.toLowerCase();
     if (seenDirs.has(dirKey)) continue;
@@ -391,7 +392,7 @@ export function resolveWindowsCommand(cmd: string, cwd: string, payloadEnv?: Rec
 
   const rawPayloadPathEnv = readCiPath(payloadEnv) ?? '';
   const payloadPathEnv = rawPayloadPathEnv.length > 0
-    ? rawPayloadPathEnv.split(path.delimiter).filter(seg => { const s = seg.trim().replace(/^"+|"+$/g, ''); return s.length > 0 && !hasUnsafeWin32PathSyntax(s); }).join(path.delimiter)
+    ? rawPayloadPathEnv.split(path.delimiter).filter(seg => { const s = stripEdgeDoubleQuotes(seg.trim()); return s.length > 0 && !hasUnsafeWin32PathSyntax(s); }).join(path.delimiter)
     : '';
   const processPathEnv = readCiPath(process.env) ?? '';
   const pathEnv = payloadPathEnv.length > 0

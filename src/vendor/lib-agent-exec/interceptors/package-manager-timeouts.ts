@@ -127,6 +127,14 @@ export function applyPackageManagerTimeouts(
     emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Disabling stall interceptors and extending timeout for package installation/resolution command to prevent false positive aborts.`);
     return;
   }
+  if (
+    ctx.payload.bypassInterceptors === true
+    && ctx.payload.timeoutMs !== undefined
+    && ctx.payload.timeoutMs >= 600000
+    && !args.some(a => a.toLowerCase().includes('backup-conversations.ts'))
+  ) {
+    return;
+  }
   const nonInlineArgs = stripInlineCodeArgs(cmdBasename, args);
   const { hasDet, hasBackup, hasPw, hasCovArg, hasBuildArg, hasQualArg } = scanPmTimeoutArgs(nonInlineArgs);
   if (hasDet) {

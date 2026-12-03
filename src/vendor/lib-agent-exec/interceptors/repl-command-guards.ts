@@ -14,7 +14,7 @@ import { isNodeShortEvalCluster, isPerlDebuggerFlag, isPerlExecShortCluster, isP
 import {
   BODY_PM_WRAPPERS, NODE_VALUE_FLAGS, PWSH_EXEC_FLAGS, PY_VALUE_FLAGS, REPL_COMMANDS, SH_SHORT_I_RE, TUI_COMMANDS, collectSshPositionals,
   hasCmdInteractiveKSwitch, hasLuaInteractiveFlag, hasNodeDebuggerArg, hasPythonPdbArg, hasSftpBatchFileFlag,
-  isAdbShellInteractive, isDbNonInteractive, isPythonValueShortCluster, isWslNonInteractive,
+  isAdbShellInteractive, isDbNonInteractive, isPythonValueShortCluster, isWrapperOrPmCommand, isWslNonInteractive,
   unwrapBodyPmWrapperTokens, unwrapShellWrapperChain,
 } from './repl-tui-constants.js';
 import { checkPriorityWatchAndShellGuards, encodeInlinePwshInvocation } from './repl-watch-pwsh-guards.js';
@@ -34,7 +34,7 @@ function blockExecution(hint: string, details: readonly string[] = []): never {
   process.exit(1);
 }
 
-const NODE_SHORT_I_RE = /^-[a-df-oq-zA-Z]*i[a-zA-Z]*$/;
+const NODE_SHORT_I_RE = /^-[a-df-hj-oq-zA-Z]*i[a-zA-Z]*$/;
 
 const PY_SHORT_CM_EXEC_RE = /^-[a-bd-ln-zA-VY-Z]*[cm]/;
 
@@ -249,9 +249,11 @@ function findWrappedJsDebuggerTarget(cmdBasename: string, args: readonly string[
   let curCmd = cmdBasename;
   let curArgs = args;
   for (let hop = 0; hop < 4; hop++) {
-    const nonPm = unwrapShellWrapperChain(curCmd, curArgs, false);
-    curCmd = nonPm.cmdBasename;
-    curArgs = nonPm.args;
+    if (isWrapperOrPmCommand(curCmd, false)) {
+      const nonPm = unwrapShellWrapperChain(curCmd, curArgs, false);
+      curCmd = nonPm.cmdBasename;
+      curArgs = nonPm.args;
+    }
     if (DEBUGGABLE_JS_CLI_SET.has(curCmd)) {
       const mode = curCmd.startsWith('deno') ? 'deno' : (curCmd.startsWith('bun') ? 'bun' : 'none');
       if (hasNodeDebuggerArg(curArgs, curCmd.startsWith('node'), mode)) return curCmd;
@@ -288,7 +290,7 @@ function hasJsPreDoubleDashInteractiveFlag(args: readonly string[], targetCmd: s
   return false;
 }
 
-const PY_SHORT_I_CLUSTER_RE = /^-[a-bd-ln-zA-VY-Z]*i[a-zA-Z]*$/;
+const PY_SHORT_I_CLUSTER_RE = /^-[a-bd-hj-ln-zA-VY-Z]*i[a-zA-Z]*$/;
 
 function hasWrappedNonJsInteractiveFlag(targetCmd: string, targetArgs: readonly string[]): boolean {
   const isPy = PYTHON_CLI_SET.has(targetCmd);
@@ -317,16 +319,26 @@ function hasWrappedNonJsInteractiveFlag(targetCmd: string, targetArgs: readonly 
   return false;
 }
 
+function stripWinCmdExt(cmd: string): string {
+  return cmd.endsWith('.exe') || cmd.endsWith('.cmd') || cmd.endsWith('.bat') ? cmd.slice(0, -4) : cmd;
+}
+
 function checkDirectOrWrappedJsDebugger(
   cmdBasename: string,
   args: readonly string[],
   targetCmd: string,
   targetArgs: readonly string[],
   isDirectCommand: boolean,
+  isDirectTarget: boolean,
+  isPmBase: boolean,
 ): void {
-  const debuggedCmd = isDirectCommand
-    ? findWrappedJsDebuggerTarget(cmdBasename, args)
-    : (DEBUGGABLE_JS_CLI_SET.has(targetCmd) && hasNodeDebuggerArg(targetArgs, targetCmd.startsWith('node'), targetCmd.startsWith('deno') ? 'deno' : (targetCmd.startsWith('bun') ? 'bun' : 'none')) ? targetCmd : null);
+  let debuggedCmd: string | null = null;
+  if (isDirectCommand && (!isDirectTarget || isPmBase)) {
+    debuggedCmd = findWrappedJsDebuggerTarget(cmdBasename, args);
+  } else if (DEBUGGABLE_JS_CLI_SET.has(targetCmd)) {
+    const mode = targetCmd.startsWith('deno') ? 'deno' : (targetCmd.startsWith('bun') ? 'bun' : 'none');
+    if (hasNodeDebuggerArg(targetArgs, targetCmd.startsWith('node'), mode)) debuggedCmd = targetCmd;
+  }
   if (debuggedCmd !== null) {
     blockExecution(`You attempted to start ${debuggedCmd} with a debugging flag.`, [`Because 'agent-exec.ts' is non-interactive, this will hang indefinitely.`]);
   }
@@ -335,10 +347,12 @@ function checkDirectOrWrappedJsDebugger(
 export function guardDirectCommandMode(ctx: ExecutionContext, isSyntheticShellBody = false): void {
   checkPriorityWatchAndShellGuards(ctx);
   const { cmdBasename, args, payload } = ctx;
-  const unwrapped = payload.type === 'command' ? unwrapShellWrapperChain(cmdBasename, args, true) : { cmdBasename: cmdBasename.toLowerCase(), args, viaWsl: false, wasUnwrapped: false };
-  const targetCmd = unwrapped.cmdBasename;
-  const targetArgs = unwrapped.args;
-  const isDirectTarget = !unwrapped.wasUnwrapped && targetCmd === cmdBasename.toLowerCase();
+  const unwrapped = payload.type === 'command' && isWrapperOrPmCommand(cmdBasename, true)
+    ? unwrapShellWrapperChain(cmdBasename, args, true)
+    : undefined;
+  const targetCmd = unwrapped !== undefined ? unwrapped.cmdBasename : cmdBasename.toLowerCase();
+  const targetArgs: string[] = unwrapped !== undefined && unwrapped.wasUnwrapped ? [...unwrapped.args] : args;
+  const isDirectTarget = unwrapped === undefined || (!unwrapped.wasUnwrapped && targetCmd === cmdBasename.toLowerCase());
   if (!isDirectTarget) checkPriorityWatchAndShellGuards({ ...ctx, cmdBasename: targetCmd, args: targetArgs });
 
   if (TUI_COMMAND_SET.has(targetCmd)) {
@@ -348,8 +362,9 @@ export function guardDirectCommandMode(ctx: ExecutionContext, isSyntheticShellBo
     ]);
   }
   const checkCommandOrOverride = payload.type === 'command' || (payload.type === 'script' && payload.templateOverride !== undefined);
-  if (checkCommandOrOverride && (!isDirectTarget || DEBUGGABLE_JS_CLI_SET.has(targetCmd) || BODY_PM_WRAPPERS.has(targetCmd.replace(/\.(?:exe|cmd|bat)$/i, '')))) {
-    checkDirectOrWrappedJsDebugger(cmdBasename, args, targetCmd, targetArgs, payload.type === 'command');
+  const isPmBase = BODY_PM_WRAPPERS.has(stripWinCmdExt(targetCmd));
+  if (checkCommandOrOverride && (!isDirectTarget || DEBUGGABLE_JS_CLI_SET.has(targetCmd) || isPmBase)) {
+    checkDirectOrWrappedJsDebugger(cmdBasename, args, targetCmd, targetArgs, payload.type === 'command', isDirectTarget, isPmBase);
   }
   if (checkCommandOrOverride && PYTHON_CLI_SET.has(targetCmd) && hasPythonPdbArg(targetArgs)) {
     blockExecution(`You attempted to start Python with a debugger (-m pdb).`, [`Because 'agent-exec.ts' is non-interactive, this will hang indefinitely.`]);

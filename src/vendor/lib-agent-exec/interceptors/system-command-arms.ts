@@ -12,7 +12,8 @@ import { emitInterceptBanner, resolveNativeBinary } from '../utils.js';
 import { handleGrepInterception, handleRipgrepInterception, handleFindInterception } from './search-interceptor.js';
 import { guardFindActions } from './find-interceptor.js';
 import { assertNoUnsafeFdExecFlags, normalizeSearchPackageSpec } from './package-manager-tool-rewrites.js';
-import { unwrapShellWrapperChain } from './repl-tui-constants.js';
+import { inspectPmWrapperTokens } from '../argv/wrapper-unwrapper.js';
+import { isWrapperOrPmCommand, unwrapShellWrapperChain } from './repl-tui-constants.js';
 import { assertNoUnsafeRipgrepExecFlags } from './ripgrep-interceptor.js';
 import type { SystemCommandDerived } from './system-command-context.js';
 import { isPwshFileFlag, isPwshInlineStopFlag, stripExeForWsl } from './system-command-context.js';
@@ -59,50 +60,58 @@ export function runSystemCommandArms(ctx: ExecutionContext, derived: SystemComma
     if (ctx.args.length === 0 && derived.embeddedArgs.length > 0) {
       guardShellBodySearchExecFlags(ctx.cmdBasename);
     }
-    const normSearch = normalizeSearchPackageSpec(originalCmd.replace(/\.(?:exe|cmd|bat)$/i, ''))
-      ?? normalizeSearchPackageSpec(cmd.replace(/\.(?:exe|cmd|bat)$/i, ''));
+    const normSearch = normalizeSearchPackageSpec(originalCmd)
+      ?? (cmd === originalCmd ? null : normalizeSearchPackageSpec(cmd));
     if (normSearch === 'rg' || normSearch === 'ripgrep') {
       handleRgArm(ctx, cmd, hasStdin);
     } else if (normSearch === 'fd' || normSearch === 'fdfind') {
       assertNoUnsafeFdExecFlags(ctx.args.length === 0 && derived.embeddedArgs.length > 0 ? derived.embeddedArgs : ctx.args);
     } else if (PWSH_CMD_SET.has(cmd)) {
       handlePwshArm(ctx, cmdBasename, ctx.args);
-    } else {
-      const unwrapped = unwrapShellWrapperChain(cmd, ctx.args, false);
-      if (unwrapped.wasUnwrapped) {
-        let effBase = unwrapped.cmdBasename.replace(/^.*[/\\]/, '').toLowerCase().replace(/\.(?:exe|cmd|bat)$/i, '');
-        let effArgs = unwrapped.args;
-        if (PM_EVAL_WRAPPER_BASES.has(effBase)) {
-          guardPmSegmentCallAndShellMode(effBase, effArgs, false, 0);
-          const pmUnwrapped = unwrapShellWrapperChain(effBase, effArgs, true);
-          effBase = pmUnwrapped.cmdBasename.replace(/^.*[/\\]/, '').toLowerCase().replace(/\.(?:exe|cmd|bat)$/i, '');
-          effArgs = pmUnwrapped.args;
-        }
-        const unwrappedSearch = normalizeSearchPackageSpec(effBase);
-        if (unwrappedSearch === 'rg' || unwrappedSearch === 'ripgrep') {
-          assertNoUnsafeRipgrepExecFlags(effArgs);
-        } else if (unwrappedSearch === 'fd' || unwrappedSearch === 'fdfind') {
-          assertNoUnsafeFdExecFlags(effArgs);
-        } else if (effBase === 'find') {
-          const effCwd = ctx.payload.cwd ?? ctx.cwd;
-          guardFindActions({
-            cmdBasename: 'find',
-            args: effArgs,
-            envOverrides: ctx.envOverrides,
-            ...(effCwd !== undefined ? { cwd: effCwd } : {}),
-            payload: {
-              type: 'command',
-              command: 'find',
-              args: effArgs,
-              ...(effCwd !== undefined ? { cwd: effCwd } : {}),
-              ...(ctx.payload.target !== undefined ? { target: ctx.payload.target } : {}),
-            },
-          });
-        } else if (effArgs.length === 0 && (effBase.includes(' ') || effBase.includes('\t'))) {
-          guardShellBodySearchExecFlags(effBase);
-        }
-      }
+    } else if (isWrapperOrPmCommand(cmd, false)) {
+      handleWrappedSystemArm(ctx, cmd);
     }
+  }
+}
+
+function handleWrappedSystemArm(ctx: ExecutionContext, cmd: string): void {
+  const unwrapped = unwrapShellWrapperChain(cmd, ctx.args, false);
+  if (!unwrapped.wasUnwrapped) return;
+  let effBase = unwrapped.cmdBasename.replace(/^.*[/\\]/, '').toLowerCase().replace(/\.(?:exe|cmd|bat)$/i, '');
+  let effArgs: string[] = [...unwrapped.args];
+  if (PM_EVAL_WRAPPER_BASES.has(effBase)) {
+    guardPmSegmentCallAndShellMode(effBase, effArgs, false, 0);
+    const pm = inspectPmWrapperTokens(effBase, effArgs, true);
+    if (pm !== null) {
+      const pmInner = isWrapperOrPmCommand(pm.base, true)
+        ? unwrapShellWrapperChain(pm.base, pm.args, true)
+        : { cmdBasename: pm.base, args: pm.args };
+      effBase = pmInner.cmdBasename.replace(/^.*[/\\]/, '').toLowerCase().replace(/\.(?:exe|cmd|bat)$/i, '');
+      effArgs = [...pmInner.args];
+    }
+  }
+  const unwrappedSearch = normalizeSearchPackageSpec(effBase);
+  if (unwrappedSearch === 'rg' || unwrappedSearch === 'ripgrep') {
+    assertNoUnsafeRipgrepExecFlags(effArgs);
+  } else if (unwrappedSearch === 'fd' || unwrappedSearch === 'fdfind') {
+    assertNoUnsafeFdExecFlags(effArgs);
+  } else if (effBase === 'find') {
+    const effCwd = ctx.payload.cwd ?? ctx.cwd;
+    guardFindActions({
+      cmdBasename: 'find',
+      args: effArgs,
+      envOverrides: ctx.envOverrides,
+      ...(effCwd !== undefined ? { cwd: effCwd } : {}),
+      payload: {
+        type: 'command',
+        command: 'find',
+        args: effArgs,
+        ...(effCwd !== undefined ? { cwd: effCwd } : {}),
+        ...(ctx.payload.target !== undefined ? { target: ctx.payload.target } : {}),
+      },
+    });
+  } else if (effArgs.length === 0 && (effBase.includes(' ') || effBase.includes('\t'))) {
+    guardShellBodySearchExecFlags(effBase);
   }
 }
 
@@ -288,10 +297,22 @@ function handleJqArm(ctx: ExecutionContext, cmd: string): void {
 }
 
 const POSIX_MNT_ARG_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
+const MNT_SUBSTR_RE = /\/mnt\//i;
 
-function collectJqExternalFiles(args: readonly string[], posArgs: readonly string[]): string[] {
+function isLinuxOnlyPosixPath(arg: string): boolean {
+  return arg.startsWith('/') && !arg.startsWith('//') && !POSIX_MNT_ARG_RE.test(arg);
+}
+
+function hasLinuxOnlyJqTarget(args: string[]): boolean {
   const { hasFromFile, files, libraryPaths } = scanJqExternalFlags(args);
-  return [...(hasFromFile ? posArgs : posArgs.slice(1)), ...files, ...libraryPaths];
+  for (const f of files) if (isLinuxOnlyPosixPath(f)) return true;
+  for (const p of libraryPaths) if (isLinuxOnlyPosixPath(p)) return true;
+  const jqPosArgs = getPositionalArgs('jq', args);
+  for (let i = hasFromFile ? 0 : 1; i < jqPosArgs.length; i++) {
+    const a = jqPosArgs[i];
+    if (a !== undefined && isLinuxOnlyPosixPath(a)) return true;
+  }
+  return false;
 }
 
 function routeWindowsJq(ctx: ExecutionContext): void {
@@ -302,21 +323,14 @@ function routeWindowsJq(ctx: ExecutionContext): void {
     emitInterceptBanner(`\n   💡 AGENT INTERCEPT: No native 'jq' binary on PATH. Switching execution target to WSL2... (Frictionless Recovery)`);
     return;
   }
-  if (ctx.args.some(a => a.includes('/'))) {
-    const jqPosArgs = getPositionalArgs('jq', ctx.args);
-    const jqFileArgs = collectJqExternalFiles(ctx.args, jqPosArgs);
-    const targetsLinuxOnlyPath = jqFileArgs.some(arg =>
-      arg.startsWith('/') && !arg.startsWith('//') && !POSIX_MNT_ARG_RE.test(arg),
-    );
-    if (targetsLinuxOnlyPath) {
-      ctx.payload.target = 'wsl2';
-      stripExeForWsl(ctx);
-      convertWslCommandArgs(ctx, ctx.cmdBasename);
-      emitInterceptBanner(`\n   💡 AGENT INTERCEPT: 'jq' targets a Linux-only POSIX path. Switching execution target to WSL2... (Frictionless Recovery)`);
-      return;
-    }
+  if (ctx.args.some(a => a.startsWith('/') || a.includes('=/') || (a.startsWith('-') && a.includes('/'))) && hasLinuxOnlyJqTarget(ctx.args)) {
+    ctx.payload.target = 'wsl2';
+    stripExeForWsl(ctx);
+    convertWslCommandArgs(ctx, ctx.cmdBasename);
+    emitInterceptBanner(`\n   💡 AGENT INTERCEPT: 'jq' targets a Linux-only POSIX path. Switching execution target to WSL2... (Frictionless Recovery)`);
+    return;
   }
-  if (!ctx.args.some(a => /\/mnt\//i.test(a))) return;
+  if (!ctx.args.some(a => a.includes('/') && MNT_SUBSTR_RE.test(a))) return;
   const exempt = collectWslPathExemptIndices(ctx.cmdBasename, ctx.args);
   let out: string[] | null = null;
   for (let idx = 0; idx < ctx.args.length; idx++) {

@@ -3,9 +3,7 @@
  * [INTENT]: Linear O(N) table-driven CLI argument vector scanner producing discriminated
  * `ParsedArgToken` unions (replacing brittle per-interceptor flag, cluster, and space-bundle regexes).
  */
-import { ENV_ASSIGN_RE } from '../interceptors/repl-shell-quote-utils.js';
-import { tokenizeArgs } from '../command-utils.js';
-import type { ToolArgvSpec } from './tool-specs.js';
+import { ENV_ASSIGN_RE, type ToolArgvSpec, tokenizeArgs } from './tool-specs.js';
 
 export type ArgValueSource = 'next-arg' | 'inline-eq' | 'attached-short' | 'space-bundled';
 
@@ -53,12 +51,24 @@ export interface ShortClusterBreakdown {
  * without backtracking regexes. Returns `null` when `arg` is not a valid short option cluster or contains
  * disallowed boolean prefix characters when `allowedBoolChars` is provided.
  */
+const EMPTY_SHORT_PREFIX_FLAGS: readonly string[] = [];
+
 export function parseShortOptionCluster(
   arg: string,
   valueChars: ReadonlySet<string>,
   allowedBoolChars?: ReadonlySet<string>,
 ): ShortClusterBreakdown | null {
   if (arg.length < 2 || arg.charCodeAt(0) !== 45 || arg.charCodeAt(1) === 45) return null;
+  if (arg.length === 2) {
+    const ch = arg.charAt(1);
+    const code = ch.charCodeAt(0);
+    if (!valueChars.has(ch)) {
+      if (allowedBoolChars !== undefined && !allowedBoolChars.has(ch)) return null;
+      const isAlnum = (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+      if (!isAlnum) return null;
+    }
+    return { prefixFlags: EMPTY_SHORT_PREFIX_FLAGS, terminalChar: ch, attachedValue: undefined };
+  }
   const prefixFlags: string[] = [];
   for (let i = 1; i < arg.length; i++) {
     const ch = arg.charAt(i);
@@ -155,14 +165,23 @@ function tryExpandSpaceBundledTokens(
   const head = parts[0];
   if (head === undefined || !canExpandSpaceBundledHead(head, spec)) return null;
   if (parts.length === 1 && head === unwrapped) return null;
-  const inner = scanArgvInternal(parts, spec, true);
+  const normHead = normalizeFlagKey(head, spec);
+  let scanParts = parts;
   let outerConsumed: 1 | 2 = 1;
+  if (spec.twoValueFlags.has(normHead) && parts.length === 2) {
+    if (wasQuoted || outerIdx + 1 >= args.length) return null;
+    const nextVal = args[outerIdx + 1];
+    if (nextVal === undefined) return null;
+    scanParts = [...parts, nextVal];
+    outerConsumed = 2;
+  }
+  const inner = scanArgvInternal(scanParts, spec, true);
   const mapped: ParsedArgToken[] = inner.map((tok, idx): ParsedArgToken => {
     if (tok.kind === 'double-dash') return { kind: 'double-dash', rawIndex: outerIdx };
     if (tok.kind === 'env-assign') return { ...tok, rawIndex: outerIdx };
     if (tok.kind === 'positional') return { ...tok, rawIndex: outerIdx };
     const isLast = idx === inner.length - 1;
-    const trailingNeedsNext = isLast && !wasQuoted && tok.value === undefined
+    const trailingNeedsNext = outerConsumed === 1 && isLast && !wasQuoted && tok.value === undefined
       && (spec.valueFlags.has(tok.canonicalKey) || (tok.canonicalKey.length === 2 && tok.canonicalKey.startsWith('-') && spec.shortValueChars.has(tok.canonicalKey.charAt(1))))
       && outerIdx + 1 < args.length;
     if (trailingNeedsNext) outerConsumed = 2;
@@ -170,7 +189,7 @@ function tryExpandSpaceBundledTokens(
       ...tok,
       raw,
       rawIndex: outerIdx,
-      consumedCount: trailingNeedsNext ? 2 : 1,
+      consumedCount: outerConsumed === 2 ? 2 : 1,
       isQuotedRaw: wasQuoted,
       value: trailingNeedsNext ? args[outerIdx + 1] : tok.value,
       valueSource: tok.valueSource === 'next-arg' || trailingNeedsNext ? 'space-bundled' : tok.valueSource,
@@ -199,7 +218,7 @@ function scanShortOrFallbackFlagToken(
         consumedCount: 1,
         canonicalKey: shortKey,
         isQuotedRaw: wasQuoted,
-        clusterChars: [...cluster.prefixFlags, cluster.terminalChar],
+        clusterChars: cluster.prefixFlags.length === 0 ? [cluster.terminalChar] : [...cluster.prefixFlags, cluster.terminalChar],
         value: cluster.attachedValue,
         secondValue: undefined,
         valueSource: 'attached-short',
@@ -213,7 +232,7 @@ function scanShortOrFallbackFlagToken(
       consumedCount: takesNext ? 2 : 1,
       canonicalKey: shortKey,
       isQuotedRaw: wasQuoted,
-      clusterChars: [...cluster.prefixFlags, cluster.terminalChar],
+      clusterChars: cluster.prefixFlags.length === 0 ? [cluster.terminalChar] : [...cluster.prefixFlags, cluster.terminalChar],
       value: takesNext ? args[i + 1] : undefined,
       secondValue: undefined,
       valueSource: takesNext ? 'next-arg' : undefined,
@@ -341,7 +360,10 @@ function scanArgvInternal(args: readonly string[], spec: ToolArgvSpec, isSubScan
       continue;
     }
 
-    const { text: unwrapped, wasQuoted } = unwrapSymmetricOuterQuotes(raw);
+    const firstCh = raw.length >= 2 ? raw.charCodeAt(0) : 0;
+    const lastCh = raw.length >= 2 ? raw.charCodeAt(raw.length - 1) : 0;
+    const wasQuoted = (firstCh === 34 && lastCh === 34) || (firstCh === 39 && lastCh === 39);
+    const unwrapped = wasQuoted ? raw.slice(1, -1) : raw;
     if (state.optionsActive && !isSubScan) {
       const bundled = tryExpandSpaceBundledTokens(args, i, raw, unwrapped, wasQuoted, spec);
       if (bundled !== null) {

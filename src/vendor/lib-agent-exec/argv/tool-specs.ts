@@ -297,3 +297,90 @@ function SHORT_VALUE_CHAR_SET_SET_FALLBACK(tool: string): ReadonlySet<string> {
 export function getToolArgvSpec(cmdOrBase: string): ToolArgvSpec | undefined {
   return TOOL_SPEC_MAP.get(normalizeToolBasename(cmdOrBase));
 }
+
+export const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+export function isPwshCommandFlag(head: string): boolean {
+  return head === '-c' || (head.length >= 4 && '-command'.startsWith(head))
+    || head === '-cwa' || (head.length >= 9 && '-commandwithargs'.startsWith(head));
+}
+
+export function isPwshFileFlag(head: string): boolean {
+  return head === '-f' || (head.length >= 3 && '-file'.startsWith(head));
+}
+
+export function isPwshEncodedCommandFlag(head: string): boolean {
+  return head === '-e' || head === '-ec' || (head.length >= 3 && '-encodedcommand'.startsWith(head));
+}
+
+export function isPwshInlineStopFlag(head: string): boolean {
+  return isPwshCommandFlag(head) || isPwshEncodedCommandFlag(head);
+}
+
+export const PWSH_EXEC_FLAGS: ReadonlySet<string> = new Set([
+  '-executionpolicy', '-ep', '-workingdirectory', '-wd', '-inputformat', '-if',
+  '-outputformat', '-of', '-configurationname', '-configurationfile', '-settingsfile',
+  '-custompipename', '-windowstyle', '-w', '-version', '-v',
+]);
+
+const PWSH_LONG_VALUE_PREFIXES: readonly { flag: string; minLen: number }[] = [
+  { flag: '-executionpolicy', minLen: 3 },
+  { flag: '-workingdirectory', minLen: 3 },
+  { flag: '-windowstyle', minLen: 3 },
+  { flag: '-inputformat', minLen: 3 },
+  { flag: '-outputformat', minLen: 3 },
+  { flag: '-settingsfile', minLen: 3 },
+  { flag: '-custompipename', minLen: 3 },
+  { flag: '-configurationname', minLen: 5 },
+  { flag: '-configurationfile', minLen: 5 },
+  { flag: '-version', minLen: 2 },
+];
+
+export function isPwshValueFlag(arg: string): boolean {
+  const low = arg.toLowerCase();
+  if (low.includes(':') || !low.startsWith('-')) return false;
+  if (PWSH_EXEC_FLAGS.has(low)) return true;
+  return PWSH_LONG_VALUE_PREFIXES.some(p => low.length >= p.minLen && p.flag.startsWith(low));
+}
+
+export function tokenizeArgs(str: string): string[] {
+  const args: string[] = [];
+  let currentArg = '';
+  let quote: '"' | "'" | null = null;
+  let hasToken = false;
+  for (let i = 0; i < str.length; i++) {
+    const char = str[i];
+    if (char === undefined) continue;
+    if (char === '\\' && quote !== "'") {
+      let runLen = 1;
+      while (str[i + runLen] === '\\') runLen++;
+      const afterRun = str[i + runLen];
+      if (afterRun === '"' || (quote === null && afterRun === "'")) {
+        const pairCount = Math.floor(runLen / 2);
+        if (pairCount > 0) currentArg += '\\'.repeat(pairCount);
+        if (runLen % 2 === 1 && afterRun !== undefined) {
+          currentArg += afterRun;
+          i += runLen;
+        } else {
+          i += runLen - 1;
+        }
+        hasToken = true;
+        continue;
+      }
+      currentArg += '\\'.repeat(runLen);
+      hasToken = true;
+      i += runLen - 1;
+      continue;
+    }
+    if ((char === '"' || char === "'") && quote === null) { quote = char; hasToken = true; continue; }
+    if (char === quote) { quote = null; continue; }
+    if (quote === null && (char === ' ' || char === '\t' || char === '\n' || char === '\r')) {
+      if (hasToken) { args.push(currentArg); currentArg = ''; hasToken = false; }
+      continue;
+    }
+    currentArg += char;
+    hasToken = true;
+  }
+  if (hasToken) args.push(currentArg);
+  return args;
+}

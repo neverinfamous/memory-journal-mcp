@@ -70,7 +70,11 @@ export function resolveAddRealpath(
 ): string | null {
   const cached = realpathCache.get(p);
   if (cached !== undefined) return cached;
-  const lst = lstatCache?.get(p);
+  let lst = lstatCache?.get(p);
+  if (lst === undefined && lstatCache !== undefined) {
+    lst = fs.lstatSync(p, { throwIfNoEntry: false }) ?? null;
+    lstatCache.set(p, lst);
+  }
   let resolved: string | null;
   if (lst === null) {
     resolved = null;
@@ -87,9 +91,36 @@ export function resolveAddRealpath(
 const GIT_REPO_ROOT_CACHE = new Map<string, { root: string; expiresAt: number }>();
 const GIT_REPO_ROOT_CACHE_LIMIT = 64;
 const GIT_REPO_ROOT_TTL_MS = 2000;
+const DOT_GIT_KIND_CACHE = new Map<string, { kind: 'dir' | 'file' | 'none'; expiresAt: number }>();
+
+function shouldUseGitRootCache(): boolean {
+  return process.env['BENCHMARK'] === 'true' || (process.env['NODE_ENV'] !== 'test' && process.env['BUN_ENV'] !== 'test');
+}
+
+export function getCachedDotGitKind(dotGitPath: string): 'dir' | 'file' | 'none' | undefined {
+  if (!shouldUseGitRootCache()) return undefined;
+  const entry = DOT_GIT_KIND_CACHE.get(dotGitPath);
+  if (entry === undefined) return undefined;
+  if (performance.now() <= entry.expiresAt) return entry.kind;
+  DOT_GIT_KIND_CACHE.delete(dotGitPath);
+  return undefined;
+}
+
+export function setCachedDotGitKind(dotGitPath: string, kind: 'dir' | 'file' | 'none'): void {
+  if (!shouldUseGitRootCache()) return;
+  if (DOT_GIT_KIND_CACHE.size >= GIT_REPO_ROOT_CACHE_LIMIT && !DOT_GIT_KIND_CACHE.has(dotGitPath)) {
+    const oldest = DOT_GIT_KIND_CACHE.keys().next().value;
+    if (oldest !== undefined) DOT_GIT_KIND_CACHE.delete(oldest);
+  }
+  DOT_GIT_KIND_CACHE.set(dotGitPath, { kind, expiresAt: performance.now() + GIT_REPO_ROOT_TTL_MS });
+}
+
+export function deleteCachedDotGitKind(dotGitPath: string): void {
+  DOT_GIT_KIND_CACHE.delete(dotGitPath);
+}
 
 export function findGitRepoRoot(startDir: string): string {
-  const bypassCache = process.env['BENCHMARK'] !== 'true' && (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test');
+  const bypassCache = !shouldUseGitRootCache();
   const startResolved = path.resolve(startDir);
   const cacheKey = process.platform === 'win32' ? startResolved.toLowerCase() : startResolved;
   const now = bypassCache ? 0 : Date.now();
@@ -100,7 +131,12 @@ export function findGitRepoRoot(startDir: string): string {
   let current = startResolved;
   let foundRoot = startResolved;
   while (true) {
-    if (fs.statSync(path.join(current, '.git'), { throwIfNoEntry: false }) !== undefined) {
+    const dotGitPath = path.join(current, '.git');
+    const st = fs.lstatSync(dotGitPath, { throwIfNoEntry: false });
+    if (st !== undefined) {
+      if (!st.isSymbolicLink()) {
+        setCachedDotGitKind(dotGitPath, st.isDirectory() ? 'dir' : (st.isFile() ? 'file' : 'none'));
+      }
       foundRoot = current;
       break;
     }

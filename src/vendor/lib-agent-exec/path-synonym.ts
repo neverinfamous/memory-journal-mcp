@@ -2,12 +2,17 @@
 import path from 'node:path';
 import { BUILD_TO_SRC_SWAPS, DIRECTORY_SYNONYMS, cachedDirentMap, isDirectoryPath, normalizeMntPathForHost, statPathKind, type PathProbeCache } from './path-healer.js';
 import { getFileCandidates } from './path-neighbor-candidates.js';
-import { isPathContained, isRealPathContained } from './path-safety.js';
+import { isCanonicalAbsPath, isPathContained, isRealPathContained } from './path-safety.js';
+
+function resolveBoundaryCwd(cwd: string | undefined): string | undefined {
+  if (cwd === undefined) return undefined;
+  return isCanonicalAbsPath(cwd) ? cwd : path.resolve(normalizeMntPathForHost(cwd));
+}
 
 function validateSynonymCandidate(candidate: string | null, boundaryCwd: string | undefined, cache?: PathProbeCache): string | null {
   if (candidate === null) return null;
   if (boundaryCwd === undefined) return candidate;
-  return isRealPathContained(candidate, boundaryCwd, cache?.realpaths) ? candidate : null;
+  return isRealPathContained(candidate, boundaryCwd, cache?.realpaths, cache) ? candidate : null;
 }
 
 const BUILD_OUTPUT_DIRS: ReadonlySet<string> = new Set(['dist', 'build', 'out']);
@@ -58,7 +63,7 @@ function resolveSegmentSynonyms(current: string, synonyms: readonly string[], re
 
 export function resolvePathWithDirectorySynonyms(resolvedPath: string, allowDirectories = false, cache?: PathProbeCache, depth = 0, cwd?: string): string | null {
   if (depth > 4) return null;
-  const boundaryCwd = cwd !== undefined ? path.resolve(normalizeMntPathForHost(cwd)) : undefined;
+  const boundaryCwd = resolveBoundaryCwd(cwd);
   if (boundaryCwd !== undefined && !isPathContained(resolvedPath, boundaryCwd)) return null;
   if (isExistingAllowed(resolvedPath, allowDirectories, cache)) return validateSynonymCandidate(resolvedPath, boundaryCwd, cache);
   const parentDir = path.dirname(resolvedPath);
@@ -136,8 +141,8 @@ function getBuildSwapRegexes(): ReadonlyArray<[string, readonly string[], RegExp
 }
 
 export function resolveBuildSrcSwap(resolvedPath: string, allowDirectories = false, cache?: PathProbeCache, cwd?: string): string | null {
-  const boundaryCwd = cwd !== undefined ? path.resolve(normalizeMntPathForHost(cwd)) : undefined;
-  const targetPath = boundaryCwd !== undefined ? path.resolve(resolvedPath) : resolvedPath;
+  const boundaryCwd = resolveBoundaryCwd(cwd);
+  const targetPath = boundaryCwd !== undefined ? (isCanonicalAbsPath(resolvedPath) ? resolvedPath : path.resolve(resolvedPath)) : resolvedPath;
   if (boundaryCwd !== undefined && !isPathContained(targetPath, boundaryCwd)) return null;
   const relStart = boundaryCwd !== undefined ? (boundaryCwd.endsWith(path.sep) ? boundaryCwd.length - 1 : boundaryCwd.length) : 0;
   const searchSlice = targetPath.slice(relStart);
@@ -156,7 +161,9 @@ export function resolveBuildSrcSwap(resolvedPath: string, allowDirectories = fal
     if (eligibleToList.length === 0) continue;
     if (cache !== undefined && actualIdx >= 0) {
       const swapParent = path.dirname(targetPath.slice(0, actualIdx + sep1.length + from.length));
-      if (swapParent.length > 0) cachedDirentMap(swapParent, cache);
+      if (swapParent.length > 0 && (eligibleToList.length > 1 || cache.dirents.has(swapParent))) {
+        cachedDirentMap(swapParent, cache);
+      }
     }
     const hit = validateSynonymCandidate(firstSwapHit(targetPath, from, eligibleToList, sep1, sep2, actualIdx, allowDirectories, cache), boundaryCwd, cache);
     if (hit !== null) return hit;

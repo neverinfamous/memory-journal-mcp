@@ -81,7 +81,7 @@ function firstBarrelDisplay(ctx: EvalPathContext, resolvedWithoutExt: string, wi
   cachedDirentMap(resolvedWithoutExt, ctx.cache);
   for (const barrel of BARREL_CANDIDATES) {
     const barrelFile = path.join(resolvedWithoutExt, barrel);
-    if (!isFilePath(barrelFile, ctx.cache) || !isRealPathContained(barrelFile, ctx.cwd, ctx.cache.realpaths)) continue;
+    if (!isFilePath(barrelFile, ctx.cache) || !isRealPathContained(barrelFile, ctx.cwd, ctx.cache.realpaths, ctx.cache)) continue;
     const sep = withoutExt.includes('\\') ? '\\' : '/';
     return toWslOrDisplay(barrelFile, `${withoutExt}${sep}${barrel}`, ctx, withoutExt);
   }
@@ -94,7 +94,7 @@ function healEvalBarrel(ctx: EvalPathContext): string | null {
   const withoutExt = ctx.rawFilePath.slice(0, -extMatch[0].length);
   if (withoutExt.length === 0 || EVAL_TRAIL_CHAR_RE.test(withoutExt)) return null;
   const resolvedWithoutExt = ctx.resolvedPath.slice(0, -extMatch[0].length);
-  if (!isPathContained(resolvedWithoutExt, ctx.cwd) || !isDirectoryPath(resolvedWithoutExt, ctx.cache) || !isRealPathContained(resolvedWithoutExt, ctx.cwd, ctx.cache.realpaths)) return null;
+  if (!isPathContained(resolvedWithoutExt, ctx.cwd) || !isDirectoryPath(resolvedWithoutExt, ctx.cache) || !isRealPathContained(resolvedWithoutExt, ctx.cwd, ctx.cache.realpaths, ctx.cache)) return null;
   if (ctx.allowDirs) return toWslOrDisplay(resolvedWithoutExt, withoutExt, ctx, withoutExt);
   const barrelHit = firstBarrelDisplay(ctx, resolvedWithoutExt, withoutExt);
   return barrelHit;
@@ -112,7 +112,7 @@ function healEvalAddedExtension(ctx: EvalPathContext): string | null {
   cachedDirentMap(path.dirname(cleanResolved), ctx.cache);
   for (const ext of CANDIDATE_EXTENSIONS) {
     const candidate = cleanResolved + ext;
-    if (!isFilePath(candidate, ctx.cache) || !isRealPathContained(candidate, ctx.cwd, ctx.cache.realpaths)) continue;
+    if (!isFilePath(candidate, ctx.cache) || !isRealPathContained(candidate, ctx.cwd, ctx.cache.realpaths, ctx.cache)) continue;
     return toWslOrDisplay(candidate, `${clean}${ext}`, ctx, clean);
   }
   return null;
@@ -126,7 +126,7 @@ function healEvalSwappedExtension(ctx: EvalPathContext): string | null {
   if (alts === null) return null;
   const stem = ctx.resolvedPath.slice(0, -baseExt.length);
   const firstAlt = alts[0];
-  if (firstAlt !== undefined && isFilePath(stem + firstAlt, ctx.cache) && isRealPathContained(stem + firstAlt, ctx.cwd, ctx.cache.realpaths)) {
+  if (firstAlt !== undefined && isFilePath(stem + firstAlt, ctx.cache) && isRealPathContained(stem + firstAlt, ctx.cwd, ctx.cache.realpaths, ctx.cache)) {
     return toWslOrDisplay(stem + firstAlt, clean.slice(0, -baseExt.length) + firstAlt, ctx, clean);
   }
   if (alts.length <= 1) return null;
@@ -134,7 +134,7 @@ function healEvalSwappedExtension(ctx: EvalPathContext): string | null {
     const altExt = alts[i];
     if (altExt === undefined) continue;
     const candidate = stem + altExt;
-    if (!isFilePath(candidate, ctx.cache) || !isRealPathContained(candidate, ctx.cwd, ctx.cache.realpaths)) continue;
+    if (!isFilePath(candidate, ctx.cache) || !isRealPathContained(candidate, ctx.cwd, ctx.cache.realpaths, ctx.cache)) continue;
     return toWslOrDisplay(candidate, clean.slice(0, -baseExt.length) + altExt, ctx, clean);
   }
   return null;

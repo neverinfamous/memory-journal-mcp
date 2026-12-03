@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { buildNonCodeSpans } from '../quote-spans.js';
 import { normalizePosixParamExpansions } from '../shell-ir/shell-parser.js';
 import {
   decodeAnsiCString,
@@ -26,13 +27,69 @@ export {
   unescapeDoubleQuotedInner,
 };
 
+const POSIX_SCAN_SPAN_OPTS = { includeHashComments: true, includeSlashComments: false, includeRegexLiterals: false, noSingleQuoteEscape: true, allowMultilineQuotes: true, respectOpenQuoteEscapes: true, ansiCSingleQuoteEscapes: true, pwshQuoteMode: false, findSubstDoubleQuoteEnd: (s: string, o: number) => findDoubleQuotedEndWithSubst(s, o, false) } as const;
+const PWSH_SCAN_SPAN_OPTS = { includeHashComments: true, includeSlashComments: false, includeRegexLiterals: false, noSingleQuoteEscape: true, allowMultilineQuotes: true, respectOpenQuoteEscapes: true, ansiCSingleQuoteEscapes: false, pwshQuoteMode: true, findSubstDoubleQuoteEnd: (s: string, o: number) => findDoubleQuotedEndWithSubst(s, o, true) } as const;
+
+/** [INTENT]: Compute or repair non-code quote/comment spans for shell body scanning in a single pass. */
+export function resolveShellBodySpans(
+  body: string,
+  isPwsh: boolean,
+  precomputedSpans?: readonly { start: number; end: number }[],
+): readonly { start: number; end: number }[] {
+  const spanOpts = isPwsh ? PWSH_SCAN_SPAN_OPTS : POSIX_SCAN_SPAN_OPTS;
+  return precomputedSpans !== undefined
+    ? repairDoubleQuotedSubstSpans(body, precomputedSpans, isPwsh, (slice) => buildNonCodeSpans(slice, spanOpts))
+    : buildNonCodeSpans(body, spanOpts);
+}
+
 export interface QuoteSpan {
   readonly start: number;
   readonly end: number;
 }
 
-function hasDoubleQuotedSubstTrigger(text: string, isPwsh: boolean): boolean {
-  return text.includes('$(') || (!isPwsh && (text.includes('${') || text.includes('`')));
+interface SubstCursor {
+  paren: number;
+  brace: number;
+  bt: number;
+}
+
+function hasDoubleQuotedSubstTriggerBounded(text: string, start: number, end: number, isPwsh: boolean, cur: SubstCursor): boolean {
+  if (cur.paren < start) {
+    const p = text.indexOf('$(', start);
+    cur.paren = p === -1 ? Infinity : p;
+  }
+  if (cur.paren + 1 < end) return true;
+  if (isPwsh) return false;
+  if (cur.brace < start) {
+    const b = text.indexOf('${', start);
+    cur.brace = b === -1 ? Infinity : b;
+  }
+  if (cur.brace + 1 < end) return true;
+  if (cur.bt < start) {
+    const t = text.indexOf('`', start);
+    cur.bt = t === -1 ? Infinity : t;
+  }
+  return cur.bt < end;
+}
+
+function findMatchingClosingSpanIdx(
+  body: string,
+  curSpans: readonly QuoteSpan[],
+  startIdx: number,
+  offset: number,
+  trueEnd: number,
+  isPwsh: boolean,
+): number {
+  for (let j = startIdx + 1; j < curSpans.length; j++) {
+    const s = curSpans[j];
+    if (s === undefined) return -1;
+    const sEnd = s.end + offset;
+    if (sEnd < trueEnd) continue;
+    if (sEnd > trueEnd) return -1;
+    const sStart = s.start + offset;
+    return body[sStart] === '"' && (!isPwsh || body[trueEnd] !== '"') ? j : -1;
+  }
+  return -1;
 }
 
 /** [INTENT]: Merge double-quoted spans split prematurely when inner $(...), ${...}, or `...` contains nested quotes. */
@@ -42,7 +99,8 @@ export function repairDoubleQuotedSubstSpans(
   isPwsh: boolean,
   buildTail: (slice: string) => readonly QuoteSpan[],
 ): readonly QuoteSpan[] {
-  if (!hasDoubleQuotedSubstTrigger(body, isPwsh) || spans.length === 0) return spans;
+  const cur: SubstCursor = { paren: -1, brace: -1, bt: -1 };
+  if (spans.length === 0 || !hasDoubleQuotedSubstTriggerBounded(body, 0, body.length, isPwsh, cur)) return spans;
   let curSpans = spans;
   let offset = 0;
   let out: QuoteSpan[] | null = null;
@@ -51,12 +109,17 @@ export function repairDoubleQuotedSubstSpans(
     if (rawSpan === undefined) break;
     const start = rawSpan.start + offset;
     const end = rawSpan.end + offset;
-    if (body[start] === '"' && hasDoubleQuotedSubstTrigger(body.slice(start + 1, end), isPwsh)) {
+    if (body[start] === '"' && hasDoubleQuotedSubstTriggerBounded(body, start + 1, end, isPwsh, cur)) {
       const trueEnd = findDoubleQuotedEndWithSubst(body, start, isPwsh);
       if (trueEnd > end) {
         out ??= spans.slice(0, idx);
         out.push({ start, end: trueEnd });
         if (trueEnd >= body.length) break;
+        const reuseIdx = findMatchingClosingSpanIdx(body, curSpans, idx, offset, trueEnd, isPwsh);
+        if (reuseIdx !== -1) {
+          idx = reuseIdx + 1;
+          continue;
+        }
         offset = trueEnd;
         curSpans = buildTail(body.slice(trueEnd));
         idx = 0;
@@ -146,13 +209,16 @@ function splitShellSegmentsInto(text: string, segments: string[], depth: number)
   }
 }
 
-export function scanGluedHerestringTail(segTail: string): { decodedTail: string; rest: string } {
+export function scanGluedHerestringTail(
+  segTail: string,
+  startOffset = 0,
+): { decodedTail: string; rest: string; restStart: number; firstSpanEnd: number } {
   return scanGluedHerestringTailBase(segTail, {
     findDqEnd: (s, openIdx) => findDoubleQuotedEndWithSubst(s, openIdx, false),
     findBacktickEnd: findDoubleQuotedBacktickEnd,
     findParamEnd: (s, start) => findDoubleQuotedParamSubstEnd(s, start, 0, false),
     findParenEnd: (s, start) => findDoubleQuotedParenSubstEnd(s, start, 0, false),
-  });
+  }, startOffset);
 }
 
 export function splitUnquotedShellSegments(text: string): string[] {

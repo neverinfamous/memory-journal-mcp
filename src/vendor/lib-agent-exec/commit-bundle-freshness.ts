@@ -12,19 +12,35 @@ interface CachedBundleEntry {
 }
 
 const compiledBundleCache = new Map<string, CachedBundleEntry>();
+const rawCompiledBundleCache = new Map<string, CachedBundleEntry>();
+const COMMIT_TS_SUFFIX_RE = /(?:^|[/\\])commit\.ts$/i;
 
 function shouldUseBundleCache(): boolean {
   if (process.env['BENCHMARK'] === 'true') return true;
   return process.env['NODE_ENV'] !== 'test' && process.env['BUN_ENV'] !== 'test';
 }
 
-function setCachedBundleResult(key: string, compiledPath: string | null): string | null {
-  if (!shouldUseBundleCache()) return compiledPath;
-  if (compiledBundleCache.size >= MAX_BUNDLE_CACHE_ENTRIES && !compiledBundleCache.has(key)) {
-    const oldestKey = compiledBundleCache.keys().next().value;
-    if (oldestKey !== undefined) compiledBundleCache.delete(oldestKey);
+function readBoundedCacheEntry(cache: Map<string, CachedBundleEntry>, key: string): CachedBundleEntry | undefined {
+  const cached = cache.get(key);
+  if (cached === undefined) return undefined;
+  if (performance.now() <= cached.expiresAt) return cached;
+  cache.delete(key);
+  return undefined;
+}
+
+function writeBoundedCacheEntry(cache: Map<string, CachedBundleEntry>, key: string, entry: CachedBundleEntry): void {
+  if (cache.size >= MAX_BUNDLE_CACHE_ENTRIES && !cache.has(key)) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) cache.delete(oldestKey);
   }
-  compiledBundleCache.set(key, { expiresAt: performance.now() + BUNDLE_CACHE_TTL_MS, compiledPath });
+  cache.set(key, entry);
+}
+
+function setCachedBundleResult(key: string, compiledPath: string | null, rawKey?: string): string | null {
+  if (!shouldUseBundleCache()) return compiledPath;
+  const entry: CachedBundleEntry = { expiresAt: performance.now() + BUNDLE_CACHE_TTL_MS, compiledPath };
+  writeBoundedCacheEntry(compiledBundleCache, key, entry);
+  if (rawKey !== undefined) writeBoundedCacheEntry(rawCompiledBundleCache, rawKey, entry);
   return compiledPath;
 }
 
@@ -115,13 +131,22 @@ export function resolveFreshCompiledCommitBundle(
   rawScriptArg: string,
   projectDir: string
 ): string | null {
+  if (!COMMIT_TS_SUFFIX_RE.test(rawScriptArg)) {
+    return null;
+  }
+  const useCache = shouldUseBundleCache();
+  const rawKey = useCache
+    ? `${rawScriptArg}\0${path.isAbsolute(projectDir) ? projectDir : `${process.cwd()}\0${projectDir}`}`
+    : undefined;
+  if (rawKey !== undefined) {
+    const rawHit = readBoundedCacheEntry(rawCompiledBundleCache, rawKey);
+    if (rawHit !== undefined) return rawHit.compiledPath;
+  }
+  if (hasUnsafeWin32PathSyntax(rawScriptArg) || hasUnsafeWin32PathSyntax(projectDir)) {
+    return null;
+  }
   const resolvedProjectDir = path.resolve(projectDir);
-  if (
-    hasUnsafeWin32PathSyntax(rawScriptArg) ||
-    hasUnsafeWin32PathSyntax(projectDir) ||
-    hasUnsafeWin32PathSyntax(resolvedProjectDir) ||
-    !/(?:^|[/\\])commit\.ts$/i.test(rawScriptArg)
-  ) {
+  if (resolvedProjectDir !== projectDir && hasUnsafeWin32PathSyntax(resolvedProjectDir)) {
     return null;
   }
   const absScript = path.resolve(resolvedProjectDir, rawScriptArg);
@@ -130,48 +155,48 @@ export function resolveFreshCompiledCommitBundle(
   const norm = (p: string): string => (process.platform === 'win32' ? p.toLowerCase() : p);
   const normAbsScript = norm(absScript);
   const cacheKey = `${normAbsScript}\0${norm(repoRoot)}`;
-  if (shouldUseBundleCache()) {
-    const cached = compiledBundleCache.get(cacheKey);
+  if (useCache) {
+    const cached = readBoundedCacheEntry(compiledBundleCache, cacheKey);
     if (cached !== undefined) {
-      if (performance.now() <= cached.expiresAt) return cached.compiledPath;
-      compiledBundleCache.delete(cacheKey);
+      if (rawKey !== undefined) writeBoundedCacheEntry(rawCompiledBundleCache, rawKey, cached);
+      return cached.compiledPath;
     }
   }
   const scriptsCommit = path.join(repoRoot, 'scripts', 'commit.ts');
   const normScriptsCommit = norm(scriptsCommit);
   if (normAbsScript !== normScriptsCommit && normAbsScript !== norm(path.join(repoRoot, 'src', 'vendor', 'commit', 'commit.ts'))) {
-    return setCachedBundleResult(cacheKey, null);
+    return setCachedBundleResult(cacheKey, null, rawKey);
   }
   const compiledPath = path.join(repoRoot, 'dist', 'vendor', 'commit', 'commit.js');
   try {
     const compiledStats = fs.lstatSync(compiledPath, { throwIfNoEntry: false });
     if (compiledStats === undefined || compiledStats.isSymbolicLink() || !compiledStats.isFile()) {
-      return setCachedBundleResult(cacheKey, null);
+      return setCachedBundleResult(cacheKey, null, rawKey);
     }
     const compiledMtime = compiledStats.mtimeMs;
     const targetStats = fs.lstatSync(absScript, { throwIfNoEntry: false });
     if (targetStats === undefined || targetStats.isSymbolicLink() || !targetStats.isFile() || targetStats.mtimeMs > compiledMtime) {
-      return setCachedBundleResult(cacheKey, null);
+      return setCachedBundleResult(cacheKey, null, rawKey);
     }
     const realRoot = tryRealpathNative(repoRoot);
-    if (realRoot === null) return setCachedBundleResult(cacheKey, null);
+    if (realRoot === null) return setCachedBundleResult(cacheKey, null, rawKey);
     const scriptsDir = path.join(repoRoot, 'scripts');
     if (!hasValidCommitBundleDirs(repoRoot, scriptDir, scriptsDir, norm(scriptDir) === norm(scriptsDir))) {
-      return setCachedBundleResult(cacheKey, null);
+      return setCachedBundleResult(cacheKey, null, rawKey);
     }
     if (!isContainedInRealRoot(compiledPath, realRoot) || !isContainedInRealRoot(absScript, realRoot)) {
-      return setCachedBundleResult(cacheKey, null);
+      return setCachedBundleResult(cacheKey, null, rawKey);
     }
     if (normAbsScript !== normScriptsCommit) {
       const scriptsCommitStats = fs.lstatSync(scriptsCommit, { throwIfNoEntry: false });
       if (scriptsCommitStats !== undefined && (scriptsCommitStats.isSymbolicLink() || scriptsCommitStats.mtimeMs > compiledMtime)) {
-        return setCachedBundleResult(cacheKey, null);
+        return setCachedBundleResult(cacheKey, null, rawKey);
       }
     }
     if (hasNewerTsInDir(path.join(repoRoot, 'src', 'vendor', 'commit'), compiledMtime)) {
-      return setCachedBundleResult(cacheKey, null);
+      return setCachedBundleResult(cacheKey, null, rawKey);
     }
-    return setCachedBundleResult(cacheKey, compiledPath);
+    return setCachedBundleResult(cacheKey, compiledPath, rawKey);
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES') {

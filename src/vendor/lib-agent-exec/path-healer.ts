@@ -132,10 +132,11 @@ export interface PathProbeCache {
   direntMaps: Map<string, Map<string, fs.Dirent> | null>;
   kinds: Map<string, 'file' | 'dir' | null>;
   realpaths: Map<string, string | null>;
+  lstats: Map<string, 'file' | 'dir' | 'symlink' | null>;
 }
 
 export function createPathProbeCache(): PathProbeCache {
-  return { dirents: new Map(), direntMaps: new Map(), kinds: new Map(), realpaths: new Map() };
+  return { dirents: new Map(), direntMaps: new Map(), kinds: new Map(), realpaths: new Map(), lstats: new Map() };
 }
 
 export function cachedDirentMap(dirPath: string, cache?: PathProbeCache): Map<string, fs.Dirent> | null {

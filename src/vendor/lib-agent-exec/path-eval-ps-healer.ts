@@ -20,11 +20,11 @@ export function emitEvalPathHeal(hint: string, action: string, deferredLogs?: st
   logPathHeal(hint, action);
 }
 
-export function quoteWrap(token: string, healed: string): string | null {
+export function quoteWrap(token: string, healed: string, target?: EvalHealTarget): string | null {
   const quote = token.startsWith('"') ? '"' : (token.startsWith("'") ? "'" : '');
   if (quote.length > 0) {
     if (healed.includes(quote)) return null;
-    if (quote === '"' && /[$`\\]/.test(healed)) return null;
+    if (quote === '"' && (target === 'wsl2' ? /[$`\\]/ : /[$`]/).test(healed)) return null;
     return `${quote}${healed}${quote}`;
   }
   if (UNSAFE_HEALED_EVAL_META_RE.test(healed)) return null;
@@ -197,7 +197,7 @@ export function healEvalPowerShell(
     if (parsed === null || LEADING_QUOTE_RE.test(parsed.targetToken) || /['"`]$/.test(parsed.targetToken)) return null;
     const healed = healSingleEvalPath(parsed.targetToken, GCI_CMDLET_RE.test(cmdlet), cwd, target, cache);
     if (healed === null) return null;
-    const wrapped = quoteWrap(parsed.targetToken, healed);
+    const wrapped = quoteWrap(parsed.targetToken, healed, target);
     if (wrapped === null) return null;
     emitEvalPathHeal(`Path '${parsed.targetToken}' in eval code not found on disk, but found at '${healed}'.`, `Auto-correcting eval command to '${cmdlet}${parsed.prefix}${wrapped}'... (Frictionless Recovery)`, deferredLogs);
     return `${prefixWs}${cmdlet}${parsed.prefix}${wrapped}${parsed.suffix}`;
@@ -245,7 +245,7 @@ export function healEvalPathFlag(
     const healed = healSingleEvalPath(rawPath, mode === 'dir', cwd, target, cache);
     if (healed === null) return fullMatch;
     const rawToken = qDouble !== undefined ? `"${rawPath}"` : (qSingle !== undefined ? `'${rawPath}'` : rawPath);
-    const wrapped = quoteWrap(rawToken, healed);
+    const wrapped = quoteWrap(rawToken, healed, target);
     if (wrapped === null) return fullMatch;
     emitEvalPathHeal(`-Path '${rawPath}' in eval code not found on disk, but found at '${healed}'.`, `Auto-correcting -Path in eval command to '${healed}'... (Frictionless Recovery)`, deferredLogs);
     return `${flagPrefix}${wrapped}`;

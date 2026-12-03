@@ -1,5 +1,5 @@
 // @ts-nocheck
-const SECRET_FIELD_RE = /(?:token|secret|passw(?:or)?d|passphrase|credential|(?:api|access|auth|client|private|public|signing|session|master|app|webhook|dd|gh|aws|cf)[_-]?key|(?:^|[-_])key$|^auth$|(?:proxy[-_])?authorization$|(?:^|[-_])auth(?:[-_]|$)|^stdin$|^cookie$|^set[-_]?cookie$|^x-(?:auth|api|key|token|secret))/i;
+const SECRET_FIELD_RE = /(?:token|secret|passw(?:or)?d|passphrase|credential|(?:api|access|auth|client|private|public|signing|session|master|app|webhook|dd|gh|aws|cf)[_-]?key|(?:^|[-_])key(?:[-_]|$)|^auth$|(?:proxy[-_])?authorization$|(?:^|[-_])auth(?:[-_]|$)|^stdin$|^cookie$|^set[-_]?cookie$|^x-(?:auth|api|key|token|secret))/i;
 const MAX_LOGGED_STRING = 2000;
 
 const URL_CREDENTIAL_RE = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/)([^:@\s/]*):([^@\s/]+)@|(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/)([^:@\s/]+)@/gi;
@@ -8,7 +8,9 @@ const COOKIE_HEADER_RE = /\b((?:Set-)?Cookie\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\r\n
 const SECRET_WORD_BODY = String.raw`(?:[a-z0-9]+[-_])*(?:[a-z0-9]*(?:token|secret|passw(?:or)?d|passphrase|credential|(?:api|access|auth|client|private|public|signing|session|master|app|webhook|dd|gh|aws|cf)[_-]?key)|key|(?:proxy[-_])?authorization|auth|cookie)`;
 const CLI_SECRET_FLAG_RE = new RegExp(`^--${SECRET_WORD_BODY}$`, 'i');
 const CLI_SECRET_TEXT_RE = new RegExp(`((?:^|[\\s;|&('"])--${SECRET_WORD_BODY}(?:[ \\t]+|=))(?:(\\\\")((?:[^\\\\]|\\\\(?!"))*)(?:\\\\"|$)|(")((?:[^"\\\\]|\\\\.)*)(?:"|$)|(\\\\')((?:[^\\\\]|\\\\(?!'))*)(?:\\\\'|$)|(')((?:[^'\\\\]|\\\\.)*)(?:'|$)|(?!-|\\[REDACTED\\]|[;|&()<>\\r\\n])(?:[^\\s;|&()'"<>\\\\]|\\\\(?!["']))+)`, 'gi');
-const TELEMETRY_SECRET_RE = /(?<![A-Za-z0-9_-])((?:(?:[A-Za-z0-9]+[-_])*(?:[A-Za-z0-9]*(?:token|secret|passw(?:or)?d|passphrase|credential|(?:api|access|auth|client|private|public|signing|session|master|app|webhook|dd|gh|aws|cf)[_-]?key)|key|(?:proxy[-_])?authorization|set[-_]?cookie|cookie|auth)(?:[-_][A-Za-z0-9]+)*|x-(?:auth|api|key|token|secret)[^\s:=\\]*)(?:\\?['"])?\s*[:=]\s*(?:(?:Bearer|Basic|Token|ApiKey|Digest|OAuth|Negotiate|AWS4-HMAC-SHA256)\s+)?)(?:(\\")((?:[^\\]|\\(?!"))*)(?:\\"|$)|(")((?:[^"\\]|\\.)*)(?:"|$)|(\\')((?:[^\\]|\\(?!'))*)(?:\\'|$)|(')((?:[^'\\]|\\.)*)(?:'|$)|(\[REDACTED\]|[^\s'",}\]]+))/gi;
+const TELEMETRY_SECRET_KEY_X_RE = /^x-(?:auth|api|key|token|secret)[^\s:=\\]*$/i;
+const TELEMETRY_SECRET_KEY_WORD_RE = /(?:(?:token|secret|passw(?:or)?d|passphrase|credential|(?:api|access|auth|client|private|public|signing|session|master|app|webhook|dd|gh|aws|cf)[_-]?key)|(?:^|[-_])(?:key|(?:proxy[-_])?authorization|set[-_]?cookie|cookie|auth))(?:[-_]|$)/i;
+const TELEMETRY_SECRET_RE = /(?<![A-Za-z0-9_-])(([A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*|x-(?:auth|api|key|token|secret)[^\s:=\\'"]*)(?:\\?['"])?\s*[:=]\s*(?:(?:Bearer|Basic|Token|ApiKey|Digest|OAuth|Negotiate|AWS4-HMAC-SHA256)\s+)?)(?:(\\")((?:[^\\]|\\(?!"))*)(?:\\"|$)|(")((?:[^"\\]|\\.)*)(?:"|$)|(\\')((?:[^\\]|\\(?!'))*)(?:\\'|$)|(')((?:[^'\\]|\\.)*)(?:'|$)|(\[REDACTED\]|[^\s'",}\]]+))/gi;
 
 function truncateForLog(value: string): string {
   return value.length > MAX_LOGGED_STRING ? `${value.substring(0, MAX_LOGGED_STRING)}... [truncated]` : value;
@@ -27,6 +29,22 @@ function replaceSecretMatch(
 ): string {
   const quote = edq ?? dq ?? esq ?? sq;
   return quote !== undefined ? `${prefix}${quote}[REDACTED]${quote}` : `${prefix}[REDACTED]`;
+}
+
+function replaceTelemetrySecretMatch(
+  match: string,
+  prefix: string,
+  keyToken: string,
+  edq?: string,
+  edv?: string,
+  dq?: string,
+  dv?: string,
+  esq?: string,
+  esv?: string,
+  sq?: string,
+): string {
+  if (!TELEMETRY_SECRET_KEY_X_RE.test(keyToken) && !TELEMETRY_SECRET_KEY_WORD_RE.test(keyToken)) return match;
+  return replaceSecretMatch(match, prefix, edq, edv, dq, dv, esq, esv, sq);
 }
 
 const AUTH_SCHEME_FAST_RE = /\b(?:Bearer|Basic|Token|ApiKey|Digest|OAuth|Negotiate|AWS4-HMAC-SHA256)\s/i;
@@ -56,7 +74,7 @@ export function redactTelemetryText(value: string): string {
   const hasDashFlag = redacted.includes('--');
   const hasSecretWord = (hasSep || (hasDashFlag && hasWs)) && SECRET_WORD_FAST_RE.test(redacted);
   if (hasSep && hasSecretWord) {
-    redacted = redacted.replace(TELEMETRY_SECRET_RE, replaceSecretMatch);
+    redacted = redacted.replace(TELEMETRY_SECRET_RE, replaceTelemetrySecretMatch);
   }
   if (hasSecretWord && hasDashFlag && (hasSep || hasWs)) {
     redacted = redacted.replace(CLI_SECRET_TEXT_RE, replaceSecretMatch);

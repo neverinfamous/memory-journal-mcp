@@ -13,25 +13,12 @@ export interface ShellSpan {
 }
 
 const ANSI_C_SIMPLE_ESCAPES: Readonly<Record<string, string>> = {
-  a: '\x07',
-  b: '\b',
-  e: '\x1b',
-  E: '\x1b',
-  f: '\f',
-  n: '\n',
-  r: '\r',
-  t: '\t',
-  v: '\v',
-  '\\': '\\',
-  "'": "'",
-  '"': '"',
-  '?': '?',
+  a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '\\': '\\', "'": "'", '"': '"', '?': '?',
 };
 
 const HEX_DIGIT_RE = /^[0-9a-fA-F]$/;
 const OCT_DIGIT_RE = /^[0-7]$/;
 const PWSH_NON_DELIM_BACKTICK_ESC_RE = /`(?![0abefnrtv\r\n"'`;|&$])([^\r\n])/g;
-const POSIX_SUBST_WORD_CHAR_RE = /[A-Za-z0-9_]/;
 const POSIX_SUBST_WORD_DELIM_RE = /[\s;|&(){}#]/;
 const COMMENT_BOUNDARY_PREV_RE = /[\s;(|&)]/;
 const PWSH_COMMENT_BOUNDARY_PREV_RE = /[\s;(|&){]/;
@@ -85,8 +72,16 @@ export function decodeAnsiCString(raw: string): string {
   return out;
 }
 
+const UNESCAPE_DQ_LINE_CONT_RE = /\\\r?\n/g;
+const UNESCAPE_DQ_CHAR_RE = /\\(["\\$`])/g;
+
+function isSubstWordCharCode(code: number): boolean {
+  return (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || (code >= 48 && code <= 57) || code === 95;
+}
+
 export function unescapeDoubleQuotedInner(raw: string): string {
-  return raw.replace(/\\\r?\n/g, '').replace(/\\(["\\$`])/g, '$1');
+  if (!raw.includes('\\')) return raw;
+  return raw.replace(UNESCAPE_DQ_LINE_CONT_RE, '').replace(UNESCAPE_DQ_CHAR_RE, '$1');
 }
 
 export function stripPwshNonDelimBacktickEscapes(text: string): string {
@@ -144,7 +139,7 @@ function stepCaseWord(
   atCmdStart: boolean,
 ): { nextIdx: number; nextAtCmdStart: boolean } {
   let wordEnd = i + 1;
-  while (wordEnd < inner.length && POSIX_SUBST_WORD_CHAR_RE.test(inner.charAt(wordEnd))) wordEnd++;
+  while (wordEnd < inner.length && isSubstWordCharCode(inner.charCodeAt(wordEnd))) wordEnd++;
   const prev = i > contentStart ? (inner[i - 1] ?? '') : '';
   const next = inner[wordEnd] ?? '';
   const top = caseStack[caseStack.length - 1];
@@ -216,7 +211,7 @@ export function findDoubleQuotedParenSubstEnd(
   let inAnsiC = false;
   let esc = false;
   let atCmdStart = true;
-  const caseStack: CaseFrame[] = [];
+  let caseStack: CaseFrame[] | null = null;
   for (let i = contentStart; i < inner.length; i++) {
     const ch = inner.charAt(i);
     if (esc) { esc = false; continue; }
@@ -233,7 +228,7 @@ export function findDoubleQuotedParenSubstEnd(
       else if (ch === '"') quote = '';
       continue;
     }
-    const topCase = caseStack[caseStack.length - 1];
+    const topCase = caseStack !== null ? caseStack[caseStack.length - 1] : undefined;
     const atTopCase = topCase !== undefined && topCase.depth === depth;
     if (ch === '\\') { if (atTopCase && topCase.state === 'header-init') topCase.state = 'header-sub'; atCmdStart = false; esc = true; continue; }
     if (ch === '$' && inner[i + 1] === "'") { if (atTopCase && topCase.state === 'header-init') topCase.state = 'header-sub'; atCmdStart = false; quote = "'"; inAnsiC = true; i++; continue; }
@@ -253,7 +248,16 @@ export function findDoubleQuotedParenSubstEnd(
       i += inner[i + 1] === ';' && inner[i + 2] === '&' ? 2 : 1;
       continue;
     }
-    if (POSIX_SUBST_WORD_CHAR_RE.test(ch)) { const step = stepCaseWord(inner, contentStart, i, depth, caseStack, atCmdStart); i = step.nextIdx; atCmdStart = step.nextAtCmdStart; continue; }
+    if (isSubstWordCharCode(inner.charCodeAt(i))) {
+      if (caseStack !== null) { const step = stepCaseWord(inner, contentStart, i, depth, caseStack, atCmdStart); i = step.nextIdx; atCmdStart = step.nextAtCmdStart; continue; }
+      let wordEnd = i + 1;
+      while (wordEnd < inner.length && isSubstWordCharCode(inner.charCodeAt(wordEnd))) wordEnd++;
+      if (atCmdStart && wordEnd - i <= 5 && (i === contentStart || POSIX_SUBST_WORD_DELIM_RE.test(inner[i - 1] ?? '')) && (wordEnd === inner.length || POSIX_SUBST_WORD_DELIM_RE.test(inner[wordEnd] ?? ''))) {
+        const word = inner.slice(i, wordEnd);
+        if (word === 'case') { caseStack = [{ depth, state: 'header-init' }]; atCmdStart = false; } else atCmdStart = CASE_CMD_START_KW.has(word);
+      } else { atCmdStart = false; }
+      i = wordEnd - 1; continue;
+    }
     if (ch === '(') { if (atTopCase && topCase.state === 'pattern' && atCmdStart) { atCmdStart = false; continue; } depth++; atCmdStart = true; continue; }
     if (ch === ')') {
       if (atTopCase && topCase.state === 'pattern') { topCase.state = 'body'; atCmdStart = true; continue; }
@@ -268,6 +272,13 @@ export function findDoubleQuotedParenSubstEnd(
 }
 
 export function findDoubleQuotedEndWithSubst(body: string, openQuoteIdx: number, isPwsh: boolean): number {
+  const nextQuote = body.indexOf('"', openQuoteIdx + 1);
+  if (nextQuote !== -1 && (!isPwsh || body[nextQuote + 1] !== '"')) {
+    const seg = body.slice(openQuoteIdx + 1, nextQuote);
+    if (!seg.includes('$') && (isPwsh ? !seg.includes('`') : !seg.includes('\\') && !seg.includes('`'))) {
+      return nextQuote + 1;
+    }
+  }
   for (let i = openQuoteIdx + 1; i < body.length; i++) {
     const ch = body.charAt(i);
     if (isPwsh && (ch === '`' || (ch === '"' && body[i + 1] === '"'))) { i++; continue; }

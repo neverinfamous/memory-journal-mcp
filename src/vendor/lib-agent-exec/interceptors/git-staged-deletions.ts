@@ -84,20 +84,22 @@ export function findAlreadyStagedGitDeletions(
   payloadEnv?: Record<string, string | undefined>,
   lstatCache?: Map<string, fs.Stats | null>,
 ): Set<string> {
-  const stagedDeletions = new Set<string>();
-  if (gitCwd.length === 0 || hasUnsafeWin32PathSyntax(gitCwd)) return stagedDeletions;
-  const missingTargets: Array<{ original: string; relPosix: string }> = [];
+  if (gitCwd.length === 0 || hasUnsafeWin32PathSyntax(gitCwd) || rawPathspecs.length === 0) return new Set<string>();
+  let missingTargets: Array<{ original: string; relPosix: string }> | undefined;
   for (const rawPathspec of rawPathspecs) {
-    const cleaned = rawPathspec.trim().replace(STAGED_DEL_QUOTES_RE, '');
+    const trimmed = rawPathspec.trim();
+    const hasEdgeQuote = trimmed.length > 0 && (trimmed[0] === "'" || trimmed[0] === '"' || trimmed[trimmed.length - 1] === "'" || trimmed[trimmed.length - 1] === '"');
+    const cleaned = hasEdgeQuote ? trimmed.replace(STAGED_DEL_QUOTES_RE, '') : trimmed;
     if (cleaned.length === 0 || cleaned.includes('\0') || hasUnsafeWin32PathSyntax(cleaned) || cleaned === '.' || cleaned === '..' || cleaned.startsWith(':') || STAGED_DEL_GLOB_META_RE.test(cleaned)) continue;
     const absPath = path.resolve(gitCwd, cleaned);
     if (hasUnsafeWin32PathSyntax(absPath)) continue;
     const rel = path.relative(gitCwd, absPath);
     if (rel === '' || rel === '.' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) continue;
     if (probeCachedTargetLstat(absPath, lstatCache) !== null) continue;
-    missingTargets.push({ original: rawPathspec, relPosix: rel.replace(STAGED_DEL_BSLASH_RE, '/') });
+    (missingTargets ??= []).push({ original: rawPathspec, relPosix: rel.replace(STAGED_DEL_BSLASH_RE, '/') });
   }
-  if (missingTargets.length === 0) return stagedDeletions;
+  const stagedDeletions = new Set<string>();
+  if (missingTargets === undefined) return stagedDeletions;
   const fold = (s: string): string => (process.platform === 'win32' ? s.toLowerCase() : s);
   const specPrefix = process.platform === 'win32' ? ':(icase,literal)' : ':(literal)';
   const safeOverrideFlags = gitOverrideFlags.filter(f => !PATHSPEC_MODE_FLAGS.has(f));
@@ -183,13 +185,16 @@ export function healGitAddStagedDeletions(
   const afterAdd = preCollectedPathspecs === undefined ? args.slice(addIdx + 1) : undefined;
   const rawCollected = preCollectedPathspecs ?? collectGitPathspecs(afterAdd ?? []);
   if (rawCollected.length === 0) return false;
-  const specValues = rawCollected.map(s => s.value);
-  const gitOverrideFlags = preGitOverrideFlags ?? extractGitDirWorkTreeFlags(args.slice(0, addIdx), ctx.payload.env).flags;
+  const specValues: string[] = [];
+  for (const item of rawCollected) specValues.push(item.value);
+  const gitOverrideFlags = preGitOverrideFlags ?? (addIdx === 0 ? [] : extractGitDirWorkTreeFlags(args.slice(0, addIdx), ctx.payload.env).flags);
   const stagedSet = findAlreadyStagedGitDeletions(gitCwd, specValues, gitOverrideFlags, ctx.payload.env, lstatCache);
   if (stagedSet.size === 0) return false;
-  const pathSpecs = rawCollected.map(s => ({ argIndex: addIdx + 1 + s.offset, value: s.value }));
-  const stagedDeleted = pathSpecs.filter(s => stagedSet.has(s.value));
-  if (pathSpecs.length > stagedDeleted.length) {
+  const stagedDeleted: Array<{ argIndex: number; value: string }> = [];
+  for (const s of rawCollected) {
+    if (stagedSet.has(s.value)) stagedDeleted.push({ argIndex: addIdx + 1 + s.offset, value: s.value });
+  }
+  if (rawCollected.length > stagedDeleted.length) {
     for (let idx = stagedDeleted.length - 1; idx >= 0; idx--) {
       const item = stagedDeleted[idx];
       if (item !== undefined) ctx.args.splice(item.argIndex, 1);

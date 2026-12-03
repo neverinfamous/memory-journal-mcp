@@ -167,45 +167,45 @@ export function sanitizeInnerWslEnvArgs(
   forceClearEnv = false,
   depth = 0,
 ): string[] {
-  let cur = tokens;
+  let offset = 0;
   let nextForceClear = forceClearEnv;
   const out: string[] = [];
-  while (isWslEnvCommand(cur[0] ?? '')) {
-    out.push(cur[0] ?? 'env');
+  while (offset < tokens.length && isWslEnvCommand(tokens[offset] ?? '')) {
+    out.push(tokens[offset] ?? 'env');
     const state = { clearsEnv: nextForceClear, handledViaSplit: false };
-    const idxRef = { idx: 1 };
+    const idxRef = { idx: offset + 1 };
     let sawDoubleDash = false;
     let emittedAssignment = false;
-    while (idxRef.idx < cur.length) {
-      for (; idxRef.idx < cur.length; idxRef.idx++) {
-        const a = cur[idxRef.idx] ?? '';
+    while (idxRef.idx < tokens.length) {
+      for (; idxRef.idx < tokens.length; idxRef.idx++) {
+        const a = tokens[idxRef.idx] ?? '';
         if (a === '--') { out.push(a); idxRef.idx++; sawDoubleDash = true; break; }
         if (!a.startsWith('-') || a === '-') break;
         if (a === '-i') { state.clearsEnv = true; state.handledViaSplit = false; out.push(a); continue; }
-        if (a.startsWith('--') && consumeLongEnvOption(a, cur, idxRef, envPair, state, out, depth)) continue;
-        if (handleShortEnvCluster(a, cur, idxRef, envPair, state, out, depth)) continue;
+        if (a.startsWith('--') && consumeLongEnvOption(a, tokens, idxRef, envPair, state, out, depth)) continue;
+        if (handleShortEnvCluster(a, tokens, idxRef, envPair, state, out, depth)) continue;
         out.push(a);
       }
       // [INVARIANT]: GNU coreutils `env` checks `argv[optind] == "-"` after `getopt_long` stops at `--`, so `env -- -` clears the environment.
-      if (cur[idxRef.idx] === '-') {
+      if (tokens[idxRef.idx] === '-') {
         state.clearsEnv = true; state.handledViaSplit = false; out.push('-'); idxRef.idx++;
       }
       let droppedUuid = false;
-      while (idxRef.idx < cur.length) {
-        const tok = cur[idxRef.idx] ?? '';
+      while (idxRef.idx < tokens.length) {
+        const tok = tokens[idxRef.idx] ?? '';
         if (tok.startsWith('=') || !tok.includes('=')) break;
         if (tok.startsWith(WSL_UUID_NAME_PREFIX)) droppedUuid = true;
         else { out.push(tok); emittedAssignment = true; }
         idxRef.idx++;
       }
-      if (!sawDoubleDash && !emittedAssignment && droppedUuid && (cur[idxRef.idx]?.startsWith('-') ?? false)) continue;
+      if (!sawDoubleDash && !emittedAssignment && droppedUuid && (tokens[idxRef.idx]?.startsWith('-') ?? false)) continue;
       break;
     }
     if (state.clearsEnv && !state.handledViaSplit) out.push(envPair);
-    if (idxRef.idx >= cur.length) return out;
-    cur = cur.slice(idxRef.idx);
+    if (idxRef.idx >= tokens.length) return out;
+    offset = idxRef.idx;
     nextForceClear = false;
   }
-  out.push(...cur);
+  for (let k = offset; k < tokens.length; k++) out.push(tokens[k] ?? '');
   return out;
 }

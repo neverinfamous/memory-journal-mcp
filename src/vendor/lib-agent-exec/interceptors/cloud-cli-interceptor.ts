@@ -5,8 +5,9 @@ import {
   collectCliSubcommands,
   handleGhCommandGuards,
   isGhBooleanOverlap,
+  isGhHomepageShortFlag,
   normalizeGhJsonAndJqArgs,
-  unpackGhShortCluster,
+  scanGhShortCluster,
 } from './cloud-cli-gh.js';
 import { type ExecutionContext } from './types.js';
 
@@ -157,44 +158,98 @@ function resolveValueFlagsForHelp(baseCmd: string): ReadonlySet<string> {
   return CLOUD_VALUE_FLAGS;
 }
 
-function scanGhPreDashFlags(args: readonly string[], posArgs: readonly string[]): { hasHelp: boolean; hasWeb: boolean; ddIdx: number; sawJson: boolean; sawJq: boolean } {
-  const isRepoHomepage = posArgs[0] === 'repo' && (posArgs[1] === 'create' || posArgs[1] === 'edit');
-  const isRunListWorkflow = posArgs[0] === 'run' && posArgs[1] === 'list';
-  let hasHelp = false;
-  let hasWeb = false;
-  let sawJson = false;
-  let sawJq = false;
+interface GhInvocationScan {
+  posArgs: string[];
+  hasHelp: boolean;
+  hasWeb: boolean;
+  ddIdx: number;
+  sawJson: boolean;
+  sawJq: boolean;
+}
+
+function scanGhClusterFlags(
+  arg: string,
+  posArgs: readonly string[],
+  isRepoHomeNow: boolean,
+  isRunListNow: boolean,
+  state: { hasHelp: boolean; hasWeb: boolean; sawJq: boolean; sawEarlyShortH: boolean; sawEarlyW: boolean },
+): { matched: true; consumesNext: boolean } | { matched: false } {
+  const needFlags = !arg.startsWith('--') && arg.length >= 3 && (arg.includes('h') || arg.includes('w') || arg.includes('q'));
+  const cluster = scanGhShortCluster(arg, posArgs, needFlags);
+  if (cluster === null) return { matched: false };
+  if (needFlags) {
+    if (cluster.flags.includes('-h')) {
+      if (posArgs.length >= 2) { if (!isRepoHomeNow) state.hasHelp = true; }
+      else state.sawEarlyShortH = true;
+    }
+    if (cluster.flags.includes('-w')) {
+      if (posArgs.length >= 2) { if (!isRunListNow) state.hasWeb = true; }
+      else state.sawEarlyW = true;
+    }
+    if (cluster.flags.includes('-q')) state.sawJq = true;
+  }
+  return { matched: true, consumesNext: cluster.consumesNext };
+}
+
+function checkGhWebOption(
+  arg: string,
+  posLen: number,
+  isRunListNow: boolean,
+  state: { hasWeb: boolean; sawEarlyW: boolean },
+): void {
+  if (arg === '--web') { state.hasWeb = true; return; }
+  if (arg === '-w') {
+    if (posLen >= 2) { if (!isRunListNow) state.hasWeb = true; }
+    else state.sawEarlyW = true;
+    return;
+  }
+  if (!arg.includes('=')) return;
+  const lowArg = arg.toLowerCase();
+  if (lowArg.startsWith('--web=') && lowArg !== '--web=false' && lowArg !== '--web=0') { state.hasWeb = true; return; }
+  if (arg.startsWith('-w=') && lowArg !== '-w=false' && lowArg !== '-w=0') {
+    if (posLen >= 2) { if (!isRunListNow) state.hasWeb = true; }
+    else state.sawEarlyW = true;
+  }
+}
+
+function scanGhInvocation(args: readonly string[]): GhInvocationScan {
+  const posArgs: string[] = [];
+  const state = { hasHelp: false, hasWeb: false, sawJson: false, sawJq: false, sawEarlyShortH: false, sawEarlyW: false };
   let ddIdx = -1;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined) continue;
-    if (arg === '--') { ddIdx = i; break; }
-    if (!arg.startsWith('-')) continue;
-    if (arg === '--help' || (arg === '-h' && !isRepoHomepage)) { hasHelp = true; return { hasHelp, hasWeb, ddIdx, sawJson, sawJq }; }
-    if (arg === '--json' || arg.startsWith('--json=')) sawJson = true;
-    else if (arg === '--jq' || arg.startsWith('--jq=') || arg === '-q' || arg.startsWith('-q=')) sawJq = true;
-    if (arg === '--web' || (arg === '-w' && !isRunListWorkflow)) hasWeb = true;
-    else if (arg.includes('=')) {
-      const lowArg = arg.toLowerCase();
-      if ((lowArg.startsWith('--web=') && lowArg !== '--web=false' && lowArg !== '--web=0')
-        || (!isRunListWorkflow && arg.startsWith('-w=') && lowArg !== '-w=false' && lowArg !== '-w=0')) {
-        hasWeb = true;
-      }
-    }
-    const cluster = unpackGhShortCluster(arg, posArgs);
-    if (cluster !== null) {
-      if (!isRepoHomepage && cluster.flags.includes('-h')) { hasHelp = true; return { hasHelp, hasWeb, ddIdx, sawJson, sawJq }; }
-      if (!isRunListWorkflow && cluster.flags.includes('-w')) hasWeb = true;
-      if (cluster.flags.includes('-q')) sawJq = true;
-      const next = args[i + 1] ?? '';
-      if (cluster.consumesNext || (isRunListWorkflow && cluster.flags[cluster.flags.length - 1] === '-w' && !next.startsWith('-'))) i++;
+    if (arg === '--') { ddIdx = i; posArgs.push(...args.slice(i + 1)); break; }
+    if (!arg.startsWith('-')) { posArgs.push(arg); continue; }
+    if (arg === '--help') return { posArgs, ...state, hasHelp: true, ddIdx };
+    const isRepoHomeNow = isGhHomepageShortFlag('-h', posArgs);
+    const isRunListNow = posArgs[0] === 'run' && posArgs[1] === 'list';
+    if (arg === '-h') {
+      if (posArgs.length < 2) { state.sawEarlyShortH = true; continue; }
+      if (!isRepoHomeNow) return { posArgs, ...state, hasHelp: true, ddIdx };
+      if (i + 1 < args.length && !(args[i + 1] ?? '').startsWith('-')) i++;
       continue;
     }
-    if (isRunListWorkflow && arg === '-w' && !(args[i + 1] ?? '').startsWith('-')) { i++; continue; }
-    const isBoolOverlap = isGhBooleanOverlap(arg, posArgs);
-    if ((GH_VALUE_FLAGS.has(arg) || (isRepoHomepage && arg === '-h')) && !isBoolOverlap) i++;
+    if (arg === '--json' || arg.startsWith('--json=')) state.sawJson = true;
+    else if (arg === '--jq' || arg.startsWith('--jq=') || arg === '-q' || arg.startsWith('-q=')) state.sawJq = true;
+    checkGhWebOption(arg, posArgs.length, isRunListNow, state);
+    const clusterStep = scanGhClusterFlags(arg, posArgs, isRepoHomeNow, isRunListNow, state);
+    if (clusterStep.matched) {
+      if (state.hasHelp) return { posArgs, ...state, ddIdx };
+      if (clusterStep.consumesNext && i + 1 < args.length) i++;
+      continue;
+    }
+    if (isRunListNow && arg === '-w' && !(args[i + 1] ?? '').startsWith('-')) { i++; continue; }
+    const isGistFile = posArgs[0] === 'gist' && posArgs[1] === 'create' && arg === '-f';
+    if (!isGhBooleanOverlap(arg, posArgs) && (GH_VALUE_FLAGS.has(arg) || isGistFile) && i + 1 < args.length) {
+      i++;
+    }
   }
-  return { hasHelp, hasWeb, ddIdx, sawJson, sawJq };
+  const finalRepoHome = posArgs[0] === 'repo' && (posArgs[1] === 'create' || posArgs[1] === 'edit');
+  const finalRunList = posArgs[0] === 'run' && posArgs[1] === 'list';
+  if (state.sawEarlyShortH && !finalRepoHome) state.hasHelp = true;
+  if (state.sawEarlyW && !finalRunList) state.hasWeb = true;
+  return { posArgs, hasHelp: state.hasHelp, hasWeb: state.hasWeb, ddIdx, sawJson: state.sawJson, sawJq: state.sawJq };
 }
 
 function hasPreDashHelpFlag(args: readonly string[], valueFlags: ReadonlySet<string>, allowSingleDashHelp = false): boolean {
@@ -312,20 +367,20 @@ export function cloudCliInterceptor({ cmdBasename, args, envOverrides, payload }
   const syncArgs = (): void => { if (payload.type === 'command') payload.args = safeArgs; };
 
   if (baseCmd === 'gh') {
-    const ghPosArgs = collectCliSubcommands(safeArgs, GH_VALUE_FLAGS);
-    const ghPre = scanGhPreDashFlags(safeArgs, ghPosArgs);
-    if (ghPre.hasHelp) return;
+    const ghScan = scanGhInvocation(safeArgs);
+    if (ghScan.hasHelp) return;
     if (payload.type === 'command') {
       envOverrides['GH_PROMPT_DISABLED'] = '1';
       envOverrides['GH_NO_UPDATE_NOTIFIER'] = '1';
       envOverrides['NO_COLOR'] = '1';
       envOverrides['GH_PAGER'] = '';
-      if (ghPre.hasWeb) exitBlocked(`'gh ... --web/-w' attempts to open a browser window and will hang indefinitely. Blocking execution.`);
+      if (ghScan.hasWeb) exitBlocked(`'gh ... --web/-w' attempts to open a browser window and will hang indefinitely. Blocking execution.`);
+      const ghPosArgs = ghScan.posArgs;
       const apiHealed = ghPosArgs[0] === 'api' && healFragmentedGhApiPlaceholders(safeArgs, syncArgs);
       const activePosArgs = apiHealed ? collectCliSubcommands(safeArgs, GH_VALUE_FLAGS) : ghPosArgs;
-      const jsonNorm = (ghPre.sawJson || ghPre.sawJq)
-        ? normalizeGhJsonAndJqArgs(safeArgs, syncArgs, activePosArgs, apiHealed ? undefined : ghPre.ddIdx)
-        : { spliced: false, sawJson: false, nextDdIdx: apiHealed ? safeArgs.indexOf('--') : ghPre.ddIdx };
+      const jsonNorm = (ghScan.sawJson || ghScan.sawJq)
+        ? normalizeGhJsonAndJqArgs(safeArgs, syncArgs, activePosArgs, apiHealed ? undefined : ghScan.ddIdx)
+        : { spliced: false, sawJson: false, nextDdIdx: apiHealed ? safeArgs.indexOf('--') : ghScan.ddIdx };
       const finalPosArgs = jsonNorm.spliced ? collectCliSubcommands(safeArgs, GH_VALUE_FLAGS) : activePosArgs;
       handleGhCommandGuards(safeArgs, finalPosArgs, payload.stdin, syncArgs, jsonNorm.sawJson, jsonNorm.nextDdIdx);
     }

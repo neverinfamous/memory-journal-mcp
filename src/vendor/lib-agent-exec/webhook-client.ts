@@ -204,7 +204,7 @@ export function validateWebhookUrl(rawUrl: string): URL | null {
   }
 }
 
-export async function resolvePinnedWebhookTarget(rawUrl: string): Promise<PinnedWebhookTarget | null> {
+export async function resolvePinnedWebhookTarget(rawUrl: string, timeoutMs = 5000): Promise<PinnedWebhookTarget | null> {
   const parsed = validateWebhookUrl(rawUrl);
   if (parsed === null) return null;
   const host = normalizeWebhookHost(parsed.hostname);
@@ -213,8 +213,16 @@ export async function resolvePinnedWebhookTarget(rawUrl: string): Promise<Pinned
   if (literalFamily === 4 || literalFamily === 6) {
     return { url: parsed, pinnedIp: host, family: literalFamily };
   }
+  const effectiveTimeoutMs = timeoutMs > 0 ? timeoutMs : 5000;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const entries = await dns.promises.lookup(host, { all: true, verbatim: true });
+    const entries = await Promise.race([
+      dns.promises.lookup(host, { all: true, verbatim: true }),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('Webhook DNS lookup timed out')), effectiveTimeoutMs);
+        timer.unref();
+      }),
+    ]);
     if (entries.length === 0 || entries.some(entry => isBlockedWebhookIp(entry.address))) return null;
     const first = entries[0];
     if (first === undefined) return null;
@@ -222,6 +230,8 @@ export async function resolvePinnedWebhookTarget(rawUrl: string): Promise<Pinned
     return { url: parsed, pinnedIp: first.address, family };
   } catch {
     return null;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
@@ -362,13 +372,15 @@ export async function sendWebhookWithReporter(
     const targetUrl = replaceIntegrationContext(u, payload);
     const method = payload.webhookMethod || 'POST';
     const timeoutMs = payload.webhookTimeoutMs ?? 5000;
-    const pinnedTarget = await resolvePinnedWebhookTarget(targetUrl);
+    const dnsStartMs = Date.now();
+    const pinnedTarget = await resolvePinnedWebhookTarget(targetUrl, timeoutMs);
 
     if (pinnedTarget === null) {
       emitError(`❌ Webhook Error: Invalid or unsafe target URL for webhook. Only public http/https endpoints allowed.`);
       return;
     }
-    const reqInit: PinnedWebhookRequestInit = { method, headers, timeoutMs };
+    const remainingTimeoutMs = Math.max(100, timeoutMs - (Date.now() - dnsStartMs));
+    const reqInit: PinnedWebhookRequestInit = { method, headers, timeoutMs: remainingTimeoutMs };
     if (method.toUpperCase() !== 'GET' && method.toUpperCase() !== 'HEAD') reqInit.body = body;
     try {
       const res = await sendPinnedWebhookRequest(pinnedTarget, reqInit);

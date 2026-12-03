@@ -24,7 +24,7 @@ import { healEvalCodePathHallucinations } from './path-eval-healer.js';
 import { ensureSafeTempDir, getScopedTempDirPath, hasUnsafeWin32PathSyntax } from './path-safety.js';
 import { buildNonCodeSpans, findSpanContaining, isIndexInSpans, replaceOutsideQuotes } from './quote-spans.js';
 import type { ExecPayload } from './schema.js';
-import { recordAgentIssue, resolveAgentScriptFallback } from './utils.js';
+import { resolveAgentScriptFallback } from './utils.js';
 
 const PIPE_EXEMPT_TOOLS = new Set([
   'rg', 'rg.exe', 'grep', 'grep.exe', 'egrep', 'egrep.exe', 'fgrep', 'fgrep.exe',
@@ -63,7 +63,6 @@ export function rejectUnsafePosixPipes(payload: ExecPayload, isJson: boolean, ex
     }
   }
   if (!hasPipeCommand && !hasPipeArg) return;
-  recordAgentIssue('POSIX_PIPES_IN_POWERSHELL', 'Native PowerShell does NOT support && or ||', { payload });
   if (isJson) {
     exitWithError(`Native PowerShell does NOT support '&&', '||', or POSIX pipelines. You MUST use "target": "wsl2" in your JSON payload to execute POSIX shell pipelines.`);
   }
@@ -381,12 +380,22 @@ function rewriteWslEvalPathsAndComments(codeToExecute: string, ext: string, cwd:
     if (replaced !== code) { code = replaced; cachedSpans = null; }
   }
   if (code.includes('\\')) {
+    let dotDashExistsCache: Map<string, boolean> | undefined;
     code = replaceOutsideQuotes(
       code,
       WSL_REL_BACKSLASH_RE,
       (m) => {
         const core = m.replace(/^[\s"'`=]+/, '');
-        if (ESCAPED_DOT_DASH_SEG_RE.test(core) && !fs.existsSync(path.resolve(cwd, core))) return m;
+        if (ESCAPED_DOT_DASH_SEG_RE.test(core)) {
+          dotDashExistsCache ??= new Map();
+          let exists = dotDashExistsCache.get(core);
+          if (exists === undefined) {
+            if (dotDashExistsCache.size >= 4096) dotDashExistsCache.clear();
+            exists = fs.existsSync(path.resolve(cwd, core));
+            dotDashExistsCache.set(core, exists);
+          }
+          if (!exists) return m;
+        }
         return m.replace(/\\/g, '/');
       },
       spanOpts,

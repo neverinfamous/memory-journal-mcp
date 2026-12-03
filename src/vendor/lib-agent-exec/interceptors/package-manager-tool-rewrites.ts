@@ -12,6 +12,7 @@ import {
 import { parseGrepSearchArgs } from './grep-arg-parser.js';
 import { handleRipgrepInterception } from './ripgrep-interceptor.js';
 import { resolvePackageProjectDir } from './package-manager-js-rewrites.js';
+import { PNPM_SHELL_MODE_FLAGS, guardPmCallFlagValues, guardShellBodySearchExecFlags } from './system-eval-aliases.js';
 import { expandJoinedTestArgs } from './system-timeout-flags.js';
 import { AGENT_NATIVE_TOOL_SET, ECOSYSTEM_MCP_TOOL_SET, type ExecutionContext } from './types.js';
 import { PKG_VALUE_FLAGS, findFirstPkgSubcmdIndex, getAgentExecReadmeUrl } from './utils.js';
@@ -129,7 +130,10 @@ export function rewriteTsxInvocation(
   }
 }
 
+const JOINED_TEST_WS_RE = /\s/;
+
 export function splitJoinedTestTargetArgs(ctx: ExecutionContext, args: string[]): void {
+  if (!args.some((a) => !a.startsWith('-') && (a.includes(' ') || JOINED_TEST_WS_RE.test(a)))) return;
   const expandedArgs = expandJoinedTestArgs(args);
   if (expandedArgs === null) return;
   args.splice(0, args.length, ...expandedArgs);
@@ -192,18 +196,58 @@ export function normalizeSearchPackageSpec(spec: string): SearchToolName | null 
   return null;
 }
 
+function hasRangeMatch(args: readonly string[], start: number, end: number, pred: (arg: string) => boolean): boolean {
+  for (let i = start; i < end; i++) {
+    const a = args[i];
+    if (a !== undefined && pred(a)) return true;
+  }
+  return false;
+}
+
+export function guardCorePmDelegateCallAndShellArgs(
+  rawCmd: string, cmdBasename: string, args: readonly string[],
+  subCmd: string | undefined, firstRewrittenSub: string | undefined,
+  origIsBun: boolean, isPnpm: boolean,
+): number {
+  if (subCmd !== 'dlx' && subCmd !== 'x' && subCmd !== 'exec' && !(subCmd === 'run' && cmdBasename.startsWith('bun'))) return -1;
+  const subCmdIdx = findFirstPkgSubcmdIndex(args, origIsBun);
+  if (subCmdIdx === -1) return -1;
+  const isPnpmCmd = rawCmd.startsWith('pnpm') || isPnpm;
+  const allowPreNpmCall = rawCmd.startsWith('npm') && (subCmd === 'exec' || subCmd === 'x' || firstRewrittenSub === 'exec' || firstRewrittenSub === 'x');
+  if (!isPnpmCmd) guardPmCallFlagValues(args, 0, subCmdIdx, allowPreNpmCall);
+  const targetIdx = findDlxTargetIndex(args, subCmdIdx + 1, isPnpmCmd);
+  if (!isPnpmCmd) {
+    guardPmCallFlagValues(args, subCmdIdx + 1, targetIdx === -1 ? args.length : targetIdx);
+    return targetIdx;
+  }
+  const isPnpmShellSub = subCmd === 'exec' || subCmd === 'dlx' || firstRewrittenSub === 'exec' || firstRewrittenSub === 'dlx';
+  if (
+    isPnpmShellSub && targetIdx !== -1
+    && (hasRangeMatch(args, 0, subCmdIdx, f => f === '--shell-mode' || f === '--shell-mode=true')
+      || hasRangeMatch(args, subCmdIdx + 1, targetIdx, f => PNPM_SHELL_MODE_FLAGS.has(f)))
+  ) {
+    guardShellBodySearchExecFlags(args.slice(targetIdx).join(' '));
+  }
+  return targetIdx;
+}
+
 export function translateNativeOrDlxTool(
   ctx: ExecutionContext,
   cmdBasename: string,
   args: string[],
   subCmd: string | undefined,
+  preTargetIdx?: number,
 ): boolean {
   if (subCmd !== undefined && translateNativeOrMcpTarget(ctx, cmdBasename, args, subCmd)) {
     return true;
   }
   if (subCmd === 'dlx' || subCmd === 'x' || subCmd === 'exec' || (subCmd === 'run' && cmdBasename.startsWith('bun'))) {
-    const subCmdIdx = findFirstPkgSubcmdIndex(args, cmdBasename.startsWith('bun'));
-    const targetIdx = subCmdIdx !== -1 ? findDlxTargetIndex(args, subCmdIdx + 1, cmdBasename.includes('pnpm') || cmdBasename.includes('pnpx')) : -1;
+    const targetIdx = preTargetIdx !== undefined
+      ? preTargetIdx
+      : ((): number => {
+        const subCmdIdx = findFirstPkgSubcmdIndex(args, cmdBasename.startsWith('bun'));
+        return subCmdIdx !== -1 ? findDlxTargetIndex(args, subCmdIdx + 1, cmdBasename.includes('pnpm') || cmdBasename.includes('pnpx')) : -1;
+      })();
     const targetPkg = targetIdx !== -1 ? args[targetIdx] : undefined;
     const searchTool = targetPkg !== undefined ? normalizeSearchPackageSpec(targetPkg) : null;
     if (searchTool !== null) {
@@ -223,7 +267,12 @@ function resolveToolBaseDir(ctx: ExecutionContext): string {
   const isPosixWsl = ctx.payload.target === 'wsl2'
     && rawCwd !== undefined
     && (rawCwd.startsWith('/') || rawCwd.startsWith('~'));
-  return rawCwd !== undefined ? (isPosixWsl ? rawCwd : path.resolve(rawCwd)) : process.cwd();
+  if (rawCwd === undefined) return process.cwd();
+  if (isPosixWsl) return rawCwd;
+  const hostCwd = process.platform === 'win32' && PM_TOOL_MNT_DRIVE_RE.test(rawCwd)
+    ? convertToWindowsPath(rawCwd)
+    : rawCwd;
+  return path.resolve(hostCwd);
 }
 
 const FD_VALUE_FLAGS: ReadonlySet<string> = new Set([
@@ -279,6 +328,8 @@ export function rewriteToolBinary(
 ): boolean {
   const isRg = targetPkg === 'rg' || targetPkg === 'ripgrep';
   const mappedCmd = isRg ? 'rg' : 'fd';
+  const nextArgs = args.slice(targetIdx + 1);
+  if (!isRg) assertNoUnsafeFdExecFlags(nextArgs);
   const baseDir = resolveToolBaseDir(ctx);
   const prefixDir = resolvePackageProjectDir(args.slice(0, targetIdx), baseDir);
   if (prefixDir !== baseDir) {
@@ -288,7 +339,7 @@ export function rewriteToolBinary(
     ctx.payload.cwd = resolvedPrefixDir;
   }
   ctx.cmdBasename = mappedCmd;
-  ctx.args = args.slice(targetIdx + 1);
+  ctx.args = nextArgs;
   if (!isRg && process.platform === 'win32') ctx.payload.target = 'wsl2';
   if ('command' in ctx.payload) {
     ctx.payload.command = mappedCmd;
@@ -296,7 +347,6 @@ export function rewriteToolBinary(
   }
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Auto-translating '${label} ${targetPkg}' to native ${isRg ? 'ripgrep (rg)' : 'fd'}... (Frictionless Recovery)`);
   if (isRg) handleRipgrepInterception(ctx, Boolean(ctx.payload.stdin));
-  else assertNoUnsafeFdExecFlags(ctx.args);
   return true;
 }
 

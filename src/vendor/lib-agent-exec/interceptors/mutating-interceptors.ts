@@ -157,7 +157,7 @@ const RM_FORCE_SHORT_RE = /^-([a-zA-Z]*f[a-zA-Z]*)$/;
 const READ_ONLY_GIT_SUBCMDS: ReadonlySet<string> = new Set([
   'status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'ls-tree', 'cat-file', 'describe',
   'shortlog', 'blame', 'grep', 'version', '--version', 'help', 'for-each-ref',
-  'name-rev', 'merge-base', 'rev-list',
+  'name-rev', 'merge-base', 'rev-list', 'show-ref', 'ls-remote', 'check-ignore',
 ]);
 
 function isSafeLocalDirectory(dir: string): boolean {

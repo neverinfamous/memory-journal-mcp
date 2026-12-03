@@ -26,7 +26,7 @@ export const SHELL_NAME_SET: ReadonlySet<string> = new Set(SHELL_NAMES);
 export const INLINE_FLAGS: readonly string[] = [
   '-c', '-command', '/c', '/r', '-ec', '-encodedcommand', '-en', '-e', '--eval', '--exec', '-execute', '--execute',
 ];
-const INLINE_POSIX_O_CLUSTER_RE = /^[-+][a-zA-Z]*[oO][a-zA-Z]*$/;
+const INLINE_POSIX_O_CLUSTER_RE = /^[-+][a-np-zA-NP-Z]*[oO][a-zA-Z]*$/;
 const INLINE_SHORT_FLAG_ALPHA_RE = /^-[a-zA-Z]+$/;
 const INLINE_PWSH_VERSION_VAL_RE = /^\d+(?:\.\d+)*$/;
 const POSIX_REDIR_TARGETED_RE = /^(?:&>>?|(?:\d+|\{[a-zA-Z_]\w*\})?(?:<<<|<<-?|>>?\||<>|[<>]{1,2}&?))\S+$/;
@@ -71,17 +71,20 @@ export interface InlineCommand {
 
 // [INTENT]: Basename of the first command token, so "curl https://example.com" is not classified as example.com,
 // while preserving intact executable paths whose parent folders contain spaces (e.g. "C:\Program Files\...\pwsh.exe").
+const FIRST_WS_RE = /\s/;
+
 export function resolveOriginalCmd(payload: ExecPayload, cmd: string): string {
   if (!('command' in payload) || typeof payload.command !== 'string') return cmd;
   const cmdStr = payload.command.trim();
-  if (!cmdStr.includes(' ')) {
+  const wsIdx = cmdStr.search(FIRST_WS_RE);
+  if (wsIdx === -1) {
     const baseLower = path.basename(cmdStr).toLowerCase();
     return baseLower === cmd ? cmd : baseLower;
   }
   const baseLower = path.basename(cmdStr).toLowerCase();
   if (baseLower === cmd) return cmd;
-  const firstToken = cmdStr.split(/\s+/)[0];
-  return path.basename(firstToken ?? cmdStr).toLowerCase();
+  const firstToken = cmdStr.slice(0, wsIdx);
+  return path.basename(firstToken).toLowerCase();
 }
 
 export function buildSystemCommandContext(ctx: ExecutionContext): SystemCommandDerived {
@@ -99,7 +102,9 @@ export function buildSystemCommandContext(ctx: ExecutionContext): SystemCommandD
   const embeddedArgs = !isIntactExecutablePath && rawCmdStr.includes(' ') ? rawCmdStr.split(/\s+/).slice(1) : [];
   const combinedArgs = embeddedArgs.length === 0 ? args : [...embeddedArgs, ...args];
   const hasStdin = payload.stdin !== undefined && payload.stdin.length > 0;
-  const originalCmd = !hasSpace && payloadCmdTrim.toLowerCase() === cmd ? cmd : resolveOriginalCmd(payload, cmd);
+  const originalCmd = isIntactExecutablePath
+    ? cmd
+    : (!hasSpace && payloadCmdTrim.toLowerCase() === cmd ? cmd : resolveOriginalCmd(payload, cmd));
   let cachedArgsRef = combinedArgs;
   let cachedCmdRef = cmdBasename;
   let cachedPosArgs: string[] | undefined;
@@ -130,22 +135,9 @@ export function buildSystemCommandContext(ctx: ExecutionContext): SystemCommandD
   return derived;
 }
 
-export function isPwshCommandFlag(head: string): boolean {
-  return head === '-c' || (head.length >= 4 && '-command'.startsWith(head))
-    || head === '-cwa' || (head.length >= 9 && '-commandwithargs'.startsWith(head));
-}
+import { isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag, isPwshInlineStopFlag } from '../argv/tool-specs.js';
 
-export function isPwshFileFlag(head: string): boolean {
-  return head === '-f' || (head.length >= 3 && '-file'.startsWith(head));
-}
-
-export function isPwshEncodedCommandFlag(head: string): boolean {
-  return head === '-e' || head === '-ec' || (head.length >= 3 && '-encodedcommand'.startsWith(head));
-}
-
-export function isPwshInlineStopFlag(head: string): boolean {
-  return isPwshCommandFlag(head) || isPwshEncodedCommandFlag(head);
-}
+export { isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag, isPwshInlineStopFlag };
 
 const PWSH_VALUE_FLAGS = new Set([
   '-executionpolicy', '-ep', '-workingdirectory', '-wd', '-inputformat', '-if',
@@ -189,18 +181,24 @@ export function findPosixShellCAndBody(args: readonly string[], allowRedirs = fa
   return { flagIdx, bodyIdx: -1 };
 }
 
-export function resolveInlineCommand(args: string[], cmdBasename = ''): InlineCommand {
+export function resolveInlineCommand(args: readonly string[], cmdBasename = ''): InlineCommand {
   const lowerCmd = cmdBasename.toLowerCase();
   const isPosixShell = POSIX_SHELL_NAMES.has(lowerCmd);
   if (isPosixShell) {
     const { flagIdx, bodyIdx } = findPosixShellCAndBody(args);
     if (flagIdx === -1) return { hasInlineCmd: false, inlineFlag: '', innerCmdStr: '' };
     const inlineFlag = (args[flagIdx] ?? '').toLowerCase();
-    const restArgs = (bodyIdx !== -1 ? args.slice(bodyIdx) : []).filter(a => a.length > 0);
+    let innerCmdStr = '';
+    if (bodyIdx !== -1) {
+      for (let i = bodyIdx; i < args.length; i++) {
+        const a = args[i];
+        if (a !== undefined && a.length > 0) innerCmdStr = innerCmdStr.length === 0 ? a : `${innerCmdStr} ${a}`;
+      }
+    }
     return {
       hasInlineCmd: true,
       inlineFlag,
-      innerCmdStr: restArgs.length > 1 ? restArgs.join(' ') : (restArgs[0] ?? ''),
+      innerCmdStr,
     };
   }
   const isPwshShell = PWSH_SHELL_NAMES.has(lowerCmd);
@@ -247,9 +245,11 @@ export function resolveInlineCommand(args: string[], cmdBasename = ''): InlineCo
   const inlineColonVal = cmdSwitch !== null
     ? cmdSwitch.rest
     : (delimIdx !== -1 && flagArg !== undefined ? flagArg.slice(delimIdx + 1) : '');
-  const trailingArgs = args.slice(inlineIdx + 1);
-  const restArgs = (inlineColonVal.length > 0 ? [inlineColonVal, ...trailingArgs] : trailingArgs).filter(a => a.length > 0);
-  const innerCmdStr = restArgs.length > 1 ? restArgs.join(' ') : (restArgs[0] ?? '');
+  let innerCmdStr = inlineColonVal;
+  for (let i = inlineIdx + 1; i < args.length; i++) {
+    const a = args[i];
+    if (a !== undefined && a.length > 0) innerCmdStr = innerCmdStr.length === 0 ? a : `${innerCmdStr} ${a}`;
+  }
   return {
     hasInlineCmd: true,
     inlineFlag,

@@ -124,6 +124,12 @@ export function pauseStreamUntilDrained(
 }
 
 function tryParseEnvelopeCandidate(tail: string, start: number, end: number): EnvelopeMatch | null {
+  const stIdx = tail.indexOf('"status"', start);
+  const hasStatusKey = stIdx !== -1 && stIdx < end;
+  if (!hasStatusKey) {
+    const escIdx = tail.indexOf('\\u', start);
+    if (escIdx === -1 || escIdx >= end) return null;
+  }
   try {
     const parsed: unknown = JSON.parse(tail.slice(start, end));
     if (isEnvelopeObject(parsed)) {
@@ -166,7 +172,7 @@ function isCompleteBraceSpanEndingAt(tail: string, startIdx: number, lastIdx: nu
 
 function skipHorizontalWs(text: string, idx: number, limit: number): number {
   let i = idx;
-  while (i <= limit && (text[i] === ' ' || text[i] === '\t')) i += 1;
+  while (i <= limit && (text[i] === ' ' || text[i] === '\t' || text[i] === '\uFEFF')) i += 1;
   return i;
 }
 
@@ -184,7 +190,7 @@ export function extractEnvelope(tail: string): EnvelopeMatch | null {
   let lastIdx = tail.length - 1;
   while (lastIdx >= 0) {
     const ch = tail[lastIdx];
-    if (ch !== ' ' && ch !== '\t' && ch !== '\r' && ch !== '\n') break;
+    if (ch !== ' ' && ch !== '\t' && ch !== '\r' && ch !== '\n' && ch !== '\uFEFF') break;
     lastIdx -= 1;
   }
   if (lastIdx < 0 || tail[lastIdx] !== '}') return null;
@@ -216,11 +222,8 @@ export function extractEnvelope(tail: string): EnvelopeMatch | null {
 }
 
 export function parseEnvelopeFromTail(tailStr: string): Record<string, unknown> | null {
-  if (!tailStr) return null;
-  const tail = tailStr.trim();
-  if (tail.length === 0) return null;
-
-  const result = extractEnvelope(tail);
+  if (tailStr.length === 0) return null;
+  const result = extractEnvelope(tailStr);
   return result ? result.parsed : null;
 }
 

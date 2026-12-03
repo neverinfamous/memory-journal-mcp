@@ -1,11 +1,12 @@
 // @ts-nocheck
 import { parseCmdExeSwitchArg } from '../path-convert.js';
 import {
-  collectUnquotedHerestringBodies, extractPosixHerestringTail, extractPreCmdHerestringBody,
+  type PreHereCacheEntry,
+  collectUnquotedHerestringBodies, extractPosixHerestringTail, extractPreCmdHerestringBody, slicePreHereRawPrefix,
 } from './repl-herestring-parsers.js';
-import { isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag } from './system-command-context.js';
+import { PWSH_EXEC_FLAGS, isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag, isPwshValueFlag } from '../argv/tool-specs.js';
 
-export { collectUnquotedHerestringBodies, extractPosixHerestringTail, extractPreCmdHerestringBody };
+export { type PreHereCacheEntry, collectUnquotedHerestringBodies, extractPosixHerestringTail, extractPreCmdHerestringBody, slicePreHereRawPrefix };
 export { normalizePosixParamExpansions } from './repl-quote-decoder.js';
 
 const PWSH_BACKTICK_ESC_RE = /`(?![0abefnrtv\r\n])([^\r\n])/g;
@@ -70,31 +71,7 @@ export const WSL_SESSION_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '-d', '--distribution', '-u', '--user', '--cd', '--shell-type',
 ]);
 
-export const PWSH_EXEC_FLAGS: ReadonlySet<string> = new Set([
-  '-executionpolicy', '-ep', '-workingdirectory', '-wd', '-inputformat', '-if',
-  '-outputformat', '-of', '-configurationname', '-configurationfile', '-settingsfile',
-  '-custompipename', '-windowstyle', '-w', '-version', '-v',
-]);
-
-const PWSH_LONG_VALUE_PREFIXES: readonly { flag: string; minLen: number }[] = [
-  { flag: '-executionpolicy', minLen: 3 },
-  { flag: '-workingdirectory', minLen: 3 },
-  { flag: '-windowstyle', minLen: 3 },
-  { flag: '-inputformat', minLen: 3 },
-  { flag: '-outputformat', minLen: 3 },
-  { flag: '-settingsfile', minLen: 3 },
-  { flag: '-custompipename', minLen: 3 },
-  { flag: '-configurationname', minLen: 5 },
-  { flag: '-configurationfile', minLen: 5 },
-  { flag: '-version', minLen: 2 },
-];
-
-export function isPwshValueFlag(arg: string): boolean {
-  const low = arg.toLowerCase();
-  if (low.includes(':') || !low.startsWith('-')) return false;
-  if (PWSH_EXEC_FLAGS.has(low)) return true;
-  return PWSH_LONG_VALUE_PREFIXES.some(p => low.length >= p.minLen && p.flag.startsWith(low));
-}
+export { PWSH_EXEC_FLAGS, isPwshValueFlag };
 
 export const PY_VALUE_FLAGS: ReadonlySet<string> = new Set(['-W', '-X', '--check-hash-based-pycs']);
 
@@ -103,7 +80,7 @@ const PYTHON_CMWX_RE = /[cmWX]/;
 const PY_SHORT_M_PDB_RE = /^-[a-bd-ln-zA-VY-Z]*mpdb$/;
 const PY_SHORT_M_ONLY_RE = /^-[a-bd-ln-zA-VY-Z]*m$/;
 const PY_SHORT_M_ATTACHED_RE = /^-[a-bd-ln-zA-VY-Z]*m(.+)$/;
-const PY_SHORT_I_RE = /^-[a-bd-ln-zA-VY-Z]*i[a-zA-Z]*$/;
+const PY_SHORT_I_RE = /^-[a-bd-hj-ln-zA-VY-Z]*i[a-zA-Z]*$/;
 
 export function checkBodyPythonInteractiveArg(rawKey: string, normKey: string, a: string, eq: number, nextArg: string | undefined): boolean | null {
   if (normKey === '--interactive' || (!rawKey.startsWith('--') && PY_SHORT_I_RE.test(rawKey))) return true;

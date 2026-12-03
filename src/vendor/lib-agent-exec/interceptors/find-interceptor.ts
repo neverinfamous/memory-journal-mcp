@@ -2,7 +2,6 @@
 import { convertToWslPath } from '../command-utils.js';
 import {
   type ShellProgramIR,
-  collectProgramSegmentsRecursive,
   parseShellProgram,
 } from '../shell-ir/shell-parser.js';
 import { cloudCliInterceptor } from './cloud-cli-interceptor.js';
@@ -15,12 +14,12 @@ import { guardDirectCommandMode } from './repl-command-guards.js';
 import { stripPosixLineContinuations, stripPwshLineContinuations } from './repl-quote-decoder.js';
 import { normalizePosixParamExpansions, stripPwshNonDelimBacktickEscapes } from './repl-runtime-parsers.js';
 import { scanExtractedScriptBody } from './repl-script-scanner.js';
-import { unwrapShellWrapperChain } from './repl-tui-constants.js';
+import { isWrapperOrPmCommand, unwrapShellWrapperChain } from './repl-tui-constants.js';
 import { handleRipgrepInterception, unwrapShellSegmentTokens } from './ripgrep-interceptor.js';
 import { assertNoUnsafeFdExecFlags, normalizeSearchPackageSpec } from './package-manager-tool-rewrites.js';
 import { runStructuralInterceptors } from './structural-interceptors.js';
 import { buildSystemCommandContext, resolveInlineCommand, SHELL_NAME_SET } from './system-command-context.js';
-import { guardShellBodySearchExecFlags } from './system-eval-aliases.js';
+import { guardShellBodySearchExecFlags, hasSplitIdentifierToken, hasSubstAbutOrLineCont } from './system-eval-aliases.js';
 import { type ExecutionContext } from './types.js';
 import { getAgentExecReadmeUrl } from './utils.js';
 
@@ -339,16 +338,19 @@ function dispatchFindExecTarget(
     if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
     totalDelta += subCtx.args.length - preSubLen;
   }
-  const unwrapped = unwrapShellWrapperChain(subBase, subCtx.args, true);
-  const targetBase = unwrapped.cmdBasename;
-  const innerOffset = subCtx.args.length - unwrapped.args.length;
-  const canSpliceInner = innerOffset >= 0 && unwrapped.args.every((a, idx) => subCtx.args[innerOffset + idx] === a);
-  const origInnerLen = unwrapped.args.length;
-  const targetCtx: ExecutionContext = !unwrapped.wasUnwrapped && targetBase === subBase
+  const unwrapped = isWrapperOrPmCommand(subBase, true)
+    ? unwrapShellWrapperChain(subBase, subCtx.args, true)
+    : undefined;
+  const targetBase = unwrapped !== undefined ? unwrapped.cmdBasename : subBase;
+  const isPassThrough = unwrapped === undefined || (!unwrapped.wasUnwrapped && targetBase === subBase);
+  const innerOffset = unwrapped !== undefined ? subCtx.args.length - unwrapped.args.length : 0;
+  const canSpliceInner = unwrapped === undefined || (innerOffset >= 0 && unwrapped.args.every((a, idx) => subCtx.args[innerOffset + idx] === a));
+  const origInnerLen = unwrapped !== undefined ? unwrapped.args.length : subCtx.args.length;
+  const targetCtx: ExecutionContext = isPassThrough
     ? subCtx
     : {
         cmdBasename: targetBase,
-        args: [...unwrapped.args],
+        args: unwrapped !== undefined ? [...unwrapped.args] : subCtx.args,
         envOverrides: ctx.envOverrides,
         payload: {
           type: 'command',
@@ -420,9 +422,26 @@ export function guardFindActions(ctx: ExecutionContext, depth = 0): void {
 
 const FIND_CMD_HEAD_FAST_RE = /\bf['"\\]*i['"\\]*n['"\\]*d(?:\.exe)?\b/i;
 const FIND_ACT_FLAG_FAST_RE = /-['"\\]*(?:o['"\\]*k(?:['"\\]*d['"\\]*i['"\\]*r)?|e['"\\]*x['"\\]*e['"\\]*c(?:['"\\]*d['"\\]*i['"\\]*r)?)\b/i;
+const FIND_DEOBF_POSIX_RE = /['"\\]+|\$(?:[@*!1-9]|[A-Za-z_][A-Za-z0-9_]*)?/g;
+const FIND_DEOBF_PWSH_RE = /['"`\\]+|\$(?:[@*!1-9]|[A-Za-z_][A-Za-z0-9_]*)?/g;
+
+const FIND_ARGV_TOKEN_RE = /(?:^|[/\\])find(?:\.exe)?$/i;
 
 function hasPotentialFindAction(text: string): boolean {
   return FIND_CMD_HEAD_FAST_RE.test(text) && FIND_ACT_FLAG_FAST_RE.test(text);
+}
+
+function shouldParseFindBody(text: string, isPwsh: boolean): { hasDollarQuote: boolean; shouldParse: boolean } {
+  const hasDollarQuote = !isPwsh && (text.includes("$'") || text.includes('$"'));
+  if (hasDollarQuote || hasPotentialFindAction(text)) return { hasDollarQuote, shouldParse: true };
+  const hasSplitCheck = isPwsh ? text.includes('`') : (text.includes('$') || text.includes('\\'));
+  const hasFastNormTrigger = hasSubstAbutOrLineCont(text, isPwsh, true)
+    || (hasSplitCheck && hasSplitIdentifierToken(text, isPwsh, true) && hasPotentialFindAction(text.replace(isPwsh ? FIND_DEOBF_PWSH_RE : FIND_DEOBF_POSIX_RE, '')));
+  if (!hasFastNormTrigger) return { hasDollarQuote: false, shouldParse: false };
+  const quickNorm = isPwsh
+    ? stripPwshNonDelimBacktickEscapes(stripPwshLineContinuations(text))
+    : normalizePosixParamExpansions(stripPosixLineContinuations(text));
+  return { hasDollarQuote: false, shouldParse: hasPotentialFindAction(quickNorm) };
 }
 
 export function guardFindCommandsInShellBody(
@@ -433,43 +452,43 @@ export function guardFindCommandsInShellBody(
   isPwsh = false,
   irOrProvider?: ShellProgramIR | (() => ShellProgramIR),
 ): void {
-  const hasDollarQuote = rawBody.includes("$'") || rawBody.includes('$"');
-  const hasFastNormTrigger = isPwsh
-    ? rawBody.includes('`')
-    : (rawBody.includes('$') || rawBody.includes('`') || rawBody.includes('\\\n') || rawBody.includes('\\\r\n'));
-  if (!hasDollarQuote && !hasPotentialFindAction(rawBody)) {
-    if (!hasFastNormTrigger) return;
-    const quickNorm = isPwsh
-      ? stripPwshNonDelimBacktickEscapes(stripPwshLineContinuations(rawBody))
-      : normalizePosixParamExpansions(stripPosixLineContinuations(rawBody));
-    if (!hasPotentialFindAction(quickNorm)) return;
-  }
-  const dialect = isPwsh ? 'pwsh' : 'posix';
-  const ir = typeof irOrProvider === 'function'
-    ? irOrProvider()
-    : (irOrProvider ?? parseShellProgram(rawBody, dialect));
-  if (!hasDollarQuote && !hasPotentialFindAction(ir.normalizedBody)) return;
+  const gate = shouldParseFindBody(rawBody, isPwsh);
+  if (!gate.shouldParse) return;
+  const ir = typeof irOrProvider === 'function' ? irOrProvider() : (irOrProvider ?? parseShellProgram(rawBody, isPwsh ? 'pwsh' : 'posix'));
+  if (!gate.hasDollarQuote && !hasPotentialFindAction(ir.normalizedBody)) return;
   const effectiveCwd = ctx.payload.cwd ?? ctx.cwd;
-  for (const seg of collectProgramSegmentsRecursive(rawBody, dialect, undefined, ir, 4)) {
-    if (seg.argv.length < 2) continue;
-    const unwrapped = unwrapShellSegmentTokens(seg.argv, isPwsh);
-    if (unwrapped === null || unwrapped.base !== 'find') continue;
-    const findArgs = unwrapped.args;
-    const findCtx: ExecutionContext = {
-      cmdBasename: 'find',
-      args: findArgs,
-      envOverrides: ctx.envOverrides,
-      payload: {
-        type: 'command',
-        command: 'find',
+  const visitIr = (curIr: ShellProgramIR, irDepth: number): void => {
+    const curPwsh = curIr.dialect === 'pwsh';
+    for (const seg of curIr.segments) {
+      if (seg.argv.length < 2) continue;
+      if (!FIND_CMD_HEAD_FAST_RE.test(seg.rawText) && !seg.argv.some(a => FIND_ARGV_TOKEN_RE.test(a))) continue;
+      if (!FIND_ACT_FLAG_FAST_RE.test(seg.rawText) && !seg.argv.some(a => FIND_EXEC_ONLY_SET.has(a.toLowerCase()))) continue;
+      const unwrapped = unwrapShellSegmentTokens(seg.argv, curPwsh);
+      if (unwrapped === null || unwrapped.base !== 'find') continue;
+      const findArgs = unwrapped.args;
+      const findCtx: ExecutionContext = {
+        cmdBasename: 'find',
         args: findArgs,
+        envOverrides: ctx.envOverrides,
+        payload: {
+          type: 'command',
+          command: 'find',
+          args: findArgs,
+          ...(effectiveCwd !== undefined ? { cwd: effectiveCwd } : {}),
+          ...(ctx.payload.target !== undefined ? { target: ctx.payload.target } : {}),
+        },
         ...(effectiveCwd !== undefined ? { cwd: effectiveCwd } : {}),
-        ...(ctx.payload.target !== undefined ? { target: ctx.payload.target } : {}),
-      },
-      ...(effectiveCwd !== undefined ? { cwd: effectiveCwd } : {}),
-    };
-    guardFindActions(findCtx, depth);
-  }
+      };
+      guardFindActions(findCtx, depth);
+    }
+    if (irDepth >= 4) return;
+    for (const nested of curIr.nestedSources) {
+      if (nested.kind !== 'heredoc' && shouldParseFindBody(nested.code, nested.dialect === 'pwsh').shouldParse) {
+        visitIr(parseShellProgram(nested.code, nested.dialect), irDepth + 1);
+      }
+    }
+  };
+  visitIr(ir, 0);
 }
 
 export function handleFindInterception(ctx: ExecutionContext): void {

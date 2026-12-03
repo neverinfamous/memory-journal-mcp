@@ -3,15 +3,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { hasUnsafeNodeOptions } from './environment.js';
 import { createCodeScanState, healStrippedSqlTemplateLiterals, stepCodeScanState } from './eval-healer.js';
 import { healEvalCodePathHallucinations } from './path-eval-healer.js';
+import { RESOLVER_IMPORT_FLAG, RESOLVER_MODULE_PATH, RESOLVER_MODULE_URL } from './resolver-flag.js';
 import { emitInterceptBanner } from './utils.js';
 
-const RESOLVER_MODULE_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), 'cwd-module-resolver.mjs');
-const RESOLVER_MODULE_URL = pathToFileURL(RESOLVER_MODULE_PATH).href;
-export const RESOLVER_IMPORT_FLAG = `--import=${RESOLVER_MODULE_URL}`;
+export { RESOLVER_IMPORT_FLAG };
 let resolverModuleExists: boolean | undefined;
 function isResolverModuleAvailable(): boolean {
   resolverModuleExists ??= fs.existsSync(RESOLVER_MODULE_PATH);

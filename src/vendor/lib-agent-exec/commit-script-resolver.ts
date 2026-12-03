@@ -101,31 +101,49 @@ function getBoundaryRoots(): { tmpRoot: string; homeRoot: string; realTmp: strin
   return cachedBoundaryRoots;
 }
 
-function isBoundaryStopDir(dir: string, preResolvedRealDir?: string): boolean {
+function isLexicalBoundaryStopDir(dir: string): { resolved: string; hit: boolean } {
   const resolved = path.resolve(dir);
-  const { tmpRoot, homeRoot, realTmp, realHome } = getBoundaryRoots();
-  const realDir = preResolvedRealDir ?? tryRealpathNative(resolved) ?? resolved;
+  const { tmpRoot, homeRoot } = getBoundaryRoots();
   if (process.platform === 'win32') {
     const low = resolved.toLowerCase();
-    const realLow = realDir.toLowerCase();
-    return low === tmpRoot.toLowerCase() || low === homeRoot.toLowerCase() ||
-      realLow === realTmp.toLowerCase() || realLow === realHome.toLowerCase();
+    return { resolved, hit: low === tmpRoot.toLowerCase() || low === homeRoot.toLowerCase() };
   }
-  return resolved === tmpRoot || resolved === homeRoot || realDir === realTmp || realDir === realHome;
+  return { resolved, hit: resolved === tmpRoot || resolved === homeRoot };
+}
+
+function isBoundaryStopDir(dir: string, preResolvedRealDir?: string): boolean {
+  const { resolved, hit } = isLexicalBoundaryStopDir(dir);
+  if (hit) return true;
+  const { realTmp, realHome } = getBoundaryRoots();
+  const realDir = preResolvedRealDir ?? tryRealpathNative(resolved) ?? resolved;
+  if (process.platform === 'win32') {
+    const realLow = realDir.toLowerCase();
+    return realLow === realTmp.toLowerCase() || realLow === realHome.toLowerCase();
+  }
+  return realDir === realTmp || realDir === realHome;
 }
 
 function findAncestorAgentScript(projectDir: string, scriptName: string): string | null {
   if (safeLstat(path.join(projectDir, '.git')) !== undefined) return null;
   let ancestorDir = path.dirname(path.resolve(projectDir));
   for (let depth = 0; depth < 12; depth++) {
-    const realAncestor = tryRealpathNative(ancestorDir);
-    if (isBoundaryStopDir(ancestorDir, realAncestor ?? undefined)) break;
+    if (isLexicalBoundaryStopDir(ancestorDir).hit) break;
+    const ancestorStat = safeLstat(ancestorDir);
+    if (ancestorStat === undefined || (!ancestorStat.isSymbolicLink() && !ancestorStat.isDirectory())) break;
+    let realAncestor: string | null | undefined;
+    if (ancestorStat.isSymbolicLink()) {
+      realAncestor = tryRealpathNative(ancestorDir);
+      if (realAncestor === null || isBoundaryStopDir(ancestorDir, realAncestor)) break;
+    }
     const parent = path.dirname(ancestorDir);
     if (parent === ancestorDir) break;
     const scriptsDir = path.join(ancestorDir, 'scripts');
     const candidate = path.join(scriptsDir, scriptName);
     if (isNonSymlinkDir(scriptsDir) && isRegularNonSymlinkFile(candidate)) {
-      if (realAncestor !== null && isContainedInRealRoot(candidate, realAncestor)) return candidate;
+      realAncestor ??= tryRealpathNative(ancestorDir);
+      if (realAncestor !== null && !isBoundaryStopDir(ancestorDir, realAncestor) && isContainedInRealRoot(candidate, realAncestor)) {
+        return candidate;
+      }
     }
     if (safeLstat(path.join(ancestorDir, '.git')) !== undefined) break;
     ancestorDir = parent;

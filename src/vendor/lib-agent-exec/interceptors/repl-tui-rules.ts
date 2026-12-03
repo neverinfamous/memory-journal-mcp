@@ -46,7 +46,7 @@ const REPL_FAST_NAMES = REPL_COMMANDS
   .map((c) => c.replace(/\./g, '\\.'));
 export const REPL_FAST_REGEX = new RegExp(`(?:--inspect|--debug[_-]port|\\b(?:${REPL_FAST_NAMES.join('|')}|m?pdb|inspect)\\b|(?:(?<![-/])|(?<=\\S/))\\b[qr]\\b)`, 'i');
 
-export const SH_SHORT_I_RE = /^-[a-zA-Z]*i[a-zA-Z]*$/;
+export const SH_SHORT_I_RE = /^-[a-hj-zA-Z]*i[a-zA-Z]*$/;
 
 export const INTERACTIVE_FLAG_REGEX: ShellBodyMatcher = createInteractiveMatcher(REPL_BASE_SET);
 export const NODE_INSPECT_SUBCMD_REGEX: ShellBodyMatcher = createNodeInspectSubcmdMatcher();
@@ -74,6 +74,7 @@ export interface ShellBodyBlockRule {
   readonly ruleId: ShellBodyRuleId;
   readonly re: ShellBodyMatcher | RegExp;
   readonly fastRe?: RegExp;
+  readonly secondFastRe?: RegExp;
   readonly hint: string;
   readonly detail?: string;
   readonly nonWslOnly?: boolean;
@@ -83,12 +84,12 @@ export const SHELL_BODY_BLOCK_RULES: readonly ShellBodyBlockRule[] = [
   { ruleId: 'watch', re: WATCH_REGEX, fastRe: /\bwatch\b/i, hint: "You passed 'watch' inside {label}.", detail: 'Continuous watch commands will hang indefinitely.' },
   { ruleId: 'tail-follow', re: TAIL_F_REGEX, fastRe: /\btail\b/i, hint: "You passed 'tail -f' inside {label}." },
   { ruleId: 'journalctl-follow', re: JOURNALCTL_FOLLOW_REGEX, fastRe: /journalctl/i, hint: "'journalctl -f' runs indefinitely. Blocking execution." },
-  { ruleId: 'docker-logs-follow', re: DOCKER_LOGS_REGEX, fastRe: /\blogs\b/i, hint: "'docker logs -f' runs indefinitely. Blocking execution." },
+  { ruleId: 'docker-logs-follow', re: DOCKER_LOGS_REGEX, fastRe: /\b(?:docker|docker-compose|podman|podman-compose|kubectl)\b/i, secondFastRe: /\blogs\b/i, hint: "'docker logs -f' runs indefinitely. Blocking execution." },
   { ruleId: 'node-watch', re: NODE_WATCH_REGEX, fastRe: /--(?:watch|hot)/i, hint: 'Node watch mode runs indefinitely. Blocking execution.' },
   { ruleId: 'watch-tool', re: WATCH_TOOL_REGEX, fastRe: /\b(?:nodemon|ts-node-dev)\b/i, hint: 'Node watch mode runs indefinitely. Blocking execution.' },
-  { ruleId: 'tsx-watch', re: TSX_WATCH_REGEX, fastRe: /\b(?:tsx|vitest)\b/i, hint: 'Node watch mode runs indefinitely. Blocking execution.' },
+  { ruleId: 'tsx-watch', re: TSX_WATCH_REGEX, fastRe: /(?:watch|--hot)/i, secondFastRe: /\b(?:tsx|vitest)\b/i, hint: 'Node watch mode runs indefinitely. Blocking execution.' },
   { ruleId: 'pm2-interactive', re: PM2_INTERACTIVE_REGEX, fastRe: /\bpm2\b/i, hint: "'pm2' is interactive/runs indefinitely. Blocking execution." },
-  { ruleId: 'bun-repl', re: BUN_REPL_REGEX, fastRe: /\brepl\b/i, hint: "'bun repl' is interactive and will hang indefinitely. Blocking execution." },
+  { ruleId: 'bun-repl', re: BUN_REPL_REGEX, fastRe: /\brepl\b/i, secondFastRe: /\b(?:bun|deno)\b/i, hint: "'bun repl' is interactive and will hang indefinitely. Blocking execution." },
   { ruleId: 'cmd-pause', re: CMD_PAUSE_REGEX, fastRe: /\bpause\b/i, hint: "'pause' in cmd waits for a keypress and will hang indefinitely. Blocking execution." },
   { ruleId: 'pwsh-no-exit', re: PWSH_NO_EXIT_REGEX, fastRe: /-noe(?:x(?:it?)?)?\b/i, hint: 'PowerShell -NoExit or UI cmdlets will hang headlessly. Blocking execution.' },
   { ruleId: 'pwsh-ui', re: PWSH_UI_REGEX, fastRe: /(?:get-credential|show-command|out-gridview|read-host|promptforchoice)/i, hint: 'PowerShell -NoExit or UI cmdlets will hang headlessly. Blocking execution.' },

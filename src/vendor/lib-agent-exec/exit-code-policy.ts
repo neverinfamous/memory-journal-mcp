@@ -112,6 +112,19 @@ function stripUnquotedHashComments(rawScript: string, isWindowsShell = false, sk
 
 const PRIOR_EARLY_EXIT_RE = /\b(?:set\s+(?:-[a-zA-Z]*[eu]|-o\s+(?:errexit|pipefail|nounset))|exit|return|throw)\b|\$ErrorActionPreference\s*=\s*['"]?Stop['"]?/i;
 
+const findNonContinuedStmtEnd = (text: string, start: number, lineEnd: number): number => {
+  let end = lineEnd - 1;
+  while (end >= start) {
+    const c = text.charCodeAt(end);
+    if (c !== 32 && c !== 9 && c !== 13) break;
+    end--;
+  }
+  if (end < start) return -1;
+  const lastCh = text.charCodeAt(end);
+  const isCont = lastCh === 92 || lastCh === 124 || (lastCh === 38 && end > start && text.charCodeAt(end - 1) === 38);
+  return isCont ? -1 : end + 1;
+};
+
 function splitUnquotedStatements(rawScript: string, isWindowsShell = false, skipHashComments = false): string[] {
   const commentFree = stripUnquotedHashComments(rawScript, isWindowsShell, skipHashComments);
   const stmts: string[] = [];
@@ -130,9 +143,10 @@ function splitUnquotedStatements(rawScript: string, isWindowsShell = false, skip
       if (piece.length > 0) stmts.push(piece);
       start = i + 1;
     } else if (ch === '\n') {
-      const piece = commentFree.slice(start, i).trim();
-      if (piece.length > 0 && !LINE_CONT_END_RE.test(piece)) {
-        stmts.push(piece);
+      const stmtEnd = findNonContinuedStmtEnd(commentFree, start, i);
+      if (stmtEnd !== -1) {
+        const piece = commentFree.slice(start, stmtEnd).trim();
+        if (piece.length > 0) stmts.push(piece);
         start = i + 1;
       }
     } else if (ch === '&') {
@@ -161,7 +175,8 @@ function extractFinalShellSegment(rawScript: string, isWindowsShell = false, imp
   const lastStmt = stmts[stmts.length - 1] ?? '';
   if (lastStmt.length === 0) return '';
   const orParts = splitUnquotedOperators(lastStmt, '||', isWindowsShell);
-  const activeBranch = (orParts[orParts.length - 1] ?? '').trim();
+  if (orParts.length > 1) return '';
+  const activeBranch = (orParts[0] ?? '').trim();
   const andParts = splitUnquotedOperators(activeBranch, '&&', isWindowsShell);
   for (let i = 0; i < andParts.length - 1; i++) {
     const prefix = (andParts[i] ?? '').trim();
@@ -172,12 +187,11 @@ function extractFinalShellSegment(rawScript: string, isWindowsShell = false, imp
   return (pipeParts[pipeParts.length - 1] ?? '').trim();
 }
 
-const LINE_CONT_END_RE = /(?:&&|\|\||[|\\])$/;
-const POSIX_SHORT_EU_RE = /^-[a-zA-Z]*[eu]/;
-const POSIX_SHORT_O_CLUSTER_RE = /^-[a-zA-Z]*[oO][a-zA-Z]*$/;
-const POSIX_SIGNED_O_CLUSTER_RE = /^[-+][a-zA-Z]*[oO][a-zA-Z]*$/;
+const POSIX_SHORT_EU_RE = /^-[a-df-tv-zA-Z]*[eu]/;
+const POSIX_SHORT_O_CLUSTER_RE = /^-[a-np-zA-NP-Z]*[oO][a-zA-Z]*$/;
+const POSIX_SIGNED_O_CLUSTER_RE = /^[-+][a-np-zA-NP-Z]*[oO][a-zA-Z]*$/;
 const POSIX_STRICT_OPTION_RE = /^(?:errexit|pipefail|nounset)$/i;
-const POSIX_SHORT_C_CLUSTER_RE = /^-[a-zA-Z]*c[a-zA-Z]*$/;
+const POSIX_SHORT_C_CLUSTER_RE = /^-[a-bd-zA-Z]*c[a-zA-Z]*$/;
 const POSIX_WRAPPER_SHELLS = new Set(['bash', 'bash.exe', 'sh', 'sh.exe', 'zsh', 'zsh.exe']);
 const WIN_PWSH_SHELLS = new Set(['pwsh', 'pwsh.exe', 'powershell', 'powershell.exe', 'ps1']);
 const PWSH_WRAPPER_VALUE_FLAGS = new Set([

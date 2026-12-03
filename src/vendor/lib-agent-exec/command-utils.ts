@@ -7,8 +7,11 @@ import {
   JQ_TWO_ARG_FLAGS,
   RG_VALUE_FLAGS,
   SHORT_VALUE_CHARS_BY_TOOL,
+  tokenizeArgs,
 } from './argv/tool-specs.js';
 import { isExistingWindowsCommandFile, resolveWindowsCommand } from './command-env-utils.js';
+
+export { tokenizeArgs };
 
 export { formatForCmdExe, convertToWslPath, convertToWindowsPath } from './path-convert.js';
 export { healRegexPattern, sanitizeWslRegex } from './regex-healer.js';
@@ -16,12 +19,22 @@ export { healFragmentedQuotes } from './quote-healer.js';
 export { tryHealJsonPayload } from './json-payload-healer.js';
 export { appendWslEnvArgs, buildWslEnvArgs, getUnderlyingPackageScript, resolveWindowsCommand } from './command-env-utils.js';
 
+function stripTrailingDotsAndSpacesLower(cmd: string): string {
+  let end = cmd.length;
+  while (end > 0) {
+    const c = cmd.charCodeAt(end - 1);
+    if (c !== 46 && c !== 32) break;
+    end--;
+  }
+  return end >= 3 && end <= 14 ? cmd.slice(0, end).toLowerCase() : '';
+}
+
 export const isPwsh = (cmd: string): boolean => {
-  const low = cmd.toLowerCase().replace(/[. ]+$/, '');
+  const low = stripTrailingDotsAndSpacesLower(cmd);
   return low === 'pwsh' || low === 'pwsh.exe' || low === 'powershell' || low === 'powershell.exe';
 };
 export const isCmd = (cmd: string): boolean => {
-  const low = cmd.toLowerCase().replace(/[. ]+$/, '');
+  const low = stripTrailingDotsAndSpacesLower(cmd);
   return low === 'cmd' || low === 'cmd.exe';
 };
 
@@ -137,48 +150,6 @@ export function escapeUnixArg(arg: string, allowGlobs = false): string {
     return arg;
   }
   return `'${arg.replace(/'/g, "'\\''")}'`;
-}
-
-export function tokenizeArgs(str: string): string[] {
-  const args: string[] = [];
-  let currentArg = '';
-  let quote: '"' | "'" | null = null;
-  let hasToken = false;
-  for (let i = 0; i < str.length; i++) {
-    const char = str[i];
-    if (char === undefined) continue;
-    if (char === '\\' && quote !== "'") {
-      let runLen = 1;
-      while (str[i + runLen] === '\\') runLen++;
-      const afterRun = str[i + runLen];
-      if (afterRun === '"' || (quote === null && afterRun === "'")) {
-        const pairCount = Math.floor(runLen / 2);
-        if (pairCount > 0) currentArg += '\\'.repeat(pairCount);
-        if (runLen % 2 === 1 && afterRun !== undefined) {
-          currentArg += afterRun;
-          i += runLen;
-        } else {
-          i += runLen - 1;
-        }
-        hasToken = true;
-        continue;
-      }
-      currentArg += '\\'.repeat(runLen);
-      hasToken = true;
-      i += runLen - 1;
-      continue;
-    }
-    if ((char === '"' || char === "'") && quote === null) { quote = char; hasToken = true; continue; }
-    if (char === quote) { quote = null; continue; }
-    if (quote === null && (char === ' ' || char === '\t' || char === '\n' || char === '\r')) {
-      if (hasToken) { args.push(currentArg); currentArg = ''; hasToken = false; }
-      continue;
-    }
-    currentArg += char;
-    hasToken = true;
-  }
-  if (hasToken) args.push(currentArg);
-  return args;
 }
 
 export function applyTemplateOverride(templateOverride: string, baseCmd: string, baseArgs: string[], replaceTemplates: (str: string) => string): { cmd: string; args: string[] } {

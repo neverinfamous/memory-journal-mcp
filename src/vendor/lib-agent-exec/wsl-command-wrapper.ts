@@ -224,7 +224,9 @@ export function normalizeWslCommandArgs(cmd: string, args: string[], alreadyStri
   const baseNoExe = baseCmd.endsWith('.exe') ? baseCmd.slice(0, -4) : baseCmd;
   const patternExprIdx = findPatternExprIndex(wslCmd, args);
   const exempt = collectWslPathExemptIndices(wslCmd, args, patternExprIdx);
-  const searchLiteralExempt = collectSearchLiteralQuoteExemptIndices(wslCmd, args);
+  const searchLiteralExempt = alreadyStrippedQuotes || !args.some((a) => a.startsWith("'") || a.startsWith('"'))
+    ? null
+    : collectSearchLiteralQuoteExemptIndices(wslCmd, args, patternExprIdx);
   const argJsonValues = baseNoExe === 'jq' || baseNoExe === 'yq' ? collectArgJsonValueIndices(wslCmd, args) : null;
   const inlineScriptIdx = findWslShellInlineScriptIndex(baseNoExe, args);
 
@@ -392,6 +394,7 @@ export function wrapFinalWslCommand(
   cwd: string,
   envOverrides: Record<string, string>,
   tempScriptPath: string | null,
+  skipArgPathNormalize = false,
 ): { cmd: string; args: string[] } {
   const trimmedPayloadCwd = payload.cwd === undefined ? undefined : (payload.cwd === cwd && path.isAbsolute(cwd) && cwd[0] !== '/' && cwd[0] !== '~' ? cwd : payload.cwd.trim().replace(WSL_EDGE_QUOTES_RE, '').trim());
   const isPosixInternalCwd = trimmedPayloadCwd !== undefined && (trimmedPayloadCwd.startsWith('/') || trimmedPayloadCwd.startsWith('~'));
@@ -408,13 +411,27 @@ export function wrapFinalWslCommand(
   const wslCmdBaseNoExe = wslCmdBase.endsWith('.exe') ? wslCmdBase.slice(0, -4) : wslCmdBase;
   const inlineScriptIdx = findWslShellInlineScriptIndex(wslCmdBaseNoExe, args);
   let hasConvertibleArg = false;
-  for (let i = inlineScriptIdx + 1; i < args.length; i++) {
-    const a = args[i];
-    if (a !== undefined && (a.includes(':') || a.includes('\\'))) { hasConvertibleArg = true; break; }
+  let outArgs: string[] | null = null;
+  if (!skipArgPathNormalize) {
+    for (let i = inlineScriptIdx + 1; i < args.length; i++) {
+      const arg = args[i];
+      if (arg === undefined || (!arg.includes(':') && !arg.includes('\\'))) continue;
+      hasConvertibleArg = true;
+      break;
+    }
   }
   if (hasConvertibleArg) {
     const exempt = collectWslPathExemptIndices(wslCmdBaseNoExe, args);
-    wslArgs = args.map((arg, idx) => (idx <= inlineScriptIdx || exempt.has(idx) || (!arg.includes(':') && !arg.includes('\\')) ? arg : convertToWslPath(arg)));
+    for (let i = inlineScriptIdx + 1; i < args.length; i++) {
+      const arg = args[i];
+      if (arg === undefined || exempt.has(i) || (!arg.includes(':') && !arg.includes('\\'))) continue;
+      const converted = convertToWslPath(arg);
+      if (converted !== arg) {
+        outArgs ??= [...args];
+        outArgs[i] = converted;
+      }
+    }
+    if (outArgs !== null) wslArgs = outArgs;
   }
   ({ cmd: wslCmd, args: wslArgs } = rewriteWslShellEntrypoint(wslCmd, wslArgs, hasWslCmdSep, wslCmdBase, payload, tempScriptPath));
 

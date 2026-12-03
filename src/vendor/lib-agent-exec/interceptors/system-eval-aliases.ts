@@ -2,7 +2,8 @@
 import { parseShortOptionCluster } from '../argv/argv-scanner.js';
 import { type ExecPayload } from '../schema.js';
 import { convertToWslPath, escapeUnixArg } from '../command-utils.js';
-import { type ShellProgramIR, parseShellProgram } from '../shell-ir/shell-parser.js';
+import { type ShellProgramIR, normalizePosixParamExpansions, parseShellProgram } from '../shell-ir/shell-parser.js';
+import { stripPosixLineContinuations, stripPwshLineContinuations, stripPwshNonDelimBacktickEscapes } from '../shell-ir/shell-subst.js';
 import { parseGrepSearchArgs } from './grep-arg-parser.js';
 import { assertNoUnsafeFdExecFlags, normalizeSearchPackageSpec } from './package-manager-tool-rewrites.js';
 import { assertNoUnsafeRipgrepExecFlags, unwrapShellSegmentTokens } from './ripgrep-interceptor.js';
@@ -245,7 +246,7 @@ function checkSegmentTokensSearchExecFlags(argv: readonly string[], isPwsh = fal
   if (prePm === null) return;
   const isPm = PM_EVAL_WRAPPER_BASES.has(prePm.base);
   if (depth < 3 && isPm) guardPmSegmentCallAndShellMode(prePm.base, prePm.args, isPwsh, depth + 1);
-  const unwrapped = isPm ? unwrapShellSegmentTokens(argv, isPwsh, true) : prePm;
+  const unwrapped = isPm ? unwrapShellSegmentTokens([prePm.base, ...prePm.args], isPwsh, true) : prePm;
   if (unwrapped === null) return;
   const searchTool = normalizeSearchPackageSpec(unwrapped.base);
   if (searchTool === 'fd' || searchTool === 'fdfind') {
@@ -276,6 +277,74 @@ function guardRestToolSegments(toolName: 'fd' | 'rg', rest: string): void {
 }
 
 const SHELL_SEARCH_EXEC_FAST_RE = /\b(?:fd|fdfind|rg|ripgrep)\b/i;
+const PM_EVAL_FAST_RE = /\b(?:npx|pnpx|bunx|npm|pnpm|yarn|bun)\b/i;
+const SEARCH_DEOBF_POSIX_RE = /['"\\]+|\$(?:[@*!1-9]|[A-Za-z_][A-Za-z0-9_]*)?/g;
+const SEARCH_DEOBF_PWSH_RE = /['"`\\]+|\$(?:[@*!1-9]|[A-Za-z_][A-Za-z0-9_]*)?/g;
+
+const isAsciiAlphaCode = (c: number): boolean => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+const isDollarVarContCode = (c: number): boolean => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 95;
+
+function advanceDollarToken(text: string, len: number, startIdx: number): number {
+  let j = startIdx + 1;
+  const next = j < len ? text.charCodeAt(j) : -1;
+  if (next === 64 || next === 42 || next === 33 || (next >= 49 && next <= 57)) return j + 1;
+  if ((next >= 65 && next <= 90) || (next >= 97 && next <= 122) || next === 95) {
+    j++;
+    while (j < len && isDollarVarContCode(text.charCodeAt(j))) j++;
+  }
+  return j;
+}
+
+/** [INTENT]: Return true iff `text` contains quotes/escapes/`$VAR` joining two identifier fragments. */
+export function hasSplitIdentifierToken(text: string, allowBacktick: boolean, allowLeadingHyphen = false): boolean {
+  const len = text.length;
+  for (let i = 1; i < len - 1; i++) {
+    const prev = text.charCodeAt(i - 1);
+    if (!isAsciiAlphaCode(prev) && !(allowLeadingHyphen && prev === 45)) continue;
+    const ch = text.charCodeAt(i);
+    if (ch !== 39 && ch !== 34 && ch !== 92 && ch !== 36 && !(allowBacktick && ch === 96)) continue;
+    let j = i;
+    while (j < len) {
+      const c = text.charCodeAt(j);
+      if (c === 39 || c === 34 || c === 92 || (allowBacktick && c === 96)) { j++; continue; }
+      if (c === 36) { j = advanceDollarToken(text, len, j); continue; }
+      break;
+    }
+    if (j < len && isAsciiAlphaCode(text.charCodeAt(j))) return true;
+    if (j > i) i = j - 1;
+  }
+  return false;
+}
+
+const SPLIT_SUBST_ABUT_RE = /[A-Za-z0-9_](?:\$\{|\$\(|`)|(?:\}|\)|`)[A-Za-z0-9_]/;
+const SPLIT_SUBST_ABUT_HYPHEN_RE = /[A-Za-z0-9_-](?:\$\{|\$\(|`)|(?:\}|\)|`)[A-Za-z0-9_-]/;
+const POSIX_LINE_CONT_RE = /\\\r?\n/;
+const PWSH_LINE_CONT_RE = /`\r?\n/;
+
+export function hasSubstAbutOrLineCont(text: string, isPwsh: boolean, allowLeadingHyphen = false): boolean {
+  if (isPwsh ? PWSH_LINE_CONT_RE.test(text) : POSIX_LINE_CONT_RE.test(text)) return true;
+  if (!text.includes('${') && !text.includes('$(') && !text.includes('`')) return false;
+  return (allowLeadingHyphen ? SPLIT_SUBST_ABUT_HYPHEN_RE : SPLIT_SUBST_ABUT_RE).test(text);
+}
+
+function hasSearchOrPmLiteralOrSplitCandidate(text: string, isPwsh: boolean): boolean {
+  if (SHELL_SEARCH_EXEC_FAST_RE.test(text) || PM_EVAL_FAST_RE.test(text)) return true;
+  if (!isPwsh && (text.includes("$'") || text.includes('$"')) ) return true;
+  if ((text.includes("'") || text.includes('"') || text.includes('\\') || text.includes('$') || (isPwsh && text.includes('`'))) && hasSplitIdentifierToken(text, isPwsh, false)) {
+    const stripped = text.replace(isPwsh ? SEARCH_DEOBF_PWSH_RE : SEARCH_DEOBF_POSIX_RE, '');
+    return SHELL_SEARCH_EXEC_FAST_RE.test(stripped) || PM_EVAL_FAST_RE.test(stripped);
+  }
+  return false;
+}
+
+function shouldParseSearchOrPmBody(text: string, isPwsh: boolean): boolean {
+  if (hasSearchOrPmLiteralOrSplitCandidate(text, isPwsh)) return true;
+  if (!hasSubstAbutOrLineCont(text, isPwsh)) return false;
+  const quickNorm = isPwsh
+    ? stripPwshNonDelimBacktickEscapes(stripPwshLineContinuations(text))
+    : normalizePosixParamExpansions(stripPosixLineContinuations(text));
+  return hasSearchOrPmLiteralOrSplitCandidate(quickNorm, isPwsh);
+}
 
 /** [INTENT]: Scan shell eval segments for fd (-x/-X/--exec) and rg (--pre/--hostname-bin) external command flags. */
 export function guardShellBodySearchExecFlags(
@@ -285,19 +354,27 @@ export function guardShellBodySearchExecFlags(
   depth = 0,
   irOrProvider?: ShellProgramIR | (() => ShellProgramIR),
 ): void {
-  if (depth >= 4 || (!SHELL_SEARCH_EXEC_FAST_RE.test(code) && !code.includes('\\') && !code.includes('$') && !code.includes('`') && !code.includes("'") && !code.includes('"'))) return;
+  if (depth >= 4 || !shouldParseSearchOrPmBody(code, isPwsh)) return;
   const ir = typeof irOrProvider === 'function'
     ? irOrProvider()
     : (irOrProvider ?? parseShellProgram(code, isPwsh ? 'pwsh' : 'posix'));
-  if (!SHELL_SEARCH_EXEC_FAST_RE.test(ir.normalizedBody) && !code.includes("$'") && !code.includes('$"') && !ir.normalizedBody.includes('\\') && !ir.normalizedBody.includes("'") && !ir.normalizedBody.includes('"') && (!isPwsh || !ir.normalizedBody.includes('`'))) return;
-  for (const seg of ir.segments) {
-    checkSegmentTokensSearchExecFlags(seg.argv, isPwsh, depth);
-  }
-  for (const nested of ir.nestedSources) {
-    if (nested.kind !== 'heredoc') {
-      guardShellBodySearchExecFlags(nested.code, undefined, nested.dialect === 'pwsh', depth + 1);
+  const hasDollarQ = !isPwsh && (code.includes("$'") || code.includes('$"'));
+  if (!hasDollarQ && !hasSearchOrPmLiteralOrSplitCandidate(ir.normalizedBody, isPwsh)) return;
+  const visitIr = (curIr: ShellProgramIR, curDepth: number): void => {
+    const curPwsh = curIr.dialect === 'pwsh';
+    for (const seg of curIr.segments) {
+      if (seg.argv.length > 0 && (hasSearchOrPmLiteralOrSplitCandidate(seg.rawText, curPwsh) || seg.argv.some(a => SHELL_SEARCH_EXEC_FAST_RE.test(a) || PM_EVAL_FAST_RE.test(a)))) {
+        checkSegmentTokensSearchExecFlags(seg.argv, curPwsh, curDepth);
+      }
     }
-  }
+    if (curDepth >= 3) return;
+    for (const nested of curIr.nestedSources) {
+      if (nested.kind !== 'heredoc' && shouldParseSearchOrPmBody(nested.code, nested.dialect === 'pwsh')) {
+        visitIr(parseShellProgram(nested.code, nested.dialect), curDepth + 1);
+      }
+    }
+  };
+  visitIr(ir, depth);
 }
 
 const PM_CALL_SKIP_VALUE_FLAGS: ReadonlySet<string> = new Set([

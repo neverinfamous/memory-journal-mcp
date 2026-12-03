@@ -5,32 +5,25 @@ import { DOCKER_GLOBAL_VALUE_FLAGS as BASE_DOCKER_GLOBAL_FLAGS, consumesNextDock
 import { DOCKER_VALUE_FLAGS, absorbsNextDockerShortValue } from './docker-tty-repl-guard.js';
 import { extractKubectlContainerTarget } from './kubectl-interceptor.js';
 import {
-  SHELL_BODY_WRAPPER_VALUE_FLAGS, collectSshPositionals, expandAttachedWrapperTokens, findPwshCommandIndex,
+  SHELL_BODY_WRAPPER_VALUE_FLAGS, collectSshPositionals, countUnclosedParamFallbacks, expandAttachedWrapperTokens, findPwshCommandIndex,
   findUnwrappedBodyCmdIndex, hasPreDashSuCommand, isDoasInteractiveFlag, isSuOrEnvCommandPrefix, isSudoInteractiveFlag,
-  isWrapperConsumingShortCluster, parseEnvSplitShortFlag, parseSuCommandShortFlag, tokenizeShellSegment, unwrapBodyTok, wrapperBase,
+  isWrapperConsumingShortCluster, parseEnvSplitShortFlag, parseSuCommandShortFlag, tokenizeShellSegment, unwrapBodyTokWithDepth, wrapperBase,
 } from './repl-tui-constants.js';
 import { SHELL_BODY_REDIR_RE, classifyTasksetFlag, isWinRelativeExePath, normalizeShellCmdToken, quoteArgvToken, resolveWrapperDoubleDashIndex } from './repl-shell-quote-utils.js';
 import { stripPwshNonDelimBacktickEscapes } from './repl-runtime-parsers.js';
 import { findPosixShellCAndBody, isPwshCommandFlag } from './system-command-context.js';
+import { shouldDeactivateNonSubshellTail } from './repl-tail-deactivation.js';
 import { readCachedScriptFile } from './system-shell-routing.js';
 import type { ExecutionContext } from './types.js';
 
 export const POSIX_SHELL_EXT_RE = /\.(?:exe|cmd|bat)$/;
-export const CMD_ATTACHED_SWITCH_FAST_RE = /\bcmd(?:\.exe)?\s[^\n;|&]*\/[cr][^\s;|&]/i;
 export const DOCKER_CONTAINER_CMDS: ReadonlySet<string> = new Set(['docker', 'docker-compose', 'podman', 'podman-compose', 'kubectl']);
 export const PM_WRAPPER_BASE_SET: ReadonlySet<string> = new Set(['npx', 'pnpx', 'bunx', 'yarn', 'pnpm', 'npm', 'bun']);
 const PM_CALL_CAPABLE_BASES: ReadonlySet<string> = new Set(['npx', 'bunx', 'npm']);
 
 const DOCKER_VALUE_FLAG_SET: ReadonlySet<string> = new Set(DOCKER_VALUE_FLAGS);
-const DOCKER_GLOBAL_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  ...BASE_DOCKER_GLOBAL_FLAGS, '-f', '--file', '-p', '--project-name',
-  '--project-directory', '--env-file', '--profile', '--progress', '--ansi', '--parallel', '--wait-timeout',
-]);
-const PM_WRAPPER_VALUE_FLAGS = new Set([
-  '-C', '--dir', '--cwd', '--prefix', '--filter', '-F', '-p', '--package', '--userconfig', '-w', '--workspace',
-  '--registry', '--cache', '--loglevel', '--globalconfig', '--store-dir', '--reporter', '--mutex',
-  '--network-timeout', '--tag', '--access', '--otp', '--scope', '--auth-type', '--config',
-]);
+const DOCKER_GLOBAL_VALUE_FLAGS: ReadonlySet<string> = new Set([...BASE_DOCKER_GLOBAL_FLAGS, '-f', '--file', '-p', '--project-name', '--project-directory', '--env-file', '--profile', '--progress', '--ansi', '--parallel', '--wait-timeout']);
+const PM_WRAPPER_VALUE_FLAGS = new Set(['-C', '--dir', '--cwd', '--prefix', '--filter', '-F', '-p', '--package', '--userconfig', '-w', '--workspace', '--registry', '--cache', '--loglevel', '--globalconfig', '--store-dir', '--reporter', '--mutex', '--network-timeout', '--tag', '--access', '--otp', '--scope', '--auth-type', '--config']);
 const WSL_WRAPPER_VALUE_FLAGS: ReadonlySet<string> = new Set(['-d', '--distribution', '-u', '--user', '--cd', '--shell-type']);
 const POSIX_SHELL_BASE_SET: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh', 'ash', 'dash']);
 const WIN_SHELL_BASE_SET: ReadonlySet<string> = new Set(['pwsh', 'powershell', 'cmd']);
@@ -194,14 +187,14 @@ function readPmCallArg(tok: string, nextTok: string | undefined): { matched: tru
   return { matched: false };
 }
 
-function extractPmWrapperBody(baseNoExt: string, args: readonly string[], callOnly = false): string | null {
+function extractPmWrapperBody(baseNoExt: string, args: readonly string[], callOnly = false, allowPendingNpm = false): string | null {
   let sawDelegateSub = !(baseNoExt === 'pnpm' || baseNoExt === 'npm' || baseNoExt === 'bun');
   let skippedYarnSub = false;
   let pnpmShellMode = false;
   const callScripts: string[] = [];
   const pendingNpmCalls: string[] = [];
   const finishExtract = (tail?: string | null): string | null => {
-    if (callScripts.includes('__BODY__')) return '__BODY__';
+    if (callScripts.includes('__BODY__') || (allowPendingNpm && pendingNpmCalls.includes('__BODY__'))) return '__BODY__';
     if (callOnly) return null;
     const parts = tail !== undefined && tail !== null && tail.length > 0 ? [...callScripts, tail] : callScripts;
     return parts.length > 0 ? parts.join('; ') : null;
@@ -211,7 +204,7 @@ function extractPmWrapperBody(baseNoExt: string, args: readonly string[], callOn
     if (a === undefined) continue;
     if (a === '--') {
       if (callScripts.length === 0 && pendingNpmCalls.length > 0) callScripts.push(...pendingNpmCalls);
-      const tail = i + 1 < args.length ? (pnpmShellMode ? args.slice(i + 1).join(' ') : joinArgvPreservingQuotes(args.slice(i + 1))) : null;
+      const tail = callOnly || i + 1 >= args.length ? null : (pnpmShellMode ? args.slice(i + 1).join(' ') : joinArgvPreservingQuotes(args.slice(i + 1)));
       return finishExtract(tail);
     }
     const acceptsCallFlag = baseNoExt === 'npx' || baseNoExt === 'bunx' || (baseNoExt === 'npm' && sawDelegateSub);
@@ -235,7 +228,7 @@ function extractPmWrapperBody(baseNoExt: string, args: readonly string[], callOn
     if (a.startsWith('-')) continue;
     const low = a.toLowerCase();
     if (!sawDelegateSub) {
-      if (low === 'test') return `${baseNoExt} ${joinArgvPreservingQuotes(args.slice(i))}`;
+      if (low === 'test') return callOnly ? null : `${baseNoExt} ${joinArgvPreservingQuotes(args.slice(i))}`;
       if (PM_DELEGATE_SUBS.has(low)) {
         if ((low === 'exec' || low === 'x') && pendingNpmCalls.length > 0) {
           callScripts.push(...pendingNpmCalls);
@@ -247,9 +240,7 @@ function extractPmWrapperBody(baseNoExt: string, args: readonly string[], callOn
       return null;
     }
     if (baseNoExt === 'yarn' && !skippedYarnSub && PM_DELEGATE_SUBS.has(low)) { skippedYarnSub = true; continue; }
-    const posTail = low === 'test'
-      ? `${baseNoExt} ${joinArgvPreservingQuotes(args.slice(i))}`
-      : (pnpmShellMode ? args.slice(i).join(' ') : joinArgvPreservingQuotes(args.slice(i)));
+    const posTail = callOnly ? null : (low === 'test' ? `${baseNoExt} ${joinArgvPreservingQuotes(args.slice(i))}` : (pnpmShellMode ? args.slice(i).join(' ') : joinArgvPreservingQuotes(args.slice(i))));
     return finishExtract(posTail);
   }
   return finishExtract();
@@ -259,9 +250,7 @@ export function isDirectPmCallPrefix(base: string, segTokens: readonly string[],
   if (!PM_CALL_CAPABLE_BASES.has(base)) return false;
   const cmdIdx = segCmdIdx >= 0 ? segCmdIdx : findUnwrappedBodyCmdIndex(segTokens);
   if (cmdIdx < 0 || cmdIdx >= segTokens.length) return false;
-  const tail = [...segTokens.slice(cmdIdx + 1), '__BODY__'];
-  return extractPmWrapperBody(base, tail, true) === '__BODY__'
-    || (base === 'npm' && extractPmWrapperBody('npm', [...tail, 'exec'], true) === '__BODY__');
+  return extractPmWrapperBody(base, [...segTokens.slice(cmdIdx + 1), '__BODY__'], true, true) === '__BODY__';
 }
 
 function extractSuCommandArg(args: readonly string[], idx: number): { matched: true; body: string | null } | { matched: false; isHelp: boolean } {
@@ -337,11 +326,20 @@ export function extractWrapperScriptBody(baseNoExt: string, args: readonly strin
   return extractUnixWrapperBody(baseNoExt, args);
 }
 
-export function extractRawScriptBody(ctx: ExecutionContext): string | null {
+export function extractRawScriptBodyWithMeta(ctx: ExecutionContext): { body: string | null; isDockerPwsh: boolean } {
   const { payload, cmdBasename, args } = ctx;
-  if (payload.type === 'eval') return payload.code;
-  if (payload.type === 'script' && !payload.templateOverride) return readCachedScriptFile(payload, ctx.cwd);
-  return extractDirectCommandBody(cmdBasename, args);
+  if (payload.type === 'eval') return { body: payload.code, isDockerPwsh: false };
+  if (payload.type === 'script' && !payload.templateOverride) return { body: readCachedScriptFile(payload, ctx.cwd), isDockerPwsh: false };
+  const baseNoExt = cmdBasename.toLowerCase().replace(POSIX_SHELL_EXT_RE, '');
+  if (DOCKER_CONTAINER_CMDS.has(baseNoExt)) {
+    const inner = extractDockerContainerBody(args, baseNoExt === 'kubectl');
+    return { body: inner?.body ?? null, isDockerPwsh: inner?.isPwsh === true };
+  }
+  return { body: extractDirectCommandBody(cmdBasename, args), isDockerPwsh: false };
+}
+
+export function extractRawScriptBody(ctx: ExecutionContext): string | null {
+  return extractRawScriptBodyWithMeta(ctx).body;
 }
 
 export function extractDirectCommandBody(cmdBasename: string, args: readonly string[]): string | null {
@@ -389,11 +387,15 @@ export function isNestedPosixShellCPrefixTokens(rawTokens: readonly string[], ca
   const pwToks = isPwsh && rawTokens.some(t => t.includes('`')) ? rawTokens.map(stripPwshNonDelimBacktickEscapes) : rawTokens;
   const tokens = !isPwsh && pwToks.some(t => t.includes('\\')) ? pwToks.map(normalizeShellCmdToken) : pwToks;
   const cmdIdx = cachedCmdIdx >= 0 ? cachedCmdIdx : findUnwrappedBodyCmdIndex(tokens);
-  const rawCmd = cmdIdx >= 0 && cmdIdx < tokens.length ? unwrapBodyTok(tokens, cmdIdx, tokens[cmdIdx]) : undefined;
+  let fbDepth = 0;
+  for (let i = 0; i < cmdIdx; i++) fbDepth = Math.max(0, fbDepth + countUnclosedParamFallbacks(tokens[i] ?? ''));
+  const rawCmd = cmdIdx >= 0 && cmdIdx < tokens.length ? unwrapBodyTokWithDepth(tokens[cmdIdx] ?? '', fbDepth) : undefined;
   if (rawCmd === undefined) {
-    const lastTok = tokens[tokens.length - 1];
-    return isSuOrEnvCommandPrefix(tokens, lastTok)
-      || tokens.some((t, idx) => wrapperBase(unwrapBodyTok(tokens, idx, t)) === 'eval' && (idx === tokens.length - 1 || tokens[idx + 1] === '--'));
+    if (isSuOrEnvCommandPrefix(tokens, tokens[tokens.length - 1])) return true;
+    for (let idx = 0, d = 0; idx < tokens.length; d = Math.max(0, d + countUnclosedParamFallbacks(tokens[idx++] ?? ''))) {
+      if (wrapperBase(unwrapBodyTokWithDepth(tokens[idx] ?? '', d)) === 'eval' && (idx === tokens.length - 1 || tokens[idx + 1] === '--')) return true;
+    }
+    return false;
   }
   const noQuotes = rawCmd.replace(/^['"]|['"]$/g, ''), rPos = noQuotes.search(/[<>]/);
   const cleanCmd = rPos > 0 ? noQuotes.slice(0, rPos) : noQuotes;
@@ -402,12 +404,12 @@ export function isNestedPosixShellCPrefixTokens(rawTokens: readonly string[], ca
     const rawNoBs = cleanCmd.replace(/\\(.)/g, '$1').toLowerCase().replace(WIN_WRAPPER_EXT_RE, '');
     if (DOCKER_CONTAINER_CMDS.has(rawNoBs) || PM_WRAPPER_BASE_SET.has(rawNoBs) || KNOWN_NESTED_SHELL_BASES.has(rawNoBs)) base = rawNoBs;
   }
+  if (shouldDeactivateNonSubshellTail(base, tokens, cmdIdx)) return false;
   if (DOCKER_CONTAINER_CMDS.has(base)) return extractDockerContainerBody([...tokens.slice(cmdIdx + 1), '__BODY__'], base === 'kubectl')?.body === '__BODY__';
   if (PM_WRAPPER_BASE_SET.has(base)) {
-    let extracted = extractWrapperScriptBody(base, [...tokens.slice(cmdIdx + 1), '__BODY__']);
-    if (base === 'npm' && extracted === null) extracted = extractWrapperScriptBody('npm', [...tokens.slice(cmdIdx + 1), '__BODY__', 'exec']);
+    const extracted = extractPmWrapperBody(base, [...tokens.slice(cmdIdx + 1), '__BODY__'], false, true);
     if (extracted === '__BODY__') return true;
-    if (depth < 4 && extracted !== null && extracted.includes('__BODY__')) {
+    if (depth < 4 && extracted !== null && extracted.includes('__BODY__') && !extracted.startsWith(`${base} test `)) {
       const innerToks = tokenizeShellSegment(extracted);
       if (innerToks[innerToks.length - 1] === '__BODY__') return isNestedPosixShellCPrefixTokens(innerToks.slice(0, -1), -1, depth + 1, isPwsh);
     }

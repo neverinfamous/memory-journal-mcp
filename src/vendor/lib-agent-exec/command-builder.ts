@@ -115,9 +115,14 @@ function splitEmbeddedCommandTokens(payload: ExecPayload, cwd: string): void {
     const resolvedFromCwd = path.resolve(cwd, c);
     if (resolvedFromCwd !== path.resolve(c) && fs.existsSync(resolvedFromCwd)) return;
   }
-  if (process.platform === 'win32' && payload.target !== 'wsl2' && !hasUnsafeWin32PathSyntax(c) && !/[. ]$/.test(path.basename(c))) {
-    const winResolved = resolveWindowsCommand(c, cwd);
-    if (winResolved !== c && fs.existsSync(winResolved)) return;
+  if (
+    process.platform === 'win32'
+    && payload.target !== 'wsl2'
+    && !hasUnsafeWin32PathSyntax(c)
+    && !/[. ]$/.test(path.basename(c))
+    && (c.includes('/') || c.includes('\\') || /\.(?:exe|cmd|bat|ps1|com)$/i.test(c))
+  ) {
+    if (resolveWindowsCommand(c, cwd) !== c) return;
   }
   const tokens = tokenizeCommandLine(c);
   if (tokens.length > 1 && tokens[0] !== undefined) {
@@ -245,7 +250,7 @@ function resolvePostBuildCwd(payload: ExecPayload, cwd: string, exitWithError: (
 function applyPlatformAndBatchWraps(
   cmdIn: string, argsIn: string[], payload: ExecPayload, cwd: string, envOverrides: Record<string, string>,
   tempScriptPath: string | null, callerBypassedInterceptors: boolean, preCmdBase?: string,
-  alreadyStrippedQuotes = false,
+  alreadyStrippedQuotes = false, preNormalizedWsl = false,
 ): { cmd: string; args: string[] } {
   let cmd = cmdIn, args = argsIn;
   let wrappedByBuiltin = false;
@@ -263,7 +268,7 @@ function applyPlatformAndBatchWraps(
   }
   if (payload.target !== 'wsl2' && isCmd(cmdBase) && findCmdExeCommandSwitchIndex(args) !== -1) args = formatForCmdExe(args);
   if (payload.target !== 'wsl2') ({ cmd, args } = wrapWindowsBatchOrPs1(cmd, args, cwd, envOverrides, payload.env));
-  if (payload.target === 'wsl2') ({ cmd, args } = wrapFinalWslCommand(cmd, args, payload, cwd, envOverrides, tempScriptPath));
+  if (payload.target === 'wsl2') ({ cmd, args } = wrapFinalWslCommand(cmd, args, payload, cwd, envOverrides, tempScriptPath, preNormalizedWsl && !wrappedByBuiltin));
   else if (path.basename(cmd).toLowerCase().replace(/\.exe$/, '') === 'wsl') args = injectUuidIntoDirectWslArgs(args);
   return { cmd, args };
 }
@@ -334,7 +339,8 @@ function finalizeBuiltCommand(params: FinalizedCommandParams): {
   if (reconciled.cmd !== cmd) finalCmdBaseLower = undefined;
   let platformWrapped: { cmd: string; args: string[] };
   try {
-    platformWrapped = applyPlatformAndBatchWraps(reconciled.cmd, reconciled.args, payload, cwd, envOverrides, tempScriptPath, callerBypassedInterceptors, finalCmdBaseLower, alreadyStrippedQuotes);
+    const preNormalizedWsl = wasWsl && callerBypassedInterceptors && payload.type === 'command' && !payload.templateOverride;
+    platformWrapped = applyPlatformAndBatchWraps(reconciled.cmd, reconciled.args, payload, cwd, envOverrides, tempScriptPath, callerBypassedInterceptors, finalCmdBaseLower, alreadyStrippedQuotes, preNormalizedWsl);
   } catch (err: unknown) {
     if (err instanceof WslEnvSanitizerError) exitWithError(err.message);
     throw err;

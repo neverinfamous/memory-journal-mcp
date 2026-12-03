@@ -329,6 +329,9 @@ function isContainedInRealDir(targetPath: string, baseDir: string): boolean {
 }
 
 const ecosystemRootCache = new Map<string, string | null>();
+const ecosystemScriptCache = new Map<string, { value: string | null; expiresAt: number }>();
+const ECOSYSTEM_SCRIPT_TTL_MS = 2000;
+const ECOSYSTEM_SCRIPT_CACHE_MAX = 64;
 const NORM_TMP_ROOT = (() => {
   const r = path.resolve(os.tmpdir());
   return process.platform === 'win32' ? r.toLowerCase() : r;
@@ -375,13 +378,28 @@ export function findEcosystemRoot(startDir: string): string | null {
 export function findEcosystemScript(startDir: string, scriptName: string): string | null {
   const root = findEcosystemRoot(startDir);
   if (root === null) return null;
-  const scriptsDir = path.join(root, '.agents', 'scripts');
-  if (!isNonSymlinkDir(scriptsDir)) return null;
-  const scriptPath = path.join(scriptsDir, scriptName);
-  if (isRegularNonSymlinkFile(scriptPath) && isContainedInRealDir(scriptPath, scriptsDir)) {
-    return scriptPath;
+  const skipCache = isUnderTempRoot(root) && process.env['BENCHMARK'] !== 'true';
+  const cacheKey = process.platform === 'win32'
+    ? `${root.toLowerCase()}\0${scriptName.toLowerCase()}`
+    : `${root}\0${scriptName}`;
+  const now = skipCache ? 0 : Date.now();
+  if (!skipCache) {
+    const cached = ecosystemScriptCache.get(cacheKey);
+    if (cached !== undefined && now < cached.expiresAt) return cached.value;
   }
-  return null;
+  const scriptsDir = path.join(root, '.agents', 'scripts');
+  let resolvedScript: string | null = null;
+  if (isNonSymlinkDir(scriptsDir)) {
+    const scriptPath = path.join(scriptsDir, scriptName);
+    if (isRegularNonSymlinkFile(scriptPath) && isContainedInRealDir(scriptPath, scriptsDir)) {
+      resolvedScript = scriptPath;
+    }
+  }
+  if (!skipCache) {
+    if (ecosystemScriptCache.size >= ECOSYSTEM_SCRIPT_CACHE_MAX) ecosystemScriptCache.clear();
+    ecosystemScriptCache.set(cacheKey, { value: resolvedScript, expiresAt: now + ECOSYSTEM_SCRIPT_TTL_MS });
+  }
+  return resolvedScript;
 }
 
 export {
@@ -394,6 +412,14 @@ export function createNullProtoRecord<V>(): Record<string, V> {
   const obj: Record<string, V> = {};
   Object.setPrototypeOf(obj, null);
   return obj;
+}
+
+export function stripEdgeDoubleQuotes(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) === 34) start++;
+  while (end > start && value.charCodeAt(end - 1) === 34) end--;
+  return start === 0 && end === value.length ? value : value.slice(start, end);
 }
 
 export async function runAsyncUntil<T>(

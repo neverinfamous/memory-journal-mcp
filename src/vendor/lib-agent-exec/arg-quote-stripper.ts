@@ -53,7 +53,11 @@ function findPwshInlineScriptStartIndex(cmd: string, args: readonly string[]): n
   return -1;
 }
 
-export function collectSearchLiteralQuoteExemptIndices(cmd: string, args: readonly string[]): Set<number> | null {
+export function collectSearchLiteralQuoteExemptIndices(
+  cmd: string,
+  args: readonly string[],
+  precomputedPatternIdx?: number,
+): Set<number> | null {
   const base = path.basename(cmd).toLowerCase().replace(/\.exe$/, '');
   if (!SEARCH_BASENAMES.has(base)) return null;
   const hasFixed = scanSearchMatcherFlags(cmd, args).fixedStrings;
@@ -72,7 +76,7 @@ export function collectSearchLiteralQuoteExemptIndices(cmd: string, args: readon
     }
     if (shortInfo.takesSeparateValue) i++;
   }
-  const patIdx = findPatternExprIndex(cmd, args);
+  const patIdx = precomputedPatternIdx !== undefined ? precomputedPatternIdx : findPatternExprIndex(cmd, args);
   if (patIdx !== -1 && (hasFixed || !/\s/.test((args[patIdx] ?? '').slice(1, -1)))) (exempt ??= new Set()).add(patIdx);
   return exempt;
 }

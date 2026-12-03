@@ -7,7 +7,6 @@
  */
 import { tokenizeEnvSplitString } from '../wsl-env-sanitizer.js';
 import {
-  ENV_ASSIGN_RE,
   classifyTasksetFlag,
   isDoasInteractiveFlag,
   isSudoInteractiveFlag,
@@ -19,6 +18,7 @@ import {
 } from '../interceptors/repl-shell-quote-utils.js';
 import { parseShortOptionCluster } from './argv-scanner.js';
 import {
+  ENV_ASSIGN_RE,
   PM_COMMON_VALUE_FLAGS,
   PM_DELEGATE_SUBCOMMANDS,
   PM_RUNNER_DIR_FLAGS,
@@ -28,7 +28,6 @@ import {
   normalizeToolBasename,
 } from './tool-specs.js';
 
-const TRAILING_CMD_DELIMS_RE = /['")]+$/;
 const CMD_WIN_EXT_RE = /\.(?:exe|cmd|bat)$/i;
 
 const SYSTEM_WRAPPER_CHAIN_SET: ReadonlySet<string> = new Set([
@@ -55,7 +54,13 @@ export interface PmDelegationResult {
 function extractCleanPmTargetBase(tok: string): string {
   const slash = Math.max(tok.lastIndexOf('/'), tok.lastIndexOf('\\'));
   const tail = slash >= 0 ? tok.slice(slash + 1) : tok;
-  return tail.replace(TRAILING_CMD_DELIMS_RE, '').replace(CMD_WIN_EXT_RE, '').toLowerCase();
+  let end = tail.length;
+  while (end > 0) {
+    const ch = tail[end - 1];
+    if (ch !== "'" && ch !== '"' && ch !== ')') break;
+    end--;
+  }
+  return (end < tail.length ? tail.slice(0, end) : tail).replace(CMD_WIN_EXT_RE, '').toLowerCase();
 }
 
 function readPmCallFlag(
@@ -71,7 +76,7 @@ function readPmCallFlag(
     callStr = t.slice(7);
   } else if (t.startsWith('-c=')) {
     callStr = t.slice(3);
-  } else if (!t.startsWith('--')) {
+  } else if (t.startsWith('-') && !t.startsWith('--') && t.includes('c')) {
     const cluster = parseShortOptionCluster(t, PM_SHORT_C_VAL_SET, PM_SHORT_C_BOOL_CHARS);
     if (cluster === null || cluster.terminalChar !== 'c') return { matched: false };
     consumesNext = cluster.attachedValue === undefined;
@@ -102,6 +107,41 @@ function extractDirFlagOverride(arg: string, nextArg: string | undefined): { dir
   return null;
 }
 
+type ParsedPmCall = { rawTarget: string; base: string; args: string[] };
+
+function resolvePmDoubleDash(
+  restArgs: readonly string[],
+  i: number,
+  sawSub: boolean,
+  implicitYarn: boolean,
+  pendingCall: ParsedPmCall | null | undefined,
+  cwdOverride: string | undefined,
+  shellMode: boolean,
+): PmDelegationResult | null {
+  if ((!sawSub && !implicitYarn) || i + 1 >= restArgs.length) return null;
+  if (pendingCall !== undefined) {
+    return pendingCall === null ? null : { ...pendingCall, targetIndex: i + 1, cwdOverride, shellMode };
+  }
+  const rawTarget = restArgs[i + 1] ?? '';
+  return { rawTarget, base: extractCleanPmTargetBase(rawTarget), args: restArgs.slice(i + 2), targetIndex: i + 1, cwdOverride, shellMode };
+}
+
+function tryConsumePmCallFlag(
+  t: string,
+  nextArg: string | undefined,
+  i: number,
+  sawSub: boolean,
+  cwdOverride: string | undefined,
+  shellMode: boolean,
+): { matched: false } | { matched: true; immediate: true; result: PmDelegationResult | null } | { matched: true; immediate: false; pendingCall: ParsedPmCall | null; consumesNext: boolean } {
+  const callTarget = readPmCallFlag(t, nextArg);
+  if (!callTarget.matched) return { matched: false };
+  if (sawSub) {
+    return { matched: true, immediate: true, result: callTarget.parsed === null ? null : { ...callTarget.parsed, targetIndex: i, cwdOverride, shellMode } };
+  }
+  return { matched: true, immediate: false, pendingCall: callTarget.parsed, consumesNext: callTarget.consumesNext };
+}
+
 /**
  * [INTENT]: Inspect package-manager delegation (`npx`, `pnpx`, `bunx`, `pnpm exec/dlx/run`, `npm exec/run`,
  * `yarn`, `bun x/run`) with unified flag skipping, `--cwd`/`-C` extraction, `-c`/`--call` tokenization, and `--shell-mode`.
@@ -117,7 +157,7 @@ export function inspectPmWrapperTokens(
   let sawSub = firstBase === 'npx' || firstBase === 'pnpx' || firstBase === 'bunx';
   const implicitYarn = firstBase === 'yarn' && allowRunSub;
   const supportsCall = firstBase === 'npx' || firstBase === 'bunx' || firstBase === 'npm';
-  let pendingCall: { rawTarget: string; base: string; args: string[] } | null | undefined;
+  let pendingCall: ParsedPmCall | null | undefined;
   let cwdOverride: string | undefined;
   let shellMode = false;
 
@@ -125,21 +165,18 @@ export function inspectPmWrapperTokens(
     const t = restArgs[i];
     if (t === undefined) return null;
     if (t === '--') {
-      if ((!sawSub && !implicitYarn) || i + 1 >= restArgs.length) return null;
-      if (pendingCall !== undefined) {
-        return pendingCall === null ? null : { ...pendingCall, targetIndex: i + 1, cwdOverride, shellMode };
-      }
-      const rawTarget = restArgs[i + 1] ?? '';
-      return { rawTarget, base: extractCleanPmTargetBase(rawTarget), args: restArgs.slice(i + 2), targetIndex: i + 1, cwdOverride, shellMode };
+      return resolvePmDoubleDash(restArgs, i, sawSub, implicitYarn, pendingCall, cwdOverride, shellMode);
     }
 
-    const low = t.toLowerCase();
-    if (!sawSub && PM_DELEGATE_SUBCOMMANDS.has(low) && (allowRunSub || low !== 'run')) {
-      if ((low === 'exec' || low === 'x') && pendingCall !== undefined) {
-        return pendingCall === null ? null : { ...pendingCall, targetIndex: i, cwdOverride, shellMode };
+    if (!sawSub && !t.startsWith('-')) {
+      const low = t.toLowerCase();
+      if (PM_DELEGATE_SUBCOMMANDS.has(low) && (allowRunSub || low !== 'run')) {
+        if ((low === 'exec' || low === 'x') && pendingCall !== undefined) {
+          return pendingCall === null ? null : { ...pendingCall, targetIndex: i, cwdOverride, shellMode };
+        }
+        sawSub = true;
+        continue;
       }
-      sawSub = true;
-      continue;
     }
 
     if ((firstBase === 'pnpm' || firstBase === 'pnpx') && (t === '--shell-mode' || t === '--shell-mode=true' || (sawSub && (t === '-c' || t === '-s')))) {
@@ -147,34 +184,34 @@ export function inspectPmWrapperTokens(
       continue;
     }
 
-    if (supportsCall && (sawSub || firstBase === 'npm')) {
-      const callTarget = readPmCallFlag(t, restArgs[i + 1]);
-      if (callTarget.matched) {
-        if (sawSub) {
-          return callTarget.parsed === null ? null : { ...callTarget.parsed, targetIndex: i, cwdOverride, shellMode };
-        }
-        pendingCall = callTarget.parsed;
-        if (callTarget.consumesNext) i++;
+    if (supportsCall && (sawSub || firstBase === 'npm') && t.startsWith('-')) {
+      const callStep = tryConsumePmCallFlag(t, restArgs[i + 1], i, sawSub, cwdOverride, shellMode);
+      if (callStep.matched) {
+        if (callStep.immediate) return callStep.result;
+        pendingCall = callStep.pendingCall;
+        if (callStep.consumesNext) i++;
         continue;
       }
     }
 
-    const dirInfo = extractDirFlagOverride(t, restArgs[i + 1]);
-    if (dirInfo !== null) {
-      cwdOverride = dirInfo.dir;
-      if (dirInfo.consumesNext) i++;
-      continue;
-    }
+    if (t.startsWith('-')) {
+      const dirInfo = extractDirFlagOverride(t, restArgs[i + 1]);
+      if (dirInfo !== null) {
+        cwdOverride = dirInfo.dir;
+        if (dirInfo.consumesNext) i++;
+        continue;
+      }
 
-    const eqIdx = t.indexOf('=');
-    const flagKey = eqIdx === -1 ? t : t.slice(0, eqIdx);
-    const pkgCluster = sawSub && !t.startsWith('--') ? parseShortOptionCluster(t, PM_SHORT_P_VAL_SET, PM_SHORT_P_BOOL_CHARS) : null;
-    const isBundledPkgShort = pkgCluster !== null && pkgCluster.terminalChar === 'p' && pkgCluster.attachedValue === undefined;
-    if (PM_COMMON_VALUE_FLAGS.has(flagKey) || (firstBase === 'bun' && flagKey === '-c') || isBundledPkgShort) {
-      if (eqIdx === -1) i++;
+      const eqIdx = t.indexOf('=');
+      const flagKey = eqIdx === -1 ? t : t.slice(0, eqIdx);
+      const pkgCluster = sawSub && !t.startsWith('--') && t.includes('p') ? parseShortOptionCluster(t, PM_SHORT_P_VAL_SET, PM_SHORT_P_BOOL_CHARS) : null;
+      const isBundledPkgShort = pkgCluster !== null && pkgCluster.terminalChar === 'p' && pkgCluster.attachedValue === undefined;
+      if (PM_COMMON_VALUE_FLAGS.has(flagKey) || (firstBase === 'bun' && flagKey === '-c') || isBundledPkgShort) {
+        if (eqIdx === -1) i++;
+        continue;
+      }
       continue;
     }
-    if (t.startsWith('-')) continue;
     if (!sawSub && !implicitYarn) return null;
     return { rawTarget: t, base: extractCleanPmTargetBase(t), args: restArgs.slice(i + 1), targetIndex: i, cwdOverride, shellMode };
   }
@@ -198,9 +235,16 @@ function unwrapEnvSplitOption(curArgs: readonly string[], idx: number): { cmdBas
 
 export interface UnwrappedWrapperChain {
   readonly cmdBasename: string;
-  readonly args: string[];
+  readonly args: readonly string[];
   readonly viaWsl: boolean;
   readonly wasUnwrapped: boolean;
+}
+
+export function isWrapperOrPmCommand(cmdBasename: string, includePm = true): boolean {
+  const slash = Math.max(cmdBasename.lastIndexOf('/'), cmdBasename.lastIndexOf('\\'));
+  const curBase = (slash >= 0 ? cmdBasename.slice(slash + 1) : cmdBasename).toLowerCase();
+  if (SYSTEM_WRAPPER_CHAIN_SET.has(curBase)) return true;
+  return includePm && PM_WRAPPER_BASES.has(normalizeToolBasename(curBase));
 }
 
 /**
@@ -212,20 +256,22 @@ export function unwrapCommandWrapperChain(
   args: readonly string[],
   includePm: PmIncludeMode = true,
 ): UnwrappedWrapperChain {
-  const slashNorm = cmdBasename.includes('/') || cmdBasename.includes('\\') ? cmdBasename.replace(/^.*[/\\]/, '') : cmdBasename;
-  let curBase = slashNorm.toLowerCase();
+  const slash = Math.max(cmdBasename.lastIndexOf('/'), cmdBasename.lastIndexOf('\\'));
+  let curBase = (slash >= 0 ? cmdBasename.slice(slash + 1) : cmdBasename).toLowerCase();
   let curArgs: readonly string[] = args;
-  let cloned = false;
+  let clonedArgs: string[] | null = null;
   let viaWsl = false;
 
   for (let depth = 0; depth < 16; depth++) {
     if (!SYSTEM_WRAPPER_CHAIN_SET.has(curBase)) {
       if (includePm === false) break;
-      const pm = inspectPmWrapperTokens(curBase, curArgs, includePm !== 'exec-only');
+      const pm = PM_WRAPPER_BASES.has(normalizeToolBasename(curBase))
+        ? inspectPmWrapperTokens(curBase, curArgs, includePm !== 'exec-only')
+        : null;
       if (pm === null) break;
       curBase = pm.base;
       curArgs = pm.args;
-      cloned = true;
+      clonedArgs = pm.args;
       continue;
     }
 
@@ -251,7 +297,7 @@ export function unwrapCommandWrapperChain(
       if (noExt === 'wsl' && (flagKey === '-e' || flagKey === '--exec')) { nextIdx = i + 1; break; }
       if (noExt === 'env') {
         const envSplit = unwrapEnvSplitOption(curArgs, i);
-        if (envSplit !== null) { curBase = envSplit.cmdBasename; curArgs = envSplit.args; cloned = true; nextIdx = -2; break; }
+        if (envSplit !== null) { curBase = envSplit.cmdBasename; curArgs = envSplit.args; clonedArgs = envSplit.args; nextIdx = -2; break; }
       }
       const tsFlag = noExt === 'taskset' ? classifyTasksetFlag(a) : 'none';
       if (tsFlag === 'pid' || (noExt === 'chrt' && (a === '-p' || a === '--pid'))) sawPidFlag = true;
@@ -267,10 +313,11 @@ export function unwrapCommandWrapperChain(
     if (nextIdx === -2) continue;
     if (nextIdx === -1 || curArgs[nextIdx] === undefined) break;
     const innerCmd = curArgs[nextIdx] ?? '';
-    curBase = (innerCmd.includes('/') || innerCmd.includes('\\') ? innerCmd.replace(/^.*[/\\]/, '') : innerCmd).toLowerCase();
-    curArgs = curArgs.slice(nextIdx + 1);
-    cloned = true;
+    const innerSlash = Math.max(innerCmd.lastIndexOf('/'), innerCmd.lastIndexOf('\\'));
+    curBase = (innerSlash >= 0 ? innerCmd.slice(innerSlash + 1) : innerCmd).toLowerCase();
+    clonedArgs = curArgs.slice(nextIdx + 1);
+    curArgs = clonedArgs;
   }
 
-  return { cmdBasename: curBase, args: cloned ? [...curArgs] : [...args], viaWsl, wasUnwrapped: cloned };
+  return { cmdBasename: curBase, args: clonedArgs ?? args, viaWsl, wasUnwrapped: clonedArgs !== null };
 }

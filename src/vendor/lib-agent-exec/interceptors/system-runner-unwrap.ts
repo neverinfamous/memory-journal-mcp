@@ -109,7 +109,7 @@ export function unwrapPackageRunnerShell(ctx: ExecutionContext): boolean | undef
     rebindPackageRunnerToShell(ctx, possibleShell, runIdx, targetDir);
     return undefined;
   }
-  if (nestedAgentExec(ctx.args, 0, ctx.cmdBasename)) {
+  if (ctx.args.some(a => a.toLowerCase().includes('agent-exec')) && nestedAgentExec(ctx.args, 0, ctx.cmdBasename)) {
     extendNestedAgentExec(ctx);
     return true;
   }

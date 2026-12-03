@@ -1,7 +1,9 @@
 // @ts-nocheck
 import path from 'node:path';
 import { hasUnsafeWin32PathSyntax } from './path-safety.js';
-import { recordAgentIssue } from './utils.js';
+import { RESOLVER_IMPORT_FLAG } from './resolver-flag.js';
+import type { ExecPayload } from './schema.js';
+import { recordAgentIssue, stripEdgeDoubleQuotes } from './utils.js';
 
 
 export const DEFAULT_ENV_VARS: Record<string, string> = {
@@ -295,7 +297,7 @@ export function buildEnvironmentWithIndex(
         setEnv(actualKey, `${env[actualKey]} ${valStr}`, upper);
       } else if (isPath) {
         const sanitizedPath = isWin
-          ? valStr.split(path.delimiter).filter(s => { const clean = s.trim().replace(/^"+|"+$/g, ''); return clean.length > 0 && !hasUnsafeWin32PathSyntax(clean); }).join(path.delimiter)
+          ? valStr.split(path.delimiter).filter(s => { const clean = stripEdgeDoubleQuotes(s.trim()); return clean.length > 0 && !hasUnsafeWin32PathSyntax(clean); }).join(path.delimiter)
           : valStr;
         if (sanitizedPath.length === 0) continue;
         if (env[actualKey]) setEnv(actualKey, `${sanitizedPath}${path.delimiter}${env[actualKey]}`, upper);
@@ -311,4 +313,52 @@ export function buildEnvironmentWithIndex(
 
 export function buildEnvironment(payloadEnv?: Record<string, string | number | boolean | undefined>): Record<string, string | undefined> {
   return buildEnvironmentWithIndex(payloadEnv).env;
+}
+
+export function mergeFinalEnvironment(
+  payloadEnv: ExecPayload['env'],
+  envOverrides: Record<string, string> | undefined,
+): Record<string, string | undefined> {
+  const { env: finalEnv, upperKeysMap: upperKeyMap } = buildEnvironmentWithIndex(payloadEnv);
+  if (!envOverrides) return finalEnv;
+
+  const isWin = process.platform === 'win32';
+  const explicitKeys = new Set<string>();
+  if (payloadEnv !== undefined) {
+    for (const k in payloadEnv) {
+      if (!Object.hasOwn(payloadEnv, k)) continue;
+      if (payloadEnv[k] !== undefined) explicitKeys.add(isWin ? k.toUpperCase() : k);
+    }
+  }
+
+  for (const k in envOverrides) {
+    if (!Object.hasOwn(envOverrides, k)) continue;
+    const v = envOverrides[k];
+    if (v === undefined) continue;
+    if (Object.hasOwn(DEFAULT_ENV_VARS, k) && DEFAULT_ENV_VARS[k] === v) {
+      continue;
+    }
+    const upper = k.toUpperCase();
+    if (upper === 'NODE_OPTIONS' && hasUnsafeNodeOptions(v, RESOLVER_IMPORT_FLAG)) {
+      continue;
+    }
+    const normalized = isWin ? upper : k;
+    const isExplicitPayload = explicitKeys.has(normalized) && !IMMUTABLE_ENV_OVERRIDES.has(upper);
+    if (isExplicitPayload && upper !== 'NODE_OPTIONS' && upper !== 'NODE_PATH' && !upper.startsWith('AGENT_EXEC_')) {
+      continue;
+    }
+    let targetKey = k;
+    if (upperKeyMap !== undefined) {
+      const existingKey = upperKeyMap.get(normalized);
+      if (existingKey !== undefined) {
+        targetKey = existingKey;
+      } else {
+        upperKeyMap.set(normalized, k);
+      }
+    }
+    if (finalEnv[targetKey] !== v) {
+      finalEnv[targetKey] = v;
+    }
+  }
+  return finalEnv;
 }

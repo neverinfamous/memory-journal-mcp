@@ -271,9 +271,26 @@ function tryClearStalePruneFlag(pruneFlag: string, isPidAliveFn: (pid: number) =
   }
 }
 
+function isReclaimOwnerStale(reclaimDir: string, mtimeMs: number, isPidAliveFn: (pid: number) => boolean): boolean {
+  if (Date.now() - mtimeMs > 5000) return true;
+  const raw = readSmallNoFollowFile(`${reclaimDir}.owner`, 64)?.trim() ?? '';
+  if (!/^[1-9]\d*$/.test(raw)) return false;
+  return !isPidAliveFn(Number(raw));
+}
+
+function unlinkReclaimOwner(reclaimDir: string, isJson?: boolean): void {
+  try {
+    fs.unlinkSync(`${reclaimDir}.owner`);
+  } catch (err: unknown) {
+    if (!isIgnorableLockFsError(err) && isJson !== true) {
+      console.error(`⚠️ Reclaim owner cleanup error: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+}
+
 function pruneStaleReclaimDir(reclaimDir: string, isPidAliveFn: (pid: number) => boolean): void {
   const rStat = fs.lstatSync(reclaimDir, { throwIfNoEntry: false });
-  if (rStat === undefined || Date.now() - rStat.mtimeMs <= 5000) return;
+  if (rStat === undefined || !isReclaimOwnerStale(reclaimDir, rStat.mtimeMs, isPidAliveFn)) return;
   const pruneFlag = `${reclaimDir}.prune`;
   try {
     fs.writeFileSync(pruneFlag, String(process.pid), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
@@ -285,7 +302,10 @@ function pruneStaleReclaimDir(reclaimDir: string, isPidAliveFn: (pid: number) =>
   }
   try {
     const curStat = fs.lstatSync(reclaimDir, { throwIfNoEntry: false });
-    if (curStat !== undefined && Date.now() - curStat.mtimeMs > 5000) fs.rmdirSync(reclaimDir);
+    if (curStat !== undefined && isReclaimOwnerStale(reclaimDir, curStat.mtimeMs, isPidAliveFn)) {
+      unlinkReclaimOwner(reclaimDir);
+      fs.rmdirSync(reclaimDir);
+    }
   } catch (err: unknown) {
     if (!isIgnorableLockFsError(err)) console.error(`⚠️ Reclaim mutex prune error: ${err instanceof Error ? err.message : String(err)}`);
   } finally {
@@ -296,6 +316,8 @@ function pruneStaleReclaimDir(reclaimDir: string, isPidAliveFn: (pid: number) =>
 function tryAcquireReclaimMutex(reclaimDir: string, isPidAliveFn: (pid: number) => boolean): boolean {
   try {
     fs.mkdirSync(reclaimDir, { mode: 0o700 });
+    try { fs.writeFileSync(`${reclaimDir}.owner`, String(process.pid), { encoding: 'utf8', mode: 0o600 }); }
+    catch (ownerErr: unknown) { if (!isIgnorableLockFsError(ownerErr)) console.error(`⚠️ Reclaim owner write error: ${ownerErr instanceof Error ? ownerErr.message : String(ownerErr)}`); }
     return true;
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
@@ -328,6 +350,7 @@ function tryReclaimStaleLock(lockPath: string, staleTtlMs: number, isPidAliveFn:
     }
     return false;
   } finally {
+    unlinkReclaimOwner(reclaimDir);
     try {
       fs.rmdirSync(reclaimDir);
     } catch (err: unknown) {
@@ -378,6 +401,7 @@ function createOwnershipRelease(lockPath: string, token: string, isPidAliveFn: (
         console.error(`⚠️ Lock ownership release error: ${err instanceof Error ? err.message : String(err)}`);
       }
     } finally {
+      unlinkReclaimOwner(reclaimDir, isJson);
       try { fs.rmdirSync(reclaimDir); }
       catch (err: unknown) {
         if (!isIgnorableLockFsError(err) && isJson !== true) {

@@ -30,7 +30,7 @@ import {
   isWrapperConsumingShortCluster,
   normalizeShellCmdToken,
 } from './repl-shell-quote-utils.js';
-import { unwrapShellWrapperChain } from './repl-tui-constants.js';
+import { isWrapperOrPmCommand, unwrapShellWrapperChain } from './repl-tui-constants.js';
 import { statPathKindOnDisk } from './search-path-utils.js';
 import { type ExecutionContext } from './types.js';
 
@@ -146,13 +146,15 @@ export function unwrapShellSegmentTokens(
       continue;
     }
     const headBase = (isPwsh ? headTok : normalizeShellCmdToken(headTok)).replace(SEGMENT_DIR_PREFIX_RE, '').toLowerCase();
-    const unwrapped = unwrapShellWrapperChain(headBase, curToks.slice(startIdx + 1), includePm);
-    const nextBase = (isPwsh ? unwrapped.cmdBasename : normalizeShellCmdToken(unwrapped.cmdBasename)).replace(SEGMENT_DIR_PREFIX_RE, '').toLowerCase().replace(/\.(?:exe|cmd|bat)$/, '');
+    const isWrapper = isWrapperOrPmCommand(headBase, includePm !== false);
+    const unwrapped = isWrapper ? unwrapShellWrapperChain(headBase, curToks.slice(startIdx + 1), includePm) : null;
+    const nextRawBase = unwrapped !== null ? unwrapped.cmdBasename : headBase;
+    const nextBase = (isPwsh ? nextRawBase : normalizeShellCmdToken(nextRawBase)).replace(SEGMENT_DIR_PREFIX_RE, '').toLowerCase().replace(/\.(?:exe|cmd|bat)$/, '');
     if (SHELL_BODY_CONTROL_PREFIXES.has(nextBase) || nextBase === 'eval' || nextBase === 'time' || nextBase === 'exec') {
-      curToks = expandAttachedWrapperTokens([nextBase, ...unwrapped.args]);
+      curToks = expandAttachedWrapperTokens([nextBase, ...(unwrapped !== null ? unwrapped.args : curToks.slice(startIdx + 1))]);
       continue;
     }
-    return { base: nextBase, args: unwrapped.args };
+    return { base: nextBase, args: unwrapped !== null ? [...unwrapped.args] : curToks.slice(startIdx + 1) };
   }
   return null;
 }
@@ -344,8 +346,8 @@ function pruneNonExistentMultiTargets(
   const targetCount = (hasPatternFlag || hasFiles) ? positionalCount : Math.max(0, positionalCount - 1);
   if (targetCount < 2) return false;
   const hostCwd = resolveRgHostCwd(ctx);
+  if (hostCwd === null) return false;
   const kindCache = getKindCache();
-  if (hostCwd === null || statPathKindOnDisk(hostCwd, undefined, kindCache) === 'none') return false;
   const posIndices = getPositionalArgIndices('rg', ctx.args);
   const targetIndices = (hasPatternFlag || hasFiles) ? posIndices : posIndices.slice(1);
   if (targetIndices.length < 2) return false;
@@ -364,6 +366,7 @@ function pruneNonExistentMultiTargets(
     }
   }
   if (existingCount === 0 || missingSet === undefined) return false;
+  if (statPathKindOnDisk(hostCwd, undefined, kindCache) === 'none') return false;
   const kept: string[] = [];
   for (let i = 0; i < ctx.args.length; i++) {
     if (!missingSet.has(i)) {
@@ -379,7 +382,7 @@ function pruneNonExistentMultiTargets(
 }
 
 export function assertNoUnsafeRipgrepExecFlags(args: readonly string[]): void {
-  if (RG_ARGV_SPEC === undefined) return;
+  if (RG_ARGV_SPEC === undefined || !args.some((a) => a.includes('--pre') || a.includes('--hostname-bin'))) return;
   for (const tok of scanArgv(args, RG_ARGV_SPEC)) {
     switch (tok.kind) {
       case 'double-dash':
@@ -405,6 +408,8 @@ export function handleRipgrepInterception(ctx: ExecutionContext, hasStdin: boole
   if (unbundledFlags || ctx.args !== preArgs) {
     assertNoUnsafeRipgrepExecFlags(ctx.args);
   }
+  const postUnbundleArgs = ctx.args;
+  const postUnbundleLen = ctx.args.length;
   const flags = readRipgrepSearchFlags(ctx);
   let kindCache: Map<string, 'dir' | 'file' | 'none'> | undefined;
   const getKindCache = (): Map<string, 'dir' | 'file' | 'none'> => (kindCache ??= new Map<string, 'dir' | 'file' | 'none'>());
@@ -421,5 +426,7 @@ export function handleRipgrepInterception(ctx: ExecutionContext, hasStdin: boole
     appendRipgrepDefaultTarget(ctx, effectiveHasStdin, hasHelpOrVersion, updatedFlags.hasPatternFlag, updatedFlags.hasFiles, updatedFlags.positionalArgs);
   }
   finalizeRipgrepArgs(ctx, unbundledFlags, hasHelpOrVersion, finalPatternIdx);
-  assertNoUnsafeRipgrepExecFlags(ctx.args);
+  if (shapeState.mutated || modeShift !== 0 || pruned || ctx.args !== postUnbundleArgs || ctx.args.length !== postUnbundleLen) {
+    assertNoUnsafeRipgrepExecFlags(ctx.args);
+  }
 }

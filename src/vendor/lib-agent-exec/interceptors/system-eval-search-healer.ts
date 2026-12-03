@@ -172,17 +172,20 @@ function resolveEvalSearchCwd(payload: EvalPayload, baseCwd?: string | (() => st
   return typeof baseCwd === 'function' ? baseCwd() : baseCwd;
 }
 
+const EVAL_GREP_PREFIX_RE = /^(?:grep|egrep|fgrep)\s+/i;
+const EVAL_RG_PREFIX_RE = /^(?:rg|ripgrep)\s+/i;
+
 export function healEvalGrepSegment(
   payload: EvalPayload,
   baseCwd?: string | (() => string),
   getSplit: (code: string) => { firstSegment: string; remainder: string } = splitFirstShellSegment,
 ): void {
   const { firstSegment, remainder } = getSplit(payload.code);
-  const leadingWs = /^\s*/.exec(firstSegment)?.[0] ?? '';
   const trimmedSegment = firstSegment.trimStart();
-  const grepDirMatch = trimmedSegment.match(/^(?:grep|egrep|fgrep)\s+(.*)$/i);
-  if (grepDirMatch === null) return;
-  const tokens = shellTokens(grepDirMatch[1] ?? '');
+  const grepMatch = EVAL_GREP_PREFIX_RE.exec(trimmedSegment);
+  if (grepMatch === null) return;
+  const leadingWs = firstSegment.slice(0, firstSegment.length - trimmedSegment.length);
+  const tokens = shellTokens(trimmedSegment.slice(grepMatch[0].length));
   if (tokens === null) return;
   const cwd = resolveEvalSearchCwd(payload, baseCwd);
   const kindCache = new Map<string, 'dir' | 'file' | 'none'>();
@@ -224,11 +227,11 @@ export function healEvalRgSegment(
   getSplit: (code: string) => { firstSegment: string; remainder: string } = splitFirstShellSegment,
 ): void {
   const { firstSegment, remainder } = getSplit(payload.code);
-  const leadingWs = /^\s*/.exec(firstSegment)?.[0] ?? '';
   const trimmedSegment = firstSegment.trimStart();
-  const rgDirMatch = trimmedSegment.match(/^(?:rg|ripgrep)\s+(.*)$/i);
-  if (rgDirMatch === null) return;
-  const rawTokens = shellTokens(rgDirMatch[1] ?? '');
+  const rgMatch = EVAL_RG_PREFIX_RE.exec(trimmedSegment);
+  if (rgMatch === null) return;
+  const leadingWs = firstSegment.slice(0, firstSegment.length - trimmedSegment.length);
+  const rawTokens = shellTokens(trimmedSegment.slice(rgMatch[0].length));
   if (rawTokens === null) return;
   const banners: string[] = [];
   const { segment: updatedRgSegment0, tokens: postTokens } = rewriteRgExtendedFlag(trimmedSegment, rawTokens, banners);
@@ -346,7 +349,12 @@ function isRedirectionToken(token: string): boolean {
 }
 
 function stripTokenQuotes(token: string): string {
-  return token.replace(/^['"`]|['"`]$/g, '');
+  if (token.length === 0) return token;
+  const first = token.charCodeAt(0);
+  const start = first === 39 || first === 34 || first === 96 ? 1 : 0;
+  const last = token.length > start ? token.charCodeAt(token.length - 1) : 0;
+  const end = last === 39 || last === 34 || last === 96 ? token.length - 1 : token.length;
+  return start === 0 && end === token.length ? token : token.slice(start, end);
 }
 
 function swapTokenSpansByIndex(segment: string, idx0: number, idx1: number): string | null {
@@ -451,17 +459,24 @@ function isBroadGrepPath(clean: string): boolean {
   return /^[a-zA-Z]:/.test(clean);
 }
 
+const GREP_EXCLUDE_META = GREP_EXCLUDE_DIRS.map((dir) => ({
+  low: dir.toLowerCase(),
+  eqPrefix: `--exclude-dir=${dir}`,
+  spPrefix: `--exclude-dir ${dir}`,
+}));
+
 function injectMissingExcludeDirs(segment: string, targetPaths: readonly string[], banners: string[]): string {
   const targetSegments = collectTargetPathSegments(targetPaths);
   const hasExcludeDir = segment.includes('--exclude-dir');
-  const missingExcludes = GREP_EXCLUDE_DIRS.filter(
-    dir => !targetSegments.has(dir.toLowerCase())
-      && (!hasExcludeDir || (!segment.includes(`--exclude-dir=${dir}`) && !segment.includes(`--exclude-dir ${dir}`))),
-  );
-  if (missingExcludes.length === 0) return segment;
+  let excludeFlags = '';
+  for (const entry of GREP_EXCLUDE_META) {
+    if (targetSegments.has(entry.low)) continue;
+    if (hasExcludeDir && (segment.includes(entry.eqPrefix) || segment.includes(entry.spPrefix))) continue;
+    excludeFlags = excludeFlags.length === 0 ? entry.eqPrefix : `${excludeFlags} ${entry.eqPrefix}`;
+  }
+  if (excludeFlags.length === 0) return segment;
   banners.push(
     `\n   🛠️ AUTONOMOUS HEALING: Recursive grep on mounted Windows filesystem detected. Auto-injecting --exclude-dir for node_modules, .git, and dist (and artifact/cache dirs) to prevent timeouts... (Frictionless Recovery)\x1b[0m`,
   );
-  const excludeFlags = missingExcludes.map(dir => `--exclude-dir=${dir}`).join(' ');
   return segment.replace(/^(grep|egrep|fgrep)\b/i, `$1 ${excludeFlags}`);
 }

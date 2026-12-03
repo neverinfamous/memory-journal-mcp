@@ -1,6 +1,7 @@
 // @ts-nocheck
 import fs from 'node:fs';
 import { hasUnsafeWin32PathSyntax } from './path-safety.js';
+import { stripEdgeDoubleQuotes } from './utils.js';
 
 const CMD_SWITCH_CONCAT_RE = /^(?:\/(?:[daquse]|f:(?:on|off)|e:(?:on|off)|v:(?:on|off)|t:[0-9a-f]{2}))*\/([crk])(?::|=)?(.*)$/i;
 
@@ -36,15 +37,16 @@ export function formatForCmdExe(args: string[], forBatchFile?: boolean): string[
   const parsed = parseCmdExeSwitchArg(switchArg);
   const inlineFirst = parsed !== null ? parsed.rest : '';
   const originalCmdAndArgs = inlineFirst.length > 0 ? [inlineFirst, ...tail] : tail;
-  const targetCmd = (originalCmdAndArgs[0] ?? '').replace(/^"+|"+$/g, '');
+  const targetCmd = stripEdgeDoubleQuotes(originalCmdAndArgs[0] ?? '');
   const isBatchTarget = forBatchFile ?? BATCH_CMD_EXT_RE.test(targetCmd);
   const crtJoined = originalCmdAndArgs.map(arg => {
     let crtArg = arg;
     if (/[ \t\v"]/.test(arg) || arg.length === 0) {
       // CRT argv quoting doubles backslashes only when they precede a quote (including the closing quote).
-      crtArg = arg.replace(/(\\+)(")/g, '$1$1$2'); // codeql[js/incomplete-sanitization]
-      crtArg = crtArg.replace(/"/g, '\\"');
-      crtArg = crtArg.replace(/(\\+)$/, '$1$1');
+      crtArg = arg.includes('"') ? arg.replace(/(?<!\\)(\\+)(")/g, '$1$1$2').replace(/"/g, '\\"') : arg; // codeql[js/incomplete-sanitization]
+      let trailingSlashes = 0;
+      for (let k = crtArg.length - 1; k >= 0 && crtArg[k] === '\\'; k--) trailingSlashes++;
+      if (trailingSlashes > 0) crtArg += '\\'.repeat(trailingSlashes);
       crtArg = `"${crtArg}"`;
     }
     return crtArg;
