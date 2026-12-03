@@ -19,7 +19,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: security-update-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   security-scan:
