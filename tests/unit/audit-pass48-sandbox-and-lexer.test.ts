@@ -136,7 +136,7 @@ describe('Audit Pass 48 — Worker Sandbox Prototypes, Shims & Egress Bridge (H5
     })
 
     it('freezes SegmentsPrototype in inner VM and enforces immutable mirror & virtual namespace proxies (M14, M15)', () => {
-        const ctx = vm.createContext({ Intl }, { codeGeneration: { strings: false, wasm: false } })
+        const ctx = vm.createContext({}, { codeGeneration: { strings: false, wasm: false } })
         freezeInnerVmContext(ctx)
         const segFrozen = vm.runInContext(
             'Object.isFrozen(Object.getPrototypeOf(new Intl.Segmenter().segment("hi")))',

@@ -115,14 +115,11 @@ describe('Pass 47 Security Audit — Sandbox Lifecycle, Lexer & Bounds', () => {
     })
 
     it('M2: blocks WebAssembly/Atomics globals and freezes Intl/Temporal namespace sub-constructors', async () => {
-        const ctx = vm.createContext({
-            Intl,
-            ...(typeof Temporal !== 'undefined' ? { Temporal } : {}),
-        })
+        const ctx = vm.createContext({})
         freezeInnerVmContext(ctx)
         const intlFrozen = Boolean(
             vm.runInContext(
-                'Object.isFrozen(Intl) && Object.isFrozen(Intl.Segmenter) && Object.isFrozen(Object.getPrototypeOf(new Intl.Segmenter().segment("a")[Symbol.iterator]()))',
+                'Object.isFrozen(Intl) && Object.isFrozen(Intl.Segmenter) && Object.isFrozen(Object.getPrototypeOf(new Intl.Segmenter().segment("a")[Symbol.iterator]())) && (typeof Temporal === "undefined" || (Object.isFrozen(Temporal) && Object.isFrozen(Temporal.Now)))',
                 ctx
             )
         )
