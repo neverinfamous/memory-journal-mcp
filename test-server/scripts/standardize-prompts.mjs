@@ -2820,9 +2820,17 @@ for (const file of standardFiles) {
     const lines = fixedContent.split('\n');
     const resultLines = [];
     const foundTools = new Set();
+    let inToolMatrix = true;
     for (const line of lines) {
-      if (line.trim().startsWith('|') && !line.includes('Tool') && !line.includes('---') && !line.includes('All Team Tools') && !line.includes('All Admin Tools') && !line.includes('All GitHub Tools')) {
-        const match = line.match(/`([^`]+)`/);
+      if (
+        line.startsWith('### Specific Domain Checks') ||
+        line.startsWith('## 2.') ||
+        line.startsWith('## Success Criteria')
+      ) {
+        inToolMatrix = false;
+      }
+      if (inToolMatrix) {
+        const match = /^\|\s*`([^`]+)`\s*\|/.exec(line.trim());
         if (match) {
           if (!assignedTools.includes(match[1])) {
             continue;

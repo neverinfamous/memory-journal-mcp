@@ -38,9 +38,6 @@
 | `team_remove_author_alias` | Add via `team_add_author_alias`, then remove (`workspace_id: "test-ws", project_number: 999, alias: "tmp_s10_alias"`) | `alias: ""` / `"   "` (`VALIDATION_ERROR`), `alias: "nonexistent_s10"` (`RESOURCE_NOT_FOUND`), blank `workspace_id: "   "`, mismatched `project_number: 5` (`VALIDATION_ERROR`) | `VALIDATION_ERROR` (`alias` required; `zod-sweep`) | `alias: 123` (`client/stdio`), `project_number: "abc"`, `unknown_key_xyz: 123` (`VALIDATION_ERROR`) |
 | `team_search` | Search (`workspace_id: "test-ws", project_number: 999, query: "standup"`, `tags: ["architecture"]`, `sort_by: "importance"` / `"blended"`) | `limit: 0` / `501`, `tags: [""]` / `["   "]` / `["bad\u0001tag"]`, `exclude_tags: ["   "]` / `["bad\u0001tag"]`, missing `project_number` for non-flag `"test-ws"`, blank `workspace_id: "   "` (`VALIDATION_ERROR`); `query: "   "` returns `degraded: true` | `VALIDATION_ERROR` (non-flag cross-project team searches require `project_number`) | `query: 123` (`boundary`), `limit: "abc"` (`numeric-coercion`), `unknown_key_xyz: 123` (`VALIDATION_ERROR`) |
 | `team_update_member_role` | Add disposable member (`viewer`), promote to `"member"`, then `team_remove_member` | `role: "invalid"` (`VALIDATION_ERROR`), `author: "ghost"` (`RESOURCE_NOT_FOUND`), demote sole admin `author: "chris", role: "viewer"` (`VALIDATION_ERROR`), `author: ""` / `"bad\nauthor"` (`VALIDATION_ERROR`) | `VALIDATION_ERROR` (`author` and `role` required; `zod-sweep`) | `author: 123` (`client/stdio`), `role: 123`, `unknown_key_xyz: 123` (`VALIDATION_ERROR`) |
-| `team_batch_delete_entries` | Happy path | Domain check | ⚠️ Should return validation error | `param: "abc"` |
-| `team_delete_entry` | Happy path | Domain check | ⚠️ Should return validation error | `param: "abc"` |
-| `team_link_entries` | Happy path | Domain check | ⚠️ Should return validation error | `param: "abc"` |
 
 ### Specific Domain Checks
 
@@ -52,7 +49,9 @@
 
 | Test | Action | Verification |
 | ---- | ------ | ------------ |
+| Team DB Missing & Vector Fallback | Verify all Team part2 tools with unconfigured `TEAM_DB_PATH` and `team_semantic_search` with uninitialized vector backend via `tests/e2e/payloads-team.spec.ts` and `tests/handlers/team-*.test.ts` (when live `memory://health` shows `teamDatabase.configured === true` and `vectorIndex.available === true`) | Every team tool returns structured `{ success: false, code: "CONFIGURATION_ERROR" }` without crashing the MCP worker or leaking `-32602`. |
 | Blank Tags, Control Chars & Strict Scope | Call `team_add_member`, `team_update_member_role`, `team_remove_author_alias`, `team_search`, `team_get_statistics`, `team_get_cross_project_insights`, `team_link_entries`, `team_delete_entry`, `team_batch_delete_entries`, and `team_list_members` with blank/control-char `author`/`display_name`/`tags`, invalid bounds, missing `project_number`, and `unknown_key_xyz: 123` | Every invalid call fails closed with `VALIDATION_ERROR`, `RESOURCE_NOT_FOUND`, `CONCURRENCY_ERROR`, or `AGGREGATE_ERROR` instead of persisting invalid strings or silently dropping tag filters. |
+| Disposable Lifecycle & Seed Safety | Create 2 disposable entries (`team_create_entry`), temporary member (`team_add_member`), and temporary alias (`team_add_author_alias`), exercise `team_update_entry` (with/without `project_number`), `team_link_entries`, `team_update_member_role`, `team_remove_author_alias`, `team_delete_entry`, and permanently clean up (`team_batch_delete_entries(..., permanent: true)`, `team_remove_member`) | `S11`/`S12`/`S15–S17` seed entries, baseline `8` tags in `"test-ws"`, baseline members (`chris`), and `0` aliases remain intact after cleanup. |
 
 ## Success Criteria
 
