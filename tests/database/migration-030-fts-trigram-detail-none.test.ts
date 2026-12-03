@@ -289,4 +289,101 @@ describe('Migration 030: fts_trigram detail=none optimization & query invariants
             db.close()
         }
     })
+
+    it('keeps importance-sorted trigram cursor pagination strictly disjoint when entries tie at 2-decimal rounded importance', async () => {
+        const dbPath = makeTempDbPath()
+        const teamDbPath = path.join(path.dirname(dbPath), 'team.db')
+        const adapter = new TestableDatabaseAdapter(dbPath)
+        const teamAdapter = new TestableDatabaseAdapter(teamDbPath)
+        await adapter.initialize()
+        await teamAdapter.initialize()
+        try {
+            const db = adapter.getNativeDb()
+            // Seed 4 entries whose unrounded recency differs slightly but all round to identical 2-decimal importance
+            const ids: number[] = []
+            const timestamps = [
+                '2026-11-25T10:22:35.000Z',
+                '2026-11-25T10:23:03.000Z',
+                '2026-11-28T02:53:46.000Z',
+                '2026-11-30T07:35:41.000Z',
+            ]
+            for (const [idx, ts] of timestamps.entries()) {
+                const entry = adapter.createEntry({
+                    workspaceId: 'default',
+                    projectNumber: 1,
+                    content: `PaginateTieToken_${String(idx)} with embedded enricher substring`,
+                    entryType: 'project_decision',
+                    significanceType: 'architecture',
+                    impactScore: 0.8,
+                    trustScore: 0.9,
+                    validationStatus: 'passed',
+                })
+                db.prepare('UPDATE memory_journal SET timestamp = ? WHERE id = ?').run(ts, entry.id)
+                ids.push(entry.id)
+            }
+
+            const runtime = new ServerRuntime()
+            const p1Raw: unknown = await callTool(
+                'search_entries',
+                {
+                    workspace_id: 'default',
+                    project_number: 1,
+                    query: 'nrich',
+                    mode: 'fts',
+                    sort_by: 'importance',
+                    limit: 2,
+                },
+                adapter,
+                undefined,
+                undefined,
+                { runtime, teamDb: teamAdapter }
+            )
+            const extractPage = (raw: unknown): { strategy: unknown; cursor: unknown; ids: number[] } => {
+                if (typeof raw !== 'object' || raw === null) return { strategy: undefined, cursor: undefined, ids: [] }
+                const entriesVal: unknown = Reflect.get(raw, 'entries')
+                const pageIds = Array.isArray(entriesVal)
+                    ? entriesVal
+                          .map((e: unknown) => (typeof e === 'object' && e !== null ? Reflect.get(e, 'id') : undefined))
+                          .filter((id): id is number => typeof id === 'number')
+                    : []
+                return {
+                    strategy: Reflect.get(raw, 'matchStrategy'),
+                    cursor: Reflect.get(raw, 'next_cursor'),
+                    ids: pageIds,
+                }
+            }
+
+            const p1 = extractPage(p1Raw)
+            expect(p1.strategy).toBe('trigram')
+            expect(p1.ids).toHaveLength(2)
+            expect(typeof p1.cursor).toBe('string')
+
+            const p2Raw: unknown = await callTool(
+                'search_entries',
+                {
+                    workspace_id: 'default',
+                    project_number: 1,
+                    query: 'nrich',
+                    mode: 'fts',
+                    sort_by: 'importance',
+                    cursor: typeof p1.cursor === 'string' ? p1.cursor : undefined,
+                    limit: 2,
+                },
+                adapter,
+                undefined,
+                undefined,
+                { runtime, teamDb: teamAdapter }
+            )
+            const p2 = extractPage(p2Raw)
+            expect(p2.strategy).toBe('trigram')
+            expect(p2.ids).toHaveLength(2)
+
+            const allReturnedIds = [...p1.ids, ...p2.ids]
+            expect(new Set(allReturnedIds).size).toBe(4)
+            expect(new Set(allReturnedIds)).toEqual(new Set(ids))
+        } finally {
+            adapter.close()
+            teamAdapter.close()
+        }
+    })
 })

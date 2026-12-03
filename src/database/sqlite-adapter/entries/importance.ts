@@ -136,7 +136,9 @@ export function buildScopedFtsImportanceCte(
  */
 export function buildImportanceSqlExpression(): string {
     const w = IMPORTANCE_WEIGHTS
-    return `(
+    // [INVARIANT] Round to 2 decimals in SQL so `ORDER BY importanceScore DESC, e.timestamp DESC, e.id DESC`
+    // matches `rowsToEntries` / `mergeMultipleSources` JS rounding and never duplicates/skips rows across OFFSET pages.
+    return `ROUND((
     (
         MAX(COALESCE(e.impact_score, 0.0), CASE WHEN e.significance_type IS NOT NULL THEN ${String(SIGNIFICANCE_TYPE_BASELINE)} ELSE 0.0 END) * ${String(w.significance)}
         + MIN(COALESCE(rs.rel_count, 0) * 1.0 / ${String(MAX_RELATIONSHIP_SCORE_AT)}, 1.0) * ${String(w.relationships)}
@@ -145,7 +147,7 @@ export function buildImportanceSqlExpression(): string {
     ) 
     * CASE COALESCE(ans.worst_status_rank, 3) WHEN 1 THEN 0.1 WHEN 2 THEN 0.8 ELSE 1.0 END
     * (0.5 + COALESCE(e.trust_score, 0.5) + CASE e.validation_status WHEN 'passed' THEN 0.5 WHEN 'failed' THEN -0.4 ELSE 0.0 END)
-  )`
+  ), 2)`
 }
 
 function computeImportanceBreakdownAndScore(params: {
