@@ -77,6 +77,7 @@ const KEYWORD_RULES: ReadonlyArray<{ type: string; re: RegExp }> = [
 const SPACE_CONVENTIONAL_RE = /^([A-Za-z0-9_-]+)(?:\s*\(\s*([^)\s][^)]*?)\s*\))?\s*(!)?[\s:]+(.+)$/;
 const EMPTY_CONVENTIONAL_SUBJECT_RE = /^[a-zA-Z0-9_-]+(?:\([^)]*\))?!?:$/;
 export const SINGLE_LINE_BREAK_RE = /[\r\n]/;
+const TAG_DELIMITER_RE = /[, \t]+/;
 const TAG_OUTER_QUOTES_RE = /^['"]|['"]$/g;
 const BULLET_PREFIX_RE = /^-\s/;
 
@@ -194,7 +195,7 @@ export function normalizeTagsInput(val: unknown): unknown {
     }
     const trimmed = item.trim();
     const inner = trimmed.startsWith('[') && trimmed.endsWith(']') ? trimmed.slice(1, -1) : trimmed;
-    for (const token of inner.split(',')) {
+    for (const token of inner.split(TAG_DELIMITER_RE)) {
       const clean = token.trim().replace(TAG_OUTER_QUOTES_RE, '').trim();
       if (clean.length > 0) {
         normalized.push(clean);

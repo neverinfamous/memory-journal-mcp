@@ -261,6 +261,7 @@ describe('Prompt Handlers', () => {
             const supText = supRes.messages[0]?.content.text ?? ''
             expect(supText).toContain('CMS-04: REM Meta-Cognitive Supervisor')
             expect(supText).toContain('HIGH-VALUE CANDIDATE FOR RESTORE')
+            expect(supText).toContain('intentional duplicate or test deletions')
             expect(supText).toContain('DIRTY-TREE CONDITIONAL SINGLE-PASS VALIDATION GATE')
         })
     })
