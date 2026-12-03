@@ -34,17 +34,19 @@ export const TeamGetStatisticsSchema = z
     .strict()
 
 /** team_get_statistics — relaxed */
-export const TeamGetStatisticsSchemaMcp = z.object({
-    group_by: z.string().optional().default('week').describe('Time grouping interval: day, week, or month'),
-    project_number: relaxedNumber().optional().describe('Project number to scope statistics to'),
-    workspace_id: z
-        .string()
-        .optional()
-        .describe(
-            'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
-        ),
-    session_id: z.string().optional().describe('Agent session ID for thread isolation'),
-})
+export const TeamGetStatisticsSchemaMcp = z
+    .object({
+        group_by: z.string().optional().describe('Time grouping interval: day, week, or month'),
+        project_number: relaxedNumber().optional().describe('Project number to scope statistics to'),
+        workspace_id: z
+            .string()
+            .optional()
+            .describe(
+                'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
+            ),
+        session_id: z.string().optional().describe('Agent session ID for thread isolation'),
+    })
+    .loose()
 
 /** team_link_entries — strict */
 export const TeamLinkEntriesSchema = z.preprocess(
@@ -86,26 +88,31 @@ export const TeamLinkEntriesSchemaMcp = z.preprocess(
     z.object({
         from_entry_id: relaxedNumber().optional().describe('Source entry ID'),
         to_entry_id: relaxedNumber().optional().describe('Target entry ID'),
-        from: relaxedNumber().optional(),
-        to: relaxedNumber().optional(),
-        from_id: relaxedNumber().optional(),
-        to_id: relaxedNumber().optional(),
-        source_id: relaxedNumber().optional(),
-        target_id: relaxedNumber().optional(),
-        relationship_type: z.string().optional().default('references'),
-        type: z.string().optional(),
-        rel: z.string().optional(),
-        description: z.string().optional(),
-        message: z.string().optional(),
-        text: z.string().optional(),
-        project_number: relaxedNumber().optional(),
+        from: relaxedNumber().optional().describe('Alias for from_entry_id'),
+        to: relaxedNumber().optional().describe('Alias for to_entry_id'),
+        from_id: relaxedNumber().optional().describe('Alias for from_entry_id'),
+        to_id: relaxedNumber().optional().describe('Alias for to_entry_id'),
+        source_id: relaxedNumber().optional().describe('Alias for from_entry_id'),
+        target_id: relaxedNumber().optional().describe('Alias for to_entry_id'),
+        relationship_type: z
+            .string()
+            .optional()
+            .describe(
+                'Type of relationship (evolves_from, references, implements, clarifies, response_to, blocked_by, resolved, caused)'
+            ),
+        type: z.string().optional().describe('Alias for relationship_type'),
+        rel: z.string().optional().describe('Alias for relationship_type'),
+        description: z.string().optional().describe('Optional context describing the relationship'),
+        message: z.string().optional().describe('Alias for description'),
+        text: z.string().optional().describe('Alias for description'),
+        project_number: relaxedNumber().optional().describe('Numeric project ID'),
         workspace_id: z
             .string()
             .optional()
             .describe(
                 'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
             ),
-        session_id: z.string().optional(),
+        session_id: z.string().optional().describe('Agent session ID for thread isolation'),
     })
 )
 

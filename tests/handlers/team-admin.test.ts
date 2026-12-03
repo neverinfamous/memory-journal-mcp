@@ -7,7 +7,23 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { callTool as _callTool } from '../../src/handlers/tools/index.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
+import { TeamDeleteEntrySchemaMcp } from '../../src/handlers/tools/team/schemas.js'
 import { isRecord } from '../../src/utils/type-guards.js'
+
+function assertAllMcpFieldsDescribed(schema: { out: unknown }): void {
+    const out = schema.out
+    if (!isRecord(out) || !isRecord(out['shape'])) {
+        throw new Error('Expected ZodPipe wrapping ZodObject with shape')
+    }
+    for (const [key, field] of Object.entries(out['shape'])) {
+        const description =
+            isRecord(field) && typeof field['description'] === 'string'
+                ? field['description']
+                : undefined
+        expect(description, `Missing .describe() on field '${key}'`).toBeDefined()
+        expect((description ?? '').trim().length, `Blank .describe() on '${key}'`).toBeGreaterThan(0)
+    }
+}
 
 const callTool = (
     name: any,
@@ -778,6 +794,10 @@ describe('Team Admin Tool Handlers', () => {
             expect(missingProj['suggestion']).toBe(
                 'Specify a registered workspace_id or explicit project_number.'
             )
+        })
+
+        it('describes all TeamDeleteEntrySchemaMcp fields', () => {
+            assertAllMcpFieldsDescribed(TeamDeleteEntrySchemaMcp)
         })
     })
 })

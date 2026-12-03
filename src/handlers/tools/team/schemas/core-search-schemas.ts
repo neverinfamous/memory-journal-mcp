@@ -330,8 +330,8 @@ export const TeamSearchSchema = z.preprocess(
         .object({
             query: z.string().max(500).optional(),
             cursor: z.string().max(500).optional().describe('Cursor for pagination'),
-            tags: z.array(z.string().max(100)).max(100).optional(),
-            exclude_tags: z.array(z.string().max(100)).max(100).optional().describe('Exclude entries having any of these tags'),
+            tags: z.array(StrictTagNameSchema).max(100).optional(),
+            exclude_tags: z.array(StrictTagNameSchema).max(100).optional().describe('Exclude entries having any of these tags'),
             entry_type: z.enum(ENTRY_TYPES).optional(),
             project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
             workspace_id: StrictWorkspaceIdSchema.optional(),

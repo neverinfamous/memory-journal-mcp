@@ -1,8 +1,24 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { callTool as _callTool } from '../../src/handlers/tools/index.js'
+import { TeamSearchSchemaMcp } from '../../src/handlers/tools/team/schemas.js'
 import { isRecord } from '../../src/utils/type-guards.js'
 import * as fs from 'fs'
+
+function assertAllMcpFieldsDescribed(schema: { out: unknown }): void {
+    const out = schema.out
+    if (!isRecord(out) || !isRecord(out['shape'])) {
+        throw new Error('Expected ZodPipe wrapping ZodObject with shape')
+    }
+    for (const [key, field] of Object.entries(out['shape'])) {
+        const description =
+            isRecord(field) && typeof field['description'] === 'string'
+                ? field['description']
+                : undefined
+        expect(description, `Missing .describe() on field '${key}'`).toBeDefined()
+        expect((description ?? '').trim().length, `Blank .describe() on '${key}'`).toBeGreaterThan(0)
+    }
+}
 
 const callTool = (
     name: any,
@@ -268,6 +284,37 @@ describe('Team Search Tool Handlers', () => {
                 const res = isRecord(raw) ? raw : {}
                 expect(res['success'], `Expected failure for ${toolName} ${JSON.stringify(args)}`).toBe(false)
                 expect(res['code'], `Expected VALIDATION_ERROR for ${toolName} ${JSON.stringify(args)}`).toBe('VALIDATION_ERROR')
+            }
+        })
+
+        it('rejects blank and control-char tags/exclude_tags in team_search and describes TeamSearchSchemaMcp', async () => {
+            assertAllMcpFieldsDescribed(TeamSearchSchemaMcp)
+
+            const invalidTagCalls: Array<Record<string, unknown>> = [
+                { workspace_id: 'default', project_number: 1, tags: [''] },
+                { workspace_id: 'default', project_number: 1, tags: ['   '] },
+                { workspace_id: 'default', project_number: 1, tags: ['bad\u0001tag'] },
+                { workspace_id: 'default', project_number: 1, exclude_tags: [''] },
+                { workspace_id: 'default', project_number: 1, exclude_tags: ['   '] },
+                { workspace_id: 'default', project_number: 1, exclude_tags: ['bad\u0001tag'] },
+            ]
+
+            for (const args of invalidTagCalls) {
+                const raw = await callTool(
+                    'team_search',
+                    args,
+                    personalDb,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    teamDb
+                )
+                const res = isRecord(raw) ? raw : {}
+                expect(res['success'], `Expected failure for ${JSON.stringify(args)}`).toBe(false)
+                expect(res['code'], `Expected VALIDATION_ERROR for ${JSON.stringify(args)}`).toBe(
+                    'VALIDATION_ERROR'
+                )
             }
         })
     })

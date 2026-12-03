@@ -7,8 +7,27 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { callTool as _callTool } from '../../src/handlers/tools/index.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
-import { TeamLinkEntriesSchema } from '../../src/handlers/tools/team/schemas/analytics-vector-schemas.js'
+import {
+    TeamLinkEntriesSchema,
+    TeamLinkEntriesSchemaMcp,
+} from '../../src/handlers/tools/team/schemas/analytics-vector-schemas.js'
 import { requestContextStorage } from '../../src/utils/request-context.js'
+import { isRecord } from '../../src/utils/type-guards.js'
+
+function assertAllMcpFieldsDescribed(schema: { out: unknown }): void {
+    const out = schema.out
+    if (!isRecord(out) || !isRecord(out['shape'])) {
+        throw new Error('Expected ZodPipe wrapping ZodObject with shape')
+    }
+    for (const [key, field] of Object.entries(out['shape'])) {
+        const description =
+            isRecord(field) && typeof field['description'] === 'string'
+                ? field['description']
+                : undefined
+        expect(description, `Missing .describe() on field '${key}'`).toBeDefined()
+        expect((description ?? '').trim().length, `Blank .describe() on '${key}'`).toBeGreaterThan(0)
+    }
+}
 
 const callTool = (
     name: any,
@@ -477,6 +496,12 @@ describe('Team Relationship Tool Handlers', () => {
                 expect(coerced.data.to_entry_id).toBe(e2)
                 expect(coerced.data.project_number).toBe(1)
             }
+        })
+
+        it('describes all TeamLinkEntriesSchemaMcp fields and avoids premature relationship_type default', () => {
+            assertAllMcpFieldsDescribed(TeamLinkEntriesSchemaMcp)
+            const parsed = TeamLinkEntriesSchemaMcp.parse({ from_entry_id: 1, to_entry_id: 2 })
+            expect(parsed.relationship_type).toBeUndefined()
         })
     })
 })

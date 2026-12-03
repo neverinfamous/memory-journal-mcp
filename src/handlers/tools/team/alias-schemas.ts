@@ -72,9 +72,9 @@ const createAliasPreprocessor =
     }
 
 const MAX_AUTHOR_LENGTH = 100
-const AUTHOR_CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/u
+export const AUTHOR_CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/u
 
-function strictAuthorField(description: string): z.ZodString {
+export function strictAuthorField(description: string): z.ZodString {
     return z
         .string()
         .trim()

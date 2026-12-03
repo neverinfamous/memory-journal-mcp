@@ -376,6 +376,12 @@ describe('Team Analytics Hardening, Boundaries & Resources', () => {
         assertAllFieldsDescribed(TeamGetStatisticsSchemaMcp)
         assertAllFieldsDescribed(TeamCrossProjectInsightsSchemaMcp)
         assertAllFieldsDescribed(TeamCollaborationMatrixSchemaMcp)
+        expect(TeamGetStatisticsSchemaMcp.parse({ period: 'monthly' })['group_by']).toBeUndefined()
+        expect(
+            TeamGetStatisticsSchemaMcp.parse({ group_by: 'day', unknown_key_xyz: 123 })[
+                'unknown_key_xyz'
+            ]
+        ).toBe(123)
 
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `mj-team-analytics-${crypto.randomUUID()}-`))
         const personalDb = new DatabaseAdapter(path.join(tmpDir, 'personal.db'))

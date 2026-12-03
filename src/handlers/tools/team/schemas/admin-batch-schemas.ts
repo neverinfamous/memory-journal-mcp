@@ -208,8 +208,8 @@ export const TeamDeleteEntrySchemaMcp = z.preprocess(
     (val: unknown) => healAgentHallucinations(val),
     z
         .object({
-            entry_id: relaxedNumber().optional(),
-            project_number: relaxedNumber().optional(),
+            entry_id: relaxedNumber().optional().describe('ID of the team entry to delete'),
+            project_number: relaxedNumber().optional().describe('Numeric project ID'),
             workspace_id: z
                 .string()
                 .optional()
@@ -324,9 +324,16 @@ export const TeamBatchUpdateEntriesSchemaMcp = z.preprocess(
     (val: unknown) => preprocessBatchUpdates(val, false),
     z
         .object({
-            updates: z.array(TeamUpdateEntrySchemaMcp).optional(),
-            auto_index: z.boolean().optional().default(true),
-            project_number: relaxedNumber().optional(),
+            updates: z
+                .array(TeamUpdateEntrySchemaMcp)
+                .optional()
+                .describe('Array of 1-50 team entry updates'),
+            auto_index: z
+                .boolean()
+                .optional()
+                .default(true)
+                .describe('Automatically re-index updated entries for vector search'),
+            project_number: relaxedNumber().optional().describe('Default numeric project ID for batch updates'),
             workspace_id: z
                 .string()
                 .optional()
@@ -353,15 +360,22 @@ export const TeamBatchDeleteEntriesSchemaMcp = z.preprocess(
     (val: unknown) => healAgentHallucinations(preprocessBatchDeleteIds(val)),
     z
         .object({
-            entry_ids: z.array(relaxedNumber().optional()).optional(),
-            project_number: relaxedNumber().optional(),
+            entry_ids: z
+                .array(relaxedNumber().optional())
+                .optional()
+                .describe('Array of 1-50 team entry IDs to delete'),
+            project_number: relaxedNumber().optional().describe('Numeric project ID'),
             workspace_id: z
                 .string()
                 .optional()
                 .describe(
                     'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
                 ),
-            permanent: z.boolean().optional().default(false),
+            permanent: z
+                .boolean()
+                .optional()
+                .default(false)
+                .describe('If true, permanently delete entries; otherwise soft-delete'),
         })
         .strict()
 )

@@ -4,67 +4,27 @@
  * Tools: team_add_member, team_remove_member, team_update_member_role, team_list_members, team_get_member
  */
 
-import { z } from 'zod'
+import { ValidationError } from '../../../types/errors.js'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { sanitizeAuthor } from '../../../utils/security-utils.js'
 import { TEAM_DB_ERROR_RESPONSE, triggerTeamNotifications } from './helpers.js'
 import { getCallerIdentity } from './rbac.js'
-import { ErrorFieldsMixin } from '../error-fields-mixin.js'
-import { ValidationError } from '../../../types/errors.js'
-import { isRecord } from '../../../utils/type-guards.js'
-import { getRequestContext } from '../../../utils/request-context.js'
-
-const TeamMemberOutputSchema = z.object({
-    id: z.number().int(),
-    author: z.string(),
-    role: z.enum(['admin', 'member', 'viewer']),
-    displayName: z.string().nullable(),
-    addedBy: z.string().nullable(),
-    createdAt: z.string(),
-    updatedAt: z.string(),
-})
-// Tool Schemas
-// ============================================================================
-
-const authorAliases = ['path', 'target', 'user', 'name', 'account', 'username', 'member'];
-const roleAliases = ['keep', 'mode', 'type', 'level', 'permission'];
-
-const preprocessMemberBase = (val: unknown, rejectWorkspaceId: boolean): unknown => {
-    if (isRecord(val)) {
-        const obj: Record<string, unknown> = { ...val };
-        if (rejectWorkspaceId && obj['workspace_id'] !== undefined) {
-            throw new ValidationError(
-                'workspace_id is not accepted. Team membership is global and has no workspace column.',
-                { field: 'workspace_id' }
-            );
-        }
-        if (getRequestContext()?.agentHealing === false) return val;
-        let modified = false;
-
-        for (const key of authorAliases) {
-            if (obj[key] !== undefined && obj['author'] === undefined) {
-                obj['author'] = obj[key];
-                Reflect.deleteProperty(obj, key);
-                modified = true;
-                break;
-            }
-        }
-        for (const key of roleAliases) {
-            if (obj[key] !== undefined && obj['role'] === undefined) {
-                obj['role'] = obj[key];
-                Reflect.deleteProperty(obj, key);
-                modified = true;
-                break;
-            }
-        }
-        return modified ? obj : val;
-    }
-    return val;
-};
-
-const preprocessMember = (val: unknown): unknown => preprocessMemberBase(val, true);
-const preprocessMemberMcp = (val: unknown): unknown => preprocessMemberBase(val, false);
+import {
+    TeamAddMemberOutputSchema,
+    TeamAddMemberSchema,
+    TeamAddMemberSchemaMcp,
+    TeamGetMemberSchema,
+    TeamGetMemberSchemaMcp,
+    TeamListMembersOutputSchema,
+    TeamListMembersSchema,
+    TeamRemoveMemberOutputSchema,
+    TeamRemoveMemberSchema,
+    TeamRemoveMemberSchemaMcp,
+    TeamSingleMemberOutputSchema,
+    TeamUpdateMemberRoleSchema,
+    TeamUpdateMemberRoleSchemaMcp,
+} from './member-schemas.js'
 
 function sanitizeMemberRecord<
     T extends { author: string; displayName?: string | null; addedBy?: string | null },
@@ -84,111 +44,24 @@ function sanitizeMemberRecord<
     }
 }
 
-const TeamAddMemberSchema = z.preprocess(
-    preprocessMember,
-    z
-        .object({
-            author: z.string().trim().min(1).max(100).describe('The author ID/username to add'),
-            role: z.enum(['admin', 'member', 'viewer']).describe('The role to assign'),
-            display_name: z.string().trim().max(100).optional().describe('Optional display name'),
-        })
-        .strict()
-)
-
-const TeamAddMemberSchemaMcp = z.preprocess(
-    preprocessMemberMcp,
-    z
-        .object({
-            author: z.string().optional().describe('The author ID/username to add'),
-            role: z.string().optional().describe('The role to assign (admin, member, viewer)'),
-            display_name: z.string().optional().describe('Optional display name'),
-        })
-        .loose()
-)
-
-const TeamRemoveMemberSchema = z.preprocess(
-    preprocessMember,
-    z
-        .object({
-            author: z.string().trim().min(1).max(100).describe('The author ID/username to remove'),
-        })
-        .strict()
-)
-
-const TeamRemoveMemberSchemaMcp = z.preprocess(
-    preprocessMemberMcp,
-    z
-        .object({
-            author: z.string().optional().describe('The author ID/username to remove'),
-        })
-        .loose()
-)
-
-const TeamUpdateMemberRoleSchema = z.preprocess(
-    preprocessMember,
-    z
-        .object({
-            author: z.string().trim().min(1).max(100).describe('The author ID/username to update'),
-            role: z.enum(['admin', 'member', 'viewer']).describe('The new role to assign'),
-        })
-        .strict()
-)
-
-const TeamUpdateMemberRoleSchemaMcp = z.preprocess(
-    preprocessMemberMcp,
-    z
-        .object({
-            author: z.string().optional().describe('The author ID/username to update'),
-            role: z.string().optional().describe('The new role to assign (admin, member, viewer)'),
-        })
-        .loose()
-)
-
-const TeamGetMemberSchema = z.preprocess(
-    preprocessMember,
-    z
-        .object({
-            author: z.string().trim().min(1).max(100).describe('The author ID/username to fetch'),
-        })
-        .strict()
-)
-
-const TeamGetMemberSchemaMcp = z.preprocess(
-    preprocessMemberMcp,
-    z
-        .object({
-            author: z.string().optional().describe('The author ID/username to fetch'),
-        })
-        .loose()
-)
-
-const TeamListMembersSchema = z.object({}).strict()
-
-const TeamAddMemberOutputSchema = z.object({
-    success: z.boolean(), member: TeamMemberOutputSchema.optional(), message: z.string().optional(), error: z.string().optional(),
-}).extend(ErrorFieldsMixin.shape)
-const TeamRemoveMemberOutputSchema = z.object({
-    success: z.boolean(), message: z.string().optional(), error: z.string().optional(),
-}).extend(ErrorFieldsMixin.shape)
-const TeamSingleMemberOutputSchema = z.object({
-    success: z.boolean(), member: TeamMemberOutputSchema.optional(), error: z.string().optional(),
-}).extend(ErrorFieldsMixin.shape)
-const TeamListMembersOutputSchema = z.object({
-    success: z.boolean(), members: z.array(TeamMemberOutputSchema).optional(), count: z.number().optional(), error: z.string().optional(),
-}).extend(ErrorFieldsMixin.shape)
-
 // ============================================================================
 // Tool Definitions
 // ============================================================================
+
+const UNSUPPORTED_MEMBER_RESPONSE = {
+    success: false,
+    error: 'Database adapter does not support team membership',
+    code: 'UNSUPPORTED',
+    category: 'configuration',
+    recoverable: false,
+} as const
 
 function executeTeamAddMember(
     teamDb: NonNullable<ToolContext['teamDb']>,
     context: ToolContext,
     params: unknown
 ): unknown {
-    if (teamDb.addTeamMember === undefined) {
-        return { success: false, error: 'Database adapter does not support team membership', code: 'UNSUPPORTED' }
-    }
+    if (teamDb.addTeamMember === undefined) return { ...UNSUPPORTED_MEMBER_RESPONSE }
 
     const input = TeamAddMemberSchema.parse(params)
     const caller = getCallerIdentity()
@@ -223,17 +96,31 @@ function executeTeamRemoveMember(
     context: ToolContext,
     params: unknown
 ): unknown {
-    if (teamDb.removeTeamMember === undefined) return { success: false, error: 'Unsupported' }
+    if (teamDb.removeTeamMember === undefined) return { ...UNSUPPORTED_MEMBER_RESPONSE }
 
     const { author } = TeamRemoveMemberSchema.parse(params)
     const caller = getCallerIdentity()
     if (author.toLowerCase() === caller.toLowerCase()) {
-        return { success: false, error: 'Cannot remove yourself. Have another admin do it.', code: 'VALIDATION_ERROR' }
+        return {
+            success: false,
+            error: 'Cannot remove yourself. Have another admin do it.',
+            code: 'VALIDATION_ERROR',
+            category: 'validation',
+            suggestion: 'Have another admin remove your account.',
+            recoverable: false,
+        }
     }
 
     const success = teamDb.removeTeamMember(author)
     if (!success) {
-        return { success: false, error: `Member ${author} not found`, code: 'RESOURCE_NOT_FOUND' }
+        return {
+            success: false,
+            error: `Member ${author} not found`,
+            code: 'RESOURCE_NOT_FOUND',
+            category: 'resource',
+            suggestion: 'Verify the member author ID via team_list_members and try again.',
+            recoverable: false,
+        }
     }
     triggerTeamNotifications(context)
     return { success: true, message: `Removed ${author} from team` }
@@ -244,7 +131,7 @@ function executeTeamUpdateMemberRole(
     context: ToolContext,
     params: unknown
 ): unknown {
-    if (teamDb.updateTeamMemberRole === undefined) return { success: false, error: 'Unsupported' }
+    if (teamDb.updateTeamMemberRole === undefined) return { ...UNSUPPORTED_MEMBER_RESPONSE }
 
     const { author, role } = TeamUpdateMemberRoleSchema.parse(params)
     if (role !== 'admin' && teamDb.listTeamMembers !== undefined) {
@@ -256,20 +143,30 @@ function executeTeamUpdateMemberRole(
                     success: false,
                     error: 'Cannot demote the last admin in the team. Promote another member to admin first.',
                     code: 'VALIDATION_ERROR',
+                    category: 'validation',
+                    suggestion: 'Promote another member to admin before demoting this member.',
+                    recoverable: false,
                 }
             }
         }
     }
     const updated = teamDb.updateTeamMemberRole(author, role)
     if (!updated) {
-        return { success: false, error: `Member ${author} not found`, code: 'RESOURCE_NOT_FOUND' }
+        return {
+            success: false,
+            error: `Member ${author} not found`,
+            code: 'RESOURCE_NOT_FOUND',
+            category: 'resource',
+            suggestion: 'Verify the member author ID via team_list_members and try again.',
+            recoverable: false,
+        }
     }
     triggerTeamNotifications(context)
     return { success: true, member: sanitizeMemberRecord(updated) }
 }
 
 function executeTeamListMembers(teamDb: NonNullable<ToolContext['teamDb']>, params: unknown): unknown {
-    if (teamDb.listTeamMembers === undefined) return { success: false, error: 'Unsupported' }
+    if (teamDb.listTeamMembers === undefined) return { ...UNSUPPORTED_MEMBER_RESPONSE }
     TeamListMembersSchema.parse(params ?? {})
 
     const members = teamDb.listTeamMembers().map(sanitizeMemberRecord)
@@ -277,12 +174,19 @@ function executeTeamListMembers(teamDb: NonNullable<ToolContext['teamDb']>, para
 }
 
 function executeTeamGetMember(teamDb: NonNullable<ToolContext['teamDb']>, params: unknown): unknown {
-    if (teamDb.getTeamMember === undefined) return { success: false, error: 'Unsupported' }
+    if (teamDb.getTeamMember === undefined) return { ...UNSUPPORTED_MEMBER_RESPONSE }
 
     const { author } = TeamGetMemberSchema.parse(params)
     const member = teamDb.getTeamMember(author)
     if (!member) {
-        return { success: false, error: `Member ${author} not found`, code: 'RESOURCE_NOT_FOUND' }
+        return {
+            success: false,
+            error: `Member ${author} not found`,
+            code: 'RESOURCE_NOT_FOUND',
+            category: 'resource',
+            suggestion: 'Verify the member author ID via team_list_members and try again.',
+            recoverable: false,
+        }
     }
     return { success: true, member: sanitizeMemberRecord(member) }
 }

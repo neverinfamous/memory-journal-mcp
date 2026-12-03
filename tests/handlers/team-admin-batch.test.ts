@@ -7,7 +7,26 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { callTool as _callTool } from '../../src/handlers/tools/index.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
+import {
+    TeamBatchDeleteEntriesSchemaMcp,
+    TeamBatchUpdateEntriesSchemaMcp,
+} from '../../src/handlers/tools/team/schemas.js'
 import { isRecord } from '../../src/utils/type-guards.js'
+
+function assertAllMcpFieldsDescribed(schema: { out: unknown }): void {
+    const out = schema.out
+    if (!isRecord(out) || !isRecord(out['shape'])) {
+        throw new Error('Expected ZodPipe wrapping ZodObject with shape')
+    }
+    for (const [key, field] of Object.entries(out['shape'])) {
+        const description =
+            isRecord(field) && typeof field['description'] === 'string'
+                ? field['description']
+                : undefined
+        expect(description, `Missing .describe() on field '${key}'`).toBeDefined()
+        expect((description ?? '').trim().length, `Blank .describe() on '${key}'`).toBeGreaterThan(0)
+    }
+}
 
 const callTool = (
     name: any,
@@ -471,6 +490,11 @@ describe('Team Admin Batch Tool Handlers', () => {
                 expect(res['success'], `Expected failure for ${JSON.stringify(args)}`).toBe(false)
                 expect(res['code'], `Expected VALIDATION_ERROR for ${JSON.stringify(args)}`).toBe('VALIDATION_ERROR')
             }
+        })
+
+        it('describes all TeamBatchUpdateEntriesSchemaMcp and TeamBatchDeleteEntriesSchemaMcp fields', () => {
+            assertAllMcpFieldsDescribed(TeamBatchUpdateEntriesSchemaMcp)
+            assertAllMcpFieldsDescribed(TeamBatchDeleteEntriesSchemaMcp)
         })
     })
 })

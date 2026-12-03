@@ -205,12 +205,16 @@ test.describe('Zod Sweep: Team', () => {
         'team_delete_entry',
         'team_restore_entry',
         'team_batch_create_entries',
+        'team_batch_delete_entries',
         'team_add_author_alias',
+        'team_remove_author_alias',
         'team_import_markdown',
         'team_merge_tags',
         'team_link_entries',
         'team_semantic_search',
         'team_add_to_vector_index',
+        'team_add_member',
+        'team_update_member_role',
     ]
 
     for (const tool of tools) {
