@@ -359,11 +359,11 @@ describe('Pass 67 Audit — Storage, Locks, Scrubbers, Search, Interceptors, Scr
             expect(seeded.briefingConfig.defaultWorkspaceId).toBeUndefined()
 
             // AP1..AP4: Pass 67 prompt revision and embedded detector rules
-            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-02-audit-pass122')
+            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-02-audit-pass123')
             const cqText =
                 getCodeQualityAuditPromptDefinition().handler({ target: 'src', copilot: 'false' }, db)
                     .messages[0]?.content.text ?? ''
-            expect(cqText).toContain('Prompt revision: 2026-12-02-audit-pass122')
+            expect(cqText).toContain('Prompt revision: 2026-12-02-audit-pass123')
             expect(cqText).toContain('explore')
             expect(cqText).toContain('generalPurpose')
             expect(cqText).toContain('code-quality-audit')

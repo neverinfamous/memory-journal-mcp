@@ -7,9 +7,12 @@ import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { AUDIT_PROMPT_REVISION } from '../../src/handlers/prompts/adversarial-audit-factory.js'
 import { getPerformanceAuditPromptDefinition } from '../../src/handlers/prompts/adversarial-performance.js'
 import { getCodeQualityAuditPromptDefinition } from '../../src/handlers/prompts/adversarial-code-quality.js'
+import { getSecurityAuditPromptDefinition } from '../../src/handlers/prompts/adversarial-security.js'
 import { resolveEntryAnchors } from '../../src/handlers/tools/core/entry-anchors.js'
 import { createEntryFromFileInProcess } from '../../src/cli/commands/entry.js'
+import { parseRelationshipArray } from '../../src/cli/commands/entry-payload-parsers.js'
 import { createProgram, normalizeCliArgv, extractCommitForwardArgs } from '../../src/cli/program.js'
+import { assertSafeCliPath } from '../../src/vendor/commit/commit-security.js'
 import { main as runCommitMain } from '../../src/vendor/commit/commit.js'
 
 const TEST_GIT_ENV: NodeJS.ProcessEnv = {
@@ -126,7 +129,7 @@ describe('Pass 65 Commit Pipeline Hardening & Prompts (Q-M5, Q-M6, Q-L3, AP1–A
     })
 
     it('AP1–AP2: bumps AUDIT_PROMPT_REVISION to pass65 and embeds Pass 65 performance and code-quality checks', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-02-audit-pass122')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-02-audit-pass123')
 
         const adapter = new DatabaseAdapter(':memory:', { projectRegistry: {} })
         try {
@@ -136,7 +139,7 @@ describe('Pass 65 Commit Pipeline Hardening & Prompts (Q-M5, Q-M6, Q-L3, AP1–A
                 adapter
             )
             const perfText = perfRes.messages[0]?.content.text ?? ''
-            expect(perfText).toContain('Prompt revision: 2026-12-02-audit-pass122')
+            expect(perfText).toContain('Prompt revision: 2026-12-02-audit-pass123')
             expect(perfText).toContain('unconditional `git rev-parse --git-dir`')
             expect(perfText).toContain('two-stage batch path classifiers')
             expect(perfText).toContain('explore')
@@ -148,7 +151,7 @@ describe('Pass 65 Commit Pipeline Hardening & Prompts (Q-M5, Q-M6, Q-L3, AP1–A
                 adapter
             )
             const cqText = cqRes.messages[0]?.content.text ?? ''
-            expect(cqText).toContain('Prompt revision: 2026-12-02-audit-pass122')
+            expect(cqText).toContain('Prompt revision: 2026-12-02-audit-pass123')
             expect(cqText).toContain('--add scratch/')
             expect(cqText).toContain('--cwd ""')
             expect(cqText).toContain('--msg ""')
@@ -157,8 +160,57 @@ describe('Pass 65 Commit Pipeline Hardening & Prompts (Q-M5, Q-M6, Q-L3, AP1–A
             expect(cqText).toContain('explore')
             expect(cqText).toContain('generalPurpose')
             expect(cqText).not.toMatch(/[A-Z]:\\Users\\/i)
+
+            const secRes = await getSecurityAuditPromptDefinition().handler(
+                { target: 'src', copilot: 'false' },
+                adapter
+            )
+            const secText = secRes.messages[0]?.content.text ?? ''
+            expect(secText).toContain('Prompt revision: 2026-12-02-audit-pass123')
+            expect(secText).toContain('across both server and standalone CLI path validators')
+            expect(secText).not.toMatch(/[A-Z]:\\Users\\/i)
         } finally {
             adapter.close()
         }
+    })
+
+    it('Pass 123: enforces default-serve expectValue tracking in extractCommitForwardArgs, related_to alias parity, and mixed-slash UNC guard', () => {
+        const prog = createProgram().option('--json', 'Output help as JSON')
+        prog.command('serve [args...]', { isDefault: true })
+            .option('--default-workspace-id <id>', 'Default workspace')
+            .option('--auth-token <token>', 'Auth token')
+        prog.command('commit [args...]').allowUnknownOption(true).allowExcessArguments(true)
+
+        expect(
+            extractCommitForwardArgs(['--default-workspace-id', 'commit'], prog, ['--fallback'])
+        ).toEqual(['--fallback'])
+        expect(
+            extractCommitForwardArgs(
+                ['--default-workspace-id', '--auth-token', 'commit', '--msg', 'feat: ok'],
+                prog,
+                []
+            )
+        ).toEqual(['--msg', 'feat: ok'])
+        expect(
+            extractCommitForwardArgs(['--', 'commit', '--msg', 'feat: ok'], prog, ['--fallback'])
+        ).toEqual(['--fallback'])
+
+        expect(
+            parseRelationshipArray(
+                [
+                    { target_id: 12, relation_type: 'related_to' },
+                    { target_id: 13, relation_type: 'relates_to' },
+                ],
+                '--rel'
+            )
+        ).toEqual([
+            { target_id: 12, relation_type: 'references' },
+            { target_id: 13, relation_type: 'references' },
+        ])
+
+        expect(() => assertSafeCliPath('\\/evil-server\\share\\file.ts', '--add')).toThrow(
+            /UNC and Win32 device paths are not allowed/
+        )
+        expect(() => assertSafeCliPath('CONIN$.txt', '--add')).toThrow(/reserved device name/)
     })
 })

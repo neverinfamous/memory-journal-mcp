@@ -5,8 +5,9 @@ import path from 'node:path';
 
 const WIN32_DRIVE_PREFIX_RE = /^[a-zA-Z]:/;
 const WIN32_DRIVE_REL_RE = /^[a-zA-Z]:(?![\\/])/;
+const UNC_OR_WIN_DEVICE_PREFIX_RE = /^[\\/]{2}/;
 const WIN32_RESERVED_NAMES: ReadonlySet<string> = new Set([
-  'CON', 'PRN', 'AUX', 'NUL',
+  'CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$',
   'COM1', 'COM2', 'COM3', 'COM4', 'COM5', 'COM6', 'COM7', 'COM8', 'COM9',
   'LPT1', 'LPT2', 'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9',
 ]);
@@ -54,7 +55,7 @@ export function assertSafeCliPath(rawPath: string, flagName: string): void {
   if (rawPath.includes('\0')) {
     throw new Error(`Unsafe ${flagName} path: NUL byte is not allowed.`);
   }
-  if (rawPath.startsWith('\\\\') || rawPath.startsWith('//')) {
+  if (UNC_OR_WIN_DEVICE_PREFIX_RE.test(rawPath)) {
     throw new Error(`Unsafe ${flagName} path: UNC and Win32 device paths are not allowed.`);
   }
   if (WIN32_DRIVE_REL_RE.test(rawPath)) {
@@ -197,13 +198,9 @@ export function readBoundedHistoryFile(resolvedPath: string, maxBytes = 65536): 
   if (lstat.isSymbolicLink() || !lstat.isFile()) {
     throw new Error(`--history-file must point to a regular non-symlink file: ${resolvedPath}`);
   }
-  const realDir = fs.realpathSync.native(path.dirname(resolvedPath));
-  const canonicalTarget = path.join(realDir, path.basename(resolvedPath));
-  if (isSensitiveRepoPath(canonicalTarget)) {
-    throw new Error(`Refusing to read sensitive file for --history-file: ${resolvedPath}`);
-  }
   const realTarget = fs.realpathSync.native(resolvedPath);
-  if (isSensitiveRepoPath(realTarget)) {
+  const canonicalTarget = path.join(path.dirname(realTarget), path.basename(resolvedPath));
+  if (isSensitiveRepoPath(canonicalTarget) || isSensitiveRepoPath(realTarget)) {
     throw new Error(`Refusing to read sensitive file for --history-file: ${resolvedPath}`);
   }
   if (lstat.size > maxBytes) {

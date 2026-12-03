@@ -4,7 +4,6 @@ import type { ServerOptions } from '../../server/mcp-server/types.js'
 import { type CliCommandLike, ConfigResolver } from '../../utils/config-resolver.js'
 import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
 import { buildServerOptions } from '../server-options-builder.js'
-import { dumpConfigAndExit } from '../dump-config.js'
 
 /** Sentinel error carrying an exit code so DB-backed CLI actions run `finally { db.close() }` before exiting. */
 export class CliExitError extends Error {
@@ -55,6 +54,7 @@ export async function getCliCommandDb(
 
     // [INVARIANT] `--dump-config` is answered before any database is opened (H13).
     if (options['dumpConfig'] === true) {
+        const { dumpConfigAndExit } = await import('../dump-config.js')
         dumpConfigAndExit(serverOptions, { exit: failExit })
     }
 

@@ -178,6 +178,7 @@
       "source": ".agents/scripts",
       "files": [
         "commit-cli-help.ts",
+        "commit-cli-normalize.ts",
         "commit-cli-schema.ts",
         "commit-git-paths.ts",
         "commit-journal-bridge.ts",
@@ -187,8 +188,8 @@
         "commit-win-cmd.ts",
         "commit.ts"
       ],
-      "syncedAt": "2026-11-30T12:37:12.636Z",
-      "syncedFromCommit": "fd7b84b0386ffcb65bd7aab0dd80c5a7e7309aa2"
+      "syncedAt": "2026-12-03T01:02:06.808Z",
+      "syncedFromCommit": "a02576d428fd83cbead5308b15ddbf2a8a680790"
     }
   }
 }

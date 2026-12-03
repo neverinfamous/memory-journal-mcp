@@ -270,6 +270,6 @@ describe('Pass 93 Audit — Pass 14 Remediations', () => {
         } finally {
             conn.close()
         }
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-02-audit-pass122')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-02-audit-pass123')
     })
 })

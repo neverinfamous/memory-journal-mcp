@@ -426,24 +426,23 @@ export function extractCommitForwardArgs(
     program: Command,
     fallbackArgs: readonly string[]
 ): string[] {
-    const valueTakingGlobalFlags = new Set<string>()
-    for (const opt of program.options) {
-        if (opt.required || opt.optional) {
-            if (opt.short !== undefined) valueTakingGlobalFlags.add(opt.short)
-            if (opt.long !== undefined) valueTakingGlobalFlags.add(opt.long)
-        }
-    }
-    let commitIdx = -1
+    const valueFlags = new Set<string>()
+    addCommandValueFlags(program, valueFlags)
+    const defaultSub = getDefaultSubcommand(program)
+    if (defaultSub !== undefined) addCommandValueFlags(defaultSub, valueFlags)
+    let expectValue = false
     for (let i = 0; i < rawTail.length; i++) {
         const token = rawTail[i]
+        if (token === undefined) break
+        if (expectValue) {
+            expectValue = false
+            continue
+        }
         if (token === '--') break
-        if (token === 'commit') {
-            const prev = i > 0 ? rawTail[i - 1] : undefined
-            if (prev === undefined || !valueTakingGlobalFlags.has(prev)) {
-                commitIdx = i
-                break
-            }
+        if (token === 'commit') return rawTail.slice(i + 1)
+        if (token.startsWith('-') && !token.includes('=')) {
+            expectValue = valueFlags.has(token.startsWith('--') ? token.replace(/_/g, '-') : token)
         }
     }
-    return commitIdx !== -1 ? rawTail.slice(commitIdx + 1) : [...fallbackArgs]
+    return [...fallbackArgs]
 }
