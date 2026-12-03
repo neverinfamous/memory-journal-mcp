@@ -267,7 +267,10 @@ describe('Team Vector Tool Handlers', () => {
                 undefined,
                 teamDb
             )) as any
+            expect(result.success).toBe(false)
             expect(result.available).toBe(false)
+            expect(result.code).toBe('CONFIGURATION_ERROR')
+            expect(result.category).toBe('configuration')
             expect(result.error).toContain('Team vector search not available')
         })
     })

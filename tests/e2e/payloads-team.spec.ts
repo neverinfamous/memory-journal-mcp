@@ -192,6 +192,30 @@ test.describe('Payload Contracts: Team Tools (no TEAM_DB_PATH)', () => {
         expectConfigError(payload)
     })
 
+    test('team_batch_update_entries → CONFIGURATION_ERROR', async () => {
+        const payload = await callToolAndParse(client, 'team_batch_update_entries', {
+            workspace_id: 'test-ws',
+            project_number: 999,
+            updates: [{ entry_id: 1, content: 'updated' }],
+        })
+        expectConfigError(payload)
+    })
+
+    test('team_list_author_aliases → CONFIGURATION_ERROR', async () => {
+        const payload = await callToolAndParse(client, 'team_list_author_aliases', {
+            workspace_id: 'test-ws',
+            project_number: 999,
+        })
+        expectConfigError(payload)
+    })
+
+    test('team_remove_member → CONFIGURATION_ERROR', async () => {
+        const payload = await callToolAndParse(client, 'team_remove_member', {
+            author: 'tmp_member',
+        })
+        expectConfigError(payload)
+    })
+
     // --- Vector ---
     test('team_semantic_search → CONFIGURATION_ERROR', async () => {
         const payload = await callToolAndParse(client, 'team_semantic_search', {
@@ -201,12 +225,10 @@ test.describe('Payload Contracts: Team Tools (no TEAM_DB_PATH)', () => {
         expectConfigError(payload)
     })
 
-    test('team_get_vector_index_stats → { available: false } when unconfigured', async () => {
-        // This tool uses a different response shape when teamDb is null:
-        // { available: false, error: string } instead of TEAM_DB_ERROR_RESPONSE
+    test('team_get_vector_index_stats → { available: false, code: CONFIGURATION_ERROR } when unconfigured', async () => {
         const payload = await callToolAndParse(client, 'team_get_vector_index_stats', {})
         expect(payload.available).toBe(false)
-        expect(typeof payload.error).toBe('string')
+        expectConfigError(payload)
     })
 
     test('team_rebuild_vector_index → CONFIGURATION_ERROR', async () => {

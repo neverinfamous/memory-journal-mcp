@@ -346,4 +346,40 @@ describe('Team Part 3 Suite 11 Schema & Handler Boundaries', () => {
         expect(staleConflict['success']).toBe(false)
         expect(staleConflict['code']).toBe('AGGREGATE_ERROR')
     })
+
+    it('returns structured CONFIGURATION_ERROR across Team Part 3 tools when teamDb or teamVectorManager is unavailable', async () => {
+        const missingDbCases: Array<[string, Record<string, unknown>]> = [
+            ['team_get_vector_index_stats', {}],
+            ['team_list_author_aliases', {}],
+            ['team_batch_update_entries', { workspace_id: 'test-ws', project_number: 999, updates: [{ entry_id: 1, content: 'x' }] }],
+        ]
+        for (const [toolName, args] of missingDbCases) {
+            const res = readRec(
+                await callTool(toolName, args, personalDb, undefined, undefined, config)
+            )
+            expect(res['success'], `${toolName} missing teamDb`).toBe(false)
+            expect(res['code'], `${toolName} missing teamDb code`).toBe('CONFIGURATION_ERROR')
+            expect(res['category'], `${toolName} missing teamDb category`).toBe('configuration')
+            if (toolName === 'team_get_vector_index_stats') {
+                expect(res['available']).toBe(false)
+            }
+        }
+
+        const missingVectorRes = readRec(
+            await callTool(
+                'team_get_vector_index_stats',
+                {},
+                personalDb,
+                undefined,
+                undefined,
+                config,
+                undefined,
+                teamDb
+            )
+        )
+        expect(missingVectorRes['success']).toBe(false)
+        expect(missingVectorRes['available']).toBe(false)
+        expect(missingVectorRes['code']).toBe('CONFIGURATION_ERROR')
+        expect(missingVectorRes['category']).toBe('configuration')
+    })
 })

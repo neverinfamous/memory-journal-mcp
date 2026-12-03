@@ -71,11 +71,20 @@ function executeTeamGetVectorIndexStats(
             parsed.project_number !== undefined ||
             parsed.session_id !== undefined
         if (!teamDb) {
-            return { success: false, available: false, error: TEAM_DB_ERROR_RESPONSE.error }
+            return { ...TEAM_DB_ERROR_RESPONSE, available: false }
         }
 
         if (!teamVectorManager) {
-            return { success: false, available: false, error: 'Team vector search not available' }
+            return {
+                success: false,
+                available: false,
+                error: 'Team vector search not available',
+                code: 'CONFIGURATION_ERROR',
+                category: 'configuration',
+                suggestion:
+                    'Enable semantic search with --auto-rebuild-index or set up the vector manager',
+                recoverable: false,
+            }
         }
 
         const stats = teamVectorManager.getStats()
