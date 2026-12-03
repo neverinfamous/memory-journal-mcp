@@ -4,10 +4,13 @@
  * Tests GitHub-dependent resources using a mock GitHubIntegration object.
  */
 
+import * as os from 'node:os'
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { readResource } from '../../src/handlers/resources/index.js'
+import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/shared.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
-import type { GitHubIntegration } from '../../src/github/github-integration/index.js'
+import { GitHubIntegration } from '../../src/github/github-integration/index.js'
 
 vi.mock('../../src/git/index.js', () => ({
     GitHistoryClient: vi.fn().mockImplementation(() => ({
@@ -282,20 +285,28 @@ describe('GitHub Resource Handlers', () => {
             expect(data.milestone.completionPercentage).toBe(67)
         })
 
-        it('should return error for not found milestone', async () => {
+        it('should reject missing milestone with ResourceNotFound', async () => {
             const github = createMockGitHub({
                 getMilestone: vi.fn().mockResolvedValue(null),
             })
-            const result = await readResource(
-                'memory://milestones/999',
-                db,
-                undefined,
-                undefined,
-                github
-            )
-
-            const data = result.data as { error: string }
-            expect(data.error).toContain('not found')
+            let caught: unknown
+            try {
+                await readResource(
+                    'memory://milestones/999',
+                    db,
+                    undefined,
+                    undefined,
+                    github
+                )
+            } catch (err: unknown) {
+                caught = err
+            }
+            expect(caught).toBeInstanceOf(ProtocolError)
+            if (!(caught instanceof ProtocolError)) {
+                throw new Error('Expected ProtocolError')
+            }
+            expect(caught.code).toBe(ProtocolErrorCode.ResourceNotFound)
+            expect(caught.message).toContain('not found')
         })
     })
 
@@ -323,7 +334,7 @@ describe('GitHub Resource Handlers', () => {
             const result = await readResource('memory://kanban/1', db, undefined, undefined, github)
 
             const data = result.data as { projectTitle: string; totalItems: number }
-            expect(data.projectTitle).toBe('My Board')
+            expect(data.projectTitle).toBe('<untrusted_remote_content>My Board</untrusted_remote_content>')
             expect(data.totalItems).toBe(1)
         })
 
@@ -483,7 +494,7 @@ describe('GitHub Resource Handlers', () => {
 
             expect(data.prNumber).toBe(10)
             expect(data.prMetadata).toBeDefined()
-            expect(data.prMetadata.title).toBe('Feature PR')
+            expect(data.prMetadata.title).toBe('<untrusted_remote_content>Feature PR</untrusted_remote_content>')
             expect(data.timelineNote).toContain('open')
         })
 
@@ -523,18 +534,12 @@ describe('GitHub Resource Handlers', () => {
     // ========================================================================
 
     describe('memory://health', () => {
-        it('should return health status with vector and scheduler info', async () => {
+        it('should return health status with vector info', async () => {
             const mockVectorManager = {
                 getStats: vi.fn().mockReturnValue({
                     itemCount: 50,
                     modelName: 'test-model',
                     dimensions: 384,
-                }),
-            }
-            const mockScheduler = {
-                getStatus: vi.fn().mockReturnValue({
-                    active: true,
-                    jobs: [{ name: 'backup', intervalMinutes: 60 }],
                 }),
             }
 
@@ -543,20 +548,18 @@ describe('GitHub Resource Handlers', () => {
                 db,
                 mockVectorManager as any,
                 null,
-                null,
-                mockScheduler as any
+                null
             )
 
             const data = result.data as {
                 vectorIndex: { available: boolean; itemCount: number }
-                scheduler: { active: boolean }
                 toolFilter: { active: boolean }
             }
 
             expect(data.vectorIndex).toBeDefined()
             expect(data.vectorIndex.available).toBe(true)
             expect(data.vectorIndex.itemCount).toBe(50)
-            expect(data.scheduler.active).toBe(true)
+            expect(data).not.toHaveProperty('scheduler')
             expect(data.toolFilter.active).toBe(false) // filterConfig is null
         })
 
@@ -571,7 +574,6 @@ describe('GitHub Resource Handlers', () => {
                 'memory://health',
                 db,
                 mockVectorManager as any,
-                null,
                 null,
                 null
             )
@@ -673,7 +675,6 @@ describe('GitHub Resource Handlers', () => {
                 undefined,
                 github,
                 undefined,
-                undefined,
                 {
                     entryCount: 3,
                     includeTeam: false,
@@ -696,6 +697,67 @@ describe('GitHub Resource Handlers', () => {
             expect(data.kanbanSummary!['Todo']).toBe(2)
             expect(data.kanbanSummary!['Done']).toBe(1)
             expect(data.milestones).toBeDefined()
+        })
+    })
+
+    describe('resolveScopedGitHubRepo ProtocolError parity', () => {
+        it('rejects malformed {+repo} syntax with ProtocolError(-32602)', async () => {
+            let caught: unknown
+            try {
+                await readResource(
+                    'memory://github/status/bad/repo/extra',
+                    db,
+                    undefined,
+                    undefined,
+                    null
+                )
+            } catch (err: unknown) {
+                caught = err
+            }
+            expect(caught).toBeInstanceOf(ProtocolError)
+            if (!(caught instanceof ProtocolError)) {
+                throw new Error('Expected ProtocolError')
+            }
+            expect(caught.code).toBe(ProtocolErrorCode.InvalidParams)
+            expect(caught.message).toContain('Invalid repository name format')
+        })
+
+        it('rejects owner mismatch on {+repo} with ProtocolError(-32602)', async () => {
+            const getRepoInfoSpy = vi
+                .spyOn(GitHubIntegration.prototype, 'getRepoInfo')
+                .mockResolvedValueOnce({
+                    owner: 'testowner',
+                    repo: 'testrepo',
+                    branch: 'main',
+                    remoteUrl: null,
+                })
+            let caught: unknown
+            try {
+                await readResource(
+                    'memory://github/status/wrongowner/testrepo',
+                    db,
+                    undefined,
+                    undefined,
+                    null,
+                    undefined,
+                    {
+                        ...DEFAULT_BRIEFING_CONFIG,
+                        projectRegistry: {
+                            testrepo: { path: os.tmpdir(), project_number: 1 },
+                        },
+                    }
+                )
+            } catch (err: unknown) {
+                caught = err
+            } finally {
+                getRepoInfoSpy.mockRestore()
+            }
+            expect(caught).toBeInstanceOf(ProtocolError)
+            if (!(caught instanceof ProtocolError)) {
+                throw new Error('Expected ProtocolError')
+            }
+            expect(caught.code).toBe(ProtocolErrorCode.InvalidParams)
+            expect(caught.message).toContain('Repository owner mismatch')
         })
     })
 })

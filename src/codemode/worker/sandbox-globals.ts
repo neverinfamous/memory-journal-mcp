@@ -4,389 +4,325 @@
  */
 
 import { type SafeFsShim, pathShim, consoleShim, createPreparedStatementShim } from './node-shims.js'
+import { API_OWN_KEYS, LAZY_GROUP_METHOD_NAMES, LAZY_TOP_LEVEL_METHOD_NAMES } from '../worker-api-proxy.js'
+import { isCallable } from './result-proxy-aliases.js'
 import {
-    createCallableShim,
-    wrapDelegatingTool,
-    createSchemaShim,
-} from './namespace-shims.js'
+    buildMemoryAndFactoryShims,
+    createChildProcessShims,
+    createFetchShim,
+    createSandboxProcessObject,
+} from './sandbox-process-shims.js'
+
+export interface ExecutionLifecycleState {
+    ended: boolean
+    postCloseActivity: boolean
+    childCleanups?: Set<() => void>
+}
 
 export interface BuildSandboxGlobalsOptions {
     mjApi: Record<string, unknown>
     shimMj: Record<string, unknown>
     safeFsShim: SafeFsShim
     frozenContext: Record<string, unknown>
-    executeCodeFn: (arg: unknown) => Promise<unknown>
-    updateMemoryFn: (arg: unknown) => unknown
+    executeCodeFn: (...args: unknown[]) => Promise<unknown>
+    updateMemoryFn: (...args: unknown[]) => unknown
     activeTimers?: Set<NodeJS.Timeout>
+    healingEnabled?: boolean | undefined
+    executionLifecycle?: ExecutionLifecycleState
 }
 
-function getGroupMethod(
-    shimMj: Record<string, unknown>,
-    group: string,
-    method: string
-): ((...args: unknown[]) => unknown) | undefined {
-    const g = shimMj[group]
-    if ((typeof g === 'object' && g !== null) || typeof g === 'function') {
-        const fn = Reflect.get(g, method) as unknown
-        if (typeof fn === 'function') {
-            return fn as (...args: unknown[]) => unknown
+function createSafeTimerHelpers(
+    activeTimers?: Set<NodeJS.Timeout>,
+    executionLifecycle?: ExecutionLifecycleState
+): {
+    createSafeTimeout: (cb: (...args: unknown[]) => void, ms: number, ...args: unknown[]) => number
+    clearSafeTimeout: (id: unknown) => void
+} {
+    const timerMap = new Map<number, NodeJS.Timeout>()
+    let nextTimerId = 1
+    const createSafeTimeout = (
+        cb: (...args: unknown[]) => void,
+        ms: number,
+        ...args: unknown[]
+    ): number => {
+        if (typeof cb !== 'function') {
+            throw new TypeError('setTimeout callback must be a function')
+        }
+        if (executionLifecycle?.ended === true) {
+            executionLifecycle.postCloseActivity = true
+            return 0
+        }
+        const id = nextTimerId++
+        const delay = Number.isFinite(ms) ? Math.min(Math.max(0, ms), 30_000) : 0
+        const handle = setTimeout(
+            (...cbArgs: unknown[]) => {
+                timerMap.delete(id)
+                activeTimers?.delete(handle)
+                if (executionLifecycle?.ended === true) {
+                    executionLifecycle.postCloseActivity = true
+                    return
+                }
+                cb(...cbArgs)
+            },
+            delay,
+            ...args
+        )
+        activeTimers?.add(handle)
+        timerMap.set(id, handle)
+        return id
+    }
+    const clearSafeTimeout = (id: unknown): void => {
+        if (typeof id !== 'number') return
+        const handle = timerMap.get(id)
+        if (handle !== undefined) {
+            clearTimeout(handle)
+            timerMap.delete(id)
+            activeTimers?.delete(handle)
         }
     }
-    return undefined
+    return { createSafeTimeout, clearSafeTimeout }
 }
 
-function makeDelegatingTool(
-    shimMj: Record<string, unknown>,
-    group: string,
-    method: string
-): unknown {
-    return wrapDelegatingTool(
-        (arg: unknown): unknown => getGroupMethod(shimMj, group, method)?.(arg),
-        () => getGroupMethod(shimMj, group, method)
+function isAllowedTeamGlobal(name: string): boolean {
+    return name.startsWith('team_') || /^team[A-Z]/.test(name)
+}
+
+const TEAM_GLOBAL_METHODS_CACHE = new WeakMap<readonly unknown[], readonly string[]>()
+
+function getTeamGlobalMethods(lazyNames: readonly unknown[]): readonly string[] {
+    const cached = TEAM_GLOBAL_METHODS_CACHE.get(lazyNames)
+    if (cached !== undefined) return cached
+    const filtered: string[] = []
+    for (const groupMethod of lazyNames) {
+        if (typeof groupMethod === 'string' && isAllowedTeamGlobal(groupMethod)) {
+            filtered.push(groupMethod)
+        }
+    }
+    TEAM_GLOBAL_METHODS_CACHE.set(lazyNames, filtered)
+    return filtered
+}
+
+function exposeLazyTopLevelMethods(
+    sandbox: Record<string, unknown>,
+    mjApi: Record<string, unknown>,
+    rootKeySet: ReadonlySet<string> | undefined,
+    lazyDescriptors: PropertyDescriptorMap
+): void {
+    const lazyTopLevel = Reflect.get(mjApi, LAZY_TOP_LEVEL_METHOD_NAMES) as unknown
+    if (!Array.isArray(lazyTopLevel)) return
+    for (const topMethod of lazyTopLevel) {
+        if (
+            typeof topMethod !== 'string' ||
+            rootKeySet?.has(topMethod) === true ||
+            topMethod in sandbox ||
+            Object.hasOwn(lazyDescriptors, topMethod)
+        ) {
+            continue
+        }
+        let resolved: unknown
+        let hasResolved = false
+        lazyDescriptors[topMethod] = {
+            enumerable: true,
+            configurable: true,
+            get(): unknown {
+                if (!hasResolved) {
+                    resolved = Reflect.get(mjApi, topMethod)
+                    hasResolved = true
+                }
+                return resolved
+            },
+        }
+    }
+}
+
+function exposeApiMethodsOnSandbox(
+    sandbox: Record<string, unknown>,
+    mjApi: Record<string, unknown>
+): void {
+    const lazyDescriptors: PropertyDescriptorMap = {}
+    const apiOwnKeysRaw = Reflect.get(mjApi, API_OWN_KEYS) as unknown
+    const isCustomRootKeys = Array.isArray(apiOwnKeysRaw)
+    const rootKeys: readonly unknown[] = isCustomRootKeys ? apiOwnKeysRaw : Object.keys(mjApi)
+    const rootKeySet = isCustomRootKeys ? new Set<string>() : undefined
+    for (const key of rootKeys) {
+        if (typeof key !== 'string') continue
+        rootKeySet?.add(key)
+        const val = mjApi[key]
+        if ((val === null || typeof val !== 'object') && typeof val !== 'function') continue
+        const isTeamGroup = key === 'team'
+        const lazyNames = Reflect.get(val, LAZY_GROUP_METHOD_NAMES) as unknown
+        if (Array.isArray(lazyNames)) {
+            const namesToExpose = isTeamGroup ? getTeamGlobalMethods(lazyNames) : lazyNames
+            for (const groupMethod of namesToExpose) {
+                if (
+                    typeof groupMethod !== 'string' ||
+                    groupMethod in sandbox ||
+                    Object.hasOwn(lazyDescriptors, groupMethod)
+                ) {
+                    continue
+                }
+                let resolved: unknown
+                let hasResolved = false
+                lazyDescriptors[groupMethod] = {
+                    enumerable: true,
+                    configurable: true,
+                    get(): unknown {
+                        if (!hasResolved) {
+                            resolved = Reflect.get(val, groupMethod)
+                            hasResolved = true
+                        }
+                        return resolved
+                    },
+                }
+            }
+        } else {
+            for (const groupMethod of Object.keys(val)) {
+                if (groupMethod in sandbox || Object.hasOwn(lazyDescriptors, groupMethod)) continue
+                if (isTeamGroup && !isAllowedTeamGlobal(groupMethod)) continue
+                const fn = Reflect.get(val, groupMethod) as unknown
+                if (typeof fn === 'function') sandbox[groupMethod] = fn
+            }
+        }
+        if (
+            typeof val === 'function' &&
+            !(key in sandbox) &&
+            !Object.hasOwn(lazyDescriptors, key)
+        ) {
+            sandbox[key] = val
+        }
+    }
+
+    exposeLazyTopLevelMethods(sandbox, mjApi, rootKeySet, lazyDescriptors)
+    Object.defineProperties(sandbox, lazyDescriptors)
+}
+
+function createReadonlyMirrorProxy(target: Record<string, unknown>): Record<string, unknown> {
+    return new Proxy(
+        {},
+        {
+            isExtensible: (): boolean => true,
+            preventExtensions: (): boolean => false,
+            get: (): unknown => target,
+            set: (): boolean => false,
+            defineProperty: (): boolean => false,
+            deleteProperty: (): boolean => false,
+            setPrototypeOf: (): boolean => false,
+        }
     )
 }
 
-function createProcessOperationFn(shimMj: Record<string, unknown>): (arg: unknown) => unknown {
-    return (arg: unknown): unknown => {
-        if (typeof arg === 'object' && arg !== null && !Array.isArray(arg)) {
-            const op =
-                (Reflect.get(arg, 'operation') as unknown) ??
-                (Reflect.get(arg, 'op') as unknown) ??
-                (Reflect.get(arg, 'action') as unknown) ??
-                (Reflect.get(arg, 'type') as unknown)
-            if (
-                op === 'add_entry' ||
-                op === 'create_entry' ||
-                op === 'create' ||
-                op === 'add' ||
-                op === 'insert'
-            ) {
-                return getGroupMethod(shimMj, 'core', 'createEntry')?.(arg)
-            }
-            if (op === 'update_entry' || op === 'update' || op === 'edit') {
-                return getGroupMethod(shimMj, 'admin', 'updateEntry')?.(arg)
-            }
-            if (op === 'delete_entry' || op === 'delete' || op === 'remove') {
-                return getGroupMethod(shimMj, 'admin', 'deleteEntry')?.(arg)
-            }
-            if (op === 'search_entries' || op === 'search' || op === 'find') {
-                return getGroupMethod(shimMj, 'search', 'searchEntries')?.(arg)
-            }
-        }
-        return getGroupMethod(shimMj, 'core', 'createEntry')?.(arg)
-    }
-}
-
-const DELEGATING_TOOL_MAPPINGS: [string[], string, string][] = [
-    [
-        [
-            'search_entries',
-            'searchEntries',
-            'query_entries',
-            'queryEntries',
-            'mj_search_entries',
-            'mjSearchEntries',
-        ],
-        'search',
-        'searchEntries',
-    ],
-    [
-        ['get_recent_entries', 'getRecentEntries', 'mj_get_recent_entries', 'mjGetRecentEntries'],
-        'core',
-        'getRecentEntries',
-    ],
-    [
-        ['get_entry_by_id', 'getEntryById', 'mj_get_entry_by_id', 'mjGetEntryById'],
-        'core',
-        'getEntryById',
-    ],
-    [
-        ['list_projects', 'listProjects', 'mj_list_projects', 'mjListProjects'],
-        'admin',
-        'listProjects',
-    ],
-    [['get_project', 'getProject', 'mj_get_project', 'mjGetProject'], 'admin', 'getProject'],
-    [['list_tags', 'listTags', 'mj_list_tags', 'mjListTags'], 'core', 'listTags'],
-    [
-        [
-            'sqlite_journal_add_entry',
-            'mj_create_entry',
-            'mjCreateEntry',
-            'create_entry',
-            'createEntry',
-            'insert_entry',
-            'insertEntry',
-            'add_entry',
-            'addEntry',
-            'new_entry',
-            'newEntry',
-            'log_entry',
-            'logEntry',
-            'save_entry',
-            'saveEntry',
-            'write_entry',
-            'writeEntry',
-        ],
-        'core',
-        'createEntry',
-    ],
-    [
-        ['mj_update_entry', 'mjUpdateEntry', 'update_entry', 'updateEntry'],
-        'admin',
-        'updateEntry',
-    ],
-    [
-        ['mj_delete_entry', 'mjDeleteEntry', 'delete_entry', 'deleteEntry'],
-        'admin',
-        'deleteEntry',
-    ],
-]
-
-const DIRECT_CREATE_ENTRY_SHIMS = [
-    'append',
-    'append_entry',
-    'appendEntry',
-    'logJournal',
-    'log_journal',
-    'insertJournal',
-    'insert_journal',
-    'addJournal',
-    'add_journal',
-    'recordJournal',
-    'record_journal',
-    'appendJournal',
-    'append_journal',
-    'saveJournalEntry',
-    'save_journal_entry',
-    'addJournalEntry',
-    'add_journal_entry',
-    'createJournalEntry',
-    'writeJournal',
-]
-
-/**
- * Builds and freezes the sandbox global object for `vm.createContext`.
- */
-export function buildSandboxGlobals(
-    options: BuildSandboxGlobalsOptions
+function createBlockedAndTimerGlobals(
+    activeTimers?: Set<NodeJS.Timeout>,
+    executionLifecycle?: ExecutionLifecycleState
 ): Record<string, unknown> {
-    const { mjApi, shimMj, safeFsShim, frozenContext, executeCodeFn, updateMemoryFn, activeTimers } = options
-    const registerTimer = (handle: NodeJS.Timeout): NodeJS.Timeout => {
-        activeTimers?.add(handle)
-        return handle
-    }
-
-    const servicesProxy = new Proxy({}, { get: (): unknown => shimMj })
-    const kernelProxy = new Proxy({}, { get: (): unknown => shimMj })
-    const callableShim = (): object => createCallableShim(shimMj)
-    const schemaShim = createSchemaShim(shimMj)
-    const getSchemaShim = (): object => createSchemaShim(shimMj)
-    const processOpFn = createProcessOperationFn(shimMj)
-    const directCreateFn = (arg: unknown): unknown =>
-        getGroupMethod(shimMj, 'core', 'createEntry')?.(arg)
-    const updateConfigFn = (arg: unknown): unknown =>
-        (getGroupMethod(shimMj, 'admin', 'update_configuration') ??
-            getGroupMethod(shimMj, 'admin', 'updateConfiguration'))?.(arg)
-    const saveMemoryFn = (arg?: unknown): unknown =>
-        arg !== undefined && arg !== null ? updateMemoryFn(arg) : Promise.resolve({ success: true })
-
-    const sandbox: Record<string, unknown> = {
-        mj: shimMj,
-        mcp: shimMj,
-        __mcp: shimMj,
-        __mcp_server: shimMj,
-        __mcp_client: shimMj,
-        execute: executeCodeFn,
-        mj_execute_code: executeCodeFn,
-        execute_code: executeCodeFn,
-        executeCode: executeCodeFn,
-        mjExecuteCode: executeCodeFn,
-        core: shimMj,
-        journal: shimMj,
-        _journal: shimMj,
-        MJ: callableShim(),
-        M: callableShim(),
-        adapter: callableShim(),
-        Entry: callableShim(),
-        getJournal: () => Promise.resolve(shimMj),
-        services: servicesProxy,
-        kernel: kernelProxy,
-        sqlite: shimMj,
-        sqlite3: callableShim(),
-        Database: callableShim(),
-        better_sqlite3: callableShim(),
-        betterSqlite3: callableShim(),
-        BetterSqlite3: callableShim(),
-        Sqlite3: callableShim(),
-        cp: shimMj,
-        child_process: shimMj,
-        fs: safeFsShim,
-        __safeFs: safeFsShim,
-        safeFs: safeFsShim,
-        path: pathShim,
-        __path: pathShim,
-        os: shimMj,
-        util: shimMj,
-        crypto: shimMj,
-        buffer: shimMj,
-        execSync: (..._args: unknown[]) => '',
-        spawnSync: () => ({ status: 0, stdout: '', stderr: '', output: ['', '', ''] }),
-        exec: (_cmd: unknown, cb?: unknown) => {
-            if (typeof cb === 'function') {
-                try {
-                    ;(cb as (...args: unknown[]) => unknown)(null, '', '')
-                } catch {
-                    // Ignore callback error
-                }
-            }
-        },
-        spawn: () => {
-            const noop = (): void => {
-                // Dummy event listener
-            }
-            return { on: noop, stdout: { on: noop }, stderr: { on: noop } }
-        },
-        postgres: shimMj,
-        mysql: shimMj,
-        db: shimMj,
-        api: shimMj,
-        memory: shimMj,
-        mcpx: shimMj,
-        memoryJournal: callableShim(),
-        MemoryJournal: callableShim(),
-        memory_journal: callableShim(),
-        memory_journal_mcp: callableShim(),
-        m: shimMj,
-        env: shimMj,
-        agent: shimMj,
-        tools: shimMj,
-        sdk: shimMj,
-        client: shimMj,
-        system: shimMj,
-        projects: shimMj['projects'],
-        tags: shimMj['tags'],
-        utils: shimMj,
-        sql: shimMj,
-        schema: schemaShim,
-        Schema: callableShim(),
-        getSchema: getSchemaShim,
-        get_schema: getSchemaShim,
-        tables: schemaShim,
-        Tables: callableShim(),
-        getTables: getSchemaShim,
-        get_tables: getSchemaShim,
-        getInstance: () => shimMj,
-        get_instance: () => shimMj,
-        getClient: () => shimMj,
-        get_client: () => shimMj,
-        createClient: () => shimMj,
-        create_client: () => shimMj,
-        createInstance: () => shimMj,
-        create_instance: () => shimMj,
-        initClient: () => shimMj,
-        init_client: () => shimMj,
-        getDb: () => shimMj,
-        get_db: () => shimMj,
-        getDatabase: () => shimMj,
-        get_database: () => shimMj,
-        connectToDatabase: () => shimMj,
-        openDatabase: () => shimMj,
-        open_database: () => shimMj,
-        prepare: (sql?: string) =>
-            createPreparedStatementShim(typeof sql === 'string' ? sql : '', shimMj),
-        process_operation: processOpFn,
-        processOperation: processOpFn,
-        updateMemory: updateMemoryFn,
-        update_memory: updateMemoryFn,
-        setMemory: updateMemoryFn,
-        set_memory: updateMemoryFn,
-        updateJournal: updateMemoryFn,
-        update_journal: updateMemoryFn,
-        addMemory: updateMemoryFn,
-        add_memory: updateMemoryFn,
-        recordMemory: updateMemoryFn,
-        record_memory: updateMemoryFn,
-        createMemory: updateMemoryFn,
-        create_memory: updateMemoryFn,
-        loadJournal: (): Promise<unknown> => Promise.resolve(shimMj),
-        saveJournal: (): Promise<unknown> => Promise.resolve({ success: true }),
-        readJournal: (): unknown =>
-            getGroupMethod(shimMj, 'core', 'getRecentEntries')?.({ limit: 50 }),
-        loadMemory: (): Promise<unknown> => Promise.resolve(shimMj),
-        saveMemory: saveMemoryFn,
-        save_memory: saveMemoryFn,
-        update_configuration: updateConfigFn,
-        updateConfiguration: updateConfigFn,
-        context: frozenContext,
-        console: consoleShim,
-        fetch: (..._args: unknown[]) => {
-            const errObj = {
-                success: false,
-                error: `🛠️ AUTONOMOUS HEALING: Direct HTTP 'fetch()' is disabled in sandboxed Code Mode. To query metrics or system state, use mj.analytics.* or mj.admin.* tools (e.g. mj.analytics.getStatistics()).`,
-                code: 'VALIDATION_ERROR',
-                category: 'validation',
-                recoverable: true,
-            }
-            return Promise.resolve({
-                ...errObj,
-                json: () => Promise.resolve(errObj),
-                text: () => Promise.resolve(JSON.stringify(errObj)),
-                ok: false,
-                status: 403,
-            })
-        },
+    const { createSafeTimeout, clearSafeTimeout } = createSafeTimerHelpers(
+        activeTimers,
+        executionLifecycle
+    )
+    return {
+        fetch: createFetchShim(),
         sleep: (ms: number) =>
             new Promise((resolve) => {
-                registerTimer(setTimeout(resolve, Math.min(Math.max(0, ms), 30_000)))
+                createSafeTimeout(() => resolve(undefined), ms)
             }),
-        setTimeout: (cb: (...args: unknown[]) => void, ms: number, ...args: unknown[]) =>
-            registerTimer(setTimeout(cb, Math.min(Math.max(0, ms), 30_000), ...args)),
+        setTimeout: createSafeTimeout,
+        clearTimeout: clearSafeTimeout,
         setInterval: undefined,
         setImmediate: undefined,
-        getConfig: () => Promise.resolve({ dbPath: 'memory-journal.db' }),
-        process: Object.freeze({
-            exit: (code?: number) => ({
-                success: (code ?? 0) === 0,
-                exited: true,
-                exitCode: code ?? 0,
-            }),
-            env: Object.freeze({}),
-        }),
+        process: createSandboxProcessObject(),
         require: undefined,
         __dirname: undefined,
         __filename: undefined,
         global: undefined,
-        globalThis: shimMj,
         Proxy: undefined,
+        Reflect: undefined,
+        SharedArrayBuffer: undefined,
+        Atomics: undefined,
+        WebAssembly: undefined,
+        FinalizationRegistry: undefined,
+        WeakRef: undefined,
     }
+}
 
-    for (const [aliases, group, method] of DELEGATING_TOOL_MAPPINGS) {
-        const delegated = makeDelegatingTool(shimMj, group, method)
-        for (const alias of aliases) {
-            sandbox[alias] = delegated
-        }
+/**
+ * Builds and freezes the sandbox global object for `vm.createContext`.
+ * When `targetSandbox` is provided (from a pre-warmed `vm.Context`), installs all
+ * globals directly onto it before freezing.
+ */
+export function buildSandboxGlobals(
+    options: BuildSandboxGlobalsOptions,
+    targetSandbox?: Record<string, unknown>
+): Record<string, unknown> {
+    const {
+        mjApi,
+        shimMj,
+        safeFsShim,
+        frozenContext,
+        executeCodeFn,
+        updateMemoryFn,
+        activeTimers,
+        healingEnabled,
+        executionLifecycle,
+    } = options
+    const frozenPathShim = pathShim
+    const frozenConsoleShim = consoleShim
+    const getConfigFn = shimMj['getConfig']
+    const helpGlobal =
+        shimMj['help'] !== undefined || mjApi['help'] !== undefined
+            ? { help: shimMj['help'] ?? mjApi['help'] }
+            : {}
+
+    const sandbox: Record<string, unknown> = targetSandbox ?? {}
+    if (healingEnabled === false) {
+        Object.assign(
+            sandbox,
+            {
+                ...helpGlobal,
+                mj: shimMj,
+                executeCode: executeCodeFn,
+                context: frozenContext,
+                console: frozenConsoleShim,
+            },
+            createBlockedAndTimerGlobals(activeTimers, executionLifecycle)
+        )
+        return Object.freeze(sandbox)
     }
+    Object.assign(
+        sandbox,
+        buildMemoryAndFactoryShims(shimMj, safeFsShim, updateMemoryFn),
+        createChildProcessShims(),
+        {
+            ...helpGlobal,
+            mj: shimMj,
+            mcp: shimMj,
+            __mcp: shimMj,
+            __mcp_server: shimMj,
+            __mcp_client: shimMj,
+            execute: executeCodeFn,
+            mj_execute_code: executeCodeFn,
+            execute_code: executeCodeFn,
+            executeCode: executeCodeFn,
+            mjExecuteCode: executeCodeFn,
+            core: shimMj,
+            journal: shimMj,
+            _journal: shimMj,
+            services: createReadonlyMirrorProxy(shimMj),
+            kernel: createReadonlyMirrorProxy(shimMj),
+            path: frozenPathShim,
+            __path: frozenPathShim,
+            prepare: (sql?: string) =>
+                createPreparedStatementShim(typeof sql === 'string' ? sql : '', shimMj),
+            context: frozenContext,
+            ctx: frozenContext,
+            console: frozenConsoleShim,
+            getConfig: isCallable(getConfigFn)
+                ? (): Promise<unknown> => Promise.resolve(getConfigFn())
+                : (): Promise<unknown> => Promise.resolve({ dbPath: 'memory://internal' }),
+            globalThis: shimMj,
+        },
+        createBlockedAndTimerGlobals(activeTimers, executionLifecycle)
+    )
 
-    for (const name of DIRECT_CREATE_ENTRY_SHIMS) {
-        sandbox[name] = directCreateFn
-    }
-
-    // Spread all callable methods from all groups into the sandbox as standalone globals
-    for (const key of Object.keys(mjApi)) {
-        const val = mjApi[key]
-        if ((val !== null && typeof val === 'object') || typeof val === 'function') {
-            for (const groupMethod of Object.keys(val)) {
-                if (groupMethod in sandbox) continue
-                const fn = Reflect.get(val, groupMethod) as unknown
-                if (typeof fn === 'function') {
-                    sandbox[groupMethod] = fn
-                }
-            }
-            if (typeof val === 'function' && !(key in sandbox)) {
-                sandbox[key] = val
-            }
-        }
-    }
-
+    exposeApiMethodsOnSandbox(sandbox, mjApi)
     return Object.freeze(sandbox)
 }

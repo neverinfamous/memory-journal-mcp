@@ -1,7 +1,11 @@
 import fs from 'fs';
 
-const ssot = fs.readFileSync('C:\\Users\\chris\\.gemini\\antigravity\\brain\\daf6d3e9-c680-4057-b48b-fb7ea3b403bd\\scratch\\ssot-mapping.md', 'utf8');
-const toolMap = JSON.parse(fs.readFileSync('c:\\Users\\chris\\Desktop\\memory-journal-mcp\\test-server\\scripts\\tool-map.json', 'utf8'));
+const ssotPath = process.argv[2] ?? process.env['SSOT_MAPPING_PATH'];
+if (!ssotPath) {
+  throw new Error('Provide the SSoT mapping file path as argv[2] or SSOT_MAPPING_PATH');
+}
+const ssot = fs.readFileSync(ssotPath, 'utf8');
+const toolMap = JSON.parse(fs.readFileSync(new URL('./tool-map.json', import.meta.url), 'utf8'));
 
 const ssotTools = new Set();
 for (const line of ssot.split('\n')) {
@@ -29,13 +33,34 @@ const missingInSSoT = [...mapTools].filter(t => !ssotTools.has(t));
 console.log('Missing in tool-map.json (needs to be added to tests):', missingInMap);
 console.log('Extra in tool-map.json (not in SSoT):', missingInSSoT);
 
-// Check if any tool has no usability tests
+// Check if any tool lacks usability, standard, or codemode tests
 const usabilityMissing = [];
+const standardMissing = [];
+const codemodeMissing = [];
 for (const [tool, files] of Object.entries(toolMap.toolMap)) {
     if (tool === 'mj_execute_code') continue;
     const hasUsability = files.some(f => f.startsWith('test-usability-'));
+    const hasCodemode = files.some(f => f.startsWith('test-cm-') || f === 'test-git.md');
+    const hasStandard = files.some(f => !f.startsWith('test-usability-') && !f.startsWith('test-cm-') && f !== 'test-git.md');
     if (!hasUsability) {
         usabilityMissing.push(tool);
     }
+    if (!hasStandard) {
+        standardMissing.push(tool);
+    }
+    if (!hasCodemode) {
+        codemodeMissing.push(tool);
+    }
 }
 console.log('Tools missing usability test files:', usabilityMissing);
+console.log('Tools missing standard test files:', standardMissing);
+console.log('Tools missing codemode test files:', codemodeMissing);
+if (
+    missingInMap.length > 0 ||
+    missingInSSoT.length > 0 ||
+    usabilityMissing.length > 0 ||
+    standardMissing.length > 0 ||
+    codemodeMissing.length > 0
+) {
+    process.exit(1);
+}

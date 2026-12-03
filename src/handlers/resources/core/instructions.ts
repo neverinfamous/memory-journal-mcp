@@ -1,4 +1,12 @@
-import { getAllToolNames, getEnabledGroups } from '../../../filtering/tool-filter.js'
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
+import type { getTools } from '../../tools/index.js'
+import type { getRuntimeWrapperConfig } from '../../tools/tool-cache-helpers.js'
+import {
+    getAllToolNames,
+    getEnabledGroups,
+    isReadonlyMetaActive,
+    isToolVisibleForFilter,
+} from '../../../filtering/tool-filter.js'
 import {
     generateStandardInstructions,
     generateCodeModeInstructions,
@@ -7,8 +15,136 @@ import { TOOL_GROUPS } from '../../../filtering/tool-constants.js'
 import type { ToolGroup } from '../../../types/index.js'
 import { getPrompts } from '../../prompts/index.js'
 import { ICON_BRIEFING } from '../../../constants/icons.js'
-import { withPriority, ASSISTANT_FOCUSED } from '../../../utils/resource-annotations.js'
+import { logger } from '../../../utils/logger.js'
+import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../../utils/resource-annotations.js'
+import { isRecord } from '../../../utils/type-guards.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
+
+async function filterReadonlyTools(
+    allToolNames: Set<string>,
+    enabledTools: Set<string>,
+    filterRaw: string | undefined,
+    context: ResourceContext
+): Promise<{
+    enabledTools: Set<string>
+    readOnlyHints: Map<string, boolean | undefined>
+}> {
+    let getToolsFn: typeof getTools
+    let getRuntimeWrapperConfigFn: typeof getRuntimeWrapperConfig
+    try {
+        ;({ getTools: getToolsFn } = await import('../../tools/index.js'))
+        ;({ getRuntimeWrapperConfig: getRuntimeWrapperConfigFn } = await import(
+            '../../tools/tool-cache-helpers.js'
+        ))
+    } catch (err: unknown) {
+        logger.warning('Failed to load tool definitions for readonly instructions filter', {
+            module: 'InstructionsResource',
+            error: err instanceof Error ? err.message : String(err),
+        })
+        throw new ProtocolError(
+            ProtocolErrorCode.InternalError,
+            'Failed to load tool definitions for readonly instructions filter.'
+        )
+    }
+    const toolDefs = getToolsFn(
+        context.db,
+        null,
+        context.vectorManager,
+        context.github ?? undefined,
+        getRuntimeWrapperConfigFn(context.runtime),
+        context.teamDb,
+        undefined
+    ).filter((t) => allToolNames.has(t.name))
+    const readOnlyHints = new Map(toolDefs.map((t) => [t.name, t.annotations?.readOnlyHint]))
+    const filtered = new Set(
+        [...enabledTools].filter((name) =>
+            isToolVisibleForFilter(name, readOnlyHints.get(name), filterRaw)
+        )
+    )
+    return { enabledTools: filtered, readOnlyHints }
+}
+
+function hasGetConfigMethod(val: unknown): val is { getConfig: () => unknown } {
+    return isRecord(val) && typeof val['getConfig'] === 'function'
+}
+
+export function hasCodemodeFullAccess(context: ResourceContext): boolean {
+    const rawMgr = context.runtime?.configManager
+    if (!hasGetConfigMethod(rawMgr)) {
+        return false
+    }
+    const currentConfig: unknown = rawMgr.getConfig()
+    return isRecord(currentConfig) && currentConfig['codemodeInternalFullAccess'] === true
+}
+
+function resolveSandboxEnabledGroups(
+    context: ResourceContext,
+    filterRaw: string | undefined,
+    allToolNames: Set<string>,
+    readOnlyHints: Map<string, boolean | undefined> | undefined,
+    fallbackGroups: Set<ToolGroup> | undefined
+): Set<ToolGroup> | undefined {
+    if (!hasCodemodeFullAccess(context)) {
+        return fallbackGroups
+    }
+    const sandboxVisibleTools =
+        isReadonlyMetaActive(filterRaw) && readOnlyHints !== undefined
+            ? new Set(
+                  [...allToolNames].filter((name) =>
+                      isToolVisibleForFilter(name, readOnlyHints.get(name), filterRaw)
+                  )
+              )
+            : allToolNames
+    return isReadonlyMetaActive(filterRaw)
+        ? getEnabledGroups(sandboxVisibleTools)
+        : new Set<ToolGroup>(
+              Object.keys(TOOL_GROUPS).filter((k): k is ToolGroup => k in TOOL_GROUPS)
+          )
+}
+
+async function handleInstructionsResource(
+    _uri: string,
+    context: ResourceContext
+): Promise<ResourceResult> {
+    const allToolNames = new Set(getAllToolNames())
+    const filterRaw = context.filterConfig?.raw
+    let enabledTools = context.filterConfig?.enabledTools ?? allToolNames
+    let readOnlyHints: Map<string, boolean | undefined> | undefined
+
+    if (isReadonlyMetaActive(filterRaw)) {
+        const filtered = await filterReadonlyTools(allToolNames, enabledTools, filterRaw, context)
+        enabledTools = filtered.enabledTools
+        readOnlyHints = filtered.readOnlyHints
+    }
+
+    const enabledGroups = context.filterConfig ? getEnabledGroups(enabledTools) : undefined
+    const prompts = getPrompts().flatMap((p) => {
+        if (!('name' in p) || typeof p.name !== 'string') return []
+        const desc = 'description' in p && typeof p.description === 'string' ? p.description : undefined
+        return [{ name: p.name, ...(desc !== undefined ? { description: desc } : {}) }]
+    })
+
+    const isCodeModeOnly =
+        filterRaw?.trim() === 'codemode' ||
+        (enabledTools.has('mj_execute_code') &&
+            [...enabledTools].every((t) => t === 'mj_execute_code' || t === 'update_configuration'))
+    const generatorFn = isCodeModeOnly ? generateCodeModeInstructions : generateStandardInstructions
+
+    // [INTENT] Active Tools reflects actually registered MCP tools (`enabledTools`),
+    // while `finalEnabledGroups` advertises sandbox-accessible `memory://help/{group}` docs.
+    const finalEnabledGroups = isCodeModeOnly
+        ? resolveSandboxEnabledGroups(context, filterRaw, allToolNames, readOnlyHints, enabledGroups)
+        : enabledGroups
+
+    const instructions = generatorFn(
+        enabledTools,
+        prompts,
+        undefined,
+        finalEnabledGroups,
+        context.briefingConfig
+    )
+    return { data: instructions }
+}
 
 export const instructionsResource: InternalResourceDef = {
     uri: 'memory://instructions',
@@ -17,46 +153,6 @@ export const instructionsResource: InternalResourceDef = {
     description: 'Full server instructions for AI agents.',
     mimeType: 'text/markdown',
     icons: [ICON_BRIEFING],
-    annotations: withPriority(0.95, ASSISTANT_FOCUSED),
-    handler: (_uri: string, context: ResourceContext): ResourceResult => {
-        const allToolNames = new Set(getAllToolNames())
-        const enabledTools = context.filterConfig?.enabledTools ?? allToolNames
-        const enabledGroups = context.filterConfig
-            ? getEnabledGroups(context.filterConfig.enabledTools)
-            : undefined
-
-        const prompts = getPrompts().map((p) => {
-            const prompt = p as { name: string; description?: string }
-            return { name: prompt.name, description: prompt.description }
-        })
-
-        const isCodeModeOnly = enabledTools.size === 1 && enabledTools.has('mj_execute_code')
-        const generatorFn = (isCodeModeOnly || context.filterConfig?.raw === 'codemode') 
-            ? generateCodeModeInstructions 
-            : generateStandardInstructions;
-
-        let finalEnabledTools = enabledTools
-        let finalEnabledGroups = enabledGroups
-
-        if (isCodeModeOnly || context.filterConfig?.raw === 'codemode') {
-            const configManager = context.runtime?.configManager as { getConfig: () => { codemodeInternalFullAccess?: boolean } } | undefined
-            const currentConfig = configManager?.getConfig()
-            if (currentConfig?.codemodeInternalFullAccess === true) {
-                finalEnabledTools = allToolNames
-                finalEnabledGroups = new Set(Object.keys(TOOL_GROUPS) as ToolGroup[])
-            }
-        }
-
-        const instructions = generatorFn(
-            finalEnabledTools,
-            prompts,
-            undefined,
-            finalEnabledGroups,
-            context.briefingConfig
-        )
-
-        return {
-            data: instructions,
-        }
-    },
+    annotations: withCacheHints(300_000, 'session', withPriority(0.95, ASSISTANT_FOCUSED)),
+    handler: handleInstructionsResource,
 }

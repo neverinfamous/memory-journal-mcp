@@ -4,14 +4,38 @@
  * Shared types, helpers, and utilities used by all resource group modules.
  */
 
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
+import { isRecord } from '../../utils/type-guards.js'
+export {
+    safeDecodeUriSegment,
+    fenceUntrustedInline,
+    sliceUntrustedInline,
+    getBaseUri,
+} from './uri-and-fencing.js'
 import type { VectorSearchManager } from '../../vector/vector-search-manager/index.js'
 import type { ToolFilterConfig } from '../../filtering/tool-filter.js'
 import type { McpIcon, ProjectRegistryEntry } from '../../types/index.js'
 import type { GitHubIntegration } from '../../github/github-integration/index.js'
-import { getGitHubIntegration } from '../../github/github-integration/index.js'
-import type { Scheduler } from '../../server/scheduler.js'
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
+import type { BriefingConfig } from './briefing-config.js'
+import { injectTokenEstimate } from '../../observability/token-estimator.js'
+import {
+    findCanonicalRegistryKey,
+    getActiveSessionProject,
+    loadProjectRegistryFromConfig,
+    resolveWorkspaceFromFilePath,
+} from '../../utils/workspace-resolver.js'
+import {
+    isForbiddenProjectKey,
+    sameWorkspaceScope,
+    uniqueWorkspaceForProject,
+    workspaceForProject,
+} from '../../utils/write-scope.js'
+import {
+    resolveMissingRepoFallback,
+    resolveTargetRepoGithub,
+} from './github-repo-resolver.js'
 
 // ============================================================================
 // GitHub Resource Guard
@@ -25,6 +49,8 @@ export interface GitHubRepoResolved {
     lastModified: string
     /** Narrowed non-null reference — safe to use without `!` after guard */
     github: GitHubIntegration
+    /** Canonical project registry key when resolved through PROJECT_REGISTRY */
+    registryKey?: string
 }
 
 /**
@@ -47,40 +73,16 @@ export async function resolveGitHubRepo(
     const lastModified = new Date().toISOString()
 
     let activeGithub = github
-    if (targetRepo) {
-        if (!/^[a-zA-Z0-9_.-]+(\/[a-zA-Z0-9_.-]+)?$/.test(targetRepo)) {
-            return {
-                data: { error: 'Invalid repository name format' },
-                annotations: { lastModified },
-            }
-        }
-        const registry = config?.projectRegistry
-
-        // Attempt to find exact match, then fallback to just the repo name if owner/repo format was used
-        let registryKey: string = targetRepo
-        if (registry && !Object.prototype.hasOwnProperty.call(registry, targetRepo)) {
-            const parts = targetRepo.split('/')
-            const repoPart = parts[1]
-            if (
-                parts.length === 2 &&
-                repoPart &&
-                Object.prototype.hasOwnProperty.call(registry, repoPart)
-            ) {
-                registryKey = repoPart
-            }
-        }
-
-        if (registry && Object.prototype.hasOwnProperty.call(registry, registryKey)) {
-            const entry = registry[registryKey]
-            if (entry) {
-                activeGithub = getGitHubIntegration(entry.path, runtime)
-            }
-        } else {
-            return {
-                data: { error: `Repository not found in registry: ${targetRepo}` },
-                annotations: { lastModified },
-            }
-        }
+    let expectedOwner: string | undefined
+    let registryKey: string | undefined
+    const trimmedTarget = targetRepo?.trim()
+    const normalizedTarget = trimmedTarget !== undefined && trimmedTarget !== '' ? trimmedTarget : undefined
+    if (normalizedTarget !== undefined) {
+        const target = resolveTargetRepoGithub(config, normalizedTarget, runtime, lastModified)
+        if ('data' in target) return target
+        activeGithub = target.github
+        expectedOwner = target.expectedOwner
+        registryKey = target.registryKey
     }
 
     if (!activeGithub) {
@@ -102,52 +104,102 @@ export async function resolveGitHubRepo(
     const owner = repoInfo.owner
     const repo = repoInfo.repo
 
-    if (!owner || !repo) {
-        const registry = config?.projectRegistry
-        const hasRegistry = registry && Object.keys(registry).length > 0
-
-        // Fallback to the first VALID registered project if no targetRepo was specified
-        if (!targetRepo && hasRegistry) {
-            let fallbackKeys = Object.keys(registry)
-            
-            if (config?.defaultProjectNumber !== undefined) {
-                const defaultKey = fallbackKeys.find(key => registry[key]?.project_number === config?.defaultProjectNumber)
-                if (defaultKey) {
-                    fallbackKeys = [defaultKey, ...fallbackKeys.filter(k => k !== defaultKey)]
-                }
-            }
-
-            for (const key of fallbackKeys) {
-                const project = registry[key]
-                if (project) {
-                    const fallbackGithub = getGitHubIntegration(project.path, runtime)
-                    const fallbackRepoInfo = await fallbackGithub.getRepoInfo()
-                    if (fallbackRepoInfo.owner && fallbackRepoInfo.repo) {
-                        return {
-                            owner: fallbackRepoInfo.owner,
-                            repo: fallbackRepoInfo.repo,
-                            branch: fallbackRepoInfo.branch ?? null,
-                            lastModified,
-                            github: fallbackGithub,
-                        }
-                    }
-                }
-            }
-        }
-
+    if (
+        expectedOwner !== undefined &&
+        owner !== null &&
+        owner !== '' &&
+        owner.toLowerCase() !== expectedOwner.toLowerCase()
+    ) {
         return {
             data: {
-                error: 'Could not detect repository',
-                hint: hasRegistry
-                    ? 'Use a repository-specific URI suffix (e.g., memory://github/status/{repo}) for multi-project setups, or ensure the fallback project is a valid git repository.'
-                    : 'Run the MCP server from a valid git repository or configure PROJECT_REGISTRY.',
-                ...(repoInfo.branch ? { branch: repoInfo.branch } : {}),
+                error: `Repository owner mismatch: expected '${expectedOwner}', got '${owner}'`,
             },
             annotations: { lastModified },
         }
     }
 
-    return { owner, repo, branch: repoInfo.branch ?? null, lastModified, github: activeGithub }
+    if (!owner || !repo) {
+        return resolveMissingRepoFallback(config, normalizedTarget, runtime, lastModified, repoInfo.branch)
+    }
+
+    return {
+        owner,
+        repo,
+        branch: repoInfo.branch ?? null,
+        lastModified,
+        github: activeGithub,
+        ...(registryKey !== undefined ? { registryKey } : {}),
+    }
+}
+
+/**
+ * [INVARIANT] Resource-scoped wrapper around `resolveGitHubRepo` (H21):
+ * when `targetRepo` is omitted in multi-project setups or when `defaultWorkspaceId: 'default'`
+ * has no registered path, resolve via `resourceWorkspace(context)` instead of leaking
+ * the server process CWD's `context.github`.
+ */
+export async function resolveScopedGitHubRepo(
+    context: ResourceContext,
+    targetRepo?: string
+): Promise<GitHubRepoResolved | ResourceResult> {
+    const lastModified = new Date().toISOString()
+    const trimmedTarget = targetRepo?.trim()
+    if (trimmedTarget !== undefined && trimmedTarget !== '') {
+        const resolved = await resolveGitHubRepo(
+            context.github,
+            context.briefingConfig,
+            trimmedTarget,
+            context.runtime
+        )
+        if (
+            isResourceError(resolved) &&
+            isRecord(resolved.data) &&
+            typeof resolved.data['error'] === 'string' &&
+            (resolved.data['error'] === 'Invalid repository name format' ||
+                resolved.data['error'].startsWith('Repository owner mismatch:'))
+        ) {
+            throw new ProtocolError(ProtocolErrorCode.InvalidParams, resolved.data['error'])
+        }
+        return resolved
+    }
+    const ws = resourceWorkspace(context)
+    const reg = context.briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const hasRegistry = reg !== undefined && Object.keys(reg).length > 0
+    const effectiveTarget = findCanonicalRegistryKey(ws, reg)
+
+    if (effectiveTarget !== undefined) {
+        const entryPath =
+            reg !== undefined && Object.hasOwn(reg, effectiveTarget)
+                ? reg[effectiveTarget]?.path
+                : undefined
+        if (entryPath !== undefined && entryPath.trim() !== '') {
+            return resolveGitHubRepo(
+                context.github,
+                context.briefingConfig,
+                effectiveTarget,
+                context.runtime
+            )
+        }
+        return {
+            data: {
+                error: 'GitHub integration not available',
+                hint: `Workspace '${effectiveTarget}' does not have a registered repository path.`,
+            },
+            annotations: { lastModified },
+        }
+    }
+    const configuredDefault =
+        context.briefingConfig?.defaultWorkspaceId?.trim().toLowerCase() === 'default'
+    if (hasRegistry || configuredDefault || (ws !== 'default' && ws !== '*')) {
+        return {
+            data: {
+                error: 'GitHub integration not available',
+                hint: `Workspace '${ws}' does not have a registered repository path.`,
+            },
+            annotations: { lastModified },
+        }
+    }
+    return resolveGitHubRepo(context.github, context.briefingConfig, undefined, context.runtime)
 }
 
 /**
@@ -159,81 +211,168 @@ export function isResourceError(
     return 'data' in result
 }
 
-/**
- * Configuration for the memory://briefing resource.
- * All values have sensible defaults — users opt-in via env vars or CLI flags.
- */
-export interface BriefingConfig {
-    /** Number of recent commits to include in git history (default: 3) */
-    commitCount: number
-    /** Number of recent journal entries to include (default: 3) */
-    entryCount: number
-    /** Number of recent session summaries to display (default: 1) */
-    summaryCount?: number
-    /** Include team DB entries in briefing preview (default: false) */
-    includeTeam: boolean
-    /** Number of open issues to list with titles; 0 = count only (default: 0) */
-    issueCount: number
-    /** Number of PRs to list with titles; 0 = count only (default: 0) */
-    prCount: number
-    /** Show PR status breakdown (open/merged/closed) instead of simple count (default: false) */
-    prStatusBreakdown: boolean
-    /** Number of milestones to list in briefing; 0 = hide (default: 3) */
-    milestoneCount?: number
-    /** Path to the user's rules file (e.g., .gemini/GEMINI.md) for awareness in briefing */
-    rulesFilePath?: string
-    /** Path to the user's skills directory for awareness in briefing */
-    skillsDirPath?: string
-    /** Number of recent workflow runs to list; 0 = latest-only status (default: 0) */
-    workflowCount: number
-    /** Show workflow run status breakdown (passing/failing/pending) (default: false) */
-    workflowStatusBreakdown: boolean
-    /** Aggregate Copilot review state across recent PRs in briefing (default: false) */
-    copilotReviews: boolean
-    /** Workflow summary string for the memory://workflows resource (env: MEMORY_JOURNAL_WORKFLOW_SUMMARY) */
-    workflowSummary?: string
-    /** Default GitHub Project number for Kanban resources and issue tools (env: DEFAULT_PROJECT_NUMBER) */
-    defaultProjectNumber?: number
-    /** Default workspace ID for isolating journal entries */
-    defaultWorkspaceId?: string
-    /** Project registry mapping dynamic repo IDs to local paths and kanban boards */
-    projectRegistry?: Record<string, ProjectRegistryEntry>
-
-    /** Allowlisted directory roots for strict filesystem jailing of agent read access */
-    allowedIoRoots?: string[]
-    /** Minimum significance score for entries to be included in the briefing (default: 0.3) */
-    briefingImportanceThreshold?: number
-}
-
-/** Default briefing configuration — preserves pre-existing behavior */
-export const DEFAULT_BRIEFING_CONFIG: BriefingConfig = {
-    commitCount: 3,
-    entryCount: 3,
-    summaryCount: 1,
-    includeTeam: false,
-    issueCount: 0,
-    prCount: 0,
-    prStatusBreakdown: false,
-    milestoneCount: 3,
-    workflowCount: 0,
-    workflowStatusBreakdown: false,
-    copilotReviews: false,
-    briefingImportanceThreshold: 0.3,
-}
+export { DEFAULT_BRIEFING_CONFIG, type BriefingConfig } from './briefing-config.js'
 
 /**
- * Resource context for handlers that need extended access
+ * Resolve the workspace a resource/prompt read should scope to.
+ * Priority: configured non-`default` workspace > configured project number (unless the
+ * configured workspace is `default`) > session workspace > session project > registered cwd
+ * > `default`.
+ * [INVARIANT] A configured `defaultWorkspaceId: 'default'` must not short-circuit session
+ * context (H1); session is consulted before cwd.
  */
+export function resourceWorkspace(context: {
+    briefingConfig?: Partial<BriefingConfig> | undefined
+    runtime?: ServerRuntime | object | null | undefined
+}): string {
+    const cfg = context.briefingConfig
+    const registry = cfg?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const canonicalize = (raw: string): string =>
+        findCanonicalRegistryKey(raw, registry) ?? raw
+    const rawCfgId = cfg?.defaultWorkspaceId?.trim()
+    const configuredDefault =
+        rawCfgId !== undefined &&
+        findCanonicalRegistryKey(rawCfgId, registry) === undefined &&
+        rawCfgId.toLowerCase() === 'default'
+    if (rawCfgId !== undefined && !isForbiddenProjectKey(rawCfgId) && !configuredDefault) {
+        return canonicalize(rawCfgId)
+    }
+    // [INTENT] A configured `default` is never rewritten from the configured project or cwd,
+    // but an active session still wins over it.
+    const sessionCtx = getActiveSessionProject(context.runtime)
+    const uniqueFor = (projNum: number | undefined): string | undefined =>
+        projNum !== undefined && registry !== undefined
+            ? uniqueWorkspaceForProject(projNum, registry)
+            : undefined
+
+    const byConfiguredProject = configuredDefault ? undefined : uniqueFor(cfg?.defaultProjectNumber)
+    if (byConfiguredProject !== undefined) return byConfiguredProject
+    const rawSessionWs = sessionCtx.workspaceId?.trim()
+    if (rawSessionWs !== undefined && !isForbiddenProjectKey(rawSessionWs)) {
+        const matchedSession = findCanonicalRegistryKey(rawSessionWs, registry)
+        if (matchedSession !== undefined) return matchedSession
+        return rawSessionWs.toLowerCase() === 'default'
+            ? (uniqueFor(sessionCtx.projectNumber) ?? 'default')
+            : rawSessionWs
+    }
+    const bySessionProject = uniqueFor(sessionCtx.projectNumber)
+    if (bySessionProject !== undefined) return bySessionProject
+    if (
+        !configuredDefault &&
+        registry !== undefined &&
+        process.env['NODE_ENV'] !== 'test' &&
+        process.env['VITEST'] !== 'true'
+    ) {
+        const byCwd = resolveWorkspaceFromFilePath(process.cwd(), { projectRegistry: registry })
+        if (byCwd !== undefined && byCwd.workspaceId.toLowerCase() !== 'test') {
+            return canonicalize(byCwd.workspaceId)
+        }
+    }
+    return canonicalize('default')
+}
+
+function effectiveDefaultWorkspace(
+    cfg: Partial<BriefingConfig> | undefined,
+    registry: Record<string, ProjectRegistryEntry> | undefined
+): string {
+    const rawDefaultWs = cfg?.defaultWorkspaceId?.trim()
+    const target =
+        rawDefaultWs !== undefined && !isForbiddenProjectKey(rawDefaultWs)
+            ? rawDefaultWs
+            : 'default'
+    return registry !== undefined ? (findCanonicalRegistryKey(target, registry) ?? target) : target
+}
+
+/**
+ * Return `cfg.defaultProjectNumber` only when `canonicalWs` is the effective default
+ * workspace (`cfg.defaultWorkspaceId`, or `'default'` when omitted) AND the project
+ * number is not claimed by a different workspace in `registry`.
+ */
+export function resolveOwnedDefaultProjectNumber(
+    cfg: Partial<BriefingConfig> | undefined,
+    canonicalWs: string,
+    registry: Record<string, ProjectRegistryEntry> | undefined
+): number | undefined {
+    const defaultProj = cfg?.defaultProjectNumber
+    if (defaultProj === undefined) return undefined
+    const effectiveDefaultWs = effectiveDefaultWorkspace(cfg, registry)
+    if (!sameWorkspaceScope(effectiveDefaultWs, canonicalWs, registry)) {
+        return undefined
+    }
+    try {
+        const owner = workspaceForProject(defaultProj, registry)
+        return owner === undefined || sameWorkspaceScope(owner, canonicalWs, registry)
+            ? defaultProj
+            : undefined
+    } catch {
+        return undefined
+    }
+}
+
+/**
+ * Resolve the positive `project_number` active for `wsId` so team and analytics
+ * resources sharing a workspace key stay isolated by project.
+ */
+export function resourceProjectNumber(
+    context: {
+        briefingConfig?: Partial<BriefingConfig> | undefined
+        runtime?: ServerRuntime | object | null | undefined
+    },
+    wsId: string
+): number | undefined {
+    const cfg = context.briefingConfig
+    const registry = cfg?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const canonical =
+        registry !== undefined ? (findCanonicalRegistryKey(wsId, registry) ?? wsId) : wsId
+    const registryProject =
+        registry !== undefined && Object.hasOwn(registry, canonical)
+            ? registry[canonical]?.project_number
+            : undefined
+    if (registryProject !== undefined) return registryProject
+
+    const ownedDefault = resolveOwnedDefaultProjectNumber(cfg, canonical, registry)
+    if (ownedDefault !== undefined) return ownedDefault
+
+    const sessionCtx = getActiveSessionProject(context.runtime)
+    const sessionWs = sessionCtx.workspaceId?.trim()
+    const canonicalSessionWs =
+        sessionWs !== undefined && !isForbiddenProjectKey(sessionWs)
+            ? registry !== undefined
+                ? (findCanonicalRegistryKey(sessionWs, registry) ?? sessionWs)
+                : sessionWs
+            : undefined
+    const defaultOwner =
+        registry !== undefined ? (findCanonicalRegistryKey('default', registry) ?? 'default') : 'default'
+    const sessionScopeWs = canonicalSessionWs ?? defaultOwner
+
+    const matchesOwner = (projNum: number): boolean => {
+        try {
+            const owner = workspaceForProject(projNum, registry)
+            return owner === undefined || sameWorkspaceScope(owner, canonical, registry)
+        } catch {
+            return false
+        }
+    }
+
+    if (
+        sessionCtx.projectNumber !== undefined &&
+        sameWorkspaceScope(sessionScopeWs, canonical, registry) &&
+        matchesOwner(sessionCtx.projectNumber)
+    ) {
+        return sessionCtx.projectNumber
+    }
+    return undefined
+}
+
 export interface ResourceContext {
     db: IDatabaseAdapter
-    teamDb?: IDatabaseAdapter
-    vectorManager?: VectorSearchManager
-    filterConfig?: ToolFilterConfig | null
-    github?: GitHubIntegration | null
-    scheduler?: Scheduler | null
-    briefingConfig?: BriefingConfig
-    runtime?: ServerRuntime
-    resourceCount?: number
+    teamDb?: IDatabaseAdapter | undefined
+    vectorManager?: VectorSearchManager | undefined
+    filterConfig?: ToolFilterConfig | null | undefined
+    github?: GitHubIntegration | null | undefined
+    briefingConfig?: BriefingConfig | undefined
+    runtime?: ServerRuntime | undefined
+    resourceCount?: number | undefined
 }
 
 /**
@@ -241,9 +380,10 @@ export interface ResourceContext {
  */
 export interface ResourceResult {
     data: unknown
+    mimeType?: string | undefined
     annotations?: {
-        lastModified?: string // ISO 8601 timestamp
-    }
+        lastModified?: string | undefined // ISO 8601 timestamp
+    } | undefined
 }
 
 /**
@@ -262,6 +402,8 @@ export interface InternalResourceDef {
         lastModified?: string
         autoRead?: boolean
         sessionInit?: boolean
+        ttlMs?: number
+        cacheScope?: 'session' | 'global' | 'none'
     }
     capabilities?: {
         requiresTeamScope?: boolean
@@ -278,4 +420,12 @@ export interface InternalResourceDef {
 export function milestoneCompletionPct(openIssues: number, closedIssues: number): number {
     const total = openIssues + closedIssues
     return total > 0 ? Math.round((closedIssues / total) * 100) : 0
+}
+
+/**
+ * Attach `_meta.tokenEstimate` to a JSON resource payload via `injectTokenEstimate`, populating
+ * `serializedPayloadCache` in one pass so `createResourceReadHandler` avoids a second stringify.
+ */
+export function withResourceTokenMeta(payload: object): unknown {
+    return injectTokenEstimate(payload)
 }

@@ -8,7 +8,7 @@
 import { test, expect } from './test-fixture.js'
 import type { Client } from '@modelcontextprotocol/client'
 import { createClient, callToolAndParse, expectSuccess } from './helpers.js'
-import { rm } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
 test.describe.configure({ mode: 'serial' })
@@ -16,12 +16,14 @@ test.describe.configure({ mode: 'serial' })
 test.describe('Payload Contracts: IO', () => {
     let client: Client
     const testExportDir = './.test-output/e2e/test-exports'
+    const testAggDir = './.test-output/e2e/test-exports-agg'
 
     test.beforeAll(async () => {
         client = await createClient()
         // Ensure a predictable state before we begin testing IO directories
         try {
             await rm(testExportDir, { recursive: true, force: true })
+            await rm(testAggDir, { recursive: true, force: true })
         } catch {}
     })
 
@@ -29,6 +31,7 @@ test.describe('Payload Contracts: IO', () => {
         await client.close()
         try {
             await rm(testExportDir, { recursive: true, force: true })
+            await rm(testAggDir, { recursive: true, force: true })
         } catch {}
     })
 
@@ -89,5 +92,60 @@ test.describe('Payload Contracts: IO', () => {
         expect(typeof payload.updated).toBe('number')
         expect(payload.updated).toBeGreaterThan(0) // since we just exported DB items
         expect(Array.isArray(payload.errors)).toBe(true)
+    })
+
+    test('import_external dry-runs notion, obsidian, and logseq formats', async () => {
+        for (const sourceFormat of ['notion', 'obsidian', 'logseq'] as const) {
+            const payload = await callToolAndParse(client, 'import_external', {
+                source_dir: testExportDir,
+                source_format: sourceFormat,
+                dry_run: true,
+            })
+            expectSuccess(payload)
+            expect(payload.dry_run).toBe(true)
+            expect(typeof payload.created).toBe('number')
+            expect(payload.created).toBeGreaterThan(0)
+        }
+    })
+
+    test('import_markdown aggregates parse failures into AGGREGATE_ERROR with aggregated_errors', async () => {
+        await mkdir(testAggDir, { recursive: true })
+        try {
+            await writeFile(
+                `${testAggDir}/invalid.md`,
+                '---\ntype: "invalid_type"\n---\nInvalid frontmatter payload\n',
+                'utf-8'
+            )
+            const payload = await callToolAndParse(client, 'import_markdown', {
+                source_dir: testAggDir,
+                dry_run: false,
+            })
+            expect(payload.success).toBe(false)
+            expect(payload.code).toBe('AGGREGATE_ERROR')
+            expect(Array.isArray(payload.aggregated_errors)).toBe(true)
+            expect((payload.aggregated_errors as unknown[]).length).toBe(1)
+        } finally {
+            await rm(testAggDir, { recursive: true, force: true })
+        }
+    })
+
+    test('IO tools reject blank workspace_id, conflicting aliases, and unknown keys with VALIDATION_ERROR', async () => {
+        const cases: Array<[string, Record<string, unknown>]> = [
+            ['export_entries', { workspace_id: '   ' }],
+            ['export_entries', { unknown_key_xyz: 123 }],
+            ['export_markdown', { output_dir: testExportDir, workspace_id: '   ' }],
+            ['export_markdown', { output_dir: testExportDir, path: './.test-output/e2e/other' }],
+            ['export_markdown', { output_dir: testExportDir, unknown_key_xyz: 123 }],
+            ['import_markdown', { source_dir: testExportDir, workspace_id: '   ' }],
+            ['import_markdown', { source_dir: testExportDir, unknown_key_xyz: 123 }],
+            ['import_external', { source_dir: testExportDir, source_format: 'notion', workspace_id: '   ' }],
+            ['import_external', { source_dir: testExportDir, source_format: 'invalid' }],
+            ['import_external', { source_dir: testExportDir, source_format: 'notion', unknown_key_xyz: 123 }],
+        ]
+        for (const [toolName, args] of cases) {
+            const payload = await callToolAndParse(client, toolName, args)
+            expect(payload.success, `${toolName} ${JSON.stringify(args)}`).toBe(false)
+            expect(payload.code, `${toolName} ${JSON.stringify(args)}`).toBe('VALIDATION_ERROR')
+        }
     })
 })

@@ -2,7 +2,7 @@
 
 Test tag management, configuration, staleness, and pruning operations via Code Mode.
 
-**Scope:** 1 tool (`mj_execute_code`), Phase 27.1, 27.5, 27.6 — ~6 test cases.
+**Scope:** 1 tool (`mj_execute_code`), Phase 27.1, 27.5, 27.6 — ~7 test cases.
 
 **Prerequisites:**
 
@@ -15,13 +15,12 @@ Test tag management, configuration, staleness, and pruning operations via Code M
 
 **Workflow after testing:**
 
-1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/server-instructions.ts`. **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
-3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `npx tsc --noEmit`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
+3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
-4. **Commit**: Immediately commit passing changes using the `bun ./.agents/scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --add <path>` utility. Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `npx tsc --noEmit` yourself, you are autonomous.
+4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary.
-   - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
 ## Phase 27: Admin Core via Code Mode
@@ -83,18 +82,18 @@ return {
 // Change config
 const configChange = await mj.admin.updateConfiguration({
   briefing_entries: 3,
-  instruction_level: "essential"
+  briefing_graph: false
 })
 
 // Revert config
 const revertChange = await mj.admin.updateConfiguration({
   briefing_entries: 10,
-  instruction_level: "standard"
+  briefing_graph: true
 })
 
 return {
   configChangeSuccess: configChange.success,
-  configChangeKeys: configChange.updated?.includes("briefing_entries") && configChange.updated?.includes("instruction_level"),
+  configChangeKeys: configChange.updated?.includes("briefing_entries") && configChange.updated?.includes("briefing_graph"),
   revertSuccess: revertChange.success
 }
 ```
@@ -105,14 +104,13 @@ return {
 | `configChangeKeys`    | `true`   |
 | `revertSuccess`       | `true`   |
 
-### 27.6 Staleness & Auto Prune
+### 27.6 Staleness, Auto Prune & Database Optimization
 
 ```javascript
 // Test code:
 // markAnchorsStale
 const markStale = await mj.core.markAnchorsStale({
-  anchor_id: 1,
-  staleness_reason: "Testing staleness marking via Code Mode"
+  updates: [{ id: 1, status: "stale" }]
 })
 
 // runAutoPrune
@@ -120,10 +118,23 @@ const prune = await mj.admin.runAutoPrune({
   dry_run: true
 })
 
+// optimizeDatabase (dry_run + boundary check)
+const optDry = await mj.admin.optimizeDatabase({
+  target: "personal",
+  vacuum: "auto",
+  freelist_threshold: 0.1,
+  dry_run: true
+})
+const optBadThreshold = await mj.admin.optimizeDatabase({
+  freelist_threshold: 1.5
+})
+
 return {
   markStaleSuccess: markStale.success || markStale.code === "RESOURCE_NOT_FOUND",
   pruneSuccess: prune.success,
-  pruneHasStats: prune.stats !== undefined
+  pruneHasCounts: prune.prunedCount !== undefined,
+  optDrySuccess: optDry.success && optDry.dryRun === true && optDry.integrityOk === true,
+  optBadRejected: optBadThreshold.success === false
 }
 ```
 
@@ -131,7 +142,9 @@ return {
 | --------------------- | -------- |
 | `markStaleSuccess`    | `true`   |
 | `pruneSuccess`        | `true`   |
-| `pruneHasStats`       | `true`   |
+| `pruneHasCounts`      | `true`   |
+| `optDrySuccess`       | `true`   |
+| `optBadRejected`      | `true`   |
 
 ---
 
@@ -143,3 +156,4 @@ return {
 - `updateConfiguration` correctly updates server configuration via Code Mode
 - `markAnchorsStale` successfully marks anchors as stale or safely ignores missing entries
 - `runAutoPrune` executes dry-run successfully and returns stats
+- `optimizeDatabase` executes `dry_run: true` returning integrity/FK/WAL/freelist stats and rejects invalid `freelist_threshold` values

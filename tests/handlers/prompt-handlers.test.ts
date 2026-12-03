@@ -143,6 +143,7 @@ describe('Prompt Handlers', () => {
         })
 
         it('should return messages for team-session-summary prompt with team target', async () => {
+            process.env['TEAM_AUTHOR'] = 'test-author'
             const result = await getPrompt('team-session-summary', undefined, db, teamDb)
 
             expect(result.messages).toBeDefined()
@@ -153,6 +154,7 @@ describe('Prompt Handlers', () => {
         })
 
         it('should throw ConfigurationError if teamDb is omitted for team-session-summary', async () => {
+            process.env['TEAM_AUTHOR'] = 'test-author'
             await expect(getPrompt('team-session-summary', undefined, db)).rejects.toThrow(
                 'Team database not configured'
             )
@@ -203,6 +205,12 @@ describe('Prompt Handlers', () => {
             const quickText = quickRes.messages[0]?.content.text ?? ''
             expect(quickText).toContain('INTERACTIVE HANDOVER FOR COMPREHENSIVE MULTI-AGENT DOMAIN AUDIT')
             expect(quickText).toContain('while (processed < 500)')
+            expect(quickText).toContain('Default Workflow Options (Options A & B — Enabled by Default)')
+            expect(quickText).toContain(
+                'Option C: Comprehensive Multi-Agent Domain Audit, Episodic Compaction & Noise Pruning (Available Next Step — On Request)'
+            )
+            expect(quickText).toContain('SQLite Physical Maintenance')
+            expect(quickText).toContain('### Addendum: Optimization Reference Parameters')
 
             const fullRes = await getPrompt(
                 'optimize-journal',
@@ -212,6 +220,19 @@ describe('Prompt Handlers', () => {
             const fullText = fullRes.messages[0]?.content.text ?? ''
             expect(fullText).toContain('UNATTENDED FULL-DEPTH EXECUTION PROTOCOL')
             expect(fullText).toContain('for (let _page = 0; _page < 200; _page++)')
+            expect(fullText).toContain('Executed Consolidation Phases (All Enabled by Default)')
+            expect(fullText).toContain('Closed-Loop Self-Improvement & CMS-04 Handoff')
+            expect(fullText).toContain('SQLite Physical Maintenance')
+            expect(fullText).toContain('auto_index: false')
+            expect(fullText).toContain('non-commit, non-summary entries older than')
+            expect(fullText).toContain('keep')
+            expect(fullText).toContain('ephemeral auto-prune breadcrumbs')
+            expect(fullText).toContain('include_archived: true')
+            expect(fullText).toContain('limit: 500')
+            expect(fullText).toContain('mj.admin.listProjects({})')
+            expect(fullText).toContain('Array.from(e.tags ?? [], String)')
+            expect(fullText).toContain('whitespace-smashed multi-tag strings')
+            expect(fullText).not.toContain('### Addendum: Optimization Reference Parameters')
             expect(fullText).not.toContain('INTERACTIVE HANDOVER FOR COMPREHENSIVE MULTI-AGENT DOMAIN AUDIT')
         })
 
@@ -240,6 +261,7 @@ describe('Prompt Handlers', () => {
             const supText = supRes.messages[0]?.content.text ?? ''
             expect(supText).toContain('CMS-04: REM Meta-Cognitive Supervisor')
             expect(supText).toContain('HIGH-VALUE CANDIDATE FOR RESTORE')
+            expect(supText).toContain('intentional duplicate or test deletions')
             expect(supText).toContain('DIRTY-TREE CONDITIONAL SINGLE-PASS VALIDATION GATE')
         })
     })

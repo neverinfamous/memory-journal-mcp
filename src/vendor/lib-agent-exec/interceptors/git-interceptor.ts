@@ -1,514 +1,404 @@
 // @ts-nocheck
 import path from 'node:path';
-import fs from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { AUTONOMOUS_HEALING_MSG, findEcosystemScript } from '../utils.js';
-import { match, P } from 'ts-pattern';
-import { ExecutionContext } from './types.js';
+import { convertToWindowsPath, convertToWslPath } from '../command-utils.js';
+import { type ExecutionContext } from './types.js';
+import { GIT_BOOLEAN_M_CMDS, applyEarlyGitGuards, applyEditorGitHeals, applyInteractiveGitBlocks, isDangerousTransportOrExecArg } from './git-guards.js';
+import { syncGitPayloadArgs } from './git-add-guards.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const GIT_VALUE_FLAGS = new Set([
+  '-c',
+  '--attr-source',
+  '--git-dir',
+  '--work-tree',
+  '--namespace',
+  '--config-env',
+  '--super-prefix',
+]);
+
+const GIT_SUBCMD_VALUE_FLAGS = new Set([
+  '--message', '-G', '-F', '--file', '--grep', '--author', '--date',
+  '--format', '--pretty', '--max-count', '-c', '--config', '-B',
+  '-C', '--reuse-message', '--reedit-message', '--fixup',
+  '--template', '--cleanup', '--trailer', '--pathspec-from-file',
+  '-U', '--unified', '--inter-hunk-context',
+  '--origin', '--push-option', '--server-option', '--prefix', '--branch',
+  '--reference', '--reference-if-able', '--separate-git-dir', '--filter', '--depth', '-j', '--jobs',
+  '--shallow-since', '--shallow-exclude', '--negotiation-tip', '--refmap', '--sort',
+  '--repo', '--bundle-uri', '--orphan', '--revision',
+  '--strategy', '-X', '--strategy-option', '--onto', '--chmod',
+  '--local-user', '--upload-pack', '--receive-pack', '--exec', '--exclude',
+]);
+
+function buildLongFlagPrefixBuckets(flags: Iterable<string>): ReadonlyMap<string, readonly string[]> {
+  const buckets = new Map<string, string[]>();
+  for (const flag of flags) {
+    if (!flag.startsWith('--') || flag.length < 3) continue;
+    const prefix = flag.slice(0, 3);
+    const list = buckets.get(prefix);
+    if (list !== undefined) list.push(flag);
+    else buckets.set(prefix, [flag]);
+  }
+  return buckets;
+}
+
+const GIT_TOP_LONG_VALUE_FLAG_BUCKETS = buildLongFlagPrefixBuckets(GIT_VALUE_FLAGS);
+const GIT_SUBCMD_LONG_VALUE_FLAG_BUCKETS = buildLongFlagPrefixBuckets(GIT_SUBCMD_VALUE_FLAGS);
+
+function isLongValueFlagPrefix(arg: string, buckets: ReadonlyMap<string, readonly string[]>): boolean {
+  if (!arg.startsWith('--') || arg.includes('=') || arg.length < 3) return false;
+  const bucket = buckets.get(arg.slice(0, 3));
+  if (bucket === undefined) return false;
+  for (const flag of bucket) {
+    if (flag === '--inter-hunk-context' && !arg.startsWith('--inter-')) continue;
+    if (flag.startsWith(arg)) return true;
+  }
+  return false;
+}
+
+const SUBCMD_SHORT_VALUE_CLUSTER_RE = /^-[a-zA-Z]*[FCcUjX]$/;
+
+function isScopedSubcmdShortValueChar(cmd: string, ch: string): boolean {
+  switch (ch) {
+    case 'm': return !GIT_BOOLEAN_M_CMDS.has(cmd);
+    case 'n': return cmd === 'log' || cmd === 'shortlog' || cmd === 'rev-list' || cmd === 'format-patch';
+    case 'S': return cmd === 'log' || cmd === 'diff' || cmd === 'show' || cmd === 'rev-list';
+    case 't': return cmd === 'commit';
+    case 's': return cmd === 'merge' || cmd === 'pull' || cmd === 'rebase';
+    case 'o': return cmd === 'clone' || cmd === 'push' || cmd === 'fetch';
+    case 'u': return cmd === 'tag';
+    case 'b': return cmd === 'checkout' || cmd === 'clone' || cmd === 'worktree' || cmd === 'submodule';
+    case 'x': return cmd === 'rebase';
+    case 'e': return cmd === 'clean' || cmd === 'grep';
+    case 'f': return cmd === 'config' || cmd === 'grep';
+    default: return false;
+  }
+}
+const DANGEROUS_CORE_CONFIG_NAMES: ReadonlySet<string> = new Set([
+  'hookspath', 'fsmonitor', 'sshcommand', 'gitproxy',
+  'alternaterefscommand', 'askpass', 'editor', 'pager',
+]);
+
+function stripWrappingQuotes(token: string): string {
+  return (token.startsWith('"') && token.endsWith('"') && token.length >= 2) || (token.startsWith("'") && token.endsWith("'") && token.length >= 2)
+    ? token.slice(1, -1)
+    : token;
+}
+
+function findConfigEqualsIndex(val: string): number {
+  let inQuotes = false;
+  for (let i = 0; i < val.length; i++) {
+    const ch = val[i];
+    if (ch === '\\' && inQuotes) { i += 1; continue; }
+    if (ch === '"') inQuotes = !inQuotes;
+    else if (ch === '=' && !inQuotes) return i;
+  }
+  return -1;
+}
+
+function isDangerousGitConfigKey(rawKey: string): boolean {
+  if (rawKey.includes('\0') || rawKey.includes('\r') || rawKey.includes('\n')) return true;
+  const firstDot = rawKey.indexOf('.');
+  const lastDot = rawKey.lastIndexOf('.');
+  if (firstDot <= 0 || lastDot === rawKey.length - 1) return false;
+  const section = rawKey.slice(0, firstDot).trim().toLowerCase();
+  const name = rawKey.slice(lastDot + 1).trim().toLowerCase();
+  const hasSub = lastDot > firstDot;
+  const sub = hasSub ? stripWrappingQuotes(rawKey.slice(firstDot + 1, lastDot).trim()).toLowerCase() : '';
+  if (section === 'alias' || section === 'pager' || section === 'uploadpack' || section === 'receivepack') return true;
+  if (section === 'core') return DANGEROUS_CORE_CONFIG_NAMES.has(name);
+  if (section === 'sequence') return name === 'editor';
+  if (section === 'credential') return name === 'helper';
+  if (section === 'gpg') return name === 'program' || name === 'defaultkeycommand';
+  if (section === 'sendemail') return name === 'sendmailcmd';
+  if (section === 'difftool' || section === 'mergetool' || section === 'browser' || section === 'man') return name === 'cmd';
+  if (section === 'tar' && hasSub) return name === 'command';
+  if (section === 'trailer' && hasSub) return name === 'cmd';
+  if (section === 'include') return name === 'path';
+  if (section === 'includeif') return hasSub && name === 'path';
+  if (section === 'diff') return name === 'external' || (hasSub && (name === 'command' || name === 'textconv'));
+  if (section === 'merge') return hasSub && name === 'driver';
+  if (section === 'remote') return hasSub && (name === 'uploadpack' || name === 'receivepack' || name === 'proxycommand' || name === 'vcs');
+  if (section === 'filter') return hasSub && (name === 'clean' || name === 'smudge' || name === 'process');
+  if (section === 'protocol') return name === 'allow' && (!hasSub || sub === 'ext');
+  return false;
+}
+
+function hasAnyNonFlagGitToken(args: readonly string[], skipIdx: number): boolean {
+  for (let i = 0; i < args.length; i++) {
+    if (i === skipIdx) continue;
+    const tok = stripWrappingQuotes(args[i] ?? '');
+    if (tok === '--') return i + 1 < args.length;
+    if (tok === '-C' || GIT_VALUE_FLAGS.has(tok)) { i += 1; continue; }
+    if (tok.length > 0 && !tok.startsWith('-')) return true;
+  }
+  return false;
+}
+
+interface GitPrefixScan {
+  skipHelp: boolean;
+  hasCFlag: boolean;
+  hasNoPager: boolean;
+  cmd: string | undefined;
+  subcmdIdx: number;
+  beforeDoubleDash: boolean;
+}
+
+function blockIfDangerousGitConfigKey(rawKey: string): void {
+  if (!isDangerousGitConfigKey(rawKey)) return;
+  const safeLabel = rawKey.replace(/[\0\r\n]+/g, ' ');
+  console.error(`\n   🛠️ AUTONOMOUS HEALING: Blocked unsafe inline git config '-c ${safeLabel}' (cannot override aliases, hooks, fsmonitor, sshCommand, or credential helpers).`);
+  process.exit(1);
+}
+
+export function assertValidGitConfigVal(configVal: string): void {
+  const strippedVal = stripWrappingQuotes(configVal);
+  const firstEqIdx = strippedVal.indexOf('=');
+  const firstKey = stripWrappingQuotes((firstEqIdx === -1 ? strippedVal : strippedVal.slice(0, firstEqIdx)).trim());
+  blockIfDangerousGitConfigKey(firstKey);
+  const quoteEqIdx = findConfigEqualsIndex(strippedVal);
+  if (quoteEqIdx !== firstEqIdx) {
+    const quoteKey = stripWrappingQuotes((quoteEqIdx === -1 ? strippedVal : strippedVal.slice(0, quoteEqIdx)).trim());
+    blockIfDangerousGitConfigKey(quoteKey);
+  }
+}
+
+const CLONE_SHORT_OTHER_VAL_RE = /^[obju]$/;
+
+export function extractCloneInlineConfig(args: readonly string[], idx: number): { val: string | undefined; consumedNext: boolean } | null {
+  const a = args[idx] ?? '';
+  const eqIdx = a.indexOf('=');
+  const flagPart = eqIdx === -1 ? a : a.slice(0, eqIdx);
+  if (a === '-c' || (flagPart.startsWith('--co') && '--config'.startsWith(flagPart))) {
+    return { val: eqIdx !== -1 ? a.slice(eqIdx + 1) : args[idx + 1], consumedNext: eqIdx === -1 };
+  }
+  if (!a.startsWith('-') || a.startsWith('--') || a.length < 2) return null;
+  for (let k = 1; k < a.length; k++) {
+    const ch = a.charAt(k);
+    if (CLONE_SHORT_OTHER_VAL_RE.test(ch)) return null;
+    if (ch === 'c') {
+      return k + 1 < a.length
+        ? { val: a.slice(k + 1), consumedNext: false }
+        : { val: args[idx + 1], consumedNext: true };
+    }
+  }
+  return null;
+}
+
+function checkCloneInlineConfig(cmd: string, args: readonly string[], idx: number): { handled: boolean; nextIdx: number } {
+  if (cmd !== 'clone') return { handled: false, nextIdx: idx };
+  const cfg = extractCloneInlineConfig(args, idx);
+  if (cfg === null) return { handled: false, nextIdx: idx };
+  if (cfg.val !== undefined) assertValidGitConfigVal(cfg.val);
+  return { handled: true, nextIdx: cfg.consumedNext ? idx + 1 : idx };
+}
+
+const SUBCMD_SHORT_ALPHA_RE = /^-[a-zA-Z]+$/;
+
+function shouldSkipSubcmdHelp(cmd: string | undefined, subcmdIdx: number, args: readonly string[]): boolean {
+  if (cmd === undefined || subcmdIdx === -1) return false;
+  const allowShortH = cmd !== 'grep' && cmd !== 'show-ref' && cmd !== 'ls-remote';
+  let hasHelpCandidate = false;
+  for (let j = subcmdIdx + 1; j < args.length; j++) {
+    const a = args[j];
+    if (a === undefined || a === '--') break;
+    if (a === '--help' || (allowShortH && a === '-h')) { hasHelpCandidate = true; break; }
+  }
+  if (!hasHelpCandidate) return false;
+  let sawHelp = false;
+  let hasDangerousExec = false;
+  const isClone = cmd === 'clone';
+  for (let j = subcmdIdx + 1; j < args.length; j++) {
+    const a = args[j];
+    if (a === undefined || a === '--') break;
+    if (!a.startsWith('-')) continue;
+    if (isClone) {
+      const cloneCfg = checkCloneInlineConfig(cmd, args, j);
+      if (cloneCfg.handled) { j = cloneCfg.nextIdx; continue; }
+    }
+    if (isDangerousTransportOrExecArg(a, cmd)) hasDangerousExec = true;
+    if (a === '--help' || (allowShortH && a === '-h')) sawHelp = true;
+    const isScopedShortVal = !a.startsWith('--') && SUBCMD_SHORT_ALPHA_RE.test(a) && isScopedSubcmdShortValueChar(cmd, a[a.length - 1] ?? '');
+    const isCommitSquash = cmd === 'commit' && a.startsWith('--squ') && !a.includes('=') && '--squash'.startsWith(a);
+    if (isScopedShortVal || isCommitSquash || GIT_SUBCMD_VALUE_FLAGS.has(a) || (!a.startsWith('--') && SUBCMD_SHORT_VALUE_CLUSTER_RE.test(a)) || isLongValueFlagPrefix(a, GIT_SUBCMD_LONG_VALUE_FLAG_BUCKETS)) {
+      j += 1;
+    }
+  }
+  return sawHelp && !hasDangerousExec;
+}
+
+function scanGitPrefixAndHelp(args: readonly string[]): GitPrefixScan {
+  let hasTopHelp = false;
+  let hasCFlag = false;
+  let hasNoPager = false;
+  let cmd: string | undefined;
+  let subcmdIdx = -1;
+  let beforeDoubleDash = false;
+  let i = 0;
+  while (i < args.length) {
+    const rawTok = args[i];
+    if (rawTok === undefined) break;
+    const a = stripWrappingQuotes(rawTok);
+    if (a === '--') {
+      if (i + 1 < args.length) { cmd = args[i + 1]; subcmdIdx = i + 1; }
+      break;
+    }
+    if (a.startsWith('--exec-path=') || (a === '--exec-path' && hasAnyNonFlagGitToken(args, i))) {
+      console.error(`\n   🛠️ AUTONOMOUS HEALING: Blocked unsafe git '${a}' binary-directory override.`);
+      process.exit(1);
+    }
+    if (rawTok === '-C' || (rawTok.startsWith('-C') && rawTok.length > 2)) hasCFlag = true;
+    if (rawTok === '--no-pager') hasNoPager = true;
+    if (a === '--help' || a === '-h') hasTopHelp = true;
+    if (a === '-c' || a === '--config-env') {
+      const val = args[i + 1];
+      if (val !== undefined) assertValidGitConfigVal(val);
+      i += 2;
+      continue;
+    }
+    if (a.startsWith('-c') && a.length > 2) { assertValidGitConfigVal(a.slice(2)); i += 1; continue; }
+    if (a.startsWith('--config-env=')) { assertValidGitConfigVal(a.slice('--config-env='.length)); i += 1; continue; }
+    if (rawTok === '-C' || a === '-C' || GIT_VALUE_FLAGS.has(a) || GIT_VALUE_FLAGS.has(rawTok) || isLongValueFlagPrefix(a, GIT_TOP_LONG_VALUE_FLAG_BUCKETS)) {
+      i += 2;
+      continue;
+    }
+    if (!a.startsWith('-')) {
+      cmd = rawTok;
+      subcmdIdx = i;
+      beforeDoubleDash = true;
+      break;
+    }
+    i += 1;
+  }
+  const skipHelp = hasTopHelp || shouldSkipSubcmdHelp(cmd, subcmdIdx, args);
+  return { skipHelp, hasCFlag, hasNoPager, cmd, subcmdIdx, beforeDoubleDash };
+}
+
+const GIT_MNT_PATH_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
+
+function resolveGitCDir(nextPath: string, currentCwd: string, usePosix: boolean): string {
+  if (nextPath === '~' || nextPath.startsWith('~/')) return nextPath;
+  const hostPath = !usePosix && process.platform === 'win32' && GIT_MNT_PATH_RE.test(nextPath)
+    ? convertToWindowsPath(nextPath)
+    : (usePosix && path.win32.isAbsolute(nextPath) ? convertToWslPath(nextPath) : (usePosix ? nextPath.replace(/\\/g, '/') : nextPath));
+  if (currentCwd === '~' || currentCwd.startsWith('~/')) {
+    return hostPath.startsWith('/') ? hostPath : path.posix.join(currentCwd, hostPath);
+  }
+  const resolvedCurrent = usePosix && path.win32.isAbsolute(currentCwd)
+    ? convertToWslPath(currentCwd)
+    : currentCwd;
+  const baseImpl = usePosix || resolvedCurrent.startsWith('/') ? path.posix : path;
+  const nextImpl = hostPath.startsWith('/') ? path.posix : baseImpl;
+  return nextImpl.isAbsolute(hostPath) ? hostPath : baseImpl.resolve(resolvedCurrent, hostPath);
+}
+
+function applyGitCFlags(args: string[], initialCwd: string, usePosix: boolean): { targetCwd: string; explicitCwd: string | undefined } {
+  let targetCwd = initialCwd;
+  let explicitCwd: string | undefined;
+  let i = 0;
+  while (i < args.length) {
+    const a = args[i];
+    if (a === undefined || a === '--') break;
+    if (a === '-C') {
+      const nextPath = args[i + 1];
+      if (nextPath !== undefined && nextPath.length > 0) {
+        targetCwd = resolveGitCDir(nextPath, targetCwd, usePosix);
+        explicitCwd = targetCwd;
+        args.splice(i, 2);
+        continue;
+      }
+      i += nextPath !== undefined ? 2 : 1;
+    } else if (a.startsWith('-C') && a.length > 2) {
+      const candidate = a.slice(2);
+      if (candidate.length > 0) {
+        targetCwd = resolveGitCDir(candidate, targetCwd, usePosix);
+        explicitCwd = targetCwd;
+        args.splice(i, 1);
+        continue;
+      }
+      i++;
+    } else if (GIT_VALUE_FLAGS.has(a)) {
+      i += 2;
+    } else if (a.startsWith('-')) {
+      i++;
+    } else {
+      break;
+    }
+  }
+  return { targetCwd, explicitCwd };
+}
+
+function findGitSubcommand(args: readonly string[]): { cmd: string | undefined; subcmdIdx: number; beforeDoubleDash: boolean } {
+  let i = 0;
+  while (i < args.length) {
+    const a = args[i];
+    if (a === undefined) break;
+    if (a === '--') {
+      i++;
+      return i < args.length ? { cmd: args[i], subcmdIdx: i, beforeDoubleDash: false } : { cmd: undefined, subcmdIdx: -1, beforeDoubleDash: false };
+    }
+    if (a === '-C' || GIT_VALUE_FLAGS.has(a)) { i += 2; continue; }
+    if (a.startsWith('-')) { i++; continue; }
+    return { cmd: a, subcmdIdx: i, beforeDoubleDash: true };
+  }
+  return { cmd: undefined, subcmdIdx: -1, beforeDoubleDash: false };
+}
+
+function hasGlobalGitFlag(args: readonly string[], targetFlag: string): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined || a === '--') break;
+    if (a === targetFlag) return true;
+    if (a === '-C' || GIT_VALUE_FLAGS.has(a)) { i++; continue; }
+    if (!a.startsWith('-')) break;
+  }
+  return false;
+}
 
 export function gitInterceptor(ctx: ExecutionContext): void {
   const { cmdBasename, args, payload } = ctx;
-  const gitCmds = ['git', 'git.exe'];
-  if (!gitCmds.includes(cmdBasename) || payload.type !== 'command') return;
+  const cmdLower = cmdBasename.toLowerCase();
+  if ((cmdLower !== 'git' && cmdLower !== 'git.exe') || payload.type !== 'command') return;
+  const prefix = scanGitPrefixAndHelp(args);
+  if (prefix.skipHelp) return;
 
-  const rawCwd = ctx.payload.cwd ? path.resolve(ctx.payload.cwd) : process.cwd();
-  let targetCwd = rawCwd;
-  let explicitCwd: string | undefined;
-
-  const knownGitCmds = ['add', 'am', 'archive', 'bisect', 'branch', 'bundle', 'checkout', 'cherry-pick', 'citool', 'clean', 'clone', 'commit', 'describe', 'diff', 'fetch', 'format-patch', 'gc', 'gitk', 'grep', 'gui', 'init', 'log', 'merge', 'mv', 'notes', 'pull', 'push', 'range-diff', 'rebase', 'reset', 'restore', 'revert', 'rm', 'shortlog', 'show', 'sparse-checkout', 'stash', 'status', 'submodule', 'switch', 'tag', 'worktree', 'config', 'difftool', 'mergetool', 'remote', 'blame', 'reflog'];
-  const subCmdIdx = args.findIndex(a => knownGitCmds.includes(a) || (!a.startsWith('-') && !a.startsWith('/')));
-
-  // -C <path> is a top-level git flag and MUST appear before the git subcommand
-  const searchLimit = subCmdIdx === -1 ? args.length : subCmdIdx;
-  const cIndex = args.findIndex((a, idx) => idx < searchLimit && a === '-C');
-  if (cIndex !== -1 && cIndex + 1 < searchLimit) {
-    const candidate = args[cIndex + 1];
-    if (!/^\d+$/.test(candidate)) {
-      explicitCwd = candidate;
-      args.splice(cIndex, 2);
-    }
-  } else {
-    const cPrefixIndex = args.findIndex((a, idx) => idx < searchLimit && a.startsWith('-C') && a.length > 2);
-    if (cPrefixIndex !== -1) {
-      const candidate = args[cPrefixIndex].slice(2);
-      if (!/^\d+$/.test(candidate)) {
-        explicitCwd = candidate;
-        args.splice(cPrefixIndex, 1);
-      }
-    }
-  }
+  const baseCwdCandidate = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0
+    ? ctx.payload.cwd
+    : (typeof ctx.cwd === 'string' && ctx.cwd.length > 0 ? ctx.cwd : undefined);
+  const isPosixWslCwd = payload.target === 'wsl2'
+    && baseCwdCandidate !== undefined
+    && (baseCwdCandidate.startsWith('/') || baseCwdCandidate.startsWith('~'));
+  const rawCwd = baseCwdCandidate !== undefined
+    ? (isPosixWslCwd
+      ? baseCwdCandidate
+      : path.resolve(process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/.test(baseCwdCandidate)
+        ? convertToWindowsPath(baseCwdCandidate)
+        : baseCwdCandidate))
+    : process.cwd();
+  const { targetCwd, explicitCwd } = prefix.hasCFlag
+    ? applyGitCFlags(args, rawCwd, payload.target === 'wsl2')
+    : { targetCwd: rawCwd, explicitCwd: undefined };
 
   if (explicitCwd !== undefined) {
-    targetCwd = path.isAbsolute(explicitCwd) ? explicitCwd : path.resolve(rawCwd, explicitCwd);
     ctx.payload.cwd = targetCwd;
   }
 
-  if (!args.includes('--no-pager')) {
-    args.unshift('--no-pager');
+  const { cmd: gitSubCmd, subcmdIdx } = prefix.hasCFlag ? findGitSubcommand(args) : prefix;
+  const scope = { cmd: gitSubCmd, ...(subcmdIdx !== -1 ? { subcmdIdx } : {}), args, ctx, targetCwd, rawCwd, explicitCwd };
+  const earlyHandled = applyEarlyGitGuards(scope);
+  const stillGitLower = ctx.cmdBasename.toLowerCase();
+  const stillGit = stillGitLower === 'git' || stillGitLower === 'git.exe';
+  if (stillGit) {
+    const hasNoPager = !earlyHandled && !prefix.hasCFlag ? prefix.hasNoPager : hasGlobalGitFlag(ctx.args, '--no-pager');
+    if (!hasNoPager) {
+      ctx.args.unshift('--no-pager');
+      if (scope.subcmdIdx !== undefined && scope.subcmdIdx !== -1) scope.subcmdIdx += 1;
+      syncGitPayloadArgs(ctx);
+    } else if (explicitCwd !== undefined) {
+      syncGitPayloadArgs(ctx);
+    }
   }
-  const gitSubCmd = args.find(a => knownGitCmds.includes(a)) || args.filter(a => !a.startsWith('-'))[0];
-  
-  match({ cmd: gitSubCmd, args, ctx })
-    .with(
-      { cmd: P.union('difftool', 'mergetool') },
-      ({ cmd }) => {
-        console.error(`\n   💡 AGENT HINT: 'git ${cmd}' launches interactive UI tools and will hang.\n${AUTONOMOUS_HEALING_MSG}`);
-        console.error(`   Because 'agent-exec.ts' is non-interactive, this will hang indefinitely.`);
-        console.error(`   Please use standard 'git diff' or 'git merge' instead.`);
-        process.exit(1);
-      }
-    )
-    .with(
-      { args: P.when((a: string[]) => a.includes('-e') || a.includes('--edit')) },
-      ({ cmd }) => {
-        console.error(`\n   💡 AGENT HINT: 'git ${cmd} -e / --edit' requires an interactive editor and will hang indefinitely.\n${AUTONOMOUS_HEALING_MSG}`);
-        console.error(`   Because 'agent-exec.ts' is non-interactive, this is blocked.`);
-        process.exit(1);
-      }
-    )
-    .with(
-      { cmd: 'bisect' },
-      () => {
-        console.error(`\n   💡 AGENT HINT: 'git bisect' requires interactive input at each step and will hang indefinitely.\n${AUTONOMOUS_HEALING_MSG}`);
-        console.error(`   Because 'agent-exec.ts' is non-interactive, this is blocked.`);
-        process.exit(1);
-      }
-    )
-    .with(
-      { cmd: 'commit' },
-      ({ args, ctx }) => {
-        const cwd = ctx.payload.cwd || process.cwd();
-        const fallbackCommitScript = path.resolve(__dirname, '../../commit.ts');
-        const resolvedCommitScript = findEcosystemScript(targetCwd, 'commit.ts') || findEcosystemScript(cwd, 'commit.ts') || (fs.existsSync(fallbackCommitScript) ? fallbackCommitScript : null);
-        const commitScriptCandidate = (resolvedCommitScript !== null && path.resolve(targetCwd) === path.resolve(process.cwd()) && fs.existsSync(path.join(targetCwd, '.agents', 'scripts', 'commit.ts')))
-          ? '.\\.agents\\scripts\\commit.ts'
-          : resolvedCommitScript;
-        const hasWrapper = commitScriptCandidate !== null;
-        
-        let message: string | undefined;
-        const mIndex = args.findIndex(a => a === '-m' || a === '--message');
-        if (mIndex !== -1 && mIndex + 1 < args.length) {
-          message = args[mIndex + 1];
-        } else {
-          const amIndex = args.findIndex(a => a === '-am' || a === '-ma');
-          if (amIndex !== -1 && amIndex + 1 < args.length) {
-            message = args[amIndex + 1];
-          } else {
-            const mPrefix = args.find(a => (a.startsWith('-m') || a.startsWith('--message=')) && a.length > 2);
-            if (mPrefix) {
-              message = mPrefix.startsWith('--message=') ? mPrefix.slice(10) : mPrefix.slice(2);
-            } else {
-              const amPrefix = args.find(a => (a.startsWith('-am') || a.startsWith('-ma')) && a.length > 3);
-              if (amPrefix) {
-                message = amPrefix.slice(3);
-              }
-            }
-          }
-        }
-        
-        if (args.includes('--amend')) {
-          if (hasWrapper) {
-            console.error(`\n   🛠️ AUTONOMOUS HEALING: 'git commit --amend' is forbidden when using the commit.ts wrapper because it breaks the Memory Journal tracking.`);
-            console.error(`   Because 'agent-exec.ts' requires strict tracking, this is blocked. Please create a new commit or bypass the interceptor if you must amend.`);
-            process.exit(1);
-          }
-        }
-
-        if (message !== undefined) {
-          if (hasWrapper && commitScriptCandidate) {
-            console.error(`\n   💡 AGENT HINT: 'git commit' is intercepted for safety.`);
-            console.error(`   🛠️ AUTONOMOUS HEALING: Transparently rewriting to '${commitScriptCandidate}' with default scores... (Frictionless Recovery)`);
-            ctx.cmdBasename = 'bun';
-            ctx.args = [commitScriptCandidate, '--msg', message, '--impact', '0.5', '--confidence', '0.5', '--validation', 'passed'];
-            if (path.resolve(targetCwd) !== path.resolve(process.cwd())) {
-              ctx.args.push('--cwd', targetCwd);
-            }
-            return;
-          } else {
-            return; // No wrapper, allow native non-interactive commit
-          }
-        }
-        
-        if (hasWrapper && commitScriptCandidate) {
-          console.error(`\n   💡 AGENT HINT: 'git commit' is strictly forbidden via the shell.\n${AUTONOMOUS_HEALING_MSG}`);
-          console.error(`   You must use the designated wrapper instead: bun ${commitScriptCandidate}`);
-          process.exit(1);
-        } else {
-          console.error(`\n   💡 AGENT HINT: 'git commit' without '-m' will open an interactive editor and hang.\n${AUTONOMOUS_HEALING_MSG}`);
-          console.error(`   Because 'agent-exec.ts' is non-interactive, you MUST provide '-m' or '--message'.`);
-          process.exit(1);
-        }
-      }
-    )
-    .with(
-      { cmd: P.union('log', 'shortlog', 'show', 'diff', 'status') },
-      ({ ctx, args, cmd }) => {
-        const cwd = ctx.payload.cwd || process.cwd();
-        const fallbackScript = path.resolve(__dirname, '../../get-git-history-json.ts');
-        const scriptCandidate = findEcosystemScript(targetCwd, 'get-git-history-json.ts') || findEcosystemScript(cwd, 'get-git-history-json.ts') || (fs.existsSync(fallbackScript) ? fallbackScript : null);
-        const isKnownPath = (argStr: string): boolean => {
-          if (argStr.includes('/') || argStr.includes('\\') || argStr.includes('.')) return true;
-          if (/^(?:Dockerfile|Makefile|Containerfile|Procfile|LICENSE|README|AUTHORS|NOTICE|Brewfile|Vagrantfile|Gemfile)$/i.test(argStr)) return true;
-          try {
-            if (fs.existsSync(path.resolve(targetCwd, argStr)) || fs.existsSync(path.resolve(cwd, argStr))) {
-              return true;
-            }
-          } catch {
-            // ignore
-          }
-          return false;
-        };
-        if (scriptCandidate !== null) {
-          if (cmd === 'show') {
-            const isBlobInspection = args.some(a => !a.startsWith('-') && a !== 'show' && a !== '--no-pager' && a.includes(':') && !/^[a-zA-Z]:[\\/]/.test(a));
-            if (isBlobInspection) {
-              return;
-            }
-          }
-          if (cmd === 'status' && ctx.payload.target === 'wsl2') {
-            return;
-          }
-          const isTargetDifferent = path.resolve(targetCwd) !== path.resolve(process.cwd());
-          const scriptToInvoke = scriptCandidate;
-          ctx.payload.target = 'windows';
-
-          if (cmd === 'status') {
-            console.error(`\n   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'git status' to '${scriptToInvoke} --uncommitted --stats'... (Frictionless Recovery)`);
-            ctx.cmdBasename = 'bun';
-            ctx.args = [scriptToInvoke, '--uncommitted', '--stats'];
-            if (isTargetDifferent) {
-              ctx.args.push('--cwd', targetCwd);
-            }
-            return;
-          }
-
-          console.error(`\n   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'git ${cmd}' to '${scriptToInvoke}' to prevent text dumps... (Frictionless Recovery)`);
-          ctx.cmdBasename = 'bun';
-          ctx.args = [scriptToInvoke];
-          if (isTargetDifferent) {
-            ctx.args.push('--cwd', targetCwd);
-          }
-          if (cmd === 'show') {
-            ctx.args.push('--stats');
-          }
-          if (cmd === 'diff') {
-            ctx.args.push('--stats', '--include-patch');
-          }
-
-          let limit = '10';
-          let hasExplicitLimit = false;
-          const nIndex = args.indexOf('-n');
-          if (nIndex !== -1 && nIndex + 1 < args.length) {
-            limit = args[nIndex + 1];
-            hasExplicitLimit = true;
-          }
-          
-          // Check for numeric flags like -1, -5
-          for (let i = 0; i < args.length; i++) {
-            if (/^-\d+$/.test(args[i])) {
-              limit = args[i].substring(1);
-              hasExplicitLimit = true;
-            }
-          }
-          
-          if (cmd !== 'diff' || hasExplicitLimit) {
-            ctx.args.push('--limit', limit);
-          }
-
-          if (args.includes('-p') || args.includes('--patch')) {
-            if (!ctx.args.includes('--include-patch')) {
-              ctx.args.push('--include-patch');
-            }
-          }
-
-          const valueFlags = [
-            '-n', '--max-count', '--skip',
-            '--author', '-a', '--committer',
-            '--grep', '-g',
-            '--since', '--after', '--until', '--before',
-            '-S', '--pickaxe',
-            '-G', '--patch-search',
-            '-L', '--format', '--pretty',
-            '-U', '--diff-context',
-            '--diff-filter'
-          ];
-          let rangeArg: string | undefined;
-          let pathArg: string | undefined;
-
-          // Extract known options to forward to get-git-history-json.ts and separate range/path
-          for (let i = 0; i < args.length; i++) {
-            const arg = args[i];
-            const nextArg = args[i + 1];
-
-            if (arg === '--') {
-              const remaining = args.slice(i + 1).filter(a => a !== '--');
-              if (remaining.length > 0) {
-                pathArg = remaining.join(' ');
-              }
-              break;
-            }
-
-            if (arg === '-S' && nextArg !== undefined) {
-              ctx.args.push('--pickaxe', nextArg);
-              i++;
-              continue;
-            }
-            if (arg.startsWith('-S') && arg.length > 2) {
-              ctx.args.push('--pickaxe', arg.substring(2));
-              continue;
-            }
-
-            if (arg === '-G' && nextArg !== undefined) {
-              ctx.args.push('--patch-search', nextArg);
-              i++;
-              continue;
-            }
-            if (arg.startsWith('-G') && arg.length > 2) {
-              ctx.args.push('--patch-search', arg.substring(2));
-              continue;
-            }
-
-            if ((arg === '--grep' || arg === '-g') && nextArg !== undefined) {
-              ctx.args.push('--grep', nextArg);
-              i++;
-              continue;
-            }
-            if (arg.startsWith('--grep=')) {
-              ctx.args.push('--grep', arg.slice(7));
-              continue;
-            }
-
-            if ((arg === '--author' || arg === '-a') && nextArg !== undefined) {
-              ctx.args.push('--author', nextArg);
-              i++;
-              continue;
-            }
-            if (arg.startsWith('--author=')) {
-              ctx.args.push('--author', arg.slice(9));
-              continue;
-            }
-
-            if (arg === '--since' && nextArg !== undefined) {
-              ctx.args.push('--since', nextArg);
-              i++;
-              continue;
-            }
-            if (arg.startsWith('--since=')) {
-              ctx.args.push('--since', arg.slice(8));
-              continue;
-            }
-
-            if (arg === '--after' && nextArg !== undefined) {
-              ctx.args.push('--since', nextArg);
-              i++;
-              continue;
-            }
-            if (arg.startsWith('--after=')) {
-              ctx.args.push('--since', arg.slice(8));
-              continue;
-            }
-
-            if (arg === '--until' && nextArg !== undefined) {
-              ctx.args.push('--until', nextArg);
-              i++;
-              continue;
-            }
-            if (arg.startsWith('--until=')) {
-              ctx.args.push('--until', arg.slice(8));
-              continue;
-            }
-
-            if (arg === '--before' && nextArg !== undefined) {
-              ctx.args.push('--until', nextArg);
-              i++;
-              continue;
-            }
-            if (arg.startsWith('--before=')) {
-              ctx.args.push('--until', arg.slice(9));
-              continue;
-            }
-
-            if (arg === '--diff-filter' && nextArg !== undefined) {
-              ctx.args.push('--diff-filter', nextArg);
-              i++;
-              continue;
-            }
-            if (arg.startsWith('--diff-filter=')) {
-              ctx.args.push('--diff-filter', arg.slice(14));
-              continue;
-            }
-
-            if ((arg === '-U' || arg === '--diff-context') && nextArg !== undefined) {
-              ctx.args.push('--diff-context', nextArg);
-              i++;
-              continue;
-            }
-            if (arg.startsWith('-U') && arg.length > 2) {
-              ctx.args.push('--diff-context', arg.substring(2));
-              continue;
-            }
-
-            if (arg === '--first-parent') {
-              ctx.args.push('--first-parent');
-              continue;
-            }
-
-            if (arg === '--all') {
-              ctx.args.push('--all');
-              continue;
-            }
-
-            if (arg === '--reverse') {
-              ctx.args.push('--reverse');
-              continue;
-            }
-
-            if (valueFlags.includes(arg)) {
-              i++;
-              continue;
-            }
-
-            if (!arg.startsWith('-') && arg !== cmd && arg !== '--no-pager') {
-              if (arg.includes('..')) {
-                rangeArg = arg;
-              } else if (isKnownPath(arg)) {
-                pathArg = arg;
-              } else {
-                if (rangeArg) {
-                  pathArg = arg;
-                } else {
-                  rangeArg = arg;
-                }
-              }
-            }
-          }
-
-          if (cmd === 'diff' && !rangeArg) {
-            ctx.args.push('--uncommitted');
-          }
-          if (rangeArg) {
-            ctx.args.push('--range', rangeArg);
-          }
-          if (pathArg) {
-            ctx.args.push('--path', pathArg);
-          }
-          return;
-        }
-        // Fallback to native (with --no-pager already injected)
-        if (cmd === 'diff' && !ctx.args.includes('--')) {
-          const nonFlagArgs = ctx.args.filter(a => !a.startsWith('-') && a !== 'diff' && a !== '--no-pager');
-          if (nonFlagArgs.length >= 2) {
-            const lastArg = nonFlagArgs[nonFlagArgs.length - 1];
-            if (isKnownPath(lastArg)) {
-              const lastIdx = ctx.args.lastIndexOf(lastArg);
-              if (lastIdx !== -1) {
-                console.error(`\n   🛠️ AUTONOMOUS HEALING: Auto-injecting '--' before file path in 'git diff' to prevent ambiguous argument error... (Frictionless Recovery)`);
-                ctx.args.splice(lastIdx, 0, '--');
-              }
-            }
-          }
-        }
-        return;
-      }
-    )
-    .with(
-      { cmd: 'stash', args: P.when((a: string[]) => a.includes('show')) },
-      ({ ctx }) => {
-        console.error(`\n   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'git stash show' to non-interactive 'git diff stash@{0} --stat'... (Frictionless Recovery)`);
-        ctx.args = ['--no-pager', 'diff', 'stash@{0}', '--stat'];
-        return;
-      }
-    )
-    .with(
-      { cmd: 'tag', args: P.when((a: string[]) => (a.includes('-a') || a.includes('--annotate')) && !a.includes('-m') && !a.includes('--message') && !a.includes('-F') && !a.includes('--file')) },
-      () => {
-        console.error(`\n   💡 AGENT HINT: 'git tag -a' requires an interactive editor without '-m' or '-F'. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
-        process.exit(1);
-      }
-    )
-    .with(
-      { cmd: 'clean', args: P.when((a: string[]) => a.includes('-i') || a.includes('--interactive')) },
-      () => {
-        console.error(`\n   💡 AGENT HINT: 'git clean -i' is interactive and will hang indefinitely.\n${AUTONOMOUS_HEALING_MSG}`);
-        console.error(`   Because 'agent-exec.ts' is non-interactive, this is blocked.`);
-        process.exit(1);
-      }
-    )
-    .with(
-      { cmd: 'add', args: P.when((a: string[]) => a.includes('-i') || a.includes('--interactive')) },
-      () => {
-        console.error(`\n   💡 AGENT HINT: 'git add -i' is interactive and will hang indefinitely.\n${AUTONOMOUS_HEALING_MSG}`);
-        console.error(`   Because 'agent-exec.ts' is non-interactive, this is blocked.`);
-        process.exit(1);
-      }
-    )
-    .with(
-      { cmd: P.union('add', 'checkout', 'reset', 'stash', 'restore'), args: P.when((a: string[]) => a.includes('-p') || a.includes('--patch')) },
-      ({ cmd }) => {
-        console.error(`\n   💡 AGENT HINT: 'git ${cmd} -p' (patch selection) is highly interactive and will hang indefinitely.\n${AUTONOMOUS_HEALING_MSG}`);
-        console.error(`   Because 'agent-exec.ts' is non-interactive, this is blocked. Do not use patch mode for this command.`);
-        process.exit(1);
-      }
-    )
-    .with(
-      {
-        cmd: P.union('rebase', 'pull'),
-        args: P.when((a: string[]) => a.includes('-i') || a.includes('--interactive') || a.some(arg => arg.startsWith('--rebase=interactive')))
-      },
-      ({ cmd }) => {
-        console.error(`\n   💡 AGENT HINT: 'git ${cmd}' with interactive mode requires an interactive editor and will hang indefinitely.\n${AUTONOMOUS_HEALING_MSG}`);
-        console.error(`   Because 'agent-exec.ts' is non-interactive, this is blocked. Use non-interactive ${cmd} or specific commands.`);
-        process.exit(1);
-      }
-    )
-    .with(
-      {
-        cmd: P.union('merge', 'pull'),
-        args: P.when((a: string[]) => {
-          if (a.includes('--no-edit') || a.includes('--abort') || a.includes('--continue') || a.includes('--quit')) {
-            return false;
-          }
-          if (a.some(arg => arg === '-m' || arg.startsWith('-m') || arg === '--message' || arg.startsWith('--message='))) {
-            return false;
-          }
-          return true;
-        })
-      },
-      ({ cmd, args }) => {
-        if (cmd === 'pull') {
-          const isRebase = args.some(arg => arg === '-r' || arg === '--rebase' || (arg.startsWith('--rebase=') && arg !== '--rebase=false'));
-          if (isRebase) {
-            // Rebase pulls do not create merge commits; injecting --no-edit fails with 'fatal: --no-edit is not possible with --rebase'.
-            return;
-          }
-        }
-        console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '--no-edit' into 'git ${cmd}' to prevent interactive editor prompt... (Frictionless Recovery)`);
-        args.push('--no-edit');
-      }
-    )
-    .with(
-      { cmd: P.union('cherry-pick', 'revert'), args: P.when((a: string[]) => !a.includes('--no-edit') && !a.includes('--no-commit') && !a.includes('-n')) },
-      ({ cmd }) => {
-        console.error(`\n   🛠️ AUTONOMOUS HEALING: 'git ${cmd}' may open an interactive editor. Automatically injecting '--no-edit'.... (Frictionless Recovery)`);
-        args.push('--no-edit');
-      }
-    )
-    .with(
-      { cmd: 'config', args: P.when((a: string[]) => a.includes('-e') || a.includes('--edit')) },
-      () => {
-        console.error(`\n   💡 AGENT HINT: 'git config --edit' opens an interactive editor. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
-        process.exit(1);
-      }
-    )
-    .with(
-      { cmd: 'branch', args: P.when((a: string[]) => a.includes('--edit-description')) },
-      () => {
-        console.error(`\n   💡 AGENT HINT: 'git branch --edit-description' opens an interactive editor. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
-        process.exit(1);
-      }
-    )
-    .otherwise(() => {});
+  if (earlyHandled) return;
+  if (applyInteractiveGitBlocks(scope)) return;
+  applyEditorGitHeals(scope);
 }
+

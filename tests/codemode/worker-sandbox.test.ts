@@ -1,36 +1,43 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll } from 'vitest'
 import * as esbuild from 'esbuild'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { WorkerSandbox, WorkerSandboxPool } from '../../src/codemode/index.js'
 
 const workerScriptSrc = path.join(__dirname, '../../src/codemode/worker-script.ts')
-const workerScriptJs = path.join(__dirname, '../../src/codemode/worker-script.js')
 const workerScriptDistJs = path.join(__dirname, '../../dist/worker-script.js')
 
 beforeAll(() => {
     // Compile worker-script.ts to .js specifically for test execution
     // worker_threads cannot run .ts files directly in this vitest setup
     // Uses esbuild's JS API directly (npx esbuild via execSync hangs on Windows)
+    if (
+        fs.existsSync(workerScriptDistJs) &&
+        fs.statSync(workerScriptDistJs).mtimeMs >= fs.statSync(workerScriptSrc).mtimeMs
+    ) {
+        return
+    }
+    fs.mkdirSync(path.dirname(workerScriptDistJs), { recursive: true })
+    const tmpDistJs = `${workerScriptDistJs}.${String(process.pid)}.tmp.js`
     esbuild.buildSync({
         entryPoints: [workerScriptSrc],
         bundle: true,
         platform: 'node',
         format: 'esm',
-        outfile: workerScriptJs,
+        packages: 'external',
+        outfile: tmpDistJs,
     })
-    fs.mkdirSync(path.dirname(workerScriptDistJs), { recursive: true })
-    fs.copyFileSync(workerScriptJs, workerScriptDistJs)
+    try {
+        fs.renameSync(tmpDistJs, workerScriptDistJs)
+    } catch {
+        if (!fs.existsSync(workerScriptDistJs)) {
+            fs.copyFileSync(tmpDistJs, workerScriptDistJs)
+        }
+        fs.rmSync(tmpDistJs, { force: true })
+    }
 }, 30_000)
 
-afterAll(() => {
-    // Cleanup generated JS files
-    if (fs.existsSync(workerScriptJs)) {
-        fs.unlinkSync(workerScriptJs)
-    }
-})
-
-describe('WorkerSandbox', () => {
+describe.concurrent('WorkerSandbox', () => {
     it('should execute basic code successfully', async () => {
         const sandbox = new WorkerSandbox()
         const result = await sandbox.execute('return 42', {})
@@ -89,6 +96,9 @@ describe('WorkerSandbox', () => {
     it('should support mj.projects() as callable function and mj.getJournal("proj")', async () => {
         const sandbox = new WorkerSandbox()
         const bindings = {
+            admin: {
+                list_projects: async () => ({ success: true, projects: {} }),
+            },
             analytics: {
                 get_cross_project_insights: async () => ({ success: true, insights: [] }),
             },
@@ -139,7 +149,6 @@ describe('WorkerSandbox', () => {
     })
 
     it('should support sqlite.schema.help() and schema introspection shims (agent-issues regression)', async () => {
-        const sandbox = new WorkerSandbox()
         const bindings = {
             analytics: {
                 get_statistics: async () => ({
@@ -153,48 +162,44 @@ describe('WorkerSandbox', () => {
             },
         }
 
-        // Test 1: Exact failing code from logs/agent-issues.jsonl
-        const r1 = await sandbox.execute('return sqlite.schema.help();', bindings)
+        // Run all 9 independent schema introspection shims concurrently across separate sandboxes
+        const runIsolated = (code: string) => new WorkerSandbox().execute(code, bindings)
+        const [r1, r2, r3, r4, r5, r6, r7, r8, r9] = await Promise.all([
+            runIsolated('return sqlite.schema.help();'),
+            runIsolated('return schema.help();'),
+            runIsolated('return mj.schema.help();'),
+            runIsolated('return db.schema.help();'),
+            runIsolated('return await sqlite.schema();'),
+            runIsolated('return await sqlite.schema.listTables();'),
+            runIsolated("return await sqlite.schema.describeTable('entries');"),
+            runIsolated('return sqlite.help();'),
+            runIsolated('return db.help();'),
+        ])
+
         expect(r1.success).toBe(true)
         expect((r1.result as any).group).toBe('schema')
         expect((r1.result as any).tables).toContain('memory_journal')
 
-        // Test 2: Global schema.help()
-        const r2 = await sandbox.execute('return schema.help();', bindings)
         expect(r2.success).toBe(true)
         expect((r2.result as any).tables).toContain('memory_journal')
 
-        // Test 3: mj.schema.help()
-        const r3 = await sandbox.execute('return mj.schema.help();', bindings)
         expect(r3.success).toBe(true)
         expect((r3.result as any).tables).toContain('memory_journal')
 
-        // Test 4: db.schema.help()
-        const r4 = await sandbox.execute('return db.schema.help();', bindings)
         expect(r4.success).toBe(true)
         expect((r4.result as any).tables).toContain('memory_journal')
 
-        // Test 5: sqlite.schema() calls getStatistics
-        const r5 = await sandbox.execute('return await sqlite.schema();', bindings)
         expect(r5.success).toBe(true)
-        expect((r5.result as any).totalEntries).toBe(100)
+        expect((r5.result as any).group).toBe('schema')
+        expect((r5.result as any).tables).toContain('memory_journal')
 
-        // Test 6: sqlite.schema.listTables()
-        const r6 = await sandbox.execute('return await sqlite.schema.listTables();', bindings)
         expect(r6.success).toBe(true)
         expect((r6.result as any).tables).toContain('memory_journal')
 
-        // Test 7: sqlite.schema.describeTable('entries')
-        const r7 = await sandbox.execute("return await sqlite.schema.describeTable('entries');", bindings)
         expect(r7.success).toBe(true)
         expect((r7.result as any).tables).toContain('memory_journal')
 
-        // Test 8: sqlite.help()
-        const r8 = await sandbox.execute('return sqlite.help();', bindings)
         expect(r8.success).toBe(true)
-
-        // Test 9: db.help()
-        const r9 = await sandbox.execute('return db.help();', bindings)
         expect(r9.success).toBe(true)
     })
 
@@ -210,14 +215,14 @@ describe('WorkerSandbox', () => {
         }
         const code = `
             const journalClient = await MemoryJournal.getInstance();
-            const searchRes = await journalClient.searchEntries({ query: 'project briefing adamic' });
+            const searchRes = await journalClient.searchEntries({ query: 'project briefing core-platform' });
             const directSearch = await searchEntries({ query: 'direct search test' });
             return { searchRes, directSearch };
         `
         const result = await sandbox.execute(code, bindings)
         expect(result.success).toBe(true)
         const res = result.result as any
-        expect(res.searchRes.entries[0].content).toContain('project briefing adamic')
+        expect(res.searchRes.entries[0].content).toContain('project briefing core-platform')
         expect(res.directSearch.entries[0].content).toContain('direct search test')
     })
 
@@ -232,7 +237,16 @@ describe('WorkerSandbox', () => {
         const result = await sandbox.execute(code, {})
         expect(result.success).toBe(false)
         expect(result.error).toMatch(/timed out|timeout|code 1/i)
+        sandbox.dispose()
     }, 30000)
+
+    it('terminates async work that outlives the vm timeout', async () => {
+        const sandbox = new WorkerSandbox({ timeoutMs: 200 })
+        const result = await sandbox.execute('await new Promise(() => {})', {})
+        expect(result.success).toBe(false)
+        expect(result.error).toMatch(/timed out|timeout|code 1/i)
+        sandbox.dispose()
+    }, 10000)
 
     it('should catch synchronous syntax errors or throw', async () => {
         const sandbox = new WorkerSandbox()
@@ -486,9 +500,10 @@ describe('WorkerSandbox', () => {
             expect(result.result).toEqual({
                 alive: true,
                 exitRes: {
-                    success: true,
-                    exited: true,
+                    success: false,
+                    exited: false,
                     exitCode: 0,
+                    error: 'process.exit is disabled in the sandbox',
                 },
             })
 
@@ -613,6 +628,51 @@ describe('WorkerSandbox', () => {
             sandbox.dispose()
         }
     })
+
+    it('should unwrap result proxies in indexOf, includes, and lastIndexOf inside WorkerSandbox', async () => {
+        const sandbox = new WorkerSandbox()
+        try {
+            const alphaEntry = { id: 10, content: 'alpha' }
+            const betaEntry = { id: 20, content: 'beta' }
+            const bindings = {
+                search: {
+                    search_entries: async () => ({
+                        success: true,
+                        entries: [alphaEntry, betaEntry, alphaEntry],
+                    }),
+                },
+            }
+            const res = await sandbox.execute(
+                `
+                const listResult = await mj.search.searchEntries({ query: 'alpha' });
+                const first = listResult[0];
+                const second = listResult.entries[1];
+                return {
+                    objIndexOf: listResult.indexOf(first),
+                    objIndexOfOffset: listResult.indexOf(first, 1),
+                    objIncludes: listResult.includes(first),
+                    objLastIndexOf: listResult.lastIndexOf(first),
+                    arrIndexOf: listResult.entries.indexOf(second),
+                    arrIncludes: listResult.entries.includes(first),
+                    arrLastIndexOf: listResult.entries.lastIndexOf(first),
+                };
+                `,
+                bindings
+            )
+            expect(res.success).toBe(true)
+            expect(res.result).toEqual({
+                objIndexOf: 0,
+                objIndexOfOffset: 2,
+                objIncludes: true,
+                objLastIndexOf: 2,
+                arrIndexOf: 1,
+                arrIncludes: true,
+                arrLastIndexOf: 2,
+            })
+        } finally {
+            sandbox.dispose()
+        }
+    })
 })
 describe('WorkerSandboxPool', () => {
     it('should create and execute using pool', async () => {
@@ -623,21 +683,30 @@ describe('WorkerSandboxPool', () => {
         expect(pool.getActiveCount()).toBe(0)
     })
 
-    it('should enforce max instances exhaustion', async () => {
+    it('should enforce max instances exhaustion when wait queue saturates', async () => {
         const pool = new WorkerSandboxPool({}, { maxInstances: 1 })
+        try {
+            // Start one long-running execution and fill the bounded FIFO wait queue (maxInstances * 2 = 2)
+            const slowCode = 'await new Promise(r => setTimeout(r, 200)); return 1;'
+            const exec1 = pool.execute(slowCode, {})
+            const queued1 = pool.execute('return 2', {})
+            const queued2 = pool.execute('return 3', {})
 
-        // Start one long-running execution that won't finish immediately
-        const slowCode = 'await new Promise(r => setTimeout(r, 200)); return 1;'
-        const exec1 = pool.execute(slowCode, {}).catch((e) => null)
+            // 4th concurrent call overflows the bounded FIFO queue and fails immediately
+            const overflow = await pool.execute('return 4', {})
+            expect(overflow.success).toBe(false)
+            expect(overflow.error).toContain('Sandbox pool exhausted')
 
-        // Pool is now at 1/1 active count
-        // Attempting a second execution should fail immediately with an exhausted error
-        const result2 = await pool.execute('return 2', {})
-        expect(result2.success).toBe(false)
-        expect(result2.error).toContain('Sandbox pool exhausted')
-
-        await exec1 // wait for the first to finish
-        expect(pool.getActiveCount()).toBe(0)
+            const [r1, r2, r3] = await Promise.all([exec1, queued1, queued2])
+            expect(r1.success).toBe(true)
+            expect(r2.success).toBe(true)
+            expect(r2.result).toBe(2)
+            expect(r3.success).toBe(true)
+            expect(r3.result).toBe(3)
+            expect(pool.getActiveCount()).toBe(0)
+        } finally {
+            pool.dispose()
+        }
     })
 
     it('should dispose pool correctly', async () => {
@@ -646,5 +715,51 @@ describe('WorkerSandboxPool', () => {
         expect(pool['pool'].length).toBe(1)
         pool.dispose()
         expect(pool['pool'].length).toBe(0)
+    })
+
+    it('should allow non-mutating sort/reverse on API result arrays while still blocking push', async () => {
+        const sandbox = new WorkerSandbox()
+        try {
+            const bindings = {
+                core: {
+                    list_tags: async () => ({
+                        success: true,
+                        tags: [
+                            { name: 'low', count: 1 },
+                            { name: 'top', count: 9 },
+                            { name: 'mid', count: 4 },
+                        ],
+                    }),
+                },
+            }
+            const sortRes = await sandbox.execute(
+                `
+                const tagList = await mj.core.listTags({});
+                const topTags = (tagList.tags || []).sort((a, b) => b.count - a.count).slice(0, 2);
+                const reversed = (tagList.tags || []).reverse().map((t) => t.name);
+                return { topNames: topTags.map((t) => t.name), reversed, originalFirst: tagList.tags[0].name };
+                `,
+                bindings
+            )
+            expect(sortRes.success).toBe(true)
+            expect(sortRes.result).toEqual({
+                topNames: ['top', 'mid'],
+                reversed: ['mid', 'top', 'low'],
+                originalFirst: 'low',
+            })
+
+            const pushRes = await sandbox.execute(
+                `
+                const tagList = await mj.core.listTags({});
+                tagList.tags.push({ name: 'bad', count: 1 });
+                return tagList.tags;
+                `,
+                bindings
+            )
+            expect(pushRes.success).toBe(false)
+            expect(pushRes.error).toContain("Array mutator method 'push'")
+        } finally {
+            sandbox.dispose()
+        }
     })
 })

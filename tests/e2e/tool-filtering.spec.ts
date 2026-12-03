@@ -28,8 +28,11 @@ test.describe('Tool Filtering', () => {
     })
 
     test.afterAll(async () => {
-        await client.close()
-        stopServer(FILTER_PORT)
+        try {
+            if (client) await client.close()
+        } finally {
+            await stopServer(FILTER_PORT)
+        }
     })
 
     test('should expose only starter tools (not all 44)', async () => {

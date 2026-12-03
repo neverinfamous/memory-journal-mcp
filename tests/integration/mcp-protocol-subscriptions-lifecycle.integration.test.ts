@@ -1,7 +1,7 @@
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import type { McpServer } from '@modelcontextprotocol/server'
+import { ProtocolError, ProtocolErrorCode, type McpServer } from '@modelcontextprotocol/server'
 import BetterSqlite3 from 'better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -16,6 +16,7 @@ vi.mock('@huggingface/transformers', () => ({
     env: { allowRemoteModels: false, localModelPath: '' },
 }))
 
+import { AuditLogger } from '../../src/audit/index.js'
 import { DatabaseAdapterFactory } from '../../src/database/adapter-factory.js'
 import { getGitHubIntegration } from '../../src/github/github-integration/index.js'
 import { getPrompts } from '../../src/handlers/prompts/index.js'
@@ -144,7 +145,6 @@ describe('Cross-Subsystem Integration: MCP Protocol, Subscriptions & Data Lifecy
             teamVectorManager,
             github,
             configManager,
-            scheduler: null,
             allowedIoRoots: [tempDir],
         }
 
@@ -254,6 +254,39 @@ describe('Cross-Subsystem Integration: MCP Protocol, Subscriptions & Data Lifecy
         const notifiedAfterUnsub = sendResourceUpdatedSpy.mock.calls.map((c) => c[0].uri)
         expect(notifiedAfterUnsub).toContain('memory://briefing')
         expect(notifiedAfterUnsub).not.toContain('memory://recent')
+
+        await expect(
+            subscribeHandler(
+                { method: 'resources/subscribe', params: { uri: 'memory://does-not-exist' } },
+                { sessionId: 'test-session' }
+            )
+        ).rejects.toSatisfy(
+            (err: unknown) =>
+                err instanceof ProtocolError && err.code === ProtocolErrorCode.ResourceNotFound
+        )
+
+        const readResourceHandler = getRequestHandler(server, 'resources/read')
+        const auditLogger = new AuditLogger({
+            enabled: true,
+            logPath: path.join(tempDir, 'audit.jsonl'),
+            redact: false,
+            auditReads: false,
+        })
+        runtime.auditLogger = auditLogger
+        try {
+            await expect(
+                readResourceHandler(
+                    { method: 'resources/read', params: { uri: 'memory://audit?project_number=abc' } },
+                    { sessionId: 'test-session' }
+                )
+            ).rejects.toSatisfy(
+                (err: unknown) =>
+                    err instanceof ProtocolError && err.code === ProtocolErrorCode.InvalidParams
+            )
+        } finally {
+            runtime.auditLogger = null
+            await auditLogger.close()
+        }
     })
 
     it('dynamically updates active tool filter via update_configuration and reflects in tools/list', async () => {

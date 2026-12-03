@@ -521,7 +521,7 @@ describe('Team tools with teamDb but no vectorManager', () => {
     it('team_merge_tags: successful merge', async () => {
         const result = (await callTool(
             'team_merge_tags',
-            { source_tag: 'extra', target_tag: 'catch-test' },
+            { source_tag: 'extra', target_tag: 'catch-test', project_number: 1 },
             db,
             undefined,
             undefined,
@@ -577,5 +577,44 @@ describe('Team tools with teamDb but no vectorManager', () => {
             teamDb
         )) as any
         expect(result.success).toBe(true)
+    })
+
+    it('team_restore_entry: returns structured RESOURCE_NOT_FOUND for nonexistent and non-deleted entries', async () => {
+        const missing = await callTool(
+            'team_restore_entry',
+            { project_number: 1, entry_id: 99999 },
+            db,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            teamDb
+        )
+        expect(missing).toMatchObject({
+            success: false,
+            entryId: 99999,
+            code: 'RESOURCE_NOT_FOUND',
+            category: 'resource',
+            recoverable: true,
+        })
+
+        const activeEntry = teamDb.createEntry({ content: 'Not deleted team entry', projectNumber: 1 })
+        const notDeleted = await callTool(
+            'team_restore_entry',
+            { project_number: 1, entry_id: activeEntry.id },
+            db,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            teamDb
+        )
+        expect(notDeleted).toMatchObject({
+            success: false,
+            entryId: activeEntry.id,
+            code: 'RESOURCE_NOT_FOUND',
+            category: 'resource',
+            recoverable: true,
+        })
     })
 })

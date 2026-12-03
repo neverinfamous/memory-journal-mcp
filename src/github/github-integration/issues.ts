@@ -2,7 +2,11 @@ import { logger } from '../../utils/logger.js'
 import type { GitHubClient } from './client.js'
 import type { GitHubIssue } from '../../types/index.js'
 import type { IssueDetails } from './types.js'
-import { markUntrustedContent, markUntrustedContentInline } from '../../utils/security-utils.js'
+import {
+    isCachedGitHubIssues,
+    isCachedIssueComments,
+    isCachedIssueDetailsOrNull,
+} from './cache-helpers.js'
 
 export class IssuesManager {
     constructor(private client: GitHubClient) {}
@@ -19,8 +23,8 @@ export class IssuesManager {
         }
 
         const cacheKey = `issues:${owner}:${repo}:${state}:${String(limit)}`
-        const cached = this.client.getCached(cacheKey) as GitHubIssue[] | undefined
-        if (cached) return cached
+        const cached = this.client.getCached(cacheKey)
+        if (isCachedGitHubIssues(cached)) return cached
 
         try {
             const response = await this.client.octokit.issues.listForRepo({
@@ -38,7 +42,7 @@ export class IssuesManager {
                 .slice(0, limit)
                 .map((issue) => ({
                     number: issue.number,
-                    title: markUntrustedContentInline(issue.title),
+                    title: issue.title,
                     url: issue.html_url,
                     state: issue.state === 'open' ? ('OPEN' as const) : ('CLOSED' as const),
                     milestone: issue.milestone
@@ -66,8 +70,8 @@ export class IssuesManager {
         }
 
         const cacheKey = `issue:${owner}:${repo}:${String(issueNumber)}`
-        const cached = this.client.getCached(cacheKey) as IssueDetails | null | undefined
-        if (cached !== undefined) return cached
+        const cached = this.client.getCached(cacheKey)
+        if (isCachedIssueDetailsOrNull(cached)) return cached
 
         try {
             const response = await this.client.octokit.issues.get({
@@ -79,12 +83,13 @@ export class IssuesManager {
             const issue = response.data
 
             if (issue.pull_request) {
+                this.client.setCache(cacheKey, null)
                 return null
             }
 
             const details: IssueDetails = {
                 number: issue.number,
-                title: markUntrustedContentInline(issue.title),
+                title: issue.title,
                 url: issue.html_url,
                 state: issue.state === 'open' ? 'OPEN' : 'CLOSED',
                 nodeId: issue.node_id,
@@ -104,6 +109,7 @@ export class IssuesManager {
             return details
         } catch (error) {
             if (error instanceof Error && 'status' in error && error.status === 404) {
+                this.client.setCache(cacheKey, null)
                 return null
             }
             logger.error('Failed to get issue details', {
@@ -128,10 +134,8 @@ export class IssuesManager {
         }
 
         const cacheKey = `issue-comments:${owner}:${repo}:${String(issueNumber)}:${String(_limit)}`
-        const cached = this.client.getCached(cacheKey) as
-            | { author: string; body: string; createdAt: string }[]
-            | undefined
-        if (cached) return cached
+        const cached = this.client.getCached(cacheKey)
+        if (isCachedIssueComments(cached)) return cached
 
         try {
             const response = await this.client.octokit.issues.listComments({
@@ -145,7 +149,7 @@ export class IssuesManager {
 
             const comments = response.data.slice(0, _limit).map((comment) => ({
                 author: comment.user?.login ?? 'unknown',
-                body: markUntrustedContent(comment.body),
+                body: comment.body ?? '',
                 createdAt: comment.created_at,
             }))
 
@@ -207,6 +211,10 @@ export class IssuesManager {
             throw error
         } finally {
             this.client.invalidateCache(`issues:${owner}:${repo}`)
+            if (milestone !== undefined) {
+                this.client.invalidateCache(`milestones:${owner}:${repo}`)
+                this.client.invalidateCache(`milestone:${owner}:${repo}:${String(milestone)}`)
+            }
             this.client.invalidateCache('context:')
         }
     }
@@ -259,6 +267,11 @@ export class IssuesManager {
         } finally {
             this.client.invalidateCache(`issues:${owner}:${repo}`)
             this.client.invalidateCache(`issue:${owner}:${repo}:${String(issueNumber)}`)
+            this.client.invalidateCache(
+                `issue-comments:${owner}:${repo}:${String(issueNumber)}:`
+            )
+            this.client.invalidateCache(`milestones:${owner}:${repo}`)
+            this.client.invalidateCache(`milestone:${owner}:${repo}`)
             this.client.invalidateCache('context:')
         }
     }

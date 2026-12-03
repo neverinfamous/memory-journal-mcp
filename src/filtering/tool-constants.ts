@@ -9,7 +9,7 @@ import type { ToolGroup, MetaGroup } from '../types/index.js'
 /**
  * Tool group definitions mapping group names to tool names
  *
- * All 115 tools across 11 groups are categorized here for filtering support.
+ * All 109 tools across 11 groups are categorized here for filtering support.
  */
 export const TOOL_GROUPS = {
     core: [
@@ -22,11 +22,6 @@ export const TOOL_GROUPS = {
         'trigger_progress',
         'list_tags',
         'mark_anchors_stale',
-        'read_resource',
-        'mj_read_resource',
-        'memory_read_resource',
-        'load-briefing',
-        'mj_session_summary',
     ],
     search: [
         'search_entries',
@@ -57,6 +52,7 @@ export const TOOL_GROUPS = {
         'batch_delete_entries',
         'search_audit_log',
         'run_auto_prune',
+        'optimize_database',
     ],
     github: [
         'get_github_issues',

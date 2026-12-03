@@ -6,22 +6,19 @@ import {
 } from '../../src/handlers/resources/help.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import type { ResourceContext } from '../../src/handlers/resources/shared.js'
-import * as fs from 'fs'
 
 describe('Help Resource Handlers', () => {
     let db: DatabaseAdapter
 
     beforeAll(async () => {
-        const dbPath = './.test-output/vitest/test-help-resource.db'
-        if (fs.existsSync(dbPath)) fs.unlinkSync(dbPath)
-        db = new DatabaseAdapter(dbPath)
+        // Pre-warm lazy 109-tool module graph outside individual it() timeout budgets
+        await import('../../src/handlers/tools/index.js')
+        db = new DatabaseAdapter(':memory:')
         await db.initialize()
-    })
+    }, 60_000)
 
     afterAll(() => {
         db.close()
-        const dbPath = './.test-output/vitest/test-help-resource.db'
-        if (fs.existsSync(dbPath)) fs.unlinkSync(dbPath)
     })
 
     const getContext = (): ResourceContext => ({ db })
@@ -33,6 +30,8 @@ describe('Help Resource Handlers', () => {
 
         const result = (await rootHelp!.handler('memory://help', getContext())) as any
         expect(result.data.totalGroups).toBeGreaterThan(0)
+        expect(result.data.totalTools).toBe(109)
+        expect(result.data.staticTopics).toEqual(['gotchas', 'templates'])
         expect(result.data.groups.some((g: any) => g.name === 'core')).toBe(true)
         expect(result.data.groups.some((g: any) => g.name === 'search')).toBe(true)
     }, 30000)
@@ -146,6 +145,14 @@ describe('Help Resource Handlers', () => {
         expect(result.data.group).toBe('io')
     })
 
+    it('should resolve export help alias to io group', async () => {
+        const defs = getHelpResourceDefinitions()
+        const groupHelp = defs.find((d) => d.uri === 'memory://help/{group}')
+
+        const result = (await groupHelp!.handler('memory://help/export', getContext())) as any
+        expect(result.data.group).toBe('io')
+    })
+
     it('should handle team group', async () => {
         const defs = getHelpResourceDefinitions()
         const groupHelp = defs.find((d) => d.uri === 'memory://help/{group}')
@@ -184,6 +191,28 @@ describe('Help Resource Handlers', () => {
         expect(typeof result.data.helpContent).toBe('string')
         expect(result.data.helpContent).toContain('GitHub Integration')
         expect(result.data.helpContent).toContain('get_kanban_board')
+    })
+
+    it('should return text/markdown mimeType for static help topics (gotchas, templates)', async () => {
+        const defs = getHelpResourceDefinitions()
+        const groupHelp = defs.find((d) => d.uri === 'memory://help/{group}')
+        expect(groupHelp).toBeDefined()
+
+        for (const topic of ['gotchas', 'templates']) {
+            const result = (await groupHelp!.handler(`memory://help/${topic}`, getContext())) as {
+                data: unknown
+                mimeType?: string
+            }
+            expect(typeof result.data).toBe('string')
+            expect(result.mimeType).toBe('text/markdown')
+        }
+
+        const core = (await groupHelp!.handler('memory://help/core', getContext())) as {
+            data: unknown
+            mimeType?: string
+        }
+        expect(core.mimeType).toBeUndefined()
+        expect(typeof core.data).toBe('object')
     })
 
     describe('Schema parsing edge cases', () => {

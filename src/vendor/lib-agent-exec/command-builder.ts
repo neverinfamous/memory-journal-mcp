@@ -1,475 +1,448 @@
 // @ts-nocheck
-import path from 'node:path';
 import fs from 'node:fs';
-import crypto from 'node:crypto';
-import os from 'node:os';
-import { match } from 'ts-pattern';
-import { ExecPayload } from './schema.js';
-import { 
-  ExecutionContext, 
-  gitInterceptor, 
-  dockerInterceptor, 
-  packageManagerInterceptor, 
-  cloudCliInterceptor, 
-  replTuiInterceptor, 
-  systemInterceptor 
-} from './interceptors/index.js';
-import { replaceIntegrationContext, BUILT_INS, recordAgentIssue } from './utils.js';
-import { DEFAULT_ENV_VARS } from './environment.js';
-import { resolveEvalExecutionTarget, hasTopLevelReturn, wrapCodeInAsyncIife } from './eval-healer.js';
-import { healEvalCodePathHallucinations } from './path-healer.js';
+import path from 'node:path';
+import { type ExecPayload, tokenizeCommandLine } from './schema.js';
 import {
-  isPwsh,
-  isCmd,
-  formatForCmdExe,
-  convertToWslPath,
-  buildPwshWrapper,
-  applyTemplateOverride,
-  escapeUnixArg,
-  sanitizeWslRegex,
-  tokenizeArgs,
-  resolveWindowsCommand,
-  findPatternExprIndex,
-  buildWslEnvArgs,
-  handleWindowsUnixCommandWrappers
+  type ExecutionContext,
+  replTuiInterceptor,
+  systemInterceptor,
+} from './interceptors/index.js';
+import { CMD_EXT_STRIP_RE, customInterceptors, runCommandInterceptors } from './command-interceptor-runner.js';
+import { isNestedAgentExecArgs } from './nested-agent-exec.js';
+import { WslEnvSanitizerError } from './wsl-env-sanitizer.js';
+import { BUILT_INS, replaceIntegrationContext, emitInterceptBanner, recordAgentIssue } from './utils.js';
+import {
+  isCmd, buildPwshWrapper, resolveNodeCmdShim, applyTemplateOverride,
+  convertToWindowsPath, formatForCmdExe, sanitizeWslRegex, resolveWindowsCommand,
+  findPatternExprIndex, scanSearchMatcherFlags,
 } from './command-utils.js';
+import { findCmdExeCommandSwitchIndex } from './path-convert.js';
+import { applyDefaultEnvOverrides } from './command-env-utils.js';
+import { hasUnsafeWin32PathSyntax } from './path-safety.js';
+import { handleWindowsUnixCommandWrappers } from './windows-wrapper-utils.js';
+import { buildEvalPayload, buildScriptPayload, rejectUnsafePosixPipes } from './command-payload-builders.js';
+import { injectUuidIntoDirectWslArgs } from './process-manager.js';
+import { normalizeWslCommandArgs, stripRedundantArgQuotes, wrapBuiltinOrShellCommand, wrapFinalWslCommand } from './wsl-command-wrapper.js';
+export { customInterceptors, stripRedundantArgQuotes };
 
-export const customInterceptors: Array<(ctx: ExecutionContext) => void> = [];
+function failBuildCommand(isJson: boolean, message: string): never {
+  recordAgentIssue('FATAL_EXECUTION_ERROR', message);
+  if (isJson) console.log(JSON.stringify({ status: 'error', message }));
+  else console.error(`❌ Error: ${message}`);
+  process.exit(1);
+}
+const EXIT_WITH_JSON_ERROR = (message: string): never => failBuildCommand(true, message);
+const EXIT_WITH_TEXT_ERROR = (message: string): never => failBuildCommand(false, message);
+const IDENTITY_TEMPLATE = (str: string): string => str;
+function createExitWithError(isJson: boolean): (message: string) => never { return isJson ? EXIT_WITH_JSON_ERROR : EXIT_WITH_TEXT_ERROR; }
 
-export function buildCommand(payload: ExecPayload, cwd: string, isJson: boolean = false): { cmd: string; args: string[]; tempScriptPath: string | null; envOverrides: Record<string, string>; resolvedCwd?: string } {
-  const exitWithError = (message: string) => {
-    recordAgentIssue('FATAL_EXECUTION_ERROR', message);
-    if (isJson) {
-      console.log(JSON.stringify({ status: "error", message }));
-      process.exit(1);
-    } else {
-      console.error(`❌ Error: ${message}`);
-      process.exit(1);
-    }
+const MAX_EXPANDED_TEMPLATE_CHARS = 10 * 1024 * 1024;
+
+function expandIntegrationTemplates(payload: ExecPayload, exitWithError: (message: string) => never): void {
+  if (!('integrationContext' in payload) || payload.integrationContext === undefined) return;
+  const contextStr = JSON.stringify(payload.integrationContext);
+  const MAX_WINDOWS_ENV_SIZE = 32000;
+  if (contextStr.length > MAX_WINDOWS_ENV_SIZE) exitWithError(`integrationContext stringified size exceeds ${MAX_WINDOWS_ENV_SIZE} bytes limit on Windows.`);
+  let totalExpanded = 0;
+  const expandBounded = (raw: string): string => {
+    const remaining = MAX_EXPANDED_TEMPLATE_CHARS - totalExpanded;
+    let out: string;
+    try { out = replaceIntegrationContext(raw, payload, remaining); }
+    catch (err: unknown) { exitWithError(err instanceof Error ? err.message : String(err)); }
+    totalExpanded += out.length;
+    if (totalExpanded > MAX_EXPANDED_TEMPLATE_CHARS) exitWithError(`Expanded template payload exceeds ${MAX_EXPANDED_TEMPLATE_CHARS} character limit.`);
+    return out;
   };
+  if (payload.args !== undefined) payload.args = payload.args.map(a => expandBounded(a));
+  if (payload.env !== undefined) {
+    const newEnv: Record<string, string> = {};
+    for (const [k, v] of Object.entries(payload.env)) newEnv[k] = expandBounded(v);
+    payload.env = newEnv;
+  }
+  switch (payload.type) {
+    case 'command':
+      payload.command = expandBounded(payload.command);
+      if (payload.command.trim().length === 0 || /^[/\\]{2}/.test(payload.command.trim()) || payload.command.includes('\n')) exitWithError('Expanded command must not be empty, contain LF, or use UNC/Win32 device prefixes.');
+      break;
+    case 'script':
+      payload.scriptPath = expandBounded(payload.scriptPath);
+      if (payload.scriptPath.trim().length === 0 || hasUnsafeWin32PathSyntax(payload.scriptPath)) exitWithError('Expanded scriptPath must not be empty or use unsafe Win32 UNC/device/ADS syntax.');
+      break;
+    case 'eval': payload.code = expandBounded(payload.code); break;
+  }
+  if (payload.templateOverride !== undefined && payload.templateOverride.length > 0) payload.templateOverride = expandBounded(payload.templateOverride);
+  if (payload.webhookHeaders !== undefined) {
+    const expandedHeaders: Record<string, string> = {};
+    for (const [k, v] of Object.entries(payload.webhookHeaders)) {
+      const expanded = expandBounded(v);
+      if (/[\r\n\0]/.test(expanded)) exitWithError(`Expanded webhookHeader '${k}' must not contain CR, LF, or null bytes.`);
+      expandedHeaders[k] = expanded;
+    }
+    payload.webhookHeaders = expandedHeaders;
+  }
+}
 
-  let cmd: string;
-  let args: string[];
-  let tempScriptPath: string | null = null;
-  const envOverrides: Record<string, string> = {};
+const BUILT_IN_SET: ReadonlySet<string> = new Set(BUILT_INS);
+const BUNX_NAMES = new Set(['bunx', 'bunx.cmd', 'bunx.exe']);
+const WIN_BATCH_TOOLS = new Set(['pnpm', 'npm', 'yarn', 'npx', 'pnpx']);
+const CMD_RUNNERS = new Set(['bun', 'bun.exe', 'node', 'node.exe', 'tsx', 'tsx.cmd', 'ts-node', 'ts-node.cmd', 'pnpm', 'pnpm.cmd', 'pnpm.exe', 'npm', 'npm.cmd', 'npm.exe', 'npx', 'npx.cmd', 'npx.exe', 'yarn', 'yarn.cmd', 'yarn.exe', 'bunx', 'bunx.cmd', 'bunx.exe', 'pnpx', 'pnpx.cmd', 'pnpx.exe']);
 
-  if (!payload.bypassInterceptors) {
-    const initialCmdBasename = payload.type === 'command' ? path.basename(payload.command).toLowerCase() : '';
-    const initialCtx: ExecutionContext = { cmdBasename: initialCmdBasename, args: payload.args ? [...payload.args] : [], envOverrides, payload };
-    systemInterceptor(initialCtx);
-    if (payload.type === 'command') {
-      payload.args = initialCtx.args;
+function splitEmbeddedCommandTokens(payload: ExecPayload, cwd: string): void {
+  if (payload.type !== 'command') return;
+  let c = payload.command.trim();
+  let checkWholeCmdSyntax = false;
+  if (c !== payload.command) payload.command = c;
+  const firstCh = c[0];
+  if (c.length >= 2 && (firstCh === '"' || firstCh === "'")) {
+    const quoted = firstCh === '"' ? c.match(/^"([^"]+)"(?:\s+([\s\S]*))?$/) : c.match(/^'([^']+)'(?:\s+([\s\S]*))?$/);
+    if (quoted !== null && quoted[1] !== undefined) {
+      payload.command = quoted[1];
+      if (quoted[2]) { payload.args = [...tokenizeCommandLine(quoted[2]), ...(payload.args ?? [])]; return; }
+      const isWslSpaced = payload.target === 'wsl2' && /^\/(?!mnt\/[a-zA-Z](?:\/|$))/i.test(quoted[1])
+        && quoted[1].lastIndexOf('/') > quoted[1].indexOf(' ') && !/[;&|<>`$()\t\r\n]/.test(quoted[1]) && !/^\/(?:usr\/(?:local\/)?)?s?bin\/[^/\s]+\s/.test(quoted[1]);
+      if (!/[ \t\n\r]/.test(quoted[1]) || isWslSpaced) return;
+      c = quoted[1];
+      checkWholeCmdSyntax = true;
     }
   }
+  if (!/[ \t\n\r]/.test(c)) return;
+  const syntaxTarget = checkWholeCmdSyntax ? c : c.slice(0, c.search(/[ \t\n\r]/));
+  if (/^[/\\]{2}/.test(c) || (process.platform === 'win32' && hasUnsafeWin32PathSyntax(syntaxTarget))) return;
+  const cmdProbe = process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(c) ? convertToWindowsPath(c) : c;
+  if (fs.existsSync(c)) return;
+  if (cmdProbe !== c && fs.existsSync(cmdProbe)) return;
+  if (!path.isAbsolute(c)) {
+    const resolvedFromCwd = path.resolve(cwd, c);
+    if (resolvedFromCwd !== path.resolve(c) && fs.existsSync(resolvedFromCwd)) return;
+  }
+  if (
+    process.platform === 'win32'
+    && payload.target !== 'wsl2'
+    && !hasUnsafeWin32PathSyntax(c)
+    && !/[. ]$/.test(path.basename(c))
+    && (c.includes('/') || c.includes('\\') || /\.(?:exe|cmd|bat|ps1|com)$/i.test(c))
+  ) {
+    if (resolveWindowsCommand(c, cwd) !== c) return;
+  }
+  const tokens = tokenizeCommandLine(c);
+  if (tokens.length > 1 && tokens[0] !== undefined) {
+    payload.command = tokens[0];
+    payload.args = [...tokens.slice(1), ...(payload.args ?? [])];
+  }
+}
 
-  // [INVARIANT]: Native PowerShell execution must NEVER allow && or || operators. All POSIX pipelines MUST be routed to target: 'wsl2'.
-  if (process.platform === 'win32' && payload.target !== 'wsl2') {
-    const hasPipeCommand = payload.type === 'command' && (payload.command.includes(' && ') || payload.command.includes(' || ') || payload.command.includes(' | ') || payload.command.includes(' > '));
-    const hasPipeArg = payload.args?.some(a => a.trim() === '&&' || a.trim() === '||' || a.trim() === '|' || a.trim() === '>');
-    if (hasPipeCommand || hasPipeArg) {
-      recordAgentIssue('POSIX_PIPES_IN_POWERSHELL', 'Native PowerShell does NOT support && or ||', { payload });
-      if (isJson) {
-        exitWithError(`Native PowerShell does NOT support '&&', '||', or POSIX pipelines. You MUST use "target": "wsl2" in your JSON payload to execute POSIX shell pipelines.`);
-      } else {
-        console.error(`\n   \x1b[38;5;208m🛠️ AUTONOMOUS HEALING: Native PowerShell does NOT support '&&', '||', or POSIX pipelines. You MUST use "target": "wsl2" in your JSON payload to execute POSIX shell pipelines.\x1b[0m`);
-        process.exit(1);
-      }
+const RG_REGEX_OR_QUOTE_META_RE = /[()[\]{}\\?*+"']/;
+
+function sanitizeWinRgPattern(localCmd: string, localArgs: string[], base?: string): void {
+  const b = base ?? path.basename(localCmd).toLowerCase();
+  if (b !== 'rg' && b !== 'rg.exe') return;
+  const patternIdx = findPatternExprIndex(localCmd, localArgs);
+  if (patternIdx === -1) return;
+  const pat = localArgs[patternIdx] ?? '';
+  if (!RG_REGEX_OR_QUOTE_META_RE.test(pat)) return;
+  const { fixedStrings, pcre2 } = scanSearchMatcherFlags(localCmd, localArgs);
+  if (!fixedStrings) localArgs[patternIdx] = sanitizeWslRegex(pat, { pcre2 });
+}
+
+function buildDirectCommandPayload(
+  p: Extract<ExecPayload, { type: 'command' }>,
+  replaceTemplates: (str: string) => string,
+  callerBypassedInterceptors: boolean,
+  cmdBaseLower?: string,
+  alreadyStrippedQuotes = false,
+): { cmd: string; args: string[] } {
+  let localCmd = p.command;
+  let localArgs = callerBypassedInterceptors ? [...(p.args ?? [])] : (p.args ?? []);
+  if (p.target === 'wsl2') ({ cmd: localCmd, args: localArgs } = normalizeWslCommandArgs(localCmd, localArgs, alreadyStrippedQuotes));
+  else sanitizeWinRgPattern(localCmd, localArgs, cmdBaseLower);
+  if (p.templateOverride) {
+    const wrapped = wrapBuiltinOrShellCommand(localCmd, localArgs, p.target);
+    return applyTemplateOverride(p.templateOverride, wrapped.cmd, wrapped.args, replaceTemplates);
+  }
+  return { cmd: localCmd, args: localArgs };
+}
+
+function reconcilePostInterceptorWslTarget(
+  cmd: string, args: string[], wasWsl: boolean, resolvedWinCmd: string | null, origCmdBeforeWinResolve: string, payload: ExecPayload,
+  alreadyStrippedQuotes = false,
+): { cmd: string; args: string[] } {
+  if (wasWsl || payload.target !== 'wsl2' || payload.type !== 'command') return { cmd, args };
+  let nextCmd = cmd;
+  if ((resolvedWinCmd !== null && nextCmd === resolvedWinCmd) || /^[a-zA-Z]:[/\\]/.test(nextCmd)) {
+    const raw = (resolvedWinCmd !== null && nextCmd === resolvedWinCmd) ? origCmdBeforeWinResolve : nextCmd;
+    nextCmd = path.basename(raw).replace(/\.(?:exe|cmd|bat)$/i, '');
+  }
+  return normalizeWslCommandArgs(nextCmd, args, alreadyStrippedQuotes);
+}
+
+function classifyPayloadCwd(rawCwd: string, target?: string): { rawPayloadCwd: string; isMntPath: boolean; isPosixInternalCwd: boolean } {
+  const rawPayloadCwd = rawCwd.trim().replace(/^['"]|['"]$/g, '').trim();
+  const isMntPath = rawPayloadCwd.length > 0 && /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(rawPayloadCwd);
+  const isPosixInternalCwd = target === 'wsl2' && rawPayloadCwd.length > 0 && !isMntPath && (rawPayloadCwd.startsWith('/') || rawPayloadCwd.startsWith('~'));
+  return { rawPayloadCwd, isMntPath, isPosixInternalCwd };
+}
+
+function assertSafePayloadCwd(payload: ExecPayload, exitWithError: (message: string) => never): void {
+  if (payload.cwd === undefined) return;
+  const { rawPayloadCwd, isPosixInternalCwd } = classifyPayloadCwd(payload.cwd, payload.target);
+  if (!isPosixInternalCwd && rawPayloadCwd.length > 0 && hasUnsafeWin32PathSyntax(rawPayloadCwd)) {
+    exitWithError(`Invalid cwd '${rawPayloadCwd}': must not use UNC/device prefixes, alternate data streams, or reserved DOS device names.`);
+  }
+}
+
+interface FinalizedCommandParams {
+  cmd: string; args: string[]; tempScriptPath: string | null; payload: ExecPayload; cwd: string;
+  envOverrides: Record<string, string>; callerBypassedInterceptors: boolean; initialInterceptedBase: string;
+  evalInterpreterDefaulted: boolean; exitWithError: (message: string) => never; cmdBaseLower?: string;
+  alreadyStrippedQuotes?: boolean;
+}
+
+function mergeShimNodePath(
+  shimNodePath: string,
+  envOverrides: Record<string, string>,
+  payloadEnv: Record<string, string | undefined> | undefined,
+): string {
+  const payloadNpEntry = payloadEnv !== undefined
+    ? Object.entries(payloadEnv).find(([k]) => k.toLowerCase() === 'node_path')?.[1]
+    : undefined;
+  const parts = [shimNodePath, envOverrides['NODE_PATH'], payloadNpEntry, process.env['NODE_PATH']]
+    .flatMap(v => (v !== undefined && v.length > 0 ? v.split(path.delimiter) : []))
+    .filter(seg => seg.length > 0);
+  return [...new Set(parts)].join(path.delimiter);
+}
+
+function wrapWindowsBatchOrPs1(
+  cmd: string,
+  args: string[],
+  cwd: string,
+  envOverrides: Record<string, string>,
+  payloadEnv?: Record<string, string | undefined>,
+): { cmd: string; args: string[] } {
+  const lowerCmd = cmd.toLowerCase();
+  const isWinBatch = lowerCmd.endsWith('.bat') || lowerCmd.endsWith('.cmd') || lowerCmd.endsWith('.ps1') || (process.platform === 'win32' && WIN_BATCH_TOOLS.has(lowerCmd));
+  if (!isWinBatch) return { cmd, args };
+  const shimResolved = lowerCmd.endsWith('.cmd') ? resolveNodeCmdShim(cmd) : null;
+  if (shimResolved !== null) {
+    if (shimResolved.nodePath !== undefined) {
+      const merged = mergeShimNodePath(shimResolved.nodePath, envOverrides, payloadEnv);
+      if (merged.length > 0) envOverrides['NODE_PATH'] = merged;
+    }
+    return { cmd: shimResolved.cmd, args: [...shimResolved.argsPrefix, ...args] };
+  }
+  if (lowerCmd.endsWith('.ps1')) {
+    emitInterceptBanner(`\n   💡 AGENT HINT: Intercepted PowerShell script execution. Routing through pwsh to prevent spawn failures and quote vulnerabilities.`);
+    return buildPwshWrapper(cmd, args);
+  }
+  emitInterceptBanner(`\n   💡 AGENT HINT: Intercepted Windows batch file execution. Routing directly through cmd.exe with safe argument escaping.`);
+  return { cmd: resolveWindowsCommand('cmd.exe', cwd), args: formatForCmdExe(['/c', cmd, ...args]) };
+}
+
+function resolvePostBuildCwd(payload: ExecPayload, cwd: string, exitWithError: (message: string) => never): string {
+  if (payload.cwd === undefined || (payload.cwd === cwd && path.isAbsolute(cwd) && payload.target !== 'wsl2')) return cwd;
+  const { rawPayloadCwd, isMntPath, isPosixInternalCwd } = classifyPayloadCwd(payload.cwd, payload.target);
+  if (isPosixInternalCwd || rawPayloadCwd.length === 0) return cwd;
+  if (hasUnsafeWin32PathSyntax(rawPayloadCwd)) {
+    exitWithError(`Invalid cwd '${rawPayloadCwd}': must not use UNC/device prefixes, alternate data streams, or reserved DOS device names.`);
+  }
+  return path.resolve(cwd, isMntPath && process.platform === 'win32' ? convertToWindowsPath(rawPayloadCwd) : rawPayloadCwd);
+}
+
+function applyPlatformAndBatchWraps(
+  cmdIn: string, argsIn: string[], payload: ExecPayload, cwd: string, envOverrides: Record<string, string>,
+  tempScriptPath: string | null, callerBypassedInterceptors: boolean, preCmdBase?: string,
+  alreadyStrippedQuotes = false, preNormalizedWsl = false,
+): { cmd: string; args: string[] } {
+  let cmd = cmdIn, args = argsIn;
+  let wrappedByBuiltin = false;
+  if (payload.type === 'command' && !payload.templateOverride) {
+    const beforeCmd = cmd;
+    ({ cmd, args } = wrapBuiltinOrShellCommand(cmd, args, payload.target));
+    wrappedByBuiltin = cmd !== beforeCmd || args !== argsIn;
+    if (payload.target === 'wsl2' && !callerBypassedInterceptors && cmd === 'sh' && args[0] === '-c' && (beforeCmd !== 'sh' || argsIn[0] !== '-c')) {
+      replTuiInterceptor({ cmdBasename: 'sh', args, envOverrides, payload, cwd });
     }
   }
+  const cmdBase = cmd === cmdIn && preCmdBase !== undefined ? preCmdBase : path.basename(cmd).toLowerCase();
+  if (!callerBypassedInterceptors && !payload.templateOverride && (!alreadyStrippedQuotes || wrappedByBuiltin)) {
+    args = stripRedundantArgQuotes(cmdBase, args, payload);
+  }
+  if (payload.target !== 'wsl2' && isCmd(cmdBase) && findCmdExeCommandSwitchIndex(args) !== -1) args = formatForCmdExe(args);
+  if (payload.target !== 'wsl2') ({ cmd, args } = wrapWindowsBatchOrPs1(cmd, args, cwd, envOverrides, payload.env));
+  if (payload.target === 'wsl2') ({ cmd, args } = wrapFinalWslCommand(cmd, args, payload, cwd, envOverrides, tempScriptPath, preNormalizedWsl && !wrappedByBuiltin));
+  else if (path.basename(cmd).toLowerCase().replace(/\.exe$/, '') === 'wsl') args = injectUuidIntoDirectWslArgs(args);
+  return { cmd, args };
+}
 
-  const replaceTemplates = (str: string) => replaceIntegrationContext(str, payload);
+function isNonHostPosixWslCwd(target?: string, rawCwd?: string): boolean {
+  return target === 'wsl2' && rawCwd !== undefined &&
+    (rawCwd.startsWith('~') || (rawCwd.startsWith('/') && !/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(rawCwd)));
+}
 
-  if ('integrationContext' in payload && payload.integrationContext) {
-    const contextStr = JSON.stringify(payload.integrationContext);
-    const MAX_WINDOWS_ENV_SIZE = 32000;
-    if (contextStr.length > MAX_WINDOWS_ENV_SIZE) {
-      exitWithError(`integrationContext stringified size exceeds ${MAX_WINDOWS_ENV_SIZE} bytes limit on Windows.`);
-    }
-    // SEC-FIX: Removed integrationContext from envOverrides to prevent data boundary leak
+function finalizeBuiltCommand(params: FinalizedCommandParams): {
+  cmd: string;
+  args: string[];
+  tempScriptPath: string | null;
+  envOverrides: Record<string, string>;
+  resolvedCwd: string;
+} {
+  let { cmd, args } = params;
+  const { tempScriptPath, payload, cwd, envOverrides, callerBypassedInterceptors, initialInterceptedBase, evalInterpreterDefaulted, exitWithError } = params;
+  const alreadyStrippedQuotes = params.alreadyStrippedQuotes === true;
 
-    if (payload.args) {
-      payload.args = payload.args.map(a => replaceTemplates(a));
-    }
-    if (payload.env) {
-      const newEnv: Record<string, string> = {};
-      for (const [k, v] of Object.entries(payload.env)) {
-        newEnv[k] = replaceTemplates(v);
-      }
-      payload.env = newEnv;
-    }
-    match(payload)
-      .with({ type: 'command' }, (p) => {
-        p.command = replaceTemplates(p.command);
-      })
-      .with({ type: 'script' }, (p) => {
-        p.scriptPath = replaceTemplates(p.scriptPath);
-      })
-      .with({ type: 'eval' }, (p) => {
-        p.code = replaceTemplates(p.code);
-      })
-      .exhaustive();
-
-    if (payload.templateOverride) {
-      payload.templateOverride = replaceTemplates(payload.templateOverride);
-    }
-    if (payload.webhookHeaders) {
-      const newHeaders: Record<string, string> = {};
-      for (const [k, v] of Object.entries(payload.webhookHeaders)) {
-        newHeaders[k] = replaceTemplates(v);
-      }
-      payload.webhookHeaders = newHeaders;
+  const wasWsl = payload.target === 'wsl2';
+  const origCmdBeforeWinResolve = cmd;
+  let resolvedWinCmd: string | null = null;
+  let cmdBaseLower = params.cmdBaseLower ?? path.basename(cmd).toLowerCase();
+  if (!wasWsl) {
+    if (BUNX_NAMES.has(cmdBaseLower)) { cmd = 'bun'; args = ['x', ...args]; cmdBaseLower = 'bun'; }
+    if (!BUILT_IN_SET.has(cmd.toLowerCase())) {
+      const candidate = resolveWindowsCommand(cmd, cwd, payload.env);
+      if (candidate !== cmd) { resolvedWinCmd = candidate; cmd = candidate; cmdBaseLower = path.basename(cmd).toLowerCase(); }
     }
   }
+  applyDefaultEnvOverrides(envOverrides, payload.env);
 
-  match(payload)
-    .with({ type: 'command' }, (p) => {
-      const c = p.command.trim();
-      const doubleQuoteMatch = c.match(/^"([^"]+)"(?:\s+(.*))?$/);
-      const singleQuoteMatch = c.match(/^'([^']+)'(?:\s+(.*))?$/);
-
-      if (doubleQuoteMatch) {
-        p.command = doubleQuoteMatch[1];
-        if (doubleQuoteMatch[2]) {
-          p.args = [...tokenizeArgs(doubleQuoteMatch[2]), ...(p.args || [])];
-        }
-      } else if (singleQuoteMatch) {
-        p.command = singleQuoteMatch[1];
-        if (singleQuoteMatch[2]) {
-          p.args = [...tokenizeArgs(singleQuoteMatch[2]), ...(p.args || [])];
-        }
-      } else if (c.includes(' ')) {
-        const tokens = tokenizeArgs(c);
-        if (tokens.length > 1) {
-          p.command = tokens[0];
-          p.args = [...tokens.slice(1), ...(p.args || [])];
-        }
-      }
-    })
-    .with({ type: 'script' }, () => {})
-    .with({ type: 'eval' }, () => {})
-    .exhaustive();
-  
-  const parsedCmdArgs = match(payload)
-    .with({ type: 'command' }, (p) => {
-      let localCmd: string = p.command;
-      let localArgs: string[] = [...(p.args || [])];
-
-      if (p.target === 'wsl2') {
-        localCmd = convertToWslPath(localCmd);
-        
-        // [INTENT]: Detects specific Unix utilities that require Regex or Glob escaping before passing to WSL/sh. 
-        // [DEPENDENCY]: Relies on specific tool names. 
-        // [AGENT-HINT]: If you are adding a new POSIX text-processing tool, you MUST add its basename to this whitelist array, otherwise WSL will fail to parse its unescaped regex/glob arguments.
-        const patternExprIdx = findPatternExprIndex(localCmd, localArgs);
-
-        const isShellC = ['sh', 'bash'].includes(path.basename(localCmd).toLowerCase()) && localArgs[0] === '-c';
-        localArgs = localArgs.map((a, idx) => {
-          if (isShellC && idx === 1) return a;
-          let cleaned = a;
-          if ((cleaned.startsWith('"') && cleaned.endsWith('"') && cleaned.length >= 2) ||
-              (cleaned.startsWith("'") && cleaned.endsWith("'") && cleaned.length >= 2)) {
-            cleaned = cleaned.slice(1, -1);
-          }
-          if (idx === patternExprIdx) return cleaned;
-          return convertToWslPath(cleaned);
-        });
-
-        if (localCmd.toLowerCase() === 'diff' || localCmd.toLowerCase() === 'diff.exe') {
-          if (!localArgs.includes('--strip-trailing-cr')) {
-            localArgs.unshift('--strip-trailing-cr');
-          }
-        } else if (['grep', 'grep.exe', 'egrep', 'fgrep', 'rg', 'rg.exe'].includes(localCmd.toLowerCase())) {
-          if (patternExprIdx !== -1 && !localArgs.includes('-F') && localCmd.toLowerCase() !== 'fgrep') {
-            const originalPattern = localArgs[patternExprIdx];
-            localArgs[patternExprIdx] = sanitizeWslRegex(originalPattern);
-            if (localArgs[patternExprIdx] !== originalPattern && ['grep', 'grep.exe'].includes(localCmd.toLowerCase()) && !localArgs.includes('-E') && !localArgs.includes('-P')) {
-              localArgs.unshift('-E');
-            }
-            if (localArgs[patternExprIdx].endsWith('$')) {
-              if (localArgs.includes('-E')) {
-                localArgs[localArgs.indexOf('-E')] = '-P';
-                localArgs[patternExprIdx] = localArgs[patternExprIdx].replace(/\$$/, () => '\\r?$');
-              } else if (!localArgs.includes('-P')) {
-                localArgs.unshift('-P');
-                const newPatternIdx = findPatternExprIndex(localCmd, localArgs);
-                if (newPatternIdx !== -1) {
-                  localArgs[newPatternIdx] = localArgs[newPatternIdx].replace(/\$$/, () => '\\r?$');
-                }
-              } else {
-                localArgs[patternExprIdx] = localArgs[patternExprIdx].replace(/\$$/, () => '\\r?$');
-              }
-            }
-          }
-        }
-      }
-
-      const patternExprIdx = findPatternExprIndex(localCmd, localArgs);
-      const hasCmdMeta = /[|&;<>$`{}()]/.test(localCmd) || localCmd.includes(' ');
-      const hasArgMeta = localArgs.some((a, idx) => {
-        if (idx === patternExprIdx) return false;
-        return /[|&;<>]|\$\(|\$\{|`/.test(a);
-      });
-      const hasShellMeta = hasCmdMeta || hasArgMeta;
-
-      if (BUILT_INS.includes(localCmd.toLowerCase()) || (p.target === 'wsl2' && hasShellMeta)) {
-        console.error(`\n   💡 AGENT HINT: '${localCmd}' is a shell built-in or contains shell metacharacters.`);
-        console.error(`   🛠️ AUTONOMOUS HEALING: Automatically routing through system shell to prevent execution failure...`);
-        
-        if (process.platform === 'win32' && p.target !== 'wsl2') {
-          // SEC-FIX: Route builtins through pwsh.exe instead of cmd.exe to prevent quote escaping injection vectors
-          const wrapped = buildPwshWrapper(localCmd, localArgs);
-          localCmd = wrapped.cmd;
-          localArgs = wrapped.args;
-        } else {
-          const shellOperators = ['&&', '||', '|', '|&', '>', '>>', '<', '<<', '<<<', ';', '2>', '1>', '2>&1', '&'];
-          const originalCmd = [
-            /[|&;<>$`{}()]/.test(localCmd) ? localCmd : escapeUnixArg(localCmd, false),
-            ...localArgs.map(a => shellOperators.includes(a.trim()) ? a.trim() : escapeUnixArg(a, false))
-          ].join(' ');
-          localCmd = 'sh';
-          localArgs = ['-c', originalCmd];
-        }
-      }
-
-      if (p.templateOverride) {
-        const updated = applyTemplateOverride(p.templateOverride, localCmd, localArgs, replaceTemplates);
-        localCmd = updated.cmd;
-        localArgs = updated.args;
-      }
-      return { cmd: localCmd, args: localArgs };
-    })
-    .with({ type: 'script' }, (p) => {
-      let localCmd: string;
-      let localArgs: string[];
-      let scriptFile = path.resolve(cwd, p.scriptPath);
-      if (!fs.existsSync(scriptFile) || !fs.statSync(scriptFile).isFile()) {
-        exitWithError(`The script file '${scriptFile}' does not exist or is not a file.`);
-      }
-      if (p.interpreter) {
-        const interpLower = p.interpreter.toLowerCase();
-        if (['ts', 'typescript'].includes(interpLower)) {
-          localCmd = 'bun';
-        } else if (['js', 'javascript'].includes(interpLower)) {
-          localCmd = 'node';
-        } else if (interpLower === 'py') {
-          localCmd = 'python';
-        } else if (interpLower === 'ps1') {
-          localCmd = 'pwsh';
-        } else if (interpLower === 'sh') {
-          localCmd = 'bash';
-        } else {
-          localCmd = p.interpreter;
-        }
-      } else {
-        const ext = path.extname(scriptFile).toLowerCase();
-        localCmd = match(ext)
-          .with('.py', () => 'python')
-          .with('.js', '.mjs', () => 'node')
-          .with('.ts', () => 'bun')
-          .with('.sh', () => 'bash')
-          .with('.ps1', () => 'pwsh')
-          .with('.bat', '.cmd', () => 'cmd.exe')
-          .otherwise(() => 'bun');
-      }
-      // Auto-heal CRLF for bash scripts in WSL
-      if (payload.target === 'wsl2' && ['bash', 'sh'].includes(localCmd.toLowerCase())) {
-        const content = fs.readFileSync(scriptFile, 'utf-8');
-        if (content.includes('\r\n')) {
-          tempScriptPath = path.join(os.tmpdir(), `agent-exec-wsl-${crypto.randomUUID()}.sh`);
-          fs.writeFileSync(tempScriptPath, content.replace(/\r\n/g, '\n'), 'utf-8');
-          scriptFile = tempScriptPath;
-        }
-      }
-      if (isPwsh(localCmd)) {
-        localArgs = ['-ExecutionPolicy', 'Bypass', '-NonInteractive', '-NoProfile', '-File', scriptFile.replace(/\\/g, '/'), ...(p.args || [])];
-      } else if (isCmd(localCmd)) {
-        localArgs = ['/c', scriptFile.replace(/\\/g, '/'), ...(p.args || [])];
-      } else {
-        localArgs = [scriptFile.replace(/\\/g, '/'), ...(p.args || [])];
-      }
-
-      if (p.templateOverride) {
-        const updated = applyTemplateOverride(p.templateOverride, localCmd, localArgs, replaceTemplates);
-        localCmd = updated.cmd;
-        localArgs = updated.args;
-      }
-      return { cmd: localCmd, args: localArgs };
-    })
-    .with({ type: 'eval' }, (p) => {
-      const uniqueId = crypto.randomUUID();
-      const scratchDir = path.join(os.tmpdir(), 'agent-exec-scratch');
-      if (!fs.existsSync(scratchDir)) {
-        fs.mkdirSync(scratchDir, { recursive: true });
-      }
-      const { effectiveInterpreter, ext } = resolveEvalExecutionTarget(p);
-      tempScriptPath = path.join(scratchDir, `agent-eval-${uniqueId}${ext}`);
-      try {
-        let codeToExecute = p.code;
-        if (p.templateOverride) {
-          if (p.templateOverride.includes('{{code}}')) {
-            codeToExecute = p.templateOverride.replace('{{code}}', p.code);
-          } else {
-            codeToExecute = `${p.templateOverride}\n${p.code}`;
-          }
-        }
-        codeToExecute = healEvalCodePathHallucinations(codeToExecute, cwd, p.target);
-        if (ext === '.ps1') {
-          codeToExecute = `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;\n$OutputEncoding = [System.Text.Encoding]::UTF8;\n$ErrorActionPreference = 'Stop';\n$ProgressPreference = 'SilentlyContinue';\n$ConfirmPreference = 'None';\n${codeToExecute}`;
-        } else if (p.target === 'wsl2') {
-          codeToExecute = codeToExecute.replace(/\r\n/g, '\n');
-          codeToExecute = codeToExecute.replace(/\b([a-zA-Z]):[/\\]+[^\s"'`;&|)]*/g, (matchStr) => convertToWslPath(matchStr));
-          codeToExecute = codeToExecute.replace(/(^|[\s"'`=])(?:\.{1,2}|[a-zA-Z0-9_.-]+)\\[a-zA-Z0-9_.\-\\/]+/g, (matchStr) => matchStr.replace(/\\/g, '/'));
-          if (ext === '.sh') {
-            codeToExecute = codeToExecute.replace(/(^|\n)\s*\/\/\s*(.*)/g, '$1# $2');
-          }
-        }
-        if (['.js', '.ts'].includes(ext) && hasTopLevelReturn(codeToExecute)) {
-          console.error(`\n   💡 AGENT HINT: Code Mode style top-level 'return' detected in eval payload.`);
-          console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-wrapping code in async IIFE to capture returned output... (Frictionless Recovery)\x1b[0m`);
-          codeToExecute = wrapCodeInAsyncIife(codeToExecute);
-        }
-        fs.writeFileSync(tempScriptPath, codeToExecute, 'utf-8');
-      } catch (err) {
-        exitWithError(`Failed to write eval code to temporary file ${tempScriptPath}: ${err instanceof Error ? err.message : String(err)}`);
-      }
-      let localCmd = effectiveInterpreter;
-      const interpLower = localCmd.toLowerCase();
-      if (['ts', 'typescript'].includes(interpLower)) {
-        localCmd = 'bun';
-      } else if (['js', 'javascript'].includes(interpLower)) {
-        localCmd = 'node';
-      } else if (interpLower === 'py') {
-        localCmd = 'python';
-      } else if (interpLower === 'ps1') {
-        localCmd = 'pwsh';
-      } else if (interpLower === 'sh') {
-        localCmd = 'bash';
-      }
-      const localArgs = match(localCmd)
-        .when(isPwsh, () => [
-          '-ExecutionPolicy', 'Bypass', '-NonInteractive', '-NoProfile', '-File', tempScriptPath!.replace(/\\/g, '/'), ...(p.args || [])
-        ])
-        .when(isCmd, () => [
-          '/c', tempScriptPath!.replace(/\\/g, '/'), ...(p.args || [])
-        ])
-        .when(cmd => process.platform === 'win32' && ['bash', 'sh', 'zsh'].includes(cmd.toLowerCase()), () => {
-          const wslPath = tempScriptPath!.replace(/\\/g, '/').replace(/^([a-zA-Z]):\//, (m, drive) => `/mnt/${drive.toLowerCase()}/`);
-          return [wslPath, ...(p.args || [])];
-        })
-        .otherwise(() => [
-          tempScriptPath!.replace(/\\/g, '/'), ...(p.args || [])
-        ]);
-
-      return { cmd: localCmd, args: localArgs };
-    })
-    .exhaustive();
-
-  cmd = parsedCmdArgs.cmd;
-  args = parsedCmdArgs.args;
-
-  if (payload.target !== 'wsl2') {
-    if (['bunx', 'bunx.cmd', 'bunx.exe'].includes(cmd.toLowerCase())) {
-      cmd = 'bun';
-      args = ['x', ...args];
-    }
-    cmd = resolveWindowsCommand(cmd, cwd, payload.env);
-  }
-
-  Object.assign(envOverrides, DEFAULT_ENV_VARS);
-
-  const wrapped = handleWindowsUnixCommandWrappers(cmd, args, payload);
+  const cmdNoExe = cmdBaseLower.endsWith('.exe') ? cmdBaseLower.slice(0, -4) : cmdBaseLower;
+  const wrapped = callerBypassedInterceptors ? { cmd, args } : handleWindowsUnixCommandWrappers(cmd, args, payload, cwd, cmdNoExe);
   cmd = wrapped.cmd;
   args = wrapped.args;
 
-  // integrationContext processed at the start of buildCommand
+  const cmdBasename = cmd === resolvedWinCmd || cmd === origCmdBeforeWinResolve ? cmdBaseLower : path.basename(cmd).toLowerCase();
+  const preInterceptorCmd = cmd;
+  const preInterceptorTarget = payload.target;
+  const ctx: ExecutionContext = { cmdBasename, args, envOverrides, payload, cwd, evalInterpreterDefaulted };
+  const isNestedAgentExec = payload.type === 'command' && !isNonHostPosixWslCwd(payload.target, payload.cwd) &&
+    CMD_RUNNERS.has(cmdBasename) && isNestedAgentExecArgs(cmdBasename, args, cwd);
+  runCommandInterceptors(ctx, callerBypassedInterceptors, isNestedAgentExec, initialInterceptedBase);
 
-  const cmdBasename = path.basename(cmd).toLowerCase();
-  const ctx: ExecutionContext = { cmdBasename, args, envOverrides, payload };
-
-  // Apply Interceptors Pipeline
-  if (!payload.bypassInterceptors) {
-    systemInterceptor(ctx);
-    gitInterceptor(ctx);
-    dockerInterceptor(ctx);
-    packageManagerInterceptor(ctx);
-    cloudCliInterceptor(ctx);
-    replTuiInterceptor(ctx);
-    for (const interceptor of customInterceptors) {
-      interceptor(ctx);
-    }
-  }
-
-  // Sync back args and cmd references if modified completely
-  if (ctx.cmdBasename && ctx.cmdBasename !== path.basename(cmd).toLowerCase()) {
+  if (ctx.cmdBasename && ctx.cmdBasename !== cmdBasename && path.basename(cmd).toLowerCase() !== ctx.cmdBasename.toLowerCase()) {
     cmd = ctx.cmdBasename;
   }
-  args = ctx.args;
-
-  let strippedQuotes = false;
-  args = args.map(arg => {
-    if (arg.startsWith('"') && arg.endsWith('"') && arg.length >= 2 && !arg.slice(1, -1).includes('"')) {
-      strippedQuotes = true;
-      return arg.slice(1, -1);
+  let finalCmdBaseLower = cmd === preInterceptorCmd ? cmdBasename : undefined;
+  if (cmd !== preInterceptorCmd || payload.target !== preInterceptorTarget) {
+    assertSafePayloadCwd(payload, exitWithError);
+    if (payload.target !== 'wsl2' && !BUILT_IN_SET.has(cmd.toLowerCase()) && (cmd !== preInterceptorCmd || preInterceptorTarget === 'wsl2')) {
+      if (BUNX_NAMES.has(path.basename(cmd).toLowerCase())) {
+        cmd = 'bun';
+        ctx.args = ['x', ...ctx.args];
+        if (payload.type === 'command') { payload.command = cmd; payload.args = ctx.args; }
+      }
+      const candidate = resolveWindowsCommand(cmd, cwd, payload.env);
+      if (candidate !== cmd) { resolvedWinCmd = candidate; cmd = candidate; }
     }
-    if (arg.startsWith("'") && arg.endsWith("'") && arg.length >= 2 && !arg.slice(1, -1).includes("'")) {
-      strippedQuotes = true;
-      return arg.slice(1, -1);
-    }
-    return arg;
-  });
-
-  if (strippedQuotes) {
-    recordAgentIssue('UNNECESSARY_QUOTES', 'Arguments wrapped in quotes were detected', { args: ctx.args });
-    console.error(`\n   💡 AGENT HINT: Arguments wrapped in quotes were detected.`);
-    console.error(`   Because 'shell: false' is used, quotes are NOT needed for spaces. Auto-healing by stripping wrapping quotes...`);
+    const postWrapped = callerBypassedInterceptors ? { cmd, args: ctx.args } : handleWindowsUnixCommandWrappers(cmd, ctx.args, payload, cwd);
+    cmd = postWrapped.cmd;
+    ctx.args = postWrapped.args;
+    finalCmdBaseLower = undefined;
   }
-
-  if (isCmd(path.basename(cmd)) && args[0]?.toLowerCase() === '/c') {
-    args = formatForCmdExe(args);
+  const reconciled = reconcilePostInterceptorWslTarget(cmd, ctx.args, wasWsl, resolvedWinCmd, origCmdBeforeWinResolve, payload, alreadyStrippedQuotes);
+  if (reconciled.cmd !== cmd) finalCmdBaseLower = undefined;
+  let platformWrapped: { cmd: string; args: string[] };
+  try {
+    const preNormalizedWsl = wasWsl && callerBypassedInterceptors && payload.type === 'command' && !payload.templateOverride;
+    platformWrapped = applyPlatformAndBatchWraps(reconciled.cmd, reconciled.args, payload, cwd, envOverrides, tempScriptPath, callerBypassedInterceptors, finalCmdBaseLower, alreadyStrippedQuotes, preNormalizedWsl);
+  } catch (err: unknown) {
+    if (err instanceof WslEnvSanitizerError) exitWithError(err.message);
+    throw err;
   }
+  const resolvedCwd = resolvePostBuildCwd(payload, cwd, exitWithError);
+  return { cmd: platformWrapped.cmd, args: platformWrapped.args, tempScriptPath, envOverrides, resolvedCwd };
+}
 
-  if (payload.type === 'command') {
-    const isWinBatch = cmd.toLowerCase().endsWith('.bat') || cmd.toLowerCase().endsWith('.cmd') || (process.platform === 'win32' && ['pnpm', 'npm', 'yarn', 'npx'].includes(cmd.toLowerCase()));
-    if (isWinBatch && payload.target !== 'wsl2') {
-      console.error(`\n   💡 AGENT HINT: Intercepted Windows batch file execution. Routing through pwsh to prevent spawn failures and quote vulnerabilities.`);
-      const wrapped = buildPwshWrapper(cmd, args);
-      cmd = wrapped.cmd;
-      args = wrapped.args;
-    }
+function dispatchBuildPayload(
+  payload: ExecPayload,
+  cwd: string,
+  envOverrides: Record<string, string>,
+  callerBypassedInterceptors: boolean,
+  replaceTemplates: (str: string) => string,
+  exitWithError: (message: string) => never,
+  cmdBaseLower?: string,
+  alreadyStrippedQuotes = false,
+): { cmd: string; args: string[]; tempScriptPath: string | null } {
+  switch (payload.type) {
+    case 'command': return { ...buildDirectCommandPayload(payload, replaceTemplates, callerBypassedInterceptors, cmdBaseLower, alreadyStrippedQuotes), tempScriptPath: null };
+    case 'script': return buildScriptPayload(payload, cwd, replaceTemplates, exitWithError);
+    case 'eval': return buildEvalPayload(payload, cwd, envOverrides, callerBypassedInterceptors, exitWithError);
   }
+}
 
-  if (payload.target === 'wsl2') {
-    const wslCwd = convertToWslPath(cwd);
-    const wslEnvArgs = buildWslEnvArgs(payload.env, envOverrides);
-    const patternExprIdx = findPatternExprIndex(path.basename(cmd), args);
-
-    let wslArgs: string[];
-    if (['sh', 'bash'].includes(path.basename(cmd).toLowerCase()) && args[0] === '-c') {
-      wslArgs = [args[0], args[1], ...args.slice(2).map(a => convertToWslPath(a))];
-    } else {
-      wslArgs = args.map((arg, idx) => {
-        if (idx === patternExprIdx) return arg;
-        return convertToWslPath(arg);
-      });
-    }
-
-    let wslCmd = cmd;
-    if (/[a-zA-Z]:[/\\]/.test(wslCmd)) {
-      wslCmd = convertToWslPath(wslCmd);
-    } else if (wslCmd === 'python') {
-      wslCmd = 'python3';
-    } else if (isPwsh(wslCmd) || isCmd(wslCmd)) {
-      wslCmd = 'bash';
-      if (tempScriptPath) {
-        wslArgs = [convertToWslPath(tempScriptPath)];
+export function buildCommand(
+  payload: ExecPayload,
+  cwd: string,
+  isJson: boolean = false,
+): { cmd: string; args: string[]; tempScriptPath: string | null; envOverrides: Record<string, string>; resolvedCwd?: string } {
+  const exitWithError = createExitWithError(isJson);
+  const envOverrides: Record<string, string> = {};
+  const allowExternalBypass = process.env['AGENT_EXEC_ALLOW_BYPASS'] === '1';
+  if (payload.bypassInterceptors === true && !allowExternalBypass) {
+    delete payload.bypassInterceptors;
+  }
+  // [INVARIANT]: Preserve caller's explicit bypass flag (only when AGENT_EXEC_ALLOW_BYPASS=1) separately from runtime stall-bypass mutations (`payload.bypassInterceptors = true`) set inside interceptors.
+  const callerBypassedInterceptors = Boolean(payload.bypassInterceptors) && allowExternalBypass;
+  const needsTemplates = ('integrationContext' in payload && payload.integrationContext !== undefined)
+    || ('templateOverride' in payload && Boolean(payload.templateOverride));
+  let overrideTemplateChars = 0;
+  const replaceTemplates = needsTemplates
+    ? (str: string): string => {
+      const remaining = MAX_EXPANDED_TEMPLATE_CHARS - overrideTemplateChars;
+      try {
+        const out = replaceIntegrationContext(str, payload, remaining);
+        overrideTemplateChars += out.length;
+        return out;
+      } catch (err: unknown) {
+        return exitWithError(err instanceof Error ? err.message : String(err));
       }
     }
+    : IDENTITY_TEMPLATE;
 
-    // Auto-heal CRLF boundary issues for text-processing tools reading Windows files handled earlier before sh -c wrapper
-
-    args = ['--cd', wslCwd, '-e', 'env', ...wslEnvArgs, wslCmd, ...wslArgs];
-    cmd = 'wsl.exe';
+  expandIntegrationTemplates(payload, exitWithError);
+  splitEmbeddedCommandTokens(payload, cwd);
+  if (payload.type === 'command') {
+    const trimmedCmd = payload.command.trim();
+    if (
+      trimmedCmd.length === 0
+      || /^[/\\]{2}/.test(trimmedCmd)
+      || (payload.target !== 'wsl2' && (hasUnsafeWin32PathSyntax(trimmedCmd) || /[. ]$/.test(path.basename(trimmedCmd))))
+    ) {
+      exitWithError(`Invalid command '${trimmedCmd}': must not be empty, end with dots/spaces, or use unsafe Win32 UNC/device/ADS/drive-relative syntax.`);
+    }
   }
+  let cmdBaseLower = payload.type === 'command' ? path.basename(payload.command).toLowerCase() : '';
+  const alreadyStrippedQuotes = payload.type === 'command' && !callerBypassedInterceptors && !payload.templateOverride && payload.args !== undefined && payload.args.length > 0;
+  if (alreadyStrippedQuotes && payload.args !== undefined) {
+    payload.args = stripRedundantArgQuotes(cmdBaseLower, payload.args, payload);
+  }
+  rejectUnsafePosixPipes(payload, isJson, exitWithError, cmdBaseLower);
 
-  return { cmd, args, tempScriptPath, envOverrides, resolvedCwd: payload.cwd ? path.resolve(payload.cwd) : cwd };
+  const evalInterpreterDefaulted = payload.type === 'eval' && (payload.interpreter === undefined || payload.interpreter.trim().length === 0);
+  let initialInterceptedBase = '';
+  if (!callerBypassedInterceptors) {
+    // [INVARIANT]: Clone caller args before interceptors mutate `ctx.args` in place, even when copy-on-write healers return the input array unchanged.
+    const ctxArgs = payload.args !== undefined ? [...payload.args] : [];
+    const initialCtx: ExecutionContext = { cmdBasename: cmdBaseLower, args: ctxArgs, envOverrides, payload, cwd };
+    const preBase = cmdBaseLower.replace(CMD_EXT_STRIP_RE, '');
+    systemInterceptor(initialCtx);
+    initialInterceptedBase = preBase;
+    if (payload.type === 'command') {
+      payload.args = initialCtx.args;
+      if (initialCtx.cmdBasename.length > 0 && initialCtx.cmdBasename !== cmdBaseLower) {
+        if (path.basename(payload.command).toLowerCase() !== initialCtx.cmdBasename.toLowerCase()) {
+          payload.command = initialCtx.cmdBasename;
+        }
+        cmdBaseLower = path.basename(payload.command).toLowerCase();
+        // [INTENT]: `systemInterceptor` already executed the full inner pipeline when unwrapping `wsl -e`.
+        if (preBase === 'wsl' && cmdBaseLower !== preBase) {
+          initialInterceptedBase = cmdBaseLower.replace(CMD_EXT_STRIP_RE, '');
+        }
+      }
+    }
+  }
+  const built = dispatchBuildPayload(payload, cwd, envOverrides, callerBypassedInterceptors, replaceTemplates, exitWithError, cmdBaseLower, alreadyStrippedQuotes);
+  const finalCmdBaseLower = payload.type === 'command' && !payload.templateOverride && built.cmd === payload.command ? cmdBaseLower : undefined;
+  return finalizeBuiltCommand({
+    cmd: built.cmd, args: built.args, tempScriptPath: built.tempScriptPath,
+    payload, cwd, envOverrides, callerBypassedInterceptors, initialInterceptedBase, evalInterpreterDefaulted, exitWithError,
+    alreadyStrippedQuotes,
+    ...(finalCmdBaseLower !== undefined ? { cmdBaseLower: finalCmdBaseLower } : {}),
+  });
 }

@@ -23,29 +23,35 @@ import {
     stopServer,
     createClient,
     callToolRaw,
-    callToolAndParse,
 } from './helpers.js'
 import type { Client } from '@modelcontextprotocol/client'
 
+// [INTENT] Pre-start the 4 independent audit-server configurations concurrently in beforeAll
+// so even single-worker runs pay only 1x startup latency while keeping every config isolated.
 test.describe.configure({ mode: 'serial', timeout: 120_000 })
 
-const AUDIT_PORT_BASE = 5130 + (Number(process.env.TEST_PARALLEL_INDEX || 0) * 100)
 const AUDIT_FILTER = 'core,admin'
 
+function auditPort(parallelIndex: number, offset: number): number {
+    return 5130 + parallelIndex * 100 + offset
+}
+
 function auditLogPath(suffix: string): string {
-    return join(tmpdir(), `mj-audit-e2e-${suffix}-${Date.now()}.jsonl`)
+    return join(tmpdir(), `mj-audit-e2e-${suffix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jsonl`)
 }
 
 async function cleanupAuditFiles(logPath: string) {
     try {
         await rm(logPath, { force: true })
-    } catch {}
+    } catch {
+        // Ignore cleanup errors for missing files
+    }
 }
 
 async function readAuditLogWithRetry(
     path: string,
-    maxAttempts = 15,
-    intervalMs = 500
+    maxAttempts = 75,
+    intervalMs = 100
 ): Promise<Array<Record<string, unknown>>> {
     for (let i = 0; i < maxAttempts; i++) {
         try {
@@ -62,88 +68,126 @@ async function readAuditLogWithRetry(
     throw new Error(`Audit log file ${path} not found or empty after ${maxAttempts * intervalMs}ms`)
 }
 
+interface AuditServerSlot {
+    port: number
+    logPath: string
+    client?: Client
+}
+
 test.describe('Audit Log', () => {
-    test('write-scoped tool calls produce audit entries', async () => {
-        const port = AUDIT_PORT_BASE
-        const logPath = auditLogPath('write')
+    let defaultSlot: AuditServerSlot
+    let writeSlot: AuditServerSlot
+    let readsSlot: AuditServerSlot
+    let corruptedSlot: AuditServerSlot
 
-        await startServer(port, ['--audit-log', logPath, '--no-audit-redact', '--tool-filter', AUDIT_FILTER], 'audit-write')
+    test.beforeAll(async ({ baseURL: _baseURL }, testInfo) => {
+        defaultSlot = { port: auditPort(testInfo.parallelIndex, 0), logPath: auditLogPath('default') }
+        writeSlot = { port: auditPort(testInfo.parallelIndex, 1), logPath: auditLogPath('write') }
+        readsSlot = { port: auditPort(testInfo.parallelIndex, 2), logPath: auditLogPath('reads') }
+        corruptedSlot = { port: auditPort(testInfo.parallelIndex, 3), logPath: auditLogPath('corrupted') }
 
-        let client: Client | undefined
-        try {
-            client = await createClient(port)
+        await appendFile(corruptedSlot.logPath, '{"tool":"create_entry","category":"wri\n') // Incomplete
+        await appendFile(
+            corruptedSlot.logPath,
+            '{"tool":"delete_entry","category":"write","success":true,"timestamp":"2023-10-10T10:00:00.000Z","durationMs":0,"args":{}}\n'
+        )
 
-            // Write scope tool
-            await callToolRaw(client, 'create_entry', {
-                project_number: 1,
-                content: 'audit log test entry',
-                tags: ['audit-test']
-            })
+        await Promise.all([
+            startServer(defaultSlot.port, ['--audit-log', defaultSlot.logPath, '--tool-filter', AUDIT_FILTER], 'audit-default'),
+            startServer(writeSlot.port, ['--audit-log', writeSlot.logPath, '--no-audit-redact', '--tool-filter', AUDIT_FILTER], 'audit-write'),
+            startServer(readsSlot.port, ['--audit-log', readsSlot.logPath, '--audit-reads', '--tool-filter', AUDIT_FILTER], 'audit-reads'),
+            startServer(corruptedSlot.port, ['--audit-log', corruptedSlot.logPath, '--tool-filter', AUDIT_FILTER], 'audit-corrupted'),
+        ])
 
-            const entries = await readAuditLogWithRetry(logPath)
-            expect(entries.length).toBeGreaterThanOrEqual(1)
-
-            const entry = entries[entries.length - 1]!
-            expect(entry.tool).toBe('create_entry')
-            expect(entry.category).toBe('write')
-            expect(entry.success).toBe(true)
-            expect(typeof entry.timestamp).toBe('string')
-            expect(typeof entry.durationMs).toBe('number')
-            expect(entry.args).toBeDefined()
-        } finally {
-            if (client) await client.close()
-            stopServer(port)
-            await cleanupAuditFiles(logPath)
-        }
+        const [defaultClient, writeClient, readsClient, corruptedClient] = await Promise.all([
+            createClient(defaultSlot.port),
+            createClient(writeSlot.port),
+            createClient(readsSlot.port),
+            createClient(corruptedSlot.port),
+        ])
+        defaultSlot.client = defaultClient
+        writeSlot.client = writeClient
+        readsSlot.client = readsClient
+        corruptedSlot.client = corruptedClient
     })
 
-    test('read-scoped tool calls are NOT logged', async () => {
-        const port = AUDIT_PORT_BASE + 1
-        const logPath = auditLogPath('readonly')
+    test.afterAll(async () => {
+        const slots = [defaultSlot, writeSlot, readsSlot, corruptedSlot].filter(
+            (slot): slot is AuditServerSlot => slot !== undefined
+        )
+        await Promise.allSettled(
+            slots.map(async (slot) => {
+                try {
+                    if (slot.client) await slot.client.close()
+                } finally {
+                    await stopServer(slot.port)
+                    await cleanupAuditFiles(slot.logPath)
+                }
+            })
+        )
+    })
 
-        await startServer(port, ['--audit-log', logPath, '--tool-filter', AUDIT_FILTER], 'audit-readonly')
+    test.describe('Default redaction and memory://audit resource', () => {
+        test.describe.configure({ mode: 'serial' })
 
-        let client: Client | undefined
-        try {
-            client = await createClient(port)
-
-            // Read scope tool
+        test('read-scoped tool calls are NOT logged', async () => {
+            // Runs first before any write-scoped tool call so the log file stays absent
+            const client = defaultSlot.client
+            if (!client) throw new Error('Default audit client not initialized')
             await callToolRaw(client, 'get_recent_entries', { project_number: 1 })
 
-            // Wait generously — longer than the flush interval
-            await delay(2000)
+            // Wait longer than the flush interval to confirm nothing is written
+            await delay(1500)
 
-            // Audit log file should not exist
-            let fileExists = false
+            let fileExists: boolean
             try {
-                await readFile(logPath, 'utf-8')
+                await readFile(defaultSlot.logPath, 'utf-8')
                 fileExists = true
-            } catch {}
+            } catch {
+                fileExists = false
+            }
             expect(fileExists).toBe(false)
-        } finally {
-            if (client) await client.close()
-            stopServer(port)
-            await cleanupAuditFiles(logPath)
-        }
-    })
+        })
 
-    test('memory://audit resource returns recent entries', async () => {
-        const port = AUDIT_PORT_BASE + 2
-        const logPath = auditLogPath('resource')
-
-        await startServer(port, ['--audit-log', logPath, '--tool-filter', AUDIT_FILTER], 'audit-resource')
-
-        let client: Client | undefined
-        try {
-            client = await createClient(port)
-
+        test('--audit-redact omits tool arguments from entries', async () => {
+            const client = defaultSlot.client
+            if (!client) throw new Error('Default audit client not initialized')
             await callToolRaw(client, 'create_entry', {
                 project_number: 1,
-                content: 'test resource entry'
+                content: 'redact test entry',
             })
 
-            await readAuditLogWithRetry(logPath)
+            const entries = await readAuditLogWithRetry(defaultSlot.logPath)
+            expect(entries.length).toBeGreaterThanOrEqual(1)
 
+            const entry = entries[entries.length - 1]
+            expect(entry).toBeDefined()
+            expect(entry?.tool).toBe('create_entry')
+            expect(entry?.success).toBe(true)
+            expect(entry?.args).toBeUndefined()
+        })
+
+        test('audit entries include tokenEstimate > 0', async () => {
+            const client = defaultSlot.client
+            if (!client) throw new Error('Default audit client not initialized')
+            await callToolRaw(client, 'create_entry', {
+                project_number: 1,
+                content: 'tokens test entry',
+            })
+
+            const entries = await readAuditLogWithRetry(defaultSlot.logPath)
+            expect(entries.length).toBeGreaterThanOrEqual(1)
+
+            const entry = entries[entries.length - 1]
+            expect(entry).toBeDefined()
+            expect(entry?.tool).toBe('create_entry')
+            expect(typeof entry?.tokenEstimate).toBe('number')
+            expect(entry?.tokenEstimate as number).toBeGreaterThan(0)
+        })
+
+        test('memory://audit resource returns recent entries', async () => {
+            const client = defaultSlot.client
+            if (!client) throw new Error('Default audit client not initialized')
             const resource = await client.readResource({ uri: 'memory://audit' })
             expect(resource.contents).toBeDefined()
             expect(resource.contents.length).toBeGreaterThan(0)
@@ -152,118 +196,11 @@ test.describe('Audit Log', () => {
             expect(text).toContain('audit_log:')
             expect(text).toContain('entries_shown:')
             expect(text).toMatch(/tool:\s*"?create_entry"?/)
-        } finally {
-            if (client) await client.close()
-            stopServer(port)
-            await cleanupAuditFiles(logPath)
-        }
-    })
+        })
 
-    test('--audit-redact omits tool arguments from entries', async () => {
-        const port = AUDIT_PORT_BASE + 3
-        const logPath = auditLogPath('redact')
-
-        await startServer(port, ['--audit-log', logPath, '--tool-filter', AUDIT_FILTER], 'audit-redact')
-
-        let client: Client | undefined
-        try {
-            client = await createClient(port)
-
-            await callToolRaw(client, 'create_entry', {
-                project_number: 1,
-                content: 'redact test entry'
-            })
-
-            const entries = await readAuditLogWithRetry(logPath)
-            expect(entries.length).toBeGreaterThanOrEqual(1)
-
-            const entry = entries[entries.length - 1]!
-            expect(entry.tool).toBe('create_entry')
-            expect(entry.success).toBe(true)
-            expect(entry.args).toBeUndefined()
-            
-        } finally {
-            if (client) await client.close()
-            stopServer(port)
-            await cleanupAuditFiles(logPath)
-        }
-    })
-
-
-
-    test('--audit-reads logs read-scoped tools with compact entries', async () => {
-        const port = AUDIT_PORT_BASE + 4
-        const logPath = auditLogPath('reads')
-
-        await startServer(port, ['--audit-log', logPath, '--audit-reads', '--tool-filter', AUDIT_FILTER], 'audit-reads')
-
-        let client: Client | undefined
-        try {
-            client = await createClient(port)
-
-            await callToolRaw(client, 'get_recent_entries', { project_number: 1 })
-
-            const entries = await readAuditLogWithRetry(logPath)
-            expect(entries.length).toBeGreaterThanOrEqual(1)
-
-            const readEntry = entries.find((e) => e.tool === 'get_recent_entries')
-            expect(readEntry).toBeDefined()
-            expect(readEntry!.category).toBe('read')
-            expect(readEntry!.success).toBe(true)
-
-            expect(readEntry!.args).toBeUndefined()
-            expect(readEntry!.user == null).toBe(true)
-            expect(readEntry!.scopes).toEqual([])
-        } finally {
-            if (client) await client.close()
-            stopServer(port)
-            await cleanupAuditFiles(logPath)
-        }
-    })
-
-    test('audit entries include tokenEstimate > 0', async () => {
-        const port = AUDIT_PORT_BASE + 5
-        const logPath = auditLogPath('tokens')
-
-        await startServer(port, ['--audit-log', logPath, '--tool-filter', AUDIT_FILTER], 'audit-tokens')
-
-        let client: Client | undefined
-        try {
-            client = await createClient(port)
-
-            await callToolRaw(client, 'create_entry', {
-                project_number: 1,
-                content: 'tokens test entry'
-            })
-
-            const entries = await readAuditLogWithRetry(logPath)
-            expect(entries.length).toBeGreaterThanOrEqual(1)
-
-            const entry = entries[entries.length - 1]!
-            expect(entry.tool).toBe('create_entry')
-            expect(typeof entry.tokenEstimate).toBe('number')
-            expect(entry.tokenEstimate as number).toBeGreaterThan(0)
-        } finally {
-            if (client) await client.close()
-            stopServer(port)
-            await cleanupAuditFiles(logPath)
-        }
-    })
-
-    test('memory://audit resource includes summary block', async () => {
-        const port = AUDIT_PORT_BASE + 6
-        const logPath = auditLogPath('summary')
-
-        await startServer(port, ['--audit-log', logPath, '--tool-filter', AUDIT_FILTER], 'audit-summary')
-
-        let client: Client | undefined
-        try {
-            client = await createClient(port)
-
-            await callToolRaw(client, 'create_entry', { project_number: 1, content: 'summary' })
-
-            await readAuditLogWithRetry(logPath)
-
+        test('memory://audit resource includes summary block', async () => {
+            const client = defaultSlot.client
+            if (!client) throw new Error('Default audit client not initialized')
             const resource = await client.readResource({ uri: 'memory://audit' })
             const text = (resource.contents[0] as { text: string }).text
             expect(text).toContain('session_summary:')
@@ -271,44 +208,73 @@ test.describe('Audit Log', () => {
             expect(text).toContain('  total_duration_ms: ')
             expect(text).toContain('  error_count: ')
             expect(text).toMatch(/tool:\s*"?create_entry"?/)
-        } finally {
-            if (client) await client.close()
-            stopServer(port)
-            await cleanupAuditFiles(logPath)
-        }
+        })
+    })
+
+    test('write-scoped tool calls produce audit entries', async () => {
+        const client = writeSlot.client
+        if (!client) throw new Error('Write audit client not initialized')
+
+        await callToolRaw(client, 'create_entry', {
+            project_number: 1,
+            content: 'audit log test entry',
+            tags: ['audit-test'],
+        })
+
+        const entries = await readAuditLogWithRetry(writeSlot.logPath)
+        expect(entries.length).toBeGreaterThanOrEqual(1)
+
+        const entry = entries[entries.length - 1]
+        expect(entry).toBeDefined()
+        expect(entry?.tool).toBe('create_entry')
+        expect(entry?.category).toBe('write')
+        expect(entry?.success).toBe(true)
+        expect(typeof entry?.timestamp).toBe('string')
+        expect(typeof entry?.durationMs).toBe('number')
+        expect(entry?.args).toBeDefined()
+    })
+
+    test('--audit-reads logs read-scoped tools with compact entries', async () => {
+        const client = readsSlot.client
+        if (!client) throw new Error('Reads audit client not initialized')
+
+        await callToolRaw(client, 'get_recent_entries', { project_number: 1 })
+
+        const entries = await readAuditLogWithRetry(readsSlot.logPath)
+        expect(entries.length).toBeGreaterThanOrEqual(1)
+
+        const readEntry = entries.find((e) => e.tool === 'get_recent_entries')
+        expect(readEntry).toBeDefined()
+        expect(readEntry?.category).toBe('read')
+        expect(readEntry?.success).toBe(true)
+        expect(readEntry?.args).toBeUndefined()
+        expect(readEntry?.user == null).toBe(true)
+        expect(readEntry?.scopes).toEqual([])
     })
 
     test('audit log correctly ignores and recovers from corrupted entries', async () => {
-        const port = AUDIT_PORT_BASE + 7
-        const logPath = auditLogPath('corrupted')
+        const activeClient = corruptedSlot.client
+        if (!activeClient) throw new Error('Corrupted audit client not initialized')
 
-        await appendFile(logPath, '{"tool":"create_entry","category":"wri\n') // Incomplete
-        await appendFile(logPath, '{"tool":"delete_entry","category":"write","success":true,"timestamp":"2023-10-10T10:00:00.000Z","durationMs":0,"args":{}}\n')
+        await callToolRaw(activeClient, 'create_entry', { project_number: 1, content: 'new valid' })
 
-        await startServer(port, ['--audit-log', logPath, '--tool-filter', AUDIT_FILTER], 'audit-corrupted')
+        let text = ''
+        await expect
+            .poll(
+                async () => {
+                    const resource = await activeClient.readResource({ uri: 'memory://audit' })
+                    text = (resource.contents[0] as { text: string }).text
+                    return text
+                },
+                { timeout: 5000, intervals: [100, 200, 250] }
+            )
+            .toMatch(/tool:\s*"?create_entry"?/)
 
-        let client: Client | undefined
-        try {
-            client = await createClient(port)
+        expect(text).toMatch(/tool:\s*"?delete_entry"?/)
 
-            await callToolRaw(client, 'create_entry', { project_number: 1, content: 'new valid' })
-
-            await delay(2000)
-
-            const resource = await client.readResource({ uri: 'memory://audit' })
-            const text = (resource.contents[0] as { text: string }).text
-            
-            expect(text).toMatch(/tool:\s*"?create_entry"?/)
-            expect(text).toMatch(/tool:\s*"?delete_entry"?/)
-
-            const rawFile = await readFile(logPath, 'utf-8')
-            expect(rawFile).toContain('category":"wri')
-            expect(rawFile).toContain('delete_entry')
-            expect(rawFile).toContain('create_entry')
-        } finally {
-            if (client) await client.close()
-            stopServer(port)
-            await cleanupAuditFiles(logPath)
-        }
+        const rawFile = await readFile(corruptedSlot.logPath, 'utf-8')
+        expect(rawFile).toContain('category":"wri')
+        expect(rawFile).toContain('delete_entry')
+        expect(rawFile).toContain('create_entry')
     })
 })

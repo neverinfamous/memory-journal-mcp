@@ -28,6 +28,7 @@ export interface IssueDetails extends GitHubIssue {
  * GitHub PR details (extended)
  */
 export interface PullRequestDetails extends GitHubPullRequest {
+    nodeId?: string
     body: string | null
     draft: boolean
     headBranch: string
@@ -50,7 +51,12 @@ export interface LocalGitStatus {
     modified: number
     untracked: number
     isClean: boolean
+    ahead?: number
+    behind?: number
+    /** Up to 10 normalized relative paths of modified/staged tracked files (for anchor matching). */
+    dirtyPaths?: string[]
     resolvedIssues?: number[]
+    error?: string
 }
 
 /** Snapshot of rate limit state from response headers */

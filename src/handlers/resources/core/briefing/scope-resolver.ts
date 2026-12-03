@@ -1,0 +1,296 @@
+/**
+ * Briefing — Workspace & Repository Scope Resolution
+ *
+ * Extracted from `briefing/index.ts` so the barrel stays well within the 500-line
+ * file budget and every helper stays within the 80-line function budget.
+ */
+
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
+import { getGitHubIntegration } from '../../../../github/github-integration/index.js'
+import {
+    findCanonicalRegistryKey,
+    loadProjectRegistryFromConfig,
+    setActiveSessionProject,
+} from '../../../../utils/workspace-resolver.js'
+import { parseCanonicalPositiveInt } from '../../../../utils/safe-positive-int.js'
+import {
+    exactRegistryKey,
+    isForbiddenProjectKey,
+    sameWorkspaceScope,
+    uniqueWorkspaceForProject,
+} from '../../../../utils/write-scope.js'
+import {
+    type DEFAULT_BRIEFING_CONFIG,
+    resolveOwnedDefaultProjectNumber,
+    resourceProjectNumber,
+    resourceWorkspace,
+    type ResourceContext,
+} from '../../shared.js'
+
+export interface BriefingScopeResolution {
+    registry: ReturnType<typeof loadProjectRegistryFromConfig>
+    hasRegistry: boolean
+    activeGithub: ResourceContext['github']
+    activeRepoPath: string | undefined
+    activeWorkspaceId: string | undefined
+    activeProjectNumber: number | undefined
+    unresolvedRepo?: string
+}
+
+function resolveDefaultBriefingScope(
+    context: ResourceContext,
+    config: typeof DEFAULT_BRIEFING_CONFIG,
+    registry: ReturnType<typeof loadProjectRegistryFromConfig>,
+    activeWorkspaceId: string
+): Pick<
+    BriefingScopeResolution,
+    'activeWorkspaceId' | 'activeProjectNumber' | 'activeRepoPath' | 'activeGithub'
+> {
+    const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
+    const trimmedDefaultWs = config.defaultWorkspaceId?.trim()
+    const runtimeProp = context.runtime !== undefined ? { runtime: context.runtime } : {}
+    if (activeWorkspaceId !== 'default' && activeWorkspaceId !== '*') {
+        const canonicalKey = findCanonicalRegistryKey(activeWorkspaceId, registry) ?? activeWorkspaceId
+        const registryEntry =
+            registry !== undefined && Object.hasOwn(registry, canonicalKey)
+                ? registry[canonicalKey]
+                : undefined
+        const repoPath = registryEntry?.path
+        const hasRepoPath = repoPath !== undefined && repoPath.trim() !== ''
+        return {
+            activeWorkspaceId: canonicalKey,
+            activeRepoPath: hasRepoPath ? repoPath : undefined,
+            activeGithub: hasRepoPath ? getGitHubIntegration(repoPath, context.runtime) : undefined,
+            activeProjectNumber: resourceProjectNumber(
+                { briefingConfig: config, ...runtimeProp },
+                canonicalKey
+            ),
+        }
+    }
+
+    if (activeWorkspaceId === 'default') {
+        const defaultKey = exactRegistryKey('default', registry)
+        const resolvedDefaultWs = defaultKey ?? 'default'
+        const defaultEntry =
+            defaultKey !== undefined && registry !== undefined && Object.hasOwn(registry, defaultKey)
+                ? registry[defaultKey]
+                : undefined
+        const defaultPath = defaultEntry?.path
+        const hasDefaultPath = defaultPath !== undefined && defaultPath.trim() !== ''
+        const defaultWsIsDefault = trimmedDefaultWs?.toLowerCase() === 'default'
+        return {
+            activeWorkspaceId: resolvedDefaultWs,
+            activeRepoPath: hasDefaultPath ? defaultPath : undefined,
+            activeGithub: hasDefaultPath
+                ? getGitHubIntegration(defaultPath, context.runtime)
+                : hasRegistry || defaultWsIsDefault
+                  ? undefined
+                  : context.github,
+            activeProjectNumber: resourceProjectNumber(
+                { briefingConfig: config, ...runtimeProp },
+                resolvedDefaultWs
+            ),
+        }
+    }
+
+    return {
+        activeWorkspaceId,
+        activeProjectNumber: undefined,
+        activeRepoPath: undefined,
+        activeGithub: context.github,
+    }
+}
+
+function resolveRegisteredBriefingScope(
+    context: ResourceContext,
+    config: typeof DEFAULT_BRIEFING_CONFIG,
+    registry: ReturnType<typeof loadProjectRegistryFromConfig>,
+    hasRegistry: boolean,
+    resolvedRepo: string,
+    pinSession: boolean
+): BriefingScopeResolution {
+    const registryEntry =
+        registry !== undefined && Object.hasOwn(registry, resolvedRepo)
+            ? registry[resolvedRepo]
+            : undefined
+    const repoPath = registryEntry?.path
+    const hasRepoPath = repoPath !== undefined && repoPath.trim() !== ''
+    const activeProjectNumber =
+        registryEntry?.project_number ??
+        resolveOwnedDefaultProjectNumber(config, resolvedRepo, registry)
+    if (registryEntry && pinSession) {
+        setActiveSessionProject(resolvedRepo, activeProjectNumber ?? null, context.runtime)
+    }
+    return {
+        registry,
+        hasRegistry,
+        activeWorkspaceId: resolvedRepo,
+        activeRepoPath: hasRepoPath ? repoPath : undefined,
+        activeGithub: hasRepoPath ? getGitHubIntegration(repoPath, context.runtime) : undefined,
+        activeProjectNumber,
+    }
+}
+
+function resolveNamedDefaultBriefingScope(
+    context: ResourceContext,
+    config: typeof DEFAULT_BRIEFING_CONFIG,
+    registry: ReturnType<typeof loadProjectRegistryFromConfig>,
+    hasRegistry: boolean,
+    pinSession: boolean
+): BriefingScopeResolution {
+    const configuredDefault = resolveOwnedDefaultProjectNumber(config, 'default', registry)
+    if (pinSession) {
+        setActiveSessionProject('default', configuredDefault ?? null, context.runtime)
+    }
+    return {
+        registry,
+        hasRegistry,
+        activeWorkspaceId: 'default',
+        activeProjectNumber: configuredDefault,
+        activeRepoPath: undefined,
+        activeGithub: undefined,
+    }
+}
+
+function resolveUnregisteredExplicitTarget(
+    context: ResourceContext,
+    config: typeof DEFAULT_BRIEFING_CONFIG,
+    registry: ReturnType<typeof loadProjectRegistryFromConfig>,
+    hasRegistry: boolean,
+    trimmed: string,
+    pinSession: boolean
+): BriefingScopeResolution {
+    const configuredDefaultWs = config.defaultWorkspaceId?.trim()
+    if (
+        configuredDefaultWs !== undefined &&
+        !isForbiddenProjectKey(configuredDefaultWs) &&
+        sameWorkspaceScope(configuredDefaultWs, trimmed, registry)
+    ) {
+        const ownedProj = resolveOwnedDefaultProjectNumber(config, configuredDefaultWs, registry)
+        if (pinSession) {
+            setActiveSessionProject(
+                configuredDefaultWs,
+                ownedProj ?? null,
+                context.runtime
+            )
+        }
+        return {
+            registry,
+            hasRegistry,
+            activeWorkspaceId: configuredDefaultWs,
+            activeProjectNumber: ownedProj,
+            activeRepoPath: undefined,
+            activeGithub: undefined,
+        }
+    }
+    if (hasRegistry) {
+        return {
+            registry,
+            hasRegistry,
+            activeWorkspaceId: undefined,
+            activeProjectNumber: undefined,
+            activeRepoPath: undefined,
+            activeGithub: undefined,
+            unresolvedRepo: trimmed,
+        }
+    }
+    if (pinSession) {
+        setActiveSessionProject(trimmed, null, context.runtime)
+    }
+    return {
+        registry,
+        hasRegistry,
+        activeWorkspaceId: trimmed,
+        activeProjectNumber: undefined,
+        activeRepoPath: undefined,
+        activeGithub: undefined,
+    }
+}
+
+function resolveExplicitBriefingTarget(
+    context: ResourceContext,
+    config: typeof DEFAULT_BRIEFING_CONFIG,
+    registry: ReturnType<typeof loadProjectRegistryFromConfig>,
+    hasRegistry: boolean,
+    targetRepo: string,
+    options?: { pinSession?: boolean }
+): BriefingScopeResolution {
+    const trimmed = targetRepo.trim()
+    if (trimmed === '*' || isForbiddenProjectKey(trimmed)) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            trimmed === '*'
+                ? "Wildcard '*' is not supported for memory://briefing/{+repo}. Specify a concrete repository name."
+                : `Invalid repository name '${trimmed}' for memory://briefing/{+repo}.`
+        )
+    }
+    const pinSession = options?.pinSession !== false
+    const numericTarget = /^#?(\d+)$/.exec(trimmed)
+    const parsedTarget =
+        numericTarget?.[1] !== undefined ? parseCanonicalPositiveInt(numericTarget[1]) : undefined
+    const numericWorkspace =
+        parsedTarget !== undefined ? uniqueWorkspaceForProject(parsedTarget, registry) : undefined
+    const resolvedRepo = exactRegistryKey(trimmed, registry) ?? numericWorkspace
+    if (resolvedRepo !== undefined) {
+        return resolveRegisteredBriefingScope(
+            context,
+            config,
+            registry,
+            hasRegistry,
+            resolvedRepo,
+            pinSession
+        )
+    }
+    if (trimmed.toLowerCase() === 'default') {
+        return resolveNamedDefaultBriefingScope(
+            context,
+            config,
+            registry,
+            hasRegistry,
+            pinSession
+        )
+    }
+    return resolveUnregisteredExplicitTarget(
+        context,
+        config,
+        registry,
+        hasRegistry,
+        trimmed,
+        pinSession
+    )
+}
+
+export function resolveBriefingScope(
+    context: ResourceContext,
+    config: typeof DEFAULT_BRIEFING_CONFIG,
+    targetRepo: string | undefined,
+    options?: { pinSession?: boolean }
+): BriefingScopeResolution {
+    const registry = config.projectRegistry ?? loadProjectRegistryFromConfig()
+    const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
+    const trimmedTarget = targetRepo?.trim()
+    if (trimmedTarget !== undefined && trimmedTarget !== '') {
+        return resolveExplicitBriefingTarget(
+            context,
+            config,
+            registry,
+            hasRegistry,
+            trimmedTarget,
+            options
+        )
+    }
+    const initialWorkspaceId = resourceWorkspace({
+        briefingConfig: config,
+        ...(context.runtime !== undefined ? { runtime: context.runtime } : {}),
+    })
+    return {
+        registry,
+        hasRegistry,
+        ...resolveDefaultBriefingScope(
+            context,
+            config,
+            registry,
+            initialWorkspaceId
+        ),
+    }
+}

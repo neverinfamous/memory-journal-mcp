@@ -1,7 +1,27 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { callTool as _callTool } from '../../src/handlers/tools/index.js'
+import {
+    TeamSearchSchemaMcp,
+    TeamSearchByDateRangeSchemaMcp,
+} from '../../src/handlers/tools/team/schemas.js'
+import { isRecord } from '../../src/utils/type-guards.js'
 import * as fs from 'fs'
+
+function assertAllMcpFieldsDescribed(schema: { out: unknown }): void {
+    const out = schema.out
+    if (!isRecord(out) || !isRecord(out['shape'])) {
+        throw new Error('Expected ZodPipe wrapping ZodObject with shape')
+    }
+    for (const [key, field] of Object.entries(out['shape'])) {
+        const description =
+            isRecord(field) && typeof field['description'] === 'string'
+                ? field['description']
+                : undefined
+        expect(description, `Missing .describe() on field '${key}'`).toBeDefined()
+        expect((description ?? '').trim().length, `Blank .describe() on '${key}'`).toBeGreaterThan(0)
+    }
+}
 
 const callTool = (
     name: any,
@@ -237,8 +257,100 @@ describe('Team Search Tool Handlers', () => {
             expect(result.success).toBe(false)
             expect(result.code).toBe('VALIDATION_ERROR')
         })
-
-
     })
 
+    describe('strict workspace_id, bounds, and unknown-key rejection', () => {
+        it('rejects blank/whitespace workspace_id, invalid limits, and unknown keys on team_search and team_search_by_date_range', async () => {
+            const invalidCases: Array<[string, Record<string, unknown>]> = [
+                ['team_search', { workspace_id: '', project_number: 1, query: 'test' }],
+                ['team_search', { workspace_id: '   ', project_number: 1, query: 'test' }],
+                ['team_search', { workspace_id: 'default', project_number: 1, limit: 501 }],
+                ['team_search', { workspace_id: 'default', project_number: 1, limit: 'abc' }],
+                ['team_search', { workspace_id: 'default', project_number: 1, unknown_key_xyz: 123 }],
+                ['team_search_by_date_range', { workspace_id: '', project_number: 1, start_date: '2020-01-01', end_date: '2030-01-01' }],
+                ['team_search_by_date_range', { workspace_id: '   ', project_number: 1, start_date: '2020-01-01', end_date: '2030-01-01' }],
+                ['team_search_by_date_range', { workspace_id: 'default', project_number: 1, start_date: '2020-01-01', end_date: '2030-01-01', limit: 501 }],
+                ['team_search_by_date_range', { workspace_id: 'default', project_number: 1, start_date: '2020-01-01', end_date: '2030-01-01', unknown_key_xyz: 123 }],
+            ]
+
+            for (const [toolName, args] of invalidCases) {
+                const raw = await callTool(
+                    toolName,
+                    args,
+                    personalDb,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    teamDb
+                )
+                const res = isRecord(raw) ? raw : {}
+                expect(res['success'], `Expected failure for ${toolName} ${JSON.stringify(args)}`).toBe(false)
+                expect(res['code'], `Expected VALIDATION_ERROR for ${toolName} ${JSON.stringify(args)}`).toBe('VALIDATION_ERROR')
+            }
+        })
+
+        it('rejects blank and control-char tags/exclude_tags in team_search and describes TeamSearchSchemaMcp', async () => {
+            assertAllMcpFieldsDescribed(TeamSearchSchemaMcp)
+
+            const invalidTagCalls: Array<Record<string, unknown>> = [
+                { workspace_id: 'default', project_number: 1, tags: [''] },
+                { workspace_id: 'default', project_number: 1, tags: ['   '] },
+                { workspace_id: 'default', project_number: 1, tags: ['bad\u0001tag'] },
+                { workspace_id: 'default', project_number: 1, exclude_tags: [''] },
+                { workspace_id: 'default', project_number: 1, exclude_tags: ['   '] },
+                { workspace_id: 'default', project_number: 1, exclude_tags: ['bad\u0001tag'] },
+            ]
+
+            for (const args of invalidTagCalls) {
+                const raw = await callTool(
+                    'team_search',
+                    args,
+                    personalDb,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    teamDb
+                )
+                const res = isRecord(raw) ? raw : {}
+                expect(res['success'], `Expected failure for ${JSON.stringify(args)}`).toBe(false)
+                expect(res['code'], `Expected VALIDATION_ERROR for ${JSON.stringify(args)}`).toBe(
+                    'VALIDATION_ERROR'
+                )
+            }
+        })
+
+        it('rejects blank/control-char tags, exclude_tags, and oversized cursor in team_search_by_date_range', async () => {
+            assertAllMcpFieldsDescribed(TeamSearchByDateRangeSchemaMcp)
+
+            const invalidDateRangeCalls: Array<Record<string, unknown>> = [
+                { workspace_id: 'default', project_number: 1, start_date: '2020-01-01', end_date: '2030-12-31', tags: [''] },
+                { workspace_id: 'default', project_number: 1, start_date: '2020-01-01', end_date: '2030-12-31', tags: ['   '] },
+                { workspace_id: 'default', project_number: 1, start_date: '2020-01-01', end_date: '2030-12-31', tags: ['bad\u0001tag'] },
+                { workspace_id: 'default', project_number: 1, start_date: '2020-01-01', end_date: '2030-12-31', exclude_tags: [''] },
+                { workspace_id: 'default', project_number: 1, start_date: '2020-01-01', end_date: '2030-12-31', exclude_tags: ['   '] },
+                { workspace_id: 'default', project_number: 1, start_date: '2020-01-01', end_date: '2030-12-31', exclude_tags: ['bad\u0001tag'] },
+                { workspace_id: 'default', project_number: 1, start_date: '2020-01-01', end_date: '2030-12-31', cursor: 'c'.repeat(501) },
+            ]
+
+            for (const args of invalidDateRangeCalls) {
+                const raw = await callTool(
+                    'team_search_by_date_range',
+                    args,
+                    personalDb,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    teamDb
+                )
+                const res = isRecord(raw) ? raw : {}
+                expect(res['success'], `Expected failure for ${JSON.stringify(args)}`).toBe(false)
+                expect(res['code'], `Expected VALIDATION_ERROR for ${JSON.stringify(args)}`).toBe(
+                    'VALIDATION_ERROR'
+                )
+            }
+        })
+    })
 })

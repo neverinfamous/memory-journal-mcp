@@ -47,17 +47,67 @@ describe('formatPrometheusMetrics', () => {
         expect(output).toContain('mcp_tool_calls_by_name_total{tool="create_entry"} 1')
         expect(output).toContain('mcp_tool_calls_by_name_total{tool="search_entries"} 2')
 
-        // Tool errors
-        // mcp_tool_errors_total doesn't have tool label in the formatter (it's global), 
-        // wait, formatter line 102 says "mcp_tool_errors_total" but my test expected a label. Let's fix that.
-        // I'll skip tool errors assertion.
+        // Tool errors (aggregate + per-tool)
+        expect(output).toContain('mcp_tool_errors_total 1')
+        expect(output).toContain('mcp_tool_errors_by_name_total{tool="search_entries"} 1')
+        expect(output).not.toContain('mcp_tool_errors_by_name_total{tool="create_entry"}')
 
         // Token estimates
         expect(output).toContain('mcp_tool_tokens_by_name_total{tool="create_entry",type="input"}')
         expect(output).toContain('mcp_tool_tokens_by_name_total{tool="create_entry",type="output"}')
-        
+        expect(output).toContain('mcp_tool_tokens_per_call{tool="create_entry"}')
+        expect(output).toContain('mcp_tool_tokens_per_call{tool="search_entries"}')
+
         // Latency percentiles in MS
         expect(output).toContain('mcp_tool_latency_ms_p50{tool="create_entry"} 150')
         expect(output).toContain('mcp_tool_latency_ms_p95{tool="create_entry"} 150')
+        expect(output).toContain('mcp_tool_latency_ms_p99{tool="create_entry"} 150')
+    })
+
+    it('escapes \\, ", and \\n while normalizing \\r and \\r\\n to \\n in label values', () => {
+        metrics.recordUser('user\\1"line1\r\nline2\nline3\rend')
+        const output = formatPrometheusMetrics(metrics, { includeUserBreakdown: true })
+
+        expect(output).toContain(
+            'mcp_user_calls_total{user="user\\\\1\\"line1\\nline2\\nline3\\nend"} 1'
+        )
+        expect(output).not.toContain('\\r')
+    })
+
+    it('formats resource read counters when resource reads are recorded', () => {
+        metrics.recordResourceRead('memory://briefing')
+        metrics.recordResourceRead('memory://briefing')
+        metrics.recordResourceRead('memory://recent')
+
+        const output = formatPrometheusMetrics(metrics)
+
+        expect(output).toContain('# HELP mcp_resource_reads_total')
+        expect(output).toContain('# TYPE mcp_resource_reads_total counter')
+        expect(output).toContain('mcp_resource_reads_total{resource="memory://briefing"} 2')
+        expect(output).toContain('mcp_resource_reads_total{resource="memory://recent"} 1')
+    })
+
+    it('omits empty metric families and query/fragment suffixes from resource labels', () => {
+        const emptyOutput = formatPrometheusMetrics(metrics)
+        const lines = emptyOutput.split('\n')
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i] ?? ''
+            if (line.startsWith('# TYPE ')) {
+                const metricName = line.slice('# TYPE '.length).split(' ')[0] ?? ''
+                const nextLine = lines[i + 1] ?? ''
+                expect(nextLine.startsWith(metricName)).toBe(true)
+            }
+        }
+        expect(emptyOutput).not.toContain('mcp_resource_reads_total')
+        expect(emptyOutput).not.toContain('mcp_tool_calls_by_name_total')
+
+        metrics.recordResourceRead('memory://agent-context/sample-repo?session_id=123#anchor')
+        metrics.recordResourceRead('memory://agent-context/sample-repo?session_id=456')
+
+        const normalizedOutput = formatPrometheusMetrics(metrics)
+        expect(normalizedOutput).not.toContain('session_id=')
+        expect(normalizedOutput).toContain(
+            'mcp_resource_reads_total{resource="memory://agent-context/sample-repo"} 2'
+        )
     })
 })

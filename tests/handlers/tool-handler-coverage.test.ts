@@ -129,7 +129,12 @@ describe('Tool Handler Coverage', () => {
             const entry = db.createEntry({ content: 'For invalid type test' })
             const result = (await callTool(
                 'update_entry',
-                { entry_id: entry.id, project_number: 1, entry_type: 'completely_invalid_type' },
+                {
+                    entry_id: entry.id,
+                    project_number: 1,
+                    entry_type: 'completely_invalid_type',
+                    tags: ['existing-tag'],
+                },
                 db
             )) as { success: boolean; entry: { entryType: string; tags: string[] }; error?: string }
 
@@ -137,6 +142,7 @@ describe('Tool Handler Coverage', () => {
             expect(result.success).toBe(true)
             expect(result.entry.entryType).toBe('other')
             expect(result.entry.tags).toContain('completely-invalid-type')
+            expect(result.entry.tags).toContain('existing-tag')
         })
     })
 
@@ -199,6 +205,39 @@ describe('Tool Handler Coverage', () => {
             // mergeTags throws "Tag not found" for nonexistent source
             expect(result.success).toBe(false)
             expect(result.error).toContain('Tag not found: nonexistent_src_xyz')
+        })
+
+        it('should reject case-insensitive/trimmed same-tag, blank/control-char tags, blank workspace_id, and strict unknown keys', async () => {
+            const invalidCases: Record<string, unknown>[] = [
+                { source_tag: 'Same-Tag', target_tag: 'same-tag' },
+                { source_tag: ' same-tag ', target_tag: 'same-tag' },
+                { source_tag: '', target_tag: 'valid-tag' },
+                { source_tag: '   ', target_tag: 'valid-tag' },
+                { source_tag: 'valid-tag', target_tag: '   ' },
+                { source_tag: 'bad\u0001tag', target_tag: 'valid-tag' },
+                { source_tag: 'valid-tag', target_tag: 'bad\ntag' },
+                { source_tag: 'a'.repeat(101), target_tag: 'valid-tag' },
+                { source_tag: 'valid-tag', target_tag: 'a'.repeat(101) },
+                { source_tag: 'valid-tag', target_tag: 'other-tag', workspace_id: '' },
+                { source_tag: 'valid-tag', target_tag: 'other-tag', workspace_id: '   ' },
+                { source_tag: 'valid-tag', target_tag: 'other-tag', unknown_key_xyz: 123 },
+            ]
+            for (const args of invalidCases) {
+                const res = (await callTool('merge_tags', args, db)) as {
+                    success: boolean
+                    code?: string
+                }
+                expect(res.success).toBe(false)
+                expect(res.code).toBe('VALIDATION_ERROR')
+            }
+
+            const wildcardRes = (await callTool(
+                'merge_tags',
+                { source_tag: 'nonexistent_wildcard_src', target_tag: 'x', workspace_id: '*' },
+                db
+            )) as { success: boolean; code?: string }
+            expect(wildcardRes.success).toBe(false)
+            expect(wildcardRes.code).toBe('RESOURCE_NOT_FOUND')
         })
     })
 
@@ -536,6 +575,139 @@ describe('Tool Handler Coverage', () => {
 
             expect(result.error).toBeDefined()
         })
+
+        it('rejects blank, whitespace, and control-character tags while trimming valid tags', async () => {
+            for (const badTag of ['', '   ', 'bad\u0001tag', 'bad\ntag'] as const) {
+                const res = (await callTool(
+                    'create_entry',
+                    {
+                        workspace_id: 'default',
+                        project_number: 1,
+                        content: 'Tag boundary check',
+                        tags: [badTag],
+                    },
+                    db
+                )) as { success: boolean; code?: string }
+                expect(res.success).toBe(false)
+                expect(res.code).toBe('VALIDATION_ERROR')
+            }
+
+            const ok = (await callTool(
+                'create_entry',
+                {
+                    workspace_id: 'default',
+                    project_number: 1,
+                    content: 'Trimmed tag check',
+                    tags: ['  trimmed-tag  '],
+                },
+                db
+            )) as { success: boolean; entry?: { tags: string[] } }
+            expect(ok.success).toBe(true)
+            expect(ok.entry?.tags).toContain('trimmed-tag')
+        })
+
+        it('preserves and rejects explicit blank or non-string workspace_id even with registered project_number or MCP_WORKSPACE_ID', async () => {
+            const savedWs = process.env['MCP_WORKSPACE_ID']
+            process.env['MCP_WORKSPACE_ID'] = 'memory-journal-mcp'
+            try {
+                const registryConfig = {
+                    runtime: {
+                        maintenanceManager: {
+                            withActiveJob: (fn: () => unknown) => fn(),
+                            acquireMaintenanceLock: async () => {},
+                            releaseMaintenanceLock: () => {},
+                        },
+                    },
+                    io: { allowedRoots: [process.cwd()] },
+                    projectRegistry: {
+                        'memory-journal-mcp': { path: process.cwd(), project_number: 5 },
+                    },
+                }
+
+                for (const badArgs of [
+                    { workspace_id: '', project_number: 5, content: 'Blank ws with proj' },
+                    { workspace_id: '   ', project_number: 5, content: 'Whitespace ws with proj' },
+                    { workspace_id: 123, project_number: 5, content: 'Numeric ws with proj' },
+                    { workspace_id: '   ', content: 'Whitespace ws with env' },
+                ]) {
+                    const res = (await callTool(
+                        'create_entry',
+                        badArgs,
+                        db,
+                        undefined,
+                        undefined,
+                        registryConfig
+                    )) as { success: boolean; code?: string }
+                    expect(res.success).toBe(false)
+                    expect(res.code).toBe('VALIDATION_ERROR')
+                }
+            } finally {
+                if (savedWs !== undefined) process.env['MCP_WORKSPACE_ID'] = savedWs
+                else delete process.env['MCP_WORKSPACE_ID']
+            }
+        })
+
+        it('rejects invalid enum values under agentHealing: false and rejects strict unknown keys', async () => {
+            const strictConfig = {
+                agentHealing: false,
+                runtime: {
+                    maintenanceManager: {
+                        withActiveJob: (fn: () => unknown) => fn(),
+                        acquireMaintenanceLock: async () => {},
+                        releaseMaintenanceLock: () => {},
+                    },
+                },
+                io: { allowedRoots: [process.cwd()] },
+            }
+
+            const badType = (await callTool(
+                'create_entry',
+                {
+                    workspace_id: 'default',
+                    project_number: 1,
+                    content: 'Strict enum test',
+                    entry_type: 'invalid',
+                },
+                db,
+                undefined,
+                undefined,
+                strictConfig
+            )) as { success: boolean; code?: string; error?: string }
+            expect(badType.success).toBe(false)
+            expect(badType.code).toBe('VALIDATION_ERROR')
+            expect(badType.error).toContain('personal_reflection')
+
+            const badSig = (await callTool(
+                'create_entry',
+                {
+                    workspace_id: 'default',
+                    project_number: 1,
+                    content: 'Strict sig test',
+                    significance_type: 'invalid',
+                },
+                db,
+                undefined,
+                undefined,
+                strictConfig
+            )) as { success: boolean; code?: string; error?: string }
+            expect(badSig.success).toBe(false)
+            expect(badSig.code).toBe('VALIDATION_ERROR')
+            expect(badSig.error).toContain('milestone')
+
+            const extraKey = (await callTool(
+                'create_entry',
+                {
+                    workspace_id: 'default',
+                    project_number: 1,
+                    content: 'Strict unknown key test',
+                    random_field: 'ignore_me',
+                },
+                db
+            )) as { success: boolean; code?: string; error?: string }
+            expect(extraKey.success).toBe(false)
+            expect(extraKey.code).toBe('VALIDATION_ERROR')
+            expect(extraKey.error).toContain('random_field')
+        })
     })
 
     // ========================================================================
@@ -554,6 +726,142 @@ describe('Tool Handler Coverage', () => {
 
             expect(result.entry.id).toBe(entry.id)
             expect(result.relationships).toBeUndefined()
+        })
+    })
+
+    // ========================================================================
+    // core.ts — blank workspace_id, bounds, soft-delete history, list_tags
+    // ========================================================================
+
+    describe('core-part1 strict validation & lifecycle coverage', () => {
+        it('rejects blank and whitespace workspace_id on get_entry_by_id, get_recent_entries, get_entry_history, and list_tags', async () => {
+            const entry = db.createEntry({
+                content: 'Blank workspace read guard entry',
+                workspaceId: 'default',
+                projectNumber: 1,
+            })
+
+            const cases: Array<[string, Record<string, unknown>]> = [
+                ['get_entry_by_id', { entry_id: entry.id, workspace_id: '' }],
+                ['get_entry_by_id', { entry_id: entry.id, workspace_id: '   ', project_number: 1 }],
+                ['get_recent_entries', { workspace_id: '' }],
+                ['get_recent_entries', { workspace_id: '   ', project_number: 1 }],
+                ['get_entry_history', { entry_id: entry.id, workspace_id: '' }],
+                ['get_entry_history', { entry_id: entry.id, workspace_id: '   ', project_number: 1 }],
+                ['list_tags', { workspace_id: '' }],
+                ['list_tags', { workspace_id: '   ', project_number: 1 }],
+            ]
+
+            for (const [toolName, args] of cases) {
+                const res = (await callTool(toolName, args, db)) as {
+                    success: boolean
+                    code?: string
+                    error?: string
+                }
+                expect(res.success, `${toolName} ${JSON.stringify(args)}`).toBe(false)
+                expect(res.code, `${toolName} code`).toBe('VALIDATION_ERROR')
+            }
+        })
+
+        it('handles get_recent_entries undefined params, bounds, invalid sort_by/cursor, and strict keys', async () => {
+            const ok = (await callTool('get_recent_entries', undefined, db)) as {
+                success: boolean
+                entries: unknown[]
+            }
+            expect(ok.success).toBe(true)
+            expect(Array.isArray(ok.entries)).toBe(true)
+
+            const invalidCases: Array<[Record<string, unknown>, string]> = [
+                [{ limit: 0 }, 'VALIDATION_ERROR'],
+                [{ limit: 501 }, 'VALIDATION_ERROR'],
+                [{ limit: 'abc' }, 'VALIDATION_ERROR'],
+                [{ sort_by: 'invalid' }, 'VALIDATION_ERROR'],
+                [{ cursor: 'bad-cursor' }, 'VALIDATION_ERROR'],
+                [{ unknown_key_xyz: 123 }, 'VALIDATION_ERROR'],
+            ]
+            for (const [args, expectedCode] of invalidCases) {
+                const res = (await callTool('get_recent_entries', args, db)) as {
+                    success: boolean
+                    code?: string
+                }
+                expect(res.success).toBe(false)
+                expect(res.code).toBe(expectedCode)
+            }
+        })
+
+        it('tracks entry revisions before/after update and returns RESOURCE_NOT_FOUND after soft delete', async () => {
+            const created = (await callTool(
+                'create_entry',
+                {
+                    workspace_id: 'ws-core-part1',
+                    project_number: 99,
+                    content: 'Revision v1',
+                    tags: ['core-part1-tag'],
+                },
+                db
+            )) as { success: boolean; id: number }
+            expect(created.success).toBe(true)
+
+            const beforeHist = (await callTool(
+                'get_entry_history',
+                { entry_id: created.id, workspace_id: 'ws-core-part1', project_number: 99 },
+                db
+            )) as { success: boolean; history: unknown[] }
+            expect(beforeHist.success).toBe(true)
+            expect(beforeHist.history).toHaveLength(0)
+
+            const updated = (await callTool(
+                'update_entry',
+                {
+                    entry_id: created.id,
+                    workspace_id: 'ws-core-part1',
+                    content: 'Revision v2',
+                },
+                db
+            )) as { success: boolean }
+            expect(updated.success).toBe(true)
+
+            const afterHist = (await callTool(
+                'get_entry_history',
+                { entry_id: created.id, workspace_id: 'ws-core-part1', project_number: 99 },
+                db
+            )) as { success: boolean; history: Array<{ revisionId: number; content: string }> }
+            expect(afterHist.success).toBe(true)
+            expect(afterHist.history).toHaveLength(1)
+            expect(afterHist.history[0]?.revisionId).toBe(1)
+            expect(afterHist.history[0]?.content).toBe('Revision v1')
+
+            const softDel = (await callTool(
+                'delete_entry',
+                { entry_id: created.id, workspace_id: 'ws-core-part1', permanent: false },
+                db
+            )) as { success: boolean }
+            expect(softDel.success).toBe(true)
+
+            const getSoft = (await callTool(
+                'get_entry_by_id',
+                { entry_id: created.id, workspace_id: 'ws-core-part1', project_number: 99 },
+                db
+            )) as { success: boolean; code?: string }
+            expect(getSoft.success).toBe(false)
+            expect(getSoft.code).toBe('RESOURCE_NOT_FOUND')
+
+            const histSoft = (await callTool(
+                'get_entry_history',
+                { entry_id: created.id, workspace_id: 'ws-core-part1', project_number: 99 },
+                db
+            )) as { success: boolean; code?: string }
+            expect(histSoft.success).toBe(false)
+            expect(histSoft.code).toBe('RESOURCE_NOT_FOUND')
+
+            const listUnknownWs = (await callTool(
+                'list_tags',
+                { workspace_id: 'abc', project_number: 99 },
+                db
+            )) as { success: boolean; count: number; tags: unknown[] }
+            expect(listUnknownWs.success).toBe(true)
+            expect(listUnknownWs.count).toBe(0)
+            expect(listUnknownWs.tags).toEqual([])
         })
     })
 })

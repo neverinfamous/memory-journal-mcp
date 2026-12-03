@@ -7,6 +7,26 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { callTool as _callTool } from '../../src/handlers/tools/index.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
+import {
+    TeamBatchDeleteEntriesSchemaMcp,
+    TeamBatchUpdateEntriesSchemaMcp,
+} from '../../src/handlers/tools/team/schemas.js'
+import { isRecord } from '../../src/utils/type-guards.js'
+
+function assertAllMcpFieldsDescribed(schema: { out: unknown }): void {
+    const out = schema.out
+    if (!isRecord(out) || !isRecord(out['shape'])) {
+        throw new Error('Expected ZodPipe wrapping ZodObject with shape')
+    }
+    for (const [key, field] of Object.entries(out['shape'])) {
+        const description =
+            isRecord(field) && typeof field['description'] === 'string'
+                ? field['description']
+                : undefined
+        expect(description, `Missing .describe() on field '${key}'`).toBeDefined()
+        expect((description ?? '').trim().length, `Blank .describe() on '${key}'`).toBeGreaterThan(0)
+    }
+}
 
 const callTool = (
     name: any,
@@ -383,6 +403,98 @@ describe('Team Admin Batch Tool Handlers', () => {
                 teamDb.removeTeamMember('test-user')
                 teamDb.removeTeamMember('admin-bootstrap')
             }
+        })
+
+        it('rejects blank/wildcard workspace_id, empty/oversized/invalid entry_ids, missing project_number, unknown keys, and reports AGGREGATE_ERROR for missing IDs', async () => {
+            const invalidCases: Record<string, unknown>[] = [
+                { entry_ids: [1], workspace_id: '', project_number: 999 },
+                { entry_ids: [1], workspace_id: '   ', project_number: 999 },
+                { entry_ids: [1], workspace_id: '*', project_number: 999 },
+                { entry_ids: [], workspace_id: 'test-ws', project_number: 999 },
+                { entry_ids: [0], workspace_id: 'test-ws', project_number: 999 },
+                { entry_ids: Array.from({ length: 51 }, (_, i) => i + 1), workspace_id: 'test-ws', project_number: 999 },
+                { entry_ids: [1], workspace_id: 'test-ws', project_number: 0 },
+                { entry_ids: [1], workspace_id: 'test-ws' },
+                { entry_ids: [1], workspace_id: 'test-ws', project_number: 999, unknown_key_xyz: 123 },
+            ]
+            for (const args of invalidCases) {
+                const resRaw = await callTool(
+                    'team_batch_delete_entries',
+                    args,
+                    personalDb,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    teamDb,
+                    teamVector
+                )
+                const res = isRecord(resRaw) ? resRaw : {}
+                expect(res['success'], `Expected failure for ${JSON.stringify(args)}`).toBe(false)
+                expect(res['code'], `Expected VALIDATION_ERROR for ${JSON.stringify(args)}`).toBe('VALIDATION_ERROR')
+            }
+
+            const missingRaw = await callTool(
+                'team_batch_delete_entries',
+                { entry_ids: [999999], workspace_id: 'test-ws', project_number: 999, permanent: true },
+                personalDb,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                teamDb,
+                teamVector
+            )
+            const missing = isRecord(missingRaw) ? missingRaw : {}
+            expect(missing['success']).toBe(false)
+            expect(missing['code']).toBe('AGGREGATE_ERROR')
+        })
+    })
+
+    describe('team_batch_create_entries strict boundaries', () => {
+        it('rejects empty/oversized batches, blank content/tags, blank/wildcard workspace_id, missing project_number, and unknown keys', async () => {
+            const overLimit = Array.from({ length: 51 }, (_, i) => ({
+                workspace_id: 'test-ws',
+                project_number: 999,
+                content: `Item ${String(i)}`,
+            }))
+            const invalidCases: Record<string, unknown>[] = [
+                {},
+                { workspace_id: 'test-ws', project_number: 999, entries: [] },
+                { workspace_id: 'test-ws', project_number: 999, entries: overLimit },
+                { workspace_id: 'test-ws', project_number: 999, entries: [{ content: '   ' }] },
+                { workspace_id: 'test-ws', project_number: 999, entries: [{ content: 'x', tags: ['   '] }] },
+                { workspace_id: 'test-ws', project_number: 999, entries: [{ content: 'x', tags: ['bad\u0001tag'] }] },
+                { workspace_id: '', project_number: 999, entries: [{ content: 'x' }] },
+                { workspace_id: '   ', project_number: 999, entries: [{ content: 'x' }] },
+                { workspace_id: '*', project_number: 999, entries: [{ content: 'x' }] },
+                { workspace_id: 'test-ws', project_number: 999, entries: [{ workspace_id: '   ', content: 'x' }] },
+                { workspace_id: 'test-ws', project_number: 999, entries: [{ workspace_id: '*', content: 'x' }] },
+                { workspace_id: 'test-ws', entries: [{ content: 'missing project' }] },
+                { workspace_id: 'test-ws', project_number: 999, entries: [{ content: 'x' }], unknown_key_xyz: 123 },
+            ]
+
+            for (const args of invalidCases) {
+                const raw = await callTool(
+                    'team_batch_create_entries',
+                    args,
+                    personalDb,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    teamDb,
+                    teamVector
+                )
+                const res = isRecord(raw) ? raw : {}
+                expect(res['success'], `Expected failure for ${JSON.stringify(args)}`).toBe(false)
+                expect(res['code'], `Expected VALIDATION_ERROR for ${JSON.stringify(args)}`).toBe('VALIDATION_ERROR')
+            }
+        })
+
+        it('describes all TeamBatchUpdateEntriesSchemaMcp and TeamBatchDeleteEntriesSchemaMcp fields', () => {
+            assertAllMcpFieldsDescribed(TeamBatchUpdateEntriesSchemaMcp)
+            assertAllMcpFieldsDescribed(TeamBatchDeleteEntriesSchemaMcp)
         })
     })
 })

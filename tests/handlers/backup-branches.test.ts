@@ -85,6 +85,25 @@ describe('backup tools — branch coverage', () => {
             expect(db.exportToFile).toHaveBeenCalledWith('my-backup')
         })
 
+        it('should default undefined params to empty object', async () => {
+            const db = createMockDb()
+            const handler = getHandler(db, 'backup_journal')
+
+            const result = (await handler(undefined)) as Record<string, unknown>
+            expect(result['success']).toBe(true)
+            expect(db.exportToFile).toHaveBeenCalledWith(undefined)
+        })
+
+        it('should reject control characters in custom backup name', async () => {
+            const db = createMockDb()
+            const handler = getHandler(db, 'backup_journal')
+
+            const result = (await handler({ name: 'bad\nname' })) as Record<string, unknown>
+            expect(result['success']).toBe(false)
+            expect(result['error']).toContain('Invalid or unsafe backup filename')
+            expect(db.exportToFile).not.toHaveBeenCalled()
+        })
+
         it('should handle export error', async () => {
             const db = createMockDb({
                 exportToFile: vi.fn().mockRejectedValue(new Error('disk full')),
@@ -117,6 +136,20 @@ describe('backup tools — branch coverage', () => {
             const result = handler({}) as Record<string, unknown>
             expect(result['total']).toBe(1)
             expect(result['hint']).toBeUndefined()
+        })
+
+        it('should default undefined params to keep_count 5 and reject keep_count 0', () => {
+            const db = createMockDb({
+                deleteOldBackups: vi.fn().mockReturnValue({ deleted: [], kept: 2 }),
+            })
+            const handler = getHandler(db, 'cleanup_backups')
+
+            const okResult = handler(undefined) as Record<string, unknown>
+            expect(okResult['success']).toBe(true)
+            expect(db.deleteOldBackups).toHaveBeenCalledWith(5)
+
+            const zeroResult = handler({ keep_count: 0 }) as Record<string, unknown>
+            expect(zeroResult['success']).toBe(false)
         })
 
         it('should handle error', () => {
@@ -227,6 +260,67 @@ describe('backup tools — branch coverage', () => {
             >
             expect(result['success']).toBe(false)
         })
+
+        it('should skip pre-restore export when validateRestoreTarget fails', async () => {
+            const db = createMockDb({
+                validateRestoreTarget: vi
+                    .fn()
+                    .mockRejectedValue(new Error('Backup not found: missing.db')),
+            })
+            const handler = getHandler(db, 'restore_backup')
+
+            const result = (await handler({ filename: 'missing.db', confirm: true })) as Record<
+                string,
+                unknown
+            >
+            expect(result['success']).toBe(false)
+            expect(db.exportToFile).not.toHaveBeenCalled()
+            expect(db.restoreFromFile).not.toHaveBeenCalled()
+        })
+
+        it('should reject control characters in restore filename before export/restore', async () => {
+            const db = createMockDb()
+            const handler = getHandler(db, 'restore_backup')
+
+            const result = (await handler({ filename: 'bad\nname.db', confirm: true })) as Record<
+                string,
+                unknown
+            >
+            expect(result['success']).toBe(false)
+            expect(db.exportToFile).not.toHaveBeenCalled()
+            expect(db.restoreFromFile).not.toHaveBeenCalled()
+        })
+
+        it('should reject traversal, encoded traversal, colons, control chars, and whitespace before confirm check', async () => {
+            const db = createMockDb()
+            const handler = getHandler(db, 'restore_backup')
+
+            for (const badName of [
+                '../escape.db',
+                '..\\escape.db',
+                '/etc/passwd',
+                '%2e%2e%2fescape.db',
+                'C:escape.db',
+                'bad\nname.db',
+            ]) {
+                const res = (await handler({ filename: badName })) as Record<string, unknown>
+                expect(res['success']).toBe(false)
+                expect(res['error']).toBe('Invalid backup filename')
+            }
+
+            const wsRes = (await handler({ filename: '   ' })) as Record<string, unknown>
+            expect(wsRes['success']).toBe(false)
+            expect(String(wsRes['error'])).toContain('filename cannot be empty')
+
+            const confirmRes = (await handler({
+                filename: 'nonexistent.db',
+                confirm: false,
+            })) as Record<string, unknown>
+            expect(confirmRes['success']).toBe(false)
+            expect(String(confirmRes['error'])).toContain('confirm: true')
+            expect(db.exportToFile).not.toHaveBeenCalled()
+            expect(db.restoreFromFile).not.toHaveBeenCalled()
+        })
     })
 
     // ========================================================================
@@ -253,6 +347,20 @@ describe('backup tools — branch coverage', () => {
             const result = handler({ keep_count: 5 }) as Record<string, unknown>
             expect(result['deletedCount']).toBe(0)
             expect(result['message']).toContain('No backups to delete')
+        })
+
+        it('should default undefined params to keep_count 5 and reject keep_count 0', () => {
+            const db = createMockDb({
+                deleteOldBackups: vi.fn().mockReturnValue({ deleted: [], kept: 2 }),
+            })
+            const handler = getHandler(db, 'cleanup_backups')
+
+            const okResult = handler(undefined) as Record<string, unknown>
+            expect(okResult['success']).toBe(true)
+            expect(db.deleteOldBackups).toHaveBeenCalledWith(5)
+
+            const zeroResult = handler({ keep_count: 0 }) as Record<string, unknown>
+            expect(zeroResult['success']).toBe(false)
         })
 
         it('should handle error', () => {

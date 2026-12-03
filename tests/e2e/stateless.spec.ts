@@ -17,8 +17,8 @@ test.describe('Stateless HTTP Mode', () => {
         await startServer(STATELESS_PORT, ['--stateless'], 'stateless')
     })
 
-    test.afterAll(() => {
-        stopServer(STATELESS_PORT)
+    test.afterAll(async () => {
+        await stopServer(STATELESS_PORT)
     })
 
     test('POST /mcp should accept requests without session ID (stateless)', async () => {

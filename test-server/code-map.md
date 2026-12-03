@@ -4,18 +4,18 @@
 
 > **Agent-optimized navigation reference.** Read this before searching the codebase. Covers directory layout, handler→tool mapping, resources, prompts, error hierarchy, and key constants.
 >
-> Last updated: June 18, 2026
+> Last updated: December 2, 2026
 
 ---
 
 ## Environment & Execution Boundaries
 
-This project relies on modern JavaScript runtimes (`node`, `tsx`, `bun`) and cross-platform testing frameworks (`vitest`, `playwright`). As such, the overwhelming majority of development is optimized for **Windows Native Orchestration** using PowerShell (bolstered by `lib-agent-exec` interceptors).
+This project relies on modern JavaScript runtimes (`node`, `tsx`, `bun`) and cross-platform testing frameworks (`vitest`, `playwright`). As such, the overwhelming majority of development is optimized for **Windows Native Orchestration** using PowerShell.
 
 However, agents and developers must bridge into **WSL** (Linux) under the following explicit conditions:
-1. **Compilation Traps:** The SQLite dependencies (`better-sqlite3-multiple-ciphers`, `sqlite-vec`) use native C bindings. If `node-gyp` fails to build on Windows due to missing Visual Studio build tools, run the compilation via `wsl bash -c`.
+1. **Compilation Traps:** The SQLite dependencies (`better-sqlite3-multiple-ciphers`, `sqlite-vec`) use native C bindings. If `node-gyp` fails to build on Windows due to missing Visual Studio build tools, run the build/tests via `pnpm run test:wsl` / `pnpm run test:e2e:wsl`.
 2. **CRLF Isolation:** The server interfaces heavily with Git (`simple-git`) and provides CLI output. If tests fail mysteriously on Windows (especially string-matching or diffs), execute tests in WSL to isolate and identify Windows `\r\n` line-ending bugs.
-3. **Forensic Log Parsing:** If Playwright E2E tests generate massive trace logs that require complex Unix parsing (e.g., chained `grep` and `awk`), use `wsl bash -c` rather than fighting PowerShell object pipelines.
+3. **Forensic Log Parsing:** If Playwright E2E tests generate massive trace logs that require complex Unix parsing (e.g., chained `grep` and `awk`), use a WSL shell rather than fighting PowerShell object pipelines.
 
 ---
 
@@ -23,64 +23,106 @@ However, agents and developers must bridge into **WSL** (Linux) under the follow
 
 ```
 src/
-├── cli/                            # CLI entry point
-│   ├── index.ts                    # Main CLI execution and command logic
-│   ├── program-options.ts          # Commander.js CLI option definitions
-│   └── server-options-builder.ts   # Maps CLI options/env vars to ServerConfig
-├── index.ts                        # Barrel re-export for library consumers
-├── version.ts                      # Version SSoT — reads package.json, exports VERSION
+├── cli/                                  # CLI entry point
+│   ├── index.ts                          # Main CLI execution and command logic
+│   ├── program.ts                        # Commander.js program factory, option grouping, and Zod validation wrapper
+│   ├── option-groups.ts                  # Grouped Commander.js CLI option definitions
+│   ├── schemas.ts                        # Zod validation schemas for CLI command options
+│   ├── dump-config.ts                    # Diagnostic resolved config dumper (--dump-config)
+│   ├── register-admin-commands.ts        # Project & admin subcommand registration
+│   ├── register-entry-commands.ts        # Entry subcommand registration
+│   ├── server-options-builder.ts         # Maps CLI options/env vars to ServerConfig
+│   ├── server-options-groups.ts          # Grouped briefing/auth/team server option resolvers
+│   ├── server-options-scope.ts           # Workspace/project startup scope resolution helpers
+│   ├── server-options-parsers.ts         # Structured option parsers (project registry, team DBs, IO roots)
+│   └── commands/                         # CLI subcommand handlers (serve, entry, entry-payload*, exec, search, admin, admin-repo-map, io, analytics, visualize, project, db-helper)
+├── index.ts                              # Barrel re-export for library consumers
+├── version.ts                            # Version SSoT — reads package.json, exports VERSION
 │
 ├── server/
-│   ├── mcp-server/                 # McpServer setup (refactored from single file)
-│   │   ├── index.ts                # Barrel
-│   │   ├── core.ts                 # Server factory, config wiring, ToolHandlerConfig builder
-│   │   ├── initialization.ts       # Dependency initialization (db, vectorManager, github, runtime)
-│   │   ├── tool-registration.ts    # Tool/resource/prompt registration, instructions composition, callTool dispatch
-│   │   └── types.ts                # ServerOptions interface
-│   ├── subscription-manager.ts     # Real-time resource subscriptions and state management
-│   ├── auto-prune.ts               # Importance-based data lifecycle on startup (archive → soft-delete → hard-delete)
-│   ├── registration.ts             # Tool/resource/prompt registration logic
-│   ├── scheduler.ts                # HTTP-only automated scheduling (backup, vacuum, rebuild-index, digest, report)
-│   └── digest-reporter.ts          # Scheduled report formatting and webhook delivery
-│
-├── types/                          # Core TypeScript types (barrel: types/index.ts)
-│   ├── entities.ts                 # EntryType, SignificanceType, RelationshipType, JournalEntry, Tag, Relationship, Embedding
-│   ├── error-types.ts              # ErrorCategory enum + ErrorResponse/ErrorContext interfaces
-│   ├── errors.ts                   # MemoryJournalMcpError (base) + 5 concrete error subclasses
-│   ├── filtering.ts                # ToolGroup, MetaGroup, ToolFilterRule, ToolFilterConfig
-│   ├── github.ts                   # GitHubProject, GitHubIssue, GitHubPullRequest, GitHubMilestone, KanbanBoard, RepoStats, etc.
-│   └── index.ts                    # Barrel — re-exports all sub-modules + ToolDefinition, ResourceDefinition, PromptDefinition, ServerConfig
+│   ├── mcp-server/                       # McpServer setup (modularized)
+│   │   ├── index.ts                      # Barrel
+│   │   ├── core.ts                       # Server factory, config wiring, ToolHandlerConfig builder
+│   │   ├── core-helpers.ts               # Core server setup helpers
+│   │   ├── initialization.ts             # Dependency initialization (db, vectorManager, github, runtime)
+│   │   ├── initialization-helpers.ts     # Initialization helper routines
+│   │   ├── tool-registration.ts          # Registration coordinator
+│   │   ├── tool-registration/            # Tool/resource/prompt registration & interceptors
+│   │   │   ├── index.ts                  # Registration barrel
+│   │   │   ├── register-tools.ts         # Main tool registration logic
+│   │   │   ├── register-tools-helpers.ts # Registration helper utilities
+│   │   │   ├── call-interceptor.ts       # tools/call dispatch wrapper & error/telemetry hooks
+│   │   │   ├── call-interceptor-helpers.ts # Interceptor normalization & scope helpers
+│   │   │   ├── list-interceptor.ts       # tools/list filter & icon attachment wrapper
+│   │   │   └── fallback-interceptors.ts  # Dummy-healing fallback interceptors
+│   │   └── types.ts                      # ServerOptions interface
+│   ├── definition-parsers.ts             # Tool/resource/prompt definition normalization helpers
+│   ├── resource-query-registration.ts    # Query-parameterized resource registration helpers
+│   ├── subscription-manager.ts           # Real-time resource subscriptions and state management
+│   ├── auto-prune.ts                     # Importance-based data lifecycle on startup (archive → soft-delete → hard-delete)
+│   ├── registration.ts                   # Tool/resource/prompt registration logic
+├── types/                                # Core TypeScript types (barrel: types/index.ts)
+│   ├── entities.ts                       # EntryType, SignificanceType, RelationshipType, JournalEntry, Tag, Relationship, Embedding
+│   ├── auto-context.ts                   # AutoContext & structured session/git metadata types
+│   ├── error-types.ts                    # ErrorCategory union type + ErrorResponse/ErrorContext interfaces
+│   ├── errors.ts                         # MemoryJournalMcpError (base) + 9 concrete error subclasses
+│   ├── filtering.ts                      # ToolGroup, MetaGroup, ToolFilterRule, ToolFilterConfig
+│   ├── github.ts                         # GitHubProject, GitHubIssue, GitHubPullRequest, GitHubMilestone, KanbanBoard, RepoStats, etc.
+│   ├── server-and-health.ts              # Server health & diagnostics types
+│   └── index.ts                          # Barrel — re-exports all sub-modules + ToolDefinition, ResourceDefinition, PromptDefinition, ServerConfig
 │
 ├── constants/
-│   ├── icons.ts                    # MCP icon definitions per tool group (CDN SVG URLs)
-│   └── server-instructions.ts      # HELP_CONTENT map + generateInstructions() + composable segments
+│   ├── icons.ts                          # MCP icon definitions per tool group (CDN SVG URLs)
+│   ├── server-instructions.ts            # HELP_CONTENT map + generateStandardInstructions() / generateCodeModeInstructions() + composable segments
+│   └── instructions/                     # Filter-aware composable instruction segments
+│       ├── base.ts, core.ts, search.ts, codemode.ts, admin.ts, analytics.ts
+│       ├── backup.ts, git.ts, github.ts, io.ts, relationships.ts, team.ts, templates.ts, gotchas.ts
+│       └── markdown/                     # Markdown instruction templates (*.md)
 │
 ├── filtering/
-│   └── tool-filter.ts              # ToolFilter class — parse/apply --tool-filter expressions, group/shortcut/tool resolution
+│   ├── tool-filter.ts              # Tool filter parser/evaluator functions — parse/apply --tool-filter expressions, group/shortcut/tool resolution
+│   ├── readonly-filter-cache.ts    # Cached readonly tool-filter evaluation
+│   └── tool-constants.ts           # Tool group & shortcut metadata constants
 │
 ├── utils/
-│   ├── config-manager.ts           # Runtime configuration manager (hot-reload, event emitter)
-│   ├── config-resolver.ts          # CLI/env/config-file resolution with type coercion
-│   ├── error-helpers.ts            # formatHandlerError() — structured {success:false} builder
-│   ├── github-helpers.ts           # GitHub token scrubbing and helper utilities
-│   ├── logger.ts                   # Logger class (structured JSON, severity filtering)
-│   ├── maintenance-lock.ts         # ServerRuntime — maintenance mode lock + instance globals
-│   ├── mcp-logger.ts               # MCP-specific logger with module prefixing
-│   ├── progress-utils.ts           # MCP progress notification helpers (ProgressContext)
-│   ├── query-helpers.ts            # coerceLimit(), buildLimitClause(), DEFAULT_QUERY_LIMIT
-│   ├── request-context.ts          # AsyncLocalStorage request context
-│   ├── resource-annotations.ts     # Centralized resource annotation presets (HIGH/MEDIUM/LOW_PRIORITY)
-│   ├── security-utils.ts           # Input validation, SQL injection prevention, path traversal guards
-│   ├── vector-index-helpers.ts     # Vector index utility helpers
+│   ├── config-manager.ts                 # Runtime configuration manager (hot-reload, event emitter)
+│   ├── config-manager-baselines.ts       # CLI/env/file provenance baseline tracking
+│   ├── config-manager-helpers.ts         # Briefing key map, bounds, and reload diff helpers
+│   ├── config-manager-persist.ts         # Atomic config.json persistence & provenance sync
+│   ├── config-manager-reload.ts          # Transactional config-file scope & registry hot-reload helpers
+│   ├── config-resolver.ts                # CLI/env/config-file resolution with type coercion
+│   ├── error-helpers.ts                  # formatHandlerError() — structured {success:false} builder
+│   ├── github-helpers.ts                 # GitHub token scrubbing and helper utilities
+│   ├── issue-logger.ts                   # Self-healing issue JSONL logger
+│   ├── logger.ts                         # Logger class (structured JSON, severity filtering)
+│   ├── maintenance-lock.ts               # ServerRuntime — maintenance mode lock + instance globals
+│   ├── mcp-logger.ts                     # MCP-specific logger with module prefixing
+│   ├── network-safety.ts                 # SSRF / URL safety checks
+│   ├── progress-utils.ts                 # MCP progress notification helpers (ProgressContext)
+│   ├── query-helpers.ts                  # coerceLimit(), buildLimitClause(), DEFAULT_QUERY_LIMIT
+│   ├── registry-config-file.ts           # Registry config file load/persist helpers
+│   ├── request-context.ts                # AsyncLocalStorage request context
+│   ├── resource-annotations.ts           # Centralized resource annotation presets (HIGH/MEDIUM/LOW_PRIORITY)
+│   ├── security-utils.ts                 # Input validation, SQL injection prevention, path traversal guards
+│   ├── team-mirror.ts                    # Personal/team entry mirror indexing & deduplication
+│   ├── vector-index-helpers.ts           # Vector index utility helpers
+│   ├── workspace-registry-match.ts       # PROJECT_REGISTRY matching & public keyword aliases
+│   ├── workspace-registry-paths.ts       # Cross-platform registry path containment & normalization
+│   ├── workspace-resolver.ts             # Canonical workspace/project resolution entry point
+│   ├── workspace-resolver-registry.ts    # PROJECT_REGISTRY matching helpers
+│   ├── workspace-resolver-session.ts     # Sticky session workspace helpers
+│   ├── write-scope.ts                    # Shared write workspace/project scope enforcement
 │   └── errors/
-│       └── error-response-fields.ts # ErrorFieldsMixin SSoT — 6 optional error fields for output schemas
+│       ├── error-response-fields.ts      # ErrorFieldsMixin SSoT — 6 optional error fields for output schemas
+│       └── suggestions.ts                # Context-aware recovery suggestions per error class
 │
 ├── auth/                           # OAuth 2.1 implementation
 │   ├── auth-context.ts             # Auth context utilities
 │   ├── middleware.ts               # Express-style OAuth middleware
-│   ├── token-validator.ts          # JWT/JWKS token validation
-│   ├── scopes.ts                   # Scope parsing and enforcement
-│   ├── scope-map.ts                # Tool→scope mapping (read/write/admin)
+│   ├── token-validator.ts                # JWT/JWKS token validation
+│   ├── validation.ts                     # Shared auth input/token helpers
+│   ├── scopes.ts                         # Scope parsing and enforcement
+│   ├── scope-map.ts                # Tool→scope mapping (read/write/team/audit/admin/full)
 │   ├── oauth-resource-server.ts    # RFC 9728 /.well-known/oauth-protected-resource
 │   ├── authorization-server-discovery.ts  # RFC 8414 auth server metadata discovery
 │   ├── transport-agnostic.ts       # Non-Express auth re-exports for transport portability
@@ -95,82 +137,147 @@ src/
 │       ├── types.ts                # HTTP transport types
 │       ├── index.ts                # Barrel
 │       └── server/
-│           ├── index.ts            # HTTP server factory (stateful/stateless selection)
-│           ├── stateful.ts         # Stateful HTTP transport (Integrates `addProjectV2ItemById`, `updateProjectV2ItemFieldValue`, and `deleteProjectV2Item`.)
-│           ├── stateless.ts        # Stateless HTTP transport (serverless mode)
-│           └── legacy-sse.ts       # Legacy SSE transport (MCP 2024-11-05 compat)
+│           ├── index.ts                  # HTTP server factory (stateful/stateless selection)
+│           ├── context-middleware.ts     # Request-context & principal AsyncLocalStorage middleware
+│           ├── http-oauth-setup.ts       # OAuth 2.1 metadata & middleware bootstrap for HTTP transport
+│           ├── http-transport.ts         # Unified Streamable HTTP / stateless server transport
+│           ├── protocol-handlers.ts      # MCP JSON-RPC stateful/stateless transport dispatch
+│           ├── protocol-route-handlers.ts # Express route registration, session ownership & capacity guards
+│           ├── session-creator.ts        # Stateful Streamable HTTP & Legacy SSE session factory
+│           └── legacy-sse.ts             # Legacy SSE transport (MCP 2024-11-05 compat)
 │
-├── codemode/                       # Code Mode sandbox (secure JS execution)
-│   ├── sandbox-factory.ts          # Sandbox creation factory (engine-level restrictions: codeGeneration disabled, frozen prototypes, Proxy nullified, API surface frozen)
-│   ├── auto-return.ts              # Last-expression auto-return transform (IIFE helper)
-│   ├── worker-sandbox.ts           # Worker thread sandbox (MessagePort RPC bridge, pre-warmed pool with lifecycle management)
-│   ├── worker-script.ts            # Worker thread entry point — initializes shimMj (empty-target proxy) and applies strict API surface freezing
-│   ├── worker-api-proxy.ts         # Worker API Proxy Builder (builds mj.* API, handles missing await interceptions)
-│   ├── worker-result-proxy.ts      # Result Wrapping Proxy (prevents silent failures, explicit IPC serialization traps)
-│   ├── api/                        # Unified mj.* API bridge factory
-│   │   ├── index.ts                # Barrel — exports parseProjectRegistry
-│   │   ├── journal-api.ts          # Unified API builder (creates Sandbox bindings and schema descriptors)
-│   │   ├── group-factory.ts        # Group proxy factory (handles camelCase aliases, normalizes positional params)
-│   │   ├── param-normalizer.ts     # Parameter normalization (snake_case ↔ camelCase, positional → named, type coercion)
-│   │   └── types.ts                # API bridge TypeScript types
-│   ├── api-constants.ts            # API bridge constants, method→group map, JSON-RPC codes
-│   ├── security.ts                 # Code validation (Comprehensive blocked patterns, 50KB code size limit, injection prevention)
-│   ├── type-generator.ts           # Zod schema-to-TypeScript declaration generator
-│   ├── types.ts                    # Sandbox TypeScript types
-│   └── index.ts                    # Barrel
+├── codemode/                             # Code Mode sandbox (secure JS execution)
+│   ├── sandbox-factory.ts                # Sandbox creation factory (frozen prototypes, codeGeneration disabled)
+│   ├── auto-return.ts                    # Last-expression auto-return transform (IIFE helper)
+│   ├── worker-sandbox.ts                 # Worker thread sandbox (MessagePort RPC bridge, pre-warmed pool)
+│   ├── worker-script.ts                  # Worker thread entry point — initializes worker shims & API freezing
+│   ├── worker-rpc-handler.ts             # Worker MessagePort RPC dispatch
+│   ├── worker-api-proxy.ts               # Worker API Proxy Builder (builds mj.* API, handles missing await interceptions)
+│   ├── worker-result-proxy.ts            # Result Wrapping Proxy (prevents silent failures, explicit IPC serialization traps)
+│   ├── param-normalizer.ts               # Shared positional/alias parameter normalization
+│   ├── proxy-helpers.ts                  # Sandbox proxy utilities
+│   ├── proxy-namespaces.ts               # Namespace proxy definitions
+│   ├── method-tokens.ts                  # Method name tokenization & canonical lookup
+│   ├── sql-positional-binder.ts          # Positional SQL placeholder binding & INSERT/UPDATE parsing
+│   ├── sql-literal-scope.ts              # SQL workspace/project scope injection
+│   ├── constants/                        # Code Mode parameter examples & method aliases
+│   │   ├── examples-and-params.ts        # Example payloads & required params
+│   │   └── method-aliases.ts             # Legacy/hallucinated method alias maps
+│   ├── normalizers/                      # Domain & generic tool argument normalizers
+│   │   ├── domain-tool-interceptions.ts  # Analytics/config/domain-specific arg interceptions
+│   │   ├── entry-and-search-interceptions.ts # Entry/search arg normalization
+│   │   ├── generic-field-aliases.ts      # Common field alias rewrites
+│   │   ├── generic-interceptions.ts      # Generic fallback arg normalization
+│   │   ├── github-and-backup-interceptions.ts # GitHub & backup arg normalization
+│   │   └── shared-utils.ts               # Normalizer helper utilities
+│   ├── worker/                           # Worker isolate internals
+│   │   ├── mj-shim-domains.ts            # Domain namespace shims inside isolate
+│   │   ├── mj-shim-proxy.ts              # Root mj.* proxy trap builder
+│   │   ├── namespace-shims.ts            # Bare-global namespace shims
+│   │   ├── node-shims.ts                 # Safe/blocked Node global shims
+│   │   ├── prototype-hardening.ts        # Built-in prototype freezing & constructor nullification
+│   │   ├── result-compactor.ts           # Payload size enforcement in worker
+│   │   ├── sandbox-globals.ts            # Global surface exposed to scripts
+│   │   └── sql-statement-shim.ts         # SQLite-like prepared statement shim
+│   ├── api/                              # Unified mj.* API bridge factory
+│   │   ├── index.ts                      # Barrel — exports parseProjectRegistry
+│   │   ├── journal-api.ts                # Unified API builder (creates Sandbox bindings and schema descriptors)
+│   │   ├── group-factory.ts              # Group proxy factory (camelCase aliases, positional params)
+│   │   ├── git-api.ts                    # Git & GitHub API bridge helpers
+│   │   ├── key-normalizer.ts             # snake_case ↔ camelCase key normalization
+│   │   ├── param-normalizer.ts           # API-level parameter normalization
+│   │   ├── project-registry-ops.ts       # Project registry lookup/resolution inside Code Mode
+│   │   ├── sandbox-bindings.ts           # Tool→sandbox binding generator
+│   │   └── types.ts                      # API bridge TypeScript types
+│   ├── api-constants.ts                  # API bridge constants, method→group map, JSON-RPC codes
+│   ├── security.ts                       # Code validation (blocked patterns, 50KB code size limit, injection prevention)
+│   ├── type-generator.ts                 # Zod schema-to-TypeScript declaration generator
+│   ├── types.ts                          # Sandbox TypeScript types
+│   └── index.ts                          # Barrel
 │
 ├── database/
-│   ├── adapter-factory.ts          # Database adapter factory (creates SqliteAdapter)
+│   ├── adapter-factory.ts                # Database adapter factory (creates SqliteAdapter)
+│   ├── workspace-scope.ts                # Workspace scoping & wildcard resolution helpers
 │   ├── core/
-│   │   ├── interfaces.ts           # IDatabaseAdapter interface (database contract)
-│   │   ├── schema.ts               # Database schema DDL (tables, indexes, FTS5)
-│   │   └── entry-columns.ts        # Column name constants for entry queries
-│   ├── migrations/                 # Versioned database migrations (001-011, migration-manager)
-│   │   ├── 001-init.ts ... 011-add-workspace-id.ts
-│   │   ├── migration.ts            # Migration interface contract
-│   │   ├── migration-list.ts       # Sequential migration chain array registry
-│   │   └── migration-manager.ts    # Transactional runner & self-healing legacy retrofitting
+│   │   ├── interfaces.ts                 # IDatabaseAdapter interface (database contract)
+│   │   └── DatabaseAdapterProxy.ts       # Adapter instrumentation/scoping proxy
+│   ├── migrations/                       # Versioned database migrations (001-028)
+│   │   ├── 001-init.ts ... 028-add-briefing-signal-indexes.ts
+│   │   ├── legacy-commit-normalization.ts # Legacy commit hash normalization helper
+│   │   ├── migration.ts                  # Migration interface contract
+│   │   ├── migration-list.ts             # Sequential migration chain array registry
+│   │   └── migration-manager.ts          # Transactional runner & self-healing legacy retrofitting
 │   └── sqlite-adapter/
-│       ├── index.ts                # SqliteAdapter class (implements IDatabaseAdapter)
-│       ├── native-connection.ts    # better-sqlite3 connection management
-│       ├── backup.ts               # Backup/restore operations
-│       ├── tags.ts                 # Tag CRUD and merge operations
-│       ├── relationships.ts        # Entry relationship operations
-│       ├── members.ts              # Team member CRUD and RBAC role resolution
+│       ├── index.ts                      # SqliteAdapter class barrel
+│       ├── database-adapter.ts           # SqliteAdapter concrete implementation
+│       ├── adapter-delegates.ts          # Domain operation delegate wiring
+│       ├── native-connection.ts          # better-sqlite3-multiple-ciphers connection management
+│       ├── backup.ts                     # Backup/restore operations
+│       ├── restore-lock.ts               # Maintenance lock coordination during DB restore
+│       ├── tags.ts                       # Tag CRUD and merge operations
+│       ├── relationships.ts              # Entry relationship operations
+│       ├── graph-pivots.ts               # 14-day active threads, degrees, linkage & commit-ref SQL queries
+│       ├── graph-pivots-signals.ts       # Conditional briefing signal queries (blockers, stale anchors, dirty-file overlap)
+│       ├── members.ts                    # Team member CRUD and RBAC role resolution
+│       ├── aliases.ts                    # Author alias resolution & consolidation
+│       ├── health-operations.ts          # Adapter health checks & table stats
+│       ├── insights-operations.ts        # Analytics & digest adapter facade
+│       ├── lifecycle-operations.ts       # Auto-prune SQL CTE lifecycle execution
+│       ├── maintenance-operations.ts     # Physical SQLite maintenance (integrity/FK, dead tags, FTS5, WAL, VACUUM)
+│       ├── repo-map-anchors.ts           # Indexed entry_anchors aggregation for memory://repo-map
+│       ├── schema-errors.ts              # SQLite constraint/schema error mapping
+│       ├── vector-operations.ts          # sqlite-vec storage & lookup operations
+│       ├── insights/                     # Insight query modules
+│       │   ├── cross-project.ts          # Cross-project correlation queries
+│       │   ├── entry-digest-queries.ts   # Digest summary SQL queries
+│       │   └── team-collaboration.ts     # Team collaboration matrix queries
 │       └── entries/
-│           ├── index.ts            # Entry operations barrel
-│           ├── crud.ts             # Entry create/read/update/delete, including batch operations
-│           ├── search/             # Search query module (refactored from flat file)
-│           │   ├── index.ts        # Barrel
-│           │   ├── query.ts        # FTS5 search, date-range search, faceted search, WHERE clause builder
-│           │   ├── cursor.ts       # Opaque cursor encoding/decoding (keyset pagination)
-│           │   └── fts-sanitizer.ts # FTS5 query sanitization (injection prevention)
-│           ├── digest.ts           # Digest computation queries (project activity, trends)
-│           ├── fuzzy-matcher.ts    # Fallback fuzzy string matching (Levenshtein)
-│           ├── importance.ts       # Importance scoring algorithm
-│           ├── statistics.ts       # Journal statistics and analytics
-│           └── shared.ts           # Shared entry query helpers (ENTRY_COLUMNS, rowToEntry, rowsToEntries)
+│           ├── index.ts                  # Entry operations barrel
+│           ├── crud.ts                   # Entry CRUD facade
+│           ├── crud-write.ts             # Create & batch create queries
+│           ├── crud-read.ts              # Read & recent queries
+│           ├── crud-update.ts            # Update, soft-delete, restore, batch update queries
+│           ├── anchors.ts                # File/symbol/commit anchor persistence
+│           ├── revisions.ts              # Entry revision history queries
+│           ├── search/                   # Search query module
+│           │   ├── index.ts              # Barrel
+│           │   ├── query.ts              # Search facade & WHERE clause builder
+│           │   ├── fts-and-hybrid.ts     # FTS5 & hybrid query execution
+│           │   ├── date-and-pagination.ts # Date-range & keyset pagination queries
+│           │   ├── entity-lookups.ts     # Issue/PR/workflow/tag scoped lookups
+│           │   ├── cursor.ts             # Opaque cursor encoding/decoding
+│           │   └── fts-sanitizer.ts      # FTS5 query sanitization (injection prevention)
+│           ├── digest.ts                 # Digest computation queries (project activity, trends)
+│           ├── fuzzy-matcher.ts          # Fallback fuzzy string matching (Levenshtein)
+│           ├── importance.ts             # Importance scoring algorithm
+│           ├── statistics.ts             # Journal statistics and analytics
+│           └── shared.ts                 # Shared entry query helpers (ENTRY_COLUMNS, rowToEntry, rowsToEntries)
 │
 ├── vector/
-│   └── vector-search-manager/      # VectorSearchManager (refactored from single file)
-│       ├── index.ts                # Barrel
-│       ├── manager.ts              # VectorSearchManager — sqlite-vec + @huggingface/transformers integration
-│       ├── rebuild.ts              # Vector index rebuild logic (full re-embedding)
-│       └── types.ts                # Vector search TypeScript types
+│   └── vector-search-manager/            # VectorSearchManager
+│       ├── index.ts                      # Barrel
+│       ├── manager.ts                    # VectorSearchManager — sqlite-vec + @huggingface/transformers integration
+│       ├── VectorSearchManagerProxy.ts   # Vector manager proxy wrapper
+│       ├── rebuild.ts                    # Vector index rebuild logic (full re-embedding)
+│       └── types.ts                      # Vector search TypeScript types
 │
-├── markdown/                       # Markdown import/export (round-trip frontmatter parsing)
-│   ├── converters/                 # Markdown converter utilities
-│   ├── exporter.ts                 # Export entries to Markdown
-│   ├── frontmatter.ts              # YAML frontmatter utilities
-│   ├── importer.ts                 # Import entries from Markdown
-│   └── index.ts                    # Barrel
+├── markdown/                             # Markdown import/export (round-trip frontmatter parsing)
+│   ├── converters/                       # External format converters (index, logseq, notion, obsidian, utils, yaml-parser)
+│   ├── exporter.ts                       # Export entries to Markdown
+│   ├── frontmatter.ts                    # YAML frontmatter utilities
+│   ├── importer.ts                       # Import entries from Markdown
+│   ├── importer-scope.ts                 # Workspace/project scoping during Markdown import
+│   ├── import-relationships.ts           # Relationship reconstruction on Markdown import
+│   └── index.ts                          # Barrel
 │
-├── observability/                  # Phase 2: in-memory tool call metrics accumulation
-│   ├── index.ts                    # Barrel — exports globalMetrics singleton + helpers
-│   ├── metrics.ts                  # MetricsAccumulator — per-tool call counts, durations, token estimates, latency percentiles
-│   ├── latency-tracker.ts          # LatencyTracker — per-tool sliding-window p50/p95/p99 percentile tracker
-│   ├── token-estimator.ts          # estimateTokens() (content-type-aware heuristic: prose/json/code) + injectTokenEstimate()
-│   └── interceptor.ts              # wrapWithMetrics() — post-callTool() async timing + recording
+├── observability/                        # In-memory tool call metrics & Prometheus telemetry
+│   ├── index.ts                          # Barrel — exports MetricsAccumulator + runtime metrics helpers
+│   ├── metrics.ts                        # MetricsAccumulator — per-tool counts, durations, token estimates, percentiles
+│   ├── metrics-server.ts                 # Optional HTTP metrics exposition server
+│   ├── prometheus-formatter.ts           # Prometheus text exposition formatter
+│   ├── latency-tracker.ts                # LatencyTracker — sliding-window p50/p95/p99 percentile tracker
+│   ├── token-estimator.ts                # estimateTokens() + injectTokenEstimate()
+│   └── interceptor.ts                    # wrapWithMetrics() — post-callTool() async timing + recording
 │
 ├── audit/                          # Phase 2: JSONL audit logging for write/admin operations
 │   ├── index.ts                    # Barrel — exports AuditLogger, createAuditInterceptor, types
@@ -188,115 +295,239 @@ src/
 │       ├── issues.ts               # Issue operations (list, get, create, close, getIssueComments)
 │       ├── pull-requests.ts        # PR operations (list, get)
 │       ├── projects.ts               # GitHub Projects v2 / Kanban operations (GraphQL)
+│       ├── kanban-columns.ts       # Kanban column mapping & status field helpers
 │       ├── milestones.ts           # Milestone CRUD (create, get, update, delete)
 │       ├── insights.ts             # Repository insights (stars, forks, traffic, referrers)
 │       └── types.ts                # GitHub integration internal types
 │
+├── vendor/                               # Synchronized external tooling from upstream vendor tooling (scripts/sync-vendor.ts)
+│   ├── VENDOR.json                       # Upstream commit & sync manifest
+│   ├── commit/                           # Vendored conventional commit CLI and Memory Journal bridge
+│   ├── lib-agent-exec/                   # Safe command execution proxy & interceptors
+│   └── lib-git-history/                  # Deterministic git log/uncommitted extraction library
+│
 └── handlers/
-    ├── tools/                      # Tool handlers — see § Handler Map below
-    │   ├── index.ts                # getTools() / callTool() dispatch, tool map cache
-    │   ├── schemas.ts              # Shared Zod output schemas (reused across groups)
-    │   ├── error-fields-mixin.ts   # Re-export stub → canonical SSoT at utils/errors/error-response-fields.ts
-    │   ├── core/                   # Core tool group (refactored from flat file)
-    │   │   ├── index.ts            # Barrel
-    │   │   ├── schemas.ts          # Core Zod input/output schemas (dual-schema: strict + MCP)
-    │   │   └── tools.ts            # Core tool handlers (create_entry, get_entry_by_id, get_recent_entries, etc.)
-    │   ├── search/                 # Search tool group
-    │   │   ├── index.ts            # Barrel — composes all search tools
-    │   │   ├── schemas.ts          # Search Zod input/output schemas
-    │   │   ├── helpers.ts          # Search helper functions
-    │   │   ├── auto.ts             # Auto-mode query heuristic classifier
-    │   │   ├── fts.ts              # FTS5 search logic
-    │   │   ├── search-entries.ts   # search_entries tool handler
-    │   │   ├── date-range-search.ts # search_by_date_range tool handler
-    │   │   ├── semantic-search.ts  # semantic_search tool handler
-    │   │   ├── cross-team.ts       # Cross-team search logic
-    │   │   ├── hybrid.ts           # RRF (Reciprocal Rank Fusion) hybrid logic
-    │   │   └── misc-tools.ts       # get_vector_index_stats, list_deleted_entries
-    │   ├── analytics.ts            # Analytics tool group
-    │   ├── relationships.ts        # Relationships tool group
-    │   ├── io/                     # IO tool group (refactored from flat file)
-    │   │   ├── index.ts            # Barrel
-    │   │   ├── schemas.ts          # IO Zod input/output schemas
-    │   │   └── tools.ts            # IO tool handlers (export_entries, export_markdown, import_markdown, import_external)
-    │   ├── admin/                  # Admin tool group (refactored from flat file)
-    │   │   ├── index.ts            # Barrel — composes all admin tools
-    │   │   ├── schemas.ts          # Admin Zod input/output schemas
-    │   │   ├── core-tools.ts       # Core admin tools (update_entry, delete_entry, restore_entry)
-    │   │   ├── batch-tools.ts      # Batch admin tools (batch_create/update/delete_entries)
-    │   │   ├── misc-tools.ts       # Misc admin tools (merge_tags, search_audit_log)
-    │   │   ├── vector-tools.ts     # Vector admin tools (rebuild_vector_index, add_to_vector_index)
-    │   │   └── update_configuration.ts # Runtime config update tool (update_configuration)
-    │   ├── backup.ts               # Backup tool group
-    │   ├── codemode/               # Code Mode tool group (refactored from flat file)
-    │   │   ├── index.ts            # Barrel
-    │   │   ├── schemas.ts          # Code Mode Zod input/output schemas
-    │   │   ├── handler.ts          # mj_execute_code handler (sandbox dispatch, project registry resolution)
-    │   │   └── singleton-state.ts  # Code Mode singleton state (sandbox pool, session context)
-    │   ├── team/                   # Team tool group
-    │   │   ├── index.ts            # Barrel — composes all team sub-modules
-    │   │   ├── helpers.ts          # Shared team helpers (author batch-fetch, constants)
-    │   │   ├── schemas.ts          # Team Zod input/output schemas
-    │   │   ├── core-tools.ts       # Core team tools (create, get_by_id, get_recent, list_tags)
-    │   │   ├── search-tools.ts     # Search team tools (search, search_by_date_range)
-    │   │   ├── admin-tools.ts      # Admin team tools (update, delete, merge_tags)
-    │   │   ├── analytics-tools.ts  # Analytics team tools (get_statistics, get_cross_project_insights, team_get_collaboration_matrix)
-    │   │   ├── relationship-tools.ts # Relationship team tools (link, visualize)
-    │   │   ├── export-tools.ts     # Export team tool (export_entries)
-    │   │   ├── io-tools.ts         # IO team tools (export_markdown, import_markdown)
-    │   │   ├── backup-tools.ts     # Backup team tools (backup, list_backups)
-    │   │   ├── member-tools.ts     # Team member tools (team_add_member, etc)
-    │   │   ├── alias-tools.ts      # Author alias tools (team_add_author_alias, etc)
-    │   │   └── vector-tools.ts     # Vector team tools (semantic_search, vector_index_stats, rebuild, add)
-    │   ├── github.ts               # GitHub tools barrel (re-exports from github/ subdirectory)
-    │   └── github/                 # GitHub tool handlers (split by domain)
-    │       ├── helpers.ts          # Shared GitHub tool helpers (repo detection, error formatting)
-    │       ├── schemas.ts          # GitHub tool Zod input/output schemas
-    │       ├── read-tools.ts       # Read-only GitHub tools (get_github_issues, get_github_prs, get_github_issue, get_github_pr, get_github_context)
-    │       ├── issue-tools.ts      # Issue lifecycle tools (create_github_issue_with_entry, close_github_issue_with_entry)
-    │       ├── kanban-tools.ts     # Kanban tools (get_kanban_board, move_kanban_item)
-    │       ├── milestone-tools.ts  # Milestone CRUD tools
-    │       ├── insights-tools.ts   # Insights tool (get_repo_insights)
-    │       ├── copilot-tools.ts    # Copilot tool (get_copilot_reviews)
-    │       └── mutation-tools.ts   # Mutation tools barrel
+    ├── tools/                            # Tool handlers — see § Handler Map below
+    │   ├── index.ts                      # getTools() / callTool() dispatch, tool map cache
+    │   ├── schemas.ts                    # Shared schema barrel (re-exports schemas/ sub-modules)
+    │   ├── schemas/                      # Anti-hallucination healing & shared Zod schemas
+    │   │   ├── constants-and-primitives.ts # Canonical entry types, tags, numeric coercion primitives
+    │   │   ├── entry-constants.ts        # Shared entry validation & relationship constants
+    │   │   ├── hallucination-healer.ts   # Pre-validation payload normalizer & alias healer
+    │   │   ├── hallucination-healer-anchors.ts # Anchor array & path/symbol normalization helpers
+    │   │   ├── hallucination-healer-fields.ts # Title, autoContext & relationship field healers
+    │   │   ├── hallucination-healer-scope.ts # Workspace/project scope healing rules
+    │   │   ├── hallucination-healer-search.ts # Search & filter query parameter healing helpers
+    │   │   └── output-schemas.ts         # Shared structured output Zod schemas
+    │   ├── error-fields-mixin.ts         # Re-export stub → canonical SSoT at utils/errors/error-response-fields.ts
+    │   ├── arg-interceptions.ts          # Tool-level argument alias interceptions
+    │   ├── batch-indexing.ts             # Shared vector batch indexing helpers
+    │   ├── write-workspace.ts            # Canonical write workspace/project resolver
+    │   ├── git.ts                        # Git History tool group (commit history, release info, changelog, staleness)
+    │   ├── git-commit-helpers.ts         # Commit history formatting, trailer & range helpers
+    │   ├── git-staleness.ts              # Anchor staleness resolution & evaluation helpers
+    │   ├── git-staleness-prefetch.ts     # Batched git staleness pre-fetch helpers
+    │   ├── git-workdir.ts                # Working-tree uncommitted status & path containment helpers
+    │   ├── git-schemas.ts                # Git History Zod input/output schemas
+    │   ├── core/                         # Core tool group
+    │   │   ├── index.ts                  # Barrel
+    │   │   ├── schemas.ts                # Core Zod input/output schemas (dual-schema: strict + MCP)
+    │   │   ├── tools.ts                  # Core tool handlers (create_entry, get_entry_by_id, get_recent_entries, etc.)
+    │   │   ├── create-entry-helpers.ts   # Payload construction, vector indexing & team-share helpers
+    │   │   ├── diagnostic-tools.ts       # Health/test/progress diagnostic tools
+    │   │   ├── staleness-tools.ts        # mark_anchors_stale tool handler
+    │   │   ├── dummy-healing.ts          # Dummy-tool healing facade
+    │   │   └── dummy-healing/            # Fallback handlers for hallucinated tool names
+    │   │       ├── index.ts              # Barrel
+    │   │       ├── alias-catalog.ts      # Hallucinated tool name alias catalog
+    │   │       ├── directory-search.ts   # Safe list_dir fallback handler
+    │   │       ├── entry-fallbacks.ts    # Journal read/write fallback redirections
+    │   │       ├── fs-fallbacks.ts       # Safe grep_search / view_file fallbacks
+    │   │       └── mcp-fallbacks.ts      # Misrouted MCP/Code Mode fallback redirections
+    │   ├── search/                       # Search tool group
+    │   │   ├── index.ts                  # Barrel — composes all search tools
+    │   │   ├── schemas.ts                # Search Zod input/output schemas
+    │   │   ├── helpers.ts                # Search helper functions
+    │   │   ├── auto.ts                   # Auto-mode query heuristic classifier
+    │   │   ├── fts.ts                    # FTS5 search logic
+    │   │   ├── search-entries.ts         # search_entries tool handler
+    │   │   ├── date-range-search.ts      # search_by_date_range tool handler
+    │   │   ├── semantic-search.ts        # semantic_search tool handler
+    │   │   ├── semantic-branch.ts        # Vector search execution branch
+    │   │   ├── cross-team.ts             # Cross-team search logic
+    │   │   ├── hybrid.ts                 # RRF (Reciprocal Rank Fusion) hybrid logic
+    │   │   ├── hybrid-branch.ts          # Hybrid search execution branch
+    │   │   └── misc-tools.ts             # get_vector_index_stats, list_deleted_entries
+    │   ├── analytics.ts                  # Analytics tool group
+    │   ├── relationships.ts              # Relationships tool group
+    │   ├── relationship-linking.ts       # Relationship auto-linking & validation helpers
+    │   ├── relationship-schemas.ts       # Relationships Zod input/output schemas
+    │   ├── io/                           # IO tool group
+    │   │   ├── index.ts                  # Barrel
+    │   │   ├── schemas.ts                # IO Zod input/output schemas
+    │   │   ├── tools.ts                  # Export/IO tool handlers
+    │   │   ├── import-tools.ts           # import_markdown, import_external handlers
+    │   │   └── io-shared.ts              # Shared IO workspace/path helpers
+    │   ├── admin/                        # Admin tool group
+    │   │   ├── index.ts                  # Barrel — composes all admin tools
+    │   │   ├── schemas.ts                # Admin schema barrel
+    │   │   ├── schemas/                  # Split admin Zod schemas
+    │   │   │   ├── crud-batch-schemas.ts # Single & batch CRUD Zod schemas
+    │   │   │   └── project-and-ops-schemas.ts # Project registry & config/prune Zod schemas
+    │   │   ├── core-tools.ts             # Core admin tools (update_entry, delete_entry, restore_entry)
+    │   │   ├── batch-tools.ts            # Batch admin tools (batch_create/update/delete_entries)
+    │   │   ├── batch-create-helpers.ts   # Batch create validation & vector indexing helpers
+    │   │   ├── batch-vector-helpers.ts   # Workspace-scoped batch delete & vector cleanup helpers
+    │   │   ├── lifecycle-tools.ts        # run_auto_prune and optimize_database handlers
+    │   │   ├── project-tools.ts          # Project registry CRUD handlers
+    │   │   ├── misc-tools.ts             # Misc admin tools (merge_tags, search_audit_log)
+    │   │   ├── vector-tools.ts           # Vector admin tools (rebuild_vector_index, add_to_vector_index)
+    │   │   └── update_configuration.ts   # Runtime config update tool (update_configuration)
+    │   ├── backup.ts                     # Backup tool group
+    │   ├── codemode/                     # Code Mode tool group
+    │   │   ├── index.ts                  # Barrel
+    │   │   ├── schemas.ts                # Code Mode Zod input/output schemas
+    │   │   ├── handler.ts                # mj_execute_code handler (sandbox dispatch, project registry resolution)
+    │   │   ├── invocation-store.ts       # Bounded invocation payload & result metadata store
+    │   │   ├── secure-dispatcher.ts      # Validated Code Mode execution dispatcher
+    │   │   ├── code-healer.ts            # AST/regex code repair before sandbox eval
+    │   │   ├── json-entry-recovery.ts    # JSON-to-entry recovery synthesis
+    │   │   ├── json-entry-scope.ts       # Workspace/project scope normalization for JSON payloads
+    │   │   ├── json-entry-structured.ts  # Structured JSON payload recovery
+    │   │   ├── natural-language-synthesizer.ts # Natural language instruction healing
+    │   │   ├── payload-byte-bounds.ts    # UTF-8 byte & depth bounds for Code Mode payloads
+    │   │   ├── payload-synthesizer.ts    # Fallback payload synthesizer
+    │   │   ├── sandbox-user-context.ts   # Per-execution user/workspace context extraction
+    │   │   ├── session-alias-conflicts.ts # Canonical vs alias conflict checks for session flags
+    │   │   ├── session-context.ts        # Code Mode session state tracking
+    │   │   ├── singleton-state.ts        # Code Mode singleton state (sandbox pool, session context)
+    │   │   └── sql-recovery.ts           # SQL-in-Code-Mode rewriting & recovery
+    │   ├── team/                         # Team tool group
+    │   │   ├── index.ts                  # Barrel — composes all team sub-modules
+    │   │   ├── helpers.ts                # Shared team helpers (author batch-fetch, constants)
+    │   │   ├── rbac.ts                   # Team RBAC permission & ownership enforcement
+    │   │   ├── io-scope-helpers.ts       # Team IO workspace/project scoping helpers
+    │   │   ├── schemas.ts                # Team schema barrel
+    │   │   ├── schemas/                  # Split team Zod schemas
+    │   │   │   ├── admin-batch-schemas.ts
+    │   │   │   ├── analytics-vector-schemas.ts
+    │   │   │   ├── core-search-schemas.ts
+    │   │   │   └── io-backup-schemas.ts
+    │   │   ├── admin-tools/              # Team admin CRUD & batch tools
+    │   │   │   ├── index.ts              # Barrel
+    │   │   │   ├── crud.ts               # team_update_entry, team_delete_entry, team_restore_entry, team_merge_tags
+    │   │   │   ├── batch.ts              # team_batch_create/update/delete_entries handlers
+    │   │   │   └── batch-delete-helpers.ts # Ownership check, execution & vector cleanup helpers
+    │   │   ├── core-tools.ts             # Core team tools (create, get_by_id, get_recent, list_tags)
+    │   │   ├── search-tools.ts           # Search team tools (search, search_by_date_range)
+    │   │   ├── analytics-tools.ts        # Analytics team tools (get_statistics, cross_project_insights, collaboration_matrix)
+    │   │   ├── relationship-tools.ts     # Relationship team tools (link, visualize)
+    │   │   ├── export-tools.ts           # Export team tool (export_entries + cap/markdown helpers)
+    │   │   ├── io-tools.ts               # IO team tools (export_markdown, import_markdown, import_external)
+    │   │   ├── backup-tools.ts           # Backup team tools (backup, list_backups)
+    │   │   ├── member-tools.ts           # Team member tools (team_add_member, etc)
+    │   │   ├── alias-tools.ts            # Author alias tools (team_add_author_alias, etc)
+    │   │   └── vector-tools.ts           # Vector team tools (semantic_search, vector_index_stats, rebuild, add)
+    │   ├── github.ts                     # GitHub tools barrel (re-exports from github/ subdirectory)
+    │   └── github/                       # GitHub tool handlers (split by domain)
+    │       ├── helpers.ts                # Shared GitHub tool helpers (repo detection, error formatting)
+    │       ├── schemas.ts                # GitHub tool Zod input/output schemas
+    │       ├── read-tools.ts             # Read-only GitHub tools (issues, PRs, repo context)
+    │       ├── issue-tools.ts            # Issue lifecycle barrel
+    │       ├── create-issue-tool.ts      # create_github_issue_with_entry handler
+    │       ├── create-issue-project.ts   # Issue→project board attachment helper
+    │       ├── close-issue-tool.ts       # close_github_issue_with_entry handler
+    │       ├── close-issue-kanban.ts     # Issue close→Kanban sync helper
+    │       ├── kanban-tools.ts           # Kanban tools (get_kanban_board, move/add/delete_kanban_item)
+    │       ├── milestone-tools.ts        # Milestone CRUD tools
+    │       ├── insights-tools.ts         # Insights tool (get_repo_insights)
+    │       ├── copilot-tools.ts          # Copilot tool (get_copilot_reviews)
+    │       └── mutation-tools.ts         # Mutation tools barrel
     │
-    ├── resources/                  # Resource handlers
-    │   ├── index.ts                # Resource registration barrel
-    │   ├── shared.ts               # Shared resource helpers (formatters, entry rendering, BriefingConfig)
-    │   ├── staleness.ts            # Staleness detection resources (memory://staleness)
-    │   ├── github.ts               # GitHub static resources (status, milestones)
-    │   ├── graph.ts                # Graph resources (recent relationships, actions narrative)
-    │   ├── insights.ts             # Insights resources (digest, team-collaboration)
-    │   ├── team.ts                 # Team resources (recent, statistics)
-    │   ├── help.ts                 # Dynamic help resources (memory://help, memory://help/{group}) with codemode dynamic tool rewriting
-    │   ├── templates.ts            # Template resources (projects, issues, PRs, kanban, milestones)
+    ├── resources/                        # Resource handlers
+    │   ├── index.ts                      # Resource registration barrel
+    │   ├── shared.ts                     # Shared resource helpers (formatters, entry rendering, BriefingConfig)
+    │   ├── fencing-helpers.ts            # Shared cell/link escaping, identifier sanitization, list fencing
+    │   ├── uri-and-fencing.ts            # Resource URI decoding, fragment/query parsing, and fencing helpers
+    │   ├── github-repo-resolver.ts       # Shared GitHub owner/repo resolution & token guards for resources
+    │   ├── staleness.ts                  # Staleness detection resources (memory://staleness)
+    │   ├── github.ts                     # GitHub static resources (status, milestones)
+    │   ├── github-milestones.ts          # GitHub milestone list & single-milestone resource handlers
+    │   ├── graph.ts                      # Graph resources (recent relationships, actions narrative)
+    │   ├── graph-neighborhood.ts         # 14-day graph neighborhood Markdown builder (memory://graph/{+repo})
+    │   ├── insights.ts                   # Insights resources (digest, team-collaboration)
+    │   ├── team.ts                       # Team resources (recent, statistics)
+    │   ├── help.ts                       # Dynamic help resources (memory://help, memory://help/{group}) with codemode rewriting
+    │   ├── help-schema-params.ts         # Zod schema parameter extraction helpers for memory://help/{group}
+    │   ├── templates.ts                  # Template resources (projects, issues, PRs, commits, milestones)
+    │   ├── templates-kanban.ts           # Kanban board template resource (memory://kanban/{project_number})
+    │   ├── template-helpers.ts           # Template URI parameter & project resolution helpers
+    │   ├── tools-catalog.ts              # memory://tools/available catalog resource
+    │   ├── repo-map/                     # Live repository map resource (memory://repo-map/{+repo})
+    │   │   ├── index.ts                  # Resource handler, target resolver, and 60s bounded LRU scan cache
+    │   │   ├── scanner.ts                # Bounded filesystem scanner, realpath containment, secret exclusion
+    │   │   ├── labels.ts                 # AGENT_README.md tree labels + deterministic header fallback extractor
+    │   │   ├── git-recency.ts            # Single-pass cached git log recency overlay
+    │   │   ├── renderer.ts               # Compact single-fenced Markdown tree renderer
+    │   │   └── types.ts                  # Traversal, cache, and rendering constants/types
     │   └── core/
-    │       ├── index.ts            # Core static resources barrel
-    │       ├── health.ts           # memory://health resource
-    │       ├── instructions.ts     # memory://instructions resource
-    │       ├── utilities.ts        # memory://recent, memory://significant, memory://rules, memory://workflows, memory://skills
+    │       ├── index.ts                  # Core static resources barrel
+    │       ├── agent-context.ts          # memory://agent-context/{+repo} repo-scoped session recovery
+    │       ├── health.ts                 # memory://health resource
+    │       ├── instructions.ts           # memory://instructions resource
+    │       ├── metrics-resource.ts       # memory://metrics/* observability resources
+    │       ├── utilities.ts              # memory://recent, memory://significant, memory://rules, memory://workflows
+    │       ├── utilities-skills.ts       # memory://skills resource (O_NOFOLLOW, symlink-escape & path redaction)
     │       └── briefing/
-    │           ├── index.ts        # memory://briefing resource (assembles sections)
-    │           ├── context-section.ts   # Journal context section (entry count, recent entries)
-    │           ├── system-section.ts    # System section (server config, registry, workspace context)
-    │           ├── insights-section.ts  # Insights section (digest summary, orphan stats, graph hubs)
-    │           ├── github-section.ts    # GitHub context section (repo, CI, issues, PRs, milestones)
-    │           └── user-message.ts      # User message section (rules, skills awareness)
+    │           ├── index.ts              # memory://briefing resource (assembles sections)
+    │           ├── scope-resolver.ts     # Workspace, project & repo scope resolution for briefing
+    │           ├── context-section.ts    # Journal context section (entry count, recent entries, summaries)
+    │           ├── team-and-graph-context.ts # Team context & narrow graph summary builders
+    │           ├── preview-helpers.ts    # Entry preview extraction & path redaction helpers
+    │           ├── graph-pivots-section.ts # Cross-source graph pivots & mixed-preset tool hints
+    │           ├── graph-lines.ts        # Graph row formatter (hubs, recency-weighted active threads, 14d linkage)
+    │           ├── system-section.ts     # System section (server config, registry, workspace context, git history)
+    │           ├── system-section-helpers.ts # Git history log parsing & unreleased commit helpers
+    │           ├── insights-section.ts   # Insights section (digest summary, orphan stats, graph hubs)
+    │           ├── github-section.ts     # GitHub context section (repo, CI, issues, PRs, milestones)
+    │           ├── github-section-settle.ts # Bounded async settlement helpers for GitHub briefing data
+    │           ├── github-repo-and-kanban.ts # Repo & Kanban board briefing section builders
+    │           ├── user-message.ts       # User message Markdown table assembler
+    │           └── user-message-sections.ts # Sub-section formatters for user briefing message
     │
-    └── prompts/                    # Prompt handlers
-        ├── index.ts                # Prompt registration barrel
-        ├── workflow.ts             # Workflow prompts (standup, retro, digest, analysis, etc., confirm-briefing)
-        ├── github.ts               # GitHub prompts (project-status-summary, pr-summary, code-review-prep, pr-retrospective, actions-failure-digest, project-milestone-tracker)
-        ├── adversarial.ts          # Adversarial prompts (adversarial-plan-review, adversarial-audit-code-quality, etc)
-        ├── optimizer.ts            # Optimizer prompt (optimize-journal with full/autoRun NREM consolidation mode)
-        └── cms-supervisor.ts       # REM Meta-Cognitive Supervisor prompt (cms-rem-supervisor)
+    └── prompts/                          # Prompt handlers
+        ├── index.ts                      # Prompt registration barrel
+        ├── workflow.ts                   # Workflow prompts (session-summary, team-session-summary, create/update-entry, project-setup)
+        ├── workflow-helpers.ts           # Shared workflow prompt formatting helpers
+        ├── workflow-maintenance-prompts.ts # Maintenance & project-setup workflow prompt definitions
+        ├── workflow-prompt-builders.ts   # Workflow prompt message assembly helpers
+        ├── load-briefing.ts              # load-briefing prompt handler
+        ├── analytics.ts                  # Analytics prompt handlers
+        ├── git.ts                        # Git prompt handlers (commit, quickcommit)
+        ├── github.ts                     # GitHub prompts (project-status-summary, pr-summary, code-review-prep, etc.)
+        ├── github-commander.ts           # GitHub Commander prompts (issue-commander, pr-commander, actions-failure-digest)
+        ├── adversarial.ts                # Adversarial prompt registration
+        ├── adversarial-args.ts           # Shared adversarial audit prompt argument schemas
+        ├── adversarial-audit-factory.ts  # Shared adversarial audit prompt builder
+        ├── adversarial-code-quality.ts   # adversarial-audit-code-quality prompt definition
+        ├── adversarial-helpers.ts        # Adversarial prompt shared helpers
+        ├── adversarial-performance.ts    # adversarial-audit-performance prompt definition
+        ├── adversarial-security.ts       # adversarial-audit-security prompt definition
+        ├── optimizer.ts                  # Optimizer prompt (optimize-journal with full/autoRun NREM consolidation mode)
+        ├── optimizer-snippets.ts         # Reusable SQL/Code Mode snippets for optimize-journal
+        └── cms-supervisor.ts             # REM Meta-Cognitive Supervisor prompt (cms-rem-supervisor)
 
 skills/
-├── bun/                            # Bun ecosystem conventions and testing patterns
-├── github-commander/               # Automated pipeline orchestration (triage, PR, audit)
-├── golang/                         # Go 1.22+ structure, concurrency, and error handling
-├── rust/                           # Rust ownership, traits, and error propagation
-└── shadcn-ui/                      # Form schemas, component generation, and styling
+├── README.md                             # Bundled skills overview & MCP resource index
+├── datadog/                              # Datadog monitoring, logs, APM & pup CLI skill + vendored sub-skills
+│   ├── LICENSE
+│   ├── NOTICE.md
+│   └── SKILL.md
+├── memory-journal-mcp/
+│   ├── SKILL.md                          # Bundled SEP-2640 MCP skill (Code Mode workflows, 7-dimension quality, briefings)
+│   └── references/commit-workflow.md     # Portable conventional commit CLI & scoring workflow reference
+└── opentelemetry/
+    └── SKILL.md                          # OpenTelemetry GenAI/MCP observability & Prometheus hygiene skill
 ```
 
 ---
@@ -310,47 +541,54 @@ Each file below registers tools with `group` labels. The `index.ts` barrel compo
 <!-- BEGIN: TOOL_MAPPING -->
 | Group | Tools |
 | ----- | ----- |
-| **Admin** | `update_entry`, `delete_entry`, `restore_entry`, `batch_create_entries`, `batch_update_entries`, `batch_delete_entries`, `rebuild_vector_index`, `add_to_vector_index`, `merge_tags`, `search_audit_log`, `run_auto_prune`, `register_project`, `update_project`, `delete_project`, `list_projects`, `get_project`, `update_configuration`, `mj_admin_get_project`, `mj_admin_list_projects`, `listProjects`, `list-projects`, `get_projects`, `getProjects`, `get-projects`, `mj_list_projects`, `mjListProjects`, `mj_get_projects`, `mjGetProjects`, `mj_admin_get_projects`, `getProject`, `get-project`, `mj_get_project`, `mjGetProject` |
+| **Admin** | `update_entry`, `delete_entry`, `restore_entry`, `batch_create_entries`, `batch_update_entries`, `batch_delete_entries`, `rebuild_vector_index`, `add_to_vector_index`, `merge_tags`, `search_audit_log`, `run_auto_prune`, `optimize_database`, `register_project`, `update_project`, `delete_project`, `list_projects`, `get_project`, `update_configuration` |
 | **Analytics** | `get_statistics`, `get_cross_project_insights` |
 | **Backup** | `backup_journal`, `list_backups`, `restore_backup`, `cleanup_backups` |
 | **Code Mode** | `mj_execute_code` |
 | **Git History** | `get_commit_history`, `search_commits`, `get_release_info`, `get_unreleased_commits`, `analyze_commit_patterns`, `check_entry_staleness` |
 | **GitHub** | `get_github_issues`, `get_github_prs`, `get_github_issue`, `get_github_pr`, `get_github_context`, `get_kanban_board`, `move_kanban_item`, `add_kanban_item`, `delete_kanban_item`, `create_github_issue_with_entry`, `close_github_issue_with_entry`, `get_github_milestones`, `get_github_milestone`, `create_github_milestone`, `update_github_milestone`, `delete_github_milestone`, `get_repo_insights`, `get_copilot_reviews` |
 | **IO** | `export_entries`, `export_markdown`, `import_markdown`, `import_external` |
-| **Journal Core** | `create_entry`, `get_entry_by_id`, `get_recent_entries`, `get_entry_history`, `list_tags`, `test_simple`, `trigger_progress`, `test_error_handling`, `mark_anchors_stale`, `add_journal_entry`, `mj_add_journal_entry`, `add_entry`, `mj_add_entry`, `insert_entry`, `mj_insert_entry`, `create_journal_entry`, `mj_create_journal_entry`, `log_entry`, `mj_log_entry`, `log_journal`, `mj_log_journal`, `save_entry`, `mj_save_entry`, `append_entry`, `mj_append_entry`, `add_journal`, `mj_add_journal`, `create_memory`, `mj_create_memory`, `write_entry`, `mj_write_entry`, `new_entry`, `mj_new_entry`, `record_entry`, `mj_record_entry`, `mj_core_create_entry`, `mj_core_search_entries`, `mj_core_get_recent_entries`, `mj_core_get_entry_by_id`, `mj_core_update_entry`, `mj_core_delete_entry`, `mj.core.createEntry`, `mj.core.create_entry`, `mj.core.searchEntries`, `mj.core.search_entries`, `mj.core.getRecentEntries`, `mj.core.get_recent_entries`, `mj.core.getEntryById`, `mj.core.get_entry_by_id`, `mj.core.updateEntry`, `mj.core.update_entry`, `mj.core.deleteEntry`, `mj.core.delete_entry`, `mj.core.listProjects`, `mj.core.list_projects`, `mj.core.getProjects`, `mj.core.get_projects`, `mj.core.getProject`, `mj.core.get_project`, `mj.admin.listProjects`, `mj.admin.list_projects`, `mj.admin.getProjects`, `mj.admin.get_projects`, `mj.admin.getProject`, `mj.admin.get_project`, `mj.projects.listProjects`, `mj.projects.list_projects`, `mj.projects.list`, `mj.projects`, `sqlite_execute_code`, `sqlite_execute_query`, `sqlite_query`, `execute_sql`, `sql_query`, `query_database`, `execute_query`, `execute_code`, `exec_code`, `run_code`, `eval_code`, `mj_execute_sql`, `mj_sqlite_execute_code`, `better_sqlite3`, `better-sqlite3`, `sqlite3`, `child_process`, `cp`, `read_resource`, `mj_read_resource`, `memory_read_resource`, `memoryReadResource`, `memory_journal_read_resource`, `readResource`, `read-resource`, `get_resource`, `getResource`, `get-resource`, `memory_get_resource`, `memoryGetResource`, `mj_get_resource`, `mjGetResource`, `read_memory_resource`, `load-briefing`, `load_briefing`, `loadBriefing`, `briefing`, `session-summary`, `session_summary`, `sessionSummary`, `mj_session_summary`, `team-session-summary`, `team_session_summary`, `prepare-standup`, `prepare_standup`, `prepare-retro`, `prepare_retro`, `weekly-digest`, `weekly_digest`, `git-impact-search`, `git_impact_search`, `git-velocity-report`, `git_velocity_report`, `git-audit-trust`, `git_audit_trust`, `list_resources`, `listResources`, `list-resources`, `mj_list_resources`, `mjListResources`, `memory_list_resources`, `memoryListResources`, `memory_journal_list_resources`, `get_resources`, `getResources`, `get-resources`, `memory_get_resources`, `memoryGetResources`, `list_prompts`, `listPrompts`, `list-prompts`, `mj_list_prompts`, `mjListPrompts`, `memory_list_prompts`, `memoryListPrompts`, `memory_journal_list_prompts`, `get_prompts`, `getPrompts`, `list_tools`, `listTools`, `list-tools`, `mj_list_tools`, `mjListTools`, `memory_list_tools`, `memoryListTools`, `memory_journal_list_tools`, `get_tools`, `getTools`, `get_prompt`, `getPrompt`, `mj_get_prompt`, `mjGetPrompt`, `memory_get_prompt`, `memoryGetPrompt`, `memory_journal_get_prompt`, `read_prompt`, `readPrompt`, `server_info`, `serverInfo`, `server-info`, `mj_server_info`, `get_server_info`, `getServerInfo`, `server_health`, `serverHealth`, `server-health`, `mj_server_health`, `get_server_health`, `getServerHealth`, `health_check`, `healthCheck`, `health-check`, `server_status`, `serverStatus`, `server-status`, `status`, `health`, `list_adapters`, `listAdapters`, `list-adapters`, `mj_list_adapters`, `mjListAdapters`, `get_adapters`, `getAdapters`, `get-adapters`, `adapters`, `view_file`, `viewFile`, `read_file`, `readFile`, `cat`, `get_file`, `getFile`, `list_dir`, `listDir`, `read_dir`, `readDir`, `ls`, `dir` |
+| **Journal Core** | `create_entry`, `get_entry_by_id`, `get_recent_entries`, `get_entry_history`, `list_tags`, `test_simple`, `trigger_progress`, `test_error_handling`, `mark_anchors_stale` |
 | **Relationships** | `link_entries`, `visualize_relationships` |
-| **Search** | `search_entries`, `search_by_date_range`, `semantic_search`, `get_vector_index_stats`, `list_deleted_entries`, `cross_team_search`, `grep_search`, `grepSearch`, `grep`, `file_search`, `fileSearch`, `find_in_files`, `findInFiles`, `search_files`, `searchFiles` |
+| **Search** | `search_entries`, `search_by_date_range`, `semantic_search`, `get_vector_index_stats`, `list_deleted_entries`, `cross_team_search` |
 | **Team** | `team_create_entry`, `team_get_entry_by_id`, `team_get_recent`, `team_list_tags`, `team_search`, `team_search_by_date_range`, `team_list_deleted_entries`, `team_update_entry`, `team_delete_entry`, `team_restore_entry`, `team_merge_tags`, `team_batch_create_entries`, `team_batch_update_entries`, `team_batch_delete_entries`, `team_get_statistics`, `team_get_cross_project_insights`, `team_get_collaboration_matrix`, `team_link_entries`, `team_visualize_relationships`, `team_export_entries`, `team_export_markdown`, `team_import_markdown`, `team_import_external`, `team_backup`, `team_list_backups`, `team_semantic_search`, `team_get_vector_index_stats`, `team_rebuild_vector_index`, `team_add_to_vector_index`, `team_add_member`, `team_remove_member`, `team_update_member_role`, `team_list_members`, `team_get_member`, `team_add_author_alias`, `team_remove_author_alias`, `team_list_author_aliases`, `team_resolve_author`, `team_consolidate_authors` |
 <!-- END: TOOL_MAPPING -->
 
 ### Utility Files (no tools, shared helpers)
 
-| File                       | Purpose                                                                                                                                       |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `index.ts`                 | `getTools()` / `callTool()` dispatch, O(1) tool map cache, icon mapping, audit interceptor + metrics wrapping (both cached and progress-path) |
-| `schemas.ts`               | Shared Zod input/output schemas reused across multiple tool groups                                                                            |
-| `error-fields-mixin.ts`    | Re-export stub → `utils/errors/error-response-fields.ts` (canonical SSoT)                                                                     |
-| `../version.ts`            | Version SSoT — reads `package.json`, exports `VERSION`                                                                                        |
-| `github/helpers.ts`        | GitHub repo auto-detection, error formatting, token scrubbing                                                                                 |
-| `github/schemas.ts`        | Zod input/output schemas for all GitHub tools                                                                                              |
-| `github/mutation-tools.ts` | GitHub mutation tools barrel (re-exports issue + kanban + milestone tools)                                                                    |
+| File                                        | Purpose                                                                                                                                       |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `index.ts`                                  | `getTools()` / `callTool()` dispatch, O(1) tool map cache, icon mapping, audit interceptor + metrics wrapping (both cached and progress-path) |
+| `schemas.ts`                                | Shared Zod input/output schemas barrel (re-exports `schemas/` sub-modules)                                                                    |
+| `schemas/*`                                 | Anti-hallucination healers (`hallucination-healer.ts`, `hallucination-healer-fields.ts`, `hallucination-healer-scope.ts`), primitives & output schemas |
+| `arg-interceptions.ts` / `batch-indexing.ts` / `write-workspace.ts` | Argument alias interceptions, shared batch vector indexing, and canonical write workspace/project resolution |
+| `error-fields-mixin.ts`                     | Re-export stub → `utils/errors/error-response-fields.ts` (canonical SSoT)                                                                     |
+| `../version.ts`                             | Version SSoT — reads `package.json`, exports `VERSION`                                                                                        |
+| `git-staleness.ts` / `git-schemas.ts`       | Anchor staleness resolution & evaluation helpers + Git History Zod schemas                                                                    |
+| `relationship-linking.ts` / `relationship-schemas.ts` | Relationship auto-linking & validation helpers + Relationships Zod schemas                                                          |
+| `core/create-entry-helpers.ts` / `core/dummy-healing/` | Entry payload/vector/team-share helpers + hallucinated tool/fs fallback redirections                                               |
+| `admin/batch-create-helpers.ts` / `admin/batch-vector-helpers.ts` | Batch create validation/indexing + workspace-scoped batch delete & vector cleanup helpers                                       |
+| `team/admin-tools/batch-delete-helpers.ts`  | Team batch delete ownership enforcement, execution, and vector cleanup helpers                                                                |
+| `github/helpers.ts`                         | GitHub repo auto-detection, error formatting, token scrubbing                                                                                 |
+| `github/schemas.ts`                         | Zod input/output schemas for all GitHub tools                                                                                                 |
+| `github/mutation-tools.ts`                  | GitHub mutation tools barrel (re-exports issue + kanban + milestone tools)                                                                    |
 
 ---
 
 ## Resources
 
-> **Note**: The server also registers 6 alias endpoints (e.g., `memory://status`, `memory://tools`, `memory://journal/recent`) for backward compatibility. This brings the dynamic resource count reported by `ListMcpResources` or internal methods, though they map to the capabilities listed below.
-
-### Static Resources
+### Registered Resources
 
 <!-- BEGIN: RESOURCES -->
+> **Registered count**: 57 total resources (36 static = 27 canonical + 9 aliases; 21 templates = 20 canonical + 1 alias).
+
 | URI | Name |
 | --- | ---- |
 | `memory://actions/recent` | Recent Actions |
 | `memory://actions/recent/{+repo}` | Recent Actions (Dynamic) |
 | `memory://agent-context` | Agent Context (alias) |
 | `memory://agent-context/{+repo}` | Agent Context |
-| `memory://agent-id` | Agent Context (alias) |
+| `memory://agent-id` | Agent ID (alias) |
 | `memory://agent-id/{+repo}` | Agent ID Context (alias) |
 | `memory://audit` | Audit Log |
 | `memory://briefing` | Initial Briefing |
@@ -363,16 +601,18 @@ Each file below registers tools with `group` labels. The `index.ts` barrel compo
 | `memory://github/milestones/{+repo}` | GitHub Milestones (Dynamic) |
 | `memory://github/status` | GitHub Status |
 | `memory://github/status/{+repo}` | GitHub Status (Dynamic) |
+| `memory://graph` | Graph Neighborhood |
+| `memory://graph/{+repo}` | Graph Neighborhood (Dynamic) |
 | `memory://health` | Server Health |
 | `memory://help` | Help — Tool Groups |
 | `memory://help/{group}` | Help — Tool Group Detail |
 | `memory://insights/digest` | Analytics Digest |
-| `memory://insights/reports` | Report History |
 | `memory://insights/team-collaboration` | Team Collaboration Matrix |
 | `memory://instructions` | Server Instructions |
 | `memory://issues/{issue_number}/entries` | Issue Entries |
 | `memory://journal/briefing` | Initial Briefing (alias) |
 | `memory://journal/recent` | Recent Entries (alias) |
+| `memory://journal/repo-map` | Repo Map (alias) |
 | `memory://kanban/{+repo}/{project_number}` | Kanban Board (Dynamic) |
 | `memory://kanban/{project_number}` | Kanban Board |
 | `memory://metrics/latency` | Metrics Latency |
@@ -387,6 +627,8 @@ Each file below registers tools with `group` labels. The `index.ts` barrel compo
 | `memory://prs/{pr_number}/entries` | PR Entries |
 | `memory://prs/{pr_number}/timeline` | PR Timeline |
 | `memory://recent` | Recent Entries |
+| `memory://repo-map` | Repo Map |
+| `memory://repo-map/{+repo}` | Repo Map (Dynamic) |
 | `memory://rules` | Rules File |
 | `memory://server` | Server Health (alias) |
 | `memory://significant` | Significant Entries |
@@ -405,13 +647,23 @@ Each file below registers tools with `group` labels. The `index.ts` barrel compo
 
 The `memory://briefing` resource is modular — each section is a separate file:
 
-| File                 | Section                                                                                           |
-| -------------------- | ------------------------------------------------------------------------------------------------- |
-| `index.ts`           | Assembles all sections, respects instruction level                                                |
-| `context-section.ts` | Journal context (entry count, recent entries, team DB)                                            |
-| `github-section.ts`  | GitHub context (repo, CI, issues, PRs, milestones)                                      |
-| `user-message.ts`    | User message (rules file, skills directory awareness)                                             |
-| `system-section.ts`  | System context (version, tool/resource/prompt counts, test health, unreleased summary, localTime) |
+| File                         | Section                                                                                              |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `index.ts`                   | Assembles all sections, coordinates concurrent fetches and graceful degradation                      |
+| `scope-resolver.ts`          | Workspace/project/repo scope resolution, `?pin_session=false`, fail-closed unresolved handling       |
+| `context-section.ts`         | Journal context (entry count, recent entries, summaries, importance filtering)                       |
+| `team-and-graph-context.ts`  | Team context & narrow graph summary builders (`getGraphSummaryStats`, mirror dedup)                  |
+| `preview-helpers.ts`         | Entry preview extraction, path redaction, and safe truncation helpers                                |
+| `graph-pivots-section.ts`    | Cross-source graph pivots (degrees, active threads, commit refs) and mixed-preset tool hints         |
+| `graph-lines.ts`             | Graph row formatter (total links, hubs, recency-weighted active threads, 14d linkage)                |
+| `insights-section.ts`        | Insights section (digest summary, orphan stats, graph hubs, LRU live digest cache)                   |
+| `github-section.ts`          | GitHub context (repo, CI, issues, PRs, milestones, Copilot reviews)                                  |
+| `github-section-settle.ts`   | Bounded async settlement helpers for GitHub briefing calls                                           |
+| `github-repo-and-kanban.ts`  | Repository info & Kanban board section builders                                                      |
+| `user-message.ts`            | User message Markdown table assembler                                                                |
+| `user-message-sections.ts`   | Sub-section formatters for user briefing messages                                                    |
+| `system-section.ts`          | System context (version, tool/resource/prompt counts, git history, LRU caches)                       |
+| `system-section-helpers.ts`  | Git history log parsing & unreleased commit helpers                                                  |
 
 ---
 
@@ -421,13 +673,15 @@ The `memory://briefing` resource is modular — each section is a separate file:
 | Prompt | Description |
 | ------ | ----------- |
 | `actions-failure-digest` | CI/CD failure analysis with root cause identification |
-| `adversarial-audit-code-quality` | Multi-pass adversarial code quality audit (linting, technical debt, consistency)... |
+| `adversarial-audit-code-quality` | Multi-pass adversarial code quality audit (dead code, type safety, silent failur... |
 | `adversarial-audit-performance` | Multi-pass adversarial performance audit (profiling, stress-testing) Optional pa... |
 | `adversarial-audit-security` | Multi-pass adversarial security audit (threat modeling, attack surfaces) Optiona... |
 | `adversarial-audit-seo` | Adversarial SEO audit (technical, semantic HTML, ARIA, structured data, Core Web... |
-| `adversarial-audit-skill` | Multi-pass adversarial skill audit (research, evaluate triggers, stress-test) Op... |
+| `adversarial-audit-skill` | Multi-pass closed-loop adversarial skill audit (research, evaluate triggers, str... |
 | `adversarial-audit-workflow` | Multi-pass adversarial workflow audit (clarity, safety gates, loop prevention) O... |
+| `adversarial-build-skill` | Adversarial skill authoring and trigger-tuning workflow (frontmatter, progressiv... |
 | `adversarial-plan-review` | Bootstrap an adversarial planning workflow with structured review dimensions, sc... |
+| `cms-rem-supervisor` | REM Meta-Cognitive Supervisor & Self-Adaptation workflow (CMS-04). Audits recent... |
 | `code-review-prep` | Prepare a code review checklist and focus areas for a PR |
 | `commit` | Procedure for committing code changes with intelligent validation gates |
 | `create-entry` | Create a structured mid-thread journal entry |
@@ -435,8 +689,7 @@ The `memory://briefing` resource is modular — each section is a separate file:
 | `goal-tracker` | Milestone and achievement tracking |
 | `issue-commander` | Issue triage, milestone sprinting, and roadmap kickoff with HITL checkpoints. Op... |
 | `load-briefing` | Load one or more project briefings to initialize your session context. Pass proj... |
-| `mcp-heal` | Guide for modifying MCP codebase to proactively prevent, mitigate, and heal LLM ... |
-| `optimize-journal` | Guided database pruning, graph verification, and multi-agent audit workflow. Opt... |
+| `optimize-journal` | Guided database pruning, graph verification, episodic-to-semantic compaction, an... |
 | `pr-commander` | Pull request summary, review prep, and dependency updates with validation gates.... |
 | `pr-retrospective` | Conduct a retrospective analysis on a completed pull request |
 | `pr-summary` | Generate an executive summary of a pull request |
@@ -463,13 +716,16 @@ All errors extend `MemoryJournalMcpError` (defined in `src/types/errors.ts`). Ev
 MemoryJournalMcpError (errors.ts)
 ├── ConnectionError         code: CONNECTION_FAILED       category: connection      recoverable: true
 ├── QueryError              code: QUERY_FAILED            category: query
-├── ValidationError         code: VALIDATION_FAILED       category: validation
+├── ValidationError         code: VALIDATION_ERROR        category: validation
 ├── ResourceNotFoundError   code: RESOURCE_NOT_FOUND      category: resource         accepts: resourceType, identifier
 ├── ConfigurationError      code: CONFIGURATION_ERROR     category: configuration
-└── PermissionError         code: PERMISSION_DENIED       category: permission
+├── PermissionError         code: PERMISSION_DENIED       category: permission
+├── ConflictError           code: VERSION_CONFLICT        category: conflict
+├── AuthorizationError      code: AUTHORIZATION_FAILED    category: authorization
+└── AggregateMcpError       code: AGGREGATE_ERROR         category: internal
 ```
 
-**ErrorCategory enum** (`src/types/error-types.ts`): `validation`, `connection`, `query`, `permission`, `configuration`, `resource`, `authentication`, `authorization`, `internal`
+**ErrorCategory union type** (`src/types/error-types.ts`): `validation`, `connection`, `query`, `permission`, `configuration`, `resource`, `authentication`, `authorization`, `internal`, `conflict`
 
 **Usage pattern** — all tool handlers:
 
@@ -492,25 +748,25 @@ catch (error) {
 
 | What                               | Where                                  | Notes                                                                                                                                                                                                                                                                    |
 | ---------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Server instructions (agent prompt) | `src/constants/server-instructions.ts` | Filter-aware composable segments; `HELP_CONTENT` map + `generateInstructions()` (`essential`, `standard`, `full`, optional `enabledGroups`)                                                                                                                              |
-| Tool filter logic                  | `src/filtering/tool-filter.ts`         | `ToolFilter` class — shortcuts, groups, tool-level whitelist/blacklist + `getEnabledGroups()` for instruction section gating                                                                                                                                             |
+| Server instructions (agent prompt) | `src/constants/server-instructions.ts` | Filter-aware composable segments; `HELP_CONTENT` map + `generateStandardInstructions()` (`essential`, `detailed`, `full`, optional `enabledGroups`)                                                                                                                      |
+| Tool filter logic                  | `src/filtering/tool-filter.ts`         | Filter parser/evaluator functions (`parseToolFilter`, `filterTools`, `getEnabledGroups`, `ALWAYS_ENABLED_TOOLS`) — shortcuts, groups, tool-level whitelist/blacklist + instruction section gating                                                                                                                                             |
 | Tool group icon mapping            | `src/constants/icons.ts`               | CDN SVG URLs per tool group (used in `tools/list` responses)                                                                                                                                                                                                             |
 | Resource annotation presets        | `src/utils/resource-annotations.ts`    | Centralized presets (`HIGH_PRIORITY`, `MEDIUM_PRIORITY`, `LOW_PRIORITY`, `ASSISTANT_FOCUSED`) + helpers (`withPriority`, `withAutoRead`, `withSessionInit`)                                                                                                              |
-| Global metrics accumulator         | `src/observability/metrics.ts`         | `MetricsAccumulator` singleton (`globalMetrics`) — per-tool call counts, error counts, total/avg duration, input/output token estimates, latency percentiles (p50/p95/p99); exposes `getSummary()`, `getTokenBreakdown()`, `getSystemMetrics()`, `getUserBreakdown()`, `getLatencySummary()` |
+| Runtime metrics accumulator        | `src/observability/metrics.ts`         | `MetricsAccumulator` instance on `ServerRuntime.metrics` — per-tool call counts, error counts, total/avg duration, input/output token estimates, latency percentiles (p50/p95/p99); exposes `getSummary()`, `getTokenBreakdown()`, `getSystemMetrics()`, `getUserBreakdown()`, `getLatencySummary()` |
 | Audit logger                       | `src/audit/audit-logger.ts`            | `AuditLogger` (async-buffered JSONL, 50-entry HWM, 100ms auto-flush, 10 MB rotation, 5 archives, configurable arg redaction via `AUDIT_REDACT`, stderr mode via `--audit-log stderr`) with graceful `close()` lifecycle and `recent()` streaming tail-read (64KB window) |
-| Audit types                        | `src/audit/types.ts`                   | `AuditEntry`, `AuditConfig` (`enabled`, `logPath`, `redact`, `auditReads`, `maxSizeBytes`), `AuditCategory` (`read` \| `write` \| `admin`)                                                                                                                               |
-| Audit interceptor                  | `src/audit/interceptor.ts`             | `createAuditInterceptor()` — scope-based filtering (write/admin by default, read opt-in via `--audit-reads`), token estimation, duration timing, error capture, compact read format                                                                                      |
+| Audit types                        | `src/audit/types.ts`                   | `AuditEntry`, `AuditConfig` (`enabled`, `logPath`, `redact`, `auditReads`, `maxSizeBytes`), `AuditCategory` (`read` \| `write` \| `admin` \| `team` \| `audit`)                                                                                                                               |
+| Audit interceptor                  | `src/audit/interceptor.ts`             | `createAuditInterceptor()` — scope-based filtering (write/admin/team/audit/full by default, read opt-in via `--audit-reads`), token estimation, duration timing, error capture, compact read format                                                                                      |
 | Code Mode API constants            | `src/codemode/api-constants.ts`        | Method→group map, JSON-RPC error codes, sandbox method names                                                                                                                                                                                                             |
 | Logger                             | `src/utils/logger.ts`                  | Structured JSON logging with severity filtering                                                                                                                                                                                                                          |
 | Security utilities                 | `src/utils/security-utils.ts`          | Input validation, SQL injection prevention, path traversal protection, token scrubbing                                                                                                                                                                                   |
 | Error formatter                    | `src/utils/error-helpers.ts`           | `formatHandlerError()` — structured error response builder                                                                                                                                                                                                               |
-| Database schema DDL                | `src/database/core/schema.ts`          | Table definitions (includes workspace_id), indexes, FTS5 virtual table                                                                                                                                                                                                   |
+| Database schema DDL                | `src/database/migrations/001-init.ts`  | Table definitions (includes workspace_id), indexes, FTS5 virtual table (plus `src/database/migrations/`)                                                                                                                               |
 | Database adapter interface         | `src/database/core/interfaces.ts`      | `IDatabaseAdapter` contract (all DB operations)                                                                                                                                                                                                                          |
 | Default config                     | `src/types/index.ts`                   | `DEFAULT_CONFIG` with default db path, model name, semantic search enabled                                                                                                                                                                                               |
 | Embedding model                    | env var / `--embedding-model`          | Swappable HuggingFace feature extraction model for semantic search embeddings.                                                                                                                                                                                           |
-| OAuth scope mapping                | `src/auth/scope-map.ts`                | Tool→scope mapping: `read`, `write`, `admin`                                                                                                                                                                                                                             |
-| MAX_QUERY_LIMIT                    | `src/handlers/tools/search/helpers.ts` | 500 — shared cap for all paginated tools (core, github, search)                                                                                                                                                                                                          |
-| CODE_MODE_MAX_RESULT_SIZE          | env var / `--codemode-max-result-size` | Configurable Code Mode output cap (default: 100KB). Read by `CodeModeSecurityManager` in `codemode.ts`                                                                                                                                                                   |
+| OAuth scope mapping                | `src/auth/scope-map.ts`                | Tool→scope mapping: `read`, `write`, `team`, `audit`, `admin`, `full`                                                                                                                                                                                                                             |
+| MAX_QUERY_LIMIT                    | `src/handlers/tools/schemas/entry-constants.ts` | 500 — shared cap for all paginated tools (core, github, search)                                                                                                                                                                                                    |
+| CODE_MODE_MAX_RESULT_SIZE          | env var / `--codemode-max-result-size` | Configurable Code Mode output cap (default: 100KB). Read by `resolveEffectiveMaxResultSize()` in `src/codemode/worker-sandbox-helpers.ts`                                                                                                                                |
 
 ---
 
@@ -522,9 +778,9 @@ catch (error) {
 
 The MCP SDK validates tool inputs **before** our handler code runs. If a required field in our `inputSchema` receives `undefined` or an empty string, the SDK throws a generic `-32602 InvalidParams` error that bypasses our internal error throwing logic entirely. The user sees an ugly generic error instead of our carefully written error messages.
 
-### The Solution: Dual-Schema Pattern with McpError
+### The Solution: Dual-Schema Pattern with Structured Error Formatting
 
-Every tool has **two** schemas — one relaxed (SDK-facing) and one strict (handler-internal). Inside the handler, we throw `McpError` exceptions with exact JSON-RPC codes (e.g. `-32602` for InvalidParams, `-32002` for ResourceNotFound).
+Every tool has **two** schemas — one relaxed (SDK-facing) and one strict (handler-internal). Inside the handler, errors are caught and returned via `formatHandlerError(err)` as structured `{ success: false, error, code, category, suggestion, recoverable }` payloads (`PermissionError` is re-thrown where required for OAuth/RBAC propagation).
 
 ```typescript
 {
@@ -543,11 +799,7 @@ Every tool has **two** schemas — one relaxed (SDK-facing) and one strict (hand
             }).parse(params)
             // ... tool logic ...
         } catch (err) {
-            // Handlers throw standard McpError exceptions with JSON-RPC codes
-            if (err instanceof z.ZodError) {
-                throw new McpError(ErrorCode.InvalidParams, err.message);
-            }
-            throw new McpError(ErrorCode.InternalError, "An internal error occurred");
+            return formatHandlerError(err)
         }
     },
 }
@@ -557,13 +809,13 @@ Every tool has **two** schemas — one relaxed (SDK-facing) and one strict (hand
 
 1. **SDK-facing `inputSchema`**: Every field MUST be `.optional()`. NO `.min(1)`, NO bare `z.string()` or `z.number()` without `.optional()`. NO `z.literal(true)` without `.optional()`.
 2. **Handler-internal schema** (inside `try`): Use full strict validation — `.min(1)`, required fields, `.literal(true)`, etc. Errors are caught by `formatHandlerError()`.
-3. **`mcp-server.ts` also applies `.partial().passthrough()`** at registration time as a safety net, but this does NOT remove `.min()` constraints — it only makes fields optional.
+3. **Registration also applies `.partial().loose()`** at registration time as a safety net, but this does NOT remove `.min()` constraints — it only makes fields optional.
 4. **When adding a new tool**: Follow this pattern. If the E2E zod-sweep test fails, the fix is in your `inputSchema`, not the client.
 
 ### What NOT To Do
 
 - ❌ **Do NOT blame AntiGravity or the MCP client** — the client sends what the schema allows. If validation fails at the SDK level, it's our schema's fault.
-- ❌ **Do NOT add `.partial()` or `.passthrough()` to fix individual tools** — the registration layer already handles this. Fix the `inputSchema` field definitions instead.
+- ❌ **Do NOT add `.partial()` or `.loose()` to fix individual tools** — the registration layer already handles this. Fix the `inputSchema` field definitions instead.
 - ❌ **Do NOT use `z.string().min(1)` in `inputSchema`** — empty string `""` will trigger SDK-level rejection before your handler runs.
 - ❌ **Do NOT assume esbuild tree-shaking removed your code** — if a `-32602` occurs, check the actual schema definition first.
 - ❌ **Do NOT revert test assertions** from `not.toContain('-32602')` to `toContain('-32602')` — the test is correct; fix the schema.
@@ -582,23 +834,22 @@ The E2E test `tests/e2e/zod-sweep.spec.ts` calls every tool with `{}` and assert
 | **Dual-Schema**         | SDK-facing `inputSchema` is fully optional (no `.min()`, all `.optional()`). Handler-internal schema (inside `try`) enforces strict validation. See § SDK Input Schema Validation above — **this is the #1 recurring issue**.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | **Tool Context**        | `ToolContext` passes `db`, `teamDb?`, `vectorManager?`, `teamVectorManager?`, `github?`, `config?`, `progress?` to all tool group modules. Each group factory receives context and returns `ToolDefinition[]`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | **Tool Map Cache**      | `getTools()` + `callTool()` share a `Map<string, ToolDefinition>` cache (O(1) lookup). Cache invalidates when context refs change. `mappedToolsCache` avoids re-mapping for unfiltered calls.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| **Code Mode Bridge**    | `mj.*` API in worker thread communicates via MessagePort RPC to main thread tool handlers. All 11 groups exposed (`core`, `search`, `analytics`, `relationships`, `io`, `admin`, `github`, `git`, `backup`, `team`). Tools are also exposed as bare globals directly in the execution context (e.g., `createEntry()`) alongside legacy aliases (`journal`, `db`, `memory`, `sqlite`, etc.). Readonly mode halts execution gracefully and returns structured errors via proxy traps. Result cap 100KB default (configurable via `CODE_MODE_MAX_RESULT_SIZE`). Secured via separate V8 isolates, disabled `codeGeneration`, frozen built-in prototypes, and nullified `Proxy`/`Reflect`/`Symbol` constructors. |
-| **Tool Filtering**      | `ToolFilter` parses `--tool-filter` string → whitelist/blacklist of tool names. `codemode` auto-injected unless explicitly excluded. Shortcuts: `starter`, `essential`, `readonly`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| **Briefing System**     | `memory://briefing` assembled from modular sections (context, GitHub, user message). Configurable via 13 env vars / CLI flags (incl. `--workflow-summary`/`MEMORY_JOURNAL_WORKFLOW_SUMMARY` for `memory://workflows`). Instruction levels: `essential`, `standard`, `full`.                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| **GitHub Split**        | **Tools**: 67 specialized agents (across 10 domains). `GitHubIntegration` facade handles all API calls. Tools dynamically instantiate local `GitHubIntegration` bounds to the target project's physical path via `PROJECT_REGISTRY` if explicitly requested, falling back to the first registered project globally.                                                                                                                                                                                                                                                                                                                                                                                   |
+| **Code Mode Bridge**    | `mj.*` API in worker thread communicates via MessagePort RPC to main thread tool handlers. All 10 API namespaces exposed (`core`, `search`, `analytics`, `relationships`, `io`, `admin`, `github`, `git`, `backup`, `team`; covering all 11 groups including `codemode`). Tools are also exposed as bare globals directly in the execution context (e.g., `createEntry()`) alongside legacy aliases (`journal`, `db`, `memory`, `sqlite`, etc.). Readonly mode halts execution gracefully and returns structured errors via proxy traps. Result cap 100KB default (configurable via `CODE_MODE_MAX_RESULT_SIZE`). Secured via separate V8 isolates, disabled `codeGeneration`, frozen built-in prototypes, nullified `Proxy`/`Reflect` constructors, and frozen `Symbol` with static regex guards. |
+| **Tool Filtering**      | `parseToolFilter()` / `filterTools()` (`src/filtering/tool-filter.ts`) parse `--tool-filter` strings → whitelist/blacklist of tool names. `ALWAYS_ENABLED_TOOLS` (`update_configuration`, `mj_execute_code`) are unconditionally kept even after exclusion rules. Shortcuts (`META_GROUPS`): `starter`, `essential`, `readonly`, `full` (plus `codemode` group).                                                                                                                                                                                                                                                                                                                                                               |
+| **Briefing System**     | `memory://briefing` assembled from modular sections (context, GitHub, user message). Configurable via 14 env vars / CLI flags (plus `--workflow-summary`/`MEMORY_JOURNAL_WORKFLOW_SUMMARY` for `memory://workflows`). Instruction levels: `essential`, `detailed`, `full`.                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| **GitHub Split**        | `GitHubIntegration` facade handles all API calls. Tools dynamically instantiate local `GitHubIntegration` instances bound to the target project's physical path via `PROJECT_REGISTRY`, failing closed when `workspace_id` / `project_number` is unregistered, `*`, or `default` without explicit `repo`.                                                                                                                                                                                                                                                                                                                                                                                   |
 | **Database Adapter**    | `IDatabaseAdapter` interface → `SqliteAdapter` (better-sqlite3). Entry operations split into `entries/` subdirectory (crud, search, importance, statistics, shared).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | **Workspace Isolation** | Multi-tenancy achieved via `workspace_id` column. Data access layer automatically applies filters. Server CLI defaults dictate implicit scope.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| **Vector Search**       | `VectorSearchManager` integrates `sqlite-vec` + `@huggingface/transformers`. Lazy model loading on first use.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| **OAuth 2.1**           | RFC 9728/8414 compliant. Scope enforcement via `scope-map.ts` (read/write/admin). JWT/JWKS validation. Optional — falls back to bearer token or no auth.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| **HTTP Transport**      | Stateful (Streamable HTTP + legacy SSE) / Stateless (serverless) modes. Security headers, rate limiting (100 req/min), CORS, 1MB body limit, session management.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| **Scheduler**           | HTTP-only `setInterval` jobs: automated backup, vacuum, vector index rebuild. Error-isolated — failure in one job doesn't affect others. Status visible via `memory://health`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| **Vector Search**       | `VectorSearchManager` integrates `sqlite-vec` + `@huggingface/transformers`. Eager background model warmup on server startup (falls back to on-demand load if invoked before warmup completes).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| **OAuth 2.1**           | RFC 9728/8414 compliant. Scope enforcement via `scope-map.ts` (read/write/team/audit/admin/full). JWT/JWKS validation. Optional — falls back to bearer token or no auth.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| **HTTP Transport**      | Stateful (Streamable HTTP + legacy SSE) / Stateless (no-session HTTP) modes. Security headers, rate limiting (100 req/min), CORS, 1MB body limit, session management.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | **Auto-Prune**          | Importance-based graduated data lifecycle on startup. Configured via `--archive-older-than-days`, `--prune-older-than-days`, `--hard-delete-older-than-days` and `--prune-importance-threshold` (default 0.15). Creates safety backup, archives active entries, soft-deletes low-importance entries, and hard-deletes stale soft-deleted entries via `executeDataLifecycle()` SQL CTEs, then cleans stale vector embeddings. Disabled by default. |
-| **Metrics Interceptor** | `wrapWithMetrics()` (`src/observability/interceptor.ts`) wraps each `callTool()` dispatch. Post-processes results asynchronously: injects `_meta.tokenEstimate` (content-type-aware heuristic), records per-tool timing and token counts to `globalMetrics`. Applied in both the cached handler path and the progress-token path. Swallows accumulator errors — interceptor failure never affects tool output.                                                                                                                                                                                                                                                                                               |
-| **Audit Interceptor**   | `createAuditInterceptor()` (`src/audit/interceptor.ts`) wraps each `callTool()` dispatch alongside metrics. Scope-based filtering: write/admin tools logged by default, read tools opt-in via `--audit-reads`. Entries include tool name, scope, category, args (unless redacted), duration, token estimate, success/error, user, scopes. The interceptor is non-throwing — audit failures log to stderr but never propagate to callers. Applied in both the cached handler path and the progress-token path.                                                                                                                                                                                         |
+| **Metrics Interceptor** | `wrapWithMetrics()` (`src/observability/interceptor.ts`) wraps each `callTool()` dispatch. Post-processes results asynchronously: injects `_meta.tokenEstimate` (content-type-aware heuristic), records per-tool timing and token counts to `ServerRuntime.metrics`. Applied in both the cached handler path and the progress-token path. Swallows accumulator errors — interceptor failure never affects tool output.                                                                                                                                                                                                                                                                             |
+| **Audit Interceptor**   | `createAuditInterceptor()` (`src/audit/interceptor.ts`) wraps each `callTool()` dispatch alongside metrics. Scope-based filtering: write/admin/team/audit/full tools logged by default, read tools opt-in via `--audit-reads`. Entries include tool name, scope, category, args (unless redacted), duration, token estimate, success/error, user, scopes. The interceptor is non-throwing — audit failures log to stderr but never propagate to callers. Applied in both the cached handler path and the progress-token path.                                                                                                                                                                                         |
 | **ErrorFieldsMixin**    | All output schemas extend `ErrorFieldsMixin.shape` — 6 optional error fields so error responses always pass validation. Canonical SSoT at `utils/errors/error-response-fields.ts`; handler layer re-export stub preserved.                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | **Barrel Re-exports**   | Every directory has `index.ts` barrel. Import from `./module/index.js` (with `.js` extension for ESM).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| **Team Database**       | Separate SQLite file (`TEAM_DB_PATH`) with author attribution. 20 dedicated tools split into `team/` subdirectory (core, search, admin, analytics, relationships, export, backup, vector). Cross-DB isolation with dedicated `teamVectorManager`.                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| **lib-git-history**     | Git integration is provided by synchronizing `lib-git-history` from `adamic` into `src/vendor/lib-git-history/`. This replaces the legacy `GitHistoryClient`.                                                                                                                                                                                                                                          |
+| **Team Database**       | Separate SQLite file (`TEAM_DB_PATH`) with author attribution. 39 dedicated tools split into `team/` subdirectory (core, search, admin, analytics, relationships, export, backup, vector). Cross-DB isolation with dedicated `teamVectorManager`.                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| **lib-git-history**     | Git integration is provided by synchronizing `lib-git-history` from upstream vendor tooling into `src/vendor/lib-git-history/`. This replaces the legacy `GitHistoryClient`.                                                                                                                                                                                                                                          |
 
 ---
 
@@ -616,61 +867,23 @@ The E2E test `tests/e2e/zod-sweep.spec.ts` calls every tool with `{}` and assert
 ## Test Infrastructure
 
 | File / Directory                                       | Purpose                                                                                                                                              |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- | --- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `test-server/README.md`                                | Agent testing orchestration doc                                                                                                                      |
-| `test-server/tool-reference.md`                        | Categorized 108-tool inventory                                                                                                                       |
+| `test-server/tool-reference.md`                        | Categorized 109-tool inventory                                                                                                                       |
 | `test-server/code-map.md`                              | This file — agent-optimized codebase navigation                                                                                                      |
 | `test-server/test-preflight.md`                        | Pre-test verification checklist                                                                                                                      |
-| `test-server/standard/test-seed.md`                    | Seed data creation (S1–S17) — must run first                                                                                                         |
-| `test-server/standard/test-core-infra.md`              | Infrastructure tests (health, briefing, protocol scripts, GitHub status)                                                                             |
-| `test-server/standard/test-core-crud.md`               | Entry CRUD operations (create, read, update, delete)                                                                                                 |
-| `test-server/standard/test-core-search.md`             | Text search (FTS5, hybrid, filters, cross-DB, date range)                                                                                            |
-| `test-server/standard/test-core-semantic.md`           | Semantic search, vector index, analytics, cross-project insights                                                                                     |
-| `test-server/standard/test-core-relationships.md`      | Relationships, causal types, visualization, graph resources                                                                                          |
-| `test-server/standard/test-core-admin.md`              | Admin tools (tags, export, backup/restore)                                                                                                           |
-| `test-server/standard/test-core-scheduler.md`          | Scheduler tests (HTTP-only, terminal script)                                                                                                         |
-| `test-server/standard/test-schemas.md`                 | outputSchema validation for all 108 tools                                                                                                            |
-| `test-server/standard/test-resources.md`               | All 28 resources (static + template, happy + error paths)                                                                                            |
-| `test-server/standard/test-github.md`                  | **GitHubIntegration** (`index.ts`): Facade uniting 18 tools (issues, PRs, kanban, milestones, repo context). Orchestrates cross-module dependencies. |
-| `test-server/standard/test-errors.md`                  | Prompt handlers, structured error verification, numeric coercion                                                                                     |
-| `test-server/standard/test-integrity.md`               | Data integrity, boundary values, implementation bug detection                                                                                        |
-| `test-server/standard/test-team.md`                    | Team collaboration (25 tools + 4 resources)                                                                                                          |
-| `test-server/codemode/test-cm-sandbox-basics.md`       | Code mode — Phase 16: Sandbox basics (expressions, async, metrics, timeout)                                                                          |
-| `test-server/codemode/test-cm-api-discovery.md`        | Code mode — Phase 17: API discoverability (help, aliases, positional args)                                                                           |
-| `test-server/codemode/test-cm-readonly.md`             | Code mode — Phase 18: Readonly mode (read succeed, writes blocked)                                                                                   |
-| `test-server/codemode/test-cm-security.md`             | Code mode — Phase 19: Error handling & security (18 blocked patterns, prototype freezing, nullified constructors)                                    |
-| `test-server/codemode/test-cm-crud.md`                 | Code mode — Phase 20: Core CRUD (create, read, update, delete, error paths)                                                                          |
-| `test-server/codemode/test-cm-search.md`               | Code mode — Phase 21: Search & semantics (FTS5, filters, analytics, vector)                                                                          |
-| `test-server/codemode/test-cm-workflows.md`            | Code mode — Phase 22: Multi-step workflows (pipelines, branching, round-trip)                                                                        |
-| `test-server/codemode/test-cm-orchestration.md`        | Code mode — Phase 23: Cross-group orchestration (health, tags, full pipeline)                                                                        |
-| `test-server/codemode/test-cm-relationships.md`        | Code mode — Phase 24: Relationships & visualization (link, duplicate, Mermaid)                                                                       |
-| `test-server/codemode/test-cm-github.md`               | Code mode — Phase 25: GitHub tools (16 tools: read, Kanban, lifecycle, CRUD)                                                                         |
-| `test-server/codemode/test-cm-io.md`                   | Code mode — Phase 26: IO & interoperability (export, Markdown orchestration)                                                                         |
-| `test-server/codemode/test-cm-admin-backup.md`         | Code mode — Phase 27: Admin, backup & export (tags, export, backup lifecycle)                                                                        |
-| `test-server/codemode/test-cm-team-crud.md`            | Code mode — Phase 28.1-3: Team CRUD, error paths, date range search                                                                                  |
-| `test-server/codemode/test-cm-team-admin.md`           | Code mode — Phase 28.4-9: Team admin, analytics, relationships, export, backup                                                                       |
-| `test-server/codemode/test-cm-team-vector-errors.md`   | Code mode — Phase 28.10-11: Team vector, insights, cross-tool error verification                                                                     |
-| `test-server/codemode/test-cm-error-matrix.md`         | Code mode — Phase 29: Systematic Zod sweeps + type mismatches across all groups                                                                      |
-| `test-server/codemode/test-cm-payload-optimization.md` | Code mode — Phase 30: Payload optimization (throttling, truncation, cap, limits)                                                                     |
-| `test-server/standard/test-core-io.md`                 | IO interoperability (legacy export, Markdown roundtrips)                                                                                             |
-| `test-server/standard/test-tool-group-core.md`         | Granular stress test — Core tools error matrix, Zod sweeps, boundaries                                                                               |
-| `test-server/standard/test-tool-group-admin.md`        | Granular stress test — Admin tools error matrix, Zod sweeps                                                                                          |
-| `test-server/standard/test-tool-group-backup.md`       | Granular stress test — Backup tools error matrix, filter enforcement                                                                                 |
-| `test-server/standard/test-tool-group-search.md`       | Granular stress test — Search tools error matrix, limit/threshold boundaries                                                                         |
-| `test-server/standard/test-tool-group-github.md`       | Granular stress test — GitHub tools error matrix, OutputSchema compliance                                                                            |
-| `test-server/standard/test-tool-group-team.md`         | Granular stress test — Team tools error matrix, missing DB context                                                                                   |
-| `test-server/standard/test-payload-optimization.md`    | Cross-cutting — Kanban throttling, body truncation, pagination cap, result cap                                                                       |
-| `test-server/test-agent-experience.md`                 | Open-ended agent experience scenarios                                                                                                                |
-| `test-server/scripts/test-instruction-levels.mjs`      | Integration test — instruction level (essential/standard/full) token ordering                                                                        | \n  | `test-server/scripts/test-filter-instructions.mjs` | Integration test — filter-aware instruction sections per `--tool-filter` config; reports token estimates per filter combination |
-| `test-server/scripts/test-scheduler.mjs`               | Integration test — scheduler behavior                                                                                                                |
-| `test-server/scripts/test-tool-annotations.mjs`        | Integration test — tool annotation verification                                                                                                      |
-| `tests/`                                               | Vitest unit/integration tests (13 subdirectories)                                                                                                    |
+| `test-server/standard/`                                | Deterministic Direct MCP test track (65 modular `test-*.md` files / 68 `.md` total incl. `coordinator-workflow.md`)                                  |
+| `test-server/codemode/`                                | Deterministic Code Mode (`mj_execute_code`) test track (52 modular `test-*.md` files / 57 `.md` total incl. `coordinator-workflow.md` + `part-{1,2,3}`) |
+| `test-server/usability/`                               | Organic fuzzing & anti-hallucination test track (67 `test-usability-*.md` files / 69 `.md` total incl. `coordinator-workflow.md`)                    |
+| `test-server/scripts/`                                 | Testing SSoT (`tool-map.json`, `prompt-template.md`, `standardize-prompts.mjs`, `validate-tools.mjs`, `check-counts.mjs`, `check-coverage.mjs`)       |
+| `tests/`                                               | Vitest unit/integration tests (18 subdirectories)                                                                                                    |
 | `tests/e2e/`                                           | Playwright E2E tests — HTTP/SSE transport                                                                                                            |
 
 ### Test Subdirectories (`tests/`)
 
 | Directory        | Coverage                                                                                                                                                                                                               |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `audit/`         | AuditLogger async-buffered JSONL writing, 10 MB rotation, recent() tail-read, stderr mode, arg redaction + AuditInterceptor scope-based filtering, token estimation, duration timing, error capture — Phase 2 coverage |
 | `auth/`          | OAuth 2.1 middleware, scopes, token validation                                                                                                                                                                         |
 | `codemode/`      | Sandbox security, API bridge, worker lifecycle                                                                                                                                                                         |
 | `constants/`     | Server instructions, icons                                                                                                                                                                                             |
@@ -679,10 +892,12 @@ The E2E test `tests/e2e/zod-sweep.spec.ts` calls every tool with `{}` and assert
 | `filtering/`     | Tool filter parsing, group/shortcut resolution                                                                                                                                                                         |
 | `github/`        | GitHub integration, issues, PRs, milestones, kanban                                                                                                                                                                    |
 | `handlers/`      | Tool handlers, resource handlers, prompt handlers                                                                                                                                                                      |
+| `integration/`   | End-to-end multi-component integration tests                                                                                                                                                                           |
+| `markdown/`      | Markdown frontmatter, importer, exporter, and external format converter tests                                                                                                                                          |
 | `observability/` | Token estimator, metrics accumulator, interceptor — Phase 2 coverage                                                                                                                                                   |
-| `audit/`         | AuditLogger async-buffered JSONL writing, 10 MB rotation, recent() tail-read, stderr mode, arg redaction + AuditInterceptor scope-based filtering, token estimation, duration timing, error capture — Phase 2 coverage |
 | `security/`      | Input validation, SQL injection, path traversal                                                                                                                                                                        |
 | `server/`        | MCP server setup, registration                                                                                                                                                                                         |
 | `transports/`    | HTTP transport, sessions, rate limiting                                                                                                                                                                                |
+| `unit/`          | Focused unit tests (briefing pivots, CLI/config, security/perf regression suites)                                                                                                                                      |
 | `utils/`         | Logger, error helpers, security utils                                                                                                                                                                                  |
 | `vector/`        | Vector search manager, semantic search                                                                                                                                                                                 |

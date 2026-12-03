@@ -5,6 +5,7 @@
 import { describe, it, expect } from 'vitest'
 import { applyArgInterceptions } from '../../src/codemode/param-normalizer.js'
 import { wrapResult } from '../../src/codemode/worker-result-proxy.js'
+import { createContextProxy } from '../../src/codemode/worker/namespace-shims.js'
 import { JournalApi } from '../../src/codemode/api/journal-api.js'
 import type { ToolDefinition } from '../../src/types/index.js'
 
@@ -71,10 +72,11 @@ describe('Anti-Hallucination Fixes', () => {
             const rawResult = { success: true, entries: [{ id: 1 }, { id: 2 }], count: 2 }
             const wrapped = wrapResult(rawResult) as Record<string, unknown> & { slice: (start?: number, end?: number) => unknown }
 
-            expect(wrapped.data).toBe(rawResult.entries)
-            expect(wrapped.items).toBe(rawResult.entries)
-            expect(wrapped.rows).toBe(rawResult.entries)
-            expect((wrapped.result as any).entries).toBe(rawResult.entries)
+            expect(wrapped.data).toEqual(rawResult.entries)
+            expect(wrapped.data).toBe(wrapped.entries)
+            expect(wrapped.items).toBe(wrapped.entries)
+            expect(wrapped.rows).toBe(wrapped.entries)
+            expect((wrapped.result as Record<string, unknown>)['entries']).toBe(wrapped.entries)
         })
 
         it('should allow calling array methods via result proxy when accessed via alias', () => {
@@ -83,6 +85,38 @@ describe('Anti-Hallucination Fixes', () => {
 
             expect(wrapped.data.slice(0, 1)).toEqual([{ id: 1 }])
             expect(wrapped.items.map((i: any) => i.id)).toEqual([1, 2])
+        })
+
+        it('should unwrap wrapped element proxies in indexOf, includes, and lastIndexOf', () => {
+            const item1 = { id: 1 }
+            const item2 = Object.freeze({ id: 2 })
+            const rawResult = { success: true, entries: [item1, item2, item1], count: 3 }
+            const wrapped = wrapResult(rawResult) as any
+
+            const firstWrapped = wrapped[0]
+            const secondWrapped = wrapped.entries[1]
+
+            // Forwarded object-level array search methods
+            expect(wrapped.indexOf(firstWrapped)).toBe(0)
+            expect(wrapped.indexOf(firstWrapped, 1)).toBe(2)
+            expect(wrapped.includes(firstWrapped)).toBe(true)
+            expect(wrapped.includes(secondWrapped)).toBe(true)
+            expect(wrapped.includes(firstWrapped, 3)).toBe(false)
+            expect(wrapped.lastIndexOf(firstWrapped)).toBe(2)
+            expect(wrapped.lastIndexOf(secondWrapped, 0)).toBe(-1)
+            expect(wrapped.includes()).toBe(false)
+
+            // Direct array proxy search methods
+            expect(wrapped.entries.indexOf(firstWrapped)).toBe(0)
+            expect(wrapped.entries.indexOf(secondWrapped)).toBe(1)
+            expect(wrapped.entries.includes(secondWrapped)).toBe(true)
+            expect(wrapped.entries.lastIndexOf(firstWrapped)).toBe(2)
+            expect(wrapped.entries.includes()).toBe(false)
+
+            // Unwrapped item from find/map still matches
+            const found = wrapped.find((e: { id: number }) => e.id === 2)
+            expect(wrapped.indexOf(found)).toBe(1)
+            expect(wrapped.entries.includes(found)).toBe(true)
         })
     })
 
@@ -124,7 +158,7 @@ describe('Anti-Hallucination Fixes', () => {
                 success: true,
                 project: {
                     name: 'mysql-mcp',
-                    path: 'C:/Users/chris/Desktop/mysql-mcp',
+                    path: 'C:/workspace/mysql-mcp',
                     project_number: 2,
                     id: 2,
                 },
@@ -133,7 +167,7 @@ describe('Anti-Hallucination Fixes', () => {
 
             expect(wrapped.project_number).toBe(2)
             expect(wrapped.name).toBe('mysql-mcp')
-            expect(wrapped.path).toBe('C:/Users/chris/Desktop/mysql-mcp')
+            expect(wrapped.path).toBe('C:/workspace/mysql-mcp')
         })
     })
 
@@ -149,10 +183,10 @@ describe('Anti-Hallucination Fixes', () => {
 
             expect(wrapped.success).toBe(false)
             expect(wrapped.error).toBe('[ENTRY_NOT_FOUND] Entry 6259 not found')
-            expect(wrapped.relationships).toEqual([])
-            expect(wrapped.entries).toEqual([])
+            expect(() => wrapped.relationships).toThrow('Entry 6259 not found')
+            expect(() => wrapped.entries).toThrow('Entry 6259 not found')
             expect(typeof wrapped.map).toBe('function')
-            expect((wrapped.map as () => unknown[])()).toEqual([])
+            expect(() => (wrapped.map as () => unknown[])()).toThrow('Entry 6259 not found')
         })
     })
 
@@ -174,6 +208,22 @@ describe('Anti-Hallucination Fixes', () => {
             expect(instance).toBe(bindings)
             expect(typeof instance['searchEntries']).toBe('function')
             expect(typeof instance['createEntry']).toBe('function')
+        })
+    })
+
+    describe('Context Proxy camelCase-to-snake_case Fallback', () => {
+        it('should resolve camelCase property reads and context.get() against snake_case keys normalized by MCP', async () => {
+            const proxy = createContextProxy({
+                platform_arch_content: '# Architecture Decision',
+                directKey: 'exact',
+            })
+
+            expect(proxy['platformArchContent']).toBe('# Architecture Decision')
+            expect(proxy['platform_arch_content']).toBe('# Architecture Decision')
+            expect(proxy['directKey']).toBe('exact')
+
+            const getFn = proxy['get'] as (key?: string) => Promise<unknown>
+            await expect(getFn('platformArchContent')).resolves.toBe('# Architecture Decision')
         })
     })
 })

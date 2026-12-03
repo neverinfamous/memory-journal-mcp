@@ -108,10 +108,15 @@ describe('ProjectsManager — branch coverage', () => {
             expect(result!.projectTitle).toBe('Org Project')
         })
 
-        it('should return null when all sources fail', async () => {
-            client.graphqlWithAuth = vi.fn().mockRejectedValue(new Error('fail'))
+        it('should return null when every source reports the project was not found', async () => {
+            client.graphqlWithAuth = vi.fn().mockRejectedValue(new Error('Project could not be found'))
             const result = await projects.getProjectKanban('owner', 1)
             expect(result).toBeNull()
+        })
+
+        it('should rethrow when a project lookup fails for a reason other than not found', async () => {
+            client.graphqlWithAuth = vi.fn().mockRejectedValue(new Error('fail'))
+            await expect(projects.getProjectKanban('owner', 1)).rejects.toThrow('fail')
         })
 
         it('should return null when no Status field', async () => {
@@ -164,6 +169,51 @@ describe('ProjectsManager — branch coverage', () => {
             const result = await projects.getProjectKanban('owner', 1)
             expect(result).not.toBeNull()
             expect(result!.columns[0]!.items[0]!.title).toBe('Draft Issue')
+        })
+
+        it('should map REDACTED items with null content to Redacted Item', async () => {
+            client.graphqlWithAuth = vi.fn().mockResolvedValue({
+                user: {
+                    projectV2: {
+                        id: 'P1',
+                        title: 'Test',
+                        fields: {
+                            nodes: [
+                                {
+                                    id: 'SF1',
+                                    name: 'Status',
+                                    options: [{ id: 'opt1', name: 'Todo' }],
+                                },
+                            ],
+                        },
+                        items: {
+                            nodes: [
+                                {
+                                    id: 'item-redacted',
+                                    type: 'REDACTED',
+                                    createdAt: '2025-01-01',
+                                    updatedAt: '2025-01-01',
+                                    fieldValues: {
+                                        nodes: [],
+                                    },
+                                    content: null,
+                                },
+                            ],
+                        },
+                    },
+                },
+            })
+            const result = await projects.getProjectKanban('owner', 1)
+            expect(result).not.toBeNull()
+            const noStatus = result?.columns.find((c) => c.status === 'No Status')
+            expect(noStatus).toBeDefined()
+            expect(noStatus?.items[0]).toMatchObject({
+                id: 'item-redacted',
+                title: 'Redacted Item',
+                type: 'REDACTED',
+                url: '',
+                status: 'No Status',
+            })
         })
 
         it('should put items with unknown status into No Status column', async () => {
@@ -750,6 +800,58 @@ describe('RepositoryManager — branch coverage', () => {
             await expect(repo.getWorkflowRuns('o', 'r')).rejects.toThrow()
         })
     })
+
+    describe('getLocalGitStatus — dirtyPaths extraction', () => {
+        it('deduplicates tracked changes, includes renamed from+to, normalizes paths, and caps at 20', async () => {
+            const extraModified = Array.from({ length: 22 }, (_, i) => `src/file-${String(i)}.ts`)
+            client.git = {
+                status: vi.fn().mockResolvedValue({
+                    modified: ['.\\src\\auth.ts', ...extraModified],
+                    staged: ['src/auth.ts'],
+                    created: ['src/new.ts'],
+                    deleted: [],
+                    renamed: [{ from: 'src\\old-name.ts', to: 'src/new-name.ts' }],
+                    conflicted: [],
+                    not_added: ['untracked.tmp'],
+                    current: 'main',
+                    ahead: 1,
+                    behind: 0,
+                    isClean: () => false,
+                }),
+                log: vi.fn(),
+            } as never
+
+            const result = await repo.getLocalGitStatus({ includeResolvedIssues: false })
+            expect(result.isClean).toBe(false)
+            expect(result.modified).toBe(25)
+            expect(result.untracked).toBe(1)
+            expect(result.dirtyPaths).toBeDefined()
+            expect(result.dirtyPaths).toHaveLength(20)
+            expect(result.dirtyPaths![0]).toBe('src/auth.ts')
+            expect(client.git.log).not.toHaveBeenCalled()
+
+            // Verify renamed from+to both appear when under the 20-path cap
+            client.git = {
+                status: vi.fn().mockResolvedValue({
+                    modified: ['.\\src\\a.ts'],
+                    staged: ['src/a.ts'],
+                    created: [],
+                    deleted: [],
+                    renamed: [{ from: 'src\\old.ts', to: './src/new.ts' }],
+                    conflicted: [],
+                    not_added: [],
+                    current: 'main',
+                    ahead: 0,
+                    behind: 0,
+                    isClean: () => false,
+                }),
+                log: vi.fn(),
+            } as never
+            const renamedRes = await repo.getLocalGitStatus({ includeResolvedIssues: false })
+            expect(renamedRes.modified).toBe(2)
+            expect(renamedRes.dirtyPaths).toEqual(['src/a.ts', 'src/new.ts', 'src/old.ts'])
+        })
+    })
 })
 
 // ============================================================================
@@ -872,6 +974,15 @@ describe('MilestonesManager — branch coverage', () => {
             } as never
             const result = await milestones.updateMilestone('o', 'r', 1, { dueOn: null })
             expect(result).not.toBeNull()
+        })
+
+        it('should return null when GitHub returns 404 on update', async () => {
+            const notFoundErr = Object.assign(new Error('Not Found'), { status: 404 })
+            client.octokit = {
+                issues: { updateMilestone: vi.fn().mockRejectedValue(notFoundErr) },
+            } as never
+            const result = await milestones.updateMilestone('o', 'r', 999, { title: 'x' })
+            expect(result).toBeNull()
         })
 
         it('should handle API error', async () => {

@@ -2,6 +2,12 @@ import { logger } from '../../utils/logger.js'
 import { TRAFFIC_CACHE_TTL_MS } from './client.js'
 import type { GitHubClient } from './client.js'
 import type { RepoStats, TrafficData, TrafficReferrer, PopularPath } from '../../types/index.js'
+import {
+    isCachedPopularPathsOrNull,
+    isCachedRepoStatsOrNull,
+    isCachedTrafficDataOrNull,
+    isCachedTrafficReferrersOrNull,
+} from './cache-helpers.js'
 
 export class InsightsManager {
     constructor(private client: GitHubClient) {}
@@ -12,10 +18,8 @@ export class InsightsManager {
         }
 
         const cacheKey = `repostats:${owner}:${repo}`
-        const cached = this.client.getCachedWithTtl(cacheKey, TRAFFIC_CACHE_TTL_MS) as
-            | RepoStats
-            | undefined
-        if (cached) return cached
+        const cached = this.client.getCachedWithTtl(cacheKey, TRAFFIC_CACHE_TTL_MS)
+        if (isCachedRepoStatsOrNull(cached)) return cached
 
         try {
             const response = await this.client.octokit.repos.get({ owner, repo })
@@ -33,6 +37,13 @@ export class InsightsManager {
             this.client.setCache(cacheKey, result)
             return result
         } catch (error) {
+            if (
+                error instanceof Error &&
+                'status' in error &&
+                (error.status === 403 || error.status === 404)
+            ) {
+                this.client.setCache(cacheKey, null)
+            }
             logger.error('Failed to get repo stats', {
                 module: 'GitHub',
                 error: error instanceof Error ? error.message : String(error),
@@ -48,10 +59,8 @@ export class InsightsManager {
         }
 
         const cacheKey = `traffic:${owner}:${repo}`
-        const cached = this.client.getCachedWithTtl(cacheKey, TRAFFIC_CACHE_TTL_MS) as
-            | TrafficData
-            | undefined
-        if (cached) return cached
+        const cached = this.client.getCachedWithTtl(cacheKey, TRAFFIC_CACHE_TTL_MS)
+        if (isCachedTrafficDataOrNull(cached)) return cached
 
         try {
             const [clonesRes, viewsRes] = await Promise.all([
@@ -79,6 +88,13 @@ export class InsightsManager {
             this.client.setCache(cacheKey, result)
             return result
         } catch (error) {
+            if (
+                error instanceof Error &&
+                'status' in error &&
+                (error.status === 403 || error.status === 404)
+            ) {
+                this.client.setCache(cacheKey, null)
+            }
             logger.error('Failed to get traffic data', {
                 module: 'GitHub',
                 error: error instanceof Error ? error.message : String(error),
@@ -88,16 +104,16 @@ export class InsightsManager {
         }
     }
 
-    async getTopReferrers(owner: string, repo: string, limit = 5): Promise<TrafficReferrer[]> {
+    async getTopReferrers(owner: string, repo: string, limit = 5): Promise<TrafficReferrer[] | null> {
         if (!this.client.octokit) {
-            return []
+            return null
         }
 
         const cacheKey = `referrers:${owner}:${repo}`
-        const cached = this.client.getCachedWithTtl(cacheKey, TRAFFIC_CACHE_TTL_MS) as
-            | TrafficReferrer[]
-            | undefined
-        if (cached) return cached.slice(0, limit)
+        const cached = this.client.getCachedWithTtl(cacheKey, TRAFFIC_CACHE_TTL_MS)
+        if (isCachedTrafficReferrersOrNull(cached)) {
+            return cached === null ? null : cached.slice(0, limit)
+        }
 
         try {
             const response = await this.client.octokit.rest.repos.getTopReferrers({ owner, repo })
@@ -111,25 +127,32 @@ export class InsightsManager {
             this.client.setCache(cacheKey, result)
             return result.slice(0, limit)
         } catch (error) {
+            if (
+                error instanceof Error &&
+                'status' in error &&
+                (error.status === 403 || error.status === 404)
+            ) {
+                this.client.setCache(cacheKey, null)
+            }
             logger.error('Failed to get top referrers', {
                 module: 'GitHub',
                 error: error instanceof Error ? error.message : String(error),
                 context: { owner, repo },
             })
-            return []
+            return null
         }
     }
 
-    async getPopularPaths(owner: string, repo: string, limit = 5): Promise<PopularPath[]> {
+    async getPopularPaths(owner: string, repo: string, limit = 5): Promise<PopularPath[] | null> {
         if (!this.client.octokit) {
-            return []
+            return null
         }
 
         const cacheKey = `paths:${owner}:${repo}`
-        const cached = this.client.getCachedWithTtl(cacheKey, TRAFFIC_CACHE_TTL_MS) as
-            | PopularPath[]
-            | undefined
-        if (cached) return cached.slice(0, limit)
+        const cached = this.client.getCachedWithTtl(cacheKey, TRAFFIC_CACHE_TTL_MS)
+        if (isCachedPopularPathsOrNull(cached)) {
+            return cached === null ? null : cached.slice(0, limit)
+        }
 
         try {
             const response = await this.client.octokit.rest.repos.getTopPaths({ owner, repo })
@@ -144,12 +167,19 @@ export class InsightsManager {
             this.client.setCache(cacheKey, result)
             return result.slice(0, limit)
         } catch (error) {
+            if (
+                error instanceof Error &&
+                'status' in error &&
+                (error.status === 403 || error.status === 404)
+            ) {
+                this.client.setCache(cacheKey, null)
+            }
             logger.error('Failed to get popular paths', {
                 module: 'GitHub',
                 error: error instanceof Error ? error.message : String(error),
                 context: { owner, repo },
             })
-            return []
+            return null
         }
     }
 }

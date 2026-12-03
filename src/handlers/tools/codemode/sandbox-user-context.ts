@@ -1,0 +1,115 @@
+/**
+ * Builds the frozen sandbox `context` object (session scope, registry payload, result-size limits).
+ * Split out of `payload-synthesizer.ts`.
+ */
+
+import { getRequestContext } from '../../../utils/request-context.js'
+import { activeProjectRegistry } from '../../../utils/write-scope.js'
+import {
+    normalizeUserContextPayload,
+    parseByteSizeValue,
+} from '../../../codemode/shared-context-parsers.js'
+import type { ToolContext } from '../../../types/index.js'
+import { getNonEmptyString, type ExecuteCodeInput } from './natural-language-synthesizer.js'
+import { firstNonBlankString } from './json-entry-scope.js'
+
+function applyReservedScopeKeys(
+    userContext: Record<string, unknown>,
+    pinnedWs: string | undefined,
+    pinnedProject: number | undefined
+): void {
+    // [SECURITY] Unconditionally overwrite or strip reserved __mj_* keys so untrusted
+    // input.context payloads cannot spoof pinned scope or registry overrides.
+    if (pinnedWs !== undefined) {
+        userContext['__mj_workspace_id'] = pinnedWs
+    } else if (Object.hasOwn(userContext, '__mj_workspace_id')) {
+        delete userContext['__mj_workspace_id']
+    }
+    if (pinnedProject !== undefined) {
+        userContext['__mj_project_number'] = pinnedProject
+    } else if (Object.hasOwn(userContext, '__mj_project_number')) {
+        delete userContext['__mj_project_number']
+    }
+    if (Object.hasOwn(userContext, '__mj_project_registry')) {
+        delete userContext['__mj_project_registry']
+    }
+}
+
+function resolveMaxResultSize(
+    input: ExecuteCodeInput,
+    userContext: Record<string, unknown>
+): number | undefined {
+    const directSize = parseByteSizeValue(
+        input.max_result_size ?? input.maxResultSize ?? input.max_result_size_bytes ?? input.maxResultSizeBytes ??
+        input['max_bytes'] ?? input['maxBytes'] ??
+        userContext['max_result_size'] ?? userContext['maxResultSize'] ?? userContext['max_result_size_bytes'] ?? userContext['maxResultSizeBytes'] ??
+        userContext['max_bytes'] ?? userContext['maxBytes']
+    )
+    const kbSize = parseByteSizeValue(
+        input.max_result_size_kb ?? input.maxResultSizeKb ?? userContext['max_result_size_kb'] ?? userContext['maxResultSizeKb'],
+        'kb'
+    )
+    return directSize ?? kbSize
+}
+
+export function buildSandboxUserContext(
+    input: ExecuteCodeInput,
+    sessionContext: ToolContext,
+    projectId: number | string | undefined,
+    numericProjectId: number | undefined,
+    workspaceId: string | undefined,
+    _explicitWorkspace?: boolean
+): {
+    userContext: Record<string, unknown>
+    requestedMaxResultSize: number | undefined
+    pinnedWorkspace: string | undefined
+    pinnedProject: number | undefined
+    projectRegistry: Record<string, unknown> | undefined
+} {
+    const userContext = normalizeUserContextPayload(input.context)
+    const reg = activeProjectRegistry(sessionContext.config?.projectRegistry)
+
+    const resolvedProjectNumber =
+        numericProjectId ?? (typeof projectId === 'number' ? projectId : undefined)
+    const sessionFromUser = getNonEmptyString(userContext, {}, ['session_id', 'sessionId'])
+    const resolvedSessionId =
+        firstNonBlankString(input.session_id, input.sessionId) ??
+        sessionFromUser ??
+        getRequestContext()?.sessionId ??
+        'session-default'
+    const resolvedWorkspaceId = workspaceId ?? sessionContext.config?.defaultWorkspaceId
+
+    if (resolvedProjectNumber !== undefined) {
+        userContext['project_number'] ??= resolvedProjectNumber
+        userContext['projectNumber'] ??= resolvedProjectNumber
+        userContext['project_id'] ??= resolvedProjectNumber
+        userContext['projectId'] ??= resolvedProjectNumber
+    }
+    userContext['session_id'] ??= resolvedSessionId
+    userContext['sessionId'] ??= resolvedSessionId
+    const pinnedWs =
+        resolvedWorkspaceId !== undefined && resolvedWorkspaceId !== '' && resolvedWorkspaceId !== '*'
+            ? resolvedWorkspaceId
+            : undefined
+    if (pinnedWs !== undefined) {
+        userContext['workspace_id'] ??= pinnedWs
+        userContext['workspaceId'] ??= pinnedWs
+    }
+    const pinnedProject =
+        typeof resolvedProjectNumber === 'number' &&
+        Number.isSafeInteger(resolvedProjectNumber) &&
+        resolvedProjectNumber > 0
+            ? resolvedProjectNumber
+            : undefined
+
+    applyReservedScopeKeys(userContext, pinnedWs, pinnedProject)
+    const requestedMaxResultSize = resolveMaxResultSize(input, userContext)
+
+    return {
+        userContext,
+        requestedMaxResultSize,
+        pinnedWorkspace: pinnedWs,
+        pinnedProject,
+        projectRegistry: reg,
+    }
+}

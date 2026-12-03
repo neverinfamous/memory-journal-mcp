@@ -1,185 +1,282 @@
 // @ts-nocheck
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { match, P } from 'ts-pattern';
-import { executeCommand } from './execution-engine.js';
-import { buildCommand, customInterceptors } from './command-builder.js';
-import { buildEnvironment } from './environment.js';
-import { PayloadSchema, agentExecCliArgsSchema, normalizeTarget } from './schema.js';
-import { showHelp, showUsageError } from './help.js';
+import { decodePayloadBuffer } from './utils.js';
+import { readBoundedNoFollowBuffer, hasUnsafeWin32PathSyntax } from './path-safety.js';
+import { getAgentExecReadmeUrl } from './resolver-flag.js';
+import {
+  getMaxPayloadBytes,
+  hasTopLevelCliFlag,
+  healDiskFileFallback,
+  loadWorkspacePlugins,
+  normalizeTopLevelVersionArg,
+  parseTimeoutOverride,
+  printVersionAndExit,
+  resolveAndValidateCwd,
+  splitRawCommandInvocation,
+  unwrapQuotedJsonInput,
+} from './cli-loader.js';
 
-const DEFAULT_MAX_PAYLOAD_SIZE = 10 * 1024 * 1024;
-let payloadPath: string;
+let payloadPath = '';
+let hasExplicitPayloadFlag = false;
 let interceptorsPaths: string[] = [];
 let targetOverride: string | undefined;
+let cwdOverride: string | undefined;
+let timeoutOverrideRaw: string | number | undefined;
+let hasBlankTimeoutMs = false;
 let positionals: string[] = [];
-const isJson = process.argv.includes('--json');
+let isJson = hasTopLevelCliFlag(process.argv.slice(2), (tok) => tok === '--json');
 
 function fatalError(msg: string, details?: string[]): never {
   if (isJson) {
-    console.log(JSON.stringify({ status: "error", message: msg, details }));
+    console.log(JSON.stringify({ status: 'error', message: msg, details }));
   } else {
     console.error(`❌ Error: ${msg}`);
     if (details) {
-      for (const d of details) {
-        console.error(`  - ${d}`);
-      }
+      for (const d of details) console.error(`  - ${d}`);
     }
   }
   process.exit(1);
 }
 
+interface ReadPayloadResult {
+  content: string;
+  isFileOnDisk: boolean;
+  preParsed?: unknown;
+}
+
+function readPayloadInput(rawArg: string): ReadPayloadResult {
+  const maxPayloadSize = getMaxPayloadBytes();
+  const unwrapped = unwrapQuotedJsonInput(rawArg);
+  if (unwrapped.startsWith('base64:')) {
+    const rawB64 = unwrapped.slice(7);
+    if (rawB64.length > Math.ceil(maxPayloadSize * 4 / 3) + 4) fatalError(`Payload exceeds ${maxPayloadSize} bytes limit.`);
+    const buf = Buffer.from(rawB64, 'base64');
+    if (buf.length > maxPayloadSize) fatalError(`Payload exceeds ${maxPayloadSize} bytes limit.`);
+    return { content: decodePayloadBuffer(buf), isFileOnDisk: false };
+  }
+  if (unwrapped.startsWith('{') || unwrapped.startsWith('```')) {
+    if (Buffer.byteLength(unwrapped, 'utf8') > maxPayloadSize) fatalError(`Payload exceeds ${maxPayloadSize} bytes limit.`);
+    return { content: unwrapped, isFileOnDisk: false };
+  }
+  const trimmedPathArg = rawArg.trim();
+  if (hasUnsafeWin32PathSyntax(trimmedPathArg)) {
+    fatalError('Unsafe payload path.');
+  }
+  const absPayloadPath = path.resolve(trimmedPathArg);
+  let stats: fs.Stats | undefined;
+  try {
+    stats = fs.lstatSync(absPayloadPath, { throwIfNoEntry: false });
+  } catch (err: unknown) {
+    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'ENAMETOOLONG' && code !== 'EINVAL') {
+      console.error(`⚠️ Payload path probe warning: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    stats = undefined;
+  }
+  if (stats === undefined) {
+    if (/^['"]\s*(?:\{|```)/.test(unwrapped)) {
+      const stripped = unwrapped.slice(1).trim();
+      if (Buffer.byteLength(stripped, 'utf8') > maxPayloadSize) fatalError(`Payload exceeds ${maxPayloadSize} bytes limit.`);
+      return { content: stripped, isFileOnDisk: false };
+    }
+    if (hasExplicitPayloadFlag || !positionals[0] || path.extname(rawArg).toLowerCase() === '.json') {
+      fatalError(`Payload file not found: ${rawArg}`);
+    }
+    console.error(`\n   💡 AGENT HINT: You passed a raw command directly to agent-exec.ts instead of a payload file.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-wrapping command into JSON payload... (Frictionless Recovery)\x1b[0m`);
+    return { content: '', isFileOnDisk: false, preParsed: { type: 'command', target: 'windows', command: positionals[0], args: positionals.slice(1) } };
+  }
+  if (stats.isSymbolicLink() || !stats.isFile()) fatalError(`Payload path must be a regular file.`);
+  if (stats.size > maxPayloadSize) fatalError(`Payload file exceeds ${maxPayloadSize} bytes limit.`);
+  let payloadBuf: Buffer;
+  try {
+    payloadBuf = readBoundedNoFollowBuffer(absPayloadPath, maxPayloadSize, true);
+  } catch (err) {
+    fatalError(`Failed to read payload file: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (payloadBuf.length > maxPayloadSize) fatalError(`Payload file exceeds ${maxPayloadSize} bytes limit.`);
+  return { content: decodePayloadBuffer(payloadBuf), isFileOnDisk: true };
+}
+
 try {
+  const rawArgv = normalizeTopLevelVersionArg(process.argv.slice(2));
   const options = {
     interceptors: { type: 'string', multiple: true },
     plugin: { type: 'string' },
     help: { type: 'boolean', short: 'h' },
+    version: { type: 'boolean', short: 'v' },
     json: { type: 'boolean' },
+    payload: { type: 'string', short: 'p' },
+    base64: { type: 'string' },
     payloadPath: { type: 'string' },
-    target: { type: 'string' },
+    target: { type: 'string', short: 't' },
+    cwd: { type: 'string' },
+    timeout: { type: 'string' },
+    timeoutMs: { type: 'string' },
   } as const;
 
   let values: Record<string, string | boolean | string[] | undefined>;
   try {
-    const parsed = parseArgs({
-      args: process.argv.slice(2),
-      options,
-      strict: true,
-      allowPositionals: true
-    });
+    const { flagArgs, rawPositionals } = splitRawCommandInvocation(rawArgv);
+    const parsed = parseArgs({ args: flagArgs, options, strict: true, allowPositionals: rawPositionals === null });
     values = parsed.values;
-    positionals = parsed.positionals;
+    positionals = rawPositionals ?? parsed.positionals;
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     if (msg.includes('Unknown option')) {
-       fatalError(`\n   \x1b[38;5;208m🛠️ AUTONOMOUS HEALING: You passed a CLI flag to 'agent-exec.ts' (${msg}).\n   'agent-exec.ts' ONLY accepts a JSON payload file. Put your command and arguments INSIDE the JSON payload file.\n   Ref: [AGENT_README.md](file:///C:/Users/chris/Desktop/adamic/.agents/scripts/lib-agent-exec/AGENT_README.md)\x1b[0m`);
+      const text = isJson
+        ? `You passed a CLI flag to 'agent-exec.ts' (${msg}). 'agent-exec.ts' ONLY accepts a JSON payload file. Put your command and arguments INSIDE the JSON payload file.`
+        : `\n   \x1b[38;5;208m🛠️ AUTONOMOUS HEALING: You passed a CLI flag to 'agent-exec.ts' (${msg}).\n   'agent-exec.ts' ONLY accepts a JSON payload file. Put your command and arguments INSIDE the JSON payload file.\n   Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`;
+      fatalError(text);
     }
     throw err;
   }
-  targetOverride = values.target as string | undefined;
-  
-  
+  targetOverride = typeof values['target'] === 'string' ? values['target'] : undefined;
+  cwdOverride = typeof values['cwd'] === 'string' ? values['cwd'] : undefined;
+  const rawTimeoutMs = values['timeoutMs'];
+  const rawTimeout = values['timeout'];
+  hasBlankTimeoutMs = typeof rawTimeoutMs === 'string' && rawTimeoutMs.trim().length === 0;
+  const validTimeoutMs = typeof rawTimeoutMs === 'string' && !hasBlankTimeoutMs ? parseTimeoutOverride(rawTimeoutMs) : undefined;
+  const hasInvalidSecondaryTimeout = typeof rawTimeout === 'string' && (rawTimeout.trim().length === 0 || parseTimeoutOverride(rawTimeout) === undefined);
+  timeoutOverrideRaw = typeof rawTimeoutMs === 'string' && !hasBlankTimeoutMs
+    ? (validTimeoutMs === undefined ? rawTimeoutMs : (hasInvalidSecondaryTimeout ? rawTimeout : rawTimeoutMs))
+    : (typeof rawTimeout === 'string' ? rawTimeout : undefined);
 
-  const parsedArgs = agentExecCliArgsSchema.parse({
-    ...values,
-    payloadPath: values.payloadPath ?? positionals[0]
-  });
+  if (values['version'] === true) {
+    printVersionAndExit(isJson, import.meta.url);
+  }
+  if (values['help'] === true) {
+    const { showHelp } = await import('./help.js');
+    showHelp(Boolean(values['json']) || isJson);
+  }
+  const hasCandidateInput = typeof values['base64'] === 'string'
+    || typeof values['payload'] === 'string'
+    || typeof values['payloadPath'] === 'string'
+    || positionals.some(p => p.trim().length > 0);
+  if (!hasCandidateInput) {
+    const { showUsageError } = await import('./help.js');
+    showUsageError('Missing payload JSON file path.', Boolean(values['json']) || isJson);
+    process.exit(1);
+  }
+  if (typeof values['base64'] === 'string' && values['base64'].trim().length === 0) {
+    fatalError('Invalid --base64 value: must not be empty.');
+  }
+  if (typeof values['payload'] === 'string' && values['payload'].trim().length === 0) {
+    fatalError('Invalid --payload value: must not be empty.');
+  }
+  const { agentExecCliArgsSchema } = await import('./schema.js');
+  const parsedArgs = agentExecCliArgsSchema.parse(values);
+  if (parsedArgs.json === true) isJson = true;
+  const rawBase64 = typeof parsedArgs.base64 === 'string' ? `base64:${parsedArgs.base64}` : undefined;
+  const firstPos = (positionals[0] ?? '').trim();
+  const isJsonStart = /^['"]?\s*(?:\{|```)/.test(firstPos);
+  const posInput = positionals.length > 0 ? (isJsonStart ? positionals.join(' ') : positionals[0]) : undefined;
+  const resolvedInput = rawBase64 ?? parsedArgs.payload ?? parsedArgs.payloadPath ?? posInput;
+  if (typeof resolvedInput !== 'string' || resolvedInput.trim().length === 0) {
+    const { showUsageError } = await import('./help.js');
+    showUsageError('Missing payload JSON file path.', isJson);
+    process.exit(1);
+  }
+  const interceptors: string[] = Array.isArray(parsedArgs.interceptors)
+    ? [...parsedArgs.interceptors]
+    : (typeof parsedArgs.interceptors === 'string' ? [parsedArgs.interceptors] : []);
+  if (typeof parsedArgs.plugin === 'string') interceptors.push(parsedArgs.plugin);
 
-  const result = match(parsedArgs)
-    .with({ help: true }, (args) => showHelp(!!args.json))
-    .with({ payloadPath: P.string }, (args) => {
-      let interceptors: string[] = [];
-      if (Array.isArray(args.interceptors)) {
-        interceptors = args.interceptors;
-      } else if (typeof args.interceptors === 'string') {
-        interceptors = [args.interceptors];
-      }
-      if (typeof args.plugin === 'string') {
-        interceptors.push(args.plugin);
-      }
-      return { path: args.payloadPath, interceptors };
-    })
-    .otherwise(() => showUsageError('Missing payload JSON file path.', isJson));
-    
-  payloadPath = result.path;
-  interceptorsPaths = result.interceptors;
+  payloadPath = typeof resolvedInput === 'string' ? resolvedInput.trim() : '';
+  hasExplicitPayloadFlag = parsedArgs.payload !== undefined || parsedArgs.payloadPath !== undefined;
+  interceptorsPaths = interceptors;
 } catch (err: unknown) {
+  const { showUsageError } = await import('./help.js');
   showUsageError(err instanceof Error ? err.message : String(err), isJson);
 }
 
+async function parseOrHealRawPayload(payloadStr: string, isFile: boolean, absPayloadForExt: string): Promise<unknown> {
+  try {
+    return JSON.parse(payloadStr);
+  } catch (parseErr) {
+    const ext = isFile ? path.extname(absPayloadForExt).toLowerCase() : '';
+    const diskFallback = isFile && !hasExplicitPayloadFlag
+      ? healDiskFileFallback(payloadPath, absPayloadForExt, ext, positionals, isJson, fatalError)
+      : undefined;
+    if (diskFallback !== undefined) return diskFallback;
+    if (isFile && ext === '.json') throw parseErr;
+    const { tryHealJsonPayload } = await import('./command-utils.js');
+    const healed: unknown = tryHealJsonPayload(payloadStr);
+    if (healed !== null && healed !== undefined) {
+      console.error(`\n   💡 AGENT HINT: Malformed JSON payload detected.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-healed malformed JSON payload string... (Frictionless Recovery)\x1b[0m`);
+      return healed;
+    }
+    throw parseErr;
+  }
+}
+
 try {
-  for (const interceptorsPath of interceptorsPaths) {
-    const resolvedPath = path.resolve(interceptorsPath);
-    if (!resolvedPath.startsWith(process.cwd()) && !resolvedPath.startsWith(__dirname)) {
-      fatalError(`Interceptor plugin must be loaded from within the workspace: ${resolvedPath}`);
-    }
-    const plugin = await import(resolvedPath);
-    if (plugin.default && Array.isArray(plugin.default)) {
-      customInterceptors.push(...plugin.default);
-    } else if (plugin.default && typeof plugin.default === 'function') {
-      customInterceptors.push(plugin.default);
-    }
-  }
-
-  let payloadStr: string;
-  const absPayloadPath = path.resolve(payloadPath);
-  
-  if (!fs.existsSync(absPayloadPath)) {
-    if (payloadPath.startsWith('base64:')) {
-      payloadStr = Buffer.from(payloadPath.slice(7), 'base64').toString('utf8');
-    } else if (payloadPath.trim().startsWith('{')) {
-      console.error(`\n   💡 AGENT HINT: You passed a JSON payload directly as an argument to agent-exec.ts.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Treating argument as JSON payload... (Frictionless Recovery)\x1b[0m`);
-      payloadStr = payloadPath;
-    } else {
-      if (!positionals[0]) {
-        fatalError('Missing payload JSON file path or raw command.');
-      }
-      console.error(`\n   💡 AGENT HINT: You passed a raw command directly to agent-exec.ts instead of a payload file.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-wrapping command into JSON payload... (Frictionless Recovery)\x1b[0m`);
-      const payload = {
-        type: "command",
-        target: "windows",
-        command: positionals[0],
-        args: positionals.slice(1)
-      };
-      payloadStr = JSON.stringify(payload);
-    }
-  } else {
-    const stat = fs.statSync(absPayloadPath);
-    if (!stat.isFile()) fatalError('Payload path must be a regular file.');
-    const envSize = process.env.AGENT_EXEC_MAX_PAYLOAD_SIZE ? parseInt(process.env.AGENT_EXEC_MAX_PAYLOAD_SIZE, 10) : NaN;
-    const maxPayloadSize = !Number.isNaN(envSize) && envSize > 0 ? envSize : DEFAULT_MAX_PAYLOAD_SIZE;
-    if (stat.size > maxPayloadSize) {
-      fatalError(`Payload file exceeds ${maxPayloadSize} bytes limit.`);
-    }
-    payloadStr = fs.readFileSync(absPayloadPath, 'utf8');
-  }
-
-  const rawPayload = JSON.parse(payloadStr);
-
+  const { content: payloadStr, isFileOnDisk: isFile, preParsed } = readPayloadInput(payloadPath);
+  const absPayloadForExt = isFile ? path.resolve(payloadPath) : '';
+  const rawPayload: unknown = preParsed !== undefined
+    ? preParsed
+    : await parseOrHealRawPayload(payloadStr, isFile, absPayloadForExt);
+  const [{ PayloadSchema, normalizeTarget }, { buildCommand }, { executeCommand }, { mergeFinalEnvironment }] = await Promise.all([
+    import('./schema.js'),
+    import('./command-builder.js'),
+    import('./execution-engine.js'),
+    import('./environment.js'),
+  ]);
   const parseResult = PayloadSchema.safeParse(rawPayload);
   if (!parseResult.success) {
-    const details = parseResult.error.issues.map(err => {
-      const pathStr = err.path.length > 0 ? err.path.join('.') : 'root';
-      return `${pathStr}: ${err.message}`;
-    });
+    const details = parseResult.error.issues.map(err => `${err.path.length > 0 ? err.path.join('.') : 'root'}: ${err.message}`);
     fatalError('Payload schema validation failed.', details);
   }
 
   const payload = parseResult.data;
-  if (targetOverride) {
+  if (payload.bypassInterceptors === true && process.env['AGENT_EXEC_ALLOW_BYPASS'] !== '1') {
+    delete payload.bypassInterceptors;
+  }
+  const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+  await loadWorkspacePlugins(
+    interceptorsPaths,
+    [process.cwd(), scriptDir],
+    (resolvedPath) => fatalError(`Interceptor plugin must be loaded from within the workspace: ${resolvedPath}`),
+    (resolvedPath, err) => fatalError(`Failed to load interceptor plugin at ${resolvedPath}: ${err instanceof Error ? err.message : String(err)}`),
+  );
+  isJson = isJson || Boolean(payload.expectJsonEnvelope);
+  if (targetOverride !== undefined) {
     const normalized = normalizeTarget(targetOverride);
     if (!normalized) fatalError(`Invalid --target value: '${targetOverride}'. Must be 'windows', 'wsl2', or an alias (wsl, linux, ubuntu, native, win, pwsh, cmd, bash).`);
     payload.target = normalized;
   }
-  
-  if (payload.keepPayload !== true) {
-    try { fs.unlinkSync(payloadPath); } catch { /* ignore */ }
+  if (cwdOverride !== undefined) {
+    if (cwdOverride.trim().length === 0) fatalError('Invalid --cwd value: must not be empty.');
+    payload.cwd = cwdOverride;
   }
-  fs.appendFileSync(path.join(os.tmpdir(), 'agent-exec-payload.log'), JSON.stringify(payload) + '\n');
-  const cwd = payload.cwd ? path.resolve(payload.cwd) : process.cwd();
-  
-  if (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) {
-    fatalError(`The provided cwd '${cwd}' does not exist or is not a directory.`);
-  }
-
-  const { cmd, args, tempScriptPath, envOverrides } = buildCommand(payload, cwd, isJson);
-  
-  const env = buildEnvironment(payload.env);
-  
-  const finalEnv = { ...env };
-  for (const [k, v] of Object.entries(envOverrides)) {
-    let targetKey = k;
-    if (process.platform === 'win32') {
-      const existingKey = Object.keys(finalEnv).find(key => key.toUpperCase() === k.toUpperCase());
-      if (existingKey) targetKey = existingKey;
-    }
-    finalEnv[targetKey] = v;
+  if (hasBlankTimeoutMs) fatalError('Invalid --timeoutMs value: must not be empty.');
+  if (timeoutOverrideRaw !== undefined) {
+    const parsedTimeout = parseTimeoutOverride(timeoutOverrideRaw);
+    if (parsedTimeout === undefined) fatalError(`Invalid timeout value: '${String(timeoutOverrideRaw)}'.`);
+    payload.timeoutMs = parsedTimeout;
   }
 
-  await executeCommand(payload, cwd, cmd, args, finalEnv, tempScriptPath, isJson || !!payload.expectJsonEnvelope);
+  if (isFile && payload.keepPayload !== true && path.extname(absPayloadForExt).toLowerCase() === '.json') {
+    process.once('exit', () => {
+      if (payload.keepPayload === true) return;
+      try {
+        fs.unlinkSync(absPayloadForExt);
+      } catch (err: unknown) {
+        const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+        if (code !== 'ENOENT') {
+          console.error(`⚠️ Temp payload cleanup warning: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    });
+  }
 
+  const cwd = resolveAndValidateCwd(payload, (badCwd) => fatalError(`The provided cwd '${badCwd}' does not exist or is not a directory.`));
+  const { cmd, args, tempScriptPath, envOverrides, resolvedCwd } = buildCommand(payload, cwd, isJson);
+  const finalEnv = mergeFinalEnvironment(payload.env, envOverrides);
+
+  await executeCommand(payload, resolvedCwd ?? cwd, cmd, args, finalEnv, tempScriptPath, isJson);
 } catch (err) {
   if (err instanceof SyntaxError) {
     fatalError(`Invalid JSON in payload file. ${err.message}`);

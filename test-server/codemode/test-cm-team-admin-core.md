@@ -15,13 +15,12 @@ Test team administration (update, delete, merge tags, restore) through Code Mode
 
 **Workflow after testing:**
 
-1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/server-instructions.ts`. **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
-3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `npx tsc --noEmit`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
+3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
-4. **Commit**: Immediately commit passing changes using the `bun ./.agents/scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --add <path>` utility. Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `npx tsc --noEmit` yourself, you are autonomous.
+4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary.
-   - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
 ## Phase 28: Team Admin Core via Code Mode
@@ -30,19 +29,25 @@ Test team administration (update, delete, merge tags, restore) through Code Mode
 
 ```javascript
 // Test code:
-const r = await mj.team.teamGetRecent({ workspace_id: "test-ws", limit: 1 })
-if (!r.success) return { success: false, error: r.error }
-const id = r.entries[0].id
+const created = await mj.team.teamCreateEntry({
+  workspace_id: "test-ws",
+  project_number: 999,
+  content: 'CM4 initial team content',
+})
+if (!created.success) return { success: false, error: created.error }
+const id = created.entry.id
 
 const updated = await mj.team.teamUpdateEntry({
   workspace_id: "test-ws",
-  id: id,
+  project_number: 999,
+  entry_id: id,
   content: 'CM4 updated team content',
   tags: ['cm4-updated-team'],
+  entry_type: 'technical_note',
 })
 const verify = await mj.team.teamGetEntryById({
   workspace_id: "test-ws",
-  id: id,
+  entry_id: id,
 })
 if (!verify.success) return { success: false, error: verify.error }
 const v1 = verify.entry?.version
@@ -50,16 +55,17 @@ const v1 = verify.entry?.version
 let conflictCaught = false
 const update2 = await mj.team.teamUpdateEntry({
   workspace_id: "test-ws",
-  id: id,
-  expectedVersion: v1 - 1, // deliberately stale (it incremented on previous update)
+  entry_id: id,
+  expected_version: v1 - 1, // deliberately stale (it incremented on previous update)
   content: 'CM4 locking update 2'
 })
 if (!update2.success && update2.error?.includes('VERSION_CONFLICT')) {
   conflictCaught = true
 }
 // Merge tags
-await mj.team.teamCreateEntry({
+const mergeSource = await mj.team.teamCreateEntry({
   workspace_id: "test-ws",
+  project_number: 999,
   content: 'CM4 merge source',
   tags: ['cm4-team-old'],
 })
@@ -79,7 +85,7 @@ const toDelete = await mj.team.teamCreateEntry({
 })
 const deleted = await mj.team.teamDeleteEntry({
   workspace_id: "test-ws",
-  id: toDelete.entry.id,
+  entry_id: toDelete.entry.id,
 })
 const deletedList = await mj.team.teamListDeletedEntries({
   workspace_id: "test-ws",
@@ -88,7 +94,7 @@ if (!deletedList.success) return { success: false, error: deletedList.error }
 const isDeleted = deletedList.entries?.some((e) => e.id === toDelete.entry.id)
 const restored = await mj.team.teamRestoreEntry({
   workspace_id: "test-ws",
-  id: toDelete.entry.id,
+  entry_id: toDelete.entry.id,
 })
 const verifyDeleted = await mj.team.teamListDeletedEntries({
   workspace_id: "test-ws",
@@ -98,27 +104,39 @@ const isNoLongerDeleted = !verifyDeleted.entries?.some((e) => e.id === toDelete.
 // Archiving & Keyset pagination
 const archived = await mj.team.teamUpdateEntry({
   workspace_id: "test-ws",
-  id: toDelete.entry.id,
-  isArchived: true,
+  entry_id: toDelete.entry.id,
+  is_archived: true,
 })
 const verifyArchived = await mj.team.teamGetEntryById({
   workspace_id: "test-ws",
-  id: toDelete.entry.id,
+  entry_id: toDelete.entry.id,
 })
 const isArchived = verifyArchived.entry?.isArchived === true
 
-// Clean up
+// Clean up temporary test entries (preserving S1-S17 seed fixtures)
 await mj.team.teamDeleteEntry({
   workspace_id: "test-ws",
-  id: toDelete.entry.id,
+  project_number: 999,
+  entry_id: id,
+})
+await mj.team.teamDeleteEntry({
+  workspace_id: "test-ws",
+  project_number: 999,
+  entry_id: mergeSource.entry.id,
+})
+await mj.team.teamDeleteEntry({
+  workspace_id: "test-ws",
+  project_number: 999,
+  entry_id: toDelete.entry.id,
 })
 
 const pag1 = await mj.team.teamGetRecent({ workspace_id: "test-ws", limit: 2 })
-const hasCursor = typeof pag1.nextCursor === 'string'
+const hasCursor = typeof pag1.next_cursor === 'string'
 
 return {
   updateSuccess: updated.success,
   contentUpdated: verify.entry?.content === 'CM4 updated team content',
+  typeUpdated: verify.entry?.entryType === 'technical_note',
   mergeSuccess: merged.success,
   oldTagGone: oldGone,
   newTagExists: newExists,
@@ -136,6 +154,7 @@ return {
 | ------------------- | -------- |
 | `updateSuccess`     | `true`   |
 | `contentUpdated`    | `true`   |
+| `typeUpdated`       | `true`   |
 | `mergeSuccess`      | `true`   |
 | `oldTagGone`        | `true`   |
 | `newTagExists`      | `true`   |

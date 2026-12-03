@@ -15,13 +15,12 @@ Test the Code Mode Sandbox resilience, hallucination-smoothing parameter/method 
 
 **Workflow after testing:**
 
-1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/server-instructions.ts`. **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
-3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `npx tsc --noEmit`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
+3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
-4. **Commit**: Immediately commit passing changes using the `bun ./.agents/scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --add <path>` utility. Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `npx tsc --noEmit` yourself, you are autonomous.
+4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary.
-   - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
 ## Phase 31: Hallucination Smoothing & Sandbox Resilience
@@ -46,12 +45,12 @@ const updated = await mj.admin.updateEntry({
   version: entry.version
 })
 
-// 3. search/q -> query, mode -> instruction_level
+// 3. search/q -> query, confidence -> trust_score
 const searched = await mj.search.searchEntries({
   workspace_id: "test-ws",
   q: 'Alias'
 })
-const configMode = await mj.admin.updateConfiguration({ mode: 'standard' })
+const confEntry = await mj.core.createEntry({ workspace_id: "test-ws", content: 'Confidence alias', confidence: 0.9 })
 
 // 4. filename -> source_dir (for io import)
 let ioError = false;
@@ -61,13 +60,14 @@ if (!ioRes.success && !ioRes.error.includes('source_dir')) {
 }
 
 // Cleanup
-await mj.admin.deleteEntry({ id: entry.id, permanent: true })
+await mj.admin.deleteEntry({ entry_id: entry.id, permanent: true })
+await mj.admin.deleteEntry({ entry_id: confEntry.id, permanent: true })
 
 return {
   listSortMapped: listSort.success && Array.isArray(listSort.entries),
   versionMapped: updated.success,
   searchMapped: searched.success && searched.count > 0,
-  modeMapped: configMode.success,
+  confidenceMapped: confEntry.success && confEntry.entry?.trustScore === 0.9,
   filenameMapped: ioError // If it threw, it passed validation
 }
 ```
@@ -77,7 +77,7 @@ return {
 | `listSortMapped`       | `true`   |
 | `versionMapped`        | `true`   |
 | `searchMapped`         | `true`   |
-| `modeMapped`           | `true`   |
+| `confidenceMapped`     | `true`   |
 | `filenameMapped`       | `true`   |
 
 ### 31.2 Method Aliases & read_query Wrapper
@@ -85,29 +85,31 @@ return {
 ```javascript
 // Test code:
 
-// mj.admin.updateConfiguration -> updateConfiguration
-const c1 = await mj.admin.updateConfiguration({ briefing_entries: 5 })
-const c2 = await mj.admin.updateConfiguration({ briefing_entries: 4 })
+// mj.admin.config -> updateConfiguration
+const c1 = await mj.admin.config({ briefing_entries: 5 })
+const c2 = await mj.admin.config({ briefing_entries: 4 })
 
-// mj.core.getEntryHistory -> getEntryHistory
+// mj.core.history -> getEntryHistory
 const entry = await mj.core.createEntry({ workspace_id: "test-ws", content: 'History test' })
-await mj.admin.updateEntry({ id: entry.id, content: 'History test updated' })
-const history = await mj.core.getEntryHistory({ id: entry.id })
+await mj.admin.updateEntry({ entry_id: entry.id, content: 'History test updated' })
+const history = await mj.core.history({ entry_id: entry.id })
 
 // Team Aliases
-const role = await mj.team.teamUpdateMemberRole({ target_user: 'tester99', role: 'contributor' })
-const aliases = await mj.team.teamListAuthorAliases({})
+await mj.team.teamAddMember({ author: 'tester99', role: 'viewer' })
+const role = await mj.team.setRole({ target_user: 'tester99', role: 'member' })
+await mj.team.teamRemoveMember({ author: 'tester99' })
+const aliases = await mj.team.aliases({})
 
-// mj.search.searchEntries / readQuery -> searchEntries
-const readQ1 = await mj.search.searchEntries({ workspace_id: "test-ws", query: 'History test' })
-const readQ2 = await mj.search.searchEntries({ workspace_id: "test-ws", query: 'History test' })
+// mj.search.readQuery / read_query -> searchEntries
+const readQ1 = await mj.search.readQuery({ workspace_id: "test-ws", query: 'History test' })
+const readQ2 = await mj.search.read_query({ workspace_id: "test-ws", query: 'History test' })
 
 // Cleanup
-await mj.admin.deleteEntry({ id: entry.id, permanent: true })
+await mj.admin.deleteEntry({ entry_id: entry.id, permanent: true })
 
 return {
   configAlias: c1.success && c2.success,
-  historyAlias: history.revisions?.length > 0,
+  historyAlias: history.history?.length > 0,
   teamRoleAlias: role.success,
   teamAliasesAlias: aliases.success,
   readQueryAlias: readQ1.success,

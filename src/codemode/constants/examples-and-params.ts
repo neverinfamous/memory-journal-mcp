@@ -21,6 +21,7 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
         'mj.core.getRecentEntries({ limit: 10 })',
         'mj.core.createEntryMinimal({ content: "Quick note" })',
         'mj.core.listTags()',
+        'mj.core.markAnchorsStale({ updates: [{ id: 1, status: "stale" }] })',
     ],
     search: [
         'mj.search.searchEntries({ query: "performance" })',
@@ -32,7 +33,6 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
     analytics: [
         'mj.analytics.getStatistics()',
         'mj.analytics.getCrossProjectInsights()',
-        'mj.analytics.getProjects()',
     ],
     relationships: [
         'mj.relationships.linkEntries({ from_entry_id: 1, to_entry_id: 2, relationship_type: "implements" })',
@@ -87,6 +87,7 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
         'mj.git.getReleaseInfo()',
         'mj.git.getUnreleasedCommits()',
         'mj.git.analyzeCommitPatterns({ maxCount: 20 })',
+        'mj.git.checkEntryStaleness({ entry_id: 1 })',
     ],
 }
 
@@ -112,6 +113,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
     testSimple: 'message',
     writeQuery: 'content',
     getEntryHistory: 'entry_id',
+    markAnchorsStale: 'updates',
 
     // Search
     searchEntries: 'query',
@@ -149,8 +151,8 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
     getProject: 'name',
     getProjectByName: 'name',
     get_project_by_name: 'name',
-    getProjectByNumber: 'name',
-    get_project_by_number: 'name',
+    getProjectByNumber: 'project_number',
+    get_project_by_number: 'project_number',
     findProject: 'name',
     find_project: 'name',
 
@@ -212,6 +214,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
     searchCommits: 'query',
     getReleaseInfo: 'ref',
     analyzeCommitPatterns: 'maxCount',
+    checkEntryStaleness: 'entry_id',
 }
 
 // =============================================================================

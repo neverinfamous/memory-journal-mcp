@@ -7,18 +7,346 @@
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { ICON_PROMPT } from '../../constants/icons.js'
 import type { InternalPromptDef } from './index.js'
+import type { BriefingConfig } from '../resources/shared.js'
+import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
+import { exactRegistryKey, isForbiddenProjectKey, uniqueWorkspaceForProject } from '../../utils/write-scope.js'
+import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
+import { sanitizePromptTarget } from './adversarial-helpers.js'
 import { markUntrustedContent } from '../../utils/security-utils.js'
 import { z } from 'zod'
+import { ValidationError } from '../../types/errors.js'
 import { coerceNumber } from '../../utils/query-helpers.js'
 import { getCmsSupervisorPromptDefinitions } from './cms-supervisor.js'
+import {
+    buildOptimizeStandardsAndScripts,
+    buildStatsSnippet,
+    buildUnverifiedSnippet,
+    formatAutoPruneScopeArg,
+} from './optimizer-snippets.js'
+
+const optimizeJournalArgsSchema = z.object({
+    lookback: z.preprocess(
+        coerceNumber,
+        z.number().int().min(1).max(2000).optional().default(10)
+    ),
+    limit: z.preprocess(coerceNumber, z.number().int().min(0).max(50000).optional()),
+    project: z.preprocess(
+        (val) => (typeof val === 'string' ? val.trim() : val),
+        z.string().optional()
+    ),
+    autoRun: z.preprocess(
+        (val) =>
+            val === true ||
+            (typeof val === 'string' && ['true', '1', 'yes'].includes(val.trim().toLowerCase())),
+        z.boolean().optional().default(false)
+    ),
+    mode: z.preprocess(
+        (val) => (typeof val === 'string' ? val.toLowerCase() : val),
+        z.enum(['quick', 'targeted', 'full']).optional().default('quick')
+    ),
+    targetDimension: z.preprocess(
+        (val) => (typeof val === 'string' ? val.toLowerCase() : val),
+        z
+            .enum(['unassigned', 'relationships', 'scores', 'tags', 'legacy-commits', 'all'])
+            .optional()
+            .default('all')
+    ),
+})
+
+function resolveOptimizeTargetScope(
+    targetProject: string | undefined,
+    registry: BriefingConfig['projectRegistry']
+): { workspaceId: string; projectNumber?: number } {
+    if (targetProject === undefined || targetProject === '') {
+        return { workspaceId: '*' }
+    }
+    const trimmedTarget = targetProject.trim()
+    if (trimmedTarget !== '*' && isForbiddenProjectKey(trimmedTarget)) {
+        throw new ValidationError(`Invalid project '${targetProject}'.`)
+    }
+    const matchedKey = exactRegistryKey(trimmedTarget, registry)
+    if (matchedKey !== undefined) {
+        const matchedNum = registry?.[matchedKey]?.project_number
+        return matchedNum !== undefined
+            ? { workspaceId: matchedKey, projectNumber: matchedNum }
+            : { workspaceId: matchedKey }
+    }
+    if (/^#?[+-]?\d+$/.test(trimmedTarget)) {
+        const parsedNum = /^#?([1-9]\d*)$/.test(trimmedTarget)
+            ? parseCanonicalPositiveInt(trimmedTarget.replace(/^#/, ''))
+            : undefined
+        if (parsedNum === undefined) {
+            throw new ValidationError(
+                `Invalid project '${targetProject}'. Expected a canonical positive integer or a registered project name.`
+            )
+        }
+        const uniqueWorkspace = uniqueWorkspaceForProject(parsedNum, registry)
+        if (registry !== undefined && Object.keys(registry).length > 0 && uniqueWorkspace === undefined) {
+            throw new ValidationError(
+                `project_number ${String(parsedNum)} is not a unique registered project.`
+            )
+        }
+        if (uniqueWorkspace === undefined) {
+            return { workspaceId: '*', projectNumber: parsedNum }
+        }
+        return { workspaceId: uniqueWorkspace, projectNumber: parsedNum }
+    }
+    return { workspaceId: trimmedTarget }
+}
+
+function buildExecutionBanner(isAutonomousFull: boolean): string {
+    if (isAutonomousFull) {
+        return `> [!IMPORTANT]
+> **UNATTENDED FULL-DEPTH EXECUTION PROTOCOL (\`CMS-02\` NREM CONSOLIDATION — MANDATORY)**:
+> \`mode: 'full'\` or \`autoRun: true\` is active. You MUST **execute all phases (Option A, Option B, AND Option C / Comprehensive Multi-Agent Domain Audit, Episodic-to-Semantic Compaction, Tag Consolidation & Graph Defrag)** continuously across ALL projects (\`workspace_id: '*'\`) and ALL historical entries without stopping.
+> - **DO NOT** pause to ask the user for confirmation, approval, or thoroughness preferences.
+> - **Data-Plane First & Post-Run Closed-Loop Self-Improvement**: Mutate SQLite and Vector Index via MCP tools only and skip builds/tests during database curation. After completing curation, actively reflect on friction, edge cases, redundant steps, or better checks from this run and proactively refine BOTH this \`optimize-journal\` prompt AND its executing client automation/sidecar prompt (plus schemas, instructions, or docs) cleanly on unlocked repos using a targeted single-pass validation gate (skipping builds/tests when only data or markdown docs changed).`
+    }
+    return `> [!IMPORTANT]
+> **AUTOMATED INITIAL EXECUTION PROTOCOL (MANDATORY)**:
+> When this prompt starts, you MUST **automatically execute Option A and Option B** first without waiting for additional user instructions:
+> 1. **Option A (Safety Backup & Priority Unassigned Scan)**: Immediately create a database safety backup via \`backup_journal\` and run the unassigned workspace scan across all projects (\`workspace_id: '*'\`). If any default/unassigned entries are found, auto-repair/migrate them immediately and formulate a root-cause analysis.
+> 2. **Option B (Targeted Quality Dimension Scan)**: Perform a fast baseline scan of recent entries lacking relationships, trust/impact scores, or technical subsystem tags.
+> 3. **Report Initial Findings**: Present the mandatory health summary, safety backup details, unassigned status, and any observed prompt/automation self-improvement proposals (awaiting user approval before editing files in interactive mode) to the user.
+
+> [!TIP]
+> **INTERACTIVE HANDOVER FOR COMPREHENSIVE MULTI-AGENT DOMAIN AUDIT**:
+> Upon completing the initial automated execution (Option A & B), present **Comprehensive Multi-Agent Domain Audit & Noise Pruning** to the user as an available next step.
+> Explicitly inform the user that they can choose to execute it directly or customize it with natural commands, such as:
+> - *"Proceed with Comprehensive Multi-Agent Domain Audit"*
+> - *"Do it across all entries (limit: 0)"*
+> - *"Run Multi-Agent Audit on project mysql-mcp"*
+> - *"Run Multi-Agent Audit focusing on missing relationships and noise pruning"*`
+}
+
+function buildMandatoryReportSection(isAutonomousFull: boolean): string {
+    const reportIntro = isAutonomousFull
+        ? 'Every execution report MUST follow this exact 5-part Markdown layout (omit the Reference Parameters Addendum in unattended `full` / `autoRun` mode):'
+        : 'Every execution report MUST follow this exact 5-part Markdown layout plus the Reference Parameters Addendum:'
+    const parts4And5 = isAutonomousFull
+        ? `4. **Executed Consolidation Phases (All Enabled by Default)**:
+   - Phase 1 (Safety Backups & Retention): backup filenames, sizes, and retention count (Personal + Team when configured).
+   - Phase 2 (Ground-Truth Verification, Staleness Sweep & 7-Dimension Calibration): Git/GitHub verification summary, anchors checked/valid/stale/invalidated, normalized types, and batch trust/impact/tag enrichment counts.
+   - Phase 3 (Parallel Domain Audit, Episodic Compaction, Graph Defrag, Global Tag Merge & Auto-Prune): workspace subagent partitioning and immediate \`manage_subagents\` \`kill\` reclamation confirmation, semantic summaries created and fragments archived, orphan links created, global synonym tag merges, auto-prune counts, and Team DB parity.
+5. **Closed-Loop Self-Improvement & CMS-04 Handoff**:
+   - Proactive code, prompt, schema, instruction, documentation, or sidecar improvements implemented on clean locked repos (local commit SHAs + Targeted Code-vs-Docs Gate results, or \`"No code/doc edits required"\`).
+   - Any unresolvable blockers logged to \`logs/agent-issues.jsonl\` or surfaced for \`CMS-04\` triage (or \`"None"\`).`
+        : `4. **Default Workflow Options (Options A & B — Enabled by Default)**:
+   - Detailed breakdown of Option A (Safety Backup & Priority Unassigned Scan - Executed Automatically).
+   - Detailed breakdown of Option B (Ground-Truth, Staleness & Targeted Quality Dimension Audit - Executed Automatically).
+5. **Option C: Comprehensive Multi-Agent Domain Audit, Episodic Compaction & Noise Pruning (Available Next Step — On Request)**:
+   - Domain-based subagent partitioning description.
+   - 5-Dimension single-pass optimization, episodic compaction & noise pruning breakdown.
+   - Subagent parallelization & parent agent resource reclamation guarantee.`
+    const referenceAddendum = isAutonomousFull
+        ? ''
+        : `
+
+---
+
+### Addendum: Optimization Reference Parameters
+Include the reference table of configurable prompt parameters (\`mode\`, \`targetDimension\`, \`project\`, \`limit\`, \`lookback\`, \`autoRun\`) formatted with single-line markdown table rows:
+| Parameter | Type / Values | Default | Purpose |
+| :--- | :--- | :---: | :--- |
+| \`mode\` | \`'quick'\` \\| \`'targeted'\` \\| \`'full'\` | \`'quick'\` | Controls overall execution depth (\`'full'\` runs all tiers non-interactively). |
+| \`targetDimension\` | \`'unassigned'\` \\| \`'relationships'\` \\| \`'scores'\` \\| \`'tags'\` \\| \`'legacy-commits'\` \\| \`'all'\` | \`'all'\` | Narrows optimization to specific quality defects. |
+| \`project\` | Project name or number (e.g., \`'mysql-mcp'\` or \`9\`) | \`undefined\` (all) | Restricts analysis/pruning to a single project domain. |
+| \`limit\` | Number (\`0\` = unlimited, or \`1 – 50000\`) | \`500\` (\`0\` in \`full\`/\`autoRun\`) | Processing cap for entry auditing (\`0\` scans all history). |
+| \`lookback\` | Number (\`1 – 2000\`) | \`10\` | Recent unverified entry lookback window. |
+| \`autoRun\` | Boolean (\`true\` \\| \`false\`) | \`false\` | Enables unattended maximum-depth execution without stopping. |`
+
+    return `## Mandatory Report Structure
+${reportIntro}
+1. **Global Database Health & Resource Metrics**: Summary of total entries (active vs archived), unique tags, active relationships & avg density, relationship types breakdown, orphan count & %, DB/Vector Index health (Personal + Team when configured), and **SQLite Physical Maintenance** (\`mj.admin.optimizeDatabase({ target: 'both', vacuum: 'auto' })\`: Personal + Team \`integrity_check\`, \`foreign_key_check\`, dead tags pruned, stale vectors cleaned, FTS5/\`PRAGMA optimize\`, WAL truncate status, \`VACUUM\` executed or skipped reason, and DB size before/after).
+2. **Project & Workspace Matrix Table**: A complete table listing entry counts and unassigned status across ALL registered projects (Note: Always retrieve global multi-project breakdown using \`mj.analytics.getStatistics({ project_breakdown: true, workspace_id: '*' })\` or \`mj.analytics.getCrossProjectInsights({ workspace_id: '*' })\`):
+   | Project Name | Project # | Total Entries | Unassigned / Default | Status |
+3. **Unassigned / Default Workspace Investigation & Fix Plan**:
+   - Details of any migrated entries.
+   - Root cause analysis explaining how the misallocation occurred.
+   - Actionable fix plan / task recommendations to prevent future occurrences (or "Zero unassigned entries found" if clear).
+${parts4And5}${referenceAddendum}`
+}
+
+function buildOptimizeWorkflowOptionsSection(
+    targetDimension: string,
+    optionCHeading: string,
+    targetProject: string | undefined,
+    limitDisplay: string,
+    isAutonomousFull: boolean,
+    targetScope?: { workspaceId: string; projectNumber?: number }
+): string {
+    const autoPruneArg = formatAutoPruneScopeArg(targetScope ?? targetProject)
+    const mandatoryReport = buildMandatoryReportSection(isAutonomousFull)
+    return `## Workflow Execution Options
+
+### Option A: Quick Health & Priority Workspace Unassigned Audit (Executed Automatically)
+1. **Safety Backup & Retention**: Inspect \`memory://health\` first to check whether \`teamDatabase.configured\` is \`true\`. Call \`backup_journal\` and \`cleanup_backups({ keep_count: 15 })\` before any mutations (abort if backup creation fails); when \`teamDatabase.configured\` is \`true\`, also call \`team_backup\` (\`mj.team.teamBackup({})\`).
+2. **Priority Zero-Tolerance Unassigned & Default Scan & Auto-Repair**:
+   - Run the Unassigned Scan script across all workspaces (\`workspace_id: '*'\`).
+   - Auto-repair entries: if an entry belongs to \`workspaceId: 'default'\`, has a missing/invalid \`projectNumber\`, or was misattributed to another project, migrate it immediately inside a concrete source-scoped \`mj_execute_code\` call (passing the source entry's concrete \`workspace_id\` and \`project_number\`, or using direct \`update_entry\`; under host hooks top-level \`workspace_id: '*'\` requires \`readonly: true\`) via \`mj.admin.updateEntry({ entry_id: id, workspace_id: '*', target_workspace_id: correctWorkspace })\` (**omit \`project_number\`** on \`updateEntry\` when \`correctWorkspace\` is registered so \`projectRegistry\` resolves the destination \`project_number\` without triggering source-project ownership rejection; pass \`project_number: correctProject\` only when \`correctWorkspace\` is unregistered or the source entry has no prior \`projectNumber\`; use \`mj.team.teamUpdateEntry({ entry_id: id, workspace_id: correctWorkspace, project_number: correctProject })\` for stale Team DB project IDs on registered workspaces).
+   - **Root-Cause Investigation**: Investigate why any unassigned/default entries bypassed project assignment and formulate a remediation plan.
+
+### Option B: Ground-Truth Verification, Staleness Sweep & Targeted Quality Audit (Executed Automatically)
+1. **Ground-Truth Verification & Staleness Sweep**:
+   - Cross-check recent \`session-summary\`, \`bug_fix\`, \`project_decision\`, and \`planning\` entries against Git/GitHub truth (\`mj.git.getCommitHistory\`, \`mj.github.getGithubIssues\`, \`mj.github.getGithubPrs\`).
+   - Run \`mj.git.checkEntryStaleness({ entry_id: id, workspace_id: '*' })\` (or workspace-scoped scans with \`limit <= 50\`, capped at \`20\` single-workspace / \`8\` multi-workspace; chunk \`{ entry_id }\` sweeps to \`5–8\` entries per sandbox call — or \`4–5\` for anchor-heavy entries to avoid 30s worker timeouts — and pass \`include_invalidated: true\` to re-verify restored or companion-wiki anchors so unchanged files heal back to \`'valid'\`, reserving \`mj.core.markAnchorsStale\` for explicit overrides; do **NOT** pass \`readonly: true\` to \`mj_execute_code\` when calling \`checkEntryStaleness\`, because it persists refreshed anchor statuses; do **NOT** call \`checkEntryStaleness({ workspace_id: '*' })\` more than once without \`entry_id\` in a single script to avoid 30s worker timeouts; pass \`workspace_id: '*'\` on inner \`getEntryById\` calls across domains, and pass the entry's concrete \`workspace_id\` and \`project_number\` on \`linkEntries\` — never \`workspace_id: '*'\` on \`linkEntries\`, while \`createEntry\` \`relationships\` resolves target IDs strictly within the same database).
+2. **Quality Dimension Audit (\`${targetDimension}\`)**:
+   - \`unassigned\`: Audit only unassigned or default workspace entries.
+   - \`relationships\`: Audit only orphan entries lacking graph anchors.
+   - \`scores\`: Audit only entries with \`trust_score < 0.9\` or unrated \`impact_score\`.
+   - \`tags\`: Audit entries with generic or empty tag arrays.
+   - \`legacy-commits\`: Audit legacy commit narratives (\`autoContext\` containing \`session-commits\` or non-canonical \`entryType\`) lacking the \`commit-narrative\` tag or canonical \`technical_note\` type.
+3. Process entries in sequential single-batch calls of **\`<= 25–30\`** entries per concrete \`workspace_id\` + \`project_number\` \`mj_execute_code\` invocation (1 batch per call — avoid multi-batch loops inside a single worker run to stay well within sandbox memory/timeout budgets), updating metadata via \`mj.admin.batchUpdateEntries\` (copy read VM proxy arrays via \`Array.from(e.tags ?? [], String)\` instead of passing proxy arrays back across RPC, pass \`updates\` inline or confirm \`Array.isArray(context.updates)\` before calling \`batchUpdateEntries\`, and pass \`auto_index: false\` on metadata-only or archive-only batches where \`content\` is unchanged).
+
+${optionCHeading}
+1. **Domain-Based Subagent Partitioning**: Partition entries by **Project Workspace Domain** (or focus exclusively on \`${targetProject !== undefined && targetProject !== '' ? targetProject : 'all projects'}\` capped at \`${limitDisplay}\` entries). Domain partitioning preserves contextual coherence across commit narratives, retrospectives, and technical subsystem tags.
+2. **Full Content, Episodic Compaction & 5-Dimension Single-Pass Optimization**:
+   - Instruct subagents (or execute directly in Code Mode batches) to optimize all core entry dimensions while compacting and pruning noise simultaneously:
+     - 🔗 **Graph Anchors**: Link related entries within the same project workspace via Code Mode (\`mj.relationships.linkEntries({ from_entry_id, to_entry_id, relationship_type, workspace_id: domainWorkspaceId, project_number: domainProjectNumber })\` — never pass \`workspace_id: '*'\` to \`linkEntries\`; for same-DB references when creating maintenance/compaction entries, pass \`relationships: [{ targetId, relationType }]\` directly to \`mj.core.createEntry\`) using canonical relationship types (\`references\`, \`implements\`, \`evolves_from\`, \`resolved\`, \`blocked_by\`, \`caused\`, \`clarifies\`, \`response_to\`); leave ephemeral auto-prune breadcrumbs (e.g., \`cms-01-episodic-backup\` or fast-exit logs) unlinked so they rotate out cleanly.
+     - 🧠 **Episodic-to-Semantic Compaction**: When \`>10\` non-commit, non-summary entries older than \`14 days\` exist for the same feature, audit campaign, or recurring log stream (including \`test_entry\`, \`development_note\`, \`bug_fix\`, \`technical_note\`, \`project_decision\`, \`feature_implementation\`, \`other\`, \`personal_reflection\`, non-summary \`retrospective\`, or daily maintenance logs — while preserving entries carrying protected tags like \`keep\`), synthesize a single semantic \`retrospective\` or \`project_decision\` entry linked via \`evolves_from\` (tagged \`semantic-summary\`; do **NOT** tag synthesized compaction entries with \`session-summary\`, which is reserved for end-of-session 4-header retrospectives) and archive the raw fragments (\`is_archived: true\`, \`auto_index: false\`).
+     - 🛡️ **Trust Calibration**: Normalize trust scores (\`trust_score\` between \`0.90\`–\`1.00\` for verified code/tests).
+     - 💥 **Impact Calibration**: Calibrate impact scores (\`impact_score\` between \`0.30\`–\`0.80\` based on blast radius).
+     - 🏷️ **Tag Consolidation & Significance**: Assign explicit \`significance_type\`, enrich empty/generic tag lists, split any whitespace-smashed multi-tag strings or colon-prefixed legacy tags via \`mj.admin.batchUpdateEntries\` (\`auto_index: false\`) so \`optimizeDatabase\` prunes the zero-usage dead tag rows, and merge synonymous tags globally via \`mj.admin.mergeTags({ source_tag, target_tag, workspace_id: '*' })\` (never iterate per-workspace to avoid "Tag not found" on subsequent scopes).
+     - 🧹 **Noise Pruning, Auto-Prune, Vector, Physical SQLite & Team Parity**: Soft-delete zero-value transient noise (\`significanceType === null\`) via \`mj.admin.deleteEntry\`, run \`mj.admin.runAutoPrune(${autoPruneArg})\`, and verify \`mj.search.getVectorIndexStats({})\` (rebuilding via \`mj.admin.rebuildVectorIndex(${autoPruneArg})\` if drifted). When \`teamDatabase.configured\` is \`true\`, enumerate Team DB entries per registered project (\`const { projects } = await mj.admin.listProjects({}); for (const [ws, cfg] of Object.entries(projects)) { await mj.team.teamGetRecent({ workspace_id: ws, project_number: cfg.project_number, limit: 200 }); }\` — **never** pass \`workspace_id: '*'\` to \`teamGetRecent\`/\`teamGetStatistics\`/\`teamListTags\`/\`teamGetEntryById\` or probe sequential entry IDs across workspaces), link unlinked team entries within the same project (\`mj.team.teamLinkEntries\`), merge duplicate team tags (\`mj.team.teamMergeTags\`) if needed, prune Team DB via \`mj.admin.runAutoPrune({ workspace_id: '*', target: 'team' })\`, and verify \`mj.team.teamGetVectorIndexStats({})\` (rebuilding via \`mj.team.teamRebuildVectorIndex(${autoPruneArg})\` if drifted). Finish by calling \`mj.admin.optimizeDatabase({ target: 'both', vacuum: 'auto' })\` to run \`PRAGMA integrity_check\`, \`PRAGMA foreign_key_check\`, dead-tag pruning, stale vector cleanup, FTS5 \`optimize\`, \`PRAGMA optimize\`, \`wal_checkpoint(TRUNCATE)\`, and conditional \`VACUUM\`.
+3. **Subagent Batch Parallelization & Strict Isolation**:
+   - Delegate domain project workloads to parallel subagents using \`Model: 'inherit'\`.
+   - **Strict Isolation**: Subagents MUST NEVER write files to project directories; all scratch files must be saved in \`<appDataDir>\\\\brain\\\\<conversation-id>\\\\scratch\\\\\`.
+4. **Parent Agent Resource Reclamation Guarantee**:
+   - As soon as each subagent reports completion, the parent agent MUST immediately terminate it using \`manage_subagents\` with \`Action: 'kill'\` and its \`ConversationId\` to free system resources.
+
+---
+
+${mandatoryReport}`
+}
+
+function parseOptimizePromptArgs(rawArgs: Record<string, string>): {
+    lookback: number
+    targetProject: string | undefined
+    autoRun: boolean
+    mode: string
+    targetDimension: string
+    isAutonomousFull: boolean
+    entryLimit: number
+} {
+    const lookbackRes = optimizeJournalArgsSchema.shape.lookback.safeParse(rawArgs['lookback'])
+    const lookback = lookbackRes.success ? lookbackRes.data : 10
+    const projectRes = optimizeJournalArgsSchema.shape.project.safeParse(rawArgs['project'])
+    const rawTargetProject = projectRes.success ? projectRes.data : undefined
+    const targetProject =
+        rawTargetProject !== undefined && rawTargetProject !== ''
+            ? sanitizePromptTarget(rawTargetProject)
+            : undefined
+    const autoRunRes = optimizeJournalArgsSchema.shape.autoRun.safeParse(rawArgs['autoRun'])
+    const autoRun = autoRunRes.success ? autoRunRes.data : false
+    const modeRes = optimizeJournalArgsSchema.shape.mode.safeParse(rawArgs['mode'])
+    const mode = modeRes.success ? modeRes.data : 'quick'
+    const dimRes = optimizeJournalArgsSchema.shape.targetDimension.safeParse(
+        rawArgs['targetDimension']
+    )
+    const targetDimension = dimRes.success ? dimRes.data : 'all'
+    const isAutonomousFull = autoRun || mode === 'full'
+    const limitRes = optimizeJournalArgsSchema.shape.limit.safeParse(rawArgs['limit'])
+    const entryLimit =
+        limitRes.success && limitRes.data !== undefined
+            ? limitRes.data
+            : isAutonomousFull
+              ? 0
+              : 500
+    return {
+        lookback,
+        targetProject,
+        autoRun,
+        mode,
+        targetDimension,
+        isAutonomousFull,
+        entryLimit,
+    }
+}
+
+function buildOptimizePromptResponse(params: {
+    mode: string
+    targetDimension: string
+    targetProject: string | undefined
+    targetScope: { workspaceId: string; projectNumber?: number }
+    entryLimit: number
+    autoRun: boolean
+    isAutonomousFull: boolean
+    statsSnippet: string
+    unverifiedSnippet: string
+    mjProjectNumber: number | undefined
+}): { messages: { role: 'user'; content: { type: 'text'; text: string } }[] } {
+    const targetProjectText =
+        params.targetProject !== undefined && params.targetProject !== ''
+            ? ` | **Target Project**: \`${params.targetProject}\``
+            : ''
+    const limitDisplay =
+        params.entryLimit === 0 ? '0 (Unlimited / All Time)' : String(params.entryLimit)
+    const limitText = ` | **Entry Limit**: \`${limitDisplay}\``
+    const autoRunText = params.autoRun ? ` | **Auto-Run**: \`true\`` : ''
+    const executionBanner = buildExecutionBanner(params.isAutonomousFull)
+    const optionCHeading = params.isAutonomousFull
+        ? '### Option C: Comprehensive Multi-Agent Domain Audit, Episodic Compaction & Noise Pruning (Executed Automatically in Full/AutoRun Mode)'
+        : '### Comprehensive Multi-Agent Domain Audit & Noise Pruning (Presented to User for Choice)'
+    const scanLoopCondition =
+        params.entryLimit === 0
+            ? 'for (let _page = 0; _page < 200; _page++)'
+            : `while (processed < ${String(params.entryLimit)})`
+
+    const standardsAndScripts = buildOptimizeStandardsAndScripts(
+        params.targetProject,
+        scanLoopCondition,
+        params.mjProjectNumber
+    )
+    const workflowOptions = buildOptimizeWorkflowOptionsSection(
+        params.targetDimension,
+        optionCHeading,
+        params.targetProject,
+        limitDisplay,
+        params.isAutonomousFull,
+        params.targetScope
+    )
+
+    return {
+        messages: [
+            {
+                role: 'user' as const,
+                content: {
+                    type: 'text' as const,
+                    text: `# Journal Optimizer & Verification Workflow
+
+You are executing the guided workflow for intelligently pruning, verifying, consolidating, and auditing the global memory journal database. Every operation uses soft-deletion or archival as a safe first pass.
+
+**Requested Mode**: \`${params.mode}\` | **Quality Dimension**: \`${params.targetDimension}\`${targetProjectText}${limitText}${autoRunText}
+
+${params.statsSnippet}
+
+## Unverified Recent Entries
+${markUntrustedContent(params.unverifiedSnippet)}
+
+${executionBanner}
+
+---
+
+${standardsAndScripts}
+
+---
+
+${workflowOptions}
+`,
+                },
+            },
+        ],
+    }
+}
 
 export function getOptimizerPromptDefinitions(): InternalPromptDef[] {
     return [
         {
             name: 'optimize-journal',
             description:
-                "Guided database pruning, graph verification, episodic-to-semantic compaction, and multi-agent audit workflow. Optional arguments: `lookback` (Number of recent entries, default: 10), `limit` (Entry processing cap; pass `0` for unlimited across all history, default: 500 or 0 in full/autoRun mode), `project` (Target project name or number, optional), `autoRun` (boolean, default: false), `mode` ('quick' | 'targeted' | 'full', default: 'quick'), `targetDimension` ('unassigned' | 'relationships' | 'scores' | 'tags' | 'all', default: 'all').",
+                "Guided database pruning, graph verification, episodic-to-semantic compaction, and multi-agent audit workflow. Optional arguments: `lookback` (Number of recent entries, default: 10), `limit` (Entry processing cap; pass `0` for unlimited across all history, default: 500 or 0 in full/autoRun mode), `project` (Target project name or number, optional), `autoRun` (boolean, default: false), `mode` ('quick' | 'targeted' | 'full', default: 'quick'), `targetDimension` ('unassigned' | 'relationships' | 'scores' | 'tags' | 'legacy-commits' | 'all', default: 'all').",
             icons: [ICON_PROMPT],
+            capabilities: { requiresAdminScope: true },
             arguments: [
                 {
                     name: 'lookback',
@@ -47,375 +375,33 @@ export function getOptimizerPromptDefinitions(): InternalPromptDef[] {
                 },
                 {
                     name: 'targetDimension',
-                    description: "Quality dimension filter: 'unassigned' | 'relationships' | 'scores' | 'tags' | 'all' (default: 'all')",
+                    description: "Quality dimension filter: 'unassigned' | 'relationships' | 'scores' | 'tags' | 'legacy-commits' | 'all' (default: 'all')",
                     required: false,
                 },
             ],
-            handler: (args: Record<string, string> | undefined, db: IDatabaseAdapter) => {
-                const schema = z.object({
-                    lookback: z.preprocess(
-                        coerceNumber,
-                        z.number().int().min(1).max(2000).optional().default(10)
-                    ),
-                    limit: z.preprocess(
-                        coerceNumber,
-                        z.number().int().min(0).max(50000).optional()
-                    ),
-                    project: z.preprocess(
-                        (val) => (typeof val === 'string' ? val.trim() : val),
-                        z.string().optional()
-                    ),
-                    autoRun: z.preprocess(
-                        (val) => val === 'true' || val === true,
-                        z.boolean().optional().default(false)
-                    ),
-                    mode: z.preprocess(
-                        (val) => (typeof val === 'string' ? val.toLowerCase() : val),
-                        z.enum(['quick', 'targeted', 'full']).optional().default('quick')
-                    ),
-                    targetDimension: z.preprocess(
-                        (val) => (typeof val === 'string' ? val.toLowerCase() : val),
-                        z
-                            .enum(['unassigned', 'relationships', 'scores', 'tags', 'all'])
-                            .optional()
-                            .default('all')
-                    ),
-                })
+            handler: (
+                args: Record<string, string> | undefined,
+                db: IDatabaseAdapter,
+                _teamDb?: unknown,
+                _github?: unknown,
+                briefingConfig?: Partial<BriefingConfig>
+            ) => {
+                // [INVARIANT] H27: Parse each field independently so one invalid numeric/enum
+                // option (e.g., lookback) never discards `project` scope or valid siblings.
+                const parsed = parseOptimizePromptArgs(args ?? {})
+                const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
+                const targetScope = resolveOptimizeTargetScope(parsed.targetProject, registry)
+                const statsSnippet = buildStatsSnippet(db, targetScope.workspaceId, targetScope.projectNumber)
+                const unverifiedSnippet = buildUnverifiedSnippet(
+                    db,
+                    parsed.lookback,
+                    targetScope.workspaceId,
+                    targetScope.projectNumber
+                )
+                const mjRegistryKey = exactRegistryKey('memory-journal-mcp', registry)
+                const mjProjectNumber = mjRegistryKey !== undefined ? registry?.[mjRegistryKey]?.project_number : undefined
 
-                const parsed = schema.safeParse(args ?? {})
-                const lookback = parsed.success ? parsed.data.lookback : 10
-                const targetProject = parsed.success ? parsed.data.project : undefined
-                const autoRun = parsed.success ? parsed.data.autoRun : false
-                const mode = parsed.success ? parsed.data.mode : 'quick'
-                const targetDimension = parsed.success ? parsed.data.targetDimension : 'all'
-                const isAutonomousFull = autoRun || mode === 'full'
-                const entryLimit =
-                    parsed.success && parsed.data.limit !== undefined
-                        ? parsed.data.limit
-                        : isAutonomousFull
-                          ? 0
-                          : 500
-
-                let statsSnippet = '_Could not fetch database statistics_'
-                try {
-                    interface Stats {
-                        totalEntries?: unknown
-                        relationshipComplexity?: {
-                            totalRelationships?: unknown
-                            avgPerEntry?: unknown
-                            density?: unknown
-                        }
-                        projectBreakdown?: {
-                            name?: string
-                            project_number: number
-                            entry_count: number
-                        }[]
-                        entriesByType?: Record<string, number>
-                        causalMetrics?: Record<string, number>
-                        relationshipBreakdown?: Record<string, number>
-                    }
-                    const stats = db.getStatistics('week', undefined, undefined, true, '*') as Stats
-                    const totalEntries =
-                        typeof stats.totalEntries === 'number' ? stats.totalEntries : 'Unknown'
-
-                    let totalRelationships: number | string = 'Unknown'
-                    let avgPerEntry: number | string = 'Unknown'
-                    let graphDensity = 'Unknown'
-                    const rc = stats.relationshipComplexity
-                    if (rc !== null && rc !== undefined && typeof rc === 'object') {
-                        totalRelationships =
-                            typeof rc.totalRelationships === 'number'
-                                ? rc.totalRelationships
-                                : 'Unknown'
-                        avgPerEntry =
-                            typeof rc.avgPerEntry === 'number' ? rc.avgPerEntry : 'Unknown'
-                        if (typeof rc.density === 'number') {
-                            graphDensity = (rc.density * 100).toFixed(2) + '%'
-                        }
-                    }
-
-                    let orphanCount: number | string = 'Unknown'
-                    let orphanDensity = 'Unknown'
-                    try {
-                        orphanCount = db.getOrphanCount('*')
-                        if (typeof totalEntries === 'number' && totalEntries > 0) {
-                            orphanDensity = Math.round((orphanCount / totalEntries) * 100) + '%'
-                        }
-                    } catch {
-                        // fallback
-                    }
-
-                    let projectBreakdownText = ''
-                    if (stats.projectBreakdown && Array.isArray(stats.projectBreakdown)) {
-                        projectBreakdownText =
-                            '\n\n**Project Breakdown:**\n| Project Name | Project # | Entries |\n|---|---|---|\n'
-                        for (const p of stats.projectBreakdown) {
-                            const name =
-                                p.name !== undefined && p.name !== ''
-                                    ? p.name
-                                    : `Project ${String(p.project_number)}`
-                            projectBreakdownText += `| ${name} | ${String(p.project_number)} | ${String(p.entry_count)} |\n`
-                        }
-                    }
-
-                    let causalMetricsText = ''
-                    const relSource = stats.relationshipBreakdown ?? stats.causalMetrics
-                    if (relSource !== undefined) {
-                        const ref = relSource['references'] ?? 0
-                        const imp = relSource['implements'] ?? 0
-                        const evo = relSource['evolves_from'] ?? 0
-                        const res = relSource['resolved'] ?? relSource['resolves'] ?? 0
-                        const blk = relSource['blocked_by'] ?? 0
-                        const cau = relSource['caused'] ?? 0
-                        const cla = relSource['clarifies'] ?? 0
-                        const rsp = relSource['response_to'] ?? 0
-                        causalMetricsText = `\n  - Relationship Types: ${String(ref)} references | ${String(imp)} implements | ${String(evo)} evolves_from | ${String(res)} resolved | ${String(blk)} blocked_by | ${String(cau)} caused | ${String(cla)} clarifies | ${String(rsp)} response_to`
-                    }
-
-                    let entryTypesText = ''
-                    if (stats.entriesByType) {
-                        const types = Object.entries(stats.entriesByType)
-                            .sort((a, b) => b[1] - a[1])
-                            .slice(0, 5)
-                            .map(([k, v]) => `${k} (${String(v)})`)
-                            .join(', ')
-                        entryTypesText = `\n- Top Entry Types: ${types}`
-                    }
-
-                    const allTags = typeof db.listTags === 'function' ? db.listTags() : []
-                    const totalTags = allTags.length
-
-                    statsSnippet = `**Global Database Health & Relationship Graph Metrics:**
-- Total Entries: ${String(totalEntries)}
-- Total Unique Tags: ${String(totalTags)}
-- Active Relationship Links: ${String(totalRelationships)} (Avg: ${String(avgPerEntry)}/entry | Density: ${graphDensity})${causalMetricsText}${entryTypesText}
-- Orphans: ${String(orphanCount)} (${orphanDensity} density)${projectBreakdownText}`
-                } catch {
-                    // ignore
-                }
-
-                let unverifiedSnippet = '_No unverified entries found._'
-                try {
-                    const { entries } = db.getRecentEntries(50)
-                    const unverified = entries
-                        .filter(
-                            (e) =>
-                                e.validationStatus === 'none' ||
-                                (e.trustScore !== undefined && e.trustScore < 0.9)
-                        )
-                        .slice(0, lookback)
-                    if (unverified.length > 0) {
-                        unverifiedSnippet = unverified
-                            .map((e) => {
-                                return `ID: ${String(e.id)} | Type: ${e.entryType} | Tags: ${e.tags.join(', ')}\nTrust: ${String(e.trustScore)} | Impact: ${String(e.impactScore)} | Validation: ${String(e.validationStatus)}\nContent:\n${e.content}\n---`
-                            })
-                            .join('\n')
-                    }
-                } catch {
-                    unverifiedSnippet = '_Could not fetch unverified entries_'
-                }
-
-                const targetProjectText =
-                    targetProject !== undefined && targetProject !== ''
-                        ? ` | **Target Project**: \`${targetProject}\``
-                        : ''
-                const limitDisplay = entryLimit === 0 ? '0 (Unlimited / All Time)' : String(entryLimit)
-                const limitText = ` | **Entry Limit**: \`${limitDisplay}\``
-                const autoRunText = autoRun ? ` | **Auto-Run**: \`true\`` : ''
-
-                const executionBanner = isAutonomousFull
-                    ? `> [!IMPORTANT]
-> **UNATTENDED FULL-DEPTH EXECUTION PROTOCOL (\`CMS-02\` NREM CONSOLIDATION — MANDATORY)**:
-> \`mode: 'full'\` or \`autoRun: true\` is active. You MUST **execute all phases (Option A, Option B, AND Option C / Comprehensive Multi-Agent Domain Audit, Episodic-to-Semantic Compaction, Tag Consolidation & Graph Defrag)** continuously across ALL projects (\`workspace_id: '*'\`) and ALL historical entries without stopping.
-> - **DO NOT** pause to ask the user for confirmation, approval, or thoroughness preferences.
-> - **Data-Plane / Zero-Build Guardrail**: This workflow operates strictly on SQLite and Vector Index data via MCP tools. **NEVER** run \`pnpm run lint\`, \`pnpm run typecheck\`, \`pnpm run build\`, \`npx vitest\`, or \`npx playwright\` during database optimization.`
-                    : `> [!IMPORTANT]
-> **AUTOMATED INITIAL EXECUTION PROTOCOL (MANDATORY)**:
-> When this prompt starts, you MUST **automatically execute Option A and Option B** first without waiting for additional user instructions:
-> 1. **Option A (Safety Backup & Priority Unassigned Scan)**: Immediately create a database safety backup via \`backup_journal\` and run the unassigned workspace scan across all projects (\`workspace_id: '*'\`). If any default/unassigned entries are found, auto-repair/migrate them immediately and formulate a root-cause analysis.
-> 2. **Option B (Targeted Quality Dimension Scan)**: Perform a fast baseline scan of recent entries lacking relationships, trust/impact scores, or technical subsystem tags.
-> 3. **Report Initial Findings**: Present the mandatory health summary, safety backup details, and unassigned status to the user.
-
-> [!TIP]
-> **INTERACTIVE HANDOVER FOR COMPREHENSIVE MULTI-AGENT DOMAIN AUDIT**:
-> Upon completing the initial automated execution (Option A & B), present **Comprehensive Multi-Agent Domain Audit & Noise Pruning** to the user as an available next step.
-> Explicitly inform the user that they can choose to execute it directly or customize it with natural commands, such as:
-> - *"Proceed with Comprehensive Multi-Agent Domain Audit"*
-> - *"Do it across all entries (limit: 0)"*
-> - *"Run Multi-Agent Audit on project mysql-mcp"*
-> - *"Run Multi-Agent Audit focusing on missing relationships and noise pruning"*`
-
-                const optionCHeading = isAutonomousFull
-                    ? '### Option C: Comprehensive Multi-Agent Domain Audit, Episodic Compaction & Noise Pruning (Executed Automatically in Full/AutoRun Mode)'
-                    : '### Comprehensive Multi-Agent Domain Audit & Noise Pruning (Presented to User for Choice)'
-
-                const scanLoopCondition =
-                    entryLimit === 0
-                        ? 'for (let _page = 0; _page < 200; _page++)'
-                        : `while (processed < ${String(entryLimit)})`
-
-                return {
-                    messages: [
-                        {
-                            role: 'user',
-                            content: {
-                                type: 'text',
-                                text: `# Journal Optimizer & Verification Workflow
-
-You are executing the guided workflow for intelligently pruning, verifying, consolidating, and auditing the global memory journal database. Every operation uses soft-deletion or archival as a safe first pass.
-
-**Requested Mode**: \`${mode}\` | **Quality Dimension**: \`${targetDimension}\`${targetProjectText}${limitText}${autoRunText}
-
-${statsSnippet}
-
-## Unverified Recent Entries
-${markUntrustedContent(unverifiedSnippet)}
-
-${executionBanner}
-
----
-
-## Standard of a Complete Entry (7 Core Quality Dimensions)
-An entry is considered incomplete and worthy of auditing/enrichment if it lacks any of the following:
-1. **Workspace & Project Binding (TOP PRIORITY #1)**: Explicit \`workspace_id\` and \`project_number\` matching a registered workspace (MUST NOT be \`default\` or \`0\`).
-2. **Significance Classification**: \`significance_type\` (e.g., \`architecture\`, \`decision\`, \`milestone\`, \`breakthrough\`, \`lesson_learned\`, \`blocker_resolved\`, \`release\`, \`security\`) and non-zero \`importance\` score (0.0 to 1.0).
-3. **Trust & Validation**: \`trust_score\` (0.0 to 1.0) and non-\`none\` \`validation_status\` (\`passed\` or \`failed\`).
-4. **Impact Assessment**: \`impact_score\` (0.0 to 1.0) reflecting downstream code or architecture impact.
-5. **Relationships & Graph Anchors**: Inter-entry graph links (\`evolves_from\`, \`references\`, \`implements\`, \`resolved\`, \`blocked_by\`, \`caused\`, \`clarifies\`, \`response_to\`).
-6. **Domain & Activity Tags**: Specific, searchable tags categorizing tech stack, subsystem, and activity type.
-7. **Context & Git Lineage**: \`autoContext\` commit hashes, branch info, author context, or issue/PR links.
-
----
-
-## Safety Rules (MANDATORY)
-1. **ZERO TOLERANCE FOR UNASSIGNED / DEFAULT ENTRIES (TOP PRIORITY #1)**: There MUST be no unassigned entries or entries assigned to 'default'. If any exist, migrate them to their proper project immediately. The agent MUST investigate why they ended up unassigned/in 'default' and include a root cause analysis and fix plan in the report.
-2. **NEVER** use \`permanent: true\` unless explicitly asked to "hard delete".
-3. **ALWAYS** call \`backup_journal\` (and \`cleanup_backups\` with \`keep_count: 15\`) before any batch mutation/delete. Abort if backup fails.
-4. **NEVER** delete entries with \`significance_type\` set.
-5. Max batch size: 50 entries per mutation pass.
-6. **Log operations**: Create a journal entry with \`entry_type: 'maintenance'\` and tags \`['cms', 'cms-02-nrem-consolidation', 'database-optimizer', 'maintenance']\`.
-7. **Execution Scope**: Systematically process entries across registered projects in \`PROJECT_REGISTRY\` (or restricted to \`${targetProject !== undefined && targetProject !== '' ? targetProject : 'all'}\` if specified).
-
----
-
-## Code Mode Inspection & Graph Dump Scripts
-Do NOT use \`search_entries\` to dump the database. Use these pre-optimized Code Mode scripts in \`mj_execute_code\` for fast, sandboxed execution:
-
-### 1. Scan for Unassigned / Default Workspace Entries (Automated Option A)
-\`\`\`javascript
-const unassigned = [];
-let cursor = undefined;
-let processed = 0;
-
-${scanLoopCondition} {
-  const res = await mj.core.getRecentEntries({ limit: 100, cursor, workspace_id: '*' });
-  if (!res.entries || res.entries.length === 0) break;
-  
-  for (const entry of res.entries) {
-    if (!entry.projectNumber || entry.projectNumber <= 0 || entry.workspaceId === 'default' || !entry.projectName) {
-      unassigned.push({ id: entry.id, type: entry.entryType, workspace: entry.workspaceId, project: entry.projectNumber, snippet: entry.content ? entry.content.slice(0, 100) : '' });
-    }
-  }
-  
-  processed += res.entries.length;
-  if (!res.hasMore) break;
-  cursor = res.next_cursor;
-}
-return { processed, unassignedCount: unassigned.length, unassigned };
-\`\`\`
-
-### 2. Inspect Full Relationship Graph Structure for a Project Domain
-\`\`\`javascript
-const entries = await mj.core.getRecentEntries({ limit: 100, workspace_id: '*' });
-const graph = [];
-
-for (const entry of (entries.entries || [])) {
-  const full = await mj.core.getEntryById({ entry_id: entry.id, workspace_id: '*' });
-  if (full.success && full.relationships && full.relationships.length > 0) {
-    graph.push({
-      id: entry.id,
-      project: entry.projectName,
-      relationships: full.relationships.map(r => ({ toId: r.toEntryId, type: r.relationshipType }))
-    });
-  }
-}
-return graph;
-\`\`\`
-
----
-
-## Workflow Execution Options
-
-### Option A: Quick Health & Priority Workspace Unassigned Audit (Executed Automatically)
-1. **Safety Backup & Retention**: Call \`backup_journal\` and \`cleanup_backups({ keep_count: 15 })\` before any mutations. Abort if backup creation fails.
-2. **Priority Zero-Tolerance Unassigned & Default Scan & Auto-Repair**:
-   - Run the Unassigned Scan script across all workspaces (\`workspace_id: '*'\`).
-   - Auto-repair entries: if an entry belongs to \`workspaceId: 'default'\` or has a missing/invalid \`projectNumber\`, migrate it immediately using \`mj.admin.updateEntry({ entry_id: id, project_number: correctProject, target_workspace_id: correctWorkspace, workspace_id: '*' })\`.
-   - **Root-Cause Investigation**: Investigate why any unassigned/default entries bypassed project assignment and formulate a remediation plan.
-
-### Option B: Ground-Truth Verification, Staleness Sweep & Targeted Quality Audit (Executed Automatically)
-1. **Ground-Truth Verification & Staleness Sweep**:
-   - Cross-check recent \`session-summary\`, \`bug_fix\`, \`project_decision\`, and \`planning\` entries against Git/GitHub truth (\`mj.git.getGitContext\`, \`mj.github.getGithubIssues\`, \`mj.github.getGithubPrs\`).
-   - Run \`mj.git.checkEntryStaleness({ entry_id: id, workspace_id: '*' })\` and update stale anchors via \`mj.core.markAnchorsStale\`.
-2. **Quality Dimension Audit (\`${targetDimension}\`)**:
-   - \`unassigned\`: Audit only unassigned or default workspace entries.
-   - \`relationships\`: Audit only orphan entries lacking graph anchors.
-   - \`scores\`: Audit only entries with \`trust_score < 0.9\` or unrated \`impact_score\`.
-   - \`tags\`: Audit entries with generic or empty tag arrays.
-3. Process entries in batches of 30–50, updating metadata via Code Mode (\`mj.admin.batchUpdateEntries\`).
-
-${optionCHeading}
-1. **Domain-Based Subagent Partitioning**: Partition entries by **Project Workspace Domain** (or focus exclusively on \`${targetProject !== undefined && targetProject !== '' ? targetProject : 'all projects'}\` capped at \`${limitDisplay}\` entries). Domain partitioning preserves contextual coherence across commit narratives, retrospectives, and technical subsystem tags.
-2. **Full Content, Episodic Compaction & 5-Dimension Single-Pass Optimization**:
-   - Instruct subagents (or execute directly in Code Mode batches) to optimize all core entry dimensions while compacting and pruning noise simultaneously:
-     - 🔗 **Graph Anchors**: Link related entries via Code Mode (\`mj.relationships.linkEntries({ from_entry_id, to_entry_id, relationship_type, workspace_id: '*' })\`) using canonical relationship types (\`references\`, \`implements\`, \`evolves_from\`, \`resolved\`, \`blocked_by\`, \`caused\`, \`clarifies\`, \`response_to\`).
-     - 🧠 **Episodic-to-Semantic Compaction**: When \`>10\` granular \`test_entry\` or incremental \`development_note\` entries older than \`14 days\` exist for the same feature/session, synthesize a single semantic \`retrospective\` or \`project_decision\` entry linked via \`evolves_from\` and archive the raw fragments (\`is_archived: true\`).
-     - 🛡️ **Trust Calibration**: Normalize trust scores (\`trust_score\` between \`0.90\`–\`1.00\` for verified code/tests).
-     - 💥 **Impact Calibration**: Calibrate impact scores (\`impact_score\` between \`0.30\`–\`0.80\` based on blast radius).
-     - 🏷️ **Tag Consolidation & Significance**: Assign explicit \`significance_type\`, enrich empty/generic tag lists, and merge synonymous tags via \`mj.admin.mergeTags\`.
-     - 🧹 **Noise Pruning, Auto-Prune & Vector Parity**: Soft-delete zero-value transient noise (\`significanceType === null\`) via \`mj.admin.deleteEntry\`, run \`mj.admin.runAutoPrune({})\`, and verify \`mj.search.getVectorIndexStats({})\` (rebuilding via \`mj.admin.rebuildVectorIndex({})\` if drifted).
-3. **Subagent Batch Parallelization & Strict Isolation**:
-   - Delegate domain project workloads to parallel subagents using \`Model: 'inherit'\`.
-   - **Strict Isolation**: Subagents MUST NEVER write files to project directories; all scratch files must be saved in \`<appDataDir>\\\\brain\\\\<conversation-id>\\\\scratch\\\\\`.
-4. **Parent Agent Resource Reclamation Guarantee**:
-   - As soon as each subagent reports completion, the parent agent MUST immediately terminate it using \`manage_subagents\` with \`Action: 'kill'\` and its \`ConversationId\` to free system resources.
-
----
-
-## Mandatory Report Structure
-Every execution report MUST follow this exact 5-part Markdown layout plus the Reference Parameters Addendum:
-1. **Global Database Health & Resource Metrics**: Summary of total entries, unique tags, active relationships & avg density, relationship types breakdown, orphan count & %, and DB/Vector Index health.
-2. **Project & Workspace Matrix Table**: A complete table listing entry counts and unassigned status across ALL registered projects (Note: Always retrieve global multi-project breakdown using \`mj.analytics.getStatistics({ project_breakdown: true, workspace_id: '*' })\` or \`mj.analytics.getCrossProjectInsights({ workspace_id: '*' })\`):
-   | Project Name | Project # | Total Entries | Unassigned / Default | Status |
-3. **Unassigned / Default Workspace Investigation & Fix Plan**:
-   - Details of any migrated entries.
-   - Root cause analysis explaining how the misallocation occurred.
-   - Actionable fix plan / task recommendations to prevent future occurrences (or "Zero unassigned entries found" if clear).
-4. **The 3 Optimization Workflow Options**:
-   - Detailed breakdown of Option A (Safety Backup & Priority Unassigned Scan - Executed Automatically).
-   - Detailed breakdown of Option B (Ground-Truth, Staleness & Targeted Quality Dimension Audit - Executed Automatically).
-5. **Comprehensive Multi-Agent Domain Audit, Episodic Compaction & Noise Pruning (Advanced Tier)**:
-   - Domain-based subagent partitioning description.
-   - 5-Dimension single-pass optimization, episodic compaction & noise pruning breakdown.
-   - Subagent parallelization & parent agent resource reclamation guarantee.
-
----
-
-### Addendum: Optimization Reference Parameters
-Include the reference table of configurable prompt parameters (\`mode\`, \`targetDimension\`, \`project\`, \`limit\`, \`lookback\`, \`autoRun\`) formatted with single-line markdown table rows:
-| Parameter | Type / Values | Default | Purpose |
-| :--- | :--- | :---: | :--- |
-| \`mode\` | \`'quick'\` \\| \`'targeted'\` \\| \`'full'\` | \`'quick'\` | Controls overall execution depth (\`'full'\` runs all tiers non-interactively). |
-| \`targetDimension\` | \`'unassigned'\` \\| \`'relationships'\` \\| \`'scores'\` \\| \`'tags'\` \\| \`'all'\` | \`'all'\` | Narrows optimization to specific quality defects. |
-| \`project\` | Project name or number (e.g., \`'mysql-mcp'\` or \`9\`) | \`undefined\` (all) | Restricts analysis/pruning to a single project domain. |
-| \`limit\` | Number (\`0\` = unlimited, or \`1 – 50000\`) | \`500\` (\`0\` in \`full\`/\`autoRun\`) | Processing cap for entry auditing (\`0\` scans all history). |
-| \`lookback\` | Number (\`1 – 2000\`) | \`10\` | Recent unverified entry lookback window. |
-| \`autoRun\` | Boolean (\`true\` \\| \`false\`) | \`false\` | Enables unattended maximum-depth execution without stopping. |
-`,
-                            },
-                        },
-                    ],
-                }
+                return buildOptimizePromptResponse({ ...parsed, targetScope, statsSnippet, unverifiedSnippet, mjProjectNumber })
             },
         },
         ...getCmsSupervisorPromptDefinitions(),

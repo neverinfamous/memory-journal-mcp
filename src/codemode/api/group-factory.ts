@@ -5,7 +5,10 @@
  * and help() for discoverability.
  */
 
+import { ZodError } from 'zod'
 import type { ToolDefinition } from '../../types/index.js'
+import { MemoryJournalMcpError } from '../../types/errors.js'
+import { formatHandlerError } from '../../utils/error-helpers.js'
 import {
     METHOD_ALIASES,
     GROUP_EXAMPLES,
@@ -14,6 +17,14 @@ import {
 } from '../api-constants.js'
 import type { ToolDispatcher, GroupApiRecord } from './types.js'
 import { normalizeParams } from './param-normalizer.js'
+import { isRecord } from '../normalizers/shared-utils.js'
+import {
+    DEFAULT_MAX_TOOL_INPUT_ELEMENTS,
+    exceedsMaxToolInputElements,
+    getValidatedToolInputMax,
+    markValidatedToolInput,
+} from '../../utils/tool-input-bounds.js'
+import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
 
 /**
  * Convert tool name to camelCase method name.
@@ -49,35 +60,85 @@ export function toolNameToMethodName(toolName: string, groupName: string): strin
  * @param dispatcher - Optional SEC-1.1 dispatch gate; when provided, calls go
  *   through callTool() rather than tool.handler() for full middleware enforcement.
  */
+function invokeGroupToolMethod(
+    tool: ToolDefinition,
+    methodName: string,
+    dispatcher: ToolDispatcher | undefined,
+    healingEnabled = true
+): (...args: unknown[]) => Promise<unknown> {
+    return async (...args: unknown[]): Promise<unknown> => {
+        try {
+            let rpcValidatedMax: number | undefined
+            if (args.length > 0) {
+                rpcValidatedMax =
+                    args.length === 1 ? getValidatedToolInputMax(args[0]) : undefined
+                if (
+                    rpcValidatedMax === undefined &&
+                    exceedsMaxToolInputElements(args, DEFAULT_MAX_TOOL_INPUT_ELEMENTS)
+                ) {
+                    return {
+                        success: false,
+                        error: `Tool input exceeds maximum of ${String(DEFAULT_MAX_TOOL_INPUT_ELEMENTS)} elements.`,
+                        code: 'VALIDATION_ERROR',
+                        category: 'validation',
+                        recoverable: false,
+                    }
+                }
+            }
+            const normalizedParams = healingEnabled
+                ? (normalizeParams(methodName, args) ?? {})
+                : (isRecord(args[0]) ? args[0] : {})
+            if (rpcValidatedMax !== undefined && isRecord(normalizedParams)) {
+                markValidatedToolInput(normalizedParams, rpcValidatedMax)
+            }
+            if (dispatcher) {
+                return await dispatcher(tool.name, normalizedParams)
+            }
+            const cleanDirectParams = isRecord(normalizedParams)
+                ? ((): Record<string, unknown> => {
+                      const cloned = { ...normalizedParams }
+                      delete cloned['_alias_derived_workspace']
+                      return cloned
+                  })()
+                : normalizedParams
+            return await Promise.resolve(tool.handler(cleanDirectParams))
+        } catch (error) {
+            if (
+                error instanceof MemoryJournalMcpError ||
+                error instanceof ZodError ||
+                (typeof AggregateError !== 'undefined' && error instanceof AggregateError)
+            ) {
+                return formatHandlerError(error)
+            }
+            return {
+                success: false,
+                error: sanitizeErrorForLogging(
+                    error instanceof Error ? error.message : String(error)
+                ),
+                code:
+                    isRecord(error) && typeof error['code'] === 'string'
+                        ? error['code']
+                        : error instanceof Error
+                          ? error.name
+                          : undefined,
+                category: 'internal',
+                recoverable: false,
+            }
+        }
+    }
+}
+
 export function createGroupApi(
     groupName: string,
     tools: ToolDefinition[],
-    dispatcher?: ToolDispatcher
+    dispatcher?: ToolDispatcher,
+    healingEnabled = true
 ): GroupApiRecord {
     const api: GroupApiRecord = {}
 
     for (const tool of tools) {
         const methodName = toolNameToMethodName(tool.name, groupName)
-
-        api[methodName] = async (...args: unknown[]): Promise<unknown> => {
-            try {
-                const normalizedParams = normalizeParams(methodName, args) ?? {}
-                // SEC-1.1: Route through dispatcher (callTool gate) when available.
-                // Dispatcher enforces scope checks, maintenance mode, and audit.
-                if (dispatcher) {
-                    return await dispatcher(tool.name, normalizedParams as Record<string, unknown>)
-                }
-                return await Promise.resolve(tool.handler(normalizedParams))
-            } catch (error) {
-                return {
-                    success: false,
-                    error: error instanceof Error ? error.message : String(error),
-                    code: typeof (error as Record<string, unknown>)['code'] === 'string'
-                        ? (error as Record<string, unknown>)['code']
-                        : (error as Error)?.name
-                }
-            }
-        }
+        api[methodName] = invokeGroupToolMethod(tool, methodName, dispatcher, healingEnabled)
 
         // Attach original snake_case tool name for backward compatibility with tests and agents
         if (tool.name !== methodName) {
@@ -85,8 +146,8 @@ export function createGroupApi(
         }
     }
 
-    // Add method aliases
-    const aliases = METHOD_ALIASES[groupName]
+    // Add method aliases when agent healing is enabled
+    const aliases = healingEnabled ? METHOD_ALIASES[groupName] : undefined
     if (aliases) {
         for (const [aliasName, canonicalName] of Object.entries(aliases)) {
             if (api[canonicalName] !== undefined) {
@@ -108,7 +169,7 @@ export function createGroupApi(
         return Promise.resolve({
             group: groupName,
             methods,
-            examples: GROUP_EXAMPLES[groupName] ?? [],
+            examples: [...(GROUP_EXAMPLES[groupName] ?? [])],
         })
     }
 

@@ -1,0 +1,123 @@
+// @ts-nocheck
+import { isWrapperOrPmCommand, unwrapShellWrapperChain } from './repl-tui-constants.js';
+import { resolveInlineCommand } from './system-command-context.js';
+import type { ExecutionContext } from './types.js';
+
+const WSL_PREFIX_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '-d', '--distribution', '-u', '--user', '--cd', '--shell-type',
+]);
+
+export interface WslExecPrefixInfo {
+  execIdx: number;
+  cdDir: string | undefined;
+  hasPrefixOverride: boolean;
+}
+
+/**
+ * [INTENT]: Parse leading WSL CLI flags prior to `-e` / `--exec`.
+ * Any non-`--cd` prefix flag (including boolean distro/mode flags like `--system` or `--debug-shell`)
+ * sets `hasPrefixOverride = true` so unwrapping never silently drops explicit WSL execution modifiers.
+ */
+export function inspectWslExecPrefix(args: readonly string[]): WslExecPrefixInfo {
+  let cdDir: string | undefined;
+  let hasPrefixOverride = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] ?? '';
+    const low = a.toLowerCase();
+    if (low === '--') break;
+    if (low === '-e' || low === '--exec') return { execIdx: i, cdDir, hasPrefixOverride };
+    if (WSL_PREFIX_VALUE_FLAGS.has(low)) {
+      if (low === '--cd') cdDir = args[i + 1];
+      else hasPrefixOverride = true;
+      i++;
+      continue;
+    }
+    if (low.startsWith('--cd=')) {
+      cdDir = a.slice(5);
+      continue;
+    }
+    if (low.startsWith('-')) {
+      hasPrefixOverride = true;
+      continue;
+    }
+    // First positional token before `-e`/`--exec` starts the WSL command itself.
+    break;
+  }
+  return { execIdx: -1, cdDir, hasPrefixOverride };
+}
+
+/**
+ * [INTENT]: Unwrap `wsl [-e|--exec] <cmd> [args...]` onto `ctx` while preserving explicit
+ * qualified or relative POSIX paths in `ctx.payload.command` and normalizing `ctx.cmdBasename` to lowercase.
+ */
+export function unwrapWslExecToInnerCommand(
+  ctx: ExecutionContext,
+  args: readonly string[],
+  preInspected?: WslExecPrefixInfo,
+  preSlicedArgs?: string[],
+): boolean {
+  if (ctx.payload.type !== 'command') return false;
+  const { execIdx, cdDir, hasPrefixOverride } = preInspected ?? inspectWslExecPrefix(args);
+  if (hasPrefixOverride || execIdx === -1 || execIdx + 1 >= args.length) return false;
+  const innerCmd = args[execIdx + 1];
+  if (innerCmd === undefined || innerCmd.length === 0) return false;
+  const normalized = innerCmd.replace(/^.*[/\\]/, '');
+  if (normalized.length === 0) return false;
+  if (cdDir !== undefined && cdDir.length > 0) ctx.payload.cwd = cdDir;
+  ctx.cmdBasename = normalized.toLowerCase();
+  ctx.args = preSlicedArgs ?? args.slice(execIdx + 2);
+  ctx.payload.command = innerCmd;
+  ctx.payload.args = ctx.args;
+  return true;
+}
+
+function isNestedInlineShellTarget(
+  innerBase: string,
+  innerArgs: string[],
+  structuralShellSet: ReadonlySet<string>,
+): boolean {
+  if (structuralShellSet.has(innerBase) && resolveInlineCommand(innerArgs, innerBase).hasInlineCmd) {
+    return true;
+  }
+  if (!isWrapperOrPmCommand(innerBase, true)) return false;
+  const unwrapped = unwrapShellWrapperChain(innerBase, innerArgs, 'exec-only');
+  if (unwrapped.cmdBasename.length === 0 || !unwrapped.wasUnwrapped) return false;
+  return structuralShellSet.has(unwrapped.cmdBasename)
+    && resolveInlineCommand(unwrapped.args, unwrapped.cmdBasename).hasInlineCmd;
+}
+
+/**
+ * [INTENT]: Transparently unwrap direct `wsl -e <cmd> [args...]` onto `target: 'wsl2'` so
+ * downstream interceptors validate the real inner command, while still blocking direct or
+ * wrapper-chained nested inline shells (e.g. `wsl -e bash -c ...`, `wsl -e env FOO=1 bash -c ...`).
+ */
+export function tryUnwrapDirectWslExec(
+  ctx: ExecutionContext,
+  originalCmd: string,
+  inlineFlag: string,
+  args: readonly string[],
+  structuralShellSet: ReadonlySet<string>,
+): boolean {
+  const lowerOrig = originalCmd.toLowerCase();
+  if ((lowerOrig !== 'wsl' && lowerOrig !== 'wsl.exe') || (inlineFlag !== '-e' && inlineFlag !== '--exec')) {
+    return false;
+  }
+  const prefixInfo = inspectWslExecPrefix(args);
+  if (prefixInfo.hasPrefixOverride || prefixInfo.execIdx === -1 || prefixInfo.execIdx + 1 >= args.length) {
+    return false;
+  }
+  const innerRaw = args[prefixInfo.execIdx + 1];
+  if (innerRaw === undefined || innerRaw.length === 0) return false;
+  const innerBase = innerRaw.replace(/^.*[/\\]/, '').toLowerCase();
+  if (innerBase.length === 0) return false;
+  const innerArgs = args.slice(prefixInfo.execIdx + 2);
+  if (isNestedInlineShellTarget(innerBase, innerArgs, structuralShellSet)) {
+    return false;
+  }
+  if (!unwrapWslExecToInnerCommand(ctx, args, prefixInfo, innerArgs)) {
+    return false;
+  }
+  ctx.payload.target = 'wsl2';
+  console.error(`\n   🛠️ AUTONOMOUS HEALING: Unwrapping direct 'wsl ${inlineFlag} ${innerBase}' command onto WSL2 target for full interceptor validation... (Frictionless Recovery)\x1b[0m`);
+  return true;
+}

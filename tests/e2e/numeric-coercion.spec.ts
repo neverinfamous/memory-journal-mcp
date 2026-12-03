@@ -51,12 +51,42 @@ async function assertNumericCoercion(toolName: string, args: Record<string, unkn
 // =============================================================================
 
 test.describe('Numeric Coercion: Core', () => {
+    test('create_entry with pr_number: "abc" → handler error', async () => {
+        await assertNumericCoercion('create_entry', {
+            workspace_id: 'default',
+            project_number: 1,
+            content: 'numeric coercion pr test',
+            pr_number: 'abc',
+        })
+    })
+
     test('get_entry_by_id with entry_id: "abc" → handler error', async () => {
         await assertNumericCoercion('get_entry_by_id', { entry_id: 'abc' })
     })
 
     test('get_recent_entries with limit: "abc" → handler error or coerced default', async () => {
         await assertNumericCoercion('get_recent_entries', { limit: 'abc' })
+    })
+
+    test('get_entry_history with entry_id: "abc" → handler error', async () => {
+        await assertNumericCoercion('get_entry_history', { entry_id: 'abc' })
+    })
+
+    test('list_tags with project_number: "abc" → handler error', async () => {
+        await assertNumericCoercion('list_tags', { project_number: 'abc' })
+    })
+
+    test('mark_anchors_stale with updates[].id: "abc" and project_number: "abc" → handler error', async () => {
+        await assertNumericCoercion('mark_anchors_stale', {
+            workspace_id: 'memory-journal-mcp',
+            project_number: 5,
+            updates: [{ id: 'abc', status: 'stale' }],
+        })
+        await assertNumericCoercion('mark_anchors_stale', {
+            workspace_id: 'test-ws',
+            project_number: 'abc',
+            updates: [{ id: 999999, status: 'stale' }],
+        })
     })
 })
 
@@ -94,8 +124,24 @@ test.describe('Numeric Coercion: Admin', () => {
         await assertNumericCoercion('delete_entry', { entry_id: 'abc' })
     })
 
+    test('restore_entry with entry_id: "abc" → handler error', async () => {
+        await assertNumericCoercion('restore_entry', { entry_id: 'abc' })
+    })
+
     test('add_to_vector_index with entry_id: "abc" → handler error', async () => {
         await assertNumericCoercion('add_to_vector_index', { entry_id: 'abc' })
+    })
+
+    test('get_project with project_number: "abc" → handler error', async () => {
+        await assertNumericCoercion('get_project', { project_number: 'abc' })
+    })
+
+    test('search_audit_log with limit: "abc" → handler error', async () => {
+        await assertNumericCoercion('search_audit_log', { limit: 'abc' })
+    })
+
+    test('optimize_database with freelist_threshold: "abc" → handler error', async () => {
+        await assertNumericCoercion('optimize_database', { freelist_threshold: 'abc' })
     })
 })
 
@@ -162,6 +208,71 @@ test.describe('Numeric Coercion: Team', () => {
             project_number: 1,
             query: 'test',
             limit: 'abc',
+        })
+    })
+})
+
+// =============================================================================
+// Git Group — numeric maxCount and project_number parameters
+// =============================================================================
+
+test.describe('Numeric Coercion: Git', () => {
+    test('get_commit_history with maxCount: "abc" → handler error', async () => {
+        await assertNumericCoercion('get_commit_history', {
+            repo: 'memory-journal-mcp',
+            maxCount: 'abc',
+        })
+    })
+
+    test('search_commits with maxCount: "abc" → handler error', async () => {
+        await assertNumericCoercion('search_commits', {
+            repo: 'memory-journal-mcp',
+            query: 'feat',
+            maxCount: 'abc',
+        })
+    })
+
+    test('get_release_info with project_number: "abc" → handler error', async () => {
+        await assertNumericCoercion('get_release_info', {
+            repo: 'memory-journal-mcp',
+            project_number: 'abc',
+        })
+    })
+
+    test('analyze_commit_patterns with maxCount: "abc" and project_number: "abc" → handler error', async () => {
+        await assertNumericCoercion('analyze_commit_patterns', {
+            repo: 'memory-journal-mcp',
+            maxCount: 'abc',
+        })
+        await assertNumericCoercion('analyze_commit_patterns', {
+            repo: 'memory-journal-mcp',
+            project_number: 'abc',
+        })
+    })
+
+    test('get_unreleased_commits with maxCount: "abc" and project_number: "abc" → handler error', async () => {
+        await assertNumericCoercion('get_unreleased_commits', {
+            repo: 'memory-journal-mcp',
+            maxCount: 'abc',
+        })
+        await assertNumericCoercion('get_unreleased_commits', {
+            repo: 'memory-journal-mcp',
+            project_number: 'abc',
+        })
+    })
+
+    test('check_entry_staleness with entry_id: "abc", limit: "abc", and project_number: "abc" → handler error', async () => {
+        await assertNumericCoercion('check_entry_staleness', {
+            workspace_id: 'memory-journal-mcp',
+            entry_id: 'abc',
+        })
+        await assertNumericCoercion('check_entry_staleness', {
+            workspace_id: 'memory-journal-mcp',
+            limit: 'abc',
+        })
+        await assertNumericCoercion('check_entry_staleness', {
+            workspace_id: 'memory-journal-mcp',
+            project_number: 'abc',
         })
     })
 })

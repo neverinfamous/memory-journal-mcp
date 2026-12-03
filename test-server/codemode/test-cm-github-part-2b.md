@@ -1,4 +1,27 @@
+# Re-Test memory-journal-mcp — Code Mode: GitHub Tools (Part 2b)
 
+Test GitHub issue lifecycle, milestone CRUD, insights, Copilot reviews, and cleanup via Code Mode (`mj.github.*`).
+
+**Scope:** 1 tool (`mj_execute_code`), Phase 25C (Part 2b) — Issue Lifecycle, Milestone CRUD, Repo Insights, Copilot Reviews, and Cleanup.
+
+**Prerequisites:**
+
+- **Validation:** Ensure the test agent validates strict mode and boundary limits on newly hardened schemas.
+> **Note**: When updating schemas or validation logic, please refer to the `/zod` skill for best practices on Standard Schema and Safe Parsing.
+- Confirm MCP server instructions were auto-received before starting.
+- **Use codemode directly for all tests, NOT the terminal or scripts!**
+- Code Mode is included in all tool filtering presets by default.
+- Seed data from `test-seed.md` must be present.
+
+**Workflow after testing:**
+
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
+2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
+3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
+   - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
+4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
+5. Provide a very brief final summary.
+---
 
 ### 25.4 Issue Lifecycle & Milestone CRUD
 
@@ -11,21 +34,21 @@ const created = await mj.github.createGithubIssueWithEntry({
   title: 'CM4 Test: Code Mode Issue',
   body: 'Created via Code Mode test',
   labels: ['test'],
-  workspace_id: "test-ws",
+  project_number: 5,
   tags: ['codemode4-test'],
 })
 const issueNum = created.issue?.number
 
 const closed = await mj.github.closeGithubIssueWithEntry({
-  issueNumber: issueNum,
+  issue_number: issueNum,
   resolution_notes: 'CM4 test complete',
   comment: 'Closing via Code Mode',
   move_to_done: true,
-  workspace_id: "test-ws",
+  project_number: 5,
 })
 
 const alreadyClosed = await mj.github.closeGithubIssueWithEntry({
-  issueNumber: issueNum,
+  issue_number: issueNum,
 })
 
 return {
@@ -102,12 +125,12 @@ const stars = await mj.github.getRepoInsights({})
 const traffic = await mj.github.getRepoInsights({ sections: 'traffic' })
 const all = await mj.github.getRepoInsights({ sections: 'all' })
 
-// Copilot reviews (use a dynamic PR number)
-const prs = await mj.github.getGithubPrs({ limit: 1 })
+// Copilot reviews (use a dynamic PR number across open/closed PRs)
+const prs = await mj.github.getGithubPrs({ state: 'all', limit: 1 })
 const prNum = prs.pullRequests?.[0]?.number
 let reviewed = null
 if (prNum) {
-  reviewed = await mj.github.getCopilotReviews({ prNumber: prNum })
+  reviewed = await mj.github.getCopilotReviews({ pr_number: prNum })
 }
 
 return {
@@ -131,9 +154,11 @@ return {
 > [!IMPORTANT]
 > Run after all Phase 25 tests. Check for any unclosed test issues or milestones.
 
-| Cleanup Step      | Code                                                                                                                                                                                                           |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Verify no orphans | `const b = await mj.github.getKanbanBoard({ workspace_id: "test-ws" }); const testItems = b.columns?.flatMap(c => c.items ?? []).filter(i => i.title?.includes("CM4")); return { orphans: testItems?.length ?? 0 };` |
+| Cleanup Step             | Code                                                                                                                                                                                                                                                              |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Remove test Kanban items | `const b = await mj.github.getKanbanBoard({ project_number: 5 }); const testItems = b.columns?.flatMap(c => c.items ?? []).filter(i => i.title?.includes("CM4")) ?? []; for (const item of testItems) { await mj.github.deleteKanbanItem({ project_number: 5, item_id: item.id }); } return { removed: testItems.length };` |
+| Delete test DB entries   | `const hits = await mj.search.searchEntries({ query: "CM4 Test: Code Mode Issue", mode: "fts", is_personal: true, include_team: false, limit: 10 }); const ids = (hits.entries ?? []).filter(e => e.content?.includes("CM4 Test: Code Mode Issue")).map(e => e.id); for (const entry_id of ids) { await mj.admin.deleteEntry({ entry_id, permanent: true }); } return { deleted: ids };` |
+| Verify no orphans        | `const b = await mj.github.getKanbanBoard({ project_number: 5 }); const testItems = b.columns?.flatMap(c => c.items ?? []).filter(i => i.title?.includes("CM4")); return { orphans: testItems?.length ?? 0 };`                                                    |
 
 ---
 

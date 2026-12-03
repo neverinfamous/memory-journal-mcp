@@ -15,13 +15,12 @@ Test core CRUD operations through the Code Mode `mj.*` API bridge: create, read,
 
 **Workflow after testing:**
 
-1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/server-instructions.ts`. **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
-3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `npx tsc --noEmit`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
+3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
-4. **Commit**: Immediately commit passing changes using the `bun ./.agents/scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --add <path>` utility. Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `npx tsc --noEmit` yourself, you are autonomous.
+4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary.
-   - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
 ## Phase 20: Core CRUD via Code Mode
@@ -32,15 +31,16 @@ Test core CRUD operations through the Code Mode `mj.*` API bridge: create, read,
 // Test code:
 const entry = await mj.core.createEntry({
   workspace_id: "test-ws",
+  project_number: 999,
   content: 'CM3 full-params test entry',
-  type: 'technical_note',
+  entry_type: 'technical_note',
   tags: ['codemode3-test', 'full-params'],
-  prNumber: 99,
-  prStatus: 'open',
-  workflowRunId: 555,
+  pr_number: 99,
+  pr_status: 'open',
+  workflow_run_id: 555,
   workflow_name: 'test-ci',
   workflow_status: 'completed',
-  isPersonal: false,
+  is_personal: false,
 })
 return {
   success: entry.success,
@@ -65,7 +65,7 @@ return {
 | `workflowRunId`  | `555`              |
 | `workflowName`   | `"test-ci"`        |
 | `workflowStatus` | `"completed"`      |
-| `projectNumber`  | `5`                |
+| `projectNumber`  | `999`              |
 | `isPersonal`     | `false`            |
 
 ### 20.2 Create with share_with_team
@@ -74,6 +74,7 @@ return {
 // Test code:
 const entry = await mj.core.createEntry({
   workspace_id: "test-ws",
+  project_number: 999,
   content: 'CM3 shared entry for team verification',
   share_with_team: true,
   tags: ['codemode3-team'],
@@ -99,7 +100,8 @@ return {
 // Create an entry in workspace ws-a
 const entryA = await mj.core.createEntry({
   content: 'CM3 workspace-a entry',
-  workspace_id: 'ws-a'
+  workspace_id: 'ws-a',
+  project_number: 999
 })
 
 // Search in workspace ws-b (should be empty for our string)
@@ -133,9 +135,9 @@ return {
 
 | Test                 | Code                                                                                                      | Expected Result                                        |
 | -------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| Invalid type   | `return await mj.core.createEntry({ workspace_id: "test-ws", content: "test", type: "invalid" });`        | `{ success: false, error: "..." }` listing valid types |
-| Invalid significance | `return await mj.core.createEntry({ workspace_id: "test-ws", content: "test", significance_type: "invalid" });` | `{ success: false, error: "..." }` listing valid types |
-| Empty content        | `return await mj.core.createEntry({ workspace_id: "test-ws", content: "" });`                                   | `{ success: false, error: "..." }` min length error    |
+| Invalid type         | `return await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: "test", entry_type: "invalid" });`        | `{ success: true, entry: { entryType: "other", tags: ["invalid"] } }` (auto-healed under default `agentHealing`; `VALIDATION_ERROR` listing valid types when `--no-agent-healing` is set) |
+| Invalid significance | `return await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: "test", significance_type: "invalid" });` | `{ success: true, entry: { significanceType: null, tags: ["significance:invalid"] } }` (auto-healed under default `agentHealing`; `VALIDATION_ERROR` listing valid types when `--no-agent-healing` is set) |
+| Empty content        | `return await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: "" });`                                   | `{ success: false, error: "..." }` min length error (`VALIDATION_ERROR`) |
 
 ## Success Criteria
 

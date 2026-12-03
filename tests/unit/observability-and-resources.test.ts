@@ -86,6 +86,18 @@ describe('Observability, SSE Transport, Utils & Catalog Resource', () => {
     })
 
     describe('startMetricsServer', () => {
+        async function fetchWhenReady(url: string): Promise<Response> {
+            for (let attempt = 0; attempt < 25; attempt++) {
+                try {
+                    return await fetch(url)
+                } catch (err) {
+                    if (attempt === 24) throw err
+                    await new Promise((r) => setImmediate(r))
+                }
+            }
+            throw new Error(`Unreachable metrics server: ${url}`)
+        }
+
         it('should serve /metrics, /health, and 404 on ephemeral port (even when MJ_METRICS_HOST is empty string)', async () => {
             const port = 19465 + Math.floor(Math.random() * 1000)
             process.env['MJ_METRICS_PORT'] = String(port)
@@ -102,11 +114,8 @@ describe('Observability, SSE Transport, Utils & Catalog Resource', () => {
 
             const stopServer = startMetricsServer({ metrics } as unknown as ServerRuntime)
 
-            // Wait briefly for server to listen
-            await new Promise((r) => setTimeout(r, 50))
-
             try {
-                const healthRes = await fetch(`http://127.0.0.1:${String(port)}/health`)
+                const healthRes = await fetchWhenReady(`http://127.0.0.1:${String(port)}/health`)
                 expect(healthRes.status).toBe(200)
                 const healthJson = (await healthRes.json()) as { status: string }
                 expect(healthJson.status).toBe('ok')
@@ -132,10 +141,8 @@ describe('Observability, SSE Transport, Utils & Catalog Resource', () => {
             const metrics = new MetricsAccumulator()
             const stopServer = startMetricsServer({ metrics } as unknown as ServerRuntime, explicitPort)
 
-            await new Promise((r) => setTimeout(r, 50))
-
             try {
-                const healthRes = await fetch(`http://127.0.0.1:${String(explicitPort)}/health`)
+                const healthRes = await fetchWhenReady(`http://127.0.0.1:${String(explicitPort)}/health`)
                 expect(healthRes.status).toBe(200)
             } finally {
                 delete process.env['MJ_METRICS_PORT']
@@ -198,7 +205,9 @@ describe('Observability, SSE Transport, Utils & Catalog Resource', () => {
                 { body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } } as unknown as Request,
                 postResMock
             )
-            expect(onMessageSpy).toHaveBeenCalledWith({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+            expect(onMessageSpy).toHaveBeenCalledWith(
+                { jsonrpc: '2.0', id: 1, method: 'tools/list' }
+            )
             expect(postResMock.status).toHaveBeenCalledWith(202)
 
             // Handle POST message (invalid body)
@@ -236,12 +245,15 @@ describe('Observability, SSE Transport, Utils & Catalog Resource', () => {
             const mockVm = { addEntry: vi.fn().mockResolvedValue(true) }
             expect(await autoIndexEntry(mockVm as never, db, 99999)).toBe('failed')
 
-            // 3. Success when entry exists and addEntry succeeds
-            expect(await autoIndexEntry(mockVm as never, db, entry.id)).toBe('success')
+            // 3. Failed when the caller does not name a workspace
+            expect(await autoIndexEntry(mockVm as never, db, entry.id)).toBe('failed')
 
-            // 4. Failed when addEntry throws
+            // 4. Success when the entry's workspace is supplied and addEntry succeeds
+            expect(await autoIndexEntry(mockVm as never, db, entry.id, entry.workspaceId)).toBe('success')
+
+            // 5. Failed when addEntry throws
             const throwingVm = { addEntry: vi.fn().mockRejectedValue(new Error('Embed error')) }
-            expect(await autoIndexEntry(throwingVm as never, db, entry.id)).toBe('failed')
+            expect(await autoIndexEntry(throwingVm as never, db, entry.id, entry.workspaceId)).toBe('failed')
         })
     })
 
@@ -361,7 +373,7 @@ describe('Observability, SSE Transport, Utils & Catalog Resource', () => {
 
         it('should bridge --auth-scopes to process.env.MCP_AUTH_SCOPES and use safe default fallbacks in buildServerOptions', () => {
             const emptyConfigPath = path.join(os.tmpdir(), `mj-empty-cfg-${String(Date.now())}.json`)
-            fs.writeFileSync(emptyConfigPath, '{}', 'utf-8')
+            fs.writeFileSync(emptyConfigPath, '{}', { encoding: 'utf-8', mode: 0o600 })
             try {
                 delete process.env['CODEMODE_INTERNAL_FULL_ACCESS']
                 delete process.env['ARCHIVE_OLDER_THAN_DAYS']
@@ -395,7 +407,7 @@ describe('Observability, SSE Transport, Utils & Catalog Resource', () => {
                 content: 'Test entry content',
                 project_number: 5,
             }) as Record<string, unknown>
-            expect(healed['workspace_id']).toBe('default')
+            expect(healed['workspace_id']).toBeUndefined()
 
             process.env['STALENESS_ACTIVE_HOURS'] = ''
             process.env['STALENESS_RECENT_DAYS'] = '  '
@@ -403,7 +415,7 @@ describe('Observability, SSE Transport, Utils & Catalog Resource', () => {
             db.createEntry({
                 content: 'Recent entry for staleness check',
                 projectNumber: 5,
-                workspaceId: 'default',
+                workspaceId: 'memory-journal-mcp',
             })
 
             const stalenessDefs = getStalenessResourceDefinitions()

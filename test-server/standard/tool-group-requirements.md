@@ -5,35 +5,53 @@ This document maps each standard testing prompt to the specific MCP tool groups 
 | Test Prompt | Required Tool Groups |
 | ----------- | -------------------- |
 | `test-config-reload.md` | `full` |
-| `test-core-admin.md` | `admin`, `backup`, `codemode`, `core`, `search` |
-| `test-core-crud-create.md` | `admin`, `codemode`, `core`, `github` |
+| `test-core-admin-backup.md` | `admin`, `backup`, `core`, `search` |
+| `test-core-admin-batch.md` | `admin`, `core` |
+| `test-core-admin-system.md` | `admin`, `core`, `search` |
+| `test-core-crud-create.md` | `admin`, `core`, `github`, `team` |
 | `test-core-crud-read.md` | `full` |
-| `test-core-infra.md` | `analytics`, `codemode`, `core` |
-| `test-core-io.md` | `codemode`, `io` |
-| `test-core-relationships.md` | `codemode`, `relationships` |
-| `test-core-search-filters.md` | `full` |
-| `test-core-search-fts.md` | `admin`, `analytics`, `codemode`, `core`, `search` |
-| `test-core-semantic.md` | `admin`, `analytics`, `codemode`, `search` |
-| `test-errors-boundaries.md` | `admin`, `analytics`, `backup`, `codemode`, `core`, `full`, `github`, `relationships`, `search`, `team` |
-| `test-errors-prompts.md` | `admin`, `analytics`, `backup`, `codemode`, `core`, `full`, `github`, `relationships`, `search`, `team` |
-| `test-github-read.md` | `codemode`, `github` |
-| `test-github-write.md` | `codemode`, `github` |
-| `test-integrity.md` | `admin`, `analytics`, `codemode`, `core`, `io`, `relationships`, `search` |
-| `test-kanban-lifecycle.md` | `codemode`, `github` |
-| `test-payload-optimization.md` | `codemode`, `core`, `github`, `search` |
-| `test-resources.md` | `analytics`, `codemode`, `core`, `github` |
-| `test-schemas.md` | `admin`, `analytics`, `backup`, `codemode`, `core`, `github`, `io`, `relationships`, `search`, `team` |
+| `test-core-infra.md` | `analytics`, `core` |
+| `test-core-io.md` | `io` |
+| `test-core-project-admin.md` | `admin` |
+| `test-core-relationships.md` | `relationships` |
+| `test-core-search-filters-part1.md` | `full` |
+| `test-core-search-filters-part2.md` | `full` |
+| `test-core-search-fts.md` | `admin`, `analytics`, `core`, `search` |
+| `test-core-semantic.md` | `admin`, `analytics`, `search` |
+| `test-errors-boundaries.md` | `admin`, `analytics`, `backup`, `core`, `full`, `github`, `relationships`, `search`, `team` |
+| `test-errors-prompts.md` | `admin`, `analytics`, `backup`, `core`, `full`, `github`, `relationships`, `search`, `team` |
+| `test-github-issue-cycle.md` | `github` |
+| `test-github-kanban.md` | `github` |
+| `test-github-milestones.md` | `github` |
+| `test-github-read.md` | `github` |
+| `test-integrity-part1.md` | `admin`, `analytics`, `core`, `io`, `relationships`, `search` |
+| `test-integrity-part2.md` | `admin`, `analytics`, `core`, `io`, `relationships`, `search` |
+| `test-kanban-lifecycle.md` | `github` |
+| `test-payload-optimization-body.md` | `core`, `github`, `search` |
+| `test-payload-optimization-codemode.md` | `core`, `github`, `search` |
+| `test-payload-optimization-kanban.md` | `core`, `github`, `search` |
+| `test-payload-optimization-limits.md` | `core`, `github`, `search` |
+| `test-resources-static.md` | `analytics`, `core`, `github` |
+| `test-resources-template.md` | `analytics`, `core`, `github` |
+| `test-schemas.md` | `admin`, `analytics`, `backup`, `core`, `git`, `github`, `io`, `relationships`, `search`, `team` |
 | `test-seed.md` | `full` |
-| `test-team-admin.md` | `admin`, `team`, `codemode` |
 | `test-team-aliases.md` | `full` |
-| `test-team-crud.md` | `team`, `codemode` |
+| `test-team-analytics.md` | `team` |
+| `test-team-backup.md` | `team` |
+| `test-team-crud.md` | `search`, `team` |
+| `test-team-io.md` | `team` |
+| `test-team-mutations.md` | `admin`, `team` |
 | `test-team-rbac.md` | `team`, `admin` |
-| `test-tool-group-admin.md` | `admin`, `codemode`, `core` |
-| `test-tool-group-analytics.md` | `analytics`, `codemode` |
-| `test-tool-group-backup.md` | `backup`, `codemode`, `io` |
-| `test-tool-group-core.md` | `codemode`, `core` |
-| `test-tool-group-git.md` | `git` |
-| `test-tool-group-github.md` | `codemode`, `github` |
-| `test-tool-group-search.md` | `codemode`, `search` |
-| `test-tool-group-team.md` | `codemode`, `team` |
+| `test-team-relationships.md` | `team` |
+| `test-team-vector.md` | `team` |
+| `test-tool-group-admin-part1.md` .. `part4.md` | `admin`, `core` |
+| `test-tool-group-analytics-part1.md` .. `part2.md` | `analytics` |
+| `test-tool-group-backup-part1.md` .. `part2.md` | `backup`, `io` |
+| `test-tool-group-core-part1.md` .. `part2.md` | `core` |
+| `test-tool-group-git-part1.md` .. `part2.md` | `git` |
+| `test-tool-group-github-part1.md` .. `part2.md` | `github` |
+| `test-tool-group-io-part1.md` .. `part2.md` | `io` |
+| `test-tool-group-relationships-part1.md` .. `part2.md` | `relationships` |
+| `test-tool-group-search-part1.md` .. `part2.md` | `search` |
+| `test-tool-group-team-part1.md` .. `part4.md` | `team` |
 | `test-workspace-isolation.md` | `full` |

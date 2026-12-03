@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Git Tool Group
 
-**Scope:** 6 git history mining tools — commit history, search commits, release info, unreleased commits, analytics, and staleness check.
+**Scope:** Deterministic verification of Git History & Search (`get_commit_history`, `get_release_info`, `search_commits`) against strict error handling constraints.
 
 **Prerequisites:**
 
@@ -12,28 +12,43 @@
 
 **Workflow after testing:**
 
-1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/server-instructions.ts`. **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
-3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `npx tsc --noEmit`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
+3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
-4. **Commit**: Immediately commit passing changes using the `bun ./.agents/scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --add <path>` utility. Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `npx tsc --noEmit` yourself, you are autonomous.
+4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary.
-   - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
-## Phase 14: Git Integration (6 tools)
+## 1. Zod Boundary & Type Mismatch Matrix
 
-### 14.1 Git Tools
+> [!NOTE]
+> - **Test DB & Repository Scope**: Pass `use_test_db: true` on EVERY live Direct MCP call (`get_commit_history`, `get_release_info`, `search_commits`), and pass explicit `repo: "memory-journal-mcp"` (or `workspace_id: "memory-journal-mcp", project_number: 5`) when the server CWD is outside a registered git repository (`"test-ws"` has no registered repository path, and `workspace_id: "*"` without `repo`/`project_number` rejects with `VALIDATION_ERROR`).
+> - **Client / `PreToolUse` Pre-Validation**: Client JSON Schema validation and host `PreToolUse` guards block non-string JSON schema mismatches (`query: 123`, `ref: 123`, `uncommitted: "true"`, `workspace_id: 123`) before transport. Verify raw MCP `{}` (`search_commits`) and non-string type mismatches via `tests/e2e/zod-sweep.spec.ts`, `tests/e2e/numeric-coercion.spec.ts`, `tests/e2e/stdio-transport.spec.ts`, `tests/handlers/git-part1-validation.test.ts`, `tests/unit/git-tools.test.ts`, and `tests/unit/git-workdir-target-resolution.test.ts`.
 
-| Test                  | Command/Action                                 | Expected Result                                          |
-| --------------------- | ---------------------------------------------- | -------------------------------------------------------- |
+| Tool                 | Happy Path                                                                                                                               | Domain Error Test                                                                                                                                                                                                    | Zod Empty Param (`{}`)                                                                                 | Zod Type Mismatch                                                                                     |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| `get_commit_history` | Fetch commits (`repo: "memory-journal-mcp", maxCount: 5`), `summary: true`, `sortBy: "impact"`, `uncommitted: true`, `workspace_id: "memory-journal-mcp", project_number: 5` | `maxCount: 0` / `10001`, conflicting `maxCount: 2, limit: 5`, `sortBy: "invalid"`, `ref: "-invalid"` / `"--exec=id"` / `"   "`, `path: "../../etc/passwd"` / `"   "`, `cwd: "../../etc"`, blank `workspace_id: "   "` / `repo: ""`, `workspace_id: "*"` alone, mismatched `project_number: 999` (`VALIDATION_ERROR` / `PATH_TRAVERSAL`) | Succeeds in repo CWD (`maxCount: 50`); rejects with `VALIDATION_ERROR` outside a git repo (`No git repository found at server cwd`) | `maxCount: "abc"`, `project_number: "abc"`, `unknown_key: "abc"` (`VALIDATION_ERROR`); `ref: 123`, `uncommitted: "true"` (`stdio-transport`) |
+| `get_release_info`   | Fetch latest 10 commits at `ref` (`repo: "memory-journal-mcp"`, default `HEAD` or `ref: "HEAD~1"`) -> `{ success: true, commits }`       | `ref: "-invalid"` / `"nonexistent-ref"` / `""` / `"   "`, blank `workspace_id: "   "` / `repo: ""`, `cwd: "../../etc"`, `workspace_id: "*"` alone, mismatched `project_number: 999` (`VALIDATION_ERROR` / `PATH_TRAVERSAL`) | Succeeds in repo CWD (`ref: "HEAD"`, `maxCount: 10`); rejects with `VALIDATION_ERROR` outside a git repo | `unknown_key: "abc"`, `project_number: "abc"` (`VALIDATION_ERROR`); `ref: 123`, `workspace_id: 123` (`stdio-transport`) |
+| `search_commits`     | Search commit messages (`repo: "memory-journal-mcp", query: "feat", maxCount: 5`, plus `summary: true`, `sortBy: "impact"`)              | `query: ""` / `"   "`, invalid regex `query: "["`, `maxCount: 0` / `10001`, conflicting `sortBy: "date", sort_by: "impact"`, blank `workspace_id: "   "` / `repo: ""`, mismatched `project_number: 999` (`VALIDATION_ERROR`) | `VALIDATION_ERROR` (`query` required; `zod-sweep` / `stdio-transport`)                                 | `maxCount: "abc"`, `project_number: "abc"`, `unknown_key: "abc"` (`VALIDATION_ERROR`); `query: 123` (`stdio-transport`) |
 
----
-| `get_commit_history` | Auto-injected missing test | ⚠️ Should return validation error | `param: "abc"` |
-| `get_release_info` | Auto-injected missing test | ⚠️ Should return validation error | `param: "abc"` |
-| `search_commits` | Auto-injected missing test | ⚠️ Should return validation error | `param: "abc"` |
+### Specific Domain Checks
+
+- **`get_release_info` Output Contract**: Returns `{ success: true, commits: [...] }` (up to 10 commits at `ref`, default `HEAD`), not release-tag metadata objects (`get_unreleased_commits` in part 2 tracks tag-relative unreleased commits).
+- **Blank & Traversal Safety**: Blank/whitespace `workspace_id`, `workspaceId`, `repo`, `repo_name`, `query`, `ref`, `path`, `since`, `scope`, and `cwd` fail closed with `VALIDATION_ERROR` instead of silently falling back to CWD/`default` or returning empty filter results; leading-hyphen `ref` (`-invalid`, `--exec=id`), `path` traversal (`../../etc/passwd`), and `cwd` traversal (`../../etc`) reject cleanly without `-32602` leakage.
+
+## 2. Integrity & Boundary Testing
+
+| Test                                 | Action                                                                                                                               | Verification                                                                                                                          |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Repository Scope & Working Tree      | Call `get_commit_history` with `repo: "memory-journal-mcp"`, `workspace_id: "memory-journal-mcp", project_number: 5`, `project_number: 5` alone, `uncommitted: true`, and `sortBy: "impact"` (`use_test_db: true`) | Registered repo/project resolves cleanly (`commits` / `uncommitted` returned); `workspace_id: "*"` alone and unregistered `"test-ws"` reject with `VALIDATION_ERROR`. |
+| Blank Strings, Conflicts & Regex     | Call `search_commits` with `query: ""`, `query: "   "`, `query: "["`, and `sortBy`/`sort_by` conflicts; call `get_commit_history` & `get_release_info` with `workspace_id: "   "`, `repo: ""`, `ref: "   "`, `path: "   "`, `since: "   "`, `scope: "   "`, `maxCount: 0`/`10001`/`"abc"`, `maxCount: 2, limit: 5`, and `unknown_key: "abc"` | Every invalid/conflicting/unknown-key call returns structured `{ success: false }` (`VALIDATION_ERROR`) without raw `-32602` leakage. |
+| Traversal & Wire Transport Parity    | Verify `get_commit_history` / `get_release_info` `path: "../../etc/passwd"` (regular and `uncommitted: true`), `cwd: "../../etc"`, `ref: "--exec=id"`, `search_commits({})`, and non-string type mismatches (`query: 123`, `ref: 123`, `uncommitted: "true"`) via live calls + `stdio-transport.spec.ts` / `zod-sweep.spec.ts` / `numeric-coercion.spec.ts` | Traversal/flag guards fail closed (`VALIDATION_ERROR` / `PATH_TRAVERSAL`), and zero raw `-32602` frames leak across stdio transport. |
 
 ## Success Criteria
 
-- Agent reports the Total Token Estimate in the final summary.
-- All 6 git tools function correctly via direct MCP.
+> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
+
+- All 3 git-part1 tools (`get_commit_history`, `get_release_info`, `search_commits`) function correctly via direct MCP and return structured `{ success: false }` handler errors without raw `-32602` leakage.
+- Blank/whitespace targets (`workspace_id`, `repo`), blank `query`/`ref`/`path`/`since`/`scope`/`cwd`, invalid regexes, numeric bounds (`0`, `10001`, `"abc"`), alias conflicts, and `.strict()` unknown keys reject with `VALIDATION_ERROR`.
+- Path/CWD traversal (`../../etc/passwd`, `../../etc`) and leading-hyphen `ref` (`--exec=id`, `-invalid`) fail closed without executing unsafe git options or leaking unmapped error details.

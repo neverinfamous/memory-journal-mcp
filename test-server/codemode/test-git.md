@@ -13,29 +13,39 @@
 
 **Workflow after testing:**
 
-1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/server-instructions.ts`. **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
-3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `npx tsc --noEmit`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
+3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
-4. **Commit**: Immediately commit passing changes using the `bun ./.agents/scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --add <path>` utility. Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `npx tsc --noEmit` yourself, you are autonomous.
+4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary.
-   - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
 ## Phase 14: Git Integration Code Mode
 
-| Test                  | Code Execution snippet                                              | Expected Result                                          |
-| --------------------- | ------------------------------------------------------------------- | -------------------------------------------------------- |
-| Get commit history    | `mj.git.getCommitHistory({ limit: 5 })`                             | Returns last 5 commits                                   |
-| Search commits        | `mj.git.searchCommits({ query: "initial" })`                        | Returns commits matching "initial"                       |
-| Get release info      | `mj.git.getReleaseInfo({})`                                         | Returns info for the latest release                      |
-| Get unreleased commits| `mj.git.getUnreleasedCommits({})`                                   | Returns unreleased commits                               |
-| Analyze commit pattern| `mj.git.analyzeCommitPatterns({ days: 30 })`                        | Returns commit analytics for last 30 days                |
-| Check entry staleness | `mj.git.checkEntryStaleness({ id: 1 })`                       | Returns staleness info for entry                         |
+> **Scope & Payload Notes:**
+> - **Repository Scope:** The 5 git history tools and `checkEntryStaleness` require a registered repository workspace (e.g., `workspace_id: "memory-journal-mcp", project_number: 5`, or `repo: "memory-journal-mcp"`). By contrast, `test-seed.md` seed entries reside in unregistered `workspace_id: "test-ws"` (`project_number: 999`), which has no registered repository path.
+> - **Mutating Check:** `mj.git.checkEntryStaleness` mutates `entry_anchors.status` in SQLite (`readOnlyHint: false`), so it is omitted when `mj_execute_code` runs with `readonly: true`.
+> - **100KB Output Limit:** On `memory-journal-mcp`, `searchCommits({ query: "initial" })` (~112KB), `getUnreleasedCommits({ summary: true })` (~215KB at 100 commits), and `getUnreleasedCommits({})` (~301KB) exceed the default 100KB serialization cap if returned unaggregated. Pass `summary: true` (sufficient for `searchCommits`), a smaller `maxCount` (e.g. `maxCount: 20` on `getUnreleasedCommits`), `max_result_size: 524288`, or summarize inside Code Mode.
+
+| Test                  | Code Execution snippet                                                                 | Expected Result                                                                                                                                      |
+| --------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Get commit history    | `mj.git.getCommitHistory({ maxCount: 5 })`                                             | Returns last 5 commits (in registered repo scope)                                                                                                    |
+| Search commits        | `mj.git.searchCommits({ query: "initial", summary: true })`                            | Returns commits matching `"initial"` (omit `summary: true` only with `max_result_size: 524288` or small `maxCount`)                                   |
+| Get release info      | `mj.git.getReleaseInfo({ ref: "v9.1.0" })` (or `{}` for `HEAD`)                        | Returns up to 10 commits at `ref` (defaults to `HEAD` when omitted; pass latest SemVer tag from `getUnreleasedCommits` for a release)                |
+| Get unreleased commits| `mj.git.getUnreleasedCommits({ summary: true, maxCount: 20 })`                         | Returns `changelog.latestTag` and unreleased commits since the latest SemVer tag (omitting `maxCount` hits ~215KB/100 commits on `memory-journal-mcp`; pass `max_result_size: 524288` for full list) |
+| Analyze commit pattern| `mj.git.analyzeCommitPatterns({ maxCount: 30 })`                                       | Returns commit analytics (`totalCommits: 30`, `byType`, `byAuthor`, `byCategory`, `totalInsertions`, `totalDeletions`, `totalImpact`)                |
+| Check entry staleness | Create throwaway anchored entry in `memory-journal-mcp`, run `mj.git.checkEntryStaleness({ entry_id })`, then `mj.memory.deleteEntry({ entry_id, permanent: true })` (plus `{ entry_id: 1, workspace_id: "*" }`) | Evaluates anchor statuses (`valid` / `stale` / `invalidated`); `{ entry_id: 1 }` fails in `test-ws` (no repo path) and skips cleanly under `workspace_id: "*"` (`skippedWorkspaces: ["test-ws"]`) |
+
+### Schema Strictness & Boundary Validation
+
+Verify via `mj_execute_code` (remembering that accessing collection properties such as `.commits` or `.results` on a failed proxy throws in the sandbox):
+- **Strict mode:** Extra unknown keys (e.g. `{ maxCount: 2, bogusKey: 123 }`) reject with `Unrecognized key` across all 6 tools.
+- **Numeric bounds:** `maxCount` rejects `0`, `-1`, `'abc'`, and `> 10000` (`> 5000` for `getUnreleasedCommits`); `checkEntryStaleness` rejects `entry_id <= 0`, non-integer `entry_id`, `limit <= 0`, and `limit > 50`.
+- **String & git safety guards:** `searchCommits` rejects empty or missing `query` (`>= 1` char); `getCommitHistory` / `getReleaseInfo` reject leading-hyphen `ref` values (`--exec=...`, `--help`) and path traversal (`../../etc/passwd`); unregistered `workspace_id: "test-ws"` rejects instead of falling back to `process.cwd()`.
 
 ---
 
 ## Success Criteria
 
-- Agent reports Total Token Estimate.
 - All 6 git tools function correctly via `mj.git.*` inside `mj_execute_code`.

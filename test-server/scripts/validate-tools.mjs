@@ -1,23 +1,248 @@
-import fs from 'fs';
-import path from 'path';
+import { existsSync, readdirSync, readFileSync } from 'fs'
+import { dirname, join } from 'path'
+import { fileURLToPath } from 'url'
 
-const ssot = fs.readFileSync('C:/Users/chris/.gemini/antigravity/brain/669d9f8a-c14c-4dde-8806-f4acba74b6da/scratch/ssot-mapping.md', 'utf8');
-const toolMapPath = 'C:/Users/chris/Desktop/memory-journal-mcp/test-server/scripts/tool-map.json';
-const toolMapData = JSON.parse(fs.readFileSync(toolMapPath, 'utf8'));
+const scriptDir = dirname(fileURLToPath(import.meta.url))
+const projectDir = join(scriptDir, '..', '..')
+const referencePath = join(projectDir, 'test-server', 'tool-reference.md')
+const toolConstantsPath = join(projectDir, 'src', 'filtering', 'tool-constants.ts')
+const toolMapPath = join(scriptDir, 'tool-map.json')
 
-const regex = /`([^`]+)`/g;
-const ssotTools = [];
-let match;
-while ((match = regex.exec(ssot)) !== null) {
-  const t = match[1];
-  if (t !== 'test-server/scripts/tool-map.json' && t !== 'src/filtering/tool-constants.ts') {
-    ssotTools.push(t);
-  }
+const reference = readFileSync(referencePath, 'utf8')
+const toolConstantsSrc = readFileSync(toolConstantsPath, 'utf8')
+const toolMapData = JSON.parse(readFileSync(toolMapPath, 'utf8'))
+
+// Parse TOOL_GROUPS from src/filtering/tool-constants.ts
+const groupBlockMatch = toolConstantsSrc.match(/export const TOOL_GROUPS = \{([\s\S]*?)\} satisfies/)
+if (!groupBlockMatch?.[1]) {
+    console.error('Failed to parse TOOL_GROUPS from src/filtering/tool-constants.ts')
+    process.exit(1)
+}
+const liveTools = []
+for (const groupMatch of groupBlockMatch[1].matchAll(/\w+:\s*\[([\s\S]*?)\]/g)) {
+    for (const toolMatch of groupMatch[1].matchAll(/'([a-z0-9_-]+)'/g)) {
+        liveTools.push(toolMatch[1])
+    }
 }
 
-const mapTools = Object.keys(toolMapData.toolMap);
-const missingInMap = ssotTools.filter(t => !mapTools.includes(t));
-const missingInSSoT = mapTools.filter(t => !ssotTools.includes(t));
+const ssotTools = []
+let inToolTable = false
+for (const line of reference.split('\n')) {
+    if (line.startsWith('| Tool')) {
+        inToolTable = true
+        continue
+    }
+    if (!inToolTable) {
+        continue
+    }
+    if (line.startsWith('| ---')) {
+        continue
+    }
+    const match = line.match(/^\| `([a-z0-9_-]+)`\s*\|/)
+    if (match?.[1] !== undefined) {
+        ssotTools.push(match[1])
+        continue
+    }
+    inToolTable = false
+}
 
-console.log('Missing in map:', missingInMap);
-console.log('Missing in SSoT:', missingInSSoT);
+function findDuplicates(items) {
+    const seen = new Set()
+    const dupes = []
+    for (const item of items) {
+        if (seen.has(item)) dupes.push(item)
+        seen.add(item)
+    }
+    return dupes
+}
+
+function checkWorkflowParity(workflowRelPaths, trackRelDir, label) {
+    const workflowFiles = []
+    for (const rel of workflowRelPaths) {
+        const content = readFileSync(join(projectDir, rel), 'utf8')
+        for (const match of content.matchAll(/^\d+\.\s+`([^`]+\.md)`/gm)) {
+            if (match[1] !== undefined) workflowFiles.push(match[1])
+        }
+    }
+    const diskFiles = readdirSync(join(projectDir, trackRelDir)).filter(
+        (f) => f.startsWith('test-') && f.endsWith('.md')
+    )
+    const workflowSet = new Set(workflowFiles)
+    const diskSet = new Set(diskFiles)
+    const duplicates = findDuplicates(workflowFiles)
+    const missingOnDisk = workflowFiles.filter((f) => !diskSet.has(f))
+    const missingInWorkflow = diskFiles.filter((f) => !workflowSet.has(f))
+    const ok =
+        duplicates.length === 0 && missingOnDisk.length === 0 && missingInWorkflow.length === 0
+    if (!ok) {
+        console.error(`${label} coordinator-workflow parity error:`, {
+            duplicates,
+            missingOnDisk,
+            missingInWorkflow,
+        })
+    }
+    return ok
+}
+
+const CODEMODE_NON_PREFIX_FILES = new Set(['test-git.md'])
+const liveDupes = findDuplicates(liveTools)
+const refDupes = findDuplicates(ssotTools)
+const mapTools = Object.keys(toolMapData.toolMap)
+const missingInRefFromLive = liveTools.filter((tool) => !ssotTools.includes(tool))
+const extraInRefFromLive = ssotTools.filter((tool) => !liveTools.includes(tool))
+const missingInMap = ssotTools.filter((tool) => !mapTools.includes(tool))
+const missingInSSoT = mapTools.filter((tool) => !ssotTools.includes(tool))
+const missingFromLiveInMap = liveTools.filter((tool) => !mapTools.includes(tool))
+const extraInMapFromLive = mapTools.filter((tool) => !liveTools.includes(tool))
+
+// Verify every prompt file listed in toolMap exists on disk under its track directory
+const missingPromptFiles = []
+const checkedFiles = new Set()
+for (const files of Object.values(toolMapData.toolMap)) {
+    for (const file of files) {
+        if (checkedFiles.has(file)) continue
+        checkedFiles.add(file)
+        const subdir =
+            file.startsWith('test-cm-') || CODEMODE_NON_PREFIX_FILES.has(file)
+                ? 'codemode'
+                : file.startsWith('test-usability-')
+                  ? 'usability'
+                  : 'standard'
+        if (!existsSync(join(projectDir, 'test-server', subdir, file))) {
+            missingPromptFiles.push(`${subdir}/${file}`)
+        }
+    }
+}
+
+const GITHUB_KANBAN_CALL_RE =
+    /\b(?:mj\.github\.(?:getKanbanBoard|moveKanbanItem|addKanbanItem|deleteKanbanItem|createGithubIssueWithEntry|closeGithubIssueWithEntry)|get_kanban_board|move_kanban_item|add_kanban_item|delete_kanban_item|create_github_issue_with_entry|close_github_issue_with_entry)\s*\(/g
+
+function extractParenBody(source, openParenIdx) {
+    let depth = 0
+    let quote = null
+    for (let i = openParenIdx; i < source.length; i++) {
+        const ch = source[i]
+        if (quote !== null) {
+            if (ch === '\\') {
+                i++
+                continue
+            }
+            if (ch === quote) quote = null
+            continue
+        }
+        if (ch === '"' || ch === "'") {
+            quote = ch
+            continue
+        }
+        if (ch === '(') depth++
+        else if (ch === ')') {
+            depth--
+            if (depth === 0) return source.slice(openParenIdx + 1, i)
+        }
+    }
+    return source.slice(openParenIdx + 1)
+}
+
+function checkGithubKanbanWorkspaceParamDrift() {
+    const violations = []
+    for (const track of ['standard', 'codemode']) {
+        const dir = join(projectDir, 'test-server', track)
+        const files = readdirSync(dir).filter((f) => f.startsWith('test-') && f.endsWith('.md'))
+        for (const file of files) {
+            const content = readFileSync(join(dir, file), 'utf8')
+            for (const match of content.matchAll(GITHUB_KANBAN_CALL_RE)) {
+                const openIdx = match.index + match[0].length - 1
+                const body = extractParenBody(content, openIdx)
+                if (/\bworkspace_id\s*:\s*(?:"test-ws"|'test-ws'|\d+|PROJECT_NUM)\b/.test(body)) {
+                    const line = content.slice(0, match.index).split('\n').length
+                    violations.push(`${track}/${file}:${line}`)
+                }
+            }
+        }
+    }
+    if (violations.length > 0) {
+        console.error(
+            'GitHub/Kanban workspace_id drift detected (use project_number instead):',
+            violations
+        )
+        return false
+    }
+    return true
+}
+
+const totalToolsMismatch = toolMapData.coverage?.totalTools !== mapTools.length
+const testedToolsMismatch = toolMapData.coverage?.testedTools !== mapTools.length
+const missingToolsMismatch = toolMapData.coverage?.missingTools !== 0
+const standardWorkflowOk = checkWorkflowParity(
+    ['test-server/standard/coordinator-workflow.md'],
+    'test-server/standard',
+    'standard'
+)
+const codemodeWorkflowOk = checkWorkflowParity(
+    [
+        'test-server/codemode/coordinator-workflow-part-1.md',
+        'test-server/codemode/coordinator-workflow-part-2.md',
+        'test-server/codemode/coordinator-workflow-part-3.md',
+    ],
+    'test-server/codemode',
+    'codemode'
+)
+const usabilityWorkflowOk = checkWorkflowParity(
+    ['test-server/usability/coordinator-workflow.md'],
+    'test-server/usability',
+    'usability'
+)
+const githubKanbanParamsOk = checkGithubKanbanWorkspaceParamDrift()
+
+console.log(`Live TOOL_GROUPS tools: ${liveTools.length}`)
+console.log(`Reference tools: ${ssotTools.length}`)
+console.log(`Map tools: ${mapTools.length}`)
+console.log('Missing in map:', missingInMap)
+console.log('Missing in SSoT:', missingInSSoT)
+if (liveDupes.length > 0 || refDupes.length > 0) {
+    console.error('Duplicate tools detected:', { liveDupes, refDupes })
+}
+if (missingInRefFromLive.length > 0 || extraInRefFromLive.length > 0) {
+    console.error('tool-reference.md drift vs tool-constants.ts:', {
+        missingInRefFromLive,
+        extraInRefFromLive,
+    })
+}
+if (missingFromLiveInMap.length > 0 || extraInMapFromLive.length > 0) {
+    console.error('tool-map.json drift vs tool-constants.ts:', {
+        missingFromLiveInMap,
+        extraInMapFromLive,
+    })
+}
+if (missingPromptFiles.length > 0) {
+    console.error('Missing prompt files referenced in tool-map.json:', missingPromptFiles)
+}
+if (totalToolsMismatch || testedToolsMismatch || missingToolsMismatch) {
+    console.error('tool-map.json coverage summary mismatch:', {
+        coverage: toolMapData.coverage,
+        mapToolCount: mapTools.length,
+    })
+}
+
+if (
+    liveDupes.length > 0 ||
+    refDupes.length > 0 ||
+    missingInRefFromLive.length > 0 ||
+    extraInRefFromLive.length > 0 ||
+    missingInMap.length > 0 ||
+    missingInSSoT.length > 0 ||
+    missingFromLiveInMap.length > 0 ||
+    extraInMapFromLive.length > 0 ||
+    missingPromptFiles.length > 0 ||
+    totalToolsMismatch ||
+    testedToolsMismatch ||
+    missingToolsMismatch ||
+    !standardWorkflowOk ||
+    !codemodeWorkflowOk ||
+    !usabilityWorkflowOk ||
+    !githubKanbanParamsOk
+) {
+    process.exit(1)
+}
+
+console.log('Tool map matches tool-constants.ts and tool-reference.md.')

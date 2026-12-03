@@ -7,6 +7,27 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { callTool as _callTool } from '../../src/handlers/tools/index.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
+import {
+    TeamLinkEntriesSchema,
+    TeamLinkEntriesSchemaMcp,
+} from '../../src/handlers/tools/team/schemas/analytics-vector-schemas.js'
+import { requestContextStorage } from '../../src/utils/request-context.js'
+import { isRecord } from '../../src/utils/type-guards.js'
+
+function assertAllMcpFieldsDescribed(schema: { out: unknown }): void {
+    const out = schema.out
+    if (!isRecord(out) || !isRecord(out['shape'])) {
+        throw new Error('Expected ZodPipe wrapping ZodObject with shape')
+    }
+    for (const [key, field] of Object.entries(out['shape'])) {
+        const description =
+            isRecord(field) && typeof field['description'] === 'string'
+                ? field['description']
+                : undefined
+        expect(description, `Missing .describe() on field '${key}'`).toBeDefined()
+        expect((description ?? '').trim().length, `Blank .describe() on '${key}'`).toBeGreaterThan(0)
+    }
+}
 
 const callTool = (
     name: any,
@@ -365,6 +386,122 @@ describe('Team Relationship Tool Handlers', () => {
 
             expect(result.success).toBe(false)
             expect(result.error).toContain('Team database not configured')
+        })
+
+        it('should normalize team mermaid node labels with extractPreview (CMS-04 headings, markers, path redaction)', async () => {
+            const pathEntry = teamDb.createEntry({
+                content: '## Accomplished\n- **Fixed** bug in C:\\Users\\alice\\Desktop\\secret\\app.ts',
+                projectNumber: 1,
+                entryType: 'technical_note',
+            })
+            const result = (await callTool(
+                'team_visualize_relationships',
+                {
+                    project_number: 1,
+                    entry_id: pathEntry.id,
+                },
+                personalDb,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                teamDb
+            )) as { success: boolean; mermaid?: string; nodes?: { id: number; label: string }[] }
+
+            expect(result.success).toBe(true)
+            const node = result.nodes?.find((n) => n.id === pathEntry.id)
+            expect(node?.label).toBeDefined()
+            expect(node?.label).not.toContain('## Accomplished')
+            expect(node?.label).not.toContain('alice')
+            expect(node?.label).toContain('Fixed bug')
+            expect(result.mermaid).not.toContain('alice')
+        })
+
+        it('should reject blank/control tag and blank workspace_id in team_visualize_relationships', async () => {
+            for (const badTag of ['', '   ', 'bad\ntag', 'a'.repeat(101)]) {
+                const res = await callTool(
+                    'team_visualize_relationships',
+                    { workspace_id: 'default', project_number: 1, tag: badTag },
+                    personalDb,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    teamDb
+                )
+                expect(res).toMatchObject({ success: false, code: 'VALIDATION_ERROR' })
+            }
+
+            const blankWs = await callTool(
+                'team_visualize_relationships',
+                { workspace_id: '   ', project_number: 1 },
+                personalDb,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                teamDb
+            )
+            expect(blankWs).toMatchObject({ success: false, code: 'VALIDATION_ERROR' })
+
+            const paddedTag = await callTool(
+                'team_visualize_relationships',
+                { workspace_id: 'default', project_number: 1, tag: '  node-tag  ' },
+                personalDb,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                teamDb
+            )
+            expect(paddedTag).toMatchObject({ success: true })
+        })
+
+        it('should reject blank workspace_id in team_link_entries and coerce string IDs when agentHealing is false', async () => {
+            const blankWs = await callTool(
+                'team_link_entries',
+                { workspace_id: '   ', project_number: 1, from_entry_id: e1, to_entry_id: e2 },
+                personalDb,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                teamDb
+            )
+            expect(blankWs).toMatchObject({ success: false, code: 'VALIDATION_ERROR' })
+
+            const emptyWs = await callTool(
+                'team_link_entries',
+                { workspace_id: '', project_number: 1, from_entry_id: e1, to_entry_id: e2 },
+                personalDb,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                teamDb
+            )
+            expect(emptyWs).toMatchObject({ success: false, code: 'VALIDATION_ERROR' })
+
+            const coerced = requestContextStorage.run({ agentHealing: false }, () =>
+                TeamLinkEntriesSchema.safeParse({
+                    workspace_id: 'default',
+                    project_number: '1',
+                    from_entry_id: String(e1),
+                    to_entry_id: String(e2),
+                })
+            )
+            expect(coerced.success).toBe(true)
+            if (coerced.success) {
+                expect(coerced.data.from_entry_id).toBe(e1)
+                expect(coerced.data.to_entry_id).toBe(e2)
+                expect(coerced.data.project_number).toBe(1)
+            }
+        })
+
+        it('describes all TeamLinkEntriesSchemaMcp fields and avoids premature relationship_type default', () => {
+            assertAllMcpFieldsDescribed(TeamLinkEntriesSchemaMcp)
+            const parsed = TeamLinkEntriesSchemaMcp.parse({ from_entry_id: 1, to_entry_id: 2 })
+            expect(parsed.relationship_type).toBeUndefined()
         })
     })
 })

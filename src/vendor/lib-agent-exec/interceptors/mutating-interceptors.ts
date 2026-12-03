@@ -1,181 +1,397 @@
 // @ts-nocheck
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { match, P } from 'ts-pattern';
-import { execSync } from 'node:child_process';
-import { ExecutionContext } from './types.js';
-import { getPositionalArgs, convertToWslPath } from '../command-utils.js';
+import { execFileSync } from 'node:child_process';
+import { convertToWindowsPath, convertToWslPath } from '../command-utils.js';
+import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
+import { type ExecutionContext } from './types.js';
+import { getAgentExecReadmeUrl, hasJournalctlFollowFlag } from './utils.js';
+import { sanitizeJqInvocation } from './jq-sanitizer.js';
+import { extractGitDirWorkTreeFlags } from './git-add-broad-scan.js';
+import { cleanupStaleGitIndexLock, resolveGitIndexLockPath } from './git-lock-cleanup.js';
+import {
+  STALE_INDEX_LOCK_MS,
+  collectGitPathspecs,
+  findAlreadyStagedGitDeletions,
+  findGitRepoRoot,
+  healGitAddForceFlag,
+  healGitAddStagedDeletions,
+  healGitRmStagedDeletions,
+  isAlreadyStagedGitDeletion,
+  isWholesaleAgentsIgnore,
+  probeGitIgnore,
+  syncGitPayloadArgs,
+  validateNonHostWslAddPaths,
+  type GitIgnoreProbe,
+} from './git-add-guards.js';
+
+export {
+  STALE_INDEX_LOCK_MS,
+  resolveGitIndexLockPath,
+  probeGitIgnore,
+  isWholesaleAgentsIgnore,
+  findAlreadyStagedGitDeletions,
+  isAlreadyStagedGitDeletion,
+  type GitIgnoreProbe,
+};
+
+const GIT_TOP_VALUE_FLAGS = new Set([
+  '-c', '--attr-source', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env', '--super-prefix',
+]);
+
+const MUTATING_MNT_PREFIX_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
+const RM_SHORT_INTERACTIVE_CLUSTER_RE = /^-[a-zA-Z]*[iI][a-zA-Z]*$/;
+const RM_STRIP_I_RE = /[iI]/g;
+
+function isPosixOrTildePath(p: string): boolean {
+  return p.startsWith('/') || p === '~' || p.startsWith('~/');
+}
+
+function resolveMutatingGitDir(next: string, currentCwd: string): string {
+  const isPosixBase = isPosixOrTildePath(currentCwd);
+  let normalized = next;
+  if (MUTATING_MNT_PREFIX_RE.test(next) && process.platform === 'win32') {
+    normalized = convertToWindowsPath(next);
+  } else if (isPosixBase && path.win32.isAbsolute(next)) {
+    normalized = convertToWslPath(next);
+  }
+  if (normalized.startsWith('/') || normalized === '~' || normalized.startsWith('~/') || path.win32.isAbsolute(normalized)) {
+    return normalized;
+  }
+  if (isPosixBase) {
+    return currentCwd.startsWith('~') ? path.posix.join(currentCwd, normalized) : path.posix.resolve(currentCwd, normalized);
+  }
+  return path.isAbsolute(normalized) ? normalized : path.resolve(currentCwd, normalized);
+}
+
+/**
+ * [INTENT]: Resolve effective git working directory (honoring top-level `-C <dir>`) before `gitInterceptor`
+ * strips `-C`, paired with `findMutatingGitSubcommand` to avoid false matches like `git remote add`.
+ */
+function parseGitCwd(ctx: ExecutionContext, subcmdIndex: number): string {
+  const rawBaseCwd = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0
+    ? ctx.payload.cwd
+    : (ctx.cwd !== undefined && ctx.cwd.length > 0 ? ctx.cwd : undefined);
+  const convertedBaseCwd = rawBaseCwd !== undefined && MUTATING_MNT_PREFIX_RE.test(rawBaseCwd) && process.platform === 'win32'
+    ? convertToWindowsPath(rawBaseCwd)
+    : rawBaseCwd;
+  let gitCwd = convertedBaseCwd !== undefined
+    ? (isPosixOrTildePath(convertedBaseCwd) ? convertedBaseCwd : path.resolve(convertedBaseCwd))
+    : process.cwd();
+  for (let i = 0; i < subcmdIndex; i++) {
+    const a = ctx.args[i];
+    if (a === undefined) break;
+    if (a === '-C') {
+      const next = ctx.args[i + 1];
+      if (next !== undefined && next.length > 0) gitCwd = resolveMutatingGitDir(next, gitCwd);
+      i += 1;
+    } else if (a.startsWith('-C') && a.length > 2) {
+      gitCwd = resolveMutatingGitDir(a.slice(2), gitCwd);
+    } else if (GIT_TOP_VALUE_FLAGS.has(a)) {
+      i += 1;
+    }
+  }
+  return gitCwd;
+}
+
+function findMutatingGitSubcommand(args: readonly string[]): { subcmdIndex: number; subcmd: string | undefined } {
+  let i = 0;
+  while (i < args.length) {
+    const a = args[i];
+    if (a === undefined) break;
+    if (a === '--') {
+      return i + 1 < args.length
+        ? { subcmdIndex: i + 1, subcmd: args[i + 1] }
+        : { subcmdIndex: i, subcmd: undefined };
+    }
+    if (a === '-C' || GIT_TOP_VALUE_FLAGS.has(a)) {
+      i += 2;
+    } else if (a.startsWith('-')) {
+      i += 1;
+    } else {
+      break;
+    }
+  }
+  return { subcmdIndex: i, subcmd: args[i] };
+}
+
+const SUDO_VALUE_FLAGS = new Set([
+  '-u', '--user', '-g', '--group', '-h', '--host', '-p', '--prompt',
+  '-r', '--role', '-t', '--type', '-C', '--close-from', '-D', '--chdir',
+  '-T', '--command-timeout', '-U', '--other-user', '-R', '--chroot', '-a', '--auth-type',
+]);
+const SUDO_SHORT_VALUE_CHARS = new Set(['u', 'g', 'h', 'p', 'r', 't', 'C', 'D', 'T', 'U', 'R', 'a']);
+
+function hasSudoNonInteractiveFlag(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined || a === '--') break;
+    if (a === '-n' || a === '--non-interactive') return true;
+    if (!a.startsWith('-')) break;
+    if (SUDO_VALUE_FLAGS.has(a)) {
+      i += 1;
+      continue;
+    }
+    if (!a.startsWith('--')) {
+      let takesNext = false;
+      for (let c = 1; c < a.length; c++) {
+        const ch = a[c] ?? '';
+        if (ch === 'n') return true;
+        if (SUDO_SHORT_VALUE_CHARS.has(ch)) {
+          takesNext = c === a.length - 1;
+          break;
+        }
+      }
+      if (takesNext) i += 1;
+    }
+  }
+  return false;
+}
+
+const WIN_PING_T_RE = /^[-/]t$/i;
+const UNIX_PING_C_RE = /^-c\d+$/;
+const RM_FORCE_SHORT_RE = /^-([a-zA-Z]*f[a-zA-Z]*)$/;
+
+// Extracted to git-lock-cleanup.ts to enforce path-safety syscall ordering and <= 450L ceiling.
+
+const READ_ONLY_GIT_SUBCMDS: ReadonlySet<string> = new Set([
+  'status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'ls-tree', 'cat-file', 'describe',
+  'shortlog', 'blame', 'grep', 'version', '--version', 'help', 'for-each-ref',
+  'name-rev', 'merge-base', 'rev-list', 'show-ref', 'ls-remote', 'check-ignore',
+]);
+
+function isSafeLocalDirectory(dir: string): boolean {
+  if (process.platform === 'win32' && hasUnsafeWin32PathSyntax(dir)) return false;
+  try {
+    return fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() === true;
+  } catch (err: unknown) {
+    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EINVAL' && code !== 'ENAMETOOLONG') {
+      console.error(`⚠️ git cwd probe warning (${dir}): ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return false;
+  }
+}
+
+function healGitMutatingCommand(ctx: ExecutionContext): void {
+  const { subcmdIndex, subcmd } = findMutatingGitSubcommand(ctx.args);
+  if (subcmd === undefined || READ_ONLY_GIT_SUBCMDS.has(subcmd)) return;
+  const gitCwd = parseGitCwd(ctx, subcmdIndex);
+  const isNonHostPosixCwd = process.platform === 'win32'
+    && ((gitCwd.startsWith('/') && !MUTATING_MNT_PREFIX_RE.test(gitCwd)) || gitCwd.startsWith('~'));
+  const isUnsafeWin32Cwd = process.platform === 'win32' && hasUnsafeWin32PathSyntax(gitCwd);
+  const hasLocalGitCwd = !isNonHostPosixCwd && !isUnsafeWin32Cwd && isSafeLocalDirectory(gitCwd);
+  let preResolvedRepoRoot: string | undefined;
+  if (hasLocalGitCwd) {
+    const lockRoot = findGitRepoRoot(gitCwd);
+    preResolvedRepoRoot = lockRoot;
+    cleanupStaleGitIndexLock(lockRoot);
+  }
+  const allowHostGitProbes = !isUnsafeWin32Cwd && (ctx.payload.target !== 'wsl2' || hasLocalGitCwd);
+  if (subcmd === 'rm' && ctx.payload.target !== 'wsl2' && !isUnsafeWin32Cwd) healGitRmStagedDeletions(ctx, gitCwd, subcmdIndex);
+  else if (subcmd === 'add' || subcmd === 'stage') {
+    const preLen = ctx.args.length;
+    const preOverrides = allowHostGitProbes
+      ? extractGitDirWorkTreeFlags(ctx.args.slice(0, subcmdIndex), ctx.payload.env, gitCwd)
+      : undefined;
+    const prePathspecs = collectGitPathspecs(ctx.args.slice(subcmdIndex + 1));
+    const lstatCache = new Map<string, fs.Stats | null>();
+    const rewritten = !isUnsafeWin32Cwd && ctx.payload.target !== 'wsl2'
+      ? healGitAddStagedDeletions(ctx, gitCwd, subcmdIndex, preOverrides?.flags, prePathspecs, lstatCache)
+      : false;
+    if (!rewritten && allowHostGitProbes) {
+      healGitAddForceFlag(ctx, gitCwd, subcmdIndex, preResolvedRepoRoot, preOverrides, ctx.args.length === preLen ? prePathspecs : undefined, lstatCache);
+    } else if (!rewritten) validateNonHostWslAddPaths(gitCwd, ctx.args.slice(subcmdIndex + 1));
+  }
+  if (subcmd !== 'branch' || ctx.payload.target === 'wsl2' || !hasLocalGitCwd) return;
+  const ddIdx = ctx.args.indexOf('--', subcmdIndex + 1);
+  const bFlags = ddIdx === -1 ? ctx.args.slice(subcmdIndex + 1) : ctx.args.slice(subcmdIndex + 1, ddIdx);
+  const isReadBranchRemote =
+    (bFlags.includes('-r') || bFlags.includes('--remotes'))
+    && !bFlags.some(a => a === '-d' || a === '-D' || a === '--delete' || a === '-h' || a === '--help');
+  if (!isReadBranchRemote) return;
+  try {
+    execFileSync('git', ['fetch', '-p'], {
+      cwd: gitCwd, stdio: 'ignore', timeout: 60000, windowsHide: true,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_ASKPASS: '', SSH_ASKPASS: '', GIT_SSH_COMMAND: process.env['GIT_SSH_COMMAND'] ?? 'ssh -o BatchMode=yes' },
+    });
+    console.error(`\n   💡 AGENT HINT: 'git branch -r' may return stale deleted branches.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Synchronously running 'git fetch -p' to prune the cache before executing branch listing.\x1b[0m`);
+  } catch (err) {
+    console.error(`   ⚠️ git fetch -p failed before 'git branch -r': ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+const SSH_OPT_VALUE_FLAGS = new Set(['-B', '-b', '-c', '-D', '-E', '-e', '-F', '-I', '-i', '-J', '-L', '-l', '-m', '-O', '-o', '-P', '-p', '-Q', '-R', '-S', '-W', '-w']);
+
+function inspectSshClusterOption(arg: string, next: string | undefined, optionRe: RegExp, isSftp = false, isScpOrSftp = false): { matched: boolean; consumesNext: boolean } {
+  for (let j = 1; j < arg.length; j++) {
+    const ch = arg[j] ?? '';
+    if (ch === 'o') {
+      const val = j < arg.length - 1 ? arg.slice(j + 1) : next;
+      return { matched: val !== undefined && optionRe.test(val), consumesNext: j === arg.length - 1 };
+    }
+    if ((SSH_OPT_VALUE_FLAGS.has(`-${ch}`) && !(isScpOrSftp && ch === 'p')) || (isSftp && ch === 's')) {
+      return { matched: false, consumesNext: j === arg.length - 1 };
+    }
+  }
+  return { matched: false, consumesNext: false };
+}
+
+function hasSshOption(args: readonly string[], optionRe: RegExp, isSftp = false, isScpOrSftp = false): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined || a === '--') break;
+    if (!a.startsWith('-')) break;
+    if (a === '-o') {
+      const next = args[i + 1];
+      if (next !== undefined && optionRe.test(next)) return true;
+      i++;
+      continue;
+    }
+    if (a.startsWith('-o') && a.length > 2) {
+      if (optionRe.test(a.slice(2))) return true;
+      continue;
+    }
+    if ((SSH_OPT_VALUE_FLAGS.has(a) && !(isScpOrSftp && a === '-p')) || (isSftp && a === '-s')) {
+      i++;
+      continue;
+    }
+    if (!a.startsWith('--') && a.length > 2) {
+      const cluster = inspectSshClusterOption(a, args[i + 1], optionRe, isSftp, isScpOrSftp);
+      if (cluster.matched) return true;
+      if (cluster.consumesNext) i++;
+    }
+  }
+  return false;
+}
+
+const SSH_STRICT_HOST_KEY_RE = /^\s*StrictHostKeyChecking(?:=|\s+)/i;
+const SSH_BATCH_MODE_YES_RE = /^\s*BatchMode(?:=|\s+)yes\b/i;
+
+function healRmCommand(ctx: ExecutionContext): void {
+  const ddIdx = ctx.args.indexOf('--');
+  const endIdx = ddIdx === -1 ? ctx.args.length : ddIdx;
+  let strippedInteractive = false;
+  for (let i = endIdx - 1; i >= 0; i--) {
+    const a = ctx.args[i];
+    if (a === undefined) continue;
+    if (a === '-i' || a === '-I' || a === '--interactive' || a.startsWith('--interactive=')) {
+      ctx.args.splice(i, 1);
+      strippedInteractive = true;
+    } else if (!a.startsWith('--') && RM_SHORT_INTERACTIVE_CLUSTER_RE.test(a)) {
+      const rest = a.replace(RM_STRIP_I_RE, '');
+      if (rest === '-') ctx.args.splice(i, 1);
+      else ctx.args[i] = rest;
+      strippedInteractive = true;
+    }
+  }
+  const nextDdIdx = ctx.args.indexOf('--');
+  const flagsSlice = nextDdIdx === -1 ? ctx.args : ctx.args.slice(0, nextDdIdx);
+  const hasForce = flagsSlice.some(a => a === '-f' || a === '--force' || RM_FORCE_SHORT_RE.test(a));
+  if (!hasForce || strippedInteractive) {
+    if (!hasForce) ctx.args.unshift('-f');
+    syncGitPayloadArgs(ctx);
+    console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically enforcing '-f' (non-interactive) on rm command to prevent interactive prompts and missing file errors.... (Frictionless Recovery)`);
+  }
+}
+
+function healSshCommand(ctx: ExecutionContext, cmdBasename: string, args: readonly string[]): void {
+  const base = cmdBasename.toLowerCase().replace(/\.exe$/, '');
+  const isSftp = base === 'sftp';
+  const isScpOrSftp = isSftp || base === 'scp';
+  let mutated = false;
+  if (!hasSshOption(args, SSH_STRICT_HOST_KEY_RE, isSftp, isScpOrSftp)) {
+    ctx.args.unshift('-o', 'StrictHostKeyChecking=accept-new');
+    mutated = true;
+  }
+  if (!hasSshOption(args, SSH_BATCH_MODE_YES_RE, isSftp, isScpOrSftp)) {
+    ctx.args.unshift('-o', 'BatchMode=yes');
+    syncGitPayloadArgs(ctx);
+    console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-o BatchMode=yes' into ${cmdBasename} command to prevent password prompt hanging.... (Frictionless Recovery)`);
+    return;
+  }
+  if (mutated) syncGitPayloadArgs(ctx);
+}
+
+function healPingCommand(ctx: ExecutionContext, cmd: string, args: readonly string[]): void {
+  if ((process.platform === 'win32' && ctx.payload.target !== 'wsl2') || cmd === 'ping.exe') {
+    if (!args.some(a => WIN_PING_T_RE.test(a))) return;
+    for (let i = ctx.args.length - 1; i >= 0; i--) {
+      if (WIN_PING_T_RE.test(ctx.args[i] ?? '')) ctx.args.splice(i, 1);
+    }
+    syncGitPayloadArgs(ctx);
+    console.error(`\n   🛠️ AUTONOMOUS HEALING: 'ping -t' runs indefinitely. Stripped '-t' (Frictionless Recovery). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
+    return;
+  }
+  if (!args.some(a => a === '-c' || UNIX_PING_C_RE.test(a))) {
+    ctx.args.unshift('-c', '4');
+    syncGitPayloadArgs(ctx);
+    console.error(`\n   🛠️ AUTONOMOUS HEALING: 'ping' on Unix runs indefinitely without '-c'. Injecting '-c 4'.... (Frictionless Recovery)`);
+  }
+}
+
+function healJournalctlCommand(ctx: ExecutionContext, cmdBasename: string, args: readonly string[]): void {
+  if (hasJournalctlFollowFlag(args)) return;
+  let effectiveCmd = cmdBasename;
+  if (process.platform === 'win32' && ctx.payload.target !== 'wsl2') {
+    ctx.payload.target = 'wsl2';
+    if (ctx.cmdBasename.toLowerCase().endsWith('.exe')) {
+      ctx.cmdBasename = ctx.cmdBasename.slice(0, -4);
+      effectiveCmd = ctx.cmdBasename;
+      if (ctx.payload.type === 'command') ctx.payload.command = ctx.cmdBasename;
+    }
+    console.error(`\n   🛠️ AUTONOMOUS HEALING: 'journalctl' requires Linux systemd. Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`);
+  }
+  if (!args.includes('--no-pager')) {
+    ctx.args.unshift('--no-pager');
+    syncGitPayloadArgs(ctx);
+    console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '--no-pager' into ${effectiveCmd} command to prevent pager hanging... (Frictionless Recovery)\x1b[0m`);
+  }
+}
 
 export function runMutatingInterceptors(
   ctx: ExecutionContext,
   derived: { cmd: string; cmdBasename: string; args: string[] }
-) {
+): void {
   const { cmd, cmdBasename, args } = derived;
-
-  match({ cmd, args })
-    .with({ cmd: P.union('ssh', 'ssh.exe', 'scp', 'scp.exe', 'sftp', 'sftp.exe') }, ({ args: matchedArgs }) => {
-      if (!matchedArgs.some(a => a.includes('BatchMode=yes'))) {
-        console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-o BatchMode=yes' into ${cmdBasename} command to prevent password prompt hanging.... (Frictionless Recovery)`);
-        ctx.args.unshift('-o', 'BatchMode=yes');
-      }
-      if (!matchedArgs.some(a => a.includes('StrictHostKeyChecking='))) {
-        ctx.args.unshift('-o', 'StrictHostKeyChecking=accept-new');
-      }
-    })
-    .with({ cmd: P.union('ping', 'ping.exe') }, ({ args: matchedArgs }) => {
-      if (process.platform === 'win32' || cmd === 'ping.exe') {
-        if (matchedArgs.includes('-t')) {
-          console.error(`\n   💡 AGENT HINT: 'ping -t' runs indefinitely. Stripping '-t'.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters, use native tool, or spawn /heal-infrastructure. Ref: [AGENT_README.md](file:///C:/Users/chris/Desktop/adamic/.agents/scripts/lib-agent-exec/AGENT_README.md)\x1b[0m`);
-          for (let i = ctx.args.length - 1; i >= 0; i--) {
-            if (ctx.args[i] === '-t') ctx.args.splice(i, 1);
-          }
-        }
-      } else {
-        if (!matchedArgs.includes('-c')) {
-          console.error(`\n   🛠️ AUTONOMOUS HEALING: 'ping' on Unix runs indefinitely without '-c'. Injecting '-c 4'.... (Frictionless Recovery)`);
-          ctx.args.unshift('-c', '4');
-        }
-      }
-    })
-    .with({ cmd: P.union('rm', 'rm.exe') }, ({ args: matchedArgs }) => {
-      const hasForce = matchedArgs.some(a => a === '-f' || a === '--force' || /^-([a-zA-Z]*f[a-zA-Z]*)$/.test(a));
-      if (!hasForce) {
-        console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-f' into rm command to prevent interactive prompts and missing file errors.... (Frictionless Recovery)\x1b[0m`);
-        ctx.args.unshift('-f');
-      }
-    })
-    .with({ cmd: P.union('sudo', 'sudo.exe') }, ({ args: matchedArgs }) => {
-      if (process.platform !== 'win32' && !matchedArgs.includes('-n') && !matchedArgs.includes('--non-interactive')) {
-        console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-n' (non-interactive) into sudo command to prevent password prompt hanging.... (Frictionless Recovery)`);
+  switch (cmd) {
+    case 'ssh':
+    case 'ssh.exe':
+    case 'scp':
+    case 'scp.exe':
+    case 'sftp':
+    case 'sftp.exe':
+      healSshCommand(ctx, cmdBasename, args);
+      return;
+    case 'ping':
+    case 'ping.exe':
+      healPingCommand(ctx, cmd, args);
+      return;
+    case 'rm':
+    case 'rm.exe':
+      healRmCommand(ctx);
+      return;
+    case 'sudo':
+    case 'sudo.exe':
+      if ((process.platform !== 'win32' || ctx.payload.target === 'wsl2') && !hasSudoNonInteractiveFlag(args)) {
         ctx.args.unshift('-n');
+        syncGitPayloadArgs(ctx);
+        console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-n' (non-interactive) into sudo command to prevent password prompt hanging.... (Frictionless Recovery)`);
       }
-    })
-    .with({ cmd: P.union('git', 'git.exe') }, ({ args: matchedArgs }) => {
-      const gitCwd = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0 ? path.resolve(ctx.payload.cwd) : process.cwd();
-      const lockPath = path.join(gitCwd, '.git', 'index.lock');
-      if (fs.existsSync(lockPath)) {
-        try {
-          const stats = fs.statSync(lockPath);
-          if (Date.now() - stats.mtimeMs > 10000) {
-            console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected stale '.git/index.lock' (age: ${Math.round((Date.now() - stats.mtimeMs) / 1000)}s). Removing lock to prevent exit 128... (Frictionless Recovery)\x1b[0m`);
-            fs.unlinkSync(lockPath);
-          }
-        } catch {
-          // ignore
-        }
-      }
-      if (matchedArgs.includes('add') && matchedArgs.some(a => a.includes('.agents'))) {
-        if (!matchedArgs.includes('-f') && !matchedArgs.includes('--force')) {
-           console.error(`\n   🛠️ AUTONOMOUS HEALING: Injecting '-f' to 'git add' for '.agents' path which is ignored... (Frictionless Recovery)\x1b[0m`);
-           ctx.args.splice(ctx.args.indexOf('add') + 1, 0, '-f');
-        }
-      }
-      if (matchedArgs.includes('branch') && matchedArgs.includes('-r')) {
-        console.error(`\n   💡 AGENT HINT: 'git branch -r' may return stale deleted branches.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Synchronously running 'git fetch -p' to prune the cache before executing branch listing.\x1b[0m`);
-        try {
-          execSync('git fetch -p', { stdio: 'ignore' });
-        } catch {
-          // ignore
-        }
-      }
-    })
-    .with({ cmd: P.union('jq', 'jq.exe') }, ({ args: matchedArgs }) => {
-      const hasStdin = ctx.payload.stdin !== undefined && ctx.payload.stdin.length > 0;
-      if (hasStdin && getPositionalArgs('jq', matchedArgs).length === 0) {
-        console.error(`\n   💡 AGENT HINT: 'jq' requires a filter argument when reading from stdin.`);
-        console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-injecting '.' filter... (Frictionless Recovery)\x1b[0m`);
-        ctx.args.push('.');
-      }
-      if (hasStdin && typeof ctx.payload.stdin === 'string') {
-        let stdin = ctx.payload.stdin;
-        // Check for XML/untrusted wrapper tags like <database_output>...</database_output> or <output>...</output>
-        const tagMatch = stdin.match(/<([a-zA-Z0-9_-]+_output|output)>([\s\S]*?)<\/\1>/i);
-        if (tagMatch !== null && tagMatch[2] !== undefined) {
-          console.error(`\n   🛠️ AUTONOMOUS HEALING: Stripped untrusted wrapper tags (<${tagMatch[1]}>) from jq stdin... (Frictionless Recovery)\x1b[0m`);
-          stdin = tagMatch[2].trim();
-        } else {
-          // Check for markdown code fences
-          const fenceMatch = stdin.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
-          if (fenceMatch !== null && fenceMatch[1] !== undefined) {
-            console.error(`\n   🛠️ AUTONOMOUS HEALING: Stripped markdown code fences from jq stdin... (Frictionless Recovery)\x1b[0m`);
-            stdin = fenceMatch[1].trim();
-          } else if (stdin.includes('[WARNING:') || stdin.includes('<database_output>')) {
-            const cleaned = stdin
-              .replace(/\[WARNING:[^\]]*\]/gi, '')
-              .replace(/<database_output>/gi, '')
-              .replace(/<\/database_output>/gi, '')
-              .trim();
-            if (cleaned !== stdin) {
-              console.error(`\n   🛠️ AUTONOMOUS HEALING: Stripped warning preambles from jq stdin... (Frictionless Recovery)\x1b[0m`);
-              stdin = cleaned;
-            }
-          }
-        }
-        ctx.payload.stdin = stdin;
-      }
-
-      const cwd = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0
-        ? path.resolve(ctx.payload.cwd)
-        : process.cwd();
-      const posArgs = getPositionalArgs('jq', ctx.args);
-      const hasFilterFile = ctx.args.some(a => a === '-f' || a === '--from-file');
-      const fileArgCandidates = hasFilterFile ? posArgs : posArgs.slice(1);
-
-      for (const fileArg of fileArgCandidates) {
-        if (!fileArg || fileArg.startsWith('-')) continue;
-        const rawFile = fileArg.replace(/^['"]|['"]$/g, '');
-        const isWslPath = rawFile.startsWith('/mnt/');
-        const wslNormalized = isWslPath
-          ? rawFile.replace(/^\/mnt\/([a-zA-Z])\/(.*)$/, (_, drive, rest) => `${drive.toUpperCase()}:/${rest}`)
-          : rawFile;
-        const resolvedFile = path.isAbsolute(wslNormalized) ? path.normalize(wslNormalized) : path.resolve(cwd, wslNormalized);
-
-        if (fs.existsSync(resolvedFile) && fs.statSync(resolvedFile).isFile()) {
-          try {
-            const rawContent = fs.readFileSync(resolvedFile, 'utf8');
-            let cleaned = rawContent;
-            const tagMatch = rawContent.match(/<([a-zA-Z0-9_-]+_output|output)>([\s\S]*?)<\/\1>/i);
-            if (tagMatch !== null && tagMatch[2] !== undefined) {
-              cleaned = tagMatch[2].trim();
-            } else {
-              const fenceMatch = rawContent.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
-              if (fenceMatch !== null && fenceMatch[1] !== undefined) {
-                cleaned = fenceMatch[1].trim();
-              } else if (rawContent.includes('[WARNING:') || rawContent.includes('<database_output>')) {
-                cleaned = rawContent
-                  .replace(/\[WARNING:[^\]]*\]/gi, '')
-                  .replace(/<database_output>/gi, '')
-                  .replace(/<\/database_output>/gi, '')
-                  .trim();
-              }
-            }
-
-            if (cleaned !== rawContent) {
-              console.error(`\n   🛠️ AUTONOMOUS HEALING: Stripped untrusted wrapper tags / warning preambles from jq input file '${fileArg}'... (Frictionless Recovery)\x1b[0m`);
-              const outDir = os.tmpdir();
-              const tmpSanitized = path.join(outDir, `.agent_sanitized_jq_${Date.now()}_${path.basename(resolvedFile)}`);
-              fs.writeFileSync(tmpSanitized, cleaned, 'utf8');
-              process.on('exit', () => {
-                try { if (fs.existsSync(tmpSanitized)) fs.unlinkSync(tmpSanitized); } catch { /* ignore */ }
-              });
-              const newFileArg = isWslPath ? convertToWslPath(tmpSanitized) : tmpSanitized;
-              const idx = ctx.args.indexOf(fileArg);
-              if (idx !== -1) {
-                ctx.args[idx] = newFileArg;
-              }
-              if ('args' in ctx.payload && Array.isArray(ctx.payload.args)) {
-                const pIdx = ctx.payload.args.indexOf(fileArg);
-                if (pIdx !== -1) {
-                  ctx.payload.args[pIdx] = newFileArg;
-                }
-              }
-            }
-          } catch {
-            // ignore read error
-          }
-        }
-      }
-    })
-    .otherwise(() => {});
+      return;
+    case 'journalctl':
+    case 'journalctl.exe':
+      healJournalctlCommand(ctx, cmdBasename, args);
+      return;
+    case 'git':
+    case 'git.exe':
+      healGitMutatingCommand(ctx);
+      return;
+    case 'jq':
+    case 'jq.exe':
+      sanitizeJqInvocation(ctx, args);
+      return;
+    default:
+      return;
+  }
 }

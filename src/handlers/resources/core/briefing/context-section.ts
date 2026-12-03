@@ -5,13 +5,18 @@
  * context sections for the briefing resource.
  */
 
-import type { BriefingConfig, ResourceContext } from '../../shared.js'
+import { sliceUntrustedInline, type BriefingConfig, type ResourceContext } from '../../shared.js'
+import type { JournalEntry } from '../../../../types/index.js'
+import type { MirrorCandidate } from '../../../../utils/team-mirror.js'
+import { extractPreview } from './preview-helpers.js'
 import { logger } from '../../../../utils/logger.js'
 
-import {
-    markUntrustedContentInline,
-} from '../../../../utils/security-utils.js'
-import type { JournalEntry } from '../../../../types/index.js'
+export {
+    buildGraphContext,
+    buildTeamContext,
+    type GraphSummary,
+    type TeamContext,
+} from './team-and-graph-context.js'
 
 // ============================================================================
 // Journal Context
@@ -20,54 +25,237 @@ import type { JournalEntry } from '../../../../types/index.js'
 /** Content preview length for briefing entry summaries */
 const PREVIEW_LENGTH = 120
 
-function cleanPreview(content: string | undefined | null, length: number): string {
-    if (!content) return ''
-    
-    // Path Truncation and Noise Reduction
-    const cleaned = content
-        .replace(/## Accomplished - /g, '')
-        .replace(/## Accomplished\n?/g, '')
-        // Windows paths
-        .replace(/C:\\Users\\[^\\]+\\.gemini\\antigravity(?:-ide)?\\brain/g, '<appDataDir>\\brain')
-        .replace(/C:\\Users\\[^\\]+\\Desktop/g, '<desktop>')
-        // Linux/Mac paths
-        .replace(/\/home\/[^/]+\/\.gemini\/antigravity(?:-ide)?\/brain/g, '<appDataDir>/brain')
-        .replace(/\/home\/[^/]+\/Desktop/g, '<desktop>')
-        .replace(/\/Users\/[^/]+\/\.gemini\/antigravity(?:-ide)?\/brain/g, '<appDataDir>/brain')
-        .replace(/\/Users\/[^/]+\/Desktop/g, '<desktop>')
-        .replace(/\r?\n/g, ' ')
-        .trim()
-        
-    if (cleaned.length <= length) return cleaned
-
-    // First try to truncate at the last full sentence or bullet point within the length limit
-    const truncated = cleaned.slice(0, length)
-    const sentenceBoundaryMatch = /.*[.?!](?=\s|$)/.exec(truncated)
-    if (sentenceBoundaryMatch && sentenceBoundaryMatch[0].length > length * 0.4) {
-        return sentenceBoundaryMatch[0]
-    }
-
-    // Fallback: Truncate at a word boundary to avoid cutting mid-word
-    const lastSpace = truncated.lastIndexOf(' ')
-    const boundary = lastSpace > length * 0.6 ? lastSpace : length
-    return cleaned.slice(0, boundary) + '…'
+/** Unfenced multi-line preview (markers stripped, CMS-04 headings skipped, home paths redacted). */
+export function cleanPreview(content: string | undefined | null, length: number): string {
+    return extractPreview(content, length)
 }
 
 export interface JournalContext {
     totalEntries: number
     latestEntries: { id: number; timestamp: string; type: string; preview: string }[]
-    latestSessionSummary?: { id: number; timestamp: string; type: string; preview: string }
-    sessionSummaries?: { id: number; timestamp: string; type: string; preview: string }[]
+    latestSessionSummary?: { id: number; timestamp: string; type: string; preview: string } | undefined
+    sessionSummaries?: { id: number; timestamp: string; type: string; preview: string }[] | undefined
     lastModified: string
-    workspaceId?: string
+    workspaceId?: string | undefined
+    mirrorCandidates?: MirrorCandidate[] | undefined
 }
 
-function extractEntries(result: JournalEntry[] | { entries: JournalEntry[] }): JournalEntry[] {
+export function extractEntries(result: JournalEntry[] | { entries: JournalEntry[] }): JournalEntry[] {
     if (Array.isArray(result)) return result
     return 'entries' in result ? result.entries : []
 }
 
 
+
+function hasEntryTag(entry: JournalEntry, targetLower: string): boolean {
+    return Array.isArray(entry.tags) && entry.tags.some((tag) => tag.toLowerCase() === targetLower)
+}
+
+function fetchBriefingSummaries(
+    context: ResourceContext,
+    config: BriefingConfig,
+    targetWs: string,
+    projectNumber: number | null | undefined,
+    filterImportant: (entries: JournalEntry[]) => JournalEntry[]
+): JournalEntry[] {
+    const summaryCap = config.summaryCount ?? 1
+    if (summaryCap <= 0) return []
+    const threshold = config.briefingImportanceThreshold ?? 0.3
+    // [INTENT] `session-summary`-tagged rows unconditionally bypass `briefingImportanceThreshold`,
+    // so fetching more than `summaryCap` wastes SQLite I/O; only the retrospective fallback needs extra candidates.
+    const rawSummaryEntries = extractEntries(
+        context.db.searchEntries('', {
+            limit: summaryCap,
+            ...(typeof projectNumber === 'number' ? { projectNumber } : {}),
+            tags: ['session-summary'],
+            workspaceId: targetWs,
+            sortBy: 'timestamp',
+        })
+    )
+
+    let summaryEntries = filterImportant(rawSummaryEntries)
+    if (summaryEntries.length === 0 && rawSummaryEntries.length > 0) {
+        summaryEntries = rawSummaryEntries
+    }
+
+    const retroFetchLimit =
+        threshold <= 0 ? Math.max(summaryCap, 5) : Math.max(20, summaryCap * 5)
+    const rawRetroEntries =
+        summaryEntries.length === 0
+            ? extractEntries(
+                  context.db.searchEntries('', {
+                      limit: retroFetchLimit,
+                      ...(typeof projectNumber === 'number' ? { projectNumber } : {}),
+                      entryType: 'retrospective',
+                      workspaceId: targetWs,
+                      sortBy: 'timestamp',
+                  })
+              )
+            : []
+
+    let retroEntries = filterImportant(rawRetroEntries)
+    if (retroEntries.length === 0 && rawRetroEntries.length > 0) {
+        retroEntries = rawRetroEntries
+    }
+
+    return (summaryEntries.length > 0 ? summaryEntries : retroEntries).slice(
+        0,
+        config.summaryCount ?? 1
+    )
+}
+
+function createImportanceFilter(
+    context: ResourceContext,
+    targetWs: string,
+    threshold: number
+): (entries: JournalEntry[]) => JournalEntry[] {
+    if (threshold <= 0) {
+        return (entries: JournalEntry[]): JournalEntry[] => entries
+    }
+    const importanceScoreCache = new Map<number, number>()
+    return (entries: JournalEntry[]): JournalEntry[] => {
+        if (entries.length === 0) return []
+        const missingIds: number[] = []
+        for (const e of entries) {
+            if (
+                !hasEntryTag(e, 'session-summary') &&
+                e.importanceScore === undefined &&
+                !importanceScoreCache.has(e.id)
+            ) {
+                missingIds.push(e.id)
+            }
+        }
+        if (missingIds.length > 0) {
+            if (typeof context.db.getImportanceScoresByIds === 'function') {
+                const scoreMap = context.db.getImportanceScoresByIds(missingIds, targetWs)
+                for (const [id, imp] of scoreMap) {
+                    importanceScoreCache.set(id, imp.score)
+                }
+            } else if (typeof context.db.getEntriesByIdsWithImportance === 'function') {
+                const hydratedMap = context.db.getEntriesByIdsWithImportance(missingIds, targetWs)
+                for (const [id, hydrated] of hydratedMap) {
+                    importanceScoreCache.set(id, hydrated.importance.score)
+                }
+            }
+        }
+        return entries.filter((e) => {
+            if (hasEntryTag(e, 'session-summary')) return true
+            const score =
+                e.importanceScore ??
+                importanceScoreCache.get(e.id) ??
+                context.db.calculateImportance(e.id, targetWs)?.score ??
+                0
+            return score >= threshold
+        })
+    }
+}
+
+function collectMirrorCandidates(
+    includeTeam: boolean,
+    finalSummaryEntries: readonly JournalEntry[],
+    rawRecentEntries: readonly JournalEntry[]
+): MirrorCandidate[] {
+    if (!includeTeam) return []
+    const seenMirrorIds = new Set<number>()
+    const mirrorCandidates: MirrorCandidate[] = []
+    for (const e of [...finalSummaryEntries, ...rawRecentEntries]) {
+        if (seenMirrorIds.has(e.id)) continue
+        seenMirrorIds.add(e.id)
+        mirrorCandidates.push({
+            id: e.id,
+            content: e.content,
+            timestamp: e.timestamp,
+            ...(e.workspaceId !== undefined ? { workspaceId: e.workspaceId } : {}),
+        })
+    }
+    return mirrorCandidates
+}
+
+function formatSummaryEntries(
+    summaryEntries: JournalEntry[]
+): { id: number; timestamp: string; type: string; preview: string }[] {
+    return summaryEntries.map((entry: JournalEntry) => {
+        // [INTENT] First meaningful line: an H1 title, else the first Accomplished bullet (never a bare CMS-04 heading).
+        const titleLine = extractPreview(entry.content, PREVIEW_LENGTH, { firstLineOnly: true })
+        return {
+            id: entry.id,
+            timestamp: entry.timestamp,
+            type: entry.entryType,
+            preview: sliceUntrustedInline(titleLine, PREVIEW_LENGTH + 1),
+        }
+    })
+}
+
+/**
+ * [BOUNDARY] SQLite failures degrade the Journal row instead of failing the whole briefing.
+ */
+export function safeBuildJournalContext(
+    context: ResourceContext,
+    config: BriefingConfig,
+    projectNumber?: number | null,
+    activeWorkspaceId?: string
+): JournalContext {
+    try {
+        return buildJournalContext(context, config, projectNumber, activeWorkspaceId)
+    } catch (error) {
+        logger.warning('Briefing journal context failed (degraded)', {
+            module: 'BRIEFING',
+            operation: 'journal-context',
+            error: error instanceof Error ? error.message : String(error),
+        })
+        return {
+            totalEntries: 0,
+            latestEntries: [],
+            lastModified: new Date().toISOString(),
+            workspaceId: activeWorkspaceId || config.defaultWorkspaceId || 'default',
+            mirrorCandidates: [],
+        }
+    }
+}
+
+function selectLatestBriefingEntries(
+    rawRecentEntries: readonly JournalEntry[],
+    summaryIds: ReadonlySet<number>,
+    filterImportant: (entries: JournalEntry[]) => JournalEntry[],
+    entryCount: number,
+    preferNonCommit: boolean
+): JournalEntry[] {
+    // [INVARIANT] Strip summaryIds BEFORE importance filtering so a `session-summary` row
+    // cannot mask the empty-candidates fallback when non-summary entries fall below threshold.
+    const nonSummary = rawRecentEntries.filter((e) => !summaryIds.has(e.id))
+    let candidates = filterImportant(nonSummary)
+    if (candidates.length === 0 && nonSummary.length > 0) {
+        candidates = nonSummary
+    }
+    if (!preferNonCommit) return candidates.slice(0, entryCount)
+    const nonCommit = candidates.filter((e) => !hasEntryTag(e, 'commit-narrative'))
+    if (nonCommit.length >= entryCount) return nonCommit.slice(0, entryCount)
+    const commits = candidates.filter((e) => hasEntryTag(e, 'commit-narrative'))
+    return [...nonCommit, ...commits].slice(0, entryCount)
+}
+
+function fetchRawRecentBriefingEntries(
+    context: ResourceContext,
+    config: BriefingConfig,
+    targetWs: string,
+    projectNumber: number | null | undefined,
+    importanceThreshold: number
+): JournalEntry[] {
+    if (config.entryCount <= 0) return []
+    const mirrorFloor = config.includeTeam ? config.entryCount * 3 : 0
+    const recentLimit =
+        importanceThreshold > 0
+            ? Math.max(100, config.entryCount * 10, mirrorFloor)
+            : Math.max(config.entryCount + (config.summaryCount ?? 1), mirrorFloor, 10)
+    return extractEntries(
+        context.db.searchEntries('', {
+            limit: recentLimit,
+            workspaceId: targetWs,
+            ...(typeof projectNumber === 'number' ? { projectNumber } : {}),
+            sortBy: 'timestamp',
+        })
+    )
+}
 
 export function buildJournalContext(
     context: ResourceContext,
@@ -75,268 +263,71 @@ export function buildJournalContext(
     projectNumber?: number | null,
     activeWorkspaceId?: string
 ): JournalContext {
-    const threshold = config.briefingImportanceThreshold ?? 0.3
-    const importanceScoreCache = new Map<number, number>()
-    const filterImportant = (entries: JournalEntry[]): JournalEntry[] => {
-        if (entries.length === 0) return []
-        const missingIds: number[] = []
-        for (const e of entries) {
-            if (!e.tags?.includes('session-summary') && e.importanceScore === undefined && !importanceScoreCache.has(e.id)) {
-                missingIds.push(e.id)
-            }
-        }
-        if (missingIds.length > 0 && typeof context.db.getEntriesByIdsWithImportance === 'function') {
-            const hydratedMap = context.db.getEntriesByIdsWithImportance(missingIds)
-            for (const [id, hydrated] of hydratedMap) {
-                importanceScoreCache.set(id, hydrated.importance.score)
-            }
-        }
-        return entries.filter((e) => {
-            if (e.tags?.includes('session-summary')) return true
-            const score =
-                e.importanceScore ??
-                importanceScoreCache.get(e.id) ??
-                context.db.calculateImportance(e.id).score
-            return score >= threshold
-        })
-    }
-
     const targetWs = activeWorkspaceId || config.defaultWorkspaceId || 'default'
-    const summaryFetchLimit = Math.max(20, (config.summaryCount ?? 1) * 5)
-    const rawSummaryEntries =
-        typeof projectNumber === 'number'
-            ? extractEntries(context.db.searchEntries('', {
-                  limit: summaryFetchLimit,
-                  projectNumber,
-                  tags: ['session-summary'],
-                  workspaceId: targetWs,
-                  sortBy: 'timestamp'
-              }))
-            : extractEntries(context.db.searchEntries('', {
-                  limit: summaryFetchLimit,
-                  tags: ['session-summary'],
-                  workspaceId: targetWs,
-                  sortBy: 'timestamp'
-              }))
-    
-    let summaryEntries = filterImportant(rawSummaryEntries)
-    if (summaryEntries.length === 0 && rawSummaryEntries.length > 0) {
-        summaryEntries = rawSummaryEntries
-    }
-
-    // Fallback to retrospective type if no tag matched
-    const rawRetroEntries =
-        summaryEntries.length === 0
-            ? typeof projectNumber === 'number'
-                ? extractEntries(context.db.searchEntries('', {
-                      limit: summaryFetchLimit,
-                      projectNumber,
-                      entryType: 'retrospective',
-                      workspaceId: targetWs,
-                      sortBy: 'timestamp'
-                  }))
-                : extractEntries(context.db.searchEntries('', {
-                      limit: summaryFetchLimit,
-                      entryType: 'retrospective',
-                      workspaceId: targetWs,
-                      sortBy: 'timestamp'
-                  }))
-            : []
-            
-    let retroEntries = filterImportant(rawRetroEntries)
-    if (retroEntries.length === 0 && rawRetroEntries.length > 0) {
-        retroEntries = rawRetroEntries
-    }
-
-    const finalSummaryEntries = (summaryEntries.length > 0 ? summaryEntries : retroEntries).slice(0, config.summaryCount ?? 1)
-
-    let latestSessionSummary
-    let sessionSummaries
-    if (finalSummaryEntries.length > 0) {
-        sessionSummaries = finalSummaryEntries.map((entry: JournalEntry) => {
-            const titleLine = entry.content.split(/\r?\n/)[0]?.replace(/^#+\s*(?:Session Summary:\s*)?/, '') ?? ''
-            return {
-                id: entry.id,
-                timestamp: entry.timestamp,
-                type: entry.entryType,
-                preview: markUntrustedContentInline(cleanPreview(titleLine, PREVIEW_LENGTH)),
-            }
-        })
-        
-        latestSessionSummary = sessionSummaries[0]
-    }
-
-    // Fetch a larger buffer to account for entries that might get deduplicated out or filtered by importance
-    const fetchLimit = Math.max(100, config.entryCount * 10)
-    const rawRecentEntries = extractEntries(
-        context.db.searchEntries('', { 
-            limit: fetchLimit, 
+    const totalEntries = context.db.getActiveEntryCount(targetWs)
+    if (totalEntries <= 0) {
+        return {
+            totalEntries: 0,
+            latestEntries: [],
+            latestSessionSummary: undefined,
+            sessionSummaries: undefined,
+            lastModified: new Date().toISOString(),
             workspaceId: targetWs,
-            ...(typeof projectNumber === 'number' ? { projectNumber } : {}),
-            sortBy: 'timestamp'
-        })
+            mirrorCandidates: [],
+        }
+    }
+
+    const importanceThreshold = config.briefingImportanceThreshold ?? 0.3
+    const filterImportant = createImportanceFilter(context, targetWs, importanceThreshold)
+
+    const finalSummaryEntries = fetchBriefingSummaries(
+        context,
+        config,
+        targetWs,
+        projectNumber,
+        filterImportant
     )
-            
-    let recentEntries = filterImportant(rawRecentEntries)
-    if (recentEntries.length === 0 && rawRecentEntries.length > 0) {
-        recentEntries = rawRecentEntries
-    }
+    const sessionSummaries =
+        finalSummaryEntries.length > 0 ? formatSummaryEntries(finalSummaryEntries) : undefined
+    const rawRecentEntries = fetchRawRecentBriefingEntries(
+        context,
+        config,
+        targetWs,
+        projectNumber,
+        importanceThreshold
+    )
 
-    // Exclude entries already shown in the Summary slot to diversify briefing content
     const summaryIds = new Set(finalSummaryEntries.map((e: JournalEntry) => e.id))
-    const dedupedRecent = recentEntries.filter((e: JournalEntry) => !summaryIds.has(e.id)).slice(0, config.entryCount)
+    const dedupedRecent = selectLatestBriefingEntries(
+        rawRecentEntries,
+        summaryIds,
+        filterImportant,
+        config.entryCount,
+        config.commitCount > 0
+    )
 
-    const latestEntries = dedupedRecent.map((e: JournalEntry) => {
-        return {
-            id: e.id,
-            timestamp: e.timestamp,
-            type: e.entryType,
-            preview: markUntrustedContentInline(cleanPreview(e.content, PREVIEW_LENGTH)),
-        }
-    })
+    const latestEntries = dedupedRecent.map((e: JournalEntry) => ({
+        id: e.id,
+        timestamp: e.timestamp,
+        type: e.entryType,
+        preview: sliceUntrustedInline(cleanPreview(e.content, PREVIEW_LENGTH), PREVIEW_LENGTH + 1),
+    }))
 
-    const targetWsForCount = config.defaultWorkspaceId || undefined
-    const totalEntries = context.db.getActiveEntryCount(targetWsForCount)
-    const lastModified = recentEntries[0]?.timestamp ?? new Date().toISOString()
-
-    return { totalEntries, latestEntries, latestSessionSummary, sessionSummaries, lastModified, workspaceId: config.defaultWorkspaceId }
-}
-
-// ============================================================================
-// Team Context
-// ============================================================================
-
-/** Team DB preview length */
-const TEAM_PREVIEW_LENGTH = 60
-
-export interface TeamContext {
-    teamInfo: { totalEntries: number; latestPreview: string | null }
-    teamLatestEntries?: { id: number; timestamp: string; type: string; preview: string }[]
-}
-
-export function buildTeamContext(
-    context: ResourceContext,
-    config: BriefingConfig,
-    projectNumber?: number | null
-): TeamContext | undefined {
-    if (!context.teamDb) return undefined
-
-    try {
-        const teamTotalEntries = context.teamDb.getActiveEntryCount()
-        const teamRecent =
-            typeof projectNumber === 'number'
-                ? extractEntries(context.teamDb.searchEntries('', { limit: 1, projectNumber }))
-                : extractEntries(context.teamDb.getRecentEntries(1))
-        const teamLatestEntry = teamRecent[0] as Record<string, unknown> | undefined
-        const teamContent = teamLatestEntry
-            ? ((teamLatestEntry['content'] as string | undefined) ?? '')
-            : ''
-        const teamLatest = teamLatestEntry
-            ? `#${String(teamLatestEntry['id'])}: ${markUntrustedContentInline(cleanPreview(teamContent, TEAM_PREVIEW_LENGTH))}`
-            : null
-        const teamInfo = {
-            totalEntries: teamTotalEntries,
-            latestPreview: teamLatest,
-        }
-
-        let teamLatestEntries:
-            | { id: number; timestamp: string; type: string; preview: string }[]
-            | undefined = undefined
-
-        if (config.includeTeam) {
-            const teamEntries =
-                typeof projectNumber === 'number'
-                    ? extractEntries(context.teamDb.searchEntries('', { limit: config.entryCount, projectNumber }))
-                    : extractEntries(context.teamDb.getRecentEntries(config.entryCount))
-            teamLatestEntries = teamEntries.map((e) => {
-                return {
-                    id: e.id,
-                    timestamp: e.timestamp,
-                    type: e.entryType,
-                    preview: markUntrustedContentInline(
-                        cleanPreview(e.content, TEAM_PREVIEW_LENGTH)
-                    ),
-                }
-            })
-        }
-
-        return { teamInfo, teamLatestEntries }
-    } catch (error) {
-        logger.debug('Failed to build team context', {
-            module: 'BRIEFING',
-            operation: 'team-context',
-            error: error instanceof Error ? error.message : String(error),
-        })
-        return undefined
-    }
-}
-
-// ============================================================================
-// Rules & Skills Awareness
-// ============================================================================
-
-
-
-
-
-// ============================================================================
-// Graph Context
-// ============================================================================
-
-export interface GraphSummary {
-    totalRelationships: number
-    density: number
-    causalMetrics: Record<string, number>
-    topHubs: { id: number; preview: string; count: number }[]
-    orphanRatio?: number
-}
-
-export function buildGraphContext(context: ResourceContext, workspaceId?: string): GraphSummary | undefined {
-    try {
-        const stats = context.db.getStatistics('week')
-        const comp = stats['relationshipComplexity'] as
-            | { totalRelationships: number; avgPerEntry: number }
-            | undefined
-        const causal = stats['causalMetrics'] as Record<string, number> | undefined
-
-        if (!comp || !causal) return undefined
-
-
-        const totalActiveEntries = context.db.getActiveEntryCount(workspaceId)
-
-        // Fetch top hubs and orphan ratio via purpose-built safe methods
-        let topHubs: { id: number; preview: string; count: number }[] = []
-        let orphanRatio: number | undefined
-
-        try {
-            const hubs = context.db.getRelationshipHubs(3)
-            topHubs = hubs.map(hub => ({
-                id: hub.entryId,
-                count: hub.totalLinks,
-                preview: ''
-            }))
-
-            if (totalActiveEntries > 0) {
-                const orphanCount = context.db.getOrphanCount(workspaceId)
-                orphanRatio = orphanCount / totalActiveEntries
-            }
-        } catch {
-            // Ignore query errors gracefully
-        }
-
-        return {
-            totalRelationships: comp.totalRelationships,
-            density: comp.avgPerEntry,
-            causalMetrics: causal,
-            topHubs,
-            orphanRatio,
-        }
-    } catch (error) {
-        logger.debug('Failed to build graph context', {
-            module: 'BRIEFING',
-            operation: 'graph-context',
-            error: error instanceof Error ? error.message : String(error),
-        })
-        return undefined
+    return {
+        totalEntries,
+        latestEntries,
+        latestSessionSummary: sessionSummaries?.[0],
+        sessionSummaries,
+        lastModified:
+            dedupedRecent[0]?.timestamp ??
+            rawRecentEntries[0]?.timestamp ??
+            finalSummaryEntries[0]?.timestamp ??
+            new Date().toISOString(),
+        workspaceId: targetWs,
+        mirrorCandidates: collectMirrorCandidates(
+            config.includeTeam,
+            finalSummaryEntries,
+            rawRecentEntries
+        ),
     }
 }

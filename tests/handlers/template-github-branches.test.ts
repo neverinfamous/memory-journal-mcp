@@ -7,6 +7,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 
 vi.mock('../../src/utils/logger.js', () => ({
     logger: { info: vi.fn(), warning: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -495,28 +496,43 @@ describe('GitHub resources — branch coverage', () => {
 
 
     describe('memory://milestones/{number}', () => {
-        it('should return error for invalid milestone number', async () => {
+        it('should reject invalid milestone number with InvalidParams', async () => {
             const resource = resources.find((r) => r.uri === 'memory://milestones/{number}')!
-            const result = (await resource.handler(
-                'memory://milestones/bad',
-                createMockContext() as never
-            )) as Record<string, unknown>
-            const data = result.data as Record<string, unknown>
-            expect(data.error).toContain('Invalid milestone number')
+            let caught: unknown
+            try {
+                await resource.handler('memory://milestones/bad', createMockContext() as never)
+            } catch (err: unknown) {
+                caught = err
+            }
+            expect(caught).toBeInstanceOf(ProtocolError)
+            if (!(caught instanceof ProtocolError)) {
+                throw new Error('Expected ProtocolError')
+            }
+            expect(caught.code).toBe(ProtocolErrorCode.InvalidParams)
+            expect(caught.message).toContain('Invalid milestone number')
         })
 
-        it('should return not-found for missing milestone', async () => {
+        it('should reject missing milestone with ResourceNotFound', async () => {
             const github = {
                 getRepoInfo: vi.fn().mockResolvedValue({ owner: 'o', repo: 'r', branch: 'main' }),
                 getMilestone: vi.fn().mockResolvedValue(null),
             }
             const resource = resources.find((r) => r.uri === 'memory://milestones/{number}')!
-            const result = (await resource.handler(
-                'memory://milestones/99',
-                createMockContext({ github }) as never
-            )) as Record<string, unknown>
-            const data = result.data as Record<string, unknown>
-            expect(data.error).toContain('not found')
+            let caught: unknown
+            try {
+                await resource.handler(
+                    'memory://milestones/99',
+                    createMockContext({ github }) as never
+                )
+            } catch (err: unknown) {
+                caught = err
+            }
+            expect(caught).toBeInstanceOf(ProtocolError)
+            if (!(caught instanceof ProtocolError)) {
+                throw new Error('Expected ProtocolError')
+            }
+            expect(caught.code).toBe(ProtocolErrorCode.ResourceNotFound)
+            expect(caught.message).toContain('not found')
         })
 
         it('should return milestone with completion percentage', async () => {

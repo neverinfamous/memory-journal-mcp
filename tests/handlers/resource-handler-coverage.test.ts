@@ -4,25 +4,22 @@
  * Tests for remaining uncovered lines in:
  * - handlers/resources/index.ts: getBaseUri non-memory URL, template match + ResourceResult
  * - handlers/resources/templates.ts: invalid params for template resources
- * - handlers/resources/core.ts: CI status branches, scheduler section
+ * - handlers/resources/core.ts: CI status branches
  */
 
+import * as crypto from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { readResource } from '../../src/handlers/resources/index.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
-import { vi } from 'vitest'
-
-vi.mock('../../src/git/git-client.js', () => {
-    return {
-        GitHistoryClient: vi.fn().mockImplementation(() => ({
-            getUnreleasedChangelog: vi.fn().mockResolvedValue({
-                categories: {},
-                totalCount: 0
-            }),
-            getCommitHistory: vi.fn().mockResolvedValue([])
-        }))
-    }
-})
+import { enrichCommits } from '../../src/github/commit-references/index.js'
+import {
+    collapseShortCommitPrefixes,
+    groupCommitsByIssue,
+} from '../../src/handlers/resources/template-helpers.js'
 
 describe('Resource Handler Coverage', () => {
     let db: DatabaseAdapter
@@ -288,5 +285,80 @@ describe('Resource Handler Coverage', () => {
 
             delete process.env['SKILLS_DIR_PATH']
         }, 10000)
+    })
+
+    describe('commit enrichment deduplication across short and full SHAs', () => {
+        it('deduplicates commits in enrichCommits and groupCommitsByIssue when both short and full SHAs exist', async () => {
+            const gitDir = fs.mkdtempSync(
+                path.join(os.tmpdir(), `mj-res-cov-git-${crypto.randomUUID()}-`)
+            )
+            try {
+                const gitEnv: NodeJS.ProcessEnv = {
+                    ...process.env,
+                    GIT_AUTHOR_NAME: 'Test Author',
+                    GIT_AUTHOR_EMAIL: 'test@example.com',
+                    GIT_COMMITTER_NAME: 'Test Author',
+                    GIT_COMMITTER_EMAIL: 'test@example.com',
+                }
+                const runGit = (args: string[]): string =>
+                    execFileSync('git', args, {
+                        cwd: gitDir,
+                        encoding: 'utf8',
+                        env: gitEnv,
+                        stdio: ['ignore', 'pipe', 'pipe'],
+                        windowsHide: true,
+                    }).trim()
+                runGit(['init', '--quiet'])
+                fs.writeFileSync(path.join(gitDir, 'file.txt'), 'hello\n', 'utf8')
+                runGit(['add', '.'])
+                runGit([
+                    '-c',
+                    'commit.gpgsign=false',
+                    'commit',
+                    '--quiet',
+                    '--no-verify',
+                    '-m',
+                    'fix: resolve #55',
+                ])
+                const fullSha = runGit(['rev-parse', 'HEAD'])
+                const shortSha = fullSha.slice(0, 7)
+
+                const enriched = await enrichCommits(gitDir, [shortSha, fullSha])
+                expect(enriched).toHaveLength(1)
+                expect(enriched[0]?.hash).toBe(fullSha)
+                expect(collapseShortCommitPrefixes([shortSha, fullSha], enriched)).toEqual([
+                    fullSha,
+                ])
+
+                // Simulate resolved issue reference to verify by-issue grouping has 1 entry
+                const grouped = groupCommitsByIssue(
+                    enriched.map((c) => ({
+                        ...c,
+                        references: c.references.map((r) => ({ ...r, type: 'issue' as const })),
+                    }))
+                )
+                expect(grouped).toHaveLength(1)
+                expect(grouped[0]?.commits).toHaveLength(1)
+
+                const emptyIssue = await readResource('memory://issues/999999/entries', db)
+                expect((emptyIssue.data as { count: number; hint?: string }).count).toBe(0)
+                expect((emptyIssue.data as { count: number; hint?: string }).hint).toContain(
+                    'No journal entries linked to this issue'
+                )
+            } finally {
+                fs.rmSync(gitDir, { recursive: true, force: true })
+            }
+        }, 15_000)
+    })
+
+    describe('github resource traversal slug rejection', () => {
+        it('rejects percent-encoded dot-segment slugs such as %2E%2E%2F%2E%2E', async () => {
+            await expect(readResource('memory://github/status/%2E%2E%2F%2E%2E', db)).rejects.toThrow(
+                'Invalid repository name format'
+            )
+            await expect(readResource('memory://github/status/..', db)).rejects.toThrow(
+                'Invalid repository name format'
+            )
+        })
     })
 })

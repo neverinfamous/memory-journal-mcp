@@ -1,0 +1,376 @@
+/**
+ * Low-level string literal inspection, syntax validation, delimiter escaping, and
+ * string-guarded module/context rewrite helpers for `code-healer.ts` (Appendix A & H3).
+ */
+
+import * as vm from 'node:vm'
+import {
+    canStartRegexLiteral,
+    createDelimiterState,
+    flushPendingArrowOnNonBrace,
+    markLineTerminator,
+    nextTokenContinuesExpression,
+    onQuotedLiteralAsync,
+    pruneConciseArrows,
+    resetPendingAsyncFlags,
+    scanIdentifierWord,
+    scanJsNumericLiteral,
+    skipRegexLiteralBody,
+    trackIdentifierToken,
+    trackPunctuationToken,
+    trackTwoCharOperatorToken,
+} from '../../../codemode/security-stripper.js'
+import { skipLineOrBlockComment } from '../../../codemode/security-stripper-escapes.js'
+export { rewriteModuleImportsAndExports } from './code-healer-module-rewrites.js'
+
+export type NonCodeSpan = readonly [number, number]
+
+function advanceStringLiteralStep(
+    code: string,
+    i: number,
+    inString: string,
+    isEscaped: boolean,
+    state: ReturnType<typeof createDelimiterState>,
+    stopLimit: number
+): { inString: string | null; isEscaped: boolean; next: number; prevToken?: string } {
+    const ch = code[i]
+    if (ch === '\\') return { inString, isEscaped: !isEscaped, next: i + 1 }
+    if (inString === '`' && !isEscaped && ch === '$' && code[i + 1] === '{' && i + 1 < stopLimit) {
+        state.templateBraces.push(0)
+        return { inString: null, isEscaped: false, next: i + 2, prevToken: '(' }
+    }
+    if (ch === inString && !isEscaped) {
+        return { inString: null, isEscaped: false, next: i + 1, prevToken: inString }
+    }
+    return { inString, isEscaped: false, next: i + 1 }
+}
+
+interface LexicalScanState {
+    inString: string | null
+    spanStart: number
+    isEscaped: boolean
+    prevToken: string
+    lineOnlyWsOrComments: boolean
+    abortState: 'code' | 'regex' | null
+}
+
+function isLineBreakChar(ch: string): boolean {
+    return ch === '\n' || ch === '\r' || ch === '\u2028' || ch === '\u2029'
+}
+
+function maybeSkipComment(
+    code: string,
+    i: number,
+    allowHtmlClose: boolean
+): ReturnType<typeof skipLineOrBlockComment> {
+    const ch = code[i]
+    return ch === '/' || ch === '<' || ch === '-'
+        ? skipLineOrBlockComment(code, i, allowHtmlClose)
+        : null
+}
+
+function isTwoCharHealerOperator(code: string, i: number, ch: string): boolean {
+    const next = code[i + 1] ?? ''
+    return (
+        (ch === '+' && next === '+') ||
+        (ch === '-' && next === '-') ||
+        (ch === '=' && next === '>') ||
+        (ch === '?' && next === '?') ||
+        (ch === '?' && next === '.' && !/[0-9]/.test(code[i + 2] ?? ''))
+    )
+}
+
+function isHealerIdentStart(code: string, i: number, ch: string): boolean {
+    if (/[A-Za-z0-9_$]/.test(ch) || (ch === '\\' && code[i + 1] === 'u')) return true
+    const cp = code.codePointAt(i) ?? 0
+    return cp > 0x7f && /[\p{ID_Start}\p{ID_Continue}$_]/u.test(String.fromCodePoint(cp))
+}
+
+function stepCodeQuotedOrRegex(
+    code: string,
+    i: number,
+    ch: string,
+    limit: number,
+    scan: LexicalScanState,
+    delim: ReturnType<typeof createDelimiterState>,
+    spans?: NonCodeSpan[]
+): number | null {
+    if (ch === "'" || ch === '"' || ch === '`') {
+        flushPendingArrowOnNonBrace(delim.asyncTracker, delim.braceStack.length, delim.parenKind.length, delim.templateBraces.length)
+        if (ch === "'" || ch === '"') onQuotedLiteralAsync(scan.prevToken, delim.asyncTracker)
+        else resetPendingAsyncFlags(delim.asyncTracker)
+        scan.inString = ch
+        scan.spanStart = i
+        scan.lineOnlyWsOrComments = false
+        return i
+    }
+    if (ch === '/' && code[i + 1] !== '/' && code[i + 1] !== '*' && canStartRegexLiteral(scan.prevToken, delim)) {
+        flushPendingArrowOnNonBrace(delim.asyncTracker, delim.braceStack.length, delim.parenKind.length, delim.templateBraces.length)
+        const endRegex = skipRegexLiteralBody(code, i + 1)
+        if (limit < code.length && endRegex > limit) {
+            scan.abortState = 'regex'
+            return i
+        }
+        spans?.push([i, endRegex])
+        scan.prevToken = '/'
+        delim.canAsiRegex = false
+        scan.lineOnlyWsOrComments = false
+        return endRegex - 1
+    }
+    return null
+}
+
+function stepCodeLexicalChar(
+    code: string,
+    i: number,
+    limit: number,
+    scan: LexicalScanState,
+    delim: ReturnType<typeof createDelimiterState>,
+    spans?: NonCodeSpan[]
+): number {
+    const ch = code[i] ?? ''
+    const literalNext = stepCodeQuotedOrRegex(code, i, ch, limit, scan, delim, spans)
+    if (literalNext !== null) return literalNext
+    if (ch === '.' && code[i + 1] === '.' && code[i + 2] === '.') {
+        scan.prevToken = trackPunctuationToken('...', scan.prevToken, delim)
+        scan.lineOnlyWsOrComments = false
+        return i + 2
+    }
+    if (isTwoCharHealerOperator(code, i, ch)) {
+        scan.prevToken = trackTwoCharOperatorToken(ch + (code[i + 1] ?? ''), scan.prevToken, delim)
+        scan.lineOnlyWsOrComments = false
+        return i + 1
+    }
+    const num = scanJsNumericLiteral(code, i)
+    if (num !== null) {
+        scan.prevToken = trackIdentifierToken(num.word, scan.prevToken, delim)
+        scan.lineOnlyWsOrComments = false
+        return num.next - 1
+    }
+    if (isHealerIdentStart(code, i, ch)) {
+        const ident = scanIdentifierWord(code, i)
+        scan.prevToken = trackIdentifierToken(ident.word, scan.prevToken, delim)
+        scan.lineOnlyWsOrComments = false
+        return ident.next - 1
+    }
+    if (ch === '}' && delim.templateBraces.length > 0 && delim.templateBraces.at(-1) === 0) {
+        delim.templateBraces.pop()
+        pruneConciseArrows(
+            '}tpl',
+            delim.asyncTracker,
+            delim.braceStack.length,
+            delim.parenKind.length,
+            delim.templateBraces.length
+        )
+        resetPendingAsyncFlags(delim.asyncTracker)
+        scan.inString = '`'
+        scan.spanStart = i
+        scan.isEscaped = false
+        scan.lineOnlyWsOrComments = false
+        return i
+    }
+    if (isLineBreakChar(ch)) {
+        scan.lineOnlyWsOrComments = true
+        markLineTerminator(delim, undefined, nextTokenContinuesExpression(code, i + 1))
+    } else if (!/\s/.test(ch)) {
+        scan.prevToken = trackPunctuationToken(ch, scan.prevToken, delim)
+        scan.lineOnlyWsOrComments = false
+    }
+    return i
+}
+
+function scanLexicalSpans(
+    code: string,
+    stopAtOffset?: number
+): { stateAtOffset: 'code' | 'string' | 'comment' | 'regex'; spans: NonCodeSpan[] } {
+    const limit = stopAtOffset ?? code.length
+    const spans: NonCodeSpan[] = []
+    const delim = createDelimiterState()
+    const scan: LexicalScanState = {
+        inString: null,
+        spanStart: -1,
+        isEscaped: false,
+        prevToken: '',
+        lineOnlyWsOrComments: true,
+        abortState: null,
+    }
+
+    for (let i = 0; i < limit; i++) {
+        if (scan.inString !== null) {
+            const step = advanceStringLiteralStep(code, i, scan.inString, scan.isEscaped, delim, limit)
+            scan.inString = step.inString
+            scan.isEscaped = step.isEscaped
+            if (step.prevToken !== undefined) {
+                scan.prevToken = step.prevToken
+                delim.canAsiRegex = false
+            }
+            scan.lineOnlyWsOrComments = false
+            if (scan.inString === null && stopAtOffset === undefined && scan.spanStart >= 0) {
+                spans.push([scan.spanStart, step.next])
+                scan.spanStart = -1
+            }
+            i = step.next - 1
+            continue
+        }
+        const comment = maybeSkipComment(code, i, scan.lineOnlyWsOrComments)
+        if (comment !== null) {
+            if (
+                stopAtOffset !== undefined &&
+                (comment.next > limit || (comment.next === code.length && comment.unterminated === true))
+            ) {
+                return { stateAtOffset: 'comment', spans }
+            }
+            if (stopAtOffset === undefined) spans.push([i, comment.next])
+            if (comment.hasNewline === true) {
+                scan.lineOnlyWsOrComments = true
+                markLineTerminator(delim, undefined, nextTokenContinuesExpression(code, comment.next))
+            }
+            i = comment.next - 1
+            continue
+        }
+        i = stepCodeLexicalChar(
+            code,
+            i,
+            limit,
+            scan,
+            delim,
+            stopAtOffset === undefined ? spans : undefined
+        )
+        if (scan.abortState !== null) return { stateAtOffset: scan.abortState, spans }
+    }
+    if (stopAtOffset === undefined && scan.inString !== null && scan.spanStart >= 0) {
+        spans.push([scan.spanStart, limit])
+    }
+    return { stateAtOffset: scan.inString !== null ? 'string' : 'code', spans }
+}
+
+/** Collects non-code (string/template/comment) ranges in one linear pass for O(log K) offset checks. */
+export function buildNonCodeSpans(code: string): readonly NonCodeSpan[] {
+    return scanLexicalSpans(code).spans
+}
+
+/** Binary-searches sorted non-code spans produced by `buildNonCodeSpans`. */
+export function isOffsetInNonCodeSpan(spans: readonly NonCodeSpan[], offset: number): boolean {
+    let lo = 0
+    let hi = spans.length - 1
+    while (lo <= hi) {
+        const mid = (lo + hi) >>> 1
+        const span = spans[mid]
+        if (span === undefined) break
+        if (offset < span[0]) hi = mid - 1
+        else if (offset >= span[1]) lo = mid + 1
+        else return true
+    }
+    return false
+}
+
+export function isInsideStringLiteral(code: string, offset: number): boolean {
+    return scanLexicalSpans(code, offset).stateAtOffset === 'string'
+}
+
+export function isInsideStringOrComment(code: string, offset: number): boolean {
+    return scanLexicalSpans(code, offset).stateAtOffset !== 'code'
+}
+
+const VALID_JS_CACHE_MAX = 256
+const VALID_JS_MAX_LEN = 16 * 1024
+const VALID_JS_CACHE = new Map<string, boolean>()
+
+export function isValidJsScript(src: string): boolean {
+    const cacheKey = src.trimEnd()
+    if (cacheKey.length <= VALID_JS_MAX_LEN) {
+        const cached = VALID_JS_CACHE.get(cacheKey)
+        if (cached !== undefined) {
+            VALID_JS_CACHE.delete(cacheKey)
+            VALID_JS_CACHE.set(cacheKey, cached)
+            return cached
+        }
+    }
+    let valid: boolean
+    try {
+        new vm.Script(`"use strict";\n(async () => {\n${src}\n})()`)
+        valid = true
+    } catch {
+        valid = false
+    }
+    if (cacheKey.length <= VALID_JS_MAX_LEN) {
+        if (VALID_JS_CACHE.size >= VALID_JS_CACHE_MAX) {
+            const firstKey = VALID_JS_CACHE.keys().next().value
+            if (firstKey !== undefined) VALID_JS_CACHE.delete(firstKey)
+        }
+        VALID_JS_CACHE.set(cacheKey, valid)
+    }
+    return valid
+}
+
+function formatEscapedDelimiter(bsCount: number, delimiter: string): string {
+    if (bsCount === 2 && (delimiter === "'" || delimiter === '"')) return `\\${delimiter}`
+    return '\\'.repeat(bsCount % 2 === 0 ? bsCount + 1 : bsCount) + delimiter
+}
+
+export function escapeDelimiterChar(content: string, delimiter: string): string {
+    let result = ''
+    let i = 0
+    while (i < content.length) {
+        if (content[i] === '\\') {
+            let bsCount = 0
+            while (i < content.length && content[i] === '\\') {
+                bsCount++
+                i++
+            }
+            if (i < content.length && content[i] === delimiter) {
+                result += formatEscapedDelimiter(bsCount, delimiter)
+                i++
+            } else {
+                result += '\\'.repeat(bsCount)
+            }
+        } else if (content[i] === delimiter) {
+            result += `\\${delimiter}`
+            i++
+        } else {
+            result += content[i]
+            i++
+        }
+    }
+    return result
+}
+
+/** Replace regex matches whose start offset falls outside string/template literals and comments. */
+export function replaceOutsideNonCode(
+    src: string,
+    regex: RegExp,
+    replacer: (match: string, ...captures: string[]) => string
+): string {
+    let spans: readonly NonCodeSpan[] | undefined
+    return src.replace(regex, (...args: unknown[]) => {
+        const match = typeof args[0] === 'string' ? args[0] : ''
+        const lastArg = args.at(-1)
+        const secondLastArg = args.at(-2)
+        const fullStr = typeof lastArg === 'string' ? lastArg : src
+        const offset = typeof secondLastArg === 'number' ? secondLastArg : 0
+        spans ??= buildNonCodeSpans(fullStr)
+        if (isOffsetInNonCodeSpan(spans, offset)) return match
+        const captures = args.slice(1, -2).map((v) => (typeof v === 'string' ? v : ''))
+        return replacer(match, ...captures)
+    })
+}
+
+/** Guard `JSON.parse(context...)` calls outside string/template literals and comments. */
+export function rewriteContextJsonParseCalls(src: string): string {
+    if (!src.includes('JSON.parse') || !src.includes('context')) return src
+    let executionCode = replaceOutsideNonCode(
+        src,
+        /\bJSON\.parse\s*\(\s*context\s*\)/g,
+        () => '(typeof context === "string" ? JSON.parse(context) : context)'
+    )
+    executionCode = replaceOutsideNonCode(
+        executionCode,
+        /\bJSON\.parse\s*\(\s*context\s*(?:\|\||\?\?)\s*['"][^'"\n]{0,500}['"]\s*\)/g,
+        () => '(typeof context === "string" ? JSON.parse(context) : context)'
+    )
+    return replaceOutsideNonCode(
+        executionCode,
+        /\bJSON\.parse\s*\(\s*(context\.[a-zA-Z0-9_$]+)\s*\)/g,
+        (_m: string, prop: string): string => `(typeof ${prop} === "string" ? JSON.parse(${prop}) : ${prop})`
+    )
+}

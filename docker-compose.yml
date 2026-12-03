@@ -16,10 +16,12 @@ services:
       - TEAM_DEFAULT_ROLE=
       - TEAM_ADMIN=
       - GITHUB_TOKEN=
+      # Hostname used in constructed GitHub issue URLs (default: github.com)
+      - GITHUB_HOST=
       - DEFAULT_PROJECT_NUMBER=
       - PROJECT_REGISTRY=
       - MCP_WORKSPACE_ID=
-      # Tool filtering naming conventions: MEMORY_JOURNAL_MCP_TOOL_FILTER (env var), "toolFilter" (memory-journal.config.yaml — supports .yaml/.yml/.json), --tool-filter (CLI flag), tool_filter (update_configuration MCP tool). Note: TOOL_FILTER is a display-only fallback and does not activate startup filtering.
+      # Tool filtering naming conventions: MEMORY_JOURNAL_MCP_TOOL_FILTER (env var), "toolFilter" (memory-journal.config.yaml — supports .yaml/.yml/.json), --tool-filter (CLI flag), tool_filter (update_configuration MCP tool). Note: TOOL_FILTER is not read.
       - MEMORY_JOURNAL_MCP_TOOL_FILTER=
       - CODE_MODE_MAX_RESULT_SIZE=
       - CODEMODE_INTERNAL_FULL_ACCESS=
@@ -40,6 +42,8 @@ services:
       - MCP_RATE_LIMIT_MAX=
       - MCP_ENABLE_HSTS=
       - LOG_LEVEL=
+      # Server instruction verbosity: essential, detailed (default), or full
+      - INSTRUCTION_LEVEL=
       - TRUST_PROXY=
       - PUBLIC_ORIGIN=
       - DEFAULT_WORKSPACE_ID=default
@@ -61,6 +65,9 @@ services:
       - BRIEFING_WORKFLOW_COUNT=
       - BRIEFING_WORKFLOW_STATUS=
       - BRIEFING_COPILOT_REVIEWS=
+      # Briefing relationship graph pivots (default: true) and Insights row (default: true)
+      - BRIEFING_GRAPH=
+      - BRIEFING_INSIGHTS=
       - STALENESS_ACTIVE_HOURS=24
       - STALENESS_RECENT_DAYS=7
       - STALENESS_STALE_DAYS=30
@@ -76,19 +83,10 @@ services:
       - METRICS_EXPORT=
       - MJ_METRICS_PORT=
       - MJ_METRICS_HOST=127.0.0.1
-      - BACKUP_INTERVAL=
-      - KEEP_BACKUPS=
-      - VACUUM_INTERVAL=
-      - REBUILD_INDEX_INTERVAL=
-      - DIGEST_INTERVAL=
-      - REPORT_INTERVAL=
-      - REPORT_WEBHOOK_URL=
-      - REPORT_WEBHOOK_AUTH=
-      - REPORT_CONTENT_TYPE=
-      - ALLOW_INSECURE_WEBHOOK_HTTP=
       - EMBEDDING_MODEL=
+      # Default: <dirname(DB_PATH)>/.cache/huggingface (writes onto /app/data volume when read_only: true)
+      - EMBEDDING_CACHE_DIR=
       - AUTO_REBUILD_INDEX=
-      - AUTO_PRUNE_INTERVAL_MINUTES=
       - ARCHIVE_OLDER_THAN_DAYS=
       - PRUNE_OLDER_THAN_DAYS=
       - HARD_DELETE_OLDER_THAN_DAYS=
@@ -105,8 +103,7 @@ services:
     networks:
       - mcp-net
     stdin_open: true
-    tty: true
-    command: ['node', 'dist/cli.js']
+    tty: false
     restart: unless-stopped
 
   memory-journal-mcp-http:
@@ -126,10 +123,12 @@ services:
       - TEAM_DEFAULT_ROLE=
       - TEAM_ADMIN=
       - GITHUB_TOKEN=
+      # Hostname used in constructed GitHub issue URLs (default: github.com)
+      - GITHUB_HOST=
       - DEFAULT_PROJECT_NUMBER=
       - PROJECT_REGISTRY=
       - MCP_WORKSPACE_ID=
-      # Tool filtering naming conventions: MEMORY_JOURNAL_MCP_TOOL_FILTER (env var), "toolFilter" (memory-journal.config.yaml — supports .yaml/.yml/.json), --tool-filter (CLI flag), tool_filter (update_configuration MCP tool). Note: TOOL_FILTER is a display-only fallback and does not activate startup filtering.
+      # Tool filtering naming conventions: MEMORY_JOURNAL_MCP_TOOL_FILTER (env var), "toolFilter" (memory-journal.config.yaml — supports .yaml/.yml/.json), --tool-filter (CLI flag), tool_filter (update_configuration MCP tool). Note: TOOL_FILTER is not read.
       - MEMORY_JOURNAL_MCP_TOOL_FILTER=
       - CODE_MODE_MAX_RESULT_SIZE=
       - CODEMODE_INTERNAL_FULL_ACCESS=
@@ -144,12 +143,14 @@ services:
       - PORT=3000
       - TRANSPORT=http
       - STATELESS=
-      - MCP_AUTH_TOKEN=${MCP_AUTH_TOKEN:?MCP_AUTH_TOKEN is required for HTTP transport in production}
+      - MCP_AUTH_TOKEN=${MCP_AUTH_TOKEN:-}
       - MCP_AUTH_SCOPES=
       - CORS_ORIGIN=
       - MCP_RATE_LIMIT_MAX=
       - MCP_ENABLE_HSTS=
       - LOG_LEVEL=
+      # Server instruction verbosity: essential, detailed (default), or full
+      - INSTRUCTION_LEVEL=
       - TRUST_PROXY=
       - PUBLIC_ORIGIN=
       - DEFAULT_WORKSPACE_ID=default
@@ -171,6 +172,9 @@ services:
       - BRIEFING_WORKFLOW_COUNT=
       - BRIEFING_WORKFLOW_STATUS=
       - BRIEFING_COPILOT_REVIEWS=
+      # Briefing relationship graph pivots (default: true) and Insights row (default: true)
+      - BRIEFING_GRAPH=
+      - BRIEFING_INSIGHTS=
       - STALENESS_ACTIVE_HOURS=24
       - STALENESS_RECENT_DAYS=7
       - STALENESS_STALE_DAYS=30
@@ -186,19 +190,10 @@ services:
       - METRICS_EXPORT=
       - MJ_METRICS_PORT=
       - MJ_METRICS_HOST=127.0.0.1
-      - BACKUP_INTERVAL=
-      - KEEP_BACKUPS=
-      - VACUUM_INTERVAL=
-      - REBUILD_INDEX_INTERVAL=
-      - DIGEST_INTERVAL=
-      - REPORT_INTERVAL=
-      - REPORT_WEBHOOK_URL=
-      - REPORT_WEBHOOK_AUTH=
-      - REPORT_CONTENT_TYPE=
-      - ALLOW_INSECURE_WEBHOOK_HTTP=
       - EMBEDDING_MODEL=
+      # Default: <dirname(DB_PATH)>/.cache/huggingface (writes onto /app/data volume when read_only: true)
+      - EMBEDDING_CACHE_DIR=
       - AUTO_REBUILD_INDEX=
-      - AUTO_PRUNE_INTERVAL_MINUTES=
       - ARCHIVE_OLDER_THAN_DAYS=
       - PRUNE_OLDER_THAN_DAYS=
       - HARD_DELETE_OLDER_THAN_DAYS=
@@ -216,8 +211,7 @@ services:
       - mcp-net
     ports:
       - '3000:3000'
-    command:
-      ['node', 'dist/cli.js', '--transport', 'http', '--port', '3000', '--server-host', '0.0.0.0']
+    command: ['--transport', 'http', '--port', '3000', '--server-host', '0.0.0.0']
     healthcheck:
       test: ['CMD', 'curl', '-f', 'http://localhost:3000/health']
       interval: 30s

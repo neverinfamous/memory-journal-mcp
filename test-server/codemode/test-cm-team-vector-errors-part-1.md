@@ -1,8 +1,8 @@
 # Re-Test memory-journal-mcp — Code Mode: Team Vector, Insights & Cross-Tool Errors
 
-Test team vector search, cross-project insights, and comprehensive cross-tool error path verification through Code Mode.
+Test team vector search and cross-project insights through Code Mode.
 
-**Scope:** 1 tool (`mj_execute_code`), Phase 28.10–28.11 — ~10 test cases covering team vector operations, insights, and cross-tool structured error verification via Code Mode.
+**Scope:** 1 tool (`mj_execute_code`), Phase 28.9 (Part 1 of 2) — team vector operations and cross-project insights via Code Mode (see `test-cm-team-vector-errors-part-2.md` for Phases 28.10–28.11 cross-tool structured error verification).
 
 **Prerequisites:**
 
@@ -15,13 +15,12 @@ Test team vector search, cross-project insights, and comprehensive cross-tool er
 
 **Workflow after testing:**
 
-1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/server-instructions.ts`. **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
-3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `npx tsc --noEmit`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
+3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
-4. **Commit**: Immediately commit passing changes using the `bun ./.agents/scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --add <path>` utility. Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `npx tsc --noEmit` yourself, you are autonomous.
+4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary.
-   - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
 ## Phase 28 (continued): Team Vector, Insights & Cross-Tool Errors
@@ -29,7 +28,7 @@ Test team vector search, cross-project insights, and comprehensive cross-tool er
 ### 28.9 Team Vector & Cross-Project Insights
 
 ```javascript
-// Test code:
+// Test code (execute with mj_execute_code use_test_db: true, workspace_id: "test-ws", project_number: 999):
 const rebuild = await mj.team.teamRebuildVectorIndex({})
 const stats = await mj.team.teamGetVectorIndexStats({})
 
@@ -38,13 +37,13 @@ let addResult = { success: false }
 if (recent.success && recent.entries && recent.entries.length > 0) {
   addResult = await mj.team.teamAddToVectorIndex({
     workspace_id: "test-ws",
-    id: recent.entries[0].id,
+    entry_id: recent.entries[0].id,
   })
 }
 
 const addBad = await mj.team.teamAddToVectorIndex({
   workspace_id: "test-ws",
-  id: 999999,
+  entry_id: 999999,
 })
 
 const search = await mj.team.teamSemanticSearch({
@@ -55,19 +54,19 @@ let relatedById = { entries: [] }
 if (recent.success && recent.entries && recent.entries.length > 0) {
   relatedById = await mj.team.teamSemanticSearch({
     workspace_id: "test-ws",
-    id: recent.entries[0].id,
+    entry_id: recent.entries[0].id,
   })
 }
 const strict = await mj.team.teamSemanticSearch({
   workspace_id: "test-ws",
   query: 'standup',
-  similarityThreshold: 0.5,
+  similarity_threshold: 0.5,
 })
 
 const insights = await mj.team.teamGetCrossProjectInsights({})
 const insightsFiltered = await mj.team.teamGetCrossProjectInsights({
-  fromDate: '2026-01-01',
-  toDate: '2026-03-01',
+  start_date: '2026-01-01',
+  end_date: '2026-03-01',
   min_entries: 1,
 })
 
@@ -87,19 +86,20 @@ return {
 }
 ```
 
-| Check                  | Expected                                                                  |
-| ---------------------- | ------------------------------------------------------------------------- |
-| `rebuildSuccess`       | `true`                                                                    |
-| `entriesIndexed`       | Number > 0                                                                |
-| `vectorAvailable`      | `true`                                                                    |
-| `searchCount`          | ≥ 1                                                                       |
-| `relatedCount`         | ≥ 1                                                                       |
-| `strictFewer`          | `true`                                                                    |
-| `addSuccess`           | `true`                                                                    |
-| `addBadError`          | `true`                                                                    |
-| `insightsHasProjects`  | `true`                                                                    |
-| `insightsProjectCount` | ≥ 1 (project 5 visible with seed entries S15–S17; 0 if team seed missing) |
-| `filteredInsights`     | `project_count ≥ 0` (≥ 1 if S15–S17 fall within date range)               |
+| Check                  | Expected                                                                               |
+| ---------------------- | -------------------------------------------------------------------------------------- |
+| `rebuildSuccess`       | `true`                                                                                 |
+| `entriesIndexed`       | `Number ≥ 0` (`0` if all entries are already auto-indexed; `> 0` if unindexed entries exist) |
+| `vectorAvailable`      | `true`                                                                                 |
+| `vectorItemCount`      | `≥ 1` (when team seed entries are indexed)                                             |
+| `searchCount`          | ≥ 1                                                                                    |
+| `relatedCount`         | ≥ 1                                                                                    |
+| `strictFewer`          | `true`                                                                                 |
+| `addSuccess`           | `true`                                                                                 |
+| `addBadError`          | `true`                                                                                 |
+| `insightsHasProjects`  | `true`                                                                                 |
+| `insightsProjectCount` | ≥ 1 (project `999` visible with `test-ws` team seed entries; `0` if team seed missing) |
+| `filteredInsights`     | `true` (`project_count ≥ 0`; ≥ 1 if team seed entries fall within date range)          |
 
 
 

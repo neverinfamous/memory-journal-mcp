@@ -2,9 +2,9 @@
 
 Complete reference of all tools organized by logical tool groups. Each group automatically includes Code Mode (`mj_execute_code`) for token-efficient operations.
 
-> **Tool shortcuts** (`starter`, `essential`, `readonly`) provide curated subsets for common use cases.
+> **Tool shortcuts** (`starter`, `essential`, `readonly`, `full`, `codemode`) provide curated subsets for common use cases.
 >
-> Use [Tool Filtering](#️-tool-filtering) to select the groups you need. See [Code Mode](#-recommended-code-mode-maximum-token-savings) for the `mj.*` API that exposes every tool below through sandboxed JavaScript.
+> Use [Tool Filtering](#-tool-filtering) to select the groups you need. See [Code Mode](#-recommended-code-mode-maximum-token-savings) for the `mj.*` API that exposes every tool below through sandboxed JavaScript.
 
 > **Note**: When updating schemas or validation logic, please refer to the `/zod` skill for best practices on Standard Schema and Safe Parsing.
 
@@ -14,14 +14,14 @@ Complete reference of all tools organized by logical tool groups. Each group aut
 
 Code Mode (`mj_execute_code`) dramatically reduces token usage (70–90%) and is included by default in all presets.
 
-Code executes in a **sandboxed VM context** with:
+Code executes in a **hardened `worker_threads` + `vm.createContext` V8 isolate pool** with:
 
 - **Static code validation** — blocked patterns include `require()`, `process`, `eval()`, and filesystem access
 - **Rate limiting** — 60 executions per minute per client
 - **Hard timeouts** — configurable execution limit (default 30s)
 - **Full API access** — all tool groups available via `mj.*`
 
-**API Groups:** `mj.core.*` (also aliased as `journal.*`), `mj.search.*`, `mj.analytics.*`, `mj.relationships.*`, `mj.io.*`, `mj.admin.*`, `mj.github.*`, `mj.backup.*`, `mj.team.*`
+**API Groups:** `mj.core.*` (also aliased as `journal.*`), `mj.search.*`, `mj.analytics.*`, `mj.relationships.*`, `mj.io.*`, `mj.admin.*`, `mj.github.*`, `mj.git.*`, `mj.backup.*`, `mj.team.*`
 
 ---
 
@@ -31,7 +31,7 @@ Sandboxed JavaScript execution that exposes all tool groups through the `mj.*` A
 
 | Tool              | Description                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mj_execute_code` | Execute JavaScript in a sandboxed environment with access to all journal tools via the `mj.*` API. Enables multi-step workflows in a single call, reducing token usage by 70-90%. API groups: `mj.core.*` (or `journal.*`), `mj.search.*`, `mj.analytics.*`, `mj.relationships.*`, `mj.io.*`, `mj.admin.*`, `mj.github.*`, `mj.git.*`, `mj.backup.*`, `mj.team.*`. Use `mj.help()` for method listing. Aliases: `query` (search, q), `output_dir` (path, filepath), `keep_count` (keep), `target_user` (user, assignee), `flag_type` (severity), `workspace_id` (team, project). Returns the last expression value. |
+| `mj_execute_code` | Execute JavaScript in a sandboxed environment with access to all journal tools via the `mj.*` API. Enables multi-step workflows in a single call, reducing token usage by 70-90%. API groups: `mj.core.*` (or `journal.*`), `mj.search.*`, `mj.analytics.*`, `mj.relationships.*`, `mj.io.*`, `mj.admin.*`, `mj.github.*`, `mj.git.*`, `mj.backup.*`, `mj.team.*`. Use `mj.help()` for method listing. Aliases: `query` (search, q), `output_dir` (path, filepath), `keep_count` (keep), `target_user` (user, assignee), `flag_type` (severity), `workspace_id` (`workspace`, `repo`; numeric `project` maps to `project_number`, and registered project-name strings resolve both `project_number` and `workspace_id`). Returns the last expression value. |
 
 ---
 
@@ -41,15 +41,15 @@ Entry lifecycle — create, retrieve, tags, and test.
 
 | Tool                   | Description                                                                        |
 | ---------------------- | ---------------------------------------------------------------------------------- |
-| `create_entry`         | Create a new journal entry with context and tags. Supports `workspace_id` for multi-tenancy. |
-| `get_entry_by_id`      | Get a specific journal entry by ID with full details.                              |
+| `create_entry`         | Create a new journal entry with context and tags. Supports `workspace_id` for multi-tenancy, `auto_link: true` for deterministic same-session/shared-anchor linking, and returns `suggested_links` when `relationships` is omitted. |
+| `get_entry_by_id`      | Get a specific journal entry by ID with full details (`source: "team"` queries Team DB). |
 | `get_recent_entries`   | Get recent journal entries. Supports `sort_by` (timestamp or importance), cursor pagination, and `workspace_id`.          |
 | `get_entry_history`    | Get the revision history of a specific journal entry (capped at 10 revisions).     |
 | `test_simple`          | Simple test tool that just returns a message.                                      |
 | `test_error_handling`  | Test tool for validating error handler responses.                                  |
 | `trigger_progress`     | Test tool to trigger an MCP progress notification sequence.                        |
 | `list_tags`            | List all available tags.                                                           |
-| `mark_anchors_stale`   | Mark explicit relationships between entries as stale or out-of-date.               |
+| `mark_anchors_stale`   | Update anchor staleness status on entry file/symbol anchors.                       |
 
 ---
 
@@ -86,7 +86,7 @@ Link entries and visualize knowledge graphs.
 | Tool                      | Description                                                      |
 | ------------------------- | ---------------------------------------------------------------- |
 | `link_entries`            | Create a relationship between two journal entries.               |
-| `visualize_relationships` | Generate a Mermaid diagram visualization of entry relationships. |
+| `visualize_relationships` | Generate a Mermaid/edges visualization of entry relationships (`include_content: false` default, `format`, `source: "team"`). |
 
 ---
 
@@ -109,13 +109,13 @@ Entry mutations, vector index management, tag maintenance, and audit log search.
 
 | Tool                   | Description                                                                                                                                                            |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `update_configuration` | Dynamically update the running server configuration (e.g., briefing depth, token limits) without restarting.                                                           |
+| `update_configuration` | Dynamically update the running server configuration (`tool_filter`, briefing depth/toggles, and default workspace/project) without restarting. |
 | `register_project`     | Register a new project in the global registry. This is required before the agent can switch context to this repository.                                                |
 | `update_project`       | Update the details (path, number, or name) of an existing project in the registry.                                                                                     |
 | `delete_project`       | Remove a project from the global registry.                                                                                                                             |
 | `get_project`          | Get details of a specific registered project.                                                                                                                          |
 | `list_projects`        | List all registered projects.                                                                                                                                          |
-| `update_entry`         | Update an existing journal entry (content, type, tags, and 14 metadata fields including trustScore, impactScore, significance, workspace_id, issueNumber, prNumber, and workflow). Pass `expectedVersion` for optimistic locking. Pass `null` to clear a field. |
+| `update_entry`         | Update an existing journal entry (content, type, tags, and metadata fields including `trust_score`, `impact_score`, `significance_type`, `issue_number`, `pr_number`, and `workflow_run_id`; `workspace_id` scopes lookup while `target_workspace_id` with `workspace_id: '*'` migrates workspace). Pass `expected_version` for optimistic locking. Pass `null` to clear a field. |
 | `delete_entry`         | Delete a journal entry (soft delete with timestamp).                                                                                                                   |
 | `restore_entry`        | Restore a soft-deleted journal entry.                                                                                                                                  |
 | `merge_tags`           | Merge one tag into another to consolidate similar tags (e.g., merge "phase-2" into "phase2"). The source tag is deleted after merge.                                   |
@@ -124,7 +124,8 @@ Entry mutations, vector index management, tag maintenance, and audit log search.
 | `batch_create_entries` | Create multiple journal entries at once (Max 50 per batch). Ideal for data imports or bulk processing.                                                                  |
 | `batch_update_entries` | Update multiple existing journal entries in a single transaction (Max 50 per batch). Pass `expected_version` per entry for optimistic locking.                                                                                    |
 | `batch_delete_entries` | Delete multiple existing journal entries in a single transaction (Max 50 per batch).                                                                                    |
-| `run_auto_prune`       | Manually trigger the auto-prune background job to soft-delete or hard-delete stale entries based on importance thresholds and configured intervals.                    |
+| `run_auto_prune`       | Manually trigger the auto-prune background job to soft-delete or hard-delete stale entries based on importance thresholds and configured intervals (`target`: `'personal'` \| `'team'` \| `'both'`). |
+| `optimize_database`    | Run physical SQLite integrity/foreign-key checks, prune dead zero-usage tags, clean stale vectors, compact FTS5 indexes, refresh query planner stats, checkpoint WAL, and conditionally `VACUUM`. |
 | `search_audit_log`     | Search operational telemetry audit logs by tool name, user, date range, status, or category. Returns the most recent matches up to the limit.                          |
 
 ---
@@ -158,16 +159,16 @@ GitHub integration — Issues, PRs, context, Kanban boards, Milestones, Insights
 
 ## git
 
-Commit history mining, release tracking, and commit analytics using `simple-git`.
+Commit history mining, release tracking, and commit analytics using vendored `lib-git-history`.
 
 | Tool                      | Description                                                                                                                               |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_commit_history`      | Fetch the commit history of the repository (with optional range or limit).                                                                 |
-| `search_commits`          | Search commit messages or authors within the repository.                                                                                  |
-| `get_release_info`        | Retrieve information about a specific release tag, including commit count and timestamp.                                                   |
-| `get_unreleased_commits`  | Track commits that have been merged since the last release tag.                                                                            |
-| `analyze_commit_patterns` | Analyze commit history to identify frequent contributors and frequently modified files.                                                    |
-| `check_entry_staleness`   | Evaluate journal entry staleness by cross-referencing with recent git commits or branch activity.                                          |
+| `get_commit_history`      | Fetch repository commit history (or pass `uncommitted: true` for working-tree status/diffstat).                                            |
+| `search_commits`          | Search commit messages within the repository (`git log --grep`).                                                                          |
+| `get_release_info`        | Get the latest 10 commits at a git reference (branch, tag, or commit; defaults to HEAD).                                                   |
+| `get_unreleased_commits`  | Track commits since the latest reachable SemVer tag (default 100, max 5000; falls back to recent commits when untagged).                  |
+| `analyze_commit_patterns` | Analyze commit history for type, author, breaking-change, line-delta, impact, and category breakdowns (default `maxCount`: 50, max 10000). |
+| `check_entry_staleness`   | Evaluate journal entry anchor staleness against git history (requires a registered `projectRegistry` path for the target workspace).       |
 
 ---
 
@@ -194,22 +195,22 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 | ---------------------- | ----------------------------------------------------------------------------------------------- |
 | `team_create_entry`    | Create an entry in the team database for sharing with collaborators.                            |
 | `team_get_entry_by_id` | Get a specific team entry by ID with full details including relationships and importance score. |
-| `team_get_recent`      | Get recent entries from the team database. Supports `sort_by` (timestamp or importance) and cursor pagination.        |
+| `team_get_recent`      | Get recent entries from the team database. Supports `sort_by` (`timestamp`, `importance`, or `blended`) and cursor pagination.        |
 | `team_list_tags`       | List all tags used in the team database with usage counts.                                      |
 
 ### Search
 
 | Tool                        | Description                                                                                            |
 | --------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `team_search`               | Search team entries. Use `mode` (`auto`, `fts`, `semantic`, `hybrid`) to control strategy. Supports `sort_by` (timestamp or importance), cursor pagination, `include_facets`, `include_highlights`, hybrid search weights, `fuzzy_match` (typo tolerance), and `auto_correct`. |
-| `team_search_by_date_range` | Search team entries within a date range with optional filters, `sort_by` (timestamp or importance), and cursor pagination. |
+| `team_search`               | Search team entries using FTS5 full-text search or tag filtering (semantic search uses `team_semantic_search`). Supports `sort_by` (`timestamp`, `importance`, or `blended`), cursor pagination, `include_archived`, `fuzzy_match` (typo tolerance), and `auto_correct`. |
+| `team_search_by_date_range` | Search team entries within a date range with optional filters, `sort_by` (`timestamp`, `importance`, or `blended`), and cursor pagination. |
 | `team_list_deleted_entries` | List recently soft-deleted team entries that can be restored. Requires TEAM_DB_PATH. |
 
 ### Admin
 
 | Tool                | Description                                                                                                                                               |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `team_update_entry` | Update a team entry (content, type, tags, and 14 metadata fields including trustScore, impactScore, significance, workspace_id, issueNumber, prNumber, and workflow). Pass `expectedVersion` for optimistic locking. Pass `null` to clear a field. |
+| `team_update_entry` | Update a team entry (content, type, tags, and metadata fields including `trust_score`, `impact_score`, `significance_type`, `issue_number`, `pr_number`, and `workflow_run_id`; `workspace_id` scopes lookup and is immutable). Pass `expected_version` for optimistic locking. Pass `null` to clear a field. |
 | `team_delete_entry` | Soft-delete a team entry (marks as deleted, preservable).                                                                                                 |
 | `team_restore_entry`| Restore a soft-deleted team entry. Requires TEAM_DB_PATH.                                                                                                 |
 | `team_merge_tags`   | Merge a source tag into a target tag in the team database.                                                                                                |
@@ -221,7 +222,7 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 
 | Tool                              | Description                                                                                                 |
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `team_get_statistics`             | Get statistics for the team database including entry counts, types, top tags, and contributor breakdown.    |
+| `team_get_statistics`             | Get statistics for the team database including entry counts, types, period/activity breakdowns, and contributor breakdown.    |
 | `team_get_cross_project_insights` | Analyze patterns across all GitHub Projects tracked in team entries. Requires TEAM_DB_PATH.                 |
 | `team_get_collaboration_matrix`   | Generate a structural matrix mapping author activity and cross-collaboration impact. Requires TEAM_DB_PATH. |
 
@@ -274,9 +275,9 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `team_add_author_alias`    | Map an alternate author name (alias) to a canonical author identity in the team database. Admins only.                                                    |
 | `team_remove_author_alias` | Remove an existing author alias mapping. Admins only.                                                                                                     |
-| `team_list_author_aliases` | List all author aliases and their canonical mappings.                                                                                                     |
-| `team_resolve_author`      | Resolve a given author name to its canonical identity based on existing aliases. Returns the original name if no alias exists.                            |
-| `team_consolidate_authors` | Retroactively update existing team entries and relationships to use the canonical author name for a given alias or canonical target. Admins only.         |
+| `team_list_author_aliases` | List all author aliases and their canonical mappings. Admins only.                                                                                    |
+| `team_resolve_author`      | Resolve a given author name to its canonical identity based on existing aliases. Returns the original name if no alias exists. Admins only.               |
+| `team_consolidate_authors` | Retroactively rewrite existing team entries matching an author's aliases to the canonical author name. Admins only.         |
 
 ---
 
@@ -284,14 +285,15 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 
 Control which tools are exposed via `MEMORY_JOURNAL_MCP_TOOL_FILTER` (or CLI: `--tool-filter`). At runtime, agents can use the `update_configuration` tool to switch tools on-the-fly.
 
-| Filter               | Use Case                 |
-| -------------------- | ------------------------ |
-| `full`               | All tools (default)      |
-| `starter`            | Core + search + codemode |
-| `essential`          | Minimal footprint        |
-| `readonly`           | Disable all mutations    |
-| `-github`            | Exclude a group          |
-| `-github,-analytics` | Exclude multiple groups  |
+| Filter               | Use Case                         |
+| -------------------- | -------------------------------- |
+| `full`               | All tools (default)              |
+| `codemode`           | `mj_execute_code` + `update_configuration` |
+| `starter`            | Core + search + codemode         |
+| `essential`          | Minimal footprint                |
+| `readonly`           | `core`, `search`, `analytics`, `relationships`, `io`, `git`, `codemode` filtered to `readOnlyHint: true` (plus `update_configuration` & `mj_execute_code`) |
+| `-github`            | Exclude a group                  |
+| `-github,-analytics` | Exclude multiple groups          |
 
 **Filter Syntax:** `shortcut` or `group` or `tool_name` (whitelist mode) · `-group` (disable group) · `-tool` (disable tool) · `+tool` (re-enable after group disable)
 

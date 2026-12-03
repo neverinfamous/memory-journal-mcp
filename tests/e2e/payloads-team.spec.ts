@@ -24,15 +24,18 @@ test.describe('Payload Contracts: Team Tools (no TEAM_DB_PATH)', () => {
             env: {
                 TEAM_DB_PATH: undefined,
                 TEAM_AUTHOR: 'Alice',
-                MCP_AUTH_SCOPES: 'read,write,team',
+                MCP_AUTH_SCOPES: 'read,write,team,admin',
             },
         })
         client = await createClient(NO_TEAM_PORT, 'test-token')
     })
 
     test.afterAll(async () => {
-        await client.close()
-        await stopServer(NO_TEAM_PORT)
+        try {
+            if (client) await client.close()
+        } finally {
+            await stopServer(NO_TEAM_PORT)
+        }
     })
 
     function expectConfigError(payload: Record<string, unknown>): void {
@@ -189,6 +192,83 @@ test.describe('Payload Contracts: Team Tools (no TEAM_DB_PATH)', () => {
         expectConfigError(payload)
     })
 
+    test('team_batch_update_entries → CONFIGURATION_ERROR', async () => {
+        const payload = await callToolAndParse(client, 'team_batch_update_entries', {
+            workspace_id: 'test-ws',
+            project_number: 999,
+            updates: [{ entry_id: 1, content: 'updated' }],
+        })
+        expectConfigError(payload)
+    })
+
+    test('team_list_author_aliases → CONFIGURATION_ERROR', async () => {
+        const payload = await callToolAndParse(client, 'team_list_author_aliases', {
+            workspace_id: 'test-ws',
+            project_number: 999,
+        })
+        expectConfigError(payload)
+    })
+
+    test('team_remove_member → CONFIGURATION_ERROR', async () => {
+        const payload = await callToolAndParse(client, 'team_remove_member', {
+            author: 'tmp_member',
+        })
+        expectConfigError(payload)
+    })
+
+    test('team_consolidate_authors → CONFIGURATION_ERROR', async () => {
+        const payload = await callToolAndParse(client, 'team_consolidate_authors', {
+            canonical_author: 'chris',
+            workspace_id: 'test-ws',
+            project_number: 999,
+        })
+        expectConfigError(payload)
+    })
+
+    test('team_resolve_author → CONFIGURATION_ERROR', async () => {
+        const payload = await callToolAndParse(client, 'team_resolve_author', {
+            author: 'chris',
+            workspace_id: 'test-ws',
+            project_number: 999,
+        })
+        expectConfigError(payload)
+    })
+
+    test('team_get_member → CONFIGURATION_ERROR', async () => {
+        const payload = await callToolAndParse(client, 'team_get_member', {
+            author: 'chris',
+        })
+        expectConfigError(payload)
+    })
+
+    test('team_export_markdown → CONFIGURATION_ERROR', async () => {
+        const payload = await callToolAndParse(client, 'team_export_markdown', {
+            output_dir: 'tmp_out',
+            workspace_id: 'test-ws',
+            project_number: 999,
+        })
+        expectConfigError(payload)
+    })
+
+    test('team_import_markdown → CONFIGURATION_ERROR', async () => {
+        const payload = await callToolAndParse(client, 'team_import_markdown', {
+            source_dir: 'tmp_in',
+            workspace_id: 'test-ws',
+            project_number: 999,
+        })
+        expectConfigError(payload)
+    })
+
+    test('team_import_external → CONFIGURATION_ERROR', async () => {
+        const payload = await callToolAndParse(client, 'team_import_external', {
+            source_dir: 'tmp_in',
+            source_format: 'obsidian',
+            workspace_id: 'test-ws',
+            project_number: 999,
+        })
+        expectConfigError(payload)
+    })
+
     // --- Vector ---
     test('team_semantic_search → CONFIGURATION_ERROR', async () => {
         const payload = await callToolAndParse(client, 'team_semantic_search', {
@@ -198,12 +278,10 @@ test.describe('Payload Contracts: Team Tools (no TEAM_DB_PATH)', () => {
         expectConfigError(payload)
     })
 
-    test('team_get_vector_index_stats → { available: false } when unconfigured', async () => {
-        // This tool uses a different response shape when teamDb is null:
-        // { available: false, error: string } instead of TEAM_DB_ERROR_RESPONSE
+    test('team_get_vector_index_stats → { available: false, code: CONFIGURATION_ERROR } when unconfigured', async () => {
         const payload = await callToolAndParse(client, 'team_get_vector_index_stats', {})
         expect(payload.available).toBe(false)
-        expect(typeof payload.error).toBe('string')
+        expectConfigError(payload)
     })
 
     test('team_rebuild_vector_index → CONFIGURATION_ERROR', async () => {
@@ -222,27 +300,15 @@ test.describe('Payload Contracts: Team Tools (no TEAM_DB_PATH)', () => {
     })
 
     // --- Team resources (no TEAM_DB_PATH in test env) ---
-    test('should read memory://team/recent', async () => {
-        const response = await client.readResource({ uri: 'memory://team/recent' })
-
-        expect(response.contents).toBeDefined()
-        expect(response.contents.length).toBeGreaterThan(0)
-
-        const text = (response.contents[0] as { text: string }).text
-        const parsed = JSON.parse(text)
-        // Without team DB, should return a not-configured indicator
-        expect(typeof parsed).toBe('object')
+    test('should reject memory://team/recent with resource-not-found error when TEAM_DB_PATH is not configured', async () => {
+        await expect(client.readResource({ uri: 'memory://team/recent' })).rejects.toThrow(
+            /Team database not configured/
+        )
     })
 
-    test('should read memory://team/statistics', async () => {
-        const response = await client.readResource({ uri: 'memory://team/statistics' })
-
-        expect(response.contents).toBeDefined()
-        expect(response.contents.length).toBeGreaterThan(0)
-
-        const text = (response.contents[0] as { text: string }).text
-        const parsed = JSON.parse(text)
-        // Without team DB, should return a not-configured indicator
-        expect(typeof parsed).toBe('object')
+    test('should reject memory://team/statistics with resource-not-found error when TEAM_DB_PATH is not configured', async () => {
+        await expect(client.readResource({ uri: 'memory://team/statistics' })).rejects.toThrow(
+            /Team database not configured/
+        )
     })
 })

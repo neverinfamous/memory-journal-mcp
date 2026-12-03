@@ -11,6 +11,7 @@
 The Memory Journal MCP is a multi-tenant SQLite-backed MCP server. It provides tools for journal management, GitHub integration, analytics, vector search, and team collaboration.
 
 **Critical Reference Files:**
+
 - **Code Map**: `test-server/code-map.md` - Start here for any architectural questions. It documents the directory tree, handler-to-tool mappings, error hierarchy, and key constants.
 - **Tool Reference**: `test-server/tool-reference.md` - Complete reference of all tools organized into logical tool groups.
 - **Security Policy**: `SECURITY.md` - Defines strict security and validation boundaries.
@@ -24,7 +25,8 @@ When orchestrating workflows or performing multi-step operations on behalf of a 
 - **Token Optimization**: Enables multi-step logic composition across all tool groups within a single sandboxed execution.
 - **Sandbox Security**: Executes in a pre-warmed `node:worker_threads` V8 isolate pool + secondary `vm.createContext` boundary with V8 `codeGeneration: { strings: false, wasm: false }`, frozen prototypes and `mj.*` API surfaces, `Proxy: undefined`, host-side RPC allowlist, static validation rules (50KB code cap), 30s timeout, and 100KB result egress cap with auto-compaction.
 - **API Surface**: Exposed via the `mj.*` API (e.g., `mj.core.createEntry()`, `mj.search.searchEntries()`, `mj.github.getGithubIssues()`).
-- **Readonly Contract**: Mutations are safely blocked if the server is running with `--tool-filter readonly` (env: `MEMORY_JOURNAL_MCP_TOOL_FILTER=readonly`, `memory-journal.config.json` key: `"toolFilter": "readonly"`).
+- **Proxy & Alias Invariants**: Array result proxies keep `sort`/`reverse` non-mutating and unwrap proxy elements in `indexOf`/`includes`/`lastIndexOf`; alias normalizers delete promoted alias keys only when canonical keys are absent (never inflating empty required strings), and `createGroupApi` catches preserve structured `formatHandlerError` fields.
+- **Readonly Contract**: `--tool-filter readonly` (env: `MEMORY_JOURNAL_MCP_TOOL_FILTER=readonly`, config key `toolFilter`) keeps the `core`, `search`, `analytics`, `relationships`, `io`, `git`, and `codemode` groups, then drops tools whose `readOnlyHint` is not `true` from registration, `tools/list`, and `tools/call`. `update_configuration` and `mj_execute_code` stay registered. Code Mode also limits `mj.*` dispatch to `readOnlyHint: true`.
 
 ---
 
@@ -37,7 +39,8 @@ When modifying the codebase, you must adhere strictly to these architectural pat
 The MCP SDK has a known limitation: it validates inputs against our schemas *before* our handler code runs. If an SDK validation fails, it throws an opaque `-32602 InvalidParams` error that completely bypasses our internal, user-friendly error formatting.
 
 To solve this, we use the **Dual-Schema Pattern**. Every tool must define two Zod schemas:
-- **SDK-Facing (`inputSchema`)**: Extremely relaxed. `register-tools.ts` applies `.partial().passthrough()` to `inputSchema` (and `.passthrough()` to `outputSchema`) at SDK registration time while `list-interceptor.ts` filters `tools/list` against the active tool filter, allowing `{}` or missing fields to pass through the SDK boundary. Any SDK-level `-32602` validation errors on preprocessed/piped schemas are intercepted by `call-interceptor.ts` and converted into structured `{ success: false, code: "VALIDATION_ERROR" }` responses.
+
+- **SDK-Facing (`inputSchema`)**: Extremely relaxed. `register-tools.ts` applies `.partial().loose()` to `inputSchema` (and `.loose()` to `outputSchema`) at SDK registration time while `list-interceptor.ts` filters `tools/list` against the active tool filter, allowing `{}` or missing fields to pass through the SDK boundary. Any SDK-level `-32602` validation errors on preprocessed/piped schemas are intercepted by `call-interceptor.ts` and converted into structured `{ success: false, code: "VALIDATION_ERROR" }` responses.
 - **Handler-Internal**: Extremely strict. Inside the tool handler, the `try/catch` block uses a rigid schema with exact requirements.
 
 If internal validation fails (either via `strictSchema.parse(params)` throwing a `ZodError` or by explicitly throwing a `ValidationError`), `formatHandlerError(error)` catches it and returns a structured `{ success: false, error: "...", code: "VALIDATION_ERROR", category: "validation", recoverable: false }` response.
@@ -63,15 +66,22 @@ export const handler = async (params: unknown) => {
 }
 ```
 
-All errors must extend `MemoryJournalMcpError` (`ValidationError`, `ResourceNotFoundError`, `QueryError`, `ConnectionError`, `ConfigurationError`, `PermissionError` re-exported from `src/types/index.js`; `AuthorizationError`, `ConflictError`, `AggregateMcpError` exported directly from `src/types/errors.js`; `SecurityError`, `InvalidDateFormatError`, `PathTraversalError` in `src/utils/security-utils.js`; and `OAuthError` (plus concrete `OAuthError` subclasses in `src/auth/errors.js`)).
+All errors must extend `MemoryJournalMcpError` (`ValidationError`, `ResourceNotFoundError`, `QueryError`, `ConnectionError`, `ConfigurationError`, `PermissionError` re-exported from `src/types/index.ts`; `AuthorizationError`, `ConflictError`, `AggregateMcpError` exported directly from `src/types/errors.ts`; `SecurityError`, `InvalidDateFormatError`, `PathTraversalError` in `src/utils/security-utils.ts`; and `OAuthError` (plus concrete `OAuthError` subclasses in `src/auth/errors.ts`)).
 
 ### 3. Multi-Tenancy & `workspace_id`
 
 The server supports strict data isolation using `workspace_id`.
+
 - All CRUD, Search, and Analytics tools accept a `workspace_id`. 
-- If omitted, the server auto-resolves `workspace_id` from `project_number` (via `PROJECT_REGISTRY`), content/tag keyword aliases, or `process.cwd()` before falling back to `DEFAULT_WORKSPACE_ID` (default: `default`).
-- The `workspace_id` is assigned upon creation and cannot be overwritten directly on standard updates; cross-workspace entry migration uses `update_entry` with `workspace_id: '*'` and `target_workspace_id`.
-- Read, search, and relationship tools accept `workspace_id: "*"` to query across all workspaces (`resolveWorkspaceId('*')` preserves wildcard sentinel `'*'`); external write/mutation paths reject wildcard overrides.
+- If omitted, the server auto-resolves `workspace_id` from `project_number` (via `PROJECT_REGISTRY`) or `process.cwd()` before falling back to `DEFAULT_WORKSPACE_ID` (default: `default`).
+- The `workspace_id` is assigned upon creation and cannot be overwritten directly on standard updates; cross-workspace entry migration uses `update_entry` with `workspace_id: '*'` and `target_workspace_id` (omitting `project_number` when `target_workspace_id` is registered so destination `project_number` resolves automatically without triggering source-project ownership rejection).
+- Read, search, and visualization tools accept `workspace_id: "*"` to query across all workspaces (`resolveWorkspaceId('*')` preserves wildcard sentinel `'*'`); `create_entry` rejects `workspace_id: '*'` with `VALIDATION_ERROR` and scopes creation-time `relationships` to the created entry's `workspace_id` and `project_number`. `update_entry`, `delete_entry`, `restore_entry`, `batch_update_entries`, and `batch_delete_entries` keep `'*'` as a cross-workspace caller scope, whereas `link_entries` (concrete `workspace_id` or `project_number`) and `team_link_entries` (concrete `workspace_id`) reject `'*'` and link entries within a single workspace. A stored workspace changes only when `target_workspace_id` is set and is not `'*'`.
+
+### 4. Knowledge Graph Relationships & Parameter Healing
+
+- Tools creating entries (`create_entry`, `team_create_entry`, `batch_create_entries`, and `team_batch_create_entries`) accept a canonical `relationships: [{ targetId, relationType, description? }]` array (and `create_entry` supports `auto_link: true` to auto-link up to 2 high-confidence `same-session`/`shared-anchor` entries when `relationships` is omitted).
+- Autonomous agents frequently supply top-level relationship fields (`evolves_from`, `builds_on`, `references`, `implements`, `related_to`, `clarifies`, `response_to`, `blocked_by`, `resolved`, `resolves`, `caused`, `depends_on`, or their camelCase equivalents).
+- `healAgentHallucinations` autonomously intercepts and translates top-level relationship parameters into the canonical `relationships` structure and purges the top-level keys before strict Zod validation, ensuring zero friction across single and batch creation flows.
 
 ---
 
@@ -79,9 +89,12 @@ The server supports strict data isolation using `workspace_id`.
 
 Read the workspace briefing via `memory://briefing/{+repo}` (or use the `load-briefing` prompt / fallback `memory://briefing`) at session start, and must NOT autonomously execute tasks listed in the briefing.
 When provided, the briefing contains:
+
 - `memory://briefing` (or `memory://briefing/{+repo}` for multi-repo environments)
-- This provides ~350 tokens of high-value ambient context: server health, GitHub CI status, active milestones, and unreleased changes.
-Review it thoroughly before proceeding. For mid-session context recovery (project number, workspace, or agent ID), query `memory://agent-context` / `memory://agent-context/{+repo}` (or `memory://agent-id` / `memory://agent-id/{+repo}`) instead of re-reading `memory://briefing`.
+- This provides ~350–450 tokens of high-value ambient context: GitHub CI status, active milestones, live `Map: memory://repo-map/{+repo}` and conditional `Code map:` pointers, recent git commits & `History-Impact` velocity, and compact graph pivots (degrees on recent/summary IDs, deduplicated active graph threads, unresolved `Blocked:` edges, `Stale anchors:`/`Dirty touches:` anchor pivots, commit→entry map, 14d linkage rate; disable via `--no-briefing-graph` / `BRIEFING_GRAPH=false` or `--no-briefing-insights` / `BRIEFING_INSIGHTS=false`). (Server/DB health lives in `memory://health`.)
+- A repo-scoped briefing read pins the session's active workspace/project scope; append `?pin_session=false` (e.g. `memory://briefing/{+repo}?pin_session=false`) to preview a secondary repo without re-pinning.
+
+Review it thoroughly before proceeding. Read `memory://repo-map` / `memory://repo-map/{+repo}` (`?path=<dir>&depth=1-4`) for a live, read-only file tree with directory counts, single-pass cached git recency, live SQLite `entry_anchors`, curated/header labels, and `code-map.md` section discovery (also via `memory-journal-mcp admin repo-map`). For mid-session context recovery (project number, workspace, or agent ID), query `memory://agent-context` / `memory://agent-context/{+repo}` (append `?session_id=<conversation-id>` after context compaction to recover recent link targets), and read `memory://graph` / `memory://graph/{+repo}` to scan recent 14-day edges (default 15, `?limit=` up to 100) and unlinked IDs without fetching full entry bodies.
 
 ---
 
@@ -94,7 +107,7 @@ Review it thoroughly before proceeding. For mid-session context recovery (projec
 | `DEFAULT_WORKSPACE_ID` | Default tenant workspace ID (default: `default`) |
 | `PROJECT_REGISTRY` | JSON map of repo names to local paths and GitHub project numbers |
 | `ALLOWED_IO_ROOTS` | Comma-separated allowed filesystem roots (fail-closed in stdio; mandatory when `--transport http` is used) |
-| `MEMORY_JOURNAL_MCP_TOOL_FILTER` | Control tool exposure (`full`, `codemode` [`mj_execute_code` + `update_configuration`], `starter`, `essential`, `core`, `readonly`, `-github`; CLI: `--tool-filter`, `memory-journal.config.{yaml,yml,json}` key: `"toolFilter"`. Note: `TOOL_FILTER` is a display fallback only) |
+| `MEMORY_JOURNAL_MCP_TOOL_FILTER` | Control tool exposure (`full`, `codemode` [`mj_execute_code` + `update_configuration`], `starter`, `essential`, `core`, `readonly`, `-github`; CLI: `--tool-filter`, `memory-journal.config.{yaml,yml,json}` key: `"toolFilter"`. `TOOL_FILTER` is not read by the filter parser. Set `MEMORY_JOURNAL_MCP_TOOL_FILTER`, `--tool-filter`, or config key `toolFilter`.) |
 | `CODEMODE_INTERNAL_FULL_ACCESS` | Allow Code Mode (`mj.*`) to bypass tool filters internally across all tool namespaces (`true`/`false`, default: `false`, CLI: `--codemode-internal-full-access`) |
 | `MCP_AGENT_HEALING` | Enable/disable autonomous tool & parameter healing (`true`/`false`, CLI: `--no-agent-healing`) |
 | `MAX_TOOL_INPUT_ELEMENTS` | Max array/object elements in tool inputs (default: `25000`, `0` or `Infinity` = disabled) |
@@ -104,11 +117,119 @@ Review it thoroughly before proceeding. For mid-session context recovery (projec
 ## 💻 Execution & OS Boundaries
 
 Development is optimized for **Windows Native Orchestration** using PowerShell. However, you MUST cross the boundary into **WSL (e.g., via `pnpm run test:wsl` / `pnpm run test:e2e:wsl`)** for:
+
 - **Native compilation**: Building SQLite C-bindings if `node-gyp` fails on Windows.
 - **CRLF Isolation**: Resolving string matching or `simple-git` errors caused by Windows line endings (`\r\n`).
 - **Forensic parsing**: Chaining complex tools (`grep`, `awk`) against massive Playwright E2E trace logs.
 
 ## 🛡️ Testing & Validation Gates
 
-- Static code validation is handled via `pnpm run check` (runs ESLint, 500-line file length ceiling check, `tsc --noEmit`, code-map sync, and unassigned workspace entry check); unit tests run via `pnpm test` (Vitest) and E2E tests via `pnpm run test:e2e` (Playwright).
+- `pnpm run check` runs ESLint, the 500-line ceiling, `tsgo --noEmit` (`@typescript/native-preview`), regenerates `test-server/code-map.md`, and the unassigned-entry check, then `pnpm test` and `pnpm run test:e2e`. Static-only runs are `pnpm run lint` and `pnpm run typecheck`.
 - Hard fail on security checks; never use `continue-on-error: true` in CI pipelines.
+
+## Repository Map
+
+<!-- BEGIN: REPO_TREE -->
+```text
+memory-journal-mcp/
+├── .github/ (19 files)                      # GitHub Actions CI, Docker, CodeQL, and Dependabot workflows
+├── examples/                                # Portable monitoring, Keycloak OAuth, and YAML config templates
+│   ├── configs/ (2 files)                   # Annotated YAML configuration example and precedence guide
+│   ├── oauth-keycloak/ (3 files)            # Local Keycloak 26.8.2 OAuth 2.1 Compose stack and realm export
+│   ├── observability/ (15 files)            # Prometheus, Grafana, Loki, Alloy, and Datadog AD templates
+│   └── README.md                            # Examples index and deployment cross-links
+├── releases/ (45 files)                     # Release notes archive
+├── scripts/                                 # Codegen, vendor sync, DB encryption, and QA automation scripts
+│   ├── check-orphans.mjs                    # Scans readonly SQLite DB for orphaned journal entries
+│   ├── check-unassigned-entries.ts          # Audits DB entries missing workspace/project assignment
+│   ├── commit.ts                            # Vendored conventional commit and journal linker CLI
+│   ├── encrypt-db.ts                        # SQLCipher database encryption utility
+│   ├── generate-instructions.ts             # Compiles markdown help into src/constants/instructions/*.ts
+│   ├── print-summary.ts                     # Prints live session-summary prompt output from a temp DB
+│   ├── query.ts                             # Quick readonly SQLite inspection helper script
+│   ├── README.md                            # Repository scripts usage reference
+│   ├── run-checks.ts                        # Runs sequential lint, line-limit, and typecheck gates
+│   ├── sync-vendor-guards.ts                # Safety lock and path-neutrality checks for vendor sync
+│   ├── sync-vendor-workflow.ts              # Drift detection, manifest reconciliation, orphan pruning, and verify gates for vendor sync
+│   ├── sync-vendor.ts                       # Syncs lib-agent-exec/lib-git-history/commit from upstream
+│   ├── test-import.ts                       # Smoke checks compiled tool, resource, and prompt imports
+│   ├── update-badges-commit.ts              # Stages and commits updated README badge changes
+│   ├── update-badges-metrics.ts             # Parses coverage and Playwright E2E metrics for README badges
+│   ├── update-badges.ts                     # Updates README test and coverage badges
+│   ├── update-code-map.ts                   # Regenerates test-server/code-map.md from live registries
+│   ├── vendor-doc-neutralizer.ts            # Strips host-local references from synced vendor docs
+│   └── vendor-import-scanner.ts             # Lightweight comment/string-aware ESM module specifier scanner for sync-vendor
+├── skills/ (68 files)                       # Bundled SEP-2640 agent skills (memory-journal-mcp, datadog, opentelemetry)
+├── src/                                     # Memory Journal MCP Server TypeScript source
+│   ├── audit/ (10 files)                    # AuditInterceptor and JSONL audit log writers
+│   ├── auth/ (15 files)                     # OAuth 2.1, JWKS, and scope validation middleware
+│   ├── cli/ (35 files)                      # CLI option parsing, config loading, and admin subcommands
+│   ├── codemode/ (82 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges
+│   ├── constants/ (32 files)                # Markdown SSoT and generated server instruction modules
+│   ├── database/ (94 files)                 # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
+│   ├── filtering/ (3 files)                 # Dynamic tool-group filter parser and presets
+│   ├── github/ (18 files)                   # GitHub Issues, PRs, Actions, and Projects v2 client
+│   ├── handlers/ (243 files)                # MCP tools, resources, prompts, schemas, and healers
+│   ├── markdown/ (14 files)                 # Markdown journal export/import formatters
+│   ├── observability/ (8 files)             # OpenTelemetry metrics, server (:9465), and trace helpers
+│   ├── server/ (27 files)                   # MCP server factory, briefing, and capability wiring
+│   ├── transports/ (12 files)               # stdio, Streamable HTTP, and Legacy SSE transports
+│   ├── types/ (8 files)                     # Core journal, relationship, and protocol TypeScript types
+│   ├── utils/ (39 files)                    # Security, error formatting, token estimation, and path helpers
+│   ├── vector/ (10 files)                   # Embedding provider and hybrid vector similarity index
+│   ├── vendor/ (172 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
+│   ├── index.ts                             # Library public API entrypoint (CLI/server startup is src/cli/index.ts)
+│   └── version.ts                           # Runtime package.json version loader
+├── test-server/                             # Manual QA coordinators, Docker infra, and code maps
+│   ├── codemode/ (57 files)                 # Code Mode manual test prompts and coordinator workflow
+│   ├── infrastructure/ (31 files)           # Docker Compose observability stack (:3002/:9091/:3102/:8082)
+│   ├── scripts/ (8 files)                   # Prompt standardization generator and tool-map.json
+│   ├── standard/ (68 files)                 # Direct MCP tool manual test prompts and coordinator workflow
+│   ├── usability/ (69 files)                # Hallucination/fuzzing prompts and coordinator workflow
+│   ├── code-map.md                          # Auto-regenerated architecture and tool/resource/prompt map
+│   ├── prompts-reference.md                 # Complete reference of built-in MCP prompts
+│   ├── README.md                            # Manual QA suite overview
+│   ├── test-preflight.md                    # Pre-flight server instructions and resource check
+│   └── tool-reference.md                    # Complete MCP tool catalog and parameter reference
+├── tests/                                   # Automated Vitest and Playwright test suites
+│   ├── audit/ (3 files)                     # Audit logging unit tests
+│   ├── auth/ (11 files)                     # OAuth 2.1 and scope middleware tests
+│   ├── codemode/ (11 files)                 # Code Mode sandbox isolation and mj.* tests
+│   ├── constants/ (1 file)                  # Instruction module and server-instructions tests
+│   ├── database/ (24 files)                 # SQLite adapter, migrations, FTS5, and Team DB tests
+│   ├── e2e/ (71 files)                      # Playwright MCP protocol, transport, and OAuth E2E specs
+│   ├── filtering/ (1 file)                  # Tool filtering preset tests
+│   ├── github/ (9 files)                    # GitHub API integration and mocking tests
+│   ├── handlers/ (79 files)                 # Tool, resource, prompt, and schema handler tests
+│   ├── integration/ (5 files)               # End-to-end database/server integration specs
+│   ├── markdown/ (6 files)                  # Markdown export/import round-trip tests
+│   ├── observability/ (6 files)             # Metrics and telemetry endpoint tests
+│   ├── security/ (3 files)                  # Injection, path traversal, and SSRF guard tests
+│   ├── server/ (8 files)                    # Server wiring, briefing, and startup tests
+│   ├── transports/ (6 files)                # HTTP/SSE/stdio transport tests
+│   ├── unit/ (187 files)                    # Focused unit tests including vendor-doc-neutralizer
+│   ├── utils/ (12 files)                    # Utility and validation tests
+│   ├── vector/ (5 files)                    # Embedding and vector search tests
+│   ├── build-externals.test.ts              # Built dist/ externals verification test
+│   ├── codemode-healing-guardrails.test.ts  # Code Mode autonomous healing guardrail tests
+│   ├── edge-cases.test.ts                   # Anti-hallucination payload normalization edge-case tests
+│   ├── global-teardown.ts                   # Cleans temporary test backup artifacts after Vitest runs
+│   ├── README.md                            # Automated test execution guide
+│   └── vitest-env-reset.ts                  # Vitest setup restoring process.env and mocks between tests
+├── AGENT_README.md                          # Agent-optimized repository quick reference
+├── AGENTS.md                                # Repository-local rules (pnpm gates, codegen, vendor parity)
+├── CHANGELOG.md                             # Version changelog
+├── DOCKER_README.md                         # Docker Hub image overview
+├── docker-compose.yml                       # Local container orchestration config
+├── Dockerfile                               # Multi-stage container build
+├── eslint.config.js                         # ESLint flat configuration
+├── package.json                             # Dependencies, scripts, and bin entrypoint
+├── playwright.config.ts                     # Playwright E2E configuration
+├── README.md                                # Human-readable project documentation
+├── SECURITY.md                              # Security policy and vulnerability disclosure
+├── tsconfig.build.json                      # Production TypeScript compilation config
+├── tsconfig.json                            # Strict TypeScript configuration
+├── tsconfig.scripts.json                    # TypeScript configuration for scripts/
+└── vitest.config.ts                         # Vitest unit/coverage configuration
+```
+<!-- END: REPO_TREE -->

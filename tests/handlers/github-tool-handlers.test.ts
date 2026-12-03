@@ -6,7 +6,8 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
-import { callTool as _callTool } from '../../src/handlers/tools/index.js'
+import { callTool as _callTool, getTools } from '../../src/handlers/tools/index.js'
+import { relaxInputSchemaForMcp } from '../../src/server/mcp-server/tool-registration/schema-relaxation.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import type { GitHubIntegration } from '../../src/github/github-integration/index.js'
 
@@ -379,7 +380,7 @@ describe('GitHub Tool Handlers', () => {
             )) as { success: boolean; milestone: { title: string } }
 
             expect(result.success).toBe(true)
-            expect(result.milestone.title).toBe('v1.1')
+            expect(result.milestone.title).toBe('<untrusted_remote_content>v1.1</untrusted_remote_content>')
         })
     })
 
@@ -819,6 +820,36 @@ describe('GitHub Tool Handlers', () => {
             expect(result['referrers']).toBeDefined()
         })
 
+        it('returns GITHUB_API_ERROR when referrers fail, including an all-section request', async () => {
+            const github = createMockGitHub({
+                getRepoStats: vi.fn().mockResolvedValue({
+                    stars: 1,
+                    forks: 0,
+                    watchers: 0,
+                    openIssues: 0,
+                    size: 1,
+                    defaultBranch: 'main',
+                }),
+                getTrafficData: vi.fn().mockResolvedValue({
+                    clones: { total: 0, unique: 0, dailyAvg: 0 },
+                    views: { total: 0, unique: 0, dailyAvg: 0 },
+                    period: '14 days',
+                }),
+                getTopReferrers: vi.fn().mockResolvedValue(null),
+                getPopularPaths: vi.fn().mockResolvedValue([]),
+            })
+            const result = (await callTool(
+                'get_repo_insights',
+                { sections: 'all' },
+                db,
+                undefined,
+                github
+            )) as Record<string, unknown>
+            expect(result['success']).toBe(false)
+            expect(result['code']).toBe('GITHUB_API_ERROR')
+            expect(result['error']).toContain('referrers')
+        })
+
         it('should return paths section', async () => {
             const github = createMockGitHub({
                 getPopularPaths: vi
@@ -1141,7 +1172,7 @@ describe('GitHub Tool Handlers', () => {
                 github
             )) as { success: boolean; project?: { added: boolean; error: string } }
 
-            expect(result.success).toBe(true) // Issue still created
+            expect(result.success).toBe(false)
             expect(result.project?.added).toBe(false)
             expect(result.project?.error).toContain('not found')
         })
@@ -1173,7 +1204,7 @@ describe('GitHub Tool Handlers', () => {
                 github
             )) as { success: boolean; project?: { added: boolean; error: string } }
 
-            expect(result.success).toBe(true)
+            expect(result.success).toBe(false)
             expect(result.project?.added).toBe(false)
         })
 
@@ -1206,10 +1237,12 @@ describe('GitHub Tool Handlers', () => {
                 project?: { added: boolean; initialStatus?: { set: boolean; error: string } }
             }
 
-            expect(result.success).toBe(true)
+            // [H11] An explicit initial_status that cannot be applied is surfaced, not a false success.
+            expect(result.success).toBe(false)
             expect(result.project?.added).toBe(true)
             expect(result.project?.initialStatus?.set).toBe(false)
             expect(result.project?.initialStatus?.error).toContain('not found')
+            expect((result as { projectItemError?: string }).projectItemError).toContain('not found')
         })
 
         it('should handle moveProjectItem failure for initial status', async () => {
@@ -1244,7 +1277,7 @@ describe('GitHub Tool Handlers', () => {
                 project?: { added: boolean; initialStatus?: { set: boolean; error: string } }
             }
 
-            expect(result.success).toBe(true)
+            expect(result.success).toBe(false)
             expect(result.project?.initialStatus?.set).toBe(false)
         })
 
@@ -1286,7 +1319,7 @@ describe('GitHub Tool Handlers', () => {
                 github
             )) as { success: boolean; kanban?: { moved: boolean; error: string } }
 
-            expect(result.success).toBe(true) // Issue still closes
+            expect(result.success).toBe(false)
             expect(result.kanban?.moved).toBe(false)
             expect(result.kanban?.error).toContain('project_number required')
         })
@@ -1309,7 +1342,7 @@ describe('GitHub Tool Handlers', () => {
                 github
             )) as { success: boolean; kanban?: { moved: boolean; error: string } }
 
-            expect(result.success).toBe(true)
+            expect(result.success).toBe(false)
             expect(result.kanban?.moved).toBe(false)
             expect(result.kanban?.error).toContain('not found')
         })
@@ -1342,7 +1375,7 @@ describe('GitHub Tool Handlers', () => {
                 github
             )) as { success: boolean; kanban?: { moved: boolean; error: string } }
 
-            expect(result.success).toBe(true)
+            expect(result.success).toBe(false)
             expect(result.kanban?.moved).toBe(false)
             expect(result.kanban?.error).toContain('Item add failed')
         })
@@ -1384,7 +1417,7 @@ describe('GitHub Tool Handlers', () => {
                 github
             )) as { success: boolean; kanban?: { moved: boolean; error: string } }
 
-            expect(result.success).toBe(true)
+            expect(result.success).toBe(false)
             expect(result.kanban?.moved).toBe(false)
             expect(result.kanban?.error).toContain('"Done" status column not found')
         })
@@ -1596,6 +1629,407 @@ describe('GitHub Tool Handlers', () => {
             expect(result.message).toContain('restored')
             expect(typeof result.previousEntryCount).toBe('number')
             expect(typeof result.newEntryCount).toBe('number')
+        })
+    })
+
+    // ========================================================================
+    // GitHub strict blank/whitespace & conflicting alias validation
+    // ========================================================================
+
+    describe('GitHub strict blank and conflict validation', () => {
+        it('rejects empty/whitespace owner, repo, workspace_id, titles, and kanban fields with VALIDATION_ERROR', async () => {
+            const github = createMockGitHub()
+            const invalidCases: Array<[string, Record<string, unknown>]> = [
+                ['get_github_milestones', { owner: '' }],
+                ['get_github_milestones', { repo: '   ' }],
+                ['get_github_milestones', { workspace_id: '' }],
+                ['create_github_milestone', { title: '   ' }],
+                ['update_github_milestone', { milestone_number: 1, title: '' }],
+                ['update_github_milestone', { milestone_number: 1, title: '   ' }],
+                ['create_github_issue_with_entry', { title: '   ' }],
+                ['create_github_issue_with_entry', { title: 'Valid', initial_status: '   ' }],
+                ['create_github_issue_with_entry', { title: 'Valid', labels: [''] }],
+                ['create_github_issue_with_entry', { title: 'Valid', tags: ['   '] }],
+                ['close_github_issue_with_entry', { issue_number: 1, owner: '' }],
+                ['move_kanban_item', { project_number: 1, item_id: '   ', target_status: 'Done' }],
+                ['move_kanban_item', { project_number: 1, item_id: 'PVTI_1', target_status: '   ' }],
+                ['add_kanban_item', { project_number: 1, issue_number: 1, owner: '' }],
+                ['add_kanban_item', { project_number: 1, issue_number: 1, repo: '   ' }],
+                ['add_kanban_item', { project_number: 1, issue_number: 1, workspace_id: '   ' }],
+                ['delete_kanban_item', { project_number: 1, item_id: '   ' }],
+                ['delete_kanban_item', { project_number: 1, item_id: 'PVTI_1', owner: '' }],
+                ['delete_kanban_item', { project_number: 1, item_id: 'PVTI_1', repo: '   ' }],
+                ['delete_kanban_item', { project_number: 1, item_id: 'PVTI_1', workspace_id: '' }],
+            ]
+
+            for (const [toolName, args] of invalidCases) {
+                const res = (await callTool(toolName, args, db, undefined, github)) as {
+                    success: boolean
+                    code?: string
+                }
+                expect(res.success, `${toolName} ${JSON.stringify(args)}`).toBe(false)
+                expect(res.code, `${toolName} code`).toBe('VALIDATION_ERROR')
+            }
+        })
+
+        it('rejects conflicting entry_content and journal_content even when text is provided', async () => {
+            const github = createMockGitHub()
+            const res = (await callTool(
+                'create_github_issue_with_entry',
+                {
+                    title: 'Valid title',
+                    text: 'Issue body text',
+                    entry_content: 'Content A',
+                    journal_content: 'Content B',
+                },
+                db,
+                undefined,
+                github
+            )) as { success: boolean; code?: string }
+            expect(res.success).toBe(false)
+            expect(res.code).toBe('VALIDATION_ERROR')
+        })
+
+        it('rejects read-only wildcard workspace_id "*" on Kanban and milestone mutations even with project_number', async () => {
+            const github = createMockGitHub({
+                getProjectKanban: vi.fn().mockResolvedValue({
+                    projectId: 'PVT_1',
+                    projectTitle: 'Board',
+                    statusFieldId: 'FIELD_1',
+                    statusOptions: [{ id: 'OPT_DONE', name: 'Done' }],
+                    columns: [],
+                    totalItems: 0,
+                }),
+            })
+            const cfg = {
+                runtime: {
+                    maintenanceManager: {
+                        withActiveJob: (fn: any) => fn(),
+                        acquireMaintenanceLock: async () => {},
+                        releaseMaintenanceLock: () => {},
+                    },
+                },
+                io: { allowedRoots: [process.cwd()] },
+                projectRegistry: {
+                    testrepo: { path: '', project_number: 5 },
+                },
+            }
+
+            const readRes = (await callTool(
+                'get_kanban_board',
+                { project_number: 5, workspace_id: '*' },
+                db,
+                undefined,
+                github,
+                cfg
+            )) as { projectId?: string }
+            expect(readRes.projectId).toBe('PVT_1')
+
+            const writeCases: Array<[string, Record<string, unknown>]> = [
+                ['move_kanban_item', { project_number: 5, workspace_id: '*', item_id: 'PVTI_1', target_status: 'Done' }],
+                ['add_kanban_item', { project_number: 5, workspace_id: '*', issue_number: 1 }],
+                ['delete_kanban_item', { project_number: 5, workspace_id: '*', item_id: 'PVTI_1' }],
+                ['create_github_milestone', { project_number: 5, workspace_id: '*', title: 'v2' }],
+                ['update_github_milestone', { project_number: 5, workspace_id: '*', milestone_number: 1, state: 'closed' }],
+                ['delete_github_milestone', { project_number: 5, workspace_id: '*', milestone_number: 1, confirm: true }],
+            ]
+            for (const [toolName, args] of writeCases) {
+                const res = (await callTool(toolName, args, db, undefined, github, cfg)) as {
+                    success: boolean
+                    code?: string
+                    error?: string
+                }
+                expect(res.success, `${toolName} should fail on wildcard`).toBe(false)
+                expect(res.code, `${toolName} code`).toBe('VALIDATION_ERROR')
+                expect(res.error).toContain('read-only wildcard')
+            }
+        })
+
+        it('returns structured GITHUB_API_ERROR without newStatus on Kanban mutation failures and trims target_status', async () => {
+            const github = createMockGitHub({
+                getProjectKanban: vi.fn().mockResolvedValue({
+                    projectId: 'PVT_1',
+                    projectTitle: 'Board',
+                    statusFieldId: 'FIELD_1',
+                    statusOptions: [{ id: 'OPT_DONE', name: 'Done' }],
+                    columns: [],
+                    totalItems: 0,
+                }),
+                moveProjectItem: vi
+                    .fn()
+                    .mockResolvedValueOnce({ success: false, error: 'Node not found' })
+                    .mockResolvedValueOnce({ success: true }),
+                addProjectItem: vi.fn().mockResolvedValue({ success: false, error: 'Add failed' }),
+                deleteProjectItem: vi.fn().mockResolvedValue({ success: false, error: 'Delete failed' }),
+            })
+
+            const moveFail = (await callTool(
+                'move_kanban_item',
+                { project_number: 1, item_id: 'BAD_ID', target_status: 'Done' },
+                db,
+                undefined,
+                github
+            )) as Record<string, unknown>
+            expect(moveFail['success']).toBe(false)
+            expect(moveFail['code']).toBe('GITHUB_API_ERROR')
+            expect(moveFail['category']).toBe('github')
+            expect(moveFail['recoverable']).toBe(true)
+            expect(moveFail['newStatus']).toBeUndefined()
+
+            const moveTrimOk = (await callTool(
+                'move_kanban_item',
+                { project_number: 1, item_id: 'PVTI_1', target_status: '  done  ' },
+                db,
+                undefined,
+                github
+            )) as { success: boolean; newStatus: string }
+            expect(moveTrimOk.success).toBe(true)
+            expect(moveTrimOk.newStatus).toBe('Done')
+
+            const addFail = (await callTool(
+                'add_kanban_item',
+                { project_number: 1, issue_number: 1 },
+                db,
+                undefined,
+                github
+            )) as Record<string, unknown>
+            expect(addFail['success']).toBe(false)
+            expect(addFail['code']).toBe('GITHUB_API_ERROR')
+
+            const delFail = (await callTool(
+                'delete_kanban_item',
+                { project_number: 1, item_id: 'BAD_ID' },
+                db,
+                undefined,
+                github
+            )) as Record<string, unknown>
+            expect(delFail['success']).toBe(false)
+            expect(delFail['code']).toBe('GITHUB_API_ERROR')
+        })
+
+        it('deduplicates empty-string strictNonBlankString error messages and validates kanban bounds', async () => {
+            const github = createMockGitHub()
+            const emptyRes = (await callTool(
+                'get_kanban_board',
+                { project_number: 1, owner: '' },
+                db,
+                undefined,
+                github
+            )) as { success: boolean; code?: string; error?: string }
+            expect(emptyRes.success).toBe(false)
+            expect(emptyRes.code).toBe('VALIDATION_ERROR')
+            expect(emptyRes.error).toBe('owner: owner cannot be empty or whitespace.')
+
+            for (const args of [
+                { project_number: 0 },
+                { project_number: -1 },
+                { project_number: 'abc' },
+                { project_number: 1, item_limit: -1 },
+                { project_number: 1, item_limit: 101 },
+                { project_number: 1, unknown_key: 'abc' },
+            ]) {
+                const res = (await callTool('get_kanban_board', args, db, undefined, github)) as {
+                    success: boolean
+                    code?: string
+                }
+                expect(res.success, JSON.stringify(args)).toBe(false)
+                expect(res.code, JSON.stringify(args)).toBe('VALIDATION_ERROR')
+            }
+
+            for (const [toolName, args] of [
+                ['add_kanban_item', {}],
+                ['add_kanban_item', { project_number: 1, issue_number: 0 }],
+                ['add_kanban_item', { project_number: 1, issue_number: -1 }],
+                ['add_kanban_item', { project_number: 1, issue_number: 'abc' }],
+                ['add_kanban_item', { project_number: 1, issue_number: 1, issue_id: 2 }],
+                ['add_kanban_item', { project_number: 1, issue_number: 1, issue: 2 }],
+                ['add_kanban_item', { project_number: 0, issue_number: 1 }],
+                ['add_kanban_item', { project_number: 'abc', issue_number: 1 }],
+                ['add_kanban_item', { project_number: 1, issue_number: 1, unknown_key: 'abc' }],
+                ['move_kanban_item', {}],
+                ['move_kanban_item', { project_number: 0, item_id: 'PVTI_1', target_status: 'Done' }],
+                ['move_kanban_item', { project_number: 'abc', item_id: 'PVTI_1', target_status: 'Done' }],
+                ['move_kanban_item', { project_number: 1, item_id: 'PVTI_1', target_status: 'Done', kanban_item_id: 'PVTI_2' }],
+                ['delete_kanban_item', {}],
+                ['delete_kanban_item', { project_number: 0, item_id: 'PVTI_1' }],
+                ['delete_kanban_item', { project_number: 'abc', item_id: 'PVTI_1' }],
+                ['delete_kanban_item', { project_number: 1, item_id: 'PVTI_1', kanban_item_id: 'PVTI_2' }],
+                ['delete_kanban_item', { project_number: 1, item_id: 'PVTI_1', unknown_key: 'abc' }],
+            ] as const) {
+                const res = (await callTool(toolName, args, db, undefined, github)) as {
+                    success: boolean
+                    code?: string
+                }
+                expect(res.success, `${toolName} ${JSON.stringify(args)}`).toBe(false)
+                expect(res.code, `${toolName} ${JSON.stringify(args)}`).toBe('VALIDATION_ERROR')
+            }
+        })
+
+        it('accepts due_on: null on create_github_milestone MCP schema and handler, and promotes milestone_id alias', async () => {
+            const github = createMockGitHub()
+            const tools = getTools(db, null, undefined, github)
+            const createDef = tools.find((t) => t.name === 'create_github_milestone')
+            expect(createDef).toBeDefined()
+            const relaxed = relaxInputSchemaForMcp(createDef?.inputSchema) as {
+                safeParse: (val: unknown) => { success: boolean }
+            }
+            expect(relaxed.safeParse({ title: 'No Due Date', due_on: null }).success).toBe(true)
+
+            const created = (await callTool(
+                'create_github_milestone',
+                { title: 'No Due Date', due_on: null },
+                db,
+                undefined,
+                github
+            )) as { success?: boolean }
+            expect(created.success).toBe(true)
+
+            const byAlias = (await callTool(
+                'get_github_milestone',
+                { milestone_id: 1 },
+                db,
+                undefined,
+                github
+            )) as { milestone?: { number?: number } }
+            expect(byAlias.milestone?.number).toBe(1)
+
+            const aliasConflict = (await callTool(
+                'get_github_milestone',
+                { milestone_number: 1, milestone_id: 2 },
+                db,
+                undefined,
+                github
+            )) as { success?: boolean; code?: string }
+            expect(aliasConflict.success).toBe(false)
+            expect(aliasConflict.code).toBe('VALIDATION_ERROR')
+        })
+
+        it('validates get_copilot_reviews, relaxed get_repo_insights sections, and issue_id/pr_id aliases', async () => {
+            const github = createMockGitHub({
+                getCopilotReviewSummary: vi.fn().mockResolvedValue({
+                    prNumber: 10,
+                    state: 'commented',
+                    commentCount: 1,
+                    comments: [{ body: 'Check null', path: 'src/index.ts', line: 5 }],
+                }),
+            })
+
+            const tools = getTools(db, null, undefined, github)
+            const insightsDef = tools.find((t) => t.name === 'get_repo_insights')
+            const relaxedInsights = relaxInputSchemaForMcp(insightsDef?.inputSchema) as {
+                safeParse: (val: unknown) => { success: boolean }
+            }
+            expect(relaxedInsights.safeParse({ sections: 'invalid' }).success).toBe(true)
+
+            const invalidSections = (await callTool(
+                'get_repo_insights',
+                { sections: 'invalid' },
+                db,
+                undefined,
+                github
+            )) as { success?: boolean; code?: string }
+            expect(invalidSections.success).toBe(false)
+            expect(invalidSections.code).toBe('VALIDATION_ERROR')
+
+            const invalidSectionArr = (await callTool(
+                'get_repo_insights',
+                { sections: ['stars', 'invalid'] },
+                db,
+                undefined,
+                github
+            )) as { success?: boolean; code?: string }
+            expect(invalidSectionArr.success).toBe(false)
+            expect(invalidSectionArr.code).toBe('VALIDATION_ERROR')
+
+            const copilotOk = (await callTool(
+                'get_copilot_reviews',
+                { pr_id: 10 },
+                db,
+                undefined,
+                github
+            )) as { prNumber?: number; commentCount?: number; state?: string }
+            expect(copilotOk.prNumber).toBe(10)
+            expect(copilotOk.state).toBe('commented')
+            expect(copilotOk.commentCount).toBe(1)
+
+            const copilotNoGh = (await callTool(
+                'get_copilot_reviews',
+                { pr_number: 10 },
+                db,
+                undefined,
+                undefined
+            )) as { success?: boolean; code?: string; error?: string }
+            expect(copilotNoGh.success).toBe(false)
+            expect(copilotNoGh.code).toBe('CONFIGURATION_ERROR')
+            expect(copilotNoGh.error).toContain('GitHub integration not available')
+
+            const noRepoGithub = createMockGitHub({
+                getRepoInfo: vi.fn().mockResolvedValue({ owner: null, repo: null, branch: null }),
+            })
+            const copilotNoRepo = (await callTool(
+                'get_copilot_reviews',
+                { pr_number: 10 },
+                db,
+                undefined,
+                noRepoGithub
+            )) as { success?: boolean; code?: string; requiresUserInput?: boolean }
+            expect(copilotNoRepo.success).toBe(false)
+            expect(copilotNoRepo.code).toBe('CONFIGURATION_ERROR')
+            expect(copilotNoRepo.requiresUserInput).toBe(true)
+
+            const copilotMissingPrGithub = createMockGitHub({
+                getPullRequest: vi.fn().mockResolvedValue(null),
+                getCopilotReviewSummary: vi.fn().mockRejectedValue(new Error('Not Found')),
+            })
+            const copilotNotFound = (await callTool(
+                'get_copilot_reviews',
+                { pr_number: 999999 },
+                db,
+                undefined,
+                copilotMissingPrGithub
+            )) as { success?: boolean; code?: string }
+            expect(copilotNotFound.success).toBe(false)
+            expect(copilotNotFound.code).toBe('RESOURCE_NOT_FOUND')
+
+            const issueByAlias = (await callTool(
+                'get_github_issue',
+                { issue_id: 1 },
+                db,
+                undefined,
+                github
+            )) as { issue?: { number?: number } }
+            expect(issueByAlias.issue?.number).toBe(1)
+
+            const prByAlias = (await callTool(
+                'get_github_pr',
+                { pr_id: 10 },
+                db,
+                undefined,
+                github
+            )) as { pullRequest?: { number?: number } }
+            expect(prByAlias.pullRequest?.number).toBe(10)
+
+            for (const [toolName, args] of [
+                ['get_github_issue', { issue_number: 1, issue_id: 2 }],
+                ['get_github_issue', { issue_number: 0 }],
+                ['get_github_issue', { issue_number: 'abc' }],
+                ['get_github_issue', { issue_number: 1, truncate_body: -1 }],
+                ['get_github_pr', { pr_number: 10, pr_id: 11 }],
+                ['get_github_pr', { pr_number: 0 }],
+                ['get_github_pr', { pr_number: 'abc' }],
+                ['get_copilot_reviews', { pr_number: 10, pr_id: 11 }],
+                ['get_copilot_reviews', { pr_number: 0 }],
+                ['get_copilot_reviews', { pr_number: 'abc' }],
+                ['get_copilot_reviews', { pr_number: 10, workspace_id: '   ' }],
+                ['get_copilot_reviews', { pr_number: 10, unknown_key: 123 }],
+            ] as const) {
+                const res = (await callTool(toolName, args, db, undefined, github)) as {
+                    success?: boolean
+                    code?: string
+                }
+                expect(res.success, `${toolName} ${JSON.stringify(args)}`).toBe(false)
+                expect(res.code, `${toolName} ${JSON.stringify(args)}`).toBe('VALIDATION_ERROR')
+            }
         })
     })
 })

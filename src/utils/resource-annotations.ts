@@ -10,11 +10,15 @@
 // Preset Types
 // =============================================================================
 
+export type ResourceCacheScope = 'session' | 'global' | 'none'
+
 interface ResourceAnnotation {
     audience?: ('user' | 'assistant')[]
     priority?: number
     autoRead?: boolean
     sessionInit?: boolean
+    ttlMs?: number
+    cacheScope?: ResourceCacheScope
 }
 
 // =============================================================================
@@ -72,4 +76,15 @@ export function withAutoRead(base: ResourceAnnotation = HIGH_PRIORITY): Resource
  */
 export function withSessionInit(base: ResourceAnnotation = HIGH_PRIORITY): ResourceAnnotation {
     return { ...base, sessionInit: true }
+}
+
+/**
+ * Clone a base annotation with SEP-2549 cacheability hints (`ttlMs` and `cacheScope`).
+ */
+export function withCacheHints(
+    ttlMs: number,
+    cacheScope: ResourceCacheScope,
+    base: ResourceAnnotation = MEDIUM_PRIORITY
+): ResourceAnnotation {
+    return { ...base, ttlMs, cacheScope }
 }

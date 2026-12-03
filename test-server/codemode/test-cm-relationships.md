@@ -15,13 +15,12 @@ Test relationship linking (all types), duplicate detection, error paths, and Mer
 
 **Workflow after testing:**
 
-1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/server-instructions.ts`. **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
-3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `npx tsc --noEmit`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
+3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
-4. **Commit**: Immediately commit passing changes using the `bun ./.agents/scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --add <path>` utility. Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `npx tsc --noEmit` yourself, you are autonomous.
+4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary.
-   - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
 ## Phase 24: Relationships & Visualization via Code Mode
@@ -48,7 +47,7 @@ const impl = await mj.relationships.linkEntries({
 const blocked = await mj.relationships.linkEntries({
   from_entry_id: ids[0],
   to_entry_id: ids[3],
-  relationship_type: 'blockedBy',
+  relationship_type: 'blocked_by',
 })
 const resolved = await mj.relationships.linkEntries({
   from_entry_id: ids[1],
@@ -126,19 +125,20 @@ return {
 const r = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 1 })
 const id = r.entries[0].id
 
-const viz = await mj.relationships.visualizeRelationships({ id: id })
+const viz = await mj.relationships.visualizeRelationships({ entry_id: id })
 const vizTags = await mj.relationships.visualizeRelationships({ tags: ['architecture'] })
-const vizDeep = await mj.relationships.visualizeRelationships({ id: id, depth: 3 })
-const vizLimit = await mj.relationships.visualizeRelationships({ id: id, limit: 5 })
-const vizBad = await mj.relationships.visualizeRelationships({ id: 999999 })
+const vizDeep = await mj.relationships.visualizeRelationships({ entry_id: id, depth: 3 })
+const vizLimit = await mj.relationships.visualizeRelationships({ entry_id: id, limit: 5 })
+const vizBad = await mj.relationships.visualizeRelationships({ entry_id: 999999 })
 return {
   hasMermaid: typeof viz.mermaid === 'string' && viz.mermaid.length > 0,
-  hasLegend: !!viz.legend,
-  entryCount: viz.entryCount,
-  relCount: viz.relationshipCount,
+  hasNodes: Array.isArray(viz.nodes) && viz.nodes.length > 0,
+  hasEdges: Array.isArray(viz.edges),
+  entryCount: viz.entry_count,
+  relCount: viz.relationship_count,
   tagVizHasMermaid: typeof vizTags.mermaid === 'string',
-  deepEntryCount: vizDeep.entryCount,
-  limitEntryCount: vizLimit.entryCount,
+  deepEntryCount: vizDeep.entry_count,
+  limitEntryCount: vizLimit.entry_count,
   badNotFound: !!vizBad.error && vizBad.error.includes('not found'),
 }
 ```
@@ -146,7 +146,8 @@ return {
 | Check         | Expected |
 | ------------- | -------- |
 | `hasMermaid`  | `true`   |
-| `hasLegend`   | `true`   |
+| `hasNodes`    | `true`   |
+| `hasEdges`    | `true`   |
 | `entryCount`  | ≥ 1      |
 | `badNotFound` | `true`   |
 
@@ -158,14 +159,14 @@ After testing, remove all entries created during Phases 22-24:
 
 ```javascript
 // Cleanup code:
-const cmEntries = await mj.search.searchEntries({ workspace_id: "test-ws", query: 'CodeMode', limit: 50 })
+const cmEntries = await mj.search.searchEntries({ workspace_id: "test-ws", project_number: 999, query: 'Code Mode', limit: 50 })
 const results = []
 for (const e of cmEntries.entries) {
   if (
     e.content?.includes('Code Mode') &&
     (e.tags?.includes('codemode-test') || e.tags?.includes('codemode-pipeline-test'))
   ) {
-    const del = await mj.admin.deleteEntry({ id: e.id, permanent: true })
+    const del = await mj.admin.deleteEntry({ entry_id: e.id, workspace_id: "test-ws", project_number: 999, permanent: true })
     results.push({ id: e.id, deleted: del.success })
   }
 }
@@ -178,9 +179,9 @@ return { cleaned: results.length, details: results }
 
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
-- All relationship types (`references`, `implements`, `blockedBy`, `resolved`, `caused`) create via Code Mode
+- All relationship types (`references`, `implements`, `blocked_by`, `resolved`, `caused`) create via Code Mode
 - `link_entries` with `description` persists the description
 - Duplicate detection returns `duplicate: true`
 - Nonexistent IDs return `success: false` with descriptive message
-- `visualize_relationships` returns Mermaid with legend, supports tags/depth/limit filters
+- `visualize_relationships` returns Mermaid with `nodes`/`edges`, supports tags/depth/limit filters
 - Nonexistent entry ID returns "not found" message

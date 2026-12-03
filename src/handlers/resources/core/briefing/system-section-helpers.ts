@@ -1,0 +1,211 @@
+/**
+ * Briefing — System Section Helpers
+ *
+ * Extracted from `system-section.ts` to keep that module under 450 lines and every
+ * function under 80 lines.
+ */
+
+import * as fs from 'node:fs'
+import * as fsPromises from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import * as path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+
+const execFileAsync = promisify(execFile)
+
+import { fenceNonCanonicalRefOrKey } from '../../../../utils/security-utils.js'
+import { isRecord } from '../../../../utils/type-guards.js'
+import { sliceUntrustedInline } from '../../fencing-helpers.js'
+import { getSanitizedGitEnv } from '../../../tools/git-workdir.js'
+import { clipPreview } from './preview-helpers.js'
+import { CODE_MAP_CANDIDATES } from '../../repo-map/types.js'
+import type { GitHistorySummary } from './system-section.js'
+
+const MAX_COMMIT_SUBJECT_LEN = 120
+
+/** Walk upward from `startDir` looking for a directory containing `package.json`. */
+function findPackageJsonRoot(startDir: string): string | undefined {
+    let current = path.resolve(startDir)
+    while (current !== path.dirname(current)) {
+        if (fs.existsSync(path.join(current, 'package.json'))) {
+            return current
+        }
+        current = path.dirname(current)
+    }
+    return undefined
+}
+
+/**
+ * Resolve project root via package.json location.
+ *
+ * [INVARIANT] H29: Inspect `startPath` / `process.cwd()` before falling back to
+ * `import.meta.url` so cross-repo runs inspect the active workspace rather than
+ * `memory-journal-mcp`'s own install directory.
+ */
+export function resolveProjectRoot(startPath?: string): string {
+    const cwdTarget =
+        startPath !== undefined && startPath !== '' ? startPath : process.cwd()
+    return (
+        findPackageJsonRoot(cwdTarget) ??
+        findPackageJsonRoot(path.dirname(fileURLToPath(import.meta.url))) ??
+        process.cwd()
+    )
+}
+
+function parseCommitImpactTrailer(raw: string | undefined): number | undefined {
+    if (raw === undefined) return undefined
+    const first = raw.split(',')[0]?.trim() ?? ''
+    if (!/^(?:0(?:\.\d+)?|1(?:\.0+)?)$/.test(first)) return undefined
+    const num = Number(first)
+    return Number.isFinite(num) ? num : undefined
+}
+
+export function parseGitCommitLines(out: string, commitCount: number): GitHistorySummary {
+    const lines = out
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean)
+
+    let highImpact = 0
+    let lowImpact = 0
+
+    const commits: GitHistorySummary['commits'] = lines.map((line) => {
+        const usesUs = line.includes('\x1f')
+        const parts = usesUs ? line.split('\x1f') : line.split('|')
+        const hash = fenceNonCanonicalRefOrKey((parts[0] ?? '').trim())
+        const lastPart = (parts[parts.length - 1] ?? '').trim()
+        const impactTrailer =
+            usesUs && parts.length >= 3 ? parseCommitImpactTrailer(lastPart) : undefined
+        const hasTrailingDate =
+            !usesUs &&
+            parts.length >= 3 &&
+            /^(?:\d+\s+\w+\s+ago|\d{4}-\d{2}-\d{2}(?:[T ][\d:.+Z-]+)?)$/i.test(lastPart)
+        const subject = usesUs
+            ? (parts.length >= 3 ? parts.slice(1, -1).join(' ') : (parts[1] ?? '')).trim()
+            : hasTrailingDate
+              ? parts.slice(1, -1).join('|').trim()
+              : parts.slice(1).join('|').trim()
+        const typeMatch = /^([a-zA-Z]+)(?:\([^)]+\))?(!)?:/i.exec(subject)
+        const commitType = typeMatch?.[1]?.toLowerCase()
+        const isBreaking = Boolean(typeMatch?.[2])
+        const isHigh =
+            impactTrailer !== undefined
+                ? impactTrailer >= 0.7 || isBreaking
+                : commitType === 'feat' || commitType === 'fix' || isBreaking
+        if (isHigh) {
+            highImpact++
+        } else {
+            lowImpact++
+        }
+        return {
+            hash,
+            ...(commitType !== undefined ? { type: commitType } : {}),
+            isBreaking,
+            message: sliceUntrustedInline(
+                clipPreview(subject, MAX_COMMIT_SUBJECT_LEN),
+                MAX_COMMIT_SUBJECT_LEN + 1
+            ),
+        }
+    })
+
+    return {
+        stats: {
+            total: commits.length,
+            highImpact,
+            lowImpact,
+            avgConfidence: 1.0,
+        },
+        commits: commits.slice(0, Math.max(1, commitCount)),
+    }
+}
+
+let briefingTimeFormatter: Intl.DateTimeFormat | undefined
+
+export function formatBriefingLocalTime(now = new Date()): string {
+    try {
+        briefingTimeFormatter ??= new Intl.DateTimeFormat('en-US', {
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+            timeZoneName: 'short',
+        })
+        const parts = briefingTimeFormatter.formatToParts(now)
+        const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? ''
+        return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')} ${get('timeZoneName')}`
+    } catch {
+        return now.toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+    }
+}
+
+/**
+ * Async git log for the briefing system summary.
+ * [INTENT] Single subprocess: the briefing no longer renders commit hyperlinks, so the
+ * `@{u}..HEAD` push-state probe (and its 404-link failure mode) is gone.
+ */
+export async function fetchGitHistoryFromRepoAsync(
+    root: string,
+    commitCount: number
+): Promise<GitHistorySummary> {
+    const fetchLimit = Math.max(1, commitCount)
+    const { stdout } = await execFileAsync(
+        'git',
+        [
+            'log',
+            '-n',
+            String(fetchLimit),
+            '--abbrev=8',
+            '--format=%h%x1f%s%x1f%(trailers:key=History-Impact,valueonly=true,separator=,)',
+        ],
+        {
+            cwd: root,
+            encoding: 'utf-8',
+            timeout: 3000,
+            windowsHide: true,
+            env: getSanitizedGitEnv(),
+        }
+    )
+    return parseGitCommitLines(stdout, commitCount)
+}
+
+/** Probe standard code-map locations under `root`, returning the first matching relative POSIX path. */
+export async function readCodeMapPathAsync(root: string | null): Promise<string | null> {
+    if (root === null) return null
+    const checks = await Promise.all(
+        CODE_MAP_CANDIDATES.map((relPath) =>
+            fsPromises
+                .lstat(path.join(root, ...relPath.split('/')))
+                .then((stat) => (!stat.isSymbolicLink() && stat.isFile() ? relPath : null), () => null)
+        )
+    )
+    return checks.find((p): p is NonNullable<typeof p> => p !== null) ?? null
+}
+
+/** Read `.test-output/health-status.json` `ok` flag (null when absent/invalid). */
+export async function readLocalCheckAsync(root: string | null): Promise<boolean | null> {
+    if (root === null) return null
+    return fsPromises
+        .readFile(path.join(root, '.test-output', 'health-status.json'), 'utf-8')
+        .then((content) => {
+            const parsed: unknown = JSON.parse(content)
+            return isRecord(parsed) && typeof parsed['ok'] === 'boolean' ? parsed['ok'] : null
+        })
+        .catch(() => null)
+}
+
+/** Async non-blocking repository indicator probe for briefing system summary. */
+export async function readRepoIndicatorsAsync(root: string | null): Promise<{
+    hasCodeMap: boolean
+    codeMapPath: string | null
+    localCheck: boolean | null
+}> {
+    if (root === null) return { hasCodeMap: false, codeMapPath: null, localCheck: null }
+    const [codeMapPath, localCheck] = await Promise.all([
+        readCodeMapPathAsync(root),
+        readLocalCheckAsync(root),
+    ])
+    return { hasCodeMap: codeMapPath !== null, codeMapPath, localCheck }
+}

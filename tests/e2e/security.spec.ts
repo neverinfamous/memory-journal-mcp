@@ -114,7 +114,7 @@ test.describe('HTTP Transport Security & Limits', () => {
             expect(hsts).toContain('max-age=')
             expect(hsts).toContain('includeSubDomains')
         } finally {
-            stopServer(HSTS_PORT)
+            await stopServer(HSTS_PORT)
         }
     })
 })

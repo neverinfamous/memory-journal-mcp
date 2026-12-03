@@ -1,0 +1,177 @@
+/**
+ * Repo Map Anchor Aggregation Queries
+ *
+ * [INTENT] Single indexed SQLite query summarizing `entry_anchors` per normalized
+ * file path and rolled up to ancestor directories for `memory://repo-map/{+repo}`.
+ */
+
+import type { Database } from 'better-sqlite3'
+import { effectiveWorkspace } from '../workspace-scope.js'
+
+export interface RepoMapPathAnchorSummary {
+    totalCount: number
+    activeCount: number
+    staleCount: number
+    recentIds: number[]
+}
+
+export interface RepoMapAnchorSummary {
+    byPath: Map<string, RepoMapPathAnchorSummary>
+    totalActive: number
+    totalStale: number
+    distinctPaths: number
+}
+
+interface AnchorRow {
+    anchor_path: string
+    entry_id: number
+    status: string
+}
+
+interface MutableBucket {
+    seenEntries: Set<number>
+    activeEntries: Set<number>
+    staleEntries: Set<number>
+    recentIds: number[]
+}
+
+const DEFAULT_ANCHOR_ROW_LIMIT = 500
+const MAX_ANCHOR_ROW_LIMIT = 1000
+const MAX_RECENT_IDS_PER_PATH = 3
+
+/**
+ * Strip `#symbol` suffixes, normalize separators to POSIX `/`, and reject traversal segments.
+ */
+export function normalizeAnchorFilePath(raw: string): string | null {
+    const hashIdx = raw.indexOf('#')
+    const base = (hashIdx === -1 ? raw : raw.slice(0, hashIdx)).trim()
+    if (base === '') return null
+    const posix = base.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+|\/+$/g, '')
+    if (posix === '') return null
+    const segments = posix.split('/')
+    for (const seg of segments) {
+        if (seg === '' || seg === '.' || seg === '..') return null
+    }
+    return posix
+}
+
+function getOrCreateBucket(map: Map<string, MutableBucket>, key: string): MutableBucket {
+    let bucket = map.get(key)
+    if (bucket === undefined) {
+        bucket = {
+            seenEntries: new Set<number>(),
+            activeEntries: new Set<number>(),
+            staleEntries: new Set<number>(),
+            recentIds: [],
+        }
+        map.set(key, bucket)
+    }
+    return bucket
+}
+
+function recordEntryOnPath(
+    buckets: Map<string, MutableBucket>,
+    pathKey: string,
+    entryId: number,
+    isStale: boolean
+): void {
+    const bucket = getOrCreateBucket(buckets, pathKey)
+    if (isStale) {
+        bucket.staleEntries.add(entryId)
+    } else {
+        bucket.activeEntries.add(entryId)
+    }
+    if (!bucket.seenEntries.has(entryId)) {
+        bucket.seenEntries.add(entryId)
+        if (bucket.recentIds.length < MAX_RECENT_IDS_PER_PATH) {
+            bucket.recentIds.push(entryId)
+        }
+    }
+}
+
+function rollUpAncestors(
+    buckets: Map<string, MutableBucket>,
+    filePath: string,
+    entryId: number,
+    isStale: boolean
+): void {
+    let slashIdx = filePath.lastIndexOf('/')
+    while (slashIdx > 0) {
+        const dirPath = filePath.slice(0, slashIdx)
+        recordEntryOnPath(buckets, dirPath, entryId, isStale)
+        slashIdx = dirPath.lastIndexOf('/')
+    }
+}
+
+/**
+ * Query in-scope `entry_anchors` joined with live `memory_journal` rows,
+ * returning per-file and rolled-up ancestor-directory anchor summaries.
+ */
+export function queryRepoMapAnchors(
+    db: Database,
+    workspaceId?: string,
+    projectNumber?: number,
+    limit = DEFAULT_ANCHOR_ROW_LIMIT
+): RepoMapAnchorSummary {
+    const safeLimit = Number.isFinite(limit)
+        ? Math.min(Math.max(1, Math.floor(limit)), MAX_ANCHOR_ROW_LIMIT)
+        : DEFAULT_ANCHOR_ROW_LIMIT
+    const ws = effectiveWorkspace(workspaceId)
+    const scopedWs = ws !== '*'
+    const scopedProject =
+        projectNumber !== undefined && Number.isInteger(projectNumber) && projectNumber > 0
+
+    const wsClause = scopedWs ? ' AND m.workspace_id = ?' : ''
+    const projClause = scopedProject ? ' AND m.project_number = ?' : ''
+    const params: unknown[] = [
+        ...(scopedWs ? [ws] : []),
+        ...(scopedProject ? [projectNumber] : []),
+        safeLimit,
+    ]
+
+    const rows = db
+        .prepare<unknown[], AnchorRow>(
+            `SELECT ea.anchor_path AS anchor_path,
+                    ea.entry_id AS entry_id,
+                    ea.status AS status
+             FROM entry_anchors ea
+             JOIN memory_journal m ON m.id = ea.entry_id
+             WHERE m.deleted_at IS NULL${wsClause}${projClause}
+             ORDER BY m.timestamp DESC, m.id DESC, ea.id DESC
+             LIMIT ?`
+        )
+        .all(...params)
+
+    const buckets = new Map<string, MutableBucket>()
+    const distinctFiles = new Set<string>()
+    let totalActive = 0
+    let totalStale = 0
+
+    for (const row of rows) {
+        const filePath = normalizeAnchorFilePath(row.anchor_path)
+        if (filePath === null) continue
+        const isStale = row.status === 'stale'
+        if (isStale) totalStale += 1
+        else totalActive += 1
+        distinctFiles.add(filePath)
+        recordEntryOnPath(buckets, filePath, row.entry_id, isStale)
+        rollUpAncestors(buckets, filePath, row.entry_id, isStale)
+    }
+
+    const byPath = new Map<string, RepoMapPathAnchorSummary>()
+    for (const [key, bucket] of buckets) {
+        byPath.set(key, {
+            totalCount: bucket.seenEntries.size,
+            activeCount: bucket.activeEntries.size,
+            staleCount: bucket.staleEntries.size,
+            recentIds: bucket.recentIds,
+        })
+    }
+
+    return {
+        byPath,
+        totalActive,
+        totalStale,
+        distinctPaths: distinctFiles.size,
+    }
+}

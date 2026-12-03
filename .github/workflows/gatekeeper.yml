@@ -8,6 +8,9 @@ on:
     branches: [main]
     tags: ['v*']
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   lint:
     uses: ./.github/workflows/lint-and-test.yml
@@ -29,8 +32,7 @@ jobs:
   trivy:
     uses: ./.github/workflows/security-update.yml
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
       issues: write
       security-events: write
 
@@ -53,11 +55,9 @@ jobs:
       needs.e2e.result == 'success'
     uses: ./.github/workflows/docker-publish.yml
     permissions:
-      contents: write
+      contents: read
       packages: write
       security-events: write
-      issues: write
-      pull-requests: write
       id-token: write
       attestations: write
       deployments: write

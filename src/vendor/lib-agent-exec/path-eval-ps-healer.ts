@@ -1,0 +1,261 @@
+// @ts-nocheck
+import path from 'node:path';
+import { type buildNonCodeSpans, findSpanContaining, isIndexInSpans } from './quote-spans.js';
+import { healSingleEvalPath, isPosixSystemPath } from './path-eval-path.js';
+import { logPathHeal, type PathProbeCache } from './path-healer.js';
+
+export type EvalHealTarget = 'windows' | 'wsl2';
+export type EvalNonCodeSpans = ReturnType<typeof buildNonCodeSpans>;
+
+export const LEADING_QUOTE_RE = /^['"`]/;
+export const LEADING_WS_RE = /^[ \t]*/;
+export const WS_ONLY_RE = /^\s+$/;
+const UNSAFE_HEALED_EVAL_META_RE = /[;&|`$<>()\r\n\0]/;
+const UNSAFE_QUOTED_EVAL_RE = /[\r\n\0]/;
+const PWSH_SMART_SINGLE_QUOTES_RE = /[\u2018-\u201b]/;
+const PWSH_SMART_DOUBLE_QUOTES_RE = /[\u201c-\u201e]/;
+
+export function emitEvalPathHeal(hint: string, action: string, deferredLogs?: string[]): void {
+  if (deferredLogs !== undefined) {
+    deferredLogs.push(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: ${action}\x1b[0m`);
+    return;
+  }
+  logPathHeal(hint, action);
+}
+
+export function quoteWrap(token: string, healed: string, target?: EvalHealTarget): string | null {
+  if (UNSAFE_QUOTED_EVAL_RE.test(healed)) return null;
+  const quote = token.startsWith('"') ? '"' : (token.startsWith("'") ? "'" : '');
+  if (quote.length > 0) {
+    if (healed.includes(quote)) return null;
+    if (target !== 'wsl2') {
+      if (quote === "'" && PWSH_SMART_SINGLE_QUOTES_RE.test(healed)) return null;
+      if (quote === '"' && PWSH_SMART_DOUBLE_QUOTES_RE.test(healed)) return null;
+    }
+    if (quote === '"' && (target === 'wsl2' ? /[$`\\]/ : /[$`]/).test(healed)) return null;
+    return `${quote}${healed}${quote}`;
+  }
+  if (UNSAFE_HEALED_EVAL_META_RE.test(healed)) return null;
+  return /\s/.test(healed) ? `"${healed.replace(/"/g, '\\"')}"` : healed;
+}
+
+function findQuotedTokenEnd(input: string, openIdx: number, quote: string): number {
+  let i = openIdx + 1;
+  while (i < input.length) {
+    const inner = input[i];
+    if (inner === '\\' && quote !== "'" && i + 1 < input.length) { i += 2; continue; }
+    if (inner === quote) return i + 1;
+    i++;
+  }
+  return -1;
+}
+
+function isWsCode(c: number): boolean {
+  return c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12;
+}
+
+/** [INTENT]: Losslessly split unquoted whitespace and quoted tokens so unbalanced quotes abort healing instead of breaking quotes. */
+export function tokenizeEvalArgsLossless(input: string): string[] | null {
+  const tokens: string[] = [];
+  let i = 0;
+  const len = input.length;
+  while (i < len) {
+    if (isWsCode(input.charCodeAt(i))) {
+      const start = i;
+      while (i < len && isWsCode(input.charCodeAt(i))) i++;
+      tokens.push(input.slice(start, i));
+      continue;
+    }
+    const start = i;
+    while (i < len && !isWsCode(input.charCodeAt(i))) {
+      const ch = input[i];
+      if (ch === '"' || ch === "'" || ch === '`') {
+        const end = findQuotedTokenEnd(input, i, ch);
+        if (end === -1) return null;
+        i = end;
+        continue;
+      }
+      if (ch === '\\' && i + 1 < len) { i += 2; continue; }
+      i++;
+    }
+    tokens.push(input.slice(start, i));
+  }
+  return tokens;
+}
+
+function findEvalStatementEnd(code: string, argsStart: number, spans: EvalNonCodeSpans): number {
+  let endIdx = argsStart;
+  while (endIdx < code.length) {
+    const span = findSpanContaining(spans, endIdx);
+    if (span !== undefined) {
+      if (code[span.start] === '#') break;
+      endIdx = span.end;
+      continue;
+    }
+    const ch = code[endIdx];
+    if (ch === ';' || ch === '&' || ch === '|' || ch === '\n') break;
+    if (ch === '#' && (endIdx === 0 || /[\s;(]/.test(code[endIdx - 1] ?? ''))) break;
+    endIdx++;
+  }
+  return endIdx;
+}
+
+export function rewriteEvalStatements(
+  code: string,
+  headPattern: RegExp,
+  getSpans: () => EvalNonCodeSpans,
+  rewriteMatch: (prefixWs: string, cmdWord: string, restArgs: string, cmdOffset: number, spans: EvalNonCodeSpans) => string | null,
+): string {
+  let spans: EvalNonCodeSpans | null = null;
+  let lastCopied = 0;
+  let parts: string[] | null = null;
+  headPattern.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = headPattern.exec(code)) !== null) {
+    const matchStart = m.index;
+    if (matchStart < lastCopied) {
+      headPattern.lastIndex = lastCopied;
+      continue;
+    }
+    spans ??= getSpans();
+    if (isIndexInSpans(spans, matchStart)) continue;
+    const prefixWs = m[1] ?? '';
+    const cmdWord = m[2] ?? '';
+    const argsStart = matchStart + m[0].length;
+    const endIdx = findEvalStatementEnd(code, argsStart, spans);
+    const replacement = rewriteMatch(prefixWs, cmdWord, code.slice(argsStart, endIdx), matchStart, spans);
+    if (replacement !== null) {
+      parts ??= [];
+      parts.push(code.slice(lastCopied, matchStart), replacement);
+      lastCopied = endIdx;
+    }
+    headPattern.lastIndex = endIdx;
+  }
+  if (parts === null) return code;
+  parts.push(code.slice(lastCopied));
+  return parts.join('');
+}
+
+const READONLY_PS_PATH_CMDLETS: ReadonlySet<string> = new Set([
+  'get-content', 'gc', 'type', 'get-childitem', 'gci', 'select-string', 'sls',
+  'test-path', 'get-item', 'gi', 'resolve-path', 'rvpa', 'get-filehash',
+]);
+const DIR_CAPABLE_PS_CMDLETS: ReadonlySet<string> = new Set([
+  'get-childitem', 'gci', 'test-path', 'get-item', 'gi', 'resolve-path', 'rvpa',
+]);
+const PS_READ_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '-encoding', '-tail', '-totalcount', '-first', '-last', '-depth',
+  '-filter', '-include', '-exclude', '-delimiter', '-readcount',
+]);
+const PS_CMDLET_HEAD_RE = /(?:^|(?<=[;&|\n]))([ \t]*)(Get-Content|gc|type|Get-ChildItem|gci)\b/gi;
+const PS_INTERP_BASENAME_RE = /^(?:pwsh|powershell|cmd)(?:\.exe)?$/i;
+const GCI_CMDLET_RE = /Get-ChildItem|gci/i;
+const TS_KEYWORD_PREFIX_RE = /\b(?:export|import|declare)\s+$/;
+const TS_DECL_REST_RE = /^[ \t]*(?:[=:<{]|extends\b|[A-Za-z_$][\w$]*[ \t]*(?:<[^>\r\n]*>[ \t]*)?=)/;
+const CODE_TS_JS_INDICATOR_RE = /\b(?:const|let|var|function|import|export|interface)\b/;
+const PS_CMDLET_NAME_RE = /^([a-zA-Z][a-zA-Z0-9-]*)\b/;
+const FIND_STMT_RE = /(?:^|(?<=[;&|\n]))[ \t]*find\b/i;
+const PATH_FLAG_RE = /(-Path\s+)(?:"([^"]+)"|'([^']+)'|([^\s"'`;|]+))/gi;
+
+function isLikelyTypeScriptTypeOrJs(code: string, offset: number, cmdlet: string, restArgs: string, hasCodeLevelTsOrJs: () => boolean): boolean {
+  if (cmdlet.toLowerCase() !== 'type') return false;
+  const before = code.slice(Math.max(0, offset - 32), offset);
+  if (TS_KEYWORD_PREFIX_RE.test(before)) return true;
+  if (TS_DECL_REST_RE.test(restArgs)) return true;
+  return hasCodeLevelTsOrJs();
+}
+
+function extractPsLeadingPath(restTokens: readonly string[]): { prefix: string; targetToken: string; suffix: string } | null {
+  let i = 0;
+  let prefix = '';
+  while (i < restTokens.length) {
+    const tok = restTokens[i] ?? '';
+    if (WS_ONLY_RE.test(tok)) { prefix += tok; i++; continue; }
+    if (!tok.startsWith('-')) return { prefix, targetToken: tok, suffix: restTokens.slice(i + 1).join('') };
+    const lower = tok.toLowerCase();
+    prefix += tok;
+    i++;
+    if (lower === '-path' || lower === '-literalpath') {
+      while (i < restTokens.length && WS_ONLY_RE.test(restTokens[i] ?? '')) { prefix += restTokens[i]; i++; }
+      const targetToken = restTokens[i];
+      if (targetToken === undefined) return null;
+      return { prefix, targetToken, suffix: restTokens.slice(i + 1).join('') };
+    }
+    if (!tok.includes(':') && PS_READ_VALUE_FLAGS.has(lower)) {
+      while (i < restTokens.length && WS_ONLY_RE.test(restTokens[i] ?? '')) { prefix += restTokens[i]; i++; }
+      if (i < restTokens.length) { prefix += restTokens[i]; i++; }
+    }
+  }
+  return null;
+}
+
+export function healEvalPowerShell(
+  code: string, cwd: string, target: EvalHealTarget | undefined, getSpans: () => EvalNonCodeSpans,
+  deferredLogs?: string[], interpreter?: string, cache?: PathProbeCache,
+): string {
+  if (target === 'wsl2') return code;
+  if (interpreter !== undefined && !PS_INTERP_BASENAME_RE.test(path.basename(interpreter.trim()))) return code;
+  let codeLevelTsOrJs: boolean | null = null;
+  const hasCodeLevelTsOrJs = (): boolean => (codeLevelTsOrJs ??= CODE_TS_JS_INDICATOR_RE.test(code) || code.includes('=>'));
+  return rewriteEvalStatements(code, PS_CMDLET_HEAD_RE, getSpans, (prefixWs, cmdlet, restArgs, offset) => {
+    if (isLikelyTypeScriptTypeOrJs(code, offset, cmdlet, restArgs, hasCodeLevelTsOrJs)) return null;
+    const tokens = tokenizeEvalArgsLossless(restArgs);
+    if (tokens === null) return null;
+    const parsed = extractPsLeadingPath(tokens);
+    if (parsed === null || LEADING_QUOTE_RE.test(parsed.targetToken) || /['"`]$/.test(parsed.targetToken)) return null;
+    const healed = healSingleEvalPath(parsed.targetToken, GCI_CMDLET_RE.test(cmdlet), cwd, target, cache);
+    if (healed === null) return null;
+    const wrapped = quoteWrap(parsed.targetToken, healed, target);
+    if (wrapped === null) return null;
+    emitEvalPathHeal(`Path '${parsed.targetToken}' in eval code not found on disk, but found at '${healed}'.`, `Auto-correcting eval command to '${cmdlet}${parsed.prefix}${wrapped}'... (Frictionless Recovery)`, deferredLogs);
+    return `${prefixWs}${cmdlet}${parsed.prefix}${wrapped}${parsed.suffix}`;
+  });
+}
+
+function getReadOnlyPsPathMode(code: string, offset: number, spans: EvalNonCodeSpans): 'dir' | 'file' | null {
+  let prevBoundary = -1;
+  let i = offset - 1;
+  while (i >= 0) {
+    const span = findSpanContaining(spans, i);
+    if (span !== undefined) {
+      i = span.start - 1;
+      continue;
+    }
+    const ch = code[i];
+    if (ch === ';' || ch === '&' || ch === '|' || ch === '\n') {
+      prevBoundary = i;
+      break;
+    }
+    i--;
+  }
+  const leadingStmt = code.slice(prevBoundary + 1, offset).trim();
+  const name = leadingStmt.match(PS_CMDLET_NAME_RE)?.[1]?.toLowerCase();
+  if (name === undefined || !READONLY_PS_PATH_CMDLETS.has(name)) return null;
+  return DIR_CAPABLE_PS_CMDLETS.has(name) ? 'dir' : 'file';
+}
+
+export function healEvalPathFlag(
+  code: string, cwd: string, target: EvalHealTarget | undefined, getSpans: () => EvalNonCodeSpans,
+  deferredLogs?: string[], interpreter?: string, cache?: PathProbeCache,
+): string {
+  if (target === 'wsl2') return code;
+  if (interpreter !== undefined && !PS_INTERP_BASENAME_RE.test(path.basename(interpreter.trim()))) return code;
+  if (!code.includes('-Path') && !code.includes('-path') && !/-path\s/i.test(code)) return code;
+  if (FIND_STMT_RE.test(code)) return code;
+  let spans: EvalNonCodeSpans | null = null;
+  PATH_FLAG_RE.lastIndex = 0;
+  return code.replace(PATH_FLAG_RE, (fullMatch: string, flagPrefix: string, qDouble: string | undefined, qSingle: string | undefined, unquoted: string | undefined, offset: number) => {
+    spans ??= getSpans();
+    const mode = isIndexInSpans(spans, offset) ? null : getReadOnlyPsPathMode(code, offset, spans);
+    if (mode === null) return fullMatch;
+    const rawPath = qDouble ?? qSingle ?? unquoted ?? '';
+    if (rawPath.length === 0 || rawPath.includes('*') || rawPath.includes('?') || isPosixSystemPath(rawPath)) return fullMatch;
+    const healed = healSingleEvalPath(rawPath, mode === 'dir', cwd, target, cache);
+    if (healed === null) return fullMatch;
+    const rawToken = qDouble !== undefined ? `"${rawPath}"` : (qSingle !== undefined ? `'${rawPath}'` : rawPath);
+    const wrapped = quoteWrap(rawToken, healed, target);
+    if (wrapped === null) return fullMatch;
+    emitEvalPathHeal(`-Path '${rawPath}' in eval code not found on disk, but found at '${healed}'.`, `Auto-correcting -Path in eval command to '${healed}'... (Frictionless Recovery)`, deferredLogs);
+    return `${flagPrefix}${wrapped}`;
+  });
+}

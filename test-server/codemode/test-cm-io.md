@@ -15,13 +15,12 @@ Test the unified IO namespace, testing both legacy `exportEntries` formats and t
 
 **Workflow after testing:**
 
-1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/server-instructions.ts`. **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
-3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `npx tsc --noEmit`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
+3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
-4. **Commit**: Immediately commit passing changes using the `bun ./.agents/scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --add <path>` utility. Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `npx tsc --noEmit` yourself, you are autonomous.
+4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary.
-   - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
 ## Phase 26: IO & Interoperability via Code Mode
@@ -61,20 +60,22 @@ return {
 ### 26.2 Markdown File Orchestration
 
 ```javascript
-// Test code:
-const MOCK_DIR = 'c:/Users/chris/Desktop/memory-journal-mcp/test-server/codemode/cm_test_export'
+// Test code (if ALLOWED_IO_ROOTS excludes /workspace/memory-journal-mcp, substitute a throwaway path inside an active ALLOWED_IO_ROOTS root and delete the exported folder afterward):
+const MOCK_DIR = '/workspace/memory-journal-mcp/test-server/codemode/cm_test_export'
 
 // Export 5 entries to temporary directory
 const exportResult = await mj.io.exportMarkdown({
   output_dir: MOCK_DIR,
   limit: 5,
 })
+if (!exportResult.success) return { success: false, error: exportResult.error }
 
 // Run dry-run import on the sandbox folder
 const importResult = await mj.io.importMarkdown({
   source_dir: MOCK_DIR,
   dry_run: true,
 })
+if (!importResult.success) return { success: false, error: importResult.error }
 
 // Path Traversal Security
 const traversal = await mj.io.exportMarkdown({
@@ -84,7 +85,7 @@ const traversal = await mj.io.exportMarkdown({
 
 return {
   exportSuccess: exportResult.success,
-  exportedCount: exportResult.exportedCount ?? 0,
+  exportedCount: exportResult.exported_count ?? 0,
   validDir: exportResult.output_dir?.replace(/\\/g, '/') === MOCK_DIR,
   dryRunSuccess: importResult.success,
   isDryRun: importResult.dry_run === true,
@@ -106,8 +107,8 @@ return {
 ### 26.3 External Imports (`importExternal`)
 
 ```javascript
-// Test code:
-const MOCK_DIR = 'c:/Users/chris/Desktop/memory-journal-mcp/test-server/codemode/cm_test_export'
+// Test code (if ALLOWED_IO_ROOTS excludes /workspace/memory-journal-mcp, substitute the same throwaway path inside an active ALLOWED_IO_ROOTS root and delete the exported folder after Phase 26.3):
+const MOCK_DIR = '/workspace/memory-journal-mcp/test-server/codemode/cm_test_export'
 
 // Note: Test depends on some files existing in the mock dir
 const externalResult = await mj.io.importExternal({
@@ -115,6 +116,7 @@ const externalResult = await mj.io.importExternal({
   source_format: 'notion',
   dry_run: true,
 })
+if (!externalResult.success) return { success: false, error: externalResult.error }
 
 return {
   externalSuccess: externalResult.success,
@@ -139,4 +141,4 @@ return {
 - `mj.io.exportMarkdown` securely sanitizes output paths and rejects `../` traversal attempts.
 - `mj.io.importMarkdown` successfully identifies `.md` files and provides simulated dry-run statistics.
 - `mj.io.importExternal` gracefully parses external `.md` files with dry-run support.
-- `exportMarkdown` cleanly halts and throws structured errors attempting dir traversal or lacking `ALLOWED_IO_ROOTS` permission.
+- `exportMarkdown` cleanly halts and returns structured errors (`success: false`, `code: 'PATH_TRAVERSAL'`) when attempting dir traversal or lacking `ALLOWED_IO_ROOTS` permission.

@@ -7,6 +7,14 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { callTool as _callTool } from '../../src/handlers/tools/index.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
+import { getTeamBackupTools } from '../../src/handlers/tools/team/backup-tools.js'
+import {
+    TeamBackupOutputSchema,
+    TeamBackupSchemaMcp,
+    TeamBackupsListOutputSchema,
+    TeamListBackupsSchemaMcp,
+} from '../../src/handlers/tools/team/schemas.js'
+import { isRecord } from '../../src/utils/type-guards.js'
 
 const callTool = (
     name: any,
@@ -277,6 +285,149 @@ describe('Team Backup and Export Tool Handlers', () => {
                 true
             )
             expect(listResult.hint).toBeUndefined()
+        })
+
+        it('enforces .describe() coverage, strict boundaries, and error classification on team_backup and team_list_backups', async () => {
+            const expectRec = (val: unknown): Record<string, unknown> => {
+                if (!isRecord(val)) {
+                    throw new Error(`Expected record object, received ${typeof val}`)
+                }
+                return val
+            }
+            const assertAllFieldsDescribed = (schema: unknown): void => {
+                if (!isRecord(schema) || !isRecord(schema['shape'])) {
+                    throw new Error('Expected ZodObject with shape')
+                }
+                for (const [key, field] of Object.entries(schema['shape'])) {
+                    const desc =
+                        isRecord(field) && typeof field['description'] === 'string'
+                            ? field['description']
+                            : undefined
+                    expect(desc, `Missing .describe() on '${key}'`).toBeDefined()
+                    expect((desc ?? '').trim().length, `Blank .describe() on '${key}'`).toBeGreaterThan(0)
+                }
+            }
+
+            assertAllFieldsDescribed(TeamBackupSchemaMcp)
+            assertAllFieldsDescribed(TeamListBackupsSchemaMcp)
+
+            const validationCases: Array<[string, Record<string, unknown>]> = [
+                ['team_backup', { workspace_id: '' }],
+                ['team_backup', { workspace_id: '   ' }],
+                ['team_backup', { workspace_id: 123 }],
+                ['team_backup', { workspace_id: 'a'.repeat(256) }],
+                ['team_backup', { project_number: 0 }],
+                ['team_backup', { project_number: -1 }],
+                ['team_backup', { project_number: 1.5 }],
+                ['team_backup', { project_number: '01' }],
+                ['team_backup', { project_number: 'abc' }],
+                ['team_backup', { project_number: true }],
+                ['team_backup', { name: 123 }],
+                ['team_backup', { name: 'foo\nbar' }],
+                ['team_backup', { name: 'bad\u0000name' }],
+                ['team_backup', { name: 'a'.repeat(256) }],
+                ['team_backup', { name: '%2e%2e' }],
+                ['team_backup', { session_id: 'sess-1' }],
+                ['team_backup', { unknown_key_xyz: 'abc' }],
+                ['team_list_backups', { workspace_id: '' }],
+                ['team_list_backups', { workspace_id: '   ' }],
+                ['team_list_backups', { workspace_id: 123 }],
+                ['team_list_backups', { workspace_id: 'a'.repeat(256) }],
+                ['team_list_backups', { project_number: 0 }],
+                ['team_list_backups', { project_number: -1 }],
+                ['team_list_backups', { project_number: 1.5 }],
+                ['team_list_backups', { project_number: '01' }],
+                ['team_list_backups', { project_number: 'abc' }],
+                ['team_list_backups', { project_number: true }],
+                ['team_list_backups', { session_id: 'sess-1' }],
+                ['team_list_backups', { unknown_key_xyz: 'abc' }],
+                ['team_list_backups', { limit: 5 }],
+                ['team_list_backups', { q: 'x' }],
+            ]
+
+            for (const [toolName, args] of validationCases) {
+                const res = expectRec(
+                    await callTool(toolName, args, personalDb, undefined, undefined, undefined, undefined, teamDb)
+                )
+                expect(res['success'], `${toolName} ${JSON.stringify(args)}`).toBe(false)
+                expect(res['code'], `${toolName} ${JSON.stringify(args)}`).toBe('VALIDATION_ERROR')
+                if (toolName === 'team_list_backups' && ('limit' in args || 'q' in args)) {
+                    expect(String(res['error'])).toContain('team_list_backups')
+                }
+            }
+
+            for (const badName of ['../escape', 'CON', 'foo:bar']) {
+                const res = expectRec(
+                    await callTool(
+                        'team_backup',
+                        { name: badName },
+                        personalDb,
+                        undefined,
+                        undefined,
+                        undefined,
+                        undefined,
+                        teamDb
+                    )
+                )
+                expect(res['success'], `team_backup ${badName}`).toBe(false)
+                expect(res['code'], `team_backup ${badName}`).toBe('PATH_TRAVERSAL')
+                expect(res['category'], `team_backup ${badName}`).toBe('validation')
+            }
+
+            // Valid scoped calls with string project_number coercion and output schema checks
+            const scopedBackup = expectRec(
+                await callTool(
+                    'team_backup',
+                    { workspace_id: 'test-ws', project_number: '999', name: 'team-test-scoped' },
+                    personalDb,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    teamDb
+                )
+            )
+            expect(scopedBackup['success']).toBe(true)
+            expect(scopedBackup['scopeNote']).toBe('Database-wide team backup')
+            expect(TeamBackupOutputSchema.safeParse(scopedBackup).success).toBe(true)
+
+            const scopedList = expectRec(
+                await callTool(
+                    'team_list_backups',
+                    { workspace_id: 'nonexistent', project_number: '999' },
+                    personalDb,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    teamDb
+                )
+            )
+            expect(scopedList['success']).toBe(true)
+            expect(scopedList['scopeNote']).toBe('Database-wide team backups')
+            expect('hint' in scopedList).toBe(false)
+            expect(TeamBackupsListOutputSchema.safeParse(scopedList).success).toBe(true)
+
+            // Direct tool handler undefined-params defaulting and empty-dir hint emission
+            const bareTools = getTeamBackupTools({ db: personalDb, teamDb })
+            const directBackup = expectRec(
+                await bareTools.find((t) => t.name === 'team_backup')?.handler(undefined)
+            )
+            expect(directBackup['success']).toBe(true)
+            expect(TeamBackupOutputSchema.safeParse(directBackup).success).toBe(true)
+
+            const emptyListTool = getTeamBackupTools({
+                db: personalDb,
+                teamDb: {
+                    listBackups: () => [],
+                    getBackupsDir: () => './.test-output/vitest/empty-team-backups',
+                } as never,
+            }).find((t) => t.name === 'team_list_backups')
+            const emptyList = expectRec(await emptyListTool?.handler(undefined))
+            expect(emptyList['success']).toBe(true)
+            expect(emptyList['total']).toBe(0)
+            expect(emptyList['hint']).toBe('No team backups found. Use team_backup to create one.')
+            expect(TeamBackupsListOutputSchema.safeParse(emptyList).success).toBe(true)
         })
     })
 })

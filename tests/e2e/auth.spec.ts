@@ -17,8 +17,8 @@ test.describe('Bearer Token Authentication', () => {
         await startServer(AUTH_PORT, ['--auth-token', AUTH_TOKEN])
     })
 
-    test.afterAll(() => {
-        stopServer(AUTH_PORT)
+    test.afterAll(async () => {
+        await stopServer(AUTH_PORT)
     })
 
     test('/health should be accessible without token (exempt)', async () => {

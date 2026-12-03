@@ -15,13 +15,12 @@ Systematic verification of structured error handling across all `mj.*` API group
 
 **Workflow after testing:**
 
-1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/server-instructions.ts`. **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
-3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `npx tsc --noEmit`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
+3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
-4. **Commit**: Immediately commit passing changes using the `bun ./.agents/scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --add <path>` utility. Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `npx tsc --noEmit` yourself, you are autonomous.
+4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary.
-   - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
 ## Phase 29B: Error Matrix via Code Mode (Continued)
@@ -38,14 +37,14 @@ const rebuildEmpty = await mj.admin.rebuildVectorIndex({})
 const auditEmpty = await mj.admin.searchAuditLog({})
 
 // Domain errors
-const updateBadId = await mj.admin.updateEntry({ id: 999999, content: 'fail' })
-const deleteBadId = await mj.admin.deleteEntry({ id: 999999 })
+const updateBadId = await mj.admin.updateEntry({ entry_id: 999999, content: 'fail' })
+const deleteBadId = await mj.admin.deleteEntry({ entry_id: 999999 })
 const mergeSame = await mj.admin.mergeTags({ source_tag: 'same', target_tag: 'same' })
-const addVecBadId = await mj.admin.addToVectorIndex({ id: 999999 })
+const addVecBadId = await mj.admin.addToVectorIndex({ entry_id: 999999 })
 
 // Type mismatches
-const updateStrId = await mj.admin.updateEntry({ id: 'abc', content: 'fail' })
-const deleteStrId = await mj.admin.deleteEntry({ id: 'abc' })
+const updateStrId = await mj.admin.updateEntry({ entry_id: 'abc', content: 'fail' })
+const deleteStrId = await mj.admin.deleteEntry({ entry_id: 'abc' })
 const auditLimitStr = await mj.admin.searchAuditLog({ limit: 'abc' })
 const auditLimitNeg = await mj.admin.searchAuditLog({ limit: -1 })
 

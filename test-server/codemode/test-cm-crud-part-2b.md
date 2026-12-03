@@ -15,13 +15,12 @@ Test core CRUD operations through the Code Mode `mj.*` API bridge: create, read,
 
 **Workflow after testing:**
 
-1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/server-instructions.ts`. **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
-3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `npx tsc --noEmit`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
+3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
-4. **Commit**: Immediately commit passing changes using the `bun ./.agents/scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --add <path>` utility. Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `npx tsc --noEmit` yourself, you are autonomous.
+4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary.
-   - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
 ## Phase 20: Core CRUD via Code Mode
@@ -30,38 +29,38 @@ Test core CRUD operations through the Code Mode `mj.*` API bridge: create, read,
 
 | Test               | Code                                                                                                                                                                                             | Expected Result      |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------- |
-| isPersonal: true  | `const r = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 5, isPersonal: true }); return { count: r.entries.length, allPersonal: r.entries.every(e => e.isPersonal === true) };`    | `allPersonal: true`  |
-| isPersonal: false | `const r = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 5, isPersonal: false }); return { count: r.entries.length, nonePersonal: r.entries.every(e => e.isPersonal === false) };` | `nonePersonal: true` |
+| is_personal: true  | `const r = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 5, is_personal: true }); return { count: r.entries.length, allPersonal: r.entries.every(e => e.isPersonal === true) };`    | `allPersonal: true`  |
+| is_personal: false | `const r = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 5, is_personal: false }); return { count: r.entries.length, nonePersonal: r.entries.every(e => e.isPersonal === false) };` | `nonePersonal: true` |
 
 ### 20.9 test_simple & error_handling via Code Mode
 
 | Test             | Code                                                        | Expected Result                    |
 | ---------------- | ----------------------------------------------------------- | ---------------------------------- |
 | Positional alias | `return await mj.core.testSimple({ message: "CM3 test" });` | `{ message: "..." }` echoing input |
-| testErrorHandling| `return await mj.core.testErrorHandling({ code: "validation" });` | `{ success: false }` |
-| triggerProgress  | `return await mj.core.triggerProgress({ message: "CM3", percent: 50 });` | `{ success: true }` |
+| testErrorHandling| `return await mj.core.testErrorHandling({ error_type: "zod" });` | `{ success: false }` |
+| triggerProgress  | `return await mj.core.triggerProgress({});` | `{ success: true }` |
 
 ### 20.10 Create Entry — project_owner & auto_context
 
 | Test               | Code                                                                                                                                                                                                     | Expected Result                           |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
 | With project_owner | `const r = await mj.core.createEntry({ workspace_id: "test-ws", content: "CM3 owner test", project_owner: "neverinfamous" }); return { success: r.success, owner: r.entry?.projectOwner };` | `success: true`, `owner: "neverinfamous"` |
-| auto_context off   | `const r = await mj.core.createEntry({ workspace_id: "test-ws", content: "CM3 no context", auto_context: false }); return { success: r.success, id: r.entry?.id };`                                            | `success: true`, entry created            |
+| Explicit auto_context | `const r = await mj.core.createEntry({ workspace_id: "test-ws", content: "CM3 explicit context", auto_context: JSON.stringify({ commits: ["abc1234"] }) }); return { success: r.success, id: r.entry?.id };` | `success: true`, entry created |
 ## Cleanup
 
-After testing, remove test entries created during Phase 20:
+After testing, remove test entries created during Phase 20 using `mj_execute_code`:
 
-| Cleanup Step             | Command/Action                                              |
-| ------------------------ | ----------------------------------------------------------- |
-| Delete full-params entry | `delete_entry(id: <full_params_id>, permanent: true)` |
-| Delete shared entry      | `delete_entry(id: <shared_id>, permanent: true)`      |
-| Delete update test entry | `delete_entry(id: <update_test_id>, permanent: true)` |
-| Delete owner test entry  | `delete_entry(id: <owner_test_id>, permanent: true)`  |
-| Delete toggle test entry | `delete_entry(id: <toggle_test_id>, permanent: true)` |
-| Delete issue link entry  | `delete_entry(id: <issue_link_id>, permanent: true)`  |
-| Delete history test entry| `delete_entry(id: <history_test_id>, permanent: true)`|
-| Delete recovery test entry| `delete_entry(id: <recovery_test_id>, permanent: true)`|
-| Delete locking test entry| `mj.admin.deleteEntry`   | N/A          | N/A         | `permanent: true`  | Yes (all temp test entries, including injected, auto-version, and string resolve) |
+| Cleanup Step             | Code Mode Action                                                         |
+| ------------------------ | ------------------------------------------------------------------------ |
+| Delete full-params entry | `await mj.admin.deleteEntry({ entry_id: <full_params_id>, permanent: true });` |
+| Delete shared entry      | `await mj.admin.deleteEntry({ entry_id: <shared_id>, permanent: true });` |
+| Delete update test entry | `await mj.admin.deleteEntry({ entry_id: <update_test_id>, permanent: true });` |
+| Delete owner test entry  | `await mj.admin.deleteEntry({ entry_id: <owner_test_id>, permanent: true });` |
+| Delete toggle test entry | `await mj.admin.deleteEntry({ entry_id: <toggle_test_id>, permanent: true });` |
+| Delete issue link entry  | `await mj.admin.deleteEntry({ entry_id: <issue_link_id>, permanent: true });` |
+| Delete history test entry| `await mj.admin.deleteEntry({ entry_id: <history_test_id>, permanent: true });` |
+| Delete recovery test entry| `await mj.admin.deleteEntry({ entry_id: <recovery_test_id>, permanent: true });` |
+| Delete locking test entry| `await mj.admin.deleteEntry({ entry_id: <locking_test_id>, permanent: true });` |
 
 ---
 
@@ -75,7 +74,7 @@ After testing, remove test entries created during Phase 20:
 - `create_entry` rejects invalid `type` and `significance_type` with structured errors
 - `create_entry` rejects empty content with structured error
 - `create_entry` with `project_owner` persists the field
-- `create_entry` with `auto_context: false` creates entry without auto-generated context
+- `create_entry` with explicit `auto_context` JSON string stores commit context
 - `create_entry` with `issueNumber` auto-populates `issueUrl`
 - `get_entry_by_id` returns `entryType`, `content`, `tags` via Code Mode (note: `importance`/`importanceBreakdown` are available at the top level)
 - `get_entry_by_id` with `include_relationships: false` omits relationship data
@@ -92,7 +91,7 @@ After testing, remove test entries created during Phase 20:
 - `trigger_progress` returns success via Code Mode
 - `restore_entry` and `list_deleted_entries` are functional and callable via Code Mode scripts
 - Keyset cursor pagination and `isArchived` status filters execute successfully via Code Mode scripts
-- `mj_execute_code` outer `workspace_id` parameter automatically injects into mutation tools inside the sandbox (Sandbox Wrapper Pattern)
+- `mj_execute_code` outer `project_number` / `workspace_id` parameters automatically inject into mutation tools inside the sandbox (Sandbox Wrapper Pattern)
 - `get_recent_entries` pagination exposes a correct `hasMore` convenience boolean
-- `mj_execute_code` outer `auto_version: true` parameter automatically prefetches and injects `expectedVersion` for updates
-- Number-based `workspace_id` parameters (`5`) auto-resolve to string safely without throwing VALIDATION_ERROR
+- `mj_execute_code` outer `auto_version: true` parameter automatically prefetches and injects `expected_version` for updates
+- String-based `project_number` parameters (`"5"`) auto-resolve to numeric safely without throwing VALIDATION_ERROR

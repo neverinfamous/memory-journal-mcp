@@ -5,6 +5,7 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { readResource } from '../../src/handlers/resources/index.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 
@@ -37,8 +38,9 @@ describe('Team Resource Handlers', () => {
         const entry1 = teamDb.createEntry({
             content: 'Team resource test alpha',
             tags: ['res-team'],
+            projectNumber: 1,
         })
-        const entry2 = teamDb.createEntry({ content: 'Team resource test beta' })
+        const entry2 = teamDb.createEntry({ content: 'Team resource test beta', projectNumber: 1 })
 
         const flagContext = {
             flag_type: 'blocker',
@@ -51,8 +53,9 @@ describe('Team Resource Handlers', () => {
         }
         const entry3 = teamDb.createEntry({
             content: 'flag:blocker @neverinfamous: API is down',
-            entryType: 'flag',
+            entryType: 'technical_note',
             autoContext: JSON.stringify(flagContext),
+            projectNumber: 1,
         })
 
         // Set author on entries via raw SQL
@@ -87,8 +90,8 @@ describe('Team Resource Handlers', () => {
                 undefined,
                 undefined,
                 undefined,
-                undefined,
-                teamDb
+                teamDb,
+                { defaultProjectNumber: 1 } as never
             )
 
             const data = result.data as {
@@ -116,23 +119,30 @@ describe('Team Resource Handlers', () => {
                 undefined,
                 undefined,
                 undefined,
-                undefined,
-                teamDb
+                teamDb,
+                { defaultProjectNumber: 1 } as never
             )
 
             expect(result.annotations?.lastModified).toBeDefined()
         })
 
-        it('should return error structure when team DB not configured', async () => {
-            const result = await readResource(
-                'memory://team/recent',
-                personalDb
-                // No teamDb
-            )
-
-            const data = result.data as { error: string; entries: unknown[]; count: number }
-            expect(data.error).toContain('Team database not configured')
-            expect(data.count).toBe(0)
+        it('should throw ResourceNotFound when team DB not configured', async () => {
+            let caught: unknown
+            try {
+                await readResource(
+                    'memory://team/recent',
+                    personalDb
+                    // No teamDb
+                )
+            } catch (err: unknown) {
+                caught = err
+            }
+            expect(caught).toBeInstanceOf(ProtocolError)
+            if (!(caught instanceof ProtocolError)) {
+                throw new Error('Expected ProtocolError')
+            }
+            expect(caught.code).toBe(ProtocolErrorCode.ResourceNotFound)
+            expect(caught.message).toContain('Team database not configured')
         })
     })
 
@@ -145,7 +155,6 @@ describe('Team Resource Handlers', () => {
             const result = await readResource(
                 'memory://team/statistics',
                 personalDb,
-                undefined,
                 undefined,
                 undefined,
                 undefined,
@@ -169,16 +178,23 @@ describe('Team Resource Handlers', () => {
             expect(alice!.count).toBeGreaterThan(0)
         })
 
-        it('should return error structure when team DB not configured', async () => {
-            const result = await readResource(
-                'memory://team/statistics',
-                personalDb
-                // No teamDb
-            )
-
-            const data = result.data as { configured: boolean; error: string }
-            expect(data.configured).toBe(false)
-            expect(data.error).toContain('Team database not configured')
+        it('should throw ResourceNotFound when team DB not configured', async () => {
+            let caught: unknown
+            try {
+                await readResource(
+                    'memory://team/statistics',
+                    personalDb
+                    // No teamDb
+                )
+            } catch (err: unknown) {
+                caught = err
+            }
+            expect(caught).toBeInstanceOf(ProtocolError)
+            if (!(caught instanceof ProtocolError)) {
+                throw new Error('Expected ProtocolError')
+            }
+            expect(caught.code).toBe(ProtocolErrorCode.ResourceNotFound)
+            expect(caught.message).toContain('Team database not configured')
         })
     })
 

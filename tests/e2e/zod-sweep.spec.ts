@@ -13,15 +13,30 @@
 
 import { test, expect } from './test-fixture.js'
 import { createClient, callToolRaw } from './helpers.js'
+import type { Client } from '@modelcontextprotocol/client'
 
 test.describe.configure({ mode: 'serial' })
+
+let sharedClient: Client | undefined
+
+test.beforeAll(async () => {
+    sharedClient = await createClient()
+})
+
+test.afterAll(async () => {
+    if (sharedClient) {
+        await sharedClient.close()
+        sharedClient = undefined
+    }
+})
 
 /**
  * Send {} to a tool and assert we get a structured handler error,
  * not a raw MCP error frame.
  */
 async function assertZodHandlerError(toolName: string) {
-    const client = await createClient()
+    const client = sharedClient ?? (await createClient())
+    const shouldClose = sharedClient === undefined
     try {
         const response = await callToolRaw(client, toolName, {})
 
@@ -62,7 +77,9 @@ async function assertZodHandlerError(toolName: string) {
             )
         }
     } finally {
-        await client.close()
+        if (shouldClose) {
+            await client.close()
+        }
     }
 }
 
@@ -71,7 +88,13 @@ async function assertZodHandlerError(toolName: string) {
 // =============================================================================
 
 test.describe('Zod Sweep: Core', () => {
-    const tools = ['create_entry', 'get_entry_by_id']
+    const tools = [
+        'create_entry',
+        'get_entry_by_id',
+        'get_entry_history',
+        'mark_anchors_stale',
+        'test_error_handling',
+    ]
 
     for (const tool of tools) {
         test(`${tool}({}) → handler error`, async () => {
@@ -85,7 +108,7 @@ test.describe('Zod Sweep: Core', () => {
 // =============================================================================
 
 test.describe('Zod Sweep: Search', () => {
-    const tools = ['search_by_date_range', 'semantic_search']
+    const tools = ['search_by_date_range', 'semantic_search', 'cross_team_search']
 
     for (const tool of tools) {
         test(`${tool}({}) → handler error`, async () => {
@@ -113,7 +136,20 @@ test.describe('Zod Sweep: Relationships', () => {
 // =============================================================================
 
 test.describe('Zod Sweep: Admin', () => {
-    const tools = ['update_entry', 'delete_entry', 'merge_tags', 'add_to_vector_index']
+    const tools = [
+        'update_entry',
+        'delete_entry',
+        'restore_entry',
+        'batch_create_entries',
+        'batch_update_entries',
+        'batch_delete_entries',
+        'register_project',
+        'update_project',
+        'delete_project',
+        'get_project',
+        'merge_tags',
+        'add_to_vector_index',
+    ]
 
     for (const tool of tools) {
         test(`${tool}({}) → handler error`, async () => {
@@ -128,6 +164,20 @@ test.describe('Zod Sweep: Admin', () => {
 
 test.describe('Zod Sweep: Backup', () => {
     const tools = ['restore_backup']
+
+    for (const tool of tools) {
+        test(`${tool}({}) → handler error`, async () => {
+            await assertZodHandlerError(tool)
+        })
+    }
+})
+
+// =============================================================================
+// IO Group (tools with required params)
+// =============================================================================
+
+test.describe('Zod Sweep: IO', () => {
+    const tools = ['export_markdown', 'import_markdown', 'import_external']
 
     for (const tool of tools) {
         test(`${tool}({}) → handler error`, async () => {
@@ -153,11 +203,40 @@ test.describe('Zod Sweep: Team', () => {
         'team_search_by_date_range',
         'team_update_entry',
         'team_delete_entry',
+        'team_restore_entry',
+        'team_batch_create_entries',
+        'team_batch_update_entries',
+        'team_batch_delete_entries',
+        'team_add_author_alias',
+        'team_remove_author_alias',
+        'team_import_markdown',
         'team_merge_tags',
         'team_link_entries',
         'team_semantic_search',
         'team_add_to_vector_index',
+        'team_add_member',
+        'team_update_member_role',
+        'team_remove_member',
+        'team_consolidate_authors',
+        'team_resolve_author',
+        'team_get_member',
+        'team_export_markdown',
+        'team_import_external',
     ]
+
+    for (const tool of tools) {
+        test(`${tool}({}) → handler error`, async () => {
+            await assertZodHandlerError(tool)
+        })
+    }
+})
+
+// =============================================================================
+// Git Group (tools with required params)
+// =============================================================================
+
+test.describe('Zod Sweep: Git', () => {
+    const tools = ['search_commits']
 
     for (const tool of tools) {
         test(`${tool}({}) → handler error`, async () => {
@@ -174,9 +253,12 @@ test.describe('Zod Sweep: GitHub', () => {
     const tools = [
         'get_github_issue',
         'get_github_pr',
+        'get_copilot_reviews',
         'create_github_issue_with_entry',
         'close_github_issue_with_entry',
+        'add_kanban_item',
         'move_kanban_item',
+        'delete_kanban_item',
         'get_github_milestone',
         'create_github_milestone',
         'update_github_milestone',

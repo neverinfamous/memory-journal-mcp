@@ -14,10 +14,13 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import type { TestInfo } from '@playwright/test'
 import { expect } from '@playwright/test'
-import { ChildProcess, spawn } from 'node:child_process'
-import { createWriteStream } from 'node:fs'
+import { ChildProcess, execFile, execFileSync, spawn } from 'node:child_process'
+import { createWriteStream, mkdirSync, type WriteStream } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
+
+const execFileAsync = promisify(execFile)
 
 export const DEFAULT_PORT = 3105
 
@@ -28,11 +31,13 @@ export const DEFAULT_PORT = 3105
  * Falls back to http://localhost:3105 if not set in project config.
  */
 export function getBaseURL(testInfo: TestInfo): string {
-    const customBaseURL = (testInfo.project.use as { baseURL?: string }).baseURL
-    if (customBaseURL) return customBaseURL
-
     const workerIndex = testInfo.parallelIndex ?? Number(process.env.TEST_PARALLEL_INDEX || 0)
-    return `http://localhost:${DEFAULT_PORT + workerIndex}`
+    const customBaseURL = (testInfo.project.use as { baseURL?: string }).baseURL
+    if (customBaseURL && customBaseURL !== `http://localhost:${String(DEFAULT_PORT)}`) {
+        return customBaseURL
+    }
+
+    return `http://localhost:${String(DEFAULT_PORT + workerIndex)}`
 }
 
 /**
@@ -67,6 +72,17 @@ export async function createClient(port?: number, authToken?: string): Promise<C
         { capabilities: { experimental: { progress: {} }, progress: {} } }
     )
     await client.connect(transport)
+
+    const originalClose = client.close.bind(client)
+    client.close = async () => {
+        try {
+            await transport.terminateSession()
+        } catch {
+            // Ignore termination errors if server is already closed or in stateless mode
+        }
+        await originalClose()
+    }
+
     return client
 }
 
@@ -74,44 +90,80 @@ export async function createClient(port?: number, authToken?: string): Promise<C
  * Call a tool and parse the JSON text response into a typed object.
  * Asserts the response has text content and returns the parsed payload.
  */
+const E2E_ENTRY_TOOLS = new Set([
+    'create_entry',
+    'update_entry',
+    'get_recent_entries',
+    'search_entries',
+    'search_by_date_range',
+    'semantic_search',
+    'link_entries',
+    'export_entries',
+    'team_create_entry',
+    'team_update_entry',
+    'batch_create_entries',
+    'team_get_recent',
+    'team_search',
+    'team_search_by_date_range',
+    'team_semantic_search',
+    'team_link_entries',
+    'team_export_entries',
+])
+
+function withDefaultE2EWorkspace(
+    toolName: string,
+    args: Record<string, unknown>
+): Record<string, unknown> {
+    if (E2E_ENTRY_TOOLS.has(toolName) && !('workspace_id' in args)) {
+        return { ...args, workspace_id: 'default' }
+    }
+    return args
+}
+
 export async function callToolAndParse(
     client: Client,
     toolName: string,
     args: Record<string, unknown>
 ): Promise<Record<string, unknown>> {
-    const entryTools = ['create_entry', 'update_entry', 'get_recent_entries', 'search_entries', 'search_by_date_range', 'semantic_search', 'link_entries', 'export_entries', 'team_create_entry', 'team_update_entry', 'batch_create_entries', 'team_get_recent_entries', 'team_search_entries', 'team_search_by_date_range', 'team_semantic_search', 'team_link_entries', 'team_export_entries'];
-    if (entryTools.includes(toolName) && !('workspace_id' in args)) {
-        args.workspace_id = 'default';
-    }
-    const response = await client.callTool({ name: toolName, arguments: args })
+    const response = await client.callTool({
+        name: toolName,
+        arguments: withDefaultE2EWorkspace(toolName, args),
+    })
 
-    if (response.isError) {
-        console.error(
-            'Tool call returned isError: true. Response:',
-            JSON.stringify(response, null, 2)
-        )
-    }
-    expect(response.isError).toBeUndefined()
     expect(Array.isArray(response.content)).toBe(true)
 
     const content = response.content as Array<{ type: string; text?: string }>
     expect(content.length).toBeGreaterThan(0)
 
     // MCP SDK may support unknown fields or ignore them. Check if attached natively:
+    let payload: Record<string, unknown>
     if ('structuredContent' in response && response.structuredContent) {
-        return response.structuredContent as Record<string, unknown>
+        payload = response.structuredContent as Record<string, unknown>
+    } else {
+        const first = content[0]
+        if (first === undefined || first.type !== 'text') {
+            throw new Error(`Expected first content block to have type 'text', got: ${JSON.stringify(first)}`)
+        }
+
+        // If the structed property was stripped by strict-schema SDK parsing, we cannot test the E2E JSON effectively from the test harness if it just says "[Structured output attached]".
+        // But since the original code was JSON stringified, if we encounter the optimization string, we have a problem.
+        if (first.text === '[Structured output attached]') {
+            throw new Error('SDK stripped structuredContent and only optimization text remains.')
+        }
+        if (typeof first.text !== 'string') {
+            throw new Error(`Expected text field on content block, got: ${JSON.stringify(first)}`)
+        }
+
+        payload = JSON.parse(first.text) as Record<string, unknown>
     }
 
-    const first = content[0]!
-    expect(first.type).toBe('text')
-
-    // If the structed property was stripped by strict-schema SDK parsing, we cannot test the E2E JSON effectively from the test harness if it just says "[Structured output attached]".
-    // But since the original code was JSON stringified, if we encounter the optimization string, we have a problem.
-    if (first.text === '[Structured output attached]') {
-        throw new Error('SDK stripped structuredContent and only optimization text remains.')
+    // Structured handler failures set isError and still return { success: false }.
+    // Any other isError is a transport or protocol failure.
+    if (response.isError === true && payload.success !== false) {
+        expect(response.isError, JSON.stringify(payload)).toBeUndefined()
     }
 
-    return JSON.parse(first.text!) as Record<string, unknown>
+    return payload
 }
 
 /**
@@ -138,11 +190,10 @@ export async function callToolRaw(
     content: Array<{ type: string; text: string }>
     isError?: boolean
 }> {
-    const entryTools = ['create_entry', 'update_entry', 'get_recent_entries', 'search_entries', 'search_by_date_range', 'semantic_search', 'link_entries', 'export_entries', 'team_create_entry', 'team_update_entry', 'batch_create_entries', 'team_get_recent_entries', 'team_search_entries', 'team_search_by_date_range', 'team_semantic_search', 'team_link_entries', 'team_export_entries'];
-    if (entryTools.includes(toolName) && !('workspace_id' in args)) {
-        args.workspace_id = 'default';
-    }
-    const response = await client.callTool({ name: toolName, arguments: args })
+    const response = await client.callTool({
+        name: toolName,
+        arguments: withDefaultE2EWorkspace(toolName, args),
+    })
     return response as {
         content: Array<{ type: string; text: string }>
         isError?: boolean
@@ -178,9 +229,90 @@ export function expectHandlerError(
 interface ManagedServer {
     process: ChildProcess
     port: number
+    logStream?: WriteStream
 }
 
 const managedServers = new Map<number, ManagedServer>()
+
+function killProcessTreeSync(proc: ChildProcess): void {
+    if (proc.exitCode !== null) return
+    try {
+        proc.kill('SIGKILL')
+    } catch {
+        // Process already exited
+    }
+    if (process.platform === 'win32' && proc.pid !== undefined) {
+        try {
+            execFileSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], {
+                stdio: 'ignore',
+                windowsHide: true,
+                timeout: 5000,
+            })
+        } catch {
+            // Process already exited
+        }
+    }
+}
+
+async function terminateChildProcess(proc: ChildProcess, gracefulMs = 3000): Promise<void> {
+    if (proc.exitCode !== null) return
+
+    const exitPromise = new Promise<boolean>((resolve) => {
+        proc.once('exit', () => resolve(true))
+    })
+
+    try {
+        proc.kill('SIGTERM')
+    } catch {
+        return
+    }
+
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const exited = await Promise.race([
+        exitPromise,
+        new Promise<boolean>((resolve) => {
+            timer = setTimeout(() => resolve(false), gracefulMs)
+            timer.unref()
+        }),
+    ])
+    if (timer !== undefined) clearTimeout(timer)
+
+    if (!exited && proc.exitCode === null) {
+        try {
+            proc.kill('SIGKILL')
+        } catch {
+            // Already exited
+        }
+        if (process.platform === 'win32' && proc.pid !== undefined) {
+            try {
+                await execFileAsync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], {
+                    windowsHide: true,
+                    timeout: 5000,
+                })
+            } catch {
+                // Already exited
+            }
+        }
+        let killTimer: ReturnType<typeof setTimeout> | undefined
+        await Promise.race([
+            exitPromise,
+            new Promise<void>((resolve) => {
+                killTimer = setTimeout(resolve, 2000)
+                killTimer.unref()
+            }),
+        ])
+        if (killTimer !== undefined) clearTimeout(killTimer)
+    }
+}
+
+// [INVARIANT] Safety net: if a Playwright worker exits abruptly, terminate any still-tracked child servers.
+process.once('exit', () => {
+    for (const server of managedServers.values()) {
+        killProcessTreeSync(server.process)
+        server.logStream?.end()
+    }
+    managedServers.clear()
+})
 
 /**
  * Start an MCP server as a child process with custom CLI args.
@@ -196,6 +328,12 @@ export async function startServer(
     dbSuffix?: string,
     options?: { cwd?: string; env?: Record<string, string | undefined> }
 ): Promise<void> {
+    if (managedServers.has(port)) {
+        await stopServer(port)
+    }
+
+    const e2eOutputDir = join(process.cwd(), '.test-output', 'e2e')
+    mkdirSync(e2eOutputDir, { recursive: true })
     const suffix = dbSuffix ? `${dbSuffix}-${port}` : String(port)
     const serverProcess = spawn(
         'node',
@@ -219,6 +357,9 @@ export async function startServer(
             env: Object.fromEntries(
                 Object.entries({
                     ...process.env,
+                    DISABLE_ISSUE_LOGGING: 'true',
+                    VECTOR_EAGER_INIT: 'false',
+                    DISABLE_BUNDLED_SKILLS: 'true',
                     GITHUB_TOKEN: '',
                     GITHUB_PERSONAL_ACCESS_TOKEN: '',
                     ALLOWED_IO_ROOTS: process.cwd(),
@@ -239,12 +380,14 @@ export async function startServer(
     serverProcess.stdout?.pipe(logStream)
     serverProcess.stderr?.pipe(logStream)
 
-    managedServers.set(port, { process: serverProcess, port })
+    managedServers.set(port, { process: serverProcess, port, logStream })
 
-    const maxAttempts = 600
-    for (let i = 0; i < maxAttempts; i++) {
+    const deadline = Date.now() + 90_000
+    while (Date.now() < deadline) {
         try {
-            const res = await fetch(`http://localhost:${port}/health`)
+            const res = await fetch(`http://localhost:${port}/health`, {
+                signal: AbortSignal.timeout(1000),
+            })
             if (res.ok) return
         } catch {
             // Server not ready yet
@@ -252,17 +395,28 @@ export async function startServer(
         await delay(50)
     }
 
-    serverProcess.kill()
+    await stopServer(port)
     throw new Error(`Server on port ${port} did not start within timeout`)
 }
 
 /**
- * Stop a managed server by port number.
+ * Stop a managed server by port number and wait for its process tree to exit.
  */
-export function stopServer(port: number): void {
+export async function stopServer(port: number): Promise<void> {
     const server = managedServers.get(port)
-    if (server) {
-        server.process.kill('SIGTERM')
-        managedServers.delete(port)
+    if (!server) return
+    managedServers.delete(port)
+    try {
+        await terminateChildProcess(server.process)
+    } finally {
+        server.logStream?.end()
     }
+}
+
+/**
+ * Stop all managed servers tracked by this worker.
+ */
+export async function stopAllServers(): Promise<void> {
+    const ports = Array.from(managedServers.keys())
+    await Promise.allSettled(ports.map((port) => stopServer(port)))
 }

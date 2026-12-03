@@ -121,9 +121,10 @@ test.describe('E2E Resource Reads: Template Resources', () => {
             const result = await readTemplateResource('memory://kanban/1')
             // It might gracefully degrade and return a stringified JSON error
             expect(result).toMatch(/(error|Project #1 not found)/)
-        } catch (error: any) {
+        } catch (error: unknown) {
             // Or it might throw an MCP error depending on the handler layer
-            expect(error.message).toMatch(/(GitHub API not available|Bad credentials|Not Found)/)
+            const msg = error instanceof Error ? error.message : String(error)
+            expect(msg).toMatch(/(GitHub API not available|Bad credentials|Not Found)/)
         }
     })
 
@@ -131,8 +132,9 @@ test.describe('E2E Resource Reads: Template Resources', () => {
         try {
             const result = await readTemplateResource('memory://kanban/1/diagram')
             expect(result).toMatch(/(error|Project #1 not found)/)
-        } catch (error: any) {
-            expect(error.message).toMatch(/(Invalid project number|GitHub API not available|Bad credentials|Not Found)/)
+        } catch (error: unknown) {
+            const msg = error instanceof Error ? error.message : String(error)
+            expect(msg).toMatch(/(Invalid project number|GitHub API not available|Bad credentials|Not Found)/)
         }
     })
 
@@ -140,8 +142,52 @@ test.describe('E2E Resource Reads: Template Resources', () => {
         try {
             const result = await readTemplateResource('memory://milestones/1')
             expect(result).toMatch(/(error|Project #1 not found|Milestone #1 not found)/)
-        } catch (error: any) {
-            expect(error.message).toMatch(/(GitHub API not available|Bad credentials|Not Found)/)
+        } catch (error: unknown) {
+            const msg = error instanceof Error ? error.message : String(error)
+            expect(msg).toMatch(/(GitHub API not available|Bad credentials|Not Found)/)
         }
+    })
+
+    test('memory://repo-map/default returns valid markdown response', async () => {
+        const text = await readTemplateResource('memory://repo-map/default?depth=1&include_git=false')
+        expect(text).toContain('# Repo Map ·')
+    })
+
+    test('memory://help/gotchas and memory://help/templates return text/markdown mimeType', async () => {
+        for (const uri of ['memory://help/gotchas', 'memory://help/templates']) {
+            const response = await client.readResource({ uri })
+            expect(response.contents[0]?.mimeType).toBe('text/markdown')
+        }
+        const coreResp = await client.readResource({ uri: 'memory://help/core' })
+        expect(coreResp.contents[0]?.mimeType).toBe('application/json')
+    })
+
+    test('memory://issues/999999/entries returns empty array with hint', async () => {
+        const text = await readTemplateResource('memory://issues/999999/entries')
+        const parsed = JSON.parse(text) as { issueNumber: number; count: number; hint?: string }
+        expect(parsed.issueNumber).toBe(999999)
+        expect(parsed.count).toBe(0)
+        expect(parsed.hint).toContain('No journal entries linked to this issue')
+    })
+
+    test('template boundary & error paths reject cleanly with structured MCP errors', async () => {
+        await expect(client.readResource({ uri: 'memory://issues/55' })).rejects.toThrow(
+            /Resource not found/i
+        )
+        await expect(client.readResource({ uri: 'memory://prs/67' })).rejects.toThrow(
+            /Resource not found/i
+        )
+        await expect(client.readResource({ uri: 'memory://milestones/abc' })).rejects.toThrow(
+            /Invalid milestone number/i
+        )
+        await expect(client.readResource({ uri: 'memory://staleness/abc' })).rejects.toThrow(
+            /Project number must be a valid integer/i
+        )
+        await expect(
+            client.readResource({ uri: 'memory://repo-map/default?path=../../etc' })
+        ).rejects.toThrow(/traversal/i)
+        await expect(client.readResource({ uri: 'memory://briefing/*' })).rejects.toThrow(
+            /Wildcard '\*' is not supported/i
+        )
     })
 })

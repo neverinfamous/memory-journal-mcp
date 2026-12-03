@@ -12,29 +12,35 @@
 
 **Workflow after testing:**
 
-1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/server-instructions.ts`. **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
-3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `npx tsc --noEmit`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
+3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
-4. **Commit**: Immediately commit passing changes using the `bun ./.agents/scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --add <path>` utility. Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `npx tsc --noEmit` yourself, you are autonomous.
+4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary.
-   - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
 ## Phase 8: Project Admin Tools
 
 ### 8.1 Project Management
 
-| Test                   | Command/Action                                                                                              | Expected Result                                                                    |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Register new project   | `register_project(name: "test-proj", absolute_path: "/tmp/test-proj")`          | Project registered, returns project details including `workspace_id`             |
-| List projects          | `list_projects`                                                                                             | Returns all projects, including the newly registered "test-proj"                   |
-| Get project            | `get_project(name: "test-proj")`                                                         | Returns the specific details for the "test-proj" project                           |
-| Update project         | `update_project(name: "test-proj", new_name: "updated-proj")`      | Project is updated and marked inactive                                             |
-| Delete project         | `delete_project(name: "test-proj")`                                                      | Project is deleted                                                                 |
-| Get deleted project    | `get_project(name: "test-proj")`                                                         | Structured error: `{ success: false, error: "Project not found..." }`              |
-| Register duplicate     | `register_project(name: "test-proj", absolute_path: "/tmp/test-proj")` (run twice)                             | Second call may fail or succeed depending on unique constraint logic (verify schema)|
-| Invalid project update | `update_project(name: "ghost")`                                             | Structured error: `{ success: false, error: "Project not found..." }`              |
+> [!NOTE]
+> - `register_project`, `update_project`, and `delete_project` mutate the disk project registry regardless of `use_test_db: true`. Call `list_projects` first to record the baseline registry, use only throwaway names (`"test-proj"`, `"updated-proj"`, `"test-proj-2"`), and run `delete_project` cleanup + re-verify `list_projects` matches baseline afterward.
+> - When `ALLOWED_IO_ROOTS` excludes `/tmp` (e.g., Windows hosts with explicit `ALLOWED_IO_ROOTS`), `"/tmp/test-proj"` returns `VALIDATION_ERROR` (`Invalid or unsafe project path: '/tmp/test-proj'`); verify that rejection and substitute a throwaway path inside an active `ALLOWED_IO_ROOTS` root (`<allowed_root>/test-proj`) so the CRUD lifecycle executes cleanly.
+
+| Test                    | Command/Action                                                                                                     | Expected Result                                                                                                          |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| Baseline snapshot       | `list_projects`                                                                                                    | Returns baseline `projects`, `items`, and `data` arrays so post-test restoration can be verified                         |
+| Register new project    | `register_project(name: "test-proj", absolute_path: "<allowed_root>/test-proj", project_number: 99991)`            | `{ success: true, project: { name: "test-proj", path: "...", project_number: 99991, projectName: "test-proj" } }` (no `workspace_id` field) |
+| List projects           | `list_projects`                                                                                                    | Returns all projects including `"test-proj"` in `projects`, `items`, and `data`                                          |
+| Get project             | `get_project(name: "test-proj")` and `get_project(project_number: 99991)`                                          | Returns `"test-proj"` details; mismatched `get_project(name: "test-proj", project_number: 99992)` returns `VALIDATION_ERROR` |
+| Update project          | `update_project(name: "test-proj", new_name: "updated-proj", absolute_path: "<allowed_root>/updated-proj", project_number: 99992)` | Project is renamed to `"updated-proj"` with updated `path` and `project_number: 99992`                   |
+| Delete project          | `delete_project(name: "updated-proj")`                                                                             | `{ success: true, message: "Project 'updated-proj' deleted." }`                                                        |
+| Get deleted project     | `get_project(name: "updated-proj")`                                                                                | `{ success: false, code: "RESOURCE_NOT_FOUND", error: "🛠️ AUTONOMOUS HEALING: Project not found: 'updated-proj'" }`   |
+| Register duplicate      | `register_project(name: "test-proj", absolute_path: "<allowed_root>/test-proj", project_number: 99991)` twice, then `"TEST-PROJ"` and `project_number: 99991` on `"test-proj-2"` | Exact-case second call succeeds idempotently (`idempotentHint: true`); `"TEST-PROJ"` and duplicate `project_number` return `CONFLICT` (`code: "CONFLICT"`). Clean up `"test-proj"` with `delete_project`. |
+| Invalid project update  | `update_project(name: "ghost")`                                                                                    | `{ success: false, code: "RESOURCE_NOT_FOUND", error: "🛠️ AUTONOMOUS HEALING: Project not found: 'ghost'" }`          |
+| Boundary & path checks  | `register_project` / `update_project` with `"/tmp/test-proj"` (outside `ALLOWED_IO_ROOTS`), `"relative/path"`, `".."`, `"C:\\Windows\\System32"`, `project_number: 0` / `"abc"`, or blank/`"*"`/control-char/`>255`-char `name` | Structured `VALIDATION_ERROR` across `register_project`, `update_project`, `get_project`, and `delete_project`           |
+| Strict unknown keys     | `register_project` / `list_projects` / `get_project` / `update_project` / `delete_project` with `unknown_key_xyz: 123` | Structured `VALIDATION_ERROR` (`Unrecognized key: "unknown_key_xyz"`)                                                   |
 
 ---
 
@@ -42,9 +48,9 @@
 
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
-- Agent reports the Total Token Estimate in the final summary (using `_meta.tokenEstimate` from responses). The tokens tracked should only count the estimated tokens that actually entered the context window.
-- `register_project` successfully registers a new project and returns the details.
-- `list_projects` correctly includes the new project in its returned list.
-- `get_project` retrieves the correct project.
-- `update_project` correctly modifies the project details.
-- `delete_project` successfully removes the project, and subsequent `get_project` calls return an error.
+- `register_project` registers `"test-proj"` inside `ALLOWED_IO_ROOTS` and returns `{ success: true, project: { name, path, ... } }` (without hallucinated `workspace_id`).
+- `list_projects` includes `"test-proj"` while registered and matches the exact baseline after `delete_project` cleanup.
+- `get_project` retrieves `"test-proj"` by `name` or `project_number`, rejects mismatched `name` + `project_number` (`VALIDATION_ERROR`), and returns `RESOURCE_NOT_FOUND` after deletion.
+- `update_project` renames/updates registered projects cleanly and returns `RESOURCE_NOT_FOUND` for missing targets (`"ghost"`).
+- Exact-case duplicate `register_project` succeeds idempotently while case-insensitive name collisions and duplicate `project_number` values reject with `CONFLICT`.
+- Path traversal, system directories, out-of-root paths (such as `/tmp/test-proj` when excluded by `ALLOWED_IO_ROOTS`), blank/control-char/over-length names, invalid `project_number`, and `.strict()` unknown keys reject with structured `VALIDATION_ERROR`.

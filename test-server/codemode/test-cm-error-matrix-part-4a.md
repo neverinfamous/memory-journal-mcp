@@ -15,13 +15,12 @@ Systematic verification of structured error handling across remaining API groups
 
 **Workflow after testing:**
 
-1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/server-instructions.ts`. **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
-3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `npx tsc --noEmit`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
+3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
-4. **Commit**: Immediately commit passing changes using the `bun ./.agents/scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --add <path>` utility. Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `npx tsc --noEmit` yourself, you are autonomous.
+4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary.
-   - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
 ## Phase 29B: Error Matrix via Code Mode (Continued)
@@ -59,7 +58,7 @@ const createNumContent = await mj.team.teamCreateEntry({
 })
 const updateStrId = await mj.team.teamUpdateEntry({
   workspace_id: "test-ws",
-  id: 'abc',
+  entry_id: 'abc',
   content: 'test',
 })
 const teamSearchTypeMismatch = await mj.team.teamSearch({ workspace_id: "test-ws", query: 123 })
@@ -74,17 +73,43 @@ return {
   updateEmptyError: updateEmpty.success === false,
   deleteEmptyError: deleteEmpty.success === false,
   mergeEmptyError: mergeEmpty.success === false,
-  
+  linkEmptyError: linkEmpty.success === false,
+  vizOk: vizEmpty.success === false || Array.isArray(vizEmpty.nodes),
+  exportOk: exportEmpty.success === false || typeof exportEmpty.count === 'number',
+  backupOk: backupEmpty.success === false || typeof backupEmpty.filename === 'string',
+  listBackupsOk: listBackupsEmpty.success === false || Array.isArray(listBackupsEmpty.backups),
+  semanticEmptyError: semanticEmpty.success === false,
+  vecStatsOk: vecStatsEmpty.success === false || typeof vecStatsEmpty.available === 'boolean',
+  statsOk: statsEmpty.success === false || typeof statsEmpty.totalEntries === 'number',
+  insightsOk: insightsEmpty.success === false || Array.isArray(insightsEmpty.projects),
+  crossTeamSearchTypeMismatchError: crossTeamSearchTypeMismatch.success === false,
+  createNumContentError: createNumContent.success === false,
+  updateStrIdError: updateStrId.success === false,
+  teamSearchTypeMismatchError: teamSearchTypeMismatch.success === false,
 }
 ```
 
-| Check                   | Expected                              |
-| ----------------------- | ------------------------------------- |
-| `createEmptyError`      | `true` (content required)             |
-| `getByIdEmptyError`     | `true` (id required)            |
-| `recentOk`              | `true` (uses defaults)                |
-| `tagsOk`                | `true` (no params needed)             |
-| `dateRangeEmptyError`   | `true` (start/end date required)      |
-| `updateEmptyError`      | `true` (id required)            |
-| `deleteEmptyError`      | `true` (id required)            |
-| `mergeEmptyError`       | `true` (source/target required)       |
+| Check                              | Expected                                          |
+| ---------------------------------- | ------------------------------------------------- |
+| `createEmptyError`                 | `true` (content required)                         |
+| `getByIdEmptyError`                | `true` (entry_id required)                        |
+| `recentOk`                         | `true` (uses defaults)                            |
+| `searchHandled`                    | `true` (returns entries or team DB error)         |
+| `tagsOk`                           | `true` (no params needed)                         |
+| `dateRangeEmptyError`              | `true` (start/end date required)                  |
+| `updateEmptyError`                 | `true` (entry_id required)                        |
+| `deleteEmptyError`                 | `true` (entry_id required)                        |
+| `mergeEmptyError`                  | `true` (source/target required)                   |
+| `linkEmptyError`                   | `true` (from_entry_id/to_entry_id required)       |
+| `vizOk`                            | `true` (returns nodes or team DB error)           |
+| `exportOk`                         | `true` (returns export payload or team DB error)  |
+| `backupOk`                         | `true` (creates backup or team DB error)          |
+| `listBackupsOk`                    | `true` (lists backups or team DB error)           |
+| `semanticEmptyError`               | `true` (query or entry_id required)               |
+| `vecStatsOk`                       | `true` (returns availability or team DB error)    |
+| `statsOk`                          | `true` (returns statistics or team DB error)      |
+| `insightsOk`                       | `true` (returns project insights or team DB error)|
+| `crossTeamSearchTypeMismatchError` | `true` (query required and team_dbs must be array)|
+| `createNumContentError`            | `true` (content must be string)                   |
+| `updateStrIdError`                 | `true` (entry_id must be numeric)                 |
+| `teamSearchTypeMismatchError`      | `true` (query must be string)                     |

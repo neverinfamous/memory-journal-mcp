@@ -15,13 +15,12 @@ Test all 4 payload optimization features via Code Mode: Kanban throttling (`summ
 
 **Workflow after testing:**
 
-1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/server-instructions.ts`. **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
-3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `npx tsc --noEmit`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
+3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
-4. **Commit**: Immediately commit passing changes using the `bun ./.agents/scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --add <path>` utility. Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `npx tsc --noEmit` yourself, you are autonomous.
+4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary.
-   - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
 ## Phase 30: Payload Optimization via Code Mode
@@ -29,48 +28,48 @@ Test all 4 payload optimization features via Code Mode: Kanban throttling (`summ
 ### 30.1 Kanban Throttling
 
 ```javascript
-// Test code (Execute with mj_execute_code repo parameter: 'memory-journal-mcp'):
+// Test code (Execute with mj_execute_code workspace_id: 'memory-journal-mcp', project_number: 5, repo: 'memory-journal-mcp'):
 const failures = []
 
 // Summary mode: items should be empty, itemCount present
-const summary = await mj.github.getKanbanBoard({ workspace_id: "test-ws", summary_only: true })
+const summary = await mj.github.getKanbanBoard({ project_number: 5, summary_only: true })
 if (summary.columns) {
   if (!summary.summaryOnly) failures.push('summaryOnly flag not set')
   for (const col of summary.columns) {
     if (col.items?.length > 0)
-      failures.push(`summaryMode: column "${col.name}" has ${col.items.length} items, expected 0`)
+      failures.push(`summaryMode: column "${col.status}" has ${col.items.length} items, expected 0`)
     if (typeof col.itemCount !== 'number')
-      failures.push(`summaryMode: column "${col.name}" missing itemCount`)
+      failures.push(`summaryMode: column "${col.status}" missing itemCount`)
   }
 } else if (summary.success !== false) {
   failures.push('summary mode returned no columns and no error')
 }
 
 // Item limit: truncated flag on columns exceeding limit
-const limited = await mj.github.getKanbanBoard({ workspace_id: "test-ws", item_limit: 2 })
+const limited = await mj.github.getKanbanBoard({ project_number: 5, item_limit: 2 })
 if (limited.columns) {
   for (const col of limited.columns) {
     if (col.items?.length > 2)
-      failures.push(`itemLimit: column "${col.name}" has ${col.items.length} items, expected ≤2`)
+      failures.push(`itemLimit: column "${col.status}" has ${col.items.length} items, expected ≤2`)
     if (typeof col.itemCount !== 'number')
-      failures.push(`itemLimit: column "${col.name}" missing itemCount`)
+      failures.push(`itemLimit: column "${col.status}" missing itemCount`)
     if (col.itemCount > 2 && col.truncated !== true)
-      failures.push(`itemLimit: column "${col.name}" should be truncated`)
+      failures.push(`itemLimit: column "${col.status}" should be truncated`)
   }
 }
 
 // Zero limit = summary mode
-const zeroLimit = await mj.github.getKanbanBoard({ workspace_id: "test-ws", item_limit: 0 })
+const zeroLimit = await mj.github.getKanbanBoard({ project_number: 5, item_limit: 0 })
 if (zeroLimit.columns && !zeroLimit.summaryOnly) {
   failures.push('item_limit: 0 should set summaryOnly: true')
 }
 
 // Default (no params) — itemCount always present
-const defaultBoard = await mj.github.getKanbanBoard({ workspace_id: "test-ws" })
+const defaultBoard = await mj.github.getKanbanBoard({ project_number: 5 })
 if (defaultBoard.columns) {
   for (const col of defaultBoard.columns) {
     if (typeof col.itemCount !== 'number')
-      failures.push(`default: column "${col.name}" missing itemCount`)
+      failures.push(`default: column "${col.status}" missing itemCount`)
   }
 }
 
@@ -92,7 +91,7 @@ return {
 ### 30.2 Body Truncation
 
 ```javascript
-// Test code (Execute with mj_execute_code repo parameter: 'memory-journal-mcp'):
+// Test code (Execute with mj_execute_code workspace_id: 'memory-journal-mcp', project_number: 5, repo: 'memory-journal-mcp'):
 const failures = []
 
 // Get a known issue for testing
@@ -102,7 +101,7 @@ if (!issueNum)
   return { success: false, error: 'No issues found for testing', failures: ['no_issues'] }
 
 // Default truncation (800 chars)
-const defaultIssue = await mj.github.getGithubIssue({ issueNumber: issueNum })
+const defaultIssue = await mj.github.getGithubIssue({ issue_number: issueNum })
 if (defaultIssue.issue) {
   if (
     defaultIssue.issue.bodyTruncated === undefined &&
@@ -115,14 +114,14 @@ if (defaultIssue.issue) {
 }
 
 // Full body mode (truncate_body: 0)
-const fullIssue = await mj.github.getGithubIssue({ issueNumber: issueNum, truncate_body: 0 })
+const fullIssue = await mj.github.getGithubIssue({ issue_number: issueNum, truncate_body: 0 })
 if (fullIssue.issue && fullIssue.issue.bodyTruncated === true) {
   failures.push('fullBody: bodyTruncated should be false when truncate_body: 0')
 }
 
 // Include comments
 const withComments = await mj.github.getGithubIssue({
-  issueNumber: issueNum,
+  issue_number: issueNum,
   include_comments: true,
 })
 if (withComments.issue) {
@@ -132,7 +131,7 @@ if (withComments.issue) {
 }
 
 // Without comments (default)
-const noComments = await mj.github.getGithubIssue({ issueNumber: issueNum })
+const noComments = await mj.github.getGithubIssue({ issue_number: issueNum })
 if (noComments.comments && Array.isArray(noComments.comments)) {
   failures.push('default: comments should not be present when include_comments is false/absent')
 }
@@ -142,7 +141,7 @@ const prs = await mj.github.getGithubPrs({ state: 'all', limit: 3 })
 const prNum = prs.pullRequests?.[0]?.number
 let prChecked = false
 if (prNum) {
-  const defaultPr = await mj.github.getGithubPr({ prNumber: prNum })
+  const defaultPr = await mj.github.getGithubPr({ pr_number: prNum })
   prChecked = true
   // Just verify no crash — PR truncation metadata presence depends on body length
 }

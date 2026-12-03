@@ -8,6 +8,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 
 vi.mock('../../src/utils/logger.js', () => ({
     logger: { info: vi.fn(), warning: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -117,13 +118,18 @@ describe('Team resources — branch coverage', () => {
         it('should return error when teamDb not configured', () => {
             const resource = resources.find((r) => r.uri === 'memory://team/recent')!
             const context = createMockContext()
-            const result = resource.handler('memory://team/recent', context as never) as Record<
-                string,
-                unknown
-            >
-            expect((result.data as Record<string, unknown>).error).toContain(
-                'Team database not configured'
-            )
+            let caught: unknown
+            try {
+                resource.handler('memory://team/recent', context as never)
+            } catch (err: unknown) {
+                caught = err
+            }
+            expect(caught).toBeInstanceOf(ProtocolError)
+            if (!(caught instanceof ProtocolError)) {
+                throw new Error('Expected ProtocolError')
+            }
+            expect(caught.code).toBe(ProtocolErrorCode.ResourceNotFound)
+            expect(caught.message).toMatch(/Team database not configured/)
         })
 
         it('should enrich entries with author from teamDb', () => {
@@ -135,7 +141,10 @@ describe('Team resources — branch coverage', () => {
                     ]}),
                 getAuthorsForEntries: vi.fn().mockReturnValue(new Map([[1, 'alice']])),
             })
-            const context = createMockContext({ teamDb })
+            const context = createMockContext({
+                teamDb,
+                briefingConfig: { defaultProjectNumber: 1 } as never,
+            })
             const resource = resources.find((r) => r.uri === 'memory://team/recent')!
             const result = resource.handler('memory://team/recent', context as never) as Record<
                 string,
@@ -150,7 +159,10 @@ describe('Team resources — branch coverage', () => {
             const teamDb = createMockDb({
                 getRecentEntries: vi.fn().mockReturnValue({ entries: [] }),
             })
-            const context = createMockContext({ teamDb })
+            const context = createMockContext({
+                teamDb,
+                briefingConfig: { defaultProjectNumber: 1 } as never,
+            })
             const resource = resources.find((r) => r.uri === 'memory://team/recent')!
             const result = resource.handler('memory://team/recent', context as never) as Record<
                 string,
@@ -165,11 +177,18 @@ describe('Team resources — branch coverage', () => {
         it('should return error when teamDb not configured', () => {
             const resource = resources.find((r) => r.uri === 'memory://team/statistics')!
             const context = createMockContext()
-            const result = resource.handler('memory://team/statistics', context as never) as Record<
-                string,
-                unknown
-            >
-            expect((result.data as Record<string, unknown>).configured).toBe(false)
+            let caught: unknown
+            try {
+                resource.handler('memory://team/statistics', context as never)
+            } catch (err: unknown) {
+                caught = err
+            }
+            expect(caught).toBeInstanceOf(ProtocolError)
+            if (!(caught instanceof ProtocolError)) {
+                throw new Error('Expected ProtocolError')
+            }
+            expect(caught.code).toBe(ProtocolErrorCode.ResourceNotFound)
+            expect(caught.message).toMatch(/Team database not configured/)
         })
 
         it('should return stats with author breakdown', () => {

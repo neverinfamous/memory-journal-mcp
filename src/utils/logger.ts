@@ -6,7 +6,18 @@
  * Automatically sanitizes error fields to prevent token leakage.
  */
 
-import { sanitizeErrorForLogging } from './security-utils.js'
+import { sanitizeErrorForLogging, SENSITIVE_KEY_RE } from './security-utils.js'
+import {
+    isCrossRealmDate,
+    isCrossRealmError,
+    MAX_LOG_SCRUB_ARRAY_ITEMS,
+    MAX_LOG_SCRUB_OBJECT_KEYS,
+    MAX_LOG_SCRUB_TOTAL_NODES,
+    type ScrubBudget,
+    sliceForLogScrub,
+    tryResolveToJson,
+} from './sanitize-value-helpers.js'
+import { createNullProtoRecord, isRecord } from './type-guards.js'
 
 type LogLevel = 'debug' | 'info' | 'notice' | 'warning' | 'error' | 'critical'
 
@@ -26,6 +37,70 @@ const LOG_LEVELS: Record<LogLevel, number> = {
     critical: 2,
 }
 
+function isLogLevel(val: string): val is LogLevel {
+    return Object.hasOwn(LOG_LEVELS, val)
+}
+
+function sanitizeLogValue(
+    value: unknown,
+    seen = new WeakSet(),
+    depth = 0,
+    budget: ScrubBudget = { count: 0 }
+): unknown {
+    if (isCrossRealmError(value)) {
+        return sanitizeErrorForLogging(sliceForLogScrub(`${value.name}: ${value.message}`))
+    }
+    if (isCrossRealmDate(value)) return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString()
+    if (value instanceof URL) {
+        return sanitizeErrorForLogging(sliceForLogScrub(value.toString())).replace(/[\r\n]+/g, ' ')
+    }
+    if (typeof value === 'string') {
+        return sanitizeErrorForLogging(sliceForLogScrub(value)).replace(/[\r\n]+/g, ' ')
+    }
+    if (typeof value === 'function') return '[Function]'
+    if (typeof value === 'bigint') return value.toString()
+    if (typeof value !== 'object' || value === null) return value
+    if (seen.has(value)) return '[Circular]'
+    if (depth > 6 || budget.count >= MAX_LOG_SCRUB_TOTAL_NODES) return '[Truncated]'
+    budget.count++
+    seen.add(value)
+    try {
+        if (Array.isArray(value)) {
+            const out = value
+                .slice(0, MAX_LOG_SCRUB_ARRAY_ITEMS)
+                .map((item) => sanitizeLogValue(item, seen, depth + 1, budget))
+            if (value.length > MAX_LOG_SCRUB_ARRAY_ITEMS) {
+                out.push(`...[+${String(value.length - MAX_LOG_SCRUB_ARRAY_ITEMS)} more]`)
+            }
+            return out
+        }
+        const jsonRes = tryResolveToJson(value)
+        if (jsonRes.resolved) {
+            return sanitizeLogValue(jsonRes.value, seen, depth + 1, budget)
+        }
+        const entries = isRecord(value) ? Object.entries(value) : []
+        const out = createNullProtoRecord()
+        const limit = Math.min(entries.length, MAX_LOG_SCRUB_OBJECT_KEYS)
+        for (let i = 0; i < limit; i++) {
+            const pair = entries[i]
+            if (pair === undefined) continue
+            const [k, v] = pair
+            if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON' || typeof v === 'function') continue
+            const safeKey = sanitizeErrorForLogging(sliceForLogScrub(k)).replace(/[\r\n]+/g, ' ')
+            out[safeKey] =
+                SENSITIVE_KEY_RE.test(k) && v !== undefined && v !== null && v !== ''
+                    ? '[REDACTED]'
+                    : sanitizeLogValue(v, seen, depth + 1, budget)
+        }
+        if (entries.length > MAX_LOG_SCRUB_OBJECT_KEYS) {
+            out['_truncatedKeys'] = entries.length - MAX_LOG_SCRUB_OBJECT_KEYS
+        }
+        return out
+    } finally {
+        seen.delete(value)
+    }
+}
+
 class Logger {
     private minLevel: number
 
@@ -42,27 +117,62 @@ class Logger {
 
         // Sanitize all user-controlled inputs to prevent log injection (CodeQL js/log-injection).
         // Each .replace() must be applied inline — CodeQL cannot track sanitization through method calls.
-        const safeMessage = message.replace(/\n|\r/g, '')
+        const safeMessage = sanitizeErrorForLogging(sliceForLogScrub(message)).replace(/\n|\r/g, '')
         const timestamp = new Date().toISOString()
         const levelUpper = level.toUpperCase().padEnd(8)
 
-        const mod = context?.module ? `[${context.module.replace(/\n|\r/g, '')}]` : ''
-        const op = context?.operation ? `[${context.operation.replace(/\n|\r/g, '')}]` : ''
+        const mod = context?.module
+            ? `[${sanitizeErrorForLogging(sliceForLogScrub(context.module)).replace(/\n|\r/g, '')}]`
+            : ''
+        const op = context?.operation
+            ? `[${sanitizeErrorForLogging(sliceForLogScrub(context.operation)).replace(/\n|\r/g, '')}]`
+            : ''
 
         let line = `[${timestamp}] [${levelUpper}] ${mod}${op} ${safeMessage}`
 
         // Add context as JSON if there are additional fields
-        const extras: Record<string, unknown> = { ...context }
-        delete extras['module']
-        delete extras['operation']
+        if (context !== undefined) {
+            let sanitizedExtras: Record<string, unknown> | undefined
+            let rootSeen: WeakSet<object> | undefined
+            const budget: ScrubBudget = { count: 0 }
+            let keyCount = 0
+            for (const [k, v] of Object.entries(context)) {
+                if (
+                    k === 'module' ||
+                    k === 'operation' ||
+                    k === '__proto__' ||
+                    k === 'constructor' ||
+                    k === 'prototype' ||
+                    k === 'toJSON' ||
+                    typeof v === 'function'
+                ) {
+                    continue
+                }
+                if (keyCount++ >= MAX_LOG_SCRUB_OBJECT_KEYS || budget.count >= MAX_LOG_SCRUB_TOTAL_NODES) {
+                    sanitizedExtras ??= createNullProtoRecord()
+                    sanitizedExtras['_truncatedKeys'] = true
+                    break
+                }
+                if (sanitizedExtras === undefined || rootSeen === undefined) {
+                    sanitizedExtras = createNullProtoRecord()
+                    rootSeen = new WeakSet()
+                    rootSeen.add(context)
+                }
+                const safeKey = sanitizeErrorForLogging(sliceForLogScrub(k)).replace(/[\r\n]+/g, ' ')
+                sanitizedExtras[safeKey] =
+                    SENSITIVE_KEY_RE.test(k) && v !== undefined && v !== null && v !== ''
+                        ? '[REDACTED]'
+                        : sanitizeLogValue(v, rootSeen, 0, budget)
+            }
 
-        // Sanitize error fields to prevent token leakage
-        if (extras['error'] != null && typeof extras['error'] === 'string') {
-            extras['error'] = sanitizeErrorForLogging(extras['error'])
-        }
-
-        if (Object.keys(extras).length > 0) {
-            line += ` ${JSON.stringify(extras).replace(/\n|\r/g, '')}`
+            if (sanitizedExtras !== undefined) {
+                try {
+                    const serialized = JSON.stringify(sanitizedExtras)
+                    line += ` ${serialized.replace(/\n|\r/g, '')}`
+                } catch {
+                    line += ' {"_serializationError":"unserializable log context"}'
+                }
+            }
         }
 
         // Always write to stderr (stdout is reserved for MCP protocol)
@@ -95,14 +205,26 @@ class Logger {
     }
 
     setLevel(level: LogLevel): void {
-        if (level in LOG_LEVELS) {
-            this.minLevel = LOG_LEVELS[level]
+        const raw = typeof level === 'string' ? level.trim().toLowerCase() : ''
+        const normalized = raw === 'warn' ? 'warning' : raw
+        if (isLogLevel(normalized)) {
+            this.minLevel = LOG_LEVELS[normalized]
+            for (const listener of logLevelListeners) listener(normalized)
         }
     }
 }
 
-// Get log level from environment (validated against known levels)
-const rawLevel = process.env['LOG_LEVEL'] ?? 'info'
-const envLevel: LogLevel = rawLevel in LOG_LEVELS ? (rawLevel as LogLevel) : 'info'
+type LogLevelListener = (level: LogLevel) => void
+const logLevelListeners: LogLevelListener[] = []
+
+/** Register a listener notified whenever `logger.setLevel` changes the active level. */
+export function onLogLevelChange(listener: LogLevelListener): void {
+    logLevelListeners.push(listener)
+}
+
+// Get log level from environment (validated against known levels; map 'warn' -> 'warning' for mcp-logger parity)
+const rawLevelInput = (process.env['LOG_LEVEL'] ?? 'info').trim().toLowerCase()
+const rawLevel = rawLevelInput === 'warn' ? 'warning' : rawLevelInput
+const envLevel: LogLevel = isLogLevel(rawLevel) ? rawLevel : 'info'
 
 export const logger = new Logger(envLevel)

@@ -2,38 +2,43 @@
 # Multi-stage build for optimized production image
 #
 # Security Notes:
-# - Last Docker Scout scan: 2026-11-02 on node:26.2.0-alpine (Alpine 3.23), 0 critical / 1 high / 2 medium.
-#   All three are Alpine OS packages with NO upstream fix available yet (accepted until fixed;
+# - Last Docker Scout scan: 2026-12-03 on node:26.13.1-alpine3.23
+#   (`--only-fixed --only-severity critical,high`): 0 critical / 0 high.
+#   Previously recorded Alpine OS findings had no fixed package (accepted until fixed;
 #   re-check with `docker scout cves` on each base image or Alpine package update):
-#     - git 2.52.0-r0      HIGH   CVE-2025-66413  (runtime image; only matters when git runs against untrusted repos)
+#     - git 2.52.1-r0      HIGH   CVE-2025-66413  (Git for Windows NTLM; Alpine marks it unfixed. The November 2026 Git CVEs are fixed in 2.52.1.)
 #     - busybox 1.37.0-r30 MEDIUM CVE-2025-60876
 #     - nghttp2 1.69.0-r0  MEDIUM CVE-2026-58055
 #   CI gates already ignore unfixed findings (Scout `only-fixed: true`, Trivy `ignore-unfixed: true`).
 # - Runtime vs bundled: the production stage contains only the app (dist/), production node_modules
 #   (`pnpm install --prod`), git/curl/ca-certificates and the Alpine libs upgraded below.
 #   npm and npx are removed from the runtime image; pnpm exists only in the
-#   builder stage (pinned to pnpm@11.9.0 to match pnpm-lock.yaml / pnpm-workspace.yaml).
+#   builder stage (pinned to pnpm@12.25.1 to match pnpm-lock.yaml / pnpm-workspace.yaml).
 # - Dependency pins live in pnpm-workspace.yaml `overrides` (mirrored in package.json) and .pnpmfile.cjs;
 #   .pnpmfile.cjs MUST be copied into every install stage or `--frozen-lockfile` fails the pnpmfile checksum.
-# - pnpm audit is clean as of this scan; there are no `npm pack` patched packages in this Dockerfile.
-FROM node:26.2.0-alpine AS builder
+# - Production `pnpm install --prod` has no npm advisory findings. The dev tree still has
+#   picomatch 4.0.7 (GHSA-fc5q-39xc-vjpf); no patched release exists, and it is not in the runtime image.
+#   There are no `npm pack` patched packages in this Dockerfile.
+FROM node:26.13.1-alpine3.23 AS builder
 
 WORKDIR /app
 
 # Install build dependencies and upgrade packages for security
-# Use Alpine edge for latest security patches (curl CVE-2025-14524, zlib CVE-2026-27171, libcrypto3 CVE-2026-45447, expat 2.10.0-r0 for CVE-2026-115506/118370/117610/113351)
-RUN apk add --no-cache python3 make g++ gettext git sqlite-dev && \
-    apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main 'expat>=2.10.0-r0' 'libexpat>=2.10.0-r0' curl zlib libcrypto3 libssl3 nghttp2-libs && \
+# Use Alpine edge for latest security patches (curl CVE-2025-14524, zlib CVE-2026-27171, libcrypto3/libssl3 >=3.5.10-r0, busybox >=1.37.0-r31, expat 2.10.0-r0)
+RUN apk add --no-cache python3 make g++ gettext 'git>=2.52.1-r0' 'busybox>=1.37.0-r31' sqlite-dev && \
+    apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main 'expat>=2.10.0-r0' 'libexpat>=2.10.0-r0' curl zlib 'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' nghttp2-libs && \
     apk upgrade --no-cache
 
 # Install pnpm to ensure reproducible builds across the ecosystem
-RUN npm install -g pnpm@11.9.0 && npm cache clean --force
+RUN npm install -g pnpm@12.25.1 && npm cache clean --force
 
 # Copy package files first for better layer caching
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc .pnpmfile.cjs ./
 
 # Install all dependencies (including devDependencies for build)
 # The .npmrc has legacy-peer-deps=true to handle zod peer conflicts
+# Skip optional linux/x64 CUDA 12 NuGet downloads during postinstall in the CPU-only Alpine image
+ENV ONNXRUNTIME_NODE_INSTALL=skip
 RUN pnpm install --frozen-lockfile
 
 # Remove protobufjs CLI entirely - not needed at runtime
@@ -48,9 +53,15 @@ COPY src/ ./src/
 RUN pnpm run build
 
 # Compile sqlite-vec native extension from source for Alpine (musl libc)
-# We use v0.1.9 to match the package.json version
-RUN curl -L https://github.com/asg017/sqlite-vec/archive/refs/tags/v0.1.9.tar.gz | tar -xz && \
-    cd sqlite-vec-0.1.9 && \
+# Pinned by commit SHA and verified by SHA-256 tarball checksum
+ARG SQLITE_VEC_COMMIT=e9f598abfa0c06b328d8fe5da9c3760cce74be10
+ARG SQLITE_VEC_SHA256=ee2eb0be751c02286d5a6c6c113dd9e754f0ac29973b01aba35a2d736e35ed3b
+RUN curl -fsSL --proto '=https' --tlsv1.2 "https://github.com/asg017/sqlite-vec/archive/${SQLITE_VEC_COMMIT}.tar.gz" -o sqlite-vec.tar.gz && \
+    echo "${SQLITE_VEC_SHA256}  sqlite-vec.tar.gz" | sha256sum -c - && \
+    mkdir -p sqlite-vec-src && \
+    tar -xz --strip-components=1 -C sqlite-vec-src -f sqlite-vec.tar.gz && \
+    rm -f sqlite-vec.tar.gz && \
+    cd sqlite-vec-src && \
     sed -i 's/typedef u_int8_t uint8_t;//g' sqlite-vec.c && \
     sed -i 's/typedef u_int16_t uint16_t;//g' sqlite-vec.c && \
     sed -i 's/typedef u_int32_t uint32_t;//g' sqlite-vec.c && \
@@ -58,7 +69,7 @@ RUN curl -L https://github.com/asg017/sqlite-vec/archive/refs/tags/v0.1.9.tar.gz
     make loadable && \
     cp dist/vec0.so /app/vec0.so && \
     cd .. && \
-    rm -rf sqlite-vec-0.1.9
+    rm -rf sqlite-vec-src
 
 # Install production-only dependencies in a separate directory for clean copy
 RUN mkdir /app/prod_modules && \
@@ -76,7 +87,7 @@ RUN rm -rf /app/prod_modules/node_modules/onnxruntime-web \
            /app/prod_modules/node_modules/onnxruntime-node/bin/napi-v3/win32
 
 # Production stage
-FROM node:26.2.0-alpine
+FROM node:26.13.1-alpine3.23
 
 WORKDIR /app
 
@@ -84,9 +95,9 @@ WORKDIR /app
 # Use Alpine edge for curl with CVE fixes (and nghttp2-libs for CVE-2026-27135)
 # Explicit expat/libexpat >=2.10.0-r0 upgrade for CVE-2026-24515, CVE-2026-25210, CVE-2026-115506, CVE-2026-118370, CVE-2026-117610, CVE-2026-113351
 # Explicit zlib upgrade for CVE-2026-27171 (MEDIUM)
-# Explicit libcrypto3/libssl3 upgrade for CVE-2026-45447 (HIGH)
-RUN apk add --no-cache git ca-certificates && \
-    apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main 'expat>=2.10.0-r0' 'libexpat>=2.10.0-r0' curl zlib libcrypto3 libssl3 nghttp2-libs && \
+# Explicit libcrypto3/libssl3 >=3.5.10-r0 upgrade for CVE-2026-107493/84786/124709/121482/107494 and busybox >=1.37.0-r31 for CVE-2026-140044
+RUN apk add --no-cache 'git>=2.52.1-r0' 'busybox>=1.37.0-r31' ca-certificates && \
+    apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main 'expat>=2.10.0-r0' 'libexpat>=2.10.0-r0' curl zlib 'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' nghttp2-libs && \
     apk upgrade --no-cache && \
     rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
@@ -95,16 +106,16 @@ COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/vec0.so ./vec0.so
 COPY --from=builder /app/prod_modules/node_modules ./node_modules
 COPY skills ./skills
-COPY package*.json ./
+COPY package.json ./
 COPY LICENSE ./
 
-# Create data directory for SQLite database with proper permissions
-RUN mkdir -p /app/data && chmod 700 /app/data
+# Create writable data and logs directories while leaving /app read-only to appuser
+RUN mkdir -p /app/data /app/logs && chmod 700 /app/data /app/logs
 
 # Create non-root user for security
 RUN addgroup -g 1001 -S appgroup && \
     adduser -u 1001 -S appuser -G appgroup && \
-    chown -R appuser:appgroup /app
+    chown -R appuser:appgroup /app/data /app/logs
 
 # Set environment variables
 ENV NODE_ENV=production
@@ -113,6 +124,10 @@ ENV MCP_HOST=0.0.0.0
 
 # Switch to non-root user
 USER appuser
+
+# Expose default HTTP transport port and declare persistent data volume
+EXPOSE 3000
+VOLUME ["/app/data"]
 
 # Health check — validates Node.js runtime is responsive (sufficient for stdio mode,
 # which is the default transport). For HTTP mode, override in docker-compose.yml with:
@@ -127,8 +142,11 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
 # Run the MCP server
 ENTRYPOINT ["node", "dist/cli.js"]
 
-# Labels for Docker Hub
-LABEL maintainer="Adamic.tech"
-LABEL description="Memory Journal MCP Server - Project context management for AI-assisted development"
+# OCI & MCP Registry Labels
+LABEL org.opencontainers.image.title="Memory Journal MCP Server"
+LABEL org.opencontainers.image.description="Memory Journal MCP Server - Project context management for AI-assisted development"
 LABEL org.opencontainers.image.source="https://github.com/neverinfamous/memory-journal-mcp"
+LABEL org.opencontainers.image.documentation="https://github.com/neverinfamous/memory-journal-mcp/wiki"
+LABEL org.opencontainers.image.vendor="Adamic.tech"
+LABEL org.opencontainers.image.licenses="MIT"
 LABEL io.modelcontextprotocol.server.name="io.github.neverinfamous/memory-journal-mcp"

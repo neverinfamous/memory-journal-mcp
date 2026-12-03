@@ -4,6 +4,7 @@
  */
 
 import { wrapResult } from './worker-result-proxy.js'
+import { IMMUTABLE_PROXY_TRAPS } from './worker/result-proxy-aliases.js'
 
 /**
  * Wraps a tool call Promise with a Proxy that gives actionable Autonomous Healing
@@ -11,6 +12,7 @@ import { wrapResult } from './worker-result-proxy.js'
  */
 export function wrapPromise(promise: Promise<unknown>, methodName: string): Promise<unknown> {
     return new Proxy(promise, {
+        ...IMMUTABLE_PROXY_TRAPS,
         get(target, prop): unknown {
             if (prop === 'then') return target.then.bind(target)
             if (prop === 'catch') return target.catch.bind(target)
@@ -99,9 +101,10 @@ const RESOURCE_SUGGESTIONS: Record<string, string> = {
     'memory://recent': 'mj.core.getRecentEntries()',
     'memory://statistics': 'mj.analytics.getStatistics()',
     'memory://tags': 'mj.core.listTags()',
-    'memory://flags': 'mj.team.teamListFlags({ status: "active" })',
     'memory://significant': 'mj.search.searchEntries({ sort_by: "importance" })',
     'memory://insights': 'mj.analytics.getCrossProjectInsights()',
+    'memory://agent-context': 'mj.analytics.getStatistics() or mj.admin.listProjects()',
+    'memory://agent-id': 'mj.analytics.getStatistics() or mj.admin.listProjects()',
 }
 
 /**
@@ -111,7 +114,13 @@ export function createReadResourceInterceptor(): (uri?: string) => Promise<unkno
     return (uri?: string) => {
         let hint = ''
         if (typeof uri === 'string') {
-            const match = Object.entries(RESOURCE_SUGGESTIONS).find(([k]) => uri.startsWith(k))
+            const match = Object.entries(RESOURCE_SUGGESTIONS).find(
+                ([k]) =>
+                    uri === k ||
+                    uri.startsWith(`${k}/`) ||
+                    uri.startsWith(`${k}?`) ||
+                    uri.startsWith(`${k}#`)
+            )
             if (match !== undefined) hint = ` Try: ${match[1]}`
         }
         return wrapPromise(
@@ -137,6 +146,7 @@ export function createFactoryFnProxy(api: Record<string, unknown>): object {
         return api
     }
     return new Proxy(factoryFn, {
+        ...IMMUTABLE_PROXY_TRAPS,
         apply: () => api,
         construct: () => api,
         get(_t, p): unknown {
@@ -156,6 +166,7 @@ export function createFactoryFnProxy(api: Record<string, unknown>): object {
  */
 export function createUnknownGroupRejectionProxy(prop: string, reason: string): object {
     return new Proxy(() => undefined, {
+        ...IMMUTABLE_PROXY_TRAPS,
         apply(): Promise<unknown> {
             return wrapPromise(
                 Promise.resolve(
@@ -172,12 +183,13 @@ export function createUnknownGroupRejectionProxy(prop: string, reason: string): 
         },
         get(_t, subProp): unknown {
             if (typeof subProp === 'symbol' || subProp === 'then') return undefined
-            return (..._args: unknown[]): Promise<unknown> =>
+            const fullReason = `${reason} (Attempted to access 'mj.${prop}.${subProp}')`
+            const subFn = (..._args: unknown[]): Promise<unknown> =>
                 wrapPromise(
                     Promise.resolve(
                         wrapResult({
                             success: false,
-                            error: `${reason} (Attempted to access 'mj.${prop}.${subProp}')`,
+                            error: fullReason,
                             code: 'VALIDATION_ERROR',
                             category: 'validation',
                             recoverable: true,
@@ -185,6 +197,95 @@ export function createUnknownGroupRejectionProxy(prop: string, reason: string): 
                     ),
                     `${prop}.${subProp}`
                 )
+            attachMethodIntrospection(subFn, prop, subProp, () => 'unknown', fullReason)
+            return subFn
         },
     })
+}
+
+export const LAZY_GROUP_METHOD_NAMES = Symbol('lazyGroupMethodNames')
+export const LAZY_TOP_LEVEL_METHOD_NAMES = Symbol('lazyTopLevelMethodNames')
+export const API_OWN_KEYS = Symbol('apiOwnKeys')
+
+/**
+ * [INVARIANT] Non-canonical virtual/alias/interceptor keys in `methods` that remain
+ * RPC-authorized for direct access (`mj.export`, `mj.gitApi`, `mj.memory`, `mj.entries`,
+ * `mj.Agent`) but must be excluded from `mj.help()` and unknown-group hints.
+ * Keep synchronized with non-canonical object properties in `sandbox-bindings.ts`.
+ */
+export const NON_CANONICAL_HELP_GROUPS: ReadonlySet<string> = new Set([
+    '_topLevel',
+    'memory',
+    'entries',
+    'export',
+    'gitApi',
+    'Agent',
+])
+
+/**
+ * Returns canonical tool group names from a Code Mode `methods` map.
+ */
+export function getCanonicalHelpGroups(methods: Record<string, string[]>): string[] {
+    return Object.keys(methods).filter((g) => !NON_CANONICAL_HELP_GROUPS.has(g))
+}
+
+export interface CachedGroupMeta {
+    frozenMethods: readonly string[]
+    domainMethods: readonly string[]
+    methodSet: ReadonlySet<string>
+    ownKeyList: (string | symbol)[]
+}
+
+export interface CachedWorkerMethodsMeta {
+    methodToGroup: ReadonlyMap<string, string>
+    groups: Map<string, CachedGroupMeta>
+    topLevelMethods: readonly string[]
+    topLevelSet: ReadonlySet<string>
+}
+
+const EMPTY_FROZEN_METHODS: readonly string[] = Object.freeze([])
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set()
+
+const WORKER_METHODS_META_CACHE = new WeakMap<Record<string, string[]>, CachedWorkerMethodsMeta>()
+
+const BASE_CALLABLE_KEYS: readonly (string | symbol)[] = (() => {
+    const fn = function (): void {
+        /* base callable keys template */
+    }
+    Object.defineProperty(fn, 'help', { value: undefined, enumerable: false, configurable: true, writable: true })
+    Object.defineProperty(fn, 'describe', { value: undefined, enumerable: false, configurable: true, writable: true })
+    Object.defineProperty(fn, LAZY_GROUP_METHOD_NAMES, { value: undefined, enumerable: false, configurable: false })
+    return Reflect.ownKeys(fn)
+})()
+
+export function getOrBuildWorkerMethodsMeta(methods: Record<string, string[]>): CachedWorkerMethodsMeta {
+    const cached = WORKER_METHODS_META_CACHE.get(methods)
+    if (cached !== undefined) return cached
+
+    const methodToGroup = new Map<string, string>()
+    const groups = new Map<string, CachedGroupMeta>()
+    let topLevelMethods: readonly string[] = EMPTY_FROZEN_METHODS
+    let topLevelSet: ReadonlySet<string> = EMPTY_STRING_SET
+    for (const [gName, mList] of Object.entries(methods)) {
+        if (!Array.isArray(mList)) continue
+        for (const mName of mList) {
+            if (!methodToGroup.has(mName)) methodToGroup.set(mName, gName)
+        }
+        if (gName === '_topLevel') {
+            topLevelMethods = Object.isFrozen(mList) ? mList : Object.freeze([...mList])
+            topLevelSet = new Set(topLevelMethods)
+        } else {
+            const frozenMethods = Object.isFrozen(mList) ? mList : Object.freeze([...mList])
+            const domainMethods = frozenMethods.filter((m) => m !== 'help' && m !== 'describe')
+            groups.set(gName, {
+                frozenMethods,
+                domainMethods,
+                methodSet: new Set(domainMethods),
+                ownKeyList: Array.from(new Set<string | symbol>([...BASE_CALLABLE_KEYS, ...domainMethods])),
+            })
+        }
+    }
+    const built: CachedWorkerMethodsMeta = { methodToGroup, groups, topLevelMethods, topLevelSet }
+    WORKER_METHODS_META_CACHE.set(methods, built)
+    return built
 }

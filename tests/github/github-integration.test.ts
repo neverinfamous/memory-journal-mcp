@@ -378,6 +378,55 @@ describe('GitHubIntegration', () => {
             ;(gh as any).client.octokit = null
             await expect(gh.createIssue('o', 'r', 'No API')).rejects.toThrow()
         })
+
+        it('should invalidate milestone caches when creating an issue with a milestone', async () => {
+            octokit.issues.getMilestone
+                .mockResolvedValueOnce({
+                    data: {
+                        number: 12,
+                        title: 'M12',
+                        description: null,
+                        state: 'open',
+                        html_url: 'https://github.com/o/r/milestone/12',
+                        due_on: null,
+                        open_issues: 0,
+                        closed_issues: 0,
+                        created_at: '2026-01-01T00:00:00Z',
+                        updated_at: '2026-01-01T00:00:00Z',
+                        creator: null,
+                    },
+                })
+                .mockResolvedValueOnce({
+                    data: {
+                        number: 12,
+                        title: 'M12',
+                        description: null,
+                        state: 'open',
+                        html_url: 'https://github.com/o/r/milestone/12',
+                        due_on: null,
+                        open_issues: 1,
+                        closed_issues: 0,
+                        created_at: '2026-01-01T00:00:00Z',
+                        updated_at: '2026-01-02T00:00:00Z',
+                        creator: null,
+                    },
+                })
+            octokit.issues.create.mockResolvedValue({
+                data: {
+                    number: 11,
+                    html_url: 'https://github.com/o/r/issues/11',
+                    title: 'Milestone issue',
+                    node_id: 'NODE11',
+                },
+            })
+
+            const before = await gh.getMilestone('o', 'r', 12)
+            expect(before?.openIssues).toBe(0)
+            await gh.createIssue('o', 'r', 'Milestone issue', undefined, undefined, undefined, 12)
+            const after = await gh.getMilestone('o', 'r', 12)
+            expect(after?.openIssues).toBe(1)
+            expect(octokit.issues.getMilestone).toHaveBeenCalledTimes(2)
+        })
     })
 
     describe('closeIssue', () => {
@@ -409,6 +458,54 @@ describe('GitHubIntegration', () => {
         it('should return null on error', async () => {
             octokit.issues.update.mockRejectedValue(new Error('fail'))
             await expect(gh.closeIssue('o', 'r', 1)).rejects.toThrow()
+        })
+
+        it('should invalidate milestone caches when closing an issue', async () => {
+            octokit.issues.listMilestones
+                .mockResolvedValueOnce({
+                    data: [
+                        {
+                            number: 12,
+                            title: 'M12',
+                            description: null,
+                            state: 'open',
+                            html_url: 'https://github.com/o/r/milestone/12',
+                            due_on: null,
+                            open_issues: 1,
+                            closed_issues: 0,
+                            created_at: '2026-01-01T00:00:00Z',
+                            updated_at: '2026-01-01T00:00:00Z',
+                            creator: null,
+                        },
+                    ],
+                })
+                .mockResolvedValueOnce({
+                    data: [
+                        {
+                            number: 12,
+                            title: 'M12',
+                            description: null,
+                            state: 'open',
+                            html_url: 'https://github.com/o/r/milestone/12',
+                            due_on: null,
+                            open_issues: 0,
+                            closed_issues: 1,
+                            created_at: '2026-01-01T00:00:00Z',
+                            updated_at: '2026-01-02T00:00:00Z',
+                            creator: null,
+                        },
+                    ],
+                })
+            octokit.issues.update.mockResolvedValue({
+                data: { html_url: 'https://github.com/o/r/issues/11' },
+            })
+
+            const before = await gh.getMilestones('o', 'r')
+            expect(before[0]?.openIssues).toBe(1)
+            await gh.closeIssue('o', 'r', 11)
+            const after = await gh.getMilestones('o', 'r')
+            expect(after[0]?.closedIssues).toBe(1)
+            expect(octokit.issues.listMilestones).toHaveBeenCalledTimes(2)
         })
     })
 
@@ -989,16 +1086,16 @@ describe('GitHubIntegration', () => {
             expect(result).toHaveLength(2)
         })
 
-        it('should return empty array without octokit', async () => {
+        it('should return null without octokit', async () => {
             const bare = new GitHubIntegration('.')
             const result = await bare.getTopReferrers('o', 'r')
-            expect(result).toEqual([])
+            expect(result).toBeNull()
         })
 
-        it('should return empty array on error', async () => {
+        it('should return null on error', async () => {
             octokit.rest.repos.getTopReferrers.mockRejectedValue(new Error('Forbidden'))
             const result = await gh.getTopReferrers('o', 'r')
-            expect(result).toEqual([])
+            expect(result).toBeNull()
         })
     })
 
@@ -1029,16 +1126,16 @@ describe('GitHubIntegration', () => {
             expect(result).toHaveLength(1)
         })
 
-        it('should return empty array without octokit', async () => {
+        it('should return null without octokit', async () => {
             const bare = new GitHubIntegration('.')
             const result = await bare.getPopularPaths('o', 'r')
-            expect(result).toEqual([])
+            expect(result).toBeNull()
         })
 
-        it('should return empty array on error', async () => {
+        it('should return null on error', async () => {
             octokit.rest.repos.getTopPaths.mockRejectedValue(new Error('Forbidden'))
             const result = await gh.getPopularPaths('o', 'r')
-            expect(result).toEqual([])
+            expect(result).toBeNull()
         })
     })
 

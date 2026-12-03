@@ -15,13 +15,12 @@ Test team administration (update, delete, merge tags), analytics, relationships,
 
 **Workflow after testing:**
 
-1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/server-instructions.ts`. **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
-3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `npx tsc --noEmit`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
+3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
-4. **Commit**: Immediately commit passing changes using the `bun ./.agents/scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --add <path>` utility. Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `npx tsc --noEmit` yourself, you are autonomous.
+4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary.
-   - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
 ## Phase 28: Team Admin & Collaboration via Code Mode
@@ -29,42 +28,78 @@ Test team administration (update, delete, merge tags), analytics, relationships,
 ### 28.7 Team IO & Export
 
 ```javascript
-// Test code:
-const jsonExport = await mj.team.teamExportEntries({ workspace_id: "test-ws", format: 'json', limit: 5 })
+// Test code (if ALLOWED_IO_ROOTS excludes /workspace/memory-journal-mcp, substitute a throwaway path inside an active ALLOWED_IO_ROOTS root and delete the exported folder afterward):
+const jsonExport = await mj.team.teamExportEntries({
+  workspace_id: "test-ws",
+  project_number: 999,
+  format: 'json',
+  limit: 5,
+})
 const mdExport = await mj.team.teamExportEntries({
   workspace_id: "test-ws",
+  project_number: 999,
   format: 'markdown',
   limit: 5,
 })
+const tagExport = await mj.team.teamExportEntries({
+  workspace_id: "test-ws",
+  project_number: 999,
+  format: 'json',
+  tags: ['project'],
+  limit: 5,
+})
 
-const MOCK_DIR = 'c:/Users/chris/Desktop/memory-journal-mcp/test-server/codemode/cm_team_export'
+// Isolate markdown export/import round-trip to a caller-owned workspace so team_import_markdown
+// does not attempt to overwrite foreign-authored S15-S17 seed fixtures when RBAC is inactive.
+const IO_WS = 'ws-cm4-team-io'
+const ioEntry = await mj.team.teamCreateEntry({
+  workspace_id: IO_WS,
+  project_number: 999,
+  content: 'CM4 team IO export/import caller-owned entry',
+  tags: ['cm4-team-io'],
+})
+if (!ioEntry.success) return { success: false, error: ioEntry.error }
+
+const MOCK_DIR = '/workspace/memory-journal-mcp/test-server/codemode/cm_team_export'
 
 const ioExport = await mj.team.teamExportMarkdown({
   output_dir: MOCK_DIR,
   limit: 5,
-  workspace_id: "test-ws",
+  workspace_id: IO_WS,
+  project_number: 999,
 })
 
 const ioImport = await mj.team.teamImportMarkdown({
   source_dir: MOCK_DIR,
   dry_run: true,
-  workspace_id: "test-ws",
+  workspace_id: IO_WS,
+  project_number: 999,
 })
 
 const ioExtImport = await mj.team.teamImportExternal({
   source_dir: MOCK_DIR,
   source_format: 'obsidian',
   dry_run: true,
-  workspace_id: "test-ws",
+  workspace_id: IO_WS,
+  project_number: 999,
 })
+
+await mj.team.teamDeleteEntry({
+  workspace_id: IO_WS,
+  project_number: 999,
+  entry_id: ioEntry.entry.id,
+})
+
 if (!jsonExport.success) return { success: false, error: jsonExport.error }
 if (!mdExport.success) return { success: false, error: mdExport.error }
+if (!tagExport.success) return { success: false, error: tagExport.error }
 
 return {
   jsonHasData: typeof jsonExport.data === 'string',
   mdHasData: typeof mdExport.data === 'string',
+  tagFilterSuccess: tagExport.success,
   ioExportSuccess: ioExport.success,
-  ioExportedCount: ioExport.exportedCount ?? 0,
+  ioExportedCount: ioExport.exported_count ?? 0,
   ioImportSuccess: ioImport.success,
   ioImportDryRun: ioImport.dry_run,
   ioExtImportSuccess: ioExtImport.success,
@@ -75,6 +110,7 @@ return {
 | ----------------- | -------- |
 | `jsonHasData`     | `true`   |
 | `mdHasData`       | `true`   |
+| `tagFilterSuccess` | `true`  |
 | `ioExportSuccess` | `true`   |
 | `ioImportSuccess` | `true` (dry run successful) |
 | `ioImportDryRun`  | `true`   |
@@ -113,7 +149,10 @@ return {
 
 ```javascript
 // Test code:
-const matrix = await mj.team.teamGetCollaborationMatrix({})
+const matrix = await mj.team.teamGetCollaborationMatrix({
+  workspace_id: "test-ws",
+  project_number: 999,
+})
 if (!matrix.success) return { success: false, error: matrix.error }
 
 // Return key properties to prove Code Mode boundary bindings work seamlessly
@@ -147,6 +186,7 @@ return {
 - `team_link_entries(workspace_id: "test-ws")` creates relationships with duplicate detection
 - `team_visualize_relationships(workspace_id: "test-ws")` returns Mermaid diagram with node/edge counts
 - `team_export_entries(workspace_id: "test-ws")` exports JSON and markdown with filters
+- `team_export_markdown`, `team_import_markdown`, and `team_import_external` complete markdown round-trips within `ALLOWED_IO_ROOTS` for caller-owned workspaces
 - `team_backup` creates named and auto-named backups
 - `team_list_backups` returns backup metadata
 - `team_get_collaboration_matrix` correctly streams analytics through Code Mode bindings

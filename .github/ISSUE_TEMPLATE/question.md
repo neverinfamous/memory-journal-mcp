@@ -34,7 +34,7 @@ Describe what you're trying to accomplish:
 
 - OS: [e.g. Windows 11, macOS 14, Ubuntu 22.04]
 - MCP Client: [e.g. Cursor 0.42.3]
-- Installation: [Docker Hub :lite, local build, etc.]
+- Installation: [npm, Docker Hub :latest, local build, etc.]
 
 ## 📋 Configuration
 

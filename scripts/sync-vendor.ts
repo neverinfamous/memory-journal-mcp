@@ -1,152 +1,215 @@
-import { parseArgs } from 'util';
-import { readFileSync, writeFileSync, cpSync, mkdirSync, existsSync } from 'fs';
-import { join, dirname, resolve } from 'path';
-import { execSync } from 'child_process';
-import { builtinModules } from 'module';
+import { parseArgs } from 'node:util';
+import { readFileSync, mkdirSync, statSync } from 'node:fs';
+import { join, dirname, resolve, relative, isAbsolute, sep } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { builtinModules } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
+import {
+  acquireSyncVendorLock,
+  assertCleanUpstreamLibPaths,
+  assertNoSymlinkInSubpath,
+  assertSafeSyncWorktree,
+  writeBufferAtomicIfChanged,
+} from './sync-vendor-guards.js';
+import {
+  computeVendorDrift,
+  formatDriftReport,
+  getVendorSelfTestFiles,
+  normalizeLf,
+  pruneOrphanedVendorFiles,
+  reconcileManifestFiles,
+  resolveContainmentPath,
+  resolveLibUpstreams,
+  runVendorVerifyGates,
+  stageGitPaths,
+  toPosixRelPath,
+  type ResolvedLibUpstream,
+} from './sync-vendor-workflow.js';
+import { collectModuleSpecifiers } from './vendor-import-scanner.js';
+import { hasHostScriptReferences, neutralizeVendoredDoc } from './vendor-doc-neutralizer.js';
+
+const BUILTIN_MODULES = new Set(builtinModules);
 
 /**
- * Extract third-party package names imported by a TypeScript source file.
- * Relative paths, node builtins, `node:` and `bun:` specifiers are ignored.
+ * Extract relative and third-party package specifiers using TypeScript's lightweight preprocessor scan.
  */
-function extractPackageImports(source: string): Set<string> {
+function classifyVendorSpecifiers(source: string): { relative: string[]; packages: Set<string> } {
+  const relativeSpecifiers: string[] = [];
   const packages = new Set<string>();
-  const pattern = /(?:^|\n)\s*(?:import|export)\s+(?:[^'"\n;]*?\s+from\s+)?['"]([^'"]+)['"]/g;
-  for (const match of source.matchAll(pattern)) {
-    const specifier = match[1];
-    if (specifier === undefined) continue;
-    if (specifier.startsWith('.') || specifier.startsWith('/')) continue;
-    if (specifier.startsWith('node:') || specifier.startsWith('bun:')) continue;
+  for (const specifier of collectModuleSpecifiers(source)) {
+    if (specifier.startsWith('.')) {
+      relativeSpecifiers.push(specifier);
+      continue;
+    }
+    if (specifier.startsWith('/') || specifier.startsWith('node:') || specifier.startsWith('bun:')) {
+      continue;
+    }
     const parts = specifier.split('/');
     const name = specifier.startsWith('@') ? parts.slice(0, 2).join('/') : (parts[0] ?? specifier);
-    if (builtinModules.includes(name)) continue;
+    if (BUILTIN_MODULES.has(name)) continue;
     packages.add(name);
   }
-  return packages;
+  return { relative: relativeSpecifiers, packages };
 }
 
-/**
- * Extract relative import specifiers (e.g. './command-utils.js') from a TypeScript source file.
- */
-function extractRelativeImports(source: string): string[] {
-  const specifiers: string[] = [];
-  const pattern = /(?:^|\n)\s*(?:import|export)\s+(?:[^'"\n;]*?\s+from\s+)?['"](\.[^'"]*)['"]/g;
-  for (const match of source.matchAll(pattern)) {
-    if (match[1] !== undefined) specifiers.push(match[1]);
-  }
-  return specifiers;
-}
+const VendorLibSchema = z
+  .object({
+    source: z.string().min(1),
+    upstreamHint: z.string().min(1).optional(),
+    files: z.array(z.string().min(1)),
+    syncedAt: z.string().optional(),
+    syncedFromCommit: z.string().optional(),
+  })
+  .loose();
 
-const args = parseArgs({
-  options: {
-    lib: { type: 'string' },
-    'adamic-root': { type: 'string', default: '../adamic' },
-    test: { type: 'boolean', default: false },
-    check: { type: 'boolean', default: false },
-  },
-});
+const VendorManifestSchema = z
+  .object({
+    libs: z.record(z.string(), VendorLibSchema),
+  })
+  .loose();
 
-const cwd = process.cwd();
-const vendorJsonPath = join(cwd, 'src', 'vendor', 'VENDOR.json');
-const vendorData = JSON.parse(readFileSync(vendorJsonPath, 'utf8'));
+const PackageJsonDepsSchema = z
+  .object({
+    dependencies: z.record(z.string(), z.string()).optional(),
+    devDependencies: z.record(z.string(), z.string()).optional(),
+    optionalDependencies: z.record(z.string(), z.string()).optional(),
+    peerDependencies: z.record(z.string(), z.string()).optional(),
+  })
+  .loose();
 
-const adamicRoot = resolve(cwd, args.values['adamic-root'] as string);
+type VendorManifest = z.infer<typeof VendorManifestSchema>;
+type StagedWrite =
+  | { kind: 'ts'; destFile: string; content: string }
+  | { kind: 'doc'; destFile: string; content: string }
+  | { kind: 'copy'; srcFile: string; destFile: string };
 
-try {
-  // Check if adamicRoot exists
-  const headSha = execSync('git rev-parse HEAD', { cwd: adamicRoot, encoding: 'utf8' }).trim();
-
-  let libsToSync = Object.keys(vendorData.libs);
-  if (args.values.lib) {
-    if (!libsToSync.includes(args.values.lib as string)) {
-      console.error(`Library ${args.values.lib} not found in VENDOR.json`);
-      process.exit(1);
-    }
-    libsToSync = [args.values.lib as string];
-  }
-
-  for (const lib of args.values.check ? [] : libsToSync) {
-    const libConfig = vendorData.libs[lib];
-    console.log(`\nSyncing ${lib}...`);
-    
-    const sourceDir = join(adamicRoot, libConfig.source);
-    const destDir = join(cwd, 'src', 'vendor', lib);
-    
-    mkdirSync(destDir, { recursive: true });
-    
-    let syncedCount = 0;
-    const createdDirs = new Set<string>();
-    for (const file of libConfig.files) {
-      const srcFile = join(sourceDir, file);
-      const destFile = join(destDir, file);
-      
-      const dir = dirname(destFile);
-      if (!createdDirs.has(dir)) {
-        mkdirSync(dir, { recursive: true });
-        createdDirs.add(dir);
-      }
-      
-      if (file.endsWith('.ts')) {
-        const content = readFileSync(srcFile, 'utf8');
-        // Vendor files are standalone scripts synced from adamic; prepend @ts-nocheck for app tsc
-        const cleanContent = content.startsWith('// @ts-nocheck') ? content : '// @ts-nocheck\n' + content;
-        writeFileSync(destFile, cleanContent);
-      } else {
-        cpSync(srcFile, destFile);
-      }
-      
-      syncedCount++;
-    }
-    
-    console.log(`Synced ${syncedCount} files from ${libConfig.source}`);
-    
-    libConfig.syncedAt = new Date().toISOString();
-    libConfig.syncedFromCommit = headSha;
-  }
-
-  if (!args.values.check) {
-    writeFileSync(vendorJsonPath, JSON.stringify(vendorData, null, 2) + '\n');
-    console.log('\nUpdated VENDOR.json');
-  }
-
-  // Vendored code must not rely on transitive hoisting: every third-party package it
-  // imports has to be declared by this project (pnpm's strict layout does not hoist).
-  const consumerPkg = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8')) as Record<string, unknown>;
+function readDeclaredPackages(cwd: string): Set<string> {
+  const pkg = PackageJsonDepsSchema.parse(JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8')));
   const declared = new Set<string>();
-  for (const field of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
-    const section = consumerPkg[field];
-    if (typeof section === 'object' && section !== null) {
+  for (const section of [
+    pkg.dependencies,
+    pkg.devDependencies,
+    pkg.optionalDependencies,
+    pkg.peerDependencies,
+  ]) {
+    if (section !== undefined) {
       for (const name of Object.keys(section)) declared.add(name);
     }
   }
-  let adamicDeps: Record<string, string> = {};
-  try {
-    const adamicPkg = JSON.parse(readFileSync(join(adamicRoot, 'package.json'), 'utf8')) as Record<string, unknown>;
-    for (const field of ['dependencies', 'devDependencies']) {
-      const section = adamicPkg[field];
-      if (typeof section === 'object' && section !== null) {
-        adamicDeps = { ...adamicDeps, ...(section as Record<string, string>) };
+  return declared;
+}
+
+function readUpstreamDepRanges(upstreamRoots: readonly string[]): Record<string, string> {
+  const merged: Record<string, string> = {};
+  for (const upstreamRoot of upstreamRoots) {
+    try {
+      const pkg = PackageJsonDepsSchema.parse(
+        JSON.parse(readFileSync(join(upstreamRoot, 'package.json'), 'utf8'))
+      );
+      Object.assign(merged, pkg.dependencies ?? {}, pkg.devDependencies ?? {});
+    } catch {
+      /* ignore missing/unreadable upstream package.json */
+    }
+  }
+  return merged;
+}
+
+function renderVendoredTs(src: string): string {
+  const lf = normalizeLf(src);
+  return lf.startsWith('// @ts-nocheck') ? lf : `// @ts-nocheck\n${lf}`;
+}
+
+function renderVendoredDoc(src: string): string {
+  return normalizeLf(neutralizeVendoredDoc(src));
+}
+
+function stageVendorWrites(
+  cwd: string,
+  upstreams: ReadonlyMap<string, ResolvedLibUpstream>,
+  libsToSync: string[],
+  manifest: VendorManifest
+): {
+  writes: StagedWrite[];
+  stagedTsSources: Map<string, string>;
+  stagedPaths: Set<string>;
+  nextManifest: VendorManifest;
+} {
+  const writes: StagedWrite[] = [];
+  const stagedTsSources = new Map<string, string>();
+  const stagedPaths = new Set<string>();
+  const nextManifest = structuredClone(manifest);
+  const syncedAt = new Date().toISOString();
+  const vendorRoot = resolve(join(cwd, 'src', 'vendor'));
+
+  for (const lib of libsToSync) {
+    const libConfig = nextManifest.libs[lib];
+    if (libConfig === undefined) continue;
+    const resolvedUpstream = upstreams.get(lib);
+    if (resolvedUpstream === undefined) {
+      throw new Error(`Missing resolved upstream repository for '${lib}'.`);
+    }
+    const upstreamResolved = resolve(resolvedUpstream.upstreamRoot);
+    const sourceDir = resolveContainmentPath(upstreamResolved, libConfig.source, 'Vendor library source path', 'upstream root', lib);
+    const destDir = resolveContainmentPath(vendorRoot, lib, 'Vendor library path', 'src/vendor', lib);
+    for (const file of libConfig.files) {
+      const srcFile = resolveContainmentPath(sourceDir, file, 'Vendor source path', 'upstream library root', file);
+      assertNoSymlinkInSubpath(upstreamResolved, srcFile, `vendor source ${lib}`);
+      const destFile = resolveContainmentPath(destDir, file, 'Vendor destination path', `src/vendor/${lib}`, file);
+      assertNoSymlinkInSubpath(vendorRoot, destFile, `vendor destination ${lib}`);
+      stagedPaths.add(destFile);
+      if (file.endsWith('.ts')) {
+        const cleanContent = renderVendoredTs(readFileSync(srcFile, 'utf8'));
+        stagedTsSources.set(destFile, cleanContent);
+        writes.push({ kind: 'ts', destFile, content: cleanContent });
+      } else if (file.endsWith('.md')) {
+        // [INTENT] Upstream docs cite host-only `.agents/scripts` wrappers; ship path-neutral wording instead.
+        writes.push({ kind: 'doc', destFile, content: renderVendoredDoc(readFileSync(srcFile, 'utf8')) });
+      } else {
+        writes.push({ kind: 'copy', srcFile, destFile });
       }
     }
-  } catch {
-    // adamic package.json is only used to suggest version ranges
+    libConfig.syncedAt = syncedAt;
+    libConfig.syncedFromCommit = resolvedUpstream.headSha;
   }
+  return { writes, stagedTsSources, stagedPaths, nextManifest };
+}
 
+function targetExists(target: string, existingTargets: Set<string>, missingTargets: Set<string>): boolean {
+  if (existingTargets.has(target)) return true;
+  if (missingTargets.has(target)) return false;
+  if (statSync(target, { throwIfNoEntry: false }) !== undefined) { existingTargets.add(target); return true; }
+  missingTargets.add(target);
+  return false;
+}
+
+function validateVendorLibraries(
+  cwd: string, libsToSync: string[], manifest: VendorManifest, declared: ReadonlySet<string>,
+  stagedTsSources?: ReadonlyMap<string, string>, stagedPaths?: ReadonlySet<string>
+): { unresolved: Map<string, Set<string>>; missing: Map<string, Set<string>> } {
   const missing = new Map<string, Set<string>>();
   const unresolved = new Map<string, Set<string>>();
+  const existingTargets = new Set<string>(stagedPaths);
+  const missingTargets = new Set<string>();
   for (const lib of libsToSync) {
-    const libConfig = vendorData.libs[lib];
-    for (const file of libConfig.files as string[]) {
+    const libConfig = manifest.libs[lib];
+    if (libConfig === undefined) continue;
+    const libRoot = resolve(join(cwd, 'src', 'vendor', lib));
+    for (const file of libConfig.files) {
       if (!file.endsWith('.ts')) continue;
-      const filePath = join(cwd, 'src', 'vendor', lib, file);
-      const source = readFileSync(filePath, 'utf8');
-      for (const specifier of extractRelativeImports(source)) {
+      const filePath = resolve(join(libRoot, file));
+      const source = stagedTsSources?.get(filePath) ?? readFileSync(filePath, 'utf8');
+      const { relative: relativeSpecifiers, packages } = classifyVendorSpecifiers(source);
+      for (const specifier of relativeSpecifiers) {
         const target = resolve(dirname(filePath), specifier.replace(/\.js$/, '.ts'));
-        if (existsSync(target)) continue;
-        const users = unresolved.get(`${lib}/${specifier}`) ?? new Set<string>();
-        users.add(`${lib}/${file}`);
-        unresolved.set(`${lib}/${specifier}`, users);
+        const targetRel = relative(libRoot, target);
+        const escapesLib = targetRel === '..' || targetRel.startsWith('..' + sep) || isAbsolute(targetRel);
+        if (!escapesLib && targetExists(target, existingTargets, missingTargets)) continue;
+        const users = unresolved.get(`${lib}/${specifier.replace(/\\/g, '/')}`) ?? new Set<string>();
+        users.add(`${lib}/${file.replace(/\\/g, '/')}`);
+        unresolved.set(`${lib}/${specifier.replace(/\\/g, '/')}`, users);
       }
-      for (const pkg of extractPackageImports(source)) {
+      for (const pkg of packages) {
         if (declared.has(pkg)) continue;
         const users = missing.get(pkg) ?? new Set<string>();
         users.add(`${lib}/${file}`);
@@ -154,32 +217,209 @@ try {
       }
     }
   }
+  return { unresolved, missing };
+}
 
+function findVendorDocsAndMissingFiles(cwd: string, libsToSync: string[], manifest: VendorManifest): { missingFiles: string[]; nonNeutralDocs: string[] } {
+  const missingFiles: string[] = [];
+  const nonNeutralDocs: string[] = [];
+  for (const lib of libsToSync) {
+    const libConfig = manifest.libs[lib];
+    if (libConfig === undefined) continue;
+    for (const file of libConfig.files) {
+      const filePath = resolve(join(cwd, 'src', 'vendor', lib, file));
+      const normalized = `${lib}/${file.replace(/\\/g, '/')}`;
+      const st = statSync(filePath, { throwIfNoEntry: false });
+      if (st === undefined || !st.isFile()) { missingFiles.push(normalized); continue; }
+      if (file.endsWith('.md') && hasHostScriptReferences(readFileSync(filePath, 'utf8'))) nonNeutralDocs.push(normalized);
+    }
+  }
+  return { missingFiles, nonNeutralDocs };
+}
+
+function assertNoVendorIssues(unresolved: Map<string, Set<string>>, missing: Map<string, Set<string>>, resolveUpstreamDeps: () => Record<string, string>): void {
   if (unresolved.size > 0) {
     console.error('\nVendored files import sibling modules that are not synced (add them to src/vendor/VENDOR.json "files"):');
-    for (const [specifier, users] of unresolved) {
-      console.error(`  - ${specifier}  <- ${[...users].slice(0, 3).join(', ')}`);
-    }
+    for (const [specifier, users] of unresolved) console.error(`  - ${specifier}  <- ${[...users].slice(0, 3).join(', ')}`);
   }
-
   if (missing.size > 0) {
+    const upstreamDeps = resolveUpstreamDeps();
     console.error('\nVendored code imports packages that are not declared in package.json:');
     for (const [pkg, users] of missing) {
-      const range = adamicDeps[pkg];
-      console.error(`  - ${pkg}${range !== undefined ? ` (adamic uses ${range})` : ''}  <- ${[...users].slice(0, 3).join(', ')}`);
+      const range = upstreamDeps[pkg];
+      console.error(`  - ${pkg}${range !== undefined ? ` (upstream uses ${range})` : ''}  <- ${[...users].slice(0, 3).join(', ')}`);
     }
-    console.error(`\nAdd them, e.g.: pnpm add -D ${[...missing.keys()].map((pkg) => (adamicDeps[pkg] !== undefined ? `${pkg}@${adamicDeps[pkg]}` : pkg)).join(' ')}`);
+    console.error(`\nAdd them, e.g.: pnpm add -D ${[...missing.keys()].map((pkg) => (upstreamDeps[pkg] !== undefined ? `${pkg}@${upstreamDeps[pkg]}` : pkg)).join(' ')}`);
+  }
+  if (unresolved.size > 0 || missing.size > 0) throw new Error('Vendor library validation failed.');
+}
+
+function haveSameFiles(prev: readonly string[] | undefined, next: readonly string[] | undefined): boolean {
+  return prev !== undefined && next !== undefined && prev.length === next.length && prev.every((f, i) => f === next[i]);
+}
+
+function commitStagedVendorWrites(
+  cwd: string, vendorJsonPath: string, prevManifest: VendorManifest, libsToSync: readonly string[],
+  upstreams: ReadonlyMap<string, ResolvedLibUpstream>, staged: ReturnType<typeof stageVendorWrites>,
+  options: { stage: boolean; json: boolean; syncManifest: boolean }, reconciled?: ReturnType<typeof reconcileManifestFiles>
+): void {
+  const createdDirs = new Set<string>();
+  const changedFiles: string[] = [];
+  let unchangedCount = 0;
+  for (const item of staged.writes) {
+    const dir = dirname(item.destFile);
+    if (!createdDirs.has(dir)) { mkdirSync(dir, { recursive: true }); createdDirs.add(dir); }
+    const nextContent = item.kind === 'copy' ? readFileSync(item.srcFile) : Buffer.from(item.content, 'utf8');
+    if (writeBufferAtomicIfChanged(item.destFile, nextContent)) changedFiles.push(toPosixRelPath(cwd, item.destFile));
+    else unchangedCount++;
+  }
+  const writtenCount = changedFiles.length;
+  const prunedFiles = options.syncManifest ? pruneOrphanedVendorFiles(cwd, libsToSync, staged.nextManifest) : [];
+  changedFiles.push(...prunedFiles);
+  const manifestChanged = libsToSync.some((lib) => {
+    const prev = prevManifest.libs[lib], next = staged.nextManifest.libs[lib];
+    return prev?.syncedFromCommit !== next?.syncedFromCommit || !haveSameFiles(prev?.files, next?.files);
+  });
+  const manifestUpdated = (writtenCount > 0 || manifestChanged || prunedFiles.length > 0)
+    && writeBufferAtomicIfChanged(vendorJsonPath, Buffer.from(JSON.stringify(staged.nextManifest, null, 2) + '\n', 'utf8'));
+  if (manifestUpdated) changedFiles.push(toPosixRelPath(cwd, vendorJsonPath));
+  if (options.stage) stageGitPaths(cwd, changedFiles);
+
+  const syncedFromCommits = Object.fromEntries(libsToSync.map((lib) => [lib, upstreams.get(lib)?.headSha ?? '']));
+  const syncedFromCommit = [...new Set(Object.values(syncedFromCommits).filter((s) => s !== ''))].join(', ');
+  if (options.json) {
+    console.log(JSON.stringify({
+      mode: 'sync', syncedFromCommit, syncedFromCommits, writtenCount, unchangedCount, manifestUpdated, staged: options.stage, changedFiles,
+      addedManifestFiles: reconciled?.addedFiles ?? [], removedManifestFiles: reconciled?.removedFiles ?? [], prunedFiles,
+    }));
+    return;
+  }
+  const pruneSuffix = prunedFiles.length > 0 ? `, pruned ${String(prunedFiles.length)}` : '';
+  const stageSuffix = options.stage ? `, staged ${String(changedFiles.length)} file(s)` : '';
+  console.log(`\nSynced ${String(writtenCount)} changed file(s), ${String(unchangedCount)} unchanged${pruneSuffix}, VENDOR.json ${manifestUpdated ? 'updated' : 'unchanged'}${stageSuffix}`);
+}
+
+function runVendorSelfTests(cwd: string, vendorJsonPath: string, rawLib: string | undefined, rawUpstream: string | undefined, alreadyChecked: boolean): void {
+  console.log('\nRunning tests...');
+  if (!alreadyChecked) runCheckMode(cwd, vendorJsonPath, rawLib, rawUpstream);
+  execFileSync(process.execPath, [join(cwd, 'node_modules', 'vitest', 'vitest.mjs'), 'run', ...getVendorSelfTestFiles(rawLib)], { stdio: 'inherit', shell: false });
+}
+
+function resolveSelectedLibs(vendorData: VendorManifest, rawLib?: string): string[] {
+  const available = Object.keys(vendorData.libs);
+  if (rawLib === undefined) return available;
+  if (!available.includes(rawLib)) throw new Error(`Library ${rawLib} not found in VENDOR.json`);
+  return [rawLib];
+}
+
+function validateAndAssertLibraries(
+  cwd: string, libsToSync: string[], manifest: VendorManifest, resolveUpstreamDeps: () => Record<string, string>, staged?: ReturnType<typeof stageVendorWrites>
+): void {
+  const declared = readDeclaredPackages(cwd);
+  const { unresolved, missing } = validateVendorLibraries(cwd, libsToSync, manifest, declared, staged?.stagedTsSources, staged?.stagedPaths);
+  assertNoVendorIssues(unresolved, missing, resolveUpstreamDeps);
+}
+
+function runCheckMode(cwd: string, vendorJsonPath: string, rawLib?: string, rawUpstream?: string): void {
+  const vendorData = VendorManifestSchema.parse(JSON.parse(readFileSync(vendorJsonPath, 'utf8')));
+  const libsToSync = resolveSelectedLibs(vendorData, rawLib);
+
+  // [INVARIANT] Synced docs are neutralized at stage time; --check guards against missing files or hand-copied upstream READMEs.
+  const { missingFiles, nonNeutralDocs } = findVendorDocsAndMissingFiles(cwd, libsToSync, vendorData);
+  if (missingFiles.length > 0) {
+    console.error('\nMissing vendored files listed in src/vendor/VENDOR.json (re-run `pnpm run sync:vendor`):');
+    for (const missingFile of missingFiles) console.error(`  - ${missingFile}`);
+    throw new Error('Missing vendored files found.');
+  }
+  if (nonNeutralDocs.length > 0) {
+    console.error('\nVendored docs still reference host-only `.agents/scripts` wrappers (re-run `pnpm run sync:vendor`):');
+    for (const doc of nonNeutralDocs) console.error(`  - ${doc}`);
+    throw new Error('Non-neutral vendored docs found.');
   }
 
-  if (unresolved.size > 0 || missing.size > 0) {
+  const resolveUpstreamDeps = (): Record<string, string> => {
+    try {
+      const roots = [...new Set([...resolveLibUpstreams(cwd, libsToSync, vendorData, rawUpstream, false).values()].map((u) => u.upstreamRoot))];
+      return readUpstreamDepRanges(roots);
+    } catch { return {}; }
+  };
+  validateAndAssertLibraries(cwd, libsToSync, vendorData, resolveUpstreamDeps);
+}
+
+function runDriftMode(cwd: string, vendorJsonPath: string, rawLib: string | undefined, rawUpstream: string | undefined, jsonOutput: boolean): void {
+  const vendorData = VendorManifestSchema.parse(JSON.parse(readFileSync(vendorJsonPath, 'utf8')));
+  const libsToSync = resolveSelectedLibs(vendorData, rawLib);
+  const upstreams = resolveLibUpstreams(cwd, libsToSync, vendorData, rawUpstream);
+  const report = computeVendorDrift(cwd, upstreams, libsToSync, vendorData, renderVendoredTs, renderVendoredDoc);
+  console.log(jsonOutput ? JSON.stringify(report) : formatDriftReport(report));
+  if (report.drifted) throw new Error('Vendor drift detected (run `pnpm run sync:vendor` to update).');
+}
+
+function runWriteMode(
+  cwd: string, vendorJsonPath: string, rawLib: string | undefined, rawUpstream: string | undefined,
+  allowDirty: boolean, stage: boolean, jsonOutput: boolean, syncManifest: boolean
+): void {
+  const releaseLock = acquireSyncVendorLock(cwd, rawLib !== undefined ? [rawLib] : ['*']);
+  try {
+    const vendorData = VendorManifestSchema.parse(JSON.parse(readFileSync(vendorJsonPath, 'utf8')));
+    const libsToSync = resolveSelectedLibs(vendorData, rawLib);
+    assertSafeSyncWorktree(cwd, libsToSync, allowDirty);
+    const upstreams = resolveLibUpstreams(cwd, libsToSync, vendorData, rawUpstream);
+    const dirsByRoot = new Map<string, string[]>();
+    for (const lib of libsToSync) {
+      const source = vendorData.libs[lib]?.source;
+      const root = upstreams.get(lib)?.upstreamRoot;
+      if (source === undefined || root === undefined) continue;
+      const list = dirsByRoot.get(root) ?? [];
+      list.push(source);
+      dirsByRoot.set(root, list);
+    }
+    for (const [root, dirs] of dirsByRoot) assertCleanUpstreamLibPaths(root, dirs, allowDirty);
+    const workingManifest = syncManifest ? structuredClone(vendorData) : vendorData;
+    const reconciled = syncManifest ? reconcileManifestFiles(cwd, upstreams, libsToSync, workingManifest) : undefined;
+    const staged = stageVendorWrites(cwd, upstreams, libsToSync, workingManifest);
+    const uniqueRoots = [...dirsByRoot.keys()];
+    validateAndAssertLibraries(cwd, libsToSync, staged.nextManifest, () => readUpstreamDepRanges(uniqueRoots), staged);
+    commitStagedVendorWrites(cwd, vendorJsonPath, vendorData, libsToSync, upstreams, staged, { stage, json: jsonOutput, syncManifest }, reconciled);
+  } finally {
+    releaseLock();
+  }
+}
+
+export function runSyncVendor(rawArgv?: readonly string[], cwdOverride?: string): void {
+  const args = parseArgs({
+    ...(rawArgv !== undefined ? { args: [...rawArgv] } : {}),
+    options: {
+      lib: { type: 'string' }, 'upstream-root': { type: 'string' },
+      test: { type: 'boolean', default: false }, verify: { type: 'boolean', default: false },
+      check: { type: 'boolean', default: false }, drift: { type: 'boolean', default: false },
+      stage: { type: 'boolean', default: false }, json: { type: 'boolean', default: false },
+      'allow-dirty': { type: 'boolean', default: false }, 'sync-manifest': { type: 'boolean', default: false },
+    },
+  });
+  const v = args.values;
+  if (v.drift && v.check) throw new Error('Cannot combine --drift and --check.');
+  if (v.drift && v.stage) throw new Error('Cannot combine --drift and --stage.');
+  if (v.check && v.stage) throw new Error('Cannot combine --check and --stage.');
+  if (v['sync-manifest'] && (v.drift || v.check)) throw new Error('Cannot combine --sync-manifest with --drift or --check.');
+  if (v.verify && (v.drift || v.check)) throw new Error('Cannot combine --verify with --drift or --check.');
+  const cwd = cwdOverride ?? process.cwd(), vendorJsonPath = join(cwd, 'src', 'vendor', 'VENDOR.json');
+  const rawLib = typeof v.lib === 'string' ? v.lib : undefined;
+  const rawUpstream = typeof v['upstream-root'] === 'string' ? v['upstream-root'] : undefined;
+  if (rawUpstream !== undefined && rawUpstream.trim() === '') throw new Error('Invalid blank --upstream-root path.');
+  if (v.drift) runDriftMode(cwd, vendorJsonPath, rawLib, rawUpstream, v.json);
+  else if (v.check) runCheckMode(cwd, vendorJsonPath, rawLib, rawUpstream);
+  else runWriteMode(cwd, vendorJsonPath, rawLib, rawUpstream, v['allow-dirty'], v.stage, v.json, v['sync-manifest']);
+  if (v.test || v.verify) runVendorSelfTests(cwd, vendorJsonPath, rawLib, rawUpstream, v.check);
+  if (v.verify) runVendorVerifyGates(cwd);
+}
+
+const isMain = process.argv[1] !== undefined && resolve(process.argv[1]).toLowerCase() === resolve(fileURLToPath(import.meta.url)).toLowerCase();
+if (isMain) {
+  try {
+    runSyncVendor();
+  } catch (err: unknown) {
+    console.error('\nSync failed:', err instanceof Error ? err.message : String(err));
     process.exit(1);
   }
-
-  if (args.values.test) {
-    console.log('\nRunning tests...');
-    execSync('bun test src/vendor/ --pass-with-no-tests', { stdio: 'inherit' });
-  }
-} catch (err: unknown) {
-  console.error('\nSync failed:', err instanceof Error ? err.message : String(err));
-  process.exit(1);
 }

@@ -54,13 +54,16 @@ test.describe('Payload Contracts: Team Tools (Happy Path)', () => {
                 env: {
                     ...process.env,
                     PORT: String(TEAM_PORT),
+                    DISABLE_ISSUE_LOGGING: 'true',
+                    VECTOR_EAGER_INIT: 'false',
+                    DISABLE_BUNDLED_SKILLS: 'true',
                     ALLOWED_IO_ROOTS: process.cwd(),
                     MCP_RATE_LIMIT_MAX: '10000',
                     TEAM_DB_PATH: './.test-output/e2e/test-e2e-team-happy-team.db',
                     ADDITIONAL_TEAM_DBS: JSON.stringify({ 
                         "team-b": join(process.cwd(), '.test-output', 'e2e', 'test-e2e-team-happy-b.db') 
                     }),
-                    MCP_AUTH_SCOPES: 'read,write,team',
+                    MCP_AUTH_SCOPES: 'read,write,team,admin',
                     MEMORY_JOURNAL_CONFIG: join(process.cwd(), 'tests', 'e2e', 'empty-config.json'),
                 },
                 windowsHide: true,
@@ -93,8 +96,22 @@ test.describe('Payload Contracts: Team Tools (Happy Path)', () => {
     })
 
     test.afterAll(async () => {
-        await client.close()
-        serverProcess.kill('SIGTERM')
+        try {
+            if (client) await client.close()
+        } finally {
+            if (serverProcess && serverProcess.exitCode === null) {
+                const proc = serverProcess
+                const exitPromise = new Promise<void>((resolve) => {
+                    proc.once('exit', () => resolve())
+                })
+                proc.kill('SIGTERM')
+                await Promise.race([exitPromise, delay(3000)])
+                if (proc.exitCode === null) {
+                    proc.kill('SIGKILL')
+                    await Promise.race([exitPromise, delay(2000)])
+                }
+            }
+        }
     })
 
     // --- Core ---

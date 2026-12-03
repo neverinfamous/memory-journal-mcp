@@ -1,12 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { getTemplateResourceDefinitions } from '../../../src/handlers/resources/templates.js'
+import {
+    collapseShortCommitPrefixes,
+    groupCommitsByIssue,
+    groupCommitsByPr,
+} from '../../../src/handlers/resources/template-helpers.js'
 
 vi.mock('../../../src/github/commit-references/index.js', () => ({
     enrichCommits: vi.fn().mockResolvedValue([
         {
             hash: 'a1b2c3d',
             subject: 'Add feature',
-            authorName: 'Chris',
+            authorName: 'Alex',
             date: '2023-01-01',
             references: [
                 { type: 'issue', number: 10, title: 'Issue 10' },
@@ -78,5 +83,60 @@ describe('Commit Grouping Resources', () => {
         expect(result.pullRequests).toHaveLength(1)
         expect(result.pullRequests[0].number).toBe(20)
         expect(result.pullRequests[0].commits[0].hash).toBe('a1b2c3d')
+    })
+
+    it('collapses short commit prefixes when full 40-char SHA is also present', () => {
+        const full = 'd3454ed73106de7623bb6c42dca5786392b13a86'
+        const short = 'd3454ed'
+        const collapsed = collapseShortCommitPrefixes([full, short, 'a1b2c3d'], [
+            {
+                hash: full,
+                subject: 'fix',
+                body: '',
+                authorName: 'Dev',
+                date: '2026-01-01',
+                references: [],
+            },
+        ])
+        expect(collapsed).toEqual([full, 'a1b2c3d'])
+    })
+
+    it('deduplicates commits within groupCommitsByIssue and groupCommitsByPr', () => {
+        const dup = {
+            hash: 'd3454ed73106de7623bb6c42dca5786392b13a86',
+            subject: 'fix #16',
+            body: '',
+            authorName: 'Dev',
+            date: '2026-01-01',
+            references: [
+                { raw: '#16', type: 'issue' as const, number: 16, action: 'none' as const, title: 'I16', state: 'CLOSED' },
+                { raw: '#21', type: 'pull_request' as const, number: 21, action: 'none' as const, title: 'PR21', state: 'MERGED' },
+            ],
+        }
+        const issues = groupCommitsByIssue([dup, { ...dup }])
+        expect(issues).toHaveLength(1)
+        expect(issues[0]?.commits).toHaveLength(1)
+
+        const prs = groupCommitsByPr([dup, { ...dup }])
+        expect(prs).toHaveLength(1)
+        expect(prs[0]?.commits).toHaveLength(1)
+    })
+
+    it('includes empty-state hint on memory://issues/{issue_number}/entries when unlinked', async () => {
+        const templates = getTemplateResourceDefinitions()
+        const handlerDef = templates.find((t) => t.uri === 'memory://issues/{issue_number}/entries')
+        expect(handlerDef).toBeDefined()
+        const emptyCtx = {
+            ...context,
+            db: { searchEntries: vi.fn().mockReturnValue({ entries: [] }) },
+        }
+        const result = (await handlerDef!.handler('memory://issues/55/entries', emptyCtx)) as {
+            issueNumber: number
+            count: number
+            hint?: string
+        }
+        expect(result.issueNumber).toBe(55)
+        expect(result.count).toBe(0)
+        expect(result.hint).toContain('No journal entries linked to this issue')
     })
 })

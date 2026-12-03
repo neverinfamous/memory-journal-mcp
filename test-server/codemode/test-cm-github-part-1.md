@@ -1,8 +1,8 @@
 # Re-Test memory-journal-mcp — Code Mode: GitHub Tools
 
-Test all 16 GitHub tools via Code Mode: read-only lookups, error paths, Kanban operations, issue lifecycle, milestone CRUD, insights, and Copilot reviews.
+Test all 18 GitHub tools via Code Mode: read-only lookups, error paths, Kanban operations, issue lifecycle, milestone CRUD, insights, and Copilot reviews.
 
-**Scope:** 1 tool (`mj_execute_code`), Phase 25 — ~16 test cases covering all GitHub tools via Code Mode.
+**Scope:** 1 tool (`mj_execute_code`), Phase 25 — ~18 test cases covering all GitHub tools via Code Mode.
 
 **Prerequisites:**
 
@@ -15,16 +15,15 @@ Test all 16 GitHub tools via Code Mode: read-only lookups, error paths, Kanban o
 
 **Workflow after testing:**
 
-1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/server-instructions.ts`. **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
-3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `npx tsc --noEmit`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
+3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
-4. **Commit**: Immediately commit passing changes using the `bun ./.agents/scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --add <path>` utility. Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `npx tsc --noEmit` yourself, you are autonomous.
+4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary.
-   - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
-## Phase 25: GitHub Tools via Code Mode (16 tools)
+## Phase 25: GitHub Tools via Code Mode (18 tools)
 
 > [!CAUTION]
 > Phase 25.3–25.4 create and modify **real GitHub issues and milestones**. Clean up after testing.
@@ -41,21 +40,21 @@ const closedPrs = await mj.github.getGithubPrs({ state: 'closed', limit: 2 })
 const milestones = await mj.github.getGithubMilestones({})
 
 // Single-item lookups (use known numbers from context)
-const issueNum = issues.issues?.[0]?.number
+const issueNum = issues.issues?.[0]?.number ?? closedIssues.issues?.[0]?.number
 const prNum = prs.pullRequests?.[0]?.number ?? closedPrs.pullRequests?.[0]?.number
-const singleIssue = issueNum ? await mj.github.getGithubIssue({ issueNumber: issueNum }) : null
-const singlePr = prNum ? await mj.github.getGithubPr({ prNumber: prNum }) : null
+const singleIssue = issueNum ? await mj.github.getGithubIssue({ issue_number: issueNum }) : null
+const singlePr = prNum ? await mj.github.getGithubPr({ pr_number: prNum }) : null
 
 return {
   contextHasRepo: !!ctx.repoName,
   contextHasBranch: !!ctx.branch,
   issueCount: issues.count,
-  issueMilestoneField: typeof issues.issues?.[0]?.milestone,
+  issueMilestoneField: typeof (issues.issues?.[0] ?? closedIssues.issues?.[0])?.milestone,
   closedIssueCount: closedIssues.count,
   prCount: prs.count,
   closedPrCount: closedPrs.count,
   milestoneCount: milestones.count,
-  singleIssueHasBody: !!singleIssue?.issue?.body !== undefined,
+  singleIssueHasBody: singleIssue?.issue?.body !== undefined,
   singlePrHasDraft: singlePr?.pullRequest?.draft !== undefined,
 }
 ```
@@ -71,30 +70,30 @@ return {
 
 | Test                  | Code                                                                       | Expected Result                            |
 | --------------------- | -------------------------------------------------------------------------- | ------------------------------------------ |
-| Nonexistent issue     | `return await mj.github.getGithubIssue({ issueNumber: 999999 });`         | `{ error: "Issue #999999 not found" }`     |
-| Nonexistent PR        | `return await mj.github.getGithubPr({ prNumber: 999999 });`               | `{ error: "PR #999999 not found" }`        |
+| Nonexistent issue     | `return await mj.github.getGithubIssue({ issue_number: 999999 });`         | `{ error: "Issue #999999 not found" }`     |
+| Nonexistent PR        | `return await mj.github.getGithubPr({ pr_number: 999999 });`               | `{ error: "PR #999999 not found" }`        |
 | Nonexistent milestone | `return await mj.github.getGithubMilestone({ milestone_number: 999999 });` | `{ error: "Milestone #999999 not found" }` |
-| Nonexistent Kanban    | `return await mj.github.getKanbanBoard({ workspace_id: 99999 });`        | Structured error with project not found    |
+| Nonexistent Kanban    | `return await mj.github.getKanbanBoard({ project_number: 99999 });`        | Structured `VALIDATION_ERROR` (`uses project_number 5, not 99999`) under pinned `memory-journal-mcp` scope, or `RESOURCE_NOT_FOUND` (`Project #99999 not found...`) under `workspace_id: "*", readonly: true` with `owner: "neverinfamous"` |
 
 ### 25.3 Kanban Tools
 
 ```javascript
 // Test code (Execute with mj_execute_code repo parameter: 'memory-journal-mcp'):
-const board = await mj.github.getKanbanBoard({ workspace_id: "test-ws" })
+const board = await mj.github.getKanbanBoard({ project_number: 5 })
 const hasItems = board.columns?.some((c) => c.items?.length > 0)
 const itemId = board.columns?.flatMap((c) => c.items ?? []).find((i) => i)?.id
 
 let moveResult = null
 if (itemId) {
   moveResult = await mj.github.moveKanbanItem({
-    workspace_id: "test-ws",
+    project_number: 5,
     item_id: itemId,
     target_status: 'In progress',
   })
 }
 
 const badMove = await mj.github.moveKanbanItem({
-  workspace_id: "test-ws",
+  project_number: 5,
   item_id: itemId || 'fake-id',
   target_status: 'Nonexistent Status',
 })

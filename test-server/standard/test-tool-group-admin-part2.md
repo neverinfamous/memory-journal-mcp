@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Admin Tool Group
 
-**Scope:** Deterministic verification of Admin operations (`update_entry`, `delete_entry`, `restore_entry`, `batch_create_entries`, `batch_update_entries`, `batch_delete_entries`, `rebuild_vector_index`, `add_to_vector_index`, `merge_tags`, `search_audit_log`, `run_auto_prune`, `update_configuration`) against strict error handling constraints.
+**Scope:** Deterministic verification of Admin operations (`add_to_vector_index`, `merge_tags`, `update_configuration`, `update_entry`, `update_project`) against strict error handling constraints.
 
 **Prerequisites:**
 
@@ -12,41 +12,48 @@
 
 **Workflow after testing:**
 
-1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/server-instructions.ts`. **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
-3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `npx tsc --noEmit`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
+3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
-4. **Commit**: Immediately commit passing changes using the `bun ./.agents/scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --add <path>` utility. Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `npx tsc --noEmit` yourself, you are autonomous.
+4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary.
-   - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
 ## 1. Zod Boundary & Type Mismatch Matrix
 
-| Tool                  | Happy Path       | Domain Error Test                              | Zod Empty Param (`{}`)            | Zod Type Mismatch |
-| --------------------- | ---------------- | ---------------------------------------------- | --------------------------------- | ----------------- |
-| `add_to_vector_index` | Auto-injected missing test | ⚠️ Should return validation error | `param: "abc"` |
-| `merge_tags` | Auto-injected missing test | ⚠️ Should return validation error | `param: "abc"` |
-| `update_configuration` | Auto-injected missing test | ⚠️ Should return validation error | `param: "abc"` |
-| `update_entry` | Auto-injected missing test | ⚠️ Should return validation error | `param: "abc"` |
-| `update_project` | Auto-injected missing test | ⚠️ Should return validation error | `param: "abc"` |
+> [!NOTE]
+> - **Test DB, Scope & Disposable Entries (`add_to_vector_index`, `merge_tags`, `update_entry`)**: Keep `S1–S17` seed fixtures and baseline tags intact! Pass `workspace_id: "test-ws"` and `project_number: 999` for `S1` (`entry_id: 1`, since omitting `workspace_id` resolves to CWD workspace instead of `"test-ws"`). Create disposable entries (`workspace_id: "test-ws"`, `project_number: 999`) for `merge_tags` and `update_entry`, and permanently delete them afterward (`delete_entry(..., permanent: true)`).
+> - **`update_configuration` Live State Restoration**: `update_configuration` updates the running server's live `ConfigManager` globally regardless of `use_test_db` (`tool_filter: ""` clears `toolFilterConfig` to `null` / `active: false`, while `briefing_entries: -1`/`101`, `workspace_id: "*"`, `project_number: 0`, and `>2048`-char `tool_filter` return `VALIDATION_ERROR`). Immediately restore `{ tool_filter: "full", briefing_entries: 10, briefing_graph: true }` and verify via `memory://health` (`toolFilter.filterString === "full"`, `enabledCount: 109`, `totalCount: 109`).
+> - **Disk Registry & `ALLOWED_IO_ROOTS` (`update_project`)**: `register_project`, `update_project`, and `delete_project` mutate the disk project registry regardless of `use_test_db`. Record baseline `list_projects` first, register a throwaway project using an `ALLOWED_IO_ROOTS`-valid path (`<allowed_root>/test-proj`), run `update_project` on that throwaway project only, clean up via `delete_project`, and confirm `list_projects` matches the exact baseline afterward.
+> - **IDE / `PreToolUse` Pre-Validation & Unavailable Vector**: `PreToolUse` requires explicit concrete top-level `workspace_id` on `update_entry` (blocking literal `update_entry({})`, `update_entry({ entry_id: "abc", content: "x" })`, and blank `workspace_id`); test `update_entry({ workspace_id: "test-ws" })` and `update_entry({ workspace_id: "test-ws", entry_id: "abc", content: "x" })` directly, and verify raw `{}` / type-mismatch handling via `tests/e2e/zod-sweep.spec.ts`, `tests/e2e/numeric-coercion.spec.ts`, `tests/e2e/stdio-transport.spec.ts`, and `tests/unit/config-and-project-tools.test.ts`. When `memory://health` shows `vectorIndex.available === true`, verify unavailable-vector `add_to_vector_index` fallback (`{ success: false, code: "CONFIGURATION_ERROR" }`) via `tests/handlers/vector-tool-handlers.test.ts` and `tests/handlers/targeted-gap-closure-2.test.ts`.
 
+| Tool                   | Happy Path                                                         | Domain Error Test                                                                                                                                   | Zod Empty Param (`{}`)                                                   | Zod Type Mismatch                                                                                                   |
+| ---------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `add_to_vector_index`  | Index `S1` (`entry_id: 1`, `workspace_id: "test-ws"`, `project_number: 999`) | `entry_id: 999999` (`RESOURCE_NOT_FOUND`), blank `workspace_id: "   "` (`VALIDATION_ERROR`), unavailable vector (`CONFIGURATION_ERROR` via Vitest) | `VALIDATION_ERROR` (`add_to_vector_index({})`)                           | `entry_id: "abc"` (`VALIDATION_ERROR`), `unknown_key_xyz: 123` (`VALIDATION_ERROR`)                                 |
+| `merge_tags`           | Merge disposable tag `"admin-p2-a"` → `"admin-p2-b"` (`workspace_id: "test-ws"`), then permanent delete | `source_tag: "x", target_tag: "x"` & case-insensitive same-tag (`VALIDATION_ERROR`), nonexistent source (`RESOURCE_NOT_FOUND`), blank/control tags (`VALIDATION_ERROR`) | `VALIDATION_ERROR` (`merge_tags({})`)                                    | `source_tag: 123` coerces to `"123"` (`RESOURCE_NOT_FOUND` when absent); `source_tag: true` / `unknown_key_xyz: 123` (`VALIDATION_ERROR`) |
+| `update_configuration` | Set `briefing_entries: 5` (restore baseline immediately after)     | `briefing_entries: -1`, `workspace_id: "*"`, `project_number: 0`, `tool_filter` > 2048 chars (`VALIDATION_ERROR`); `tool_filter: ""` clears filter (`active: false`) | Should succeed (no-op: `{ success: true, updated: [], warning: "..." }`) | `briefing_entries: "abc"` (`VALIDATION_ERROR`), `unknown_key_xyz: 123` (`VALIDATION_ERROR`)                         |
+| `update_entry`         | Update disposable entry content/metadata (`workspace_id: "test-ws"`), then permanent delete | `entry_id: 999999, content: "x"` (`RESOURCE_NOT_FOUND`), mismatched `expected_version` (`VERSION_CONFLICT`), no mutable fields (`VALIDATION_ERROR`) | `VALIDATION_ERROR` (`zod-sweep` / `update_entry({ workspace_id: "test-ws" })`) | `entry_id: "abc"` (`numeric-coercion` / `update_entry({ workspace_id: "test-ws", entry_id: "abc", content: "x" })` -> `VALIDATION_ERROR`) |
+| `update_project`       | Update throwaway project inside `ALLOWED_IO_ROOTS` (rename/path/number) | `name: "nonexistent-proj", new_name: "y"` (`RESOURCE_NOT_FOUND`), forbidden `name`/`new_name` or invalid `absolute_path` (`VALIDATION_ERROR`)       | `VALIDATION_ERROR` (`update_project({})` / `zod-sweep`)                  | `name: 123` (`VALIDATION_ERROR` via `call-interceptor` / `stdio-transport`), `project_number: "abc"` (`VALIDATION_ERROR`) |
 
 ### Specific Domain Checks
 
-- **Same-Tag Merging**: Ensure `merge_tags` where `source_tag` == `target_tag` returns a structured error.
-- **Unavailable Vector**: Triggering `add_to_vector_index` without an initialized vector db should gracefully reject with `{success: false}`.
+- **Same-Tag & Blank-Scope Validation (`merge_tags`, `add_to_vector_index`)**: Ensure `merge_tags` rejects exact and case-insensitive same-tag inputs (`VALIDATION_ERROR`) and nonexistent source tags (`RESOURCE_NOT_FOUND`), and `add_to_vector_index` rejects blank/whitespace `workspace_id` (`VALIDATION_ERROR`).
+- **Unavailable Vector (`add_to_vector_index`)**: Triggering `add_to_vector_index` without an initialized vector db gracefully rejects with `{ success: false, code: "CONFIGURATION_ERROR" }` (verified live when uninitialized or via `tests/handlers/vector-tool-handlers.test.ts` and `tests/handlers/targeted-gap-closure-2.test.ts`).
 
 ## 2. Integrity & Boundary Testing
 
-| Test                  | Action         | Verification                                                            |
-| --------------------- | -------------- | ----------------------------------------------------------------------- |
+| Test                         | Action                                                                                                   | Verification                                                                                                                          |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Configuration Restoration    | Restore `update_configuration` baseline (`tool_filter: "full"`, `briefing_entries: 10`, `briefing_graph: true`) | `memory://health` confirms `toolFilter.filterString === "full"`, `enabledCount: 109`, and `totalCount: 109`.                           |
+| Disposable Cleanup           | Permanently delete disposable entries created for `merge_tags` and `update_entry` tests                  | `list_tags(workspace_id: "test-ws", project_number: 999)` and `S1–S17` seed entries match exact pre-test baseline.                     |
+| Project Registry Restoration | Run `update_project` on a throwaway `ALLOWED_IO_ROOTS` project then delete it                            | `list_projects` (`projects`, `items`, `data`) matches exact pre-test baseline count and entries.                                       |
 
 ## Success Criteria
 
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
-- Agent reports the Total Token Estimate in the final summary (using `_meta.tokenEstimate` from responses). The tokens tracked should only count the estimated tokens that actually entered the context window.
-- Agent reports the Total Token Estimate in the final summary (using `_meta.tokenEstimate` from responses).
-- Administrative mutations correctly block non-existent targets.
-- Vector integrations fallback safely without MCP crashes.
+- Administrative mutations (`add_to_vector_index`, `merge_tags`, `update_entry`, `update_project`) block nonexistent targets with `RESOURCE_NOT_FOUND` and reject empty, forbidden, blank-workspace, or type-mismatched inputs with structured `VALIDATION_ERROR` without raw `-32602` leakage.
+- `update_configuration` applies `briefing_entries` / `tool_filter` updates cleanly, handles `{}` as a no-op, rejects invalid bounds/types (`VALIDATION_ERROR`), and is restored to baseline (`tool_filter: "full"`, `briefing_entries: 10`, `briefing_graph: true`) verified via `memory://health`.
+- Vector integrations (`add_to_vector_index`) handle both active indexing and unavailable-vector fallback (`{ success: false, code: "CONFIGURATION_ERROR" }`) safely without MCP crashes.
+- Disposable test entries/tags are permanently deleted (`S1–S17` intact) and `list_projects` matches the exact pre-test baseline after throwaway `update_project` cleanup.

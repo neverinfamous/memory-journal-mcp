@@ -1,185 +1,294 @@
-import fs from "fs";
-import path from "path";
-import { fileURLToPath } from "url";
-import { execFileSync } from "child_process";
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+    autoCommitDirtyBadgeFiles,
+    buildCommitInvocation,
+    type CommitInvocation,
+    type ExecRunner,
+} from './update-badges-commit.js'
+import {
+    COVERAGE_BADGE_RE,
+    countE2eSpecFiles,
+    E2E_BADGE_RE,
+    getBadgeColor,
+    isPartialPlaywrightRun,
+    loadBadgeMetrics as loadBadgeMetricsFromRoot,
+    type BadgeMetrics,
+    type LoadBadgeMetricsOptions,
+} from './update-badges-metrics.js'
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const ROOT_DIR = path.resolve(__dirname, "..");
-
-function getBadgeColor(percentage: number): string {
-  if (percentage >= 95) return "brightgreen";
-  if (percentage >= 85) return "green";
-  if (percentage >= 75) return "yellowgreen";
-  if (percentage >= 65) return "yellow";
-  if (percentage >= 50) return "orange";
-  return "red";
+export {
+    buildCommitInvocation,
+    countE2eSpecFiles,
+    getBadgeColor,
+    isPartialPlaywrightRun,
+    type BadgeMetrics,
+    type CommitInvocation,
+    type ExecRunner,
+    type LoadBadgeMetricsOptions,
 }
 
-function updateBadges() {
-  const summaryPath = path.join(ROOT_DIR, ".test-output/coverage/coverage-summary.json");
-  const playwrightPath = path.join(ROOT_DIR, ".test-output/playwright-results.json");
+const __filename = fileURLToPath(import.meta.url)
+const __dirname = path.dirname(__filename)
+const DEFAULT_ROOT_DIR = path.resolve(__dirname, '..')
 
-  let linesPct = 0;
-  let coverageColor = "red";
-  let hasCoverage = false;
+const TARGET_DOC_FILES = ['README.md', 'DOCKER_README.md'] as const
+const LICENSE_ANCHOR_RE = /(\[!\[License: MIT\]\([^)]+\)\]\([^)]+\))/
+const CRLF_RE = /\r\n/g
 
-  if (fs.existsSync(summaryPath)) {
-    const summary = JSON.parse(fs.readFileSync(summaryPath, "utf-8"));
-    linesPct = summary.total.lines.pct;
-    coverageColor = getBadgeColor(linesPct);
-    hasCoverage = true;
-  } else {
-    console.warn(`Coverage summary not found at ${summaryPath}`);
-  }
+export type ParsedBadgeArgs =
+    | {
+          ok: true
+          strict: boolean
+          noCommit: boolean
+          coverageOnly: boolean
+          e2eOnly: boolean
+          allowPartial: boolean
+      }
+    | { ok: false; error: string }
 
-  let e2ePassing = 0;
-  let e2eSkipped = 0;
-  let hasE2e = false;
+export interface BadgeApplyOptions {
+    coverageBadge?: string | undefined
+    e2eBadge?: string | undefined
+}
 
-  if (fs.existsSync(playwrightPath)) {
-    const pw = JSON.parse(fs.readFileSync(playwrightPath, "utf-8"));
-    e2ePassing = pw.stats.expected || 0;
-    e2eSkipped = pw.stats.skipped || 0;
-    hasE2e = true;
-  } else {
-    console.warn(`Playwright results not found at ${playwrightPath}`);
-  }
+export interface BadgeApplyResult {
+    content: string
+    changed: boolean
+    missingCoverageAnchor: boolean
+}
 
-  if (
-    !hasCoverage &&
-    !hasE2e &&
-    (process.env.GITHUB_ACTIONS || process.argv.includes("--strict"))
-  ) {
-    console.error("Strict mode active: Failing because neither coverage nor E2E results were found.");
-    process.exit(1);
-  }
+export interface UpdateBadgesOptions {
+    rootDir?: string | undefined
+    argv?: readonly string[] | undefined
+    env?: NodeJS.ProcessEnv | undefined
+    execFn?: ExecRunner | undefined
+}
 
-  // ![Coverage](https://img.shields.io/badge/Coverage-96.7%25-brightgreen.svg)
-  const covRegex = /!\[Coverage\]\(https:\/\/img\.shields\.io\/badge\/Coverage-[0-9.]+.*?\.svg\)/g;
-  const newCovBadge = `![Coverage](https://img.shields.io/badge/Coverage-${linesPct}%25-${coverageColor}.svg)`;
+export function parseCliArgs(argv: readonly string[]): ParsedBadgeArgs {
+    let strict = false
+    let noCommit = false
+    let coverageOnly = false
+    let e2eOnly = false
+    let allowPartial = false
 
-  // ![E2E](https://img.shields.io/badge/E2E-179%20tests%20%C2%B7%20224%20tools-blue.svg)
-  const e2eRegex = /!\[E2E\]\(https:\/\/img\.shields\.io\/badge\/E2E-[^)]+\)/g;
-  const newE2eBadge = `![E2E](https://img.shields.io/badge/E2E-${e2ePassing}%20passing%20%C2%B7%20${e2eSkipped}%20skipped-blue.svg)`;
-
-  const filesToUpdate = ["README.md", "DOCKER_README.md"];
-  const updatedFiles: string[] = [];
-
-  for (const file of filesToUpdate) {
-    const filePath = path.join(ROOT_DIR, file);
-    if (!fs.existsSync(filePath)) {
-      continue;
+    for (const arg of argv) {
+        if (arg.trim() === '') {
+            return {
+                ok: false,
+                error: 'Blank argument is not allowed. Supported flags: "--strict", "--no-commit", "--coverage-only", "--e2e-only", "--allow-partial".',
+            }
+        }
+        if (arg === '--strict') strict = true
+        else if (arg === '--no-commit') noCommit = true
+        else if (arg === '--coverage-only') coverageOnly = true
+        else if (arg === '--e2e-only') e2eOnly = true
+        else if (arg === '--allow-partial') allowPartial = true
+        else {
+            return {
+                ok: false,
+                error: `Unknown argument "${arg}". Supported flags: "--strict", "--no-commit", "--coverage-only", "--e2e-only", "--allow-partial".`,
+            }
+        }
     }
-    
+
+    return { ok: true, strict, noCommit, coverageOnly, e2eOnly, allowPartial }
+}
+
+function replaceAllRegexSinglePass(
+    content: string,
+    re: RegExp,
+    replacement: string
+): { content: string; matched: boolean; changed: boolean } {
+    re.lastIndex = 0
+    let matched = false
+    let out = ''
+    let lastPos = 0
+    let match = re.exec(content)
+    while (match !== null) {
+        matched = true
+        if (match[0] !== replacement) {
+            out += content.slice(lastPos, match.index) + replacement
+            lastPos = match.index + match[0].length
+        }
+        if (match[0].length === 0) re.lastIndex += 1
+        match = re.exec(content)
+    }
+    if (lastPos === 0) return { content, matched, changed: false }
+    return { content: out + content.slice(lastPos), matched, changed: true }
+}
+
+function insertAfterIndex(content: string, insertAt: number, badge: string): string {
+    return `${content.slice(0, insertAt)} ${badge}${content.slice(insertAt)}`
+}
+
+function applySingleBadge(
+    content: string,
+    re: RegExp,
+    badge: string,
+    afterBadge?: string
+): { content: string; missingAnchor: boolean } {
+    const existing = replaceAllRegexSinglePass(content, re, badge)
+    if (existing.matched) return { content: existing.content, missingAnchor: false }
+    if (afterBadge !== undefined && afterBadge.length > 0) {
+        const idx = content.indexOf(afterBadge)
+        if (idx !== -1) {
+            return {
+                content: insertAfterIndex(content, idx + afterBadge.length, badge),
+                missingAnchor: false,
+            }
+        }
+    }
+    const anchorMatch = LICENSE_ANCHOR_RE.exec(content)
+    if (anchorMatch !== null) {
+        return {
+            content: insertAfterIndex(content, anchorMatch.index + anchorMatch[0].length, badge),
+            missingAnchor: false,
+        }
+    }
+    return { content, missingAnchor: true }
+}
+
+export function applyBadgesToContent(
+    rawContent: string,
+    options: BadgeApplyOptions
+): BadgeApplyResult {
+    const originalNormalized = rawContent.includes('\r') ? rawContent.replace(CRLF_RE, '\n') : rawContent
+    let updated = originalNormalized
+    let missingCoverageAnchor = false
+
+    if (options.coverageBadge) {
+        const covRes = applySingleBadge(updated, COVERAGE_BADGE_RE, options.coverageBadge)
+        updated = covRes.content
+        missingCoverageAnchor = covRes.missingAnchor
+    }
+
+    if (options.e2eBadge) {
+        updated = applySingleBadge(updated, E2E_BADGE_RE, options.e2eBadge, options.coverageBadge).content
+    }
+
+    return {
+        content: updated,
+        changed: updated !== originalNormalized,
+        missingCoverageAnchor,
+    }
+}
+
+export function loadBadgeMetrics(options: LoadBadgeMetricsOptions = {}): BadgeMetrics {
+    return loadBadgeMetricsFromRoot(DEFAULT_ROOT_DIR, options)
+}
+
+export function updateBadgeTargetFile(
+    file: string,
+    metrics: BadgeMetrics,
+    rootDir: string = DEFAULT_ROOT_DIR,
+    strictOverride?: boolean
+): boolean {
+    const filePath = path.join(rootDir, file)
+    const fileStat = fs.lstatSync(filePath, { throwIfNoEntry: false })
+    if (fileStat === undefined) {
+        console.warn(`Skipped updating ${file}: File not found.`)
+        return false
+    }
+    if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
+        console.error(`Failed updating ${file}: target is a symlink or non-regular file.`)
+        process.exitCode = 1
+        return false
+    }
+    if (!metrics.hasCoverage && !metrics.hasE2e) {
+        console.log(`Badges in ${file} are already up-to-date.`)
+        return false
+    }
+    const isStrict =
+        strictOverride ?? (Boolean(process.env['GITHUB_ACTIONS']) || process.argv.includes('--strict'))
     try {
-      let content = fs.readFileSync(filePath, "utf-8");
-      const originalNormalized = content.replace(/\r\n/g, "\n");
-      let changed = false;
-
-      if (hasCoverage) {
-        covRegex.lastIndex = 0;
-        if (covRegex.test(content)) {
-          covRegex.lastIndex = 0;
-          content = content.replace(covRegex, newCovBadge);
-          changed = true;
-          console.log(`Updated coverage badge in ${file} to ${linesPct}%`);
-        } else {
-          const licenseRegex = /(\[!\[License: MIT\].*?\))/;
-          if (licenseRegex.test(content)) {
-            content = content.replace(licenseRegex, `$1 ${newCovBadge}`);
-            changed = true;
-            console.log(`Inserted coverage badge in ${file} to ${linesPct}%`);
-          } else {
-            console.warn(`Could not find anchor to insert coverage badge in ${file}`);
-            if (process.env.GITHUB_ACTIONS || process.argv.includes("--strict")) {
-                process.exit(1);
+        const rawContent = fs.readFileSync(filePath, 'utf-8')
+        const applied = applyBadgesToContent(rawContent, {
+            coverageBadge: metrics.hasCoverage ? metrics.newCovBadge : undefined,
+            e2eBadge: metrics.hasE2e ? metrics.newE2eBadge : undefined,
+        })
+        if (applied.missingCoverageAnchor) {
+            console.warn(`Could not find anchor to insert coverage badge in ${file}`)
+            if (isStrict) {
+                console.error(
+                    `Strict mode active: could not find anchor to insert coverage badge in ${file}.`
+                )
+                process.exitCode = 1
+                return false
             }
-          }
         }
-      }
-
-      if (hasE2e) {
-        e2eRegex.lastIndex = 0;
-        if (e2eRegex.test(content)) {
-          e2eRegex.lastIndex = 0;
-          content = content.replace(e2eRegex, newE2eBadge);
-          changed = true;
-          console.log(`Updated E2E badge in ${file} to ${e2ePassing} passing, ${e2eSkipped} skipped`);
+        if (!applied.changed) {
+            console.log(`Badges in ${file} are already up-to-date.`)
+            return false
+        }
+        fs.writeFileSync(filePath, applied.content, 'utf-8')
+        console.log(`Updated badges in ${file}`)
+        return true
+    } catch (err: unknown) {
+        const code = typeof err === 'object' && err !== null && 'code' in err ? err.code : undefined
+        if (code === 'ENOENT') {
+            console.warn(`Skipped updating ${file}: File not found.`)
         } else {
-          if (content.includes(newCovBadge)) {
-            content = content.replace(newCovBadge, `${newCovBadge} ${newE2eBadge}`);
-            changed = true;
-            console.log(`Inserted E2E badge in ${file}`);
-          } else {
-            const licenseRegex = /(\[!\[License: MIT\].*?\))/;
-            if (licenseRegex.test(content)) {
-              content = content.replace(licenseRegex, `$1 ${newE2eBadge}`);
-              changed = true;
-              console.log(`Inserted E2E badge in ${file}`);
-            }
-          }
+            console.error(
+                `Failed updating ${file}: ${err instanceof Error ? err.message : String(err)}`
+            )
+            process.exitCode = 1
         }
-      }
-
-      if (changed) {
-        const finalContent = content.replace(/\r\n/g, "\n");
-        if (finalContent !== originalNormalized) {
-          fs.writeFileSync(filePath, finalContent, "utf-8");
-          updatedFiles.push(file);
-        } else {
-          console.log(`Badges in ${file} are already up-to-date.`);
-        }
-      } else {
-        console.log(`No badges found to update in ${file}.`);
-      }
-    } catch (err) {
-      console.warn(`Skipped updating ${file}: File not found or unreadable.`);
+        return false
     }
-  }
-
-  if (!process.env.GITHUB_ACTIONS) {
-    const commitScript = path.join(ROOT_DIR, ".agents", "scripts", "commit.ts");
-    const dirtyFiles = filesToUpdate.filter((file) => {
-      if (updatedFiles.includes(file)) return true;
-      try {
-        const diff = execFileSync("git", ["ls-files", "-m", "--", file], {
-          cwd: ROOT_DIR,
-          encoding: "utf-8",
-        }).trim();
-        return diff.length > 0;
-      } catch {
-        return false;
-      }
-    });
-
-    if (dirtyFiles.length > 0) {
-      console.log(`\nAuto-committing badge updates for: ${dirtyFiles.join(", ")}`);
-      const args = [
-        commitScript,
-        "--msg",
-        "chore(docs): update test badges",
-        "--impact",
-        "0.1",
-        "--confidence",
-        "1.0",
-        "--validation",
-        "none",
-        "--no-history",
-        ...dirtyFiles.flatMap((f) => ["--add", f]),
-      ];
-
-      try {
-        execFileSync("bun", args, { stdio: "inherit", cwd: ROOT_DIR });
-        console.log("Successfully auto-committed badge updates.");
-      } catch (err: unknown) {
-        console.error(
-          "Failed to auto-commit badge updates:",
-          err instanceof Error ? err.message : String(err),
-        );
-      }
-    }
-  }
 }
 
-updateBadges();
+export function updateBadges(options: UpdateBadgesOptions = {}): number {
+    const rootDir = options.rootDir ?? DEFAULT_ROOT_DIR
+    const argv = options.argv ?? process.argv.slice(2)
+    const env = options.env ?? process.env
+    const parsed = parseCliArgs(argv)
+    if (!parsed.ok) {
+        console.error(`❌ ${parsed.error}`)
+        process.exitCode = 1
+        return 1
+    }
+
+    const isStrict = Boolean(env['GITHUB_ACTIONS']) || parsed.strict
+    let metrics: BadgeMetrics
+    try {
+        metrics = loadBadgeMetrics({ rootDir, argv, env })
+    } catch (err: unknown) {
+        console.error(err instanceof Error ? err.message : String(err))
+        process.exitCode = 1
+        return 1
+    }
+
+    const updatedFiles = TARGET_DOC_FILES.filter((file) =>
+        updateBadgeTargetFile(file, metrics, rootDir, isStrict)
+    )
+    if (process.exitCode !== undefined && process.exitCode !== 0) return 1
+
+    if (!parsed.noCommit) {
+        const committed = autoCommitDirtyBadgeFiles(
+            TARGET_DOC_FILES,
+            updatedFiles,
+            rootDir,
+            env,
+            options.execFn
+        )
+        if (!committed) {
+            process.exitCode = 1
+            return 1
+        }
+    }
+    return 0
+}
+
+function isMainModule(): boolean {
+    const entry = process.argv[1]
+    if (entry === undefined || entry.length === 0) return false
+    const norm = (p: string): string =>
+        process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p)
+    return norm(entry) === norm(__filename)
+}
+
+if (isMainModule()) {
+    process.exitCode = updateBadges()
+}

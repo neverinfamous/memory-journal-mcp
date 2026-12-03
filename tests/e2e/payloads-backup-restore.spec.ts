@@ -38,6 +38,10 @@ test.describe('Payload Contracts: Backup Restore', () => {
     })
 
     test('restore_backup with nonexistent file returns structured error', async () => {
+        const beforeBackups = (await callToolAndParse(client, 'list_backups', {})) as Record<
+            string,
+            unknown
+        >
         const payload = (await callToolAndParse(client, 'restore_backup', {
             filename: 'nonexistent-backup-file-that-does-not-exist.db',
             confirm: true,
@@ -45,6 +49,13 @@ test.describe('Payload Contracts: Backup Restore', () => {
 
         expect(payload.success).toBe(false)
         expect(typeof payload.error).toBe('string')
+        expect(payload.code).toBe('RESOURCE_NOT_FOUND')
+
+        const afterBackups = (await callToolAndParse(client, 'list_backups', {})) as Record<
+            string,
+            unknown
+        >
+        expect(afterBackups.total).toBe(beforeBackups.total)
     })
 
     test('full backup → restore cycle succeeds', async () => {

@@ -15,13 +15,12 @@ Test the Code Mode Sandbox resilience, hallucination-smoothing parameter/method 
 
 **Workflow after testing:**
 
-1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/server-instructions.ts`. **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
-3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `npx tsc --noEmit`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
+3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
-4. **Commit**: Immediately commit passing changes using the `bun ./.agents/scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --add <path>` utility. Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `npx tsc --noEmit` yourself, you are autonomous.
+4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary.
-   - **Include Total Token Estimate:** Sum the `_meta.tokenEstimate` from all tool responses (or read `memory://metrics/summary`) and report the total estimated tokens that actually entered the context window during this test pass.
 ---
 
 ## Phase 31: Hallucination Smoothing & Sandbox Resilience
@@ -33,17 +32,17 @@ Test that tools technically defined in one group (e.g. `semantic` or `admin`) bu
 ```javascript
 // Test code:
 
-// mj.search.semanticSearch -> mj.search.semanticSearch
-const semantic = await mj.search.semanticSearch({ workspace_id: "test-ws", query: 'test' })
+// mj.core.semanticSearch -> mj.search.semanticSearch
+const semantic = await mj.core.semanticSearch({ workspace_id: "test-ws", query: 'test' })
 
-// mj.search.getVectorIndexStats -> mj.search.getVectorIndexStats
-const vStats = await mj.search.getVectorIndexStats({ workspace_id: "test-ws" })
+// mj.core.vectorStats -> mj.search.getVectorIndexStats
+const vStats = await mj.core.vectorStats({})
 
-// mj.admin.searchAuditLog -> mj.admin.searchAuditLog
-const audit = await mj.admin.searchAuditLog({ limit: 1 })
+// mj.core.searchAuditLog -> mj.admin.searchAuditLog
+const audit = await mj.core.searchAuditLog({ limit: 1 })
 
-// mj.search.listDeletedEntries -> mj.search.listDeletedEntries
-const deleted = await mj.search.listDeletedEntries({ workspace_id: "test-ws" })
+// mj.core.listDeletedEntries -> mj.search.listDeletedEntries
+const deleted = await mj.core.listDeletedEntries({ workspace_id: "test-ws" })
 
 return {
   semanticSuccess: semantic.success,
@@ -79,13 +78,17 @@ const result = await (async () => {
   // 3. getConfig()
   const cfg = await getConfig()
   
-  // 4. readResource URI handler
-  let uriError = false
-  try {
-    await readResource('memory://recent')
-  } catch (e) {
-    uriError = e.message.includes('mj.core.getRecentEntries')
-  }
+  // 4. readResource URI handler (known top-level URI delegates; mj.core.readResource & unmapped URIs return structured guidance errors)
+  const delegatedResource = await readResource('memory://recent')
+  const coreResource = await mj.core.readResource('memory://recent')
+  const unmappedResource = await readResource('memory://significant')
+  const uriError =
+    delegatedResource.success === true &&
+    Array.isArray(delegatedResource.entries) &&
+    coreResource.success === false &&
+    coreResource.error.includes('mj.core.getRecentEntries') &&
+    unmappedResource.success === false &&
+    unmappedResource.error.includes('mj.search.searchEntries')
   
   // 5. Array proxy interception & hardened Code Mode array proxies
   // Use createEntry instead of searchEntries to correctly test Non-Array Proxy Error
@@ -97,7 +100,7 @@ const result = await (async () => {
     proxyError = e.message.includes('CodeMode Non-Array Proxy Error')
   }
   // cleanup the test entry
-  await mj.admin.deleteEntry({ id: createResult.id, permanent: true })
+  await mj.admin.deleteEntry({ entry_id: createResult.id, permanent: true })
   
   // Newly hardened 'Code Mode' array proxies: test support for .length, [0], .indexOf, .includes, .map, .filter
   const listResult = await mj.search.searchEntries({ workspace_id: "test-ws", limit: 1 })
@@ -109,7 +112,7 @@ const result = await (async () => {
     const inc = listResult.includes ? listResult.includes(item) : false
     const mapRes = listResult.map ? listResult.map(x => x) : []
     const filRes = listResult.filter ? listResult.filter(x => true) : []
-    arrayProxiesHardened = typeof len === 'number' && Array.isArray(mapRes) && Array.isArray(filRes)
+    arrayProxiesHardened = typeof len === 'number' && len > 0 && item != null && idx === 0 && inc === true && Array.isArray(mapRes) && Array.isArray(filRes)
   } catch (e) {
     arrayProxiesHardened = false
   }
@@ -135,7 +138,7 @@ return result
 | ---------------------- | -------- |
 | `templateValue`        | `"Auto return template: 2"` |
 | `configHasDb`          | `true`   |
-| `uriErrorHandled`      | `true` (intercepted URI read) |
+| `uriErrorHandled`      | `true` (delegated known URI & structured guidance error on `mj.core.readResource` / unmapped URI) |
 | `proxyErrorHandled`    | `true` (intercepted `.forEach`) |
 | `arrayProxiesHardened` | `true` (supports `.length`, `[0]`, `.map`, etc.) |
 | `contextAvailable`     | `true` (when passed via outer schema) |
@@ -147,12 +150,12 @@ return result
 
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
-- Parameter aliases map successfully (`sort` → `sortBy`, `version` → `expectedVersion`, `search`/`q` → `query`, `text`/`message` → `content`, `mode` → `instruction_level`, `filename` → `source_dir`)
+- Parameter aliases map successfully (`sort` → `sort_by`, `version` → `expected_version`, `search`/`q` → `query`, `text`/`message` → `content`, `mode` → `instruction_level`, `filename` → `source_dir`)
 - Method aliases map successfully (`mj.admin.updateConfiguration`, `mj.core.getEntryHistory`, `mj.team.teamUpdateMemberRole`, `mj.team.teamListAuthorAliases`, `mj.search.searchEntries`)
 - Cross-group constructor wiring works (`mj.search.semanticSearch`, `mj.search.getVectorIndexStats`, `mj.admin.searchAuditLog`, `mj.search.listDeletedEntries`)
 - `sleep()` and `setTimeout` globals exist and resolve in Sandbox
 - `await getConfig()` returns server configuration inside Sandbox
-- `readResource("memory://...")` throws a structured guidance error pointing to tools
+- `readResource("memory://...")` delegates known top-level URIs and returns a structured guidance error pointing to tools for `mj.core.readResource` / unmapped URIs
 - Calling `.forEach()` on a tool response object throws a specific `CodeMode Non-Array Proxy Error`
 - Newly hardened array proxies support `.length`, `[0]`, `.indexOf`, `.includes`, `.map`, and `.filter` natively
 - The outer `context` parameter value is accessible inside the Sandbox via the `context` variable

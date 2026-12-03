@@ -203,4 +203,27 @@ describe('MAX_QUERY_LIMIT Enforcement', () => {
             expect(result.code).toBe('VALIDATION_ERROR')
         })
     })
+
+    describe('search_by_date_range', () => {
+        it('should accept limit at MAX_QUERY_LIMIT', async () => {
+            const result = (await callTool(
+                'search_by_date_range',
+                { start_date: '2026-01-01', end_date: '2026-12-31', limit: MAX_QUERY_LIMIT },
+                db
+            )) as { entries: unknown[] }
+
+            expect(result.entries).toBeDefined()
+        })
+
+        it('should reject limit above MAX_QUERY_LIMIT', async () => {
+            const result = (await callTool(
+                'search_by_date_range',
+                { start_date: '2026-01-01', end_date: '2026-12-31', limit: MAX_QUERY_LIMIT + 1 },
+                db
+            )) as { success: boolean; code: string }
+
+            expect(result.success).toBe(false)
+            expect(result.code).toBe('VALIDATION_ERROR')
+        })
+    })
 })

@@ -2,8 +2,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
     rulesResource,
     workflowsResource,
+    skillsResource,
 } from '../../src/handlers/resources/core/utilities.js'
+import { assertOperatorPathNotSymlinkEscape } from '../../src/handlers/resources/core/utilities-skills.js'
+import { assertSafeDirectoryPath, assertSafeFilePath } from '../../src/utils/path-safety.js'
 import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
 
 describe('utilities coverage', () => {
     beforeEach(() => {
@@ -23,6 +28,7 @@ describe('utilities coverage', () => {
                 close: vi.fn().mockResolvedValue(undefined),
             }
             vi.spyOn(fs.promises, 'open').mockResolvedValue(fileMock as any)
+            vi.spyOn(fs.promises, 'stat').mockResolvedValue({ mtimeMs: 1234, size: 100 } as never)
 
             const dummyAllowedContext = {
                 briefingConfig: { allowedIoRoots: [process.cwd()] },
@@ -41,7 +47,7 @@ describe('utilities coverage', () => {
             // 3. Error handling (cache expired)
             time += 10 * 60 * 1000
             fileMock.readFile.mockRejectedValue('String error read')
-            await expect(rulesResource.handler('mem', dummyAllowedContext)).rejects.toThrow('String error read')
+            await expect(rulesResource.handler('mem', dummyAllowedContext)).rejects.toThrow('Could not read rules file')
         } finally {
             if (previousRulesFilePath === undefined) {
                 delete process.env['RULES_FILE_PATH']
@@ -69,4 +75,68 @@ describe('utilities coverage', () => {
         }
     })
 
+    it('redacts host home paths and skips HTML comments in memory://skills excerpts', async () => {
+        const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-skills-redact-'))
+        const prevSkillsDir = process.env['SKILLS_DIR_PATH']
+        try {
+            const skillDir = path.join(tempRoot, 'sample-skill')
+            fs.mkdirSync(skillDir, { recursive: true })
+            fs.writeFileSync(
+                path.join(skillDir, 'SKILL.md'),
+                [
+                    '---',
+                    'name: sample-skill',
+                    'description: Test skill',
+                    '---',
+                    '# Sample Skill',
+                    '<!-- [BOUNDARY]: internal comment that must not appear -->',
+                    '<!-- multi-line',
+                    'comment -->',
+                    'Uses C:\\Users\\alice\\Desktop\\private\\tool.ts and /Users/alice/dev/script.sh safely.',
+                ].join('\n'),
+                'utf8'
+            )
+            process.env['SKILLS_DIR_PATH'] = tempRoot
+            const res = (await skillsResource.handler('memory://skills', {
+                briefingConfig: { allowedIoRoots: [tempRoot] },
+            } as any)) as { data: { skills: Array<{ name: string; excerpt: string }> } }
+            const sample = res.data.skills.find((s) => s.name === 'sample-skill')
+            expect(sample).toBeDefined()
+            expect(sample!.excerpt).not.toContain('BOUNDARY')
+            expect(sample!.excerpt).not.toContain('C:\\Users\\alice')
+            expect(sample!.excerpt).not.toContain('/Users/alice')
+            expect(sample!.excerpt).toContain('~/')
+        } finally {
+            if (prevSkillsDir === undefined) {
+                delete process.env['SKILLS_DIR_PATH']
+            } else {
+                process.env['SKILLS_DIR_PATH'] = prevSkillsDir
+            }
+            fs.rmSync(tempRoot, { recursive: true, force: true })
+        }
+    })
+
+    it('rejects UNC and Win32 device paths before filesystem access on memory://rules, memory://skills, and assertOperatorPathNotSymlinkEscape', async () => {
+        const openSpy = vi.spyOn(fs.promises, 'open')
+        const statSpy = vi.spyOn(fs.promises, 'stat')
+        for (const badPath of ['\\\\192.0.2.1\\share\\rules.md', '\\\\.\\NUL', '//./rules.md', '//?/rules.md']) {
+            expect(() => assertSafeFilePath(badPath, ['/'])).toThrow()
+            expect(() => assertSafeDirectoryPath('//.', ['/'])).toThrow()
+            expect(() => assertOperatorPathNotSymlinkEscape(badPath, [], false)).toThrow(
+                /UNC or Win32 device path/i
+            )
+            await expect(
+                rulesResource.handler('memory://rules', {
+                    briefingConfig: { rulesFilePath: badPath, allowedIoRoots: [] },
+                } as any)
+            ).rejects.toThrow(/failed path safety validation/i)
+            await expect(
+                skillsResource.handler('memory://skills', {
+                    briefingConfig: { skillsDirPath: badPath, allowedIoRoots: [] },
+                } as any)
+            ).rejects.toThrow(/failed path safety validation/i)
+        }
+        expect(openSpy).not.toHaveBeenCalled()
+        expect(statSpy).not.toHaveBeenCalled()
+    })
 })

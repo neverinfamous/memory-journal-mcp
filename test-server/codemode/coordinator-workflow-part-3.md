@@ -23,5 +23,5 @@
 48. `test-cm-hallucination-smoothing-part-1.md`
 49. `test-cm-hallucination-smoothing-part-2.md`
 50. `test-cm-session-summary-healing.md`
-51. `test-config-reload.md`
+51. `test-cm-config-reload.md`
 52. `test-git.md`

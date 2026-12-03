@@ -1,8 +1,8 @@
 /**
  * Metrics Resource Handlers
  *
- * Serves the four memory://metrics/* resources from the global
- * MetricsAccumulator singleton. All payloads use YAML/key-value text
+ * Serves the six memory://metrics/* resources from
+ * ServerRuntime.metrics. All payloads use YAML/key-value text
  * for token efficiency (mcp-builder §1.1).
  *
  * Resources:
@@ -11,6 +11,7 @@
  *   memory://metrics/resources — MEDIUM_PRIORITY — per-resource read frequency breakdown
  *   memory://metrics/system    — MEDIUM_PRIORITY — process memory, uptime, Node version
  *   memory://metrics/users     — LOW_PRIORITY    — per-user call count breakdown
+ *   memory://metrics/latency   — LOW_PRIORITY    — per-tool p50/p95/p99 latency percentiles
  */
 
 // Removed globalMetrics import
@@ -18,6 +19,8 @@ import {
     withPriority,
     ASSISTANT_FOCUSED,
 } from '../../../utils/resource-annotations.js'
+import { fenceNonCanonicalRefOrKey } from '../../../utils/security-utils.js'
+import { sliceUntrustedInline } from '../uri-and-fencing.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
 
 // ============================================================================
@@ -102,7 +105,7 @@ export const metricsTokensResource: InternalResourceDef = {
         const rows = breakdown
             .map(
                 (t) =>
-                    `  - tool: ${t.toolName}\n` +
+                    `  - tool: ${fenceNonCanonicalRefOrKey(t.toolName)}\n` +
                     `    calls: ${t.callCount}\n` +
                     `    input_tokens: ${t.inputTokens}\n` +
                     `    output_tokens: ${t.outputTokens}\n` +
@@ -140,13 +143,18 @@ export const metricsResourcesResource: InternalResourceDef = {
             }
         }
 
+        const CANONICAL_RESOURCE_URI_RE = /^memory:\/\/[A-Za-z0-9_./-]+$/
         const rows = breakdown
-            .map(
-                (r) =>
-                    `  - uri: ${r.uri}\n` +
+            .map((r) => {
+                const safeUri = CANONICAL_RESOURCE_URI_RE.test(r.uri)
+                    ? r.uri
+                    : JSON.stringify(sliceUntrustedInline(r.uri, 256, '...'))
+                return (
+                    `  - uri: ${safeUri}\n` +
                     `    read_count: ${r.readCount}\n` +
                     `    error_count: ${r.errorCount}`
-            )
+                )
+            })
             .join('\n')
 
         const text = `resource_breakdown:\n  as_of: ${lastModified}\n${rows}\n`
@@ -204,6 +212,7 @@ export const metricsUsersResource: InternalResourceDef = {
         'via OAuth or request metadata. Returns empty breakdown when no user tracking configured.',
     mimeType: 'text/plain',
     annotations: withPriority(0.4, ASSISTANT_FOCUSED),
+    capabilities: { requiresAuditScope: true },
     handler: (_uri: string, ctx: ResourceContext): ResourceResult => {
         const lastModified = nowIso()
         const userBreakdown = ctx.runtime?.metrics.getUserBreakdown() ?? {}
@@ -222,7 +231,10 @@ export const metricsUsersResource: InternalResourceDef = {
 
         const sorted = users.sort(([, a], [, b]) => b - a)
         const rows = sorted
-            .map(([user, count]) => `  - user: ${user}\n    calls: ${count}`)
+            .map(([user, count]) => {
+                const safeUser = fenceNonCanonicalRefOrKey(user)
+                return `  - user: ${safeUser}\n    calls: ${count}`
+            })
             .join('\n')
 
         const text = `user_metrics:\n  as_of: ${lastModified}\n${rows}\n`
@@ -258,7 +270,7 @@ export const metricsLatencyResource: InternalResourceDef = {
         const rows = summary
             .map(
                 (t) =>
-                    `  - tool: ${t.toolName}\n` +
+                    `  - tool: ${fenceNonCanonicalRefOrKey(t.toolName)}\n` +
                     `    count: ${String(t.count)}\n` +
                     `    p50_ms: ${String(t.p50Ms)}\n` +
                     `    p95_ms: ${String(t.p95Ms)}\n` +
@@ -275,7 +287,7 @@ export const metricsLatencyResource: InternalResourceDef = {
 }
 
 // ============================================================================
-// Convenience: all four metrics resources
+// Convenience: all six metrics resources
 // ============================================================================
 
 export function getMetricsResourceDefinitions(): InternalResourceDef[] {

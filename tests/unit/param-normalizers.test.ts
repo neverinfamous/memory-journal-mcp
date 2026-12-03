@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { applyArgInterceptions, isRecord } from '../../src/codemode/param-normalizer.js'
 import { convertKeysToSnakeCase, normalizeParams } from '../../src/codemode/api/param-normalizer.js'
+import { SearchEntriesSchema } from '../../src/handlers/tools/search/schemas.js'
+import { deepCamelToSnake } from '../../src/server/mcp-server/tool-registration/call-arg-snake.js'
 
 describe('src/codemode/param-normalizer.ts (applyArgInterceptions)', () => {
     it('normalizes raw strings and positional args', () => {
@@ -126,8 +128,9 @@ describe('src/codemode/param-normalizer.ts (applyArgInterceptions)', () => {
         ])
         if ('args' in vUnknown) {
             const arg = vUnknown.args[0] as Record<string, unknown>
-            expect(arg['tags']).toContain('my-tag-proj')
-            expect(arg['validation_status']).toBe('none')
+            expect(arg['project']).toBe('my-tag-proj')
+            expect(arg['tags']).toBeUndefined()
+            expect(arg['validation_status']).toBe('weird_status')
         }
     })
 
@@ -139,17 +142,17 @@ describe('src/codemode/param-normalizer.ts (applyArgInterceptions)', () => {
 
         const ex2 = applyArgInterceptions('execute_code', [{ payload: { a: 1 } }])
         if ('args' in ex2) {
-            expect((ex2.args[0] as Record<string, unknown>)['code']).toBe('{"a":1}')
+            expect((ex2.args[0] as Record<string, unknown>)['code']).toBe('{"payload":{"a":1}}')
         }
 
         const ex3 = applyArgInterceptions('execute_code', [{ entry: { b: 2 } }])
         if ('args' in ex3) {
-            expect((ex3.args[0] as Record<string, unknown>)['code']).toBe('{"b":2}')
+            expect((ex3.args[0] as Record<string, unknown>)['code']).toBe('{"entry":{"b":2}}')
         }
 
         const ex4 = applyArgInterceptions('execute_code', [{ input: { c: 3 } }])
         if ('args' in ex4) {
-            expect((ex4.args[0] as Record<string, unknown>)['code']).toBe('{"c":3}')
+            expect((ex4.args[0] as Record<string, unknown>)['code']).toBe('{"input":{"c":3}}')
         }
 
         const ex5 = applyArgInterceptions('execute_code', [{ notes: 123 }])
@@ -261,11 +264,43 @@ describe('src/codemode/param-normalizer.ts (applyArgInterceptions)', () => {
         if ('args' in searchOk) {
             const arg = searchOk.args[0] as Record<string, unknown>
             expect(arg['query']).toBe('term')
+            expect(arg['q']).toBeUndefined()
             expect(arg['start_date']).toBe('2026-01-01')
             expect(arg['end_date']).toBeDefined()
             expect(arg['limit']).toBe(10)
             expect(arg['fuzzy_match']).toBe(true)
             expect(arg['auto_correct']).toBe(true)
+            expect(
+                SearchEntriesSchema.safeParse(convertKeysToSnakeCase(arg, 'searchEntries')).success
+            ).toBe(true)
+        }
+
+        for (const aliasKey of ['q', 'search', 'text', 'pattern', 'Query'] as const) {
+            const res = applyArgInterceptions('search_entries', [
+                { workspace_id: 'test-ws', [aliasKey]: 'Alias' },
+            ])
+            expect('args' in res).toBe(true)
+            if ('args' in res) {
+                const arg = res.args[0] as Record<string, unknown>
+                expect(arg['query']).toBe('Alias')
+                expect(arg[aliasKey]).toBeUndefined()
+                expect(
+                    SearchEntriesSchema.safeParse(convertKeysToSnakeCase(arg, 'searchEntries'))
+                        .success
+                ).toBe(true)
+            }
+        }
+
+        const conflictSearch = applyArgInterceptions('search_entries', [
+            { workspace_id: 'test-ws', query: 'alpha', q: 'beta' },
+        ])
+        expect('args' in conflictSearch).toBe(true)
+        if ('args' in conflictSearch) {
+            const arg = conflictSearch.args[0] as Record<string, unknown>
+            expect(arg['q']).toBe('beta')
+            expect(
+                SearchEntriesSchema.safeParse(convertKeysToSnakeCase(arg, 'searchEntries')).success
+            ).toBe(false)
         }
 
         expect(
@@ -310,7 +345,7 @@ describe('src/codemode/param-normalizer.ts (applyArgInterceptions)', () => {
         const delList = applyArgInterceptions('list_deleted_entries', [
             { keep: 10, project_number: 5, project_id: 5 },
         ])
-        if ('args' in delList) expect(delList.args[0]).toEqual({ limit: 10 })
+        if ('args' in delList) expect(delList.args[0]).toEqual({ limit: 10, project_number: 5 })
 
         expect('error' in applyArgInterceptions('get_statistics', [{ q: 'x' }])).toBe(true)
         const statOk = applyArgInterceptions('get_statistics', [{ timeframe: 'week' }])
@@ -325,6 +360,45 @@ describe('src/codemode/param-normalizer.ts (applyArgInterceptions)', () => {
 
         const ghMs = applyArgInterceptions('create_github_milestone', [{ message: 'v1' }])
         if ('args' in ghMs) expect(ghMs.args[0]).toEqual({ title: 'v1' })
+
+        const ghMsId = applyArgInterceptions('get_github_milestone', [{ milestone_id: 2 }])
+        if ('args' in ghMsId) expect(ghMsId.args[0]).toEqual({ milestone_number: 2 })
+
+        const ghMsIdConflict = applyArgInterceptions('update_github_milestone', [
+            { milestone_number: 2, milestone_id: 3, title: 'x' },
+        ])
+        if ('args' in ghMsIdConflict) {
+            expect(ghMsIdConflict.args[0]).toEqual({
+                milestone_number: 2,
+                milestone_id: 3,
+                title: 'x',
+            })
+        }
+
+        const ghIssueId = applyArgInterceptions('get_github_issue', [{ issue_id: '42' }])
+        if ('args' in ghIssueId) expect(ghIssueId.args[0]).toEqual({ issue_number: 42 })
+
+        const ghIssueConflict = applyArgInterceptions('get_github_issue', [
+            { issue_number: 42, issue_id: 43 },
+        ])
+        if ('args' in ghIssueConflict) {
+            expect(ghIssueConflict.args[0]).toEqual({ issue_number: 42, issue_id: 43 })
+        }
+
+        const ghPrId = applyArgInterceptions('get_github_pr', [{ pr_id: '10' }])
+        if ('args' in ghPrId) expect(ghPrId.args[0]).toEqual({ pr_number: 10 })
+
+        const ghCopilotPullNum = applyArgInterceptions('get_copilot_reviews', [
+            { pull_number: 541 },
+        ])
+        if ('args' in ghCopilotPullNum) expect(ghCopilotPullNum.args[0]).toEqual({ pr_number: 541 })
+
+        const ghPrConflict = applyArgInterceptions('get_copilot_reviews', [
+            { pr_number: 541, pr_id: 542 },
+        ])
+        if ('args' in ghPrConflict) {
+            expect(ghPrConflict.args[0]).toEqual({ pr_number: 541, pr_id: 542 })
+        }
 
         const ghClose = applyArgInterceptions('close_github_issue_with_entry', [
             { text: 'c1', description: 'res1' },
@@ -350,15 +424,97 @@ describe('src/codemode/param-normalizer.ts (applyArgInterceptions)', () => {
             })
         }
 
+        const kbBoardSummary = applyArgInterceptions('get_kanban_board', [
+            { project_number: 5, mode: 'summary' },
+        ])
+        expect('args' in kbBoardSummary).toBe(true)
+        if ('args' in kbBoardSummary) {
+            expect(kbBoardSummary.args[0]).toEqual({ project_number: 5, summary_only: true })
+        }
+
+        const kbBoardFull = applyArgInterceptions('get_kanban_board', [
+            { project_number: 5, mode: 'full' },
+        ])
+        expect('args' in kbBoardFull).toBe(true)
+        if ('args' in kbBoardFull) {
+            expect(kbBoardFull.args[0]).toEqual({ project_number: 5, summary_only: false })
+        }
+
+        const kbBoardInvalidMode = applyArgInterceptions('get_kanban_board', [
+            { project_number: 5, mode: 'invalid' },
+        ])
+        expect('args' in kbBoardInvalidMode).toBe(true)
+        if ('args' in kbBoardInvalidMode) {
+            expect(kbBoardInvalidMode.args[0]).toEqual({ project_number: 5, mode: 'invalid' })
+        }
+
+        const kbBoardModeConflict = applyArgInterceptions('get_kanban_board', [
+            { project_number: 5, summary_only: true, mode: 'full' },
+        ])
+        expect('args' in kbBoardModeConflict).toBe(true)
+        if ('args' in kbBoardModeConflict) {
+            expect(kbBoardModeConflict.args[0]).toEqual({
+                project_number: 5,
+                summary_only: true,
+                mode: 'full',
+            })
+        }
+
+        // call-arg-snake preserves conflicting summary_only/summaryOnly and item_limit/itemLimit
+        expect(
+            deepCamelToSnake({ project_number: 5, summary_only: false, summaryOnly: true })
+        ).toEqual({ project_number: 5, summary_only: false, summaryOnly: true })
+        expect(
+            deepCamelToSnake({ project_number: 5, summaryOnly: true, summary_only: false })
+        ).toEqual({ project_number: 5, summary_only: false, summaryOnly: true })
+        expect(
+            deepCamelToSnake({ project_number: 5, summary_only: true, summaryOnly: true })
+        ).toEqual({ project_number: 5, summary_only: true })
+        expect(
+            deepCamelToSnake({ project_number: 5, item_limit: 2, itemLimit: 5 })
+        ).toEqual({ project_number: 5, item_limit: 2, itemLimit: 5 })
+        expect(
+            deepCamelToSnake({ project_number: 5, itemLimit: 5, item_limit: 2 })
+        ).toEqual({ project_number: 5, item_limit: 2, itemLimit: 5 })
+        expect(
+            deepCamelToSnake({ project_number: 5, item_limit: 2, itemLimit: 2 })
+        ).toEqual({ project_number: 5, item_limit: 2 })
+
         // Backups
         const bk1 = applyArgInterceptions('backup_journal', [{ description: 'daily' }])
         if ('args' in bk1) expect(bk1.args[0]).toEqual({ name: 'daily' })
-        expect('error' in applyArgInterceptions('list_backups', [{ q: 'x' }])).toBe(true)
-        expect('error' in applyArgInterceptions('list_backups', [{ limit: 5 }])).toBe(true)
+        const bkConflict = applyArgInterceptions('backup_journal', [
+            { description: 'a', message: 'b' },
+        ])
+        if ('args' in bkConflict) expect(bkConflict.args[0]).toEqual({ name: 'a', message: 'b' })
+        const bkListQ = applyArgInterceptions('list_backups', [{ q: 'x' }])
+        expect('error' in bkListQ).toBe(true)
+        if ('error' in bkListQ) expect(String(bkListQ.error['error'])).toContain('list_backups')
+        const bkListLimit = applyArgInterceptions('list_backups', [{ limit: 5 }])
+        expect('error' in bkListLimit).toBe(true)
+        if ('error' in bkListLimit) expect(String(bkListLimit.error['error'])).toContain('list_backups')
+        const teamBk1 = applyArgInterceptions('team_backup', [{ description: 'daily-team' }])
+        if ('args' in teamBk1) expect(teamBk1.args[0]).toEqual({ name: 'daily-team' })
+        const teamBkListQ = applyArgInterceptions('team_list_backups', [{ q: 'x' }])
+        expect('error' in teamBkListQ).toBe(true)
+        if ('error' in teamBkListQ) expect(String(teamBkListQ.error['error'])).toContain('team_list_backups')
+        const teamBkListLimit = applyArgInterceptions('team_list_backups', [{ limit: 5 }])
+        expect('error' in teamBkListLimit).toBe(true)
+        if ('error' in teamBkListLimit) expect(String(teamBkListLimit.error['error'])).toContain('team_list_backups')
         const bkRestore = applyArgInterceptions('restore_backup', [{ path: 'b.db' }])
         if ('args' in bkRestore) expect(bkRestore.args[0]).toEqual({ filename: 'b.db' })
+        const bkRestoreConflict = applyArgInterceptions('restore_backup', [
+            { path: 'a.db', file: 'b.db' },
+        ])
+        if ('args' in bkRestoreConflict) {
+            expect(bkRestoreConflict.args[0]).toEqual({ filename: 'a.db', file: 'b.db' })
+        }
         const bkClean = applyArgInterceptions('cleanup_backups', [{ keep: 3 }])
         if ('args' in bkClean) expect(bkClean.args[0]).toEqual({ keep_count: 3 })
+        const bkCleanConflict = applyArgInterceptions('cleanup_backups', [{ keep: 2, limit: 10 }])
+        if ('args' in bkCleanConflict) {
+            expect(bkCleanConflict.args[0]).toEqual({ keep_count: 2, limit: 10 })
+        }
     })
 
     it('handles single ID, batch, link_entries, merge_tags, audit, recent, tags, member, and alias tools', () => {
@@ -378,7 +534,8 @@ describe('src/codemode/param-normalizer.ts (applyArgInterceptions)', () => {
         const delVer = applyArgInterceptions('delete_entry', [
             { path: 10, version: 2, project_number: 5 },
         ])
-        if ('args' in delVer) expect(delVer.args[0]).toEqual({ entry_id: 10, expected_version: 2 })
+        if ('args' in delVer)
+            expect(delVer.args[0]).toEqual({ entry_id: 10, expected_version: 2, project_number: 5 })
 
         const upd2 = applyArgInterceptions('update_entry', [15, { text: 'updated' }])
         if ('args' in upd2) expect(upd2.args[0]).toEqual({ entry_id: 15, content: 'updated' })
@@ -408,7 +565,9 @@ describe('src/codemode/param-normalizer.ts (applyArgInterceptions)', () => {
         if ('args' in bdArr) expect(bdArr.args[0]).toEqual({ entry_ids: [1, 2] })
         const bdMulti = applyArgInterceptions('batch_delete_entries', [4, 5])
         if ('args' in bdMulti) expect(bdMulti.args[0]).toEqual({ entry_ids: [4, 5] })
-        expect('error' in applyArgInterceptions('batch_delete_entries', [['1', '2']])).toBe(true)
+        const bdStrIds = applyArgInterceptions('batch_delete_entries', [['1', '2', '#3']])
+        if ('args' in bdStrIds) expect(bdStrIds.args[0]).toEqual({ entry_ids: [1, 2, 3] })
+        expect('error' in applyArgInterceptions('batch_delete_entries', [['abc']])).toBe(true)
         expect('error' in applyArgInterceptions('batch_delete_entries', [{ foo: 1 }])).toBe(true)
 
         // Link, merge_tags, audit, recent, list_tags, test, member, alias
@@ -464,11 +623,19 @@ describe('src/codemode/param-normalizer.ts (applyArgInterceptions)', () => {
 
         const aliasQ = applyArgInterceptions('team_resolve_author', [{ q: 'bob' }])
         if ('args' in aliasQ) {
-            expect(aliasQ.args[0]).toEqual({
-                canonical_author: 'bob',
-                author: 'bob',
-                alias: 'bob',
-            })
+            expect(aliasQ.args[0]).toEqual({ author: 'bob' })
+        }
+    })
+
+    it('keeps an unknown project_name instead of dropping it', () => {
+        const res = applyArgInterceptions('create_entry', [{
+            content: 'note',
+            project_name: 'not-a-registered-project-name-xyz',
+        }])
+        expect('args' in res).toBe(true)
+        if ('args' in res && isRecord(res.args[0])) {
+            expect(res.args[0]['project_name']).toBe('not-a-registered-project-name-xyz')
+            expect(res.args[0]['project_number']).toBeUndefined()
         }
     })
 })
@@ -493,8 +660,8 @@ describe('src/codemode/api/param-normalizer.ts (convertKeysToSnakeCase & normali
         )
         expect(res1['entry_id']).toBe(10)
         expect(res1['entry_type']).toBe('retrospective')
-        expect(res1['role']).toBe('member')
-        expect(res1['significance_type']).toBeUndefined()
+        expect(res1['role']).toBe('contributor')
+        expect(res1['significance_type']).toBe('invalid_sig')
         expect(res1['entry_ids']).toEqual([1, 2])
         expect(res1['tags']).toEqual(['session-summary'])
         expect(res1['relationships']).toEqual([{ targetId: 5, relationType: 'relates_to' }])
@@ -515,9 +682,13 @@ describe('src/codemode/api/param-normalizer.ts (convertKeysToSnakeCase & normali
         expect(convertKeysToSnakeCase({ path: '/out' }, 'exportMarkdown')['output_dir']).toBe(
             '/out'
         )
+        expect(convertKeysToSnakeCase({ path: '/out' }, 'exportEntries')['output_dir']).toBeUndefined()
+        expect(convertKeysToSnakeCase({ path: '/out' }, 'exportEntries')['path']).toBe('/out')
         expect(convertKeysToSnakeCase({ source: 'obsidian' }, 'importExternal')['source_format']).toBe(
             'obsidian'
         )
+        expect(convertKeysToSnakeCase({ source: 'obsidian' }, 'importMarkdown')['source_format']).toBeUndefined()
+        expect(convertKeysToSnakeCase({ source: 'obsidian' }, 'importMarkdown')['source']).toBe('obsidian')
         expect(
             convertKeysToSnakeCase(
                 { name: 'Issue Title', message: 'Issue Body' },
@@ -532,6 +703,35 @@ describe('src/codemode/api/param-normalizer.ts (convertKeysToSnakeCase & normali
         expect(
             convertKeysToSnakeCase({ message: 'Closing' }, 'closeGithubIssue')['comment']
         ).toBe('Closing')
+        expect(
+            convertKeysToSnakeCase(
+                {
+                    issue_number: 42,
+                    resolution_notes: 'CM4 test complete',
+                    comment: 'Closing via Code Mode',
+                    move_to_done: true,
+                    project_number: 5,
+                },
+                'closeGithubIssueWithEntry'
+            )
+        ).toEqual({
+            issue_number: 42,
+            resolution_notes: 'CM4 test complete',
+            comment: 'Closing via Code Mode',
+            move_to_done: true,
+            project_number: 5,
+        })
+        expect(
+            convertKeysToSnakeCase(
+                { issue_number: 42, comment: 'Closing via snake_case' },
+                'close_github_issue_with_entry'
+            )['comment']
+        ).toBe('Closing via snake_case')
+        expect(
+            convertKeysToSnakeCase({ issue_number: 42, comment: 'Closing via alias' }, 'closeIssue')[
+                'comment'
+            ]
+        ).toBe('Closing via alias')
         expect(
             convertKeysToSnakeCase(
                 { source: '1', target: '2', type: 'references', message: 'linked' },
