@@ -103,12 +103,36 @@ export function parseStaticTreeLabels(canonicalRoot: string): {
     return { labels: new Map<string, string>(), source: null }
 }
 
+/**
+ * [INVARIANT] The result never contains `<!--`. A single pass can reassemble an opener from
+ * the text around a removed comment (`<!<!---->-->` -> `<!-->`), so passes repeat until none
+ * remain; each pass strictly shrinks the input, which bounds the loop.
+ * [BOUNDARY] An unterminated `<!--` drops everything after it, matching Markdown renderers.
+ */
+function stripHtmlComments(text: string): string {
+    let current = text
+    while (current.includes('<!--')) {
+        let result = ''
+        let cursor = 0
+        for (;;) {
+            const open = current.indexOf('<!--', cursor)
+            if (open === -1) {
+                result += current.slice(cursor)
+                break
+            }
+            result += current.slice(cursor, open)
+            const close = current.indexOf('-->', open + 4)
+            if (close === -1) break
+            cursor = close + 3
+        }
+        current = result
+    }
+    return current
+}
+
 function extractMarkdownTitle(head: string): string | null {
-    const stripped = head
-        .replace(/^\uFEFF/, '')
-        .replace(/^---[\s\S]*?---\r?\n/, '')
-        .replace(/<!--[\s\S]*?-->/g, '')
-        .replace(/<!--[\s\S]*$/, '')
+    const withoutFrontmatter = head.replace(/^\uFEFF/, '').replace(/^---[\s\S]*?---\r?\n/, '')
+    const stripped = stripHtmlComments(withoutFrontmatter)
     const match = MD_H1_RE.exec(stripped)
     return match?.[1] !== undefined ? sanitizeLabel(match[1]) : null
 }
