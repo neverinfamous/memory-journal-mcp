@@ -98,17 +98,30 @@ export function buildImportanceCte(
 }
 
 /**
- * Build a materialized FTS-scoped importance CTE so `fts_content MATCH ?` runs once
- * and `rel_stats`/`anchor_stats` only probe workspace-scoped matching entries.
+ * Build a materialized FTS-scoped importance CTE so `${ftsTable} MATCH ?` runs once
+ * and `rel_stats`/`anchor_stats` only probe workspace/project-scoped matching entries.
  */
-export function buildScopedFtsImportanceCte(scopedWorkspace = false): string {
-    const wsFilter = scopedWorkspace ? ' AND mj.workspace_id = ?' : ''
+export function buildScopedFtsImportanceCte(
+    scopedWorkspace = false,
+    options?: {
+        ftsTable?: 'fts_content' | 'fts_trigram'
+        includeArchived?: boolean
+        projectNumber?: boolean
+        maxHits?: number
+    }
+): string {
+    const ftsTable = options?.ftsTable ?? 'fts_content'
+    const conds = [`${ftsTable} MATCH ?`, 'mj.deleted_at IS NULL']
+    if (options?.includeArchived !== true) conds.push('mj.is_archived = 0')
+    if (scopedWorkspace) conds.push('mj.workspace_id = ?')
+    if (options?.projectNumber === true) conds.push('mj.project_number = ?')
+    const limitClause = options?.maxHits !== undefined ? '\n            ORDER BY fts.rank LIMIT ?' : ''
     return `
         fts_hits AS MATERIALIZED (
             SELECT fts.rowid AS entry_id, fts.rank AS fts_rank, mj.workspace_id AS workspace_id
-            FROM fts_content fts
+            FROM ${ftsTable} fts
             CROSS JOIN memory_journal mj ON mj.id = fts.rowid
-            WHERE fts_content MATCH ? AND mj.deleted_at IS NULL${wsFilter}
+            WHERE ${conds.join(' AND ')}${limitClause}
         ),${buildStatsCteBody({ name: 'fts_hits', col: 'entry_id' }, scopedWorkspace)}
     `
 }

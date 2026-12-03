@@ -121,6 +121,8 @@ async function queryStoreHybrid(
                 workflowRunId: options.workflowRunId, tags: options.tags, excludeTags: options.excludeTags,
                 entryType, startDate: options.startDate, endDate: options.endDate,
                 includeArchived: options.includeArchived, workspaceId: options.workspaceId,
+                skipImportanceAttachment: true,
+                skipLikeFallback: true,
             })
         ),
         vecMgr
@@ -268,7 +270,10 @@ function compareHybridCandidates(
     const scoreDiff =
         (qualifiedFusionScores.get(bKey) ?? 0) - (qualifiedFusionScores.get(aKey) ?? 0)
     if (scoreDiff !== 0) return scoreDiff
-    return (b.timestamp ?? '').localeCompare(a.timestamp ?? '')
+    const tsA = a.timestamp ?? ''
+    const tsB = b.timestamp ?? ''
+    if (tsB !== tsA) return tsB > tsA ? 1 : -1
+    return 0
 }
 
 function stampTeamMirrorOriginsForChunk(
@@ -350,6 +355,10 @@ function fuseHybridStoreResults(
 } {
     const ftsWeight = options.ftsWeight ?? 1.0
     const semanticWeight = options.semanticWeight ?? 1.0
+    const personalFtsWeight =
+        personalStoreRes.ftsResults.matchStrategy === 'fts_relaxed' ? ftsWeight * 0.5 : ftsWeight
+    const teamFtsWeight =
+        teamStoreRes?.ftsResults.matchStrategy === 'fts_relaxed' ? ftsWeight * 0.5 : ftsWeight
     const personalFtsKeys = personalStoreRes.ftsResults.entries.map((e) => `personal:${String(e.id)}`)
     const personalSemanticRanked = personalStoreRes.semanticResults.map((r) => ({
         key: `personal:${String(r.entryId)}`,
@@ -370,8 +379,8 @@ function fuseHybridStoreResults(
             : [personalFtsKeys, unifiedSemanticKeys]
     const weights =
         teamLists.teamFtsKeys.length > 0
-            ? [ftsWeight, ftsWeight, semanticWeight]
-            : [ftsWeight, semanticWeight]
+            ? [personalFtsWeight, teamFtsWeight, semanticWeight]
+            : [personalFtsWeight, semanticWeight]
     const qualifiedFusionScores = computeQualifiedRRFScores(rankedLists, weights)
 
     // Hydrate candidate pool before slicing so post-fusion metadata filters cannot under-fill `limit`
@@ -437,6 +446,7 @@ export async function hybridSearch(
         personalStoreRes.ftsResults.degraded === true ||
         personalStoreRes.semanticDegraded ||
         teamStoreRes?.ftsResults.degraded === true ||
-        teamStoreRes?.semanticDegraded === true
+        teamStoreRes?.semanticDegraded === true ||
+        (canQueryTeam && options.teamVectorManager === undefined)
     return { entries: combined, fusionScores: qualifiedFusionScores, degraded: isDegraded }
 }

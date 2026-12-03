@@ -17,6 +17,7 @@ import {
     runOptimizeAfterMigrations,
     runOptimizeAndCheckpointBeforeClose,
     runPassiveCheckpoint,
+    type FtsRebuildPlan,
 } from './connection-pragmas.js'
 import { runImmediateWriteTx } from './row-helpers.js'
 
@@ -198,7 +199,7 @@ export class NativeConnectionManager implements IDatabaseConnection {
      * Defer rebuilding the FTS5 index (in-process, on the existing connection) so server startup is not blocked.
      * The timer is unref'd and cleared on close().
      */
-    private scheduleFtsRebuild(rebuildReason: string): void {
+    private scheduleFtsRebuild(plan: FtsRebuildPlan): void {
         const deferMs =
             process.env['NODE_ENV'] === 'test' ? FTS_REBUILD_DEFER_TEST_MS : FTS_REBUILD_DEFER_MS
         if (this.ftsRebuildTimer !== null) clearTimeout(this.ftsRebuildTimer)
@@ -209,12 +210,20 @@ export class NativeConnectionManager implements IDatabaseConnection {
             try {
                 // In-process rebuild on the existing (keyed, busy_timeout-configured) connection (live entries only)
                 runImmediateWriteTx(db, () => {
-                    db.exec("INSERT INTO fts_content(fts_content) VALUES ('delete-all')")
-                    db.exec(
-                        'INSERT INTO fts_content(rowid, content) SELECT id, content FROM memory_journal WHERE deleted_at IS NULL'
-                    )
+                    if (plan.content) {
+                        db.exec("INSERT INTO fts_content(fts_content) VALUES ('delete-all')")
+                        db.exec(
+                            'INSERT INTO fts_content(rowid, content) SELECT id, content FROM memory_journal WHERE deleted_at IS NULL'
+                        )
+                    }
+                    if (plan.trigram) {
+                        db.exec("INSERT INTO fts_trigram(fts_trigram) VALUES ('delete-all')")
+                        db.exec(
+                            'INSERT INTO fts_trigram(rowid, content) SELECT id, content FROM memory_journal WHERE deleted_at IS NULL'
+                        )
+                    }
                 })
-                logger.info(`Deferred FTS5 rebuild completed (${rebuildReason})`, {
+                logger.info(`Deferred FTS5 rebuild completed (${plan.reason})`, {
                     module: 'NativeConnectionManager',
                     dbPath: this.dbPath,
                 })

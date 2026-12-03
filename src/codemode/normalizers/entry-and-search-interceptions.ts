@@ -100,7 +100,14 @@ function applyExactMatchSearchInterception(
         const isFuzzy = obj['exact_match'] === false
         obj['fuzzy_match'] = isFuzzy
         if (methodName !== 'cross_team_search' && methodName !== 'crossTeamSearch') obj['auto_correct'] = isFuzzy
-        delete obj['exact_match']
+        if (
+            !(
+                (methodName === 'search_entries' || methodName === 'searchEntries') &&
+                obj['exact_match'] === true
+            )
+        ) {
+            delete obj['exact_match']
+        }
     } else {
         if ('exact_match' in obj) delete obj['exact_match']
         if (obj['fuzzy_match'] === true && obj['auto_correct'] === undefined) {

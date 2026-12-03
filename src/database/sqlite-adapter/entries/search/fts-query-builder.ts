@@ -7,8 +7,10 @@ import {
     buildScopedFtsImportanceCte,
 } from '../importance.js'
 import { sanitizeSearchQuery } from '../../../../utils/security-utils.js'
-import { decodeCursor, type SortBy } from './cursor.js'
+import { decodeCursor, type MatchStrategy, type SortBy } from './cursor.js'
 import { sanitizeFtsQuery } from './fts-sanitizer.js'
+
+export type FtsTable = 'fts_content' | 'fts_trigram'
 import {
     effectiveWorkspace,
     normalizeDateRangeStart,
@@ -37,6 +39,9 @@ export interface SearchQueryOptions {
     sortBy?: SortBy | undefined
     includeArchived?: boolean | undefined
     includeHighlights?: boolean | undefined
+    exactMatch?: boolean | undefined
+    skipImportanceAttachment?: boolean | undefined
+    skipLikeFallback?: boolean | undefined
     workspaceId?: string | undefined
 }
 
@@ -46,6 +51,7 @@ export interface SearchPosition {
     keysetT: string
     keysetId: number
     degradedCursor: boolean
+    strategy?: MatchStrategy | undefined
 }
 
 export function readSearchPosition(options?: {
@@ -57,6 +63,7 @@ export function readSearchPosition(options?: {
     let keysetId = 0
     let hasKeyset = false
     let degradedCursor = false
+    let strategy: MatchStrategy | undefined
     if (options?.cursor !== undefined && options.cursor !== '') {
         const decoded = decodeCursor(options.cursor)
         if (decoded === null) {
@@ -70,9 +77,10 @@ export function readSearchPosition(options?: {
         } else {
             offset = decoded.offset
             degradedCursor = decoded.degraded === true
+            strategy = decoded.strategy
         }
     }
-    return { offset, hasKeyset, keysetT, keysetId, degradedCursor }
+    return { offset, hasKeyset, keysetT, keysetId, degradedCursor, strategy }
 }
 
 interface SearchSqlParts {
@@ -88,7 +96,9 @@ function buildSearchSqlParts(
     useFts: boolean,
     targetWs: string,
     hasQuery: boolean,
-    useMaterializedFtsOuter: boolean
+    useMaterializedFtsOuter: boolean,
+    ftsTable: FtsTable,
+    ftsHitsLimit?: number
 ): SearchSqlParts {
     const needsImportance = options?.sortBy === 'importance' || options?.sortBy === 'blended'
     const importanceCol = needsImportance
@@ -101,7 +111,12 @@ function buildSearchSqlParts(
     if (needsImportance) {
         ctePrefix =
             useFts && hasQuery
-                ? `WITH ${buildScopedFtsImportanceCte(targetWs !== '*')},`
+                ? `WITH ${buildScopedFtsImportanceCte(targetWs !== '*', {
+                      ftsTable,
+                      includeArchived,
+                      projectNumber: hasProject,
+                      ...(ftsHitsLimit !== undefined ? { maxHits: ftsHitsLimit } : {}),
+                  })},`
                 : `WITH ${buildImportanceCte(targetWs !== '*', { projectNumber: hasProject, includeArchived })},`
     }
     const joinClause = needsImportance
@@ -112,7 +127,7 @@ function buildSearchSqlParts(
     if (useMaterializedFtsOuter) {
         fromClause = `FROM fts_hits fts CROSS JOIN memory_journal e ON e.id = fts.entry_id ${joinClause}`
     } else if (useFts) {
-        fromClause = `FROM fts_content fts CROSS JOIN memory_journal e ON e.id = fts.rowid ${joinClause}`
+        fromClause = `FROM ${ftsTable} fts CROSS JOIN memory_journal e ON e.id = fts.rowid ${joinClause}`
     } else {
         fromClause = `FROM memory_journal e ${joinClause}`
     }
@@ -247,6 +262,32 @@ function formatFinalSearchSql(
         `
 }
 
+function appendQueryTextConditions(
+    conditions: string[],
+    params: unknown[],
+    queryStr: string,
+    useFts: boolean,
+    useMaterializedFtsOuter: boolean,
+    sanitizedFts: string,
+    ftsTable: FtsTable,
+    shortTokens: readonly string[] | undefined
+): void {
+    if (queryStr.length === 0) return
+    if (useFts && !useMaterializedFtsOuter) {
+        conditions.push(`${ftsTable} MATCH ?`)
+        params.push(sanitizedFts)
+    } else if (!useFts) {
+        conditions.push(`e.content LIKE '%' || ? || '%' ESCAPE '\\'`)
+        params.push(sanitizeSearchQuery(queryStr))
+    }
+    if (useFts && shortTokens !== undefined && shortTokens.length > 0) {
+        for (const tok of shortTokens) {
+            conditions.push(`e.content LIKE '%' || ? || '%' ESCAPE '\\'`)
+            params.push(sanitizeSearchQuery(tok))
+        }
+    }
+}
+
 export function buildSearchQuery(
     queryStr: string,
     options: SearchQueryOptions | undefined,
@@ -255,20 +296,33 @@ export function buildSearchQuery(
     hasKeyset: boolean,
     keysetT: string,
     keysetId: number,
-    preSanitizedFts?: string
+    preSanitizedFts?: string,
+    ftsTable: FtsTable = 'fts_content',
+    shortTokens?: readonly string[],
+    ftsHitsLimit?: number
 ): { sql: string; params: unknown[] } {
     const needsImportance = options?.sortBy === 'importance' || options?.sortBy === 'blended'
     const targetWs = effectiveWorkspace(options?.workspaceId)
     const hasQuery = queryStr.length > 0
     const sanitizedFts = useFts && hasQuery ? (preSanitizedFts ?? sanitizeFtsQuery(queryStr)) : ''
     const useMaterializedFtsOuter = needsImportance && useFts && hasQuery
-    const parts = buildSearchSqlParts(options, useFts, targetWs, hasQuery, useMaterializedFtsOuter)
+    const parts = buildSearchSqlParts(
+        options,
+        useFts,
+        targetWs,
+        hasQuery,
+        useMaterializedFtsOuter,
+        ftsTable,
+        ftsHitsLimit
+    )
 
     const params: unknown[] = []
     if (needsImportance) {
         if (useFts && hasQuery) {
             params.push(sanitizedFts)
             if (targetWs !== '*') params.push(targetWs)
+            if (options?.projectNumber !== undefined) params.push(options.projectNumber)
+            if (ftsHitsLimit !== undefined) params.push(ftsHitsLimit)
         } else {
             if (targetWs !== '*') params.push(targetWs)
             if (options?.projectNumber !== undefined) params.push(options.projectNumber)
@@ -280,18 +334,19 @@ export function buildSearchQuery(
         conditions.push('e.workspace_id = ?')
         params.push(targetWs)
     }
-    if (options?.includeArchived !== true) {
+    if (options?.includeArchived !== true && !useMaterializedFtsOuter) {
         conditions.push('e.is_archived = 0')
     }
-    if (hasQuery) {
-        if (useFts && !useMaterializedFtsOuter) {
-            conditions.push(`fts_content MATCH ?`)
-            params.push(sanitizedFts)
-        } else if (!useFts) {
-            conditions.push(`e.content LIKE '%' || ? || '%' ESCAPE '\\'`)
-            params.push(sanitizeSearchQuery(queryStr))
-        }
-    }
+    appendQueryTextConditions(
+        conditions,
+        params,
+        queryStr,
+        useFts,
+        useMaterializedFtsOuter,
+        sanitizedFts,
+        ftsTable,
+        shortTokens
+    )
 
     appendFilterConditions(conditions, params, options)
 

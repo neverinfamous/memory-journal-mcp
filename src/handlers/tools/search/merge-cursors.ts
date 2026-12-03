@@ -3,6 +3,7 @@ import type { EntryWithSource } from './helpers.js'
 import {
     decodeCursor,
     encodeCursor,
+    type MatchStrategy,
 } from '../../../database/sqlite-adapter/entries/search/cursor.js'
 
 export interface MergedCompoundCursorOptions {
@@ -16,6 +17,8 @@ export interface MergedCompoundCursorOptions {
     useKeyset: boolean
     personalDegraded: boolean
     teamDegraded: boolean
+    personalStrategy?: MatchStrategy | undefined
+    teamStrategy?: MatchStrategy | undefined
     encodeCompound: (personalCursor?: string, teamCursor?: string) => string
 }
 
@@ -33,6 +36,7 @@ function computeSideNextCursor<T extends { readonly timestamp?: string | undefin
     prevCursor: string | undefined
     useKeyset: boolean
     degraded: boolean
+    strategy?: MatchStrategy | undefined
 }): string | undefined {
     const {
         consumedEntries,
@@ -42,6 +46,7 @@ function computeSideNextCursor<T extends { readonly timestamp?: string | undefin
         prevCursor,
         useKeyset,
         degraded,
+        strategy,
     } = opts
     if (rawEntriesCount === 0) return undefined
     if (consumedEntries.length >= rawEntriesCount) return rawNextCursor
@@ -61,6 +66,7 @@ function computeSideNextCursor<T extends { readonly timestamp?: string | undefin
     return encodeCursor({
         offset: nextOffset,
         ...(degraded ? { degraded: true as const } : {}),
+        ...(strategy !== undefined ? { strategy } : {}),
     })
 }
 
@@ -94,6 +100,7 @@ export function computeMergedCompoundCursor(opts: MergedCompoundCursorOptions): 
         prevCursor: opts.prevPersonalCursor,
         useKeyset: opts.useKeyset,
         degraded: opts.personalDegraded,
+        strategy: opts.personalStrategy,
     })
 
     const nextTeamCursor = computeSideNextCursor({
@@ -104,6 +111,7 @@ export function computeMergedCompoundCursor(opts: MergedCompoundCursorOptions): 
         prevCursor: opts.prevTeamCursor,
         useKeyset: opts.useKeyset,
         degraded: opts.teamDegraded,
+        strategy: opts.teamStrategy,
     })
 
     return nextPersonalCursor !== undefined || nextTeamCursor !== undefined

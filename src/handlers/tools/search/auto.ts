@@ -25,7 +25,7 @@ const QUOTED_PHRASE_PATTERN = /"[^"]+"/
  * Rules (applied in order):
  * 1. Quoted phrases → FTS5 (exact match intent)
  * 2. 1-2 words → FTS5 (keyword match is more precise)
- * 3. Questions → Semantic (conceptual intent)
+ * 3. Questions → Hybrid RRF (natural language mixed with technical symbols)
  * 4. 3+ words → Hybrid RRF (benefits from both)
  *
  * @param query - The search query string
@@ -53,10 +53,10 @@ export function classifyQuery(query: string): Exclude<SearchMode, 'auto'> {
         return 'fts'
     }
 
-    // Rule 3: Questions → Semantic (conceptual intent)
+    // Rule 3: Questions → Hybrid RRF (combines semantic intent with exact symbol recall)
     for (const pattern of QUESTION_PATTERNS) {
         if (pattern.test(trimmed)) {
-            return 'semantic'
+            return 'hybrid'
         }
     }
 

@@ -259,10 +259,21 @@ export class EntriesManager {
             includeHighlights?: boolean
             fuzzy_match?: boolean
             auto_correct?: boolean
+            exactMatch?: boolean
+            skipImportanceAttachment?: boolean
+            skipLikeFallback?: boolean
             workspaceId?: string
             offset?: number
         }
-    ): { entries: JournalEntry[]; nextCursor?: string | undefined; degraded?: boolean | undefined; highlights?: { id: number; snippet: string }[] | undefined; suggestions?: string[] | undefined; correctedQuery?: string | undefined } {
+    ): {
+        entries: JournalEntry[]
+        nextCursor?: string | undefined
+        degraded?: boolean | undefined
+        matchStrategy?: 'fts' | 'trigram' | 'fts_relaxed' | 'like' | undefined
+        highlights?: { id: number; snippet: string }[] | undefined
+        suggestions?: string[] | undefined
+        correctedQuery?: string | undefined
+    } {
         return searchEntries(this.sharedContext, queryStr, options)
     }
 
@@ -281,6 +292,7 @@ export class EntriesManager {
             startDate?: string
             endDate?: string
             includeArchived?: boolean
+            exactMatch?: boolean
             workspaceId?: string
         }
     ): { tags: { name: string; count: number }[]; entryTypes: { name: string; count: number }[]; degraded?: boolean } {

@@ -8,28 +8,47 @@ import { isMissingTableError } from './schema-errors.js'
 
 const DDL_RE = /\b(?:DROP|ALTER|CREATE)\b/i
 
-/** Detect whether the FTS5 content-sync index is empty or has ghost entries requiring rebuild. */
-export function detectFtsRebuildReason(db: Database): string | null {
-    let ftsCount = 0
-    let ftsCountKnown = false
+export interface FtsRebuildPlan {
+    content: boolean
+    trigram: boolean
+    reason: string
+}
+
+function readFtsDocsizeCount(db: Database, table: 'fts_content_docsize' | 'fts_trigram_docsize'): number | null {
     try {
-        ftsCount =
-            db.prepare<unknown[], { c: number }>('SELECT COUNT(*) as c FROM fts_content_docsize').get()?.c ?? 0
-        ftsCountKnown = true
+        return db.prepare<unknown[], { c: number }>(`SELECT COUNT(*) as c FROM ${table}`).get()?.c ?? 0
     } catch (err) {
         if (!isMissingTableError(err)) {
-            logger.warning('FTS docsize count failed; skipping rebuild', {
+            logger.warning(`FTS docsize count failed for ${table}; skipping rebuild`, {
                 module: 'NativeConnectionManager',
                 error: err instanceof Error ? err.message : String(err),
             })
         }
+        return null
     }
+}
+
+/** Detect whether `fts_content` or `fts_trigram` has drifted from live `memory_journal` rows. */
+export function detectFtsRebuildReason(db: Database): FtsRebuildPlan | null {
+    const contentCount = readFtsDocsizeCount(db, 'fts_content_docsize')
+    const trigramCount = readFtsDocsizeCount(db, 'fts_trigram_docsize')
+    if (contentCount === null && trigramCount === null) return null
+
     const entryCount =
         db.prepare<unknown[], { c: number }>('SELECT COUNT(*) as c FROM memory_journal WHERE deleted_at IS NULL').get()
             ?.c ?? 0
-    if (ftsCountKnown && ftsCount === 0 && entryCount > 0) return 'fts5:populated'
-    if (ftsCount > entryCount) return 'fts5:rebuilt-ghost-cleanup'
-    return null
+
+    const reasons: string[] = []
+    const needContent = contentCount !== null && contentCount !== entryCount
+    if (needContent) {
+        reasons.push(contentCount === 0 && entryCount > 0 ? 'fts5:populated' : 'fts5:drift-rebuilt')
+    }
+    const needTrigram = trigramCount !== null && trigramCount !== entryCount
+    if (needTrigram) {
+        reasons.push(trigramCount === 0 && entryCount > 0 ? 'fts_trigram:populated' : 'fts_trigram:drift-rebuilt')
+    }
+    if (!needContent && !needTrigram) return null
+    return { content: needContent, trigram: needTrigram, reason: reasons.join(',') }
 }
 
 /** Apply standard SQLite safety and performance PRAGMAs to a native connection. */

@@ -76,19 +76,19 @@ describe('Auto-Mode Query Classifier', () => {
             expect(classifyQuery('"error handling" patterns')).toBe('fts')
         })
 
-        it('should classify questions as semantic', () => {
-            expect(classifyQuery('how did we handle authentication')).toBe('semantic')
-            expect(classifyQuery('what was the decision about caching')).toBe('semantic')
-            expect(classifyQuery('why did the deploy fail last week')).toBe('semantic')
-            expect(classifyQuery('when did we implement the new API')).toBe('semantic')
-            expect(classifyQuery('who worked on the database migration')).toBe('semantic')
+        it('should classify questions as hybrid', () => {
+            expect(classifyQuery('how did we handle authentication')).toBe('hybrid')
+            expect(classifyQuery('what was the decision about caching')).toBe('hybrid')
+            expect(classifyQuery('why did the deploy fail last week')).toBe('hybrid')
+            expect(classifyQuery('when did we implement the new API')).toBe('hybrid')
+            expect(classifyQuery('who worked on the database migration')).toBe('hybrid')
             expect(classifyQuery('which approach did we choose for state management')).toBe(
-                'semantic'
+                'hybrid'
             )
         })
 
-        it('should classify trailing question marks as semantic', () => {
-            expect(classifyQuery('best practices for error handling?')).toBe('semantic')
+        it('should classify trailing question marks as hybrid', () => {
+            expect(classifyQuery('best practices for error handling?')).toBe('hybrid')
         })
 
         it('should classify 3+ word non-questions as hybrid', () => {
@@ -120,9 +120,9 @@ describe('Auto-Mode Query Classifier', () => {
             expect(result.isAuto).toBe(true)
         })
 
-        it('should classify question as semantic in auto mode', () => {
+        it('should classify question as hybrid in auto mode', () => {
             const result = resolveSearchMode('auto', 'how did we handle authentication')
-            expect(result.resolvedMode).toBe('semantic')
+            expect(result.resolvedMode).toBe('hybrid')
             expect(result.isAuto).toBe(true)
         })
 
@@ -353,7 +353,7 @@ describe('search_entries with mode param', () => {
         expect(result.searchMode).toBe('hybrid')
     })
 
-    it('should auto-resolve to semantic mode for questions when vectorManager is available', async () => {
+    it('should auto-resolve to hybrid mode for questions when vectorManager is available', async () => {
         const mockVectorManager = {
             search: async () => [{ entryId: 1, score: 0.9 }],
             getStats: () => ({ itemCount: 1 }),
@@ -365,7 +365,7 @@ describe('search_entries with mode param', () => {
             db,
             mockVectorManager
         )) as { searchMode: string }
-        expect(result.searchMode).toBe('semantic (auto)')
+        expect(result.searchMode).toBe('hybrid (auto)')
     })
 
     it('should auto-resolve to hybrid mode for complex queries when vectorManager is available', async () => {

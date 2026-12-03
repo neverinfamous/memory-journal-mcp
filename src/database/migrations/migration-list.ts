@@ -26,6 +26,7 @@ import { Migration025PruneWorkspaceSingleIndex } from './025-prune-workspace-sin
 import { Migration026OptimizeRelationshipsCreatedAtIndex } from './026-optimize-relationships-created-at-index.js'
 import { Migration027OptimizeTimestampIndexes } from './027-optimize-timestamp-indexes.js'
 import { Migration028AddBriefingSignalIndexes } from './028-add-briefing-signal-indexes.js'
+import { Migration029AddFtsTrigramAndSearchIndexes } from './029-add-fts-trigram-and-search-indexes.js'
 import type { Migration } from './migration.js'
 
 export const MIGRATIONS: Migration[] = [
@@ -57,4 +58,5 @@ export const MIGRATIONS: Migration[] = [
     Migration026OptimizeRelationshipsCreatedAtIndex,
     Migration027OptimizeTimestampIndexes,
     Migration028AddBriefingSignalIndexes,
+    Migration029AddFtsTrigramAndSearchIndexes,
 ]

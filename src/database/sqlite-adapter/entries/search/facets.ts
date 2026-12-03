@@ -1,6 +1,14 @@
 import type { EntryType } from '../../../../types/index.js'
 import { type EntriesSharedContext } from '../shared.js'
-import { isFts5QueryError, sanitizeFtsQuery } from './fts-sanitizer.js'
+import {
+    buildRelaxedFtsQuery,
+    buildTrigramQuery,
+    isFts5QueryError,
+    isPlainProseMultiWord,
+    sanitizeFtsQuery,
+} from './fts-sanitizer.js'
+import type { FtsTable } from './fts-query-builder.js'
+import { isMissingTableError } from '../../schema-errors.js'
 import {
     effectiveWorkspace,
     normalizeDateRangeStart,
@@ -28,18 +36,19 @@ export interface SearchFacetOptions {
     startDate?: string | undefined
     endDate?: string | undefined
     includeArchived?: boolean | undefined
+    exactMatch?: boolean | undefined
     workspaceId?: string | undefined
 }
 
-export function getSearchFacets(
-    context: EntriesSharedContext,
-    queryStr: string,
-    options?: SearchFacetOptions
-): { tags: { name: string; count: number }[]; entryTypes: { name: string; count: number }[]; degraded?: boolean } {
-    if (queryStr.length > 500) {
-        throw new ValidationError('Search query exceeds maximum length of 500 characters. Please refine your search.')
-    }
-    const { db } = context
+export interface SearchFacetsResult {
+    tags: { name: string; count: number }[]
+    entryTypes: { name: string; count: number }[]
+    degraded?: boolean
+}
+
+function buildBaseScopeConditions(
+    options: SearchFacetOptions | undefined
+): { conditions: string[]; params: unknown[] } {
     const params: unknown[] = []
     const conditions: string[] = ['e.deleted_at IS NULL']
     const targetWs = effectiveWorkspace(options?.workspaceId)
@@ -48,43 +57,125 @@ export function getSearchFacets(
         params.push(targetWs)
     }
     if (options?.includeArchived !== true) conditions.push('e.is_archived = 0')
+    return { conditions, params }
+}
 
-    const useFts = queryStr.length > 0
-    const sanitizedQuery = useFts ? sanitizeFtsQuery(queryStr) : ''
-    const escapedLikeQuery = useFts ? sanitizeSearchQuery(queryStr) : ''
-    const fallbackToLike = useFts && sanitizedQuery === ''
-    if (useFts && !fallbackToLike) {
-        conditions.push(`fts_content MATCH ?`)
-        params.push(sanitizedQuery)
-    } else if (fallbackToLike) {
-        conditions.push(`e.content LIKE '%' || ? || '%' ESCAPE '\\'`)
-        params.push(escapedLikeQuery)
+function formatCombinedFacetRows(
+    combined: { tagsRows: { name: string; cnt: number }[]; entryTypesRows: { name: string; cnt: number }[] },
+    degraded?: boolean
+): SearchFacetsResult {
+    return {
+        tags: combined.tagsRows.map((r) => ({ name: r.name, count: r.cnt })),
+        entryTypes: combined.entryTypesRows.map((r) => ({ name: r.name, count: r.cnt })),
+        ...(degraded === true ? { degraded: true } : {}),
     }
+}
 
+function hasFacetHits(combined: {
+    tagsRows: { name: string; cnt: number }[]
+    entryTypesRows: { name: string; cnt: number }[]
+}): boolean {
+    return combined.tagsRows.length > 0 || combined.entryTypesRows.length > 0
+}
+
+function tryFtsTableFacetQuery(
+    db: EntriesSharedContext['db'],
+    ftsTable: FtsTable,
+    matchExpr: string,
+    baseFilterConds: string[],
+    baseFilterParams: unknown[],
+    expandedFilterTags: string[],
+    shortTokens: readonly string[] = []
+): SearchFacetsResult | null {
+    const conds = [...baseFilterConds, `${ftsTable} MATCH ?`]
+    const params: unknown[] = [...baseFilterParams, matchExpr]
+    for (const tok of shortTokens) {
+        conds.push(`e.content LIKE '%' || ? || '%' ESCAPE '\\'`)
+        params.push(sanitizeSearchQuery(tok))
+    }
+    const combined = executeMaterializedFtsFacetQuery(db, ftsTable, conds, params, expandedFilterTags)
+    return hasFacetHits(combined) ? formatCombinedFacetRows(combined) : null
+}
+
+export function getSearchFacets(
+    context: EntriesSharedContext,
+    queryStr: string,
+    options?: SearchFacetOptions
+): SearchFacetsResult {
+    if (queryStr.length > 500) {
+        throw new ValidationError('Search query exceeds maximum length of 500 characters. Please refine your search.')
+    }
+    const { db } = context
+    const { conditions: scopeConds, params: scopeParams } = buildBaseScopeConditions(options)
     const expandedFilterTags =
         options?.tags !== undefined && options.tags.length > 0 ? expandTagFilterValues(options.tags) : []
-    const runFtsPath = useFts && !fallbackToLike
 
-    if (runFtsPath) {
-        const baseConditions = [...conditions]
-        const baseParams = [...params]
-        appendFacetFilterConditions(baseConditions, baseParams, { ...options, tags: undefined })
+    if (queryStr.length === 0) {
+        return runNonFtsFacetQueries(db, scopeConds, scopeParams, expandedFilterTags, options)
+    }
+
+    const baseFilterConds = [...scopeConds]
+    const baseFilterParams = [...scopeParams]
+    appendFacetFilterConditions(baseFilterConds, baseFilterParams, { ...options, tags: undefined })
+
+    const sanitizedQuery = sanitizeFtsQuery(queryStr)
+    let ftsSyntaxFailed = false
+    if (sanitizedQuery !== '') {
         try {
-            const combined = executeMaterializedFtsFacetQuery(db, baseConditions, baseParams, expandedFilterTags)
-            return {
-                tags: combined.tagsRows.map((r) => ({ name: r.name, count: r.cnt })),
-                entryTypes: combined.entryTypesRows.map((r) => ({ name: r.name, count: r.cnt })),
-            }
+            const hit = tryFtsTableFacetQuery(db, 'fts_content', sanitizedQuery, baseFilterConds, baseFilterParams, expandedFilterTags)
+            if (hit !== null) return hit
         } catch (err) {
             if (!isFts5QueryError(err)) throw err
-            const likeConds = replaceFtsMatchWithLike(conditions, params, escapedLikeQuery)
-            const res = runNonFtsFacetQueries(db, likeConds.conditions, likeConds.params, expandedFilterTags, options)
-            return { ...res, degraded: true }
+            ftsSyntaxFailed = true
         }
     }
 
-    const result = runNonFtsFacetQueries(db, conditions, params, expandedFilterTags, options)
-    return fallbackToLike ? { ...result, degraded: true } : result
+    const trigramPlan = buildTrigramQuery(queryStr)
+    let trigramRan = false
+    if (trigramPlan.matchExpr !== '' && !isPlainProseMultiWord(queryStr)) {
+        try {
+            const hit = tryFtsTableFacetQuery(
+                db,
+                'fts_trigram',
+                trigramPlan.matchExpr,
+                baseFilterConds,
+                baseFilterParams,
+                expandedFilterTags,
+                trigramPlan.shortTokens
+            )
+            trigramRan = true
+            if (hit !== null) return hit
+        } catch (err) {
+            if (!isMissingTableError(err) && !isFts5QueryError(err)) throw err
+        }
+    }
+
+    const relaxedExpr = buildRelaxedFtsQuery(queryStr, options?.exactMatch)
+    if (relaxedExpr !== '') {
+        try {
+            const hit = tryFtsTableFacetQuery(db, 'fts_content', relaxedExpr, baseFilterConds, baseFilterParams, expandedFilterTags)
+            if (hit !== null) return hit
+        } catch (err) {
+            if (!isFts5QueryError(err)) throw err
+        }
+    }
+
+    const singleTokenTrigramMiss =
+        trigramRan && trigramPlan.tokenCount === 1 && trigramPlan.shortTokens.length === 0
+    if (!singleTokenTrigramMiss) {
+        const likeConds = [...baseFilterConds, `e.content LIKE '%' || ? || '%' ESCAPE '\\'`]
+        const likeParams = [...baseFilterParams, sanitizeSearchQuery(queryStr)]
+        const combined = executeMaterializedLikeFacetQuery(db, likeConds, likeParams, expandedFilterTags)
+        if (hasFacetHits(combined) || sanitizedQuery === '' || ftsSyntaxFailed) {
+            return formatCombinedFacetRows(combined, true)
+        }
+    }
+
+    return {
+        tags: [],
+        entryTypes: [],
+        ...(sanitizedQuery === '' || ftsSyntaxFailed ? { degraded: true } : {}),
+    }
 }
 
 function runNonFtsFacetQueries(
@@ -93,7 +184,7 @@ function runNonFtsFacetQueries(
     baseParams: unknown[],
     expandedFilterTags: string[],
     options: SearchFacetOptions | undefined
-): { tags: { name: string; count: number }[]; entryTypes: { name: string; count: number }[] } {
+): SearchFacetsResult {
     const conditions = [...baseConditions]
     const params = [...baseParams]
     const entryTypeConditions = [...baseConditions]
@@ -110,7 +201,34 @@ function runNonFtsFacetQueries(
     }
     appendFacetFilterConditions(conditions, params, options)
     appendFacetFilterConditions(entryTypeConditions, entryTypeParams, { ...options, tags: undefined })
-    return executeFacetCountQueries(db, false, conditions, params, entryTypeConditions, entryTypeParams)
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
+    const entryTypesWhere =
+        entryTypeConditions.length > 0 ? `WHERE ${entryTypeConditions.join(' AND ')}` : ''
+
+    const tagsSql = `
+        SELECT t.name, COUNT(*) AS cnt
+        FROM memory_journal e
+        JOIN entry_tags et ON e.id = et.entry_id
+        JOIN tags t ON et.tag_id = t.id
+        ${whereClause}
+        GROUP BY t.name ORDER BY cnt DESC, t.name ASC LIMIT 20
+    `
+    const entryTypesSql = `
+        SELECT e.entry_type AS name, COUNT(*) AS cnt
+        FROM memory_journal e
+        ${entryTypesWhere}
+        GROUP BY e.entry_type ORDER BY cnt DESC, e.entry_type ASC
+    `
+    const tagsRows = db.prepare<unknown[], { name: string; cnt: number }>(tagsSql).all(params)
+    const entryTypesRows = db
+        .prepare<unknown[], { name: string; cnt: number }>(entryTypesSql)
+        .all(entryTypeParams)
+
+    return {
+        tags: tagsRows.map((r) => ({ name: r.name, count: r.cnt })),
+        entryTypes: entryTypesRows.map((r) => ({ name: r.name, count: r.cnt })),
+    }
 }
 
 function buildFtsFacetTagClauses(
@@ -169,8 +287,10 @@ function buildFtsFacetTagClauses(
     }
 }
 
-function executeMaterializedFtsFacetQuery(
+function executeMaterializedBaseFacetQuery(
     db: EntriesSharedContext['db'],
+    baseCteName: 'fts_base' | 'like_base',
+    baseFromSql: string,
     baseConditions: string[],
     baseParams: unknown[],
     expandedFilterTags: string[]
@@ -185,15 +305,14 @@ function executeMaterializedFtsFacetQuery(
         typeFilterParams,
     } = buildFtsFacetTagClauses(expandedFilterTags, baseParams.length)
     const sql = `
-        WITH ${filterTagsCte}fts_base AS MATERIALIZED (
+        WITH ${filterTagsCte}${baseCteName} AS MATERIALIZED (
             SELECT e.id, e.entry_type
-            FROM fts_content fts
-            CROSS JOIN memory_journal e ON e.id = fts.rowid
+            ${baseFromSql}
             ${baseWhere}
         ),
         tag_facets AS (
             SELECT 'tag' AS kind, t.name AS name, COUNT(*) AS cnt
-            FROM fts_base b
+            FROM ${baseCteName} b
             JOIN entry_tags et ON b.id = et.entry_id
             JOIN tags t ON et.tag_id = t.id
             ${tagFilterSql}
@@ -201,7 +320,7 @@ function executeMaterializedFtsFacetQuery(
         ),
         type_facets AS (
             SELECT 'type' AS kind, b.entry_type AS name, COUNT(*) AS cnt
-            FROM fts_base b
+            FROM ${baseCteName} b
             ${typeFilterSql}
             GROUP BY b.entry_type ORDER BY cnt DESC, b.entry_type ASC
         )
@@ -222,7 +341,41 @@ function executeMaterializedFtsFacetQuery(
     return { tagsRows, entryTypesRows }
 }
 
-function replaceFtsMatchWithLike(
+function executeMaterializedFtsFacetQuery(
+    db: EntriesSharedContext['db'],
+    ftsTable: FtsTable,
+    baseConditions: string[],
+    baseParams: unknown[],
+    expandedFilterTags: string[]
+): { tagsRows: { name: string; cnt: number }[]; entryTypesRows: { name: string; cnt: number }[] } {
+    return executeMaterializedBaseFacetQuery(
+        db,
+        'fts_base',
+        `FROM ${ftsTable} fts CROSS JOIN memory_journal e ON e.id = fts.rowid`,
+        baseConditions,
+        baseParams,
+        expandedFilterTags
+    )
+}
+
+function executeMaterializedLikeFacetQuery(
+    db: EntriesSharedContext['db'],
+    baseConditions: string[],
+    baseParams: unknown[],
+    expandedFilterTags: string[]
+): { tagsRows: { name: string; cnt: number }[]; entryTypesRows: { name: string; cnt: number }[] } {
+    return executeMaterializedBaseFacetQuery(
+        db,
+        'like_base',
+        'FROM memory_journal e',
+        baseConditions,
+        baseParams,
+        expandedFilterTags
+    )
+}
+
+/** Replace any `fts_content MATCH` or `fts_trigram MATCH` predicate with a parameterized `LIKE` clause. */
+export function replaceFtsMatchWithLike(
     conditions: string[],
     params: unknown[],
     likeQuery: string
@@ -232,7 +385,7 @@ function replaceFtsMatchWithLike(
     let paramIndex = 0
     for (const condition of conditions) {
         const marks = condition.match(/\?/g)?.length ?? 0
-        if (condition.includes('fts_content MATCH')) {
+        if (condition.includes('fts_content MATCH') || condition.includes('fts_trigram MATCH')) {
             nextConditions.push(`e.content LIKE '%' || ? || '%' ESCAPE '\\'`)
             nextParams.push(likeQuery)
             paramIndex += marks
@@ -245,83 +398,6 @@ function replaceFtsMatchWithLike(
         }
     }
     return { conditions: nextConditions, params: nextParams }
-}
-
-function executeFacetCountQueries(
-    db: EntriesSharedContext['db'],
-    useFts: boolean,
-    conditions: string[],
-    params: unknown[],
-    entryTypeConditions: string[],
-    entryTypeParams: unknown[],
-    likeFallbackQuery?: string,
-    baseConditions: string[] = [],
-    baseParams: unknown[] = [],
-    expandedFilterTags: string[] = []
-): { tags: { name: string; count: number }[]; entryTypes: { name: string; count: number }[]; degraded?: boolean } {
-    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
-    const entryTypesWhere =
-        entryTypeConditions.length > 0 ? `WHERE ${entryTypeConditions.join(' AND ')}` : ''
-
-    let tagsRows: { name: string; cnt: number }[]
-    let entryTypesRows: { name: string; cnt: number }[]
-    try {
-        if (useFts) {
-            const combined = executeMaterializedFtsFacetQuery(
-                db,
-                baseConditions,
-                baseParams,
-                expandedFilterTags
-            )
-            tagsRows = combined.tagsRows
-            entryTypesRows = combined.entryTypesRows
-        } else {
-            const tagsSql = `
-                SELECT t.name, COUNT(*) AS cnt
-                FROM memory_journal e
-                JOIN entry_tags et ON e.id = et.entry_id
-                JOIN tags t ON et.tag_id = t.id
-                ${whereClause}
-                GROUP BY t.name ORDER BY cnt DESC, t.name ASC LIMIT 20
-            `
-            const entryTypesSql = `
-                SELECT e.entry_type AS name, COUNT(*) AS cnt
-                FROM memory_journal e
-                ${entryTypesWhere}
-                GROUP BY e.entry_type ORDER BY cnt DESC, e.entry_type ASC
-            `
-            tagsRows = db
-                .prepare<unknown[], { name: string; cnt: number }>(tagsSql)
-                .all(params)
-            entryTypesRows = db
-                .prepare<unknown[], { name: string; cnt: number }>(entryTypesSql)
-                .all(entryTypeParams)
-        }
-    } catch (err) {
-        if (useFts && isFts5QueryError(err)) {
-            const tags = replaceFtsMatchWithLike(conditions, params, likeFallbackQuery ?? '')
-            const types = replaceFtsMatchWithLike(
-                entryTypeConditions,
-                entryTypeParams,
-                likeFallbackQuery ?? ''
-            )
-            const retried = executeFacetCountQueries(
-                db,
-                false,
-                tags.conditions,
-                tags.params,
-                types.conditions,
-                types.params
-            )
-            return { ...retried, degraded: true }
-        }
-        throw err
-    }
-
-    return {
-        tags: tagsRows.map((r) => ({ name: r.name, count: r.cnt })),
-        entryTypes: entryTypesRows.map((r) => ({ name: r.name, count: r.cnt })),
-    }
 }
 
 function appendFacetTagFilters(

@@ -20,10 +20,21 @@ import { isTargetExcludedByRules } from '../dummy-filter-helpers.js'
 import { canReadTeamEntriesRbac } from '../team/rbac.js'
 import { progressiveSearchVectorResults } from './semantic-candidate-hydration.js'
 import { sanitizeAuthor } from '../../../utils/security-utils.js'
+import { expandTagFilterValues } from '../../../database/sqlite-adapter/tags.js'
 import {
     excludesCommitNarrative,
     isSessionCommitsAutoContext,
 } from '../../../utils/legacy-commit-narrative.js'
+
+const expandedTagSetCache = new WeakMap<readonly string[], ReadonlySet<string>>()
+
+function getExpandedTagSet(tags: readonly string[]): ReadonlySet<string> {
+    const cached = expandedTagSetCache.get(tags)
+    if (cached !== undefined) return cached
+    const expanded = new Set(expandTagFilterValues([...tags]))
+    expandedTagSetCache.set(tags, expanded)
+    return expanded
+}
 
 export interface EntryWithSource {
     content: string
@@ -114,7 +125,12 @@ export function canAccessTeamSilently(
             }
         }
         return true
-    } catch {
+    } catch (err: unknown) {
+        logger.debug('Silent team access check denied', {
+            module: 'TeamSearchHelpers',
+            toolName,
+            error: err instanceof Error ? err.message : String(err),
+        })
         return false
     }
 }
@@ -154,13 +170,15 @@ export function passMetadataFilters(
         const entryTags: string[] = Array.isArray(entry.tags)
             ? entry.tags
             : db.getTagsForEntry(entry.id)
-        if (!options.tags.some((t: string) => entryTags.includes(t))) return false
+        const allowedTags = getExpandedTagSet(options.tags)
+        if (!entryTags.some((t: string) => allowedTags.has(t.toLowerCase()))) return false
     }
     if (options.excludeTags && options.excludeTags.length > 0) {
         const entryTags: string[] = Array.isArray(entry.tags)
             ? entry.tags
             : db.getTagsForEntry(entry.id)
-        if (options.excludeTags.some((t: string) => entryTags.includes(t))) return false
+        const excludedTags = getExpandedTagSet(options.excludeTags)
+        if (entryTags.some((t: string) => excludedTags.has(t.toLowerCase()))) return false
         // [INVARIANT] M1 read-side fallback for untagged legacy session-commits rows (vector/hybrid paths).
         if (
             excludesCommitNarrative(options.excludeTags) &&

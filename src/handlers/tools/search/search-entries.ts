@@ -92,6 +92,7 @@ function computeSearchEntriesFacets(
         startDate: input.start_date,
         endDate: input.end_date,
         includeArchived: input.include_archived,
+        exactMatch: input.exact_match,
         workspaceId: wsId,
     }
     const personalFacets = context.db.getSearchFacets(query, facetOptions)
@@ -180,6 +181,7 @@ function buildSearchEntriesContext(
         includeHighlights: input.include_highlights,
         fuzzy_match: effectiveFuzzyMatch,
         auto_correct: effectiveAutoCorrect,
+        exactMatch: input.exact_match,
         workspaceId: wsId,
         ...(context.config !== undefined ? { config: context.config } : {}),
     }

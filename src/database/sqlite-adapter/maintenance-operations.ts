@@ -206,6 +206,11 @@ function executeLiveOptimize(
     } catch (err: unknown) {
         if (!isMissingTableError(err)) throw err
     }
+    try {
+        db.exec("INSERT INTO fts_trigram(fts_trigram) VALUES ('optimize')")
+    } catch (err: unknown) {
+        if (!isMissingTableError(err)) throw err
+    }
 
     db.pragma('optimize')
 

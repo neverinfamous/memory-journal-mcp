@@ -2,15 +2,61 @@
 // FTS5 Helpers
 // ============================================================================
 
+const FTS_OPERATORS: ReadonlySet<string> = new Set(['AND', 'OR', 'NOT'])
+const FTS_LEADING_OPERATORS: ReadonlySet<string> = new Set(['AND', 'OR'])
+
+const RELAXED_STOPWORDS: ReadonlySet<string> = new Set([
+    'the', 'and', 'for', 'are', 'but', 'not', 'you', 'all', 'can', 'had', 'her', 'was', 'one',
+    'our', 'out', 'has', 'his', 'how', 'man', 'new', 'now', 'old', 'see', 'two', 'way', 'who',
+    'did', 'get', 'let', 'put', 'say', 'she', 'too', 'use', 'with', 'that', 'this', 'from',
+    'they', 'been', 'have', 'were', 'what', 'when', 'your', 'said', 'each', 'tell', 'does',
+    'will', 'more', 'very', 'into', 'than', 'them', 'then', 'only', 'come', 'over', 'also',
+    'back', 'after', 'work', 'first', 'well', 'even', 'want', 'because', 'these', 'give',
+    'most', 'where', 'why', 'which', 'would', 'could', 'should', 'about', 'there', 'their',
+    'being', 'some', 'such', 'just', 'here', 'both', 'between', 'through', 'during', 'before',
+    'under', 'above', 'explain', 'show', 'find', 'describe',
+])
+
+const NON_TOKEN_CHARS_RE = /[^a-zA-Z0-9_*-]/g
+const NON_PHRASE_CHARS_RE = /[^a-zA-Z0-9_-]/g
+const NON_ALNUM_UNDERSCORE_RE = /[^a-zA-Z0-9_]/g
+const ASTERISK_RE = /\*/g
+const ONLY_HYPHENS_RE = /^-+$/
+const EDGE_HYPHENS_RE = /^-+|-+$/g
+const NEAR_TOKEN_RE = /^NEAR\d*\*?$/i
+const NEAR_WORD_RE = /\bNEAR(?:\/\d+)?\b/gi
+const COMPOUND_DELIM_RE = /[./:@]/
+const COMPOUND_DELIM_GLOBAL_RE = /[./:@]+/g
+const COMPOUND_SPLIT_RE = /[./:@-]+/
+const QUOTED_PHRASE_GLOBAL_RE = /"([^"]+)"/g
+const WHITESPACE_RE = /\s+/
+const HYPHEN_GLOBAL_RE = /-/g
+const QUOTE_GLOBAL_RE = /"/g
+const TRIGRAM_STRIP_RE = /[\p{Cc}\u2028\u2029"]/gu
+const PLAIN_PROSE_WORD_RE = /^[a-z0-9]+$/i
+const CAMEL_CASE_RE = /[a-z][A-Z]/
+const SAFE_RELAXED_TERM_RE = /^[a-zA-Z0-9_]{3,64}$/
+
+const MAX_TRIGRAM_TOKENS = 8
+const MAX_TRIGRAM_TOKEN_CODEPOINTS = 64
+const MAX_SHORT_TOKENS = 4
+const MAX_RELAXED_TERMS = 8
+
+export interface TrigramQueryPlan {
+    matchExpr: string
+    shortTokens: string[]
+    tokenCount: number
+}
+
 /** True when a non-operator token exists at or after `startIndex` (FTS5 operators need an operand). */
 function hasValidNextToken(tokens: string[], startIndex: number): boolean {
     for (let j = startIndex; j < tokens.length; j++) {
         const rawNext = tokens[j]
         if (!rawNext) continue
 
-        let nextToken = rawNext.replace(/[^a-zA-Z0-9_*-]/g, '')
-        nextToken = nextToken.replace(/\*/g, '').replace(/^-+$/, '')
-        if (nextToken && !/^(?:AND|OR|NOT|NEAR(?:\d+)?)$/i.test(nextToken)) {
+        let nextToken = rawNext.replace(NON_TOKEN_CHARS_RE, '')
+        nextToken = nextToken.replace(ASTERISK_RE, '').replace(ONLY_HYPHENS_RE, '')
+        if (nextToken && !FTS_OPERATORS.has(nextToken.toUpperCase()) && !NEAR_TOKEN_RE.test(nextToken)) {
             return true
         }
     }
@@ -24,17 +70,17 @@ function hasValidNextToken(tokens: string[], startIndex: number): boolean {
  */
 function extractQuotedPhrases(query: string): { phrases: string[]; remaining: string } {
     const phrases: string[] = []
-    const remaining = query.replace(/"([^"]+)"/g, (_match, inner: string) => {
+    const remaining = query.replace(QUOTED_PHRASE_GLOBAL_RE, (_match, inner: string) => {
         const safeInner = inner
-            .replace(/[./:@]+/g, ' ')
-            .split(/\s+/)
-            .map((t: string) => t.replace(/[^a-zA-Z0-9_-]/g, ''))
+            .replace(COMPOUND_DELIM_GLOBAL_RE, ' ')
+            .split(WHITESPACE_RE)
+            .map((t: string) => t.replace(NON_PHRASE_CHARS_RE, ''))
             .filter((t: string) => t.length > 0)
             .join(' ')
         if (safeInner) {
             phrases.push(`"${safeInner}"`)
         }
-        return ' ' // Replace the matched phrase with space in the remaining text
+        return ' '
     })
     return { phrases, remaining }
 }
@@ -42,15 +88,15 @@ function extractQuotedPhrases(query: string): { phrases: string[]; remaining: st
 /** Expand non-quoted text into tokens, preserving compound delimiter chunks as atomic phrase candidates. */
 function expandSearchTokens(rawText: string): string[] {
     const stripped = rawText
-        .replace(/\bNEAR(?:\/\d+)?\b/gi, ' ')
-        .replace(/"/g, ' ')
+        .replace(NEAR_WORD_RE, ' ')
+        .replace(QUOTE_GLOBAL_RE, ' ')
     const tokens: string[] = []
-    for (const chunk of stripped.split(/\s+/)) {
+    for (const chunk of stripped.split(WHITESPACE_RE)) {
         if (!chunk) continue
-        if (/[./:@]/.test(chunk) && !chunk.endsWith('*')) {
+        if (COMPOUND_DELIM_RE.test(chunk) && !chunk.endsWith('*')) {
             tokens.push(chunk)
         } else {
-            for (const part of chunk.replace(/-/g, ' ').split(/\s+/)) {
+            for (const part of chunk.replace(HYPHEN_GLOBAL_RE, ' ').split(WHITESPACE_RE)) {
                 if (part) tokens.push(part)
             }
         }
@@ -61,9 +107,9 @@ function expandSearchTokens(rawText: string): string[] {
 /** Convert compound tokens (`AGENTS.md`, `@scope/pkg`, `memory://agent-id`) into phrase or single segments. */
 function sanitizeCompoundSegments(token: string): string[] {
     return token
-        .split(/[./:@-]+/)
-        .map((seg: string) => seg.replace(/[^a-zA-Z0-9_]/g, ''))
-        .filter((seg: string) => seg.length > 0 && !/^NEAR\d*$/i.test(seg))
+        .split(COMPOUND_SPLIT_RE)
+        .map((seg: string) => seg.replace(NON_ALNUM_UNDERSCORE_RE, ''))
+        .filter((seg: string) => seg.length > 0 && !NEAR_TOKEN_RE.test(seg))
 }
 
 function normalizeSingleFtsToken(
@@ -72,30 +118,32 @@ function normalizeSingleFtsToken(
     index: number,
     safeTokens: string[]
 ): string | null {
-    if (/[./:@]/.test(token) && !token.endsWith('*')) {
+    if (COMPOUND_DELIM_RE.test(token) && !token.endsWith('*')) {
         const segments = sanitizeCompoundSegments(token)
         if (segments.length >= 2) return `"${segments.join(' ')}"`
         if (segments.length === 0) return null
         const single = segments[0]
-        if (single !== undefined && !/^(AND|OR|NOT)$/i.test(single)) return single
+        if (single !== undefined && !FTS_OPERATORS.has(single.toUpperCase())) return single
     }
 
     let sanitized = token
-        .replace(/[^a-zA-Z0-9_*-]/g, '')
-        .replace(/\*/g, '')
-        .replace(/^-+|-+$/g, '')
+        .replace(NON_TOKEN_CHARS_RE, '')
+        .replace(ASTERISK_RE, '')
+        .replace(EDGE_HYPHENS_RE, '')
     if (!sanitized) return null
     if (token.endsWith('*')) sanitized += '*'
-    if (/^NEAR\d*\*?$/i.test(sanitized)) return null
-    if (/^(?:AND|OR|NOT)\*$/i.test(sanitized)) return sanitized.toLowerCase()
+    if (NEAR_TOKEN_RE.test(sanitized)) return null
+    if (sanitized.endsWith('*') && FTS_OPERATORS.has(sanitized.slice(0, -1).toUpperCase())) {
+        return sanitized.toLowerCase()
+    }
 
-    if (!/^(AND|OR|NOT)$/i.test(sanitized)) return sanitized
+    const upper = sanitized.toUpperCase()
+    if (!FTS_OPERATORS.has(upper)) return sanitized
 
-    sanitized = sanitized.toUpperCase()
     if (safeTokens.length === 0) return null
     const prevToken = safeTokens[safeTokens.length - 1]
-    if (prevToken !== undefined && /^(AND|OR|NOT)$/.test(prevToken)) return null
-    return hasValidNextToken(tokens, index + 1) ? sanitized : null
+    if (prevToken !== undefined && FTS_OPERATORS.has(prevToken)) return null
+    return hasValidNextToken(tokens, index + 1) ? upper : null
 }
 
 /**
@@ -115,14 +163,111 @@ export function sanitizeFtsQuery(query: string): string {
         if (normalized !== null) safeTokens.push(normalized)
     }
 
-    while (safeTokens.length > 0 && /^(?:AND|OR|NOT)$/.test(safeTokens[safeTokens.length - 1] ?? '')) {
+    while (safeTokens.length > 0 && FTS_OPERATORS.has(safeTokens[safeTokens.length - 1] ?? '')) {
         safeTokens.pop()
     }
-    while (safeTokens.length > 0 && /^(?:AND|OR)$/.test(safeTokens[0] ?? '')) {
+    while (safeTokens.length > 0 && FTS_LEADING_OPERATORS.has(safeTokens[0] ?? '')) {
         safeTokens.shift()
     }
 
     return [...phrases, ...safeTokens].join(' ')
+}
+
+/**
+ * Single-pass O(N) FTS5 trigram query builder.
+ * Unconditionally wraps `>= 3` code-point tokens in double quotes for `fts_trigram MATCH ?`
+ * (using SQLite `INDEX 32:M1` instead of unindexed `LIKE ... ESCAPE`) and returns `< 3`
+ * leftover tokens for post-filtering.
+ */
+export function buildTrigramQuery(raw: string): TrigramQueryPlan {
+    if (!raw) return { matchExpr: '', shortTokens: [], tokenCount: 0 }
+    const cleaned = raw.replace(TRIGRAM_STRIP_RE, ' ').trim()
+    if (cleaned === '') return { matchExpr: '', shortTokens: [], tokenCount: 0 }
+
+    const seen = new Set<string>()
+    const trigramTokens: string[] = []
+    const shortTokens: string[] = []
+
+    for (const tok of cleaned.split(WHITESPACE_RE)) {
+        if (tok === '' || seen.has(tok)) continue
+        seen.add(tok)
+        const cps = Array.from(tok)
+        if (cps.length >= 3) {
+            if (trigramTokens.length < MAX_TRIGRAM_TOKENS) {
+                const bounded =
+                    cps.length > MAX_TRIGRAM_TOKEN_CODEPOINTS
+                        ? cps.slice(0, MAX_TRIGRAM_TOKEN_CODEPOINTS).join('')
+                        : tok
+                trigramTokens.push(`"${bounded}"`)
+            }
+        } else if (shortTokens.length < MAX_SHORT_TOKENS) {
+            shortTokens.push(tok)
+        }
+    }
+
+    return {
+        matchExpr: trigramTokens.join(' '),
+        shortTokens,
+        tokenCount: trigramTokens.length,
+    }
+}
+
+/**
+ * True when a query is `>= 4` plain alphanumeric prose words without camelCase or code delimiters,
+ * where a trigram substring scan is unlikely to help and relaxed-OR FTS5 should run directly.
+ */
+export function isPlainProseMultiWord(raw: string): boolean {
+    const trimmed = raw.trim()
+    if (trimmed === '') return false
+    const words = trimmed.split(WHITESPACE_RE)
+    if (words.length < 4) return false
+    for (const word of words) {
+        if (!PLAIN_PROSE_WORD_RE.test(word) || CAMEL_CASE_RE.test(word)) {
+            return false
+        }
+    }
+    return true
+}
+
+/**
+ * Single-pass O(N) relaxed-OR FTS5 query builder for multi-term queries when strict AND misses.
+ * Opts out when `exactMatch === true`, when explicit quotes are present, or when explicit
+ * `OR`/`NOT` operators appear in the raw query.
+ */
+export function buildRelaxedFtsQuery(raw: string, exactMatch?: boolean): string {
+    if (exactMatch === true || !raw) return ''
+    if (raw.includes('"')) return ''
+
+    const rawParts = raw.trim().split(WHITESPACE_RE)
+    for (const part of rawParts) {
+        const upper = part.toUpperCase()
+        if (upper === 'OR' || upper === 'NOT') return ''
+    }
+
+    const seen = new Set<string>()
+    const terms: string[] = []
+    for (const chunk of rawParts) {
+        for (const seg of chunk.split(COMPOUND_SPLIT_RE)) {
+            const clean = seg.replace(NON_ALNUM_UNDERSCORE_RE, '')
+            if (clean.length < 3) continue
+            const lower = clean.toLowerCase()
+            if (
+                FTS_OPERATORS.has(clean.toUpperCase()) ||
+                NEAR_TOKEN_RE.test(clean) ||
+                RELAXED_STOPWORDS.has(lower) ||
+                seen.has(lower) ||
+                !SAFE_RELAXED_TERM_RE.test(clean)
+            ) {
+                continue
+            }
+            seen.add(lower)
+            terms.push(clean)
+            if (terms.length >= MAX_RELAXED_TERMS) break
+        }
+        if (terms.length >= MAX_RELAXED_TERMS) break
+    }
+
+    return terms.length >= 2 ? terms.join(' OR ') : ''
 }
 
 /**

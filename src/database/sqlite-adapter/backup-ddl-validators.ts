@@ -130,27 +130,108 @@ function extractTrailingParenBody(
 
 const FTS_CONTENT_PREFIX_RE =
     /^\s*CREATE\s+VIRTUAL\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:["`[]?main["`\]]?\.)?["`[]?fts_content["`\]]?\s+USING\s+fts5\s*\(/i
+const FTS_TRIGRAM_PREFIX_RE =
+    /^\s*CREATE\s+VIRTUAL\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:["`[]?main["`\]]?\.)?["`[]?fts_trigram["`\]]?\s+USING\s+fts5\s*\(/i
 const VEC_EMBEDDINGS_PREFIX_RE =
     /^\s*CREATE\s+VIRTUAL\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:["`[]?main["`\]]?\.)?["`[]?vec_embeddings["`\]]?\s+USING\s+vec0\s*\(/i
 const SAFE_FTS_TOKENIZER_RE =
     /^tokenize\s*=\s*'(?:porter|unicode61|ascii)(?:\s+(?:porter|unicode61|ascii)){0,2}'$/i
+const TRIGRAM_TOKENIZE_EXTRACT_RE = /^tokenize\s*=\s*'([^']*)'$/i
+const FTS_CONTENT_COL_RE = /^["`[]?content["`\]]?$/i
+const FTS_CONTENT_TABLE_RE =
+    /^content\s*=\s*(?:'memory_journal'|"memory_journal"|`memory_journal`|\[memory_journal\]|memory_journal)$/i
+const FTS_CONTENT_ROWID_RE = /^content_rowid\s*=\s*(?:'id'|"id"|`id`|\[id\]|id)$/i
+
+function isValidTrigramTokenizerOption(arg: string): boolean {
+    const match = TRIGRAM_TOKENIZE_EXTRACT_RE.exec(arg)
+    const rawValue = match?.[1]?.trim()
+    if (rawValue === undefined || rawValue === '') return false
+    const parts = rawValue.split(/\s+/)
+    if (parts[0]?.toLowerCase() !== 'trigram') return false
+
+    let seenCaseSensitive = false
+    let seenRemoveDiacritics = false
+    let i = 1
+    while (i < parts.length) {
+        const key = parts[i]?.toLowerCase()
+        const val = parts[i + 1]
+        if (key === 'case_sensitive' && !seenCaseSensitive && (val === '0' || val === '1')) {
+            seenCaseSensitive = true
+            i += 2
+            continue
+        }
+        if (
+            key === 'remove_diacritics' &&
+            !seenRemoveDiacritics &&
+            (val === '0' || val === '1' || val === '2')
+        ) {
+            seenRemoveDiacritics = true
+            i += 2
+            continue
+        }
+        return false
+    }
+    return true
+}
 
 function isValidFtsContentDdl(cleanSql: string): boolean {
     const extracted = extractTrailingParenBody(cleanSql, FTS_CONTENT_PREFIX_RE)
     if (extracted === null || (extracted.tail !== '' && extracted.tail !== ';')) return false
     const args = splitTopLevelSqlArgs(extracted.body)
-    if (args === null || args.length < 3) return false
+    if (args === null || args.length < 3 || args.length > 4) return false
 
     let hasContentCol = false
     let hasContentTable = false
     let hasContentRowid = false
+    let hasTokenizer = false
     for (const arg of args) {
-        if (/^["`[]?content["`\]]?$/i.test(arg)) hasContentCol = true
-        else if (/^content\s*=\s*(?:'memory_journal'|"memory_journal"|`memory_journal`|\[memory_journal\]|memory_journal)$/i.test(arg)) hasContentTable = true
-        else if (/^content_rowid\s*=\s*(?:'id'|"id"|`id`|\[id\]|id)$/i.test(arg)) hasContentRowid = true
-        else if (!SAFE_FTS_TOKENIZER_RE.test(arg)) return false
+        if (FTS_CONTENT_COL_RE.test(arg)) {
+            if (hasContentCol) return false
+            hasContentCol = true
+        } else if (FTS_CONTENT_TABLE_RE.test(arg)) {
+            if (hasContentTable) return false
+            hasContentTable = true
+        } else if (FTS_CONTENT_ROWID_RE.test(arg)) {
+            if (hasContentRowid) return false
+            hasContentRowid = true
+        } else if (SAFE_FTS_TOKENIZER_RE.test(arg)) {
+            if (hasTokenizer) return false
+            hasTokenizer = true
+        } else {
+            return false
+        }
     }
     return hasContentCol && hasContentTable && hasContentRowid
+}
+
+function isValidFtsTrigramDdl(cleanSql: string): boolean {
+    const extracted = extractTrailingParenBody(cleanSql, FTS_TRIGRAM_PREFIX_RE)
+    if (extracted === null || (extracted.tail !== '' && extracted.tail !== ';')) return false
+    const args = splitTopLevelSqlArgs(extracted.body)
+    if (args?.length !== 4) return false
+
+    let hasContentCol = false
+    let hasContentTable = false
+    let hasContentRowid = false
+    let hasTokenizer = false
+    for (const arg of args) {
+        if (FTS_CONTENT_COL_RE.test(arg)) {
+            if (hasContentCol) return false
+            hasContentCol = true
+        } else if (FTS_CONTENT_TABLE_RE.test(arg)) {
+            if (hasContentTable) return false
+            hasContentTable = true
+        } else if (FTS_CONTENT_ROWID_RE.test(arg)) {
+            if (hasContentRowid) return false
+            hasContentRowid = true
+        } else if (isValidTrigramTokenizerOption(arg)) {
+            if (hasTokenizer) return false
+            hasTokenizer = true
+        } else {
+            return false
+        }
+    }
+    return hasContentCol && hasContentTable && hasContentRowid && hasTokenizer
 }
 
 function isValidVecEmbeddingsDdl(cleanSql: string): boolean {
@@ -184,9 +265,10 @@ function isValidVecEmbeddingsDdl(cleanSql: string): boolean {
     return hasEntryId && hasEmbedding
 }
 
-/** Validate `fts_content` / `vec_embeddings` virtual-table DDLs against strict option allowlists. */
+/** Validate `fts_content` / `fts_trigram` / `vec_embeddings` virtual-table DDLs against strict option allowlists. */
 export function isAllowedBackupVirtualTable(name: string, cleanSql: string): boolean {
     if (name === 'fts_content') return isValidFtsContentDdl(cleanSql)
+    if (name === 'fts_trigram') return isValidFtsTrigramDdl(cleanSql)
     if (name === 'vec_embeddings') return isValidVecEmbeddingsDdl(cleanSql)
     return false
 }

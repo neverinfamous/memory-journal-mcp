@@ -3,8 +3,13 @@
  * and core query functions.
  */
 
-export { encodeCursor, decodeCursor, type SortBy } from './cursor.js'
-export { sanitizeFtsQuery } from './fts-sanitizer.js'
+export { encodeCursor, decodeCursor, isMatchStrategy, type SortBy, type MatchStrategy } from './cursor.js'
+export {
+    sanitizeFtsQuery,
+    buildTrigramQuery,
+    buildRelaxedFtsQuery,
+    isPlainProseMultiWord,
+} from './fts-sanitizer.js'
 export {
     extractSnippet,
     type SearchQueryRow,

@@ -6,7 +6,9 @@
  */
 
 import type { IDatabaseAdapter } from '../../../database/core/interfaces.js'
+import type { MatchStrategy } from '../../../database/sqlite-adapter/entries/search/cursor.js'
 import type { EntryType, ToolHandlerConfig } from '../../../types/index.js'
+import { logger } from '../../../utils/logger.js'
 import { sanitizeAuthor } from '../../../utils/security-utils.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import {
@@ -45,6 +47,7 @@ interface FtsSearchOptions {
     includeHighlights?: boolean | undefined
     fuzzy_match?: boolean | undefined
     auto_correct?: boolean | undefined
+    exactMatch?: boolean | undefined
     workspaceId?: string | undefined
     config?: ToolHandlerConfig | undefined
 }
@@ -53,6 +56,7 @@ export interface FtsSearchResponse {
     entries: EntryWithSource[]
     count: number
     degraded?: boolean | undefined
+    matchStrategy?: MatchStrategy | undefined
     nextCursor?: string | undefined
     highlights?: { id: number; snippet: string }[] | undefined
     suggestions?: string[] | undefined
@@ -85,7 +89,11 @@ export function decodeCompoundCursor(cursor: string): { p?: string; t?: string }
             ...(p !== undefined ? { p } : {}),
             ...(t !== undefined ? { t } : {}),
         }
-    } catch {
+    } catch (err: unknown) {
+        logger.debug('Compound cursor decode failed; treating as single-store cursor', {
+            module: 'FtsSearch',
+            error: err instanceof Error ? err.message : String(err),
+        })
         return null
     }
 }
@@ -179,6 +187,7 @@ function querySingleFtsStore(
         includeHighlights: options.includeHighlights,
         fuzzy_match: options.fuzzy_match,
         auto_correct: options.auto_correct,
+        exactMatch: options.exactMatch,
         includeArchived: options.includeArchived,
         workspaceId: options.workspaceId,
     })
@@ -247,6 +256,8 @@ function mergeFtsStoreResults(
     )
     const useKeyset =
         !hasTextQuery && options.sortBy !== 'importance' && options.sortBy !== 'blended'
+    const personalStrategy = 'matchStrategy' in personalResult ? personalResult.matchStrategy : undefined
+    const teamStrategy = 'matchStrategy' in teamResult ? teamResult.matchStrategy : undefined
     const compoundNextCursor = computeMergedCompoundCursor({
         merged,
         personalEntries: personalResult.entries,
@@ -258,6 +269,8 @@ function mergeFtsStoreResults(
         useKeyset,
         personalDegraded: isPersonalDegraded && hasTextQuery,
         teamDegraded: isTeamDegraded && hasTextQuery,
+        personalStrategy,
+        teamStrategy,
         encodeCompound: encodeCompoundCursor,
     })
 
@@ -266,10 +279,12 @@ function mergeFtsStoreResults(
             ? alignMergedHighlights(merged, personalResult.highlights, teamResult.highlights)
             : undefined
 
+    const resolvedMatchStrategy = personalStrategy ?? teamStrategy
     return {
         entries: merged,
         count: merged.length,
         degraded: isPersonalDegraded || isTeamDegraded,
+        ...(resolvedMatchStrategy !== undefined ? { matchStrategy: resolvedMatchStrategy } : {}),
         nextCursor: compoundNextCursor,
         highlights: mergedHighlights,
         suggestions: personalResult.suggestions ?? teamResult.suggestions,
@@ -322,10 +337,12 @@ export function ftsSearch(
     }
 
     const isPersonalDegraded = 'degraded' in personalResult && personalResult.degraded
+    const personalStrategy = 'matchStrategy' in personalResult ? personalResult.matchStrategy : undefined
     return {
         entries: personalResult.entries.map((e) => ({ ...e, source: 'personal' as const })),
         count: personalResult.entries.length,
         degraded: isPersonalDegraded,
+        ...(personalStrategy !== undefined ? { matchStrategy: personalStrategy } : {}),
         nextCursor: personalResult.nextCursor,
         highlights: personalResult.highlights,
         suggestions: personalResult.suggestions,

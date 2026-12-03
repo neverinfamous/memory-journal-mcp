@@ -125,11 +125,15 @@ export class VectorOperations {
                 `SELECT COUNT(*) as count FROM memory_journal WHERE ${countClauses.join(' AND ')}`
             )
             .get(...countParams)
-        const targetRows = Math.min(limit, countRow?.count ?? 0)
+        const scopedCount = countRow?.count ?? 0
+        const targetRows = Math.min(limit, scopedCount)
         if (targetRows === 0) return []
 
         while (rows.length < targetRows && k < effectiveMaxK) {
-            k = Math.min(k * 2, effectiveMaxK)
+            const proportionalK = Math.ceil(
+                targetRows * (totalVectors / Math.max(1, scopedCount)) * 1.5
+            )
+            k = Math.min(effectiveMaxK, Math.max(k * 4, proportionalK))
             rows = runKnn(k)
         }
         return rows

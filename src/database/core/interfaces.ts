@@ -274,10 +274,21 @@ export interface IDatabaseAdapter extends IDatabaseVectorAndAdminAdapter {
             includeHighlights?: boolean | undefined
             fuzzy_match?: boolean | undefined
             auto_correct?: boolean | undefined
+            exactMatch?: boolean | undefined
+            skipImportanceAttachment?: boolean | undefined
+            skipLikeFallback?: boolean | undefined
             workspaceId?: string | undefined
             offset?: number | undefined
         }
-    ): { entries: JournalEntry[]; nextCursor?: string | undefined; degraded?: boolean | undefined; highlights?: { id: number; snippet: string }[] | undefined; suggestions?: string[] | undefined; correctedQuery?: string | undefined }
+    ): {
+        entries: JournalEntry[]
+        nextCursor?: string | undefined
+        degraded?: boolean | undefined
+        matchStrategy?: 'fts' | 'trigram' | 'fts_relaxed' | 'like' | undefined
+        highlights?: { id: number; snippet: string }[] | undefined
+        suggestions?: string[] | undefined
+        correctedQuery?: string | undefined
+    }
     getSearchFacets(
         query: string,
         options?: {
@@ -293,6 +304,7 @@ export interface IDatabaseAdapter extends IDatabaseVectorAndAdminAdapter {
             startDate?: string | undefined
             endDate?: string | undefined
             includeArchived?: boolean | undefined
+            exactMatch?: boolean | undefined
             workspaceId?: string | undefined
         }
     ): { tags: { name: string; count: number }[]; entryTypes: { name: string; count: number }[]; degraded?: boolean }

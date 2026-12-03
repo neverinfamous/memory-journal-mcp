@@ -155,7 +155,7 @@ export function getRecentEntries(
     const { db, tagsMgr } = context
     const scopeId = effectiveWorkspace(workspaceId)
 
-    if (sortBy === 'importance') {
+    if (sortBy === 'importance' || sortBy === 'blended') {
         return getRecentEntriesByImportance(
             context,
             limit,

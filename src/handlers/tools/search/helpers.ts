@@ -224,12 +224,15 @@ export function mergeMultipleSources(
                           return simB - simA
                       }
                   }
-                  const tsCmp = (b.timestamp ?? '').localeCompare(a.timestamp ?? '')
-                  if (tsCmp !== 0) return tsCmp
+                  const tsA = a.timestamp ?? ''
+                  const tsB = b.timestamp ?? ''
+                  if (tsB !== tsA) return tsB > tsA ? 1 : -1
                   const aId = typeof a['id'] === 'number' ? a['id'] : -1
                   const bId = typeof b['id'] === 'number' ? b['id'] : -1
                   if (bId !== aId) return bId - aId
-                  return (a.source ?? 'personal').localeCompare(b.source ?? 'personal')
+                  const srcA = a.source ?? 'personal'
+                  const srcB = b.source ?? 'personal'
+                  return srcA === srcB ? 0 : srcA < srcB ? -1 : 1
               })
 
     for (const entry of all) {

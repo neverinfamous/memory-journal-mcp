@@ -289,6 +289,9 @@ export class DatabaseAdapter extends AdapterDelegates implements IDatabaseAdapte
             includeHighlights?: boolean
             fuzzy_match?: boolean
             auto_correct?: boolean
+            exactMatch?: boolean
+            skipImportanceAttachment?: boolean
+            skipLikeFallback?: boolean
             workspaceId?: string
             offset?: number
         }
@@ -296,6 +299,7 @@ export class DatabaseAdapter extends AdapterDelegates implements IDatabaseAdapte
         entries: JournalEntry[]
         nextCursor?: string | undefined
         degraded?: boolean | undefined
+        matchStrategy?: 'fts' | 'trigram' | 'fts_relaxed' | 'like' | undefined
         highlights?: { id: number; snippet: string }[] | undefined
         suggestions?: string[] | undefined
         correctedQuery?: string | undefined
@@ -318,6 +322,7 @@ export class DatabaseAdapter extends AdapterDelegates implements IDatabaseAdapte
             startDate?: string
             endDate?: string
             includeArchived?: boolean
+            exactMatch?: boolean
             workspaceId?: string
         }
     ): { tags: { name: string; count: number }[]; entryTypes: { name: string; count: number }[]; degraded?: boolean } {

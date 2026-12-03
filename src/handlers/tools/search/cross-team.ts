@@ -113,6 +113,8 @@ export const CrossTeamSearchOutputSchema = z
         count: z.number().optional(),
         searched_dbs: z.array(z.string()).optional(),
         degraded: z.boolean().optional(),
+        matchStrategy: z.enum(['fts', 'trigram', 'fts_relaxed', 'like']).optional(),
+        suggestions: z.array(z.string()).optional(),
         errors: z
             .array(
                 z.object({
@@ -141,8 +143,12 @@ async function getOrCreateAdapter(label: string, dbPath: string): Promise<IDatab
         }
         try {
             existing.adapter.close()
-        } catch {
-            // Best-effort close on path change
+        } catch (closeErr: unknown) {
+            logger.debug('Cross-team adapter close on path change failed', {
+                module: 'CrossTeamSearch',
+                label,
+                error: closeErr instanceof Error ? closeErr.message : String(closeErr),
+            })
         }
         adapterCache.delete(label)
     }
@@ -161,8 +167,12 @@ async function getOrCreateAdapter(label: string, dbPath: string): Promise<IDatab
         } catch (err) {
             try {
                 adapter.close()
-            } catch {
-                // Ignore cleanup errors on init failure
+            } catch (closeErr: unknown) {
+                logger.debug('Cross-team adapter close after init failure failed', {
+                    module: 'CrossTeamSearch',
+                    label,
+                    error: closeErr instanceof Error ? closeErr.message : String(closeErr),
+                })
             }
             throw err
         } finally {
@@ -174,11 +184,15 @@ async function getOrCreateAdapter(label: string, dbPath: string): Promise<IDatab
 }
 
 export function closeCrossTeamAdapters(): void {
-    for (const entry of adapterCache.values()) {
+    for (const [label, entry] of adapterCache.entries()) {
         try {
             entry.adapter.close()
-        } catch {
-            // Ignore cleanup errors during shutdown
+        } catch (closeErr: unknown) {
+            logger.debug('Cross-team adapter close during shutdown failed', {
+                module: 'CrossTeamSearch',
+                label,
+                error: closeErr instanceof Error ? closeErr.message : String(closeErr),
+            })
         }
     }
     adapterCache.clear()
@@ -220,6 +234,13 @@ function resolveCrossTeamTargetLabels(
     return targetLabels
 }
 
+interface SingleTeamDbResult {
+    entries: EntryWithSource[]
+    degraded?: boolean | undefined
+    suggestions?: string[] | undefined
+    matchStrategy?: 'fts' | 'trigram' | 'fts_relaxed' | 'like' | undefined
+}
+
 async function querySingleTeamDb(
     label: string,
     args: CrossTeamSearchArgs,
@@ -229,7 +250,7 @@ async function querySingleTeamDb(
     wsId: string,
     alignedProject: number | undefined,
     perDbLimit: number
-): Promise<EntryWithSource[]> {
+): Promise<SingleTeamDbResult> {
     let adapter: IDatabaseAdapter
     if (label === 'primary') {
         if (!context.teamDb) throw new Error('Primary team database not configured')
@@ -259,22 +280,33 @@ async function querySingleTeamDb(
         workspaceId: wsId,
         ...(alignedProject !== undefined ? { projectNumber: alignedProject } : {}),
     })
-    return results.entries.map((entry) => ({ ...entry, source: 'team' as const, team_db: label }))
+    return {
+        entries: results.entries.map((entry) => ({ ...entry, source: 'team' as const, team_db: label })),
+        ...(results.degraded === true ? { degraded: true } : {}),
+        ...(results.suggestions !== undefined && results.suggestions.length > 0
+            ? { suggestions: results.suggestions }
+            : {}),
+        ...(results.matchStrategy !== undefined ? { matchStrategy: results.matchStrategy } : {}),
+    }
 }
 
 function collectSettledTeamResults(
-    settled: PromiseSettledResult<EntryWithSource[]>[],
+    settled: PromiseSettledResult<SingleTeamDbResult>[],
     targetLabels: string[]
 ): {
     sources: EntryWithSource[][]
     errors: { team_db: string; error: string }[]
     searched_dbs: string[]
     degraded: boolean
+    suggestions: string[]
+    matchStrategy?: 'fts' | 'trigram' | 'fts_relaxed' | 'like' | undefined
 } {
     const sources: EntryWithSource[][] = []
     const errors: { team_db: string; error: string }[] = []
     const searched_dbs: string[] = []
+    const suggestionSet = new Set<string>()
     let degraded = false
+    let matchStrategy: 'fts' | 'trigram' | 'fts_relaxed' | 'like' | undefined
     let authFailure: Error | undefined
 
     for (let i = 0; i < settled.length; i++) {
@@ -282,8 +314,15 @@ function collectSettledTeamResults(
         const result = settled[i]
         if (!label || !result) continue
         if (result.status === 'fulfilled') {
-            sources.push(result.value)
+            sources.push(result.value.entries)
             searched_dbs.push(label)
+            if (result.value.degraded === true) degraded = true
+            if (matchStrategy === undefined && result.value.matchStrategy !== undefined) {
+                matchStrategy = result.value.matchStrategy
+            }
+            for (const s of result.value.suggestions ?? []) {
+                suggestionSet.add(s)
+            }
         } else {
             degraded = true
             if (authFailure === undefined && result.reason instanceof Error && result.reason.name === 'AuthorizationError') {
@@ -303,7 +342,14 @@ function collectSettledTeamResults(
     if (searched_dbs.length === 0 && errors.length > 0 && authFailure !== undefined) {
         throw authFailure
     }
-    return { sources, errors, searched_dbs, degraded }
+    return {
+        sources,
+        errors,
+        searched_dbs,
+        degraded,
+        suggestions: Array.from(suggestionSet),
+        ...(matchStrategy !== undefined ? { matchStrategy } : {}),
+    }
 }
 
 function formatCrossTeamEntries(
@@ -380,10 +426,8 @@ export async function handleCrossTeamSearch(
         )
     )
 
-    const { sources, errors, searched_dbs, degraded } = collectSettledTeamResults(
-        settled,
-        targetLabels
-    )
+    const { sources, errors, searched_dbs, degraded, suggestions, matchStrategy } =
+        collectSettledTeamResults(settled, targetLabels)
     const finalEntries = formatCrossTeamEntries(mergeMultipleSources(sources, args.limit, args.sort_by))
 
     const everySearchFailed = searched_dbs.length === 0 && errors.length > 0
@@ -392,7 +436,10 @@ export async function handleCrossTeamSearch(
         entries: finalEntries,
         count: finalEntries.length,
         searched_dbs,
-        ...(degraded ? { degraded: true, errors } : { degraded: false }),
+        degraded,
+        ...(errors.length > 0 ? { errors } : {}),
+        ...(matchStrategy !== undefined ? { matchStrategy } : {}),
+        ...(suggestions.length > 0 ? { suggestions } : {}),
         ...(everySearchFailed ? { error: 'Every team database query failed', code: 'DATABASE_ERROR' } : {}),
     }
 }
