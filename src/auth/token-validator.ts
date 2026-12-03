@@ -5,7 +5,7 @@
  * Supports RSA and EC algorithms commonly used with OAuth 2.0.
  */
 
-import * as jose from 'jose'
+import type * as JoseModule from 'jose'
 import type { TokenValidationResult, TokenClaims, TokenValidatorConfig } from './types.js'
 import {
     InvalidTokenError,
@@ -18,6 +18,14 @@ import { parseScopes } from './scopes.js'
 import { logger } from '../utils/logger.js'
 import { isPrivateOrLoopbackAddress } from '../utils/network-safety.js'
 import { createPinnedJwksFetch } from './jwks-custom-fetch.js'
+
+type JoseNamespace = typeof JoseModule
+let joseModulePromise: Promise<JoseNamespace> | null = null
+
+async function loadJose(): Promise<JoseNamespace> {
+    joseModulePromise ??= import('jose')
+    return joseModulePromise
+}
 
 // =============================================================================
 // Token Validator
@@ -39,7 +47,8 @@ export class TokenValidator {
     private readonly jwksCacheTtl: number
     private readonly algorithms: string[]
 
-    private jwks: jose.JWTVerifyGetKey | null = null
+    private jwks: JoseModule.JWTVerifyGetKey | null = null
+    private joseModule: JoseNamespace | null = null
     private jwksExpiry = 0
     private preloadedJwksResponse: Response | null = null
     private preloadedJwksExpiry = 0
@@ -111,9 +120,13 @@ export class TokenValidator {
      * @returns Validation result with claims or error
      */
     async validate(token: string): Promise<TokenValidationResult> {
+        let jose: JoseNamespace | undefined
         try {
+            jose = await loadJose()
+            this.joseModule = jose
+
             // Get or refresh JWKS
-            const jwks = this.getJwks()
+            const jwks = this.getJwks(jose)
 
             // Verify the token
             const { payload, protectedHeader } = await jose.jwtVerify(token, jwks, {
@@ -142,7 +155,7 @@ export class TokenValidator {
             }
 
             // Extract and normalize claims
-            const claims = this.extractClaims(payload)
+            const claims = this.extractClaims(payload, jose)
 
             logger.debug(`Token validated for subject: ${claims.sub}`, {
                 module: 'AUTH',
@@ -155,14 +168,14 @@ export class TokenValidator {
                 claims,
             }
         } catch (error) {
-            return this.handleValidationError(error)
+            return this.handleValidationError(error, jose)
         }
     }
 
     /**
      * Get or refresh the JWKS
      */
-    private getJwks(): jose.JWTVerifyGetKey {
+    private getJwks(jose: JoseNamespace): JoseModule.JWTVerifyGetKey {
         // Check if JWKS is cached and valid
         if (this.jwks && Date.now() < this.jwksExpiry) {
             return this.jwks
@@ -233,7 +246,7 @@ export class TokenValidator {
     /**
      * Extract and normalize token claims
      */
-    private extractClaims(payload: jose.JWTPayload): TokenClaims {
+    private extractClaims(payload: JoseModule.JWTPayload, jose: JoseNamespace): TokenClaims {
         // Get scopes from 'scope' claim (space-delimited) or 'scopes' claim (array)
         let scopes: string[] = []
 
@@ -286,9 +299,12 @@ export class TokenValidator {
     /**
      * Handle validation errors and convert to TokenValidationResult
      */
-    private handleValidationError(error: unknown): TokenValidationResult {
+    private handleValidationError(
+        error: unknown,
+        jose: JoseNamespace | undefined
+    ): TokenValidationResult {
         // Handle jose-specific errors
-        if (error instanceof jose.errors.JWTExpired) {
+        if (jose !== undefined && error instanceof jose.errors.JWTExpired) {
             logger.warning('Token has expired', {
                 module: 'AUTH',
                 operation: 'validate',
@@ -301,7 +317,7 @@ export class TokenValidator {
             }
         }
 
-        if (error instanceof jose.errors.JWTClaimValidationFailed) {
+        if (jose !== undefined && error instanceof jose.errors.JWTClaimValidationFailed) {
             logger.warning(`Token claim validation failed: ${error.message}`, {
                 module: 'AUTH',
                 operation: 'validate',
@@ -314,7 +330,7 @@ export class TokenValidator {
             }
         }
 
-        if (error instanceof jose.errors.JWSSignatureVerificationFailed) {
+        if (jose !== undefined && error instanceof jose.errors.JWSSignatureVerificationFailed) {
             logger.warning('Token signature verification failed', {
                 module: 'AUTH',
                 operation: 'validate',
@@ -327,7 +343,7 @@ export class TokenValidator {
             }
         }
 
-        if (error instanceof jose.errors.JWKSNoMatchingKey) {
+        if (jose !== undefined && error instanceof jose.errors.JWKSNoMatchingKey) {
             logger.warning('No matching key found in JWKS', {
                 module: 'AUTH',
                 operation: 'validate',
@@ -362,7 +378,9 @@ export class TokenValidator {
         this.jwks = null
         this.jwksExpiry = 0
         this.preloadedJwksResponse = null
-        this.getJwks()
+        if (this.joseModule !== null) {
+            this.getJwks(this.joseModule)
+        }
         logger.info('JWKS cache refreshed', { module: 'AUTH', operation: 'jwks-refresh' })
     }
 
@@ -418,7 +436,9 @@ export class TokenValidator {
                 redirect: 'error',
             })
             this.preloadedJwksExpiry = Date.now() + this.jwksCacheTtl * 1000
-            this.getJwks()
+            const jose = await loadJose()
+            this.joseModule = jose
+            this.getJwks(jose)
         } catch (error) {
             const cause = error instanceof Error ? error : new Error(String(error))
             logger.error('Failed to pre-fetch JWKS at startup', {

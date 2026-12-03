@@ -326,6 +326,8 @@ export function createVectorManagers(inputs: VectorManagerInputs): VectorManager
 
     let cancelled = false
     const isCancelled = (): boolean => cancelled
+    const eagerVectorInitDisabled =
+        process.env['VECTOR_EAGER_INIT']?.trim().toLowerCase() === 'false'
     const pendingInits = options.autoRebuildIndex
         ? scheduleAutoRebuildVectorInits(
               primaryVectorManager,
@@ -335,14 +337,16 @@ export function createVectorManagers(inputs: VectorManagerInputs): VectorManager
               maintenanceManager,
               isCancelled
           )
-        : scheduleEagerVectorInits(
-              primaryVectorManager,
-              testVectorManager,
-              primaryTeamVectorManager,
-              testTeamVectorManager,
-              maintenanceManager,
-              isCancelled
-          )
+        : eagerVectorInitDisabled
+          ? []
+          : scheduleEagerVectorInits(
+                primaryVectorManager,
+                testVectorManager,
+                primaryTeamVectorManager,
+                testTeamVectorManager,
+                maintenanceManager,
+                isCancelled
+            )
 
     const allManagers = [
         primaryVectorManager,

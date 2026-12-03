@@ -358,6 +358,8 @@ export async function startServer(
                 Object.entries({
                     ...process.env,
                     DISABLE_ISSUE_LOGGING: 'true',
+                    VECTOR_EAGER_INIT: 'false',
+                    DISABLE_BUNDLED_SKILLS: 'true',
                     GITHUB_TOKEN: '',
                     GITHUB_PERSONAL_ACCESS_TOKEN: '',
                     ALLOWED_IO_ROOTS: process.cwd(),

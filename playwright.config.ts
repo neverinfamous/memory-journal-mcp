@@ -4,9 +4,10 @@ import path from 'node:path'
 process.env['DISABLE_ISSUE_LOGGING'] ??= 'true'
 
 const rawPlaywrightWorkers = process.env.PLAYWRIGHT_WORKERS
-// [INTENT] Default to 1 worker on Windows to avoid CPU/disk contention across concurrent
-// webServer + startServer spawns loading ONNX Xenova/all-MiniLM-L6-v2 (~29s cold start).
-let WORKERS = process.platform === 'win32' ? 1 : 4
+// [INTENT] Default to 3 workers on Windows (4 on Linux/macOS). Eager ONNX model loading and
+// bundled skill catalog scans are opted out for E2E servers (lazy-on-first-use preserved),
+// keeping concurrent worker startup contention-free while PLAYWRIGHT_WORKERS=1 still overrides.
+let WORKERS = process.platform === 'win32' ? 3 : 4
 if (rawPlaywrightWorkers !== undefined && rawPlaywrightWorkers.trim() !== '') {
     const trimmedWorkers = rawPlaywrightWorkers.trim()
     const parsedWorkers = Number(trimmedWorkers)
@@ -25,6 +26,8 @@ const createWebServerConfig = (workerIndex: number) => {
         env: {
             ...process.env,
             DISABLE_ISSUE_LOGGING: 'true',
+            VECTOR_EAGER_INIT: 'false',
+            DISABLE_BUNDLED_SKILLS: 'true',
             MCP_RATE_LIMIT_MAX: '1000',
             TEAM_DB_PATH: `./.test-output/e2e/test-e2e-team-worker-${workerIndex}.db`,
             TEAM_AUTHOR: 'Alice',

@@ -1,6 +1,5 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { loadSkills } from '@modelcontextprotocol/server/ext/skills/node'
 import type { SkillCatalog } from '@modelcontextprotocol/server/ext/skills'
 import { DatabaseAdapterFactory } from '../../database/adapter-factory.js'
 import { DatabaseAdapterProxy } from '../../database/core/DatabaseAdapterProxy.js'
@@ -40,11 +39,18 @@ export function resolveBundledSkillsDir(): string | undefined {
 export async function loadBundledSkillCatalog(
     skillsDirOverride?: string
 ): Promise<SkillCatalog | undefined> {
+    if (
+        skillsDirOverride === undefined &&
+        process.env['DISABLE_BUNDLED_SKILLS']?.trim().toLowerCase() === 'true'
+    ) {
+        return undefined
+    }
     const skillsDir = skillsDirOverride ?? resolveBundledSkillsDir()
     if (!skillsDir) {
         return undefined
     }
     try {
+        const { loadSkills } = await import('@modelcontextprotocol/server/ext/skills/node')
         return await loadSkills(skillsDir, {
             onWarning: (warning) => {
                 logger.warning(`Bundled skill catalog warning (${warning.path}): ${warning.message}`, {

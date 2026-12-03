@@ -54,6 +54,9 @@ test.describe('Payload Contracts: Team Tools (Happy Path)', () => {
                 env: {
                     ...process.env,
                     PORT: String(TEAM_PORT),
+                    DISABLE_ISSUE_LOGGING: 'true',
+                    VECTOR_EAGER_INIT: 'false',
+                    DISABLE_BUNDLED_SKILLS: 'true',
                     ALLOWED_IO_ROOTS: process.cwd(),
                     MCP_RATE_LIMIT_MAX: '10000',
                     TEAM_DB_PATH: './.test-output/e2e/test-e2e-team-happy-team.db',

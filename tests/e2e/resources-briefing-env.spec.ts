@@ -82,6 +82,8 @@ test.describe('Resources: Briefing Environment Configurations', () => {
                     ...process.env,
                     PORT: String(BRIEFING_PORT),
                     DISABLE_ISSUE_LOGGING: 'true',
+                    VECTOR_EAGER_INIT: 'false',
+                    DISABLE_BUNDLED_SKILLS: 'true',
                     ALLOWED_IO_ROOTS: process.cwd(),
                     GITHUB_TOKEN: '',
                     GITHUB_PERSONAL_ACCESS_TOKEN: '',

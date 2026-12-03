@@ -95,6 +95,8 @@ test.describe('Stdio Transport & SDK Boundary Parity', () => {
             if (typeof v === 'string') env[k] = v
         }
         env['AUTO_REBUILD_INDEX'] = 'false'
+        env['VECTOR_EAGER_INIT'] = 'false'
+        env['DISABLE_BUNDLED_SKILLS'] = 'true'
         env['LOG_LEVEL'] = 'error'
         env['DB_ENCRYPTION_KEY'] = ''
         env['MJ_DB_ENCRYPTION_KEY'] = ''
