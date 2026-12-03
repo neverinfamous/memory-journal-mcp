@@ -298,7 +298,7 @@ function resolveProjectMatch(
         }
     }
     if (!projectInfo && nameProjNum !== undefined) {
-        if (nameProjNum !== undefined && parsedProjNum !== undefined && nameProjNum !== parsedProjNum) {
+        if (parsedProjNum !== undefined && nameProjNum !== parsedProjNum) {
             return {
                 error: projectValidationError(
                     `🛠️ AUTONOMOUS HEALING: Conflicting project_number values '${parsed.name}' and ${String(parsedProjNum)}.`,

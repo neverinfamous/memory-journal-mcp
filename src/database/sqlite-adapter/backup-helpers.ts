@@ -454,7 +454,14 @@ export async function rollbackFailedRestore(
         )
     }
 
-    await ctx.initialize()
+    try {
+        await ctx.initialize()
+    } catch (reinitErr) {
+        throw new Error(
+            `CRITICAL: Database restore failed and rollback re-initialization failed. Your previous database is preserved at: ${oldDbBackupPath}. Re-init error: ${reinitErr instanceof Error ? reinitErr.message : String(reinitErr)}. Original error: ${error instanceof Error ? error.message : String(error)}`,
+            { cause: reinitErr }
+        )
+    }
     await unlinkWithSidecars(oldDbBackupPath)
     throw error
 }

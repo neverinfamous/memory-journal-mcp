@@ -27,7 +27,7 @@ describe('Pass 20 prompt isolation fixes', () => {
         expect(resolvePromptPriorWorkspace({ projectRegistry: registry }, undefined, 'src/cli')).toBe('default')
         expect(
             resolvePromptPriorWorkspace({ projectRegistry: registry }, undefined, 'C:\\repos\\memory-journal-mcp\\src')
-        ).toBe(process.platform === 'win32' ? 'memory-journal-mcp' : 'default')
+        ).toBe('memory-journal-mcp')
     })
 
     it('keeps all adversarial prompt definitions after the factory extraction (L1)', () => {
