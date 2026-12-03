@@ -246,7 +246,7 @@ let cursor = undefined;
 let processed = 0;
 
 ${scanLoopCondition} {
-  const res = await mj.core.getRecentEntries({ limit: 100, cursor, workspace_id: '*', include_archived: true });
+  const res = await mj.core.getRecentEntries({ limit: 500, cursor, workspace_id: '*', include_archived: true });
   if (!res.entries || res.entries.length === 0) break;
   
   for (const entry of res.entries) {
