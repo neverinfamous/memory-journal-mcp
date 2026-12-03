@@ -124,6 +124,16 @@ describe('Phase 3: Anchor-enriched chunk-pooled embeddings & non-destructive for
             })
             vi.spyOn(mgr, 'hasCustomEmbeddingGenerator').mockReturnValue(true)
 
+            // Startup-style incremental rebuild (allowFormatUpgrade: false) only backfills missing vectors
+            // and leaves formatVersionStale true so server startup never forces a full-corpus re-embed.
+            const startupRes = await rebuildIndex(mgr, db, undefined, { allowFormatUpgrade: false })
+            expect(startupRes.success).toBe(true)
+            expect(startupRes.indexed).toBe(1)
+            expect(isEmbeddingFormatVersionStale(db)).toBe(true)
+            expect(seenTexts.some((t) => t.includes('[Anchors: src/vector/chunk-pooling.ts]'))).toBe(true)
+            seenTexts.length = 0
+            batchAnchorSpy.mockClear()
+
             const rebuildRes = await rebuildIndex(mgr, db)
             expect(rebuildRes.success).toBe(true)
             expect(rebuildRes.indexed).toBe(2)

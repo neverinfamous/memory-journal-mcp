@@ -460,7 +460,7 @@ export class VectorSearchManager {
 
     public async rebuildIndex(
         progress?: ProgressContext,
-        options?: { force?: boolean; batchSize?: number; pageSize?: number; projectNumber?: number; workspaceId?: string }
+        options?: { force?: boolean; allowFormatUpgrade?: boolean; batchSize?: number; pageSize?: number; projectNumber?: number; workspaceId?: string }
     ): Promise<{ success: boolean; indexed: number; failed: number; firstError: string | null; warning?: string }> {
         return this.enqueueMutation(async () => {
             this.rebuildActiveCount++

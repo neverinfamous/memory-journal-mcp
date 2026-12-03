@@ -376,6 +376,7 @@ async function runRebuildLoop(
 
 interface ParsedRebuildOptions {
     force: boolean
+    allowFormatUpgrade: boolean
     batchSize: number
     pageSize: number
     wsScope: string
@@ -384,6 +385,7 @@ interface ParsedRebuildOptions {
 
 function parseRebuildOptions(options?: {
     force?: boolean
+    allowFormatUpgrade?: boolean
     batchSize?: number
     pageSize?: number
     projectNumber?: number
@@ -400,7 +402,14 @@ function parseRebuildOptions(options?: {
             ? Math.floor(rawPage)
             : REBUILD_PAGE_SIZE
     const wsScope = options?.workspaceId !== undefined ? effectiveWorkspace(options.workspaceId) : '*'
-    return { force: options?.force ?? false, batchSize, pageSize, wsScope, projectNumber: options?.projectNumber }
+    return {
+        force: options?.force ?? false,
+        allowFormatUpgrade: options?.allowFormatUpgrade ?? true,
+        batchSize,
+        pageSize,
+        wsScope,
+        projectNumber: options?.projectNumber,
+    }
 }
 
 /**
@@ -414,6 +423,7 @@ export async function rebuildIndex(
     progress?: ProgressContext,
     options?: {
         force?: boolean
+        allowFormatUpgrade?: boolean
         batchSize?: number
         pageSize?: number
         projectNumber?: number
@@ -423,7 +433,7 @@ export async function rebuildIndex(
     if (isManagerDisposed(manager)) {
         return { success: false, indexed: 0, failed: 0, firstError: DISPOSED_MANAGER_ERROR }
     }
-    const { force, batchSize, pageSize, wsScope, projectNumber } = parseRebuildOptions(options)
+    const { force, allowFormatUpgrade, batchSize, pageSize, wsScope, projectNumber } = parseRebuildOptions(options)
     const stats: RebuildStats = { indexed: 0, skipped: 0, errorsCount: 0, firstError: null }
 
     let totalEntries: number
@@ -447,7 +457,8 @@ export async function rebuildIndex(
     }
 
     const isUnscoped = wsScope === '*' && projectNumber === undefined
-    const effectiveForce = force || (isUnscoped && isEmbeddingFormatVersionStale(dbAdapter))
+    const formatStale = isEmbeddingFormatVersionStale(dbAdapter)
+    const effectiveForce = force || (allowFormatUpgrade && isUnscoped && formatStale)
     const skipExistenceCheck = !effectiveForce && typeof dbAdapter.hasVectors === 'function' && !dbAdapter.hasVectors()
 
     await sendProgress(progress, 0, totalEntries, 'Starting vector index rebuild')
@@ -467,7 +478,8 @@ export async function rebuildIndex(
 
     const cleanupError = cleanupStaleVectorsSafely(dbAdapter)
     const cleanSuccess = stats.errorsCount === 0 && cleanupError === undefined
-    if (isUnscoped && cleanSuccess && typeof dbAdapter.setVectorMetadata === 'function') {
+    const canStampFormatVersion = !formatStale || effectiveForce || skipExistenceCheck
+    if (isUnscoped && cleanSuccess && canStampFormatVersion && typeof dbAdapter.setVectorMetadata === 'function') {
         dbAdapter.setVectorMetadata('embedding_format_version', EMBEDDING_FORMAT_VERSION)
     }
 

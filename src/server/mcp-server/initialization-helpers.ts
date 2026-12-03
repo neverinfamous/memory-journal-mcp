@@ -198,7 +198,12 @@ function scheduleAutoRebuildVectorInits(
                 'primary-rebuild',
                 async () => {
                     if (isCancelled() || isManagerDisposed(primaryVectorManager)) return
-                    const rebuilt = await primaryVectorManager.rebuildIndex()
+                    // [INVARIANT] Startup auto-rebuild only backfills missing vectors; never
+                    // auto-force a full v1→v2 corpus re-embed during server startup (starves
+                    // stdio/HTTP readiness). Explicit `rebuild_vector_index` upgrades v1→v2.
+                    const rebuilt = await primaryVectorManager.rebuildIndex(undefined, {
+                        allowFormatUpgrade: false,
+                    })
                     const rebuildLog = {
                         module: 'McpServer',
                         entriesIndexed: rebuilt.indexed,
