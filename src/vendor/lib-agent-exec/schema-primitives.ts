@@ -77,26 +77,37 @@ export const targetNormalizeSchema = z.preprocess((val) => {
 
 export const FORBIDDEN_ENV_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
-const envKeySchema = safeString.min(1, 'env key must not be empty')
+const envKeySchema = safeString.min(1, 'env key must not be empty').max(256, 'env key must not exceed 256 characters')
   .refine(val => !/[=\r\n\0]/.test(val), 'env variable name must not contain = or control characters')
   .refine(val => !FORBIDDEN_ENV_KEYS.has(val), 'env variable name must not be a reserved prototype property');
-const envValueSchema = z.union([z.string(), z.number(), z.boolean()]).transform(String).pipe(safeString);
-const webhookHeaderKeySchema = safeString.min(1, 'webhook header name must not be empty')
+const envValueSchema = z.union([z.string(), z.number(), z.boolean()]).transform(String).pipe(safeString.max(32768, 'env value must not exceed 32768 characters'));
+const webhookHeaderKeySchema = safeString.min(1, 'webhook header name must not be empty').max(256, 'webhook header name must not exceed 256 characters')
   .refine(val => !/[\r\n\0]/.test(val), 'webhook header name must not contain CR, LF, or null bytes')
   .refine(val => !FORBIDDEN_ENV_KEYS.has(val), 'webhook header name must not be a reserved prototype property');
-const webhookHeaderValueSchema = envValueSchema.refine(val => !val.includes('\n'), 'webhook header value must not contain LF');
+const webhookHeaderValueSchema = envValueSchema
+  .refine(val => val.length <= 8192, 'webhook header value must not exceed 8192 characters')
+  .refine(val => !val.includes('\n'), 'webhook header value must not contain LF');
 
 function makeSafeRecordSchema(
   field: string,
   reservedMsg: string,
+  maxKeys: number,
   keySchema: z.ZodType<string>,
   valSchema: z.ZodType<string>,
 ): z.ZodType<Record<string, string>> {
   return z.unknown()
     .refine((raw): raw is Record<string, unknown> => typeof raw === 'object' && raw !== null && !Array.isArray(raw), `${field} must be an object`)
-    .refine((raw) => !Object.keys(raw).some(k => FORBIDDEN_ENV_KEYS.has(k)), reservedMsg)
+    .superRefine((raw, ctx) => {
+      const keys = Object.keys(raw);
+      if (keys.length > maxKeys) {
+        ctx.addIssue({ code: 'custom', message: `${field} exceeds maximum key limit of ${maxKeys}` });
+      }
+      if (keys.some(k => FORBIDDEN_ENV_KEYS.has(k))) {
+        ctx.addIssue({ code: 'custom', message: reservedMsg });
+      }
+    })
     .pipe(z.record(keySchema, valSchema));
 }
 
-export const envRecordSchema = makeSafeRecordSchema('env', 'env variable name must not be a reserved prototype property', envKeySchema, envValueSchema);
-export const webhookHeaderRecordSchema = makeSafeRecordSchema('webhookHeaders', 'webhook header name must not be a reserved prototype property', webhookHeaderKeySchema, webhookHeaderValueSchema);
+export const envRecordSchema = makeSafeRecordSchema('env', 'env variable name must not be a reserved prototype property', 256, envKeySchema, envValueSchema);
+export const webhookHeaderRecordSchema = makeSafeRecordSchema('webhookHeaders', 'webhook header name must not be a reserved prototype property', 64, webhookHeaderKeySchema, webhookHeaderValueSchema);

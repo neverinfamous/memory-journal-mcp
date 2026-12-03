@@ -348,27 +348,34 @@ export async function sendWebhookWithReporter(
   const headers: Record<string, string> = hasExplicitContentType
     ? { ...rawHeaders }
     : { 'Content-Type': 'application/json', ...rawHeaders };
-  const body = ('webhookPayloadTemplate' in payload && payload.webhookPayloadTemplate)
-    ? renderWebhookTemplate(
-        payload.webhookPayloadTemplate,
-        'integrationContext' in payload ? payload.integrationContext : null,
-        vars,
-      )
-    : JSON.stringify({
-        success: vars.success,
-        code: vars.code,
-        signal: vars.signal,
-        stdout: vars.stdout,
-        stderr: vars.stderr,
-      });
-
   const emitError = (msg: string): void => {
     if (isJson) reportIssue?.('WEBHOOK_DELIVERY_FAILED', msg, payload);
     else console.error(msg);
   };
 
+  let body: string;
+  try {
+    body = ('webhookPayloadTemplate' in payload && payload.webhookPayloadTemplate)
+      ? renderWebhookTemplate(
+          payload.webhookPayloadTemplate,
+          'integrationContext' in payload ? payload.integrationContext : null,
+          vars,
+        )
+      : JSON.stringify({
+          success: vars.success,
+          code: vars.code,
+          signal: vars.signal,
+          stdout: vars.stdout,
+          stderr: vars.stderr,
+        });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    emitError(`❌ Webhook Template Error: ${redactTelemetryText(msg)}`);
+    return;
+  }
+
   const urlArray = Array.isArray(urls) ? urls : [urls];
-  await Promise.allSettled(urlArray.map(async (u) => {
+  const deliverUrl = async (u: string): Promise<void> => {
     const targetUrl = replaceIntegrationContext(u, payload);
     const method = payload.webhookMethod || 'POST';
     const timeoutMs = payload.webhookTimeoutMs ?? 5000;
@@ -389,5 +396,20 @@ export async function sendWebhookWithReporter(
       const msg = err instanceof Error ? err.message : String(err);
       emitError(`❌ Webhook Error: ${redactTelemetryText(msg)}`);
     }
-  }));
+  };
+
+  let cursor = 0;
+  const workerCount = Math.min(8, urlArray.length);
+  await Promise.allSettled(
+    Array.from({ length: workerCount }, async () => {
+      const next = async (): Promise<void> => {
+        const idx = cursor++;
+        const u = urlArray[idx];
+        if (u === undefined) return;
+        await deliverUrl(u);
+        return next();
+      };
+      return next();
+    }),
+  );
 }

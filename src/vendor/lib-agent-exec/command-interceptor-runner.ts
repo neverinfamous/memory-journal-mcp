@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { WRAPPER_OR_PM_CHAIN_SET } from './argv/tool-specs.js';
 import { convertToWslPath } from './command-utils.js';
 import {
   type ExecutionContext,
@@ -16,13 +17,6 @@ import type { ExecPayload } from './schema.js';
 export const customInterceptors: Array<(ctx: ExecutionContext) => void> = [];
 
 const SHELL_RUNNER_SET = new Set(['pwsh', 'powershell', 'sh', 'bash', 'cmd', 'wsl']);
-const WRAPPER_OR_PM_CHAIN_SET: ReadonlySet<string> = new Set([
-  'sudo', 'sudo.exe', 'env', 'env.exe', 'timeout', 'timeout.exe', 'doas', 'nohup', 'stdbuf',
-  'time', 'exec', 'wsl', 'wsl.exe', 'nice', 'nice.exe', 'ionice', 'ionice.exe', 'setsid', 'chrt', 'taskset',
-  'npx', 'npx.exe', 'npx.cmd', 'pnpx', 'pnpx.exe', 'pnpx.cmd', 'bunx', 'bunx.exe', 'bunx.cmd',
-  'pnpm', 'pnpm.exe', 'pnpm.cmd', 'npm', 'npm.exe', 'npm.cmd', 'yarn', 'yarn.exe', 'yarn.cmd',
-  'bun', 'bun.exe', 'bun.cmd',
-]);
 export const CMD_EXT_STRIP_RE = /\.(exe|cmd|bat|com|ps1)$/i;
 const OUTER_DIR_FLAG_RE = /(?:^|[\s=])-(?:[a-zA-Z0-9]*[CDR]|-(?:dir|cwd|prefix|chdir|chroot|[cC][dD])(?:=|\s|$))/;
 const INLINE_ENV_S_FLAG_RE = /^-[i0v]*S$/;
@@ -44,6 +38,10 @@ function runWrappedInnerInterceptors(ctx: ExecutionContext): void {
     : ctx.cmdBasename).toLowerCase();
   if (!WRAPPER_OR_PM_CHAIN_SET.has(origBase)) return;
   const unwrapped = unwrapShellWrapperChain(origBase, ctx.args, pmExecRewrittenToBunPayloads.has(ctx.payload) ? true : 'exec-only');
+  if (unwrapped.truncated === true) {
+    console.error(`\n   🛠️ AUTONOMOUS HEALING: Blocked excessively nested command wrapper chain (>16 levels). Simplify the invocation.`);
+    process.exit(1);
+  }
   if (unwrapped.cmdBasename === origBase || unwrapped.cmdBasename.length === 0) return;
   const innerOffset = ctx.args.length - unwrapped.args.length;
   const origInnerLen = unwrapped.args.length;

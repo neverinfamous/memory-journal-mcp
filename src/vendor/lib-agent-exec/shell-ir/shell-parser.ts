@@ -17,9 +17,11 @@ import {
   findDoubleQuotedEndWithSubst,
   findDoubleQuotedParamSubstEnd,
   findDoubleQuotedParenSubstEnd,
-  stripShellCommentsAndContinuations,
+  findPwshBlockCommentEnd,
+  isPwshCommentBoundaryChar,
   stripPwshNonDelimBacktickEscapes,
 } from './shell-subst.js';
+import { scanPosixHeredocSpans, stripShellCommentsAndContinuations } from './shell-heredoc.js';
 
 export type { ShellDialect, ShellNestedSource, ShellRedirOp, ShellSpan, ShellToken, ShellWordToken };
 
@@ -177,6 +179,8 @@ function expandDollarAt(
 /** [INTENT]: Normalize unquoted POSIX ${VAR}, $IFS, glued param expansions, and empty backticks for body scanners. */
 export function normalizePosixParamExpansions(text: string, depth = 0, dropGluedPlus = false): string {
   if (depth >= 4 || (!text.includes('$') && !text.includes('`'))) return text;
+  const heredocs = depth === 0 ? scanPosixHeredocSpans(text) : [];
+  let hdIdx = 0;
   let out = '';
   let last = 0;
   let quote = '';
@@ -190,6 +194,10 @@ export function normalizePosixParamExpansions(text: string, depth = 0, dropGlued
       if ((quote === '"' || inAnsiC) && ch === '\\') { esc = true; continue; }
       if (ch === quote) { quote = ''; inAnsiC = false; }
       continue;
+    }
+    if (heredocs[hdIdx] !== undefined && i === heredocs[hdIdx]?.start) {
+      const hd = heredocs[hdIdx++];
+      if (hd !== undefined) { i = hd.end - 1; continue; }
     }
     if (esc) { esc = false; continue; }
     if (ch === '\\') { esc = true; continue; }
@@ -355,8 +363,14 @@ export function splitFirstShellSegmentIR(
   dialect: ShellDialect = 'posix',
 ): { firstSegment: string; remainder: string } {
   const isPwsh = dialect === 'pwsh';
+  const heredocs = dialect === 'posix' ? scanPosixHeredocSpans(code) : [];
+  let hdIdx = 0;
   let parenDepth = 0;
   for (let i = 0; i < code.length; i++) {
+    if (dialect === 'posix' && heredocs[hdIdx] !== undefined && i === heredocs[hdIdx]?.start) {
+      const hd = heredocs[hdIdx++];
+      if (hd !== undefined) { i = hd.end - 1; continue; }
+    }
     const ch = code.charAt(i);
     if (ch === (isPwsh ? '`' : '\\')) { i++; continue; }
     if (!isPwsh && ch === '$' && code[i + 1] === "'") {
@@ -391,6 +405,10 @@ export function splitFirstShellSegmentIR(
     if (ch === '(') { parenDepth++; continue; }
     if (ch === ')' && parenDepth > 0) { parenDepth--; continue; }
     if (parenDepth > 0) continue;
+    if (isPwsh && ch === '<' && code[i + 1] === '#' && isPwshCommentBoundaryChar(i === 0 ? undefined : code[i - 1])) {
+      i = findPwshBlockCommentEnd(code, i) - 1;
+      continue;
+    }
     if (ch === '#' && (i === 0 || /[\s;(|&\n]/.test(code[i - 1] ?? ''))) {
       const nl = code.indexOf('\n', i + 1);
       return nl === -1 ? { firstSegment: code, remainder: '' } : { firstSegment: code.slice(0, nl), remainder: code.slice(nl) };

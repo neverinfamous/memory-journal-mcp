@@ -6,7 +6,7 @@ import { classifyEvalCodeCached, getCachedEvalClassificationSpans, isJavaScriptO
 import { hasUnsafeWin32PathSyntax, readSmallNoFollowFile } from '../path-safety.js';
 import { buildNonCodeSpans, isIndexInSpans } from '../quote-spans.js';
 import { type ShellProgramIR, parseShellProgram } from '../shell-ir/shell-parser.js';
-import { stripPosixLineContinuations, stripPwshLineContinuations } from '../shell-ir/shell-subst.js';
+import { stripPosixLineContinuations, stripPwshLineContinuations } from '../shell-ir/shell-heredoc.js';
 
 const NETWORK_ALIAS_SET: ReadonlySet<string> = new Set(['curl', 'wget', 'invoke-webrequest', 'iwr']);
 const SHELL_INTERPRETER_SET: ReadonlySet<string> = new Set([

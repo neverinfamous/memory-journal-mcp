@@ -246,6 +246,20 @@ export function hasPreDoubleDashDockerFlag(args: readonly string[], flag: string
   return false;
 }
 
+const DOCKER_STATS_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '--format', ...DOCKER_GLOBAL_VALUE_FLAGS, ...COMPOSE_GLOBAL_VALUE_FLAGS,
+]);
+
+export function hasDockerStatsNoStreamFlag(args: readonly string[], startIdx = 0): boolean {
+  for (let i = startIdx; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined || a === '--') return false;
+    if (a === '--no-stream' || a.toLowerCase() === '--no-stream=true') return true;
+    if (DOCKER_STATS_VALUE_FLAGS.has(a)) i++;
+  }
+  return false;
+}
+
 function somePreRange(args: readonly string[], startIdx: number, endIdx: number, pred: (a: string) => boolean): boolean {
   for (let i = startIdx; i < endIdx; i++) {
     const a = args[i];

@@ -44,7 +44,7 @@ function resolveContextToken(match: string, pathStr: string | undefined, integra
   return typeof current === 'string' ? formatJsonStringFragment(current, escapeForRawJson) : scalarToString(current);
 }
 
-function resolveVarPlaceholder(key: string, vars: Record<string, unknown>, escapeForRawJson: boolean): string | null {
+function resolveVarPlaceholder(key: string, vars: Record<string, unknown>, escapeForRawJson: boolean, inQuotes: boolean): string | null {
   if (key === 'stdout') return formatJsonStringFragment(scalarToString(vars['stdout']), escapeForRawJson);
   if (key === 'stderr') return formatJsonStringFragment(scalarToString(vars['stderr']), escapeForRawJson);
   if (key === 'code') return scalarToString(vars['code'], 'null');
@@ -57,7 +57,8 @@ function resolveVarPlaceholder(key: string, vars: Record<string, unknown>, escap
     const data = safeGet(vars['envData'], 'data');
     if (data === undefined) return 'null';
     const serialized = JSON.stringify(data);
-    return escapeForRawJson && typeof data === 'string' ? serialized.slice(1, -1) : serialized;
+    if (!escapeForRawJson) return serialized;
+    return inQuotes ? formatJsonStringFragment(typeof data === 'string' ? data : serialized, true) : serialized;
   }
   if (key === 'envelope.status') {
     const status = safeGet(vars['envData'], 'status');
@@ -73,8 +74,20 @@ function replaceAllPlaceholdersSinglePass(
   vars: Record<string, unknown>,
   escapeForRawJson: boolean,
 ): string {
-  return input.replace(COMBINED_PLACEHOLDER_RE, (match, ctxPath?: string, varKey?: string) => {
-    if (varKey !== undefined) return resolveVarPlaceholder(varKey, vars, escapeForRawJson) ?? match;
+  let cursor = 0;
+  let inQuotes = false;
+  let escaped = false;
+  return input.replace(COMBINED_PLACEHOLDER_RE, (match: string, ctxPath: string | undefined, varKey: string | undefined, offset: number): string => {
+    if (escapeForRawJson) {
+      for (let i = cursor; i < offset; i++) {
+        const ch = input.charAt(i);
+        if (escaped) { escaped = false; continue; }
+        if (inQuotes && ch === '\\') { escaped = true; continue; }
+        if (ch === '"') inQuotes = !inQuotes;
+      }
+      cursor = offset + match.length;
+    }
+    if (varKey !== undefined) return resolveVarPlaceholder(varKey, vars, escapeForRawJson, inQuotes) ?? match;
     return resolveContextToken(match, ctxPath, integrationContext, escapeForRawJson);
   });
 }
@@ -99,15 +112,20 @@ function substituteTemplateString(node: string, integrationContext: unknown, var
   return replaceAllPlaceholdersSinglePass(node, integrationContext, vars, false);
 }
 
-function walkTemplateNode(node: unknown, integrationContext: unknown, vars: Record<string, unknown>): unknown {
+const MAX_WEBHOOK_TEMPLATE_DEPTH = 32;
+
+function walkTemplateNode(node: unknown, integrationContext: unknown, vars: Record<string, unknown>, depth = 0): unknown {
+  if (depth > MAX_WEBHOOK_TEMPLATE_DEPTH) {
+    throw new Error(`Webhook payload template exceeds maximum nesting depth (${MAX_WEBHOOK_TEMPLATE_DEPTH})`);
+  }
   if (typeof node === 'string') return substituteTemplateString(node, integrationContext, vars);
-  if (Array.isArray(node)) return node.map((item) => walkTemplateNode(item, integrationContext, vars));
+  if (Array.isArray(node)) return node.map((item) => walkTemplateNode(item, integrationContext, vars, depth + 1));
   if (node !== null && typeof node === 'object') {
     const out: Record<string, unknown> = {};
     Object.setPrototypeOf(out, null);
     for (const k of Object.keys(node)) {
       if (hasKey(node, k)) {
-        out[k] = walkTemplateNode(node[k], integrationContext, vars);
+        out[k] = walkTemplateNode(node[k], integrationContext, vars, depth + 1);
       }
     }
     return out;

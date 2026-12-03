@@ -266,7 +266,7 @@ function taskkillTree(pid: number): 'killed' | 'exited' | 'failed' {
   return 'failed';
 }
 
-function killWindowsTree(child: ChildProcess, pid: number, parentGone: boolean): void {
+function killWindowsTree(child: ChildProcess, pid: number, parentGone: boolean, hasExited: boolean): void {
   const spawnfile = child.spawnfile || '';
   const spawnargs: string[] = child.spawnargs;
   const baseSpawn = path.basename(spawnfile).toLowerCase().replace(/\.exe$/, '');
@@ -274,6 +274,13 @@ function killWindowsTree(child: ChildProcess, pid: number, parentGone: boolean):
   if (baseSpawn === 'wsl' && !alreadySwept) {
     sweptWinChildren.add(child);
     killWslProcessGroup(spawnargs);
+  }
+  if (hasExited) {
+    if (!sweptWinChildren.has(child)) {
+      sweptWinChildren.add(child);
+      killWindowsDescendantsFallback(pid);
+    }
+    return;
   }
   if (parentGone) {
     if (isPidStillRunning(pid)) {
@@ -339,7 +346,8 @@ function killUnixTree(child: ChildProcess, pid: number, force = true, parentGone
 export function killProcessTree(child: ChildProcess, force = true): void {
   if (child.pid === undefined || child.pid === 0) return;
   const pid = child.pid;
-  const parentGone = child.killed || child.exitCode !== null || child.signalCode !== null;
+  const hasExited = child.exitCode !== null || child.signalCode !== null;
+  const parentGone = child.killed || hasExited;
   for (const hook of processManagerHooks) {
     if (hook.onKill) {
       try { hook.onKill(pid); } catch (err: unknown) {
@@ -347,6 +355,6 @@ export function killProcessTree(child: ChildProcess, force = true): void {
       }
     }
   }
-  if (process.platform === 'win32') killWindowsTree(child, pid, parentGone);
+  if (process.platform === 'win32') killWindowsTree(child, pid, parentGone, hasExited);
   else killUnixTree(child, pid, force, parentGone);
 }

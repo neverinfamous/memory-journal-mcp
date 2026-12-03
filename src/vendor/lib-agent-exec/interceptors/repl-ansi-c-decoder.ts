@@ -1,10 +1,10 @@
 // @ts-nocheck
 import { buildNonCodeSpans } from '../quote-spans.js';
+import { stripPwshLineContinuations } from '../shell-ir/shell-heredoc.js';
 import {
   decodeAnsiCString,
   findDoubleQuotedBacktickEnd,
   findPwshDoubleQuotedParenSubstEnd,
-  stripPwshLineContinuations,
   unescapeDoubleQuotedInner,
 } from '../shell-ir/shell-subst.js';
 

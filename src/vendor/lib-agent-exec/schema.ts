@@ -23,6 +23,8 @@ import {
 
 export { TARGET_WSL2_ALIASES, TARGET_WINDOWS_ALIASES, normalizeTarget, targetNormalizeSchema };
 
+const webhookUrlArraySchema = safeStringArray.pipe(z.array(safeString.max(2048)).max(20));
+
 const basePayloadSchema = z.object({
   args: safeStringArray.optional(),
   cwd: safePathString.refine(val => val.trim().length > 0, "cwd must not be empty").optional(),
@@ -44,8 +46,8 @@ const basePayloadSchema = z.object({
   keepPayload: lenientBoolean.optional(),
   stallTimeoutMs: z.number().int().nonnegative().transform(val => Math.min(val, INT32_MAX)).optional(),
   bypassInterceptors: lenientBoolean.optional(),
-  onSuccess: z.union([safeString.max(2048), safeStringArray]).optional(),
-  onFailure: z.union([safeString.max(2048), safeStringArray]).optional(),
+  onSuccess: z.union([safeString.max(2048), webhookUrlArraySchema]).optional(),
+  onFailure: z.union([safeString.max(2048), webhookUrlArraySchema]).optional(),
   webhookHeaders: webhookHeaderRecordSchema.optional(),
   webhookPayloadTemplate: z.unknown().transform((val, ctx) => {
     if (typeof val === 'string') return val;

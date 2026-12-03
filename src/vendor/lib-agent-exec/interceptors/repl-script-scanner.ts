@@ -15,8 +15,8 @@ import {
   PM_WATCH_FAST_RE, findInteractiveDbOrSshInBody, findPmWrappedWatchInBody, findUnwrappedBodyCmdIndex, isAsciiWs,
   isEnvSplitCommandPrefix, stripLeadingParamFallback, wrapperBase,
 } from './repl-tui-constants.js';
-import { type PreHereCacheEntry, collectUnquotedHerestringBodies, extractGluedHerestringPrefix, extractPreCmdHerestringBody, normalizePosixParamExpansions, slicePreHereRawPrefix, stripPwshBacktickEscapes, stripPwshNonDelimBacktickEscapes } from './repl-runtime-parsers.js';
-import { resolveShellBodySpans, stripPosixLineContinuations, stripPwshLineContinuations } from './repl-quote-decoder.js';
+import { collectUnquotedHerestringBodies, extractGluedHerestringPrefix, extractPreCmdHerestringBody, normalizePosixParamExpansions, slicePreHereRawPrefix, stripPwshBacktickEscapes, stripPwshNonDelimBacktickEscapes } from './repl-runtime-parsers.js';
+import { type CodeSpan, type SpanScanCtx, collectUnquotedHeredocSubsts, resolveShellBodySpans, restoreSubstFrame, snapshotSubstFrame, stripPosixLineContinuations, stripPwshLineContinuations } from './repl-quote-decoder.js';
 import {
   PM_CALL_PREFIX_RE, PM_DOUBLE_DASH_RE, appendEvalPart, decodeAnsiCString, decodeShellQuoteSpan, extractDoubleQuotedCommandSubstitutions, flushPendingNested, isQuotedFlagHeadCmd, isUnescapedDollarSuffix, makeSpaces, quoteArgvToken, readTrailingShellWord, rewritePmEvalTail, scanLastPlainSegmentDelim, segmentHasEvalWrapper, shouldUnwrapQuotedFlagOrSubcmd, unwrapSegmentPrefixes,
 } from './repl-shell-quote-utils.js';
@@ -38,28 +38,6 @@ function normalizePmEvalTail(ctx: SpanScanCtx, tail: string): string {
 }
 
 const PWSH_LAST_TOK_RE = /^(?:pwsh|powershell)(?:\.exe)?$/i;
-type CodeSpan = { start: number; end: number };
-
-interface SubstFrame {
-  readonly segTokens: string[];
-  readonly segEndsWithWs: boolean; readonly segActive: boolean;
-  readonly segCmdIdx: number; readonly segHeadBase: string;
-  readonly segIsEval: boolean; readonly segIsPmCall: boolean;
-  readonly segHasHerestring: boolean; readonly segLastHereIdx: number; readonly segStart: number;
-  readonly herestrWordEnd: number; readonly herestrGluedActive: boolean;
-  readonly evalParts: string[] | null; readonly gluedNestedOpen: boolean; parenDepth: number;
-}
-
-interface SpanScanCtx {
-  readonly body: string; readonly sanitizedOnly: boolean; readonly isPwsh: boolean; readonly hasHerestring: boolean;
-  readonly sanitizedParts: string[]; dbParts: string[] | null;
-  segTokens: string[]; segEndsWithWs: boolean; segActive: boolean;
-  segCmdIdx: number; segHeadBase: string; segIsEval: boolean; segIsPmCall: boolean;
-  segHasHerestring: boolean; segLastHereIdx: number; segStart: number;
-  herestrWordEnd: number; herestrGluedActive: boolean; gluedNestedOpen: boolean; last: number;
-  evalParts: string[] | null; preHereCache: Map<number, PreHereCacheEntry> | null;
-  readonly nestedBodies: string[]; pwshNested: Set<number> | null; readonly substStack: SubstFrame[];
-}
 
 function resetSpanSegmentState(ctx: SpanScanCtx): void {
   ctx.segTokens.length = 0; ctx.segEndsWithWs = true; ctx.segActive = true; ctx.segCmdIdx = -1;
@@ -195,24 +173,6 @@ function emitPlainQuotedSpan(
   ctx.sanitizedParts.push(effBlank);
 }
 
-function snapshotSubstFrame(ctx: SpanScanCtx): SubstFrame {
-  return {
-    segTokens: ctx.segTokens, segEndsWithWs: ctx.segEndsWithWs, segActive: ctx.segActive,
-    segCmdIdx: ctx.segCmdIdx, segHeadBase: ctx.segHeadBase, segIsEval: ctx.segIsEval, segIsPmCall: ctx.segIsPmCall,
-    segHasHerestring: ctx.segHasHerestring, segLastHereIdx: ctx.segLastHereIdx, segStart: ctx.segStart,
-    herestrWordEnd: ctx.herestrWordEnd, herestrGluedActive: ctx.herestrGluedActive,
-    evalParts: ctx.evalParts, gluedNestedOpen: ctx.gluedNestedOpen, parenDepth: 0,
-  };
-}
-
-function restoreSubstFrame(ctx: SpanScanCtx, f: SubstFrame): void {
-  ctx.segTokens = f.segTokens; ctx.segEndsWithWs = f.segEndsWithWs; ctx.segActive = f.segActive;
-  ctx.segCmdIdx = f.segCmdIdx; ctx.segHeadBase = f.segHeadBase; ctx.segIsEval = f.segIsEval; ctx.segIsPmCall = f.segIsPmCall;
-  ctx.segHasHerestring = f.segHasHerestring; ctx.segLastHereIdx = f.segLastHereIdx; ctx.segStart = f.segStart;
-  ctx.herestrWordEnd = f.herestrWordEnd; ctx.herestrGluedActive = f.herestrGluedActive;
-  ctx.evalParts = f.evalParts; ctx.gluedNestedOpen = f.gluedNestedOpen;
-}
-
 function scanPlainRange(ctx: SpanScanCtx, rangeStart: number, rangeEnd: number): number {
   const delimIdx = scanLastPlainSegmentDelim(ctx.body, rangeStart, rangeEnd, ctx.isPwsh);
   if (!ctx.sanitizedOnly && (delimIdx !== -1 || ctx.gluedNestedOpen)) {
@@ -304,7 +264,13 @@ function handleEvalOrGluedSpan(
 function stepQuoteSpan(ctx: SpanScanCtx, span: CodeSpan): void {
   const plainChunk = ctx.body.slice(ctx.last, span.start);
   const quote = ctx.body[span.start] ?? '';
-  if (quote === '#') {
+  if (span.isHeredoc === true || (quote !== "'" && quote !== '"' && quote !== '`' && quote !== '#' && !(ctx.isPwsh && quote === '<' && ctx.body[span.start + 1] === '#'))) {
+    const blank = makeSpaces(span.end - span.start);
+    ctx.sanitizedParts.push(plainChunk, blank); ctx.dbParts?.push(plainChunk, blank);
+    if (!ctx.sanitizedOnly) processPlainSegmentPrefix(ctx, ctx.last, span.start);
+    ctx.last = span.end; return;
+  }
+  if (quote === '#' || (ctx.isPwsh && quote === '<' && ctx.body[span.start + 1] === '#')) {
     const blank = makeSpaces(span.end - span.start);
     ctx.sanitizedParts.push(plainChunk, blank); ctx.dbParts?.push(plainChunk, blank);
     if (!ctx.sanitizedOnly) ctx.evalParts = flushPendingNested(ctx.evalParts, ctx.gluedNestedOpen, normalizePmEvalTail(ctx, plainChunk), ctx.nestedBodies, false).evalParts;
@@ -384,14 +350,13 @@ function inspectShellQuoteSpans(body: string, sanitizedOnly = false, precomputed
   };
   for (const span of spans) stepQuoteSpan(ctx, span);
   const rest = body.slice(ctx.last);
-  if (!sanitizedOnly) flushPendingNested(ctx.evalParts, ctx.gluedNestedOpen, normalizePmEvalTail(ctx, rest), ctx.nestedBodies, false);
-  ctx.sanitizedParts.push(rest);
-  ctx.dbParts?.push(rest);
+  if (!sanitizedOnly) {
+    flushPendingNested(ctx.evalParts, ctx.gluedNestedOpen, normalizePmEvalTail(ctx, rest), ctx.nestedBodies, false);
+    if (!isPwsh && body.includes('<<')) ctx.nestedBodies.push(...collectUnquotedHeredocSubsts(body));
+  }
+  ctx.sanitizedParts.push(rest); ctx.dbParts?.push(rest);
   const sanitized = ctx.sanitizedParts.join('');
-  return {
-    sanitized, dbSanitized: sanitizedOnly ? '' : (ctx.dbParts === null ? sanitized : ctx.dbParts.join('')),
-    nestedBodies: ctx.nestedBodies, pwshNested: ctx.pwshNested ?? EMPTY_NUM_SET, spans,
-  };
+  return { sanitized, dbSanitized: sanitizedOnly ? '' : (ctx.dbParts === null ? sanitized : ctx.dbParts.join('')), nestedBodies: ctx.nestedBodies, pwshNested: ctx.pwshNested ?? EMPTY_NUM_SET, spans };
 }
 
 export function stripCommentAndQuoteSpansForShellScan(body: string, isPwsh = false): string { return inspectShellQuoteSpans(isPwsh ? stripPwshLineContinuations(body) : stripPosixLineContinuations(body), true, undefined, isPwsh).sanitized; }

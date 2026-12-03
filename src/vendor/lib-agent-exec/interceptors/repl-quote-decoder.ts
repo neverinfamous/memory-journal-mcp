@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { buildNonCodeSpans } from '../quote-spans.js';
 import { normalizePosixParamExpansions } from '../shell-ir/shell-parser.js';
+import { scanPosixHeredocSpans, stripPosixLineContinuations, stripPwshLineContinuations } from '../shell-ir/shell-heredoc.js';
 import {
   decodeAnsiCString,
   extractDoubleQuotedCommandSubstitutions,
@@ -8,11 +9,51 @@ import {
   findDoubleQuotedEndWithSubst,
   findDoubleQuotedParamSubstEnd,
   findDoubleQuotedParenSubstEnd,
-  stripPosixLineContinuations,
-  stripPwshLineContinuations,
   unescapeDoubleQuotedInner,
 } from '../shell-ir/shell-subst.js';
 import { scanGluedHerestringTail as scanGluedHerestringTailBase, tokenizeShellSegment } from './repl-ansi-c-decoder.js';
+import type { PreHereCacheEntry } from './repl-runtime-parsers.js';
+
+export type CodeSpan = { start: number; end: number; isHeredoc?: boolean };
+
+export interface SubstFrame {
+  readonly segTokens: string[];
+  readonly segEndsWithWs: boolean; readonly segActive: boolean;
+  readonly segCmdIdx: number; readonly segHeadBase: string;
+  readonly segIsEval: boolean; readonly segIsPmCall: boolean;
+  readonly segHasHerestring: boolean; readonly segLastHereIdx: number; readonly segStart: number;
+  readonly herestrWordEnd: number; readonly herestrGluedActive: boolean;
+  readonly evalParts: string[] | null; readonly gluedNestedOpen: boolean; parenDepth: number;
+}
+
+export interface SpanScanCtx {
+  readonly body: string; readonly sanitizedOnly: boolean; readonly isPwsh: boolean; readonly hasHerestring: boolean;
+  readonly sanitizedParts: string[]; dbParts: string[] | null;
+  segTokens: string[]; segEndsWithWs: boolean; segActive: boolean;
+  segCmdIdx: number; segHeadBase: string; segIsEval: boolean; segIsPmCall: boolean;
+  segHasHerestring: boolean; segLastHereIdx: number; segStart: number;
+  herestrWordEnd: number; herestrGluedActive: boolean; gluedNestedOpen: boolean; last: number;
+  evalParts: string[] | null; preHereCache: Map<number, PreHereCacheEntry> | null;
+  readonly nestedBodies: string[]; pwshNested: Set<number> | null; readonly substStack: SubstFrame[];
+}
+
+export function snapshotSubstFrame(ctx: SpanScanCtx): SubstFrame {
+  return {
+    segTokens: ctx.segTokens, segEndsWithWs: ctx.segEndsWithWs, segActive: ctx.segActive,
+    segCmdIdx: ctx.segCmdIdx, segHeadBase: ctx.segHeadBase, segIsEval: ctx.segIsEval, segIsPmCall: ctx.segIsPmCall,
+    segHasHerestring: ctx.segHasHerestring, segLastHereIdx: ctx.segLastHereIdx, segStart: ctx.segStart,
+    herestrWordEnd: ctx.herestrWordEnd, herestrGluedActive: ctx.herestrGluedActive,
+    evalParts: ctx.evalParts, gluedNestedOpen: ctx.gluedNestedOpen, parenDepth: 0,
+  };
+}
+
+export function restoreSubstFrame(ctx: SpanScanCtx, f: SubstFrame): void {
+  ctx.segTokens = f.segTokens; ctx.segEndsWithWs = f.segEndsWithWs; ctx.segActive = f.segActive;
+  ctx.segCmdIdx = f.segCmdIdx; ctx.segHeadBase = f.segHeadBase; ctx.segIsEval = f.segIsEval; ctx.segIsPmCall = f.segIsPmCall;
+  ctx.segHasHerestring = f.segHasHerestring; ctx.segLastHereIdx = f.segLastHereIdx; ctx.segStart = f.segStart;
+  ctx.herestrWordEnd = f.herestrWordEnd; ctx.herestrGluedActive = f.herestrGluedActive;
+  ctx.evalParts = f.evalParts; ctx.gluedNestedOpen = f.gluedNestedOpen;
+}
 
 export {
   decodeAnsiCString,
@@ -30,16 +71,61 @@ export {
 const POSIX_SCAN_SPAN_OPTS = { includeHashComments: true, includeSlashComments: false, includeRegexLiterals: false, noSingleQuoteEscape: true, allowMultilineQuotes: true, respectOpenQuoteEscapes: true, ansiCSingleQuoteEscapes: true, pwshQuoteMode: false, findSubstDoubleQuoteEnd: (s: string, o: number) => findDoubleQuotedEndWithSubst(s, o, false) } as const;
 const PWSH_SCAN_SPAN_OPTS = { includeHashComments: true, includeSlashComments: false, includeRegexLiterals: false, noSingleQuoteEscape: true, allowMultilineQuotes: true, respectOpenQuoteEscapes: true, ansiCSingleQuoteEscapes: false, pwshQuoteMode: true, findSubstDoubleQuoteEnd: (s: string, o: number) => findDoubleQuotedEndWithSubst(s, o, true) } as const;
 
-/** [INTENT]: Compute or repair non-code quote/comment spans for shell body scanning in a single pass. */
+function mergeHeredocSpans(base: readonly QuoteSpan[], heredocs: readonly { start: number; end: number }[]): CodeSpan[] {
+  const out: CodeSpan[] = [];
+  let bi = 0;
+  let hi = 0;
+  while (bi < base.length && hi < heredocs.length) {
+    const b = base[bi];
+    const h = heredocs[hi];
+    if (b === undefined || h === undefined) break;
+    if (b.start <= h.start) { out.push(b); bi++; }
+    else { out.push({ start: h.start, end: h.end, isHeredoc: true }); hi++; }
+  }
+  while (bi < base.length) { const b = base[bi++]; if (b !== undefined) out.push(b); }
+  while (hi < heredocs.length) { const h = heredocs[hi++]; if (h !== undefined) out.push({ start: h.start, end: h.end, isHeredoc: true }); }
+  return out;
+}
+
+export function collectUnquotedHeredocSubsts(body: string): string[] {
+  if (!body.includes('<<')) return [];
+  const heredocs = scanPosixHeredocSpans(body);
+  if (heredocs.length === 0) return [];
+  const out: string[] = [];
+  for (const hd of heredocs) {
+    if (hd.quoted) continue;
+    const slice = body.slice(hd.start, hd.bodyEnd);
+    if (slice.includes('$(') || slice.includes('`')) {
+      out.push(...extractDoubleQuotedCommandSubstitutions(slice, false));
+    }
+  }
+  return out;
+}
+
+/** [INTENT]: Compute or repair non-code quote/comment/heredoc spans for shell body scanning in a single pass. */
 export function resolveShellBodySpans(
   body: string,
   isPwsh: boolean,
-  precomputedSpans?: readonly { start: number; end: number }[],
-): readonly { start: number; end: number }[] {
+  precomputedSpans?: readonly CodeSpan[],
+): readonly CodeSpan[] {
   const spanOpts = isPwsh ? PWSH_SCAN_SPAN_OPTS : POSIX_SCAN_SPAN_OPTS;
-  return precomputedSpans !== undefined
-    ? repairDoubleQuotedSubstSpans(body, precomputedSpans, isPwsh, (slice) => buildNonCodeSpans(slice, spanOpts))
-    : buildNonCodeSpans(body, spanOpts);
+  if (precomputedSpans !== undefined) {
+    return repairDoubleQuotedSubstSpans(body, precomputedSpans, isPwsh, (slice) => buildNonCodeSpans(slice, spanOpts));
+  }
+  if (!isPwsh && body.includes('<<')) {
+    const heredocs = scanPosixHeredocSpans(body);
+    if (heredocs.length > 0) {
+      let masked = '';
+      let last = 0;
+      for (const hd of heredocs) {
+        masked += `${body.slice(last, hd.start)}${' '.repeat(hd.end - hd.start)}`;
+        last = hd.end;
+      }
+      masked += body.slice(last);
+      return mergeHeredocSpans(buildNonCodeSpans(masked, spanOpts), heredocs);
+    }
+  }
+  return buildNonCodeSpans(body, spanOpts);
 }
 
 export interface QuoteSpan {

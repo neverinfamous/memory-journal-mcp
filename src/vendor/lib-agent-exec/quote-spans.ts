@@ -157,6 +157,21 @@ function closeTemplateLiteral(source: string, index: number, options: NonCodeSpa
 const SPAN_DELIM_WITH_HASH_RE = /['"`#/]/g;
 const SPAN_DELIM_NO_HASH_RE = /['"`/]/g;
 const SPAN_QUOTES_ONLY_RE = /['"`]/g;
+const HASH_COMMENT_PREV_RE = /[\s;(]/;
+const PWSH_HASH_COMMENT_PREV_RE = /[\s;(|&){}]/;
+
+function scanHashCommentSpan(source: string, index: number, isPwsh: boolean): Span | null {
+  if (isPwsh && index > 0 && source[index - 1] === '<' && (index === 1 || PWSH_HASH_COMMENT_PREV_RE.test(source[index - 2] ?? ''))) {
+    const closeIdx = source.indexOf('#>', index + 1);
+    return { start: index - 1, end: closeIdx === -1 ? source.length : closeIdx + 2 };
+  }
+  const prevRe = isPwsh ? PWSH_HASH_COMMENT_PREV_RE : HASH_COMMENT_PREV_RE;
+  if (index === 0 || prevRe.test(source[index - 1] ?? '')) {
+    const nlIdx = source.indexOf('\n', index + 1);
+    return { start: index, end: nlIdx === -1 ? source.length : nlIdx };
+  }
+  return null;
+}
 
 /** [INTENT]: Quote, regex-literal, and comment spans so healers do not rewrite non-code or literal contents. */
 export function buildNonCodeSpans(source: string, options: NonCodeSpanOptions = {}): Span[] {
@@ -188,12 +203,9 @@ export function buildNonCodeSpans(source: string, options: NonCodeSpanOptions = 
       spans.push({ start, end: index });
       continue;
     }
-    if (includeHashComments && ch === '#' && (index === 0 || /[\s;(]/.test(source[index - 1] ?? ''))) {
-      const start = index;
-      const nlIdx = source.indexOf('\n', index + 1);
-      index = nlIdx === -1 ? source.length : nlIdx;
-      spans.push({ start, end: index });
-      continue;
+    if (includeHashComments && ch === '#') {
+      const hashSpan = scanHashCommentSpan(source, index, options.pwshQuoteMode === true);
+      if (hashSpan !== null) { spans.push(hashSpan); index = hashSpan.end; continue; }
     }
     if (includeRegexLiterals && ch === '/' && source[index + 1] !== '/' && source[index + 1] !== '*' && index > failedRegexEolOffset && looksLikeRegexStart(source, index)) {
       const start = index;

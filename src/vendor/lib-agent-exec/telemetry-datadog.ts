@@ -108,7 +108,7 @@ export async function sendDatadogTelemetry(
     }];
     const headers = { 'Content-Type': 'application/json', 'DD-API-KEY': apiKey };
     const postJson = (url: string, bodyObj: unknown): Promise<void> =>
-      fetch(url, { method: 'POST', headers, body: JSON.stringify(bodyObj), signal: AbortSignal.timeout(telemetryTimeoutMs) }).then((res) => res.body?.cancel().then(() => undefined, () => undefined));
+      fetch(url, { method: 'POST', headers, body: JSON.stringify(bodyObj), redirect: 'error', signal: AbortSignal.timeout(telemetryTimeoutMs) }).then((res) => res.body?.cancel().then(() => undefined, () => undefined));
     for (const r of await Promise.allSettled([
       postJson('https://api.datadoghq.com/api/v2/series', seriesPayload),
       postJson('https://http-intake.logs.datadoghq.com/api/v2/logs', logPayload),

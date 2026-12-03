@@ -1,7 +1,6 @@
 // @ts-nocheck
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import {
   applyTemplateOverride,
@@ -206,7 +205,9 @@ export function buildScriptPayload(
   if (!isPosixInternalScript && p.target === 'wsl2' && WSL_LF_SHELLS.has(localCmdBase)) {
     const content = fs.readFileSync(scriptFile, 'utf-8');
     if (content.includes('\r\n')) {
-      tempScriptPath = path.join(os.tmpdir(), `agent-exec-wsl-${crypto.randomUUID()}.sh`);
+      const scratchDir = getScopedTempDirPath('agent-exec-scratch');
+      ensureSafeTempDir(scratchDir);
+      tempScriptPath = path.join(scratchDir, `agent-exec-wsl-${crypto.randomUUID()}.sh`);
       fs.writeFileSync(tempScriptPath, content.replace(/\r\n/g, '\n'), { encoding: 'utf-8', flag: 'wx', mode: 0o600 });
       trackTempPayloadScript(tempScriptPath);
       scriptFile = tempScriptPath;

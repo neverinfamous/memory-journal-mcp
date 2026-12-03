@@ -21,9 +21,30 @@ const OCT_DIGIT_RE = /^[0-7]$/;
 const PWSH_NON_DELIM_BACKTICK_ESC_RE = /`(?![0abefnrtv\r\n"'`;|&$])([^\r\n])/g;
 const POSIX_SUBST_WORD_DELIM_RE = /[\s;|&(){}#]/;
 const COMMENT_BOUNDARY_PREV_RE = /[\s;(|&)]/;
-const PWSH_COMMENT_BOUNDARY_PREV_RE = /[\s;(|&){]/;
+const PWSH_COMMENT_BOUNDARY_PREV_RE = /[\s;(|&){}]/;
 const CASE_CMD_START_KW = new Set(['then', 'do', 'else', 'elif', 'time', 'if', 'while', 'until']);
 const CASE_CMD_DELIM_RE = /[;\n&|({]/;
+
+export function isPwshCommentBoundaryChar(ch: string | undefined): boolean {
+  return ch === undefined || PWSH_COMMENT_BOUNDARY_PREV_RE.test(ch);
+}
+
+export function findPwshBlockCommentEnd(source: string, startIdx: number): number {
+  const close = source.indexOf('#>', startIdx + 2);
+  return close === -1 ? source.length : close + 2;
+}
+
+export function decodePwshDoubleQuotedInner(raw: string): string {
+  if (!raw.includes('`') && !raw.includes('""')) return raw;
+  let out = '';
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw.charAt(i);
+    if (ch === '`' && i + 1 < raw.length) { out += raw.charAt(i + 1); i++; continue; }
+    if (ch === '"' && raw[i + 1] === '"') { out += '"'; i++; continue; }
+    out += ch;
+  }
+  return out;
+}
 
 interface CaseFrame {
   readonly depth: number;
@@ -118,6 +139,10 @@ export function findPwshDoubleQuotedParenSubstEnd(inner: string, contentStart: n
     }
     if (ch === '`') { i++; continue; }
     if (ch === "'" || ch === '"') { quote = ch; continue; }
+    if (ch === '<' && inner[i + 1] === '#' && (i === contentStart || isPwshCommentBoundaryChar(inner[i - 1]))) {
+      i = findPwshBlockCommentEnd(inner, i) - 1;
+      continue;
+    }
     if (ch === '#' && (i === contentStart || COMMENT_BOUNDARY_PREV_RE.test(inner[i - 1] ?? ''))) {
       const nl = inner.indexOf('\n', i + 1);
       if (nl === -1) return inner.length;
@@ -314,183 +339,4 @@ export function extractDoubleQuotedCommandSubstitutions(inner: string, isPwsh = 
     }
   }
   return results;
-}
-
-/** [INTENT]: Remove POSIX backslash-newline continuations outside single quotes while preserving literal linebreaks. */
-export function stripPosixLineContinuations(text: string, depth = 0): string {
-  if (!text.includes('\\\n') && !text.includes('\\\r\n')) return text;
-  let out = '';
-  let last = 0;
-  let quote = '';
-  let inAnsiC = false;
-  let esc = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text.charAt(i);
-    if (quote === "'") {
-      if (esc) { esc = false; continue; }
-      if (inAnsiC && ch === '\\') { esc = true; continue; }
-      if (ch === "'") { quote = ''; inAnsiC = false; }
-      continue;
-    }
-    if (ch === '\\') {
-      const next = text[i + 1];
-      if (next === '\n') { out += text.slice(last, i); last = i + 2; i++; continue; }
-      if (next === '\r' && text[i + 2] === '\n') { out += text.slice(last, i); last = i + 3; i += 2; continue; }
-      i++;
-      continue;
-    }
-    if (quote === '"') {
-      if (ch === '$' && (text[i + 1] === '(' || text[i + 1] === '{') && depth < 8) {
-        const endRaw = text[i + 1] === '(' ? findDoubleQuotedParenSubstEnd(text, i + 2, 0, false) : findDoubleQuotedParamSubstEnd(text, i + 2, 0);
-        const end = endRaw < text.length ? endRaw : text.length - 1;
-        const slice = text.slice(i, end + 1);
-        if (slice.includes('\\\n') || slice.includes('\\\r\n')) {
-          out += `${text.slice(last, i)}${stripPosixLineContinuations(slice, depth + 1)}`;
-          last = end + 1;
-        }
-        i = end;
-        continue;
-      }
-      if (ch === '`') { i = findDoubleQuotedBacktickEnd(text, i + 1); continue; }
-      if (ch === '"') quote = '';
-      continue;
-    }
-    if (ch === '#' && (i === 0 || COMMENT_BOUNDARY_PREV_RE.test(text[i - 1] ?? ''))) {
-      const nl = text.indexOf('\n', i + 1);
-      if (nl === -1) break;
-      i = nl;
-      continue;
-    }
-    if (ch === '$' && text[i + 1] === "'") { quote = "'"; inAnsiC = true; i++; continue; }
-    if (ch === '$' && text[i + 1] === '"') { quote = '"'; i++; continue; }
-    if (ch === "'" || ch === '"') { quote = ch; inAnsiC = false; }
-  }
-  return last === 0 ? text : `${out}${text.slice(last)}`;
-}
-
-/** [INTENT]: Remove PowerShell backtick-newline continuations outside single-quoted strings and comments. */
-export function stripPwshLineContinuations(text: string): string {
-  if (!text.includes('`\n') && !text.includes('`\r\n')) return text;
-  let out = '';
-  let last = 0;
-  let quote = '';
-  for (let i = 0; i < text.length; i++) {
-    const ch = text.charAt(i);
-    if (quote === "'") {
-      if (ch === "'") { if (text[i + 1] === "'") i++; else quote = ''; }
-      continue;
-    }
-    if (quote === '"') {
-      if (ch === '`') { i++; continue; }
-      if (ch === '"' && text[i + 1] === '"') { i++; continue; }
-      if (ch === '$' && text[i + 1] === '(') { i = findPwshDoubleQuotedParenSubstEnd(text, i + 2, 0); continue; }
-      if (ch === '"') quote = '';
-      continue;
-    }
-    if (ch === '`') {
-      const next = text[i + 1];
-      if (next === '\n') { out += text.slice(last, i); last = i + 2; i++; continue; }
-      if (next === '\r' && text[i + 2] === '\n') { out += text.slice(last, i); last = i + 3; i += 2; continue; }
-      i++;
-      continue;
-    }
-    if (ch === '#' && (i === 0 || PWSH_COMMENT_BOUNDARY_PREV_RE.test(text[i - 1] ?? ''))) {
-      const nl = text.indexOf('\n', i + 1);
-      if (nl === -1) break;
-      i = nl;
-      continue;
-    }
-    if (ch === "'" || ch === '"') quote = ch;
-  }
-  return last === 0 ? text : `${out}${text.slice(last)}`;
-}
-
-export function stripCmdLineContinuations(text: string): string {
-  if (!text.includes('^\n') && !text.includes('^\r\n')) return text;
-  let out = '';
-  let last = 0;
-  let inQuotes = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text.charAt(i);
-    if (inQuotes) {
-      if (ch === '"' && text[i + 1] === '"') { i++; continue; }
-      if (ch === '"') inQuotes = false;
-      continue;
-    }
-    if (ch === '"') { inQuotes = true; continue; }
-    if (ch === '^') {
-      if (text[i + 1] === '\n') { out += text.slice(last, i); last = i + 2; i++; continue; }
-      if (text[i + 1] === '\r' && text[i + 2] === '\n') { out += text.slice(last, i); last = i + 3; i += 2; continue; }
-      i++;
-    }
-  }
-  return last === 0 ? text : `${out}${text.slice(last)}`;
-}
-
-/** [INTENT]: Strip dialect line continuations and unquoted `#` comments in O(N) while respecting quotes/substitutions. */
-export function stripShellCommentsAndContinuations(
-  source: string,
-  dialect: ShellDialect,
-  skipContinuations = false,
-): { clean: string; commentSpans: readonly ShellSpan[] } {
-  const contStripped = skipContinuations
-    ? source
-    : (dialect === 'pwsh'
-      ? stripPwshLineContinuations(source)
-      : (dialect === 'cmd' ? stripCmdLineContinuations(source) : stripPosixLineContinuations(source)));
-  if (dialect === 'cmd' || !contStripped.includes('#')) {
-    return { clean: contStripped, commentSpans: [] };
-  }
-  const isPwsh = dialect === 'pwsh';
-  const boundaryRe = isPwsh ? PWSH_COMMENT_BOUNDARY_PREV_RE : COMMENT_BOUNDARY_PREV_RE;
-  const commentSpans: ShellSpan[] = [];
-  let out = '';
-  let last = 0;
-  for (let i = 0; i < contStripped.length; i++) {
-    const ch = contStripped.charAt(i);
-    if (ch === (isPwsh ? '`' : '\\')) { i++; continue; }
-    if (!isPwsh && ch === '$' && contStripped[i + 1] === "'") {
-      let k = i + 2;
-      while (k < contStripped.length) {
-        if (contStripped[k] === '\\') { k += 2; continue; }
-        if (contStripped[k] === "'") break;
-        k++;
-      }
-      i = k;
-      continue;
-    }
-    if (!isPwsh && ch === '$' && contStripped[i + 1] === '"') {
-      i = findDoubleQuotedEndWithSubst(contStripped, i + 1, false) - 1;
-      continue;
-    }
-    if (ch === "'") {
-      let k = i + 1;
-      while (k < contStripped.length) {
-        if (isPwsh && contStripped[k] === "'" && contStripped[k + 1] === "'") { k += 2; continue; }
-        if (contStripped[k] === "'") break;
-        k++;
-      }
-      i = k;
-      continue;
-    }
-    if (ch === '"') {
-      i = findDoubleQuotedEndWithSubst(contStripped, i, isPwsh) - 1;
-      continue;
-    }
-    if (!isPwsh && ch === '`') { i = findDoubleQuotedBacktickEnd(contStripped, i + 1); continue; }
-    if (ch === '$' && contStripped[i + 1] === '(') { i = findDoubleQuotedParenSubstEnd(contStripped, i + 2, 0, isPwsh); continue; }
-    if (!isPwsh && ch === '$' && contStripped[i + 1] === '{') { i = findDoubleQuotedParamSubstEnd(contStripped, i + 2, 0, false); continue; }
-    if (ch === '#' && (i === 0 || boundaryRe.test(contStripped[i - 1] ?? ''))) {
-      const nl = contStripped.indexOf('\n', i + 1);
-      const end = nl === -1 ? contStripped.length : nl;
-      commentSpans.push({ start: i, end });
-      out += `${contStripped.slice(last, i)}${' '.repeat(end - i)}`;
-      last = end;
-      i = end - 1;
-    }
-  }
-  return {
-    clean: last === 0 ? contStripped : `${out}${contStripped.slice(last)}`,
-    commentSpans,
-  };
 }

@@ -145,7 +145,9 @@ export function parsePwshShellInvocation(args: readonly string[]): PwshShellPars
       return { hasNoExit, kind: 'inline-cmd', hasInlineOperand: hasAttached || i + 1 < args.length, inlineBody: tail.join(' ') };
     }
     const colonIdx = low.indexOf(':');
-    const head = colonIdx !== -1 ? low.slice(0, colonIdx) : low;
+    const hasSlashInHead = low.startsWith('/') && (colonIdx !== -1 ? (low.includes('/', 1) && low.indexOf('/', 1) < colonIdx) : low.includes('/', 1));
+    const normLow = low.startsWith('/') && low !== '/?' && !hasSlashInHead ? `-${low.slice(1)}` : low;
+    const head = colonIdx !== -1 ? normLow.slice(0, colonIdx) : normLow;
     const colonVal = colonIdx !== -1 ? raw.slice(colonIdx + 1) : undefined;
 
     if (head.length >= 4 && '-noexit'.startsWith(head)) {

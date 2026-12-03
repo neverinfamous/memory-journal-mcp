@@ -1,11 +1,11 @@
 // @ts-nocheck
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { hasUnsafeNodeOptions } from './environment.js';
 import { createCodeScanState, healStrippedSqlTemplateLiterals, stepCodeScanState } from './eval-healer.js';
 import { healEvalCodePathHallucinations } from './path-eval-healer.js';
+import { ensureSafeTempDir, getScopedTempDirPath } from './path-safety.js';
 import { RESOLVER_IMPORT_FLAG, RESOLVER_MODULE_PATH, RESOLVER_MODULE_URL } from './resolver-flag.js';
 import { emitInterceptBanner } from './utils.js';
 
@@ -405,8 +405,10 @@ export function rewriteInlineScriptToTempFile(params: {
       ? 'ts'
       : (inputType === 'module' ? 'mjs' : (inputType === 'commonjs' ? 'cjs' : 'js')));
 
+  const scratchDir = getScopedTempDirPath('agent-exec-scratch');
+  ensureSafeTempDir(scratchDir);
   const tmpFile = path.join(
-    os.tmpdir(),
+    scratchDir,
     `.agent_inline_script_${Date.now()}_${crypto.randomUUID()}.${ext}`
   );
 

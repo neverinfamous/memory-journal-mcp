@@ -7,14 +7,15 @@ import {
   type ShellDialect,
   type ShellSpan,
   decodeAnsiCString,
+  decodePwshDoubleQuotedInner,
   extractDoubleQuotedCommandSubstitutions,
   findDoubleQuotedBacktickEnd,
   findDoubleQuotedEndWithSubst,
   findDoubleQuotedParamSubstEnd,
   findDoubleQuotedParenSubstEnd,
-  stripShellCommentsAndContinuations,
   unescapeDoubleQuotedInner,
 } from './shell-subst.js';
+import { stripShellCommentsAndContinuations } from './shell-heredoc.js';
 import { scanPwshSingleQuotedPiece as scanPwshSinglePiece } from './shell-quote-strip.js';
 
 export type { ShellDialect, ShellSpan };
@@ -77,6 +78,7 @@ export interface ShellLexResult {
 interface PendingHeredoc {
   readonly delim: string;
   readonly stripTabs: boolean;
+  readonly quoted: boolean;
 }
 
 interface LexState {
@@ -204,6 +206,7 @@ function consumePendingHeredocs(src: string, startPos: number, state: LexState):
     let bodyEnd = src.length;
     let afterDelimPos = src.length;
     while (pos < src.length) {
+      const lineStart = pos;
       const nlIdx = src.indexOf('\n', pos);
       const lineRawEnd = nlIdx === -1 ? src.length : nlIdx;
       const lineEnd = lineRawEnd > pos && src[lineRawEnd - 1] === '\r' ? lineRawEnd - 1 : lineRawEnd;
@@ -211,29 +214,24 @@ function consumePendingHeredocs(src: string, startPos: number, state: LexState):
       const candidate = hd.stripTabs ? rawLine.replace(/^\t+/, '') : rawLine;
       pos = nlIdx === -1 ? src.length : nlIdx + 1;
       if (candidate === hd.delim) {
-        bodyEnd = lineEnd - rawLine.length;
+        bodyEnd = lineStart;
         afterDelimPos = pos;
         break;
       }
     }
     state.nonCodeSpans.push({ start: bodyStart, end: afterDelimPos });
     const heredocText = src.slice(bodyStart, bodyEnd);
-    if (heredocText.trim().length > 0) state.nestedSources.push({ code: heredocText, dialect: state.dialect, kind: 'heredoc' });
+    if (heredocText.trim().length > 0) {
+      state.nestedSources.push({ code: heredocText, dialect: state.dialect, kind: 'heredoc' });
+      if (state.dialect === 'posix' && !hd.quoted && (heredocText.includes('$(') || heredocText.includes('`'))) {
+        for (const sub of extractDoubleQuotedCommandSubstitutions(heredocText, false)) {
+          state.nestedSources.push({ code: sub, dialect: 'posix', kind: 'command-subst' });
+        }
+      }
+    }
   }
   state.pendingHeredocs.length = 0;
   return pos;
-}
-
-function decodePwshDoubleQuotedInner(raw: string): string {
-  if (!raw.includes('`') && !raw.includes('""')) return raw;
-  let out = '';
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw.charAt(i);
-    if (ch === '`' && i + 1 < raw.length) { out += raw.charAt(i + 1); i++; continue; }
-    if (ch === '"' && raw[i + 1] === '"') { out += '"'; i++; continue; }
-    out += ch;
-  }
-  return out;
 }
 
 function shouldBreakWordAt(src: string, i: number, state: LexState, localBraceDepth: number): boolean {
@@ -444,7 +442,8 @@ export function lexShell(source: string, dialect: ShellDialect = 'posix', option
     const { token, nextPos } = consumeWordToken(clean, pos, state);
     state.tokens.push(token);
     if (state.expectHeredocMode !== null) {
-      state.pendingHeredocs.push({ delim: token.decoded, stripTabs: state.expectHeredocMode === 'strip-tabs' });
+      const quoted = token.wasQuoted || (state.dialect === 'posix' && token.raw.includes('\\'));
+      state.pendingHeredocs.push({ delim: token.decoded, stripTabs: state.expectHeredocMode === 'strip-tabs', quoted });
       state.expectHeredocMode = null;
     }
     pos = nextPos > pos ? nextPos : pos + 1;

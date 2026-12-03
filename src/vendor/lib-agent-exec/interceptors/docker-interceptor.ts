@@ -4,7 +4,7 @@ import {
   normalizePosixParamExpansions,
   parseShellProgram,
 } from '../shell-ir/shell-parser.js';
-import { stripPosixLineContinuations, stripPwshLineContinuations } from '../shell-ir/shell-subst.js';
+import { stripPosixLineContinuations, stripPwshLineContinuations } from '../shell-ir/shell-heredoc.js';
 import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
 import {
   COMPOSE_GLOBAL_VALUE_FLAGS,
@@ -21,7 +21,7 @@ import {
   guardShellBodyDockerSubcmds,
   handleKubectlInterception,
   hasContainerLogsFollowFlag,
-  hasDockerStartInteractiveFlag, hasPreDoubleDashDockerFlag,
+  hasDockerStartInteractiveFlag, hasDockerStatsNoStreamFlag,
   inspectLeadingDockerHelpAndFirstSub,
   splitDockerMultiTargets,
   stripShortBoolFlagCluster,
@@ -194,7 +194,7 @@ function guardDockerComposeSubcmd(
     const subDdIdx = args.indexOf('--', Math.max(0, composeSubIdx + 1));
     const subScanEnd = subDdIdx === -1 ? args.length : subDdIdx;
     const postSubArgs = composeSubIdx >= 0 ? args.slice(composeSubIdx + 1, subScanEnd) : args.slice(0, subScanEnd);
-    if (composeSubCmd === 'stats' && !postSubArgs.includes('--no-stream')) {
+    if (composeSubCmd === 'stats' && !hasDockerStatsNoStreamFlag(postSubArgs)) {
       console.error(`\n   💡 AGENT HINT: 'docker compose stats' blocks or streams indefinitely. Blocking execution to prevent hanging.\n${AUTONOMOUS_HEALING_MSG}`);
       process.exit(1);
     }
@@ -286,7 +286,7 @@ function guardNonInteractiveDockerSubcmds(
     console.error(`\n   💡 AGENT HINT: 'docker attach' inherently connects stdio to the container and hangs in non-interactive modes. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }
-  if (isDockerCmd && !isComposePlugin && (targetSub === 'events' || targetSub === 'wait' || (subCmd === 'system' && secondSubPos === 'events') || (targetSub === 'stats' && !getPreArgs().includes('--no-stream')))) {
+  if (isDockerCmd && !isComposePlugin && (targetSub === 'events' || targetSub === 'wait' || (subCmd === 'system' && secondSubPos === 'events') || (targetSub === 'stats' && !hasDockerStatsNoStreamFlag(getPreArgs())))) {
     console.error(`\n   💡 AGENT HINT: 'docker ${targetSub}' runs indefinitely or blocks execution. Blocking execution to prevent hanging.\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }
@@ -440,7 +440,7 @@ function guardSingleContainerSegment(tokens: readonly string[], hasStdin: boolea
   const containerSub = firstSub === 'container' || firstSub === 'system' ? walkSubcommands(segArgs, firstIdx + 1, EMPTY_DOCKER_FLAG_SET) : undefined;
   const effSub = isComposePlugin || isComposeCmd ? composeSub.sub : (containerSub?.sub ?? firstSub);
   const logsSubIdx = isComposePlugin || isComposeCmd ? composeSub.idx : (containerSub?.idx ?? firstIdx);
-  if (effSub === 'attach' || effSub === 'events' || effSub === 'wait' || ((isComposeCmd || isComposePlugin) && effSub === 'watch') || (effSub === 'stats' && !hasPreDoubleDashDockerFlag(segArgs, '--no-stream')) || (effSub === 'logs' && hasContainerLogsFollowFlag(segArgs, DOCKER_LOGS_VALUE_FLAGS, logsSubIdx + 1))) {
+  if (effSub === 'attach' || effSub === 'events' || effSub === 'wait' || ((isComposeCmd || isComposePlugin) && effSub === 'watch') || (effSub === 'stats' && !hasDockerStatsNoStreamFlag(segArgs)) || (effSub === 'logs' && hasContainerLogsFollowFlag(segArgs, DOCKER_LOGS_VALUE_FLAGS, logsSubIdx + 1))) {
     console.error(`\n   💡 AGENT HINT: '${base} ${effSub}' blocks or streams indefinitely. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }

@@ -11,6 +11,9 @@ export const LEADING_QUOTE_RE = /^['"`]/;
 export const LEADING_WS_RE = /^[ \t]*/;
 export const WS_ONLY_RE = /^\s+$/;
 const UNSAFE_HEALED_EVAL_META_RE = /[;&|`$<>()\r\n\0]/;
+const UNSAFE_QUOTED_EVAL_RE = /[\r\n\0]/;
+const PWSH_SMART_SINGLE_QUOTES_RE = /[\u2018-\u201b]/;
+const PWSH_SMART_DOUBLE_QUOTES_RE = /[\u201c-\u201e]/;
 
 export function emitEvalPathHeal(hint: string, action: string, deferredLogs?: string[]): void {
   if (deferredLogs !== undefined) {
@@ -21,9 +24,14 @@ export function emitEvalPathHeal(hint: string, action: string, deferredLogs?: st
 }
 
 export function quoteWrap(token: string, healed: string, target?: EvalHealTarget): string | null {
+  if (UNSAFE_QUOTED_EVAL_RE.test(healed)) return null;
   const quote = token.startsWith('"') ? '"' : (token.startsWith("'") ? "'" : '');
   if (quote.length > 0) {
     if (healed.includes(quote)) return null;
+    if (target !== 'wsl2') {
+      if (quote === "'" && PWSH_SMART_SINGLE_QUOTES_RE.test(healed)) return null;
+      if (quote === '"' && PWSH_SMART_DOUBLE_QUOTES_RE.test(healed)) return null;
+    }
     if (quote === '"' && (target === 'wsl2' ? /[$`\\]/ : /[$`]/).test(healed)) return null;
     return `${quote}${healed}${quote}`;
   }

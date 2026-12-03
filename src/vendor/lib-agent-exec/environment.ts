@@ -169,6 +169,9 @@ const UNSAFE_NODE_OPTION_EXACT: ReadonlySet<string> = new Set([
   '--experimental-policy', '--policy-integrity', '--redirect-warnings',
   '--snapshot-blob', '--tls-keylog', '--localstorage-file', '--experimental-package-map', '--experimental-vfs',
   '--test-global-setup', '--test-reporter', '--test-reporter-destination',
+  '--experimental-bench', '--bench-reporter', '--bench-reporter-destination',
+  '--diagnostic-dir', '--cpu-prof-dir', '--cpu-prof-name', '--heap-prof-dir', '--heap-prof-name',
+  '--report-dir', '--report-directory', '--report-filename', '--trace-event-file-pattern',
   '--watch', '--watch-path', '--watch-preserve-output', '--watch-kill-signal',
   '--inspect', '--inspect-brk', '--inspect-wait', '--inspect-port', '--debug-port',
 ]);

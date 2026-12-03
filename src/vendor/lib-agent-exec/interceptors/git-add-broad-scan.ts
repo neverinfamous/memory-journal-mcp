@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { buildEnvironment } from '../environment.js';
 import { getAgentExecReadmeUrl } from './utils.js';
 
 export const AGENTS_PATH_RE = /(?:^|[\\/])\.agents(?:[\\/]|$)/i;
@@ -238,11 +239,7 @@ export function mergeGitEnv(
   payloadEnv: Record<string, string | undefined> | undefined
 ): NodeJS.ProcessEnv {
   if (payloadEnv === undefined) return process.env;
-  const merged: NodeJS.ProcessEnv = { ...process.env };
-  for (const [k, v] of Object.entries(payloadEnv)) {
-    if (v !== undefined) merged[k] = v;
-  }
-  return merged;
+  return buildEnvironment(payloadEnv);
 }
 
 const PATHSPEC_GLOBAL_FLAGS: ReadonlySet<string> = new Set([

@@ -26,7 +26,7 @@ const GIT_SUBCMD_VALUE_FLAGS = new Set([
   '--shallow-since', '--shallow-exclude', '--negotiation-tip', '--refmap', '--sort',
   '--repo', '--bundle-uri', '--orphan', '--revision',
   '--strategy', '-X', '--strategy-option', '--onto', '--chmod',
-  '--local-user', '--upload-pack', '--receive-pack', '--exec',
+  '--local-user', '--upload-pack', '--receive-pack', '--exec', '--exclude',
 ]);
 
 function buildLongFlagPrefixBuckets(flags: Iterable<string>): ReadonlyMap<string, readonly string[]> {
@@ -143,14 +143,23 @@ interface GitPrefixScan {
   beforeDoubleDash: boolean;
 }
 
-export function assertValidGitConfigVal(configVal: string): void {
-  const strippedVal = stripWrappingQuotes(configVal);
-  const eqIdx = findConfigEqualsIndex(strippedVal);
-  const rawKey = stripWrappingQuotes((eqIdx === -1 ? strippedVal : strippedVal.slice(0, eqIdx)).trim());
+function blockIfDangerousGitConfigKey(rawKey: string): void {
   if (!isDangerousGitConfigKey(rawKey)) return;
   const safeLabel = rawKey.replace(/[\0\r\n]+/g, ' ');
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Blocked unsafe inline git config '-c ${safeLabel}' (cannot override aliases, hooks, fsmonitor, sshCommand, or credential helpers).`);
   process.exit(1);
+}
+
+export function assertValidGitConfigVal(configVal: string): void {
+  const strippedVal = stripWrappingQuotes(configVal);
+  const firstEqIdx = strippedVal.indexOf('=');
+  const firstKey = stripWrappingQuotes((firstEqIdx === -1 ? strippedVal : strippedVal.slice(0, firstEqIdx)).trim());
+  blockIfDangerousGitConfigKey(firstKey);
+  const quoteEqIdx = findConfigEqualsIndex(strippedVal);
+  if (quoteEqIdx !== firstEqIdx) {
+    const quoteKey = stripWrappingQuotes((quoteEqIdx === -1 ? strippedVal : strippedVal.slice(0, quoteEqIdx)).trim());
+    blockIfDangerousGitConfigKey(quoteKey);
+  }
 }
 
 const CLONE_SHORT_OTHER_VAL_RE = /^[obju]$/;

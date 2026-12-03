@@ -7,8 +7,8 @@ import {
 
 describe('Pass 110 Adversarial Performance Prompt Gates', () => {
     it('bumps AUDIT_PROMPT_REVISION and embeds Pass 16 AP1-AP2 rules', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-02-audit-pass123')
-        expect(PERFORMANCE_PROMPT_REVISION).toBe('2026-12-02-audit-pass123')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-03-audit-pass124')
+        expect(PERFORMANCE_PROMPT_REVISION).toBe('2026-12-03-audit-pass124')
 
         const perfDef = getPerformanceAuditPromptDefinition()
         const rendered = await Promise.resolve(
@@ -18,7 +18,7 @@ describe('Pass 110 Adversarial Performance Prompt Gates', () => {
             )
         )
         const text = rendered.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-02-audit-pass123')
+        expect(text).toContain('Prompt revision: 2026-12-03-audit-pass124')
         expect(text).toContain('fs.statSync')
         expect(text).toContain('WeakMap<readonly Dirent[], DirIndex>')
         expect(text).toContain('preceding-backslash parity')

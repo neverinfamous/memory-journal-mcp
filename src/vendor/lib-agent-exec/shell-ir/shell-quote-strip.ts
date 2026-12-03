@@ -5,7 +5,10 @@ import {
   findDoubleQuotedEndWithSubst,
   findDoubleQuotedParamSubstEnd,
   findDoubleQuotedParenSubstEnd,
+  findPwshBlockCommentEnd,
+  isPwshCommentBoundaryChar,
 } from './shell-subst.js';
+import { scanPosixHeredocSpans } from './shell-heredoc.js';
 
 const STRIP_COMMENT_PREV_RE = /[\s;(|&)]/;
 const STRIP_PWSH_COMMENT_PREV_RE = /[\s;(|&){]/;
@@ -80,12 +83,23 @@ export function stripQuotedShellText(source: string, dialect: ShellDialect = 'po
   const isPwsh = dialect === 'pwsh';
   const escChar = isPwsh ? '`' : '\\';
   const commentPrevRe = isPwsh ? STRIP_PWSH_COMMENT_PREV_RE : STRIP_COMMENT_PREV_RE;
+  const heredocs = !isPwsh ? scanPosixHeredocSpans(source) : [];
+  let hdIdx = 0;
   const len = source.length;
   let out = '';
   let cursor = 0;
   for (let i = 0; i < len; i++) {
+    if (!isPwsh && heredocs[hdIdx] !== undefined && i === heredocs[hdIdx]?.start) {
+      const hd = heredocs[hdIdx];
+      hdIdx++;
+      if (hd !== undefined) { i = hd.end - 1; continue; }
+    }
     const ch = source[i];
     if (ch === escChar) { i++; continue; }
+    if (isPwsh && ch === '<' && source[i + 1] === '#' && isPwshCommentBoundaryChar(i === 0 ? undefined : source[i - 1])) {
+      i = findPwshBlockCommentEnd(source, i) - 1;
+      continue;
+    }
     if (ch === '#' && (i === 0 || commentPrevRe.test(source[i - 1] ?? ''))) {
       const nl = source.indexOf('\n', i + 1);
       if (nl === -1) break;

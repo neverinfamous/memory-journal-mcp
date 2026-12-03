@@ -12,6 +12,7 @@ import {
   isSudoInteractiveFlag,
   isWrapperConsumingShortCluster,
   parseEnvSplitShortFlag,
+  parseSuCommandShortFlag,
   resolveWrapperDoubleDashIndex,
   skipLeadingEnvOptionsAndAssigns,
   tokenizeShellSegment,
@@ -23,17 +24,13 @@ import {
   PM_DELEGATE_SUBCOMMANDS,
   PM_RUNNER_DIR_FLAGS,
   PM_WRAPPER_BASES,
+  SYSTEM_WRAPPER_CHAIN_SET,
   SYSTEM_WRAPPER_VALUE_FLAGS,
   charSetFrom,
   normalizeToolBasename,
 } from './tool-specs.js';
 
 const CMD_WIN_EXT_RE = /\.(?:exe|cmd|bat)$/i;
-
-const SYSTEM_WRAPPER_CHAIN_SET: ReadonlySet<string> = new Set([
-  'sudo', 'sudo.exe', 'env', 'env.exe', 'timeout', 'timeout.exe', 'doas', 'nohup', 'stdbuf',
-  'time', 'exec', 'wsl', 'wsl.exe', 'nice', 'nice.exe', 'ionice', 'ionice.exe', 'setsid', 'chrt', 'taskset',
-]);
 
 const PM_SHORT_C_BOOL_CHARS: ReadonlySet<string> = charSetFrom('abdefghijklmnoqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ');
 const PM_SHORT_P_BOOL_CHARS: ReadonlySet<string> = charSetFrom('abcdefghijklmnoqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ');
@@ -238,6 +235,16 @@ export interface UnwrappedWrapperChain {
   readonly args: readonly string[];
   readonly viaWsl: boolean;
   readonly wasUnwrapped: boolean;
+  readonly truncated?: boolean;
+}
+
+function tryUnwrapSuCommandFlag(curArgs: readonly string[], idx: number): { body: string | undefined } | null {
+  const a = curArgs[idx] ?? '';
+  if (a === '--command') return { body: curArgs[idx + 1] };
+  if (a.startsWith('--command=')) return { body: a.slice('--command='.length) };
+  const shortSu = parseSuCommandShortFlag(a);
+  if (shortSu === null) return null;
+  return { body: shortSu.attached.length > 0 ? shortSu.attached : curArgs[idx + 1] };
 }
 
 export function isWrapperOrPmCommand(cmdBasename: string, includePm = true): boolean {
@@ -248,7 +255,7 @@ export function isWrapperOrPmCommand(cmdBasename: string, includePm = true): boo
 }
 
 /**
- * [INTENT]: Iteratively peel system wrappers (`sudo`, `env`, `env -S`, `timeout`, `wsl -e`, `taskset`, `chrt`, etc.)
+ * [INTENT]: Iteratively peel system wrappers (`sudo`, `env`, `env -S`, `su -c`, `timeout`, `wsl -e`, `taskset`, `chrt`, etc.)
  * and optional package-manager delegators (`npx`, `pnpm exec`, `bun x`) up to bounded depth 16.
  */
 export function unwrapCommandWrapperChain(
@@ -261,37 +268,38 @@ export function unwrapCommandWrapperChain(
   let curArgs: readonly string[] = args;
   let clonedArgs: string[] | null = null;
   let viaWsl = false;
+  let completedEarly = false;
 
   for (let depth = 0; depth < 16; depth++) {
     if (!SYSTEM_WRAPPER_CHAIN_SET.has(curBase)) {
-      if (includePm === false) break;
-      const pm = PM_WRAPPER_BASES.has(normalizeToolBasename(curBase))
-        ? inspectPmWrapperTokens(curBase, curArgs, includePm !== 'exec-only')
-        : null;
-      if (pm === null) break;
-      curBase = pm.base;
-      curArgs = pm.args;
-      clonedArgs = pm.args;
+      if (includePm === false) { completedEarly = true; break; }
+      const pm = PM_WRAPPER_BASES.has(normalizeToolBasename(curBase)) ? inspectPmWrapperTokens(curBase, curArgs, includePm !== 'exec-only') : null;
+      if (pm === null) { completedEarly = true; break; }
+      curBase = pm.base; curArgs = pm.args; clonedArgs = pm.args;
       continue;
     }
 
     const noExt = normalizeToolBasename(curBase);
     if (noExt === 'wsl') viaWsl = true;
     const valFlags = SYSTEM_WRAPPER_VALUE_FLAGS[curBase] ?? SYSTEM_WRAPPER_VALUE_FLAGS[noExt];
-    let skippedPosArg = false;
-    let sawPidFlag = false;
-    let nextIdx = -1;
+    let skippedPosArg = false, sawPidFlag = false, nextIdx = -1;
 
     for (let i = 0; i < curArgs.length; i++) {
       const a = curArgs[i];
       if (a === undefined) break;
       if (a === '--') {
+        if (noExt === 'su') { nextIdx = -1; break; }
         const c = resolveWrapperDoubleDashIndex(noExt, curArgs, i, skippedPosArg, sawPidFlag);
         nextIdx = c < curArgs.length ? c : -1;
         break;
       }
       if ((noExt === 'sudo' && isSudoInteractiveFlag(a)) || (noExt === 'doas' && isDoasInteractiveFlag(a))) {
         return { cmdBasename: 'bash', args: [], viaWsl, wasUnwrapped: true };
+      }
+      const suStep = noExt === 'su' ? tryUnwrapSuCommandFlag(curArgs, i) : null;
+      if (suStep !== null) {
+        if (suStep.body !== undefined) { curBase = 'sh'; clonedArgs = ['-c', suStep.body]; curArgs = clonedArgs; nextIdx = -2; }
+        break;
       }
       const flagKey = noExt === 'wsl' ? a.toLowerCase() : a;
       if (noExt === 'wsl' && (flagKey === '-e' || flagKey === '--exec')) { nextIdx = i + 1; break; }
@@ -305,13 +313,14 @@ export function unwrapCommandWrapperChain(
       if ((valFlags !== undefined && valFlags.has(flagKey)) || isWrapperConsumingShortCluster(noExt, a)) { i++; continue; }
       if (a.startsWith('-')) continue;
       if ((noExt === 'env' || noExt === 'sudo') && ENV_ASSIGN_RE.test(a)) continue;
+      if (noExt === 'su') continue;
       if (!skippedPosArg && (noExt === 'timeout' || ((noExt === 'taskset' || noExt === 'chrt') && !sawPidFlag))) { skippedPosArg = true; continue; }
       nextIdx = i;
       break;
     }
 
     if (nextIdx === -2) continue;
-    if (nextIdx === -1 || curArgs[nextIdx] === undefined) break;
+    if (nextIdx === -1 || curArgs[nextIdx] === undefined) { completedEarly = true; break; }
     const innerCmd = curArgs[nextIdx] ?? '';
     const innerSlash = Math.max(innerCmd.lastIndexOf('/'), innerCmd.lastIndexOf('\\'));
     curBase = (innerSlash >= 0 ? innerCmd.slice(innerSlash + 1) : innerCmd).toLowerCase();
@@ -319,5 +328,6 @@ export function unwrapCommandWrapperChain(
     curArgs = clonedArgs;
   }
 
-  return { cmdBasename: curBase, args: clonedArgs ?? args, viaWsl, wasUnwrapped: clonedArgs !== null };
+  const truncated = !completedEarly && isWrapperOrPmCommand(curBase, includePm !== false);
+  return { cmdBasename: curBase, args: clonedArgs ?? args, viaWsl, wasUnwrapped: clonedArgs !== null, ...(truncated ? { truncated: true } : {}) };
 }

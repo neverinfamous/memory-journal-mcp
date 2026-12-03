@@ -150,6 +150,17 @@ export const PM_COMMON_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '--filter', '-F',
 ]);
 
+export const SYSTEM_WRAPPER_CHAIN_SET: ReadonlySet<string> = new Set([
+  'sudo', 'sudo.exe', 'env', 'env.exe', 'su', 'su.exe', 'timeout', 'timeout.exe', 'doas', 'nohup', 'stdbuf',
+  'time', 'exec', 'wsl', 'wsl.exe', 'nice', 'nice.exe', 'ionice', 'ionice.exe', 'setsid', 'chrt', 'taskset',
+]);
+export const WRAPPER_OR_PM_CHAIN_SET: ReadonlySet<string> = new Set([
+  ...SYSTEM_WRAPPER_CHAIN_SET,
+  'npx', 'npx.exe', 'npx.cmd', 'pnpx', 'pnpx.exe', 'pnpx.cmd', 'bunx', 'bunx.exe', 'bunx.cmd',
+  'pnpm', 'pnpm.exe', 'pnpm.cmd', 'npm', 'npm.exe', 'npm.cmd', 'yarn', 'yarn.exe', 'yarn.cmd',
+  'bun', 'bun.exe', 'bun.cmd',
+]);
+
 export const WSL_SESSION_VALUE_FLAG_SET: ReadonlySet<string> = new Set([
   '-d', '--distribution', '-u', '--user', '--cd', '--shell-type',
 ]);

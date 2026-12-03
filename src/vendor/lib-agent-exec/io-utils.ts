@@ -89,10 +89,41 @@ export function appendOutputTail(currentTail: string, chunk: string): string {
   return next.length > TAIL_MAX_LENGTH ? next.slice(-TAIL_TRIM_LENGTH) : next;
 }
 
-const ANSI_TUI_DEC_MODE_RE = new RegExp(`(?:${String.fromCharCode(0x1b)}\\[|${String.fromCharCode(0x9b)})\\?(?:\\d+;)*(?:47|1047|1049|2004)(?:;\\d+)*h`);
+const ANSI_TUI_MODES: ReadonlySet<string> = new Set(['47', '1047', '1049', '2004']);
+const CSI_DEC_ESC_PREFIX = `${String.fromCharCode(0x1b)}[?`;
+const CSI_DEC_C1_PREFIX = `${String.fromCharCode(0x9b)}?`;
+
+function matchesCsiDecModeAt(tail: string, modeStart: number): { matched: boolean; nextIdx: number } {
+  let j = modeStart;
+  let segStart = modeStart;
+  let sawTuiMode = false;
+  while (j < tail.length) {
+    const code = tail.charCodeAt(j);
+    if (code >= 48 && code <= 57) { j++; continue; }
+    if (code === 59 || code === 104) {
+      if (j === segStart) return { matched: false, nextIdx: j + 1 };
+      if (!sawTuiMode && ANSI_TUI_MODES.has(tail.slice(segStart, j))) sawTuiMode = true;
+      if (code === 104) return { matched: sawTuiMode, nextIdx: j + 1 };
+      segStart = j + 1;
+      j++;
+      continue;
+    }
+    return { matched: false, nextIdx: j + 1 };
+  }
+  return { matched: false, nextIdx: tail.length };
+}
 
 export function hasAnsiTuiSequence(tail: string): boolean {
-  return ANSI_TUI_DEC_MODE_RE.test(tail);
+  if (!tail.includes(CSI_DEC_ESC_PREFIX) && !tail.includes(CSI_DEC_C1_PREFIX)) return false;
+  for (const prefix of [CSI_DEC_ESC_PREFIX, CSI_DEC_C1_PREFIX]) {
+    let idx = tail.indexOf(prefix);
+    while (idx !== -1) {
+      const scan = matchesCsiDecModeAt(tail, idx + prefix.length);
+      if (scan.matched) return true;
+      idx = tail.indexOf(prefix, scan.nextIdx);
+    }
+  }
+  return false;
 }
 
 export function pauseStreamUntilDrained(
@@ -258,19 +289,19 @@ function dispatchWebhookChunk(
   pinnedTargetPromise: Promise<Awaited<ReturnType<typeof resolvePinnedWebhookTarget>>>,
   config: WebhookStreamConfig,
 ): Promise<void> {
-  let bodyPayload: string | Uint8Array = data;
-  if (payload.webhookPayloadTemplate) {
-    const chunkStr = data.toString('utf8');
-    bodyPayload = renderWebhookTemplate(
-      payload.webhookPayloadTemplate,
-      'integrationContext' in payload ? payload.integrationContext : null,
-      { stdout: kind === 'STDOUT' ? chunkStr : '', stderr: kind === 'STDERR' ? chunkStr : '', success: true, code: null, signal: null },
-    );
-  }
-  const reqInit: PinnedWebhookRequestInit = { method: config.method, headers: config.headers, timeoutMs: config.timeoutMs };
-  if (config.sendBody) reqInit.body = bodyPayload;
-
   const req = (async (): Promise<void> => {
+    let bodyPayload: string | Uint8Array = data;
+    if (payload.webhookPayloadTemplate) {
+      const chunkStr = data.toString('utf8');
+      bodyPayload = renderWebhookTemplate(
+        payload.webhookPayloadTemplate,
+        'integrationContext' in payload ? payload.integrationContext : null,
+        { stdout: kind === 'STDOUT' ? chunkStr : '', stderr: kind === 'STDERR' ? chunkStr : '', success: true, code: null, signal: null },
+      );
+    }
+    const reqInit: PinnedWebhookRequestInit = { method: config.method, headers: config.headers, timeoutMs: config.timeoutMs };
+    if (config.sendBody) reqInit.body = bodyPayload;
+
     const pinnedTarget = await pinnedTargetPromise;
     if (pinnedTarget === null) {
       recordAgentIssue('WEBHOOK_DELIVERY_FAILED', 'Invalid or unsafe webhook stream URL', payload, { targetUrl: filePath, method: config.method });

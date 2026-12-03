@@ -93,7 +93,9 @@ export function recordAgentIssue(issueType: string, message: string, payload?: u
       0o600,
     );
     try {
-      if (issuesStat !== undefined && issuesStat.size > MAX_ISSUES_LOG_BYTES) {
+      const fst = fs.fstatSync(fd);
+      if (!fst.isFile()) return;
+      if (fst.size > MAX_ISSUES_LOG_BYTES) {
         fs.ftruncateSync(fd, 0);
       }
       fs.writeSync(fd, entry, undefined, 'utf8');
@@ -199,6 +201,9 @@ function isAccessibleExecutable(full: string, isWin: boolean): boolean {
  * Returns the absolute path, or null when the binary is not installed natively.
  */
 export function resolveNativeBinary(name: string): string | null {
+  if (name.length === 0 || name === '.' || name === '..' || name.includes('/') || name.includes('\\') || name.includes(':') || name.includes('\0')) {
+    return null;
+  }
   const state = getNativeBinaryCacheState();
   const isWin = process.platform === 'win32';
   const cacheKey = isWin ? name.toLowerCase() : name;

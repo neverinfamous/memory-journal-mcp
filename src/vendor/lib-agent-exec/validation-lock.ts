@@ -316,7 +316,8 @@ function pruneStaleReclaimDir(reclaimDir: string, isPidAliveFn: (pid: number) =>
 function tryAcquireReclaimMutex(reclaimDir: string, isPidAliveFn: (pid: number) => boolean): boolean {
   try {
     fs.mkdirSync(reclaimDir, { mode: 0o700 });
-    try { fs.writeFileSync(`${reclaimDir}.owner`, String(process.pid), { encoding: 'utf8', mode: 0o600 }); }
+    unlinkReclaimOwner(reclaimDir);
+    try { fs.writeFileSync(`${reclaimDir}.owner`, String(process.pid), { encoding: 'utf8', flag: 'wx', mode: 0o600 }); }
     catch (ownerErr: unknown) { if (!isIgnorableLockFsError(ownerErr)) console.error(`⚠️ Reclaim owner write error: ${ownerErr instanceof Error ? ownerErr.message : String(ownerErr)}`); }
     return true;
   } catch (err: unknown) {

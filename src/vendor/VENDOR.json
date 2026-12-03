@@ -160,6 +160,7 @@
         "resolver-flag.ts",
         "schema-primitives.ts",
         "schema.ts",
+        "shell-ir/shell-heredoc.ts",
         "shell-ir/shell-lexer.ts",
         "shell-ir/shell-parser.ts",
         "shell-ir/shell-quote-strip.ts",
@@ -174,8 +175,8 @@
         "wsl-command-wrapper.ts",
         "wsl-env-sanitizer.ts"
       ],
-      "syncedAt": "2026-12-03T11:51:23.255Z",
-      "syncedFromCommit": "a3e756ae1d781105edeb5fc1d2ba2d21a9f65971"
+      "syncedAt": "2026-12-03T14:16:35.798Z",
+      "syncedFromCommit": "82df034b61dbeb6cedaae8468782862d9f6a727b"
     },
     "commit": {
       "source": ".agents/scripts",

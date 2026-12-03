@@ -350,6 +350,9 @@ export function guardDirectCommandMode(ctx: ExecutionContext, isSyntheticShellBo
   const unwrapped = payload.type === 'command' && isWrapperOrPmCommand(cmdBasename, true)
     ? unwrapShellWrapperChain(cmdBasename, args, true)
     : undefined;
+  if (unwrapped?.truncated === true) {
+    blockExecution(`Command wrapper chain exceeded maximum unwrapping depth (16).`, [`Simplify nested wrapper invocations before running.`]);
+  }
   const targetCmd = unwrapped !== undefined ? unwrapped.cmdBasename : cmdBasename.toLowerCase();
   const targetArgs: string[] = unwrapped !== undefined && unwrapped.wasUnwrapped ? [...unwrapped.args] : args;
   const isDirectTarget = unwrapped === undefined || (!unwrapped.wasUnwrapped && targetCmd === cmdBasename.toLowerCase());

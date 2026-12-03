@@ -67,7 +67,7 @@ export function appendWslEnvArgs(out: string[], payloadEnv?: Record<string, unkn
     for (const k in payloadEnv) {
       if (!Object.hasOwn(payloadEnv, k)) continue;
       const v = payloadEnv[k];
-      if (v === undefined || v === null || k.length === 0 || /[=\r\n\0]/.test(k)) continue;
+      if (v === undefined || v === null || k.length === 0 || k.startsWith('-') || /[=\r\n\0]/.test(k)) continue;
       const strVal = typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? String(v) : '';
       if (strVal.length === 0 && typeof v !== 'string') continue;
       const upperKey = k.toUpperCase();
@@ -89,7 +89,7 @@ export function appendWslEnvArgs(out: string[], payloadEnv?: Record<string, unkn
   for (const k in envOverrides) {
     if (!Object.hasOwn(envOverrides, k)) continue;
     const v = envOverrides[k];
-    if (v === undefined) continue;
+    if (v === undefined || k.length === 0 || k.startsWith('-') || /[=\r\n\0]/.test(k)) continue;
     const defEntry = defaultWslEnvPairMap.get(k);
     if (defEntry !== undefined && defEntry.val === v) {
       out.push(defEntry.pair);
