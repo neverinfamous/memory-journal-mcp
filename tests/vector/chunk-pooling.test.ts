@@ -8,6 +8,7 @@ import { VectorSearchManager } from '../../src/vector/vector-search-manager/inde
 import { formatEntryForEmbedding } from '../../src/vector/vector-search-manager/candidate-search.js'
 import {
     EMBEDDING_FORMAT_VERSION,
+    HEAD_CHUNK_WEIGHT,
     MAX_CHUNKS_PER_ENTRY,
     MAX_ONNX_CHUNK_BATCH,
     embedEntriesWithChunkPooling,
@@ -54,6 +55,10 @@ describe('Phase 3: Anchor-enriched chunk-pooled embeddings & non-destructive for
         expect(norm).toBeCloseTo(1.0, 5)
         expect(pooled[0]).toBeCloseTo(Math.SQRT1_2, 5)
         expect(pooled[1]).toBeCloseTo(Math.SQRT1_2, 5)
+
+        // Gentle head-weighted pooling prioritizes chunk 0 (title/metadata/anchors)
+        const headWeighted = meanPoolAndNormalize([v1, v2], 4, HEAD_CHUNK_WEIGHT)
+        expect(headWeighted[0]).toBeGreaterThan(headWeighted[1] ?? 0)
 
         // Opposite vectors cancel to zero norm -> falls back to vectors[0]
         const cancel = meanPoolAndNormalize([new Float32Array([1, 0]), new Float32Array([-1, 0])], 2)

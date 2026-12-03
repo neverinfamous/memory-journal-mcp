@@ -100,8 +100,9 @@ export function buildImportanceCte(
 }
 
 /**
- * Build a materialized FTS-scoped importance CTE so `${ftsTable} MATCH ?` runs once
- * and `rel_stats`/`anchor_stats` only probe workspace/project-scoped matching entries.
+ * Build a materialized FTS-scoped importance CTE so `${ftsTable} MATCH ?` (or unescaped
+ * `fts.content LIKE ?` for `fts_trigram` `detail=none`) runs once and `rel_stats`/`anchor_stats`
+ * only probe workspace/project-scoped matching entries.
  */
 export function buildScopedFtsImportanceCte(
     scopedWorkspace = false,
@@ -113,7 +114,8 @@ export function buildScopedFtsImportanceCte(
     }
 ): string {
     const ftsTable = options?.ftsTable ?? 'fts_content'
-    const conds = [`${ftsTable} MATCH ?`, 'mj.deleted_at IS NULL']
+    const ftsPred = ftsTable === 'fts_trigram' ? 'fts.content LIKE ?' : `${ftsTable} MATCH ?`
+    const conds = [ftsPred, 'mj.deleted_at IS NULL']
     if (options?.includeArchived !== true) conds.push('mj.is_archived = 0')
     if (scopedWorkspace) conds.push('mj.workspace_id = ?')
     if (options?.projectNumber === true) conds.push('mj.project_number = ?')

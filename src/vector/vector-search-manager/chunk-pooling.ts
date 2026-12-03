@@ -13,6 +13,7 @@ export const CHUNK_SIZE_CHARS = 700
 export const CHUNK_OVERLAP_CHARS = 100
 export const MAX_CHUNKS_PER_ENTRY = 6
 export const MAX_ONNX_CHUNK_BATCH = 32
+export const HEAD_CHUNK_WEIGHT = 1.5
 
 const MIN_NORM_EPSILON = 1e-12
 
@@ -57,24 +58,34 @@ export function splitIntoEmbeddingChunks(text: string): string[] {
     return chunks.length > 0 ? chunks : [text]
 }
 
-/** Mean-pool chunk embeddings and L2 re-normalize into a single unit vector (with zero-norm guard). */
+/**
+ * Pool chunk embeddings (with optional gentle head-chunk boost to prevent 6-chunk dilution
+ * of title/metadata/opening concepts) and L2 re-normalize into a single unit vector.
+ */
 export function meanPoolAndNormalize(
     vectors: readonly Float32Array[],
-    dimensions: number
+    dimensions: number,
+    headWeight = 1.0
 ): Float32Array {
     if (vectors.length === 0) return new Float32Array(dimensions)
     if (vectors.length === 1 && vectors[0] !== undefined) return vectors[0]
 
+    const safeHeadWeight = Number.isFinite(headWeight) && headWeight > 0 ? headWeight : 1.0
     const pooled = new Float32Array(dimensions)
-    for (const vec of vectors) {
+    let totalWeight = 0
+    for (let idx = 0; idx < vectors.length; idx++) {
+        const vec = vectors[idx]
+        if (vec === undefined) continue
+        const w = idx === 0 ? safeHeadWeight : 1.0
+        totalWeight += w
         for (let i = 0; i < dimensions; i++) {
-            pooled[i] = (pooled[i] ?? 0) + (vec[i] ?? 0)
+            pooled[i] = (pooled[i] ?? 0) + (vec[i] ?? 0) * w
         }
     }
-    const invCount = 1 / vectors.length
+    const invWeight = totalWeight > 0 ? 1 / totalWeight : 1
     let normSq = 0
     for (let i = 0; i < dimensions; i++) {
-        const avg = (pooled[i] ?? 0) * invCount
+        const avg = (pooled[i] ?? 0) * invWeight
         pooled[i] = avg
         normSq += avg * avg
     }
@@ -91,12 +102,14 @@ export function meanPoolAndNormalize(
 
 interface FlattenedChunk {
     entryIdx: number
+    chunkIdx: number
     text: string
 }
 
 /**
  * Flatten multi-chunk entries, length-sort chunks to minimize ONNX attention padding,
- * embed in bounded `MAX_ONNX_CHUNK_BATCH = 32` sub-batches, and mean-pool + L2-normalize per entry.
+ * embed in bounded `MAX_ONNX_CHUNK_BATCH = 32` sub-batches, restore original chunk order,
+ * and head-weighted mean-pool + L2-normalize per entry.
  */
 export async function embedEntriesWithChunkPooling(
     texts: readonly string[],
@@ -106,16 +119,22 @@ export async function embedEntriesWithChunkPooling(
     if (texts.length === 0) return []
 
     const flattened: FlattenedChunk[] = []
+    const chunkCounts = new Array<number>(texts.length).fill(0)
     for (let entryIdx = 0; entryIdx < texts.length; entryIdx++) {
         const text = texts[entryIdx] ?? ''
-        for (const chunk of splitIntoEmbeddingChunks(text)) {
-            flattened.push({ entryIdx, text: chunk })
+        const chunks = splitIntoEmbeddingChunks(text)
+        chunkCounts[entryIdx] = chunks.length
+        for (let chunkIdx = 0; chunkIdx < chunks.length; chunkIdx++) {
+            const chunk = chunks[chunkIdx]
+            if (chunk !== undefined) {
+                flattened.push({ entryIdx, chunkIdx, text: chunk })
+            }
         }
     }
 
     flattened.sort((a, b) => a.text.length - b.text.length)
 
-    const entryVectors = new Map<number, Float32Array[]>()
+    const entryVectors = new Map<number, (Float32Array | undefined)[]>()
     const entryErrors = new Map<number, unknown>()
 
     for (let offset = 0; offset < flattened.length; offset += MAX_ONNX_CHUNK_BATCH) {
@@ -127,9 +146,12 @@ export async function embedEntriesWithChunkPooling(
             const outcome = settled[i]
             if (item === undefined || outcome === undefined) continue
             if (outcome.status === 'fulfilled') {
-                const list = entryVectors.get(item.entryIdx) ?? []
-                list.push(outcome.value)
-                entryVectors.set(item.entryIdx, list)
+                let slots = entryVectors.get(item.entryIdx)
+                if (slots === undefined) {
+                    slots = new Array<Float32Array | undefined>(chunkCounts[item.entryIdx] ?? 0)
+                    entryVectors.set(item.entryIdx, slots)
+                }
+                slots[item.chunkIdx] = outcome.value
             } else if (!entryErrors.has(item.entryIdx)) {
                 entryErrors.set(item.entryIdx, outcome.reason)
             }
@@ -142,12 +164,16 @@ export async function embedEntriesWithChunkPooling(
             results.push({ status: 'rejected', reason: entryErrors.get(entryIdx) })
             continue
         }
-        const vecs = entryVectors.get(entryIdx)
+        const slots = entryVectors.get(entryIdx)
+        const vecs = slots?.filter((v): v is Float32Array => v !== undefined)
         if (vecs === undefined || vecs.length === 0) {
             results.push({ status: 'rejected', reason: new Error('No chunk embeddings produced') })
             continue
         }
-        results.push({ status: 'fulfilled', value: meanPoolAndNormalize(vecs, dimensions) })
+        results.push({
+            status: 'fulfilled',
+            value: meanPoolAndNormalize(vecs, dimensions, HEAD_CHUNK_WEIGHT),
+        })
     }
     return results
 }

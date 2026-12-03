@@ -330,20 +330,20 @@ function appendQueryTextConditions(
     useMaterializedFtsOuter: boolean,
     sanitizedFts: string,
     ftsTable: FtsTable,
-    shortTokens: readonly string[] | undefined
+    verifyTokens: readonly string[] | undefined
 ): void {
     if (queryStr.length === 0) return
     if (useFts && !useMaterializedFtsOuter) {
-        conditions.push(`${ftsTable} MATCH ?`)
+        conditions.push(ftsTable === 'fts_trigram' ? 'fts.content LIKE ?' : `${ftsTable} MATCH ?`)
         params.push(sanitizedFts)
     } else if (!useFts) {
         conditions.push(`e.content LIKE '%' || ? || '%' ESCAPE '\\'`)
         params.push(sanitizeSearchQuery(queryStr))
     }
-    if (useFts && shortTokens !== undefined && shortTokens.length > 0) {
-        for (const tok of shortTokens) {
+    if (useFts && verifyTokens !== undefined && verifyTokens.length > 0) {
+        for (const escapedTok of verifyTokens) {
             conditions.push(`e.content LIKE '%' || ? || '%' ESCAPE '\\'`)
-            params.push(sanitizeSearchQuery(tok))
+            params.push(escapedTok)
         }
     }
 }
@@ -385,7 +385,7 @@ export function buildSearchQuery(
     keysetId: number,
     preSanitizedFts?: string,
     ftsTable: FtsTable = 'fts_content',
-    shortTokens?: readonly string[],
+    verifyTokens?: readonly string[],
     ftsHitsLimit?: number
 ): { sql: string; params: unknown[] } {
     const needsImportance = options?.sortBy === 'importance' || options?.sortBy === 'blended'
@@ -414,7 +414,7 @@ export function buildSearchQuery(
         params.push(targetWs)
     }
     if (options?.includeArchived !== true && !useMaterializedFtsOuter) conditions.push('e.is_archived = 0')
-    appendQueryTextConditions(conditions, params, queryStr, useFts, useMaterializedFtsOuter, sanitizedFts, ftsTable, shortTokens)
+    appendQueryTextConditions(conditions, params, queryStr, useFts, useMaterializedFtsOuter, sanitizedFts, ftsTable, verifyTokens)
     appendFilterConditions(conditions, params, options, anchorSeed !== undefined)
     if (hasKeyset) {
         if (useFts || needsImportance) {

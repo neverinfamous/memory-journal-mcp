@@ -32,7 +32,7 @@ afterEach(() => {
 })
 
 describe('Migration 029: fts_trigram, triggers, covering indexes & drift healing', () => {
-    it('creates fts_trigram with INDEX 32:M1 and covering anchor indexes under trusted_schema = OFF', async () => {
+    it('creates fts_trigram with INDEX 32:L0 and covering anchor indexes under trusted_schema = OFF', async () => {
         const dbPath = makeTempDbPath()
         const adapter = new TestableDatabaseAdapter(dbPath)
         await adapter.initialize()
@@ -55,12 +55,12 @@ describe('Migration 029: fts_trigram, triggers, covering indexes & drift healing
 
             const trigramPlan = db
                 .prepare<unknown[], { detail: string }>(
-                    `EXPLAIN QUERY PLAN SELECT fts.rowid FROM fts_trigram fts WHERE fts_trigram MATCH ? ORDER BY fts.rank`
+                    `EXPLAIN QUERY PLAN SELECT fts.rowid FROM fts_trigram fts WHERE fts.content LIKE ? ORDER BY fts.rank`
                 )
-                .all('"SearchQuery"')
+                .all('%SearchQuery%')
                 .map((r) => r.detail)
                 .join(' | ')
-            expect(trigramPlan).toContain('VIRTUAL TABLE INDEX 32:M1')
+            expect(trigramPlan).toContain('VIRTUAL TABLE INDEX 32:L0')
 
             const anchorPathPlan = db
                 .prepare<unknown[], { detail: string }>(

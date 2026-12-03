@@ -47,7 +47,9 @@ function fetchPostLimitSnippets(
     entryIds: number[]
 ): Map<number, string> {
     const snippetMap = new Map<number, string>()
-    if (entryIds.length === 0 || sanitizedFts === '') return snippetMap
+    // [INVARIANT] `fts_trigram` uses `detail=none`, where SQLite rejects `snippet(...)` with
+    // `detail!=full`; trigram highlights are hydrated in JS by `buildUniversalHighlights`.
+    if (ftsTable === 'fts_trigram' || entryIds.length === 0 || sanitizedFts === '') return snippetMap
     for (const { placeholders, params } of bucketInParams(entryIds, SCOPED_IN_PARAM_BUCKETS)) {
         const rows = db
             .prepare<unknown[], { id: number; highlight_snippet: string }>(
@@ -72,7 +74,7 @@ interface ExecuteQueryArgs {
     strategy?: MatchStrategy | undefined
     preSanitizedFts?: string | undefined
     ftsTable?: FtsTable | undefined
-    shortTokens?: readonly string[] | undefined
+    verifyTokens?: readonly string[] | undefined
     ftsHitsLimit?: number | undefined
 }
 
@@ -86,7 +88,7 @@ function executeSearchQuery(args: ExecuteQueryArgs): SearchPage {
         strategy,
         preSanitizedFts,
         ftsTable = 'fts_content',
-        shortTokens,
+        verifyTokens,
         ftsHitsLimit,
     } = args
     const { db, tagsMgr } = context
@@ -100,7 +102,7 @@ function executeSearchQuery(args: ExecuteQueryArgs): SearchPage {
         position.keysetId,
         preSanitizedFts,
         ftsTable,
-        shortTokens,
+        verifyTokens,
         ftsHitsLimit
     )
     const rows = db.prepare(sql).all(params)
@@ -133,7 +135,7 @@ function executeSearchQuery(args: ExecuteQueryArgs): SearchPage {
     if (nextCursor !== undefined) {
         result.nextCursor = nextCursor
     }
-    if (useFts && options?.includeHighlights === true) {
+    if (useFts && ftsTable !== 'fts_trigram' && options?.includeHighlights === true) {
         if (entries.length > 0) {
             const sanitized = preSanitizedFts ?? sanitizeFtsQuery(queryStr)
             const snippetMap = fetchPostLimitSnippets(
@@ -222,7 +224,7 @@ function tryTrigramPage(
     position: SearchPosition,
     trigramPlan: ReturnType<typeof buildTrigramQuery>
 ): { ran: boolean; page: SearchPage | null } {
-    if (trigramPlan.matchExpr === '') return { ran: false, page: null }
+    if (trigramPlan === null) return { ran: false, page: null }
     try {
         const page = executeSearchQuery({
             context,
@@ -231,9 +233,9 @@ function tryTrigramPage(
             useFts: true,
             position,
             strategy: 'trigram',
-            preSanitizedFts: trigramPlan.matchExpr,
+            preSanitizedFts: trigramPlan.probeLikePattern,
             ftsTable: 'fts_trigram',
-            shortTokens: trigramPlan.shortTokens,
+            verifyTokens: trigramPlan.verifyTokens,
         })
         return { ran: true, page }
     } catch (err) {
@@ -341,7 +343,10 @@ function runPageOneTextCascade(
     if (relaxedRes !== null && relaxedRes.entries.length > 0) return relaxedRes
 
     const singleTokenTrigramMiss =
-        trigramAttempt.ran && trigramPlan.tokenCount === 1 && trigramPlan.shortTokens.length === 0
+        trigramAttempt.ran &&
+        trigramPlan !== null &&
+        trigramPlan.verifyTokens.length === 1 &&
+        !trigramPlan.truncated
     if (options?.skipLikeFallback !== true && !singleTokenTrigramMiss) {
         const likeFallback = runLikePage(context, queryStr, options, position)
         if (likeFallback.entries.length > 0) return likeFallback

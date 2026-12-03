@@ -154,6 +154,12 @@ test('searchEntries (fts_trigram substring)', async ({ bench }) => {
     }).run()
 })
 
+test('searchEntries (fts_trigram multi-token substring)', async ({ bench }) => {
+    await bench('searchEntries (fts_trigram multi-token substring)', () => {
+        readDb.searchEntries('chmark operat', { limit: 20 })
+    }).run()
+})
+
 test('searchEntries (fts_relaxed + blended)', async ({ bench }) => {
     await bench('searchEntries (fts_relaxed + blended)', () => {
         readDb.searchEntries('dummy nonexistentBenchToken', { limit: 20, sortBy: 'blended' })

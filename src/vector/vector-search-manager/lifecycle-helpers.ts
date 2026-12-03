@@ -11,6 +11,7 @@ import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { formatEntryForEmbedding, runPipelineBatchEmbeddingsSettled, embedTextsSequentiallySettled, upsertEntryChunksSequentially } from './candidate-search.js'
 import {
     EMBEDDING_FORMAT_VERSION,
+    HEAD_CHUNK_WEIGHT,
     meanPoolAndNormalize,
     splitIntoEmbeddingChunks,
 } from './chunk-pooling.js'
@@ -196,7 +197,7 @@ export async function runAddSingleVectorEntry(opts: {
                 chunkVecs.push(await opts.generateEmbedding(chunk))
             }
             const dims = chunkVecs[0]?.length ?? 0
-            embedding = meanPoolAndNormalize(chunkVecs, dims)
+            embedding = meanPoolAndNormalize(chunkVecs, dims, HEAD_CHUNK_WEIGHT)
         }
         if (
             opts.isDisposed() ||

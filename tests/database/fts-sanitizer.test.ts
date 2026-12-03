@@ -80,32 +80,43 @@ describe('sanitizeFtsQuery', () => {
 })
 
 describe('buildTrigramQuery', () => {
-    it('wraps >= 3-codepoint tokens in double quotes and preserves % and _ literally', () => {
-        const plan = buildTrigramQuery('SearchQuery 100% foo_bar')
-        expect(plan.matchExpr).toBe('"SearchQuery" "100%" "foo_bar"')
-        expect(plan.shortTokens).toEqual([])
-        expect(plan.tokenCount).toBe(3)
+    it('selects the most selective indexable token for probeLikePattern and escapes all verifyTokens', () => {
+        const plan = buildTrigramQuery('100% SearchQuery foo_bar')
+        expect(plan).not.toBeNull()
+        expect(plan?.probeLikePattern).toBe('%SearchQuery%')
+        expect(plan?.verifyTokens).toEqual(['100\\%', 'SearchQuery', 'foo\\_bar'])
+        expect(plan?.truncated).toBe(false)
     })
 
-    it('partitions < 3-char tokens into shortTokens (capped at 4) and strips quotes/control chars', () => {
-        const plan = buildTrigramQuery('a b c d e "Search\u0000Query"')
-        expect(plan.matchExpr).toBe('"Search" "Query"')
-        expect(plan.shortTokens).toEqual(['a', 'b', 'c', 'd'])
-        expect(plan.tokenCount).toBe(2)
+    it('returns null when no token has a >= 3 code-point non-wildcard run', () => {
+        expect(buildTrigramQuery('a b c')).toBeNull()
+        expect(buildTrigramQuery('ab_cd%ef')).toBeNull()
+        expect(buildTrigramQuery('""   \u0000')).toBeNull()
+    })
+
+    it('strips quotes/control chars and includes < 3-char tokens in verifyTokens', () => {
+        const plan = buildTrigramQuery('a b "Search\u0000Query"')
+        expect(plan).not.toBeNull()
+        expect(plan?.probeLikePattern).toBe('%Search%')
+        expect(plan?.verifyTokens).toEqual(['a', 'b', 'Search', 'Query'])
+        expect(plan?.truncated).toBe(true)
     })
 
     it('counts UTF-16 surrogate pairs by code points and caps at 64 code points and 8 tokens', () => {
         const emoji2 = '😀😀'
         const emoji3 = '😀😀😀'
         const planEmoji = buildTrigramQuery(`${emoji2} ${emoji3}`)
-        expect(planEmoji.shortTokens).toEqual([emoji2])
-        expect(planEmoji.matchExpr).toBe(`"${emoji3}"`)
+        expect(planEmoji).not.toBeNull()
+        expect(planEmoji?.probeLikePattern).toBe(`%${emoji3}%`)
+        expect(planEmoji?.verifyTokens).toEqual([emoji2, emoji3])
 
         const longToken = 'a'.repeat(80)
         const manyTokens = Array.from({ length: 12 }, (_, i) => `tok${String(i)}`).join(' ')
         const bounded = buildTrigramQuery(`${longToken} ${manyTokens}`)
-        expect(bounded.tokenCount).toBe(8)
-        expect(bounded.matchExpr.split(' ')[0]).toBe(`"${'a'.repeat(64)}"`)
+        expect(bounded).not.toBeNull()
+        expect(bounded?.verifyTokens).toHaveLength(8)
+        expect(bounded?.probeLikePattern).toBe(`%${'a'.repeat(64)}%`)
+        expect(bounded?.truncated).toBe(true)
     })
 })
 

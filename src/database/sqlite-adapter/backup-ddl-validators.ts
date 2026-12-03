@@ -141,6 +141,7 @@ const FTS_CONTENT_COL_RE = /^["`[]?content["`\]]?$/i
 const FTS_CONTENT_TABLE_RE =
     /^content\s*=\s*(?:'memory_journal'|"memory_journal"|`memory_journal`|\[memory_journal\]|memory_journal)$/i
 const FTS_CONTENT_ROWID_RE = /^content_rowid\s*=\s*(?:'id'|"id"|`id`|\[id\]|id)$/i
+const FTS_DETAIL_NONE_RE = /^detail\s*=\s*(?:'none'|"none"|none)$/i
 
 function isValidTrigramTokenizerOption(arg: string): boolean {
     const match = TRIGRAM_TOKENIZE_EXTRACT_RE.exec(arg)
@@ -208,12 +209,13 @@ function isValidFtsTrigramDdl(cleanSql: string): boolean {
     const extracted = extractTrailingParenBody(cleanSql, FTS_TRIGRAM_PREFIX_RE)
     if (extracted === null || (extracted.tail !== '' && extracted.tail !== ';')) return false
     const args = splitTopLevelSqlArgs(extracted.body)
-    if (args?.length !== 4) return false
+    if (args === null || args.length < 4 || args.length > 5) return false
 
     let hasContentCol = false
     let hasContentTable = false
     let hasContentRowid = false
     let hasTokenizer = false
+    let hasDetailNone = false
     for (const arg of args) {
         if (FTS_CONTENT_COL_RE.test(arg)) {
             if (hasContentCol) return false
@@ -227,6 +229,9 @@ function isValidFtsTrigramDdl(cleanSql: string): boolean {
         } else if (isValidTrigramTokenizerOption(arg)) {
             if (hasTokenizer) return false
             hasTokenizer = true
+        } else if (FTS_DETAIL_NONE_RE.test(arg)) {
+            if (hasDetailNone) return false
+            hasDetailNone = true
         } else {
             return false
         }

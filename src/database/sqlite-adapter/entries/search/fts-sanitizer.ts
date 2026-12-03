@@ -1,3 +1,5 @@
+import { sanitizeSearchQuery } from '../../../../utils/security-utils.js'
+
 // ============================================================================
 // FTS5 Helpers
 // ============================================================================
@@ -35,17 +37,18 @@ const QUOTE_GLOBAL_RE = /"/g
 const TRIGRAM_STRIP_RE = /[\p{Cc}\u2028\u2029"]/gu
 const PLAIN_PROSE_WORD_RE = /^[a-z0-9]+$/i
 const CAMEL_CASE_RE = /[a-z][A-Z]/
+const CODE_DELIM_RE = /[._:/@-]/
+const LIKE_WILDCARD_SPLIT_RE = /[%_]+/
 const SAFE_RELAXED_TERM_RE = /^[a-zA-Z0-9_]{3,64}$/
 
 const MAX_TRIGRAM_TOKENS = 8
 const MAX_TRIGRAM_TOKEN_CODEPOINTS = 64
-const MAX_SHORT_TOKENS = 4
 const MAX_RELAXED_TERMS = 8
 
 export interface TrigramQueryPlan {
-    matchExpr: string
-    shortTokens: string[]
-    tokenCount: number
+    probeLikePattern: string
+    verifyTokens: string[]
+    truncated: boolean
 }
 
 /** True when a non-operator token exists at or after `startIndex` (FTS5 operators need an operand). */
@@ -173,42 +176,70 @@ export function sanitizeFtsQuery(query: string): string {
     return [...phrases, ...safeTokens].join(' ')
 }
 
+function longestNonWildcardRun(token: string): number {
+    let maxRun = 0
+    for (const seg of token.split(LIKE_WILDCARD_SPLIT_RE)) {
+        if (seg.length === 0) continue
+        const cpLen = Array.from(seg).length
+        if (cpLen > maxRun) maxRun = cpLen
+    }
+    return maxRun
+}
+
 /**
- * Single-pass O(N) FTS5 trigram query builder.
- * Unconditionally wraps `>= 3` code-point tokens in double quotes for `fts_trigram MATCH ?`
- * (using SQLite `INDEX 32:M1` instead of unindexed `LIKE ... ESCAPE`) and returns `< 3`
- * leftover tokens for post-filtering.
+ * Single-pass O(N) FTS5 `detail=none` trigram query builder.
+ * Picks the single most selective token containing a contiguous non-`%`/`_` run of `>= 3`
+ * Unicode code points for unescaped `fts.content LIKE ?` (`INDEX 32:L0` with BM25 `rank`),
+ * and returns all tokens escaped via `sanitizeSearchQuery` for exact `e.content LIKE ... ESCAPE '\'`
+ * verification on the tiny indexed candidate set. Returns `null` when no token is trigram-indexable.
  */
-export function buildTrigramQuery(raw: string): TrigramQueryPlan {
-    if (!raw) return { matchExpr: '', shortTokens: [], tokenCount: 0 }
+export function buildTrigramQuery(raw: string): TrigramQueryPlan | null {
+    if (!raw) return null
     const cleaned = raw.replace(TRIGRAM_STRIP_RE, ' ').trim()
-    if (cleaned === '') return { matchExpr: '', shortTokens: [], tokenCount: 0 }
+    if (cleaned === '') return null
 
     const seen = new Set<string>()
-    const trigramTokens: string[] = []
-    const shortTokens: string[] = []
+    const verifyTokens: string[] = []
+    let bestToken = ''
+    let bestScore = -1
+    let bestTotalCps = -1
+    let truncated = cleaned !== raw.trim()
 
     for (const tok of cleaned.split(WHITESPACE_RE)) {
         if (tok === '' || seen.has(tok)) continue
+        if (verifyTokens.length >= MAX_TRIGRAM_TOKENS) {
+            truncated = true
+            break
+        }
         seen.add(tok)
         const cps = Array.from(tok)
-        if (cps.length >= 3) {
-            if (trigramTokens.length < MAX_TRIGRAM_TOKENS) {
-                const bounded =
-                    cps.length > MAX_TRIGRAM_TOKEN_CODEPOINTS
-                        ? cps.slice(0, MAX_TRIGRAM_TOKEN_CODEPOINTS).join('')
-                        : tok
-                trigramTokens.push(`"${bounded}"`)
+        let bounded = tok
+        let cpCount = cps.length
+        if (cpCount > MAX_TRIGRAM_TOKEN_CODEPOINTS) {
+            bounded = cps.slice(0, MAX_TRIGRAM_TOKEN_CODEPOINTS).join('')
+            cpCount = MAX_TRIGRAM_TOKEN_CODEPOINTS
+            truncated = true
+        }
+        verifyTokens.push(sanitizeSearchQuery(bounded))
+
+        const maxRun = longestNonWildcardRun(bounded)
+        if (maxRun >= 3) {
+            const selectivityBonus =
+                CAMEL_CASE_RE.test(bounded) || CODE_DELIM_RE.test(bounded) ? 2 : 0
+            const score = maxRun * 4 + selectivityBonus
+            if (score > bestScore || (score === bestScore && cpCount > bestTotalCps)) {
+                bestScore = score
+                bestTotalCps = cpCount
+                bestToken = bounded
             }
-        } else if (shortTokens.length < MAX_SHORT_TOKENS) {
-            shortTokens.push(tok)
         }
     }
 
+    if (bestToken === '') return null
     return {
-        matchExpr: trigramTokens.join(' '),
-        shortTokens,
-        tokenCount: trigramTokens.length,
+        probeLikePattern: `%${bestToken}%`,
+        verifyTokens,
+        truncated,
     }
 }
 

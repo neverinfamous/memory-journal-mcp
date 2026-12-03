@@ -69,7 +69,18 @@ export function truncateSurrogateSafe(value: string, maxChars: number): string {
 function extractQueryTerms(query: string): string[] {
     const seen = new Set<string>()
     const terms: string[] = []
-    for (const raw of query.trim().split(TERM_SPLIT_RE)) {
+    const trimmed = query.trim()
+    if (trimmed === '') return terms
+    for (const rawToken of trimmed.split(/\s+/)) {
+        const cleaned = rawToken.replace(/^["'`()[\]{}<>]+|["'`()[\]{}<>,;:!?]+$/g, '')
+        const lower = cleaned.toLowerCase()
+        if (lower.length >= 2 && !seen.has(lower)) {
+            seen.add(lower)
+            terms.push(cleaned)
+            if (terms.length >= 8) return terms
+        }
+    }
+    for (const raw of trimmed.split(TERM_SPLIT_RE)) {
         const lower = raw.toLowerCase()
         if (lower.length < 2 || seen.has(lower)) continue
         seen.add(lower)
@@ -100,11 +111,11 @@ export function buildBoundedTermExcerpt(content: string, query: string, maxChars
         if (code >= 0xdc00 && code <= 0xdfff) start += 1
     }
     const windowRaw = truncateSurrogateSafe(clean.slice(start), maxChars)
-    let highlighted = windowRaw
-    for (const term of terms) {
-        const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-        highlighted = highlighted.replace(new RegExp(escaped, 'gi'), (m) => `«${m}»`)
-    }
+    const pattern = [...terms]
+        .sort((a, b) => b.length - a.length)
+        .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+        .join('|')
+    const highlighted = windowRaw.replace(new RegExp(pattern, 'gi'), (m) => `«${m}»`)
     const prefix = start > 0 ? '…' : ''
     const suffix = start + windowRaw.length < clean.length ? '…' : ''
     return `${prefix}${highlighted}${suffix}`

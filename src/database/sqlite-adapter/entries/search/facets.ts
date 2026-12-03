@@ -85,17 +85,18 @@ function hasFacetHits(combined: {
 function tryFtsTableFacetQuery(
     db: EntriesSharedContext['db'],
     ftsTable: FtsTable,
-    matchExpr: string,
+    ftsParam: string,
     baseFilterConds: string[],
     baseFilterParams: unknown[],
     expandedFilterTags: string[],
-    shortTokens: readonly string[] = []
+    verifyTokens: readonly string[] = []
 ): SearchFacetsResult | null {
-    const conds = [...baseFilterConds, `${ftsTable} MATCH ?`]
-    const params: unknown[] = [...baseFilterParams, matchExpr]
-    for (const tok of shortTokens) {
+    const ftsPred = ftsTable === 'fts_trigram' ? 'fts.content LIKE ?' : `${ftsTable} MATCH ?`
+    const conds = [...baseFilterConds, ftsPred]
+    const params: unknown[] = [...baseFilterParams, ftsParam]
+    for (const escapedTok of verifyTokens) {
         conds.push(`e.content LIKE '%' || ? || '%' ESCAPE '\\'`)
-        params.push(sanitizeSearchQuery(tok))
+        params.push(escapedTok)
     }
     const combined = executeMaterializedFtsFacetQuery(db, ftsTable, conds, params, expandedFilterTags)
     return hasFacetHits(combined) ? formatCombinedFacetRows(combined) : null
@@ -136,16 +137,11 @@ export function getSearchFacets(
 
     const trigramPlan = buildTrigramQuery(queryStr)
     let trigramRan = false
-    if (trigramPlan.matchExpr !== '' && !isPlainProseMultiWord(queryStr)) {
+    if (trigramPlan !== null && !isPlainProseMultiWord(queryStr)) {
         try {
             const hit = tryFtsTableFacetQuery(
-                db,
-                'fts_trigram',
-                trigramPlan.matchExpr,
-                baseFilterConds,
-                baseFilterParams,
-                expandedFilterTags,
-                trigramPlan.shortTokens
+                db, 'fts_trigram', trigramPlan.probeLikePattern,
+                baseFilterConds, baseFilterParams, expandedFilterTags, trigramPlan.verifyTokens
             )
             trigramRan = true
             if (hit !== null) return hit
@@ -165,7 +161,7 @@ export function getSearchFacets(
     }
 
     const singleTokenTrigramMiss =
-        trigramRan && trigramPlan.tokenCount === 1 && trigramPlan.shortTokens.length === 0
+        trigramRan && trigramPlan !== null && trigramPlan.verifyTokens.length === 1 && !trigramPlan.truncated
     if (!singleTokenTrigramMiss) {
         const likeConds = [...baseFilterConds, `e.content LIKE '%' || ? || '%' ESCAPE '\\'`]
         const likeParams = [...baseFilterParams, sanitizeSearchQuery(queryStr)]
@@ -378,7 +374,7 @@ function executeMaterializedLikeFacetQuery(
     )
 }
 
-/** Replace any `fts_content MATCH` or `fts_trigram MATCH` predicate with a parameterized `LIKE` clause. */
+/** Replace any FTS5 `MATCH` or `fts.content LIKE` predicate with a parameterized `LIKE` clause. */
 export function replaceFtsMatchWithLike(
     conditions: string[],
     params: unknown[],
@@ -389,7 +385,11 @@ export function replaceFtsMatchWithLike(
     let paramIndex = 0
     for (const condition of conditions) {
         const marks = condition.match(/\?/g)?.length ?? 0
-        if (condition.includes('fts_content MATCH') || condition.includes('fts_trigram MATCH')) {
+        if (
+            condition.includes('fts_content MATCH') ||
+            condition.includes('fts_trigram MATCH') ||
+            condition.includes('fts.content LIKE')
+        ) {
             nextConditions.push(`e.content LIKE '%' || ? || '%' ESCAPE '\\'`)
             nextParams.push(likeQuery)
             paramIndex += marks

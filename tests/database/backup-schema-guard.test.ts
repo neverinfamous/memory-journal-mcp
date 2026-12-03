@@ -54,7 +54,8 @@ describe('Backup DDL & trigger schema guard (post-Migration 029)', () => {
         }
     })
 
-    it('validates fts_trigram virtual-table DDL options strictly', () => {
+    it('validates fts_trigram virtual-table DDL options strictly (Migration 029 & 030 compatible)', () => {
+        // Migration 029 (4-arg, pre-detail=none) and Migration 030 (5-arg, detail=none) both accepted
         expect(
             isAllowedBackupVirtualTable(
                 'fts_trigram',
@@ -64,11 +65,17 @@ describe('Backup DDL & trigger schema guard (post-Migration 029)', () => {
         expect(
             isAllowedBackupVirtualTable(
                 'fts_trigram',
-                `CREATE VIRTUAL TABLE fts_trigram USING fts5(content, content=memory_journal, content_rowid=id, tokenize='trigram case_sensitive 0 remove_diacritics 1')`
+                `CREATE VIRTUAL TABLE fts_trigram USING fts5(content, content=memory_journal, content_rowid=id, tokenize='trigram', detail=none)`
+            )
+        ).toBe(true)
+        expect(
+            isAllowedBackupVirtualTable(
+                'fts_trigram',
+                `CREATE VIRTUAL TABLE fts_trigram USING fts5(content, content=memory_journal, content_rowid=id, tokenize='trigram case_sensitive 0 remove_diacritics 1', detail=none)`
             )
         ).toBe(true)
 
-        // Disallowed tokenizer or extra options
+        // Disallowed tokenizer or unsupported detail/extra options
         expect(
             isAllowedBackupVirtualTable(
                 'fts_trigram',
@@ -78,7 +85,25 @@ describe('Backup DDL & trigger schema guard (post-Migration 029)', () => {
         expect(
             isAllowedBackupVirtualTable(
                 'fts_trigram',
-                `CREATE VIRTUAL TABLE fts_trigram USING fts5(content, content=memory_journal, content_rowid=id, tokenize='trigram', detail=none)`
+                `CREATE VIRTUAL TABLE fts_trigram USING fts5(content, content=memory_journal, content_rowid=id, tokenize='trigram', detail=column)`
+            )
+        ).toBe(false)
+        expect(
+            isAllowedBackupVirtualTable(
+                'fts_trigram',
+                `CREATE VIRTUAL TABLE fts_trigram USING fts5(content, content=memory_journal, content_rowid=id, tokenize='trigram', detail=full)`
+            )
+        ).toBe(false)
+        expect(
+            isAllowedBackupVirtualTable(
+                'fts_trigram',
+                `CREATE VIRTUAL TABLE fts_trigram USING fts5(content, content=memory_journal, content_rowid=id, tokenize='trigram', prefix=2)`
+            )
+        ).toBe(false)
+        expect(
+            isAllowedBackupVirtualTable(
+                'fts_trigram',
+                `CREATE VIRTUAL TABLE fts_trigram USING fts5(content, content=memory_journal, content_rowid=id, tokenize='trigram', columnsize=0)`
             )
         ).toBe(false)
         expect(
@@ -87,6 +112,20 @@ describe('Backup DDL & trigger schema guard (post-Migration 029)', () => {
                 `CREATE VIRTUAL TABLE fts_trigram USING fts5(content, content=memory_journal, content_rowid=id)`
             )
         ).toBe(false)
+
+        // End-to-end assertSafeBackupSchemaPreIntegrity accepts both Migration 029 & 030 DDLs
+        for (const ddl of [
+            `CREATE VIRTUAL TABLE fts_trigram USING fts5(content, content=memory_journal, content_rowid=id, tokenize='trigram')`,
+            `CREATE VIRTUAL TABLE fts_trigram USING fts5(content, content=memory_journal, content_rowid=id, tokenize='trigram', detail=none)`,
+        ]) {
+            const db = new BetterSqlite3(':memory:')
+            try {
+                db.exec(`CREATE TABLE memory_journal (id INTEGER PRIMARY KEY, content TEXT, deleted_at TEXT); ${ddl};`)
+                expect(() => assertSafeBackupSchemaPreIntegrity(db)).not.toThrow()
+            } finally {
+                db.close()
+            }
+        }
     })
 
     it('rejects cross-bound fts_trigram triggers (fts_trigram_ai writing to fts_content)', () => {
