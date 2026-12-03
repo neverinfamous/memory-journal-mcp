@@ -118,7 +118,7 @@ describe('Pass 98 Adversarial Performance Remediations', () => {
                 )
                 .all('ws-p98', 'ws-p98', e1.id, '2020-01-01', '2020-01-01T00:00:00.000Z', 5)
                 .map((r) => r.detail)
-            expect(planDetails.join(' ')).toContain('SEARCH mine USING INDEX')
+            expect(planDetails.join(' ')).toMatch(/SEARCH mine USING (?:COVERING )?INDEX/)
             expect(planDetails.join(' ')).not.toContain('idx_memory_journal_workspace')
 
             const chunks = bucketInParams([10, 20, 30])

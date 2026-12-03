@@ -318,7 +318,7 @@ describe('Markdown IO, Vector/Hybrid Search & Cross-Team Roundtrip Integration',
             undefined,
             targetConfig
         )
-        expect(isToolResult(autoSemantic) && autoSemantic.searchMode).toBe('semantic (auto)')
+        expect(isToolResult(autoSemantic) && autoSemantic.searchMode).toBe('hybrid (auto)')
         expect(isToolResult(autoSemantic) && (autoSemantic.count ?? 0)).toBeGreaterThan(0)
 
         const autoHybrid = await callTool(

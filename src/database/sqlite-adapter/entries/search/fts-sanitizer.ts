@@ -239,6 +239,7 @@ export function buildRelaxedFtsQuery(raw: string, exactMatch?: boolean): string 
     if (raw.includes('"')) return ''
 
     const rawParts = raw.trim().split(WHITESPACE_RE)
+    if (rawParts.length < 2) return ''
     for (const part of rawParts) {
         const upper = part.toUpperCase()
         if (upper === 'OR' || upper === 'NOT') return ''

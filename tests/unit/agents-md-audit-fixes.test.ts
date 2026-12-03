@@ -146,8 +146,14 @@ describe('AGENTS.md Ecosystem Audit Regressions', () => {
             expect(ftsHit.entries).toHaveLength(1)
             expect(ftsHit.degraded).toBeUndefined()
 
-            const likeHit = db.searchEntries('midstring', { limit: 10 })
+            const trigramHit = db.searchEntries('midstring', { limit: 10 })
+            expect(trigramHit.entries).toHaveLength(1)
+            expect(trigramHit.matchStrategy).toBe('trigram')
+            expect(trigramHit.degraded).toBeUndefined()
+
+            const likeHit = db.searchEntries('xy', { limit: 10 })
             expect(likeHit.entries).toHaveLength(1)
+            expect(likeHit.matchStrategy).toBe('like')
             expect(likeHit.degraded).toBe(true)
         })
 

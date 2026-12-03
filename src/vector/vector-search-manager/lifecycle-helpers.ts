@@ -159,7 +159,7 @@ export function isEmbeddingFormatVersionStale(dbAdapter: IDatabaseAdapter): bool
 /** Upsert a single entry embedding with anchor enrichment, chunk-pooling, and disposal/tombstone guards. */
 export async function runAddSingleVectorEntry(opts: {
     entry: JournalEntry
-    dbAdapter: IDatabaseAdapter
+    dbAdapter: IDatabaseAdapter | null
     pendingRemovedIds: ReadonlySet<number>
     isDisposed: () => boolean
     initialize: () => Promise<void>
@@ -168,7 +168,7 @@ export async function runAddSingleVectorEntry(opts: {
     await opts.initialize()
     try {
         let anchorPaths: string[] | undefined
-        if (typeof opts.dbAdapter.getAnchorsByEntryId === 'function') {
+        if (opts.dbAdapter !== null && typeof opts.dbAdapter.getAnchorsByEntryId === 'function') {
             try {
                 const anchors = opts.dbAdapter.getAnchorsByEntryId(
                     opts.entry.id,
@@ -200,6 +200,7 @@ export async function runAddSingleVectorEntry(opts: {
         }
         if (
             opts.isDisposed() ||
+            opts.dbAdapter === null ||
             !isEntryLiveForVectorUpsert(opts.dbAdapter, opts.entry.id, opts.pendingRemovedIds)
         ) {
             return
