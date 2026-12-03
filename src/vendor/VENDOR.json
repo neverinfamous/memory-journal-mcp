@@ -65,6 +65,7 @@
         "interceptors/git-add-guards.ts",
         "interceptors/git-commit-args.ts",
         "interceptors/git-commit-rewrite.ts",
+        "interceptors/git-editor-guards.ts",
         "interceptors/git-guards.ts",
         "interceptors/git-history-args.ts",
         "interceptors/git-history-rewrite.ts",
@@ -175,8 +176,8 @@
         "wsl-command-wrapper.ts",
         "wsl-env-sanitizer.ts"
       ],
-      "syncedAt": "2026-12-03T14:16:35.798Z",
-      "syncedFromCommit": "82df034b61dbeb6cedaae8468782862d9f6a727b"
+      "syncedAt": "2026-12-03T19:34:06.993Z",
+      "syncedFromCommit": "b36b169077bc740c70509878c5ffc5278aa43ff6"
     },
     "commit": {
       "source": ".agents/scripts",

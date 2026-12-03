@@ -4,6 +4,7 @@ import { convertToWindowsPath, convertToWslPath } from '../command-utils.js';
 import { type ExecutionContext } from './types.js';
 import { GIT_BOOLEAN_M_CMDS, applyEarlyGitGuards, applyEditorGitHeals, applyInteractiveGitBlocks, isDangerousTransportOrExecArg } from './git-guards.js';
 import { syncGitPayloadArgs } from './git-add-guards.js';
+import { healGitLineRangeArgs } from './git-history-args.js';
 
 const GIT_VALUE_FLAGS = new Set([
   '-c',
@@ -70,6 +71,7 @@ function isScopedSubcmdShortValueChar(cmd: string, ch: string): boolean {
     case 'x': return cmd === 'rebase';
     case 'e': return cmd === 'clean' || cmd === 'grep';
     case 'f': return cmd === 'config' || cmd === 'grep';
+    case 'L': return cmd === 'log' || cmd === 'blame';
     default: return false;
   }
 }
@@ -383,6 +385,14 @@ export function gitInterceptor(ctx: ExecutionContext): void {
   }
 
   const { cmd: gitSubCmd, subcmdIdx } = prefix.hasCFlag ? findGitSubcommand(args) : prefix;
+  if (
+    (gitSubCmd === 'log' || gitSubCmd === 'blame')
+    && subcmdIdx !== -1
+    && healGitLineRangeArgs(args, gitSubCmd, subcmdIdx)
+  ) {
+    syncGitPayloadArgs(ctx);
+    console.error(`\n   🛠️ AUTONOMOUS HEALING: Normalizing PowerShell space-separated 'git ${gitSubCmd} -L' line range to comma-separated syntax... (Frictionless Recovery)`);
+  }
   const scope = { cmd: gitSubCmd, ...(subcmdIdx !== -1 ? { subcmdIdx } : {}), args, ctx, targetCwd, rawCwd, explicitCwd };
   const earlyHandled = applyEarlyGitGuards(scope);
   const stillGitLower = ctx.cmdBasename.toLowerCase();

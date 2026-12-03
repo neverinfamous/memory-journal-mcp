@@ -39,6 +39,26 @@ const MULTI_QUOTE_RE = /^([^\\]+)\\(.+)$/;
 const INTERNAL_CLOSE_RE = /^([^\\]+)\\(\).*|[|:;,}\]].*|\\[)\]}|].*)$/;
 const HYPHEN_INTERNAL_CLOSE_RE = /^(-[a-zA-Z0-9_-]+)\\([|):;,}\]].*|\\[)\]}|].*)$/;
 const MULTI_QUOTE_POST_CLOSE_DELIMS: ReadonlySet<string> = new Set(['|', ',', ';', ':', ' ', '\t', ')', ']', '}']);
+const LEADING_QUOTE_CLOSE_DELIMS: ReadonlySet<string> = new Set(['|', ')', ']', '}', ',', ';', ':', ' ', '\t']);
+const LEADING_QUOTE_ESC_CLOSE_CHARS: ReadonlySet<string> = new Set([']', ')', '}', '|']);
+
+/**
+ * [INTENT]: Detect a fragment starting with a closing-quote `\` immediately followed either by
+ * a separator/closing delimiter (`\|tags:...`, `\ + x`) or by a regex-escaped closing delimiter
+ * (`\\]`, `\\)|...`, `\\}`, `\\|`), excluding `escaped-paren` endings (`\|\)`).
+ */
+function isLeadingClosingQuoteCandidate(next: string): boolean {
+  if (next.length < 2 || next.charCodeAt(0) !== 92) return false;
+  if (next.endsWith('\\)') && hasOddPrecedingBackslashes(next, next.length - 1)) return false;
+  const c1 = next[1];
+  if (c1 === undefined) return false;
+  if (LEADING_QUOTE_CLOSE_DELIMS.has(c1)) return true;
+  if (c1 === '\\' && next.length >= 3) {
+    const c2 = next[2];
+    return c2 !== undefined && LEADING_QUOTE_ESC_CLOSE_CHARS.has(c2);
+  }
+  return false;
+}
 
 /**
  * [INTENT]: Locate an internal closing-quote backslash inside a token that also ends with `\`,
@@ -176,9 +196,14 @@ function captureInnerSplit(next: string, matchedType: FragmentKind, pattern: Reg
 function matchNextFragment(
   next: string,
   checkIsPath: (candidate: string) => boolean,
+  hasFollowingClose: () => boolean,
 ): FragmentBody | null {
+  const hasTrailingSlash = endsWithUnescapedBackslash(next);
+  if (isLeadingClosingQuoteCandidate(next) && (!hasTrailingSlash || hasFollowingClose())) {
+    return { matchedType: 'leading-slash', internalWord: '', internalRest: '' };
+  }
   const allowSlashQuote = !next.includes('/') || isLeadingSlashTrailingBackslashQuote(next);
-  if (endsWithUnescapedBackslash(next) && !next.startsWith('-') && allowSlashQuote) {
+  if (hasTrailingSlash && !next.startsWith('-') && allowSlashQuote) {
     const internalSplit = findInternalMultiQuoteSplit(next);
     if (internalSplit !== null && !checkIsPath(next)) return internalSplit;
     if (
@@ -230,7 +255,9 @@ export function findFragmentEnd(
   currentArgs: readonly string[],
   start: number,
   checkIsPath: (candidate: string) => boolean,
+  allowTrailingLookahead = true,
 ): FragmentMatch | null {
+  let lookaheadExhausted = false;
   for (let j = start + 1; j < currentArgs.length; j++) {
     const next = currentArgs[j];
     if (next === undefined) break;
@@ -241,7 +268,17 @@ export function findFragmentEnd(
       }
       return null;
     }
-    const matched = matchNextFragment(next, checkIsPath);
+    const matched = matchNextFragment(next, checkIsPath, () => {
+      if (!allowTrailingLookahead) return false;
+      if (next.length === 3 && next.charCodeAt(2) === 92) {
+        const imm = currentArgs[j + 1];
+        return imm !== undefined && (imm === '\\' || (isLeadingClosingQuoteCandidate(imm) && !endsWithUnescapedBackslash(imm)));
+      }
+      if (lookaheadExhausted && currentArgs[j + 1]?.startsWith('-') !== true) return false;
+      const found = findFragmentEnd(currentArgs, j, checkIsPath, false) !== null;
+      if (!found) lookaheadExhausted = true;
+      return found;
+    });
     if (matched !== null) return { endIdx: j, ...matched };
   }
   return null;

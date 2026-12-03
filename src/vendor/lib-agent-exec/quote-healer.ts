@@ -170,6 +170,7 @@ function healInternalMangledQuotes(rest: string): string {
 const TRAILING_EMPTY_QUOTE_RE = /(?<=[:=\s*])\\\\(?=$|[|\s),;])/g;
 
 function healTrailingEmptyQuoteRemnants(s: string): string {
+  if (s.length < 3 || !s.includes('\\\\')) return s;
   return s.replace(TRAILING_EMPTY_QUOTE_RE, '""');
 }
 

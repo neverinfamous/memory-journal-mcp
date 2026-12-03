@@ -11,6 +11,7 @@ import {
   HISTORY_ANY_VALUE_FLAG_SET,
   HISTORY_VALUE_FLAG_SET,
   REL_DOTDOT_PATH_RE,
+  isGitLogLineRangeFlag,
   processHistoryArgs,
 } from './git-history-args.js';
 import { parseRewritableGitStatus, rewriteGitStatus } from './git-status-rewrite.js';
@@ -271,7 +272,7 @@ function collectPrewarmHistoryCandidates(cmd: string, args: readonly string[], s
       break;
     }
     if (cmd === 'diff' && NATIVE_GIT_DIFF_FLAGS.has(arg)) return { leaveNative: true, candidates: [], pathCount, rangeCount, sawDotDotRange, ddIdx };
-    if (checkLogL && arg.startsWith('-L')) return { leaveNative: true, candidates: [], pathCount, rangeCount, sawDotDotRange, ddIdx };
+    if (checkLogL && isGitLogLineRangeFlag(arg)) return { leaveNative: true, candidates: [], pathCount, rangeCount, sawDotDotRange, ddIdx };
     if (arg.startsWith('-')) {
       if (HISTORY_ANY_VALUE_FLAG_SET.has(arg)) i += 1;
       continue;
