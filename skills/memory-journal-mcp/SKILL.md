@@ -6,7 +6,7 @@ metadata:
 description: >-
   Guidelines and Code Mode contracts for Memory Journal MCP (memory-journal-mcp): multi-repo briefing/agent-context, graph-first hybrid recall, 7-dimension entries, relationships, and structured session summaries. Use when calling mj_execute_code, memory:// resources, or commit/entry CLI workflows. Do NOT use for generic SQLite queries or plain git workflows without memory-journal.
 ---
-# Memory Journal MCP Guidelines (`v9.1.0+`)
+# Memory Journal MCP Guidelines (`v10.0.0+`)
 
 Static operational anchor for `memory-journal-mcp` Code Mode (`mj_execute_code`), multi-repo context isolation, graph-first recall, 7-dimension entries, commit narratives, and structured session summaries.
 
