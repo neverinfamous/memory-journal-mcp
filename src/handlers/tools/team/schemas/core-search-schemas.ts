@@ -411,10 +411,10 @@ export const TeamSearchByDateRangeSchema = z.preprocess(
         .object({
             start_date: z.string().refine(isValidCalendarDate, DATE_FORMAT_MESSAGE),
             end_date: z.string().refine(isValidCalendarDate, DATE_FORMAT_MESSAGE),
-            cursor: z.string().optional().describe('Cursor for pagination'),
+            cursor: z.string().max(500).optional().describe('Cursor for pagination'),
             entry_type: z.enum(ENTRY_TYPES).optional(),
-            tags: z.array(z.string()).optional(),
-            exclude_tags: z.array(z.string()).optional().describe('Exclude entries having any of these tags'),
+            tags: z.array(StrictTagNameSchema).max(100).optional(),
+            exclude_tags: z.array(StrictTagNameSchema).max(100).optional().describe('Exclude entries having any of these tags'),
             project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
             workspace_id: StrictWorkspaceIdSchema.optional(),
             limit: z.preprocess(coerceIntString, z.number().int().min(1).max(500)).optional().default(50),

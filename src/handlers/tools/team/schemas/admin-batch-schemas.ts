@@ -181,6 +181,7 @@ export const TeamUpdateEntrySchemaMcp = z.preprocess(
                 .describe('Current validation status of the entry (passed, none, failed).'),
             session_id: z
                 .string()
+                .nullable()
                 .optional()
                 .describe('Agent session ID for thread isolation (usually conversation ID).'),
         })

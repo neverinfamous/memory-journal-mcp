@@ -6,6 +6,7 @@ import {
     DATE_FORMAT_MESSAGE,
     isValidCalendarDate,
     StrictProjectNumberSchema,
+    StrictTagNameSchema,
     StrictWorkspaceIdSchema,
 } from '../../schemas.js'
 import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
@@ -18,7 +19,7 @@ export const TeamExportEntriesSchema = z
         start_date: z.string().refine(isValidCalendarDate, DATE_FORMAT_MESSAGE).optional(),
         end_date: z.string().refine(isValidCalendarDate, DATE_FORMAT_MESSAGE).optional(),
         entry_type: z.enum(ENTRY_TYPES).optional(),
-        tags: z.array(z.string().max(100)).max(100).optional(),
+        tags: z.array(StrictTagNameSchema).max(100).optional(),
         limit: z.preprocess(coerceIntString, z.number().int().min(1).max(5000)).optional().default(100),
         project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
         workspace_id: StrictWorkspaceIdSchema.optional(),

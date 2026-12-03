@@ -1,7 +1,10 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { callTool as _callTool } from '../../src/handlers/tools/index.js'
-import { TeamSearchSchemaMcp } from '../../src/handlers/tools/team/schemas.js'
+import {
+    TeamSearchSchemaMcp,
+    TeamSearchByDateRangeSchemaMcp,
+} from '../../src/handlers/tools/team/schemas.js'
 import { isRecord } from '../../src/utils/type-guards.js'
 import * as fs from 'fs'
 
@@ -302,6 +305,38 @@ describe('Team Search Tool Handlers', () => {
             for (const args of invalidTagCalls) {
                 const raw = await callTool(
                     'team_search',
+                    args,
+                    personalDb,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    teamDb
+                )
+                const res = isRecord(raw) ? raw : {}
+                expect(res['success'], `Expected failure for ${JSON.stringify(args)}`).toBe(false)
+                expect(res['code'], `Expected VALIDATION_ERROR for ${JSON.stringify(args)}`).toBe(
+                    'VALIDATION_ERROR'
+                )
+            }
+        })
+
+        it('rejects blank/control-char tags, exclude_tags, and oversized cursor in team_search_by_date_range', async () => {
+            assertAllMcpFieldsDescribed(TeamSearchByDateRangeSchemaMcp)
+
+            const invalidDateRangeCalls: Array<Record<string, unknown>> = [
+                { workspace_id: 'default', project_number: 1, start_date: '2020-01-01', end_date: '2030-12-31', tags: [''] },
+                { workspace_id: 'default', project_number: 1, start_date: '2020-01-01', end_date: '2030-12-31', tags: ['   '] },
+                { workspace_id: 'default', project_number: 1, start_date: '2020-01-01', end_date: '2030-12-31', tags: ['bad\u0001tag'] },
+                { workspace_id: 'default', project_number: 1, start_date: '2020-01-01', end_date: '2030-12-31', exclude_tags: [''] },
+                { workspace_id: 'default', project_number: 1, start_date: '2020-01-01', end_date: '2030-12-31', exclude_tags: ['   '] },
+                { workspace_id: 'default', project_number: 1, start_date: '2020-01-01', end_date: '2030-12-31', exclude_tags: ['bad\u0001tag'] },
+                { workspace_id: 'default', project_number: 1, start_date: '2020-01-01', end_date: '2030-12-31', cursor: 'c'.repeat(501) },
+            ]
+
+            for (const args of invalidDateRangeCalls) {
+                const raw = await callTool(
+                    'team_search_by_date_range',
                     args,
                     personalDb,
                     undefined,

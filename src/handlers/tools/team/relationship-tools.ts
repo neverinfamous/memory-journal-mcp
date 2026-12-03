@@ -231,7 +231,7 @@ export function executeTeamVisualizeRelationships(
     extra?: TeamVisualizeExtraOptions
 ): Record<string, unknown> {
     const { entry_id, tag, depth, limit, project_number, workspace_id } =
-        TeamVisualizeRelationshipsSchema.parse(params)
+        TeamVisualizeRelationshipsSchema.parse(params ?? {})
     const effectiveTags =
         extra?.tags !== undefined && extra.tags.length > 0
             ? extra.tags

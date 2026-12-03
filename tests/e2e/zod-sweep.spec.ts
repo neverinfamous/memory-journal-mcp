@@ -205,6 +205,7 @@ test.describe('Zod Sweep: Team', () => {
         'team_delete_entry',
         'team_restore_entry',
         'team_batch_create_entries',
+        'team_batch_update_entries',
         'team_batch_delete_entries',
         'team_add_author_alias',
         'team_remove_author_alias',
@@ -215,6 +216,7 @@ test.describe('Zod Sweep: Team', () => {
         'team_add_to_vector_index',
         'team_add_member',
         'team_update_member_role',
+        'team_remove_member',
     ]
 
     for (const tool of tools) {

@@ -1,7 +1,23 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { getTeamAliasTools } from '../../src/handlers/tools/team/alias-tools.js'
+import { ListAuthorAliasesSchemaMcp } from '../../src/handlers/tools/team/alias-schemas.js'
 import type { ToolContext } from '../../src/types/index.js'
 import { isRecord } from '../../src/utils/type-guards.js'
+
+function assertAllMcpFieldsDescribed(schema: { out: unknown }): void {
+    const out = schema.out
+    if (!isRecord(out) || !isRecord(out['shape'])) {
+        throw new Error('Expected ZodPipe wrapping ZodObject with shape')
+    }
+    for (const [key, field] of Object.entries(out['shape'])) {
+        const description =
+            isRecord(field) && typeof field['description'] === 'string'
+                ? field['description']
+                : undefined
+        expect(description, `Missing .describe() on field '${key}'`).toBeDefined()
+        expect((description ?? '').trim().length, `Blank .describe() on '${key}'`).toBeGreaterThan(0)
+    }
+}
 
 describe('Team Alias Tools', () => {
     let mockContext: Partial<ToolContext>
@@ -241,6 +257,26 @@ describe('Team Alias Tools', () => {
             }
             expect(mockContext.teamDb!.addAuthorAlias).not.toHaveBeenCalled()
             expect(mockContext.teamDb!.removeAuthorAlias).not.toHaveBeenCalled()
+        })
+
+        it('describes ListAuthorAliasesSchemaMcp, handles undefined params, and rejects blank canonical_author', async () => {
+            assertAllMcpFieldsDescribed(ListAuthorAliasesSchemaMcp)
+
+            mockContext.teamDb!.listAuthorAliases = vi.fn().mockReturnValue([])
+            const listTool = getTool('team_list_author_aliases')
+            const undefRes = await listTool.handler(undefined)
+            expect(isRecord(undefRes) ? undefRes : {}).toMatchObject({ success: true, aliases: [] })
+
+            for (const payload of [
+                { canonical_author: '' },
+                { canonical_author: '   ' },
+            ]) {
+                const res = await listTool.handler(payload)
+                expect(isRecord(res) ? res : {}).toMatchObject({
+                    success: false,
+                    code: 'VALIDATION_ERROR',
+                })
+            }
         })
     })
 })

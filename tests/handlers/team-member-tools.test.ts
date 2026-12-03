@@ -225,6 +225,27 @@ describe('Team Member Management Tools', () => {
             expect(getRec['code']).toBe('RESOURCE_NOT_FOUND')
             expect(getRec['category']).toBe('resource')
             expect(getRec['recoverable']).toBe(false)
+
+            const removeNoDb = getTeamMemberTools({ resolvedAuthor: 'test_admin' } as ToolContext)
+                .find((t) => t.name === 'team_remove_member')!
+                .handler({ author: 'test_user' })
+            expect(isRecord(removeNoDb) ? removeNoDb : {}).toMatchObject({
+                success: false,
+                code: 'CONFIGURATION_ERROR',
+            })
+
+            for (const badRemove of [
+                { author: '' },
+                { author: '   ' },
+                { author: 'bad\nauthor' },
+                { author: 'test_user', unknown_key_xyz: 123 },
+            ]) {
+                const invalidRes = removeTool.handler(badRemove)
+                expect(isRecord(invalidRes) ? invalidRes : {}).toMatchObject({
+                    success: false,
+                    code: 'VALIDATION_ERROR',
+                })
+            }
         })
     })
 })

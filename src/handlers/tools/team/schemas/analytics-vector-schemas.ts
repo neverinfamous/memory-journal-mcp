@@ -136,22 +136,22 @@ export const TeamVisualizeRelationshipsSchema = z.preprocess(
 
 /** team_visualize_relationships — relaxed */
 export const TeamVisualizeRelationshipsSchemaMcp = z.object({
-    entry_id: relaxedNumber().optional(),
-    tag: z.string().optional(),
-    depth: relaxedNumber().optional().default(2),
+    entry_id: relaxedNumber().optional().describe('Root entry ID to traverse relationships from'),
+    tag: z.string().optional().describe('Filter visualization to entries containing this tag'),
+    depth: relaxedNumber().optional().describe('Traversal depth when entry_id is provided (1-5, default: 2)'),
     limit: relaxedNumber()
         .optional()
         .describe(
             'Maximum entries to include (1-500). Defaults when omitted: unbounded for entry_id traversal, 50 for tag, 20 for recent entries. Values > 500 are clamped to 500.'
         ),
-    project_number: relaxedNumber().optional(),
+    project_number: relaxedNumber().optional().describe('Project number to scope the team query to'),
     workspace_id: z
         .string()
         .optional()
         .describe(
             'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
         ),
-    session_id: z.string().optional(),
+    session_id: z.string().optional().describe('Optional agent session ID for thread isolation'),
 })
 
 export const TeamStatisticsOutputSchema = z
@@ -250,8 +250,8 @@ export const TeamSemanticSearchSchema = z.preprocess(
                 .describe('Find entries related to this entry ID'),
             limit: z.preprocess(coerceIntString, z.number().int().min(1).max(500)).optional().default(10),
             similarity_threshold: z.preprocess(coerceFiniteNumberString, z.number().min(0).max(1)).optional().default(0.25),
-            tags: z.array(z.string().max(100)).max(100).optional(),
-            exclude_tags: z.array(z.string().max(100)).max(100).optional(),
+            tags: z.array(StrictTagNameSchema).max(100).optional(),
+            exclude_tags: z.array(StrictTagNameSchema).max(100).optional(),
             entry_type: z.enum(ENTRY_TYPES).optional(),
             start_date: z.string().refine(isValidCalendarDate, DATE_FORMAT_MESSAGE).optional(),
             end_date: z.string().refine(isValidCalendarDate, DATE_FORMAT_MESSAGE).optional(),

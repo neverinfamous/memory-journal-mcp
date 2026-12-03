@@ -121,7 +121,9 @@ function handleListAuthorAliases(context: ToolContext) {
             if (!teamDb) {
                 return { ...TEAM_DB_ERROR_RESPONSE }
             }
-            const { canonical_author, project_number, workspace_id } = ListAuthorAliasesSchema.parse(params)
+            const { canonical_author, project_number, workspace_id } = ListAuthorAliasesSchema.parse(
+                params ?? {}
+            )
             const workspaceId = scopedWorkspace(workspace_id, project_number, context)
 
             const aliases = teamDb.listAuthorAliases(canonical_author, workspaceId)
