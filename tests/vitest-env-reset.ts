@@ -32,12 +32,16 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
     vi.unstubAllEnvs()
     vi.restoreAllMocks()
     restoreEnvSnapshot(testEnvSnapshot)
 })
 
 afterAll(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
     vi.unstubAllEnvs()
     restoreEnvSnapshot(baselineEnv)
 })

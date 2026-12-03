@@ -7,8 +7,7 @@ import { defineConfig } from 'vitest/config'
 const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const TESTS_DIR = path.join(ROOT_DIR, 'tests')
 const CHDIR_PATTERN = /\bprocess\.chdir\b/
-const ISOLATION_PATTERN =
-    /\bvi\.(?:mock|doMock|stubGlobal|resetModules|useFakeTimers)\b/
+const ISOLATION_PATTERN = /\bvi\.(?:mock|doMock|resetModules)\b/
 
 const rawMaxWorkers = process.env['VITEST_MAX_WORKERS']?.trim() ?? ''
 const parsedMaxWorkers = /^[1-9]\d*$/.test(rawMaxWorkers) ? Number(rawMaxWorkers) : Number.NaN

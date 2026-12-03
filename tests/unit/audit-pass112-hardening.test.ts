@@ -43,7 +43,7 @@ describe('Security Audit Pass 112 Hardening', () => {
         expect(isAllowedDotenvKey('PATH')).toBe(false)
 
         const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-p112-h1-'))
-        const origCwd = process.cwd()
+        const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(tempDir)
         try {
             fs.writeFileSync(
                 path.join(tempDir, '.env'),
@@ -60,7 +60,6 @@ describe('Security Audit Pass 112 Hardening', () => {
             delete process.env['NODE_TLS_REJECT_UNAUTHORIZED']
             delete process.env['LD_PRELOAD']
             delete process.env['MJ_TEST_ALLOWED_PASS112']
-            process.chdir(tempDir)
             new ConfigResolver(
                 { name: () => 'serve', getOptionValueSource: () => undefined },
                 {}
@@ -70,7 +69,7 @@ describe('Security Audit Pass 112 Hardening', () => {
             expect(process.env['LD_PRELOAD']).toBeUndefined()
             expect(process.env['MJ_TEST_ALLOWED_PASS112']).toBe('safe_val')
         } finally {
-            process.chdir(origCwd)
+            cwdSpy.mockRestore()
             fs.rmSync(tempDir, { recursive: true, force: true })
         }
     })

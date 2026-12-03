@@ -11,6 +11,12 @@ beforeAll(() => {
     // Compile worker-script.ts to .js specifically for test execution
     // worker_threads cannot run .ts files directly in this vitest setup
     // Uses esbuild's JS API directly (npx esbuild via execSync hangs on Windows)
+    if (
+        fs.existsSync(workerScriptDistJs) &&
+        fs.statSync(workerScriptDistJs).mtimeMs >= fs.statSync(workerScriptSrc).mtimeMs
+    ) {
+        return
+    }
     fs.mkdirSync(path.dirname(workerScriptDistJs), { recursive: true })
     const tmpDistJs = `${workerScriptDistJs}.${String(process.pid)}.tmp.js`
     esbuild.buildSync({
@@ -31,7 +37,7 @@ beforeAll(() => {
     }
 }, 30_000)
 
-describe('WorkerSandbox', () => {
+describe.concurrent('WorkerSandbox', () => {
     it('should execute basic code successfully', async () => {
         const sandbox = new WorkerSandbox()
         const result = await sandbox.execute('return 42', {})
@@ -143,7 +149,6 @@ describe('WorkerSandbox', () => {
     })
 
     it('should support sqlite.schema.help() and schema introspection shims (agent-issues regression)', async () => {
-        const sandbox = new WorkerSandbox()
         const bindings = {
             analytics: {
                 get_statistics: async () => ({
@@ -157,49 +162,44 @@ describe('WorkerSandbox', () => {
             },
         }
 
-        // Test 1: Exact failing code from logs/agent-issues.jsonl
-        const r1 = await sandbox.execute('return sqlite.schema.help();', bindings)
+        // Run all 9 independent schema introspection shims concurrently across separate sandboxes
+        const runIsolated = (code: string) => new WorkerSandbox().execute(code, bindings)
+        const [r1, r2, r3, r4, r5, r6, r7, r8, r9] = await Promise.all([
+            runIsolated('return sqlite.schema.help();'),
+            runIsolated('return schema.help();'),
+            runIsolated('return mj.schema.help();'),
+            runIsolated('return db.schema.help();'),
+            runIsolated('return await sqlite.schema();'),
+            runIsolated('return await sqlite.schema.listTables();'),
+            runIsolated("return await sqlite.schema.describeTable('entries');"),
+            runIsolated('return sqlite.help();'),
+            runIsolated('return db.help();'),
+        ])
+
         expect(r1.success).toBe(true)
         expect((r1.result as any).group).toBe('schema')
         expect((r1.result as any).tables).toContain('memory_journal')
 
-        // Test 2: Global schema.help()
-        const r2 = await sandbox.execute('return schema.help();', bindings)
         expect(r2.success).toBe(true)
         expect((r2.result as any).tables).toContain('memory_journal')
 
-        // Test 3: mj.schema.help()
-        const r3 = await sandbox.execute('return mj.schema.help();', bindings)
         expect(r3.success).toBe(true)
         expect((r3.result as any).tables).toContain('memory_journal')
 
-        // Test 4: db.schema.help()
-        const r4 = await sandbox.execute('return db.schema.help();', bindings)
         expect(r4.success).toBe(true)
         expect((r4.result as any).tables).toContain('memory_journal')
 
-        // Test 5: sqlite.schema() returns schema help and does not run getStatistics
-        const r5 = await sandbox.execute('return await sqlite.schema();', bindings)
         expect(r5.success).toBe(true)
         expect((r5.result as any).group).toBe('schema')
         expect((r5.result as any).tables).toContain('memory_journal')
 
-        // Test 6: sqlite.schema.listTables()
-        const r6 = await sandbox.execute('return await sqlite.schema.listTables();', bindings)
         expect(r6.success).toBe(true)
         expect((r6.result as any).tables).toContain('memory_journal')
 
-        // Test 7: sqlite.schema.describeTable('entries')
-        const r7 = await sandbox.execute("return await sqlite.schema.describeTable('entries');", bindings)
         expect(r7.success).toBe(true)
         expect((r7.result as any).tables).toContain('memory_journal')
 
-        // Test 8: sqlite.help()
-        const r8 = await sandbox.execute('return sqlite.help();', bindings)
         expect(r8.success).toBe(true)
-
-        // Test 9: db.help()
-        const r9 = await sandbox.execute('return db.help();', bindings)
         expect(r9.success).toBe(true)
     })
 

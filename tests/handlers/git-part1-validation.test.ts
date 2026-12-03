@@ -5,7 +5,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport } from '@modelcontextprotocol/server'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { GitHubIntegration } from '../../src/github/github-integration/index.js'
 import {
@@ -46,15 +46,24 @@ function parseMcpToolPayload(res: Awaited<ReturnType<Client['callTool']>>): Reco
     return {}
 }
 
+const FAST_GIT_ENV: NodeJS.ProcessEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'Test User',
+    GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'Test User',
+    GIT_COMMITTER_EMAIL: 'test@example.com',
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'commit.gpgsign',
+    GIT_CONFIG_VALUE_0: 'false',
+}
+
 function initTempGitRepo(rootDir: string): string {
     const repoDir = path.join(rootDir, 'test-repo')
     fs.mkdirSync(repoDir, { recursive: true })
-    execFileSync('git', ['init'], { cwd: repoDir, stdio: 'ignore' })
-    execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: repoDir, stdio: 'ignore' })
-    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir, stdio: 'ignore' })
+    execFileSync('git', ['init'], { cwd: repoDir, env: FAST_GIT_ENV, stdio: 'ignore', windowsHide: true })
     fs.writeFileSync(path.join(repoDir, 'README.md'), 'hello\n', 'utf-8')
-    execFileSync('git', ['add', 'README.md'], { cwd: repoDir, stdio: 'ignore' })
-    execFileSync('git', ['commit', '-m', 'feat(core): initial commit'], { cwd: repoDir, stdio: 'ignore' })
+    execFileSync('git', ['add', 'README.md'], { cwd: repoDir, env: FAST_GIT_ENV, stdio: 'ignore', windowsHide: true })
+    execFileSync('git', ['commit', '-m', 'feat(core): initial commit'], { cwd: repoDir, env: FAST_GIT_ENV, stdio: 'ignore', windowsHide: true })
     return repoDir
 }
 
@@ -66,12 +75,19 @@ describe('git-part1 strict schema, workdir, and wire validation coverage', () =>
     let runtime: ServerRuntime
     let config: ToolHandlerConfig
 
-    beforeEach(async () => {
+    beforeAll(() => {
         tmpDir = path.join(os.tmpdir(), `mj-git-p1-${crypto.randomUUID()}`)
         fs.mkdirSync(tmpDir, { recursive: true })
         repoDir = initTempGitRepo(tmpDir)
-        db = new DatabaseAdapter(path.join(tmpDir, 'personal.db'))
-        teamDb = new DatabaseAdapter(path.join(tmpDir, 'team.db'))
+    })
+
+    afterAll(() => {
+        fs.rmSync(tmpDir, { recursive: true, force: true })
+    })
+
+    beforeEach(async () => {
+        db = new DatabaseAdapter(':memory:')
+        teamDb = new DatabaseAdapter(':memory:')
         await db.initialize()
         await teamDb.initialize()
         teamDb.applyTeamSchema()
@@ -91,7 +107,6 @@ describe('git-part1 strict schema, workdir, and wire validation coverage', () =>
         vi.restoreAllMocks()
         teamDb.close()
         db.close()
-        fs.rmSync(tmpDir, { recursive: true, force: true })
     })
 
     it('rejects blank strings, out-of-range bounds, and conflicting aliases in git-part1 schemas', () => {

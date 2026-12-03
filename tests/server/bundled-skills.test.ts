@@ -1,9 +1,10 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { describe, it, expect } from 'vitest'
+import { beforeAll, describe, it, expect } from 'vitest'
 import { McpServer, InMemoryTransport } from '@modelcontextprotocol/server'
 import { Client } from '@modelcontextprotocol/client'
 import { SkillsClient } from '@modelcontextprotocol/client/ext/skills'
+import type { SkillCatalog } from '@modelcontextprotocol/server/ext/skills'
 import { loadSkills } from '@modelcontextprotocol/server/ext/skills/node'
 import {
     resolveBundledSkillsDir,
@@ -11,14 +12,20 @@ import {
 } from '../../src/server/mcp-server/initialization.js'
 
 describe('Bundled SEP-2640 Skills over MCP', () => {
+    let sharedCatalog: SkillCatalog | undefined
+
+    beforeAll(async () => {
+        sharedCatalog = await loadBundledSkillCatalog()
+    })
+
     it('resolves the bundled skills directory containing memory-journal-mcp/SKILL.md', () => {
         const dir = resolveBundledSkillsDir()
         expect(dir).toBeDefined()
         expect(dir).toMatch(/skills$/)
     })
 
-    it('loads the bundled skill catalog and exposes memory-journal-mcp', async () => {
-        const catalog = await loadBundledSkillCatalog()
+    it('loads the bundled skill catalog and exposes memory-journal-mcp', () => {
+        const catalog = sharedCatalog
         expect(catalog).toBeDefined()
         expect(catalog?.entries.length).toBeGreaterThanOrEqual(1)
 
@@ -36,7 +43,7 @@ describe('Bundled SEP-2640 Skills over MCP', () => {
     })
 
     it('serves skills/list, skills/get, and verified skill:// resource reads via SkillsClient', async () => {
-        const catalog = await loadBundledSkillCatalog()
+        const catalog = sharedCatalog
         expect(catalog).toBeDefined()
         if (!catalog) return
 
