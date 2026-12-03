@@ -22,7 +22,7 @@ permissions:
   attestations: write
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: docker-publish-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   # Security scan BEFORE any images are pushed
