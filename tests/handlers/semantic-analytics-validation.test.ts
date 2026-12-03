@@ -4,7 +4,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport } from '@modelcontextprotocol/server'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { GitHubIntegration } from '../../src/github/github-integration/index.js'
 import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/shared.js'
@@ -148,6 +148,9 @@ describe('semantic, vector admin, and analytics strict validation coverage', () 
             projectNumber: 5,
         })
         const vectorManager = new VectorSearchManager(db)
+        const rebuildSpy = vi
+            .spyOn(vectorManager, 'rebuildIndex')
+            .mockResolvedValue({ success: true, indexed: 1, failed: 0 })
 
         const semanticCases: Array<Record<string, unknown>> = [
             { query: 'perf', tags: ['a'.repeat(101)] },
@@ -240,6 +243,7 @@ describe('semantic, vector admin, and analytics strict validation coverage', () 
             await callTool('rebuild_vector_index', undefined, db, vectorManager, undefined, config)
         )
         expect(rebuildUndef['success']).toBe(true)
+        expect(rebuildSpy).toHaveBeenCalledOnce()
 
         const statsUndef = readPayload(
             await callTool('get_statistics', undefined, db, undefined, undefined, config)
