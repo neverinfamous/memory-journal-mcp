@@ -7,13 +7,14 @@ on:
     secrets:
       NPM_TOKEN:
         required: true
+  workflow_dispatch:
 
 permissions:
   contents: read
   id-token: write
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: publish-npm-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   publish:
@@ -39,6 +40,8 @@ jobs:
         run: npm install -g pnpm@12.25.1
 
       - name: Install dependencies
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
         run: pnpm install --frozen-lockfile || (echo "Retrying in 5s..." && sleep 5 && pnpm install --frozen-lockfile) || (echo "Retrying in 10s..." && sleep 10 && pnpm install --frozen-lockfile)
 
       - name: Read version
@@ -68,7 +71,7 @@ jobs:
 
       - name: Publish to NPM
         if: steps.check.outputs.skip != 'true'
-        run: pnpm publish --access public --provenance --no-git-checks
+        run: pnpm publish --access public --provenance --no-git-checks --ignore-scripts
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
