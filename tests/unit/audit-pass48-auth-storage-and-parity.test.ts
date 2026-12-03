@@ -388,7 +388,7 @@ describe('Audit Pass 48 — Team Search, Filter Parity, Linking, Analytics & Pro
         } as never)
         expect(linesNull.join('\n')).not.toContain('https://github.com/null')
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-01-audit-pass121')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-02-audit-pass122')
         const secDef = getSecurityAuditPromptDefinition()
         const promptRes = await secDef.handler(
             { target: 'all' },
