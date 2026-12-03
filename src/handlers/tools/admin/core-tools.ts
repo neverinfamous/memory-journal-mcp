@@ -88,6 +88,15 @@ async function executeUpdateEntry(
         trustScore: input.trust_score,
         validationStatus: input.validation_status,
         sessionId: input.session_id,
+        ...(input.anchors !== undefined
+            ? {
+                  anchors: input.anchors.map((a) => ({
+                      anchorPath: a.anchor_path,
+                      anchorType: a.anchor_type,
+                      status: a.status,
+                  })),
+              }
+            : {}),
     })
     if (!entry) {
         return {
@@ -100,14 +109,15 @@ async function executeUpdateEntry(
         }
     }
 
-    // Re-index if content, metadata, or workspace moved so vector search reflects new metadata
+    // Re-index if content, metadata, anchors, or workspace moved so vector search reflects new metadata
     let indexStatus: string | undefined
     let warning: string | undefined
     if (
         input.content !== undefined ||
         targetWorkspaceId !== undefined ||
         input.tags !== undefined ||
-        input.entry_type !== undefined
+        input.entry_type !== undefined ||
+        input.anchors !== undefined
     ) {
         indexStatus = await autoIndexEntry(vectorManager, db, entry, entry.workspaceId ?? scope.wsId)
         if (indexStatus === 'failed') {

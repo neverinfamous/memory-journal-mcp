@@ -384,6 +384,7 @@ export const VectorStatsOutputSchema = z
         itemCount: z.number().nullable().optional(),
         modelName: z.string().optional(),
         dimensions: z.number().optional(),
+        formatVersionStale: z.boolean().optional(),
         success: z.boolean().optional(),
     })
     .extend(ErrorFieldsMixin.shape)

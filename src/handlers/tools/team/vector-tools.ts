@@ -94,6 +94,7 @@ function executeTeamGetVectorIndexStats(
             itemCount: stats.itemCount,
             modelName: stats.modelName,
             dimensions: stats.dimensions,
+            formatVersionStale: stats.formatVersionStale,
             ...(hasScope
                 ? { scopeNote: 'Database-wide team vector index statistics' }
                 : {}),

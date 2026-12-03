@@ -4,6 +4,7 @@ import type { SemanticSearchResult } from './types.js'
 import { logger } from '../../utils/logger.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { asNumberArrayLike, isCallable } from './model-cache.js'
+import { embedEntriesWithChunkPooling } from './chunk-pooling.js'
 
 export interface VectorCandidate {
     entryId: number
@@ -11,13 +12,20 @@ export interface VectorCandidate {
     similarityScore: number
 }
 
-/** Build the embedding text representation for a journal entry (type + tags + content). */
-export function formatEntryForEmbedding(entry: JournalEntry): string {
+/** Build the pure, DB-free embedding text representation for a journal entry (type + tags + anchors + content). */
+export function formatEntryForEmbedding(
+    entry: JournalEntry,
+    anchorPaths?: readonly string[]
+): string {
     const tagsText =
         entry.tags !== undefined && entry.tags !== null && entry.tags.length > 0
             ? ` [Tags: ${entry.tags.join(', ')}]`
             : ''
-    return `[${entry.entryType}]${tagsText} ${entry.content}`
+    const anchorsText =
+        anchorPaths !== undefined && anchorPaths.length > 0
+            ? ` [Anchors: ${anchorPaths.slice(0, 16).join(', ')}]`
+            : ''
+    return `[${entry.entryType}]${tagsText}${anchorsText} ${entry.content}`
 }
 
 function sliceBatchTensor(
@@ -100,8 +108,7 @@ function extractBatchTensorOutput(rawOut: unknown): {
     }
 }
 
-/** Batch-extract per-entry settled embeddings from a pipeline function using 2D [N, D] tensor batching when available. */
-export async function runPipelineBatchEmbeddingsSettled(
+async function runRawPipelineSubBatchSettled(
     pipeline: unknown,
     texts: readonly string[],
     dimensions: number,
@@ -136,6 +143,19 @@ export async function runPipelineBatchEmbeddingsSettled(
         return embedTextsSequentiallySettled(texts, startIndex, fallbackSingle, results)
     }
     return embedTextsSequentiallySettled(texts, 0, fallbackSingle)
+}
+
+/** Batch-extract per-entry settled embeddings with chunk-pooling and bounded ONNX sub-batching. */
+export async function runPipelineBatchEmbeddingsSettled(
+    pipeline: unknown,
+    texts: readonly string[],
+    dimensions: number,
+    fallbackSingle: (text: string) => Promise<Float32Array>
+): Promise<PromiseSettledResult<Float32Array>[]> {
+    if (texts.length === 0) return []
+    return embedEntriesWithChunkPooling(texts, dimensions, (subBatch) =>
+        runRawPipelineSubBatchSettled(pipeline, subBatch, dimensions, fallbackSingle)
+    )
 }
 
 /**
@@ -283,7 +303,8 @@ export async function upsertEntryChunksSequentially(
     embedSettled: (texts: readonly string[]) => Promise<PromiseSettledResult<Float32Array>[]>,
     upsertBatch: ((items: { entryId: number; embedding: Float32Array }[]) => void) | undefined,
     upsertSingle: (entryId: number, embedding: Float32Array) => void,
-    shouldAbort?: () => boolean
+    shouldAbort?: () => boolean,
+    anchorsByEntryId?: ReadonlyMap<number, readonly string[]>
 ): Promise<void> {
     let firstRejection: unknown = undefined
     let hasRejection = false
@@ -294,7 +315,9 @@ export async function upsertEntryChunksSequentially(
         }
         const chunk = entries.slice(offset, offset + batchSize)
         // eslint-disable-next-line no-await-in-loop -- sequential chunk embedding bounds peak retained heap to O(batchSize)
-        const settled = await embedSettled(chunk.map(formatEntryForEmbedding))
+        const settled = await embedSettled(
+            chunk.map((e) => formatEntryForEmbedding(e, anchorsByEntryId?.get(e.id)))
+        )
         if (shouldAbort?.() === true) {
             throw new Error('VectorSearchManager has been disposed')
         }

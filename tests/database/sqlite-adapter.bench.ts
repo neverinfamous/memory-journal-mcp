@@ -148,6 +148,35 @@ test('searchEntries (content match)', async ({ bench }) => {
     }).run()
 })
 
+test('searchEntries (fts_trigram substring)', async ({ bench }) => {
+    await bench('searchEntries (fts_trigram substring)', () => {
+        readDb.searchEntries('chmark', { limit: 20 })
+    }).run()
+})
+
+test('searchEntries (fts_relaxed + blended)', async ({ bench }) => {
+    await bench('searchEntries (fts_relaxed + blended)', () => {
+        readDb.searchEntries('dummy nonexistentBenchToken', { limit: 20, sortBy: 'blended' })
+    }).run()
+})
+
+test('searchEntries (filter-only anchor_path + excludeInvalidated)', async ({ bench }) => {
+    await bench('searchEntries (filter-only anchor_path + excludeInvalidated)', () => {
+        readDb.searchEntries('', {
+            limit: 20,
+            anchorPath: 'src/mod-5.ts',
+            excludeInvalidatedAnchors: true,
+        })
+    }).run()
+})
+
+test('getNeighborSummariesForEntries (batch 20)', async ({ bench }) => {
+    const sample20 = batch50Ids.slice(0, 20)
+    await bench('getNeighborSummariesForEntries (batch 20)', () => {
+        readDb.getNeighborSummariesForEntries(sample20, { workspaceId: 'default', maxPerEntry: 5 })
+    }).run()
+})
+
 test('calculateImportance', async ({ bench }) => {
     await bench('calculateImportance', () => {
         const randomId = Math.floor(Math.random() * 800) + 1

@@ -21,6 +21,7 @@ import {
     flushPendingVectorRemovals,
     generateValidatedBatchEmbeddingsSettled,
     generateValidatedSingleEmbedding,
+    isEmbeddingFormatVersionStale,
     isEntryLiveForVectorUpsert,
     loadDefaultEmbeddingSession,
     runAddBatchVectorEntries,
@@ -418,26 +419,19 @@ export class VectorSearchManager {
         )
     }
 
-    /**
-     * Helper to get vector search statistics
-     */
-    public getStats(): { itemCount: number | null; dimensions: number; modelName: string; isReady: boolean } {
+    /** Helper to get vector search statistics */
+    public getStats(): { itemCount: number | null; dimensions: number; modelName: string; isReady: boolean; formatVersionStale: boolean } {
         let itemCount: number | null = null
         let isReady = false
-
+        let formatVersionStale = false
         try {
             itemCount = this.dbAdapter.getVectorCount()
             isReady = this.ready
+            formatVersionStale = isEmbeddingFormatVersionStale(this.dbAdapter)
         } catch (error) {
             logger.warning('Failed to get vector search stats', { error })
         }
-
-        return {
-            itemCount,
-            dimensions: this.dimensions ?? 0,
-            modelName: this.modelName,
-            isReady
-        }
+        return { itemCount, dimensions: this.dimensions ?? 0, modelName: this.modelName, isReady, formatVersionStale }
     }
 
     private trackRead<T>(fn: () => Promise<T>): Promise<T> {

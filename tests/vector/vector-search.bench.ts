@@ -71,13 +71,13 @@ beforeAll(async () => {
     const writeItems: { entryId: number; embedding: Float32Array }[] = []
     readDb.executeInTransaction(() => {
         for (let i = 0; i < 1000; i++) {
-            const ws = i >= 800 ? 'bench-ws' : 'default'
+            const ws = i >= 980 ? 'small-ws' : i >= 800 ? 'bench-ws' : 'default'
             const entry = readDb.createEntry({
                 workspaceId: ws,
                 projectNumber: 1,
                 content: `Vector benchmark entry ${i} content`,
             })
-            const vecSeed = i === 900 ? 42 : i
+            const vecSeed = i === 900 || i === 990 ? 42 : i
             readItems.push({ entryId: entry.id, embedding: makeUnitVec(vecSeed) })
         }
     })
@@ -149,6 +149,13 @@ test('search (scoped workspace + project)', async ({ bench }) => {
     await bench('search (scoped workspace + project)', async () => {
         const hits = await readVm.search('Vector benchmark entry 42', 10, 0.1, 'bench-ws', 1)
         if (hits.length === 0) throw new Error('Scoped vector search bench returned 0 hits')
+    }).run()
+})
+
+test('search (2% selectivity small-ws proportional KNN jump)', async ({ bench }) => {
+    await bench('search (2% selectivity small-ws proportional KNN jump)', async () => {
+        const hits = await readVm.search('Vector benchmark entry 42', 10, 0.1, 'small-ws', 1)
+        if (hits.length === 0) throw new Error('Small-ws vector search bench returned 0 hits')
     }).run()
 })
 
