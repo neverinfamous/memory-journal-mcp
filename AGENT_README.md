@@ -169,7 +169,7 @@ memory-journal-mcp/
 │   ├── database/ (94 files)                 # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
 │   ├── filtering/ (3 files)                 # Dynamic tool-group filter parser and presets
 │   ├── github/ (18 files)                   # GitHub Issues, PRs, Actions, and Projects v2 client
-│   ├── handlers/ (242 files)                # MCP tools, resources, prompts, schemas, and healers
+│   ├── handlers/ (243 files)                # MCP tools, resources, prompts, schemas, and healers
 │   ├── markdown/ (14 files)                 # Markdown journal export/import formatters
 │   ├── observability/ (8 files)             # OpenTelemetry metrics, server (:9465), and trace helpers
 │   ├── server/ (27 files)                   # MCP server factory, briefing, and capability wiring
@@ -177,7 +177,7 @@ memory-journal-mcp/
 │   ├── types/ (8 files)                     # Core journal, relationship, and protocol TypeScript types
 │   ├── utils/ (39 files)                    # Security, error formatting, token estimation, and path helpers
 │   ├── vector/ (10 files)                   # Embedding provider and hybrid vector similarity index
-│   ├── vendor/ (169 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
+│   ├── vendor/ (172 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
 │   ├── index.ts                             # Library public API entrypoint (CLI/server startup is src/cli/index.ts)
 │   └── version.ts                           # Runtime package.json version loader
 ├── test-server/                             # Manual QA coordinators, Docker infra, and code maps
@@ -200,7 +200,7 @@ memory-journal-mcp/
 │   ├── e2e/ (71 files)                      # Playwright MCP protocol, transport, and OAuth E2E specs
 │   ├── filtering/ (1 file)                  # Tool filtering preset tests
 │   ├── github/ (9 files)                    # GitHub API integration and mocking tests
-│   ├── handlers/ (77 files)                 # Tool, resource, prompt, and schema handler tests
+│   ├── handlers/ (79 files)                 # Tool, resource, prompt, and schema handler tests
 │   ├── integration/ (5 files)               # End-to-end database/server integration specs
 │   ├── markdown/ (6 files)                  # Markdown export/import round-trip tests
 │   ├── observability/ (6 files)             # Metrics and telemetry endpoint tests
