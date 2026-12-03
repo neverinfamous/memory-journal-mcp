@@ -4,7 +4,9 @@ import path from 'node:path'
 process.env['DISABLE_ISSUE_LOGGING'] ??= 'true'
 
 const rawPlaywrightWorkers = process.env.PLAYWRIGHT_WORKERS
-let WORKERS = 4
+// [INTENT] Default to 1 worker on Windows to avoid CPU/disk contention across concurrent
+// webServer + startServer spawns loading ONNX Xenova/all-MiniLM-L6-v2 (~29s cold start).
+let WORKERS = process.platform === 'win32' ? 1 : 4
 if (rawPlaywrightWorkers !== undefined && rawPlaywrightWorkers.trim() !== '') {
     const trimmedWorkers = rawPlaywrightWorkers.trim()
     const parsedWorkers = Number(trimmedWorkers)
@@ -37,7 +39,7 @@ const createWebServerConfig = (workerIndex: number) => {
         },
         url: `http://localhost:${port}/health`,
         reuseExistingServer: process.env.PW_REUSE_SERVER === 'true',
-        timeout: 60000,
+        timeout: 120000,
         stdout: 'pipe' as const,
         stderr: 'pipe' as const,
     }
@@ -46,7 +48,7 @@ const createWebServerConfig = (workerIndex: number) => {
 export default defineConfig({
     testDir: './tests/e2e',
     globalTeardown: './tests/e2e/global-teardown.ts',
-    timeout: 60000,
+    timeout: 90000,
     outputDir: '.test-output/playwright',
     // [INTENT] Run spec files in parallel across workers while keeping tests within a file
     // on the same worker by default so `beforeAll` server spawns execute once per describe

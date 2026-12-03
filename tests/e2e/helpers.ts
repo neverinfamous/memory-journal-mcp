@@ -380,8 +380,8 @@ export async function startServer(
 
     managedServers.set(port, { process: serverProcess, port, logStream })
 
-    const maxAttempts = 600
-    for (let i = 0; i < maxAttempts; i++) {
+    const deadline = Date.now() + 90_000
+    while (Date.now() < deadline) {
         try {
             const res = await fetch(`http://localhost:${port}/health`, {
                 signal: AbortSignal.timeout(1000),
