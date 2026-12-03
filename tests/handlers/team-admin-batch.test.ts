@@ -431,4 +431,46 @@ describe('Team Admin Batch Tool Handlers', () => {
             expect(missing['code']).toBe('AGGREGATE_ERROR')
         })
     })
+
+    describe('team_batch_create_entries strict boundaries', () => {
+        it('rejects empty/oversized batches, blank content/tags, blank/wildcard workspace_id, missing project_number, and unknown keys', async () => {
+            const overLimit = Array.from({ length: 51 }, (_, i) => ({
+                workspace_id: 'test-ws',
+                project_number: 999,
+                content: `Item ${String(i)}`,
+            }))
+            const invalidCases: Record<string, unknown>[] = [
+                {},
+                { workspace_id: 'test-ws', project_number: 999, entries: [] },
+                { workspace_id: 'test-ws', project_number: 999, entries: overLimit },
+                { workspace_id: 'test-ws', project_number: 999, entries: [{ content: '   ' }] },
+                { workspace_id: 'test-ws', project_number: 999, entries: [{ content: 'x', tags: ['   '] }] },
+                { workspace_id: 'test-ws', project_number: 999, entries: [{ content: 'x', tags: ['bad\u0001tag'] }] },
+                { workspace_id: '', project_number: 999, entries: [{ content: 'x' }] },
+                { workspace_id: '   ', project_number: 999, entries: [{ content: 'x' }] },
+                { workspace_id: '*', project_number: 999, entries: [{ content: 'x' }] },
+                { workspace_id: 'test-ws', project_number: 999, entries: [{ workspace_id: '   ', content: 'x' }] },
+                { workspace_id: 'test-ws', project_number: 999, entries: [{ workspace_id: '*', content: 'x' }] },
+                { workspace_id: 'test-ws', entries: [{ content: 'missing project' }] },
+                { workspace_id: 'test-ws', project_number: 999, entries: [{ content: 'x' }], unknown_key_xyz: 123 },
+            ]
+
+            for (const args of invalidCases) {
+                const raw = await callTool(
+                    'team_batch_create_entries',
+                    args,
+                    personalDb,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    teamDb,
+                    teamVector
+                )
+                const res = isRecord(raw) ? raw : {}
+                expect(res['success'], `Expected failure for ${JSON.stringify(args)}`).toBe(false)
+                expect(res['code'], `Expected VALIDATION_ERROR for ${JSON.stringify(args)}`).toBe('VALIDATION_ERROR')
+            }
+        })
+    })
 })

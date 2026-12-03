@@ -1,6 +1,10 @@
 import { z } from 'zod'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
-import { relaxedNumber, StrictProjectNumberSchema } from '../schemas.js'
+import {
+    relaxedNumber,
+    StrictProjectNumberSchema,
+    StrictWorkspaceIdSchema,
+} from '../schemas.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { getRequestContext } from '../../../utils/request-context.js'
 
@@ -96,7 +100,7 @@ export const AddAuthorAliasSchema = z.preprocess(
                 'The canonical author identity to map the alias to (e.g., "alex-dev"; 1-100 chars, no control characters)'
             ),
             project_number: StrictProjectNumberSchema,
-            workspace_id: z.string().max(255).optional().describe(WORKSPACE_FIELD_DESC),
+            workspace_id: StrictWorkspaceIdSchema.optional().describe(WORKSPACE_FIELD_DESC),
         })
         .strict()
 )
@@ -143,7 +147,7 @@ export const RemoveAuthorAliasSchema = z.preprocess(
         .object({
             alias: strictAuthorField('The alias mapping to remove (1-100 chars, no control characters)'),
             project_number: StrictProjectNumberSchema,
-            workspace_id: z.string().max(255).optional().describe(WORKSPACE_FIELD_DESC),
+            workspace_id: StrictWorkspaceIdSchema.optional().describe(WORKSPACE_FIELD_DESC),
         })
         .strict()
 )
@@ -175,7 +179,7 @@ export const ListAuthorAliasesSchema = z.preprocess(
                 'Optional canonical author to filter aliases by (1-100 chars, no control characters)'
             ).optional(),
             project_number: StrictProjectNumberSchema,
-            workspace_id: z.string().max(255).optional().describe(WORKSPACE_FIELD_DESC),
+            workspace_id: StrictWorkspaceIdSchema.optional().describe(WORKSPACE_FIELD_DESC),
         })
         .strict()
 )
@@ -218,7 +222,7 @@ export const ResolveAuthorSchema = z.preprocess(
         .object({
             author: strictAuthorField('The raw author name to resolve (1-100 chars, no control characters)'),
             project_number: StrictProjectNumberSchema,
-            workspace_id: z.string().max(255).optional().describe(WORKSPACE_FIELD_DESC),
+            workspace_id: StrictWorkspaceIdSchema.optional().describe(WORKSPACE_FIELD_DESC),
         })
         .strict()
 )
@@ -253,7 +257,7 @@ export const ConsolidateAuthorsSchema = z.preprocess(
                 "The canonical author name. All entries matching any of this author's aliases will be updated to use this canonical name (1-100 chars, no control characters)."
             ),
             project_number: StrictProjectNumberSchema,
-            workspace_id: z.string().max(255).optional().describe(WORKSPACE_FIELD_DESC),
+            workspace_id: StrictWorkspaceIdSchema.optional().describe(WORKSPACE_FIELD_DESC),
         })
         .strict()
 )

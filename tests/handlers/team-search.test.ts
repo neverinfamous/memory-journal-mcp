@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { callTool as _callTool } from '../../src/handlers/tools/index.js'
+import { isRecord } from '../../src/utils/type-guards.js'
 import * as fs from 'fs'
 
 const callTool = (
@@ -237,8 +238,37 @@ describe('Team Search Tool Handlers', () => {
             expect(result.success).toBe(false)
             expect(result.code).toBe('VALIDATION_ERROR')
         })
-
-
     })
 
+    describe('strict workspace_id, bounds, and unknown-key rejection', () => {
+        it('rejects blank/whitespace workspace_id, invalid limits, and unknown keys on team_search and team_search_by_date_range', async () => {
+            const invalidCases: Array<[string, Record<string, unknown>]> = [
+                ['team_search', { workspace_id: '', project_number: 1, query: 'test' }],
+                ['team_search', { workspace_id: '   ', project_number: 1, query: 'test' }],
+                ['team_search', { workspace_id: 'default', project_number: 1, limit: 501 }],
+                ['team_search', { workspace_id: 'default', project_number: 1, limit: 'abc' }],
+                ['team_search', { workspace_id: 'default', project_number: 1, unknown_key_xyz: 123 }],
+                ['team_search_by_date_range', { workspace_id: '', project_number: 1, start_date: '2020-01-01', end_date: '2030-01-01' }],
+                ['team_search_by_date_range', { workspace_id: '   ', project_number: 1, start_date: '2020-01-01', end_date: '2030-01-01' }],
+                ['team_search_by_date_range', { workspace_id: 'default', project_number: 1, start_date: '2020-01-01', end_date: '2030-01-01', limit: 501 }],
+                ['team_search_by_date_range', { workspace_id: 'default', project_number: 1, start_date: '2020-01-01', end_date: '2030-01-01', unknown_key_xyz: 123 }],
+            ]
+
+            for (const [toolName, args] of invalidCases) {
+                const raw = await callTool(
+                    toolName,
+                    args,
+                    personalDb,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    teamDb
+                )
+                const res = isRecord(raw) ? raw : {}
+                expect(res['success'], `Expected failure for ${toolName} ${JSON.stringify(args)}`).toBe(false)
+                expect(res['code'], `Expected VALIDATION_ERROR for ${toolName} ${JSON.stringify(args)}`).toBe('VALIDATION_ERROR')
+            }
+        })
+    })
 })

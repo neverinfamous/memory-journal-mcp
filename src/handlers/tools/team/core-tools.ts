@@ -36,7 +36,7 @@ import {
     TeamEntryDetailOutputSchema,
     TeamTagsListOutputSchema,
 } from './schemas.js'
-import { relaxedNumber, StrictProjectNumberSchema } from '../schemas.js'
+import { relaxedNumber, StrictProjectNumberSchema, StrictWorkspaceIdSchema } from '../schemas.js'
 import { linkRequestedRelationships } from '../relationship-linking.js'
 import { applyAutoLinksForEntry } from '../core/create-entry-helpers.js'
 
@@ -53,7 +53,7 @@ const TeamListTagsSchemaMcp = z.object({
 const TeamListTagsSchema = z
     .object({
         project_number: StrictProjectNumberSchema.optional(),
-        workspace_id: z.string().max(255).optional(),
+        workspace_id: StrictWorkspaceIdSchema.optional(),
     })
     .strict()
 

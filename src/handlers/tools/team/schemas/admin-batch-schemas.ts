@@ -133,7 +133,7 @@ export const TeamUpdateEntrySchemaMcp = z.preprocess(
     (val: unknown) => healAgentHallucinations(val),
     z
         .object({
-            entry_id: relaxedNumber().optional(),
+            entry_id: relaxedNumber().optional().describe('ID of the team entry to update'),
             content: z
                 .string()
                 .optional()
@@ -143,28 +143,28 @@ export const TeamUpdateEntrySchemaMcp = z.preprocess(
                         '## Context for Next Session / ## Commits structure intact. ' +
                         'Do NOT restructure or add new top-level sections unless explicitly requested.'
                 ),
-            entry_type: z.string().optional(),
-            tags: z.array(z.string()).optional(),
-            project_number: relaxedNumber().optional(),
+            entry_type: z.string().optional().describe('Updated entry type'),
+            tags: z.array(z.string()).optional().describe('Replacement list of tags'),
+            project_number: relaxedNumber().optional().describe('Numeric project ID'),
             workspace_id: z
                 .string()
                 .optional()
                 .describe(
                     'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
                 ),
-            significance_type: z.string().nullable().optional(),
-            project_owner: z.string().nullable().optional(),
-            issue_number: relaxedNumber().nullable().optional(),
-            issue_url: z.string().nullable().optional(),
-            pr_number: relaxedNumber().nullable().optional(),
-            pr_url: z.string().nullable().optional(),
-            pr_status: z.string().nullable().optional(),
-            workflow_run_id: relaxedNumber().nullable().optional(),
-            workflow_name: z.string().nullable().optional(),
-            workflow_status: z.string().nullable().optional(),
-            is_archived: z.boolean().optional(),
-            expected_version: relaxedNumber().optional(),
-            auto_context: z.string().nullable().optional(),
+            significance_type: z.string().nullable().optional().describe('Significance type (or null to clear)'),
+            project_owner: z.string().nullable().optional().describe('Owner of the project/task (or null to clear)'),
+            issue_number: relaxedNumber().nullable().optional().describe('Linked GitHub issue number (or null to clear)'),
+            issue_url: z.string().nullable().optional().describe('Linked GitHub issue URL (or null to clear)'),
+            pr_number: relaxedNumber().nullable().optional().describe('Linked GitHub PR number (or null to clear)'),
+            pr_url: z.string().nullable().optional().describe('Linked GitHub PR URL (or null to clear)'),
+            pr_status: z.string().nullable().optional().describe('PR status (or null to clear)'),
+            workflow_run_id: relaxedNumber().nullable().optional().describe('GitHub Actions workflow run ID (or null to clear)'),
+            workflow_name: z.string().nullable().optional().describe('GitHub Actions workflow name (or null to clear)'),
+            workflow_status: z.string().nullable().optional().describe('Workflow run status (or null to clear)'),
+            is_archived: z.boolean().optional().describe('Archive or unarchive the team entry'),
+            expected_version: relaxedNumber().optional().describe('Expected entry version for optimistic locking'),
+            auto_context: z.string().nullable().optional().describe('Structured JSON context string (or null to clear)'),
             impact_score: relaxedNumber()
                 .optional()
                 .describe(
@@ -242,8 +242,8 @@ export const TeamRestoreEntrySchemaMcp = z.preprocess(
     (val: unknown) => healAgentHallucinations(val),
     z
         .object({
-            entry_id: relaxedNumber().optional(),
-            project_number: relaxedNumber().optional(),
+            entry_id: relaxedNumber().optional().describe('ID of the soft-deleted team entry to restore'),
+            project_number: relaxedNumber().optional().describe('Numeric project ID'),
             workspace_id: z
                 .string()
                 .optional()
@@ -295,9 +295,9 @@ export const TeamBatchCreateEntriesSchemaMcp = z.preprocess(
     preprocessBatchCreateEntries,
     z
         .object({
-            entries: z.array(TeamCreateEntrySchemaMcp).optional(),
-            auto_index: z.boolean().optional().default(true),
-            project_number: relaxedNumber().optional(),
+            entries: z.array(TeamCreateEntrySchemaMcp).optional().describe('Array of 1-50 team entries to create'),
+            auto_index: z.boolean().optional().default(true).describe('Automatically index created entries for vector search'),
+            project_number: relaxedNumber().optional().describe('Default numeric project ID for batch entries'),
             workspace_id: z
                 .string()
                 .optional()

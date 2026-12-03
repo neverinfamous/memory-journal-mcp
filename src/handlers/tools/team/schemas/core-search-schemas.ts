@@ -15,6 +15,7 @@ import {
     DATE_FORMAT_MESSAGE,
     isValidCalendarDate,
     StrictProjectNumberSchema,
+    StrictTagNameSchema,
     StrictWorkspaceIdSchema,
     healAgentHallucinations,
     preprocessRelationshipItem,
@@ -52,12 +53,18 @@ export const TeamCreateEntrySchema = z.preprocess(
     (val: unknown) => healAgentHallucinations(val),
     z
         .object({
-            content: z.string().min(1).max(MAX_CONTENT_LENGTH),
+            content: z
+                .string()
+                .min(1)
+                .max(MAX_CONTENT_LENGTH)
+                .refine((val) => val.trim().length > 0, {
+                    message: 'content cannot be empty or whitespace.',
+                }),
             entry_type: z.enum(ENTRY_TYPES).optional().default('personal_reflection'),
-            tags: z.array(z.string().max(100)).max(100).optional().default([]),
+            tags: z.array(StrictTagNameSchema).max(100).optional().default([]),
             significance_type: z.enum(SIGNIFICANCE_TYPES).optional(),
             project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-            workspace_id: z.string().min(1, 'workspace_id (repository name) is required').max(255).optional(),
+            workspace_id: StrictWorkspaceIdSchema.optional(),
             project_owner: z.string().max(255).optional(),
             issue_number: z.preprocess(coerceIntString, z.number().int().positive()).optional(),
             issue_url: z.string().max(1000).optional(),
@@ -204,7 +211,10 @@ export const TeamCreateEntrySchemaMcp = z.preprocess(
                     'Tags for categorization (kebab-case). Session summaries MUST include "session-summary". DO NOT hallucinate fake tags. Only use tags that genuinely match the content or existing repository vocabulary, domain tags (e.g., "security", "performance") and activity tags (e.g., "refactor", "audit"). ' +
                         '[ANTI-HALLUCINATION] MUST be an array of strings, e.g. ["tag1", "tag2"]. NEVER pass a single string.'
                 ),
-            significance_type: z.string().optional(),
+            significance_type: z
+                .string()
+                .optional()
+                .describe('Significance type (e.g., decision, breakthrough, lesson_learned)'),
             project_number: relaxedNumber()
                 .optional()
                 .describe(
@@ -217,20 +227,20 @@ export const TeamCreateEntrySchemaMcp = z.preprocess(
                     'REQUIRED. The repository name (e.g. "my-repo"). Do not use numeric project IDs or "workspace" as the key.'
                 ),
             project_owner: z.string().optional().describe('Owner of the project/task.'),
-            issue_number: relaxedNumber().optional(),
-            issue_url: z.string().optional(),
-            pr_number: relaxedNumber().optional(),
-            pr_url: z.string().optional(),
-            pr_status: z.string().optional(),
-            workflow_run_id: relaxedNumber().optional(),
-            workflow_name: z.string().optional(),
-            workflow_status: z.string().optional(),
+            issue_number: relaxedNumber().optional().describe('Linked GitHub issue number'),
+            issue_url: z.string().optional().describe('Linked GitHub issue URL'),
+            pr_number: relaxedNumber().optional().describe('Linked GitHub pull request number'),
+            pr_url: z.string().optional().describe('Linked GitHub pull request URL'),
+            pr_status: z.string().optional().describe('Pull request status (draft, open, merged, closed)'),
+            workflow_run_id: relaxedNumber().optional().describe('GitHub Actions workflow run ID'),
+            workflow_name: z.string().optional().describe('GitHub Actions workflow name'),
+            workflow_status: z.string().optional().describe('Workflow run status (queued, in_progress, completed)'),
             author: z.string().optional().describe('Override author name (default: auto-detected)'),
             auto_link: z
                 .boolean()
                 .optional()
                 .describe('Compatibility option accepted for parity with create_entry / CLI --auto-link.'),
-            auto_context: z.string().optional(),
+            auto_context: z.string().optional().describe('JSON string with structured metadata (e.g., commits)'),
             impact_score: relaxedNumber()
                 .optional()
                 .describe(
@@ -289,7 +299,7 @@ export const TeamGetRecentSchema = z.preprocess(
             cursor: z.string().max(500).optional().describe('Cursor for pagination'),
             offset: z.preprocess(coerceIntString, z.number().int().min(0)).optional().default(0),
             project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-            workspace_id: z.string().max(255).optional(),
+            workspace_id: StrictWorkspaceIdSchema.optional(),
             sort_by: z.enum(['timestamp', 'importance', 'blended']).optional().default('timestamp').describe(SORT_BY_DESC),
             include_archived: z.boolean().optional().default(false),
             exclude_tags: z.array(z.string().max(100)).max(50).optional(),
@@ -324,7 +334,7 @@ export const TeamSearchSchema = z.preprocess(
             exclude_tags: z.array(z.string().max(100)).max(100).optional().describe('Exclude entries having any of these tags'),
             entry_type: z.enum(ENTRY_TYPES).optional(),
             project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-            workspace_id: z.string().max(255).optional(),
+            workspace_id: StrictWorkspaceIdSchema.optional(),
             limit: z.preprocess(coerceIntString, z.number().int().min(1).max(500)).optional().default(10),
             sort_by: z.enum(['timestamp', 'importance', 'blended']).optional().default('timestamp').describe(SORT_BY_DESC),
             include_archived: z.boolean().optional().default(false),
@@ -382,7 +392,7 @@ export const TeamGetEntryByIdSchema = z
         entry_id: z.preprocess(coerceIntString, z.number().int().positive()),
         include_relationships: z.boolean().optional().default(true),
         project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-        workspace_id: z.string().max(255).optional(),
+        workspace_id: StrictWorkspaceIdSchema.optional(),
     })
     .strict()
 
@@ -406,7 +416,7 @@ export const TeamSearchByDateRangeSchema = z.preprocess(
             tags: z.array(z.string()).optional(),
             exclude_tags: z.array(z.string()).optional().describe('Exclude entries having any of these tags'),
             project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-            workspace_id: z.string().max(255).optional(),
+            workspace_id: StrictWorkspaceIdSchema.optional(),
             limit: z.preprocess(coerceIntString, z.number().int().min(1).max(500)).optional().default(50),
             sort_by: z.enum(['timestamp', 'importance', 'blended']).optional().default('timestamp').describe(SORT_BY_DESC),
             include_archived: z.boolean().optional().default(false),

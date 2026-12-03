@@ -1,6 +1,18 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { callTool as _callTool } from '../../src/handlers/tools/index.js'
+import { requestContextStorage } from '../../src/utils/request-context.js'
+import { isRecord } from '../../src/utils/type-guards.js'
+import {
+    TeamCreateEntrySchemaMcp,
+    TeamGetRecentSchemaMcp,
+    TeamGetEntryByIdSchemaMcp,
+    TeamListDeletedEntriesSchemaMcp,
+    TeamUpdateEntrySchemaMcp,
+    TeamRestoreEntrySchemaMcp,
+    TeamBatchCreateEntriesSchemaMcp,
+} from '../../src/handlers/tools/team/schemas.js'
+import { AddAuthorAliasSchemaMcp } from '../../src/handlers/tools/team/alias-schemas.js'
 import * as fs from 'fs'
 
 const callTool = (
@@ -281,6 +293,128 @@ describe('Team Core Tool Handlers', () => {
                 personalDb
             )) as any
             expect(result.success).toBe(false)
+        })
+    })
+
+    describe('strict schema, .describe(), and boundary validation', () => {
+        function assertAllFieldsDescribed(schema: unknown): void {
+            const target =
+                isRecord(schema) && 'out' in schema && isRecord(schema['out']) ? schema['out'] : schema
+            if (!isRecord(target) || !isRecord(target['shape'])) {
+                throw new Error('Expected ZodObject or ZodPipe wrapping ZodObject with shape')
+            }
+            for (const [key, field] of Object.entries(target['shape'])) {
+                const description =
+                    isRecord(field) && typeof field['description'] === 'string'
+                        ? field['description']
+                        : undefined
+                expect(description, `Missing .describe() on '${key}'`).toBeDefined()
+                expect((description ?? '').trim().length, `Blank .describe() on '${key}'`).toBeGreaterThan(0)
+            }
+        }
+
+        it('enforces .describe() coverage across team core, admin, and alias MCP schemas', () => {
+            assertAllFieldsDescribed(TeamCreateEntrySchemaMcp)
+            assertAllFieldsDescribed(TeamGetRecentSchemaMcp)
+            assertAllFieldsDescribed(TeamGetEntryByIdSchemaMcp)
+            assertAllFieldsDescribed(TeamListDeletedEntriesSchemaMcp)
+            assertAllFieldsDescribed(TeamUpdateEntrySchemaMcp)
+            assertAllFieldsDescribed(TeamRestoreEntrySchemaMcp)
+            assertAllFieldsDescribed(TeamBatchCreateEntriesSchemaMcp)
+            assertAllFieldsDescribed(AddAuthorAliasSchemaMcp)
+        })
+
+        it('rejects blank content, blank/control tags, blank/wildcard workspace_id, invalid bounds, and unknown keys', async () => {
+            const invalidCases: Array<[string, Record<string, unknown>]> = [
+                ['team_create_entry', {}],
+                ['team_create_entry', { workspace_id: 'test-ws', project_number: 999, content: '' }],
+                ['team_create_entry', { workspace_id: 'test-ws', project_number: 999, content: '   ' }],
+                ['team_create_entry', { workspace_id: 'test-ws', project_number: 999, content: 'x', tags: [''] }],
+                ['team_create_entry', { workspace_id: 'test-ws', project_number: 999, content: 'x', tags: ['   '] }],
+                ['team_create_entry', { workspace_id: 'test-ws', project_number: 999, content: 'x', tags: ['bad\u0001tag'] }],
+                ['team_create_entry', { workspace_id: 'test-ws', project_number: 999, content: 'x', tags: ['a'.repeat(101)] }],
+                ['team_create_entry', { workspace_id: '', project_number: 999, content: 'x' }],
+                ['team_create_entry', { workspace_id: '   ', project_number: 999, content: 'x' }],
+                ['team_create_entry', { workspace_id: '*', project_number: 999, content: 'x' }],
+                ['team_create_entry', { workspace_id: 'test-ws', content: 'missing project' }],
+                ['team_create_entry', { workspace_id: 'test-ws', project_number: 0, content: 'x' }],
+                ['team_create_entry', { workspace_id: 'test-ws', project_number: 999, content: 'x', impact_score: 1.5 }],
+                ['team_create_entry', { workspace_id: 'test-ws', project_number: 999, content: 'x', validation_status: 'invalid' }],
+                ['team_create_entry', { workspace_id: 'test-ws', project_number: 999, content: 'x', unknown_key_xyz: 123 }],
+                ['team_get_recent', { workspace_id: '', project_number: 999 }],
+                ['team_get_recent', { workspace_id: '   ', project_number: 999 }],
+                ['team_get_recent', { workspace_id: 'test-ws', project_number: 999, limit: 0 }],
+                ['team_get_recent', { workspace_id: 'test-ws', project_number: 999, limit: 501 }],
+                ['team_get_recent', { workspace_id: 'test-ws', project_number: 999, limit: 'abc' }],
+                ['team_get_recent', { workspace_id: 'test-ws', project_number: 999, unknown_key_xyz: 123 }],
+                ['team_get_entry_by_id', { entry_id: entry1Id, workspace_id: '', project_number: 1 }],
+                ['team_get_entry_by_id', { entry_id: entry1Id, workspace_id: '   ', project_number: 1 }],
+                ['team_get_entry_by_id', { entry_id: entry1Id, workspace_id: 'default', project_number: 1, unknown_key_xyz: 123 }],
+                ['team_list_tags', { workspace_id: '', project_number: 999 }],
+                ['team_list_tags', { workspace_id: '   ', project_number: 999 }],
+                ['team_list_tags', { workspace_id: 'test-ws', project_number: 0 }],
+                ['team_list_tags', { workspace_id: 'test-ws', project_number: 999, unknown_key_xyz: 123 }],
+            ]
+
+            for (const [toolName, args] of invalidCases) {
+                const raw = await callTool(
+                    toolName,
+                    args,
+                    personalDb,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    teamDb
+                )
+                const res = isRecord(raw) ? raw : {}
+                expect(res['success'], `Expected failure for ${toolName} ${JSON.stringify(args)}`).toBe(false)
+                expect(res['code'], `Expected VALIDATION_ERROR for ${toolName} ${JSON.stringify(args)}`).toBe('VALIDATION_ERROR')
+            }
+        })
+
+        it('heals invalid entry_type under default agentHealing and rejects it when agentHealing is false', async () => {
+            const healedRaw = await callTool(
+                'team_create_entry',
+                {
+                    workspace_id: 'test-ws',
+                    project_number: 999,
+                    content: 'Healed team type entry',
+                    entry_type: 'invalid',
+                },
+                personalDb,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                teamDb
+            )
+            const healed = isRecord(healedRaw) ? healedRaw : {}
+            expect(healed['success']).toBe(true)
+            const entry = isRecord(healed['entry']) ? healed['entry'] : {}
+            expect(entry['entryType']).toBe('other')
+            expect(entry['tags']).toEqual(['invalid'])
+
+            const strictRaw = await requestContextStorage.run({ agentHealing: false }, () =>
+                callTool(
+                    'team_create_entry',
+                    {
+                        workspace_id: 'test-ws',
+                        project_number: 999,
+                        content: 'Strict team type entry',
+                        entry_type: 'invalid',
+                    },
+                    personalDb,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    teamDb
+                )
+            )
+            const strictRes = isRecord(strictRaw) ? strictRaw : {}
+            expect(strictRes['success']).toBe(false)
+            expect(strictRes['code']).toBe('VALIDATION_ERROR')
         })
     })
 })

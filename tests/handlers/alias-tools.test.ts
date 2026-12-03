@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { getTeamAliasTools } from '../../src/handlers/tools/team/alias-tools.js'
 import type { ToolContext } from '../../src/types/index.js'
-import { StructuredError } from '../../src/types/errors.js'
+import { isRecord } from '../../src/utils/type-guards.js'
 
 describe('Team Alias Tools', () => {
     let mockContext: Partial<ToolContext>
@@ -193,6 +193,54 @@ describe('Team Alias Tools', () => {
             expect(res.success).toBe(true)
             expect(res.alias?.alias).toBe(exactly100)
             expect(res.alias?.canonicalAuthor).toBe(canon100)
+        })
+
+        it('rejects blank/whitespace workspace_id, wildcard writes, invalid project_number, and strict unknown keys across alias tools', async () => {
+            const addTool = getTool('team_add_author_alias')
+            const removeTool = getTool('team_remove_author_alias')
+            const listTool = getTool('team_list_author_aliases')
+            const resolveTool = getTool('team_resolve_author')
+            const consolidateTool = getTool('team_consolidate_authors')
+
+            const invalidCases: Array<[ReturnType<typeof getTool>, Record<string, unknown>]> = [
+                [addTool, {}],
+                [addTool, { alias: '', canonical_author: 'canon' }],
+                [addTool, { alias: '   ', canonical_author: 'canon' }],
+                [addTool, { alias: 'alex', canonical_author: '' }],
+                [addTool, { alias: 'alex', canonical_author: '   ' }],
+                [addTool, { alias: 'alex', canonical_author: 'canon', workspace_id: '' }],
+                [addTool, { alias: 'alex', canonical_author: 'canon', workspace_id: '   ' }],
+                [addTool, { alias: 'alex', canonical_author: 'canon', workspace_id: '*' }],
+                [addTool, { alias: 'alex', canonical_author: 'canon', project_number: 0 }],
+                [addTool, { alias: 'alex', canonical_author: 'canon', project_number: 'abc' }],
+                [addTool, { alias: 'alex', canonical_author: 'canon', unknown_key_xyz: 123 }],
+                [removeTool, { alias: 'alex', workspace_id: '' }],
+                [removeTool, { alias: 'alex', workspace_id: '   ' }],
+                [removeTool, { alias: 'alex', workspace_id: '*' }],
+                [removeTool, { alias: 'alex', project_number: 'abc' }],
+                [removeTool, { alias: 'alex', unknown_key_xyz: 123 }],
+                [listTool, { workspace_id: '' }],
+                [listTool, { workspace_id: '   ' }],
+                [listTool, { project_number: 'abc' }],
+                [listTool, { unknown_key_xyz: 123 }],
+                [resolveTool, { author: 'alex', workspace_id: '' }],
+                [resolveTool, { author: 'alex', workspace_id: '   ' }],
+                [resolveTool, { author: 'alex', workspace_id: '*' }],
+                [resolveTool, { author: 'alex', unknown_key_xyz: 123 }],
+                [consolidateTool, { canonical_author: 'canon', workspace_id: '' }],
+                [consolidateTool, { canonical_author: 'canon', workspace_id: '   ' }],
+                [consolidateTool, { canonical_author: 'canon', workspace_id: '*' }],
+                [consolidateTool, { canonical_author: 'canon', unknown_key_xyz: 123 }],
+            ]
+
+            for (const [tool, payload] of invalidCases) {
+                const raw = await tool.handler(payload)
+                const res = isRecord(raw) ? raw : {}
+                expect(res['success'], `Expected failure for ${tool.name} ${JSON.stringify(payload)}`).toBe(false)
+                expect(res['code'], `Expected VALIDATION_ERROR for ${tool.name} ${JSON.stringify(payload)}`).toBe('VALIDATION_ERROR')
+            }
+            expect(mockContext.teamDb!.addAuthorAlias).not.toHaveBeenCalled()
+            expect(mockContext.teamDb!.removeAuthorAlias).not.toHaveBeenCalled()
         })
     })
 })
