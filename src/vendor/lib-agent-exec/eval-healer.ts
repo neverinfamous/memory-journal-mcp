@@ -248,9 +248,10 @@ function findStaticImportEnd(code: string, start: number, spans: readonly CodeSp
   return { end: sawSpec ? code.length : null, hitEofUnclosed, skipUntil: code.length };
 }
 
-function isLineBlankBefore(code: string, lineStart: number, endIdx: number): boolean {
-  for (let k = lineStart; k < endIdx; k++) { const c = code.charCodeAt(k); if (c !== 32 && c !== 9) return false; }
-  return true;
+function findBlankLineChunkStart(code: string, importIdx: number): number {
+  let k = importIdx - 1;
+  while (k >= 0) { const c = code.charCodeAt(k); if (c !== 32 && c !== 9) break; k--; }
+  return k < 0 || code.charCodeAt(k) === 10 ? k + 1 : importIdx;
 }
 
 function splitTopLevelImportsAndBody(code: string): { imports: string; body: string } {
@@ -284,8 +285,7 @@ function splitTopLevelImportsAndBody(code: string): { imports: string; body: str
       if (nextSkip > skipUntil) skipUntil = nextSkip;
       continue;
     }
-    const lineStart = code.lastIndexOf('\n', i - 1) + 1;
-    const chunkStart = isLineBlankBefore(code, lineStart, i) ? lineStart : i;
+    const chunkStart = findBlankLineChunkStart(code, i);
     if (chunkStart > cursor) bodyParts.push(code.slice(cursor, chunkStart));
     importChunks.push(code.slice(chunkStart, end).trim());
     let nextCursor = end;

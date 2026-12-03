@@ -73,7 +73,7 @@ function trackSpanSegment(ctx: SpanScanCtx, chunk: string): void {
   ctx.segEndsWithWs = res.endsWithWs;
   ctx.segActive = res.active;
   ctx.segCmdIdx = res.cmdIdx;
-  if (ctx.segHeadBase.length === 0 && res.cmdIdx >= 0) {
+  if (res.cmdIdx >= 0 && res.cmdIdx < ctx.segTokens.length) {
     const rawCmdTok = ctx.segTokens[res.cmdIdx] ?? '';
     ctx.segHeadBase = wrapperBase(stripLeadingParamFallback(rawCmdTok)).replace(/\.(?:exe|cmd|bat)$/i, '');
   }
@@ -398,12 +398,8 @@ export function stripCommentAndQuoteSpansForShellScan(body: string, isPwsh = fal
 
 const POSIX_CMD_SHELL_SET: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh', 'ash', 'dash']);
 
-function findBlockedReplName(
-  body: string, skipBareRepl = false, skipBareScan = false, isPwsh = false,
-  resolveInvocations?: (text: string, pwsh: boolean) => readonly BodyInvocation[],
-): string | null {
-  return findInteractiveOrInspectInBody(body, REPL_BASE_SET, isPwsh, resolveInvocations)
-    ?? ((skipBareRepl || skipBareScan) ? null : findBlockedTuiOrReplInBody(body, 'repl'));
+function findBlockedReplName(body: string, skipBareRepl = false, skipBareScan = false, isPwsh = false, resolveInvocations?: (text: string, pwsh: boolean) => readonly BodyInvocation[]): string | null {
+  return findInteractiveOrInspectInBody(body, REPL_BASE_SET, isPwsh, resolveInvocations) ?? ((skipBareRepl || skipBareScan) ? null : findBlockedTuiOrReplInBody(body, 'repl'));
 }
 
 function blockScriptPattern(hint: string, detail?: string): never { console.error(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`); if (detail !== undefined) console.error(`   ${detail}`); console.error(`   Please use standard terminal commands instead.`); process.exit(1); }
@@ -476,20 +472,26 @@ function scanShellBody(ctx: ExecutionContext, rawBody: string, label: string, de
     const inner = extractDockerContainerBody(segArgs, b === 'kubectl'); if (inner !== null && depth < 3) scanShellBody(ctx, inner.body, label, depth + 1, inner.isPwsh);
   }, isPwsh, getSharedBodyIr);
 }
+let activeScriptScanDepth = 0;
+
 export function scanExtractedScriptBody(ctx: ExecutionContext): void {
-  const hasScriptOverride = ctx.payload.type === 'script' && Boolean(ctx.payload.templateOverride);
-  const meta = (ctx.payload.type === 'eval' || (ctx.payload.type === 'script' && !hasScriptOverride)) ? resolvePayloadInterpAndExt(ctx.payload) : undefined;
-  if (meta !== undefined && isKnownNonShellPayload(ctx.payload, ctx.evalInterpreterDefaulted, meta)) return;
-  const { body: extractedBody, isDockerPwsh } = extractRawScriptBodyWithMeta(ctx);
-  let rawBody = extractedBody;
-  let fallbackMeta = meta;
-  if (rawBody === null && hasScriptOverride && ctx.payload.type === 'script') {
-    fallbackMeta = resolvePayloadInterpAndExt(ctx.payload);
-    if (!isKnownNonShellPayload(ctx.payload, ctx.evalInterpreterDefaulted, fallbackMeta)) rawBody = readCachedScriptFile(ctx.payload, ctx.cwd);
-  }
-  if (rawBody !== null && (fallbackMeta === undefined || !isNonShellCodeBody(ctx.payload, rawBody, ctx.evalInterpreterDefaulted, undefined, fallbackMeta))) {
-    const baseCmd = ctx.payload.type === 'command' ? ctx.cmdBasename.toLowerCase().replace(POSIX_SHELL_EXT_RE, '') : '';
+  const startDepth = activeScriptScanDepth;
+  if (startDepth >= 3) return;
+  activeScriptScanDepth++;
+  try {
+    const p = ctx.payload;
+    const hasScriptOverride = p.type === 'script' && Boolean(p.templateOverride);
+    const meta = (p.type === 'eval' || (p.type === 'script' && !hasScriptOverride)) ? resolvePayloadInterpAndExt(p) : undefined;
+    if (meta !== undefined && isKnownNonShellPayload(p, ctx.evalInterpreterDefaulted, meta)) return;
+    const { body: extractedBody, isDockerPwsh } = extractRawScriptBodyWithMeta(ctx);
+    let rawBody = extractedBody, fallbackMeta = meta;
+    if (rawBody === null && hasScriptOverride && p.type === 'script') {
+      fallbackMeta = resolvePayloadInterpAndExt(p);
+      if (!isKnownNonShellPayload(p, ctx.evalInterpreterDefaulted, fallbackMeta)) rawBody = readCachedScriptFile(p, ctx.cwd);
+    }
+    if (rawBody === null || (fallbackMeta !== undefined && isNonShellCodeBody(p, rawBody, ctx.evalInterpreterDefaulted, undefined, fallbackMeta))) return;
+    const baseCmd = p.type === 'command' ? ctx.cmdBasename.toLowerCase().replace(POSIX_SHELL_EXT_RE, '') : '';
     const isPwsh = isDockerPwsh || (fallbackMeta !== undefined && (fallbackMeta.baseInterp === 'pwsh' || fallbackMeta.baseInterp === 'powershell' || fallbackMeta.scriptExt === '.ps1')) || baseCmd === 'pwsh' || baseCmd === 'powershell';
-    scanShellBody(ctx, rawBody, ctx.payload.type === 'eval' ? 'an eval payload' : 'an inline script', 0, isPwsh);
-  }
+    scanShellBody(ctx, rawBody, p.type === 'eval' ? 'an eval payload' : 'an inline script', startDepth, isPwsh);
+  } finally { activeScriptScanDepth--; }
 }
