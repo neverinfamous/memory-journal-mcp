@@ -169,7 +169,27 @@ const SEARCH_KEY_ALIAS_MAP: Record<string, string> = {
     exclude_tag: 'exclude_tags',
     excludedTags: 'exclude_tags',
     excluded_tags: 'exclude_tags',
+    anchorPath: 'anchor_path',
+    excludeInvalidatedAnchors: 'exclude_invalidated_anchors',
+    minTrustScore: 'min_trust_score',
+    validationStatus: 'validation_status',
+    sessionId: 'session_id',
+    maxContentChars: 'max_content_chars',
+    includeNeighbors: 'include_neighbors',
 }
+
+const VALIDATION_STATUS_HEAL_MAP: ReadonlyMap<string, 'passed' | 'none' | 'failed'> = new Map([
+    ['pass', 'passed'],
+    ['passed', 'passed'],
+    ['ok', 'passed'],
+    ['verified', 'passed'],
+    ['fail', 'failed'],
+    ['failed', 'failed'],
+    ['error', 'failed'],
+    ['none', 'none'],
+    ['unverified', 'none'],
+    ['pending', 'none'],
+])
 
 function searchAliasValuesEquivalent(a: unknown, b: unknown): boolean {
     if (Object.is(a, b)) return true
@@ -250,6 +270,13 @@ export function healSearchPayload(val: unknown): unknown {
         const mapped = mapKnownEntryTypeAlias(obj['entry_type'].toLowerCase())
         if (mapped !== undefined && obj['entry_type'] !== mapped.entryType) {
             obj['entry_type'] = mapped.entryType
+            modified = true
+        }
+    }
+    if ('validation_status' in obj && typeof obj['validation_status'] === 'string') {
+        const healedStatus = VALIDATION_STATUS_HEAL_MAP.get(obj['validation_status'].trim().toLowerCase())
+        if (healedStatus !== undefined && obj['validation_status'] !== healedStatus) {
+            obj['validation_status'] = healedStatus
             modified = true
         }
     }

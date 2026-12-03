@@ -19,6 +19,7 @@ import {
     type EntryWithSource,
 } from './helpers.js'
 import { computeMergedCompoundCursor } from './merge-cursors.js'
+import { sanitizeHighlightSnippet, type SearchHighlight } from './result-enrichment.js'
 import { Buffer } from 'node:buffer'
 
 // Helper for compound cursor encoding/decoding
@@ -48,6 +49,11 @@ interface FtsSearchOptions {
     fuzzy_match?: boolean | undefined
     auto_correct?: boolean | undefined
     exactMatch?: boolean | undefined
+    anchorPath?: string | undefined
+    excludeInvalidatedAnchors?: boolean | undefined
+    minTrustScore?: number | undefined
+    validationStatus?: 'passed' | 'none' | 'failed' | undefined
+    sessionId?: string | undefined
     workspaceId?: string | undefined
     config?: ToolHandlerConfig | undefined
 }
@@ -58,7 +64,7 @@ export interface FtsSearchResponse {
     degraded?: boolean | undefined
     matchStrategy?: MatchStrategy | undefined
     nextCursor?: string | undefined
-    highlights?: { id: number; snippet: string }[] | undefined
+    highlights?: SearchHighlight[] | undefined
     suggestions?: string[] | undefined
     correctedQuery?: string | undefined
 }
@@ -113,7 +119,12 @@ function hasFtsSearchFilters(options: FtsSearchOptions): boolean {
         (options.excludeTags !== undefined && options.excludeTags.length > 0) ||
         options.entryType !== undefined ||
         options.startDate !== undefined ||
-        options.endDate !== undefined
+        options.endDate !== undefined ||
+        options.anchorPath !== undefined ||
+        options.excludeInvalidatedAnchors === true ||
+        options.minTrustScore !== undefined ||
+        options.validationStatus !== undefined ||
+        options.sessionId !== undefined
     )
 }
 
@@ -188,6 +199,11 @@ function querySingleFtsStore(
         fuzzy_match: options.fuzzy_match,
         auto_correct: options.auto_correct,
         exactMatch: options.exactMatch,
+        anchorPath: options.anchorPath,
+        excludeInvalidatedAnchors: options.excludeInvalidatedAnchors,
+        minTrustScore: options.minTrustScore,
+        validationStatus: options.validationStatus,
+        sessionId: options.sessionId,
         includeArchived: options.includeArchived,
         workspaceId: options.workspaceId,
     })
@@ -198,19 +214,19 @@ function alignMergedHighlights(
     merged: readonly EntryWithSource[],
     personalHighlights: { id: number; snippet: string }[] | undefined,
     teamHighlights: { id: number; snippet: string }[] | undefined
-): { id: number; snippet: string }[] | undefined {
+): SearchHighlight[] | undefined {
     if (personalHighlights === undefined && teamHighlights === undefined) {
         return undefined
     }
-    const pById = new Map<number, { id: number; snippet: string }>()
+    const pById = new Map<number, SearchHighlight>()
     for (const h of personalHighlights ?? []) {
-        pById.set(h.id, h)
+        pById.set(h.id, { id: h.id, snippet: sanitizeHighlightSnippet(h.snippet), source: 'personal' })
     }
-    const tById = new Map<number, { id: number; snippet: string }>()
+    const tById = new Map<number, SearchHighlight>()
     for (const h of teamHighlights ?? []) {
-        tById.set(h.id, h)
+        tById.set(h.id, { id: h.id, snippet: sanitizeHighlightSnippet(h.snippet), source: 'team' })
     }
-    const aligned: { id: number; snippet: string }[] = []
+    const aligned: SearchHighlight[] = []
     for (const entry of merged) {
         const entryId = entry['id']
         if (typeof entryId !== 'number') continue
@@ -344,7 +360,11 @@ export function ftsSearch(
         degraded: isPersonalDegraded,
         ...(personalStrategy !== undefined ? { matchStrategy: personalStrategy } : {}),
         nextCursor: personalResult.nextCursor,
-        highlights: personalResult.highlights,
+        highlights: personalResult.highlights?.map((h) => ({
+            id: h.id,
+            snippet: sanitizeHighlightSnippet(h.snippet),
+            source: 'personal' as const,
+        })),
         suggestions: personalResult.suggestions,
         correctedQuery: personalResult.correctedQuery,
     }

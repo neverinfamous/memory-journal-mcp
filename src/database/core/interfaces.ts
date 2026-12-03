@@ -1,4 +1,6 @@
 import type { Database } from 'better-sqlite3'
+export type { NeighborSummary, NeighborSummaryOptions } from '../sqlite-adapter/relationships.js'
+import type { NeighborSummary, NeighborSummaryOptions } from '../sqlite-adapter/relationships.js'
 import type {
     JournalEntry,
     Tag,
@@ -275,6 +277,11 @@ export interface IDatabaseAdapter extends IDatabaseVectorAndAdminAdapter {
             fuzzy_match?: boolean | undefined
             auto_correct?: boolean | undefined
             exactMatch?: boolean | undefined
+            anchorPath?: string | undefined
+            excludeInvalidatedAnchors?: boolean | undefined
+            minTrustScore?: number | undefined
+            validationStatus?: 'passed' | 'none' | 'failed' | undefined
+            sessionId?: string | undefined
             skipImportanceAttachment?: boolean | undefined
             skipLikeFallback?: boolean | undefined
             workspaceId?: string | undefined
@@ -305,6 +312,11 @@ export interface IDatabaseAdapter extends IDatabaseVectorAndAdminAdapter {
             endDate?: string | undefined
             includeArchived?: boolean | undefined
             exactMatch?: boolean | undefined
+            anchorPath?: string | undefined
+            excludeInvalidatedAnchors?: boolean | undefined
+            minTrustScore?: number | undefined
+            validationStatus?: 'passed' | 'none' | 'failed' | undefined
+            sessionId?: string | undefined
             workspaceId?: string | undefined
         }
     ): { tags: { name: string; count: number }[]; entryTypes: { name: string; count: number }[]; degraded?: boolean }
@@ -372,4 +384,8 @@ export interface IDatabaseAdapter extends IDatabaseVectorAndAdminAdapter {
         entryIds: number[],
         workspaceId?: string
     ): Map<number, Relationship[]>
+    getNeighborSummariesForEntries?(
+        entryIds: number[],
+        opts?: NeighborSummaryOptions
+    ): Map<number, NeighborSummary[]>
 }

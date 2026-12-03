@@ -7,7 +7,13 @@ import { PermissionError, ValidationError } from '../../../types/errors.js'
 import { resolveSearchMode } from './auto.js'
 import { ftsSearch } from './fts.js'
 import { resolveAuthorizedIncludeTeam } from './helpers.js'
-import { runHybridSearch, runFtsSearch, formatFtsToolResponse, type Facets } from './hybrid-branch.js'
+import {
+    runHybridSearch,
+    runFtsSearch,
+    formatFtsToolResponse,
+    enrichPagedSearchEntries,
+    type Facets,
+} from './hybrid-branch.js'
 import { SearchEntriesSchema, SearchEntriesSchemaMcp } from './schemas.js'
 import { EntriesListOutputSchema } from '../schemas.js'
 import { runSemanticSearch } from './semantic-branch.js'
@@ -66,7 +72,12 @@ function hasSearchEntriesFilter(input: SearchEntriesInput): boolean {
         (input.exclude_tags !== undefined && input.exclude_tags.length > 0) ||
         input.entry_type !== undefined ||
         input.start_date !== undefined ||
-        input.end_date !== undefined
+        input.end_date !== undefined ||
+        input.anchor_path !== undefined ||
+        input.exclude_invalidated_anchors ||
+        input.min_trust_score !== undefined ||
+        input.validation_status !== undefined ||
+        input.session_id !== undefined
     )
 }
 
@@ -93,6 +104,11 @@ function computeSearchEntriesFacets(
         endDate: input.end_date,
         includeArchived: input.include_archived,
         exactMatch: input.exact_match,
+        anchorPath: input.anchor_path,
+        excludeInvalidatedAnchors: input.exclude_invalidated_anchors,
+        minTrustScore: input.min_trust_score,
+        validationStatus: input.validation_status,
+        sessionId: input.session_id,
         workspaceId: wsId,
     }
     const personalFacets = context.db.getSearchFacets(query, facetOptions)
@@ -106,6 +122,48 @@ function computeSearchEntriesFacets(
     return personalFacets !== undefined && teamFacets !== undefined
         ? mergeSearchFacets(personalFacets, teamFacets)
         : personalFacets
+}
+
+function buildFtsSearchOptions(
+    context: ToolContext,
+    input: SearchEntriesInput,
+    wsId: string,
+    projectNumber: number | undefined,
+    includeTeam: boolean
+): FtsSearchOptions {
+    const effectiveFuzzyMatch = input.exact_match !== undefined ? !input.exact_match : input.fuzzy_match
+    const effectiveAutoCorrect =
+        input.exact_match !== undefined && !input.exact_match ? true : input.auto_correct
+    return {
+        limit: input.limit,
+        cursor: input.cursor,
+        isPersonal: input.is_personal,
+        projectNumber,
+        issueNumber: input.issue_number,
+        prNumber: input.pr_number,
+        prStatus: input.pr_status,
+        workflowRunId: input.workflow_run_id,
+        tags: input.tags,
+        excludeTags: input.exclude_tags,
+        entryType: input.entry_type,
+        startDate: input.start_date,
+        endDate: input.end_date,
+        sortBy: input.sort_by,
+        includeTeam,
+        ...(includeTeam ? { teamAccessAuthorized: true } : {}),
+        includeArchived: input.include_archived,
+        includeHighlights: input.include_highlights,
+        fuzzy_match: effectiveFuzzyMatch,
+        auto_correct: effectiveAutoCorrect,
+        exactMatch: input.exact_match,
+        anchorPath: input.anchor_path,
+        excludeInvalidatedAnchors: input.exclude_invalidated_anchors,
+        minTrustScore: input.min_trust_score,
+        validationStatus: input.validation_status,
+        sessionId: input.session_id,
+        workspaceId: wsId,
+        ...(context.config !== undefined ? { config: context.config } : {}),
+    }
 }
 
 function buildSearchEntriesContext(
@@ -157,34 +215,7 @@ function buildSearchEntriesContext(
             { suggestion: 'Ensure start_date is before or equal to end_date' }
         )
     }
-    const effectiveFuzzyMatch = input.exact_match !== undefined ? !input.exact_match : input.fuzzy_match
-    const effectiveAutoCorrect =
-        input.exact_match !== undefined && !input.exact_match ? true : input.auto_correct
-    const searchOptions: FtsSearchOptions = {
-        limit: input.limit,
-        cursor: input.cursor,
-        isPersonal: input.is_personal,
-        projectNumber,
-        issueNumber: input.issue_number,
-        prNumber: input.pr_number,
-        prStatus: input.pr_status,
-        workflowRunId: input.workflow_run_id,
-        tags: input.tags,
-        excludeTags: input.exclude_tags,
-        entryType: input.entry_type,
-        startDate: input.start_date,
-        endDate: input.end_date,
-        sortBy: input.sort_by,
-        includeTeam,
-        ...(includeTeam ? { teamAccessAuthorized: true } : {}),
-        includeArchived: input.include_archived,
-        includeHighlights: input.include_highlights,
-        fuzzy_match: effectiveFuzzyMatch,
-        auto_correct: effectiveAutoCorrect,
-        exactMatch: input.exact_match,
-        workspaceId: wsId,
-        ...(context.config !== undefined ? { config: context.config } : {}),
-    }
+    const searchOptions = buildFtsSearchOptions(context, input, wsId, projectNumber, includeTeam)
     const facets = computeSearchEntriesFacets(context, input, query, wsId, projectNumber, includeTeam)
     return { wsId, query, hasFilters, isAuto, effectiveMode: resolvedMode, searchOptions, facets }
 }
@@ -198,7 +229,21 @@ async function dispatchSearchStrategy(
     if (effectiveMode === 'semantic') {
         if (!context.vectorManager) {
             const result = ftsSearch(input.query, context.db, context.teamDb, searchOptions)
-            return formatFtsToolResponse(result, 'fts (fallback)', true, facets)
+            const { entries, highlights } = enrichPagedSearchEntries(result.entries, {
+                context,
+                input,
+                query,
+                wsId,
+                projectNumber: searchOptions.projectNumber,
+                includeTeam: searchOptions.includeTeam === true,
+                existingHighlights: result.highlights,
+            })
+            return formatFtsToolResponse(
+                { ...result, entries, ...(highlights !== undefined ? { highlights } : {}) },
+                'fts (fallback)',
+                true,
+                facets
+            )
         }
         const semanticPage = await runSemanticSearch({
             context,
@@ -208,13 +253,22 @@ async function dispatchSearchStrategy(
             hasFilters,
             searchOptions,
         })
+        const { entries, highlights } = enrichPagedSearchEntries(semanticPage.page, {
+            context,
+            input,
+            query,
+            wsId,
+            projectNumber: searchOptions.projectNumber,
+            includeTeam: searchOptions.includeTeam === true,
+        })
         return {
             success: true,
-            entries: semanticPage.page,
-            count: semanticPage.page.length,
+            entries,
+            count: entries.length,
             searchMode: isAuto ? 'semantic (auto)' : 'semantic',
             degraded: semanticPage.degraded,
             facets,
+            ...(highlights !== undefined ? { highlights } : {}),
             ...(semanticPage.nextCursor !== undefined ? { next_cursor: semanticPage.nextCursor } : {}),
         }
     }
@@ -229,7 +283,7 @@ async function dispatchSearchStrategy(
             facets,
         })
     }
-    return runFtsSearch(context, input, isAuto, searchOptions, facets)
+    return runFtsSearch(context, input, isAuto, searchOptions, facets, wsId, query)
 }
 
 export function getSearchEntriesTool(context: ToolContext): ToolDefinition[] {

@@ -19,6 +19,8 @@ import {
     type ISearchFilters,
     type EntryWithSource,
 } from './helpers.js'
+import { prefetchAnchorsForChunk } from './team-search-helpers.js'
+import type { SearchHighlight } from './result-enrichment.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { collapseTeamMirrors } from '../../../utils/team-mirror.js'
 import { sanitizeAuthor } from '../../../utils/security-utils.js'
@@ -64,6 +66,8 @@ type HybridSearchOptions = ISearchFilters & {
     limit: number
     ftsWeight?: number
     semanticWeight?: number
+    includeHighlights?: boolean | undefined
+    exactMatch?: boolean | undefined
     teamDb?: IDatabaseAdapter
     teamVectorManager?: VectorSearchManager
 }
@@ -121,6 +125,13 @@ async function queryStoreHybrid(
                 workflowRunId: options.workflowRunId, tags: options.tags, excludeTags: options.excludeTags,
                 entryType, startDate: options.startDate, endDate: options.endDate,
                 includeArchived: options.includeArchived, workspaceId: options.workspaceId,
+                includeHighlights: options.includeHighlights,
+                exactMatch: options.exactMatch,
+                anchorPath: options.anchorPath,
+                excludeInvalidatedAnchors: options.excludeInvalidatedAnchors,
+                minTrustScore: options.minTrustScore,
+                validationStatus: options.validationStatus,
+                sessionId: options.sessionId,
                 skipImportanceAttachment: true,
                 skipLikeFallback: true,
             })
@@ -191,10 +202,17 @@ function hydrateQualifiedStoreCandidates(
         }
     }
 
+    const prefetchedAnchors = prefetchAnchorsForChunk(
+        store,
+        Array.from(hydratedById.keys()),
+        options.workspaceId ?? 'default',
+        options
+    )
+
     const candidates: EntryWithSource[] = []
     for (const id of ids) {
         const entry = hydratedById.get(id)
-        if (!entry || !passMetadataFilters(entry, options, store)) continue
+        if (!entry || !passMetadataFilters(entry, options, store, prefetchedAnchors)) continue
         const entryRecord: unknown = entry
         const rawAuthor = isRecord(entryRecord) ? entryRecord['author'] : undefined
         candidates.push({
@@ -406,7 +424,12 @@ export async function hybridSearch(
     db: IDatabaseAdapter,
     vectorManager: VectorSearchManager | undefined,
     options: HybridSearchOptions
-): Promise<{ entries: EntryWithSource[]; fusionScores: Map<string, number>; degraded?: boolean }> {
+): Promise<{
+    entries: EntryWithSource[]
+    fusionScores: Map<string, number>
+    degraded?: boolean
+    ftsHighlights?: SearchHighlight[]
+}> {
     const overfetchLimit = Math.min(Math.max(options.limit * OVERFETCH_MULTIPLIER, 50), 500)
     const teamDb = options.teamDb
     const canQueryTeam =
@@ -448,5 +471,23 @@ export async function hybridSearch(
         teamStoreRes?.ftsResults.degraded === true ||
         teamStoreRes?.semanticDegraded === true ||
         (canQueryTeam && options.teamVectorManager === undefined)
-    return { entries: combined, fusionScores: qualifiedFusionScores, degraded: isDegraded }
+    const ftsHighlights: SearchHighlight[] | undefined =
+        options.includeHighlights === true
+            ? [
+                  ...(personalStoreRes.ftsResults.highlights ?? []).map((h) => ({
+                      ...h,
+                      source: 'personal' as const,
+                  })),
+                  ...(teamStoreRes?.ftsResults.highlights ?? []).map((h) => ({
+                      ...h,
+                      source: 'team' as const,
+                  })),
+              ]
+            : undefined
+    return {
+        entries: combined,
+        fusionScores: qualifiedFusionScores,
+        degraded: isDegraded,
+        ...(ftsHighlights !== undefined ? { ftsHighlights } : {}),
+    }
 }

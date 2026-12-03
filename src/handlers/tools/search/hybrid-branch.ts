@@ -16,6 +16,13 @@ import {
 } from './semantic-branch.js'
 import { MAX_QUERY_LIMIT } from '../schemas.js'
 import type { SearchEntriesSchema } from './schemas.js'
+import type { EntryWithSource } from './helpers.js'
+import {
+    applyCompactAndTruncation,
+    attachOneHopNeighbors,
+    buildUniversalHighlights,
+    type SearchHighlight,
+} from './result-enrichment.js'
 
 type SearchInput = z.infer<typeof SearchEntriesSchema>
 type FtsSearchOptions = Parameters<typeof ftsSearch>[3]
@@ -55,58 +62,117 @@ interface HybridBranchParams {
     facets: Facets | undefined
 }
 
+export function enrichPagedSearchEntries(
+    entries: EntryWithSource[],
+    params: {
+        context: ToolContext
+        input: SearchInput
+        query: string
+        wsId: string
+        projectNumber: number | undefined
+        includeTeam: boolean
+        existingHighlights?: readonly SearchHighlight[] | undefined
+    }
+): { entries: EntryWithSource[]; highlights?: SearchHighlight[] | undefined } {
+    const { context, input, query, wsId, projectNumber, includeTeam, existingHighlights } = params
+    const highlights = input.include_highlights
+        ? buildUniversalHighlights(entries, query, existingHighlights)
+        : undefined
+    const readyTeamDb = includeTeam && isTeamDbReady(context.teamDb) ? context.teamDb : undefined
+    let enriched = entries
+    if (input.include_neighbors) {
+        enriched = attachOneHopNeighbors(
+            enriched,
+            { personalDb: context.db, teamDb: readyTeamDb },
+            {
+                workspaceId: wsId,
+                projectNumber,
+                includeArchived: input.include_archived,
+            }
+        )
+    }
+    enriched = applyCompactAndTruncation(enriched, {
+        compact: input.compact,
+        maxContentChars: input.max_content_chars,
+    })
+    return { entries: enriched, ...(highlights !== undefined ? { highlights } : {}) }
+}
+
 /** Run hybrid (FTS + vector) search, optional importance re-sort, and page the output. */
 export async function runHybridSearch(params: HybridBranchParams): Promise<Record<string, unknown>> {
     const { context, input, query, wsId, isAuto, searchOptions, facets } = params
     const { db, teamDb, vectorManager, teamVectorManager } = context
     const readyTeamDb = isTeamDbReady(teamDb) ? teamDb : undefined
     if (!vectorManager) {
-        // Fallback to FTS when vector search is unavailable
         const result = ftsSearch(input.query, db, readyTeamDb, searchOptions)
-        return formatFtsToolResponse(result, 'fts (fallback)', true, facets)
+        const { entries, highlights } = enrichPagedSearchEntries(result.entries, {
+            context,
+            input,
+            query,
+            wsId,
+            projectNumber: searchOptions.projectNumber,
+            includeTeam: searchOptions.includeTeam === true,
+            existingHighlights: result.highlights,
+        })
+        return formatFtsToolResponse(
+            { ...result, entries, ...(highlights !== undefined ? { highlights } : {}) },
+            'fts (fallback)',
+            true,
+            facets
+        )
     }
     const hybridOffset = cursorOffset(input.cursor)
     const needed = input.limit + hybridOffset + 1
     const rerankByImportance = input.sort_by === 'blended' || input.sort_by === 'importance'
     // [INVARIANT] Keep the candidate pool invariant across pages when post-ranking by importance/blended.
     const candidateLimit = rerankByImportance ? MAX_QUERY_LIMIT : needed
-    const { entries: hybridEntries, fusionScores, degraded } = await hybridSearch(query, db, vectorManager, {
-        ...searchOptions,
-        // [INVARIANT] Over-fetch one row past the page so pageRows can emit next_cursor.
-        limit: candidateLimit,
-        ftsWeight: input.fts_weight,
-        semanticWeight: input.semantic_weight,
-        ...(readyTeamDb !== undefined ? { teamDb: readyTeamDb } : {}),
-        ...(readyTeamDb !== undefined && teamVectorManager !== undefined ? { teamVectorManager } : {}),
-    })
-    // Post-fetch importance or blended relevance × importance re-sort for vector results
-    if (rerankByImportance) {
-        const scored =
-            input.sort_by === 'blended'
-                ? rankByBlendedScore(db, hybridEntries, wsId, fusionScores, readyTeamDb)
-                : rankByImportance(db, hybridEntries, wsId, readyTeamDb)
-        const scoredPage = pageRows(scored, input.cursor, input.limit)
-        return {
-            success: true,
-            entries: scoredPage.page,
-            count: scoredPage.page.length,
-            searchMode: isAuto ? 'hybrid (auto)' : 'hybrid',
-            degraded: degraded === true,
-            facets,
-            ...(scoredPage.nextCursor !== undefined ? { next_cursor: scoredPage.nextCursor } : {}),
+    const { entries: hybridEntries, fusionScores, degraded, ftsHighlights } = await hybridSearch(
+        query,
+        db,
+        vectorManager,
+        {
+            ...searchOptions,
+            // [INVARIANT] Over-fetch one row past the page so pageRows can emit next_cursor.
+            limit: candidateLimit,
+            ftsWeight: input.fts_weight,
+            semanticWeight: input.semantic_weight,
+            includeHighlights: input.include_highlights,
+            exactMatch: input.exact_match,
+            ...(readyTeamDb !== undefined ? { teamDb: readyTeamDb } : {}),
+            ...(readyTeamDb !== undefined && teamVectorManager !== undefined ? { teamVectorManager } : {}),
         }
-    }
+    )
 
-    const hybridPage = pageRows(hybridEntries, input.cursor, input.limit)
-    const entriesWithScores = attachImportance(db, hybridPage.page, wsId, readyTeamDb)
+    const paged = rerankByImportance
+        ? pageRows(
+              input.sort_by === 'blended'
+                  ? rankByBlendedScore(db, hybridEntries, wsId, fusionScores, readyTeamDb)
+                  : rankByImportance(db, hybridEntries, wsId, readyTeamDb),
+              input.cursor,
+              input.limit
+          )
+        : pageRows(hybridEntries, input.cursor, input.limit)
+    const scoredEntries = rerankByImportance
+        ? paged.page
+        : attachImportance(db, paged.page, wsId, readyTeamDb)
+    const { entries, highlights } = enrichPagedSearchEntries(scoredEntries, {
+        context,
+        input,
+        query,
+        wsId,
+        projectNumber: searchOptions.projectNumber,
+        includeTeam: searchOptions.includeTeam === true,
+        existingHighlights: ftsHighlights,
+    })
     return {
         success: true,
-        entries: entriesWithScores,
-        count: entriesWithScores.length,
+        entries,
+        count: entries.length,
         searchMode: isAuto ? 'hybrid (auto)' : 'hybrid',
         degraded: degraded === true,
         facets,
-        ...(hybridPage.nextCursor !== undefined ? { next_cursor: hybridPage.nextCursor } : {}),
+        ...(highlights !== undefined ? { highlights } : {}),
+        ...(paged.nextCursor !== undefined ? { next_cursor: paged.nextCursor } : {}),
     }
 }
 
@@ -116,12 +182,23 @@ export function runFtsSearch(
     input: SearchInput,
     isAuto: boolean,
     searchOptions: FtsSearchOptions,
-    facets: Facets | undefined
+    facets: Facets | undefined,
+    wsId: string,
+    query: string
 ): Record<string, unknown> {
     const readyTeamDb = isTeamDbReady(context.teamDb) ? context.teamDb : undefined
     const result = ftsSearch(input.query, context.db, readyTeamDb, searchOptions)
+    const { entries, highlights } = enrichPagedSearchEntries(result.entries, {
+        context,
+        input,
+        query,
+        wsId,
+        projectNumber: searchOptions.projectNumber,
+        includeTeam: searchOptions.includeTeam === true,
+        existingHighlights: result.highlights,
+    })
     return formatFtsToolResponse(
-        result,
+        { ...result, entries, ...(highlights !== undefined ? { highlights } : {}) },
         isAuto ? 'fts (auto)' : 'fts',
         result.degraded ?? false,
         facets

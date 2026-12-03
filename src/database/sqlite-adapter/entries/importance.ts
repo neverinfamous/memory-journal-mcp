@@ -79,15 +79,17 @@ export function buildStatsCteBody(
  */
 export function buildImportanceCte(
     scopedToWorkspace = false,
-    options?: { projectNumber?: boolean; includeArchived?: boolean }
+    options?: { projectNumber?: boolean; includeArchived?: boolean; extraConds?: readonly string[] }
 ): string {
     const hasProject = options?.projectNumber === true
     const excludeArchived = options?.includeArchived === false
-    if (scopedToWorkspace || hasProject || excludeArchived) {
+    const extraConds = options?.extraConds ?? []
+    if (scopedToWorkspace || hasProject || excludeArchived || extraConds.length > 0) {
         const conds = ['deleted_at IS NULL']
         if (excludeArchived) conds.push('is_archived = 0')
         if (scopedToWorkspace) conds.push('workspace_id = ?')
         if (hasProject) conds.push('project_number = ?')
+        for (const c of extraConds) conds.push(c)
         return `
         ws_entries AS MATERIALIZED (
             SELECT id, workspace_id FROM memory_journal WHERE ${conds.join(' AND ')}

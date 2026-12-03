@@ -36,6 +36,7 @@ export const TeamEntriesListOutputSchema = z
         success: z.boolean().optional(),
         error: z.string().optional(),
         degraded: z.boolean().optional(),
+        matchStrategy: z.enum(['fts', 'trigram', 'fts_relaxed', 'like']).optional(),
         warning: z.string().optional(),
     })
     .extend(ErrorFieldsMixin.shape)

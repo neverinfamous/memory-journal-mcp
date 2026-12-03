@@ -290,6 +290,11 @@ export class DatabaseAdapter extends AdapterDelegates implements IDatabaseAdapte
             fuzzy_match?: boolean
             auto_correct?: boolean
             exactMatch?: boolean
+            anchorPath?: string
+            excludeInvalidatedAnchors?: boolean
+            minTrustScore?: number
+            validationStatus?: 'passed' | 'none' | 'failed'
+            sessionId?: string
             skipImportanceAttachment?: boolean
             skipLikeFallback?: boolean
             workspaceId?: string
@@ -323,6 +328,11 @@ export class DatabaseAdapter extends AdapterDelegates implements IDatabaseAdapte
             endDate?: string
             includeArchived?: boolean
             exactMatch?: boolean
+            anchorPath?: string
+            excludeInvalidatedAnchors?: boolean
+            minTrustScore?: number
+            validationStatus?: 'passed' | 'none' | 'failed'
+            sessionId?: string
             workspaceId?: string
         }
     ): { tags: { name: string; count: number }[]; entryTypes: { name: string; count: number }[]; degraded?: boolean } {

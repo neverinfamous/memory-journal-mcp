@@ -8,6 +8,10 @@ import {
     sanitizeFtsQuery,
 } from './fts-sanitizer.js'
 import type { FtsTable } from './fts-query-builder.js'
+import {
+    appendStructuralFilterConditions,
+    type StructuralFilterOptions,
+} from './filter-clauses.js'
 import { isMissingTableError } from '../../schema-errors.js'
 import {
     effectiveWorkspace,
@@ -23,7 +27,7 @@ import {
     legacyCommitExclusionSql,
 } from '../../../../utils/legacy-commit-narrative.js'
 
-export interface SearchFacetOptions {
+export interface SearchFacetOptions extends StructuralFilterOptions {
     isPersonal?: boolean | undefined
     projectNumber?: number | undefined
     issueNumber?: number | undefined
@@ -482,4 +486,5 @@ function appendFacetFilterConditions(
         conditions.push(`e.timestamp <= ?`)
         params.push(normalizeDateRangeEnd(options.endDate))
     }
+    appendStructuralFilterConditions(conditions, params, options, false)
 }

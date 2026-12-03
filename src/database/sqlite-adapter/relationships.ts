@@ -24,6 +24,13 @@ import {
     queryRepoMapAnchors,
     type RepoMapAnchorSummary,
 } from './repo-map-anchors.js'
+import {
+    queryNeighborSummariesForEntries,
+    type NeighborSummary,
+    type NeighborSummaryOptions,
+} from './neighbor-summaries.js'
+
+export type { NeighborSummary, NeighborSummaryOptions }
 
 export class RelationshipsManager {
     private ctx: NativeConnectionManager
@@ -192,6 +199,13 @@ export class RelationshipsManager {
         }
 
         return result
+    }
+
+    getNeighborSummariesForEntries(
+        entryIds: number[],
+        opts?: NeighborSummaryOptions
+    ): Map<number, NeighborSummary[]> {
+        return queryNeighborSummariesForEntries(this.db, entryIds, opts)
     }
 
     /**

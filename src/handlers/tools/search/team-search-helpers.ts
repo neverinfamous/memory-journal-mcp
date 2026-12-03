@@ -5,7 +5,8 @@
  * without introducing circular value imports.
  */
 
-import { ENTRY_TYPES, type EntryType, type JournalEntry, type ToolHandlerConfig } from '../../../types/index.js'
+import { ENTRY_TYPES, type Anchor, type EntryType, type JournalEntry, type ToolHandlerConfig } from '../../../types/index.js'
+import { matchesAnchorPath, normalizeSearchAnchorPath } from '../../../database/sqlite-adapter/entries/search/filter-clauses.js'
 
 export function toEntryType(raw: string | undefined): EntryType | undefined {
     if (raw === undefined) return undefined
@@ -60,10 +61,39 @@ export interface ISearchFilters {
     includeTeam?: boolean | undefined
     teamAccessAuthorized?: boolean | undefined
     includeArchived?: boolean | undefined
+    anchorPath?: string | undefined
+    excludeInvalidatedAnchors?: boolean | undefined
+    minTrustScore?: number | undefined
+    validationStatus?: 'passed' | 'none' | 'failed' | undefined
+    sessionId?: string | undefined
     workspaceId?: string | undefined
     similarityThreshold?: number | undefined
     enforceSimilarityThreshold?: boolean | undefined
     config?: ToolHandlerConfig | undefined
+}
+
+export function hasAnchorPostFilters(options: ISearchFilters): boolean {
+    return (
+        (options.anchorPath !== undefined && options.anchorPath.trim() !== '') ||
+        options.excludeInvalidatedAnchors === true
+    )
+}
+
+export function prefetchAnchorsForChunk(
+    db: IDatabaseAdapter,
+    ids: number[],
+    wsId: string,
+    options: ISearchFilters
+): Map<number, Anchor[]> | undefined {
+    if (!hasAnchorPostFilters(options) || ids.length === 0) return undefined
+    if (typeof db.getAnchorsByEntryIds === 'function') {
+        return db.getAnchorsByEntryIds(ids, wsId)
+    }
+    const map = new Map<number, Anchor[]>()
+    for (const id of ids) {
+        map.set(id, db.getAnchorsByEntryId(id, wsId))
+    }
+    return map
 }
 
 /**
@@ -135,6 +165,45 @@ export function canAccessTeamSilently(
     }
 }
 
+function passStructuralAndAnchorFilters(
+    entry: JournalEntry,
+    options: ISearchFilters,
+    db: IDatabaseAdapter,
+    prefetchedAnchors?: ReadonlyMap<number, Anchor[]>
+): boolean {
+    if (
+        options.minTrustScore !== undefined &&
+        Number.isFinite(options.minTrustScore) &&
+        (entry.trustScore ?? 0.5) < options.minTrustScore
+    ) {
+        return false
+    }
+    if (
+        options.validationStatus !== undefined &&
+        (entry.validationStatus ?? 'none') !== options.validationStatus
+    ) {
+        return false
+    }
+    if (
+        options.sessionId !== undefined &&
+        options.sessionId.trim() !== '' &&
+        entry.sessionId !== options.sessionId.trim()
+    ) {
+        return false
+    }
+    if (!hasAnchorPostFilters(options)) return true
+    const anchors =
+        prefetchedAnchors?.get(entry.id) ?? db.getAnchorsByEntryId(entry.id, options.workspaceId)
+    if (options.excludeInvalidatedAnchors === true && anchors.some((a) => a.status === 'invalidated')) {
+        return false
+    }
+    if (options.anchorPath !== undefined && options.anchorPath.trim() !== '') {
+        const normalized = normalizeSearchAnchorPath(options.anchorPath)
+        if (!anchors.some((a) => matchesAnchorPath(a.anchorPath, normalized))) return false
+    }
+    return true
+}
+
 /**
  * Filter an entry in-memory according to search options.
  * Used for post-filtering vector search results which don't support SQL metadata filtering.
@@ -142,7 +211,8 @@ export function canAccessTeamSilently(
 export function passMetadataFilters(
     entry: JournalEntry,
     options: ISearchFilters,
-    db: IDatabaseAdapter
+    db: IDatabaseAdapter,
+    prefetchedAnchors?: ReadonlyMap<number, Anchor[]>
 ): boolean {
     if (
         options.workspaceId !== undefined &&
@@ -166,6 +236,7 @@ export function passMetadataFilters(
         if (options.startDate && entryDate < options.startDate) return false
         if (options.endDate && entryDate > options.endDate) return false
     }
+    if (!passStructuralAndAnchorFilters(entry, options, db, prefetchedAnchors)) return false
     if (options.tags && options.tags.length > 0) {
         const entryTags: string[] = Array.isArray(entry.tags)
             ? entry.tags
@@ -220,51 +291,52 @@ function hydrateMissingTeamTags(
     }
 }
 
+function hasTeamVectorPostFilters(options: ISearchFilters, hasTagFilters: boolean): boolean {
+    return (
+        hasTagFilters ||
+        hasAnchorPostFilters(options) ||
+        options.minTrustScore !== undefined ||
+        options.validationStatus !== undefined ||
+        (options.sessionId !== undefined && options.sessionId.trim() !== '') ||
+        options.entryType !== undefined ||
+        options.startDate !== undefined ||
+        options.endDate !== undefined ||
+        options.issueNumber !== undefined ||
+        options.prNumber !== undefined ||
+        options.prStatus !== undefined ||
+        options.workflowRunId !== undefined ||
+        options.includeArchived !== true
+    )
+}
+
 async function hydrateTeamVectorHits(
     query: string,
     teamDb: IDatabaseAdapter,
     teamVectorManager: VectorSearchManager,
     options: ISearchFilters & { limit: number },
     limit: number,
-    pushEntry: (entry: JournalEntry, similarity?: number) => void
+    pushEntry: (
+        entry: JournalEntry,
+        similarity?: number,
+        alreadyFiltered?: boolean,
+        prefetchedAnchors?: ReadonlyMap<number, Anchor[]>
+    ) => void
 ): Promise<boolean> {
     try {
         const threshold = options.similarityThreshold ?? 0.15
         const hasTagFilters =
             (options.tags !== undefined && options.tags.length > 0) ||
             (options.excludeTags !== undefined && options.excludeTags.length > 0)
-        const hasPostFilters =
-            hasTagFilters ||
-            options.entryType !== undefined ||
-            options.startDate !== undefined ||
-            options.endDate !== undefined ||
-            options.issueNumber !== undefined ||
-            options.prNumber !== undefined ||
-            options.prStatus !== undefined ||
-            options.workflowRunId !== undefined ||
-            options.includeArchived !== true
+        const hasPostFilters = hasTeamVectorPostFilters(options, hasTagFilters)
         const progressive = await progressiveSearchVectorResults({
-            db: teamDb,
-            vectorManager: teamVectorManager,
-            query,
-            candidateLimit: limit,
-            targetCount: limit,
-            threshold,
-            wsId: options.workspaceId ?? 'default',
-            projectNumber: options.projectNumber,
-            filterOptions: options,
-            hasTagFilters,
-            hasPostFilters,
+            db: teamDb, vectorManager: teamVectorManager, query, candidateLimit: limit, targetCount: limit,
+            threshold, wsId: options.workspaceId ?? 'default', projectNumber: options.projectNumber,
+            filterOptions: options, hasTagFilters, hasPostFilters,
         })
         const hits =
             progressive ??
-            (await teamVectorManager.search(
-                query,
-                limit,
-                threshold,
-                options.workspaceId,
-                options.projectNumber
-            ))
+            (await teamVectorManager.search(query, limit, threshold, options.workspaceId, options.projectNumber))
+        const alreadyFiltered = progressive !== null
         const missingIds = hits.filter((hit) => hit.entry === undefined).map((hit) => hit.entryId)
         const hydrated =
             missingIds.length > 0
@@ -276,10 +348,13 @@ async function hydrateTeamVectorHits(
             if (entry !== undefined) resolvedEntries.push(entry)
         }
         hydrateMissingTeamTags(teamDb, resolvedEntries, options)
+        const prefetchedAnchors = alreadyFiltered
+            ? undefined
+            : prefetchAnchorsForChunk(teamDb, resolvedEntries.map((e) => e.id), options.workspaceId ?? 'default', options)
         for (const hit of hits) {
             const entry = hit.entry ?? hydrated.get(hit.entryId)
             if (entry !== undefined) {
-                pushEntry(entry, Math.round(readTeamHitScore(hit) * 100) / 100)
+                pushEntry(entry, Math.round(readTeamHitScore(hit) * 100) / 100, alreadyFiltered, prefetchedAnchors)
             }
         }
         return false
@@ -297,7 +372,7 @@ function appendTeamFtsFallback(
     teamDb: IDatabaseAdapter,
     options: ISearchFilters & { limit: number },
     limit: number,
-    pushEntry: (entry: JournalEntry, similarity?: number) => void
+    pushEntry: (entry: JournalEntry, similarity?: number, alreadyFiltered?: boolean) => void
 ): void {
     const entryType = toEntryType(options.entryType)
     const fts = teamDb.searchEntries(query, {
@@ -313,10 +388,17 @@ function appendTeamFtsFallback(
         ...(options.startDate !== undefined ? { startDate: options.startDate } : {}),
         ...(options.endDate !== undefined ? { endDate: options.endDate } : {}),
         ...(options.includeArchived !== undefined ? { includeArchived: options.includeArchived } : {}),
+        ...(options.anchorPath !== undefined ? { anchorPath: options.anchorPath } : {}),
+        ...(options.excludeInvalidatedAnchors !== undefined
+            ? { excludeInvalidatedAnchors: options.excludeInvalidatedAnchors }
+            : {}),
+        ...(options.minTrustScore !== undefined ? { minTrustScore: options.minTrustScore } : {}),
+        ...(options.validationStatus !== undefined ? { validationStatus: options.validationStatus } : {}),
+        ...(options.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
         ...(options.workspaceId !== undefined ? { workspaceId: options.workspaceId } : {}),
     })
     const fallbackSimilarity = options.similarityThreshold !== undefined ? 0 : undefined
-    for (const entry of fts.entries) pushEntry(entry, fallbackSimilarity)
+    for (const entry of fts.entries) pushEntry(entry, fallbackSimilarity, true)
 }
 
 /**
@@ -341,8 +423,18 @@ export async function collectTeamSearchEntries(
     const ranked: EntryWithSource[] = []
     const limit = Math.min(Math.max(options.limit, 1), 500)
 
-    const pushEntry = (entry: JournalEntry, similarity?: number): void => {
-        if (seen.has(entry.id) || !passMetadataFilters(entry, options, teamDb)) return
+    const pushEntry = (
+        entry: JournalEntry,
+        similarity?: number,
+        alreadyFiltered = false,
+        prefetchedAnchors?: ReadonlyMap<number, Anchor[]>
+    ): void => {
+        if (
+            seen.has(entry.id) ||
+            (!alreadyFiltered && !passMetadataFilters(entry, options, teamDb, prefetchedAnchors))
+        ) {
+            return
+        }
         seen.add(entry.id)
         ranked.push({
             ...entry,
