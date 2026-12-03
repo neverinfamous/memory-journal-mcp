@@ -1,5 +1,10 @@
 // @ts-nocheck
 import { convertToWslPath } from '../command-utils.js';
+import {
+  type ShellProgramIR,
+  collectProgramSegmentsRecursive,
+  parseShellProgram,
+} from '../shell-ir/shell-parser.js';
 import { cloudCliInterceptor } from './cloud-cli-interceptor.js';
 import { dockerInterceptor } from './docker-interceptor.js';
 import { gitInterceptor } from './git-interceptor.js';
@@ -7,12 +12,15 @@ import { GREP_EXCLUDE_DIRS } from './grep-exclusions.js';
 import { runMutatingInterceptors } from './mutating-interceptors.js';
 import { packageManagerInterceptor } from './package-manager-interceptor.js';
 import { guardDirectCommandMode } from './repl-command-guards.js';
-import { normalizePosixParamExpansions } from './repl-runtime-parsers.js';
+import { stripPosixLineContinuations, stripPwshLineContinuations } from './repl-quote-decoder.js';
+import { normalizePosixParamExpansions, stripPwshNonDelimBacktickEscapes } from './repl-runtime-parsers.js';
 import { scanExtractedScriptBody } from './repl-script-scanner.js';
-import { expandAttachedWrapperTokens, findUnwrappedBodyCmdIndex, normalizeShellCmdToken, splitUnquotedShellSegments, tokenizeShellSegment, unwrapShellWrapperChain } from './repl-tui-constants.js';
-import { handleRipgrepInterception } from './ripgrep-interceptor.js';
+import { unwrapShellWrapperChain } from './repl-tui-constants.js';
+import { handleRipgrepInterception, unwrapShellSegmentTokens } from './ripgrep-interceptor.js';
+import { assertNoUnsafeFdExecFlags, normalizeSearchPackageSpec } from './package-manager-tool-rewrites.js';
 import { runStructuralInterceptors } from './structural-interceptors.js';
 import { buildSystemCommandContext, resolveInlineCommand, SHELL_NAME_SET } from './system-command-context.js';
+import { guardShellBodySearchExecFlags } from './system-eval-aliases.js';
 import { type ExecutionContext } from './types.js';
 import { getAgentExecReadmeUrl } from './utils.js';
 
@@ -186,9 +194,9 @@ function healFindPrePrunePasses(ctx: ExecutionContext): boolean {
       execIdx = i;
     }
     if (execIdx !== -1 && i > execIdx) {
-      if (arg === ';' || arg === '\\;' || (arg === '+' && i > execIdx + 1 && args[i - 1] === '{}')) {
+      if (arg === ';' || (arg === '+' && i > execIdx + 1 && args[i - 1] === '{}')) {
         execIdx = -1;
-      } else if (arg === '' || arg === '""' || arg === "''") {
+      } else if (i > execIdx + 1 && (arg === '' || arg === '""' || arg === "''")) {
         args[i] = '{}';
         mutated = true;
         hasEmptyExecArg = true;
@@ -272,14 +280,17 @@ function runFindTargetInterceptors(targetCtx: ExecutionContext, targetBase: stri
   runMutatingInterceptors(targetCtx, { cmd: targetBase, cmdBasename: targetCtx.cmdBasename, args: targetCtx.args });
   cloudCliInterceptor(targetCtx);
   packageManagerInterceptor(targetCtx);
+  const normSearch = normalizeSearchPackageSpec(targetBase.replace(/\.(?:exe|cmd|bat)$/i, ''));
   if (targetBase === 'git' || targetBase === 'git.exe') {
     gitInterceptor(targetCtx);
     if (targetCtx.cmdBasename.toLowerCase().replace(/\.exe$/, '') !== 'git' && targetCtx.args.some(a => /(?:^|[/\\])commit(?:-journal)?\.[cm]?[jt]s$/i.test(a))) {
       console.error(`\n   💡 AGENT HINT: 'git commit' cannot be invoked through 'find -exec'. Use the designated commit.ts wrapper directly.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
       process.exit(1);
     }
-  } else if (targetBase === 'rg' || targetBase === 'rg.exe') {
+  } else if (normSearch === 'rg' || normSearch === 'ripgrep') {
     handleRipgrepInterception(targetCtx, false);
+  } else if (normSearch === 'fd' || normSearch === 'fdfind') {
+    assertNoUnsafeFdExecFlags(targetCtx.args);
   } else if (FIND_CONTAINER_TARGET_SET.has(targetBase)) {
     dockerInterceptor(targetCtx);
   } else if (targetBase === 'find' || targetBase === 'find.exe') {
@@ -320,7 +331,7 @@ function dispatchFindExecTarget(
     cwd: subCwd,
   };
   const preSubLen = subArgs.length;
-  guardDirectCommandMode(subCtx);
+  guardDirectCommandMode(subCtx, depth > 0);
   scanExtractedScriptBody(subCtx);
   let totalDelta = 0;
   if (subCtx.args.length !== preSubLen || subCtx.args.some((a, idx) => a !== ctx.args[argStartIdx + idx])) {
@@ -349,6 +360,9 @@ function dispatchFindExecTarget(
         cwd: subCwd,
       };
   const preTargetArgs = [...targetCtx.args];
+  if (targetBase.includes(' ') || targetBase.includes('\t')) {
+    guardShellBodySearchExecFlags(targetCtx.args.length > 0 ? `${targetBase} ${targetCtx.args.join(' ')}` : targetBase);
+  }
   runFindTargetInterceptors(targetCtx, targetBase, depth);
   const outNoExt = targetCtx.cmdBasename.toLowerCase().replace(/\.exe$/, '');
   const tgtNoExt = targetBase.toLowerCase().replace(/\.exe$/, '');
@@ -361,6 +375,7 @@ function dispatchFindExecTarget(
 }
 
 const FIND_NEWER_XY_RE = /^-newer[a-zA-Z]{2}$/;
+const FIND_EXEC_PLACEHOLDER_SET: ReadonlySet<string> = new Set(['{}', '', '""', "''"]);
 const FIND_ONE_ARG_PREDICATES: ReadonlySet<string> = new Set([
   ...FIND_NAME_FLAG_SET,
   '-printf', '-fprint', '-fprint0', '-fls',
@@ -369,7 +384,7 @@ const FIND_ONE_ARG_PREDICATES: ReadonlySet<string> = new Set([
   '-used', '-links', '-inum', '-samefile', '-fstype', '-regextype', '-D', '-O', '-context', '-files0-from', '-f',
 ]);
 
-function guardFindActions(ctx: ExecutionContext, depth = 0): void {
+export function guardFindActions(ctx: ExecutionContext, depth = 0): void {
   const { args } = ctx;
   const effectiveCwd = ctx.payload.cwd ?? ctx.cwd;
   for (let i = 0; i < args.length; i++) {
@@ -386,11 +401,14 @@ function guardFindActions(ctx: ExecutionContext, depth = 0): void {
       while (
         endIdx < args.length
         && args[endIdx] !== ';'
-        && args[endIdx] !== '\\;'
-        && !(args[endIdx] === '+' && endIdx > i + 1 && args[endIdx - 1] === '{}')
+        && !(args[endIdx] === '+' && endIdx > i + 1 && FIND_EXEC_PLACEHOLDER_SET.has(args[endIdx - 1] ?? ''))
       ) endIdx++;
       const execCmd = args[i + 1];
-      if (execCmd !== undefined && execCmd !== ';' && execCmd !== '\\;' && execCmd !== '+' && !execCmd.includes('{}')) {
+      if (execCmd !== undefined && (execCmd.includes('{}') || FIND_EXEC_PLACEHOLDER_SET.has(execCmd))) {
+        console.error(`\n   💡 AGENT HINT: Dynamic 'find ${a}' command target '${execCmd}' cannot be statically validated and is blocked for safety.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
+        process.exit(1);
+      }
+      if (execCmd !== undefined && execCmd !== ';' && execCmd !== '+') {
         const subArgs = args.slice(i + 2, endIdx);
         const subCwd = effectiveCwd ?? process.cwd();
         endIdx += dispatchFindExecTarget(ctx, subCwd, i + 2, execCmd, subArgs, depth);
@@ -400,45 +418,43 @@ function guardFindActions(ctx: ExecutionContext, depth = 0): void {
   }
 }
 
-const FIND_CMD_HEAD_FAST_RE = /\bf['"\\]{0,4}i['"\\]{0,4}n['"\\]{0,4}d(?:\.exe)?\b/i;
-const FIND_ACT_FLAG_FAST_RE = /-['"\\]{0,4}(?:o['"\\]{0,4}k(?:['"\\]{0,4}d['"\\]{0,4}i['"\\]{0,4}r)?|e['"\\]{0,4}x['"\\]{0,4}e['"\\]{0,4}c(?:['"\\]{0,4}d['"\\]{0,4}i['"\\]{0,4}r)?)\b/i;
+const FIND_CMD_HEAD_FAST_RE = /\bf['"\\]*i['"\\]*n['"\\]*d(?:\.exe)?\b/i;
+const FIND_ACT_FLAG_FAST_RE = /-['"\\]*(?:o['"\\]*k(?:['"\\]*d['"\\]*i['"\\]*r)?|e['"\\]*x['"\\]*e['"\\]*c(?:['"\\]*d['"\\]*i['"\\]*r)?)\b/i;
 
 function hasPotentialFindAction(text: string): boolean {
   return FIND_CMD_HEAD_FAST_RE.test(text) && FIND_ACT_FLAG_FAST_RE.test(text);
-}
-
-function stripFindCommentSpans(rawBody: string, spans?: readonly { start: number; end: number }[]): string {
-  if (spans === undefined || spans.length === 0) return rawBody;
-  let out = '';
-  let last = 0;
-  for (const s of spans) {
-    if (rawBody[s.start] !== '#') continue;
-    out += rawBody.slice(last, s.start) + ' '.repeat(s.end - s.start);
-    last = s.end;
-  }
-  return last === 0 ? rawBody : out + rawBody.slice(last);
 }
 
 export function guardFindCommandsInShellBody(
   rawBody: string,
   ctx: ExecutionContext,
   depth: number,
-  spans?: readonly { start: number; end: number }[],
+  _spans?: readonly { start: number; end: number }[],
+  isPwsh = false,
+  irOrProvider?: ShellProgramIR | (() => ShellProgramIR),
 ): void {
-  const hasAnsiC = rawBody.includes("$'");
-  if (!hasAnsiC && !hasPotentialFindAction(rawBody) && (!rawBody.includes('${') || !hasPotentialFindAction(normalizePosixParamExpansions(rawBody)))) return;
-  const cleanBody = normalizePosixParamExpansions(stripFindCommentSpans(rawBody, spans));
-  if (!hasAnsiC && !hasPotentialFindAction(cleanBody)) return;
+  const hasDollarQuote = rawBody.includes("$'") || rawBody.includes('$"');
+  const hasFastNormTrigger = isPwsh
+    ? rawBody.includes('`')
+    : (rawBody.includes('$') || rawBody.includes('`') || rawBody.includes('\\\n') || rawBody.includes('\\\r\n'));
+  if (!hasDollarQuote && !hasPotentialFindAction(rawBody)) {
+    if (!hasFastNormTrigger) return;
+    const quickNorm = isPwsh
+      ? stripPwshNonDelimBacktickEscapes(stripPwshLineContinuations(rawBody))
+      : normalizePosixParamExpansions(stripPosixLineContinuations(rawBody));
+    if (!hasPotentialFindAction(quickNorm)) return;
+  }
+  const dialect = isPwsh ? 'pwsh' : 'posix';
+  const ir = typeof irOrProvider === 'function'
+    ? irOrProvider()
+    : (irOrProvider ?? parseShellProgram(rawBody, dialect));
+  if (!hasDollarQuote && !hasPotentialFindAction(ir.normalizedBody)) return;
   const effectiveCwd = ctx.payload.cwd ?? ctx.cwd;
-  for (const seg of splitUnquotedShellSegments(cleanBody)) {
-    if (!seg.includes("$'") && !hasPotentialFindAction(seg)) continue;
-    const rawToks = expandAttachedWrapperTokens(tokenizeShellSegment(seg));
-    const cmdIdx = findUnwrappedBodyCmdIndex(rawToks);
-    const rawCmd = rawToks[cmdIdx];
-    if (rawCmd === undefined) continue;
-    const cleanCmd = normalizeShellCmdToken(rawCmd).replace(/^.*[/\\]/, '').toLowerCase().replace(/\.exe$/, '');
-    if (cleanCmd !== 'find') continue;
-    const findArgs = rawToks.slice(cmdIdx + 1);
+  for (const seg of collectProgramSegmentsRecursive(rawBody, dialect, undefined, ir, 4)) {
+    if (seg.argv.length < 2) continue;
+    const unwrapped = unwrapShellSegmentTokens(seg.argv, isPwsh);
+    if (unwrapped === null || unwrapped.base !== 'find') continue;
+    const findArgs = unwrapped.args;
     const findCtx: ExecutionContext = {
       cmdBasename: 'find',
       args: findArgs,

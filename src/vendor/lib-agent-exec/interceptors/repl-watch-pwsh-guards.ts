@@ -1,13 +1,14 @@
 // @ts-nocheck
 import { escapePwshSingleQuoted } from '../command-utils.js';
 import { NODE_VALUE_FLAGS, PWSH_UI_REGEX, findPwshCommandIndex } from './repl-tui-constants.js';
-import { isPwshValueFlag, stripPwshBacktickEscapes } from './repl-runtime-parsers.js';
+import { isNodeShortEvalCluster, isPwshValueFlag, stripPwshBacktickEscapes } from './repl-runtime-parsers.js';
 import { stripCommentAndQuoteSpansForShellScan } from './repl-script-scanner.js';
 import type { ExecutionContext } from './types.js';
 import { getAgentExecReadmeUrl, hasTailFollowFlag } from './utils.js';
 
+const WIN_EXT_RE = /\.(?:exe|cmd|bat)$/i;
 const WATCH_NODE_BIN_SET: ReadonlySet<string> = new Set([
-  'nodemon', 'nodemon.cmd', 'nodemon.exe', 'ts-node-dev', 'ts-node-dev.cmd', 'ts-node-dev.exe',
+  'nodemon', 'nodemon.cmd', 'nodemon.exe', 'nodemon.bat', 'ts-node-dev', 'ts-node-dev.cmd', 'ts-node-dev.exe', 'ts-node-dev.bat',
 ]);
 const RUNNER_CMDS_FOR_WATCH: ReadonlySet<string> = new Set([
   'node', 'bun', 'deno', 'npx', 'pnpx', 'bunx', 'pnpm', 'npm', 'yarn', 'tsx', 'vitest', 'jest',
@@ -24,7 +25,7 @@ const RUNNER_PRE_FLAGS: ReadonlySet<string> = new Set([
   '-C', '--conditions', '--input-type', '--env-file', '--env-file-if-exists',
   '--watch-path', '--watch-kill-signal', '--redirect-warnings', '--diagnostic-dir', '--heapsnapshot-signal',
   '--openssl-config', '--icu-data-dir', '--title', '--max-old-space-size',
-  '--dir', '--cwd', '--prefix', '--filter', '-F', '-c', '--config',
+  '--dir', '--cwd', '--prefix', '--filter', '-F', '--config',
   '--tsconfig', '--tsconfig-override', '--userconfig', '-w', '--workspace',
   '-d', '--define', '-l', '--shell', '--elide-lines',
   '--registry', '--cache', '--loglevel', '--globalconfig', '--store-dir',
@@ -52,12 +53,17 @@ function isActiveWatchFlag(norm: string): boolean {
 
 const WATCH_SUBCMD_TOOLS: ReadonlySet<string> = new Set(['tsx', 'vitest']);
 
+function isJsRuntimeEvalFlag(norm: string, raw: string): boolean {
+  return norm === '-e' || norm === '--eval' || norm === '-p' || norm === '--print' || isNodeShortEvalCluster(raw) || PWSH_EVAL_EQ_RE.test(norm);
+}
+
 function scanRunnerWatchContext(baseNoExt: string, args: readonly string[]): { pos0: string | undefined; pos1: string | undefined; sawPreWatch: boolean } {
   let pos0: string | undefined;
   let pos1: string | undefined;
   let posCount = 0;
   let hasTestFwd = false;
   let sawPreWatch = false;
+  let sawEvalFlag = false;
   let pastDoubleDash = false;
   let sawWatchToolPos = WATCH_SUBCMD_TOOLS.has(baseNoExt);
   let watchToolFirstPosConsumed = false;
@@ -82,7 +88,7 @@ function scanRunnerWatchContext(baseNoExt: string, args: readonly string[]): { p
         const eq = normPost.indexOf('=');
         const rawPostFlag = eq === -1 ? normPost : normPost.slice(0, eq);
         if (a.startsWith('-')) {
-          watchToolExpectFlagVal = eq === -1 && (RUNNER_PRE_FLAGS.has(a) || RUNNER_PRE_FLAGS.has(rawPostFlag));
+          watchToolExpectFlagVal = eq === -1 && (a === '-c' || RUNNER_PRE_FLAGS.has(a) || RUNNER_PRE_FLAGS.has(rawPostFlag));
           continue;
         }
         if (posCount === 0) pos0 = a;
@@ -94,7 +100,7 @@ function scanRunnerWatchContext(baseNoExt: string, args: readonly string[]): { p
         if (posCount === 0) pos0 = a;
         else if (posCount === 1) pos1 = a;
         posCount++;
-        if (!sawWatchToolPos && WATCH_SUBCMD_TOOLS.has(lowPost.replace(/\.(?:exe|cmd)$/, ''))) {
+        if (!sawWatchToolPos && WATCH_SUBCMD_TOOLS.has(lowPost.replace(WIN_EXT_RE, ''))) {
           sawWatchToolPos = true;
         }
       }
@@ -104,17 +110,17 @@ function scanRunnerWatchContext(baseNoExt: string, args: readonly string[]): { p
       const low = a.toLowerCase();
       const norm = low.startsWith('--') ? `--${low.slice(2).replaceAll('_', '-')}` : low;
       if (isActiveWatchFlag(norm)) sawPreWatch = true;
-      if (isJsRuntime && (norm === '-e' || norm === '--eval' || norm === '-p' || norm === '--print' || PWSH_EVAL_EQ_RE.test(norm))) break;
+      if (isJsRuntime && isJsRuntimeEvalFlag(norm, a)) { sawEvalFlag = true; if (!a.includes('=')) i++; continue; }
       const eq = norm.indexOf('=');
       const rawFlag = eq === -1 ? norm : norm.slice(0, eq);
-      if (eq === -1 && (RUNNER_PRE_FLAGS.has(a) || RUNNER_PRE_FLAGS.has(rawFlag) || (isPkgRunner && (a === '-p' || a === '--package')))) i++;
+      if (eq === -1 && ((a === '-c' && baseNoExt !== 'pnpm' && baseNoExt !== 'pnpx') || RUNNER_PRE_FLAGS.has(a) || RUNNER_PRE_FLAGS.has(rawFlag) || (isPkgRunner && (a === '-p' || a === '--package')))) i++;
       continue;
     }
     if (posCount === 0) pos0 = a;
     else if (posCount === 1) pos1 = a;
     posCount++;
     const lowArg = a.toLowerCase();
-    const argToolBase = lowArg.replace(/\.(?:exe|cmd)$/, '');
+    const argToolBase = lowArg.replace(WIN_EXT_RE, '');
     if (!hasTestFwd && TEST_FWD_POS_SET.has(lowArg)) hasTestFwd = true;
     const nextAfter = args[i + 1]?.toLowerCase();
     if (WATCH_SUBCMD_TOOLS.has(argToolBase) && (nextAfter === 'watch' || nextAfter === '--watch')) sawPreWatch = true;
@@ -126,7 +132,7 @@ function scanRunnerWatchContext(baseNoExt: string, args: readonly string[]): { p
     }
     if (baseNoExt === 'node' && posCount === 1) break;
   }
-  return { pos0, pos1, sawPreWatch };
+  return { pos0: sawEvalFlag ? undefined : pos0, pos1, sawPreWatch };
 }
 
 const PM2_VALUE_FLAGS: ReadonlySet<string> = new Set([
@@ -140,7 +146,7 @@ const PM2_VALUE_FLAGS: ReadonlySet<string> = new Set([
 export function checkPriorityWatchAndShellGuards(ctx: ExecutionContext): void {
   const { cmdBasename, args, envOverrides, payload } = ctx;
   const lower = cmdBasename.toLowerCase();
-  const baseNoExt = lower.endsWith('.exe') || lower.endsWith('.cmd') ? lower.slice(0, -4) : lower;
+  const baseNoExt = lower.replace(WIN_EXT_RE, '');
 
   if (WATCH_NODE_BIN_SET.has(lower)) {
     blockWatchExecution(`'${cmdBasename}' runs indefinitely in watch mode. Blocking execution.`);

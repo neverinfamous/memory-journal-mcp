@@ -1,52 +1,20 @@
 // @ts-nocheck
 import { parseCmdExeSwitchArg } from '../path-convert.js';
-import { findPosixShellCAndBody, isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag } from './system-command-context.js';
+import {
+  collectUnquotedHerestringBodies, extractPosixHerestringTail, extractPreCmdHerestringBody,
+} from './repl-herestring-parsers.js';
+import { isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag } from './system-command-context.js';
+
+export { collectUnquotedHerestringBodies, extractPosixHerestringTail, extractPreCmdHerestringBody };
+export { normalizePosixParamExpansions } from './repl-quote-decoder.js';
 
 const PWSH_BACKTICK_ESC_RE = /`(?![0abefnrtv\r\n])([^\r\n])/g;
-const POSIX_HERE_SHELLS: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh', 'ash', 'dash']);
-const IFS_PARAM_RE = /^IFS(?=$|[:}\-+?=])/;
-const PARAM_FALLBACK_RE = /^(?:[A-Za-z_][A-Za-z0-9_]*|\d+|[@*?#$!-]):?[-+=?]([\s\S]*)$/;
+const PWSH_NON_DELIM_BACKTICK_ESC_RE = /`(?![0abefnrtv\r\n"'`;|&$])([^\r\n])/g;
 const CONTAINER_PWSH_UI_RE = /\b(?:Get-Credential|Show-Command|Out-GridView|Read-Host|PromptForChoice)\b/i;
 const PWSH_VER_NUM_RE = /^\d+(?:\.\d+)*$/;
 
-export function stripPwshBacktickEscapes(text: string): string {
-  return text.includes('`') ? text.replace(PWSH_BACKTICK_ESC_RE, '$1') : text;
-}
-
-/** [INTENT]: Normalize unquoted POSIX ${VAR} parameter expansions (${IFS} -> space, fallback/alt RHS preserved). */
-export function normalizePosixParamExpansions(text: string, depth = 0): string {
-  if (depth >= 4 || !text.includes('${')) return text;
-  let out = '', last = 0, quote = '', esc = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i] ?? '';
-    if (quote.length > 0) {
-      if (esc) { esc = false; continue; }
-      if (quote === '"' && ch === '\\') { esc = true; continue; }
-      if (ch === quote) quote = '';
-      continue;
-    }
-    if (esc) { esc = false; continue; }
-    if (ch === '\\') { esc = true; continue; }
-    if (ch === "'" || ch === '"') { quote = ch; continue; }
-    if (ch !== '$' || text[i + 1] !== '{') continue;
-    let braceDepth = 1, j = i + 2;
-    while (j < text.length && braceDepth > 0) {
-      const c = text[j] ?? '';
-      if (c === '\\') { j += 2; continue; }
-      if (c === '{') braceDepth++;
-      else if (c === '}') braceDepth--;
-      j++;
-    }
-    if (braceDepth !== 0) continue;
-    const inner = text.slice(i + 2, j - 1);
-    const fbMatch = !IFS_PARAM_RE.test(inner) ? PARAM_FALLBACK_RE.exec(inner) : null;
-    const replacement = IFS_PARAM_RE.test(inner) ? ' ' : (fbMatch?.[1] !== undefined ? normalizePosixParamExpansions(fbMatch[1], depth + 1) : '');
-    out += `${text.slice(last, i)}${replacement}`;
-    last = j;
-    i = j - 1;
-  }
-  return last === 0 ? text : `${out}${text.slice(last)}`;
-}
+export function stripPwshBacktickEscapes(text: string): string { return text.includes('`') ? text.replace(PWSH_BACKTICK_ESC_RE, '$1') : text; }
+export function stripPwshNonDelimBacktickEscapes(text: string): string { return text.includes('`') ? text.replace(PWSH_NON_DELIM_BACKTICK_ESC_RE, '$1') : text; }
 
 export function isContainerPwshNonInteractive(args: readonly string[], hasStdin = false): boolean {
   const { cmdIdx, boundary } = findPwshCommandIndex(args);
@@ -80,124 +48,6 @@ export function extractGluedHerestringPrefix(
   if (hereIdx === -1) return null;
   const prefixTokens = [...segTokens.slice(0, -1), lastTok.slice(0, hereIdx + 3)];
   return isNestedPrefixFn(prefixTokens, prefixTokens.length === 1 ? 0 : -1) ? lastTok.slice(hereIdx + 3) : null;
-}
-
-export function extractPosixHerestringTail(seg: string, head: string, hasCBody: boolean): string | null {
-  if (hasCBody) return null;
-  const hereIdx = seg.indexOf('<<<');
-  if (hereIdx === -1) return null;
-  const cleanHead = head.split(/[<>]/, 1)[0] ?? '';
-  const firstTok = (seg.slice(0, hereIdx).trimEnd().split(/\s+/)[0] ?? '').split(/[<>]/, 1)[0] ?? '';
-  const slash = Math.max(firstTok.lastIndexOf('/'), firstTok.lastIndexOf('\\'));
-  const fBase = (slash >= 0 ? firstTok.slice(slash + 1) : firstTok).toLowerCase().replace(/\.exe$/, '');
-  if (!POSIX_HERE_SHELLS.has(cleanHead) && !POSIX_HERE_SHELLS.has(fBase)) return null;
-  const tail = seg.slice(hereIdx + 3).trimStart();
-  return tail.length > 0 ? tail : null;
-}
-
-const ENV_ASSIGN_TOK_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
-const PRE_CMD_HERESTR_TOK_RE = /^(?:\d*|[A-Za-z_][A-Za-z0-9_]*=|(?:[0-9]+|&)?(?:>>?|<>|<&|>&)\S*)$/;
-const HERESTR_FD_PREFIX_RE = /^(?:\d*|(?:[0-9]+|&)?(?:>>?|<>|<&|>&)\S*)$/;
-const SEGMENT_END_SPLIT_RE = /[;\n&|(){}]/;
-const HERESTR_REDIR_TOK_RE = /^(?:[0-9]+|&)?(?:>>?|<>|<&|>&|<<<?)\S*$/;
-const HERESTR_BARE_REDIR_TOK_RE = /^(?:[0-9]+|&)?(?:>>?|<>|<&|>&|<<<?)$/;
-const HERE_WRAP_VAL_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
-  env: new Set(['-u', '--unset', '-C', '--chdir', '-a', '--argv0', '-S', '--split-string']),
-  sudo: new Set(['-u', '--user', '-g', '--group', '-h', '--host', '-p', '--prompt', '-r', '--role', '-t', '--type', '-C', '--close-from', '-D', '--chdir', '-T', '--command-timeout', '-U', '--other-user', '-R', '--chroot', '-a', '--auth-type']),
-  doas: new Set(['-u', '-C']),
-  timeout: new Set(['-k', '--kill-after', '-s', '--signal']),
-  time: new Set(['-o', '--output', '-f', '--format']),
-  stdbuf: new Set(['-i', '--input', '-o', '--output', '-e', '--error']),
-  nice: new Set(['-n', '--adjustment']),
-  ionice: new Set(['-c', '--class', '-n', '--classdata', '-p', '-P', '-u']),
-  chrt: new Set(['-p', '-T', '--sched-runtime', '-P', '--sched-period', '-D', '--sched-deadline']),
-  exec: new Set(['-a']),
-};
-const HERE_POS_ARG_WRAPPERS: ReadonlySet<string> = new Set(['timeout', 'chrt', 'taskset']);
-const HERE_EXTRA_WRAPPERS: ReadonlySet<string> = new Set(['command', 'builtin', 'nohup', 'setsid']);
-const HERE_BS_ESC_RE = /\\(.)/g;
-const HERE_QUOTES_RE = /['"]/g;
-
-function normalizeHerestrTok(tok: string): string {
-  return tok.replace(HERE_BS_ESC_RE, '$1').replace(HERE_QUOTES_RE, '');
-}
-
-function startsWithPosixShellNoC(toks: readonly string[]): boolean {
-  let i = 0, activeWrap = '', skippedPos = false, sawPid = false;
-  while (i < toks.length) {
-    const t = normalizeHerestrTok(toks[i] ?? '');
-    if (HERESTR_REDIR_TOK_RE.test(t)) { i += HERESTR_BARE_REDIR_TOK_RE.test(t) ? 2 : 1; continue; }
-    if (activeWrap.length > 0) {
-      if (t === '--') { activeWrap = ''; i++; continue; }
-      if (t.startsWith('-')) {
-        if ((activeWrap === 'chrt' || activeWrap === 'taskset') && (t === '-p' || t === '--pid')) sawPid = true;
-        i += (!t.includes('=') && HERE_WRAP_VAL_FLAGS[activeWrap]?.has(t) === true) ? 2 : 1;
-        continue;
-      }
-      if (!skippedPos && HERE_POS_ARG_WRAPPERS.has(activeWrap) && (activeWrap === 'timeout' || !sawPid)) { skippedPos = true; i++; continue; }
-      if ((activeWrap === 'sudo' || activeWrap === 'env') && ENV_ASSIGN_TOK_RE.test(t)) { i++; continue; }
-      activeWrap = '';
-    }
-    if (ENV_ASSIGN_TOK_RE.test(t)) { i++; continue; }
-    const slash = Math.max(t.lastIndexOf('/'), t.lastIndexOf('\\'));
-    const base = (slash >= 0 ? t.slice(slash + 1) : t).toLowerCase().replace(/\.exe$/, '');
-    if (Object.hasOwn(HERE_WRAP_VAL_FLAGS, base) || HERE_EXTRA_WRAPPERS.has(base)) { activeWrap = base; skippedPos = false; sawPid = false; i++; continue; }
-    return POSIX_HERE_SHELLS.has(base) && findPosixShellCAndBody(toks.slice(i + 1).map(normalizeHerestrTok)).flagIdx === -1;
-  }
-  return false;
-}
-
-export function extractPreCmdHerestringBody(
-  segTokens: readonly string[],
-  bodyAfterSpan: string,
-  decodedInner: string,
-): string | null {
-  if (segTokens.length === 0) return null;
-  const lastTok = segTokens[segTokens.length - 1] ?? '';
-  let hereIdx = lastTok.indexOf('<<<'), checkLimit = segTokens.length - 1, gluedPrefix: string;
-  if (hereIdx !== -1) {
-    if (!HERESTR_FD_PREFIX_RE.test(lastTok.slice(0, hereIdx))) return null;
-    gluedPrefix = lastTok.slice(hereIdx + 3);
-  } else if (segTokens.length >= 2) {
-    const prevTok = segTokens[segTokens.length - 2] ?? '';
-    hereIdx = prevTok.indexOf('<<<');
-    if (hereIdx === -1 || hereIdx !== prevTok.length - 3 || !HERESTR_FD_PREFIX_RE.test(prevTok.slice(0, hereIdx))) return null;
-    checkLimit = segTokens.length - 2;
-    gluedPrefix = lastTok;
-  } else return null;
-  for (let i = 0; i < checkLimit; i++) {
-    if (!PRE_CMD_HERESTR_TOK_RE.test(segTokens[i] ?? '')) return null;
-  }
-  const segTail = (bodyAfterSpan.split(SEGMENT_END_SPLIT_RE, 1)[0] ?? '');
-  const gluedTail = (/^[^\s]*/.exec(segTail))?.[0] ?? '';
-  const cmdToks = segTail.slice(gluedTail.length).trim().split(/\s+/).filter(Boolean);
-  if (!startsWithPosixShellNoC(cmdToks)) return null;
-  return `${gluedPrefix}${decodedInner}${gluedTail}`;
-}
-
-export function collectUnquotedHerestringBodies(body: string): string[] {
-  if (!body.includes('<<<')) return [];
-  const out: string[] = [];
-  for (const rawSeg of body.split(/[;\n&|(){}]+/)) {
-    const seg = rawSeg.trim();
-    const hereIdx = seg.indexOf('<<<');
-    if (hereIdx === -1) continue;
-    const prefixStr = seg.slice(0, hereIdx).trim();
-    const prefixToks = prefixStr.length > 0 ? prefixStr.split(/\s+/) : [];
-    const tailStr = seg.slice(hereIdx + 3).trimStart();
-    if (tailStr.length === 0) continue;
-    if (prefixToks.length === 0 || prefixToks.every(t => PRE_CMD_HERESTR_TOK_RE.test(t))) {
-      const afterToks = tailStr.split(/\s+/).filter(Boolean);
-      if (afterToks.length >= 2 && startsWithPosixShellNoC(afterToks.slice(1)) && afterToks[0] !== undefined) out.push(afterToks[0]);
-      continue;
-    }
-    const tok0 = (prefixToks[0] ?? '').split(/[<>]/, 1)[0] ?? '';
-    const slash = Math.max(tok0.lastIndexOf('/'), tok0.lastIndexOf('\\'));
-    const head = (slash >= 0 ? tok0.slice(slash + 1) : tok0).toLowerCase().replace(/\.exe$/, '');
-    const cleanRest = prefixToks.slice(1).filter(t => !HERESTR_REDIR_TOK_RE.test(t));
-    if (POSIX_HERE_SHELLS.has(head) && findPosixShellCAndBody(cleanRest).flagIdx === -1) out.push(tailStr);
-  }
-  return out;
 }
 
 export const NODE_VALUE_FLAGS: ReadonlySet<string> = new Set([

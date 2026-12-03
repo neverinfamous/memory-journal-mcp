@@ -7,10 +7,23 @@ import type { ExecutionContext } from './types.js';
 import {
   PATHSPEC_FROM_FILE_RE,
   extractGitDirWorkTreeFlags,
+  matchesGitLongOpt,
   mergeGitEnv,
 } from './git-add-broad-scan.js';
 
 const SKIP_STAGED_DEL_SHORT_RE = /^-[vfuANU]*[nipe][nvfipeuANU]*$/;
+const PATHSPEC_MODE_FLAGS: ReadonlySet<string> = new Set([
+  '--literal-pathspecs',
+  '--glob-pathspecs',
+  '--noglob-pathspecs',
+  '--icase-pathspecs',
+]);
+const PATHSPEC_MODE_ENV_SET: ReadonlySet<string> = new Set([
+  'GIT_LITERAL_PATHSPECS',
+  'GIT_GLOB_PATHSPECS',
+  'GIT_NOGLOB_PATHSPECS',
+  'GIT_ICASE_PATHSPECS',
+]);
 
 /**
  * [INTENT]: Keep `ctx.payload.args` synchronized with mutated `ctx.args` ahead of any AUTONOMOUS HEALING log.
@@ -31,7 +44,7 @@ export function collectGitPathspecs(afterArgs: readonly string[]): Array<{ offse
     const a = afterArgs[offset];
     if (a === undefined) continue;
     if (!sawSeparator && a === '--') { sawSeparator = true; continue; }
-    if (!sawSeparator && a === '--chmod') { offset++; continue; }
+    if (!sawSeparator && (a === '--chmod' || (PATHSPEC_FROM_FILE_RE.test(a) && !a.includes('=')))) { offset++; continue; }
     if (!sawSeparator && a.startsWith('-')) continue;
     specs.push({ offset, value: a });
   }
@@ -41,6 +54,25 @@ export function collectGitPathspecs(afterArgs: readonly string[]): Array<{ offse
 const STAGED_DEL_GLOB_META_RE = /[*?[\]]/;
 const STAGED_DEL_QUOTES_RE = /^['"]|['"]$/g;
 const STAGED_DEL_BSLASH_RE = /\\/g;
+
+function probeCachedTargetLstat(
+  absPath: string,
+  lstatCache?: Map<string, fs.Stats | null>,
+): fs.Stats | null | 'error' {
+  const cached = lstatCache?.get(absPath);
+  if (cached !== undefined) return cached;
+  try {
+    const st = fs.lstatSync(absPath, { throwIfNoEntry: false }) ?? null;
+    lstatCache?.set(absPath, st);
+    return st;
+  } catch (err: unknown) {
+    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (code !== 'ENOENT' && code !== 'EINVAL' && code !== 'ENAMETOOLONG') {
+      console.error(`⚠️ git staged-deletion lstat warning (${absPath}): ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return 'error';
+  }
+}
 
 /**
  * [INTENT]: Query git's index in one batched call to detect deleted files that are already staged as `D`.
@@ -62,35 +94,29 @@ export function findAlreadyStagedGitDeletions(
     if (hasUnsafeWin32PathSyntax(absPath)) continue;
     const rel = path.relative(gitCwd, absPath);
     if (rel === '' || rel === '.' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) continue;
-    let st = lstatCache?.get(absPath);
-    if (st === undefined) {
-      try {
-        st = fs.lstatSync(absPath, { throwIfNoEntry: false }) ?? null;
-      } catch (err: unknown) {
-        const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-        if (code !== 'ENOENT' && code !== 'EINVAL' && code !== 'ENAMETOOLONG') {
-          console.error(`⚠️ git staged-deletion lstat warning (${absPath}): ${err instanceof Error ? err.message : String(err)}`);
-        }
-        continue;
-      }
-      lstatCache?.set(absPath, st);
-    }
-    if (st !== null) continue;
+    if (probeCachedTargetLstat(absPath, lstatCache) !== null) continue;
     missingTargets.push({ original: rawPathspec, relPosix: rel.replace(STAGED_DEL_BSLASH_RE, '/') });
   }
   if (missingTargets.length === 0) return stagedDeletions;
   const fold = (s: string): string => (process.platform === 'win32' ? s.toLowerCase() : s);
   const specPrefix = process.platform === 'win32' ? ':(icase,literal)' : ':(literal)';
+  const safeOverrideFlags = gitOverrideFlags.filter(f => !PATHSPEC_MODE_FLAGS.has(f));
+  const isWin = process.platform === 'win32';
+  const probeEnv = Object.fromEntries(
+    Object.entries(mergeGitEnv(payloadEnv)).filter(
+      ([k, v]) => v !== undefined && !PATHSPEC_MODE_ENV_SET.has(isWin ? k.toUpperCase() : k),
+    ),
+  );
   try {
     const cachedDelRes = spawnSync(
       'git',
-      [...gitOverrideFlags, 'diff', '--cached', '--relative', '--name-only', '--diff-filter=D', '-z', '--', ...missingTargets.map(m => `${specPrefix}${m.relPosix}`)],
+      [...safeOverrideFlags, 'diff', '--cached', '--relative', '--name-only', '--diff-filter=D', '--no-renames', '-z', '--', ...missingTargets.map(m => `${specPrefix}${m.relPosix}`)],
       {
         cwd: gitCwd,
         encoding: 'utf8',
         timeout: 10000,
         windowsHide: true,
-        env: mergeGitEnv(payloadEnv),
+        env: probeEnv,
       },
     );
     if (cachedDelRes.status !== 0 || typeof cachedDelRes.stdout !== 'string') return stagedDeletions;
@@ -144,10 +170,10 @@ export function healGitAddStagedDeletions(
     if (a === undefined || a === '--') break;
     if (!a.startsWith('-')) continue;
     if (
-      a === '--dry-run' ||
-      a === '--interactive' ||
-      a === '--patch' ||
-      a === '--edit' ||
+      matchesGitLongOpt(a, '--dry-run', 4) ||
+      matchesGitLongOpt(a, '--interactive', 7) ||
+      matchesGitLongOpt(a, '--patch', 6) ||
+      matchesGitLongOpt(a, '--edit', 4) ||
       SKIP_STAGED_DEL_SHORT_RE.test(a) ||
       PATHSPEC_FROM_FILE_RE.test(a)
     ) {

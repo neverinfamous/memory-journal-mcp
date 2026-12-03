@@ -1,4 +1,10 @@
 // @ts-nocheck
+import { scanArgv } from '../argv/argv-scanner.js';
+import {
+  PM_COMMON_VALUE_FLAGS,
+  PM_DELEGATE_SUBCOMMANDS,
+  getToolArgvSpec,
+} from '../argv/tool-specs.js';
 import { parseCmdExeSwitchArg } from '../path-convert.js';
 import type { SystemCommandDerived } from './system-command-context.js';
 import {
@@ -54,48 +60,64 @@ const TEXT_DATA_PREFIX_SET: ReadonlySet<string> = new Set([
   'msg=', 'history=', 'summary=', 'reason=', 'prompt=', 'subject=',
 ]);
 
-const PM_DELEGATE_VALUE_FLAGS = new Set(['-C', '--dir', '--cwd', '--prefix', '--filter', '-F', '-p', '--package']);
-const PM_DELEGATE_SUBCMDS = new Set(['exec', 'x', 'dlx', 'run']);
-
-function resolvePkgDelegatedTool(args: readonly string[]): string | undefined {
-  let sawSub = false;
+function resolvePkgDelegatedTool(args: readonly string[], cmdLower: string): string | undefined {
+  const baseNoExt = cmdLower.replace(/\.(?:exe|cmd|bat)$/i, '');
+  let sawSub = baseNoExt === 'npx' || baseNoExt === 'pnpx' || baseNoExt === 'bunx';
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === undefined || a === '--') break;
-    if (PM_DELEGATE_VALUE_FLAGS.has(a)) { i++; continue; }
+    if (a === undefined) break;
+    if (a === '--') return sawSub ? args[i + 1]?.toLowerCase() : undefined;
+    if (PM_COMMON_VALUE_FLAGS.has(a)) { i++; continue; }
     if (a.startsWith('-')) continue;
     const low = a.toLowerCase();
-    if (!sawSub && PM_DELEGATE_SUBCMDS.has(low)) { sawSub = true; continue; }
+    if (!sawSub && PM_DELEGATE_SUBCOMMANDS.has(low)) { sawSub = true; continue; }
     return low;
   }
   return undefined;
 }
 
-const GIT_TOP_VALUE_FLAGS = new Set([
-  '-C', '-c', '--attr-source', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env', '--super-prefix',
-]);
+const GIT_ARGV_SPEC = getToolArgvSpec('git');
 
 function isGitPatternOperand(derived: SystemCommandDerived): boolean {
-  if (derived.cmd !== 'git' && derived.cmd !== 'git.exe') return false;
-  let sub: string | undefined;
-  for (let i = 0; i < derived.args.length; i++) {
-    const a = derived.args[i];
-    if (a === undefined || a === '--') break;
-    if (GIT_TOP_VALUE_FLAGS.has(a)) { i++; continue; }
-    if (a.startsWith('-')) continue;
-    sub = a.toLowerCase();
-    break;
+  if ((derived.cmd !== 'git' && derived.cmd !== 'git.exe') || GIT_ARGV_SPEC === undefined) return false;
+  for (const tok of scanArgv(derived.args, GIT_ARGV_SPEC)) {
+    if (tok.kind === 'double-dash') break;
+    if (tok.kind === 'positional') {
+      const sub = tok.raw.toLowerCase();
+      return sub === 'grep' || sub === 'log' || sub === 'diff';
+    }
   }
-  return sub === 'grep' || sub === 'log' || sub === 'diff';
+  return false;
 }
 
 const POSIX_SHELL_CMDS = new Set(['bash', 'bash.exe', 'sh', 'sh.exe', 'zsh', 'zsh.exe', 'ash', 'ash.exe', 'dash', 'dash.exe']);
+
+function resolvePnpmShellModeStartIdx(args: readonly string[], cmdLower: string): number {
+  const base = cmdLower.replace(/\.(?:exe|cmd|bat)$/i, '');
+  if (base !== 'pnpm' && base !== 'pnpx') return -1;
+  let sawSub = base === 'pnpx';
+  let shellMode = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined) continue;
+    if (a === '--') return sawSub && shellMode && i + 1 < args.length ? i + 1 : -1;
+    if (a === '--shell-mode' || a === '--shell-mode=true' || (sawSub && (a === '-c' || a === '-s'))) { shellMode = true; continue; }
+    if (PM_COMMON_VALUE_FLAGS.has(a)) { i++; continue; }
+    if (a.startsWith('-')) continue;
+    if (!sawSub) {
+      if (a === 'exec' || a === 'dlx') { sawSub = true; continue; }
+      return -1;
+    }
+    return shellMode ? i : -1;
+  }
+  return -1;
+}
 
 export function blockUnsafePipes(derived: SystemCommandDerived): void {
   if (derived.payload.type !== 'command' || derived.payload.target === 'wsl2') return;
   const cmdLower = derived.cmd;
   const isPkgMgr = PKG_MANAGER_SET.has(cmdLower);
-  const pkgSubcommand = isPkgMgr ? resolvePkgDelegatedTool(derived.args) : undefined;
+  const pkgSubcommand = isPkgMgr ? resolvePkgDelegatedTool(derived.args, cmdLower) : undefined;
   const isInvokingPatternTool = pkgSubcommand !== undefined && PATTERN_TOOL_SET.has(pkgSubcommand);
   const shouldCheckPipes = !PATTERN_TOOL_SET.has(derived.cmd)
     && !isInvokingPatternTool
@@ -103,7 +125,8 @@ export function blockUnsafePipes(derived: SystemCommandDerived): void {
   if (!shouldCheckPipes) return;
   const isShell = SHELL_CMD_SET.has(cmdLower);
   const posixBodyIdx = POSIX_SHELL_CMDS.has(cmdLower) ? findPosixShellCAndBody(derived.args).bodyIdx : -1;
-  const hasUnsafe = derived.args.some((arg, index) => argumentHasUnsafeShell(arg, index, derived.args, isShell, isPkgMgr, cmdLower, posixBodyIdx));
+  const pmShellStartIdx = isPkgMgr ? resolvePnpmShellModeStartIdx(derived.args, cmdLower) : -1;
+  const hasUnsafe = derived.args.some((arg, index) => argumentHasUnsafeShell(arg, index, derived.args, isShell, isPkgMgr, cmdLower, posixBodyIdx, pmShellStartIdx));
   if (!hasUnsafe) return;
   console.error(`\n   💡 AGENT HINT: Standalone shell operators (|, >, <, &&, ||, ;) detected in arguments.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
   console.error(`   Because 'agent-exec.ts' uses \`shell: false\`, these operators are treated as literal strings and will fail.`);
@@ -115,12 +138,14 @@ const SHELL_SHORT_FLAG_ALPHA_RE = /^-[a-z]+$/i;
 const SHELL_OP_ANY_RE = /[|><&;]/;
 const SHELL_OP_OR_SUB_RE = /[|><&;`$]/;
 
-function argumentHasUnsafeShell(arg: string, index: number, args: string[], isShell: boolean, isPkgMgr: boolean, cmdLower: string, posixBodyIdx = -1): boolean {
-  if (index === posixBodyIdx) return false;
+function argumentHasUnsafeShell(arg: string, index: number, args: string[], isShell: boolean, isPkgMgr: boolean, cmdLower: string, posixBodyIdx = -1, pmShellStartIdx = -1): boolean {
+  if (index === posixBodyIdx || (pmShellStartIdx !== -1 && index >= pmShellStartIdx)) return false;
   if (!(isShell ? SHELL_OP_OR_SUB_RE : SHELL_OP_ANY_RE).test(arg)) return false;
+  if (isPkgMgr && arg.toLowerCase().startsWith('--call=')) return false;
   const previous = index > 0 ? args[index - 1] : undefined;
   if (previous !== undefined) {
     const prevLower = previous.toLowerCase();
+    if (isPkgMgr && prevLower === '--call') return false;
     if (INLINE_FLAG_SET.has(prevLower)) return false;
     if (isShell && (cmdLower === 'pwsh' || cmdLower === 'pwsh.exe' || cmdLower === 'powershell' || cmdLower === 'powershell.exe') && isPwshInlineStopFlag(prevLower)) return false;
     if ((cmdLower === 'cmd' || cmdLower === 'cmd.exe')) {

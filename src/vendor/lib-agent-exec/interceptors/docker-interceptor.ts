@@ -1,4 +1,9 @@
 // @ts-nocheck
+import {
+  type ShellProgramIR,
+  collectProgramSegmentsRecursive,
+  parseShellProgram,
+} from '../shell-ir/shell-parser.js';
 import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
 import {
   COMPOSE_GLOBAL_VALUE_FLAGS,
@@ -20,8 +25,7 @@ import {
 } from './docker-lifecycle-guards.js';
 import { extractDockerRunExecCommand, guardContainerCommandTarget, guardDockerTtyAndRepl } from './docker-tty-repl-guard.js';
 import { hasKubectlHelpFlag } from './kubectl-interceptor.js';
-import { normalizePosixParamExpansions } from './repl-runtime-parsers.js';
-import { BODY_PM_WRAPPERS, findUnwrappedBodyCmdIndex, normalizeShellCmdToken, splitUnquotedShellSegments, tokenizeShellSegment, unwrapBodyPmWrapperTokens } from './repl-tui-constants.js';
+import { BODY_PM_WRAPPERS, findUnwrappedBodyCmdIndex, normalizeShellCmdToken, unwrapBodyPmWrapperTokens } from './repl-tui-constants.js';
 import { type ExecutionContext } from './types.js';
 
 const KUBECTL_CMD_SET: ReadonlySet<string> = new Set(['kubectl', 'kubectl.exe']);
@@ -473,27 +477,21 @@ function guardSingleContainerSegment(tokens: readonly string[], hasStdin: boolea
 
 export function guardContainerCommandsInShellBody(
   rawBody: string,
-  spans: readonly { start: number; end: number }[],
+  _spans: readonly { start: number; end: number }[],
   hasStdin: boolean,
   onContainerInnerBody?: (base: string, args: readonly string[]) => void,
+  isPwsh = false,
+  irOrProvider?: ShellProgramIR | (() => ShellProgramIR),
 ): void {
   if (!hasContainerCommandCandidate(rawBody, true)) return;
-  let scanText = rawBody;
-  if (spans.length > 0) {
-    let parts: string[] | null = null, last = 0;
-    for (const s of spans) {
-      if (rawBody[s.start] !== '#') continue;
-      parts ??= [];
-      parts.push(rawBody.slice(last, s.start), ' ');
-      last = s.end;
+  const dialect = isPwsh ? 'pwsh' : 'posix';
+  const ir = typeof irOrProvider === 'function'
+    ? irOrProvider()
+    : (irOrProvider ?? parseShellProgram(rawBody, dialect));
+  if (!hasContainerCommandCandidate(ir.normalizedBody, false) && !rawBody.includes("$'") && !rawBody.includes('$"')) return;
+  for (const seg of collectProgramSegmentsRecursive(rawBody, dialect, undefined, ir, 4)) {
+    if (seg.argv.length > 0 && (hasContainerCommandCandidate(seg.rawText, false) || seg.rawText.includes("$'"))) {
+      guardSingleContainerSegment(seg.argv, hasStdin, onContainerInnerBody);
     }
-    if (parts !== null) { parts.push(rawBody.slice(last)); scanText = parts.join(''); }
-  }
-  const normalizedScan = normalizePosixParamExpansions(scanText);
-  if (!hasContainerCommandCandidate(normalizedScan, false)) return;
-  for (const seg of splitUnquotedShellSegments(normalizedScan)) {
-    if (!hasContainerCommandCandidate(seg, false)) continue;
-    const tokens = tokenizeShellSegment(seg);
-    if (tokens.length > 0) guardSingleContainerSegment(tokens, hasStdin, onContainerInnerBody);
   }
 }

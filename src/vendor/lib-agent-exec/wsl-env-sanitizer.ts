@@ -11,7 +11,7 @@ export function isWslEnvCommand(tok: string): boolean {
   return path.posix.basename(norm) === 'env';
 }
 
-function tokenizeEnvSplitString(raw: string): string[] {
+export function tokenizeEnvSplitString(raw: string): string[] {
   const tokens: string[] = [];
   let cur = '';
   let hasTok = false;
@@ -31,6 +31,10 @@ function tokenizeEnvSplitString(raw: string): string[] {
     if (ch === '\\' && i + 1 < raw.length) {
       const next = raw.charAt(i + 1);
       i++;
+      if (quote === '' && Object.hasOwn(ENV_SPLIT_ESCAPE_MAP, next)) {
+        if (hasTok) { tokens.push(cur); cur = ''; hasTok = false; }
+        continue;
+      }
       hasTok = true;
       if (quote === '' && next === 'c') { if (cur.length > 0) tokens.push(cur); return tokens; }
       cur += Object.hasOwn(ENV_SPLIT_ESCAPE_MAP, next) ? (ENV_SPLIT_ESCAPE_MAP[next] ?? next) : next;

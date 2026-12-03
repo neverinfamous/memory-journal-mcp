@@ -5,13 +5,14 @@ import { convertToWindowsPath, convertToWslPath } from '../command-utils.js';
 import { lookupCachedPackageScript } from '../command-env-utils.js';
 import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import { type ExecutionContext } from './types.js';
-import { scanPkgPositionals } from './utils.js';
+import { isPreSubcmdShortCallCluster, scanPkgPositionals } from './utils.js';
 
 const LOCKFILE_DIR_FLAGS = new Set(['--dir', '-C', '--cwd', '--prefix']);
 const NON_DIR_PKG_VALUE_FLAGS = new Set([
   '--filter', '-F', '--config', '-c',
   '--registry', '--userconfig', '--globalconfig', '--cache', '--store-dir',
   '--loglevel', '--reporter', '--mutex', '--network-timeout', '-w', '--workspace',
+  '--tag', '--access', '--otp', '--scope', '--auth-type', '--call', '--package',
 ]);
 const LOCKFILE_DIR_EQ_RE = /^(?:--dir|--cwd|--prefix|-C)=(.+)$/;
 const INTERACTIVE_STRIP_SUBCMDS = new Set([
@@ -58,7 +59,7 @@ export function resolvePackageProjectDir(args: readonly string[], defaultDir: st
       }
       continue;
     }
-    if (NON_DIR_PKG_VALUE_FLAGS.has(a)) {
+    if (NON_DIR_PKG_VALUE_FLAGS.has(a) || isPreSubcmdShortCallCluster(a)) {
       i++;
       continue;
     }

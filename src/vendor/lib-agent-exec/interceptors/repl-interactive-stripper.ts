@@ -16,7 +16,7 @@ const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 const PWSH_VER_NUM_RE = /^\d+(?:\.\d+)*$/;
 const SKIP_INTERACTIVE_STRIP_SET: ReadonlySet<string> = new Set([
   ...SSH_CLIENT_SET, 'perl', 'perl.exe', 'perl.cmd', 'redis-cli', 'redis-cli.exe',
-  'ruby', 'ruby.exe', 'ruby.cmd', 'mysql', 'mysql.exe', 'scala', 'scala.exe',
+  'ruby', 'ruby.exe', 'ruby.cmd', 'mysql', 'mysql.exe', 'scala', 'scala.exe', 'clojure', 'clojure.exe',
 ]);
 
 function stripPythonShortFlag(arg: string): { nextArg: string | null; stopAfter: boolean; stripped: boolean; consumesNext: boolean } {
@@ -49,7 +49,7 @@ function stripJsShortInteractiveCluster(
   let stripped = false;
   for (let j = 1; j < arg.length; j++) {
     const ch = arg[j] ?? '';
-    if (ch === 'e' || ch === 'p' || ch === 'r' || ch === 'C' || (isBunOrDeno && ch === 'c')) {
+    if (ch === 'e' || ch === 'p' || ch === 'r' || ch === 'C' || ch === 'd' || ch === 'l' || ch === 'F' || ch === 'P' || (isBunOrDeno && ch === 'c')) {
       return {
         nextArg: `-${prefix}${arg.slice(j)}`,
         stripped,

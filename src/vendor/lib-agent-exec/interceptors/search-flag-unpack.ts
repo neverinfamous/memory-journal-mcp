@@ -1,35 +1,21 @@
 // @ts-nocheck
 import path from 'node:path';
-import { FLAGS_WITH_ARG_BY_TOOL, RG_VALUE_FLAGS, inspectCombinedShortFlag, tokenizeArgs } from '../command-utils.js';
-import { KNOWN_RG_LONG_FLAGS } from './ripgrep-pattern-heal.js';
+import {
+  GREP_MANDATORY_VALUE_FLAG_SET,
+  KNOWN_GREP_LONG_FLAGS,
+  KNOWN_RG_LONG_FLAGS,
+  RG_VALUE_FLAG_SET,
+} from '../argv/tool-specs.js';
+import { inspectCombinedShortFlag, tokenizeArgs } from '../command-utils.js';
 import { type ExecutionContext } from './types.js';
 
 const BUNDLED_SHORT_FLAG = /^-[a-zA-Z0-9]+$/;
 const BUNDLED_LONG_FLAG = /^--[a-zA-Z0-9-]+$/;
-const GREP_EXTRA_VALUE_FLAGS = [
-  '--exclude', '--exclude-dir', '--exclude-from', '--include', '--include-from', '--label',
-  '-d', '-D', '--directories', '--devices',
-] as const;
-
-const RG_UNPACK_VALUE_FLAG_SET: ReadonlySet<string> = new Set([
-  ...(FLAGS_WITH_ARG_BY_TOOL['rg'] ?? []),
-  ...RG_VALUE_FLAGS,
-]);
-const GREP_UNPACK_VALUE_FLAG_SET: ReadonlySet<string> = new Set([
-  ...(FLAGS_WITH_ARG_BY_TOOL['grep'] ?? []),
-  ...GREP_EXTRA_VALUE_FLAGS,
-]);
-const KNOWN_GREP_LONG_FLAGS: ReadonlySet<string> = new Set([
-  '--extended-regexp', '--fixed-strings', '--basic-regexp', '--perl-regexp',
-  '--ignore-case', '--no-ignore-case', '--word-regexp', '--line-regexp',
-  '--null-data', '--no-messages', '--invert-match', '--version', '--help',
-  '--byte-offset', '--line-number', '--line-buffered', '--with-filename', '--no-filename',
-  '--only-matching', '--quiet', '--silent', '--text', '--binary', '--null',
-  '--recursive', '--dereference-recursive', '--files-without-match', '--files-with-matches',
-  '--count', '--initial-tab', '--color', '--colour', '--binary-files',
-]);
+const RG_UNPACK_VALUE_FLAG_SET: ReadonlySet<string> = RG_VALUE_FLAG_SET;
+const GREP_UNPACK_VALUE_FLAG_SET: ReadonlySet<string> = GREP_MANDATORY_VALUE_FLAG_SET;
 
 function isKnownSearchLongFlag(head: string, shortBase: 'rg' | 'grep', baseFlags: ReadonlySet<string>): boolean {
+  if (shortBase === 'rg' && (head === '--pre' || head === '--hostname-bin')) return false;
   if (head === '--help' || head === '--version' || baseFlags.has(head)) return true;
   return shortBase === 'rg' ? KNOWN_RG_LONG_FLAGS.has(head) : KNOWN_GREP_LONG_FLAGS.has(head);
 }

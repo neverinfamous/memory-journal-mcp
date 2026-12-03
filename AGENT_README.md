@@ -164,7 +164,7 @@ memory-journal-mcp/
 │   ├── audit/ (10 files)                    # AuditInterceptor and JSONL audit log writers
 │   ├── auth/ (15 files)                     # OAuth 2.1, JWKS, and scope validation middleware
 │   ├── cli/ (35 files)                      # CLI option parsing, config loading, and admin subcommands
-│   ├── codemode/ (81 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges
+│   ├── codemode/ (82 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges
 │   ├── constants/ (32 files)                # Markdown SSoT and generated server instruction modules
 │   ├── database/ (94 files)                 # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
 │   ├── filtering/ (3 files)                 # Dynamic tool-group filter parser and presets
@@ -172,12 +172,12 @@ memory-journal-mcp/
 │   ├── handlers/ (242 files)                # MCP tools, resources, prompts, schemas, and healers
 │   ├── markdown/ (14 files)                 # Markdown journal export/import formatters
 │   ├── observability/ (8 files)             # OpenTelemetry metrics, server (:9465), and trace helpers
-│   ├── server/ (26 files)                   # MCP server factory, briefing, and capability wiring
+│   ├── server/ (27 files)                   # MCP server factory, briefing, and capability wiring
 │   ├── transports/ (12 files)               # stdio, Streamable HTTP, and Legacy SSE transports
 │   ├── types/ (8 files)                     # Core journal, relationship, and protocol TypeScript types
 │   ├── utils/ (39 files)                    # Security, error formatting, token estimation, and path helpers
 │   ├── vector/ (10 files)                   # Embedding provider and hybrid vector similarity index
-│   ├── vendor/ (145 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
+│   ├── vendor/ (168 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
 │   ├── index.ts                             # Library public API entrypoint (CLI/server startup is src/cli/index.ts)
 │   └── version.ts                           # Runtime package.json version loader
 ├── test-server/                             # Manual QA coordinators, Docker infra, and code maps
@@ -200,14 +200,14 @@ memory-journal-mcp/
 │   ├── e2e/ (71 files)                      # Playwright MCP protocol, transport, and OAuth E2E specs
 │   ├── filtering/ (1 file)                  # Tool filtering preset tests
 │   ├── github/ (9 files)                    # GitHub API integration and mocking tests
-│   ├── handlers/ (67 files)                 # Tool, resource, prompt, and schema handler tests
+│   ├── handlers/ (77 files)                 # Tool, resource, prompt, and schema handler tests
 │   ├── integration/ (5 files)               # End-to-end database/server integration specs
 │   ├── markdown/ (6 files)                  # Markdown export/import round-trip tests
 │   ├── observability/ (6 files)             # Metrics and telemetry endpoint tests
 │   ├── security/ (3 files)                  # Injection, path traversal, and SSRF guard tests
 │   ├── server/ (8 files)                    # Server wiring, briefing, and startup tests
 │   ├── transports/ (6 files)                # HTTP/SSE/stdio transport tests
-│   ├── unit/ (184 files)                    # Focused unit tests including vendor-doc-neutralizer
+│   ├── unit/ (186 files)                    # Focused unit tests including vendor-doc-neutralizer
 │   ├── utils/ (12 files)                    # Utility and validation tests
 │   ├── vector/ (5 files)                    # Embedding and vector search tests
 │   ├── build-externals.test.ts              # Built dist/ externals verification test

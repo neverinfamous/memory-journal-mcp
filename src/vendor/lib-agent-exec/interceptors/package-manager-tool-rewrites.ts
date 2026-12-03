@@ -9,10 +9,12 @@ import {
   resolveAgentScriptFallback,
   tryAccelerateCompiledCommitScript,
 } from '../utils.js';
-import { handleRipgrepInterception, parseGrepSearchArgs } from './search-interceptor.js';
+import { parseGrepSearchArgs } from './grep-arg-parser.js';
+import { handleRipgrepInterception } from './ripgrep-interceptor.js';
 import { resolvePackageProjectDir } from './package-manager-js-rewrites.js';
+import { expandJoinedTestArgs } from './system-timeout-flags.js';
 import { AGENT_NATIVE_TOOL_SET, ECOSYSTEM_MCP_TOOL_SET, type ExecutionContext } from './types.js';
-import { findFirstPkgSubcmdIndex } from './utils.js';
+import { PKG_VALUE_FLAGS, findFirstPkgSubcmdIndex, getAgentExecReadmeUrl } from './utils.js';
 
 const HEAL_PM_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '--dir', '-C', '--cwd', '--prefix', '--filter', '-F', '--config', '-c', '--userconfig', '-p', '--package', '--tsconfig',
@@ -79,8 +81,6 @@ export function tryAccelerateCommitForPm(
 }
 
 const EXTERNAL_TS_EXT_RE = /\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/i;
-const JOINED_TEST_EXT_RE = /\.(?:test|spec)\.[a-zA-Z0-9]+$/i;
-const JOINED_TEST_DIR_RE = /(?:^|[/\\])(?:tests?|__tests__)(?:[/\\][^\s.]*)?$/i;
 
 function isExternalTsScriptWithBases(arg: string, projectDir: string, normProj: string, normTmp: string): boolean {
   if (!EXTERNAL_TS_EXT_RE.test(arg)) return false;
@@ -129,26 +129,8 @@ export function rewriteTsxInvocation(
   }
 }
 
-const JOINED_TEST_WS_SPLIT_RE = /\s+/;
-
 export function splitJoinedTestTargetArgs(ctx: ExecutionContext, args: string[]): void {
-  let expandedArgs: string[] | null = null;
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === undefined) continue;
-    if (!a.startsWith('-') && a.includes(' ')) {
-      const parts = a.trim().split(JOINED_TEST_WS_SPLIT_RE);
-      const allTestTargets = parts.length > 1 && parts.every(p =>
-        JOINED_TEST_EXT_RE.test(p) || JOINED_TEST_DIR_RE.test(p)
-      );
-      if (allTestTargets) {
-        expandedArgs ??= args.slice(0, i);
-        expandedArgs.push(...parts);
-        continue;
-      }
-    }
-    expandedArgs?.push(a);
-  }
+  const expandedArgs = expandJoinedTestArgs(args);
   if (expandedArgs === null) return;
   args.splice(0, args.length, ...expandedArgs);
   if ('command' in ctx.payload) ctx.payload.args = args;
@@ -156,15 +138,18 @@ export function splitJoinedTestTargetArgs(ctx: ExecutionContext, args: string[])
 }
 
 const DLX_PREFIX_VALUE_FLAGS = new Set([
-  '-p', '--package', '-c', '--call', '--userconfig', '--cwd', '--dir', '-C', '--prefix', '--filter', '-F',
+  '-p', '--package', '-c', '--call', ...PKG_VALUE_FLAGS,
 ]);
+const PM_BUNDLED_SHORT_P_RE = /^-[a-bd-oq-zA-Z]*p$/;
+const PM_CALL_NEXT_SHORT_RE = /^-[a-bd-oq-zA-Z]*c$/;
 
-function findDlxTargetIndex(args: readonly string[], startIdx: number): number {
+export function findDlxTargetIndex(args: readonly string[], startIdx: number, isPnpm = false): number {
   for (let i = startIdx; i < args.length; i++) {
     const a = args[i];
     if (a === undefined) break;
     if (a === '--') return i + 1 < args.length ? i + 1 : -1;
-    if (DLX_PREFIX_VALUE_FLAGS.has(a)) { i++; continue; }
+    const isCallNext = !isPnpm && (a === '-c' || (!a.startsWith('--') && PM_CALL_NEXT_SHORT_RE.test(a)));
+    if ((a !== '-c' && DLX_PREFIX_VALUE_FLAGS.has(a)) || PM_BUNDLED_SHORT_P_RE.test(a) || isCallNext) { i++; continue; }
     if (a.startsWith('-')) continue;
     return i;
   }
@@ -188,6 +173,25 @@ export function translateNativeOrMcpTarget(
   return false;
 }
 
+export type SearchToolName = 'rg' | 'ripgrep' | 'fd' | 'fdfind';
+
+/** [INTENT]: Strip optional `@scope/` and `@version` specifiers from npm/dlx/shell tool names to match canonical search binaries. */
+export function normalizeSearchPackageSpec(spec: string): SearchToolName | null {
+  let name = spec.trim();
+  if (name.startsWith('@')) {
+    const slashIdx = name.indexOf('/');
+    if (slashIdx === -1) return null;
+    name = name.slice(slashIdx + 1);
+  } else {
+    name = name.replace(/^.*[/\\]/, '');
+  }
+  const verIdx = name.indexOf('@');
+  if (verIdx !== -1) name = name.slice(0, verIdx);
+  const low = name.toLowerCase().replace(/\.(?:exe|cmd|bat)$/, '');
+  if (low === 'rg' || low === 'ripgrep' || low === 'fd' || low === 'fdfind') return low;
+  return null;
+}
+
 export function translateNativeOrDlxTool(
   ctx: ExecutionContext,
   cmdBasename: string,
@@ -197,14 +201,15 @@ export function translateNativeOrDlxTool(
   if (subCmd !== undefined && translateNativeOrMcpTarget(ctx, cmdBasename, args, subCmd)) {
     return true;
   }
-  if (subCmd === 'dlx' || subCmd === 'x') {
-    const subCmdIdx = findFirstPkgSubcmdIndex(args);
-    const targetIdx = subCmdIdx !== -1 ? findDlxTargetIndex(args, subCmdIdx + 1) : -1;
+  if (subCmd === 'dlx' || subCmd === 'x' || subCmd === 'exec' || (subCmd === 'run' && cmdBasename.startsWith('bun'))) {
+    const subCmdIdx = findFirstPkgSubcmdIndex(args, cmdBasename.startsWith('bun'));
+    const targetIdx = subCmdIdx !== -1 ? findDlxTargetIndex(args, subCmdIdx + 1, cmdBasename.includes('pnpm') || cmdBasename.includes('pnpx')) : -1;
     const targetPkg = targetIdx !== -1 ? args[targetIdx] : undefined;
-    if (targetPkg === 'rg' || targetPkg === 'ripgrep' || targetPkg === 'fd' || targetPkg === 'fdfind') {
-      return rewriteToolBinary(ctx, `${cmdBasename} ${subCmd}`, args, targetPkg, targetIdx);
+    const searchTool = targetPkg !== undefined ? normalizeSearchPackageSpec(targetPkg) : null;
+    if (searchTool !== null) {
+      return rewriteToolBinary(ctx, `${cmdBasename} ${subCmd}`, args, searchTool, targetIdx);
     }
-    if (targetPkg !== undefined && translateNativeOrMcpTarget(ctx, `${cmdBasename} ${subCmd}`, args, targetPkg, targetIdx)) {
+    if ((subCmd === 'dlx' || subCmd === 'x') && targetPkg !== undefined && translateNativeOrMcpTarget(ctx, `${cmdBasename} ${subCmd}`, args, targetPkg, targetIdx)) {
       return true;
     }
   }
@@ -219,6 +224,50 @@ function resolveToolBaseDir(ctx: ExecutionContext): string {
     && rawCwd !== undefined
     && (rawCwd.startsWith('/') || rawCwd.startsWith('~'));
   return rawCwd !== undefined ? (isPosixWsl ? rawCwd : path.resolve(rawCwd)) : process.cwd();
+}
+
+const FD_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '-d', '--max-depth', '--min-depth', '--exact-depth',
+  '-t', '--type', '-e', '--extension', '-E', '--exclude',
+  '-c', '--color', '-j', '--threads', '-S', '--size',
+  '-o', '--owner', '--changed-within', '--changed-before',
+  '--max-results', '--base-directory', '--path-separator',
+  '--search-path', '--max-buffer-time', '--format', '--and',
+]);
+const FD_SHORT_VALUE_CHARS = 'dteEcjSo';
+
+function inspectFdShortCluster(arg: string): 'exec' | 'takesNext' | 'none' {
+  for (let k = 1; k < arg.length; k++) {
+    const ch = arg[k] ?? '';
+    if (ch === 'x' || ch === 'X') return 'exec';
+    if (FD_SHORT_VALUE_CHARS.includes(ch)) return k === arg.length - 1 ? 'takesNext' : 'none';
+  }
+  return 'none';
+}
+
+/** [INTENT]: Fail closed on fd/fdfind child-command execution flags before -- when routed outside find/shell guards. */
+export function assertNoUnsafeFdExecFlags(args: readonly string[]): void {
+  for (let i = 0; i < args.length; i++) {
+    const raw = args[i];
+    if (raw === undefined || raw === '--') break;
+    const isWrappedQuote = raw.length >= 2 && ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'")));
+    const a = isWrappedQuote ? raw.slice(1, -1) : raw;
+    const lower = a.toLowerCase();
+    if (a === '-x' || a === '-X' || lower === '--exec' || lower === '--exec-batch' || lower.startsWith('--exec=') || lower.startsWith('--exec-batch=')) {
+      console.error(`\n   💡 AGENT HINT: 'fd ${a}' spawns external child commands without interceptor validation and is blocked for safety.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
+      process.exit(1);
+    }
+    if (a.startsWith('-') && !a.startsWith('--') && a.length > 2) {
+      const cluster = inspectFdShortCluster(a);
+      if (cluster === 'exec') {
+        console.error(`\n   💡 AGENT HINT: 'fd ${a}' includes child-command execution (-x/-X), which is blocked for safety.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
+        process.exit(1);
+      }
+      if (cluster === 'takesNext' && raw === a) i++;
+      continue;
+    }
+    if (raw === a && !a.includes('=') && FD_VALUE_FLAGS.has(a)) i++;
+  }
 }
 
 export function rewriteToolBinary(
@@ -247,6 +296,7 @@ export function rewriteToolBinary(
   }
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Auto-translating '${label} ${targetPkg}' to native ${isRg ? 'ripgrep (rg)' : 'fd'}... (Frictionless Recovery)`);
   if (isRg) handleRipgrepInterception(ctx, Boolean(ctx.payload.stdin));
+  else assertNoUnsafeFdExecFlags(ctx.args);
   return true;
 }
 

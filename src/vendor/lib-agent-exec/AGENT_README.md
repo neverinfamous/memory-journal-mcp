@@ -7,6 +7,12 @@ Universal CLI command wrapper and PowerShell proxy executor supporting synchrono
 - **`dist/agent-exec.js`** (built from `bin/agent-exec.ts`): Single-file zero-install runtime used by `proxy/agent-exec-proxy.ps1` unless `AGENT_EXEC_USE_SOURCE=1` is set.
 - **`src/agent-exec.ts`**: Portable library runner that can be executed directly with Bun (`bun src/agent-exec.ts ...`).
 
+## Core Parsing & Interception Subsystems
+
+- **`src/argv/`** (`tool-specs.ts`, `argv-scanner.ts`, `wrapper-unwrapper.ts`, `shell-cli-parsers.ts`): Single declarative source of truth for per-binary CLI option arities, short-option clusters, space-bundled flag normalization, inline shell invocation parsing, and recursive wrapper chain unwrapping (`sudo`, `doas`, `su -c`, `env -S`, `timeout`, `taskset`, `chrt`, `wsl`, `npm`/`pnpm`/`npx`/`bunx`).
+- **`src/shell-ir/`** (`shell-subst.ts`, `shell-lexer.ts`, `shell-parser.ts`): Leaf-layer (zero imports from `src/interceptors/`) single-pass `O(N)` shell lexer and `ShellProgramIR` command parser supporting `'posix'`, `'pwsh'`, and `'cmd'` dialects (quotes, ANSI-C `$'...'` escapes, line continuations, `#` comments, redirections, heredocs/herestrings, and nested `$(...)` / `<(...)` / backtick substitutions).
+- **`src/interceptors/`**: Modular command rewriters, path/flag healers, and typed command safety evaluators (`repl-command-evaluators.ts`, `repl-shell-wrapper-peeler.ts`, `repl-script-scanner.ts`) sharing lazy `ShellProgramIR` instances across shell-body guards.
+
 ## Command Modes & Flags
 
 - `-p, --payload <json|file>`, `--payloadPath <path>`, or positional `<payload.json>`: Execute a validated `ExecPayload` JSON string or file (`type: "command" | "script" | "eval"`, optional `cwd`, `target: "windows" | "wsl2"`, `timeoutMs`, `stallTimeoutMs`, `stdoutFile`, `stderrFile`, `stdin`, `keepPayload`, `bypassInterceptors`, webhook flags).

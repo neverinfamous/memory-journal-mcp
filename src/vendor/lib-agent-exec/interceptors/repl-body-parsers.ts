@@ -1,20 +1,32 @@
 // @ts-nocheck
+import { SYSTEM_WRAPPER_VALUE_FLAGS } from '../argv/tool-specs.js';
+import { collectProgramSegmentsRecursive } from '../shell-ir/shell-parser.js';
 import {
   DB_CLIENT_BASE_NAMES, MYSQL_VALUE_FLAGS, PSQL_VALUE_FLAGS, REDIS_OPTION_WITH_ARG, SQLITE_TWO_ARG_FLAGS,
   SQLITE_VALUE_FLAGS, SSH_VALUE_FLAGS, collectSshPositionals, getDbHelpValueFlags, hasMongoInteractivePasswordPrompt,
   hasMongoNonInteractiveExec, hasSftpBatchFileFlag, inspectDbShortCluster, isDbNonInteractive, isDbPasswordPromptShortCluster,
 } from './repl-db-ssh-parsers.js';
 import {
-  NODE_VALUE_FLAGS, PWSH_EXEC_FLAGS, PY_VALUE_FLAGS, WSL_SESSION_VALUE_FLAGS,
+  NODE_VALUE_FLAGS, PWSH_EXEC_FLAGS, PY_VALUE_FLAGS,
   findPwshCommandIndex, hasCmdInteractiveKSwitch, hasLuaInteractiveFlag, hasNodeDebuggerArg, hasPythonPdbArg,
   isBodyScriptingReplInteractive, isBodyWinShellOrWslInteractive, isPerlDebuggerFlag, isPerlExecShortCluster,
   isPerlValueShortCluster, isPythonValueShortCluster, isWslNonInteractive,
 } from './repl-runtime-parsers.js';
 import {
   ENV_ASSIGN_RE, SHELL_BODY_BARE_REDIR_RE, SHELL_BODY_CONTROL_PREFIXES, SHELL_BODY_REDIR_RE, SHELL_BODY_WRAPPERS,
-  expandAttachedWrapperTokens, isDoasInteractiveFlag, isSshConsumingShortArg,
-  isSudoInteractiveFlag, isWrapperConsumingShortCluster, normalizeShellCmdToken, parseEnvSplitShortFlag, parseSuCommandShortFlag, splitUnquotedShellSegments, tokenizeShellSegment, wrapperBase,
+  classifyTasksetFlag, countUnclosedParamFallbacks, expandAttachedWrapperTokens, isDoasInteractiveFlag, isSshConsumingShortArg,
+  isSudoInteractiveFlag, isWinRelativeExePath, isWrapperConsumingShortCluster, normalizeShellCmdToken, parseEnvSplitShortFlag, parseSuCommandShortFlag, resolveWrapperDoubleDashIndex, stripLeadingParamFallback, stripTrailingFallbackBraces, tokenizeShellSegment, wrapperBase,
 } from './repl-shell-quote-utils.js';
+
+export { countUnclosedParamFallbacks, stripLeadingParamFallback, stripTrailingFallbackBraces };
+
+export function unwrapBodyTok(tokens: readonly string[], idx: number, rawTok = tokens[idx] ?? ''): string {
+  const stripped = stripLeadingParamFallback(rawTok);
+  if (!stripped.endsWith('}')) return stripped;
+  let depth = 0;
+  for (let j = 0; j < idx; j++) depth = Math.max(0, depth + countUnclosedParamFallbacks(tokens[j] ?? ''));
+  return stripTrailingFallbackBraces(stripped, depth);
+}
 
 export {
   DB_CLIENT_BASE_NAMES, ENV_ASSIGN_RE, MYSQL_VALUE_FLAGS, NODE_VALUE_FLAGS, PSQL_VALUE_FLAGS, PWSH_EXEC_FLAGS,
@@ -29,36 +41,18 @@ export {
 
 const SSH_CLIENT_BASE_NAMES = new Set(['ssh', 'sftp', 'ftp', 'telnet']);
 const REDIR_OP_ONLY_RE = /^(?:[0-9]*|&)?(?:>>?|<<<?|<)$/;
+const PHP_BODY_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '-c', '-d', '-z', '--php-ini', '--define', '--zend-extension',
+  '-r', '-R', '-B', '-E', '-F', '-f', '-S', '-t',
+]);
 const REDIR_OP_ATTACHED_RE = /^(?:[0-9]*|&)?(?:>>?|<<<?|<).+/;
 const MID_REDIR_OP_RE = /^(?:>>?|<<<?|<)$/;
 
-export const SHELL_BODY_WRAPPER_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
-  sudo: new Set(['-u', '--user', '-g', '--group', '-h', '--host', '-p', '--prompt', '-r', '--role', '-t', '--type', '-C', '--close-from', '-D', '--chdir', '-T', '--command-timeout', '-U', '--other-user', '-R', '--chroot', '-a', '--auth-type']),
-  env: new Set(['-u', '--unset', '-C', '--chdir', '-a', '--argv0']),
-  su: new Set(['-s', '--shell', '-g', '--group', '-G', '--supp-group', '-w', '--whitelist-environment']),
-  doas: new Set(['-u', '-C']),
-  time: new Set(['-o', '--output', '-f', '--format']),
-  timeout: new Set(['-k', '--kill-after', '-s', '--signal']),
-  stdbuf: new Set(['-i', '--input', '-o', '--output', '-e', '--error']),
-  nohup: new Set(),
-  exec: new Set(['-a']),
-  wsl: WSL_SESSION_VALUE_FLAGS,
-  'wsl.exe': WSL_SESSION_VALUE_FLAGS,
-  nice: new Set(['-n', '--adjustment']),
-  ionice: new Set(['-c', '--class', '-n', '--classdata', '-p', '-P', '-u']),
-  chrt: new Set(['-p', '-T', '--sched-runtime', '-P', '--sched-period', '-D', '--sched-deadline']),
-  taskset: new Set(),
-  setsid: new Set(),
-  eval: new Set(),
-};
+export const SHELL_BODY_WRAPPER_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = SYSTEM_WRAPPER_VALUE_FLAGS;
 
 const SHELL_COMMAND_VV_RE = /[vV]/;
 const WRAPPER_DIR_PREFIX_RE = /^.*[\\/]/;
-const PIPE_AMP_GLOBAL_RE = /\|&/g;
-const REDIR_AMP_GLOBAL_RE = /([<>])&/g;
-const SOLO_AMP_REDIR_RE = /(^|[\s;|&()])&(?=>)/g;
-const SEG_DELIM_SPLIT_RE = /(?:^|&&|\|\||[;\n|&{}()`])\s*([^;\n|&{}()`]+)/g;
-const WIN_BIN_EXT_RE = /\.(?:exe|cmd)$/i;
+const WIN_BIN_EXT_RE = /\.(?:exe|cmd|bat)$/i;
 
 export function hasPreDashSuCommand(tokens: readonly string[], allowHelp = false, startIdx = 0): boolean {
   const suFlags = SHELL_BODY_WRAPPER_VALUE_FLAGS['su'];
@@ -101,7 +95,9 @@ export function findUnwrappedBodyCmdIndex(rawTokens: readonly string[], virtualT
   let skippedPosArg = false;
   let sawPidFlag = false;
   while (cmdIdx < totalLen) {
-    const tok = (cmdIdx === rawTokens.length ? virtualTail : rawTokens[cmdIdx]) ?? '';
+    const rawTok = (cmdIdx === rawTokens.length ? virtualTail : rawTokens[cmdIdx]) ?? '';
+    let tok = activeWrapper === null ? unwrapBodyTok(rawTokens, cmdIdx, rawTok) : rawTok;
+    if (activeWrapper === null && tok.length === 0 && rawTok.startsWith('${')) { cmdIdx++; continue; }
     if (activeWrapper !== null) {
       const isWslWrap = activeWrapper === 'wsl' || activeWrapper === 'wsl.exe';
       const wrapTok = isWslWrap ? tok.toLowerCase() : tok;
@@ -111,11 +107,13 @@ export function findUnwrappedBodyCmdIndex(rawTokens: readonly string[], virtualT
         (isWslWrap && (wrapTok === '-e' || wrapTok === '--exec')) ||
         tok === '--'
       ) {
-        cmdIdx += (tok === '--' && (activeWrapper === 'timeout' || ((activeWrapper === 'taskset' || activeWrapper === 'chrt') && !sawPidFlag)) && !skippedPosArg) ? 2 : 1;
+        cmdIdx = tok === '--' ? resolveWrapperDoubleDashIndex(activeWrapper, rawTokens, cmdIdx, skippedPosArg, sawPidFlag) : cmdIdx + 1;
         activeWrapper = null;
         continue;
       }
-      if ((activeWrapper === 'taskset' || activeWrapper === 'chrt') && (tok === '-p' || tok === '--pid')) sawPidFlag = true;
+      const tsFlag = activeWrapper === 'taskset' ? classifyTasksetFlag(tok) : 'none';
+      if (tsFlag === 'pid' || (activeWrapper === 'chrt' && (tok === '-p' || tok === '--pid'))) sawPidFlag = true;
+      else if (tsFlag === 'cpu-attached') { skippedPosArg = true; cmdIdx++; continue; }
       const wrapperFlags = SHELL_BODY_WRAPPER_VALUE_FLAGS[activeWrapper];
       if ((wrapperFlags !== undefined && wrapperFlags.has(wrapTok)) || isWrapperConsumingShortCluster(activeWrapper, tok)) { cmdIdx += 2; continue; }
       if (tok.startsWith('-')) { cmdIdx++; continue; }
@@ -125,6 +123,8 @@ export function findUnwrappedBodyCmdIndex(rawTokens: readonly string[], virtualT
       if (!skippedPosArg && takesPosArg) { skippedPosArg = true; cmdIdx++; continue; }
       if ((activeWrapper === 'sudo' || activeWrapper === 'env') && ENV_ASSIGN_RE.test(tok)) { cmdIdx++; continue; }
       activeWrapper = null;
+      tok = unwrapBodyTok(rawTokens, cmdIdx, rawTok);
+      if (tok.length === 0 && rawTok.startsWith('${')) { cmdIdx++; continue; }
     }
     if (tok.includes('=') && ENV_ASSIGN_RE.test(tok)) { cmdIdx++; continue; }
     if ((tok.includes('<') || tok.includes('>')) && SHELL_BODY_REDIR_RE.test(tok)) { cmdIdx += SHELL_BODY_BARE_REDIR_RE.test(tok) ? 2 : 1; continue; }
@@ -155,7 +155,9 @@ const NON_SUBSHELL_STOP_SET: ReadonlySet<string> = new Set([
   'bash', 'sh', 'zsh', 'ash', 'dash', 'pwsh', 'powershell', 'cmd',
 ]);
 
-function isStopCommandToken(tok: string): boolean {
+function isStopCommandToken(rawTok: string, tokens?: readonly string[], cmdIdx?: number): boolean {
+  const tok = tokens !== undefined && cmdIdx !== undefined ? unwrapBodyTok(tokens, cmdIdx, rawTok) : stripLeadingParamFallback(rawTok);
+  if (tok.length === 0 && rawTok.startsWith('${')) return false;
   if (tok === '<<<'
     || ((tok.includes('<') || tok.includes('>')) && SHELL_BODY_REDIR_RE.test(tok))
     || (tok.includes('=') && ENV_ASSIGN_RE.test(tok))
@@ -171,8 +173,13 @@ function isStopCommandToken(tok: string): boolean {
   const slash = cmdPart.lastIndexOf('/');
   const bslash = cmdPart.lastIndexOf('\\');
   const rawTail = cmdPart.slice(Math.max(slash, bslash) + 1).toLowerCase();
-  const tail = rawTail.endsWith('.exe') ? rawTail.slice(0, -4) : rawTail;
-  return !NON_SUBSHELL_STOP_SET.has(tail);
+  const tail = rawTail.replace(WIN_BIN_EXT_RE, '');
+  if (NON_SUBSHELL_STOP_SET.has(tail)) return false;
+  if (isWinRelativeExePath(unquoted)) {
+    const unescapedTail = unquoted.replace(/\\(.)/g, '$1').replace(WIN_BIN_EXT_RE, '').toLowerCase();
+    if (NON_SUBSHELL_STOP_SET.has(unescapedTail)) return false;
+  }
+  return true;
 }
 
 function finishStopChunk(chunk: string, pos: number, tokens: string[]): { endsWithWs: boolean; active: boolean; cmdIdx: number } {
@@ -228,16 +235,16 @@ export function appendSegmentChunk(
   }
   const cmdIdx = findUnwrappedBodyCmdIndex(tokens);
   const wordComplete = endsWithWs || cmdIdx < tokens.length - 1;
-  if (wordComplete && cmdIdx < tokens.length && isStopCommandToken(tokens[cmdIdx] ?? '')) return { endsWithWs, active: false, cmdIdx };
+  if (wordComplete && cmdIdx < tokens.length && isStopCommandToken(tokens[cmdIdx] ?? '', tokens, cmdIdx)) return { endsWithWs, active: false, cmdIdx };
   return { endsWithWs, active: true, cmdIdx };
 }
 
 export function isEnvSplitCommandPrefix(tokens: readonly string[], lastTok: string | undefined): boolean {
-  return lastTok !== undefined && (lastTok === '--split-string' || lastTok === '--split-string=' || parseEnvSplitShortFlag(lastTok)?.attached === '') && tokens.some(t => wrapperBase(t) === 'env') && findUnwrappedBodyCmdIndex(tokens, '__CMD__') === tokens.length;
+  return lastTok !== undefined && (lastTok === '--split-string' || lastTok === '--split-string=' || parseEnvSplitShortFlag(lastTok)?.attached === '') && tokens.some((t, i) => wrapperBase(unwrapBodyTok(tokens, i, t)) === 'env') && findUnwrappedBodyCmdIndex(tokens, '__CMD__') === tokens.length;
 }
 
 export function isSuOrEnvCommandPrefix(tokens: readonly string[], lastTok: string | undefined): boolean {
-  const isSu = lastTok !== undefined && (lastTok === '--command' || lastTok === '--command=' || parseSuCommandShortFlag(lastTok)?.attached === '') && tokens.some(t => wrapperBase(t) === 'su');
+  const isSu = lastTok !== undefined && (lastTok === '--command' || lastTok === '--command=' || parseSuCommandShortFlag(lastTok)?.attached === '') && tokens.some((t, i) => wrapperBase(unwrapBodyTok(tokens, i, t)) === 'su');
   return (isSu && findUnwrappedBodyCmdIndex(tokens, '__CMD__') === tokens.length) || isEnvSplitCommandPrefix(tokens, lastTok);
 }
 
@@ -301,17 +308,19 @@ function hasDbOrSshHelpFlag(base: string, rest: readonly string[]): boolean {
   return false;
 }
 
-const PIPED_DB_EXEC_VALUE_FLAGS: ReadonlySet<string> = new Set(['-c', '--command', '-f', '--file', '-e', '--execute']);
+const PIPED_PSQL_EXEC_VALUE_FLAGS: ReadonlySet<string> = new Set(['-c', '--command', '-f', '--file']);
+const PIPED_MYSQL_EXEC_VALUE_FLAGS: ReadonlySet<string> = new Set(['-e', '--execute']);
 
 function pipedSqlHasPasswordPrompt(mode: 'mysql' | 'psql', rest: readonly string[]): boolean {
   const valueFlags = mode === 'mysql' ? MYSQL_VALUE_FLAGS : PSQL_VALUE_FLAGS;
+  const execValueFlags = mode === 'mysql' ? PIPED_MYSQL_EXEC_VALUE_FLAGS : PIPED_PSQL_EXEC_VALUE_FLAGS;
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (a === undefined || a === '--') break;
     if (a === '--password' || isDbPasswordPromptShortCluster(a, mode)) return true;
     if (!a.startsWith('-')) continue;
     if (!a.startsWith('--') && inspectDbShortCluster(a, mode).consumesNext) { i++; continue; }
-    if (!a.includes('=') && (valueFlags.has(a) || PIPED_DB_EXEC_VALUE_FLAGS.has(a))) i++;
+    if (!a.includes('=') && (valueFlags.has(a) || execValueFlags.has(a))) i++;
   }
   return false;
 }
@@ -326,8 +335,8 @@ const SSH_BODY_FAST_RE = /\bssh(?:\.exe)?\b/i;
 export function extractSshBodiesFromShellBody(body: string): string[] {
   if (!SSH_BODY_FAST_RE.test(body)) return [];
   const out: string[] = [];
-  for (const seg of splitUnquotedShellSegments(body)) {
-    const rawTokens = expandAttachedWrapperTokens(tokenizeShellSegment(seg));
+  for (const seg of collectProgramSegmentsRecursive(body, 'posix', { lineContinuationsStripped: true, normalizeVariables: false })) {
+    const rawTokens = expandAttachedWrapperTokens(seg.argv);
     const cmdIdx = findUnwrappedBodyCmdIndex(rawTokens);
     const cmdTok = rawTokens[cmdIdx];
     if (cmdTok === undefined) continue;
@@ -341,14 +350,9 @@ export function extractSshBodiesFromShellBody(body: string): string[] {
 
 export function findInteractiveDbOrSshInBody(body: string): string | null {
   if (!DB_SSH_SUDO_FAST_RE.test(body)) return null;
-  const cleanedBody = body.includes('&') ? body.replace(PIPE_AMP_GLOBAL_RE, '|').replace(REDIR_AMP_GLOBAL_RE, '$1__amp__').replace(SOLO_AMP_REDIR_RE, '$1') : body;
-  for (const m of cleanedBody.matchAll(SEG_DELIM_SPLIT_RE)) {
-    const trimmedLead = (m[0] ?? '').trimStart();
-    const isPiped = trimmedLead.startsWith('|') && !trimmedLead.startsWith('||');
-    const seg = (m[1] ?? '').trim();
-    const hasInputRedir = seg.includes('<');
-    if (seg.length === 0 || !DB_SSH_SUDO_FAST_RE.test(seg)) continue;
-    const rawTokens = stripOutputRedirections(expandAttachedWrapperTokens(seg.split(/\s+/).filter(Boolean)));
+  for (const seg of collectProgramSegmentsRecursive(body, 'posix', { lineContinuationsStripped: true, normalizeVariables: false })) {
+    if (seg.argv.length === 0 || !DB_SSH_SUDO_FAST_RE.test(seg.rawText)) continue;
+    const rawTokens = expandAttachedWrapperTokens(seg.argv);
     const cmdIdx = findUnwrappedBodyCmdIndex(rawTokens);
     const interactivePriv = hasInteractiveSudoOrDoasInTokens(rawTokens, cmdIdx);
     if (interactivePriv !== null) return interactivePriv;
@@ -358,7 +362,8 @@ export function findInteractiveDbOrSshInBody(body: string): string | null {
     const base = normalizeShellCmdToken(rawCmd).replace(WRAPPER_DIR_PREFIX_RE, '').toLowerCase().replace(WIN_BIN_EXT_RE, '');
     const rest = rawTokens.slice(cmdIdx + 1);
     if (hasDbOrSshHelpFlag(base, rest)) continue;
-    if (DB_CLIENT_BASE_NAMES.has(base) && ((isPiped || hasInputRedir) ? hasPipedDbPasswordPrompt(base, rest) : !isDbNonInteractive(base, rest))) return base;
+    const hasInputStream = seg.hasUpstreamPipeStdin || seg.hasStdinRedirection;
+    if (DB_CLIENT_BASE_NAMES.has(base) && (hasInputStream ? hasPipedDbPasswordPrompt(base, rest) : !isDbNonInteractive(base, rest))) return base;
     if (SSH_CLIENT_BASE_NAMES.has(base) && !(base === 'sftp' && hasSftpBatchFileFlag(rest)) && (base === 'ftp' || base === 'telnet' || collectSshPositionals(rest, base).length < 2)) return base;
   }
   return null;
@@ -371,6 +376,17 @@ export function hasPipedNonStdinDebuggerFlag(base: string, segRest: string): boo
     return hasNodeDebuggerArg(tokens, base === 'node', mode);
   }
   if (base === 'python' || base === 'python3') return hasPythonPdbArg(tokens);
+  if (base === 'lua') return hasLuaInteractiveFlag(tokens);
+  if (base === 'php') {
+    for (let i = 0; i < tokens.length; i++) {
+      const a = tokens[i];
+      if (a === undefined || a === '--') break;
+      if (a === '-a' || a === '--interactive') return true;
+      if (!a.includes('=') && PHP_BODY_VALUE_FLAGS.has(a)) { i++; continue; }
+      if (!a.startsWith('-')) break;
+    }
+    return false;
+  }
   if (base === 'perl') {
     for (let i = 0; i < tokens.length; i++) {
       const a = tokens[i];

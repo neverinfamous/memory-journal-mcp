@@ -55,7 +55,7 @@ function resolveHelpValueFlags(lowerCmd: string): ReadonlySet<string> {
 }
 
 export const POSIX_O_CLUSTER_RE = /^[-+][a-zA-Z]*[oO][a-zA-Z]*$/;
-const CMD_SLASH_CK_RE = /^(?:\/(?:[daquse]|f:(?:on|off)|e:(?:on|off)|v:(?:on|off)|t:[0-9a-f]{2}))*\/[ckr](?:$|[=:])/;
+const CMD_SLASH_CK_RE = /^(?:\/(?:[daquse]|f:(?:on|off)|e:(?:on|off)|v:(?:on|off)|t:[0-9a-f]{2}))*\/[ckr]/;
 const PWSH_VERSION_VAL_RE = /^\d+(?:\.\d+)*$/;
 export const SHORT_TI_FLAGS_RE = /[ti]/;
 export const SHORT_TI_FLAGS_GLOBAL_RE = /[ti]/g;

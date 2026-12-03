@@ -80,6 +80,7 @@ export function systemInterceptor(ctx: ExecutionContext): void {
   if (ctx.payload.type === 'command' && (preStructCmd === 'wsl' || preStructCmd === 'wsl.exe')) {
     const postStructCmd = ctx.cmdBasename.toLowerCase();
     if (postStructCmd !== preStructCmd && postStructCmd !== 'wsl' && postStructCmd !== 'wsl.exe') {
+      const uNestedExec = unwrapPackageRunnerShell(ctx);
       const uDerived = buildSystemCommandContext(ctx);
       activeDerived = uDerived;
       const uSync: DerivedSyncState = {
@@ -87,7 +88,7 @@ export function systemInterceptor(ctx: ExecutionContext): void {
         ctxArgsRef: ctx.args,
         ctxArgsSnapshot: uDerived.embeddedArgs.length > 0 ? [...ctx.args] : null,
       };
-      extendPayloadTimeouts(uDerived, resolvedCwd);
+      extendPayloadTimeouts(uDerived, resolvedCwd, uNestedExec);
       healPathHallucinations(ctx);
       syncDerivedArgs(ctx, uDerived, uSync);
       runMutatingInterceptors(ctx, uDerived);

@@ -93,7 +93,7 @@ function normalizeBundledGrepParserArgs(args: string[]): string[] {
 
 function isCaseInsensitiveFlag(arg: string, lower: string): boolean {
   if (lower === '-i' || lower === '-ri' || lower === '-ir' || lower === '--case-insensitive') return true;
-  return arg.length <= 5 && GREP_SHORT_CLUSTER_RE.test(arg) && !arg.startsWith('--') && arg.includes('i');
+  return arg.length <= 18 && GREP_SHORT_CLUSTER_RE.test(arg) && !arg.startsWith('--') && arg.includes('i');
 }
 
 function consumeRegexFlag(state: GrepScanState, args: string[], index: number, lower: string): number {
@@ -191,9 +191,13 @@ function applyGrepSearchFlag(state: GrepScanState, args: string[], index: number
       state.searchPath = flagVal;
       return index;
     }
+    if (arg.startsWith('-p=')) {
+      assignAmbiguousPValue(state, args, flagVal);
+      return index;
+    }
   }
   const lower = arg.toLowerCase();
-  if (!arg.startsWith('--') && arg.length > 2 && arg.length <= 5 && GREP_SHORT_CLUSTER_RE.test(arg)) {
+  if (!arg.startsWith('--') && arg.length > 2 && arg.length <= 18 && GREP_SHORT_CLUSTER_RE.test(arg)) {
     if (arg.includes('i')) state.isCaseInsensitive = true;
     if (arg.includes('w')) state.isWord = true;
     if (arg.includes('E') || arg.includes('P') || arg.includes('G')) state.isRegex = true;

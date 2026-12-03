@@ -2,6 +2,8 @@
 import fs from 'node:fs';
 import path, { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { stripQuotedShellText } from '../shell-ir/shell-lexer.js';
+import { splitFirstShellSegmentIR } from '../shell-ir/shell-parser.js';
 
 /** [INTENT]: Resolve AGENT_README.md cleanly for both unbundled source (`lib-agent-exec/interceptors/`) and compiled bundle (`dist/agent-exec/`). */
 export function resolveAgentExecReadmeUrl(moduleUrl = import.meta.url): string {
@@ -28,90 +30,12 @@ export function getAgentExecReadmeUrl(): string { return (cachedReadmeUrl ??= re
  */
 export const getUnquoted = (str: string): string => {
   if (!str.includes("'") && !str.includes('"')) return str;
-  let inSingle = false;
-  let inDouble = false;
-  let isEscaped = false;
-  let sliceStart = 0;
-  const chunks: string[] = [];
-  for (let i = 0; i < str.length; i++) {
-    const ch = str[i];
-    if (isEscaped) {
-      isEscaped = false;
-      continue;
-    }
-    if (!inSingle && !inDouble && ch === '\\') {
-      isEscaped = true;
-      continue;
-    }
-    if (inDouble && ch === '\\') {
-      isEscaped = true;
-      continue;
-    }
-    if (!inDouble && ch === "'") {
-      if (!inSingle) {
-        if (i > sliceStart) chunks.push(str.slice(sliceStart, i));
-        inSingle = true;
-      } else {
-        inSingle = false;
-        sliceStart = i + 1;
-      }
-      continue;
-    }
-    if (!inSingle && ch === '"') {
-      if (!inDouble) {
-        if (i > sliceStart) chunks.push(str.slice(sliceStart, i));
-        inDouble = true;
-      } else {
-        inDouble = false;
-        sliceStart = i + 1;
-      }
-    }
-  }
-  if (!inSingle && !inDouble && str.length > sliceStart) {
-    chunks.push(str.slice(sliceStart));
-  }
-  return chunks.length === 0 ? '' : (chunks.length === 1 ? (chunks[0] ?? '') : chunks.join(''));
+  return stripQuotedShellText(str, 'posix');
 };
 
 // [INTENT]: Splits a shell snippet at the first unquoted pipeline, chain, or newline operator so single-command heuristics do not bleed across piped stages.
 export function splitFirstShellSegment(code: string): { firstSegment: string; remainder: string } {
-  let inSingle = false;
-  let inDouble = false;
-  let inBacktick = false;
-
-  for (let i = 0; i < code.length; i++) {
-    const ch = code[i];
-    if (ch === '\\' && !inSingle) {
-      i++;
-      continue;
-    }
-    if (ch === "'" && !inDouble && !inBacktick) {
-      inSingle = !inSingle;
-      continue;
-    }
-    if (ch === '"' && !inSingle && !inBacktick) {
-      inDouble = !inDouble;
-      continue;
-    }
-    if (ch === '`' && !inSingle && !inDouble) {
-      inBacktick = !inBacktick;
-      continue;
-    }
-    if (!inSingle && !inDouble && !inBacktick) {
-      if (ch === '|' || ch === ';' || ch === '\n') {
-        return { firstSegment: code.slice(0, i), remainder: code.slice(i) };
-      }
-      if (ch === '&') {
-        const prev = code[i - 1];
-        const next = code[i + 1];
-        if (next === '&' || (prev !== '>' && next !== '>')) {
-          return { firstSegment: code.slice(0, i), remainder: code.slice(i) };
-        }
-      }
-    }
-  }
-
-  return { firstSegment: code, remainder: '' };
+  return splitFirstShellSegmentIR(code, 'posix');
 }
 
 const JS_INTERPRETERS = new Set(['node', 'bun', 'tsx', 'ts-node']);
@@ -142,7 +66,7 @@ export function hasPreDoubleDashHelpOrVersion(args: readonly string[], cmdBasena
 }
 
 const TAIL_SHORT_FOLLOW_RE = /^(?:-(?:[a-eg-zA-EG-Z]*|\d+[bckm]?)|\+\d+[bckm]?)[fF][a-zA-Z0-9]*$/;
-const JOURNALCTL_SHORT_FOLLOW_RE = /^-[exqrkaobml]*f/;
+const JOURNALCTL_SHORT_FOLLOW_RE = /^-[exqrkabml]*f/;
 const JQ_SHORT_L_ANY_RE = /^-[a-zA-Z]*L/;
 const JQ_SHORT_L_EXACT_RE = /^-[a-zA-Z]*L$/;
 const JQ_SHORT_F_EXACT_RE = /^-[a-zA-Z]*f$/;
@@ -160,7 +84,7 @@ export function hasTailFollowFlag(args: readonly string[]): boolean {
       continue;
     }
     const eqIdx = a.indexOf('=');
-    const head = eqIdx === -1 ? a : a.slice(0, eqIdx);
+    const head = (eqIdx === -1 ? a : a.slice(0, eqIdx)).toLowerCase();
     if (a === '-f' || a === '-F' || (head.length >= 3 && '--follow'.startsWith(head))) return true;
     if (TAIL_SHORT_FOLLOW_RE.test(a)) return true;
   }
@@ -172,7 +96,7 @@ export function hasJournalctlFollowFlag(args: readonly string[]): boolean {
     const a = args[i];
     if (a === undefined || a === '--') break;
     if (JOURNALCTL_VALUE_FLAGS.has(a)) { i++; continue; }
-    if (a === '-f' || a === '--follow') return true;
+    if (a === '-f' || a.toLowerCase() === '--follow') return true;
     if (!a.startsWith('--') && JOURNALCTL_SHORT_FOLLOW_RE.test(a)) return true;
   }
   return false;
@@ -283,10 +207,19 @@ export function stripInlineCodeArgs(cmdBasename: string, args: readonly string[]
   return filtered ?? args;
 }
 
-const PKG_VALUE_FLAGS = new Set([
+export const PKG_VALUE_FLAGS = new Set([
   '--dir', '-C', '--cwd', '--prefix', '--filter', '-F', '--config', '-c',
   '--registry', '--userconfig', '--globalconfig', '--cache', '--store-dir',
   '--loglevel', '--reporter', '--mutex', '--network-timeout', '-w', '--workspace',
+  '--tag', '--access', '--otp', '--scope', '--auth-type', '--call', '--package',
+]);
+const PRE_SUBCMD_SHORT_CALL_RE = /^-[a-bd-oq-zA-Z]*c$/;
+export function isPreSubcmdShortCallCluster(a: string): boolean {
+  return !a.startsWith('--') && PRE_SUBCMD_SHORT_CALL_RE.test(a);
+}
+const BUN_PRE_SUBCMD_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '-e', '--eval', '-p', '--print', '--env-file', '--env-file-if-exists',
+  '--preload', '-r', '--conditions', '--tsconfig-override',
 ]);
 
 /** [INTENT]: Collect jq `-L`/`--library-path` arguments before `--` so Linux library dirs still route jq to WSL2 on Windows. */
@@ -321,13 +254,13 @@ export function collectJqLibraryPaths(args: readonly string[]): string[] {
   return libs;
 }
 
-export function scanPkgPositionals(args: readonly string[]): { nonFlagArgs: string[]; firstPosIdx: number } {
+export function scanPkgPositionals(args: readonly string[], isBun = false): { nonFlagArgs: string[]; firstPosIdx: number } {
   const nonFlagArgs: string[] = [];
   let firstPosIdx = -1;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
-    if (PKG_VALUE_FLAGS.has(a)) {
+    if (PKG_VALUE_FLAGS.has(a) || (isBun && nonFlagArgs.length === 0 && BUN_PRE_SUBCMD_VALUE_FLAGS.has(a)) || (!isBun && nonFlagArgs.length === 0 && isPreSubcmdShortCallCluster(a))) {
       i++;
       continue;
     }
@@ -339,12 +272,12 @@ export function scanPkgPositionals(args: readonly string[]): { nonFlagArgs: stri
 }
 
 /** [INTENT]: Return the array index of the first non-flag package-manager subcommand (or `-1` if absent), skipping value-taking flags. */
-export function findFirstPkgSubcmdIndex(args: readonly string[]): number {
+export function findFirstPkgSubcmdIndex(args: readonly string[], isBun = false): number {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined) continue;
     if (a === '--') break;
-    if (PKG_VALUE_FLAGS.has(a)) {
+    if (PKG_VALUE_FLAGS.has(a) || (isBun && BUN_PRE_SUBCMD_VALUE_FLAGS.has(a)) || (!isBun && isPreSubcmdShortCallCluster(a))) {
       i++;
       continue;
     }
@@ -449,37 +382,4 @@ export function hasXargsHelpOrVersionFlag(args: readonly string[]): boolean {
   return false;
 }
 
-const SSH_KEYGEN_NON_KEYGEN_MODES: ReadonlySet<string> = new Set(['l', 'F', 'R', 'H', 'B', 'G', 'T', 'Y', '?']);
-const SSH_KEYGEN_OTHER_VALUE_CHARS: ReadonlySet<string> = new Set(['b', 'C', 'D', 'E', 'I', 'M', 'm', 'n', 'O', 'r', 't', 'V', 'Z', 'z']);
-
-/** [INTENT]: Verify `ssh-keygen` uses non-interactive mode flags or required passphrase/file args before `--`. */
-export function hasSshKeygenNonInteractiveFlags(args: readonly string[]): boolean {
-  let hasF = false;
-  let hasN = false;
-  let hasLowerP = false;
-  let hasUpperP = false;
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === undefined || a === '--') break;
-    if (a === '--help') return true;
-    if (!a.startsWith('-') || a.startsWith('--')) continue;
-    const shortBody = a.slice(1);
-    for (let k = 0; k < shortBody.length; k++) {
-      const ch = shortBody[k] ?? '';
-      if (SSH_KEYGEN_NON_KEYGEN_MODES.has(ch)) return true;
-      if (ch === 'p') { hasLowerP = true; continue; }
-      if (ch === 'f' || ch === 'N' || ch === 'P') {
-        if (ch === 'f') hasF = true;
-        else if (ch === 'N') hasN = true;
-        else hasUpperP = true;
-        if (k === shortBody.length - 1) i++;
-        break;
-      }
-      if (SSH_KEYGEN_OTHER_VALUE_CHARS.has(ch)) {
-        if (k === shortBody.length - 1) i++;
-        break;
-      }
-    }
-  }
-  return hasF && hasN && (!hasLowerP || hasUpperP);
-}
+export { hasSshKeygenNonInteractiveFlags } from './repl-db-ssh-parsers.js';

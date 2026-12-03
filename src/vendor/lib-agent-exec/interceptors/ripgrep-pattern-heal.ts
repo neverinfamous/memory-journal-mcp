@@ -147,18 +147,19 @@ function syncCommandArgs(ctx: ExecutionContext): void {
   }
 }
 
-function collectRgPositionalIndices(args: readonly string[]): number[] {
+function collectRgPositionalIndices(args: readonly string[]): { indices: number[]; doubleDashIdx: number } {
   const indices: number[] = [];
   let seenDoubleDash = false;
+  let doubleDashIdx = -1;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined) continue;
-    if (!seenDoubleDash && arg === '--') { seenDoubleDash = true; continue; }
+    if (!seenDoubleDash && arg === '--') { seenDoubleDash = true; doubleDashIdx = i; continue; }
     if (!seenDoubleDash && isRgSeparateValueFlag(arg)) { i++; continue; }
     if (!seenDoubleDash && arg.startsWith('-')) continue;
     indices.push(i);
   }
-  return indices;
+  return { indices, doubleDashIdx };
 }
 
 function swapRipgrepReversedArgs(
@@ -178,12 +179,11 @@ function swapRipgrepReversedArgs(
   const kindCache = getCache();
   if (!isLikelyDirectoryArg(first, cwd, kindCache) || isLikelyDirectoryArg(second, cwd, kindCache)) return positionalArgs;
   if (isSecondExistingTargetOnly(first, second, cwd, kindCache)) return positionalArgs;
-  const posIndices = collectRgPositionalIndices(ctx.args);
+  const { indices: posIndices, doubleDashIdx: ddIdx } = collectRgPositionalIndices(ctx.args);
   const idx0 = posIndices[0];
   const idx1 = posIndices[1];
   if (idx0 === undefined || idx1 === undefined) return positionalArgs;
   // [INVARIANT]: Never swap a post-`--` operand before `--` (would promote `--pre=evil` into a live flag).
-  const ddIdx = ctx.args.indexOf('--');
   if (ddIdx !== -1 && idx0 < ddIdx && idx1 > ddIdx) return positionalArgs;
   const tmp = ctx.args[idx0];
   const secondVal = ctx.args[idx1];
@@ -239,7 +239,7 @@ function recombineRipgrepPositionalPattern(
     if (intermediate !== undefined && isRipgrepPathLikeWithCache(intermediate, cwd, kindCache)) return;
   }
   const patternParts = positionalArgs.slice(0, -1);
-  const candidateIdxs = collectRgPositionalIndices(ctx.args).slice(0, patternParts.length);
+  const candidateIdxs = collectRgPositionalIndices(ctx.args).indices.slice(0, patternParts.length);
   if (candidateIdxs.length !== patternParts.length) return;
   recombineIndexedPattern(ctx, candidateIdxs, patternParts);
 }

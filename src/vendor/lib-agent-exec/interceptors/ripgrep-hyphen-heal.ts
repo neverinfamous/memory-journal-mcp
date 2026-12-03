@@ -1,38 +1,13 @@
 // @ts-nocheck
-import { RG_VALUE_FLAGS as RG_VALUE_FLAGS_LIST, inspectCombinedShortFlag } from '../command-utils.js';
+import { KNOWN_RG_LONG_FLAGS, RG_VALUE_FLAG_SET } from '../argv/tool-specs.js';
+import { inspectCombinedShortFlag } from '../command-utils.js';
 import { type ExecutionContext } from './types.js';
 
-export const RG_VALUE_FLAG_SET: ReadonlySet<string> = new Set<string>(RG_VALUE_FLAGS_LIST);
+export { KNOWN_RG_LONG_FLAGS, RG_VALUE_FLAG_SET };
 
 function isRgSeparateValueFlag(arg: string): boolean {
   return inspectCombinedShortFlag('rg', arg, RG_VALUE_FLAG_SET).takesSeparateValue;
 }
-
-export const KNOWN_RG_LONG_FLAGS = new Set([
-  '--auto-hybrid-regex', '--binary', '--block-buffered', '--byte-offset', '--case-sensitive',
-  '--color', '--colors', '--column', '--context-separator', '--count', '--count-matches',
-  '--crlf', '--debug', '--dfa-size-limit', '--engine', '--field-context-separator',
-  '--field-match-separator', '--files', '--files-with-matches', '--files-without-match',
-  '--fixed-strings', '--follow', '--generate', '--heading', '--hidden', '--hostname-bin',
-  '--hyperlink-format', '--iglob', '--ignore-case', '--ignore-file-case-insensitive',
-  '--include-zero', '--invert-match', '--json', '--line-buffered', '--line-number',
-  '--line-regexp', '--max-columns-preview', '--mmap', '--multiline', '--multiline-dotall',
-  '--no-auto-hybrid-regex', '--no-binary', '--no-block-buffered', '--no-byte-offset',
-  '--no-column', '--no-config', '--no-context-separator', '--no-crlf',
-  '--no-encoding', '--no-filename', '--no-fixed-strings', '--no-follow', '--no-heading',
-  '--no-hidden', '--no-ignore', '--no-ignore-dot', '--no-ignore-exclude',
-  '--no-ignore-files', '--no-ignore-global', '--no-ignore-messages', '--no-ignore-parent',
-  '--no-ignore-vcs', '--no-line-buffered', '--no-line-number', '--no-max-columns-preview',
-  '--no-messages', '--no-mmap', '--no-multiline', '--no-multiline-dotall', '--no-pcre2',
-  '--no-pcre2-unicode', '--no-pre', '--no-require-git', '--no-search-zip', '--no-smart-case',
-  '--no-sort-files', '--no-stats', '--no-text', '--no-trim', '--no-unicode', '--null',
-  '--null-data', '--one-file-system', '--only-matching', '--passthru', '--path-separator',
-  '--pcre2', '--pcre2-unicode', '--pcre2-version', '--pre', '--pre-glob', '--pretty',
-  '--quiet', '--regex-size-limit', '--require-git', '--search-zip', '--smart-case',
-  '--sort', '--sort-files', '--sortr', '--stats', '--stop-on-nonmatch', '--text',
-  '--trace', '--trim', '--type-add', '--type-clear', '--type-list', '--unrestricted',
-  '--vimgrep', '--with-filename', '--word-regexp',
-]);
 
 const RG_SINGLE_HYPHEN_META_RE = /[|()[\]^$+{}]/;
 const RG_SINGLE_HYPHEN_ESC_RE = /\\[bBwWdDsS]/;

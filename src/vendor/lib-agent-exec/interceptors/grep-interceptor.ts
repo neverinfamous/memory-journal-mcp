@@ -97,14 +97,15 @@ function scanGrepArgs(args: readonly string[], cmdBasename: string): GrepArgScan
   return { hasHelpOrVersion: false, hasPatternFlag, isRecursive, positionalArgs };
 }
 
-function collectGrepPositionalIndices(cmdBasename: string, args: readonly string[]): number[] {
+function collectGrepPositionalIndices(cmdBasename: string, args: readonly string[]): { indices: number[]; doubleDashIdx: number } {
   const { base, valueFlags } = getGrepValueFlags(cmdBasename);
   const indices: number[] = [];
   let seenDoubleDash = false;
+  let doubleDashIdx = -1;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined) continue;
-    if (!seenDoubleDash && arg === '--') { seenDoubleDash = true; continue; }
+    if (!seenDoubleDash && arg === '--') { seenDoubleDash = true; doubleDashIdx = i; continue; }
     if (!seenDoubleDash && arg.startsWith('-')) {
       const shortPrefix = !arg.startsWith('--') ? extractLeadingShortFlags(base, arg) : '';
       const lastShort = shortPrefix.length > 1 ? `-${shortPrefix[shortPrefix.length - 1]}` : '';
@@ -114,7 +115,7 @@ function collectGrepPositionalIndices(cmdBasename: string, args: readonly string
     }
     indices.push(i);
   }
-  return indices;
+  return { indices, doubleDashIdx };
 }
 
 function resolveGrepHostCwd(ctx: ExecutionContext): string | undefined {
@@ -122,7 +123,7 @@ function resolveGrepHostCwd(ctx: ExecutionContext): string | undefined {
 }
 
 function replacePositionalSlice(ctx: ExecutionContext, replaceCount: number, combinedPattern: string): void {
-  const posIndices = collectGrepPositionalIndices(ctx.cmdBasename, ctx.args).slice(0, replaceCount);
+  const posIndices = collectGrepPositionalIndices(ctx.cmdBasename, ctx.args).indices.slice(0, replaceCount);
   const firstIdx = posIndices[0];
   if (firstIdx === undefined) return;
   const removeSet = new Set(posIndices.slice(1));
@@ -183,7 +184,7 @@ function recombineGrepMultiwordPattern(
   replacePositionalSlice(ctx, patternParts.length, combinedPattern);
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected unquoted multi-word search pattern in '${ctx.cmdBasename}'. Recombining into a single pattern... (Frictionless Recovery)\x1b[0m`);
-  return collectGrepPositionalIndices(ctx.cmdBasename, ctx.args).map(idx => ctx.args[idx] ?? '');
+  return collectGrepPositionalIndices(ctx.cmdBasename, ctx.args).indices.map(idx => ctx.args[idx] ?? '');
 }
 
 function swapGrepReversedArgs(
@@ -200,13 +201,17 @@ function swapGrepReversedArgs(
   const cwd = resolveGrepHostCwd(ctx);
   if (isObviousDirectoryArg(second) || !isLikelyDirectoryArg(first, cwd, kindCache) || isLikelyDirectoryArg(second, cwd, kindCache)) return positionalArgs;
   if (isSecondExistingTargetOnly(first, second, cwd, kindCache)) return positionalArgs;
-  const posIndices = collectGrepPositionalIndices(ctx.cmdBasename, ctx.args);
+  const { indices: posIndices, doubleDashIdx: ddIdx } = collectGrepPositionalIndices(ctx.cmdBasename, ctx.args);
   const idx0 = posIndices[0];
   const idx1 = posIndices[1];
   if (idx0 === undefined || idx1 === undefined) return positionalArgs;
+  // [INVARIANT]: Never swap a post-`--` operand before `--` (would promote `-f/etc/passwd` into a live flag).
+  if (ddIdx !== -1 && idx0 < ddIdx && idx1 > ddIdx) return positionalArgs;
   const tmp = ctx.args[idx0];
-  if (tmp === undefined || ctx.args[idx1] === undefined) return positionalArgs;
-  ctx.args[idx0] = ctx.args[idx1];
+  const secondVal = ctx.args[idx1];
+  if (tmp === undefined || secondVal === undefined) return positionalArgs;
+  if (secondVal.startsWith('-') && (ddIdx === -1 || idx0 < ddIdx)) return positionalArgs;
+  ctx.args[idx0] = secondVal;
   ctx.args[idx1] = tmp;
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected reversed arguments in '${ctx.cmdBasename}' (directory before pattern). Swapping arguments to place pattern first... (Frictionless Recovery)\x1b[0m`);

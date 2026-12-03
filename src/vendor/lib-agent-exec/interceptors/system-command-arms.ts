@@ -1,10 +1,22 @@
 // @ts-nocheck
+import { parseShortOptionCluster } from '../argv/argv-scanner.js';
+import {
+  CURL_SHORT_BOOL_CHARS,
+  SHORT_VALUE_CHAR_SET_BY_TOOL,
+  WGET_SHORT_BOOL_CHARS,
+  charSetFrom,
+} from '../argv/tool-specs.js';
 import { FLAGS_WITH_ARG_SET_BY_TOOL, convertToWindowsPath, convertToWslPath, getPositionalArgs, inspectCombinedShortFlag } from '../command-utils.js';
 import { collectWslPathExemptIndices } from '../wsl-command-wrapper.js';
 import { emitInterceptBanner, resolveNativeBinary } from '../utils.js';
 import { handleGrepInterception, handleRipgrepInterception, handleFindInterception } from './search-interceptor.js';
+import { guardFindActions } from './find-interceptor.js';
+import { assertNoUnsafeFdExecFlags, normalizeSearchPackageSpec } from './package-manager-tool-rewrites.js';
+import { unwrapShellWrapperChain } from './repl-tui-constants.js';
+import { assertNoUnsafeRipgrepExecFlags } from './ripgrep-interceptor.js';
 import type { SystemCommandDerived } from './system-command-context.js';
 import { isPwshFileFlag, isPwshInlineStopFlag, stripExeForWsl } from './system-command-context.js';
+import { PM_EVAL_WRAPPER_BASES, guardPmSegmentCallAndShellMode, guardShellBodySearchExecFlags } from './system-eval-aliases.js';
 import { handleListArm } from './system-list-arm.js';
 import type { ExecutionContext } from './types.js';
 import { hasPreDoubleDashHelpOrVersion, scanJqExternalFlags } from './utils.js';
@@ -20,12 +32,10 @@ const POSIX_TOOL_CMD_SET: ReadonlySet<string> = new Set([
   'uniq', 'uniq.exe', 'tee', 'tee.exe',
 ]);
 const PWSH_CMD_SET: ReadonlySet<string> = new Set(['pwsh', 'pwsh.exe', 'powershell', 'powershell.exe']);
-const ATTACHED_JQ_MNT_RE = /^(-[a-zA-Z]*[fL])(\/mnt\/[a-zA-Z](?:\/.*|$))/i;
 const SED_SPLIT_RANGE_RE = /^(\d+)\s+(\d+|\$)([pd=!q])$/;
-const CURL_BOOL_BEFORE_O_SEP_RE = /^-[sSLfkiIvN46GO]*o$/;
-const CURL_BOOL_BEFORE_O_NUL_RE = /^(-[sSLfkiIvN46GO]*o)nul$/i;
-const WGET_BOOL_BEFORE_O_SEP_RE = /^-[qnvckrNp]*[Oo]$/;
-const WGET_BOOL_BEFORE_O_NUL_RE = /^(-[qnvckrNp]*[Oo])nul$/i;
+const CURL_OUT_SHORT_VAL_SET: ReadonlySet<string> = charSetFrom('o');
+const WGET_OUT_SHORT_VAL_SET: ReadonlySet<string> = charSetFrom('Oo');
+const JQ_SHORT_VAL_SET: ReadonlySet<string> = SHORT_VALUE_CHAR_SET_BY_TOOL.get('jq') ?? charSetFrom('Lf');
 
 export function runSystemCommandArms(ctx: ExecutionContext, derived: SystemCommandDerived, activePositionalArgs?: string[]): void {
   const { cmd, originalCmd, isCommand, hasStdin, embeddedArgs, cmdBasename } = derived;
@@ -45,10 +55,54 @@ export function runSystemCommandArms(ctx: ExecutionContext, derived: SystemComma
     handleJqArm(ctx, cmd);
   } else if (POSIX_TOOL_CMD_SET.has(cmd)) {
     handlePosixToolArm(ctx, cmdBasename);
-  } else if (isCommand && (originalCmd === 'rg' || originalCmd === 'rg.exe')) {
-    handleRgArm(ctx, cmd, hasStdin);
-  } else if (isCommand && PWSH_CMD_SET.has(cmd)) {
-    handlePwshArm(ctx, cmdBasename, ctx.args);
+  } else if (isCommand) {
+    if (ctx.args.length === 0 && derived.embeddedArgs.length > 0) {
+      guardShellBodySearchExecFlags(ctx.cmdBasename);
+    }
+    const normSearch = normalizeSearchPackageSpec(originalCmd.replace(/\.(?:exe|cmd|bat)$/i, ''))
+      ?? normalizeSearchPackageSpec(cmd.replace(/\.(?:exe|cmd|bat)$/i, ''));
+    if (normSearch === 'rg' || normSearch === 'ripgrep') {
+      handleRgArm(ctx, cmd, hasStdin);
+    } else if (normSearch === 'fd' || normSearch === 'fdfind') {
+      assertNoUnsafeFdExecFlags(ctx.args.length === 0 && derived.embeddedArgs.length > 0 ? derived.embeddedArgs : ctx.args);
+    } else if (PWSH_CMD_SET.has(cmd)) {
+      handlePwshArm(ctx, cmdBasename, ctx.args);
+    } else {
+      const unwrapped = unwrapShellWrapperChain(cmd, ctx.args, false);
+      if (unwrapped.wasUnwrapped) {
+        let effBase = unwrapped.cmdBasename.replace(/^.*[/\\]/, '').toLowerCase().replace(/\.(?:exe|cmd|bat)$/i, '');
+        let effArgs = unwrapped.args;
+        if (PM_EVAL_WRAPPER_BASES.has(effBase)) {
+          guardPmSegmentCallAndShellMode(effBase, effArgs, false, 0);
+          const pmUnwrapped = unwrapShellWrapperChain(effBase, effArgs, true);
+          effBase = pmUnwrapped.cmdBasename.replace(/^.*[/\\]/, '').toLowerCase().replace(/\.(?:exe|cmd|bat)$/i, '');
+          effArgs = pmUnwrapped.args;
+        }
+        const unwrappedSearch = normalizeSearchPackageSpec(effBase);
+        if (unwrappedSearch === 'rg' || unwrappedSearch === 'ripgrep') {
+          assertNoUnsafeRipgrepExecFlags(effArgs);
+        } else if (unwrappedSearch === 'fd' || unwrappedSearch === 'fdfind') {
+          assertNoUnsafeFdExecFlags(effArgs);
+        } else if (effBase === 'find') {
+          const effCwd = ctx.payload.cwd ?? ctx.cwd;
+          guardFindActions({
+            cmdBasename: 'find',
+            args: effArgs,
+            envOverrides: ctx.envOverrides,
+            ...(effCwd !== undefined ? { cwd: effCwd } : {}),
+            payload: {
+              type: 'command',
+              command: 'find',
+              args: effArgs,
+              ...(effCwd !== undefined ? { cwd: effCwd } : {}),
+              ...(ctx.payload.target !== undefined ? { target: ctx.payload.target } : {}),
+            },
+          });
+        } else if (effArgs.length === 0 && (effBase.includes(' ') || effBase.includes('\t'))) {
+          guardShellBodySearchExecFlags(effBase);
+        }
+      }
+    }
   }
 }
 
@@ -97,10 +151,13 @@ function handleGrepArm(
 
 function isSeparateOutputFlag(arg: string, isWget: boolean): boolean {
   if (isWget) {
-    return arg === '-O' || arg === '--output-document' || arg === '-o' || arg === '--output-file'
-      || WGET_BOOL_BEFORE_O_SEP_RE.test(arg);
+    if (arg === '-O' || arg === '--output-document' || arg === '-o' || arg === '--output-file') return true;
+    const cluster = parseShortOptionCluster(arg, WGET_OUT_SHORT_VAL_SET, WGET_SHORT_BOOL_CHARS);
+    return cluster !== null && WGET_OUT_SHORT_VAL_SET.has(cluster.terminalChar) && cluster.attachedValue === undefined;
   }
-  return arg === '-o' || arg === '--output' || CURL_BOOL_BEFORE_O_SEP_RE.test(arg);
+  if (arg === '-o' || arg === '--output') return true;
+  const cluster = parseShortOptionCluster(arg, CURL_OUT_SHORT_VAL_SET, CURL_SHORT_BOOL_CHARS);
+  return cluster !== null && cluster.terminalChar === 'o' && cluster.attachedValue === undefined;
 }
 
 function rewriteAttachedNullOutputFlag(arg: string, isWget: boolean): string | null {
@@ -108,12 +165,18 @@ function rewriteAttachedNullOutputFlag(arg: string, isWget: boolean): string | n
   if (isWget) {
     if (low === '--output-document=nul') return '--output-document=/dev/null';
     if (low === '--output-file=nul') return '--output-file=/dev/null';
-    const m = WGET_BOOL_BEFORE_O_NUL_RE.exec(arg);
-    return m?.[1] !== undefined ? `${m[1]}/dev/null` : null;
+    const cluster = parseShortOptionCluster(arg, WGET_OUT_SHORT_VAL_SET, WGET_SHORT_BOOL_CHARS);
+    if (cluster !== null && WGET_OUT_SHORT_VAL_SET.has(cluster.terminalChar) && cluster.attachedValue?.toLowerCase() === 'nul') {
+      return `-${cluster.prefixFlags.join('')}${cluster.terminalChar}/dev/null`;
+    }
+    return null;
   }
   if (low === '--output=nul') return '--output=/dev/null';
-  const m = CURL_BOOL_BEFORE_O_NUL_RE.exec(arg);
-  return m?.[1] !== undefined ? `${m[1]}/dev/null` : null;
+  const cluster = parseShortOptionCluster(arg, CURL_OUT_SHORT_VAL_SET, CURL_SHORT_BOOL_CHARS);
+  if (cluster !== null && cluster.terminalChar === 'o' && cluster.attachedValue?.toLowerCase() === 'nul') {
+    return `-${cluster.prefixFlags.join('')}${cluster.terminalChar}/dev/null`;
+  }
+  return null;
 }
 
 function normalizeCurlAndWslArgs(ctx: ExecutionContext, isWget: boolean): void {
@@ -265,11 +328,9 @@ function routeWindowsJq(ctx: ExecutionContext): void {
       const val = arg.slice(eqIdx + 1);
       if (POSIX_MNT_ARG_RE.test(val)) nextArg = `${flagHead}${convertToWindowsPath(val)}`;
     } else if (!exempt.has(idx) && !arg.startsWith('--')) {
-      const attached = ATTACHED_JQ_MNT_RE.exec(arg);
-      const prefix = attached?.[1];
-      const val = attached?.[2];
-      if (prefix !== undefined && val !== undefined && prefix.search(/[fL]/) === prefix.length - 1) {
-        nextArg = `${prefix}${convertToWindowsPath(val)}`;
+      const cluster = parseShortOptionCluster(arg, JQ_SHORT_VAL_SET);
+      if (cluster !== null && JQ_SHORT_VAL_SET.has(cluster.terminalChar) && cluster.attachedValue !== undefined && POSIX_MNT_ARG_RE.test(cluster.attachedValue)) {
+        nextArg = `-${cluster.prefixFlags.join('')}${cluster.terminalChar}${convertToWindowsPath(cluster.attachedValue)}`;
       } else if (POSIX_MNT_ARG_RE.test(arg)) {
         nextArg = convertToWindowsPath(arg);
       }

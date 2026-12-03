@@ -29,6 +29,8 @@ export const INLINE_FLAGS: readonly string[] = [
 const INLINE_POSIX_O_CLUSTER_RE = /^[-+][a-zA-Z]*[oO][a-zA-Z]*$/;
 const INLINE_SHORT_FLAG_ALPHA_RE = /^-[a-zA-Z]+$/;
 const INLINE_PWSH_VERSION_VAL_RE = /^\d+(?:\.\d+)*$/;
+const POSIX_REDIR_TARGETED_RE = /^(?:&>>?|(?:\d+|\{[a-zA-Z_]\w*\})?(?:<<<|<<-?|>>?\||<>|[<>]{1,2}&?))\S+$/;
+const POSIX_REDIR_BARE_RE = /^(?:&>>?|(?:\d+|\{[a-zA-Z_]\w*\})?(?:<<<|<<-?|>>?\||<>|[<>]{1,2}&?))$/;
 
 export const INLINE_FLAG_SET: ReadonlySet<string> = new Set(INLINE_FLAGS);
 
@@ -154,7 +156,7 @@ const WSL_VALUE_FLAGS = new Set(['-d', '--distribution', '-u', '--user', '--cd',
 const POSIX_SHELL_NAMES = new Set(['bash', 'bash.exe', 'sh', 'sh.exe', 'zsh', 'zsh.exe', 'ash', 'ash.exe', 'dash', 'dash.exe']);
 const PWSH_SHELL_NAMES = new Set(['pwsh', 'pwsh.exe', 'powershell', 'powershell.exe']);
 
-export function findPosixShellCAndBody(args: readonly string[]): { flagIdx: number; bodyIdx: number } {
+export function findPosixShellCAndBody(args: readonly string[], allowRedirs = false): { flagIdx: number; bodyIdx: number } {
   let flagIdx = -1;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -176,6 +178,10 @@ export function findPosixShellCAndBody(args: readonly string[]): { flagIdx: numb
     if (a === '-c' || a === '--command' || (INLINE_SHORT_FLAG_ALPHA_RE.test(a) && a.includes('c'))) {
       if (flagIdx === -1) flagIdx = i;
       continue;
+    }
+    if (allowRedirs && !a.startsWith('<(') && !a.startsWith('>(')) {
+      if (POSIX_REDIR_BARE_RE.test(a)) { i++; continue; }
+      if (POSIX_REDIR_TARGETED_RE.test(a)) continue;
     }
     if (a.startsWith('-') || a.startsWith('+')) continue;
     return flagIdx !== -1 ? { flagIdx, bodyIdx: i } : { flagIdx: -1, bodyIdx: -1 };

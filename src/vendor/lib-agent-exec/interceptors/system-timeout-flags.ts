@@ -58,8 +58,12 @@ export function maybeSplitJoinedTestArgs(
 
 const DOCKER_BIN_RE = /(?:docker|docker-compose|podman)/i;
 const DOCKER_SCOUT_RE = /scout/i;
-const DOCKER_BUILD_SUBCMD_RE = /^(?:build|pull|push|up|down|restart|recreate|load|save|import|export|prune)$/i;
-const DOCKER_ANY_BUILD_SUBCMD_RE = /^(?:build|scout|pull|push|up|down|restart|recreate|load|save|import|export|prune)$/i;
+const DOCKER_BUILD_SUBCMD_SET: ReadonlySet<string> = new Set([
+  'build', 'pull', 'push', 'up', 'down', 'restart', 'recreate', 'load', 'save', 'import', 'export', 'prune',
+]);
+const DOCKER_ANY_BUILD_SUBCMD_SET: ReadonlySet<string> = new Set([
+  ...DOCKER_BUILD_SUBCMD_SET, 'scout',
+]);
 const SEARCH_TOOL_WORD_RE = /\b(?:find|grep|rg|ls|tree)\b/i;
 const BACKUP_CONV_SCRIPT_RE = /backup-conversations\.ts/i;
 const KNOWN_DET_SCRIPT_RE = /(?:commit\.(?:ts|js)|get-git-history-json\.ts|backup-conversations\.ts)/i;
@@ -75,16 +79,26 @@ const CODE_TARGET_EXT_RE = /\.(?:ts|js|tsx|jsx|json|mjs|cjs)$/i;
 const LINT_CODE_EXT_RE = /\.(?:ts|js|tsx|jsx|json|mjs|cjs|mts|cts)$/i;
 const TEST_SPEC_FILE_RE = /\.(?:test|spec)\.[a-zA-Z0-9]+$/i;
 const LARGE_FILE_HINT_RE = /(?:api\.ts|codemode|bundle|generated)/i;
-const TEST_DIR_SEGMENT_RE = /^(?:tests?|__tests__)$/i;
+const TEST_DIR_SEGMENT_SET: ReadonlySet<string> = new Set(['test', 'tests', '__tests__']);
 const FILE_EXT_TAIL_RE = /\.[a-zA-Z0-9_-]+$/i;
 const TEST_RUNNER_ARG_PAT_RE = /(?:vitest|jest|pytest|playwright|cypress|^test(?::.*|-.*)?$|^coverage(?::.*)?$)/i;
 const TEST_RUNNER_CMD_PAT_RE = /(?:vitest|jest|pytest|playwright|cypress)/i;
 const LINT_CHECK_RE = /(?:lint|check)/i;
 const ISOLATE_FLAG_RE = /--isolate\b/;
-const BAIL_VALUE_RE = /^(?:\d+|true|false)$/i;
 const WS_SPLIT_RE = /\s+/;
 const WS_ANY_RE = /\s/;
 const WIN_BIN_EXT_STRIP_RE = /\.(?:exe|cmd|bat)$/i;
+
+function isBailOptionValue(val: string): boolean {
+  const low = val.toLowerCase();
+  if (low === 'true' || low === 'false') return true;
+  if (low.length === 0) return false;
+  for (let i = 0; i < low.length; i++) {
+    const c = low.charCodeAt(i);
+    if (c < 48 || c > 57) return false;
+  }
+  return true;
+}
 
 /**
  * [INTENT]: Strictly linear O(N) replacement for unanchored `TEST_DIR_PATH_RE` (avoiding quadratic
@@ -100,7 +114,7 @@ function isTestDirPath(arg: string): boolean {
   for (let i = end - 1; i >= -1; i--) {
     if (i === -1 || arg.charCodeAt(i) === 47 || arg.charCodeAt(i) === 92) {
       const seg = arg.slice(i + 1, segEnd);
-      if (TEST_DIR_SEGMENT_RE.test(seg)) return true;
+      if (TEST_DIR_SEGMENT_SET.has(seg.toLowerCase())) return true;
       if (seg.includes('.')) return false;
       segEnd = i;
     }
@@ -146,7 +160,7 @@ export function wslCommandProfile(
   let isQual = !isKnownDeterministic && (QUALITY_SIGNAL_RE.test(cmdBasename) || (hasScript && QUALITY_SIGNAL_RE.test(underlyingScript)));
   for (const arg of nonInlineArgs) {
     if (isDockerBin && !hasDockerScoutArg && DOCKER_SCOUT_RE.test(arg)) hasDockerScoutArg = true;
-    if (isDockerBin && !hasDockerBuildArg && DOCKER_BUILD_SUBCMD_RE.test(arg)) hasDockerBuildArg = true;
+    if (isDockerBin && !hasDockerBuildArg && DOCKER_BUILD_SUBCMD_SET.has(arg.toLowerCase())) hasDockerBuildArg = true;
     if (!hasSearchArg && SEARCH_TOOL_WORD_RE.test(arg)) hasSearchArg = true;
     if (!isKnownDeterministic && !isInfra && RECREATE_ECO_RE.test(arg)) isInfra = true;
     if (!isKnownDeterministic && !isPw && PW_CYPRESS_ARG_RE.test(arg)) isPw = true;
@@ -195,7 +209,7 @@ export function windowsCommandProfile(
   let isQual = !isKnownDeterministic && (QUALITY_SIGNAL_RE.test(cmdBasename) || (hasScript && QUALITY_SIGNAL_RE.test(underlyingScript)));
   for (const arg of nonInlineArgs) {
     if (!isKnownDeterministic && !isInfra && RECREATE_ECO_RE.test(arg)) isInfra = true;
-    if (isDockerBin && !hasDockerArg && DOCKER_ANY_BUILD_SUBCMD_RE.test(arg)) hasDockerArg = true;
+    if (isDockerBin && !hasDockerArg && DOCKER_ANY_BUILD_SUBCMD_SET.has(arg.toLowerCase())) hasDockerArg = true;
     if (!isKnownDeterministic && !isPw && PW_CYPRESS_ARG_RE.test(arg)) isPw = true;
     if (!isKnownDeterministic && !isCov && COVERAGE_ARG_RE.test(arg)) isCov = true;
     if (!isKnownDeterministic && !isQual && QUALITY_SIGNAL_RE.test(arg)) isQual = true;
@@ -317,7 +331,7 @@ interface QualityGate {
   isFullLintOrCheck: boolean;
 }
 
-const LINT_DIR_TARGET_RE = /^(?:\.{1,2}|src|tests?|__tests__|scripts|packages|apps|lib|\.agents)$/i;
+const LINT_DIR_TARGET_SET: ReadonlySet<string> = new Set(['.', '..', 'src', 'test', 'tests', '__tests__', 'scripts', 'packages', 'apps', 'lib', '.agents']);
 const LINT_RUNNER_WORDS = new Set(['run', 'exec', 'x', 'dlx', 'eslint', 'lint', 'check']);
 const QUALITY_VALUE_FLAGS = new Set([
   '-C', '--dir', '--cwd', '--prefix', '-F', '--filter',
@@ -330,7 +344,7 @@ const QUALITY_VALUE_FLAGS = new Set([
 
 function consumesNextQualityValue(arg: string, nextArg: string | undefined): boolean {
   if (arg.includes('=')) return false;
-  if (arg === '--bail') return nextArg !== undefined && BAIL_VALUE_RE.test(nextArg);
+  if (arg === '--bail') return nextArg !== undefined && isBailOptionValue(nextArg);
   return QUALITY_VALUE_FLAGS.has(arg);
 }
 
@@ -340,10 +354,11 @@ function isColocatedTestDirArg(arg: string): boolean {
 }
 
 function isLintDirTargetArg(arg: string): boolean {
-  if (arg.startsWith('-') || LINT_RUNNER_WORDS.has(arg.toLowerCase())) return false;
+  const low = arg.toLowerCase();
+  if (arg.startsWith('-') || LINT_RUNNER_WORDS.has(low)) return false;
   if (LINT_CODE_EXT_RE.test(arg)) return false;
   if (arg.endsWith('/') || arg.endsWith('\\')) return true;
-  return LINT_DIR_TARGET_RE.test(arg);
+  return LINT_DIR_TARGET_SET.has(low);
 }
 
 function qualityGate(cmdBasename: string, nonInlineArgs: readonly string[], underlyingScript: string): QualityGate {
@@ -409,7 +424,7 @@ function isJoinedTestSplitTarget(cmdBasename: string, args: string[], underlying
   return isNamedTestRunner(cmdBasename, args, underlyingScript);
 }
 
-function expandJoinedTestArgs(args: readonly string[]): string[] | null {
+export function expandJoinedTestArgs(args: readonly string[]): string[] | null {
   let expandedArgs: string[] | null = null;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];

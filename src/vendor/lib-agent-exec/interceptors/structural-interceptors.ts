@@ -2,8 +2,8 @@
 import { AGENT_NATIVE_TOOL_SET, ECOSYSTEM_MCP_TOOL_SET, type ExecutionContext } from './types.js';
 import { FLAGS_WITH_ARG_SET_BY_TOOL, JQ_TWO_ARG_FLAGS, convertToWslPath, findPatternExprIndex, inspectCombinedShortFlag } from '../command-utils.js';
 import { getAgentExecReadmeUrl, getUnquoted, hasJournalctlFollowFlag, hasJqShortOrLongFlag, hasPreDoubleDashHelpOrVersion, hasSshKeygenNonInteractiveFlags, hasTailFollowFlag, hasXargsArgFile, hasXargsHelpOrVersionFlag } from './utils.js';
-import { isGrepMissingInputTarget } from './grep-arg-parser.js';
-import { handleRipgrepInterception, parseGrepSearchArgs } from './search-interceptor.js';
+import { isGrepMissingInputTarget, parseGrepSearchArgs } from './grep-arg-parser.js';
+import { handleRipgrepInterception } from './ripgrep-interceptor.js';
 import { isPwshEncodedCommandFlag, isPwshFileFlag, isPwshInlineStopFlag } from './system-command-context.js';
 import { tryUnwrapDirectWslExec, unwrapWslExecToInnerCommand } from './wsl-exec-unwrap.js';
 
@@ -371,12 +371,17 @@ function guardShellAndInteractiveTools(ctx: ExecutionContext, derived: Structura
   return false;
 }
 
+function getToolValueFlags(cmdName: string): ReadonlySet<string> | undefined {
+  const base = cmdName.toLowerCase().replace(/\.exe$/, '');
+  return Object.hasOwn(FLAGS_WITH_ARG_SET_BY_TOOL, base) ? FLAGS_WITH_ARG_SET_BY_TOOL[base] : undefined;
+}
+
 function routeWin32AliasToWsl(ctx: ExecutionContext, originalCmd: string, isWin32: boolean): boolean {
   if (!isWin32 || ctx.payload.target === 'wsl2') return false;
   if (STRUCTURAL_CURL_SET.has(originalCmd)) {
     routeWslWithMap(ctx, `\n   🛠️ AUTONOMOUS HEALING: Network request command '${originalCmd}' detected. Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`);
   } else if (STRUCTURAL_GREP_EX_SET.has(originalCmd)) {
-    if (hasPreDoubleDashHelpOrVersion(ctx.args)) return true;
+    if (hasPreDoubleDashHelpOrVersion(ctx.args, originalCmd, getToolValueFlags(originalCmd))) return true;
     const patternIdx = findPatternExprIndex(originalCmd, ctx.args);
     routeWslWithMap(ctx, `\n   🛠️ AUTONOMOUS HEALING: Search command '${originalCmd}' detected. Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`, (a, idx) => idx === patternIdx ? a : convertToWslPath(a));
   } else if (STRUCTURAL_LIST_SET.has(originalCmd)) {
@@ -397,19 +402,25 @@ const STRUCTURAL_STDIN_AND_ROUTE_CANDIDATES: ReadonlySet<string> = new Set([
 
 const GPG_HELP_VALUE_FLAGS = new Set(['-o', '--output', '-r', '--recipient', '-u', '--local-user', '--homedir', '--passphrase-fd', '--passphrase-file']);
 
+function hasGpgNonStdinFlag(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined || a === '--') break;
+    if (GPG_NON_STDIN_FLAGS.has(a)) return true;
+    if (!a.includes('=') && GPG_HELP_VALUE_FLAGS.has(a)) i++;
+  }
+  return false;
+}
+
 function guardStdinAndRoutingTools(ctx: ExecutionContext, derived: StructuralDerived): void {
   const { cmd, cmdBasename, originalCmd, args, isCommand, hasStdin } = derived;
   const origBaseLower = originalCmd.endsWith('.exe') ? originalCmd.slice(0, -4) : originalCmd;
   if (!STRUCTURAL_STDIN_AND_ROUTE_CANDIDATES.has(cmd) && !STRUCTURAL_STDIN_AND_ROUTE_CANDIDATES.has(originalCmd) && !STRUCTURAL_STDIN_AND_ROUTE_CANDIDATES.has(origBaseLower)) return;
   if (isCommand && !hasStdin && STRUCTURAL_STDIN_TOOLS_SET.has(cmd) && derived.positionalArgs.length === 0) {
     const isGpg = cmd === 'gpg' || cmd === 'gpg.exe';
-    const base = cmd.toLowerCase().replace(/\.exe$/, '');
-    const helpValFlags = isGpg
-      ? GPG_HELP_VALUE_FLAGS
-      : (Object.hasOwn(FLAGS_WITH_ARG_SET_BY_TOOL, base) ? FLAGS_WITH_ARG_SET_BY_TOOL[base] : undefined);
+    const helpValFlags = isGpg ? GPG_HELP_VALUE_FLAGS : getToolValueFlags(cmd);
     if (hasPreDoubleDashHelpOrVersion(args, cmd, helpValFlags)) return;
-    const ddIdx = isGpg ? args.indexOf('--') : -1;
-    if (isGpg && (ddIdx === -1 ? args : args.slice(0, ddIdx)).some(a => GPG_NON_STDIN_FLAGS.has(a))) return;
+    if (isGpg && hasGpgNonStdinFlag(args)) return;
     exitBlockedStructural(`'${cmd.replace(/\.exe$/, '')}' called without file arguments and no stdin. It will hang indefinitely.`);
   }
   if (isCommand && !hasStdin && (cmd === 'xargs' || cmd === 'xargs.exe')) {
@@ -421,7 +432,7 @@ function guardStdinAndRoutingTools(ctx: ExecutionContext, derived: StructuralDer
     if (posArgs.length <= 1 && !isAwkSedJqSafeWithoutMorePositionals(cmd, args, posArgs)) exitBlockedStructural(`'${cmd.replace(/\.exe$/, '')}' called without file arguments and no stdin. It will hang indefinitely.`);
     return;
   }
-  if (isCommand && !hasStdin && STRUCTURAL_GREP_SET.has(cmd) && derived.grepValidated !== true && !hasPreDoubleDashHelpOrVersion(ctx.args) && isGrepMissingInputTarget(ctx.args, derived.positionalArgs)) {
+  if (isCommand && !hasStdin && STRUCTURAL_GREP_SET.has(cmd) && derived.grepValidated !== true && !hasPreDoubleDashHelpOrVersion(ctx.args, cmd, getToolValueFlags(cmd)) && isGrepMissingInputTarget(ctx.args, derived.positionalArgs)) {
     console.error(`\n   💡 AGENT HINT: '${cmd.replace(/\.exe$/, '')}' called without file arguments and no recursive flag. It will hang indefinitely.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or use grep_search.\x1b[0m`);
     process.exit(1);
   }

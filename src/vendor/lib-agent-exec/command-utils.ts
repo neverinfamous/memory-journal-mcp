@@ -1,6 +1,13 @@
 // @ts-nocheck
 import path from 'node:path';
 import fs from 'node:fs';
+import {
+  CLI_MANDATORY_VALUE_FLAGS_BY_TOOL,
+  CLI_MANDATORY_VALUE_FLAG_SET_BY_TOOL,
+  JQ_TWO_ARG_FLAGS,
+  RG_VALUE_FLAGS,
+  SHORT_VALUE_CHARS_BY_TOOL,
+} from './argv/tool-specs.js';
 import { isExistingWindowsCommandFile, resolveWindowsCommand } from './command-env-utils.js';
 
 export { formatForCmdExe, convertToWslPath, convertToWindowsPath } from './path-convert.js';
@@ -192,53 +199,14 @@ export function applyTemplateOverride(templateOverride: string, baseCmd: string,
     : { cmd: baseCmd, args: baseArgs };
 }
 
-export const RG_VALUE_FLAGS: readonly string[] = [
-  '-A', '-B', '-C', '-d', '-m', '-M', '-e', '-f', '-g', '-t', '-T', '-r', '-j', '-E',
-  '--after-context', '--before-context', '--context', '--max-count', '--max-columns', '--max-depth',
-  '--regexp', '--file', '--glob', '--iglob', '--type', '--type-not', '--replace', '--threads',
-  '--encoding', '--ignore-file', '--max-filesize', '--sort', '--sortr', '--color', '--colors', '--engine',
-  '--type-add', '--type-clear', '--pre', '--pre-glob', '--path-separator', '--context-separator',
-  '--field-context-separator', '--field-match-separator', '--hyperlink-format', '--dfa-size-limit',
-  '--regex-size-limit', '--hostname-bin', '--generate', '--label',
-];
-
-export const FLAGS_WITH_ARG_BY_TOOL: Record<string, string[]> = {
-  grep: ['-A', '-B', '-C', '-m', '-e', '-f', '-d', '-D', '--after-context', '--before-context', '--context', '--max-count', '--regexp', '--file', '--directories', '--devices', '--exclude', '--include', '--exclude-dir', '--exclude-from', '--include-from', '--label'],
-  egrep: ['-A', '-B', '-C', '-m', '-e', '-f', '-d', '-D', '--after-context', '--before-context', '--context', '--max-count', '--regexp', '--file', '--directories', '--devices', '--exclude', '--include', '--exclude-dir', '--exclude-from', '--include-from', '--label'],
-  fgrep: ['-A', '-B', '-C', '-m', '-e', '-f', '-d', '-D', '--after-context', '--before-context', '--context', '--max-count', '--regexp', '--file', '--directories', '--devices', '--exclude', '--include', '--exclude-dir', '--exclude-from', '--include-from', '--label'],
-  rg: [...RG_VALUE_FLAGS],
-  sed: ['-e', '-f', '-l', '--expression', '--file', '--line-length'],
-  awk: ['-F', '-v', '-f', '-e', '-W', '--field-separator', '--assign', '--file', '--source'],
-  gawk: ['-F', '-v', '-f', '-e', '-W', '--field-separator', '--assign', '--file', '--source'],
-  jq: ['-L', '--library-path', '-f', '--from-file', '--indent'],
-  yq: ['-f', '--from-file'],
-  head: ['-n', '--lines', '-c', '--bytes'],
-  tail: ['-n', '--lines', '-c', '--bytes', '-s', '--sleep-interval', '--pid', '--max-unchanged-stats'],
-  sort: ['-k', '--key', '-t', '--field-separator', '-o', '--output', '-T', '--temporary-directory', '-S', '--buffer-size', '--parallel', '--batch-size', '--compress-program', '--files0-from', '--random-source', '--sort'],
-  uniq: ['-f', '--skip-fields', '-s', '--skip-chars', '-w', '--check-chars', '--all-repeated', '--group'],
-  gpg: ['-u', '--local-user', '-r', '--recipient', '-R', '--hidden-recipient', '-o', '--output', '--passphrase', '--passphrase-fd', '--passphrase-file', '--cipher-algo', '--digest-algo', '--homedir', '--status-fd', '--command-fd', '--keyserver', '--pinentry-mode', '--default-key', '--import-options', '--export-options'],
+export {
+  CLI_MANDATORY_VALUE_FLAGS_BY_TOOL as FLAGS_WITH_ARG_BY_TOOL,
+  CLI_MANDATORY_VALUE_FLAG_SET_BY_TOOL as FLAGS_WITH_ARG_SET_BY_TOOL,
+  JQ_TWO_ARG_FLAGS,
+  RG_VALUE_FLAGS,
 };
-export const FLAGS_WITH_ARG_SET_BY_TOOL: Record<string, ReadonlySet<string>> = Object.fromEntries(
-  Object.entries(FLAGS_WITH_ARG_BY_TOOL).map(([tool, flags]) => [tool, new Set(flags)]),
-);
-export const JQ_TWO_ARG_FLAGS: ReadonlySet<string> = new Set(['--arg', '--argjson', '--slurpfile', '--rawfile', '--argfile']);
+const FLAGS_WITH_ARG_SET_BY_TOOL = CLI_MANDATORY_VALUE_FLAG_SET_BY_TOOL;
 const PATTERN_FLAG_SET = new Set(['-e', '--regexp', '--expression']);
-const SHORT_VALUE_CHARS_BY_TOOL: Record<string, string> = {
-  grep: 'efmdDABC',
-  egrep: 'efmdDABC',
-  fgrep: 'efmdDABC',
-  rg: 'ABCMdefgjmrtTE',
-  sed: 'efl',
-  awk: 'FvfWe',
-  gawk: 'FvfWe',
-  jq: 'Lf',
-  yq: 'f',
-  head: 'nc',
-  tail: 'ncs',
-  sort: 'ktoTS',
-  uniq: 'fsw',
-  gpg: 'urRo',
-};
 
 /** Return only the option-letter prefix before any attached short value operand (e.g. `-ieError` -> `-ie`). */
 export function extractLeadingShortFlags(base: string, arg: string): string {
@@ -335,9 +303,7 @@ function isAttachedPatternOrFileFlag(arg: string, includePattern: boolean, base 
 }
 
 const SEARCH_FIXED_STRINGS_FLAGS: ReadonlySet<string> = new Set(['-F', '--fixed-strings']);
-const SEARCH_FIXED_STRINGS_SHORT_RE = /^-[a-zA-EG-Z]*F[a-zA-Z]*$/;
 const SEARCH_PCRE2_FLAGS: ReadonlySet<string> = new Set(['-P', '--pcre2', '--perl-regexp']);
-const SEARCH_PCRE2_SHORT_RE = /^-[a-zA-OQ-Z]*P[a-zA-Z]*$/;
 
 export function scanSearchMatcherFlags(cmd: string, args: readonly string[]): { fixedStrings: boolean; pcre2: boolean } {
   const base = path.basename(cmd).toLowerCase().replace(/\.exe$/, '');
@@ -351,15 +317,15 @@ export function scanSearchMatcherFlags(cmd: string, args: readonly string[]): { 
     if (SEARCH_PCRE2_FLAGS.has(a)) { pcre2 = true; continue; }
     const info = inspectCombinedShortFlag(base, a, valueFlags);
     if (info.shortPrefix.length > 1) {
-      if (SEARCH_FIXED_STRINGS_SHORT_RE.test(info.shortPrefix)) fixedStrings = true;
-      if (SEARCH_PCRE2_SHORT_RE.test(info.shortPrefix)) pcre2 = true;
+      if (info.shortPrefix.includes('F')) fixedStrings = true;
+      if (info.shortPrefix.includes('P')) pcre2 = true;
     }
     if (info.takesSeparateValue) i++;
   }
   return { fixedStrings, pcre2 };
 }
 
-function hasSearchShortOrLongFlag(cmd: string, args: readonly string[], longFlags: ReadonlySet<string>, shortRe: RegExp): boolean {
+function hasSearchShortOrLongFlag(cmd: string, args: readonly string[], longFlags: ReadonlySet<string>, shortChar: string): boolean {
   const base = path.basename(cmd).toLowerCase().replace(/\.exe$/, '');
   const valueFlags = Object.hasOwn(FLAGS_WITH_ARG_SET_BY_TOOL, base) ? FLAGS_WITH_ARG_SET_BY_TOOL[base] : undefined;
   for (let i = 0; i < args.length; i++) {
@@ -367,18 +333,18 @@ function hasSearchShortOrLongFlag(cmd: string, args: readonly string[], longFlag
     if (a === undefined || a === '--') break;
     if (longFlags.has(a)) return true;
     const info = inspectCombinedShortFlag(base, a, valueFlags);
-    if (info.shortPrefix.length > 1 && shortRe.test(info.shortPrefix)) return true;
+    if (info.shortPrefix.length > 1 && info.shortPrefix.includes(shortChar)) return true;
     if (info.takesSeparateValue) i++;
   }
   return false;
 }
 
 export function hasSearchFixedStringsFlag(cmd: string, args: readonly string[]): boolean {
-  return hasSearchShortOrLongFlag(cmd, args, SEARCH_FIXED_STRINGS_FLAGS, SEARCH_FIXED_STRINGS_SHORT_RE);
+  return hasSearchShortOrLongFlag(cmd, args, SEARCH_FIXED_STRINGS_FLAGS, 'F');
 }
 
 export function hasSearchPcre2Flag(cmd: string, args: readonly string[]): boolean {
-  return hasSearchShortOrLongFlag(cmd, args, SEARCH_PCRE2_FLAGS, SEARCH_PCRE2_SHORT_RE);
+  return hasSearchShortOrLongFlag(cmd, args, SEARCH_PCRE2_FLAGS, 'P');
 }
 
 const PATTERN_EXPR_TOOLS: ReadonlySet<string> = new Set([

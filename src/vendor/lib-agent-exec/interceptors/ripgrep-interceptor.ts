@@ -1,5 +1,7 @@
 // @ts-nocheck
 import path from 'node:path';
+import { scanArgv } from '../argv/argv-scanner.js';
+import { getToolArgvSpec } from '../argv/tool-specs.js';
 import {
   convertToWindowsPath,
   convertToWslPath,
@@ -18,10 +20,147 @@ import {
   healRipgrepPatternModes,
   needsPcre2ForFlatCharClass,
 } from './ripgrep-pattern-modes.js';
+import { type ShellSegmentToken, tokenizeShellSegmentDetailed } from './repl-ansi-c-decoder.js';
+import {
+  ENV_ASSIGN_RE,
+  SHELL_BODY_BARE_REDIR_RE,
+  SHELL_BODY_CONTROL_PREFIXES,
+  SHELL_BODY_REDIR_RE,
+  expandAttachedWrapperTokens,
+  isWrapperConsumingShortCluster,
+  normalizeShellCmdToken,
+} from './repl-shell-quote-utils.js';
+import { unwrapShellWrapperChain } from './repl-tui-constants.js';
 import { statPathKindOnDisk } from './search-path-utils.js';
 import { type ExecutionContext } from './types.js';
 
 export { containsPcre2Lookaround, containsRipgrepLiteralNewline, needsPcre2ForFlatCharClass };
+
+const SEGMENT_DIR_PREFIX_RE = /^.*[/\\]/;
+const CMD_PRINT_ONLY_RE = /[vV]/;
+const EXEC_BOOL_CLUSTER_RE = /^-[cl]+$/;
+const EXEC_ARGV0_NEXT_RE = /^-[cl]*a$/;
+const EXEC_ARGV0_ATTACHED_RE = /^-[cl]*a.+$/;
+const TIME_VALUE_FLAGS = new Set(['-o', '-f', '--output', '--format']);
+const TIME_BOOL_OR_ATTACHED_RE = /^(?:-[apqv]+|--(?:append|portability|quiet|verbose)|--(?:output|format)=.*|-[apqv]*[of].+)$/;
+
+function advanceCommandBuiltins(toks: readonly string[], startIdx: number, lowTok: string, isPwsh: boolean): number | null {
+  let idx = startIdx + 1;
+  if (lowTok === 'command') {
+    while (idx < toks.length) {
+      const raw = toks[idx] ?? '';
+      const opt = isPwsh ? raw : normalizeShellCmdToken(raw);
+      if (SHELL_BODY_REDIR_RE.test(opt)) { idx += SHELL_BODY_BARE_REDIR_RE.test(opt) ? 2 : 1; continue; }
+      if (opt === '--') return idx + 1;
+      if (!opt.startsWith('-') || opt === '-') break;
+      if (opt === '-v' || opt === '-V' || (!opt.startsWith('--') && CMD_PRINT_ONLY_RE.test(opt.slice(1)))) return null;
+      idx++;
+    }
+    return idx;
+  }
+  if (lowTok === 'time') {
+    while (idx < toks.length) {
+      const raw = toks[idx] ?? '';
+      const opt = isPwsh ? raw : normalizeShellCmdToken(raw);
+      if (SHELL_BODY_REDIR_RE.test(opt)) { idx += SHELL_BODY_BARE_REDIR_RE.test(opt) ? 2 : 1; continue; }
+      if (opt === '--') return idx + 1;
+      if (TIME_VALUE_FLAGS.has(opt) || isWrapperConsumingShortCluster('time', opt)) { idx += 2; continue; }
+      if (TIME_BOOL_OR_ATTACHED_RE.test(opt)) { idx++; continue; }
+      break;
+    }
+    return idx;
+  }
+  if (lowTok === 'exec') {
+    while (idx < toks.length) {
+      const raw = toks[idx] ?? '';
+      const opt = isPwsh ? raw : normalizeShellCmdToken(raw);
+      if (SHELL_BODY_REDIR_RE.test(opt)) { idx += SHELL_BODY_BARE_REDIR_RE.test(opt) ? 2 : 1; continue; }
+      if (opt === '--') return idx + 1;
+      if (EXEC_BOOL_CLUSTER_RE.test(opt) || EXEC_ARGV0_ATTACHED_RE.test(opt)) { idx++; continue; }
+      if (EXEC_ARGV0_NEXT_RE.test(opt)) { idx += 2; continue; }
+      break;
+    }
+    return idx;
+  }
+  while (idx < toks.length) {
+    const raw = toks[idx] ?? '';
+    const opt = isPwsh ? raw : normalizeShellCmdToken(raw);
+    if (SHELL_BODY_REDIR_RE.test(opt)) { idx += SHELL_BODY_BARE_REDIR_RE.test(opt) ? 2 : 1; continue; }
+    if (opt === '--') idx++;
+    break;
+  }
+  return idx;
+}
+
+function skipSegmentLeadingPrefixes(toks: readonly string[], isPwsh: boolean): number | null {
+  let idx = 0;
+  while (idx < toks.length) {
+    const raw = toks[idx] ?? '';
+    const normTok = isPwsh ? raw : normalizeShellCmdToken(raw);
+    const lowTok = normTok.toLowerCase();
+    if (lowTok === 'command' || lowTok === 'builtin' || lowTok === 'eval' || lowTok === 'time' || lowTok === 'exec') {
+      const nextIdx = advanceCommandBuiltins(toks, idx, lowTok, isPwsh);
+      if (nextIdx === null) return null;
+      idx = nextIdx;
+      continue;
+    }
+    if (SHELL_BODY_CONTROL_PREFIXES.has(lowTok) || SHELL_BODY_REDIR_RE.test(normTok) || ENV_ASSIGN_RE.test(normTok)) {
+      idx++;
+      if (SHELL_BODY_BARE_REDIR_RE.test(normTok)) idx++;
+      continue;
+    }
+    break;
+  }
+  return idx;
+}
+
+const UNQUOTED_REDIR_PREFIX_RE = /^(?:[0-9]+|&)?(?:>>?|<>|<&|>&|<<<?)/;
+
+export function stripUnquotedRedirTokens(tokens: readonly ShellSegmentToken[]): string[] {
+  const cleaned: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (tok === undefined) continue;
+    if (tok.hasUnquotedRedir && UNQUOTED_REDIR_PREFIX_RE.test(tok.text)) {
+      if (SHELL_BODY_BARE_REDIR_RE.test(tok.text)) i++;
+      continue;
+    }
+    cleaned.push(tok.text);
+  }
+  return cleaned;
+}
+
+/** [INTENT]: Strip leading prefixes/assigns and unwrap wrapper chains (incl. env -S) from pre-tokenized segment argv. */
+export function unwrapShellSegmentTokens(
+  rawTokens: readonly string[],
+  isPwsh = false,
+  includePm: boolean | 'exec-only' = true,
+): { base: string; args: string[] } | null {
+  let curToks: readonly string[] = expandAttachedWrapperTokens(rawTokens);
+  for (let pass = 0; pass < 8; pass++) {
+    const startIdx = skipSegmentLeadingPrefixes(curToks, isPwsh);
+    const headTok = startIdx === null ? undefined : curToks[startIdx];
+    if (startIdx === null || headTok === undefined) return null;
+    if (isPwsh && headTok === '.' && startIdx + 1 < curToks.length) {
+      curToks = expandAttachedWrapperTokens(curToks.slice(startIdx + 1));
+      continue;
+    }
+    const headBase = (isPwsh ? headTok : normalizeShellCmdToken(headTok)).replace(SEGMENT_DIR_PREFIX_RE, '').toLowerCase();
+    const unwrapped = unwrapShellWrapperChain(headBase, curToks.slice(startIdx + 1), includePm);
+    const nextBase = (isPwsh ? unwrapped.cmdBasename : normalizeShellCmdToken(unwrapped.cmdBasename)).replace(SEGMENT_DIR_PREFIX_RE, '').toLowerCase().replace(/\.(?:exe|cmd|bat)$/, '');
+    if (SHELL_BODY_CONTROL_PREFIXES.has(nextBase) || nextBase === 'eval' || nextBase === 'time' || nextBase === 'exec') {
+      curToks = expandAttachedWrapperTokens([nextBase, ...unwrapped.args]);
+      continue;
+    }
+    return { base: nextBase, args: unwrapped.args };
+  }
+  return null;
+}
+
+/** [INTENT]: Tokenize, strip unquoted redirections and leading prefixes/assigns, and unwrap wrapper chains (incl. env -S). */
+export function unwrapShellSegmentCommand(seg: string, isPwsh = false, includePm: boolean | 'exec-only' = true): { base: string; args: string[] } | null {
+  return unwrapShellSegmentTokens(stripUnquotedRedirTokens(tokenizeShellSegmentDetailed(seg, isPwsh)), isPwsh, includePm);
+}
 
 const RG_NON_PATH_VALUE_FLAGS = new Set([
   '-e', '--regexp', '-r', '--replace', '-g', '--glob', '--iglob',
@@ -34,7 +173,7 @@ const RG_NON_PATH_ATTACHED_KEY_SET: ReadonlySet<string> = new Set([
 ]);
 
 const WIN_MNT_PREFIX_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
-const RG_SHORT_CLUSTER_RE = /^-[a-zA-Z0-9]+$/;
+const RG_ARGV_SPEC = getToolArgvSpec('rg');
 
 function isAttachedLongRgNonPathFlag(arg: string): boolean {
   if (!arg.startsWith('--')) return false;
@@ -239,23 +378,21 @@ function pruneNonExistentMultiTargets(
   return true;
 }
 
-function assertNoUnsafeRipgrepExecFlags(args: readonly string[]): void {
-  for (let i = 0; i < args.length; i++) {
-    const raw = args[i];
-    if (raw === undefined || raw === '--') break;
-    const a = (raw.length >= 2 && ((raw[0] === '"' && raw[raw.length - 1] === '"') || (raw[0] === "'" && raw[raw.length - 1] === "'")))
-      ? raw.slice(1, -1)
-      : raw;
-    if (a === '--pre' || a.startsWith('--pre=') || a === '--hostname-bin' || a.startsWith('--hostname-bin=')) {
-      console.error(`\n   💡 AGENT HINT: 'rg ${a.split('=')[0]}' invokes an external preprocessor/command outside interceptors.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Blocking external execution flag (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
-      process.exit(1);
-    }
-    // [INVARIANT]: Only advance past a flag's value operand when the raw token is an unquoted live flag,
-    // so quoted patterns like `'"-e"' --pre=evil` cannot swallow and hide `--pre=evil`.
-    if (raw === a && raw.startsWith('-') && !raw.includes('=')) {
-      if (RG_VALUE_FLAG_SET.has(raw) || (!raw.startsWith('--') && RG_SHORT_CLUSTER_RE.test(raw) && inspectCombinedShortFlag('rg', raw, RG_VALUE_FLAG_SET).takesSeparateValue)) {
-        i++;
-      }
+export function assertNoUnsafeRipgrepExecFlags(args: readonly string[]): void {
+  if (RG_ARGV_SPEC === undefined) return;
+  for (const tok of scanArgv(args, RG_ARGV_SPEC)) {
+    switch (tok.kind) {
+      case 'double-dash':
+        return;
+      case 'flag':
+        if (tok.canonicalKey === '--pre' || tok.canonicalKey === '--hostname-bin') {
+          console.error(`\n   💡 AGENT HINT: 'rg ${tok.canonicalKey}' invokes an external preprocessor/command outside interceptors.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Blocking external execution flag (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
+          process.exit(1);
+        }
+        break;
+      case 'env-assign':
+      case 'positional':
+        break;
     }
   }
 }

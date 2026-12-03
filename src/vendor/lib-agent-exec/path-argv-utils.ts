@@ -1,6 +1,7 @@
 // @ts-nocheck
 import path from 'node:path';
-import { RG_VALUE_FLAGS, inspectCombinedShortFlag } from './command-utils.js';
+import { PATH_HEALER_VALUE_FLAGS } from './argv/tool-specs.js';
+import { inspectCombinedShortFlag } from './command-utils.js';
 import {
   BARREL_CANDIDATES,
   cachedDirentMap,
@@ -33,36 +34,7 @@ const GENERIC_VALUE_TAKING_FLAGS: ReadonlySet<string> = new Set([
   '--after-context', '--before-context', '--context', '--exclude', '--include',
 ]);
 
-const GREP_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  '-e', '--regexp', '-f', '--file', '-m', '--max-count', '-d', '--directories', '-D', '--devices',
-  '-A', '--after-context', '-B', '--before-context', '-C', '--context', '--exclude', '--exclude-dir',
-  '--exclude-from', '--include', '--include-from', '--label', '--color', '--colour',
-]);
-
-const VALUE_TAKING_FLAGS: Record<string, ReadonlySet<string>> = {
-  rg: new Set([...RG_VALUE_FLAGS, '-d']),
-  grep: GREP_VALUE_FLAGS,
-  egrep: GREP_VALUE_FLAGS,
-  fgrep: GREP_VALUE_FLAGS,
-  head: new Set(['-n', '--lines', '-c', '--bytes']),
-  tail: new Set(['-n', '--lines', '-c', '--bytes', '-s', '--sleep-interval']),
-  eslint: new Set(['-c', '--config', '--ignore-path', '--rule', '--parser', '-o', '--output-file', '-f', '--format', '--cache-location']),
-  prettier: new Set(['-c', '--config', '--ignore-path', '--parser']),
-  sed: new Set(['-e', '--expression', '-f', '--file', '-i', '--in-place']),
-  awk: new Set(['-F', '--field-separator', '-v', '--assign', '-f', '--file']),
-  find: new Set([
-    '-maxdepth', '-mindepth', '-name', '-iname', '-path', '-ipath', '-regex', '-iregex', '-type', '-size', '-mtime',
-    '-newer', '-anewer', '-cnewer', '-printf', '-fprintf', '-fprint', '-fprint0', '-fls', '-user', '-group', '-perm', '-links', '-inum', '-samefile',
-  ]),
-  cat: new Set<string>(),
-  wc: new Set<string>(),
-  ls: new Set(['-w', '--width', '--tabsize', '-T', '--time', '--time-style', '--sort', '--color', '--format', '--indicator-style', '--quoting-style', '-I', '--ignore', '--hide']),
-  dir: new Set(['-Filter', '-Include', '-Exclude', '-Depth', '-w', '--width', '--time-style', '--sort', '--color', '-I', '--ignore']),
-  diff: new Set(['-U', '--unified', '-C', '--context', '-L', '--label', '-I', '--ignore-matching-lines', '-S', '--starting-file', '-x', '--exclude', '-X', '--exclude-from', '--palette', '--color', '--tabsize', '-W', '--width', '-F', '--show-function-line']),
-  cmp: new Set(['-n', '--bytes', '-i', '--ignore-initial']),
-  bun: new Set(['-e', '--eval', '-p', '--print', '--cwd', '--env-file', '-c', '--config', '--port', '--define', '-r', '--preload', '--filter', '--outfile', '--outdir', '--tsconfig-override', '--public-path', '--root', '--external', '--target', '--format', '--sourcemap', '-t', '--test-name-pattern', '--timeout', '--entry-naming', '--chunk-naming', '--asset-naming']),
-  node: new Set(['-e', '--eval', '-p', '--print', '-r', '--require', '--import', '--env-file', '--env-file-if-exists', '--loader', '--experimental-loader', '--input-type', '-C', '--conditions']),
-};
+const VALUE_TAKING_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = PATH_HEALER_VALUE_FLAGS;
 
 const BUN_SUBCOMMANDS: ReadonlySet<string> = new Set([
   'test', 'run', 'add', 'remove', 'rm', 'install', 'i', 'build', 'create', 'init', 'upgrade', 'update', 'outdated', 'link', 'unlink', 'pm', 'patch', 'x', 'exec', 'repl', 'dev', 'publish', 'help',

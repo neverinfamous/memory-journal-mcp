@@ -2,6 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { parseBooleanShortCluster } from '../argv/argv-scanner.js';
+import { GIT_ADD_SHORT_BOOL_CHARS } from '../argv/tool-specs.js';
 import { convertToWindowsPath } from '../command-utils.js';
 import type { ExecutionContext } from './types.js';
 import {
@@ -36,10 +38,7 @@ export {
 /** [INTENT]: Keep in sync with commit.ts stale-lock threshold (5 minutes). */
 export const STALE_INDEX_LOCK_MS = 5 * 60 * 1000;
 
-const GIT_ADD_FORCE_RE = /^-[nvfipeuANU]*f[nvfipeuANU]*$/;
 const BROAD_ADD_GLOBS = new Set(['.', './', '..', '../', '.agents', '.agents/', '.agents/*', '.agents/**', '*', '**']);
-const ALL_ADD_FLAG_RE = /^-[nvfipeuANU]*A[nvfipeuANU]*$/;
-const UPDATE_ADD_FLAG_RE = /^-[nvfipeuANU]*u[nvfipeuANU]*$/;
 
 export interface GitIgnoreProbe {
   ignored: boolean;
@@ -390,9 +389,10 @@ export function healGitAddForceFlag(
     if (PATHSPEC_FROM_FILE_RE.test(a)) {
       blockGitAdd("Refusing 'git add --pathspec-from-file': reading pathspecs externally bypasses pre-stage secret and scratch checks.", "Pass explicit tracked file paths directly to 'git add'.");
     }
-    if (!hasForce && (matchesGitLongOpt(a, '--force', 3) || GIT_ADD_FORCE_RE.test(a))) hasForce = true;
-    if (!hasBroadAll && (a === '-A' || matchesGitLongOpt(a, '--all', 3) || matchesGitLongOpt(a, '--no-ignore-removal', 13) || matchesGitLongOpt(a, '--ignore-removal', 10) || ALL_ADD_FLAG_RE.test(a))) hasBroadAll = true;
-    if (!hasUpdateFlag && (matchesGitLongOpt(a, '--update', 3) || matchesGitLongOpt(a, '--renormalize', 5) || UPDATE_ADD_FLAG_RE.test(a))) hasUpdateFlag = true;
+    const shortCluster = parseBooleanShortCluster(a, GIT_ADD_SHORT_BOOL_CHARS);
+    if (!hasForce && (matchesGitLongOpt(a, '--force', 3) || (shortCluster?.has('f') ?? false))) hasForce = true;
+    if (!hasBroadAll && (matchesGitLongOpt(a, '--all', 3) || matchesGitLongOpt(a, '--no-ignore-removal', 13) || matchesGitLongOpt(a, '--ignore-removal', 10) || (shortCluster?.has('A') ?? false))) hasBroadAll = true;
+    if (!hasUpdateFlag && (matchesGitLongOpt(a, '--update', 3) || matchesGitLongOpt(a, '--renormalize', 5) || (shortCluster?.has('u') ?? false))) hasUpdateFlag = true;
   }
   let agentsForceGuarded = false;
   let cachedRootForceProbes: ReadonlyMap<string, GitIgnoreProbe> | undefined;

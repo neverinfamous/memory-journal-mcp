@@ -6,9 +6,8 @@ import type { ExecPayload } from '../schema.js';
 import { isKnownRgEncoding, splitRgExtendedCluster } from './ripgrep-flag-normalize.js';
 import { GREP_EXCLUDE_DIRS, collectTargetPathSegments } from './grep-exclusions.js';
 import { splitFirstShellSegment } from './utils.js';
-import { isLikelyDirectoryArg } from './search-interceptor.js';
 import { isKnownSearchLongFlagForTool } from './search-flag-unpack.js';
-import { isSecondExistingTargetOnly } from './search-path-utils.js';
+import { isLikelyDirectoryArg, isSecondExistingTargetOnly } from './search-path-utils.js';
 
 type EvalPayload = Extract<ExecPayload, { type: 'eval' }>;
 const RG_VALUE_FLAG_SET: ReadonlySet<string> = new Set(RG_VALUE_FLAGS);
@@ -89,7 +88,7 @@ function splitBundledFlagsAndPattern(inner: string, isRg: boolean): { flags: str
   }
   if (flagsEnd === -1) return null;
   const pattern = inner.slice(flagsEnd).trimStart();
-  return pattern.length > 0 ? { flags: inner.slice(0, flagsEnd), pattern } : null;
+  return pattern.length > 0 && !pattern.startsWith('-') ? { flags: inner.slice(0, flagsEnd), pattern } : null;
 }
 
 export function unbundleQuotedSearchFlags(payload: EvalPayload): void {
@@ -100,7 +99,15 @@ export function unbundleQuotedSearchFlags(payload: EvalPayload): void {
   let unbundled = false;
   BUNDLED_SEARCH_FLAGS_REGEX.lastIndex = 0;
   const updated = payload.code.replace(BUNDLED_SEARCH_FLAGS_REGEX, (full: string, tool: string, q: string, rawInner: string, offset: number) => {
-    spans ??= buildNonCodeSpans(payload.code, { includeHashComments: true });
+    spans ??= buildNonCodeSpans(payload.code, {
+      includeHashComments: true,
+      includeSlashComments: false,
+      includeRegexLiterals: false,
+      noSingleQuoteEscape: true,
+      allowMultilineQuotes: true,
+      respectOpenQuoteEscapes: true,
+      ansiCSingleQuoteEscapes: true,
+    });
     if (isIndexInSpans(spans, offset)) return full;
     const lowerTool = tool.toLowerCase();
     const isRg = lowerTool === 'rg' || lowerTool === 'ripgrep';
@@ -117,12 +124,17 @@ export function unbundleQuotedSearchFlags(payload: EvalPayload): void {
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected bundled search flags and pattern inside quotes in eval code. Unbundling flags... (Frictionless Recovery)\x1b[0m`);
 }
 
-function extractEvalSearchPositionals(tokens: readonly string[], isRg: boolean): { nonFlagTokens: string[]; hasPatternFlag: boolean; hasRecursiveFlag: boolean } {
+function extractEvalSearchPositionals(
+  tokens: readonly string[],
+  isRg: boolean,
+): { nonFlagTokens: string[]; nonFlagIndices: number[]; hasPatternFlag: boolean; hasRecursiveFlag: boolean; doubleDashIdx: number } {
   const valueFlags = isRg ? RG_VALUE_FLAG_SET : GREP_VALUE_FLAG_SET;
   const nonFlagTokens: string[] = [];
+  const nonFlagIndices: number[] = [];
   let hasPatternFlag = false;
   let hasRecursiveFlag = false;
   let seenDoubleDash = false;
+  let doubleDashIdx = -1;
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
     if (tok === undefined) continue;
@@ -130,7 +142,7 @@ function extractEvalSearchPositionals(tokens: readonly string[], isRg: boolean):
       if (STANDALONE_REDIR_RE.test(tok)) i++;
       continue;
     }
-    if (!seenDoubleDash && tok === '--') { seenDoubleDash = true; continue; }
+    if (!seenDoubleDash && tok === '--') { seenDoubleDash = true; doubleDashIdx = i; continue; }
     if (!seenDoubleDash && tok.startsWith('-')) {
       const shortPrefix = !tok.startsWith('--') ? extractLeadingShortFlags(isRg ? 'rg' : 'grep', tok) : '';
       if (tok === '-r' || tok === '-R' || tok === '--recursive' || tok === '--dereference-recursive' || (shortPrefix.length > 1 && /[rR]/.test(shortPrefix))) {
@@ -150,8 +162,9 @@ function extractEvalSearchPositionals(tokens: readonly string[], isRg: boolean):
       continue;
     }
     nonFlagTokens.push(tok);
+    nonFlagIndices.push(i);
   }
-  return { nonFlagTokens, hasPatternFlag, hasRecursiveFlag };
+  return { nonFlagTokens, nonFlagIndices, hasPatternFlag, hasRecursiveFlag, doubleDashIdx };
 }
 
 function resolveEvalSearchCwd(payload: EvalPayload, baseCwd?: string | (() => string)): string | undefined {
@@ -181,13 +194,15 @@ export function healEvalGrepSegment(
     dirCache.set(token, val);
     return val;
   };
-  const { nonFlagTokens, hasPatternFlag, hasRecursiveFlag } = extractEvalSearchPositionals(tokens, false);
+  const { nonFlagTokens, nonFlagIndices, hasPatternFlag, hasRecursiveFlag, doubleDashIdx } = extractEvalSearchPositionals(tokens, false);
   const banners: string[] = [];
   const swapped = hasPatternFlag
     ? { segment: trimmedSegment, nonFlagTokens }
     : swapReversedDirAndPattern(
         trimmedSegment,
         nonFlagTokens,
+        nonFlagIndices,
+        doubleDashIdx,
         isDir,
         `\n   🛠️ AUTONOMOUS HEALING: Detected reversed arguments in eval grep (directory before pattern). Swapping arguments to place pattern first... (Frictionless Recovery)\x1b[0m`,
         true,
@@ -227,12 +242,14 @@ export function healEvalRgSegment(
     dirCache.set(token, val);
     return val;
   };
-  const { nonFlagTokens, hasPatternFlag } = extractEvalSearchPositionals(postTokens, true);
+  const { nonFlagTokens, nonFlagIndices, hasPatternFlag, doubleDashIdx } = extractEvalSearchPositionals(postTokens, true);
   const swapped = hasPatternFlag
     ? { segment: updatedRgSegment0, nonFlagTokens }
     : swapReversedDirAndPattern(
         updatedRgSegment0,
         nonFlagTokens,
+        nonFlagIndices,
+        doubleDashIdx,
         isDir,
         `\n   🛠️ AUTONOMOUS HEALING: Detected reversed arguments in eval 'rg' (directory before pattern). Swapping arguments to place pattern first... (Frictionless Recovery)\x1b[0m`,
         false,
@@ -332,25 +349,20 @@ function stripTokenQuotes(token: string): string {
   return token.replace(/^['"`]|['"`]$/g, '');
 }
 
-function swapFirstAdjacentPair(segment: string, first: string, second: string): string | null {
-  let pos = 0;
-  while (pos <= segment.length - first.length) {
-    const firstIdx = segment.indexOf(first, pos);
-    if (firstIdx === -1) return null;
-    let wsIdx = firstIdx + first.length;
-    while (wsIdx < segment.length && /\s/.test(segment[wsIdx] ?? '')) wsIdx++;
-    const endIdx = wsIdx + second.length;
-    if ((firstIdx === 0 || /\s/.test(segment[firstIdx - 1] ?? '')) && wsIdx > firstIdx + first.length && segment.startsWith(second, wsIdx) && (endIdx === segment.length || /\s/.test(segment[endIdx] ?? ''))) {
-      return `${segment.slice(0, firstIdx)}${second} ${first}${segment.slice(endIdx)}`;
-    }
-    pos = firstIdx + 1;
-  }
-  return null;
+function swapTokenSpansByIndex(segment: string, idx0: number, idx1: number): string | null {
+  const spans = tokenizeShellSpansStrict(segment);
+  if (spans === null) return null;
+  const span0 = spans[idx0 + 1];
+  const span1 = spans[idx1 + 1];
+  if (span0 === undefined || span1 === undefined || span0.end > span1.start) return null;
+  return `${segment.slice(0, span0.start)}${span1.raw}${segment.slice(span0.end, span1.start)}${span0.raw}${segment.slice(span1.end)}`;
 }
 
 function swapReversedDirAndPattern(
   segment: string,
   nonFlagTokens: string[],
+  nonFlagIndices: readonly number[],
+  doubleDashIdx: number,
   isDir: (token: string) => boolean,
   message: string,
   rejectAbsolutePattern: boolean,
@@ -363,7 +375,18 @@ function swapReversedDirAndPattern(
   }
   const first = nonFlagTokens[0];
   const second = nonFlagTokens[1];
-  if (first === undefined || second === undefined || !isDir(first) || isDir(second)) {
+  const idx0 = nonFlagIndices[0];
+  const idx1 = nonFlagIndices[1];
+  if (first === undefined || second === undefined || idx0 === undefined || idx1 === undefined) {
+    return { segment, nonFlagTokens };
+  }
+  if (doubleDashIdx !== -1 && idx0 < doubleDashIdx && idx1 > doubleDashIdx) {
+    return { segment, nonFlagTokens };
+  }
+  if (stripTokenQuotes(second).startsWith('-') && (doubleDashIdx === -1 || idx0 < doubleDashIdx)) {
+    return { segment, nonFlagTokens };
+  }
+  if (!isDir(first) || isDir(second)) {
     return { segment, nonFlagTokens };
   }
   if (isSecondExistingTargetOnly(stripTokenQuotes(first), stripTokenQuotes(second), cwd, kindCache)) {
@@ -372,7 +395,7 @@ function swapReversedDirAndPattern(
   if (rejectAbsolutePattern && second.startsWith('/')) {
     return { segment, nonFlagTokens };
   }
-  const replaced = swapFirstAdjacentPair(segment, first, second);
+  const replaced = swapTokenSpansByIndex(segment, idx0, idx1);
   if (replaced === null || replaced === segment) {
     return { segment, nonFlagTokens };
   }

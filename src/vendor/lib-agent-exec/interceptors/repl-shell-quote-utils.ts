@@ -2,6 +2,7 @@
 import {
   decodeAnsiCString,
   extractDoubleQuotedCommandSubstitutions,
+  findDoubleQuotedParenSubstEnd,
   splitUnquotedShellSegments,
   tokenizeShellSegment,
   unescapeDoubleQuotedInner,
@@ -10,6 +11,7 @@ import {
 export {
   decodeAnsiCString,
   extractDoubleQuotedCommandSubstitutions,
+  findDoubleQuotedParenSubstEnd,
   splitUnquotedShellSegments,
   tokenizeShellSegment,
   unescapeDoubleQuotedInner,
@@ -21,9 +23,68 @@ const WRAPPER_DIR_PREFIX_RE = /^.*[\\/]/;
 export const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 export const SHELL_BODY_WRAPPERS: ReadonlySet<string> = new Set(['sudo', 'env', 'su', 'doas', 'time', 'timeout', 'stdbuf', 'nohup', 'exec', 'wsl', 'wsl.exe', 'nice', 'ionice', 'setsid', 'eval', 'chrt', 'taskset']);
 export const SHELL_BODY_CONTROL_PREFIXES: ReadonlySet<string> = new Set(['if', 'then', 'elif', 'else', 'do', 'while', 'until', '!', 'command', 'builtin']);
-export const SHELL_BODY_REDIR_RE = /^(?:[0-9]+|&)?(?:>>?|<>|<&|>&|<<<?)\S*$/;
-export const SHELL_BODY_BARE_REDIR_RE = /^(?:[0-9]+|&)?(?:>>?|<>|<&|>&|<<<?)$/;
+export const SHELL_BODY_REDIR_RE = /^(?:[0-9]+|&)?(?:>>?|<>|<&|>&|<<<?|<(?!\())\S*$/;
+export const SHELL_BODY_BARE_REDIR_RE = /^(?:[0-9]+|&)?(?:>>?|<>|<&|>&|<<<?|<)$/;
+
+export function hasStdinRedirection(seg: string): boolean {
+  if (!seg.includes('<')) return false;
+  for (let idx = seg.indexOf('<'); idx !== -1; idx = seg.indexOf('<', idx + 1)) {
+    if (idx > 0 && seg[idx - 1] === '<') continue;
+    if (seg[idx + 1] === '(') continue;
+    let d = idx - 1;
+    while (d >= 0 && seg.charCodeAt(d) >= 48 && seg.charCodeAt(d) <= 57) d--;
+    const hasDigits = d < idx - 1;
+    const prevCh = d >= 0 ? (seg[d] ?? '') : '';
+    const isFdBoundary = d < 0 || prevCh === ' ' || prevCh === '\t' || prevCh === '\n' || prevCh === ';' || prevCh === '|' || prevCh === '&' || prevCh === '(';
+    if (hasDigits && isFdBoundary && seg.slice(d + 1, idx) !== '0') continue;
+    return true;
+  }
+  return false;
+}
 const WIN_BS_PATH_RE = /^(?:[A-Za-z]:\\|\\\\|\.\.?\\|[^-\s][^\\\s]*(?:\\[^\\\s]*)+\.(?:exe|cmd|bat)$)/i;
+const WIN_ANCHORED_BS_RE = /^(?:[A-Za-z]:\\|\\\\|\.\.?\\)/i;
+const LEADING_PARAM_FALLBACK_RE = /^\$\{(?:!?[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?|\d+|[@*?#$!-]):?[-+=?]\s*/;
+
+export function isWinRelativeExePath(tok: string): boolean {
+  return !WIN_ANCHORED_BS_RE.test(tok) && WIN_BS_PATH_RE.test(tok);
+}
+
+export function stripLeadingParamFallback(tok: string): string {
+  let cur = tok;
+  let stripped = 0;
+  for (let iter = 0; iter < 4 && cur.startsWith('${'); iter++) {
+    const next = cur.replace(LEADING_PARAM_FALLBACK_RE, '');
+    if (next === cur) break;
+    cur = next;
+    stripped++;
+  }
+  while (stripped > 0 && cur.endsWith('}')) {
+    cur = cur.slice(0, -1);
+    stripped--;
+  }
+  return cur;
+}
+
+export function countUnclosedParamFallbacks(tok: string): number {
+  let cur = tok;
+  let opens = 0;
+  for (let iter = 0; iter < 4 && cur.startsWith('${'); iter++) {
+    const next = cur.replace(LEADING_PARAM_FALLBACK_RE, '');
+    if (next === cur) break;
+    cur = next;
+    opens++;
+  }
+  let closes = 0;
+  while (closes < cur.length && cur[cur.length - 1 - closes] === '}') closes++;
+  return opens - closes;
+}
+
+export function stripTrailingFallbackBraces(tok: string, openDepth: number): string {
+  let rem = openDepth;
+  let out = tok;
+  while (rem > 0 && out.endsWith('}')) { out = out.slice(0, -1); rem--; }
+  return out;
+}
 const SSH_SHORT_VALUE_CHARS: ReadonlySet<string> = new Set(['B', 'b', 'c', 'D', 'E', 'e', 'F', 'I', 'i', 'J', 'L', 'l', 'm', 'O', 'o', 'p', 'P', 'Q', 'R', 'S', 'W', 'w']);
 const SFTP_SHORT_VALUE_CHARS: ReadonlySet<string> = new Set(['B', 'b', 'c', 'D', 'E', 'e', 'F', 'I', 'i', 'J', 'L', 'l', 'm', 'O', 'o', 'P', 'Q', 'R', 'S', 's', 'W', 'w']);
 const SUDO_SHORT_VALUE_CHARS: ReadonlySet<string> = new Set(['u', 'g', 'h', 'p', 'r', 't', 'C', 'D', 'T', 'U', 'R', 'a']);
@@ -63,7 +124,7 @@ const DOAS_SHORT_VALUE_CHARS: ReadonlySet<string> = new Set(['u', 'C']);
 const CHRT_SHORT_VALUE_CHARS: ReadonlySet<string> = new Set(['T', 'P', 'D']);
 const WRAPPER_SHORT_VALUE_CHARS: Readonly<Record<string, ReadonlySet<string>>> = {
   sudo: SUDO_SHORT_VALUE_CHARS, env: ENV_SHORT_VALUE_CHARS, doas: DOAS_SHORT_VALUE_CHARS, chrt: CHRT_SHORT_VALUE_CHARS,
-  su: new Set(['s', 'g', 'G', 'w']), timeout: new Set(['k', 's']), ionice: new Set(['c', 'n']), exec: new Set(['a']),
+  su: new Set(['s', 'g', 'G', 'w']), timeout: new Set(['k', 's']), ionice: new Set(['c', 'n']), exec: new Set(['a']), time: new Set(['o', 'f']),
 };
 
 export const isSshConsumingShortArg = (arg: string, isSftp = false): boolean =>
@@ -75,6 +136,40 @@ export const isChrtConsumingShortCluster = (arg: string): boolean => isShortClus
 export function isWrapperConsumingShortCluster(wrapperNoExt: string, arg: string): boolean {
   const chars = WRAPPER_SHORT_VALUE_CHARS[wrapperNoExt];
   return chars !== undefined && isShortClusterConsumingNext(arg, chars, 3);
+}
+
+/** [INTENT]: Classify taskset -p/--pid and attached -c<list>/--cpu-list=<list> flags (bare -c is boolean). */
+export function classifyTasksetFlag(arg: string): 'none' | 'pid' | 'cpu-attached' {
+  if (arg === '--pid') return 'pid';
+  if (arg.startsWith('--cpu-list=')) return 'cpu-attached';
+  if (!arg.startsWith('-') || arg.startsWith('--') || arg.length < 2) return 'none';
+  let sawPid = false;
+  for (let k = 1; k < arg.length; k++) {
+    const ch = arg.charAt(k);
+    if (ch === 'c') return k < arg.length - 1 ? 'cpu-attached' : (sawPid ? 'pid' : 'none');
+    if (ch === 'p') sawPid = true;
+  }
+  return sawPid ? 'pid' : 'none';
+}
+
+/** [INTENT]: Resolve target command index after `--`, handling `env -- -` / `env -- VAR=val` and positional mask wrappers. */
+export function resolveWrapperDoubleDashIndex(
+  wrapperNoExt: string,
+  args: readonly string[],
+  ddIdx: number,
+  skippedPosArg: boolean,
+  sawPidFlag: boolean,
+): number {
+  let nextIdx = ddIdx + 1;
+  if (wrapperNoExt === 'env') {
+    if (args[nextIdx] === '-') nextIdx++;
+    while (nextIdx < args.length && ENV_ASSIGN_RE.test(args[nextIdx] ?? '')) nextIdx++;
+    return nextIdx;
+  }
+  if (!skippedPosArg && (wrapperNoExt === 'timeout' || ((wrapperNoExt === 'taskset' || wrapperNoExt === 'chrt') && !sawPidFlag))) {
+    nextIdx++;
+  }
+  return nextIdx;
 }
 
 export function normalizeShellCmdToken(tok: string): string {
@@ -98,7 +193,7 @@ const QUOTED_FLAG_HEAD_CMDS: ReadonlySet<string> = new Set([
   'node', 'bun', 'deno', 'tsx', 'vitest', 'jest', 'ts-node',
   'npx', 'pnpx', 'bunx', 'npm', 'pnpm', 'yarn', 'pm2', 'pwsh', 'powershell', 'cmd',
   'tail', 'journalctl', 'mysql', 'psql', 'mongo', 'mongosh', 'sqlite3', 'sqlite', 'redis-cli',
-  'ssh', 'sudo', 'su', 'docker', 'docker-compose', 'podman', 'podman-compose', 'kubectl',
+  'ssh', 'sftp', 'sudo', 'su', 'docker', 'docker-compose', 'podman', 'podman-compose', 'kubectl',
   'lua', 'r', 'scala', 'clojure', 'sbcl', 'kdb', 'q', 'erl', 'ghci', 'iex', 'irssi', 'pry', 'tinker', 'hugs', 'openssl',
 ]);
 
@@ -130,7 +225,7 @@ export function readTrailingShellWord(body: string, start: number): string {
 export function shouldUnwrapQuotedFlagOrSubcmd(segActive: boolean, segHeadBase: string, rawInner: string, gluedPrev = '', gluedNext = ''): boolean {
   if ((rawInner.length === 0 && gluedPrev.length === 0 && gluedNext.length === 0) || (!segActive && !QUOTED_FLAG_HEAD_CMDS.has(segHeadBase))) return false;
   const combined = gluedPrev.length > 0 || gluedNext.length > 0 ? `${gluedPrev}${rawInner}${gluedNext}` : rawInner;
-  return QUOTED_SAFE_FLAG_RE.test(combined) || QUOTED_SUBCMD_WORDS.has(combined.toLowerCase());
+  return QUOTED_SAFE_FLAG_RE.test(combined) || QUOTED_SUBCMD_WORDS.has(combined.toLowerCase()) || (segHeadBase === 'sftp' && combined === '-');
 }
 
 export const wrapperBase = (tok: string): string => {
@@ -166,12 +261,17 @@ export function expandAttachedWrapperTokens(tokens: readonly string[]): readonly
   return out ?? tokens;
 }
 
-const UNWRAP_SEG_RE = /(^|[;\n&|{}()`])([^;\n&|{}()`]+)/g;
-const UNWRAP_PREFIX_FAST_RE = /(?:(?:^|[;\n&|{}()`\s])(?:[A-Za-z_][A-Za-z0-9_]*=[^\s;\n&|{}()`]*[ \t]+[^\s;\n&|{}()`]|![ \t]|(?:[0-9]+|&)?(?:>>?|<>|<&|>&|<<<?))|\b(?:sudo|env|su|doas|time|timeout|stdbuf|nohup|exec|wsl|nice|ionice|setsid|eval|chrt|taskset|if|then|elif|else|do|while|until|command|builtin)\b)/i;
+const UNWRAP_SEG_RE = /(^|[;\n|{}()`]|(?<![<>])&(?!>))((?:[^;\n&|{}()`]|(?<=[<>])&|&(?=>))+)/g;
+const UNWRAP_PREFIX_FAST_RE = /(?:(?:^|[;\n&|{}()`\s])(?:[A-Za-z_][A-Za-z0-9_]*=[^\s;\n&|{}()`]*[ \t]+[^\s;\n&|{}()`]|![ \t]|(?:[0-9]+|&)?(?:>>?|<>|<&|>&|<<<?|<(?!\()))|\b(?:sudo|env|su|doas|time|timeout|stdbuf|nohup|exec|wsl|nice|ionice|setsid|eval|chrt|taskset|if|then|elif|else|do|while|until|command|builtin)\b)/i;
 const LEADING_WS_RE = /^[ \t]*/;
 const FIRST_WS_RE = /\s/;
 
-export function unwrapSegmentPrefixes(text: string, findCmdIdx: (tokens: readonly string[]) => number, preserveBackslashes = false): string {
+export function unwrapSegmentPrefixes(
+  text: string,
+  findCmdIdx: (tokens: readonly string[]) => number,
+  preserveBackslashes = false,
+  preserveLeadingStdinRedir = false,
+): string {
   if (!UNWRAP_PREFIX_FAST_RE.test(text) && (preserveBackslashes || !text.includes('\\'))) return text;
   return text.replace(UNWRAP_SEG_RE, (full, sep: string, seg: string) => {
     const trimmed = seg.trim();
@@ -186,7 +286,8 @@ export function unwrapSegmentPrefixes(text: string, findCmdIdx: (tokens: readonl
     if (cmdIdx >= tokens.length) return full;
     const tailTokens = hasBs ? tokens.slice(cmdIdx).map(normalizeShellCmdToken) : tokens.slice(cmdIdx);
     if (cmdIdx === 0 && (!hasBs || tailTokens.every((t, i) => t === tokens[i]))) return full;
-    return `${sep}${lead}${tailTokens.join(' ')}`;
+    const redirMarker = preserveLeadingStdinRedir && cmdIdx > 0 && hasStdinRedirection(tokens.slice(0, cmdIdx).join(' ')) ? ' <' : '';
+    return `${sep}${lead}${tailTokens.join(' ')}${redirMarker}`;
   });
 }
 
@@ -210,12 +311,32 @@ export function quoteArgvToken(token: string): string {
   return SHELL_ARG_META_RE.test(token) ? `'${token.replace(QUOTE_SINGLE_ESC_RE, "'\\''")}'` : token;
 }
 
-export function scanLastPlainSegmentDelim(body: string, start: number, end: number): number {
+function isEscapedDelimAt(body: string, i: number, start: number, isPwsh: boolean): boolean {
+  const escCh = isPwsh ? '`' : '\\';
+  let count = 0;
+  for (let k = i - 1; k >= start && body[k] === escCh; k--) count++;
+  return count % 2 === 1;
+}
+
+export function scanLastPlainSegmentDelim(body: string, start: number, end: number, isPwsh = false): number {
+  let parenDepth = 0;
+  let unmatchedCloseIdx = -1;
   for (let i = end - 1; i >= start; i--) {
     const ch = body[i];
-    if (ch === '\n' || ch === ';' || ch === '&' || ch === '|' || ch === '`' || ch === '(' || (ch === '{' && body[i - 1] !== '$')) return i;
+    if (isEscapedDelimAt(body, i, start, isPwsh)) continue;
+    if (ch === ')') { if (parenDepth === 0) unmatchedCloseIdx = i; parenDepth++; continue; }
+    if (ch === '(') {
+      if (parenDepth === 0) return i;
+      parenDepth--;
+      if (parenDepth > 0) continue;
+      if (i > start && (body[i - 1] === '$' || body[i - 1] === '<' || body[i - 1] === '>')) { unmatchedCloseIdx = -1; continue; }
+      return unmatchedCloseIdx;
+    }
+    if (parenDepth > 0) continue;
+    if (ch === '&' && (body[i - 1] === '>' || body[i - 1] === '<' || body[i + 1] === '>')) continue;
+    if (ch === '\n' || ch === ';' || ch === '&' || ch === '|' || (!isPwsh && ch === '`') || (ch === '{' && body[i - 1] !== '$')) return i;
   }
-  return -1;
+  return parenDepth > 0 ? unmatchedCloseIdx : -1;
 }
 
 const ENV_OPT_VALUE_SHORT: ReadonlySet<string> = new Set(['C', 'u', 'a']);
@@ -265,8 +386,12 @@ export function decodeShellQuoteSpan(quote: string, isAnsiC: boolean, rawInner: 
 
 export function segmentHasEvalWrapper(segTokens: readonly string[], cmdIdx: number): boolean {
   const lim = cmdIdx >= 0 ? Math.min(cmdIdx + 1, segTokens.length) : segTokens.length;
+  let fbDepth = 0;
   for (let k = 0; k < lim; k++) {
-    if (wrapperBase(segTokens[k] ?? '') === 'eval') return true;
+    const raw = segTokens[k] ?? '';
+    const clean = stripTrailingFallbackBraces(stripLeadingParamFallback(raw), fbDepth);
+    fbDepth = Math.max(0, fbDepth + countUnclosedParamFallbacks(raw));
+    if (wrapperBase(clean) === 'eval') return true;
   }
   return false;
 }
@@ -284,6 +409,16 @@ export function flushEvalParts(evalParts: string[] | null, tail: string, nestedB
     if (joined.length > 0) nestedBodies.push(joined);
   }
   return null;
+}
+
+export const PM_CALL_PREFIX_RE = /(?:^|\s)(?:--call=?|-[a-bd-oq-zA-Z]*c=?)\s*$/;
+export const PM_DOUBLE_DASH_RE = /(?:^|\s)--(?:\s|$)/;
+const PM_CALL_TAIL_RE = /(?:^|\s)(?:--call(?:=|\s+)|-[a-bd-oq-zA-Z]*c(?:=|\s+))/g;
+
+export function rewritePmEvalTail(tail: string): { text: string; sawDoubleDash: boolean } {
+  const dd = PM_DOUBLE_DASH_RE.exec(tail);
+  if (dd === null) return { text: tail.replace(PM_CALL_TAIL_RE, '; '), sawDoubleDash: false };
+  return { text: `${tail.slice(0, dd.index).replace(PM_CALL_TAIL_RE, '; ')}${tail.slice(dd.index)}`, sawDoubleDash: true };
 }
 
 export function flushPendingNested(

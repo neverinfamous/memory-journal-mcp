@@ -7,8 +7,9 @@ import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import { resolveHistoryScript } from './git-history-rewrite.js';
 import { getAgentExecReadmeUrl, splitFirstShellSegment } from './utils.js';
 import { AGENT_NATIVE_TOOL_SET, ECOSYSTEM_MCP_TOOL_SET } from './types.js';
-import { type EvalPayload, healEvalToolAliases, shellTokens, stripWrappingQuotes } from './system-eval-aliases.js';
+import { type EvalPayload, guardShellBodySearchExecFlags, healEvalToolAliases, shellTokens, stripWrappingQuotes } from './system-eval-aliases.js';
 import { healEvalGrepSegment, healEvalRgSegment, unbundleQuotedSearchFlags } from './system-eval-search-healer.js';
+import { isCachedJsOrTsCode, isCachedPythonCode, isCachedShellCommandScript } from './system-shell-routing.js';
 
 type SplitSegment = { firstSegment: string; remainder: string };
 const PRUNE_TARGET_DIRS = ['node_modules', '.git', 'dist', '.cache', 'coverage'] as const;
@@ -45,6 +46,12 @@ function quoteShellWord(word: string): string {
 const EVAL_SHELL_FIRST_TOK_RE = /^\s*(?:["'`])?([^\s"'`;|&()]+)/;
 const EVAL_ALIAS_FAST_RE = /^(?:(?:bun|npm|pnpm|yarn|npx|pnpx|node|tsx|ts-node|bunx)\s+(?:(?:run|x|dlx)\s+)?(?:@\S+\/)?(?:(?:\.[/\\])?(?:\.agents[/\\]scripts[/\\]))?(?:grep_search|list_dir|view_file|read_file|rg|ripgrep|fd|fdfind)\b|(?:\.[/\\])?(?:\.agents[/\\]scripts[/\\])?(?:grep_search|list_dir|view_file|read_file)\b|grep_search\s*\()/i;
 const BUNDLED_SEARCH_FLAGS_RE = /\b(?:rg|ripgrep|grep|egrep|fgrep)\s+["'-]/i;
+const NON_SHELL_EVAL_INTERPS: ReadonlySet<string> = new Set([
+  'node', 'nodejs', 'bun', 'tsx', 'ts-node', 'js', 'ts', 'javascript', 'typescript', 'python', 'python3', 'py',
+]);
+const EXPLICIT_SHELL_EVAL_INTERPS: ReadonlySet<string> = new Set([
+  'bash', 'sh', 'zsh', 'ash', 'dash', 'pwsh', 'powershell', 'cmd',
+]);
 
 export function healEvalPayload(payload: ExecPayload, baseCwd?: string): void {
   if (payload.type !== 'eval' || typeof payload.code !== 'string') return;
@@ -87,6 +94,14 @@ export function healEvalPayload(payload: ExecPayload, baseCwd?: string): void {
         unbundleQuotedSearchFlags(payload);
       }
       break;
+  }
+  const evalInterp = path.basename((payload.interpreter ?? '').toLowerCase()).replace(/\.(?:exe|cmd|bat)$/i, '');
+  const isPwshEval = evalInterp === 'pwsh' || evalInterp === 'powershell';
+  if (
+    EXPLICIT_SHELL_EVAL_INTERPS.has(evalInterp) ||
+    (!NON_SHELL_EVAL_INTERPS.has(evalInterp) && (isCachedShellCommandScript(payload, payload.code) || (!isCachedJsOrTsCode(payload, payload.code) && !isCachedPythonCode(payload, payload.code))))
+  ) {
+    guardShellBodySearchExecFlags(payload.code, undefined, isPwshEval);
   }
   blockNativeEvalTools(payload.code === initialCode ? trimmedCode : payload.code.trimStart());
 }

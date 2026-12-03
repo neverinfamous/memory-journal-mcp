@@ -104,6 +104,7 @@ const PERL_VALUE_FLAGS: ReadonlySet<string> = new Set(['-I', '-F']);
 
 const FTP_TELNET_CLI_SET: ReadonlySet<string> = new Set(['ftp', 'ftp.exe', 'telnet', 'telnet.exe']);
 const NODE_EXEC_FLAGS = ['-e', '--eval', '-p', '--print'] as const;
+const NODE_ONLY_EXEC_FLAGS = ['-e', '--eval', '-p', '--print', '--test', '--run'] as const;
 const PY_EXEC_FLAGS = ['-c', '-m'] as const;
 const SHELL_EXEC_FLAGS = ['-c'] as const;
 const POSIX_SHELL_CLUSTER_C_RE = /^-[a-np-zA-NP-Z]*c/;
@@ -158,7 +159,7 @@ function getReplBlockReason(cmdBasename: string, args: readonly string[], skipDe
   if (JS_RUNTIME_CLI_SET.has(lower)) {
     const mode = lower.startsWith('deno') ? 'deno' : (lower.startsWith('bun') ? 'bun' : 'none');
     if (!skipDebuggerCheck && DEBUGGABLE_JS_CLI_SET.has(lower) && hasNodeDebuggerArg(args, lower.startsWith('node'), mode)) return 'with a debugging flag';
-    if (hasRuntimeExecutionArg(args, mode !== 'none' ? DENO_BUN_VALUE_FLAGS : NODE_VALUE_FLAGS, NODE_EXEC_FLAGS, { caseSensitiveShort: true, noShortPrefix: true, execFlagMatcher: isNodeShortEvalCluster })) return null;
+    if (hasRuntimeExecutionArg(args, mode !== 'none' ? DENO_BUN_VALUE_FLAGS : NODE_VALUE_FLAGS, lower.startsWith('node') ? NODE_ONLY_EXEC_FLAGS : NODE_EXEC_FLAGS, { caseSensitiveShort: true, noShortPrefix: true, execFlagMatcher: isNodeShortEvalCluster })) return null;
     return isHelpOrVersion(cmdBasename, args) ? null : 'with only flags and no script execution flags';
   }
   if (DB_CLIENTS.has(lower)) {
@@ -255,7 +256,7 @@ function findWrappedJsDebuggerTarget(cmdBasename: string, args: readonly string[
       const mode = curCmd.startsWith('deno') ? 'deno' : (curCmd.startsWith('bun') ? 'bun' : 'none');
       if (hasNodeDebuggerArg(curArgs, curCmd.startsWith('node'), mode)) return curCmd;
     }
-    const pmBase = curCmd.replace(/\.(?:exe|cmd)$/i, '');
+    const pmBase = curCmd.replace(/\.(?:exe|cmd|bat)$/i, '');
     if (!BODY_PM_WRAPPERS.has(pmBase)) break;
     const pm = unwrapBodyPmWrapperTokens([curCmd, ...curArgs]);
     if (pm === null) break;
@@ -331,7 +332,7 @@ function checkDirectOrWrappedJsDebugger(
   }
 }
 
-export function guardDirectCommandMode(ctx: ExecutionContext): void {
+export function guardDirectCommandMode(ctx: ExecutionContext, isSyntheticShellBody = false): void {
   checkPriorityWatchAndShellGuards(ctx);
   const { cmdBasename, args, payload } = ctx;
   const unwrapped = payload.type === 'command' ? unwrapShellWrapperChain(cmdBasename, args, true) : { cmdBasename: cmdBasename.toLowerCase(), args, viaWsl: false, wasUnwrapped: false };
@@ -347,7 +348,7 @@ export function guardDirectCommandMode(ctx: ExecutionContext): void {
     ]);
   }
   const checkCommandOrOverride = payload.type === 'command' || (payload.type === 'script' && payload.templateOverride !== undefined);
-  if (checkCommandOrOverride && (!isDirectTarget || DEBUGGABLE_JS_CLI_SET.has(targetCmd) || BODY_PM_WRAPPERS.has(targetCmd.replace(/\.(?:exe|cmd)$/i, '')))) {
+  if (checkCommandOrOverride && (!isDirectTarget || DEBUGGABLE_JS_CLI_SET.has(targetCmd) || BODY_PM_WRAPPERS.has(targetCmd.replace(/\.(?:exe|cmd|bat)$/i, '')))) {
     checkDirectOrWrappedJsDebugger(cmdBasename, args, targetCmd, targetArgs, payload.type === 'command');
   }
   if (checkCommandOrOverride && PYTHON_CLI_SET.has(targetCmd) && hasPythonPdbArg(targetArgs)) {
@@ -370,7 +371,7 @@ export function guardDirectCommandMode(ctx: ExecutionContext): void {
   if ((targetCmd === 'lua' || targetCmd === 'lua.exe') && hasLuaInteractiveFlag(targetArgs)) {
     blockExecution(`You attempted to start ${targetCmd} with interactive flag (-i/--interactive).`, [`Because 'agent-exec.ts' is non-interactive, this will hang indefinitely.`]);
   }
-  if (isDirectTarget) {
+  if (isDirectTarget && !isSyntheticShellBody) {
     stripNonSshInteractiveFlags(cmdBasename, args);
     payload.args = args;
   } else if (
