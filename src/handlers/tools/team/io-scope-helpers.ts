@@ -34,22 +34,37 @@ import {
     DATE_MIN_SENTINEL,
     isValidCalendarDate,
     StrictProjectNumberSchema,
+    StrictTagNameSchema,
     StrictWorkspaceIdSchema,
 } from '../schemas.js'
 import { batchFetchAuthors, resolveTeamProjectNumber } from './helpers.js'
 
+const DIR_CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/u
+
+/**
+ * Shared strict Zod schema for team markdown/external directory paths (`output_dir` / `source_dir`).
+ */
+function createStrictDirPathSchema(fieldName: 'output_dir' | 'source_dir'): z.ZodString {
+    return z
+        .string()
+        .min(1)
+        .max(500)
+        .refine((v) => v.trim().length > 0, {
+            message: `${fieldName} cannot be empty or whitespace.`,
+        })
+        .refine((v) => !DIR_CONTROL_CHAR_RE.test(v), {
+            message: `${fieldName} cannot contain control or line-separator characters.`,
+        })
+}
+
+export const StrictTeamSourceDirSchema = createStrictDirPathSchema('source_dir')
+
 export const TeamExportMarkdownSchema = z
     .object({
-        output_dir: z
-            .string()
-            .min(1)
-            .max(500)
-            .refine((v) => v.trim().length > 0, {
-                message: 'output_dir cannot be empty or whitespace.',
-            }),
+        output_dir: createStrictDirPathSchema('output_dir'),
         start_date: z.string().refine(isValidCalendarDate, DATE_FORMAT_MESSAGE).optional(),
         end_date: z.string().refine(isValidCalendarDate, DATE_FORMAT_MESSAGE).optional(),
-        tags: z.array(z.string().max(100)).max(100).optional(),
+        tags: z.array(StrictTagNameSchema).max(100).optional(),
         project_number: StrictProjectNumberSchema.optional(),
         limit: z.preprocess(coerceIntString, z.number().int().min(1).max(500)).optional().default(100),
         workspace_id: StrictWorkspaceIdSchema.optional(),
@@ -161,6 +176,10 @@ export async function executeTeamExportMarkdown(
 export const TEAM_IO_NOT_CONFIGURED = {
     success: false,
     error: 'Team collaboration is not configured. Set TEAM_DB_PATH to enable.',
+    code: 'CONFIGURATION_ERROR' as const,
+    category: 'configuration' as const,
+    suggestion: 'Set TEAM_DB_PATH in your environment to enable team collaboration features.',
+    recoverable: true as const,
 }
 
 export const MISSING_PROJECT_NUMBER_IO_ERROR = {

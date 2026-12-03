@@ -386,13 +386,19 @@ describe('Team IO tools strict validation, truncation, and wire contract coverag
                 ['team_export_markdown', { output_dir: '   ', workspace_id: 'test-ws', project_number: 999 }],
                 ['team_export_markdown', { output_dir: exportDir, workspace_id: '   ', project_number: 999 }],
                 ['team_export_markdown', { output_dir: exportDir, workspace_id: 'test-ws', project_number: 999, unknown_key_xyz: 123 }],
+                ['team_export_markdown', { output_dir: exportDir, tags: [''], workspace_id: 'test-ws', project_number: 999 }],
+                ['team_export_markdown', { output_dir: exportDir, tags: ['   '], workspace_id: 'test-ws', project_number: 999 }],
+                ['team_export_markdown', { output_dir: exportDir, tags: ['bad\u0001tag'], workspace_id: 'test-ws', project_number: 999 }],
+                ['team_export_markdown', { output_dir: 'bad\ndir', workspace_id: 'test-ws', project_number: 999 }],
                 ['team_import_markdown', {}],
                 ['team_import_markdown', { source_dir: 123, workspace_id: 'test-ws', project_number: 999 }],
                 ['team_import_markdown', { source_dir: '   ', workspace_id: 'test-ws', project_number: 999 }],
+                ['team_import_markdown', { source_dir: 'bad\ndir', workspace_id: 'test-ws', project_number: 999 }],
                 ['team_import_markdown', { source_dir: exportDir, workspace_id: '   ', project_number: 999 }],
                 ['team_import_markdown', { source_dir: exportDir, workspace_id: 'test-ws', project_number: 999, unknown_key_xyz: 123 }],
                 ['team_import_external', {}],
                 ['team_import_external', { source_dir: 123, source_format: 'obsidian', workspace_id: 'test-ws', project_number: 999 }],
+                ['team_import_external', { source_dir: 'bad\ndir', source_format: 'obsidian', workspace_id: 'test-ws', project_number: 999 }],
                 ['team_import_external', { source_dir: exportDir, source_format: 123, workspace_id: 'test-ws', project_number: 999 }],
                 ['team_import_external', { source_dir: exportDir, source_format: 'invalid', workspace_id: 'test-ws', project_number: 999 }],
                 ['team_import_external', { source_dir: exportDir, source_format: 'obsidian', workspace_id: '   ', project_number: 999 }],
@@ -405,6 +411,23 @@ describe('Team IO tools strict validation, truncation, and wire contract coverag
                 )
                 expect(payload['success'], `${toolName} ${JSON.stringify(args)}`).toBe(false)
                 expect(payload['code'], `${toolName} ${JSON.stringify(args)}`).toBe('VALIDATION_ERROR')
+            }
+
+            // Missing TEAM_DB_PATH must return structured CONFIGURATION_ERROR
+            const unconfiguredCalls: Array<[string, Record<string, unknown>]> = [
+                ['team_export_markdown', { output_dir: exportDir, workspace_id: 'test-ws', project_number: 999 }],
+                ['team_import_markdown', { source_dir: exportDir, workspace_id: 'test-ws', project_number: 999 }],
+                ['team_import_external', { source_dir: exportDir, source_format: 'obsidian', workspace_id: 'test-ws', project_number: 999 }],
+            ]
+            for (const [toolName, args] of unconfiguredCalls) {
+                const unconfigured = readPayload(
+                    await callTool(toolName, args, db, undefined, undefined, config, undefined, undefined)
+                )
+                expect(unconfigured['success'], `${toolName} unconfigured`).toBe(false)
+                expect(unconfigured['code'], `${toolName} unconfigured`).toBe('CONFIGURATION_ERROR')
+                expect(unconfigured['category'], `${toolName} unconfigured`).toBe('configuration')
+                expect(unconfigured['recoverable'], `${toolName} unconfigured`).toBe(true)
+                expect(typeof unconfigured['suggestion']).toBe('string')
             }
         } finally {
             await Promise.all([client.close(), server.close()])

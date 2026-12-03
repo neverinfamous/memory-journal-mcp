@@ -1,6 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { getTeamAliasTools } from '../../src/handlers/tools/team/alias-tools.js'
-import { ListAuthorAliasesSchemaMcp } from '../../src/handlers/tools/team/alias-schemas.js'
+import {
+    ConsolidateAuthorsSchemaMcp,
+    ListAuthorAliasesSchemaMcp,
+    ResolveAuthorSchemaMcp,
+} from '../../src/handlers/tools/team/alias-schemas.js'
 import type { ToolContext } from '../../src/types/index.js'
 import { isRecord } from '../../src/utils/type-guards.js'
 
@@ -261,6 +265,8 @@ describe('Team Alias Tools', () => {
 
         it('describes ListAuthorAliasesSchemaMcp, handles undefined params, and rejects blank canonical_author', async () => {
             assertAllMcpFieldsDescribed(ListAuthorAliasesSchemaMcp)
+            assertAllMcpFieldsDescribed(ResolveAuthorSchemaMcp)
+            assertAllMcpFieldsDescribed(ConsolidateAuthorsSchemaMcp)
 
             mockContext.teamDb!.listAuthorAliases = vi.fn().mockReturnValue([])
             const listTool = getTool('team_list_author_aliases')

@@ -216,6 +216,59 @@ test.describe('Payload Contracts: Team Tools (no TEAM_DB_PATH)', () => {
         expectConfigError(payload)
     })
 
+    test('team_consolidate_authors → CONFIGURATION_ERROR', async () => {
+        const payload = await callToolAndParse(client, 'team_consolidate_authors', {
+            canonical_author: 'chris',
+            workspace_id: 'test-ws',
+            project_number: 999,
+        })
+        expectConfigError(payload)
+    })
+
+    test('team_resolve_author → CONFIGURATION_ERROR', async () => {
+        const payload = await callToolAndParse(client, 'team_resolve_author', {
+            author: 'chris',
+            workspace_id: 'test-ws',
+            project_number: 999,
+        })
+        expectConfigError(payload)
+    })
+
+    test('team_get_member → CONFIGURATION_ERROR', async () => {
+        const payload = await callToolAndParse(client, 'team_get_member', {
+            author: 'chris',
+        })
+        expectConfigError(payload)
+    })
+
+    test('team_export_markdown → CONFIGURATION_ERROR', async () => {
+        const payload = await callToolAndParse(client, 'team_export_markdown', {
+            output_dir: 'tmp_out',
+            workspace_id: 'test-ws',
+            project_number: 999,
+        })
+        expectConfigError(payload)
+    })
+
+    test('team_import_markdown → CONFIGURATION_ERROR', async () => {
+        const payload = await callToolAndParse(client, 'team_import_markdown', {
+            source_dir: 'tmp_in',
+            workspace_id: 'test-ws',
+            project_number: 999,
+        })
+        expectConfigError(payload)
+    })
+
+    test('team_import_external → CONFIGURATION_ERROR', async () => {
+        const payload = await callToolAndParse(client, 'team_import_external', {
+            source_dir: 'tmp_in',
+            source_format: 'obsidian',
+            workspace_id: 'test-ws',
+            project_number: 999,
+        })
+        expectConfigError(payload)
+    })
+
     // --- Vector ---
     test('team_semantic_search → CONFIGURATION_ERROR', async () => {
         const payload = await callToolAndParse(client, 'team_semantic_search', {

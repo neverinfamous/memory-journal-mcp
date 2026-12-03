@@ -24,6 +24,7 @@ import {
     resolveTeamImportScope,
     readAndConvertExternalMarkdownFiles,
     resolveTeamImportContextAuthor,
+    StrictTeamSourceDirSchema,
 } from './io-scope-helpers.js'
 import {
     coerceIntString,
@@ -46,7 +47,6 @@ export const TeamExportMarkdownSchemaMcp = z.object({
     project_number: relaxedNumber().optional().describe('Numeric project ID to filter entries by.'),
     limit: relaxedNumber()
         .optional()
-        .default(100)
         .describe('Max entries to export (default: 100, max: 500)'),
     workspace_id: z.string().optional().describe('Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'),
 })
@@ -63,13 +63,7 @@ const TeamExportMarkdownOutputSchema = z
 
 const TeamImportMarkdownSchema = z
     .object({
-        source_dir: z
-            .string()
-            .min(1)
-            .max(500)
-            .refine((v) => v.trim().length > 0, {
-                message: 'source_dir cannot be empty or whitespace.',
-            }),
+        source_dir: StrictTeamSourceDirSchema,
         dry_run: z.boolean().optional().default(false),
         project_number: StrictProjectNumberSchema.optional(),
         limit: z.preprocess(coerceIntString, z.number().int().min(1).max(500)).optional().default(100),
@@ -82,12 +76,10 @@ export const TeamImportMarkdownSchemaMcp = z.object({
     dry_run: z
         .boolean()
         .optional()
-        .default(false)
-        .describe('Parse and validate without writing to database'),
+        .describe('Parse and validate without writing to database (default: false)'),
     project_number: relaxedNumber().optional().describe('Numeric project ID for workspace resolution.'),
     limit: relaxedNumber()
         .optional()
-        .default(100)
         .describe('Max files to process (default: 100, max: 500)'),
     workspace_id: z.string().optional().describe('Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'),
 })
@@ -111,13 +103,7 @@ const TeamImportMarkdownOutputSchema = z
 
 const TeamImportExternalSchema = z
     .object({
-        source_dir: z
-            .string()
-            .min(1)
-            .max(500)
-            .refine((v) => v.trim().length > 0, {
-                message: 'source_dir cannot be empty or whitespace.',
-            }),
+        source_dir: StrictTeamSourceDirSchema,
         source_format: z.enum(SOURCE_FORMATS),
         dry_run: z.boolean().optional().default(false),
         project_number: StrictProjectNumberSchema.optional(),
@@ -133,12 +119,10 @@ export const TeamImportExternalSchemaMcp = z.object({
     dry_run: z
         .boolean()
         .optional()
-        .default(false)
-        .describe('Parse and validate without writing to database'),
+        .describe('Parse and validate without writing to database (default: false)'),
     project_number: relaxedNumber().optional().describe('Numeric project ID for workspace resolution.'),
     limit: relaxedNumber()
         .optional()
-        .default(100)
         .describe('Max files to process (default: 100, max: 500)'),
     default_entry_type: z
         .string()
