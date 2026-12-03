@@ -17,7 +17,7 @@ import { resolveWriteWorkspaceId } from '../write-workspace.js'
 import type { SemanticSearchResult } from '../../../vector/vector-search-manager/index.js'
 import { passMetadataFilters } from '../search/helpers.js'
 import { progressiveSearchVectorResults } from '../search/semantic-candidate-hydration.js'
-import { coerceIntString, StrictProjectNumberSchema } from '../schemas.js'
+import { StrictProjectNumberSchema, StrictWorkspaceIdSchema } from '../schemas.js'
 import {
     TEAM_DB_ERROR_RESPONSE,
     batchFetchAuthors,
@@ -213,7 +213,7 @@ export async function executeTeamSemanticSearch(
         const { teamDb, teamVectorManager } = context
         if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
 
-        const rawInput = TeamSemanticSearchSchema.parse(params)
+        const rawInput = TeamSemanticSearchSchema.parse(params ?? {})
         const trimmedQuery = rawInput.query?.trim()
         const input = { ...rawInput }
         if (trimmedQuery !== undefined && trimmedQuery !== '') {
@@ -283,10 +283,10 @@ export async function executeTeamSemanticSearch(
     }
 }
 
-const TeamRebuildVectorIndexSchema = z
+export const TeamRebuildVectorIndexSchema = z
     .object({
-        workspace_id: z.string().max(255).optional(),
-        project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
+        workspace_id: StrictWorkspaceIdSchema.optional(),
+        project_number: StrictProjectNumberSchema.optional(),
         session_id: z.string().max(255).optional(),
     })
     .strict()
@@ -360,7 +360,9 @@ export async function executeTeamAddToVectorIndex(
         const { teamDb, teamVectorManager } = context
         if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
 
-        const { entry_id, project_number, workspace_id } = TeamAddToVectorIndexSchema.parse(params)
+        const { entry_id, project_number, workspace_id } = TeamAddToVectorIndexSchema.parse(
+            params ?? {}
+        )
         if (!teamVectorManager) {
             return {
                 success: false,

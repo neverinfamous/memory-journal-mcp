@@ -8,7 +8,7 @@
 import { z } from 'zod'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
-import { coerceIntString, relaxedNumber } from '../schemas.js'
+import { relaxedNumber, StrictProjectNumberSchema, StrictWorkspaceIdSchema } from '../schemas.js'
 import { TEAM_DB_ERROR_RESPONSE } from './helpers.js'
 import {
     TeamSemanticSearchSchemaMcp,
@@ -24,18 +24,37 @@ import {
     executeTeamSemanticSearch,
 } from './vector-helpers.js'
 
-const TeamVectorStatsInputSchema = z
-    .object({
-        workspace_id: z.string().optional(),
-        project_number: relaxedNumber().optional(),
-        session_id: z.string().optional(),
-    })
-    .strict()
+export const TeamGetVectorIndexStatsSchemaMcp = z.object({
+    workspace_id: z
+        .string()
+        .optional()
+        .describe('Ignored (database-wide team vector index statistics).'),
+    project_number: relaxedNumber()
+        .optional()
+        .describe('Ignored (database-wide team vector index statistics).'),
+    session_id: z.string().optional().describe('Optional agent session ID for thread isolation'),
+})
 
-const TeamVectorStatsStrictSchema = z
+export const TeamRebuildVectorIndexSchemaMcp = z.object({
+    workspace_id: z
+        .string()
+        .optional()
+        .describe(
+            'Optional workspace isolation identifier (e.g. "alpha", or "*" for all workspaces). Do not use numeric project IDs or "workspace" as the key.'
+        ),
+    project_number: relaxedNumber()
+        .optional()
+        .describe('Optional numeric project ID to scope the team vector index rebuild'),
+    session_id: z
+        .string()
+        .optional()
+        .describe('Optional agent session ID for thread isolation or diagnostic logging'),
+})
+
+export const TeamGetVectorIndexStatsSchema = z
     .object({
-        workspace_id: z.string().max(255).optional(),
-        project_number: z.preprocess(coerceIntString, z.number().int().positive()).optional(),
+        workspace_id: StrictWorkspaceIdSchema.optional(),
+        project_number: StrictProjectNumberSchema.optional(),
         session_id: z.string().max(255).optional(),
     })
     .strict()
@@ -46,7 +65,7 @@ function executeTeamGetVectorIndexStats(
     params: unknown
 ): unknown {
     try {
-        const parsed = TeamVectorStatsStrictSchema.parse(params ?? {})
+        const parsed = TeamGetVectorIndexStatsSchema.parse(params ?? {})
         const hasScope =
             parsed.workspace_id !== undefined ||
             parsed.project_number !== undefined ||
@@ -101,7 +120,7 @@ export function getTeamVectorTools(context: ToolContext): ToolDefinition[] {
             description:
                 'Get statistics about the team vector search index (item count, model, dimensions). Requires TEAM_DB_PATH.',
             group: 'team',
-            inputSchema: TeamVectorStatsInputSchema,
+            inputSchema: TeamGetVectorIndexStatsSchemaMcp,
             outputSchema: TeamVectorStatsOutputSchema,
             annotations: {
                 readOnlyHint: true,
@@ -117,7 +136,7 @@ export function getTeamVectorTools(context: ToolContext): ToolDefinition[] {
             description:
                 'Rebuild the team semantic search vector index from all existing team entries. Requires TEAM_DB_PATH. [REQUIRES ADMIN SCOPE]',
             group: 'team',
-            inputSchema: TeamVectorStatsInputSchema,
+            inputSchema: TeamRebuildVectorIndexSchemaMcp,
             outputSchema: TeamRebuildVectorIndexOutputSchema,
             annotations: {
                 readOnlyHint: false,

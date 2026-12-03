@@ -1,7 +1,7 @@
 
 # Re-Test memory-journal-mcp — Team Vector Search
 
-**Scope:** Team administration, analytics, relationships, vector search, backup, and IO operations.
+**Scope:** Team semantic/vector search and vector index management (`team_semantic_search`, `team_get_vector_index_stats`, `team_rebuild_vector_index`, `team_add_to_vector_index`), plus strict schema and scope boundary validation.
 
 **Prerequisites:**
 
@@ -24,15 +24,34 @@
 
 ### 14.9 Team Vector Search
 
-| Test                    | Command/Action                                                                      | Expected Result                                     |
-| ----------------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------- |
-| Rebuild team index      | `team_rebuild_vector_index`                                                         | `success: true`, `entriesIndexed` > 0               |
-| Team vector stats       | `team_get_vector_index_stats`                                                       | `available`, `itemCount`, `modelName`, `dimensions` |
-| Team semantic query     | `team_semantic_search(workspace_id: "test-ws", query: "team standup")`                    | ≥ 1 result with `similarity` score                  |
-| Team related by ID      | `team_semantic_search(workspace_id: "test-ws", entry_id: <team_entry_id>)`          | Semantically similar team entries bypassing strings |
-| Team semantic threshold | `team_semantic_search(workspace_id: "test-ws", query: "test", similarity_threshold: 0.5)` | Fewer results than default threshold (0.25)         |
-| Team add to index       | `team_add_to_vector_index(workspace_id: "test-ws", entry_id: <team_entry_id>)`      | `success: true`, `entryId` in response              |
-| Team add nonexistent    | `team_add_to_vector_index(workspace_id: "test-ws", entry_id: 999999)`               | `{ success: false, error: "..." }`                  |
+> [!NOTE]
+> - **Test DB & Seed Isolation**: Pass `use_test_db: true`, `workspace_id: "test-ws"`, and `project_number: 999` on EVERY live Direct MCP call (`team_rebuild_vector_index`, `team_get_vector_index_stats`, `team_semantic_search`, `team_add_to_vector_index`) so `mj-production.db` and `memory-journal-team.db` stay untouched and queries target `S11`/`S12`/`S15–S17` rather than failing `missingTeamProjectNumberError` or redirecting via `projectRegistry`.
+> - **Client / `PreToolUse` Pre-Validation**: Non-matching JSON Schema types (e.g., `query: 123`, `entry_id: "abc"`, `workspace_id: 123`, `project_number: true`, `tags: 123`, `limit: true`, `similarity_threshold: "abc"`) blocked before transport are verified via `tests/handlers/team-vector.test.ts`, `tests/e2e/stdio-transport.spec.ts`, `tests/e2e/zod-sweep.spec.ts`, and `tests/e2e/payloads-team.spec.ts`.
+
+| Test                    | Command/Action                                                                                                     | Expected Result                                                                                                               |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| Rebuild team index      | `team_rebuild_vector_index(workspace_id: "test-ws", project_number: 999, use_test_db: true)`                       | `success: true`, `entriesIndexed >= 0` (`0` when already auto-indexed; `team_get_vector_index_stats` confirms `itemCount > 0`) |
+| Team vector stats       | `team_get_vector_index_stats(use_test_db: true)` (plus scoped `workspace_id: "test-ws", project_number: 999`)      | `available: true`, `itemCount > 0`, `modelName`, `dimensions` (and `scopeNote` when scoped)                                   |
+| Team semantic query     | `team_semantic_search(workspace_id: "test-ws", project_number: 999, query: "team standup", use_test_db: true)`     | ≥ 1 result with `similarity` score and `source: "team"`                                                                       |
+| Team related by ID      | `team_semantic_search(workspace_id: "test-ws", project_number: 999, entry_id: <team_entry_id>, use_test_db: true)` | Semantically similar team entries bypassing query inference (`entryId` in response, excluding `<team_entry_id>` itself)        |
+| Team semantic threshold | `team_semantic_search(workspace_id: "test-ws", project_number: 999, query: "team standup", similarity_threshold: 0.5, use_test_db: true)` (plus `hint_on_empty: false` & low-similarity `0.05`) | Fewer results than default threshold (`0.25`); `hint_on_empty: false` suppresses empty-result hint while `< 0.5` hits emit quality-gate `hint` |
+| Team add to index       | `team_add_to_vector_index(workspace_id: "test-ws", project_number: 999, entry_id: <team_entry_id>, use_test_db: true)` | `success: true`, `entryId` in response                                                                                        |
+| Team add nonexistent    | `team_add_to_vector_index(workspace_id: "test-ws", project_number: 999, entry_id: 999999, use_test_db: true)`      | `{ success: false, code: "RESOURCE_NOT_FOUND", error: "..." }`                                                                |
+
+### 14.9b Strict Schema & Boundary Validation
+
+| Test                           | Command/Action                                                                                                                               | Expected Result                                                                                                  |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Blank, wildcard & tenant scope | Pass `workspace_id: ""` / `"   "` across all 4 tools; `workspace_id: "*"` without `project_number` (`team_semantic_search`) or with any `project_number` (`team_add_to_vector_index`); missing `project_number` for `"test-ws"` (`team_semantic_search` / `team_add_to_vector_index`); and mismatched `workspace_id: "test-ws", project_number: 5` or `workspace_id: "memory-journal-mcp", project_number: 999` | Fails closed with structured `VALIDATION_ERROR` (`StrictWorkspaceIdSchema`, `StrictProjectNumberSchema`, tenant isolation); `team_rebuild_vector_index` and `team_semantic_search` allow `workspace_id: "*"` when properly scoped |
+| Bounds, dates, types & strict  | Pass `unknown_key_xyz: 123` across all 4 tools; `project_number: 0` / `"01"` / `"abc"`; `team_semantic_search` `{}` / `query: "   "` / `> 500` chars / conflicting `q`, `tags: ["a".repeat(101)]`, `limit: 0` / `501`, `similarity_threshold: -0.1` / `1.5`, `entry_id: 0`, `start_date: "2026-02-30"`, inverted dates; `team_add_to_vector_index` `{}` / `entry_id: 0` / `entry_id: "abc"` / `id` alias | Every invalid call returns structured `VALIDATION_ERROR` with zero raw `-32602` leakage (`stdio-transport.spec.ts`, `zod-sweep.spec.ts`); valid string coercions (`"999"`, `"170"`, `"2"`, `"0.5"`) succeed cleanly |
 
 ---
 
+## Success Criteria
+
+> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
+
+- `team_rebuild_vector_index` returns `success: true` and `entriesIndexed >= 0` (`0` when entries are already auto-indexed; `team_get_vector_index_stats` confirms `available: true`, `itemCount > 0`, `modelName`, and `dimensions`).
+- `team_semantic_search` finds semantically similar team entries in `"test-ws"` (`project_number: 999`, `use_test_db: true`) by `query` and `entry_id`, reduces results when `similarity_threshold` increases from `0.25` to `0.5`, suppresses empty-result hints with `hint_on_empty: false`, and emits the quality-gate noise `hint` when best similarity is `< 0.5`.
+- `team_add_to_vector_index` indexes valid team entries (`success: true`, `entryId`) and returns `RESOURCE_NOT_FOUND` for missing entry IDs (`999999`).
+- `StrictWorkspaceIdSchema`, `StrictProjectNumberSchema`, `.describe()` coverage, `.strict()` unknown keys, tag/query/numeric/date bounds, and per-project tenant isolation reject invalid inputs with structured `VALIDATION_ERROR` and zero raw `-32602` leakage.

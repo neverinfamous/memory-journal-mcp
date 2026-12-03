@@ -254,7 +254,7 @@ export const TeamSemanticSearchSchema = z.preprocess(
                 .default(true)
                 .describe('Include hint when no results found (default: true)'),
             project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-            workspace_id: z.string().max(255).optional(),
+            workspace_id: StrictWorkspaceIdSchema.optional(),
             issue_number: z
                 .preprocess(coerceIntString, z.number().int().positive())
                 .optional()
@@ -304,7 +304,7 @@ export const TeamSemanticSearchSchemaMcp = z.preprocess(
             .optional()
             .describe('Filter results by GitHub Actions workflow run ID'),
         include_archived: z.boolean().optional().default(false).describe('Include archived entries in results'),
-        session_id: z.string().optional(),
+        session_id: z.string().optional().describe('Optional agent session ID for thread isolation'),
     })
 )
 
@@ -313,22 +313,26 @@ export const TeamAddToVectorIndexSchema = z
     .object({
         entry_id: z.preprocess(coerceIntString, z.number().int().positive()),
         project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-        workspace_id: z.string().max(255).optional(),
+        workspace_id: StrictWorkspaceIdSchema.optional(),
         session_id: z.string().max(255).optional(),
     })
     .strict()
 
 /** team_add_to_vector_index — relaxed */
 export const TeamAddToVectorIndexSchemaMcp = z.object({
-    entry_id: relaxedNumber().optional(),
-    project_number: relaxedNumber().optional(),
+    entry_id: relaxedNumber()
+        .optional()
+        .describe('ID of the existing team entry to add to the vector index'),
+    project_number: relaxedNumber()
+        .optional()
+        .describe('Project number to scope the team entry lookup'),
     workspace_id: z
         .string()
         .optional()
         .describe(
             'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
         ),
-    session_id: z.string().optional(),
+    session_id: z.string().optional().describe('Optional agent session ID for thread isolation'),
 })
 
 const TeamSemanticEntryOutputSchema = TeamEntryOutputSchema.extend({
