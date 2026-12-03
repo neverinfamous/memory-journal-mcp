@@ -37,6 +37,8 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc .pnpmfile.cjs ./
 
 # Install all dependencies (including devDependencies for build)
 # The .npmrc has legacy-peer-deps=true to handle zod peer conflicts
+# Skip optional linux/x64 CUDA 12 NuGet downloads during postinstall in the CPU-only Alpine image
+ENV ONNXRUNTIME_NODE_INSTALL=skip
 RUN pnpm install --frozen-lockfile
 
 # Remove protobufjs CLI entirely - not needed at runtime
