@@ -1,7 +1,7 @@
 ---
 name: memory-journal-mcp
 metadata:
-  version: "2.1.0"
+  version: "2.1.1"
   tags: "agent-skill"
 description: >-
   Guidelines and Code Mode contracts for Memory Journal MCP (memory-journal-mcp): multi-repo briefing/agent-context, graph-first hybrid recall, 7-dimension entries, relationships, and structured session summaries. Use when calling mj_execute_code, memory:// resources, or commit/entry CLI workflows. Do NOT use for generic SQLite queries or plain git workflows without memory-journal.
@@ -57,7 +57,7 @@ Static operational anchor for `memory-journal-mcp` Code Mode (`mj_execute_code`)
 - **Ecosystem Namespaces & Runtime Config:**
   - **`mj.git.*`:** `getCommitHistory({ techDebtAudit: true, ... })` (or `getCommitHistory({ uncommitted: true, path? })` for working-tree status/diffstat instead of raw `git status`), `searchCommits`, `getUnreleasedCommits`, `checkEntryStaleness`.
   - **`mj.github.*`:** `getGithubIssues`, `getGithubPrs`, `getCopilotReviews`, `createGithubIssueWithEntry`, Kanban and Milestone tools.
-  - **`mj.team.*` / `share_with_team: true`:** Omit `share_with_team` to keep routine entries in the Personal DB (default); pass `share_with_team: true` only when publishing reusable cross-repository patterns to the shared team database. Discover valid team IDs via `mj.team.teamGetRecent` or `mj.team.teamSearch` instead of probing sequential entry IDs.
+  - **`mj.team.*` / `share_with_team: true`:** Omit `share_with_team` to keep routine entries in the Personal DB (default); pass `share_with_team: true` only when publishing reusable cross-repository patterns to the shared team database. Discover valid team IDs via `mj.team.teamGetRecent` or `mj.team.teamSearch` instead of probing sequential entry IDs. Pass concrete non-blank `workspace_id` and `project_number` (`workspace_id: '*'` is rejected across team read, `teamListDeletedEntries`, `teamSemanticSearch`, analytics, relationship, and mutation tools — only `teamRebuildVectorIndex` accepts `'*'`, and `teamGetVectorIndexStats` reports DB-wide stats).
   - **`update_configuration`:** Hot-reload `tool_filter`, briefing preferences (`briefing_entries`, `briefing_commits`, `briefing_summaries`, `briefing_importance_threshold`, `briefing_graph`, `briefing_insights`, etc.), and default workspace/project scope at runtime (automatically emits `notifications/tools/list_changed` without restarting the server).
 
 ## 3. 7-Dimension Entry Quality & Auto-Prune Guardrails
