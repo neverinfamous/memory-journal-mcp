@@ -245,12 +245,16 @@ function injectIntoExistingMeta(
             ? serializedPayloadCache.get(payload)
             : undefined
     if (cachedRawJson !== undefined && !cachedRawJson.includes('"tokenEstimate":')) {
+        const keys = Object.keys(obj)
         const metaNeedle = '"_meta":{'
         const metaIdx = cachedRawJson.lastIndexOf(metaNeedle)
         if (
+            keys[keys.length - 1] === '_meta' &&
             metaIdx !== -1 &&
+            cachedRawJson.indexOf(metaNeedle) === metaIdx &&
             cachedRawJson.endsWith('}}') &&
-            !cachedRawJson.includes('{', metaIdx + metaNeedle.length)
+            !cachedRawJson.includes('{', metaIdx + metaNeedle.length) &&
+            cachedRawJson.indexOf('}', metaIdx + metaNeedle.length) === cachedRawJson.length - 2
         ) {
             const rawBytes = Buffer.byteLength(cachedRawJson, 'utf8') + 1
             const tokenEstimate =

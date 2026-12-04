@@ -26,6 +26,7 @@ import { sanitizeErrorForLogging } from '../../../utils/security-utils.js'
 import { resolveMcpCreateWorkspaceScope } from './create-scope-interceptor.js'
 import { isForbiddenProjectKey } from '../../../utils/project-registry-guards.js'
 import { findCanonicalRegistryKey } from '../../../utils/workspace-registry-match.js'
+import { normalizePromptAliasForScope } from '../../../auth/scope-map.js'
 import {
     parseCanonicalPositiveInt,
     parsePositiveProjectNumber,
@@ -315,6 +316,15 @@ export function isFailureObject(res: unknown): res is Record<string, unknown> {
     )
 }
 
+export function findMatchingPromptDefinition(
+    rawName: string,
+    prompts: PromptDefinition[]
+): PromptDefinition | undefined {
+    const normalized = normalizePromptAliasForScope(rawName)
+    const canonical = normalized === 'briefing' ? 'load-briefing' : normalized
+    return prompts.find((p) => p.name === canonical || p.name === normalized || p.name === rawName)
+}
+
 function resolveGetPromptTarget(
     toolArgs: Record<string, unknown>,
     prompts: PromptDefinition[]
@@ -327,15 +337,8 @@ function resolveGetPromptTarget(
               : typeof toolArgs['prompt_name'] === 'string' && toolArgs['prompt_name'].trim() !== ''
                 ? toolArgs['prompt_name'].trim()
                 : undefined
-    const normalizedTarget = rawPromptName
-        ?.replace(/^mj[_-]/i, '')
-        .replace(/_/g, '-')
-        .replace(/([a-z])([A-Z])/g, '$1-$2')
-        .toLowerCase()
     const targetPrompt =
-        rawPromptName !== undefined
-            ? prompts.find((p) => p.name === rawPromptName || p.name === normalizedTarget)
-            : undefined
+        rawPromptName !== undefined ? findMatchingPromptDefinition(rawPromptName, prompts) : undefined
     return {
         targetName: targetPrompt?.name ?? rawPromptName ?? 'get_prompt',
         capabilities: targetPrompt?.capabilities,

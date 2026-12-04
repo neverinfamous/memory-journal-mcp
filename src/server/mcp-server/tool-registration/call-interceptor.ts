@@ -7,6 +7,7 @@ import {
 import {
     ALL_KNOWN_GROUP_TOOLS,
     exceedsMaxToolInputElements,
+    findMatchingPromptDefinition,
     formatTokenEstimatedError,
     hasToolCallRequestShape,
     resolveCodeModeCallHint,
@@ -163,13 +164,7 @@ async function handleUnknownTool(
     allToolNames: Set<string>,
     customToolHandlerConfig: ToolHandlerConfig
 ): Promise<unknown> {
-    const normalized = requestedTool.replace(/^mj_/, '').replace(/_/g, '-')
-    const matchingPrompt = prompts.find(
-        (p) =>
-            p.name === normalized ||
-            p.name === requestedTool ||
-            p.name === requestedTool.replace(/^mj_/, '')
-    )
+    const matchingPrompt = findMatchingPromptDefinition(requestedTool, prompts)
 
     if (healingEnabled) {
         const auditTargetName = resolveKnownFallbackAuditName(requestedTool, matchingPrompt)
