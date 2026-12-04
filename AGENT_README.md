@@ -172,11 +172,11 @@ memory-journal-mcp/
 │   ├── handlers/ (245 files)                # MCP tools, resources, prompts, schemas, and healers
 │   ├── markdown/ (14 files)                 # Markdown journal export/import formatters
 │   ├── observability/ (8 files)             # OpenTelemetry metrics, server (:9465), and trace helpers
-│   ├── server/ (27 files)                   # MCP server factory, briefing, and capability wiring
+│   ├── server/ (28 files)                   # MCP server factory, briefing, and capability wiring
 │   ├── transports/ (12 files)               # stdio, Streamable HTTP, and Legacy SSE transports
 │   ├── types/ (8 files)                     # Core journal, relationship, and protocol TypeScript types
 │   ├── utils/ (39 files)                    # Security, error formatting, token estimation, and path helpers
-│   ├── vector/ (11 files)                   # Embedding provider and hybrid vector similarity index
+│   ├── vector/ (12 files)                   # Embedding provider and hybrid vector similarity index
 │   ├── vendor/ (174 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
 │   ├── index.ts                             # Library public API entrypoint (CLI/server startup is src/cli/index.ts)
 │   └── version.ts                           # Runtime package.json version loader
@@ -209,7 +209,7 @@ memory-journal-mcp/
 │   ├── transports/ (6 files)                # HTTP/SSE/stdio transport tests
 │   ├── unit/ (187 files)                    # Focused unit tests including vendor-doc-neutralizer
 │   ├── utils/ (12 files)                    # Utility and validation tests
-│   ├── vector/ (7 files)                    # Embedding and vector search tests
+│   ├── vector/ (8 files)                    # Embedding and vector search tests
 │   ├── build-externals.test.ts              # Built dist/ externals verification test
 │   ├── codemode-healing-guardrails.test.ts  # Code Mode autonomous healing guardrail tests
 │   ├── edge-cases.test.ts                   # Anti-hallucination payload normalization edge-case tests
