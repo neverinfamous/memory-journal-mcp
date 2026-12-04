@@ -19,6 +19,7 @@ const OPEN_WORLD_ALLOWLIST = [
     'close_github_issue_with_entry',
     'create_github_issue_with_entry',
     'create_github_milestone',
+    'create_github_project',
     'delete_github_milestone',
     'delete_kanban_item',
     'export_markdown',
@@ -144,8 +145,8 @@ describe('Tool Annotations Invariant', () => {
         else delete process.env['MJ_DB_ENCRYPTION_KEY']
     })
 
-    it('canonical tool inventory contains 109 tools', () => {
-        expect(canonicalTools).toHaveLength(109)
+    it('canonical tool inventory contains 110 tools', () => {
+        expect(canonicalTools).toHaveLength(110)
     })
 
     it('every registered tool has annotations, readOnlyHint, openWorldHint, unique name, and title', () => {

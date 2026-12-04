@@ -546,7 +546,7 @@ Each file below registers tools with `group` labels. The `index.ts` barrel compo
 | **Backup** | `backup_journal`, `list_backups`, `restore_backup`, `cleanup_backups` |
 | **Code Mode** | `mj_execute_code` |
 | **Git History** | `get_commit_history`, `search_commits`, `get_release_info`, `get_unreleased_commits`, `analyze_commit_patterns`, `check_entry_staleness` |
-| **GitHub** | `get_github_issues`, `get_github_prs`, `get_github_issue`, `get_github_pr`, `get_github_context`, `get_kanban_board`, `move_kanban_item`, `add_kanban_item`, `delete_kanban_item`, `create_github_issue_with_entry`, `close_github_issue_with_entry`, `get_github_milestones`, `get_github_milestone`, `create_github_milestone`, `update_github_milestone`, `delete_github_milestone`, `get_repo_insights`, `get_copilot_reviews` |
+| **GitHub** | `get_github_issues`, `get_github_prs`, `get_github_issue`, `get_github_pr`, `get_github_context`, `get_kanban_board`, `move_kanban_item`, `add_kanban_item`, `delete_kanban_item`, `create_github_project`, `create_github_issue_with_entry`, `close_github_issue_with_entry`, `get_github_milestones`, `get_github_milestone`, `create_github_milestone`, `update_github_milestone`, `delete_github_milestone`, `get_repo_insights`, `get_copilot_reviews` |
 | **IO** | `export_entries`, `export_markdown`, `import_markdown`, `import_external` |
 | **Journal Core** | `create_entry`, `get_entry_by_id`, `get_recent_entries`, `get_entry_history`, `list_tags`, `test_simple`, `trigger_progress`, `test_error_handling`, `mark_anchors_stale` |
 | **Relationships** | `link_entries`, `visualize_relationships` |
@@ -869,7 +869,7 @@ The E2E test `tests/e2e/zod-sweep.spec.ts` calls every tool with `{}` and assert
 | File / Directory                                       | Purpose                                                                                                                                              |
 | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `test-server/README.md`                                | Agent testing orchestration doc                                                                                                                      |
-| `test-server/tool-reference.md`                        | Categorized 109-tool inventory                                                                                                                       |
+| `test-server/tool-reference.md`                        | Categorized 110-tool inventory                                                                                                                       |
 | `test-server/code-map.md`                              | This file — agent-optimized codebase navigation                                                                                                      |
 | `test-server/test-preflight.md`                        | Pre-test verification checklist                                                                                                                      |
 | `test-server/standard/`                                | Deterministic Direct MCP test track (65 modular `test-*.md` files / 68 `.md` total incl. `coordinator-workflow.md`)                                  |

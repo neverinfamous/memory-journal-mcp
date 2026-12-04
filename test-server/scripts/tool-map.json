@@ -1,7 +1,7 @@
 {
   "coverage": {
-    "totalTools": 109,
-    "testedTools": 109,
+    "totalTools": 110,
+    "testedTools": 110,
     "missingTools": 0,
     "percentage": "100.00%"
   },
@@ -125,6 +125,13 @@
       "test-github-milestones.md",
       "test-tool-group-github-part2.md",
       "test-usability-github-milestones-part2.md"
+    ],
+    "create_github_project": [
+      "test-cm-github-part-2b.md",
+      "test-cm-kanban-lifecycle.md",
+      "test-kanban-lifecycle.md",
+      "test-tool-group-github-part2.md",
+      "test-usability-github-kanban-part2.md"
     ],
     "cross_team_search": [
       "test-cm-error-matrix-part-4a.md",

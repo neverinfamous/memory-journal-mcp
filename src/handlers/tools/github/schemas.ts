@@ -163,6 +163,7 @@ export {
     MoveKanbanItemOutputSchema,
     AddKanbanItemOutputSchema,
     DeleteKanbanItemOutputSchema,
+    CreateGitHubProjectOutputSchema,
     GitHubMilestoneOutputSchema,
     GitHubMilestonesListOutputSchema,
     GitHubMilestoneResultOutputSchema,

@@ -73,7 +73,7 @@ $env:PLAYWRIGHT_WORKERS='1'; pnpm exec playwright test --workers=1 --retries=0 t
 | Check               | Expected                                                             |
 | ------------------- | -------------------------------------------------------------------- |
 | Instruction levels  | `essential` (~1.4K) < `detailed` (~3.7K) < `full` (~7.0K tokens) via `--instruction-level` |
-| Tool annotations    | 109 tools, all with `annotations`                                    |
+| Tool annotations    | 110 tools, all with `annotations`                                    |
 | Filter instructions | Output confirms correct filtering of config sections                 |
 | Prompts API         | Successfully fetches and parses all 32 prompts                       |
 | Progress            | Both native and code-mode progress APIs successfully complete        |
@@ -102,7 +102,7 @@ $env:PLAYWRIGHT_WORKERS='1'; pnpm exec playwright test --workers=1 --retries=0 t
 - `memory://health` shows DB stats, vector index health, and `teamDatabase` block.
 - `memory://briefing` returns complete `text/markdown` table with expected context (respecting `BRIEFING_*` flags), while `memory://rules` and `memory://skills` serve rules/skills metadata.
 - Server instructions length respects `--instruction-level`: `essential` (~1.4K tokens) < `detailed` (~3.7K) < `full` (~7.0K).
-- 109 tools total registered and annotated correctly.
+- 110 tools total registered and annotated correctly.
 - `get_statistics` returns all 4 enhanced analytics metrics (`decisionDensity`, `relationshipComplexity`, `activityTrend`, `causalMetrics`).
 - `memory://github/status` returns compact JSON with CI, issues, PRs, Kanban summary, and milestones.
 - Verified that active composite and partial performance indexes exist (`idx_memory_journal_recent`, `idx_memory_journal_ws_active_recent`, `idx_memory_journal_type_timestamp`, etc.) and legacy shadowed indexes remain pruned.

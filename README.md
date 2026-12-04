@@ -668,14 +668,14 @@ Memory Journal provides a **hybrid approach** to GitHub management:
 
 | Capability Source  | Purpose                                                                                    |
 | ------------------ | ------------------------------------------------------------------------------------------ |
-| **MCP Server**     | `create_github_issue_with_entry`, `close_github_issue_with_entry`, milestone create/update/delete, and Kanban moves |
+| **MCP Server**     | `create_github_project`, `create_github_issue_with_entry`, `close_github_issue_with_entry`, milestone create/update/delete, and Kanban moves |
 | **Agent (gh CLI)** | Merging pull requests and managing releases                                                |
 
 **MCP Server Tools (Read + Kanban + Milestones + Issue Lifecycle):**
 
 See the **[Complete tools reference](https://github.com/neverinfamous/memory-journal-mcp/wiki/Tools)** for all supported GitHub integration capabilities, including query commands, Kanban management, milestone tracking, analytics, and issue lifecycle events.
 
-> Issue create and close are server tools: `create_github_issue_with_entry` and `close_github_issue_with_entry`, plus milestone create/update/delete and Kanban moves. Merging pull requests and managing releases stay with `gh`.
+> Issue create and close are server tools: `create_github_issue_with_entry` and `close_github_issue_with_entry`, plus `create_github_project`, milestone create/update/delete, and Kanban moves. Merging pull requests and managing releases stay with `gh`.
 
 **[Complete GitHub integration guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Git-Integration)**
 

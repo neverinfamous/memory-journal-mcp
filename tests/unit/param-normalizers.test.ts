@@ -793,5 +793,39 @@ describe('src/codemode/api/param-normalizer.ts (convertKeysToSnakeCase & normali
             content: 'Positional content',
             tags: ['t1'],
         })
+
+        // create_github_project alias promotion and conflict preservation
+        const projAlias = applyArgInterceptions('create_github_project', [
+            {
+                name: 'Q3 Roadmap',
+                short_description: 'Roadmap notes',
+                template_project: 5,
+                repo: 'neverinfamous/memory-journal-mcp',
+            },
+        ])
+        expect('args' in projAlias && projAlias.args[0]).toEqual({
+            title: 'Q3 Roadmap',
+            description: 'Roadmap notes',
+            template_project_number: 5,
+            owner: 'neverinfamous',
+            repo: 'memory-journal-mcp',
+        })
+
+        const projConflict = applyArgInterceptions('createGithubProject', [
+            {
+                title: 'Canonical Title',
+                description: 'Canonical Desc',
+                short_description: 'Conflicting Desc',
+                template_project_number: 5,
+                template_project: 9,
+            },
+        ])
+        expect('args' in projConflict && projConflict.args[0]).toEqual({
+            title: 'Canonical Title',
+            description: 'Canonical Desc',
+            short_description: 'Conflicting Desc',
+            template_project_number: 5,
+            template_project: 9,
+        })
     })
 })

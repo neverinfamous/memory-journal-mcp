@@ -57,6 +57,8 @@ export type {
     ProjectV2Item,
     KanbanColumn,
     KanbanBoard,
+    CreateGitHubProjectOptions,
+    CreatedGitHubProject,
 } from './github.js'
 
 // ============================================================================

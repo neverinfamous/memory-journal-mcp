@@ -3,7 +3,7 @@ export const GITHUB_HELP = `# GitHub Integration
 - Include \`issue_number\`/\`pr_number\` alongside \`project_number\` and \`workspace_id\` in \`create_entry\` / \`mj.core.createEntry\` (or \`--project\` on \`memory-journal-mcp entry create\` CLI) to link work to GitHub issues and PRs.
 - After closing an issue or merging a PR → create a summary entry with learnings.
 - CI failures → \`actions-failure-digest\` prompt or \`memory://actions/recent/{+repo}\`.
-- Kanban: \`get_kanban_board\` → \`add_kanban_item\` / \`move_kanban_item\` / \`delete_kanban_item\` → document completion (\`project_number\` auto-resolves if repo is registered). **⚠️ Eventual Consistency:** GitHub Projects V2 read index is eventually consistent. Do NOT rely on \`get_kanban_board\` to immediately reflect items that were just added or moved.
+- Kanban: \`create_github_project\` (pass \`template_project_number\` to clone Board views/columns, then chain with \`register_project\`) → \`get_kanban_board\` → \`add_kanban_item\` / \`move_kanban_item\` / \`delete_kanban_item\` → document completion (\`project_number\` auto-resolves if repo is registered). **⚠️ Eventual Consistency:** GitHub Projects V2 read index is eventually consistent. Do NOT rely on \`get_kanban_board\` to immediately reflect items that were just added or moved.
 - Milestones: \`get_github_milestones\` → track project progress, \`memory://github/milestones\` (\`delete_github_milestone\` requires \`confirm: true\`).
 - Repo Insights & Commits: \`get_repo_insights\` defaults to \`sections: "stars"\` unless additional sections are requested; \`memory://commits/{project_number}/by-issue\` and \`memory://commits/{project_number}/by-pr\` group commits by referenced issues/PRs.
 - Rate Limits & Status: Check \`memory://github/status/{+repo}\` (or \`memory://github/status\`) before expensive API operations.
@@ -25,7 +25,7 @@ When the user has GitHub Copilot code review enabled:
 - **Issues**: \`get_github_issues\`, \`get_github_issue\`, \`create_github_issue_with_entry\`, \`close_github_issue_with_entry\`
 - **Pull Requests**: \`get_github_prs\`, \`get_github_pr\`, \`get_copilot_reviews\`
 - **Context & Insights**: \`get_github_context\`, \`get_repo_insights\`
-- **Kanban**: \`get_kanban_board\`, \`add_kanban_item\`, \`move_kanban_item\`, \`delete_kanban_item\`
+- **Kanban**: \`create_github_project\`, \`get_kanban_board\`, \`add_kanban_item\`, \`move_kanban_item\`, \`delete_kanban_item\`
 - **Milestones**: \`get_github_milestones\`, \`get_github_milestone\`, \`create_github_milestone\`, \`update_github_milestone\`, \`delete_github_milestone\`
 
 `;

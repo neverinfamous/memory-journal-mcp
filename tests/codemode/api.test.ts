@@ -59,6 +59,7 @@ function createMinimalToolSet(): ToolDefinition[] {
         createMockTool('update_entry', 'admin'),
         createMockTool('delete_entry', 'admin'),
         createMockTool('get_github_issues', 'github'),
+        createMockTool('create_github_project', 'github'),
         createMockTool('backup_journal', 'backup'),
         createMockTool('team_create_entry', 'team'),
     ]
@@ -499,5 +500,28 @@ describe('createGroupApi structured error propagation', () => {
             category: 'internal',
             recoverable: false,
         })
+    })
+
+    it('exposes createGithubProject with aliases and positional title support', async () => {
+        const createProjectTool = createMockTool('create_github_project', 'github')
+        const group = createGroupApi('github', [createProjectTool])
+
+        expect(typeof group['createGithubProject']).toBe('function')
+        expect(typeof group['createKanbanBoard']).toBe('function')
+        expect(typeof group['createProject']).toBe('function')
+
+        const posRes = (await group['createGithubProject']!('Q3 Board')) as {
+            success: boolean
+            params: Record<string, unknown>
+        }
+        expect(posRes.success).toBe(true)
+        expect(posRes.params).toEqual({ title: 'Q3 Board' })
+
+        const aliasRes = (await group['createKanbanBoard']!({ name: 'Alias Board' })) as {
+            success: boolean
+            params: Record<string, unknown>
+        }
+        expect(aliasRes.success).toBe(true)
+        expect(aliasRes.params).toEqual({ title: 'Alias Board' })
     })
 })

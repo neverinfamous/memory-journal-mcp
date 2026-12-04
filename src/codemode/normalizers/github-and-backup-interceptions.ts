@@ -19,6 +19,8 @@ const GITHUB_METHODS: ReadonlySet<string> = new Set([
     'addKanbanItem',
     'delete_kanban_item',
     'deleteKanbanItem',
+    'create_github_project',
+    'createGithubProject',
     'create_github_issue_with_entry',
     'createGithubIssueWithEntry',
     'close_github_issue_with_entry',
@@ -119,6 +121,9 @@ const MILESTONE_WRITE_LEAVES: ReadonlySet<string> = new Set([
     'create_github_milestone', 'createGithubMilestone',
     'update_github_milestone', 'updateGithubMilestone',
 ])
+const CREATE_PROJECT_LEAVES: ReadonlySet<string> = new Set([
+    'create_github_project', 'createGithubProject',
+])
 const CLOSE_ISSUE_LEAVES: ReadonlySet<string> = new Set([
     'close_github_issue', 'closeGithubIssue',
     'close_github_issue_with_entry', 'closeGithubIssueWithEntry',
@@ -141,7 +146,29 @@ function leafEquals(methodName: string, names: ReadonlySet<string>): boolean {
 function mapGithubTextKeys(methodName: string, obj: Record<string, unknown>): void {
     const isCreateIssue = leafEquals(methodName, CREATE_ISSUE_LEAVES)
     const isMilestoneWrite = leafEquals(methodName, MILESTONE_WRITE_LEAVES)
+    const isCreateProject = leafEquals(methodName, CREATE_PROJECT_LEAVES)
     const isCloseIssue = leafEquals(methodName, CLOSE_ISSUE_LEAVES)
+
+    if (isCreateProject) {
+        if (obj['name'] !== undefined && obj['title'] === undefined) {
+            obj['title'] = obj['name']
+            Reflect.deleteProperty(obj, 'name')
+        }
+        if (obj['short_description'] !== undefined) {
+            if (obj['description'] === undefined) {
+                obj['description'] = obj['short_description']
+                Reflect.deleteProperty(obj, 'short_description')
+            } else if (Object.is(obj['description'], obj['short_description'])) {
+                Reflect.deleteProperty(obj, 'short_description')
+            }
+        }
+        remapSingularNumberAliases(
+            obj,
+            'template_project_number',
+            ['template_project', 'template'],
+            new Set(['template_project', 'template'])
+        )
+    }
 
     for (const key of ['text', 'message', 'description'] as const) {
         if (obj[key] === undefined) continue
@@ -158,7 +185,7 @@ function mapGithubTextKeys(methodName: string, obj: Record<string, unknown>): vo
                 obj['body'] = obj[key]
                 Reflect.deleteProperty(obj, key)
             }
-        } else if (isMilestoneWrite) {
+        } else if (isMilestoneWrite || isCreateProject) {
             if (key !== 'description' && obj['title'] === undefined) {
                 obj['title'] = obj[key]
                 Reflect.deleteProperty(obj, key)

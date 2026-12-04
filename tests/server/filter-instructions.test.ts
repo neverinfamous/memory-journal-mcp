@@ -56,8 +56,8 @@ const FILTER_CASES: FilterPresetCase[] = [
         filter: null,
         expectCodeModeRef: false,
         expectedGroups: ALL_GROUPS,
-        expectedTools: 109,
-        expectedActiveTools: 109,
+        expectedTools: 110,
+        expectedActiveTools: 110,
     },
     {
         label: 'codemode only (default sandbox scoping)',
@@ -73,7 +73,7 @@ const FILTER_CASES: FilterPresetCase[] = [
         codemodeFull: true,
         expectCodeModeRef: true,
         expectedGroups: ALL_GROUPS,
-        expectedTools: 109,
+        expectedTools: 110,
         expectedActiveTools: 2,
     },
     {
@@ -105,8 +105,8 @@ const FILTER_CASES: FilterPresetCase[] = [
         filter: '-codemode',
         expectCodeModeRef: false,
         expectedGroups: ALL_GROUPS,
-        expectedTools: 109,
-        expectedActiveTools: 109,
+        expectedTools: 110,
+        expectedActiveTools: 110,
     },
     {
         label: 'full -github (no github, no copilot)',

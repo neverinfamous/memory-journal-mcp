@@ -115,7 +115,7 @@ for (const files of Object.values(toolMapData.toolMap)) {
 }
 
 const GITHUB_KANBAN_CALL_RE =
-    /\b(?:mj\.github\.(?:getKanbanBoard|moveKanbanItem|addKanbanItem|deleteKanbanItem|createGithubIssueWithEntry|closeGithubIssueWithEntry)|get_kanban_board|move_kanban_item|add_kanban_item|delete_kanban_item|create_github_issue_with_entry|close_github_issue_with_entry)\s*\(/g
+    /\b(?:mj\.github\.(?:getKanbanBoard|moveKanbanItem|addKanbanItem|deleteKanbanItem|createGithubProject|createGithubIssueWithEntry|closeGithubIssueWithEntry)|get_kanban_board|move_kanban_item|add_kanban_item|delete_kanban_item|create_github_project|create_github_issue_with_entry|close_github_issue_with_entry)\s*\(/g
 
 function extractParenBody(source, openParenIdx) {
     let depth = 0

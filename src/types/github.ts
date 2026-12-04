@@ -217,3 +217,35 @@ export interface KanbanBoard {
     totalItems: number
     truncated?: boolean | undefined
 }
+
+/**
+ * Options for creating a new GitHub Project v2
+ */
+export interface CreateGitHubProjectOptions {
+    owner: string
+    title: string
+    repo?: string | undefined
+    linkRepo?: boolean | undefined
+    description?: string | undefined
+    isPublic?: boolean | undefined
+    templateProjectNumber?: number | undefined
+}
+
+/**
+ * Created GitHub Project v2 summary
+ */
+export interface CreatedGitHubProject {
+    projectId: string
+    projectNumber: number
+    title: string
+    url: string
+    shortDescription: string | null
+    public: boolean
+    owner: string
+    repo?: string | undefined
+    linkedToRepo: boolean
+    copiedFromProjectNumber?: number | undefined
+    statusFieldId?: string | undefined
+    statusOptions: ProjectV2StatusOption[]
+    warning?: string | undefined
+}

@@ -110,6 +110,32 @@ export const DeleteKanbanItemOutputSchema = z
     })
     .extend(ErrorFieldsMixin.shape)
 
+export const CreateGitHubProjectOutputSchema = z
+    .object({
+        success: z.boolean().optional(),
+        projectId: z.string().optional(),
+        projectNumber: z.number().optional(),
+        title: z.string().optional(),
+        url: z.string().optional(),
+        shortDescription: z.string().nullable().optional(),
+        public: z.boolean().optional(),
+        owner: z.string().optional(),
+        repo: z.string().optional(),
+        linkedToRepo: z.boolean().optional(),
+        copiedFromProjectNumber: z.number().optional(),
+        statusFieldId: z.string().optional(),
+        statusOptions: z.array(StatusOptionOutputSchema).optional(),
+        nextStep: z.string().optional(),
+        message: z.string().optional(),
+        warning: z.string().optional(),
+        detectedOwner: z.string().nullable().optional(),
+        detectedRepo: z.string().nullable().optional(),
+        error: z.string().optional(),
+        requiresUserInput: z.boolean().optional(),
+        instruction: z.string().optional(),
+    })
+    .extend(ErrorFieldsMixin.shape)
+
 // ============================================================================
 // Milestone Schemas
 // ============================================================================

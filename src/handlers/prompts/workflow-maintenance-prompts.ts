@@ -11,7 +11,7 @@ const PROJECT_SETUP_PROMPT_TEXT = `# Project Initialization Workflow
 When initializing a new project into the \`memory-journal-mcp\` global registry, you must follow these exact steps to ensure it is registered and tracked correctly.
 
 ## Primary Method: MCP Code Mode (Recommended)
-You can natively register and initialize the project directly in the sandbox without needing to orchestrate shell commands.
+You can natively register and initialize the project directly in the sandbox without needing to orchestrate shell commands. If no GitHub Project v2 board exists yet, you can optionally create one first via \`mj.github.createGithubProject({ title: "My Project" })\` (or \`create_github_project\`) and pass its returned \`projectNumber\` below.
 
 1. Invoke the \`mj_execute_code\` tool.
 2. Call the \`mj.admin.registerProject\` method:

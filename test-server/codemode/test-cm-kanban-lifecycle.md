@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Code Mode Kanban Lifecycle
 
-**Scope:** Phase 25.1 — Automates the testing of `mj.github` Kanban integrations (`addProjectItem`, `moveProjectItem`, `deleteProjectItem`, `getProjectKanban`) natively via sandbox.
+**Scope:** Phase 25.1 — Automates the testing of `mj.github` Kanban integrations (`addProjectItem`, `moveProjectItem`, `deleteProjectItem`, `getProjectKanban`, plus `createGithubProject` schema/boundary checks) natively via sandbox.
 
 **Prerequisites:**
 
@@ -176,6 +176,17 @@ try {
   return { success: false, error: error.message, failedAtStages: _stages }
 }
 ```
+
+### 25.1.2 `createGithubProject` Boundary Check
+
+```javascript
+const emptyRes = await mj.github.createGithubProject({})
+const badTpl = await mj.github.createGithubProject({ title: "CM6 Board", template_project_number: -1 })
+return { emptyCode: emptyRes.code, badTplCode: badTpl.code }
+```
+
+> [!CAUTION]
+> If testing live `mj.github.createGithubProject({ title: "[TEST] CM6 Board", template_project_number: 5 })`, delete the created project afterward via `gh project delete <N> --owner neverinfamous`.
 
 ## Success Criteria
 

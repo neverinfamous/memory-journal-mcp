@@ -8,7 +8,7 @@ This prompt instructs you to organically test the structural boundaries, data in
 
 Use the following tools in this test pass:
 
-`get_kanban_board`, `move_kanban_item`
+`create_github_project`, `get_kanban_board`, `move_kanban_item`
 
 **Instructions:**
 

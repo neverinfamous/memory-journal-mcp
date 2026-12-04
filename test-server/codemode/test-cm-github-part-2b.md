@@ -117,6 +117,23 @@ return {
 | `detailState`   | `"closed"` |
 | `deleteSuccess` | `true`     |
 
+### 25.4b Project v2 Creation Validation & Optional Live Check
+
+```javascript
+// Validate strict boundaries & alias healing without creating a stray board:
+const blankErr = await mj.github.createGithubProject({ title: "   " })
+const badTplErr = await mj.github.createGithubProject({ title: "X", template_project_number: 0 })
+const missingTplErr = await mj.github.createGithubProject({ title: "X", template_project_number: 99999 })
+return {
+  blankErrCode: blankErr.code,
+  badTplCode: badTplErr.code,
+  missingTplCode: missingTplErr.code,
+}
+```
+
+> [!CAUTION]
+> If exercising live `mj.github.createGithubProject({ title: "[TEST] CM4 Board", template_project_number: 5 })`, immediately delete the disposable project afterward with `gh project delete <N> --owner neverinfamous`.
+
 ### 25.5 Repo Insights & Copilot Reviews
 
 ```javascript
@@ -166,7 +183,7 @@ return {
 
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
-- All 18 GitHub tools callable via `mj.github.*`
+- All 19 GitHub tools callable via `mj.github.*`
 - `get_github_context` returns repo and branch info
 - `get_github_issues` and `get_github_prs` support `state` filter (open/closed/all)
 - Single issue/PR lookups return expected fields

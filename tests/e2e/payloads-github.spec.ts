@@ -1,7 +1,7 @@
 /**
  * Payload Contract Tests: GitHub Tools (E2E environment)
  *
- * Validates that all 16 GitHub tools return well-formed responses
+ * Validates that GitHub tools return well-formed responses
  * when called in the E2E test environment. Tools will either:
  * - Return structured JSON errors (when no token or resolution fails)
  * - Return success responses with data (if git remote auto-detected + token)
@@ -100,6 +100,14 @@ test.describe('Payload Contracts: GitHub Tools (E2E environment)', () => {
         const response = await client.callTool({
             name: 'move_kanban_item',
             arguments: { project_number: 1, item_id: 'PVTI_test', target_status: 'Done' },
+        })
+        expectValidGitHubResponse(parseResponse(getText(response)))
+    })
+
+    test('create_github_project → valid response', async () => {
+        const response = await client.callTool({
+            name: 'create_github_project',
+            arguments: { title: 'E2E test project' },
         })
         expectValidGitHubResponse(parseResponse(getText(response)))
     })

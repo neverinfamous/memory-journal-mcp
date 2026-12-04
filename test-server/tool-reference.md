@@ -145,6 +145,7 @@ GitHub integration — Issues, PRs, context, Kanban boards, Milestones, Insights
 | `move_kanban_item`               | Move a Kanban item to a different status column. Requires the project board to have a Status field.                                       |
 | `add_kanban_item`                | Attach an existing GitHub issue to a GitHub Project v2 Kanban board as an item.                                                           |
 | `delete_kanban_item`             | Remove an item from a GitHub Project v2 Kanban board without deleting the underlying issue.                                               |
+| `create_github_project`          | Create a new GitHub Project v2 (Kanban board) under a user or organization, optionally copying a template project (`template_project_number`) and linking to a repository. |
 | `create_github_issue_with_entry` | Create a GitHub issue AND automatically create a linked journal entry documenting the issue creation.                                     |
 | `close_github_issue_with_entry`  | Close a GitHub issue AND create a journal entry documenting the resolution.                                                               |
 | `get_github_milestones`          | List GitHub milestones for the repository with completion percentages and due dates.                                                      |

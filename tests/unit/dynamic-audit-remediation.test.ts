@@ -371,13 +371,13 @@ describe('Dynamic Audit Remediation (2026-11-26)', () => {
             vi.restoreAllMocks()
         })
 
-        it('B1 & B2: relaxInputSchemaForMcp relaxes all 109 registered tool schemas and refined ZodPipe schemas without fallback warnings', async () => {
+        it('B1 & B2: relaxInputSchemaForMcp relaxes all 110 registered tool schemas and refined ZodPipe schemas without fallback warnings', async () => {
             const warnSpy = vi.spyOn(logger, 'warning')
             const db = new DatabaseAdapter(':memory:')
             await db.initialize()
             try {
                 const tools = getTools(db, null)
-                expect(tools.length).toBeGreaterThanOrEqual(109)
+                expect(tools.length).toBeGreaterThanOrEqual(110)
 
                 for (const tool of tools) {
                     const relaxed = relaxInputSchemaForMcp(tool.inputSchema)

@@ -152,4 +152,32 @@ describe('Tool Output Schemas Invariant', () => {
         })
         expect(parsed.success).toBe(true)
     })
+
+    it('create_github_project outputSchema accepts success and partial-warning responses', () => {
+        const createProjectTool = tools.find((t) => t.name === 'create_github_project')
+        expect(createProjectTool?.outputSchema).toBeDefined()
+        const schema = createProjectTool?.outputSchema
+        if (schema === undefined || !('safeParse' in schema) || typeof schema.safeParse !== 'function') {
+            throw new Error('create_github_project outputSchema is missing safeParse')
+        }
+        const parsed = schema.safeParse({
+            success: true,
+            projectId: 'PVT_1',
+            projectNumber: 12,
+            title: 'Q3 Roadmap',
+            url: 'https://github.com/users/neverinfamous/projects/12',
+            shortDescription: null,
+            public: false,
+            owner: 'neverinfamous',
+            repo: 'memory-journal-mcp',
+            linkedToRepo: false,
+            copiedFromProjectNumber: 5,
+            statusFieldId: 'PVTSSF_1',
+            statusOptions: [{ id: 'opt1', name: 'Todo', color: 'GREEN' }],
+            warning: 'Created project but failed to link repository',
+            message: 'Created GitHub Project #12 (Q3 Roadmap)',
+            nextStep: 'To register this project in Memory Journal, call register_project or update_project with project_number: 12.',
+        })
+        expect(parsed.success).toBe(true)
+    })
 })

@@ -20,11 +20,13 @@ import type {
     CopilotReviewSummary,
     ProjectContext,
     KanbanBoard,
+    CreateGitHubProjectOptions,
     RepoStats,
     TrafficData,
     TrafficReferrer,
     PopularPath,
 } from '../../types/index.js'
+import type { CreateProjectResult } from './project-create.js'
 
 export type { RepoInfo, IssueDetails, PullRequestDetails }
 
@@ -371,6 +373,10 @@ export class GitHubIntegration {
         itemId: string
     ): Promise<{ success: boolean; error?: string }> {
         return this.projectsManager.deleteProjectItem(projectId, itemId)
+    }
+
+    async createProject(options: CreateGitHubProjectOptions): Promise<CreateProjectResult> {
+        return this.projectsManager.createProject(options)
     }
 
     async getMilestones(

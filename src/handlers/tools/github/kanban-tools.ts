@@ -1,7 +1,7 @@
 /**
- * GitHub Kanban Tools - 4 tools
+ * GitHub Kanban Tools - 5 tools
  *
- * Tools: get_kanban_board, move_kanban_item, add_kanban_item, delete_kanban_item
+ * Tools: get_kanban_board, move_kanban_item, add_kanban_item, delete_kanban_item, create_github_project
  */
 
 import { z } from 'zod'
@@ -12,6 +12,7 @@ import {
     MoveKanbanItemOutputSchema,
     AddKanbanItemOutputSchema,
     DeleteKanbanItemOutputSchema,
+    CreateGitHubProjectOutputSchema,
 } from './schemas.js'
 import { githubScopeInputFields } from './helpers.js'
 import {
@@ -20,6 +21,7 @@ import {
     handleGetKanbanBoard,
     handleMoveKanbanItem,
 } from './kanban-helpers.js'
+import { handleCreateGitHubProject } from './create-project-helper.js'
 
 const GetKanbanBoardInputSchema = z.object({
     ...githubScopeInputFields,
@@ -71,6 +73,33 @@ const DeleteKanbanItemInputSchema = z.object({
     item_id: z.string().describe('The project item ID to remove (from get_kanban_board)'),
     owner: z.string().optional().describe('Project owner - LEAVE EMPTY to auto-detect'),
     repo: z.string().optional().describe('Repository name - LEAVE EMPTY to auto-detect'),
+})
+
+const CreateGitHubProjectInputSchema = z.object({
+    ...githubScopeInputFields,
+    title: z.string().optional().describe('Title of the new GitHub Project v2 (Kanban board)'),
+    description: z
+        .string()
+        .optional()
+        .describe('Optional short description for the project (max 1000 chars)'),
+    public: z
+        .boolean()
+        .optional()
+        .describe('Whether the project is public (default: false / private)'),
+    link_repo: z
+        .boolean()
+        .optional()
+        .describe('Link the new project to the resolved repository (default: true when repo is resolved)'),
+    template_project_number: relaxedNumber()
+        .optional()
+        .describe(
+            'Optional existing GitHub Project number owned by the same owner to copy (preserves Board view layout and custom Status columns)'
+        ),
+    owner: z.string().optional().describe('Project owner (user or org) - LEAVE EMPTY to auto-detect'),
+    repo: z
+        .string()
+        .optional()
+        .describe('Repository name to link (or owner/repo) - LEAVE EMPTY to auto-detect'),
 })
 
 function buildGetKanbanBoardTool(context: ToolContext): ToolDefinition {
@@ -149,11 +178,31 @@ function buildDeleteKanbanItemTool(context: ToolContext): ToolDefinition {
     }
 }
 
+function buildCreateGitHubProjectTool(context: ToolContext): ToolDefinition {
+    return {
+        name: 'create_github_project',
+        title: 'Create GitHub Project',
+        description:
+            'Create a new GitHub Project v2 (Kanban board) under a user or organization, optionally copying a template project Board layout and Status columns via template_project_number and linking to a repository.',
+        group: 'github',
+        inputSchema: CreateGitHubProjectInputSchema,
+        outputSchema: CreateGitHubProjectOutputSchema,
+        annotations: {
+            readOnlyHint: false,
+            destructiveHint: false,
+            idempotentHint: false,
+            openWorldHint: true,
+        },
+        handler: (params: unknown) => handleCreateGitHubProject(context, params),
+    }
+}
+
 export function getKanbanTools(context: ToolContext): ToolDefinition[] {
     return [
         buildGetKanbanBoardTool(context),
         buildMoveKanbanItemTool(context),
         buildAddKanbanItemTool(context),
         buildDeleteKanbanItemTool(context),
+        buildCreateGitHubProjectTool(context),
     ]
 }

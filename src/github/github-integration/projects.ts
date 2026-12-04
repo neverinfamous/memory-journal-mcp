@@ -3,8 +3,13 @@ import { HOST_FILESYSTEM_PATH_RE } from '../../utils/error-helpers.js'
 import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
 import type { GitHubClient } from './client.js'
 import { groupItemsIntoColumns, type ProjectV2Data } from './kanban-columns.js'
-import type { KanbanBoard, ProjectV2StatusOption } from '../../types/index.js'
+import type {
+    CreateGitHubProjectOptions,
+    KanbanBoard,
+    ProjectV2StatusOption,
+} from '../../types/index.js'
 import { isCachedKanbanBoardOrNull } from './cache-helpers.js'
+import { createGitHubProjectV2, type CreateProjectResult } from './project-create.js'
 
 function toSafeGitHubError(error: unknown): string {
     const raw = error instanceof Error ? error.message : String(error)
@@ -444,5 +449,12 @@ export class ProjectsManager {
         } finally {
             if (typeof this.client.invalidateCache === 'function') this.client.invalidateCache('kanban:')
         }
+    }
+
+    async createProject(options: CreateGitHubProjectOptions): Promise<CreateProjectResult> {
+        return createGitHubProjectV2(this.client, options, async (owner, projectNumber, repo) => {
+            const { project } = await this.fetchProjectV2FromSources(owner, projectNumber, repo)
+            return project?.id ?? null
+        })
     }
 }
