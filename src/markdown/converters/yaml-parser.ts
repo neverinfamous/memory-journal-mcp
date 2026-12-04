@@ -52,36 +52,54 @@ function assignFrontmatterKey(
     })
 }
 
+function findNextLineBreak(
+    content: string,
+    pos: number
+): { breakIdx: number; nextLineStart: number } | null {
+    const nl = content.indexOf('\n', pos)
+    const cr = content.indexOf('\r', pos)
+    const breakIdx = nl === -1 ? cr : cr === -1 ? nl : Math.min(nl, cr)
+    if (breakIdx === -1) return null
+    const nextLineStart =
+        content.charCodeAt(breakIdx) === 0x0d && content.charCodeAt(breakIdx + 1) === 0x0a
+            ? breakIdx + 2
+            : breakIdx + 1
+    return { breakIdx, nextLineStart }
+}
+
 function extractFrontmatterHeaderBounds(
     content: string
 ): { fmLines: string[]; body: string } | null {
-    const firstNl = content.indexOf('\n')
-    if (firstNl === -1) return null
-    if (content.slice(0, firstNl).trim() !== '---') return null
+    const firstBreak = findNextLineBreak(content, 0)
+    if (firstBreak === null) return null
+    if (content.slice(0, firstBreak.breakIdx).trim() !== '---') return null
 
     const fmLines: string[] = []
-    let pos = firstNl + 1
-    const maxPos = Math.min(content.length, firstNl + 1 + MAX_FRONTMATTER_CONTENT_LENGTH)
+    let pos = firstBreak.nextLineStart
+    const maxPos = Math.min(content.length, pos + MAX_FRONTMATTER_CONTENT_LENGTH)
     while (pos < maxPos && fmLines.length < MAX_FRONTMATTER_LINES) {
-        const nextNl = content.indexOf('\n', pos)
-        const rawLine = nextNl === -1 ? content.slice(pos) : content.slice(pos, nextNl)
-        const cleanLine = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
-        if (cleanLine.trim() === '---') {
-            let bodyStart = nextNl === -1 ? content.length : nextNl + 1
+        const nextBreak = findNextLineBreak(content, pos)
+        const line =
+            nextBreak === null ? content.slice(pos) : content.slice(pos, nextBreak.breakIdx)
+        if (line.trim() === '---') {
+            let bodyStart = nextBreak === null ? content.length : nextBreak.nextLineStart
             if (bodyStart < content.length && content.charCodeAt(bodyStart) === 0x0d) {
                 bodyStart++
-            }
-            if (bodyStart < content.length && content.charCodeAt(bodyStart) === 0x0a) {
+                if (bodyStart < content.length && content.charCodeAt(bodyStart) === 0x0a) {
+                    bodyStart++
+                }
+            } else if (bodyStart < content.length && content.charCodeAt(bodyStart) === 0x0a) {
                 bodyStart++
             }
+            const rawBody = content.slice(bodyStart)
             return {
                 fmLines,
-                body: content.slice(bodyStart),
+                body: rawBody.includes('\r') ? rawBody.replace(/\r\n?/g, '\n') : rawBody,
             }
         }
-        fmLines.push(cleanLine)
-        if (nextNl === -1) break
-        pos = nextNl + 1
+        fmLines.push(line)
+        if (nextBreak === null) break
+        pos = nextBreak.nextLineStart
     }
     return null
 }
@@ -143,8 +161,7 @@ export function parseYamlFrontmatter(content: string): YamlParseResult {
     if (clean.length > MAX_FRONTMATTER_CONTENT_LENGTH || !clean.startsWith('---')) {
         return { metadata: createNullProtoRecord<string | string[]>(), body: clean }
     }
-    const normalized = clean.includes('\r') ? clean.replace(/\r\n?/g, '\n') : clean
-    const extracted = extractFrontmatterHeaderBounds(normalized)
+    const extracted = extractFrontmatterHeaderBounds(clean)
     if (extracted === null) {
         return { metadata: createNullProtoRecord<string | string[]>(), body: clean }
     }

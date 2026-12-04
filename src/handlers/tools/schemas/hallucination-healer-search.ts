@@ -6,6 +6,7 @@ import { healSortByField, healIncludeArchivedField } from './hallucination-heale
 import { normalizeProjectFields } from './hallucination-healer-scope.js'
 import { parsePositiveProjectNumber } from '../../../utils/safe-positive-int.js'
 import { getRequestContext } from '../../../utils/request-context.js'
+import { getActiveProjectRegistry } from '../../../codemode/worker/registry-state.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { ENTRY_TYPES } from '../../../types/entities.js'
 import {
@@ -238,9 +239,99 @@ function normalizeIsoDateField(obj: Record<string, unknown>, key: 'start_date' |
 }
 
 /** Read-safe preprocessor for search schemas: normalizes search filters without synthesizing `content` or write `tags`. */
+const NO_REGISTRY_SENTINEL = Symbol('no-registry')
+const UNMODIFIED_SEARCH_HEAL_CACHE = new WeakMap<object, unknown>()
+const CANONICAL_SEARCH_KEYS = new Set([
+    'query',
+    'limit',
+    'offset',
+    'workspace_id',
+    'project_number',
+    'entry_type',
+    'tags',
+    'exclude_tags',
+    'is_personal',
+    'sort_by',
+    'include_archived',
+    'start_date',
+    'end_date',
+    'issue_number',
+    'pr_number',
+    'pr_status',
+    'workflow_run_id',
+    'session_id',
+    'min_trust_score',
+    'validation_status',
+    'anchor_path',
+    'exclude_invalidated_anchors',
+    'mode',
+    'exact_match',
+    'compact',
+    'max_content_chars',
+    'include_neighbors',
+    'include_highlights',
+    'include_facets',
+    'skip_like_fallback',
+    'semantic_weight',
+    'fts_weight',
+    'threshold',
+])
+
+function hasAliasableTags(val: unknown): boolean {
+    if (typeof val === 'string') return true
+    if (!Array.isArray(val)) return false
+    for (const item of val as unknown[]) {
+        if (typeof item !== 'string') continue
+        const lower = item.toLowerCase().trim()
+        if (
+            (SESSION_SUMMARY_TAG_ALIASES.has(lower) && item !== 'session-summary') ||
+            lower === 'commit narrative' ||
+            lower === 'commit_narrative'
+        ) {
+            return true
+        }
+    }
+    return false
+}
+
+function isCanonicalDirectSearchRecord(obj: Record<string, unknown>): boolean {
+    for (const k in obj) {
+        if (!Object.hasOwn(obj, k)) continue
+        if (!CANONICAL_SEARCH_KEYS.has(k)) return false
+    }
+    const et = obj['entry_type']
+    if (et !== undefined && (typeof et !== 'string' || !SEARCH_ENTRY_TYPE_SET.has(et))) return false
+    const sortBy = obj['sort_by']
+    if (sortBy !== undefined && sortBy !== 'timestamp' && sortBy !== 'importance' && sortBy !== 'blended') {
+        return false
+    }
+    const vs = obj['validation_status']
+    if (vs !== undefined && vs !== 'none' && vs !== 'passed' && vs !== 'failed') return false
+    const arch = obj['include_archived']
+    if (arch !== undefined && typeof arch !== 'boolean') return false
+    if (typeof obj['project_number'] === 'string' || typeof obj['entry_id'] === 'string') return false
+    const startDate = obj['start_date']
+    if (typeof startDate === 'string' && (startDate.includes('T') || startDate.includes('t'))) {
+        return false
+    }
+    const endDate = obj['end_date']
+    if (typeof endDate === 'string' && (endDate.includes('T') || endDate.includes('t'))) {
+        return false
+    }
+    if (hasAliasableTags(obj['tags']) || hasAliasableTags(obj['exclude_tags'])) return false
+    return true
+}
+
 export function healSearchPayload(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
+
+    const activeReg = getActiveProjectRegistry() ?? NO_REGISTRY_SENTINEL
+    if (UNMODIFIED_SEARCH_HEAL_CACHE.get(val) === activeReg) return val
+    if (isCanonicalDirectSearchRecord(val)) {
+        UNMODIFIED_SEARCH_HEAL_CACHE.set(val, activeReg)
+        return val
+    }
 
     const obj: Record<string, unknown> = { ...val }
     let modified = false
@@ -296,5 +387,9 @@ export function healSearchPayload(val: unknown): unknown {
     if (normalizeProjectFields(obj)) modified = true
     if (healIncludeArchivedField(obj)) modified = true
 
-    return modified ? obj : val
+    if (!modified) {
+        UNMODIFIED_SEARCH_HEAL_CACHE.set(val, activeReg)
+        return val
+    }
+    return obj
 }

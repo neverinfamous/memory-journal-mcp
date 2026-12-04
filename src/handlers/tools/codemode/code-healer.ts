@@ -355,6 +355,9 @@ function rewriteSandboxNodeAndContextCalls(src: string): { code: string; synthes
                 accidentalBackticks: true,
             })
         } else if (
+            (executionCode.includes("'") ||
+                executionCode.includes('"') ||
+                executionCode.includes('`')) &&
             (DELIMITER_HEAL_PROP_OR_CALL_RE.test(executionCode) ||
                 (executionCode.includes('`') && DELIMITER_HEAL_VAR_RE.test(executionCode))) &&
             !isValidJsScript(executionCode)

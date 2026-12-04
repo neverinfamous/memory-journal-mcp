@@ -5,7 +5,7 @@
 
 import type { ProjectRegistryEntry } from '../../types/index.js'
 import { sameWorkspaceScope } from '../../utils/workspace-registry-match.js'
-import { readProjectRegistryPayload } from '../normalizers/generic-field-aliases.js'
+import { readProjectRegistryPayload } from './registry-state.js'
 import { parseStringContextPayload } from '../shared-context-parsers.js'
 
 export function isPlainRecord(val: unknown): val is Record<string, unknown> {

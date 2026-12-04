@@ -71,6 +71,19 @@ function isAuditResourceUri(normalizedTarget: string): boolean {
     )
 }
 
+function mayBeSensitiveResourceUri(raw: string): boolean {
+    const lower = raw.toLowerCase()
+    return (
+        lower.includes('team') ||
+        lower.includes('audit') ||
+        lower.includes('metrics') ||
+        lower.includes('insights') ||
+        raw.includes('%') ||
+        raw.includes('..') ||
+        raw.includes('\\')
+    )
+}
+
 function classifyAccessTarget(
     targetName: string,
     targetType: 'resource' | 'tool' | 'prompt' | 'protocol',
@@ -78,6 +91,13 @@ function classifyAccessTarget(
 ): { isTeam: boolean; isAudit: boolean; isAdmin: boolean } {
     if (targetType === 'protocol') {
         return { isTeam: false, isAudit: false, isAdmin: false }
+    }
+    if (targetType === 'resource' && !mayBeSensitiveResourceUri(targetName)) {
+        return {
+            isTeam: capabilities?.requiresTeamScope ?? false,
+            isAudit: capabilities?.requiresAuditScope ?? false,
+            isAdmin: capabilities?.requiresAdminScope ?? false,
+        }
     }
     const normalizedTarget =
         targetType === 'resource' ? canonicalizeMemoryResourceUri(targetName) : targetName.trim()

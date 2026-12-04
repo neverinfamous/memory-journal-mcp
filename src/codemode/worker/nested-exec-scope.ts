@@ -6,7 +6,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type * as vm from 'node:vm'
 import { transformAutoReturn } from '../auto-return.js'
-import { readProjectRegistryPayload } from '../normalizers/generic-field-aliases.js'
+import { readProjectRegistryPayload } from './registry-state.js'
 import { validateSandboxCode } from '../security.js'
 import { DEFAULT_SECURITY_CONFIG } from '../types.js'
 import { hasUnbalancedClosingDelimiter, stripCommentsAndStrings } from '../security-stripper.js'

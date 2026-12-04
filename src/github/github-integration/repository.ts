@@ -35,16 +35,17 @@ const RESOLVES_ISSUE_PATTERN = /(?:fix|fixes|resolve|resolves|close|closes)\s+#(
 
 /** Extract unique issue numbers referenced by "fixes #N"-style keywords in commit messages. */
 function extractResolvedIssueNumbers(messages: string[]): number[] {
-    const resolved: number[] = []
+    const seen = new Set<number>()
     for (const message of messages) {
+        if (!message.includes('#')) continue
         for (const match of message.matchAll(RESOLVES_ISSUE_PATTERN)) {
             const num = parseInt(match[1] ?? '', 10)
-            if (!isNaN(num) && !resolved.includes(num)) {
-                resolved.push(num)
+            if (!isNaN(num)) {
+                seen.add(num)
             }
         }
     }
-    return resolved
+    return [...seen]
 }
 
 export class RepositoryManager {

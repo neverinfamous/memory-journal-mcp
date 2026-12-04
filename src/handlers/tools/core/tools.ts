@@ -34,6 +34,7 @@ import {
     ListTagsSchema,
     ListTagsSchemaMcp,
 } from './schemas.js'
+import { normalizeSignificanceValue } from '../schemas/entry-constants.js'
 import { coerceSignificanceAlias } from '../schemas.js'
 import { linkRequestedRelationships } from '../relationship-linking.js'
 import { resolveEntryAnchors } from './staleness-tools.js'
@@ -89,11 +90,18 @@ async function executeCreateEntry(
     context: ToolContext
 ): Promise<Record<string, unknown> | ErrorResponse> {
     const { db, progress } = context
-    const paramsCopy: unknown = isRecord(params) ? { ...params } : params
-    if (getRequestContext()?.agentHealing !== false) {
-        coerceSignificanceAlias(paramsCopy)
+    let paramsToParse: unknown = params
+    if (
+        getRequestContext()?.agentHealing !== false &&
+        isRecord(params) &&
+        typeof params['significance_type'] === 'string' &&
+        normalizeSignificanceValue(params['significance_type']) !== params['significance_type']
+    ) {
+        const cloned = { ...params }
+        coerceSignificanceAlias(cloned)
+        paramsToParse = cloned
     }
-    const input = CreateEntrySchema.parse(paramsCopy)
+    const input = CreateEntrySchema.parse(paramsToParse)
     const scope = resolveCreateEntryScope(input, context.config)
     if ('errorResponse' in scope) return scope.errorResponse
     if ((input.relationships !== undefined && input.relationships.length > 0) || input.auto_link === true) {

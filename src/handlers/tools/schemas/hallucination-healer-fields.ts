@@ -390,3 +390,27 @@ export function healIncludeArchivedField(obj: Record<string, unknown>): boolean 
     }
     return modified
 }
+
+/** Promote a non-negative integer `cursor` string into `offset` or strip redundant duplicates. */
+export function healCursorOffsetField(obj: Record<string, unknown>): boolean {
+    if (typeof obj['cursor'] !== 'string') return false
+    const trimmed = obj['cursor'].trim()
+    if (!/^(?:0|[1-9]\d*)$/.test(trimmed)) return false
+    const parsed = Number(trimmed)
+    if (!Number.isSafeInteger(parsed) || String(parsed) !== trimmed) return false
+    const existingOffset = obj['offset']
+    if (existingOffset === undefined) {
+        obj['offset'] = parsed
+        Reflect.deleteProperty(obj, 'cursor')
+        return true
+    }
+    const offsetStr =
+        typeof existingOffset === 'string' || typeof existingOffset === 'number'
+            ? String(existingOffset).trim()
+            : undefined
+    if (offsetStr === trimmed) {
+        Reflect.deleteProperty(obj, 'cursor')
+        return true
+    }
+    return false
+}

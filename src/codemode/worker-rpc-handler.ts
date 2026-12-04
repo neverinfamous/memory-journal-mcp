@@ -13,6 +13,8 @@ import {
 import { createNullProtoRecord } from '../utils/type-guards.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { isCallable } from './worker/result-proxy-aliases.js'
+import { METHOD_ALIASES } from './constants/method-aliases.js'
+import { applyArgInterceptions } from './param-normalizer.js'
 
 function safePostRpcResponse(hostPort: MessagePort, response: RpcResponse): void {
     try {
@@ -50,6 +52,7 @@ export interface HostBaselineRpcFlags {
     readonly?: boolean
     dryRun?: boolean
     useTestDb?: boolean
+    interceptArgs?: boolean
 }
 
 function buildRpcOverrides(
@@ -105,6 +108,14 @@ export interface CachedAllowedMethods {
 
 const ALLOWED_METHODS_CACHE = new WeakMap<Record<string, unknown>, CachedAllowedMethods>()
 
+function collectCallableKeys(obj: object): string[] {
+    const methods: string[] = []
+    for (const [methodName, methodValue] of Object.entries(obj)) {
+        if (typeof methodValue === 'function') methods.push(methodName)
+    }
+    return methods
+}
+
 export function getAllowedMethodMetadata(apiBindings: Record<string, unknown>): CachedAllowedMethods {
     const cached = ALLOWED_METHODS_CACHE.get(apiBindings)
     if (cached !== undefined) return cached
@@ -115,10 +126,7 @@ export function getAllowedMethodMetadata(apiBindings: Record<string, unknown>): 
         if (typeof value === 'function') {
             topLevel.push(key)
         } else if (typeof value === 'object' && value !== null) {
-            const methods: string[] = []
-            for (const [methodName, methodValue] of Object.entries(value)) {
-                if (typeof methodValue === 'function') methods.push(methodName)
-            }
+            const methods = collectCallableKeys(value)
             if (methods.length > 0) {
                 methodList[key] = methods
                 methodSets[key] = new Set(methods)
@@ -138,6 +146,50 @@ export function getAllowedMethodMetadata(apiBindings: Record<string, unknown>): 
     return entry
 }
 
+function isRpcMethodAllowed(
+    methodList: Record<string, string[] | ReadonlySet<string>>,
+    group: string,
+    method: string
+): boolean {
+    const allowedMethods = Object.hasOwn(methodList, group) ? methodList[group] : undefined
+    if (allowedMethods === undefined) return false
+    return Array.isArray(allowedMethods)
+        ? allowedMethods.includes(method)
+        : allowedMethods.has(method)
+}
+
+function prepareSafeRpcArgs(
+    req: RpcRequest,
+    configuredMaxToolInputElements?: number,
+    hostBaselineFlags?: HostBaselineRpcFlags
+): { ok: true; args: unknown[] } | { ok: false; result: unknown } {
+    const rawArgs = Array.isArray(req.args) ? req.args : []
+    if (rawArgs.length === 0) return { ok: true, args: rawArgs }
+    const maxElements = resolveEffectiveMaxToolInputElements(configuredMaxToolInputElements)
+    if (exceedsMaxToolInputElements(rawArgs, maxElements)) {
+        return {
+            ok: false,
+            result: {
+                success: false,
+                error: `Tool input exceeds maximum of ${String(maxElements)} elements.`,
+                code: 'VALIDATION_ERROR',
+                category: 'validation',
+                recoverable: false,
+            },
+        }
+    }
+    if (rawArgs.length === 1 && rawArgs[0] !== null && typeof rawArgs[0] === 'object') {
+        markValidatedToolInput(rawArgs[0], maxElements)
+    }
+    if (hostBaselineFlags?.interceptArgs !== true) return { ok: true, args: rawArgs }
+    const canonicalMethod = METHOD_ALIASES[req.group]?.[req.method] ?? req.method
+    const intercept = applyArgInterceptions(canonicalMethod, rawArgs, {
+        deferTeamProjectCheck: true,
+    })
+    if ('error' in intercept) return { ok: false, result: intercept.error }
+    return { ok: true, args: intercept.args }
+}
+
 export async function handleRpcRequest(
     req: RpcRequest,
     apiBindings: Record<string, unknown>,
@@ -146,55 +198,28 @@ export async function handleRpcRequest(
     configuredMaxToolInputElements?: number,
     hostBaselineFlags?: HostBaselineRpcFlags
 ): Promise<void> {
-    if (typeof req !== 'object' || req === null || typeof req.id !== 'number') {
-        return
-    }
+    if (typeof req !== 'object' || req === null || typeof req.id !== 'number') return
     const response: RpcResponse = { id: req.id }
-
     try {
         if (typeof req.group !== 'string' || typeof req.method !== 'string') {
             response.error = 'Malformed RPC request: group and method must be strings'
             safePostRpcResponse(hostPort, response)
             return
         }
-
-        const allowedMethods = Object.hasOwn(methodList, req.group)
-            ? methodList[req.group]
-            : undefined
-        const isAllowed =
-            allowedMethods === undefined
-                ? false
-                : Array.isArray(allowedMethods)
-                  ? allowedMethods.includes(req.method)
-                  : allowedMethods.has(req.method)
-        if (!isAllowed) {
+        if (!isRpcMethodAllowed(methodList, req.group, req.method)) {
             response.error = `Unauthorized method invocation: ${req.group}.${req.method}`
             safePostRpcResponse(hostPort, response)
             return
         }
-
-        const safeArgs = Array.isArray(req.args) ? req.args : []
-        if (safeArgs.length > 0) {
-            const maxElements = resolveEffectiveMaxToolInputElements(configuredMaxToolInputElements)
-            if (exceedsMaxToolInputElements(safeArgs, maxElements)) {
-                response.result = {
-                    success: false,
-                    error: `Tool input exceeds maximum of ${String(maxElements)} elements.`,
-                    code: 'VALIDATION_ERROR',
-                    category: 'validation',
-                    recoverable: false,
-                }
-                safePostRpcResponse(hostPort, response)
-                return
-            }
-            if (safeArgs.length === 1 && safeArgs[0] !== null && typeof safeArgs[0] === 'object') {
-                markValidatedToolInput(safeArgs[0], maxElements)
-            }
+        const prepared = prepareSafeRpcArgs(req, configuredMaxToolInputElements, hostBaselineFlags)
+        if (!prepared.ok) {
+            response.result = prepared.result
+            safePostRpcResponse(hostPort, response)
+            return
         }
         const target = resolveRpcTarget(req, apiBindings)
-
         if (isCallable(target)) {
-            const callFn = (): Promise<unknown> => Promise.resolve(target(...safeArgs))
+            const callFn = (): Promise<unknown> => Promise.resolve(target(...prepared.args))
             const overrides = buildRpcOverrides(req, hostBaselineFlags)
             response.result =
                 overrides !== undefined
@@ -206,6 +231,5 @@ export async function handleRpcRequest(
     } catch (err) {
         response.error = sanitizeErrorForLogging(err instanceof Error ? err.message : String(err))
     }
-
     safePostRpcResponse(hostPort, response)
 }

@@ -140,9 +140,8 @@ export function getSearchFacets(
         }
     }
 
-    const singleTokenTrigramMiss =
-        trigramRan && trigramPlan !== null && trigramPlan.verifyTokens.length === 1 && !trigramPlan.truncated
-    if (!singleTokenTrigramMiss) {
+    const exhaustiveTrigramMiss = trigramRan && trigramPlan !== null && !trigramPlan.truncated
+    if (!exhaustiveTrigramMiss) {
         const likeConds = [...baseFilterConds, `e.content LIKE '%' || ? || '%' ESCAPE '\\'`]
         const likeParams = [...baseFilterParams, sanitizeSearchQuery(queryStr)]
         const combined = executeMaterializedLikeFacetQuery(db, likeConds, likeParams, expandedFilterTags)
@@ -214,7 +213,9 @@ function runNonFtsFacetQueries(
             'FROM memory_journal e',
             seededConds,
             seededParams,
-            expandedFilterTags
+            expandedFilterTags,
+            undefined,
+            expandedFilterTags.length > 0
         )
         return formatCombinedFacetRows(combined)
     }
@@ -263,18 +264,28 @@ function executeMaterializedBaseFacetQuery(
     baseConditions: string[],
     baseParams: unknown[],
     expandedFilterTags: string[],
-    leadingSeedCte?: { cteSql: string; params: string[] }
+    leadingSeedCte?: { cteSql: string; params: string[] },
+    preFilterBaseByTags = false
 ): { tagsRows: { name: string; cnt: number }[]; entryTypesRows: { name: string; cnt: number }[] } {
-    const baseWhere = baseConditions.length > 0 ? `WHERE ${baseConditions.join(' AND ')}` : ''
     const seedParams = leadingSeedCte?.params ?? []
     const {
         filterTagsCte,
         filterTagsParams,
+        baseTagSql,
+        baseTagParams,
         tagFilterSql,
         tagFilterParams,
         typeFilterSql,
         typeFilterParams,
-    } = buildFtsFacetTagClauses(expandedFilterTags, baseParams.length + seedParams.length)
+    } = buildFtsFacetTagClauses(
+        expandedFilterTags,
+        baseParams.length + seedParams.length,
+        preFilterBaseByTags
+    )
+    const effectiveBaseConds = baseTagSql !== '' ? [...baseConditions, baseTagSql] : baseConditions
+    const effectiveBaseParams = baseTagParams.length > 0 ? [...baseParams, ...baseTagParams] : baseParams
+    const baseWhere =
+        effectiveBaseConds.length > 0 ? `WHERE ${effectiveBaseConds.join(' AND ')}` : ''
     const seedCtePrefix = leadingSeedCte !== undefined ? `${leadingSeedCte.cteSql},\n        ` : ''
     const sql = `
         WITH ${seedCtePrefix}${filterTagsCte}${baseCteName} AS MATERIALIZED (
@@ -303,7 +314,13 @@ function executeMaterializedBaseFacetQuery(
     `
     const rows = db
         .prepare<unknown[], { kind: string; name: string; cnt: number }>(sql)
-        .all(...seedParams, ...filterTagsParams, ...baseParams, ...tagFilterParams, ...typeFilterParams)
+        .all(
+            ...seedParams,
+            ...filterTagsParams,
+            ...effectiveBaseParams,
+            ...tagFilterParams,
+            ...typeFilterParams
+        )
     const tagsRows: { name: string; cnt: number }[] = []
     const entryTypesRows: { name: string; cnt: number }[] = []
     for (const row of rows) {

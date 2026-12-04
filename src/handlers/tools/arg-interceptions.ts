@@ -109,32 +109,47 @@ function getReverseProjectMap(
 }
 
 const projectNamesInjected = new WeakSet()
+const SKIP_PROJECT_INJECT_KEYS = new Set([
+    'tags',
+    '_meta',
+    'highlights',
+    'facets',
+    'importanceBreakdown',
+])
+
+export function isProjectNamesInjected(obj: unknown): boolean {
+    return obj !== undefined && obj !== null && typeof obj === 'object' && projectNamesInjected.has(obj)
+}
 
 function injectProjectNamesRecursive(
     obj: unknown,
     reverseMap: ReadonlyMap<number, string>,
     depth: number,
-    seen: WeakSet<object>
-): boolean {
+    seen?: WeakSet<object>
+): { mutated: boolean; nextSeen: WeakSet<object> | undefined } {
     if (depth > 10 || obj === undefined || obj === null || typeof obj !== 'object') {
-        return false
+        return { mutated: false, nextSeen: seen }
     }
-    if (seen.has(obj)) return false
-    seen.add(obj)
+    let activeSeen = seen
+    if (activeSeen !== undefined) {
+        if (activeSeen.has(obj)) return { mutated: false, nextSeen: activeSeen }
+        activeSeen.add(obj)
+    }
 
     let mutated = false
     if (Array.isArray(obj)) {
         for (const item of obj as unknown[]) {
             if (typeof item === 'object' && item !== null) {
-                if (injectProjectNamesRecursive(item, reverseMap, depth + 1, seen)) {
-                    mutated = true
-                }
+                activeSeen ??= new WeakSet([obj])
+                const childRes = injectProjectNamesRecursive(item, reverseMap, depth + 1, activeSeen)
+                activeSeen = childRes.nextSeen
+                if (childRes.mutated) mutated = true
             }
         }
-        return mutated
+        return { mutated, nextSeen: activeSeen }
     }
 
-    if (!isRecord(obj)) return false
+    if (!isRecord(obj)) return { mutated: false, nextSeen: activeSeen }
     const record = obj
     const pNum =
         typeof record['projectNumber'] === 'number'
@@ -151,15 +166,16 @@ function injectProjectNamesRecursive(
         }
     }
     for (const key in record) {
-        if (!Object.hasOwn(record, key)) continue
+        if (!Object.hasOwn(record, key) || SKIP_PROJECT_INJECT_KEYS.has(key)) continue
         const child = record[key]
         if (typeof child === 'object' && child !== null) {
-            if (injectProjectNamesRecursive(child, reverseMap, depth + 1, seen)) {
-                mutated = true
-            }
+            activeSeen ??= new WeakSet([obj])
+            const childRes = injectProjectNamesRecursive(child, reverseMap, depth + 1, activeSeen)
+            activeSeen = childRes.nextSeen
+            if (childRes.mutated) mutated = true
         }
     }
-    return mutated
+    return { mutated, nextSeen: activeSeen }
 }
 
 /**
@@ -179,7 +195,7 @@ export function injectProjectNames(
     }
     const reverseMap = getReverseProjectMap(registry)
     if (reverseMap.size > 0) {
-        const mutated = injectProjectNamesRecursive(obj, reverseMap, depth, seen ?? new WeakSet())
+        const { mutated } = injectProjectNamesRecursive(obj, reverseMap, depth, seen)
         if (mutated) {
             invalidateSerializedPayload(obj)
         }

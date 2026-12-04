@@ -125,6 +125,11 @@ beforeAll(async () => {
         timestamp: new Date().toISOString(),
         isPersonal: true,
         tags: [],
+        significanceType: null,
+        autoContext: null,
+        deletedAt: null,
+        isArchived: false,
+        version: 1,
     })
 })
 
@@ -175,6 +180,11 @@ test('addEntry', async ({ bench }) => {
             timestamp: new Date().toISOString(),
             isPersonal: true,
             tags: [],
+            significanceType: null,
+            autoContext: null,
+            deletedAt: null,
+            isArchived: false,
+            version: 1,
         })
     }).run()
 })

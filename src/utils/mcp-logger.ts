@@ -191,12 +191,11 @@ export class McpLogger {
         skipRootMessage = false
     ): Record<string, unknown> {
         const sanitized = createNullProtoRecord()
-        const entries = Object.entries(record)
-        const limit = Math.min(entries.length, MAX_LOG_SCRUB_OBJECT_KEYS)
-        for (let i = 0; i < limit; i++) {
-            const pair = entries[i]
-            if (pair === undefined) continue
-            const [k, v] = pair
+        let count = 0
+        let extra = 0
+        for (const k in record) {
+            if (!Object.hasOwn(record, k)) continue
+            const v = record[k]
             if (
                 (skipRootMessage && k === 'message') ||
                 k === '__proto__' ||
@@ -207,14 +206,19 @@ export class McpLogger {
             ) {
                 continue
             }
+            if (count >= MAX_LOG_SCRUB_OBJECT_KEYS) {
+                extra++
+                continue
+            }
+            count++
             const safeKey = sanitizeErrorForLogging(sliceForLogScrub(k)).replace(/[\r\n]+/g, ' ')
             sanitized[safeKey] =
                 SENSITIVE_KEY_RE.test(k) && v !== undefined && v !== null && v !== ''
                     ? '[REDACTED]'
                     : this.sanitizeValue(v, depth + 1, seen, budget)
         }
-        if (entries.length > MAX_LOG_SCRUB_OBJECT_KEYS) {
-            sanitized['_truncatedKeys'] = entries.length - MAX_LOG_SCRUB_OBJECT_KEYS
+        if (extra > 0) {
+            sanitized['_truncatedKeys'] = extra
         }
         return sanitized
     }

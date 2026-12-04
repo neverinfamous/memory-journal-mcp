@@ -127,32 +127,77 @@ export function inheritRootBatchScope(
     }
 }
 
+function hasRootBatchAliases(obj: Record<string, unknown>): boolean {
+    for (const k of ROOT_WORKSPACE_PROMOTE_KEYS) {
+        if (typeof obj[k] === 'string' && obj[k].trim() !== '') return true
+    }
+    for (const k of ROOT_NUMERIC_PROJECT_KEYS) {
+        if (obj[k] !== undefined) return true
+    }
+    for (const k of ROOT_NAMED_PROJECT_KEYS) {
+        const raw = obj[k]
+        if (typeof raw === 'number') return true
+        if (typeof raw === 'string' && raw.trim() !== '' && raw.trim() !== '*') return true
+    }
+    return false
+}
+
+function resolveBatchItemInheritance(
+    itemObj: Record<string, unknown>,
+    rootObj: Record<string, unknown>,
+    inheritProject: boolean,
+    inheritWorkspaceOnItemProject = false
+): Record<string, unknown> {
+    const cloned: Record<string, unknown> = { ...itemObj }
+    inheritRootBatchScope(cloned, rootObj, inheritProject, inheritWorkspaceOnItemProject)
+    for (const k in cloned) {
+        if (Object.hasOwn(cloned, k) && !Object.is(cloned[k], itemObj[k])) return cloned
+    }
+    return itemObj
+}
+
 export function preprocessBatchCreateEntries(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (Array.isArray(val)) {
         return { entries: val as unknown[] }
     }
-    if (isRecord(val)) {
-        const obj: Record<string, unknown> = { ...val }
-        normalizeRootBatchAliases(obj)
-        if (obj['entries'] === undefined && Array.isArray(obj['items'])) {
-            obj['entries'] = obj['items']
-            Reflect.deleteProperty(obj, 'items')
+    if (!isRecord(val)) return val
+
+    const needRootAlias = hasRootBatchAliases(val)
+    const needEntriesAlias = val['entries'] === undefined && Array.isArray(val['items'])
+    const rawEntries = needEntriesAlias ? val['items'] : val['entries']
+    let rootClone: Record<string, unknown> | undefined
+    const getRoot = (): Record<string, unknown> => (rootClone ??= { ...val })
+
+    if (needRootAlias) {
+        normalizeRootBatchAliases(getRoot())
+    }
+    if (needEntriesAlias) {
+        const obj = getRoot()
+        obj['entries'] = obj['items']
+        Reflect.deleteProperty(obj, 'items')
+    }
+    const activeRoot = rootClone ?? val
+    if (Array.isArray(rawEntries)) {
+        let itemsChanged = false
+        const mapped = new Array<unknown>(rawEntries.length)
+        for (let i = 0; i < rawEntries.length; i++) {
+            const e: unknown = rawEntries[i]
+            if (isRecord(e)) {
+                const updated = resolveBatchItemInheritance(e, activeRoot, true, true)
+                if (updated !== e) itemsChanged = true
+                mapped[i] = updated
+            } else {
+                mapped[i] = e
+            }
         }
-        if (Array.isArray(obj['entries'])) {
-            obj['entries'] = obj['entries'].map((e: unknown) => {
-                if (isRecord(e)) {
-                    const eObj: Record<string, unknown> = { ...e }
-                    inheritRootBatchScope(eObj, obj, true, true)
-                    return eObj
-                }
-                return e
-            })
+        if (itemsChanged || rootClone !== undefined) {
+            const obj = getRoot()
+            obj['entries'] = itemsChanged ? mapped : rawEntries
             return obj
         }
-        return obj
     }
-    return val
+    return rootClone ?? val
 }
 
 export function preprocessBatchUpdates(val: unknown, propagateRootProject = true): unknown {
@@ -160,38 +205,51 @@ export function preprocessBatchUpdates(val: unknown, propagateRootProject = true
     if (!Array.isArray(val) && !isRecord(val)) {
         return val
     }
-    const obj: Record<string, unknown> = Array.isArray(val)
-        ? { updates: val as unknown[] }
-        : { ...val }
+    let rootClone: Record<string, unknown> | undefined
+    const getRoot = (): Record<string, unknown> =>
+        (rootClone ??= Array.isArray(val) ? { updates: val as unknown[] } : { ...val })
 
-    normalizeRootBatchAliases(obj)
-    let updatesArr = obj['updates']
-    if (updatesArr === undefined && Array.isArray(obj['items'])) {
-        updatesArr = obj['items']
-        obj['updates'] = updatesArr
-        Reflect.deleteProperty(obj, 'items')
+    const srcObj: Record<string, unknown> | undefined = Array.isArray(val) ? undefined : val
+    if (srcObj !== undefined) {
+        if (hasRootBatchAliases(srcObj)) {
+            normalizeRootBatchAliases(getRoot())
+        }
+        if (srcObj['updates'] === undefined && Array.isArray(srcObj['items'])) {
+            const obj = getRoot()
+            obj['updates'] = srcObj['items']
+            Reflect.deleteProperty(obj, 'items')
+        } else if (srcObj['updates'] === undefined && Array.isArray(srcObj['entries'])) {
+            const obj = getRoot()
+            obj['updates'] = srcObj['entries']
+            Reflect.deleteProperty(obj, 'entries')
+        }
     }
-    if (updatesArr === undefined && Array.isArray(obj['entries'])) {
-        updatesArr = obj['entries']
-        obj['updates'] = updatesArr
-        Reflect.deleteProperty(obj, 'entries')
-    }
+    const activeRoot = rootClone ?? (Array.isArray(val) ? getRoot() : val)
+    const updatesArr = activeRoot['updates']
     if (Array.isArray(updatesArr)) {
-        const newUpdates = updatesArr.map((u: unknown) => {
+        let itemsChanged = false
+        const newUpdates = new Array<unknown>(updatesArr.length)
+        for (let i = 0; i < updatesArr.length; i++) {
+            const u: unknown = updatesArr[i]
             if (isRecord(u)) {
-                const uObj: Record<string, unknown> = { ...u }
-                if (uObj['id'] !== undefined && uObj['entry_id'] === undefined) {
-                    uObj['entry_id'] = uObj['id']
-                    Reflect.deleteProperty(uObj, 'id')
-                }
-                inheritRootBatchScope(uObj, obj, propagateRootProject)
-                return uObj
+                const needsId = u['id'] !== undefined && u['entry_id'] === undefined
+                let uObj = needsId ? { ...u, entry_id: u['id'] } : u
+                if (needsId) Reflect.deleteProperty(uObj, 'id')
+                const inherited = resolveBatchItemInheritance(uObj, activeRoot, propagateRootProject)
+                if (inherited !== uObj) uObj = inherited
+                if (uObj !== u) itemsChanged = true
+                newUpdates[i] = uObj
+            } else {
+                newUpdates[i] = u
             }
-            return u
-        })
-        return { ...obj, updates: newUpdates }
+        }
+        if (itemsChanged || rootClone !== undefined) {
+            const obj = getRoot()
+            obj['updates'] = itemsChanged ? newUpdates : updatesArr
+            return obj
+        }
     }
-    return obj
+    return rootClone ?? val
 }
 
 function parseBatchIdItem(item: unknown): unknown {
@@ -212,21 +270,44 @@ export function preprocessBatchDeleteIds(val: unknown): unknown {
     if (Array.isArray(val)) {
         return { entry_ids: (val as unknown[]).map(parseBatchIdItem) }
     }
-    if (isRecord(val)) {
-        const obj: Record<string, unknown> = { ...val }
-        normalizeRootBatchAliases(obj)
+    if (!isRecord(val)) return val
+
+    const needRootAlias = hasRootBatchAliases(val)
+    let aliasFound: string | undefined
+    if (val['entry_ids'] === undefined) {
         for (const aliasKey of ['entryIds', 'ids', 'entry_id', 'entryId', 'id', 'items', 'entries'] as const) {
-            if (obj[aliasKey] !== undefined && obj['entry_ids'] === undefined) {
-                const raw = obj[aliasKey]
-                obj['entry_ids'] = Array.isArray(raw) ? raw : [raw]
-                Reflect.deleteProperty(obj, aliasKey)
+            if (val[aliasKey] !== undefined) {
+                aliasFound = aliasKey
                 break
             }
         }
-        if (Array.isArray(obj['entry_ids'])) {
-            obj['entry_ids'] = obj['entry_ids'].map(parseBatchIdItem)
-        }
-        return obj
     }
-    return val
+    const rawIds = aliasFound !== undefined ? val[aliasFound] : val['entry_ids']
+    let rootClone: Record<string, unknown> | undefined
+    const getRoot = (): Record<string, unknown> => (rootClone ??= { ...val })
+
+    if (needRootAlias) {
+        normalizeRootBatchAliases(getRoot())
+    }
+    if (aliasFound !== undefined) {
+        const obj = getRoot()
+        obj['entry_ids'] = Array.isArray(rawIds) ? rawIds : [rawIds]
+        Reflect.deleteProperty(obj, aliasFound)
+    }
+    const currentIds = (rootClone ?? val)['entry_ids']
+    if (Array.isArray(currentIds)) {
+        let changed = false
+        for (const item of currentIds) {
+            const parsed = parseBatchIdItem(item)
+            if (parsed !== item) {
+                changed = true
+                break
+            }
+        }
+        if (changed) {
+            const obj = getRoot()
+            obj['entry_ids'] = (currentIds as unknown[]).map(parseBatchIdItem)
+        }
+    }
+    return rootClone ?? val
 }

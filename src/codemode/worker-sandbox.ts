@@ -327,16 +327,16 @@ export class WorkerSandbox {
         maxToolInputElements?: number,
         readonlyMode?: boolean,
         dryRunMode?: boolean,
-        useTestDbMode?: boolean
+        useTestDbMode?: boolean,
+        healingEnabled?: boolean
     ): void {
-        const hostBaselineFlags =
-            readonlyMode === true || dryRunMode === true || useTestDbMode === true
-                ? {
-                      ...(readonlyMode === true ? { readonly: true } : {}),
-                      ...(dryRunMode === true ? { dryRun: true } : {}),
-                      ...(useTestDbMode === true ? { useTestDb: true } : {}),
-                  }
-                : undefined
+        const interceptArgs = healingEnabled !== false
+        const hostBaselineFlags = {
+            ...(readonlyMode === true ? { readonly: true } : {}),
+            ...(dryRunMode === true ? { dryRun: true } : {}),
+            ...(useTestDbMode === true ? { useTestDb: true } : {}),
+            ...(interceptArgs ? { interceptArgs: true } : {}),
+        }
         hostPort.on('message', (msg: RpcRequest) => {
             void handleRpcRequest(
                 msg,
@@ -413,7 +413,7 @@ export class WorkerSandbox {
                 timeoutHandle.unref()
 
                 this.currentExecution = { resolve, hostPort, startTime, startRss, timeoutHandle }
-                this.attachHostRpcHandler(hostPort, apiBindings, methodSets, modeFlags?.maxToolInputElements, readonlyMode, modeFlags?.dryRunMode, modeFlags?.useTestDbMode)
+                this.attachHostRpcHandler(hostPort, apiBindings, methodSets, modeFlags?.maxToolInputElements, readonlyMode, modeFlags?.dryRunMode, modeFlags?.useTestDbMode, modeFlags?.healingEnabled)
                 this.worker?.ref()
 
                 this.dispatchWorkerMessage({

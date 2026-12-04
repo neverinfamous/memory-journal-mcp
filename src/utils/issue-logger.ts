@@ -92,13 +92,17 @@ export function sanitizeIssueInput(
         }
         if (!isRecord(value)) return '[Unserializable]'
         const clean: Record<string, unknown> = {}
-        const entries = Object.entries(value)
-        const limit = Math.min(entries.length, MAX_ISSUE_COLLECTION_ITEMS)
-        for (let i = 0; i < limit; i++) {
-            const pair = entries[i]
-            if (pair === undefined) continue
-            const [k, v] = pair
+        let count = 0
+        let extra = 0
+        for (const k in value) {
+            if (!Object.hasOwn(value, k)) continue
+            const v = value[k]
             if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON' || typeof v === 'function') continue
+            if (count >= MAX_ISSUE_COLLECTION_ITEMS) {
+                extra++
+                continue
+            }
+            count++
             const safeKey = scrubAndTruncateIssueString(k, 256)
             if (SENSITIVE_KEY_RE.test(k) || (safeKey !== k && SENSITIVE_KEY_RE.test(safeKey))) {
                 clean[safeKey] = '[REDACTED]'
@@ -106,8 +110,8 @@ export function sanitizeIssueInput(
                 clean[safeKey] = sanitizeIssueInput(v, depth + 1, seen, budget)
             }
         }
-        if (entries.length > MAX_ISSUE_COLLECTION_ITEMS) {
-            clean['_truncatedKeys'] = entries.length - MAX_ISSUE_COLLECTION_ITEMS
+        if (extra > 0) {
+            clean['_truncatedKeys'] = extra
         }
         return clean
     } finally {

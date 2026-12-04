@@ -33,6 +33,9 @@ let savedEncKey: string | undefined
 let savedDbEncKey: string | undefined
 let savedLogLevel: string | undefined
 
+const BENCH_CLAIM_IAT = Math.floor(Date.now() / 1000)
+const BENCH_CLAIM_EXP = BENCH_CLAIM_IAT + 3600
+
 const CLEAN_SCRIPT =
     'const res = await mj.core.getRecentEntries({ limit: 5, workspace_id: "bench-ws" }); return res.entries?.length ?? 0;'
 const ALIASED_SCRIPT =
@@ -85,7 +88,16 @@ beforeAll(async () => {
         throw new Error('Benchmark pre-flight failed for getOrCreateCodemodeBundle')
     }
     const execProbe = (await runWithAuthContext(
-        { authenticated: true, claims: { sub: 'bench-preflight-1', scopes: ['full'] }, scopes: ['full'] },
+        {
+            authenticated: true,
+            claims: {
+                sub: 'bench-preflight-1',
+                scopes: ['full'],
+                iat: BENCH_CLAIM_IAT,
+                exp: BENCH_CLAIM_EXP,
+            },
+            scopes: ['full'],
+        },
         () =>
             callTool(
                 'mj_execute_code',
@@ -100,7 +112,16 @@ beforeAll(async () => {
         throw new Error(`Benchmark pre-flight failed for mj_execute_code: ${JSON.stringify(execProbe)}`)
     }
     const rpcProbe = (await runWithAuthContext(
-        { authenticated: true, claims: { sub: 'bench-preflight-2', scopes: ['full'] }, scopes: ['full'] },
+        {
+            authenticated: true,
+            claims: {
+                sub: 'bench-preflight-2',
+                scopes: ['full'],
+                iat: BENCH_CLAIM_IAT,
+                exp: BENCH_CLAIM_EXP,
+            },
+            scopes: ['full'],
+        },
         () =>
             callTool(
                 'mj_execute_code',
@@ -143,7 +164,7 @@ test('healCodeModeScript (fast-path no-op x200)', async ({ bench }) => {
     let sink = 0
     await bench('healCodeModeScript (fast-path no-op x200)', () => {
         for (let i = 0; i < 200; i++) {
-            sink += runHeal(CLEAN_SCRIPT).code.length
+            sink += runHeal(CLEAN_SCRIPT).length
         }
         if (sink < 0) throw new Error('Unreachable')
     }).run()
@@ -154,7 +175,7 @@ test('healCodeModeScript (import rewrite x200)', async ({ bench }) => {
     let sink = 0
     await bench('healCodeModeScript (import rewrite x200)', () => {
         for (let i = 0; i < 200; i++) {
-            sink += runHeal(ALIASED_SCRIPT).code.length
+            sink += runHeal(ALIASED_SCRIPT).length
         }
         if (sink < 0) throw new Error('Unreachable')
     }).run()
@@ -175,7 +196,16 @@ test('callTool mj_execute_code (warm worker scalar)', async ({ bench }) => {
     let scalarIter = 0
     await bench('callTool mj_execute_code (warm worker scalar)', async () => {
         const res = (await runWithAuthContext(
-            { authenticated: true, claims: { sub: `bench-scalar-${String(++scalarIter)}`, scopes: ['full'] }, scopes: ['full'] },
+            {
+                authenticated: true,
+                claims: {
+                    sub: `bench-scalar-${String(++scalarIter)}`,
+                    scopes: ['full'],
+                    iat: BENCH_CLAIM_IAT,
+                    exp: BENCH_CLAIM_EXP,
+                },
+                scopes: ['full'],
+            },
             () =>
                 callTool(
                     'mj_execute_code',
@@ -196,7 +226,16 @@ test('callTool mj_execute_code (warm worker RPC)', async ({ bench }) => {
     let rpcIter = 0
     await bench('callTool mj_execute_code (warm worker RPC)', async () => {
         const res = (await runWithAuthContext(
-            { authenticated: true, claims: { sub: `bench-rpc-${String(++rpcIter)}`, scopes: ['full'] }, scopes: ['full'] },
+            {
+                authenticated: true,
+                claims: {
+                    sub: `bench-rpc-${String(++rpcIter)}`,
+                    scopes: ['full'],
+                    iat: BENCH_CLAIM_IAT,
+                    exp: BENCH_CLAIM_EXP,
+                },
+                scopes: ['full'],
+            },
             () =>
                 callTool(
                     'mj_execute_code',
@@ -219,7 +258,16 @@ test('callTool mj_execute_code (4x concurrent burst)', async ({ bench }) => {
         const base = ++burstIter * 4
         const results = (await Promise.all([0, 1, 2, 3].map((slot) =>
             runWithAuthContext(
-                { authenticated: true, claims: { sub: `bench-burst-${String(base + slot)}`, scopes: ['full'] }, scopes: ['full'] },
+                {
+                    authenticated: true,
+                    claims: {
+                        sub: `bench-burst-${String(base + slot)}`,
+                        scopes: ['full'],
+                        iat: BENCH_CLAIM_IAT,
+                        exp: BENCH_CLAIM_EXP,
+                    },
+                    scopes: ['full'],
+                },
                 () =>
                     callTool(
                         'mj_execute_code',

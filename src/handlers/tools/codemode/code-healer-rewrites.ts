@@ -3,6 +3,7 @@
  * string-guarded module/context rewrite helpers for `code-healer.ts` (Appendix A & H3).
  */
 
+import * as crypto from 'node:crypto'
 import * as vm from 'node:vm'
 import {
     canStartRegexLiteral,
@@ -330,12 +331,21 @@ export function isInsideStringOrComment(code: string, offset: number): boolean {
 }
 
 const VALID_JS_CACHE_MAX = 256
-const VALID_JS_MAX_LEN = 16 * 1024
+const VALID_JS_RAW_KEY_MAX_LEN = 16 * 1024
+const VALID_JS_MAX_LEN = 50 * 1024
 const VALID_JS_CACHE = new Map<string, boolean>()
 
+function buildValidJsCacheKey(trimmed: string): string {
+    return trimmed.length <= VALID_JS_RAW_KEY_MAX_LEN
+        ? trimmed
+        : `sha256:${crypto.createHash('sha256').update(trimmed).digest('hex')}`
+}
+
 export function isValidJsScript(src: string): boolean {
-    const cacheKey = src.trimEnd()
-    if (cacheKey.length <= VALID_JS_MAX_LEN) {
+    const trimmed = src.trimEnd()
+    const withinLimit = trimmed.length <= VALID_JS_MAX_LEN
+    const cacheKey = withinLimit ? buildValidJsCacheKey(trimmed) : undefined
+    if (cacheKey !== undefined) {
         const cached = VALID_JS_CACHE.get(cacheKey)
         if (cached !== undefined) {
             VALID_JS_CACHE.delete(cacheKey)
@@ -350,7 +360,7 @@ export function isValidJsScript(src: string): boolean {
     } catch {
         valid = false
     }
-    if (cacheKey.length <= VALID_JS_MAX_LEN) {
+    if (cacheKey !== undefined) {
         if (VALID_JS_CACHE.size >= VALID_JS_CACHE_MAX) {
             const firstKey = VALID_JS_CACHE.keys().next().value
             if (firstKey !== undefined) VALID_JS_CACHE.delete(firstKey)
@@ -397,16 +407,18 @@ export function replaceOutsideNonCode(
     src: string,
     regex: RegExp,
     replacer: (match: string, ...captures: string[]) => string,
-    prebuiltSpans?: readonly NonCodeSpan[]
+    prebuiltSpans?: readonly NonCodeSpan[] | (() => readonly NonCodeSpan[])
 ): string {
-    let spans: readonly NonCodeSpan[] | undefined = prebuiltSpans
+    let spans: readonly NonCodeSpan[] | undefined =
+        typeof prebuiltSpans === 'function' ? undefined : prebuiltSpans
     return src.replace(regex, (...args: unknown[]) => {
         const match = typeof args[0] === 'string' ? args[0] : ''
         const lastArg = args.at(-1)
         const secondLastArg = args.at(-2)
         const fullStr = typeof lastArg === 'string' ? lastArg : src
         const offset = typeof secondLastArg === 'number' ? secondLastArg : 0
-        spans ??= buildNonCodeSpans(fullStr)
+        spans ??=
+            typeof prebuiltSpans === 'function' ? prebuiltSpans() : buildNonCodeSpans(fullStr)
         if (isOffsetInNonCodeSpan(spans, offset)) return match
         const captures = args.slice(1, -2).map((v) => (typeof v === 'string' ? v : ''))
         return replacer(match, ...captures)

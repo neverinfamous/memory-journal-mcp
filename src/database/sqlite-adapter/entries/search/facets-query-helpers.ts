@@ -31,12 +31,47 @@ export interface SearchFacetOptions extends StructuralFilterOptions {
     workspaceId?: string | undefined
 }
 
+interface FacetTagClausesResult {
+    filterTagsCte: string
+    filterTagsParams: unknown[]
+    baseTagSql: string
+    baseTagParams: unknown[]
+    tagFilterSql: string
+    tagFilterParams: unknown[]
+    typeFilterSql: string
+    typeFilterParams: unknown[]
+}
+
+function buildMaterializedFacetTagClauses(
+    expandedFilterTags: string[],
+    preFilterBaseByTags: boolean
+): FacetTagClausesResult {
+    return {
+        filterTagsCte:
+            'filter_tags AS MATERIALIZED (SELECT value AS name FROM json_each(?)),\n        ',
+        filterTagsParams: [JSON.stringify(expandedFilterTags)],
+        baseTagSql: preFilterBaseByTags
+            ? 'e.id IN (SELECT et_f.entry_id FROM filter_tags ft JOIN tags t_f ON LOWER(t_f.name) = ft.name JOIN entry_tags et_f ON et_f.tag_id = t_f.id)'
+            : '',
+        baseTagParams: [],
+        tagFilterSql: 'WHERE LOWER(t.name) IN (SELECT name FROM filter_tags)',
+        tagFilterParams: [],
+        typeFilterSql: preFilterBaseByTags
+            ? ''
+            : 'WHERE EXISTS (SELECT 1 FROM entry_tags et_f JOIN tags t_f ON et_f.tag_id = t_f.id WHERE et_f.entry_id = b.id AND LOWER(t_f.name) IN (SELECT name FROM filter_tags))',
+        typeFilterParams: [],
+    }
+}
+
 export function buildFtsFacetTagClauses(
     expandedFilterTags: string[],
-    baseParamCount: number
+    baseParamCount: number,
+    preFilterBaseByTags = false
 ): {
     filterTagsCte: string
     filterTagsParams: unknown[]
+    baseTagSql: string
+    baseTagParams: unknown[]
     tagFilterSql: string
     tagFilterParams: unknown[]
     typeFilterSql: string
@@ -46,6 +81,8 @@ export function buildFtsFacetTagClauses(
         return {
             filterTagsCte: '',
             filterTagsParams: [],
+            baseTagSql: '',
+            baseTagParams: [],
             tagFilterSql: '',
             tagFilterParams: [],
             typeFilterSql: '',
@@ -56,21 +93,31 @@ export function buildFtsFacetTagClauses(
     const paddedTagBinds =
         DUAL_IN_PARAM_BUCKETS.find((b) => b >= expandedFilterTags.length) ?? 240
     if (expandedFilterTags.length > 240 || baseParamCount + paddedTagBinds * 2 > 480) {
-        return {
-            filterTagsCte: 'filter_tags AS MATERIALIZED (SELECT value AS name FROM json_each(?)),\n        ',
-            filterTagsParams: [JSON.stringify(expandedFilterTags)],
-            tagFilterSql: 'WHERE LOWER(t.name) IN (SELECT name FROM filter_tags)',
-            tagFilterParams: [],
-            typeFilterSql:
-                'WHERE EXISTS (SELECT 1 FROM entry_tags et_f JOIN tags t_f ON et_f.tag_id = t_f.id WHERE et_f.entry_id = b.id AND LOWER(t_f.name) IN (SELECT name FROM filter_tags))',
-            typeFilterParams: [],
-        }
+        return buildMaterializedFacetTagClauses(expandedFilterTags, preFilterBaseByTags)
     }
     const tagPred = chunkedInPredicate(
         expandedFilterTags,
         (placeholders) => `LOWER(t.name) IN (${placeholders})`,
         'OR'
     )
+    if (preFilterBaseByTags) {
+        const basePred = chunkedInPredicate(
+            expandedFilterTags,
+            (placeholders) =>
+                `e.id IN (SELECT et_f.entry_id FROM tags t_f JOIN entry_tags et_f ON et_f.tag_id = t_f.id WHERE LOWER(t_f.name) IN (${placeholders}))`,
+            'OR'
+        )
+        return {
+            filterTagsCte: '',
+            filterTagsParams: [],
+            baseTagSql: basePred.sql,
+            baseTagParams: basePred.params,
+            tagFilterSql: `WHERE ${tagPred.sql}`,
+            tagFilterParams: tagPred.params,
+            typeFilterSql: '',
+            typeFilterParams: [],
+        }
+    }
     const typePred = chunkedInPredicate(
         expandedFilterTags,
         (placeholders) =>
@@ -80,6 +127,8 @@ export function buildFtsFacetTagClauses(
     return {
         filterTagsCte: '',
         filterTagsParams: [],
+        baseTagSql: '',
+        baseTagParams: [],
         tagFilterSql: `WHERE ${tagPred.sql}`,
         tagFilterParams: tagPred.params,
         typeFilterSql: `WHERE ${typePred.sql}`,

@@ -7,92 +7,23 @@ import type { ProjectRegistryEntry } from '../../types/index.js'
 import { resolveProjectContextWithRegistry } from '../../utils/workspace-resolver-pure.js'
 import {
     findCanonicalRegistryKey,
-    isForbiddenProjectKey,
     pairStoredScope,
 } from '../../utils/workspace-registry-match.js'
-import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
-import { isRecord } from './shared-utils.js'
+import { resolveEffectiveProjectRegistry } from '../worker/registry-state.js'
 
-let activeProjectRegistry: Record<string, ProjectRegistryEntry> | undefined
-let activeProjectRegistryBound = false
-let scopedRegistryReader: (() => ActiveRegistrySnapshot | undefined) | undefined
-let fallbackRegistryLoader: (() => Record<string, ProjectRegistryEntry> | undefined) | undefined
-
-export interface ActiveRegistrySnapshot {
-    registry: Record<string, ProjectRegistryEntry> | undefined
-    bound: boolean
-}
-
-export function setActiveProjectRegistry(
-    registry: Record<string, ProjectRegistryEntry> | undefined
-): void {
-    activeProjectRegistry = registry
-    activeProjectRegistryBound = registry !== undefined
-}
-
-export function setScopedProjectRegistryReader(
-    reader: (() => ActiveRegistrySnapshot | undefined) | undefined
-): void {
-    scopedRegistryReader = reader
-}
-
-export function captureActiveProjectRegistryState(): ActiveRegistrySnapshot {
-    return { registry: activeProjectRegistry, bound: activeProjectRegistryBound }
-}
-
-export function restoreActiveProjectRegistryState(snapshot: ActiveRegistrySnapshot): void {
-    activeProjectRegistry = snapshot.registry
-    activeProjectRegistryBound = snapshot.bound
-}
-
-export function hasActiveProjectRegistry(): boolean {
-    return scopedRegistryReader?.()?.bound === true || activeProjectRegistryBound
-}
-
-export function setFallbackProjectRegistryLoader(
-    loader: (() => Record<string, ProjectRegistryEntry> | undefined) | undefined
-): void {
-    fallbackRegistryLoader = loader
-}
-
-export function resolveEffectiveProjectRegistry():
-    | Record<string, ProjectRegistryEntry>
-    | undefined {
-    const scoped = scopedRegistryReader?.()
-    if (scoped?.bound === true) return scoped.registry
-    return activeProjectRegistryBound ? activeProjectRegistry : fallbackRegistryLoader?.()
-}
-
-export function getActiveProjectRegistry(): Record<string, ProjectRegistryEntry> | undefined {
-    const scoped = scopedRegistryReader?.()
-    if (scoped?.bound === true) return scoped.registry
-    return activeProjectRegistry
-}
-
-export function readProjectRegistryPayload(
-    value: unknown
-): Record<string, ProjectRegistryEntry> | undefined {
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
-    const registry = createNullProtoRecord<ProjectRegistryEntry>()
-    for (const [key, entry] of Object.entries(value)) {
-        if (isForbiddenProjectKey(key) || !isRecord(entry)) continue
-        const pathValue = entry['path']
-        const projectNumber = entry['project_number']
-        const hasPath = typeof pathValue === 'string' && pathValue.trim() !== ''
-        const hasProject =
-            typeof projectNumber === 'number' &&
-            Number.isSafeInteger(projectNumber) &&
-            projectNumber > 0
-        // [H6] Pathless / `owner/repo`-keyed registry entries are preserved (path: '') so
-        // name -> project_number resolution keeps working inside the worker.
-        if (!hasPath && !hasProject) continue
-        const record: ProjectRegistryEntry = { path: hasPath ? pathValue : '' }
-        if (hasProject) record.project_number = projectNumber
-        registry[key] = record
-    }
-    return registry
-}
+export {
+    setActiveProjectRegistry,
+    setScopedProjectRegistryReader,
+    captureActiveProjectRegistryState,
+    restoreActiveProjectRegistryState,
+    hasActiveProjectRegistry,
+    setFallbackProjectRegistryLoader,
+    resolveEffectiveProjectRegistry,
+    getActiveProjectRegistry,
+    readProjectRegistryPayload,
+    type ActiveRegistrySnapshot,
+} from '../worker/registry-state.js'
 
 export function aliasValidationError(error: string): { error: Record<string, unknown> } {
     return {
@@ -215,52 +146,53 @@ export const PROJECT_REGISTRY_METHOD_NAMES = new Set([
     'delete_project', 'deleteProject',
 ])
 
-export function normalizeProjectAliases(
-    obj: Record<string, unknown>,
-    allowProjectAlias = true
+function resolveNonBlankWsAlias(obj: Record<string, unknown>): string | undefined {
+    if (typeof obj['workspaceId'] === 'string' && obj['workspaceId'].trim() !== '') {
+        return obj['workspaceId']
+    }
+    if (typeof obj['workspace'] === 'string' && obj['workspace'].trim() !== '') {
+        return obj['workspace']
+    }
+    return undefined
+}
+
+function reconcileWorkspaceAliases(
+    obj: Record<string, unknown>
 ): { error: Record<string, unknown> } | undefined {
-    const nonBlankWs = new Set<string>()
+    let firstWs: string | undefined
     for (const wsKey of ['workspace_id', 'workspaceId', 'workspace'] as const) {
         const val = obj[wsKey]
-        if (typeof val === 'string' && val.trim() !== '') {
-            nonBlankWs.add(val.trim())
+        if (typeof val !== 'string') continue
+        const trimmedWs = val.trim()
+        if (trimmedWs === '') continue
+        if (firstWs === undefined) firstWs = trimmedWs
+        else if (firstWs !== trimmedWs) {
+            return aliasValidationError(
+                "Conflicting values provided for 'workspace_id', 'workspaceId', or 'workspace'."
+            )
         }
-    }
-    if (nonBlankWs.size > 1) {
-        return aliasValidationError("Conflicting values provided for 'workspace_id', 'workspaceId', or 'workspace'.")
     }
     const rawWs = obj['workspace_id']
     if (rawWs === undefined || (typeof rawWs === 'string' && rawWs.trim() === '')) {
-        const nonBlankAlias =
-            typeof obj['workspaceId'] === 'string' && obj['workspaceId'].trim() !== ''
-                ? obj['workspaceId']
-                : typeof obj['workspace'] === 'string' && obj['workspace'].trim() !== ''
-                  ? obj['workspace']
-                  : undefined
+        const nonBlankAlias = resolveNonBlankWsAlias(obj)
         if (nonBlankAlias !== undefined) {
             obj['workspace_id'] = nonBlankAlias
         } else if (rawWs === undefined) {
-            if (typeof obj['workspaceId'] === 'string') {
-                obj['workspace_id'] = obj['workspaceId']
-            } else if (typeof obj['workspace'] === 'string') {
-                obj['workspace_id'] = obj['workspace']
-            }
+            if (typeof obj['workspaceId'] === 'string') obj['workspace_id'] = obj['workspaceId']
+            else if (typeof obj['workspace'] === 'string') obj['workspace_id'] = obj['workspace']
         }
     }
     const hasCanonicalNonBlankWs = typeof rawWs === 'string' && rawWs.trim() !== ''
-    if (
-        typeof obj['workspaceId'] === 'string' &&
-        (!hasCanonicalNonBlankWs || obj['workspaceId'].trim() !== '')
-    ) {
+    if (typeof obj['workspaceId'] === 'string' && (!hasCanonicalNonBlankWs || obj['workspaceId'].trim() !== '')) {
         Reflect.deleteProperty(obj, 'workspaceId')
     }
-    if (
-        obj['workspace_id'] !== undefined &&
-        typeof obj['workspace'] === 'string' &&
-        (!hasCanonicalNonBlankWs || obj['workspace'].trim() !== '')
-    ) {
+    if (obj['workspace_id'] !== undefined && typeof obj['workspace'] === 'string' && (!hasCanonicalNonBlankWs || obj['workspace'].trim() !== '')) {
         Reflect.deleteProperty(obj, 'workspace')
     }
+    return undefined
+}
+
+function reconcileProjectNumberAliases(obj: Record<string, unknown>): void {
     for (const projKey of ['projectNumber', 'project_id', 'projectId'] as const) {
         const aliasVal = obj[projKey]
         if (aliasVal === undefined) continue
@@ -278,20 +210,23 @@ export function normalizeProjectAliases(
             ((typeof canonicalVal === 'string' || typeof canonicalVal === 'number') &&
                 (typeof aliasVal === 'string' || typeof aliasVal === 'number') &&
                 String(canonicalVal).trim() === String(aliasVal).trim())
-        if (matchesCanonical) {
-            Reflect.deleteProperty(obj, projKey)
-        }
+        if (matchesCanonical) Reflect.deleteProperty(obj, projKey)
     }
+}
+
+export function normalizeProjectAliases(
+    obj: Record<string, unknown>,
+    allowProjectAlias = true
+): { error: Record<string, unknown> } | undefined {
+    const wsErr = reconcileWorkspaceAliases(obj)
+    if (wsErr !== undefined) return wsErr
+    reconcileProjectNumberAliases(obj)
     if (!allowProjectAlias) return undefined
     for (const projAlias of ['project_name', 'projectName', 'project'] as const) {
         if (obj[projAlias] === undefined) continue
         const res = applyProjectNameAlias(obj[projAlias], obj)
-        if (typeof res === 'object') {
-            return aliasValidationError(res.conflict)
-        }
-        if (res === 'applied') {
-            Reflect.deleteProperty(obj, projAlias)
-        }
+        if (typeof res === 'object') return aliasValidationError(res.conflict)
+        if (res === 'applied') Reflect.deleteProperty(obj, projAlias)
     }
     return undefined
 }

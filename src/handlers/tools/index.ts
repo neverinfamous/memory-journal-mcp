@@ -54,6 +54,7 @@ import { ConfigurationError } from '../../types/errors.js'
 import {
     applyArgInterceptions,
     injectProjectNames,
+    isProjectNamesInjected,
     getToolIcon,
     instrumentToolDefinitions,
     throwToolNotFoundError,
@@ -390,7 +391,9 @@ export async function callTool(
         )
     const result = await runWithProgressContext(runTool, config, progress)
 
-    injectProjectNames(result, config?.projectRegistry)
+    if (!isProjectNamesInjected(result)) {
+        injectProjectNames(result, config?.projectRegistry)
+    }
     return injectTokenEstimate(result)
 }
 

@@ -364,7 +364,8 @@ export function buildServerOptions(
     resolver: ConfigResolver,
     options: Record<string, unknown> & { team?: boolean | undefined },
     command: CliCommandLike,
-    configErrors: string[]
+    configErrors: string[],
+    buildOptions?: { preValidatedProjectRegistry?: ServerOptions['projectRegistry'] }
 ): {
     serverOptions: ServerOptions
     transport: string
@@ -386,11 +387,21 @@ export function buildServerOptions(
     const { db, testDb, teamDb, testTeamDb } = resolveDatabasePaths(resolver, catchConfig)
     const { envUpdates, logLevel } = resolveEnvironmentOverrides(resolver, catchConfig)
     const instructionLevel = resolveInstructionLevelOption(resolver, catchConfig)
-    const projectRegistry = catchConfig(() => {
-        const reg = validateProjectRegistryObject(resolver.resolve('projectRegistry', 'PROJECT_REGISTRY'))
-        if (reg !== undefined) envUpdates['PROJECT_REGISTRY'] = JSON.stringify(reg)
-        return reg
-    }, undefined)
+    const projectRegistry =
+        buildOptions?.preValidatedProjectRegistry !== undefined
+            ? (() => {
+                  envUpdates['PROJECT_REGISTRY'] = JSON.stringify(
+                      buildOptions.preValidatedProjectRegistry
+                  )
+                  return buildOptions.preValidatedProjectRegistry
+              })()
+            : catchConfig(() => {
+                  const reg = validateProjectRegistryObject(
+                      resolver.resolve('projectRegistry', 'PROJECT_REGISTRY')
+                  )
+                  if (reg !== undefined) envUpdates['PROJECT_REGISTRY'] = JSON.stringify(reg)
+                  return reg
+              }, undefined)
     const { defaultWorkspaceId, defaultProjectNumber } = resolveConfiguredDefaultScope(resolver, command, catchConfig, projectRegistry)
     const toolFilter = resolveToolFilterOption(resolver, catchConfig)
     const briefingConfig = buildBriefingConfigOptions(resolver, catchConfig, defaultProjectNumber, defaultWorkspaceId, projectRegistry)

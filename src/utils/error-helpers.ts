@@ -53,23 +53,27 @@ function scrubObjectRecord(
         out['message'] = sanitizeErrorMessageForResponse(value.message)
     }
     if (isRecord(value)) {
-        const entries = Object.entries(value)
-        const limit = Math.min(entries.length, MAX_LOG_SCRUB_OBJECT_KEYS)
-        for (let i = 0; i < limit; i++) {
-            const pair = entries[i]
-            if (pair === undefined) continue
-            const [k, v] = pair
+        let count = 0
+        let extra = 0
+        for (const k in value) {
+            if (!Object.hasOwn(value, k)) continue
+            const v = value[k]
             if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON' || typeof v === 'function') {
                 continue
             }
+            if (count >= MAX_LOG_SCRUB_OBJECT_KEYS) {
+                extra++
+                continue
+            }
+            count++
             const safeKey = sanitizeErrorForLogging(sliceForLogScrub(k))
             out[safeKey] =
                 SENSITIVE_KEY_RE.test(k) || (safeKey !== k && SENSITIVE_KEY_RE.test(safeKey))
                     ? '[REDACTED]'
                     : scrubDetailsValue(v, depth + 1, seen, budget)
         }
-        if (entries.length > MAX_LOG_SCRUB_OBJECT_KEYS) {
-            out['_truncatedKeys'] = entries.length - MAX_LOG_SCRUB_OBJECT_KEYS
+        if (extra > 0) {
+            out['_truncatedKeys'] = extra
         }
     }
     return out

@@ -102,7 +102,8 @@ export function projectListAction(options: Record<string, unknown>, command: Com
 
 function buildValidatedProjectServerOptions(
     options: Record<string, unknown>,
-    command: Command
+    command: Command,
+    preValidatedProjectRegistry?: ServerOptions['projectRegistry']
 ): ServerOptions | undefined {
     return withIsolatedProjectConfigEnv(options, (cliConfigPath) => {
         const existingCliConfig = cliConfigPath !== undefined && fs.existsSync(path.resolve(cliConfigPath)) ? cliConfigPath : undefined
@@ -122,7 +123,11 @@ function buildValidatedProjectServerOptions(
         }
 
         const configErrors: string[] = []
-        const { serverOptions } = buildServerOptions(resolver, options, command, configErrors)
+        const { serverOptions } = buildServerOptions(resolver, options, command, configErrors, {
+            ...(preValidatedProjectRegistry !== undefined
+                ? { preValidatedProjectRegistry }
+                : {}),
+        })
         if (configErrors.length > 0) {
             // [INVARIANT] Never persist or initialize a database from a configuration that failed validation (H13/H16).
             process.stderr.write('\nInvalid configuration, refusing to register project:\n')
@@ -181,8 +186,9 @@ function validateAndRegisterProjectEntry(
     }
     registry[name] = newEntry
 
+    let validatedRegistry: ServerOptions['projectRegistry']
     try {
-        validateProjectRegistryObject(config['projectRegistry'])
+        validatedRegistry = validateProjectRegistryObject(config['projectRegistry'])
     } catch (e: unknown) {
         process.stderr.write(
             `Invalid project registry entry: ${e instanceof Error ? e.message : String(e)}\n`
@@ -190,7 +196,7 @@ function validateAndRegisterProjectEntry(
         process.exit(1)
     }
 
-    const serverOptions = buildValidatedProjectServerOptions(options, command)
+    const serverOptions = buildValidatedProjectServerOptions(options, command, validatedRegistry)
     if (serverOptions === undefined) return undefined
 
     saveConfig(config, options)

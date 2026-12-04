@@ -2,7 +2,11 @@ import { z } from 'zod'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { getRequestContext } from '../../../utils/request-context.js'
-import { healSortByField, healIncludeArchivedField } from '../schemas/hallucination-healer-fields.js'
+import {
+    healSortByField,
+    healIncludeArchivedField,
+    healCursorOffsetField,
+} from '../schemas/hallucination-healer-fields.js'
 import {
     ENTRY_TYPES,
     SIGNIFICANCE_TYPES,
@@ -238,27 +242,28 @@ export const CreateEntryOutputSchema = z
 function preprocessGetEntryById(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
-    const obj: Record<string, unknown> = { ...val }
-    let modified = false
-    if (typeof obj['source'] === 'string') {
-        const normalizedSource = obj['source'].trim().toLowerCase()
-        if (normalizedSource !== obj['source']) {
-            obj['source'] = normalizedSource
-            modified = true
-        }
-    }
-    if (obj['entry_id'] === undefined && typeof obj['uri'] === 'string') {
-        const match = /^memory:\/\/(?:entries|entry)\/([1-9]\d*)$/i.exec(obj['uri'].trim())
+    const rawSource = val['source']
+    const normalizedSource =
+        typeof rawSource === 'string' ? rawSource.trim().toLowerCase() : undefined
+    const needsSourceNorm = normalizedSource !== undefined && normalizedSource !== rawSource
+    let parsedUriId: number | undefined
+    if (val['entry_id'] === undefined && typeof val['uri'] === 'string') {
+        const match = /^memory:\/\/(?:entries|entry)\/([1-9]\d*)$/i.exec(val['uri'].trim())
         if (match?.[1] !== undefined) {
             const parsed = Number(match[1])
             if (Number.isSafeInteger(parsed) && String(parsed) === match[1]) {
-                obj['entry_id'] = parsed
-                delete obj['uri']
-                return obj
+                parsedUriId = parsed
             }
         }
     }
-    return modified ? obj : val
+    if (!needsSourceNorm && parsedUriId === undefined) return val
+    const obj: Record<string, unknown> = { ...val }
+    if (needsSourceNorm) obj['source'] = normalizedSource
+    if (parsedUriId !== undefined) {
+        obj['entry_id'] = parsedUriId
+        delete obj['uri']
+    }
+    return obj
 }
 
 export const GetEntryByIdSchema = z.preprocess(
@@ -295,31 +300,23 @@ export const EntryByIdOutputSchema = z
 function preprocessSortByOnly(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
+    const needsSortHeal =
+        val['sort'] !== undefined ||
+        val['order'] !== undefined ||
+        val['order_by'] !== undefined ||
+        val['sort_by'] !== undefined ||
+        val['archived'] !== undefined ||
+        val['is_archived'] !== undefined ||
+        val['isArchived'] !== undefined ||
+        val['includeArchived'] !== undefined ||
+        (val['include_archived'] !== undefined && typeof val['include_archived'] !== 'boolean') ||
+        typeof val['cursor'] === 'string'
+    if (!needsSortHeal) return val
     const obj: Record<string, unknown> = { ...val }
     let modified = false
     if (healSortByField(obj)) modified = true
     if (healIncludeArchivedField(obj)) modified = true
-    if (typeof obj['cursor'] === 'string') {
-        const trimmed = obj['cursor'].trim()
-        if (/^(?:0|[1-9]\d*)$/.test(trimmed)) {
-            const parsed = Number(trimmed)
-            if (Number.isSafeInteger(parsed) && String(parsed) === trimmed) {
-                const existingOffset = obj['offset']
-                const offsetStr =
-                    typeof existingOffset === 'string' || typeof existingOffset === 'number'
-                        ? String(existingOffset).trim()
-                        : undefined
-                if (existingOffset === undefined) {
-                    obj['offset'] = parsed
-                    Reflect.deleteProperty(obj, 'cursor')
-                    modified = true
-                } else if (offsetStr === trimmed) {
-                    Reflect.deleteProperty(obj, 'cursor')
-                    modified = true
-                }
-            }
-        }
-    }
+    if (healCursorOffsetField(obj)) modified = true
     return modified ? obj : val
 }
 

@@ -147,6 +147,19 @@ export function extractSensitiveTargetFromArgs(toolName: string, args: unknown):
     return undefined
 }
 
+function mayBeSensitiveResourceUri(raw: string): boolean {
+    const lower = raw.toLowerCase()
+    return (
+        lower.includes('team') ||
+        lower.includes('audit') ||
+        lower.includes('metrics') ||
+        lower.includes('insights') ||
+        raw.includes('%') ||
+        raw.includes('..') ||
+        raw.includes('\\')
+    )
+}
+
 /** Whether a resource URI, team/admin prompt, or capability flags require unconditional audit logging. */
 export function isSensitiveAuditTarget(
     uriOrName: string,
@@ -158,6 +171,9 @@ export function isSensitiveAuditTarget(
         capabilities?.requiresAdminScope === true
     ) {
         return true
+    }
+    if (!mayBeSensitiveResourceUri(uriOrName)) {
+        return isSensitivePromptName(uriOrName)
     }
     const normalized = normalizeAuditResourceUri(uriOrName)
     return isNormalizedSensitiveUri(normalized) || isSensitivePromptName(uriOrName)
@@ -229,18 +245,22 @@ export function extractAuditScopeFromArgs(
         if (parsedProject !== undefined) projectNumber = parsedProject
         else if (rawProj !== undefined) explicitZeroProject = true
 
-        if (
+        const needsBatchFallback =
             (workspaceId === undefined && !explicitWildcardWorkspace) ||
             (projectNumber === undefined && !explicitZeroProject)
-        ) {
-            const batchScope = extractBatchArgsScope(args)
+        const batchScope = needsBatchFallback ? extractBatchArgsScope(args) : undefined
+        if (batchScope !== undefined) {
             if (workspaceId === undefined && !explicitWildcardWorkspace) {
-                if (batchScope.explicitWildcardWorkspace) explicitWildcardWorkspace = true
-                else if (batchScope.workspaceId !== undefined) workspaceId = batchScope.workspaceId
+                explicitWildcardWorkspace = batchScope.explicitWildcardWorkspace
+                if (!explicitWildcardWorkspace && batchScope.workspaceId !== undefined) {
+                    workspaceId = batchScope.workspaceId
+                }
             }
             if (projectNumber === undefined && !explicitZeroProject) {
-                if (batchScope.explicitZeroProject) explicitZeroProject = true
-                else if (batchScope.projectNumber !== undefined) projectNumber = batchScope.projectNumber
+                explicitZeroProject = batchScope.explicitZeroProject
+                if (!explicitZeroProject && batchScope.projectNumber !== undefined) {
+                    projectNumber = batchScope.projectNumber
+                }
             }
             suppressBatchFallback = batchScope.suppressFallback
         }
@@ -345,22 +365,20 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
             else workspaceId = sanitizeErrorForLogging(sliceForLogScrub(trimmedWs)).slice(0, 255)
         }
         const projParam = parsed.searchParams.get('project_number')
-        if (projParam !== null) {
-            const trimmedProj = projParam.trim()
-            if (trimmedProj === '0') {
-                explicitZeroProject = true
+        const trimmedProj = projParam?.trim()
+        if (trimmedProj === '0') {
+            explicitZeroProject = true
+            explicitInvalidProject = true
+        } else if (projParam !== null && trimmedProj !== '') {
+            const n = parseCanonicalPositiveInt(projParam)
+            if (n !== undefined) projectNumber = n
+            else {
                 explicitInvalidProject = true
-            } else if (trimmedProj !== '') {
-                const n = parseCanonicalPositiveInt(projParam)
-                if (n !== undefined) projectNumber = n
-                else {
-                    explicitInvalidProject = true
-                    rawProjectParam = projParam
-                }
-            } else {
-                explicitBlankProject = true
                 rawProjectParam = projParam
             }
+        } else if (projParam !== null) {
+            explicitBlankProject = true
+            rawProjectParam = projParam
         }
         if (workspaceId === undefined && !explicitWildcardWorkspace) {
             const rawRepo = extractRepoPathFromResourceUrl(parsed)

@@ -43,16 +43,16 @@ function isCanonicalRecordWithoutNestedWork(
     for (const k in obj) {
         if (!Object.hasOwn(obj, k)) continue
         if (FORBIDDEN_KEYS.has(k)) return false
+        if (OPAQUE_VALUE_KEYS.has(k)) {
+            if (toSnakeCaseKey(k) !== k) return false
+            continue
+        }
         const v = obj[k]
         if (typeof v === 'object' && v !== null) {
             if (!Array.isArray(v)) return false
             for (const item of v) {
                 if (typeof item === 'object' && item !== null) return false
             }
-        }
-        if (OPAQUE_VALUE_KEYS.has(k)) {
-            if (toSnakeCaseKey(k) !== k) return false
-            continue
         }
         const snakeKey = toSnakeCaseKey(k)
         if (snakeKey !== k) return false

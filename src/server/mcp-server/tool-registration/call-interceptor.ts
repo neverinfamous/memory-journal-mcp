@@ -191,6 +191,34 @@ function markPreCheckedToolRequest(
     }
 }
 
+async function runWithBoundToolContext(
+    existingReqCtx: ReturnType<typeof getRequestContext>,
+    healingEnabled: boolean,
+    boundRegistry: ToolHandlerConfig['projectRegistry'],
+    originalHandler: (request: unknown, extra: unknown) => Promise<unknown>,
+    request: unknown,
+    extra: unknown
+): Promise<unknown> {
+    const needsHealingOverride = !healingEnabled && existingReqCtx?.agentHealing !== false
+    const needsRegistryBind =
+        boundRegistry !== undefined &&
+        (existingReqCtx?.hasProjectRegistry !== true ||
+            existingReqCtx.projectRegistry !== boundRegistry)
+    if (!needsHealingOverride && !needsRegistryBind) {
+        return originalHandler(request, extra)
+    }
+    return requestContextStorage.run(
+        {
+            ...(existingReqCtx ?? {}),
+            ...(needsHealingOverride ? { agentHealing: false } : {}),
+            ...(needsRegistryBind
+                ? { hasProjectRegistry: true, projectRegistry: boundRegistry }
+                : {}),
+        },
+        () => originalHandler(request, extra)
+    )
+}
+
 async function executeInterceptedToolCall(
     request: unknown,
     extra: unknown,
@@ -247,12 +275,15 @@ async function executeInterceptedToolCall(
 
         markPreCheckedToolRequest(extra, params?.name, context, customToolHandlerConfig, healingEnabled)
 
-        const result = healingEnabled
-            ? await originalHandler(request, extra)
-            : await requestContextStorage.run(
-                  { ...(getRequestContext() ?? {}), agentHealing: false },
-                  () => originalHandler(request, extra)
-              )
+        const boundRegistry = liveBriefing?.projectRegistry ?? customToolHandlerConfig.projectRegistry
+        const result = await runWithBoundToolContext(
+            getRequestContext(),
+            healingEnabled,
+            boundRegistry,
+            originalHandler,
+            request,
+            extra
+        )
         return toValidationFailureResponse(result, params) ?? result
     } catch (error: unknown) {
         return handleInterceptedCallError(error, request)

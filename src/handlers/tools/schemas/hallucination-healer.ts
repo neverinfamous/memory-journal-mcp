@@ -42,6 +42,7 @@ import {
 } from './hallucination-healer-metadata.js'
 import { logger } from '../../../utils/logger.js'
 import { getRequestContext } from '../../../utils/request-context.js'
+import { getActiveProjectRegistry } from '../../../codemode/worker/registry-state.js'
 import {
     hasAccomplishedLikeHeader,
     healSessionSummaryContent,
@@ -57,63 +58,59 @@ export { healSearchPayload }
 const ENTRY_TYPE_SET = new Set<string>(ENTRY_TYPES)
 const SIGNIFICANCE_TYPE_SET = new Set<string>(SIGNIFICANCE_TYPES)
 
+function healEntryTypeField(obj: Record<string, unknown>): boolean {
+    if (!('entry_type' in obj) || typeof obj['entry_type'] !== 'string') return false
+    const rawEntryType = obj['entry_type']
+    if (ENTRY_TYPE_SET.has(rawEntryType)) return false
+    const etLower = rawEntryType.toLowerCase()
+    const mapped = mapKnownEntryTypeAlias(etLower)
+    if (mapped !== undefined) {
+        obj['entry_type'] = mapped.entryType
+        if (mapped.tag !== undefined) appendHealedTag(obj, mapped.tag)
+        if (
+            mapped.significanceType !== undefined &&
+            (obj['significance_type'] === undefined ||
+                obj['significance_type'] === null ||
+                obj['significance_type'] === '')
+        ) {
+            obj['significance_type'] = mapped.significanceType
+        }
+        return true
+    }
+    if (TAG_CONTROL_CHAR_RE.test(rawEntryType)) return false
+    const cleanedTag = etLower.replace(/^[^a-z0-9]+/, '').replace(/_/g, '-').slice(0, MAX_TAG_LENGTH)
+    if (cleanedTag.length > 0) appendHealedTag(obj, cleanedTag)
+    obj['entry_type'] = 'other'
+    return true
+}
+
+function healSignificanceTypeField(obj: Record<string, unknown>): boolean {
+    if (!('significance_type' in obj)) return false
+    let modified = false
+    if (obj['significance_type'] === null && !isUpdatePayload(obj)) {
+        Reflect.deleteProperty(obj, 'significance_type')
+        modified = true
+    }
+    const originalSigType = obj['significance_type']
+    coerceSignificanceAlias(obj)
+    if (typeof obj['significance_type'] === 'string') {
+        const sig = obj['significance_type']
+        if (!SIGNIFICANCE_TYPE_SET.has(sig) && !TAG_CONTROL_CHAR_RE.test(sig)) {
+            const badSig = sig.toLowerCase().trim()
+            if (badSig.length > 0) {
+                appendHealedTag(obj, `significance:${badSig}`.slice(0, MAX_TAG_LENGTH))
+            }
+            delete obj['significance_type']
+        }
+    }
+    return modified || originalSigType !== obj['significance_type']
+}
+
 function healTagsAndEntryType(obj: Record<string, unknown>): boolean {
-    let modified = normalizeTagsField(obj)
-
-    if ('entry_type' in obj && typeof obj['entry_type'] === 'string') {
-        const rawEntryType = obj['entry_type']
-        if (!ENTRY_TYPE_SET.has(rawEntryType)) {
-            const etLower = rawEntryType.toLowerCase()
-            const mapped = mapKnownEntryTypeAlias(etLower)
-            if (mapped !== undefined) {
-                obj['entry_type'] = mapped.entryType
-                if (mapped.tag !== undefined) appendHealedTag(obj, mapped.tag)
-                if (
-                    mapped.significanceType !== undefined &&
-                    (obj['significance_type'] === undefined ||
-                        obj['significance_type'] === null ||
-                        obj['significance_type'] === '')
-                ) {
-                    obj['significance_type'] = mapped.significanceType
-                }
-                modified = true
-            } else if (!TAG_CONTROL_CHAR_RE.test(rawEntryType)) {
-                const cleanedTag = etLower
-                    .replace(/^[^a-z0-9]+/, '')
-                    .replace(/_/g, '-')
-                    .slice(0, MAX_TAG_LENGTH)
-                if (cleanedTag.length > 0) appendHealedTag(obj, cleanedTag)
-                obj['entry_type'] = 'other'
-                modified = true
-            }
-        }
-    }
-
-    if ('significance_type' in obj) {
-        if (obj['significance_type'] === null && !isUpdatePayload(obj)) {
-            Reflect.deleteProperty(obj, 'significance_type')
-            modified = true
-        }
-        const originalSigType = obj['significance_type']
-        coerceSignificanceAlias(obj)
-
-        if (typeof obj['significance_type'] === 'string') {
-            if (
-                !SIGNIFICANCE_TYPE_SET.has(obj['significance_type']) &&
-                !TAG_CONTROL_CHAR_RE.test(obj['significance_type'])
-            ) {
-                const badSig = obj['significance_type'].toLowerCase().trim()
-                if (badSig.length > 0) {
-                    appendHealedTag(obj, `significance:${badSig}`.slice(0, MAX_TAG_LENGTH))
-                }
-                delete obj['significance_type']
-            }
-        }
-
-        if (originalSigType !== obj['significance_type']) modified = true
-    }
-
-    return modified
+    const tagModified = normalizeTagsField(obj)
+    const entryTypeModified = healEntryTypeField(obj)
+    const sigModified = healSignificanceTypeField(obj)
+    return tagModified || entryTypeModified || sigModified
 }
 
 function healWorkspaceAndProjectContext(obj: Record<string, unknown>): boolean {
@@ -258,9 +255,98 @@ function remapAgentKeyAliases(obj: Record<string, unknown>): boolean {
 /**
  * Shared preprocessor to heal common LLM hallucinations in payloads before Zod validation.
  */
+const NO_AGENT_REGISTRY = Symbol('no-agent-registry')
+const UNMODIFIED_AGENT_HEAL_CACHE = new WeakMap<object, unknown>()
+const VALIDATION_STATUS_CANONICAL_SET = new Set(['none', 'passed', 'failed'])
+const CANONICAL_AGENT_ENTRY_KEYS = new Set([
+    'content',
+    'entry_type',
+    'tags',
+    'workspace_id',
+    'project_number',
+    'significance_type',
+    'session_id',
+    'impact_score',
+    'trust_score',
+    'validation_status',
+    'relationships',
+    'anchors',
+    'auto_context',
+    'issue_number',
+    'pr_number',
+    'pr_status',
+    'workflow_run_id',
+    'workflow_name',
+    'workflow_status',
+    'issue_url',
+    'pr_url',
+    'is_personal',
+    'share_with_team',
+    'auto_link',
+    'expected_version',
+    'auto_version',
+    'dry_run',
+    'entry_id',
+    'target_workspace_id',
+    'use_test_db',
+])
+
+function hasCleanTagList(tags: unknown): boolean {
+    if (tags === undefined) return true
+    if (!Array.isArray(tags)) return false
+    for (const t of tags) {
+        if (typeof t !== 'string' || t.length === 0 || t.length > MAX_TAG_LENGTH || TAG_CONTROL_CHAR_RE.test(t)) {
+            return false
+        }
+        const trimmed = t.trim().toLowerCase()
+        if (trimmed !== t || mapKnownEntryTypeAlias(trimmed) !== undefined) return false
+    }
+    return true
+}
+
+function isCanonicalDirectAgentRecord(
+    obj: Record<string, unknown>,
+    hasRegistry: boolean
+): boolean {
+    for (const k in obj) {
+        if (!Object.hasOwn(obj, k)) continue
+        if (!CANONICAL_AGENT_ENTRY_KEYS.has(k)) return false
+    }
+    if (typeof obj['content'] !== 'string' || obj['content'].trim() === '' || hasAccomplishedLikeHeader(obj['content'])) {
+        return false
+    }
+    if (obj['workspace_id'] === undefined || typeof obj['workspace_id'] !== 'string' || obj['workspace_id'].trim() === '') {
+        return false
+    }
+    if (hasRegistry && typeof obj['project_number'] !== 'number') return false
+    const pNum = obj['project_number']
+    if (pNum !== undefined && (typeof pNum !== 'number' || !Number.isSafeInteger(pNum) || pNum <= 0)) {
+        return false
+    }
+    const et = obj['entry_type']
+    if (et !== undefined && (typeof et !== 'string' || !ENTRY_TYPE_SET.has(et))) return false
+    const st = obj['significance_type']
+    if (st !== undefined && (typeof st !== 'string' || !SIGNIFICANCE_TYPE_SET.has(st))) return false
+    const vs = obj['validation_status']
+    if (vs !== undefined && (typeof vs !== 'string' || !VALIDATION_STATUS_CANONICAL_SET.has(vs))) return false
+    if (typeof obj['impact_score'] === 'string' || typeof obj['trust_score'] === 'string') return false
+    if (obj['relationships'] !== undefined || obj['anchors'] !== undefined || obj['auto_context'] !== undefined) {
+        return false
+    }
+    return hasCleanTagList(obj['tags'])
+}
+
 export function healAgentHallucinations(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
+
+    const rawReg = getActiveProjectRegistry()
+    const regKey = rawReg ?? NO_AGENT_REGISTRY
+    if (UNMODIFIED_AGENT_HEAL_CACHE.get(val) === regKey) return val
+    if (isCanonicalDirectAgentRecord(val, rawReg !== undefined)) {
+        UNMODIFIED_AGENT_HEAL_CACHE.set(val, regKey)
+        return val
+    }
 
     const obj: Record<string, unknown> = { ...val }
     let modified = false
@@ -306,7 +392,11 @@ export function healAgentHallucinations(val: unknown): unknown {
     if (healSessionSummaryPayload(obj)) modified = true
     if (healWorkspaceAndProjectContext(obj)) modified = true
 
-    return modified ? obj : val
+    if (!modified) {
+        UNMODIFIED_AGENT_HEAL_CACHE.set(val, regKey)
+        return val
+    }
+    return obj
 }
 
 /** True when an update omitted `tags` yet carries an Accomplished-like section heading. */

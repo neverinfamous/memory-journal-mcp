@@ -267,31 +267,27 @@ test('callTool search_entries', async ({ bench }) => {
 })
 
 test('callTool create_entry', async ({ bench }) => {
-    await bench(
-        'callTool create_entry',
-        async () => {
-            const res = (await callTool(
-                'create_entry',
-                {
-                    workspace_id: 'bench-ws',
-                    project_number: 1,
-                    content: '## Summary\nBench creation entry text over a tool call',
-                    entry_type: 'technical_note',
-                    impact_score: 0.5,
-                    trust_score: 0.9,
-                    validation_status: 'passed',
-                },
-                writeDb,
-                undefined,
-                undefined,
-                writeConfig
-            )) as { success?: boolean }
-            if (res.success !== true) {
-                throw new Error(`create_entry bench failed: ${JSON.stringify(res)}`)
-            }
-        },
-        { iterations: 80, warmupIterations: 10 }
-    ).run()
+    await bench('callTool create_entry', async () => {
+        const res = (await callTool(
+            'create_entry',
+            {
+                workspace_id: 'bench-ws',
+                project_number: 1,
+                content: '## Summary\nBench creation entry text over a tool call',
+                entry_type: 'technical_note',
+                impact_score: 0.5,
+                trust_score: 0.9,
+                validation_status: 'passed',
+            },
+            writeDb,
+            undefined,
+            undefined,
+            writeConfig
+        )) as { success?: boolean }
+        if (res.success !== true) {
+            throw new Error(`create_entry bench failed: ${JSON.stringify(res)}`)
+        }
+    }).run({ iterations: 80, warmupIterations: 10 })
 })
 
 test('callTool batch_create_entries (5 entries)', async ({ bench }) => {
@@ -301,26 +297,22 @@ test('callTool batch_create_entries (5 entries)', async ({ bench }) => {
         tags: [`batch-${String(idx)}`],
         auto_link: idx > 0,
     }))
-    await bench(
-        'callTool batch_create_entries (5 entries)',
-        async () => {
-            const res = (await callTool(
-                'batch_create_entries',
-                {
-                    workspace_id: 'bench-ws',
-                    project_number: 1,
-                    entries: batchItems,
-                    auto_index: false,
-                },
-                writeDb,
-                undefined,
-                undefined,
-                writeConfig
-            )) as { success?: boolean }
-            if (res.success !== true) {
-                throw new Error(`batch_create_entries bench failed: ${JSON.stringify(res)}`)
-            }
-        },
-        { iterations: 40, warmupIterations: 5 }
-    ).run()
+    await bench('callTool batch_create_entries (5 entries)', async () => {
+        const res = (await callTool(
+            'batch_create_entries',
+            {
+                workspace_id: 'bench-ws',
+                project_number: 1,
+                entries: batchItems,
+                auto_index: false,
+            },
+            writeDb,
+            undefined,
+            undefined,
+            writeConfig
+        )) as { success?: boolean }
+        if (res.success !== true) {
+            throw new Error(`batch_create_entries bench failed: ${JSON.stringify(res)}`)
+        }
+    }).run({ iterations: 40, warmupIterations: 5 })
 })

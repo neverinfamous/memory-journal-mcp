@@ -9,6 +9,7 @@
 import * as path from 'node:path'
 
 import { readSmallRegularFileSync } from './scanner.js'
+import { readSmallRegularFileAsync } from './async-scanner.js'
 import {
     MAX_HEADER_BYTES,
     MAX_HEADER_READS,
@@ -131,6 +132,33 @@ export function parseStaticTreeLabels(canonicalRoot: string): {
     return { labels: new Map<string, string>(), source: null }
 }
 
+export async function parseStaticTreeLabelsAsync(canonicalRoot: string): Promise<{
+    labels: Map<string, string>
+    source: string | null
+}> {
+    const contents = await Promise.all(
+        STATIC_LABEL_FILES.map((candidate) =>
+            readSmallRegularFileAsync(
+                canonicalRoot,
+                path.join(canonicalRoot, candidate),
+                MAX_STATIC_DOC_BYTES
+            )
+        )
+    )
+    for (let i = 0; i < STATIC_LABEL_FILES.length; i += 1) {
+        const candidate = STATIC_LABEL_FILES[i]
+        const content = contents[i] ?? null
+        if (candidate === undefined || content === null) continue
+        const block = extractTreeBlockText(content)
+        if (block === null) continue
+        const labels = parseTreeCommentLabels(block)
+        if (labels.size > 0) {
+            return { labels, source: candidate }
+        }
+    }
+    return { labels: new Map<string, string>(), source: null }
+}
+
 /**
  * [INVARIANT] The result never contains `<!--`. A single pass can reassemble an opener from
  * the text around a removed comment (`<!<!---->-->` -> `<!-->`), so passes repeat until none
@@ -212,13 +240,8 @@ export function isHeaderExtractablePath(relPosix: string): boolean {
     )
 }
 
-export function extractDeterministicFileLabel(
-    canonicalRoot: string,
-    relPosix: string
-): string | null {
-    const fullPath = path.join(canonicalRoot, ...relPosix.split('/'))
-    const head = readSmallRegularFileSync(canonicalRoot, fullPath, MAX_HEADER_BYTES)
-    if (head === null || head.trim() === '') return null
+function classifyHeaderLabel(relPosix: string, head: string): string | null {
+    if (head.trim() === '') return null
     const lower = relPosix.toLowerCase()
     if (lower === 'package.json' || lower.endsWith('/package.json')) {
         return extractPackageJsonDescription(head)
@@ -230,6 +253,24 @@ export function extractDeterministicFileLabel(
         return extractCodeHeader(head)
     }
     return null
+}
+
+export function extractDeterministicFileLabel(
+    canonicalRoot: string,
+    relPosix: string
+): string | null {
+    const fullPath = path.join(canonicalRoot, ...relPosix.split('/'))
+    const head = readSmallRegularFileSync(canonicalRoot, fullPath, MAX_HEADER_BYTES)
+    return head !== null ? classifyHeaderLabel(relPosix, head) : null
+}
+
+export async function extractDeterministicFileLabelAsync(
+    canonicalRoot: string,
+    relPosix: string
+): Promise<string | null> {
+    const fullPath = path.join(canonicalRoot, ...relPosix.split('/'))
+    const head = await readSmallRegularFileAsync(canonicalRoot, fullPath, MAX_HEADER_BYTES)
+    return head !== null ? classifyHeaderLabel(relPosix, head) : null
 }
 
 export function hydrateNodeLabels(
@@ -267,5 +308,61 @@ export function hydrateNodeLabels(
     }
 
     visit(nodes)
+    return headerLabelsUsed
+}
+
+const HEADER_READ_CONCURRENCY = 8
+
+export async function hydrateNodeLabelsAsync(
+    canonicalRoot: string,
+    nodes: RepoMapNode[],
+    staticLabels: Map<string, string>,
+    maxHeaderReads = MAX_HEADER_READS
+): Promise<number> {
+    const targets: RepoMapNode[] = []
+
+    function collect(list: RepoMapNode[]): void {
+        for (const node of list) {
+            const curated = staticLabels.get(node.relPath)
+            if (curated !== undefined) {
+                node.label = curated
+                node.labelSource = 'static'
+            } else if (
+                !node.isDirectory &&
+                targets.length < maxHeaderReads &&
+                isHeaderExtractablePath(node.relPath)
+            ) {
+                targets.push(node)
+            }
+            if (node.children.length > 0) {
+                collect(node.children)
+            }
+        }
+    }
+
+    collect(nodes)
+    if (targets.length === 0) return 0
+
+    let nextIndex = 0
+    let headerLabelsUsed = 0
+    const workerCount = Math.min(HEADER_READ_CONCURRENCY, targets.length)
+
+    async function runWorker(): Promise<void> {
+        const idx = nextIndex
+        if (idx >= targets.length) return
+        nextIndex += 1
+        const node = targets[idx]
+        if (node !== undefined) {
+            const inferred = await extractDeterministicFileLabelAsync(canonicalRoot, node.relPath)
+            if (inferred !== null) {
+                node.label = inferred
+                node.labelSource = 'header'
+                headerLabelsUsed += 1
+            }
+        }
+        return runWorker()
+    }
+
+    await Promise.all(Array.from({ length: workerCount }, runWorker))
     return headerLabelsUsed
 }

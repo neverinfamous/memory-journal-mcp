@@ -157,11 +157,13 @@ export class TokenValidator {
             // Extract and normalize claims
             const claims = this.extractClaims(payload, jose)
 
-            logger.debug(`Token validated for subject: ${claims.sub}`, {
-                module: 'AUTH',
-                operation: 'validate',
-                entityId: claims.sub,
-            })
+            if (logger.isLevelEnabled('debug')) {
+                logger.debug(`Token validated for subject: ${claims.sub}`, {
+                    module: 'AUTH',
+                    operation: 'validate',
+                    entityId: claims.sub,
+                })
+            }
 
             return {
                 valid: true,

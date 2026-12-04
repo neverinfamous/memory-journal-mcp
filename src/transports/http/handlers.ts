@@ -6,6 +6,7 @@
 
 import { timingSafeEqual, createHash } from 'node:crypto'
 import type { Request, Response } from 'express'
+import type { TokenClaims } from '../../auth/types.js'
 import { logger } from '../../utils/logger.js'
 import { VERSION } from '../../version.js'
 import { isValidScope, hasScope, SCOPES } from '../../auth/scopes.js'
@@ -141,8 +142,12 @@ export function createAuthMiddleware(
     logger.info('Bearer token authentication enabled', { module: 'HTTP' })
     const expectedDigest =
         authToken.trim() !== '' ? createHash('sha256').update(authToken, 'utf8').digest() : null
+    interface CachedBearerIdentity {
+        auth: { sub: string; subject: string; scopes: readonly string[] }
+        tokenClaims: TokenClaims
+    }
     const MAX_IDENTITY_CACHE = 1024
-    const identityCache = new Map<string, string>()
+    const identityCache = new Map<string, CachedBearerIdentity>()
 
     return (req: Request, res: Response, next: () => void): void => {
         if ((req.method === 'GET' || req.method === 'HEAD') && req.path === '/health') {
@@ -160,29 +165,41 @@ export function createAuthMiddleware(
         // Bind an explicit identity for shared bearer mode so that stateful sessions
         // can enforce tenant isolation even without OAuth.
         const clientIp = getClientIp(req)
-        let identity = identityCache.get(clientIp)
-        if (identity !== undefined) {
+        let cached = identityCache.get(clientIp)
+        if (cached?.auth.scopes === defaultScopes) {
             if (identityCache.size > 1) {
                 identityCache.delete(clientIp)
-                identityCache.set(clientIp, identity)
+                identityCache.set(clientIp, cached)
             }
         } else {
             const hashInput = `${authToken}:${clientIp}`
             const identityHash = createHash('sha256').update(hashInput).digest('hex').substring(0, 12)
-            identity = `bearer-${identityHash}`
+            const identity = `bearer-${identityHash}`
+            const scopesCopy = [...defaultScopes]
+            cached = Object.freeze({
+                auth: Object.freeze({
+                    sub: identity,
+                    subject: identity,
+                    scopes: defaultScopes,
+                }),
+                tokenClaims: Object.freeze({
+                    sub: identity,
+                    scopes: scopesCopy,
+                    exp: 0,
+                    iat: 0,
+                    subject: identity,
+                }),
+            })
             if (identityCache.size >= MAX_IDENTITY_CACHE) {
                 const oldestKey = identityCache.keys().next().value
                 if (oldestKey !== undefined) identityCache.delete(oldestKey)
             }
-            identityCache.set(clientIp, identity)
+            identityCache.set(clientIp, cached)
         }
 
         Object.assign(req, {
-            auth: {
-                sub: identity,
-                subject: identity,
-                scopes: defaultScopes,
-            },
+            auth: cached.auth,
+            tokenClaims: cached.tokenClaims,
         })
         next()
     }

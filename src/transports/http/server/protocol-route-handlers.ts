@@ -274,10 +274,12 @@ export function createPostHandler(
             } else if (acceptsSse && !config.stateless) {
                 createSessionAndHandle(req, res, next, randomUUID(), false)
             } else {
-                logger.debug('Routing to statelessMcpHandler', {
-                    method: req.method,
-                    path: req.path,
-                })
+                if (logger.isLevelEnabled('debug')) {
+                    logger.debug('Routing to statelessMcpHandler', {
+                        method: req.method,
+                        path: req.path,
+                    })
+                }
                 const prevCtx = getRequestContext()
                 requestContextStorage.run(
                     {

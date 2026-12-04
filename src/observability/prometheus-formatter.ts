@@ -63,33 +63,27 @@ function formatMetricBlock(
     return block
 }
 
-function buildToolAndTokenBlocks(
-    summary: ReturnType<MetricsAccumulator['getSummary']>,
-    tokenBreakdown: ReturnType<MetricsAccumulator['getTokenBreakdown']>
-): string[] {
+function buildToolAndTokenBlocks(metrics: MetricsAccumulator): string[] {
     const blocks: string[] = []
     const callsByName: { value: number; labels: Record<string, string> }[] = []
     const tokensByName: { value: number; labels: Record<string, string> }[] = []
     const errorsByName: { value: number; labels: Record<string, string> }[] = []
     const tokensPerCall: { value: number; labels: Record<string, string> }[] = []
 
-    for (const [toolName, toolData] of Object.entries(summary.toolBreakdown)) {
+    metrics.forEachToolMetric((toolName, toolData) => {
         callsByName.push({ value: toolData.callCount, labels: { tool: toolName } })
         if (toolData.errorCount > 0) {
             errorsByName.push({ value: toolData.errorCount, labels: { tool: toolName } })
         }
-    }
-
-    for (const data of tokenBreakdown) {
-        tokensByName.push({ value: data.inputTokens, labels: { tool: data.toolName, type: 'input' } })
-        tokensByName.push({ value: data.outputTokens, labels: { tool: data.toolName, type: 'output' } })
-        if (data.callCount > 0) {
+        tokensByName.push({ value: toolData.totalInputTokens, labels: { tool: toolName, type: 'input' } })
+        tokensByName.push({ value: toolData.totalOutputTokens, labels: { tool: toolName, type: 'output' } })
+        if (toolData.callCount > 0) {
             tokensPerCall.push({
-                value: Math.round((data.inputTokens + data.outputTokens) / data.callCount),
-                labels: { tool: data.toolName },
+                value: Math.round((toolData.totalInputTokens + toolData.totalOutputTokens) / toolData.callCount),
+                labels: { tool: toolName },
             })
         }
-    }
+    })
 
     if (callsByName.length > 0) {
         blocks.push(
@@ -135,16 +129,16 @@ function buildToolAndTokenBlocks(
 }
 
 function buildUserAndLatencyBlocks(
-    userBreakdown: ReturnType<MetricsAccumulator['getUserBreakdown']>,
+    metrics: MetricsAccumulator,
     latencySummary: ReturnType<MetricsAccumulator['getLatencySummary']>,
     includeUsers = true
 ): string[] {
     const blocks: string[] = []
     if (includeUsers) {
         const users: { value: number; labels: Record<string, string> }[] = []
-        for (const [user, count] of Object.entries(userBreakdown)) {
+        metrics.forEachUserCount((user, count) => {
             users.push({ value: count, labels: { user } })
-        }
+        })
         if (users.length > 0) {
             blocks.push(
                 formatMetricBlock(
@@ -185,14 +179,17 @@ export function formatPrometheusMetrics(
     metrics: MetricsAccumulator,
     options?: { includeUserBreakdown?: boolean }
 ): string {
-    const summary = metrics.getSummary()
+    const totals = metrics.getAggregateTotals()
     const system = metrics.getSystemMetrics()
     const includeUsers = options?.includeUserBreakdown !== false
 
-    const resourceEntries = Object.entries(summary.resourceBreakdown).map(([uri, data]) => ({
-        value: data.readCount,
-        labels: { resource: uri },
-    }))
+    const resourceEntries: { value: number; labels: Record<string, string> }[] = []
+    metrics.forEachResourceMetric((uri, data) => {
+        resourceEntries.push({
+            value: data.readCount,
+            labels: { resource: uri },
+        })
+    })
 
     const blocks: string[] = [
         formatMetricBlock(
@@ -202,31 +199,31 @@ export function formatPrometheusMetrics(
             [{ value: 1, labels: { version: system.nodeVersion, platform: system.platform } }]
         ),
         formatMetricBlock('mcp_tool_calls_total', 'Total number of tool invocations', 'counter', [
-            { value: summary.totalCalls },
+            { value: totals.totalCalls },
         ]),
         formatMetricBlock(
             'mcp_tool_errors_total',
             'Total number of tool invocations resulting in an error',
             'counter',
-            [{ value: summary.totalErrors }]
+            [{ value: totals.totalErrors }]
         ),
         formatMetricBlock(
             'mcp_tool_duration_seconds_total',
             'Total duration of all tool invocations in seconds',
             'counter',
-            [{ value: summary.totalDurationMs / 1000 }]
+            [{ value: totals.totalDurationMs / 1000 }]
         ),
         formatMetricBlock(
             'mcp_tool_input_tokens_total',
             'Total estimated input tokens across all tool invocations',
             'counter',
-            [{ value: summary.totalInputTokens }]
+            [{ value: totals.totalInputTokens }]
         ),
         formatMetricBlock(
             'mcp_tool_output_tokens_total',
             'Total estimated output tokens across all tool invocations',
             'counter',
-            [{ value: summary.totalOutputTokens }]
+            [{ value: totals.totalOutputTokens }]
         ),
         formatMetricBlock(
             'mcp_resource_reads_total',
@@ -240,12 +237,8 @@ export function formatPrometheusMetrics(
         formatMetricBlock('mcp_process_uptime_seconds', 'Server process uptime in seconds', 'gauge', [
             { value: system.uptimeSeconds },
         ]),
-        ...buildToolAndTokenBlocks(summary, metrics.getTokenBreakdown()),
-        ...buildUserAndLatencyBlocks(
-            includeUsers ? metrics.getUserBreakdown() : {},
-            metrics.getLatencySummary(),
-            includeUsers
-        ),
+        ...buildToolAndTokenBlocks(metrics),
+        ...buildUserAndLatencyBlocks(metrics, metrics.getLatencySummary(), includeUsers),
     ]
 
     return blocks.filter((b) => b.length > 0).join('\n') + (blocks.length > 0 ? '' : '\n')

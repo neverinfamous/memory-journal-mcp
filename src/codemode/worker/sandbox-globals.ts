@@ -4,7 +4,7 @@
  */
 
 import { type SafeFsShim, pathShim, consoleShim, createPreparedStatementShim } from './node-shims.js'
-import { API_OWN_KEYS, LAZY_GROUP_METHOD_NAMES, LAZY_TOP_LEVEL_METHOD_NAMES } from '../worker-api-proxy.js'
+import { API_OWN_KEYS, LAZY_GROUP_METHOD_NAMES, LAZY_TOP_LEVEL_METHOD_NAMES } from './worker-api-proxy-core.js'
 import { isCallable } from './result-proxy-aliases.js'
 import {
     buildMemoryAndFactoryShims,
@@ -135,13 +135,28 @@ function getTeamGlobalMethods(lazyNames: readonly unknown[]): readonly string[] 
     return filtered
 }
 
+function buildBareLookupPredicate(
+    bareGlobalCode: string | undefined
+): ((name: string) => boolean) | undefined {
+    if (bareGlobalCode === undefined || DYNAMIC_GLOBAL_EVAL_RE.test(bareGlobalCode)) {
+        return undefined
+    }
+    if (bareGlobalCode.length <= 2048) {
+        return (name: string): boolean => bareGlobalCode.includes(name)
+    }
+    const tokenSet = new Set<string>()
+    for (const match of bareGlobalCode.matchAll(/[A-Za-z_$][A-Za-z0-9_$]*/g)) {
+        tokenSet.add(match[0])
+    }
+    return (name: string): boolean => tokenSet.has(name)
+}
+
 function exposeLazyTopLevelMethods(
     sandbox: Record<string, unknown>,
     mjApi: Record<string, unknown>,
     rootKeySet: ReadonlySet<string> | undefined,
     lazyDescriptors: PropertyDescriptorMap,
-    needAllBareGlobals: boolean,
-    bareGlobalCode: string | undefined
+    bareFilter: ((name: string) => boolean) | undefined
 ): void {
     const lazyTopLevel = Reflect.get(mjApi, LAZY_TOP_LEVEL_METHOD_NAMES) as unknown
     if (!Array.isArray(lazyTopLevel)) return
@@ -154,7 +169,7 @@ function exposeLazyTopLevelMethods(
         ) {
             continue
         }
-        if (!needAllBareGlobals && bareGlobalCode !== undefined && !bareGlobalCode.includes(topMethod)) {
+        if (bareFilter !== undefined && !bareFilter(topMethod)) {
             continue
         }
         lazyDescriptors[topMethod] = makeLazyMethodDescriptor(mjApi, topMethod)
@@ -164,10 +179,8 @@ function exposeLazyTopLevelMethods(
 function exposeApiMethodsOnSandbox(
     sandbox: Record<string, unknown>,
     mjApi: Record<string, unknown>,
-    bareGlobalCode?: string
+    bareFilter: ((name: string) => boolean) | undefined
 ): void {
-    const needAllBareGlobals =
-        bareGlobalCode === undefined || DYNAMIC_GLOBAL_EVAL_RE.test(bareGlobalCode)
     const lazyDescriptors: PropertyDescriptorMap = {}
     const apiOwnKeysRaw = Reflect.get(mjApi, API_OWN_KEYS) as unknown
     const isCustomRootKeys = Array.isArray(apiOwnKeysRaw)
@@ -189,11 +202,7 @@ function exposeApiMethodsOnSandbox(
                 ) {
                     continue
                 }
-                if (
-                    !needAllBareGlobals &&
-                    bareGlobalCode !== undefined &&
-                    !bareGlobalCode.includes(groupMethod)
-                ) {
+                if (bareFilter !== undefined && !bareFilter(groupMethod)) {
                     continue
                 }
                 lazyDescriptors[groupMethod] = makeLazyMethodDescriptor(val, groupMethod)
@@ -202,11 +211,7 @@ function exposeApiMethodsOnSandbox(
             for (const groupMethod of Object.keys(val)) {
                 if (groupMethod in sandbox || Object.hasOwn(lazyDescriptors, groupMethod)) continue
                 if (isTeamGroup && !isAllowedTeamGlobal(groupMethod)) continue
-                if (
-                    !needAllBareGlobals &&
-                    bareGlobalCode !== undefined &&
-                    !bareGlobalCode.includes(groupMethod)
-                ) {
+                if (bareFilter !== undefined && !bareFilter(groupMethod)) {
                     continue
                 }
                 const fn = Reflect.get(val, groupMethod) as unknown
@@ -222,14 +227,7 @@ function exposeApiMethodsOnSandbox(
         }
     }
 
-    exposeLazyTopLevelMethods(
-        sandbox,
-        mjApi,
-        rootKeySet,
-        lazyDescriptors,
-        needAllBareGlobals,
-        bareGlobalCode
-    )
+    exposeLazyTopLevelMethods(sandbox, mjApi, rootKeySet, lazyDescriptors, bareFilter)
     Object.defineProperties(sandbox, lazyDescriptors)
 }
 
@@ -324,13 +322,7 @@ export function buildSandboxGlobals(
         )
         return Object.freeze(sandbox)
     }
-    const { bareGlobalCode } = options
-    const needAllBareGlobals =
-        bareGlobalCode === undefined || DYNAMIC_GLOBAL_EVAL_RE.test(bareGlobalCode)
-    const bareFilter =
-        !needAllBareGlobals && bareGlobalCode !== undefined
-            ? (name: string): boolean => bareGlobalCode.includes(name)
-            : undefined
+    const bareFilter = buildBareLookupPredicate(options.bareGlobalCode)
     Object.assign(
         sandbox,
         buildMemoryAndFactoryShims(shimMj, safeFsShim, updateMemoryFn, bareFilter),
@@ -348,7 +340,7 @@ export function buildSandboxGlobals(
     )
     Object.assign(sandbox, createBlockedAndTimerGlobals(activeTimers, executionLifecycle))
 
-    exposeApiMethodsOnSandbox(sandbox, mjApi, options.bareGlobalCode)
+    exposeApiMethodsOnSandbox(sandbox, mjApi, bareFilter)
     return Object.freeze(sandbox)
 }
 

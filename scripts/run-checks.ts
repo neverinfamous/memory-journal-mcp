@@ -317,6 +317,10 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
             runNodeBin(
                 ['node_modules', '@typescript', 'native-preview', 'lib', 'tsgo.js'],
                 ['-p', 'tsconfig.scripts.json', '--noEmit']
+            ) &&
+            runNodeBin(
+                ['node_modules', '@typescript', 'native-preview', 'lib', 'tsgo.js'],
+                ['-p', 'tsconfig.bench.json', '--noEmit']
             )
         typecheckOk = passed
         if (!passed) success = false

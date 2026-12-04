@@ -108,7 +108,7 @@ function stripBarePackageStatement(
     src: string,
     pattern: RegExp,
     comment: string,
-    spans?: readonly NonCodeSpan[]
+    spans?: readonly NonCodeSpan[] | (() => readonly NonCodeSpan[])
 ): string {
     const candidate = replaceOutsideNonCode(src, pattern, () => comment, spans)
     return candidate !== src && hasExecutableCodeOutsideComments(candidate) ? candidate : src
@@ -149,7 +149,7 @@ export function rewriteModuleImportsAndExports(src: string): string {
                     executionCode,
                     /(?:const|let|var)\s+(\{[^}\n]{0,300}\}|[\w$]+)\s*=\s*(?:await\s+)?import\s*\(\s*['"]([^'"\n]{1,300})['"]\s*\);?/g,
                     (_m: string, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'dynamic import'),
-                    getSpans()
+                    getSpans
                 )
             )
             applyStep(
@@ -157,7 +157,7 @@ export function rewriteModuleImportsAndExports(src: string): string {
                     executionCode,
                     BARE_PACKAGE_DYNAMIC_IMPORT_RE,
                     '/* auto-healed dynamic import */',
-                    getSpans()
+                    getSpans
                 )
             )
         }
@@ -167,19 +167,18 @@ export function rewriteModuleImportsAndExports(src: string): string {
                     executionCode,
                     /import\s+(\{[^}\n]{0,300}\}|\*\s+as\s+[\w$]+|[\w$]+)\s+from\s+['"]([^'"\n]{1,300})['"]\s*;?/g,
                     (_m: string, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'import'),
-                    getSpans()
+                    getSpans
                 )
             )
         }
     }
     if (executionCode.includes('require(') || /\brequire\s*\(/.test(executionCode)) {
-        const curSpans = getSpans()
         applyStep(
             replaceOutsideNonCode(
                 executionCode,
                 /(?:const|let|var)\s+(\{[^}\n]{0,300}\}|[\w$]+)\s*=\s*require\s*\(\s*['"]([^'"\n]{1,300})['"]\s*\);?/g,
                 (_m: string, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'require'),
-                curSpans
+                getSpans
             )
         )
         applyStep(
@@ -187,7 +186,7 @@ export function rewriteModuleImportsAndExports(src: string): string {
                 executionCode,
                 BARE_PACKAGE_REQUIRE_RE,
                 '/* auto-healed require */',
-                getSpans()
+                getSpans
             )
         )
     }

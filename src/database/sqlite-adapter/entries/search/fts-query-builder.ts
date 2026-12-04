@@ -224,9 +224,7 @@ function buildSearchSqlParts(
             (options?.issueNumber !== undefined ||
                 options?.prNumber !== undefined ||
                 options?.workflowRunId !== undefined ||
-                (options?.sessionId !== undefined && options.sessionId.trim() !== '') ||
-                options?.validationStatus === 'passed' ||
-                options?.validationStatus === 'failed')
+                (options?.sessionId !== undefined && options.sessionId.trim() !== ''))
         orderExpr = useUnscopedEntitySeek ? '+e.timestamp DESC, +e.id DESC' : 'e.timestamp DESC, e.id DESC'
         outerOrderExpr = 'e.timestamp DESC, e.id DESC'
     }

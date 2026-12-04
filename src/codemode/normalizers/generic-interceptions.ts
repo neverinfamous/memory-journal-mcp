@@ -260,6 +260,95 @@ const UPDATE_ENTRY_METHODS: ReadonlySet<string> = new Set([
     'teamUpdateEntry',
 ])
 
+const NON_CANONICAL_GENERIC_KEYS: ReadonlySet<string> = new Set([
+    'workspace',
+    'project',
+    'project_id',
+    'project_name',
+    'context',
+    'metadata',
+    'q',
+    'pattern',
+    'search',
+    'term',
+    'keyword',
+    'type',
+    'item_type',
+    'category',
+    'body',
+    'text',
+    'id',
+    'ids',
+    'repo',
+    'repo_name',
+    'filename',
+    'sort',
+    'order',
+    'order_by',
+    'archived',
+    'is_archived',
+    'tag',
+    'cursor',
+])
+
+const NUMERIC_COERCE_KEYS: ReadonlySet<string> = new Set([
+    'entry_id',
+    'from_entry_id',
+    'to_entry_id',
+    'project_number',
+    'issue_number',
+    'issue_id',
+    'pr_number',
+    'pr_id',
+    'pull_number',
+    'pull_request_id',
+    'milestone_number',
+    'milestone_id',
+    'offset',
+    'limit',
+])
+
+function isUpperAsciiKey(key: string): boolean {
+    for (let i = 0; i < key.length; i++) {
+        const c = key.charCodeAt(i)
+        if (c >= 65 && c <= 90) return true
+    }
+    return false
+}
+
+function isCleanCanonicalGenericRecord(
+    obj: Record<string, unknown>,
+    methodName: string
+): boolean {
+    if (
+        EXECUTE_METHODS.has(methodName) ||
+        CREATE_ENTRY_METHODS.has(methodName) ||
+        UPDATE_ENTRY_METHODS.has(methodName) ||
+        BATCH_CREATE_ENTRY_METHODS.has(methodName) ||
+        IMPORT_EXTERNAL_METHODS.has(methodName)
+    ) {
+        return false
+    }
+    for (const key in obj) {
+        if (!Object.hasOwn(obj, key)) continue
+        if (key.charCodeAt(0) === 95 && key !== '_journal') return false
+        if (isUpperAsciiKey(key) || NON_CANONICAL_GENERIC_KEYS.has(key)) return false
+        if (typeof obj[key] === 'string' && (NUMERIC_COERCE_KEYS.has(key) || key.endsWith('_id'))) {
+            return false
+        }
+    }
+    const sortBy = obj['sort_by']
+    if (
+        typeof sortBy === 'string' &&
+        sortBy !== 'timestamp' &&
+        sortBy !== 'importance' &&
+        sortBy !== 'blended'
+    ) {
+        return false
+    }
+    return true
+}
+
 export function applyGenericInterceptions(
     methodName: string,
     args: unknown[]
@@ -274,6 +363,7 @@ export function applyGenericInterceptions(
     args = mergePositionalStringAndOptions(methodName, args)
 
     if (args.length !== 1 || !isRecord(args[0])) return { args }
+    if (isCleanCanonicalGenericRecord(args[0], methodName)) return { args }
     const obj = { ...args[0] }
     args[0] = obj
 

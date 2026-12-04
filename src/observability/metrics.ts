@@ -203,17 +203,18 @@ export class MetricsAccumulator {
         m.lastReadAt = new Date().toISOString()
     }
 
-    /**
-     * Aggregate summary across all recorded tools and resources.
-     */
-    getSummary(): MetricsSummary {
+    getAggregateTotals(): {
+        totalCalls: number
+        totalErrors: number
+        totalDurationMs: number
+        totalInputTokens: number
+        totalOutputTokens: number
+    } {
         let totalCalls = 0
         let totalErrors = 0
         let totalDurationMs = 0
         let totalInputTokens = 0
         let totalOutputTokens = 0
-        let totalResourceReads = 0
-
         for (const m of this.toolData.values()) {
             totalCalls += m.callCount
             totalErrors += m.errorCount
@@ -221,17 +222,40 @@ export class MetricsAccumulator {
             totalInputTokens += m.totalInputTokens
             totalOutputTokens += m.totalOutputTokens
         }
-
-        for (const m of this.resourceData.values()) {
-            totalResourceReads += m.readCount
-        }
-
         return {
             totalCalls,
             totalErrors,
             totalDurationMs,
             totalInputTokens,
             totalOutputTokens,
+        }
+    }
+
+    forEachToolMetric(cb: (toolName: string, data: ToolMetrics) => void): void {
+        this.toolData.forEach((data, toolName) => cb(toolName, data))
+    }
+
+    forEachResourceMetric(cb: (uri: string, data: ResourceMetrics) => void): void {
+        this.resourceData.forEach((data, uri) => cb(uri, data))
+    }
+
+    forEachUserCount(cb: (user: string, count: number) => void): void {
+        this.userCounts.forEach((count, user) => cb(user, count))
+    }
+
+    /**
+     * Aggregate summary across all recorded tools and resources.
+     */
+    getSummary(): MetricsSummary {
+        const totals = this.getAggregateTotals()
+        let totalResourceReads = 0
+
+        for (const m of this.resourceData.values()) {
+            totalResourceReads += m.readCount
+        }
+
+        return {
+            ...totals,
             totalResourceReads,
             upSince: this.upSince,
             toolBreakdown: Object.fromEntries(this.toolData),

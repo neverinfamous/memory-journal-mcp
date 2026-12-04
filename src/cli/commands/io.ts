@@ -15,7 +15,7 @@ import {
 } from './db-helper.js'
 import { formatCliError, writeCliResult } from './cli-output.js'
 import { exportEntriesToMarkdown, importMarkdownEntries, processImportBatch } from '../../markdown/index.js'
-import { VectorSearchManager } from '../../vector/vector-search-manager/index.js'
+import type { VectorSearchManager } from '../../vector/vector-search-manager/index.js'
 import {
     findCanonicalRegistryKey,
     resolveProjectContext,
@@ -296,7 +296,10 @@ export async function importMarkdownAction(options: z.infer<typeof importMarkdow
     try {
         const resolvedDir = await assertSafeCliDir(options.dir, 'markdown import')
         const { workspaceId, projectNumber } = resolveImportWriteScope(options, serverOptions)
-        vectorManager = new VectorSearchManager(db, { modelName: serverOptions.embeddingModel })
+        const { VectorSearchManager: VectorSearchManagerCtor } = await import(
+            '../../vector/vector-search-manager/index.js'
+        )
+        vectorManager = new VectorSearchManagerCtor(db, { modelName: serverOptions.embeddingModel })
 
         const result = await importMarkdownEntries(
             resolvedDir,
@@ -339,7 +342,10 @@ export async function importExternalAction(options: z.infer<typeof importExterna
         if (!options.format) throw new Error('--format is required for external import')
         const resolvedDir = await assertSafeCliDir(options.dir, 'external import')
         const { workspaceId, projectNumber } = resolveImportWriteScope(options, serverOptions)
-        vectorManager = new VectorSearchManager(db, { modelName: serverOptions.embeddingModel })
+        const { VectorSearchManager: VectorSearchManagerCtor } = await import(
+            '../../vector/vector-search-manager/index.js'
+        )
+        vectorManager = new VectorSearchManagerCtor(db, { modelName: serverOptions.embeddingModel })
         const { parsedFiles, errors } = await collectExternalMarkdownFiles(
             resolvedDir,
             options.format,

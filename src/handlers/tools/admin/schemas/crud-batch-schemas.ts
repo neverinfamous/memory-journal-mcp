@@ -32,21 +32,21 @@ function preprocessUpdateEntry(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     const healedVal = healAgentHallucinations(val)
     if (isRecord(healedVal)) {
+        const needsId = healedVal['id'] !== undefined && healedVal['entry_id'] === undefined
+        const needsText = healedVal['text'] !== undefined && healedVal['content'] === undefined
+        if (!needsId && !needsText) return healedVal
         const obj: Record<string, unknown> = { ...healedVal }
-        let modified = false
-        if (obj['id'] !== undefined && obj['entry_id'] === undefined) {
+        if (needsId) {
             obj['entry_id'] = obj['id']
             delete obj['id']
-            modified = true
         }
-        if (obj['text'] !== undefined && obj['content'] === undefined) {
+        if (needsText) {
             obj['content'] = obj['text']
             delete obj['text']
-            modified = true
         }
         // [AGENT-HINT] L7/H8: title/heading/subject/name are folded (or dropped on updates) by
         // healAgentHallucinations → healTitleField; no duplicate handling here.
-        return modified ? obj : healedVal
+        return obj
     }
     return healedVal
 }

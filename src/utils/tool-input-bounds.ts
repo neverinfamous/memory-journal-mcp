@@ -109,15 +109,10 @@ function pushOwnObjectKeys(
     remaining: number,
     skipArrayIndicesBelow?: number
 ): number {
-    const keys = Object.keys(cur)
-    let extraCount = 0
-    if (skipArrayIndicesBelow !== undefined) {
-        // [INVARIANT] ES2015+ OrdinaryOwnPropertyKeys orders array indices (< 2^32 - 1) before
-        // expando keys; scanning backwards exits in O(1) on dense JSON arrays without regex-testing every index.
-        for (let i = keys.length - 1; i >= 0; i--) {
-            const key = keys[i]
-            if (key === undefined) continue
-            if (CANONICAL_INDEX_RE.test(key) && Number(key) < skipArrayIndicesBelow) break
+    if (skipArrayIndicesBelow === undefined) {
+        let extraCount = 0
+        for (const key in cur) {
+            if (!Object.hasOwn(cur, key)) continue
             extraCount++
             if (extraCount > remaining) return extraCount
             const val: unknown = Reflect.get(cur, key)
@@ -125,9 +120,16 @@ function pushOwnObjectKeys(
         }
         return extraCount
     }
-    if (keys.length > remaining) return keys.length
-    for (const key of keys) {
+    const keys = Object.keys(cur)
+    let extraCount = 0
+    // [INVARIANT] ES2015+ OrdinaryOwnPropertyKeys orders array indices (< 2^32 - 1) before
+    // expando keys; scanning backwards exits in O(1) on dense JSON arrays without regex-testing every index.
+    for (let i = keys.length - 1; i >= 0; i--) {
+        const key = keys[i]
+        if (key === undefined) continue
+        if (CANONICAL_INDEX_RE.test(key) && Number(key) < skipArrayIndicesBelow) break
         extraCount++
+        if (extraCount > remaining) return extraCount
         const val: unknown = Reflect.get(cur, key)
         if (val !== null && typeof val === 'object') stack.push(val)
     }

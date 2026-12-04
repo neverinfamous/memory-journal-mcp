@@ -9,7 +9,7 @@ import * as vm from 'node:vm'
 import type { MessagePort } from 'node:worker_threads'
 import type { ProjectRegistryEntry } from '../../types/index.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
-import { readProjectRegistryPayload } from '../normalizers/project-alias-helpers.js'
+import { readProjectRegistryPayload } from './registry-state.js'
 import type { SandboxResult } from '../types.js'
 import { isCallable } from './result-proxy-aliases.js'
 

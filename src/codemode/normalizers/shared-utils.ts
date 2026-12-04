@@ -134,16 +134,39 @@ const DEDUP_UNFINISHED_RE = /^#+\s+Unfinished \/ Blocked/gim
 const DEDUP_CONTEXT_RE = /^#+\s+Context for Next Session/gim
 const DEDUP_COMMITS_RE = /^#+\s+Commits/gim
 
-const SYNONYM_ACCOMPLISHED_RE =
-    /^#+\s+(?:Accomplishments|Completed|Done|What I did|What we did)\s*$/gim
-const SYNONYM_UNFINISHED_RE =
-    /^#+\s+(?:Blockers|Unfinished|Unfinished(?:\s*\/\s*)?Blocked|Blocked)\s*$/gim
-const SYNONYM_CONTEXT_RE = /^#+\s+(?:Next Session|Context|Next steps)\s*$/gim
-const SYNONYM_COMMITS_RE = /^#+\s+(?:Commit History|Git Commits)\s*$/gim
-const LEVEL_ACCOMPLISHED_RE = /^(?:#|#{3,})\s+Accomplished\s*$/gim
-const LEVEL_UNFINISHED_RE = /^(?:#|#{3,})\s+Unfinished \/ Blocked\s*$/gim
-const LEVEL_CONTEXT_RE = /^(?:#|#{3,})\s+Context for Next Session\s*$/gim
-const LEVEL_COMMITS_RE = /^(?:#|#{3,})\s+Commits\s*$/gim
+const CANONICAL_LEVEL_ONLY_MAP = new Map<string, string>([
+    ['accomplished', '## Accomplished'],
+    ['unfinished / blocked', '## Unfinished / Blocked'],
+    ['context for next session', '## Context for Next Session'],
+    ['commits', '## Commits'],
+])
+const LEVEL_ONLY_HEADING_RE =
+    /^(#|#{3,})\s+(Accomplished|Unfinished \/ Blocked|Context for Next Session|Commits)\s*$/gim
+
+const SYNONYM_AND_LEVEL_MAP = new Map<string, string>([
+    ['accomplished', '## Accomplished'],
+    ['accomplishments', '## Accomplished'],
+    ['completed', '## Accomplished'],
+    ['done', '## Accomplished'],
+    ['what i did', '## Accomplished'],
+    ['what we did', '## Accomplished'],
+    ['unfinished / blocked', '## Unfinished / Blocked'],
+    ['unfinished', '## Unfinished / Blocked'],
+    ['blockers', '## Unfinished / Blocked'],
+    ['blocked', '## Unfinished / Blocked'],
+    ['context for next session', '## Context for Next Session'],
+    ['next session', '## Context for Next Session'],
+    ['context', '## Context for Next Session'],
+    ['next steps', '## Context for Next Session'],
+    ['commits', '## Commits'],
+    ['commit history', '## Commits'],
+    ['git commits', '## Commits'],
+])
+const SYNONYM_AND_LEVEL_HEADING_RE =
+    /^(#+)\s+(Accomplishments|Completed|Done|What I did|What we did|Accomplished|Blockers|Unfinished(?:\s*\/\s*)?Blocked|Blocked|Next Session|Context for Next Session|Context|Next steps|Commit History|Git Commits|Commits)\s*$/gim
+
+const ANY_COLLAPSE_NONE_RE =
+    /(?:^#+[ \t]+(?:Accomplished|Unfinished \/ Blocked|Context for Next Session|Commits)[ \t]*\r?\n-[ \t]*(?:None\.?[ \t]*)?(?:\r?\n|$)){2,}/im
 const ACCOMPLISHED_LIKE_HEADER_RE =
     /^#+\s+(?:Accomplished|Accomplishments|Completed|Done|What I did|What we did)\b/im
 
@@ -173,6 +196,24 @@ function deduplicateSectionHeader(str: string, headerRe: RegExp): string {
     })
 }
 
+function normalizeSessionHeadings(str: string, normalizeSynonyms: boolean): string {
+    const regex = normalizeSynonyms ? SYNONYM_AND_LEVEL_HEADING_RE : LEVEL_ONLY_HEADING_RE
+    regex.lastIndex = 0
+    return str.replace(regex, (full: string, hashes: string, headingText: string) => {
+        const key = headingText.trim().toLowerCase().replace(/\s*\/\s*/, ' / ')
+        const canonical = normalizeSynonyms
+            ? (SYNONYM_AND_LEVEL_MAP.get(key) ?? CANONICAL_LEVEL_ONLY_MAP.get(key))
+            : CANONICAL_LEVEL_ONLY_MAP.get(key)
+        if (canonical === undefined) return full
+        return hashes === '##' && full === canonical ? full : canonical
+    })
+}
+
+function hasCanonicalSectionSingle(str: string, header: string): boolean {
+    const first = str.indexOf(header)
+    return first !== -1 && !str.includes(header, first + header.length)
+}
+
 /**
  * Heal mangled, duplicate, or missing section headers in session summary content.
  */
@@ -180,23 +221,33 @@ export function healSessionSummaryContent(
     content: string,
     options?: { normalizeSynonyms?: boolean; usePeriodOnNone?: boolean }
 ): string {
-    let healed = content
+    const normalizeSynonyms = options?.normalizeSynonyms !== false
+    let healed = normalizeSessionHeadings(content, normalizeSynonyms)
 
-    if (options?.normalizeSynonyms !== false) {
-        healed = healed.replace(SYNONYM_ACCOMPLISHED_RE, '## Accomplished')
-        healed = healed.replace(SYNONYM_UNFINISHED_RE, '## Unfinished / Blocked')
-        healed = healed.replace(SYNONYM_CONTEXT_RE, '## Context for Next Session')
-        healed = healed.replace(SYNONYM_COMMITS_RE, '## Commits')
-        healed = healed.replace(LEVEL_ACCOMPLISHED_RE, '## Accomplished')
-        healed = healed.replace(LEVEL_UNFINISHED_RE, '## Unfinished / Blocked')
-        healed = healed.replace(LEVEL_CONTEXT_RE, '## Context for Next Session')
-        healed = healed.replace(LEVEL_COMMITS_RE, '## Commits')
+    const hasAllFourSingle =
+        hasCanonicalSectionSingle(healed, '## Accomplished') &&
+        hasCanonicalSectionSingle(healed, '## Unfinished / Blocked') &&
+        hasCanonicalSectionSingle(healed, '## Context for Next Session') &&
+        hasCanonicalSectionSingle(healed, '## Commits')
+
+    if (hasAllFourSingle && !ANY_COLLAPSE_NONE_RE.test(healed)) {
+        const trimmed = healed.trim()
+        if (
+            DEDUP_ACCOMPLISHED_RE.test(trimmed) &&
+            DEDUP_UNFINISHED_RE.test(trimmed) &&
+            DEDUP_CONTEXT_RE.test(trimmed) &&
+            DEDUP_COMMITS_RE.test(trimmed)
+        ) {
+            return trimmed
+        }
     }
 
-    healed = healed.replace(COLLAPSE_ACCOMPLISHED_RE, '## Accomplished\n- None.\n')
-    healed = healed.replace(COLLAPSE_UNFINISHED_RE, '## Unfinished / Blocked\n- None.\n')
-    healed = healed.replace(COLLAPSE_CONTEXT_RE, '## Context for Next Session\n- None.\n')
-    healed = healed.replace(COLLAPSE_COMMITS_RE, '## Commits\n- None.\n')
+    if (ANY_COLLAPSE_NONE_RE.test(healed)) {
+        healed = healed.replace(COLLAPSE_ACCOMPLISHED_RE, '## Accomplished\n- None.\n')
+        healed = healed.replace(COLLAPSE_UNFINISHED_RE, '## Unfinished / Blocked\n- None.\n')
+        healed = healed.replace(COLLAPSE_CONTEXT_RE, '## Context for Next Session\n- None.\n')
+        healed = healed.replace(COLLAPSE_COMMITS_RE, '## Commits\n- None.\n')
+    }
 
     healed = deduplicateSectionHeader(healed, DEDUP_ACCOMPLISHED_RE)
     healed = deduplicateSectionHeader(healed, DEDUP_UNFINISHED_RE)

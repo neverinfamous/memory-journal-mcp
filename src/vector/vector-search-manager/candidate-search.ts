@@ -368,6 +368,10 @@ export async function runVectorCandidateQuery(opts: {
         return undefined
     }
     const safeLimit = Math.min(opts.limit, 10_000)
+    if (opts.isDisposed()) throw new Error(opts.disposedErrorMessage)
+    if (typeof opts.dbAdapter?.hasVectors === 'function' && !opts.dbAdapter.hasVectors()) {
+        return undefined
+    }
     await opts.initialize()
     if (opts.isDisposed()) throw new Error(opts.disposedErrorMessage)
     if (typeof opts.dbAdapter?.hasVectors === 'function' && !opts.dbAdapter.hasVectors()) {
@@ -394,7 +398,7 @@ export async function runVectorCandidateQuery(opts: {
 
 /** Execute similarity lookup by entry ID with validation, init/disposal checks, and error logging. */
 export async function runEntryIdVectorLookup(opts: {
-    dbAdapter: IDatabaseAdapter
+    dbAdapter: IDatabaseAdapter | null | undefined
     entryId: number
     limit: number
     threshold: number
@@ -416,6 +420,22 @@ export async function runEntryIdVectorLookup(opts: {
         return []
     }
     const safeLimit = Math.min(opts.limit, 10_000)
+    if (opts.isDisposed()) throw new Error(opts.disposedErrorMessage)
+    const dbAdapter = opts.dbAdapter
+    if (dbAdapter === undefined || dbAdapter === null) {
+        throw new Error('Vector database not available')
+    }
+    const sourceEntry =
+        opts.prefetchedEntry?.id === opts.entryId
+            ? opts.prefetchedEntry
+            : dbAdapter.getEntryById(opts.entryId, opts.targetWs)
+    if (
+        !sourceEntry ||
+        (opts.targetWs !== '*' && (sourceEntry.workspaceId ?? 'default') !== opts.targetWs) ||
+        (opts.projectNumber !== undefined && sourceEntry.projectNumber !== opts.projectNumber)
+    ) {
+        throw new Error(`Entry ${opts.entryId} not found`)
+    }
     await opts.initialize()
     if (opts.isDisposed()) throw new Error(opts.disposedErrorMessage)
     const expectedDims =
@@ -425,7 +445,7 @@ export async function runEntryIdVectorLookup(opts: {
 
     try {
         return await searchSimilarEntriesById(
-            opts.dbAdapter,
+            dbAdapter,
             opts.generateEmbedding,
             opts.entryId,
             safeLimit,

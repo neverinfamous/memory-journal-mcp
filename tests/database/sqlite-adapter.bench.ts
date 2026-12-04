@@ -99,6 +99,27 @@ beforeAll(async () => {
     if (readDb.searchEntries('dummy content', { limit: 20 }).entries.length === 0) {
         throw new Error('Benchmark pre-flight failed for searchEntries')
     }
+    if (readDb.searchEntries('chmark', { limit: 20 }).entries.length === 0) {
+        throw new Error('Benchmark pre-flight failed for searchEntries (fts_trigram)')
+    }
+    if (readDb.searchEntries('chmark operat', { limit: 20 }).entries.length === 0) {
+        throw new Error('Benchmark pre-flight failed for searchEntries (fts_trigram multi-token)')
+    }
+    if (
+        readDb.searchEntries('dummy nonexistentBenchToken', { limit: 20, sortBy: 'blended' })
+            .entries.length === 0
+    ) {
+        throw new Error('Benchmark pre-flight failed for searchEntries (fts_relaxed + blended)')
+    }
+    if (
+        readDb.searchEntries('', {
+            limit: 20,
+            anchorPath: 'src/mod-5.ts',
+            excludeInvalidatedAnchors: true,
+        }).entries.length === 0
+    ) {
+        throw new Error('Benchmark pre-flight failed for searchEntries (anchor_path)')
+    }
     if (readDb.calculateImportance(10) === null) {
         throw new Error('Benchmark pre-flight failed for calculateImportance')
     }
@@ -167,7 +188,8 @@ test('searchEntries (content match)', async ({ bench }) => {
     await bench('searchEntries (content match)', () => {
         for (let i = 0; i < 50; i++) {
             const res = readDb.searchEntries('dummy content', { limit: 20 })
-            benchSink ^= res.length + 1
+            if (res.entries.length === 0) throw new Error('searchEntries (content) bench returned 0 rows')
+            benchSink ^= res.entries.length
         }
     }).run()
     if (benchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
@@ -177,7 +199,8 @@ test('searchEntries (fts_trigram substring)', async ({ bench }) => {
     await bench('searchEntries (fts_trigram substring)', () => {
         for (let i = 0; i < 50; i++) {
             const res = readDb.searchEntries('chmark', { limit: 20 })
-            benchSink ^= res.length + 1
+            if (res.entries.length === 0) throw new Error('searchEntries (trigram) bench returned 0 rows')
+            benchSink ^= res.entries.length
         }
     }).run()
     if (benchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
@@ -187,7 +210,8 @@ test('searchEntries (fts_trigram multi-token substring)', async ({ bench }) => {
     await bench('searchEntries (fts_trigram multi-token substring)', () => {
         for (let i = 0; i < 50; i++) {
             const res = readDb.searchEntries('chmark operat', { limit: 20 })
-            benchSink ^= res.length + 1
+            if (res.entries.length === 0) throw new Error('searchEntries (multi-trigram) bench returned 0 rows')
+            benchSink ^= res.entries.length
         }
     }).run()
     if (benchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
@@ -197,7 +221,8 @@ test('searchEntries (fts_relaxed + blended)', async ({ bench }) => {
     await bench('searchEntries (fts_relaxed + blended)', () => {
         for (let i = 0; i < 50; i++) {
             const res = readDb.searchEntries('dummy nonexistentBenchToken', { limit: 20, sortBy: 'blended' })
-            benchSink ^= res.length + 1
+            if (res.entries.length === 0) throw new Error('searchEntries (relaxed) bench returned 0 rows')
+            benchSink ^= res.entries.length
         }
     }).run()
     if (benchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
@@ -211,7 +236,8 @@ test('searchEntries (filter-only anchor_path + excludeInvalidated)', async ({ be
                 anchorPath: 'src/mod-5.ts',
                 excludeInvalidatedAnchors: true,
             })
-            benchSink ^= res.length + 1
+            if (res.entries.length === 0) throw new Error('searchEntries (anchor) bench returned 0 rows')
+            benchSink ^= res.entries.length
         }
     }).run()
     if (benchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
@@ -231,26 +257,24 @@ test('calculateImportance', async ({ bench }) => {
     await bench('calculateImportance', () => {
         for (let i = 0; i < 200; i++) {
             const id = PRECOMPUTED_IMPORTANCE_IDS[importanceCursor++ & 255] ?? 1
-            benchSink ^= Math.round(readDb.calculateImportance(id).score * 1000)
+            const imp = readDb.calculateImportance(id)
+            if (imp === null) throw new Error(`Expected importance score for id ${String(id)}`)
+            benchSink ^= Math.round(imp.score * 1000)
         }
     }).run()
     if (benchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
 test('createEntry', async ({ bench }) => {
-    await bench(
-        'createEntry',
-        () => {
-            writeDb.createEntry({
-                workspaceId: 'default',
-                projectNumber: 1,
-                content: 'Benchmark test entry content that represents a typical journal entry size.',
-                entryType: 'project_decision',
-                tags: ['benchmark', 'test'],
-            })
-        },
-        { iterations: 200, warmupIterations: 20 }
-    ).run()
+    await bench('createEntry', () => {
+        writeDb.createEntry({
+            workspaceId: 'default',
+            projectNumber: 1,
+            content: 'Benchmark test entry content that represents a typical journal entry size.',
+            entryType: 'project_decision',
+            tags: ['benchmark', 'test'],
+        })
+    }).run({ iterations: 200, warmupIterations: 20 })
 })
 
 test('updateEntry', async ({ bench }) => {

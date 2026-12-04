@@ -158,10 +158,12 @@ async function handleAuthRequest(
     authReq.requestId = crypto.randomUUID()
 
     if ((req.method === 'GET' || req.method === 'HEAD') && isPublicPath(req.path, publicPaths)) {
-        logger.debug(`Public path accessed: ${req.path}`, {
-            module: 'AUTH',
-            operation: 'public-path',
-        })
+        if (logger.isLevelEnabled('debug')) {
+            logger.debug(`Public path accessed: ${req.path}`, {
+                module: 'AUTH',
+                operation: 'public-path',
+            })
+        }
         next()
         return
     }
@@ -185,11 +187,13 @@ async function handleAuthRequest(
     }
 
     attachValidatedClaims(authReq, token, claims)
-    logger.debug(`Request authenticated: ${claims.sub}`, {
-        module: 'AUTH',
-        operation: 'authenticate',
-        entityId: claims.sub,
-    })
+    if (logger.isLevelEnabled('debug')) {
+        logger.debug(`Request authenticated: ${claims.sub}`, {
+            module: 'AUTH',
+            operation: 'authenticate',
+            entityId: claims.sub,
+        })
+    }
     next()
 }
 

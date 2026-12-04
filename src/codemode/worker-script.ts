@@ -14,10 +14,8 @@ const hostSetImmediate = setImmediate
 import type { ProjectRegistryEntry } from '../types/index.js'
 import type { SandboxResult, ExecutionMetrics } from './types.js'
 import { transformAutoReturn } from './auto-return.js'
-import { validateSandboxCode } from './security.js'
-import { DEFAULT_SECURITY_CONFIG } from './types.js'
-import { readProjectRegistryPayload, setActiveProjectRegistry } from './normalizers/generic-field-aliases.js'
-import { buildApiProxy } from './worker-api-proxy.js'
+import { readProjectRegistryPayload, setActiveProjectRegistry } from './worker/registry-state.js'
+import { buildWorkerApiProxyCore } from './worker/worker-api-proxy-core.js'
 import { hardenOuterFunctionPrototypes } from './worker/prototype-hardening.js'
 import { schedulePrewarmContext, takePrewarmedContext } from './worker/prewarmed-context.js'
 import { createExecutionRpcBridge, type ExecutionRpcBridge } from './worker/execution-rpc-bridge.js'
@@ -89,7 +87,15 @@ function createVmExecutionContext(options: VmExecutionContextOptions): vm.Contex
     } = options
     const frozenContextObj =
         contextObj !== undefined ? deepFreezeContextClone(contextObj) : undefined
-    const mjApi = buildApiProxy(rpcFn, methodList, schemaList, readonlyMode, frozenContextObj, true, healingEnabled)
+    const mjApi = buildWorkerApiProxyCore(
+        rpcFn,
+        methodList,
+        schemaList,
+        readonlyMode,
+        frozenContextObj,
+        true,
+        healingEnabled
+    )
     Object.freeze(mjApi)
 
     const safeFsShim = createSafeFsShim(frozenContextObj)
@@ -186,18 +192,7 @@ function makeZeroMetricError(error: string): SandboxResult {
 
 function prepareTransformedSandboxCode(code: string): { transformed: string } | { error: string } {
     const transformed = transformAutoReturn(code)
-    let strippedForBalance: string | undefined
-    if (transformed !== code) {
-        const postValidation = validateSandboxCode(transformed, {
-            ...DEFAULT_SECURITY_CONFIG,
-            maxCodeLength: DEFAULT_SECURITY_CONFIG.maxCodeLength + 32,
-        })
-        if (!postValidation.valid) {
-            return { error: postValidation.errors.join('; ') }
-        }
-        strippedForBalance = postValidation.strippedCode
-    }
-    if (hasUnbalancedClosingDelimiter(strippedForBalance ?? stripCommentsAndStrings(transformed))) {
+    if (hasUnbalancedClosingDelimiter(stripCommentsAndStrings(transformed))) {
         return { error: 'Syntax error in Code Mode execution: unbalanced closing delimiter' }
     }
     return { transformed }

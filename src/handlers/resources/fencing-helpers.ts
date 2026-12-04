@@ -13,18 +13,35 @@ export function fenceUntrustedInline(value: string): string {
     return markUntrustedContentInline(value)
 }
 
+function hasControlOrLineBreak(text: string): boolean {
+    for (let i = 0; i < text.length; i++) {
+        const code = text.charCodeAt(i)
+        if (
+            code < 0x20 ||
+            (code >= 0x7f && code <= 0x9f) ||
+            code === 0x2028 ||
+            code === 0x2029
+        ) {
+            return true
+        }
+    }
+    return false
+}
+
 /** Unwrap any existing inline fence, slice raw text to `maxLen`, and re-fence once cleanly. */
 export function sliceUntrustedInline(value: string, maxLen: number, suffix = ''): string {
-    const match = INLINE_UNTRUSTED_RE.exec(value)
+    const match = value.includes('<') ? INLINE_UNTRUSTED_RE.exec(value) : null
     const raw =
         match?.[1] !== undefined
             ? match[1].includes('&')
                 ? match[1].replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')
                 : match[1]
             : value
-    const cleanRaw = raw
-        .replace(/[\r\n\u2028\u2029]+/g, ' ')
-        .replace(/\p{Cc}/gu, (ch) => (ch === '\t' ? ch : ''))
+    const cleanRaw = hasControlOrLineBreak(raw)
+        ? raw
+              .replace(/[\r\n\u2028\u2029]+/g, ' ')
+              .replace(/\p{Cc}/gu, (ch) => (ch === '\t' ? ch : ''))
+        : raw
     let sliceEnd = maxLen
     if (cleanRaw.length > maxLen && maxLen > 0) {
         const lastCode = cleanRaw.charCodeAt(maxLen - 1)
@@ -39,11 +56,16 @@ export function sliceUntrustedInline(value: string, maxLen: number, suffix = '')
 
 /** Escape newlines, control chars, backslashes, and pipes for markdown table cells. */
 export function escapeCell(text: string): string {
-    return text
-        .replace(/[\r\n\u2028\u2029]+/g, ' ')
-        .replace(/\p{Cc}/gu, '')
-        .replace(/\\/g, '\\\\')
-        .replace(/\|/g, '\\|')
+    let result = hasControlOrLineBreak(text)
+        ? text.replace(/[\r\n\u2028\u2029]+/g, ' ').replace(/\p{Cc}/gu, '')
+        : text
+    if (result.includes('\\')) {
+        result = result.replace(/\\/g, '\\\\')
+    }
+    if (result.includes('|')) {
+        result = result.replace(/\|/g, '\\|')
+    }
+    return result
 }
 
 /** Replace square brackets inside markdown link labels with parentheses so `escapeCell` cannot double-escape and `markUntrustedContentInline` does not double-encode `&`. */

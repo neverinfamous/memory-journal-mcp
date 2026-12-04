@@ -332,13 +332,10 @@ function runPageOneTextCascade(
     const relaxedRes = tryRelaxedFtsPage(context, queryStr, options, position)
     if (relaxedRes !== null && relaxedRes.entries.length > 0) return relaxedRes
 
-    const singleTokenTrigramMiss =
-        trigramAttempt.ran &&
-        trigramPlan !== null &&
-        trigramPlan.verifyTokens.length === 1 &&
-        !trigramPlan.truncated
+    const exhaustiveTrigramMiss =
+        trigramAttempt.ran && trigramPlan !== null && !trigramPlan.truncated
     const allowFuzzy = position.offset === 0 && !position.hasKeyset
-    if (options?.skipLikeFallback !== true && !singleTokenTrigramMiss) {
+    if (options?.skipLikeFallback !== true && !exhaustiveTrigramMiss) {
         const likeFallback = runLikePage(context, queryStr, options, position)
         if (likeFallback.entries.length > 0) return likeFallback
         if (allowFuzzy && (preSanitizedFts === '' || ftsSyntaxFailed)) {
