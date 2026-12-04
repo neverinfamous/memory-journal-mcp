@@ -14,7 +14,9 @@ import { rebuildIndex, verifyVecTableSchema } from './rebuild.js'
 import {
     attachRebuildProgressCallback,
     collectVectorStatsSnapshot,
+    countActiveEntriesSafely,
     launchBackgroundVectorRebuild,
+    runVectorManagerInitialize,
     type VectorStatsSnapshot,
 } from './rebuild-state.js'
 import { effectiveWorkspace } from '../../database/workspace-scope.js'
@@ -56,6 +58,7 @@ export class VectorSearchManager {
     private rebuildActiveCount = 0
     private rebuildProgress: VectorRebuildProgress | null = null
     private activeBackgroundRebuild: Promise<unknown> | null = null
+    private readonly disposeWakeups = new Set<() => void>()
     private readonly pendingRemovedIds = new Set<number>()
     private activeReads: Set<Promise<unknown>> | undefined = new Set()
     private disposed = false
@@ -77,7 +80,12 @@ export class VectorSearchManager {
         return this.rebuildActiveCount > 0 || this.activeBackgroundRebuild !== null
     }
     public getActiveEntryCount(workspaceId = '*', projectNumber?: number): number {
-        try { return this.dbAdapter.getActiveEntryCount(workspaceId, projectNumber) } catch { return 0 }
+        return countActiveEntriesSafely(this.dbAdapter, workspaceId, projectNumber)
+    }
+    public registerDisposeWakeup(fn: () => void): () => void {
+        if (this.disposed) { fn(); return () => undefined }
+        this.disposeWakeups.add(fn)
+        return () => { this.disposeWakeups.delete(fn) }
     }
 
     /** Record concurrent entry deletions so in-flight writes do not resurrect stale vectors. */
@@ -102,23 +110,11 @@ export class VectorSearchManager {
         return filterLiveVectorsForUpsert(this.dbAdapter, items, this.pendingRemovedIds)
     }
 
-    /**
-     * Initialize the vector search manager.
-     * This loads the huggingface transformer model and creates the virtual table.
-     */
+    /** Initialize the vector search manager (loads embedding model and ensures vec0 table). */
     public async initialize(): Promise<void> {
-        if (this.disposed) {
-            throw new Error(DISPOSED_MANAGER_ERROR)
-        }
-        // Defensive runtime guard: callers outside the type system (tests, plugins) may omit the adapter.
-        if ((this.dbAdapter as unknown) == null) {
-            throw new Error('Vector database not available')
-        }
-
-        if (this.initializationPromise) {
-            return this.initializationPromise
-        }
-
+        if (this.disposed) throw new Error(DISPOSED_MANAGER_ERROR)
+        if ((this.dbAdapter as unknown) == null) throw new Error('Vector database not available')
+        if (this.initializationPromise) return this.initializationPromise
         this.initializationPromise = this._initialize().catch((error: unknown) => {
             this.initializationPromise = null
             throw error
@@ -132,63 +128,46 @@ export class VectorSearchManager {
                 this.dbAdapter,
                 this.modelName,
                 this.transformers,
-                (mod) => {
-                    this.transformers = mod
-                },
-                (pipeline) => {
-                    this.pipeline = pipeline
-                }
+                (mod) => { this.transformers = mod },
+                (pipeline) => { this.pipeline = pipeline }
             )
         })
     }
 
     private async _initialize(): Promise<void> {
-        try {
-            logger.info('Initializing vector search...')
-            const hasCustomEmbeddingFn =
-                this.generateEmbedding !== VectorSearchManager.prototype.generateEmbedding
-            if (hasCustomEmbeddingFn) {
-                logger.info('Detecting embedding dimensions via custom embedding generator...')
-                const testEmbedding = await this.generateEmbedding('test')
-                this.dimensions = testEmbedding.length
-                this.pipeline = true
-                logger.info(`Detected ${this.dimensions} dimensions for ${this.modelName}`)
-            } else {
-                await this.loadDefaultEmbeddingModel()
-            }
-            if (this.disposed) {
-                throw new Error(DISPOSED_MANAGER_ERROR)
-            }
-            this.verifyAndCreateVecTable()
-            if (this.disposed) {
-                throw new Error(DISPOSED_MANAGER_ERROR)
-            }
-            this.ready = true
-            logger.info('Vector search initialized successfully')
-        } catch (error) {
-            const failedPipeline = this.pipeline
-            this.ready = false
-            this.pipeline = null
-            this.dimensions = null
-            await disposePipelineHandle(failedPipeline)
-            logger.error('Failed to initialize vector search', {
-                error: error instanceof Error ? error.message : String(error),
-            })
-            throw error
-        }
+        await runVectorManagerInitialize({
+            modelName: this.modelName,
+            hasCustomEmbeddingFn: this.generateEmbedding !== VectorSearchManager.prototype.generateEmbedding,
+            generateProbe: () => this.generateEmbedding('test'),
+            loadDefaultModel: () => this.loadDefaultEmbeddingModel(),
+            setCustomProbeResult: (dims) => { this.dimensions = dims; this.pipeline = true },
+            isDisposed: () => this.disposed,
+            verifyAndCreateVecTable: () => { this.verifyAndCreateVecTable() },
+            markReady: () => { this.ready = true },
+            resetOnFailure: () => {
+                const failedPipeline = this.pipeline
+                this.ready = false; this.pipeline = null; this.dimensions = null
+                return failedPipeline
+            },
+        })
     }
 
-    /** Latch disposed state synchronously, drain pending init/mutations/reads, and dispose ONNX pipeline. */
     public async dispose(timeoutMs = 5_000): Promise<void> {
         this.disposed = true
+        for (const wake of [...this.disposeWakeups]) wake()
+        this.disposeWakeups.clear()
         await drainVectorPendingState(
             () => ({
                 init: this.initializationPromise,
                 tail: this.writeTail,
-                reads: this.activeReads !== undefined ? [...this.activeReads] : [],
+                reads: [
+                    ...(this.activeReads !== undefined ? [...this.activeReads] : []),
+                    ...(this.activeBackgroundRebuild !== null ? [this.activeBackgroundRebuild] : []),
+                ],
                 isUnchanged: (init, tail) =>
                     this.initializationPromise === init &&
                     this.writeTail === tail &&
+                    this.activeBackgroundRebuild === null &&
                     (this.activeReads === undefined || this.activeReads.size === 0),
             }),
             timeoutMs

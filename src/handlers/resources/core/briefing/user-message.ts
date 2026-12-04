@@ -37,23 +37,35 @@ function buildVectorUpgradeNoticeAlert(opts: BriefingUserMessageOptions): string
             : notice.scope === 'team'
               ? 'team'
               : 'personal'
-    if (opts.isReadonly === true) {
-        return `ℹ️ **Vector Maintenance:** Legacy v1 embeddings detected (${scopeLabel}, ${String(notice.itemCount)} vectors). Run \`memory-journal-mcp admin rebuild-index --all-workspaces\`${notice.scope === 'team' ? ' (with `--team`)' : ''} to upgrade to v2 chunk-pooled recall.\n\n`
+    const cliActions: string[] = []
+    if (notice.scope === 'personal' || notice.scope === 'both') {
+        cliActions.push('`memory-journal-mcp admin rebuild-index --all-workspaces`')
     }
-    const isCodemode = opts.toolNaming === 'codemode'
-    const mcpAction =
-        notice.scope === 'team'
-            ? isCodemode
-                ? "`mj.team.teamRebuildVectorIndex({ workspace_id: '*', background: true })`"
-                : "`team_rebuild_vector_index({ workspace_id: '*', background: true })`"
-            : isCodemode
-              ? "`mj.admin.rebuildVectorIndex({ workspace_id: '*', background: true })`"
-              : "`rebuild_vector_index({ workspace_id: '*', background: true })`"
-    const cliAction =
-        notice.scope === 'team'
-            ? '`memory-journal-mcp admin rebuild-index --team --all-workspaces`'
-            : '`memory-journal-mcp admin rebuild-index --all-workspaces`'
-    return `ℹ️ **Vector Maintenance:** Legacy v1 embeddings detected (${scopeLabel}, ${String(notice.itemCount)} vectors). Run ${mcpAction} or ${cliAction} to upgrade to v2 chunk-pooled recall.\n\n`
+    if (notice.scope === 'team' || notice.scope === 'both') {
+        cliActions.push('`memory-journal-mcp admin rebuild-index --team --all-workspaces`')
+    }
+    const cliText = cliActions.join(' and ')
+    if (opts.isReadonly === true) {
+        return `ℹ️ **Vector Maintenance:** Legacy v1 embeddings detected (${scopeLabel}, ${String(notice.itemCount)} vectors). Run ${cliText} to upgrade to v2 chunk-pooled recall.\n\n`
+    }
+    const mcpActions: string[] = []
+    if (
+        (notice.scope === 'personal' || notice.scope === 'both') &&
+        notice.personalToolHint !== undefined &&
+        notice.personalToolHint !== ''
+    ) {
+        mcpActions.push(`\`${notice.personalToolHint}({ workspace_id: '*', background: true })\``)
+    }
+    if (
+        (notice.scope === 'team' || notice.scope === 'both') &&
+        notice.teamToolHint !== undefined &&
+        notice.teamToolHint !== ''
+    ) {
+        mcpActions.push(`\`${notice.teamToolHint}({ workspace_id: '*', background: true })\``)
+    }
+    const actionText =
+        mcpActions.length > 0 ? `${mcpActions.join(' + ')} or ${cliText}` : cliText
+    return `ℹ️ **Vector Maintenance:** Legacy v1 embeddings detected (${scopeLabel}, ${String(notice.itemCount)} vectors). Run ${actionText} to upgrade to v2 chunk-pooled recall.\n\n`
 }
 
 /**

@@ -123,12 +123,18 @@ async function executeRebuildVectorIndex(
             ? '*'
             : resolveWorkspaceId(parsed.workspace_id, parsed.project_number, context.config)
         const projectNumber = alignedProjectFilter(wsId, parsed.project_number, registry)
-        const rebuildOpts: { projectNumber?: number; workspaceId?: string } = {
+        const rebuildOpts: { projectNumber?: number; workspaceId?: string; sessionId?: string } = {
             workspaceId: wsId,
             ...(projectNumber !== undefined ? { projectNumber } : {}),
+            ...(parsed.session_id !== undefined ? { sessionId: parsed.session_id } : {}),
         }
         if (parsed.background === true) {
             const maintenanceManager = context.config?.runtime?.maintenanceManager
+            // [INVARIANT] Fail closed before launching async work so background: true never
+            // reports { success: true, started: true } while maintenance mode rejects the job.
+            if (typeof maintenanceManager?.assertNotInMaintenanceMode === 'function') {
+                maintenanceManager.assertNotInMaintenanceMode()
+            }
             const wrapJob =
                 typeof maintenanceManager?.withActiveJob === 'function'
                     ? (fn: () => Promise<void>): Promise<void> => maintenanceManager.withActiveJob(fn)

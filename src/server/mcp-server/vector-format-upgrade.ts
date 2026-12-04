@@ -105,24 +105,26 @@ export function schedulePostBootFormatUpgrade(
     const smallCorpusMaxEntries =
         options.smallCorpusMaxEntries ?? SMALL_CORPUS_AUTO_UPGRADE_MAX_ENTRIES
     let timer: NodeJS.Timeout | null = null
+    let localCancelled = false
 
     const cancel = (): void => {
+        localCancelled = true
         if (timer !== null) {
             clearTimeout(timer)
             timer = null
         }
     }
 
-    void afterInit.finally(() => {
-        if (options.isCancelled()) return
+    const onSettled = (): void => {
+        if (localCancelled || options.isCancelled()) return
         timer = setTimeout(() => {
             timer = null
-            if (options.isCancelled()) return
+            if (localCancelled || options.isCancelled()) return
             const evalOpts = {
                 autoUpgradeVectors: options.autoUpgradeVectors,
                 smallCorpusMaxEntries,
                 maintenanceManager: options.maintenanceManager,
-                isCancelled: options.isCancelled,
+                isCancelled: () => localCancelled || options.isCancelled(),
             }
             evaluateManagerFormatUpgrade(options.primaryVectorManager, 'personal', evalOpts)
             if (options.primaryTeamVectorManager !== undefined) {
@@ -130,7 +132,11 @@ export function schedulePostBootFormatUpgrade(
             }
         }, delayMs)
         timer.unref()
-    })
+    }
+
+    // [INVARIANT] Use two-arg `.then(onSettled, onSettled)` instead of `.finally(...)` so a
+    // rejecting `afterInit` promise never surfaces as an unhandled rejection.
+    void afterInit.then(onSettled, onSettled)
 
     return cancel
 }

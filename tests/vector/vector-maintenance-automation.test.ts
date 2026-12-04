@@ -22,6 +22,8 @@ import { getMiscSearchTools } from '../../src/handlers/tools/search/misc-tools.j
 import { getTeamVectorTools } from '../../src/handlers/tools/team/vector-tools.js'
 import { healthResource } from '../../src/handlers/resources/core/health.js'
 import { briefingResource } from '../../src/handlers/resources/core/briefing/index.js'
+import { parseToolFilter } from '../../src/filtering/tool-filter.js'
+import { MaintenanceManager } from '../../src/utils/maintenance-lock.js'
 import {
     evaluateManagerFormatUpgrade,
     schedulePostBootFormatUpgrade,
@@ -32,7 +34,7 @@ import type { ResourceContext } from '../../src/handlers/resources/shared.js'
 const DIMS = 8
 
 class StubVectorManager extends VectorSearchManager {
-    public delayEmbedMs = 0
+    public embedGate: Promise<void> | null = null
     public lastRebuildOpts: unknown = null
 
     constructor(db: DatabaseAdapter) {
@@ -40,8 +42,8 @@ class StubVectorManager extends VectorSearchManager {
     }
 
     public override async generateEmbedding(text: string): Promise<Float32Array> {
-        if (this.delayEmbedMs > 0) {
-            await new Promise((resolve) => setTimeout(resolve, this.delayEmbedMs))
+        if (this.embedGate !== null) {
+            await this.embedGate
         }
         const vec = new Float32Array(DIMS)
         for (let i = 0; i < text.length; i++) {
@@ -168,7 +170,10 @@ describe('Vector maintenance automation & SQLite hygiene', () => {
         const { db, vm } = await createStaleDb()
         const { db: teamDb, vm: teamVm } = await createStaleDb()
         try {
-            vm.delayEmbedMs = 15
+            let releaseEmbed!: () => void
+            vm.embedGate = new Promise<void>((resolve) => {
+                releaseEmbed = resolve
+            })
             const ctx = {
                 db,
                 vectorManager: vm,
@@ -209,6 +214,7 @@ describe('Vector maintenance automation & SQLite hygiene', () => {
             expect(second['started']).toBe(false)
             expect(second['alreadyRunning']).toBe(true)
 
+            releaseEmbed()
             // Wait for background rebuild to finish cleanly via bounded poll
             await vi.waitFor(
                 () => {
@@ -368,6 +374,174 @@ describe('Vector maintenance automation & SQLite hygiene', () => {
             await teamVm.dispose()
             db.close()
             teamDb.close()
+        }
+    })
+
+    it('M1: fails closed on MAINTENANCE_MODE for background rebuild and clears progress on sync wrapJob throw', async () => {
+        const { db, vm } = await createStaleDb()
+        const { db: teamDb, vm: teamVm } = await createStaleDb()
+        try {
+            const maintenanceManager = new MaintenanceManager()
+            await maintenanceManager.acquireMaintenanceLock()
+
+            const ctx = {
+                db,
+                vectorManager: vm,
+                teamDb,
+                teamVectorManager: teamVm,
+                config: { runtime: { maintenanceManager } },
+            } as unknown as ToolContext
+
+            const rebuildTool = getAdminTools(ctx).find((t) => t.name === 'rebuild_vector_index')
+            const teamRebuildTool = getTeamVectorTools(ctx).find(
+                (t) => t.name === 'team_rebuild_vector_index'
+            )
+
+            const personalRes = (await rebuildTool!.handler({
+                workspace_id: '*',
+                background: true,
+                session_id: 'sess-m1',
+            })) as Record<string, unknown>
+            expect(personalRes['success']).toBe(false)
+            expect(personalRes['code']).toBe('MAINTENANCE_MODE')
+            expect(vm.isRebuildInProgress()).toBe(false)
+
+            const teamRes = (await teamRebuildTool!.handler({
+                workspace_id: '*',
+                background: true,
+            })) as Record<string, unknown>
+            expect(teamRes['success']).toBe(false)
+            expect(teamRes['code']).toBe('MAINTENANCE_MODE')
+            expect(teamVm.isRebuildInProgress()).toBe(false)
+
+            maintenanceManager.releaseMaintenanceLock()
+
+            // Synchronous wrapJob throw must reset rebuildProgress instead of leaking phantom state
+            expect(() =>
+                vm.startBackgroundRebuild({ workspaceId: '*' }, () => {
+                    throw new Error('sync wrapper boom')
+                })
+            ).toThrow('sync wrapper boom')
+            expect(vm.getRebuildProgress()).toBeNull()
+            expect(vm.isRebuildInProgress()).toBe(false)
+        } finally {
+            await vm.dispose()
+            await teamVm.dispose()
+            db.close()
+            teamDb.close()
+        }
+    })
+
+    it('M2: emits dual personal+team commands for scope=both, respects tool filter, and enforces Team RBAC in briefing', async () => {
+        const { db, vm } = await createStaleDb()
+        const { db: teamDb, vm: teamVm } = await createStaleDb()
+        try {
+            const baseBriefingConfig = {
+                includeTeam: false,
+                entryCount: 1,
+                summaryCount: 0,
+                commitCount: 0,
+                insights: false,
+                graph: false,
+            }
+
+            // Both personal and team stale -> both commands included
+            const bothRes = await briefingResource.handler('memory://briefing', {
+                db,
+                vectorManager: vm,
+                teamDb,
+                teamVectorManager: teamVm,
+                briefingConfig: baseBriefingConfig,
+            } as unknown as ResourceContext)
+            const bothText = String(bothRes.data)
+            expect(bothText).toContain('personal + team')
+            expect(bothText).toContain('rebuild_vector_index')
+            expect(bothText).toContain('team_rebuild_vector_index')
+            expect(bothText).toContain('admin rebuild-index --all-workspaces')
+            expect(bothText).toContain('admin rebuild-index --team --all-workspaces')
+
+            // Filtered preset excluding admin rebuild_vector_index -> CLI fallback only
+            const starterRes = await briefingResource.handler('memory://briefing', {
+                db,
+                vectorManager: vm,
+                filterConfig: parseToolFilter('starter'),
+                briefingConfig: baseBriefingConfig,
+            } as unknown as ResourceContext)
+            const starterText = String(starterRes.data)
+            expect(starterText).toContain('Vector Maintenance')
+            expect(starterText).not.toContain('rebuild_vector_index')
+            expect(starterText).toContain('admin rebuild-index --all-workspaces')
+
+            // Active Team RBAC denying caller -> team count/notice hidden, personal only
+            teamDb.addTeamMember('other-admin', 'admin', 'system')
+            const rbacRes = await briefingResource.handler('memory://briefing', {
+                db,
+                vectorManager: vm,
+                teamDb,
+                teamVectorManager: teamVm,
+                runtime: { teamDefaultRole: 'denied' },
+                briefingConfig: baseBriefingConfig,
+            } as unknown as ResourceContext)
+            const rbacText = String(rbacRes.data)
+            expect(rbacText).toContain('(personal, 2 vectors)')
+            expect(rbacText).not.toContain('team_rebuild_vector_index')
+            expect(rbacText).not.toContain('--team')
+        } finally {
+            await vm.dispose()
+            await teamVm.dispose()
+            db.close()
+            teamDb.close()
+        }
+    })
+
+    it('M3 & M4: honors early cancel() + rejecting afterInit cleanly and aborts batchDelayMs immediately on dispose()', async () => {
+        const { db, vm } = await createStaleDb()
+        try {
+            const bgSpy = vi.spyOn(vm, 'startBackgroundRebuild')
+
+            // Early cancel() before afterInit settles (without external isCancelled) + rejecting promise
+            vi.useFakeTimers()
+            try {
+                let rejectInit!: (err: Error) => void
+                const rejectingInit = new Promise<void>((_resolve, reject) => {
+                    rejectInit = reject
+                })
+                const cancel = schedulePostBootFormatUpgrade(rejectingInit, {
+                    primaryVectorManager: vm,
+                    autoUpgradeVectors: true,
+                    isCancelled: () => false,
+                    delayMs: 10,
+                    smallCorpusMaxEntries: 10,
+                })
+                cancel()
+                rejectInit(new Error('init failed'))
+                await vi.advanceTimersByTimeAsync(50)
+                expect(bgSpy).not.toHaveBeenCalled()
+            } finally {
+                vi.useRealTimers()
+            }
+            bgSpy.mockRestore()
+
+            // M4: dispose() wakes and aborts a 1000ms batchDelayMs immediately without blocking
+            let firstBatchStartedResolve!: () => void
+            const firstBatchStarted = new Promise<void>((resolve) => {
+                firstBatchStartedResolve = resolve
+            })
+            const origEmbed = vm.generateEmbedding.bind(vm)
+            vi.spyOn(vm, 'generateEmbedding').mockImplementation(async (text: string) => {
+                const vec = await origEmbed(text)
+                firstBatchStartedResolve()
+                return vec
+            })
+            const startMs = Date.now()
+            vm.startBackgroundRebuild({ workspaceId: '*', batchSize: 1, batchDelayMs: 1_000 })
+            await firstBatchStarted
+            await vm.dispose(2_000)
+            expect(Date.now() - startMs).toBeLessThan(600)
+            expect(vm.isRebuildInProgress()).toBe(false)
+        } finally {
+            await vm.dispose().catch(() => undefined)
+            db.close()
         }
     })
 })

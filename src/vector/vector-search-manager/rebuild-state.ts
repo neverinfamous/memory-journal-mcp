@@ -1,7 +1,11 @@
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { effectiveWorkspace } from '../../database/workspace-scope.js'
 import { logger } from '../../utils/logger.js'
-import { isEmbeddingFormatVersionStale } from './lifecycle-helpers.js'
+import {
+    DISPOSED_MANAGER_ERROR,
+    disposePipelineHandle,
+    isEmbeddingFormatVersionStale,
+} from './lifecycle-helpers.js'
 import { REBUILD_BATCH_SIZE, REBUILD_PAGE_SIZE } from './types.js'
 
 export const MAX_REBUILD_BATCH_DELAY_MS = 1_000
@@ -23,6 +27,7 @@ export interface VectorRebuildOptions {
     batchDelayMs?: number | undefined
     projectNumber?: number | undefined
     workspaceId?: string | undefined
+    sessionId?: string | undefined
     onProgress?:
         | ((snapshot: { processed: number; total: number; indexed: number; failed: number }) => void)
         | undefined
@@ -71,6 +76,47 @@ export function parseRebuildOptions(options?: VectorRebuildOptions): ParsedRebui
         wsScope,
         projectNumber: options?.projectNumber,
     }
+}
+
+export function countActiveEntriesSafely(
+    dbAdapter: IDatabaseAdapter,
+    workspaceId = '*',
+    projectNumber?: number
+): number {
+    try {
+        return dbAdapter.getActiveEntryCount(workspaceId, projectNumber)
+    } catch (error: unknown) {
+        logger.warning('Failed to count active entries for vector manager', {
+            error: error instanceof Error ? error.message : String(error),
+        })
+        return 0
+    }
+}
+
+/** Sleep for `delayMs` with `.unref()` and immediate cancellation when `registerWakeup` fires on dispose. */
+export function sleepCancelableDelay(
+    delayMs: number,
+    registerWakeup: ((fn: () => void) => () => void) | undefined,
+    setTimeoutImpl: typeof globalThis.setTimeout
+): Promise<void> {
+    return new Promise((resolve) => {
+        let settled = false
+        let unregister: (() => void) | undefined
+        const finish = (): void => {
+            if (settled) return
+            settled = true
+            const cleanup = unregister
+            unregister = undefined
+            cleanup?.()
+            clearTimeout(handle)
+            resolve()
+        }
+        const handle = setTimeoutImpl(finish, delayMs)
+        if (typeof handle === 'object' && handle !== null && 'unref' in handle && typeof handle.unref === 'function') {
+            handle.unref()
+        }
+        unregister = registerWakeup?.(finish)
+    })
 }
 
 export function createInitialRebuildProgress(total: number): VectorRebuildProgress {
@@ -140,11 +186,13 @@ export function launchBackgroundVectorRebuild(
     const initial = createInitialRebuildProgress(totalEntries)
     host.setProgress(initial)
 
+    const sessionMeta = options?.sessionId !== undefined ? { sessionId: options.sessionId } : {}
     const execute = async (): Promise<void> => {
         try {
             const res = await host.runRebuild(options)
             if (!res.success && !host.isDisposed()) {
                 logger.warning('Background vector rebuild completed with errors', {
+                    ...sessionMeta,
                     indexed: res.indexed,
                     failed: res.failed,
                     firstError: res.firstError,
@@ -153,16 +201,26 @@ export function launchBackgroundVectorRebuild(
         } catch (err: unknown) {
             if (!host.isDisposed()) {
                 logger.error('Background vector rebuild failed', {
+                    ...sessionMeta,
                     error: err instanceof Error ? err.message : String(err),
                 })
             }
         }
     }
 
-    const runner = (wrapJob !== undefined ? wrapJob(execute) : execute())
+    let jobPromise: Promise<void>
+    try {
+        jobPromise = wrapJob !== undefined ? wrapJob(execute) : execute()
+    } catch (err: unknown) {
+        host.setProgress(null)
+        throw err
+    }
+
+    const runner = jobPromise
         .catch((err: unknown) => {
             if (!host.isDisposed()) {
                 logger.warning('Background vector rebuild wrapper rejected', {
+                    ...sessionMeta,
                     error: err instanceof Error ? err.message : String(err),
                 })
             }
@@ -242,5 +300,43 @@ export function attachRebuildProgressCallback(
             })
             options?.onProgress?.(snapshot)
         },
+    }
+}
+
+export interface VectorInitHost {
+    modelName: string
+    hasCustomEmbeddingFn: boolean
+    generateProbe: () => Promise<Float32Array>
+    loadDefaultModel: () => Promise<void>
+    setCustomProbeResult: (dimensions: number) => void
+    isDisposed: () => boolean
+    verifyAndCreateVecTable: () => void
+    markReady: () => void
+    resetOnFailure: () => unknown
+}
+
+export async function runVectorManagerInitialize(host: VectorInitHost): Promise<void> {
+    try {
+        logger.info('Initializing vector search...')
+        if (host.hasCustomEmbeddingFn) {
+            logger.info('Detecting embedding dimensions via custom embedding generator...')
+            const testEmbedding = await host.generateProbe()
+            host.setCustomProbeResult(testEmbedding.length)
+            logger.info(`Detected ${String(testEmbedding.length)} dimensions for ${host.modelName}`)
+        } else {
+            await host.loadDefaultModel()
+        }
+        if (host.isDisposed()) throw new Error(DISPOSED_MANAGER_ERROR)
+        host.verifyAndCreateVecTable()
+        if (host.isDisposed()) throw new Error(DISPOSED_MANAGER_ERROR)
+        host.markReady()
+        logger.info('Vector search initialized successfully')
+    } catch (error) {
+        const failedPipeline = host.resetOnFailure()
+        await disposePipelineHandle(failedPipeline)
+        logger.error('Failed to initialize vector search', {
+            error: error instanceof Error ? error.message : String(error),
+        })
+        throw error
     }
 }

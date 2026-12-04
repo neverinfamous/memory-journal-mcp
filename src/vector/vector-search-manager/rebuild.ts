@@ -8,6 +8,7 @@ import { formatEntryForEmbedding } from './candidate-search.js'
 import {
     cleanupStaleVectorsSafely,
     parseRebuildOptions,
+    sleepCancelableDelay,
     type VectorRebuildOptions,
 } from './rebuild-state.js'
 import {
@@ -271,8 +272,17 @@ async function processPageBatchesSequentially(
         const didEmbed = await processBatch(ctx.manager, ctx.dbAdapter, batch, ctx.stats, pageAnchorPaths)
         if (didEmbed) anyEmbedded = true
         if (isManagerDisposed(ctx.manager)) break
-        // eslint-disable-next-line no-await-in-loop
-        if (didEmbed) await new Promise((resolve) => setTimeoutFn(resolve, ctx.batchDelayMs))
+        const hasMoreBatches = batchOffset + ctx.batchSize < toEmbed.length
+        const yieldMs = hasMoreBatches ? ctx.batchDelayMs : 0
+        if (didEmbed) {
+            const registerWakeup =
+                typeof ctx.manager.registerDisposeWakeup === 'function'
+                    ? (fn: () => void): (() => void) => ctx.manager.registerDisposeWakeup(fn)
+                    : undefined
+            // eslint-disable-next-line no-await-in-loop
+            await sleepCancelableDelay(yieldMs, registerWakeup, setTimeoutFn)
+        }
+        if (isManagerDisposed(ctx.manager)) break
         const processedInPage = Math.min(pageEntryCount, Math.round(((batchOffset + batch.length) / toEmbed.length) * pageEntryCount))
         const processedTotal = Math.min(ctx.totalEntries, offset + processedInPage)
         ctx.onProgress?.({

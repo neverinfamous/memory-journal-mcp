@@ -321,9 +321,13 @@ export async function executeTeamRebuildVectorIndex(
         const rebuildOpts = {
             workspaceId: wsId,
             ...(projectNumber !== undefined ? { projectNumber } : {}),
+            ...(parsed.session_id !== undefined ? { sessionId: parsed.session_id } : {}),
         }
         if (parsed.background === true) {
             const maintenanceManager = context.config?.runtime?.maintenanceManager
+            if (typeof maintenanceManager?.assertNotInMaintenanceMode === 'function') {
+                maintenanceManager.assertNotInMaintenanceMode()
+            }
             const wrapJob =
                 typeof maintenanceManager?.withActiveJob === 'function'
                     ? (fn: () => Promise<void>): Promise<void> => maintenanceManager.withActiveJob(fn)
