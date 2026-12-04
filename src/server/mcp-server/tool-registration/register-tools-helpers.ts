@@ -370,7 +370,7 @@ export function createResourceReadHandler(
         annotations?: Record<string, unknown>
     }[]
 }> {
-    const { configManager, db, teamDb, vectorManager, github, allowedIoRoots, runtime } =
+    const { configManager, db, teamDb, vectorManager, teamVectorManager, github, allowedIoRoots, runtime } =
         context
     return async (uri: URL, mimeType: string) => {
         const currentConfig = configManager.getConfig()
@@ -394,7 +394,8 @@ export function createResourceReadHandler(
                 github,
                 teamDb ?? undefined,
                 activeBriefingConfig,
-                runtime
+                runtime,
+                teamVectorManager
             )
 
             const dataStr =

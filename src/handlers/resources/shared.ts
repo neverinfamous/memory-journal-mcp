@@ -368,6 +368,7 @@ export interface ResourceContext {
     db: IDatabaseAdapter
     teamDb?: IDatabaseAdapter | undefined
     vectorManager?: VectorSearchManager | undefined
+    teamVectorManager?: VectorSearchManager | undefined
     filterConfig?: ToolFilterConfig | null | undefined
     github?: GitHubIntegration | null | undefined
     briefingConfig?: BriefingConfig | undefined

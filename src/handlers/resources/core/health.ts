@@ -1,6 +1,7 @@
 import { getAllToolNames } from '../../../filtering/tool-filter.js'
 import { ICON_HEALTH } from '../../../constants/icons.js'
 import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../../utils/resource-annotations.js'
+import type { VectorRebuildProgress } from '../../../vector/vector-search-manager/types.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
 import { withResourceTokenMeta } from '../shared.js'
 // globalMetrics removed
@@ -17,6 +18,9 @@ function collectVectorHealth(vectorManager: ResourceContext['vectorManager']): {
     itemCount: number | null
     modelName: string | null
     isReady: boolean
+    formatVersionStale: boolean
+    rebuildInProgress: boolean
+    rebuildProgress?: VectorRebuildProgress
 } | null {
     if (!vectorManager) return null
     try {
@@ -26,9 +30,21 @@ function collectVectorHealth(vectorManager: ResourceContext['vectorManager']): {
             itemCount: stats.itemCount,
             modelName: stats.modelName,
             isReady: stats.isReady,
+            formatVersionStale: stats.formatVersionStale,
+            rebuildInProgress: stats.rebuildInProgress,
+            ...(stats.rebuildProgress !== undefined
+                ? { rebuildProgress: stats.rebuildProgress }
+                : {}),
         }
     } catch {
-        return { available: false, itemCount: 0, modelName: null, isReady: false }
+        return {
+            available: false,
+            itemCount: 0,
+            modelName: null,
+            isReady: false,
+            formatVersionStale: false,
+            rebuildInProgress: false,
+        }
     }
 }
 
@@ -72,6 +88,7 @@ function handleHealthResource(_uri: string, context: ResourceContext): ResourceR
             ? {
                   configured: true,
                   ...context.teamDb.getHealthStatus(),
+                  vectorIndex: collectVectorHealth(context.teamVectorManager),
               }
             : { configured: false },
         audit: context.runtime?.auditLogger

@@ -244,12 +244,26 @@ export const OptimizeDatabaseOutputSchema = z
     })
     .extend(ErrorFieldsMixin.shape)
 
+const VectorRebuildProgressOutputSchema = z.object({
+    inProgress: z.boolean(),
+    processed: z.number(),
+    total: z.number(),
+    indexed: z.number(),
+    failed: z.number(),
+    startedAt: z.string(),
+})
+
 export const RebuildVectorIndexOutputSchema = z
     .object({
         success: z.boolean().optional(),
         partial: z.boolean().optional(),
+        started: z.boolean().optional(),
+        alreadyRunning: z.boolean().optional(),
+        totalEntries: z.number().optional(),
         entriesIndexed: z.number().optional(),
         failedEntries: z.number().optional(),
+        rebuildInProgress: z.boolean().optional(),
+        rebuildProgress: VectorRebuildProgressOutputSchema.optional(),
         warning: z.string().optional(),
         error: z.string().optional(),
     })

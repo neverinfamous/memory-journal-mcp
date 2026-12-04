@@ -49,6 +49,12 @@ export const TeamRebuildVectorIndexSchemaMcp = z.object({
         .string()
         .optional()
         .describe('Optional agent session ID for thread isolation or diagnostic logging'),
+    background: z
+        .boolean()
+        .optional()
+        .describe(
+            'When true, start the team vector rebuild asynchronously in the background and return immediately. Monitor progress via team_get_vector_index_stats or memory://health.'
+        ),
 })
 
 export const TeamGetVectorIndexStatsSchema = z
@@ -94,7 +100,10 @@ function executeTeamGetVectorIndexStats(
             itemCount: stats.itemCount,
             modelName: stats.modelName,
             dimensions: stats.dimensions,
+            isReady: stats.isReady,
             formatVersionStale: stats.formatVersionStale,
+            rebuildInProgress: stats.rebuildInProgress,
+            ...(stats.rebuildProgress !== undefined ? { rebuildProgress: stats.rebuildProgress } : {}),
             ...(hasScope
                 ? { scopeNote: 'Database-wide team vector index statistics' }
                 : {}),

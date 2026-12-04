@@ -342,6 +342,7 @@ function assembleServerOptions(params: {
         defaultProjectNumber,
         defaultWorkspaceId,
         autoRebuildIndex: catchConfig(() => resolver.resolveBool('autoRebuildIndex', 'AUTO_REBUILD_INDEX') ?? false, false),
+        autoUpgradeVectors: catchConfig(() => resolver.resolveBool('autoUpgradeVectors', 'AUTO_UPGRADE_VECTORS') ?? false, false),
         codemodeInternalFullAccess: catchConfig(() => resolver.resolveBool('codemodeInternalFullAccess', 'CODEMODE_INTERNAL_FULL_ACCESS') ?? false, false),
         projectRegistry,
         ...buildPathListOptionsGroup(resolver, catchConfig),

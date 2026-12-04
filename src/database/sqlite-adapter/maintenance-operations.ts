@@ -188,6 +188,25 @@ function executeVacuumIfPlanned(
     }
 }
 
+function runWalTruncateCheckpoint(db: Database): {
+    walCheckpointed: boolean
+    walBusy: number
+    walLogPages: number
+    walCheckpointedPages: number
+} {
+    const rawWal: unknown = db.pragma('wal_checkpoint(TRUNCATE)')
+    const walRow: unknown = Array.isArray(rawWal) ? rawWal[0] : rawWal
+    const walBusy = extractRowInt(walRow, 'busy', 0)
+    const walLogPages = extractRowInt(walRow, 'log', -1)
+    const walCheckpointedPages = extractRowInt(walRow, 'checkpointed', -1)
+    return {
+        walCheckpointed: walBusy === 0 && walLogPages >= 0,
+        walBusy,
+        walLogPages,
+        walCheckpointedPages,
+    }
+}
+
 function executeLiveOptimize(
     db: Database,
     vectorOps: VectorOperations,
@@ -214,14 +233,13 @@ function executeLiveOptimize(
 
     db.pragma('optimize')
 
-    const rawWal: unknown = db.pragma('wal_checkpoint(TRUNCATE)')
-    const walRow: unknown = Array.isArray(rawWal) ? rawWal[0] : rawWal
-    const walBusy = extractRowInt(walRow, 'busy', 0)
-    const walLogPages = extractRowInt(walRow, 'log', -1)
-    const walCheckpointedPages = extractRowInt(walRow, 'checkpointed', -1)
-    const walCheckpointed = walBusy === 0 && walLogPages >= 0
-
+    let walStatus = runWalTruncateCheckpoint(db)
     const { vacuumed, vacuumSkippedReason } = executeVacuumIfPlanned(db, vacuumPlan)
+    // [INVARIANT] VACUUM in WAL mode writes the newly compacted image into the WAL; run a
+    // post-VACUUM TRUNCATE checkpoint so `-wal` drops back to 0 bytes in a single call.
+    if (vacuumed) {
+        walStatus = runWalTruncateCheckpoint(db)
+    }
 
     const pageCountAfter = readPragmaInt(db, 'page_count')
     const freelistCountAfter = readPragmaInt(db, 'freelist_count')
@@ -236,10 +254,10 @@ function executeLiveOptimize(
         staleVectorsCleaned,
         ftsOptimized,
         plannerOptimized: true,
-        walCheckpointed,
-        walBusy,
-        walLogPages,
-        walCheckpointedPages,
+        walCheckpointed: walStatus.walCheckpointed,
+        walBusy: walStatus.walBusy,
+        walLogPages: walStatus.walLogPages,
+        walCheckpointedPages: walStatus.walCheckpointedPages,
         vacuumed,
         ...(vacuumSkippedReason !== undefined ? { vacuumSkippedReason } : {}),
         sizeBytesBefore: before.sizeBytesBefore,

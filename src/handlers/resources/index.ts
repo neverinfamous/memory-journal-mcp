@@ -116,7 +116,8 @@ export async function readResource(
     github?: GitHubIntegration | null,
     teamDb?: IDatabaseAdapter,
     briefingConfig?: BriefingConfig,
-    runtime?: ServerRuntime
+    runtime?: ServerRuntime,
+    teamVectorManager?: VectorSearchManager
 ): Promise<{
     data: unknown
     mimeType?: string | undefined
@@ -133,6 +134,7 @@ export async function readResource(
         db,
         teamDb,
         vectorManager,
+        teamVectorManager,
         filterConfig,
         github,
         briefingConfig,

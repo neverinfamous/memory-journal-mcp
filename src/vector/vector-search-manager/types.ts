@@ -15,3 +15,8 @@ export interface SemanticSearchResult {
 export const DEFAULT_MODEL = 'Xenova/all-MiniLM-L6-v2'
 export const REBUILD_BATCH_SIZE = 50
 export const REBUILD_PAGE_SIZE = 200
+export type {
+    BackgroundRebuildStartResult,
+    VectorRebuildOptions,
+    VectorRebuildProgress,
+} from './rebuild-state.js'

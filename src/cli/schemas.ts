@@ -106,7 +106,8 @@ export const workspaceOptionsSchema = z.object({
 
 export const vectorOptionsSchema = z.object({
     embeddingModel: z.string().optional(),
-    autoRebuildIndex: z.boolean().optional()
+    autoRebuildIndex: z.boolean().optional(),
+    autoUpgradeVectors: z.boolean().optional(),
 })
 
 export const networkOptionsSchema = z.object({
@@ -337,7 +338,8 @@ export const adminAuditSearchOptionsSchema = z.object({
 }).extend(coreOptionsSchema.shape).extend(auditOptionsSchema.shape).extend(outputOptionsSchema.shape)
 
 export const adminRebuildIndexOptionsSchema = z.object({
-    team: z.boolean().optional()
+    team: z.boolean().optional(),
+    allWorkspaces: z.boolean().optional(),
 }).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(workspaceOptionsSchema.shape).extend(outputOptionsSchema.shape)
 
 export const adminRepoMapOptionsSchema = z.object({

@@ -377,6 +377,15 @@ export const SemanticSearchOutputSchema = z
     })
     .extend(ErrorFieldsMixin.shape)
 
+const VectorRebuildProgressSchema = z.object({
+    inProgress: z.boolean(),
+    processed: z.number(),
+    total: z.number(),
+    indexed: z.number(),
+    failed: z.number(),
+    startedAt: z.string(),
+})
+
 export const VectorStatsOutputSchema = z
     .object({
         available: z.boolean().optional(),
@@ -384,7 +393,10 @@ export const VectorStatsOutputSchema = z
         itemCount: z.number().nullable().optional(),
         modelName: z.string().optional(),
         dimensions: z.number().optional(),
+        isReady: z.boolean().optional(),
         formatVersionStale: z.boolean().optional(),
+        rebuildInProgress: z.boolean().optional(),
+        rebuildProgress: VectorRebuildProgressSchema.optional(),
         success: z.boolean().optional(),
     })
     .extend(ErrorFieldsMixin.shape)

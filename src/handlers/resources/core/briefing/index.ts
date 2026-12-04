@@ -190,6 +190,31 @@ function buildBriefingGraphSection(
     return { graphPivots, graphStats }
 }
 
+function collectStaleVectorUpgradeNotice(
+    context: ResourceContext
+): { scope: 'personal' | 'team' | 'both'; itemCount: number } | undefined {
+    const readStaleCount = (vm: ResourceContext['vectorManager']): number => {
+        if (vm === undefined || vm === null) return 0
+        try {
+            const stats = vm.getStats()
+            if (!stats.formatVersionStale || stats.rebuildInProgress) return 0
+            return stats.itemCount !== null && stats.itemCount > 0 ? stats.itemCount : 0
+        } catch {
+            return 0
+        }
+    }
+    const personalCount = readStaleCount(context.vectorManager)
+    const teamCount = context.teamDb ? readStaleCount(context.teamVectorManager) : 0
+    if (personalCount === 0 && teamCount === 0) return undefined
+    const scope =
+        personalCount > 0 && teamCount > 0
+            ? 'both'
+            : personalCount > 0
+              ? 'personal'
+              : 'team'
+    return { scope, itemCount: personalCount + teamCount }
+}
+
 function renderBriefingUserMessage(params: {
     context: ResourceContext
     config: typeof DEFAULT_BRIEFING_CONFIG
@@ -224,6 +249,7 @@ function renderBriefingUserMessage(params: {
         : null
     const githubConfigured = resolveGithubApiConfigured(activeGithub, context.github)
     const ciSuppressed = github !== null ? github.ciSuppressed === true : true
+    const vectorUpgradeNotice = collectStaleVectorUpgradeNotice(context)
 
     return formatUserMessage({
         repoName: github?.repo ?? 'local',
@@ -254,6 +280,7 @@ function renderBriefingUserMessage(params: {
         ...(system.codeMapPath !== null ? { codeMapPath: system.codeMapPath } : {}),
         workspaceId: journal.workspaceId ?? system.workspaceId,
         deprecationWarnings: context.runtime?.metrics?.getDeprecationWarnings() ?? [],
+        ...(vectorUpgradeNotice !== undefined ? { vectorUpgradeNotice } : {}),
     })
 }
 

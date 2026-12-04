@@ -3,10 +3,13 @@ import type { JournalEntry } from '../../types/index.js'
 import type { ProgressContext } from '../../utils/progress-utils.js'
 import { sendProgress } from '../../utils/progress-utils.js'
 import { logger } from '../../utils/logger.js'
-import { REBUILD_BATCH_SIZE, REBUILD_PAGE_SIZE } from './types.js'
 import type { VectorSearchManager } from './manager.js'
 import { formatEntryForEmbedding } from './candidate-search.js'
-import { effectiveWorkspace } from '../../database/workspace-scope.js'
+import {
+    cleanupStaleVectorsSafely,
+    parseRebuildOptions,
+    type VectorRebuildOptions,
+} from './rebuild-state.js'
 import {
     DISPOSED_MANAGER_ERROR,
     isEmbeddingFormatVersionStale,
@@ -235,29 +238,19 @@ function filterPageEntriesToEmbed(
     return toEmbed
 }
 
-function cleanupStaleVectorsSafely(dbAdapter: IDatabaseAdapter): string | undefined {
-    if (typeof dbAdapter.cleanupStaleVectors !== 'function') return undefined
-    try {
-        dbAdapter.cleanupStaleVectors()
-        return undefined
-    } catch (err) {
-        const message = err instanceof Error ? err.message : String(err)
-        logger.warning('Failed to cleanup stale vectors after rebuild', { error: err })
-        return message
-    }
-}
-
 interface RebuildLoopContext {
     manager: VectorSearchManager
     dbAdapter: IDatabaseAdapter
     totalEntries: number
     pageSize: number
     batchSize: number
+    batchDelayMs: number
     force: boolean
     skipExistenceCheck: boolean
     wsScope: string
     projectNumber: number | undefined
     progress: ProgressContext | undefined
+    onProgress: VectorRebuildOptions['onProgress']
     stats: RebuildStats
     useKeyset: boolean
     lastYieldMs: number
@@ -279,12 +272,19 @@ async function processPageBatchesSequentially(
         if (didEmbed) anyEmbedded = true
         if (isManagerDisposed(ctx.manager)) break
         // eslint-disable-next-line no-await-in-loop
-        if (didEmbed) await new Promise((resolve) => setTimeoutFn(resolve, 0))
+        if (didEmbed) await new Promise((resolve) => setTimeoutFn(resolve, ctx.batchDelayMs))
         const processedInPage = Math.min(pageEntryCount, Math.round(((batchOffset + batch.length) / toEmbed.length) * pageEntryCount))
+        const processedTotal = Math.min(ctx.totalEntries, offset + processedInPage)
+        ctx.onProgress?.({
+            processed: processedTotal,
+            total: ctx.totalEntries,
+            indexed: ctx.stats.indexed,
+            failed: ctx.stats.errorsCount,
+        })
         // eslint-disable-next-line no-await-in-loop
         await sendProgress(
             ctx.progress,
-            offset + processedInPage,
+            processedTotal,
             ctx.totalEntries,
             `Indexing... (${ctx.stats.indexed} indexed, ${ctx.stats.skipped} skipped)`
         )
@@ -309,8 +309,15 @@ async function runRebuildPagesSequentially(
         const toEmbed = filterPageEntriesToEmbed(entries, ctx.dbAdapter, ctx.force, ctx.skipExistenceCheck, ctx.projectNumber, pageExistingVectorIds, ctx.stats)
         let pageEmbedded = false
         if (toEmbed.length === 0) {
+            const processedTotal = Math.min(ctx.totalEntries, offset + entries.length)
+            ctx.onProgress?.({
+                processed: processedTotal,
+                total: ctx.totalEntries,
+                indexed: ctx.stats.indexed,
+                failed: ctx.stats.errorsCount,
+            })
             // eslint-disable-next-line no-await-in-loop
-            await sendProgress(ctx.progress, offset + entries.length, ctx.totalEntries, `Indexing... (${ctx.stats.indexed} indexed, ${ctx.stats.skipped} skipped)`)
+            await sendProgress(ctx.progress, processedTotal, ctx.totalEntries, `Indexing... (${ctx.stats.indexed} indexed, ${ctx.stats.skipped} skipped)`)
         } else {
             // Batch-prefetch anchors once per 200-entry page (zero N+1)
             const pageAnchorPaths = prefetchAnchorPathsMap(
@@ -346,11 +353,13 @@ async function runRebuildLoop(
     totalEntries: number,
     pageSize: number,
     batchSize: number,
+    batchDelayMs: number,
     force: boolean,
     skipExistenceCheck: boolean,
     wsScope: string,
     projectNumber: number | undefined,
     progress: ProgressContext | undefined,
+    onProgress: VectorRebuildOptions['onProgress'],
     stats: RebuildStats
 ): Promise<void> {
     await runRebuildPagesSequentially(
@@ -360,11 +369,13 @@ async function runRebuildLoop(
             totalEntries,
             pageSize,
             batchSize,
+            batchDelayMs,
             force,
             skipExistenceCheck,
             wsScope,
             projectNumber,
             progress,
+            onProgress,
             stats,
             useKeyset: typeof dbAdapter.getEntriesAfter === 'function',
             lastYieldMs: performance.now(),
@@ -372,44 +383,6 @@ async function runRebuildLoop(
         0,
         undefined
     )
-}
-
-interface ParsedRebuildOptions {
-    force: boolean
-    allowFormatUpgrade: boolean
-    batchSize: number
-    pageSize: number
-    wsScope: string
-    projectNumber: number | undefined
-}
-
-function parseRebuildOptions(options?: {
-    force?: boolean
-    allowFormatUpgrade?: boolean
-    batchSize?: number
-    pageSize?: number
-    projectNumber?: number
-    workspaceId?: string
-}): ParsedRebuildOptions {
-    const rawBatch = options?.batchSize
-    const batchSize =
-        typeof rawBatch === 'number' && Number.isFinite(rawBatch) && rawBatch >= 1
-            ? Math.floor(rawBatch)
-            : REBUILD_BATCH_SIZE
-    const rawPage = options?.pageSize
-    const pageSize =
-        typeof rawPage === 'number' && Number.isFinite(rawPage) && rawPage >= 1
-            ? Math.floor(rawPage)
-            : REBUILD_PAGE_SIZE
-    const wsScope = options?.workspaceId !== undefined ? effectiveWorkspace(options.workspaceId) : '*'
-    return {
-        force: options?.force ?? false,
-        allowFormatUpgrade: options?.allowFormatUpgrade ?? true,
-        batchSize,
-        pageSize,
-        wsScope,
-        projectNumber: options?.projectNumber,
-    }
 }
 
 /**
@@ -421,19 +394,13 @@ export async function rebuildIndex(
     manager: VectorSearchManager,
     dbAdapter: IDatabaseAdapter,
     progress?: ProgressContext,
-    options?: {
-        force?: boolean
-        allowFormatUpgrade?: boolean
-        batchSize?: number
-        pageSize?: number
-        projectNumber?: number
-        workspaceId?: string
-    }
+    options?: VectorRebuildOptions
 ): Promise<{ success: boolean; indexed: number; failed: number; firstError: string | null; warning?: string }> {
     if (isManagerDisposed(manager)) {
         return { success: false, indexed: 0, failed: 0, firstError: DISPOSED_MANAGER_ERROR }
     }
-    const { force, allowFormatUpgrade, batchSize, pageSize, wsScope, projectNumber } = parseRebuildOptions(options)
+    const { force, allowFormatUpgrade, batchSize, pageSize, batchDelayMs, wsScope, projectNumber } =
+        parseRebuildOptions(options)
     const stats: RebuildStats = { indexed: 0, skipped: 0, errorsCount: 0, firstError: null }
 
     let totalEntries: number
@@ -461,10 +428,11 @@ export async function rebuildIndex(
     const effectiveForce = force || (allowFormatUpgrade && isUnscoped && formatStale)
     const skipExistenceCheck = !effectiveForce && typeof dbAdapter.hasVectors === 'function' && !dbAdapter.hasVectors()
 
+    options?.onProgress?.({ processed: 0, total: totalEntries, indexed: 0, failed: 0 })
     await sendProgress(progress, 0, totalEntries, 'Starting vector index rebuild')
     await runRebuildLoop(
-        manager, dbAdapter, totalEntries, pageSize, batchSize,
-        effectiveForce, skipExistenceCheck, wsScope, projectNumber, progress, stats
+        manager, dbAdapter, totalEntries, pageSize, batchSize, batchDelayMs,
+        effectiveForce, skipExistenceCheck, wsScope, projectNumber, progress, options?.onProgress, stats
     )
 
     if (isManagerDisposed(manager)) {

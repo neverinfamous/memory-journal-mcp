@@ -191,7 +191,12 @@ function registerAdminMaintenanceCommands(adminCmd: Command): void {
         .command('rebuild-index')
         .description('Rebuild semantic search vector index')
     withGroup(rebuildIndexCmd, 'Command Options', (cmd: Command) => {
-        cmd.option('--team', 'Rebuild index for team database')
+        cmd
+            .option('--team', 'Rebuild index for team database')
+            .option(
+                '--all-workspaces',
+                'Rebuild across all workspaces (required for unscoped v1->v2 vector format upgrades)'
+            )
     })
     addOutputOptions(rebuildIndexCmd)
     addCoreOptions(rebuildIndexCmd)

@@ -15,6 +15,7 @@ import type { ToolFilterConfig } from '../../filtering/tool-filter.js'
 import { MemoryJournalMcpError } from '../../types/errors.js'
 import type { MaintenanceManager } from '../../utils/maintenance-lock.js'
 import type { ServerOptions } from './types.js'
+import { schedulePostBootFormatUpgrade } from './vector-format-upgrade.js'
 
 /**
  * Helpers extracted from `initializeDependencies` (startup auto-prune, vector managers,
@@ -353,6 +354,19 @@ export function createVectorManagers(inputs: VectorManagerInputs): VectorManager
                 isCancelled
             )
 
+    const pendingVectorInit = Promise.allSettled(pendingInits).then(() => undefined)
+    const shouldCheckFormatUpgrade =
+        !eagerVectorInitDisabled || options.autoRebuildIndex === true || options.autoUpgradeVectors === true
+    const cancelFormatUpgradeTimer = shouldCheckFormatUpgrade
+        ? schedulePostBootFormatUpgrade(pendingVectorInit, {
+              primaryVectorManager,
+              primaryTeamVectorManager,
+              maintenanceManager,
+              autoUpgradeVectors: options.autoUpgradeVectors === true,
+              isCancelled,
+          })
+        : () => undefined
+
     const allManagers = [
         primaryVectorManager,
         testVectorManager,
@@ -361,9 +375,9 @@ export function createVectorManagers(inputs: VectorManagerInputs): VectorManager
     ].filter((m): m is VectorSearchManager => m !== undefined)
     const disposeVectorManagers = async (timeoutMs = 2_000): Promise<void> => {
         cancelled = true
+        cancelFormatUpgradeTimer()
         await Promise.allSettled(allManagers.map((m) => m.dispose(timeoutMs)))
     }
-    const pendingVectorInit = Promise.allSettled(pendingInits).then(() => undefined)
     return { vectorManager, teamVectorManager, pendingVectorInit, disposeVectorManagers }
 }
 

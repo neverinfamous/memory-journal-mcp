@@ -328,35 +328,52 @@ export async function auditAction(options: z.infer<typeof auditSchema>, command:
     }
 }
 
+function resolveCliRebuildScope(
+    options: z.infer<typeof rebuildIndexSchema>,
+    serverOptions: CliAdminServerOptions
+): { workspaceId: string; projectNumber?: number } {
+    if (options.workspace?.trim() === '') {
+        throw new Error("Invalid --workspace '': expected a non-empty workspace identifier.")
+    }
+    const explicitWs = options.workspace?.trim()
+    const requestedProj = options.defaultProject
+    if (options.allWorkspaces === true) {
+        if (explicitWs !== undefined && explicitWs !== '' && explicitWs !== '*') {
+            throw new Error(
+                `Conflicting --all-workspaces and --workspace '${explicitWs}'. Omit --workspace or pass '--workspace *' with --all-workspaces.`
+            )
+        }
+        if (requestedProj !== undefined) {
+            throw new Error(
+                'Conflicting --all-workspaces and --default-project. Omit --default-project when rebuilding all workspaces.'
+            )
+        }
+        return { workspaceId: '*' }
+    }
+    if (explicitWs === '*') {
+        throw new Error(
+            "Refusing wildcard '--workspace *' in rebuild-index without explicit confirmation. Pass --all-workspaces to rebuild all workspaces."
+        )
+    }
+    const hasExplicitWs = explicitWs !== undefined && explicitWs !== ''
+    const targetWs = hasExplicitWs
+        ? explicitWs
+        : requestedProj === undefined
+          ? serverOptions.defaultWorkspaceId
+          : undefined
+    const targetProj =
+        requestedProj ?? (!hasExplicitWs ? serverOptions.defaultProjectNumber : undefined)
+    return resolveAutoPruneScope(targetWs, targetProj, serverOptions.projectRegistry, {
+        explicitWorkspace: hasExplicitWs,
+    })
+}
+
 export async function rebuildIndexAction(options: z.infer<typeof rebuildIndexSchema>, command: Command): Promise<void> {
     const { db, serverOptions } = await getDb(options, command)
     let exitCode = 0
     let vectorManager: { dispose(): Promise<void> } | undefined
     try {
-        if (options.workspace?.trim() === '') {
-            throw new Error("Invalid --workspace '': expected a non-empty workspace identifier.")
-        }
-        const explicitWs = options.workspace?.trim()
-        if (explicitWs === '*') {
-            throw new Error(
-                "Refusing wildcard '--workspace *' in rebuild-index. Omit --workspace or pass a concrete workspace name."
-            )
-        }
-        const requestedProj = options.defaultProject
-        const hasExplicitWs = explicitWs !== undefined && explicitWs !== ''
-        const targetWs = hasExplicitWs
-            ? explicitWs
-            : requestedProj === undefined
-              ? serverOptions.defaultWorkspaceId
-              : undefined
-        const targetProj =
-            requestedProj ?? (!hasExplicitWs ? serverOptions.defaultProjectNumber : undefined)
-        const rebuildScope = resolveAutoPruneScope(
-            targetWs,
-            targetProj,
-            serverOptions.projectRegistry,
-            { explicitWorkspace: hasExplicitWs }
-        )
+        const rebuildScope = resolveCliRebuildScope(options, serverOptions)
         if (options.team === true) {
             enforceCliTeamRbac(db, serverOptions, 'admin', rebuildScope.workspaceId)
         }

@@ -20,6 +20,7 @@ export interface ServerOptions {
     defaultProjectNumber?: number | undefined
     defaultWorkspaceId?: string | undefined
     autoRebuildIndex?: boolean | undefined
+    autoUpgradeVectors?: boolean | undefined
     statelessHttp?: boolean | undefined
     corsOrigins?: string[] | undefined
     authToken?: string | undefined

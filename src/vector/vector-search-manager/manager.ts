@@ -3,8 +3,20 @@ import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import type { JournalEntry } from '../../types/index.js'
 import type { ProgressContext } from '../../utils/progress-utils.js'
 
-import { DEFAULT_MODEL, type SemanticSearchResult } from './types.js'
+import {
+    DEFAULT_MODEL,
+    type BackgroundRebuildStartResult,
+    type SemanticSearchResult,
+    type VectorRebuildOptions,
+    type VectorRebuildProgress,
+} from './types.js'
 import { rebuildIndex, verifyVecTableSchema } from './rebuild.js'
+import {
+    attachRebuildProgressCallback,
+    collectVectorStatsSnapshot,
+    launchBackgroundVectorRebuild,
+    type VectorStatsSnapshot,
+} from './rebuild-state.js'
 import { effectiveWorkspace } from '../../database/workspace-scope.js'
 import type { TransformersPipelineModule } from './model-cache.js'
 import {
@@ -21,7 +33,6 @@ import {
     flushPendingVectorRemovals,
     generateValidatedBatchEmbeddingsSettled,
     generateValidatedSingleEmbedding,
-    isEmbeddingFormatVersionStale,
     isEntryLiveForVectorUpsert,
     loadDefaultEmbeddingSession,
     runAddBatchVectorEntries,
@@ -43,6 +54,8 @@ export class VectorSearchManager {
     private writeTail: Promise<void> = Promise.resolve()
     private pendingMutationCount = 0
     private rebuildActiveCount = 0
+    private rebuildProgress: VectorRebuildProgress | null = null
+    private activeBackgroundRebuild: Promise<unknown> | null = null
     private readonly pendingRemovedIds = new Set<number>()
     private activeReads: Set<Promise<unknown>> | undefined = new Set()
     private disposed = false
@@ -53,30 +66,18 @@ export class VectorSearchManager {
         this.modelName = options?.modelName || DEFAULT_MODEL
     }
 
-    /**
-     * Get the active model name
-     */
-    public getModelName(): string {
-        return this.modelName
+    public getModelName(): string { return this.modelName }
+    public getDimensions(): number | null { return this.dimensions }
+    public isInitialized(): boolean { return this.ready && !this.disposed }
+    public isDisposed(): boolean { return this.disposed }
+    public getRebuildProgress(): VectorRebuildProgress | null {
+        return this.rebuildProgress !== null ? { ...this.rebuildProgress } : null
     }
-
-    /**
-     * Get the detected dimensions for the current model
-     */
-    public getDimensions(): number | null {
-        return this.dimensions
+    public isRebuildInProgress(): boolean {
+        return this.rebuildActiveCount > 0 || this.activeBackgroundRebuild !== null
     }
-
-    /**
-     * Check if the vector search manager is initialized
-     */
-    public isInitialized(): boolean {
-        return this.ready && !this.disposed
-    }
-
-    /** Check whether `dispose()` has been initiated on this manager. */
-    public isDisposed(): boolean {
-        return this.disposed
+    public getActiveEntryCount(workspaceId = '*', projectNumber?: number): number {
+        try { return this.dbAdapter.getActiveEntryCount(workspaceId, projectNumber) } catch { return 0 }
     }
 
     /** Record concurrent entry deletions so in-flight writes do not resurrect stale vectors. */
@@ -198,6 +199,8 @@ export class VectorSearchManager {
         this.dimensions = null
         this.initializationPromise = null
         this.pendingRemovedIds.clear()
+        this.rebuildProgress = null
+        this.activeBackgroundRebuild = null
         await disposePipelineHandle(pipelineToDispose)
     }
 
@@ -317,21 +320,11 @@ export class VectorSearchManager {
     }
 
     private queryVectorCandidates(
-        query: string,
-        limit: number,
-        threshold: number,
-        targetWs: string,
-        projectNumber: number | undefined,
-        logLabel: string
+        query: string, limit: number, threshold: number,
+        targetWs: string, projectNumber: number | undefined, logLabel: string
     ): Promise<VectorCandidate[] | undefined> {
         return runVectorCandidateQuery({
-            dbAdapter: this.dbAdapter,
-            query,
-            limit,
-            threshold,
-            targetWs,
-            projectNumber,
-            logLabel,
+            dbAdapter: this.dbAdapter, query, limit, threshold, targetWs, projectNumber, logLabel,
             initialize: () => this.initialize(),
             generateEmbedding: (text) => this.generateEmbedding(text),
             isDisposed: () => this.disposed,
@@ -341,11 +334,7 @@ export class VectorSearchManager {
 
     /** Return raw vector candidates above `threshold` without hydrating full entries from SQLite. */
     public searchCandidates(
-        query: string,
-        limit = 10,
-        threshold = 0.0,
-        workspaceId?: string,
-        projectNumber?: number
+        query: string, limit = 10, threshold = 0.0, workspaceId?: string, projectNumber?: number
     ): Promise<VectorCandidate[]> {
         return this.trackRead(async () => {
             const targetWs = effectiveWorkspace(workspaceId)
@@ -358,11 +347,7 @@ export class VectorSearchManager {
 
     /** Search for similar entries by text query. */
     public search(
-        query: string,
-        limit = 10,
-        threshold = 0.0,
-        workspaceId?: string,
-        projectNumber?: number
+        query: string, limit = 10, threshold = 0.0, workspaceId?: string, projectNumber?: number
     ): Promise<SemanticSearchResult[]> {
         return this.trackRead(async () => {
             const targetWs = effectiveWorkspace(workspaceId)
@@ -371,45 +356,28 @@ export class VectorSearchManager {
             )
             if (candidates === undefined) return []
             return resolveCandidates(
-                this.dbAdapter,
-                candidates,
-                Math.min(limit, MAX_VECTOR_SEARCH_LIMIT),
-                targetWs,
-                projectNumber
+                this.dbAdapter, candidates, Math.min(limit, MAX_VECTOR_SEARCH_LIMIT), targetWs, projectNumber
             )
         })
     }
 
     /** Search for similar entries using an existing entry as the query */
     public searchByEntryId(
-        entryId: number,
-        limit = 10,
-        threshold = 0.0,
-        workspaceId?: string,
-        projectNumber?: number,
-        prefetchedEntry?: JournalEntry
+        entryId: number, limit = 10, threshold = 0.0,
+        workspaceId?: string, projectNumber?: number, prefetchedEntry?: JournalEntry
     ): Promise<SemanticSearchResult[]> {
         return this.trackRead(() =>
             runEntryIdVectorLookup({
-                dbAdapter: this.dbAdapter,
-                entryId,
-                limit,
-                threshold,
-                targetWs: effectiveWorkspace(workspaceId),
-                projectNumber,
-                prefetchedEntry,
+                dbAdapter: this.dbAdapter, entryId, limit, threshold,
+                targetWs: effectiveWorkspace(workspaceId), projectNumber, prefetchedEntry,
                 expectedDimensions: () => this.dimensions ?? undefined,
                 initialize: () => this.initialize(),
-                generateEmbedding: (text) =>
-                    this.generateEmbedding(text, { bypassQueryCache: true }),
+                generateEmbedding: (text) => this.generateEmbedding(text, { bypassQueryCache: true }),
                 isDisposed: () => this.disposed,
                 disposedErrorMessage: DISPOSED_MANAGER_ERROR,
                 persistVector: async (id, embedding) => {
                     await this.enqueueMutation(() => {
-                        if (
-                            !this.disposed &&
-                            isEntryLiveForVectorUpsert(this.dbAdapter, id, this.pendingRemovedIds)
-                        ) {
+                        if (!this.disposed && isEntryLiveForVectorUpsert(this.dbAdapter, id, this.pendingRemovedIds)) {
                             this.dbAdapter.upsertVector(id, embedding)
                         }
                         return Promise.resolve()
@@ -420,18 +388,36 @@ export class VectorSearchManager {
     }
 
     /** Helper to get vector search statistics */
-    public getStats(): { itemCount: number | null; dimensions: number; modelName: string; isReady: boolean; formatVersionStale: boolean } {
-        let itemCount: number | null = null
-        let isReady = false
-        let formatVersionStale = false
-        try {
-            itemCount = this.dbAdapter.getVectorCount()
-            isReady = this.ready
-            formatVersionStale = isEmbeddingFormatVersionStale(this.dbAdapter)
-        } catch (error) {
-            logger.warning('Failed to get vector search stats', { error })
-        }
-        return { itemCount, dimensions: this.dimensions ?? 0, modelName: this.modelName, isReady, formatVersionStale }
+    public getStats(): VectorStatsSnapshot {
+        return collectVectorStatsSnapshot(
+            this.dbAdapter,
+            this.dimensions,
+            this.modelName,
+            this.ready,
+            this.isRebuildInProgress(),
+            this.getRebuildProgress()
+        )
+    }
+
+    /** Start a single-flight background rebuild that returns immediately without waiting for completion. */
+    public startBackgroundRebuild(
+        options?: VectorRebuildOptions,
+        wrapJob?: (fn: () => Promise<void>) => Promise<void>
+    ): BackgroundRebuildStartResult {
+        return launchBackgroundVectorRebuild(
+            {
+                dbAdapter: this.dbAdapter,
+                isDisposed: () => this.disposed,
+                isRunning: () => this.isRebuildInProgress(),
+                getProgress: () => this.getRebuildProgress(),
+                setProgress: (next) => { this.rebuildProgress = next },
+                setActivePromise: (promise) => { this.activeBackgroundRebuild = promise },
+                runRebuild: (opts) => this.rebuildIndex(undefined, opts),
+                disposedError: DISPOSED_MANAGER_ERROR,
+            },
+            options,
+            wrapJob
+        )
     }
 
     private trackRead<T>(fn: () => Promise<T>): Promise<T> {
@@ -460,10 +446,15 @@ export class VectorSearchManager {
 
     public async rebuildIndex(
         progress?: ProgressContext,
-        options?: { force?: boolean; allowFormatUpgrade?: boolean; batchSize?: number; pageSize?: number; projectNumber?: number; workspaceId?: string }
+        options?: VectorRebuildOptions
     ): Promise<{ success: boolean; indexed: number; failed: number; firstError: string | null; warning?: string }> {
         return this.enqueueMutation(async () => {
             this.rebuildActiveCount++
+            const mergedOptions = attachRebuildProgressCallback(
+                options,
+                () => this.rebuildProgress,
+                (next) => { this.rebuildProgress = next }
+            )
             try {
                 const wasReady = this.ready
                 await this.initialize()
@@ -476,9 +467,12 @@ export class VectorSearchManager {
                 ) {
                     this.verifyAndCreateVecTable()
                 }
-                return await rebuildIndex(this, this.dbAdapter, progress, options)
+                return await rebuildIndex(this, this.dbAdapter, progress, mergedOptions)
             } finally {
                 this.rebuildActiveCount--
+                if (this.rebuildActiveCount === 0) {
+                    this.rebuildProgress = null
+                }
             }
         })
     }

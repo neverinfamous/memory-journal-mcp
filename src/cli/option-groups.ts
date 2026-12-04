@@ -76,6 +76,10 @@ export function addVectorOptions(command: Command): Command {
                 'HuggingFace model name for semantic search embeddings (env: EMBEDDING_MODEL)'
             )
             .option('--auto-rebuild-index', 'Rebuild vector index on server startup (env: AUTO_REBUILD_INDEX)')
+            .option(
+                '--auto-upgrade-vectors',
+                'Automatically upgrade stale v1 vectors to v2 in the background after startup even on large (>1,000 entry) databases (env: AUTO_UPGRADE_VECTORS)'
+            )
     })
 }
 

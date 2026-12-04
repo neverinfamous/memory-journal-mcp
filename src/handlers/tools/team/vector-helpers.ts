@@ -288,6 +288,7 @@ export const TeamRebuildVectorIndexSchema = z
         workspace_id: StrictWorkspaceIdSchema.optional(),
         project_number: StrictProjectNumberSchema.optional(),
         session_id: z.string().max(255).optional(),
+        background: z.boolean().optional(),
     })
     .strict()
 
@@ -317,11 +318,29 @@ export async function executeTeamRebuildVectorIndex(
             ? '*'
             : resolveWorkspaceId(parsed.workspace_id, parsed.project_number, context.config)
         const projectNumber = alignedProjectFilter(wsId, parsed.project_number, registry)
+        const rebuildOpts = {
+            workspaceId: wsId,
+            ...(projectNumber !== undefined ? { projectNumber } : {}),
+        }
+        if (parsed.background === true) {
+            const maintenanceManager = context.config?.runtime?.maintenanceManager
+            const wrapJob =
+                typeof maintenanceManager?.withActiveJob === 'function'
+                    ? (fn: () => Promise<void>): Promise<void> => maintenanceManager.withActiveJob(fn)
+                    : undefined
+            const bg = teamVectorManager.startBackgroundRebuild(rebuildOpts, wrapJob)
+            return {
+                success: true,
+                started: bg.started,
+                alreadyRunning: bg.alreadyRunning,
+                totalEntries: bg.totalEntries,
+                entriesIndexed: bg.progress?.indexed ?? 0,
+                rebuildInProgress: true,
+                ...(bg.progress !== null ? { rebuildProgress: bg.progress } : {}),
+            }
+        }
         const { success, indexed, failed, firstError, warning } =
-            await teamVectorManager.rebuildIndex(progress, {
-                workspaceId: wsId,
-                ...(projectNumber !== undefined ? { projectNumber } : {}),
-            })
+            await teamVectorManager.rebuildIndex(progress, rebuildOpts)
         if (!success && firstError !== undefined && firstError !== null && firstError !== '') {
             logger.warning(
                 `Team vector index rebuild had errors: ${sanitizeErrorForLogging(firstError)}`,

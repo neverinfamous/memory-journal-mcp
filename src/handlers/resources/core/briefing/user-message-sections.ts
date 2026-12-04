@@ -55,6 +55,7 @@ export interface BriefingUserMessageOptions {
     hasLocalRepo?: boolean | undefined
     codeMapPath?: string | null | undefined
     deprecationWarnings?: string[] | undefined
+    vectorUpgradeNotice?: { scope: 'personal' | 'team' | 'both'; itemCount: number } | undefined
     workspaceId?: string | undefined
 }
 
