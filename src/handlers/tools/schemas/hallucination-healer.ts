@@ -61,28 +61,31 @@ function healTagsAndEntryType(obj: Record<string, unknown>): boolean {
     let modified = normalizeTagsField(obj)
 
     if ('entry_type' in obj && typeof obj['entry_type'] === 'string') {
-        const etLower = obj['entry_type'].toLowerCase()
-        const mapped = mapKnownEntryTypeAlias(etLower)
-        if (mapped !== undefined) {
-            obj['entry_type'] = mapped.entryType
-            if (mapped.tag !== undefined) appendHealedTag(obj, mapped.tag)
-            if (
-                mapped.significanceType !== undefined &&
-                (obj['significance_type'] === undefined ||
-                    obj['significance_type'] === null ||
-                    obj['significance_type'] === '')
-            ) {
-                obj['significance_type'] = mapped.significanceType
+        const rawEntryType = obj['entry_type']
+        if (!ENTRY_TYPE_SET.has(rawEntryType)) {
+            const etLower = rawEntryType.toLowerCase()
+            const mapped = mapKnownEntryTypeAlias(etLower)
+            if (mapped !== undefined) {
+                obj['entry_type'] = mapped.entryType
+                if (mapped.tag !== undefined) appendHealedTag(obj, mapped.tag)
+                if (
+                    mapped.significanceType !== undefined &&
+                    (obj['significance_type'] === undefined ||
+                        obj['significance_type'] === null ||
+                        obj['significance_type'] === '')
+                ) {
+                    obj['significance_type'] = mapped.significanceType
+                }
+                modified = true
+            } else if (!TAG_CONTROL_CHAR_RE.test(rawEntryType)) {
+                const cleanedTag = etLower
+                    .replace(/^[^a-z0-9]+/, '')
+                    .replace(/_/g, '-')
+                    .slice(0, MAX_TAG_LENGTH)
+                if (cleanedTag.length > 0) appendHealedTag(obj, cleanedTag)
+                obj['entry_type'] = 'other'
+                modified = true
             }
-            modified = true
-        } else if (!ENTRY_TYPE_SET.has(obj['entry_type']) && !TAG_CONTROL_CHAR_RE.test(obj['entry_type'])) {
-            const cleanedTag = etLower
-                .replace(/^[^a-z0-9]+/, '')
-                .replace(/_/g, '-')
-                .slice(0, MAX_TAG_LENGTH)
-            if (cleanedTag.length > 0) appendHealedTag(obj, cleanedTag)
-            obj['entry_type'] = 'other'
-            modified = true
         }
     }
 
@@ -233,8 +236,8 @@ const CONTENT_ALIASES_SET = new Set<string>(CONTENT_ALIASES)
 
 function remapAgentKeyAliases(obj: Record<string, unknown>): boolean {
     let modified = false
-    for (const badKey of Object.keys(obj)) {
-        if (!Object.hasOwn(KEY_ALIAS_MAP, badKey)) continue
+    for (const badKey in obj) {
+        if (!Object.hasOwn(obj, badKey) || !Object.hasOwn(KEY_ALIAS_MAP, badKey)) continue
         const goodKey = KEY_ALIAS_MAP[badKey]
         if (goodKey === undefined) continue
         if (

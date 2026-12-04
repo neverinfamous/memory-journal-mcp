@@ -56,9 +56,13 @@ function unquoteSqlString(raw: string): string | null {
     return doubled.replace(/\\(['"\\])/g, '$1')
 }
 
+const SQL_RECOVERY_LEADING_PREFIX_RE =
+    /^(?:--|\/\*|\.(?:schema|tables)|\\d|\\dt|(?:SELECT|INSERT|UPDATE|DELETE|PRAGMA|SHOW|DESCRIBE|EXPLAIN|WITH|SCHEMA|TABLES)\b)/i
+
 function parseCleanRecoverableSql(code: string): string | null {
     if (!code || typeof code !== 'string') return null
     const trimmed = code.trim()
+    if (!SQL_RECOVERY_LEADING_PREFIX_RE.test(trimmed)) return null
     if (/\b(?:const|let|var|function|return|await|mj\.|import|export|\(\s*\)\s*=>)\b/.test(trimmed)) {
         return null
     }

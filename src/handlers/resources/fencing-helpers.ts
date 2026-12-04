@@ -18,10 +18,9 @@ export function sliceUntrustedInline(value: string, maxLen: number, suffix = '')
     const match = INLINE_UNTRUSTED_RE.exec(value)
     const raw =
         match?.[1] !== undefined
-            ? match[1]
-                  .replaceAll('&lt;', '<')
-                  .replaceAll('&gt;', '>')
-                  .replaceAll('&amp;', '&')
+            ? match[1].includes('&')
+                ? match[1].replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')
+                : match[1]
             : value
     const cleanRaw = raw
         .replace(/[\r\n\u2028\u2029]+/g, ' ')

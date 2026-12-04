@@ -51,6 +51,7 @@ const POSIX_HOME_PATH_RE =
 
 /** Collapse machine-local home directories (Windows, JSON-escaped Windows, WSL2, POSIX). */
 export function redactHomePaths(text: string): string {
+    if (!text.includes('/') && !text.includes('\\')) return text
     return text
         .replace(WIN_BRAIN_PATH_RE, '<appDataDir>/brain')
         .replace(POSIX_BRAIN_PATH_RE, '<appDataDir>/brain')
@@ -69,7 +70,9 @@ function unwrapSinglePreviewFence(trimmed: string): string | null {
     if (closeStart < openMatch[0].length) return null
     const inner = trimmed.slice(openMatch[0].length, closeStart)
     if (CLOSING_FENCE_TAG_RE.test(inner)) return null
-    return inner.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')
+    return inner.includes('&')
+        ? inner.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')
+        : inner
 }
 
 function unwrapFence(content: string): string {

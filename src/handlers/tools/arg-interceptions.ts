@@ -150,7 +150,8 @@ function injectProjectNamesRecursive(
             mutated = true
         }
     }
-    for (const key of Object.keys(record)) {
+    for (const key in record) {
+        if (!Object.hasOwn(record, key)) continue
         const child = record[key]
         if (typeof child === 'object' && child !== null) {
             if (injectProjectNamesRecursive(child, reverseMap, depth + 1, seen)) {

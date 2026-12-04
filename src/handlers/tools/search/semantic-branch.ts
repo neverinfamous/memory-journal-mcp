@@ -144,7 +144,9 @@ export function rankByImportance(
         const aId = typeof a['id'] === 'number' ? a['id'] : -1
         const bId = typeof b['id'] === 'number' ? b['id'] : -1
         if (bId !== aId) return bId - aId
-        return (a.source ?? 'personal').localeCompare(b.source ?? 'personal')
+        const aSrc = a.source ?? 'personal'
+        const bSrc = b.source ?? 'personal'
+        return aSrc === bSrc ? 0 : aSrc < bSrc ? -1 : 1
     })
     return scored
 }
@@ -170,7 +172,9 @@ export function rankByBlendedScore(
         const diff = bRel * (1.0 + 0.35 * bImp) - aRel * (1.0 + 0.35 * aImp)
         if (diff !== 0) return diff
         if (bId !== aId) return bId - aId
-        return (a.source ?? 'personal').localeCompare(b.source ?? 'personal')
+        const aSrc = a.source ?? 'personal'
+        const bSrc = b.source ?? 'personal'
+        return aSrc === bSrc ? 0 : aSrc < bSrc ? -1 : 1
     })
     return scored
 }

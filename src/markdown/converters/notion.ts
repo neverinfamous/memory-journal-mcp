@@ -50,11 +50,16 @@ export function convertNotion(
     extractNotionDirectoryTags(posixFile, mergedTags)
 
     // 2. Process Body Text (preserve links and images inside fenced code blocks)
-    let processedBody = transformOutsideCodeFences(content, (segment) =>
-        segment
-            .replace(/\[([^\][\r\n]{1,500})\]\([^()\r\n]{1,500}\.md\)/gi, '$1')
-            .replace(/!\[([^\][\r\n]{0,500})\]\([^()\r\n]{1,500}\)/gi, '> _Image: $1_')
-    )
+    let processedBody = transformOutsideCodeFences(content, (segment) => {
+        let next = segment
+        if (next.includes('.md)') && next.includes('](')) {
+            next = next.replace(/\[([^\][\r\n]{1,500})\]\([^()\r\n]{1,500}\.md\)/gi, '$1')
+        }
+        if (next.includes('![') && next.includes('](')) {
+            next = next.replace(/!\[([^\][\r\n]{0,500})\]\([^()\r\n]{1,500}\)/gi, '> _Image: $1_')
+        }
+        return next
+    })
 
     // Check for a title in the first line
     const firstNewline = processedBody.indexOf('\n')

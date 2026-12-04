@@ -270,23 +270,16 @@ export class TagsManager {
         return entryRows.map((r) => r.entry_id)
     }
 
-    /** Link entries not already linked to `targetTagId` in 500-row chunks and update usage count. */
+    /** Link entries not already linked to `targetTagId` in one set-based statement and update usage count. */
     private linkTargetTagToEntries(targetTagId: number, entryIds: number[]): number {
+        if (entryIds.length === 0) return 0
         const db = this.db
-        const existingRows = db
-            .prepare<unknown[], { entry_id: number }>('SELECT entry_id FROM entry_tags WHERE tag_id = ?')
-            .all(targetTagId)
-        const existingEntryIds = new Set(existingRows.map((r) => r.entry_id))
-        const newEntryIds = entryIds.filter((id) => !existingEntryIds.has(id))
-        if (newEntryIds.length === 0) return 0
-
-        const insertLinkStmt = db.prepare(
-            'INSERT OR IGNORE INTO entry_tags (entry_id, tag_id) VALUES (?, ?)'
-        )
-        let insertedCount = 0
-        for (const entryId of newEntryIds) {
-            insertedCount += insertLinkStmt.run(entryId, targetTagId).changes
-        }
+        const insertedCount = db
+            .prepare(
+                `INSERT OR IGNORE INTO entry_tags (entry_id, tag_id)
+                 SELECT CAST(value AS INTEGER), ? FROM json_each(?)`
+            )
+            .run(targetTagId, JSON.stringify(entryIds)).changes
         if (insertedCount > 0) {
             db.prepare('UPDATE tags SET usage_count = usage_count + ? WHERE id = ?').run(
                 insertedCount,

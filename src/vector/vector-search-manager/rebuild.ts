@@ -269,7 +269,7 @@ async function processPageBatchesSequentially(
         if (isManagerDisposed(ctx.manager)) break
         const hasMoreBatches = batchOffset + ctx.batchSize < toEmbed.length
         const yieldMs = hasMoreBatches ? ctx.batchDelayMs : 0
-        if (didEmbed) {
+        if (didEmbed && yieldMs > 0) {
             const registerWakeup =
                 typeof ctx.manager.registerDisposeWakeup === 'function'
                     ? (fn: () => void): (() => void) => ctx.manager.registerDisposeWakeup(fn)

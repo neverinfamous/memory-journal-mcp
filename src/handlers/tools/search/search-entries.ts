@@ -21,6 +21,8 @@ import { runSemanticSearch } from './semantic-branch.js'
 type SearchEntriesInput = z.infer<typeof SearchEntriesSchema>
 type FtsSearchOptions = Parameters<typeof ftsSearch>[3]
 
+const FACET_NAME_COLLATOR = new Intl.Collator('en')
+
 function mergeFacetBuckets(
     personal: { name: string; count: number }[],
     team: { name: string; count: number }[],
@@ -35,7 +37,7 @@ function mergeFacetBuckets(
     }
     const merged = Array.from(counts.entries())
         .map(([name, count]) => ({ name, count }))
-        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+        .sort((a, b) => b.count - a.count || FACET_NAME_COLLATOR.compare(a.name, b.name))
     return maxItems !== undefined ? merged.slice(0, maxItems) : merged
 }
 

@@ -7,12 +7,15 @@ import { normalizeProjectFields } from './hallucination-healer-scope.js'
 import { parsePositiveProjectNumber } from '../../../utils/safe-positive-int.js'
 import { getRequestContext } from '../../../utils/request-context.js'
 import { isRecord } from '../../../utils/type-guards.js'
+import { ENTRY_TYPES } from '../../../types/entities.js'
 import {
     SESSION_SUMMARY_TAG_ALIASES,
     TECHNICAL_NOTE_ALIASES,
     BUG_FIX_ALIASES,
     isValidCalendarDate,
 } from './constants-and-primitives.js'
+
+const SEARCH_ENTRY_TYPE_SET = new Set<string>(ENTRY_TYPES)
 
 export function healTagListField(obj: Record<string, unknown>, fieldKey: string): boolean {
     let modified = false
@@ -244,8 +247,8 @@ export function healSearchPayload(val: unknown): unknown {
 
     if (unpackFilterContainers(obj)) modified = true
 
-    for (const badKey of Object.keys(obj)) {
-        if (!Object.hasOwn(SEARCH_KEY_ALIAS_MAP, badKey)) continue
+    for (const badKey in obj) {
+        if (!Object.hasOwn(obj, badKey) || !Object.hasOwn(SEARCH_KEY_ALIAS_MAP, badKey)) continue
         const goodKey = SEARCH_KEY_ALIAS_MAP[badKey]
         if (goodKey === undefined) continue
         if (
@@ -267,10 +270,13 @@ export function healSearchPayload(val: unknown): unknown {
     if (normalizeIsoDateField(obj, 'end_date')) modified = true
 
     if ('entry_type' in obj && typeof obj['entry_type'] === 'string') {
-        const mapped = mapKnownEntryTypeAlias(obj['entry_type'].toLowerCase())
-        if (mapped !== undefined && obj['entry_type'] !== mapped.entryType) {
-            obj['entry_type'] = mapped.entryType
-            modified = true
+        const rawEntryType = obj['entry_type']
+        if (!SEARCH_ENTRY_TYPE_SET.has(rawEntryType)) {
+            const mapped = mapKnownEntryTypeAlias(rawEntryType.toLowerCase())
+            if (mapped !== undefined && rawEntryType !== mapped.entryType) {
+                obj['entry_type'] = mapped.entryType
+                modified = true
+            }
         }
     }
     if ('validation_status' in obj && typeof obj['validation_status'] === 'string') {

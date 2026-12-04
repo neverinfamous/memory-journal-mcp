@@ -280,8 +280,8 @@ export function healRelationshipFields(obj: Record<string, unknown>): boolean {
         modified = true
     }
 
-    for (const key of Object.keys(obj)) {
-        if (!Object.hasOwn(RELATION_KEY_MAP, key)) continue
+    for (const key in obj) {
+        if (!Object.hasOwn(obj, key) || !Object.hasOwn(RELATION_KEY_MAP, key)) continue
         const canonicalType = RELATION_KEY_MAP[key]
         if (canonicalType === undefined) continue
         const val = obj[key]

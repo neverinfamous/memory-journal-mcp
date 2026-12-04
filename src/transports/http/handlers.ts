@@ -91,12 +91,12 @@ export function handleRootInfo(_req: Request, res: Response): void {
 // =============================================================================
 
 let cachedScopeEnv: string | undefined
-let cachedParsedScopes: string[] | undefined
+let cachedParsedScopes: readonly string[] | undefined
 
-function resolveBearerDefaultScopes(): string[] {
+function resolveBearerDefaultScopes(): readonly string[] {
     const envScopes = process.env['MCP_AUTH_SCOPES']
     if (cachedParsedScopes !== undefined && cachedScopeEnv === envScopes) {
-        return [...cachedParsedScopes]
+        return cachedParsedScopes
     }
     const parsedScopes = envScopes
         ? envScopes
@@ -114,8 +114,8 @@ function resolveBearerDefaultScopes(): string[] {
         defaultScopes = ['read']
     }
     cachedScopeEnv = envScopes
-    cachedParsedScopes = [...defaultScopes]
-    return [...defaultScopes]
+    cachedParsedScopes = Object.freeze([...defaultScopes])
+    return cachedParsedScopes
 }
 
 function isValidBearerTokenDigest(

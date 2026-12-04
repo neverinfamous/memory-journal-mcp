@@ -55,22 +55,28 @@ function assignFrontmatterKey(
 function extractFrontmatterHeaderBounds(
     content: string
 ): { fmLines: string[]; body: string } | null {
-    const normalized = content.includes('\r') ? content.replace(/\r\n?/g, '\n') : content
-    const firstNl = normalized.indexOf('\n')
+    const firstNl = content.indexOf('\n')
     if (firstNl === -1) return null
-    const firstLine = normalized.slice(0, firstNl).trim()
-    if (firstLine !== '---') return null
+    if (content.slice(0, firstNl).trim() !== '---') return null
 
     const fmLines: string[] = []
     let pos = firstNl + 1
-    while (pos < normalized.length && fmLines.length < MAX_FRONTMATTER_LINES && pos <= MAX_FRONTMATTER_CONTENT_LENGTH) {
-        const nextNl = normalized.indexOf('\n', pos)
-        const cleanLine = nextNl === -1 ? normalized.slice(pos) : normalized.slice(pos, nextNl)
+    const maxPos = Math.min(content.length, firstNl + 1 + MAX_FRONTMATTER_CONTENT_LENGTH)
+    while (pos < maxPos && fmLines.length < MAX_FRONTMATTER_LINES) {
+        const nextNl = content.indexOf('\n', pos)
+        const rawLine = nextNl === -1 ? content.slice(pos) : content.slice(pos, nextNl)
+        const cleanLine = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
         if (cleanLine.trim() === '---') {
-            const bodyStart = nextNl === -1 ? normalized.length : nextNl + 1
+            let bodyStart = nextNl === -1 ? content.length : nextNl + 1
+            if (bodyStart < content.length && content.charCodeAt(bodyStart) === 0x0d) {
+                bodyStart++
+            }
+            if (bodyStart < content.length && content.charCodeAt(bodyStart) === 0x0a) {
+                bodyStart++
+            }
             return {
                 fmLines,
-                body: normalized.slice(bodyStart).replace(/^\n/, ''),
+                body: content.slice(bodyStart),
             }
         }
         fmLines.push(cleanLine)
@@ -134,10 +140,11 @@ function parseYamlFrontmatterLines(fmLines: string[]): FrontmatterData {
 
 export function parseYamlFrontmatter(content: string): YamlParseResult {
     const clean = content.charCodeAt(0) === 0xfeff ? content.slice(1) : content
-    if (clean.length > MAX_FRONTMATTER_CONTENT_LENGTH) {
+    if (clean.length > MAX_FRONTMATTER_CONTENT_LENGTH || !clean.startsWith('---')) {
         return { metadata: createNullProtoRecord<string | string[]>(), body: clean }
     }
-    const extracted = extractFrontmatterHeaderBounds(clean)
+    const normalized = clean.includes('\r') ? clean.replace(/\r\n?/g, '\n') : clean
+    const extracted = extractFrontmatterHeaderBounds(normalized)
     if (extracted === null) {
         return { metadata: createNullProtoRecord<string | string[]>(), body: clean }
     }

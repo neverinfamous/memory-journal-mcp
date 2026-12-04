@@ -156,15 +156,16 @@ export function serializeFrontmatter(data: FrontmatterData | null | undefined): 
  */
 export function parseFrontmatter(content: string): ParseResult {
     const withoutBom = content.charCodeAt(0) === 0xfeff ? content.slice(1) : content
-    const normalized = withoutBom.includes('\r')
-        ? withoutBom.replace(/\r\n?/g, '\n')
-        : withoutBom
-    const firstNl = normalized.indexOf('\n')
-    const firstLine = (firstNl === -1 ? normalized : normalized.slice(0, firstNl)).trim()
+    const firstNl = withoutBom.indexOf('\n')
+    const firstLineRaw = firstNl === -1 ? withoutBom : withoutBom.slice(0, firstNl)
+    const firstLine = firstLineRaw.trim()
 
-    // Must start with ---
+    // Must start with --- (slice line 1 before full-body CRLF normalization).
     if (firstLine !== '---') {
-        return { metadata: {}, body: normalized }
+        const bodyNormalized = withoutBom.includes('\r')
+            ? withoutBom.replace(/\r\n?/g, '\n')
+            : withoutBom
+        return { metadata: {}, body: bodyNormalized }
     }
     if (firstNl === -1) {
         throw new Error('Invalid frontmatter: Found opening --- fence but no closing --- fence')
@@ -174,12 +175,12 @@ export function parseFrontmatter(content: string): ParseResult {
     let pos = firstNl + 1
     let closingLineStart = -1
     let closingLineEnd = -1
-    while (pos <= normalized.length) {
-        const nextNl = normalized.indexOf('\n', pos)
-        const lineEnd = nextNl === -1 ? normalized.length : nextNl
-        if (normalized.slice(pos, lineEnd).trim() === '---') {
+    while (pos <= withoutBom.length) {
+        const nextNl = withoutBom.indexOf('\n', pos)
+        const lineEnd = nextNl === -1 ? withoutBom.length : nextNl
+        if (withoutBom.slice(pos, lineEnd).trim() === '---') {
             closingLineStart = pos
-            closingLineEnd = nextNl === -1 ? normalized.length : nextNl + 1
+            closingLineEnd = nextNl === -1 ? withoutBom.length : nextNl + 1
             break
         }
         if (nextNl === -1) break
@@ -190,7 +191,8 @@ export function parseFrontmatter(content: string): ParseResult {
         throw new Error('Invalid frontmatter: Found opening --- fence but no closing --- fence')
     }
 
-    const rawFmText = normalized.slice(firstNl + 1, closingLineStart)
+    const rawFmSlice = withoutBom.slice(firstNl + 1, closingLineStart)
+    const rawFmText = rawFmSlice.includes('\r') ? rawFmSlice.replace(/\r\n?/g, '\n') : rawFmSlice
     if (rawFmText.length > 100_000) {
         throw new Error('Invalid frontmatter: Frontmatter block exceeds maximum size of 100KB.')
     }
@@ -224,8 +226,11 @@ export function parseFrontmatter(content: string): ParseResult {
     }
 
     // Body is everything after the closing ---
-    const rawBody = normalized.slice(closingLineEnd)
-    const body = rawBody.startsWith('\n') ? rawBody.slice(1) : rawBody
+    const rawBodySlice = withoutBom.slice(closingLineEnd)
+    const normalizedBody = rawBodySlice.includes('\r')
+        ? rawBodySlice.replace(/\r\n?/g, '\n')
+        : rawBodySlice
+    const body = normalizedBody.startsWith('\n') ? normalizedBody.slice(1) : normalizedBody
 
     return { metadata: parseResult.data, body }
 }

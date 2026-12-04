@@ -357,6 +357,11 @@ function buildDateRangeQuery(
         params.push(keysetT, keysetT, keysetId)
     }
 
+    const unscopedEntitySeek =
+        targetWs === '*' &&
+        (options?.issueNumber !== undefined ||
+            options?.prNumber !== undefined ||
+            options?.workflowRunId !== undefined)
     const limit = options?.limit ?? 500
     params.push(limit, offset)
     const sql = formatDateRangeSql(
@@ -365,7 +370,8 @@ function buildDateRangeQuery(
         scopedCte,
         hasProject,
         includeArchived,
-        cteExtraConds
+        cteExtraConds,
+        unscopedEntitySeek
     )
     return { sql, params, useImportance, offset, limit }
 }
@@ -376,12 +382,14 @@ function formatDateRangeSql(
     scopedCte: boolean,
     hasProject: boolean,
     includeArchived: boolean,
-    extraConds: readonly string[]
+    extraConds: readonly string[],
+    unscopedEntitySeek: boolean
 ): string {
     if (!useImportance) {
+        const orderClause = unscopedEntitySeek ? '+e.timestamp DESC, +e.id DESC' : 'e.timestamp DESC, e.id DESC'
         return `
             SELECT ${ALIASED_ENTRY_COLUMNS} FROM memory_journal e
-            WHERE ${conditions.join(' AND ')} ORDER BY e.timestamp DESC, e.id DESC LIMIT ? OFFSET ?
+            WHERE ${conditions.join(' AND ')} ORDER BY ${orderClause} LIMIT ? OFFSET ?
         `
     }
     const cte = buildImportanceCte(scopedCte, {

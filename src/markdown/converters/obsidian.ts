@@ -62,16 +62,23 @@ export function convertObsidian(
 
     // 2. Process Body Text (ignoring fenced code blocks so snippets/hashes are preserved)
     const processedBody = transformOutsideCodeFences(body, (segment) => {
-        const inlineTagMatches = segment.matchAll(/(^|\s)#([a-zA-Z0-9_-]{1,128})\b/g)
-        for (const match of inlineTagMatches) {
-            if (match[2]) addBoundedTag(mergedTags, match[2].toLowerCase())
+        if (segment.includes('#')) {
+            const inlineTagMatches = segment.matchAll(/(^|\s)#([a-zA-Z0-9_-]{1,128})\b/g)
+            for (const match of inlineTagMatches) {
+                if (match[2]) addBoundedTag(mergedTags, match[2].toLowerCase())
+            }
         }
-        return segment
-            .replace(/!\[\[([^\][\r\n]{1,500})\]\]/g, '> _Embedded: $1_')
-            .replace(/\[\[([^\][\r\n]{1,500})\]\]/g, (_match: string, inner: string) => {
+        let next = segment
+        if (next.includes('![[')) {
+            next = next.replace(/!\[\[([^\][\r\n]{1,500})\]\]/g, '> _Embedded: $1_')
+        }
+        if (next.includes('[[')) {
+            next = next.replace(/\[\[([^\][\r\n]{1,500})\]\]/g, (_match: string, inner: string) => {
                 const parts = inner.split('|')
                 return (parts.length > 1 ? parts[1] : parts[0]) ?? ''
             })
+        }
+        return next
     })
 
     if (mergedTags.size > 0) {

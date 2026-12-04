@@ -77,6 +77,8 @@ function filterVisibleHelpTools(
     })
 }
 
+const HELP_GROUP_COLLATOR = new Intl.Collator('en')
+
 async function handleHelpRootResource(
     _uri: string,
     context: ResourceContext
@@ -98,7 +100,7 @@ async function handleHelpRootResource(
     }
 
     const groupList = Array.from(groups.entries())
-        .sort(([a], [b]) => a.localeCompare(b))
+        .sort(([a], [b]) => HELP_GROUP_COLLATOR.compare(a, b))
         .map(([name, info]) => ({
             name,
             description: GROUP_DESCRIPTIONS[name] ?? name,

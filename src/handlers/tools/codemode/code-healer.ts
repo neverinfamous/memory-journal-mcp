@@ -2,7 +2,7 @@
  * Script syntax healing and AST/regex normalization for Code Mode execution payloads.
  */
 
-import { extractAndRecoverJsonCode } from './json-entry-recovery.js'
+import { extractAndRecoverJsonCode, extractAndRecoverRecordCode } from './json-entry-recovery.js'
 import { extractAndRecoverSqlCode, extractAndRecoverPreparedStatementCode } from './sql-recovery.js'
 import {
     buildNonCodeSpans,
@@ -372,7 +372,10 @@ function rewriteSandboxNodeAndContextCalls(src: string): { code: string; synthes
  * Auto-heals common syntax, template literal, and LLM formatting errors in Code Mode execution payloads,
  * reporting whether SQL, prepared-statement, JSON, or nested-executeCode NL synthesis occurred.
  */
-export function healCodeModeScriptWithMeta(code: string): {
+export function healCodeModeScriptWithMeta(
+    code: string,
+    parsedJsonRecord?: Record<string, unknown>
+): {
     code: string
     synthesized: boolean
     jsonRecovered: boolean
@@ -386,7 +389,10 @@ export function healCodeModeScriptWithMeta(code: string): {
     if (healedSql !== null) return { code: healedSql, synthesized: true, jsonRecovered: false }
     const healedPrepared = extractAndRecoverPreparedStatementCode(executionCode)
     if (healedPrepared !== null) return { code: healedPrepared, synthesized: true, jsonRecovered: false }
-    const healedJson = extractAndRecoverJsonCode(executionCode)
+    const healedJson =
+        parsedJsonRecord !== undefined
+            ? extractAndRecoverRecordCode(parsedJsonRecord)
+            : extractAndRecoverJsonCode(executionCode)
     if (healedJson !== null) return { code: healedJson, synthesized: true, jsonRecovered: true }
 
     if (executionCode.includes('<')) {

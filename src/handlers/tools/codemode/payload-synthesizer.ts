@@ -319,19 +319,25 @@ function transformInitialExecutionCode(
 
     const initialJson = parseJsonObjectControlFlags(trimmedInitial, params, extraContext)
     let nestedFlags: NestedControlFlags | undefined = initialJson?.flags
-    const healRes = healCodeModeScriptWithMeta(executionCode)
+    const healRes = healCodeModeScriptWithMeta(executionCode, initialJson?.parsed)
     let healed = healRes.code
     const trimmedCode = healed.trim()
     let jsonRecovered = healRes.jsonRecovered
     if (!jsonRecovered && trimmedCode.startsWith('{') && trimmedCode.endsWith('}')) {
-        const recoveredJson = extractAndRecoverJsonCode(trimmedCode)
-        if (recoveredJson !== null) {
-            healed = recoveredJson
-            jsonRecovered = true
-            const healedJson = parseJsonObjectControlFlags(trimmedCode, params, extraContext)
-            nestedFlags = mergeNestedFlags(nestedFlags, healedJson?.flags)
-        } else if (isUnrecoverableStructuredJsonObject(trimmedCode)) {
-            return validationFailure(UNRECOVERABLE_PAYLOAD_MSG)
+        if (trimmedCode === trimmedInitial && initialJson !== undefined) {
+            if (hasStructuredDiscriminator(initialJson.parsed)) {
+                return validationFailure(UNRECOVERABLE_PAYLOAD_MSG)
+            }
+        } else {
+            const recoveredJson = extractAndRecoverJsonCode(trimmedCode)
+            if (recoveredJson !== null) {
+                healed = recoveredJson
+                jsonRecovered = true
+                const healedJson = parseJsonObjectControlFlags(trimmedCode, params, extraContext)
+                nestedFlags = mergeNestedFlags(nestedFlags, healedJson?.flags)
+            } else if (isUnrecoverableStructuredJsonObject(trimmedCode)) {
+                return validationFailure(UNRECOVERABLE_PAYLOAD_MSG)
+            }
         }
     }
     if (

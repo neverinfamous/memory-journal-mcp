@@ -383,8 +383,8 @@ export function synthesizeNaturalLanguageOrEntryPayload(executionCode: string, i
         (/\bmj\s*\./.test(executionCode) ||
             /^\s*(?:return|const|let|var|await|async|for|while|if|try|function)\b/.test(executionCode)) &&
         isValidJsScript(executionCode)
-    const isExplicitJsCode =
-        (hasExplicitCode || looksLikeJsStatement()) && !isNaturalLanguagePrompt(executionCode)
+    const isNlPrompt = isNaturalLanguagePrompt(executionCode)
+    const isExplicitJsCode = (hasExplicitCode || looksLikeJsStatement()) && !isNlPrompt
     if (isExplicitJsCode) {
         return executionCode
     }
@@ -398,11 +398,10 @@ export function synthesizeNaturalLanguageOrEntryPayload(executionCode: string, i
     const hasEntryFields = entryKeys.some((k) => entryObj[k] !== undefined || (!isFlatCall && rawObj[k] !== undefined))
     const learnedVal = getNonEmptyString(entryObj, rawObj, ['learned_context', 'learnedContext', 'lesson', 'insight', 'knowledge', 'rule'])
     if (
-        isExplicitJsCode ||
         hasStructuredDiscriminator(entryObj) ||
         hasStructuredDiscriminator(rawObj) ||
         (looksLikeSqlQuery && !hasExplicitContent) ||
-        (!hasEntryFields && learnedVal === undefined && !isNaturalLanguagePrompt(executionCode))
+        (!hasEntryFields && learnedVal === undefined && !isNlPrompt)
     ) {
         return executionCode
     }

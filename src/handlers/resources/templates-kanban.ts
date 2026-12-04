@@ -75,23 +75,22 @@ export function sanitizeKanbanBoard(board: KanbanBoard): KanbanBoard {
         columns: board.columns.map((column) => ({
             ...column,
             status: fenceKanbanStatus(column.status),
-            items: column.items.map((item) => {
-                const cloned = {
-                    ...item,
-                    title: fenceInline(item.title),
-                    ...(item.status !== null ? { status: fenceKanbanStatus(item.status) } : {}),
-                    ...(item.labels !== undefined
-                        ? { labels: item.labels.map((label) => fenceInline(label)) }
-                        : {}),
-                    ...(item.assignees !== undefined
-                        ? { assignees: item.assignees.map((assignee) => fenceInline(assignee)) }
-                        : {}),
-                }
-                if ('body' in cloned) {
-                    Reflect.deleteProperty(cloned, 'body')
-                }
-                return cloned
-            }),
+            items: column.items.map((item) => ({
+                id: item.id,
+                title: fenceInline(item.title),
+                url: item.url,
+                type: item.type,
+                status: item.status !== null ? fenceKanbanStatus(item.status) : null,
+                createdAt: item.createdAt,
+                updatedAt: item.updatedAt,
+                ...(item.number !== undefined ? { number: item.number } : {}),
+                ...(item.labels !== undefined
+                    ? { labels: item.labels.map((label) => fenceInline(label)) }
+                    : {}),
+                ...(item.assignees !== undefined
+                    ? { assignees: item.assignees.map((assignee) => fenceInline(assignee)) }
+                    : {}),
+            })),
         })),
     }
 }

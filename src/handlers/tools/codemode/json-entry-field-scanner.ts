@@ -196,33 +196,34 @@ export function findBalancedDelimitedBlockEnd(
     return j
 }
 
+const NESTED_PROP_BLOCK_RE =
+    /\b(?:auto_context|autoContext|relationships|anchors)\s*:\s*(?:JSON\.stringify\s*(\()|([{[]))/gi
+
 export function stripNestedPropBlocks(code: string): string {
+    if (!code.includes(':')) return code
     const out: string[] = []
-    let i = 0
     let plainStart = 0
-    const propRe = /\b(?:auto_context|autoContext|relationships|anchors)\s*:\s*(?:JSON\.stringify\s*(\()|([{[]))/iy
-    while (i < code.length) {
-        propRe.lastIndex = i
-        const m = propRe.exec(code)
-        if (m?.[1] !== undefined) {
-            if (i > plainStart) out.push(code.slice(plainStart, i))
-            const endIdx = findBalancedDelimitedBlockEnd(code, i + m[0].length - 1, '(', ')')
+    NESTED_PROP_BLOCK_RE.lastIndex = 0
+    let m: RegExpExecArray | null
+    while ((m = NESTED_PROP_BLOCK_RE.exec(code)) !== null) {
+        const matchStart = m.index
+        if (m[1] !== undefined) {
+            if (matchStart > plainStart) out.push(code.slice(plainStart, matchStart))
+            const endIdx = findBalancedDelimitedBlockEnd(code, matchStart + m[0].length - 1, '(', ')')
             out.push('""')
-            i = endIdx
-            plainStart = i
+            plainStart = endIdx
+            NESTED_PROP_BLOCK_RE.lastIndex = endIdx
             continue
         }
-        if (m?.[2] !== undefined) {
-            if (i > plainStart) out.push(code.slice(plainStart, i))
+        if (m[2] !== undefined) {
+            if (matchStart > plainStart) out.push(code.slice(plainStart, matchStart))
             const openChar = m[2]
             const closeChar = openChar === '{' ? '}' : ']'
-            const endIdx = findBalancedDelimitedBlockEnd(code, i + m[0].length - 1, openChar, closeChar)
+            const endIdx = findBalancedDelimitedBlockEnd(code, matchStart + m[0].length - 1, openChar, closeChar)
             out.push(`${openChar}${closeChar}`)
-            i = endIdx
-            plainStart = i
-            continue
+            plainStart = endIdx
+            NESTED_PROP_BLOCK_RE.lastIndex = endIdx
         }
-        i++
     }
     if (plainStart === 0) return code
     if (plainStart < code.length) out.push(code.slice(plainStart))

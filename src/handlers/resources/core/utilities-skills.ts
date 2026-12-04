@@ -166,16 +166,18 @@ async function readSingleSkillEntry(
     }
 }
 
+const SKILL_NAME_COLLATOR = new Intl.Collator('en')
+
 async function scanSkillsDir(
     dir: string,
     source: string
 ): Promise<{ name: string; path: string; excerpt: string; source: string }[]> {
+    let entries: fs.Dirent[]
     try {
-        await fs.promises.access(dir)
+        entries = await fs.promises.readdir(dir, { withFileTypes: true })
     } catch {
         return []
     }
-    const entries = await fs.promises.readdir(dir, { withFileTypes: true })
     const dirNames = entries.filter((e) => e.isDirectory()).map((e) => e.name)
     const skills: { name: string; path: string; excerpt: string; source: string }[] = []
 
@@ -285,7 +287,9 @@ async function handleSkillsResource(
         ])
         for (const skill of shippedSkills) skillMap.set(skill.name, skill)
         for (const skill of userSkills) skillMap.set(skill.name, skill)
-        const skills = [...skillMap.values()].sort((a, b) => a.name.localeCompare(b.name))
+        const skills = [...skillMap.values()].sort((a, b) =>
+            SKILL_NAME_COLLATOR.compare(a.name, b.name)
+        )
         setCachedSkillsEntry(currentDirs, { skills, timestamp: Date.now() })
         return buildSkillsPayloadResult(skills)
     } catch (err) {

@@ -140,19 +140,18 @@ function cleanDeadTagsAndReconcile(db: Database): { deadTagsPruned: number; tagC
                 .run().changes
             const reconciled = db
                 .prepare(
-                    `UPDATE tags
-                     SET usage_count = (
-                         SELECT COUNT(*)
-                         FROM entry_tags et
-                         JOIN memory_journal mj ON mj.id = et.entry_id
-                         WHERE et.tag_id = tags.id AND mj.deleted_at IS NULL
+                    `WITH tag_live AS MATERIALIZED (
+                         SELECT t.id AS tag_id, COUNT(mj.id) AS cnt
+                         FROM tags t
+                         LEFT JOIN entry_tags et ON et.tag_id = t.id
+                         LEFT JOIN memory_journal mj ON mj.id = et.entry_id AND mj.deleted_at IS NULL
+                         GROUP BY t.id
                      )
-                     WHERE COALESCE(usage_count, -1) != (
-                         SELECT COUNT(*)
-                         FROM entry_tags et
-                         JOIN memory_journal mj ON mj.id = et.entry_id
-                         WHERE et.tag_id = tags.id AND mj.deleted_at IS NULL
-                     )`
+                     UPDATE tags
+                     SET usage_count = tag_live.cnt
+                     FROM tag_live
+                     WHERE tags.id = tag_live.tag_id
+                       AND COALESCE(tags.usage_count, -1) != tag_live.cnt`
                 )
                 .run().changes
             return { deadTagsPruned: pruned, tagCountsReconciled: reconciled }

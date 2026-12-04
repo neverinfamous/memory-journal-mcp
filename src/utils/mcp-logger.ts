@@ -240,29 +240,26 @@ export class McpLogger {
      */
     private formatSanitizedForStderr(
         level: McpLogLevel,
-        loggerName: string,
+        safeLogger: string,
         sanitized: Record<string, unknown>
     ): string {
         const timestamp = new Date().toISOString()
         const levelUpper = level.toUpperCase().padEnd(9)
-        const safeLogger = sanitizeErrorForLogging(sliceForLogScrub(loggerName)).replace(/[\r\n]+/g, ' ')
         const module = safeLogger ? `[${safeLogger}]` : ''
         const msg = typeof sanitized['message'] === 'string' ? sanitized['message'] : ''
 
         let formatted = `[${timestamp}] [${levelUpper}] ${module} ${msg}`
 
-        let hasExtras = false
+        let extras: Record<string, unknown> | undefined
         for (const key in sanitized) {
             if (!Object.hasOwn(sanitized, key) || key === 'message' || key === 'module') continue
-            hasExtras = true
-            break
+            extras ??= createNullProtoRecord()
+            extras[key] = sanitized[key]
         }
 
-        if (hasExtras) {
+        if (extras !== undefined) {
             try {
-                formatted += ` ${JSON.stringify(sanitized, function (this: unknown, key: string, value: unknown): unknown {
-                    return this === sanitized && (key === 'message' || key === 'module') ? undefined : value
-                })}`
+                formatted += ` ${JSON.stringify(extras)}`
             } catch {
                 formatted += ' {"_serializationError":"unserializable log context"}'
             }

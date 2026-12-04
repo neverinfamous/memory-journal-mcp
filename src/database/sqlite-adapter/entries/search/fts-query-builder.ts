@@ -103,6 +103,26 @@ function buildImportanceSeedExtras(options: SearchQueryOptions | undefined): {
 } {
     const conds: string[] = []
     const params: unknown[] = []
+    if (options?.entryType !== undefined) {
+        conds.push('entry_type = ?')
+        params.push(options.entryType)
+    }
+    if (typeof options?.isPersonal === 'boolean') {
+        conds.push('is_personal = ?')
+        params.push(options.isPersonal ? 1 : 0)
+    }
+    if (options?.issueNumber !== undefined) {
+        conds.push('issue_number = ?')
+        params.push(options.issueNumber)
+    }
+    if (options?.prNumber !== undefined) {
+        conds.push('pr_number = ?')
+        params.push(options.prNumber)
+    }
+    if (options?.workflowRunId !== undefined) {
+        conds.push('workflow_run_id = ?')
+        params.push(options.workflowRunId)
+    }
     if (options?.sessionId !== undefined && options.sessionId.trim() !== '') {
         conds.push('session_id = ?')
         params.push(options.sessionId.trim())
@@ -198,8 +218,17 @@ function buildSearchSqlParts(
         orderExpr = `fts.rank, e.timestamp DESC, e.id DESC`
         outerOrderExpr = `top.fts_rank, e.timestamp DESC, e.id DESC`
     } else {
-        orderExpr = `e.timestamp DESC, e.id DESC`
-        outerOrderExpr = `e.timestamp DESC, e.id DESC`
+        const useUnscopedEntitySeek =
+            targetWs === '*' &&
+            anchorSeedCteSql === undefined &&
+            (options?.issueNumber !== undefined ||
+                options?.prNumber !== undefined ||
+                options?.workflowRunId !== undefined ||
+                (options?.sessionId !== undefined && options.sessionId.trim() !== '') ||
+                options?.validationStatus === 'passed' ||
+                options?.validationStatus === 'failed')
+        orderExpr = useUnscopedEntitySeek ? '+e.timestamp DESC, +e.id DESC' : 'e.timestamp DESC, e.id DESC'
+        outerOrderExpr = 'e.timestamp DESC, e.id DESC'
     }
 
     return { ctePrefix, fromClause, orderExpr, outerOrderExpr, importanceCol }
