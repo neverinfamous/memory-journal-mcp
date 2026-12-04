@@ -1,6 +1,7 @@
 import { logger } from '../../utils/logger.js'
 import { HOST_FILESYSTEM_PATH_RE } from '../../utils/error-helpers.js'
 import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
+import { isRecord } from '../../utils/type-guards.js'
 import type { GitHubClient } from './client.js'
 import type {
     CreatedGitHubProject,
@@ -8,9 +9,23 @@ import type {
     ProjectV2StatusOption,
 } from '../../types/index.js'
 
-function toSafeGitHubError(error: unknown): string {
+export function toSafeGitHubError(error: unknown): string {
     const raw = error instanceof Error ? error.message : String(error)
     return sanitizeErrorForLogging(raw).replace(HOST_FILESYSTEM_PATH_RE, '<sanitized_path>')
+}
+
+const GITHUB_NOT_FOUND_RE = /not found|could not resolve|could not be found/i
+
+function isGitHubNotFoundError(error: unknown): boolean {
+    if (GITHUB_NOT_FOUND_RE.test(toSafeGitHubError(error))) {
+        return true
+    }
+    if (isRecord(error) && Array.isArray(error['errors'])) {
+        return error['errors'].some(
+            (entry) => isRecord(entry) && entry['type'] === 'NOT_FOUND'
+        )
+    }
+    return false
 }
 
 interface ProjectV2FieldNode {
@@ -37,7 +52,10 @@ interface CreatedProjectV2Node {
 
 interface OwnerLookupResponse {
     repositoryOwner: { id: string } | null
-    repository?: { id: string } | null
+}
+
+interface RepoLookupResponse {
+    repository: { id: string } | null
 }
 
 interface CreateProjectV2Response {
@@ -87,11 +105,8 @@ const OWNER_LOOKUP_QUERY = `
     }
 `
 
-const OWNER_AND_REPO_LOOKUP_QUERY = `
+const REPO_LOOKUP_QUERY = `
     query($owner: String!, $repo: String!) {
-        repositoryOwner(login: $owner) {
-            id
-        }
         repository(owner: $owner, name: $repo) {
             id
         }
@@ -182,14 +197,25 @@ async function lookupOwnerAndRepoIds(
     shouldLookupRepo: boolean,
     warnings: string[]
 ): Promise<{ ownerId: string; repositoryId?: string } | { error: CreateProjectResult }> {
-    const lookup = shouldLookupRepo
-        ? await graphql<OwnerLookupResponse>(OWNER_AND_REPO_LOOKUP_QUERY, {
-              owner: options.owner,
-              repo: options.repo,
-          })
-        : await graphql<OwnerLookupResponse>(OWNER_LOOKUP_QUERY, { owner: options.owner })
+    let ownerLookup: OwnerLookupResponse
+    try {
+        ownerLookup = await graphql<OwnerLookupResponse>(OWNER_LOOKUP_QUERY, {
+            owner: options.owner,
+        })
+    } catch (ownerErr) {
+        if (isGitHubNotFoundError(ownerErr)) {
+            return {
+                error: {
+                    success: false,
+                    notFound: true,
+                    error: `GitHub owner "${options.owner}" not found`,
+                },
+            }
+        }
+        throw ownerErr
+    }
 
-    const ownerId = lookup.repositoryOwner?.id
+    const ownerId = ownerLookup.repositoryOwner?.id
     if (typeof ownerId !== 'string' || ownerId.length === 0) {
         return {
             error: {
@@ -200,13 +226,29 @@ async function lookupOwnerAndRepoIds(
         }
     }
 
-    if (!shouldLookupRepo) return { ownerId }
-    if (typeof lookup.repository?.id === 'string' && lookup.repository.id.length > 0) {
-        return { ownerId, repositoryId: lookup.repository.id }
+    if (!shouldLookupRepo || options.repo === undefined) return { ownerId }
+    try {
+        const repoLookup = await graphql<RepoLookupResponse>(REPO_LOOKUP_QUERY, {
+            owner: options.owner,
+            repo: options.repo,
+        })
+        if (typeof repoLookup.repository?.id === 'string' && repoLookup.repository.id.length > 0) {
+            return { ownerId, repositoryId: repoLookup.repository.id }
+        }
+        warnings.push(
+            `Repository "${options.owner}/${options.repo}" not found; project created without repository link.`
+        )
+    } catch (repoErr) {
+        if (isGitHubNotFoundError(repoErr)) {
+            warnings.push(
+                `Repository "${options.owner}/${options.repo}" not found; project created without repository link.`
+            )
+        } else {
+            warnings.push(
+                `Could not resolve repository "${options.owner}/${options.repo}" (${toSafeGitHubError(repoErr)}); project created without repository link.`
+            )
+        }
     }
-    warnings.push(
-        `Repository "${options.owner}/${options.repo ?? ''}" not found; project created without repository link.`
-    )
     return { ownerId }
 }
 
@@ -311,7 +353,7 @@ function buildCreatedProjectPayload(
         shortDescription,
         public: isPublic,
         owner: options.owner,
-        ...(options.repo !== undefined ? { repo: options.repo } : {}),
+        ...(linkedToRepo && options.repo !== undefined ? { repo: options.repo } : {}),
         linkedToRepo,
         ...(options.templateProjectNumber !== undefined
             ? { copiedFromProjectNumber: options.templateProjectNumber }

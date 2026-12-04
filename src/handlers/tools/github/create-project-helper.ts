@@ -4,15 +4,20 @@
 
 import { z } from 'zod'
 import type { CreatedGitHubProject, ToolContext } from '../../../types/index.js'
-import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import { fenceUntrustedInline } from '../../resources/shared.js'
 import { coerceIntString, strictNonBlankString } from '../schemas.js'
-import { fenceKanbanStatus } from './fencing-helpers.js'
+import { fenceKanbanStatus, fenceUntrustedHandle } from './fencing-helpers.js'
 import {
     githubOwnerRepoParseFields,
     rejectWildcardWorkspaceWrite,
     resolveOwner,
 } from './helpers.js'
+import {
+    githubScopeValidationError,
+    isValidGitHubSlugPart,
+    parseRepoSlug,
+} from './repo-scope-helpers.js'
 
 const MAX_PROJECT_DESCRIPTION_LENGTH = 1000
 
@@ -27,17 +32,44 @@ const CreateGitHubProjectSchema = z
     })
     .strict()
 
+function resolveBareRepoName(
+    rawRepo: string | undefined,
+    owner: string
+): { repo: string | undefined } | { errorResponse: Record<string, unknown> } {
+    if (rawRepo === undefined || rawRepo.trim() === '') {
+        return { repo: undefined }
+    }
+    const slug = parseRepoSlug(rawRepo)
+    if (slug.invalidPath === true || slug.repo === undefined || !isValidGitHubSlugPart(slug.repo)) {
+        return {
+            errorResponse: githubScopeValidationError(
+                `Invalid GitHub repository identifier "${rawRepo}".`
+            ).response,
+        }
+    }
+    if (slug.owner !== undefined && slug.owner.toLowerCase() !== owner.toLowerCase()) {
+        return {
+            errorResponse: githubScopeValidationError(
+                `Repository "${rawRepo}" belongs to owner "${slug.owner}", which conflicts with resolved owner "${owner}".`
+            ).response,
+        }
+    }
+    return { repo: slug.repo }
+}
+
 function projectCreateErrorResponse(
     error: string,
     notFound: boolean | undefined,
     owner: string,
     templateProjectNumber?: number
 ): Record<string, unknown> {
+    const safeError = sanitizeErrorMessageForResponse(error)
+    const safeOwner = fenceUntrustedHandle(owner)
     if (notFound === true) {
         return {
             success: false,
-            error,
-            owner,
+            error: safeError,
+            owner: safeOwner,
             ...(templateProjectNumber !== undefined
                 ? { templateProjectNumber }
                 : {}),
@@ -50,8 +82,8 @@ function projectCreateErrorResponse(
 
     return {
         success: false,
-        error,
-        owner,
+        error: safeError,
+        owner: safeOwner,
         code: 'GITHUB_API_ERROR',
         category: 'github',
         suggestion:
@@ -70,6 +102,9 @@ function formatCreatedProjectResponse(
         ...opt,
         name: fenceKanbanStatus(opt.name),
     }))
+    const safeOwner = fenceUntrustedHandle(created.owner)
+    const safeWarning =
+        created.warning !== undefined ? sanitizeErrorMessageForResponse(created.warning) : undefined
 
     return {
         success: true,
@@ -79,7 +114,7 @@ function formatCreatedProjectResponse(
         url: created.url,
         shortDescription: fencedDescription,
         public: created.public,
-        owner: created.owner,
+        owner: safeOwner,
         ...(created.repo !== undefined ? { repo: created.repo } : {}),
         linkedToRepo: created.linkedToRepo,
         ...(created.copiedFromProjectNumber !== undefined
@@ -87,7 +122,7 @@ function formatCreatedProjectResponse(
             : {}),
         ...(created.statusFieldId !== undefined ? { statusFieldId: created.statusFieldId } : {}),
         statusOptions: fencedStatusOptions,
-        ...(created.warning !== undefined ? { warning: created.warning } : {}),
+        ...(safeWarning !== undefined ? { warning: safeWarning } : {}),
         message: `Created GitHub Project #${String(created.projectNumber)} (${fencedTitle})`,
         nextStep: `To register this project in Memory Journal, call register_project or update_project with project_number: ${String(created.projectNumber)}.`,
     }
@@ -125,12 +160,22 @@ export async function handleCreateGitHubProject(
             }
         }
 
+        if (input.repo !== undefined) {
+            const explicitRepoCheck = resolveBareRepoName(input.repo, resolved.owner)
+            if ('errorResponse' in explicitRepoCheck) {
+                return explicitRepoCheck.errorResponse
+            }
+        }
+        const normalizedRepo = resolveBareRepoName(resolved.repo ?? input.repo, resolved.owner)
+        if ('errorResponse' in normalizedRepo) {
+            return normalizedRepo.errorResponse
+        }
+
         const shouldLinkRepo = input.link_repo !== false
-        const targetRepo = shouldLinkRepo ? (resolved.repo ?? input.repo) : undefined
         const result = await resolved.github.createProject({
             owner: resolved.owner,
             title: input.title.trim(),
-            ...(targetRepo !== undefined ? { repo: targetRepo } : {}),
+            ...(normalizedRepo.repo !== undefined ? { repo: normalizedRepo.repo } : {}),
             linkRepo: shouldLinkRepo,
             ...(input.description !== undefined ? { description: input.description } : {}),
             ...(input.public !== undefined ? { isPublic: input.public } : {}),

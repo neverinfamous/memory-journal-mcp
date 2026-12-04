@@ -1,6 +1,4 @@
 import { logger } from '../../utils/logger.js'
-import { HOST_FILESYSTEM_PATH_RE } from '../../utils/error-helpers.js'
-import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
 import type { GitHubClient } from './client.js'
 import { groupItemsIntoColumns, type ProjectV2Data } from './kanban-columns.js'
 import type {
@@ -9,12 +7,11 @@ import type {
     ProjectV2StatusOption,
 } from '../../types/index.js'
 import { isCachedKanbanBoardOrNull } from './cache-helpers.js'
-import { createGitHubProjectV2, type CreateProjectResult } from './project-create.js'
-
-function toSafeGitHubError(error: unknown): string {
-    const raw = error instanceof Error ? error.message : String(error)
-    return sanitizeErrorForLogging(raw).replace(HOST_FILESYSTEM_PATH_RE, '<sanitized_path>')
-}
+import {
+    createGitHubProjectV2,
+    type CreateProjectResult,
+    toSafeGitHubError,
+} from './project-create.js'
 
 interface UserProjectResponse {
     user: { projectV2: ProjectV2Data | null } | null

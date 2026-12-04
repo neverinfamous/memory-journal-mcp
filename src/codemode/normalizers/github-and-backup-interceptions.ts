@@ -124,6 +124,10 @@ const MILESTONE_WRITE_LEAVES: ReadonlySet<string> = new Set([
 const CREATE_PROJECT_LEAVES: ReadonlySet<string> = new Set([
     'create_github_project', 'createGithubProject',
 ])
+const TEMPLATE_PROJECT_ALIASES = ['template_project', 'template'] as const
+const TEMPLATE_PROJECT_CONFLICT_AWARE_ALIASES: ReadonlySet<string> = new Set(
+    TEMPLATE_PROJECT_ALIASES
+)
 const CLOSE_ISSUE_LEAVES: ReadonlySet<string> = new Set([
     'close_github_issue', 'closeGithubIssue',
     'close_github_issue_with_entry', 'closeGithubIssueWithEntry',
@@ -150,9 +154,13 @@ function mapGithubTextKeys(methodName: string, obj: Record<string, unknown>): vo
     const isCloseIssue = leafEquals(methodName, CLOSE_ISSUE_LEAVES)
 
     if (isCreateProject) {
-        if (obj['name'] !== undefined && obj['title'] === undefined) {
-            obj['title'] = obj['name']
-            Reflect.deleteProperty(obj, 'name')
+        if (obj['name'] !== undefined) {
+            if (obj['title'] === undefined) {
+                obj['title'] = obj['name']
+                Reflect.deleteProperty(obj, 'name')
+            } else if (Object.is(obj['title'], obj['name'])) {
+                Reflect.deleteProperty(obj, 'name')
+            }
         }
         if (obj['short_description'] !== undefined) {
             if (obj['description'] === undefined) {
@@ -165,8 +173,8 @@ function mapGithubTextKeys(methodName: string, obj: Record<string, unknown>): vo
         remapSingularNumberAliases(
             obj,
             'template_project_number',
-            ['template_project', 'template'],
-            new Set(['template_project', 'template'])
+            TEMPLATE_PROJECT_ALIASES,
+            TEMPLATE_PROJECT_CONFLICT_AWARE_ALIASES
         )
     }
 

@@ -123,6 +123,7 @@ export const CreateGitHubProjectOutputSchema = z
         repo: z.string().optional(),
         linkedToRepo: z.boolean().optional(),
         copiedFromProjectNumber: z.number().optional(),
+        templateProjectNumber: z.number().optional(),
         statusFieldId: z.string().optional(),
         statusOptions: z.array(StatusOptionOutputSchema).optional(),
         nextStep: z.string().optional(),

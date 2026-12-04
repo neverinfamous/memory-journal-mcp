@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest'
 import { callTool as _callTool } from '../../src/handlers/tools/index.js'
+import { handleCreateGitHubProject } from '../../src/handlers/tools/github/create-project-helper.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { CreateGitHubProjectOutputSchema } from '../../src/handlers/tools/github/schemas.js'
 import type { GitHubIntegration } from '../../src/github/github-integration/index.js'
@@ -189,29 +190,85 @@ describe('create_github_project tool handler', () => {
         })
     })
 
-    it('respects link_repo: false without attaching repository', async () => {
-        const gh = createMockGitHub()
+    it('respects link_repo: false while still forwarding bare repo for template discovery', async () => {
+        const gh = createMockGitHub({
+            createProject: vi.fn().mockResolvedValue({
+                success: true,
+                project: {
+                    projectId: 'PVT_101',
+                    projectNumber: 12,
+                    title: 'Standalone Board',
+                    url: 'https://github.com/users/testowner/projects/12',
+                    shortDescription: null,
+                    public: false,
+                    owner: 'testowner',
+                    linkedToRepo: false,
+                    statusOptions: [],
+                },
+            }),
+        })
 
-        await callTool(
+        const res = (await callTool(
             'create_github_project',
             { title: 'Standalone Board', link_repo: false },
             db,
             gh
-        )
+        )) as Record<string, unknown>
 
         expect(gh.createProject).toHaveBeenCalledWith({
             owner: 'testowner',
             title: 'Standalone Board',
+            repo: 'testrepo',
             linkRepo: false,
         })
+        expect(res['linkedToRepo']).toBe(false)
+        expect(res['repo']).toBeUndefined()
     })
 
-    it('maps notFound and generic GraphQL failures to structured error codes', async () => {
+    it('normalizes slash-qualified repo slugs and rejects owner mismatches fail-closed', async () => {
+        const gh = createMockGitHub()
+
+        await handleCreateGitHubProject(
+            { db, github: gh, config: defaultTestConfig },
+            { title: 'Slug Board', owner: 'testowner', repo: 'testowner/testrepo' }
+        )
+
+        expect(gh.createProject).toHaveBeenCalledWith({
+            owner: 'testowner',
+            title: 'Slug Board',
+            repo: 'testrepo',
+            linkRepo: true,
+        })
+
+        const directMismatch = (await handleCreateGitHubProject(
+            { db, github: gh, config: defaultTestConfig },
+            { title: 'Bad Slug', owner: 'testowner', repo: 'otherowner/testrepo' }
+        )) as Record<string, unknown>
+
+        expect(directMismatch['success']).toBe(false)
+        expect(directMismatch['code']).toBe('VALIDATION_ERROR')
+
+        const urlMismatch = (await callTool(
+            'create_github_project',
+            {
+                title: 'Bad URL Slug',
+                owner: 'testowner',
+                repo: 'https://github.com/otherowner/testrepo',
+            },
+            db,
+            gh
+        )) as Record<string, unknown>
+
+        expect(urlMismatch['success']).toBe(false)
+        expect(urlMismatch['code']).toBe('VALIDATION_ERROR')
+    })
+
+    it('maps notFound and generic GraphQL failures to structured error codes and OutputSchema compliance', async () => {
         const missingGh = createMockGitHub({
             createProject: vi.fn().mockResolvedValue({
                 success: false,
                 notFound: true,
-                error: 'Template project #999 not found',
+                error: 'Template project #999 not found at C:\\Users\\dev\\secret.json',
             }),
         })
         const missingRes = (await callTool(
@@ -222,20 +279,60 @@ describe('create_github_project tool handler', () => {
         )) as Record<string, unknown>
         expect(missingRes['success']).toBe(false)
         expect(missingRes['code']).toBe('RESOURCE_NOT_FOUND')
+        expect(missingRes['templateProjectNumber']).toBe(999)
+        expect(String(missingRes['error'])).toContain('<sanitized_path>')
+        expect(String(missingRes['error'])).not.toContain('C:\\Users\\dev')
+        expect(CreateGitHubProjectOutputSchema.safeParse(missingRes).success).toBe(true)
 
         const apiErrGh = createMockGitHub({
             createProject: vi.fn().mockResolvedValue({
                 success: false,
-                error: 'Insufficient project scope',
+                error: 'Insufficient project scope at C:\\secret\\token.txt',
             }),
         })
+        const longOwner = 'a'.repeat(70)
         const apiErrRes = (await callTool(
             'create_github_project',
-            { title: 'Copy' },
+            { title: 'Copy', owner: longOwner },
             db,
             apiErrGh
         )) as Record<string, unknown>
         expect(apiErrRes['success']).toBe(false)
         expect(apiErrRes['code']).toBe('GITHUB_API_ERROR')
+        expect(String(apiErrRes['error'])).toContain('<sanitized_path>')
+        expect(String(apiErrRes['owner'])).toContain('untrusted_remote_content')
+    })
+
+    it('sanitizes warning egress strings and fences non-canonical owner handles on success', async () => {
+        const gh = createMockGitHub({
+            createProject: vi.fn().mockResolvedValue({
+                success: true,
+                project: {
+                    projectId: 'PVT_109',
+                    projectNumber: 21,
+                    title: 'Warn Board',
+                    url: 'https://github.com/users/testowner/projects/21',
+                    shortDescription: null,
+                    public: false,
+                    owner: 'bad<owner>',
+                    linkedToRepo: false,
+                    statusOptions: [],
+                    warning: 'Link warning at C:\\Users\\dev\\repo.git',
+                },
+            }),
+        })
+
+        const res = (await callTool(
+            'create_github_project',
+            { title: 'Warn Board', owner: 'testowner' },
+            db,
+            gh
+        )) as Record<string, unknown>
+
+        expect(res['success']).toBe(true)
+        expect(String(res['owner'])).toContain('untrusted_remote_content')
+        expect(String(res['warning'])).toContain('<sanitized_path>')
+        expect(String(res['warning'])).not.toContain('C:\\Users\\dev')
+        expect(CreateGitHubProjectOutputSchema.safeParse(res).success).toBe(true)
     })
 })

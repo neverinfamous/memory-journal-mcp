@@ -27,6 +27,8 @@ describe('ProjectsManager.createProject', () => {
             .fn()
             .mockResolvedValueOnce({
                 repositoryOwner: { id: 'U_owner1' },
+            })
+            .mockResolvedValueOnce({
                 repository: { id: 'R_repo1' },
             })
             .mockResolvedValueOnce({
@@ -159,6 +161,8 @@ describe('ProjectsManager.createProject', () => {
             .fn()
             .mockResolvedValueOnce({
                 repositoryOwner: { id: 'U_owner1' },
+            })
+            .mockResolvedValueOnce({
                 repository: null,
             })
             .mockResolvedValueOnce({
@@ -190,12 +194,72 @@ describe('ProjectsManager.createProject', () => {
         expect(result.project.warning).toContain('not found; project created without repository link')
     })
 
+    it('falls back cleanly without linking when REPO_LOOKUP_QUERY rejects with GraphQL not-found error', async () => {
+        const graphqlWithAuth = vi
+            .fn()
+            .mockResolvedValueOnce({
+                repositoryOwner: { id: 'U_owner1' },
+            })
+            .mockRejectedValueOnce(
+                new Error("Could not resolve to a Repository with the name 'neverinfamous/missing'.")
+            )
+            .mockResolvedValueOnce({
+                createProjectV2: {
+                    projectV2: {
+                        id: 'PVT_103b',
+                        number: 19,
+                        title: 'Unlinked On Repo Throw',
+                        url: 'https://github.com/users/neverinfamous/projects/19',
+                        shortDescription: null,
+                        public: false,
+                        fields: { nodes: [] },
+                    },
+                },
+            })
+
+        const mockClient = { graphqlWithAuth, invalidateCache: vi.fn() } as unknown as GitHubClient
+        const manager = new ProjectsManager(mockClient)
+
+        const result = await manager.createProject({
+            owner: 'neverinfamous',
+            repo: 'missing',
+            title: 'Unlinked On Repo Throw',
+        })
+
+        expect(result.success).toBe(true)
+        if (!result.success) throw new Error('Expected success')
+        expect(result.project.linkedToRepo).toBe(false)
+        expect(result.project.repo).toBeUndefined()
+        expect(result.project.warning).toContain('not found; project created without repository link')
+    })
+
+    it('returns notFound when OWNER_LOOKUP_QUERY rejects with GraphQL not-found error', async () => {
+        const graphqlWithAuth = vi
+            .fn()
+            .mockRejectedValueOnce(new Error("Could not resolve to a User with the login of 'ghost'."))
+        const mockClient = { graphqlWithAuth, invalidateCache: vi.fn() } as unknown as GitHubClient
+        const manager = new ProjectsManager(mockClient)
+
+        const result = await manager.createProject({
+            owner: 'ghost',
+            title: 'Board',
+        })
+
+        expect(result).toEqual({
+            success: false,
+            notFound: true,
+            error: 'GitHub owner "ghost" not found',
+        })
+    })
+
     it('copies a template project via copyProjectV2 and links it to the repository', async () => {
         const graphqlWithAuth = vi
             .fn()
-            // 1. owner + repo lookup
+            // 1a. owner lookup, 1b. repo lookup
             .mockResolvedValueOnce({
                 repositoryOwner: { id: 'U_owner1' },
+            })
+            .mockResolvedValueOnce({
                 repository: { id: 'R_repo1' },
             })
             // 2. probeProjectSource('user') for template project #5
@@ -282,11 +346,72 @@ describe('ProjectsManager.createProject', () => {
         })
     })
 
+    it('discovers repository-level template project when linkRepo is false without emitting repo on unlinked payload', async () => {
+        const graphqlWithAuth = vi
+            .fn()
+            // 1. owner lookup only (REPO_LOOKUP_QUERY is skipped when linkRepo === false)
+            .mockResolvedValueOnce({
+                repositoryOwner: { id: 'U_owner1' },
+            })
+            // 2. probeProjectSource('user') -> miss
+            .mockResolvedValueOnce({ user: { projectV2: null } })
+            // 3. probeProjectSource('repository') -> hit with repo passed through
+            .mockResolvedValueOnce({
+                repository: {
+                    projectV2: {
+                        id: 'PVT_repo_tpl5',
+                        title: 'Repo Template Board',
+                        fields: { nodes: [] },
+                        items: { pageInfo: { hasNextPage: false }, nodes: [] },
+                    },
+                },
+            })
+            // 4. copyProjectV2
+            .mockResolvedValueOnce({
+                copyProjectV2: {
+                    projectV2: {
+                        id: 'PVT_104b',
+                        number: 20,
+                        title: 'Unlinked Copied Board',
+                        url: 'https://github.com/users/neverinfamous/projects/20',
+                        shortDescription: null,
+                        public: false,
+                        fields: { nodes: [] },
+                    },
+                },
+            })
+
+        const mockClient = { graphqlWithAuth, invalidateCache: vi.fn() } as unknown as GitHubClient
+        const manager = new ProjectsManager(mockClient)
+
+        const result = await manager.createProject({
+            owner: 'neverinfamous',
+            repo: 'memory-journal-mcp',
+            linkRepo: false,
+            title: 'Unlinked Copied Board',
+            templateProjectNumber: 5,
+        })
+
+        expect(result.success).toBe(true)
+        if (!result.success) throw new Error('Expected success')
+        expect(result.project.linkedToRepo).toBe(false)
+        expect(result.project.repo).toBeUndefined()
+        expect(result.project.copiedFromProjectNumber).toBe(5)
+        expect(graphqlWithAuth).toHaveBeenCalledTimes(4)
+        expect(graphqlWithAuth).toHaveBeenNthCalledWith(
+            3,
+            expect.stringContaining('repository(owner: $owner, name: $repo)'),
+            expect.objectContaining({ owner: 'neverinfamous', repo: 'memory-journal-mcp', number: 5 })
+        )
+    })
+
     it('preserves success with warning when secondary link or update step fails after creation', async () => {
         const graphqlWithAuth = vi
             .fn()
             .mockResolvedValueOnce({
                 repositoryOwner: { id: 'U_owner1' },
+            })
+            .mockResolvedValueOnce({
                 repository: { id: 'R_repo1' },
             })
             .mockResolvedValueOnce({

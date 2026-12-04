@@ -814,6 +814,7 @@ describe('src/codemode/api/param-normalizer.ts (convertKeysToSnakeCase & normali
         const projConflict = applyArgInterceptions('createGithubProject', [
             {
                 title: 'Canonical Title',
+                name: 'Conflicting Name',
                 description: 'Canonical Desc',
                 short_description: 'Conflicting Desc',
                 template_project_number: 5,
@@ -822,10 +823,21 @@ describe('src/codemode/api/param-normalizer.ts (convertKeysToSnakeCase & normali
         ])
         expect('args' in projConflict && projConflict.args[0]).toEqual({
             title: 'Canonical Title',
+            name: 'Conflicting Name',
             description: 'Canonical Desc',
             short_description: 'Conflicting Desc',
             template_project_number: 5,
             template_project: 9,
+        })
+
+        const projDedupName = applyArgInterceptions('create_github_project', [
+            {
+                title: 'Same Title',
+                name: 'Same Title',
+            },
+        ])
+        expect('args' in projDedupName && projDedupName.args[0]).toEqual({
+            title: 'Same Title',
         })
     })
 })
