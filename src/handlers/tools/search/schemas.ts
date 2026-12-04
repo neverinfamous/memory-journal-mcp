@@ -92,7 +92,7 @@ export const SearchEntriesSchema = z.preprocess(
         .describe('Include team entries in the search results'),
     include_archived: z.boolean().optional().default(false),
     include_facets: z.boolean().optional().default(false).describe('Include facet distributions (tags, entry types) for the search results'),
-    include_highlights: z.boolean().optional().default(false).describe('Include snippets with matched terms highlighted (supports fts, trigram, and hybrid modes)'),
+    include_highlights: z.boolean().optional().default(false).describe('Include snippets with matched terms highlighted (supports fts, trigram, semantic, and hybrid modes)'),
     anchor_path: StrictSearchAnchorPathSchema.optional().describe('Filter by code anchor file, directory prefix, or file#symbol'),
     exclude_invalidated_anchors: z.boolean().optional().default(false).describe('Exclude entries that have any invalidated code anchor'),
     min_trust_score: z.preprocess(coerceFiniteNumberString, z.number().min(0).max(1)).optional().describe('Minimum trust_score (0.0-1.0, unset defaults to 0.5)'),
@@ -113,7 +113,7 @@ export const SearchEntriesSchema = z.preprocess(
         .describe('Weight multiplier for semantic results in hybrid search (default: 1.0)'),
     fuzzy_match: z.boolean().optional().default(false).describe('If true and no exact FTS5 results found, returns typo-tolerant suggestions (fts mode only)'),
     auto_correct: z.boolean().optional().default(false).describe('If true and fuzzy_match=true, automatically runs a new search with the best suggestion if distance <= 1'),
-    exact_match: z.boolean().optional().describe('Legacy hallucinated alias. Maps exact_match: false to fuzzy_match: true'),
+    exact_match: z.boolean().optional().describe('Legacy hallucinated alias. Maps exact_match: false to fuzzy_match: true; exact_match: true disables the fts_relaxed OR fallback cascade'),
 }).strict())
 
 /** Relaxed schema — passed to SDK inputSchema so Zod enum errors reach the handler */
@@ -156,7 +156,7 @@ export const SearchEntriesSchemaMcp = z.preprocess(
         .describe('Include team entries in the search results (default: true)'),
     include_archived: z.boolean().optional().default(false).describe('Include archived entries in results (default: false)'),
     include_facets: z.boolean().optional().default(false).describe('Include facet distributions (tags, entry types) for the search results'),
-    include_highlights: z.boolean().optional().default(false).describe('Include snippets with matched terms highlighted (supports fts, trigram, and hybrid modes)'),
+    include_highlights: z.boolean().optional().default(false).describe('Include snippets with matched terms highlighted (supports fts, trigram, semantic, and hybrid modes)'),
     anchor_path: z.string().optional().describe('Filter by relative code anchor file, directory prefix, or file#symbol'),
     exclude_invalidated_anchors: z.boolean().optional().describe('Exclude entries that have any invalidated code anchor (default: false)'),
     min_trust_score: relaxedNumber().optional().describe('Minimum trust_score (0.0-1.0, unset defaults to 0.5)'),
@@ -169,7 +169,7 @@ export const SearchEntriesSchemaMcp = z.preprocess(
     semantic_weight: relaxedNumber().optional().default(1.0).describe('Weight multiplier for semantic results in hybrid search (default: 1.0)'),
     fuzzy_match: z.boolean().optional().default(false).describe('If true and no exact FTS5 results found, returns typo-tolerant suggestions (fts mode only)'),
     auto_correct: z.boolean().optional().default(false).describe('If true and fuzzy_match=true, automatically runs a new search with the best suggestion if distance <= 1'),
-    exact_match: z.boolean().optional().describe('Legacy hallucinated alias. Maps exact_match: false to fuzzy_match: true'),
+    exact_match: z.boolean().optional().describe('Legacy hallucinated alias. Maps exact_match: false to fuzzy_match: true; exact_match: true disables the fts_relaxed OR fallback cascade'),
 }).strict())
 
 /** Strict schema — used inside handler for structured Zod errors */

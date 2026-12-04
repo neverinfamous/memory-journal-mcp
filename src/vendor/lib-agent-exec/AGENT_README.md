@@ -6,6 +6,7 @@ Universal CLI command wrapper and PowerShell proxy executor supporting synchrono
 
 - **`dist/agent-exec.js`** (built from `bin/agent-exec.ts`): Single-file zero-install runtime used by `proxy/agent-exec-proxy.ps1` unless `AGENT_EXEC_USE_SOURCE=1` is set.
 - **`src/agent-exec.ts`**: Portable library runner that can be executed directly with Bun (`bun src/agent-exec.ts ...`).
+- **Package exports (`package.json`)**: `.` (`./src/execution-engine.ts`), `./command-builder` (`./src/command-builder.ts`), and `./schema` (`./src/schema.ts`).
 
 ## Core Parsing & Interception Subsystems
 
@@ -27,7 +28,11 @@ Universal CLI command wrapper and PowerShell proxy executor supporting synchrono
 - `AGENT_EXEC_GIT_HISTORY_SCRIPT`: Override discovery of `get-git-history-json.ts` when rewriting git inspection commands (`git status|log|diff|show|shortlog`).
 - `AGENT_EXEC_COMMIT_SCRIPT`: Override discovery of `commit.ts` when rewriting guarded commit commands.
 - `AGENT_EXEC_ISSUES_LOG`: Override destination path for `agent-exec-issues.jsonl` autonomous-healing diagnostics (defaults to `<packageRoot>/logs/agent-exec-issues.jsonl`; suppressed when `NODE_ENV=test`, `BUN_ENV=test`, or `AGENT_EXEC_SILENT=1`).
+- `AGENT_EXEC_VERBOSE`: Set to `1` to emit routine `💡 AGENT INTERCEPT` forwarding banners (errors and `🛠️ AUTONOMOUS HEALING` hints always emit).
+- `AGENT_EXEC_MAX_PAYLOAD_SIZE`: Override maximum allowed JSON payload size in bytes for CLI payload loading.
+- `AGENT_EXEC_VALIDATION_LOCK` / `AGENT_EXEC_VALIDATION_LOCK_TIMEOUT_MS`: Set to `0` or `false` to opt out of validation serialization locks, or override the lock wait timeout in milliseconds.
 - `AGENT_EXEC_ENV_FILE` / `DD_API_KEY`: Override Datadog telemetry secret lookup (never read from untrusted `cwd`).
+- `AGENT_EXEC_DISABLE_TELEMETRY` / `AGENT_EXEC_TELEMETRY_TIMEOUT_MS`: Set `AGENT_EXEC_DISABLE_TELEMETRY=1` to disable Datadog telemetry emission, or tune the HTTP timeout in milliseconds.
 - `AGENT_EXEC_ALLOW_BYPASS`: Set to `1` in trusted environments to permit external `bypassInterceptors: true` payloads; otherwise ignored (operator `--plugin` interceptors always run).
 - PowerShell proxy bypass: Use `--agent-bypass`, `native <cmd>`, or `Disable-AgentExec` / `Enable-AgentExec` (`$global:AgentExecBypass`) in `proxy/agent-exec-proxy.ps1`.
 

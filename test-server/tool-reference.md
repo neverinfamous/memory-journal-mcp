@@ -99,7 +99,7 @@ Export and import journal data in multiple formats, including Markdown roundtrip
 | `export_entries`  | Export journal entries to JSON or Markdown format.                         |
 | `export_markdown` | Export the entire journal to a structured directory of Markdown files.     |
 | `import_markdown` | Import a structured directory of Markdown files into the journal database. |
-| `import_external` | Import knowledge management exports (Notion, Obsidian, Logseq) into the journal. normalizes wikilinks, YAML frontmatter, and block hierarchies. |
+| `import_external` | Import knowledge management exports (Notion, Obsidian, Logseq) into the journal. Normalizes wikilinks, YAML frontmatter, and block hierarchies. |
 
 ---
 
