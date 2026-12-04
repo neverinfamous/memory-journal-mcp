@@ -232,6 +232,8 @@ describe('Prompt Handlers', () => {
             expect(fullText).toContain('mj.admin.listProjects({})')
             expect(fullText).toContain('Array.from(e.tags ?? [], String)')
             expect(fullText).toContain('whitespace-smashed multi-tag strings')
+            expect(fullText).toContain('formatVersionStale')
+            expect(fullText).toContain('admin rebuild-index')
             expect(fullText).not.toContain('### Addendum: Optimization Reference Parameters')
             expect(fullText).not.toContain('INTERACTIVE HANDOVER FOR COMPREHENSIVE MULTI-AGENT DOMAIN AUDIT')
         })
