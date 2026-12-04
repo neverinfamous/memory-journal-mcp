@@ -81,6 +81,7 @@ In Code Mode (\`mj_execute_code\`), you do NOT have native MCP tool schemas. You
 - \`moveKanbanItem(params)\`
 - \`addKanbanItem(params)\`
 - \`deleteKanbanItem(params)\`
+- \`createGithubProject(params)\`
 - \`createGithubIssueWithEntry(params)\`
 - \`closeGithubIssueWithEntry(params)\`
 - \`getGithubMilestones(params)\`

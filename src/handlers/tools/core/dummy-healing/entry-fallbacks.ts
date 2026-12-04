@@ -46,7 +46,8 @@ export async function handleCreateEntry(
         if (preArgs['tags'] === undefined) {
             preArgs['tags'] = [preArgs['topic']]
         } else if (Array.isArray(preArgs['tags'])) {
-            preArgs['tags'] = [...(preArgs['tags'] as unknown[]), preArgs['topic']]
+            const existingTags: unknown[] = preArgs['tags']
+            preArgs['tags'] = [...existingTags, preArgs['topic']]
         }
         delete preArgs['topic']
     }

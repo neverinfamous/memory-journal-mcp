@@ -265,7 +265,7 @@ function resolveProjectMatch(
         : findCanonicalRegistryKey(parsed.name, registry)
     let foundName = canonicalKey ?? parsed.name
     let projectInfo = canonicalKey !== undefined ? registry[canonicalKey] : undefined
-    const rawProjNum = (parsed as Record<string, unknown>)['project_number']
+    const rawProjNum: unknown = parsed.project_number
     if (rawProjNum !== undefined && typeof rawProjNum !== 'number' && typeof rawProjNum !== 'string') {
         return {
             error: projectValidationError(
