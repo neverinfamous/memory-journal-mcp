@@ -19,7 +19,7 @@ const CANONICAL_MUTATING_METHODS: ReadonlySet<string> = new Set([
     'rebuildvectorindex', 'addtovectorindex', 'batchcreateentries', 'batchupdateentries',
     'batchdeleteentries', 'registerproject', 'updateproject', 'deleteproject', 'linkentries',
     'exportmarkdown', 'importmarkdown', 'importexternal', 'backupjournal', 'restorebackup',
-    'cleanupbackups', 'checkentrystaleness', 'creategithubissuewithentry',
+    'cleanupbackups', 'checkentrystaleness', 'optimizedatabase', 'creategithubproject', 'creategithubissuewithentry',
     'closegithubissuewithentry', 'creategithubmilestone', 'updategithubmilestone',
     'deletegithubmilestone', 'movekanbanitem', 'addkanbanitem', 'deletekanbanitem',
     'teamcreateentry', 'teamupdateentry', 'teamdeleteentry', 'teamrestoreentry',
@@ -49,7 +49,7 @@ const MJ_CALL_TOKEN_RE =
     /\bmj\s*\.\s*([a-zA-Z_$][\w$]*)(?:\s*\.\s*([a-zA-Z_$][\w$]*))?(?=\s*(?:\(|\)|\||$))/g
 
 const MUTATING_SYNTHESIS_METHOD_RE =
-    /\bmj\s*\.\s*(?:[a-zA-Z_$][\w$]*\s*\.\s*)?(?:team_?)?(?:batch_?|bulk_?)?(?:create|update|delete|restore|merge|link|unlink|backup|cleanup|import|rebuild|add|remove|register|consolidate|run_?auto_?prune|auto_?prune|prune|save_?memory|mark_?anchors|mark_?stale|close_?github|close_?issue|move_?kanban|set_?|append_?|export_?markdown|check_?(?:entry_?)?staleness|edit|modify|upsert|change_?role)[A-Za-z0-9_]*(?:\s*\)|\s*\(|\s*\|\|)/i
+    /\bmj\s*\.\s*(?:[a-zA-Z_$][\w$]*\s*\.\s*)?(?:team_?)?(?:batch_?|bulk_?)?(?:create|update|delete|restore|merge|link|unlink|backup|cleanup|import|rebuild|optimize|vacuum|add|remove|register|consolidate|run_?auto_?prune|auto_?prune|prune|save_?memory|mark_?anchors|mark_?stale|close_?github|close_?issue|move_?kanban|set_?|append_?|export_?markdown|check_?(?:entry_?)?staleness|edit|modify|upsert|change_?role)[A-Za-z0-9_]*(?:\s*\)|\s*\(|\s*\|\|)/i
 
 export function isSynthesizedMutatingCode(code: string): boolean {
     if (MUTATING_SYNTHESIS_METHOD_RE.test(code)) return true

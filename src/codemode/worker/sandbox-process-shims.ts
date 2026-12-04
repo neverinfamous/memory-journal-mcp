@@ -119,8 +119,9 @@ export function getGroupMethod(
     return undefined
 }
 
-export function createProcessOperationFn(shimMj: Record<string, unknown>): (arg: unknown) => unknown {
-    return (arg: unknown): unknown => {
+export function createProcessOperationFn(shimMj: Record<string, unknown>): (...args: unknown[]) => unknown {
+    return (...args: unknown[]): unknown => {
+        const arg = args[0]
         if (typeof arg === 'object' && arg !== null && !Array.isArray(arg)) {
             const op =
                 (Reflect.get(arg, 'operation') as unknown) ??
@@ -128,16 +129,16 @@ export function createProcessOperationFn(shimMj: Record<string, unknown>): (arg:
                 (Reflect.get(arg, 'action') as unknown) ??
                 (Reflect.get(arg, 'type') as unknown)
             if (op === 'add_entry' || op === 'create_entry' || op === 'create' || op === 'add' || op === 'insert') {
-                return getGroupMethod(shimMj, 'core', 'createEntry')?.(arg)
+                return getGroupMethod(shimMj, 'core', 'createEntry')?.(...args)
             }
             if (op === 'update_entry' || op === 'update' || op === 'edit') {
-                return getGroupMethod(shimMj, 'admin', 'updateEntry')?.(arg)
+                return getGroupMethod(shimMj, 'admin', 'updateEntry')?.(...args)
             }
             if (op === 'delete_entry' || op === 'delete' || op === 'remove') {
-                return getGroupMethod(shimMj, 'admin', 'deleteEntry')?.(arg)
+                return getGroupMethod(shimMj, 'admin', 'deleteEntry')?.(...args)
             }
             if (op === 'search_entries' || op === 'search' || op === 'find') {
-                return getGroupMethod(shimMj, 'search', 'searchEntries')?.(arg)
+                return getGroupMethod(shimMj, 'search', 'searchEntries')?.(...args)
             }
         }
         return Promise.resolve({

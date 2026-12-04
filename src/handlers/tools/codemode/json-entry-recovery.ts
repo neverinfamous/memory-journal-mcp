@@ -332,15 +332,18 @@ function populateRecoveredIdsAndScope(payload: Record<string, unknown>, topLevel
     } else if (projectMatch?.[3] !== undefined && projectMatch[3].trim() !== '') {
         payload['project_number'] = projectMatch[3].trim()
     }
-    if (workspaceMatch?.[2] !== undefined) payload['workspace_id'] = workspaceMatch[2]
-    else if (repoMatch?.[2] !== undefined) {
-        const resolvedRepoWs = resolveRepoWorkspace(repoMatch[2])
+    if (workspaceMatch?.[2] !== undefined && workspaceMatch[2].trim() !== '') {
+        payload['workspace_id'] = workspaceMatch[2].trim()
+    } else if (repoMatch?.[2] !== undefined) {
+        const resolvedRepoWs = resolveRepoWorkspace(repoMatch[2].trim())
         if (resolvedRepoWs !== undefined) payload['workspace_id'] = resolvedRepoWs
     }
     if (targetWorkspaceMatch?.[2] !== undefined && targetWorkspaceMatch[2].trim() !== '') {
         payload['target_workspace_id'] = targetWorkspaceMatch[2].trim()
     }
-    if (sessionMatch?.[2] !== undefined) payload['session_id'] = sessionMatch[2]
+    if (sessionMatch?.[2] !== undefined && sessionMatch[2].trim() !== '') {
+        payload['session_id'] = sessionMatch[2].trim()
+    }
 }
 
 const FUZZY_CONTROL_FLAG_SPECS = [

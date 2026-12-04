@@ -176,7 +176,7 @@ function healSessionAndCommitMetadata(result: Record<string, unknown>): void {
     if ('content' in result && typeof result['content'] === 'string') {
         const c = result['content']
         if (/#+\s+Accomplished/i.test(c) && /#+\s+Unfinished \/ Blocked/i.test(c)) {
-            if (!('entry_type' in result)) result['entry_type'] = 'retrospective'
+            if (result['entry_type'] === undefined) result['entry_type'] = 'retrospective'
             let tags = result['tags']
             if (!Array.isArray(tags)) {
                 tags = tags !== undefined && tags !== null ? [tags] : []
@@ -204,7 +204,7 @@ function healSessionAndCommitMetadata(result: Record<string, unknown>): void {
         'tags' in result &&
         Array.isArray(result['tags']) &&
         result['tags'].includes('commit-narrative') &&
-        !('auto_context' in result) &&
+        result['auto_context'] === undefined &&
         'content' in result &&
         typeof result['content'] === 'string'
     ) {

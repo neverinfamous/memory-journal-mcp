@@ -10,6 +10,7 @@ import { canonicalizeTeamAuthor, enforceTeamRbac } from '../team/rbac.js'
 import { assertCanonicalFallbackToolAllowed } from '../team/helpers.js'
 import { logger } from '../../../utils/logger.js'
 import { prefetchBatchCommitFiles, resolveEntryAnchors } from '../core/staleness-tools.js'
+import { inheritBatchProjectNumber } from './batch-vector-helpers.js'
 import type { BatchCreateEntriesSchema } from './schemas.js'
 
 type BatchEntryInput = z.infer<typeof BatchCreateEntriesSchema>['entries'][number]
@@ -38,12 +39,13 @@ function resolveBatchEntryScope(
         )
     }
 
-    const itemNamesOtherWorkspace =
-        e.workspace_id !== undefined &&
-        rootWorkspaceId !== undefined &&
-        e.workspace_id.trim().toLowerCase() !== rootWorkspaceId.trim().toLowerCase()
-    const requestedProject =
-        e.project_number ?? (!itemNamesOtherWorkspace ? rootProjectNumber : undefined)
+    const inheritedProject = inheritBatchProjectNumber(
+        e.workspace_id,
+        e.project_number,
+        rootWorkspaceId,
+        rootProjectNumber
+    )
+    const requestedProject = typeof inheritedProject === 'number' ? inheritedProject : undefined
     const resolved = resolveProjectContext(
         {
             workspace_id: e.workspace_id ?? rootWorkspaceId,

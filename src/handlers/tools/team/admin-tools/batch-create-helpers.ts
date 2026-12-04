@@ -31,6 +31,7 @@ type TeamBatchCreateInput = z.infer<typeof TeamBatchCreateEntriesSchema>
 type TeamBatchCreateItem = TeamBatchCreateInput['entries'][number]
 
 import { resolveTeamCreateAuthor } from './create-author-helper.js'
+import { inheritBatchProjectNumber } from '../../admin/batch-vector-helpers.js'
 
 export { resolveTeamCreateAuthor }
 
@@ -118,12 +119,13 @@ function validateTeamBatchCreateEntries(
             }
         }
         const namedWorkspace = e.workspace_id ?? input.workspace_id
-        const itemNamesOtherWorkspace =
-            e.workspace_id !== undefined &&
-            input.workspace_id !== undefined &&
-            e.workspace_id.trim().toLowerCase() !== input.workspace_id.trim().toLowerCase()
-        const effectiveProject =
-            e.project_number ?? (!itemNamesOtherWorkspace ? input.project_number : undefined)
+        const inheritedProject = inheritBatchProjectNumber(
+            e.workspace_id,
+            e.project_number,
+            input.workspace_id,
+            input.project_number
+        )
+        const effectiveProject = typeof inheritedProject === 'number' ? inheritedProject : undefined
         const resolved = resolveProjectContext(
             { workspace_id: namedWorkspace, project_number: effectiveProject },
             config
