@@ -10,12 +10,6 @@
 /** Search mode types supported by search_entries */
 export type SearchMode = 'auto' | 'fts' | 'semantic' | 'hybrid'
 
-/** Pattern: question-like queries that indicate semantic intent */
-const QUESTION_PATTERNS = [
-    /^(how|what|why|when|where|who|which|can|does|is|are|was|were|did|should|could|would|explain|show|find|describe)\b/i,
-    /\?$/,
-]
-
 /** Pattern: quoted phrases indicating exact-match (FTS5) intent */
 const QUOTED_PHRASE_PATTERN = /"[^"]+"/
 
@@ -25,8 +19,7 @@ const QUOTED_PHRASE_PATTERN = /"[^"]+"/
  * Rules (applied in order):
  * 1. Quoted phrases → FTS5 (exact match intent)
  * 2. 1-2 words → FTS5 (keyword match is more precise)
- * 3. Questions → Hybrid RRF (natural language mixed with technical symbols)
- * 4. 3+ words → Hybrid RRF (benefits from both)
+ * 3. 3+ words → Hybrid RRF (natural language and technical symbol recall)
  *
  * @param query - The search query string
  * @returns The recommended search mode
@@ -53,14 +46,7 @@ export function classifyQuery(query: string): Exclude<SearchMode, 'auto'> {
         return 'fts'
     }
 
-    // Rule 3: Questions → Hybrid RRF (combines semantic intent with exact symbol recall)
-    for (const pattern of QUESTION_PATTERNS) {
-        if (pattern.test(trimmed)) {
-            return 'hybrid'
-        }
-    }
-
-    // Rule 4: 3+ words, no quotes, not a question → Hybrid RRF
+    // Rule 3: 3+ words without quotes → Hybrid RRF
     return 'hybrid'
 }
 

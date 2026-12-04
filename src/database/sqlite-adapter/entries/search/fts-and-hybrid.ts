@@ -347,16 +347,17 @@ function runPageOneTextCascade(
         trigramPlan !== null &&
         trigramPlan.verifyTokens.length === 1 &&
         !trigramPlan.truncated
+    const allowFuzzy = position.offset === 0 && !position.hasKeyset
     if (options?.skipLikeFallback !== true && !singleTokenTrigramMiss) {
         const likeFallback = runLikePage(context, queryStr, options, position)
         if (likeFallback.entries.length > 0) return likeFallback
-        if (preSanitizedFts === '' || ftsSyntaxFailed) {
+        if (allowFuzzy && (preSanitizedFts === '' || ftsSyntaxFailed)) {
             const fuzzy = applyFuzzyFallback(context, db, queryStr, options, likeFallback)
             return fuzzy ? { ...fuzzy, degraded: true } : likeFallback
         }
     }
 
-    const fuzzy = applyFuzzyFallback(context, db, queryStr, options, emptyResult)
+    const fuzzy = allowFuzzy ? applyFuzzyFallback(context, db, queryStr, options, emptyResult) : undefined
     if (fuzzy !== undefined) return fuzzy
     return preSanitizedFts === '' || ftsSyntaxFailed
         ? { ...emptyResult, degraded: true, matchStrategy: 'like' }

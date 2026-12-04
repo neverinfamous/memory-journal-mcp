@@ -68,7 +68,7 @@ function kanbanBoardNotFoundResponse(projectNum: number, owner: string): Record<
         success: false,
         error: `Project #${String(projectNum)} not found or Status field not configured`,
         projectNumber: projectNum,
-        owner,
+        owner: fenceUntrustedHandle(owner),
         hint: 'Projects can be at user, repository, or organization level.',
         code: 'RESOURCE_NOT_FOUND',
         category: 'resource',

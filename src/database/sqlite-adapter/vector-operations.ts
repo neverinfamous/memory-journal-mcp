@@ -56,6 +56,53 @@ export class VectorOperations {
         })
     }
 
+    private expandAdaptiveKnnProbe(
+        db: ReturnType<NativeConnectionManager['getNativeDb']>,
+        runKnn: (kVal: number) => { entry_id: number; distance: number }[],
+        initialRows: { entry_id: number; distance: number }[],
+        initialK: number,
+        limit: number,
+        wsScoped: boolean,
+        scopeId: string,
+        pnScoped: boolean,
+        projectNumber: number | undefined
+    ): { entry_id: number; distance: number }[] {
+        const totalVectors = this.getVectorCount()
+        if (totalVectors === 0) return []
+        const effectiveMaxK = Math.min(VECTOR_KNN_MAX_K, totalVectors)
+        if (initialK >= effectiveMaxK) return initialRows
+
+        const countClauses = ['deleted_at IS NULL']
+        const countParams: unknown[] = []
+        if (wsScoped) {
+            countClauses.push('workspace_id = ?')
+            countParams.push(scopeId)
+        }
+        if (pnScoped) {
+            countClauses.push('project_number = ?')
+            countParams.push(projectNumber)
+        }
+        const countRow = db
+            .prepare<unknown[], { count: number }>(
+                `SELECT COUNT(*) as count FROM memory_journal WHERE ${countClauses.join(' AND ')}`
+            )
+            .get(...countParams)
+        const scopedCount = countRow?.count ?? 0
+        const targetRows = Math.min(limit, scopedCount)
+        if (targetRows === 0) return []
+
+        let rows = initialRows
+        let k = initialK
+        while (rows.length < targetRows && k < effectiveMaxK) {
+            const proportionalK = Math.ceil(
+                targetRows * (totalVectors / Math.max(1, scopedCount)) * 1.5
+            )
+            k = Math.min(effectiveMaxK, Math.max(k * 4, proportionalK))
+            rows = runKnn(k)
+        }
+        return rows
+    }
+
     searchVectors(
         embedding: Float32Array,
         limit: number,
@@ -78,16 +125,16 @@ export class VectorOperations {
              CROSS JOIN memory_journal mj ON v.entry_id = mj.id
              WHERE ${clauses.join(' AND ')}
              LIMIT ?`
-        const params = (k: number): unknown[] => [
+        const params = (kVal: number): unknown[] => [
             embedding,
-            k,
+            kVal,
             ...(wsScoped ? [scopeId] : []),
             ...(pnScoped ? [projectNumber] : []),
             limit,
         ]
         let runKnn: (kVal: number) => { entry_id: number; distance: number }[]
         let rows: { entry_id: number; distance: number }[]
-        let k = Math.min(Math.max(1, limit * VECTOR_KNN_OVERFETCH), VECTOR_KNN_MAX_K)
+        const k = Math.min(Math.max(1, limit * VECTOR_KNN_OVERFETCH), VECTOR_KNN_MAX_K)
         try {
             const stmt = db.prepare<unknown[], { entry_id: number; distance: number }>(sql)
             runKnn = (kVal: number): { entry_id: number; distance: number }[] =>
@@ -103,40 +150,9 @@ export class VectorOperations {
         if (rows.length >= limit || k >= VECTOR_KNN_MAX_K) {
             return rows
         }
-
-        // Lazy bounds check: only query total/scoped counts when the initial KNN probe under-fills `limit`.
-        const totalVectors = this.getVectorCount()
-        if (totalVectors === 0) return []
-        const effectiveMaxK = Math.min(VECTOR_KNN_MAX_K, totalVectors)
-        if (k >= effectiveMaxK) return rows
-
-        const countClauses = ['deleted_at IS NULL']
-        const countParams: unknown[] = []
-        if (wsScoped) {
-            countClauses.push('workspace_id = ?')
-            countParams.push(scopeId)
-        }
-        if (pnScoped) {
-            countClauses.push('project_number = ?')
-            countParams.push(projectNumber)
-        }
-        const countRow = db
-            .prepare<unknown[], { count: number }>(
-                `SELECT COUNT(*) as count FROM memory_journal WHERE ${countClauses.join(' AND ')}`
-            )
-            .get(...countParams)
-        const scopedCount = countRow?.count ?? 0
-        const targetRows = Math.min(limit, scopedCount)
-        if (targetRows === 0) return []
-
-        while (rows.length < targetRows && k < effectiveMaxK) {
-            const proportionalK = Math.ceil(
-                targetRows * (totalVectors / Math.max(1, scopedCount)) * 1.5
-            )
-            k = Math.min(effectiveMaxK, Math.max(k * 4, proportionalK))
-            rows = runKnn(k)
-        }
-        return rows
+        return this.expandAdaptiveKnnProbe(
+            db, runKnn, rows, k, limit, wsScoped, scopeId, pnScoped, projectNumber
+        )
     }
 
     hasVectors(): boolean {

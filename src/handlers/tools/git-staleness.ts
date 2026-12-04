@@ -19,6 +19,7 @@ import {
 } from './git-schemas.js'
 import {
     assertAnchorWithinRealWorkspaceRoot,
+    flushPendingAnchorUpdates,
     formatStalenessResponse,
     isOutsideRoot,
     resolveCompanionWikiRoot,
@@ -400,13 +401,7 @@ export async function evaluateWorkspaceAnchors(options: {
         pendingUpdates,
         wikiFallback
     )
-    if (pendingUpdates.length > 0) {
-        const flushUpdates = (): void => {
-            for (const u of pendingUpdates) db.updateAnchorStatus(u.anchorId, u.status, wsId)
-        }
-        if (typeof db.executeInTransaction === 'function') db.executeInTransaction(flushUpdates)
-        else flushUpdates()
-    }
+    flushPendingAnchorUpdates(db, wsId, pendingUpdates)
     return { rows, skipped: false }
 }
 

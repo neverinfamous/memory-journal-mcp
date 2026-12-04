@@ -296,7 +296,7 @@ export async function rotateAuditLogFiles(
 }
 
 const MEMORY_URI_ROOT_PREFIXES = new Set([
-    'briefing', 'agent-context', 'agent-id', 'graph', 'actions', 'github', 'milestones', 'kanban',
+    'briefing', 'agent-context', 'agent-id', 'repo-map', 'graph', 'actions', 'github', 'milestones', 'kanban',
     'projects', 'commits', 'staleness', 'team', 'insights', 'metrics', 'help', 'recent',
     'significant', 'tags', 'statistics', 'rules', 'workflows', 'audit', 'health', 'search', 'entries',
     'tools', 'issues', 'prs', 'skills', 'instructions', 'journal', 'status', 'server',

@@ -159,6 +159,33 @@ export interface BackgroundRebuildHost {
     disposedError: string
 }
 
+function createRebuildExecutor(
+    host: BackgroundRebuildHost,
+    options: VectorRebuildOptions | undefined,
+    sessionMeta: { sessionId?: string }
+): () => Promise<void> {
+    return async (): Promise<void> => {
+        try {
+            const res = await host.runRebuild(options)
+            if (!res.success && !host.isDisposed()) {
+                logger.warning('Background vector rebuild completed with errors', {
+                    ...sessionMeta,
+                    indexed: res.indexed,
+                    failed: res.failed,
+                    firstError: res.firstError,
+                })
+            }
+        } catch (err: unknown) {
+            if (!host.isDisposed()) {
+                logger.error('Background vector rebuild failed', {
+                    ...sessionMeta,
+                    error: err instanceof Error ? err.message : String(err),
+                })
+            }
+        }
+    }
+}
+
 export function launchBackgroundVectorRebuild(
     host: BackgroundRebuildHost,
     options?: VectorRebuildOptions,
@@ -183,30 +210,10 @@ export function launchBackgroundVectorRebuild(
     } catch (err: unknown) {
         logger.warning('Failed to count entries before background vector rebuild', { error: err })
     }
-    const initial = createInitialRebuildProgress(totalEntries)
-    host.setProgress(initial)
+    host.setProgress(createInitialRebuildProgress(totalEntries))
 
     const sessionMeta = options?.sessionId !== undefined ? { sessionId: options.sessionId } : {}
-    const execute = async (): Promise<void> => {
-        try {
-            const res = await host.runRebuild(options)
-            if (!res.success && !host.isDisposed()) {
-                logger.warning('Background vector rebuild completed with errors', {
-                    ...sessionMeta,
-                    indexed: res.indexed,
-                    failed: res.failed,
-                    firstError: res.firstError,
-                })
-            }
-        } catch (err: unknown) {
-            if (!host.isDisposed()) {
-                logger.error('Background vector rebuild failed', {
-                    ...sessionMeta,
-                    error: err instanceof Error ? err.message : String(err),
-                })
-            }
-        }
-    }
+    const execute = createRebuildExecutor(host, options, sessionMeta)
 
     let jobPromise: Promise<void>
     try {

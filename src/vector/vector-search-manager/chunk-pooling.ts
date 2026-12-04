@@ -177,3 +177,22 @@ export async function embedEntriesWithChunkPooling(
     }
     return results
 }
+
+/**
+ * Split, embed, and head-weighted mean-pool a single formatted entry.
+ */
+export async function embedFormattedEntryWithChunkPooling(
+    formatted: string,
+    generateEmbedding: (text: string) => Promise<Float32Array>
+): Promise<Float32Array> {
+    const chunks = splitIntoEmbeddingChunks(formatted)
+    if (chunks.length <= 1) {
+        return await generateEmbedding(chunks[0] ?? formatted)
+    }
+    const vecs: Float32Array[] = []
+    for (const chunk of chunks) {
+        // eslint-disable-next-line no-await-in-loop -- sequential single-entry chunk pooling bounds RSS
+        vecs.push(await generateEmbedding(chunk))
+    }
+    return meanPoolAndNormalize(vecs, vecs[0]?.length ?? 0, HEAD_CHUNK_WEIGHT)
+}

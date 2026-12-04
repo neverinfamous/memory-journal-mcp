@@ -4,7 +4,8 @@ import type { SemanticSearchResult } from './types.js'
 import { logger } from '../../utils/logger.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { asNumberArrayLike, isCallable } from './model-cache.js'
-import { embedEntriesWithChunkPooling } from './chunk-pooling.js'
+import { embedEntriesWithChunkPooling, embedFormattedEntryWithChunkPooling } from './chunk-pooling.js'
+import { resolveEntryAnchorPathsSafely } from './live-entry-helpers.js'
 
 export interface VectorCandidate {
     entryId: number
@@ -274,7 +275,11 @@ export async function searchSimilarEntriesById(
         queryEmbedding !== null &&
         queryEmbedding.length !== expectedDimensions
     if (!queryEmbedding || hasDimensionMismatch) {
-        queryEmbedding = await generateEmbedding(formatEntryForEmbedding(sourceEntry))
+        const anchorPaths = resolveEntryAnchorPathsSafely(dbAdapter, entryId, sourceEntry.workspaceId)
+        queryEmbedding = await embedFormattedEntryWithChunkPooling(
+            formatEntryForEmbedding(sourceEntry, anchorPaths),
+            generateEmbedding
+        )
         if (
             expectedDimensions !== undefined &&
             expectedDimensions > 0 &&

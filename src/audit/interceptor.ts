@@ -22,6 +22,7 @@ import { getToolGroup } from '../filtering/tool-filter.js'
 import { getAuthContext } from '../auth/auth-context.js'
 import { getGrantedAuthScopes } from '../auth/validation.js'
 import { getRequestContext } from '../utils/request-context.js'
+import { isRecord } from '../utils/type-guards.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
 import { scrubAuditArgs } from './audit-arg-scrubber.js'
@@ -104,14 +105,9 @@ function inspectToolResult(
     let error: string | undefined
     let tokenEstimate: number | undefined
 
-    if (
-        typeof result === 'object' &&
-        result !== null &&
-        'success' in result &&
-        (result as Record<string, unknown>)['success'] === false
-    ) {
+    if (isRecord(result) && result['success'] === false) {
         success = false
-        const errField = (result as Record<string, unknown>)['error']
+        const errField = result['error']
         if (typeof errField === 'string') {
             error = sanitizeErrorForLogging(sliceForLogScrub(errField))
         }

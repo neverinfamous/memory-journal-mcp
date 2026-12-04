@@ -19,7 +19,7 @@ import {
 } from './lifecycle-helpers.js'
 import {
     EMBEDDING_FORMAT_VERSION,
-    meanPoolAndNormalize,
+    HEAD_CHUNK_WEIGHT, meanPoolAndNormalize,
     splitIntoEmbeddingChunks,
 } from './chunk-pooling.js'
 
@@ -100,7 +100,7 @@ async function embedEntry(
                 // eslint-disable-next-line no-await-in-loop -- sequential single-entry chunk pooling
                 vecs.push(await manager.generateEmbedding(chunk, { bypassQueryCache: true }))
             }
-            embedding = meanPoolAndNormalize(vecs, vecs[0]?.length ?? 0)
+            embedding = meanPoolAndNormalize(vecs, vecs[0]?.length ?? 0, HEAD_CHUNK_WEIGHT)
         }
         return { entryId: entry.id, embedding }
     } catch (err) {

@@ -208,7 +208,7 @@ function resolveNonConflictingStringAlias(
 
 function canonicalProjectAliasComparable(val: unknown): string | undefined {
     if (typeof val === 'number') {
-        return Number.isSafeInteger(val) && val > 0 ? String(val) : String(val)
+        return String(val)
     }
     if (typeof val === 'string') {
         const trimmed = val.trim()

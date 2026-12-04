@@ -143,6 +143,7 @@ export class MetricsAccumulator {
         outputTokens: number
         isError: boolean
     }): void {
+        if (FORBIDDEN_KEYS.has(opts.toolName)) return
         let metricKey = opts.toolName
         let m = this.toolData.get(metricKey)
         if (m === undefined) {
@@ -297,6 +298,7 @@ export class MetricsAccumulator {
     }
 
     recordUser(user: string): void {
+        if (FORBIDDEN_KEYS.has(user)) return
         if (this.userCounts.size >= 10000 && !this.userCounts.has(user)) {
             const bucket = 'other'
             this.userCounts.set(bucket, (this.userCounts.get(bucket) ?? 0) + 1)

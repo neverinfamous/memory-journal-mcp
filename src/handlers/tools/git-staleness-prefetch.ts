@@ -8,6 +8,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { AnchorStatus } from '../../types/index.js'
+import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { mcpLogger } from '../../utils/mcp-logger.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 
@@ -246,4 +247,17 @@ export async function resolvePrefetchedLookup(
         )
         return undefined
     }
+}
+
+export function flushPendingAnchorUpdates(
+    db: IDatabaseAdapter,
+    wsId: string,
+    pendingUpdates: readonly { anchorId: number; status: AnchorStatus }[]
+): void {
+    if (pendingUpdates.length === 0) return
+    const flushUpdates = (): void => {
+        for (const u of pendingUpdates) db.updateAnchorStatus(u.anchorId, u.status, wsId)
+    }
+    if (typeof db.executeInTransaction === 'function') db.executeInTransaction(flushUpdates)
+    else flushUpdates()
 }

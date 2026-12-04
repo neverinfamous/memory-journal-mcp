@@ -13,6 +13,7 @@ import {
     pairStoredScope,
 } from '../../utils/write-scope.js'
 import { isRecord } from '../normalizers/shared-utils.js'
+import { formatHandlerError } from '../../utils/error-helpers.js'
 import { readProjectRegistryPayload } from '../normalizers/generic-field-aliases.js'
 import type { GroupApiRecord, ProjectRegistryProvider } from './types.js'
 
@@ -162,6 +163,27 @@ export function enrichEntryRecord(
     }
 }
 
+function enrichEntryParamsAndBatch(
+    params: Record<string, unknown>,
+    registryProvider: ProjectRegistryProvider | undefined
+): void {
+    const rawEntries = params['entries']
+    const entriesList = Array.isArray(rawEntries) ? rawEntries : undefined
+    const preloadedRegistry =
+        entriesList !== undefined
+            ? (readProjectRegistryPayload(registryProvider?.()) ?? null)
+            : undefined
+    enrichEntryRecord(params, registryProvider, undefined, undefined, preloadedRegistry)
+    if (entriesList === undefined) return
+    const topWs = params['workspace_id'] ?? params['workspaceId']
+    const topProj = params['project_number'] ?? params['projectNumber']
+    for (const item of entriesList) {
+        if (isRecord(item)) {
+            enrichEntryRecord(item, registryProvider, topWs, topProj, preloadedRegistry)
+        }
+    }
+}
+
 function wrapEntryCreatorFn(
     origFn: (...args: unknown[]) => Promise<unknown>,
     ctx: CrossGroupAliasesContext
@@ -169,21 +191,10 @@ function wrapEntryCreatorFn(
     const wrapper = async (...args: unknown[]): Promise<unknown> => {
         const params = args[0]
         if (isRecord(params)) {
-            const rawEntries = params['entries']
-            const entriesList = Array.isArray(rawEntries) ? rawEntries : undefined
-            const preloadedRegistry =
-                entriesList !== undefined
-                    ? (readProjectRegistryPayload(ctx.registryProvider?.()) ?? null)
-                    : undefined
-            enrichEntryRecord(params, ctx.registryProvider, undefined, undefined, preloadedRegistry)
-            if (entriesList !== undefined) {
-                const topWs = params['workspace_id'] ?? params['workspaceId']
-                const topProj = params['project_number'] ?? params['projectNumber']
-                for (const item of entriesList) {
-                    if (isRecord(item)) {
-                        enrichEntryRecord(item, ctx.registryProvider, topWs, topProj, preloadedRegistry)
-                    }
-                }
+            try {
+                enrichEntryParamsAndBatch(params, ctx.registryProvider)
+            } catch (err: unknown) {
+                return formatHandlerError(err)
             }
         }
         return await origFn(...args)

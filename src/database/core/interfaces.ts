@@ -1,6 +1,7 @@
 import type { Database } from 'better-sqlite3'
 export type { NeighborSummary, NeighborSummaryOptions } from '../sqlite-adapter/relationships.js'
 import type { NeighborSummary, NeighborSummaryOptions } from '../sqlite-adapter/relationships.js'
+import type { SortBy } from '../sqlite-adapter/entries/search/cursor.js'
 import type {
     JournalEntry,
     Tag,
@@ -139,7 +140,7 @@ export interface IDatabaseAdapter extends IDatabaseVectorAndAdminAdapter {
     getRecentEntries(
         limit?: number,
         isPersonal?: boolean,
-        sortBy?: 'timestamp' | 'importance',
+        sortBy?: SortBy,
         cursor?: string,
         includeArchived?: boolean,
         workspaceId?: string,

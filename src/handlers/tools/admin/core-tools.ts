@@ -48,28 +48,20 @@ function resolveHealedUpdateContent(
     })
 }
 
-async function executeUpdateEntry(
-    params: unknown,
-    context: ToolContext
-): Promise<Record<string, unknown>> {
-    const { db, vectorManager } = context
-    coerceSignificanceAlias(params)
-    const input = UpdateEntrySchema.parse(params)
-    const targetWorkspaceId = canonicalTargetWorkspace(input.target_workspace_id, context.config)
-    const scope = resolveUpdateScope(input, targetWorkspaceId, db, context.config)
-    if ('errorResponse' in scope) {
-        return scope.errorResponse
-    }
-
-    const content = resolveHealedUpdateContent(input, scope.existing, scope.wsId, db)
-
-    const entry = db.updateEntry(input.entry_id, {
+function buildUpdateEntryPayload(
+    input: UpdateEntryParsed,
+    content: string | undefined,
+    wsId: string,
+    projectNumberForUpdate: number | null | undefined,
+    targetWorkspaceId: string | undefined
+): Parameters<ToolContext['db']['updateEntry']>[1] {
+    return {
         content,
         entryType: input.entry_type,
         isPersonal: input.is_personal,
         tags: input.tags,
         significanceType: input.significance_type,
-        projectNumber: scope.projectNumberForUpdate,
+        projectNumber: projectNumberForUpdate,
         projectOwner: input.project_owner,
         issueNumber: input.issue_number,
         issueUrl: input.issue_url,
@@ -82,7 +74,7 @@ async function executeUpdateEntry(
         isArchived: input.is_archived,
         expectedVersion: input.expected_version,
         autoContext: input.auto_context,
-        workspaceId: scope.wsId,
+        workspaceId: wsId,
         targetWorkspaceId,
         impactScore: input.impact_score,
         trustScore: input.trust_score,
@@ -97,7 +89,33 @@ async function executeUpdateEntry(
                   })),
               }
             : {}),
-    })
+    }
+}
+
+async function executeUpdateEntry(
+    params: unknown,
+    context: ToolContext
+): Promise<Record<string, unknown>> {
+    const { db, vectorManager } = context
+    coerceSignificanceAlias(params)
+    const input = UpdateEntrySchema.parse(params)
+    const targetWorkspaceId = canonicalTargetWorkspace(input.target_workspace_id, context.config)
+    const scope = resolveUpdateScope(input, targetWorkspaceId, db, context.config)
+    if ('errorResponse' in scope) {
+        return scope.errorResponse
+    }
+
+    const content = resolveHealedUpdateContent(input, scope.existing, scope.wsId, db)
+    const entry = db.updateEntry(
+        input.entry_id,
+        buildUpdateEntryPayload(
+            input,
+            content,
+            scope.wsId,
+            scope.projectNumberForUpdate,
+            targetWorkspaceId
+        )
+    )
     if (!entry) {
         return {
             success: false,

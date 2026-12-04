@@ -364,6 +364,7 @@ const MUTATING_NON_EXEMPT_TOOLS = new Set<string>([
     'cleanup_backups',
     'create_github_issue_with_entry',
     'close_github_issue_with_entry',
+    'create_github_project',
     'move_kanban_item',
     'add_kanban_item',
     'delete_kanban_item',

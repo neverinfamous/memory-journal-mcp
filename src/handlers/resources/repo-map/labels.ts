@@ -20,7 +20,6 @@ const STATIC_LABEL_FILES = ['AGENT_README.md', 'REPO_MAP.md'] as const
 const MAX_STATIC_DOC_BYTES = 65_536
 const REPO_TREE_BLOCK_RE =
     /<!--\s*(?:BEGIN:\s*REPO_TREE|REPO_TREE:START)\s*-->([\s\S]*?)<!--\s*(?:END:\s*REPO_TREE|REPO_TREE:END)\s*-->/i
-const CODE_FENCE_RE = /```[^\r\n]*\r?\n([\s\S]*?)```/g
 const TREE_LINE_RE = /^([│\s]*)(?:├──|└──)\s+(.+)$/
 const COMMENT_SPLIT_RE = /\s+#\s+(.+)$/
 const COUNT_SUFFIX_RE = /\s+\(\d+\s+files?\)$/i
@@ -39,16 +38,45 @@ function sanitizeLabel(raw: string): string | null {
     return `${cleaned.slice(0, MAX_LABEL_LEN - 1).trimEnd()}…`
 }
 
+function parseFenceOpen(line: string): { char: '`' | '~'; len: number } | null {
+    if (/^(?: {4}|\t)/.test(line)) return null
+    const trimmedStart = line.replace(/^ {0,3}/, '')
+    const first = trimmedStart[0]
+    if (first !== '`' && first !== '~') return null
+    let len = 0
+    while (len < trimmedStart.length && trimmedStart[len] === first) len += 1
+    if (len < 3) return null
+    const info = trimmedStart.slice(len)
+    if (first === '`' && info.includes('`')) return null
+    return { char: first, len }
+}
+
+function isFenceClose(line: string, char: '`' | '~', minLen: number): boolean {
+    if (/^(?: {4}|\t)/.test(line)) return false
+    const trimmedStart = line.replace(/^ {0,3}/, '')
+    let len = 0
+    while (len < trimmedStart.length && trimmedStart[len] === char) len += 1
+    if (len < minLen) return false
+    return /^[ \t]*$/.test(trimmedStart.slice(len))
+}
+
 function extractTreeBlockText(markdown: string): string | null {
     const markerMatch = REPO_TREE_BLOCK_RE.exec(markdown)
     const searchTarget = markerMatch?.[1] ?? markdown
-    CODE_FENCE_RE.lastIndex = 0
-    let fenceMatch: RegExpExecArray | null
-    while ((fenceMatch = CODE_FENCE_RE.exec(searchTarget)) !== null) {
-        const body = fenceMatch[1] ?? ''
-        if (body.includes('├──') || body.includes('└──')) {
-            return body
+    let activeFence: { char: '`' | '~'; len: number; lines: string[] } | null = null
+    for (const line of searchTarget.split(/\r?\n/)) {
+        if (activeFence === null) {
+            const opened = parseFenceOpen(line)
+            if (opened !== null) activeFence = { ...opened, lines: [] }
+            continue
         }
+        if (isFenceClose(line, activeFence.char, activeFence.len)) {
+            const body = activeFence.lines.join('\n')
+            activeFence = null
+            if (body.includes('├──') || body.includes('└──')) return body
+            continue
+        }
+        activeFence.lines.push(line)
     }
     return null
 }
@@ -130,8 +158,21 @@ function stripHtmlComments(text: string): string {
     return current
 }
 
+function stripLeadingYamlFrontmatter(text: string): string {
+    const clean = text.replace(/^\uFEFF/, '')
+    const lines = clean.split(/\r?\n/)
+    if (lines.length < 2 || lines[0]?.replace(/[ \t]+$/, '') !== '---') return clean
+    for (let i = 1; i < lines.length; i += 1) {
+        const marker = lines[i]?.replace(/[ \t]+$/, '')
+        if (marker === '---' || marker === '...') {
+            return lines.slice(i + 1).join('\n')
+        }
+    }
+    return clean
+}
+
 function extractMarkdownTitle(head: string): string | null {
-    const withoutFrontmatter = head.replace(/^\uFEFF/, '').replace(/^---[\s\S]*?---\r?\n/, '')
+    const withoutFrontmatter = stripLeadingYamlFrontmatter(head)
     const stripped = stripHtmlComments(withoutFrontmatter)
     const match = MD_H1_RE.exec(stripped)
     return match?.[1] !== undefined ? sanitizeLabel(match[1]) : null

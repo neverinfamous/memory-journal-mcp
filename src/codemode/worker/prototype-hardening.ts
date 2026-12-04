@@ -331,8 +331,8 @@ export function hardenOuterFunctionPrototypes(): string[] {
     return failures
 }
 
-const FREEZE_INNER_CONTEXT_SCRIPT = new vm.Script(`(function() {
-    "use strict";
+const FREEZE_INNER_CONTEXT_SCRIPT = new vm.Script(`"use strict";
+(function() {
     const noopCtor = Object.freeze(() => {
         throw new Error("Dynamic code generation is disabled in sandbox");
     });

@@ -140,6 +140,14 @@ function rebuildFtsContentIndex(db: NativeDb): void {
         db.exec(
             'INSERT INTO fts_content(rowid, content) SELECT id, content FROM memory_journal WHERE deleted_at IS NULL'
         )
+        try {
+            db.exec("INSERT INTO fts_trigram(fts_trigram) VALUES ('delete-all')")
+            db.exec(
+                'INSERT INTO fts_trigram(rowid, content) SELECT id, content FROM memory_journal WHERE deleted_at IS NULL'
+            )
+        } catch (err: unknown) {
+            if (!isMissingTableError(err)) throw err
+        }
     })
 }
 

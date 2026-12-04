@@ -333,6 +333,27 @@ function enforcePreHealToolBlocks(
     return undefined
 }
 
+function handleInterceptedCallError(error: unknown, request: unknown): unknown {
+    const handled = toThrownValidationResponse(error, request)
+    if (handled !== undefined) return handled
+    if (error instanceof MemoryJournalMcpError || error instanceof ZodError) {
+        const errorResult = { ...formatHandlerError(error) }
+        const reqObj = isRecord(request) ? request : undefined
+        const reqParams =
+            reqObj !== undefined && isRecord(reqObj['params']) ? reqObj['params'] : undefined
+        const action = typeof reqParams?.['name'] === 'string' ? reqParams['name'] : 'unknown'
+        const input = isRecord(reqParams?.['arguments']) ? reqParams['arguments'] : {}
+        logAgentIssue({
+            source: 'MCP',
+            action,
+            input,
+            error: errorResult.error,
+        })
+        return formatTokenEstimatedError(errorResult, true)
+    }
+    throw error
+}
+
 async function executeInterceptedToolCall(
     request: unknown,
     extra: unknown,
@@ -397,24 +418,7 @@ async function executeInterceptedToolCall(
               )
         return toValidationFailureResponse(result, params) ?? result
     } catch (error: unknown) {
-        const handled = toThrownValidationResponse(error, request)
-        if (handled !== undefined) return handled
-        if (error instanceof MemoryJournalMcpError || error instanceof ZodError) {
-            const errorResult = { ...formatHandlerError(error) }
-            const reqObj = isRecord(request) ? request : undefined
-            const reqParams =
-                reqObj !== undefined && isRecord(reqObj['params']) ? reqObj['params'] : undefined
-            const action = typeof reqParams?.['name'] === 'string' ? reqParams['name'] : 'unknown'
-            const input = isRecord(reqParams?.['arguments']) ? reqParams['arguments'] : {}
-            logAgentIssue({
-                source: 'MCP',
-                action,
-                input,
-                error: errorResult.error,
-            })
-            return formatTokenEstimatedError(errorResult, true)
-        }
-        throw error
+        return handleInterceptedCallError(error, request)
     }
 }
 

@@ -8,6 +8,7 @@ import type {
 } from '../../types/index.js'
 import type { IDatabaseAdapter, CreateEntryInput } from '../core/interfaces.js'
 import type { EntriesManager } from './entries/index.js'
+import type { SortBy } from './entries/search/cursor.js'
 import { AdapterDelegates } from './adapter-delegates.js'
 import { getMirrorOrigins } from './entries/mirror-origins.js'
 import { logger } from '../../utils/logger.js'
@@ -70,7 +71,7 @@ export class DatabaseAdapter extends AdapterDelegates implements IDatabaseAdapte
     getRecentEntries(
         limit?: number,
         isPersonal?: boolean,
-        sortBy?: 'timestamp' | 'importance',
+        sortBy?: SortBy,
         cursor?: string,
         includeArchived?: boolean,
         workspaceId?: string,

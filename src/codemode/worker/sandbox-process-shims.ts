@@ -167,7 +167,7 @@ function formatSandboxCallbackError(callbackError: unknown): string {
 export function createDisabledSpawnShim(
     label = 'spawn'
 ): (_cmd?: unknown, cbOrOptions?: unknown, maybeCb?: unknown) => Record<string, unknown> {
-    return (_cmd?: unknown, cbOrOptions?: unknown, maybeCb?: unknown) => {
+    return Object.freeze((_cmd?: unknown, cbOrOptions?: unknown, maybeCb?: unknown) => {
         const cb = isCallable(cbOrOptions)
             ? cbOrOptions
             : isCallable(maybeCb)
@@ -192,11 +192,11 @@ export function createDisabledSpawnShim(
             output: Object.freeze(['', '', `${label} is disabled in the sandbox`]),
             error: new Error(`${label} is disabled in the sandbox`),
         })
-    }
+    })
 }
 
 const FROZEN_CHILD_PROCESS_SHIMS: Record<string, unknown> = Object.freeze({
-    execSync: (..._args: unknown[]) => {
+    execSync: Object.freeze((..._args: unknown[]) => {
         const err = new Error('VALIDATION_ERROR: child_process.execSync is disabled inside Code Mode.')
         Object.defineProperty(err, 'name', {
             value: 'VALIDATION_ERROR',
@@ -205,15 +205,15 @@ const FROZEN_CHILD_PROCESS_SHIMS: Record<string, unknown> = Object.freeze({
             writable: true,
         })
         throw err
-    },
-    spawnSync: () => ({
+    }),
+    spawnSync: Object.freeze(() => ({
         status: 1,
         stdout: '',
         stderr: 'spawnSync is disabled in the sandbox',
         output: ['', '', 'spawnSync is disabled in the sandbox'],
         error: new Error('spawnSync is disabled in the sandbox'),
-    }),
-    exec: (_cmd: unknown, cbOrOptions?: unknown, maybeCb?: unknown) => {
+    })),
+    exec: Object.freeze((_cmd: unknown, cbOrOptions?: unknown, maybeCb?: unknown) => {
         const cb = isCallable(cbOrOptions)
             ? cbOrOptions
             : isCallable(maybeCb)
@@ -229,7 +229,7 @@ const FROZEN_CHILD_PROCESS_SHIMS: Record<string, unknown> = Object.freeze({
                 )
             }
         }
-    },
+    }),
     spawn: createDisabledSpawnShim('spawn'),
 })
 
@@ -252,12 +252,12 @@ const FROZEN_FETCH_SHIM = Object.freeze((..._args: unknown[]): Promise<Record<st
 )
 
 const FROZEN_SANDBOX_PROCESS_OBJECT: Record<string, unknown> = Object.freeze({
-    exit: (code?: number) => ({
+    exit: Object.freeze((code?: number) => ({
         success: false,
         exited: false,
         exitCode: code ?? 0,
         error: 'process.exit is disabled in the sandbox',
-    }),
+    })),
     env: Object.freeze({}),
 })
 

@@ -126,3 +126,22 @@ export async function generateValidatedSingleEmbedding(opts: {
     }
     return raw
 }
+
+/** Best-effort anchor path lookup for single-entry embedding enrichment. */
+export function resolveEntryAnchorPathsSafely(
+    dbAdapter: IDatabaseAdapter | null,
+    entryId: number,
+    workspaceId?: string
+): string[] | undefined {
+    if (dbAdapter === null || typeof dbAdapter.getAnchorsByEntryId !== 'function') return undefined
+    try {
+        const anchors = dbAdapter.getAnchorsByEntryId(entryId, workspaceId ?? '*')
+        return anchors.length > 0 ? Array.from(new Set(anchors.map((a) => a.anchorPath))) : undefined
+    } catch (anchorErr: unknown) {
+        logger.debug('Single-entry anchor lookup skipped during embedding', {
+            entryId,
+            error: anchorErr instanceof Error ? anchorErr.message : String(anchorErr),
+        })
+        return undefined
+    }
+}

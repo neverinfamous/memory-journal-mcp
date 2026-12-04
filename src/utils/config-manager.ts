@@ -378,6 +378,25 @@ export class ConfigManager extends EventEmitter {
         }
     }
 
+    private commitReloadProvenance(
+        toolFilterFromFile: boolean,
+        codemodeFromFile: boolean,
+        nextBriefingKeysFromFile: ReadonlySet<BriefingConfigurableKey>,
+        nextLastFileBriefingValues: ReadonlyMap<BriefingConfigurableKey, number | boolean>,
+        scopeOutcome: { scopeAccepted: boolean; defaultWorkspaceIdFromFile: boolean; defaultProjectNumberFromFile: boolean }
+    ): void {
+        this.toolFilterFromFile = toolFilterFromFile
+        this.codemodeFromFile = codemodeFromFile
+        this.briefingKeysFromFile.clear()
+        for (const key of nextBriefingKeysFromFile) this.briefingKeysFromFile.add(key)
+        this.lastFileBriefingValues.clear()
+        for (const [k, v] of nextLastFileBriefingValues) this.lastFileBriefingValues.set(k, v)
+        if (scopeOutcome.scopeAccepted) {
+            this.defaultWorkspaceIdFromFile = scopeOutcome.defaultWorkspaceIdFromFile
+            this.defaultProjectNumberFromFile = scopeOutcome.defaultProjectNumberFromFile
+        }
+    }
+
     private reloadFromFile(): 'skipped' | 'processed' {
         try {
             const readResult = this.readRawConfigWithContent()
@@ -439,16 +458,13 @@ export class ConfigManager extends EventEmitter {
 
             // [INVARIANT] Commit reload provenance only after updateConfig succeeds so
             // rejected reloads never wedge briefing keys or filter provenance.
-            this.toolFilterFromFile = filterRes.nextToolFilterFromFile
-            this.codemodeFromFile = codemodeRes.nextCodemodeFromFile
-            this.briefingKeysFromFile.clear()
-            for (const key of nextBriefingKeysFromFile) this.briefingKeysFromFile.add(key)
-            this.lastFileBriefingValues.clear()
-            for (const [k, v] of nextLastFileBriefingValues) this.lastFileBriefingValues.set(k, v)
-            if (scopeOutcome.scopeAccepted) {
-                this.defaultWorkspaceIdFromFile = scopeOutcome.defaultWorkspaceIdFromFile
-                this.defaultProjectNumberFromFile = scopeOutcome.defaultProjectNumberFromFile
-            }
+            this.commitReloadProvenance(
+                filterRes.nextToolFilterFromFile,
+                codemodeRes.nextCodemodeFromFile,
+                nextBriefingKeysFromFile,
+                nextLastFileBriefingValues,
+                scopeOutcome
+            )
             return 'processed'
         } catch (e: unknown) {
             this.lastPersistedContent = undefined
