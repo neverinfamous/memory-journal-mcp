@@ -57,7 +57,7 @@ These prompts are used to initialize sessions, manage entries, and handle core j
   - `project_number` (optional) - Target GitHub project number.
 
 ### `project-setup`
-**Description**: Set up a new project tracking environment.
+**Description**: Guide for initializing and registering a new project in the memory-journal-mcp global registry
 - **Arguments**: None
 
 ---
