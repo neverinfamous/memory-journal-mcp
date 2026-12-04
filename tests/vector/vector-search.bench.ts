@@ -1,4 +1,8 @@
 import { test, beforeAll, afterAll } from 'vitest'
+import {
+    meanPoolAndNormalize,
+    splitIntoEmbeddingChunks,
+} from '../../src/vector/vector-search-manager/chunk-pooling.js'
 import { VectorSearchManager } from '../../src/vector/vector-search-manager/index.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { logger, type LogLevel } from '../../src/utils/logger.js'
@@ -172,5 +176,19 @@ test('addEntry', async ({ bench }) => {
             isPersonal: true,
             tags: [],
         })
+    }).run()
+})
+
+const LONG_CHUNK_TEXT = Array.from(
+    { length: 24 },
+    (_, i) => `Sentence ${i} documents chunk pooling, SQLite WAL checkpoints, and anchor paths.`
+).join(' ')
+const SAMPLE_CHUNK_VECS = [makeUnitVec(1), makeUnitVec(2), makeUnitVec(3), makeUnitVec(4)]
+
+test('splitIntoEmbeddingChunks + meanPoolAndNormalize (chunk pooling)', async ({ bench }) => {
+    await bench('splitIntoEmbeddingChunks + meanPoolAndNormalize (chunk pooling)', () => {
+        const chunks = splitIntoEmbeddingChunks(LONG_CHUNK_TEXT)
+        if (chunks.length < 2) throw new Error('Expected multi-chunk split')
+        meanPoolAndNormalize(SAMPLE_CHUNK_VECS, 384)
     }).run()
 })

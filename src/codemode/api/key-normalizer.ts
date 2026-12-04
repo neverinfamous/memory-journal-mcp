@@ -7,6 +7,7 @@ import {
     isRecord,
     PARAM_ALIASES,
 } from '../normalizers/shared-utils.js'
+import { isUseTestDbKey } from '../../utils/use-test-db-key.js'
 import { hasMethodToken, methodTokens } from '../method-tokens.js'
 import {
     coerceNumericValue,
@@ -96,7 +97,7 @@ export function convertKeysToSnakeCase(obj: Record<string, unknown>, methodName?
         snakeKey = resolveContentLikeKey(snakeKey, ctx)
         if (FORBIDDEN_KEYS.has(snakeKey)) continue
 
-        if (snakeKey.replace(/_/g, '').toLowerCase() === 'usetestdb') {
+        if (isUseTestDbKey(snakeKey)) {
             preserveUseTestDbAlias(result, value)
             continue
         }

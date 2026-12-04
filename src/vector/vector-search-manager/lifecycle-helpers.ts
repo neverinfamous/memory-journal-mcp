@@ -30,6 +30,7 @@ import {
     flushPendingVectorRemovals,
     generateValidatedSingleEmbedding,
     isEntryLiveForVectorUpsert,
+    resolveEntryAnchorPathsSafely,
     validateEmbeddingVector,
 } from './live-entry-helpers.js'
 
@@ -140,11 +141,20 @@ export function prefetchAnchorPathsMap(
 }
 
 /** True when persisted vectors exist under an older embedding format version (non-destructive upgrade signal). */
-export function isEmbeddingFormatVersionStale(dbAdapter: IDatabaseAdapter): boolean {
+export function isEmbeddingFormatVersionStale(
+    dbAdapter: IDatabaseAdapter,
+    knownVectorCount?: number
+): boolean {
     try {
         if (typeof dbAdapter.getVectorMetadata !== 'function') return false
-        const count = typeof dbAdapter.getVectorCount === 'function' ? dbAdapter.getVectorCount() : 0
-        if (count === 0) return false
+        if (knownVectorCount !== undefined) {
+            if (knownVectorCount === 0) return false
+        } else if (typeof dbAdapter.hasVectors === 'function') {
+            if (!dbAdapter.hasVectors()) return false
+        } else {
+            const count = typeof dbAdapter.getVectorCount === 'function' ? dbAdapter.getVectorCount() : 0
+            if (count === 0) return false
+        }
         return dbAdapter.getVectorMetadata('embedding_format_version') !== EMBEDDING_FORMAT_VERSION
     } catch (err: unknown) {
         logger.debug('Embedding format version check skipped', {
@@ -163,28 +173,21 @@ export async function runAddSingleVectorEntry(opts: {
     isDisposed: () => boolean
     initialize: () => Promise<void>
     generateEmbedding: (text: string) => Promise<Float32Array>
+    embedBatch?: (chunks: readonly string[]) => Promise<Float32Array[]>
 }): Promise<void> {
     await opts.initialize()
     try {
-        let anchorPaths: string[] | undefined
-        if (opts.dbAdapter !== null && typeof opts.dbAdapter.getAnchorsByEntryId === 'function') {
-            try {
-                const anchors = opts.dbAdapter.getAnchorsByEntryId(
-                    opts.entry.id,
-                    opts.entry.workspaceId ?? '*'
-                )
-                if (anchors.length > 0) {
-                    anchorPaths = Array.from(new Set(anchors.map((a) => a.anchorPath)))
-                }
-            } catch (anchorErr: unknown) {
-                logger.debug('Single-entry anchor lookup skipped during embedding', {
-                    entryId: opts.entry.id,
-                    error: anchorErr instanceof Error ? anchorErr.message : String(anchorErr),
-                })
-            }
-        }
+        const anchorPaths = resolveEntryAnchorPathsSafely(
+            opts.dbAdapter,
+            opts.entry.id,
+            opts.entry.workspaceId
+        )
         const formatted = formatEntryForEmbedding(opts.entry, anchorPaths)
-        const embedding = await embedFormattedEntryWithChunkPooling(formatted, opts.generateEmbedding)
+        const embedding = await embedFormattedEntryWithChunkPooling(
+            formatted,
+            opts.generateEmbedding,
+            opts.embedBatch
+        )
         if (
             opts.isDisposed() ||
             opts.dbAdapter === null ||

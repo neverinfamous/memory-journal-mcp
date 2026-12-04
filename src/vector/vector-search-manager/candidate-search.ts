@@ -245,22 +245,15 @@ export async function searchSimilarEntriesById(
     projectNumber?: number,
     prefetchedEntry?: JournalEntry,
     expectedDimensions?: number,
-    persistVector?: (entryId: number, embedding: Float32Array) => Promise<void>
+    persistVector?: (entryId: number, embedding: Float32Array) => Promise<void>,
+    embedBatch?: (chunks: readonly string[]) => Promise<Float32Array[]>
 ): Promise<SemanticSearchResult[]> {
-    if (!Number.isSafeInteger(entryId) || entryId <= 0) {
-        throw new Error(`Entry ${String(entryId)} not found`)
-    }
-    if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isFinite(threshold)) {
-        return []
-    }
+    if (!Number.isSafeInteger(entryId) || entryId <= 0) throw new Error(`Entry ${String(entryId)} not found`)
+    if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isFinite(threshold)) return []
     const safeLimit = Math.min(limit, 10_000)
     const sourceEntry =
-        prefetchedEntry?.id === entryId
-            ? prefetchedEntry
-            : dbAdapter.getEntryById(entryId, targetWs)
-    if (!sourceEntry) {
-        throw new Error(`Entry ${entryId} not found`)
-    }
+        prefetchedEntry?.id === entryId ? prefetchedEntry : dbAdapter.getEntryById(entryId, targetWs)
+    if (!sourceEntry) throw new Error(`Entry ${entryId} not found`)
     if (targetWs !== '*' && (sourceEntry.workspaceId ?? 'default') !== targetWs) {
         throw new Error(`Entry ${entryId} not found`)
     }
@@ -277,23 +270,15 @@ export async function searchSimilarEntriesById(
     if (!queryEmbedding || hasDimensionMismatch) {
         const anchorPaths = resolveEntryAnchorPathsSafely(dbAdapter, entryId, sourceEntry.workspaceId)
         queryEmbedding = await embedFormattedEntryWithChunkPooling(
-            formatEntryForEmbedding(sourceEntry, anchorPaths),
-            generateEmbedding
+            formatEntryForEmbedding(sourceEntry, anchorPaths), generateEmbedding, embedBatch
         )
-        if (
-            expectedDimensions !== undefined &&
-            expectedDimensions > 0 &&
-            queryEmbedding.length !== expectedDimensions
-        ) {
+        if (expectedDimensions !== undefined && expectedDimensions > 0 && queryEmbedding.length !== expectedDimensions) {
             throw new Error(
                 `Embedding dimension mismatch: expected ${String(expectedDimensions)}, got ${String(queryEmbedding.length)}`
             )
         }
-        if (persistVector !== undefined) {
-            await persistVector(entryId, queryEmbedding)
-        } else {
-            dbAdapter.upsertVector(entryId, queryEmbedding)
-        }
+        if (persistVector !== undefined) await persistVector(entryId, queryEmbedding)
+        else dbAdapter.upsertVector(entryId, queryEmbedding)
     }
 
     const results = dbAdapter.searchVectors(queryEmbedding, safeLimit + 1, targetWs, projectNumber)
@@ -408,6 +393,7 @@ export async function runEntryIdVectorLookup(opts: {
     expectedDimensions: number | (() => number | undefined) | undefined
     initialize: () => Promise<void>
     generateEmbedding: (text: string) => Promise<Float32Array>
+    embedBatch?: (chunks: readonly string[]) => Promise<Float32Array[]>
     isDisposed: () => boolean
     disposedErrorMessage: string
     persistVector: (entryId: number, embedding: Float32Array) => Promise<void>
@@ -437,7 +423,8 @@ export async function runEntryIdVectorLookup(opts: {
             opts.projectNumber,
             opts.prefetchedEntry,
             expectedDims,
-            opts.persistVector
+            opts.persistVector,
+            opts.embedBatch
         )
     } catch (error) {
         logger.error(`Semantic search by entry ID ${opts.entryId} failed`, {

@@ -134,15 +134,16 @@ export function queryRepoMapAnchors(
         safeLimit,
     ]
 
+    // [INVARIANT] Drive from memory_journal so scoped/unscoped recency indexes satisfy ORDER BY without TEMP B-TREE.
     const rows = db
         .prepare<unknown[], AnchorRow>(
             `SELECT ea.anchor_path AS anchor_path,
                     ea.entry_id AS entry_id,
                     ea.status AS status
-             FROM entry_anchors ea
-             JOIN memory_journal m ON m.id = ea.entry_id
+             FROM memory_journal m
+             CROSS JOIN entry_anchors ea ON ea.entry_id = m.id
              WHERE m.deleted_at IS NULL${wsClause}${projClause}
-             ORDER BY m.timestamp DESC, m.id DESC, ea.id DESC
+             ORDER BY m.timestamp DESC, m.id DESC
              LIMIT ?`
         )
         .all(...params)

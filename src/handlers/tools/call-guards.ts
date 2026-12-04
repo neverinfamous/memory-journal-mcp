@@ -6,13 +6,17 @@
  */
 
 import type { ToolDefinition, ToolHandlerConfig } from '../../types/index.js'
+import { getAuthContext } from '../../auth/auth-context.js'
 import { enforceAccessBoundary } from '../../auth/validation.js'
 import {
     captureActiveProjectRegistryState,
     restoreActiveProjectRegistryState,
     setActiveProjectRegistry,
 } from '../../codemode/normalizers/project-alias-helpers.js'
-import { ALREADY_HEALED_ARGS } from '../../server/mcp-server/tool-registration/healed-args-marker.js'
+import {
+    ALREADY_HEALED_ARGS,
+    PRE_CHECKED_TOOL_ARGS,
+} from '../../server/mcp-server/tool-registration/healed-args-marker.js'
 import {
     exceedsMaxToolInputElements,
     getValidatedToolInputMax,
@@ -115,9 +119,22 @@ export function getEntryToResourceRewriteUri(
 export function enforcePreHealingToolGuards(
     name: string,
     preTool: ToolDefinition | undefined,
-    config?: ToolHandlerConfig
+    config?: ToolHandlerConfig,
+    args?: Record<string, unknown>
 ): { blocked: boolean; result?: unknown } {
     if (preTool === undefined) return { blocked: false }
+    if (args !== undefined) {
+        const preChecked = PRE_CHECKED_TOOL_ARGS.get(args)
+        if (
+            preChecked?.toolName === name &&
+            preChecked.filterConfig === config?.filterConfig &&
+            preChecked.agentHealing === (config?.agentHealing !== false) &&
+            preChecked.codemodeInternalFullAccess === (config?.codemodeInternalFullAccess === true) &&
+            preChecked.authCtx === getAuthContext()
+        ) {
+            return { blocked: false }
+        }
+    }
     if (config?.filterConfig) {
         const preDisabled = assertToolFilterAllowsCall(
             name,

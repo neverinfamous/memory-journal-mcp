@@ -12,126 +12,22 @@ import {
     type CreateProjectResult,
     toSafeGitHubError,
 } from './project-create.js'
-
-interface UserProjectResponse {
-    user: { projectV2: ProjectV2Data | null } | null
-}
-interface RepoProjectResponse {
-    repository: { projectV2: ProjectV2Data | null } | null
-}
-interface OrgProjectResponse {
-    organization: { projectV2: ProjectV2Data | null } | null
-}
+import {
+    fetchProjectIdFromSources,
+    ORG_PROJECT_QUERY,
+    type OrgProjectResponse,
+    type ProjectSourceKind,
+    REPO_PROJECT_QUERY,
+    type RepoProjectResponse,
+    USER_PROJECT_QUERY,
+    type UserProjectResponse,
+} from './project-id-lookup.js'
 
 function projectLookupMiss(error: unknown): boolean {
     const message = error instanceof Error ? error.message : String(error)
     return /not found|could not resolve|could not be found/i.test(message)
 }
 
-const PROJECT_DATA_FRAGMENT = `
-    fragment ProjectData on ProjectV2 {
-        id
-        title
-        fields(first: 20) {
-            nodes {
-                ... on ProjectV2SingleSelectField {
-                    id
-                    name
-                    options {
-                        id
-                        name
-                        color
-                    }
-                }
-            }
-        }
-        items(first: $itemLimit) {
-            pageInfo {
-                hasNextPage
-            }
-            nodes {
-                id
-                type
-                createdAt
-                updatedAt
-                fieldValues(first: 10) {
-                    nodes {
-                        ... on ProjectV2ItemFieldSingleSelectValue {
-                            name
-                            field {
-                                ... on ProjectV2SingleSelectField {
-                                    name
-                                }
-                            }
-                        }
-                    }
-                }
-                content {
-                    ... on Issue {
-                        number
-                        title
-                        url
-                        labels(first: 5) {
-                            nodes { name }
-                        }
-                        assignees(first: 5) {
-                            nodes { login }
-                        }
-                    }
-                    ... on PullRequest {
-                        number
-                        title
-                        url
-                        labels(first: 5) {
-                            nodes { name }
-                        }
-                        assignees(first: 5) {
-                            nodes { login }
-                        }
-                    }
-                    ... on DraftIssue {
-                        title
-                    }
-                }
-            }
-        }
-    }
-`
-
-const USER_PROJECT_QUERY = `
-    ${PROJECT_DATA_FRAGMENT}
-    query($owner: String!, $number: Int!, $itemLimit: Int!) {
-        user(login: $owner) {
-            projectV2(number: $number) {
-                ...ProjectData
-            }
-        }
-    }
-`
-
-const REPO_PROJECT_QUERY = `
-    ${PROJECT_DATA_FRAGMENT}
-    query($owner: String!, $repo: String!, $number: Int!, $itemLimit: Int!) {
-        repository(owner: $owner, name: $repo) {
-            projectV2(number: $number) {
-                ...ProjectData
-            }
-        }
-    }
-`
-
-const ORG_PROJECT_QUERY = `
-    ${PROJECT_DATA_FRAGMENT}
-    query($owner: String!, $number: Int!, $itemLimit: Int!) {
-        organization(login: $owner) {
-            projectV2(number: $number) {
-                ...ProjectData
-            }
-        }
-    }
-`
-
-type ProjectSourceKind = 'user' | 'repository' | 'organization'
 const MAX_PROJECT_SOURCE_CACHE = 128
 
 export class ProjectsManager {
@@ -449,9 +345,15 @@ export class ProjectsManager {
     }
 
     async createProject(options: CreateGitHubProjectOptions): Promise<CreateProjectResult> {
-        return createGitHubProjectV2(this.client, options, async (owner, projectNumber, repo) => {
-            const { project } = await this.fetchProjectV2FromSources(owner, projectNumber, repo)
-            return project?.id ?? null
-        })
+        return createGitHubProjectV2(this.client, options, (owner, projectNumber, repo) =>
+            fetchProjectIdFromSources(
+                this.client,
+                this.projectSourceCache,
+                (cacheKey, source) => this.rememberProjectSource(cacheKey, source),
+                owner,
+                projectNumber,
+                repo
+            )
+        )
     }
 }

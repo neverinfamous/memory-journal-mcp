@@ -28,140 +28,20 @@ function isGitHubNotFoundError(error: unknown): boolean {
     return false
 }
 
-interface ProjectV2FieldNode {
-    id?: string
-    name?: string
-    options?: {
-        id: string
-        name: string
-        color?: string
-    }[]
-}
-
-interface CreatedProjectV2Node {
-    id: string
-    number: number
-    title: string
-    url: string
-    shortDescription: string | null
-    public: boolean
-    fields?: {
-        nodes?: ProjectV2FieldNode[]
-    }
-}
-
-interface OwnerLookupResponse {
-    repositoryOwner: { id: string } | null
-}
-
-interface RepoLookupResponse {
-    repository: { id: string } | null
-}
-
-interface CreateProjectV2Response {
-    createProjectV2: { projectV2: CreatedProjectV2Node | null } | null
-}
-
-interface CopyProjectV2Response {
-    copyProjectV2: { projectV2: CreatedProjectV2Node | null } | null
-}
-
-interface UpdateProjectV2Response {
-    updateProjectV2: {
-        projectV2: {
-            shortDescription: string | null
-            public: boolean
-        } | null
-    } | null
-}
-
-const CREATED_PROJECT_FIELDS = `
-    id
-    number
-    title
-    url
-    shortDescription
-    public
-    fields(first: 20) {
-        nodes {
-            ... on ProjectV2SingleSelectField {
-                id
-                name
-                options {
-                    id
-                    name
-                    color
-                }
-            }
-        }
-    }
-`
-
-const OWNER_LOOKUP_QUERY = `
-    query($owner: String!) {
-        repositoryOwner(login: $owner) {
-            id
-        }
-    }
-`
-
-const REPO_LOOKUP_QUERY = `
-    query($owner: String!, $repo: String!) {
-        repository(owner: $owner, name: $repo) {
-            id
-        }
-    }
-`
-
-const CREATE_PROJECT_V2_MUTATION = `
-    mutation($ownerId: ID!, $title: String!, $repositoryId: ID) {
-        createProjectV2(input: { ownerId: $ownerId, title: $title, repositoryId: $repositoryId }) {
-            projectV2 {
-                ${CREATED_PROJECT_FIELDS}
-            }
-        }
-    }
-`
-
-const COPY_PROJECT_V2_MUTATION = `
-    mutation($projectId: ID!, $ownerId: ID!, $title: String!, $includeDraftIssues: Boolean!) {
-        copyProjectV2(
-            input: {
-                projectId: $projectId
-                ownerId: $ownerId
-                title: $title
-                includeDraftIssues: $includeDraftIssues
-            }
-        ) {
-            projectV2 {
-                ${CREATED_PROJECT_FIELDS}
-            }
-        }
-    }
-`
-
-const LINK_PROJECT_TO_REPO_MUTATION = `
-    mutation($projectId: ID!, $repositoryId: ID!) {
-        linkProjectV2ToRepository(input: { projectId: $projectId, repositoryId: $repositoryId }) {
-            repository {
-                id
-            }
-        }
-    }
-`
-
-const UPDATE_PROJECT_V2_MUTATION = `
-    mutation($projectId: ID!, $shortDescription: String, $public: Boolean) {
-        updateProjectV2(
-            input: { projectId: $projectId, shortDescription: $shortDescription, public: $public }
-        ) {
-            projectV2 {
-                shortDescription
-                public
-            }
-        }
-    }
-`
+import {
+    COPY_PROJECT_V2_MUTATION,
+    type CopyProjectV2Response,
+    CREATE_PROJECT_V2_MUTATION,
+    type CreatedProjectV2Node,
+    type CreateProjectV2Response,
+    LINK_PROJECT_TO_REPO_MUTATION,
+    OWNER_LOOKUP_QUERY,
+    type OwnerLookupResponse,
+    REPO_LOOKUP_QUERY,
+    type RepoLookupResponse,
+    UPDATE_PROJECT_V2_MUTATION,
+    type UpdateProjectV2Response,
+} from './project-create-queries.js'
 
 function extractStatusMetadata(project: CreatedProjectV2Node): {
     statusFieldId: string | undefined
@@ -191,118 +71,118 @@ export type CreateProjectResult =
     | { success: true; project: CreatedGitHubProject }
     | { success: false; error: string; notFound?: boolean }
 
-async function lookupOwnerAndRepoIds(
+async function resolveOwnerId(
     graphql: NonNullable<GitHubClient['graphqlWithAuth']>,
-    options: CreateGitHubProjectOptions,
-    shouldLookupRepo: boolean,
-    warnings: string[]
-): Promise<{ ownerId: string; repositoryId?: string } | { error: CreateProjectResult }> {
+    owner: string
+): Promise<{ ownerId: string } | { error: CreateProjectResult }> {
     let ownerLookup: OwnerLookupResponse
     try {
-        ownerLookup = await graphql<OwnerLookupResponse>(OWNER_LOOKUP_QUERY, {
-            owner: options.owner,
-        })
+        ownerLookup = await graphql<OwnerLookupResponse>(OWNER_LOOKUP_QUERY, { owner })
     } catch (ownerErr) {
         if (isGitHubNotFoundError(ownerErr)) {
             return {
-                error: {
-                    success: false,
-                    notFound: true,
-                    error: `GitHub owner "${options.owner}" not found`,
-                },
+                error: { success: false, notFound: true, error: `GitHub owner "${owner}" not found` },
             }
         }
         throw ownerErr
     }
-
     const ownerId = ownerLookup.repositoryOwner?.id
     if (typeof ownerId !== 'string' || ownerId.length === 0) {
         return {
-            error: {
-                success: false,
-                notFound: true,
-                error: `GitHub owner "${options.owner}" not found`,
-            },
-        }
-    }
-
-    if (!shouldLookupRepo || options.repo === undefined) return { ownerId }
-    try {
-        const repoLookup = await graphql<RepoLookupResponse>(REPO_LOOKUP_QUERY, {
-            owner: options.owner,
-            repo: options.repo,
-        })
-        if (typeof repoLookup.repository?.id === 'string' && repoLookup.repository.id.length > 0) {
-            return { ownerId, repositoryId: repoLookup.repository.id }
-        }
-        warnings.push(
-            `Repository "${options.owner}/${options.repo}" not found; project created without repository link.`
-        )
-    } catch (repoErr) {
-        if (isGitHubNotFoundError(repoErr)) {
-            warnings.push(
-                `Repository "${options.owner}/${options.repo}" not found; project created without repository link.`
-            )
-        } else {
-            warnings.push(
-                `Could not resolve repository "${options.owner}/${options.repo}" (${toSafeGitHubError(repoErr)}); project created without repository link.`
-            )
+            error: { success: false, notFound: true, error: `GitHub owner "${owner}" not found` },
         }
     }
     return { ownerId }
 }
 
-async function copyAndLinkProject(
+async function resolveOptionalRepoId(
+    graphql: NonNullable<GitHubClient['graphqlWithAuth']>,
+    owner: string,
+    repo: string,
+    warnings: string[]
+): Promise<string | undefined> {
+    try {
+        const repoLookup = await graphql<RepoLookupResponse>(REPO_LOOKUP_QUERY, { owner, repo })
+        if (typeof repoLookup.repository?.id === 'string' && repoLookup.repository.id.length > 0) {
+            return repoLookup.repository.id
+        }
+        warnings.push(`Repository "${owner}/${repo}" not found; project created without repository link.`)
+    } catch (repoErr) {
+        if (isGitHubNotFoundError(repoErr)) {
+            warnings.push(`Repository "${owner}/${repo}" not found; project created without repository link.`)
+        } else {
+            warnings.push(
+                `Could not resolve repository "${owner}/${repo}" (${toSafeGitHubError(repoErr)}); project created without repository link.`
+            )
+        }
+    }
+    return undefined
+}
+
+async function lookupCreatePrerequisites(
     graphql: NonNullable<GitHubClient['graphqlWithAuth']>,
     options: CreateGitHubProjectOptions,
-    ownerId: string,
-    repositoryId: string | undefined,
+    shouldLookupRepo: boolean,
     warnings: string[],
     resolveTemplateProjectId?: (
         owner: string,
         projectNumber: number,
         repo?: string
     ) => Promise<string | null>
-): Promise<{ project: CreatedProjectV2Node | null; linkedToRepo: boolean } | { error: CreateProjectResult }> {
-    const templateNumber = options.templateProjectNumber
-    if (templateNumber === undefined) {
-        const createRes = await graphql<CreateProjectV2Response>(CREATE_PROJECT_V2_MUTATION, {
-            ownerId,
-            title: options.title,
-            ...(repositoryId !== undefined ? { repositoryId } : {}),
-        })
-        const project = createRes.createProjectV2?.projectV2 ?? null
-        return { project, linkedToRepo: Boolean(project && repositoryId !== undefined) }
-    }
+): Promise<{ ownerId: string; repositoryId?: string; sourceProjectId?: string } | { error: CreateProjectResult }> {
+    const ownerPromise = resolveOwnerId(graphql, options.owner)
+    const repoPromise =
+        shouldLookupRepo && options.repo !== undefined
+            ? resolveOptionalRepoId(graphql, options.owner, options.repo, warnings)
+            : Promise.resolve(undefined)
+    const templatePromise =
+        options.templateProjectNumber !== undefined && resolveTemplateProjectId !== undefined
+            ? resolveTemplateProjectId(options.owner, options.templateProjectNumber, options.repo)
+            : Promise.resolve(undefined)
 
-    const sourceProjectId = resolveTemplateProjectId
-        ? await resolveTemplateProjectId(options.owner, templateNumber, options.repo)
-        : null
-    if (sourceProjectId === null || sourceProjectId.length === 0) {
-        return {
-            error: {
-                success: false,
-                notFound: true,
-                error: `Template project #${String(templateNumber)} not found for owner "${options.owner}"`,
-            },
+    const [ownerSettled, repoSettled, templateSettled] = await Promise.allSettled([
+        ownerPromise,
+        repoPromise,
+        templatePromise,
+    ])
+    if (ownerSettled.status === 'rejected') throw ownerSettled.reason
+    if ('error' in ownerSettled.value) return { error: ownerSettled.value.error }
+
+    const repositoryId = repoSettled.status === 'fulfilled' ? repoSettled.value : undefined
+    let sourceProjectId: string | undefined
+    if (options.templateProjectNumber !== undefined) {
+        if (templateSettled.status === 'rejected') throw templateSettled.reason
+        const resolvedId = templateSettled.value
+        if (typeof resolvedId !== 'string' || resolvedId.length === 0) {
+            return {
+                error: {
+                    success: false,
+                    notFound: true,
+                    error: `Template project #${String(options.templateProjectNumber)} not found for owner "${options.owner}"`,
+                },
+            }
         }
+        sourceProjectId = resolvedId
     }
-    const copyRes = await graphql<CopyProjectV2Response>(COPY_PROJECT_V2_MUTATION, {
-        projectId: sourceProjectId,
-        ownerId,
-        title: options.title,
-        includeDraftIssues: false,
-    })
-    const project = copyRes.copyProjectV2?.projectV2 ?? null
-    if (project === null || repositoryId === undefined) {
-        return { project, linkedToRepo: false }
+    return {
+        ownerId: ownerSettled.value.ownerId,
+        ...(repositoryId !== undefined ? { repositoryId } : {}),
+        ...(sourceProjectId !== undefined ? { sourceProjectId } : {}),
     }
+}
+
+async function linkCopiedProjectToRepo(
+    graphql: NonNullable<GitHubClient['graphqlWithAuth']>,
+    projectId: string,
+    repositoryId: string,
+    warnings: string[]
+): Promise<boolean> {
     try {
-        await graphql(LINK_PROJECT_TO_REPO_MUTATION, { projectId: project.id, repositoryId })
-        return { project, linkedToRepo: true }
+        await graphql(LINK_PROJECT_TO_REPO_MUTATION, { projectId, repositoryId })
+        return true
     } catch (linkErr) {
         warnings.push(`Created project but failed to link repository: ${toSafeGitHubError(linkErr)}`)
-        return { project, linkedToRepo: false }
+        return false
     }
 }
 
@@ -364,6 +244,53 @@ function buildCreatedProjectPayload(
     }
 }
 
+async function provisionProjectNode(
+    graphql: NonNullable<GitHubClient['graphqlWithAuth']>,
+    options: CreateGitHubProjectOptions,
+    ids: { ownerId: string; repositoryId?: string; sourceProjectId?: string },
+    warnings: string[]
+): Promise<
+    | { created: CreatedProjectV2Node; linkedToRepo: boolean; shortDescription: string | null; isPublic: boolean }
+    | { error: CreateProjectResult }
+> {
+    let created: CreatedProjectV2Node | null
+    let linkedToRepo = false
+    let needsCopyRepoLink = false
+    if (ids.sourceProjectId !== undefined) {
+        const copyRes = await graphql<CopyProjectV2Response>(COPY_PROJECT_V2_MUTATION, {
+            projectId: ids.sourceProjectId,
+            ownerId: ids.ownerId,
+            title: options.title,
+            includeDraftIssues: false,
+        })
+        created = copyRes.copyProjectV2?.projectV2 ?? null
+        needsCopyRepoLink = created !== null && ids.repositoryId !== undefined
+    } else {
+        const createRes = await graphql<CreateProjectV2Response>(CREATE_PROJECT_V2_MUTATION, {
+            ownerId: ids.ownerId,
+            title: options.title,
+            ...(ids.repositoryId !== undefined ? { repositoryId: ids.repositoryId } : {}),
+        })
+        created = createRes.createProjectV2?.projectV2 ?? null
+        linkedToRepo = Boolean(created && ids.repositoryId !== undefined)
+    }
+    if (!created) {
+        return { error: { success: false, error: 'GitHub did not return the created project' } }
+    }
+    const [linkSettled, metaSettled] = await Promise.allSettled([
+        needsCopyRepoLink && ids.repositoryId !== undefined
+            ? linkCopiedProjectToRepo(graphql, created.id, ids.repositoryId, warnings)
+            : Promise.resolve(linkedToRepo),
+        applyOptionalProjectMetadata(graphql, created, options, warnings),
+    ])
+    const finalLinked = linkSettled.status === 'fulfilled' ? linkSettled.value : false
+    const { shortDescription, isPublic } =
+        metaSettled.status === 'fulfilled'
+            ? metaSettled.value
+            : { shortDescription: created.shortDescription, isPublic: created.public }
+    return { created, linkedToRepo: finalLinked, shortDescription, isPublic }
+}
+
 export async function createGitHubProjectV2(
     client: GitHubClient,
     options: CreateGitHubProjectOptions,
@@ -381,54 +308,29 @@ export async function createGitHubProjectV2(
     let linkedToRepo = false
 
     try {
-        const ids = await lookupOwnerAndRepoIds(graphql, options, shouldLookupRepo, warnings)
-        if ('error' in ids) return ids.error
-
-        invalidateProjectCaches(client, Boolean(ids.repositoryId))
-
-        const provision = await copyAndLinkProject(
+        const ids = await lookupCreatePrerequisites(
             graphql,
             options,
-            ids.ownerId,
-            ids.repositoryId,
+            shouldLookupRepo,
             warnings,
             resolveTemplateProjectId
         )
-        if ('error' in provision) return provision.error
-        const created = provision.project
-        if (!created) {
-            return { success: false, error: 'GitHub did not return the created project' }
-        }
-        linkedToRepo = provision.linkedToRepo
+        if ('error' in ids) return ids.error
 
-        const { shortDescription, isPublic } = await applyOptionalProjectMetadata(
-            graphql,
-            created,
-            options,
-            warnings
-        )
+        const provisioned = await provisionProjectNode(graphql, options, ids, warnings)
+        if ('error' in provisioned) return provisioned.error
+        const { created, shortDescription, isPublic } = provisioned
+        linkedToRepo = provisioned.linkedToRepo
 
         logger.info('Created GitHub Project v2', {
             module: 'GitHub',
             entityId: created.number,
-            context: {
-                owner: options.owner,
-                repo: options.repo,
-                linkedToRepo,
-                templateProjectNumber: options.templateProjectNumber,
-            },
+            context: { owner: options.owner, repo: options.repo, linkedToRepo, templateProjectNumber: options.templateProjectNumber },
         })
 
         return {
             success: true,
-            project: buildCreatedProjectPayload(
-                created,
-                options,
-                linkedToRepo,
-                shortDescription,
-                isPublic,
-                warnings
-            ),
+            project: buildCreatedProjectPayload(created, options, linkedToRepo, shortDescription, isPublic, warnings),
         }
     } catch (error) {
         const errorMessage = toSafeGitHubError(error)

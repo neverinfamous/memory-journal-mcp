@@ -138,7 +138,7 @@ function resolveRegistryCandidate(
 
 function resolveProjectNumberFromHint(
     toolArgs: Record<string, unknown>,
-    options: ServerOptions
+    projectRegistry: ServerOptions['projectRegistry']
 ): void {
     // [INVARIANT] A `repo`/`project` string is only a lookup hint: `project_number` is assigned
     // solely after it resolves to a valid positive integer (H3). Unresolved hints never leak
@@ -169,7 +169,7 @@ function resolveProjectNumberFromHint(
     }
 
     const strVal = repoHint
-    const registry = options.projectRegistry ?? loadProjectRegistryFromConfig()
+    const registry = projectRegistry ?? loadProjectRegistryFromConfig()
     if (registry === undefined) return
 
     const { canonicalKey, entry } = resolveRegistryCandidate(strVal, registry)
@@ -219,9 +219,15 @@ const PROJECT_REGISTRY_TOOL_NAMES = new Set([
     'delete_project',
 ])
 
+function isServerOptions(
+    val: ServerOptions | ServerOptions['projectRegistry'] | undefined
+): val is ServerOptions {
+    return isPlainRecord(val) && 'transport' in val && typeof val['transport'] === 'string'
+}
+
 export function normalizeAndAliasToolCall(
     reqParams: ToolCallParams,
-    options: ServerOptions
+    optionsOrRegistry?: ServerOptions | ServerOptions['projectRegistry']
 ): void {
     if (!isPlainRecord(reqParams.arguments)) {
         return
@@ -247,7 +253,10 @@ export function normalizeAndAliasToolCall(
     reqParams.arguments = normalized
     applyToolNameAlias(reqParams, normalized)
     if (!PROJECT_REGISTRY_TOOL_NAMES.has(reqParams.name ?? '')) {
-        resolveProjectNumberFromHint(normalized, options)
+        const registry = isServerOptions(optionsOrRegistry)
+            ? optionsOrRegistry.projectRegistry
+            : optionsOrRegistry
+        resolveProjectNumberFromHint(normalized, registry)
     }
 }
 
@@ -337,7 +346,7 @@ function runArgInterceptionForCall(
  */
 export function healIncomingToolCallParams(
     params: ToolCallParams,
-    options: ServerOptions,
+    _options: ServerOptions,
     liveBriefing: ReturnType<typeof resolveActiveBriefingConfig>
 ): ReturnType<typeof formatTokenEstimatedError> | undefined {
     const rawArgs: unknown = params.arguments
@@ -348,13 +357,6 @@ export function healIncomingToolCallParams(
     ) {
         params.arguments = {}
     }
-    const healerOptions: ServerOptions = {
-        transport: options.transport,
-        dbPath: options.dbPath,
-        ...(liveBriefing.projectRegistry !== undefined
-            ? { projectRegistry: liveBriefing.projectRegistry }
-            : {}),
-    }
 
     if (Array.isArray(params.arguments)) {
         const errResp = runArgInterceptionForCall(
@@ -364,7 +366,7 @@ export function healIncomingToolCallParams(
         )
         if (errResp !== undefined) return errResp
     }
-    normalizeAndAliasToolCall(params, healerOptions)
+    normalizeAndAliasToolCall(params, liveBriefing.projectRegistry)
     const errResp = runArgInterceptionForCall(params, params.arguments, liveBriefing.projectRegistry)
     if (errResp !== undefined) return errResp
     if (isPlainRecord(params.arguments)) {

@@ -107,13 +107,11 @@ function buildImportanceSeedExtras(options: SearchQueryOptions | undefined): {
         conds.push('session_id = ?')
         params.push(options.sessionId.trim())
     }
-    if (
-        options?.validationStatus === 'passed' ||
-        options?.validationStatus === 'none' ||
-        options?.validationStatus === 'failed'
-    ) {
-        conds.push(`COALESCE(validation_status, 'none') = ?`)
+    if (options?.validationStatus === 'passed' || options?.validationStatus === 'failed') {
+        conds.push(`validation_status = ? AND validation_status != 'none'`)
         params.push(options.validationStatus)
+    } else if (options?.validationStatus === 'none') {
+        conds.push(`(validation_status = 'none' OR validation_status IS NULL)`)
     }
     if (
         options?.minTrustScore !== undefined &&
@@ -290,7 +288,7 @@ function formatFinalSearchSql(
     useMaterializedFtsOuter: boolean,
     hasAnchorSeedCte: boolean
 ): string {
-    if (useFts || needsImportance) {
+    if (useFts || needsImportance || hasAnchorSeedCte) {
         const selectIds = useMaterializedFtsOuter
             ? 'SELECT e.id, fts.fts_rank'
             : useFts

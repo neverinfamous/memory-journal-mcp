@@ -134,8 +134,9 @@ export async function embedEntriesWithChunkPooling(
 
     flattened.sort((a, b) => a.text.length - b.text.length)
 
-    const entryVectors = new Map<number, (Float32Array | undefined)[]>()
-    const entryErrors = new Map<number, unknown>()
+    const entryVectors = new Array<(Float32Array | undefined)[] | undefined>(texts.length)
+    const entryErrors = new Array<unknown>(texts.length)
+    const hasEntryError = new Uint8Array(texts.length)
 
     for (let offset = 0; offset < flattened.length; offset += MAX_ONNX_CHUNK_BATCH) {
         const slice = flattened.slice(offset, offset + MAX_ONNX_CHUNK_BATCH)
@@ -146,25 +147,26 @@ export async function embedEntriesWithChunkPooling(
             const outcome = settled[i]
             if (item === undefined || outcome === undefined) continue
             if (outcome.status === 'fulfilled') {
-                let slots = entryVectors.get(item.entryIdx)
+                let slots = entryVectors[item.entryIdx]
                 if (slots === undefined) {
                     slots = new Array<Float32Array | undefined>(chunkCounts[item.entryIdx] ?? 0)
-                    entryVectors.set(item.entryIdx, slots)
+                    entryVectors[item.entryIdx] = slots
                 }
                 slots[item.chunkIdx] = outcome.value
-            } else if (!entryErrors.has(item.entryIdx)) {
-                entryErrors.set(item.entryIdx, outcome.reason)
+            } else if (hasEntryError[item.entryIdx] === 0) {
+                hasEntryError[item.entryIdx] = 1
+                entryErrors[item.entryIdx] = outcome.reason
             }
         }
     }
 
     const results: PromiseSettledResult<Float32Array>[] = []
     for (let entryIdx = 0; entryIdx < texts.length; entryIdx++) {
-        if (entryErrors.has(entryIdx)) {
-            results.push({ status: 'rejected', reason: entryErrors.get(entryIdx) })
+        if (hasEntryError[entryIdx] === 1) {
+            results.push({ status: 'rejected', reason: entryErrors[entryIdx] })
             continue
         }
-        const slots = entryVectors.get(entryIdx)
+        const slots = entryVectors[entryIdx]
         const vecs = slots?.filter((v): v is Float32Array => v !== undefined)
         if (vecs === undefined || vecs.length === 0) {
             results.push({ status: 'rejected', reason: new Error('No chunk embeddings produced') })
@@ -180,18 +182,24 @@ export async function embedEntriesWithChunkPooling(
 
 /**
  * Split, embed, and head-weighted mean-pool a single formatted entry.
+ * Uses `embedBatch` for multi-chunk entries when provided so native ONNX runs a single tensor call.
  */
 export async function embedFormattedEntryWithChunkPooling(
     formatted: string,
-    generateEmbedding: (text: string) => Promise<Float32Array>
+    generateEmbedding: (text: string) => Promise<Float32Array>,
+    embedBatch?: (chunks: readonly string[]) => Promise<Float32Array[]>
 ): Promise<Float32Array> {
     const chunks = splitIntoEmbeddingChunks(formatted)
     if (chunks.length <= 1) {
         return await generateEmbedding(chunks[0] ?? formatted)
     }
+    if (embedBatch !== undefined) {
+        const vecs = await embedBatch(chunks)
+        return meanPoolAndNormalize(vecs, vecs[0]?.length ?? 0, HEAD_CHUNK_WEIGHT)
+    }
     const vecs: Float32Array[] = []
     for (const chunk of chunks) {
-        // eslint-disable-next-line no-await-in-loop -- sequential single-entry chunk pooling bounds RSS
+        // eslint-disable-next-line no-await-in-loop -- sequential single-entry fallback bounds RSS for custom generators
         vecs.push(await generateEmbedding(chunk))
     }
     return meanPoolAndNormalize(vecs, vecs[0]?.length ?? 0, HEAD_CHUNK_WEIGHT)

@@ -104,9 +104,17 @@ export function buildAnchorSeedCte(normalizedAnchorPath: string): {
     cteSql: string
     params: string[]
 } {
+    if (normalizedAnchorPath.includes('#')) {
+        return {
+            cteSql: `anchor_hits AS MATERIALIZED (SELECT DISTINCT entry_id FROM entry_anchors WHERE anchor_path = ?)`,
+            params: [normalizedAnchorPath],
+        }
+    }
     const pred = buildAnchorPathPredicate(normalizedAnchorPath, '')
+    // [INVARIANT] Wrap UNION ALL in SELECT DISTINCT rather than bare UNION:
+    // bare UNION forces SQLite to seek/sort each branch by entry_id, causing branch 3 to flip to a full index scan post-ANALYZE.
     return {
-        cteSql: `anchor_hits AS MATERIALIZED (SELECT DISTINCT entry_id FROM entry_anchors WHERE ${pred.sql})`,
+        cteSql: `anchor_hits AS MATERIALIZED (SELECT DISTINCT entry_id FROM (SELECT entry_id FROM entry_anchors WHERE anchor_path = ? UNION ALL SELECT entry_id FROM entry_anchors WHERE anchor_path >= ? AND anchor_path < ? UNION ALL SELECT entry_id FROM entry_anchors WHERE anchor_path >= ? AND anchor_path < ?))`,
         params: pred.params,
     }
 }
@@ -156,13 +164,12 @@ export function appendStructuralFilterConditions(
         params.push(options.minTrustScore)
     }
 
-    if (
-        options.validationStatus === 'passed' ||
-        options.validationStatus === 'none' ||
-        options.validationStatus === 'failed'
-    ) {
-        conditions.push(`COALESCE(e.validation_status, 'none') = ?`)
+    if (options.validationStatus === 'passed' || options.validationStatus === 'failed') {
+        // [INVARIANT] Unwrapped column + explicit literal inequality lets SQLite prove partial-index eligibility for idx_memory_journal_ws_validation.
+        conditions.push(`e.validation_status = ? AND e.validation_status != 'none'`)
         params.push(options.validationStatus)
+    } else if (options.validationStatus === 'none') {
+        conditions.push(`(e.validation_status = 'none' OR e.validation_status IS NULL)`)
     }
 
     if (options.sessionId !== undefined && options.sessionId.trim() !== '') {

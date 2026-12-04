@@ -4,6 +4,7 @@
 
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
+import { isUseTestDbKey } from '../../../utils/use-test-db-key.js'
 import { injectProjectNames } from '../index.js'
 import { VERSION_AWARE_TOOL_NAMES } from './schemas.js'
 import { wrapWithMetrics } from '../../../observability/index.js'
@@ -75,8 +76,9 @@ function extractTestDbOverride(toolParams: unknown):
     }
     let seenBool: boolean | undefined
     let hasMatchedKey = false
-    for (const [key, val] of Object.entries(toolParams)) {
-        if (key.replace(/_/g, '').toLowerCase() !== 'usetestdb') continue
+    for (const key in toolParams) {
+        if (!Object.hasOwn(toolParams, key) || !isUseTestDbKey(key)) continue
+        const val = toolParams[key]
         hasMatchedKey = true
         if (val === undefined) continue
         if (typeof val !== 'boolean') {
@@ -101,8 +103,8 @@ function extractTestDbOverride(toolParams: unknown):
         return { cleanToolParams: toolParams, callUseTestDb: false }
     }
     const cloned: Record<string, unknown> = {}
-    for (const [key, val] of Object.entries(toolParams)) {
-        if (key.replace(/_/g, '').toLowerCase() !== 'usetestdb') cloned[key] = val
+    for (const key in toolParams) {
+        if (Object.hasOwn(toolParams, key) && !isUseTestDbKey(key)) cloned[key] = toolParams[key]
     }
     return { cleanToolParams: cloned, callUseTestDb: seenBool === true }
 }

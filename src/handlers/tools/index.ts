@@ -342,7 +342,7 @@ export async function callTool(
     const mapToUse = config?.runtime?.toolMapCache ?? toolMapCache ?? EMPTY_TOOL_MAP
     const preTool = mapToUse.get(name)
     const rewriteUri = getEntryToResourceRewriteUri(name, args, mapToUse, config)
-    const preGuard = enforcePreHealingToolGuards(name, preTool, config)
+    const preGuard = enforcePreHealingToolGuards(name, preTool, config, args)
     if (preGuard.blocked) return preGuard.result
 
     const healed = applyToolHealingArgs(name, args, config)

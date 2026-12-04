@@ -38,8 +38,8 @@ import {
     resolveBriefingToolNaming,
     resolveToolHintName,
 } from './graph-pivots-section.js'
-import { canAccessTeamSilently, isTeamFilterAllowed } from '../../../tools/search/helpers.js'
 import { resolveBriefingScope } from './scope-resolver.js'
+import { collectStaleVectorUpgradeNotice } from './vector-notice.js'
 
 function parsePinSessionOption(uri: string): boolean {
     const hashIdx = uri.indexOf('#')
@@ -191,77 +191,6 @@ function buildBriefingGraphSection(
     return { graphPivots, graphStats }
 }
 
-interface StaleVectorUpgradeNotice {
-    scope: 'personal' | 'team' | 'both'
-    itemCount: number
-    personalToolHint?: string | undefined
-    teamToolHint?: string | undefined
-}
-
-function collectStaleVectorUpgradeNotice(
-    context: ResourceContext,
-    config: typeof DEFAULT_BRIEFING_CONFIG,
-    workspaceId: string
-): StaleVectorUpgradeNotice | undefined {
-    const readStaleCount = (vm: ResourceContext['vectorManager'], label: string): number => {
-        if (vm === undefined || vm === null) return 0
-        try {
-            const stats = vm.getStats()
-            if (!stats.formatVersionStale || stats.rebuildInProgress) return 0
-            return stats.itemCount !== null && stats.itemCount > 0 ? stats.itemCount : 0
-        } catch (error: unknown) {
-            logger.debug('Skipping stale vector briefing notice after stats read error', {
-                module: 'BRIEFING',
-                target: label,
-                error: error instanceof Error ? error.message : String(error),
-            })
-            return 0
-        }
-    }
-    const personalCount = readStaleCount(context.vectorManager, 'personal')
-    const teamAllowed =
-        context.teamDb !== undefined &&
-        isTeamFilterAllowed('team_get_vector_index_stats', { filterConfig: context.filterConfig }) &&
-        canAccessTeamSilently(
-            'search_entries',
-            {
-                teamDb: context.teamDb,
-                config: {
-                    ...(config.defaultWorkspaceId !== undefined ? { defaultWorkspaceId: config.defaultWorkspaceId } : {}),
-                    ...(config.defaultProjectNumber !== undefined ? { defaultProjectNumber: config.defaultProjectNumber } : {}),
-                    ...(config.projectRegistry !== undefined ? { projectRegistry: config.projectRegistry } : {}),
-                    teamDefaultRole: context.runtime?.teamDefaultRole ?? 'denied',
-                    ...(context.filterConfig !== undefined ? { filterConfig: context.filterConfig } : {}),
-                },
-            },
-            workspaceId
-        )
-    const teamCount = teamAllowed ? readStaleCount(context.teamVectorManager, 'team') : 0
-    if (personalCount === 0 && teamCount === 0) return undefined
-    const scope =
-        personalCount > 0 && teamCount > 0
-            ? 'both'
-            : personalCount > 0
-              ? 'personal'
-              : 'team'
-    const personalToolHint = resolveToolHintName(
-        context.filterConfig,
-        'rebuild_vector_index',
-        'mj.admin.rebuildVectorIndex'
-    )
-    const teamToolHint = resolveToolHintName(
-        context.filterConfig,
-        'team_rebuild_vector_index',
-        'mj.team.teamRebuildVectorIndex'
-    )
-    return {
-        scope,
-        itemCount: personalCount + teamCount,
-        ...(personalToolHint !== '' ? { personalToolHint } : {}),
-        ...(teamToolHint !== '' ? { teamToolHint } : {}),
-    }
-}
-
 function renderBriefingUserMessage(params: {
     context: ResourceContext
     config: typeof DEFAULT_BRIEFING_CONFIG
@@ -299,7 +228,8 @@ function renderBriefingUserMessage(params: {
     const vectorUpgradeNotice = collectStaleVectorUpgradeNotice(
         context,
         config,
-        journal.workspaceId ?? system.workspaceId ?? config.defaultWorkspaceId ?? 'default'
+        journal.workspaceId ?? system.workspaceId ?? config.defaultWorkspaceId ?? 'default',
+        team !== undefined
     )
 
     return formatUserMessage({

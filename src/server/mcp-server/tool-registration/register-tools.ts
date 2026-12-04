@@ -31,7 +31,12 @@ import {
     type RequestHandlerMap,
 } from './list-interceptor.js'
 import { attachCallToolInterceptor } from './call-interceptor.js'
-import { ALREADY_HEALED_ARGS, ALREADY_HEALED_REQUESTS } from './healed-args-marker.js'
+import {
+    ALREADY_HEALED_ARGS,
+    ALREADY_HEALED_REQUESTS,
+    PRE_CHECKED_TOOL_ARGS,
+    PRE_CHECKED_TOOL_REQUESTS,
+} from './healed-args-marker.js'
 import {
     MUTATING_TOOLS,
     attachStdioCloseCleanup,
@@ -225,8 +230,14 @@ async function executeRegisteredTool(
 
         const toolArgs = isRecord(args) ? args : {}
         markValidatedToolInput(toolArgs, resolveEffectiveMaxToolInputElements(options.maxToolInputElements))
-        if (typeof extra === 'object' && extra !== null && ALREADY_HEALED_REQUESTS.has(extra)) {
-            ALREADY_HEALED_ARGS.add(toolArgs)
+        if (typeof extra === 'object' && extra !== null) {
+            if (ALREADY_HEALED_REQUESTS.has(extra)) {
+                ALREADY_HEALED_ARGS.add(toolArgs)
+            }
+            const preChecked = PRE_CHECKED_TOOL_REQUESTS.get(extra)
+            if (preChecked !== undefined) {
+                PRE_CHECKED_TOOL_ARGS.set(toolArgs, preChecked)
+            }
         }
 
         const result = await callTool(

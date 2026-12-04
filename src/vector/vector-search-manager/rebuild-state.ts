@@ -272,7 +272,7 @@ export function collectVectorStatsSnapshot(
     try {
         itemCount = dbAdapter.getVectorCount()
         isReady = ready
-        formatVersionStale = isEmbeddingFormatVersionStale(dbAdapter)
+        formatVersionStale = isEmbeddingFormatVersionStale(dbAdapter, itemCount)
     } catch (error) {
         logger.warning('Failed to get vector search stats', { error })
     }

@@ -42,16 +42,16 @@ function buildNeighborSummarySql(
 ): string {
     const wsClause = flags.scopedWs ? ' AND mf.workspace_id = ? AND mt.workspace_id = ?' : ''
     const projClause = flags.scopedProject ? ' AND mf.project_number = ? AND mt.project_number = ?' : ''
-    const authorCol = flags.isTeamStore ? ', author' : ''
-    const authorOut = flags.isTeamStore ? ', mt.author AS author' : ''
-    const authorIn = flags.isTeamStore ? ', mf.author AS author' : ''
+    const authorCol = flags.isTeamStore ? ', p.author AS author' : ''
     const outArch = flags.excludeArchived ? ' AND mt.is_archived = 0' : ''
     const inArch = flags.excludeArchived ? ' AND mf.is_archived = 0' : ''
 
+    // [INVARIANT] Defer entry_type, 512-byte content preview, timestamp, and author hydration
+    // until after ROW_NUMBER() + WHERE rn <= ? caps hub edges to avoid copying wide strings into 3 temp B-trees.
     return `
         WITH ranked AS (
             SELECT
-                anchor_id, peer_id, direction, relationship_type, entry_type, preview, timestamp${authorCol},
+                anchor_id, peer_id, direction, relationship_type,
                 ROW_NUMBER() OVER (
                     PARTITION BY anchor_id
                     ORDER BY CASE relationship_type
@@ -65,8 +65,7 @@ function buildNeighborSummarySql(
             FROM (
                 SELECT
                     r.id AS rel_id, r.from_entry_id AS anchor_id, mt.id AS peer_id,
-                    'outgoing' AS direction, r.relationship_type, mt.entry_type,
-                    substr(mt.content, 1, 512) AS preview, mt.timestamp${authorOut}
+                    'outgoing' AS direction, r.relationship_type
                 FROM relationships r
                 CROSS JOIN memory_journal mf ON mf.id = r.from_entry_id
                 CROSS JOIN memory_journal mt ON mt.id = r.to_entry_id
@@ -77,8 +76,7 @@ function buildNeighborSummarySql(
                 UNION ALL
                 SELECT
                     r.id AS rel_id, r.to_entry_id AS anchor_id, mf.id AS peer_id,
-                    'incoming' AS direction, r.relationship_type, mf.entry_type,
-                    substr(mf.content, 1, 512) AS preview, mf.timestamp${authorIn}
+                    'incoming' AS direction, r.relationship_type
                 FROM relationships r
                 CROSS JOIN memory_journal mf ON mf.id = r.from_entry_id
                 CROSS JOIN memory_journal mt ON mt.id = r.to_entry_id
@@ -87,11 +85,17 @@ function buildNeighborSummarySql(
                   AND mf.deleted_at IS NULL AND mt.deleted_at IS NULL
                   AND mf.workspace_id = mt.workspace_id${wsClause}${projClause}${inArch}
             )
+        ),
+        top_neighbors AS MATERIALIZED (
+            SELECT anchor_id, peer_id, direction, relationship_type, rn
+            FROM ranked
+            WHERE rn <= ?
         )
-        SELECT anchor_id, peer_id, direction, relationship_type, entry_type, preview, timestamp${authorCol}
-        FROM ranked
-        WHERE rn <= ?
-        ORDER BY anchor_id ASC, rn ASC
+        SELECT top.anchor_id, top.peer_id, top.direction, top.relationship_type,
+               p.entry_type, substr(p.content, 1, 512) AS preview, p.timestamp${authorCol}
+        FROM top_neighbors top
+        CROSS JOIN memory_journal p ON p.id = top.peer_id
+        ORDER BY top.anchor_id ASC, top.rn ASC
     `
 }
 

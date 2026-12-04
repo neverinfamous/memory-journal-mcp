@@ -184,11 +184,14 @@ function stepBoundaryCodeChar(trimmed: string, i: number, ch: string, s: Boundar
         s.lineOnlyWsOrComments = false
         return i + 1
     }
-    const num = scanJsNumericLiteral(trimmed, i)
-    if (num !== null) {
-        s.prevToken = trackIdentifierToken(num.word, s.prevToken, s.delim)
-        s.lineOnlyWsOrComments = false
-        return num.next - 1
+    const chCode = trimmed.charCodeAt(i)
+    if ((chCode >= 0x30 && chCode <= 0x39) || chCode === 0x2e) {
+        const num = scanJsNumericLiteral(trimmed, i)
+        if (num !== null) {
+            s.prevToken = trackIdentifierToken(num.word, s.prevToken, s.delim)
+            s.lineOnlyWsOrComments = false
+            return num.next - 1
+        }
     }
     if (isBoundaryIdentStart(trimmed, i, ch)) {
         const ident = scanIdentifierWord(trimmed, i)

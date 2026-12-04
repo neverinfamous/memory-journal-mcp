@@ -128,7 +128,8 @@ const loggedErrorObjects = new WeakSet()
 const MAX_PENDING_ISSUE_LINES = 1000
 let cachedLogsDir: string | null = null
 let logsDirEnsured = false
-const pendingLines: string[] = []
+let pendingLines: string[] = []
+let pendingLinesHead = 0
 let flushScheduled = false
 let activeFlush: Promise<void> = Promise.resolve()
 
@@ -192,8 +193,13 @@ async function rotateIssueLogIfNeeded(logFile: string): Promise<boolean> {
 }
 
 async function drainIssueQueue(): Promise<void> {
-    if (pendingLines.length === 0) return
-    const batch = pendingLines.splice(0, pendingLines.length).join('')
+    if (pendingLines.length - pendingLinesHead === 0) return
+    const batch =
+        pendingLinesHead > 0
+            ? pendingLines.slice(pendingLinesHead).join('')
+            : pendingLines.join('')
+    pendingLines = []
+    pendingLinesHead = 0
     try {
         const logsDir = resolveLogsDir()
         if (!logsDirEnsured) {
@@ -268,8 +274,12 @@ export function logAgentIssue(
         error: scrubAndTruncateIssueString(issue.error, 2048),
     }
 
-    if (pendingLines.length >= MAX_PENDING_ISSUE_LINES) {
-        pendingLines.shift()
+    if (pendingLines.length - pendingLinesHead >= MAX_PENDING_ISSUE_LINES) {
+        pendingLinesHead++
+        if (pendingLinesHead >= 128) {
+            pendingLines = pendingLines.slice(pendingLinesHead)
+            pendingLinesHead = 0
+        }
     }
     let serialized: string
     try {

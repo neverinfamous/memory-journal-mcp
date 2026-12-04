@@ -12,35 +12,20 @@ import {
 } from './types.js'
 import { rebuildIndex, verifyVecTableSchema } from './rebuild.js'
 import {
-    attachRebuildProgressCallback,
-    collectVectorStatsSnapshot,
-    countActiveEntriesSafely,
-    launchBackgroundVectorRebuild,
-    runVectorManagerInitialize,
-    type VectorStatsSnapshot,
+    attachRebuildProgressCallback, collectVectorStatsSnapshot, countActiveEntriesSafely,
+    launchBackgroundVectorRebuild, runVectorManagerInitialize, type VectorStatsSnapshot,
 } from './rebuild-state.js'
 import { effectiveWorkspace } from '../../database/workspace-scope.js'
 import type { TransformersPipelineModule } from './model-cache.js'
 import {
-    resolveCandidates,
-    runEntryIdVectorLookup,
-    runVectorCandidateQuery,
-    type VectorCandidate,
+    resolveCandidates, runEntryIdVectorLookup, runVectorCandidateQuery, type VectorCandidate,
 } from './candidate-search.js'
 import {
-    DISPOSED_MANAGER_ERROR,
-    disposePipelineHandle,
-    drainVectorPendingState,
-    filterLiveVectorsForUpsert,
-    flushPendingVectorRemovals,
-    generateValidatedBatchEmbeddingsSettled,
-    generateValidatedSingleEmbedding,
-    isEntryLiveForVectorUpsert,
-    loadDefaultEmbeddingSession,
-    runAddBatchVectorEntries,
-    runAddSingleVectorEntry,
-    trackVectorRead,
-    withModelLoadLock,
+    DISPOSED_MANAGER_ERROR, disposePipelineHandle, drainVectorPendingState,
+    filterLiveVectorsForUpsert, flushPendingVectorRemovals,
+    generateValidatedBatchEmbeddingsSettled, generateValidatedSingleEmbedding,
+    isEntryLiveForVectorUpsert, loadDefaultEmbeddingSession,
+    runAddBatchVectorEntries, runAddSingleVectorEntry, trackVectorRead, withModelLoadLock,
 } from './lifecycle-helpers.js'
 
 const MAX_VECTOR_SEARCH_LIMIT = 10_000
@@ -257,6 +242,9 @@ export class VectorSearchManager {
                 initialize: () => this.initialize(),
                 generateEmbedding: (text) =>
                     this.generateEmbedding(text, { bypassQueryCache: true }),
+                ...(!this.hasCustomEmbeddingGenerator()
+                    ? { embedBatch: (chunks: readonly string[]) => this.generateEmbeddings(chunks) }
+                    : {}),
             })
         )
     }
@@ -352,6 +340,7 @@ export class VectorSearchManager {
                 expectedDimensions: () => this.dimensions ?? undefined,
                 initialize: () => this.initialize(),
                 generateEmbedding: (text) => this.generateEmbedding(text, { bypassQueryCache: true }),
+                embedBatch: (chunks) => this.generateEmbeddings(chunks),
                 isDisposed: () => this.disposed,
                 disposedErrorMessage: DISPOSED_MANAGER_ERROR,
                 persistVector: async (id, embedding) => {

@@ -112,3 +112,32 @@ export function extractBatchArgsScope(args: Record<string, unknown>): BatchArgsS
         suppressFallback: hasMixedWs || hasMixedProj,
     }
 }
+
+export const AUDIT_URI_KEYS = [
+    'uri', 'Uri', '_uri', 'resourceUri', 'resource_uri', 'url', 'Url', 'resource',
+    'Resource', 'path', 'Path', 'target', 'Target', 'name', 'Name', 'ServerName', 'server_name',
+    'target_file', 'targetFile', 'absolute_path', 'AbsolutePath', 'file', 'File',
+    'filename', 'fileName',
+] as const
+
+export const AUDIT_URI_KEY_PAIRS: readonly { key: string; baseKey: string }[] = (() => {
+    const pairs: { key: string; baseKey: string }[] = []
+    for (const baseKey of AUDIT_URI_KEYS) {
+        pairs.push({ key: baseKey, baseKey })
+        if (!baseKey.startsWith('_')) {
+            pairs.push({ key: `_${baseKey}`, baseKey })
+        }
+    }
+    return pairs
+})()
+
+/** Yield `(rawKey, canonicalKey, value)` pairs for `AUDIT_URI_KEYS` and leading-underscore variants. */
+export function* iterAuditUriEntries(
+    rec: Record<string, unknown>
+): Generator<{ key: string; baseKey: string; val: unknown }> {
+    for (const { key, baseKey } of AUDIT_URI_KEY_PAIRS) {
+        if (key in rec) {
+            yield { key, baseKey, val: rec[key] }
+        }
+    }
+}

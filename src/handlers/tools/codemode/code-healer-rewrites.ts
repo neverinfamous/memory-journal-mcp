@@ -141,11 +141,14 @@ function stepCodeLexicalChar(
         scan.lineOnlyWsOrComments = false
         return i + 1
     }
-    const num = scanJsNumericLiteral(code, i)
-    if (num !== null) {
-        scan.prevToken = trackIdentifierToken(num.word, scan.prevToken, delim)
-        scan.lineOnlyWsOrComments = false
-        return num.next - 1
+    const chCode = code.charCodeAt(i)
+    if ((chCode >= 0x30 && chCode <= 0x39) || chCode === 0x2e) {
+        const num = scanJsNumericLiteral(code, i)
+        if (num !== null) {
+            scan.prevToken = trackIdentifierToken(num.word, scan.prevToken, delim)
+            scan.lineOnlyWsOrComments = false
+            return num.next - 1
+        }
     }
     if (isHealerIdentStart(code, i, ch)) {
         const ident = scanIdentifierWord(code, i)

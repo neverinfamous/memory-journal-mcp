@@ -109,8 +109,11 @@ function countOwnKeys(obj: object): number {
 function getRegistryLookupIndex(
     registry: Record<string, RegistryEntry | undefined>
 ): RegistryLookupIndex {
-    const keyCount = countOwnKeys(registry)
     const cached = REGISTRY_INDEX_CACHE.get(registry)
+    if (cached !== undefined && Object.isFrozen(registry)) {
+        return cached
+    }
+    const keyCount = countOwnKeys(registry)
     if (cached?.keyCount === keyCount) {
         return cached
     }

@@ -35,24 +35,39 @@ const COMPACT_STRIPPABLE_NULL_KEYS = [
     'sessionId',
 ] as const
 
+const COMPACT_STRIPPABLE_NULL_KEY_SET = new Set<string>(COMPACT_STRIPPABLE_NULL_KEYS)
+
 export interface SearchHighlight {
     id: number
     snippet: string
     source?: 'personal' | 'team' | undefined
 }
 
+function isDisallowedControlCode(code: number): boolean {
+    const isAllowedWhitespace = code === 0x09 || code === 0x0a || code === 0x0d
+    return (
+        (code <= 0x1f && !isAllowedWhitespace) ||
+        (code >= 0x7f && code <= 0x9f) ||
+        code === 0x2028 ||
+        code === 0x2029
+    )
+}
+
 /** Strip non-tab/newline C0/C1 and Unicode line/paragraph separators from highlight snippets. */
 export function sanitizeHighlightSnippet(snippet: string): string {
-    let out = ''
+    let firstBad = -1
     for (let i = 0; i < snippet.length; i++) {
-        const code = snippet.charCodeAt(i)
-        const isAllowedWhitespace = code === 0x09 || code === 0x0a || code === 0x0d
-        const isControl =
-            (code <= 0x1f && !isAllowedWhitespace) ||
-            (code >= 0x7f && code <= 0x9f) ||
-            code === 0x2028 ||
-            code === 0x2029
-        if (!isControl) out += snippet[i] ?? ''
+        if (isDisallowedControlCode(snippet.charCodeAt(i))) {
+            firstBad = i
+            break
+        }
+    }
+    if (firstBad === -1) return snippet
+    let out = snippet.slice(0, firstBad)
+    for (let i = firstBad + 1; i < snippet.length; i++) {
+        if (!isDisallowedControlCode(snippet.charCodeAt(i))) {
+            out += snippet[i] ?? ''
+        }
     }
     return out
 }
@@ -90,18 +105,36 @@ function extractQueryTerms(query: string): string[] {
     return terms
 }
 
-/** Build a bounded term-window excerpt with `«term»` markers for semantic-only hits. */
-export function buildBoundedTermExcerpt(content: string, query: string, maxChars = 240): string {
-    const clean = sanitizeHighlightSnippet(content)
+interface CompiledHighlightQuery {
+    lowerTerms: string[]
+    highlightRe: RegExp | null
+}
+
+function compileHighlightQuery(query: string): CompiledHighlightQuery {
     const terms = extractQueryTerms(query)
-    if (terms.length === 0) {
+    if (terms.length === 0) return { lowerTerms: [], highlightRe: null }
+    const lowerTerms = terms.map((t) => t.toLowerCase())
+    const pattern = [...terms]
+        .sort((a, b) => b.length - a.length)
+        .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+        .join('|')
+    return { lowerTerms, highlightRe: new RegExp(pattern, 'gi') }
+}
+
+function buildExcerptFromCompiled(
+    content: string,
+    compiled: CompiledHighlightQuery,
+    maxChars = 240
+): string {
+    const clean = sanitizeHighlightSnippet(content)
+    if (compiled.lowerTerms.length === 0 || compiled.highlightRe === null) {
         const sliced = truncateSurrogateSafe(clean, maxChars)
         return clean.length > sliced.length ? `${sliced}…` : sliced
     }
     const lower = clean.toLowerCase()
     let bestIdx = -1
-    for (const term of terms) {
-        const idx = lower.indexOf(term.toLowerCase())
+    for (const termLower of compiled.lowerTerms) {
+        const idx = lower.indexOf(termLower)
         if (idx !== -1 && (bestIdx === -1 || idx < bestIdx)) bestIdx = idx
     }
     const half = Math.floor(maxChars / 2)
@@ -111,14 +144,16 @@ export function buildBoundedTermExcerpt(content: string, query: string, maxChars
         if (code >= 0xdc00 && code <= 0xdfff) start += 1
     }
     const windowRaw = truncateSurrogateSafe(clean.slice(start), maxChars)
-    const pattern = [...terms]
-        .sort((a, b) => b.length - a.length)
-        .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-        .join('|')
-    const highlighted = windowRaw.replace(new RegExp(pattern, 'gi'), (m) => `«${m}»`)
+    compiled.highlightRe.lastIndex = 0
+    const highlighted = windowRaw.replace(compiled.highlightRe, (m) => `«${m}»`)
     const prefix = start > 0 ? '…' : ''
     const suffix = start + windowRaw.length < clean.length ? '…' : ''
     return `${prefix}${highlighted}${suffix}`
+}
+
+/** Build a bounded term-window excerpt with `«term»` markers for semantic-only hits. */
+export function buildBoundedTermExcerpt(content: string, query: string, maxChars = 240): string {
+    return buildExcerptFromCompiled(content, compileHighlightQuery(query), maxChars)
 }
 
 /** Hydrate universal highlights for final paged entries (reusing FTS snippets when present). */
@@ -134,16 +169,20 @@ export function buildUniversalHighlights(
             byKey.set(key, sanitizeHighlightSnippet(h.snippet))
         }
     }
+    let compiled: CompiledHighlightQuery | undefined
     const out: SearchHighlight[] = []
     for (const entry of entries) {
         const id = entry['id']
         if (typeof id !== 'number') continue
         const key = `${entry.source}:${String(id)}`
         const existing = byKey.get(key)
-        const snippet =
-            existing !== undefined && existing !== ''
-                ? existing
-                : buildBoundedTermExcerpt(entry.content, query)
+        let snippet: string
+        if (existing !== undefined && existing !== '') {
+            snippet = existing
+        } else {
+            compiled ??= compileHighlightQuery(query)
+            snippet = buildExcerptFromCompiled(entry.content, compiled)
+        }
         out.push({ id, snippet, source: entry.source })
     }
     return out
@@ -160,13 +199,25 @@ export function applyCompactAndTruncation(
     if (!isCompact && maxChars === undefined) return [...entries]
 
     return entries.map((entry) => {
-        const next: EntryWithSource = { ...entry }
+        let next: EntryWithSource
         if (isCompact) {
-            for (const key of COMPACT_STRIPPABLE_NULL_KEYS) {
-                if (next[key] === null || next[key] === undefined) {
-                    Reflect.deleteProperty(next, key)
-                }
+            const rebuilt: EntryWithSource = {
+                content: entry.content,
+                timestamp: entry.timestamp,
+                source: entry.source,
             }
+            for (const key in entry) {
+                if (!Object.hasOwn(entry, key)) continue
+                if (key === 'content' || key === 'timestamp' || key === 'source') continue
+                const val = entry[key]
+                if (COMPACT_STRIPPABLE_NULL_KEY_SET.has(key) && (val === null || val === undefined)) {
+                    continue
+                }
+                rebuilt[key] = val
+            }
+            next = rebuilt
+        } else {
+            next = { ...entry }
         }
         if (maxChars !== undefined && next.content.length > maxChars) {
             const fullLen = next.content.length

@@ -123,17 +123,23 @@ export class NativeConnectionManager implements IDatabaseConnection {
             }
 
             const expectedUserVersion = getExpectedUserVersion(this.teamSchemaApplied)
-            const isWarmCurrent =
+            const userVersionMatches =
                 expectedUserVersion > 0 &&
-                db.pragma('user_version', { simple: true }) === expectedUserVersion &&
-                db
-                    .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memory_journal'`)
-                    .get() !== undefined
-            const hasVectorMeta =
-                isWarmCurrent &&
-                db
-                    .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'vector_metadata'`)
-                    .get() !== undefined
+                db.pragma('user_version', { simple: true }) === expectedUserVersion
+            let isWarmCurrent = false
+            let hasVectorMeta = false
+            if (userVersionMatches) {
+                const existingTables = new Set(
+                    db
+                        .prepare<unknown[], { name: string }>(
+                            `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('memory_journal', 'vector_metadata')`
+                        )
+                        .all()
+                        .map((r) => r.name)
+                )
+                isWarmCurrent = existingTables.has('memory_journal')
+                hasVectorMeta = isWarmCurrent && existingTables.has('vector_metadata')
+            }
 
             // Run schema migrations (creates memory_journal and other core tables versioned)
             this.migrateSchema(isWarmCurrent)

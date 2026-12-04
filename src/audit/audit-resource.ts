@@ -22,10 +22,14 @@ import { createNullProtoRecord, isRecord } from '../utils/type-guards.js'
 import { isCrossRealmDate, isCrossRealmError, tryResolveToJson } from '../utils/sanitize-value-helpers.js'
 import { sliceUntrustedInline } from '../handlers/resources/uri-and-fencing.js'
 import { ValidationError } from '../types/errors.js'
-import { parseCanonicalPositiveInt } from '../utils/safe-positive-int.js'
 import type { AuditLogger } from './audit-logger.js'
 import type { AuditEntry } from './types.js'
-import { compileAuditSearchFilters, extractAuditScopeFromUri, matchesAuditFilters } from './audit-query-helpers.js'
+import {
+    applyActiveSessionScopeFallback,
+    compileAuditSearchFilters,
+    extractAuditScopeFromUriDetails,
+    matchesAuditFilters,
+} from './audit-query-helpers.js'
 
 function parseAuditResourceQueryScope(
     uri: string,
@@ -34,31 +38,28 @@ function parseAuditResourceQueryScope(
     workspaceId?: string
     projectNumber?: number
 } {
-    const scopeFilter = extractAuditScopeFromUri(uri, undefined, runtime)
-    let explicitZeroProject = false
-    try {
-        const parsed = new URL(uri)
-        const rawWs = parsed.searchParams.get('workspace_id')
-        if (rawWs !== null && rawWs.trim().length === 0) {
-            throw new ValidationError('Invalid workspace_id query parameter: must be non-empty.')
-        }
-        const rawProj = parsed.searchParams.get('project_number')
-        if (rawProj !== null) {
-            const trimmed = rawProj.trim()
-            if (trimmed === '0') {
-                explicitZeroProject = true
-            } else if (parseCanonicalPositiveInt(trimmed) === undefined) {
-                throw new ValidationError(
-                    `Invalid project_number query parameter '${rawProj}': expected canonical non-negative integer.`
-                )
-            }
-        }
-    } catch (err) {
-        if (err instanceof ValidationError) throw err
+    const details = extractAuditScopeFromUriDetails(uri)
+    if (details.explicitBlankWorkspace === true) {
+        throw new ValidationError('Invalid workspace_id query parameter: must be non-empty.')
     }
+    if (
+        (details.explicitInvalidProject && details.explicitZeroProject !== true) ||
+        details.explicitBlankProject === true
+    ) {
+        throw new ValidationError(
+            `Invalid project_number query parameter '${details.rawProjectParam ?? ''}': expected canonical non-negative integer.`
+        )
+    }
+    const scopeFilter = applyActiveSessionScopeFallback(
+        details.scope,
+        undefined,
+        details.explicitWildcardWorkspace,
+        runtime,
+        details.explicitInvalidProject
+    )
     return {
         ...(scopeFilter.workspaceId !== undefined ? { workspaceId: scopeFilter.workspaceId } : {}),
-        ...(explicitZeroProject
+        ...(details.explicitZeroProject === true
             ? { projectNumber: 0 }
             : scopeFilter.projectNumber !== undefined
               ? { projectNumber: scopeFilter.projectNumber }

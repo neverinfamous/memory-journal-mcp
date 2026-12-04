@@ -44,11 +44,17 @@ function needsSnakeCaseNormalization(
     return false
 }
 
-const BOOLEAN_CONFLICT_SLOTS: readonly [string, string, string][] = [
-    ['readonly', 'readonly', 'read_only'],
-    ['dryrun', 'dry_run', 'dryRun'],
-    ['usetestdb', 'use_test_db', 'useTestDb'],
-]
+const BOOLEAN_CONFLICT_SLOTS = new Map<string, readonly [string, string]>([
+    ['readonly', ['readonly', 'read_only']],
+    ['dryrun', ['dry_run', 'dryRun']],
+    ['usetestdb', ['use_test_db', 'useTestDb']],
+])
+
+function isBooleanConflictCandidateKey(key: string): boolean {
+    if (key.length < 6) return false
+    const c = key.charCodeAt(0)
+    return c === 114 || c === 100 || c === 117 || c === 82 || c === 68 || c === 85 || c === 95
+}
 
 function preserveBooleanFlagAliasConflict(
     obj: Record<string, unknown>,
@@ -57,19 +63,22 @@ function preserveBooleanFlagAliasConflict(
     snakeKey: string,
     v: unknown
 ): boolean {
-    if (v === undefined) return false
-    const norm = snakeKey.replace(/_/g, '').toLowerCase()
-    const slot = BOOLEAN_CONFLICT_SLOTS.find(([n]) => n === norm)
+    if (v === undefined || !isBooleanConflictCandidateKey(snakeKey)) return false
+    const norm = snakeKey.includes('_') ? snakeKey.replace(/_/g, '') : snakeKey
+    const slot = BOOLEAN_CONFLICT_SLOTS.get(norm)
     if (slot === undefined) return false
-    const hasConflict = Object.entries(obj).some(
-        ([rk, rv]) =>
-            rk !== k &&
-            rk.replace(/_/g, '').toLowerCase() === norm &&
-            rv !== undefined &&
-            (typeof v !== 'boolean' || typeof rv !== 'boolean' || rv !== v)
-    )
+    let hasConflict = false
+    for (const rk in obj) {
+        if (!Object.hasOwn(obj, rk) || rk === k || !isBooleanConflictCandidateKey(rk)) continue
+        if (rk.replace(/_/g, '').toLowerCase() !== norm) continue
+        const rv = obj[rk]
+        if (rv !== undefined && (typeof v !== 'boolean' || typeof rv !== 'boolean' || rv !== v)) {
+            hasConflict = true
+            break
+        }
+    }
     if (!hasConflict) return false
-    const [, primary, secondary] = slot
+    const [primary, secondary] = slot
     if (newObj[primary] === undefined) newObj[primary] = v
     else if (typeof v !== 'boolean' || newObj[primary] !== v) newObj[secondary] = v
     return true

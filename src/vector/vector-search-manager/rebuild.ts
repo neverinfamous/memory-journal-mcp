@@ -87,8 +87,15 @@ async function embedEntry(
     if (isManagerDisposed(manager)) return null
     try {
         const formatted = formatEntryForEmbedding(entry, anchorPaths)
-        const embedding = await embedFormattedEntryWithChunkPooling(formatted, (chunk) =>
-            manager.generateEmbedding(chunk, { bypassQueryCache: true })
+        const useBatchChunks =
+            typeof manager.hasCustomEmbeddingGenerator !== 'function' ||
+            !manager.hasCustomEmbeddingGenerator()
+        const embedding = await embedFormattedEntryWithChunkPooling(
+            formatted,
+            (chunk) => manager.generateEmbedding(chunk, { bypassQueryCache: true }),
+            ...(useBatchChunks
+                ? [(chunks: readonly string[]) => manager.generateEmbeddings(chunks)]
+                : [])
         )
         return { entryId: entry.id, embedding }
     } catch (err) {
@@ -346,35 +353,16 @@ async function runRebuildPagesSequentially(
 }
 
 async function runRebuildLoop(
-    manager: VectorSearchManager,
-    dbAdapter: IDatabaseAdapter,
-    totalEntries: number,
-    pageSize: number,
-    batchSize: number,
-    batchDelayMs: number,
-    force: boolean,
-    skipExistenceCheck: boolean,
-    wsScope: string,
-    projectNumber: number | undefined,
-    progress: ProgressContext | undefined,
-    onProgress: VectorRebuildOptions['onProgress'],
+    manager: VectorSearchManager, dbAdapter: IDatabaseAdapter, totalEntries: number,
+    pageSize: number, batchSize: number, batchDelayMs: number, force: boolean,
+    skipExistenceCheck: boolean, wsScope: string, projectNumber: number | undefined,
+    progress: ProgressContext | undefined, onProgress: VectorRebuildOptions['onProgress'],
     stats: RebuildStats
 ): Promise<void> {
     await runRebuildPagesSequentially(
         {
-            manager,
-            dbAdapter,
-            totalEntries,
-            pageSize,
-            batchSize,
-            batchDelayMs,
-            force,
-            skipExistenceCheck,
-            wsScope,
-            projectNumber,
-            progress,
-            onProgress,
-            stats,
+            manager, dbAdapter, totalEntries, pageSize, batchSize, batchDelayMs, force,
+            skipExistenceCheck, wsScope, projectNumber, progress, onProgress, stats,
             useKeyset: typeof dbAdapter.getEntriesAfter === 'function',
             lastYieldMs: performance.now(),
         },
@@ -422,9 +410,14 @@ export async function rebuildIndex(
     }
 
     const isUnscoped = wsScope === '*' && projectNumber === undefined
-    const formatStale = isEmbeddingFormatVersionStale(dbAdapter)
+    const hasExistingVectors =
+        typeof dbAdapter.hasVectors === 'function' ? dbAdapter.hasVectors() : undefined
+    const formatStale =
+        hasExistingVectors === false
+            ? false
+            : isEmbeddingFormatVersionStale(dbAdapter, hasExistingVectors === true ? 1 : undefined)
     const effectiveForce = force || (allowFormatUpgrade && isUnscoped && formatStale)
-    const skipExistenceCheck = !effectiveForce && typeof dbAdapter.hasVectors === 'function' && !dbAdapter.hasVectors()
+    const skipExistenceCheck = !effectiveForce && hasExistingVectors === false
 
     options?.onProgress?.({ processed: 0, total: totalEntries, indexed: 0, failed: 0 })
     await sendProgress(progress, 0, totalEntries, 'Starting vector index rebuild')

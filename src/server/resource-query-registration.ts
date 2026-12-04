@@ -168,13 +168,13 @@ export function attachResourceQueryHandler(server: McpServer, runtime?: ServerRu
                 'Resource URI exceeds maximum allowed length (8192 bytes)'
             )
         }
+        if (!rawUri.includes('?') && !rawUri.includes('#')) {
+            return executeResourceReadWithTelemetry(originalHandler, request, extra, rawUri, runtime)
+        }
         let parsedUri: URL
         try {
             parsedUri = new URL(rawUri)
         } catch {
-            return executeResourceReadWithTelemetry(originalHandler, request, extra, rawUri, runtime)
-        }
-        if (!rawUri.includes('?') && !rawUri.includes('#')) {
             return executeResourceReadWithTelemetry(originalHandler, request, extra, rawUri, runtime)
         }
         const strippedUri = getBaseUri(rawUri)

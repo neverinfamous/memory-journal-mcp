@@ -59,10 +59,19 @@ const canStartRegex = canStartRegexLiteral
 const newDelimiterState = createDelimiterState
 const markLineTerm = markLineTerminator
 const scanQuoted = scanQuotedLiteral
+const scanNumericLit = scanJsNumericLiteral
+const scanTemplateLit = scanTemplateLiteral
+const skipComment = skipLineOrBlockComment
 const skipRegex = skipRegexLiteralBody
 const trackIdent = trackIdentifierToken
 const trackPunct = trackPunctuationToken
 const trackTwoCharOp = trackTwoCharOperatorToken
+const flushArrowOnNonBrace = flushPendingArrowOnNonBrace
+const onQuotedAsync = onQuotedLiteralAsync
+const pruneArrows = pruneConciseArrows
+const resetAsyncFlags = resetPendingAsyncFlags
+const nextContinuesExpr = nextTokenContinuesExpression
+const decodeEscAt = decodeEscapeAt
 
 function isAsciiIdentCode(cc: number): boolean {
     return (
@@ -93,7 +102,7 @@ function scanIdentifierWord(code: string, start: number): { word: string; next: 
             continue
         }
         if (cc === 0x5c && code[j + 1] === 'u') {
-            const dec = decodeEscapeAt(code, j, false)
+            const dec = decodeEscAt(code, j, false)
             word += dec.ch
             j = dec.next
             continue
@@ -144,10 +153,10 @@ function stepStripperTemplate(
     const closingInterp =
         ch === '}' && state.templateBraces.length > 0 && state.templateBraces.at(-1) === 0
     if (ch !== '`' && !closingInterp) return null
-    resetPendingAsyncFlags(state.asyncTracker)
+    resetAsyncFlags(state.asyncTracker)
     if (ch === '}') {
         state.templateBraces.pop()
-        pruneConciseArrows(
+        pruneArrows(
             '}tpl',
             state.asyncTracker,
             state.braceStack.length,
@@ -155,7 +164,7 @@ function stepStripperTemplate(
             state.templateBraces.length
         )
     }
-    const scanned = scanTemplateLiteral(code, i + 1, ch === '}', state.templateBraces)
+    const scanned = scanTemplateLit(code, i + 1, ch === '}', state.templateBraces)
     state.canAsiRegex = false
     return {
         out: scanned.out,
@@ -180,7 +189,7 @@ function maybeSkipComment(
     allowHtmlClose: boolean
 ): ReturnType<typeof skipLineOrBlockComment> {
     return ch === '/' || ch === '<' || ch === '-'
-        ? skipLineOrBlockComment(code, i, allowHtmlClose)
+        ? skipComment(code, i, allowHtmlClose)
         : null
 }
 
@@ -198,29 +207,33 @@ function scanLiteralOrTemplateToken(
     state: DelimiterState
 ): { out: string; next: number; lastToken: string } | null {
     if (ch === '/' && next !== '/' && next !== '*' && canStartRegex(lastNonWsToken, state)) {
-        flushPendingArrowOnNonBrace(
-            state.asyncTracker,
-            state.braceStack.length,
-            state.parenKind.length,
-            state.templateBraces.length
-        )
+        if (state.asyncTracker.pendingArrowBodyAsync !== null) {
+            flushArrowOnNonBrace(
+                state.asyncTracker,
+                state.braceStack.length,
+                state.parenKind.length,
+                state.templateBraces.length
+            )
+        }
         state.canAsiRegex = false
         return { out: '/ /', next: skipRegex(code, i + 1), lastToken: '/' }
     }
     if (ch === '"' || ch === "'") {
-        flushPendingArrowOnNonBrace(
-            state.asyncTracker,
-            state.braceStack.length,
-            state.parenKind.length,
-            state.templateBraces.length
-        )
-        onQuotedLiteralAsync(lastNonWsToken, state.asyncTracker)
+        if (state.asyncTracker.pendingArrowBodyAsync !== null) {
+            flushArrowOnNonBrace(
+                state.asyncTracker,
+                state.braceStack.length,
+                state.parenKind.length,
+                state.templateBraces.length
+            )
+        }
+        onQuotedAsync(lastNonWsToken, state.asyncTracker)
         const scanned = scanQuoted(code, i + 1, ch)
         state.canAsiRegex = false
         return { out: scanned.sensitive ? `${ch}${scanned.content}${ch}` : `${ch}${ch}`, next: scanned.next, lastToken: ch }
     }
-    if (ch === '`') {
-        flushPendingArrowOnNonBrace(
+    if (ch === '`' && state.asyncTracker.pendingArrowBodyAsync !== null) {
+        flushArrowOnNonBrace(
             state.asyncTracker,
             state.braceStack.length,
             state.parenKind.length,
@@ -251,7 +264,7 @@ export function stripCommentsAndStrings(code: string): string {
             out += comment.out
             if (comment.hasNewline === true) {
                 lineOnlyWsOrComments = true
-                markLineTerm(state, lastNonWsToken, nextTokenContinuesExpression(code, comment.next))
+                markLineTerm(state, lastNonWsToken, nextContinuesExpr(code, comment.next))
             }
             i = comment.next
             continue
@@ -276,13 +289,16 @@ export function stripCommentsAndStrings(code: string): string {
             i += multiOp.length
             continue
         }
-        const num = scanJsNumericLiteral(code, i)
-        if (num !== null) {
-            lastNonWsToken = trackIdent(num.word, lastNonWsToken, state)
-            lineOnlyWsOrComments = false
-            out += num.word
-            i = num.next
-            continue
+        const chCode = code.charCodeAt(i)
+        if ((chCode >= 0x30 && chCode <= 0x39) || chCode === 0x2e) {
+            const num = scanNumericLit(code, i)
+            if (num !== null) {
+                lastNonWsToken = trackIdent(num.word, lastNonWsToken, state)
+                lineOnlyWsOrComments = false
+                out += num.word
+                i = num.next
+                continue
+            }
         }
         if (isStripperIdentStart(code, i, ch, next)) {
             const ident = scanIdentifierWord(code, i)
@@ -294,7 +310,7 @@ export function stripCommentsAndStrings(code: string): string {
         }
         if (isLineBreakChar(ch)) {
             lineOnlyWsOrComments = true
-            markLineTerm(state, lastNonWsToken, nextTokenContinuesExpression(code, i + 1))
+            markLineTerm(state, lastNonWsToken, nextContinuesExpr(code, i + 1))
         } else if (!isInlineWhitespace(code, i, ch)) {
             lastNonWsToken = trackPunct(ch, lastNonWsToken, state)
             lineOnlyWsOrComments = false

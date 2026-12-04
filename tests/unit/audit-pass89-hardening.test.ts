@@ -597,6 +597,6 @@ describe('Pass 89 Audit — Pass 10 Remediations', () => {
         expect(dbCloseSpy.mock.calls.length).toBeGreaterThanOrEqual(2)
         expect(exitCodes).toEqual([0])
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-04-audit-pass125')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-04-audit-pass130')
     })
 })
