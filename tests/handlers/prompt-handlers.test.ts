@@ -264,6 +264,7 @@ describe('Prompt Handlers', () => {
             expect(supText).toContain('CMS-04: REM Meta-Cognitive Supervisor')
             expect(supText).toContain('HIGH-VALUE CANDIDATE FOR RESTORE')
             expect(supText).toContain('intentional duplicate or test deletions')
+            expect(supText).toContain('omit `query` and filter by `tags`')
             expect(supText).toContain('DIRTY-TREE CONDITIONAL SINGLE-PASS VALIDATION GATE')
         })
     })
