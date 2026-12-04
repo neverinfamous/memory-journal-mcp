@@ -292,6 +292,38 @@ export const TeamRebuildVectorIndexSchema = z
     })
     .strict()
 
+function startTeamBackgroundRebuildResponse(
+    teamVectorManager: NonNullable<ToolContext['teamVectorManager']>,
+    context: ToolContext,
+    rebuildOpts: { projectNumber?: number; workspaceId?: string },
+    sessionId: string | undefined
+): Record<string, unknown> {
+    const maintenanceManager = context.config?.runtime?.maintenanceManager
+    if (typeof maintenanceManager?.assertNotInMaintenanceMode === 'function') {
+        maintenanceManager.assertNotInMaintenanceMode()
+    }
+    const wrapJob =
+        typeof maintenanceManager?.withActiveJob === 'function'
+            ? (fn: () => Promise<void>): Promise<void> => maintenanceManager.withActiveJob(fn)
+            : undefined
+    const bg = teamVectorManager.startBackgroundRebuild(
+        {
+            ...rebuildOpts,
+            ...(sessionId !== undefined ? { sessionId } : {}),
+        },
+        wrapJob
+    )
+    return {
+        success: true,
+        started: bg.started,
+        alreadyRunning: bg.alreadyRunning,
+        totalEntries: bg.totalEntries,
+        entriesIndexed: bg.progress?.indexed ?? 0,
+        rebuildInProgress: true,
+        ...(bg.progress !== null ? { rebuildProgress: bg.progress } : {}),
+    }
+}
+
 export async function executeTeamRebuildVectorIndex(
     context: ToolContext,
     params: unknown
@@ -321,27 +353,14 @@ export async function executeTeamRebuildVectorIndex(
         const rebuildOpts = {
             workspaceId: wsId,
             ...(projectNumber !== undefined ? { projectNumber } : {}),
-            ...(parsed.session_id !== undefined ? { sessionId: parsed.session_id } : {}),
         }
         if (parsed.background === true) {
-            const maintenanceManager = context.config?.runtime?.maintenanceManager
-            if (typeof maintenanceManager?.assertNotInMaintenanceMode === 'function') {
-                maintenanceManager.assertNotInMaintenanceMode()
-            }
-            const wrapJob =
-                typeof maintenanceManager?.withActiveJob === 'function'
-                    ? (fn: () => Promise<void>): Promise<void> => maintenanceManager.withActiveJob(fn)
-                    : undefined
-            const bg = teamVectorManager.startBackgroundRebuild(rebuildOpts, wrapJob)
-            return {
-                success: true,
-                started: bg.started,
-                alreadyRunning: bg.alreadyRunning,
-                totalEntries: bg.totalEntries,
-                entriesIndexed: bg.progress?.indexed ?? 0,
-                rebuildInProgress: true,
-                ...(bg.progress !== null ? { rebuildProgress: bg.progress } : {}),
-            }
+            return startTeamBackgroundRebuildResponse(
+                teamVectorManager,
+                context,
+                rebuildOpts,
+                parsed.session_id
+            )
         }
         const { success, indexed, failed, firstError, warning } =
             await teamVectorManager.rebuildIndex(progress, rebuildOpts)

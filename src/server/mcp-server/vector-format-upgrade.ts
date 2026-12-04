@@ -48,7 +48,17 @@ export function evaluateManagerFormatUpgrade(
         isCancelled: () => boolean
     }
 ): 'started' | 'advised' | 'skipped' {
-    if (opts.isCancelled() || manager.isDisposed()) return 'skipped'
+    const isDisposed =
+        typeof manager.isDisposed === 'function' && manager.isDisposed()
+    if (
+        opts.isCancelled() ||
+        isDisposed ||
+        typeof manager.getStats !== 'function' ||
+        typeof manager.getActiveEntryCount !== 'function' ||
+        typeof manager.startBackgroundRebuild !== 'function'
+    ) {
+        return 'skipped'
+    }
     const stats = manager.getStats()
     if (!stats.formatVersionStale || stats.rebuildInProgress) return 'skipped'
 
@@ -126,9 +136,16 @@ export function schedulePostBootFormatUpgrade(
                 maintenanceManager: options.maintenanceManager,
                 isCancelled: () => localCancelled || options.isCancelled(),
             }
-            evaluateManagerFormatUpgrade(options.primaryVectorManager, 'personal', evalOpts)
-            if (options.primaryTeamVectorManager !== undefined) {
-                evaluateManagerFormatUpgrade(options.primaryTeamVectorManager, 'team', evalOpts)
+            try {
+                evaluateManagerFormatUpgrade(options.primaryVectorManager, 'personal', evalOpts)
+                if (options.primaryTeamVectorManager !== undefined) {
+                    evaluateManagerFormatUpgrade(options.primaryTeamVectorManager, 'team', evalOpts)
+                }
+            } catch (err: unknown) {
+                logger.debug('Skipped post-boot vector format upgrade check due to error', {
+                    module: 'McpServer',
+                    error: err instanceof Error ? err.message : String(err),
+                })
             }
         }, delayMs)
         timer.unref()
