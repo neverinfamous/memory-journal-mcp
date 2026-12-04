@@ -113,13 +113,18 @@ export function queryRepoMapAnchors(
     projectNumber?: number,
     limit = DEFAULT_ANCHOR_ROW_LIMIT
 ): RepoMapAnchorSummary {
+    if (
+        projectNumber !== undefined &&
+        (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)
+    ) {
+        return { byPath: new Map(), totalActive: 0, totalStale: 0, distinctPaths: 0 }
+    }
     const safeLimit = Number.isFinite(limit)
         ? Math.min(Math.max(1, Math.floor(limit)), MAX_ANCHOR_ROW_LIMIT)
         : DEFAULT_ANCHOR_ROW_LIMIT
     const ws = effectiveWorkspace(workspaceId)
     const scopedWs = ws !== '*'
-    const scopedProject =
-        projectNumber !== undefined && Number.isInteger(projectNumber) && projectNumber > 0
+    const scopedProject = projectNumber !== undefined
 
     const wsClause = scopedWs ? ' AND m.workspace_id = ?' : ''
     const projClause = scopedProject ? ' AND m.project_number = ?' : ''

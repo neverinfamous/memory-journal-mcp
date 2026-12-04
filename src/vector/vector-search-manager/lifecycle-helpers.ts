@@ -11,9 +11,7 @@ import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { formatEntryForEmbedding, runPipelineBatchEmbeddingsSettled, embedTextsSequentiallySettled, upsertEntryChunksSequentially } from './candidate-search.js'
 import {
     EMBEDDING_FORMAT_VERSION,
-    HEAD_CHUNK_WEIGHT,
-    meanPoolAndNormalize,
-    splitIntoEmbeddingChunks,
+    embedFormattedEntryWithChunkPooling,
 } from './chunk-pooling.js'
 import {
     invokeSingleEmbeddingPipeline,
@@ -186,19 +184,7 @@ export async function runAddSingleVectorEntry(opts: {
             }
         }
         const formatted = formatEntryForEmbedding(opts.entry, anchorPaths)
-        const chunks = splitIntoEmbeddingChunks(formatted)
-        let embedding: Float32Array
-        if (chunks.length <= 1) {
-            embedding = await opts.generateEmbedding(chunks[0] ?? formatted)
-        } else {
-            const chunkVecs: Float32Array[] = []
-            for (const chunk of chunks) {
-                // eslint-disable-next-line no-await-in-loop -- sequential single-entry chunk pooling bounds RSS
-                chunkVecs.push(await opts.generateEmbedding(chunk))
-            }
-            const dims = chunkVecs[0]?.length ?? 0
-            embedding = meanPoolAndNormalize(chunkVecs, dims, HEAD_CHUNK_WEIGHT)
-        }
+        const embedding = await embedFormattedEntryWithChunkPooling(formatted, opts.generateEmbedding)
         if (
             opts.isDisposed() ||
             opts.dbAdapter === null ||

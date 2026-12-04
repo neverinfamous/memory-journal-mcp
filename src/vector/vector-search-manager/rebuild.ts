@@ -19,8 +19,7 @@ import {
 } from './lifecycle-helpers.js'
 import {
     EMBEDDING_FORMAT_VERSION,
-    HEAD_CHUNK_WEIGHT, meanPoolAndNormalize,
-    splitIntoEmbeddingChunks,
+    embedFormattedEntryWithChunkPooling,
 } from './chunk-pooling.js'
 
 export { verifyVecTableSchema }
@@ -88,20 +87,9 @@ async function embedEntry(
     if (isManagerDisposed(manager)) return null
     try {
         const formatted = formatEntryForEmbedding(entry, anchorPaths)
-        const chunks = splitIntoEmbeddingChunks(formatted)
-        let embedding: Float32Array
-        if (chunks.length <= 1) {
-            embedding = await manager.generateEmbedding(chunks[0] ?? formatted, {
-                bypassQueryCache: true,
-            })
-        } else {
-            const vecs: Float32Array[] = []
-            for (const chunk of chunks) {
-                // eslint-disable-next-line no-await-in-loop -- sequential single-entry chunk pooling
-                vecs.push(await manager.generateEmbedding(chunk, { bypassQueryCache: true }))
-            }
-            embedding = meanPoolAndNormalize(vecs, vecs[0]?.length ?? 0, HEAD_CHUNK_WEIGHT)
-        }
+        const embedding = await embedFormattedEntryWithChunkPooling(formatted, (chunk) =>
+            manager.generateEmbedding(chunk, { bypassQueryCache: true })
+        )
         return { entryId: entry.id, embedding }
     } catch (err) {
         if (isManagerDisposed(manager)) return null

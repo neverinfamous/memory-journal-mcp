@@ -297,7 +297,10 @@ function attachResourceAndSubscriptionHandlers(
     registerResources(server, resources, handleResourceRead, context.runtime)
 
     server.server.setRequestHandler('resources/subscribe', (request, extra) => {
-        const sessionId = (extra as { sessionId?: string } | undefined)?.sessionId
+        const sessionId =
+            isRecord(extra) && typeof extra.sessionId === 'string'
+                ? extra.sessionId
+                : undefined
         const transportSessionId =
             sessionId !== undefined && sessionId !== '' ? sessionId : 'stdio'
 
@@ -344,7 +347,10 @@ function attachResourceAndSubscriptionHandlers(
             undefined,
             context.runtime.auditLogger
         )
-        const sessionId = (extra as { sessionId?: string } | undefined)?.sessionId
+        const sessionId =
+            isRecord(extra) && typeof extra.sessionId === 'string'
+                ? extra.sessionId
+                : undefined
         if (
             (options.transport === 'http' || options.statelessHttp === true) &&
             (sessionId === undefined || sessionId === '')

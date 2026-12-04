@@ -374,36 +374,6 @@ function executeMaterializedLikeFacetQuery(
     )
 }
 
-/** Replace any FTS5 `MATCH` or `fts.content LIKE` predicate with a parameterized `LIKE` clause. */
-export function replaceFtsMatchWithLike(
-    conditions: string[],
-    params: unknown[],
-    likeQuery: string
-): { conditions: string[]; params: unknown[] } {
-    const nextConditions: string[] = []
-    const nextParams: unknown[] = []
-    let paramIndex = 0
-    for (const condition of conditions) {
-        const marks = condition.match(/\?/g)?.length ?? 0
-        if (
-            condition.includes('fts_content MATCH') ||
-            condition.includes('fts_trigram MATCH') ||
-            condition.includes('fts.content LIKE')
-        ) {
-            nextConditions.push(`e.content LIKE '%' || ? || '%' ESCAPE '\\'`)
-            nextParams.push(likeQuery)
-            paramIndex += marks
-            continue
-        }
-        nextConditions.push(condition)
-        for (let i = 0; i < marks; i++) {
-            nextParams.push(params[paramIndex])
-            paramIndex += 1
-        }
-    }
-    return { conditions: nextConditions, params: nextParams }
-}
-
 function appendFacetTagFilters(
     conditions: string[],
     params: unknown[],

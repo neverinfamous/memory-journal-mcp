@@ -155,16 +155,6 @@ function executeSearchQuery(args: ExecuteQueryArgs): SearchPage {
     return result
 }
 
-export function extractSnippet(row: unknown): { id: number; snippet: string } {
-    if (typeof row === 'object' && row !== null && 'id' in row && 'highlight_snippet' in row) {
-        return {
-            id: Number(row.id),
-            snippet: String(row.highlight_snippet),
-        }
-    }
-    return { id: 0, snippet: '' }
-}
-
 export interface SearchCallOptions extends SearchQueryOptions {
     cursor?: string | undefined
     fuzzy_match?: boolean | undefined

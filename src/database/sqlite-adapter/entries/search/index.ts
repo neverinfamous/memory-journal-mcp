@@ -11,7 +11,6 @@ export {
     isPlainProseMultiWord,
 } from './fts-sanitizer.js'
 export {
-    extractSnippet,
     type SearchQueryRow,
     getRecentEntries,
     getEntriesPage,

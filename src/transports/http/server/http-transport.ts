@@ -4,6 +4,7 @@ import type { McpServerFactory } from '../../../server/mcp-server/index.js'
 import express from 'express'
 import type { Express, Request, Response, RequestHandler, NextFunction } from 'express'
 import { logger } from '../../../utils/logger.js'
+import { isRecord } from '../../../utils/type-guards.js'
 import type { HttpTransportConfig, RateLimitEntry } from '../types.js'
 import {
     DEFAULT_MAX_BODY_BYTES,
@@ -233,32 +234,29 @@ export class HttpTransport {
         })
 
         this.app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
-            if (err !== null && typeof err === 'object' && 'type' in err) {
-                const errRecord = err as Record<string, unknown>
-                if (typeof errRecord['type'] === 'string') {
-                    const errType = errRecord['type']
-                    if (errType === 'entity.too.large') {
-                        res.status(413).json({
-                            jsonrpc: '2.0',
-                            error: {
-                                code: -32000,
-                                message: 'Payload Too Large: Maximum request body size exceeded',
-                            },
-                            id: null,
-                        })
-                        return
-                    }
-                    if (errType === 'entity.parse.failed') {
-                        res.status(400).json({
-                            jsonrpc: '2.0',
-                            error: {
-                                code: -32700,
-                                message: 'Parse error: Invalid JSON',
-                            },
-                            id: null,
-                        })
-                        return
-                    }
+            if (isRecord(err) && typeof err['type'] === 'string') {
+                const errType = err['type']
+                if (errType === 'entity.too.large') {
+                    res.status(413).json({
+                        jsonrpc: '2.0',
+                        error: {
+                            code: -32000,
+                            message: 'Payload Too Large: Maximum request body size exceeded',
+                        },
+                        id: null,
+                    })
+                    return
+                }
+                if (errType === 'entity.parse.failed') {
+                    res.status(400).json({
+                        jsonrpc: '2.0',
+                        error: {
+                            code: -32700,
+                            message: 'Parse error: Invalid JSON',
+                        },
+                        id: null,
+                    })
+                    return
                 }
             }
             next(err)

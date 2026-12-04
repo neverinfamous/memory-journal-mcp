@@ -60,6 +60,7 @@ async function readSingleExternalFile(
 async function readExternalFileChunks(
     fs: typeof FsPromises,
     path: typeof PathModule,
+    realpathNative: (target: string) => string,
     openFlags: number,
     assertSafeDirectoryPath: (dirPath: string, allowedRoots: string[]) => void,
     assertSafeFilePath: (filepath: string, allowedRoots: string[]) => void,
@@ -84,6 +85,9 @@ async function readExternalFileChunks(
 
     await chunks.reduce(async (prev, chunk) => {
         await prev
+        if (realpathNative(pinnedSourceDir) !== pinnedSourceDir) {
+            throw new Error('Source directory realpath changed during import scan.')
+        }
         assertSafeDirectoryPath(pinnedSourceDir, allowedRoots)
         const outcomes = await Promise.all(
             chunk.map((filename) =>
@@ -150,6 +154,7 @@ async function readAndConvertExternalFiles(
     return await readExternalFileChunks(
         fs,
         path,
+        realpathSync.native,
         openFlags,
         assertSafeDirectoryPath,
         assertSafeFilePath,

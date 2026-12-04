@@ -334,10 +334,8 @@ const APPEND_META_FIELDS = [
     'autoContext',
     'is_personal',
     'isPersonal',
-    'project_id',
-    'projectId',
-    'project_name',
-    'projectName',
+    'project_id', 'projectId', 'project', 'projectNumber',
+    'project_name', 'projectName',
     'anchors',
     'relationships',
     'use_test_db',
@@ -431,7 +429,7 @@ export function createAppendInterceptor(
                 if (field === 'use_test_db' || field === 'useTestDb') continue
                 const val = metadata[field]
                 if (val === undefined || payload[field] !== undefined) continue
-                if ((field === 'workspace' || field === 'workspaceId') && typeof val === 'string' && val.trim() === '') continue
+                if ((field === 'workspace' || field === 'workspaceId' || field === 'project' || field === 'projectNumber') && typeof val === 'string' && val.trim() === '') continue
                 payload[field] = val
             }
             for (const [k, val] of Object.entries(metadata)) {
