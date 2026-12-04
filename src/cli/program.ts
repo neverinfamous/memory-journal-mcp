@@ -1,8 +1,7 @@
 import { Command, type Help, type Option } from 'commander'
 import { match, P } from 'ts-pattern'
-import { ZodError, type ZodType } from 'zod'
+import type { ZodType } from 'zod'
 import { VERSION } from '../version.js'
-import { logAgentIssue } from '../utils/issue-logger.js'
 const optionGroups = new WeakMap<Option, string>()
 const commandAiInstructions = new WeakMap<Command, string>()
 
@@ -340,7 +339,7 @@ type CliValidationAction = {
 }['run']
 
 export function withValidation<T>(
-    schema: ZodType<T>,
+    schemaOrLoader: ZodType<T> | (() => Promise<ZodType<T>>),
     action: CliValidationAction
 ): (...args: unknown[]) => Promise<void> {
     return async (...args: unknown[]) => {
@@ -349,19 +348,23 @@ export function withValidation<T>(
             throw new TypeError('withValidation expected a Commander Command as the final argument');
         }
         const command = rawCommand;
-        // Commander's action handler args: (arg1, arg2, ..., options, command)
         const rawOptions = args.length > 1 ? args[args.length - 2] : {};
         const effectiveRawOptions = mergeGlobalJsonOption(command, rawOptions);
         try {
+            const schema = typeof schemaOrLoader === 'function' ? await schemaOrLoader() : schemaOrLoader;
             const validOptions = schema.parse(effectiveRawOptions);
             const newArgs = [...args];
-            // Replace rawOptions with validOptions in the args array
             if (newArgs.length > 1) {
                 newArgs[newArgs.length - 2] = validOptions;
             }
             await action(...newArgs);
         } catch (err: unknown) {
-            if (err instanceof ZodError) {
+            if (err instanceof Error && err.name === 'ZodError' && 'issues' in err) {
+                const [{ ZodError }, { logAgentIssue }] = await Promise.all([
+                    import('zod'),
+                    import('../utils/issue-logger.js'),
+                ]);
+                if (!(err instanceof ZodError)) throw err;
                 const errorMessages = err.issues.map((e: { path: PropertyKey[]; message: string }) => {
                     const path = e.path.length > 0 ? e.path.map(String).join('.') + ': ' : '';
                     return `${path}${e.message}`;
@@ -399,11 +402,13 @@ export function createProgram(): Command {
             // Ensure error messages strictly go to stderr to maintain stdout discipline
             writeErr: (str) => process.stderr.write(str),
             outputError: (str, write) => {
-                logAgentIssue({
-                    source: 'CLI',
-                    action: 'commander-parsing',
-                    input: process.argv.slice(2),
-                    error: str.trim()
+                void import('../utils/issue-logger.js').then(({ logAgentIssue }) => {
+                    logAgentIssue({
+                        source: 'CLI',
+                        action: 'commander-parsing',
+                        input: process.argv.slice(2),
+                        error: str.trim()
+                    });
                 });
 
                 if (str.includes('unknown option')) {

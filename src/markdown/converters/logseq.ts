@@ -52,7 +52,7 @@ function transformLogseqLine(
     mergedTags: Set<string>
 ): { line: string | null; hasTask: boolean; hasDoneTask: boolean } {
     let line = rawLine
-    if (applyLogseqPropertyLine(line, mjMeta, mergedTags)) {
+    if (line.includes('::') && applyLogseqPropertyLine(line, mjMeta, mergedTags)) {
         return { line: null, hasTask: false, hasDoneTask: false }
     }
 
@@ -66,14 +66,18 @@ function transformLogseqLine(
         hasDoneTask = true
     }
 
-    for (const match of line.matchAll(/(^|\s)#([a-zA-Z0-9_-]{1,128})\b/g)) {
-        if (match[2]) addBoundedTag(mergedTags, match[2].toLowerCase())
+    if (line.includes('#')) {
+        for (const match of line.matchAll(/(^|\s)#([a-zA-Z0-9_-]{1,128})\b/g)) {
+            if (match[2]) addBoundedTag(mergedTags, match[2].toLowerCase())
+        }
     }
 
-    line = line.replace(/\[\[([^\][\r\n]{1,500})\]\]/g, (_match: string, inner: string) => {
-        const parts = inner.split('|')
-        return (parts.length > 1 ? parts[1] : parts[0]) ?? ''
-    })
+    if (line.includes('[[')) {
+        line = line.replace(/\[\[([^\][\r\n]{1,500})\]\]/g, (_match: string, inner: string) => {
+            const parts = inner.split('|')
+            return (parts.length > 1 ? parts[1] : parts[0]) ?? ''
+        })
+    }
 
     return { line: line.trim() === '-' ? null : line, hasTask, hasDoneTask }
 }

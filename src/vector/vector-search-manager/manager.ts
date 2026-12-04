@@ -193,8 +193,8 @@ export class VectorSearchManager {
                 text,
                 modelName: this.modelName,
                 bypassQueryCache: options?.bypassQueryCache === true,
-                hasCustomGenerator: this.hasCustomEmbeddingGenerator(),
-                hasTransformers: this.transformers !== null,
+                hasCustomGenerator: () => this.hasCustomEmbeddingGenerator(),
+                hasTransformers: () => this.transformers !== null,
                 initialize: () => this.initialize(),
                 getDimensions: () => this.getDimensions(),
                 getPipeline: () => this.pipeline,
@@ -212,7 +212,7 @@ export class VectorSearchManager {
         return this.trackRead(() =>
             generateValidatedBatchEmbeddingsSettled({
                 texts,
-                hasCustomGenerator: this.hasCustomEmbeddingGenerator(),
+                hasCustomGenerator: () => this.hasCustomEmbeddingGenerator(),
                 initialize: () => this.initialize(),
                 getDimensions: () => this.getDimensions(),
                 getPipeline: () => this.pipeline,

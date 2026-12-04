@@ -229,35 +229,25 @@ function synthesizeFallbackAnchorContent(obj: Record<string, unknown>): boolean 
     return true
 }
 
-const KEY_ALIAS_ENTRIES: readonly [string, string][] = Object.entries(KEY_ALIAS_MAP)
 const CONTENT_ALIASES_SET = new Set<string>(CONTENT_ALIASES)
 
-function hasAnyKeyMatching(obj: Record<string, unknown>, predicate: (key: string) => boolean): boolean {
-    for (const k in obj) {
-        if (Object.hasOwn(obj, k) && predicate(k)) return true
-    }
-    return false
-}
-
 function remapAgentKeyAliases(obj: Record<string, unknown>): boolean {
-    if (!hasAnyKeyMatching(obj, (k) => Object.hasOwn(KEY_ALIAS_MAP, k))) {
-        return false
-    }
     let modified = false
-    for (const [badKey, goodKey] of KEY_ALIAS_ENTRIES) {
-        if (badKey in obj) {
-            if (
-                goodKey in obj &&
-                obj[goodKey] !== undefined &&
-                obj[badKey] !== undefined &&
-                !aliasValuesEquivalent(obj[goodKey], obj[badKey])
-            ) {
-                continue
-            }
-            if (obj[goodKey] === undefined && obj[badKey] !== undefined) obj[goodKey] = obj[badKey]
-            Reflect.deleteProperty(obj, badKey)
-            modified = true
+    for (const badKey of Object.keys(obj)) {
+        if (!Object.hasOwn(KEY_ALIAS_MAP, badKey)) continue
+        const goodKey = KEY_ALIAS_MAP[badKey]
+        if (goodKey === undefined) continue
+        if (
+            goodKey in obj &&
+            obj[goodKey] !== undefined &&
+            obj[badKey] !== undefined &&
+            !aliasValuesEquivalent(obj[goodKey], obj[badKey])
+        ) {
+            continue
         }
+        if (obj[goodKey] === undefined && obj[badKey] !== undefined) obj[goodKey] = obj[badKey]
+        Reflect.deleteProperty(obj, badKey)
+        modified = true
     }
     return modified
 }
@@ -280,7 +270,14 @@ export function healAgentHallucinations(val: unknown): unknown {
     }
     if (healValidationAndScoreFields(obj)) modified = true
 
-    if (hasAnyKeyMatching(obj, (k) => CONTENT_ALIASES_SET.has(k))) {
+    let hasContentAlias = false
+    for (const k in obj) {
+        if (Object.hasOwn(obj, k) && CONTENT_ALIASES_SET.has(k)) {
+            hasContentAlias = true
+            break
+        }
+    }
+    if (hasContentAlias) {
         for (const key of CONTENT_ALIASES) {
             if (!(key in obj)) continue
             if (obj['content'] === undefined && obj[key] !== undefined) {

@@ -396,9 +396,10 @@ export function escapeDelimiterChar(content: string, delimiter: string): string 
 export function replaceOutsideNonCode(
     src: string,
     regex: RegExp,
-    replacer: (match: string, ...captures: string[]) => string
+    replacer: (match: string, ...captures: string[]) => string,
+    prebuiltSpans?: readonly NonCodeSpan[]
 ): string {
-    let spans: readonly NonCodeSpan[] | undefined
+    let spans: readonly NonCodeSpan[] | undefined = prebuiltSpans
     return src.replace(regex, (...args: unknown[]) => {
         const match = typeof args[0] === 'string' ? args[0] : ''
         const lastArg = args.at(-1)

@@ -8,6 +8,26 @@ import {
     isCachedIssueDetailsOrNull,
 } from './cache-helpers.js'
 
+export interface IssueOrPrSummary {
+    kind: 'issue' | 'pull_request'
+    title: string
+    state: 'OPEN' | 'CLOSED' | 'MERGED'
+    milestone?: { number: number; title: string } | undefined
+}
+
+function isCachedIssueOrPrSummaryOrNull(
+    value: unknown
+): value is IssueOrPrSummary | null {
+    if (value === null) return true
+    if (typeof value !== 'object') return false
+    const v = value as Partial<IssueOrPrSummary>
+    return (
+        (v.kind === 'issue' || v.kind === 'pull_request') &&
+        typeof v.title === 'string' &&
+        (v.state === 'OPEN' || v.state === 'CLOSED' || v.state === 'MERGED')
+    )
+}
+
 export class IssuesManager {
     constructor(private client: GitHubClient) {}
 
@@ -113,6 +133,65 @@ export class IssuesManager {
                 return null
             }
             logger.error('Failed to get issue details', {
+                module: 'GitHub',
+                entityId: issueNumber,
+                error: error instanceof Error ? error.message : String(error),
+            })
+            throw error
+        }
+    }
+
+    async getIssueOrPrSummary(
+        owner: string,
+        repo: string,
+        issueNumber: number
+    ): Promise<IssueOrPrSummary | null> {
+        if (!this.client.octokit) {
+            throw new Error('GitHub API not available')
+        }
+
+        const cacheKey = `issue_or_pr:${owner}:${repo}:${String(issueNumber)}`
+        const cached = this.client.getCached(cacheKey)
+        if (isCachedIssueOrPrSummaryOrNull(cached)) return cached
+
+        try {
+            const response = await this.client.octokit.issues.get({
+                owner,
+                repo,
+                issue_number: issueNumber,
+            })
+
+            const issue = response.data
+            const isPr = Boolean(issue.pull_request)
+            const prMergedAt =
+                isPr &&
+                typeof issue.pull_request === 'object' &&
+                issue.pull_request !== null &&
+                'merged_at' in issue.pull_request
+                    ? (issue.pull_request as { merged_at?: string | null }).merged_at
+                    : undefined
+            const state: IssueOrPrSummary['state'] = prMergedAt
+                ? 'MERGED'
+                : issue.state === 'open'
+                  ? 'OPEN'
+                  : 'CLOSED'
+            const milestone = issue.milestone
+                ? { number: issue.milestone.number, title: issue.milestone.title }
+                : undefined
+            const summary: IssueOrPrSummary = {
+                kind: isPr ? 'pull_request' : 'issue',
+                title: issue.title,
+                state,
+                ...(milestone !== undefined ? { milestone } : {}),
+            }
+            this.client.setCache(cacheKey, summary)
+            return summary
+        } catch (error) {
+            if (error instanceof Error && 'status' in error && error.status === 404) {
+                this.client.setCache(cacheKey, null)
+                return null
+            }
+            logger.error('Failed to get issue/PR summary', {
                 module: 'GitHub',
                 entityId: issueNumber,
                 error: error instanceof Error ? error.message : String(error),

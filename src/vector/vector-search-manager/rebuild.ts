@@ -1,7 +1,7 @@
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import type { JournalEntry } from '../../types/index.js'
-import type { ProgressContext } from '../../utils/progress-utils.js'
-import { sendProgress } from '../../utils/progress-utils.js'
+import { type ProgressContext, sendProgress } from '../../utils/progress-utils.js'
+import { getRequestContext } from '../../utils/request-context.js'
 import { logger } from '../../utils/logger.js'
 import type { VectorSearchManager } from './manager.js'
 import { formatEntryForEmbedding } from './candidate-search.js'
@@ -286,13 +286,15 @@ async function processPageBatchesSequentially(
             indexed: ctx.stats.indexed,
             failed: ctx.stats.errorsCount,
         })
-        // eslint-disable-next-line no-await-in-loop
-        await sendProgress(
-            ctx.progress,
-            processedTotal,
-            ctx.totalEntries,
-            `Indexing... (${ctx.stats.indexed} indexed, ${ctx.stats.skipped} skipped)`
-        )
+        if (ctx.progress !== undefined || getRequestContext()?.progress !== undefined) {
+            // eslint-disable-next-line no-await-in-loop
+            await sendProgress(
+                ctx.progress,
+                processedTotal,
+                ctx.totalEntries,
+                `Indexing... (${ctx.stats.indexed} indexed, ${ctx.stats.skipped} skipped)`
+            )
+        }
     }
     return anyEmbedded
 }
@@ -321,8 +323,10 @@ async function runRebuildPagesSequentially(
                 indexed: ctx.stats.indexed,
                 failed: ctx.stats.errorsCount,
             })
-            // eslint-disable-next-line no-await-in-loop
-            await sendProgress(ctx.progress, processedTotal, ctx.totalEntries, `Indexing... (${ctx.stats.indexed} indexed, ${ctx.stats.skipped} skipped)`)
+            if (ctx.progress !== undefined || getRequestContext()?.progress !== undefined) {
+                // eslint-disable-next-line no-await-in-loop
+                await sendProgress(ctx.progress, processedTotal, ctx.totalEntries, `Indexing... (${ctx.stats.indexed} indexed, ${ctx.stats.skipped} skipped)`)
+            }
         } else {
             // Batch-prefetch anchors once per 200-entry page (zero N+1)
             const pageAnchorPaths = prefetchAnchorPathsMap(

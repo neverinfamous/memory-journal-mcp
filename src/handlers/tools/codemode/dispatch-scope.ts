@@ -16,6 +16,7 @@ import {
 import { checkSchemaAcceptsKey } from './dispatch-schema-introspection.js'
 import { autoPopulateGithubUrls } from './dispatch-github-urls.js'
 import { deepCamelToSnake } from './dispatch-key-normalizer.js'
+import { consumeFreshNormalizedRecord } from '../../../codemode/api/key-normalizer.js'
 
 export { checkSchemaAcceptsKey, deepCamelToSnake }
 
@@ -352,7 +353,9 @@ export async function normalizeDispatchParams(
     if (!isRecord(finalParams)) return { params: finalParams }
 
     const reg = activeProjectRegistry(sessionContext.config?.projectRegistry)
-    const paramsObj = finalParams === toolParams ? { ...finalParams } : finalParams
+    const isFreshFromNormalizer = consumeFreshNormalizedRecord(toolParams)
+    const paramsObj =
+        finalParams === toolParams && !isFreshFromNormalizer ? { ...finalParams } : finalParams
     const aliasDerivedWs = paramsObj['_alias_derived_workspace'] === true
     if (Object.hasOwn(paramsObj, '_alias_derived_workspace')) {
         delete paramsObj['_alias_derived_workspace']

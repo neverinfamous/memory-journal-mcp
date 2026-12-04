@@ -47,6 +47,7 @@ export interface VmExecutionContextOptions {
     activeTimers: Set<NodeJS.Timeout>
     executionLifecycle?: ExecutionLifecycleState
     nestedDepth?: number
+    bareGlobalCode?: string
 }
 
 const nestedRpcOverridesStorage = new AsyncLocalStorage<ScopedRpcOverrides>()

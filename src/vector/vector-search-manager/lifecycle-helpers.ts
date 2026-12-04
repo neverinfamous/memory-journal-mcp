@@ -309,7 +309,7 @@ export async function drainVectorPendingState(
 /** Generate settled per-item embeddings for a batch of texts, using tensor batching when available. */
 export async function generateValidatedBatchEmbeddingsSettled(opts: {
     texts: readonly string[]
-    hasCustomGenerator: boolean
+    hasCustomGenerator: boolean | (() => boolean)
     initialize: () => Promise<void>
     getDimensions: () => number | null
     getPipeline: () => unknown
@@ -323,7 +323,11 @@ export async function generateValidatedBatchEmbeddingsSettled(opts: {
     if (dims === null) {
         throw new Error('Vector search not initialized properly. Cannot rebuild index.')
     }
-    if (opts.hasCustomGenerator) {
+    const hasCustom =
+        typeof opts.hasCustomGenerator === 'function'
+            ? opts.hasCustomGenerator()
+            : opts.hasCustomGenerator
+    if (hasCustom) {
         return embedTextsSequentiallySettled(opts.texts, 0, opts.generateSingle)
     }
     return runPipelineBatchEmbeddingsSettled(

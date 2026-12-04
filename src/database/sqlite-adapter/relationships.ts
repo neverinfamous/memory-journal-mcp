@@ -62,17 +62,21 @@ export class RelationshipsManager {
         const scopeId = workspaceId === undefined ? undefined : effectiveWorkspace(workspaceId)
         const scoped = scopeId !== undefined && scopeId !== '*'
         const performInsert = (): number => {
-            const wsStmt = db.prepare<unknown[], { workspace_id: string }>(
-                `SELECT workspace_id FROM memory_journal WHERE id = ? AND deleted_at IS NULL${scoped ? ' AND workspace_id = ?' : ''}`
-            )
-            const getWs = (entryId: number): { workspace_id: string } | undefined =>
-                scoped ? wsStmt.get(entryId, scopeId) : wsStmt.get(entryId)
-            const fromRow = getWs(fromEntryId)
-            if (!fromRow) {
+            const rows = db
+                .prepare<unknown[], { id: number; workspace_id: string }>(
+                    `SELECT id, workspace_id FROM memory_journal WHERE id IN (?, ?) AND deleted_at IS NULL${scoped ? ' AND workspace_id = ?' : ''}`
+                )
+                .all(...(scoped ? [fromEntryId, toEntryId, scopeId] : [fromEntryId, toEntryId]))
+            let fromRowWs: string | undefined
+            let toRowWs: string | undefined
+            for (const row of rows) {
+                if (row.id === fromEntryId) fromRowWs = row.workspace_id
+                if (row.id === toEntryId) toRowWs = row.workspace_id
+            }
+            if (fromRowWs === undefined) {
                 throw new ResourceNotFoundError('Entry', String(fromEntryId))
             }
-            const toRow = getWs(toEntryId)
-            if (!toRow || (workspaceId === undefined && fromRow.workspace_id !== toRow.workspace_id)) {
+            if (toRowWs === undefined || (workspaceId === undefined && fromRowWs !== toRowWs)) {
                 throw new ResourceNotFoundError('Entry', String(toEntryId))
             }
 

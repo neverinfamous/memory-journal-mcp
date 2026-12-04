@@ -18,6 +18,12 @@ import {
 const CONTENT_LIKE_KEYS = new Set(['message', 'msg', 'name', 'heading', 'subject', 'description', 'content', 'comment'])
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const GITHUB_METHOD_TOKENS = new Set(['github', 'issue', 'issues', 'pr', 'prs', 'milestone', 'milestones'])
+const FRESH_NORMALIZED_RECORDS = new WeakSet()
+
+/** Returns true once when `record` was freshly created by `convertKeysToSnakeCase`. */
+export function consumeFreshNormalizedRecord(record: unknown): boolean {
+    return isRecord(record) && FRESH_NORMALIZED_RECORDS.delete(record)
+}
 
 function healArchitectureAndDecisionType(
     rawObj: Record<string, unknown>,
@@ -119,6 +125,7 @@ export function convertKeysToSnakeCase(obj: Record<string, unknown>, methodName?
 
     postProcessNormalizedKeys(result, methodLower)
     healArchitectureAndDecisionType(obj, result)
+    FRESH_NORMALIZED_RECORDS.add(result)
     return result
 }
 

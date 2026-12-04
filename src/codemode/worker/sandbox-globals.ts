@@ -29,6 +29,7 @@ export interface BuildSandboxGlobalsOptions {
     activeTimers?: Set<NodeJS.Timeout>
     healingEnabled?: boolean | undefined
     executionLifecycle?: ExecutionLifecycleState
+    readonly bareGlobalCode?: string
 }
 
 function createSafeTimerHelpers(
@@ -88,6 +89,38 @@ function isAllowedTeamGlobal(name: string): boolean {
 }
 
 const TEAM_GLOBAL_METHODS_CACHE = new WeakMap<readonly unknown[], readonly string[]>()
+const ROOT_KEY_SET_CACHE = new WeakMap<readonly unknown[], ReadonlySet<string>>()
+const DYNAMIC_GLOBAL_EVAL_RE = /\b(?:eval|Function)\b|(?:this|globalThis)\s*\[/
+
+function getCachedRootKeySet(rootKeys: readonly unknown[]): ReadonlySet<string> {
+    const cached = ROOT_KEY_SET_CACHE.get(rootKeys)
+    if (cached !== undefined) return cached
+    const set = new Set<string>()
+    for (const key of rootKeys) {
+        if (typeof key === 'string') set.add(key)
+    }
+    ROOT_KEY_SET_CACHE.set(rootKeys, set)
+    return set
+}
+
+function makeLazyMethodDescriptor(target: unknown, prop: string): PropertyDescriptor {
+    let resolved: unknown
+    let hasResolved = false
+    return {
+        enumerable: true,
+        configurable: true,
+        get(): unknown {
+            if (!hasResolved) {
+                resolved =
+                    typeof target === 'object' && target !== null
+                        ? Reflect.get(target, prop)
+                        : undefined
+                hasResolved = true
+            }
+            return resolved
+        },
+    }
+}
 
 function getTeamGlobalMethods(lazyNames: readonly unknown[]): readonly string[] {
     const cached = TEAM_GLOBAL_METHODS_CACHE.get(lazyNames)
@@ -106,7 +139,9 @@ function exposeLazyTopLevelMethods(
     sandbox: Record<string, unknown>,
     mjApi: Record<string, unknown>,
     rootKeySet: ReadonlySet<string> | undefined,
-    lazyDescriptors: PropertyDescriptorMap
+    lazyDescriptors: PropertyDescriptorMap,
+    needAllBareGlobals: boolean,
+    bareGlobalCode: string | undefined
 ): void {
     const lazyTopLevel = Reflect.get(mjApi, LAZY_TOP_LEVEL_METHOD_NAMES) as unknown
     if (!Array.isArray(lazyTopLevel)) return
@@ -119,34 +154,27 @@ function exposeLazyTopLevelMethods(
         ) {
             continue
         }
-        let resolved: unknown
-        let hasResolved = false
-        lazyDescriptors[topMethod] = {
-            enumerable: true,
-            configurable: true,
-            get(): unknown {
-                if (!hasResolved) {
-                    resolved = Reflect.get(mjApi, topMethod)
-                    hasResolved = true
-                }
-                return resolved
-            },
+        if (!needAllBareGlobals && bareGlobalCode !== undefined && !bareGlobalCode.includes(topMethod)) {
+            continue
         }
+        lazyDescriptors[topMethod] = makeLazyMethodDescriptor(mjApi, topMethod)
     }
 }
 
 function exposeApiMethodsOnSandbox(
     sandbox: Record<string, unknown>,
-    mjApi: Record<string, unknown>
+    mjApi: Record<string, unknown>,
+    bareGlobalCode?: string
 ): void {
+    const needAllBareGlobals =
+        bareGlobalCode === undefined || DYNAMIC_GLOBAL_EVAL_RE.test(bareGlobalCode)
     const lazyDescriptors: PropertyDescriptorMap = {}
     const apiOwnKeysRaw = Reflect.get(mjApi, API_OWN_KEYS) as unknown
     const isCustomRootKeys = Array.isArray(apiOwnKeysRaw)
     const rootKeys: readonly unknown[] = isCustomRootKeys ? apiOwnKeysRaw : Object.keys(mjApi)
-    const rootKeySet = isCustomRootKeys ? new Set<string>() : undefined
+    const rootKeySet = isCustomRootKeys ? getCachedRootKeySet(apiOwnKeysRaw) : undefined
     for (const key of rootKeys) {
         if (typeof key !== 'string') continue
-        rootKeySet?.add(key)
         const val = mjApi[key]
         if ((val === null || typeof val !== 'object') && typeof val !== 'function') continue
         const isTeamGroup = key === 'team'
@@ -161,24 +189,26 @@ function exposeApiMethodsOnSandbox(
                 ) {
                     continue
                 }
-                let resolved: unknown
-                let hasResolved = false
-                lazyDescriptors[groupMethod] = {
-                    enumerable: true,
-                    configurable: true,
-                    get(): unknown {
-                        if (!hasResolved) {
-                            resolved = Reflect.get(val, groupMethod)
-                            hasResolved = true
-                        }
-                        return resolved
-                    },
+                if (
+                    !needAllBareGlobals &&
+                    bareGlobalCode !== undefined &&
+                    !bareGlobalCode.includes(groupMethod)
+                ) {
+                    continue
                 }
+                lazyDescriptors[groupMethod] = makeLazyMethodDescriptor(val, groupMethod)
             }
         } else {
             for (const groupMethod of Object.keys(val)) {
                 if (groupMethod in sandbox || Object.hasOwn(lazyDescriptors, groupMethod)) continue
                 if (isTeamGroup && !isAllowedTeamGlobal(groupMethod)) continue
+                if (
+                    !needAllBareGlobals &&
+                    bareGlobalCode !== undefined &&
+                    !bareGlobalCode.includes(groupMethod)
+                ) {
+                    continue
+                }
                 const fn = Reflect.get(val, groupMethod) as unknown
                 if (typeof fn === 'function') sandbox[groupMethod] = fn
             }
@@ -192,7 +222,14 @@ function exposeApiMethodsOnSandbox(
         }
     }
 
-    exposeLazyTopLevelMethods(sandbox, mjApi, rootKeySet, lazyDescriptors)
+    exposeLazyTopLevelMethods(
+        sandbox,
+        mjApi,
+        rootKeySet,
+        lazyDescriptors,
+        needAllBareGlobals,
+        bareGlobalCode
+    )
     Object.defineProperties(sandbox, lazyDescriptors)
 }
 
@@ -266,6 +303,7 @@ export function buildSandboxGlobals(
     } = options
     const frozenPathShim = pathShim
     const frozenConsoleShim = consoleShim
+    const mirrorProxy = createReadonlyMirrorProxy(shimMj)
     const helpGlobal =
         shimMj['help'] !== undefined || mjApi['help'] !== undefined
             ? { help: shimMj['help'] ?? mjApi['help'] }
@@ -305,8 +343,8 @@ export function buildSandboxGlobals(
             core: shimMj,
             journal: shimMj,
             _journal: shimMj,
-            services: createReadonlyMirrorProxy(shimMj),
-            kernel: createReadonlyMirrorProxy(shimMj),
+            services: mirrorProxy,
+            kernel: mirrorProxy,
             path: frozenPathShim,
             __path: frozenPathShim,
             prepare: (sql?: string) =>
@@ -325,6 +363,6 @@ export function buildSandboxGlobals(
         createBlockedAndTimerGlobals(activeTimers, executionLifecycle)
     )
 
-    exposeApiMethodsOnSandbox(sandbox, mjApi)
+    exposeApiMethodsOnSandbox(sandbox, mjApi, options.bareGlobalCode)
     return Object.freeze(sandbox)
 }

@@ -61,12 +61,12 @@ beforeAll(async () => {
     db = new DatabaseAdapter(dbPath)
     await db.initialize()
     db.executeInTransaction(() => {
-        for (let i = 0; i < 50; i++) {
+        for (let i = 0; i < 1000; i++) {
             db.createEntry({
-                workspaceId: 'bench-ws',
-                projectNumber: 1,
-                content: `Code Mode benchmark entry ${i}`,
-                entryType: 'technical_note',
+                workspaceId: i % 5 === 0 ? 'bench-ws' : `ws-${i % 5}`,
+                projectNumber: (i % 4) + 1,
+                content: `Code Mode benchmark entry ${i} analyzing query selectivity and worker RPC overhead`,
+                entryType: i % 3 === 0 ? 'project_decision' : 'technical_note',
             })
         }
     })

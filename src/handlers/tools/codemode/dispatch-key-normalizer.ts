@@ -27,10 +27,67 @@ function hasDefinedKey(obj: Record<string, unknown>, keys: readonly string[]): b
 }
 
 function hasNestedObject(obj: Record<string, unknown>): boolean {
-    for (const v of Object.values(obj)) {
+    for (const key in obj) {
+        if (!Object.hasOwn(obj, key)) continue
+        const v = obj[key]
         if (typeof v === 'object' && v !== null) return true
     }
     return false
+}
+
+function isCanonicalRecordWithoutNestedWork(
+    obj: Record<string, unknown>,
+    depth: number,
+    acceptsKey?: (key: string) => boolean
+): boolean {
+    for (const k in obj) {
+        if (!Object.hasOwn(obj, k)) continue
+        if (FORBIDDEN_KEYS.has(k)) return false
+        const v = obj[k]
+        if (typeof v === 'object' && v !== null) {
+            if (!Array.isArray(v)) return false
+            for (const item of v) {
+                if (typeof item === 'object' && item !== null) return false
+            }
+        }
+        if (OPAQUE_VALUE_KEYS.has(k)) {
+            if (toSnakeCaseKey(k) !== k) return false
+            continue
+        }
+        const snakeKey = toSnakeCaseKey(k)
+        if (snakeKey !== k) return false
+        if (depth === 0 && (snakeKey === 'id' || snakeKey === 'ids') && !(acceptsKey?.(snakeKey) ?? false)) {
+            return false
+        }
+    }
+    return true
+}
+
+function deepCamelToSnakeArray(
+    arr: unknown[],
+    depth: number,
+    memo?: WeakMap<object, unknown>
+): unknown {
+    if (memo?.has(arr)) return memo.get(arr)
+    let hasObjectItem = false
+    for (const item of arr) {
+        if (typeof item === 'object' && item !== null) {
+            hasObjectItem = true
+            break
+        }
+    }
+    if (!hasObjectItem) return arr
+    const activeMemo = memo ?? new WeakMap<object, unknown>()
+    const mapped: unknown[] = []
+    activeMemo.set(arr, mapped)
+    for (const item of arr) {
+        mapped.push(
+            typeof item === 'object' && item !== null
+                ? deepCamelToSnake(item, depth + 1, undefined, activeMemo)
+                : item
+        )
+    }
+    return mapped
 }
 
 /**
@@ -46,26 +103,12 @@ export function deepCamelToSnake(
     memo?: WeakMap<object, unknown>
 ): unknown {
     if (depth > 12) return obj
-    if (Array.isArray(obj)) {
-        if (memo?.has(obj)) return memo.get(obj)
-        const activeMemo =
-            memo ??
-            (depth > 0 || obj.some((item) => typeof item === 'object' && item !== null)
-                ? new WeakMap<object, unknown>()
-                : undefined)
-        const mapped: unknown[] = []
-        if (activeMemo !== undefined) activeMemo.set(obj, mapped)
-        for (const item of obj) {
-            mapped.push(
-                typeof item === 'object' && item !== null
-                    ? deepCamelToSnake(item, depth + 1, undefined, activeMemo)
-                    : item
-            )
-        }
-        return mapped
-    }
+    if (Array.isArray(obj)) return deepCamelToSnakeArray(obj, depth, memo)
     if (!isRecord(obj)) return obj
     if (memo?.has(obj)) return memo.get(obj)
+    if (memo === undefined && isCanonicalRecordWithoutNestedWork(obj, depth, acceptsKey)) {
+        return obj
+    }
 
     const activeMemo =
         memo ?? (depth > 0 || hasNestedObject(obj) ? new WeakMap<object, unknown>() : undefined)

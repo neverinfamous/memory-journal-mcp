@@ -124,22 +124,37 @@ afterAll(() => {
     logger.setLevel((savedLogLevel ?? 'info') as LogLevel)
 })
 
+let benchSink = 0
+const PRECOMPUTED_IMPORTANCE_IDS = Array.from({ length: 256 }, (_, idx) => ((idx * 37) % 800) + 1)
+const PRECOMPUTED_UPDATE_IDS = Array.from({ length: 256 }, (_, idx) => ((idx * 41) % 1000) + 1)
+let importanceCursor = 0
+let updateCursor = 0
+
 test('getRecentEntries (limit 50)', async ({ bench }) => {
     await bench('getRecentEntries (limit 50)', () => {
-        readDb.getRecentEntries(50)
+        for (let i = 0; i < 200; i++) {
+            benchSink ^= readDb.getRecentEntries(50).length
+        }
     }).run()
+    if (benchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
 test('getRecentEntries (scoped workspace + project)', async ({ bench }) => {
     await bench('getRecentEntries (scoped workspace + project)', () => {
-        readDb.getRecentEntries(50, undefined, 'timestamp', undefined, false, 'bench-ws', 1)
+        for (let i = 0; i < 200; i++) {
+            benchSink ^= readDb.getRecentEntries(50, undefined, 'timestamp', undefined, false, 'bench-ws', 1).length
+        }
     }).run()
+    if (benchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
 test('getEntriesByIds (batch 50)', async ({ bench }) => {
     await bench('getEntriesByIds (batch 50)', () => {
-        readDb.getEntriesByIds(batch50Ids, 'default')
+        for (let i = 0; i < 200; i++) {
+            benchSink ^= readDb.getEntriesByIds(batch50Ids, 'default').size
+        }
     }).run()
+    if (benchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
 test('searchEntries (content match)', async ({ bench }) => {
@@ -179,34 +194,44 @@ test('searchEntries (filter-only anchor_path + excludeInvalidated)', async ({ be
 test('getNeighborSummariesForEntries (batch 20)', async ({ bench }) => {
     const sample20 = batch50Ids.slice(0, 20)
     await bench('getNeighborSummariesForEntries (batch 20)', () => {
-        readDb.getNeighborSummariesForEntries(sample20, { workspaceId: 'default', maxPerEntry: 5 })
+        for (let i = 0; i < 200; i++) {
+            benchSink ^= readDb.getNeighborSummariesForEntries(sample20, { workspaceId: 'default', maxPerEntry: 5 }).size
+        }
     }).run()
+    if (benchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
 test('calculateImportance', async ({ bench }) => {
     await bench('calculateImportance', () => {
-        const randomId = Math.floor(Math.random() * 800) + 1
-        readDb.calculateImportance(randomId)
+        for (let i = 0; i < 200; i++) {
+            const id = PRECOMPUTED_IMPORTANCE_IDS[importanceCursor++ & 255] ?? 1
+            benchSink ^= Math.round(readDb.calculateImportance(id).score * 1000)
+        }
     }).run()
+    if (benchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
 test('createEntry', async ({ bench }) => {
-    await bench('createEntry', () => {
-        writeDb.createEntry({
-            workspaceId: 'default',
-            projectNumber: 1,
-            content: 'Benchmark test entry content that represents a typical journal entry size.',
-            entryType: 'project_decision',
-            tags: ['benchmark', 'test'],
-        })
-    }).run()
+    await bench(
+        'createEntry',
+        () => {
+            writeDb.createEntry({
+                workspaceId: 'default',
+                projectNumber: 1,
+                content: 'Benchmark test entry content that represents a typical journal entry size.',
+                entryType: 'project_decision',
+                tags: ['benchmark', 'test'],
+            })
+        },
+        { iterations: 200, warmupIterations: 20 }
+    ).run()
 })
 
 test('updateEntry', async ({ bench }) => {
     await bench('updateEntry', () => {
-        const randomId = Math.floor(Math.random() * 1000) + 1
-        updateDb.updateEntry(randomId, {
-            content: `Updated benchmark content ${Date.now()}`,
+        const id = PRECOMPUTED_UPDATE_IDS[updateCursor++ & 255] ?? 1
+        updateDb.updateEntry(id, {
+            content: `Updated benchmark content ${String(updateCursor)}`,
         })
     }).run()
 })

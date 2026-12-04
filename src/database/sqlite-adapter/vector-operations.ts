@@ -41,17 +41,25 @@ export class VectorOperations {
     }
 
     upsertVectors(vectors: { entryId: number; embedding: Float32Array }[]): void {
+        if (vectors.length === 0) return
+        const deduped = new Map<bigint, Float32Array>()
+        for (const vec of vectors) {
+            deduped.set(BigInt(vec.entryId), vec.embedding)
+        }
+        const uniqueIds = Array.from(deduped.keys())
         const db = this.connection.getNativeDb()
-        const deleteStmt = db.prepare('DELETE FROM vec_embeddings WHERE entry_id = ?')
         const insertStmt = db.prepare(
             'INSERT INTO vec_embeddings(entry_id, embedding) VALUES (?, ?)'
         )
 
         runImmediateWriteTx(db, () => {
-            for (const vec of vectors) {
-                const bigId = BigInt(vec.entryId)
-                deleteStmt.run(bigId)
-                insertStmt.run(bigId, vec.embedding)
+            for (const { placeholders, params } of bucketInParams(uniqueIds)) {
+                db.prepare(`DELETE FROM vec_embeddings WHERE entry_id IN (${placeholders})`).run(
+                    ...params
+                )
+            }
+            for (const [bigId, embedding] of deduped) {
+                insertStmt.run(bigId, embedding)
             }
         })
     }

@@ -226,12 +226,14 @@ export function healAutoContext(result: Record<string, unknown>): void {
     if (!('auto_context' in result)) return
     const ac = result['auto_context']
     if (typeof ac === 'string') {
+        const trimmed = ac.trim()
+        if (!trimmed.startsWith('{')) return
         try {
             let parsed: unknown
             try {
-                parsed = JSON.parse(ac) as unknown
+                parsed = JSON.parse(trimmed) as unknown
             } catch {
-                parsed = JSON.parse(ac.replace(/'/g, '"')) as unknown
+                parsed = JSON.parse(trimmed.replace(/'/g, '"')) as unknown
             }
             if (!isRecord(parsed)) return
             let changed = false

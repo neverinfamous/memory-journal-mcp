@@ -103,27 +103,38 @@ export function getEntriesByProject(
     return rowsToEntries(tagsMgr, rows)
 }
 
+type CompositeScopedEntityColumn = 'issue_number' | 'pr_number' | 'workflow_run_id' | 'session_id'
+
+function getEntriesByCompositeEntityColumn(
+    context: EntriesSharedContext,
+    column: CompositeScopedEntityColumn,
+    value: number | string,
+    limit: number,
+    workspaceId?: string
+): JournalEntry[] {
+    const { db, tagsMgr } = context
+    const params: unknown[] = [value]
+    const scopeId = effectiveWorkspace(workspaceId)
+    const wsFilter = scopeId !== '*' ? ' AND workspace_id = ?' : ''
+    if (scopeId !== '*') params.push(scopeId)
+    params.push(limit)
+    // Unary `+` on unscoped (`'*'`) queries keeps SQLite on the entity index instead of flipping to `idx_memory_journal_recent`.
+    const orderBy = scopeId === '*' ? 'ORDER BY +timestamp DESC, +id DESC' : 'ORDER BY timestamp DESC, id DESC'
+    const rows = db
+        .prepare(
+            `SELECT ${ENTRY_COLUMNS} FROM memory_journal WHERE deleted_at IS NULL AND ${column} = ?${wsFilter} ${orderBy} LIMIT ?`
+        )
+        .all(...params)
+    return rowsToEntries(tagsMgr, rows)
+}
+
 export function getEntriesByIssue(
     context: EntriesSharedContext,
     issueNumber: number,
     limit = 50,
     workspaceId?: string
 ): JournalEntry[] {
-    const { db, tagsMgr } = context
-    const params: unknown[] = [issueNumber]
-    let wsFilter = ''
-    const scopeId = effectiveWorkspace(workspaceId)
-    if (scopeId !== '*') {
-        wsFilter = ' AND workspace_id = ?'
-        params.push(scopeId)
-    }
-    params.push(limit)
-    const rows = db
-        .prepare(
-            `SELECT ${ENTRY_COLUMNS} FROM memory_journal WHERE deleted_at IS NULL AND issue_number = ?${wsFilter} ORDER BY timestamp DESC, id DESC LIMIT ?`
-        )
-        .all(...params)
-    return rowsToEntries(tagsMgr, rows)
+    return getEntriesByCompositeEntityColumn(context, 'issue_number', issueNumber, limit, workspaceId)
 }
 
 export function getEntriesByPR(
@@ -132,21 +143,7 @@ export function getEntriesByPR(
     limit = 50,
     workspaceId?: string
 ): JournalEntry[] {
-    const { db, tagsMgr } = context
-    const params: unknown[] = [prNumber]
-    let wsFilter = ''
-    const scopeId = effectiveWorkspace(workspaceId)
-    if (scopeId !== '*') {
-        wsFilter = ' AND workspace_id = ?'
-        params.push(scopeId)
-    }
-    params.push(limit)
-    const rows = db
-        .prepare(
-            `SELECT ${ENTRY_COLUMNS} FROM memory_journal WHERE deleted_at IS NULL AND pr_number = ?${wsFilter} ORDER BY timestamp DESC, id DESC LIMIT ?`
-        )
-        .all(...params)
-    return rowsToEntries(tagsMgr, rows)
+    return getEntriesByCompositeEntityColumn(context, 'pr_number', prNumber, limit, workspaceId)
 }
 
 export function getEntriesByWorkflowRun(
@@ -155,21 +152,7 @@ export function getEntriesByWorkflowRun(
     limit = 50,
     workspaceId?: string
 ): JournalEntry[] {
-    const { db, tagsMgr } = context
-    const params: unknown[] = [workflowRunId]
-    let wsFilter = ''
-    const scopeId = effectiveWorkspace(workspaceId)
-    if (scopeId !== '*') {
-        wsFilter = ' AND workspace_id = ?'
-        params.push(scopeId)
-    }
-    params.push(limit)
-    const rows = db
-        .prepare(
-            `SELECT ${ENTRY_COLUMNS} FROM memory_journal WHERE deleted_at IS NULL AND workflow_run_id = ?${wsFilter} ORDER BY timestamp DESC, id DESC LIMIT ?`
-        )
-        .all(...params)
-    return rowsToEntries(tagsMgr, rows)
+    return getEntriesByCompositeEntityColumn(context, 'workflow_run_id', workflowRunId, limit, workspaceId)
 }
 
 export function getEntriesBySession(
@@ -178,19 +161,5 @@ export function getEntriesBySession(
     limit = 50,
     workspaceId?: string
 ): JournalEntry[] {
-    const { db, tagsMgr } = context
-    const params: unknown[] = [sessionId]
-    let wsFilter = ''
-    const scopeId = effectiveWorkspace(workspaceId)
-    if (scopeId !== '*') {
-        wsFilter = ' AND workspace_id = ?'
-        params.push(scopeId)
-    }
-    params.push(limit)
-    const rows = db
-        .prepare(
-            `SELECT ${ENTRY_COLUMNS} FROM memory_journal WHERE deleted_at IS NULL AND session_id = ?${wsFilter} ORDER BY timestamp DESC, id DESC LIMIT ?`
-        )
-        .all(...params)
-    return rowsToEntries(tagsMgr, rows)
+    return getEntriesByCompositeEntityColumn(context, 'session_id', sessionId, limit, workspaceId)
 }

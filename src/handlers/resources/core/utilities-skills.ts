@@ -279,16 +279,12 @@ async function handleSkillsResource(
             string,
             { name: string; path: string; excerpt: string; source: string }
         >()
-        if (shippedSkillsDir) {
-            for (const skill of await scanSkillsDir(shippedSkillsDir, 'shipped')) {
-                skillMap.set(skill.name, skill)
-            }
-        }
-        if (userSkillsDir) {
-            for (const skill of await scanSkillsDir(userSkillsDir, 'user')) {
-                skillMap.set(skill.name, skill)
-            }
-        }
+        const [shippedSkills, userSkills] = await Promise.all([
+            shippedSkillsDir ? scanSkillsDir(shippedSkillsDir, 'shipped') : Promise.resolve([]),
+            userSkillsDir ? scanSkillsDir(userSkillsDir, 'user') : Promise.resolve([]),
+        ])
+        for (const skill of shippedSkills) skillMap.set(skill.name, skill)
+        for (const skill of userSkills) skillMap.set(skill.name, skill)
         const skills = [...skillMap.values()].sort((a, b) => a.name.localeCompare(b.name))
         setCachedSkillsEntry(currentDirs, { skills, timestamp: Date.now() })
         return buildSkillsPayloadResult(skills)

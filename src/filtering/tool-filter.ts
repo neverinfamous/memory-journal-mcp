@@ -395,19 +395,41 @@ const MUTATING_NON_EXEMPT_TOOLS = new Set<string>([
     'team_consolidate_authors',
 ])
 
+const EFFECTIVE_READONLY_CACHE = new WeakMap<
+    ToolFilterConfig,
+    { raw: string; rules: ToolFilterConfig['rules']; enabledSize: number; result: boolean }
+>()
+
 /**
  * Returns true when a parsed `--tool-filter` configuration permits zero mutating operations,
  * accounting for `readonly`, `-write`, and read-only groups even though `ALWAYS_ENABLED_TOOLS`
  * automatically keeps `mj_execute_code` and `update_configuration` in `enabledTools`.
  */
 export function isFilterEffectivelyReadOnly(filterConfig: ToolFilterConfig): boolean {
+    const cached = EFFECTIVE_READONLY_CACHE.get(filterConfig)
+    if (
+        cached?.raw === filterConfig.raw &&
+        cached.rules === filterConfig.rules &&
+        cached.enabledSize === filterConfig.enabledTools.size
+    ) {
+        return cached.result
+    }
+    const cacheAndReturn = (result: boolean): boolean => {
+        EFFECTIVE_READONLY_CACHE.set(filterConfig, {
+            raw: filterConfig.raw,
+            rules: filterConfig.rules,
+            enabledSize: filterConfig.enabledTools.size,
+            result,
+        })
+        return result
+    }
     const readonlyState = getCachedReadonlyFilterState(filterConfig.raw, READONLY_FILTER_OPS)
     if (readonlyState.active) {
         const postIncluded = readonlyState.postIncluded
         for (const t of filterConfig.enabledTools) {
-            if (MUTATING_NON_EXEMPT_TOOLS.has(t) && postIncluded.has(t)) return false
+            if (MUTATING_NON_EXEMPT_TOOLS.has(t) && postIncluded.has(t)) return cacheAndReturn(false)
         }
-        return true
+        return cacheAndReturn(true)
     }
 
     let explicitCodemode = false
@@ -432,10 +454,10 @@ export function isFilterEffectivelyReadOnly(filterConfig: ToolFilterConfig): boo
             explicitCodemode = false
         }
     }
-    if (explicitCodemode) return false
+    if (explicitCodemode) return cacheAndReturn(false)
 
     for (const t of filterConfig.enabledTools) {
-        if (MUTATING_NON_EXEMPT_TOOLS.has(t)) return false
+        if (MUTATING_NON_EXEMPT_TOOLS.has(t)) return cacheAndReturn(false)
     }
-    return true
+    return cacheAndReturn(true)
 }

@@ -162,8 +162,10 @@ export function createAuthMiddleware(
         const clientIp = getClientIp(req)
         let identity = identityCache.get(clientIp)
         if (identity !== undefined) {
-            identityCache.delete(clientIp)
-            identityCache.set(clientIp, identity)
+            if (identityCache.size > 1) {
+                identityCache.delete(clientIp)
+                identityCache.set(clientIp, identity)
+            }
         } else {
             const hashInput = `${authToken}:${clientIp}`
             const identityHash = createHash('sha256').update(hashInput).digest('hex').substring(0, 12)

@@ -61,8 +61,10 @@ function getEnvRateLimitMax(): number {
 function getCachedIpDigest(clientIp: string): string {
     const cached = IP_DIGEST_CACHE.get(clientIp)
     if (cached !== undefined) {
-        IP_DIGEST_CACHE.delete(clientIp)
-        IP_DIGEST_CACHE.set(clientIp, cached)
+        if (IP_DIGEST_CACHE.size > 1) {
+            IP_DIGEST_CACHE.delete(clientIp)
+            IP_DIGEST_CACHE.set(clientIp, cached)
+        }
         return cached
     }
     const digest = createHash('sha256').update(clientIp).digest('hex')
@@ -135,8 +137,10 @@ export function checkRateLimit(
     entry.lastSeen = now
 
     // Re-insert to maintain LRU order (O(1))
-    rateLimitMap.delete(clientIdentity)
-    rateLimitMap.set(clientIdentity, entry)
+    if (rateLimitMap.size > 1) {
+        rateLimitMap.delete(clientIdentity)
+        rateLimitMap.set(clientIdentity, entry)
+    }
 
     if (entry.count >= maxRequests) {
         const retryAfterSeconds = Math.ceil((entry.resetTime - now) / 1000)

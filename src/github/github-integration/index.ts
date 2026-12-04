@@ -1,6 +1,6 @@
 import type { RepoInfo, IssueDetails, PullRequestDetails, LocalGitStatus, RateLimitSnapshot, GitHubRateLimitResponse } from './types.js'
 import { GitHubClient } from './client.js'
-import { IssuesManager } from './issues.js'
+import { IssuesManager, type IssueOrPrSummary } from './issues.js'
 import { PullRequestsManager } from './pull-requests.js'
 import { ProjectsManager } from './projects.js'
 import { MilestonesManager } from './milestones.js'
@@ -147,6 +147,14 @@ export class GitHubIntegration {
 
     async getIssue(owner: string, repo: string, issueNumber: number): Promise<IssueDetails | null> {
         return this.issuesManager.getIssue(owner, repo, issueNumber)
+    }
+
+    async getIssueOrPrSummary(
+        owner: string,
+        repo: string,
+        issueNumber: number
+    ): Promise<IssueOrPrSummary | null> {
+        return this.issuesManager.getIssueOrPrSummary(owner, repo, issueNumber)
     }
 
     async getIssueComments(

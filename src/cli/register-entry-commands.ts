@@ -2,7 +2,6 @@ import type { Command } from 'commander'
 import { addAgentInstructions, withGroup, withValidation } from './program.js'
 import { addCoreOptions, addDatabaseOptions, addOutputOptions } from './option-groups.js'
 import { lazyAction } from './lazy-action.js'
-import { createEntryOptionsSchema, updateEntryOptionsSchema } from './schemas.js'
 import { ENTRY_TYPES } from '../types/entities.js'
 
 /**
@@ -73,7 +72,7 @@ export function registerEntryCommands(program: Command): void {
     finishEntryCommand(createEntryCmd)
     createEntryCmd.action(
         withValidation(
-            createEntryOptionsSchema,
+            () => import('./schemas.js').then((m) => m.createEntryOptionsSchema),
             lazyAction(async () => (await import('./commands/entry.js')).createEntryAction)
         )
     )
@@ -99,7 +98,7 @@ export function registerEntryCommands(program: Command): void {
     finishEntryCommand(updateEntryCmd)
     updateEntryCmd.action(
         withValidation(
-            updateEntryOptionsSchema,
+            () => import('./schemas.js').then((m) => m.updateEntryOptionsSchema),
             lazyAction(async () => (await import('./commands/entry.js')).updateEntryAction)
         )
     )

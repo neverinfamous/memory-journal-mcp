@@ -35,6 +35,20 @@ export async function resolveReferences(
         const repo = ref.repo ?? defaultRepo
 
         try {
+            if (typeof (github as { getIssueOrPrSummary?: unknown }).getIssueOrPrSummary === 'function') {
+                const summary = await github.getIssueOrPrSummary(owner, repo, ref.number)
+                if (summary) {
+                    return {
+                        ...ref,
+                        type: summary.kind,
+                        title: summary.title,
+                        state: summary.state,
+                        ...(summary.milestone !== undefined ? { milestone: summary.milestone } : {}),
+                    }
+                }
+                return { ...ref, type: 'unknown' }
+            }
+
             const issueDetails = await github.getIssue(owner, repo, ref.number)
             if (issueDetails) {
                 return {

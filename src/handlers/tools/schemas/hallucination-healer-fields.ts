@@ -21,11 +21,6 @@ function isUnknownArray(val: unknown): val is unknown[] {
 }
 
 const TITLE_KEYS = ['title', 'heading', 'subject', 'name'] as const
-let cachedRelationKeyEntries: [string, string][] | undefined
-
-function getRelationKeyEntries(): [string, string][] {
-    return (cachedRelationKeyEntries ??= Object.entries(RELATION_KEY_MAP))
-}
 
 /** Fold title/heading/subject/name aliases into the content as a markdown heading. */
 function healTitleField(obj: Record<string, unknown>): boolean {
@@ -285,8 +280,10 @@ export function healRelationshipFields(obj: Record<string, unknown>): boolean {
         modified = true
     }
 
-    for (const [key, canonicalType] of getRelationKeyEntries()) {
-        if (!(key in obj)) continue
+    for (const key of Object.keys(obj)) {
+        if (!Object.hasOwn(RELATION_KEY_MAP, key)) continue
+        const canonicalType = RELATION_KEY_MAP[key]
+        if (canonicalType === undefined) continue
         const val = obj[key]
 
         if (

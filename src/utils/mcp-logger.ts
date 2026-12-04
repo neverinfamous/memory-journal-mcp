@@ -187,7 +187,8 @@ export class McpLogger {
         record: Record<string, unknown>,
         depth = 0,
         seen = new WeakSet(),
-        budget: ScrubBudget = { count: 0 }
+        budget: ScrubBudget = { count: 0 },
+        skipRootMessage = false
     ): Record<string, unknown> {
         const sanitized = createNullProtoRecord()
         const entries = Object.entries(record)
@@ -197,6 +198,7 @@ export class McpLogger {
             if (pair === undefined) continue
             const [k, v] = pair
             if (
+                (skipRootMessage && k === 'message') ||
                 k === '__proto__' ||
                 k === 'constructor' ||
                 k === 'prototype' ||
@@ -217,17 +219,17 @@ export class McpLogger {
         return sanitized
     }
 
-    private sanitizeData(data: LogData): LogData {
-        const { message: rawMessage, ...restData } = data
+    private sanitizeData(data: LogData): Record<string, unknown> {
         const cleanedMessage =
-            typeof rawMessage === 'string'
-                ? sanitizeErrorForLogging(sliceForLogScrub(rawMessage)).replace(/[\r\n]+/g, ' ')
+            typeof data.message === 'string'
+                ? sanitizeErrorForLogging(sliceForLogScrub(data.message)).replace(/[\r\n]+/g, ' ')
                 : ''
         const rootSeen = new WeakSet()
         rootSeen.add(data)
         try {
-            const rest = this.sanitizePlainRecord(restData, 0, rootSeen, { count: 0 })
-            return { ...rest, message: cleanedMessage }
+            const sanitized = this.sanitizePlainRecord(data, 0, rootSeen, { count: 0 }, true)
+            sanitized['message'] = cleanedMessage
+            return sanitized
         } finally {
             rootSeen.delete(data)
         }
@@ -236,26 +238,31 @@ export class McpLogger {
     /**
      * Format message for stderr fallback
      */
-    private formatSanitizedForStderr(level: McpLogLevel, loggerName: string, sanitized: LogData): string {
+    private formatSanitizedForStderr(
+        level: McpLogLevel,
+        loggerName: string,
+        sanitized: Record<string, unknown>
+    ): string {
         const timestamp = new Date().toISOString()
         const levelUpper = level.toUpperCase().padEnd(9)
         const safeLogger = sanitizeErrorForLogging(sliceForLogScrub(loggerName)).replace(/[\r\n]+/g, ' ')
         const module = safeLogger ? `[${safeLogger}]` : ''
+        const msg = typeof sanitized['message'] === 'string' ? sanitized['message'] : ''
 
-        let formatted = `[${timestamp}] [${levelUpper}] ${module} ${sanitized.message}`
+        let formatted = `[${timestamp}] [${levelUpper}] ${module} ${msg}`
 
-        // Add extra context (filter out message and module)
-        const extras: Record<string, unknown> = {}
         let hasExtras = false
         for (const key in sanitized) {
             if (!Object.hasOwn(sanitized, key) || key === 'message' || key === 'module') continue
-            extras[key] = sanitized[key]
             hasExtras = true
+            break
         }
 
         if (hasExtras) {
             try {
-                formatted += ` ${JSON.stringify(extras)}`
+                formatted += ` ${JSON.stringify(sanitized, function (this: unknown, key: string, value: unknown): unknown {
+                    return this === sanitized && (key === 'message' || key === 'module') ? undefined : value
+                })}`
             } catch {
                 formatted += ' {"_serializationError":"unserializable log context"}'
             }

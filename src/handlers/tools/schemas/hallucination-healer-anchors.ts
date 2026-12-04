@@ -79,6 +79,12 @@ function normalizeAnchorContainer(obj: Record<string, unknown>): boolean {
     return modified
 }
 
+const ANCHOR_PATH_ALIAS_KEYS: ReadonlySet<string> = new Set([
+    'anchor_path', 'anchorPath', 'path', 'file', 'file_path', 'filepath', 'filePath',
+    'value', 'target', 'uri', 'location',
+])
+const ANCHOR_TYPE_ALIAS_KEYS: ReadonlySet<string> = new Set(['anchor_type', 'anchorType', 'type'])
+
 function normalizeSingleAnchorItem(
     item: unknown
 ): { drop?: boolean; value?: unknown; changed: boolean } {
@@ -131,19 +137,14 @@ function normalizeSingleAnchorItem(
         anchor_type: normalizedType,
         ...(mappedStatus !== undefined ? { status: mappedStatus } : {}),
     }
-    const pathAliasKeys = new Set([
-        'anchor_path', 'anchorPath', 'path', 'file', 'file_path', 'filepath', 'filePath',
-        'value', 'target', 'uri', 'location',
-    ])
-    const typeAliasKeys = new Set(['anchor_type', 'anchorType', 'type'])
     for (const [k, v] of Object.entries(itemObj)) {
-        if (pathAliasKeys.has(k)) {
+        if (ANCHOR_PATH_ALIAS_KEYS.has(k)) {
             if (typeof v === 'string' ? v.trim().replace(/\\/g, '/') !== normalizedPath : v !== undefined) {
                 rebuilt[k] = v
             }
             continue
         }
-        if (typeAliasKeys.has(k)) {
+        if (ANCHOR_TYPE_ALIAS_KEYS.has(k)) {
             if (typeof v === 'string' && v.trim() !== '' ? v.trim() !== normalizedType : v !== undefined) {
                 rebuilt[k] = v
             }

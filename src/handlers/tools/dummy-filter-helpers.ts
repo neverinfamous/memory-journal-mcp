@@ -123,19 +123,39 @@ export function resolveDummyTargetInfo(name: string): DummyTargetInfo | undefine
     return undefined
 }
 
+const RULE_OUTCOME_MAP_CACHE = new WeakMap<
+    ToolFilterConfig['rules'],
+    { length: number; map: ReadonlyMap<string, { index: number; excluded: boolean }> }
+>()
+
+function getRuleOutcomeMap(
+    rules: ToolFilterConfig['rules']
+): ReadonlyMap<string, { index: number; excluded: boolean }> {
+    const cached = RULE_OUTCOME_MAP_CACHE.get(rules)
+    if (cached?.length === rules.length) return cached.map
+    const map = new Map<string, { index: number; excluded: boolean }>()
+    for (let i = 0; i < rules.length; i++) {
+        const rule = rules[i]
+        if (rule === undefined) continue
+        map.set(rule.target.toLowerCase(), { index: i, excluded: rule.type === 'exclude' })
+    }
+    RULE_OUTCOME_MAP_CACHE.set(rules, { length: rules.length, map })
+    return map
+}
+
 export function isTargetExcludedByRules(
     tokensToMatch: readonly string[],
     filterConfig: ToolFilterConfig
 ): boolean {
-    const lowered = new Set<string>()
-    for (const token of tokensToMatch) {
-        lowered.add(token.toLowerCase())
-    }
-
+    if (filterConfig.rules.length === 0) return false
+    const outcomeMap = getRuleOutcomeMap(filterConfig.rules)
+    let latestIdx = -1
     let excluded = false
-    for (const rule of filterConfig.rules) {
-        if (lowered.has(rule.target.toLowerCase())) {
-            excluded = rule.type === 'exclude'
+    for (const token of tokensToMatch) {
+        const outcome = outcomeMap.get(token.toLowerCase())
+        if (outcome !== undefined && outcome.index > latestIdx) {
+            latestIdx = outcome.index
+            excluded = outcome.excluded
         }
     }
     return excluded

@@ -9,15 +9,6 @@ import {
     addOutputOptions,
 } from './option-groups.js'
 import { lazyAction } from './lazy-action.js'
-import {
-    adminBackupOptionsSchema,
-    adminRestoreOptionsSchema,
-    adminVacuumOptionsSchema,
-    adminPruneOptionsSchema,
-    adminAuditSearchOptionsSchema,
-    adminRebuildIndexOptionsSchema,
-    adminRepoMapOptionsSchema,
-} from './schemas.js'
 
 /**
  * [BOUNDARY] Registration for the `project` and `admin` command groups (split from
@@ -103,7 +94,7 @@ function registerAdminStorageCommands(adminCmd: Command): void {
     )
     backupCmd.action(
         withValidation(
-            adminBackupOptionsSchema,
+            () => import('./schemas.js').then((m) => m.adminBackupOptionsSchema),
             lazyAction(async () => (await import('./commands/admin.js')).backupAction)
         )
     )
@@ -121,7 +112,7 @@ function registerAdminStorageCommands(adminCmd: Command): void {
     )
     restoreCmd.action(
         withValidation(
-            adminRestoreOptionsSchema,
+            () => import('./schemas.js').then((m) => m.adminRestoreOptionsSchema),
             lazyAction(async () => (await import('./commands/admin.js')).restoreAction)
         )
     )
@@ -134,7 +125,7 @@ function registerAdminStorageCommands(adminCmd: Command): void {
     addDatabaseOptions(vacuumCmd)
     vacuumCmd.action(
         withValidation(
-            adminVacuumOptionsSchema,
+            () => import('./schemas.js').then((m) => m.adminVacuumOptionsSchema),
             lazyAction(async () => (await import('./commands/admin.js')).vacuumAction)
         )
     )
@@ -161,7 +152,7 @@ function registerAdminMaintenanceCommands(adminCmd: Command): void {
     )
     pruneCmd.action(
         withValidation(
-            adminPruneOptionsSchema,
+            () => import('./schemas.js').then((m) => m.adminPruneOptionsSchema),
             lazyAction(async () => (await import('./commands/admin.js')).pruneAction)
         )
     )
@@ -182,7 +173,7 @@ function registerAdminMaintenanceCommands(adminCmd: Command): void {
     addAuditOptions(auditCmd)
     auditCmd.action(
         withValidation(
-            adminAuditSearchOptionsSchema,
+            () => import('./schemas.js').then((m) => m.adminAuditSearchOptionsSchema),
             lazyAction(async () => (await import('./commands/admin.js')).auditAction)
         )
     )
@@ -204,7 +195,7 @@ function registerAdminMaintenanceCommands(adminCmd: Command): void {
     addWorkspaceScopeOptions(rebuildIndexCmd)
     rebuildIndexCmd.action(
         withValidation(
-            adminRebuildIndexOptionsSchema,
+            () => import('./schemas.js').then((m) => m.adminRebuildIndexOptionsSchema),
             lazyAction(async () => (await import('./commands/admin.js')).rebuildIndexAction)
         )
     )
@@ -231,7 +222,7 @@ function registerAdminRepoMapCommand(adminCmd: Command): void {
     addWorkspaceScopeOptions(repoMapCmd)
     repoMapCmd.action(
         withValidation(
-            adminRepoMapOptionsSchema,
+            () => import('./schemas.js').then((m) => m.adminRepoMapOptionsSchema),
             lazyAction(async () => (await import('./commands/admin-repo-map.js')).repoMapAction)
         )
     )
