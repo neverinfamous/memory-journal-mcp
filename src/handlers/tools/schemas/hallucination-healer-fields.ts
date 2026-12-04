@@ -20,19 +20,27 @@ function isUnknownArray(val: unknown): val is unknown[] {
     return Array.isArray(val)
 }
 
+const TITLE_KEYS = ['title', 'heading', 'subject', 'name'] as const
+let cachedRelationKeyEntries: [string, string][] | undefined
+
+function getRelationKeyEntries(): [string, string][] {
+    return (cachedRelationKeyEntries ??= Object.entries(RELATION_KEY_MAP))
+}
+
 /** Fold title/heading/subject/name aliases into the content as a markdown heading. */
 function healTitleField(obj: Record<string, unknown>): boolean {
-    const titleKeys = ['title', 'heading', 'subject', 'name'] as const
-    const definedKeys = titleKeys.filter((k) => obj[k] !== undefined)
-    if (definedKeys.length === 0) return false
-    const validStrings: string[] = []
-    for (const k of definedKeys) {
+    let firstTitle: string | undefined
+    for (const k of TITLE_KEYS) {
         const val = obj[k]
-        if (typeof val !== 'string' || val.trim() === '') return false
-        validStrings.push(val.trim())
+        if (val === undefined) continue
+        if (typeof val !== 'string') return false
+        const trimmed = val.trim()
+        if (trimmed === '') return false
+        if (firstTitle === undefined) firstTitle = trimmed
+        else if (trimmed !== firstTitle) return false
     }
-    if (validStrings.some((v) => v !== validStrings[0])) return false
-    const cleanTitle = (validStrings[0] ?? '').replace(/^#+\s*/, '')
+    if (firstTitle === undefined) return false
+    const cleanTitle = firstTitle.replace(/^#+\s*/, '')
     const currentContent = safeString(obj['content']).trim()
     const hasNoContent =
         !('content' in obj) ||
@@ -277,7 +285,7 @@ export function healRelationshipFields(obj: Record<string, unknown>): boolean {
         modified = true
     }
 
-    for (const [key, canonicalType] of Object.entries(RELATION_KEY_MAP)) {
+    for (const [key, canonicalType] of getRelationKeyEntries()) {
         if (!(key in obj)) continue
         const val = obj[key]
 

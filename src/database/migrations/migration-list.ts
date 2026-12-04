@@ -28,6 +28,7 @@ import { Migration027OptimizeTimestampIndexes } from './027-optimize-timestamp-i
 import { Migration028AddBriefingSignalIndexes } from './028-add-briefing-signal-indexes.js'
 import { Migration029AddFtsTrigramAndSearchIndexes } from './029-add-fts-trigram-and-search-indexes.js'
 import { Migration030OptimizeFtsTrigramDetailNone } from './030-optimize-fts-trigram-detail-none.js'
+import { Migration031AddWsDeletedAndAutocontextIndexes } from './031-add-ws-deleted-and-autocontext-indexes.js'
 import type { Migration } from './migration.js'
 
 export const MIGRATIONS: Migration[] = [
@@ -61,4 +62,5 @@ export const MIGRATIONS: Migration[] = [
     Migration028AddBriefingSignalIndexes,
     Migration029AddFtsTrigramAndSearchIndexes,
     Migration030OptimizeFtsTrigramDetailNone,
+    Migration031AddWsDeletedAndAutocontextIndexes,
 ]

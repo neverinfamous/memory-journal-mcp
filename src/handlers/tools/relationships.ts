@@ -42,11 +42,19 @@ function validateLinkTargets(
         return { ...formatHandlerError(new ValidationError('Cannot link an entry to itself')), success: false }
     }
     // Guard: both entries must exist and not be soft-deleted.
-    const fromEntry = db.getEntryById(input.from_entry_id, wsId)
+    let fromEntry: ReturnType<ToolContext['db']['getEntryById']>
+    let toEntry: ReturnType<ToolContext['db']['getEntryById']>
+    if (typeof db.getEntriesByIds === 'function') {
+        const fetched = db.getEntriesByIds([input.from_entry_id, input.to_entry_id], wsId)
+        fromEntry = fetched.get(input.from_entry_id) ?? null
+        toEntry = fetched.get(input.to_entry_id) ?? null
+    } else {
+        fromEntry = db.getEntryById(input.from_entry_id, wsId)
+        toEntry = db.getEntryById(input.to_entry_id, wsId)
+    }
     if (!fromEntry || fromEntry.deletedAt) {
         return { ...formatHandlerError(new ResourceNotFoundError('Entry', String(input.from_entry_id))), success: false }
     }
-    const toEntry = db.getEntryById(input.to_entry_id, wsId)
     if (!toEntry || toEntry.deletedAt) {
         return { ...formatHandlerError(new ResourceNotFoundError('Entry', String(input.to_entry_id))), success: false }
     }

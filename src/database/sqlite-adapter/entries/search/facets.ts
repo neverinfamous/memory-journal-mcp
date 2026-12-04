@@ -21,7 +21,6 @@ import type { FtsTable } from './fts-query-builder.js'
 import { isMissingTableError } from '../../schema-errors.js'
 import { effectiveWorkspace } from '../../../workspace-scope.js'
 import { sanitizeSearchQuery } from '../../../../utils/security-utils.js'
-import { chunkedInPredicate } from '../../row-helpers.js'
 import { expandTagFilterValues } from '../../tags.js'
 import { ValidationError } from '../../../../types/errors.js'
 
@@ -159,6 +158,27 @@ export function getSearchFacets(
     }
 }
 
+function hasNarrowNonFtsFacetFilter(options: SearchFacetOptions | undefined): boolean {
+    if (options === undefined) return false
+    return (
+        (options.tags !== undefined && options.tags.length > 0) ||
+        (options.excludeTags !== undefined && options.excludeTags.length > 0) ||
+        options.entryType !== undefined ||
+        options.projectNumber !== undefined ||
+        options.issueNumber !== undefined ||
+        options.prNumber !== undefined ||
+        options.prStatus !== undefined ||
+        options.workflowRunId !== undefined ||
+        (options.startDate !== undefined && options.startDate.length > 0) ||
+        (options.endDate !== undefined && options.endDate.length > 0) ||
+        options.isPersonal !== undefined ||
+        options.excludeInvalidatedAnchors === true ||
+        options.minTrustScore !== undefined ||
+        options.validationStatus !== undefined ||
+        (options.sessionId !== undefined && options.sessionId.trim() !== '')
+    )
+}
+
 function runNonFtsFacetQueries(
     db: EntriesSharedContext['db'],
     baseConditions: string[],
@@ -183,32 +203,39 @@ function runNonFtsFacetQueries(
         return formatCombinedFacetRows(combined)
     }
 
+    const hasWorkspaceScope = baseConditions.some((c) => c.startsWith('e.workspace_id ='))
+    if (hasNarrowNonFtsFacetFilter(options)) {
+        const seededConds = [...baseConditions]
+        const seededParams = [...baseParams]
+        appendFacetFilterConditions(seededConds, seededParams, { ...options, tags: undefined }, false)
+        const combined = executeMaterializedBaseFacetQuery(
+            db,
+            'like_base',
+            'FROM memory_journal e',
+            seededConds,
+            seededParams,
+            expandedFilterTags
+        )
+        return formatCombinedFacetRows(combined)
+    }
+
     const conditions = [...baseConditions]
     const params = [...baseParams]
     const entryTypeConditions = [...baseConditions]
     const entryTypeParams = [...baseParams]
-    if (expandedFilterTags.length > 0) {
-        const membership = chunkedInPredicate(
-            expandedFilterTags,
-            (placeholders) =>
-                `EXISTS (SELECT 1 FROM entry_tags et_f JOIN tags t_f ON et_f.tag_id = t_f.id WHERE et_f.entry_id = e.id AND LOWER(t_f.name) IN (${placeholders}))`,
-            'OR'
-        )
-        entryTypeConditions.push(membership.sql)
-        entryTypeParams.push(...membership.params)
-    }
     appendFacetFilterConditions(conditions, params, options)
     appendFacetFilterConditions(entryTypeConditions, entryTypeParams, { ...options, tags: undefined })
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
     const entryTypesWhere =
         entryTypeConditions.length > 0 ? `WHERE ${entryTypeConditions.join(' AND ')}` : ''
+    const tagJoinKeyword = hasWorkspaceScope ? 'CROSS JOIN' : 'JOIN'
 
     const tagsSql = `
         SELECT t.name, COUNT(*) AS cnt
         FROM memory_journal e
-        JOIN entry_tags et ON e.id = et.entry_id
-        JOIN tags t ON et.tag_id = t.id
+        ${tagJoinKeyword} entry_tags et ON e.id = et.entry_id
+        ${tagJoinKeyword} tags t ON et.tag_id = t.id
         ${whereClause}
         GROUP BY t.name ORDER BY cnt DESC, t.name ASC LIMIT 20
     `

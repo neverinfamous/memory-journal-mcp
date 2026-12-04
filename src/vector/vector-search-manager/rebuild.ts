@@ -94,7 +94,7 @@ async function embedEntry(
             formatted,
             (chunk) => manager.generateEmbedding(chunk, { bypassQueryCache: true }),
             ...(useBatchChunks
-                ? [(chunks: readonly string[]) => manager.generateEmbeddings(chunks)]
+                ? [(chunks: readonly string[]) => manager.generateEmbeddings(chunks, { preSplit: true })]
                 : [])
         )
         return { entryId: entry.id, embedding }
@@ -371,11 +371,7 @@ async function runRebuildLoop(
     )
 }
 
-/**
- * Rebuild the vector index incrementally to avoid blocking the event loop or database.
- * This function handles the orchestration, while relying on the manager instance for
- * generating embeddings and upserting into the database.
- */
+/** Rebuild vector index incrementally without blocking the event loop or database. */
 export async function rebuildIndex(
     manager: VectorSearchManager,
     dbAdapter: IDatabaseAdapter,

@@ -290,15 +290,34 @@ export function queryRecentNeighborhood(
     workspaceId?: string
 ): RecentNeighborhood {
     const { scoped, id: ws } = scopeOf(workspaceId)
-    const recentWs = scoped ? ' AND workspace_id = ?' : ''
     const endpointWs = scoped ? ' WHERE mf.workspace_id = ? AND mt.workspace_id = ?' : ''
     const sinceFloor = utcDateFloor(sinceIso)
+    const entryWs = scoped ? ' AND e.workspace_id = ?' : ''
+    const windowRows = db
+        .prepare<unknown[], { id: number; is_linked: number }>(
+            `SELECT e.id AS id, ${linkedPredicate('e', scoped)} AS is_linked
+             FROM memory_journal e
+             WHERE e.deleted_at IS NULL${entryWs}
+               AND e.timestamp >= ? AND julianday(e.timestamp) >= julianday(?)`
+        )
+        .all(...(scoped ? [ws, ws, ws, sinceFloor, sinceIso] : [sinceFloor, sinceIso]))
+
+    if (windowRows.length === 0) {
+        return { nodes: [], edges: [], unlinkedIds: [], recentEntries: 0 }
+    }
+
+    const recentIds: number[] = []
+    const unlinkedIds: number[] = []
+    for (const r of windowRows) {
+        recentIds.push(r.id)
+        if (r.is_linked === 0) unlinkedIds.push(r.id)
+    }
+    unlinkedIds.sort((a, b) => b - a)
+
     const edgeRows = db
         .prepare<unknown[], { from_id: number; to_id: number; type: string }>(
             `WITH recent AS MATERIALIZED (
-                 SELECT id FROM memory_journal
-                 WHERE deleted_at IS NULL${recentWs}
-                   AND timestamp >= ? AND julianday(timestamp) >= julianday(?)
+                 SELECT CAST(value AS INTEGER) AS id FROM json_each(?)
              ),
              recent_rels AS (
                  SELECT r.id, r.from_entry_id, r.to_entry_id, r.relationship_type
@@ -318,23 +337,9 @@ export function queryRecentNeighborhood(
              ORDER BY r.id DESC
              LIMIT ?`
         )
-        .all(...(scoped ? [ws, sinceFloor, sinceIso, ws, ws, edgeLimit] : [sinceFloor, sinceIso, edgeLimit]))
+        .all(...(scoped ? [JSON.stringify(recentIds), ws, ws, edgeLimit] : [JSON.stringify(recentIds), edgeLimit]))
     const edges = edgeRows.map((r) => ({ from: r.from_id, to: r.to_id, type: r.type }))
     const nodes = fetchEdgeEndpointNodes(db, edges)
-    const entryWs = scoped ? ' AND e.workspace_id = ?' : ''
-    const windowRows = db
-        .prepare<unknown[], { id: number; is_linked: number }>(
-            `SELECT e.id AS id, ${linkedPredicate('e', scoped)} AS is_linked
-             FROM memory_journal e
-             WHERE e.deleted_at IS NULL${entryWs}
-               AND e.timestamp >= ? AND julianday(e.timestamp) >= julianday(?)
-             ORDER BY e.id DESC`
-        )
-        .all(...(scoped ? [ws, ws, ws, sinceFloor, sinceIso] : [sinceFloor, sinceIso]))
-    const unlinkedIds: number[] = []
-    for (const r of windowRows) {
-        if (r.is_linked === 0) unlinkedIds.push(r.id)
-    }
     return { nodes, edges, unlinkedIds, recentEntries: windowRows.length }
 }
 

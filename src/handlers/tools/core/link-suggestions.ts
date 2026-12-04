@@ -46,17 +46,27 @@ function appendSessionLinkSuggestions(params: {
     limit: number
     seenIds: Set<number>
     suggestions: SuggestedLink[]
+    prefetchedSessionEntries?: ReadonlyMap<string, readonly JournalEntry[]> | undefined
 }): void {
-    const { db, sessionId, workspaceId, excludeId, projectNumber, limit, seenIds, suggestions } =
-        params
-    if (
-        sessionId === undefined ||
-        sessionId.trim() === '' ||
-        typeof db.getEntriesBySession !== 'function'
-    ) {
-        return
+    const {
+        db,
+        sessionId,
+        workspaceId,
+        excludeId,
+        projectNumber,
+        limit,
+        seenIds,
+        suggestions,
+        prefetchedSessionEntries,
+    } = params
+    const trimmedSessionId = sessionId?.trim() ?? ''
+    if (trimmedSessionId === '') return
+    const cacheKey = `${workspaceId}\0${trimmedSessionId}`
+    let sessionEntries = prefetchedSessionEntries?.get(cacheKey)
+    if (sessionEntries === undefined) {
+        if (typeof db.getEntriesBySession !== 'function') return
+        sessionEntries = db.getEntriesBySession(trimmedSessionId, 5, workspaceId)
     }
-    const sessionEntries = db.getEntriesBySession(sessionId.trim(), 5, workspaceId)
     for (const candidate of sessionEntries) {
         if (suggestions.length >= limit) break
         if (seenIds.has(candidate.id) || !isEligibleCandidate(candidate, excludeId, projectNumber)) {
@@ -194,8 +204,17 @@ export function computeDeterministicSuggestedLinks(params: {
     sessionId?: string | undefined
     hasAnchors?: boolean | undefined
     limit?: number | undefined
+    prefetchedSessionEntries?: ReadonlyMap<string, readonly JournalEntry[]> | undefined
 }): SuggestedLink[] {
-    const { db, entryId, workspaceId, projectNumber, sessionId, hasAnchors } = params
+    const {
+        db,
+        entryId,
+        workspaceId,
+        projectNumber,
+        sessionId,
+        hasAnchors,
+        prefetchedSessionEntries,
+    } = params
     const limit = Math.max(1, params.limit ?? DEFAULT_SUGGESTION_LIMIT)
     const suggestions: SuggestedLink[] = []
     const seenIds = new Set<number>([entryId])
@@ -209,6 +228,7 @@ export function computeDeterministicSuggestedLinks(params: {
         limit,
         seenIds,
         suggestions,
+        prefetchedSessionEntries,
     })
     if (hasAnchors !== false) {
         appendSharedAnchorSuggestions({

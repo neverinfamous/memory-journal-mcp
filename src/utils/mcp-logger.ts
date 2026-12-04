@@ -245,11 +245,15 @@ export class McpLogger {
         let formatted = `[${timestamp}] [${levelUpper}] ${module} ${sanitized.message}`
 
         // Add extra context (filter out message and module)
-        const extras = Object.fromEntries(
-            Object.entries(sanitized).filter(([key]) => key !== 'message' && key !== 'module')
-        )
+        const extras: Record<string, unknown> = {}
+        let hasExtras = false
+        for (const key in sanitized) {
+            if (!Object.hasOwn(sanitized, key) || key === 'message' || key === 'module') continue
+            extras[key] = sanitized[key]
+            hasExtras = true
+        }
 
-        if (Object.keys(extras).length > 0) {
+        if (hasExtras) {
             try {
                 formatted += ` ${JSON.stringify(extras)}`
             } catch {

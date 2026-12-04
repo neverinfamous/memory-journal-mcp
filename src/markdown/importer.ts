@@ -23,6 +23,12 @@ import {
     sanitizeAuthor,
 } from '../utils/security-utils.js'
 import {
+    applyBatchImportUpdates,
+    mapImportedAnchors,
+    tryQueueBatchImportUpdate,
+    type PendingImportBatchUpdate,
+} from './importer-batch-helpers.js'
+import {
     createImportBatchAuthorCache,
     indexImportedEntries,
     prefetchImportedEntriesById,
@@ -218,24 +224,6 @@ function runDryRunImportValidation(
     validateDryRunRelationships(db, pendingLinks, inBatchScopes, result)
 }
 
-function mapImportedAnchors(
-    anchors: FrontmatterAnchor[] | undefined
-): { anchorPath: string; anchorType: string; status?: string }[] | undefined {
-    return anchors?.map((anchor) => {
-        if (typeof anchor === 'string') {
-            return {
-                anchorPath: anchor,
-                anchorType: anchor.includes('#') ? 'symbol' : 'file',
-            }
-        }
-        return {
-            anchorPath: anchor.anchor_path,
-            anchorType: anchor.anchor_type ?? (anchor.anchor_path.includes('#') ? 'symbol' : 'file'),
-            ...(anchor.status !== undefined ? { status: anchor.status } : {}),
-        }
-    })
-}
-
 function upsertParsedFile(
     file: ParsedFile,
     db: IDatabaseAdapter,
@@ -307,6 +295,73 @@ function upsertParsedFile(
     }
 }
 
+function runImportWriteTransaction(
+    files: ParsedFile[],
+    db: IDatabaseAdapter,
+    options: ImportOptions,
+    prefetchedById: ReturnType<typeof prefetchImportedEntriesById>,
+    batchAuthorCache: ImportBatchAuthorCache,
+    vectorQueue: ImportedVectorItem[],
+    result: ImportResult
+): void {
+    const idRemap = new Map<number, number>()
+    const pendingLinks: PendingRelationshipLink[] = []
+    const pendingBatchUpdates: PendingImportBatchUpdate[] = []
+    const canBatchUpdates = typeof db.updateEntries === 'function'
+
+    for (const file of files) {
+        const { filename, metadata } = file
+        if (
+            canBatchUpdates &&
+            tryQueueBatchImportUpdate(
+                file,
+                db,
+                options,
+                prefetchedById,
+                batchAuthorCache,
+                pendingBatchUpdates
+            )
+        ) {
+            continue
+        }
+        const outcome = upsertParsedFile(
+            file,
+            db,
+            options,
+            result,
+            prefetchedById,
+            batchAuthorCache
+        )
+        if (metadata.mj_id !== undefined) {
+            idRemap.set(metadata.mj_id, outcome.entryId)
+        }
+        pendingLinks.push({
+            entryId: outcome.entryId,
+            filename,
+            relationships: metadata.relationships,
+            workspaceId: outcome.workspaceId,
+            projectNumber: outcome.projectNumber,
+        })
+        vectorQueue.push({
+            entryId: outcome.entryId,
+            filename,
+            workspaceId: outcome.workspaceId,
+            entry: outcome.entry,
+        })
+    }
+
+    applyBatchImportUpdates(
+        db,
+        pendingBatchUpdates,
+        result,
+        idRemap,
+        pendingLinks,
+        vectorQueue,
+        (file) => upsertParsedFile(file, db, options, result, prefetchedById, batchAuthorCache)
+    )
+    applyImportedRelationshipBatch(db, pendingLinks, idRemap, result)
+}
+
 /**
  * Process a batch of parsed markdown files and upsert them into the database.
  */
@@ -340,39 +395,15 @@ export async function processImportBatch(
             runDryRunImportValidation(files, db, options, prefetchedById, batchAuthorCache, result)
             return
         }
-
-        const idRemap = new Map<number, number>()
-        const pendingLinks: PendingRelationshipLink[] = []
-
-        for (const file of files) {
-            const { filename, metadata } = file
-            const {
-                entry,
-                entryId,
-                workspaceId: entryWsId,
-                projectNumber: entryProjNum,
-            } = upsertParsedFile(
-                file,
-                db,
-                options,
-                result,
-                prefetchedById,
-                batchAuthorCache
-            )
-            if (metadata.mj_id !== undefined) {
-                idRemap.set(metadata.mj_id, entryId)
-            }
-            pendingLinks.push({
-                entryId,
-                filename,
-                relationships: metadata.relationships,
-                workspaceId: entryWsId,
-                projectNumber: entryProjNum,
-            })
-            vectorQueue.push({ entryId, filename, workspaceId: entryWsId, entry })
-        }
-
-        applyImportedRelationshipBatch(db, pendingLinks, idRemap, result)
+        runImportWriteTransaction(
+            files,
+            db,
+            options,
+            prefetchedById,
+            batchAuthorCache,
+            vectorQueue,
+            result
+        )
     })
 
     if (!dry_run && vectorManager) {

@@ -166,6 +166,21 @@ function scopeToDenialCategory(requiredScope: string): AuditCategory {
  * 2. Scope Validation:
  *    Ensures the active session possesses the required scope for the target operation.
  */
+function isTeamAccessTarget(
+    targetName: string,
+    targetType: 'resource' | 'tool' | 'prompt' | 'protocol',
+    capabilities?: AccessCapabilities
+): boolean {
+    if (targetType === 'protocol') return false
+    if (capabilities?.requiresTeamScope !== undefined) return capabilities.requiresTeamScope
+    if (targetType === 'resource') {
+        const trimmed = targetName.trim()
+        if (!trimmed.toLowerCase().includes('team')) return false
+        return isTeamResourceUri(canonicalizeMemoryResourceUri(trimmed))
+    }
+    return isTeamToolOrPromptName(targetName.trim())
+}
+
 export function enforceAccessBoundary(
     targetName: string,
     targetType: 'resource' | 'tool' | 'prompt' | 'protocol',
@@ -173,14 +188,19 @@ export function enforceAccessBoundary(
     auditLogger?: AuditLogger | null
 ): void {
     const auth = getAuthContext()
+    if (!auth) {
+        if (isTeamAccessTarget(targetName, targetType, capabilities)) {
+            assertTeamAccessBoundary(targetName, targetType, auth, auditLogger)
+        }
+        return
+    }
+
     const classification = classifyAccessTarget(targetName, targetType, capabilities)
 
     // Strict fail-closed boundary for team domains
     if (classification.isTeam) {
         assertTeamAccessBoundary(targetName, targetType, auth, auditLogger)
     }
-
-    if (!auth) return
 
     const requiredScope = resolveTargetRequiredScope(
         targetName,

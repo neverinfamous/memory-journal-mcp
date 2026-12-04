@@ -257,19 +257,21 @@ export function assertToolFilterAllowsCall(
     codemodeInternalFullAccess: boolean
 ): Record<string, unknown> | undefined {
     const isPrimaryEnabled = filterConfig.enabledTools.has(name)
-    const isDummyAllowed = isDummyToolAllowedByFilter(
-        name,
-        filterConfig,
-        agentHealing !== false,
-        codemodeInternalFullAccess
-    )
-    const isCodeModeShortcut =
-        agentHealing !== false &&
-        filterConfig.enabledTools.has('mj_execute_code') &&
-        DUMMY_HEALING_TOOL_NAMES.has(name) &&
-        isDummyAllowed
-    if (!isPrimaryEnabled && !isDummyAllowed && !isCodeModeShortcut) {
-        return buildToolDisabledResponse(name)
+    if (!isPrimaryEnabled) {
+        const isDummyAllowed = isDummyToolAllowedByFilter(
+            name,
+            filterConfig,
+            agentHealing !== false,
+            codemodeInternalFullAccess
+        )
+        const isCodeModeShortcut =
+            agentHealing !== false &&
+            filterConfig.enabledTools.has('mj_execute_code') &&
+            DUMMY_HEALING_TOOL_NAMES.has(name) &&
+            isDummyAllowed
+        if (!isDummyAllowed && !isCodeModeShortcut) {
+            return buildToolDisabledResponse(name)
+        }
     }
     const dummyInfo = !isPrimaryEnabled ? resolveDummyTargetInfo(name) : undefined
     const visibilityTarget = dummyInfo?.target ?? name

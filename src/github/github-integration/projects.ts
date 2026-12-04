@@ -344,16 +344,20 @@ export class ProjectsManager {
         }
     }
 
+    async getProjectId(owner: string, projectNumber: number, repo?: string): Promise<string | null> {
+        return fetchProjectIdFromSources(
+            this.client,
+            this.projectSourceCache,
+            (cacheKey, source) => this.rememberProjectSource(cacheKey, source),
+            owner,
+            projectNumber,
+            repo
+        )
+    }
+
     async createProject(options: CreateGitHubProjectOptions): Promise<CreateProjectResult> {
         return createGitHubProjectV2(this.client, options, (owner, projectNumber, repo) =>
-            fetchProjectIdFromSources(
-                this.client,
-                this.projectSourceCache,
-                (cacheKey, source) => this.rememberProjectSource(cacheKey, source),
-                owner,
-                projectNumber,
-                repo
-            )
+            this.getProjectId(owner, projectNumber, repo)
         )
     }
 }

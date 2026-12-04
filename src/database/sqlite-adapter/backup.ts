@@ -37,6 +37,7 @@ interface BackupEntry {
 export class BackupManager {
     private cachedBackupsDir: string | null = null
     private cachedBackupsDirMtimeNs = -1n
+    private cachedBackupsDirCtimeNs = -1n
     private cachedBackupsEntryNamesKey = ''
     private cachedBackups: BackupEntry[] | null = null
 
@@ -45,6 +46,7 @@ export class BackupManager {
     private invalidateBackupsCache(): void {
         this.cachedBackups = null
         this.cachedBackupsDirMtimeNs = -1n
+        this.cachedBackupsDirCtimeNs = -1n
         this.cachedBackupsEntryNamesKey = ''
     }
 
@@ -103,6 +105,41 @@ export class BackupManager {
         return { filename, path: backupPath, sizeBytes: stats.size }
     }
 
+    private readBackupEntriesFromDisk(backupsDir: string, dbNames: string[]): BackupEntry[] {
+        const backups: BackupEntry[] = []
+        for (const filename of dbNames) {
+            const filePath = path.join(backupsDir, filename)
+            try {
+                const stats = fs.lstatSync(filePath)
+                if (stats.isFile() && !stats.isSymbolicLink()) {
+                    const effectiveCreatedMs =
+                        stats.birthtimeMs > 0
+                            ? Math.min(stats.birthtimeMs, stats.mtimeMs)
+                            : stats.mtimeMs
+                    backups.push({
+                        filename,
+                        path: filePath,
+                        sizeBytes: stats.size,
+                        createdAt: new Date(effectiveCreatedMs).toISOString(),
+                    })
+                }
+            } catch (error: unknown) {
+                logger.warning('Failed to read backup file stats', {
+                    module: 'SqliteAdapter',
+                    operation: 'listBackups',
+                    filename,
+                    error: error instanceof Error ? error.message : 'Unknown error',
+                })
+            }
+        }
+        backups.sort(
+            (a, b) =>
+                (b.createdAt > a.createdAt ? 1 : b.createdAt < a.createdAt ? -1 : 0) ||
+                (b.filename > a.filename ? 1 : b.filename < a.filename ? -1 : 0)
+        )
+        return backups
+    }
+
     listBackups(): BackupEntry[] {
         if (this.ctx.getDbPath?.() === ':memory:') {
             return []
@@ -112,6 +149,15 @@ export class BackupManager {
         if (dirStats === undefined) {
             this.invalidateBackupsCache()
             return []
+        }
+
+        if (
+            this.cachedBackups !== null &&
+            this.cachedBackupsDir === backupsDir &&
+            this.cachedBackupsDirMtimeNs === dirStats.mtimeNs &&
+            this.cachedBackupsDirCtimeNs === dirStats.ctimeNs
+        ) {
+            return this.cachedBackups.slice()
         }
 
         const dirents = fs.readdirSync(backupsDir, { withFileTypes: true })
@@ -137,42 +183,10 @@ export class BackupManager {
             return this.cachedBackups.slice()
         }
 
-        const backups: BackupEntry[] = []
-
-        for (const filename of dbNames) {
-
-            const filePath = path.join(backupsDir, filename)
-            try {
-                const stats = fs.lstatSync(filePath)
-                if (stats.isFile() && !stats.isSymbolicLink()) {
-                    const effectiveCreatedMs =
-                        stats.birthtimeMs > 0
-                            ? Math.min(stats.birthtimeMs, stats.mtimeMs)
-                            : stats.mtimeMs
-                    backups.push({
-                        filename,
-                        path: filePath,
-                        sizeBytes: stats.size,
-                        createdAt: new Date(effectiveCreatedMs).toISOString(),
-                    })
-                }
-            } catch (error: unknown) {
-                logger.warning('Failed to read backup file stats', {
-                    module: 'SqliteAdapter',
-                    operation: 'listBackups',
-                    filename,
-                    error: error instanceof Error ? error.message : 'Unknown error',
-                })
-            }
-        }
-
-        backups.sort(
-            (a, b) =>
-                (b.createdAt > a.createdAt ? 1 : b.createdAt < a.createdAt ? -1 : 0) ||
-                (b.filename > a.filename ? 1 : b.filename < a.filename ? -1 : 0)
-        )
+        const backups = this.readBackupEntriesFromDisk(backupsDir, dbNames)
         this.cachedBackupsDir = backupsDir
         this.cachedBackupsDirMtimeNs = dirStats.mtimeNs
+        this.cachedBackupsDirCtimeNs = dirStats.ctimeNs
         this.cachedBackupsEntryNamesKey = entryNamesKey
         this.cachedBackups = backups
         return backups.slice()

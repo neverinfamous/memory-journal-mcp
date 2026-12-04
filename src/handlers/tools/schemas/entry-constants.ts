@@ -226,6 +226,9 @@ export function pickRecordField(obj: Record<string, unknown>, keys: readonly str
     return undefined
 }
 
+const RELATIONSHIP_TARGET_KEY_SET: ReadonlySet<string> = new Set<string>(RELATIONSHIP_TARGET_KEYS)
+const RELATIONSHIP_TYPE_KEY_SET: ReadonlySet<string> = new Set<string>(RELATIONSHIP_TYPE_KEYS)
+
 export function preprocessRelationshipItem(item: unknown): unknown {
     if (typeof item === 'number' && !Number.isNaN(item)) {
         return { targetId: item, relationType: 'references' }
@@ -259,10 +262,8 @@ export function preprocessRelationshipItem(item: unknown): unknown {
             targetId,
             relationType: normalizedType ?? 'references',
         }
-        const targetKeySet = new Set<string>(RELATIONSHIP_TARGET_KEYS)
-        const typeKeySet = new Set<string>(RELATIONSHIP_TYPE_KEYS)
         for (const [k, v] of Object.entries(relObj)) {
-            if (targetKeySet.has(k)) {
+            if (RELATIONSHIP_TARGET_KEY_SET.has(k)) {
                 const sameTarget =
                     (typeof v === 'string' && typeof targetId === 'number' && v.trim() === String(targetId)) ||
                     (typeof v === 'string' && typeof targetId === 'string' && v.trim() === targetId.trim()) ||
@@ -272,7 +273,7 @@ export function preprocessRelationshipItem(item: unknown): unknown {
                 }
                 continue
             }
-            if (typeKeySet.has(k)) {
+            if (RELATIONSHIP_TYPE_KEY_SET.has(k)) {
                 if (v !== undefined && !Object.is(v, rawType)) {
                     rebuilt[k] = v
                 }

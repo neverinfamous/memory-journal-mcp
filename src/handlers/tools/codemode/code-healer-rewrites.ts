@@ -25,6 +25,51 @@ export { rewriteModuleImportsAndExports } from './code-healer-module-rewrites.js
 
 export type NonCodeSpan = readonly [number, number]
 
+const _canStartRegexLiteral = canStartRegexLiteral
+const _createDelimiterState = createDelimiterState
+const _flushPendingArrowOnNonBrace = flushPendingArrowOnNonBrace
+const _markLineTerminator = markLineTerminator
+const _nextTokenContinuesExpression = nextTokenContinuesExpression
+const _onQuotedLiteralAsync = onQuotedLiteralAsync
+const _pruneConciseArrows = pruneConciseArrows
+const _resetPendingAsyncFlags = resetPendingAsyncFlags
+const _scanIdentifierWord = scanIdentifierWord
+const _scanJsNumericLiteral = scanJsNumericLiteral
+const _skipRegexLiteralBody = skipRegexLiteralBody
+const _trackIdentifierToken = trackIdentifierToken
+const _trackPunctuationToken = trackPunctuationToken
+const _trackTwoCharOperatorToken = trackTwoCharOperatorToken
+const _skipLineOrBlockComment = skipLineOrBlockComment
+
+function isHealerAsciiDigit(code: number): boolean {
+    return code >= 0x30 && code <= 0x39
+}
+
+function isHealerAsciiIdent(code: number): boolean {
+    return (
+        (code >= 0x41 && code <= 0x5a) ||
+        (code >= 0x61 && code <= 0x7a) ||
+        (code >= 0x30 && code <= 0x39) ||
+        code === 0x5f ||
+        code === 0x24
+    )
+}
+
+function isHealerWs(code: number, ch: string): boolean {
+    return code === 0x20 || code === 0x09 || code === 0x0b || code === 0x0c || (code > 0x7f && /\s/.test(ch))
+}
+
+function findNextHealerStringSpecial(code: string, i: number, inString: string): number {
+    const bs = code.indexOf('\\', i)
+    const endQ = code.indexOf(inString, i)
+    let min = bs === -1 ? endQ : endQ === -1 ? bs : bs < endQ ? bs : endQ
+    if (inString === '`') {
+        const interp = code.indexOf('${', i)
+        if (interp !== -1 && (min === -1 || interp < min)) min = interp
+    }
+    return min
+}
+
 function advanceStringLiteralStep(
     code: string,
     i: number,
@@ -65,7 +110,7 @@ function maybeSkipComment(
 ): ReturnType<typeof skipLineOrBlockComment> {
     const ch = code[i]
     return ch === '/' || ch === '<' || ch === '-'
-        ? skipLineOrBlockComment(code, i, allowHtmlClose)
+        ? _skipLineOrBlockComment(code, i, allowHtmlClose)
         : null
 }
 
@@ -76,12 +121,14 @@ function isTwoCharHealerOperator(code: string, i: number, ch: string): boolean {
         (ch === '-' && next === '-') ||
         (ch === '=' && next === '>') ||
         (ch === '?' && next === '?') ||
-        (ch === '?' && next === '.' && !/[0-9]/.test(code[i + 2] ?? ''))
+        (ch === '?' && next === '.' && !isHealerAsciiDigit(code.charCodeAt(i + 2)))
     )
 }
 
 function isHealerIdentStart(code: string, i: number, ch: string): boolean {
-    if (/[A-Za-z0-9_$]/.test(ch) || (ch === '\\' && code[i + 1] === 'u')) return true
+    const codeUnit = code.charCodeAt(i)
+    if (isHealerAsciiIdent(codeUnit) || (ch === '\\' && code[i + 1] === 'u')) return true
+    if (codeUnit <= 0x7f) return false
     const cp = code.codePointAt(i) ?? 0
     return cp > 0x7f && /[\p{ID_Start}\p{ID_Continue}$_]/u.test(String.fromCodePoint(cp))
 }
@@ -92,21 +139,21 @@ function stepCodeQuotedOrRegex(
     ch: string,
     limit: number,
     scan: LexicalScanState,
-    delim: ReturnType<typeof createDelimiterState>,
+    delim: ReturnType<typeof _createDelimiterState>,
     spans?: NonCodeSpan[]
 ): number | null {
     if (ch === "'" || ch === '"' || ch === '`') {
-        flushPendingArrowOnNonBrace(delim.asyncTracker, delim.braceStack.length, delim.parenKind.length, delim.templateBraces.length)
-        if (ch === "'" || ch === '"') onQuotedLiteralAsync(scan.prevToken, delim.asyncTracker)
-        else resetPendingAsyncFlags(delim.asyncTracker)
+        _flushPendingArrowOnNonBrace(delim.asyncTracker, delim.braceStack.length, delim.parenKind.length, delim.templateBraces.length)
+        if (ch === "'" || ch === '"') _onQuotedLiteralAsync(scan.prevToken, delim.asyncTracker)
+        else _resetPendingAsyncFlags(delim.asyncTracker)
         scan.inString = ch
         scan.spanStart = i
         scan.lineOnlyWsOrComments = false
         return i
     }
-    if (ch === '/' && code[i + 1] !== '/' && code[i + 1] !== '*' && canStartRegexLiteral(scan.prevToken, delim)) {
-        flushPendingArrowOnNonBrace(delim.asyncTracker, delim.braceStack.length, delim.parenKind.length, delim.templateBraces.length)
-        const endRegex = skipRegexLiteralBody(code, i + 1)
+    if (ch === '/' && code[i + 1] !== '/' && code[i + 1] !== '*' && _canStartRegexLiteral(scan.prevToken, delim)) {
+        _flushPendingArrowOnNonBrace(delim.asyncTracker, delim.braceStack.length, delim.parenKind.length, delim.templateBraces.length)
+        const endRegex = _skipRegexLiteralBody(code, i + 1)
         if (limit < code.length && endRegex > limit) {
             scan.abortState = 'regex'
             return i
@@ -125,47 +172,47 @@ function stepCodeLexicalChar(
     i: number,
     limit: number,
     scan: LexicalScanState,
-    delim: ReturnType<typeof createDelimiterState>,
+    delim: ReturnType<typeof _createDelimiterState>,
     spans?: NonCodeSpan[]
 ): number {
     const ch = code[i] ?? ''
     const literalNext = stepCodeQuotedOrRegex(code, i, ch, limit, scan, delim, spans)
     if (literalNext !== null) return literalNext
     if (ch === '.' && code[i + 1] === '.' && code[i + 2] === '.') {
-        scan.prevToken = trackPunctuationToken('...', scan.prevToken, delim)
+        scan.prevToken = _trackPunctuationToken('...', scan.prevToken, delim)
         scan.lineOnlyWsOrComments = false
         return i + 2
     }
     if (isTwoCharHealerOperator(code, i, ch)) {
-        scan.prevToken = trackTwoCharOperatorToken(ch + (code[i + 1] ?? ''), scan.prevToken, delim)
+        scan.prevToken = _trackTwoCharOperatorToken(ch + (code[i + 1] ?? ''), scan.prevToken, delim)
         scan.lineOnlyWsOrComments = false
         return i + 1
     }
     const chCode = code.charCodeAt(i)
-    if ((chCode >= 0x30 && chCode <= 0x39) || chCode === 0x2e) {
-        const num = scanJsNumericLiteral(code, i)
+    if (isHealerAsciiDigit(chCode) || chCode === 0x2e) {
+        const num = _scanJsNumericLiteral(code, i)
         if (num !== null) {
-            scan.prevToken = trackIdentifierToken(num.word, scan.prevToken, delim)
+            scan.prevToken = _trackIdentifierToken(num.word, scan.prevToken, delim)
             scan.lineOnlyWsOrComments = false
             return num.next - 1
         }
     }
     if (isHealerIdentStart(code, i, ch)) {
-        const ident = scanIdentifierWord(code, i)
-        scan.prevToken = trackIdentifierToken(ident.word, scan.prevToken, delim)
+        const ident = _scanIdentifierWord(code, i)
+        scan.prevToken = _trackIdentifierToken(ident.word, scan.prevToken, delim)
         scan.lineOnlyWsOrComments = false
         return ident.next - 1
     }
     if (ch === '}' && delim.templateBraces.length > 0 && delim.templateBraces.at(-1) === 0) {
         delim.templateBraces.pop()
-        pruneConciseArrows(
+        _pruneConciseArrows(
             '}tpl',
             delim.asyncTracker,
             delim.braceStack.length,
             delim.parenKind.length,
             delim.templateBraces.length
         )
-        resetPendingAsyncFlags(delim.asyncTracker)
+        _resetPendingAsyncFlags(delim.asyncTracker)
         scan.inString = '`'
         scan.spanStart = i
         scan.isEscaped = false
@@ -174,9 +221,9 @@ function stepCodeLexicalChar(
     }
     if (isLineBreakChar(ch)) {
         scan.lineOnlyWsOrComments = true
-        markLineTerminator(delim, undefined, nextTokenContinuesExpression(code, i + 1))
-    } else if (!/\s/.test(ch)) {
-        scan.prevToken = trackPunctuationToken(ch, scan.prevToken, delim)
+        _markLineTerminator(delim, undefined, _nextTokenContinuesExpression(code, i + 1))
+    } else if (!isHealerWs(chCode, ch)) {
+        scan.prevToken = _trackPunctuationToken(ch, scan.prevToken, delim)
         scan.lineOnlyWsOrComments = false
     }
     return i
@@ -188,7 +235,7 @@ function scanLexicalSpans(
 ): { stateAtOffset: 'code' | 'string' | 'comment' | 'regex'; spans: NonCodeSpan[] } {
     const limit = stopAtOffset ?? code.length
     const spans: NonCodeSpan[] = []
-    const delim = createDelimiterState()
+    const delim = _createDelimiterState()
     const scan: LexicalScanState = {
         inString: null,
         spanStart: -1,
@@ -200,6 +247,13 @@ function scanLexicalSpans(
 
     for (let i = 0; i < limit; i++) {
         if (scan.inString !== null) {
+            if (!scan.isEscaped) {
+                const jump = findNextHealerStringSpecial(code, i, scan.inString)
+                if (jump === -1 || jump >= limit) {
+                    break
+                }
+                i = jump
+            }
             const step = advanceStringLiteralStep(code, i, scan.inString, scan.isEscaped, delim, limit)
             scan.inString = step.inString
             scan.isEscaped = step.isEscaped
@@ -226,7 +280,7 @@ function scanLexicalSpans(
             if (stopAtOffset === undefined) spans.push([i, comment.next])
             if (comment.hasNewline === true) {
                 scan.lineOnlyWsOrComments = true
-                markLineTerminator(delim, undefined, nextTokenContinuesExpression(code, comment.next))
+                _markLineTerminator(delim, undefined, _nextTokenContinuesExpression(code, comment.next))
             }
             i = comment.next - 1
             continue

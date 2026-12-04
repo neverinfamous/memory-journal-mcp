@@ -16,7 +16,10 @@ import { activeProjectRegistry, pairStoredScope } from '../../../../utils/write-
 import { sendProgress } from '../../../../utils/progress-utils.js'
 import { collectIndexWorkspaces, indexBatchEntries } from '../../batch-indexing.js'
 import { linkRequestedRelationships } from '../../relationship-linking.js'
-import { applyDeterministicAutoLinksForEntry } from '../../core/create-entry-helpers.js'
+import {
+    applyDeterministicAutoLinksForEntry,
+    prefetchBatchAutoLinkSessions,
+} from '../../core/create-entry-helpers.js'
 import { resolveWriteWorkspaceId } from '../../write-workspace.js'
 import { assertCanonicalFallbackToolAllowed, triggerTeamNotifications } from '../helpers.js'
 import type { TeamBatchCreateEntriesSchema } from '../schemas.js'
@@ -241,6 +244,17 @@ function applyTeamBatchAutoLinks(
     inputs: Parameters<TeamDbInstance['createEntries']>[0],
     relationshipWarnings: string[]
 ): number {
+    const prefetchRequests: { wsId: string; sessionId: string | undefined }[] = []
+    for (let i = 0; i < results.length; i++) {
+        const sourceIdx = createdSourceIndices[i] ?? i
+        const rawEntry = rawEntries[sourceIdx]
+        if (rawEntry?.auto_link !== true) continue
+        prefetchRequests.push({
+            wsId: inputs[sourceIdx]?.workspaceId ?? 'default',
+            sessionId: rawEntry.session_id,
+        })
+    }
+    const prefetchedSessionEntries = prefetchBatchAutoLinkSessions(teamDb, prefetchRequests)
     let linked = 0
     for (let i = 0; i < results.length; i++) {
         const createdEntry = results[i]
@@ -260,6 +274,7 @@ function applyTeamBatchAutoLinks(
             hasExplicitRelationships:
                 rawEntry.relationships !== undefined && rawEntry.relationships.length > 0,
             hasAnchors: prepInput?.anchors !== undefined && prepInput.anchors.length > 0,
+            prefetchedSessionEntries,
         })
     }
     return linked

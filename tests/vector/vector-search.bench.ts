@@ -186,9 +186,13 @@ const LONG_CHUNK_TEXT = Array.from(
 const SAMPLE_CHUNK_VECS = [makeUnitVec(1), makeUnitVec(2), makeUnitVec(3), makeUnitVec(4)]
 
 test('splitIntoEmbeddingChunks + meanPoolAndNormalize (chunk pooling)', async ({ bench }) => {
+    let checksum = 0
     await bench('splitIntoEmbeddingChunks + meanPoolAndNormalize (chunk pooling)', () => {
-        const chunks = splitIntoEmbeddingChunks(LONG_CHUNK_TEXT)
-        if (chunks.length < 2) throw new Error('Expected multi-chunk split')
-        meanPoolAndNormalize(SAMPLE_CHUNK_VECS, 384)
+        for (let iter = 0; iter < 200; iter++) {
+            const chunks = splitIntoEmbeddingChunks(LONG_CHUNK_TEXT)
+            if (chunks.length < 2) throw new Error('Expected multi-chunk split')
+            checksum += meanPoolAndNormalize(SAMPLE_CHUNK_VECS, 384)[0] ?? 0
+        }
+        if (checksum < -1) throw new Error('Unreachable')
     }).run()
 })

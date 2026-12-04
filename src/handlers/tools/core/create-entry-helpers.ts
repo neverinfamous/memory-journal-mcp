@@ -349,6 +349,39 @@ export interface ApplyAutoLinksParams {
     tags?: readonly string[] | undefined
     hasExplicitRelationships?: boolean
     hasAnchors?: boolean | undefined
+    prefetchedSessionEntries?: ReadonlyMap<string, readonly JournalEntry[]> | undefined
+}
+
+/**
+ * Prefetch unique `(wsId, sessionId)` slices once across a batch of `auto_link` entries
+ * to avoid per-entry `getEntriesBySession` queries inside `applyDeterministicAutoLinksForEntry`.
+ */
+export function prefetchBatchAutoLinkSessions(
+    db: IDatabaseAdapter,
+    requests: readonly { wsId: string; sessionId: string | undefined }[]
+): ReadonlyMap<string, readonly JournalEntry[]> | undefined {
+    if (typeof db.getEntriesBySession !== 'function' || requests.length === 0) return undefined
+    const countsByKey = new Map<string, { wsId: string; sessionId: string; count: number }>()
+    for (const req of requests) {
+        const trimmed = req.sessionId?.trim() ?? ''
+        if (trimmed === '') continue
+        const key = `${req.wsId}\0${trimmed}`
+        const existing = countsByKey.get(key)
+        if (existing !== undefined) {
+            existing.count += 1
+        } else {
+            countsByKey.set(key, { wsId: req.wsId, sessionId: trimmed, count: 1 })
+        }
+    }
+    if (countsByKey.size === 0) return undefined
+    const prefetched = new Map<string, readonly JournalEntry[]>()
+    for (const [key, item] of countsByKey) {
+        prefetched.set(
+            key,
+            db.getEntriesBySession(item.sessionId, Math.max(5, item.count + 5), item.wsId)
+        )
+    }
+    return prefetched
 }
 
 /**
@@ -366,6 +399,7 @@ export function applyDeterministicAutoLinksForEntry(params: ApplyAutoLinksParams
         tags,
         hasExplicitRelationships = false,
         hasAnchors,
+        prefetchedSessionEntries,
     } = params
     if (hasExplicitRelationships || tags?.includes('commit-narrative') === true) {
         return 0
@@ -378,6 +412,7 @@ export function applyDeterministicAutoLinksForEntry(params: ApplyAutoLinksParams
         sessionId,
         hasAnchors,
         limit: 2,
+        prefetchedSessionEntries,
     })
     return applyDeterministicAutoLinkCandidates({
         db,

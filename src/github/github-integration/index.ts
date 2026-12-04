@@ -347,6 +347,14 @@ export class GitHubIntegration {
         return this.projectsManager.getProjectKanban(owner, projectNumber, repo, abortSignal)
     }
 
+    async getProjectId(
+        owner: string,
+        projectNumber: number,
+        repo?: string
+    ): Promise<string | null> {
+        return this.projectsManager.getProjectId(owner, projectNumber, repo)
+    }
+
     async moveProjectItem(
         projectId: string,
         itemId: string,

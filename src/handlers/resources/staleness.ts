@@ -81,14 +81,28 @@ interface StalenessProject {
     last_entry_type: string | null
 }
 
+function buildLowerLatestByProjectMap(
+    latestByProject: Map<string, { id: number; timestamp: string; entryType: string }> | undefined
+): Map<string, { id: number; timestamp: string; entryType: string }> | undefined {
+    if (latestByProject === undefined) return undefined
+    const lowerMap = new Map<string, { id: number; timestamp: string; entryType: string }>()
+    for (const [k, v] of latestByProject) {
+        const lower = k.toLowerCase()
+        if (!lowerMap.has(lower)) lowerMap.set(lower, v)
+    }
+    return lowerMap
+}
+
 function findLatestByProjectCaseInsensitive(
     latestByProject: Map<string, { id: number; timestamp: string; entryType: string }>,
+    lowerByProject: Map<string, { id: number; timestamp: string; entryType: string }> | undefined,
     name: string,
     projectNumber: number
 ): { id: number; timestamp: string; entryType: string } | undefined {
     const exact = latestByProject.get(`${name}:${String(projectNumber)}`)
     if (exact !== undefined) return exact
     const targetLower = `${name.toLowerCase()}:${String(projectNumber)}`
+    if (lowerByProject !== undefined) return lowerByProject.get(targetLower)
     for (const [k, v] of latestByProject) {
         if (k.toLowerCase() === targetLower) return v
     }
@@ -112,13 +126,19 @@ function handleStalenessOverviewResource(_uri: string, context: ResourceContext)
             typeof context.db.getLatestEntryPerProject === 'function'
                 ? context.db.getLatestEntryPerProject()
                 : undefined
+        const lowerByProject = buildLowerLatestByProjectMap(latestByProject)
         for (const [name, entry] of Object.entries(registry)) {
             if (entry.project_number === undefined || entry.project_number === null) {
                 continue
             }
             const latestEntry =
                 latestByProject !== undefined
-                    ? findLatestByProjectCaseInsensitive(latestByProject, name, entry.project_number)
+                    ? findLatestByProjectCaseInsensitive(
+                          latestByProject,
+                          lowerByProject,
+                          name,
+                          entry.project_number
+                      )
                     : context.db.searchEntries('', {
                           projectNumber: entry.project_number,
                           workspaceId: name,

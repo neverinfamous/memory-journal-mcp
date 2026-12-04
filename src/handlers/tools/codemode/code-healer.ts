@@ -214,6 +214,33 @@ function countRegexMatchesUpTo(src: string, re: RegExp, cap: number): number {
     return count
 }
 
+function healObjectPropertyQuotes(executionCode: string): string {
+    let code = executionCode
+    if (code.includes('`')) {
+        code = replaceOutsideNonCode(
+            code,
+            /(\b(?:content|title|text|description|message|instructions|body|notes|details|resolution_notes|query|script|comment|summary|heading)\s*:\s*)`([\s\S]*?)`(?=\s*(?:,\s*[a-zA-Z_$][\w$]*\s*:|,\s*\}|\}|\)))/g,
+            (match: string, prefix: string, content: string): string =>
+                shouldLeaveValidSnippetUntouched(`{ ${match} }`, true) ? match : `${prefix}\`${escapeDelimiterChar(content, '`')}\``
+        )
+    }
+    if (code.includes("'")) {
+        code = replaceOutsideNonCode(
+            code,
+            /(\b(?:content|title|text|description|message|instructions|body|notes|details|resolution_notes|query|script|comment|summary|heading)\s*:\s*)'([\s\S]*?)'(?=\s*(?:,\s*[a-zA-Z_$][\w$]*\s*:|,\s*\}|\}|\)))/g,
+            (match: string, prefix: string, content: string): string => healQuotedPropMatch(match, prefix, content, "'")
+        )
+    }
+    if (code.includes('"')) {
+        code = replaceOutsideNonCode(
+            code,
+            /(\b(?:content|title|text|description|message|instructions|body|notes|details|resolution_notes|query|script|comment|summary|heading)\s*:\s*)"([\s\S]*?)"(?=\s*(?:,\s*[a-zA-Z_$][\w$]*\s*:|,\s*\}|\}|\)))/g,
+            (match: string, prefix: string, content: string): string => healQuotedPropMatch(match, prefix, content, '"')
+        )
+    }
+    return code
+}
+
 function applyTemplateAndQuoteDelimiterHealing(
     src: string,
     precomputed?: { valid?: boolean; accidentalBackticks?: boolean }
@@ -229,58 +256,51 @@ function applyTemplateAndQuoteDelimiterHealing(
     ) {
         return src
     }
-    let executionCode = src
+    let executionCode = src.includes(':') ? healObjectPropertyQuotes(src) : src
     const statementKeywordsOrBraces =
         /(?:;\s*\n|\b(?:const|let|var|return|if|for|while|function|switch|class|export|import)\b|\{|\})/
+    const hasParen = executionCode.includes('(')
+    const hasEquals = executionCode.includes('=')
 
-    executionCode = replaceOutsideNonCode(
-        executionCode,
-        /(\b(?:content|title|text|description|message|instructions|body|notes|details|resolution_notes|query|script|comment|summary|heading)\s*:\s*)`([\s\S]*?)`(?=\s*(?:,\s*[a-zA-Z_$][\w$]*\s*:|,\s*\}|\}|\)))/g,
-        (match: string, prefix: string, content: string): string =>
-            shouldLeaveValidSnippetUntouched(`{ ${match} }`, true) ? match : `${prefix}\`${escapeDelimiterChar(content, '`')}\``
-    )
-    executionCode = replaceOutsideNonCode(
-        executionCode,
-        /(\b(?:content|title|text|description|message|instructions|body|notes|details|resolution_notes|query|script|comment|summary|heading)\s*:\s*)'([\s\S]*?)'(?=\s*(?:,\s*[a-zA-Z_$][\w$]*\s*:|,\s*\}|\}|\)))/g,
-        (match: string, prefix: string, content: string): string => healQuotedPropMatch(match, prefix, content, "'")
-    )
-    executionCode = replaceOutsideNonCode(
-        executionCode,
-        /(\b(?:content|title|text|description|message|instructions|body|notes|details|resolution_notes|query|script|comment|summary|heading)\s*:\s*)"([\s\S]*?)"(?=\s*(?:,\s*[a-zA-Z_$][\w$]*\s*:|,\s*\}|\}|\)))/g,
-        (match: string, prefix: string, content: string): string => healQuotedPropMatch(match, prefix, content, '"')
-    )
+    if (hasParen && executionCode.includes('`')) {
+        executionCode = replaceOutsideNonCode(
+            executionCode,
+            /(\b(?:mj\.)?(?:core\.|team\.|admin\.|search\.|io\.|github\.|git\.|backup\.)?(?:createEntry|teamCreateEntry|appendEntry|updateEntry|teamUpdateEntry|searchEntries|teamSearch|mj_create_entry|mjCreateEntry|mj_update_entry|mjUpdateEntry|mj_search_entries|mjSearchEntries)\s*\(\s*)`([\s\S]*?)`(?=\s*(?:,\s*|\)))/g,
+            (match: string, prefix: string, content: string): string =>
+                statementKeywordsOrBraces.test(content)
+                    ? match
+                    : `${prefix}\`${escapeDelimiterChar(content, '`')}\``
+        )
+    }
 
-    executionCode = replaceOutsideNonCode(
-        executionCode,
-        /(\b(?:mj\.)?(?:core\.|team\.|admin\.|search\.|io\.|github\.|git\.|backup\.)?(?:createEntry|teamCreateEntry|appendEntry|updateEntry|teamUpdateEntry|searchEntries|teamSearch|mj_create_entry|mjCreateEntry|mj_update_entry|mjUpdateEntry|mj_search_entries|mjSearchEntries)\s*\(\s*)`([\s\S]*?)`(?=\s*(?:,\s*|\)))/g,
-        (match: string, prefix: string, content: string): string =>
-            statementKeywordsOrBraces.test(content)
-                ? match
-                : `${prefix}\`${escapeDelimiterChar(content, '`')}\``
-    )
+    if (hasParen && executionCode.includes("'")) {
+        executionCode = replaceOutsideNonCode(
+            executionCode,
+            /(\b(?:mj\.)?(?:core\.|team\.|admin\.|search\.|io\.|github\.|git\.|backup\.)?(?:createEntry|teamCreateEntry|appendEntry|updateEntry|teamUpdateEntry|searchEntries|teamSearch)\s*\(\s*)'([\s\S]*?)'(?=\s*(?:,\s*|\)))/g,
+            (match: string, prefix: string, content: string): string =>
+                healQuotedCallArgMatch(match, prefix, content, "'", statementKeywordsOrBraces)
+        )
+    }
 
-    executionCode = replaceOutsideNonCode(
-        executionCode,
-        /(\b(?:mj\.)?(?:core\.|team\.|admin\.|search\.|io\.|github\.|git\.|backup\.)?(?:createEntry|teamCreateEntry|appendEntry|updateEntry|teamUpdateEntry|searchEntries|teamSearch)\s*\(\s*)'([\s\S]*?)'(?=\s*(?:,\s*|\)))/g,
-        (match: string, prefix: string, content: string): string =>
-            healQuotedCallArgMatch(match, prefix, content, "'", statementKeywordsOrBraces)
-    )
+    if (hasParen && executionCode.includes('"')) {
+        executionCode = replaceOutsideNonCode(
+            executionCode,
+            /(\b(?:mj\.)?(?:core\.|team\.|admin\.|search\.|io\.|github\.|git\.|backup\.)?(?:createEntry|teamCreateEntry|appendEntry|updateEntry|teamUpdateEntry|searchEntries|teamSearch)\s*\(\s*)"([\s\S]*?)"(?=\s*(?:,\s*|\)))/g,
+            (match: string, prefix: string, content: string): string =>
+                healQuotedCallArgMatch(match, prefix, content, '"', statementKeywordsOrBraces)
+        )
+    }
 
-    executionCode = replaceOutsideNonCode(
-        executionCode,
-        /(\b(?:mj\.)?(?:core\.|team\.|admin\.|search\.|io\.|github\.|git\.|backup\.)?(?:createEntry|teamCreateEntry|appendEntry|updateEntry|teamUpdateEntry|searchEntries|teamSearch)\s*\(\s*)"([\s\S]*?)"(?=\s*(?:,\s*|\)))/g,
-        (match: string, prefix: string, content: string): string =>
-            healQuotedCallArgMatch(match, prefix, content, '"', statementKeywordsOrBraces)
-    )
-
-    executionCode = replaceOutsideNonCode(
-        executionCode,
-        /(\b(?:const|let|var)\s+[\w$]+\s*=\s*)`([\s\S]*?)`(?=(?:\s*;|[ \t\r]*\n\s*(?:const|let|var|return|await|mj\.|function|\/\*|\/\/)))/g,
-        (match: string, prefix: string, content: string): string =>
-            shouldLeaveValidSnippetUntouched(match, false)
-                ? match
-                : `${prefix}\`${escapeDelimiterChar(content, '`')}\``
-    )
+    if (hasEquals && executionCode.includes('`')) {
+        executionCode = replaceOutsideNonCode(
+            executionCode,
+            /(\b(?:const|let|var)\s+[\w$]+\s*=\s*)`([\s\S]*?)`(?=(?:\s*;|[ \t\r]*\n\s*(?:const|let|var|return|await|mj\.|function|\/\*|\/\/)))/g,
+            (match: string, prefix: string, content: string): string =>
+                shouldLeaveValidSnippetUntouched(match, false)
+                    ? match
+                    : `${prefix}\`${escapeDelimiterChar(content, '`')}\``
+        )
+    }
 
     return executionCode
 }

@@ -264,6 +264,44 @@ interface DateRangeQueryOptions {
     workspaceId?: string
 }
 
+function buildDateRangeCteExtras(
+    startDate: string,
+    endDate: string,
+    options: DateRangeQueryOptions | undefined
+): { extraConds: string[]; extraParams: unknown[] } {
+    const extraConds: string[] = []
+    const extraParams: unknown[] = []
+    if (startDate.length > 0) {
+        extraConds.push('timestamp >= ?')
+        extraParams.push(normalizeDateRangeStart(startDate))
+    }
+    if (endDate.length > 0) {
+        extraConds.push('timestamp <= ?')
+        extraParams.push(normalizeDateRangeEnd(endDate))
+    }
+    if (options?.entryType !== undefined) {
+        extraConds.push('entry_type = ?')
+        extraParams.push(options.entryType)
+    }
+    if (options?.isPersonal !== undefined) {
+        extraConds.push('is_personal = ?')
+        extraParams.push(options.isPersonal ? 1 : 0)
+    }
+    if (options?.issueNumber !== undefined) {
+        extraConds.push('issue_number = ?')
+        extraParams.push(options.issueNumber)
+    }
+    if (options?.prNumber !== undefined) {
+        extraConds.push('pr_number = ?')
+        extraParams.push(options.prNumber)
+    }
+    if (options?.workflowRunId !== undefined) {
+        extraConds.push('workflow_run_id = ?')
+        extraParams.push(options.workflowRunId)
+    }
+    return { extraConds, extraParams }
+}
+
 function buildDateRangeQuery(
     startDate: string,
     endDate: string,
@@ -296,10 +334,14 @@ function buildDateRangeQuery(
     const scopedCte = targetWs !== '*'
     const hasProject = options?.projectNumber !== undefined
     const includeArchived = options?.includeArchived === true
+    let cteExtraConds: string[] = []
     if (useImportance) {
         const cteParams: unknown[] = []
         if (scopedCte) cteParams.push(targetWs)
         if (hasProject) cteParams.push(options.projectNumber)
+        const extras = buildDateRangeCteExtras(startDate, endDate, options)
+        cteExtraConds = extras.extraConds
+        cteParams.push(...extras.extraParams)
         params.unshift(...cteParams)
     }
 
@@ -317,7 +359,14 @@ function buildDateRangeQuery(
 
     const limit = options?.limit ?? 500
     params.push(limit, offset)
-    const sql = formatDateRangeSql(conditions, useImportance, scopedCte, hasProject, includeArchived)
+    const sql = formatDateRangeSql(
+        conditions,
+        useImportance,
+        scopedCte,
+        hasProject,
+        includeArchived,
+        cteExtraConds
+    )
     return { sql, params, useImportance, offset, limit }
 }
 
@@ -326,7 +375,8 @@ function formatDateRangeSql(
     useImportance: boolean,
     scopedCte: boolean,
     hasProject: boolean,
-    includeArchived: boolean
+    includeArchived: boolean,
+    extraConds: readonly string[]
 ): string {
     if (!useImportance) {
         return `
@@ -334,7 +384,11 @@ function formatDateRangeSql(
             WHERE ${conditions.join(' AND ')} ORDER BY e.timestamp DESC, e.id DESC LIMIT ? OFFSET ?
         `
     }
-    const cte = buildImportanceCte(scopedCte, { projectNumber: hasProject, includeArchived })
+    const cte = buildImportanceCte(scopedCte, {
+        projectNumber: hasProject,
+        includeArchived,
+        extraConds,
+    })
     return `
         WITH ${cte},
         top_ids AS MATERIALIZED (

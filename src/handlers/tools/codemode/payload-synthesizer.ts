@@ -408,11 +408,12 @@ export function resolveExecutionPayload(
     params: unknown,
     healingEnabled: boolean,
     start: number,
-    isReadonly = false
+    isReadonly = false,
+    skipReadonlyAliasScan = false
 ):
     | { executionCode: string; nestedFlags?: NestedControlFlags; fromQuerySource?: boolean }
     | { earlyReturn: Record<string, unknown> } {
-    const readonlyMode = isReadonly || hasReadonlyAliasTrue(input, params)
+    const readonlyMode = isReadonly || (!skipReadonlyAliasScan && hasReadonlyAliasTrue(input, params))
     const initial = extractInitialExecutionCode(input, healingEnabled, params)
     const hasExplicitContent =
         isRecord(params) && typeof params['content'] === 'string' && params['content'].trim().length > 0

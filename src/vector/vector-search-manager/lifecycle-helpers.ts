@@ -315,6 +315,7 @@ export async function generateValidatedBatchEmbeddingsSettled(opts: {
     getPipeline: () => unknown
     isDisposed: () => boolean
     generateSingle: (text: string) => Promise<Float32Array>
+    preSplit?: boolean | undefined
 }): Promise<PromiseSettledResult<Float32Array>[]> {
     await opts.initialize()
     if (opts.isDisposed()) throw new Error(DISPOSED_MANAGER_ERROR)
@@ -325,7 +326,13 @@ export async function generateValidatedBatchEmbeddingsSettled(opts: {
     if (opts.hasCustomGenerator) {
         return embedTextsSequentiallySettled(opts.texts, 0, opts.generateSingle)
     }
-    return runPipelineBatchEmbeddingsSettled(opts.getPipeline(), opts.texts, dims, opts.generateSingle)
+    return runPipelineBatchEmbeddingsSettled(
+        opts.getPipeline(),
+        opts.texts,
+        dims,
+        opts.generateSingle,
+        opts.preSplit === true
+    )
 }
 
 /** Track an active read/embedding promise synchronously for graceful `dispose()` draining. */

@@ -200,19 +200,19 @@ export function passMetadataFilters(
         if (options.endDate && entryDate > options.endDate) return false
     }
     if (!passStructuralAndAnchorFilters(entry, options, db, prefetchedAnchors)) return false
+    let cachedEntryTags: string[] | undefined
+    const resolveEntryTags = (): string[] => {
+        if (cachedEntryTags !== undefined) return cachedEntryTags
+        cachedEntryTags = Array.isArray(entry.tags) ? entry.tags : db.getTagsForEntry(entry.id)
+        return cachedEntryTags
+    }
     if (options.tags && options.tags.length > 0) {
-        const entryTags: string[] = Array.isArray(entry.tags)
-            ? entry.tags
-            : db.getTagsForEntry(entry.id)
         const allowedTags = getExpandedTagSet(options.tags)
-        if (!entryTags.some((t: string) => allowedTags.has(t.toLowerCase()))) return false
+        if (!resolveEntryTags().some((t: string) => allowedTags.has(t.toLowerCase()))) return false
     }
     if (options.excludeTags && options.excludeTags.length > 0) {
-        const entryTags: string[] = Array.isArray(entry.tags)
-            ? entry.tags
-            : db.getTagsForEntry(entry.id)
         const excludedTags = getExpandedTagSet(options.excludeTags)
-        if (entryTags.some((t: string) => excludedTags.has(t.toLowerCase()))) return false
+        if (resolveEntryTags().some((t: string) => excludedTags.has(t.toLowerCase()))) return false
         // [INVARIANT] M1 read-side fallback for untagged legacy session-commits rows (vector/hybrid paths).
         if (
             getFilterMeta(options).excludesCommit === true &&

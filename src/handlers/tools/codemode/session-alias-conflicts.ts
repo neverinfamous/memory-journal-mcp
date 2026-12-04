@@ -106,24 +106,98 @@ function conflictError(error: string): { errorResponse: Record<string, unknown> 
     }
 }
 
+type ControlFlagKind = 'readonly' | 'dryrun' | 'usetestdb'
+
+const CONTROL_FLAG_CONFLICT_MESSAGES: Record<ControlFlagKind, string> = {
+    readonly: "Conflicting values provided for 'readonly', 'readOnly', or 'read_only'.",
+    dryrun: "Conflicting values provided for 'dry_run' and 'dryRun'.",
+    usetestdb: "Conflicting values provided for 'use_test_db' and 'useTestDb'.",
+}
+
+function classifyControlFlagKey(k: string): ControlFlagKind | undefined {
+    if (k === 'readonly' || k === 'readOnly' || k === 'read_only') return 'readonly'
+    if (k === 'dry_run' || k === 'dryRun' || k === 'dryrun') return 'dryrun'
+    if (k === 'use_test_db' || k === 'useTestDb' || k === 'useTestDB' || k === 'usetestdb') {
+        return 'usetestdb'
+    }
+    if (k.length < 6 || k.length > 16) return undefined
+    const firstLower = k.charCodeAt(0) | 32
+    if (firstLower !== 0x72 && firstLower !== 0x64 && firstLower !== 0x75) return undefined
+    const norm = k.replace(/_/g, '').toLowerCase()
+    if (norm === 'readonly' || norm === 'dryrun' || norm === 'usetestdb') return norm
+    return undefined
+}
+
+export function collectAndValidateCodeModeControlFlags(
+    input: ExecuteCodeInput,
+    rawParams: unknown
+): { readonlyRequested: boolean; isDryRun: boolean; useTestDb: boolean } {
+    let readonlyVal: boolean | undefined
+    let dryRunVal: boolean | undefined
+    let useTestDbVal: boolean | undefined
+    const rawRec = isRecord(rawParams) ? rawParams : undefined
+
+    const inspectRecord = (rec: Record<string, unknown>, skipRec?: Record<string, unknown>): void => {
+        for (const k in rec) {
+            if (!Object.hasOwn(rec, k)) continue
+            if (skipRec !== undefined && Object.hasOwn(skipRec, k)) continue
+            const kind = classifyControlFlagKey(k)
+            if (kind === undefined) continue
+            const v = rec[k]
+            if (v === undefined) continue
+            if (typeof v !== 'boolean') {
+                throw new ValidationError(`Invalid value for '${k}': must be a boolean.`)
+            }
+            if (kind === 'readonly') {
+                if (readonlyVal !== undefined && readonlyVal !== v) {
+                    throw new ValidationError(CONTROL_FLAG_CONFLICT_MESSAGES.readonly)
+                }
+                readonlyVal = v
+            } else if (kind === 'dryrun') {
+                if (dryRunVal !== undefined && dryRunVal !== v) {
+                    throw new ValidationError(CONTROL_FLAG_CONFLICT_MESSAGES.dryrun)
+                }
+                dryRunVal = v
+            } else {
+                if (useTestDbVal !== undefined && useTestDbVal !== v) {
+                    throw new ValidationError(CONTROL_FLAG_CONFLICT_MESSAGES.usetestdb)
+                }
+                useTestDbVal = v
+            }
+        }
+    }
+
+    if (rawRec !== undefined) inspectRecord(rawRec)
+    inspectRecord(input, rawRec)
+    return {
+        readonlyRequested: readonlyVal === true,
+        isDryRun: dryRunVal === true,
+        useTestDb: useTestDbVal === true,
+    }
+}
+
 export function validateReadonlyAliasConflicts(input: ExecuteCodeInput, rawParams: unknown): void {
     validateNormalizedBooleanFlagConflicts(
         input,
         rawParams,
         'readonly',
-        "Conflicting values provided for 'readonly', 'readOnly', or 'read_only'."
+        CONTROL_FLAG_CONFLICT_MESSAGES.readonly
     )
 }
 
 function hasNormalizedBooleanAliasTrue(
     input: ExecuteCodeInput,
     rawParams: unknown,
-    normalizedName: string
+    normalizedName: ControlFlagKind
 ): boolean {
-    const hasTrue = (rec: Record<string, unknown>): boolean =>
-        Object.entries(rec).some(
-            ([k, v]) => k.replace(/_/g, '').toLowerCase() === normalizedName && v === true
-        )
+    const hasTrue = (rec: Record<string, unknown>): boolean => {
+        for (const k in rec) {
+            if (Object.hasOwn(rec, k) && classifyControlFlagKey(k) === normalizedName && rec[k] === true) {
+                return true
+            }
+        }
+        return false
+    }
     return hasTrue(input) || (isRecord(rawParams) && hasTrue(rawParams))
 }
 
@@ -142,29 +216,29 @@ export function hasUseTestDbAliasTrue(input: ExecuteCodeInput, rawParams?: unkno
 function validateNormalizedBooleanFlagConflicts(
     input: ExecuteCodeInput,
     rawParams: unknown,
-    normalizedName: string,
+    normalizedName: ControlFlagKind,
     errorMessage: string
 ): void {
     const rawRec = isRecord(rawParams) ? rawParams : undefined
-    const vals: boolean[] = []
-    const seen = new Set<string>()
-    const collect = (entries: [string, unknown][]): void => {
-        for (const [k, v] of entries) {
-            if (seen.has(k) || k.replace(/_/g, '').toLowerCase() !== normalizedName || v === undefined) {
-                continue
-            }
+    let firstVal: boolean | undefined
+    const check = (rec: Record<string, unknown>, skipRec?: Record<string, unknown>): void => {
+        for (const k in rec) {
+            if (!Object.hasOwn(rec, k)) continue
+            if (skipRec !== undefined && Object.hasOwn(skipRec, k)) continue
+            if (classifyControlFlagKey(k) !== normalizedName) continue
+            const v = rec[k]
+            if (v === undefined) continue
             if (typeof v !== 'boolean') {
                 throw new ValidationError(`Invalid value for '${k}': must be a boolean.`)
             }
-            seen.add(k)
-            vals.push(v)
+            if (firstVal !== undefined && firstVal !== v) {
+                throw new ValidationError(errorMessage)
+            }
+            firstVal = v
         }
     }
-    if (rawRec !== undefined) collect(Object.entries(rawRec))
-    collect(Object.entries(input))
-    if (vals.length > 1 && vals.some((v) => v !== vals[0])) {
-        throw new ValidationError(errorMessage)
-    }
+    if (rawRec !== undefined) check(rawRec)
+    check(input, rawRec)
 }
 
 export function validateDryRunAliasConflicts(input: ExecuteCodeInput, rawParams: unknown): void {
@@ -172,7 +246,7 @@ export function validateDryRunAliasConflicts(input: ExecuteCodeInput, rawParams:
         input,
         rawParams,
         'dryrun',
-        "Conflicting values provided for 'dry_run' and 'dryRun'."
+        CONTROL_FLAG_CONFLICT_MESSAGES.dryrun
     )
 }
 
@@ -181,7 +255,7 @@ export function validateUseTestDbAliasConflicts(input: ExecuteCodeInput, rawPara
         input,
         rawParams,
         'usetestdb',
-        "Conflicting values provided for 'use_test_db' and 'useTestDb'."
+        CONTROL_FLAG_CONFLICT_MESSAGES.usetestdb
     )
 }
 

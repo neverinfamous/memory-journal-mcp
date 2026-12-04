@@ -199,27 +199,33 @@ export function findBalancedDelimitedBlockEnd(
 export function stripNestedPropBlocks(code: string): string {
     const out: string[] = []
     let i = 0
+    let plainStart = 0
     const propRe = /\b(?:auto_context|autoContext|relationships|anchors)\s*:\s*(?:JSON\.stringify\s*(\()|([{[]))/iy
     while (i < code.length) {
         propRe.lastIndex = i
         const m = propRe.exec(code)
         if (m?.[1] !== undefined) {
+            if (i > plainStart) out.push(code.slice(plainStart, i))
             const endIdx = findBalancedDelimitedBlockEnd(code, i + m[0].length - 1, '(', ')')
             out.push('""')
             i = endIdx
+            plainStart = i
             continue
         }
         if (m?.[2] !== undefined) {
+            if (i > plainStart) out.push(code.slice(plainStart, i))
             const openChar = m[2]
             const closeChar = openChar === '{' ? '}' : ']'
             const endIdx = findBalancedDelimitedBlockEnd(code, i + m[0].length - 1, openChar, closeChar)
             out.push(`${openChar}${closeChar}`)
             i = endIdx
+            plainStart = i
             continue
         }
-        out.push(code[i] ?? '')
         i++
     }
+    if (plainStart === 0) return code
+    if (plainStart < code.length) out.push(code.slice(plainStart))
     return out.join('')
 }
 
@@ -230,27 +236,39 @@ export function stripNestedPropBlocks(code: string): string {
 export function stripNonKeyStringLiterals(code: string): string {
     const out: string[] = []
     let i = 0
+    let plainStart = 0
     while (i < code.length) {
-        const ch = code[i] ?? ''
-        if (ch === "'" || ch === '"' || ch === '`') {
-            let j = i + 1
-            let escaped = false
-            while (j < code.length) {
-                const c = code[j] ?? ''
-                if (escaped) escaped = false
-                else if (c === '\\') escaped = true
-                else if (c === ch) break
-                j++
+        const sq = code.indexOf("'", i)
+        const dq = code.indexOf('"', i)
+        const bt = code.indexOf('`', i)
+        let qIdx = sq === -1 ? dq : dq === -1 ? sq : sq < dq ? sq : dq
+        if (bt !== -1 && (qIdx === -1 || bt < qIdx)) qIdx = bt
+        if (qIdx === -1) break
+
+        const ch = code[qIdx] ?? ''
+        if (qIdx > plainStart) out.push(code.slice(plainStart, qIdx))
+        let j = qIdx + 1
+        while (j < code.length) {
+            const bs = code.indexOf('\\', j)
+            const endQ = code.indexOf(ch, j)
+            if (endQ === -1) {
+                j = code.length
+                break
             }
-            const end = j < code.length ? j + 1 : code.length
-            let k = end
-            while (k < code.length && /\s/.test(code[k] ?? '')) k++
-            out.push(code[k] === ':' ? code.slice(i, end) : '""')
-            i = end
-            continue
+            if (bs === -1 || endQ < bs) {
+                j = endQ
+                break
+            }
+            j = bs + 2
         }
-        out.push(ch)
-        i++
+        const end = j < code.length ? j + 1 : code.length
+        let k = end
+        while (k < code.length && code.charCodeAt(k) <= 0x20) k++
+        out.push(code[k] === ':' ? code.slice(qIdx, end) : '""')
+        i = end
+        plainStart = end
     }
+    if (plainStart === 0) return code
+    if (plainStart < code.length) out.push(code.slice(plainStart))
     return out.join('')
 }

@@ -253,7 +253,7 @@ async function executeRegisteredTool(
         )
         return formatRegisteredToolResponse(tool, result, hasOutputSchema)
     } catch (error) {
-        const errorResult = injectTokenEstimate({ ...formatToolFailure(error, tool.name, args) })
+        const errorResult = injectTokenEstimate(formatToolFailure(error, tool.name, args))
         return {
             content: [
                 {
@@ -306,6 +306,7 @@ function attachResourceAndSubscriptionHandlers(
 ): void {
     const handleResourceRead = createResourceReadHandler(context, options)
     registerResources(server, resources, handleResourceRead, context.runtime)
+    if (options.statelessHttp === true) return
 
     server.server.setRequestHandler('resources/subscribe', (request, extra) => {
         const sessionId =
@@ -437,6 +438,8 @@ export function createServerInstance(
     )
     attachReadScopeListInterceptors(requestHandlers, context.runtime.auditLogger)
     attachCallToolInterceptor(requestHandlers, context, options, prompts, allTools, allToolNames, customToolHandlerConfig, readOnlyHints)
-    attachStdioCloseCleanup(server)
+    if (options.transport !== 'http' && options.statelessHttp !== true) {
+        attachStdioCloseCleanup(server)
+    }
     return server
 }

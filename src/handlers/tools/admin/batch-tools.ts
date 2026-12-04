@@ -3,7 +3,10 @@ import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { collectIndexWorkspaces, indexBatchEntries } from '../batch-indexing.js'
 import { sendProgress } from '../../../utils/progress-utils.js'
 import { linkRequestedRelationships } from '../relationship-linking.js'
-import { applyDeterministicAutoLinksForEntry } from '../core/create-entry-helpers.js'
+import {
+    applyDeterministicAutoLinksForEntry,
+    prefetchBatchAutoLinkSessions,
+} from '../core/create-entry-helpers.js'
 import { assertCanonicalFallbackToolAllowed } from '../team/helpers.js'
 import { prepareBatchCreateInputs, shareBatchEntriesWithTeam } from './batch-create-helpers.js'
 import { executeBatchUpdateEntries } from './batch-update-helpers.js'
@@ -27,6 +30,18 @@ function applyBatchAutoLinks(
     createdIndexes: number[],
     relationshipWarnings: string[]
 ): void {
+    const prefetchRequests: { wsId: string; sessionId: string | undefined }[] = []
+    for (let i = 0; i < results.length; i++) {
+        const sourceIndex = createdIndexes[i]
+        if (sourceIndex === undefined) continue
+        const rawEntry = input.entries[sourceIndex]
+        if (rawEntry?.auto_link !== true) continue
+        prefetchRequests.push({
+            wsId: prepared[sourceIndex]?.input.workspaceId ?? 'default',
+            sessionId: rawEntry.session_id,
+        })
+    }
+    const prefetchedSessionEntries = prefetchBatchAutoLinkSessions(context.db, prefetchRequests)
     for (let i = 0; i < results.length; i++) {
         const createdEntry = results[i]
         const sourceIndex = createdIndexes[i]
@@ -46,6 +61,7 @@ function applyBatchAutoLinks(
             hasExplicitRelationships:
                 rawEntry.relationships !== undefined && rawEntry.relationships.length > 0,
             hasAnchors: prep?.anchors !== undefined && prep.anchors.length > 0,
+            prefetchedSessionEntries,
         })
     }
 }

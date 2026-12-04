@@ -122,7 +122,7 @@ const TOKEN_PATTERNS: readonly { pattern: RegExp; replacement: string }[] = [
     // AWS API Keys
     { pattern: /(?:AKIA|ABIA|ACCA|ASIA)[0-9A-Z]{16}/g, replacement: '[REDACTED]' },
     // Authorization headers & Bearer/Basic tokens BEFORE CLI secret-flag pattern
-    { pattern: /Authorization:(?:\s+(?:token|Bearer|Basic))?\s+["']?[A-Za-z0-9._~+/#=-]+["']?/gi, replacement: '[REDACTED]' },
+    { pattern: /Authorization:(?:\s+(?:token|Bearer|Basic))?\s+(?!(?:token|Bearer|Basic)\s+\[REDACTED\])["']?[A-Za-z0-9._~+/#=-]+["']?/gi, replacement: '[REDACTED]' },
     { pattern: /Bearer\s+["']?[A-Za-z0-9._~+/#=-]+["']?/gi, replacement: '[REDACTED]' },
     { pattern: /Basic\s+["']?[A-Za-z0-9._~+/#=-]+["']?/gi, replacement: '[REDACTED]' },
     // CLI secret flags (--auth-token, --github-token, --oauth-client-secret, --token, --secret, --password, --passphrase, --api-key, --webhook-auth, --encryption-key, --key)
@@ -144,7 +144,7 @@ const TOKEN_PATTERNS: readonly { pattern: RegExp; replacement: string }[] = [
 ] as const
 
 const POTENTIAL_SECRET_RE =
-    /(?:gh[pousr]_|github_pat_|eyJ|xox[baprs]-|AKIA|ABIA|ACCA|ASIA|Authorization:|Bearer\s|Basic\s|(?<![A-Za-z0-9_-])--(?:(?:[a-z0-9]{1,32}[-_]){0,4}(?:auth[-_]?token|token|secret|password|passphrase|api[-_]?key|webhook[-_]?auth|encryption[-_]?key|private[-_]?key)|key)(?:=|\s)|pragma\s+(?:re)?key\s*=|(?:https?|rediss?|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|amqps?|s?ftp|ssh):\/\/[^/\s:@]*:[^/\s@]+@)/i
+    /(?:gh[pousr]_|github_pat_|eyJ|xox[baprs]-|AKIA|ABIA|ACCA|ASIA|Authorization:\s+(?!\s*(?:(?:Bearer|Basic|token)\s+)?\[REDACTED\])|Bearer\s+(?!\s*\[REDACTED\])|Basic\s+(?!\s*\[REDACTED\])|(?<![A-Za-z0-9_-])--(?:(?:[a-z0-9]{1,32}[-_]){0,4}(?:auth[-_]?token|token|secret|password|passphrase|api[-_]?key|webhook[-_]?auth|encryption[-_]?key|private[-_]?key)|key)(?:=|\s+)(?!\s*["']?\[REDACTED\])|pragma\s+(?:re)?key\s*=(?!\s*["']?\[REDACTED\])|(?:https?|rediss?|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|amqps?|s?ftp|ssh):\/\/[^/\s:@]*:(?!\[REDACTED\]@)[^/\s@]+@)/i
 
 const DEFAULT_PLACEHOLDER_AUTH_TOKEN = 'change_this_to_a_secure_token_for_production'
 

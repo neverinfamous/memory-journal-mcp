@@ -39,20 +39,28 @@ export const VERSION_AWARE_TOOL_NAMES = new Set([
 // Execution Schemas
 // ============================================================================
 
+function isDryRunControlAliasKey(k: string): boolean {
+    if (k === 'dryRun' || k === 'dryrun' || k === 'dry_run') return true
+    if (k.length < 6 || k.length > 10 || (k.charCodeAt(0) | 32) !== 0x64) return false
+    return k.replace(/_/g, '').toLowerCase() === 'dryrun'
+}
+
 export const ExecuteCodeSchema = z.preprocess((val) => {
     if (isRecord(val) && val['dry_run'] === undefined) {
-        const dryVals: unknown[] = []
-        for (const [k, v] of Object.entries(val)) {
-            if (v !== undefined && k.replace(/_/g, '').toLowerCase() === 'dryrun') {
-                dryVals.push(v)
+        let matchedDryVal: boolean | undefined
+        let validDryAlias = true
+        for (const k in val) {
+            if (!Object.hasOwn(val, k) || !isDryRunControlAliasKey(k)) continue
+            const v = val[k]
+            if (v === undefined) continue
+            if (typeof v !== 'boolean' || (matchedDryVal !== undefined && v !== matchedDryVal)) {
+                validDryAlias = false
+                break
             }
+            matchedDryVal = v
         }
-        if (
-            dryVals.length > 0 &&
-            typeof dryVals[0] === 'boolean' &&
-            dryVals.every((v) => v === dryVals[0])
-        ) {
-            return { ...val, dry_run: dryVals[0] }
+        if (validDryAlias && matchedDryVal !== undefined) {
+            return { ...val, dry_run: matchedDryVal }
         }
     }
     if (getRequestContext()?.agentHealing === false) return val

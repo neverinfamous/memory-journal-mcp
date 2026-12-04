@@ -323,8 +323,12 @@ function buildDbAndModuleAliasShims(
         sdk: shimMj,
         client: shimMj,
         system: shimMj,
-        projects: shimMj['projects'],
-        tags: shimMj['tags'],
+        get projects() {
+            return shimMj['projects']
+        },
+        get tags() {
+            return shimMj['tags']
+        },
         utils: shimMj,
         sql: shimMj,
         schema: schemaShim,

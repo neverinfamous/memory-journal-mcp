@@ -20,7 +20,7 @@ describe('Database Migration Framework', () => {
             name: string
         }[]
 
-        expect(applied.length).toBe(28) // 1 to 6, plus 8 through 19, 21 through 30 (7 and 20 are team-only)
+        expect(applied.length).toBe(29) // 1 to 6, plus 8 through 19, 21 through 31 (7 and 20 are team-only)
         expect(applied[0].version).toBe(1)
         expect(applied[0].name).toBe('001-init')
         expect(applied[12].version).toBe(14)
@@ -41,12 +41,15 @@ describe('Database Migration Framework', () => {
         expect(applied[25].name).toBe('028-add-briefing-signal-indexes')
         expect(applied[26].name).toBe('029-add-fts-trigram-and-search-indexes')
         expect(applied[27].name).toBe('030-optimize-fts-trigram-detail-none')
+        expect(applied[28].name).toBe('031-add-ws-deleted-and-autocontext-indexes')
 
         const indexes = db
-            .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name IN ('idx_relationships_blocked_by', 'idx_entry_anchors_stale')")
+            .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name IN ('idx_relationships_blocked_by', 'idx_entry_anchors_stale', 'idx_memory_journal_ws_deleted', 'idx_memory_journal_autocontext_id')")
             .all() as { name: string }[]
         expect(indexes.map((i) => i.name).sort()).toEqual([
             'idx_entry_anchors_stale',
+            'idx_memory_journal_autocontext_id',
+            'idx_memory_journal_ws_deleted',
             'idx_relationships_blocked_by',
         ])
 
@@ -92,7 +95,7 @@ describe('Database Migration Framework', () => {
             name: string
         }[]
 
-        expect(applied.length).toBe(30)
+        expect(applied.length).toBe(31)
         expect(applied[6].version).toBe(7)
         expect(applied[6].name).toBe('007-add-team-author')
         expect(applied[19].name).toBe('020-add-team-origin-personal-id')
@@ -106,6 +109,7 @@ describe('Database Migration Framework', () => {
         expect(applied[27].name).toBe('028-add-briefing-signal-indexes')
         expect(applied[28].name).toBe('029-add-fts-trigram-and-search-indexes')
         expect(applied[29].name).toBe('030-optimize-fts-trigram-detail-none')
+        expect(applied[30].name).toBe('031-add-ws-deleted-and-autocontext-indexes')
 
         // Verify memory_journal has author column
         const tableInfo = db.prepare('PRAGMA table_info(memory_journal)').all() as { name: string }[]
@@ -197,7 +201,7 @@ describe('Database Migration Framework', () => {
             name: string
         }[]
 
-        expect(applied.length).toBe(28)
+        expect(applied.length).toBe(29)
         expect(applied[0].version).toBe(1)
         expect(applied[1].version).toBe(2)
         expect(applied[2].version).toBe(3) // applied in run
@@ -236,8 +240,8 @@ describe('Database Migration Framework', () => {
             c: number
         }).c
 
-        expect(count1).toBe(28)
-        expect(count2).toBe(28)
+        expect(count1).toBe(29)
+        expect(count2).toBe(29)
 
         // Verify Migration 028 partial covering indexes are selected by SQLite query planner
         const blockerPlan = db

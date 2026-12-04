@@ -94,13 +94,16 @@ function invokeGroupToolMethod(
             if (dispatcher) {
                 return await dispatcher(tool.name, normalizedParams)
             }
-            const cleanDirectParams = isRecord(normalizedParams)
-                ? ((): Record<string, unknown> => {
-                      const cloned = { ...normalizedParams }
-                      delete cloned['_alias_derived_workspace']
-                      return cloned
-                  })()
-                : normalizedParams
+            let cleanDirectParams = normalizedParams
+            if (isRecord(normalizedParams) && Object.hasOwn(normalizedParams, '_alias_derived_workspace')) {
+                const rest: Record<string, unknown> = {}
+                for (const key in normalizedParams) {
+                    if (Object.hasOwn(normalizedParams, key) && key !== '_alias_derived_workspace') {
+                        rest[key] = normalizedParams[key]
+                    }
+                }
+                cleanDirectParams = rest
+            }
             return await Promise.resolve(tool.handler(cleanDirectParams))
         } catch (error) {
             if (

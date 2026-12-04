@@ -109,28 +109,42 @@ export async function resolveFallbackRegistryRepo(
         }
     }
 
-    const probeFallbackAt = async (index: number): Promise<GitHubRepoResolved | undefined> => {
-        const key = fallbackKeys[index]
-        if (key === undefined) return undefined
+    const candidates: { key: string; path: string }[] = []
+    for (const key of fallbackKeys) {
         const project = registry[key]
         if (project && typeof project.path === 'string' && project.path.trim() !== '') {
-            const fallbackGithub = getGitHubIntegration(project.path, runtime)
-            const fallbackRepoInfo = await fallbackGithub.getRepoInfo()
-            if (fallbackRepoInfo.owner && fallbackRepoInfo.repo) {
-                return {
-                    owner: fallbackRepoInfo.owner,
-                    repo: fallbackRepoInfo.repo,
-                    branch: fallbackRepoInfo.branch ?? null,
-                    lastModified,
-                    github: fallbackGithub,
-                    registryKey: key,
-                }
-            }
+            candidates.push({ key, path: project.path })
         }
-        return probeFallbackAt(index + 1)
     }
 
-    return probeFallbackAt(0)
+    for (let offset = 0; offset < candidates.length; offset += 4) {
+        const batch = candidates.slice(offset, offset + 4)
+        // eslint-disable-next-line no-await-in-loop -- bounded concurrent fallback probing preserves registry priority order
+        const settled = await Promise.allSettled(
+            batch.map(async (item): Promise<GitHubRepoResolved | undefined> => {
+                const fallbackGithub = getGitHubIntegration(item.path, runtime)
+                const fallbackRepoInfo = await fallbackGithub.getRepoInfo()
+                if (fallbackRepoInfo.owner && fallbackRepoInfo.repo) {
+                    return {
+                        owner: fallbackRepoInfo.owner,
+                        repo: fallbackRepoInfo.repo,
+                        branch: fallbackRepoInfo.branch ?? null,
+                        lastModified,
+                        github: fallbackGithub,
+                        registryKey: item.key,
+                    }
+                }
+                return undefined
+            })
+        )
+        for (const outcome of settled) {
+            if (outcome.status === 'fulfilled' && outcome.value !== undefined) {
+                return outcome.value
+            }
+        }
+    }
+
+    return undefined
 }
 
 /** Resolve fallback registry repo or build a structured detection error when owner/repo are missing. */

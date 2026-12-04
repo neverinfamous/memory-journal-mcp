@@ -266,7 +266,6 @@ export function buildSandboxGlobals(
     } = options
     const frozenPathShim = pathShim
     const frozenConsoleShim = consoleShim
-    const getConfigFn = shimMj['getConfig']
     const helpGlobal =
         shimMj['help'] !== undefined || mjApi['help'] !== undefined
             ? { help: shimMj['help'] ?? mjApi['help'] }
@@ -315,9 +314,12 @@ export function buildSandboxGlobals(
             context: frozenContext,
             ctx: frozenContext,
             console: frozenConsoleShim,
-            getConfig: isCallable(getConfigFn)
-                ? (): Promise<unknown> => Promise.resolve(getConfigFn())
-                : (): Promise<unknown> => Promise.resolve({ dbPath: 'memory://internal' }),
+            getConfig: (): Promise<unknown> => {
+                const getConfigFn = shimMj['getConfig']
+                return isCallable(getConfigFn)
+                    ? Promise.resolve(getConfigFn())
+                    : Promise.resolve({ dbPath: 'memory://internal' })
+            },
             globalThis: shimMj,
         },
         createBlockedAndTimerGlobals(activeTimers, executionLifecycle)

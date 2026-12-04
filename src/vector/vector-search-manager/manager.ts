@@ -205,7 +205,8 @@ export class VectorSearchManager {
 
     /** Generate settled per-item embeddings for a batch of texts, using tensor batching on the HF pipeline. */
     public generateEmbeddingsSettled(
-        texts: readonly string[]
+        texts: readonly string[],
+        options?: { preSplit?: boolean }
     ): Promise<PromiseSettledResult<Float32Array>[]> {
         if (texts.length === 0) return Promise.resolve([])
         return this.trackRead(() =>
@@ -217,13 +218,17 @@ export class VectorSearchManager {
                 getPipeline: () => this.pipeline,
                 isDisposed: () => this.disposed,
                 generateSingle: (text) => this.generateEmbedding(text, { bypassQueryCache: true }),
+                preSplit: options?.preSplit,
             })
         )
     }
 
     /** Generate embeddings for a batch of texts, using tensor batching on the HF pipeline. */
-    public async generateEmbeddings(texts: readonly string[]): Promise<Float32Array[]> {
-        const settled = await this.generateEmbeddingsSettled(texts)
+    public async generateEmbeddings(
+        texts: readonly string[],
+        options?: { preSplit?: boolean }
+    ): Promise<Float32Array[]> {
+        const settled = await this.generateEmbeddingsSettled(texts, options)
         return settled.map((item) => {
             if (item.status === 'rejected') throw item.reason
             return item.value
@@ -233,6 +238,7 @@ export class VectorSearchManager {
     public addEntry(entry: JournalEntry): Promise<void> {
         if (this.disposed) return Promise.reject(new Error(DISPOSED_MANAGER_ERROR))
         this.pendingRemovedIds.delete(entry.id)
+        const hasOverriddenFn = this.generateEmbedding !== VectorSearchManager.prototype.generateEmbedding
         return this.enqueueMutation(() =>
             runAddSingleVectorEntry({
                 entry,
@@ -240,10 +246,9 @@ export class VectorSearchManager {
                 pendingRemovedIds: this.pendingRemovedIds,
                 isDisposed: () => this.disposed,
                 initialize: () => this.initialize(),
-                generateEmbedding: (text) =>
-                    this.generateEmbedding(text, { bypassQueryCache: true }),
-                ...(!this.hasCustomEmbeddingGenerator()
-                    ? { embedBatch: (chunks: readonly string[]) => this.generateEmbeddings(chunks) }
+                generateEmbedding: (text) => this.generateEmbedding(text, { bypassQueryCache: true }),
+                ...(!hasOverriddenFn
+                    ? { embedBatch: (chunks: readonly string[]) => this.generateEmbeddings(chunks, { preSplit: true }) }
                     : {}),
             })
         )
@@ -340,7 +345,7 @@ export class VectorSearchManager {
                 expectedDimensions: () => this.dimensions ?? undefined,
                 initialize: () => this.initialize(),
                 generateEmbedding: (text) => this.generateEmbedding(text, { bypassQueryCache: true }),
-                embedBatch: (chunks) => this.generateEmbeddings(chunks),
+                embedBatch: (chunks) => this.generateEmbeddings(chunks, { preSplit: true }),
                 isDisposed: () => this.disposed,
                 disposedErrorMessage: DISPOSED_MANAGER_ERROR,
                 persistVector: async (id, embedding) => {

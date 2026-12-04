@@ -157,7 +157,7 @@ export function serializeFrontmatter(data: FrontmatterData | null | undefined): 
 export function parseFrontmatter(content: string): ParseResult {
     const withoutBom = content.charCodeAt(0) === 0xfeff ? content.slice(1) : content
     const normalized = withoutBom.includes('\r')
-        ? withoutBom.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+        ? withoutBom.replace(/\r\n?/g, '\n')
         : withoutBom
     const firstNl = normalized.indexOf('\n')
     const firstLine = (firstNl === -1 ? normalized : normalized.slice(0, firstNl)).trim()

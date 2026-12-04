@@ -22,6 +22,7 @@ import {
     type EntryWithSource,
     type ISearchFilters,
 } from './helpers.js'
+import { prefetchAnchorsForChunk } from './team-search-helpers.js'
 import { SemanticSearchSchema } from './schemas.js'
 
 type SemanticSearchInput = z.infer<typeof SemanticSearchSchema>
@@ -87,7 +88,10 @@ function buildPersonalSemanticSearch(
     threshold: number,
     filterOptions: ISearchFilters
 ):
-    | { personalPromise: Promise<SemanticSearchResult[]>; effectiveQuery: string | undefined }
+    | {
+          personalPromise: Promise<{ results: SemanticSearchResult[]; alreadyFiltered: boolean }>
+          effectiveQuery: string | undefined
+      }
     | { errorResponse: Record<string, unknown> } {
     if (input.entry_id === undefined) {
         const hasPostFilters = internalLimit > input.limit * 2
@@ -111,8 +115,11 @@ function buildPersonalSemanticSearch(
                     hasTagFilters,
                     hasPostFilters,
                 })
-                if (progressive !== null) return progressive
-                return vectorManager.search(query, internalLimit, threshold, wsId, projectNumber)
+                if (progressive !== null) return { results: progressive, alreadyFiltered: true }
+                return {
+                    results: await vectorManager.search(query, internalLimit, threshold, wsId, projectNumber),
+                    alreadyFiltered: false,
+                }
             })(),
         }
     }
@@ -131,14 +138,9 @@ function buildPersonalSemanticSearch(
     }
     return {
         effectiveQuery: input.query ?? seed.content,
-        personalPromise: vectorManager.searchByEntryId(
-            input.entry_id,
-            internalLimit,
-            threshold,
-            wsId,
-            projectNumber,
-            seed
-        ),
+        personalPromise: vectorManager
+            .searchByEntryId(input.entry_id, internalLimit, threshold, wsId, projectNumber, seed)
+            .then((results) => ({ results, alreadyFiltered: false })),
     }
 }
 
@@ -154,6 +156,7 @@ async function runSemanticSearchQueries(
 ): Promise<
     | {
           results: SemanticSearchResult[]
+          alreadyFiltered: boolean
           effectiveQuery: string | undefined
           teamEntries: EntryWithSource[]
       }
@@ -193,13 +196,14 @@ async function runSemanticSearchQueries(
               })
             : Promise.resolve<EntryWithSource[]>([])
 
-    const [results, teamEntries] = await Promise.all([personalPromise, teamPromise])
-    return { results, effectiveQuery, teamEntries }
+    const [{ results, alreadyFiltered }, teamEntries] = await Promise.all([personalPromise, teamPromise])
+    return { results, alreadyFiltered, effectiveQuery, teamEntries }
 }
 
 function hydratePersonalSemanticEntries(
     db: IDatabaseAdapter,
     results: SemanticSearchResult[],
+    alreadyFiltered: boolean,
     input: SemanticSearchInput,
     filterOptions: ISearchFilters,
     wsId: string
@@ -212,30 +216,44 @@ function hydratePersonalSemanticEntries(
     }
     const fallbackMap = unhydratedIds.length > 0 ? db.getEntriesByIds(unhydratedIds, wsId) : null
 
-    const needTags =
-        (filterOptions.tags !== undefined && filterOptions.tags.length > 0) ||
-        (filterOptions.excludeTags !== undefined && filterOptions.excludeTags.length > 0)
-    if (needTags) {
-        const missingTagEntries: JournalEntry[] = []
-        for (const r of results) {
-            const entry = extractHydratedEntry(r) ?? fallbackMap?.get(r.entryId)
-            if (entry !== undefined && !Array.isArray(entry.tags)) {
-                missingTagEntries.push(entry)
+    if (!alreadyFiltered) {
+        const needTags =
+            (filterOptions.tags !== undefined && filterOptions.tags.length > 0) ||
+            (filterOptions.excludeTags !== undefined && filterOptions.excludeTags.length > 0)
+        if (needTags) {
+            const missingTagEntries: JournalEntry[] = []
+            for (const r of results) {
+                const entry = extractHydratedEntry(r) ?? fallbackMap?.get(r.entryId)
+                if (entry !== undefined && !Array.isArray(entry.tags)) {
+                    missingTagEntries.push(entry)
+                }
             }
-        }
-        if (missingTagEntries.length > 0) {
-            const tagsMap = db.getTagsForEntries(missingTagEntries.map((e) => e.id))
-            for (const entry of missingTagEntries) {
-                entry.tags = tagsMap.get(entry.id) ?? []
+            if (missingTagEntries.length > 0) {
+                const tagsMap = db.getTagsForEntries(missingTagEntries.map((e) => e.id))
+                for (const entry of missingTagEntries) {
+                    entry.tags = tagsMap.get(entry.id) ?? []
+                }
             }
         }
     }
+
+    const resolvedIds: number[] = []
+    if (!alreadyFiltered) {
+        for (const r of results) {
+            const entry = extractHydratedEntry(r) ?? fallbackMap?.get(r.entryId)
+            if (entry !== undefined) resolvedIds.push(entry.id)
+        }
+    }
+    const prefetchedAnchors =
+        !alreadyFiltered && resolvedIds.length > 0
+            ? prefetchAnchorsForChunk(db, resolvedIds, wsId, filterOptions)
+            : undefined
 
     const entries: EntryWithSource[] = []
     for (const r of results) {
         const entry = extractHydratedEntry(r) ?? fallbackMap?.get(r.entryId)
         if (entry === undefined) continue
-        if (!passMetadataFilters(entry, filterOptions, db)) continue
+        if (!alreadyFiltered && !passMetadataFilters(entry, filterOptions, db, prefetchedAnchors)) continue
         if (input.entry_id !== undefined && entry.id === input.entry_id) continue
         entries.push({
             ...entry,
@@ -300,6 +318,7 @@ function mergeAndFormatSemanticResponse(
     wsId: string,
     queryOutcome: {
         results: SemanticSearchResult[]
+        alreadyFiltered: boolean
         effectiveQuery: string | undefined
         teamEntries: EntryWithSource[]
     }
@@ -307,6 +326,7 @@ function mergeAndFormatSemanticResponse(
     const personalEntries = hydratePersonalSemanticEntries(
         context.db,
         queryOutcome.results,
+        queryOutcome.alreadyFiltered,
         input,
         filterOptions,
         wsId

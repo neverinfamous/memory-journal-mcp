@@ -109,13 +109,18 @@ function preserveCamelSnakeAliasConflict(
     const slot = ALIAS_CONFLICT_SLOTS.get(snakeKey)
     if (slot === undefined) return false
     const [primary, secondary] = slot
-    const hasConflict = Object.entries(obj).some(
-        ([rk, rv]) =>
-            rk !== k &&
-            toSnakeKey(rk) === snakeKey &&
-            rv !== undefined &&
-            !Object.is(rv, v)
-    )
+    let hasConflict = false
+    const targetLen = snakeKey.length
+    for (const rk in obj) {
+        if (!Object.hasOwn(obj, rk) || rk === k) continue
+        if (rk.length < targetLen - 4 || rk.length > targetLen + 4) continue
+        const rv = obj[rk]
+        if (rv === undefined || Object.is(rv, v)) continue
+        if (toSnakeKey(rk) === snakeKey) {
+            hasConflict = true
+            break
+        }
+    }
     if (!hasConflict) return false
     const hasDefinedPrimary = Object.hasOwn(obj, primary) && obj[primary] !== undefined
     const normalizedVal = deepCamelToSnake(v, depth + 1)

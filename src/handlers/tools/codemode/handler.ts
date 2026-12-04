@@ -33,13 +33,8 @@ import { resolveCodeModeSessionContext } from './secure-dispatcher.js'
 import { validateRawPayloadSize } from './payload-byte-bounds.js'
 import { isFilterEffectivelyReadOnly } from '../../../filtering/tool-filter.js'
 import {
-    hasDryRunAliasTrue,
-    hasReadonlyAliasTrue,
-    hasUseTestDbAliasTrue,
+    collectAndValidateCodeModeControlFlags,
     isSynthesizedMutatingCode,
-    validateDryRunAliasConflicts,
-    validateReadonlyAliasConflicts,
-    validateUseTestDbAliasConflicts,
 } from './session-alias-conflicts.js'
 
 export {
@@ -257,23 +252,13 @@ function buildSecurityErrorResult(
     }
 }
 
-function resolveCodeModeRunOptions(
-    input: ExecuteCodeInput,
-    rawParams?: unknown
-): {
+function resolveCodeModeSessionAndTimeout(input: ExecuteCodeInput): {
     sessionId: string | undefined
     timeoutMs: number | undefined
-    readonlyRequested: boolean
-    isDryRun: boolean
-    useTestDb: boolean
 } {
-    const sessionId = firstNonBlankString(input.session_id, input.sessionId)
     return {
-        sessionId,
+        sessionId: firstNonBlankString(input.session_id, input.sessionId),
         timeoutMs: input.timeout ?? input.timeout_ms ?? input.timeoutMs,
-        readonlyRequested: hasReadonlyAliasTrue(input, rawParams),
-        isDryRun: hasDryRunAliasTrue(input, rawParams),
-        useTestDb: hasUseTestDbAliasTrue(input, rawParams),
     }
 }
 
@@ -356,11 +341,9 @@ async function executeCodeModeHandler(
         if (sizeErr !== null) return buildSecurityErrorResult(sizeErr)
 
         const input: ExecuteCodeInput = ExecuteCodeSchema.parse(params)
-        validateReadonlyAliasConflicts(input, params)
-        validateDryRunAliasConflicts(input, params)
-        validateUseTestDbAliasConflicts(input, params)
-        const { sessionId, timeoutMs, readonlyRequested, isDryRun, useTestDb } =
-            resolveCodeModeRunOptions(input, params)
+        const { readonlyRequested, isDryRun, useTestDb } =
+            collectAndValidateCodeModeControlFlags(input, params)
+        const { sessionId, timeoutMs } = resolveCodeModeSessionAndTimeout(input)
         const filterConfig = context.config?.filterConfig
         const isGlobalReadonly =
             filterConfig !== null && filterConfig !== undefined
@@ -369,7 +352,7 @@ async function executeCodeModeHandler(
         const effectiveReadonly = readonlyRequested || isGlobalReadonly
         const healingEnabled = context.config?.agentHealing !== false
         const payloadRes = runWithScopedRegistry(context.config?.projectRegistry, () =>
-            resolveExecutionPayload(input, params, healingEnabled, start, effectiveReadonly)
+            resolveExecutionPayload(input, params, healingEnabled, start, effectiveReadonly, true)
         )
         if ('earlyReturn' in payloadRes) return payloadRes.earlyReturn
         const executionCode = payloadRes.executionCode

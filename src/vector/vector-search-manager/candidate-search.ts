@@ -151,9 +151,20 @@ export async function runPipelineBatchEmbeddingsSettled(
     pipeline: unknown,
     texts: readonly string[],
     dimensions: number,
-    fallbackSingle: (text: string) => Promise<Float32Array>
+    fallbackSingle: (text: string) => Promise<Float32Array>,
+    preSplit = false
 ): Promise<PromiseSettledResult<Float32Array>[]> {
     if (texts.length === 0) return []
+    if (preSplit) {
+        const results: PromiseSettledResult<Float32Array>[] = []
+        for (let offset = 0; offset < texts.length; offset += 32) {
+            const slice = texts.slice(offset, offset + 32)
+            // eslint-disable-next-line no-await-in-loop -- bounded ONNX sub-batches cap peak tensor RSS (~180 MB)
+            const settled = await runRawPipelineSubBatchSettled(pipeline, slice, dimensions, fallbackSingle)
+            results.push(...settled)
+        }
+        return results
+    }
     return embedEntriesWithChunkPooling(texts, dimensions, (subBatch) =>
         runRawPipelineSubBatchSettled(pipeline, subBatch, dimensions, fallbackSingle)
     )

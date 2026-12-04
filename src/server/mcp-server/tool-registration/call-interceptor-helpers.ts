@@ -135,7 +135,7 @@ export function formatSuccessPayload(payload: unknown): {
     content: { type: 'text'; text: string }[]
     structuredContent: Record<string, unknown>
 } {
-    const rawStructured = isPlainRecord(payload) ? injectTokenEstimate({ ...payload }) : {}
+    const rawStructured = isPlainRecord(payload) ? injectTokenEstimate(payload) : {}
     const structured = isPlainRecord(rawStructured) ? rawStructured : {}
     const enriched = isPlainRecord(payload)
         ? getSerializedPayloadJson(structured)
@@ -154,7 +154,7 @@ export function formatTokenEstimatedError(
     structuredContent: Record<string, unknown>
     isError?: boolean
 } {
-    const rawEnriched = injectTokenEstimate({ ...errorResult })
+    const rawEnriched = injectTokenEstimate(errorResult)
     const enriched = isPlainRecord(rawEnriched) ? rawEnriched : errorResult
     const finalText = getSerializedPayloadJson(enriched)
     return {
