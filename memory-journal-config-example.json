@@ -29,6 +29,7 @@
   "maxToolInputElements": 25000,
   "embeddingModel": "Xenova/all-MiniLM-L6-v2",
   "autoRebuildIndex": false,
+  "autoUpgradeVectors": false,
   "briefingEntries": 3,
   "briefingCommits": 5,
   "briefingSummaries": 1,

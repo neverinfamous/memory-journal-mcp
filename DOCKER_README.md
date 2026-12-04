@@ -230,7 +230,7 @@ Add this to your `~/.cursor/mcp.json`, Claude Desktop config, or equivalent:
 
 #### 📋 Customizing the Session Briefing
 
-The `memory://briefing` resource is dynamically assembled with zero-waste `0`/`false` suppression (skipping disabled API/SQL/git calls), actionable `Config` alerts, 14-day graph pivots (blockers, stale anchors, dirty-file overlap), and `History-Impact` commit velocity. Tune three dimensions:
+The `memory://briefing` resource is dynamically assembled with zero-waste `0`/`false` suppression (skipping disabled API/SQL/git calls), actionable `Config` alerts, transient `Vector Maintenance` alerts (stale v1 indexes), 14-day graph pivots (blockers, stale anchors, dirty-file overlap), and `History-Impact` commit velocity. Tune three dimensions:
 
 - **Focus** — `MEMORY_JOURNAL_MCP_TOOL_FILTER` (CLI: `--tool-filter`, config file key: `"toolFilter"`): `full` (default), `starter`, `essential`, `readonly`, or `codemode`
 - **Journal Content** — `BRIEFING_ENTRY_COUNT`, `BRIEFING_SUMMARY_COUNT`, `BRIEFING_COMMIT_COUNT`, `BRIEFING_IMPORTANCE_THRESHOLD`, `BRIEFING_INCLUDE_TEAM`, `BRIEFING_GRAPH`, `BRIEFING_INSIGHTS`
@@ -266,6 +266,7 @@ Restart Cursor or your MCP client and start journaling!
 - **`MAX_TOOL_INPUT_ELEMENTS` / `--max-tool-input-elements`**: Max array/object elements in tool inputs (default: `25000`, `0` or `Infinity` = disabled).
 - **`AUDIT_LOG_PATH` / `AUDIT_REDACT` / `AUDIT_READS` / `AUDIT_LOG_MAX_SIZE`** (`--audit-log`, `--no-audit-redact`, `--audit-reads`, `--audit-log-max-size`): JSONL audit log path (or `stderr`), redaction, read logging, and rotation size.
 - **`ARCHIVE_OLDER_THAN_DAYS` / `PRUNE_OLDER_THAN_DAYS` / `HARD_DELETE_OLDER_THAN_DAYS` / `PRUNE_IMPORTANCE_THRESHOLD` / `PRUNE_EXCLUDE_TAGS` / `PRUNE_DRY_RUN`**: Control startup and `admin prune` auto-prune lifecycle. Test rules safely with `--prune-dry-run`.
+- **`AUTO_UPGRADE_VECTORS` / `--auto-upgrade-vectors`**: Opt large (>1,000 entry) databases into throttled post-boot v1→v2 vector upgrades (`false`; small corpora <=1,000 entries auto-upgrade 15s post-boot).
 
 For all environment variables and routing docs, see the **[Configuration Wiki](https://github.com/neverinfamous/memory-journal-mcp/wiki/Configuration)**.
 
@@ -302,7 +303,7 @@ docker run --rm -p 3000:3000 \
 
 #### Maintenance & Scheduled Automation
 
-Schedule nightly **[Agentic CMS Automations →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)** (`CMS-02` / `CMS-04`) in your MCP client, or run zero-token one-shot maintenance CLI commands (`memory-journal-mcp admin backup`, `admin vacuum`, `admin prune`, `admin rebuild-index`) from container cron / Kubernetes `CronJob` / host schedulers. See the **[CLI Reference →](https://github.com/neverinfamous/memory-journal-mcp/wiki/CLI#admin)** for flags.
+Schedule nightly **[Agentic CMS Automations →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)** (`CMS-02` / `CMS-04`) in your MCP client, or run zero-token one-shot maintenance CLI commands (`memory-journal-mcp admin backup`, `admin vacuum`, `admin prune`, `admin rebuild-index [--team] --all-workspaces`) from container cron / Kubernetes `CronJob` / host schedulers. See the **[CLI Reference →](https://github.com/neverinfamous/memory-journal-mcp/wiki/CLI#admin)** for flags.
 
 ## 🔐 OAuth 2.1 Authentication
 
