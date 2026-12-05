@@ -294,8 +294,7 @@ async function executeSandboxedInvocation(options: {
             sessionContext,
             projectId,
             numericProjectId,
-            workspaceId,
-            explicitWorkspace
+            workspaceId
         )
     return await runWithCodemodeInvocation(
         {

@@ -10,6 +10,7 @@ import {
     checkJsonStringStructuralBounds,
     parseNestedStringContextPayload,
     parseStringContextPayload,
+    parseTopLevelStringContextPayload,
 } from '../../src/codemode/shared-context-parsers.js'
 import { createSandboxExecutor } from '../../src/codemode/worker/nested-exec-scope.js'
 import { deepFreezeContextClone } from '../../src/codemode/worker/result-proxy-aliases.js'
@@ -19,7 +20,8 @@ import { getSecurityAuditPromptDefinition } from '../../src/handlers/prompts/adv
 import { rulesResource, skillsResource } from '../../src/handlers/resources/core/utilities.js'
 import type { ResourceContext } from '../../src/handlers/resources/shared.js'
 import { validateRawPayloadSize } from '../../src/handlers/tools/codemode/payload-byte-bounds.js'
-import { PermissionError } from '../../src/types/errors.js'
+import { buildSandboxUserContext } from '../../src/handlers/tools/codemode/sandbox-user-context.js'
+import { PermissionError, ValidationError } from '../../src/types/errors.js'
 import { logger } from '../../src/utils/logger.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
 import { isValidProjectPath } from '../../src/utils/project-registry-guards.js'
@@ -267,5 +269,56 @@ describe('Security Audit Pass 141 Regressions', () => {
         expect(text).toContain('parseStringContextPayload')
         expect(text).toContain('deepFreezeContextClone')
         expect(text).toContain('PROJECT_KEY_CONTROL_CHAR_RE')
+    })
+
+    it('parseTopLevelStringContextPayload and buildSandboxUserContext fail closed on malformed JSON wrapper strings', () => {
+        const validWrapped = parseTopLevelStringContextPayload('{"content":"# Hello"}')
+        expect(validWrapped).toEqual({ ok: true, value: { content: '# Hello' } })
+
+        const malformedVariants = [
+            '{"content":"line with "unescaped" quote"}',
+            '{"workspace_id":"x","content":"bad"quote"}',
+            '{"content":"missing closing brace"',
+            '[{"content":"bad"quote"}]',
+        ]
+        for (const variant of malformedVariants) {
+            const res = parseTopLevelStringContextPayload(variant)
+            expect(res.ok).toBe(false)
+            if (!res.ok) {
+                expect(res.error).toContain('Malformed JSON string in context parameter')
+            }
+        }
+
+        const mockSessionCtx = {} as Parameters<typeof buildSandboxUserContext>[1]
+        expect(() =>
+            buildSandboxUserContext(
+                { code: 'return 1', context: malformedVariants[0] },
+                mockSessionCtx,
+                5,
+                5,
+                'memory-journal-mcp'
+            )
+        ).toThrow(ValidationError)
+
+        const validBuilt = buildSandboxUserContext(
+            { code: 'return 1', context: '{"content":"# Clean"}' },
+            mockSessionCtx,
+            5,
+            5,
+            'memory-journal-mcp'
+        )
+        expect(validBuilt.userContext['content']).toBe('# Clean')
+
+        const codeSnippet = '{ const a = 1; }'
+        expect(parseTopLevelStringContextPayload(codeSnippet)).toEqual({
+            ok: true,
+            value: { content: codeSnippet, text: codeSnippet, raw: codeSnippet },
+        })
+
+        const deepJson = `${'{"a":'.repeat(70)}1${'}'.repeat(70)}`
+        const jsonParseSpy = vi.spyOn(JSON, 'parse')
+        const overDepth = parseTopLevelStringContextPayload(deepJson)
+        expect(jsonParseSpy).not.toHaveBeenCalled()
+        expect(overDepth.ok).toBe(false)
     })
 })

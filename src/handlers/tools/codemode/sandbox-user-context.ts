@@ -8,8 +8,10 @@ import { activeProjectRegistry } from '../../../utils/write-scope.js'
 import {
     normalizeUserContextPayload,
     parseByteSizeValue,
+    parseTopLevelStringContextPayload,
 } from '../../../codemode/shared-context-parsers.js'
 import type { ToolContext } from '../../../types/index.js'
+import { ValidationError } from '../../../types/errors.js'
 import { getNonEmptyString, type ExecuteCodeInput } from './natural-language-synthesizer.js'
 import { firstNonBlankString } from './json-entry-scope.js'
 
@@ -52,13 +54,16 @@ function resolveMaxResultSize(
     return directSize ?? kbSize
 }
 
+/**
+ * Builds the frozen sandbox `context` record, resolves `max_result_size`, and pins
+ * reserved `__mj_*` scope keys from the validated top-level request context.
+ */
 export function buildSandboxUserContext(
     input: ExecuteCodeInput,
     sessionContext: ToolContext,
     projectId: number | string | undefined,
     numericProjectId: number | undefined,
-    workspaceId: string | undefined,
-    _explicitWorkspace?: boolean
+    workspaceId: string | undefined
 ): {
     userContext: Record<string, unknown>
     requestedMaxResultSize: number | undefined
@@ -66,7 +71,16 @@ export function buildSandboxUserContext(
     pinnedProject: number | undefined
     projectRegistry: Record<string, unknown> | undefined
 } {
-    const userContext = normalizeUserContextPayload(input.context)
+    let userContext: Record<string, unknown>
+    if (typeof input.context === 'string') {
+        const parsedCtx = parseTopLevelStringContextPayload(input.context)
+        if (!parsedCtx.ok) {
+            throw new ValidationError(parsedCtx.error)
+        }
+        userContext = parsedCtx.value
+    } else {
+        userContext = normalizeUserContextPayload(input.context)
+    }
     const reg = activeProjectRegistry(sessionContext.config?.projectRegistry)
 
     const resolvedProjectNumber =
