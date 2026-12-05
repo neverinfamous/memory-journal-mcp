@@ -18,6 +18,10 @@ import { executeTeamVisualizeRelationships } from './team/relationship-tools.js'
 import { extractPreview, redactHomePaths } from '../resources/core/briefing/preview-helpers.js'
 import { isRecord } from '../../utils/type-guards.js'
 import {
+    normalizeLinkEntriesInput,
+    normalizeVisualizeRelationshipsInput,
+} from './relationship-normalizers.js'
+import {
     LinkEntriesSchema,
     LinkEntriesSchemaMcp,
     LinkEntriesOutputSchema,
@@ -79,7 +83,7 @@ function executeLinkEntries(params: unknown, context: ToolContext): Record<strin
     const { db } = context
     let input: LinkEntriesInput | undefined
     try {
-        input = LinkEntriesSchema.parse(LinkEntriesSchemaMcp.parse(params ?? {}))
+        input = LinkEntriesSchema.parse(normalizeLinkEntriesInput(params ?? {}))
         // [INVARIANT] H4: '*' is a read-only wildcard; links are writes and must be scoped.
         const wsId = resolveWriteWorkspaceId(input.workspace_id, input.project_number, context.config)
         const targetError = validateLinkTargets(db, input, wsId)
@@ -341,7 +345,7 @@ function assertPersonalVisualizeSeedExists(
 
 function executeVisualizeRelationships(params: unknown, context: ToolContext): Record<string, unknown> {
     const { db } = context
-    const input = VisualizeInputSchema.parse(VisualizeInputSchemaMcp.parse(params ?? {}))
+    const input = VisualizeInputSchema.parse(normalizeVisualizeRelationshipsInput(params ?? {}))
     const wsId = resolveWorkspaceId(input.workspace_id, input.project_number, context.config)
     if (input.source === 'team') {
         return delegateTeamVisualizeRelationships(input, wsId, context)

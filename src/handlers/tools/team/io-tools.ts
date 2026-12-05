@@ -13,7 +13,6 @@ import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { sendProgress } from '../../../utils/progress-utils.js'
 import { AggregateMcpError } from '../../../types/errors.js'
 import { importMarkdownEntries, processImportBatch } from '../../../markdown/index.js'
-import { assertSafeDirectoryPathAsync } from '../../../utils/security-utils.js'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
 import { triggerTeamNotifications } from './helpers.js'
 import {
@@ -160,7 +159,6 @@ async function executeTeamImportMarkdown(
     if ('errorResponse' in authorCtx) {
         return authorCtx.errorResponse
     }
-    await assertSafeDirectoryPathAsync(input.source_dir, allowedRoots)
     await sendProgress(context.progress, 0, 2, 'Reading markdown files...')
     await sendProgress(context.progress, 1, 2, 'Importing team entries...')
     const result = await importMarkdownEntries(

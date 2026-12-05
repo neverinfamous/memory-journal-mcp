@@ -356,7 +356,7 @@ describe('Pass 40 Adversarial Code-Quality Audit — Handlers, I/O, Prompts & Te
                 ).toThrow()
             }
 
-            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-04-audit-pass138')
+            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-04-audit-pass139')
             const codeQualityPrompt = getCodeQualityAuditPromptDefinition()
             const promptRes = await codeQualityPrompt.handler(
                 {
@@ -367,7 +367,7 @@ describe('Pass 40 Adversarial Code-Quality Audit — Handlers, I/O, Prompts & Te
                 db
             )
             const promptText = promptRes.messages[0]?.content.text ?? ''
-            expect(promptText).toContain('Prompt revision: 2026-12-04-audit-pass138')
+            expect(promptText).toContain('Prompt revision: 2026-12-04-audit-pass139')
             expect(promptText).toContain('SCAN_OK scanned=')
             expect(promptText).toContain('Present the plan as markdown in the chat.')
         } finally {

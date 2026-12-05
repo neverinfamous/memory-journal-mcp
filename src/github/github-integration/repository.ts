@@ -138,24 +138,24 @@ export class RepositoryManager {
             throw new Error('GitHub API not available')
         }
 
+        const cappedLimit = Math.min(Math.max(1, limit), 100)
         const cacheKey = `workflows:${owner}:${repo}`
         const cached = extractCachedLimitedSlice(
             this.client.getCached(cacheKey),
-            limit,
+            cappedLimit,
             isCachedWorkflowRuns
         )
         if (cached !== null) return cached
 
         try {
-            const perPage = Math.min(Math.max(1, limit), 100)
             const response = await this.client.octokit.rest.actions.listWorkflowRunsForRepo({
                 owner,
                 repo,
-                per_page: perPage,
+                per_page: cappedLimit,
                 request: { signal: abortSignal },
             })
 
-            const result = response.data.workflow_runs.slice(0, perPage).map((run) => ({
+            const result = response.data.workflow_runs.slice(0, cappedLimit).map((run) => ({
                 id: run.id,
                 name: run.name ?? 'Unknown Workflow',
                 status: normalizeWorkflowStatus(run.status),
@@ -168,9 +168,9 @@ export class RepositoryManager {
             }))
 
             this.client.setCache(cacheKey, {
-                requestedLimit: perPage,
+                requestedLimit: cappedLimit,
                 items: result,
-                exhaustive: response.data.workflow_runs.length < perPage,
+                exhaustive: response.data.workflow_runs.length < cappedLimit,
             })
             return result
         } catch (error) {

@@ -43,16 +43,17 @@ export class IssuesManager {
             throw new Error('GitHub API not available')
         }
 
+        const cappedLimit = Math.min(Math.max(1, limit), 100)
         const cacheKey = `issues:${owner}:${repo}:${state}`
         const cached = extractCachedLimitedSlice(
             this.client.getCached(cacheKey),
-            limit,
+            cappedLimit,
             isCachedGitHubIssues
         )
         if (cached !== null) return cached
 
         try {
-            const perPage = Math.min(limit + 5, 100)
+            const perPage = Math.min(cappedLimit + 5, 100)
             const response = await this.client.octokit.issues.listForRepo({
                 owner,
                 repo,
@@ -65,7 +66,7 @@ export class IssuesManager {
 
             const result = response.data
                 .filter((issue) => !issue.pull_request)
-                .slice(0, limit)
+                .slice(0, cappedLimit)
                 .map((issue) => ({
                     number: issue.number,
                     title: issue.title,
@@ -80,7 +81,7 @@ export class IssuesManager {
                 }))
 
             this.client.setCache(cacheKey, {
-                requestedLimit: limit,
+                requestedLimit: cappedLimit,
                 items: result,
                 exhaustive: response.data.length < perPage,
             })

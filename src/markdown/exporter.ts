@@ -61,7 +61,6 @@ export function generateSlug(content: string): string {
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-+|-+$/g, '')
-        .replace(/-{2,}/g, '-')
 
     return slug || 'untitled'
 }
