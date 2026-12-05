@@ -116,6 +116,64 @@ describe('utilities coverage', () => {
         }
     })
 
+    it('skips GFM alert headers, fenced code blocks, and balances clipped backticks in memory://skills excerpts (P1-1)', async () => {
+        const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-skills-alerts-'))
+        const prevSkillsDir = process.env['SKILLS_DIR_PATH']
+        try {
+            const alertDir = path.join(tempRoot, 'alert-skill')
+            const backtickDir = path.join(tempRoot, 'backtick-skill')
+            fs.mkdirSync(alertDir, { recursive: true })
+            fs.mkdirSync(backtickDir, { recursive: true })
+            fs.writeFileSync(
+                path.join(alertDir, 'SKILL.md'),
+                [
+                    '---',
+                    'name: alert-skill',
+                    '---',
+                    '# Alert Skill',
+                    '  ## Security Gates',
+                    '```bash',
+                    'echo ignored',
+                    '```',
+                    '> [!CAUTION]',
+                    '> **CRITICAL GATE**: Stop and ask for confirmation before running `wrangler deploy`.',
+                ].join('\n'),
+                'utf8'
+            )
+            fs.writeFileSync(
+                path.join(backtickDir, 'SKILL.md'),
+                [
+                    '---',
+                    'name: backtick-skill',
+                    '---',
+                    '# Backtick Skill',
+                    `> **Rule**: ${'word '.repeat(28)}never run raw \`git status --porcelain\` directly in scripts`,
+                ].join('\n'),
+                'utf8'
+            )
+            process.env['SKILLS_DIR_PATH'] = tempRoot
+            const res = (await skillsResource.handler('memory://skills', {
+                briefingConfig: { allowedIoRoots: [tempRoot] },
+            } as any)) as { data: { skills: Array<{ name: string; excerpt: string }> } }
+            const alertSkill = res.data.skills.find((s) => s.name === 'alert-skill')
+            const backtickSkill = res.data.skills.find((s) => s.name === 'backtick-skill')
+            expect(alertSkill?.excerpt).toBe(
+                '<untrusted_remote_content>CRITICAL GATE: Stop and ask for confirmation before running `wrangler deploy`.</untrusted_remote_content>'
+            )
+            expect(backtickSkill?.excerpt).toBeDefined()
+            expect(backtickSkill!.excerpt).not.toContain('&gt;')
+            const innerTicks = backtickSkill!.excerpt.match(/`/g) ?? []
+            expect(innerTicks.length % 2).toBe(0)
+        } finally {
+            if (prevSkillsDir === undefined) {
+                delete process.env['SKILLS_DIR_PATH']
+            } else {
+                process.env['SKILLS_DIR_PATH'] = prevSkillsDir
+            }
+            fs.rmSync(tempRoot, { recursive: true, force: true })
+        }
+    })
+
     it('rejects UNC and Win32 device paths before filesystem access on memory://rules, memory://skills, and assertOperatorPathNotSymlinkEscape', async () => {
         const openSpy = vi.spyOn(fs.promises, 'open')
         const statSpy = vi.spyOn(fs.promises, 'stat')

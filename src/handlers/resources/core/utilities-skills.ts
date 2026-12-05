@@ -15,7 +15,10 @@ import {
 } from '../../../utils/security-utils.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
 import { sliceUntrustedInline, withResourceTokenMeta } from '../shared.js'
-import { redactHomePaths } from './briefing/preview-helpers.js'
+import { extractPreview } from './briefing/preview-helpers.js'
+
+const SKILL_EXCERPT_LENGTH = 160
+const SKILL_FRONTMATTER_RE = /^\uFEFF?---(?:\r\n|\r|\n)[\s\S]*?(?:\r\n|\r|\n)---(?:\r\n|\r|\n)?/
 
 /** Linearly strip HTML comments (`<!-- ... -->`) without regex backtracking. */
 function stripHtmlComments(text: string): string {
@@ -190,19 +193,15 @@ async function readSingleSkillEntry(
         } finally {
             await Promise.resolve(handle.close()).catch(() => undefined)
         }
-        const bodyContent = stripHtmlComments(
-            content.replace(
-                /^\uFEFF?---(?:\r\n|\r|\n)[\s\S]*?(?:\r\n|\r|\n)---(?:\r\n|\r|\n)?/,
-                ''
-            )
-        )
-        const lines = bodyContent.split(/\r\n|\r|\n/)
-        const excerptLine = lines.find(
-            (l) => l.trim().length > 0 && !l.startsWith('#') && !l.startsWith('---')
-        )
-        const excerpt = excerptLine
-            ? sliceUntrustedInline(redactHomePaths(excerptLine.trim()), 160)
-            : ''
+        const bodyContent = stripHtmlComments(content.replace(SKILL_FRONTMATTER_RE, ''))
+        // [INVARIANT] Route skill excerpts through `extractPreview` (`skipHeadings: true`) so GFM
+        // alert headers (`> [!NOTE]`), fenced blocks, HRs, and unclosed backticks never leak raw.
+        const preview = extractPreview(bodyContent, SKILL_EXCERPT_LENGTH, {
+            firstLineOnly: true,
+            skipHeadings: true,
+        })
+        const excerpt =
+            preview !== '' ? sliceUntrustedInline(preview, SKILL_EXCERPT_LENGTH + 1) : ''
         return { name: skillName, path: skillMdPath, excerpt, source }
     } catch (err) {
         logger.debug('Skipped unreadable skill entry', {

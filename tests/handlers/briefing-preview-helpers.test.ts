@@ -292,4 +292,23 @@ describe('extractPreview firstLineOnly terse heading fallback', () => {
         ).toBe('Findings; Key takeaway line.')
         expect(extractPreview('<!-- auto-generated -->\nReal content', 120)).toBe('Real content')
     })
+
+    it('skips standalone GFM alert markers, strips inline alert tags, handles CR line endings, and supports skipHeadings (P1-1)', () => {
+        expect(
+            extractPreview(
+                '> [!NOTE]\n> **SSoT Discipline**: Never hand-edit `CHANGELOG.md`.',
+                120,
+                { firstLineOnly: true }
+            )
+        ).toBe('SSoT Discipline: Never hand-edit `CHANGELOG.md`.')
+        expect(
+            extractPreview('> [!CAUTION] **CRITICAL**: Confirm before deploy.', 120)
+        ).toBe('CRITICAL: Confirm before deploy.')
+        expect(extractPreview('# Heading\r> [!WARNING]\rActual CR summary', 120, { skipHeadings: true })).toBe(
+            'Actual CR summary'
+        )
+        expect(extractPreview('#123 issue ref stays visible', 120, { skipHeadings: true })).toBe(
+            '#123 issue ref stays visible'
+        )
+    })
 })

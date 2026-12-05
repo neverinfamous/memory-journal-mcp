@@ -26,10 +26,12 @@ const SETEXT_UNDERLINE_RE = /^=+\s*$/
 const TABLE_SEPARATOR_RE = /^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?$/
 const TABLE_ROW_RE = /^\|.+\|$/
 const HTML_COMMENT_LINE_RE = /^<!--[\s\S]*-->$/
+const ATX_HEADING_RE = /^#{1,6}(?:[ \t]|$)/
 
 const LEADING_MARKER_RES: readonly RegExp[] = [
     /^#{1,6}\s+/,
     /^>\s*/,
+    /^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s+|$)/i,
     /^[-*+•]\s+/,
     /^\d+[.)]\s+/,
     /^\[[ xX]\]\s+/,
@@ -184,12 +186,15 @@ function stripBoldAndSummaryPrefix(stripped: string): string {
 }
 
 /** Meaningful content lines: markers stripped, CMS-04 headings, code fences, HRs and trailers dropped. */
-export function previewLines(content: string | null | undefined): string[] {
+export function previewLines(
+    content: string | null | undefined,
+    options: { skipHeadings?: boolean } = {}
+): string[] {
     if (content === null || content === undefined || content === '') return []
     const lines: string[] = []
     let openFenceChar: string | null = null
     let openFenceLen = 0
-    for (const raw of redactHomePaths(unwrapFence(content)).split(/\r?\n/)) {
+    for (const raw of redactHomePaths(unwrapFence(content)).split(/\r\n|\r|\n/)) {
         const lineNoCr = raw.replace(/\r$/, '')
         if (openFenceChar === null) {
             const openMatch = CODE_FENCE_OPEN_RE.exec(lineNoCr)
@@ -209,6 +214,7 @@ export function previewLines(content: string | null | undefined): string[] {
         const trimmed = raw.trim()
         if (
             trimmed === '' ||
+            (options.skipHeadings === true && ATX_HEADING_RE.test(trimmed)) ||
             HORIZONTAL_RULE_RE.test(trimmed) ||
             SETEXT_UNDERLINE_RE.test(trimmed) ||
             TABLE_SEPARATOR_RE.test(trimmed) ||
@@ -354,9 +360,9 @@ const TERSE_FIRST_LINE_MAX = 20
 export function extractPreview(
     content: string | null | undefined,
     length: number,
-    options: { firstLineOnly?: boolean } = {}
+    options: { firstLineOnly?: boolean; skipHeadings?: boolean } = {}
 ): string {
-    const lines = previewLines(content)
+    const lines = previewLines(content, options.skipHeadings === true ? { skipHeadings: true } : {})
     if (lines.length === 0) return ''
     let text: string
     if (options.firstLineOnly === true) {
