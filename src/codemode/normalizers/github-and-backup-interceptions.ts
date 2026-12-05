@@ -329,9 +329,36 @@ function applyGithubInterceptions(
 ): { obj: Record<string, unknown> } | { error: Record<string, unknown> } {
     const obj = alreadyCloned ? rawObj : { ...rawObj }
 
-    if (obj['repo'] === undefined && obj['repo_name'] !== undefined) {
-        obj['repo'] = obj['repo_name']
-        delete obj['repo_name']
+    for (const aliasKey of ['repo_name', 'repoName', 'repository'] as const) {
+        if (!(aliasKey in obj)) continue
+        const aliasVal = obj[aliasKey]
+        if (aliasVal === undefined) {
+            Reflect.deleteProperty(obj, aliasKey)
+            continue
+        }
+        if (obj['repo'] === undefined) {
+            obj['repo'] = aliasVal
+            Reflect.deleteProperty(obj, aliasKey)
+            continue
+        }
+        if (
+            typeof obj['repo'] === 'string' &&
+            typeof aliasVal === 'string' &&
+            obj['repo'].trim().toLowerCase() === aliasVal.trim().toLowerCase()
+        ) {
+            Reflect.deleteProperty(obj, aliasKey)
+            continue
+        }
+        return {
+            error: {
+                success: false,
+                error: `Conflicting values provided for 'repo' and '${aliasKey}'.`,
+                code: 'VALIDATION_ERROR',
+                category: 'validation',
+                suggestion: "Pass only the canonical 'repo' parameter.",
+                recoverable: true,
+            },
+        }
     }
 
     splitOwnerRepoSlug(obj)

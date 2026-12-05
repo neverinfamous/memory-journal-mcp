@@ -154,22 +154,6 @@ export function parseBriefingConfigValue(
     return undefined
 }
 
-export function isValidBriefingConfigValue(
-    value: unknown,
-    kind: BriefingValueKind
-): value is number | boolean {
-    if (kind === 'boolean') return typeof value === 'boolean'
-    if (kind === 'unit') {
-        return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1
-    }
-    return (
-        typeof value === 'number' &&
-        Number.isSafeInteger(value) &&
-        value >= 0 &&
-        value <= MAX_BRIEFING_COUNT
-    )
-}
-
 /**
  * Seed omitted scope fields (`defaultWorkspaceId`, `defaultProjectNumber`, `projectRegistry`)
  * on `initialConfig.briefingConfig` from the startup config file when present and compatible.

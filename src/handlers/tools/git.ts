@@ -250,7 +250,7 @@ function createCheckEntryStalenessTool(context: ToolContext): ToolDefinition {
         name: 'check_entry_staleness',
         title: 'Check Entry Staleness',
         description:
-            "Check if a journal entry's anchors have been modified or deleted in git since the entry was created (ignores docs/style/chore(docs|badges) commits and reverts stale anchors to valid when no semantic commits remain).",
+            "Check if a journal entry's anchors have been modified or deleted in git since the later of the entry timestamp and reviewed_at (scans up to 500 commits fail-closed, ignores docs/style/chore(docs|badges) commits, and reverts stale anchors to valid when no semantic commits remain).",
         group: 'git',
         inputSchema: CheckEntryStalenessInputSchemaMcp,
         outputSchema: CheckEntryStalenessOutputSchema,

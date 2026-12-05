@@ -129,6 +129,12 @@ export interface IDatabaseAdapter extends IDatabaseVectorAndAdminAdapter {
     getEntryByIdIncludeDeleted(id: number, workspaceId?: string): JournalEntry | null
     getEntriesByIdsIncludeDeleted?(ids: number[], workspaceId?: string): Map<number, JournalEntry>
     getAnchorsByEntryIds?(entryIds: number[], workspaceId?: string): Map<number, Anchor[]>
+    getRecentAnchoredEntries?(
+        limit: number,
+        workspaceId?: string,
+        projectNumber?: number,
+        sessionId?: string
+    ): { id: number; timestamp: string }[]
     getImportanceScoresByIds?(entryIds: number[], workspaceId?: string): Map<number, ImportanceResult>
     getEntryHistory(id: number, workspaceId?: string): EntryRevision[]
     getEntriesByIds(ids: number[], workspaceId?: string): Map<number, JournalEntry>

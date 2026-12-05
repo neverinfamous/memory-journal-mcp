@@ -51,6 +51,7 @@ export interface BriefingUserMessageOptions {
     includeTeam?: boolean | undefined
     teamConfigured?: boolean | undefined
     githubConfigured?: boolean | undefined
+    githubFeaturesEnabled?: boolean | undefined
     ioRootCount?: number | undefined
     hasLocalRepo?: boolean | undefined
     codeMapPath?: string | null | undefined
@@ -290,15 +291,17 @@ export function buildJournalParts(opts: BriefingUserMessageOptions): string[] {
         const summaryTool =
             opts.toolHints?.summary ??
             (opts.toolNaming === 'codemode' ? 'mj.core.getEntryById' : 'get_entry_by_id')
-        const summaryHint = opts.graphPivots !== undefined ? '' : ` (view: \`${summaryTool}\`)`
+        const summaryHint =
+            opts.graphPivots !== undefined || summaryTool === '' ? '' : ` (view: \`${summaryTool}\`)`
         journalParts.push(`Summary: ${escapeCell(fenceUntrustedList(summaryPreviews))}${summaryHint}`)
     }
     if (opts.teamLatestPreviews && opts.teamLatestPreviews.length > 0) {
         const teamTool =
             opts.toolHints?.team ??
             (opts.toolNaming === 'codemode' ? 'mj.team.teamGetEntryById' : 'team_get_entry_by_id')
+        const teamViewHint = teamTool !== '' ? ` (view: \`${teamTool}\`)` : ''
         journalParts.push(
-            `Team: ${escapeCell(fenceUntrustedList(opts.teamLatestPreviews))} (view: \`${teamTool}\`)`
+            `Team: ${escapeCell(fenceUntrustedList(opts.teamLatestPreviews))}${teamViewHint}`
         )
     }
     return journalParts

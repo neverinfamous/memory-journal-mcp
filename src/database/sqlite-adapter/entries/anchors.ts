@@ -87,6 +87,62 @@ export function getAnchorsByEntryId(
 }
 
 /**
+ * Select anchored live non-archived entries for batch staleness sweeps so unanchored and
+ * `commit-narrative` floods do not push persisted `stale` or high-signal anchored entries out of scope.
+ */
+export function getRecentAnchoredEntries(
+    context: EntriesSharedContext,
+    limit: number,
+    workspaceId?: string,
+    projectNumber?: number,
+    sessionId?: string
+): { id: number; timestamp: string }[] {
+    if (limit <= 0) return []
+    const { db } = context
+    const scopeId = effectiveWorkspace(workspaceId)
+    const clauses = [
+        'm.deleted_at IS NULL',
+        'm.is_archived = 0',
+        'EXISTS (SELECT 1 FROM entry_anchors ea WHERE ea.entry_id = m.id)',
+    ]
+    const params: unknown[] = []
+    if (scopeId !== '*') {
+        clauses.push('m.workspace_id = ?')
+        params.push(scopeId)
+    }
+    if (projectNumber !== undefined) {
+        clauses.push('m.project_number = ?')
+        params.push(projectNumber)
+    }
+    const trimmedSession = sessionId !== undefined && sessionId.trim() !== '' ? sessionId.trim() : undefined
+    if (trimmedSession !== undefined) {
+        clauses.push('m.session_id = ?')
+        params.push(trimmedSession)
+    }
+    params.push(limit)
+    const orderClause =
+        trimmedSession !== undefined
+            ? 'ORDER BY m.timestamp DESC, m.id DESC'
+            : `ORDER BY
+                   CASE
+                       WHEN EXISTS (SELECT 1 FROM entry_anchors ea2 WHERE ea2.entry_id = m.id AND ea2.status = 'stale') THEN 0
+                       WHEN m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR COALESCE(m.impact_score, 0) >= 0.7 THEN 1
+                       ELSE 2
+                   END ASC,
+                   m.timestamp DESC,
+                   m.id DESC`
+    return db
+        .prepare<unknown[], { id: number; timestamp: string }>(
+            `SELECT m.id AS id, m.timestamp AS timestamp
+             FROM memory_journal m
+             WHERE ${clauses.join(' AND ')}
+             ${orderClause}
+             LIMIT ?`
+        )
+        .all(...params)
+}
+
+/**
  * Update an anchor's status. The anchor must belong to an entry in `workspaceId`
  * (an omitted workspace means the default workspace); only an explicit '*' skips the scope.
  * Returns true when a row was changed.

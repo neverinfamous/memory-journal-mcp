@@ -22,6 +22,7 @@ import {
     uniqueWorkspaceForProject,
 } from '../../../utils/write-scope.js'
 import { resolveToolHintName } from '../core/briefing/graph-pivots-section.js'
+import { resolveHintCodemodeAccess } from '../core/instructions.js'
 import { sanitizeDisplayIdentifier } from '../fencing-helpers.js'
 import {
     getBaseUri,
@@ -252,9 +253,15 @@ export async function buildRepoMapResourceMarkdown(
         const listHint = resolveToolHintName(
             context.filterConfig,
             'list_projects',
-            'mj.admin.listProjects'
+            'mj.admin.listProjects',
+            'list_projects',
+            resolveHintCodemodeAccess(context)
         )
-        return `# Repo Map · ${safeRepo} · unresolved\n'${safeRepo}' is not a registered project. Use \`${listHint}\` (or register its path in \`PROJECT_REGISTRY\`) to inspect it, then re-read \`memory://repo-map/{repo}\`.`
+        const discoveryGuidance =
+            listHint !== ''
+                ? `Use \`${listHint}\` (or register its path in \`PROJECT_REGISTRY\`) to inspect it`
+                : 'Register its path in `PROJECT_REGISTRY` to inspect it'
+        return `# Repo Map · ${safeRepo} · unresolved\n'${safeRepo}' is not a registered project. ${discoveryGuidance}, then re-read \`memory://repo-map/{repo}\`.`
     }
 
     if (target.repoPath === undefined || target.repoPath.trim() === '') {

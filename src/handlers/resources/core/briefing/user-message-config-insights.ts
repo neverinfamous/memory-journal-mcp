@@ -17,7 +17,7 @@ export function buildConfigLines(opts: BriefingUserMessageOptions): string[] {
     if (opts.includeTeam === true && opts.teamConfigured === false) {
         missing.push('team: no (TEAM_DB_PATH unset)')
     }
-    if (opts.githubConfigured === false) {
+    if (opts.githubConfigured === false && opts.githubFeaturesEnabled !== false) {
         missing.push('github: no (token unset)')
     }
     if (missing.length > 0) configLines.push(missing.join(' · '))

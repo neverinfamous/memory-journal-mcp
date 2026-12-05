@@ -44,7 +44,8 @@ const MAX_RECENT_IDS_PER_PATH = 3
  */
 export function normalizeAnchorFilePath(raw: string): string | null {
     const hashIdx = raw.indexOf('#')
-    const base = (hashIdx === -1 ? raw : raw.slice(0, hashIdx)).trim()
+    const withoutSymbol = (hashIdx === -1 ? raw : raw.slice(0, hashIdx)).trim()
+    const base = withoutSymbol.replace(/:\d+(?::\d+)?$/, '').trim()
     if (base === '') return null
     const posix = base.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+|\/+$/g, '')
     if (posix === '') return null
@@ -142,7 +143,7 @@ export function queryRepoMapAnchors(
                     ea.status AS status
              FROM memory_journal m
              CROSS JOIN entry_anchors ea ON ea.entry_id = m.id
-             WHERE m.deleted_at IS NULL${wsClause}${projClause}
+             WHERE m.deleted_at IS NULL AND m.is_archived = 0${wsClause}${projClause}
              ORDER BY m.timestamp DESC, m.id DESC
              LIMIT ?`
         )

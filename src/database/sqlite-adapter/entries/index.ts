@@ -40,7 +40,12 @@ import {
 export { levenshteinDistance, buildVocabulary, findFuzzyMatches, expandFuzzyQuery } from './fuzzy-matcher.js'
 import { calculateImportance, getEntriesByIdsWithImportance, getImportanceScoresByIds } from './importance.js'
 import { getGraphSummaryStats, getStatistics, type GraphSummaryStats } from './statistics.js'
-import { updateAnchorStatus, getAnchorsByEntryId, getAnchorsByEntryIds } from './anchors.js'
+import {
+    updateAnchorStatus,
+    getAnchorsByEntryId,
+    getAnchorsByEntryIds,
+    getRecentAnchoredEntries,
+} from './anchors.js'
 
 export class EntriesManager {
     private sharedContext: EntriesSharedContext
@@ -385,6 +390,21 @@ export class EntriesManager {
 
     getAnchorsByEntryIds(entryIds: number[], workspaceId?: string): Map<number, Anchor[]> {
         return getAnchorsByEntryIds(this.sharedContext, entryIds, workspaceId)
+    }
+
+    getRecentAnchoredEntries(
+        limit: number,
+        workspaceId?: string,
+        projectNumber?: number,
+        sessionId?: string
+    ): { id: number; timestamp: string }[] {
+        return getRecentAnchoredEntries(
+            this.sharedContext,
+            limit,
+            workspaceId,
+            projectNumber,
+            sessionId
+        )
     }
 
     getEntriesByProject(projectNumber: number, limit = 50, workspaceId?: string): JournalEntry[] {

@@ -88,7 +88,8 @@ export function resolveToolHintName(
     filterConfig: ToolFilterConfig | null | undefined,
     directToolName: string,
     codemodeHint: string,
-    directHint: string = directToolName
+    directHint: string = directToolName,
+    codemodeFullAccess = true
 ): string {
     if (!filterConfig) return directHint
     const isReadOnlyTool = READONLY_DIRECT_HINT_TOOLS.has(directToolName)
@@ -96,7 +97,7 @@ export function resolveToolHintName(
     if (!visible) return ''
     const enabled = filterConfig.enabledTools
     if (enabled.has(directToolName)) return directHint
-    return enabled.has('mj_execute_code') ? codemodeHint : directHint
+    return codemodeFullAccess && enabled.has('mj_execute_code') ? codemodeHint : ''
 }
 
 /** Unfenced first meaningful line of an entry, clipped for labels (shared preview rules). */

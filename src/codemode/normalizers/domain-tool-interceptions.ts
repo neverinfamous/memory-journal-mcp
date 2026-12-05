@@ -1,5 +1,6 @@
 import { healIncludeArchivedField } from '../../handlers/tools/schemas/hallucination-healer-fields.js'
 import { isRecord } from './shared-utils.js'
+import { applyStalenessRepoInterception } from './staleness-repo-interceptions.js'
 import { applyGithubAndBackupInterceptions } from './github-and-backup-interceptions.js'
 import { applyAnalyticsInterceptions } from './analytics-interceptions.js'
 import {
@@ -69,24 +70,6 @@ function applyConfigInterceptions(
     return { obj }
 }
 
-function normalizeStalenessRepoKey(obj: Record<string, unknown>): void {
-    const rawRepo = obj['repo'] ?? obj['repo_name']
-    if (typeof rawRepo !== 'string') return
-    const trimmedRepo = rawRepo.trim()
-    if (trimmedRepo === '') return
-    const existingWsRaw = obj['workspace_id'] ?? obj['workspaceId']
-    if (existingWsRaw === undefined) {
-        obj['workspace_id'] = trimmedRepo
-        Reflect.deleteProperty(obj, 'repo')
-        Reflect.deleteProperty(obj, 'repo_name')
-        return
-    }
-    if (typeof existingWsRaw === 'string' && existingWsRaw.trim().toLowerCase() === trimmedRepo.toLowerCase()) {
-        Reflect.deleteProperty(obj, 'repo')
-        Reflect.deleteProperty(obj, 'repo_name')
-    }
-}
-
 export function applyDomainToolInterceptions(
     methodName: string,
     args: unknown[],
@@ -151,14 +134,8 @@ export function applyDomainToolInterceptions(
         args[0] = analyticsRes.obj
     }
 
-    if (
-        singleObj !== undefined &&
-        (methodName === 'check_entry_staleness' || methodName === 'checkEntryStaleness')
-    ) {
-        const obj = alreadyCloned ? singleObj : { ...singleObj }
-        normalizeStalenessRepoKey(obj)
-        args[0] = obj
-    }
+    const stalenessErr = applyStalenessRepoInterception(methodName, args, alreadyCloned)
+    if (stalenessErr !== undefined) return stalenessErr
 
     const ghBkRes = applyGithubAndBackupInterceptions(methodName, args, alreadyCloned)
     if ('error' in ghBkRes) return ghBkRes

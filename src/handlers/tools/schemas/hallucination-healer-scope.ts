@@ -8,6 +8,7 @@ import {
     loadProjectRegistryFromConfig,
     resolveProjectContext,
 } from '../../../utils/workspace-resolver.js'
+import { findBestMatchingPathEntry } from '../../../utils/workspace-registry-match.js'
 import { uniqueWorkspaceForProject } from '../../../utils/write-scope.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
 import { getActiveProjectRegistry } from '../../../codemode/normalizers/generic-field-aliases.js'
@@ -61,7 +62,17 @@ function resolveNamedProjectTarget(
     if (strVal === '*') return true
     if (strVal === '') return true
 
-    const canonicalKey = findCanonicalRegistryKey(strVal, registry)
+    const isPathCandidate =
+        strVal.includes('\\') ||
+        strVal.startsWith('/') ||
+        strVal.startsWith('./') ||
+        strVal.startsWith('../') ||
+        /^[A-Za-z]:[\\/]/.test(strVal)
+    const pathMatch =
+        isPathCandidate && registry !== undefined
+            ? findBestMatchingPathEntry(strVal, registry)?.workspaceId
+            : undefined
+    const canonicalKey = findCanonicalRegistryKey(strVal, registry) ?? pathMatch
     const matchedWs =
         canonicalKey ?? (strVal.toLowerCase() === 'default' ? 'default' : undefined)
     if (matchedWs === undefined) return true

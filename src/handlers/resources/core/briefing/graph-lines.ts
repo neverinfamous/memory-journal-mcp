@@ -43,7 +43,9 @@ function hubsText(graphSummary: GraphSummary): string {
 }
 
 function expandHint(opts: GraphLineOptions): string {
-    if (opts.expandToolHint !== undefined) return `\`${opts.expandToolHint}\``
+    if (opts.expandToolHint !== undefined) {
+        return opts.expandToolHint === '' ? '' : `\`${opts.expandToolHint}\``
+    }
     return opts.toolNaming === 'codemode'
         ? '`mj.relationships.visualizeRelationships({ entry_id, depth: 2 })`'
         : '`visualize_relationships`'
@@ -66,9 +68,11 @@ export function buildGraphLines(
         pivots === undefined && graphSummary.orphanRatio !== undefined && graphSummary.orphanRatio > 0.2
             ? '🔴 '
             : ''
+    const resolvedExpand = expandHint(opts)
 
     if (pivots === undefined) {
-        let graphText = `${orphanAlert}${String(graphSummary.totalRelationships)} relationships<br>Causal: ${escapeCell(causalText(graphSummary))} (use ${expandHint(opts)})`
+        const useSuffix = resolvedExpand !== '' ? ` (use ${resolvedExpand})` : ''
+        let graphText = `${orphanAlert}${String(graphSummary.totalRelationships)} relationships<br>Causal: ${escapeCell(causalText(graphSummary))}${useSuffix}`
         if (graphSummary.topHubs.length > 0) {
             graphText += `<br>Context Hubs: ${escapeCell(hubsText(graphSummary))}`
         }
@@ -113,10 +117,14 @@ export function buildGraphLines(
         )
     }
     lines.push(causalParts.join(' · '))
-    const neighborhood =
+    const neighborhoodUri =
         opts.workspaceId !== undefined && opts.workspaceId !== '' && opts.workspaceId !== '*'
-            ? ` · Neighborhood: \`memory://graph/${sanitizeDisplayIdentifier(opts.workspaceId)}\``
-            : ' · Neighborhood: `memory://graph`'
-    lines.push(`Expand: ${expandHint(opts)}${neighborhood}`)
+            ? `\`memory://graph/${sanitizeDisplayIdentifier(opts.workspaceId)}\``
+            : '`memory://graph`'
+    lines.push(
+        resolvedExpand !== ''
+            ? `Expand: ${resolvedExpand} · Neighborhood: ${neighborhoodUri}`
+            : `Neighborhood: ${neighborhoodUri}`
+    )
     return [lines.join('<br>')]
 }

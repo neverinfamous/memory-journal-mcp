@@ -25,6 +25,7 @@ import {
 import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../../utils/resource-annotations.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
 import { previewLabelText, resolveToolHintName } from './briefing/graph-pivots-section.js'
+import { resolveHintCodemodeAccess } from './instructions.js'
 import { fenceUntrustedList, sanitizeDisplayIdentifier } from '../fencing-helpers.js'
 
 function extractQueryString(uri: string): string | undefined {
@@ -127,9 +128,15 @@ function formatUnresolvedAgentContext(trimmedRepo: string, context: ResourceCont
     const listHint = resolveToolHintName(
         context?.filterConfig,
         'list_projects',
-        'mj.admin.listProjects'
+        'mj.admin.listProjects',
+        'list_projects',
+        resolveHintCodemodeAccess(context)
     )
-    const instructionsText = `'${safeRepo}' is not a registered project. Use ${listHint} (or the project registry) to find the correct repo, then re-read memory://agent-context/{repo}.`
+    const discoveryGuidance =
+        listHint !== ''
+            ? `Use ${listHint} (or the project registry) to find the correct repo`
+            : 'Check the project registry to find the correct repo'
+    const instructionsText = `'${safeRepo}' is not a registered project. ${discoveryGuidance}, then re-read memory://agent-context/{repo}.`
     return {
         data: [
             `Project: ${formatYamlIdentifier(safeRepo)}`,
@@ -253,7 +260,13 @@ function buildSessionEntryLines(uri: string, context: ResourceContext, workspace
         const isReadonly = context?.filterConfig ? isFilterEffectivelyReadOnly(context.filterConfig) : false
         const linkBlocked =
             isReadonly ||
-            resolveToolHintName(context?.filterConfig, 'link_entries', 'mj.relationships.linkEntries') === ''
+            resolveToolHintName(
+                context?.filterConfig,
+                'link_entries',
+                'mj.relationships.linkEntries',
+                'link_entries',
+                resolveHintCodemodeAccess(context)
+            ) === ''
         const label = linkBlocked
             ? 'Session Entries (newest first)'
             : 'Session Entries (newest first; link targets)'

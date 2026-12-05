@@ -154,11 +154,16 @@ async function injectRepoGithub(
     effectiveRegistry: ProjectRegistry
 ): Promise<ToolContext | { errorResponse: Record<string, unknown> }> {
     if (repo === undefined || repo === '') return context
-    if (context.config?.codemodeInternalFullAccess !== true) {
+    const registryEntry = lookupRegistryEntry(effectiveRegistry, repo)
+    const isSameAsCwd =
+        registryEntry?.path !== undefined &&
+        registryEntry.path !== '' &&
+        cwdMatchesRegistryPath(registryEntry.path, process.cwd())
+    if (context.config?.codemodeInternalFullAccess !== true && !isSameAsCwd) {
         return githubInjectError('Repo switching is restricted to internal administrative access.')
     }
-    const registryEntry = lookupRegistryEntry(effectiveRegistry, repo)
     if (registryEntry?.path === undefined || registryEntry.path === '') return context
+    if (isSameAsCwd && context.github !== undefined) return context
     try {
         const injectedGithub = getGitHubIntegration(
             registryEntry.path,

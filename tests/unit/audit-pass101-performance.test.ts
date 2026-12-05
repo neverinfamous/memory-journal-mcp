@@ -263,7 +263,7 @@ describe('Pass 101 Adversarial Performance Remediations', () => {
         expect(await insights.getRepoStats('o', 'r')).toBeNull()
         expect(getRepo).toHaveBeenCalledTimes(1)
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass143')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass144')
         const promptText =
             getPerformanceAuditPromptDefinition().handler(
                 { target: 'memory-journal-mcp' },

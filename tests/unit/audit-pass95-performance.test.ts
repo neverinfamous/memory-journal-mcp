@@ -348,7 +348,7 @@ describe('Pass 95 Adversarial Performance Remediations', () => {
         expect(getTeamVectorTools(ctx)[1]?.inputSchema).toBe(getTeamVectorTools(ctx)[1]?.inputSchema)
         expect(getKanbanTools(ctx)[0]?.inputSchema).toBe(getKanbanTools(ctx)[0]?.inputSchema)
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass143')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass144')
         const promptText =
             getPerformanceAuditPromptDefinition().handler(
                 { target: 'memory-journal-mcp' },

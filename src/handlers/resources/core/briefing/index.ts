@@ -40,6 +40,7 @@ import {
 } from './graph-pivots-section.js'
 import { resolveBriefingScope } from './scope-resolver.js'
 import { collectStaleVectorUpgradeNotice } from './vector-notice.js'
+import { resolveHintCodemodeAccess } from '../instructions.js'
 
 function parsePinSessionOption(uri: string): boolean {
     const hashIdx = uri.indexOf('#')
@@ -105,28 +106,61 @@ function buildFallbackSystemContext(
     }
 }
 
-function buildBriefingToolHints(filterConfig: ResourceContext['filterConfig']): {
+function buildBriefingToolHints(
+    filterConfig: ResourceContext['filterConfig'],
+    codemodeFullAccess: boolean
+): {
     expand: string
     link: string
     summary: string
     team: string
 } {
+    const resolvedLink = resolveToolHintName(
+        filterConfig,
+        'link_entries',
+        'mj.relationships.linkEntries',
+        'link_entries',
+        codemodeFullAccess
+    )
     const canLink =
-        !filterConfig ||
-        (!isFilterEffectivelyReadOnly(filterConfig) &&
-            resolveToolHintName(filterConfig, 'link_entries', 'mj.relationships.linkEntries') !== '')
+        !filterConfig || (!isFilterEffectivelyReadOnly(filterConfig) && resolvedLink !== '')
     return {
         expand: resolveToolHintName(
             filterConfig,
             'visualize_relationships',
-            'mj.relationships.visualizeRelationships({ entry_id, depth: 2 })'
+            'mj.relationships.visualizeRelationships({ entry_id, depth: 2 })',
+            'visualize_relationships',
+            codemodeFullAccess
         ),
-        link: canLink
-            ? resolveToolHintName(filterConfig, 'link_entries', 'mj.relationships.linkEntries')
-            : '',
-        summary: resolveToolHintName(filterConfig, 'get_entry_by_id', 'mj.core.getEntryById'),
-        team: resolveToolHintName(filterConfig, 'team_get_entry_by_id', 'mj.team.teamGetEntryById'),
+        link: canLink ? resolvedLink : '',
+        summary: resolveToolHintName(
+            filterConfig,
+            'get_entry_by_id',
+            'mj.core.getEntryById',
+            'get_entry_by_id',
+            codemodeFullAccess
+        ),
+        team: resolveToolHintName(
+            filterConfig,
+            'team_get_entry_by_id',
+            'mj.team.teamGetEntryById',
+            'team_get_entry_by_id',
+            codemodeFullAccess
+        ),
     }
+}
+
+function hasEnabledGithubFeatures(config: typeof DEFAULT_BRIEFING_CONFIG): boolean {
+    return (
+        config.issueCount > 0 ||
+        config.prCount > 0 ||
+        config.prStatusBreakdown ||
+        (config.milestoneCount ?? 3) > 0 ||
+        config.workflowCount > 0 ||
+        config.workflowStatusBreakdown ||
+        config.copilotReviews ||
+        config.insights !== false
+    )
 }
 
 function resolveGithubApiConfigured(
@@ -210,7 +244,10 @@ function renderBriefingUserMessage(params: {
         system
     )
     const toolNaming = resolveBriefingToolNaming(context.filterConfig)
-    const toolHints = buildBriefingToolHints(context.filterConfig)
+    const toolHints = buildBriefingToolHints(
+        context.filterConfig,
+        resolveHintCodemodeAccess(context)
+    )
     const latestPreviews = journal.latestEntries.map(
         (e) => `#${e.id} (${e.type})${degreeSuffix(graphPivots, e.id)}: ${e.preview}`
     )
@@ -256,6 +293,7 @@ function renderBriefingUserMessage(params: {
         includeTeam: config.includeTeam,
         teamConfigured: !!context.teamDb,
         githubConfigured,
+        githubFeaturesEnabled: hasEnabledGithubFeatures(config),
         ioRootCount: system.ioRootCount,
         hasLocalRepo: system.hasLocalRepo,
         ...(system.codeMapPath !== null ? { codeMapPath: system.codeMapPath } : {}),
@@ -270,10 +308,16 @@ function buildUnresolvedRepoBriefing(context: ResourceContext, unresolvedRepo: s
     const listHint = resolveToolHintName(
         context.filterConfig,
         'list_projects',
-        'mj.admin.listProjects'
+        'mj.admin.listProjects',
+        'list_projects',
+        resolveHintCodemodeAccess(context)
     )
+    const discoveryGuidance =
+        listHint !== ''
+            ? `Use \`${listHint}\` (or the project registry) to find a registered repository name`
+            : 'Check the project registry to find a registered repository name'
     return {
-        data: `# Briefing · ${safeRepo}\n\nWorkspace \`${safeRepo}\` is not a registered project in \`projectRegistry\`. Use \`${listHint}\` (or the project registry) to find a registered repository name, or read \`memory://briefing/default\`.`,
+        data: `# Briefing · ${safeRepo}\n\nWorkspace \`${safeRepo}\` is not a registered project in \`projectRegistry\`. ${discoveryGuidance}, or read \`memory://briefing/default\`.`,
         annotations: {
             lastModified: new Date().toISOString(),
         },

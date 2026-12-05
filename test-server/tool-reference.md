@@ -42,14 +42,14 @@ Entry lifecycle — create, retrieve, tags, and test.
 | Tool                   | Description                                                                        |
 | ---------------------- | ---------------------------------------------------------------------------------- |
 | `create_entry`         | Create a new journal entry with context and tags. Supports `workspace_id` for multi-tenancy, `auto_link: true` for deterministic same-session/shared-anchor linking, and returns `suggested_links` when `relationships` is omitted. |
-| `get_entry_by_id`      | Get a specific journal entry by ID with full details (`source: "team"` queries Team DB). |
+| `get_entry_by_id`      | Get a specific journal entry by ID with full details, relationships, and persisted `anchors` (`source: "team"` queries Team DB). |
 | `get_recent_entries`   | Get recent journal entries. Supports `sort_by` (timestamp or importance), cursor pagination, and `workspace_id`.          |
 | `get_entry_history`    | Get the revision history of a specific journal entry (capped at 10 revisions).     |
 | `test_simple`          | Simple test tool that just returns a message.                                      |
 | `test_error_handling`  | Test tool for validating error handler responses.                                  |
 | `trigger_progress`     | Test tool to trigger an MCP progress notification sequence.                        |
 | `list_tags`            | List all available tags.                                                           |
-| `mark_anchors_stale`   | Update anchor staleness status on entry file/symbol anchors.                       |
+| `mark_anchors_stale`   | Update anchor staleness status on entry file/symbol anchors (setting status to `valid` stamps `reviewed_at` as the baseline for future staleness checks). |
 
 ---
 
@@ -169,7 +169,7 @@ Commit history mining, release tracking, and commit analytics using vendored `li
 | `get_release_info`        | Get the latest 10 commits at a git reference (branch, tag, or commit; defaults to HEAD).                                                   |
 | `get_unreleased_commits`  | Track commits since the latest reachable SemVer tag (default 100, max 5000; falls back to recent commits when untagged).                  |
 | `analyze_commit_patterns` | Analyze commit history for type, author, breaking-change, line-delta, impact, and category breakdowns (default `maxCount`: 50, max 10000). |
-| `check_entry_staleness`   | Evaluate journal entry anchor staleness against git history (requires a registered `projectRegistry` path for the target workspace).       |
+| `check_entry_staleness`   | Evaluate journal entry anchor staleness against git history since `max(entry timestamp, reviewed_at)` (`500`-commit fail-closed scan, ignoring `docs`/`style`/`chore(docs\|badges)` commits and reverting `stale` → `valid` when 0 semantic commits remain). |
 
 ---
 

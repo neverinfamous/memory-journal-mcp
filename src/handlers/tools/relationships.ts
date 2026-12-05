@@ -15,7 +15,7 @@ import { enforceAccessBoundary } from '../../auth/validation.js'
 import { TEAM_DB_ERROR_RESPONSE, assertCanonicalFallbackToolAllowed } from './team/helpers.js'
 import { enforceTeamRbac, getCallerIdentity } from './team/rbac.js'
 import { executeTeamVisualizeRelationships } from './team/relationship-tools.js'
-import { extractPreview, redactHomePaths } from '../resources/core/briefing/preview-helpers.js'
+import { extractPreview } from '../resources/core/briefing/preview-helpers.js'
 import { isRecord } from '../../utils/type-guards.js'
 import {
     normalizeLinkEntriesInput,
@@ -398,10 +398,7 @@ function compactNodeContent(
     return nodes.map((node) => {
         const raw = node.metadata?.['content']
         if (typeof raw !== 'string') return node
-        const compacted =
-            raw.length <= NODE_CONTENT_PREVIEW_LENGTH
-                ? redactHomePaths(raw)
-                : extractPreview(raw, NODE_CONTENT_PREVIEW_LENGTH)
+        const compacted = extractPreview(raw, NODE_CONTENT_PREVIEW_LENGTH)
         if (compacted === raw) return node
         return {
             ...node,

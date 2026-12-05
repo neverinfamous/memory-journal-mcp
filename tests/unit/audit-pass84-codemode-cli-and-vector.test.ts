@@ -347,8 +347,8 @@ describe('Pass 84 Audit — High & Moderate Security/Correctness Regressions', (
             expect(spySearch).not.toHaveBeenCalled()
             expect(initSpy).not.toHaveBeenCalled()
 
-            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass143')
-            expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-05-audit-pass143')
+            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass144')
+            expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-05-audit-pass144')
             const def = getCodeQualityAuditPromptDefinition()
             const msg = await def.handler({}, memDb)
             expect(msg.messages[0]?.content.text).toContain(

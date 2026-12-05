@@ -377,7 +377,7 @@ export const CheckEntryStalenessInputSchemaMcp = z.object({
     projectNumber: relaxedNumber().optional().describe('Numeric project identifier alias'),
     limit: relaxedNumber()
         .optional()
-        .describe('Maximum recent entries per workspace to scan when entry_id is omitted (1-50; capped at 20 single-workspace, 8 multi-workspace).'),
+        .describe('Maximum anchored entries per workspace to scan when entry_id is omitted (1-50; defaults to 20 single-workspace, 8 multi-workspace, capped at 20 per workspace on wildcard "*" scans).'),
     session_id: z
         .string()
         .optional()

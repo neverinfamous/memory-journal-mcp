@@ -139,14 +139,14 @@ describe('Security Audit Pass 115 Hardening', () => {
     })
 
     it('AP1: bumps AUDIT_PROMPT_REVISION to 2026-11-26-audit-pass118 and embeds Pass 115 gates', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass143')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass144')
         const def = getSecurityAuditPromptDefinition()
         const promptResult = (await def.handler(
             {},
             { searchByDateRange: vi.fn().mockReturnValue([]) } as never
         )) as { messages: { content: { text: string } }[] }
         const text = promptResult.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-05-audit-pass143')
+        expect(text).toContain('Prompt revision: 2026-12-05-audit-pass144')
         expect(text).toContain('handleOpenBrace')
         expect(text).toContain('++pre')
         expect(text).toContain('cross-team')

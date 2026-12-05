@@ -160,7 +160,8 @@ export async function handleReadResource(
                 context.github,
                 context.teamDb,
                 context.config?.briefingConfig,
-                context.config?.runtime
+                context.config?.runtime,
+                context.teamVectorManager
             )
             return {
                 success: true,
@@ -292,7 +293,8 @@ export async function handleServerInfo(
                 context.github,
                 context.teamDb,
                 context.config?.briefingConfig,
-                context.config?.runtime
+                context.config?.runtime,
+                context.teamVectorManager
             )
             if (isRecord(res.data)) {
                 healthData = res.data

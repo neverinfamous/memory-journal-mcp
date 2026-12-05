@@ -7,11 +7,13 @@ import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { ValidationError } from '../../../types/errors.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { autoIndexEntry } from '../../../utils/vector-index-helpers.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 import { fenceUntrustedInline } from '../../resources/shared.js'
 import {
     coerceIntString,
     MAX_CONTENT_LENGTH,
     relaxedNumber,
+    strictNonBlankString,
     StrictTagNameSchema,
 } from '../schemas.js'
 import { CloseGitHubIssueWithEntryOutputSchema } from './schemas.js'
@@ -28,6 +30,7 @@ const CloseIssueHandlerInputSchema = z
         move_to_done: z.boolean().optional().default(false),
         ...githubOwnerRepoParseFields,
         tags: z.array(StrictTagNameSchema).max(50).optional(),
+        session_id: strictNonBlankString('session_id', 255).optional(),
     })
     .strict()
 
@@ -221,6 +224,7 @@ async function executeCloseIssueMutation(
     )
     if ('errorResponse' in entryScope) return entryScope.errorResponse
     const { workspaceId, projectNumber } = entryScope
+    const effectiveSessionId = input.session_id ?? getRequestContext()?.sessionId
     const entry = db.createEntry({
         content: entryContent,
         entryType: 'bug_fix',
@@ -231,6 +235,7 @@ async function executeCloseIssueMutation(
         projectNumber,
         projectOwner: resolved.owner,
         workspaceId,
+        ...(effectiveSessionId !== undefined ? { sessionId: effectiveSessionId } : {}),
     })
 
     const closedRes = await dispatchCloseIssueOnGitHub(
@@ -267,6 +272,10 @@ const CloseGitHubIssueSchemaMcp = z.object({
     owner: z.string().optional().describe('Repository owner - LEAVE EMPTY to auto-detect'),
     repo: z.string().optional().describe('Repository name - LEAVE EMPTY to auto-detect'),
     tags: z.array(z.string()).optional().describe('Journal entry tags'),
+    session_id: z
+        .string()
+        .optional()
+        .describe('Optional session identifier for journal entry correlation'),
 })
 
 export function getCloseGitHubIssueTool(context: ToolContext): ToolDefinition {

@@ -219,7 +219,10 @@ export function resolveStalenessTargetWorkspaces(
 }
 
 function collectStalenessTargetsForWorkspace(
-    db: Pick<IDatabaseAdapter, 'getEntryByIdIncludeDeleted' | 'getRecentEntries'>,
+    db: Pick<
+        IDatabaseAdapter,
+        'getEntryByIdIncludeDeleted' | 'getRecentEntries' | 'getRecentAnchoredEntries'
+    >,
     wsId: string,
     rawWs: string | undefined,
     rawProj: number | undefined,
@@ -237,6 +240,9 @@ function collectStalenessTargetsForWorkspace(
         return [{ id: entry.id, timestamp: entry.timestamp }]
     }
     const projectNumber = typeof rawProj === 'number' ? rawProj : undefined
+    if (typeof db.getRecentAnchoredEntries === 'function') {
+        return db.getRecentAnchoredEntries(maxRecentEntries, wsId, projectNumber, sessionId)
+    }
     const { entries: recent } = db.getRecentEntries(maxRecentEntries, undefined, undefined, undefined, false, wsId, projectNumber)
     const trimmedSession = sessionId !== undefined && sessionId.trim() !== '' ? sessionId.trim() : undefined
     const filtered = trimmedSession !== undefined ? recent.filter((r) => r.sessionId === trimmedSession) : recent
@@ -429,9 +435,10 @@ export async function runCheckEntryStaleness(
         const targetWorkspaces = resolveStalenessTargetWorkspaces(context.db, rawWs, rawProj, resolvedEntryId, registry, context.config)
 
         const defaultMaxRecentEntries = targetWorkspaces.length > 1 ? 8 : 20
+        const maxPerWorkspace = targetWorkspaces.length > 1 ? 20 : 50
         const maxRecentEntries =
             parsed.limit !== undefined
-                ? Math.min(parsed.limit, defaultMaxRecentEntries)
+                ? Math.min(parsed.limit, maxPerWorkspace)
                 : defaultMaxRecentEntries
         const maxCommitsPerAnchor = targetWorkspaces.length > 1 ? 5 : 25
         const outcomes = await awaitAllSettledOrThrow(

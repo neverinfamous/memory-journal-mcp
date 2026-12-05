@@ -401,22 +401,25 @@ export function getLatestAnalyticsSnapshot(
     type: string,
     workspaceId?: string
 ): { id: number; createdAt: string; data: Record<string, unknown> } | null {
-    const row = db
+    const rows = db
         .prepare<unknown[], SnapshotRow>(
             `SELECT id, created_at, data FROM analytics_snapshots
          WHERE snapshot_type = ?
          ORDER BY created_at DESC, id DESC
-         LIMIT 1`
+         LIMIT 5`
         )
-        .get(workspaceSnapshotType(type, workspaceId))
-    if (!row) return null
-    const data = parseSnapshotData(row.data, row.id)
-    if (data === null) return null
-    return {
-        id: row.id,
-        createdAt: row.created_at,
-        data,
+        .all(workspaceSnapshotType(type, workspaceId))
+    for (const row of rows) {
+        const data = parseSnapshotData(row.data, row.id)
+        if (data !== null) {
+            return {
+                id: row.id,
+                createdAt: row.created_at,
+                data,
+            }
+        }
     }
+    return null
 }
 
 /**

@@ -73,8 +73,8 @@ export function queryOpenBlockers(
         .prepare<unknown[], { blocked_id: number; blocker_id: number }>(
             `SELECT r.from_entry_id AS blocked_id, r.to_entry_id AS blocker_id
              FROM relationships r
-             CROSS JOIN memory_journal f ON f.id = r.from_entry_id AND f.deleted_at IS NULL${fromWs}
-             CROSS JOIN memory_journal t ON t.id = r.to_entry_id AND t.deleted_at IS NULL${toWs}
+             CROSS JOIN memory_journal f ON f.id = r.from_entry_id AND f.deleted_at IS NULL AND f.is_archived = 0${fromWs}
+             CROSS JOIN memory_journal t ON t.id = r.to_entry_id AND t.deleted_at IS NULL AND t.is_archived = 0${toWs}
              WHERE r.relationship_type = 'blocked_by'
                AND r.from_entry_id != r.to_entry_id
                AND NOT EXISTS (
@@ -111,9 +111,10 @@ export function buildStaleAnchorSummarySql(scoped: boolean): string {
                  SELECT DISTINCT ea.entry_id AS entry_id,
                         CASE WHEN m.entry_type = 'project_decision' THEN 0 ELSE 1 END AS prio
                  FROM entry_anchors ea
-                 CROSS JOIN memory_journal m ON m.id = ea.entry_id AND m.deleted_at IS NULL${wsClause}
+                 CROSS JOIN memory_journal m ON m.id = ea.entry_id AND m.deleted_at IS NULL AND m.is_archived = 0${wsClause}
                  WHERE ea.status = 'stale'
-                   AND m.timestamp >= ? AND julianday(m.timestamp) >= julianday(?)
+                   AND MAX(m.timestamp, COALESCE(ea.reviewed_at, '')) >= ?
+                   AND MAX(julianday(m.timestamp), COALESCE(julianday(ea.reviewed_at), -1.0)) >= julianday(?)
                    AND ${HIGH_SIGNAL_ENTRY_SQL}
                    AND ${NOT_COMMIT_NARRATIVE_SQL}
              ) sub
@@ -185,11 +186,16 @@ export function queryAnchoredEntriesForPaths(
                  FROM paths
                  CROSS JOIN entry_anchors ea
                    ON ea.anchor_path >= paths.p || '#' AND ea.anchor_path < paths.p || '$'
+                 UNION ALL
+                 SELECT ea.entry_id
+                 FROM paths
+                 CROSS JOIN entry_anchors ea
+                   ON ea.anchor_path >= paths.p || ':' AND ea.anchor_path < paths.p || ';'
              )
              SELECT DISTINCT m.id AS entry_id,
                     CASE WHEN m.entry_type = 'project_decision' THEN 0 ELSE 1 END AS prio
              FROM matched_entries me
-             CROSS JOIN memory_journal m ON m.id = me.entry_id AND m.deleted_at IS NULL${wsClause}
+             CROSS JOIN memory_journal m ON m.id = me.entry_id AND m.deleted_at IS NULL AND m.is_archived = 0${wsClause}
              WHERE ${HIGH_SIGNAL_ENTRY_SQL}
                 AND ${NOT_COMMIT_NARRATIVE_SQL}
              ORDER BY prio ASC, m.id DESC

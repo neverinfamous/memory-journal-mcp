@@ -27,6 +27,7 @@ import {
     previewLabelText,
     resolveToolHintName,
 } from './core/briefing/graph-pivots-section.js'
+import { resolveHintCodemodeAccess } from './core/instructions.js'
 import { sanitizeDisplayIdentifier } from './fencing-helpers.js'
 import { resourceWorkspace, type ResourceContext } from './shared.js'
 
@@ -92,7 +93,8 @@ function renderNeighborhood(
     days: number,
     hood: RecentNeighborhood,
     degrees: Map<number, number>,
-    filterConfig: ResourceContext['filterConfig']
+    filterConfig: ResourceContext['filterConfig'],
+    codemodeFullAccess: boolean
 ): string {
     // [BOUNDARY] Workspace ids can come from the request URI; constrain them before echoing.
     const ws = sanitizeDisplayIdentifier(rawWs)
@@ -121,14 +123,25 @@ function renderNeighborhood(
     const expandTool = resolveToolHintName(
         filterConfig,
         'visualize_relationships',
-        'mj.relationships.visualizeRelationships({ entry_id, depth: 2 })'
+        'mj.relationships.visualizeRelationships({ entry_id, depth: 2 })',
+        'visualize_relationships',
+        codemodeFullAccess
     )
     const isReadonly = filterConfig ? isFilterEffectivelyReadOnly(filterConfig) : false
     const linkHint = isReadonly
         ? ''
-        : resolveToolHintName(filterConfig, 'link_entries', 'mj.relationships.linkEntries(...)')
-    const linkSegment = linkHint !== '' ? ` · Link: \`${linkHint}\`` : ''
-    lines.push('', `Expand: \`${expandTool}\`${linkSegment} (workspace_id: '${ws}')`)
+        : resolveToolHintName(
+              filterConfig,
+              'link_entries',
+              'mj.relationships.linkEntries(...)',
+              'link_entries',
+              codemodeFullAccess
+          )
+    const footerParts: string[] = []
+    if (expandTool !== '') footerParts.push(`Expand: \`${expandTool}\``)
+    if (linkHint !== '') footerParts.push(`Link: \`${linkHint}\``)
+    const footerPrefix = footerParts.length > 0 ? `${footerParts.join(' · ')} ` : ''
+    lines.push('', `${footerPrefix}(workspace_id: '${ws}')`)
     return lines.join('\n')
 }
 
@@ -137,15 +150,22 @@ export function buildGraphNeighborhoodMarkdown(
     context: ResourceContext,
     repo: string | undefined
 ): string {
+    const codemodeFullAccess = resolveHintCodemodeAccess(context)
     const { ws, unresolvedRepo } = resolveGraphWorkspace(context, repo)
     if (unresolvedRepo !== undefined) {
         const safeRepo = sanitizeDisplayIdentifier(unresolvedRepo)
         const listHint = resolveToolHintName(
             context.filterConfig,
             'list_projects',
-            'mj.admin.listProjects'
+            'mj.admin.listProjects',
+            'list_projects',
+            codemodeFullAccess
         )
-        return `# Graph neighborhood · ${safeRepo} · unresolved\n'${safeRepo}' is not a registered project. Use ${listHint} (or the project registry) to find the correct repo, then re-read memory://graph/{repo}.`
+        const discoveryGuidance =
+            listHint !== ''
+                ? `Use ${listHint} (or the project registry) to find the correct repo`
+                : 'Check the project registry to find the correct repo'
+        return `# Graph neighborhood · ${safeRepo} · unresolved\n'${safeRepo}' is not a registered project. ${discoveryGuidance}, then re-read memory://graph/{repo}.`
     }
     const days = readIntParam(uri, 'days', DEFAULT_DAYS, 1, MAX_DAYS)
     const limit = readIntParam(uri, 'limit', DEFAULT_EDGE_LIMIT, 1, MAX_EDGE_LIMIT)
@@ -180,5 +200,5 @@ export function buildGraphNeighborhoodMarkdown(
             })
         }
     }
-    return renderNeighborhood(ws, days, hood, degrees, context.filterConfig)
+    return renderNeighborhood(ws, days, hood, degrees, context.filterConfig, codemodeFullAccess)
 }

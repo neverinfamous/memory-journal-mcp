@@ -1,6 +1,7 @@
 import { logger } from '../../../../utils/logger.js'
 import { canAccessTeamSilently, isTeamFilterAllowed } from '../../../tools/search/team-search-helpers.js'
 import type { DEFAULT_BRIEFING_CONFIG, ResourceContext } from '../../shared.js'
+import { hasCodemodeFullAccess, resolveHintCodemodeAccess } from '../instructions.js'
 import { resolveToolHintName } from './graph-pivots-section.js'
 
 export interface StaleVectorUpgradeNotice {
@@ -58,11 +59,22 @@ export function collectStaleVectorUpgradeNotice(
     teamContextResolved?: boolean
 ): StaleVectorUpgradeNotice | undefined {
     const personalCount = readStaleCount(context.vectorManager, 'personal')
+    const codemodeFullAccess = hasCodemodeFullAccess(context)
     const hasTeamVm = context.teamVectorManager !== undefined && context.teamVectorManager !== null
-    const teamAllowed =
+    // [INVARIANT] Probe cheap in-memory filter + `readStaleCount` (`isFormatVersionStale()`) BEFORE
+    // `canAccessTeamSilently` so steady-state v2 deployments execute zero `teamDb` RBAC SQLite queries.
+    const rawTeamStaleCount =
         hasTeamVm &&
         context.teamDb !== undefined &&
-        isTeamFilterAllowed('team_get_vector_index_stats', { filterConfig: context.filterConfig }) &&
+        isTeamFilterAllowed('team_get_vector_index_stats', {
+            filterConfig: context.filterConfig,
+            codemodeInternalFullAccess: codemodeFullAccess,
+        })
+            ? readStaleCount(context.teamVectorManager, 'team')
+            : 0
+    const teamAllowed =
+        rawTeamStaleCount > 0 &&
+        context.teamDb !== undefined &&
         (teamContextResolved === true ||
             canAccessTeamSilently(
                 'search_entries',
@@ -79,6 +91,7 @@ export function collectStaleVectorUpgradeNotice(
                             ? { projectRegistry: config.projectRegistry }
                             : {}),
                         teamDefaultRole: context.runtime?.teamDefaultRole ?? 'denied',
+                        codemodeInternalFullAccess: codemodeFullAccess,
                         ...(context.filterConfig !== undefined
                             ? { filterConfig: context.filterConfig }
                             : {}),
@@ -86,7 +99,7 @@ export function collectStaleVectorUpgradeNotice(
                 },
                 workspaceId
             ))
-    const teamCount = teamAllowed ? readStaleCount(context.teamVectorManager, 'team') : 0
+    const teamCount = teamAllowed ? rawTeamStaleCount : 0
     if (personalCount === 0 && teamCount === 0) return undefined
     const scope =
         personalCount > 0 && teamCount > 0
@@ -94,15 +107,20 @@ export function collectStaleVectorUpgradeNotice(
             : personalCount > 0
               ? 'personal'
               : 'team'
+    const hintFullAccess = resolveHintCodemodeAccess(context)
     const personalToolHint = resolveToolHintName(
         context.filterConfig,
         'rebuild_vector_index',
-        'mj.admin.rebuildVectorIndex'
+        'mj.admin.rebuildVectorIndex',
+        'rebuild_vector_index',
+        hintFullAccess
     )
     const teamToolHint = resolveToolHintName(
         context.filterConfig,
         'team_rebuild_vector_index',
-        'mj.team.teamRebuildVectorIndex'
+        'mj.team.teamRebuildVectorIndex',
+        'team_rebuild_vector_index',
+        hintFullAccess
     )
     return {
         scope,

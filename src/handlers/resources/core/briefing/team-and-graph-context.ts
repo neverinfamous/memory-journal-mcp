@@ -18,6 +18,7 @@ import {
 } from '../../../../utils/team-mirror.js'
 import { cleanPreview, extractEntries } from './context-section.js'
 import { previewLabel } from './graph-pivots-section.js'
+import { hasCodemodeFullAccess } from '../instructions.js'
 
 // ============================================================================
 // Team Context
@@ -93,9 +94,17 @@ function canBuildScopedTeamContext(
     teamWorkspace: string,
     projectNumber: number | null | undefined,
     runtime: ResourceContext['runtime'],
-    filterConfig: ResourceContext['filterConfig']
+    filterConfig: ResourceContext['filterConfig'],
+    codemodeFullAccess: boolean
 ): boolean {
-    if (!isTeamFilterAllowed('team_search', { filterConfig })) return false
+    if (
+        !isTeamFilterAllowed('team_search', {
+            filterConfig,
+            codemodeInternalFullAccess: codemodeFullAccess,
+        })
+    ) {
+        return false
+    }
     const accessAllowed = canAccessTeamSilently(
         'search_entries',
         {
@@ -111,6 +120,7 @@ function canBuildScopedTeamContext(
                     ? { projectRegistry: config.projectRegistry }
                     : {}),
                 teamDefaultRole: runtime?.teamDefaultRole ?? 'denied',
+                codemodeInternalFullAccess: codemodeFullAccess,
                 ...(filterConfig !== undefined ? { filterConfig } : {}),
             },
         },
@@ -142,7 +152,8 @@ export function buildTeamContext(
                 teamWorkspace,
                 projectNumber,
                 context.runtime,
-                context.filterConfig
+                context.filterConfig,
+                hasCodemodeFullAccess(context)
             )
         ) {
             return undefined

@@ -120,9 +120,17 @@ function classifyControlFlagKey(k: string): ControlFlagKind | undefined {
     if (k === 'use_test_db' || k === 'useTestDb' || k === 'useTestDB' || k === 'usetestdb') {
         return 'usetestdb'
     }
-    if (k.length < 6 || k.length > 16) return undefined
-    const firstLower = k.charCodeAt(0) | 32
-    if (firstLower !== 0x72 && firstLower !== 0x64 && firstLower !== 0x75) return undefined
+    if (k.length < 6 || k.length > 20) return undefined
+    const firstCode = k.charCodeAt(0)
+    const firstLower = firstCode | 32
+    if (
+        firstCode !== 0x5f &&
+        firstLower !== 0x72 &&
+        firstLower !== 0x64 &&
+        firstLower !== 0x75
+    ) {
+        return undefined
+    }
     const norm = k.replace(/_/g, '').toLowerCase()
     if (norm === 'readonly' || norm === 'dryrun' || norm === 'usetestdb') return norm
     return undefined

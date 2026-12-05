@@ -55,6 +55,7 @@ const CreateIssueHandlerInputSchema = z.preprocess(
             initial_status: strictNonBlankString('initial_status', 255).optional(),
             entry_content: z.string().max(MAX_CONTENT_LENGTH).optional(),
             tags: z.array(StrictTagNameSchema).max(50).optional(),
+            session_id: strictNonBlankString('session_id', 255).optional(),
         })
         .strict()
 )
@@ -141,6 +142,7 @@ async function executeCreateIssueOutbox(
                 ? `\nDescription: ${input.body.slice(0, 200)}${input.body.length > 200 ? '...' : ''}`
                 : '')
 
+    const effectiveSessionId = input.session_id ?? getRequestContext()?.sessionId
     const entry = db.createEntry({
         content: entryContent,
         entryType: 'planning',
@@ -150,6 +152,7 @@ async function executeCreateIssueOutbox(
         projectNumber,
         projectOwner: resolved.owner,
         workspaceId,
+        ...(effectiveSessionId !== undefined ? { sessionId: effectiveSessionId } : {}),
     })
 
     const issueRes = await dispatchCreateIssueOnGitHub(
@@ -287,6 +290,10 @@ const CreateGitHubIssueSchemaMcp = z.object({
         .optional()
         .describe('Alias for entry_content (custom journal content)'),
     tags: z.array(z.string()).optional().describe('Journal entry tags'),
+    session_id: z
+        .string()
+        .optional()
+        .describe('Optional session identifier for journal entry correlation'),
 })
 
 export function getCreateGitHubIssueTool(context: ToolContext): ToolDefinition {

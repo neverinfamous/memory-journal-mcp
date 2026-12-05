@@ -246,7 +246,7 @@ function parsePrefetchFileTokens(filesBlock: string): {
     return { files, isFilesTruncated }
 }
 
-/** Lightweight git log prefetch returning only author date and changed/renamed paths (`--name-status -z`). */
+/** Lightweight git log prefetch returning only committer date and changed/renamed paths (`--name-status -z`). */
 export async function prefetchCommitFilesSince(
     since: string,
     cwd: string,
@@ -258,7 +258,7 @@ export async function prefetchCommitFilesSince(
         '--no-merges',
         '--name-status',
         '-z',
-        `--format=${RECORD_SEPARATOR}%aI${FIELD_SEPARATOR}%s`,
+        `--format=${RECORD_SEPARATOR}%cI${FIELD_SEPARATOR}%s`,
         ...(since !== '' ? [`--since=${since}`] : []),
         '-n',
         String(maxCount),

@@ -167,6 +167,19 @@ export const RelationshipOutputSchema = z
     .extend(ErrorFieldsMixin.shape)
 
 /**
+ * Schema for a persisted entry code/file anchor.
+ */
+export const AnchorOutputSchema = z.object({
+    id: z.number().optional(),
+    entryId: z.number(),
+    anchorPath: z.string(),
+    anchorType: z.string(),
+    status: z.string(),
+    lastCheckedAt: z.string().nullable().optional(),
+    reviewedAt: z.string().nullable().optional(),
+})
+
+/**
  * Importance score breakdown schema.
  */
 export const ImportanceBreakdownSchema = z.object({

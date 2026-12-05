@@ -110,6 +110,10 @@ export function executeGetEntryById(params: unknown, context: ToolContext): unkn
     if (input.include_relationships) {
         result['relationships'] = context.db.getRelationships(input.entry_id, wsId)
     }
+    const anchors = context.db.getAnchorsByEntryId(input.entry_id, wsId)
+    if (anchors.length > 0) {
+        result['anchors'] = anchors
+    }
     const importance = context.db.calculateImportance(input.entry_id, wsId)
     if (importance !== null) {
         result['importance'] = importance.score
@@ -292,7 +296,8 @@ export function tryResolveEntryResourceUri(
                 context.github,
                 context.teamDb,
                 context.config?.briefingConfig,
-                context.config?.runtime
+                context.config?.runtime,
+                context.teamVectorManager
             )
             return {
                 success: true,

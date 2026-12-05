@@ -282,6 +282,8 @@ const NON_CANONICAL_GENERIC_KEYS: ReadonlySet<string> = new Set([
     'ids',
     'repo',
     'repo_name',
+    'repoName',
+    'repository',
     'filename',
     'sort',
     'order',

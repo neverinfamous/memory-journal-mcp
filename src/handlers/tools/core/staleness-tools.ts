@@ -177,7 +177,7 @@ export function getStalenessTools(context: ToolContext): ToolDefinition[] {
             name: 'mark_anchors_stale',
             title: 'Mark Anchors Stale',
             description:
-                'Update the status of multiple anchors (e.g. to stale or invalidated) based on validation rules or git history checks.',
+                'Update the status of multiple anchors (e.g. to valid, stale, or invalidated; setting status to "valid" stamps reviewed_at as the baseline for future staleness checks).',
             group: 'core',
             inputSchema: MarkAnchorsStaleSchemaMcp,
             outputSchema: MarkAnchorsStaleOutputSchema,

@@ -217,6 +217,7 @@ src/
 │       ├── tags.ts                       # Tag CRUD and merge operations
 │       ├── relationships.ts              # Entry relationship operations
 │       ├── graph-pivots.ts               # 14-day active threads, degrees, linkage & commit-ref SQL queries
+│       ├── graph-pivots-anchors.ts       # Shared-anchor peer lookup & ISO recency helpers
 │       ├── graph-pivots-signals.ts       # Conditional briefing signal queries (blockers, stale anchors, dirty-file overlap)
 │       ├── members.ts                    # Team member CRUD and RBAC role resolution
 │       ├── aliases.ts                    # Author alias resolution & consolidation
@@ -326,8 +327,10 @@ src/
     │   ├── git.ts                        # Git History tool group (commit history, release info, changelog, staleness)
     │   ├── git-commit-helpers.ts         # Commit history formatting, trailer & range helpers
     │   ├── git-staleness.ts              # Anchor staleness resolution & evaluation helpers
+    │   ├── git-staleness-noise.ts        # Non-semantic commit classifier, fail-closed counter & review baseline
     │   ├── git-staleness-prefetch.ts     # Batched git staleness pre-fetch helpers
     │   ├── git-workdir.ts                # Working-tree uncommitted status & path containment helpers
+    │   ├── git-workdir-async.ts          # Async working-tree path containment & repository resolution helpers
     │   ├── git-schemas.ts                # Git History Zod input/output schemas
     │   ├── core/                         # Core tool group
     │   │   ├── index.ts                  # Barrel
@@ -447,6 +450,7 @@ src/
     ├── resources/                        # Resource handlers
     │   ├── index.ts                      # Resource registration barrel
     │   ├── shared.ts                     # Shared resource helpers (formatters, entry rendering, BriefingConfig)
+    │   ├── briefing-config.ts            # BriefingConfig defaults & bounds (MAX_BRIEFING_COUNT)
     │   ├── fencing-helpers.ts            # Shared cell/link escaping, identifier sanitization, list fencing
     │   ├── uri-and-fencing.ts            # Resource URI decoding, fragment/query parsing, and fencing helpers
     │   ├── github-repo-resolver.ts       # Shared GitHub owner/repo resolution & token guards for resources
@@ -493,7 +497,9 @@ src/
     │           ├── github-section-settle.ts # Bounded async settlement helpers for GitHub briefing data
     │           ├── github-repo-and-kanban.ts # Repo & Kanban board briefing section builders
     │           ├── user-message.ts       # User message Markdown table assembler
-    │           └── user-message-sections.ts # Sub-section formatters for user briefing message
+    │           ├── user-message-sections.ts # Sub-section formatters for user briefing message
+    │           ├── user-message-config-insights.ts # Actionable Config & Insights briefing row builders
+    │           └── vector-notice.ts      # Stale v1 vector index upgrade notice & 60s probe cache
     │
     └── prompts/                          # Prompt handlers
         ├── index.ts                      # Prompt registration barrel

@@ -124,10 +124,74 @@ function utcDateFloor(iso: string): string {
  * links only count when the peer itself is recent (capped at `1.5`), preventing older hubs and
  * automated consolidation/commit-narrative chains from drowning out active threads.
  */
-/** [INTENT] Activity-score tuning: quadratic decay scale (days), inbound/outbound weight caps. */
+/** [INTENT] Activity-score tuning: quadratic decay scale (days), inbound/outbound weight caps, hub-type weights, and damped commit-narrative inbound weight. */
 const ACTIVE_THREAD_DECAY_DAYS = '3.0'
 const ACTIVE_THREAD_INBOUND_CAP = '3.0'
 const ACTIVE_THREAD_OUTBOUND_CAP = '1.5'
+const ACTIVE_THREAD_NARRATIVE_INBOUND_WEIGHT = '0.35'
+const ACTIVE_THREAD_PRIORITY_MULT = '1.25'
+const ACTIVE_THREAD_MAINTENANCE_MULT = '0.25'
+
+function buildActiveThreadsSql(fromWs: string, toWs: string): string {
+    return `WITH recent_edges AS MATERIALIZED (
+                 SELECT r.from_entry_id, r.to_entry_id, r.created_at
+                 FROM relationships r
+                 WHERE r.created_at >= ? AND julianday(r.created_at) >= julianday(?)
+                   AND r.from_entry_id != r.to_entry_id
+             ),
+             scoped_edges AS MATERIALIZED (
+                 SELECT re.from_entry_id, re.to_entry_id, re.created_at, mt.timestamp AS to_ts,
+                        ${notCommitNarrativeSql('mf')} AS from_non_narrative,
+                        MAX(0.0, julianday(?) - julianday(re.created_at)) / ${ACTIVE_THREAD_DECAY_DAYS} AS age_scaled
+                 FROM recent_edges re
+                 CROSS JOIN memory_journal mf ON mf.id = re.from_entry_id
+                   AND mf.deleted_at IS NULL AND mf.is_archived = 0${fromWs}
+                 CROSS JOIN memory_journal mt ON mt.id = re.to_entry_id
+                   AND mt.deleted_at IS NULL AND mt.is_archived = 0${toWs}
+                   AND ${notCommitNarrativeSql('mt')}
+             ),
+             hub_peers AS (
+                 SELECT to_entry_id AS hub, from_entry_id AS peer,
+                        MAX((CASE WHEN from_non_narrative = 1 THEN 1.0 ELSE ${ACTIVE_THREAD_NARRATIVE_INBOUND_WEIGHT} END) / (1.0 + age_scaled * age_scaled)) AS weight,
+                        1 AS is_inbound
+                 FROM scoped_edges
+                 GROUP BY to_entry_id, from_entry_id
+                 UNION ALL
+                 SELECT from_entry_id AS hub, to_entry_id AS peer,
+                        MAX(0.5 / (1.0 + age_scaled * age_scaled)) AS weight,
+                        0 AS is_inbound
+                 FROM scoped_edges
+                 WHERE from_non_narrative = 1 AND to_ts >= ? AND julianday(to_ts) >= julianday(?)
+                 GROUP BY from_entry_id, to_entry_id
+             ),
+             dedup_peers AS (
+                 SELECT hub, peer, MAX(weight) AS peer_weight, MAX(is_inbound) AS has_inbound
+                 FROM hub_peers
+                 GROUP BY hub, peer
+             ),
+             top_ids AS MATERIALIZED (
+                 SELECT dp.hub AS entry_id,
+                        COUNT(*) AS recent_links,
+                        (MIN(${ACTIVE_THREAD_INBOUND_CAP}, SUM(CASE WHEN dp.has_inbound = 1 THEN dp.peer_weight ELSE 0.0 END))
+                          + MIN(${ACTIVE_THREAD_OUTBOUND_CAP}, SUM(CASE WHEN dp.has_inbound = 0 THEN dp.peer_weight ELSE 0.0 END)))
+                          * CASE
+                              WHEN mh.entry_type IN ('project_decision', 'bug_fix', 'feature_implementation', 'planning') THEN ${ACTIVE_THREAD_PRIORITY_MULT}
+                              WHEN mh.entry_type = 'maintenance' THEN ${ACTIVE_THREAD_MAINTENANCE_MULT}
+                              ELSE 1.0
+                            END AS activity_score
+                 FROM dedup_peers dp
+                 CROSS JOIN memory_journal mh ON mh.id = dp.hub
+                 GROUP BY dp.hub
+                 HAVING COUNT(*) >= 2
+                 ORDER BY activity_score DESC, recent_links DESC, dp.hub DESC
+                 LIMIT ?
+             )
+             SELECT top.entry_id, m.entry_type AS entry_type, m.content AS content,
+                    top.recent_links
+             FROM top_ids top
+             CROSS JOIN memory_journal m ON m.id = top.entry_id
+             ORDER BY top.activity_score DESC, top.recent_links DESC, top.entry_id DESC`
+}
 
 export function queryActiveThreads(
     db: Database,
@@ -147,58 +211,7 @@ export function queryActiveThreads(
         .prepare<
             unknown[],
             { entry_id: number; entry_type: string; content: string; recent_links: number }
-        >(
-            `WITH recent_edges AS MATERIALIZED (
-                 SELECT r.from_entry_id, r.to_entry_id, r.created_at
-                 FROM relationships r
-                 WHERE r.created_at >= ? AND julianday(r.created_at) >= julianday(?)
-                   AND r.from_entry_id != r.to_entry_id
-             ),
-             scoped_edges AS MATERIALIZED (
-                 SELECT re.from_entry_id, re.to_entry_id, re.created_at, mt.timestamp AS to_ts,
-                        MAX(0.0, julianday(?) - julianday(re.created_at)) / ${ACTIVE_THREAD_DECAY_DAYS} AS age_scaled
-                 FROM recent_edges re
-                 CROSS JOIN memory_journal mf ON mf.id = re.from_entry_id AND mf.deleted_at IS NULL${fromWs}
-                   AND ${notCommitNarrativeSql('mf')}
-                 CROSS JOIN memory_journal mt ON mt.id = re.to_entry_id AND mt.deleted_at IS NULL${toWs}
-                   AND ${notCommitNarrativeSql('mt')}
-             ),
-             hub_peers AS (
-                 SELECT to_entry_id AS hub, from_entry_id AS peer,
-                        MAX(1.0 / (1.0 + age_scaled * age_scaled)) AS weight,
-                        1 AS is_inbound
-                 FROM scoped_edges
-                 GROUP BY to_entry_id, from_entry_id
-                 UNION ALL
-                 SELECT from_entry_id AS hub, to_entry_id AS peer,
-                        MAX(0.5 / (1.0 + age_scaled * age_scaled)) AS weight,
-                        0 AS is_inbound
-                 FROM scoped_edges
-                 WHERE to_ts >= ? AND julianday(to_ts) >= julianday(?)
-                 GROUP BY from_entry_id, to_entry_id
-             ),
-             dedup_peers AS (
-                 SELECT hub, peer, MAX(weight) AS peer_weight, MAX(is_inbound) AS has_inbound
-                 FROM hub_peers
-                 GROUP BY hub, peer
-             ),
-             top_ids AS MATERIALIZED (
-                 SELECT dp.hub AS entry_id,
-                        COUNT(*) AS recent_links,
-                        MIN(${ACTIVE_THREAD_INBOUND_CAP}, SUM(CASE WHEN dp.has_inbound = 1 THEN dp.peer_weight ELSE 0.0 END))
-                          + MIN(${ACTIVE_THREAD_OUTBOUND_CAP}, SUM(CASE WHEN dp.has_inbound = 0 THEN dp.peer_weight ELSE 0.0 END)) AS activity_score
-                 FROM dedup_peers dp
-                 GROUP BY dp.hub
-                 HAVING COUNT(*) >= 2
-                 ORDER BY activity_score DESC, recent_links DESC, dp.hub DESC
-                 LIMIT ?
-             )
-             SELECT top.entry_id, m.entry_type AS entry_type, m.content AS content,
-                    top.recent_links
-             FROM top_ids top
-             CROSS JOIN memory_journal m ON m.id = top.entry_id
-             ORDER BY top.activity_score DESC, top.recent_links DESC, top.entry_id DESC`
-        )
+        >(buildActiveThreadsSql(fromWs, toWs))
         .all(...params)
     return rows.map((r) => ({
         entryId: r.entry_id,
@@ -224,7 +237,7 @@ export function queryRecentLinkageStats(
             `SELECT COUNT(*) AS recent,
                     COALESCE(SUM(CASE WHEN ${linkedPredicate('e', scoped)} THEN 0 ELSE 1 END), 0) AS unlinked
              FROM memory_journal e
-             WHERE e.deleted_at IS NULL${entryWs}
+             WHERE e.deleted_at IS NULL AND e.is_archived = 0${entryWs}
                AND e.timestamp >= ? AND julianday(e.timestamp) >= julianday(?)`
         )
         .get(...params)
@@ -312,7 +325,7 @@ export function queryRecentNeighborhood(
         .prepare<unknown[], { id: number; is_linked: number }>(
             `SELECT e.id AS id, ${linkedPredicate('e', scoped)} AS is_linked
              FROM memory_journal e
-             WHERE e.deleted_at IS NULL${entryWs}
+             WHERE e.deleted_at IS NULL AND e.is_archived = 0${entryWs}
                AND e.timestamp >= ? AND julianday(e.timestamp) >= julianday(?)`
         )
         .all(...(scoped ? [ws, ws, ws, sinceFloor, sinceIso] : [sinceFloor, sinceIso]))

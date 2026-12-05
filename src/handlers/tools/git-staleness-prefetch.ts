@@ -218,7 +218,7 @@ export function buildPrefetchedCommitCounter(
             if (c.paths.has(target)) hits++
             else if (c.truncated) sawTruncated = true
         }
-        if (hits === 0 && (sawTruncated || (windowTruncated && sinceMs < oldestMs))) return undefined
+        if (hits === 0 && (sawTruncated || (windowTruncated && sinceMs <= oldestMs))) return undefined
         return Math.min(hits, maxCommitsPerAnchor)
     }
 }

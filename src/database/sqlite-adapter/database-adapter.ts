@@ -183,6 +183,15 @@ export class DatabaseAdapter extends AdapterDelegates implements IDatabaseAdapte
         return this.entriesMgr.getAnchorsByEntryIds(entryIds, workspaceId)
     }
 
+    getRecentAnchoredEntries(
+        limit: number,
+        workspaceId?: string,
+        projectNumber?: number,
+        sessionId?: string
+    ): { id: number; timestamp: string }[] {
+        return this.entriesMgr.getRecentAnchoredEntries(limit, workspaceId, projectNumber, sessionId)
+    }
+
     getEntriesByIdsIncludeDeleted(ids: number[], workspaceId?: string): Map<number, JournalEntry> {
         return this.entriesMgr.getEntriesByIdsIncludeDeleted(ids, workspaceId)
     }
