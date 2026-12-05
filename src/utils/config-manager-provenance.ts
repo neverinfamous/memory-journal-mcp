@@ -3,12 +3,8 @@
  * and mutation-provenance helpers for `ConfigManager` transactional file persistence.
  */
 
-import type {
-    BriefingConfigurableKey,
-    DynamicConfig,
-    UpdateConfigOptions,
-} from './config-manager-helpers.js'
-import { applyMutatedProvenance, type ConfigProvenanceState } from './config-manager-reload.js'
+import type { BriefingConfigurableKey } from './config-manager-helpers.js'
+import type { ConfigProvenanceState } from './config-manager-reload.js'
 
 export interface ProvenanceSnapshot {
     toolFilterFromFile: boolean
@@ -42,15 +38,4 @@ export function restoreProvenance(
     for (const key of snapshot.briefingKeysFromFile) {
         target.briefingKeysFromFile.add(key)
     }
-}
-
-/** Record mutated fields as file-persisted provenance on a live state object. */
-export function recordPersistableMutations(
-    state: ConfigProvenanceState,
-    prevConfig: DynamicConfig,
-    newConfig: Partial<DynamicConfig>,
-    nextConfig: DynamicConfig,
-    options?: UpdateConfigOptions
-): void {
-    applyMutatedProvenance(state, prevConfig, newConfig, nextConfig, options)
 }

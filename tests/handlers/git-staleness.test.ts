@@ -11,7 +11,11 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
-import { isNonSemanticCommitSubject } from '../../src/handlers/tools/git-staleness-noise.js'
+import {
+    countSemanticCommits,
+    isNonSemanticCommitSubject,
+    SEMANTIC_COMMIT_SCAN_CAP,
+} from '../../src/handlers/tools/git-staleness-noise.js'
 import { buildPrefetchedCommitCounter } from '../../src/handlers/tools/git-staleness-prefetch.js'
 import { runCheckEntryStaleness } from '../../src/handlers/tools/git-staleness.js'
 
@@ -32,6 +36,25 @@ describe('isNonSemanticCommitSubject', () => {
         expect(isNonSemanticCommitSubject('garbage without colon')).toBe(false)
         expect(isNonSemanticCommitSubject('docs(): empty scope')).toBe(false)
         expect(isNonSemanticCommitSubject('')).toBe(false)
+    })
+})
+
+describe('countSemanticCommits', () => {
+    it('counts only semantic subjects, capped at the report cap', () => {
+        const subjects = ['docs: a', 'fix: b', 'feat: c', 'style: d', 'fix: e']
+        expect(countSemanticCommits(subjects, SEMANTIC_COMMIT_SCAN_CAP, 25)).toBe(3)
+        expect(countSemanticCommits(subjects, SEMANTIC_COMMIT_SCAN_CAP, 2)).toBe(2)
+        expect(countSemanticCommits([], SEMANTIC_COMMIT_SCAN_CAP, 25)).toBe(0)
+        expect(countSemanticCommits(['docs: a', 'style: b'], SEMANTIC_COMMIT_SCAN_CAP, 25)).toBe(0)
+    })
+
+    it('fails closed when the scan window is exhausted with only non-semantic commits', () => {
+        const wall = Array.from({ length: SEMANTIC_COMMIT_SCAN_CAP }, (_v, i) => `docs(comments): pass ${String(i)}`)
+        expect(countSemanticCommits(wall, SEMANTIC_COMMIT_SCAN_CAP, 25)).toBe(25)
+        expect(countSemanticCommits(wall, SEMANTIC_COMMIT_SCAN_CAP, 5)).toBe(5)
+        expect(countSemanticCommits(wall, SEMANTIC_COMMIT_SCAN_CAP, 0)).toBe(1)
+        // A partial window with zero semantic commits is a genuine zero.
+        expect(countSemanticCommits(wall.slice(0, 10), SEMANTIC_COMMIT_SCAN_CAP, 25)).toBe(0)
     })
 })
 

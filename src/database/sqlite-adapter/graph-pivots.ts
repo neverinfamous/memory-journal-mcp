@@ -124,6 +124,11 @@ function utcDateFloor(iso: string): string {
  * links only count when the peer itself is recent (capped at `1.5`), preventing older hubs and
  * automated consolidation/commit-narrative chains from drowning out active threads.
  */
+/** [INTENT] Activity-score tuning: quadratic decay scale (days), inbound/outbound weight caps. */
+const ACTIVE_THREAD_DECAY_DAYS = '3.0'
+const ACTIVE_THREAD_INBOUND_CAP = '3.0'
+const ACTIVE_THREAD_OUTBOUND_CAP = '1.5'
+
 export function queryActiveThreads(
     db: Database,
     sinceIso: string,
@@ -151,7 +156,7 @@ export function queryActiveThreads(
              ),
              scoped_edges AS MATERIALIZED (
                  SELECT re.from_entry_id, re.to_entry_id, re.created_at, mt.timestamp AS to_ts,
-                        MAX(0.0, julianday(?) - julianday(re.created_at)) / 3.0 AS age_scaled
+                        MAX(0.0, julianday(?) - julianday(re.created_at)) / ${ACTIVE_THREAD_DECAY_DAYS} AS age_scaled
                  FROM recent_edges re
                  CROSS JOIN memory_journal mf ON mf.id = re.from_entry_id AND mf.deleted_at IS NULL${fromWs}
                    AND ${notCommitNarrativeSql('mf')}
@@ -180,8 +185,8 @@ export function queryActiveThreads(
              top_ids AS MATERIALIZED (
                  SELECT dp.hub AS entry_id,
                         COUNT(*) AS recent_links,
-                        MIN(3.0, SUM(CASE WHEN dp.has_inbound = 1 THEN dp.peer_weight ELSE 0.0 END))
-                          + MIN(1.5, SUM(CASE WHEN dp.has_inbound = 0 THEN dp.peer_weight ELSE 0.0 END)) AS activity_score
+                        MIN(${ACTIVE_THREAD_INBOUND_CAP}, SUM(CASE WHEN dp.has_inbound = 1 THEN dp.peer_weight ELSE 0.0 END))
+                          + MIN(${ACTIVE_THREAD_OUTBOUND_CAP}, SUM(CASE WHEN dp.has_inbound = 0 THEN dp.peer_weight ELSE 0.0 END)) AS activity_score
                  FROM dedup_peers dp
                  GROUP BY dp.hub
                  HAVING COUNT(*) >= 2

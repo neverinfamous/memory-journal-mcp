@@ -21,6 +21,28 @@ export function resolveStalenessBaseline(
     return !Number.isFinite(entryMs) || reviewedMs > entryMs ? reviewedAt : entryTimestamp
 }
 
+/** Newest-commit scan window for the live (non-prefetched) staleness path. */
+export const SEMANTIC_COMMIT_SCAN_CAP = 500
+
+/**
+ * Count semantic commits among the fetched subjects, capped at `reportCap`.
+ * [INVARIANT] Filter-then-count over a capped fetch can hide older semantic commits behind a wall of
+ * `docs`/`style` commits; when the scan window is exhausted with zero semantic hits the result fails
+ * closed (`>= 1`) so a stale anchor is never wrongly reverted to `valid`.
+ */
+export function countSemanticCommits(
+    subjects: readonly string[],
+    fetchCap: number,
+    reportCap: number
+): number {
+    let semantic = 0
+    for (const subject of subjects) {
+        if (!isNonSemanticCommitSubject(subject)) semantic++
+    }
+    if (semantic === 0 && subjects.length >= fetchCap) return Math.max(1, reportCap)
+    return Math.min(semantic, Math.max(1, reportCap))
+}
+
 const NON_SEMANTIC_TYPES: ReadonlySet<string> = new Set(['docs', 'style'])
 const NON_SEMANTIC_CHORE_SCOPES: ReadonlySet<string> = new Set(['docs', 'badges'])
 

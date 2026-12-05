@@ -707,21 +707,22 @@ describe('buildGitHubSection', () => {
         expect(getWorkflowRuns).toHaveBeenCalledTimes(1)
     })
 
-    it('prefetches all PRs once when copilotReviews and prCount > 0 are enabled without prStatusBreakdown', async () => {
-        const getPullRequests = vi.fn().mockResolvedValue([
-            {
-                number: 10,
-                title: 'Open PR',
-                url: 'https://github.com/org/repo/pull/10',
-                state: 'OPEN',
-            },
-            {
-                number: 9,
-                title: 'Merged PR',
-                url: 'https://github.com/org/repo/pull/9',
-                state: 'MERGED',
-            },
-        ])
+    it('keeps the open PR list accurate when copilotReviews is on without prStatusBreakdown (open-only fetch + separate Copilot fetch)', async () => {
+        const getPullRequests = vi.fn().mockImplementation((_o: string, _r: string, state: string) => {
+            if (state === 'open') {
+                return Promise.resolve([
+                    { number: 3, title: 'Old open PR', url: 'https://github.com/org/repo/pull/3', state: 'OPEN' },
+                ])
+            }
+            return Promise.resolve(
+                Array.from({ length: 10 }, (_v, i) => ({
+                    number: 100 + i,
+                    title: `Merged PR ${String(i)}`,
+                    url: `https://github.com/org/repo/pull/${String(100 + i)}`,
+                    state: 'MERGED',
+                }))
+            )
+        })
         const getCopilotReviewSummary = vi.fn().mockResolvedValue({
             state: 'approved',
             comments: [],
@@ -739,11 +740,11 @@ describe('buildGitHubSection', () => {
             }) as never
         )
 
-        expect(getPullRequests).toHaveBeenCalledTimes(1)
+        expect(getPullRequests).toHaveBeenCalledWith('neverinfamous', 'memory-journal-mcp', 'open', 2)
         expect(getPullRequests).toHaveBeenCalledWith('neverinfamous', 'memory-journal-mcp', 'all', 10)
         expect(result!.openPRs).toBe(1)
-        expect(result!.openPrList?.map((p) => p.number)).toEqual([10])
-        expect(result!.copilotReviews?.reviewed).toBe(2)
+        expect(result!.openPrList?.map((p) => p.number)).toEqual([3])
+        expect(result!.copilotReviews?.reviewed).toBeGreaterThan(0)
     })
 
     // ========================================================================

@@ -204,7 +204,7 @@ describe('Briefing Resources', () => {
         )
     })
 
-    it('skips getStats when isFormatVersionStale is false, clears cache on upgrade, and caches mock stats within TTL', () => {
+    it('skips getStats when isFormatVersionStale is false, clears cache on upgrade, caches probed stats within TTL, and never caches probe-less managers', () => {
         const getStats = vi.fn().mockReturnValue({
             formatVersionStale: true,
             rebuildInProgress: false,
@@ -223,7 +223,7 @@ describe('Briefing Resources', () => {
         )
         expect(first?.itemCount).toBe(12)
         expect(second?.itemCount).toBe(12)
-        expect(getStats).toHaveBeenCalledTimes(1)
+        expect(getStats).toHaveBeenCalledTimes(2)
 
         const fastGetStats = vi.fn().mockReturnValue({
             formatVersionStale: true,
@@ -232,13 +232,15 @@ describe('Briefing Resources', () => {
         })
         let stale = true
         const fastVm = { isFormatVersionStale: vi.fn(() => stale), getStats: fastGetStats }
-        expect(
-            collectStaleVectorUpgradeNotice(
-                { db: {} as never, vectorManager: fastVm as never },
-                DEFAULT_BRIEFING_CONFIG,
-                'ws'
-            )?.itemCount
-        ).toBe(9)
+        for (let i = 0; i < 2; i++) {
+            expect(
+                collectStaleVectorUpgradeNotice(
+                    { db: {} as never, vectorManager: fastVm as never },
+                    DEFAULT_BRIEFING_CONFIG,
+                    'ws'
+                )?.itemCount
+            ).toBe(9)
+        }
         expect(fastGetStats).toHaveBeenCalledTimes(1)
 
         stale = false

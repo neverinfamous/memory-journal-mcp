@@ -6,7 +6,7 @@ import { sendProgress } from '../../utils/progress-utils.js'
 import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { resolveGitWorkingDirAsync, runCheckEntryStaleness } from './git-staleness.js'
-import { isNonSemanticCommitSubject } from './git-staleness-noise.js'
+import { countSemanticCommits, SEMANTIC_COMMIT_SCAN_CAP } from './git-staleness-noise.js'
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
 import { StrictProjectNumberSchema } from './schemas.js'
 import {
@@ -265,8 +265,15 @@ function createCheckEntryStalenessTool(context: ToolContext): ToolDefinition {
                 params,
                 context,
                 (anchorPath, since, cwd, maxCount) =>
-                    fetchCommits({ path: anchorPath, since, maxCount, summary: true }, cwd).then(
-                        (c) => c.filter((x) => !isNonSemanticCommitSubject(x.subject)).length
+                    fetchCommits(
+                        { path: anchorPath, since, maxCount: SEMANTIC_COMMIT_SCAN_CAP, summary: true },
+                        cwd
+                    ).then((c) =>
+                        countSemanticCommits(
+                            c.map((x) => x.subject),
+                            SEMANTIC_COMMIT_SCAN_CAP,
+                            maxCount
+                        )
                     ),
                 (since, cwd, maxCount) => prefetchCommitFilesSince(since, cwd, maxCount)
             ),

@@ -18,12 +18,12 @@ import {
     type UpdateConfigOptions,
 } from './config-manager-helpers.js'
 import {
+    applyMutatedProvenance,
     resolveReloadedCodemode,
     resolveReloadedToolFilter,
     type ConfigProvenanceState,
 } from './config-manager-reload.js'
 import {
-    recordPersistableMutations,
     restoreProvenance,
     snapshotProvenance,
     type ProvenanceSnapshot,
@@ -210,7 +210,7 @@ export class ConfigManager extends EventEmitter {
             persist && this.configFilePath ? snapshotProvenance(this.provenanceView()) : undefined
         if (persist) {
             const provenance = this.provenanceView()
-            recordPersistableMutations(provenance, prevConfig, newConfig, nextConfig, options)
+            applyMutatedProvenance(provenance, prevConfig, newConfig, nextConfig, options)
             this.applyProvenanceFlags(provenance)
         }
         this.config = nextConfig

@@ -21,11 +21,14 @@ function readStaleCount(vm: ResourceContext['vectorManager'], label: string): nu
     if (vm === undefined || vm === null) return 0
     const now = Date.now()
     try {
-        if (typeof vm.isFormatVersionStale === 'function' && !vm.isFormatVersionStale()) {
+        // [INVARIANT] The cheap `isFormatVersionStale()` probe gates the `COUNT(*)`-backed `getStats()` and is
+        // never cached; managers lacking the probe bypass the TTL cache so an upgrade is never masked for 60s.
+        const hasProbe = typeof vm.isFormatVersionStale === 'function'
+        if (hasProbe && !vm.isFormatVersionStale()) {
             staleCountCache.delete(vm)
             return 0
         }
-        const cached = staleCountCache.get(vm)
+        const cached = hasProbe ? staleCountCache.get(vm) : undefined
         if (cached !== undefined && now - cached.at < VECTOR_NOTICE_TTL_MS) {
             return cached.count
         }
@@ -36,7 +39,7 @@ function readStaleCount(vm: ResourceContext['vectorManager'], label: string): nu
                 : stats.itemCount !== null && stats.itemCount > 0
                   ? stats.itemCount
                   : 0
-        staleCountCache.set(vm, { at: now, count })
+        if (hasProbe) staleCountCache.set(vm, { at: now, count })
         return count
     } catch (error: unknown) {
         logger.debug('Skipping stale vector briefing notice after stats read error', {

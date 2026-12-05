@@ -136,8 +136,10 @@ function buildCopilotReviewsPromise(params: {
 }): Promise<Awaited<ReturnType<typeof fetchCopilotReviews>> | undefined> {
     const { repoGithub, owner, repo, config, issuesAndPrsPromise, loadCopilotSummary } = params
     if (!config.copilotReviews) return Promise.resolve(undefined)
-    const includePrs = config.prCount > 0 || config.prStatusBreakdown
-    const prefetchedPrs = includePrs
+    // [INVARIANT] Only the `prStatusBreakdown` fetch (state `all`) is reusable for Copilot reviews; the
+    // open-only list used otherwise would hide recently merged PRs, and widening it to `all` would
+    // hide older open PRs from the `PRs:` row.
+    const prefetchedPrs = config.prStatusBreakdown
         ? issuesAndPrsPromise.then(
               (res) => res.allPrs ?? (res.degraded === true ? [] : undefined),
               () => []
