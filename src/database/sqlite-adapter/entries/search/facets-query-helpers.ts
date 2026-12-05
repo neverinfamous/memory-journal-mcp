@@ -89,7 +89,7 @@ export function buildFtsFacetTagClauses(
             typeFilterParams: [],
         }
     }
-    // [INVARIANT] M3: Keep combined multi-CTE binds safely <= 500 when excludeTags + tags are large.
+    // [INVARIANT] Keep combined multi-CTE binds safely <= 500 when excludeTags + tags are large.
     const paddedTagBinds =
         DUAL_IN_PARAM_BUCKETS.find((b) => b >= expandedFilterTags.length) ?? 240
     if (expandedFilterTags.length > 240 || baseParamCount + paddedTagBinds * 2 > 480) {

@@ -133,7 +133,7 @@ async function executeCreateEntry(
     const vectorWarning = await indexCreatedEntry(context, progress, createdEntry)
     notifyRecentEntriesSubscription(context)
 
-    // [INVARIANT] M2: stamp the team mirror with its personal origin (team-only column, migration 020).
+    // [INVARIANT] Stamp the team mirror with its personal origin (team-only column, migration 020).
     const teamShare = input.share_with_team
         ? await recordTeamShareOutcome(
               context,

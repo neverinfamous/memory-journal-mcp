@@ -60,7 +60,7 @@ export function getToolsCatalogResourceDefinitions(): InternalResourceDef[] {
 
                 const activeFilterRaw = filterConfig?.raw ?? 'full'
                 
-                // [INTENT] Group by the canonical TOOL_GROUPS membership (M8); icon titles are
+                // [INTENT] Group by the canonical TOOL_GROUPS membership; icon titles are
                 // display metadata and drift from group names.
                 const toolsByGroup = new Map<string, typeof allTools>()
                 for (const tool of allTools) {

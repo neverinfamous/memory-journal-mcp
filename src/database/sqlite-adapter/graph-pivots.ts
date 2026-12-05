@@ -111,6 +111,11 @@ export function queryRelationshipDegrees(
     return result
 }
 
+function utcDateFloor(iso: string): string {
+    const ms = Date.parse(iso)
+    return Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : iso.slice(0, 10)
+}
+
 /**
  * Recency-weighted hubs of active work: scores entries by deduplicated `(hub, peer)` links
  * created on/after `sinceIso` (scanning covering `idx_relationships_created_at`) with a 3-day
@@ -118,11 +123,6 @@ export function queryRelationshipDegrees(
  * peer itself is recent and are soft-capped so one-shot consolidation/NREM rollups never drown
  * out active multi-entry threads.
  */
-function utcDateFloor(iso: string): string {
-    const ms = Date.parse(iso)
-    return Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : iso.slice(0, 10)
-}
-
 export function queryActiveThreads(
     db: Database,
     sinceIso: string,

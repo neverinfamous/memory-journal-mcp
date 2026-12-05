@@ -102,7 +102,7 @@ async function executeGitHubContext(
     }
 }
 
-/** Build the `get_github_context` tool (extracted from `github/read-tools.ts`, Appendix A). */
+/** Build the `get_github_context` tool (extracted from `github/read-tools.ts`). */
 export function createGitHubContextTool(context: ToolContext): ToolDefinition {
     return {
         name: 'get_github_context',

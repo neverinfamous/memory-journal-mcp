@@ -1,6 +1,6 @@
 /**
  * Memory Journal MCP Server - `adversarial-audit-performance` prompt definition.
- * [INTENT] Extracted from `adversarial.ts` so performance gates and Pass 34+ self-improvement
+ * [INTENT] Extracted from `adversarial.ts` so performance gates and self-improvement
  * guardrails remain cleanly modular and under the 500-line ceiling.
  */
 

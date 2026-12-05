@@ -253,14 +253,14 @@ function handleLoadBriefingPrompt(
         const primaryKey = firstResolvedUri.slice('memory://briefing/'.length)
         if (primaryKey.length > 0) {
             const primaryProjNum = getProjectNumber(registry[primaryKey])
-            // [INTENT] `null` clears a stale project number on unnumbered repos (H1).
+            // [INTENT] `null` clears a stale project number on unnumbered repos.
             setActiveSessionProject(primaryKey, primaryProjNum ?? null, runtime)
         }
     }
 
     const uriList = resolvedUris
         .map((uri, index) => {
-            // [INVARIANT] H28: Secondary multi-project briefings must not overwrite the
+            // [INVARIANT] Secondary multi-project briefings must not overwrite the
             // primary active session project pin established for resolvedUris[0].
             const displayUri =
                 index > 0 && uri.startsWith('memory://briefing/')

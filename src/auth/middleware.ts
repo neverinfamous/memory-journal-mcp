@@ -134,7 +134,7 @@ function sendInvalidTokenResponse(
 }
 
 function attachValidatedClaims(authReq: AuthRequest, token: string, claims: TokenClaims): void {
-    // [INVARIANT] AuthInfo.expiresAt uses Unix epoch seconds matching JWT `exp` (M2).
+    // [INVARIANT] AuthInfo.expiresAt uses Unix epoch seconds matching JWT `exp`.
     const authInfo: AuthInfo = {
         token,
         clientId: claims.client_id || claims.sub,

@@ -4,7 +4,7 @@ export interface SemanticSearchResult {
     entryId: number
     entry: JournalEntry
     distance: number
-    score: number // 1.0 (exact) to 0.0 (completely orthogonal/opposite)
+    score: number // Cosine similarity: 1.0 (exact), 0.0 (orthogonal), -1.0 (opposite)
     similarityScore: number
 }
 

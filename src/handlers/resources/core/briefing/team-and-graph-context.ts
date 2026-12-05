@@ -1,7 +1,7 @@
 /**
  * Briefing — Team and Graph Context Section Builders
  *
- * Extracted from `context-section.ts` (Appendix A & B) to keep file and
+ * Extracted from `context-section.ts` to keep file and
  * function line counts within project modularization budgets.
  */
 

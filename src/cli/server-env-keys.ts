@@ -5,7 +5,7 @@
  * imports keep working.
  */
 
-/** Canonical environment variable keys read across CLI server/admin option builders (`L5`). */
+/** Canonical environment variable keys read across CLI server/admin option builders. */
 export const CANONICAL_SERVER_ENV_KEYS = [
     'MEMORY_JOURNAL_CONFIG',
     'DB_PATH',

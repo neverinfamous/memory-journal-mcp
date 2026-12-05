@@ -40,7 +40,7 @@ export const TEAM_DB_ERROR_RESPONSE = {
 }
 
 /**
- * Enforce active `--tool-filter` rules before delegating a canonical fallback tool (M14).
+ * Enforce active `--tool-filter` rules before delegating a canonical fallback tool.
  */
 export function assertCanonicalFallbackToolAllowed(
     toolName: string,

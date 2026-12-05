@@ -1,6 +1,6 @@
 /**
  * Low-level string literal inspection, syntax validation, delimiter escaping, and
- * string-guarded module/context rewrite helpers for `code-healer.ts` (Appendix A & H3).
+ * string-guarded module/context rewrite helpers for `code-healer.ts`.
  */
 
 import * as crypto from 'node:crypto'

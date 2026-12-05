@@ -329,6 +329,7 @@ function formatDateRangeSql(
 ): string {
     if (!useImportance) {
         if (unscopedEntitySeek) {
+            // [INVARIANT] Unary `+` stops SQLite from preferring timestamp index over selective entity index on `*` queries.
             return `
                 WITH top_ids AS MATERIALIZED (
                     SELECT e.id FROM memory_journal e

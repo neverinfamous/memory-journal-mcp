@@ -269,7 +269,7 @@ function resolveScopeWorkspaceAndProject(
                 : (exactRegistryKey(canonical, activeProjectRegistry(registry)) ?? canonical)
         nextWorkspaceId = exactKey
         if (args.project_number === undefined) {
-            // [INVARIANT] H3: switching to an unnumbered workspace must clear the stale default
+            // [INVARIANT] Switching to an unnumbered workspace must clear the stale default
             // project so later writes are not paired with the previous project's number.
             nextProjectNumber = registry?.[exactKey]?.project_number
         }

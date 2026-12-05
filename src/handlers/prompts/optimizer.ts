@@ -386,7 +386,7 @@ export function getOptimizerPromptDefinitions(): InternalPromptDef[] {
                 _github?: unknown,
                 briefingConfig?: Partial<BriefingConfig>
             ) => {
-                // [INVARIANT] H27: Parse each field independently so one invalid numeric/enum
+                // [INVARIANT] Parse each field independently so one invalid numeric/enum
                 // option (e.g., lookback) never discards `project` scope or valid siblings.
                 const parsed = parseOptimizePromptArgs(args ?? {})
                 const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()

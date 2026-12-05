@@ -188,7 +188,7 @@ class Logger {
         }
 
         // Always write to stderr (stdout is reserved for MCP protocol)
-        // codeql[js/clear-text-logging] False positive: Logging public oauth issuer URL, not sensitive secrets
+        // codeql[js/clear-text-logging] False positive: Logger scrubs secrets, tokens, and control chars before writing stderr
         console.error(line)
     }
 

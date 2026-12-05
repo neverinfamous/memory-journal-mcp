@@ -1,7 +1,7 @@
 /**
  * Fail-closed allowlist for `.env` / `secrets.env` keys loaded by `ConfigResolver`.
  * [INTENT] Prevents untrusted working-directory `.env` files from injecting dangerous
- * subprocess, git, TLS, proxy, linker, or shell control variables into `process.env` (H1).
+ * subprocess, git, TLS, proxy, linker, or shell control variables into `process.env`.
  */
 
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/

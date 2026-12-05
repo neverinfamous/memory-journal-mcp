@@ -154,7 +154,7 @@ export function resolvePromptPriorWorkspace(
         }
         if (/^#?\d+$/.test(requested)) {
             // [INVARIANT] A numeric id resolves only through the registry; an unmatched or
-            // non-canonical number returns `default` instead of leaking cwd/session context (C13).
+            // non-canonical number returns `default` instead of leaking cwd/session context.
             const num = parseCanonicalPositiveInt(requested)
             const matchByNum =
                 num !== undefined && registry !== undefined
@@ -403,7 +403,7 @@ export function buildPriorAuditSection(
         true
     )
     // [INTENT] Tag-only lookup: a text query restricted to the same tag/workspace can only
-    // return a subset, so no secondary search is needed (L8).
+    // return a subset, so no secondary search is needed.
     let priorAudits: { id: number; entryType: string; content: string; timestamp: string }[] =
         db.searchByDateRange('1970-01-01', '2999-12-31', {
             tags: [tag],

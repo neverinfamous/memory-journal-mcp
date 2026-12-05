@@ -1,5 +1,5 @@
 /**
- * Team Batch Create Hydration Helpers (M12 / Appendix A)
+ * Team Batch Create Hydration Helpers
  *
  * Pre-fetches commit anchors and resolves GitHub issue URLs for `team_batch_create_entries`,
  * matching the personal `batch_create_entries` pipeline without growing `batch-create-helpers.ts`.

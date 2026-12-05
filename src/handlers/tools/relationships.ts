@@ -80,7 +80,7 @@ function executeLinkEntries(params: unknown, context: ToolContext): Record<strin
     let input: LinkEntriesInput | undefined
     try {
         input = LinkEntriesSchema.parse(normalizeLinkEntriesInput(params ?? {}))
-        // [INVARIANT] H4: '*' is a read-only wildcard; links are writes and must be scoped.
+        // [INVARIANT] '*' is a read-only wildcard; links are writes and must be scoped.
         const wsId = resolveWriteWorkspaceId(input.workspace_id, input.project_number, context.config)
         const targetError = validateLinkTargets(db, input, wsId)
         if (targetError !== undefined) return targetError

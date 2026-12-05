@@ -30,7 +30,7 @@ export {
 
 /**
  * Helpers extracted from `createServerInstance` (instruction generation, mutation
- * notifications, error formatting, briefing config resolution). Behaviour is unchanged.
+ * notifications, error formatting, briefing config resolution).
  */
 
 export const MUTATING_TOOLS = new Set([
@@ -213,7 +213,7 @@ function resolveActiveScopeDefaults(
  * Merge live briefing config with server-level defaults.
  * [INVARIANT] Sticky session context is only consulted when `sessionRuntime` is supplied
  * (ephemeral, per-read resource/prompt resolution). Tool calls pass `undefined` so session
- * state is never written onto the shared `customToolHandlerConfig` (C1).
+ * state is never written onto the shared `customToolHandlerConfig`.
  * Explicit configured `defaultProjectNumber` wins over the registry-derived project.
  */
 export function resolveActiveBriefingConfig(

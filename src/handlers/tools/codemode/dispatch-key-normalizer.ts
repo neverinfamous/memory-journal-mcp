@@ -1,6 +1,6 @@
 /**
  * Recursive camelCase -> snake_case parameter normalization for Code Mode dispatch,
- * extracted from `dispatch-scope.ts` (Appendix A).
+ * extracted from `dispatch-scope.ts`.
  */
 
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'

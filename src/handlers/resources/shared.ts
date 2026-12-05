@@ -135,7 +135,7 @@ export async function resolveGitHubRepo(
 }
 
 /**
- * [INVARIANT] Resource-scoped wrapper around `resolveGitHubRepo` (H21):
+ * [INVARIANT] Resource-scoped wrapper around `resolveGitHubRepo`:
  * when `targetRepo` is omitted in multi-project setups or when `defaultWorkspaceId: 'default'`
  * has no registered path, resolve via `resourceWorkspace(context)` instead of leaking
  * the server process CWD's `context.github`.
@@ -221,7 +221,7 @@ export { DEFAULT_BRIEFING_CONFIG, type BriefingConfig } from './briefing-config.
  * configured workspace is `default`) > session workspace > session project > registered cwd
  * > `default`.
  * [INVARIANT] A configured `defaultWorkspaceId: 'default'` must not short-circuit session
- * context (H1); session is consulted before cwd.
+ * context; session is consulted before cwd.
  */
 export function resourceWorkspace(context: {
     briefingConfig?: Partial<BriefingConfig> | undefined

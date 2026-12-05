@@ -103,7 +103,7 @@ function scopeForCoreMethod(toolName: string): StandardScope {
     if (CORE_ADMIN_VERBS.some((verb) => hasMethodToken(toolName, verb))) return SCOPES.ADMIN
     if (CORE_WRITE_VERBS.some((verb) => hasMethodToken(toolName, verb))) return SCOPES.WRITE
     // [INVARIANT] An incidental read token (e.g. `setStatus`, `markStale`) must not downgrade a
-    // method whose leading verb mutates state to READ (H5).
+    // method whose leading verb mutates state to READ.
     if (CORE_MUTATING_LEADING_VERBS.includes(leadingMethodVerb(toolName))) return SCOPES.ADMIN
     if (CORE_READ_VERBS.some((verb) => hasMethodToken(toolName, verb))) return SCOPES.READ
     return SCOPES.ADMIN

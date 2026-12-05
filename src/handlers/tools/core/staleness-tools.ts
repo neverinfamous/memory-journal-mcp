@@ -47,7 +47,7 @@ function normalizeAnchorUpdateItem(rawItem: unknown): unknown {
         return rawItem
     }
     const item: Record<string, unknown> = { ...rawItem }
-    // [INVARIANT] M2: only anchor-ID aliases map to entry_anchors.id. entry_id/entryId are
+    // [INVARIANT] Only anchor-ID aliases map to entry_anchors.id. entry_id/entryId are
     // journal entry IDs and are left unmapped so the schema rejects them (missing `id`).
     const idKeys = ['id', 'anchor_id', 'anchorId'] as const
     let defCount = 0

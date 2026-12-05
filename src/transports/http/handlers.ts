@@ -134,7 +134,7 @@ function isValidBearerTokenDigest(
 /**
  * Create a bearer token authentication middleware.
  * Bypasses only GET/HEAD /health. [INVARIANT] /metrics exposes per-tool/per-user telemetry and requires
- * the bearer token like every other route (M6).
+ * the bearer token like every other route.
  */
 export function createAuthMiddleware(
     authToken: string

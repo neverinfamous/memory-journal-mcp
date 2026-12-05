@@ -357,7 +357,7 @@ function assembleHybridCandidates(
     }
 
     const ordered = accumulated.sort((a, b) => compareHybridCandidates(a, b, qualifiedFusionScores))
-    // [INVARIANT] M2: collapse personal/team mirror pairs (keep personal, annotate `alsoInTeam`).
+    // [INVARIANT] Collapse personal/team mirror pairs (keep personal, annotate `alsoInTeam`).
     return collapseTeamMirrors(ordered).slice(0, options.limit)
 }
 

@@ -57,7 +57,7 @@ async function runFilesystemGrepSearch(
     } catch {
         stat = null
     }
-    // [INVARIANT] M5: an explicit-but-missing search_path is an error, not a silent reroute.
+    // [INVARIANT] An explicit-but-missing search_path is an error, not a silent reroute.
     if (stat === null) {
         return {
             success: false,

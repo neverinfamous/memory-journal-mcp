@@ -230,7 +230,7 @@ function generateResourceAliases(resources: InternalResourceDef[]): InternalReso
                 ...canonical,
                 uri: aliasUri,
                 name: aliasName,
-                // Delegate to canonical handler with caller's URI so bare aliases resolve context without forcing `/default` (H17)
+                // Delegate to canonical handler with caller's URI so bare aliases resolve context without forcing `/default`
                 handler: (uri, context) => canonical.handler(uri, context),
             })
         }

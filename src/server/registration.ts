@@ -1,7 +1,6 @@
 /**
  * MCP Server Registration Helpers
  *
- * Extracted from mcp-server.ts to keep it under 500 lines.
  * Handles resource and prompt registration with the MCP SDK.
  */
 

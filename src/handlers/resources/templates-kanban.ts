@@ -2,7 +2,7 @@
  * Memory Journal MCP Server - Kanban Template Resource Definitions
  *
  * Extracted from templates.ts to keep resource modules under 500 lines
- * and preserve cache immutability when stripping large item bodies (M10).
+ * and preserve cache immutability when stripping large item bodies.
  */
 
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
@@ -64,7 +64,7 @@ function validateKanbanTargetScope(
 }
 
 export function sanitizeKanbanBoard(board: KanbanBoard): KanbanBoard {
-    // [INVARIANT] M10: Return cloned columns/items so cached board data is never mutated.
+    // [INVARIANT] Return cloned columns/items so cached board data is never mutated.
     return {
         ...board,
         projectTitle: fenceInline(board.projectTitle),

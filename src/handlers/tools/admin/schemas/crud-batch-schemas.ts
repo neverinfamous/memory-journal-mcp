@@ -44,7 +44,7 @@ function preprocessUpdateEntry(val: unknown): unknown {
             obj['content'] = obj['text']
             delete obj['text']
         }
-        // [AGENT-HINT] L7/H8: title/heading/subject/name are folded (or dropped on updates) by
+        // [AGENT-HINT] title/heading/subject/name are folded (or dropped on updates) by
         // healAgentHallucinations → healTitleField; no duplicate handling here.
         return obj
     }

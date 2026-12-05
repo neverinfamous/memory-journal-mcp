@@ -128,10 +128,12 @@ function buildActiveGroupsSummary(enabledTools: Set<string>): string {
 // Public API
 // =============================================================================
 
+export type InstructionLevel = 'essential' | 'detailed' | 'full'
+
 /**
  * Generate dynamic instructions based on enabled tool groups and instruction level.
  *
- * Sections are conditionally included based on which tool groups are enabled:
+ * Sections are conditionally included based on which tool groups are enabled.
  *
  * @param enabledTools - Set of enabled tool names
  * @param prompts - Available prompt definitions
@@ -139,8 +141,6 @@ function buildActiveGroupsSummary(enabledTools: Set<string>): string {
  * @param enabledGroups - Optional pre-computed enabled groups; derived from enabledTools if omitted
  * @param config - Server configuration for context
  */
-export type InstructionLevel = 'essential' | 'detailed' | 'full'
-
 export function generateStandardInstructions(
     enabledTools: Set<string>,
     prompts: PromptDefinition[],

@@ -347,7 +347,7 @@ export function buildLifecycleOptionsGroup(resolver: ConfigResolver, catchConfig
         metricsExport: resolveMetricsExportOption(resolver, catchConfig),
         persistMetrics: catchConfig(() => resolver.resolveBool('persistMetrics', 'PERSIST_METRICS') ?? false, false),
         metricsPath: catchConfig(() => resolveMetricsPathOption(resolver), undefined),
-        // [INTENT] Port 0 requests an OS-assigned ephemeral port (Pass 60).
+        // [INTENT] Port 0 requests an OS-assigned ephemeral port.
         metricsPort: catchConfig(() => resolver.resolveInt('metricsPort', 'MJ_METRICS_PORT', 0, 65535), undefined),
     }
 }

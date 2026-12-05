@@ -1,7 +1,7 @@
 /**
  * Team Batch Update Validation Helpers
  *
- * Extracted from `batch-delete-helpers.ts` (Appendix A & B) to keep file
+ * Extracted from `batch-delete-helpers.ts` to keep file
  * and function line counts within project modularization budgets.
  */
 

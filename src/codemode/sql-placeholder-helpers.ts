@@ -1,6 +1,6 @@
 /**
  * Quote-aware SQL statement boundary, placeholder scanning, and named/positional
- * record-bind resolution helpers for `sql-positional-binder.ts` (H3 & M10).
+ * record-bind resolution helpers for `sql-positional-binder.ts`.
  *
  * [BOUNDARY] Worker-thread safe: pure TypeScript/JS helpers with zero host imports.
  */

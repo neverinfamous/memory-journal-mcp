@@ -174,7 +174,7 @@ async function resolveCliCreateScopeAndAuthor(
     config: ToolHandlerConfig
 ): Promise<{ resolvedWs: string; resolvedAuthor: string | undefined }> {
     let resolvedWs = payload.workspaceId?.trim()
-    // [INVARIANT] `*` is an admin read override and can never be a write target (H4).
+    // [INVARIANT] `*` is an admin read override and can never be a write target.
     if (resolvedWs === '*') {
         throw new ValidationError(
             "workspace_id '*' cannot be used to create an entry. Pass a concrete workspace.",

@@ -110,7 +110,7 @@ function authorizeRbacCreateAuthor(
 
 /**
  * Resolve and authorize the author claim for team entry creation.
- * Enforces OAuth identity binding and non-OAuth RBAC non-admin impersonation checks (H8).
+ * Enforces OAuth identity binding and non-OAuth RBAC non-admin impersonation checks.
  */
 export function resolveTeamCreateAuthor(
     inputAuthor: string | undefined,

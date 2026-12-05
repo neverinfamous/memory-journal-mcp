@@ -249,7 +249,7 @@ export function enforceAccessBoundary(
     })
 
     if (auditLogger) {
-        // [INTENT] Denial category mirrors the scope that was required (M6).
+        // [INTENT] Denial category mirrors the scope that was required.
         auditLogger.logDenial(targetName, 'Insufficient scope', {
             ...(auth.claims?.sub !== undefined ? { user: auth.claims.sub } : {}),
             scopes: grantedScopes,

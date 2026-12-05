@@ -1,7 +1,7 @@
 /**
  * Memory Journal MCP Server - `adversarial-audit-security` prompt definition.
  * [INTENT] Extracted from `adversarial.ts` so the security audit workflow and
- * Pass 35+ deep-security gates stay cleanly modular under the 500-line ceiling.
+ * deep-security gates stay cleanly modular under the 500-line ceiling.
  */
 
 import type { InternalPromptDef } from './index.js'

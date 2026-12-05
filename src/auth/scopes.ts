@@ -64,7 +64,7 @@ export const TOOL_GROUP_SCOPES: Record<ToolGroup, StandardScope> = {
     github: SCOPES.WRITE,
     git: SCOPES.READ,
     backup: SCOPES.ADMIN,
-    // SEC-1.3: Team tools require the dedicated `team` scope, not generic `write`.
+    // [BOUNDARY] Team tools require the dedicated `team` scope, not generic `write`.
     // This aligns tool-level enforcement with the resource-level boundary at memory://team/*.
     // Tokens with `admin` or `full` scope still implicitly include `team` via hasScope().
     team: SCOPES.TEAM,

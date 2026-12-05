@@ -281,7 +281,7 @@ export class GitHubIntegration {
             target === undefined ||
             ((detected.owner?.toLowerCase() ?? '') === target.owner.toLowerCase() &&
                 (detected.repo?.toLowerCase() ?? '') === target.repo.toLowerCase())
-        // [INVARIANT] H24: When an explicit target differs from CWD's detected repo, never leak
+        // [INVARIANT] When an explicit target differs from CWD's detected repo, never leak
         // CWD branch, remoteUrl, or HEAD commit onto the target repo context.
         const repoInfo =
             target !== undefined

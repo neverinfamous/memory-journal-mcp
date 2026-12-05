@@ -17,7 +17,7 @@ export function appendHealedTag(obj: Record<string, unknown>, tag: string): void
         if (!existingTags.includes(tag)) obj['tags'] = [...existingTags, tag]
         return
     }
-    // [INVARIANT] M7: never synthesize `tags: [...]` onto update payloads when `tags` was omitted,
+    // [INVARIANT] Never synthesize `tags: [...]` onto update payloads when `tags` was omitted,
     // or updateEntry will overwrite and wipe existing entry tags.
     if (!isUpdatePayload(obj) && (obj['tags'] === undefined || obj['tags'] === null)) {
         obj['tags'] = [tag]
@@ -94,7 +94,7 @@ export function healMetadataAndContextFields(obj: Record<string, unknown>): bool
                 ? toStr(obj[field], true)
                 : toStr(obj[field])
         const existingContent = toStr(obj['content'])
-        // [INVARIANT] H8: never synthesize a full-overwrite body on update payloads.
+        // [INVARIANT] Never synthesize a full-overwrite body on update payloads.
         if (val !== '' && (existingContent !== '' || !isUpdatePayload(obj))) {
             obj['content'] =
                 existingContent !== '' ? `${existingContent}\n\n**${label}:** ${val}` : val

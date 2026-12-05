@@ -1,6 +1,6 @@
 /**
  * Memory Journal MCP Server - `adversarial-audit-code-quality` prompt definition.
- * [INTENT] Extracted from `adversarial.ts` (L1) so the long detector catalog can evolve without
+ * [INTENT] Extracted from `adversarial.ts` so the long detector catalog can evolve without
  * pushing the shared prompt module past the 500-line ceiling.
  */
 

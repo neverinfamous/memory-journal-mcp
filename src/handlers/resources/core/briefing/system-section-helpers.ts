@@ -39,7 +39,7 @@ function findPackageJsonRoot(startDir: string): string | undefined {
 /**
  * Resolve project root via package.json location.
  *
- * [INVARIANT] H29: Inspect `startPath` / `process.cwd()` before falling back to
+ * [INVARIANT] Inspect `startPath` / `process.cwd()` before falling back to
  * `import.meta.url` so cross-repo runs inspect the active workspace rather than
  * `memory-journal-mcp`'s own install directory.
  */

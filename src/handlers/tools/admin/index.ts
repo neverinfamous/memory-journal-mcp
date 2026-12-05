@@ -18,7 +18,7 @@ const UpdateConfigurationOutputSchema = z
     .object({
         success: z.boolean().optional(),
         updated: z.array(z.string()).optional(),
-        // [INTENT] M5: surface non-fatal persistence warnings instead of stripping them.
+        // [INTENT] Surface non-fatal persistence warnings instead of stripping them.
         warning: z.string().optional(),
         persisted: z.boolean().optional(),
         partial: z.boolean().optional(),

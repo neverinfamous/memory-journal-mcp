@@ -86,10 +86,6 @@ export function buildPositiveTagSeedCondition(
     return buildPositiveTagSeedFromExpanded(expandTagFilterValues(tags), idExpr, maxInline)
 }
 
-/**
- * [INTENT] Build seed predicates for `ws_entries` (`tableAlias = ''`) or `fts_hits` (`tableAlias = 'mj'`)
- * so structural/tag/exclusion/date filters restrict `rel_stats`/`anchor_stats` and `fts_hits` `LIMIT` upfront.
- */
 function appendImportanceScalarExtras(
     conds: string[],
     params: unknown[],
@@ -125,6 +121,7 @@ function appendImportanceScalarExtras(
         params.push(options.sessionId.trim())
     }
     if (options?.validationStatus === 'passed' || options?.validationStatus === 'failed') {
+        // [INVARIANT] Unwrapped column + explicit literal inequality lets SQLite prove partial-index eligibility for idx_memory_journal_ws_validation.
         conds.push(`${prefix}validation_status = ? AND ${prefix}validation_status != 'none'`)
         params.push(options.validationStatus)
     } else if (options?.validationStatus === 'none') {
@@ -155,6 +152,10 @@ function appendImportanceScalarExtras(
     }
 }
 
+/**
+ * [INTENT] Build seed predicates for `ws_entries` (`tableAlias = ''`) or `fts_hits` (`tableAlias = 'mj'`)
+ * so structural/tag/exclusion/date filters restrict `rel_stats`/`anchor_stats` and `fts_hits` `LIMIT` upfront.
+ */
 export function buildImportanceSeedExtras(
     options: ImportanceSeedExtraOptions | undefined,
     hasAnchorSeed: boolean,

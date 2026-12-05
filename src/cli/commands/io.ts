@@ -263,7 +263,7 @@ export function resolveImportWriteScope(
     }
 
     // [INVARIANT] The configured default project is a fallback only (via `serverOptions`), never
-    // an explicit project paired against the directory's workspace (H4).
+    // an explicit project paired against the directory's workspace.
     const explicitProject = options.defaultProject ?? dirMatch?.projectNumber
     const projectOwner =
         options.defaultProject !== undefined && dirMatch === undefined

@@ -5,7 +5,7 @@ import { lazyAction } from './lazy-action.js'
 import { ENTRY_TYPES } from '../types/entities.js'
 
 /**
- * [BOUNDARY] Registration for the `entry` command group (split from `cli/index.ts`, L1).
+ * [BOUNDARY] Registration for the `entry` command group (split from `cli/index.ts`).
  */
 
 const ENTRY_AGENT_INSTRUCTIONS = `

@@ -1,7 +1,7 @@
 /**
  * Memory Journal MCP Server - Shared factory for `adversarial-audit-*` prompt definitions.
  * [INTENT] Every audit prompt shares argument parsing, target sanitization, the opt-in Copilot
- * step, and the prior-audit section; only the name, tag, Copilot command, and body differ (L1).
+ * step, and the prior-audit section; only the name, tag, Copilot command, and body differ.
  */
 
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'

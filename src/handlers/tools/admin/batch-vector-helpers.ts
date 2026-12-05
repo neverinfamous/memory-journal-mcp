@@ -9,7 +9,7 @@ import { canonicalTargetWorkspace, sameMoveWorkspace } from './update-scope-help
 
 type BatchDeleteInput = z.infer<typeof BatchDeleteEntriesSchema>
 
-/** [INTENT] M4: vector cleanup is non-critical after a committed delete; surface failures as warnings. */
+/** [INTENT] Vector cleanup is non-critical after a committed delete; surface failures as warnings. */
 export function safeDeleteVectors(
     db: ToolContext['db'],
     ids: number[],
@@ -126,7 +126,7 @@ export function inheritBatchProjectNumber(
 }
 
 /**
- * [INVARIANT] C2: `workspace_id: '*'` updates scoped by project_number may only touch
+ * [INVARIANT] `workspace_id: '*'` updates scoped by project_number may only touch
  * entries owned by that project; concrete-workspace updates reject conflicting existing projects
  * and validate unnumbered entries against the project registry.
  */

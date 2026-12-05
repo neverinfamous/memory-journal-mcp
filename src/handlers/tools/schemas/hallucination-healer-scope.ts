@@ -240,7 +240,7 @@ export function inferWorkspaceAndProject(
             ? obj['project_number']
             : undefined
 
-    // [INVARIANT] H2: only apply MCP_WORKSPACE_ID when neither workspace_id nor project_number
+    // [INVARIANT] Only apply MCP_WORKSPACE_ID when neither workspace_id nor project_number
     // was explicitly supplied so an explicit project_number can resolve its own workspace.
     if (
         wsId === undefined &&
@@ -256,7 +256,7 @@ export function inferWorkspaceAndProject(
     const hasConcreteWs =
         effectiveWs !== undefined && effectiveWs !== '' && effectiveWs.toLowerCase() !== 'default'
     if (projNum !== undefined && !hasConcreteWs && effectiveWs?.toLowerCase() !== 'default') {
-        // [INVARIANT] H2: only look up registered workspaces for project_number; never fall back to disk CWD.
+        // [INVARIANT] Only look up registered workspaces for project_number; never fall back to disk CWD.
         const matchedWs = uniqueWorkspaceForProject(projNum, getRegistry())
         if (matchedWs !== undefined && matchedWs !== 'default') {
             obj['workspace_id'] = matchedWs

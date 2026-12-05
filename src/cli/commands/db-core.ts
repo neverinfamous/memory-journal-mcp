@@ -52,7 +52,7 @@ export async function getCliCommandDb(
         failExit(1)
     }
 
-    // [INVARIANT] `--dump-config` is answered before any database is opened (H13).
+    // [INVARIANT] `--dump-config` is answered before any database is opened.
     if (options['dumpConfig'] === true) {
         const { dumpConfigAndExit } = await import('../dump-config.js')
         dumpConfigAndExit(serverOptions, { exit: failExit })

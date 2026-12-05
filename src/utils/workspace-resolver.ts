@@ -72,7 +72,7 @@ export function resolveWorkspaceId(
 
 /**
  * Resolve CLI query `(workspaceId, projectNumber)` while keeping `requestedProject` separated
- * from `config.defaultProjectNumber` during `resolveWorkspaceId` (H4), then propagating an
+ * from `config.defaultProjectNumber` during `resolveWorkspaceId`, then propagating an
  * unclaimed `defaultProjectNumber` onto read queries when `workspaceId === 'default'`.
  */
 export function resolveCliQueryScope(

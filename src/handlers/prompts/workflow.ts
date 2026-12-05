@@ -136,7 +136,7 @@ function resolveWorkflowPromptScope(
         scope.workspaceHint = rawWorkspace
     } else if (numericProject !== undefined) {
         // [INVARIANT] A numeric project resolves through the registry only; an unmatched number
-        // resolves to `default` (without explicitDefaultRequested) instead of cwd/session (C13).
+        // resolves to `default` (without explicitDefaultRequested) instead of cwd/session.
         scope.workspaceHint = `#${String(numericProject)}`
     }
     if (numericProject !== undefined) {

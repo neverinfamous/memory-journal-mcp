@@ -129,7 +129,7 @@ function buildValidatedProjectServerOptions(
                 : {}),
         })
         if (configErrors.length > 0) {
-            // [INVARIANT] Never persist or initialize a database from a configuration that failed validation (H13/H16).
+            // [INVARIANT] Never persist or initialize a database from a configuration that failed validation.
             process.stderr.write('\nInvalid configuration, refusing to register project:\n')
             configErrors.forEach((err) => process.stderr.write(` - ${formatCliError(err)}\n`))
             process.exitCode = 1
@@ -325,7 +325,7 @@ function applyProjectUpdateFields(
         process.exit(1)
     }
     if (targetName !== name) {
-        // [INVARIANT] Renaming must never silently overwrite another registered project (H13/H16).
+        // [INVARIANT] Renaming must never silently overwrite another registered project.
         if (Object.hasOwn(registry, targetName)) {
             process.stderr.write(`Project '${targetName}' already exists; refusing to overwrite it.\n`)
             process.exit(1)

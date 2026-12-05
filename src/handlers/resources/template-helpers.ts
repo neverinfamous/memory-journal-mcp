@@ -115,7 +115,7 @@ export function collectProjectCommitMetadata(entries: JournalEntry[]): {
     return { rawUniqueCommits: Array.from(new Set(commits)), metadata }
 }
 
-/** Resolve the GitHub integration scoped to a project registry path (H20). */
+/** Resolve the GitHub integration scoped to a project registry path. */
 export function resolveCommitGithub(
     context: ResourceContext,
     scope: { repoPath?: string; hasRegistry: boolean }

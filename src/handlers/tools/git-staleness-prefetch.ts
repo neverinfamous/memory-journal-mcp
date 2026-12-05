@@ -1,7 +1,7 @@
 /**
  * Prefetched Git Commit Counter & Response Helpers
  *
- * Extracted from `git-staleness.ts` (Appendix A) to keep file line counts
+ * Extracted from `git-staleness.ts` to keep file line counts
  * within project modularization budgets.
  */
 

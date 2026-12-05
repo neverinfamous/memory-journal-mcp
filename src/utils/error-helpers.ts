@@ -180,28 +180,6 @@ function formatUnknownHandlerError(err: unknown): ErrorResponse {
     }
 }
 
-/**
- * Format any caught error into an enriched ErrorResponse.
- *
- * Returns structured error information including code, category,
- * suggestion, and recoverable flag. Handles MemoryJournalMcpError
- * (full context), ZodError (validation), and raw errors (internal
- * with pattern-matched suggestions from ERROR_SUGGESTIONS).
- *
- * Use as the single catch block for all tool handlers:
- *
- * ```typescript
- * handler: async (params) => {
- *   try {
- *     const parsed = Schema.parse(params);
- *     // ... domain logic ...
- *     return { success: true, ... };
- *   } catch (err) {
- *     return formatHandlerError(err);
- *   }
- * }
- * ```
- */
 function formatMcpErrorResponse(err: MemoryJournalMcpError): ErrorResponse {
     const response = err.toResponse()
     response.error = sanitizeErrorForLogging(sliceForLogScrub(response.error)).replace(
@@ -237,6 +215,28 @@ function formatMcpErrorResponse(err: MemoryJournalMcpError): ErrorResponse {
     return response
 }
 
+/**
+ * Format any caught error into an enriched ErrorResponse.
+ *
+ * Returns structured error information including code, category,
+ * suggestion, and recoverable flag. Handles MemoryJournalMcpError
+ * (full context), ZodError (validation), and raw errors (internal
+ * with pattern-matched suggestions from ERROR_SUGGESTIONS).
+ *
+ * Use as the single catch block for all tool handlers:
+ *
+ * ```typescript
+ * handler: async (params) => {
+ *   try {
+ *     const parsed = Schema.parse(params);
+ *     // ... domain logic ...
+ *     return { success: true, ... };
+ *   } catch (err) {
+ *     return formatHandlerError(err);
+ *   }
+ * }
+ * ```
+ */
 export function formatHandlerError(err: unknown): ErrorResponse {
     // MemoryJournalMcpError and subclasses (OAuthError, SecurityError, etc.)
     if (err instanceof MemoryJournalMcpError) {

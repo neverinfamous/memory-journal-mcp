@@ -282,10 +282,10 @@ export function extractNestedAutoVersion(
     return undefined
 }
 
-/** Extracts nested `max_result_size*` (or `_kb`) bounds, monotonically clamped to outer limit when set. */
 const DEFAULT_NESTED_MAX_RESULT_SIZE = 100 * 1024
 const ABSOLUTE_MAX_RESULT_SIZE = 50 * 1024 * 1024
 
+/** Extracts nested `max_result_size*` (or `_kb`) bounds, monotonically clamped to outer limit when set. */
 export function extractNestedMaxResultSize(
     argRec: Record<string, unknown> | undefined,
     outerMaxResultSize?: number,

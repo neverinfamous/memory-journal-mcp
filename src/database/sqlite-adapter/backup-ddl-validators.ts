@@ -1,5 +1,5 @@
 /**
- * Strict SQLite DDL allowlist validators for incoming backup verification (M1, M2).
+ * Strict SQLite DDL allowlist validators for incoming backup verification.
  * Separated from `backup-schema-guard.ts` to keep both modules well below 450 lines.
  */
 

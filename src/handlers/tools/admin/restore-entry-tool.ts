@@ -11,7 +11,7 @@ import { coerceIntString, relaxedNumber, StrictWorkspaceIdSchema } from '../sche
 
 /**
  * [INVARIANT] When a caller supplies project_number, the target entry must belong to that
- * project regardless of workspace_id (H4). Missing entries are treated as mismatches.
+ * project regardless of workspace_id. Missing entries are treated as mismatches.
  */
 export function projectOwnershipMismatch(
     projectNumber: number | undefined,
@@ -113,7 +113,7 @@ async function executeRestoreEntry(
                 recoverable: true,
             }
         }
-        // [SIDE-EFFECT] M4: soft-delete removed the vector; re-index on restore.
+        // [SIDE-EFFECT] Soft-delete removed the vector; re-index on restore.
         let indexStatus = 'skipped'
         if (vectorManager !== undefined) {
             const restored = db.getEntryById(entry_id, wsId)
@@ -137,7 +137,7 @@ async function executeRestoreEntry(
     }
 }
 
-/** Build the `restore_entry` admin tool (extracted from `admin/core-tools.ts`, Appendix A). */
+/** Build the `restore_entry` admin tool (extracted from `admin/core-tools.ts`). */
 export function createRestoreEntryTool(context: ToolContext): ToolDefinition {
     return {
         name: 'restore_entry',

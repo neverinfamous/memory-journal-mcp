@@ -125,7 +125,7 @@ function executeMergeTags(
         if (error instanceof z.ZodError || error instanceof ValidationError) {
             return formatHandlerError(error)
         }
-        // [INTENT] L8: classify via formatHandlerError (never hardcode RESOURCE_NOT_FOUND)
+        // [INTENT] Classify via formatHandlerError (never hardcode RESOURCE_NOT_FOUND)
         // while preserving the merge output shape when tag names are recoverable.
         const parsed = MergeTagNamesFallbackSchema.safeParse(healedParams)
         if (!parsed.success) return formatHandlerError(error)

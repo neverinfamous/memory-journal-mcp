@@ -286,7 +286,7 @@ export function buildCliEntryUpdateObject(
 
     // [INVARIANT] A cwd-derived project number is only backfilled onto an unnumbered entry
     // that lives in a non-`default` workspace and stays in that workspace; `default` entries
-    // stay unnumbered unless the caller passed an explicit project (C2).
+    // stay unnumbered unless the caller passed an explicit project.
     const existingIsDefault = existingEntry?.workspaceId?.toLowerCase() === 'default'
     const shouldApplyProject =
         payload.hasExplicitProject === true ||

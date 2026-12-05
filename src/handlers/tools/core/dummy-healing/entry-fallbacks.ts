@@ -359,7 +359,7 @@ function buildProjectFallbackTools(context?: ToolContext): ToolDefinition[] {
                     const tool = findCachedOrFallbackTool(context, targetTool, getAdminTools)
                     if (tool !== undefined) {
                         const res = await Promise.resolve(tool.handler(args))
-                        // [INVARIANT] M5: never claim success for a failed routed call.
+                        // [INVARIANT] Never claim success for a failed routed call.
                         return attachHealingNote(
                             res,
                             `🛠️ AUTONOMOUS HEALING: '${name}' was routed to '${targetTool}' and executed successfully.`,

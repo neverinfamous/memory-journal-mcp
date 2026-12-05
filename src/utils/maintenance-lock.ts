@@ -126,5 +126,3 @@ export class ServerRuntime {
      */
     public networkTransport = false
 }
-
-// Legacy Fallbacks removed. Consumers MUST provide a valid ServerRuntime to use MaintenanceManager logic.

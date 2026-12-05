@@ -1,5 +1,5 @@
 /**
- * Shared Schema Help Metadata (L4 SSoT)
+ * Shared Schema Help Metadata (SSoT)
  *
  * Centralizes `mj.schema` metadata shared across sandbox bindings,
  * worker proxy namespaces, and worker namespace shims.

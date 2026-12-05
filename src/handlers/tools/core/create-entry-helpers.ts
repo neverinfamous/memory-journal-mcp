@@ -220,7 +220,7 @@ export async function recordTeamShareOutcome(
         )
         return { sharedWithTeam: false }
     }
-    // [INVARIANT] M5: the personal entry is already committed; a team-share or team-vector
+    // [INVARIANT] The personal entry is already committed; a team-share or team-vector
     // failure must surface as a warning, not fail (or silently drop) the create.
     let shared: { author: string; entry: JournalEntry } | undefined
     try {
@@ -318,7 +318,7 @@ export function tryResolveEntryResourceUri(
 
 /**
  * Compute heuristic link suggestions and apply `auto_link` relationships for `create_entry`,
- * extracted so `executeCreateEntry` stays under the 80-line function budget (Appendix B).
+ * extracted so `executeCreateEntry` stays under the 80-line function budget.
  */
 export async function resolveAndApplyCreateLinks(params: {
     context: ToolContext

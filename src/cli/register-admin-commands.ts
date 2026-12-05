@@ -12,7 +12,7 @@ import { lazyAction } from './lazy-action.js'
 
 /**
  * [BOUNDARY] Registration for the `project` and `admin` command groups (split from
- * `cli/index.ts`, L1).
+ * `cli/index.ts`).
  */
 
 export function registerProjectCommands(program: Command): void {

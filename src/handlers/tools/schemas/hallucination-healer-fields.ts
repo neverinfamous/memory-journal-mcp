@@ -43,7 +43,7 @@ function healTitleField(obj: Record<string, unknown>): boolean {
         obj['content'] === null ||
         currentContent === ''
     if (hasNoContent) {
-        // [INVARIANT] H8: update payloads (entry_id/id) fully overwrite content, so a
+        // [INVARIANT] Update payloads (entry_id/id) fully overwrite content, so a
         // bare title must never synthesize a replacement body.
         if (!('query' in obj) && !isUpdatePayload(obj)) obj['content'] = `# ${cleanTitle}`
     } else if (!currentContent.startsWith(`# ${cleanTitle}`)) {

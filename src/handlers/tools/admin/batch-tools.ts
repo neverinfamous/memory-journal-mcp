@@ -101,7 +101,7 @@ async function linkBatchEntries(
     createdIndexes: number[]
 ): Promise<string[]> {
     const { db } = context
-    // [INVARIANT] M2: map prepared index -> created personal ID so team mirrors carry origin_personal_id.
+    // [INVARIANT] Map prepared index -> created personal ID so team mirrors carry origin_personal_id.
     const personalIdsByIndex = new Map<number, number>()
     results.forEach((created, i) => {
         const sourceIndex = createdIndexes[i]
@@ -141,7 +141,7 @@ async function linkBatchEntries(
     const runLinkLoop = (): void => {
         for (let i = 0; i < results.length; i++) {
             const createdEntry = results[i]
-            // [INVARIANT] H8: results are compacted (failed items omitted), so map back
+            // [INVARIANT] Results are compacted (failed items omitted), so map back
             // through createdIndexes to the originating input/prepared index.
             const sourceIndex = createdIndexes[i]
             if (createdEntry && sourceIndex !== undefined) {

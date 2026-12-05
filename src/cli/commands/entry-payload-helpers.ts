@@ -153,11 +153,6 @@ export function applyCliEntryFlagAliases(
     }
 }
 
-/**
- * Pure helpers for resolving entry payload fields from CLI options and metadata.
- * Extracted from buildEntryPayload.
- */
-
 function stringifyMetadataValue(value: unknown): string {
     return typeof value === 'string' ? value : JSON.stringify(value)
 }

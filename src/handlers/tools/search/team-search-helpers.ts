@@ -213,7 +213,7 @@ export function passMetadataFilters(
     if (options.excludeTags && options.excludeTags.length > 0) {
         const excludedTags = getExpandedTagSet(options.excludeTags)
         if (resolveEntryTags().some((t: string) => excludedTags.has(t.toLowerCase()))) return false
-        // [INVARIANT] M1 read-side fallback for untagged legacy session-commits rows (vector/hybrid paths).
+        // [INVARIANT] Read-side fallback for untagged legacy session-commits rows (vector/hybrid paths).
         if (
             getFilterMeta(options).excludesCommit === true &&
             isSessionCommitsAutoContext(entry.autoContext)

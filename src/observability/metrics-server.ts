@@ -289,7 +289,7 @@ function createMetricsShutdown(
                 return;
             }
             // [INVARIANT] Async hostname listen() may still be in-flight when shutdown starts;
-            // close as soon as it binds (or resolve if listen errors) to avoid leaking a TCP server (L6a).
+            // close as soon as it binds (or resolve if listen errors) to avoid leaking a TCP server.
             const onListening = (): void => {
                 server.off('error', onListenError);
                 closeBoundMetricsServer(server, resolve, reject);

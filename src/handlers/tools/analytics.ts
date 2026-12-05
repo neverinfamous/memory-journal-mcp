@@ -334,7 +334,7 @@ function executeGetStatistics(
             })
         }
         const resolvedProjectNumber = coerceAnalyticsProjectNumber(project_number)
-        // [INTENT] M1: project_breakdown spans all registered projects, so default the
+        // [INTENT] project_breakdown spans all registered projects, so default the
         // scope to '*' unless the caller named a workspace/project explicitly.
         const wsId =
             project_breakdown &&
@@ -380,7 +380,7 @@ function executeGetCrossProjectInsights(
             )
         }
         const resolvedProjectNumber = coerceAnalyticsProjectNumber(input.project_number)
-        // [INTENT] M1: cross-project insights span all projects unless workspace_id or
+        // [INTENT] Cross-project insights span all projects unless workspace_id or
         // project_number is specified by the caller.
         const wsId =
             input.workspace_id === undefined && resolvedProjectNumber === undefined

@@ -10,7 +10,7 @@ import type { ServerOptions } from './types.js'
 
 /**
  * Helpers extracted from `createServer`: tool handler config, HTTP transport config,
- * and shutdown utilities. Behaviour is unchanged.
+ * and shutdown utilities.
  */
 
 /** Build the shared tool handler configuration from server options and initialized context. */
@@ -94,7 +94,7 @@ export async function runShutdownStep(step: string, fn: () => Promise<void>): Pr
 
 /**
  * Wait briefly for any in-flight background vector initialization to settle so DB
- * handles are not closed mid-write during rapid shutdown or aborted startup (L5).
+ * handles are not closed mid-write during rapid shutdown or aborted startup.
  */
 export async function awaitPendingVectorInit(
     runtime: { pendingVectorInit?: Promise<void> | null } | undefined,

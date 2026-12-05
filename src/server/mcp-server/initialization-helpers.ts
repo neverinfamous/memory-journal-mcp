@@ -19,13 +19,13 @@ import { schedulePostBootFormatUpgrade } from './vector-format-upgrade.js'
 
 /**
  * Helpers extracted from `initializeDependencies` (startup auto-prune, vector managers,
- * tool filter resolution, digest seeding). Behaviour is unchanged.
+ * tool filter resolution, digest seeding).
  */
 
 /**
  * Auto-prune low-importance old entries if any retention threshold is configured.
  * [INVARIANT] Must run after the `--config` file is loaded so the prune is scoped to the
- * effective default workspace/project (H3); `scope` carries those loaded values.
+ * effective default workspace/project; `scope` carries those loaded values.
  */
 export async function runStartupAutoPrune(
     db: IDatabaseAdapter,

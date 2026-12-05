@@ -135,7 +135,7 @@ export class ConfigManager extends EventEmitter {
 
     /**
      * Fill missing scope defaults from `ServerOptions` for in-memory `ConfigManager` instances
-     * (when no config file is watched/reloaded, preserving C9 file hot-reload clearing).
+     * (when no config file is watched/reloaded, preserving file hot-reload clearing).
      */
     public seedMissingScopeDefaults(defaults: ConfigCliEnvBaseline): void {
         if (this.configFilePath !== undefined) return

@@ -1,5 +1,5 @@
 /**
- * [BOUNDARY] Central `--dump-config` handling for every CLI command (H13).
+ * [BOUNDARY] Central `--dump-config` handling for every CLI command.
  * Prints the effective configuration with secrets redacted, before any database is opened
  * or any mutation runs.
  */

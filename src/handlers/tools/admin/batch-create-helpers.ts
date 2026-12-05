@@ -62,7 +62,7 @@ function resolveBatchEntryScope(
         context.config
     )
     const wsId = resolved.workspaceId
-    // [INVARIANT] C3: only fall back to the requested (root) project when the item did not
+    // [INVARIANT] Only fall back to the requested (root) project when the item did not
     // name its own workspace; never pair a foreign project with an explicit workspace/'default'.
     const pNumber =
         resolved.projectNumber ??

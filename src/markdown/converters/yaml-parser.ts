@@ -20,19 +20,6 @@ export interface YamlParseResult {
     body: string
 }
 
-/**
- * Extract and minimally parse YAML frontmatter from a markdown string.
- *
- * Handles:
- * - key: value
- * - key: [item1, item2]
- * - key:
- *     - item1
- *     - item2
- *
- * @param content Full markdown content
- * @returns Parsed frontmatter and remaining body text
- */
 const FORBIDDEN_FRONTMATTER_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const MAX_FRONTMATTER_LINES = 500
 export const MAX_FRONTMATTER_CONTENT_LENGTH = 512 * 1024
@@ -156,6 +143,19 @@ function parseYamlFrontmatterLines(fmLines: string[]): FrontmatterData {
     return metadata
 }
 
+/**
+ * Extract and minimally parse YAML frontmatter from a markdown string.
+ *
+ * Handles:
+ * - key: value
+ * - key: [item1, item2]
+ * - key:
+ *     - item1
+ *     - item2
+ *
+ * @param content Full markdown content
+ * @returns Parsed frontmatter and remaining body text
+ */
 export function parseYamlFrontmatter(content: string): YamlParseResult {
     const clean = content.charCodeAt(0) === 0xfeff ? content.slice(1) : content
     if (clean.length > MAX_FRONTMATTER_CONTENT_LENGTH || !clean.startsWith('---')) {
