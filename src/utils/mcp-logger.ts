@@ -1,8 +1,8 @@
 /**
  * Memory Journal MCP Server - MCP Protocol Logger
  *
- * Logging that sends structured messages via MCP notifications/message.
- * Falls back to stderr when MCP server is not connected.
+ * Logging that sends structured messages via MCP notifications/message
+ * when connected and always logs to stderr for local debugging.
  * Follows RFC 5424 severity levels as per MCP spec.
  */
 
@@ -85,8 +85,8 @@ function resolveInitialMcpLogLevel(): McpLogLevel {
 /**
  * MCP Protocol Logger
  *
- * Sends structured log messages via MCP notifications/message protocol.
- * Falls back to stderr when server not connected.
+ * Sends structured log messages via MCP notifications/message when connected
+ * and always logs to stderr for local debugging.
  */
 export class McpLogger {
     private server: McpLoggingReceiver | null = null
@@ -272,9 +272,7 @@ export class McpLogger {
         return formatted
     }
 
-    /**
-     * Send log message via MCP protocol or fallback to stderr
-     */
+    /** Send log message via MCP protocol (when connected) and write to stderr. */
     log(level: McpLogLevel, loggerName: string, data: LogData): void {
         if (!this.shouldLog(level)) return
 
@@ -294,10 +292,10 @@ export class McpLogger {
                         data: sanitized,
                     })
                 ).catch(() => {
-                    // stderr fallback is written below
+                    // Best-effort MCP notification; stderr is written unconditionally below
                 })
             } catch {
-                // stderr fallback is written below
+                // Best-effort MCP notification; stderr is written unconditionally below
             }
         }
 

@@ -6,7 +6,7 @@ import * as path from 'node:path'
 
 async function main(): Promise<void> {
     const dbPath = path.join(os.tmpdir(), `mj-print-summary-${String(process.pid)}-${String(Date.now())}.db`)
-    // Open the actual database
+    // Open a temporary disposable database
     const db = new DatabaseAdapter(dbPath)
 
     try {

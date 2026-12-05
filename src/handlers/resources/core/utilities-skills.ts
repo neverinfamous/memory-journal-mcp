@@ -37,10 +37,7 @@ function stripHtmlComments(text: string): string {
 
 export const READ_NOFOLLOW_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)
 
-/**
- * [BOUNDARY] Reject symlinked operator paths (or any symlinked ancestor directory) unless
- * their resolved target stays within explicitly configured `allowedRoots`.
- */
+/** Return true if `currentPath` or any ancestor up to `root` is a symbolic link. */
 async function hasSymlinkAncestorAsync(currentPath: string, root: string): Promise<boolean> {
     let current = currentPath
     for (;;) {
