@@ -24,7 +24,7 @@ export interface FragmentMatch extends FragmentBody {
 
 export const WIN_MNT_PREFIX_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
 export const MANGLED_QUOTE_LEFT_DELIMS: ReadonlySet<string> = new Set([
-  ' ', '\t', '|', '=', ':', ',', ';', '(', '{', '!',
+  ' ', '\t', '|', '=', ':', ',', ';', '(', '{', '[', '!',
 ]);
 export const REGEX_SINGLE_CHAR_ESCAPES: ReadonlySet<string> = new Set([
   'b', 'B', 'd', 'D', 's', 'S', 'w', 'W', 'n', 'r', 't', 'f', 'v', 'A', 'Z', 'z', 'G', 'K', 'R',
@@ -40,7 +40,7 @@ const INTERNAL_CLOSE_RE = /^([^\\]+)\\(\).*|[|:;,}\]].*|\\[)\]}|].*)$/;
 const HYPHEN_INTERNAL_CLOSE_RE = /^(-[a-zA-Z0-9_-]+)\\([|):;,}\]].*|\\[)\]}|].*)$/;
 const MULTI_QUOTE_POST_CLOSE_DELIMS: ReadonlySet<string> = new Set(['|', ',', ';', ':', ' ', '\t', ')', ']', '}']);
 const LEADING_QUOTE_CLOSE_DELIMS: ReadonlySet<string> = new Set(['|', ')', ']', '}', ',', ';', ':', ' ', '\t']);
-const LEADING_QUOTE_ESC_CLOSE_CHARS: ReadonlySet<string> = new Set([']', ')', '}', '|']);
+export const LEADING_QUOTE_ESC_CLOSE_CHARS: ReadonlySet<string> = new Set([']', ')', '}', '|']);
 
 /**
  * [INTENT]: Detect a fragment starting with a closing-quote `\` immediately followed either by

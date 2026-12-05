@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { buildEnvironment } from '../environment.js';
 import { convertToWindowsPath, convertToWslPath } from '../command-utils.js';
 import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import { type ExecutionContext } from './types.js';
@@ -152,8 +153,6 @@ const WIN_PING_T_RE = /^[-/]t$/i;
 const UNIX_PING_C_RE = /^-c\d+$/;
 const RM_FORCE_SHORT_RE = /^-([a-zA-Z]*f[a-zA-Z]*)$/;
 
-// Extracted to git-lock-cleanup.ts to enforce path-safety syscall ordering and <= 450L ceiling.
-
 const READ_ONLY_GIT_SUBCMDS: ReadonlySet<string> = new Set([
   'status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'ls-tree', 'cat-file', 'describe',
   'shortlog', 'blame', 'grep', 'version', '--version', 'help', 'for-each-ref',
@@ -211,9 +210,10 @@ function healGitMutatingCommand(ctx: ExecutionContext): void {
     && !bFlags.some(a => a === '-d' || a === '-D' || a === '--delete' || a === '-h' || a === '--help');
   if (!isReadBranchRemote) return;
   try {
+    const baseEnv = buildEnvironment(ctx.payload.env);
     execFileSync('git', ['fetch', '-p'], {
       cwd: gitCwd, stdio: 'ignore', timeout: 60000, windowsHide: true,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_ASKPASS: '', SSH_ASKPASS: '', GIT_SSH_COMMAND: process.env['GIT_SSH_COMMAND'] ?? 'ssh -o BatchMode=yes' },
+      env: { ...baseEnv, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_ASKPASS: '', SSH_ASKPASS: '', GIT_SSH_COMMAND: baseEnv['GIT_SSH_COMMAND'] ?? 'ssh -o BatchMode=yes' },
     });
     console.error(`\n   💡 AGENT HINT: 'git branch -r' may return stale deleted branches.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Synchronously running 'git fetch -p' to prune the cache before executing branch listing.\x1b[0m`);
   } catch (err) {

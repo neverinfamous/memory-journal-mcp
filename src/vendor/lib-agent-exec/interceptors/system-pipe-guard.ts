@@ -1,9 +1,12 @@
 // @ts-nocheck
 import { scanArgv } from '../argv/argv-scanner.js';
+import { classifyShortInlineFlag } from '../argv/shell-cli-parsers.js';
 import {
-  PM_COMMON_VALUE_FLAGS,
   PM_DELEGATE_SUBCOMMANDS,
   getToolArgvSpec,
+  isPmCommonValueFlag,
+  normalizePwshFlagToken,
+  normalizeToolBasename,
 } from '../argv/tool-specs.js';
 import { parseCmdExeSwitchArg } from '../path-convert.js';
 import type { SystemCommandDerived } from './system-command-context.js';
@@ -67,7 +70,7 @@ function resolvePkgDelegatedTool(args: readonly string[], cmdLower: string): str
     const a = args[i];
     if (a === undefined) break;
     if (a === '--') return sawSub ? args[i + 1]?.toLowerCase() : undefined;
-    if (PM_COMMON_VALUE_FLAGS.has(a)) { i++; continue; }
+    if (isPmCommonValueFlag(baseNoExt, a)) { i++; continue; }
     if (a.startsWith('-')) continue;
     const low = a.toLowerCase();
     if (!sawSub && PM_DELEGATE_SUBCOMMANDS.has(low)) { sawSub = true; continue; }
@@ -102,7 +105,7 @@ function resolvePnpmShellModeStartIdx(args: readonly string[], cmdLower: string)
     if (a === undefined) continue;
     if (a === '--') return sawSub && shellMode && i + 1 < args.length ? i + 1 : -1;
     if (a === '--shell-mode' || a === '--shell-mode=true' || (sawSub && (a === '-c' || a === '-s'))) { shellMode = true; continue; }
-    if (PM_COMMON_VALUE_FLAGS.has(a)) { i++; continue; }
+    if (isPmCommonValueFlag(base, a)) { i++; continue; }
     if (a.startsWith('-')) continue;
     if (!sawSub) {
       if (a === 'exec' || a === 'dlx') { sawSub = true; continue; }
@@ -124,7 +127,11 @@ export function blockUnsafePipes(derived: SystemCommandDerived): void {
     && !isGitPatternOperand(derived);
   if (!shouldCheckPipes) return;
   const isShell = SHELL_CMD_SET.has(cmdLower);
-  const posixBodyIdx = POSIX_SHELL_CMDS.has(cmdLower) ? findPosixShellCAndBody(derived.args).bodyIdx : -1;
+  let posixBodyIdx = -1;
+  if (POSIX_SHELL_CMDS.has(cmdLower)) {
+    const { flagIdx, bodyIdx, attachedBody } = findPosixShellCAndBody(derived.args);
+    posixBodyIdx = attachedBody !== undefined ? flagIdx : bodyIdx;
+  }
   const pmShellStartIdx = isPkgMgr ? resolvePnpmShellModeStartIdx(derived.args, cmdLower) : -1;
   const hasUnsafe = derived.args.some((arg, index) => argumentHasUnsafeShell(arg, index, derived.args, isShell, isPkgMgr, cmdLower, posixBodyIdx, pmShellStartIdx));
   if (!hasUnsafe) return;
@@ -137,6 +144,23 @@ export function blockUnsafePipes(derived: SystemCommandDerived): void {
 const SHELL_SHORT_FLAG_ALPHA_RE = /^-[a-z]+$/i;
 const SHELL_OP_ANY_RE = /[|><&;]/;
 const SHELL_OP_OR_SUB_RE = /[|><&;`$]/;
+const INLINE_INTERP_BASES: ReadonlySet<string> = new Set(['node', 'bun', 'tsx', 'ts-node', 'python', 'python3']);
+
+function isPrevBundledInlineFlag(args: readonly string[], prevIdx: number, previous: string, cmdLower: string): boolean {
+  const directBase = normalizeToolBasename(cmdLower);
+  let interp = INLINE_INTERP_BASES.has(directBase) ? directBase : '';
+  if (interp.length === 0) {
+    for (let k = prevIdx - 1; k >= 0; k--) {
+      const tok = args[k];
+      if (tok === undefined) continue;
+      if (tok === ';' || tok === '&&' || tok === '||' || tok === '|') break;
+      const cand = normalizeToolBasename(tok);
+      if (INLINE_INTERP_BASES.has(cand)) { interp = cand; break; }
+    }
+  }
+  if (interp.length === 0) return false;
+  return previous === '-p' || previous === '--print' || classifyShortInlineFlag(interp, previous) !== null;
+}
 
 function argumentHasUnsafeShell(arg: string, index: number, args: string[], isShell: boolean, isPkgMgr: boolean, cmdLower: string, posixBodyIdx = -1, pmShellStartIdx = -1): boolean {
   if (index === posixBodyIdx || (pmShellStartIdx !== -1 && index >= pmShellStartIdx)) return false;
@@ -147,7 +171,8 @@ function argumentHasUnsafeShell(arg: string, index: number, args: string[], isSh
     const prevLower = previous.toLowerCase();
     if (isPkgMgr && prevLower === '--call') return false;
     if (INLINE_FLAG_SET.has(prevLower)) return false;
-    if (isShell && (cmdLower === 'pwsh' || cmdLower === 'pwsh.exe' || cmdLower === 'powershell' || cmdLower === 'powershell.exe') && isPwshInlineStopFlag(prevLower)) return false;
+    if (isPrevBundledInlineFlag(args, index - 1, previous, cmdLower)) return false;
+    if (isShell && (cmdLower === 'pwsh' || cmdLower === 'pwsh.exe' || cmdLower === 'powershell' || cmdLower === 'powershell.exe') && isPwshInlineStopFlag(normalizePwshFlagToken(prevLower))) return false;
     if ((cmdLower === 'cmd' || cmdLower === 'cmd.exe')) {
       const prevCmdSwitch = parseCmdExeSwitchArg(previous);
       if (prevCmdSwitch !== null && prevCmdSwitch.rest.length === 0) return false;
@@ -176,14 +201,15 @@ function startsWithInlineFlag(arg: string, isShell: boolean, cmdLower: string): 
   if (isPwsh) {
     const colonIdx = arg.indexOf(':');
     if (colonIdx > 0 && colonIdx + 1 < arg.length) {
-      const head = arg.slice(0, colonIdx).toLowerCase();
+      const head = normalizePwshFlagToken(arg.slice(0, colonIdx).toLowerCase());
       return INLINE_FLAG_SET.has(head) || isPwshInlineStopFlag(head);
     }
     return false;
   }
   const lower = arg.toLowerCase();
   if (cmdLower === 'cmd' || cmdLower === 'cmd.exe') {
-    return /^(?:\/(?:[daquse]|f:(?:on|off)|e:(?:on|off)|v:(?:on|off)|t:[0-9a-f]{2}))*\/[crk].+/i.test(lower);
+    const parsed = parseCmdExeSwitchArg(arg);
+    return parsed !== null && parsed.rest.length > 0;
   }
   return lower.startsWith('-c') && arg.length > 2;
 }

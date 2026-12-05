@@ -33,13 +33,14 @@ function scalarToString(value: unknown, fallback = ''): string {
   return JSON.stringify(value) ?? fallback;
 }
 
-function resolveContextToken(match: string, pathStr: string | undefined, integrationContext: unknown, escapeForRawJson: boolean): string {
+function resolveContextToken(match: string, pathStr: string | undefined, integrationContext: unknown, escapeForRawJson: boolean, inQuotes: boolean): string {
   if (integrationContext === undefined) return match;
   const current = safeGet(integrationContext, typeof pathStr === 'string' ? pathStr : '');
   if (current === undefined) return match;
-  if (typeof current === 'object') {
+  if (typeof current === 'object' && current !== null) {
     const serialized = JSON.stringify(current);
-    return escapeForRawJson ? formatJsonStringFragment(serialized, true) : serialized;
+    if (!escapeForRawJson) return serialized;
+    return inQuotes ? formatJsonStringFragment(serialized, true) : serialized;
   }
   return typeof current === 'string' ? formatJsonStringFragment(current, escapeForRawJson) : scalarToString(current);
 }
@@ -88,7 +89,7 @@ function replaceAllPlaceholdersSinglePass(
       cursor = offset + match.length;
     }
     if (varKey !== undefined) return resolveVarPlaceholder(varKey, vars, escapeForRawJson, inQuotes) ?? match;
-    return resolveContextToken(match, ctxPath, integrationContext, escapeForRawJson);
+    return resolveContextToken(match, ctxPath, integrationContext, escapeForRawJson, inQuotes);
   });
 }
 

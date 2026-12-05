@@ -101,9 +101,8 @@ function isBailOptionValue(val: string): boolean {
 }
 
 /**
- * [INTENT]: Strictly linear O(N) replacement for unanchored `TEST_DIR_PATH_RE` (avoiding quadratic
- * backtracking on repeated `/test.../test.ts` inputs): returns true iff `arg` has no whitespace,
- * contains a `test`/`tests`/`__tests__` path segment, and no subsequent segment contains `.`.
+ * [INTENT]: Linear O(N) check: returns true iff `arg` has no whitespace, contains a
+ * `test`/`tests`/`__tests__` path segment, and no subsequent segment contains `.`.
  */
 function isTestDirPath(arg: string): boolean {
   if (arg.length === 0 || WS_ANY_RE.test(arg)) return false;

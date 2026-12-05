@@ -1,7 +1,16 @@
 // @ts-nocheck
+import {
+  PM2_VALUE_FLAGS,
+  isPwshExecutionPolicyFlag,
+  isPwshNoProfileFlag,
+  isPwshNonInteractiveFlag,
+  normalizePwshFlagToken,
+  shouldSkipPwshValueOperand,
+} from '../argv/tool-specs.js';
 import { escapePwshSingleQuoted } from '../command-utils.js';
+import { isHelpOrVersion } from './repl-help-flags.js';
 import { NODE_VALUE_FLAGS, PWSH_UI_REGEX, findPwshCommandIndex } from './repl-tui-constants.js';
-import { isNodeShortEvalCluster, isPwshValueFlag, stripPwshBacktickEscapes } from './repl-runtime-parsers.js';
+import { isNodeShortEvalCluster, stripPwshBacktickEscapes } from './repl-runtime-parsers.js';
 import { stripCommentAndQuoteSpansForShellScan } from './repl-script-scanner.js';
 import type { ExecutionContext } from './types.js';
 import { getAgentExecReadmeUrl, hasTailFollowFlag } from './utils.js';
@@ -25,7 +34,7 @@ const RUNNER_PRE_FLAGS: ReadonlySet<string> = new Set([
   '-C', '--conditions', '--input-type', '--env-file', '--env-file-if-exists',
   '--watch-path', '--watch-kill-signal', '--redirect-warnings', '--diagnostic-dir', '--heapsnapshot-signal',
   '--openssl-config', '--icu-data-dir', '--title', '--max-old-space-size',
-  '--dir', '--cwd', '--prefix', '--filter', '-F', '--config',
+  '--dir', '--cwd', '--prefix', '--filter', '--filter-prod', '-F', '--config',
   '--tsconfig', '--tsconfig-override', '--userconfig', '-w', '--workspace',
   '-d', '--define', '-l', '--shell', '--elide-lines',
   '--registry', '--cache', '--loglevel', '--globalconfig', '--store-dir',
@@ -53,8 +62,8 @@ function isActiveWatchFlag(norm: string): boolean {
 
 const WATCH_SUBCMD_TOOLS: ReadonlySet<string> = new Set(['tsx', 'vitest']);
 
-function isJsRuntimeEvalFlag(norm: string, raw: string): boolean {
-  return norm === '-e' || norm === '--eval' || norm === '-p' || norm === '--print' || isNodeShortEvalCluster(raw) || PWSH_EVAL_EQ_RE.test(norm);
+function isJsRuntimeEvalFlag(norm: string, raw: string, isBunOrDeno = false): boolean {
+  return norm === '-e' || norm === '--eval' || norm === '-p' || norm === '--print' || isNodeShortEvalCluster(raw, isBunOrDeno) || PWSH_EVAL_EQ_RE.test(norm);
 }
 
 function scanRunnerWatchContext(baseNoExt: string, args: readonly string[]): { pos0: string | undefined; pos1: string | undefined; sawPreWatch: boolean } {
@@ -110,7 +119,7 @@ function scanRunnerWatchContext(baseNoExt: string, args: readonly string[]): { p
       const low = a.toLowerCase();
       const norm = low.startsWith('--') ? `--${low.slice(2).replaceAll('_', '-')}` : low;
       if (isActiveWatchFlag(norm)) sawPreWatch = true;
-      if (isJsRuntime && isJsRuntimeEvalFlag(norm, a)) { sawEvalFlag = true; if (!a.includes('=')) i++; continue; }
+      if (isJsRuntime && isJsRuntimeEvalFlag(norm, a, baseNoExt === 'bun' || baseNoExt === 'deno')) { sawEvalFlag = true; if (!a.includes('=')) i++; continue; }
       const eq = norm.indexOf('=');
       const rawFlag = eq === -1 ? norm : norm.slice(0, eq);
       if (eq === -1 && ((a === '-c' && baseNoExt !== 'pnpm' && baseNoExt !== 'pnpx') || RUNNER_PRE_FLAGS.has(a) || RUNNER_PRE_FLAGS.has(rawFlag) || (isPkgRunner && (a === '-p' || a === '--package')))) i++;
@@ -135,14 +144,6 @@ function scanRunnerWatchContext(baseNoExt: string, args: readonly string[]): { p
   return { pos0: sawEvalFlag ? undefined : pos0, pos1, sawPreWatch };
 }
 
-const PM2_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  '-n', '--name', '-i', '--instances', '-u', '--user', '--uid', '--gid', '--cwd',
-  '-l', '--log', '-o', '--output', '-e', '--error', '--pid', '-p', '--port',
-  '--lines', '--namespace', '--max-memory-restart', '--interpreter', '--interpreter-args',
-  '--node-args', '--log-type', '--log-date-format', '--cron', '--cron-restart',
-  '--watch-delay', '--restart-delay', '--max-restarts', '--min-uptime', '--kill-timeout', '--listen-timeout',
-]);
-
 export function checkPriorityWatchAndShellGuards(ctx: ExecutionContext): void {
   const { cmdBasename, args, envOverrides, payload } = ctx;
   const lower = cmdBasename.toLowerCase();
@@ -165,7 +166,7 @@ export function checkPriorityWatchAndShellGuards(ctx: ExecutionContext): void {
         blockWatchExecution(`'${cmdBasename} --watch' runs indefinitely.`, ['Because \'agent-exec.ts\' is non-interactive, this will hang until timeout.', 'Please use standard execution without watch mode.']);
       }
     }
-    if ((baseNoExt === 'bun' || baseNoExt === 'deno') && pos0 === 'repl') {
+    if ((baseNoExt === 'bun' || baseNoExt === 'deno') && pos0 === 'repl' && !isHelpOrVersion(cmdBasename, args)) {
       blockWatchExecution(`'${baseNoExt} repl' is interactive and will hang indefinitely. Blocking execution.`);
     }
   }
@@ -195,17 +196,14 @@ export function checkPriorityWatchAndShellGuards(ctx: ExecutionContext): void {
     envOverrides['DOTNET_CLI_TELEMETRY_OPTOUT'] = '1';
     const { cmdIdx, boundary } = findPwshCommandIndex(args);
     for (let i = 0; i < boundary; i++) {
-      const l = (args[i] ?? '').toLowerCase();
+      const l = normalizePwshFlagToken((args[i] ?? '').toLowerCase());
       const colonIdx = l.indexOf(':');
       const head = colonIdx !== -1 ? l.slice(0, colonIdx) : l;
       const val = colonIdx !== -1 ? l.slice(colonIdx + 1) : '';
       if (head.length >= 4 && '-noexit'.startsWith(head) && val !== 'false' && val !== '$false' && val !== '0') {
         blockWatchExecution(`'pwsh -NoExit' prevents the shell from exiting and will hang indefinitely. Blocking execution.`);
       }
-      const consumesNext = l.length >= 2 && '-version'.startsWith(l)
-        ? /^\d+(?:\.\d+)*$/.test(args[i + 1] ?? '')
-        : isPwshValueFlag(l);
-      if (consumesNext) i++;
+      if (shouldSkipPwshValueOperand(head, colonIdx !== -1, args[i + 1])) i++;
     }
     if (cmdIdx !== -1) {
       const cmdTok = args[cmdIdx] ?? '';
@@ -226,7 +224,7 @@ export function encodeInlinePwshInvocation(ctx: ExecutionContext): void {
   const { cmdIdx: cIndex, boundary: initialBoundary } = findPwshCommandIndex(args);
   let flagBoundary = initialBoundary;
   const cmdTok = cIndex !== -1 ? (args[cIndex] ?? '') : '';
-  const cmdHead = (cmdTok.includes(':') ? cmdTok.slice(0, cmdTok.indexOf(':')) : cmdTok).toLowerCase();
+  const cmdHead = normalizePwshFlagToken((cmdTok.includes(':') ? cmdTok.slice(0, cmdTok.indexOf(':')) : cmdTok).toLowerCase());
   const isCwaFlag = cmdHead === '-cwa' || (cmdHead.length >= 9 && '-commandwithargs'.startsWith(cmdHead));
   const colonBody = cmdTok.includes(':') ? cmdTok.slice(cmdTok.indexOf(':') + 1) : '';
   const isStdinDashCommand = colonBody.length === 0 && args[cIndex + 1] === '-' && cIndex + 2 === args.length;
@@ -247,12 +245,14 @@ export function encodeInlinePwshInvocation(ctx: ExecutionContext): void {
   for (let i = 0; i < flagBoundary; i++) {
     const raw = args[i];
     if (raw === undefined) continue;
-    const low = raw.toLowerCase();
-    const colonIdx = low.indexOf(':');
-    const head = colonIdx !== -1 ? low.slice(0, colonIdx) : low;
-    if (head === '-executionpolicy' || head === '-ep') hasEp = true;
-    else if (head === '-noninteractive') hasNonInteractive = true;
-    else if (head === '-noprofile') hasNoProfile = true;
+    const slashNorm = normalizePwshFlagToken(raw.toLowerCase());
+    const colonIdx = slashNorm.indexOf(':');
+    const head = colonIdx !== -1 ? slashNorm.slice(0, colonIdx) : slashNorm;
+    if (head === '--') break;
+    if (isPwshExecutionPolicyFlag(head)) hasEp = true;
+    else if (isPwshNonInteractiveFlag(head)) hasNonInteractive = true;
+    else if (isPwshNoProfileFlag(head)) hasNoProfile = true;
+    if (shouldSkipPwshValueOperand(head, colonIdx !== -1, args[i + 1])) i++;
   }
   const newArgs: string[] = [];
   if (!hasEp) newArgs.push('-ExecutionPolicy', 'Bypass');

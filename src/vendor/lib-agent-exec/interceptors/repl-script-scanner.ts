@@ -1,5 +1,6 @@
 // @ts-nocheck
 import type { ShellProgramIR } from '../shell-ir/shell-parser.js';
+import { findDoubleQuotedParamSubstEnd, stepSubstCaseChar } from '../shell-ir/shell-subst.js';
 import { tokenizeEnvSplitString } from '../wsl-env-sanitizer.js';
 import { guardContainerCommandsInShellBody } from './docker-interceptor.js';
 import { guardFindCommandsInShellBody } from './find-interceptor.js';
@@ -16,9 +17,9 @@ import {
   isEnvSplitCommandPrefix, stripLeadingParamFallback, wrapperBase,
 } from './repl-tui-constants.js';
 import { collectUnquotedHerestringBodies, extractGluedHerestringPrefix, extractPreCmdHerestringBody, normalizePosixParamExpansions, slicePreHereRawPrefix, stripPwshBacktickEscapes, stripPwshNonDelimBacktickEscapes } from './repl-runtime-parsers.js';
-import { type CodeSpan, type SpanScanCtx, collectUnquotedHeredocSubsts, resolveShellBodySpans, restoreSubstFrame, snapshotSubstFrame, stripPosixLineContinuations, stripPwshLineContinuations } from './repl-quote-decoder.js';
+import { type CodeSpan, type SpanScanCtx, advanceSubstFrameAfterSpan, collectUnquotedHeredocSubsts, pushDoubleQuotedSubsts, pushSubstFrame, resetSpanSegmentState, resolveShellBodySpans, restoreSubstFrame, stripPosixLineContinuations, stripPwshLineContinuations, unwindSubstStackAtEof } from './repl-quote-decoder.js';
 import {
-  PM_CALL_PREFIX_RE, PM_DOUBLE_DASH_RE, appendEvalPart, decodeAnsiCString, decodeShellQuoteSpan, extractDoubleQuotedCommandSubstitutions, flushPendingNested, isQuotedFlagHeadCmd, isUnescapedDollarSuffix, makeSpaces, quoteArgvToken, readTrailingShellWord, rewritePmEvalTail, scanLastPlainSegmentDelim, segmentHasEvalWrapper, shouldUnwrapQuotedFlagOrSubcmd, unwrapSegmentPrefixes,
+  PM_CALL_PREFIX_RE, PM_DOUBLE_DASH_RE, appendEvalPart, decodeAnsiCString, decodeShellQuoteSpan, flushPendingNested, isGluedNonEvalOptionToken, isQuotedFlagHeadCmd, isUnescapedDollarSuffix, makeSpaces, quoteArgvToken, readTrailingShellWord, resolveGluedSpanPrefix, rewritePmEvalTail, scanLastPlainSegmentDelim, segmentHasEvalWrapper, shouldUnwrapQuotedFlagOrSubcmd, unwrapSegmentPrefixes,
 } from './repl-shell-quote-utils.js';
 import { guardShellBodySearchExecFlags } from './system-eval-aliases.js';
 import { getCachedPayloadShellIr, isEvalSearchExecChecked, isKnownNonShellPayload, isNonShellCodeBody, readCachedScriptFile, resolvePayloadInterpAndExt } from './system-shell-routing.js';
@@ -39,12 +40,6 @@ function normalizePmEvalTail(ctx: SpanScanCtx, tail: string): string {
 
 const PWSH_LAST_TOK_RE = /^(?:pwsh|powershell)(?:\.exe)?$/i;
 
-function resetSpanSegmentState(ctx: SpanScanCtx): void {
-  ctx.segTokens.length = 0; ctx.segEndsWithWs = true; ctx.segActive = true; ctx.segCmdIdx = -1;
-  ctx.segHeadBase = ''; ctx.segIsEval = false; ctx.segIsPmCall = false; ctx.segHasHerestring = false; ctx.segLastHereIdx = -1;
-  ctx.herestrWordEnd = -1; ctx.herestrGluedActive = false;
-}
-
 function trackSpanSegment(ctx: SpanScanCtx, chunk: string): void {
   const wasActive = ctx.segActive;
   const res = appendSegmentChunk(chunk, ctx.segTokens, ctx.segEndsWithWs, ctx.segActive);
@@ -56,14 +51,7 @@ function trackSpanSegment(ctx: SpanScanCtx, chunk: string): void {
     ctx.segHeadBase = wrapperBase(stripLeadingParamFallback(rawCmdTok)).replace(/\.(?:exe|cmd|bat)$/i, '');
   }
   if (wasActive && !ctx.segIsEval) ctx.segIsEval = segmentHasEvalWrapper(ctx.segTokens, res.cmdIdx);
-  if (ctx.segActive) compactConsumedSegPrefix(ctx.segHeadBase, ctx.segTokens, ctx.segCmdIdx);
-}
-
-function pushDoubleQuotedSubsts(ctx: SpanScanCtx, rawInner: string): void {
-  for (const sub of extractDoubleQuotedCommandSubstitutions(rawInner, ctx.isPwsh)) {
-    if (ctx.isPwsh) (ctx.pwshNested ??= new Set()).add(ctx.nestedBodies.length);
-    ctx.nestedBodies.push(sub);
-  }
+  if (ctx.segActive && ctx.segEndsWithWs) compactConsumedSegPrefix(ctx.segHeadBase, ctx.segTokens, ctx.segCmdIdx);
 }
 
 function emitNestedSpanMatch(
@@ -81,14 +69,20 @@ function emitNestedSpanMatch(
       ctx.segHasHerestring = false; ctx.segLastHereIdx = -1;
     } else if (ctx.segHeadBase === 'ssh' || PM_WRAPPER_BASE_SET.has(ctx.segHeadBase)) {
       ctx.segIsPmCall = isDirectPmCallPrefix(ctx.segHeadBase, ctx.segTokens, ctx.segCmdIdx);
-      ctx.evalParts = [`${gluedPrefix ?? ''}${decodeShellQuoteSpan(quote, isAnsiC, rawInner)}`];
+      ctx.evalParts = [`${gluedPrefix ?? ''}${decodeShellQuoteSpan(quote, isAnsiC, rawInner, ctx.isPwsh)}`];
     } else {
       if (ctx.segHeadBase === 'pwsh' || ctx.segHeadBase === 'powershell') (ctx.pwshNested ??= new Set()).add(ctx.nestedBodies.length);
-      const decodedInner = decodeShellQuoteSpan(quote, isAnsiC, rawInner);
+      const decodedInner = decodeShellQuoteSpan(quote, isAnsiC, rawInner, ctx.isPwsh);
       const isEnvSplit = gluedPrefix === null && isEnvSplitCommandPrefix(ctx.segTokens, ctx.segTokens[ctx.segTokens.length - 1]);
-      const envBody = decodedInner.includes('\\') ? tokenizeEnvSplitString(decodedInner).map(quoteArgvToken).join(' ') : decodedInner;
-      ctx.nestedBodies.push(isEnvSplit ? `env ${envBody}` : `${gluedPrefix ?? ''}${decodedInner}`);
-      ctx.gluedNestedOpen = true;
+      if (isEnvSplit) {
+        const envBody = decodedInner.includes('\\') ? tokenizeEnvSplitString(decodedInner).map(quoteArgvToken).join(' ') : decodedInner;
+        ctx.evalParts = [`env ${envBody}`];
+        ctx.segIsEnvSplit = true;
+      } else {
+        ctx.gluedNestedIdx = ctx.nestedBodies.length;
+        ctx.nestedBodies.push(`${gluedPrefix ?? ''}${decodedInner}`);
+        ctx.gluedNestedOpen = true;
+      }
     }
     ctx.dbParts ??= ctx.sanitizedParts.slice();
     const prevChar = effStart > 0 ? ctx.body[effStart - 1] : undefined;
@@ -177,9 +171,9 @@ function scanPlainRange(ctx: SpanScanCtx, rangeStart: number, rangeEnd: number):
   const delimIdx = scanLastPlainSegmentDelim(ctx.body, rangeStart, rangeEnd, ctx.isPwsh);
   if (!ctx.sanitizedOnly && (delimIdx !== -1 || ctx.gluedNestedOpen)) {
     const rawTail = delimIdx !== -1 ? ctx.body.slice(rangeStart, delimIdx) : ctx.body.slice(rangeStart, rangeEnd);
-    const f = flushPendingNested(ctx.evalParts, ctx.gluedNestedOpen, normalizePmEvalTail(ctx, rawTail), ctx.nestedBodies, delimIdx === -1);
+    const f = flushPendingNested(ctx.evalParts, ctx.gluedNestedOpen, normalizePmEvalTail(ctx, rawTail), ctx.nestedBodies, delimIdx === -1, ctx.gluedNestedIdx);
     if (delimIdx !== -1) ctx.evalParts = f.evalParts;
-    ctx.gluedNestedOpen = f.gluedNestedOpen;
+    ctx.gluedNestedOpen = f.gluedNestedOpen; ctx.gluedNestedIdx = f.gluedNestedIdx;
   }
   if (delimIdx !== -1) { resetSpanSegmentState(ctx); ctx.segStart = delimIdx + 1; }
   if (delimIdx !== rangeEnd - 1) {
@@ -205,22 +199,33 @@ function processPlainSegmentPrefix(ctx: SpanScanCtx, plainStart: number, effStar
   for (let k = plainStart; k < effStart; k++) {
     const ch = ctx.body.charAt(k);
     if (ch === (ctx.isPwsh ? '`' : '\\')) { k++; continue; }
+    if (!ctx.isPwsh && ch === '$' && ctx.body[k + 1] === '{') {
+      advanceSubstFrameAfterSpan(ctx);
+      k = Math.min(findDoubleQuotedParamSubstEnd(ctx.body, k + 2, 0, false), effStart - 1);
+      continue;
+    }
     if ((ch === '$' || (!ctx.isPwsh && (ch === '<' || ch === '>'))) && ctx.body[k + 1] === '(') {
       if (k > cursor) { const d = scanPlainRange(ctx, cursor, k); if (d !== -1) delimIdx = d; }
-      ctx.substStack.push(snapshotSubstFrame(ctx));
-      ctx.segTokens = [];
-      resetSpanSegmentState(ctx); ctx.evalParts = null; ctx.gluedNestedOpen = false; ctx.segStart = k + 2;
+      pushSubstFrame(ctx, () => resetSpanSegmentState(ctx));
+      ctx.segStart = k + 2;
       cursor = k + 2; tailStart = cursor; k++; continue;
     }
     const top = ctx.substStack[ctx.substStack.length - 1];
-    if (top !== undefined && ch === '(') { top.parenDepth++; continue; }
-    if (top !== undefined && ch === ')') {
-      if (top.parenDepth > 0) { top.parenDepth--; continue; }
-      if (k > cursor) scanPlainRange(ctx, cursor, k);
-      if (!ctx.sanitizedOnly) flushPendingNested(ctx.evalParts, ctx.gluedNestedOpen, '', ctx.nestedBodies, false);
+    if (top === undefined) continue;
+    const stepRes = !ctx.isPwsh
+      ? stepSubstCaseChar(ctx.body, tailStart, k, top)
+      : (ch === '(' ? (top.parenDepth++, { action: 'handled' as const }) : (ch === ')' ? (top.parenDepth > 0 ? (top.parenDepth--, { action: 'handled' as const }) : { action: 'close' as const }) : { action: 'none' as const }));
+    if (stepRes.action === 'close') {
+      const innerDelimIdx = k > cursor ? scanPlainRange(ctx, cursor, k) : -1;
+      if (!ctx.sanitizedOnly) {
+        const evalTail = ctx.evalParts !== null && innerDelimIdx === -1 && k > cursor ? normalizePmEvalTail(ctx, ctx.body.slice(cursor, k)) : '';
+        flushPendingNested(ctx.evalParts, ctx.gluedNestedOpen, evalTail, ctx.nestedBodies, false, ctx.gluedNestedIdx);
+      }
       const popped = ctx.substStack.pop();
       if (popped !== undefined) restoreSubstFrame(ctx, popped);
       cursor = k + 1; tailStart = k + 1; delimIdx = -1;
+    } else if (stepRes.nextIdx !== undefined) {
+      k = stepRes.nextIdx;
     }
   }
   if (effStart > cursor) { const d = scanPlainRange(ctx, cursor, effStart); if (d !== -1) { delimIdx = d; tailStart = d + 1; } }
@@ -234,7 +239,7 @@ function handleEvalOrGluedSpan(
   if (ctx.segIsEval || ctx.evalParts !== null) {
     if (quote === '"' && (rawInner.includes('$(') || rawInner.includes('`'))) pushDoubleQuotedSubsts(ctx, rawInner);
     const prefixPart = ctx.evalParts !== null && tailPrefixStart === ctx.last ? effPlain : ctx.body.slice(tailPrefixStart, effStart);
-    const decodedSpan = decodeShellQuoteSpan(quote, isAnsiC, rawInner);
+    const decodedSpan = decodeShellQuoteSpan(quote, isAnsiC, rawInner, ctx.isPwsh);
     if (ctx.evalParts !== null && ctx.segIsPmCall) {
       if (!PM_DOUBLE_DASH_RE.test(prefixPart) && PM_CALL_PREFIX_RE.test(prefixPart)) {
         const rewrittenHead = normalizePmEvalTail(ctx, prefixPart.replace(PM_CALL_PREFIX_RE, ''));
@@ -243,7 +248,8 @@ function handleEvalOrGluedSpan(
         ctx.evalParts = appendEvalPart(ctx.evalParts, `${normalizePmEvalTail(ctx, prefixPart)}${decodedSpan}`, '');
       }
     } else {
-      ctx.evalParts = appendEvalPart(ctx.evalParts, `${prefixPart}${decodedSpan}`, '');
+      const argPart = !ctx.segIsEval && ctx.segIsEnvSplit ? quoteArgvToken(decodedSpan) : decodedSpan;
+      ctx.evalParts = appendEvalPart(ctx.evalParts, `${prefixPart}${argPart}`, '');
     }
     const blank = makeSpaces(span.end - span.start);
     ctx.sanitizedParts.push(blank); ctx.dbParts?.push(blank);
@@ -251,14 +257,39 @@ function handleEvalOrGluedSpan(
     return true;
   }
   if (ctx.gluedNestedOpen) {
+    const targetIdx = ctx.gluedNestedIdx;
     if (quote === '"' && (rawInner.includes('$(') || (!ctx.isPwsh && rawInner.includes('`')))) pushDoubleQuotedSubsts(ctx, rawInner);
-    ctx.nestedBodies[ctx.nestedBodies.length - 1] += decodeShellQuoteSpan(quote, isAnsiC, rawInner);
+    if (targetIdx >= 0 && targetIdx < ctx.nestedBodies.length) ctx.nestedBodies[targetIdx] += decodeShellQuoteSpan(quote, isAnsiC, rawInner, ctx.isPwsh);
     const blank = makeSpaces(span.end - span.start);
     ctx.sanitizedParts.push(blank); ctx.dbParts?.push(blank);
     ctx.last = span.end;
     return true;
   }
   return false;
+}
+
+function handleCommentSpan(ctx: SpanScanCtx, span: CodeSpan, plainChunk: string, quote: string): void {
+  const blank = makeSpaces(span.end - span.start);
+  ctx.sanitizedParts.push(plainChunk, blank);
+  ctx.dbParts?.push(plainChunk, blank);
+  if (ctx.isPwsh && quote === '<') {
+    if (!ctx.sanitizedOnly) processPlainSegmentPrefix(ctx, ctx.last, span.start);
+    ctx.segEndsWithWs = true;
+    ctx.last = span.end;
+    return;
+  }
+  if (!ctx.sanitizedOnly) {
+    const { delimIdx, tailPrefixStart } = processPlainSegmentPrefix(ctx, ctx.last, span.start);
+    if (delimIdx === -1) {
+      const flushTail = tailPrefixStart === ctx.last ? plainChunk : ctx.body.slice(tailPrefixStart, span.start);
+      ctx.evalParts = flushPendingNested(ctx.evalParts, ctx.gluedNestedOpen, normalizePmEvalTail(ctx, flushTail), ctx.nestedBodies, false, ctx.gluedNestedIdx).evalParts;
+    }
+  }
+  resetSpanSegmentState(ctx);
+  ctx.segStart = span.end;
+  ctx.gluedNestedOpen = false; ctx.gluedNestedIdx = -1;
+  ctx.last = span.end;
+  advanceSubstFrameAfterSpan(ctx);
 }
 
 function stepQuoteSpan(ctx: SpanScanCtx, span: CodeSpan): void {
@@ -271,10 +302,7 @@ function stepQuoteSpan(ctx: SpanScanCtx, span: CodeSpan): void {
     ctx.last = span.end; return;
   }
   if (quote === '#' || (ctx.isPwsh && quote === '<' && ctx.body[span.start + 1] === '#')) {
-    const blank = makeSpaces(span.end - span.start);
-    ctx.sanitizedParts.push(plainChunk, blank); ctx.dbParts?.push(plainChunk, blank);
-    if (!ctx.sanitizedOnly) ctx.evalParts = flushPendingNested(ctx.evalParts, ctx.gluedNestedOpen, normalizePmEvalTail(ctx, plainChunk), ctx.nestedBodies, false).evalParts;
-    resetSpanSegmentState(ctx); ctx.substStack.length = 0; ctx.segStart = span.end; ctx.gluedNestedOpen = false; ctx.last = span.end;
+    handleCommentSpan(ctx, span, plainChunk, quote);
     return;
   }
   const hasDollar = (quote === "'" || quote === '"') && isUnescapedDollarSuffix(plainChunk);
@@ -300,10 +328,10 @@ function stepQuoteSpan(ctx: SpanScanCtx, span: CodeSpan): void {
   }
   const candInner = isSingleOrDouble && isAnsiC ? decodeAnsiCString(rawInner) : rawInner;
   const isPmQuotedFlag = isSingleOrDouble && PM_WRAPPER_BASE_SET.has(ctx.segHeadBase) && (candInner.startsWith('-') || candInner.startsWith('+')) && shouldUnwrapQuotedFlagOrSubcmd(ctx.segActive, ctx.segHeadBase, candInner);
-  const isDirectNested = !isPmQuotedFlag && isSingleOrDouble && ctx.segActive && (!ctx.sanitizedOnly || ctx.segEndsWithWs) && isNestedPosixShellCPrefixTokens(ctx.segTokens, ctx.segCmdIdx, 0, ctx.isPwsh);
-  const checkGluedPrefix = !isDirectNested && isSingleOrDouble && ctx.segActive && !ctx.sanitizedOnly && !ctx.gluedNestedOpen && !ctx.segEndsWithWs;
-  const gluedPrefix = checkGluedPrefix
-    ? ((ctx.segTokens.length >= 2 && isNestedPosixShellCPrefixTokens(ctx.segTokens.slice(0, -1), -1, 0, ctx.isPwsh) ? (ctx.segTokens[ctx.segTokens.length - 1] ?? '') : null) ?? extractGluedHerestringPrefix(ctx.segTokens, (t, i) => isNestedPosixShellCPrefixTokens(t, i, 0, ctx.isPwsh)))
+  const isGluedNonEvalOpt = isGluedNonEvalOptionToken(ctx.segTokens, ctx.segEndsWithWs);
+  const isDirectNested = !isPmQuotedFlag && !isGluedNonEvalOpt && isSingleOrDouble && ctx.segActive && (!ctx.sanitizedOnly || ctx.segEndsWithWs) && isNestedPosixShellCPrefixTokens(ctx.segTokens, ctx.segCmdIdx, 0, ctx.isPwsh);
+  const gluedPrefix = !isDirectNested && !isGluedNonEvalOpt && isSingleOrDouble && ctx.segActive && !ctx.sanitizedOnly && !ctx.gluedNestedOpen && !ctx.segEndsWithWs
+    ? resolveGluedSpanPrefix(ctx.segTokens, ctx.segCmdIdx, ctx.segHeadBase, (t, i) => isNestedPosixShellCPrefixTokens(t, i, 0, ctx.isPwsh), () => extractGluedHerestringPrefix(ctx.segTokens, (t, i) => isNestedPosixShellCPrefixTokens(t, i, 0, ctx.isPwsh)))
     : null;
   const inHerestrWordSkip = span.start < ctx.herestrWordEnd;
   const cachedPreHere = !inHerestrWordSkip && !isDirectNested && gluedPrefix === null && isSingleOrDouble && !ctx.sanitizedOnly && !ctx.gluedNestedOpen
@@ -313,7 +341,7 @@ function stepQuoteSpan(ctx: SpanScanCtx, span: CodeSpan): void {
     if (cachedPreHere.wordEnd > span.end) { ctx.herestrWordEnd = cachedPreHere.wordEnd; ctx.herestrGluedActive = cachedPreHere.isShellNoC; }
     if (cachedPreHere.isShellNoC) {
       const localPre = ctx.segLastHereIdx >= ctx.segStart ? ctx.body.slice(ctx.segLastHereIdx, effStart) : undefined;
-      preHereBody = extractPreCmdHerestringBody(ctx.segTokens, ctx.body, decodeShellQuoteSpan(quote, isAnsiC, rawInner), localPre, span.end, ctx.preHereCache ??= new Map());
+      preHereBody = extractPreCmdHerestringBody(ctx.segTokens, ctx.body, decodeShellQuoteSpan(quote, isAnsiC, rawInner, ctx.isPwsh), localPre, span.end, ctx.preHereCache ??= new Map());
     }
   } else {
     const lastSegTok = ctx.segTokens[ctx.segTokens.length - 1] ?? '';
@@ -326,7 +354,7 @@ function stepQuoteSpan(ctx: SpanScanCtx, span: CodeSpan): void {
       || (ctx.segTokens.length >= 2 && (ctx.segTokens[ctx.segTokens.length - 2]?.endsWith('<<<') ?? false));
     if (!inHerestrWordSkip && !isDirectNested && gluedPrefix === null && isSingleOrDouble && (ctx.segActive || rawHerePre !== undefined) && !ctx.sanitizedOnly && !ctx.gluedNestedOpen && mayHavePreHere) {
       const wordEndRef = { value: -1 };
-      preHereBody = extractPreCmdHerestringBody(ctx.segTokens, ctx.body, decodeShellQuoteSpan(quote, isAnsiC, rawInner), rawHerePre, span.end, ctx.preHereCache ??= new Map(), wordEndRef);
+      preHereBody = extractPreCmdHerestringBody(ctx.segTokens, ctx.body, decodeShellQuoteSpan(quote, isAnsiC, rawInner, ctx.isPwsh), rawHerePre, span.end, ctx.preHereCache ??= new Map(), wordEndRef);
       if (wordEndRef.value > span.end) { ctx.herestrWordEnd = wordEndRef.value; ctx.herestrGluedActive = preHereBody !== null; }
     }
   }
@@ -337,6 +365,7 @@ function stepQuoteSpan(ctx: SpanScanCtx, span: CodeSpan): void {
     if (ctx.segActive && !isPmQuotedFlag && isSingleOrDouble && shouldDeactivateNonSubshellTail(ctx.segHeadBase, ctx.segTokens, ctx.segCmdIdx)) ctx.segActive = false;
   }
   ctx.last = span.end;
+  advanceSubstFrameAfterSpan(ctx);
 }
 
 function inspectShellQuoteSpans(body: string, sanitizedOnly = false, precomputedSpans?: readonly CodeSpan[], isPwsh = false): { sanitized: string; dbSanitized: string; nestedBodies: string[]; pwshNested: ReadonlySet<number>; spans: readonly CodeSpan[] } {
@@ -345,16 +374,21 @@ function inspectShellQuoteSpans(body: string, sanitizedOnly = false, precomputed
   const ctx: SpanScanCtx = {
     body, sanitizedOnly, isPwsh, hasHerestring: !isPwsh && body.includes('<<<'), sanitizedParts: [], dbParts: null,
     segTokens: [], segEndsWithWs: true, segActive: true, segCmdIdx: -1,
-    segHeadBase: '', segIsEval: false, segIsPmCall: false, segHasHerestring: false, segLastHereIdx: -1, segStart: 0,
-    herestrWordEnd: -1, herestrGluedActive: false, gluedNestedOpen: false, last: 0, evalParts: null, preHereCache: null, nestedBodies: [], pwshNested: null, substStack: [],
+    segHeadBase: '', segIsEval: false, segIsPmCall: false, segIsEnvSplit: false, segHasHerestring: false, segLastHereIdx: -1, segStart: 0,
+    herestrWordEnd: -1, herestrGluedActive: false, gluedNestedOpen: false, gluedNestedIdx: -1, last: 0, evalParts: null, preHereCache: null, nestedBodies: [], pwshNested: null, substStack: [],
   };
   for (const span of spans) stepQuoteSpan(ctx, span);
-  const rest = body.slice(ctx.last);
+  const rawRest = body.slice(ctx.last);
+  const flushRest = !sanitizedOnly && ctx.substStack.length > 0
+    ? unwindSubstStackAtEof(ctx, rawRest, () => resetSpanSegmentState(ctx), tail => {
+      ctx.evalParts = flushPendingNested(ctx.evalParts, ctx.gluedNestedOpen, normalizePmEvalTail(ctx, tail), ctx.nestedBodies, false, ctx.gluedNestedIdx).evalParts;
+    })
+    : rawRest;
   if (!sanitizedOnly) {
-    flushPendingNested(ctx.evalParts, ctx.gluedNestedOpen, normalizePmEvalTail(ctx, rest), ctx.nestedBodies, false);
+    flushPendingNested(ctx.evalParts, ctx.gluedNestedOpen, normalizePmEvalTail(ctx, flushRest), ctx.nestedBodies, false, ctx.gluedNestedIdx);
     if (!isPwsh && body.includes('<<')) ctx.nestedBodies.push(...collectUnquotedHeredocSubsts(body));
   }
-  ctx.sanitizedParts.push(rest); ctx.dbParts?.push(rest);
+  ctx.sanitizedParts.push(rawRest); ctx.dbParts?.push(rawRest);
   const sanitized = ctx.sanitizedParts.join('');
   return { sanitized, dbSanitized: sanitizedOnly ? '' : (ctx.dbParts === null ? sanitized : ctx.dbParts.join('')), nestedBodies: ctx.nestedBodies, pwshNested: ctx.pwshNested ?? EMPTY_NUM_SET, spans };
 }
@@ -364,7 +398,7 @@ export function stripCommentAndQuoteSpansForShellScan(body: string, isPwsh = fal
 const POSIX_CMD_SHELL_SET: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh', 'ash', 'dash']);
 
 function findBlockedReplName(body: string, skipBareRepl = false, skipBareScan = false, isPwsh = false, resolveInvocations?: (text: string, pwsh: boolean) => readonly BodyInvocation[]): string | null {
-  return findInteractiveOrInspectInBody(body, REPL_BASE_SET, isPwsh, resolveInvocations) ?? ((skipBareRepl || skipBareScan) ? null : findBlockedTuiOrReplInBody(body, 'repl'));
+  return findInteractiveOrInspectInBody(body, REPL_BASE_SET, isPwsh, resolveInvocations) ?? ((skipBareRepl || skipBareScan) ? null : findBlockedTuiOrReplInBody(body, 'repl', isPwsh));
 }
 
 function blockScriptPattern(hint: string, detail?: string): never { console.error(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`); if (detail !== undefined) console.error(`   ${detail}`); console.error(`   Please use standard terminal commands instead.`); process.exit(1); }
@@ -375,8 +409,8 @@ const WIN_EXE_BSLASH_FAST_RE = /\.(?:exe|cmd|bat)\b/i;
 function scanShellBody(ctx: ExecutionContext, rawBody: string, label: string, depth = 0, isPwsh = false): void {
   const effectiveBody = isPwsh ? stripPwshLineContinuations(rawBody) : stripPosixLineContinuations(rawBody);
   const { sanitized: rawSan, dbSanitized: rawDbSan, nestedBodies, pwshNested, spans } = inspectShellQuoteSpans(effectiveBody, false, undefined, isPwsh);
-  const sanitized = isPwsh ? stripPwshBacktickEscapes(rawSan) : normalizePosixParamExpansions(rawSan);
-  const dbSanitized = rawDbSan === rawSan ? sanitized : (isPwsh ? stripPwshBacktickEscapes(rawDbSan) : normalizePosixParamExpansions(rawDbSan));
+  const sanitized = isPwsh ? stripPwshBacktickEscapes(rawSan, true) : normalizePosixParamExpansions(rawSan);
+  const dbSanitized = rawDbSan === rawSan ? sanitized : (isPwsh ? stripPwshBacktickEscapes(rawDbSan, true) : normalizePosixParamExpansions(rawDbSan));
   const body = unwrapSegmentPrefixes(sanitized, findUnwrappedBodyCmdIndex, isPwsh);
   let unwrappedDbCache: string | undefined;
   const getUnwrappedDb = (): string => (unwrappedDbCache ??= dbSanitized === sanitized ? body : unwrapSegmentPrefixes(dbSanitized, findUnwrappedBodyCmdIndex, isPwsh));
@@ -396,10 +430,10 @@ function scanShellBody(ctx: ExecutionContext, rawBody: string, label: string, de
   const canFuseBare = checkTui && checkRepl && !hasSingleCmdStdin && !hasRedirDiff;
   let fusedReplCmd: string | null = null;
   if (canFuseBare) {
-    const fused = findBlockedTuiAndReplInBody(getUnwrappedDb(), true, true);
+    const fused = findBlockedTuiAndReplInBody(getUnwrappedDb(), true, true, 0, isPwsh);
     if (fused.tuiCmd !== null) blockInteractive(fused.tuiCmd);
     fusedReplCmd = fused.replCmd;
-  } else if (checkTui) { const tuiCmd = findBlockedTuiOrReplInBody(getUnwrappedDb(), 'tui'); if (tuiCmd !== null) blockInteractive(tuiCmd); }
+  } else if (checkTui) { const tuiCmd = findBlockedTuiOrReplInBody(getUnwrappedDb(), 'tui', isPwsh); if (tuiCmd !== null) blockInteractive(tuiCmd); }
   const replCmd = checkRepl ? (findBlockedReplName(getReplUnwrappedDb(), hasSingleCmdStdin, canFuseBare, isPwsh, resolveBodyInv) ?? fusedReplCmd) : null; if (replCmd !== null) blockInteractive(replCmd);
   const dbOrSshCmd = findInteractiveDbOrSshInBody(dbSanitized, () => resolveBodyIr(dbSanitized, isPwsh, false))
     ?? (dbSanitized.includes('\\') && getUnwrappedDb() !== dbSanitized ? findInteractiveDbOrSshInBody(getUnwrappedDb(), () => resolveBodyIr(getUnwrappedDb(), isPwsh, false)) : null);
@@ -420,7 +454,7 @@ function scanShellBody(ctx: ExecutionContext, rawBody: string, label: string, de
   if (depth < 3) {
     for (let i = 0; i < nestedBodies.length; i++) scanShellBody(ctx, nestedBodies[i] ?? '', label, depth + 1, pwshNested.has(i));
     if (SSH_SCAN_HINT_RE.test(body)) {
-      for (const sub of extractSshBodiesFromShellBody(body, () => resolveBodyIr(body, false, false))) scanShellBody(ctx, sub, label, depth + 1);
+      for (const sub of extractSshBodiesFromShellBody(body, () => resolveBodyIr(body, isPwsh, false), isPwsh)) scanShellBody(ctx, sub, label, depth + 1);
     }
     if (dbSanitized.includes('<<<')) {
       for (const sub of collectUnquotedHerestringBodies(dbSanitized, !isPwsh ? () => resolveBodyIr(dbSanitized, false, true) : undefined)) scanShellBody(ctx, sub, label, depth + 1);
@@ -429,10 +463,10 @@ function scanShellBody(ctx: ExecutionContext, rawBody: string, label: string, de
       const collapsedPlus = normalizePosixParamExpansions(effectiveBody, 0, true);
       if (collapsedPlus !== sanitized && collapsedPlus !== rawBody && collapsedPlus !== effectiveBody) scanShellBody(ctx, collapsedPlus, label, depth + 1, false);
     }
-    guardFindCommandsInShellBody(effectiveBody, ctx, depth + 1, spans, isPwsh, getSharedBodyIr);
-    const skipSearchExec = depth === 0 && ctx.payload.type === 'eval' && rawBody === ctx.payload.code && isEvalSearchExecChecked(ctx.payload, effectiveBody, isPwsh, rawBody);
-    if (!skipSearchExec) guardShellBodySearchExecFlags(effectiveBody, spans, isPwsh, 0, getSharedBodyIr);
   }
+  guardFindCommandsInShellBody(effectiveBody, ctx, depth + 1, spans, isPwsh, getSharedBodyIr);
+  const skipSearchExec = depth === 0 && ctx.payload.type === 'eval' && rawBody === ctx.payload.code && isEvalSearchExecChecked(ctx.payload, effectiveBody, isPwsh, rawBody);
+  if (!skipSearchExec) guardShellBodySearchExecFlags(effectiveBody, isPwsh, depth, getSharedBodyIr);
   guardContainerCommandsInShellBody(effectiveBody, spans, hasSingleCmdStdin, (b, segArgs) => {
     const inner = extractDockerContainerBody(segArgs, b === 'kubectl'); if (inner !== null && depth < 3) scanShellBody(ctx, inner.body, label, depth + 1, inner.isPwsh);
   }, isPwsh, getSharedBodyIr);

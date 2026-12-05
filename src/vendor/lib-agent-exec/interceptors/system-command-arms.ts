@@ -5,6 +5,10 @@ import {
   SHORT_VALUE_CHAR_SET_BY_TOOL,
   WGET_SHORT_BOOL_CHARS,
   charSetFrom,
+  isPwshNoProfileFlag,
+  isPwshNonInteractiveFlag,
+  normalizePwshFlagToken,
+  shouldSkipPwshValueOperand,
 } from '../argv/tool-specs.js';
 import { FLAGS_WITH_ARG_SET_BY_TOOL, convertToWindowsPath, convertToWslPath, getPositionalArgs, inspectCombinedShortFlag } from '../command-utils.js';
 import { collectWslPathExemptIndices } from '../wsl-command-wrapper.js';
@@ -468,14 +472,21 @@ function handlePwshArm(ctx: ExecutionContext, cmdBasename: string, matchedArgs: 
   if (ctx.payload.target === 'wsl2') return;
   let needsNonInteractive = true;
   let needsNoProfile = true;
-  for (const arg of matchedArgs) {
-    const low = arg.toLowerCase();
-    const colonIdx = low.indexOf(':');
-    const head = colonIdx !== -1 ? low.slice(0, colonIdx) : low;
-    if (head === '/c' || isPwshInlineStopFlag(head) || isPwshFileFlag(head)) break;
-    if (head === '-noninteractive') needsNonInteractive = false;
-    else if (head === '-noprofile') needsNoProfile = false;
+  for (let i = 0; i < matchedArgs.length; i++) {
+    const arg = matchedArgs[i] ?? '';
+    const slashNorm = normalizePwshFlagToken(arg.toLowerCase());
+    const colonIdx = slashNorm.indexOf(':');
+    const head = colonIdx !== -1 ? slashNorm.slice(0, colonIdx) : slashNorm;
+    if (head === '--' || isPwshInlineStopFlag(head) || isPwshFileFlag(head)) break;
+    if (isPwshNonInteractiveFlag(head)) needsNonInteractive = false;
+    else if (isPwshNoProfileFlag(head)) needsNoProfile = false;
     if (!needsNonInteractive && !needsNoProfile) return;
+    if (head.length >= 2 && '-version'.startsWith(head)) {
+      if (colonIdx === -1 && /^\d+(?:\.\d+)*$/.test(matchedArgs[i + 1] ?? '')) i++;
+      continue;
+    }
+    if (shouldSkipPwshValueOperand(head, colonIdx !== -1, matchedArgs[i + 1])) { i++; continue; }
+    if (!slashNorm.startsWith('-')) break;
   }
   if (needsNonInteractive) ctx.args.unshift('-NonInteractive');
   if (needsNoProfile) ctx.args.unshift('-NoProfile');

@@ -24,6 +24,9 @@ const MODIFIER_RE = /^(.+?)[._-](?:handlers?|controllers?|services?|routes?|rout
 const PREFIX_RE = /^(?:creates?|drops?|updates?|deletes?|gets?|lists?|reads?|writes?|adds?|removes?|finds?|search)[._-](.+?)\.(ts|js|tsx|jsx|mjs|cjs)$/i;
 const CODE_EXT_RE = /\.(ts|js|tsx|jsx|mjs|cjs)$/i;
 const TEST_FILE_RE = /\.(?:test|spec)\.(?:ts|js|tsx|jsx|mjs|cjs)$/i;
+const TOKEN_PERM_SPLIT_RE = /[-_.]+/;
+const WHITESPACE_RE = /\s/;
+const COMPOUND_SPLIT_RE = /[-_.]/;
 
 type ChildKindProbe = (name: string) => 'file' | 'dir' | null;
 
@@ -141,7 +144,7 @@ function stemOfName(name: string): string {
 
 function tokenPermutationKey(stem: string): string | null {
   if (!stem.includes('-') && !stem.includes('_') && !stem.includes('.')) return null;
-  const tokens = stem.toLowerCase().split(/[-_.]+/).filter(Boolean);
+  const tokens = stem.toLowerCase().split(TOKEN_PERM_SPLIT_RE).filter(Boolean);
   if (tokens.length < 2) return null;
   return tokens.sort().join('\0');
 }
@@ -264,11 +267,11 @@ function collectTokenPermutationCandidates(
 }
 
 function collectCompoundCandidates(dir: string, base: string, allowDirs: boolean, results: string[], probeChild: ChildKindProbe, cache?: PathProbeCache): void {
-  if (results.length > 0 || /\s/.test(base) || TEST_FILE_RE.test(base)) return;
+  if (results.length > 0 || WHITESPACE_RE.test(base) || TEST_FILE_RE.test(base)) return;
   const extMatch = base.match(CODE_EXT_RE);
   const ext = extMatch?.[1];
   if (extMatch === null || ext === undefined) return;
-  const parts = base.slice(0, -extMatch[0].length).split(/[-_.]/);
+  const parts = base.slice(0, -extMatch[0].length).split(COMPOUND_SPLIT_RE);
   if (parts.length <= 1) return;
   for (const part of parts) pushCompoundPart(results, dir, part, ext, allowDirs, probeChild, cache);
 }
@@ -366,7 +369,7 @@ function collectModularDirectory(dir: string, baseStem: string, baseExt: string,
   if (probeChild(baseStem) === 'dir') pushBarrelMatch(results, path.join(dir, baseStem), allowDirs, true, cache, true);
 }
 
-export function getFileCandidates(dir: string, base: string, allowDirs = false, allowCompoundParts = true, preReadEntries?: readonly Dirent[], dirConfirmed = false, cache?: PathProbeCache): string[] {
+export function getFileCandidates(dir: string, base: string, allowDirs = false, allowCompoundParts = true, preReadEntries?: readonly Dirent[], dirConfirmed = false, cache?: PathProbeCache, allowSynonyms = true): string[] {
   if (!dirConfirmed && !isDirectoryPath(dir, cache)) return [];
   const exact = path.join(dir, base);
   let cachedEntries: readonly Dirent[] | null | undefined = preReadEntries;
@@ -394,8 +397,10 @@ export function getFileCandidates(dir: string, base: string, allowDirs = false, 
       collectNormalizedCandidates(dir, base, baseExt, allowDirs, results, getEntries);
     }
   }
-  collectDirectorySynonyms(dir, base, allowDirs, results, probeChild);
-  collectStemSynonyms(dir, baseStem, baseExt, results, probeChild);
+  if (allowSynonyms) {
+    collectDirectorySynonyms(dir, base, allowDirs, results, probeChild);
+    collectStemSynonyms(dir, baseStem, baseExt, results, probeChild);
+  }
   collectModularDirectory(dir, baseStem, baseExt, allowDirs, results, probeChild, cache);
   return results.length <= 1 ? results : Array.from(new Set(results));
 }

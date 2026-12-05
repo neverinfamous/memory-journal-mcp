@@ -1,13 +1,13 @@
 // @ts-nocheck
 import { FLAGS_WITH_ARG_BY_TOOL, RG_VALUE_FLAGS, extractLeadingShortFlags, inspectCombinedShortFlag } from '../command-utils.js';
-import { isCachedJsOrTsCode, isCachedPythonCode, isCachedShellCommandScript } from './system-shell-routing.js';
-import { buildNonCodeSpans, isIndexInSpans } from '../quote-spans.js';
 import type { ExecPayload } from '../schema.js';
 import { isKnownRgEncoding, splitRgExtendedCluster } from './ripgrep-flag-normalize.js';
 import { GREP_EXCLUDE_DIRS, collectTargetPathSegments } from './grep-exclusions.js';
 import { splitFirstShellSegment } from './utils.js';
-import { isKnownSearchLongFlagForTool } from './search-flag-unpack.js';
 import { isLikelyDirectoryArg, isSecondExistingTargetOnly } from './search-path-utils.js';
+import { unbundleQuotedSearchFlags } from './system-eval-search-unbundle.js';
+
+export { unbundleQuotedSearchFlags };
 
 type EvalPayload = Extract<ExecPayload, { type: 'eval' }>;
 const RG_VALUE_FLAG_SET: ReadonlySet<string> = new Set(RG_VALUE_FLAGS);
@@ -51,77 +51,6 @@ export function tokenizeShellSpansStrict(input: string): Array<{ raw: string; st
     spans.push({ raw: input.slice(start, i), start, end: i });
   }
   return spans;
-}
-
-const BUNDLED_SEARCH_FLAGS_REGEX = /(?:^|[;&|\s])(rg|ripgrep|grep|egrep|fgrep)\s+(["'])(-[^"'\r\n]+)\2/ig;
-const BUNDLED_FLAG_TOK_STICKY_RE = /-[a-zA-Z0-9_-]+(?:\s+\d+(?=\s+\S))?/y;
-
-function splitBundledFlagsAndPattern(inner: string, isRg: boolean): { flags: string; pattern: string } | null {
-  const shortValFlags = isRg ? RG_VALUE_FLAG_SET : GREP_VALUE_FLAG_SET;
-  let pos = 0;
-  let flagsEnd = -1;
-  while (pos < inner.length) {
-    BUNDLED_FLAG_TOK_STICKY_RE.lastIndex = pos;
-    const tokMatch = BUNDLED_FLAG_TOK_STICKY_RE.exec(inner);
-    if (tokMatch === null) break;
-    const tok = tokMatch[0];
-    const wsInTok = tok.search(/\s/);
-    const flagHead = wsInTok === -1 ? tok : tok.slice(0, wsInTok);
-    let takesVal: boolean;
-    if (flagHead.startsWith('--')) {
-      const lowHead = flagHead.toLowerCase();
-      if (!isKnownSearchLongFlagForTool(lowHead, isRg)) break;
-      takesVal = shortValFlags.has(lowHead);
-      if (takesVal && wsInTok === -1) break;
-    } else {
-      if (!/^-[a-zA-Z0-9]+$/.test(flagHead)) break;
-      const shortInfo = inspectCombinedShortFlag(isRg ? 'rg' : 'grep', flagHead, shortValFlags);
-      if (shortInfo.hasAttachedValue || (shortInfo.takesSeparateValue && wsInTok === -1)) break;
-      takesVal = shortInfo.takesSeparateValue;
-    }
-    const nextPos = pos + (takesVal ? tok.length : flagHead.length);
-    let wsEnd = nextPos;
-    while (wsEnd < inner.length && /\s/.test(inner[wsEnd] ?? '')) wsEnd++;
-    if (wsEnd === nextPos || wsEnd >= inner.length) break;
-    flagsEnd = nextPos;
-    pos = wsEnd;
-  }
-  if (flagsEnd === -1) return null;
-  const pattern = inner.slice(flagsEnd).trimStart();
-  return pattern.length > 0 && !pattern.startsWith('-') ? { flags: inner.slice(0, flagsEnd), pattern } : null;
-}
-
-export function unbundleQuotedSearchFlags(payload: EvalPayload): void {
-  BUNDLED_SEARCH_FLAGS_REGEX.lastIndex = 0;
-  if (!BUNDLED_SEARCH_FLAGS_REGEX.test(payload.code)) return;
-  if (!isCachedShellCommandScript(payload, payload.code) && (isCachedJsOrTsCode(payload, payload.code) || isCachedPythonCode(payload, payload.code))) return;
-  let spans: ReturnType<typeof buildNonCodeSpans> | undefined;
-  let unbundled = false;
-  BUNDLED_SEARCH_FLAGS_REGEX.lastIndex = 0;
-  const updated = payload.code.replace(BUNDLED_SEARCH_FLAGS_REGEX, (full: string, tool: string, q: string, rawInner: string, offset: number) => {
-    spans ??= buildNonCodeSpans(payload.code, {
-      includeHashComments: true,
-      includeSlashComments: false,
-      includeRegexLiterals: false,
-      noSingleQuoteEscape: true,
-      allowMultilineQuotes: true,
-      respectOpenQuoteEscapes: true,
-      ansiCSingleQuoteEscapes: true,
-    });
-    if (isIndexInSpans(spans, offset)) return full;
-    const lowerTool = tool.toLowerCase();
-    const isRg = lowerTool === 'rg' || lowerTool === 'ripgrep';
-    const parsed = splitBundledFlagsAndPattern(rawInner, isRg);
-    if (parsed === null) return full;
-    const qStr = `${q}${rawInner}${q}`;
-    const qAt = full.lastIndexOf(qStr);
-    if (qAt < 0) return full;
-    unbundled = true;
-    return `${full.slice(0, qAt)}${parsed.flags} ${q}${parsed.pattern}${q}`;
-  });
-  if (!unbundled) return;
-  payload.code = updated;
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected bundled search flags and pattern inside quotes in eval code. Unbundling flags... (Frictionless Recovery)\x1b[0m`);
 }
 
 function extractEvalSearchPositionals(
@@ -339,7 +268,7 @@ function rewriteRgExtendedFlag(segment: string, tokens: readonly string[], banne
   return { segment: currentSegment, tokens: currentTokens };
 }
 
-function shellTokens(rest: string): string[] | null {
+export function shellTokens(rest: string): string[] | null {
   const spans = tokenizeShellSpansStrict(rest);
   return spans !== null ? spans.map(s => s.raw) : null;
 }

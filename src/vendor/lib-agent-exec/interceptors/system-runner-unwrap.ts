@@ -5,8 +5,9 @@ import { parseShortOptionCluster } from '../argv/argv-scanner.js';
 import {
   PM_DELEGATE_SUBCOMMANDS,
   PM_RUNNER_DIR_FLAGS,
-  PM_SKIP_ONLY_VALUE_FLAGS,
-  charSetFrom,
+  PM_SHORT_BOOL_CHARS,
+  getPmShortValueChars,
+  isPmSkipValueFlag,
 } from '../argv/tool-specs.js';
 import { convertToWindowsPath, healFragmentedQuotes } from '../command-utils.js';
 import { hasUnsafeWin32PathSyntax, readSmallNoFollowFile } from '../path-safety.js';
@@ -36,8 +37,6 @@ const JS_RUNTIME_SKIP_VALUE_FLAGS = new Set([
   '--env-file', '--env-file-if-exists', '--preload', '--tsconfig-override',
 ]);
 const JS_RUNTIME_RUNNERS = new Set(['bun', 'node', 'tsx', 'ts-node']);
-const PM_SHORT_P_VAL_SET: ReadonlySet<string> = charSetFrom('p');
-const PM_SHORT_P_BOOL_CHARS: ReadonlySet<string> = charSetFrom('abcdefghijklmnoqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ');
 
 function resolveUnwrapTargetDir(rawDir: string, ctx: ExecutionContext): string {
   const base = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0
@@ -65,16 +64,16 @@ export function unwrapPackageRunnerShell(ctx: ExecutionContext): boolean | undef
     }
     if (a === '-') return undefined;
     const low = a.toLowerCase();
-    if (low === '-e' || low === '--eval' || low === '--print' || low.startsWith('--eval=') || low.startsWith('--print=') || (isJsRuntime && (low === '-p' || isNodeShortEvalCluster(a)))) {
+    if (low === '-e' || low === '--eval' || low === '--print' || low.startsWith('--eval=') || low.startsWith('--print=') || (isJsRuntime && (low === '-p' || isNodeShortEvalCluster(a, pkgBase === 'bun' || pkgBase === 'deno')))) {
       return undefined;
     }
     if (a === '--filter' || a === '-F' || a.startsWith('--filter=')) return undefined;
-    if (PM_RUNNER_DIR_FLAGS.has(a)) {
+    if (PM_RUNNER_DIR_FLAGS.has(a) && !(isJsRuntime && a === '-C')) {
       targetDir = ctx.args[runIdx + 1];
       runIdx += 2;
       continue;
     }
-    if (a.startsWith('--cwd=') || a.startsWith('--dir=') || a.startsWith('--prefix=') || a.startsWith('-C=')) {
+    if (a.startsWith('--cwd=') || a.startsWith('--dir=') || a.startsWith('--prefix=') || (!isJsRuntime && a.startsWith('-C='))) {
       const eq = a.indexOf('=');
       if (eq + 1 < a.length) {
         targetDir = a.slice(eq + 1);
@@ -82,17 +81,17 @@ export function unwrapPackageRunnerShell(ctx: ExecutionContext): boolean | undef
         continue;
       }
     }
-    if (a.startsWith('-C') && a.length > 2 && a[2] !== '=') {
+    if (!isJsRuntime && a.startsWith('-C') && a.length > 2 && a[2] !== '=') {
       targetDir = a.slice(2);
       runIdx += 1;
       continue;
     }
     const eqIdx = a.indexOf('=');
     const flagKey = eqIdx === -1 ? a : a.slice(0, eqIdx);
-    const skipFlags = isJsRuntime ? JS_RUNTIME_SKIP_VALUE_FLAGS : PM_SKIP_ONLY_VALUE_FLAGS;
-    const pkgCluster = !isJsRuntime && !a.startsWith('--') ? parseShortOptionCluster(a, PM_SHORT_P_VAL_SET, PM_SHORT_P_BOOL_CHARS) : null;
+    const skipsFlag = isJsRuntime ? JS_RUNTIME_SKIP_VALUE_FLAGS.has(flagKey) : isPmSkipValueFlag(pkgBase, flagKey);
+    const pkgCluster = !isJsRuntime && !a.startsWith('--') ? parseShortOptionCluster(a, getPmShortValueChars(pkgBase), PM_SHORT_BOOL_CHARS) : null;
     const isBundledShortP = pkgCluster !== null && pkgCluster.terminalChar === 'p' && pkgCluster.attachedValue === undefined;
-    if (skipFlags.has(flagKey) || ((!isJsRuntime || pkgBase === 'bun') && flagKey === '-c') || isBundledShortP) {
+    if (skipsFlag || ((!isJsRuntime || pkgBase === 'bun') && flagKey === '-c') || isBundledShortP) {
       runIdx += eqIdx === -1 ? 2 : 1;
       continue;
     }
@@ -135,6 +134,18 @@ function rebindPackageRunnerToShell(ctx: ExecutionContext, possibleShell: string
   console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Unwrapping package runner to execute shell directly with safety interceptors... (Frictionless Recovery)\x1b[0m`);
 }
 
+function isMissingSyntheticStub(resolvedStub: string): boolean {
+  try {
+    return fs.lstatSync(resolvedStub, { throwIfNoEntry: false }) === undefined;
+  } catch (err: unknown) {
+    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+      console.error(`⚠️ Nested stub lstat probe warning (${resolvedStub}): ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return false;
+  }
+}
+
 function extendNestedAgentExec(ctx: ExecutionContext): void {
   const rawPayloadCwd = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0 ? ctx.payload.cwd : undefined;
   const effectiveRawCwd = rawPayloadCwd ?? (ctx.cwd !== undefined && ctx.cwd.length > 0 ? ctx.cwd : undefined);
@@ -153,8 +164,9 @@ function extendNestedAgentExec(ctx: ExecutionContext): void {
     const match = findNestedAgentExecScript(ctx.args, 0, ctx.cmdBasename);
     if (match !== null && !match.usedPackageFlag && !match.script.includes('\0') && !hasUnsafeWin32PathSyntax(match.script) && /\.agents[\\/](?:scripts|dist[\\/]agent-exec)[\\/]agent-exec\.(?:ts|js)$/i.test(match.script)) {
       const resolvedStub = path.resolve(baseCwd, match.script);
-      allowSyntheticStub = !hasUnsafeWin32PathSyntax(resolvedStub)
-        && fs.lstatSync(resolvedStub, { throwIfNoEntry: false }) === undefined;
+      if (!hasUnsafeWin32PathSyntax(resolvedStub)) {
+        allowSyntheticStub = isMissingSyntheticStub(resolvedStub);
+      }
     }
   }
   if (isCanon || allowSyntheticStub) {

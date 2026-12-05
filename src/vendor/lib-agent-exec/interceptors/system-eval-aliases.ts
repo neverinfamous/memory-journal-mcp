@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { parseShortOptionCluster } from '../argv/argv-scanner.js';
+import { PM_SHORT_BOOL_CHARS, PM_WRAPPER_BASES, getPmShortValueChars, isPmCommonValueFlag } from '../argv/tool-specs.js';
 import { type ExecPayload } from '../schema.js';
 import { convertToWslPath, escapeUnixArg } from '../command-utils.js';
 import { type ShellProgramIR, normalizePosixParamExpansions, parseShellProgram } from '../shell-ir/shell-parser.js';
@@ -8,7 +9,9 @@ import { stripPwshNonDelimBacktickEscapes } from '../shell-ir/shell-subst.js';
 import { parseGrepSearchArgs } from './grep-arg-parser.js';
 import { assertNoUnsafeFdExecFlags, normalizeSearchPackageSpec } from './package-manager-tool-rewrites.js';
 import { assertNoUnsafeRipgrepExecFlags, unwrapShellSegmentTokens } from './ripgrep-interceptor.js';
-import { tokenizeShellSpansStrict } from './system-eval-search-healer.js';
+import { shellTokens } from './system-eval-search-healer.js';
+
+export { shellTokens };
 
 export type EvalPayload = Extract<ExecPayload, { type: 'eval' }>;
 
@@ -24,11 +27,6 @@ const PKG_RUNNER_SEARCH_RE = /^(?:bunx|npx|pnpx|bun\s+x|pnpm\s+dlx|yarn\s+dlx)\s
 const EMPTY_PARENS_RE = /^\(\s*\)$/;
 const OUTER_QUOTE_ENDS_RE = /^['"`]|['"`]$/g;
 const SINGLE_CALL_ARG_RE = /^\(\s*(?:"([^"]+)"|'([^']+)'|`([^`]+)`)\s*\)$/;
-
-export function shellTokens(rest: string): string[] | null {
-  const spans = tokenizeShellSpansStrict(rest);
-  return spans !== null ? spans.map(s => s.raw) : null;
-}
 
 export function stripWrappingQuotes(token: string): string {
   const wrapped = (token.startsWith('"') && token.endsWith('"'))
@@ -142,31 +140,32 @@ function healViewFileEval(payload: EvalPayload, trimmedCode: string): boolean {
   return true;
 }
 
-export const PM_EVAL_WRAPPER_BASES: ReadonlySet<string> = new Set(['npx', 'pnpx', 'bunx', 'yarn', 'pnpm', 'npm', 'bun']);
+export const PM_EVAL_WRAPPER_BASES: ReadonlySet<string> = PM_WRAPPER_BASES;
 export const PNPM_SHELL_MODE_FLAGS: ReadonlySet<string> = new Set(['-c', '-s', '--shell-mode', '--shell-mode=true']);
 
 function isPnpmShellModeFlag(a: string): boolean {
   return PNPM_SHELL_MODE_FLAGS.has(a);
 }
 
-const PM_SHORT_P_SET: ReadonlySet<string> = new Set(['p']);
-const PM_SHORT_CALL_OR_PKG_SET: ReadonlySet<string> = new Set(['c', 'p']);
-
-function isShortPkgConsumingNext(arg: string): boolean {
-  const cluster = parseShortOptionCluster(arg, PM_SHORT_P_SET);
-  return cluster !== null && cluster.terminalChar === 'p' && cluster.attachedValue === undefined;
+function isPmFlagConsumingNext(base: string, arg: string, allowCallFlags: boolean): boolean {
+  const eqIdx = arg.indexOf('=');
+  const flagKey = eqIdx === -1 ? arg : arg.slice(0, eqIdx);
+  if (isPmCommonValueFlag(base, flagKey) && eqIdx === -1) return true;
+  if (allowCallFlags && (arg === '-c' || arg === '--call')) return true;
+  if (arg.startsWith('--')) return false;
+  const shortValChars = getPmShortValueChars(base);
+  const cluster = parseShortOptionCluster(arg, shortValChars, PM_SHORT_BOOL_CHARS);
+  return cluster !== null
+    && shortValChars.has(cluster.terminalChar)
+    && cluster.attachedValue === undefined
+    && (allowCallFlags || cluster.terminalChar !== 'c');
 }
 
-function isShortCallOrPkgConsumingNext(arg: string): boolean {
-  const cluster = parseShortOptionCluster(arg, PM_SHORT_CALL_OR_PKG_SET);
-  return cluster !== null && (cluster.terminalChar === 'p' || cluster.terminalChar === 'c') && cluster.attachedValue === undefined;
-}
-
-function findPmFlagScanEnd(args: readonly string[], startIdx: number): number {
+function findPmFlagScanEnd(base: string, args: readonly string[], startIdx: number, allowCallFlags: boolean): number {
   for (let i = Math.max(0, startIdx); i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') return i;
-    if (PM_CALL_SKIP_VALUE_FLAGS.has(a) || a === '-c' || a === '--call' || isShortCallOrPkgConsumingNext(a)) {
+    if (isPmFlagConsumingNext(base, a, allowCallFlags)) {
       i++;
       continue;
     }
@@ -176,8 +175,8 @@ function findPmFlagScanEnd(args: readonly string[], startIdx: number): number {
   return args.length;
 }
 
-function findPmExecSubcommandIndex(args: readonly string[], allowX: boolean): number {
-  const idx = findPmFlagScanEnd(args, 0);
+function findPmExecSubcommandIndex(base: string, args: readonly string[], allowX: boolean): number {
+  const idx = findPmFlagScanEnd(base, args, 0, true);
   if (idx >= args.length) return -1;
   const low = (args[idx] ?? '').toLowerCase();
   return low === 'exec' || (allowX && low === 'x') ? idx : -1;
@@ -189,7 +188,7 @@ function findPnpmDelegateSubcommand(args: readonly string[]): { subIdx: number; 
     const a = args[i];
     if (a === undefined || a === '--') break;
     if (a === '--shell-mode' || a === '--shell-mode=true') { preShellMode = true; continue; }
-    if (a === '--config' || PM_CALL_SKIP_VALUE_FLAGS.has(a) || isShortPkgConsumingNext(a)) {
+    if (isPmFlagConsumingNext('pnpm', a, false)) {
       i++;
       continue;
     }
@@ -200,45 +199,45 @@ function findPnpmDelegateSubcommand(args: readonly string[]): { subIdx: number; 
   return { subIdx: -1, preShellMode: false };
 }
 
-function scanPnpmShellModeArgs(args: readonly string[], startIdx: number, preShellMode: boolean, isPwsh: boolean, depth: number): void {
+function scanPnpmShellModeArgs(base: string, args: readonly string[], startIdx: number, preShellMode: boolean, isPwsh: boolean, depth: number): void {
   let shellMode = preShellMode;
   for (let i = Math.max(0, startIdx); i < args.length; i++) {
     const a = args[i];
     if (a === undefined) continue;
     if (a === '--') {
-      if (shellMode && i + 1 < args.length) guardShellBodySearchExecFlags(args.slice(i + 1).join(' '), undefined, isPwsh, depth);
+      if (shellMode && i + 1 < args.length) guardShellBodySearchExecFlags(args.slice(i + 1).join(' '), isPwsh, depth);
       return;
     }
     if (isPnpmShellModeFlag(a)) { shellMode = true; continue; }
-    if (a === '--config' || PM_CALL_SKIP_VALUE_FLAGS.has(a) || isShortPkgConsumingNext(a)) {
+    if (isPmFlagConsumingNext(base, a, false)) {
       i++;
       continue;
     }
     if (a.startsWith('-')) continue;
-    if (shellMode) guardShellBodySearchExecFlags(args.slice(i).join(' '), undefined, isPwsh, depth);
+    if (shellMode) guardShellBodySearchExecFlags(args.slice(i).join(' '), isPwsh, depth);
     return;
   }
 }
 
 export function guardPmSegmentCallAndShellMode(base: string, args: readonly string[], isPwsh: boolean, depth: number): void {
   if (base === 'npx' || base === 'bunx') {
-    guardPmCallFlagValues(args, 0, findPmFlagScanEnd(args, 0), true, depth);
+    guardPmCallFlagValues(args, 0, findPmFlagScanEnd(base, args, 0, true), true, depth, base);
     return;
   }
   if (base === 'pnpx') {
-    scanPnpmShellModeArgs(args, 0, false, isPwsh, depth);
+    scanPnpmShellModeArgs(base, args, 0, false, isPwsh, depth);
     return;
   }
   if (base === 'npm') {
-    const subIdx = findPmExecSubcommandIndex(args, true);
+    const subIdx = findPmExecSubcommandIndex(base, args, true);
     if (subIdx === -1) return;
-    guardPmCallFlagValues(args, 0, subIdx, true, depth);
-    guardPmCallFlagValues(args, subIdx + 1, findPmFlagScanEnd(args, subIdx + 1), true, depth);
+    guardPmCallFlagValues(args, 0, subIdx, true, depth, base);
+    guardPmCallFlagValues(args, subIdx + 1, findPmFlagScanEnd(base, args, subIdx + 1, true), true, depth, base);
     return;
   }
   if (base !== 'pnpm') return;
   const { subIdx, preShellMode } = findPnpmDelegateSubcommand(args);
-  if (subIdx !== -1) scanPnpmShellModeArgs(args, subIdx + 1, preShellMode, isPwsh, depth);
+  if (subIdx !== -1) scanPnpmShellModeArgs(base, args, subIdx + 1, preShellMode, isPwsh, depth);
 }
 
 function checkSegmentTokensSearchExecFlags(argv: readonly string[], isPwsh = false, depth = 0): void {
@@ -255,7 +254,11 @@ function checkSegmentTokensSearchExecFlags(argv: readonly string[], isPwsh = fal
   } else if (searchTool === 'rg' || searchTool === 'ripgrep') {
     assertNoUnsafeRipgrepExecFlags(unwrapped.args);
   } else if (depth < 3 && unwrapped.args.length === 0 && (unwrapped.base.includes(' ') || unwrapped.base.includes('\t'))) {
-    guardShellBodySearchExecFlags(unwrapped.base, undefined, isPwsh, depth + 1);
+    guardShellBodySearchExecFlags(unwrapped.base, isPwsh, depth + 1);
+  }
+  const evalJoined = unwrapped.evalJoinedBody ?? prePm.evalJoinedBody;
+  if (depth < 3 && evalJoined !== undefined && evalJoined.trim().length > 0 && (evalJoined !== unwrapped.base || unwrapped.args.length > 0)) {
+    guardShellBodySearchExecFlags(evalJoined, isPwsh, depth + 1);
   }
 }
 
@@ -273,7 +276,7 @@ function guardRestToolSegments(toolName: 'fd' | 'rg', rest: string): void {
     checkSegmentTokensSearchExecFlags(seg.argv);
   }
   for (const nested of ir.nestedSources) {
-    if (nested.kind !== 'heredoc') guardShellBodySearchExecFlags(nested.code, undefined, false, 1);
+    if (nested.kind !== 'heredoc') guardShellBodySearchExecFlags(nested.code, false, 1);
   }
 }
 
@@ -350,7 +353,6 @@ function shouldParseSearchOrPmBody(text: string, isPwsh: boolean): boolean {
 /** [INTENT]: Scan shell eval segments for fd (-x/-X/--exec) and rg (--pre/--hostname-bin) external command flags. */
 export function guardShellBodySearchExecFlags(
   code: string,
-  _spans?: readonly { start: number; end: number }[],
   isPwsh = false,
   depth = 0,
   irOrProvider?: ShellProgramIR | (() => ShellProgramIR),
@@ -378,41 +380,47 @@ export function guardShellBodySearchExecFlags(
   visitIr(ir, depth);
 }
 
-const PM_CALL_SKIP_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  '-p', '--package', '--prefix', '--dir', '-C', '--cwd', '--userconfig',
-  '--cache', '--registry', '--workspace', '-w', '--filter', '-F',
-]);
-
 /** [INTENT]: Inspect npx/npm-exec `-c`/`--call` shell operand strings for unsafe search exec flags before skipping them. */
-export function guardPmCallFlagValues(args: readonly string[], startIdx: number, endIdx = args.length, allowShortC = true, depth = 0): void {
+export function guardPmCallFlagValues(
+  args: readonly string[],
+  startIdx: number,
+  endIdx = args.length,
+  allowShortC = true,
+  depth = 0,
+  pmBase = 'npm',
+): void {
   const limit = Math.min(endIdx, args.length);
+  const shortValChars = getPmShortValueChars(pmBase);
   for (let i = Math.max(0, startIdx); i < limit; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
-    if (PM_CALL_SKIP_VALUE_FLAGS.has(a)) { i++; continue; }
+    const eqIdx = a.indexOf('=');
+    const flagKey = eqIdx === -1 ? a : a.slice(0, eqIdx);
+    if (flagKey !== '-c' && flagKey !== '--call' && isPmCommonValueFlag(pmBase, flagKey)) {
+      if (eqIdx === -1) i++;
+      continue;
+    }
     if (a === '--call') {
       const val = args[i + 1];
-      if (val !== undefined) guardShellBodySearchExecFlags(val, undefined, false, depth);
+      if (val !== undefined) guardShellBodySearchExecFlags(val, false, depth);
       i++;
       continue;
     }
-    if (a.startsWith('--call=')) { guardShellBodySearchExecFlags(a.slice('--call='.length), undefined, false, depth); continue; }
-    const cluster = parseShortOptionCluster(a, allowShortC ? PM_SHORT_CALL_OR_PKG_SET : PM_SHORT_P_SET);
-    if (cluster === null) continue;
-    if (cluster.terminalChar === 'p') {
-      if (cluster.attachedValue === undefined) i++;
-      continue;
-    }
+    if (a.startsWith('--call=')) { guardShellBodySearchExecFlags(a.slice('--call='.length), false, depth); continue; }
+    const cluster = !a.startsWith('--') ? parseShortOptionCluster(a, shortValChars, PM_SHORT_BOOL_CHARS) : null;
+    if (cluster === null || !shortValChars.has(cluster.terminalChar)) continue;
     if (cluster.terminalChar === 'c' && allowShortC) {
       if (cluster.attachedValue !== undefined) {
         const inlineVal = cluster.attachedValue.startsWith('=') ? cluster.attachedValue.slice(1) : cluster.attachedValue;
-        guardShellBodySearchExecFlags(inlineVal, undefined, false, depth);
+        guardShellBodySearchExecFlags(inlineVal, false, depth);
       } else {
         const val = args[i + 1];
-        if (val !== undefined) guardShellBodySearchExecFlags(val, undefined, false, depth);
+        if (val !== undefined) guardShellBodySearchExecFlags(val, false, depth);
         i++;
       }
+      continue;
     }
+    if (cluster.terminalChar !== 'c' && cluster.attachedValue === undefined) i++;
   }
 }
 

@@ -83,17 +83,27 @@ function skipSingleQuote(text: string, idx: number): number {
   return k < text.length ? k : text.length - 1;
 }
 
-function buildParamSubstCloseMap(text: string, startIdx: number): ReadonlyMap<number, number> {
-  const map = new Map<number, number>();
+function buildParamSubstCloseMapInto(
+  text: string,
+  startIdx: number,
+  endIdx: number,
+  map: Map<number, number>,
+  depth: number,
+): void {
   const stack: Array<{ paramStart: number; braceDepth: number }> = [];
-  for (let i = startIdx; i < text.length; i++) {
+  for (let i = startIdx; i < endIdx; i++) {
     const ch = text[i];
     if (ch === '\\') { i++; continue; }
     if (ch === '$' && text[i + 1] === "'") { i = skipAnsiCSingleQuote(text, i + 2); continue; }
     if (ch === "'") { i = skipSingleQuote(text, i); continue; }
     if (ch === '"') { i = findDoubleQuotedEndWithSubst(text, i, false) - 1; continue; }
     if (ch === '`') { i = findDoubleQuotedBacktickEnd(text, i + 1); continue; }
-    if (ch === '$' && text[i + 1] === '(') { i = findDoubleQuotedParenSubstEnd(text, i + 2, 0, false); continue; }
+    if (ch === '$' && text[i + 1] === '(') {
+      const parenEnd = findDoubleQuotedParenSubstEnd(text, i + 2, 0, false);
+      if (depth < 8) buildParamSubstCloseMapInto(text, i + 2, Math.min(parenEnd, endIdx), map, depth + 1);
+      i = parenEnd;
+      continue;
+    }
     if (ch === '$' && text[i + 1] === '{') { stack.push({ paramStart: i + 2, braceDepth: 0 }); i++; continue; }
     const top = stack[stack.length - 1];
     if (top === undefined) continue;
@@ -103,6 +113,11 @@ function buildParamSubstCloseMap(text: string, startIdx: number): ReadonlyMap<nu
     map.set(top.paramStart, i);
     stack.pop();
   }
+}
+
+function buildParamSubstCloseMap(text: string, startIdx: number): ReadonlyMap<number, number> {
+  const map = new Map<number, number>();
+  buildParamSubstCloseMapInto(text, startIdx, text.length, map, 0);
   return map;
 }
 
@@ -202,8 +217,11 @@ export function normalizePosixParamExpansions(text: string, depth = 0, dropGlued
     if (esc) { esc = false; continue; }
     if (ch === '\\') { esc = true; continue; }
     if (ch === '$' && text[i + 1] === "'") { quote = "'"; inAnsiC = true; i++; continue; }
-    if (ch === '$' && text[i + 1] === '"') { quote = '"'; inAnsiC = false; i++; continue; }
-    if (ch === "'" || ch === '"') { quote = ch; inAnsiC = false; continue; }
+    if (ch === "'" ) { quote = "'"; inAnsiC = false; continue; }
+    if (ch === '"' || (ch === '$' && text[i + 1] === '"')) {
+      i = findDoubleQuotedEndWithSubst(text, ch === '$' ? i + 1 : i, false) - 1;
+      continue;
+    }
     if (ch === '`') {
       let j = i + 1;
       while (j < text.length && (text[j] === ' ' || text[j] === '\t')) j++;
@@ -358,11 +376,42 @@ export function collectProgramSegmentsRecursive(
  * [INTENT]: Split a shell snippet at the first top-level unquoted pipeline, chain, or newline operator,
  * accurately respecting `$'...'` ANSI-C quotes, `"$(...)"` nested double quotes, `<(...)`, and `&>` / `<&` redirections.
  */
+function skipSingleQuoteIR(code: string, start: number, isPwsh: boolean): number {
+  let k = start + 1;
+  while (k < code.length) {
+    if (isPwsh && code[k] === "'" && code[k + 1] === "'") { k += 2; continue; }
+    if (code[k] === "'") break;
+    k++;
+  }
+  return k;
+}
+
+function skipCmdDoubleQuoteIR(code: string, start: number): number {
+  let k = start + 1;
+  while (k < code.length) {
+    if (code[k] === '"') {
+      if (code[k + 1] === '"') { k += 2; continue; }
+      break;
+    }
+    k++;
+  }
+  return k;
+}
+
+function isPwshCallAmpersandAt(code: string, ampIdx: number): boolean {
+  let k = ampIdx - 1;
+  while (k >= 0 && (code[k] === ' ' || code[k] === '\t')) k--;
+  if (k < 0) return true;
+  const c = code.charAt(k);
+  return c === '|' || c === ';' || c === '\n' || c === '(' || c === '{' || c === '&';
+}
+
 export function splitFirstShellSegmentIR(
   code: string,
   dialect: ShellDialect = 'posix',
 ): { firstSegment: string; remainder: string } {
   const isPwsh = dialect === 'pwsh';
+  const isCmd = dialect === 'cmd';
   const heredocs = dialect === 'posix' ? scanPosixHeredocSpans(code) : [];
   let hdIdx = 0;
   let parenDepth = 0;
@@ -372,33 +421,32 @@ export function splitFirstShellSegmentIR(
       if (hd !== undefined) { i = hd.end - 1; continue; }
     }
     const ch = code.charAt(i);
-    if (ch === (isPwsh ? '`' : '\\')) { i++; continue; }
-    if (!isPwsh && ch === '$' && code[i + 1] === "'") {
+    if (isCmd && ch === '^') { i++; continue; }
+    if (!isCmd && ch === (isPwsh ? '`' : '\\')) { i++; continue; }
+    if (!isPwsh && !isCmd && ch === '$' && code[i + 1] === "'") {
       let k = i + 2;
       while (k < code.length && code[k] !== "'") k += code[k] === '\\' ? 2 : 1;
       i = k;
       continue;
     }
-    if (ch === "'") {
-      let k = i + 1;
-      while (k < code.length) {
-        if (isPwsh && code[k] === "'" && code[k + 1] === "'") { k += 2; continue; }
-        if (code[k] === "'") break;
-        k++;
-      }
-      i = k;
+    if (!isCmd && ch === "'") {
+      i = skipSingleQuoteIR(code, i, isPwsh);
       continue;
     }
-    if (ch === '"' || (!isPwsh && ch === '$' && code[i + 1] === '"')) {
+    if (isCmd && ch === '"') {
+      i = skipCmdDoubleQuoteIR(code, i);
+      continue;
+    }
+    if (!isCmd && (ch === '"' || (!isPwsh && ch === '$' && code[i + 1] === '"'))) {
       i = findDoubleQuotedEndWithSubst(code, ch === '$' ? i + 1 : i, isPwsh) - 1;
       continue;
     }
-    if (!isPwsh && ch === '`') { i = findDoubleQuotedBacktickEnd(code, i + 1); continue; }
-    if ((ch === '$' || (!isPwsh && (ch === '<' || ch === '>'))) && code[i + 1] === '(') {
+    if (!isPwsh && !isCmd && ch === '`') { i = findDoubleQuotedBacktickEnd(code, i + 1); continue; }
+    if (!isCmd && (ch === '$' || (!isPwsh && (ch === '<' || ch === '>'))) && code[i + 1] === '(') {
       i = findDoubleQuotedParenSubstEnd(code, i + 2, 0, isPwsh);
       continue;
     }
-    if (!isPwsh && ch === '$' && code[i + 1] === '{') {
+    if (!isPwsh && !isCmd && ch === '$' && code[i + 1] === '{') {
       i = findDoubleQuotedParamSubstEnd(code, i + 2, 0, false);
       continue;
     }
@@ -409,15 +457,17 @@ export function splitFirstShellSegmentIR(
       i = findPwshBlockCommentEnd(code, i) - 1;
       continue;
     }
-    if (ch === '#' && (i === 0 || /[\s;(|&\n]/.test(code[i - 1] ?? ''))) {
+    if (!isCmd && ch === '#' && (isPwsh
+      ? isPwshCommentBoundaryChar(i === 0 ? undefined : code[i - 1])
+      : (i === 0 || /[\s;(|&\n]/.test(code[i - 1] ?? '')))) {
       const nl = code.indexOf('\n', i + 1);
       return nl === -1 ? { firstSegment: code, remainder: '' } : { firstSegment: code.slice(0, nl), remainder: code.slice(nl) };
     }
-    if (ch === '|' || ch === ';' || ch === '\n') return { firstSegment: code.slice(0, i), remainder: code.slice(i) };
+    if (ch === '|' || (!isCmd && ch === ';') || ch === '\n') return { firstSegment: code.slice(0, i), remainder: code.slice(i) };
     if (ch === '&') {
       const prev = code[i - 1];
       const next = code[i + 1];
-      if (next === '&' || (prev !== '>' && prev !== '<' && next !== '>')) {
+      if (next === '&' || (prev !== '>' && prev !== '<' && next !== '>' && !(isPwsh && isPwshCallAmpersandAt(code, i)))) {
         return { firstSegment: code.slice(0, i), remainder: code.slice(i) };
       }
     }

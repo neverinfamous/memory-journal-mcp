@@ -1,7 +1,16 @@
 // @ts-nocheck
 import path from 'node:path';
+import { parseShortOptionCluster } from '../argv/argv-scanner.js';
+import {
+  PM_COMMON_VALUE_FLAGS,
+  PM_RUNNER_DIR_FLAGS,
+  PM_SHORT_BOOL_CHARS,
+  getPmShortValueChars,
+  isPmCommonValueFlag,
+  normalizeToolBasename,
+} from '../argv/tool-specs.js';
 import { getAgentExecReadmeUrl, resolveAgentExecReadmeUrl } from '../resolver-flag.js';
-import { stripQuotedShellText } from '../shell-ir/shell-lexer.js';
+import { type ShellDialect, stripQuotedShellText } from '../shell-ir/shell-lexer.js';
 import { splitFirstShellSegmentIR } from '../shell-ir/shell-parser.js';
 
 export { getAgentExecReadmeUrl, resolveAgentExecReadmeUrl };
@@ -9,9 +18,9 @@ export { getAgentExecReadmeUrl, resolveAgentExecReadmeUrl };
 /**
  * Safely strips quoted parts linearly without per-character allocations.
  */
-export const getUnquoted = (str: string): string => {
-  if (!str.includes("'") && !str.includes('"')) return str;
-  return stripQuotedShellText(str, 'posix');
+export const getUnquoted = (str: string, dialect: ShellDialect = 'posix'): string => {
+  if (!str.includes('"') && (dialect === 'cmd' || !str.includes("'"))) return str;
+  return stripQuotedShellText(str, dialect);
 };
 
 // [INTENT]: Splits a shell snippet at the first unquoted pipeline, chain, or newline operator so single-command heuristics do not bleed across piped stages.
@@ -188,11 +197,9 @@ export function stripInlineCodeArgs(cmdBasename: string, args: readonly string[]
   return filtered ?? args;
 }
 
-export const PKG_VALUE_FLAGS = new Set([
-  '--dir', '-C', '--cwd', '--prefix', '--filter', '-F', '--config', '-c',
-  '--registry', '--userconfig', '--globalconfig', '--cache', '--store-dir',
-  '--loglevel', '--reporter', '--mutex', '--network-timeout', '-w', '--workspace',
-  '--tag', '--access', '--otp', '--scope', '--auth-type', '--call', '--package',
+export const PKG_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  ...PM_COMMON_VALUE_FLAGS,
+  '-c',
 ]);
 const PRE_SUBCMD_SHORT_CALL_RE = /^-[a-bd-oq-zA-Z]*c$/;
 export function isPreSubcmdShortCallCluster(a: string): boolean {
@@ -235,13 +242,44 @@ export function collectJqLibraryPaths(args: readonly string[]): string[] {
   return libs;
 }
 
-export function scanPkgPositionals(args: readonly string[], isBun = false): { nonFlagArgs: string[]; firstPosIdx: number } {
+export interface PmConsumingOptions {
+  readonly allowShortCall?: boolean;
+  readonly excludeDirFlags?: boolean;
+  readonly allowBareC?: boolean;
+}
+
+/**
+ * [INTENT]: Unified package-manager flag consumer check honoring npm `-w`/`--workspace`,
+ * runner dir flags, `--call`/`-c`, and short option clusters (`-yw`, `-sC`, `-sF`, `-yp`).
+ */
+export function isPmArgConsumingNext(pmBase: string, arg: string, options?: PmConsumingOptions): boolean {
+  if (arg === '--') return false;
+  const eqIdx = arg.indexOf('=');
+  const flagKey = eqIdx === -1 ? arg : arg.slice(0, eqIdx);
+  if (eqIdx === -1 && isPmCommonValueFlag(pmBase, flagKey)) {
+    return options?.excludeDirFlags !== true || !PM_RUNNER_DIR_FLAGS.has(flagKey);
+  }
+  if (eqIdx === -1 && flagKey === '-c' && (options?.allowShortCall === true || options?.allowBareC === true)) return true;
+  if (eqIdx === -1 && flagKey === '--call' && options?.allowShortCall === true) return true;
+  if (!arg.startsWith('-') || arg.startsWith('--')) return false;
+  const shortChars = getPmShortValueChars(pmBase);
+  const cluster = parseShortOptionCluster(arg, shortChars, PM_SHORT_BOOL_CHARS);
+  if (cluster === null || !shortChars.has(cluster.terminalChar) || cluster.attachedValue !== undefined) return false;
+  if (options?.excludeDirFlags === true && cluster.terminalChar === 'C') return false;
+  return options?.allowShortCall === true || cluster.terminalChar !== 'c';
+}
+
+export function scanPkgPositionals(args: readonly string[], isBun = false, pmCmd = isBun ? 'bun' : 'npm'): { nonFlagArgs: string[]; firstPosIdx: number } {
+  const pmBase = normalizeToolBasename(pmCmd);
   const nonFlagArgs: string[] = [];
   let firstPosIdx = -1;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
-    if (PKG_VALUE_FLAGS.has(a) || (isBun && nonFlagArgs.length === 0 && BUN_PRE_SUBCMD_VALUE_FLAGS.has(a)) || (!isBun && nonFlagArgs.length === 0 && isPreSubcmdShortCallCluster(a))) {
+    if (
+      isPmArgConsumingNext(pmBase, a, { allowShortCall: !isBun && nonFlagArgs.length === 0, allowBareC: nonFlagArgs.length === 0 })
+      || (isBun && nonFlagArgs.length === 0 && BUN_PRE_SUBCMD_VALUE_FLAGS.has(a))
+    ) {
       i++;
       continue;
     }
@@ -253,12 +291,13 @@ export function scanPkgPositionals(args: readonly string[], isBun = false): { no
 }
 
 /** [INTENT]: Return the array index of the first non-flag package-manager subcommand (or `-1` if absent), skipping value-taking flags. */
-export function findFirstPkgSubcmdIndex(args: readonly string[], isBun = false): number {
+export function findFirstPkgSubcmdIndex(args: readonly string[], isBun = false, pmCmd = isBun ? 'bun' : 'npm'): number {
+  const pmBase = normalizeToolBasename(pmCmd);
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined) continue;
     if (a === '--') break;
-    if (PKG_VALUE_FLAGS.has(a) || (isBun && BUN_PRE_SUBCMD_VALUE_FLAGS.has(a)) || (!isBun && isPreSubcmdShortCallCluster(a))) {
+    if (isPmArgConsumingNext(pmBase, a, { allowShortCall: !isBun, allowBareC: true }) || (isBun && BUN_PRE_SUBCMD_VALUE_FLAGS.has(a))) {
       i++;
       continue;
     }

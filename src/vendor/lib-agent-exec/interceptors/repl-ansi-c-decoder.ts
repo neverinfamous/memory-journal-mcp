@@ -3,7 +3,10 @@ import { buildNonCodeSpans } from '../quote-spans.js';
 import { stripPwshLineContinuations } from '../shell-ir/shell-heredoc.js';
 import {
   decodeAnsiCString,
+  extractDoubleQuotedCommandSubstitutions,
   findDoubleQuotedBacktickEnd,
+  findDoubleQuotedParamSubstEnd,
+  findDoubleQuotedParenSubstEnd,
   findPwshDoubleQuotedParenSubstEnd,
   unescapeDoubleQuotedInner,
 } from '../shell-ir/shell-subst.js';
@@ -308,4 +311,87 @@ export function scanGluedHerestringTail(
     i++;
   }
   return { decodedTail, rest: startOffset === 0 ? segTail.slice(i) : '', restStart: i, firstSpanEnd };
+}
+
+function flushDoubleQuotedSubstitutions(text: string, start: number, end: number, segments: string[], depth: number): void {
+  if (depth >= 6 || start === -1) return;
+  for (const sub of extractDoubleQuotedCommandSubstitutions(text.slice(start + 1, end))) {
+    splitShellSegmentsInto(sub, segments, depth + 1);
+  }
+}
+
+const BRACE_OPEN_PREV_RE = /[\s;(|&]/;
+const BRACE_CLOSE_PREV_RE = /[\s;&)]/;
+const BRACE_CLOSE_NEXT_RE = /[\s;|&)]/;
+
+function isStandaloneBraceToken(text: string, i: number, ch: string): boolean {
+  if (ch === '{') {
+    const next = text[i + 1];
+    if (next === undefined || !/\s/.test(next)) return false;
+    return i === 0 || BRACE_OPEN_PREV_RE.test(text.charAt(i - 1));
+  }
+  if (i === 0 || !BRACE_CLOSE_PREV_RE.test(text.charAt(i - 1))) return false;
+  const next = text[i + 1];
+  return next === undefined || BRACE_CLOSE_NEXT_RE.test(next);
+}
+
+function splitShellSegmentsInto(text: string, segments: string[], depth: number): void {
+  let segStart = 0;
+  let quote = '';
+  let inAnsiC = false;
+  let dqStart = -1;
+  let esc = false;
+  for (let i = 0; i <= text.length; i++) {
+    const ch = i < text.length ? text.charAt(i) : ';';
+    if (i < text.length) {
+      if (esc) { esc = false; continue; }
+      if (quote === "'") {
+        if (inAnsiC && ch === '\\') { esc = true; continue; }
+        if (ch === "'") { quote = ''; inAnsiC = false; }
+        continue;
+      }
+      if (quote === '"') {
+        if (ch === '\\') esc = true;
+        else if (ch === '$' && text[i + 1] === '(') {
+          const end = findDoubleQuotedParenSubstEnd(text, i + 2);
+          i = end < text.length ? end : text.length - 1;
+        } else if (ch === '$' && text[i + 1] === '{') {
+          const end = findDoubleQuotedParamSubstEnd(text, i + 2);
+          i = end < text.length ? end : text.length - 1;
+        } else if (ch === '`') {
+          const end = findDoubleQuotedBacktickEnd(text, i + 1);
+          i = end < text.length ? end : text.length - 1;
+        } else if (ch === '"') {
+          flushDoubleQuotedSubstitutions(text, dqStart, i, segments, depth);
+          quote = '';
+          dqStart = -1;
+        }
+        continue;
+      }
+      if (ch === '\\') { esc = true; continue; }
+      if (ch === '$' && text[i + 1] === "'") { quote = "'"; inAnsiC = true; i++; continue; }
+      if (ch === '$' && text[i + 1] === '"') { quote = '"'; dqStart = i + 1; i++; continue; }
+      if (ch === "'" || ch === '"') { quote = ch; if (ch === '"') dqStart = i; continue; }
+      if (ch === '$' && text[i + 1] === '{') {
+        const end = findDoubleQuotedParamSubstEnd(text, i + 2, 0, false);
+        i = end < text.length ? end : text.length - 1;
+        continue;
+      }
+      if (ch === '&' && (text[i - 1] === '>' || text[i - 1] === '<' || text[i + 1] === '>')) continue;
+      if ((ch === '{' || ch === '}') && !isStandaloneBraceToken(text, i, ch)) continue;
+      if (ch !== ';' && ch !== '\n' && ch !== '&' && ch !== '|' && ch !== '{' && ch !== '}' && ch !== '(' && ch !== ')' && ch !== '`' && !(ch === '$' && text[i + 1] === '(')) continue;
+    } else if (quote === '"') {
+      flushDoubleQuotedSubstitutions(text, dqStart, text.length, segments, depth);
+    }
+    const piece = text.slice(segStart, i).trim();
+    if (piece.length > 0) segments.push(piece);
+    if (ch === '$' && text[i + 1] === '(') i++;
+    segStart = i + 1;
+  }
+}
+
+export function splitUnquotedShellSegments(text: string): string[] {
+  const segments: string[] = [];
+  splitShellSegmentsInto(text, segments, 0);
+  return segments;
 }

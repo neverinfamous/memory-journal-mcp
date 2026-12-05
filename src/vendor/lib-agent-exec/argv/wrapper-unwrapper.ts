@@ -11,31 +11,28 @@ import {
   isDoasInteractiveFlag,
   isSudoInteractiveFlag,
   isWrapperConsumingShortCluster,
-  parseEnvSplitShortFlag,
   parseSuCommandShortFlag,
   resolveWrapperDoubleDashIndex,
   skipLeadingEnvOptionsAndAssigns,
   tokenizeShellSegment,
 } from '../interceptors/repl-shell-quote-utils.js';
 import { parseShortOptionCluster } from './argv-scanner.js';
+import { classifyJsInlineShortFlag } from './shell-cli-parsers.js';
 import {
   ENV_ASSIGN_RE,
-  PM_COMMON_VALUE_FLAGS,
   PM_DELEGATE_SUBCOMMANDS,
   PM_RUNNER_DIR_FLAGS,
+  PM_SHORT_BOOL_CHARS,
   PM_WRAPPER_BASES,
   SYSTEM_WRAPPER_CHAIN_SET,
   SYSTEM_WRAPPER_VALUE_FLAGS,
-  charSetFrom,
+  getPmShortValueChars,
+  isPmCommonValueFlag,
   normalizeToolBasename,
+  readEnvSplitFlagValue,
 } from './tool-specs.js';
 
 const CMD_WIN_EXT_RE = /\.(?:exe|cmd|bat)$/i;
-
-const PM_SHORT_C_BOOL_CHARS: ReadonlySet<string> = charSetFrom('abdefghijklmnoqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ');
-const PM_SHORT_P_BOOL_CHARS: ReadonlySet<string> = charSetFrom('abcdefghijklmnoqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ');
-const PM_SHORT_C_VAL_SET: ReadonlySet<string> = new Set(['c']);
-const PM_SHORT_P_VAL_SET: ReadonlySet<string> = new Set(['p']);
 
 export type PmIncludeMode = boolean | 'exec-only';
 
@@ -48,8 +45,20 @@ export interface PmDelegationResult {
   readonly shellMode: boolean;
 }
 
+const WIN_DRIVE_PATH_START_RE = /^[a-zA-Z]:[/\\]/;
+
+function isLikelyShellCommandStringWithSpaces(tok: string): boolean {
+  let sawSpace = false;
+  for (let i = 0; i < tok.length; i++) {
+    const ch = tok[i];
+    if (ch === ' ' || ch === '\t') { sawSpace = true; break; }
+  }
+  if (!sawSpace) return false;
+  return !(tok.startsWith('/') || tok.startsWith('\\') || tok.startsWith('./') || tok.startsWith('../') || tok.startsWith('~') || WIN_DRIVE_PATH_START_RE.test(tok));
+}
+
 function extractCleanPmTargetBase(tok: string): string {
-  const slash = Math.max(tok.lastIndexOf('/'), tok.lastIndexOf('\\'));
+  const slash = isLikelyShellCommandStringWithSpaces(tok) ? -1 : Math.max(tok.lastIndexOf('/'), tok.lastIndexOf('\\'));
   const tail = slash >= 0 ? tok.slice(slash + 1) : tok;
   let end = tail.length;
   while (end > 0) {
@@ -63,6 +72,7 @@ function extractCleanPmTargetBase(tok: string): string {
 function readPmCallFlag(
   t: string,
   nextTok: string | undefined,
+  base: string,
 ): { matched: true; consumesNext: boolean; parsed: { rawTarget: string; base: string; args: string[] } | null } | { matched: false } {
   let callStr: string | undefined;
   let consumesNext = false;
@@ -74,10 +84,10 @@ function readPmCallFlag(
   } else if (t.startsWith('-c=')) {
     callStr = t.slice(3);
   } else if (t.startsWith('-') && !t.startsWith('--') && t.includes('c')) {
-    const cluster = parseShortOptionCluster(t, PM_SHORT_C_VAL_SET, PM_SHORT_C_BOOL_CHARS);
+    const cluster = parseShortOptionCluster(t, getPmShortValueChars(base), PM_SHORT_BOOL_CHARS);
     if (cluster === null || cluster.terminalChar !== 'c') return { matched: false };
     consumesNext = cluster.attachedValue === undefined;
-    callStr = consumesNext ? nextTok : cluster.attachedValue;
+    callStr = consumesNext ? nextTok : (cluster.attachedValue?.startsWith('=') ? cluster.attachedValue.slice(1) : cluster.attachedValue);
   } else {
     return { matched: false };
   }
@@ -130,8 +140,9 @@ function tryConsumePmCallFlag(
   sawSub: boolean,
   cwdOverride: string | undefined,
   shellMode: boolean,
+  base: string,
 ): { matched: false } | { matched: true; immediate: true; result: PmDelegationResult | null } | { matched: true; immediate: false; pendingCall: ParsedPmCall | null; consumesNext: boolean } {
-  const callTarget = readPmCallFlag(t, nextArg);
+  const callTarget = readPmCallFlag(t, nextArg, base);
   if (!callTarget.matched) return { matched: false };
   if (sawSub) {
     return { matched: true, immediate: true, result: callTarget.parsed === null ? null : { ...callTarget.parsed, targetIndex: i, cwdOverride, shellMode } };
@@ -143,6 +154,34 @@ function tryConsumePmCallFlag(
  * [INTENT]: Inspect package-manager delegation (`npx`, `pnpx`, `bunx`, `pnpm exec/dlx/run`, `npm exec/run`,
  * `yarn`, `bun x/run`) with unified flag skipping, `--cwd`/`-C` extraction, `-c`/`--call` tokenization, and `--shell-mode`.
  */
+const BUN_PRE_INLINE_STOP_FLAGS: ReadonlySet<string> = new Set(['-e', '--eval', '-p', '--print']);
+const BUN_PRE_VALUE_FLAGS: ReadonlySet<string> = new Set(['-r', '--preload', '--env-file', '--tsconfig-override', '--conditions']);
+
+function resolvePmFlagStep(
+  firstBase: string,
+  t: string,
+  nextTok: string | undefined,
+  sawSub: boolean,
+): { stop?: boolean; cwdOverride?: string; consumesNext: boolean } {
+  const dirInfo = extractDirFlagOverride(t, nextTok);
+  if (dirInfo !== null) return { ...(dirInfo.dir !== undefined ? { cwdOverride: dirInfo.dir } : {}), consumesNext: dirInfo.consumesNext };
+  const eqIdx = t.indexOf('=');
+  const flagKey = eqIdx === -1 ? t : t.slice(0, eqIdx);
+  if (firstBase === 'bun' && !sawSub && (BUN_PRE_INLINE_STOP_FLAGS.has(flagKey) || classifyJsInlineShortFlag('bun', flagKey) !== null)) {
+    return { stop: true, consumesNext: false };
+  }
+  const shortValueChars = getPmShortValueChars(firstBase);
+  const pmCluster = !t.startsWith('--') ? parseShortOptionCluster(t, shortValueChars, PM_SHORT_BOOL_CHARS) : null;
+  const isClusterValue = pmCluster !== null && pmCluster.terminalChar !== 'c' && shortValueChars.has(pmCluster.terminalChar);
+  const cwdOverride = isClusterValue && pmCluster.terminalChar === 'C' ? (pmCluster.attachedValue ?? nextTok) : undefined;
+  const consumesNext = eqIdx === -1 && (
+    isPmCommonValueFlag(firstBase, flagKey)
+    || (firstBase === 'bun' && (flagKey === '-c' || (!sawSub && BUN_PRE_VALUE_FLAGS.has(flagKey))))
+    || (isClusterValue && pmCluster.attachedValue === undefined)
+  );
+  return { ...(cwdOverride !== undefined ? { cwdOverride } : {}), consumesNext };
+}
+
 export function inspectPmWrapperTokens(
   cmdOrFirstToken: string,
   restArgs: readonly string[],
@@ -182,7 +221,7 @@ export function inspectPmWrapperTokens(
     }
 
     if (supportsCall && (sawSub || firstBase === 'npm') && t.startsWith('-')) {
-      const callStep = tryConsumePmCallFlag(t, restArgs[i + 1], i, sawSub, cwdOverride, shellMode);
+      const callStep = tryConsumePmCallFlag(t, restArgs[i + 1], i, sawSub, cwdOverride, shellMode, firstBase);
       if (callStep.matched) {
         if (callStep.immediate) return callStep.result;
         pendingCall = callStep.pendingCall;
@@ -192,21 +231,10 @@ export function inspectPmWrapperTokens(
     }
 
     if (t.startsWith('-')) {
-      const dirInfo = extractDirFlagOverride(t, restArgs[i + 1]);
-      if (dirInfo !== null) {
-        cwdOverride = dirInfo.dir;
-        if (dirInfo.consumesNext) i++;
-        continue;
-      }
-
-      const eqIdx = t.indexOf('=');
-      const flagKey = eqIdx === -1 ? t : t.slice(0, eqIdx);
-      const pkgCluster = sawSub && !t.startsWith('--') && t.includes('p') ? parseShortOptionCluster(t, PM_SHORT_P_VAL_SET, PM_SHORT_P_BOOL_CHARS) : null;
-      const isBundledPkgShort = pkgCluster !== null && pkgCluster.terminalChar === 'p' && pkgCluster.attachedValue === undefined;
-      if (PM_COMMON_VALUE_FLAGS.has(flagKey) || (firstBase === 'bun' && flagKey === '-c') || isBundledPkgShort) {
-        if (eqIdx === -1) i++;
-        continue;
-      }
+      const step = resolvePmFlagStep(firstBase, t, restArgs[i + 1], sawSub);
+      if (step.stop === true) return null;
+      if (step.cwdOverride !== undefined) cwdOverride = step.cwdOverride;
+      if (step.consumesNext) i++;
       continue;
     }
     if (!sawSub && !implicitYarn) return null;
@@ -216,14 +244,9 @@ export function inspectPmWrapperTokens(
 }
 
 function unwrapEnvSplitOption(curArgs: readonly string[], idx: number): { cmdBasename: string; args: string[] } | null {
-  const a = curArgs[idx] ?? '';
-  const splitOpt = a === '--split-string' || a.startsWith('--split-string=') ? null : parseEnvSplitShortFlag(a);
-  const splitVal = a.startsWith('--split-string=')
-    ? a.slice('--split-string='.length)
-    : (a === '--split-string' ? curArgs[idx + 1] : (splitOpt !== null ? (splitOpt.attached.length > 0 ? splitOpt.attached : curArgs[idx + 1]) : undefined));
-  if (splitVal === undefined) return null;
-  const consumesNext = a === '--split-string' || splitOpt?.attached.length === 0;
-  const combined = [...tokenizeEnvSplitString(splitVal), ...curArgs.slice(idx + (consumesNext ? 2 : 1))];
+  const split = readEnvSplitFlagValue(curArgs[idx] ?? '', curArgs[idx + 1]);
+  if (split === null) return null;
+  const combined = [...tokenizeEnvSplitString(split.value), ...curArgs.slice(idx + (split.consumesNext ? 2 : 1))];
   const k = skipLeadingEnvOptionsAndAssigns(combined);
   if (k >= combined.length) return null;
   const inner = combined[k] ?? '';

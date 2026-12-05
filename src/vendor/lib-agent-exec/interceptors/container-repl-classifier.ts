@@ -1,11 +1,13 @@
 // @ts-nocheck
+import { classifyJsInlineShortFlag } from '../argv/shell-cli-parsers.js';
+import { normalizeToolBasename } from '../argv/tool-specs.js';
 import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
 import {
   BODY_BATCH_REPLS, MYSQL_VALUE_FLAGS, NODE_VALUE_FLAGS, PSQL_VALUE_FLAGS, SQLITE_TWO_ARG_FLAGS, SQLITE_VALUE_FLAGS, TUI_COMMANDS,
   hasLuaInteractiveFlag, hasMongoInteractivePasswordPrompt, hasMongoNonInteractiveExec, hasPreDashSuCommand, inspectDbShortCluster,
   isBodyBatchReplInteractive, isContainerShellNonInteractive, isDbPasswordPromptShortCluster, isWrapperOrPmCommand, unwrapShellWrapperChain,
 } from './repl-tui-constants.js';
-import { isContainerPwshNonInteractive, isNodeShortEvalCluster, isPerlDebuggerFlag, isPerlExecShortCluster, isPerlValueShortCluster, isRubyValueShortCluster } from './repl-runtime-parsers.js';
+import { inspectJsShortCluster, isContainerPwshNonInteractive, isNodeShortEvalCluster, isPerlDebuggerFlag, isPerlExecShortCluster, isPerlValueShortCluster, isRubyValueShortCluster } from './repl-runtime-parsers.js';
 
 const CONTAINER_TUI_COMMANDS: ReadonlySet<string> = new Set(TUI_COMMANDS.map(c => c.toLowerCase().replace(/\.exe$/, '')));
 const CONTAINER_META_HELP_FLAGS: ReadonlySet<string> = new Set(['--help', '-h', '--version', '-V']);
@@ -45,7 +47,6 @@ const MONGO_URI_PREFIX_RE = /^mongodb(?:\+srv)?:\/\//i;
 const JS_MODULE_EXT_RE = /\.(?:[cm]?js)$/i;
 
 const JS_RUNTIME_VALUE_FLAGS = new Set([...NODE_VALUE_FLAGS, '-e', '--eval', '-p', '--print']);
-const JS_SHORT_VALUE_CHARS: ReadonlySet<string> = new Set(['e', 'p', 'r', 'C', 'L']);
 const PYTHON_VALUE_FLAGS = new Set(['-W', '-X', '--check-hash-based-pycs']);
 const RUBY_VALUE_FLAGS = new Set(['-r', '-I', '-C', '-E', '-K', '-F', '-0', '--encoding']);
 const PERL_VALUE_FLAGS = new Set(['-I', '-F']);
@@ -218,29 +219,12 @@ function scanPythonPreScriptFlags(args: readonly string[]): { hasInteractive: bo
   return { hasInteractive, hasPdb: false, hasExecOrScript: hasVersionOrHelp };
 }
 
-function hasJsShortInteractiveFlag(arg: string, baseCmd: string): boolean {
-  if (arg.startsWith('--') || !arg.startsWith('-') || arg.length < 2) return false;
-  const isBunOrDeno = baseCmd === 'bun' || baseCmd === 'deno';
-  for (let j = 1; j < arg.length; j++) {
-    const ch = arg[j] ?? '';
-    if (ch === 'i') return true;
-    // Stop scanning short-flag clusters once a value-taking flag or '=' begins its payload.
-    if (ch === '=' || JS_SHORT_VALUE_CHARS.has(ch) || (isBunOrDeno && ch === 'c')) return false;
-  }
-  return false;
-}
-
 const CONTAINER_JS_SUBCMDS: ReadonlySet<string> = new Set(['run', 'test', 'dev', 'build', 'x', 'task', 'serve', 'watch', 'repl', 'eval', 'bench', 'exec']);
 
 function jsShortClusterConsumesNext(arg: string, baseCmd: string): boolean {
   if (!arg.startsWith('-') || arg.startsWith('--') || arg.length < 3 || arg.includes('=')) return false;
-  const isBunOrDeno = baseCmd === 'bun' || baseCmd === 'deno';
-  for (let j = 1; j < arg.length; j++) {
-    const ch = arg[j] ?? '';
-    if ((ch !== 'p' && JS_SHORT_VALUE_CHARS.has(ch)) || (isBunOrDeno && ch === 'c')) return j === arg.length - 1;
-    if (ch === 'p' && j === arg.length - 1) return true;
-  }
-  return false;
+  if (classifyJsInlineShortFlag(baseCmd, arg) !== null) return true;
+  return inspectJsShortCluster(arg, baseCmd === 'bun' || baseCmd === 'deno')?.consumesNext === true;
 }
 
 function hasContainerPhpInteractiveFlag(args: readonly string[]): boolean {
@@ -274,11 +258,11 @@ function isContainerJsRuntimeNonInteractive(baseCmd: string, containerCmdArgs: r
       || normFlag === '--inspect' || normFlag === '--inspect-brk'
       || normFlag === '--inspect-wait' || normFlag === '--inspect-port'
       || normFlag === '-i' || normFlag === '--interactive'
-      || hasJsShortInteractiveFlag(a, baseCmd)
+      || inspectJsShortCluster(a, baseCmd === 'bun' || baseCmd === 'deno')?.hasInteractive === true
     ) {
       return false;
     }
-    if (!sawEvalFlag && (rawFlag === '-e' || rawFlag === '-p' || normFlag === '--eval' || normFlag === '--print' || isNodeShortEvalCluster(a))) {
+    if (!sawEvalFlag && (rawFlag === '-e' || rawFlag === '-p' || normFlag === '--eval' || normFlag === '--print' || isNodeShortEvalCluster(a, baseCmd === 'bun' || baseCmd === 'deno'))) {
       sawEvalFlag = true;
     }
     if (!hasOkFlag && matchesContainerFlagOrPrefix(a, JS_RUNTIME_OK_FLAGS)) hasOkFlag = true;
@@ -294,7 +278,7 @@ function isContainerJsRuntimeNonInteractive(baseCmd: string, containerCmdArgs: r
   if (!sawEvalFlag && ((baseCmd === 'bun' && firstPos === 'repl') || (baseCmd === 'deno' && firstPos === 'repl') || (baseCmd === 'tsx' && firstPos === 'watch') || (baseCmd === 'node' && firstPos === 'inspect'))) {
     return false;
   }
-  return hasOkFlag || firstPos !== undefined || (ddIdx !== -1 && ddIdx + 1 < containerCmdArgs.length) || hasStdin;
+  return hasOkFlag || sawEvalFlag || firstPos !== undefined || (ddIdx !== -1 && ddIdx + 1 < containerCmdArgs.length) || hasStdin;
 }
 
 function hasContainerOkFlagBeforeDash(
@@ -345,7 +329,7 @@ export function guardContainerCommandTarget(containerCmd: string, containerCmdAr
   const unwrapped = isWrapperOrPmCommand(containerCmd, false)
     ? unwrapShellWrapperChain(containerCmd, containerCmdArgs, false)
     : undefined;
-  const baseCmd = (unwrapped !== undefined ? unwrapped.cmdBasename : containerCmd).replace(/\.exe$/, '');
+  const baseCmd = normalizeToolBasename(unwrapped !== undefined ? unwrapped.cmdBasename : containerCmd);
   const effectiveCmdArgs = unwrapped !== undefined ? unwrapped.args : containerCmdArgs;
   if (CONTAINER_TUI_COMMANDS.has(baseCmd)) {
     const ddIdx = effectiveCmdArgs.indexOf('--');

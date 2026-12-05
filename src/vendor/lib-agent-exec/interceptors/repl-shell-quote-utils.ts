@@ -1,28 +1,45 @@
 // @ts-nocheck
 import {
+  PM_CALL_PREFIX_RE,
+  PM_DOUBLE_DASH_RE,
+  appendEvalPart,
   decodeAnsiCString,
+  decodeShellQuoteSpan,
   extractDoubleQuotedCommandSubstitutions,
   findDoubleQuotedParenSubstEnd,
+  flushEvalParts,
+  flushPendingNested,
+  glueTrailingNestedText,
+  resolveGluedSpanPrefix,
+  rewritePmEvalTail,
   splitUnquotedShellSegments,
   tokenizeShellSegment,
   unescapeDoubleQuotedInner,
 } from './repl-quote-decoder.js';
 
 export {
+  PM_CALL_PREFIX_RE,
+  PM_DOUBLE_DASH_RE,
+  appendEvalPart,
   decodeAnsiCString,
+  decodeShellQuoteSpan,
   extractDoubleQuotedCommandSubstitutions,
   findDoubleQuotedParenSubstEnd,
+  flushEvalParts,
+  flushPendingNested,
+  glueTrailingNestedText,
+  resolveGluedSpanPrefix,
+  rewritePmEvalTail,
   splitUnquotedShellSegments,
   tokenizeShellSegment,
   unescapeDoubleQuotedInner,
 };
 
-import { ENV_ASSIGN_RE } from '../argv/tool-specs.js';
-export { ENV_ASSIGN_RE };
+import { ENV_ASSIGN_RE, SYSTEM_WRAPPER_CHAIN_SET, SYSTEM_WRAPPER_SHORT_VALUE_CHARS, SYSTEM_WRAPPER_VALUE_FLAGS, isEnvSplitLongFlagHead, parseEnvSplitFlagArg, parseEnvSplitShortFlag, readEnvSplitFlagValue } from '../argv/tool-specs.js';
+export { ENV_ASSIGN_RE, isEnvSplitLongFlagHead, parseEnvSplitFlagArg, parseEnvSplitShortFlag, readEnvSplitFlagValue };
 const SU_C_FLAG_RE = /^-[lmpt]*c([\s\S]*)$/;
-const ENV_S_FLAG_RE = /^-[i0v]*S([\s\S]*)$/;
 const WRAPPER_DIR_PREFIX_RE = /^.*[\\/]/;
-export const SHELL_BODY_WRAPPERS: ReadonlySet<string> = new Set(['sudo', 'env', 'su', 'doas', 'time', 'timeout', 'stdbuf', 'nohup', 'exec', 'wsl', 'wsl.exe', 'nice', 'ionice', 'setsid', 'eval', 'chrt', 'taskset']);
+export const SHELL_BODY_WRAPPERS: ReadonlySet<string> = new Set([...SYSTEM_WRAPPER_CHAIN_SET, 'eval']);
 export const SHELL_BODY_CONTROL_PREFIXES: ReadonlySet<string> = new Set(['if', 'then', 'elif', 'else', 'do', 'while', 'until', '!', 'command', 'builtin']);
 export const SHELL_BODY_REDIR_RE = /^(?:[0-9]+|&)?(?:>>?|<>|<&|>&|<<<?|<(?!\())\S*$/;
 export const SHELL_BODY_BARE_REDIR_RE = /^(?:[0-9]+|&)?(?:>>?|<>|<&|>&|<<<?|<)$/;
@@ -120,13 +137,9 @@ export function isDoasInteractiveFlag(arg: string): boolean {
   return false;
 }
 
-const ENV_SHORT_VALUE_CHARS: ReadonlySet<string> = new Set(['u', 'C', 'a']);
-const DOAS_SHORT_VALUE_CHARS: ReadonlySet<string> = new Set(['u', 'C']);
-const CHRT_SHORT_VALUE_CHARS: ReadonlySet<string> = new Set(['T', 'P', 'D']);
-const WRAPPER_SHORT_VALUE_CHARS: Readonly<Record<string, ReadonlySet<string>>> = {
-  sudo: SUDO_SHORT_VALUE_CHARS, env: ENV_SHORT_VALUE_CHARS, doas: DOAS_SHORT_VALUE_CHARS, chrt: CHRT_SHORT_VALUE_CHARS,
-  su: new Set(['s', 'g', 'G', 'w']), timeout: new Set(['k', 's']), ionice: new Set(['c', 'n']), exec: new Set(['a']), time: new Set(['o', 'f']),
-};
+const ENV_SHORT_VALUE_CHARS: ReadonlySet<string> = SYSTEM_WRAPPER_SHORT_VALUE_CHARS['env'] ?? new Set();
+const DOAS_SHORT_VALUE_CHARS: ReadonlySet<string> = SYSTEM_WRAPPER_SHORT_VALUE_CHARS['doas'] ?? new Set();
+const CHRT_SHORT_VALUE_CHARS: ReadonlySet<string> = SYSTEM_WRAPPER_SHORT_VALUE_CHARS['chrt'] ?? new Set();
 
 export const isSshConsumingShortArg = (arg: string, isSftp = false): boolean =>
   isShortClusterConsumingNext(arg, isSftp ? SFTP_SHORT_VALUE_CHARS : SSH_SHORT_VALUE_CHARS, 2);
@@ -135,7 +148,7 @@ export const isEnvConsumingShortCluster = (arg: string): boolean => isShortClust
 export const isDoasConsumingShortCluster = (arg: string): boolean => isShortClusterConsumingNext(arg, DOAS_SHORT_VALUE_CHARS, 3);
 export const isChrtConsumingShortCluster = (arg: string): boolean => isShortClusterConsumingNext(arg, CHRT_SHORT_VALUE_CHARS, 3);
 export function isWrapperConsumingShortCluster(wrapperNoExt: string, arg: string): boolean {
-  const chars = WRAPPER_SHORT_VALUE_CHARS[wrapperNoExt];
+  const chars = SYSTEM_WRAPPER_SHORT_VALUE_CHARS[wrapperNoExt];
   return chars !== undefined && isShortClusterConsumingNext(arg, chars, 3);
 }
 
@@ -179,11 +192,6 @@ export function normalizeShellCmdToken(tok: string): string {
 
 export function parseSuCommandShortFlag(tok: string): { attached: string } | null {
   const m = SU_C_FLAG_RE.exec(tok);
-  return m !== null ? { attached: m[1] ?? '' } : null;
-}
-
-export function parseEnvSplitShortFlag(tok: string): { attached: string } | null {
-  const m = ENV_S_FLAG_RE.exec(tok);
   return m !== null ? { attached: m[1] ?? '' } : null;
 }
 
@@ -250,30 +258,63 @@ export const wrapperBase = (tok: string): string => {
   return !norm.includes('/') && !norm.includes('\\') ? norm.toLowerCase() : norm.replace(WRAPPER_DIR_PREFIX_RE, '').toLowerCase();
 };
 
+const WRAP_POS_OPERAND_BASES: ReadonlySet<string> = new Set(['su', 'timeout', 'chrt', 'taskset']);
+
+function tryExpandWrapperTok(
+  activeWrap: string, tok: string,
+): { expanded: [string, string]; consumesNext: boolean; stop: boolean } | null {
+  if (activeWrap === 'su') {
+    if (tok.startsWith('--command=') && tok.length > 10) return { expanded: ['--command', tok.slice(10)], consumesNext: false, stop: true };
+    const suFlag = parseSuCommandShortFlag(tok);
+    if (suFlag !== null && suFlag.attached.length > 0) return { expanded: ['-c', suFlag.attached], consumesNext: false, stop: true };
+  } else if (activeWrap === 'env') {
+    const envFlag = parseEnvSplitFlagArg(tok);
+    if (envFlag !== null && envFlag.attached.length > 0) {
+      return { expanded: [envFlag.kind === 'long' ? '--split-string' : '-S', envFlag.attached], consumesNext: false, stop: true };
+    }
+  }
+  return null;
+}
+
+/**
+ * [INTENT]: Expand attached `su -c...`/`--command=...` and `env -S...`/`--sp=...` wrapper flags
+ * strictly within the active wrapper prefix before `--` or the inner command boundary.
+ */
 export function expandAttachedWrapperTokens(tokens: readonly string[]): readonly string[] {
   let out: string[] | null = null;
-  let isSuWrap = false;
-  let isEnvWrap = false;
+  let activeWrap: string | null = null;
+  let skipNextVal = false;
+  let skippedWrapPos = false;
+  let stoppedAtInner = false;
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i] ?? '';
-    if (tok.startsWith('--command=') && tok.length > '--command='.length && isSuWrap) {
-      out ??= tokens.slice(0, i);
-      out.push('--command', tok.slice('--command='.length));
-    } else if (tok.startsWith('--split-string=') && tok.length > '--split-string='.length && isEnvWrap) {
-      out ??= tokens.slice(0, i);
-      out.push('--split-string', tok.slice('--split-string='.length));
-    } else {
-      const suFlag = isSuWrap ? parseSuCommandShortFlag(tok) : null;
-      const envFlag = isEnvWrap ? parseEnvSplitShortFlag(tok) : null;
-      if (suFlag !== null && suFlag.attached.length > 0) { out ??= tokens.slice(0, i); out.push('-c', suFlag.attached); }
-      else if (envFlag !== null && envFlag.attached.length > 0) { out ??= tokens.slice(0, i); out.push('-S', envFlag.attached); }
-      else {
-        out?.push(tok);
-        const base = wrapperBase(tok);
-        if (base === 'su') isSuWrap = true;
-        else if (base === 'env') isEnvWrap = true;
+    if (stoppedAtInner || skipNextVal) { skipNextVal = false; out?.push(tok); continue; }
+    if (activeWrap !== null) {
+      const hit = tryExpandWrapperTok(activeWrap, tok);
+      if (hit !== null) { out ??= tokens.slice(0, i); out.push(hit.expanded[0], hit.expanded[1]); stoppedAtInner = hit.stop; continue; }
+      if (tok === '--') { out?.push(tok); stoppedAtInner = true; continue; }
+      if (activeWrap === 'su' && (tok === '-c' || tok === '--command' || parseSuCommandShortFlag(tok)?.attached === '')) {
+        out?.push(tok); skipNextVal = true; stoppedAtInner = true; continue;
+      }
+      const envOpt = activeWrap === 'env' ? parseEnvSplitFlagArg(tok) : null;
+      if (envOpt !== null && envOpt.attached.length === 0) {
+        out?.push(tok); skipNextVal = !envOpt.hasEq; if (!envOpt.hasEq) stoppedAtInner = true; continue;
+      }
+      if (tok.startsWith('-')) {
+        const valFlags = SYSTEM_WRAPPER_VALUE_FLAGS[activeWrap];
+        const lookupTok = activeWrap === 'wsl' ? tok.toLowerCase() : tok;
+        if (!tok.includes('=') && (valFlags?.has(lookupTok) === true || isWrapperConsumingShortCluster(activeWrap, tok))) skipNextVal = true;
+        out?.push(tok); continue;
       }
     }
+    out?.push(tok);
+    if (ENV_ASSIGN_RE.test(tok)) continue;
+    const base = wrapperBase(tok);
+    const noExt = base.replace(/\.(?:exe|cmd|bat)$/i, '');
+    if (SYSTEM_WRAPPER_CHAIN_SET.has(base)) { activeWrap = SYSTEM_WRAPPER_VALUE_FLAGS[base] !== undefined ? base : noExt; skippedWrapPos = false; }
+    else if (activeWrap !== null && !skippedWrapPos && WRAP_POS_OPERAND_BASES.has(activeWrap)) { skippedWrapPos = true; }
+    else if (activeWrap !== null) { stoppedAtInner = true; }
+    else { stoppedAtInner = true; }
   }
   return out ?? tokens;
 }
@@ -358,7 +399,6 @@ export function scanLastPlainSegmentDelim(body: string, start: number, end: numb
 }
 
 const ENV_OPT_VALUE_SHORT: ReadonlySet<string> = new Set(['C', 'u', 'a']);
-const ENV_NESTED_DELIMS: ReadonlySet<string> = new Set([';', '\n', '&', '|', '{', '}', '(', ')', '`']);
 
 /** [INTENT]: Skip GNU env options (incl. short clusters, --unset/--chdir/--argv0, --, -) and KEY=val assigns to locate inner command. */
 export function skipLeadingEnvOptionsAndAssigns(tokens: readonly string[]): number {
@@ -370,7 +410,7 @@ export function skipLeadingEnvOptionsAndAssigns(tokens: readonly string[]): numb
     if (!t.startsWith('-')) { if (ENV_ASSIGN_RE.test(t)) continue; return i; }
     if (t.startsWith('--')) {
       const head = t.includes('=') ? t.slice(0, t.indexOf('=')) : t;
-      if (!t.includes('=') && head.length >= 3 && ('--unset'.startsWith(head) || '--chdir'.startsWith(head) || '--argv0'.startsWith(head))) i++;
+      if (!t.includes('=') && (isEnvSplitLongFlagHead(head) || (head.length >= 3 && ('--unset'.startsWith(head) || '--chdir'.startsWith(head) || '--argv0'.startsWith(head))))) i++;
       continue;
     }
     for (let k = 1; k < t.length; k++) {
@@ -381,25 +421,6 @@ export function skipLeadingEnvOptionsAndAssigns(tokens: readonly string[]): numb
   }
   while (i < tokens.length && ENV_ASSIGN_RE.test(tokens[i] ?? '')) i++;
   return i;
-}
-
-/** [INTENT]: Concatenate glued plain-text suffixes after a nested shell quote span (`'v'im`, `'v'i'm'`). */
-export function glueTrailingNestedText(chunk: string, nestedBodies: string[]): boolean {
-  if (nestedBodies.length === 0) return false;
-  if (chunk.length === 0) return true;
-  let k = 0;
-  while (k < chunk.length) {
-    const ch = chunk.charAt(k);
-    const code = chunk.charCodeAt(k);
-    if (code === 32 || code === 9 || code === 10 || code === 13 || code === 11 || code === 12 || ENV_NESTED_DELIMS.has(ch)) break;
-    k++;
-  }
-  if (k > 0) nestedBodies[nestedBodies.length - 1] += chunk.slice(0, k);
-  return k === chunk.length;
-}
-
-export function decodeShellQuoteSpan(quote: string, isAnsiC: boolean, rawInner: string): string {
-  return isAnsiC ? decodeAnsiCString(rawInner) : (quote === '"' ? unescapeDoubleQuotedInner(rawInner) : rawInner);
 }
 
 export function segmentHasEvalWrapper(segTokens: readonly string[], cmdIdx: number): boolean {
@@ -414,39 +435,13 @@ export function segmentHasEvalWrapper(segTokens: readonly string[], cmdIdx: numb
   return false;
 }
 
-export function appendEvalPart(evalParts: string[] | null, text: string, fallbackPrefix: string): string[] {
-  const parts = evalParts ?? [fallbackPrefix];
-  parts.push(text);
-  return parts;
-}
+const GLUED_EVAL_EQ_FLAGS: ReadonlySet<string> = new Set(['-c=', '--call=', '--command=']);
+const GLUED_SHORT_C_EQ_RE = /^-[a-zA-Z]*c=$/;
 
-export function flushEvalParts(evalParts: string[] | null, tail: string, nestedBodies: string[]): null {
-  if (evalParts !== null) {
-    if (tail.length > 0) evalParts.push(tail);
-    const joined = evalParts.join('').trim();
-    if (joined.length > 0) nestedBodies.push(joined);
-  }
-  return null;
-}
-
-export const PM_CALL_PREFIX_RE = /(?:^|\s)(?:--call=?|-[a-bd-oq-zA-Z]*c=?)\s*$/;
-export const PM_DOUBLE_DASH_RE = /(?:^|\s)--(?:\s|$)/;
-const PM_CALL_TAIL_RE = /(?:^|\s)(?:--call(?:=|\s+)|-[a-bd-oq-zA-Z]*c(?:=|\s+))/g;
-
-export function rewritePmEvalTail(tail: string): { text: string; sawDoubleDash: boolean } {
-  const dd = PM_DOUBLE_DASH_RE.exec(tail);
-  if (dd === null) return { text: tail.replace(PM_CALL_TAIL_RE, '; '), sawDoubleDash: false };
-  return { text: `${tail.slice(0, dd.index).replace(PM_CALL_TAIL_RE, '; ')}${tail.slice(dd.index)}`, sawDoubleDash: true };
-}
-
-export function flushPendingNested(
-  evalParts: string[] | null,
-  gluedNestedOpen: boolean,
-  tail: string,
-  nestedBodies: string[],
-  allowKeepGlued: boolean,
-): { evalParts: string[] | null; gluedNestedOpen: boolean } {
-  if (evalParts !== null) return { evalParts: flushEvalParts(evalParts, tail, nestedBodies), gluedNestedOpen: false };
-  const nextGlued = gluedNestedOpen && glueTrailingNestedText(tail, nestedBodies) && allowKeepGlued;
-  return { evalParts: null, gluedNestedOpen: nextGlued };
+export function isGluedNonEvalOptionToken(segTokens: readonly string[], segEndsWithWs: boolean): boolean {
+  if (segEndsWithWs) return false;
+  const lastTok = segTokens[segTokens.length - 1] ?? '';
+  if (!lastTok.startsWith('-') || !lastTok.endsWith('=')) return false;
+  if (isEnvSplitLongFlagHead(lastTok.slice(0, -1))) return false;
+  return !GLUED_EVAL_EQ_FLAGS.has(lastTok.toLowerCase()) && !GLUED_SHORT_C_EQ_RE.test(lastTok);
 }

@@ -95,7 +95,7 @@ function isContainedNormalized(resolvedCandidate: string, resolvedRoot: string, 
 }
 
 /**
- * [INTENT]: Verify `candidatePath` is inside or equal to `rootPath` using `path.relative` (never bare string-prefix checks).
+ * [INTENT]: Verify `candidatePath` is inside or equal to `rootPath` via canonicalized segment-boundary prefix checks (`isContainedNormalized`).
  */
 export function isPathContained(candidatePath: string, rootPath: string): boolean {
   const isWin = process.platform === 'win32';
@@ -222,6 +222,7 @@ export function isRealPathContained(
   const resolvedRoot = resolveCanonicalAbs(rootPath, isWin);
   const resolvedCandidate = resolveCanonicalAbs(candidatePath, isWin);
   if (!isContainedNormalized(resolvedCandidate, resolvedRoot, isWin)) return false;
+  // [AGENT-HINT]: Bypass segment-chain shortcut under NODE_ENV/BUN_ENV=test (unless BENCHMARK=true) so tests exercise realpathSync.native fallback/mocks.
   const skipChainShortcut = process.env['BENCHMARK'] !== 'true'
     && (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test');
   if (probeCache !== undefined && !skipChainShortcut) {

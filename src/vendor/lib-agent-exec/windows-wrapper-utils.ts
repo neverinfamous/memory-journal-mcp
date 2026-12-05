@@ -368,10 +368,6 @@ export function handleWindowsUnixCommandWrappers(
   return { cmd: resolvedCmd, args: resolvedArgs };
 }
 
-/**
- * [INTENT]: Expand shell-style globs with fs.globSync relative to cwd while excluding build/vendor dirs unless explicitly targeted
- * and enforcing Win32 CreateProcessW serialized argv length budgets so massive expansions never trigger ENAMETOOLONG.
- */
 function exceedsWin32GlobBudget(rawMatches: readonly string[], runningChars: number, pattern: string, toWsl: boolean): boolean {
   if (toWsl && pattern.startsWith('//')) return false;
   let rawChars = 0;
@@ -382,6 +378,10 @@ function exceedsWin32GlobBudget(rawMatches: readonly string[], runningChars: num
   return false;
 }
 
+/**
+ * [INTENT]: Expand shell-style globs with fs.globSync relative to cwd while excluding build/vendor dirs unless explicitly targeted
+ * and enforcing Win32 CreateProcessW serialized argv length budgets so massive expansions never trigger ENAMETOOLONG.
+ */
 export function expandGlobArgsInProcess(
   args: string[],
   globIdxs: number[],

@@ -203,14 +203,18 @@ export function buildScriptPayload(
     localCmdBase = 'bash';
   }
   if (!isPosixInternalScript && p.target === 'wsl2' && WSL_LF_SHELLS.has(localCmdBase)) {
-    const content = fs.readFileSync(scriptFile, 'utf-8');
-    if (content.includes('\r\n')) {
-      const scratchDir = getScopedTempDirPath('agent-exec-scratch');
-      ensureSafeTempDir(scratchDir);
-      tempScriptPath = path.join(scratchDir, `agent-exec-wsl-${crypto.randomUUID()}.sh`);
-      fs.writeFileSync(tempScriptPath, content.replace(/\r\n/g, '\n'), { encoding: 'utf-8', flag: 'wx', mode: 0o600 });
-      trackTempPayloadScript(tempScriptPath);
-      scriptFile = tempScriptPath;
+    const MAX_WSL_LF_NORMALIZE_BYTES = 10 * 1024 * 1024;
+    const st = fs.statSync(scriptFile, { throwIfNoEntry: false });
+    if (st !== undefined && st.size <= MAX_WSL_LF_NORMALIZE_BYTES) {
+      const content = fs.readFileSync(scriptFile, 'utf-8');
+      if (content.includes('\r\n')) {
+        const scratchDir = getScopedTempDirPath('agent-exec-scratch');
+        ensureSafeTempDir(scratchDir);
+        tempScriptPath = path.join(scratchDir, `agent-exec-wsl-${crypto.randomUUID()}.sh`);
+        fs.writeFileSync(tempScriptPath, content.replace(/\r\n/g, '\n'), { encoding: 'utf-8', flag: 'wx', mode: 0o600 });
+        trackTempPayloadScript(tempScriptPath);
+        scriptFile = tempScriptPath;
+      }
     }
   }
 

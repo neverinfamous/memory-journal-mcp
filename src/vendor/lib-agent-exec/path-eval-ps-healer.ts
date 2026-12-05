@@ -1,5 +1,6 @@
 // @ts-nocheck
-import path from 'node:path';
+import { normalizeToolBasename } from './argv/tool-specs.js';
+import type { ShellDialect } from './shell-ir/shell-subst.js';
 import { type buildNonCodeSpans, findSpanContaining, isIndexInSpans } from './quote-spans.js';
 import { healSingleEvalPath, isPosixSystemPath } from './path-eval-path.js';
 import { logPathHeal, type PathProbeCache } from './path-healer.js';
@@ -35,14 +36,32 @@ export function quoteWrap(token: string, healed: string, target?: EvalHealTarget
     if (quote === '"' && (target === 'wsl2' ? /[$`\\]/ : /[$`]/).test(healed)) return null;
     return `${quote}${healed}${quote}`;
   }
-  if (UNSAFE_HEALED_EVAL_META_RE.test(healed)) return null;
-  return /\s/.test(healed) ? `"${healed.replace(/"/g, '\\"')}"` : healed;
+  if (UNSAFE_HEALED_EVAL_META_RE.test(healed) || /['"{}]/.test(healed)) return null;
+  if (target !== 'wsl2' && PWSH_SMART_DOUBLE_QUOTES_RE.test(healed)) return null;
+  return /\s/.test(healed) ? `"${healed}"` : healed;
 }
 
-function findQuotedTokenEnd(input: string, openIdx: number, quote: string): number {
+function findQuotedTokenEnd(input: string, openIdx: number, quote: string, dialect: ShellDialect): number {
   let i = openIdx + 1;
   while (i < input.length) {
     const inner = input[i];
+    if (dialect === 'cmd') {
+      if (inner === '"') {
+        if (input[i + 1] === '"') { i += 2; continue; }
+        return i + 1;
+      }
+      i++;
+      continue;
+    }
+    if (dialect === 'pwsh') {
+      if (inner === '`' && quote !== "'" && i + 1 < input.length) { i += 2; continue; }
+      if (inner === quote) {
+        if (input[i + 1] === quote) { i += 2; continue; }
+        return i + 1;
+      }
+      i++;
+      continue;
+    }
     if (inner === '\\' && quote !== "'" && i + 1 < input.length) { i += 2; continue; }
     if (inner === quote) return i + 1;
     i++;
@@ -54,8 +73,28 @@ function isWsCode(c: number): boolean {
   return c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12;
 }
 
+function consumeNonWsEvalArgToken(input: string, start: number, dialect: ShellDialect): number {
+  let i = start;
+  const len = input.length;
+  while (i < len && !isWsCode(input.charCodeAt(i))) {
+    const ch = input[i];
+    const isQuoteOpen = dialect === 'cmd'
+      ? ch === '"'
+      : (dialect === 'pwsh' ? (ch === '"' || ch === "'") : (ch === '"' || ch === "'" || ch === '`'));
+    if (isQuoteOpen && ch !== undefined) {
+      const end = findQuotedTokenEnd(input, i, ch, dialect);
+      if (end === -1) return -1;
+      i = end;
+      continue;
+    }
+    const escCh = dialect === 'cmd' ? '^' : (dialect === 'pwsh' ? '`' : '\\');
+    i += ch === escCh && i + 1 < len ? 2 : 1;
+  }
+  return i;
+}
+
 /** [INTENT]: Losslessly split unquoted whitespace and quoted tokens so unbalanced quotes abort healing instead of breaking quotes. */
-export function tokenizeEvalArgsLossless(input: string): string[] | null {
+export function tokenizeEvalArgsLossless(input: string, dialect: ShellDialect = 'posix'): string[] | null {
   const tokens: string[] = [];
   let i = 0;
   const len = input.length;
@@ -66,19 +105,10 @@ export function tokenizeEvalArgsLossless(input: string): string[] | null {
       tokens.push(input.slice(start, i));
       continue;
     }
-    const start = i;
-    while (i < len && !isWsCode(input.charCodeAt(i))) {
-      const ch = input[i];
-      if (ch === '"' || ch === "'" || ch === '`') {
-        const end = findQuotedTokenEnd(input, i, ch);
-        if (end === -1) return null;
-        i = end;
-        continue;
-      }
-      if (ch === '\\' && i + 1 < len) { i += 2; continue; }
-      i++;
-    }
-    tokens.push(input.slice(start, i));
+    const nextIdx = consumeNonWsEvalArgToken(input, i, dialect);
+    if (nextIdx === -1) return null;
+    tokens.push(input.slice(i, nextIdx));
+    i = nextIdx;
   }
   return tokens;
 }
@@ -155,7 +185,7 @@ const TS_DECL_REST_RE = /^[ \t]*(?:[=:<{]|extends\b|[A-Za-z_$][\w$]*[ \t]*(?:<[^
 const CODE_TS_JS_INDICATOR_RE = /\b(?:const|let|var|function|import|export|interface)\b/;
 const PS_CMDLET_NAME_RE = /^([a-zA-Z][a-zA-Z0-9-]*)\b/;
 const FIND_STMT_RE = /(?:^|(?<=[;&|\n]))[ \t]*find\b/i;
-const PATH_FLAG_RE = /(-Path\s+)(?:"([^"]+)"|'([^']+)'|([^\s"'`;|]+))/gi;
+const PATH_FLAG_RE = /(?:^|(?<=[\s;|&({]))(-Path\s+)(?:"([^"]+)"|'([^']+)'|([^\s"'`;|)&}]+))/gi;
 
 function isLikelyTypeScriptTypeOrJs(code: string, offset: number, cmdlet: string, restArgs: string, hasCodeLevelTsOrJs: () => boolean): boolean {
   if (cmdlet.toLowerCase() !== 'type') return false;
@@ -194,12 +224,15 @@ export function healEvalPowerShell(
   deferredLogs?: string[], interpreter?: string, cache?: PathProbeCache,
 ): string {
   if (target === 'wsl2') return code;
-  if (interpreter !== undefined && !PS_INTERP_BASENAME_RE.test(path.basename(interpreter.trim()))) return code;
+  if (interpreter !== undefined && !PS_INTERP_BASENAME_RE.test(normalizeToolBasename(interpreter.trim()))) return code;
+  const dialect: ShellDialect = interpreter !== undefined && normalizeToolBasename(interpreter.trim()).startsWith('cmd')
+    ? 'cmd'
+    : 'pwsh';
   let codeLevelTsOrJs: boolean | null = null;
   const hasCodeLevelTsOrJs = (): boolean => (codeLevelTsOrJs ??= CODE_TS_JS_INDICATOR_RE.test(code) || code.includes('=>'));
   return rewriteEvalStatements(code, PS_CMDLET_HEAD_RE, getSpans, (prefixWs, cmdlet, restArgs, offset) => {
     if (isLikelyTypeScriptTypeOrJs(code, offset, cmdlet, restArgs, hasCodeLevelTsOrJs)) return null;
-    const tokens = tokenizeEvalArgsLossless(restArgs);
+    const tokens = tokenizeEvalArgsLossless(restArgs, dialect);
     if (tokens === null) return null;
     const parsed = extractPsLeadingPath(tokens);
     if (parsed === null || LEADING_QUOTE_RE.test(parsed.targetToken) || /['"`]$/.test(parsed.targetToken)) return null;
@@ -222,7 +255,7 @@ function getReadOnlyPsPathMode(code: string, offset: number, spans: EvalNonCodeS
       continue;
     }
     const ch = code[i];
-    if (ch === ';' || ch === '&' || ch === '|' || ch === '\n') {
+    if (ch === ';' || ch === '&' || ch === '|' || ch === '\n' || ch === '(' || ch === '{') {
       prevBoundary = i;
       break;
     }
@@ -239,7 +272,7 @@ export function healEvalPathFlag(
   deferredLogs?: string[], interpreter?: string, cache?: PathProbeCache,
 ): string {
   if (target === 'wsl2') return code;
-  if (interpreter !== undefined && !PS_INTERP_BASENAME_RE.test(path.basename(interpreter.trim()))) return code;
+  if (interpreter !== undefined && !PS_INTERP_BASENAME_RE.test(normalizeToolBasename(interpreter.trim()))) return code;
   if (!code.includes('-Path') && !code.includes('-path') && !/-path\s/i.test(code)) return code;
   if (FIND_STMT_RE.test(code)) return code;
   let spans: EvalNonCodeSpans | null = null;

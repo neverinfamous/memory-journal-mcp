@@ -4,7 +4,8 @@ import {
   POSIX_O_CLUSTER_RE, POSIX_SHELL_CLI_SET, PWSH_CLI_SET, SHORT_TI_CLUSTER_RE,
   SHORT_TI_FLAGS_GLOBAL_RE, SHORT_TI_FLAGS_RE, SSH_CLIENT_SET,
 } from './repl-help-flags.js';
-import { isPwshValueFlag } from './repl-runtime-parsers.js';
+import { normalizePwshFlagToken } from '../argv/tool-specs.js';
+import { JS_SHORT_STOP_VAL_CHARS, isPwshValueFlag } from './repl-runtime-parsers.js';
 import { NODE_VALUE_FLAGS, PY_VALUE_FLAGS } from './repl-tui-constants.js';
 import { isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag } from './system-command-context.js';
 
@@ -49,16 +50,19 @@ function stripJsShortInteractiveCluster(
   let stripped = false;
   for (let j = 1; j < arg.length; j++) {
     const ch = arg[j] ?? '';
-    if (ch === 'e' || ch === 'p' || ch === 'r' || ch === 'C' || ch === 'd' || ch === 'l' || ch === 'F' || ch === 'P' || (isBunOrDeno && ch === 'c')) {
+    if (ch === 'e' || ch === 'p' || JS_SHORT_STOP_VAL_CHARS.has(ch) || (isBunOrDeno && ch === 'c')) {
       return {
         nextArg: `-${prefix}${arg.slice(j)}`,
         stripped,
-        consumesNext: j === arg.length - 1,
+        consumesNext: ch === 'e' || ch === 'p' || j === arg.length - 1,
       };
     }
     if (ch === 'i') {
       stripped = true;
       continue;
+    }
+    if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))) {
+      return { nextArg: arg, stripped: false, consumesNext: false };
     }
     prefix += ch;
   }
@@ -67,16 +71,17 @@ function stripJsShortInteractiveCluster(
 
 function isStopFlagForRuntime(lower: string, isPosixShell: boolean, arg: string): boolean {
   if (arg === '--') return true;
+  if (PWSH_CLI_SET.has(lower)) {
+    const low = normalizePwshFlagToken(arg.toLowerCase());
+    const colonIdx = low.indexOf(':');
+    const head = colonIdx !== -1 ? low.slice(0, colonIdx) : low;
+    if (isPwshCommandFlag(head) || isPwshFileFlag(head) || isPwshEncodedCommandFlag(head)) return true;
+    return !low.startsWith('-') && low !== '/?';
+  }
   if (!arg.startsWith('-')) return !(isPosixShell && arg.startsWith('+') && arg.length > 1);
   if (isPosixShell) return arg.startsWith('--command=');
   if (lower.startsWith('python')) return arg === '-c' || arg === '-m';
   if (lower === 'php' || lower === 'php.exe') return arg === '-r';
-  if (PWSH_CLI_SET.has(lower)) {
-    const low = arg.toLowerCase();
-    const colonIdx = low.indexOf(':');
-    const head = colonIdx !== -1 ? low.slice(0, colonIdx) : low;
-    return isPwshCommandFlag(head) || isPwshFileFlag(head) || isPwshEncodedCommandFlag(head);
-  }
   if ((lower === 'perl' || lower === 'perl.exe') && arg === '-E') return true;
   if (JS_RUNTIME_CLI_SET.has(lower)) return false;
   return arg === '-e' || arg === '-p' || arg === '--eval' || arg === '--print' || arg === '-c' || arg === '--command';
@@ -130,7 +135,8 @@ export function stripNonSshInteractiveFlags(cmdBasename: string, args: string[])
       continue;
     }
     if (isStopFlagForRuntime(lower, isPosixShell, arg)) { newArgs?.push(...args.slice(i)); break; }
-    if ((!isPhp && arg === '-i') || arg === '--interactive' || (isPhp && arg === '-a')) {
+    const normPwsh = isPwshTarget ? normalizePwshFlagToken(arg.toLowerCase()) : '';
+    if ((!isPhp && arg === '-i') || arg === '--interactive' || (isPhp && arg === '-a') || (isPwshTarget && (normPwsh === '-i' || normPwsh === '-interactive' || normPwsh === '--interactive'))) {
       newArgs ??= args.slice(0, i);
       stripped = true;
       continue;
@@ -151,8 +157,8 @@ export function stripNonSshInteractiveFlags(cmdBasename: string, args: string[])
       continue;
     }
     newArgs?.push(arg);
-    const pwshConsumes = isPwshTarget && (arg.length >= 2 && '-version'.startsWith(arg.toLowerCase()) ? PWSH_VER_NUM_RE.test(args[i + 1] ?? '') : isPwshValueFlag(arg));
-    if (!arg.startsWith('-') || (!valSet.has(arg) && !pwshConsumes) || i + 1 >= args.length) continue;
+    const pwshConsumes = isPwshTarget && (normPwsh.length >= 2 && '-version'.startsWith(normPwsh) ? PWSH_VER_NUM_RE.test(args[i + 1] ?? '') : isPwshValueFlag(normPwsh));
+    if ((!arg.startsWith('-') && !(isPwshTarget && normPwsh.startsWith('-'))) || (!valSet.has(arg) && !pwshConsumes) || i + 1 >= args.length) continue;
     const valArg = args[++i];
     if (valArg !== undefined) newArgs?.push(valArg);
   }

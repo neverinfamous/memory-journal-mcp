@@ -1,5 +1,6 @@
 // @ts-nocheck
 import path from 'node:path';
+import { classifyShortInlineFlag } from '../argv/shell-cli-parsers.js';
 import { convertToWindowsPath } from '../command-utils.js';
 import { configureCwdModuleResolution, rewriteInlineScriptToTempFile } from '../inline-script-healer.js';
 import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
@@ -46,27 +47,8 @@ const INLINE_PRE_VALUE_FLAGS_BY_INTERPRETER: Record<string, ReadonlySet<string>>
   python3: PY_INLINE_VAL_FLAGS,
 };
 
-const JS_SHORT_NON_INLINE_VAL_RE = /[rCLdlFP]/;
-
-function hasJsShortInlineCluster(arg: string): boolean {
-  if (!/^-[a-zA-Z]+$/.test(arg)) return false;
-  for (let j = 1; j < arg.length; j++) {
-    const ch = arg[j] ?? '';
-    if (ch === 'e' || ch === 'p') return true;
-    if (JS_SHORT_NON_INLINE_VAL_RE.test(ch)) return false;
-  }
-  return false;
-}
-
 function hasPyInlineFlag(arg: string): boolean {
-  if (arg === '-c' || arg === '--command' || arg.startsWith('--command=')) return true;
-  if (!/^-[a-zA-Z]+$/.test(arg)) return false;
-  for (let j = 1; j < arg.length; j++) {
-    const ch = arg[j] ?? '';
-    if (ch === 'c') return true;
-    if (ch === 'W' || ch === 'X' || ch === 'Q' || ch === 'm') return false;
-  }
-  return false;
+  return arg === '-c' || arg === '--command' || arg.startsWith('--command=') || classifyShortInlineFlag('python', arg) !== null;
 }
 
 export function rewriteInlineInterpreterScripts(ctx: ExecutionContext, isCommand: boolean, originalCmd: string): void {
@@ -88,7 +70,7 @@ export function rewriteInlineInterpreterScripts(ctx: ExecutionContext, isCommand
       if (arg === '--') { stopInlineFlagScan = true; continue; }
       const matchedInline = isPython
         ? hasPyInlineFlag(arg)
-        : (JS_INLINE_FLAG_SET.has(arg) || arg.startsWith('--eval=') || arg.startsWith('--print=') || hasJsShortInlineCluster(arg));
+        : (JS_INLINE_FLAG_SET.has(arg) || arg.startsWith('--eval=') || arg.startsWith('--print=') || classifyShortInlineFlag(interpreterName, arg) !== null);
       if (matchedInline) { hasInlineFlag = true; continue; }
       if (!arg.includes('=') && valFlags?.has(arg) === true) {
         if (i + 1 < ctx.args.length && !hasExternalScratchScript && GEMINI_SCRATCH_RE.test(ctx.args[i + 1] ?? '')) {
@@ -134,7 +116,7 @@ function normalizeHostMntPath(raw: string): string {
 function extractBunCwdArg(args: readonly string[]): string | undefined {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === undefined || a === '--' || JS_INLINE_FLAG_SET.has(a) || a.startsWith('--eval=') || a.startsWith('--print=') || hasJsShortInlineCluster(a)) break;
+    if (a === undefined || a === '--' || JS_INLINE_FLAG_SET.has(a) || a.startsWith('--eval=') || a.startsWith('--print=') || classifyShortInlineFlag('bun', a) !== null) break;
     if (a.startsWith('--cwd=')) return a.slice('--cwd='.length).trim();
     if (a === '--cwd' && args[i + 1] !== undefined) return args[i + 1]?.trim();
     if (BUN_INLINE_VAL_FLAGS.has(a)) { i++; continue; }

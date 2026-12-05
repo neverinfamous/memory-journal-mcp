@@ -4,11 +4,15 @@ import type { ExecPayload } from './schema.js';
 
 export interface ExitCodeAnalysis {
   isGrepNoMatch: boolean;
+  /** @deprecated Always false; retained for ExitCodeAnalysis compatibility. */
   isGrepMatchesFound: boolean;
   isDiffFound: boolean;
   isOutdatedInfo: boolean;
+  /** @deprecated Always false; retained for ExitCodeAnalysis compatibility. */
   isLsNoMatch: boolean;
+  /** @deprecated Always false; retained for ExitCodeAnalysis compatibility. */
   isRmNoMatch: boolean;
+  /** @deprecated Always false; retained for ExitCodeAnalysis compatibility. */
   isFindNoMatch: boolean;
 }
 

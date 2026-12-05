@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { normalizePwshFlagToken } from '../argv/tool-specs.js';
 import { parseCmdExeSwitchArg } from '../path-convert.js';
 import { hasPipedDbPasswordPrompt } from './repl-body-parsers.js';
 import {
@@ -10,7 +11,7 @@ import {
 import {
   DENO_BUN_VALUE_FLAGS, PHP_VALUE_FLAGS, SHELL_VALUE_FLAGS, stripNonSshInteractiveFlags,
 } from './repl-interactive-stripper.js';
-import { isNodeShortEvalCluster, isPerlDebuggerFlag, isPerlExecShortCluster, isPerlValueShortCluster, isPwshValueFlag, isRubyExecFlagArg, isRubyValueShortCluster } from './repl-runtime-parsers.js';
+import { inspectJsShortCluster, isNodeShortEvalCluster, isPerlDebuggerFlag, isPerlExecShortCluster, isPerlValueShortCluster, isPwshValueFlag, isRubyExecFlagArg, isRubyValueShortCluster } from './repl-runtime-parsers.js';
 import {
   BODY_PM_WRAPPERS, NODE_VALUE_FLAGS, PWSH_EXEC_FLAGS, PY_VALUE_FLAGS, REPL_COMMANDS, SH_SHORT_I_RE, TUI_COMMANDS, collectSshPositionals,
   hasCmdInteractiveKSwitch, hasLuaInteractiveFlag, hasNodeDebuggerArg, hasPythonPdbArg, hasSftpBatchFileFlag,
@@ -34,8 +35,6 @@ function blockExecution(hint: string, details: readonly string[] = []): never {
   process.exit(1);
 }
 
-const NODE_SHORT_I_RE = /^-[a-df-hj-oq-zA-Z]*i[a-zA-Z]*$/;
-
 const PY_SHORT_CM_EXEC_RE = /^-[a-bd-ln-zA-VY-Z]*[cm]/;
 
 function matchesAttachedRuntimeExec(
@@ -56,9 +55,9 @@ function hasRuntimeExecutionArg(
   args: readonly string[],
   valueFlags: ReadonlySet<string>,
   execFlags: readonly string[],
-  options: { isSlashSwitch?: boolean; caseSensitiveShort?: boolean; useColonBoundary?: boolean; requireExecFlag?: boolean; noShortPrefix?: boolean; valueFlagMatcher?: (flag: string) => boolean; execFlagMatcher?: (flag: string) => boolean } = {},
+  options: { isSlashSwitch?: boolean; normalizePwshFlags?: boolean; caseSensitiveShort?: boolean; useColonBoundary?: boolean; requireExecFlag?: boolean; noShortPrefix?: boolean; valueFlagMatcher?: (flag: string) => boolean; execFlagMatcher?: (flag: string) => boolean } = {},
 ): boolean {
-  const { isSlashSwitch = false, caseSensitiveShort = false, useColonBoundary = false, requireExecFlag = false, noShortPrefix = false, valueFlagMatcher, execFlagMatcher } = options;
+  const { isSlashSwitch = false, normalizePwshFlags = false, caseSensitiveShort = false, useColonBoundary = false, requireExecFlag = false, noShortPrefix = false, valueFlagMatcher, execFlagMatcher } = options;
   let sawShellStdin = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -73,27 +72,28 @@ function hasRuntimeExecutionArg(
     ) {
       return true;
     }
-    const eq = arg.indexOf('=');
-    const key = eq === -1 ? arg : arg.slice(0, eq);
+    const normArg = normalizePwshFlags ? normalizePwshFlagToken(arg) : arg;
+    const eq = normArg.indexOf('=');
+    const key = eq === -1 ? normArg : normArg.slice(0, eq);
     const lowKey = key.toLowerCase();
     const normLongKey = key.startsWith('--') ? `--${lowKey.slice(2).replaceAll('_', '-')}` : undefined;
     const isCombinedShellO = valueFlags === SHELL_VALUE_FLAGS
-      && POSIX_O_CLUSTER_RE.test(arg)
-      && !(arg.startsWith('-') && arg.slice(1).includes('c'));
-    if (valueFlags === SHELL_VALUE_FLAGS && !arg.startsWith('--') && arg.startsWith('-') && !arg.slice(1).includes('c') && arg.slice(1).includes('s')) {
+      && POSIX_O_CLUSTER_RE.test(normArg)
+      && !(normArg.startsWith('-') && normArg.slice(1).includes('c'));
+    if (valueFlags === SHELL_VALUE_FLAGS && !normArg.startsWith('--') && normArg.startsWith('-') && !normArg.slice(1).includes('c') && normArg.slice(1).includes('s')) {
       sawShellStdin = true;
     }
     if (valueFlags === PWSH_EXEC_FLAGS && lowKey.length >= 2 && '-version'.startsWith(lowKey)) { if (/^\d+(?:\.\d+)*$/.test(args[i + 1] ?? '')) i++; continue; }
     if (
-      (eq === -1 && (valueFlags.has(key) || (normLongKey !== undefined && valueFlags.has(normLongKey)) || (!caseSensitiveShort && valueFlags.has(lowKey)) || valueFlagMatcher?.(arg) === true)) ||
+      (eq === -1 && (valueFlags.has(key) || (normLongKey !== undefined && valueFlags.has(normLongKey)) || (!caseSensitiveShort && valueFlags.has(lowKey)) || valueFlagMatcher?.(normArg) === true)) ||
       isCombinedShellO ||
-      (valueFlags === PY_VALUE_FLAGS && isPythonValueShortCluster(arg))
+      (valueFlags === PY_VALUE_FLAGS && isPythonValueShortCluster(normArg))
     ) {
       i++;
       continue;
     }
-    const candidate = caseSensitiveShort ? arg : arg.toLowerCase();
-    if (valueFlags === PY_VALUE_FLAGS && !arg.startsWith('--') && PY_SHORT_CM_EXEC_RE.test(arg)) return true;
+    const candidate = caseSensitiveShort ? normArg : normArg.toLowerCase();
+    if (valueFlags === PY_VALUE_FLAGS && !normArg.startsWith('--') && PY_SHORT_CM_EXEC_RE.test(normArg)) return true;
     if (matchesAttachedRuntimeExec(candidate, execFlags, useColonBoundary, noShortPrefix) || execFlagMatcher?.(candidate) === true) return true;
   }
   return false;
@@ -137,7 +137,7 @@ const BATCH_SCRIPT_EXEC_FLAGS = ['-e', '--eval', '-c', '-f', '--file', '--script
 function isPwshColonExecArg(candidate: string): boolean {
   const sepIdx = candidate.search(/[:=]/);
   if (sepIdx <= 0 || sepIdx + 1 >= candidate.length) return false;
-  const head = candidate.slice(0, sepIdx);
+  const head = normalizePwshFlagToken(candidate.slice(0, sepIdx).toLowerCase());
   return isPwshCommandFlag(head) || isPwshFileFlag(head) || isPwshEncodedCommandFlag(head);
 }
 
@@ -159,7 +159,8 @@ function getReplBlockReason(cmdBasename: string, args: readonly string[], skipDe
   if (JS_RUNTIME_CLI_SET.has(lower)) {
     const mode = lower.startsWith('deno') ? 'deno' : (lower.startsWith('bun') ? 'bun' : 'none');
     if (!skipDebuggerCheck && DEBUGGABLE_JS_CLI_SET.has(lower) && hasNodeDebuggerArg(args, lower.startsWith('node'), mode)) return 'with a debugging flag';
-    if (hasRuntimeExecutionArg(args, mode !== 'none' ? DENO_BUN_VALUE_FLAGS : NODE_VALUE_FLAGS, lower.startsWith('node') ? NODE_ONLY_EXEC_FLAGS : NODE_EXEC_FLAGS, { caseSensitiveShort: true, noShortPrefix: true, execFlagMatcher: isNodeShortEvalCluster })) return null;
+    const jsExecMatcher = (arg: string): boolean => isNodeShortEvalCluster(arg, mode !== 'none');
+    if (hasRuntimeExecutionArg(args, mode !== 'none' ? DENO_BUN_VALUE_FLAGS : NODE_VALUE_FLAGS, lower.startsWith('node') ? NODE_ONLY_EXEC_FLAGS : NODE_EXEC_FLAGS, { caseSensitiveShort: true, noShortPrefix: true, execFlagMatcher: jsExecMatcher })) return null;
     return isHelpOrVersion(cmdBasename, args) ? null : 'with only flags and no script execution flags';
   }
   if (DB_CLIENTS.has(lower)) {
@@ -181,7 +182,7 @@ function getReplBlockReason(cmdBasename: string, args: readonly string[], skipDe
     return isHelpOrVersion(cmdBasename, args) ? null : 'with only flags and no script execution flags';
   }
   if (PWSH_CLI_SET.has(lower)) {
-    if (hasRuntimeExecutionArg(args, PWSH_EXEC_FLAGS, PWSH_EXEC_ARG_FLAGS, { useColonBoundary: true, valueFlagMatcher: isPwshValueFlag, execFlagMatcher: isPwshColonExecArg })) return null;
+    if (hasRuntimeExecutionArg(args, PWSH_EXEC_FLAGS, PWSH_EXEC_ARG_FLAGS, { isSlashSwitch: true, normalizePwshFlags: true, useColonBoundary: true, valueFlagMatcher: (flag: string) => isPwshValueFlag(flag.toLowerCase()), execFlagMatcher: isPwshColonExecArg })) return null;
     return isHelpOrVersion(cmdBasename, args) ? null : 'with only flags and no script execution flags';
   }
   if (RUBY_PERL_CLI_SET.has(lower)) {
@@ -277,8 +278,11 @@ function hasJsPreDoubleDashInteractiveFlag(args: readonly string[], targetCmd: s
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
-    if (a === '-i' || a.toLowerCase() === '--interactive' || (!a.startsWith('--') && NODE_SHORT_I_RE.test(a))) return true;
-    if (!a.includes('=') && (valFlags.has(a) || a === '-e' || a === '--eval' || a === '-p' || a === '--print' || isNodeShortEvalCluster(a))) {
+    if (a.toLowerCase() === '--interactive') return true;
+    const eqIdx = a.indexOf('=');
+    const shortInfo = eqIdx === -1 ? inspectJsShortCluster(a, isBunOrDeno) : null;
+    if (shortInfo?.hasInteractive === true) return true;
+    if (eqIdx === -1 && (valFlags.has(a) || a === '-e' || a === '--eval' || a === '-p' || a === '--print' || shortInfo?.consumesNext === true)) {
       i++;
       continue;
     }
@@ -292,7 +296,27 @@ function hasJsPreDoubleDashInteractiveFlag(args: readonly string[], targetCmd: s
 
 const PY_SHORT_I_CLUSTER_RE = /^-[a-bd-hj-ln-zA-VY-Z]*i[a-zA-Z]*$/;
 
+function hasPwshInteractiveFlag(targetArgs: readonly string[]): boolean {
+  for (let i = 0; i < targetArgs.length; i++) {
+    const a = targetArgs[i];
+    if (a === undefined || a === '--') break;
+    const norm = normalizePwshFlagToken(a.toLowerCase());
+    const colonIdx = norm.indexOf(':');
+    const head = colonIdx !== -1 ? norm.slice(0, colonIdx) : norm;
+    if (norm === '-i' || norm === '-interactive' || norm === '--interactive') return true;
+    if (isPwshCommandFlag(head) || isPwshFileFlag(head) || isPwshEncodedCommandFlag(head)) break;
+    if (norm.length >= 2 && '-version'.startsWith(norm)) {
+      if (/^\d+(?:\.\d+)*$/.test(targetArgs[i + 1] ?? '')) i++;
+      continue;
+    }
+    if (colonIdx === -1 && isPwshValueFlag(norm)) { i++; continue; }
+    if (!norm.startsWith('-') && norm !== '/?') break;
+  }
+  return false;
+}
+
 function hasWrappedNonJsInteractiveFlag(targetCmd: string, targetArgs: readonly string[]): boolean {
+  if (PWSH_CLI_SET.has(targetCmd)) return hasPwshInteractiveFlag(targetArgs);
   const isPy = PYTHON_CLI_SET.has(targetCmd);
   const isSh = POSIX_SHELL_CLI_SET.has(targetCmd);
   const isPhp = targetCmd === 'php' || targetCmd === 'php.exe';

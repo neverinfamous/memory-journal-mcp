@@ -1,6 +1,7 @@
 // @ts-nocheck
 import path from 'node:path';
 import { PATH_HEALER_VALUE_FLAGS } from './argv/tool-specs.js';
+import { classifyJsInlineShortFlag } from './argv/shell-cli-parsers.js';
 import { inspectCombinedShortFlag } from './command-utils.js';
 import {
   BARREL_CANDIDATES,
@@ -50,7 +51,6 @@ const DIR_LOWER_VALUE_FLAGS: ReadonlySet<string> = new Set(
 );
 
 const TRAIL_SEP_RE = /[\\/]+$/;
-const EVAL_PRINT_FLAG_RE = /^--(?:eval|print)(?:=|$)|^-(?:e|p|pe|ep)$/;
 const TOOL_EXT_RE = /\.(?:exe|cmd)$/i;
 const STRUCTURED_ARG_KEYS_RE = /"(?:type|command|args|interpreter|code)"\s*:/;
 
@@ -95,18 +95,23 @@ function skipBunRunArgs(args: string[], skip: Set<number>, firstPositionalIdx: n
   return false;
 }
 
-function hasInlineEvalFlag(args: readonly string[], skip: ReadonlySet<number>, checkCwd = false): boolean {
+function isInlineEvalFlagToken(interpBase: string, a: string): boolean {
+  if (a === '--eval' || a === '--print' || a.startsWith('--eval=') || a.startsWith('--print=')) return true;
+  return classifyJsInlineShortFlag(interpBase, a) !== null;
+}
+
+function hasInlineEvalFlag(args: readonly string[], skip: ReadonlySet<number>, interpBase: string, checkCwd = false): boolean {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') return false;
-    if (EVAL_PRINT_FLAG_RE.test(a) || (checkCwd && !skip.has(i) && (a === '--cwd' || a.startsWith('--cwd=')))) return true;
+    if (isInlineEvalFlagToken(interpBase, a) || (checkCwd && !skip.has(i) && (a === '--cwd' || a.startsWith('--cwd=')))) return true;
     if (!a.startsWith('-') && !skip.has(i)) return false;
   }
   return false;
 }
 
 export function skipBunPositionals(args: string[], skip: Set<number>): boolean {
-  if (hasInlineEvalFlag(args, skip, true)) return true;
+  if (hasInlineEvalFlag(args, skip, 'bun', true)) return true;
   const firstPositionalIdx = args.findIndex((item, idx) => !skip.has(idx) && !item.startsWith('-'));
   if (firstPositionalIdx === -1) return false;
   const firstPositional = args[firstPositionalIdx];
@@ -133,7 +138,7 @@ export function skipBunPositionals(args: string[], skip: Set<number>): boolean {
 }
 
 export function skipNodeTail(args: string[], skip: Set<number>): void {
-  if (hasInlineEvalFlag(args, skip)) {
+  if (hasInlineEvalFlag(args, skip, 'node')) {
     addSkipRange(skip, 0, args.length);
     return;
   }

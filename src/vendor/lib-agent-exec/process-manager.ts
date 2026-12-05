@@ -271,6 +271,7 @@ function killWindowsTree(child: ChildProcess, pid: number, parentGone: boolean, 
   const spawnargs: string[] = child.spawnargs;
   const baseSpawn = path.basename(spawnfile).toLowerCase().replace(/\.exe$/, '');
   const alreadySwept = sweptWinChildren.has(child);
+  // [SIDE-EFFECT]: Sweep WSL2 process groups before taskkillTree/child.kill (killing wsl.exe orphans Linux children); sweptWinChildren guards duplicate sweeps.
   if (baseSpawn === 'wsl' && !alreadySwept) {
     sweptWinChildren.add(child);
     killWslProcessGroup(spawnargs);

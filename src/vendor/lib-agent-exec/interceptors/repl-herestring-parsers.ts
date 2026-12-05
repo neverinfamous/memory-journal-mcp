@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { SYSTEM_WRAPPER_VALUE_FLAGS, readEnvSplitFlagValue } from '../argv/tool-specs.js';
 import { type ShellProgramIR, parseShellProgram } from '../shell-ir/shell-parser.js';
 import { tokenizeEnvSplitString } from '../wsl-env-sanitizer.js';
 import { resolveRawHerestrPrefix } from './repl-ansi-c-decoder.js';
@@ -6,7 +7,6 @@ import { scanGluedHerestringTail } from './repl-quote-decoder.js';
 import {
   classifyTasksetFlag,
   isWrapperConsumingShortCluster,
-  parseEnvSplitShortFlag,
   resolveWrapperDoubleDashIndex,
   skipLeadingEnvOptionsAndAssigns,
 } from './repl-shell-quote-utils.js';
@@ -24,18 +24,6 @@ export interface PreHereCacheEntry {
   readonly isShellNoC: boolean;
   readonly wordEnd: number;
 }
-const HERE_WRAP_VAL_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
-  env: new Set(['-u', '--unset', '-C', '--chdir', '-a', '--argv0']),
-  sudo: new Set(['-u', '--user', '-g', '--group', '-h', '--host', '-p', '--prompt', '-r', '--role', '-t', '--type', '-C', '--close-from', '-D', '--chdir', '-T', '--command-timeout', '-U', '--other-user', '-R', '--chroot', '-a', '--auth-type']),
-  doas: new Set(['-u', '-C']),
-  timeout: new Set(['-k', '--kill-after', '-s', '--signal']),
-  time: new Set(['-o', '--output', '-f', '--format']),
-  stdbuf: new Set(['-i', '--input', '-o', '--output', '-e', '--error']),
-  nice: new Set(['-n', '--adjustment']),
-  ionice: new Set(['-c', '--class', '-n', '--classdata', '-p', '-P', '-u']),
-  chrt: new Set(['-p', '-T', '--sched-runtime', '-P', '--sched-period', '-D', '--sched-deadline']),
-  exec: new Set(['-a']),
-};
 const HERE_POS_ARG_WRAPPERS: ReadonlySet<string> = new Set(['timeout', 'chrt', 'taskset']);
 const HERE_EXTRA_WRAPPERS: ReadonlySet<string> = new Set(['command', 'builtin', 'nohup', 'setsid', 'taskset']);
 const HERE_BS_ESC_RE = /\\(.)/g;
@@ -63,14 +51,9 @@ function isSubstLikePrefixTok(t: string): boolean {
 }
 
 function tryUnwrapEnvSplitHerestr(normToks: readonly string[], i: number, depth: number): boolean | null {
-  const t = normToks[i] ?? '';
-  const splitOpt = t === '--split-string' || t.startsWith('--split-string=') ? null : parseEnvSplitShortFlag(t);
-  const splitVal = t.startsWith('--split-string=')
-    ? t.slice('--split-string='.length)
-    : (t === '--split-string' ? normToks[i + 1] : (splitOpt !== null ? (splitOpt.attached.length > 0 ? splitOpt.attached : normToks[i + 1]) : undefined));
-  if (splitVal === undefined) return null;
-  const consumesNext = t === '--split-string' || splitOpt?.attached.length === 0;
-  const combined = [...tokenizeEnvSplitString(splitVal), ...normToks.slice(i + (consumesNext ? 2 : 1))];
+  const split = readEnvSplitFlagValue(normToks[i] ?? '', normToks[i + 1]);
+  if (split === null) return null;
+  const combined = [...tokenizeEnvSplitString(split.value), ...normToks.slice(i + (split.consumesNext ? 2 : 1))];
   const k = skipLeadingEnvOptionsAndAssigns(combined);
   return k < combined.length && startsWithPosixShellNoC(combined.slice(k), depth + 1);
 }
@@ -94,7 +77,7 @@ function startsWithPosixShellNoC(toks: readonly string[], depth = 0): boolean {
         const tsFlag = activeWrap === 'taskset' ? classifyTasksetFlag(t) : 'none';
         if (tsFlag === 'pid' || (activeWrap === 'chrt' && (t === '-p' || t === '--pid'))) sawPid = true;
         else if (tsFlag === 'cpu-attached') { skippedPos = true; i++; continue; }
-        i += (!t.includes('=') && HERE_WRAP_VAL_FLAGS[activeWrap]?.has(t) === true) || isWrapperConsumingShortCluster(activeWrap, t) ? 2 : 1;
+        i += (!t.includes('=') && SYSTEM_WRAPPER_VALUE_FLAGS[activeWrap]?.has(t) === true) || isWrapperConsumingShortCluster(activeWrap, t) ? 2 : 1;
         continue;
       }
       if (!skippedPos && HERE_POS_ARG_WRAPPERS.has(activeWrap) && (activeWrap === 'timeout' || !sawPid)) { skippedPos = true; i++; continue; }
@@ -104,7 +87,7 @@ function startsWithPosixShellNoC(toks: readonly string[], depth = 0): boolean {
     if (ENV_ASSIGN_TOK_RE.test(t) || isSubstLikePrefixTok(t)) { i++; continue; }
     const slash = Math.max(t.lastIndexOf('/'), t.lastIndexOf('\\'));
     const base = (slash >= 0 ? t.slice(slash + 1) : t).toLowerCase().replace(/\.exe$/, '');
-    if (Object.hasOwn(HERE_WRAP_VAL_FLAGS, base) || HERE_EXTRA_WRAPPERS.has(base)) {
+    if (Object.hasOwn(SYSTEM_WRAPPER_VALUE_FLAGS, base) || HERE_EXTRA_WRAPPERS.has(base)) {
       activeWrap = base;
       skippedPos = false;
       sawPid = false;

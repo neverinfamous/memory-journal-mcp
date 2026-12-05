@@ -77,6 +77,7 @@ export function systemInterceptor(ctx: ExecutionContext): void {
   const preStructCmd = ctx.cmdBasename.toLowerCase();
   let activeDerived = derived;
   runStructuralInterceptors(ctx, derived, inline);
+  // [INVARIANT]: Second pass after wsl/wsl.exe unwrapping must mirror primary pipeline stages before rewriteInlineInterpreterScripts so unwrapped commands cannot bypass guards.
   if (ctx.payload.type === 'command' && (preStructCmd === 'wsl' || preStructCmd === 'wsl.exe')) {
     const postStructCmd = ctx.cmdBasename.toLowerCase();
     if (postStructCmd !== preStructCmd && postStructCmd !== 'wsl' && postStructCmd !== 'wsl.exe') {

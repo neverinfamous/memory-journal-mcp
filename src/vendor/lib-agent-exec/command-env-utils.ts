@@ -338,6 +338,18 @@ function parseWindowsPathDirs(pathEnv: string, entry: WindowsPathCacheEntry): st
   return dirs;
 }
 
+function probeWindowsDirExists(dirPath: string): boolean {
+  try {
+    return fs.statSync(dirPath, { throwIfNoEntry: false })?.isDirectory() === true;
+  } catch (err: unknown) {
+    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES' && code !== 'EPERM' && code !== 'EBUSY') {
+      console.error(`⚠️ PATH directory probe warning (${dirPath}): ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return false;
+  }
+}
+
 function scanWindowsPathDirs(cmd: string, pathEnv: string, pathEntry: WindowsPathCacheEntry, extsToCheck: readonly string[]): string {
   const dirs = parseWindowsPathDirs(pathEnv, pathEntry);
   const checkDirExists = extsToCheck.length > 1;
@@ -345,7 +357,7 @@ function scanWindowsPathDirs(cmd: string, pathEnv: string, pathEntry: WindowsPat
     if (checkDirExists) {
       let exists = pathEntry.dirExists.get(p);
       if (exists === undefined) {
-        exists = fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() === true;
+        exists = probeWindowsDirExists(p);
         pathEntry.dirExists.set(p, exists);
       }
       if (!exists) continue;
@@ -409,7 +421,8 @@ export function resolveWindowsCommand(cmd: string, cwd: string, payloadEnv?: Rec
   let bunHitRejected = false;
   if (!cmdLower.endsWith('.ps1') && typeof Bun !== 'undefined' && typeof Bun.which === 'function') {
     triedBunWhich = true;
-    const bunHit = Bun.which(cmd, { PATH: pathEnv });
+    const whichPath = pathEnv.includes('"') ? parseWindowsPathDirs(pathEnv, pathEntry).join(path.delimiter) : pathEnv;
+    const bunHit = Bun.which(cmd, { PATH: whichPath });
     if (
       bunHit !== null
       && WIN_CMD_SCRIPT_EXTS.has(path.extname(bunHit).toLowerCase())

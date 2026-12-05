@@ -1,4 +1,5 @@
 // @ts-nocheck
+// [BOUNDARY]: Keep free of heavy parser/interceptor/Zod imports (shell-ir, argv, zod, interceptors) so --help and flag lookups avoid eager evaluation.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';

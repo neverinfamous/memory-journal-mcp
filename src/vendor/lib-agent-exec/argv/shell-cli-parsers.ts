@@ -4,7 +4,8 @@
  * and PowerShell (`pwsh`/`powershell`), replacing nested regex lookaheads (`POSIX_PRE_C_FLAGS`,
  * `PWSH_PRE_C_FLAGS`, `IMPLICIT_PWSH_REGEX`).
  */
-import { isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag, isPwshValueFlag } from './tool-specs.js';
+import { parseShortOptionCluster } from './argv-scanner.js';
+import { charSetFrom, isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag, isPwshValueFlag, normalizePwshFlagToken } from './tool-specs.js';
 
 export interface PosixShellParseInfo {
   readonly sawInteractive: boolean;
@@ -111,7 +112,60 @@ export function parsePosixShellInvocation(args: readonly string[]): PosixShellPa
   return buildPosixResult(state, undefined, []);
 }
 
-function isKnownPwshBoolPrefix(head: string): boolean {
+const JS_SHORT_INLINE_ALLOWED_NODE = new Set(['e', 'p', 'c', 'i']);
+const JS_SHORT_INLINE_ALLOWED_OTHER = new Set(['e', 'p', 'i']);
+const JS_SHORT_INLINE_NON_VAL_CHARS = new Set(['r', 'C', 'L', 'd', 'l', 'F', 'P']);
+const PY_SHORT_INLINE_VAL_CHARS: ReadonlySet<string> = charSetFrom('c');
+const PY_SHORT_INLINE_NON_VAL_CHARS: ReadonlySet<string> = charSetFrom('WXmQ');
+
+export interface ClassifiedShortInline {
+  readonly isInline: boolean;
+  readonly isPrint: boolean;
+  readonly attachedCode?: string;
+  readonly attachedPrefix?: string;
+}
+
+/**
+ * [INTENT]: Classify bundled JS runtime inline flags (`-e`, `-p`, `-pe`, `-ep`, `-ie`, and `-ce` for Node),
+ * keeping `-c` excluded for `bun` (where `-c` means `--config`).
+ */
+export function classifyJsInlineShortFlag(lowerInterp: string, arg: string): { isInline: boolean; isPrint: boolean } | null {
+  if (arg.startsWith('--') || !arg.startsWith('-') || arg.length < 2) return null;
+  const allowed = lowerInterp === 'node' ? JS_SHORT_INLINE_ALLOWED_NODE : JS_SHORT_INLINE_ALLOWED_OTHER;
+  let sawE = false;
+  let sawP = false;
+  for (let k = 1; k < arg.length; k++) {
+    const ch = arg.charAt(k);
+    if (JS_SHORT_INLINE_NON_VAL_CHARS.has(ch) || !allowed.has(ch)) return null;
+    if (ch === 'e') sawE = true;
+    else if (ch === 'p') sawP = true;
+  }
+  return sawE || sawP ? { isInline: true, isPrint: sawP } : null;
+}
+
+/**
+ * [INTENT]: Classify bundled short inline script flags for Python (`-uc`, `-c<code>`, `-uc<code>`) and JS runtimes.
+ */
+export function classifyShortInlineFlag(lowerInterp: string, arg: string): ClassifiedShortInline | null {
+  if (arg.startsWith('--') || !arg.startsWith('-') || arg.length < 3) return null;
+  if (lowerInterp === 'python' || lowerInterp === 'python3') {
+    const c = parseShortOptionCluster(arg, PY_SHORT_INLINE_VAL_CHARS);
+    if (c === null || c.terminalChar !== 'c') return null;
+    if (c.prefixFlags.some(f => PY_SHORT_INLINE_NON_VAL_CHARS.has(f))) return null;
+    return {
+      isInline: true,
+      isPrint: false,
+      ...(c.attachedValue !== undefined ? { attachedCode: c.attachedValue } : {}),
+      ...(c.prefixFlags.length > 0 ? { attachedPrefix: `-${c.prefixFlags.join('')}` } : {}),
+    };
+  }
+  if (lowerInterp === 'node' || lowerInterp === 'bun' || lowerInterp === 'tsx' || lowerInterp === 'ts-node') {
+    return classifyJsInlineShortFlag(lowerInterp, arg);
+  }
+  return null;
+}
+
+export function isKnownPwshBoolPrefix(head: string): boolean {
   if (PWSH_BOOL_FLAGS.has(head)) return true;
   if (!head.startsWith('-') || head.length < 4) return false;
   return '-nologo'.startsWith(head) || '-noprofile'.startsWith(head) || '-noninteractive'.startsWith(head);
@@ -121,7 +175,11 @@ function isKnownPwshBoolPrefix(head: string): boolean {
  * [INTENT]: Linearly classify a `pwsh` / `powershell` invocation's pre-command flags (`-NoExit`,
  * `-File`, `-Command`/`-EncodedCommand`, `-Help`/`-Version`, or implicit command positional).
  */
-export function parsePwshShellInvocation(args: readonly string[]): PwshShellParseInfo {
+interface PwshShellParseDetailed extends PwshShellParseInfo {
+  readonly inlineStartIdx: number;
+}
+
+function parsePwshShellInvocationDetailed(args: readonly string[]): PwshShellParseDetailed {
   let hasNoExit = false;
   let sawHelp = false;
 
@@ -135,6 +193,7 @@ export function parsePwshShellInvocation(args: readonly string[]): PwshShellPars
         kind: hasPost ? 'implicit-cmd' : (sawHelp ? 'help-or-version' : 'bare'),
         hasInlineOperand: hasPost,
         inlineBody: hasPost ? args.slice(i + 1).join(' ') : undefined,
+        inlineStartIdx: hasPost ? i + 1 : -1,
       };
     }
     const low = raw.toLowerCase();
@@ -142,11 +201,17 @@ export function parsePwshShellInvocation(args: readonly string[]): PwshShellPars
       const attached = raw.length > 3 ? raw.slice(3) : undefined;
       const hasAttached = attached !== undefined && attached.length > 0;
       const tail = hasAttached ? [attached, ...args.slice(i + 1)] : args.slice(i + 1);
-      return { hasNoExit, kind: 'inline-cmd', hasInlineOperand: hasAttached || i + 1 < args.length, inlineBody: tail.join(' ') };
+      const hasOp = hasAttached || i + 1 < args.length;
+      return {
+        hasNoExit,
+        kind: 'inline-cmd',
+        hasInlineOperand: hasOp,
+        inlineBody: tail.join(' '),
+        inlineStartIdx: hasAttached ? i : (i + 1 < args.length ? i + 1 : -1),
+      };
     }
-    const colonIdx = low.indexOf(':');
-    const hasSlashInHead = low.startsWith('/') && (colonIdx !== -1 ? (low.includes('/', 1) && low.indexOf('/', 1) < colonIdx) : low.includes('/', 1));
-    const normLow = low.startsWith('/') && low !== '/?' && !hasSlashInHead ? `-${low.slice(1)}` : low;
+    const normLow = normalizePwshFlagToken(low);
+    const colonIdx = normLow.indexOf(':');
     const head = colonIdx !== -1 ? normLow.slice(0, colonIdx) : normLow;
     const colonVal = colonIdx !== -1 ? raw.slice(colonIdx + 1) : undefined;
 
@@ -159,20 +224,26 @@ export function parsePwshShellInvocation(args: readonly string[]): PwshShellPars
       sawHelp = true;
       continue;
     }
-    if (isPwshFileFlag(head)) return { hasNoExit, kind: 'file', hasInlineOperand: false, inlineBody: undefined };
+    if (isPwshFileFlag(head)) return { hasNoExit, kind: 'file', hasInlineOperand: false, inlineBody: undefined, inlineStartIdx: -1 };
     if (isPwshEncodedCommandFlag(head)) {
       const hasOp = (colonVal !== undefined && colonVal.length > 0) || i + 1 < args.length;
-      return { hasNoExit, kind: 'inline-cmd', hasInlineOperand: hasOp, inlineBody: undefined };
+      return { hasNoExit, kind: 'inline-cmd', hasInlineOperand: hasOp, inlineBody: undefined, inlineStartIdx: -1 };
     }
     if (isPwshCommandFlag(head)) {
       const hasColon = colonVal !== undefined && colonVal.length > 0;
       const parts = hasColon ? [colonVal, ...args.slice(i + 1)] : args.slice(i + 1);
-      return { hasNoExit, kind: 'inline-cmd', hasInlineOperand: hasColon || i + 1 < args.length, inlineBody: parts.join(' ') };
+      return {
+        hasNoExit,
+        kind: 'inline-cmd',
+        hasInlineOperand: hasColon || i + 1 < args.length,
+        inlineBody: parts.join(' '),
+        inlineStartIdx: hasColon ? i : (i + 1 < args.length ? i + 1 : -1),
+      };
     }
     if (head.length >= 2 && '-version'.startsWith(head)) {
       if (colonVal !== undefined && PWSH_VER_NUM_RE.test(colonVal)) continue;
       if (colonVal === undefined && PWSH_VER_NUM_RE.test(args[i + 1] ?? '')) i += 1;
-      else sawHelp = true;
+      else if (head !== '-v' || i === args.length - 1) sawHelp = true;
       continue;
     }
     if (isPwshValueFlag(head)) {
@@ -180,8 +251,20 @@ export function parsePwshShellInvocation(args: readonly string[]): PwshShellPars
       continue;
     }
     if (isKnownPwshBoolPrefix(head)) continue;
-    return { hasNoExit, kind: 'implicit-cmd', hasInlineOperand: true, inlineBody: args.slice(i).join(' ') };
+    return { hasNoExit, kind: 'implicit-cmd', hasInlineOperand: true, inlineBody: args.slice(i).join(' '), inlineStartIdx: i };
   }
 
-  return { hasNoExit, kind: sawHelp ? 'help-or-version' : 'bare', hasInlineOperand: false, inlineBody: undefined };
+  return { hasNoExit, kind: sawHelp ? 'help-or-version' : 'bare', hasInlineOperand: false, inlineBody: undefined, inlineStartIdx: -1 };
+}
+
+/** [INTENT]: Classify PowerShell CLI args (flags, inline script bodies, files, help/version, or bare REPL). */
+export function parsePwshShellInvocation(args: readonly string[]): PwshShellParseInfo {
+  const { hasNoExit, kind, hasInlineOperand, inlineBody } = parsePwshShellInvocationDetailed(args);
+  return { hasNoExit, kind, hasInlineOperand, inlineBody };
+}
+
+/** [INTENT]: Return arg index where inline `-Command` PowerShell script begins, or `-1`. */
+export function findPwshInlineScriptStartIndexFromArgs(args: readonly string[]): number {
+  const parsed = parsePwshShellInvocationDetailed(args);
+  return parsed.kind === 'inline-cmd' ? parsed.inlineStartIdx : -1;
 }

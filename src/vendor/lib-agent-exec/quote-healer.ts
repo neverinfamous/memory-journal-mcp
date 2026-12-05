@@ -3,6 +3,7 @@ import { convertToWindowsPath } from './path-convert.js';
 import { hasUnsafeWin32PathSyntax } from './path-safety.js';
 import {
   type FragmentMatch,
+  LEADING_QUOTE_ESC_CLOSE_CHARS,
   MANGLED_QUOTE_LEFT_DELIMS,
   REGEX_SINGLE_CHAR_ESCAPES,
   WIN_MNT_PREFIX_RE,
@@ -118,6 +119,8 @@ function mergeSplitQuotes(inputArgs: string[]): string[] {
 }
 
 const MANGLED_QUOTE_RIGHT_DELIMS = new Set([' ', '\t', '\r', '\n', '|', ')', ']', '}', ',', ';', ':']);
+const ESCAPED_OPEN_TO_CLOSE_BRACKET: Readonly<Record<string, string>> = { '[': ']', '(': ')', '{': '}' };
+const CHAR_CLASS_REGEX_ESC_RE = /^(?:0|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|[bBdDsSwWnrtfv0][^A-Za-z0-9])/;
 
 function isMangledQuoteInnerChar(code: number): boolean {
   return (code >= 97 && code <= 122)
@@ -131,8 +134,9 @@ function isAsciiAlnumCode(code: number): boolean {
 }
 
 /**
- * [INTENT]: Restore PowerShell-mangled `\token\` quotes inside `internalRest` without corrupting
- * regex/JS backslash escapes (`\bresolution\b`, `\s*\.`, `[^\r\n]`, `\/\*`, `PRIMARY\s+KEY\b`).
+ * [INTENT]: Restore PowerShell-mangled `\token\` quotes inside `internalRest` (including array literals
+ * like `[\abc1234\]` and regex-escaped bracket pairs like `\[\schema\\]`) without corrupting regex/JS
+ * backslash escapes (`\bresolution\b`, `\s*\.`, `[^\r\n]`, `\/\*`, `\|\bword\|bar`, `PRIMARY\s+KEY\b`).
  */
 function healInternalMangledQuotes(rest: string): string {
   if (!rest.includes('\\')) return rest;
@@ -141,13 +145,17 @@ function healInternalMangledQuotes(rest: string): string {
   for (let i = 0; i < rest.length; i++) {
     if (rest.charCodeAt(i) !== 92) continue;
     const prevCh = i > 0 ? rest[i - 1] : undefined;
-    if (
-      prevCh !== undefined
-      && (!MANGLED_QUOTE_LEFT_DELIMS.has(prevCh)
-        || isWinDriveColonBeforeSlash(rest, i)
-        || hasOddPrecedingBackslashes(rest, i - 1, lastCopied))
-    ) {
-      continue;
+    let requiredEscClose: string | undefined;
+    if (prevCh !== undefined) {
+      if (!MANGLED_QUOTE_LEFT_DELIMS.has(prevCh) || isWinDriveColonBeforeSlash(rest, i)) {
+        continue;
+      }
+      if (hasOddPrecedingBackslashes(rest, i - 1, lastCopied)) {
+        requiredEscClose = Object.hasOwn(ESCAPED_OPEN_TO_CLOSE_BRACKET, prevCh)
+          ? ESCAPED_OPEN_TO_CLOSE_BRACKET[prevCh]
+          : undefined;
+        if (requiredEscClose === undefined) continue;
+      }
     }
     let j = i + 1;
     let hasAlnum = false;
@@ -157,9 +165,19 @@ function healInternalMangledQuotes(rest: string): string {
     }
     if (j === i + 1 || !hasAlnum || j >= rest.length || rest.charCodeAt(j) !== 92) continue;
     const nextCh = j + 1 < rest.length ? rest[j + 1] : undefined;
-    if (nextCh !== undefined && !MANGLED_QUOTE_RIGHT_DELIMS.has(nextCh)) continue;
+    if (requiredEscClose !== undefined) {
+      if (nextCh !== '\\' || rest[j + 2] !== requiredEscClose) continue;
+    } else if (nextCh !== undefined && !MANGLED_QUOTE_RIGHT_DELIMS.has(nextCh)) {
+      // [INVARIANT]: Unescaped `[` character classes (e.g. `[\s/\\]`, `[\w.-\\]`) never pair with an escaped `\\]` close.
+      const isEscapedCloseDelim = prevCh !== '['
+        && nextCh === '\\'
+        && j + 2 < rest.length
+        && LEADING_QUOTE_ESC_CLOSE_CHARS.has(rest[j + 2] ?? '');
+      if (!isEscapedCloseDelim) continue;
+    }
     const inner = rest.slice(i + 1, j);
     if (inner.length === 1 && REGEX_SINGLE_CHAR_ESCAPES.has(inner)) continue;
+    if (prevCh === '[' && requiredEscClose === undefined && CHAR_CLASS_REGEX_ESC_RE.test(inner)) continue;
     out += `${rest.slice(lastCopied, i)}"${inner}"`;
     lastCopied = j + 1;
     i = j;

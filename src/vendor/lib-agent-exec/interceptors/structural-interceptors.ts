@@ -1,10 +1,11 @@
 // @ts-nocheck
 import { AGENT_NATIVE_TOOL_SET, ECOSYSTEM_MCP_TOOL_SET, type ExecutionContext } from './types.js';
+import { SYSTEM_WRAPPER_CHAIN_SET, SYSTEM_WRAPPER_VALUE_FLAGS, isPwshValueFlag, normalizePwshFlagToken } from '../argv/tool-specs.js';
 import { FLAGS_WITH_ARG_SET_BY_TOOL, JQ_TWO_ARG_FLAGS, convertToWslPath, findPatternExprIndex, inspectCombinedShortFlag } from '../command-utils.js';
 import { getAgentExecReadmeUrl, getUnquoted, hasJournalctlFollowFlag, hasJqShortOrLongFlag, hasPreDoubleDashHelpOrVersion, hasSshKeygenNonInteractiveFlags, hasTailFollowFlag, hasXargsArgFile, hasXargsHelpOrVersionFlag } from './utils.js';
 import { isGrepMissingInputTarget, parseGrepSearchArgs } from './grep-arg-parser.js';
 import { handleRipgrepInterception } from './ripgrep-interceptor.js';
-import { isPwshEncodedCommandFlag, isPwshFileFlag, isPwshInlineStopFlag } from './system-command-context.js';
+import { isPwshEncodedCommandFlag, isPwshFileFlag, isPwshInlineStopFlag, stripExeForWsl } from './system-command-context.js';
 import { tryUnwrapDirectWslExec, unwrapWslExecToInnerCommand } from './wsl-exec-unwrap.js';
 
 const EMBEDDED_WIN_SHELL_CMDS = new Set(['pwsh', 'pwsh.exe', 'powershell', 'powershell.exe', 'cmd', 'cmd.exe']);
@@ -12,7 +13,7 @@ const EMBEDDED_WIN_SHELL_CMDS = new Set(['pwsh', 'pwsh.exe', 'powershell', 'powe
 function rewriteInlineShellToBashIfNeeded(ctx: ExecutionContext, originalCmd: string, inlineFlag: string, innerCmdStr: string): boolean {
   const isWinShell = EMBEDDED_WIN_SHELL_CMDS.has(originalCmd.toLowerCase());
   if (!isWinShell || ctx.payload.type !== 'command') return false;
-  if (isPwshEncodedCommandFlag(inlineFlag)) return false;
+  if (isPwshEncodedCommandFlag(normalizePwshFlagToken(inlineFlag.toLowerCase()))) return false;
   ctx.cmdBasename = 'bash';
   ctx.args = ['-c', innerCmdStr];
   ctx.payload.command = 'bash';
@@ -90,7 +91,11 @@ function isAwkSedJqSafeWithoutMorePositionals(cmd: string, args: readonly string
   return false;
 }
 
-const CLAUSE_WRAPPER_CMDS = new Set(['if', 'then', 'elif', 'else', 'do', 'while', 'until', 'time', 'command', 'builtin', 'nohup', 'exec', 'sudo', 'env']);
+const CLAUSE_WRAPPER_CMDS = new Set([
+  ...SYSTEM_WRAPPER_CHAIN_SET,
+  'if', 'then', 'elif', 'else', 'do', 'while', 'until', 'command', 'builtin',
+]);
+const CLAUSE_POS_OPERAND_WRAPPERS = new Set(['timeout', 'chrt', 'taskset']);
 
 const CLAUSE_SPLIT_RE = /[;\n|&]+/;
 const CLAUSE_LEAD_STRIP_RE = /^[\s({!]+/;
@@ -107,10 +112,23 @@ function parseClauseHeads(stripped: string): Array<{ head: string; argCount: num
     if (cleaned.length === 0) continue;
     const parts = cleaned.split(CLAUSE_WS_RE).filter(Boolean);
     let idx = 0;
+    let activeWrap = '';
+    let skippedWrapPos = false;
     while (idx < parts.length) {
       const tok = parts[idx] ?? '';
-      if (!(CLAUSE_ENV_ASSIGN_RE.test(tok) || CLAUSE_WRAPPER_CMDS.has(tok) || (idx > 0 && tok.startsWith('-')))) break;
-      idx++;
+      if (tok === '--') { idx++; activeWrap = ''; skippedWrapPos = false; continue; }
+      if (activeWrap.length > 0 && tok.startsWith('-')) {
+        const valFlags = SYSTEM_WRAPPER_VALUE_FLAGS[activeWrap] ?? SYSTEM_WRAPPER_VALUE_FLAGS[activeWrap.replace(/\.exe$/i, '')];
+        if (!tok.includes('=') && valFlags?.has(tok) === true) { idx += 2; continue; }
+        idx++; continue;
+      }
+      if (activeWrap.length > 0 && !skippedWrapPos && CLAUSE_POS_OPERAND_WRAPPERS.has(activeWrap.replace(/\.exe$/i, ''))) {
+        skippedWrapPos = true; idx++; continue;
+      }
+      if (CLAUSE_ENV_ASSIGN_RE.test(tok)) { idx++; continue; }
+      const tokBase = tok.replace(CLAUSE_PATH_DIR_RE, '').toLowerCase();
+      if (CLAUSE_WRAPPER_CMDS.has(tokBase)) { activeWrap = tokBase; skippedWrapPos = false; idx++; continue; }
+      break;
     }
     const rawHead = parts[idx];
     if (rawHead === undefined || rawHead.length === 0) continue;
@@ -126,16 +144,17 @@ function parseClauseHeads(stripped: string): Array<{ head: string; argCount: num
 
 function switchEmbeddedShellToWsl(
   ctx: ExecutionContext, originalCmd: string, inlineFlag: string, innerCmdStr: string, reason: string, args: readonly string[],
-): void {
+): boolean {
   const lowerOrig = originalCmd.toLowerCase();
   if ((lowerOrig === 'wsl' || lowerOrig === 'wsl.exe') && (inlineFlag === '-e' || inlineFlag === '--exec')) {
-    if (!unwrapWslExecToInnerCommand(ctx, args)) return;
+    if (!unwrapWslExecToInnerCommand(ctx, args)) return false;
     ctx.payload.target = 'wsl2';
   } else {
     ctx.payload.target = 'wsl2';
     rewriteInlineShellToBashIfNeeded(ctx, originalCmd, inlineFlag, innerCmdStr);
   }
   console.error(`\n   🛠️ AUTONOMOUS HEALING: ${reason} Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`);
+  return true;
 }
 
 function rewriteEmbeddedShellTargetToWsl(
@@ -148,19 +167,19 @@ function rewriteEmbeddedShellTargetToWsl(
 ): void {
   const payload = ctx.payload;
   if (payload.target === 'wsl2') return;
-  const stripped = getUnquoted(innerCmdStr).toLowerCase();
+  const lowerOrig = originalCmd.toLowerCase();
+  const isPwshOrigin = STRUCTURAL_PWSH_SET.has(lowerOrig);
+  const dialect = isPwshOrigin ? 'pwsh' : (lowerOrig === 'cmd' || lowerOrig === 'cmd.exe' ? 'cmd' : 'posix');
+  const stripped = getUnquoted(innerCmdStr, dialect).toLowerCase();
   const clauses = parseClauseHeads(stripped);
-  const isPwshOrigin = STRUCTURAL_PWSH_SET.has(originalCmd.toLowerCase());
 
   const networkHeads = isPwshOrigin ? NETWORK_HEADS_BASE : NETWORK_HEADS_WIN;
   if (clauses.some(c => networkHeads.has(c.head))) {
-    switchEmbeddedShellToWsl(ctx, originalCmd, inlineFlag, innerCmdStr, 'Network request command in shell string detected.', args);
-    return;
+    if (switchEmbeddedShellToWsl(ctx, originalCmd, inlineFlag, innerCmdStr, 'Network request command in shell string detected.', args)) return;
   }
   const searchHeads = isPwshOrigin ? SEARCH_HEADS_BASE : SEARCH_HEADS_WIN;
   if (clauses.some(c => searchHeads.has(c.head))) {
-    switchEmbeddedShellToWsl(ctx, originalCmd, inlineFlag, innerCmdStr, 'Search command in shell string detected.', args);
-    return;
+    if (switchEmbeddedShellToWsl(ctx, originalCmd, inlineFlag, innerCmdStr, 'Search command in shell string detected.', args)) return;
   }
   const viewClause = clauses.find(c => VIEW_CLAUSE_HEADS.has(c.head));
   const isMultiFilePwshCat = viewClause !== undefined &&
@@ -168,17 +187,14 @@ function rewriteEmbeddedShellTargetToWsl(
     isPwshOrigin &&
     viewClause.argCount > 1;
   if (viewClause !== undefined && !isMultiFilePwshCat) {
-    switchEmbeddedShellToWsl(ctx, originalCmd, inlineFlag, innerCmdStr, 'File view command in shell string detected.', args);
-    return;
+    if (switchEmbeddedShellToWsl(ctx, originalCmd, inlineFlag, innerCmdStr, 'File view command in shell string detected.', args)) return;
   }
   if (clauses.some(c => FILE_OP_HEADS.has(c.head))) {
-    switchEmbeddedShellToWsl(ctx, originalCmd, inlineFlag, innerCmdStr, 'File operation command in shell string detected.', args);
-    return;
+    if (switchEmbeddedShellToWsl(ctx, originalCmd, inlineFlag, innerCmdStr, 'File operation command in shell string detected.', args)) return;
   }
   const dirHeads = isPwshOrigin ? DIR_HEADS_BASE : DIR_HEADS_WIN;
   if (clauses.some(c => dirHeads.has(c.head))) {
-    switchEmbeddedShellToWsl(ctx, originalCmd, inlineFlag, innerCmdStr, 'Directory list command in shell string detected.', args);
-    return;
+    if (switchEmbeddedShellToWsl(ctx, originalCmd, inlineFlag, innerCmdStr, 'Directory list command in shell string detected.', args)) return;
   }
 
   if (tryUnwrapDirectWslExec(ctx, originalCmd, inlineFlag, args, STRUCTURAL_SHELL_SET)) return;
@@ -203,7 +219,7 @@ function translateNativeToolInvocation(ctx: ExecutionContext, originalCmd: strin
       if (isWord) rgFlags.push('-w');
       if (!isRegex) rgFlags.push('-F');
       if (pattern.startsWith('-')) rgFlags.push('-e');
-      ctx.args = [...rgFlags, pattern, searchPath];
+      ctx.args = [...rgFlags, pattern, ...(searchPath.startsWith('-') ? ['--', searchPath] : [searchPath])];
       if ('command' in ctx.payload) { ctx.payload.command = 'rg'; ctx.payload.args = ctx.args; }
       console.error(`\n   💡 AGENT HINT: 'grep_search' executed directly as CLI command.`);
       console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating 'grep_search' to ripgrep (rg)... (Frictionless Recovery)\x1b[0m`);
@@ -212,7 +228,7 @@ function translateNativeToolInvocation(ctx: ExecutionContext, originalCmd: strin
     }
     if (searchPath.length > 0) {
       ctx.cmdBasename = 'rg';
-      ctx.args = ['--files', searchPath];
+      ctx.args = ['--files', ...(searchPath.startsWith('-') ? ['--', searchPath] : [searchPath])];
       if ('command' in ctx.payload) { ctx.payload.command = 'rg'; ctx.payload.args = ctx.args; }
       console.error(`\n   💡 AGENT HINT: 'grep_search' executed directly as CLI command without search pattern.`);
       console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating 'grep_search' to ripgrep (rg) --files... (Frictionless Recovery)\x1b[0m`);
@@ -260,16 +276,11 @@ interface StructuralDerived {
   grepValidated?: boolean;
 }
 
-const PWSH_OPT_VALUE_FLAGS = new Set([
-  '-executionpolicy', '-ep', '-workingdirectory', '-wd', '-inputformat', '-if',
-  '-outputformat', '-of', '-configurationname', '-configurationfile', '-settingsfile', '-custompipename', '-windowstyle', '-w',
-]);
-
 function hasPwshNonImplicitFlag(args: readonly string[]): boolean {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined) continue;
-    const lower = arg.toLowerCase();
+    const lower = normalizePwshFlagToken(arg.toLowerCase());
     const colonIdx = lower.indexOf(':');
     const head = colonIdx !== -1 ? lower.slice(0, colonIdx) : lower;
     if (head === '--' || isPwshInlineStopFlag(head)) return false;
@@ -280,7 +291,7 @@ function hasPwshNonImplicitFlag(args: readonly string[]): boolean {
       if ((head === '-v' || head === '-version') && colonIdx === -1 && i === args.length - 1) return true;
       continue;
     }
-    if (colonIdx === -1 && PWSH_OPT_VALUE_FLAGS.has(head)) { i++; continue; }
+    if (colonIdx === -1 && isPwshValueFlag(head)) { i++; continue; }
     if ((head !== '-f' && isPwshFileFlag(head)) || PWSH_HELP_VERSION_FLAGS.has(head)) return true;
     if (head === '-f' && (colonIdx !== -1 || i + 1 < args.length)) return true;
   }
@@ -295,6 +306,7 @@ function exitBlockedStructural(hint: string, ...details: string[]): never {
 
 function routeWslWithMap(ctx: ExecutionContext, msg: string, mapArg: (arg: string, idx: number) => string = convertToWslPath): void {
   ctx.payload.target = 'wsl2';
+  stripExeForWsl(ctx, true);
   let out: string[] | null = null;
   for (let i = 0; i < ctx.args.length; i++) {
     const a = ctx.args[i] ?? ''; const m = mapArg(a, i);
@@ -328,7 +340,7 @@ const GPG_NON_STDIN_FLAGS = new Set([
 function guardShellAndInteractiveTools(ctx: ExecutionContext, derived: StructuralDerived, hasInlineCmd: boolean, inlineFlag: string, innerCmdStr: string): boolean {
   const { cmd, cmdBasename, originalCmd, args, isCommand } = derived;
   if (isCommand && STRUCTURAL_PWSH_SET.has(originalCmd)) {
-    if (hasInlineCmd && isPwshEncodedCommandFlag(inlineFlag)) exitBlockedStructural(`Inline '-EncodedCommand' shell wrappers are blocked by agent-exec to prevent bypasses.`);
+    if (hasInlineCmd && isPwshEncodedCommandFlag(normalizePwshFlagToken(inlineFlag.toLowerCase()))) exitBlockedStructural(`Inline '-EncodedCommand' shell wrappers are blocked by agent-exec to prevent bypasses.`);
     if (!hasInlineCmd && args.length > 0 && !hasPwshNonImplicitFlag(args)) {
       exitBlockedStructural(
         `You attempted to run an inline shell command implicitly via powershell.`,
@@ -338,7 +350,7 @@ function guardShellAndInteractiveTools(ctx: ExecutionContext, derived: Structura
       );
     }
     if (hasInlineCmd) {
-      const stripped = getUnquoted(innerCmdStr);
+      const stripped = getUnquoted(innerCmdStr, 'pwsh');
       if (stripped.includes('&&') || stripped.includes('||') || stripped.includes('|') || stripped.includes('>')) exitBlockedStructural(`In PowerShell, avoid using '&&', '||', '|', and '>'. You MUST use semicolons (;) for simple commands, or use a WSL2 JSON payload for POSIX pipelines.`);
     }
   }

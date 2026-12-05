@@ -1,5 +1,6 @@
 // @ts-nocheck
 import path from 'node:path';
+import { normalizeToolBasename } from './argv/tool-specs.js';
 import { isPwsh, isCmd } from './command-utils.js';
 import { buildNonCodeSpans, createCodeScanState, isIndexInSpans, stepCodeScanState, type CodeScanState } from './quote-spans.js';
 import type { ExecPayload } from './schema.js';
@@ -387,7 +388,7 @@ function tryHealSqlCallAt(
   const rawBody = code.slice(openParenIdx + 1, closeParenIdx)
     .replace(SQL_LEADING_SLASH_RE, '$1')
     .replace(SQL_TRAILING_SLASH_RE, (m, slashes: string, ws: string) => (slashes.length % 2 === 1 ? `${slashes.slice(0, -1)}${ws}` : m))
-    .replace(SQL_ESCAPE_BACKTICK_RE, (_m, slashes: string, tok: string) => (slashes.length % 2 === 1 ? `${slashes}\\\\${tok}` : `${slashes}\\${tok}`));
+    .replace(SQL_ESCAPE_BACKTICK_RE, (_m, slashes: string, tok: string) => (slashes.length % 2 === 1 ? `${slashes}${tok}` : `${slashes}\\${tok}`));
   return { openParenIdx, closeParenIdx, sqlLiteral: `\`${rawBody}\`` };
 }
 
@@ -438,7 +439,7 @@ const INTERPRETER_EXT_MAP: Readonly<Record<string, string>> = {
 };
 
 function mapInterpreterExtension(interp: string, fallback: string): string {
-  const base = path.basename(interp.trim().toLowerCase()).replace(/\.(?:exe|cmd|bat)$/i, '');
+  const base = normalizeToolBasename(interp.trim());
   if (Object.hasOwn(INTERPRETER_EXT_MAP, base)) return INTERPRETER_EXT_MAP[base] ?? fallback;
   if (base.includes('python')) return '.py';
   if (base.includes('pwsh') || base.includes('powershell')) return '.ps1';

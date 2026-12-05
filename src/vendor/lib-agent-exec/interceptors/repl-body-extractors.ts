@@ -1,5 +1,7 @@
 // @ts-nocheck
 import path from 'node:path';
+import { PM_WRAPPER_BASES, normalizePwshFlagToken, readEnvSplitFlagValue } from '../argv/tool-specs.js';
+import { parseCmdExeSwitchArg } from '../path-convert.js';
 import { tokenizeEnvSplitString } from '../wsl-env-sanitizer.js';
 import { DOCKER_GLOBAL_VALUE_FLAGS as BASE_DOCKER_GLOBAL_FLAGS, consumesNextDockerGlobalFlag } from './docker-lifecycle-guards.js';
 import { DOCKER_VALUE_FLAGS, absorbsNextDockerShortValue } from './docker-tty-repl-guard.js';
@@ -7,8 +9,9 @@ import { extractKubectlContainerTarget } from './kubectl-interceptor.js';
 import {
   SHELL_BODY_WRAPPER_VALUE_FLAGS, collectSshPositionals, countUnclosedParamFallbacks, expandAttachedWrapperTokens, findPwshCommandIndex,
   findUnwrappedBodyCmdIndex, hasPreDashSuCommand, isDoasInteractiveFlag, isSuOrEnvCommandPrefix, isSudoInteractiveFlag,
-  isWrapperConsumingShortCluster, parseEnvSplitShortFlag, parseSuCommandShortFlag, tokenizeShellSegment, unwrapBodyTokWithDepth, wrapperBase,
+  isWrapperConsumingShortCluster, parseSuCommandShortFlag, tokenizeShellSegment, unwrapBodyTokWithDepth, wrapperBase,
 } from './repl-tui-constants.js';
+import { extractPmWrapperBody, isDirectPmCallPrefixWithFinder } from './repl-pm-extractors.js';
 import { SHELL_BODY_REDIR_RE, classifyTasksetFlag, isWinRelativeExePath, normalizeShellCmdToken, quoteArgvToken, resolveWrapperDoubleDashIndex } from './repl-shell-quote-utils.js';
 import { stripPwshNonDelimBacktickEscapes } from './repl-runtime-parsers.js';
 import { findPosixShellCAndBody, isPwshCommandFlag } from './system-command-context.js';
@@ -18,21 +21,14 @@ import type { ExecutionContext } from './types.js';
 
 export const POSIX_SHELL_EXT_RE = /\.(?:exe|cmd|bat)$/;
 export const DOCKER_CONTAINER_CMDS: ReadonlySet<string> = new Set(['docker', 'docker-compose', 'podman', 'podman-compose', 'kubectl']);
-export const PM_WRAPPER_BASE_SET: ReadonlySet<string> = new Set(['npx', 'pnpx', 'bunx', 'yarn', 'pnpm', 'npm', 'bun']);
-const PM_CALL_CAPABLE_BASES: ReadonlySet<string> = new Set(['npx', 'bunx', 'npm']);
+export const PM_WRAPPER_BASE_SET: ReadonlySet<string> = PM_WRAPPER_BASES;
 
 const DOCKER_VALUE_FLAG_SET: ReadonlySet<string> = new Set(DOCKER_VALUE_FLAGS);
 const DOCKER_GLOBAL_VALUE_FLAGS: ReadonlySet<string> = new Set([...BASE_DOCKER_GLOBAL_FLAGS, '-f', '--file', '-p', '--project-name', '--project-directory', '--env-file', '--profile', '--progress', '--ansi', '--parallel', '--wait-timeout']);
-const PM_WRAPPER_VALUE_FLAGS = new Set(['-C', '--dir', '--cwd', '--prefix', '--filter', '-F', '-p', '--package', '--userconfig', '-w', '--workspace', '--registry', '--cache', '--loglevel', '--globalconfig', '--store-dir', '--reporter', '--mutex', '--network-timeout', '--tag', '--access', '--otp', '--scope', '--auth-type', '--config']);
 const WSL_WRAPPER_VALUE_FLAGS: ReadonlySet<string> = new Set(['-d', '--distribution', '-u', '--user', '--cd', '--shell-type']);
 const POSIX_SHELL_BASE_SET: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh', 'ash', 'dash']);
 const WIN_SHELL_BASE_SET: ReadonlySet<string> = new Set(['pwsh', 'powershell', 'cmd']);
-const PM_DELEGATE_SUBS: ReadonlySet<string> = new Set(['exec', 'x', 'dlx', 'run']);
-const CMD_SLASH_C_RE = /^(?:\/[^\s;|&/]+)*\/[cr](?:[=:]?(.*))$/i;
 const DQ_ESCAPE_META_RE = /([\\"$`])/g;
-const PM_CALL_NEXT_SHORT_RE = /^-[a-bd-oq-zA-Z]*c$/;
-const PM_CALL_ATTACHED_SHORT_RE = /^-[a-bd-oq-zA-Z]*c(.+)$/;
-const PM_PKG_NEXT_SHORT_RE = /^-[a-bd-oq-zA-Z]*p$/;
 const WIN_WRAPPER_EXT_RE = /\.(?:exe|cmd|bat)$/i;
 
 function unwrapBalancedOuterQuotes(text: string): string {
@@ -66,17 +62,18 @@ function extractContainerShellTail(containerCmd: string | null, containerCmdArgs
   if (containerCmd === null) return null;
   const baseCmd = path.posix.basename(containerCmd.replace(/\\/g, '/')).toLowerCase().replace(/\.exe$/, '');
   if (POSIX_SHELL_BASE_SET.has(baseCmd)) {
-    const { bodyIdx } = findPosixShellCAndBody(containerCmdArgs);
-    return bodyIdx !== -1 && containerCmdArgs[bodyIdx] !== undefined ? { body: containerCmdArgs[bodyIdx], isPwsh: false } : null;
+    const { bodyIdx, attachedBody } = findPosixShellCAndBody(containerCmdArgs);
+    const body = attachedBody ?? (bodyIdx !== -1 ? containerCmdArgs[bodyIdx] : undefined);
+    return body !== undefined ? { body, isPwsh: false } : null;
   }
   if (WIN_SHELL_BASE_SET.has(baseCmd)) {
     if (baseCmd === 'cmd') {
-      const cIdx = containerCmdArgs.findIndex(a => CMD_SLASH_C_RE.test(a));
-      if (cIdx !== -1) {
-        const m = CMD_SLASH_C_RE.exec(containerCmdArgs[cIdx] ?? '');
-        const attached = m?.[1] !== undefined && m[1].length > 0 ? [m[1]] : [];
-        const tail = [...attached, ...containerCmdArgs.slice(cIdx + 1)];
+      for (let idx = 0; idx < containerCmdArgs.length; idx++) {
+        const parsed = parseCmdExeSwitchArg(containerCmdArgs[idx] ?? '');
+        if (parsed === null || parsed.kind !== 'c') continue;
+        const tail = parsed.rest.length > 0 ? [parsed.rest, ...containerCmdArgs.slice(idx + 1)] : containerCmdArgs.slice(idx + 1);
         if (tail.length > 0) return { body: unwrapBalancedOuterQuotes(tail.join(' ').trim()), isPwsh: false };
+        break;
       }
     } else {
       const { cmdIdx } = findPwshCommandIndex(containerCmdArgs);
@@ -138,9 +135,10 @@ function resolveShellBodyStartIndices(tokens: readonly string[], shellStartIdx: 
     return { posixBodyIdx: -1, winBodyStartIdx };
   }
   if (base === 'cmd') {
-    const cOff = tail.findIndex(a => CMD_SLASH_C_RE.test(a));
+    const cOff = tail.findIndex(a => parseCmdExeSwitchArg(a)?.kind === 'c');
     if (cOff === -1 || !tail.slice(0, cOff).every(a => a.startsWith('/'))) return { posixBodyIdx: -1, winBodyStartIdx: -1 };
-    const winBodyStartIdx = (tail[cOff] ?? '').length > 2 ? shellStartIdx + 1 + cOff : shellStartIdx + 2 + cOff;
+    const parsedCmd = parseCmdExeSwitchArg(tail[cOff] ?? '');
+    const winBodyStartIdx = (parsedCmd?.rest.length ?? 0) > 0 ? shellStartIdx + 1 + cOff : shellStartIdx + 2 + cOff;
     return { posixBodyIdx: -1, winBodyStartIdx };
   }
   return { posixBodyIdx: -1, winBodyStartIdx: -1 };
@@ -178,79 +176,8 @@ function extractWslWrapperBody(args: readonly string[]): string | null {
   return null;
 }
 
-function readPmCallArg(tok: string, nextTok: string | undefined): { matched: true; script: string | null } | { matched: false } {
-  if (tok === '-c' || tok === '--call' || tok === '--call=' || tok === '-c=') return { matched: true, script: nextTok ?? null };
-  if (tok.startsWith('--call=')) return { matched: true, script: tok.slice('--call='.length) };
-  if (tok.startsWith('-c=')) return { matched: true, script: tok.slice(3) };
-  if (!tok.startsWith('--') && PM_CALL_NEXT_SHORT_RE.test(tok)) return { matched: true, script: nextTok ?? null };
-  if (!tok.startsWith('--') && PM_CALL_ATTACHED_SHORT_RE.test(tok)) return { matched: true, script: tok.slice(tok.indexOf('c') + 1) };
-  return { matched: false };
-}
-
-function extractPmWrapperBody(baseNoExt: string, args: readonly string[], callOnly = false, allowPendingNpm = false): string | null {
-  let sawDelegateSub = !(baseNoExt === 'pnpm' || baseNoExt === 'npm' || baseNoExt === 'bun');
-  let skippedYarnSub = false;
-  let pnpmShellMode = false;
-  const callScripts: string[] = [];
-  const pendingNpmCalls: string[] = [];
-  const finishExtract = (tail?: string | null): string | null => {
-    if (callScripts.includes('__BODY__') || (allowPendingNpm && pendingNpmCalls.includes('__BODY__'))) return '__BODY__';
-    if (callOnly) return null;
-    const parts = tail !== undefined && tail !== null && tail.length > 0 ? [...callScripts, tail] : callScripts;
-    return parts.length > 0 ? parts.join('; ') : null;
-  };
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === undefined) continue;
-    if (a === '--') {
-      if (callScripts.length === 0 && pendingNpmCalls.length > 0) callScripts.push(...pendingNpmCalls);
-      const tail = callOnly || i + 1 >= args.length ? null : (pnpmShellMode ? args.slice(i + 1).join(' ') : joinArgvPreservingQuotes(args.slice(i + 1)));
-      return finishExtract(tail);
-    }
-    const acceptsCallFlag = baseNoExt === 'npx' || baseNoExt === 'bunx' || (baseNoExt === 'npm' && sawDelegateSub);
-    if (acceptsCallFlag || (baseNoExt === 'npm' && !sawDelegateSub)) {
-      const callArg = readPmCallArg(a, args[i + 1]);
-      if (callArg.matched) {
-        if (callArg.script !== null && callArg.script.length > 0) (acceptsCallFlag ? callScripts : pendingNpmCalls).push(callArg.script);
-        if (a === '-c' || a === '--call' || a === '--call=' || a === '-c=' || (!a.startsWith('--') && PM_CALL_NEXT_SHORT_RE.test(a))) i++;
-        continue;
-      }
-    } else if (baseNoExt === 'pnpm' || baseNoExt === 'pnpx') {
-      if (a === '--shell-mode' || a === '--shell-mode=true' || (sawDelegateSub && (a === '-c' || a === '-s'))) {
-        pnpmShellMode = true;
-        continue;
-      }
-    } else if (a === '-c') {
-      i++;
-      continue;
-    }
-    if (PM_WRAPPER_VALUE_FLAGS.has(a) || (!a.startsWith('--') && PM_PKG_NEXT_SHORT_RE.test(a))) { i++; continue; }
-    if (a.startsWith('-')) continue;
-    const low = a.toLowerCase();
-    if (!sawDelegateSub) {
-      if (low === 'test') return callOnly ? null : `${baseNoExt} ${joinArgvPreservingQuotes(args.slice(i))}`;
-      if (PM_DELEGATE_SUBS.has(low)) {
-        if ((low === 'exec' || low === 'x') && pendingNpmCalls.length > 0) {
-          callScripts.push(...pendingNpmCalls);
-          pendingNpmCalls.length = 0;
-        }
-        sawDelegateSub = true;
-        continue;
-      }
-      return null;
-    }
-    if (baseNoExt === 'yarn' && !skippedYarnSub && PM_DELEGATE_SUBS.has(low)) { skippedYarnSub = true; continue; }
-    const posTail = callOnly ? null : (low === 'test' ? `${baseNoExt} ${joinArgvPreservingQuotes(args.slice(i))}` : (pnpmShellMode ? args.slice(i).join(' ') : joinArgvPreservingQuotes(args.slice(i))));
-    return finishExtract(posTail);
-  }
-  return finishExtract();
-}
-
 export function isDirectPmCallPrefix(base: string, segTokens: readonly string[], segCmdIdx: number): boolean {
-  if (!PM_CALL_CAPABLE_BASES.has(base)) return false;
-  const cmdIdx = segCmdIdx >= 0 ? segCmdIdx : findUnwrappedBodyCmdIndex(segTokens);
-  if (cmdIdx < 0 || cmdIdx >= segTokens.length) return false;
-  return extractPmWrapperBody(base, [...segTokens.slice(cmdIdx + 1), '__BODY__'], true, true) === '__BODY__';
+  return isDirectPmCallPrefixWithFinder(base, segTokens, segCmdIdx, findUnwrappedBodyCmdIndex, joinArgvPreservingQuotes);
 }
 
 function extractSuCommandArg(args: readonly string[], idx: number): { matched: true; body: string | null } | { matched: false; isHelp: boolean } {
@@ -265,21 +192,10 @@ function extractSuCommandArg(args: readonly string[], idx: number): { matched: t
 }
 
 function extractEnvSplitBody(args: readonly string[], idx: number): string | null {
-  const a = args[idx] ?? '';
-  const envFlag = parseEnvSplitShortFlag(a);
-  let takesNext = false;
-  let splitVal: string | null = null;
-  if (a === '--split-string' || (envFlag !== null && envFlag.attached.length === 0)) {
-    takesNext = true;
-    splitVal = args[idx + 1] ?? null;
-  } else if (a.startsWith('--split-string=')) {
-    splitVal = a.slice(15);
-  } else if (envFlag !== null) {
-    splitVal = envFlag.attached;
-  }
-  if (splitVal === null) return null;
-  const tailStart = idx + (takesNext ? 2 : 1);
-  const decodedSplit = splitVal.includes('\\') ? joinArgvPreservingQuotes(tokenizeEnvSplitString(splitVal)) : splitVal;
+  const split = readEnvSplitFlagValue(args[idx] ?? '', args[idx + 1]);
+  if (split === null) return null;
+  const tailStart = idx + (split.consumesNext ? 2 : 1);
+  const decodedSplit = split.value.includes('\\') ? joinArgvPreservingQuotes(tokenizeEnvSplitString(split.value)) : split.value;
   if (tailStart >= args.length) return `env ${decodedSplit}`;
   return `env ${decodedSplit} ${joinArgvPreservingQuotes(args.slice(tailStart))}`;
 }
@@ -322,7 +238,7 @@ function extractUnixWrapperBody(baseNoExt: string, args: readonly string[]): str
 export function extractWrapperScriptBody(baseNoExt: string, args: readonly string[]): string | null {
   if (baseNoExt === 'vitest' || baseNoExt === 'jest') return `${baseNoExt} ${joinArgvPreservingQuotes(args)}`.trim();
   if (baseNoExt === 'wsl') return extractWslWrapperBody(args);
-  if (PM_WRAPPER_BASE_SET.has(baseNoExt)) return extractPmWrapperBody(baseNoExt, args);
+  if (PM_WRAPPER_BASE_SET.has(baseNoExt)) return extractPmWrapperBody(baseNoExt, args, joinArgvPreservingQuotes);
   return extractUnixWrapperBody(baseNoExt, args);
 }
 
@@ -353,16 +269,17 @@ export function extractDirectCommandBody(cmdBasename: string, args: readonly str
     return parts.length > 0 ? unwrapBalancedOuterQuotes(parts.join(' ').trim()) : null;
   }
   if (POSIX_SHELL_BASE_SET.has(baseNoExt)) {
-    const { bodyIdx } = findPosixShellCAndBody(args);
-    return bodyIdx !== -1 ? (args[bodyIdx] ?? null) : null;
+    const { bodyIdx, attachedBody } = findPosixShellCAndBody(args);
+    return attachedBody ?? (bodyIdx !== -1 ? (args[bodyIdx] ?? null) : null);
   }
   if (baseNoExt === 'cmd') {
-    const idx = args.findIndex(a => CMD_SLASH_C_RE.test(a));
-    if (idx === -1) return null;
-    const m = CMD_SLASH_C_RE.exec(args[idx] ?? '');
-    const tail = m?.[1] ?? '';
-    const parts = tail.length > 0 ? [tail, ...args.slice(idx + 1)] : args.slice(idx + 1);
-    return parts.filter(p => p.length > 0).length > 0 ? unwrapBalancedOuterQuotes(parts.join(' ').trim()) : null;
+    for (let idx = 0; idx < args.length; idx++) {
+      const parsed = parseCmdExeSwitchArg(args[idx] ?? '');
+      if (parsed === null || parsed.kind !== 'c') continue;
+      const parts = parsed.rest.length > 0 ? [parsed.rest, ...args.slice(idx + 1)] : args.slice(idx + 1);
+      return parts.filter(p => p.length > 0).length > 0 ? unwrapBalancedOuterQuotes(parts.join(' ').trim()) : null;
+    }
+    return null;
   }
   if (baseNoExt === 'ssh') { const pos = collectSshPositionals(args, 'ssh'); return pos.length >= 2 ? pos.slice(1).join(' ') : null; }
   return DOCKER_CONTAINER_CMDS.has(baseNoExt) ? (extractDockerContainerBody(args, baseNoExt === 'kubectl')?.body ?? null) : extractWrapperScriptBody(baseNoExt, args);
@@ -407,7 +324,7 @@ export function isNestedPosixShellCPrefixTokens(rawTokens: readonly string[], ca
   if (shouldDeactivateNonSubshellTail(base, tokens, cmdIdx)) return false;
   if (DOCKER_CONTAINER_CMDS.has(base)) return extractDockerContainerBody([...tokens.slice(cmdIdx + 1), '__BODY__'], base === 'kubectl')?.body === '__BODY__';
   if (PM_WRAPPER_BASE_SET.has(base)) {
-    const extracted = extractPmWrapperBody(base, [...tokens.slice(cmdIdx + 1), '__BODY__'], false, true);
+    const extracted = extractPmWrapperBody(base, [...tokens.slice(cmdIdx + 1), '__BODY__'], joinArgvPreservingQuotes, false, true);
     if (extracted === '__BODY__') return true;
     if (depth < 4 && extracted !== null && extracted.includes('__BODY__') && !extracted.startsWith(`${base} test `)) {
       const innerToks = tokenizeShellSegment(extracted);
@@ -417,13 +334,14 @@ export function isNestedPosixShellCPrefixTokens(rawTokens: readonly string[], ca
   }
   if (base === 'cmd') {
     const remaining = tokens.slice(cmdIdx + 1);
-    return remaining.length > 0 && /^(?:\/[^\s;|&/]+)*\/[cr][=:]?$/i.test(remaining[remaining.length - 1] ?? '') && remaining.slice(0, -1).every(t => /^\/[^\s;|&]+$/.test(t));
+    const lastParsed = remaining.length > 0 ? parseCmdExeSwitchArg(remaining[remaining.length - 1] ?? '') : null;
+    return lastParsed !== null && lastParsed.kind === 'c' && lastParsed.rest.length === 0 && remaining.slice(0, -1).every(t => /^\/[^\s;|&]+$/.test(t));
   }
   if (base === 'pwsh' || base === 'powershell') {
     const remaining = tokens.slice(cmdIdx + 1);
     const { cmdIdx: pwshIdx } = findPwshCommandIndex([...remaining, '__BODY__']);
     if (pwshIdx === -1 || pwshIdx !== remaining.length - 1) return false;
-    const low = (remaining[pwshIdx] ?? '').toLowerCase();
+    const low = normalizePwshFlagToken((remaining[pwshIdx] ?? '').toLowerCase());
     return isPwshCommandFlag(low.endsWith(':') ? low.slice(0, -1) : low);
   }
   if (base === 'ssh') {

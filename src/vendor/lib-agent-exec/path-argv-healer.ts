@@ -108,7 +108,8 @@ function healMcpConfigPaths(args: string[], skip: ReadonlySet<number>, cwd: stri
     const hostRaw = normalizeMntPathForHost(raw);
     const resolved = path.isAbsolute(hostRaw) ? path.normalize(hostRaw) : path.resolve(cwd, hostRaw);
     if (hasUnsafeWin32PathSyntax(resolved) || statPathKind(resolved, cache) !== null) continue;
-    args[index] = arg.replace(MCP_CONFIG_SEP_RE, '.gemini/antigravity-ide/mcp_config.json');
+    const sep = arg.includes('\\') && !arg.includes('/') ? '\\' : '/';
+    args[index] = arg.replace(MCP_CONFIG_SEP_RE, `.gemini${sep}antigravity-ide${sep}mcp_config.json`);
     syncArgs();
     console.error(`\n   💡 AGENT HINT: 'mcp_config.json' is located in '.gemini/antigravity-ide/mcp_config.json', not directly under '.gemini'.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-correcting path to .gemini/antigravity-ide/mcp_config.json... (Frictionless Recovery)\x1b[0m`);
   }

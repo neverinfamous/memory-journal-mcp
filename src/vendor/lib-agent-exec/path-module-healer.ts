@@ -1,6 +1,7 @@
 // @ts-nocheck
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { normalizeToolBasename } from './argv/tool-specs.js';
 import { convertToWslPath } from './command-utils.js';
 import { emitInterceptBanner } from './utils.js';
 import { BARREL_CANDIDATES, CANDIDATE_EXTENSIONS, cachedDirentMap, createPathProbeCache, isFilePath, logPathHeal, normalizeMntPathForHost, statPathKind, type PathProbeCache } from './path-healer.js';
@@ -232,7 +233,7 @@ function emitModuleHealBanners(state: ModuleHealState, deferredLogs?: string[]):
 
 export function healModuleImports(code: string, cwd: string, target?: HealTarget, options?: HealModuleImportOptions): string {
   if (options?.interpreter !== undefined) {
-    const baseInterp = path.basename(options.interpreter.trim().toLowerCase()).replace(/\.(?:exe|cmd|bat)$/i, '');
+    const baseInterp = normalizeToolBasename(options.interpreter.trim());
     if (!JS_TS_INTERPRETERS.has(baseInterp)) return code;
   }
   if (!code.includes("'.") && !code.includes('".')) return code;

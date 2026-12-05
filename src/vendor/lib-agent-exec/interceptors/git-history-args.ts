@@ -17,9 +17,11 @@ const PAIRED_FLAGS: readonly FlagRule[] = [
 ];
 
 export const HISTORY_VALUE_FLAG_SET: ReadonlySet<string> = new Set([
-  '-n', '--max-count', '--skip', '--author', '--committer', '--grep', '--since', '--after',
-  '--until', '--before', '-S', '--pickaxe', '-G', '--patch-search', '-L', '--format', '--pretty',
-  '-U', '--diff-context', '--diff-filter',
+  '-n', '--max-count', '--skip', '--author', '--committer', '--grep', '--grep-reflog',
+  '--since', '--after', '--until', '--before', '-S', '--pickaxe', '-G', '--patch-search',
+  '-L', '--format', '--pretty', '-U', '--diff-context', '--diff-filter',
+  '--date', '--exclude', '--encoding', '-O', '--output', '--inter-hunk-context',
+  '--pathspec-from-file', '--find-object',
 ]);
 
 const PAIRED_FLAG_NAME_SET: ReadonlySet<string> = new Set(PAIRED_FLAGS.flatMap(rule => rule.names));

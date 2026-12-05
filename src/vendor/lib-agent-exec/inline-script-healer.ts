@@ -2,6 +2,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { classifyShortInlineFlag } from './argv/shell-cli-parsers.js';
 import { hasUnsafeNodeOptions } from './environment.js';
 import { createCodeScanState, healStrippedSqlTemplateLiterals, stepCodeScanState } from './eval-healer.js';
 import { healEvalCodePathHallucinations } from './path-eval-healer.js';
@@ -88,6 +89,7 @@ export interface InlineScriptDetails {
   flagIdx: number;
   isPrint: boolean;
   isAttachedEq: boolean;
+  attachedPrefix?: string;
   scriptContent: string;
   inputType: 'module' | 'commonjs' | null;
   stripIndices: number[];
@@ -264,6 +266,18 @@ function findInlineEqFlag(allowed: ReadonlySet<string>, arg: string): string | u
   return allowed.has(flag) ? flag : undefined;
 }
 
+function parseNodeInputTypeFlag(arg: string, nextArg: string | undefined): { value: 'module' | 'commonjs'; consumesNext: boolean } | null {
+  if (arg.startsWith('--input-type=')) {
+    const val = arg.slice('--input-type='.length).toLowerCase();
+    return val === 'module' || val === 'commonjs' ? { value: val, consumesNext: false } : null;
+  }
+  if (arg === '--input-type') {
+    const nextVal = nextArg?.toLowerCase();
+    return nextVal === 'module' || nextVal === 'commonjs' ? { value: nextVal, consumesNext: true } : null;
+  }
+  return null;
+}
+
 export function getInlineScriptDetails(interpreter: string, args: readonly string[]): InlineScriptDetails | null {
   const lower = interpreter.toLowerCase();
   const allowed = Object.hasOwn(INTERPRETER_INLINE_FLAGS, lower) ? INTERPRETER_INLINE_FLAGS[lower] : undefined;
@@ -276,6 +290,7 @@ export function getInlineScriptDetails(interpreter: string, args: readonly strin
   let foundFlagIdx = -1;
   let isPrint = false;
   let isAttachedEq = false;
+  let attachedPrefix: string | undefined;
   let scriptContent: string | null = null;
 
   for (let i = 0; i < args.length; i++) {
@@ -283,11 +298,21 @@ export function getInlineScriptDetails(interpreter: string, args: readonly strin
     if (arg === undefined || arg === '--') break;
 
     if (foundFlagIdx === -1) {
-      if (allowed.has(arg)) {
+      const shortInline = !allowed.has(arg) ? classifyShortInlineFlag(lower, arg) : null;
+      if (allowed.has(arg) || shortInline !== null) {
+        if (shortInline?.attachedCode !== undefined) {
+          foundFlagIdx = i;
+          isPrint = false;
+          isAttachedEq = true;
+          attachedPrefix = shortInline.attachedPrefix;
+          scriptContent = shortInline.attachedCode;
+          continue;
+        }
         const candidate = args[i + 1];
         if (candidate === undefined) return null;
         foundFlagIdx = i;
-        isPrint = arg === '-p' || arg === '--print';
+        attachedPrefix = shortInline?.attachedPrefix;
+        isPrint = shortInline !== null ? shortInline.isPrint : (arg === '-p' || arg === '--print');
         scriptContent = candidate;
         i++;
         continue;
@@ -302,21 +327,16 @@ export function getInlineScriptDetails(interpreter: string, args: readonly strin
       }
     }
 
-    if (lower === 'node' && arg.startsWith('--input-type=')) {
-      const val = arg.slice('--input-type='.length).toLowerCase();
-      if (val === 'module' || val === 'commonjs') {
-        inputType = val;
-        (stripIndices ??= []).push(i);
-        continue;
-      }
-    }
-
-    if (lower === 'node' && arg === '--input-type') {
-      const nextVal = args[i + 1]?.toLowerCase();
-      if (nextVal === 'module' || nextVal === 'commonjs') {
-        inputType = nextVal;
-        (stripIndices ??= []).push(i, i + 1);
-        i++;
+    if (lower === 'node') {
+      const inputTypeMatch = parseNodeInputTypeFlag(arg, args[i + 1]);
+      if (inputTypeMatch !== null) {
+        inputType = inputTypeMatch.value;
+        if (inputTypeMatch.consumesNext) {
+          (stripIndices ??= []).push(i, i + 1);
+          i++;
+        } else {
+          (stripIndices ??= []).push(i);
+        }
         continue;
       }
     }
@@ -326,7 +346,15 @@ export function getInlineScriptDetails(interpreter: string, args: readonly strin
   }
 
   return foundFlagIdx !== -1 && scriptContent !== null
-    ? { flagIdx: foundFlagIdx, isPrint, isAttachedEq, scriptContent, inputType, stripIndices: stripIndices ?? [] }
+    ? {
+        flagIdx: foundFlagIdx,
+        isPrint,
+        isAttachedEq,
+        ...(attachedPrefix !== undefined ? { attachedPrefix } : {}),
+        scriptContent,
+        inputType,
+        stripIndices: stripIndices ?? [],
+      }
     : null;
 }
 
@@ -396,12 +424,13 @@ export function rewriteInlineScriptToTempFile(params: {
     return null;
   }
 
-  const { flagIdx, isPrint, isAttachedEq, scriptContent, inputType, stripIndices } = details;
+  const { flagIdx, isPrint, isAttachedEq, attachedPrefix, scriptContent, inputType, stripIndices } = details;
   emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Transparently rewriting inline ${interpreterName} script to a temporary file execution to avoid quoting bugs... (Frictionless Recovery)`);
 
-  const ext = interpreterName.startsWith('python')
+  const lowerInterp = interpreterName.toLowerCase();
+  const ext = lowerInterp.startsWith('python')
     ? 'py'
-    : (TS_EXT_INTERPRETERS.has(interpreterName)
+    : (TS_EXT_INTERPRETERS.has(lowerInterp)
       ? 'ts'
       : (inputType === 'module' ? 'mjs' : (inputType === 'commonjs' ? 'cjs' : 'js')));
 
@@ -412,12 +441,12 @@ export function rewriteInlineScriptToTempFile(params: {
     `.agent_inline_script_${Date.now()}_${crypto.randomUUID()}.${ext}`
   );
 
-  const skipValidFileRewrite = target !== 'wsl2' && SKIP_VALID_FILE_INTERPRETERS.has(interpreterName);
+  const skipValidFileRewrite = target !== 'wsl2' && SKIP_VALID_FILE_INTERPRETERS.has(lowerInterp);
   const deferredLogs: string[] = [];
   const pathCheckedContent = skipHostProbe
     ? scriptContent
-    : healEvalCodePathHallucinations(scriptContent, cwd, target, { skipValidFileRewrite, interpreter: interpreterName, deferredLogs });
-  let fileContent = interpreterName.startsWith('python')
+    : healEvalCodePathHallucinations(scriptContent, cwd, target, { skipValidFileRewrite, interpreter: lowerInterp, deferredLogs });
+  let fileContent = lowerInterp.startsWith('python')
     ? prependPythonSysPath(pathCheckedContent)
     : healStrippedStringRawLiterals(
         healStrippedSqlTemplateLiterals(pathCheckedContent, deferredLogs),
@@ -428,8 +457,8 @@ export function rewriteInlineScriptToTempFile(params: {
     fileContent = `try {\n  const __res = eval(${JSON.stringify(fileContent)});\n  if (__res !== undefined) console.log(__res);\n} catch (__err) {\n  if (!(__err instanceof SyntaxError)) throw __err;\n  ${fileContent}\n}\n`;
   }
 
-  if (!skipHostProbe && !interpreterName.startsWith('python')) {
-    configureCwdModuleResolution(envOverrides, cwd, interpreterName, target, payloadEnv);
+  if (!skipHostProbe && !lowerInterp.startsWith('python')) {
+    configureCwdModuleResolution(envOverrides, cwd, lowerInterp, target, payloadEnv);
   }
 
   fs.writeFileSync(tmpFile, fileContent, { flag: 'wx', mode: 0o600 });
@@ -445,7 +474,8 @@ export function rewriteInlineScriptToTempFile(params: {
       args.splice(absStripIdx, 1);
     }
   }
-  args.splice(absFlagIdx, flagSpan, tmpFile);
+  if (attachedPrefix !== undefined) args.splice(absFlagIdx, flagSpan, attachedPrefix, tmpFile);
+  else args.splice(absFlagIdx, flagSpan, tmpFile);
   for (const absStripIdx of sortedStrip) {
     if (absStripIdx < absFlagIdx) {
       args.splice(absStripIdx, 1);

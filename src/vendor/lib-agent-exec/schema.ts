@@ -380,6 +380,7 @@ function preprocessPayloadInput(val: unknown, deferredLogs: string[]): unknown {
   return obj;
 }
 
+// [INVARIANT]: Defers z.preprocess healing logs until .transform succeeds so failed parses stay silent; relies on synchronous parsing and reset on entry.
 let pendingSchemaDeferredLogs: string[] | null = null;
 
 export const PayloadSchema = z.preprocess(

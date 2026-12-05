@@ -61,10 +61,12 @@
         "interceptors/docker-lifecycle-guards.ts",
         "interceptors/docker-tty-repl-guard.ts",
         "interceptors/find-interceptor.ts",
+        "interceptors/find-prune-healer.ts",
         "interceptors/git-add-broad-scan.ts",
         "interceptors/git-add-guards.ts",
         "interceptors/git-commit-args.ts",
         "interceptors/git-commit-rewrite.ts",
+        "interceptors/git-config-guards.ts",
         "interceptors/git-editor-guards.ts",
         "interceptors/git-guards.ts",
         "interceptors/git-history-args.ts",
@@ -93,6 +95,7 @@
         "interceptors/repl-help-flags.ts",
         "interceptors/repl-herestring-parsers.ts",
         "interceptors/repl-interactive-stripper.ts",
+        "interceptors/repl-pm-extractors.ts",
         "interceptors/repl-quote-decoder.ts",
         "interceptors/repl-runtime-parsers.ts",
         "interceptors/repl-script-scanner.ts",
@@ -118,6 +121,7 @@
         "interceptors/system-eval-aliases.ts",
         "interceptors/system-eval-healer.ts",
         "interceptors/system-eval-search-healer.ts",
+        "interceptors/system-eval-search-unbundle.ts",
         "interceptors/system-inline-script.ts",
         "interceptors/system-interceptor.ts",
         "interceptors/system-list-arm.ts",
@@ -176,8 +180,8 @@
         "wsl-command-wrapper.ts",
         "wsl-env-sanitizer.ts"
       ],
-      "syncedAt": "2026-12-04T11:46:57.218Z",
-      "syncedFromCommit": "7e2a71d5852595339359a82a92fa309cc0db4c80"
+      "syncedAt": "2026-12-05T17:24:28.613Z",
+      "syncedFromCommit": "91aa0d5fcb730468c35d97a306a10bfb9d466239"
     },
     "commit": {
       "source": ".agents/scripts",

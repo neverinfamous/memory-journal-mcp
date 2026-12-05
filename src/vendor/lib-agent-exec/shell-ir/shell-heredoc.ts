@@ -256,7 +256,7 @@ export function stripPosixLineContinuations(text: string, depth = 0): string {
 }
 
 /** [INTENT]: Remove PowerShell backtick-newline continuations outside single-quoted strings and comments. */
-export function stripPwshLineContinuations(text: string): string {
+export function stripPwshLineContinuations(text: string, depth = 0): string {
   if (!text.includes('`\n') && !text.includes('`\r\n')) return text;
   let out = '';
   let last = 0;
@@ -270,7 +270,17 @@ export function stripPwshLineContinuations(text: string): string {
     if (quote === '"') {
       if (ch === '`') { i++; continue; }
       if (ch === '"' && text[i + 1] === '"') { i++; continue; }
-      if (ch === '$' && text[i + 1] === '(') { i = findDoubleQuotedParenSubstEnd(text, i + 2, 0, true); continue; }
+      if (ch === '$' && text[i + 1] === '(' && depth < 8) {
+        const endRaw = findDoubleQuotedParenSubstEnd(text, i + 2, 0, true);
+        const end = endRaw < text.length ? endRaw : text.length - 1;
+        const slice = text.slice(i, end + 1);
+        if (slice.includes('`\n') || slice.includes('`\r\n')) {
+          out += `${text.slice(last, i)}${stripPwshLineContinuations(slice, depth + 1)}`;
+          last = end + 1;
+        }
+        i = end;
+        continue;
+      }
       if (ch === '"') quote = '';
       continue;
     }
