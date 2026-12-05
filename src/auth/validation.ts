@@ -71,6 +71,8 @@ function isAuditResourceUri(normalizedTarget: string): boolean {
     )
 }
 
+const HAS_URL_STRIPPED_WS_RE = /[\t\r\n]/
+
 function mayBeSensitiveResourceUri(raw: string): boolean {
     const lower = raw.toLowerCase()
     return (
@@ -80,7 +82,8 @@ function mayBeSensitiveResourceUri(raw: string): boolean {
         lower.includes('insights') ||
         raw.includes('%') ||
         raw.includes('..') ||
-        raw.includes('\\')
+        raw.includes('\\') ||
+        HAS_URL_STRIPPED_WS_RE.test(raw)
     )
 }
 
@@ -199,7 +202,8 @@ function isTeamAccessTarget(
             !trimmed.toLowerCase().includes('team') &&
             !trimmed.includes('%') &&
             !trimmed.includes('..') &&
-            !trimmed.includes('\\')
+            !trimmed.includes('\\') &&
+            !HAS_URL_STRIPPED_WS_RE.test(trimmed)
         ) {
             return false
         }

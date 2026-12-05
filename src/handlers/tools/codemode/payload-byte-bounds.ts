@@ -5,6 +5,7 @@
  */
 
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
+import { checkJsonStringStructuralBounds } from '../../../codemode/shared-context-parsers.js'
 import {
     exceedsMaxToolInputElements,
     getValidatedToolInputMax,
@@ -109,6 +110,28 @@ export function checkSerializedByteLimit(val: unknown, limitBytes: number, error
     }
 }
 
+function validateContextPayloadBounds(val: unknown, maxElements: number): string | null {
+    const ctxErr = checkSerializedByteLimit(
+        val,
+        MAX_CONTEXT_BYTES,
+        `Security validation failed: Context exceeds maximum length of ${String(MAX_CONTEXT_BYTES)} bytes`
+    )
+    if (ctxErr !== null || typeof val !== 'string') return ctxErr
+    const trimmed = val.trim()
+    const looksJson =
+        (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+        (trimmed.startsWith('[') && trimmed.endsWith(']'))
+    if (!looksJson) return null
+    const bounds = checkJsonStringStructuralBounds(trimmed, MAX_ESTIMATE_DEPTH, maxElements)
+    if (bounds.overDepth) {
+        return `Security validation failed: Payload exceeds maximum nesting depth of ${String(MAX_ESTIMATE_DEPTH)}`
+    }
+    if (bounds.overElements) {
+        return `Security validation failed: Tool input exceeds maximum of ${String(maxElements)} elements`
+    }
+    return null
+}
+
 export function validateRawPayloadSize(
     params: unknown,
     maxCodeLength: number,
@@ -133,11 +156,7 @@ export function validateRawPayloadSize(
         const val = params[key]
         if (val === undefined || val === null) continue
         if (key === 'context') {
-            const ctxErr = checkSerializedByteLimit(
-                val,
-                MAX_CONTEXT_BYTES,
-                `Security validation failed: Context exceeds maximum length of ${String(MAX_CONTEXT_BYTES)} bytes`
-            )
+            const ctxErr = validateContextPayloadBounds(val, maxElements)
             if (ctxErr !== null) return ctxErr
             continue
         }

@@ -142,7 +142,7 @@ export function isValidProjectPath(p: string, allowedRoots?: string[]): boolean 
     }
     if (decoded !== p) {
         if (
-            /[\0\r\n\t]/.test(decoded) ||
+            PROJECT_KEY_CONTROL_CHAR_RE.test(decoded) ||
             /^[\\/]{2}/.test(decoded.trimStart()) ||
             hasUnsafeAdsColon(decoded) ||
             hasWinReservedDeviceSegment(decoded) ||

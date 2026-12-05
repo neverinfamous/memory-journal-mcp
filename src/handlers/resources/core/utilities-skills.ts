@@ -218,6 +218,7 @@ async function readSingleSkillEntry(
 }
 
 const SKILL_NAME_COLLATOR = new Intl.Collator('en')
+const MAX_SKILLS_DIR_ENTRIES = 10_000
 
 async function scanSkillsDir(
     dir: string,
@@ -228,6 +229,14 @@ async function scanSkillsDir(
         entries = await fs.promises.readdir(dir, { withFileTypes: true })
     } catch {
         return []
+    }
+    if (entries.length > MAX_SKILLS_DIR_ENTRIES) {
+        logger.warning('Skills directory exceeds entry cap; truncating scan', {
+            module: 'UtilitiesResource',
+            count: entries.length,
+            limit: MAX_SKILLS_DIR_ENTRIES,
+        })
+        entries = entries.slice(0, MAX_SKILLS_DIR_ENTRIES)
     }
     const dirNames = entries.filter((e) => e.isDirectory()).map((e) => e.name)
     const skills: { name: string; path: string; excerpt: string; source: string }[] = []
@@ -253,11 +262,17 @@ async function scanSkillsDir(
     return skills
 }
 
-async function validateUserSkillsDir(userSkillsDir: string, allowedIoRoots: string[]): Promise<void> {
+async function validateUserSkillsDir(
+    userSkillsDir: string,
+    allowedIoRoots: string[],
+    enforceAllowedRoots = false
+): Promise<void> {
     try {
-        const safeRoots = hasUncOrWinDevicePrefix(userSkillsDir, allowedIoRoots)
+        const safeRoots = enforceAllowedRoots
             ? [...allowedIoRoots]
-            : [...allowedIoRoots, userSkillsDir]
+            : hasUncOrWinDevicePrefix(userSkillsDir, allowedIoRoots)
+              ? [...allowedIoRoots]
+              : [...allowedIoRoots, userSkillsDir]
         await assertSafeDirectoryPathAsync(userSkillsDir, safeRoots)
         await assertOperatorPathNotSymlinkEscapeAsync(userSkillsDir, allowedIoRoots, true)
     } catch (err) {
@@ -311,7 +326,11 @@ async function handleSkillsResource(
     const hasAnySource = !!userSkillsDir || !!shippedSkillsDir
 
     if (userSkillsDir) {
-        await validateUserSkillsDir(userSkillsDir, context.briefingConfig?.allowedIoRoots ?? [])
+        await validateUserSkillsDir(
+            userSkillsDir,
+            context.briefingConfig?.allowedIoRoots ?? [],
+            context.runtime?.networkTransport === true
+        )
     }
     if (!hasAnySource) {
         throw new ProtocolError(

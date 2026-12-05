@@ -196,9 +196,12 @@ export const rulesResource: InternalResourceDef = {
         }
         try {
             const allowedRoots = context.briefingConfig?.allowedIoRoots ?? []
-            const safeRoots = hasUncOrWinDevicePrefix(rulesPath, allowedRoots)
+            const enforceAllowedRoots = context.runtime?.networkTransport === true
+            const safeRoots = enforceAllowedRoots
                 ? [...allowedRoots]
-                : [...allowedRoots, path.dirname(rulesPath)]
+                : hasUncOrWinDevicePrefix(rulesPath, allowedRoots)
+                  ? [...allowedRoots]
+                  : [...allowedRoots, path.dirname(rulesPath)]
             await assertSafeFilePathAsync(rulesPath, safeRoots)
             await assertOperatorPathNotSymlinkEscapeAsync(rulesPath, allowedRoots, false)
         } catch (err) {

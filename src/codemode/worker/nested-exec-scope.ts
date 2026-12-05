@@ -6,7 +6,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type * as vm from 'node:vm'
 import { readProjectRegistryPayload } from './registry-state.js'
-import { parseStringContextPayload } from '../shared-context-parsers.js'
+import {
+    parseNestedStringContextPayload,
+    parseStringContextPayload,
+} from '../shared-context-parsers.js'
 import { runWithNestedRpcOverrides, type ScopedRpcOverrides } from './nested-exec-runner.js'
 import type { ExecutionLifecycleState } from './sandbox-globals.js'
 import { getOrCompileVmScript, validateAndWrapNestedCode } from './script-and-metadata-cache.js'
@@ -338,8 +341,11 @@ function buildFastPathRpcOverrides(
 
 async function runValidatedNestedCall(p: ExecuteValidatedNestedParams): Promise<unknown> {
     const rawCtx = p.argRec?.['context']
-    const preParsedContext =
-        typeof rawCtx === 'string' ? parseStringContextPayload(rawCtx) : undefined
+    const parsedCtx = typeof rawCtx === 'string' ? parseNestedStringContextPayload(rawCtx) : undefined
+    if (parsedCtx !== undefined && !parsedCtx.ok) {
+        return { success: false, error: parsedCtx.error, code: 'VALIDATION_ERROR' }
+    }
+    const preParsedContext = parsedCtx?.value
     const scopeErr = validateNestedExecScope(
         p.argRec, p.pinnedWorkspace, p.pinnedProjectNumber, p.projectRegistryRaw, preParsedContext
     )

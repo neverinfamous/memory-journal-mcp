@@ -156,7 +156,8 @@ function mayBeSensitiveResourceUri(raw: string): boolean {
         lower.includes('insights') ||
         raw.includes('%') ||
         raw.includes('..') ||
-        raw.includes('\\')
+        raw.includes('\\') ||
+        /[\t\r\n]/.test(raw)
     )
 }
 
