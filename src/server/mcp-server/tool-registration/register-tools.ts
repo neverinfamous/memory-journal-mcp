@@ -188,6 +188,29 @@ interface SyncBriefingCache {
     resolvedBriefing?: unknown
 }
 
+function prepareToolArgsWithMarkers(
+    args: unknown,
+    hasInputSchema: boolean,
+    extra: unknown,
+    options: ServerOptions
+): Record<string, unknown> {
+    const toolArgs = isRecord(args) ? args : {}
+    if (hasInputSchema && isRecord(args)) {
+        SDK_PREPROCESSED_ARGS.add(toolArgs)
+    }
+    markValidatedToolInput(toolArgs, resolveEffectiveMaxToolInputElements(options.maxToolInputElements))
+    if (typeof extra === 'object' && extra !== null) {
+        if (ALREADY_HEALED_REQUESTS.has(extra)) {
+            ALREADY_HEALED_ARGS.add(toolArgs)
+        }
+        const preChecked = PRE_CHECKED_TOOL_REQUESTS.get(extra)
+        if (preChecked !== undefined) {
+            PRE_CHECKED_TOOL_ARGS.set(toolArgs, preChecked)
+        }
+    }
+    return toolArgs
+}
+
 async function executeRegisteredTool(
     server: McpServer,
     tool: ToolRegistration,
@@ -200,15 +223,8 @@ async function executeRegisteredTool(
     customToolHandlerConfig: ToolHandlerConfig,
     syncCache: SyncBriefingCache
 ): Promise<CallToolResult> {
-    const {
-        configManager,
-        db,
-        teamDb,
-        vectorManager,
-        teamVectorManager,
-        github,
-        allowedIoRoots,
-    } = context
+    const { configManager, db, teamDb, vectorManager, teamVectorManager, github, allowedIoRoots } =
+        context
     try {
         const progressToken = extractProgressToken(extra)
         const progressContext =
@@ -220,31 +236,14 @@ async function executeRegisteredTool(
             syncCache.allowedIoRoots !== allowedIoRoots ||
             customToolHandlerConfig.briefingConfig !== syncCache.resolvedBriefing
         ) {
-            const nextBriefing = resolveActiveBriefingConfig(
-                currentConfig.briefingConfig,
-                allowedIoRoots
-            )
+            const nextBriefing = resolveActiveBriefingConfig(currentConfig.briefingConfig, allowedIoRoots)
             syncLiveHandlerConfig(customToolHandlerConfig, currentConfig, options, nextBriefing)
             syncCache.rawConfig = currentConfig
             syncCache.allowedIoRoots = allowedIoRoots
             syncCache.resolvedBriefing = nextBriefing
         }
 
-        const toolArgs = isRecord(args) ? args : {}
-        if (hasInputSchema && isRecord(args)) {
-            SDK_PREPROCESSED_ARGS.add(toolArgs)
-        }
-        markValidatedToolInput(toolArgs, resolveEffectiveMaxToolInputElements(options.maxToolInputElements))
-        if (typeof extra === 'object' && extra !== null) {
-            if (ALREADY_HEALED_REQUESTS.has(extra)) {
-                ALREADY_HEALED_ARGS.add(toolArgs)
-            }
-            const preChecked = PRE_CHECKED_TOOL_REQUESTS.get(extra)
-            if (preChecked !== undefined) {
-                PRE_CHECKED_TOOL_ARGS.set(toolArgs, preChecked)
-            }
-        }
-
+        const toolArgs = prepareToolArgsWithMarkers(args, hasInputSchema, extra, options)
         const result = await callTool(
             tool.name,
             toolArgs,
@@ -260,12 +259,7 @@ async function executeRegisteredTool(
     } catch (error) {
         const errorResult = injectTokenEstimate(formatToolFailure(error, tool.name, args))
         return {
-            content: [
-                {
-                    type: 'text' as const,
-                    text: getSerializedPayloadJson(errorResult),
-                },
-            ],
+            content: [{ type: 'text' as const, text: getSerializedPayloadJson(errorResult) }],
             ...(hasOutputSchema ? { structuredContent: errorResult } : {}),
             isError: true,
         }

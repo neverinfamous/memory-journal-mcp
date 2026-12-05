@@ -300,13 +300,13 @@ describe('Pass 137 Performance Audit Remediations', () => {
     })
 
     it('exposes bumped AUDIT_PROMPT_REVISION pass137 and Pass 137 guidance', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-04-audit-pass137')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-04-audit-pass138')
         const def = getPerformanceAuditPromptDefinition()
         const rendered = await Promise.resolve(
             def.handler({ target: 'all' }, { searchByDateRange: () => ({ entries: [] }) } as never)
         )
         const text = typeof rendered === 'string' ? rendered : rendered.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-04-audit-pass137')
+        expect(text).toContain('Prompt revision: 2026-12-04-audit-pass138')
         expect(text).toContain('SDK_PREPROCESSED_ARGS')
         expect(text).toContain('defer full unit/E2E test suites and benchmarks until after the final converged pass')
     })

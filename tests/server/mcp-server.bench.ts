@@ -301,6 +301,7 @@ test('callTool batch_create_entries (5 entries)', async ({ bench }) => {
         entry_type: 'technical_note',
         tags: [`batch-${String(idx)}`],
         auto_link: idx > 0,
+        ...(idx === 1 ? { anchors: [{ anchor_path: 'src/index.ts', anchor_type: 'file' }] } : {}),
     }))
     await bench('callTool batch_create_entries (5 entries)', async () => {
         const res: unknown = await callTool(

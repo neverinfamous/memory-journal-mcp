@@ -221,7 +221,6 @@ async function executeTeamImportExternal(
     }
 
     const allowedRoots = context.config?.allowedIoRoots ?? []
-    await assertSafeDirectoryPathAsync(input.source_dir, allowedRoots)
     const progress = context.progress
     await sendProgress(progress, 0, 3, 'Reading files...')
 

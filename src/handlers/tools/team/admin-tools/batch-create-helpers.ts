@@ -18,6 +18,7 @@ import { collectIndexWorkspaces, indexBatchEntries } from '../../batch-indexing.
 import { linkRequestedRelationships } from '../../relationship-linking.js'
 import {
     applyDeterministicAutoLinksForEntry,
+    prefetchBatchAutoLinkAnchorPeers,
     prefetchBatchAutoLinkSessions,
 } from '../../core/create-entry-helpers.js'
 import { resolveWriteWorkspaceId } from '../../write-workspace.js'
@@ -269,16 +270,42 @@ function applyTeamBatchAutoLinks(
     relationshipWarnings: string[]
 ): number {
     const prefetchRequests: { wsId: string; sessionId: string | undefined }[] = []
+    const anchorPrefetchRequests: {
+        entryId: number
+        wsId: string
+        projectNumber: number | undefined
+        sessionId: string | undefined
+    }[] = []
     for (let i = 0; i < results.length; i++) {
+        const createdEntry = results[i]
+        if (createdEntry === undefined) continue
         const sourceIdx = createdSourceIndices[i] ?? i
         const rawEntry = rawEntries[sourceIdx]
-        if (rawEntry?.auto_link !== true) continue
-        prefetchRequests.push({
-            wsId: inputs[sourceIdx]?.workspaceId ?? 'default',
-            sessionId: rawEntry.session_id,
-        })
+        if (
+            rawEntry?.auto_link !== true ||
+            (rawEntry.relationships !== undefined && rawEntry.relationships.length > 0) ||
+            rawEntry.tags.includes('commit-narrative')
+        ) {
+            continue
+        }
+        const prepInput = inputs[sourceIdx]
+        const wsId = prepInput?.workspaceId ?? 'default'
+        prefetchRequests.push({ wsId, sessionId: rawEntry.session_id })
+        if (prepInput?.anchors !== undefined && prepInput.anchors.length > 0) {
+            anchorPrefetchRequests.push({
+                entryId: createdEntry.id,
+                wsId,
+                projectNumber: prepInput.projectNumber,
+                sessionId: rawEntry.session_id,
+            })
+        }
     }
     const prefetchedSessionEntries = prefetchBatchAutoLinkSessions(teamDb, prefetchRequests)
+    const prefetchedAnchorPeers = prefetchBatchAutoLinkAnchorPeers(
+        teamDb,
+        anchorPrefetchRequests,
+        prefetchedSessionEntries
+    )
     let linked = 0
     for (let i = 0; i < results.length; i++) {
         const createdEntry = results[i]
@@ -299,6 +326,7 @@ function applyTeamBatchAutoLinks(
                 rawEntry.relationships !== undefined && rawEntry.relationships.length > 0,
             hasAnchors: prepInput?.anchors !== undefined && prepInput.anchors.length > 0,
             prefetchedSessionEntries,
+            prefetchedAnchorPeers,
         })
     }
     return linked

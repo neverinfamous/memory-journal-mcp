@@ -12,7 +12,7 @@
  *   4. Refresh SQLite query planner statistics (`PRAGMA optimize`) and clean stale vectors.
  */
 
-import * as fs from 'node:fs'
+import * as fsPromises from 'node:fs/promises'
 import type { IDatabaseAdapter } from '../database/core/interfaces.js'
 import { logger } from '../utils/logger.js'
 
@@ -29,17 +29,21 @@ export function prePruneBackupPathsToDelete(
     return backups.filter((backup) => backup.filename.startsWith('pre-prune-')).slice(keepCount)
 }
 
-function rotatePrePruneBackups(db: IDatabaseAdapter): void {
-    for (const backup of prePruneBackupPathsToDelete(db.listBackups())) {
-        try {
-            fs.unlinkSync(backup.path)
-        } catch (error: unknown) {
-            logger.warning('Failed to delete old pre-prune backup', {
-                filename: backup.filename,
-                error: error instanceof Error ? error.message : 'Unknown error',
-            })
-        }
-    }
+async function rotatePrePruneBackups(db: IDatabaseAdapter): Promise<void> {
+    const toDelete = prePruneBackupPathsToDelete(db.listBackups())
+    if (toDelete.length === 0) return
+    await Promise.allSettled(
+        toDelete.map(async (backup) => {
+            try {
+                await fsPromises.unlink(backup.path)
+            } catch (error: unknown) {
+                logger.warning('Failed to delete old pre-prune backup', {
+                    filename: backup.filename,
+                    error: error instanceof Error ? error.message : 'Unknown error',
+                })
+            }
+        })
+    )
 }
 
 // ============================================================================
@@ -85,7 +89,7 @@ export interface AutoPruneResult {
 async function createPrePruneSafetyBackup(db: IDatabaseAdapter): Promise<{ backupFile: string | null; aborted: boolean }> {
     try {
         const backup = await db.exportToFile(prePruneBackupName(new Date()))
-        rotatePrePruneBackups(db)
+        await rotatePrePruneBackups(db)
         logger.info('Pre-prune backup created', {
             module: 'AutoPrune',
             context: { filename: backup.filename, sizeBytes: backup.sizeBytes },

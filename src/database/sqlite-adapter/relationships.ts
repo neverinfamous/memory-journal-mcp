@@ -8,6 +8,7 @@ import {
     queryActiveThreads,
     queryAnchoredEntriesForPaths,
     queryEntriesSharingAnchors,
+    queryEntriesSharingAnchorsBatch,
     queryEntryIdsByCommitShas,
     queryOpenBlockers,
     queryRecentLinkageStats,
@@ -18,6 +19,7 @@ import {
     type OpenBlockerEdge,
     type RecentLinkageStats,
     type RecentNeighborhood,
+    type SharedAnchorPeer,
     type StaleAnchorSummary,
 } from './graph-pivots.js'
 import {
@@ -332,6 +334,23 @@ export class RelationshipsManager {
         return queryEntriesSharingAnchors(
             this.db,
             entryId,
+            sinceIso,
+            limit,
+            workspaceId,
+            projectNumber
+        )
+    }
+
+    getEntriesSharingAnchorsBatch(
+        entryIds: readonly number[],
+        sinceIso: string,
+        limit: number,
+        workspaceId?: string,
+        projectNumber?: number
+    ): Map<number, SharedAnchorPeer[]> {
+        return queryEntriesSharingAnchorsBatch(
+            this.db,
+            entryIds,
             sinceIso,
             limit,
             workspaceId,

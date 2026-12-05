@@ -170,6 +170,15 @@ function buildSearchSqlParts(
         useMaterializedFtsOuter, useFts, ftsTable, needsImportance, hasWsCte, anchorSeedCteSql, tagSeedCteSql, joinClause
     )
 
+    const useUnscopedEntityOrder =
+        targetWs === '*' &&
+        anchorSeedCteSql === undefined &&
+        tagSeedCteSql === undefined &&
+        (options?.issueNumber !== undefined ||
+            options?.prNumber !== undefined ||
+            options?.workflowRunId !== undefined ||
+            (options?.sessionId !== undefined && options.sessionId.trim() !== ''))
+
     let orderExpr = 'e.timestamp DESC, e.id DESC'
     let outerOrderExpr = 'e.timestamp DESC, e.id DESC'
     if (options?.sortBy === 'blended' && useFts) {
@@ -182,19 +191,16 @@ function buildSearchSqlParts(
     } else if (useFts) {
         orderExpr = `fts.rank, e.timestamp DESC, e.id DESC`
         outerOrderExpr = `top.fts_rank, e.timestamp DESC, e.id DESC`
-    } else if (
-        targetWs === '*' &&
-        anchorSeedCteSql === undefined &&
-        tagSeedCteSql === undefined &&
-        (options?.issueNumber !== undefined ||
-            options?.prNumber !== undefined ||
-            options?.workflowRunId !== undefined ||
-            (options?.sessionId !== undefined && options.sessionId.trim() !== ''))
-    ) {
+    } else if (useUnscopedEntityOrder) {
         orderExpr = '+e.timestamp DESC, +e.id DESC'
     }
 
-    const hasMaterializedTopIds = useFts || needsImportance || anchorSeedCteSql !== undefined
+    const hasMaterializedTopIds =
+        useFts ||
+        needsImportance ||
+        anchorSeedCteSql !== undefined ||
+        tagSeedCteSql !== undefined ||
+        useUnscopedEntityOrder
     return { ctePrefix, fromClause, orderExpr, outerOrderExpr, importanceCol, hasMaterializedTopIds }
 }
 
@@ -250,8 +256,7 @@ function formatFinalSearchSql(
     whereSql: string,
     useFts: boolean,
     needsImportance: boolean,
-    useMaterializedFtsOuter: boolean,
-    hasTagSeedCte: boolean
+    useMaterializedFtsOuter: boolean
 ): string {
     if (parts.hasMaterializedTopIds) {
         const selectIds = useMaterializedFtsOuter
@@ -274,9 +279,7 @@ function formatFinalSearchSql(
             ORDER BY ${parts.outerOrderExpr}
         `
     }
-    const leadingWith = hasTagSeedCte ? parts.ctePrefix.slice(0, -1) : ''
     return `
-            ${leadingWith}
             SELECT ${ALIASED_ENTRY_COLUMNS}
             ${parts.fromClause}
             ${whereSql}
@@ -454,9 +457,7 @@ export function buildSearchQuery(
         hasKeyset, needsImportance, keysetT, keysetId, params,
     })
     params.push(options?.limit ?? 10, offset)
-    const sql = formatFinalSearchSql(
-        parts, whereSql, useFts, needsImportance, useMaterializedFtsOuter, tagSeed !== undefined
-    )
+    const sql = formatFinalSearchSql(parts, whereSql, useFts, needsImportance, useMaterializedFtsOuter)
     return { sql, params }
 }
 

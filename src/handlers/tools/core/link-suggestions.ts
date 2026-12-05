@@ -26,6 +26,17 @@ const DEFAULT_SUGGESTION_LIMIT = 3
 const ANCHOR_LOOKBACK_DAYS = 30
 const SEMANTIC_SUGGESTION_THRESHOLD = 0.55
 
+export interface PrefetchedAnchorPeer {
+    entryId: number
+    entryType: string
+    content: string
+    sharedAnchors: number
+    projectNumber?: number | null | undefined
+}
+
+export type PrefetchedAnchorPeersMap = ReadonlyMap<number, readonly PrefetchedAnchorPeer[]>
+export type TargetProjectsMap = Map<number, { projectNumber?: number | null }>
+
 function isEligibleCandidate(
     candidate: JournalEntry,
     excludeId: number | undefined,
@@ -47,6 +58,7 @@ function appendSessionLinkSuggestions(params: {
     seenIds: Set<number>
     suggestions: SuggestedLink[]
     prefetchedSessionEntries?: ReadonlyMap<string, readonly JournalEntry[]> | undefined
+    targetProjectsOut?: TargetProjectsMap | undefined
 }): void {
     const {
         db,
@@ -58,6 +70,7 @@ function appendSessionLinkSuggestions(params: {
         seenIds,
         suggestions,
         prefetchedSessionEntries,
+        targetProjectsOut,
     } = params
     const trimmedSessionId = sessionId?.trim() ?? ''
     if (trimmedSessionId === '') return
@@ -73,6 +86,10 @@ function appendSessionLinkSuggestions(params: {
             continue
         }
         seenIds.add(candidate.id)
+        targetProjectsOut?.set(
+            candidate.id,
+            candidate.projectNumber !== undefined ? { projectNumber: candidate.projectNumber } : {}
+        )
         suggestions.push({
             targetId: candidate.id,
             relationType: 'evolves_from',
@@ -90,20 +107,39 @@ function appendSharedAnchorSuggestions(params: {
     limit: number
     seenIds: Set<number>
     suggestions: SuggestedLink[]
+    prefetchedAnchorPeers?: PrefetchedAnchorPeersMap | undefined
+    targetProjectsOut?: TargetProjectsMap | undefined
 }): void {
-    const { db, entryId, workspaceId, projectNumber, limit, seenIds, suggestions } = params
-    if (suggestions.length >= limit || typeof db.getEntriesSharingAnchors !== 'function') return
-    const anchorPeers = db.getEntriesSharingAnchors(
+    const {
+        db,
         entryId,
-        isoDaysAgo(ANCHOR_LOOKBACK_DAYS),
-        5,
         workspaceId,
-        projectNumber
-    )
+        projectNumber,
+        limit,
+        seenIds,
+        suggestions,
+        prefetchedAnchorPeers,
+        targetProjectsOut,
+    } = params
+    if (suggestions.length >= limit) return
+    let anchorPeers: readonly PrefetchedAnchorPeer[] | undefined = prefetchedAnchorPeers?.get(entryId)
+    if (anchorPeers === undefined) {
+        if (typeof db.getEntriesSharingAnchors !== 'function') return
+        anchorPeers = db.getEntriesSharingAnchors(
+            entryId,
+            isoDaysAgo(ANCHOR_LOOKBACK_DAYS),
+            5,
+            workspaceId,
+            projectNumber
+        )
+    }
     for (const peer of anchorPeers) {
         if (suggestions.length >= limit) break
         if (seenIds.has(peer.entryId)) continue
         seenIds.add(peer.entryId)
+        if (peer.projectNumber !== undefined) {
+            targetProjectsOut?.set(peer.entryId, { projectNumber: peer.projectNumber })
+        }
         suggestions.push({
             targetId: peer.entryId,
             relationType: 'references',
@@ -226,6 +262,8 @@ export function computeDeterministicSuggestedLinks(params: {
     hasAnchors?: boolean | undefined
     limit?: number | undefined
     prefetchedSessionEntries?: ReadonlyMap<string, readonly JournalEntry[]> | undefined
+    prefetchedAnchorPeers?: PrefetchedAnchorPeersMap | undefined
+    targetProjectsOut?: TargetProjectsMap | undefined
 }): SuggestedLink[] {
     const {
         db,
@@ -235,6 +273,8 @@ export function computeDeterministicSuggestedLinks(params: {
         sessionId,
         hasAnchors,
         prefetchedSessionEntries,
+        prefetchedAnchorPeers,
+        targetProjectsOut,
     } = params
     const limit = Math.max(1, params.limit ?? DEFAULT_SUGGESTION_LIMIT)
     const suggestions: SuggestedLink[] = []
@@ -250,6 +290,7 @@ export function computeDeterministicSuggestedLinks(params: {
         seenIds,
         suggestions,
         prefetchedSessionEntries,
+        targetProjectsOut,
     })
     if (hasAnchors !== false) {
         appendSharedAnchorSuggestions({
@@ -260,6 +301,8 @@ export function computeDeterministicSuggestedLinks(params: {
             limit,
             seenIds,
             suggestions,
+            prefetchedAnchorPeers,
+            targetProjectsOut,
         })
     }
     return suggestions
@@ -279,6 +322,7 @@ export async function computeSuggestedLinks(params: {
     hasAnchors?: boolean | undefined
     skipSemanticWhenDeterministicFound?: boolean | undefined
     limit?: number | undefined
+    targetProjectsOut?: TargetProjectsMap | undefined
 }): Promise<SuggestedLink[]> {
     const {
         db,
@@ -289,6 +333,7 @@ export async function computeSuggestedLinks(params: {
         sessionId,
         hasAnchors,
         skipSemanticWhenDeterministicFound,
+        targetProjectsOut,
     } = params
     const limit = Math.max(1, params.limit ?? DEFAULT_SUGGESTION_LIMIT)
     const suggestions = computeDeterministicSuggestedLinks({
@@ -299,6 +344,7 @@ export async function computeSuggestedLinks(params: {
         sessionId,
         hasAnchors,
         limit,
+        targetProjectsOut,
     })
     if (skipSemanticWhenDeterministicFound === true && suggestions.length > 0) {
         return suggestions

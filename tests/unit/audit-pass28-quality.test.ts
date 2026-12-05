@@ -260,10 +260,10 @@ describe('Pass 28 Quality & Hardening Regressions', () => {
     })
 
     it('Step 3.2: bumps AUDIT_PROMPT_REVISION to current pass and prepends shared preamble to adversarial-plan-review', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-04-audit-pass137')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-04-audit-pass138')
         const res = await getPrompt('adversarial-plan-review', { topic: 'auth' }, db)
         const text = res.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-04-audit-pass137')
+        expect(text).toContain('Prompt revision: 2026-12-04-audit-pass138')
         expect(text).toContain('This prompt is shared by every project')
     })
 })

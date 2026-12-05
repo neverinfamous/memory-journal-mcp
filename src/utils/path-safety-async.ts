@@ -3,8 +3,8 @@
  * Mirrors the synchronous guarantees in `path-safety.ts` without blocking the event loop.
  */
 
-import fsPromises from 'node:fs/promises'
-import path from 'node:path'
+import * as fsPromises from 'node:fs/promises'
+import * as path from 'node:path'
 import { getErrnoCode } from './type-guards.js'
 import {
     buildAllowedRootsCacheKey,

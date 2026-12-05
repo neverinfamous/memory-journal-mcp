@@ -5,7 +5,6 @@ import {
     generateFilename,
 } from '../../src/markdown/exporter.js'
 import * as fs from 'node:fs/promises'
-import { realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -20,17 +19,8 @@ vi.mock('node:fs/promises', () => ({
     mkdir: vi.fn(),
     open: vi.fn(),
     lstat: vi.fn().mockResolvedValue({ isSymbolicLink: () => false, ino: 1 }),
+    realpath: vi.fn().mockImplementation((p: unknown) => Promise.resolve(String(p))),
 }))
-
-vi.mock('node:fs', async (importOriginal) => {
-    const actual = await importOriginal<typeof import('node:fs')>()
-    return {
-        ...actual,
-        realpathSync: {
-            native: vi.fn().mockImplementation((p) => p),
-        },
-    }
-})
 
 describe('markdown exporter utilities', () => {
     describe('generateSlug', () => {
@@ -73,7 +63,7 @@ describe('exportEntriesToMarkdown', () => {
 
     beforeEach(() => {
         vi.clearAllMocks()
-        vi.mocked(realpathSync.native).mockImplementation((p) => String(p))
+        vi.mocked(fs.realpath).mockImplementation((p) => Promise.resolve(String(p)))
         mockHandle.writeFile.mockResolvedValue(undefined)
         mockHandle.close.mockResolvedValue(undefined)
         mockHandle.stat.mockResolvedValue({ isFile: () => true })
@@ -190,8 +180,10 @@ describe('exportEntriesToMarkdown', () => {
         mockHandle.writeFile.mockImplementationOnce(async () => {
             swapped = true
         })
-        vi.mocked(realpathSync.native).mockImplementation((p) =>
-            swapped && String(p) === resolve('./export') ? '/mock/unsafe/swapped/path' : String(p)
+        vi.mocked(fs.realpath).mockImplementation((p) =>
+            Promise.resolve(
+                swapped && String(p) === resolve('./export') ? '/mock/unsafe/swapped/path' : String(p)
+            )
         )
 
         const entries = [

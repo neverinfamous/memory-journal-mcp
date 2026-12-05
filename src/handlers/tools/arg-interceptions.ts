@@ -23,6 +23,7 @@ import {
 } from '../../codemode/normalizers/generic-field-aliases.js'
 import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
 import { isRecord, isUnknownArray } from '../../utils/type-guards.js'
+import { SDK_PREPROCESSED_ARGS } from '../../server/mcp-server/tool-registration/healed-args-marker.js'
 
 setFallbackProjectRegistryLoader(loadProjectRegistryFromConfig)
 setScopedProjectRegistryReader(() => {
@@ -245,6 +246,9 @@ function extractSafeUseTestDb(
     const rest: Record<string, unknown> = {}
     for (const key in params) {
         if (Object.hasOwn(params, key) && !isUseTestDbKey(key)) rest[key] = params[key]
+    }
+    if (SDK_PREPROCESSED_ARGS.has(params)) {
+        SDK_PREPROCESSED_ARGS.add(rest)
     }
     return { cleanArgs: rest, useTest: seenBool === true }
 }

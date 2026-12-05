@@ -5,16 +5,16 @@
  * Deterministic filenames allow re-export to overwrite identically.
  */
 
-import { lstat, mkdir, open } from 'node:fs/promises'
+import { lstat, mkdir, open, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { constants, realpathSync } from 'node:fs'
+import { constants } from 'node:fs'
 import type { IDatabaseAdapter } from '../database/core/interfaces.js'
 import { serializeFrontmatter } from './frontmatter.js'
 import type { FrontmatterAnchor, FrontmatterData } from './frontmatter.js'
 import { logger } from '../utils/logger.js'
 
-import { assertSafeDirectoryPath } from '../utils/security-utils.js'
+import { assertSafeDirectoryPathAsync } from '../utils/security-utils.js'
 
 // ============================================================================
 // Types
@@ -284,13 +284,13 @@ async function prepareSafeExportDir(
     outputDir: string,
     allowedRoots: string[]
 ): Promise<{ resolvedOutputDir: string; pinnedRealDir: string }> {
-    assertSafeDirectoryPath(outputDir, allowedRoots)
+    await assertSafeDirectoryPathAsync(outputDir, allowedRoots)
 
     const resolvedOutputDir = resolve(outputDir)
     const resolvedTmpDir = resolve(tmpdir())
     let realTmpDir = resolvedTmpDir
     try {
-        realTmpDir = realpathSync.native(resolvedTmpDir)
+        realTmpDir = await realpath(resolvedTmpDir)
     } catch {
         // Use resolvedTmpDir when realpath lookup fails
     }
@@ -310,11 +310,12 @@ async function prepareSafeExportDir(
         }
         return false
     }
-    const resolveNearestExistingRealPath = (target: string): string => {
+    const resolveNearestExistingRealPath = async (target: string): Promise<string> => {
         let cur = target
         while (true) {
             try {
-                return realpathSync.native(cur)
+                // eslint-disable-next-line no-await-in-loop
+                return await realpath(cur)
             } catch {
                 const parent = resolve(cur, '..')
                 if (parent === cur) return cur
@@ -322,17 +323,65 @@ async function prepareSafeExportDir(
             }
         }
     }
-    if (isInsideTmp(resolvedOutputDir) || isInsideTmp(resolveNearestExistingRealPath(resolvedOutputDir))) {
+    if (
+        isInsideTmp(resolvedOutputDir) ||
+        isInsideTmp(await resolveNearestExistingRealPath(resolvedOutputDir))
+    ) {
         throw new Error('Refusing to export markdown files into the OS temporary directory')
     }
 
     await mkdir(resolvedOutputDir, { recursive: true, mode: 0o700 })
-    const postMkdirReal = realpathSync.native(resolvedOutputDir)
-    assertSafeDirectoryPath(postMkdirReal, allowedRoots)
+    const postMkdirReal = await realpath(resolvedOutputDir)
+    await assertSafeDirectoryPathAsync(postMkdirReal, allowedRoots)
     if (isInsideTmp(postMkdirReal)) {
         throw new Error('Refusing to export markdown files into the OS temporary directory')
     }
     return { resolvedOutputDir, pinnedRealDir: postMkdirReal }
+}
+
+async function exportVerifiedChunk(
+    chunk: readonly ExportableEntry[],
+    resolvedOutputDir: string,
+    pinnedRealDir: string,
+    allowedRoots: string[],
+    relationshipsMap: ReturnType<typeof loadExportRelationships>,
+    anchorsMap: ReadonlyMap<number, FrontmatterAnchor[]>,
+    files: string[],
+    errors: { file: string; error: string }[]
+): Promise<number> {
+    const preChunkRealpath = await realpath(resolvedOutputDir)
+    if (preChunkRealpath !== pinnedRealDir) {
+        throw new Error(
+            'Directory swapped during export operation! Aborting to prevent path traversal.'
+        )
+    }
+    await assertSafeDirectoryPathAsync(preChunkRealpath, allowedRoots)
+
+    let chunkSkipped = 0
+    await Promise.all(
+        chunk.map(async (entry) => {
+            const relationships = relationshipsMap.get(entry.id) ?? []
+            const anchors = anchorsMap.get(entry.id)
+            const fileContent = buildExportFileContent(entry, relationships, anchors)
+            const filename = generateFilename(entry.id, entry.content)
+            const outcome = await writeExportFile(preChunkRealpath, filename, fileContent)
+            if (outcome === 'written') {
+                files.push(filename)
+            } else {
+                chunkSkipped++
+                errors.push({ file: filename, error: outcome.error })
+            }
+        })
+    )
+
+    const postChunkRealpath = await realpath(resolvedOutputDir)
+    if (preChunkRealpath !== postChunkRealpath) {
+        throw new Error(
+            'Directory swapped during export operation! Aborting to prevent path traversal.'
+        )
+    }
+    await assertSafeDirectoryPathAsync(postChunkRealpath, allowedRoots)
+    return chunkSkipped
 }
 
 /**
@@ -369,38 +418,18 @@ export async function exportEntriesToMarkdown(
     const CHUNK_SIZE = 50
     for (let index = 0; index < validEntries.length; index += CHUNK_SIZE) {
         const chunk = validEntries.slice(index, index + CHUNK_SIZE)
-        const preChunkRealpath = realpathSync.native(resolvedOutputDir)
-        if (preChunkRealpath !== pinnedRealDir) {
-            throw new Error(
-                'Directory swapped during export operation! Aborting to prevent path traversal.'
-            )
-        }
-        assertSafeDirectoryPath(preChunkRealpath, allowedRoots)
-
+        // [INVARIANT] Re-verify directory pin sequentially before/after each write chunk.
         // eslint-disable-next-line no-await-in-loop
-        await Promise.all(
-            chunk.map(async (entry) => {
-                const relationships = relationshipsMap.get(entry.id) ?? []
-                const anchors = anchorsMap.get(entry.id)
-                const fileContent = buildExportFileContent(entry, relationships, anchors)
-                const filename = generateFilename(entry.id, entry.content)
-                const outcome = await writeExportFile(preChunkRealpath, filename, fileContent)
-                if (outcome === 'written') {
-                    files.push(filename)
-                } else {
-                    skipped++
-                    errors.push({ file: filename, error: outcome.error })
-                }
-            })
+        skipped += await exportVerifiedChunk(
+            chunk,
+            resolvedOutputDir,
+            pinnedRealDir,
+            allowedRoots,
+            relationshipsMap,
+            anchorsMap,
+            files,
+            errors
         )
-
-        const postChunkRealpath = realpathSync.native(resolvedOutputDir)
-        if (preChunkRealpath !== postChunkRealpath) {
-            throw new Error(
-                'Directory swapped during export operation! Aborting to prevent path traversal.'
-            )
-        }
-        assertSafeDirectoryPath(postChunkRealpath, allowedRoots)
     }
 
     return {

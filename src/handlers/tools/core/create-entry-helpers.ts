@@ -1,7 +1,5 @@
 import type { z } from 'zod'
 import type { CreateEntryInput, JournalEntry, ToolContext } from '../../../types/index.js'
-import type { IDatabaseAdapter } from '../../../database/core/interfaces.js'
-import type { VectorSearchManager } from '../../../vector/vector-search-manager/index.js'
 import { AuthorizationError, PermissionError } from '../../../types/errors.js'
 import { enforceAccessBoundary } from '../../../auth/validation.js'
 import { sendProgress, type ProgressContext } from '../../../utils/progress-utils.js'
@@ -18,11 +16,18 @@ import { probeMatchingTeamEntry } from '../search/helpers.js'
 import { isDummyToolAllowedByFilter } from '../dummy-filter-helpers.js'
 import { sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import { GetEntryByIdSchema, type CreateEntrySchema } from './schemas.js'
-import { linkRequestedRelationships } from '../relationship-linking.js'
 import {
-    computeDeterministicSuggestedLinks,
     computeSuggestedLinks,
+    type TargetProjectsMap,
 } from './link-suggestions.js'
+import { applyDeterministicAutoLinkCandidates } from './batch-auto-link-helpers.js'
+export {
+    prefetchBatchAutoLinkSessions,
+    prefetchBatchAutoLinkAnchorPeers,
+    applyDeterministicAutoLinksForEntry,
+    applyAutoLinksForEntry,
+    type ApplyAutoLinksParams,
+} from './batch-auto-link-helpers.js'
 
 type CreateEntryParams = z.infer<typeof CreateEntrySchema>
 type GetEntryByIdParams = z.infer<typeof GetEntryByIdSchema>
@@ -311,127 +316,6 @@ export function tryResolveEntryResourceUri(
     })()
 }
 
-function applyDeterministicAutoLinkCandidates(params: {
-    db: IDatabaseAdapter
-    createdEntryId: number
-    candidateSuggestions: Awaited<ReturnType<typeof computeSuggestedLinks>>
-    wsId: string
-    projectNumber: number | undefined
-    relationshipWarnings: string[]
-}): number {
-    const { db, createdEntryId, candidateSuggestions, wsId, projectNumber, relationshipWarnings } =
-        params
-    const autoTargets = candidateSuggestions
-        .filter((s) => s.reason === 'same-session' || s.reason === 'shared-anchor')
-        .slice(0, 2)
-    if (autoTargets.length > 0) {
-        relationshipWarnings.push(
-            ...linkRequestedRelationships(
-                db,
-                createdEntryId,
-                autoTargets.map((t) => ({ targetId: t.targetId, relationType: t.relationType })),
-                wsId,
-                projectNumber
-            )
-        )
-    }
-    return autoTargets.length
-}
-
-export interface ApplyAutoLinksParams {
-    db: IDatabaseAdapter
-    vectorManager?: VectorSearchManager | undefined
-    createdEntry: JournalEntry
-    wsId: string
-    projectNumber: number | undefined
-    sessionId: string | undefined
-    relationshipWarnings: string[]
-    tags?: readonly string[] | undefined
-    hasExplicitRelationships?: boolean
-    hasAnchors?: boolean | undefined
-    prefetchedSessionEntries?: ReadonlyMap<string, readonly JournalEntry[]> | undefined
-}
-
-/**
- * Prefetch unique `(wsId, sessionId)` slices once across a batch of `auto_link` entries
- * to avoid per-entry `getEntriesBySession` queries inside `applyDeterministicAutoLinksForEntry`.
- */
-export function prefetchBatchAutoLinkSessions(
-    db: IDatabaseAdapter,
-    requests: readonly { wsId: string; sessionId: string | undefined }[]
-): ReadonlyMap<string, readonly JournalEntry[]> | undefined {
-    if (typeof db.getEntriesBySession !== 'function' || requests.length === 0) return undefined
-    const countsByKey = new Map<string, { wsId: string; sessionId: string; count: number }>()
-    for (const req of requests) {
-        const trimmed = req.sessionId?.trim() ?? ''
-        if (trimmed === '') continue
-        const key = `${req.wsId}\0${trimmed}`
-        const existing = countsByKey.get(key)
-        if (existing !== undefined) {
-            existing.count += 1
-        } else {
-            countsByKey.set(key, { wsId: req.wsId, sessionId: trimmed, count: 1 })
-        }
-    }
-    if (countsByKey.size === 0) return undefined
-    const prefetched = new Map<string, readonly JournalEntry[]>()
-    for (const [key, item] of countsByKey) {
-        prefetched.set(
-            key,
-            db.getEntriesBySession(item.sessionId, Math.max(5, item.count + 5), item.wsId)
-        )
-    }
-    return prefetched
-}
-
-/**
- * Synchronous deterministic same-session / shared-anchor auto-linking for `auto_link: true`
- * entries inside batch transactions.
- */
-export function applyDeterministicAutoLinksForEntry(params: ApplyAutoLinksParams): number {
-    const {
-        db,
-        createdEntry,
-        wsId,
-        projectNumber,
-        sessionId,
-        relationshipWarnings,
-        tags,
-        hasExplicitRelationships = false,
-        hasAnchors,
-        prefetchedSessionEntries,
-    } = params
-    if (hasExplicitRelationships || tags?.includes('commit-narrative') === true) {
-        return 0
-    }
-    const candidates = computeDeterministicSuggestedLinks({
-        db,
-        entryId: createdEntry.id,
-        workspaceId: wsId,
-        projectNumber,
-        sessionId,
-        hasAnchors,
-        limit: 2,
-        prefetchedSessionEntries,
-    })
-    return applyDeterministicAutoLinkCandidates({
-        db,
-        createdEntryId: createdEntry.id,
-        candidateSuggestions: candidates,
-        wsId,
-        projectNumber,
-        relationshipWarnings,
-    })
-}
-
-/**
- * Deterministic same-session / shared-anchor auto-linking for `auto_link: true` entries
- * across batch and team entry-creation handlers.
- */
-export function applyAutoLinksForEntry(params: ApplyAutoLinksParams): Promise<number> {
-    return Promise.resolve(applyDeterministicAutoLinksForEntry(params))
-}
-
 /**
  * Compute heuristic link suggestions and apply `auto_link` relationships for `create_entry`,
  * extracted so `executeCreateEntry` stays under the 80-line function budget (Appendix B).
@@ -447,6 +331,7 @@ export async function resolveAndApplyCreateLinks(params: {
 }): Promise<Awaited<ReturnType<typeof computeSuggestedLinks>>> {
     const { context, createdEntry, input, wsId, projectNumber, hasAnchors, relationshipWarnings } =
         params
+    const targetProjects: TargetProjectsMap = new Map()
     const candidateSuggestions =
         (!input.relationships || input.relationships.length === 0) &&
         !input.tags?.includes('commit-narrative')
@@ -459,6 +344,7 @@ export async function resolveAndApplyCreateLinks(params: {
                   sessionId: input.session_id,
                   hasAnchors,
                   skipSemanticWhenDeterministicFound: input.auto_link === true,
+                  targetProjectsOut: targetProjects,
               })
             : []
     const linked =
@@ -470,6 +356,7 @@ export async function resolveAndApplyCreateLinks(params: {
                   wsId,
                   projectNumber,
                   relationshipWarnings,
+                  prefetchedTargets: targetProjects,
               })
             : 0
     return linked > 0 ? [] : candidateSuggestions

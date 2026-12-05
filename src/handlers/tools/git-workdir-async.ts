@@ -17,7 +17,6 @@ import {
     assertNoConflictingGitTargets,
     assertNonBlankGitTargetFields,
     buildAllowedGitRoots,
-    findRegistryRootForPath,
     formatRegisteredReposHint,
     isPathLikeGitTarget,
     parseGitProjectNumber,
@@ -197,6 +196,20 @@ async function validateExplicitGitCwdAsync(
     return cwdPath
 }
 
+async function findRegistryRootForPathAsync(
+    registry: ToolHandlerConfig['projectRegistry'],
+    target: string
+): Promise<string | undefined> {
+    if (!registry) return undefined
+    const matching = Object.values(registry).filter(
+        (entry) => entry.path !== '' && cwdMatchesRegistryPath(entry.path, target)
+    )
+    if (matching.length === 0) return undefined
+    const exists = await Promise.all(matching.map((entry) => pathExistsAsync(entry.path)))
+    const idx = exists.findIndex(Boolean)
+    return idx >= 0 ? matching[idx]?.path : undefined
+}
+
 async function resolveExplicitGitTargetAsync(
     target: string | undefined,
     pNum: number | undefined,
@@ -225,7 +238,7 @@ async function resolveExplicitGitTargetAsync(
             (await assertSafeGitTargetDirectoryAsync(target, allowedRoots)) &&
             isPathLikeGitTarget(target)
         ) {
-            return findRegistryRootForPath(registry, target) ?? target
+            return (await findRegistryRootForPathAsync(registry, target)) ?? target
         }
         throw new ValidationError(
             `Git repository '${target}' did not resolve to an existing path. ${formatRegisteredReposHint(registry)} Pass repo, project_number, or a registered cwd.`

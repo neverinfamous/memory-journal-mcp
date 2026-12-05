@@ -18,6 +18,12 @@ export {
     type OpenBlockerEdge,
     type StaleAnchorSummary,
 } from './graph-pivots-signals.js'
+export {
+    isoDaysAgo,
+    queryEntriesSharingAnchors,
+    queryEntriesSharingAnchorsBatch,
+    type SharedAnchorPeer,
+} from './graph-pivots-anchors.js'
 
 export interface ActiveThreadRow {
     entryId: number
@@ -341,75 +347,4 @@ export function queryRecentNeighborhood(
     const edges = edgeRows.map((r) => ({ from: r.from_id, to: r.to_id, type: r.type }))
     const nodes = fetchEdgeEndpointNodes(db, edges)
     return { nodes, edges, unlinkedIds, recentEntries: windowRows.length }
-}
-
-/** ISO timestamp `days` days before now (UTC). */
-export function isoDaysAgo(days: number, now: number = Date.now()): string {
-    return new Date(now - Math.max(0, days) * 86_400_000).toISOString()
-}
-
-/**
- * Live in-scope entries (created on/after `sinceIso`) sharing at least one anchor path with
- * `entryId`, ranked by shared-anchor count then recency. Used for write-time link suggestions.
- */
-export function queryEntriesSharingAnchors(
-    db: Database,
-    entryId: number,
-    sinceIso: string,
-    limit: number,
-    workspaceId?: string,
-    projectNumber?: number
-): { entryId: number; entryType: string; content: string; sharedAnchors: number }[] {
-    if (
-        projectNumber !== undefined &&
-        (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)
-    ) {
-        return []
-    }
-    const { scoped, id: ws } = scopeOf(workspaceId)
-    const hasProj = projectNumber !== undefined
-    const entryWs = scoped ? ' AND m.workspace_id = ?' : ''
-    const mineWs = scoped ? ' AND me.workspace_id = ?' : ''
-    const mineProj = hasProj ? ' AND me.project_number = ?' : ''
-    const projClause = hasProj ? ' AND m.project_number = ?' : ''
-    const sinceFloor = utcDateFloor(sinceIso)
-    const params: unknown[] = [
-        ...(scoped ? [ws] : []),
-        ...(hasProj ? [projectNumber] : []),
-        ...(scoped ? [ws] : []),
-        entryId,
-        sinceFloor,
-        sinceIso,
-        ...(hasProj ? [projectNumber] : []),
-        limit,
-    ]
-    const rows = db
-        .prepare<
-            unknown[],
-            { entry_id: number; entry_type: string; content: string; shared: number }
-        >(
-            `WITH top_ids AS MATERIALIZED (
-                 SELECT m.id AS entry_id, COUNT(DISTINCT other.anchor_path) AS shared
-                 FROM entry_anchors mine
-                 CROSS JOIN memory_journal me ON me.id = mine.entry_id AND me.deleted_at IS NULL${mineWs}${mineProj}
-                 CROSS JOIN entry_anchors other ON other.anchor_path = mine.anchor_path AND other.entry_id != mine.entry_id
-                 CROSS JOIN memory_journal m ON m.id = other.entry_id AND m.deleted_at IS NULL${entryWs}
-                 WHERE mine.entry_id = ?
-                   AND m.timestamp >= ? AND julianday(m.timestamp) >= julianday(?)${projClause}
-                 GROUP BY m.id
-                 ORDER BY shared DESC, m.id DESC
-                 LIMIT ?
-             )
-             SELECT top.entry_id, m.entry_type AS entry_type, m.content AS content, top.shared
-             FROM top_ids top
-             CROSS JOIN memory_journal m ON m.id = top.entry_id
-             ORDER BY top.shared DESC, top.entry_id DESC`
-        )
-        .all(...params)
-    return rows.map((r) => ({
-        entryId: r.entry_id,
-        entryType: r.entry_type,
-        content: r.content,
-        sharedAnchors: r.shared,
-    }))
 }

@@ -39,13 +39,15 @@ function isCanonicalNestedValue(
     val: unknown,
     depth: number,
     seen: Set<object> | undefined,
-    nonCanonical?: WeakSet<object>
+    nonCanonical?: WeakSet<object>,
+    canonical?: WeakSet<object>
 ): boolean {
     if (val === null || typeof val !== 'object') return true
+    if (depth > 0 && canonical?.has(val) === true) return true
     if (nonCanonical?.has(val) === true || depth > 12 || seen?.has(val) === true) return false
     if (!Array.isArray(val)) {
         return isRecord(val)
-            ? isCanonicalRecordValue(val, depth, undefined, seen, nonCanonical)
+            ? isCanonicalRecordValue(val, depth, undefined, seen, nonCanonical, canonical)
             : false
     }
     const activeSeen = seen ?? new Set<object>()
@@ -53,7 +55,7 @@ function isCanonicalNestedValue(
     let ok = true
     try {
         for (const item of val as unknown[]) {
-            if (!isCanonicalNestedValue(item, depth + 1, activeSeen, nonCanonical)) {
+            if (!isCanonicalNestedValue(item, depth + 1, activeSeen, nonCanonical, canonical)) {
                 ok = false
                 return false
             }
@@ -61,7 +63,11 @@ function isCanonicalNestedValue(
         return true
     } finally {
         activeSeen.delete(val)
-        if (!ok) nonCanonical?.add(val)
+        if (ok) {
+            if (depth > 0) canonical?.add(val)
+        } else {
+            nonCanonical?.add(val)
+        }
     }
 }
 
@@ -70,29 +76,45 @@ function isCanonicalRecordValue(
     depth: number,
     acceptsKey: ((key: string) => boolean) | undefined,
     seen: Set<object> | undefined,
-    nonCanonical?: WeakSet<object>
+    nonCanonical?: WeakSet<object>,
+    canonical?: WeakSet<object>
 ): boolean {
+    if (depth > 0 && canonical?.has(obj) === true) return true
     if (nonCanonical?.has(obj) === true || depth > 12 || seen?.has(obj) === true) return false
-    let addedSeen: Set<object> | undefined
+    let hasNonOpaqueNested = false
+    for (const k in obj) {
+        if (!Object.hasOwn(obj, k)) continue
+        if (FORBIDDEN_KEYS.has(k)) {
+            nonCanonical?.add(obj)
+            return false
+        }
+        const snakeKey = toSnakeCaseKey(k)
+        if (snakeKey !== k) {
+            nonCanonical?.add(obj)
+            return false
+        }
+        if (depth === 0 && (snakeKey === 'id' || snakeKey === 'ids') && !(acceptsKey?.(snakeKey) ?? false)) {
+            nonCanonical?.add(obj)
+            return false
+        }
+        if (!OPAQUE_VALUE_KEYS.has(k)) {
+            const v = obj[k]
+            if (typeof v === 'object' && v !== null) hasNonOpaqueNested = true
+        }
+    }
+    if (!hasNonOpaqueNested) {
+        if (depth > 0) canonical?.add(obj)
+        return true
+    }
+    const activeSeen = seen ?? new Set<object>()
+    activeSeen.add(obj)
     let ok = true
     try {
         for (const k in obj) {
-            if (!Object.hasOwn(obj, k)) continue
-            if (FORBIDDEN_KEYS.has(k)) { ok = false; return false }
-            const snakeKey = toSnakeCaseKey(k)
-            if (snakeKey !== k) { ok = false; return false }
-            if (OPAQUE_VALUE_KEYS.has(k)) continue
-            if (depth === 0 && (snakeKey === 'id' || snakeKey === 'ids') && !(acceptsKey?.(snakeKey) ?? false)) {
-                ok = false
-                return false
-            }
+            if (!Object.hasOwn(obj, k) || OPAQUE_VALUE_KEYS.has(k)) continue
             const v = obj[k]
             if (typeof v === 'object' && v !== null) {
-                if (addedSeen === undefined) {
-                    addedSeen = seen ?? new Set<object>()
-                    addedSeen.add(obj)
-                }
-                if (!isCanonicalNestedValue(v, depth + 1, addedSeen, nonCanonical)) {
+                if (!isCanonicalNestedValue(v, depth + 1, activeSeen, nonCanonical, canonical)) {
                     ok = false
                     return false
                 }
@@ -100,8 +122,12 @@ function isCanonicalRecordValue(
         }
         return true
     } finally {
-        addedSeen?.delete(obj)
-        if (!ok) nonCanonical?.add(obj)
+        activeSeen.delete(obj)
+        if (ok) {
+            if (depth > 0) canonical?.add(obj)
+        } else {
+            nonCanonical?.add(obj)
+        }
     }
 }
 
@@ -109,18 +135,21 @@ function deepCamelToSnakeArray(
     arr: unknown[],
     depth: number,
     memo?: WeakMap<object, unknown>,
-    nonCanonical?: WeakSet<object>
+    nonCanonical?: WeakSet<object>,
+    canonical?: WeakSet<object>
 ): unknown {
+    if (depth > 0 && canonical?.has(arr) === true) return arr
     if (memo?.has(arr)) return memo.get(arr)
     const nc = nonCanonical ?? new WeakSet()
-    if (!nc.has(arr) && isCanonicalNestedValue(arr, depth, undefined, nc)) return arr
+    const canon = canonical ?? new WeakSet()
+    if (!nc.has(arr) && isCanonicalNestedValue(arr, depth, undefined, nc, canon)) return arr
     const activeMemo = memo ?? new WeakMap<object, unknown>()
     const mapped: unknown[] = []
     activeMemo.set(arr, mapped)
     for (const item of arr) {
         mapped.push(
             typeof item === 'object' && item !== null
-                ? deepCamelToSnake(item, depth + 1, undefined, activeMemo, nc)
+                ? deepCamelToSnake(item, depth + 1, undefined, activeMemo, nc, canon)
                 : item
         )
     }
@@ -138,15 +167,18 @@ export function deepCamelToSnake(
     depth = 0,
     acceptsKey?: (key: string) => boolean,
     memo?: WeakMap<object, unknown>,
-    nonCanonical?: WeakSet<object>
+    nonCanonical?: WeakSet<object>,
+    canonical?: WeakSet<object>
 ): unknown {
     if (depth > 12) return obj
-    if (Array.isArray(obj)) return deepCamelToSnakeArray(obj, depth, memo, nonCanonical)
+    if (Array.isArray(obj)) return deepCamelToSnakeArray(obj, depth, memo, nonCanonical, canonical)
     if (!isRecord(obj)) return obj
+    if (depth > 0 && canonical?.has(obj) === true) return obj
     if (memo?.has(obj)) return memo.get(obj)
     const hasNested = hasNestedObject(obj)
-    const nc = nonCanonical ?? (hasNested ? new WeakSet() : undefined)
-    if (nc?.has(obj) !== true && isCanonicalRecordValue(obj, depth, acceptsKey, undefined, nc)) {
+    const nc = nonCanonical ?? (depth > 0 || hasNested ? new WeakSet() : undefined)
+    const canon = canonical ?? (depth > 0 || hasNested ? new WeakSet() : undefined)
+    if (nc?.has(obj) !== true && isCanonicalRecordValue(obj, depth, acceptsKey, undefined, nc, canon)) {
         return obj
     }
 
@@ -172,7 +204,7 @@ export function deepCamelToSnake(
         }
         if (depth === 0 && !CANONICAL_SNAKE_SCOPE_KEYS.has(k) && (acceptsKey?.(k) ?? false)) {
             if (v === undefined && Object.hasOwn(newObj, k) && newObj[k] !== undefined) continue
-            newObj[k] = typeof v === 'object' && v !== null ? deepCamelToSnake(v, depth + 1, undefined, activeMemo, nc) : v
+            newObj[k] = typeof v === 'object' && v !== null ? deepCamelToSnake(v, depth + 1, undefined, activeMemo, nc, canon) : v
             continue
         }
         const snakeKey = toSnakeCaseKey(k)
@@ -181,14 +213,14 @@ export function deepCamelToSnake(
             if (v === undefined && Object.hasOwn(newObj, 'entry_id') && newObj['entry_id'] !== undefined) {
                 continue
             }
-            newObj['entry_id'] = typeof v === 'object' && v !== null ? deepCamelToSnake(v, depth + 1, undefined, activeMemo, nc) : v
+            newObj['entry_id'] = typeof v === 'object' && v !== null ? deepCamelToSnake(v, depth + 1, undefined, activeMemo, nc, canon) : v
             continue
         }
         if (snakeKey === 'ids' && !hasDefinedKey(obj, ['entry_ids', 'entryIds']) && canAlias('ids')) {
             if (v === undefined && Object.hasOwn(newObj, 'entry_ids') && newObj['entry_ids'] !== undefined) {
                 continue
             }
-            const vSnake = typeof v === 'object' && v !== null ? deepCamelToSnake(v, depth + 1, undefined, activeMemo, nc) : v
+            const vSnake = typeof v === 'object' && v !== null ? deepCamelToSnake(v, depth + 1, undefined, activeMemo, nc, canon) : v
             newObj['entry_ids'] = Array.isArray(vSnake) ? vSnake : [vSnake]
             continue
         }
@@ -198,7 +230,7 @@ export function deepCamelToSnake(
         if (v === undefined && Object.hasOwn(newObj, snakeKey) && newObj[snakeKey] !== undefined) {
             continue
         }
-        newObj[snakeKey] = typeof v === 'object' && v !== null ? deepCamelToSnake(v, depth + 1, undefined, activeMemo, nc) : v
+        newObj[snakeKey] = typeof v === 'object' && v !== null ? deepCamelToSnake(v, depth + 1, undefined, activeMemo, nc, canon) : v
     }
     return newObj
 }

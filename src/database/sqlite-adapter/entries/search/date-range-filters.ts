@@ -58,6 +58,21 @@ export interface ImportanceSeedExtraOptions {
     excludeInvalidatedAnchors?: boolean | undefined
 }
 
+function buildPositiveTagSeedFromExpanded(
+    expandedTags: readonly string[],
+    idExpr: string,
+    maxInline: number
+): { sql: string; params: unknown[] } | null {
+    if (expandedTags.length === 0) return null
+    return chunkedInPredicate(
+        expandedTags,
+        (placeholders) =>
+            `${idExpr} IN (SELECT et.entry_id FROM tags t JOIN entry_tags et ON et.tag_id = t.id WHERE LOWER(t.name) IN (${placeholders}))`,
+        'OR',
+        maxInline
+    )
+}
+
 /**
  * [INTENT] Builds a standalone positive-tag membership predicate for CTE seeding
  * (`ws_entries` or `fts_hits`) so importance aggregation runs only over matching rows.
@@ -68,15 +83,7 @@ export function buildPositiveTagSeedCondition(
     maxInline = MAX_INLINE_POSITIVE_TAG_SEED
 ): { sql: string; params: unknown[] } | null {
     if (tags === undefined || tags.length === 0) return null
-    const expandedTags = expandTagFilterValues(tags)
-    if (expandedTags.length === 0) return null
-    return chunkedInPredicate(
-        expandedTags,
-        (placeholders) =>
-            `${idExpr} IN (SELECT et.entry_id FROM tags t JOIN entry_tags et ON et.tag_id = t.id WHERE LOWER(t.name) IN (${placeholders}))`,
-        'OR',
-        maxInline
-    )
+    return buildPositiveTagSeedFromExpanded(expandTagFilterValues(tags), idExpr, maxInline)
 }
 
 /**
@@ -161,25 +168,51 @@ export function buildImportanceSeedExtras(
     if (hasAnchorSeed) {
         conds.push(`${prefix}id IN (SELECT entry_id FROM anchor_hits)`)
     }
-    const expandedTagsLen =
-        options?.tags !== undefined && options.tags.length > 0 ? expandTagFilterValues(options.tags).length : 0
-    const expandedExcludedLen =
+    const expandedTags =
+        options?.tags !== undefined && options.tags.length > 0
+            ? expandTagFilterValues(options.tags)
+            : []
+    const expandedExcluded =
         options?.excludeTags !== undefined && options.excludeTags.length > 0
-            ? expandTagFilterValues(options.excludeTags).length
-            : 0
+            ? expandTagFilterValues(options.excludeTags)
+            : []
     const tagMaxInline =
-        expandedTagsLen + expandedExcludedLen > MAX_COMBINED_INLINE_TAGS_BUDGET
+        expandedTags.length + expandedExcluded.length > MAX_COMBINED_INLINE_TAGS_BUDGET
             ? 0
             : MAX_INLINE_POSITIVE_TAG_SEED
 
-    const tagSeed = buildPositiveTagSeedCondition(options?.tags, `${prefix}id`, tagMaxInline)
+    const tagSeed = buildPositiveTagSeedFromExpanded(expandedTags, `${prefix}id`, tagMaxInline)
     if (tagSeed !== null) {
         conds.push(tagSeed.sql)
         params.push(...tagSeed.params)
     }
-    appendExcludedTagFilters(conds, params, options?.excludeTags, tagMaxInline, tableAlias)
+    appendExcludedTagFiltersFromExpanded(conds, params, expandedExcluded, tagMaxInline, tableAlias)
     appendImportanceScalarExtras(conds, params, options, prefix)
     return { conds, params }
+}
+
+function appendExcludedTagFiltersFromExpanded(
+    conditions: string[],
+    params: unknown[],
+    expandedExcluded: readonly string[],
+    maxInline: number,
+    tableAlias: string
+): void {
+    if (expandedExcluded.length === 0) return
+    const idExpr = tableAlias !== '' ? `${tableAlias}.id` : 'id'
+    const membership = chunkedInPredicate(
+        expandedExcluded,
+        (placeholders) =>
+            `NOT EXISTS (SELECT 1 FROM entry_tags et_ex JOIN tags t_ex ON et_ex.tag_id = t_ex.id WHERE et_ex.entry_id = ${idExpr} AND LOWER(t_ex.name) IN (${placeholders}))`,
+        'AND',
+        maxInline
+    )
+    conditions.push(membership.sql)
+    params.push(...membership.params)
+    // [INVARIANT] M1 read-side fallback: untagged legacy session-commits rows are also excluded.
+    if (excludesCommitNarrative(expandedExcluded)) {
+        conditions.push(legacyCommitExclusionSql(tableAlias))
+    }
 }
 
 /**
@@ -193,23 +226,13 @@ export function appendExcludedTagFilters(
     tableAlias = 'e'
 ): void {
     if (excludeTags === undefined || excludeTags.length === 0) return
-    const idExpr = tableAlias !== '' ? `${tableAlias}.id` : 'id'
-    const expandedExcluded = expandTagFilterValues(excludeTags)
-    if (expandedExcluded.length > 0) {
-        const membership = chunkedInPredicate(
-            expandedExcluded,
-            (placeholders) =>
-                `NOT EXISTS (SELECT 1 FROM entry_tags et_ex JOIN tags t_ex ON et_ex.tag_id = t_ex.id WHERE et_ex.entry_id = ${idExpr} AND LOWER(t_ex.name) IN (${placeholders}))`,
-            'AND',
-            maxInline
-        )
-        conditions.push(membership.sql)
-        params.push(...membership.params)
-    }
-    // [INVARIANT] M1 read-side fallback: untagged legacy session-commits rows are also excluded.
-    if (excludesCommitNarrative(expandedExcluded)) {
-        conditions.push(legacyCommitExclusionSql(tableAlias))
-    }
+    appendExcludedTagFiltersFromExpanded(
+        conditions,
+        params,
+        expandTagFilterValues(excludeTags),
+        maxInline,
+        tableAlias
+    )
 }
 
 /** Build a materialized seed CTE for selective positive tag queries. */

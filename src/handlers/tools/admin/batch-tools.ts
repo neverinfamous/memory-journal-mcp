@@ -5,6 +5,7 @@ import { sendProgress } from '../../../utils/progress-utils.js'
 import { linkRequestedRelationships } from '../relationship-linking.js'
 import {
     applyDeterministicAutoLinksForEntry,
+    prefetchBatchAutoLinkAnchorPeers,
     prefetchBatchAutoLinkSessions,
 } from '../core/create-entry-helpers.js'
 import { assertCanonicalFallbackToolAllowed } from '../team/helpers.js'
@@ -31,17 +32,42 @@ function applyBatchAutoLinks(
     relationshipWarnings: string[]
 ): void {
     const prefetchRequests: { wsId: string; sessionId: string | undefined }[] = []
+    const anchorPrefetchRequests: {
+        entryId: number
+        wsId: string
+        projectNumber: number | undefined
+        sessionId: string | undefined
+    }[] = []
     for (let i = 0; i < results.length; i++) {
+        const createdEntry = results[i]
         const sourceIndex = createdIndexes[i]
-        if (sourceIndex === undefined) continue
+        if (createdEntry === undefined || sourceIndex === undefined) continue
         const rawEntry = input.entries[sourceIndex]
-        if (rawEntry?.auto_link !== true) continue
-        prefetchRequests.push({
-            wsId: prepared[sourceIndex]?.input.workspaceId ?? 'default',
-            sessionId: rawEntry.session_id,
-        })
+        if (
+            rawEntry?.auto_link !== true ||
+            (rawEntry.relationships !== undefined && rawEntry.relationships.length > 0) ||
+            rawEntry.tags?.includes('commit-narrative') === true
+        ) {
+            continue
+        }
+        const prep = prepared[sourceIndex]?.input
+        const wsId = prep?.workspaceId ?? 'default'
+        prefetchRequests.push({ wsId, sessionId: rawEntry.session_id })
+        if (prep?.anchors !== undefined && prep.anchors.length > 0) {
+            anchorPrefetchRequests.push({
+                entryId: createdEntry.id,
+                wsId,
+                projectNumber: prep.projectNumber,
+                sessionId: rawEntry.session_id,
+            })
+        }
     }
     const prefetchedSessionEntries = prefetchBatchAutoLinkSessions(context.db, prefetchRequests)
+    const prefetchedAnchorPeers = prefetchBatchAutoLinkAnchorPeers(
+        context.db,
+        anchorPrefetchRequests,
+        prefetchedSessionEntries
+    )
     for (let i = 0; i < results.length; i++) {
         const createdEntry = results[i]
         const sourceIndex = createdIndexes[i]
@@ -62,6 +88,7 @@ function applyBatchAutoLinks(
                 rawEntry.relationships !== undefined && rawEntry.relationships.length > 0,
             hasAnchors: prep?.anchors !== undefined && prep.anchors.length > 0,
             prefetchedSessionEntries,
+            prefetchedAnchorPeers,
         })
     }
 }

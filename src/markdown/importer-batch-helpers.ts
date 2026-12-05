@@ -16,6 +16,7 @@ export interface PendingImportBatchUpdate {
     file: ParsedFile
     payload: BatchUpdatePayload
     fallbackProj: number | undefined
+    validated: ReturnType<typeof validateImportedFileEntry>
 }
 
 export function mapImportedAnchors(
@@ -62,6 +63,7 @@ export function tryQueueBatchImportUpdate(
     const mappedAnchors = mapImportedAnchors(metadata.anchors)
     queue.push({
         file,
+        validated,
         fallbackProj: validated.effectiveProjNum ?? validated.existing.projectNumber ?? undefined,
         payload: {
             id: metadata.mj_id,
@@ -88,7 +90,10 @@ export function applyBatchImportUpdates(
     idRemap: Map<number, number>,
     pendingLinks: PendingRelationshipLink[],
     vectorQueue: ImportedVectorItem[],
-    upsertSingle: (file: ParsedFile) => {
+    upsertSingle: (
+        file: ParsedFile,
+        preValidated?: ReturnType<typeof validateImportedFileEntry>
+    ) => {
         entry: JournalEntry
         entryId: number
         workspaceId: string | undefined
@@ -97,7 +102,7 @@ export function applyBatchImportUpdates(
 ): void {
     if (pendingBatchUpdates.length === 1 && pendingBatchUpdates[0] !== undefined) {
         const single = pendingBatchUpdates[0]
-        const outcome = upsertSingle(single.file)
+        const outcome = upsertSingle(single.file, single.validated)
         if (single.file.metadata.mj_id !== undefined) {
             idRemap.set(single.file.metadata.mj_id, outcome.entryId)
         }

@@ -1,0 +1,197 @@
+/**
+ * Shared-Anchor Peer Queries (Write-Time Suggestion & Batch Prefetch)
+ *
+ * Extracted from `graph-pivots.ts` to keep graph pivot modules modular (`<= 500` lines).
+ */
+
+import type { Database } from 'better-sqlite3'
+import { effectiveWorkspace } from '../workspace-scope.js'
+
+function scopeOf(workspaceId?: string): { scoped: boolean; id: string } {
+    const id = effectiveWorkspace(workspaceId)
+    return { scoped: id !== '*', id }
+}
+
+function utcDateFloor(iso: string): string {
+    return iso.slice(0, 10)
+}
+
+/** ISO timestamp `days` days before now (UTC). */
+export function isoDaysAgo(days: number, now: number = Date.now()): string {
+    return new Date(now - Math.max(0, days) * 86_400_000).toISOString()
+}
+
+export interface SharedAnchorPeer {
+    entryId: number
+    entryType: string
+    content: string
+    sharedAnchors: number
+    projectNumber?: number | null | undefined
+}
+
+function buildSharedAnchorScopeSql(
+    sinceIso: string,
+    workspaceId?: string,
+    projectNumber?: number
+): {
+    invalidProject: boolean
+    entryWs: string
+    mineWs: string
+    mineProj: string
+    projClause: string
+    scoped: boolean
+    ws: string
+    hasProj: boolean
+    sinceFloor: string
+} {
+    const invalidProject =
+        projectNumber !== undefined && (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)
+    const { scoped, id: ws } = scopeOf(workspaceId)
+    const hasProj = projectNumber !== undefined
+    return {
+        invalidProject,
+        entryWs: scoped ? ' AND m.workspace_id = ?' : '',
+        mineWs: scoped ? ' AND me.workspace_id = ?' : '',
+        mineProj: hasProj ? ' AND me.project_number = ?' : '',
+        projClause: hasProj ? ' AND m.project_number = ?' : '',
+        scoped,
+        ws,
+        hasProj,
+        sinceFloor: utcDateFloor(sinceIso),
+    }
+}
+
+/**
+ * Live in-scope entries (created on/after `sinceIso`) sharing at least one anchor path with
+ * `entryId`, ranked by shared-anchor count then recency. Used for write-time link suggestions.
+ */
+export function queryEntriesSharingAnchors(
+    db: Database,
+    entryId: number,
+    sinceIso: string,
+    limit: number,
+    workspaceId?: string,
+    projectNumber?: number
+): { entryId: number; entryType: string; content: string; sharedAnchors: number }[] {
+    const scope = buildSharedAnchorScopeSql(sinceIso, workspaceId, projectNumber)
+    if (scope.invalidProject) return []
+    const params: unknown[] = [
+        ...(scope.scoped ? [scope.ws] : []),
+        ...(scope.hasProj ? [projectNumber] : []),
+        ...(scope.scoped ? [scope.ws] : []),
+        entryId,
+        scope.sinceFloor,
+        sinceIso,
+        ...(scope.hasProj ? [projectNumber] : []),
+        limit,
+    ]
+    const rows = db
+        .prepare<
+            unknown[],
+            { entry_id: number; entry_type: string; content: string; shared: number }
+        >(
+            `WITH top_ids AS MATERIALIZED (
+                 SELECT m.id AS entry_id, COUNT(DISTINCT other.anchor_path) AS shared
+                 FROM entry_anchors mine
+                 CROSS JOIN memory_journal me ON me.id = mine.entry_id AND me.deleted_at IS NULL${scope.mineWs}${scope.mineProj}
+                 CROSS JOIN entry_anchors other ON other.anchor_path = mine.anchor_path AND other.entry_id != mine.entry_id
+                 CROSS JOIN memory_journal m ON m.id = other.entry_id AND m.deleted_at IS NULL${scope.entryWs}
+                 WHERE mine.entry_id = ?
+                   AND m.timestamp >= ? AND julianday(m.timestamp) >= julianday(?)${scope.projClause}
+                 GROUP BY m.id
+                 ORDER BY shared DESC, m.id DESC
+                 LIMIT ?
+             )
+             SELECT top.entry_id, m.entry_type AS entry_type, m.content AS content, top.shared
+             FROM top_ids top
+             CROSS JOIN memory_journal m ON m.id = top.entry_id
+             ORDER BY top.shared DESC, top.entry_id DESC`
+        )
+        .all(...params)
+    return rows.map((r) => ({
+        entryId: r.entry_id,
+        entryType: r.entry_type,
+        content: r.content,
+        sharedAnchors: r.shared,
+    }))
+}
+
+/**
+ * Batch sibling of `queryEntriesSharingAnchors` for `auto_link` entry batches: returns up to
+ * `limit` recent in-scope peers per requested `entryId` in one query, recording empty arrays
+ * for IDs with zero peers so callers avoid per-entry fallback retries.
+ */
+export function queryEntriesSharingAnchorsBatch(
+    db: Database,
+    entryIds: readonly number[],
+    sinceIso: string,
+    limit: number,
+    workspaceId?: string,
+    projectNumber?: number
+): Map<number, SharedAnchorPeer[]> {
+    const out = new Map<number, SharedAnchorPeer[]>()
+    if (entryIds.length === 0) return out
+    const uniqueIds = Array.from(new Set(entryIds))
+    for (const id of uniqueIds) out.set(id, [])
+    const scope = buildSharedAnchorScopeSql(sinceIso, workspaceId, projectNumber)
+    if (scope.invalidProject) return out
+    const params: unknown[] = [
+        JSON.stringify(uniqueIds),
+        ...(scope.scoped ? [scope.ws] : []),
+        ...(scope.hasProj ? [projectNumber] : []),
+        ...(scope.scoped ? [scope.ws] : []),
+        scope.sinceFloor,
+        sinceIso,
+        ...(scope.hasProj ? [projectNumber] : []),
+        limit,
+    ]
+    const rows = db
+        .prepare<
+            unknown[],
+            {
+                source_id: number
+                entry_id: number
+                entry_type: string
+                content: string
+                shared: number
+                project_number: number | null
+            }
+        >(
+            `WITH seed_ids AS MATERIALIZED (
+                 SELECT CAST(value AS INTEGER) AS id FROM json_each(?)
+             ),
+             ranked AS (
+                 SELECT
+                     mine.entry_id AS source_id,
+                     m.id AS entry_id,
+                     COUNT(DISTINCT other.anchor_path) AS shared,
+                     ROW_NUMBER() OVER (
+                         PARTITION BY mine.entry_id
+                         ORDER BY COUNT(DISTINCT other.anchor_path) DESC, m.id DESC
+                     ) AS rn
+                 FROM seed_ids s
+                 CROSS JOIN entry_anchors mine ON mine.entry_id = s.id
+                 CROSS JOIN memory_journal me ON me.id = mine.entry_id AND me.deleted_at IS NULL${scope.mineWs}${scope.mineProj}
+                 CROSS JOIN entry_anchors other ON other.anchor_path = mine.anchor_path AND other.entry_id != mine.entry_id
+                 CROSS JOIN memory_journal m ON m.id = other.entry_id AND m.deleted_at IS NULL${scope.entryWs}
+                 WHERE m.timestamp >= ? AND julianday(m.timestamp) >= julianday(?)${scope.projClause}
+                 GROUP BY mine.entry_id, m.id
+             )
+             SELECT r.source_id, r.entry_id, m.entry_type AS entry_type, m.content AS content, r.shared, m.project_number AS project_number
+             FROM ranked r
+             CROSS JOIN memory_journal m ON m.id = r.entry_id
+             WHERE r.rn <= ?
+             ORDER BY r.source_id ASC, r.shared DESC, r.entry_id DESC`
+        )
+        .all(...params)
+    for (const r of rows) {
+        out.get(r.source_id)?.push({
+            entryId: r.entry_id,
+            entryType: r.entry_type,
+            content: r.content,
+            sharedAnchors: r.shared,
+            projectNumber: r.project_number,
+        })
+    }
+    return out
+}

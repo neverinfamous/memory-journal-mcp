@@ -1,5 +1,6 @@
 import type { JournalEntry } from '../../../../types/index.js'
 import {
+    ALIASED_ENTRY_COLUMNS,
     ENTRY_COLUMNS,
     type EntriesSharedContext,
     rowsToEntries,
@@ -119,12 +120,20 @@ function getEntriesByCompositeEntityColumn(
     if (scopeId !== '*') params.push(scopeId)
     params.push(limit)
     // Unary `+` on unscoped (`'*'`) queries keeps SQLite on the entity index instead of flipping to `idx_memory_journal_recent`.
-    const orderBy = scopeId === '*' ? 'ORDER BY +timestamp DESC, +id DESC' : 'ORDER BY timestamp DESC, id DESC'
-    const rows = db
-        .prepare(
-            `SELECT ${ENTRY_COLUMNS} FROM memory_journal WHERE deleted_at IS NULL AND ${column} = ?${wsFilter} ${orderBy} LIMIT ?`
-        )
-        .all(...params)
+    const sql =
+        scopeId === '*'
+            ? `WITH top_ids AS MATERIALIZED (
+                   SELECT id FROM memory_journal
+                   WHERE deleted_at IS NULL AND ${column} = ?
+                   ORDER BY +timestamp DESC, +id DESC
+                   LIMIT ?
+               )
+               SELECT ${ALIASED_ENTRY_COLUMNS}
+               FROM top_ids top
+               CROSS JOIN memory_journal e ON e.id = top.id
+               ORDER BY e.timestamp DESC, e.id DESC`
+            : `SELECT ${ENTRY_COLUMNS} FROM memory_journal WHERE deleted_at IS NULL AND ${column} = ?${wsFilter} ORDER BY timestamp DESC, id DESC LIMIT ?`
+    const rows = db.prepare(sql).all(...params)
     return rowsToEntries(tagsMgr, rows)
 }
 

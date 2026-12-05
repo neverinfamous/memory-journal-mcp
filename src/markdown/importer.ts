@@ -357,7 +357,8 @@ function runImportWriteTransaction(
         idRemap,
         pendingLinks,
         vectorQueue,
-        (file) => upsertParsedFile(file, db, options, result, prefetchedById, batchAuthorCache)
+        (file, preValidated) =>
+            upsertParsedFile(file, db, options, result, prefetchedById, batchAuthorCache, preValidated)
     )
     applyImportedRelationshipBatch(db, pendingLinks, idRemap, result)
 }

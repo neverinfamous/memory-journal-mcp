@@ -328,10 +328,23 @@ function formatDateRangeSql(
     unscopedEntitySeek: boolean
 ): string {
     if (!useImportance) {
-        const orderClause = unscopedEntitySeek ? '+e.timestamp DESC, +e.id DESC' : 'e.timestamp DESC, e.id DESC'
+        if (unscopedEntitySeek) {
+            return `
+                WITH top_ids AS MATERIALIZED (
+                    SELECT e.id FROM memory_journal e
+                    WHERE ${conditions.join(' AND ')}
+                    ORDER BY +e.timestamp DESC, +e.id DESC
+                    LIMIT ? OFFSET ?
+                )
+                SELECT ${ALIASED_ENTRY_COLUMNS}
+                FROM top_ids top
+                CROSS JOIN memory_journal e ON e.id = top.id
+                ORDER BY e.timestamp DESC, e.id DESC
+            `
+        }
         return `
             SELECT ${ALIASED_ENTRY_COLUMNS} FROM memory_journal e
-            WHERE ${conditions.join(' AND ')} ORDER BY ${orderClause} LIMIT ? OFFSET ?
+            WHERE ${conditions.join(' AND ')} ORDER BY e.timestamp DESC, e.id DESC LIMIT ? OFFSET ?
         `
     }
     const cte = buildImportanceCte(scopedCte, {

@@ -103,6 +103,31 @@ export class AdapterDelegates extends AdapterBaseDelegates {
         )
     }
 
+    getEntriesSharingAnchorsBatch(
+        entryIds: readonly number[],
+        sinceIso: string,
+        limit: number,
+        workspaceId?: string,
+        projectNumber?: number
+    ): Map<
+        number,
+        {
+            entryId: number
+            entryType: string
+            content: string
+            sharedAnchors: number
+            projectNumber?: number | null | undefined
+        }[]
+    > {
+        return this.relationshipsMgr.getEntriesSharingAnchorsBatch(
+            entryIds,
+            sinceIso,
+            limit,
+            workspaceId,
+            projectNumber
+        )
+    }
+
     getOpenBlockers(limit: number, workspaceId?: string): OpenBlockerEdge[] {
         return this.relationshipsMgr.getOpenBlockers(limit, workspaceId)
     }

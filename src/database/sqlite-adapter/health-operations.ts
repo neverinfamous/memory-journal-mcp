@@ -15,19 +15,9 @@ export class HealthOperations {
         let sizeBytes = 0
         try {
             sizeBytes = fs.statSync(dbPath).size
-            try {
-                sizeBytes += fs.statSync(`${dbPath}-wal`).size
-            } catch (walError: unknown) {
-                const code =
-                    typeof walError === 'object' && walError !== null && 'code' in walError
-                        ? walError.code
-                        : undefined
-                if (code !== 'ENOENT') {
-                    logger.debug('Database WAL file size unavailable', {
-                        module: 'HealthOperations',
-                        error: walError instanceof Error ? walError.message : String(walError),
-                    })
-                }
+            const walStat = fs.statSync(`${dbPath}-wal`, { throwIfNoEntry: false })
+            if (walStat !== undefined) {
+                sizeBytes += walStat.size
             }
         } catch (error) {
             // File may not exist on disk yet
