@@ -247,6 +247,44 @@ function scanLiteralOrTemplateToken(
     return null
 }
 
+function advanceNonLiteralToken(
+    code: string,
+    i: number,
+    ch: string,
+    next: string,
+    lastNonWsToken: string,
+    state: ReturnType<typeof newDelimiterState>
+): { next: number; lastToken: string; lineReset: boolean; identWord?: string } {
+    const multiOp = matchMultiCharStripperOperator(code, i, ch, next)
+    if (multiOp !== null) {
+        const lastToken =
+            multiOp === '...'
+                ? trackPunct('...', lastNonWsToken, state)
+                : trackTwoCharOp(multiOp, lastNonWsToken, state)
+        return { next: i + multiOp.length, lastToken, lineReset: false }
+    }
+    const chCode = code.charCodeAt(i)
+    if ((chCode >= 0x30 && chCode <= 0x39) || chCode === 0x2e) {
+        const num = scanNumericLit(code, i)
+        if (num !== null) {
+            return { next: num.next, lastToken: trackIdent(num.word, lastNonWsToken, state), lineReset: false }
+        }
+    }
+    if (isStripperIdentStart(code, i, ch, next)) {
+        const ident = scanIdentifierWord(code, i)
+        const lastToken = trackIdent(ident.word, lastNonWsToken, state)
+        return ident.next - i !== ident.word.length
+            ? { next: ident.next, lastToken, lineReset: false, identWord: ident.word }
+            : { next: ident.next, lastToken, lineReset: false }
+    }
+    if (isLineBreakChar(ch)) {
+        markLineTerm(state, lastNonWsToken, nextContinuesExpr(code, i + 1))
+        return { next: i + 1, lastToken: lastNonWsToken, lineReset: true }
+    }
+    const lastToken = isInlineWhitespace(code, i, ch) ? lastNonWsToken : trackPunct(ch, lastNonWsToken, state)
+    return { next: i + 1, lastToken, lineReset: false }
+}
+
 export function stripCommentsAndStrings(code: string): string {
     const len = code.length
     let out = ''
@@ -283,46 +321,16 @@ export function stripCommentsAndStrings(code: string): string {
             lineOnlyWsOrComments = false
             continue
         }
-        const multiOp = matchMultiCharStripperOperator(code, i, ch, next)
-        if (multiOp !== null) {
-            lastNonWsToken =
-                multiOp === '...'
-                    ? trackPunct('...', lastNonWsToken, state)
-                    : trackTwoCharOp(multiOp, lastNonWsToken, state)
-            lineOnlyWsOrComments = false
-            i += multiOp.length
-            continue
+        const step = advanceNonLiteralToken(code, i, ch, next, lastNonWsToken, state)
+        if (step.identWord !== undefined) {
+            if (sliceStart < i) out += code.slice(sliceStart, i)
+            out += step.identWord
+            sliceStart = step.next
         }
-        const chCode = code.charCodeAt(i)
-        if ((chCode >= 0x30 && chCode <= 0x39) || chCode === 0x2e) {
-            const num = scanNumericLit(code, i)
-            if (num !== null) {
-                lastNonWsToken = trackIdent(num.word, lastNonWsToken, state)
-                lineOnlyWsOrComments = false
-                i = num.next
-                continue
-            }
-        }
-        if (isStripperIdentStart(code, i, ch, next)) {
-            const ident = scanIdentifierWord(code, i)
-            lastNonWsToken = trackIdent(ident.word, lastNonWsToken, state)
-            lineOnlyWsOrComments = false
-            if (ident.next - i !== ident.word.length) {
-                if (sliceStart < i) out += code.slice(sliceStart, i)
-                out += ident.word
-                sliceStart = ident.next
-            }
-            i = ident.next
-            continue
-        }
-        if (isLineBreakChar(ch)) {
-            lineOnlyWsOrComments = true
-            markLineTerm(state, lastNonWsToken, nextContinuesExpr(code, i + 1))
-        } else if (!isInlineWhitespace(code, i, ch)) {
-            lastNonWsToken = trackPunct(ch, lastNonWsToken, state)
-            lineOnlyWsOrComments = false
-        }
-        i++
+        lastNonWsToken = step.lastToken
+        if (step.lineReset) lineOnlyWsOrComments = true
+        else if (step.lastToken !== '' && !isInlineWhitespace(code, i, ch)) lineOnlyWsOrComments = false
+        i = step.next
     }
 
     if (sliceStart === 0) return code

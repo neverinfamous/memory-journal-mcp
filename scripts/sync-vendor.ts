@@ -41,10 +41,11 @@ function classifyVendorSpecifiers(
 ): { relative: string[]; packages: Set<string> } {
   const relativeSpecifiers: string[] = [];
   const packages = new Set<string>();
-  const specifiers =
-    precomputed !== undefined && precomputed.sourceText === source
-      ? precomputed.specifiers
-      : collectModuleSpecifiers(source);
+  const matchesPrecomputed =
+    precomputed !== undefined &&
+    (precomputed.sourceText === source ||
+      (precomputed.renderedText !== undefined && precomputed.renderedText === source));
+  const specifiers = matchesPrecomputed ? precomputed.specifiers : collectModuleSpecifiers(source);
   for (const specifier of specifiers) {
     if (specifier.startsWith('.')) {
       relativeSpecifiers.push(specifier);
@@ -136,7 +137,8 @@ function stageVendorWrites(
   cwd: string,
   upstreams: ReadonlyMap<string, ResolvedLibUpstream>,
   libsToSync: string[],
-  manifest: VendorManifest
+  manifest: VendorManifest,
+  preScannedSpecifiers?: ReadonlyMap<string, ScannedVendorSourceSpecifiers>
 ): {
   writes: StagedWrite[];
   stagedTsSources: Map<string, string>;
@@ -167,7 +169,11 @@ function stageVendorWrites(
       assertNoSymlinkInSubpath(vendorRoot, destFile, `vendor destination ${lib}`);
       stagedPaths.add(destFile);
       if (file.endsWith('.ts')) {
-        const cleanContent = renderVendoredTs(readFileSync(srcFile, 'utf8'));
+        const key = `${lib}/${file.replace(/\\/g, '/')}`;
+        const cached = preScannedSpecifiers?.get(key);
+        const rawSource = cached !== undefined ? cached.sourceText : readFileSync(srcFile, 'utf8');
+        const cleanContent = renderVendoredTs(rawSource);
+        if (cached !== undefined) cached.renderedText = cleanContent;
         stagedTsSources.set(destFile, cleanContent);
         writes.push({ kind: 'ts', destFile, content: cleanContent });
       } else if (file.endsWith('.md')) {
@@ -402,7 +408,7 @@ function runWriteMode(
     for (const [root, dirs] of dirsByRoot) assertCleanUpstreamLibPaths(root, dirs, allowDirty);
     const workingManifest = syncManifest ? structuredClone(vendorData) : vendorData;
     const reconciled = syncManifest ? reconcileManifestFiles(cwd, upstreams, libsToSync, workingManifest) : undefined;
-    const staged = stageVendorWrites(cwd, upstreams, libsToSync, workingManifest);
+    const staged = stageVendorWrites(cwd, upstreams, libsToSync, workingManifest, reconciled?.scannedSpecifiers);
     const uniqueRoots = [...dirsByRoot.keys()];
     validateAndAssertLibraries(cwd, libsToSync, staged.nextManifest, () => readUpstreamDepRanges(uniqueRoots), staged, reconciled?.scannedSpecifiers);
     commitStagedVendorWrites(cwd, vendorJsonPath, vendorData, libsToSync, upstreams, staged, { stage, json: jsonOutput, syncManifest }, reconciled);

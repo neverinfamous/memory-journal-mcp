@@ -234,7 +234,8 @@ function isNestedPlainRecord(val: unknown): val is Record<string, unknown> {
 const MAX_NESTED_CONTEXT_BYTES = 128 * 1024
 
 export function extractNestedContextRecord(
-    argRec: Record<string, unknown> | undefined
+    argRec: Record<string, unknown> | undefined,
+    preParsedContext?: Record<string, unknown>
 ): Record<string, unknown> | undefined {
     if (argRec === undefined) return undefined
     const rawCtx = argRec['context']
@@ -244,14 +245,15 @@ export function extractNestedContextRecord(
         if (Buffer.byteLength(rawCtx, 'utf8') > MAX_NESTED_CONTEXT_BYTES) {
             throw new Error(`Nested executeCode context exceeds maximum ${String(MAX_NESTED_CONTEXT_BYTES)} bytes`)
         }
-        return parseStringContextPayload(rawCtx)
+        return preParsedContext !== undefined ? { ...preParsedContext } : parseStringContextPayload(rawCtx)
     }
     return { value: rawCtx, raw: rawCtx }
 }
 
 /** Extracts trimmed non-empty `session_id` / `sessionId` from nested `executeCode` arguments. */
 export function extractNestedSessionId(
-    argRec: Record<string, unknown> | undefined
+    argRec: Record<string, unknown> | undefined,
+    preParsedContext?: Record<string, unknown>
 ): string | undefined {
     if (argRec === undefined) return undefined
     const raw = argRec['session_id'] ?? argRec['sessionId']
@@ -260,7 +262,7 @@ export function extractNestedSessionId(
     const ctx = isNestedPlainRecord(rawCtx)
         ? rawCtx
         : typeof rawCtx === 'string'
-          ? parseStringContextPayload(rawCtx)
+          ? (preParsedContext ?? parseStringContextPayload(rawCtx))
           : undefined
     if (ctx !== undefined) {
         const ctxRaw = ctx['session_id'] ?? ctx['sessionId']
@@ -285,14 +287,16 @@ const ABSOLUTE_MAX_RESULT_SIZE = 50 * 1024 * 1024
 
 export function extractNestedMaxResultSize(
     argRec: Record<string, unknown> | undefined,
-    outerMaxResultSize?: number
+    outerMaxResultSize?: number,
+    preParsedContext?: Record<string, unknown>
 ): number | undefined {
     if (argRec === undefined) return undefined
     const nestedCtxRaw = argRec['context']
     const nestedCtx =
-        isNestedPlainRecord(nestedCtxRaw) || typeof nestedCtxRaw === 'string'
+        preParsedContext ??
+        (isNestedPlainRecord(nestedCtxRaw) || typeof nestedCtxRaw === 'string'
             ? normalizeUserContextPayload(nestedCtxRaw)
-            : undefined
+            : undefined)
     const direct = parseByteSizeValue(
         argRec['max_result_size'] ??
             argRec['maxResultSize'] ??

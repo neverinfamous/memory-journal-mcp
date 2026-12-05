@@ -18,8 +18,10 @@ import {
     PRE_CHECKED_TOOL_ARGS,
 } from '../../server/mcp-server/tool-registration/healed-args-marker.js'
 import {
+    canReuseInputBoundsMark,
     exceedsMaxToolInputElements,
     getValidatedToolInputMax,
+    markValidatedToolInput,
     resolveEffectiveMaxToolInputElements,
 } from '../../utils/tool-input-bounds.js'
 import { applyArgInterceptions } from './arg-interceptions.js'
@@ -61,13 +63,22 @@ export function applyToolHealingArgs(
     config?: ToolHandlerConfig
 ): { args: Record<string, unknown> } | { error: Record<string, unknown> } {
     if (config?.agentHealing === false || ALREADY_HEALED_ARGS.has(args)) return { args }
+    const preValidatedMax = getValidatedToolInputMax(args)
     const prevRegistryState = captureActiveProjectRegistryState()
     setActiveProjectRegistry(config?.projectRegistry)
     try {
         const intercept = applyArgInterceptions(name, [args])
         if ('error' in intercept) return intercept
         const first = intercept.args[0]
-        return { args: isRecord(first) ? first : args }
+        const nextArgs = isRecord(first) ? first : args
+        if (
+            preValidatedMax !== undefined &&
+            nextArgs !== args &&
+            canReuseInputBoundsMark(args, nextArgs)
+        ) {
+            markValidatedToolInput(nextArgs, preValidatedMax)
+        }
+        return { args: nextArgs }
     } finally {
         restoreActiveProjectRegistryState(prevRegistryState)
     }
@@ -80,15 +91,18 @@ export function enforceToolInputElementBound(
     const maxElements = resolveEffectiveMaxToolInputElements(config?.maxToolInputElements)
     const validatedMax = getValidatedToolInputMax(args)
     if (validatedMax !== undefined && validatedMax <= maxElements) return undefined
-    if (!exceedsMaxToolInputElements(args, maxElements)) return undefined
-    return {
-        success: false,
-        error: `Tool input exceeds maximum element count (${String(maxElements)}).`,
-        code: 'VALIDATION_ERROR',
-        category: 'validation',
-        suggestion: 'Reduce the number of keys, array items, or nesting depth in tool arguments.',
-        recoverable: false,
+    if (exceedsMaxToolInputElements(args, maxElements)) {
+        return {
+            success: false,
+            error: `Tool input exceeds maximum element count (${String(maxElements)}).`,
+            code: 'VALIDATION_ERROR',
+            category: 'validation',
+            suggestion: 'Reduce the number of keys, array items, or nesting depth in tool arguments.',
+            recoverable: false,
+        }
     }
+    markValidatedToolInput(args, maxElements)
+    return undefined
 }
 
 export function getEntryToResourceRewriteUri(

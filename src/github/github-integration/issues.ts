@@ -52,11 +52,12 @@ export class IssuesManager {
         if (cached !== null) return cached
 
         try {
+            const perPage = Math.min(limit + 5, 100)
             const response = await this.client.octokit.issues.listForRepo({
                 owner,
                 repo,
                 state,
-                per_page: Math.min(limit + 5, 100),
+                per_page: perPage,
                 sort: 'updated',
                 direction: 'desc',
                 request: { signal: abortSignal },
@@ -78,7 +79,11 @@ export class IssuesManager {
                         : null,
                 }))
 
-            this.client.setCache(cacheKey, { requestedLimit: limit, items: result })
+            this.client.setCache(cacheKey, {
+                requestedLimit: limit,
+                items: result,
+                exhaustive: response.data.length < perPage,
+            })
             return result
         } catch (error) {
             logger.error('Failed to get issues', {
@@ -357,7 +362,7 @@ export class IssuesManager {
             this.client.invalidateCache(`issue:${owner}:${repo}:${String(issueNumber)}`)
             this.client.invalidateCache(`issue_or_pr:${owner}:${repo}:${String(issueNumber)}`)
             this.client.invalidateCache(
-                `issue-comments:${owner}:${repo}:${String(issueNumber)}:`
+                `issue-comments:${owner}:${repo}:${String(issueNumber)}`
             )
             this.client.invalidateCache(`milestones:${owner}:${repo}`)
             this.client.invalidateCache(`milestone:${owner}:${repo}`)

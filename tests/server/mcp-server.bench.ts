@@ -67,7 +67,7 @@ function seedBenchDb(db: DatabaseAdapter): void {
             const created = db.createEntry({
                 workspaceId: ws,
                 projectNumber: 1,
-                content: `Server benchmark ${term} tool entry ${i} ${Math.random().toString(36)}`,
+                content: `Server benchmark ${term} tool entry ${i} ${((i * 2654435761) >>> 0).toString(36)}`,
                 entryType: 'project_decision',
                 tags: [`tag-${i % 10}`, term],
                 anchors: [{ anchorPath: `src/bench-${i % 40}.ts`, anchorType: 'file' }],

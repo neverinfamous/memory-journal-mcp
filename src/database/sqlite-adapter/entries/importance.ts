@@ -111,6 +111,7 @@ export function buildScopedFtsImportanceCte(
         includeArchived?: boolean
         projectNumber?: boolean
         maxHits?: number
+        extraConds?: readonly string[]
     }
 ): string {
     const ftsTable = options?.ftsTable ?? 'fts_content'
@@ -119,6 +120,9 @@ export function buildScopedFtsImportanceCte(
     if (options?.includeArchived !== true) conds.push('mj.is_archived = 0')
     if (scopedWorkspace) conds.push('mj.workspace_id = ?')
     if (options?.projectNumber === true) conds.push('mj.project_number = ?')
+    if (options?.extraConds !== undefined) {
+        for (const c of options.extraConds) conds.push(c)
+    }
     const limitClause = options?.maxHits !== undefined ? '\n            ORDER BY fts.rank LIMIT ?' : ''
     return `
         fts_hits AS MATERIALIZED (

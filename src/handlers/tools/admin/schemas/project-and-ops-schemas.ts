@@ -351,6 +351,15 @@ export const GetProjectSchemaMcp = z.preprocess(
     (val: unknown) => {
         if (getRequestContext()?.agentHealing === false) return val
         if (typeof val === 'object' && val !== null) {
+            if (
+                !Array.isArray(val) &&
+                typeof Reflect.get(val, 'name') === 'string' &&
+                !Object.hasOwn(val, 'project_name') &&
+                !Object.hasOwn(val, 'project') &&
+                !Object.hasOwn(val, 'id')
+            ) {
+                return val
+            }
             const obj: Record<string, unknown> = { ...val }
             if (obj['name'] === undefined) {
                 if ('project_name' in obj && typeof obj['project_name'] === 'string') {

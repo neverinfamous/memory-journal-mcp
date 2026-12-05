@@ -114,32 +114,40 @@ export const LinkEntriesSchemaMcp = z
     })
     .strict()
     .superRefine((data, ctx) => {
-        addConflictIfDifferent(
-            [data.from_entry_id, data.from_id, data.from, data.source_id].map(coerceCanonicalId),
-            ['from_entry_id'],
-            "Conflicting values provided for 'from_entry_id' and its aliases.",
-            ctx
-        )
-        addConflictIfDifferent(
-            [data.to_entry_id, data.to_id, data.to, data.target_id].map(coerceCanonicalId),
-            ['to_entry_id'],
-            "Conflicting values provided for 'to_entry_id' and its aliases.",
-            ctx
-        )
-        addConflictIfDifferent(
-            [data.relationship_type, data.type, data.rel].map((v) =>
-                v !== undefined ? normalizeLinkRelationship(v) : undefined
-            ),
-            ['relationship_type'],
-            "Conflicting values provided for 'relationship_type' and its aliases.",
-            ctx
-        )
-        addConflictIfDifferent(
-            [data.description, data.message, data.text],
-            ['description'],
-            "Conflicting values provided for 'description', 'message', or 'text'.",
-            ctx
-        )
+        if (data.from_id !== undefined || data.from !== undefined || data.source_id !== undefined) {
+            addConflictIfDifferent(
+                [data.from_entry_id, data.from_id, data.from, data.source_id].map(coerceCanonicalId),
+                ['from_entry_id'],
+                "Conflicting values provided for 'from_entry_id' and its aliases.",
+                ctx
+            )
+        }
+        if (data.to_id !== undefined || data.to !== undefined || data.target_id !== undefined) {
+            addConflictIfDifferent(
+                [data.to_entry_id, data.to_id, data.to, data.target_id].map(coerceCanonicalId),
+                ['to_entry_id'],
+                "Conflicting values provided for 'to_entry_id' and its aliases.",
+                ctx
+            )
+        }
+        if (data.type !== undefined || data.rel !== undefined) {
+            addConflictIfDifferent(
+                [data.relationship_type, data.type, data.rel].map((v) =>
+                    v !== undefined ? normalizeLinkRelationship(v) : undefined
+                ),
+                ['relationship_type'],
+                "Conflicting values provided for 'relationship_type' and its aliases.",
+                ctx
+            )
+        }
+        if (data.message !== undefined || data.text !== undefined) {
+            addConflictIfDifferent(
+                [data.description, data.message, data.text],
+                ['description'],
+                "Conflicting values provided for 'description', 'message', or 'text'.",
+                ctx
+            )
+        }
     })
     .transform(({ from, to, from_id, to_id, source_id, target_id, type, rel, message, text, ...data }) => {
         const rawRel = data.relationship_type ?? type ?? rel ?? 'references'
@@ -242,46 +250,61 @@ export const VisualizeInputSchemaMcp = z
     })
     .strict()
     .superRefine((data, ctx) => {
-        addConflictIfDifferent(
-            [coerceCanonicalId(data.entry_id), coerceCanonicalId(data.id)],
-            ['entry_id'],
-            "Conflicting values provided for 'entry_id' and 'id'.",
-            ctx
-        )
-        addConflictIfDifferent(
-            [data.relationship_type, data.type, data.rel].map((v) =>
-                v !== undefined ? normalizeLinkRelationship(v) : undefined
-            ),
-            ['relationship_type'],
-            "Conflicting values provided for 'relationship_type', 'type', or 'rel'.",
-            ctx
-        )
-        addConflictIfDifferent(
-            [coerceRelaxed(data.depth), coerceRelaxed(data.path)],
-            ['depth'],
-            "Conflicting values provided for 'depth' and 'path'.",
-            ctx
-        )
-        addConflictIfDifferent(
-            [coerceRelaxed(data.limit), coerceRelaxed(data.keep)],
-            ['limit'],
-            "Conflicting values provided for 'limit' and 'keep'.",
-            ctx
-        )
-        const definedQueries = [data.q, data.text, data.message, data.description].filter(
-            (v): v is string => v !== undefined
-        )
-        addConflictIfDifferent(definedQueries, ['tags'], 'Conflicting tag filter query aliases.', ctx)
+        if (data.id !== undefined) {
+            addConflictIfDifferent(
+                [coerceCanonicalId(data.entry_id), coerceCanonicalId(data.id)],
+                ['entry_id'],
+                "Conflicting values provided for 'entry_id' and 'id'.",
+                ctx
+            )
+        }
+        if (data.type !== undefined || data.rel !== undefined) {
+            addConflictIfDifferent(
+                [data.relationship_type, data.type, data.rel].map((v) =>
+                    v !== undefined ? normalizeLinkRelationship(v) : undefined
+                ),
+                ['relationship_type'],
+                "Conflicting values provided for 'relationship_type', 'type', or 'rel'.",
+                ctx
+            )
+        }
+        if (data.path !== undefined) {
+            addConflictIfDifferent(
+                [coerceRelaxed(data.depth), coerceRelaxed(data.path)],
+                ['depth'],
+                "Conflicting values provided for 'depth' and 'path'.",
+                ctx
+            )
+        }
+        if (data.keep !== undefined) {
+            addConflictIfDifferent(
+                [coerceRelaxed(data.limit), coerceRelaxed(data.keep)],
+                ['limit'],
+                "Conflicting values provided for 'limit' and 'keep'.",
+                ctx
+            )
+        }
         if (
-            data.tags !== undefined &&
-            definedQueries[0] !== undefined &&
-            (data.tags.length !== 1 || data.tags[0] !== definedQueries[0])
+            data.q !== undefined ||
+            data.text !== undefined ||
+            data.message !== undefined ||
+            data.description !== undefined
         ) {
-            ctx.addIssue({
-                code: 'custom',
-                path: ['tags'],
-                message: "Conflicting values provided for 'tags' and tag query alias.",
-            })
+            const definedQueries = [data.q, data.text, data.message, data.description].filter(
+                (v): v is string => v !== undefined
+            )
+            addConflictIfDifferent(definedQueries, ['tags'], 'Conflicting tag filter query aliases.', ctx)
+            if (
+                data.tags !== undefined &&
+                definedQueries[0] !== undefined &&
+                (data.tags.length !== 1 || data.tags[0] !== definedQueries[0])
+            ) {
+                ctx.addIssue({
+                    code: 'custom',
+                    path: ['tags'],
+                    message: "Conflicting values provided for 'tags' and tag query alias.",
+                })
+            }
         }
     })
     .transform(({ id, q, text, message, description, type, rel, path, keep, ...data }) => {

@@ -15,6 +15,7 @@ import {
 } from '../../../workspace-scope.js'
 import {
     appendDateRangeFilters,
+    appendExcludedTagFilters,
     buildPositiveTagSeedCondition,
     decodeDateRangeCursor,
 } from './date-range-filters.js'
@@ -84,6 +85,7 @@ function getRecentEntriesByImportance(
     const importanceExpr = buildImportanceSqlExpression()
     const scoped = workspaceId !== '*'
     const hasProject = projectNumber !== undefined
+    const hasWsCte = scoped || hasProject || !includeArchived
     const cte = buildImportanceCte(scoped, {
         projectNumber: hasProject,
         includeArchived,
@@ -93,19 +95,28 @@ function getRecentEntriesByImportance(
     const params: unknown[] = []
     if (scoped) params.push(workspaceId)
     if (hasProject) params.push(projectNumber)
-    if (scoped) params.push(workspaceId)
-    if (hasProject) params.push(projectNumber)
+    if (!hasWsCte) {
+        if (scoped) params.push(workspaceId)
+        if (hasProject) params.push(projectNumber)
+    }
     params.push(...excludeFilter.params)
     params.push(limit, actualOffset)
+
+    const topFromClause = hasWsCte
+        ? `FROM ws_entries w CROSS JOIN memory_journal e ON e.id = w.id LEFT JOIN rel_stats rs ON e.id = rs.entry_id LEFT JOIN anchor_stats ans ON e.id = ans.entry_id`
+        : `FROM memory_journal e LEFT JOIN rel_stats rs ON e.id = rs.entry_id LEFT JOIN anchor_stats ans ON e.id = ans.entry_id`
+    const topWhereSql = hasWsCte
+        ? excludeFilter.sql !== ''
+            ? `WHERE ${excludeFilter.sql.slice(5)}`
+            : ''
+        : `WHERE e.deleted_at IS NULL ${!includeArchived ? 'AND e.is_archived = 0' : ''} ${scoped ? 'AND e.workspace_id = ?' : ''} ${hasProject ? 'AND e.project_number = ?' : ''}${excludeFilter.sql}`
 
     const stmt = db.prepare(`
             WITH ${cte},
             top_ids AS MATERIALIZED (
                 SELECT e.id, ${importanceExpr} AS importanceScore
-                FROM memory_journal e
-                LEFT JOIN rel_stats rs ON e.id = rs.entry_id
-                LEFT JOIN anchor_stats ans ON e.id = ans.entry_id
-                WHERE e.deleted_at IS NULL ${!includeArchived ? 'AND e.is_archived = 0' : ''} ${scoped ? 'AND e.workspace_id = ?' : ''} ${hasProject ? 'AND e.project_number = ?' : ''}${excludeFilter.sql}
+                ${topFromClause}
+                ${topWhereSql}
                 ORDER BY importanceScore DESC, e.timestamp DESC, e.id DESC
                 LIMIT ? OFFSET ?
             )
@@ -316,54 +327,55 @@ function buildDateRangeQuery(
     endDate: string,
     options: DateRangeQueryOptions | undefined
 ): { sql: string; params: unknown[]; useImportance: boolean; offset: number; limit: number } {
-    const conditions = ['e.deleted_at IS NULL']
-    const params: unknown[] = []
-
-    if (startDate.length > 0) {
-        conditions.push('e.timestamp >= ?')
-        params.push(normalizeDateRangeStart(startDate))
-    }
-
     const targetWs = effectiveWorkspace(options?.workspaceId)
-    if (targetWs !== '*') {
-        conditions.push('e.workspace_id = ?')
-        params.push(targetWs)
-    }
-    if (options?.includeArchived !== true) {
-        conditions.push('e.is_archived = 0')
-    }
-    if (endDate.length > 0) {
-        conditions.push('e.timestamp <= ?')
-        params.push(normalizeDateRangeEnd(endDate))
-    }
-
     const useImportance = options?.sortBy === 'importance' || options?.sortBy === 'blended'
     const { offset, hasKeyset, keysetT, keysetId } = decodeDateRangeCursor(options?.cursor)
+
+    if (hasKeyset && useImportance) {
+        throw new ValidationError(
+            'Timestamp keyset cursor cannot be used with importance sorting; omit cursor or re-run from page 1.'
+        )
+    }
 
     const scopedCte = targetWs !== '*'
     const hasProject = options?.projectNumber !== undefined
     const includeArchived = options?.includeArchived === true
     let cteExtraConds: string[] = []
+    const conditions: string[] = []
+    const params: unknown[] = []
+    let hasWsCte = false
+
     if (useImportance) {
-        const cteParams: unknown[] = []
-        if (scopedCte) cteParams.push(targetWs)
-        if (hasProject) cteParams.push(options.projectNumber)
+        if (scopedCte) params.push(targetWs)
+        if (hasProject) params.push(options.projectNumber)
         const extras = buildDateRangeCteExtras(startDate, endDate, options)
         cteExtraConds = extras.extraConds
-        cteParams.push(...extras.extraParams)
-        params.unshift(...cteParams)
+        params.push(...extras.extraParams)
+        hasWsCte = scopedCte || hasProject || !includeArchived || cteExtraConds.length > 0
     }
 
-    appendDateRangeFilters(conditions, params, options)
-
-    if (hasKeyset) {
-        if (useImportance) {
-            throw new ValidationError(
-                'Timestamp keyset cursor cannot be used with importance sorting; omit cursor or re-run from page 1.'
-            )
+    if (hasWsCte) {
+        appendExcludedTagFilters(conditions, params, options?.excludeTags)
+    } else {
+        conditions.push('e.deleted_at IS NULL')
+        if (startDate.length > 0) {
+            conditions.push('e.timestamp >= ?')
+            params.push(normalizeDateRangeStart(startDate))
         }
-        conditions.push(`(e.timestamp < ? OR (e.timestamp = ? AND e.id < ?))`)
-        params.push(keysetT, keysetT, keysetId)
+        if (targetWs !== '*') {
+            conditions.push('e.workspace_id = ?')
+            params.push(targetWs)
+        }
+        if (!includeArchived) conditions.push('e.is_archived = 0')
+        if (endDate.length > 0) {
+            conditions.push('e.timestamp <= ?')
+            params.push(normalizeDateRangeEnd(endDate))
+        }
+        appendDateRangeFilters(conditions, params, options)
+        if (hasKeyset) {
+            conditions.push(`(e.timestamp < ? OR (e.timestamp = ? AND e.id < ?))`)
+            params.push(keysetT, keysetT, keysetId)
+        }
     }
 
     const unscopedEntitySeek =
@@ -380,6 +392,7 @@ function buildDateRangeQuery(
         hasProject,
         includeArchived,
         cteExtraConds,
+        hasWsCte,
         unscopedEntitySeek
     )
     return { sql, params, useImportance, offset, limit }
@@ -392,6 +405,7 @@ function formatDateRangeSql(
     hasProject: boolean,
     includeArchived: boolean,
     extraConds: readonly string[],
+    hasWsCte: boolean,
     unscopedEntitySeek: boolean
 ): string {
     if (!useImportance) {
@@ -406,14 +420,18 @@ function formatDateRangeSql(
         includeArchived,
         extraConds,
     })
+    const fromClause = hasWsCte
+        ? `FROM ws_entries w CROSS JOIN memory_journal e ON e.id = w.id`
+        : `FROM memory_journal e`
+    const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
     return `
         WITH ${cte},
         top_ids AS MATERIALIZED (
             SELECT e.id, ${buildImportanceSqlExpression()} AS importanceScore
-            FROM memory_journal e
+            ${fromClause}
             LEFT JOIN rel_stats rs ON e.id = rs.entry_id
             LEFT JOIN anchor_stats ans ON e.id = ans.entry_id
-            WHERE ${conditions.join(' AND ')}
+            ${whereSql}
             ORDER BY importanceScore DESC, e.timestamp DESC, e.id DESC
             LIMIT ? OFFSET ?
         )

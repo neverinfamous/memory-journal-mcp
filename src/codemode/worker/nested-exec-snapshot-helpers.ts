@@ -6,7 +6,7 @@
 
 import { types as utilTypes } from 'node:util'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
-import { isPlainRecord } from './nested-exec-validation.js'
+import { isPlainRecord, matchesNormalizedModeFlagKey } from './nested-exec-validation.js'
 
 const NESTED_OPT_CONFLICT_GROUPS: readonly (readonly string[])[] = [
     ['workspace_id', 'workspaceId', 'workspace', 'project_name', 'projectName'],
@@ -46,8 +46,10 @@ function collectNormalizedFlagVals(
 ): unknown[] {
     const out: unknown[] = []
     for (const rec of recs) {
-        for (const [k, v] of Object.entries(rec)) {
-            if (v !== undefined && k.replace(/_/g, '').toLowerCase() === normalizedName) out.push(v)
+        for (const k in rec) {
+            if (!Object.hasOwn(rec, k)) continue
+            const v = rec[k]
+            if (v !== undefined && matchesNormalizedModeFlagKey(k, normalizedName)) out.push(v)
         }
     }
     return out

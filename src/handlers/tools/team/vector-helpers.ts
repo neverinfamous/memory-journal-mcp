@@ -116,19 +116,22 @@ function resolveTeamSemanticEntries(
     results: SemanticSearchResult[],
     wsId: string
 ): Map<number, NonNullable<SemanticSearchResult['entry']>> {
-    const missingIds = results.filter((r) => r.entry === undefined).map((r) => r.entryId)
+    const missingIds: number[] = []
+    for (const r of results) {
+        if (r.entry === undefined) missingIds.push(r.entryId)
+    }
     const entriesMap =
         missingIds.length > 0
             ? teamDb.getEntriesByIds(missingIds, wsId)
             : new Map<number, NonNullable<SemanticSearchResult['entry']>>()
     const resolvedEntries = new Map<number, NonNullable<SemanticSearchResult['entry']>>()
+    const missingTagIds: number[] = []
     for (const r of results) {
         const entry = r.entry ?? entriesMap.get(r.entryId)
-        if (entry !== undefined) resolvedEntries.set(r.entryId, entry)
+        if (entry === undefined) continue
+        resolvedEntries.set(r.entryId, entry)
+        if (!Array.isArray(entry.tags)) missingTagIds.push(entry.id)
     }
-    const missingTagIds = Array.from(resolvedEntries.values())
-        .filter((entry) => !Array.isArray(entry.tags))
-        .map((entry) => entry.id)
     if (missingTagIds.length > 0) {
         const tagsMap = teamDb.getTagsForEntries(missingTagIds)
         for (const id of missingTagIds) {
@@ -207,6 +210,28 @@ function hydrateAndFilterTeamSemanticHits(
     }
 }
 
+function parseTeamSemanticSearchInput(params: unknown): z.infer<typeof TeamSemanticSearchSchema> {
+    const rawInput = TeamSemanticSearchSchema.parse(params ?? {})
+    const trimmedQuery = rawInput.query?.trim()
+    let input = rawInput
+    if (rawInput.query !== undefined) {
+        if (trimmedQuery === '') {
+            input = { ...rawInput }
+            Reflect.deleteProperty(input, 'query')
+        } else if (trimmedQuery !== rawInput.query) {
+            input = { ...rawInput, query: trimmedQuery }
+        }
+    }
+    if (
+        input.start_date !== undefined &&
+        input.end_date !== undefined &&
+        input.start_date > input.end_date
+    ) {
+        throw new ValidationError('start_date cannot be after end_date')
+    }
+    return input
+}
+
 export async function executeTeamSemanticSearch(
     context: ToolContext,
     params: unknown
@@ -215,21 +240,7 @@ export async function executeTeamSemanticSearch(
         const { teamDb, teamVectorManager } = context
         if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
 
-        const rawInput = TeamSemanticSearchSchema.parse(params ?? {})
-        const trimmedQuery = rawInput.query?.trim()
-        const input = { ...rawInput }
-        if (trimmedQuery !== undefined && trimmedQuery !== '') {
-            input.query = trimmedQuery
-        } else {
-            Reflect.deleteProperty(input, 'query')
-        }
-        if (
-            input.start_date !== undefined &&
-            input.end_date !== undefined &&
-            input.start_date > input.end_date
-        ) {
-            throw new ValidationError('start_date cannot be after end_date')
-        }
+        const input = parseTeamSemanticSearchInput(params)
         const wsId = resolveWorkspaceId(input.workspace_id, input.project_number, context.config)
         const projectNumber =
             resolveTeamProjectNumber(context, wsId, input.project_number, input.workspace_id) ??

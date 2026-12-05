@@ -289,13 +289,17 @@ function assertNoConflictingGitTargets(
     if (wsVal !== undefined && wsAliasVal !== undefined && wsVal.toLowerCase() !== wsAliasVal.toLowerCase()) {
         throw new ValidationError("Conflicting values provided for 'workspace_id' and 'workspaceId'.")
     }
-    const concreteIdentities = [input.repo, input.repo_name, input.workspace_id, input.workspaceId]
-        .filter((v): v is string => typeof v === 'string')
-        .map((v) => v.trim())
-        .filter((v) => v !== '' && v !== '*' && v.toLowerCase() !== 'default')
-        .map((v) => normalizeGitTargetIdentity(v, registry))
-    if (concreteIdentities.length > 1 && concreteIdentities.some((id) => id !== concreteIdentities[0])) {
-        throw new ValidationError('Conflicting repository/workspace target aliases were provided.')
+    let firstIdentity: string | undefined
+    for (const rawTarget of [input.repo, input.repo_name, input.workspace_id, input.workspaceId]) {
+        if (typeof rawTarget !== 'string') continue
+        const trimmed = rawTarget.trim()
+        if (trimmed === '' || trimmed === '*' || trimmed.toLowerCase() === 'default') continue
+        const normalized = normalizeGitTargetIdentity(trimmed, registry)
+        if (firstIdentity === undefined) {
+            firstIdentity = normalized
+        } else if (normalized !== firstIdentity) {
+            throw new ValidationError('Conflicting repository/workspace target aliases were provided.')
+        }
     }
 }
 

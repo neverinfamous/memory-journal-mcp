@@ -23,6 +23,23 @@ const READ_ONLY_PROJECT_FILTER_METHODS_LOWER = new Set(
     Array.from(READ_ONLY_PROJECT_FILTER_METHODS, (m) => m.toLowerCase())
 )
 
+const HAS_UPPER_RE = /[A-Z]/
+const UPPER_LETTER_RE = /[A-Z]/g
+const SNAKE_KEY_CACHE = new Map<string, string>()
+const MAX_SNAKE_KEY_CACHE = 512
+
+/** Convert camelCase object keys to snake_case using a bounded LRU cache. */
+export function toSnakeCaseKey(key: string): string {
+    if (!HAS_UPPER_RE.test(key)) return key
+    const cached = SNAKE_KEY_CACHE.get(key)
+    if (cached !== undefined) return cached
+    const converted = key.replace(UPPER_LETTER_RE, (letter) => `_${letter.toLowerCase()}`)
+    if (SNAKE_KEY_CACHE.size < MAX_SNAKE_KEY_CACHE) {
+        SNAKE_KEY_CACHE.set(key, converted)
+    }
+    return converted
+}
+
 const FORBIDDEN_DYNAMIC_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 const STRING_ID_KEYS = new Set([
@@ -151,6 +168,12 @@ function parseCanonicalIdString(val: unknown): number | undefined {
 
 function normalizeRelationshipItemRecord(rel: unknown): unknown {
     if (!isRecord(rel)) return rel
+    const hasCanonicalTarget = typeof rel['targetId'] === 'number'
+    const hasTargetAlias = RELATIONSHIP_TARGET_KEYS.some((k) => k !== 'targetId' && k in rel)
+    const hasTypeAlias = RELATIONSHIP_TYPE_KEYS.some((k) => k !== 'relationType' && k in rel)
+    if (hasCanonicalTarget && !hasTargetAlias && !hasTypeAlias) {
+        return rel
+    }
     const healedRel: Record<string, unknown> = { ...rel }
     const rawTarget = pickRecordField(rel, RELATIONSHIP_TARGET_KEYS)
     if (rawTarget !== undefined && healedRel['targetId'] === undefined) {
@@ -170,6 +193,32 @@ function normalizeRelationshipItemRecord(rel: unknown): unknown {
         if (k !== 'relationType' && k in healedRel) Reflect.deleteProperty(healedRel, k)
     }
     return healedRel
+}
+
+function normalizeTagArrayCow(raw: unknown[]): unknown[] {
+    let out: unknown[] | undefined
+    for (let i = 0; i < raw.length; i++) {
+        const item = raw[i]
+        const mapped = typeof item === 'string' ? TAG_ALIASES[item.trim().toLowerCase()] : undefined
+        if (mapped !== undefined && mapped !== item) {
+            out ??= raw.slice()
+            out[i] = mapped
+        }
+    }
+    return out ?? raw
+}
+
+function normalizeRelationshipsCow(raw: unknown[]): unknown[] {
+    let out: unknown[] | undefined
+    for (let i = 0; i < raw.length; i++) {
+        const item = raw[i]
+        const normalized = normalizeRelationshipItemRecord(item)
+        if (normalized !== item) {
+            out ??= raw.slice()
+            out[i] = normalized
+        }
+    }
+    return out ?? raw
 }
 
 function healSessionAndCommitMetadata(result: Record<string, unknown>): void {
@@ -235,9 +284,10 @@ export function preserveUseTestDbAlias(result: Record<string, unknown>, value: u
 function flattenFilterObject(result: Record<string, unknown>): void {
     if (!Object.hasOwn(result, 'filter') || !isRecord(result['filter'])) return
     const filterObj = result['filter']
-    for (const [k, v] of Object.entries(filterObj)) {
-        if (FORBIDDEN_DYNAMIC_KEYS.has(k)) continue
-        let snakeK = k.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
+    for (const k in filterObj) {
+        if (!Object.hasOwn(filterObj, k) || FORBIDDEN_DYNAMIC_KEYS.has(k)) continue
+        const v = filterObj[k]
+        let snakeK = toSnakeCaseKey(k)
         if (snakeK === 'id' && filterObj['entry_id'] === undefined && filterObj['entryId'] === undefined) {
             snakeK = 'entry_id'
         }
@@ -245,7 +295,7 @@ function flattenFilterObject(result: Record<string, unknown>): void {
             snakeK = 'project_number'
         }
         if (FORBIDDEN_DYNAMIC_KEYS.has(snakeK)) continue
-        if (snakeK.replace(/_/g, '').toLowerCase() === 'usetestdb') {
+        if (snakeK.length >= 9 && snakeK.length <= 11 && snakeK.replace(/_/g, '').toLowerCase() === 'usetestdb') {
             preserveUseTestDbAlias(result, v)
             continue
         }
@@ -285,18 +335,17 @@ export function postProcessNormalizedKeys(result: Record<string, unknown>, metho
     }
 
     if ('tags' in result && Array.isArray(result['tags'])) {
-        result['tags'] = result['tags'].map((tag: unknown) =>
-            typeof tag === 'string' ? (TAG_ALIASES[tag.trim().toLowerCase()] ?? tag) : tag
-        )
+        const nextTags = normalizeTagArrayCow(result['tags'])
+        if (nextTags !== result['tags']) result['tags'] = nextTags
     }
     if ('exclude_tags' in result && Array.isArray(result['exclude_tags'])) {
-        result['exclude_tags'] = result['exclude_tags'].map((tag: unknown) =>
-            typeof tag === 'string' ? (TAG_ALIASES[tag.trim().toLowerCase()] ?? tag) : tag
-        )
+        const nextExcluded = normalizeTagArrayCow(result['exclude_tags'])
+        if (nextExcluded !== result['exclude_tags']) result['exclude_tags'] = nextExcluded
     }
 
     if ('relationships' in result && Array.isArray(result['relationships'])) {
-        result['relationships'] = result['relationships'].map(normalizeRelationshipItemRecord)
+        const nextRels = normalizeRelationshipsCow(result['relationships'])
+        if (nextRels !== result['relationships']) result['relationships'] = nextRels
     }
 
     if ('commits' in result && Array.isArray(result['commits'])) {

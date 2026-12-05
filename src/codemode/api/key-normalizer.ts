@@ -15,7 +15,9 @@ import {
     coerceNumericValue,
     postProcessNormalizedKeys,
     preserveUseTestDbAlias,
+    toSnakeCaseKey,
 } from './key-normalizer-postprocess.js'
+export { toSnakeCaseKey }
 
 const CONTENT_LIKE_KEYS = new Set(['message', 'msg', 'name', 'heading', 'subject', 'description', 'content', 'comment'])
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
@@ -126,6 +128,13 @@ function isCleanCanonicalSnakeRecord(
         }
     }
     return true
+}
+
+/** Mark a host-private record (e.g., MessagePort structured clone) so `dispatch-scope` skips cloning on identity fast-paths. */
+export function markFreshNormalizedRecord(record: unknown): void {
+    if (isRecord(record)) {
+        FRESH_NORMALIZED_RECORDS.add(record)
+    }
 }
 
 /** Returns true once when `record` was freshly created by `convertKeysToSnakeCase`. */
@@ -254,20 +263,6 @@ function hasDefinedKey(record: Record<string, unknown>, key: string): boolean {
 }
 
 const HAS_UPPER_RE = /[A-Z]/
-const UPPER_LETTER_RE = /[A-Z]/g
-const SNAKE_KEY_CACHE = new Map<string, string>()
-const MAX_SNAKE_KEY_CACHE = 512
-
-export function toSnakeCaseKey(key: string): string {
-    if (!HAS_UPPER_RE.test(key)) return key
-    const cached = SNAKE_KEY_CACHE.get(key)
-    if (cached !== undefined) return cached
-    const converted = key.replace(UPPER_LETTER_RE, (letter) => `_${letter.toLowerCase()}`)
-    if (SNAKE_KEY_CACHE.size < MAX_SNAKE_KEY_CACHE) {
-        SNAKE_KEY_CACHE.set(key, converted)
-    }
-    return converted
-}
 
 function isExactMethod(methodLower: string | undefined, names: readonly string[]): boolean {
     return methodLower !== undefined && names.includes(methodLower)

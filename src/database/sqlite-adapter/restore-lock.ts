@@ -2,6 +2,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { logger } from '../../utils/logger.js'
+import { isRecord } from '../../utils/type-guards.js'
 
 const activeInProcessLocks = new Map<string, string>()
 
@@ -18,11 +19,10 @@ export function readDiskRestoreLockInfo(
         const raw = fs.readFileSync(lockFile, 'utf-8').trim()
         if (!raw) return null
         const parsed: unknown = JSON.parse(raw)
-        if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-            const record = parsed as { pid?: unknown; nonce?: unknown }
+        if (isRecord(parsed)) {
             return {
-                pid: typeof record.pid === 'number' ? record.pid : undefined,
-                nonce: typeof record.nonce === 'string' ? record.nonce : undefined,
+                pid: typeof parsed['pid'] === 'number' ? parsed['pid'] : undefined,
+                nonce: typeof parsed['nonce'] === 'string' ? parsed['nonce'] : undefined,
             }
         }
         return null
@@ -67,12 +67,11 @@ function parseLockContent(lockContent: string): {
         if (typeof parsed === 'number') {
             return { holdingPid: toValidPid(parsed), lockTimestamp: undefined }
         }
-        if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-            const record = parsed as { pid?: unknown; timestamp?: unknown; nonce?: unknown }
+        if (isRecord(parsed)) {
             return {
-                holdingPid: toValidPid(record.pid),
-                lockTimestamp: typeof record.timestamp === 'number' ? record.timestamp : undefined,
-                ...(typeof record.nonce === 'string' ? { nonce: record.nonce } : {}),
+                holdingPid: toValidPid(parsed['pid']),
+                lockTimestamp: typeof parsed['timestamp'] === 'number' ? parsed['timestamp'] : undefined,
+                ...(typeof parsed['nonce'] === 'string' ? { nonce: parsed['nonce'] } : {}),
             }
         }
         return { holdingPid: undefined, lockTimestamp: undefined }

@@ -264,6 +264,27 @@ function runFullSuiteFollowupChecks(): { codeMapOk: boolean; unassignedOk: boole
     return { codeMapOk, unassignedOk }
 }
 
+function runLintGate(noCache: boolean): boolean {
+    console.log('Running lint...')
+    const lintDirs = ['src/', 'tests/', 'scripts/', ...(hasLintableSkillFiles() ? ['skills/'] : [])]
+    const eslintArgs = noCache
+        ? ['--concurrency', 'auto', '--no-cache', ...lintDirs]
+        : ['--concurrency', 'auto', '--cache', '--cache-location', 'node_modules/.cache/eslintcache', ...lintDirs]
+    const passed = runNodeBin(['node_modules', 'eslint', 'bin', 'eslint.js'], eslintArgs)
+    console.log('Checking file lengths (<= 500 lines)...')
+    const lengthResult = checkFileLengths()
+    return passed && lengthResult.ok
+}
+
+function runTypecheckGate(): boolean {
+    console.log('Running typecheck...')
+    return (
+        runNodeBin(['node_modules', '@typescript', 'native-preview', 'lib', 'tsgo.js'], ['--noEmit']) &&
+        runNodeBin(['node_modules', '@typescript', 'native-preview', 'lib', 'tsgo.js'], ['-p', 'tsconfig.scripts.json', '--noEmit']) &&
+        runNodeBin(['node_modules', '@typescript', 'native-preview', 'lib', 'tsgo.js'], ['-p', 'tsconfig.bench.json', '--noEmit'])
+    )
+}
+
 export function main(argv: readonly string[] = process.argv.slice(2)): number {
     const parsed = parseCliArgs(argv)
     if (!parsed.ok) {
@@ -283,47 +304,13 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
     mkdirSync(testOutputDir, { recursive: true })
 
     if (!parsed.target || parsed.target === 'lint') {
-        console.log('Running lint...')
-        const lintDirs = [
-            'src/',
-            'tests/',
-            'scripts/',
-            ...(hasLintableSkillFiles() ? ['skills/'] : []),
-        ]
-        const eslintArgs = parsed.noCache
-            ? ['--concurrency', 'auto', '--no-cache', ...lintDirs]
-            : [
-                  '--concurrency',
-                  'auto',
-                  '--cache',
-                  '--cache-location',
-                  'node_modules/.cache/eslintcache',
-                  ...lintDirs,
-              ]
-        const passed = runNodeBin(['node_modules', 'eslint', 'bin', 'eslint.js'], eslintArgs)
-        console.log('Checking file lengths (<= 500 lines)...')
-        const lengthResult = checkFileLengths()
-        lintOk = passed && lengthResult.ok
+        lintOk = runLintGate(parsed.noCache)
         if (!lintOk) success = false
     }
 
     if (!parsed.target || parsed.target === 'typecheck') {
-        console.log('Running typecheck...')
-        const passed =
-            runNodeBin(
-                ['node_modules', '@typescript', 'native-preview', 'lib', 'tsgo.js'],
-                ['--noEmit']
-            ) &&
-            runNodeBin(
-                ['node_modules', '@typescript', 'native-preview', 'lib', 'tsgo.js'],
-                ['-p', 'tsconfig.scripts.json', '--noEmit']
-            ) &&
-            runNodeBin(
-                ['node_modules', '@typescript', 'native-preview', 'lib', 'tsgo.js'],
-                ['-p', 'tsconfig.bench.json', '--noEmit']
-            )
-        typecheckOk = passed
-        if (!passed) success = false
+        typecheckOk = runTypecheckGate()
+        if (!typecheckOk) success = false
     }
 
     if (!parsed.target) {

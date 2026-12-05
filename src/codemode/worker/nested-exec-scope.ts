@@ -80,7 +80,8 @@ function resolveNestedNarrowedScope(
     argRec: Record<string, unknown> | undefined,
     pinnedWorkspace: string | undefined,
     pinnedProjectNumber: number | undefined,
-    projectRegistryRaw: unknown
+    projectRegistryRaw: unknown,
+    preParsedContext?: Record<string, unknown>
 ): { workspaceId?: string; projectNumber?: number } {
     if (
         argRec === undefined ||
@@ -93,7 +94,7 @@ function resolveNestedNarrowedScope(
     const ctxRec = isPlainRecord(rawCtx)
         ? rawCtx
         : typeof rawCtx === 'string'
-          ? parseStringContextPayload(rawCtx)
+          ? (preParsedContext ?? parseStringContextPayload(rawCtx))
           : undefined
     const sources = ctxRec !== undefined ? [argRec, ctxRec] : [argRec]
     let workspaceId =
@@ -138,13 +139,14 @@ function buildIsolationOverrides(
     argRec: Record<string, unknown> | undefined,
     timeoutMs: number,
     outerMaxResultSize: number | undefined,
-    narrowed: { workspaceId?: string; projectNumber?: number }
+    narrowed: { workspaceId?: string; projectNumber?: number },
+    preParsedContext?: Record<string, unknown>
 ): NestedExecIsolationOverrides | undefined {
     const nestedTimeout = extractNestedTimeoutMs(argRec, timeoutMs)
-    const nestedContext = extractNestedContextRecord(argRec)
-    const sessionId = extractNestedSessionId(argRec)
+    const nestedContext = extractNestedContextRecord(argRec, preParsedContext)
+    const sessionId = extractNestedSessionId(argRec, preParsedContext)
     const autoVersion = extractNestedAutoVersion(argRec)
-    const maxResultSize = extractNestedMaxResultSize(argRec, outerMaxResultSize)
+    const maxResultSize = extractNestedMaxResultSize(argRec, outerMaxResultSize, preParsedContext)
     const res: NestedExecIsolationOverrides = {
         ...(nestedTimeout !== undefined ? { timeoutMs: nestedTimeout } : {}),
         ...(narrowed.workspaceId !== undefined ? { workspaceId: narrowed.workspaceId } : {}),
@@ -329,8 +331,11 @@ function buildFastPathRpcOverrides(
 }
 
 async function runValidatedNestedCall(p: ExecuteValidatedNestedParams): Promise<unknown> {
+    const rawCtx = p.argRec?.['context']
+    const preParsedContext =
+        typeof rawCtx === 'string' ? parseStringContextPayload(rawCtx) : undefined
     const scopeErr = validateNestedExecScope(
-        p.argRec, p.pinnedWorkspace, p.pinnedProjectNumber, p.projectRegistryRaw
+        p.argRec, p.pinnedWorkspace, p.pinnedProjectNumber, p.projectRegistryRaw, preParsedContext
     )
     if (scopeErr !== null) return { success: false, error: scopeErr.error, code: 'VALIDATION_ERROR' }
 
@@ -352,8 +357,10 @@ async function runValidatedNestedCall(p: ExecuteValidatedNestedParams): Promise<
     if (p.rawNestedCode !== null && p.rawNestedCode !== '' && Buffer.byteLength(p.rawNestedCode, 'utf-8') > 50 * 1024) {
         return { success: false, error: 'Code exceeds maximum length of 51200 bytes', code: 'SECURITY_VIOLATION' }
     }
-    const narrowed = resolveNestedNarrowedScope(p.argRec, p.pinnedWorkspace, p.pinnedProjectNumber, p.projectRegistryRaw)
-    const isolation = buildIsolationOverrides(p.argRec, p.timeoutMs, p.maxResultSize, narrowed)
+    const narrowed = resolveNestedNarrowedScope(
+        p.argRec, p.pinnedWorkspace, p.pinnedProjectNumber, p.projectRegistryRaw, preParsedContext
+    )
+    const isolation = buildIsolationOverrides(p.argRec, p.timeoutMs, p.maxResultSize, narrowed, preParsedContext)
     const fastPathRpcOverrides = buildFastPathRpcOverrides(
         p, narrowed, effectiveReadonly, effectiveDryRun, effectiveUseTestDb, isolation
     )

@@ -1,4 +1,6 @@
 import type { InternalResourceDef, ResourceContext } from './shared.js'
+import type { getTools } from '../tools/index.js'
+import type { getRuntimeWrapperConfig } from '../tools/tool-cache-helpers.js'
 import { TOOL_GROUPS } from '../../filtering/tool-constants.js'
 import { getAllToolNames, isToolVisibleForFilter } from '../../filtering/tool-filter.js'
 import { ICON_TOOLS_CATALOG } from '../../constants/icons.js'
@@ -13,6 +15,23 @@ const TOOL_GROUP_BY_NAME: ReadonlyMap<string, string> = (() => {
     return map
 })()
 
+let cachedToolsCatalogDeps: Promise<
+    [{ getTools: typeof getTools }, { getRuntimeWrapperConfig: typeof getRuntimeWrapperConfig }]
+> | null = null
+
+function loadToolsCatalogDeps(): Promise<
+    [{ getTools: typeof getTools }, { getRuntimeWrapperConfig: typeof getRuntimeWrapperConfig }]
+> {
+    cachedToolsCatalogDeps ??= Promise.all([
+        import('../tools/index.js'),
+        import('../tools/tool-cache-helpers.js'),
+    ]).catch((err: unknown) => {
+        cachedToolsCatalogDeps = null
+        throw err
+    })
+    return cachedToolsCatalogDeps
+}
+
 export function getToolsCatalogResourceDefinitions(): InternalResourceDef[] {
     return [
         {
@@ -24,10 +43,7 @@ export function getToolsCatalogResourceDefinitions(): InternalResourceDef[] {
             icons: [ICON_TOOLS_CATALOG],
             annotations: withCacheHints(300_000, 'session', withPriority(0.8, ASSISTANT_FOCUSED)),
             handler: async (_uri: string, context: ResourceContext) => {
-                const [{ getTools }, { getRuntimeWrapperConfig }] = await Promise.all([
-                    import('../tools/index.js'),
-                    import('../tools/tool-cache-helpers.js'),
-                ])
+                const [{ getTools }, { getRuntimeWrapperConfig }] = await loadToolsCatalogDeps()
                 const { db, vectorManager, github, teamDb, filterConfig } = context
 
                 // Pass null for filterConfig to get ALL tools regardless of active filter.

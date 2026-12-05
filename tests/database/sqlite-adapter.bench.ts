@@ -52,7 +52,7 @@ beforeAll(async () => {
                 const entry = targetDb.createEntry({
                     workspaceId: ws,
                     projectNumber: 1,
-                    content: `Initial data entry ${i} for benchmarking read operations. This is some dummy content to make the entry a bit larger. ${Math.random().toString(36).substring(7)}`,
+                    content: `Initial data entry ${i} for benchmarking read operations. This is some dummy content to make the entry a bit larger. ${((i * 2654435761) >>> 0).toString(36)}`,
                     entryType: i % 2 === 0 ? 'personal_reflection' : 'project_decision',
                     tags: [`tag-${i % 10}`],
                     isPersonal: i % 3 === 0,

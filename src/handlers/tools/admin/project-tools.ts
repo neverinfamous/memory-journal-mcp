@@ -52,7 +52,13 @@ function loadConfig(context?: ToolContext): Record<string, unknown> {
 }
 
 function omitRegistryKey(registry: RegistryMap, keyToRemove: string): RegistryMap {
-    return Object.fromEntries(Object.entries(registry).filter(([key]) => key !== keyToRemove))
+    const next: RegistryMap = {}
+    for (const key in registry) {
+        if (!Object.hasOwn(registry, key) || key === keyToRemove) continue
+        const val = registry[key]
+        if (val !== undefined) next[key] = val
+    }
+    return next
 }
 
 /**

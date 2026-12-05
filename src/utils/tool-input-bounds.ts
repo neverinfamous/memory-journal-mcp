@@ -245,6 +245,31 @@ export function getValidatedToolInputMax(value: unknown): number | undefined {
     return VALIDATED_TOOL_INPUT_MAX.get(value)
 }
 
+/** Verify normalized params did not expand nested collections beyond already-validated input bounds. */
+export function canReuseInputBoundsMark(
+    rawArg: unknown,
+    normalized: Record<string, unknown>,
+    maxAddedKeys = 4
+): boolean {
+    if (normalized === rawArg) return true
+    if (rawArg === null || typeof rawArg !== 'object' || Array.isArray(rawArg)) {
+        return Object.keys(normalized).length === 0
+    }
+    const rawKeyCount = Object.keys(rawArg).length
+    const nextKeyCount = Object.keys(normalized).length
+    if (nextKeyCount > rawKeyCount + maxAddedKeys || (rawKeyCount > 100 && nextKeyCount > rawKeyCount)) {
+        return false
+    }
+    for (const key in normalized) {
+        if (!Object.hasOwn(normalized, key)) continue
+        const val = normalized[key]
+        if (val !== null && typeof val === 'object') {
+            if (!Object.hasOwn(rawArg, key) || Reflect.get(rawArg, key) !== val) return false
+        }
+    }
+    return true
+}
+
 /**
  * Counts input elements iteratively (cycle-safe via active-ancestor tracking so shared
  * DAG references count on every expansion, plus O(1) internal-slot brand-checked

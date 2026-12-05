@@ -171,13 +171,15 @@ interface PendingCountDir {
 
 async function drainCountDirBatchAsync(
     queue: PendingCountDir[],
-    budget: WalkBudget
+    budget: WalkBudget,
+    offset = 0
 ): Promise<number> {
-    if (queue.length === 0 || budget.visited >= MAX_WALK_ENTRIES) {
+    if (offset >= queue.length || budget.visited >= MAX_WALK_ENTRIES) {
         if (budget.visited >= MAX_WALK_ENTRIES) budget.truncated = true
         return 0
     }
-    const batch = queue.splice(0, SUBDIR_SCAN_CONCURRENCY)
+    const nextOffset = Math.min(offset + SUBDIR_SCAN_CONCURRENCY, queue.length)
+    const batch = queue.slice(offset, nextOffset)
     const lists = await Promise.all(
         batch.map(async (item) => {
             try {
@@ -209,8 +211,8 @@ async function drainCountDirBatchAsync(
             }
         }
     }
-    return count + (queue.length > 0 && budget.visited < MAX_WALK_ENTRIES
-        ? await drainCountDirBatchAsync(queue, budget)
+    return count + (nextOffset < queue.length && budget.visited < MAX_WALK_ENTRIES
+        ? await drainCountDirBatchAsync(queue, budget, nextOffset)
         : 0)
 }
 

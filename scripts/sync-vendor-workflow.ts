@@ -298,6 +298,7 @@ function tryEnqueueRelativeTarget(
 
 export interface ScannedVendorSourceSpecifiers {
   sourceText: string;
+  renderedText?: string;
   specifiers: string[];
 }
 

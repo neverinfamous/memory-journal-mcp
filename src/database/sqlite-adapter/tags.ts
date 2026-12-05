@@ -58,12 +58,9 @@ export class TagsManager {
             const uniqueTags = Array.from(new Set(tagNames.filter((t) => t.length > 0)))
             if (uniqueTags.length === 0) return
 
-            const insertTagStmt = db.prepare(
-                'INSERT OR IGNORE INTO tags (name, usage_count) VALUES (?, 0)'
+            db.prepare('INSERT OR IGNORE INTO tags (name, usage_count) SELECT value, 0 FROM json_each(?)').run(
+                JSON.stringify(uniqueTags)
             )
-            for (const tag of uniqueTags) {
-                insertTagStmt.run(tag)
-            }
             const tagIds: number[] = []
             for (const { placeholders, params } of bucketInParams(uniqueTags)) {
                 const rows = db
@@ -75,16 +72,12 @@ export class TagsManager {
             }
             if (tagIds.length === 0) return
 
-            const insertLinkStmt = db.prepare(
-                'INSERT OR IGNORE INTO entry_tags (entry_id, tag_id) VALUES (?, ?)'
-            )
-            const newlyLinkedTagIds: number[] = []
-            for (const tagId of tagIds) {
-                const res = insertLinkStmt.run(entryId, tagId)
-                if (res.changes > 0) {
-                    newlyLinkedTagIds.push(tagId)
-                }
-            }
+            const newlyLinkedRows = db
+                .prepare<unknown[], { tag_id: number }>(
+                    'INSERT OR IGNORE INTO entry_tags (entry_id, tag_id) SELECT ?, CAST(value AS INTEGER) FROM json_each(?) RETURNING tag_id'
+                )
+                .all(entryId, JSON.stringify(tagIds))
+            const newlyLinkedTagIds = newlyLinkedRows.map((row) => row.tag_id)
 
             for (const { placeholders, params } of bucketInParams(newlyLinkedTagIds)) {
                 db.prepare(

@@ -46,6 +46,10 @@ const CANONICAL_AGENT_ENTRY_KEYS = new Set([
     'auto_version',
     'dry_run',
     'entry_id',
+    'entry_ids',
+    'permanent',
+    'source_tag',
+    'target_tag',
     'target_workspace_id',
     'use_test_db',
     'project_owner',
@@ -136,6 +140,14 @@ function hasCleanTagList(tags: unknown): boolean {
     return true
 }
 
+function hasValidPositiveIntArray(val: unknown): boolean {
+    if (!Array.isArray(val) || val.length === 0) return false
+    for (const id of val) {
+        if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) return false
+    }
+    return true
+}
+
 /** True when `obj` is already canonical and safe to bypass `healAgentHallucinations`. */
 export function isCanonicalDirectAgentRecord(
     obj: Record<string, unknown>,
@@ -145,15 +157,35 @@ export function isCanonicalDirectAgentRecord(
         if (!Object.hasOwn(obj, k)) continue
         if (!CANONICAL_AGENT_ENTRY_KEYS.has(k)) return false
     }
-    if (typeof obj['content'] !== 'string' || obj['content'].trim() === '' || hasAccomplishedLikeHeader(obj['content'])) {
+    const rawEntryId = obj['entry_id']
+    const hasEntryId = typeof rawEntryId === 'number' && Number.isSafeInteger(rawEntryId) && rawEntryId > 0
+    if (rawEntryId !== undefined && !hasEntryId) return false
+    const rawEntryIds = obj['entry_ids']
+    const hasEntryIds = rawEntryIds !== undefined
+    if (hasEntryIds && !hasValidPositiveIntArray(rawEntryIds)) return false
+    if (obj['permanent'] !== undefined && typeof obj['permanent'] !== 'boolean') return false
+    const srcTag = obj['source_tag']
+    const dstTag = obj['target_tag']
+    if (srcTag !== undefined && (typeof srcTag !== 'string' || srcTag.trim() === '')) return false
+    if (dstTag !== undefined && (typeof dstTag !== 'string' || dstTag.trim() === '')) return false
+    const hasMergeTags = typeof srcTag === 'string' && typeof dstTag === 'string'
+    const hasNonCreateId = hasEntryId || hasEntryIds || hasMergeTags
+
+    const rawContent = obj['content']
+    if (rawContent === undefined) {
+        if (!hasNonCreateId || obj['anchors'] !== undefined) return false
+    } else if (
+        typeof rawContent !== 'string' ||
+        rawContent.trim() === '' ||
+        hasAccomplishedLikeHeader(rawContent)
+    ) {
         return false
     }
+
     const rawWs = obj['workspace_id']
-    const hasEntryId =
-        typeof obj['entry_id'] === 'number' && Number.isSafeInteger(obj['entry_id']) && obj['entry_id'] > 0
     if (rawWs === undefined) {
         if (
-            !hasEntryId ||
+            !(hasEntryId || hasEntryIds) ||
             obj['project_number'] !== undefined ||
             (process.env['MCP_WORKSPACE_ID'] !== undefined && process.env['MCP_WORKSPACE_ID'].trim() !== '')
         ) {

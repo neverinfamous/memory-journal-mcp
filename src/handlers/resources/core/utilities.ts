@@ -20,7 +20,7 @@ import { hasUncOrWinDevicePrefix } from '../../../utils/path-safety.js'
 import { assertSafeFilePath } from '../../../utils/security-utils.js'
 import { logger } from '../../../utils/logger.js'
 import {
-    assertOperatorPathNotSymlinkEscape,
+    assertOperatorPathNotSymlinkEscapeAsync,
     READ_NOFOLLOW_FLAGS,
     skillsResource,
 } from './utilities-skills.js'
@@ -200,7 +200,7 @@ export const rulesResource: InternalResourceDef = {
                 ? [...allowedRoots]
                 : [...allowedRoots, path.dirname(rulesPath)]
             assertSafeFilePath(rulesPath, safeRoots)
-            assertOperatorPathNotSymlinkEscape(rulesPath, allowedRoots, false)
+            await assertOperatorPathNotSymlinkEscapeAsync(rulesPath, allowedRoots, false)
         } catch (err) {
             logger.warning('Configured RULES_FILE_PATH failed path safety validation', {
                 module: 'UtilitiesResource',

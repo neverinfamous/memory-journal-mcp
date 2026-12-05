@@ -12,11 +12,29 @@ import { BatchUpdateEntriesSchema } from './schemas.js'
 type BatchUpdateInput = z.infer<typeof BatchUpdateEntriesSchema>
 type BatchUpdateItem = BatchUpdateInput['updates'][number]
 
+type ResolvedProjectScope = ReturnType<typeof resolveProjectContext>
+
+function resolveProjectContextCached(
+    cache: Map<string, ResolvedProjectScope> | undefined,
+    params: { workspace_id?: string; project_number?: number },
+    config: ToolContext['config']
+): ResolvedProjectScope {
+    if (cache === undefined) return resolveProjectContext(params, config)
+    const key = `${params.workspace_id ?? ''}\0${params.project_number !== undefined ? String(params.project_number) : ''}`
+    let resolved = cache.get(key)
+    if (resolved === undefined) {
+        resolved = resolveProjectContext(params, config)
+        cache.set(key, resolved)
+    }
+    return resolved
+}
+
 function resolveBatchUpdateItemScope(
     u: BatchUpdateItem,
     input: BatchUpdateInput,
     context: ToolContext,
-    prefetchedById?: ReadonlyMap<number, { workspaceId?: string }>
+    prefetchedById?: ReadonlyMap<number, { workspaceId?: string }>,
+    scopeCache?: Map<string, ResolvedProjectScope>
 ): { resolvedWs: string; projectNumberForUpdate: number | null | undefined; targetWorkspaceId: string | undefined } {
     const { db, config } = context
     const rawExplicitWs = u.workspace_id ?? input.workspace_id
@@ -40,7 +58,8 @@ function resolveBatchUpdateItemScope(
     }
 
     if (targetWorkspaceId !== undefined) {
-        const targetResolved = resolveProjectContext(
+        const targetResolved = resolveProjectContextCached(
+            scopeCache,
             {
                 workspace_id: targetWorkspaceId,
                 ...(typeof u.project_number === 'number' ? { project_number: u.project_number } : {}),
@@ -60,7 +79,8 @@ function resolveBatchUpdateItemScope(
         return { resolvedWs, projectNumberForUpdate, targetWorkspaceId }
     }
 
-    const resolvedUpdate = resolveProjectContext(
+    const resolvedUpdate = resolveProjectContextCached(
+        scopeCache,
         {
             ...(explicitWs !== undefined && explicitWs !== '*' ? { workspace_id: explicitWs } : {}),
             ...(typeof explicitPn === 'number' ? { project_number: explicitPn } : {}),
@@ -83,13 +103,15 @@ export function mapBatchUpdateInputItem(
     u: BatchUpdateItem,
     input: BatchUpdateInput,
     context: ToolContext,
-    prefetchedById?: ReadonlyMap<number, { workspaceId?: string; tags?: string[] }>
+    prefetchedById?: ReadonlyMap<number, { workspaceId?: string; tags?: string[] }>,
+    scopeCache?: Map<string, ResolvedProjectScope>
 ): Parameters<ToolContext['db']['updateEntries']>[0][number] {
     const { resolvedWs, projectNumberForUpdate, targetWorkspaceId } = resolveBatchUpdateItemScope(
         u,
         input,
         context,
-        prefetchedById
+        prefetchedById,
+        scopeCache
     )
     const content = healExistingSessionSummaryUpdateContent({
         content: u.content,
@@ -195,8 +217,9 @@ export async function executeBatchUpdateEntries(
     }
 
     await sendProgress(progress, 0, 2, 'Updating entries...')
+    const scopeCache = new Map<string, ResolvedProjectScope>()
     const updates = input.updates.map((u) =>
-        mapBatchUpdateInputItem(u, input, context, prefetchedById)
+        mapBatchUpdateInputItem(u, input, context, prefetchedById, scopeCache)
     )
     const { updated, notFound, errors } = db.updateEntries(updates)
     await sendProgress(progress, 1, 2, `Updated ${String(updated.length)} entries...`)

@@ -130,6 +130,58 @@ export function inheritBatchProjectNumber(
  * entries owned by that project; concrete-workspace updates reject conflicting existing projects
  * and validate unnumbered entries against the project registry.
  */
+function isBatchUpdateItemMismatched(
+    u: {
+        entry_id: number
+        workspace_id?: string | undefined
+        project_number?: number | null | undefined
+        target_workspace_id?: string | undefined
+    },
+    normRootWs: string | undefined,
+    rootWorkspaceId: string | undefined,
+    rootProjectNumber: number | undefined,
+    config: ToolContext['config'],
+    registry: ReturnType<typeof activeProjectRegistry>,
+    resolveEntry: (entryId: number) => JournalEntry | null | undefined
+): boolean {
+    if (u.target_workspace_id !== undefined) {
+        return isMoveTargetProjectMismatch(
+            { ...u, target_workspace_id: u.target_workspace_id },
+            rootWorkspaceId,
+            rootProjectNumber,
+            config,
+            registry,
+            resolveEntry
+        )
+    }
+    if (normRootWs === '*' && rootProjectNumber !== undefined) {
+        if (u.project_number !== undefined && u.project_number !== rootProjectNumber) return true
+        return resolveEntry(u.entry_id)?.projectNumber !== rootProjectNumber
+    }
+    const rawWs = u.workspace_id ?? rootWorkspaceId
+    const ws = rawWs?.trim() === '*' ? '*' : rawWs
+    const pn = inheritBatchProjectNumber(
+        u.workspace_id,
+        u.project_number,
+        normRootWs === '*' ? '*' : rootWorkspaceId,
+        rootProjectNumber
+    )
+    if (pn === undefined || pn === null) return false
+    const entry = resolveEntry(u.entry_id)
+    if (entry === null || entry === undefined) return ws === '*'
+    const existingWs = entry.workspaceId ?? ws
+    if (entry.projectNumber !== undefined && entry.projectNumber !== null) {
+        if (ws === '*' || existingWs?.toLowerCase() !== 'default') {
+            return entry.projectNumber !== pn
+        }
+        pairStoredScope('default', pn, registry)
+        return false
+    }
+    if (ws === '*') return true
+    pairStoredScope(existingWs, pn, registry)
+    return false
+}
+
 export function findWildcardProjectMismatches(
     db: ToolContext['db'],
     updates: readonly {
@@ -155,50 +207,24 @@ export function findWildcardProjectMismatches(
     const resolveEntry = (entryId: number): JournalEntry | null | undefined =>
         entriesById !== undefined ? entriesById.get(entryId) : db.getEntryById(entryId, '*')
 
-    return updates
-        .filter((u) => {
-            if (u.target_workspace_id !== undefined) {
-                return isMoveTargetProjectMismatch(
-                    { ...u, target_workspace_id: u.target_workspace_id },
-                    rootWorkspaceId,
-                    rootProjectNumber,
-                    config,
-                    registry,
-                    resolveEntry
-                )
-            }
-            const normRootWs = rootWorkspaceId?.trim()
-            if (normRootWs === '*' && rootProjectNumber !== undefined) {
-                if (u.project_number !== undefined && u.project_number !== rootProjectNumber) {
-                    return true
-                }
-                const entry = resolveEntry(u.entry_id)
-                return entry?.projectNumber !== rootProjectNumber
-            }
-            const rawWs = u.workspace_id ?? rootWorkspaceId
-            const ws = rawWs?.trim() === '*' ? '*' : rawWs
-            const pn = inheritBatchProjectNumber(
-                u.workspace_id,
-                u.project_number,
-                normRootWs === '*' ? '*' : rootWorkspaceId,
-                rootProjectNumber
+    const mismatchedIds: number[] = []
+    const normRootWs = rootWorkspaceId?.trim()
+    for (const u of updates) {
+        if (
+            isBatchUpdateItemMismatched(
+                u,
+                normRootWs,
+                rootWorkspaceId,
+                rootProjectNumber,
+                config,
+                registry,
+                resolveEntry
             )
-            if (pn === undefined || pn === null) return false
-            const entry = resolveEntry(u.entry_id)
-            if (entry === null || entry === undefined) return ws === '*'
-            const existingWs = entry.workspaceId ?? ws
-            if (entry.projectNumber !== undefined && entry.projectNumber !== null) {
-                if (ws === '*' || existingWs?.toLowerCase() !== 'default') {
-                    return entry.projectNumber !== pn
-                }
-                pairStoredScope('default', pn, registry)
-                return false
-            }
-            if (ws === '*') return true
-            pairStoredScope(existingWs, pn, registry)
-            return false
-        })
-        .map((u) => u.entry_id)
+        ) {
+            mismatchedIds.push(u.entry_id)
+        }
+    }
+    return mismatchedIds
 }
 
 function buildBatchDeleteNotFoundAbort(

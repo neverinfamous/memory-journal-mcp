@@ -15,6 +15,7 @@ import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { isCallable } from './worker/result-proxy-aliases.js'
 import { METHOD_ALIASES } from './constants/method-aliases.js'
 import { applyArgInterceptions } from './param-normalizer.js'
+import { markFreshNormalizedRecord } from './api/key-normalizer.js'
 
 function safePostRpcResponse(hostPort: MessagePort, response: RpcResponse): void {
     try {
@@ -193,6 +194,7 @@ function prepareSafeRpcArgs(
     }
     if (rawArgs.length === 1 && rawArgs[0] !== null && typeof rawArgs[0] === 'object') {
         markValidatedToolInput(rawArgs[0], maxElements)
+        markFreshNormalizedRecord(rawArgs[0])
     }
     if (hostBaselineFlags?.interceptArgs !== true) return { ok: true, args: rawArgs }
     const canonicalMethod = METHOD_ALIASES[req.group]?.[req.method] ?? req.method
@@ -202,6 +204,9 @@ function prepareSafeRpcArgs(
     if ('error' in intercept) return { ok: false, result: intercept.error }
     if (intercept.args.length === 1 && canReuseRpcBoundsMark(rawArgs[0], intercept.args[0])) {
         markValidatedToolInput(intercept.args[0], maxElements)
+    }
+    if (intercept.args.length === 1) {
+        markFreshNormalizedRecord(intercept.args[0])
     }
     return { ok: true, args: intercept.args }
 }

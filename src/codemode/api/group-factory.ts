@@ -19,6 +19,7 @@ import type { ToolDispatcher, GroupApiRecord } from './types.js'
 import { normalizeParams } from './param-normalizer.js'
 import { isRecord } from '../normalizers/shared-utils.js'
 import {
+    canReuseInputBoundsMark,
     DEFAULT_MAX_TOOL_INPUT_ELEMENTS,
     exceedsMaxToolInputElements,
     getValidatedToolInputMax,
@@ -60,27 +61,6 @@ export function toolNameToMethodName(toolName: string, groupName: string): strin
  * @param dispatcher - Optional SEC-1.1 dispatch gate; when provided, calls go
  *   through callTool() rather than tool.handler() for full middleware enforcement.
  */
-/** Verify normalized params did not expand nested collections beyond already-validated input bounds. */
-function canReuseGroupBoundsMark(rawArg: unknown, normalized: Record<string, unknown>): boolean {
-    if (normalized === rawArg) return true
-    if (!isRecord(rawArg)) {
-        return Object.keys(normalized).length === 0
-    }
-    const rawKeyCount = Object.keys(rawArg).length
-    const nextKeyCount = Object.keys(normalized).length
-    if (nextKeyCount > rawKeyCount + 4 || (rawKeyCount > 100 && nextKeyCount > rawKeyCount)) {
-        return false
-    }
-    for (const key in normalized) {
-        if (!Object.hasOwn(normalized, key)) continue
-        const val = normalized[key]
-        if (val !== null && typeof val === 'object') {
-            if (!Object.hasOwn(rawArg, key) || rawArg[key] !== val) return false
-        }
-    }
-    return true
-}
-
 function invokeGroupToolMethod(
     tool: ToolDefinition,
     methodName: string,
@@ -113,7 +93,7 @@ function invokeGroupToolMethod(
             if (
                 rpcValidatedMax !== undefined &&
                 isRecord(normalizedParams) &&
-                (!healingEnabled || canReuseGroupBoundsMark(args[0], normalizedParams))
+                (!healingEnabled || canReuseInputBoundsMark(args[0], normalizedParams))
             ) {
                 markValidatedToolInput(normalizedParams, rpcValidatedMax)
             }

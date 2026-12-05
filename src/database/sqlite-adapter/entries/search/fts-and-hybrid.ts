@@ -13,7 +13,8 @@ import {
 } from './fts-sanitizer.js'
 import { isMissingTableError } from '../../schema-errors.js'
 import { effectiveWorkspace } from '../../../workspace-scope.js'
-import { bucketInParams, SCOPED_IN_PARAM_BUCKETS } from '../../row-helpers.js'
+import { bucketInParams, chunkedInPredicate, SCOPED_IN_PARAM_BUCKETS } from '../../row-helpers.js'
+import { expandTagFilterValues } from '../../tags.js'
 import {
     buildSearchQuery,
     readSearchPosition,
@@ -78,6 +79,40 @@ interface ExecuteQueryArgs {
     ftsHitsLimit?: number | undefined
 }
 
+function isSelectiveTagFilter(db: EntriesSharedContext['db'], tags: string[] | undefined): boolean {
+    if (tags === undefined || tags.length === 0) return false
+    const expanded = expandTagFilterValues(tags)
+    if (expanded.length === 0) return false
+    const pred = chunkedInPredicate(expanded, (placeholders) => `LOWER(name) IN (${placeholders})`, 'OR')
+    const row = db
+        .prepare<unknown[], { total: number }>(
+            `SELECT COALESCE(SUM(usage_count), 0) AS total FROM tags WHERE ${pred.sql}`
+        )
+        .get(...pred.params)
+    return (row?.total ?? 0) < 256
+}
+
+function computeNextSearchCursor(
+    entries: JournalEntry[],
+    limit: number,
+    useFts: boolean,
+    needsImportance: boolean,
+    queryStr: string,
+    offset: number,
+    strategy: MatchStrategy | undefined
+): string | undefined {
+    if (entries.length !== limit || limit <= 0) return undefined
+    if (!useFts && !needsImportance && queryStr.length === 0) {
+        const last = entries[entries.length - 1]
+        return last !== undefined ? encodeCursor({ t: last.timestamp, id: last.id }) : undefined
+    }
+    return encodeCursor({
+        offset: offset + limit,
+        ...(!useFts && queryStr.length > 0 ? { degraded: true as const } : {}),
+        ...(strategy !== undefined ? { strategy } : {}),
+    })
+}
+
 function executeSearchQuery(args: ExecuteQueryArgs): SearchPage {
     const {
         context,
@@ -92,6 +127,10 @@ function executeSearchQuery(args: ExecuteQueryArgs): SearchPage {
         ftsHitsLimit,
     } = args
     const { db, tagsMgr } = context
+    const needsImportance = options?.sortBy === 'importance' || options?.sortBy === 'blended'
+    const hasAnchorPath = options?.anchorPath !== undefined && options.anchorPath.trim() !== ''
+    const useSelectiveTagSeed =
+        !useFts && !needsImportance && !hasAnchorPath && isSelectiveTagFilter(db, options?.tags)
     const { sql, params } = buildSearchQuery(
         queryStr,
         options,
@@ -103,30 +142,23 @@ function executeSearchQuery(args: ExecuteQueryArgs): SearchPage {
         preSanitizedFts,
         ftsTable,
         verifyTokens,
-        ftsHitsLimit
+        ftsHitsLimit,
+        useSelectiveTagSeed
     )
     const rows = db.prepare(sql).all(params)
     const entries = rowsToEntries(tagsMgr, rows)
-    const needsImportance = options?.sortBy === 'importance' || options?.sortBy === 'blended'
     if (!needsImportance && options?.skipImportanceAttachment !== true && entries.length > 0) {
         attachImportanceScoresToEntries(context, entries, options?.workspaceId)
     }
-    let nextCursor: string | undefined
-    const limit = options?.limit ?? 10
-    if (entries.length === limit && limit > 0) {
-        if (!useFts && !needsImportance && queryStr.length === 0 && entries.length > 0) {
-            const last = entries[entries.length - 1]
-            if (last !== undefined) {
-                nextCursor = encodeCursor({ t: last.timestamp, id: last.id })
-            }
-        } else {
-            nextCursor = encodeCursor({
-                offset: position.offset + limit,
-                ...(!useFts && queryStr.length > 0 ? { degraded: true as const } : {}),
-                ...(strategy !== undefined ? { strategy } : {}),
-            })
-        }
-    }
+    const nextCursor = computeNextSearchCursor(
+        entries,
+        options?.limit ?? 10,
+        useFts,
+        needsImportance,
+        queryStr,
+        position.offset,
+        strategy
+    )
 
     const result: SearchPage = {
         entries,

@@ -131,7 +131,10 @@ export function extractCachedLimitedSlice<T>(
     const reqLimit = cached['requestedLimit']
     const items = cached['items']
     if (typeof reqLimit !== 'number' || !isValidItems(items)) return null
-    if (limit <= reqLimit || items.length < reqLimit) {
+    const exhaustive = cached['exhaustive']
+    const hasCompleteUnderLimit =
+        exhaustive === undefined ? items.length < reqLimit : exhaustive === true
+    if (limit <= reqLimit || hasCompleteUnderLimit) {
         return items.slice(0, limit)
     }
     return null

@@ -20,6 +20,23 @@ import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../../utils/
 import { isRecord } from '../../../utils/type-guards.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
 
+let cachedInstructionsToolDeps: Promise<
+    [{ getTools: typeof getTools }, { getRuntimeWrapperConfig: typeof getRuntimeWrapperConfig }]
+> | null = null
+
+function loadInstructionsToolDeps(): Promise<
+    [{ getTools: typeof getTools }, { getRuntimeWrapperConfig: typeof getRuntimeWrapperConfig }]
+> {
+    cachedInstructionsToolDeps ??= Promise.all([
+        import('../../tools/index.js'),
+        import('../../tools/tool-cache-helpers.js'),
+    ]).catch((err: unknown) => {
+        cachedInstructionsToolDeps = null
+        throw err
+    })
+    return cachedInstructionsToolDeps
+}
+
 async function filterReadonlyTools(
     allToolNames: Set<string>,
     enabledTools: Set<string>,
@@ -32,10 +49,8 @@ async function filterReadonlyTools(
     let getToolsFn: typeof getTools
     let getRuntimeWrapperConfigFn: typeof getRuntimeWrapperConfig
     try {
-        ;({ getTools: getToolsFn } = await import('../../tools/index.js'))
-        ;({ getRuntimeWrapperConfig: getRuntimeWrapperConfigFn } = await import(
-            '../../tools/tool-cache-helpers.js'
-        ))
+        ;[{ getTools: getToolsFn }, { getRuntimeWrapperConfig: getRuntimeWrapperConfigFn }] =
+            await loadInstructionsToolDeps()
     } catch (err: unknown) {
         logger.warning('Failed to load tool definitions for readonly instructions filter', {
             module: 'InstructionsResource',

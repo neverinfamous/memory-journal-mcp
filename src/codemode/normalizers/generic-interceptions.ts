@@ -1,11 +1,12 @@
 import { POSITIONAL_PARAM_MAP } from '../constants/examples-and-params.js'
 import { MemoryJournalMcpError } from '../../types/errors.js'
 import { normalizeEntrySortByValue, healAnchorsField } from '../../handlers/tools/schemas/hallucination-healer-fields.js'
-import { isRecord } from './shared-utils.js'
+import { isRecord, ENTRY_TYPE_ALIASES } from './shared-utils.js'
 import {
     cleanSdkMetadataKeys,
     coerceNumericStringIds,
     extractMetadataContextAliases,
+    getActiveProjectRegistry,
     normalizeExecuteCodeAliases,
     normalizeGenericFieldAliases,
     normalizeSearchGrepAliases,
@@ -289,6 +290,13 @@ const NON_CANONICAL_GENERIC_KEYS: ReadonlySet<string> = new Set([
     'is_archived',
     'tag',
     'cursor',
+    'confidence',
+    'trust',
+    'impact',
+    'validation',
+    'severity',
+    'msg',
+    'user',
 ])
 
 const NUMERIC_COERCE_KEYS: ReadonlySet<string> = new Set([
@@ -316,37 +324,122 @@ function isUpperAsciiKey(key: string): boolean {
     return false
 }
 
-function isCleanCanonicalGenericRecord(
-    obj: Record<string, unknown>,
-    methodName: string
+const GENERIC_STRING_ID_KEYS: ReadonlySet<string> = new Set([
+    'workspace_id',
+    'target_workspace_id',
+    'session_id',
+    'item_id',
+    'node_id',
+    'client_id',
+])
+
+const EXECUTE_NON_CANONICAL_KEYS: ReadonlySet<string> = new Set([
+    ...NON_CANONICAL_GENERIC_KEYS,
+    'read_only',
+    'repo_name',
+    'repository',
+])
+
+const CREATE_UPDATE_SYNTHESIS_KEYS: ReadonlySet<string> = new Set([
+    'heading', 'subject', 'name', 'description', 'details', 'summary', 'notes', 'text', 'message',
+    'context', 'focus', 'goal', 'objective', 'resolution', 'fix', 'solution', 'result',
+    'artifacts', 'files', 'changes', 'modified_files', 'findings', 'results', 'key_findings', 'discoveries',
+])
+
+function isValidSortByValue(sortBy: unknown): boolean {
+    return typeof sortBy !== 'string' || sortBy === 'timestamp' || sortBy === 'importance' || sortBy === 'blended'
+}
+
+function isValidValidationStatusField(val: unknown): boolean {
+    return val === undefined || val === null || val === 'none' || val === 'passed' || val === 'failed'
+}
+
+function isValidGenericKey(
+    key: string,
+    val: unknown,
+    disallowedKeys: ReadonlySet<string>
 ): boolean {
+    if (key.charCodeAt(0) === 95 && key !== '_journal') return false
+    if (isUpperAsciiKey(key) || disallowedKeys.has(key)) return false
     if (
-        EXECUTE_METHODS.has(methodName) ||
-        CREATE_ENTRY_METHODS.has(methodName) ||
-        UPDATE_ENTRY_METHODS.has(methodName) ||
-        BATCH_CREATE_ENTRY_METHODS.has(methodName) ||
-        IMPORT_EXTERNAL_METHODS.has(methodName)
-    ) {
-        return false
-    }
-    for (const key in obj) {
-        if (!Object.hasOwn(obj, key)) continue
-        if (key.charCodeAt(0) === 95 && key !== '_journal') return false
-        if (isUpperAsciiKey(key) || NON_CANONICAL_GENERIC_KEYS.has(key)) return false
-        if (typeof obj[key] === 'string' && (NUMERIC_COERCE_KEYS.has(key) || key.endsWith('_id'))) {
-            return false
-        }
-    }
-    const sortBy = obj['sort_by']
-    if (
-        typeof sortBy === 'string' &&
-        sortBy !== 'timestamp' &&
-        sortBy !== 'importance' &&
-        sortBy !== 'blended'
+        typeof val === 'string' &&
+        (NUMERIC_COERCE_KEYS.has(key) || (!GENERIC_STRING_ID_KEYS.has(key) && key.endsWith('_id')))
     ) {
         return false
     }
     return true
+}
+
+function isCleanCanonicalExecuteRecord(obj: Record<string, unknown>): boolean {
+    if (typeof obj['code'] !== 'string') return false
+    for (const key in obj) {
+        if (!Object.hasOwn(obj, key)) continue
+        if (key === 'context') continue
+        if (!isValidGenericKey(key, obj[key], EXECUTE_NON_CANONICAL_KEYS)) return false
+    }
+    return isValidSortByValue(obj['sort_by']) && isValidValidationStatusField(obj['validation_status'])
+}
+
+function hasCanonicalEntryTypeField(obj: Record<string, unknown>): boolean {
+    const et = obj['entry_type']
+    return typeof et !== 'string' || !Object.hasOwn(ENTRY_TYPE_ALIASES, et.toLowerCase().trim())
+}
+
+function isCleanCreateWorkspaceScope(obj: Record<string, unknown>): boolean {
+    const rawWs = obj['workspace_id']
+    if (rawWs === undefined) return true
+    if (typeof rawWs !== 'string') return false
+    const wsTrim = rawWs.trim()
+    if (wsTrim === '' || wsTrim === '*') return true
+    if (wsTrim.toLowerCase() === 'default') return obj['project_number'] === undefined
+    const proj = obj['project_number']
+    const reg = getActiveProjectRegistry()
+    return (
+        reg !== undefined &&
+        typeof proj === 'number' &&
+        Number.isSafeInteger(proj) &&
+        proj > 0 &&
+        reg[wsTrim]?.project_number === proj
+    )
+}
+
+function isCleanCanonicalMutationRecord(obj: Record<string, unknown>, isUpdate: boolean): boolean {
+    if (!isUpdate) {
+        if (
+            typeof obj['content'] !== 'string' ||
+            Object.hasOwn(obj, 'title') ||
+            Object.hasOwn(obj, 'anchors') ||
+            !isCleanCreateWorkspaceScope(obj)
+        ) {
+            return false
+        }
+    }
+    if (typeof obj['content'] === 'string' && obj['content'].includes('\\')) return false
+    if (!hasCanonicalEntryTypeField(obj)) return false
+    for (const key in obj) {
+        if (!Object.hasOwn(obj, key)) continue
+        if (CREATE_UPDATE_SYNTHESIS_KEYS.has(key) || !isValidGenericKey(key, obj[key], NON_CANONICAL_GENERIC_KEYS)) {
+            return false
+        }
+    }
+    return isValidSortByValue(obj['sort_by']) && isValidValidationStatusField(obj['validation_status'])
+}
+
+function isCleanCanonicalGenericRecord(
+    obj: Record<string, unknown>,
+    methodName: string
+): boolean {
+    if (EXECUTE_METHODS.has(methodName)) return isCleanCanonicalExecuteRecord(obj)
+    if (CREATE_ENTRY_METHODS.has(methodName)) return isCleanCanonicalMutationRecord(obj, false)
+    if (UPDATE_ENTRY_METHODS.has(methodName)) return isCleanCanonicalMutationRecord(obj, true)
+    if (BATCH_CREATE_ENTRY_METHODS.has(methodName) || IMPORT_EXTERNAL_METHODS.has(methodName)) {
+        return false
+    }
+    for (const key in obj) {
+        if (!Object.hasOwn(obj, key)) continue
+        if (!isValidGenericKey(key, obj[key], NON_CANONICAL_GENERIC_KEYS)) return false
+    }
+    return isValidSortByValue(obj['sort_by']) && isValidValidationStatusField(obj['validation_status'])
 }
 
 export function applyGenericInterceptions(

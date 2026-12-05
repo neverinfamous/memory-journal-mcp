@@ -452,7 +452,7 @@ export async function runEntryIdVectorLookup(opts: {
             opts.threshold,
             opts.targetWs,
             opts.projectNumber,
-            opts.prefetchedEntry,
+            sourceEntry,
             expectedDims,
             opts.persistVector,
             opts.embedBatch

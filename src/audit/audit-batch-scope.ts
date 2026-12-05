@@ -135,17 +135,15 @@ const AUDIT_URI_KEY_MAP: ReadonlyMap<string, string> = new Map(
     AUDIT_URI_KEY_PAIRS.map(({ key, baseKey }) => [key, baseKey])
 )
 
-/** Return `(rawKey, canonicalKey, value)` entries for `AUDIT_URI_KEYS` and leading-underscore variants. */
-export function iterAuditUriEntries(
+/** Lazily yield `(rawKey, canonicalKey, value)` entries for `AUDIT_URI_KEYS` and leading-underscore variants. */
+export function* iterAuditUriEntries(
     rec: Record<string, unknown>
-): { key: string; baseKey: string; val: unknown }[] {
-    const out: { key: string; baseKey: string; val: unknown }[] = []
+): IterableIterator<{ key: string; baseKey: string; val: unknown }> {
     for (const key in rec) {
         if (!Object.hasOwn(rec, key)) continue
         const baseKey = AUDIT_URI_KEY_MAP.get(key)
         if (baseKey !== undefined) {
-            out.push({ key, baseKey, val: rec[key] })
+            yield { key, baseKey, val: rec[key] }
         }
     }
-    return out
 }

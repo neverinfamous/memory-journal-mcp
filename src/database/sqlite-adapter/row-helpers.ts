@@ -85,9 +85,10 @@ export function bucketInParams<T>(
 export function chunkedInPredicate(
     values: readonly string[],
     render: (placeholders: string) => string,
-    join: 'AND' | 'OR'
+    join: 'AND' | 'OR',
+    maxInline = 240
 ): { sql: string; params: string[] } {
-    if (values.length > 240) {
+    if (values.length > maxInline) {
         return {
             sql: render('SELECT value FROM json_each(?)'),
             params: [JSON.stringify(values)],
