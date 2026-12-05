@@ -207,7 +207,7 @@ memory-journal-mcp/
 │   ├── security/ (3 files)                  # Injection, path traversal, and SSRF guard tests
 │   ├── server/ (8 files)                    # Server wiring, briefing, and startup tests
 │   ├── transports/ (6 files)                # HTTP/SSE/stdio transport tests
-│   ├── unit/ (206 files)                    # Focused unit tests including vendor-doc-neutralizer
+│   ├── unit/ (207 files)                    # Focused unit tests including vendor-doc-neutralizer
 │   ├── utils/ (12 files)                    # Utility and validation tests
 │   ├── vector/ (8 files)                    # Embedding and vector search tests
 │   ├── build-externals.test.ts              # Built dist/ externals verification test
