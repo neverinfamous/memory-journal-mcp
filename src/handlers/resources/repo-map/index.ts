@@ -62,7 +62,7 @@ function parseStrictIntParam(
     if (parsed === undefined || parsed < min || parsed > max) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
-            `Invalid '${key}' query parameter '${raw}': expected an integer between ${String(min)} and ${String(max)}.`
+            `Invalid '${key}' query parameter '${sanitizeDisplayIdentifier(raw, 64)}': expected an integer between ${String(min)} and ${String(max)}.`
         )
     }
     return parsed
@@ -80,7 +80,7 @@ function parseStrictBoolParam(
     if (lower === 'false') return false
     throw new ProtocolError(
         ProtocolErrorCode.InvalidParams,
-        `Invalid '${key}' query parameter '${raw}': expected 'true' or 'false'.`
+        `Invalid '${key}' query parameter '${sanitizeDisplayIdentifier(raw, 64)}': expected 'true' or 'false'.`
     )
 }
 
@@ -271,6 +271,8 @@ export async function buildRepoMapResourceMarkdown(
         repoPath: target.repoPath,
         options,
         anchors,
+        allowedIoRoots: context.briefingConfig?.allowedIoRoots,
+        enforceAllowedRoots: context.runtime?.networkTransport === true,
     })
 }
 

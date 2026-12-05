@@ -7,6 +7,9 @@ import * as fs from 'node:fs'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 
 import type { RepoMapAnchorSummary } from '../../../database/sqlite-adapter/repo-map-anchors.js'
+import { hasUncOrWinDevicePrefix } from '../../../utils/path-safety.js'
+import { assertSafeDirectoryPathAsync } from '../../../utils/path-safety-async.js'
+import { assertOperatorPathNotSymlinkEscapeAsync } from '../core/utilities-skills.js'
 import { sanitizeDisplayIdentifier } from '../fencing-helpers.js'
 import { fetchGitRecencyAsync } from './git-recency.js'
 import {
@@ -37,6 +40,8 @@ export interface GenerateRepoMapParams {
     options: RepoMapQueryOptions
     anchors: RepoMapAnchorSummary | null
     skipCache?: boolean | undefined
+    allowedIoRoots?: string[] | undefined
+    enforceAllowedRoots?: boolean | undefined
 }
 
 async function resolveStaticRootMetadata(
@@ -88,8 +93,23 @@ async function resolveGitRecencyCached(
     return resolved
 }
 
-export async function generateRepoMapMarkdown(params: GenerateRepoMapParams): Promise<string> {
-    let canonicalRoot: string
+async function validateRepoRootPathAsync(params: GenerateRepoMapParams): Promise<string> {
+    const roots = params.allowedIoRoots ?? []
+    const safeRoots =
+        params.enforceAllowedRoots === true
+            ? [...roots]
+            : hasUncOrWinDevicePrefix(params.repoPath, roots)
+              ? [...roots]
+              : [...roots, params.repoPath]
+    try {
+        await assertSafeDirectoryPathAsync(params.repoPath, safeRoots)
+        await assertOperatorPathNotSymlinkEscapeAsync(params.repoPath, roots, true)
+    } catch {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            `Repository path for '${sanitizeDisplayIdentifier(params.workspaceId)}' failed path safety validation.`
+        )
+    }
     try {
         const stat = await fs.promises.stat(params.repoPath)
         if (!stat.isDirectory()) {
@@ -98,7 +118,7 @@ export async function generateRepoMapMarkdown(params: GenerateRepoMapParams): Pr
                 `Repository path for '${sanitizeDisplayIdentifier(params.workspaceId)}' is not a directory.`
             )
         }
-        canonicalRoot = await fs.promises.realpath(params.repoPath)
+        return await fs.promises.realpath(params.repoPath)
     } catch (error) {
         if (error instanceof ProtocolError) throw error
         throw new ProtocolError(
@@ -106,6 +126,10 @@ export async function generateRepoMapMarkdown(params: GenerateRepoMapParams): Pr
             `Repository path for '${sanitizeDisplayIdentifier(params.workspaceId)}' is inaccessible.`
         )
     }
+}
+
+export async function generateRepoMapMarkdown(params: GenerateRepoMapParams): Promise<string> {
+    const canonicalRoot = await validateRepoRootPathAsync(params)
 
     const sub = await resolveSafeSubpathAsync(canonicalRoot, params.options.subpath)
     if (!sub.ok) throw new ProtocolError(ProtocolErrorCode.InvalidParams, sub.error)

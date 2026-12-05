@@ -129,8 +129,13 @@ function checkDefAcceptsKey(
     )
 }
 
+interface SchemaKeyCacheEntry {
+    positive: Set<string>
+    negative: Set<string>
+}
+
 const MAX_CACHED_SCHEMA_KEYS = 512
-const SCHEMA_KEY_CACHE = new WeakMap<object, Map<string, boolean>>()
+const SCHEMA_KEY_CACHE = new WeakMap<object, SchemaKeyCacheEntry>()
 
 function computeSchemaAcceptsKey(
     schema: unknown,
@@ -183,15 +188,23 @@ export function checkSchemaAcceptsKey(
     }
     if (!isRecord(schema)) return false
     let cache = SCHEMA_KEY_CACHE.get(schema)
-    const cached = cache?.get(key)
-    if (cached !== undefined) return cached
+    if (cache?.positive.has(key) === true) return true
+    if (cache?.negative.has(key) === true) return false
     const accepted = computeSchemaAcceptsKey(schema, key, new Set<unknown>())
     if (cache === undefined) {
-        cache = new Map<string, boolean>()
+        cache = { positive: new Set<string>(), negative: new Set<string>() }
         SCHEMA_KEY_CACHE.set(schema, cache)
     }
-    if (cache.size < MAX_CACHED_SCHEMA_KEYS) {
-        cache.set(key, accepted)
+    if (accepted) {
+        if (cache.positive.size < MAX_CACHED_SCHEMA_KEYS) {
+            cache.positive.add(key)
+        }
+    } else {
+        if (cache.negative.size >= MAX_CACHED_SCHEMA_KEYS) {
+            const oldest = cache.negative.values().next().value
+            if (oldest !== undefined) cache.negative.delete(oldest)
+        }
+        cache.negative.add(key)
     }
     return accepted
 }

@@ -279,6 +279,25 @@ function createEgressReplacer(
                 if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${state.bytes}`)
                 return '[Circular]'
             }
+            const boxed = unboxPrimitiveSafely(value)
+            if (boxed !== undefined) {
+                if (boxed.isSymbol) return undefined
+                const prim = boxed.prim
+                if (typeof prim === 'string') {
+                    state.bytes += prim.length + 2
+                    if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${state.bytes}`)
+                    return prim
+                }
+                if (typeof prim === 'bigint') {
+                    const str = prim.toString()
+                    state.bytes += str.length + 2
+                    if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${state.bytes}`)
+                    return str
+                }
+                state.bytes += 8
+                if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${state.bytes}`)
+                return prim
+            }
             if (isCrossRealmError(value)) {
                 const plainErr = buildReplacerErrorClone(value, state, egressLimit)
                 ancestors.push(value, plainErr)

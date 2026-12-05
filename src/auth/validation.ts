@@ -195,7 +195,14 @@ function isTeamAccessTarget(
     if (capabilities?.requiresTeamScope !== undefined) return capabilities.requiresTeamScope
     if (targetType === 'resource') {
         const trimmed = targetName.trim()
-        if (!trimmed.toLowerCase().includes('team')) return false
+        if (
+            !trimmed.toLowerCase().includes('team') &&
+            !trimmed.includes('%') &&
+            !trimmed.includes('..') &&
+            !trimmed.includes('\\')
+        ) {
+            return false
+        }
         return isTeamResourceUri(canonicalizeMemoryResourceUri(trimmed))
     }
     return isTeamToolOrPromptName(targetName.trim())

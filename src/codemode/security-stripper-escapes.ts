@@ -301,6 +301,13 @@ export function scanQuotedLiteral(
     return { content: trimmed, next: i, sensitive }
 }
 
+function formatSensitiveTemplateSegment(literalState: BoundedLiteralState): string {
+    if (literalState.tooLong) return ''
+    const rawTrimmed = literalState.body
+    const trimmed = rawTrimmed.length <= 64 ? normalizeNfkcIfNonAscii(rawTrimmed) : rawTrimmed
+    return trimmed.length <= 64 && SENSITIVE_STRING_CONTENT.test(trimmed) ? trimmed : ''
+}
+
 /**
  * Scans a template literal segment starting just after the opening backtick (or the
  * closing `}` of a `${...}` interpolation when `resumed` is true).
@@ -335,23 +342,13 @@ export function scanTemplateLiteral(
             continue
         }
         if (c === '$') {
-            out += '`' + '+('
+            out += `${formatSensitiveTemplateSegment(literalState)}\`+(`
             braceDepthStack.push(0)
             lastToken = '('
             i += 2
             break
         }
-        if (literalState.tooLong) {
-            out += '`'
-        } else {
-            const rawTrimmed = literalState.body
-            const trimmed =
-                rawTrimmed.length <= 64 ? normalizeNfkcIfNonAscii(rawTrimmed) : rawTrimmed
-            out +=
-                trimmed.length <= 64 && SENSITIVE_STRING_CONTENT.test(trimmed)
-                    ? `${trimmed}\``
-                    : '`'
-        }
+        out += `${formatSensitiveTemplateSegment(literalState)}\``
         lastToken = '`'
         i++
         break

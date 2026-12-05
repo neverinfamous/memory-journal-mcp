@@ -83,14 +83,17 @@ function isAsciiIdentCode(cc: number): boolean {
     )
 }
 
-function scanIdentifierWord(code: string, start: number): { word: string; next: number } {
+function scanIdentifierWord(
+    code: string,
+    start: number
+): { word: string; next: number; changed: boolean } {
     let fastEnd = start
     while (fastEnd < code.length && isAsciiIdentCode(code.charCodeAt(fastEnd))) {
         fastEnd++
     }
     const stopCode = fastEnd < code.length ? code.charCodeAt(fastEnd) : 0
     if (stopCode !== 0x5c && stopCode <= 0x7f) {
-        return { word: code.slice(start, fastEnd), next: fastEnd }
+        return { word: code.slice(start, fastEnd), next: fastEnd, changed: false }
     }
     let word = code.slice(start, fastEnd)
     let j = fastEnd
@@ -115,7 +118,8 @@ function scanIdentifierWord(code: string, start: number): { word: string; next: 
         word += ch
         j += ch.length
     }
-    return { word: normalizeNfkcIfNonAscii(word), next: j }
+    const normalized = normalizeNfkcIfNonAscii(word)
+    return { word: normalized, next: j, changed: normalized !== code.slice(start, j) }
 }
 
 export { scanIdentifierWord }
@@ -273,7 +277,7 @@ function advanceNonLiteralToken(
     if (isStripperIdentStart(code, i, ch, next)) {
         const ident = scanIdentifierWord(code, i)
         const lastToken = trackIdent(ident.word, lastNonWsToken, state)
-        return ident.next - i !== ident.word.length
+        return ident.changed
             ? { next: ident.next, lastToken, lineReset: false, identWord: ident.word }
             : { next: ident.next, lastToken, lineReset: false }
     }
