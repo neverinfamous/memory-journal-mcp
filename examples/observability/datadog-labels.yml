@@ -17,7 +17,7 @@ services:
       com.datadoghq.ad.instances: |-
         [{
           "reported_hostname": "${DD_REPORTED_HOSTNAME:-memory-journal-mcp-host}",
-          "openmetrics_endpoint": "http://%%host%%:9465/metrics",
+          "openmetrics_endpoint": "http://memory-journal-mcp:9465/metrics",
           "namespace": "memory_journal_mcp",
           "metrics": [".*"],
           "max_returned_metrics": 10000,
