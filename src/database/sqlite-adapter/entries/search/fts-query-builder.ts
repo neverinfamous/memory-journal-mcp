@@ -24,6 +24,7 @@ import {
 } from '../../../workspace-scope.js'
 import { chunkedInPredicate } from '../../row-helpers.js'
 import { expandTagFilterValues } from '../../tags.js'
+import { buildPositiveTagSeedCondition } from './date-range-filters.js'
 import {
     excludesCommitNarrative,
     legacyCommitExclusionSql,
@@ -97,12 +98,23 @@ interface SearchSqlParts {
     importanceCol: string
 }
 
-function buildImportanceSeedExtras(options: SearchQueryOptions | undefined): {
+function buildImportanceSeedExtras(
+    options: SearchQueryOptions | undefined,
+    hasAnchorSeed: boolean
+): {
     conds: string[]
     params: unknown[]
 } {
     const conds: string[] = []
     const params: unknown[] = []
+    if (hasAnchorSeed) {
+        conds.push('id IN (SELECT entry_id FROM anchor_hits)')
+    }
+    const tagSeed = buildPositiveTagSeedCondition(options?.tags)
+    if (tagSeed !== null) {
+        conds.push(tagSeed.sql)
+        params.push(...tagSeed.params)
+    }
     if (options?.entryType !== undefined) {
         conds.push('entry_type = ?')
         params.push(options.entryType)
@@ -424,7 +436,7 @@ export function buildSearchQuery(
             : undefined
     const importanceSeedExtras =
         needsImportance && !(useFts && hasQuery)
-            ? buildImportanceSeedExtras(options)
+            ? buildImportanceSeedExtras(options, anchorSeed !== undefined)
             : { conds: [], params: [] }
     const parts = buildSearchSqlParts(
         options, useFts, targetWs, hasQuery, useMaterializedFtsOuter, ftsTable, ftsHitsLimit, anchorSeed?.cteSql, importanceSeedExtras.conds

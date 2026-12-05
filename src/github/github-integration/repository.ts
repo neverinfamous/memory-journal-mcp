@@ -4,7 +4,7 @@ import { sanitizeRemoteUrl } from '../../utils/security-utils.js'
 import type { GitHubClient } from './client.js'
 import type { RepoInfo, LocalGitStatus } from './types.js'
 import type { GitHubWorkflowRun } from '../../types/index.js'
-import { isCachedRepoInfo, isCachedWorkflowRuns } from './cache-helpers.js'
+import { extractCachedLimitedSlice, isCachedRepoInfo, isCachedWorkflowRuns } from './cache-helpers.js'
 
 function normalizeWorkflowStatus(status: string | null): GitHubWorkflowRun['status'] {
     switch (status) {
@@ -138,9 +138,13 @@ export class RepositoryManager {
             throw new Error('GitHub API not available')
         }
 
-        const cacheKey = `workflows:${owner}:${repo}:${String(limit)}`
-        const cached = this.client.getCached(cacheKey)
-        if (isCachedWorkflowRuns(cached)) return cached
+        const cacheKey = `workflows:${owner}:${repo}`
+        const cached = extractCachedLimitedSlice(
+            this.client.getCached(cacheKey),
+            limit,
+            isCachedWorkflowRuns
+        )
+        if (cached !== null) return cached
 
         try {
             const response = await this.client.octokit.rest.actions.listWorkflowRunsForRepo({
@@ -162,7 +166,7 @@ export class RepositoryManager {
                 updatedAt: run.updated_at,
             }))
 
-            this.client.setCache(cacheKey, result)
+            this.client.setCache(cacheKey, { requestedLimit: limit, items: result })
             return result
         } catch (error) {
             logger.error('Failed to get workflow runs', {

@@ -296,10 +296,14 @@ export function omitNonStrictCrossProjectKeys(params: unknown): unknown {
     if (typeof params !== 'object' || params === null || Array.isArray(params)) {
         return params
     }
+    if (!('query' in params) && !('limit' in params)) {
+        return params
+    }
     const cleaned: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(params)) {
+    for (const k in params) {
+        if (!Object.hasOwn(params, k)) continue
         if (k !== 'query' && k !== 'limit') {
-            cleaned[k] = v
+            cleaned[k] = Reflect.get(params, k)
         }
     }
     return cleaned

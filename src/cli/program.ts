@@ -1,5 +1,4 @@
 import { Command, type Help, type Option } from 'commander'
-import { match, P } from 'ts-pattern'
 import type { ZodType } from 'zod'
 import { VERSION } from '../version.js'
 const optionGroups = new WeakMap<Option, string>()
@@ -16,11 +15,10 @@ interface CommandHelpJson {
 }
 
 function resolveOptionGroupName(opt: Option): string {
-    return match([optionGroups.get(opt), opt.name()])
-        .with([P.string, P._], ([name]) => name)
-        .with([P.nullish, P.union('help', 'version')], () => 'Standard Options')
-        .with([P.nullish, P._], () => 'Command Options')
-        .exhaustive()
+    const explicit = optionGroups.get(opt)
+    if (explicit !== undefined) return explicit
+    const name = opt.name()
+    return name === 'help' || name === 'version' ? 'Standard Options' : 'Command Options'
 }
 
 function buildCommandTree(c: Command, helper: Help): CommandHelpJson {

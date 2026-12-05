@@ -13,7 +13,11 @@ import {
     normalizeDateRangeStart,
     normalizeDateRangeEnd,
 } from '../../../workspace-scope.js'
-import { appendDateRangeFilters, decodeDateRangeCursor } from './date-range-filters.js'
+import {
+    appendDateRangeFilters,
+    buildPositiveTagSeedCondition,
+    decodeDateRangeCursor,
+} from './date-range-filters.js'
 import { chunkedInPredicate } from '../../row-helpers.js'
 import { expandTagFilterValues } from '../../tags.js'
 import {
@@ -298,6 +302,11 @@ function buildDateRangeCteExtras(
     if (options?.workflowRunId !== undefined) {
         extraConds.push('workflow_run_id = ?')
         extraParams.push(options.workflowRunId)
+    }
+    const tagSeed = buildPositiveTagSeedCondition(options?.tags)
+    if (tagSeed !== null) {
+        extraConds.push(tagSeed.sql)
+        extraParams.push(...tagSeed.params)
     }
     return { extraConds, extraParams }
 }

@@ -28,13 +28,16 @@ function scrubAuditObject(
     seen: WeakSet<object>,
     budget: { count: number }
 ): Record<string, unknown> {
-    const entries = isRecord(val) ? Object.entries(val) : []
     const out = createNullProtoRecord()
-    const limit = Math.min(entries.length, MAX_AUDIT_OBJECT_KEYS)
-    for (let i = 0; i < limit; i++) {
-        const pair = entries[i]
-        if (pair === undefined) continue
-        const [k, v] = pair
+    if (!isRecord(val)) return out
+    let processed = 0
+    let totalOwnKeys = 0
+    for (const k in val) {
+        if (!Object.hasOwn(val, k)) continue
+        totalOwnKeys++
+        if (processed >= MAX_AUDIT_OBJECT_KEYS) continue
+        processed++
+        const v = val[k]
         if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON' || typeof v === 'function') {
             continue
         }
@@ -44,8 +47,8 @@ function scrubAuditObject(
                 ? '[REDACTED]'
                 : scrubAuditArgValue(v, depth + 1, seen, budget)
     }
-    if (entries.length > MAX_AUDIT_OBJECT_KEYS) {
-        out['_truncatedKeys'] = entries.length - MAX_AUDIT_OBJECT_KEYS
+    if (totalOwnKeys > MAX_AUDIT_OBJECT_KEYS) {
+        out['_truncatedKeys'] = totalOwnKeys - MAX_AUDIT_OBJECT_KEYS
     }
     return out
 }
@@ -116,8 +119,11 @@ export function scrubAuditArgValue(
             return scrubAuditMap(val, depth, seen, budget)
         }
         if (Array.isArray(val)) {
-            const sliced = val.slice(0, MAX_AUDIT_ARRAY_ITEMS)
-            const out = sliced.map((item) => scrubAuditArgValue(item, depth + 1, seen, budget))
+            const limit = Math.min(val.length, MAX_AUDIT_ARRAY_ITEMS)
+            const out: unknown[] = []
+            for (let i = 0; i < limit; i++) {
+                out.push(scrubAuditArgValue(val[i], depth + 1, seen, budget))
+            }
             if (val.length > MAX_AUDIT_ARRAY_ITEMS) {
                 out.push(`...[+${String(val.length - MAX_AUDIT_ARRAY_ITEMS)} more]`)
             }

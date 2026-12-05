@@ -197,7 +197,8 @@ function runNonFtsFacetQueries(
             seededConds,
             seededParams,
             expandedFilterTags,
-            anchorSeed
+            anchorSeed,
+            expandedFilterTags.length > 0
         )
         return formatCombinedFacetRows(combined)
     }
@@ -359,6 +360,8 @@ function executeMaterializedLikeFacetQuery(
         'FROM memory_journal e',
         baseConditions,
         baseParams,
-        expandedFilterTags
+        expandedFilterTags,
+        undefined,
+        expandedFilterTags.length > 0
     )
 }

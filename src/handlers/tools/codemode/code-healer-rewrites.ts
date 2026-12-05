@@ -420,6 +420,7 @@ export function replaceOutsideNonCode(
         spans ??=
             typeof prebuiltSpans === 'function' ? prebuiltSpans() : buildNonCodeSpans(fullStr)
         if (isOffsetInNonCodeSpan(spans, offset)) return match
+        if (args.length <= 3) return replacer(match)
         const captures = args.slice(1, -2).map((v) => (typeof v === 'string' ? v : ''))
         return replacer(match, ...captures)
     })

@@ -119,6 +119,24 @@ export function isCachedProjectContext(val: unknown): val is ProjectContext {
     return isRecord(val)
 }
 
+export function extractCachedLimitedSlice<T>(
+    cached: unknown,
+    limit: number,
+    isValidItems: (val: unknown) => val is T[]
+): T[] | null {
+    if (isValidItems(cached)) {
+        return cached.length <= limit ? cached : cached.slice(0, limit)
+    }
+    if (!isRecord(cached)) return null
+    const reqLimit = cached['requestedLimit']
+    const items = cached['items']
+    if (typeof reqLimit !== 'number' || !isValidItems(items)) return null
+    if (limit <= reqLimit || items.length < reqLimit) {
+        return items.slice(0, limit)
+    }
+    return null
+}
+
 export function isGitHubRateLimitResponse(val: unknown): val is GitHubRateLimitResponse {
     return isRecord(val) && isRecord(val['resources']) && isRecord(val['rate'])
 }

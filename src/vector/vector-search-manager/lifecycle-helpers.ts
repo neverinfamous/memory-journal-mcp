@@ -175,6 +175,13 @@ export async function runAddSingleVectorEntry(opts: {
     generateEmbedding: (text: string) => Promise<Float32Array>
     embedBatch?: (chunks: readonly string[]) => Promise<Float32Array[]>
 }): Promise<void> {
+    if (
+        opts.isDisposed() ||
+        (opts.dbAdapter !== null &&
+            !isEntryLiveForVectorUpsert(opts.dbAdapter, opts.entry.id, opts.pendingRemovedIds))
+    ) {
+        return
+    }
     await opts.initialize()
     try {
         const anchorPaths = resolveEntryAnchorPathsSafely(
@@ -213,6 +220,9 @@ export async function runAddBatchVectorEntries(opts: {
     initialize: () => Promise<void>
     generateEmbeddingsSettled: (texts: readonly string[]) => Promise<PromiseSettledResult<Float32Array>[]>
 }): Promise<void> {
+    if (opts.isDisposed() || opts.entries.length === 0) {
+        return
+    }
     await opts.initialize()
     const anchorsByEntryId = prefetchAnchorPathsMap(
         opts.dbAdapter,

@@ -8,8 +8,8 @@ import type { z } from 'zod'
 
 import {
     generateRepoMapMarkdown,
-} from '../../handlers/resources/repo-map/index.js'
-import { resolveOwnedDefaultProjectNumber } from '../../handlers/resources/shared.js'
+} from '../../handlers/resources/repo-map/generator.js'
+import { resolveOwnedDefaultProjectNumber } from '../../utils/write-scope.js'
 import {
     DEFAULT_REPO_MAP_DEPTH,
     DEFAULT_REPO_MAP_MAX_ENTRIES,

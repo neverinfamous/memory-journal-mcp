@@ -233,8 +233,11 @@ function sanitizeAuditArgNode(
             return sanitizeAuditMapNode(value, depth, seen, budget)
         }
         if (Array.isArray(value)) {
-            const sliced = value.slice(0, MAX_AUDIT_EGRESS_ARRAY_ITEMS)
-            const out = sliced.map((item) => sanitizeAuditArgNode(item, depth + 1, seen, budget))
+            const limit = Math.min(value.length, MAX_AUDIT_EGRESS_ARRAY_ITEMS)
+            const out: unknown[] = []
+            for (let i = 0; i < limit; i++) {
+                out.push(sanitizeAuditArgNode(value[i], depth + 1, seen, budget))
+            }
             if (value.length > MAX_AUDIT_EGRESS_ARRAY_ITEMS) {
                 out.push(`...[+${String(value.length - MAX_AUDIT_EGRESS_ARRAY_ITEMS)} more]`)
             }
@@ -244,24 +247,28 @@ function sanitizeAuditArgNode(
         if (jsonRes.resolved) {
             return sanitizeAuditArgNode(jsonRes.value, depth + 1, seen, budget)
         }
-        const entries = isRecord(value) ? Object.entries(value) : []
         const out = createNullProtoRecord()
-        const limit = Math.min(entries.length, MAX_AUDIT_EGRESS_OBJECT_KEYS)
-        for (let i = 0; i < limit; i++) {
-            const pair = entries[i]
-            if (pair === undefined) continue
-            const [k, v] = pair
-            if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON' || typeof v === 'function') {
-                continue
+        if (isRecord(value)) {
+            let processed = 0
+            let totalOwnKeys = 0
+            for (const k in value) {
+                if (!Object.hasOwn(value, k)) continue
+                totalOwnKeys++
+                if (processed >= MAX_AUDIT_EGRESS_OBJECT_KEYS) continue
+                processed++
+                const v = value[k]
+                if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON' || typeof v === 'function') {
+                    continue
+                }
+                const safeKey = fenceNonCanonicalAuditId(k)
+                out[safeKey] =
+                    SENSITIVE_KEY_RE.test(k) || (safeKey !== k && SENSITIVE_KEY_RE.test(safeKey))
+                        ? '[REDACTED]'
+                        : sanitizeAuditArgNode(v, depth + 1, seen, budget)
             }
-            const safeKey = fenceNonCanonicalAuditId(k)
-            out[safeKey] =
-                SENSITIVE_KEY_RE.test(k) || (safeKey !== k && SENSITIVE_KEY_RE.test(safeKey))
-                    ? '[REDACTED]'
-                    : sanitizeAuditArgNode(v, depth + 1, seen, budget)
-        }
-        if (entries.length > MAX_AUDIT_EGRESS_OBJECT_KEYS) {
-            out['_truncatedKeys'] = entries.length - MAX_AUDIT_EGRESS_OBJECT_KEYS
+            if (totalOwnKeys > MAX_AUDIT_EGRESS_OBJECT_KEYS) {
+                out['_truncatedKeys'] = totalOwnKeys - MAX_AUDIT_EGRESS_OBJECT_KEYS
+            }
         }
         return out
     } finally {
@@ -289,6 +296,15 @@ export function sanitizeAuditEntryForEgress(e: AuditEntry): AuditEntry {
                 ? e.timestamp
                 : fenceNonCanonicalAuditId(e.timestamp)
             : ''
+    const sanitizedScopes: string[] = []
+    if (Array.isArray(e.scopes)) {
+        for (let i = 0; i < e.scopes.length && sanitizedScopes.length < MAX_AUDIT_EGRESS_SCOPES; i++) {
+            const s: unknown = e.scopes[i]
+            if (typeof s === 'string') {
+                sanitizedScopes.push(fenceNonCanonicalAuditId(s))
+            }
+        }
+    }
     const base: AuditEntry = {
         timestamp: safeTimestamp,
         requestId: typeof e.requestId === 'string' ? fenceNonCanonicalAuditId(e.requestId) : '',
@@ -296,12 +312,7 @@ export function sanitizeAuditEntryForEgress(e: AuditEntry): AuditEntry {
         category: sanitizeAuditCategory(e.category),
         scope: typeof e.scope === 'string' ? fenceNonCanonicalAuditId(e.scope) : '',
         user: typeof e.user === 'string' ? fenceNonCanonicalAuditId(e.user) : null,
-        scopes: Array.isArray(e.scopes)
-            ? e.scopes
-                  .filter((s): s is string => typeof s === 'string')
-                  .slice(0, MAX_AUDIT_EGRESS_SCOPES)
-                  .map(fenceNonCanonicalAuditId)
-            : [],
+        scopes: sanitizedScopes,
         durationMs:
             typeof e.durationMs === 'number' && Number.isFinite(e.durationMs) ? e.durationMs : 0,
         tokenEstimate:

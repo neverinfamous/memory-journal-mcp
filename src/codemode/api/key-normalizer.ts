@@ -3,9 +3,11 @@
  */
 
 import {
+    ENTRY_TYPE_ALIASES,
     isDbSourceSelector,
     isRecord,
     PARAM_ALIASES,
+    TAG_ALIASES,
 } from '../normalizers/shared-utils.js'
 import { isUseTestDbKey } from '../../utils/use-test-db-key.js'
 import { hasMethodToken, methodTokens } from '../method-tokens.js'
@@ -19,6 +21,112 @@ const CONTENT_LIKE_KEYS = new Set(['message', 'msg', 'name', 'heading', 'subject
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const GITHUB_METHOD_TOKENS = new Set(['github', 'issue', 'issues', 'pr', 'prs', 'milestone', 'milestones'])
 const FRESH_NORMALIZED_RECORDS = new WeakSet()
+const FAST_STRING_ID_KEYS = new Set([
+    'workspace_id',
+    'target_workspace_id',
+    'session_id',
+    'item_id',
+    'node_id',
+    'client_id',
+])
+const FAST_BLOCKED_KEYS = new Set([
+    'id',
+    'type',
+    'filename',
+    'target_user',
+    'entry',
+    'filter',
+    'tag',
+    'commits',
+    'anchors',
+    'sort_by',
+    'auto_context',
+    'entries',
+    'updates',
+    'entry_ids',
+    'relationships',
+])
+const LINK_ALIAS_KEYS = new Set([
+    'source',
+    'source_id',
+    'from_id',
+    'target',
+    'target_id',
+    'to_id',
+    'dest',
+    'type',
+    'rel',
+    'notes',
+    'message',
+    'text',
+])
+const ARCH_DECISION_LOWER = new Set([
+    'architecture',
+    'architecture_decision',
+    'architecture-decision',
+    'architectural_decision',
+    'architectural-decision',
+    'adr',
+    'decision',
+])
+
+function isCleanTagArray(val: unknown, isPositiveTags: boolean): boolean {
+    if (!Array.isArray(val)) return val === undefined
+    for (const item of val as unknown[]) {
+        if (typeof item !== 'string') continue
+        const trimmedLower = item.trim().toLowerCase()
+        if (
+            (isPositiveTags && (trimmedLower === 'session-summary' || trimmedLower === 'commit-narrative')) ||
+            Object.hasOwn(TAG_ALIASES, trimmedLower)
+        ) {
+            return false
+        }
+    }
+    return true
+}
+
+function isCleanCanonicalSnakeRecord(
+    obj: Record<string, unknown>,
+    methodName: string | undefined
+): boolean {
+    const isLinkMethod = methodName !== undefined && hasMethodToken(methodName, 'link')
+    const isGithubTool =
+        methodName !== undefined && methodTokens(methodName).some((token) => GITHUB_METHOD_TOKENS.has(token))
+    for (const key in obj) {
+        if (!Object.hasOwn(obj, key)) continue
+        if (
+            FORBIDDEN_KEYS.has(key) ||
+            HAS_UPPER_RE.test(key) ||
+            FAST_BLOCKED_KEYS.has(key) ||
+            Object.hasOwn(PARAM_ALIASES, key)
+        ) {
+            return false
+        }
+        if (isLinkMethod && LINK_ALIAS_KEYS.has(key)) return false
+        if (CONTENT_LIKE_KEYS.has(key) && (key !== 'content' || isGithubTool)) return false
+        const val = obj[key]
+        if (isUseTestDbKey(key) && (key !== 'use_test_db' || val === undefined)) return false
+        if (key === 'content' && typeof val === 'string' && /#+\s+Accomplished/i.test(val)) return false
+        if ((key === 'tags' || key === 'exclude_tags') && !isCleanTagArray(val, key === 'tags')) return false
+        if (
+            !FAST_STRING_ID_KEYS.has(key) &&
+            (key.endsWith('_id') || key === 'project_number') &&
+            typeof val === 'string'
+        ) {
+            return false
+        }
+        if ((key.endsWith('_ids') || key === 'ids') && Array.isArray(val)) {
+            for (const elem of val as unknown[]) {
+                if (typeof elem === 'string') return false
+            }
+        }
+        if (key === 'entry_type' && typeof val === 'string') {
+            const lower = val.toLowerCase()
+            if (Object.hasOwn(ENTRY_TYPE_ALIASES, lower) || ARCH_DECISION_LOWER.has(lower)) return false
+        }
+    }
+    return true
+}
 
 /** Returns true once when `record` was freshly created by `convertKeysToSnakeCase`. */
 export function consumeFreshNormalizedRecord(record: unknown): boolean {
@@ -61,6 +169,9 @@ function healArchitectureAndDecisionType(
  * Convert camelCase object keys to snake_case and apply context-aware alias mapping.
  */
 export function convertKeysToSnakeCase(obj: Record<string, unknown>, methodName?: string): Record<string, unknown> {
+    if (isCleanCanonicalSnakeRecord(obj, methodName)) {
+        return obj
+    }
     const unwrapNestedRecord = (container: Record<string, unknown>, containerKey: 'entry' | 'filter'): Record<string, unknown> => {
         const nested = container[containerKey]
         if (!isRecord(nested)) return container

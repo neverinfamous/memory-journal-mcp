@@ -35,8 +35,9 @@ function sanitizeLabelName(name: string): string {
 function formatMetric(name: string, value: number, labels?: Record<string, string>): string {
     if (!labels) return `${name} ${value}`
     let labelPairs = ''
-    for (const [k, v] of Object.entries(labels)) {
-        const pair = `${sanitizeLabelName(k)}="${escapeLabelValue(v)}"`
+    for (const k in labels) {
+        if (!Object.hasOwn(labels, k)) continue
+        const pair = `${sanitizeLabelName(k)}="${escapeLabelValue(labels[k] ?? '')}"`
         labelPairs = labelPairs.length === 0 ? pair : `${labelPairs},${pair}`
     }
     return labelPairs.length === 0 ? `${name} ${value}` : `${name}{${labelPairs}} ${value}`
@@ -63,65 +64,76 @@ function formatMetricBlock(
     return block
 }
 
+function formatPreformattedBlock(
+    name: string,
+    help: string,
+    type: 'counter' | 'gauge' | 'summary',
+    lines: readonly string[]
+): string {
+    if (lines.length === 0) return ''
+    return `# HELP ${name} ${help}\n# TYPE ${name} ${type}\n${lines.join('')}`
+}
+
 function buildToolAndTokenBlocks(metrics: MetricsAccumulator): string[] {
     const blocks: string[] = []
-    const callsByName: { value: number; labels: Record<string, string> }[] = []
-    const tokensByName: { value: number; labels: Record<string, string> }[] = []
-    const errorsByName: { value: number; labels: Record<string, string> }[] = []
-    const tokensPerCall: { value: number; labels: Record<string, string> }[] = []
+    const callsLines: string[] = []
+    const tokensLines: string[] = []
+    const errorsLines: string[] = []
+    const avgLines: string[] = []
 
     metrics.forEachToolMetric((toolName, toolData) => {
-        callsByName.push({ value: toolData.callCount, labels: { tool: toolName } })
+        const escapedTool = escapeLabelValue(toolName)
+        callsLines.push(`mcp_tool_calls_by_name_total{tool="${escapedTool}"} ${toolData.callCount}\n`)
         if (toolData.errorCount > 0) {
-            errorsByName.push({ value: toolData.errorCount, labels: { tool: toolName } })
+            errorsLines.push(`mcp_tool_errors_by_name_total{tool="${escapedTool}"} ${toolData.errorCount}\n`)
         }
-        tokensByName.push({ value: toolData.totalInputTokens, labels: { tool: toolName, type: 'input' } })
-        tokensByName.push({ value: toolData.totalOutputTokens, labels: { tool: toolName, type: 'output' } })
+        tokensLines.push(
+            `mcp_tool_tokens_by_name_total{tool="${escapedTool}",type="input"} ${toolData.totalInputTokens}\n`,
+            `mcp_tool_tokens_by_name_total{tool="${escapedTool}",type="output"} ${toolData.totalOutputTokens}\n`
+        )
         if (toolData.callCount > 0) {
-            tokensPerCall.push({
-                value: Math.round((toolData.totalInputTokens + toolData.totalOutputTokens) / toolData.callCount),
-                labels: { tool: toolName },
-            })
+            const avg = Math.round((toolData.totalInputTokens + toolData.totalOutputTokens) / toolData.callCount)
+            avgLines.push(`mcp_tool_tokens_per_call{tool="${escapedTool}"} ${avg}\n`)
         }
     })
 
-    if (callsByName.length > 0) {
+    if (callsLines.length > 0) {
         blocks.push(
-            formatMetricBlock(
+            formatPreformattedBlock(
                 'mcp_tool_calls_by_name_total',
                 'Total tool calls partitioned by tool name',
                 'counter',
-                callsByName
+                callsLines
             )
         )
     }
-    if (tokensByName.length > 0) {
+    if (tokensLines.length > 0) {
         blocks.push(
-            formatMetricBlock(
+            formatPreformattedBlock(
                 'mcp_tool_tokens_by_name_total',
                 'Total tokens partitioned by tool name and token type (input/output)',
                 'counter',
-                tokensByName
+                tokensLines
             )
         )
     }
-    if (errorsByName.length > 0) {
+    if (errorsLines.length > 0) {
         blocks.push(
-            formatMetricBlock(
+            formatPreformattedBlock(
                 'mcp_tool_errors_by_name_total',
                 'Total tool errors partitioned by tool name',
                 'counter',
-                errorsByName
+                errorsLines
             )
         )
     }
-    if (tokensPerCall.length > 0) {
+    if (avgLines.length > 0) {
         blocks.push(
-            formatMetricBlock(
+            formatPreformattedBlock(
                 'mcp_tool_tokens_per_call',
                 'Average total tokens per call partitioned by tool name',
                 'gauge',
-                tokensPerCall
+                avgLines
             )
         )
     }
@@ -135,37 +147,38 @@ function buildUserAndLatencyBlocks(
 ): string[] {
     const blocks: string[] = []
     if (includeUsers) {
-        const users: { value: number; labels: Record<string, string> }[] = []
+        const userLines: string[] = []
         metrics.forEachUserCount((user, count) => {
-            users.push({ value: count, labels: { user } })
+            userLines.push(`mcp_user_calls_total{user="${escapeLabelValue(user)}"} ${count}\n`)
         })
-        if (users.length > 0) {
+        if (userLines.length > 0) {
             blocks.push(
-                formatMetricBlock(
+                formatPreformattedBlock(
                     'mcp_user_calls_total',
                     'Total tool calls partitioned by user',
                     'counter',
-                    users
+                    userLines
                 )
             )
         }
     }
 
-    const p50Metrics: { value: number; labels: Record<string, string> }[] = []
-    const p95Metrics: { value: number; labels: Record<string, string> }[] = []
-    const p99Metrics: { value: number; labels: Record<string, string> }[] = []
+    const p50Lines: string[] = []
+    const p95Lines: string[] = []
+    const p99Lines: string[] = []
 
     for (const l of latencySummary) {
-        p50Metrics.push({ value: l.p50Ms, labels: { tool: l.toolName } })
-        p95Metrics.push({ value: l.p95Ms, labels: { tool: l.toolName } })
-        p99Metrics.push({ value: l.p99Ms, labels: { tool: l.toolName } })
+        const escapedTool = escapeLabelValue(l.toolName)
+        p50Lines.push(`mcp_tool_latency_ms_p50{tool="${escapedTool}"} ${l.p50Ms}\n`)
+        p95Lines.push(`mcp_tool_latency_ms_p95{tool="${escapedTool}"} ${l.p95Ms}\n`)
+        p99Lines.push(`mcp_tool_latency_ms_p99{tool="${escapedTool}"} ${l.p99Ms}\n`)
     }
 
-    if (p50Metrics.length > 0) {
+    if (p50Lines.length > 0) {
         blocks.push(
-            formatMetricBlock('mcp_tool_latency_ms_p50', 'Median (p50) latency in milliseconds', 'gauge', p50Metrics),
-            formatMetricBlock('mcp_tool_latency_ms_p95', '95th percentile (p95) latency in milliseconds', 'gauge', p95Metrics),
-            formatMetricBlock('mcp_tool_latency_ms_p99', '99th percentile (p99) latency in milliseconds', 'gauge', p99Metrics)
+            formatPreformattedBlock('mcp_tool_latency_ms_p50', 'Median (p50) latency in milliseconds', 'gauge', p50Lines),
+            formatPreformattedBlock('mcp_tool_latency_ms_p95', '95th percentile (p95) latency in milliseconds', 'gauge', p95Lines),
+            formatPreformattedBlock('mcp_tool_latency_ms_p99', '99th percentile (p99) latency in milliseconds', 'gauge', p99Lines)
         )
     }
     return blocks
@@ -183,12 +196,9 @@ export function formatPrometheusMetrics(
     const system = metrics.getSystemMetrics()
     const includeUsers = options?.includeUserBreakdown !== false
 
-    const resourceEntries: { value: number; labels: Record<string, string> }[] = []
+    const resourceLines: string[] = []
     metrics.forEachResourceMetric((uri, data) => {
-        resourceEntries.push({
-            value: data.readCount,
-            labels: { resource: uri },
-        })
+        resourceLines.push(`mcp_resource_reads_total{resource="${escapeLabelValue(uri)}"} ${data.readCount}\n`)
     })
 
     const blocks: string[] = [
@@ -225,11 +235,11 @@ export function formatPrometheusMetrics(
             'counter',
             [{ value: totals.totalOutputTokens }]
         ),
-        formatMetricBlock(
+        formatPreformattedBlock(
             'mcp_resource_reads_total',
             'Total number of MCP resource reads by URI',
             'counter',
-            resourceEntries
+            resourceLines
         ),
         formatMetricBlock('mcp_process_memory_bytes', 'Process RSS memory usage in bytes', 'gauge', [
             { value: system.processMemoryMb * 1024 * 1024 },

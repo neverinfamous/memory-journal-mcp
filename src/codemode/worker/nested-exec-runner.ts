@@ -136,11 +136,12 @@ export function mergeNestedExecutionContext(
     }
     const merged: Record<string, unknown> = { ...(outerContext ?? {}) }
     if (nestedContext !== undefined) {
-        for (const [k, v] of Object.entries(nestedContext)) {
+        for (const k in nestedContext) {
+            if (!Object.hasOwn(nestedContext, k)) continue
             if (k.startsWith('__mj_') || k === '__proto__' || k === 'constructor' || k === 'prototype') {
                 continue
             }
-            merged[k] = v
+            merged[k] = nestedContext[k]
         }
     }
     if (workspaceId !== undefined) {

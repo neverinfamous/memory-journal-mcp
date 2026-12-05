@@ -1,6 +1,4 @@
 import type { InternalResourceDef, ResourceContext } from './shared.js'
-import { getTools } from '../tools/index.js'
-import { getRuntimeWrapperConfig } from '../tools/tool-cache-helpers.js'
 import { TOOL_GROUPS } from '../../filtering/tool-constants.js'
 import { getAllToolNames, isToolVisibleForFilter } from '../../filtering/tool-filter.js'
 import { ICON_TOOLS_CATALOG } from '../../constants/icons.js'
@@ -25,7 +23,11 @@ export function getToolsCatalogResourceDefinitions(): InternalResourceDef[] {
             mimeType: 'text/markdown',
             icons: [ICON_TOOLS_CATALOG],
             annotations: withCacheHints(300_000, 'session', withPriority(0.8, ASSISTANT_FOCUSED)),
-            handler: (_uri: string, context: ResourceContext) => {
+            handler: async (_uri: string, context: ResourceContext) => {
+                const [{ getTools }, { getRuntimeWrapperConfig }] = await Promise.all([
+                    import('../tools/index.js'),
+                    import('../tools/tool-cache-helpers.js'),
+                ])
                 const { db, vectorManager, github, teamDb, filterConfig } = context
 
                 // Pass null for filterConfig to get ALL tools regardless of active filter.

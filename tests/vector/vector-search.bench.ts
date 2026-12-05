@@ -147,46 +147,66 @@ afterAll(async () => {
     logger.setLevel((savedLogLevel ?? 'info') as LogLevel)
 })
 
+let vectorBenchSink = 0
+const PRECOMPUTED_ADD_IDS = Array.from({ length: 256 }, (_, idx) => ((idx * 37) % 1000) + 1)
+let addCursor = 0
+
 test('search', async ({ bench }) => {
     await bench('search', async () => {
-        const hits = await readVm.search('Vector benchmark entry 42', 10, 0.1)
-        if (hits.length === 0) throw new Error('Vector search bench returned 0 hits')
+        for (let i = 0; i < 20; i++) {
+            const hits = await readVm.search('Vector benchmark entry 42', 10, 0.1)
+            if (hits.length === 0) throw new Error('Vector search bench returned 0 hits')
+            vectorBenchSink ^= hits.length
+        }
     }).run()
+    if (vectorBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
 test('search (scoped workspace + project)', async ({ bench }) => {
     await bench('search (scoped workspace + project)', async () => {
-        const hits = await readVm.search('Vector benchmark entry 42', 10, 0.1, 'bench-ws', 1)
-        if (hits.length === 0) throw new Error('Scoped vector search bench returned 0 hits')
+        for (let i = 0; i < 20; i++) {
+            const hits = await readVm.search('Vector benchmark entry 42', 10, 0.1, 'bench-ws', 1)
+            if (hits.length === 0) throw new Error('Scoped vector search bench returned 0 hits')
+            vectorBenchSink ^= hits.length
+        }
     }).run()
+    if (vectorBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
 test('search (2% selectivity small-ws proportional KNN jump)', async ({ bench }) => {
     await bench('search (2% selectivity small-ws proportional KNN jump)', async () => {
-        const hits = await readVm.search('Vector benchmark entry 42', 10, 0.1, 'small-ws', 1)
-        if (hits.length === 0) throw new Error('Small-ws vector search bench returned 0 hits')
+        for (let i = 0; i < 20; i++) {
+            const hits = await readVm.search('Vector benchmark entry 42', 10, 0.1, 'small-ws', 1)
+            if (hits.length === 0) throw new Error('Small-ws vector search bench returned 0 hits')
+            vectorBenchSink ^= hits.length
+        }
     }).run()
+    if (vectorBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
 test('addEntry', async ({ bench }) => {
     await bench('addEntry', async () => {
-        const id = Math.floor(Math.random() * 1000) + 1
-        await writeVm.addEntry({
-            id,
-            workspaceId: 'default',
-            projectNumber: 1,
-            content: `New content for adding id ${id}`,
-            entryType: 'personal_reflection',
-            timestamp: new Date().toISOString(),
-            isPersonal: true,
-            tags: [],
-            significanceType: null,
-            autoContext: null,
-            deletedAt: null,
-            isArchived: false,
-            version: 1,
-        })
+        for (let i = 0; i < 20; i++) {
+            const id = PRECOMPUTED_ADD_IDS[addCursor++ & 255] ?? 1
+            await writeVm.addEntry({
+                id,
+                workspaceId: 'default',
+                projectNumber: 1,
+                content: `New content for adding id ${id}`,
+                entryType: 'personal_reflection',
+                timestamp: new Date().toISOString(),
+                isPersonal: true,
+                tags: [],
+                significanceType: null,
+                autoContext: null,
+                deletedAt: null,
+                isArchived: false,
+                version: 1,
+            })
+            vectorBenchSink ^= id
+        }
     }).run()
+    if (vectorBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
 const LONG_CHUNK_TEXT = Array.from(
@@ -196,13 +216,12 @@ const LONG_CHUNK_TEXT = Array.from(
 const SAMPLE_CHUNK_VECS = [makeUnitVec(1), makeUnitVec(2), makeUnitVec(3), makeUnitVec(4)]
 
 test('splitIntoEmbeddingChunks + meanPoolAndNormalize (chunk pooling)', async ({ bench }) => {
-    let checksum = 0
     await bench('splitIntoEmbeddingChunks + meanPoolAndNormalize (chunk pooling)', () => {
         for (let iter = 0; iter < 200; iter++) {
             const chunks = splitIntoEmbeddingChunks(LONG_CHUNK_TEXT)
             if (chunks.length < 2) throw new Error('Expected multi-chunk split')
-            checksum += meanPoolAndNormalize(SAMPLE_CHUNK_VECS, 384)[0] ?? 0
+            vectorBenchSink ^= Math.round((meanPoolAndNormalize(SAMPLE_CHUNK_VECS, 384)[0] ?? 0) * 1000)
         }
-        if (checksum < -1) throw new Error('Unreachable')
     }).run()
+    if (vectorBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })

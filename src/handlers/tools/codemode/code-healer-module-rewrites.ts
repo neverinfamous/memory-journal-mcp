@@ -137,10 +137,10 @@ export function rewriteModuleImportsAndExports(src: string): string {
         if (exportDefaultCount === 1 && executionCode.includes('{') && executionCode.includes('}')) {
             applyStep(rewriteDefaultExportFunction(executionCode, curSpans))
         }
-        applyStep(replaceOutsideNonCode(executionCode, /export\s+default\s+/g, () => '', spans))
+        applyStep(replaceOutsideNonCode(executionCode, /export\s+default\s+/g, () => '', getSpans))
     }
     if (executionCode.includes('tools.')) {
-        applyStep(replaceOutsideNonCode(executionCode, /(?<![.\w$])tools\./g, () => 'mj.', spans))
+        applyStep(replaceOutsideNonCode(executionCode, /(?<![.\w$])tools\./g, () => 'mj.', getSpans))
     }
     if (executionCode.includes('import')) {
         if (executionCode.includes('import(') || /\bimport\s*\(/.test(executionCode)) {

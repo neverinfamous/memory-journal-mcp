@@ -416,7 +416,9 @@ export function buildWorkerApiProxyCore(
 
     const createMethodProxyFn = createMethodProxyFactory(schemas, invokeRpc)
 
-    for (const [group, methodNames] of Object.entries(methods)) {
+    for (const group in methods) {
+        if (!Object.hasOwn(methods, group)) continue
+        const methodNames = methods[group]
         if (!Array.isArray(methodNames)) continue
         if (group === '_topLevel') continue
         const meta = groups.get(group)

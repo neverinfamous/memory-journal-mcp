@@ -119,11 +119,12 @@ function toRawRegistryEntry(val: unknown): RawRegistryEntry | undefined {
     const entry: RawRegistryEntry = {
         path: typeof val['path'] === 'string' ? val['path'] : '',
     }
-    for (const [k, v] of Object.entries(val)) {
+    for (const k in val) {
+        if (!Object.hasOwn(val, k)) continue
         if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue
         if (k === 'path' || k === 'project_number' || k === 'id' || k === 'description') continue
         Object.defineProperty(entry, k, {
-            value: v,
+            value: val[k],
             enumerable: true,
             writable: true,
             configurable: true,
@@ -138,9 +139,10 @@ function toRawRegistryEntry(val: unknown): RawRegistryEntry | undefined {
 export function readRegistryObject(value: unknown): RawRegistry | undefined {
     if (!isRecord(value)) return undefined
     const out: RawRegistry = {}
-    for (const [key, entryVal] of Object.entries(value)) {
+    for (const key in value) {
+        if (!Object.hasOwn(value, key)) continue
         if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue
-        const parsed = toRawRegistryEntry(entryVal)
+        const parsed = toRawRegistryEntry(value[key])
         if (parsed !== undefined) {
             out[key] = parsed
         }
@@ -225,7 +227,12 @@ function resolveLiveRegistry(
 }
 
 function formatListItems(registry: RawRegistry): Record<string, unknown>[] {
-    return Object.entries(registry).map(([name, data]) => {
+    const items: Record<string, unknown>[] = []
+    for (const name in registry) {
+        if (!Object.hasOwn(registry, name)) continue
+        if (name === '__proto__' || name === 'constructor' || name === 'prototype') continue
+        const data = registry[name]
+        if (data === undefined) continue
         const desc = typeof data.description === 'string' ? data.description : ''
         const res: Record<string, unknown> = {
             ...data,
@@ -238,8 +245,9 @@ function formatListItems(registry: RawRegistry): Record<string, unknown>[] {
             res['project_number'] = projNum
             res['projectNumber'] = projNum
         }
-        return res
-    })
+        items.push(res)
+    }
+    return items
 }
 
 function lookupProjectByNumber(
@@ -247,8 +255,11 @@ function lookupProjectByNumber(
     targetNum: number | undefined
 ): { foundName: string; projectInfo: RawRegistryEntry } | undefined {
     if (targetNum === undefined) return undefined
-    for (const [pName, pData] of Object.entries(registry)) {
-        if (pData.project_number === targetNum || pData.id === targetNum) {
+    for (const pName in registry) {
+        if (!Object.hasOwn(registry, pName)) continue
+        if (pName === '__proto__' || pName === 'constructor' || pName === 'prototype') continue
+        const pData = registry[pName]
+        if (pData !== undefined && (pData.project_number === targetNum || pData.id === targetNum)) {
             return { foundName: pName, projectInfo: pData }
         }
     }

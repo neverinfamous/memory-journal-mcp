@@ -267,24 +267,30 @@ test('calculateImportance', async ({ bench }) => {
 
 test('createEntry', async ({ bench }) => {
     await bench('createEntry', () => {
-        writeDb.createEntry({
-            workspaceId: 'default',
-            projectNumber: 1,
-            content: 'Benchmark test entry content that represents a typical journal entry size.',
-            entryType: 'project_decision',
-            tags: ['benchmark', 'test'],
-        })
-    }).run({ iterations: 200, warmupIterations: 20 })
+        for (let i = 0; i < 10; i++) {
+            const entry = writeDb.createEntry({
+                workspaceId: 'default',
+                projectNumber: 1,
+                content: 'Benchmark test entry content that represents a typical journal entry size.',
+                entryType: 'project_decision',
+                tags: ['benchmark', 'test'],
+            })
+            benchSink ^= entry.id
+        }
+    }).run({ iterations: 50, warmupIterations: 5 })
+    if (benchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
 test('updateEntry', async ({ bench }) => {
     await bench('updateEntry', () => {
-        const id = PRECOMPUTED_UPDATE_IDS[updateCursor++ & 255] ?? 1
-        const updated = updateDb.updateEntry(id, {
-            content: `Updated benchmark content ${String(updateCursor)}`,
-        })
-        if (updated === null) throw new Error(`updateEntry bench returned null for id ${String(id)}`)
-        benchSink ^= updated.version ?? 1
+        for (let i = 0; i < 10; i++) {
+            const id = PRECOMPUTED_UPDATE_IDS[updateCursor++ & 255] ?? 1
+            const updated = updateDb.updateEntry(id, {
+                content: `Updated benchmark content ${String(updateCursor)}`,
+            })
+            if (updated === null) throw new Error(`updateEntry bench returned null for id ${String(id)}`)
+            benchSink ^= updated.version ?? 1
+        }
     }).run()
     if (benchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })

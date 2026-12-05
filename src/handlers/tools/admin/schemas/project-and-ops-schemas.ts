@@ -7,11 +7,21 @@ import { getRequestContext } from '../../../../utils/request-context.js'
 function preprocessSearchAuditLog(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
+    const needsDateRange =
+        val['date_range'] === undefined &&
+        (val['start_date'] !== undefined || val['end_date'] !== undefined)
+    const needsToolName =
+        val['tool_name'] === undefined &&
+        (typeof val['action'] === 'string' ||
+            typeof val['query'] === 'string' ||
+            typeof val['q'] === 'string' ||
+            typeof val['tool'] === 'string')
+    const needsStatus = typeof val['success'] === 'boolean' && val['status'] === undefined
+    const needsUser = typeof val['target_user'] === 'string' && val['user'] === undefined
+    if (!needsDateRange && !needsToolName && !needsStatus && !needsUser) return val
+
     const obj: Record<string, unknown> = { ...val }
-    if (
-        obj['date_range'] === undefined &&
-        (obj['start_date'] !== undefined || obj['end_date'] !== undefined)
-    ) {
+    if (needsDateRange) {
         obj['date_range'] = {
             start: obj['start_date'],
             end: obj['end_date'],
@@ -35,11 +45,11 @@ function preprocessSearchAuditLog(val: unknown): unknown {
         obj['tool_name'] = obj['tool']
         delete obj['tool']
     }
-    if (typeof obj['success'] === 'boolean' && obj['status'] === undefined) {
+    if (needsStatus) {
         obj['status'] = obj['success']
         delete obj['success']
     }
-    if (typeof obj['target_user'] === 'string' && obj['user'] === undefined) {
+    if (needsUser) {
         obj['user'] = obj['target_user']
         delete obj['target_user']
     }

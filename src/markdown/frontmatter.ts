@@ -154,6 +154,37 @@ export function serializeFrontmatter(data: FrontmatterData | null | undefined): 
  *
  * @throws Error if frontmatter is malformed or fails validation
  */
+const MAX_FM_HEADER_SCAN_CHARS = 200_005
+
+function findFrontmatterClosingFence(
+    withoutBom: string,
+    firstNl: number
+): { closingLineStart: number; closingLineEnd: number } {
+    // Scan lines in header only via indexOf to avoid splitting/rejoining multi-MB bodies.
+    // Cap scan window at 200_005 raw chars (~2x the 100KB post-CRLF limit) so huge headers fail fast.
+    const scanLimit = Math.min(withoutBom.length, firstNl + 1 + MAX_FM_HEADER_SCAN_CHARS)
+    let pos = firstNl + 1
+    let exceededScanLimit = false
+    while (pos <= scanLimit) {
+        const nextNl = withoutBom.indexOf('\n', pos)
+        if (nextNl === -1 || nextNl > scanLimit) {
+            if (nextNl === -1 && withoutBom.length <= scanLimit && withoutBom.slice(pos).trim() === '---') {
+                return { closingLineStart: pos, closingLineEnd: withoutBom.length }
+            }
+            exceededScanLimit = nextNl !== -1 || withoutBom.length > scanLimit
+            break
+        }
+        if (withoutBom.slice(pos, nextNl).trim() === '---') {
+            return { closingLineStart: pos, closingLineEnd: nextNl + 1 }
+        }
+        pos = nextNl + 1
+    }
+    if (exceededScanLimit) {
+        throw new Error('Invalid frontmatter: Frontmatter block exceeds maximum size of 100KB.')
+    }
+    throw new Error('Invalid frontmatter: Found opening --- fence but no closing --- fence')
+}
+
 export function parseFrontmatter(content: string): ParseResult {
     const withoutBom = content.charCodeAt(0) === 0xfeff ? content.slice(1) : content
     const firstNl = withoutBom.indexOf('\n')
@@ -171,25 +202,7 @@ export function parseFrontmatter(content: string): ParseResult {
         throw new Error('Invalid frontmatter: Found opening --- fence but no closing --- fence')
     }
 
-    // Scan lines in header only via indexOf to avoid splitting/rejoining multi-MB bodies
-    let pos = firstNl + 1
-    let closingLineStart = -1
-    let closingLineEnd = -1
-    while (pos <= withoutBom.length) {
-        const nextNl = withoutBom.indexOf('\n', pos)
-        const lineEnd = nextNl === -1 ? withoutBom.length : nextNl
-        if (withoutBom.slice(pos, lineEnd).trim() === '---') {
-            closingLineStart = pos
-            closingLineEnd = nextNl === -1 ? withoutBom.length : nextNl + 1
-            break
-        }
-        if (nextNl === -1) break
-        pos = nextNl + 1
-    }
-
-    if (closingLineStart === -1) {
-        throw new Error('Invalid frontmatter: Found opening --- fence but no closing --- fence')
-    }
+    const { closingLineStart, closingLineEnd } = findFrontmatterClosingFence(withoutBom, firstNl)
 
     const rawFmSlice = withoutBom.slice(firstNl + 1, closingLineStart)
     const rawFmText = rawFmSlice.includes('\r') ? rawFmSlice.replace(/\r\n?/g, '\n') : rawFmSlice

@@ -39,6 +39,41 @@ export const READ_NOFOLLOW_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NOFOL
  * [BOUNDARY] Reject symlinked operator paths (or any symlinked ancestor directory) unless
  * their resolved target stays within explicitly configured `allowedRoots`.
  */
+async function hasSymlinkAncestorAsync(current: string, root: string): Promise<boolean> {
+    const st = await fs.promises.lstat(current).catch(() => null)
+    if (st?.isSymbolicLink() === true) return true
+    if (current === root) return false
+    const parent = path.dirname(current)
+    if (parent === current) return false
+    return hasSymlinkAncestorAsync(parent, root)
+}
+
+/**
+ * [BOUNDARY] Reject symlinked operator paths (or any symlinked ancestor directory) unless
+ * their resolved target stays within explicitly configured `allowedRoots`.
+ */
+export async function assertOperatorPathNotSymlinkEscapeAsync(
+    targetPath: string,
+    allowedRoots: readonly string[],
+    isDirectory: boolean
+): Promise<void> {
+    if (hasUncOrWinDevicePrefix(targetPath, allowedRoots)) {
+        throw new Error('UNC or Win32 device path is not permitted outside configured allowed roots')
+    }
+    const resolved = path.resolve(targetPath)
+    const root = path.parse(resolved).root
+    const hasSymlink = await hasSymlinkAncestorAsync(resolved, root)
+    if (!hasSymlink) return
+    if (allowedRoots.length === 0) {
+        throw new Error('Symlinked target or ancestor directory is not permitted')
+    }
+    if (isDirectory) {
+        assertSafeDirectoryPath(targetPath, [...allowedRoots])
+    } else {
+        assertSafeFilePath(targetPath, [...allowedRoots])
+    }
+}
+
 export function assertOperatorPathNotSymlinkEscape(
     targetPath: string,
     allowedRoots: readonly string[],
@@ -208,7 +243,7 @@ async function validateUserSkillsDir(userSkillsDir: string, allowedIoRoots: stri
             ? [...allowedIoRoots]
             : [...allowedIoRoots, userSkillsDir]
         assertSafeDirectoryPath(userSkillsDir, safeRoots)
-        assertOperatorPathNotSymlinkEscape(userSkillsDir, allowedIoRoots, true)
+        await assertOperatorPathNotSymlinkEscapeAsync(userSkillsDir, allowedIoRoots, true)
     } catch (err) {
         logger.warning('Configured SKILLS_DIR_PATH failed validation', {
             module: 'UtilitiesResource',

@@ -37,6 +37,33 @@ export function decodeDateRangeCursor(cursor: string | undefined): {
     return { offset, hasKeyset, keysetT, keysetId }
 }
 
+const MAX_INLINE_POSITIVE_TAG_SEED = 200
+
+/**
+ * [INTENT] Builds a standalone positive-tag membership predicate for `ws_entries` CTE
+ * seeding (referencing bare `memory_journal.id`) so importance aggregation is bounded to
+ * tag-matching rows before `rel_stats` and `anchor_stats` run.
+ */
+export function buildPositiveTagSeedCondition(
+    tags: readonly string[] | undefined
+): { sql: string; params: unknown[] } | null {
+    if (tags === undefined || tags.length === 0) return null
+    const expandedTags = expandTagFilterValues(tags)
+    if (expandedTags.length === 0) return null
+    if (expandedTags.length > MAX_INLINE_POSITIVE_TAG_SEED) {
+        return {
+            sql: `id IN (SELECT et.entry_id FROM tags t JOIN entry_tags et ON et.tag_id = t.id WHERE LOWER(t.name) IN (SELECT value FROM json_each(?)))`,
+            params: [JSON.stringify(expandedTags)],
+        }
+    }
+    return chunkedInPredicate(
+        expandedTags,
+        (placeholders) =>
+            `id IN (SELECT et.entry_id FROM tags t JOIN entry_tags et ON et.tag_id = t.id WHERE LOWER(t.name) IN (${placeholders}))`,
+        'OR'
+    )
+}
+
 /**
  * Appends the optional tag/type/attribute filter conditions for `searchByDateRange`.
  */

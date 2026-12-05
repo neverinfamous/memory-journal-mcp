@@ -3,6 +3,7 @@ import type { GitHubClient } from './client.js'
 import type { GitHubIssue } from '../../types/index.js'
 import type { IssueDetails } from './types.js'
 import {
+    extractCachedLimitedSlice,
     isCachedGitHubIssues,
     isCachedIssueComments,
     isCachedIssueDetailsOrNull,
@@ -42,9 +43,13 @@ export class IssuesManager {
             throw new Error('GitHub API not available')
         }
 
-        const cacheKey = `issues:${owner}:${repo}:${state}:${String(limit)}`
-        const cached = this.client.getCached(cacheKey)
-        if (isCachedGitHubIssues(cached)) return cached
+        const cacheKey = `issues:${owner}:${repo}:${state}`
+        const cached = extractCachedLimitedSlice(
+            this.client.getCached(cacheKey),
+            limit,
+            isCachedGitHubIssues
+        )
+        if (cached !== null) return cached
 
         try {
             const response = await this.client.octokit.issues.listForRepo({
@@ -73,7 +78,7 @@ export class IssuesManager {
                         : null,
                 }))
 
-            this.client.setCache(cacheKey, result)
+            this.client.setCache(cacheKey, { requestedLimit: limit, items: result })
             return result
         } catch (error) {
             logger.error('Failed to get issues', {
@@ -212,9 +217,13 @@ export class IssuesManager {
             throw new Error('GitHub API not available')
         }
 
-        const cacheKey = `issue-comments:${owner}:${repo}:${String(issueNumber)}:${String(_limit)}`
-        const cached = this.client.getCached(cacheKey)
-        if (isCachedIssueComments(cached)) return cached
+        const cacheKey = `issue-comments:${owner}:${repo}:${String(issueNumber)}`
+        const cached = extractCachedLimitedSlice(
+            this.client.getCached(cacheKey),
+            _limit,
+            isCachedIssueComments
+        )
+        if (cached !== null) return cached
 
         try {
             const response = await this.client.octokit.issues.listComments({
@@ -232,7 +241,7 @@ export class IssuesManager {
                 createdAt: comment.created_at,
             }))
 
-            this.client.setCache(cacheKey, comments)
+            this.client.setCache(cacheKey, { requestedLimit: _limit, items: comments })
             return comments
         } catch (error) {
             logger.error('Failed to get issue comments', {

@@ -15,7 +15,7 @@ export {
 } from './uri-and-fencing.js'
 import type { VectorSearchManager } from '../../vector/vector-search-manager/index.js'
 import type { ToolFilterConfig } from '../../filtering/tool-filter.js'
-import type { McpIcon, ProjectRegistryEntry } from '../../types/index.js'
+import type { McpIcon } from '../../types/index.js'
 import type { GitHubIntegration } from '../../github/github-integration/index.js'
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
 import type { BriefingConfig } from './briefing-config.js'
@@ -28,6 +28,7 @@ import {
 } from '../../utils/workspace-resolver.js'
 import {
     isForbiddenProjectKey,
+    resolveOwnedDefaultProjectNumber,
     sameWorkspaceScope,
     uniqueWorkspaceForProject,
     workspaceForProject,
@@ -271,43 +272,7 @@ export function resourceWorkspace(context: {
     return canonicalize('default')
 }
 
-function effectiveDefaultWorkspace(
-    cfg: Partial<BriefingConfig> | undefined,
-    registry: Record<string, ProjectRegistryEntry> | undefined
-): string {
-    const rawDefaultWs = cfg?.defaultWorkspaceId?.trim()
-    const target =
-        rawDefaultWs !== undefined && !isForbiddenProjectKey(rawDefaultWs)
-            ? rawDefaultWs
-            : 'default'
-    return registry !== undefined ? (findCanonicalRegistryKey(target, registry) ?? target) : target
-}
-
-/**
- * Return `cfg.defaultProjectNumber` only when `canonicalWs` is the effective default
- * workspace (`cfg.defaultWorkspaceId`, or `'default'` when omitted) AND the project
- * number is not claimed by a different workspace in `registry`.
- */
-export function resolveOwnedDefaultProjectNumber(
-    cfg: Partial<BriefingConfig> | undefined,
-    canonicalWs: string,
-    registry: Record<string, ProjectRegistryEntry> | undefined
-): number | undefined {
-    const defaultProj = cfg?.defaultProjectNumber
-    if (defaultProj === undefined) return undefined
-    const effectiveDefaultWs = effectiveDefaultWorkspace(cfg, registry)
-    if (!sameWorkspaceScope(effectiveDefaultWs, canonicalWs, registry)) {
-        return undefined
-    }
-    try {
-        const owner = workspaceForProject(defaultProj, registry)
-        return owner === undefined || sameWorkspaceScope(owner, canonicalWs, registry)
-            ? defaultProj
-            : undefined
-    } catch {
-        return undefined
-    }
-}
+export { resolveOwnedDefaultProjectNumber }
 
 /**
  * Resolve the positive `project_number` active for `wsId` so team and analytics

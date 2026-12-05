@@ -27,8 +27,14 @@ export interface CachedStaticRootPayload {
     expiresAt: number
 }
 
+export interface CachedGitRecencyPayload {
+    value: GitRecencyResult | null
+    expiresAt: number
+}
+
 const scanCache = new Map<string, CachedScanPayload>()
 const staticRootCache = new Map<string, CachedStaticRootPayload>()
+const gitRecencyCache = new Map<string, CachedGitRecencyPayload>()
 
 function getLruEntry<T extends { expiresAt: number }>(
     cache: Map<string, T>,
@@ -69,6 +75,7 @@ function setLruEntry<T extends { expiresAt: number }>(
 export function clearRepoMapCache(): void {
     scanCache.clear()
     staticRootCache.clear()
+    gitRecencyCache.clear()
 }
 
 export function getCachedScan(key: string): CachedScanPayload | undefined {
@@ -97,6 +104,17 @@ export function setCachedStaticRoot(
         staticLabels,
         staticLabelSource,
         codeMap,
+        expiresAt: Date.now() + SCAN_CACHE_TTL_MS,
+    })
+}
+
+export function getCachedGitRecency(key: string): CachedGitRecencyPayload | undefined {
+    return getLruEntry(gitRecencyCache, key)
+}
+
+export function setCachedGitRecency(key: string, value: GitRecencyResult | null): void {
+    setLruEntry(gitRecencyCache, key, {
+        value,
         expiresAt: Date.now() + SCAN_CACHE_TTL_MS,
     })
 }

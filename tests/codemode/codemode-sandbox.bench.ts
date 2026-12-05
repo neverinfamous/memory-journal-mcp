@@ -148,48 +148,46 @@ afterAll(() => {
     logger.setLevel((savedLogLevel ?? 'info') as LogLevel)
 })
 
+let codemodeBenchSink = 0
+
 test('validateSandboxCode (valid script x200)', async ({ bench }) => {
     const runValidate = validateSandboxCode
-    let sink = 0
     await bench('validateSandboxCode (valid script x200)', () => {
         for (let i = 0; i < 200; i++) {
-            if (runValidate(CLEAN_SCRIPT).valid) sink++
+            if (runValidate(CLEAN_SCRIPT).valid) codemodeBenchSink++
         }
-        if (sink < 0) throw new Error('Unreachable')
     }).run()
+    if (codemodeBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
 test('healCodeModeScript (fast-path no-op x200)', async ({ bench }) => {
     const runHeal = healCodeModeScript
-    let sink = 0
     await bench('healCodeModeScript (fast-path no-op x200)', () => {
         for (let i = 0; i < 200; i++) {
-            sink += runHeal(CLEAN_SCRIPT).length
+            codemodeBenchSink += runHeal(CLEAN_SCRIPT).length
         }
-        if (sink < 0) throw new Error('Unreachable')
     }).run()
+    if (codemodeBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
 test('healCodeModeScript (import rewrite x200)', async ({ bench }) => {
     const runHeal = healCodeModeScript
-    let sink = 0
     await bench('healCodeModeScript (import rewrite x200)', () => {
         for (let i = 0; i < 200; i++) {
-            sink += runHeal(ALIASED_SCRIPT).length
+            codemodeBenchSink += runHeal(ALIASED_SCRIPT).length
         }
-        if (sink < 0) throw new Error('Unreachable')
     }).run()
+    if (codemodeBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
 test('getOrCreateCodemodeBundle (warm cache hit x1000)', async ({ bench }) => {
     const getBundle = getOrCreateCodemodeBundle
-    let sink = 0
     await bench('getOrCreateCodemodeBundle (warm cache hit x1000)', () => {
         for (let i = 0; i < 1000; i++) {
-            sink += getBundle(sessionContext, sessionContext, false).apiBindings ? 1 : 0
+            codemodeBenchSink += getBundle(sessionContext, sessionContext, false).apiBindings ? 1 : 0
         }
-        if (sink < 0) throw new Error('Unreachable')
     }).run()
+    if (codemodeBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
 test('callTool mj_execute_code (warm worker scalar)', async ({ bench }) => {

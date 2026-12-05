@@ -296,6 +296,17 @@ function tryEnqueueRelativeTarget(
   }
 }
 
+export interface ScannedVendorSourceSpecifiers {
+  sourceText: string;
+  specifiers: string[];
+}
+
+export interface ManifestReconcileResult {
+  addedFiles: string[];
+  removedFiles: string[];
+  scannedSpecifiers?: ReadonlyMap<string, ScannedVendorSourceSpecifiers>;
+}
+
 /**
  * [INTENT] Reconcile selected library file lists in VENDOR.json against upstream sources:
  * prune removed upstream files and transitively enqueue newly imported relative modules.
@@ -308,6 +319,7 @@ export function reconcileManifestFiles(
 ): ManifestReconcileResult {
   const addedFiles: string[] = [];
   const removedFiles: string[] = [];
+  const scannedSpecifiers = new Map<string, ScannedVendorSourceSpecifiers>();
   for (const lib of libsToSync) {
     const libConfig = manifest.libs[lib];
     const resolvedUpstream = upstreams.get(lib);
@@ -334,7 +346,10 @@ export function reconcileManifestFiles(
       const relFile = queue[i];
       if (relFile === undefined || !relFile.endsWith('.ts')) continue;
       const srcFile = resolveContainmentPath(sourceDir, relFile, `Vendor source path (${lib})`);
-      for (const spec of collectModuleSpecifiers(readFileSync(srcFile, 'utf8'))) {
+      const sourceText = readFileSync(srcFile, 'utf8');
+      const specifiers = collectModuleSpecifiers(sourceText);
+      scannedSpecifiers.set(`${lib}/${relFile.replace(/\\/g, '/')}`, { sourceText, specifiers });
+      for (const spec of specifiers) {
         if (!spec.startsWith('.')) continue;
         tryEnqueueRelativeTarget(sourceDir, upstreamResolved, srcFile, spec, lib, seen, queue, addedForLib);
       }
@@ -346,7 +361,7 @@ export function reconcileManifestFiles(
       removedFiles.push(...removedForLib);
     }
   }
-  return { addedFiles, removedFiles };
+  return { addedFiles, removedFiles, scannedSpecifiers };
 }
 
 function pruneDirRecursive(

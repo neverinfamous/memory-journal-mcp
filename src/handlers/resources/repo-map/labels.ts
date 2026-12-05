@@ -343,26 +343,29 @@ export async function hydrateNodeLabelsAsync(
     collect(nodes)
     if (targets.length === 0) return 0
 
-    let nextIndex = 0
-    let headerLabelsUsed = 0
-    const workerCount = Math.min(HEADER_READ_CONCURRENCY, targets.length)
-
-    async function runWorker(): Promise<void> {
-        const idx = nextIndex
-        if (idx >= targets.length) return
-        nextIndex += 1
-        const node = targets[idx]
-        if (node !== undefined) {
-            const inferred = await extractDeterministicFileLabelAsync(canonicalRoot, node.relPath)
-            if (inferred !== null) {
-                node.label = inferred
-                node.labelSource = 'header'
-                headerLabelsUsed += 1
-            }
-        }
-        return runWorker()
+    const batches: RepoMapNode[][] = []
+    for (let i = 0; i < targets.length; i += HEADER_READ_CONCURRENCY) {
+        batches.push(targets.slice(i, i + HEADER_READ_CONCURRENCY))
     }
-
-    await Promise.all(Array.from({ length: workerCount }, runWorker))
+    let headerLabelsUsed = 0
+    await batches.reduce<Promise<void>>(
+        (chain, batch) =>
+            chain.then(async () => {
+                const results = await Promise.all(
+                    batch.map(async (node) => ({
+                        node,
+                        inferred: await extractDeterministicFileLabelAsync(canonicalRoot, node.relPath),
+                    }))
+                )
+                for (const { node, inferred } of results) {
+                    if (inferred !== null) {
+                        node.label = inferred
+                        node.labelSource = 'header'
+                        headerLabelsUsed += 1
+                    }
+                }
+            }),
+        Promise.resolve()
+    )
     return headerLabelsUsed
 }

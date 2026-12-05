@@ -144,16 +144,48 @@ function hasRootBatchAliases(obj: Record<string, unknown>): boolean {
 
 function resolveBatchItemInheritance(
     itemObj: Record<string, unknown>,
-    rootObj: Record<string, unknown>,
+    rootWs: { key: string; value: unknown } | undefined,
+    rootProj: { key: string; value: unknown } | undefined,
     inheritProject: boolean,
     inheritWorkspaceOnItemProject = false
 ): Record<string, unknown> {
+    const itemWs = firstDefinedEntry(itemObj, WORKSPACE_ALIAS_KEYS)
+    const itemTargetWs = firstDefinedEntry(itemObj, ['target_workspace_id', 'targetWorkspaceId'])
+    const itemProj = firstDefinedEntry(itemObj, PROJECT_ALIAS_KEYS)
+    const differsFromRoot = (entry: { value: unknown } | undefined): boolean =>
+        entry !== undefined &&
+        (rootWs === undefined ||
+            (typeof entry.value === 'string' && typeof rootWs.value === 'string'
+                ? entry.value.trim().toLowerCase() !== rootWs.value.trim().toLowerCase()
+                : entry.value !== rootWs.value))
+    const hasConcreteTargetWs =
+        itemTargetWs !== undefined &&
+        (typeof itemTargetWs.value !== 'string' || itemTargetWs.value.trim() !== '')
+    const itemIsDefaultWs =
+        itemWs !== undefined &&
+        typeof itemWs.value === 'string' &&
+        itemWs.value.trim().toLowerCase() === 'default'
+    const namesOtherWorkspace =
+        differsFromRoot(itemWs) || (hasConcreteTargetWs && differsFromRoot(itemTargetWs))
+    const shouldAddProj =
+        inheritProject &&
+        itemProj === undefined &&
+        rootProj !== undefined &&
+        !namesOtherWorkspace &&
+        !itemIsDefaultWs
+    const shouldAddWs =
+        itemWs === undefined &&
+        (inheritWorkspaceOnItemProject || itemProj === undefined) &&
+        rootWs !== undefined
+    if (!shouldAddProj && !shouldAddWs) return itemObj
     const cloned: Record<string, unknown> = { ...itemObj }
-    inheritRootBatchScope(cloned, rootObj, inheritProject, inheritWorkspaceOnItemProject)
-    for (const k in cloned) {
-        if (Object.hasOwn(cloned, k) && !Object.is(cloned[k], itemObj[k])) return cloned
+    if (shouldAddProj && rootProj !== undefined) {
+        cloned[rootProj.key] = rootProj.value
     }
-    return itemObj
+    if (shouldAddWs && rootWs !== undefined) {
+        cloned[rootWs.key] = rootWs.value
+    }
+    return cloned
 }
 
 export function preprocessBatchCreateEntries(val: unknown): unknown {
@@ -179,21 +211,25 @@ export function preprocessBatchCreateEntries(val: unknown): unknown {
     }
     const activeRoot = rootClone ?? val
     if (Array.isArray(rawEntries)) {
-        let itemsChanged = false
-        const mapped = new Array<unknown>(rawEntries.length)
+        const rootWs = firstDefinedEntry(activeRoot, WORKSPACE_ALIAS_KEYS)
+        const rootProj = firstDefinedEntry(activeRoot, PROJECT_ALIAS_KEYS)
+        let mapped: unknown[] | undefined
         for (let i = 0; i < rawEntries.length; i++) {
             const e: unknown = rawEntries[i]
+            let updated: unknown = e
             if (isRecord(e)) {
-                const updated = resolveBatchItemInheritance(e, activeRoot, true, true)
-                if (updated !== e) itemsChanged = true
-                mapped[i] = updated
-            } else {
-                mapped[i] = e
+                updated = resolveBatchItemInheritance(e, rootWs, rootProj, true, true)
+                if (updated !== e && mapped === undefined) {
+                    mapped = rawEntries.slice(0, i)
+                }
+            }
+            if (mapped !== undefined) {
+                mapped.push(updated)
             }
         }
-        if (itemsChanged || rootClone !== undefined) {
+        if (mapped !== undefined || rootClone !== undefined) {
             const obj = getRoot()
-            obj['entries'] = itemsChanged ? mapped : rawEntries
+            obj['entries'] = mapped ?? rawEntries
             return obj
         }
     }
@@ -227,25 +263,35 @@ export function preprocessBatchUpdates(val: unknown, propagateRootProject = true
     const activeRoot = rootClone ?? (Array.isArray(val) ? getRoot() : val)
     const updatesArr = activeRoot['updates']
     if (Array.isArray(updatesArr)) {
-        let itemsChanged = false
-        const newUpdates = new Array<unknown>(updatesArr.length)
+        const rootWs = firstDefinedEntry(activeRoot, WORKSPACE_ALIAS_KEYS)
+        const rootProj = firstDefinedEntry(activeRoot, PROJECT_ALIAS_KEYS)
+        let newUpdates: unknown[] | undefined
         for (let i = 0; i < updatesArr.length; i++) {
             const u: unknown = updatesArr[i]
+            let nextItem: unknown = u
             if (isRecord(u)) {
                 const needsId = u['id'] !== undefined && u['entry_id'] === undefined
                 let uObj = needsId ? { ...u, entry_id: u['id'] } : u
                 if (needsId) Reflect.deleteProperty(uObj, 'id')
-                const inherited = resolveBatchItemInheritance(uObj, activeRoot, propagateRootProject)
+                const inherited = resolveBatchItemInheritance(
+                    uObj,
+                    rootWs,
+                    rootProj,
+                    propagateRootProject
+                )
                 if (inherited !== uObj) uObj = inherited
-                if (uObj !== u) itemsChanged = true
-                newUpdates[i] = uObj
-            } else {
-                newUpdates[i] = u
+                if (uObj !== u && newUpdates === undefined) {
+                    newUpdates = updatesArr.slice(0, i)
+                }
+                nextItem = uObj
+            }
+            if (newUpdates !== undefined) {
+                newUpdates.push(nextItem)
             }
         }
-        if (itemsChanged || rootClone !== undefined) {
+        if (newUpdates !== undefined || rootClone !== undefined) {
             const obj = getRoot()
-            obj['updates'] = itemsChanged ? newUpdates : updatesArr
+            obj['updates'] = newUpdates ?? updatesArr
             return obj
         }
     }

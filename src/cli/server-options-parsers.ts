@@ -55,8 +55,10 @@ export function validateProjectRegistryObject(
     if (raw === undefined || raw === null || raw === '') return undefined
     if (typeof raw === 'string' && raw.length > 51200) throw new Error('PROJECT_REGISTRY environment variable exceeds size limit (50KB)')
     try {
-        const parsed = typeof raw === 'string' ? (JSON.parse(raw) as unknown) : raw
-        const safeParsed = JSON.parse(JSON.stringify(parsed)) as unknown // Deep clean
+        const safeParsed =
+            typeof raw === 'string'
+                ? (JSON.parse(raw) as unknown)
+                : (JSON.parse(JSON.stringify(raw)) as unknown) // Deep clean
         const validated = PROJECT_REGISTRY_SCHEMA.parse(safeParsed) as Record<string, ProjectRegistryEntry>
         for (const key of Object.keys(validated)) {
             if (isForbiddenProjectKey(key)) {
@@ -125,10 +127,11 @@ export function parseAdditionalTeamDbsOption(
     }
     if (typeof raw === 'string' && raw.length > 51200) throw new Error('ADDITIONAL_TEAM_DBS exceeds size limit')
     try {
-        const parsed = typeof raw === 'string' ? (JSON.parse(raw) as unknown) : raw
-        const validated = ADDITIONAL_TEAM_DBS_SCHEMA.parse(
-            JSON.parse(JSON.stringify(parsed)) as unknown
-        )
+        const safeParsed =
+            typeof raw === 'string'
+                ? (JSON.parse(raw) as unknown)
+                : (JSON.parse(JSON.stringify(raw)) as unknown)
+        const validated = ADDITIONAL_TEAM_DBS_SCHEMA.parse(safeParsed)
         for (const [label, dbPath] of Object.entries(validated)) {
             if (!path.isAbsolute(dbPath)) throw new Error(`Additional team DB path must be absolute: ${dbPath}`)
             const resolvedPath = path.resolve(dbPath)

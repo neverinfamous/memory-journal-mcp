@@ -34,24 +34,23 @@ function preprocessDirAlias(
 ): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
-    const obj: Record<string, unknown> = { ...val }
-    let modified = false
-    if (obj[dirKey] === undefined) {
+    let obj: Record<string, unknown> | undefined
+    if (val[dirKey] === undefined) {
         for (const key of DIR_ALIAS_KEYS) {
-            if (obj[key] !== undefined) {
-                obj[dirKey] = obj[key]
+            if (val[key] !== undefined) {
+                obj = { ...val }
+                obj[dirKey] = val[key]
                 Reflect.deleteProperty(obj, key)
-                modified = true
                 break
             }
         }
     }
-    if (remapSourceFormat && obj['source'] !== undefined && obj['source_format'] === undefined) {
-        obj['source_format'] = obj['source']
-        delete obj['source']
-        modified = true
+    if (remapSourceFormat && val['source'] !== undefined && val['source_format'] === undefined) {
+        obj ??= { ...val }
+        obj['source_format'] = val['source']
+        Reflect.deleteProperty(obj, 'source')
     }
-    return modified ? obj : val
+    return obj ?? val
 }
 
 // ============================================================================

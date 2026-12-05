@@ -4,7 +4,7 @@
  */
 
 import { wrapResult } from './worker-result-proxy.js'
-import { wrapPromise } from './proxy-helpers.js'
+import { wrapPromise, LAZY_GROUP_METHOD_NAMES } from './proxy-helpers.js'
 import { deepFreezeContextClone, IMMUTABLE_PROXY_TRAPS } from './worker/result-proxy-aliases.js'
 import { createNullProtoRecord } from '../utils/type-guards.js'
 import { PACKAGE_VERSION } from './package-version.js'
@@ -87,10 +87,12 @@ export function createSchemaProxy(_safeRpcCall: SafeRpcCallFn): object {
 
     const schemaCallable = (..._args: unknown[]): Promise<unknown> => schemaHelp()
 
+    const schemaLazyNames = Object.freeze(['help', 'describe', 'describeTable', 'getSchema', 'listTables'])
     return new Proxy(schemaCallable, {
         ...IMMUTABLE_PROXY_TRAPS,
         apply: () => schemaHelp(),
         get(_t, p): unknown {
+            if (p === LAZY_GROUP_METHOD_NAMES) return schemaLazyNames
             if (typeof p === 'symbol' || p === 'then') return undefined
             if (p === 'help' || p === 'describe' || p === 'describeTable' || p === 'getSchema') return schemaHelp
             if (p === 'listTables') return listJournalTables
@@ -163,10 +165,12 @@ export function createProjectsProxy(
         remove: adminDeleteProject,
         removeProject: adminDeleteProject,
     })
+    const projectsLazyNames = Object.freeze(Object.keys(projectsCallable))
     return new Proxy(projectsCallable, {
         ...IMMUTABLE_PROXY_TRAPS,
         apply: (_t, _thisArg, args: unknown[]) => adminListProjects(...args),
         get(t, p): unknown {
+            if (p === LAZY_GROUP_METHOD_NAMES) return projectsLazyNames
             if (typeof p === 'symbol' || p === 'then') return undefined
             if (p in t) return Reflect.get(t, p) as unknown
             if (typeof p === 'string') {
@@ -219,10 +223,12 @@ export function createTagsProxy(
         mergeTags: adminMergeTags,
         merge_tags: adminMergeTags,
     })
+    const tagsLazyNames = Object.freeze(Object.keys(tagsCallable))
     return new Proxy(tagsCallable, {
         ...IMMUTABLE_PROXY_TRAPS,
         apply: (_t, _thisArg, args: unknown[]) => coreListTags(...args),
         get(t, p): unknown {
+            if (p === LAZY_GROUP_METHOD_NAMES) return tagsLazyNames
             if (typeof p === 'symbol' || p === 'then') return undefined
             if (p in t) return Reflect.get(t, p) as unknown
             if (typeof p === 'string') {
@@ -265,10 +271,12 @@ export function createSystemProxy(
     }
     for (const k of statsKeys) systemObj[k] = getStats
     Object.assign(systemCallable, systemObj)
+    const systemLazyNames = Object.freeze(Object.keys(systemObj))
     return new Proxy(systemCallable, {
         ...IMMUTABLE_PROXY_TRAPS,
         apply: (_t, _thisArg, args: unknown[]) => getStats(...args),
         get(t, p): unknown {
+            if (p === LAZY_GROUP_METHOD_NAMES) return systemLazyNames
             if (typeof p === 'symbol' || p === 'then') return undefined
             if (p in t) return Reflect.get(t, p) as unknown
             if (typeof p === 'string') {
@@ -280,6 +288,7 @@ export function createSystemProxy(
 }
 
 const CONTEXT_METHOD_KEYS = new Set(['get', 'getContext', 'get_context', 'find', 'list'])
+const CONTEXT_LAZY_METHOD_NAMES = Object.freeze(['get', 'getContext', 'get_context', 'find', 'list'])
 
 function buildContextProxyHandler(
     contextData: Record<string, unknown>,
@@ -295,6 +304,7 @@ function buildContextProxyHandler(
         ...IMMUTABLE_PROXY_TRAPS,
         apply: (_t, _thisArg, args: unknown[]) => getContextRpc(args[0]),
         get(t, p): unknown {
+            if (p === LAZY_GROUP_METHOD_NAMES) return CONTEXT_LAZY_METHOD_NAMES
             if (typeof p === 'symbol' || p === 'then') return undefined
             return resolveContextProp(t, p)
         },

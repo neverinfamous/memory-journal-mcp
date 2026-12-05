@@ -303,7 +303,7 @@ export class HttpTransport {
         runtime: ServerRuntime,
         oauthInstalled = false
     ): void {
-        /* codeql[js/missing-rate-limiting] */ this.app.use(createPropagateContextMiddleware())
+        /* codeql[js/missing-rate-limiting] */ this.app.use(createPropagateContextMiddleware(this.config.stateless))
 
         this.app.get('/health', handleHealthCheck)
 

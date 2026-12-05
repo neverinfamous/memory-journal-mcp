@@ -48,12 +48,25 @@ interface StalenessEnv {
     STALENESS_STALE_DAYS: number
 }
 
+let cachedEnvKey: string | undefined
+let cachedEnvConfig: StalenessEnv | undefined
+
 function getEnvConfig(): StalenessEnv {
-    return EnvConfig.parse({
-        STALENESS_ACTIVE_HOURS: process.env['STALENESS_ACTIVE_HOURS'],
-        STALENESS_RECENT_DAYS: process.env['STALENESS_RECENT_DAYS'],
-        STALENESS_STALE_DAYS: process.env['STALENESS_STALE_DAYS'],
+    const a = process.env['STALENESS_ACTIVE_HOURS']
+    const r = process.env['STALENESS_RECENT_DAYS']
+    const s = process.env['STALENESS_STALE_DAYS']
+    const envKey = `${a ?? ''}\0${r ?? ''}\0${s ?? ''}`
+    if (cachedEnvConfig !== undefined && cachedEnvKey === envKey) {
+        return cachedEnvConfig
+    }
+    const parsed = EnvConfig.parse({
+        STALENESS_ACTIVE_HOURS: a,
+        STALENESS_RECENT_DAYS: r,
+        STALENESS_STALE_DAYS: s,
     })
+    cachedEnvKey = envKey
+    cachedEnvConfig = parsed
+    return parsed
 }
 
 function calculateStaleness(
@@ -286,7 +299,7 @@ function handleProjectStalenessResource(uri: string, context: ResourceContext): 
             projectNumber,
             resolvedWorkspace
         )
-        const status = calculateStaleness(searchResult.entries[0]?.timestamp)
+        const status = calculateStaleness(searchResult.entries[0]?.timestamp, getEnvConfig())
         const responseData = {
             project_number: projectNumber,
             status,

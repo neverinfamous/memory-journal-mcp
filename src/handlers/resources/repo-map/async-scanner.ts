@@ -162,153 +162,115 @@ export async function detectCodeMapSummaryAsync(
     return results.find((entry) => entry !== null) ?? null
 }
 
-async function countEntriesAsync(
-    dirPath: string,
-    relPrefix: string,
-    budget: WalkBudget,
-    entries: readonly fs.Dirent[],
-    index: number,
-    acc: number
-): Promise<number> {
-    if (index >= entries.length) return acc
-    if (budget.visited >= MAX_WALK_ENTRIES) {
-        budget.truncated = true
-        return acc
-    }
-    const entry = entries[index]
-    if (entry === undefined) return acc
-    budget.visited += 1
-    let delta = 0
-    if (!entry.isSymbolicLink()) {
-        const relPath = relPrefix === '' ? entry.name : `${relPrefix}/${entry.name}`
-        if (entry.isDirectory()) {
-            if (!IGNORED_DIR_NAMES.has(entry.name.toLowerCase()) && !isIgnoredRelPath(relPath)) {
-                delta = await countFilesRecursiveAsync(path.join(dirPath, entry.name), relPath, budget)
-            }
-        } else if (entry.isFile() && !isSecretFileName(entry.name)) {
-            delta = 1
-        }
-    }
-    return countEntriesAsync(dirPath, relPrefix, budget, entries, index + 1, acc + delta)
+const SUBDIR_SCAN_CONCURRENCY = 6
+
+interface PendingCountDir {
+    dirPath: string
+    relPrefix: string
 }
 
-async function countFilesRecursiveAsync(
+async function drainCountDirBatchAsync(
+    queue: PendingCountDir[],
+    budget: WalkBudget
+): Promise<number> {
+    if (queue.length === 0 || budget.visited >= MAX_WALK_ENTRIES) {
+        if (budget.visited >= MAX_WALK_ENTRIES) budget.truncated = true
+        return 0
+    }
+    const batch = queue.splice(0, SUBDIR_SCAN_CONCURRENCY)
+    const lists = await Promise.all(
+        batch.map(async (item) => {
+            try {
+                const entries = await fs.promises.readdir(item.dirPath, { withFileTypes: true })
+                return { item, entries }
+            } catch {
+                return null
+            }
+        })
+    )
+    let count = 0
+    for (const res of lists) {
+        if (res === null) continue
+        const { item, entries } = res
+        for (const entry of entries) {
+            if (budget.visited >= MAX_WALK_ENTRIES) {
+                budget.truncated = true
+                return count
+            }
+            budget.visited += 1
+            if (entry.isSymbolicLink()) continue
+            const relPath = item.relPrefix === '' ? entry.name : `${item.relPrefix}/${entry.name}`
+            if (entry.isDirectory()) {
+                if (!IGNORED_DIR_NAMES.has(entry.name.toLowerCase()) && !isIgnoredRelPath(relPath)) {
+                    queue.push({ dirPath: path.join(item.dirPath, entry.name), relPrefix: relPath })
+                }
+            } else if (entry.isFile() && !isSecretFileName(entry.name)) {
+                count += 1
+            }
+        }
+    }
+    return count + (queue.length > 0 && budget.visited < MAX_WALK_ENTRIES
+        ? await drainCountDirBatchAsync(queue, budget)
+        : 0)
+}
+
+function countFilesRecursiveAsync(
     dirPath: string,
     relPrefix: string,
     budget: WalkBudget
 ): Promise<number> {
     if (budget.visited >= MAX_WALK_ENTRIES) {
         budget.truncated = true
-        return 0
+        return Promise.resolve(0)
     }
-    let entries: fs.Dirent[]
-    try {
-        entries = await fs.promises.readdir(dirPath, { withFileTypes: true })
-    } catch {
-        return 0
-    }
-    return countEntriesAsync(dirPath, relPrefix, budget, entries, 0, 0)
+    return drainCountDirBatchAsync([{ dirPath, relPrefix }], budget)
 }
 
-async function visitDirectoryEntryAsync(
-    entry: fs.Dirent,
-    dirPath: string,
-    relPrefix: string,
-    currentDepth: number,
-    maxDepth: number,
-    budget: WalkBudget,
-    nodes: RepoMapNode[]
-): Promise<number> {
-    if (entry.isSymbolicLink()) return 0
-    const relPath = relPrefix === '' ? entry.name : `${relPrefix}/${entry.name}`
-    if (entry.isDirectory()) {
-        if (IGNORED_DIR_NAMES.has(entry.name.toLowerCase()) || isIgnoredRelPath(relPath)) return 0
-        const childPath = path.join(dirPath, entry.name)
-        if (currentDepth < maxDepth) {
-            const sub = await walkDirectoryLevelAsync(
-                childPath,
-                relPath,
-                currentDepth + 1,
-                maxDepth,
-                budget
-            )
-            nodes.push({
-                name: entry.name,
-                relPath,
-                isDirectory: true,
-                fileCount: sub.fileCount,
-                children: sub.nodes,
-                label: null,
-                labelSource: null,
-            })
-            return sub.fileCount
-        }
-        const fileCount = await countFilesRecursiveAsync(childPath, relPath, budget)
-        nodes.push({
-            name: entry.name,
-            relPath,
-            isDirectory: true,
-            fileCount,
-            children: [],
-            label: null,
-            labelSource: null,
-        })
-        return fileCount
-    }
-    if (entry.isFile() && !isSecretFileName(entry.name)) {
-        nodes.push({
-            name: entry.name,
-            relPath,
-            isDirectory: false,
-            fileCount: 1,
-            children: [],
-            label: null,
-            labelSource: null,
-        })
-        return 1
-    }
-    return 0
+interface PendingWalkChildTask {
+    node: RepoMapNode
+    childPath: string
+    relPath: string
+    recurse: boolean
 }
 
-async function processDirectoryEntriesAsync(
-    dirPath: string,
-    relPrefix: string,
-    currentDepth: number,
+async function runWalkChildBatchAsync(
+    tasks: PendingWalkChildTask[],
+    offset: number,
+    nextDepth: number,
     maxDepth: number,
-    budget: WalkBudget,
-    entries: readonly fs.Dirent[],
-    index: number,
-    nodes: RepoMapNode[],
-    totalFiles: number
+    budget: WalkBudget
 ): Promise<number> {
-    if (index >= entries.length) return totalFiles
-    if (budget.visited >= MAX_WALK_ENTRIES) {
-        budget.truncated = true
-        return totalFiles
-    }
-    const entry = entries[index]
-    if (entry === undefined) return totalFiles
-    budget.visited += 1
-    const delta = await visitDirectoryEntryAsync(
-        entry,
-        dirPath,
-        relPrefix,
-        currentDepth,
-        maxDepth,
-        budget,
-        nodes
+    if (offset >= tasks.length) return 0
+    const slice = tasks.slice(offset, offset + SUBDIR_SCAN_CONCURRENCY)
+    const totals = await Promise.all(
+        slice.map(async (task) => {
+            if (budget.visited >= MAX_WALK_ENTRIES) {
+                budget.truncated = true
+                return 0
+            }
+            if (task.recurse) {
+                const sub = await walkDirectoryLevelAsync(
+                    task.childPath,
+                    task.relPath,
+                    nextDepth,
+                    maxDepth,
+                    budget
+                )
+                task.node.fileCount = sub.fileCount
+                task.node.children = sub.nodes
+                return sub.fileCount
+            }
+            const fileCount = await countFilesRecursiveAsync(task.childPath, task.relPath, budget)
+            task.node.fileCount = fileCount
+            return fileCount
+        })
     )
-    return processDirectoryEntriesAsync(
-        dirPath,
-        relPrefix,
-        currentDepth,
-        maxDepth,
-        budget,
-        entries,
-        index + 1,
-        nodes,
-        totalFiles + delta
-    )
+    let sum = 0
+    for (const c of totals) sum += c
+    const rest = offset + slice.length < tasks.length
+        ? await runWalkChildBatchAsync(tasks, offset + slice.length, nextDepth, maxDepth, budget)
+        : 0
+    return sum + rest
 }
 
 async function walkDirectoryLevelAsync(
@@ -332,18 +294,54 @@ async function walkDirectoryLevelAsync(
     })
 
     const nodes: RepoMapNode[] = []
-    const fileCount = await processDirectoryEntriesAsync(
-        dirPath,
-        relPrefix,
-        currentDepth,
-        maxDepth,
-        budget,
-        entries,
-        0,
-        nodes,
-        0
-    )
-    return { nodes, fileCount }
+    const dirTasks: PendingWalkChildTask[] = []
+    let regularFileCount = 0
+    for (const entry of entries) {
+        if (budget.visited >= MAX_WALK_ENTRIES) {
+            budget.truncated = true
+            break
+        }
+        budget.visited += 1
+        if (entry.isSymbolicLink()) continue
+        const relPath = relPrefix === '' ? entry.name : `${relPrefix}/${entry.name}`
+        if (entry.isDirectory()) {
+            if (IGNORED_DIR_NAMES.has(entry.name.toLowerCase()) || isIgnoredRelPath(relPath)) {
+                continue
+            }
+            const node: RepoMapNode = {
+                name: entry.name,
+                relPath,
+                isDirectory: true,
+                fileCount: 0,
+                children: [],
+                label: null,
+                labelSource: null,
+            }
+            nodes.push(node)
+            dirTasks.push({
+                node,
+                childPath: path.join(dirPath, entry.name),
+                relPath,
+                recurse: currentDepth < maxDepth,
+            })
+        } else if (entry.isFile() && !isSecretFileName(entry.name)) {
+            nodes.push({
+                name: entry.name,
+                relPath,
+                isDirectory: false,
+                fileCount: 1,
+                children: [],
+                label: null,
+                labelSource: null,
+            })
+            regularFileCount += 1
+        }
+    }
+    const dirFileCount =
+        dirTasks.length > 0
+            ? await runWalkChildBatchAsync(dirTasks, 0, currentDepth + 1, maxDepth, budget)
+            : 0
+    return { nodes, fileCount: regularFileCount + dirFileCount }
 }
 
 export async function isStillContainedDirectoryAsync(

@@ -10,7 +10,7 @@ import {
     exceedsMaxToolInputElements,
     resolveEffectiveMaxToolInputElements,
 } from '../utils/tool-input-bounds.js'
-import { createNullProtoRecord } from '../utils/type-guards.js'
+import { createNullProtoRecord, isRecord } from '../utils/type-guards.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { isCallable } from './worker/result-proxy-aliases.js'
 import { METHOD_ALIASES } from './constants/method-aliases.js'
@@ -158,6 +158,19 @@ function isRpcMethodAllowed(
         : allowedMethods.has(method)
 }
 
+function canReuseRpcBoundsMark(rawArg: unknown, interceptedArg: unknown): boolean {
+    if (!isRecord(rawArg) || !isRecord(interceptedArg)) return false
+    if (Object.keys(interceptedArg).length > Object.keys(rawArg).length) return false
+    for (const k in interceptedArg) {
+        if (!Object.hasOwn(interceptedArg, k)) continue
+        const val = interceptedArg[k]
+        if (val !== null && typeof val === 'object') {
+            if (!Object.hasOwn(rawArg, k) || rawArg[k] !== val) return false
+        }
+    }
+    return true
+}
+
 function prepareSafeRpcArgs(
     req: RpcRequest,
     configuredMaxToolInputElements?: number,
@@ -187,6 +200,9 @@ function prepareSafeRpcArgs(
         deferTeamProjectCheck: true,
     })
     if ('error' in intercept) return { ok: false, result: intercept.error }
+    if (intercept.args.length === 1 && canReuseRpcBoundsMark(rawArgs[0], intercept.args[0])) {
+        markValidatedToolInput(intercept.args[0], maxElements)
+    }
     return { ok: true, args: intercept.args }
 }
 

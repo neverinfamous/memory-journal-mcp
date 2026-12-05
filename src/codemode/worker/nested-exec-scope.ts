@@ -5,15 +5,11 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type * as vm from 'node:vm'
-import { transformAutoReturn } from '../auto-return.js'
 import { readProjectRegistryPayload } from './registry-state.js'
-import { validateSandboxCode } from '../security.js'
-import { DEFAULT_SECURITY_CONFIG } from '../types.js'
-import { hasUnbalancedClosingDelimiter, stripCommentsAndStrings } from '../security-stripper.js'
 import { parseStringContextPayload } from '../shared-context-parsers.js'
 import { runWithNestedRpcOverrides, type ScopedRpcOverrides } from './nested-exec-runner.js'
 import type { ExecutionLifecycleState } from './sandbox-globals.js'
-import { getOrCompileVmScript } from './script-and-metadata-cache.js'
+import { getOrCompileVmScript, validateAndWrapNestedCode } from './script-and-metadata-cache.js'
 import {
     dispatchSynthesizedNestedEntry,
     enforceNestedResultLimit,
@@ -278,33 +274,6 @@ async function tryDispatchNestedShortcut(
         }
     }
     return { handled: false, codeToExec, isQueryOnlyArg }
-}
-
-function validateAndWrapNestedCode(
-    codeToExec: string,
-    isQueryOnlyArg: boolean
-): { ok: true; wrapped: string } | { ok: false; errorResult: Record<string, unknown> } {
-    const transformedCode = transformAutoReturn(codeToExec)
-    const validation = validateSandboxCode(transformedCode, {
-        ...DEFAULT_SECURITY_CONFIG,
-        maxCodeLength: DEFAULT_SECURITY_CONFIG.maxCodeLength + 32,
-    })
-    if (!validation.valid) {
-        return { ok: false, errorResult: { success: false, error: validation.errors.join('; '), code: 'SECURITY_VIOLATION' } }
-    }
-    if (hasUnbalancedClosingDelimiter(validation.strippedCode ?? stripCommentsAndStrings(transformedCode))) {
-        return {
-            ok: false,
-            errorResult: { success: false, error: 'Security validation failed: unbalanced closing delimiter', code: 'SECURITY_VIOLATION' },
-        }
-    }
-    if (isQueryOnlyArg && !/^(?:return\s+|await\s+mj\.)/.test(codeToExec.trim())) {
-        return {
-            ok: false,
-            errorResult: { success: false, error: 'Nested executeCode query could not be executed as a read-only search.', code: 'VALIDATION_ERROR' },
-        }
-    }
-    return { ok: true, wrapped: `"use strict";\n(async () => {\n${transformedCode}\n})()` }
 }
 
 interface ExecuteValidatedNestedParams {

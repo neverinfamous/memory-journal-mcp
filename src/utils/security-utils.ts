@@ -346,7 +346,19 @@ export function markUntrustedContentInline(content: string | undefined | null): 
  * @returns Sanitized string with control characters removed and length capped at 100
  */
 export function sanitizeAuthor(raw: string): string {
-    return raw.replace(/[\p{Cc}\u2028\u2029]/gu, '').slice(0, 100)
+    for (let i = 0; i < raw.length; i++) {
+        const code = raw.charCodeAt(i)
+        if (
+            code < 0x20 ||
+            code === 0x7f ||
+            (code >= 0x80 && code <= 0x9f) ||
+            code === 0x2028 ||
+            code === 0x2029
+        ) {
+            return raw.replace(/[\p{Cc}\u2028\u2029]/gu, '').slice(0, 100)
+        }
+    }
+    return raw.length <= 100 ? raw : raw.slice(0, 100)
 }
 
 // ============================================================================

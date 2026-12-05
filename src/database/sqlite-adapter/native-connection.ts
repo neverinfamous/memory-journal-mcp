@@ -97,7 +97,7 @@ export class NativeConnectionManager implements IDatabaseConnection {
         const epoch = this.initEpoch
 
         const dir = path.dirname(this.dbPath)
-        if (dir && !fs.existsSync(dir)) {
+        if (dir && dir !== '.') {
             await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 })
         }
         if (this.initEpoch !== epoch) {

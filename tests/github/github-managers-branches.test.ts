@@ -333,7 +333,7 @@ describe('PullRequestsManager — branch coverage', () => {
 
         it('should return cached PRs', async () => {
             const cached = [{ number: 1 }]
-            client.setCache('prs:o:r:open:20', cached)
+            client.setCache('prs:o:r:open', cached)
             client.octokit = {} as never
             expect(await prs.getPullRequests('o', 'r')).toEqual(cached)
         })
@@ -755,7 +755,7 @@ describe('RepositoryManager — branch coverage', () => {
 
         it('should return cached runs', async () => {
             const cached = [{ id: 1 }]
-            client.setCache('workflows:o:r:10', cached)
+            client.setCache('workflows:o:r', cached)
             client.octokit = {} as never
             expect(await repo.getWorkflowRuns('o', 'r')).toEqual(cached)
         })
@@ -890,7 +890,7 @@ describe('MilestonesManager — branch coverage', () => {
 
         it('should return cached milestones', async () => {
             const cached = [{ number: 1 }]
-            client.setCache('milestones:o:r:open:20', cached)
+            client.setCache('milestones:o:r:open', cached)
             client.octokit = {} as never
             expect(await milestones.getMilestones('o', 'r')).toEqual(cached)
         })

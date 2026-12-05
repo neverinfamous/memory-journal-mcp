@@ -63,12 +63,18 @@ export function getActiveProjectRegistry(): Record<string, ProjectRegistryEntry>
     return activeProjectRegistry
 }
 
+const parsedRegistryPayloadCache = new WeakMap<object, Record<string, ProjectRegistryEntry>>()
+
 export function readProjectRegistryPayload(
     value: unknown
 ): Record<string, ProjectRegistryEntry> | undefined {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+    const cached = parsedRegistryPayloadCache.get(value)
+    if (cached !== undefined) return cached
     const registry = createNullProtoRecord<ProjectRegistryEntry>()
-    for (const [key, entry] of Object.entries(value)) {
+    for (const key in value) {
+        if (!Object.hasOwn(value, key)) continue
+        const entry: unknown = Reflect.get(value, key)
         if (
             isForbiddenProjectKey(key) ||
             typeof entry !== 'object' ||
@@ -89,5 +95,6 @@ export function readProjectRegistryPayload(
         if (hasProject) record.project_number = projectNumber
         registry[key] = record
     }
+    parsedRegistryPayloadCache.set(value, registry)
     return registry
 }

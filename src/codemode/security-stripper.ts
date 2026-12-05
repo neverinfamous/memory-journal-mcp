@@ -250,6 +250,7 @@ function scanLiteralOrTemplateToken(
 export function stripCommentsAndStrings(code: string): string {
     const len = code.length
     let out = ''
+    let sliceStart = 0
     let i = 0
     let lastNonWsToken = ''
     let lineOnlyWsOrComments = true
@@ -261,18 +262,22 @@ export function stripCommentsAndStrings(code: string): string {
 
         const comment = maybeSkipComment(code, i, ch, lineOnlyWsOrComments)
         if (comment !== null) {
+            if (sliceStart < i) out += code.slice(sliceStart, i)
             out += comment.out
             if (comment.hasNewline === true) {
                 lineOnlyWsOrComments = true
                 markLineTerm(state, lastNonWsToken, nextContinuesExpr(code, comment.next))
             }
             i = comment.next
+            sliceStart = i
             continue
         }
         const lit = scanLiteralOrTemplateToken(code, i, ch, next, lastNonWsToken, state)
         if (lit !== null) {
+            if (sliceStart < i) out += code.slice(sliceStart, i)
             out += lit.out
             i = lit.next
+            sliceStart = i
             lastNonWsToken = lit.lastToken
             state.lastToken = lit.lastToken
             lineOnlyWsOrComments = false
@@ -285,7 +290,6 @@ export function stripCommentsAndStrings(code: string): string {
                     ? trackPunct('...', lastNonWsToken, state)
                     : trackTwoCharOp(multiOp, lastNonWsToken, state)
             lineOnlyWsOrComments = false
-            out += multiOp
             i += multiOp.length
             continue
         }
@@ -295,7 +299,6 @@ export function stripCommentsAndStrings(code: string): string {
             if (num !== null) {
                 lastNonWsToken = trackIdent(num.word, lastNonWsToken, state)
                 lineOnlyWsOrComments = false
-                out += num.word
                 i = num.next
                 continue
             }
@@ -304,7 +307,11 @@ export function stripCommentsAndStrings(code: string): string {
             const ident = scanIdentifierWord(code, i)
             lastNonWsToken = trackIdent(ident.word, lastNonWsToken, state)
             lineOnlyWsOrComments = false
-            out += ident.word
+            if (ident.next - i !== ident.word.length) {
+                if (sliceStart < i) out += code.slice(sliceStart, i)
+                out += ident.word
+                sliceStart = ident.next
+            }
             i = ident.next
             continue
         }
@@ -315,9 +322,9 @@ export function stripCommentsAndStrings(code: string): string {
             lastNonWsToken = trackPunct(ch, lastNonWsToken, state)
             lineOnlyWsOrComments = false
         }
-        out += ch
         i++
     }
 
-    return out
+    if (sliceStart === 0) return code
+    return sliceStart < len ? `${out}${code.slice(sliceStart)}` : out
 }

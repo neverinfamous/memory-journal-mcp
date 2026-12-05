@@ -8,6 +8,7 @@ import type {
 } from '../../types/index.js'
 import type { PullRequestDetails } from './types.js'
 import {
+    extractCachedLimitedSlice,
     isCachedGitHubPullRequests,
     isCachedGitHubReviewComments,
     isCachedGitHubReviews,
@@ -51,16 +52,21 @@ export class PullRequestsManager {
             throw new Error('GitHub API not available')
         }
 
-        const cacheKey = `prs:${owner}:${repo}:${state}:${String(limit)}`
-        const cached = this.client.getCached(cacheKey)
-        if (isCachedGitHubPullRequests(cached)) return cached
+        const cappedLimit = Math.min(Math.max(1, limit), 100)
+        const cacheKey = `prs:${owner}:${repo}:${state}`
+        const cached = extractCachedLimitedSlice(
+            this.client.getCached(cacheKey),
+            cappedLimit,
+            isCachedGitHubPullRequests
+        )
+        if (cached !== null) return cached
 
         try {
             const response = await this.client.octokit.pulls.list({
                 owner,
                 repo,
                 state,
-                per_page: Math.min(limit, 100),
+                per_page: cappedLimit,
                 sort: 'updated',
                 direction: 'desc',
                 request: { signal: abortSignal },
@@ -78,7 +84,7 @@ export class PullRequestsManager {
                 headRef: pr.head?.ref,
             }))
 
-            this.client.setCache(cacheKey, result)
+            this.client.setCache(cacheKey, { requestedLimit: cappedLimit, items: result })
             return result
         } catch (error) {
             logger.error('Failed to get pull requests', {

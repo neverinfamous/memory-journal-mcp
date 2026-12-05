@@ -56,7 +56,9 @@ export function estimateSerializedByteBounds(
         }
     } else {
         let first = true
-        for (const [k, v] of Object.entries(val)) {
+        for (const k in val) {
+            if (!Object.hasOwn(val, k)) continue
+            const v: unknown = Reflect.get(val, k)
             if (v === undefined) continue
             const rawKeyBytes = Buffer.byteLength(k, 'utf-8')
             const keyBytes = rawKeyBytes + 3
@@ -125,7 +127,9 @@ export function validateRawPayloadSize(
         return Buffer.byteLength(params, 'utf-8') > maxCodeLength ? overLimit() : null
     }
     if (!isRecord(params)) return null
-    for (const [key, val] of Object.entries(params)) {
+    for (const key in params) {
+        if (!Object.hasOwn(params, key)) continue
+        const val = params[key]
         if (val === undefined || val === null) continue
         if (key === 'context') {
             const ctxErr = checkSerializedByteLimit(

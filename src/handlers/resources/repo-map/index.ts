@@ -6,7 +6,6 @@
  * curated/header labels, and `code-map.md` section discovery for any registered or local repo.
  */
 
-import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 
@@ -32,21 +31,11 @@ import {
     type ResourceContext,
     type ResourceResult,
 } from '../shared.js'
-import { fetchGitRecencyAsync } from './git-recency.js'
 import {
-    clearRepoMapCache,
-    getCachedScan,
-    getCachedStaticRoot,
-    setCachedScan,
-    setCachedStaticRoot,
-} from './cache.js'
-import { hydrateNodeLabelsAsync, parseStaticTreeLabelsAsync } from './labels.js'
-import { renderRepoMapMarkdown } from './renderer.js'
-import {
-    detectCodeMapSummaryAsync,
-    resolveSafeSubpathAsync,
-    scanRepositoryTreeAsync,
-} from './async-scanner.js'
+    generateRepoMapMarkdown,
+    type GenerateRepoMapParams,
+} from './generator.js'
+import { clearRepoMapCache } from './cache.js'
 import {
     DEFAULT_REPO_MAP_DEPTH,
     DEFAULT_REPO_MAP_MAX_ENTRIES,
@@ -55,13 +44,10 @@ import {
     MIN_REPO_MAP_DEPTH,
     MIN_REPO_MAP_MAX_ENTRIES,
     SCAN_CACHE_TTL_MS,
-    type CodeMapSummary,
-    type GitRecencyResult,
     type RepoMapQueryOptions,
-    type RepoMapScanResult,
 } from './types.js'
 
-export { clearRepoMapCache }
+export { clearRepoMapCache, generateRepoMapMarkdown, type GenerateRepoMapParams }
 
 function parseStrictIntParam(
     params: URLSearchParams,
@@ -251,111 +237,6 @@ function queryLiveAnchors(
         })
         return null
     }
-}
-
-export interface GenerateRepoMapParams {
-    workspaceId: string
-    repoPath: string
-    options: RepoMapQueryOptions
-    anchors: RepoMapAnchorSummary | null
-    skipCache?: boolean | undefined
-}
-
-async function resolveStaticRootMetadata(
-    rootKey: string,
-    canonicalRoot: string,
-    skipCache: boolean
-): Promise<{
-    staticLabels: Map<string, string>
-    staticLabelSource: string | null
-    codeMap: CodeMapSummary | null
-}> {
-    const cachedStatic = skipCache ? undefined : getCachedStaticRoot(rootKey)
-    if (cachedStatic !== undefined) {
-        return {
-            staticLabels: cachedStatic.staticLabels,
-            staticLabelSource: cachedStatic.staticLabelSource,
-            codeMap: cachedStatic.codeMap,
-        }
-    }
-    const [parsedStatic, codeMap] = await Promise.all([
-        parseStaticTreeLabelsAsync(canonicalRoot),
-        detectCodeMapSummaryAsync(canonicalRoot),
-    ])
-    if (!skipCache) {
-        setCachedStaticRoot(rootKey, parsedStatic.labels, parsedStatic.source, codeMap)
-    }
-    return {
-        staticLabels: parsedStatic.labels,
-        staticLabelSource: parsedStatic.source,
-        codeMap,
-    }
-}
-
-export async function generateRepoMapMarkdown(params: GenerateRepoMapParams): Promise<string> {
-    let canonicalRoot: string
-    try {
-        const stat = await fs.promises.stat(params.repoPath)
-        if (!stat.isDirectory()) {
-            throw new ProtocolError(
-                ProtocolErrorCode.InvalidParams,
-                `Repository path for '${sanitizeDisplayIdentifier(params.workspaceId)}' is not a directory.`
-            )
-        }
-        canonicalRoot = await fs.promises.realpath(params.repoPath)
-    } catch (error) {
-        if (error instanceof ProtocolError) throw error
-        throw new ProtocolError(
-            ProtocolErrorCode.InvalidParams,
-            `Repository path for '${sanitizeDisplayIdentifier(params.workspaceId)}' is inaccessible.`
-        )
-    }
-
-    const sub = await resolveSafeSubpathAsync(canonicalRoot, params.options.subpath)
-    if (!sub.ok) throw new ProtocolError(ProtocolErrorCode.InvalidParams, sub.error)
-
-    const rootKey = process.platform === 'win32' ? canonicalRoot.toLowerCase() : canonicalRoot
-    const cacheKey = `${rootKey}\0${sub.relPosix}\0${String(params.options.depth)}\0${String(params.options.includeGit)}`
-    const skipCache = params.skipCache === true
-    const cached = skipCache ? undefined : getCachedScan(cacheKey)
-
-    let scan: RepoMapScanResult
-    let gitRecency: GitRecencyResult | null
-    if (cached !== undefined) {
-        scan = cached.scan
-        gitRecency = cached.gitRecency
-    } else {
-        const [tree, staticRoot, resolvedGit] = await Promise.all([
-            scanRepositoryTreeAsync(sub.targetDir, sub.relPosix, params.options.depth, canonicalRoot),
-            resolveStaticRootMetadata(rootKey, canonicalRoot, skipCache),
-            params.options.includeGit ? fetchGitRecencyAsync(canonicalRoot) : Promise.resolve(null),
-        ])
-        gitRecency = resolvedGit
-        const headerLabelsUsed = await hydrateNodeLabelsAsync(
-            canonicalRoot,
-            tree.nodes,
-            staticRoot.staticLabels
-        )
-        scan = {
-            canonicalRoot,
-            relSubpath: sub.relPosix,
-            nodes: tree.nodes,
-            totalFiles: tree.totalFiles,
-            walkTruncated: tree.walkTruncated,
-            codeMap: staticRoot.codeMap,
-            staticLabelSource: staticRoot.staticLabelSource,
-            headerLabelsUsed,
-        }
-        if (!skipCache) setCachedScan(cacheKey, scan, gitRecency)
-    }
-
-    return renderRepoMapMarkdown({
-        workspaceId: params.workspaceId,
-        scan,
-        options: params.options,
-        gitRecency,
-        anchors: params.options.includeAnchors ? params.anchors : null,
-    })
 }
 
 export async function buildRepoMapResourceMarkdown(

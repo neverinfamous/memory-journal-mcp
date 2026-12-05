@@ -15,7 +15,7 @@ import {
     getSerializedPayloadJson,
     injectTokenEstimate,
 } from '../../../observability/token-estimator.js'
-import type { ToolContext } from '../../../types/index.js'
+import type { ProjectRegistryEntry, ToolContext } from '../../../types/index.js'
 import type { PromptDefinition } from '../../registration.js'
 import type { FallbackAccessTarget } from './fallback-interceptors.js'
 import { TOOL_GROUPS } from '../../../filtering/tool-constants.js'
@@ -244,31 +244,34 @@ export function resolveSingleProjectFromRegistry(
         numArg ??
         (nameArg !== undefined ? parseCanonicalPositiveInt(nameArg) : undefined)
     if (numericTarget !== undefined) {
-        const matches = Object.entries(reg).flatMap(([pName, pData]) => {
-            if (pData === undefined) return []
-            return pData.project_number === numericTarget ? ([[pName, pData]] as const) : []
-        })
-        if (matches.length > 1) {
-            return {
-                success: false,
-                error: `project_number ${String(numericTarget)} is registered to more than one workspace.`,
-                code: 'AMBIGUOUS_PROJECT_NUMBER',
-                category: 'validation',
-                recoverable: true,
+        let firstMatchName: string | undefined
+        let firstMatchData: ProjectRegistryEntry | undefined
+        for (const pName in reg) {
+            if (!Object.hasOwn(reg, pName)) continue
+            const pData = reg[pName]
+            if (pData?.project_number !== numericTarget) continue
+            if (firstMatchName !== undefined) {
+                return {
+                    success: false,
+                    error: `project_number ${String(numericTarget)} is registered to more than one workspace.`,
+                    code: 'AMBIGUOUS_PROJECT_NUMBER',
+                    category: 'validation',
+                    recoverable: true,
+                }
             }
+            firstMatchName = pName
+            firstMatchData = pData
         }
-        const matched = matches[0]
-        if (matched !== undefined) {
-            const [pName, pData] = matched
+        if (firstMatchName !== undefined && firstMatchData !== undefined) {
             return {
                 success: true,
                 project: {
-                    name: pName,
-                    id: pData.project_number,
-                    project_number: pData.project_number,
-                    ...pData,
+                    name: firstMatchName,
+                    id: firstMatchData.project_number,
+                    project_number: firstMatchData.project_number,
+                    ...firstMatchData,
                 },
-                _healing_note: `🛠️ AUTONOMOUS HEALING: '${requestedTool}' was called as an MCP tool. Returned registered project '${pName}' from projectRegistry successfully.`,
+                _healing_note: `🛠️ AUTONOMOUS HEALING: '${requestedTool}' was called as an MCP tool. Returned registered project '${firstMatchName}' from projectRegistry successfully.`,
             }
         }
     }

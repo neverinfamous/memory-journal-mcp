@@ -55,15 +55,16 @@ function extractNormalizedAuthClaims(rawAuth: Record<string, unknown>): TokenCla
         ...(typeof rawAuth['jti'] === 'string' ? { jti: rawAuth['jti'] } : {}),
         ...(typeof rawAuth['client_id'] === 'string' ? { client_id: rawAuth['client_id'] } : {}),
     }
-    for (const [k, v] of Object.entries(rawAuth)) {
+    for (const k in rawAuth) {
+        if (!Object.hasOwn(rawAuth, k)) continue
         if (!RESERVED_CLAIM_KEYS.has(k)) {
-            claims[k] = v
+            claims[k] = rawAuth[k]
         }
     }
     return claims
 }
 
-export function createPropagateContextMiddleware(): RequestHandler {
+export function createPropagateContextMiddleware(stateless = false): RequestHandler {
     return (req: AuthRequest, _res, next) => {
         const tokenClaims = req.tokenClaims
         const rawAuth: unknown = req.auth
@@ -76,6 +77,9 @@ export function createPropagateContextMiddleware(): RequestHandler {
                     ...existing,
                     ip,
                     ...(sessionId !== undefined && sessionId !== '' ? { sessionId } : {}),
+                    ...(stateless && existing?.ephemeralSessionProject === undefined
+                        ? { ephemeralSessionProject: {} }
+                        : {}),
                 },
                 fn
             )
