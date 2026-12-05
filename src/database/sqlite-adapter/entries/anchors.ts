@@ -177,7 +177,7 @@ export function updateAnchorStatus(
         .prepare(
             `
         UPDATE entry_anchors
-        SET status = ?, last_checked_at = CURRENT_TIMESTAMP${reviewStamp}
+        SET status = ?, last_checked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')${reviewStamp}
         WHERE id = ?
           AND EXISTS (
               SELECT 1 FROM memory_journal mj

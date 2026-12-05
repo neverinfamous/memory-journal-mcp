@@ -1,5 +1,10 @@
 import { z } from 'zod'
-import { EntryOutputSchema, RelationshipOutputSchema, TagOutputSchema } from '../../schemas.js'
+import {
+    AnchorOutputSchema,
+    EntryOutputSchema,
+    RelationshipOutputSchema,
+    TagOutputSchema,
+} from '../../schemas.js'
 import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
 
 export const TeamEntryOutputSchema = EntryOutputSchema.extend({
@@ -46,6 +51,7 @@ export const TeamEntryDetailOutputSchema = z
         success: z.boolean().optional(),
         entry: TeamEntryOutputSchema.optional(),
         relationships: z.array(RelationshipOutputSchema).optional(),
+        anchors: z.array(AnchorOutputSchema).optional(),
         importance: z
             .object({
                 score: z.number(),

@@ -6,6 +6,18 @@
  * prevents noisy false-positive `stale` anchor ratcheting in `check_entry_staleness`.
  */
 
+const SQLITE_BARE_UTC_RE = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}(?:\.\d+)?)$/
+
+/**
+ * Normalize timezone-less SQLite `CURRENT_TIMESTAMP` strings (`YYYY-MM-DD HH:MM:SS`) to explicit
+ * UTC ISO-8601 (`YYYY-MM-DDTHH:MM:SSZ`) so `Date.parse()` and `git log --since` never interpret
+ * UTC database timestamps in host-local time.
+ */
+export function normalizeSqliteUtcTimestamp(raw: string): string {
+    const m = SQLITE_BARE_UTC_RE.exec(raw.trim())
+    return m !== null ? `${m[1] ?? ''}T${m[2] ?? ''}Z` : raw
+}
+
 /**
  * Effective commit-counting baseline for an anchor: the later of the entry timestamp and the anchor's
  * `reviewedAt` stamp. Unparsable or absent review stamps fall back to the entry timestamp.
@@ -14,11 +26,13 @@ export function resolveStalenessBaseline(
     entryTimestamp: string,
     reviewedAt: string | null | undefined
 ): string {
-    if (reviewedAt === undefined || reviewedAt === null) return entryTimestamp
-    const reviewedMs = Date.parse(reviewedAt)
-    if (!Number.isFinite(reviewedMs)) return entryTimestamp
-    const entryMs = Date.parse(entryTimestamp)
-    return !Number.isFinite(entryMs) || reviewedMs > entryMs ? reviewedAt : entryTimestamp
+    const normalizedEntry = normalizeSqliteUtcTimestamp(entryTimestamp)
+    if (reviewedAt === undefined || reviewedAt === null) return normalizedEntry
+    const normalizedReviewed = normalizeSqliteUtcTimestamp(reviewedAt)
+    const reviewedMs = Date.parse(normalizedReviewed)
+    if (!Number.isFinite(reviewedMs)) return normalizedEntry
+    const entryMs = Date.parse(normalizedEntry)
+    return !Number.isFinite(entryMs) || reviewedMs > entryMs ? normalizedReviewed : normalizedEntry
 }
 
 /** Newest-commit scan window for the live (non-prefetched) staleness path. */

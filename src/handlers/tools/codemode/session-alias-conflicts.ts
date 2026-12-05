@@ -114,13 +114,31 @@ const CONTROL_FLAG_CONFLICT_MESSAGES: Record<ControlFlagKind, string> = {
     usetestdb: "Conflicting values provided for 'use_test_db' and 'useTestDb'.",
 }
 
-function classifyControlFlagKey(k: string): ControlFlagKind | undefined {
+const MAX_CONTROL_FLAG_KEY_LEN = 64
+
+function matchUnderscoreInsensitiveFlag(
+    key: string,
+    targetLower: ControlFlagKind
+): 'match' | 'overpadded' | 'none' {
+    let ni = 0
+    for (let i = 0; i < key.length; i++) {
+        let code = key.charCodeAt(i)
+        if (code === 0x5f) continue
+        if (code >= 0x41 && code <= 0x5a) code += 32
+        if (ni >= targetLower.length || code !== targetLower.charCodeAt(ni)) return 'none'
+        ni++
+    }
+    if (ni !== targetLower.length) return 'none'
+    return key.length <= MAX_CONTROL_FLAG_KEY_LEN ? 'match' : 'overpadded'
+}
+
+function classifyControlFlagKey(k: string): ControlFlagKind | 'overpadded' | undefined {
     if (k === 'readonly' || k === 'readOnly' || k === 'read_only') return 'readonly'
     if (k === 'dry_run' || k === 'dryRun' || k === 'dryrun') return 'dryrun'
     if (k === 'use_test_db' || k === 'useTestDb' || k === 'useTestDB' || k === 'usetestdb') {
         return 'usetestdb'
     }
-    if (k.length < 6 || k.length > 20) return undefined
+    if (k.length < 6) return undefined
     const firstCode = k.charCodeAt(0)
     const firstLower = firstCode | 32
     if (
@@ -131,8 +149,11 @@ function classifyControlFlagKey(k: string): ControlFlagKind | undefined {
     ) {
         return undefined
     }
-    const norm = k.replace(/_/g, '').toLowerCase()
-    if (norm === 'readonly' || norm === 'dryrun' || norm === 'usetestdb') return norm
+    for (const target of ['readonly', 'dryrun', 'usetestdb'] as const) {
+        const res = matchUnderscoreInsensitiveFlag(k, target)
+        if (res === 'overpadded') return 'overpadded'
+        if (res === 'match') return target
+    }
     return undefined
 }
 
@@ -153,6 +174,9 @@ export function collectAndValidateCodeModeControlFlags(
             if (kind === undefined) continue
             const v = rec[k]
             if (v === undefined) continue
+            if (kind === 'overpadded') {
+                throw new ValidationError(`Invalid over-padded control flag key '${k.slice(0, 32)}…'.`)
+            }
             if (typeof v !== 'boolean') {
                 throw new ValidationError(`Invalid value for '${k}': must be a boolean.`)
             }

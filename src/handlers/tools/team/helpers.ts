@@ -258,6 +258,12 @@ export function executeTeamGetEntryById(
     if (include_relationships) {
         result['relationships'] = filterScopedTeamRelationships(teamDb, entry_id, entry, effectiveWsId)
     }
+    if (typeof teamDb.getAnchorsByEntryId === 'function') {
+        const anchors = teamDb.getAnchorsByEntryId(entry_id, effectiveWsId)
+        if (anchors.length > 0) {
+            result['anchors'] = anchors
+        }
+    }
     const importance = teamDb.calculateImportance(entry_id, effectiveWsId)
     if (importance !== null) result['importance'] = importance
     return result

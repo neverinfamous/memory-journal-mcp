@@ -586,7 +586,7 @@ Each file below registers tools with `group` labels. The `index.ts` barrel compo
 ### Registered Resources
 
 <!-- BEGIN: RESOURCES -->
-> **Registered count**: 57 total resources (36 static = 27 canonical + 9 aliases; 21 templates = 20 canonical + 1 alias).
+> **Registered count**: 60 total resources (39 static = 27 canonical + 12 aliases; 21 templates = 20 canonical + 1 alias).
 
 | URI | Name |
 | --- | ---- |
@@ -616,7 +616,10 @@ Each file below registers tools with `group` labels. The `index.ts` barrel compo
 | `memory://insights/team-collaboration` | Team Collaboration Matrix |
 | `memory://instructions` | Server Instructions |
 | `memory://issues/{issue_number}/entries` | Issue Entries |
+| `memory://journal/agent-context` | Agent Context (alias) |
+| `memory://journal/agent-id` | Agent Context (alias) |
 | `memory://journal/briefing` | Initial Briefing (alias) |
+| `memory://journal/graph` | Graph Neighborhood (alias) |
 | `memory://journal/recent` | Recent Entries (alias) |
 | `memory://journal/repo-map` | Repo Map (alias) |
 | `memory://kanban/{+repo}/{project_number}` | Kanban Board (Dynamic) |

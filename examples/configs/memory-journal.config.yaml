@@ -11,7 +11,7 @@ dbPath: /path/to/data/memory_journal.db
 teamDbPath: /path/to/data/memory_journal_team.db
 additionalTeamDbs:
   partner-team: /path/to/data/partner_team.db
-teamDefaultRole: viewer
+teamDefaultRole: denied # Built-in default: denied (set to viewer or editor to grant unmapped collaborators access)
 teamAdmin: your_username
 
 # Multi-Tenant Workspace & Project Registry Routing
@@ -43,8 +43,9 @@ maxToolInputElements: 25000
 # Semantic Vector Search
 embeddingModel: Xenova/all-MiniLM-L6-v2
 autoRebuildIndex: false
+autoUpgradeVectors: false
 
-# Session Briefing Defaults (hot-reloadable via update_configuration or config edits)
+# Session Briefing Tuning (hot-reloadable via update_configuration or config edits; built-in defaults: briefingCommits=3, briefingIncludeTeam=false, briefingMilestones=3)
 briefingEntries: 3
 briefingCommits: 5
 briefingSummaries: 1

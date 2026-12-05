@@ -190,7 +190,9 @@ export function createAuthMiddleware(
                     subject: identity,
                 }),
             })
-            if (identityCache.size >= MAX_IDENTITY_CACHE) {
+            if (identityCache.has(clientIp)) {
+                identityCache.delete(clientIp)
+            } else if (identityCache.size >= MAX_IDENTITY_CACHE) {
                 const oldestKey = identityCache.keys().next().value
                 if (oldestKey !== undefined) identityCache.delete(oldestKey)
             }

@@ -251,7 +251,7 @@ function formatNeighborSummaries(
         }
         const preview = sliceUntrustedInline(
             extractPreview(n.preview, NEIGHBOR_PREVIEW_MAX_CHARS, { firstLineOnly: true }),
-            NEIGHBOR_PREVIEW_MAX_CHARS
+            NEIGHBOR_PREVIEW_MAX_CHARS + 1
         )
         formatted.push({
             id: n.id,

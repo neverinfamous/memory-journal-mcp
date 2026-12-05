@@ -75,8 +75,14 @@ function calculateStaleness(
     now: number = Date.now()
 ): 'active' | 'recent' | 'stale' | 'inactive' {
     if (!lastEntryDateStr) return 'inactive'
-    
-    const lastDate = new Date(lastEntryDateStr).getTime()
+
+    const normalizedDateStr = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(
+        lastEntryDateStr.trim()
+    )
+        ? `${lastEntryDateStr.trim().replace(' ', 'T')}Z`
+        : lastEntryDateStr
+    const lastDate = new Date(normalizedDateStr).getTime()
+    if (!Number.isFinite(lastDate)) return 'inactive'
     const diffHours = (now - lastDate) / (1000 * 60 * 60)
     const diffDays = diffHours / 24
 
@@ -211,12 +217,14 @@ function countRecentWeekEntries(
     workspaceId: string
 ): number {
     const now = new Date()
-    const oneWeekAgoIso = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString()
+    const oneWeekAgoFloor = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
+        .toISOString()
+        .slice(0, 10)
     const nowIso = now.toISOString()
     if (typeof db.getStatistics === 'function') {
         const stats = db.getStatistics(
             'week',
-            oneWeekAgoIso,
+            oneWeekAgoFloor,
             nowIso,
             false,
             workspaceId,
@@ -229,7 +237,7 @@ function countRecentWeekEntries(
     let total = 0
     let cursor: string | undefined
     for (let pageIndex = 0; pageIndex < 200; pageIndex++) {
-        const page = db.searchByDateRange(oneWeekAgoIso, nowIso, {
+        const page = db.searchByDateRange(oneWeekAgoFloor, nowIso, {
             projectNumber,
             workspaceId,
             limit: 500,

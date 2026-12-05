@@ -295,6 +295,29 @@ function getCachedCwdMatch(
     return computed
 }
 
+function createRegisteredCwdLookup(
+    registry: RegistryMap,
+    runtime: WorkspaceResolverPureConfig['runtime']
+): () => ResolvedContext | undefined {
+    // [BOUNDARY] Over HTTP/stateless transports `process.cwd()` belongs to the host server, not the caller.
+    if (runtime?.networkTransport === true) {
+        return (): undefined => undefined
+    }
+    let computed = false
+    let cached: ResolvedContext | undefined
+    return (): ResolvedContext | undefined => {
+        if (!computed) {
+            computed = true
+            const cwdMatch = getCachedCwdMatch(process.cwd(), registry)
+            cached =
+                cwdMatch !== undefined && cwdMatch.workspaceId.toLowerCase() !== 'test'
+                    ? cwdMatch
+                    : undefined
+        }
+        return cached
+    }
+}
+
 /**
  * Pure in-memory workspace/project context resolver taking an optional fallback registry
  * so worker threads do not pull host config-file readers or `yaml` dependencies.
@@ -322,19 +345,7 @@ export function resolveProjectContextWithRegistry(
             ? undefined
             : trimmedWorkspaceId
 
-    let resolvedCwdComputed = false
-    let resolvedCwdCache: ResolvedContext | undefined
-    const getRegisteredCwd = (): ResolvedContext | undefined => {
-        if (!resolvedCwdComputed) {
-            resolvedCwdComputed = true
-            const cwdMatch = getCachedCwdMatch(process.cwd(), registry)
-            resolvedCwdCache =
-                cwdMatch !== undefined && cwdMatch.workspaceId.toLowerCase() !== 'test'
-                    ? cwdMatch
-                    : undefined
-        }
-        return resolvedCwdCache
-    }
+    const getRegisteredCwd = createRegisteredCwdLookup(registry, config?.runtime)
 
     if (sanitizedWorkspaceId !== undefined) {
         return (

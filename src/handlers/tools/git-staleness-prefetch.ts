@@ -11,6 +11,7 @@ import type { AnchorStatus } from '../../types/index.js'
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { mcpLogger } from '../../utils/mcp-logger.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
+import { normalizeSqliteUtcTimestamp } from './git-staleness-noise.js'
 
 export interface CompanionWikiFallback {
     wikiRoot: string
@@ -208,7 +209,7 @@ export function buildPrefetchedCommitCounter(
         Infinity
     )
     return (anchorPath: string, since: string): number | undefined => {
-        const sinceMs = Date.parse(since)
+        const sinceMs = Date.parse(normalizeSqliteUtcTimestamp(since))
         if (Number.isNaN(sinceMs)) return undefined
         const target = normalizeRepoRelPath(anchorPath)
         let hits = 0
@@ -232,13 +233,14 @@ export async function resolvePrefetchedLookup(
         | undefined
 ): Promise<((anchorPath: string, since: string) => number | undefined) | undefined> {
     if (prefetchCommitsSince === undefined || anchorJobs.length < 4) return undefined
-    let earliestSince = anchorJobs[0]?.entryTimestamp ?? ''
+    let earliestSince = normalizeSqliteUtcTimestamp(anchorJobs[0]?.entryTimestamp ?? '')
     let earliestMs = Date.parse(earliestSince)
     for (const job of anchorJobs) {
-        const ms = Date.parse(job.entryTimestamp)
+        const normalizedJobTs = normalizeSqliteUtcTimestamp(job.entryTimestamp)
+        const ms = Date.parse(normalizedJobTs)
         if (!Number.isNaN(ms) && (Number.isNaN(earliestMs) || ms < earliestMs)) {
             earliestMs = ms
-            earliestSince = job.entryTimestamp
+            earliestSince = normalizedJobTs
         }
     }
     if (earliestSince === '') return undefined

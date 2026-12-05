@@ -99,10 +99,8 @@ function normalizeStalenessRepoKey(
             for (const key of STALENESS_REPO_KEYS) Reflect.deleteProperty(obj, key)
             return undefined
         }
-        return stalenessRepoErr(
-            "Conflicting values provided for 'workspace_id' and 'repo'.",
-            "Pass a single matching 'workspace_id' value."
-        )
+        // [INVARIANT] Leave conflicting `repo` aliases intact so `.strict()` handler schemas fail closed.
+        return undefined
     }
     return undefined
 }

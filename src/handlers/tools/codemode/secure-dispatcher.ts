@@ -37,11 +37,17 @@ const MUTATING_TOOL_NAMES = new Set([
     'team_add_member', 'team_update_member_role', 'team_remove_member',
 ])
 
-function notifySubscriptionsIfMutated(tool: ToolDefinition, result: unknown, sessionContext: ToolContext): void {
+function notifySubscriptionsIfMutated(
+    tool: ToolDefinition,
+    argsRecord: Record<string, unknown>,
+    result: unknown,
+    sessionContext: ToolContext
+): void {
     if (!isRecord(result) || result['success'] !== true) return
     const isMutation =
+        tool.annotations?.readOnlyHint === false ||
         MUTATING_TOOL_NAMES.has(tool.name) ||
-        (tool.group === 'team' && tool.annotations.readOnlyHint !== true)
+        (tool.group === 'team' && tool.annotations?.readOnlyHint !== true)
     if (!isMutation) return
 
     const subMgr = sessionContext.config?.subscriptionManager ?? globalSubscriptionManager
@@ -51,7 +57,14 @@ function notifySubscriptionsIfMutated(tool: ToolDefinition, result: unknown, ses
     void subMgr.notifyResourceUpdated('memory://briefing').catch(logSubErr)
     void subMgr.notifyResourceUpdated('memory://recent').catch(logSubErr)
 
-    if (tool.group === 'team') {
+    const touchesTeamStore =
+        tool.group === 'team' ||
+        argsRecord['share_with_team'] === true ||
+        argsRecord['target'] === 'team' ||
+        argsRecord['target'] === 'both' ||
+        (Array.isArray(argsRecord['entries']) &&
+            argsRecord['entries'].some((e) => isRecord(e) && e['share_with_team'] === true))
+    if (touchesTeamStore) {
         void subMgr.notifyResourceUpdated('memory://team/recent').catch(logSubErr)
         void subMgr.notifyResourceUpdated('memory://team/statistics').catch(logSubErr)
     }
@@ -433,6 +446,6 @@ async function invokeToolWithGuards(
             : await metricsWrapped(argsRecord)
 
     injectProjectNames(result, sessionContext.config?.projectRegistry)
-    notifySubscriptionsIfMutated(tool, result, sessionContext)
+    notifySubscriptionsIfMutated(tool, argsRecord, result, sessionContext)
     return result
 }

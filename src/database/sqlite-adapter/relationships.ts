@@ -22,6 +22,7 @@ import {
     type SharedAnchorPeer,
     type StaleAnchorSummary,
 } from './graph-pivots.js'
+import { notCommitNarrativeSql } from './graph-pivots-signals.js'
 import {
     queryRepoMapAnchors,
     type RepoMapAnchorSummary,
@@ -63,6 +64,7 @@ export class RelationshipsManager {
         // Omitted workspace stays unscoped so both endpoints must share one workspace. '*' stays unscoped.
         const scopeId = workspaceId === undefined ? undefined : effectiveWorkspace(workspaceId)
         const scoped = scopeId !== undefined && scopeId !== '*'
+        const createdAt = new Date().toISOString()
         const performInsert = (): number => {
             const rows = db
                 .prepare<unknown[], { id: number; workspace_id: string }>(
@@ -84,10 +86,10 @@ export class RelationshipsManager {
 
             const result = db
                 .prepare(
-                    `INSERT INTO relationships (from_entry_id, to_entry_id, relationship_type, description)
-                     VALUES (?, ?, ?, ?)`
+                    `INSERT INTO relationships (from_entry_id, to_entry_id, relationship_type, description, created_at)
+                     VALUES (?, ?, ?, ?, ?)`
                 )
-                .run(fromEntryId, toEntryId, relationshipType, description ?? null)
+                .run(fromEntryId, toEntryId, relationshipType, description ?? null, createdAt)
 
             return Number(result.lastInsertRowid)
         }
@@ -105,7 +107,7 @@ export class RelationshipsManager {
             toEntryId,
             relationshipType,
             description: description ?? null,
-            createdAt: new Date().toISOString(),
+            createdAt,
         }
     }
 
@@ -224,9 +226,10 @@ export class RelationshipsManager {
     ): { entryId: number; content: string; totalLinks: number }[] {
         const scopeId = effectiveWorkspace(workspaceId)
         const scoped = scopeId !== '*'
+        const baseActiveFilter = `endpoint.deleted_at IS NULL AND peer.deleted_at IS NULL AND endpoint.is_archived = 0 AND peer.is_archived = 0 AND ${notCommitNarrativeSql('endpoint')}`
         const peerFilter = scoped
-            ? 'endpoint.deleted_at IS NULL AND peer.deleted_at IS NULL AND endpoint.workspace_id = ? AND peer.workspace_id = ?'
-            : 'endpoint.deleted_at IS NULL AND peer.deleted_at IS NULL'
+            ? `${baseActiveFilter} AND endpoint.workspace_id = ? AND peer.workspace_id = ?`
+            : baseActiveFilter
         const linkFrom = `SELECT r.from_entry_id as entry_id, COUNT(*) as link_count
                FROM relationships r
                JOIN memory_journal endpoint ON endpoint.id = r.from_entry_id

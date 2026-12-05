@@ -259,7 +259,10 @@ export function resourceWorkspace(context: {
     }
     const bySessionProject = uniqueFor(sessionCtx.projectNumber)
     if (bySessionProject !== undefined) return bySessionProject
+    const suppressHostCwd =
+        isRecord(context.runtime) && context.runtime['networkTransport'] === true
     if (
+        !suppressHostCwd &&
         !configuredDefault &&
         registry !== undefined &&
         process.env['NODE_ENV'] !== 'test' &&

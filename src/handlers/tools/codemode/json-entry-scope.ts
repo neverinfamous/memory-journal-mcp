@@ -196,10 +196,13 @@ export function resolveNestedControlFlags(
         if (rec === undefined || visited.has(rec)) continue
         visited.add(rec)
         for (const [k, v] of Object.entries(rec)) {
-            if (v === undefined) continue
-            const norm = k.replace(/_/g, '').toLowerCase()
-            const spec = CONTROL_FLAG_SPECS.find(([n]) => n === norm)
+            if (v === undefined || k.length < 6) continue
+            const norm = k.length <= 256 ? k.replace(/_/g, '').toLowerCase() : ''
+            const spec = norm !== '' ? CONTROL_FLAG_SPECS.find(([n]) => n === norm) : undefined
             if (spec === undefined) continue
+            if (k.length > 64) {
+                throw new ValidationError(`Invalid over-padded control flag key '${k.slice(0, 32)}…'.`)
+            }
             if (typeof v !== 'boolean') {
                 throw new ValidationError(`Invalid value for '${k}': must be a boolean.`)
             }

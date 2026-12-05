@@ -440,18 +440,23 @@ export function uniqueWorkspaceForProjectNum(
     return matched
 }
 
-/** Zero-alloc case-insensitive key comparator ignoring `_` delimiters for mode flags. */
-export function matchesNormalizedModeFlagKey(key: string, normalizedLower: string): boolean {
-    if (key.length < normalizedLower.length || key.length > 64) return false
+function scanNormalizedModeFlagKey(key: string, normalizedLower: string): 'match' | 'overpadded' | 'none' {
+    if (key.length < normalizedLower.length) return 'none'
     let ni = 0
     for (let i = 0; i < key.length; i++) {
         let code = key.charCodeAt(i)
         if (code === 95) continue
         if (code >= 65 && code <= 90) code += 32
-        if (ni >= normalizedLower.length || code !== normalizedLower.charCodeAt(ni)) return false
+        if (ni >= normalizedLower.length || code !== normalizedLower.charCodeAt(ni)) return 'none'
         ni++
     }
-    return ni === normalizedLower.length
+    if (ni !== normalizedLower.length) return 'none'
+    return key.length <= 64 ? 'match' : 'overpadded'
+}
+
+/** Zero-alloc case-insensitive key comparator ignoring `_` delimiters for mode flags. */
+export function matchesNormalizedModeFlagKey(key: string, normalizedLower: string): boolean {
+    return scanNormalizedModeFlagKey(key, normalizedLower) === 'match'
 }
 
 export function resolveNestedBooleanFlag(
@@ -464,7 +469,12 @@ export function resolveNestedBooleanFlag(
     for (const k in argRec) {
         if (!Object.hasOwn(argRec, k)) continue
         const v = argRec[k]
-        if (v === undefined || !matchesNormalizedModeFlagKey(k, normalizedName)) continue
+        if (v === undefined) continue
+        const matchKind = scanNormalizedModeFlagKey(k, normalizedName)
+        if (matchKind === 'none') continue
+        if (matchKind === 'overpadded') {
+            return { error: `Invalid over-padded control flag key '${k.slice(0, 32)}…'.` }
+        }
         if (typeof v !== 'boolean') {
             return { error: `Invalid value for '${k}': must be a boolean.` }
         }
