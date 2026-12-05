@@ -67,17 +67,17 @@ function validateRelativeSegments(
 }
 
 async function verifyPrefixSegmentsAsync(
-    currentPath: string,
-    segments: readonly string[],
-    index: number
+    startPath: string,
+    segments: readonly string[]
 ): Promise<boolean> {
-    if (index >= segments.length) return true
-    const seg = segments[index]
-    if (seg === undefined) return true
-    const nextPath = path.join(currentPath, seg)
-    const segStat = await fs.promises.lstat(nextPath)
-    if (segStat.isSymbolicLink() || !segStat.isDirectory()) return false
-    return verifyPrefixSegmentsAsync(nextPath, segments, index + 1)
+    let currentPath = startPath
+    for (const seg of segments) {
+        currentPath = path.join(currentPath, seg)
+        // eslint-disable-next-line no-await-in-loop
+        const segStat = await fs.promises.lstat(currentPath)
+        if (segStat.isSymbolicLink() || !segStat.isDirectory()) return false
+    }
+    return true
 }
 
 export async function resolveSafeSubpathAsync(
@@ -93,7 +93,7 @@ export async function resolveSafeSubpathAsync(
     }
     const candidate = path.resolve(canonicalRoot, ...parsed.segments)
     try {
-        const allDirs = await verifyPrefixSegmentsAsync(canonicalRoot, parsed.segments, 0)
+        const allDirs = await verifyPrefixSegmentsAsync(canonicalRoot, parsed.segments)
         if (!allDirs) {
             return { ok: false, error: 'Requested subpath is not a regular directory.' }
         }
@@ -118,27 +118,59 @@ export async function resolveSafeSubpathAsync(
     }
 }
 
+function isVerifiedDirContainedAsync(
+    canonicalRoot: string,
+    dirPath: string,
+    verifiedDirs: Map<string, Promise<boolean>>
+): Promise<boolean> {
+    const cached = verifiedDirs.get(dirPath)
+    if (cached !== undefined) return cached
+    const check = fs.promises
+        .realpath(dirPath)
+        .then(
+            (realDir) => isPathContained(canonicalRoot, realDir),
+            () => false
+        )
+    verifiedDirs.set(dirPath, check)
+    return check
+}
+
 /**
  * Safely read at most `maxBytes` asynchronously from a non-symlink regular file within `canonicalRoot`.
  */
 export async function readSmallRegularFileAsync(
     canonicalRoot: string,
     filePath: string,
-    maxBytes: number
+    maxBytes: number,
+    verifiedDirs?: Map<string, Promise<boolean>>
 ): Promise<string | null> {
     try {
         const lstat = await fs.promises.lstat(filePath)
         if (lstat.isSymbolicLink() || !lstat.isFile()) return null
-        const realFile = await fs.promises.realpath(filePath)
-        if (!isPathContained(canonicalRoot, realFile)) return null
+        if (verifiedDirs !== undefined) {
+            const dirOk = await isVerifiedDirContainedAsync(
+                canonicalRoot,
+                path.dirname(filePath),
+                verifiedDirs
+            )
+            if (!dirOk) return null
+        }
+        const openTarget =
+            verifiedDirs !== undefined
+                ? filePath
+                : await (async () => {
+                      const realFile = await fs.promises.realpath(filePath)
+                      return isPathContained(canonicalRoot, realFile) ? realFile : null
+                  })()
+        if (openTarget === null) return null
         const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0
-        const handle = await fs.promises.open(realFile, fs.constants.O_RDONLY | noFollow)
+        const handle = await fs.promises.open(openTarget, fs.constants.O_RDONLY | noFollow)
         try {
             const stat = await handle.stat()
             if (!stat.isFile()) return null
             const readLen = Math.min(stat.size, maxBytes)
             if (readLen <= 0) return ''
-            const buf = Buffer.alloc(readLen)
+            const buf = Buffer.allocUnsafe(readLen)
             const { bytesRead } = await handle.read(buf, 0, readLen, 0)
             return buf.toString('utf8', 0, bytesRead)
         } finally {
@@ -169,51 +201,71 @@ interface PendingCountDir {
     relPrefix: string
 }
 
-async function drainCountDirBatchAsync(
+function tallyScannedDirEntries(
+    entries: fs.Dirent[],
+    relPrefix: string,
+    dirPath: string,
     queue: PendingCountDir[],
-    budget: WalkBudget,
-    offset = 0
-): Promise<number> {
-    if (offset >= queue.length || budget.visited >= MAX_WALK_ENTRIES) {
-        if (budget.visited >= MAX_WALK_ENTRIES) budget.truncated = true
-        return 0
-    }
-    const nextOffset = Math.min(offset + SUBDIR_SCAN_CONCURRENCY, queue.length)
-    const batch = queue.slice(offset, nextOffset)
-    const lists = await Promise.all(
-        batch.map(async (item) => {
-            try {
-                const entries = await fs.promises.readdir(item.dirPath, { withFileTypes: true })
-                return { item, entries }
-            } catch {
-                return null
+    budget: WalkBudget
+): { delta: number; exhausted: boolean } {
+    let delta = 0
+    for (const entry of entries) {
+        if (budget.visited >= MAX_WALK_ENTRIES) {
+            budget.truncated = true
+            return { delta, exhausted: true }
+        }
+        budget.visited += 1
+        if (entry.isSymbolicLink()) continue
+        const relPath = relPrefix === '' ? entry.name : `${relPrefix}/${entry.name}`
+        if (entry.isDirectory()) {
+            if (!IGNORED_DIR_NAMES.has(entry.name.toLowerCase()) && !isIgnoredRelPath(relPath)) {
+                queue.push({ dirPath: path.join(dirPath, entry.name), relPrefix: relPath })
             }
-        })
-    )
-    let count = 0
-    for (const res of lists) {
-        if (res === null) continue
-        const { item, entries } = res
-        for (const entry of entries) {
-            if (budget.visited >= MAX_WALK_ENTRIES) {
-                budget.truncated = true
-                return count
-            }
-            budget.visited += 1
-            if (entry.isSymbolicLink()) continue
-            const relPath = item.relPrefix === '' ? entry.name : `${item.relPrefix}/${entry.name}`
-            if (entry.isDirectory()) {
-                if (!IGNORED_DIR_NAMES.has(entry.name.toLowerCase()) && !isIgnoredRelPath(relPath)) {
-                    queue.push({ dirPath: path.join(item.dirPath, entry.name), relPrefix: relPath })
-                }
-            } else if (entry.isFile() && !isSecretFileName(entry.name)) {
-                count += 1
-            }
+        } else if (entry.isFile() && !isSecretFileName(entry.name)) {
+            delta += 1
         }
     }
-    return count + (nextOffset < queue.length && budget.visited < MAX_WALK_ENTRIES
-        ? await drainCountDirBatchAsync(queue, budget, nextOffset)
-        : 0)
+    return { delta, exhausted: false }
+}
+
+async function drainCountDirBatchAsync(
+    queue: PendingCountDir[],
+    budget: WalkBudget
+): Promise<number> {
+    let offset = 0
+    let totalCount = 0
+    while (offset < queue.length && budget.visited < MAX_WALK_ENTRIES) {
+        const nextOffset = Math.min(offset + SUBDIR_SCAN_CONCURRENCY, queue.length)
+        const batch = queue.slice(offset, nextOffset)
+        // eslint-disable-next-line no-await-in-loop
+        const lists = await Promise.all(
+            batch.map(async (item) => {
+                try {
+                    const entries = await fs.promises.readdir(item.dirPath, { withFileTypes: true })
+                    return { item, entries }
+                } catch {
+                    return null
+                }
+            })
+        )
+        for (const res of lists) {
+            if (res === null) continue
+            const tallied = tallyScannedDirEntries(
+                res.entries,
+                res.item.relPrefix,
+                res.item.dirPath,
+                queue,
+                budget
+            )
+            totalCount += tallied.delta
+            if (tallied.exhausted) return totalCount
+        }
+        offset = nextOffset
+    }
+    if (offset < queue.length && budget.visited >= MAX_WALK_ENTRIES) {
+        budget.truncated = true
+    }
+    return totalCount
 }
 
 function countFilesRecursiveAsync(
@@ -237,42 +289,40 @@ interface PendingWalkChildTask {
 
 async function runWalkChildBatchAsync(
     tasks: PendingWalkChildTask[],
-    offset: number,
     nextDepth: number,
     maxDepth: number,
     budget: WalkBudget
 ): Promise<number> {
-    if (offset >= tasks.length) return 0
-    const slice = tasks.slice(offset, offset + SUBDIR_SCAN_CONCURRENCY)
-    const totals = await Promise.all(
-        slice.map(async (task) => {
-            if (budget.visited >= MAX_WALK_ENTRIES) {
-                budget.truncated = true
-                return 0
-            }
-            if (task.recurse) {
-                const sub = await walkDirectoryLevelAsync(
-                    task.childPath,
-                    task.relPath,
-                    nextDepth,
-                    maxDepth,
-                    budget
-                )
-                task.node.fileCount = sub.fileCount
-                task.node.children = sub.nodes
-                return sub.fileCount
-            }
-            const fileCount = await countFilesRecursiveAsync(task.childPath, task.relPath, budget)
-            task.node.fileCount = fileCount
-            return fileCount
-        })
-    )
-    let sum = 0
-    for (const c of totals) sum += c
-    const rest = offset + slice.length < tasks.length
-        ? await runWalkChildBatchAsync(tasks, offset + slice.length, nextDepth, maxDepth, budget)
-        : 0
-    return sum + rest
+    let total = 0
+    for (let offset = 0; offset < tasks.length; offset += SUBDIR_SCAN_CONCURRENCY) {
+        const slice = tasks.slice(offset, offset + SUBDIR_SCAN_CONCURRENCY)
+        // eslint-disable-next-line no-await-in-loop
+        const totals = await Promise.all(
+            slice.map(async (task) => {
+                if (budget.visited >= MAX_WALK_ENTRIES) {
+                    budget.truncated = true
+                    return 0
+                }
+                if (task.recurse) {
+                    const sub = await walkDirectoryLevelAsync(
+                        task.childPath,
+                        task.relPath,
+                        nextDepth,
+                        maxDepth,
+                        budget
+                    )
+                    task.node.fileCount = sub.fileCount
+                    task.node.children = sub.nodes
+                    return sub.fileCount
+                }
+                const fileCount = await countFilesRecursiveAsync(task.childPath, task.relPath, budget)
+                task.node.fileCount = fileCount
+                return fileCount
+            })
+        )
+        for (const c of totals) total += c
+    }
+    return total
 }
 
 async function walkDirectoryLevelAsync(
@@ -341,7 +391,7 @@ async function walkDirectoryLevelAsync(
     }
     const dirFileCount =
         dirTasks.length > 0
-            ? await runWalkChildBatchAsync(dirTasks, 0, currentDepth + 1, maxDepth, budget)
+            ? await runWalkChildBatchAsync(dirTasks, currentDepth + 1, maxDepth, budget)
             : 0
     return { nodes, fileCount: regularFileCount + dirFileCount }
 }

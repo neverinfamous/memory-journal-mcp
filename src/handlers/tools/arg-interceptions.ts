@@ -22,7 +22,7 @@ import {
     setScopedProjectRegistryReader,
 } from '../../codemode/normalizers/generic-field-aliases.js'
 import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
-import { isRecord } from '../../utils/type-guards.js'
+import { isRecord, isUnknownArray } from '../../utils/type-guards.js'
 
 setFallbackProjectRegistryLoader(loadProjectRegistryFromConfig)
 setScopedProjectRegistryReader(() => {
@@ -52,9 +52,9 @@ function stripInternalNormalizerMarkers(val: unknown): unknown {
     if (!isRecord(val)) return val
     const record = val
     const hasMarker = '_alias_derived_workspace' in record
-    const rawEntries = Array.isArray(record['entries']) ? (record['entries'] as unknown[]) : undefined
+    const rawEntries = isUnknownArray(record['entries']) ? record['entries'] : undefined
     const cleanedEntries = rawEntries !== undefined ? stripMarkerArray(rawEntries) : undefined
-    const rawUpdates = Array.isArray(record['updates']) ? (record['updates'] as unknown[]) : undefined
+    const rawUpdates = isUnknownArray(record['updates']) ? record['updates'] : undefined
     const cleanedUpdates = rawUpdates !== undefined ? stripMarkerArray(rawUpdates) : undefined
     if (
         !hasMarker &&
@@ -137,8 +137,8 @@ function injectProjectNamesRecursive(
     }
 
     let mutated = false
-    if (Array.isArray(obj)) {
-        for (const item of obj as unknown[]) {
+    if (isUnknownArray(obj)) {
+        for (const item of obj) {
             if (typeof item === 'object' && item !== null) {
                 activeSeen ??= new WeakSet([obj])
                 const childRes = injectProjectNamesRecursive(item, reverseMap, depth + 1, activeSeen)

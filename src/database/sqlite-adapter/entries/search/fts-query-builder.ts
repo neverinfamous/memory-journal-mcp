@@ -24,7 +24,6 @@ import {
 } from '../../../workspace-scope.js'
 import {
     appendCombinedTagFilters,
-    appendExcludedTagFilters,
     buildImportanceSeedExtras,
     buildTagSeedCte,
 } from './date-range-filters.js'
@@ -375,18 +374,7 @@ function buildOuterWhereConditions(args: {
         conditions, params, args.queryStr, args.useFts, args.useMaterializedFtsOuter,
         args.sanitizedFts, args.ftsTable, args.verifyTokens
     )
-    if (args.hasSeededImportance) {
-        if (options?.prStatus !== undefined) {
-            conditions.push(`e.pr_status = ?`)
-            params.push(options.prStatus)
-        }
-        appendExcludedTagFilters(conditions, params, options?.excludeTags)
-        if (options?.excludeInvalidatedAnchors === true) {
-            conditions.push(
-                `NOT EXISTS (SELECT 1 FROM entry_anchors ea WHERE ea.entry_id = e.id AND ea.status = 'invalidated')`
-            )
-        }
-    } else {
+    if (!args.hasSeededImportance) {
         appendFilterConditions(conditions, params, options, args.useAnchorSeedCte, args.useTagSeedCte)
     }
     if (args.hasKeyset) {

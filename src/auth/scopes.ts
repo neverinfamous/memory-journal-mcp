@@ -39,6 +39,7 @@ export type StandardScope = (typeof SCOPES)[keyof typeof SCOPES]
  * Base scopes supported by the server
  */
 export const BASE_SCOPES = ['read', 'write', 'admin', 'full', 'team', 'audit'] as const
+const BASE_SCOPE_SET = new Set<string>(BASE_SCOPES)
 
 /**
  * All supported scope patterns for metadata
@@ -239,7 +240,7 @@ export function resolveEnvAuthScopes(
  * Check if a scope is valid (matches known scopes)
  */
 export function isValidScope(scope: string): boolean {
-    return (BASE_SCOPES as readonly string[]).includes(scope)
+    return BASE_SCOPE_SET.has(scope)
 }
 
 /**

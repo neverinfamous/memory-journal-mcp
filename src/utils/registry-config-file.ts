@@ -141,7 +141,7 @@ export function writeProjectRegistryFile(configPath: string, config: Record<stri
     }
     fs.mkdirSync(path.dirname(resolved), { recursive: true, mode: 0o700 })
     const serialized = isYamlPath(resolved)
-        ? (stringifyYaml as (value: unknown) => string)(config)
+        ? stringifyYaml(config)
         : JSON.stringify(config, null, 4)
     const tmpPath = `${resolved}.${String(process.pid)}.${randomBytes(8).toString('hex')}.tmp`
     let wroteTemp = false

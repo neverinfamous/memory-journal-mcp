@@ -113,9 +113,7 @@ function lookupExistingBatchVectorIds(
     projectNumber: number | undefined
 ): ReadonlySet<number> | undefined {
     if (force || skipExistenceCheck) return undefined
-    const adapterWithBatch = dbAdapter as IDatabaseAdapter & {
-        getExistingVectorIds?: (entryIds: number[]) => Set<number>
-    }
+    const adapterWithBatch = dbAdapter
     if (typeof adapterWithBatch.getExistingVectorIds !== 'function') return undefined
 
     const candidateIds: number[] = []

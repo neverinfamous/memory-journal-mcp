@@ -4,6 +4,8 @@
  * Shared interfaces and constants for the HTTP transport module.
  */
 
+import type { RequestContext } from '../../utils/request-context.js'
+
 // =============================================================================
 // Server Timeout Constants
 // =============================================================================
@@ -140,4 +142,12 @@ export interface HttpTransportConfig {
 
     /** Metrics export format. When set to 'prometheus', exposes GET /metrics endpoint. */
     metricsExport?: 'prometheus' | undefined
+
+    /**
+     * Optional resolver returning default request-context bindings (`agentHealing`,
+     * `projectRegistry`) so HTTP requests populate scope without re-entering ALS downstream.
+     */
+    getDefaultRequestContext?:
+        | (() => Pick<RequestContext, 'agentHealing' | 'hasProjectRegistry' | 'projectRegistry'>)
+        | undefined
 }

@@ -8,6 +8,11 @@ export {
     assertSafeDirectoryPath,
     assertSafeFilePath,
 } from './path-safety.js'
+export {
+    assertSafeChildFileAsync,
+    assertSafeDirectoryPathAsync,
+    assertSafeFilePathAsync,
+} from './path-safety-async.js'
 
 // ============================================================================
 // Typed Security Errors

@@ -84,7 +84,11 @@ export class PullRequestsManager {
                 headRef: pr.head?.ref,
             }))
 
-            this.client.setCache(cacheKey, { requestedLimit: cappedLimit, items: result })
+            this.client.setCache(cacheKey, {
+                requestedLimit: cappedLimit,
+                items: result,
+                exhaustive: response.data.length < cappedLimit,
+            })
             return result
         } catch (error) {
             logger.error('Failed to get pull requests', {

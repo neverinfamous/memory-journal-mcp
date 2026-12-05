@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { getRequestContext } from '../../../utils/request-context.js'
+import { SDK_PREPROCESSED_ARGS } from '../../../server/mcp-server/tool-registration/healed-args-marker.js'
 import {
     healSortByField,
     healIncludeArchivedField,
@@ -300,11 +301,13 @@ export const EntryByIdOutputSchema = z
 function preprocessSortByOnly(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
+    if (SDK_PREPROCESSED_ARGS.has(val)) return val
+    const rawSortBy = val['sort_by']
     const needsSortHeal =
         val['sort'] !== undefined ||
         val['order'] !== undefined ||
         val['order_by'] !== undefined ||
-        val['sort_by'] !== undefined ||
+        (rawSortBy !== undefined && rawSortBy !== 'timestamp' && rawSortBy !== 'importance') ||
         val['archived'] !== undefined ||
         val['is_archived'] !== undefined ||
         val['isArchived'] !== undefined ||

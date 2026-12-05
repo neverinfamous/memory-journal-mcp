@@ -14,6 +14,7 @@ import {
     parseByteSizeValue,
     parseStringContextPayload,
 } from '../shared-context-parsers.js'
+import { matchesNormalizedModeFlagKey } from './nested-exec-validation.js'
 
 const NESTED_DISCRIMINATORS = ['action', 'operation', 'op', 'tool', 'method', 'function'] as const
 const hasNestedDiscriminator = (arg: object): boolean =>
@@ -364,17 +365,18 @@ export function mergeNestedSynthesizedScope(
     argRec: Record<string, unknown> | undefined,
     narrowed: { workspaceId?: string; projectNumber?: number },
     pinnedWorkspace: string | undefined,
-    pinnedProjectNumber: number | undefined
+    pinnedProjectNumber: number | undefined,
+    preParsedContext?: Record<string, unknown>
 ): unknown {
     if (!isNestedPlainRecord(payload)) return payload
     const merged: Record<string, unknown> = { ...payload }
-    for (const key of Object.keys(merged)) {
-        const normalized = key.replace(/_/g, '').toLowerCase()
+    for (const key in merged) {
+        if (!Object.hasOwn(merged, key)) continue
         if (
             EXECUTE_CODE_CONTROL_KEYS.has(key) ||
-            normalized === 'readonly' ||
-            normalized === 'dryrun' ||
-            normalized === 'usetestdb'
+            matchesNormalizedModeFlagKey(key, 'readonly') ||
+            matchesNormalizedModeFlagKey(key, 'dryrun') ||
+            matchesNormalizedModeFlagKey(key, 'usetestdb')
         ) {
             Reflect.deleteProperty(merged, key)
         }
@@ -387,7 +389,7 @@ export function mergeNestedSynthesizedScope(
     if (effProj !== undefined && merged['project_number'] === undefined && merged['projectNumber'] === undefined) {
         merged['project_number'] = effProj
     }
-    const sessId = extractNestedSessionId(argRec)
+    const sessId = extractNestedSessionId(argRec, preParsedContext)
     if (sessId !== undefined && merged['session_id'] === undefined && merged['sessionId'] === undefined) {
         merged['session_id'] = sessId
     }

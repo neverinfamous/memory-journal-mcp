@@ -37,22 +37,20 @@ async function indexUpdatedTeamBatchEntries(
     input: TeamBatchUpdateInput,
     entries: JournalEntry[]
 ): ReturnType<typeof indexBatchEntries> {
-    const vectorUpdatedIds = new Set(
-        input.updates
-            .filter(
-                (u) =>
-                    u.content !== undefined ||
-                    u.tags !== undefined ||
-                    u.entry_type !== undefined
-            )
-            .map((u) => u.entry_id)
-    )
+    const vectorUpdatedIds = new Set<number>()
+    for (const u of input.updates) {
+        if (u.content !== undefined || u.tags !== undefined || u.entry_type !== undefined) {
+            vectorUpdatedIds.add(u.entry_id)
+        }
+    }
+    const entryIds: number[] = []
+    for (const e of entries) entryIds.push(e.id)
     return indexBatchEntries({
         progress: context.progress,
         vectorManager: context.teamVectorManager,
         db: teamDb,
         autoIndex: input.auto_index,
-        entryIds: entries.map((e) => e.id),
+        entryIds,
         entries,
         errorPrefix: 'Team entry',
         doneMessage: 'Team batch update complete',

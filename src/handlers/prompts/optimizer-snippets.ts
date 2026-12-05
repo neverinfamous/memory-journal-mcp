@@ -4,26 +4,20 @@
 
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { logger } from '../../utils/logger.js'
+import { isRecord } from '../../utils/type-guards.js'
 
-interface Stats {
-    totalEntries?: unknown
-    relationshipComplexity?: {
-        totalRelationships?: unknown
-        avgPerEntry?: unknown
-        density?: unknown
+function readCountMap(raw: unknown): Record<string, number> | undefined {
+    if (!isRecord(raw)) return undefined
+    const out: Record<string, number> = {}
+    for (const [k, v] of Object.entries(raw)) {
+        if (typeof v === 'number') out[k] = v
     }
-    projectBreakdown?: {
-        name?: string
-        project_number: number
-        entry_count: number
-    }[]
-    entriesByType?: Record<string, number>
-    causalMetrics?: Record<string, number>
-    relationshipBreakdown?: Record<string, number>
+    return out
 }
 
-function formatRelationshipTypes(stats: Stats): string {
-    const relSource = stats.relationshipBreakdown ?? stats.causalMetrics
+function formatRelationshipTypes(stats: Record<string, unknown>): string {
+    const relSource =
+        readCountMap(stats['relationshipBreakdown']) ?? readCountMap(stats['causalMetrics'])
     if (relSource === undefined) return ''
     const ref = relSource['references'] ?? 0
     const imp = relSource['implements'] ?? 0
@@ -40,20 +34,27 @@ function escapeBreakdownCell(text: string): string {
     return text.replace(/[\r\n\u2028\u2029]+/g, ' ').replaceAll('|', '\\|')
 }
 
-function formatProjectBreakdown(stats: Stats): string {
-    if (!stats.projectBreakdown || !Array.isArray(stats.projectBreakdown)) return ''
+function formatProjectBreakdown(stats: Record<string, unknown>): string {
+    const breakdown = stats['projectBreakdown']
+    if (!Array.isArray(breakdown)) return ''
     let text = '\n\n**Project Breakdown:**\n| Project Name | Project # | Entries |\n|---|---|---|\n'
-    for (const p of stats.projectBreakdown) {
+    for (const item of breakdown) {
+        if (!isRecord(item)) continue
+        const pNum = typeof item['project_number'] === 'number' ? item['project_number'] : 0
+        const count = typeof item['entry_count'] === 'number' ? item['entry_count'] : 0
         const rawName =
-            p.name !== undefined && p.name !== '' ? p.name : `Project ${String(p.project_number)}`
-        text += `| ${escapeBreakdownCell(rawName)} | ${String(p.project_number)} | ${String(p.entry_count)} |\n`
+            typeof item['name'] === 'string' && item['name'] !== ''
+                ? item['name']
+                : `Project ${String(pNum)}`
+        text += `| ${escapeBreakdownCell(rawName)} | ${String(pNum)} | ${String(count)} |\n`
     }
     return text
 }
 
-function formatTopEntryTypes(stats: Stats): string {
-    if (!stats.entriesByType) return ''
-    const types = Object.entries(stats.entriesByType)
+function formatTopEntryTypes(stats: Record<string, unknown>): string {
+    const entriesByType = readCountMap(stats['entriesByType'])
+    if (entriesByType === undefined) return ''
+    const types = Object.entries(entriesByType)
         .sort((a, b) => b[1] - a[1])
         .slice(0, 5)
         .map(([k, v]) => `${k} (${String(v)})`)
@@ -76,20 +77,20 @@ export function buildStatsSnippet(
             projectNumber === undefined,
             workspaceId,
             projectNumber
-        ) as Stats
+        )
         const totalEntries =
-            typeof stats.totalEntries === 'number' ? stats.totalEntries : 'Unknown'
+            typeof stats['totalEntries'] === 'number' ? stats['totalEntries'] : 'Unknown'
 
         let totalRelationships: number | string = 'Unknown'
         let avgPerEntry: number | string = 'Unknown'
         let graphDensity = 'Unknown'
-        const rc = stats.relationshipComplexity
-        if (rc !== null && rc !== undefined && typeof rc === 'object') {
+        const rc = stats['relationshipComplexity']
+        if (isRecord(rc)) {
             totalRelationships =
-                typeof rc.totalRelationships === 'number' ? rc.totalRelationships : 'Unknown'
-            avgPerEntry = typeof rc.avgPerEntry === 'number' ? rc.avgPerEntry : 'Unknown'
-            if (typeof rc.density === 'number') {
-                graphDensity = (rc.density * 100).toFixed(2) + '%'
+                typeof rc['totalRelationships'] === 'number' ? rc['totalRelationships'] : 'Unknown'
+            avgPerEntry = typeof rc['avgPerEntry'] === 'number' ? rc['avgPerEntry'] : 'Unknown'
+            if (typeof rc['density'] === 'number') {
+                graphDensity = (rc['density'] * 100).toFixed(2) + '%'
             }
         }
 

@@ -97,6 +97,59 @@ function validateRootBatchScope(
     return undefined
 }
 
+function resolveTeamBatchItemScope(
+    e: TeamBatchCreateInput['entries'][number],
+    input: TeamBatchCreateInput,
+    config: ToolHandlerConfig | undefined,
+    registry: ReturnType<typeof activeProjectRegistry>,
+    scopeCache: Map<string, { targetWorkspaceId: string; projectNumber: number }>
+):
+    | { errorResponse: Record<string, unknown> }
+    | { targetWorkspaceId: string; projectNumber: number } {
+    const namedWorkspace = e.workspace_id ?? input.workspace_id
+    const inheritedProject = inheritBatchProjectNumber(
+        e.workspace_id,
+        e.project_number,
+        input.workspace_id,
+        input.project_number
+    )
+    const effectiveProject = typeof inheritedProject === 'number' ? inheritedProject : undefined
+    const scopeKey = `${namedWorkspace ?? '\x01'}\0${effectiveProject ?? ''}`
+    const cachedScope = scopeCache.get(scopeKey)
+    if (cachedScope !== undefined) return cachedScope
+
+    const resolved = resolveProjectContext(
+        { workspace_id: namedWorkspace, project_number: effectiveProject },
+        config
+    )
+    const projectNumber = resolveBatchItemProjectNumber(namedWorkspace, effectiveProject, config)
+    if (projectNumber === undefined || projectNumber === null) {
+        return {
+            errorResponse: {
+                success: false,
+                error: 'Missing project_number. Each entry in the batch MUST provide a valid project_number or name a registered workspace.',
+                code: 'VALIDATION_ERROR',
+                category: 'validation',
+                suggestion: 'Specify the project_number for every entry, or name a registered workspace whose project is already known.',
+                recoverable: true,
+            },
+        }
+    }
+    const explicitDefault = namedWorkspace?.trim().toLowerCase() === 'default'
+    const workspaceId = resolveWriteWorkspaceId(
+        explicitDefault ? 'default' : resolved.workspaceId !== 'default' ? resolved.workspaceId : namedWorkspace,
+        projectNumber,
+        config
+    )
+    const paired = pairStoredScope(workspaceId, projectNumber, registry)
+    const computed = {
+        targetWorkspaceId: paired.workspaceId ?? workspaceId,
+        projectNumber: paired.projectNumber ?? projectNumber,
+    }
+    scopeCache.set(scopeKey, computed)
+    return computed
+}
+
 function validateTeamBatchCreateEntries(
     input: TeamBatchCreateInput,
     teamDb: TeamDbInstance,
@@ -106,6 +159,7 @@ function validateTeamBatchCreateEntries(
     if (rootError !== undefined) return rootError
 
     const registry = activeProjectRegistry(config?.projectRegistry)
+    const scopeCache = new Map<string, { targetWorkspaceId: string; projectNumber: number }>()
     const authorCache = new Map<string, ReturnType<typeof resolveTeamCreateAuthor>>()
     const resolvedEntries: ResolvedBatchCreateItem[] = []
     for (const e of input.entries) {
@@ -121,39 +175,9 @@ function validateTeamBatchCreateEntries(
                 },
             }
         }
-        const namedWorkspace = e.workspace_id ?? input.workspace_id
-        const inheritedProject = inheritBatchProjectNumber(
-            e.workspace_id,
-            e.project_number,
-            input.workspace_id,
-            input.project_number
-        )
-        const effectiveProject = typeof inheritedProject === 'number' ? inheritedProject : undefined
-        const resolved = resolveProjectContext(
-            { workspace_id: namedWorkspace, project_number: effectiveProject },
-            config
-        )
-        const projectNumber = resolveBatchItemProjectNumber(namedWorkspace, effectiveProject, config)
-        if (projectNumber === undefined || projectNumber === null) {
-            return {
-                errorResponse: {
-                    success: false,
-                    error: 'Missing project_number. Each entry in the batch MUST provide a valid project_number or name a registered workspace.',
-                    code: 'VALIDATION_ERROR',
-                    category: 'validation',
-                    suggestion: 'Specify the project_number for every entry, or name a registered workspace whose project is already known.',
-                    recoverable: true,
-                },
-            }
-        }
-        const explicitDefault = namedWorkspace?.trim().toLowerCase() === 'default'
-        const workspaceId = resolveWriteWorkspaceId(
-            explicitDefault ? 'default' : resolved.workspaceId !== 'default' ? resolved.workspaceId : namedWorkspace,
-            projectNumber,
-            config
-        )
-        const paired = pairStoredScope(workspaceId, projectNumber, registry)
-        const targetWorkspaceId = paired.workspaceId ?? workspaceId
+        const scopeRes = resolveTeamBatchItemScope(e, input, config, registry, scopeCache)
+        if ('errorResponse' in scopeRes) return scopeRes
+        const { targetWorkspaceId, projectNumber: resolvedProjectNumber } = scopeRes
         const authorCacheKey = `${e.author ?? ''}\0${targetWorkspaceId}`
         let authorResult = authorCache.get(authorCacheKey)
         if (authorResult === undefined) {
@@ -165,7 +189,7 @@ function validateTeamBatchCreateEntries(
         resolvedEntries.push({
             e,
             author: authorResult.author,
-            projectNumber: paired.projectNumber ?? projectNumber,
+            projectNumber: resolvedProjectNumber,
             workspaceId: targetWorkspaceId,
         })
     }

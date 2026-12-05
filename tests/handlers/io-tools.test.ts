@@ -38,6 +38,8 @@ vi.mock('../../src/markdown/index.js', () => ({
 
 vi.mock('../../src/utils/security-utils.js', () => ({
     assertSafeDirectoryPath: vi.fn(),
+    assertSafeDirectoryPathAsync: vi.fn().mockResolvedValue(undefined),
+    assertSafeChildFileAsync: vi.fn().mockResolvedValue(undefined),
     assertAllowedPathBoundaries: vi.fn(),
 }))
 

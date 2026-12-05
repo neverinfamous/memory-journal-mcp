@@ -31,7 +31,8 @@ function resolveBatchEntryScope(
     e: BatchEntryInput,
     rootProjectNumber: number | undefined,
     context: ToolContext,
-    rootWorkspaceId?: string
+    rootWorkspaceId?: string,
+    scopeCache?: Map<string, { wsId: string; pNumber: number }>
 ): ResolvedBatchScope {
     if (e.workspace_id?.trim() === '*' || rootWorkspaceId?.trim() === '*') {
         throw new ValidationError(
@@ -46,9 +47,16 @@ function resolveBatchEntryScope(
         rootProjectNumber
     )
     const requestedProject = typeof inheritedProject === 'number' ? inheritedProject : undefined
+    const requestedWs = e.workspace_id ?? rootWorkspaceId
+    const cacheKey = `${requestedWs ?? '\x01'}\0${requestedProject ?? ''}`
+    const cached = scopeCache?.get(cacheKey)
+    if (cached !== undefined) {
+        return { e, wsId: cached.wsId, pNumber: cached.pNumber }
+    }
+
     const resolved = resolveProjectContext(
         {
-            workspace_id: e.workspace_id ?? rootWorkspaceId,
+            workspace_id: requestedWs,
             project_number: requestedProject,
         },
         context.config
@@ -65,6 +73,7 @@ function resolveBatchEntryScope(
             `project_number is required. Batch entry must be assigned to a valid project (failed to resolve project_number for workspace '${wsId}'). To find your project_number, read memory://agent-context/<repo> via read_resource, call mj.core.listProjects(), or check memory://briefing/<project-name>.`
         )
     }
+    scopeCache?.set(cacheKey, { wsId, pNumber })
     return { e, wsId, pNumber }
 }
 
@@ -119,8 +128,9 @@ export async function prepareBatchCreateInputs(
     rootWorkspaceId?: string
 ): Promise<PreparedBatchEntry[]> {
     if (entries.length === 0) return []
+    const scopeCache = new Map<string, { wsId: string; pNumber: number }>()
     const scopedEntries = entries.map((e) =>
-        resolveBatchEntryScope(e, rootProjectNumber, context, rootWorkspaceId)
+        resolveBatchEntryScope(e, rootProjectNumber, context, rootWorkspaceId, scopeCache)
     )
     const prefetchedCommitFiles = await prefetchBatchCommitFiles(
         scopedEntries.map((item) => ({

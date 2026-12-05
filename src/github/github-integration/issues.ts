@@ -1,4 +1,5 @@
 import { logger } from '../../utils/logger.js'
+import { isRecord } from '../../utils/type-guards.js'
 import type { GitHubClient } from './client.js'
 import type { GitHubIssue } from '../../types/index.js'
 import type { IssueDetails } from './types.js'
@@ -20,12 +21,11 @@ function isCachedIssueOrPrSummaryOrNull(
     value: unknown
 ): value is IssueOrPrSummary | null {
     if (value === null) return true
-    if (typeof value !== 'object') return false
-    const v = value as Partial<IssueOrPrSummary>
+    if (!isRecord(value)) return false
     return (
-        (v.kind === 'issue' || v.kind === 'pull_request') &&
-        typeof v.title === 'string' &&
-        (v.state === 'OPEN' || v.state === 'CLOSED' || v.state === 'MERGED')
+        (value['kind'] === 'issue' || value['kind'] === 'pull_request') &&
+        typeof value['title'] === 'string' &&
+        (value['state'] === 'OPEN' || value['state'] === 'CLOSED' || value['state'] === 'MERGED')
     )
 }
 
@@ -173,14 +173,12 @@ export class IssuesManager {
 
             const issue = response.data
             const isPr = Boolean(issue.pull_request)
-            const prMergedAt =
+            const hasMergedAt =
                 isPr &&
-                typeof issue.pull_request === 'object' &&
-                issue.pull_request !== null &&
-                'merged_at' in issue.pull_request
-                    ? (issue.pull_request as { merged_at?: string | null }).merged_at
-                    : undefined
-            const state: IssueOrPrSummary['state'] = prMergedAt
+                isRecord(issue.pull_request) &&
+                typeof issue.pull_request['merged_at'] === 'string' &&
+                issue.pull_request['merged_at'].length > 0
+            const state: IssueOrPrSummary['state'] = hasMergedAt
                 ? 'MERGED'
                 : issue.state === 'open'
                   ? 'OPEN'
@@ -231,22 +229,27 @@ export class IssuesManager {
         if (cached !== null) return cached
 
         try {
+            const perPage = Math.min(Math.max(1, _limit), 100)
             const response = await this.client.octokit.issues.listComments({
                 owner,
                 repo,
                 issue_number: issueNumber,
-                per_page: _limit,
+                per_page: perPage,
                 sort: 'created',
                 direction: 'asc',
             })
 
-            const comments = response.data.slice(0, _limit).map((comment) => ({
+            const comments = response.data.slice(0, perPage).map((comment) => ({
                 author: comment.user?.login ?? 'unknown',
                 body: comment.body ?? '',
                 createdAt: comment.created_at,
             }))
 
-            this.client.setCache(cacheKey, { requestedLimit: _limit, items: comments })
+            this.client.setCache(cacheKey, {
+                requestedLimit: perPage,
+                items: comments,
+                exhaustive: response.data.length < perPage,
+            })
             return comments
         } catch (error) {
             logger.error('Failed to get issue comments', {

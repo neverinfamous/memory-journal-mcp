@@ -5,7 +5,7 @@ import { formatHandlerError } from '../../utils/error-helpers.js'
 import { sendProgress } from '../../utils/progress-utils.js'
 import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
-import { resolveGitWorkingDir, runCheckEntryStaleness } from './git-staleness.js'
+import { resolveGitWorkingDirAsync, runCheckEntryStaleness } from './git-staleness.js'
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
 import { StrictProjectNumberSchema } from './schemas.js'
 import {
@@ -19,6 +19,9 @@ import {
     GitSearchOptionsSchema,
     GitSearchOptionsSchemaMcp,
     GitUnreleasedOptionsSchema,
+    normalizeGitHistoryInput,
+    normalizeGitReleaseInfoInput,
+    normalizeGitSearchInput,
 } from './git-schemas.js'
 import {
     fetchCommits,
@@ -41,6 +44,9 @@ export {
     GitSearchOptionsSchema,
     GitSearchOptionsSchemaMcp,
     GitUnreleasedOptionsSchema,
+    normalizeGitHistoryInput,
+    normalizeGitReleaseInfoInput,
+    normalizeGitSearchInput,
 } from './git-schemas.js'
 
 const MaxUnreleasedCountSchema = z.number().int().positive().max(5000)
@@ -79,18 +85,17 @@ async function executeGetCommitHistory(
     context: ToolContext
 ): Promise<Record<string, unknown> | ErrorResponse> {
     try {
-        const parsedMcp = GitHistoryOptionsSchemaMcp.parse(params ?? {})
-        const input = GitHistoryOptionsSchema.parse(parsedMcp)
-        const cwd = resolveGitWorkingDir(input, context.config)
+        const input = GitHistoryOptionsSchema.parse(normalizeGitHistoryInput(params ?? {}))
+        const cwd = await resolveGitWorkingDirAsync(input, context.config)
         if (input.uncommitted === true) {
             await sendProgress(context.progress, 0, 1, 'Fetching working-tree state...')
             const historyRequested =
-                parsedMcp.maxCount !== undefined ||
-                parsedMcp.ref !== undefined ||
-                parsedMcp.since !== undefined ||
-                parsedMcp.sortBy !== undefined ||
-                parsedMcp.scope !== undefined ||
-                parsedMcp.techDebtAudit === true
+                input.maxCount !== undefined ||
+                input.ref !== undefined ||
+                input.since !== undefined ||
+                input.sortBy !== undefined ||
+                input.scope !== undefined ||
+                input.techDebtAudit === true
             if (!historyRequested) {
                 const uncommitted = await fetchUncommittedWorkingTree(cwd, input.path)
                 return { success: true, commits: [], uncommitted }
@@ -120,9 +125,8 @@ async function executeSearchCommits(
     context: ToolContext
 ): Promise<Record<string, unknown> | ErrorResponse> {
     try {
-        const parsedMcp = GitSearchOptionsSchemaMcp.parse(params ?? {})
-        const input = GitSearchOptionsSchema.parse(parsedMcp)
-        const cwd = resolveGitWorkingDir(input, context.config)
+        const input = GitSearchOptionsSchema.parse(normalizeGitSearchInput(params ?? {}))
+        const cwd = await resolveGitWorkingDirAsync(input, context.config)
         await sendProgress(context.progress, 0, 1, `Searching commits for "${input.query}"...`)
         const commits = await fetchCommits(input, cwd)
         return { success: true, commits: fenceCommitEntries(commits) }
@@ -136,9 +140,8 @@ async function executeGetReleaseInfo(
     context: ToolContext
 ): Promise<Record<string, unknown> | ErrorResponse> {
     try {
-        const parsedMcp = GitReleaseInfoOptionsSchemaMcp.parse(params ?? {})
-        const input = GitReleaseInfoOptionsSchema.parse(parsedMcp)
-        const cwd = resolveGitWorkingDir(input, context.config)
+        const input = GitReleaseInfoOptionsSchema.parse(normalizeGitReleaseInfoInput(params ?? {}))
+        const cwd = await resolveGitWorkingDirAsync(input, context.config)
         await sendProgress(context.progress, 0, 1, 'Fetching release info...')
         const commits = await fetchCommits({ ref: input.ref, maxCount: 10 }, cwd)
         return { success: true, commits: fenceCommitEntries(commits) }
@@ -159,7 +162,7 @@ async function executeGetUnreleasedCommits(
                 : undefined
         const projectNumber = OptionalStrictProjectNumberSchema.parse(parsedMcp.project_number)
         const input = { ...parsedMcp, maxCount, project_number: projectNumber }
-        const cwd = resolveGitWorkingDir(input, context.config)
+        const cwd = await resolveGitWorkingDirAsync(input, context.config)
         await sendProgress(context.progress, 0, 1, 'Fetching unreleased commits...')
         const rawChangelog = await getUnreleasedChangelog(cwd, {
             ...(input.maxCount !== undefined ? { maxCount: input.maxCount } : {}),
@@ -187,7 +190,7 @@ async function executeAnalyzeCommitPatterns(
         const max = MaxPatternCommitsSchema.parse(parsedMcp.maxCount)
         const projectNumber = OptionalStrictProjectNumberSchema.parse(parsedMcp.project_number)
         const input = { ...parsedMcp, maxCount: max, project_number: projectNumber }
-        const cwd = resolveGitWorkingDir(input, context.config)
+        const cwd = await resolveGitWorkingDirAsync(input, context.config)
         const progress = context.progress
         await sendProgress(progress, 0, 2, 'Fetching commits for analysis...')
         const commits = await fetchCommits({ maxCount: max }, cwd)

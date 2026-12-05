@@ -241,9 +241,12 @@ function hydrateMissingTeamTags(
         (options.excludeTags !== undefined && options.excludeTags.length > 0)
     if (!hasTagFilters) return
 
-    const untaggedIds = resolvedEntries
-        .filter((entry) => !Array.isArray(entry.tags))
-        .map((entry) => entry.id)
+    const untaggedIds: number[] = []
+    for (const entry of resolvedEntries) {
+        if (!Array.isArray(entry.tags)) {
+            untaggedIds.push(entry.id)
+        }
+    }
     if (untaggedIds.length === 0) return
 
     const tagsMap = teamDb.getTagsForEntries(untaggedIds)
@@ -300,20 +303,27 @@ async function hydrateTeamVectorHits(
             progressive ??
             (await teamVectorManager.search(query, limit, threshold, options.workspaceId, options.projectNumber))
         const alreadyFiltered = progressive !== null
-        const missingIds = hits.filter((hit) => hit.entry === undefined).map((hit) => hit.entryId)
+        const missingIds: number[] = []
+        for (const hit of hits) {
+            if (hit.entry === undefined) missingIds.push(hit.entryId)
+        }
         const hydrated =
             missingIds.length > 0
                 ? teamDb.getEntriesByIds(missingIds, options.workspaceId ?? 'default')
                 : new Map<number, JournalEntry>()
         const resolvedEntries: JournalEntry[] = []
+        const resolvedIds: number[] = []
         for (const hit of hits) {
             const entry = hit.entry ?? hydrated.get(hit.entryId)
-            if (entry !== undefined) resolvedEntries.push(entry)
+            if (entry !== undefined) {
+                resolvedEntries.push(entry)
+                if (!alreadyFiltered) resolvedIds.push(entry.id)
+            }
         }
         hydrateMissingTeamTags(teamDb, resolvedEntries, options)
         const prefetchedAnchors = alreadyFiltered
             ? undefined
-            : prefetchAnchorsForChunk(teamDb, resolvedEntries.map((e) => e.id), options.workspaceId ?? 'default', options)
+            : prefetchAnchorsForChunk(teamDb, resolvedIds, options.workspaceId ?? 'default', options)
         for (const hit of hits) {
             const entry = hit.entry ?? hydrated.get(hit.entryId)
             if (entry !== undefined) {

@@ -9,7 +9,7 @@
 
 import type { RequestHandler } from 'express'
 import type { ProtectedResourceMetadata, ResourceServerConfig } from './types.js'
-import { SUPPORTED_SCOPES, BASE_SCOPES } from './scopes.js'
+import { isValidScope, SUPPORTED_SCOPES } from './scopes.js'
 import { logger } from '../utils/logger.js'
 
 // =============================================================================
@@ -136,7 +136,7 @@ export class OAuthResourceServer {
      */
     isScopeSupported(scope: string): boolean {
         // Check standard base scopes
-        if ((BASE_SCOPES as readonly string[]).includes(scope)) {
+        if (isValidScope(scope)) {
             return true
         }
 

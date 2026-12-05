@@ -14,6 +14,11 @@ import { callTool } from '../../src/handlers/tools/index.js'
 import { runWithAuthContext } from '../../src/auth/auth-context.js'
 import type { ToolContext } from '../../src/types/index.js'
 import { logger, type LogLevel } from '../../src/utils/logger.js'
+import { isRecord } from '../../src/utils/type-guards.js'
+
+function parseLogLevel(raw: string | undefined): LogLevel {
+    return raw === 'debug' || raw === 'info' || raw === 'warning' || raw === 'error' ? raw : 'info'
+}
 
 let db: DatabaseAdapter
 const runtime = new ServerRuntime()
@@ -87,7 +92,7 @@ beforeAll(async () => {
     if (!bundleProbe.journalApi) {
         throw new Error('Benchmark pre-flight failed for getOrCreateCodemodeBundle')
     }
-    const execProbe = (await runWithAuthContext(
+    const execProbe: unknown = await runWithAuthContext(
         {
             authenticated: true,
             claims: {
@@ -107,11 +112,11 @@ beforeAll(async () => {
                 undefined,
                 config
             )
-    )) as { success?: boolean; result?: unknown; error?: unknown }
-    if (execProbe.success !== true || execProbe.result !== 2) {
+    )
+    if (!isRecord(execProbe) || execProbe['success'] !== true || execProbe['result'] !== 2) {
         throw new Error(`Benchmark pre-flight failed for mj_execute_code: ${JSON.stringify(execProbe)}`)
     }
-    const rpcProbe = (await runWithAuthContext(
+    const rpcProbe: unknown = await runWithAuthContext(
         {
             authenticated: true,
             claims: {
@@ -131,8 +136,8 @@ beforeAll(async () => {
                 undefined,
                 config
             )
-    )) as { success?: boolean; result?: unknown; error?: unknown }
-    if (rpcProbe.success !== true || rpcProbe.result !== 5) {
+    )
+    if (!isRecord(rpcProbe) || rpcProbe['success'] !== true || rpcProbe['result'] !== 5) {
         throw new Error(`Benchmark pre-flight failed for mj_execute_code RPC: ${JSON.stringify(rpcProbe)}`)
     }
 })
@@ -145,7 +150,7 @@ afterAll(() => {
     if (savedDbEncKey !== undefined) process.env['DB_ENCRYPTION_KEY'] = savedDbEncKey
     if (savedLogLevel !== undefined) process.env['LOG_LEVEL'] = savedLogLevel
     else delete process.env['LOG_LEVEL']
-    logger.setLevel((savedLogLevel ?? 'info') as LogLevel)
+    logger.setLevel(parseLogLevel(savedLogLevel))
 })
 
 let codemodeBenchSink = 0
@@ -193,7 +198,7 @@ test('getOrCreateCodemodeBundle (warm cache hit x1000)', async ({ bench }) => {
 test('callTool mj_execute_code (warm worker scalar)', async ({ bench }) => {
     let scalarIter = 0
     await bench('callTool mj_execute_code (warm worker scalar)', async () => {
-        const res = (await runWithAuthContext(
+        const res: unknown = await runWithAuthContext(
             {
                 authenticated: true,
                 claims: {
@@ -213,8 +218,8 @@ test('callTool mj_execute_code (warm worker scalar)', async ({ bench }) => {
                     undefined,
                     config
                 )
-        )) as { success?: boolean; error?: unknown }
-        if (res.success !== true) {
+        )
+        if (!isRecord(res) || res['success'] !== true) {
             throw new Error(`Scalar bench failed: ${JSON.stringify(res)}`)
         }
     }).run()
@@ -223,7 +228,7 @@ test('callTool mj_execute_code (warm worker scalar)', async ({ bench }) => {
 test('callTool mj_execute_code (warm worker RPC)', async ({ bench }) => {
     let rpcIter = 0
     await bench('callTool mj_execute_code (warm worker RPC)', async () => {
-        const res = (await runWithAuthContext(
+        const res: unknown = await runWithAuthContext(
             {
                 authenticated: true,
                 claims: {
@@ -243,8 +248,8 @@ test('callTool mj_execute_code (warm worker RPC)', async ({ bench }) => {
                     undefined,
                     config
                 )
-        )) as { success?: boolean; error?: unknown }
-        if (res.success !== true) {
+        )
+        if (!isRecord(res) || res['success'] !== true) {
             throw new Error(`RPC bench failed: ${JSON.stringify(res)}`)
         }
     }).run()
@@ -254,7 +259,7 @@ test('callTool mj_execute_code (4x concurrent burst)', async ({ bench }) => {
     let burstIter = 0
     await bench('callTool mj_execute_code (4x concurrent burst)', async () => {
         const base = ++burstIter * 4
-        const results = (await Promise.all([0, 1, 2, 3].map((slot) =>
+        const results: unknown[] = await Promise.all([0, 1, 2, 3].map((slot) =>
             runWithAuthContext(
                 {
                     authenticated: true,
@@ -276,9 +281,9 @@ test('callTool mj_execute_code (4x concurrent burst)', async ({ bench }) => {
                         config
                     )
             )
-        ))) as { success?: boolean; error?: unknown }[]
+        ))
         for (const res of results) {
-            if (res.success !== true) {
+            if (!isRecord(res) || res['success'] !== true) {
                 throw new Error(`Concurrent burst bench failed: ${JSON.stringify(res)}`)
             }
         }

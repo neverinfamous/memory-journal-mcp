@@ -113,6 +113,43 @@ function appendSharedAnchorSuggestions(params: {
     }
 }
 
+function hydrateSemanticCandidatesAndTags(
+    unseenHits: { entryId: number; entry?: JournalEntry }[],
+    db: IDatabaseAdapter,
+    workspaceId: string
+): {
+    prehydratedById: Map<number, JournalEntry>
+    hydratedMap: Map<number, JournalEntry>
+    extraTags: ReadonlyMap<number, string[]> | undefined
+} {
+    const prehydratedById = new Map<number, JournalEntry>()
+    const missingIds: number[] = []
+    const missingTagIds: number[] = []
+    for (const h of unseenHits) {
+        if (h.entry !== undefined) {
+            prehydratedById.set(h.entryId, h.entry)
+            if (!Array.isArray(h.entry.tags)) missingTagIds.push(h.entryId)
+        } else {
+            missingIds.push(h.entryId)
+        }
+    }
+    const hydratedMap =
+        missingIds.length > 0
+            ? db.getEntriesByIds(missingIds, workspaceId)
+            : new Map<number, JournalEntry>()
+    for (const id of missingIds) {
+        const candidate = hydratedMap.get(id)
+        if (candidate !== undefined && !Array.isArray(candidate.tags)) {
+            missingTagIds.push(id)
+        }
+    }
+    const extraTags =
+        missingTagIds.length > 0 && typeof db.getTagsForEntries === 'function'
+            ? db.getTagsForEntries(missingTagIds)
+            : undefined
+    return { prehydratedById, hydratedMap, extraTags }
+}
+
 async function appendSemanticLinkSuggestions(params: {
     db: IDatabaseAdapter
     vectorManager: VectorSearchManager | undefined
@@ -144,27 +181,11 @@ async function appendSemanticLinkSuggestions(params: {
         const unseenHits = hits.filter((h) => !seenIds.has(h.entryId))
         if (unseenHits.length === 0) return
 
-        const prehydratedById = new Map<number, JournalEntry>()
-        const missingIds: number[] = []
-        for (const h of unseenHits) {
-            if (h.entry !== undefined) prehydratedById.set(h.entryId, h.entry)
-            else missingIds.push(h.entryId)
-        }
-        const hydratedMap =
-            missingIds.length > 0
-                ? db.getEntriesByIds(missingIds, workspaceId)
-                : new Map<number, JournalEntry>()
-        const missingTagIds: number[] = []
-        for (const h of unseenHits) {
-            const candidate = prehydratedById.get(h.entryId) ?? hydratedMap.get(h.entryId)
-            if (candidate !== undefined && !Array.isArray(candidate.tags)) {
-                missingTagIds.push(h.entryId)
-            }
-        }
-        const extraTags =
-            missingTagIds.length > 0 && typeof db.getTagsForEntries === 'function'
-                ? db.getTagsForEntries(missingTagIds)
-                : undefined
+        const { prehydratedById, hydratedMap, extraTags } = hydrateSemanticCandidatesAndTags(
+            unseenHits,
+            db,
+            workspaceId
+        )
 
         for (const h of unseenHits) {
             if (suggestions.length >= limit) break
@@ -282,7 +303,8 @@ export async function computeSuggestedLinks(params: {
     if (skipSemanticWhenDeterministicFound === true && suggestions.length > 0) {
         return suggestions
     }
-    const seenIds = new Set<number>([entry.id, ...suggestions.map((s) => s.targetId)])
+    const seenIds = new Set<number>([entry.id])
+    for (const s of suggestions) seenIds.add(s.targetId)
     await appendSemanticLinkSuggestions({
         db,
         vectorManager,

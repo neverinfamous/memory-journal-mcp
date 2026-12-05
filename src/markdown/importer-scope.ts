@@ -181,8 +181,8 @@ export function prefetchImportedEntriesById(
 export async function readMarkdownFilesParallel<T>(
     filenames: readonly string[],
     reader: (filename: string) => Promise<{ parsed?: T; skipped?: boolean }>,
-    beforeChunk?: (chunkIndex: number) => void,
-    afterChunk?: (chunkIndex: number) => void
+    beforeChunk?: (chunkIndex: number) => Promise<void> | void,
+    afterChunk?: (chunkIndex: number) => Promise<void> | void
 ): Promise<{
     parsedFiles: T[]
     skipped: number
@@ -193,7 +193,8 @@ export async function readMarkdownFilesParallel<T>(
     const errors: { file: string; error: string }[] = []
     const CONCURRENCY = 16
     for (let index = 0; index < filenames.length; index += CONCURRENCY) {
-        beforeChunk?.(index)
+        // eslint-disable-next-line no-await-in-loop
+        await beforeChunk?.(index)
         const chunk = filenames.slice(index, index + CONCURRENCY)
         // eslint-disable-next-line no-await-in-loop
         const outcomes = await Promise.all(
@@ -208,7 +209,8 @@ export async function readMarkdownFilesParallel<T>(
                 }
             })
         )
-        afterChunk?.(index)
+        // eslint-disable-next-line no-await-in-loop
+        await afterChunk?.(index)
         for (const item of outcomes) {
             if ('error' in item && item.error !== undefined) {
                 errors.push({ file: item.filename, error: item.error })

@@ -25,9 +25,14 @@ export const OPTIONAL_RUNTIME_GLOBALS = [
     'Float16Array',
 ] as const
 
+function isPlainGlobalRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null
+}
+
 function collectOptionalOuterBuiltins(): unknown[] {
     const out: unknown[] = []
-    const g = globalThis as Record<string, unknown>
+    const g: unknown = globalThis
+    if (!isPlainGlobalRecord(g)) return out
     for (const name of OPTIONAL_RUNTIME_GLOBALS) {
         if (g[name] !== undefined) out.push(g[name])
     }

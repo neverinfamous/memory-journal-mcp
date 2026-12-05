@@ -22,3 +22,9 @@ export const PRE_CHECKED_TOOL_REQUESTS = new WeakMap<object, PreCheckedToolGuard
 
 /** Tracks `toolArgs` objects bridged from `PRE_CHECKED_TOOL_REQUESTS` for `callTool()`. */
 export const PRE_CHECKED_TOOL_ARGS = new WeakMap<object, PreCheckedToolGuardSnapshot>()
+
+/**
+ * Tracks top-level tool argument objects already validated & preprocessed by the MCP SDK
+ * via `relaxInputSchemaForMcp`, so inner schema preprocessors skip duplicate normalization passes.
+ */
+export const SDK_PREPROCESSED_ARGS = new WeakSet()

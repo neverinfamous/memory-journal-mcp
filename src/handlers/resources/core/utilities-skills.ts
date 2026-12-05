@@ -8,7 +8,9 @@ import { ASSISTANT_FOCUSED, withPriority } from '../../../utils/resource-annotat
 import { hasUncOrWinDevicePrefix } from '../../../utils/path-safety.js'
 import {
     assertSafeDirectoryPath,
+    assertSafeDirectoryPathAsync,
     assertSafeFilePath,
+    assertSafeFilePathAsync,
     fenceNonCanonicalRefOrKey,
 } from '../../../utils/security-utils.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
@@ -39,13 +41,17 @@ export const READ_NOFOLLOW_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NOFOL
  * [BOUNDARY] Reject symlinked operator paths (or any symlinked ancestor directory) unless
  * their resolved target stays within explicitly configured `allowedRoots`.
  */
-async function hasSymlinkAncestorAsync(current: string, root: string): Promise<boolean> {
-    const st = await fs.promises.lstat(current).catch(() => null)
-    if (st?.isSymbolicLink() === true) return true
-    if (current === root) return false
-    const parent = path.dirname(current)
-    if (parent === current) return false
-    return hasSymlinkAncestorAsync(parent, root)
+async function hasSymlinkAncestorAsync(currentPath: string, root: string): Promise<boolean> {
+    let current = currentPath
+    for (;;) {
+        // eslint-disable-next-line no-await-in-loop
+        const st = await fs.promises.lstat(current).catch(() => null)
+        if (st?.isSymbolicLink() === true) return true
+        if (current === root) return false
+        const parent = path.dirname(current)
+        if (parent === current) return false
+        current = parent
+    }
 }
 
 /**
@@ -68,9 +74,9 @@ export async function assertOperatorPathNotSymlinkEscapeAsync(
         throw new Error('Symlinked target or ancestor directory is not permitted')
     }
     if (isDirectory) {
-        assertSafeDirectoryPath(targetPath, [...allowedRoots])
+        await assertSafeDirectoryPathAsync(targetPath, [...allowedRoots])
     } else {
-        assertSafeFilePath(targetPath, [...allowedRoots])
+        await assertSafeFilePathAsync(targetPath, [...allowedRoots])
     }
 }
 
@@ -135,7 +141,7 @@ const SKILLS_READ_CONCURRENCY = 16
 let cachedShippedSkillsDir: string | null | undefined
 
 /** Resolve the package's own skills/ directory (ships with npm package). */
-function getShippedSkillsDir(): string | undefined {
+async function getShippedSkillsDirAsync(): Promise<string | undefined> {
     if (cachedShippedSkillsDir !== undefined) {
         return cachedShippedSkillsDir ?? undefined
     }
@@ -143,9 +149,19 @@ function getShippedSkillsDir(): string | undefined {
         const thisFile = fileURLToPath(import.meta.url)
         let dir = path.dirname(thisFile)
         for (;;) {
-            if (fs.existsSync(path.join(dir, 'package.json'))) {
+            // eslint-disable-next-line no-await-in-loop
+            const hasPkg = await fs.promises.access(path.join(dir, 'package.json')).then(
+                () => true,
+                () => false
+            )
+            if (hasPkg) {
                 const shipped = path.join(dir, 'skills')
-                cachedShippedSkillsDir = fs.existsSync(shipped) ? shipped : null
+                // eslint-disable-next-line no-await-in-loop
+                const hasShipped = await fs.promises.access(shipped).then(
+                    () => true,
+                    () => false
+                )
+                cachedShippedSkillsDir = hasShipped ? shipped : null
                 return cachedShippedSkillsDir ?? undefined
             }
             const parent = path.dirname(dir)
@@ -167,7 +183,7 @@ async function readSingleSkillEntry(
 ): Promise<{ name: string; path: string; excerpt: string; source: string } | null> {
     const skillMdPath = path.join(dir, skillName, 'SKILL.md')
     try {
-        assertSafeFilePath(skillMdPath, [dir])
+        await assertSafeFilePathAsync(skillMdPath, [dir])
         const handle = await fs.promises.open(skillMdPath, READ_NOFOLLOW_FLAGS)
         let content: string
         try {
@@ -242,7 +258,7 @@ async function validateUserSkillsDir(userSkillsDir: string, allowedIoRoots: stri
         const safeRoots = hasUncOrWinDevicePrefix(userSkillsDir, allowedIoRoots)
             ? [...allowedIoRoots]
             : [...allowedIoRoots, userSkillsDir]
-        assertSafeDirectoryPath(userSkillsDir, safeRoots)
+        await assertSafeDirectoryPathAsync(userSkillsDir, safeRoots)
         await assertOperatorPathNotSymlinkEscapeAsync(userSkillsDir, allowedIoRoots, true)
     } catch (err) {
         logger.warning('Configured SKILLS_DIR_PATH failed validation', {
@@ -291,7 +307,7 @@ async function handleSkillsResource(
     const rawUserSkillsDir = context.briefingConfig?.skillsDirPath ?? process.env['SKILLS_DIR_PATH']
     const trimmedUserSkillsDir = rawUserSkillsDir?.trim()
     const userSkillsDir = trimmedUserSkillsDir !== '' ? trimmedUserSkillsDir : undefined
-    const shippedSkillsDir = getShippedSkillsDir()
+    const shippedSkillsDir = await getShippedSkillsDirAsync()
     const hasAnySource = !!userSkillsDir || !!shippedSkillsDir
 
     if (userSkillsDir) {

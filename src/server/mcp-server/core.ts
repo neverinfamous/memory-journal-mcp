@@ -202,6 +202,7 @@ export async function createServer(options: ServerOptions): Promise<void> {
             getServerInstance,
             runtime,
             configManager,
+            customToolHandlerConfig,
             shutdownMetrics,
             activeMetricsPath,
             closeDatabases,

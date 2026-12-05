@@ -377,7 +377,12 @@ function fuseHybridStoreResults(
         personalStoreRes.ftsResults.matchStrategy === 'fts_relaxed' ? ftsWeight * 0.5 : ftsWeight
     const teamFtsWeight =
         teamStoreRes?.ftsResults.matchStrategy === 'fts_relaxed' ? ftsWeight * 0.5 : ftsWeight
-    const personalFtsKeys = personalStoreRes.ftsResults.entries.map((e) => `personal:${String(e.id)}`)
+    const personalFtsKeys: string[] = []
+    const personalFtsById = new Map<number, JournalEntry>()
+    for (const e of personalStoreRes.ftsResults.entries) {
+        personalFtsKeys.push(`personal:${String(e.id)}`)
+        personalFtsById.set(e.id, e)
+    }
     const personalSemanticRanked = personalStoreRes.semanticResults.map((r) => ({
         key: `personal:${String(r.entryId)}`,
         score: readHitScore(r),
@@ -401,19 +406,14 @@ function fuseHybridStoreResults(
             : [personalFtsWeight, semanticWeight]
     const qualifiedFusionScores = computeQualifiedRRFScores(rankedLists, weights)
 
-    // Hydrate candidate pool before slicing so post-fusion metadata filters cannot under-fill `limit`
     const candidateCap = Math.min(Math.max(options.limit * 10, 200), 1000)
     const sortedKeys = [...qualifiedFusionScores.entries()]
         .sort((a, b) => b[1] - a[1])
         .slice(0, candidateCap)
         .map(([key]) => key)
-
-    return {
-        qualifiedFusionScores,
-        sortedKeys,
-        personalFtsById: new Map(personalStoreRes.ftsResults.entries.map((e) => [e.id, e])),
-        teamFtsById: new Map((teamStoreRes?.ftsResults.entries ?? []).map((e) => [e.id, e])),
-    }
+    const teamFtsById = new Map<number, JournalEntry>()
+    for (const e of teamStoreRes?.ftsResults.entries ?? []) teamFtsById.set(e.id, e)
+    return { qualifiedFusionScores, sortedKeys, personalFtsById, teamFtsById }
 }
 
 /**
@@ -442,29 +442,13 @@ export async function hybridSearch(
     const [personalStoreRes, teamStoreRes] = await Promise.all([
         queryStoreHybrid(query, db, vectorManager, options, overfetchLimit, options.isPersonal),
         canQueryTeam && teamDb !== undefined
-            ? queryStoreHybrid(
-                  query,
-                  teamDb,
-                  options.teamVectorManager,
-                  options,
-                  overfetchLimit,
-                  undefined
-              )
+            ? queryStoreHybrid(query, teamDb, options.teamVectorManager, options, overfetchLimit, undefined)
             : Promise.resolve(undefined),
     ])
 
     const { qualifiedFusionScores, sortedKeys, personalFtsById, teamFtsById } =
         fuseHybridStoreResults(personalStoreRes, teamStoreRes, options)
-    const combined = assembleHybridCandidates(
-        sortedKeys,
-        qualifiedFusionScores,
-        db,
-        teamDb,
-        canQueryTeam,
-        options,
-        personalFtsById,
-        teamFtsById
-    )
+    const combined = assembleHybridCandidates(sortedKeys, qualifiedFusionScores, db, teamDb, canQueryTeam, options, personalFtsById, teamFtsById)
     const isDegraded =
         personalStoreRes.ftsResults.degraded === true ||
         personalStoreRes.semanticDegraded ||
@@ -474,20 +458,9 @@ export async function hybridSearch(
     const ftsHighlights: SearchHighlight[] | undefined =
         options.includeHighlights === true
             ? [
-                  ...(personalStoreRes.ftsResults.highlights ?? []).map((h) => ({
-                      ...h,
-                      source: 'personal' as const,
-                  })),
-                  ...(teamStoreRes?.ftsResults.highlights ?? []).map((h) => ({
-                      ...h,
-                      source: 'team' as const,
-                  })),
+                  ...(personalStoreRes.ftsResults.highlights ?? []).map((h) => ({ ...h, source: 'personal' as const })),
+                  ...(teamStoreRes?.ftsResults.highlights ?? []).map((h) => ({ ...h, source: 'team' as const })),
               ]
             : undefined
-    return {
-        entries: combined,
-        fusionScores: qualifiedFusionScores,
-        degraded: isDegraded,
-        ...(ftsHighlights !== undefined ? { ftsHighlights } : {}),
-    }
+    return { entries: combined, fusionScores: qualifiedFusionScores, degraded: isDegraded, ...(ftsHighlights !== undefined ? { ftsHighlights } : {}) }
 }

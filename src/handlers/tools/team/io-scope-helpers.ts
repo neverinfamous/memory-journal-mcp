@@ -4,7 +4,7 @@
  */
 
 import * as fs from 'node:fs/promises'
-import { constants as fsConstants, realpathSync } from 'node:fs'
+import { constants as fsConstants } from 'node:fs'
 import * as path from 'node:path'
 import { z } from 'zod'
 import type { EntryType, JournalEntry, ToolContext } from '../../../types/index.js'
@@ -19,8 +19,8 @@ import { resolveWorkspaceFromFilePath } from '../../../utils/workspace-resolver.
 import { activeProjectRegistry, uniqueWorkspaceForProject } from '../../../utils/write-scope.js'
 import { resolveWriteWorkspaceId } from '../write-workspace.js'
 import {
-    assertSafeDirectoryPath,
-    assertSafeFilePath,
+    assertSafeChildFileAsync,
+    assertSafeDirectoryPathAsync,
 } from '../../../utils/security-utils.js'
 import { convertFile, exportEntriesToMarkdown } from '../../../markdown/index.js'
 import type { ExportableEntry, ParsedFile, SourceFormat } from '../../../markdown/index.js'
@@ -139,7 +139,7 @@ export async function executeTeamExportMarkdown(
 
     const { progress } = context
     const allowedRoots = context.config?.allowedIoRoots ?? []
-    assertSafeDirectoryPath(input.output_dir, allowedRoots)
+    await assertSafeDirectoryPathAsync(input.output_dir, allowedRoots)
     await sendProgress(progress, 0, 3, 'Fetching team entries...')
 
     const entries =
@@ -250,14 +250,13 @@ type ExternalReadOutcome =
 async function readAndConvertSingleExternalFile(
     sourceDir: string,
     filename: string,
-    allowedRoots: string[],
     sourceFormat: Parameters<typeof convertFile>[2],
     defaultEntryType: EntryType | undefined
 ): Promise<ExternalReadOutcome> {
     let handle
     try {
         const filepath = path.join(sourceDir, filename)
-        assertSafeFilePath(filepath, allowedRoots)
+        await assertSafeChildFileAsync(sourceDir, filename, filepath)
         handle = await fs.open(filepath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0))
         const stats = await handle.stat()
         if (!stats.isFile()) {
@@ -290,7 +289,6 @@ async function readAndConvertSingleExternalFile(
 
 async function readExternalMarkdownChunks(
     pinnedSourceDir: string,
-    allowedRoots: string[],
     mdFiles: string[],
     sourceFormat: SourceFormat,
     defaultEntryType: EntryType | undefined
@@ -305,16 +303,14 @@ async function readExternalMarkdownChunks(
     }
     await chunks.reduce<Promise<void>>(async (chain, chunk) => {
         await chain
-        if (realpathSync.native(pinnedSourceDir) !== pinnedSourceDir) {
+        if ((await fs.realpath(pinnedSourceDir)) !== pinnedSourceDir) {
             throw new Error('Source directory realpath changed during import scan.')
         }
-        assertSafeDirectoryPath(pinnedSourceDir, allowedRoots)
         const outcomes = await Promise.all(
             chunk.map((filename) =>
                 readAndConvertSingleExternalFile(
                     pinnedSourceDir,
                     filename,
-                    allowedRoots,
                     sourceFormat,
                     defaultEntryType
                 )
@@ -337,9 +333,9 @@ export async function readAndConvertExternalMarkdownFiles(
     allowedRoots: string[],
     progress: ToolContext['progress']
 ): Promise<{ parsedFiles: ParsedFile[]; errors: { file: string; error: string }[]; skipped: number }> {
-    assertSafeDirectoryPath(sourceDir, allowedRoots)
-    const pinnedSourceDir = realpathSync.native(sourceDir)
-    assertSafeDirectoryPath(pinnedSourceDir, allowedRoots)
+    await assertSafeDirectoryPathAsync(sourceDir, allowedRoots)
+    const pinnedSourceDir = await fs.realpath(sourceDir)
+    await assertSafeDirectoryPathAsync(pinnedSourceDir, allowedRoots)
     const MAX_DIRECTORY_SCAN_ENTRIES = 10_000
     const allMdFiles: string[] = []
     let scannedEntries = 0
@@ -361,7 +357,7 @@ export async function readAndConvertExternalMarkdownFiles(
     const mdFiles = allMdFiles.slice(0, limit)
 
     await sendProgress(progress, 1, 3, 'Converting external formats...')
-    return readExternalMarkdownChunks(pinnedSourceDir, allowedRoots, mdFiles, sourceFormat, defaultEntryType)
+    return readExternalMarkdownChunks(pinnedSourceDir, mdFiles, sourceFormat, defaultEntryType)
 }
 
 export type TeamImportContextAuthor =

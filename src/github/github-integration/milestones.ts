@@ -74,7 +74,11 @@ export class MilestonesManager {
 
             const result = response.data.map((ms) => mapGitHubMilestone(ms))
 
-            this.client.setCache(cacheKey, { requestedLimit: cappedLimit, items: result })
+            this.client.setCache(cacheKey, {
+                requestedLimit: cappedLimit,
+                items: result,
+                exhaustive: response.data.length < cappedLimit,
+            })
             return result
         } catch (error) {
             logger.error('Failed to get milestones', {

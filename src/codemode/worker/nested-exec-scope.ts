@@ -174,6 +174,7 @@ interface ShortcutDispatchInput {
     isolation: NestedExecIsolationOverrides | undefined
     healingEnabled?: boolean | undefined
     currentDepth: number
+    preParsedContext?: Record<string, unknown> | undefined
 }
 
 const MAX_NESTED_FASTPATH_DEPTH = 4
@@ -217,6 +218,7 @@ async function tryDispatchNestedShortcut(
     const {
         arg, argRec, rawNestedCode, narrowed, pinnedWorkspace, pinnedProjectNumber,
         effectiveReadonly, effectiveDryRun, effectiveUseTestDb, shimMj, healingEnabled,
+        preParsedContext,
     } = input
     if (healingEnabled === false) {
         const strictCode =
@@ -252,7 +254,9 @@ async function tryDispatchNestedShortcut(
     const codeToExec = rawNestedCode
     const dispatchEntry = (payload: unknown): unknown => dispatchNestedEntryPayload(payload, input)
     if (codeToExec === null) {
-        const scoped = mergeNestedSynthesizedScope(arg, argRec, narrowed, pinnedWorkspace, pinnedProjectNumber)
+        const scoped = mergeNestedSynthesizedScope(
+            arg, argRec, narrowed, pinnedWorkspace, pinnedProjectNumber, preParsedContext
+        )
         return {
             handled: true,
             value: await Promise.resolve(
@@ -266,7 +270,9 @@ async function tryDispatchNestedShortcut(
     if (!isQueryOnlyArg) {
         const natural = naturalLanguageEntry(codeToExec)
         if (natural !== undefined) {
-            const scoped = mergeNestedSynthesizedScope(natural, argRec, narrowed, pinnedWorkspace, pinnedProjectNumber)
+            const scoped = mergeNestedSynthesizedScope(
+                natural, argRec, narrowed, pinnedWorkspace, pinnedProjectNumber, preParsedContext
+            )
             return {
                 handled: true,
                 value: await Promise.resolve(
@@ -374,7 +380,7 @@ async function runValidatedNestedCall(p: ExecuteValidatedNestedParams): Promise<
                 pinnedWorkspace: p.pinnedWorkspace, pinnedProjectNumber: p.pinnedProjectNumber,
                 effectiveReadonly, effectiveDryRun, effectiveUseTestDb, shimMj: p.shimMj,
                 runIsolatedNestedCode: p.runIsolatedNestedCode, isolation, healingEnabled: p.healingEnabled,
-                currentDepth: p.currentDepth,
+                currentDepth: p.currentDepth, preParsedContext,
             }),
             shortcutTimeoutMs,
             p.activeTimers

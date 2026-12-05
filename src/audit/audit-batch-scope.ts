@@ -6,7 +6,7 @@
 import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
-import { isRecord } from '../utils/type-guards.js'
+import { isRecord, isUnknownArray } from '../utils/type-guards.js'
 
 export function firstNonEmptyString(a: unknown, b: unknown, c: unknown): string | undefined {
     if (typeof a === 'string' && a.trim() !== '') return a
@@ -42,12 +42,12 @@ const MAX_AUDIT_BATCH_SCOPE_ITEMS = 100
  * workspace/project instead of falling back to an unrelated active session project.
  */
 export function extractBatchArgsScope(args: Record<string, unknown>): BatchArgsScopeResult {
-    const rawItems = Array.isArray(args['entries'])
-        ? (args['entries'] as unknown[])
-        : Array.isArray(args['updates'])
-          ? (args['updates'] as unknown[])
-          : Array.isArray(args['items'])
-            ? (args['items'] as unknown[])
+    const rawItems = isUnknownArray(args['entries'])
+        ? args['entries']
+        : isUnknownArray(args['updates'])
+          ? args['updates']
+          : isUnknownArray(args['items'])
+            ? args['items']
             : undefined
     if (
         rawItems === undefined ||

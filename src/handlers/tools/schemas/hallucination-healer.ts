@@ -43,6 +43,7 @@ import {
 } from './hallucination-healer-metadata.js'
 import { logger } from '../../../utils/logger.js'
 import { getRequestContext } from '../../../utils/request-context.js'
+import { SDK_PREPROCESSED_ARGS } from '../../../server/mcp-server/tool-registration/healed-args-marker.js'
 import { getActiveProjectRegistry } from '../../../codemode/worker/registry-state.js'
 import {
     hasAccomplishedLikeHeader,
@@ -262,6 +263,7 @@ const UNMODIFIED_AGENT_HEAL_CACHE = new WeakMap<object, unknown>()
 export function healAgentHallucinations(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
+    if (SDK_PREPROCESSED_ARGS.has(val)) return val
 
     const rawReg = getActiveProjectRegistry()
     const regKey = rawReg ?? NO_AGENT_REGISTRY

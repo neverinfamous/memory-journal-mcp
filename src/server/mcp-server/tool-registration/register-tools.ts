@@ -36,6 +36,7 @@ import {
     ALREADY_HEALED_REQUESTS,
     PRE_CHECKED_TOOL_ARGS,
     PRE_CHECKED_TOOL_REQUESTS,
+    SDK_PREPROCESSED_ARGS,
 } from './healed-args-marker.js'
 import {
     MUTATING_TOOLS,
@@ -190,6 +191,7 @@ interface SyncBriefingCache {
 async function executeRegisteredTool(
     server: McpServer,
     tool: ToolRegistration,
+    hasInputSchema: boolean,
     hasOutputSchema: boolean,
     args: unknown,
     extra: unknown,
@@ -229,6 +231,9 @@ async function executeRegisteredTool(
         }
 
         const toolArgs = isRecord(args) ? args : {}
+        if (hasInputSchema && isRecord(args)) {
+            SDK_PREPROCESSED_ARGS.add(toolArgs)
+        }
         markValidatedToolInput(toolArgs, resolveEffectiveMaxToolInputElements(options.maxToolInputElements))
         if (typeof extra === 'object' && extra !== null) {
             if (ALREADY_HEALED_REQUESTS.has(extra)) {
@@ -277,6 +282,7 @@ function registerAllToolsOnServer(
     const syncCache: SyncBriefingCache = {}
     for (const tool of allTools) {
         const toolOptions = buildToolRegistrationOptions(tool)
+        const hasInputSchema = toolOptions.inputSchema !== undefined
         const hasOutputSchema = Boolean(tool.outputSchema)
 
         server.registerTool<StandardSchemaWithJSON, StandardSchemaWithJSON>(
@@ -286,6 +292,7 @@ function registerAllToolsOnServer(
                 executeRegisteredTool(
                     server,
                     tool,
+                    hasInputSchema,
                     hasOutputSchema,
                     args,
                     extra,

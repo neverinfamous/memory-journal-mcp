@@ -98,26 +98,6 @@ async function fetchAuditEntries(
     )
 }
 
-function computeSessionSummary(entries: AuditEntry[]): {
-    totalTokens: number
-    errorCount: number
-    totalDuration: number
-} {
-    let totalTokens = 0
-    let errorCount = 0
-    let totalDuration = 0
-    for (const e of entries) {
-        if (typeof e.tokenEstimate === 'number' && Number.isFinite(e.tokenEstimate)) {
-            totalTokens += e.tokenEstimate
-        }
-        if (typeof e.durationMs === 'number' && Number.isFinite(e.durationMs)) {
-            totalDuration += e.durationMs
-        }
-        if (!e.success) errorCount++
-    }
-    return { totalTokens, errorCount, totalDuration }
-}
-
 const CANONICAL_AUDIT_ID_RE =
     /^(?:resource:|prompt:)?(?:memory:\/\/[A-Za-z0-9_./-]+|[A-Za-z0-9_.:@-]{1,128})$/
 const ISO_AUDIT_TS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/
@@ -396,9 +376,17 @@ async function handleAuditResourceRead(
         }
     }
 
-    const sanitizedEntries = entries.map(sanitizeAuditEntryForEgress)
-    const { totalTokens, errorCount, totalDuration } = computeSessionSummary(sanitizedEntries)
-    const formattedEntries = sanitizedEntries.map((entry) => formatAuditEntryYaml(entry, true)).join('\n')
+    let totalTokens = 0
+    let errorCount = 0
+    let totalDuration = 0
+    const formattedEntries: string[] = []
+    for (const rawEntry of entries) {
+        const safe = sanitizeAuditEntryForEgress(rawEntry)
+        totalDuration += safe.durationMs
+        if (!safe.success) errorCount++
+        if (safe.tokenEstimate !== undefined) totalTokens += safe.tokenEstimate
+        formattedEntries.push(formatAuditEntryYaml(safe, true))
+    }
     const text =
         `audit_log: ${auditLogger.config.logPath}\n` +
         `entries_shown: ${String(entries.length)}\n` +
@@ -409,7 +397,7 @@ async function handleAuditResourceRead(
         `  error_count: ${String(errorCount)}\n` +
         `  dropped_count: ${String(auditLogger.droppedCount)}\n` +
         `  redact_mode: ${String(auditLogger.config.redact)}\n\n` +
-        formattedEntries
+        formattedEntries.join('\n')
 
     return {
         data: text,

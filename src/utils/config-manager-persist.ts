@@ -68,7 +68,7 @@ export function serializeConfigObject(
     isYaml: boolean
 ): string {
     if (!isYaml) return JSON.stringify(parsed, null, 2)
-    return (stringifyYaml as (value: unknown) => string)(parsed)
+    return stringifyYaml(parsed)
 }
 
 export interface RawConfigFileReadResult {

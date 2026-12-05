@@ -16,6 +16,7 @@ import {
     RELATIONSHIP_TYPE_KEYS,
     pickRecordField,
 } from '../../handlers/tools/schemas/entry-constants.js'
+import { isUseTestDbKey } from '../../utils/use-test-db-key.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { READ_ONLY_PROJECT_FILTER_METHODS } from '../normalizers/generic-field-aliases.js'
 
@@ -295,7 +296,7 @@ function flattenFilterObject(result: Record<string, unknown>): void {
             snakeK = 'project_number'
         }
         if (FORBIDDEN_DYNAMIC_KEYS.has(snakeK)) continue
-        if (snakeK.length >= 9 && snakeK.length <= 11 && snakeK.replace(/_/g, '').toLowerCase() === 'usetestdb') {
+        if (isUseTestDbKey(snakeK)) {
             preserveUseTestDbAlias(result, v)
             continue
         }

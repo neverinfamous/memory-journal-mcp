@@ -216,7 +216,6 @@ export class HttpTransport {
     /** Install the body-size guard, JSON parser and body-parser error responses. */
     private installBodyParsing(): void {
         const maxBody = this.config.maxBodySize ?? DEFAULT_MAX_BODY_BYTES
-        const jsonParser = express.json({ limit: maxBody }) as RequestHandler
         this.app.use((req: Request, res: Response, next: NextFunction) => {
             const contentLength = parseInt(req.headers['content-length'] ?? '0', 10)
             if (contentLength > maxBody) {
@@ -230,8 +229,9 @@ export class HttpTransport {
                 })
                 return
             }
-            jsonParser(req, res, next)
+            next()
         })
+        this.app.use(express.json({ limit: maxBody }))
 
         this.app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
             if (isRecord(err) && typeof err['type'] === 'string') {
@@ -303,7 +303,9 @@ export class HttpTransport {
         runtime: ServerRuntime,
         oauthInstalled = false
     ): void {
-        /* codeql[js/missing-rate-limiting] */ this.app.use(createPropagateContextMiddleware(this.config.stateless))
+        /* codeql[js/missing-rate-limiting] */ this.app.use(
+            createPropagateContextMiddleware(this.config.stateless, this.config.getDefaultRequestContext)
+        )
 
         this.app.get('/health', handleHealthCheck)
 

@@ -31,7 +31,7 @@ function hasGitAncestor(dir: string): boolean {
     return false
 }
 
-function buildAllowedGitRoots(
+export function buildAllowedGitRoots(
     config: ToolHandlerConfig | undefined,
     registry: ToolHandlerConfig['projectRegistry']
 ): string[] {
@@ -43,7 +43,7 @@ function buildAllowedGitRoots(
     ]
 }
 
-function formatRegisteredReposHint(registry: ToolHandlerConfig['projectRegistry']): string {
+export function formatRegisteredReposHint(registry: ToolHandlerConfig['projectRegistry']): string {
     const keys = Object.keys(registry ?? {})
     return keys.length > 0
         ? `Registered repositories: ${keys.join(', ')}.`
@@ -121,7 +121,7 @@ export function assertConsistentGitScope(
 
 const PATH_LIKE_GIT_TARGET_RE = /[/\\:%~]|^\s|\s$|^\.|\.$|\.\./
 
-function isPathLikeGitTarget(target: string): boolean {
+export function isPathLikeGitTarget(target: string): boolean {
     return target.includes('\0') || PATH_LIKE_GIT_TARGET_RE.test(target)
 }
 
@@ -144,7 +144,7 @@ function assertSafeGitTargetDirectory(target: string, allowedRoots: string[]): b
     }
 }
 
-function findRegistryRootForPath(
+export function findRegistryRootForPath(
     registry: ToolHandlerConfig['projectRegistry'],
     target: string
 ): string | undefined {
@@ -275,7 +275,7 @@ function normalizeGitTargetIdentity(
     return slug.toLowerCase()
 }
 
-function assertNoConflictingGitTargets(
+export function assertNoConflictingGitTargets(
     input: GitWorkingDirInput,
     registry: ToolHandlerConfig['projectRegistry']
 ): void {
@@ -369,7 +369,7 @@ function validateExplicitGitCwd(
     return cwdPath
 }
 
-function assertNonBlankGitTargetFields(input: GitWorkingDirInput): void {
+export function assertNonBlankGitTargetFields(input: GitWorkingDirInput): void {
     for (const [key, val] of [
         ['repo', input.repo],
         ['repo_name', input.repo_name],

@@ -3,6 +3,10 @@ import * as path from 'node:path'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 
+function isRecordObj(val: unknown): val is Record<string, unknown> {
+    return typeof val === 'object' && val !== null && !Array.isArray(val)
+}
+
 function getDatabasePath(): string {
     const envDbPath = process.env['MEMORY_JOURNAL_DB_PATH'] || process.env['DB_PATH']
     if (envDbPath) {
@@ -13,9 +17,9 @@ function getDatabasePath(): string {
             process.env['MEMORY_JOURNAL_CONFIG'] ||
             path.resolve(os.homedir(), '.gemini', 'config', 'memory-journal.config.json')
         if (fs.existsSync(cfgPath)) {
-            const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as { dbPath?: string }
-            if (typeof parsed.dbPath === 'string' && parsed.dbPath.trim() !== '') {
-                const resolvedCfgDb = path.resolve(parsed.dbPath)
+            const parsed: unknown = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'))
+            if (isRecordObj(parsed) && typeof parsed['dbPath'] === 'string' && parsed['dbPath'].trim() !== '') {
+                const resolvedCfgDb = path.resolve(parsed['dbPath'])
                 if (fs.existsSync(resolvedCfgDb)) return resolvedCfgDb
             }
         }
@@ -42,10 +46,13 @@ function resolveEncryptionKey(): string | undefined {
     try {
         const configPath = path.resolve(os.homedir(), '.gemini', 'config', 'mcp_config.json')
         if (fs.existsSync(configPath)) {
-            const mcpConfig = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as {
-                mcpServers?: Record<string, { env?: { DB_ENCRYPTION_KEY?: string } }>
-            }
-            return mcpConfig.mcpServers?.['memory-journal-mcp']?.env?.DB_ENCRYPTION_KEY
+            const mcpConfig: unknown = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+            const servers = isRecordObj(mcpConfig) ? mcpConfig['mcpServers'] : undefined
+            const mj = isRecordObj(servers) ? servers['memory-journal-mcp'] : undefined
+            const env = isRecordObj(mj) ? mj['env'] : undefined
+            return isRecordObj(env) && typeof env['DB_ENCRYPTION_KEY'] === 'string'
+                ? env['DB_ENCRYPTION_KEY']
+                : undefined
         }
     } catch (err) {
         console.warn(
@@ -121,7 +128,7 @@ function checkUnassignedEntries(): void {
             return
         }
 
-        const rows = db.prepare(`
+        const rawRows: unknown = db.prepare(`
             SELECT id, entry_type, workspace_id, project_number, timestamp 
             FROM memory_journal 
             WHERE deleted_at IS NULL
@@ -132,19 +139,19 @@ function checkUnassignedEntries(): void {
                    OR project_number <= 0 
                    OR project_number IS NULL
               )
-        `).all() as Array<{
-            id: number
-            entry_type: string
-            workspace_id: string
-            project_number: number
-            timestamp: string
-        }>
+        `).all()
+        const rows = Array.isArray(rawRows) ? rawRows.filter(isRecordObj) : []
 
         if (rows.length > 0) {
             console.error(`\n❌ Workspace Isolation Validation Failed!`)
             console.error(`Found ${rows.length} unassigned or 'default' workspace entries in database '${dbPath}':\n`)
             for (const row of rows) {
-                console.error(`- Entry #${String(row.id)}: [Type: ${row.entry_type}, Workspace: '${row.workspace_id}', Project: #${String(row.project_number ?? 'null')}] (${row.timestamp})`)
+                const rowId = typeof row['id'] === 'number' || typeof row['id'] === 'string' ? String(row['id']) : '?'
+                const rowType = typeof row['entry_type'] === 'string' ? row['entry_type'] : '?'
+                const rowWs = typeof row['workspace_id'] === 'string' ? row['workspace_id'] : ''
+                const rowProj = typeof row['project_number'] === 'number' ? String(row['project_number']) : 'null'
+                const rowTs = typeof row['timestamp'] === 'string' ? row['timestamp'] : '?'
+                console.error(`- Entry #${rowId}: [Type: ${rowType}, Workspace: '${rowWs}', Project: #${rowProj}] (${rowTs})`)
             }
             console.error(`\n💡 All journal entries must be explicitly bound to a valid workspace and project number. Read resource memory://agent-context/{repo} to retrieve your project number.`)
             process.exitCode = 1

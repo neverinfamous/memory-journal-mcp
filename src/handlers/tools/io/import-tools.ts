@@ -27,15 +27,14 @@ async function readSingleExternalFile(
     fs: typeof FsPromises,
     path: typeof PathModule,
     openFlags: number,
-    assertSafeFilePath: (filepath: string, allowedRoots: string[]) => void,
+    assertSafeChildFileAsync: (rawDir: string, rawBase: string, filePath?: string) => Promise<void>,
     input: ReturnType<typeof ImportExternalSchema.parse>,
-    allowedRoots: string[],
     filename: string
 ): Promise<ExternalFileOutcome> {
     let handle
     try {
         const filepath = path.join(input.source_dir, filename)
-        assertSafeFilePath(filepath, allowedRoots)
+        await assertSafeChildFileAsync(input.source_dir, filename, filepath)
         handle = await fs.open(filepath, openFlags)
         const stats = await handle.stat()
         if (!stats.isFile()) {
@@ -60,14 +59,10 @@ async function readSingleExternalFile(
 async function readExternalFileChunks(
     fs: typeof FsPromises,
     path: typeof PathModule,
-    realpathNative: (target: string) => string,
     openFlags: number,
-    assertSafeDirectoryPath: (dirPath: string, allowedRoots: string[]) => void,
-    assertSafeFilePath: (filepath: string, allowedRoots: string[]) => void,
+    assertSafeChildFileAsync: (rawDir: string, rawBase: string, filePath?: string) => Promise<void>,
     pinnedInput: ReturnType<typeof ImportExternalSchema.parse>,
     pinnedSourceDir: string,
-    allowedRoots: string[],
-    scopedRoots: string[],
     mdFiles: string[]
 ): Promise<{
     parsedFiles: ParsedFile[]
@@ -85,19 +80,17 @@ async function readExternalFileChunks(
 
     await chunks.reduce(async (prev, chunk) => {
         await prev
-        if (realpathNative(pinnedSourceDir) !== pinnedSourceDir) {
+        if ((await fs.realpath(pinnedSourceDir)) !== pinnedSourceDir) {
             throw new Error('Source directory realpath changed during import scan.')
         }
-        assertSafeDirectoryPath(pinnedSourceDir, allowedRoots)
         const outcomes = await Promise.all(
             chunk.map((filename) =>
                 readSingleExternalFile(
                     fs,
                     path,
                     openFlags,
-                    assertSafeFilePath,
+                    assertSafeChildFileAsync,
                     pinnedInput,
-                    scopedRoots,
                     filename
                 )
             )
@@ -121,16 +114,15 @@ async function readAndConvertExternalFiles(
 }> {
     const fs = await import('node:fs/promises')
     const path = await import('node:path')
-    const { constants, realpathSync } = await import('node:fs')
-    const { assertSafeDirectoryPath, assertSafeFilePath } = await import(
+    const { constants } = await import('node:fs')
+    const { assertSafeDirectoryPathAsync, assertSafeChildFileAsync } = await import(
         '../../../utils/security-utils.js'
     )
 
-    assertSafeDirectoryPath(input.source_dir, allowedRoots)
-    const pinnedSourceDir = realpathSync.native(input.source_dir)
-    assertSafeDirectoryPath(pinnedSourceDir, allowedRoots)
+    await assertSafeDirectoryPathAsync(input.source_dir, allowedRoots)
+    const pinnedSourceDir = await fs.realpath(input.source_dir)
+    await assertSafeDirectoryPathAsync(pinnedSourceDir, allowedRoots)
     const pinnedInput = { ...input, source_dir: pinnedSourceDir }
-    const scopedRoots = [pinnedSourceDir]
     const MAX_DIRECTORY_SCAN_ENTRIES = 10_000
     const allMdFiles: string[] = []
     let scannedEntries = 0
@@ -154,14 +146,10 @@ async function readAndConvertExternalFiles(
     return await readExternalFileChunks(
         fs,
         path,
-        realpathSync.native,
         openFlags,
-        assertSafeDirectoryPath,
-        assertSafeFilePath,
+        assertSafeChildFileAsync,
         pinnedInput,
         pinnedSourceDir,
-        allowedRoots,
-        scopedRoots,
         mdFiles
     )
 }

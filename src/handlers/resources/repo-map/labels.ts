@@ -266,10 +266,11 @@ export function extractDeterministicFileLabel(
 
 export async function extractDeterministicFileLabelAsync(
     canonicalRoot: string,
-    relPosix: string
+    relPosix: string,
+    verifiedDirs?: Map<string, Promise<boolean>>
 ): Promise<string | null> {
     const fullPath = path.join(canonicalRoot, ...relPosix.split('/'))
-    const head = await readSmallRegularFileAsync(canonicalRoot, fullPath, MAX_HEADER_BYTES)
+    const head = await readSmallRegularFileAsync(canonicalRoot, fullPath, MAX_HEADER_BYTES, verifiedDirs)
     return head !== null ? classifyHeaderLabel(relPosix, head) : null
 }
 
@@ -348,13 +349,18 @@ export async function hydrateNodeLabelsAsync(
         batches.push(targets.slice(i, i + HEADER_READ_CONCURRENCY))
     }
     let headerLabelsUsed = 0
+    const verifiedDirs = new Map<string, Promise<boolean>>()
     await batches.reduce<Promise<void>>(
         (chain, batch) =>
             chain.then(async () => {
                 const results = await Promise.all(
                     batch.map(async (node) => ({
                         node,
-                        inferred: await extractDeterministicFileLabelAsync(canonicalRoot, node.relPath),
+                        inferred: await extractDeterministicFileLabelAsync(
+                            canonicalRoot,
+                            node.relPath,
+                            verifiedDirs
+                        ),
                     }))
                 )
                 for (const { node, inferred } of results) {

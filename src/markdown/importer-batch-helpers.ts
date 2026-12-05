@@ -36,6 +36,10 @@ export function mapImportedAnchors(
     })
 }
 
+export type TryQueueBatchImportUpdateResult =
+    | { queued: true }
+    | { queued: false; validated?: ReturnType<typeof validateImportedFileEntry> }
+
 export function tryQueueBatchImportUpdate(
     file: ParsedFile,
     db: IDatabaseAdapter,
@@ -43,9 +47,9 @@ export function tryQueueBatchImportUpdate(
     prefetchedById: ReturnType<typeof prefetchImportedEntriesById>,
     batchAuthorCache: ImportBatchAuthorCache,
     queue: PendingImportBatchUpdate[]
-): boolean {
+): TryQueueBatchImportUpdateResult {
     const { metadata } = file
-    if (metadata.mj_id === undefined) return false
+    if (metadata.mj_id === undefined) return { queued: false }
     const validated = validateImportedFileEntry(
         file,
         db,
@@ -53,7 +57,7 @@ export function tryQueueBatchImportUpdate(
         prefetchedById,
         batchAuthorCache
     )
-    if (!validated.existing) return false
+    if (!validated.existing) return { queued: false, validated }
 
     const mappedAnchors = mapImportedAnchors(metadata.anchors)
     queue.push({
@@ -74,7 +78,7 @@ export function tryQueueBatchImportUpdate(
             workspaceId: validated.effectiveWsId,
         },
     })
-    return true
+    return { queued: true }
 }
 
 export function applyBatchImportUpdates(

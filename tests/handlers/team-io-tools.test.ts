@@ -32,6 +32,8 @@ vi.mock('../../src/utils/security-utils.js', async (importOriginal) => {
         resolveAuthor: vi.fn().mockReturnValue('TestAuthor'),
         resolveAuthenticatedAuthor: vi.fn().mockReturnValue('TestAuthor'),
         assertSafeDirectoryPath: vi.fn(),
+        assertSafeDirectoryPathAsync: vi.fn().mockResolvedValue(undefined),
+        assertSafeChildFileAsync: vi.fn().mockResolvedValue(undefined),
         assertAllowedPathBoundaries: vi.fn(),
     }
 })

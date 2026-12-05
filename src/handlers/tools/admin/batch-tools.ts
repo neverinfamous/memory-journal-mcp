@@ -165,8 +165,12 @@ async function executeBatchCreateEntries(
     await sendProgress(progress, 0, 2, 'Creating entries...')
     const { created: results, errors } = db.createEntries(prepared.map((p) => p.input))
 
-    const failedIndexes = new Set(errors.map((e) => e.index))
-    const createdIndexes = input.entries.map((_, i) => i).filter((i) => !failedIndexes.has(i))
+    const failedIndexes = new Set<number>()
+    for (const err of errors) failedIndexes.add(err.index)
+    const createdIndexes: number[] = []
+    for (let i = 0; i < input.entries.length; i++) {
+        if (!failedIndexes.has(i)) createdIndexes.push(i)
+    }
     const relationshipWarnings = await linkBatchEntries(
         context,
         input,

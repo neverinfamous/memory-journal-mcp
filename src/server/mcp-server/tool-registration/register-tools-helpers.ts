@@ -272,22 +272,23 @@ export function resolveActiveBriefingConfig(
 }
 
 /** Wrap `server.close` and `server.server.onclose` so non-HTTP `stdio` subscriptions release on close. */
-export function attachStdioCloseCleanup(server: Parameters<typeof globalSubscriptionManager.registerServer>[1]): void {
-    const unregister = (): void => {
-        globalSubscriptionManager.unregisterServerIfMatch('stdio', server)
-    }
-    const serverWithClose = server as {
+export function attachStdioCloseCleanup(
+    server: Parameters<typeof globalSubscriptionManager.registerServer>[1] & {
         close?: () => Promise<void>
         server?: { onclose?: (() => void) | undefined }
     }
-    const origClose = serverWithClose.close
-    if (typeof origClose === 'function') {
-        serverWithClose.close = async () => {
+): void {
+    const unregister = (): void => {
+        globalSubscriptionManager.unregisterServerIfMatch('stdio', server)
+    }
+    if (typeof server.close === 'function') {
+        const boundClose = server.close.bind(server)
+        server.close = async () => {
             unregister()
-            return origClose.call(server)
+            return boundClose()
         }
     }
-    const inner = serverWithClose.server
+    const inner = server.server
     if (inner !== undefined && typeof inner === 'object') {
         const prevOnClose = inner.onclose
         inner.onclose = () => {

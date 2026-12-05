@@ -301,8 +301,8 @@ describe('Pass 130 Performance Audit Remediations', () => {
         expect(isTeamRbacActive).not.toHaveBeenCalled()
     })
 
-    it('AP1–AP5: bumps AUDIT_PROMPT_REVISION to 2026-12-04-audit-pass136 and embeds Pass 130 gates', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-04-audit-pass136')
+    it('AP1–AP5: bumps AUDIT_PROMPT_REVISION to 2026-12-04-audit-pass137 and embeds Pass 130 gates', async () => {
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-04-audit-pass137')
         const perfDef = getPerformanceAuditPromptDefinition()
         const rendered = await Promise.resolve(
             perfDef.handler(
@@ -311,7 +311,7 @@ describe('Pass 130 Performance Audit Remediations', () => {
             )
         )
         const text = rendered.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-04-audit-pass136')
+        expect(text).toContain('Prompt revision: 2026-12-04-audit-pass137')
         expect(text).toContain("AND col != 'none'")
         expect(text).toContain('catalog-vs-payload scan inversions')
         expect(text).toContain('ID-only existence/template lookups')

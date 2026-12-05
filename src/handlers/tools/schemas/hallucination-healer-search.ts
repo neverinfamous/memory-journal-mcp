@@ -6,8 +6,9 @@ import { healSortByField, healIncludeArchivedField } from './hallucination-heale
 import { normalizeProjectFields } from './hallucination-healer-scope.js'
 import { parsePositiveProjectNumber } from '../../../utils/safe-positive-int.js'
 import { getRequestContext } from '../../../utils/request-context.js'
+import { SDK_PREPROCESSED_ARGS } from '../../../server/mcp-server/tool-registration/healed-args-marker.js'
+import { isRecord, isUnknownArray } from '../../../utils/type-guards.js'
 import { getActiveProjectRegistry } from '../../../codemode/worker/registry-state.js'
-import { isRecord } from '../../../utils/type-guards.js'
 import { ENTRY_TYPES } from '../../../types/entities.js'
 import {
     SESSION_SUMMARY_TAG_ALIASES,
@@ -279,8 +280,8 @@ const CANONICAL_SEARCH_KEYS = new Set([
 
 function hasAliasableTags(val: unknown): boolean {
     if (typeof val === 'string') return true
-    if (!Array.isArray(val)) return false
-    for (const item of val as unknown[]) {
+    if (!isUnknownArray(val)) return false
+    for (const item of val) {
         if (typeof item !== 'string') continue
         const lower = item.toLowerCase().trim()
         if (
@@ -325,6 +326,7 @@ function isCanonicalDirectSearchRecord(obj: Record<string, unknown>): boolean {
 export function healSearchPayload(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
+    if (SDK_PREPROCESSED_ARGS.has(val)) return val
 
     const activeReg = getActiveProjectRegistry() ?? NO_REGISTRY_SENTINEL
     if (UNMODIFIED_SEARCH_HEAL_CACHE.get(val) === activeReg) return val

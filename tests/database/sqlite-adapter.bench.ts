@@ -1,6 +1,6 @@
 import { test, beforeAll, afterAll } from 'vitest'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
-import { logger, type LogLevel } from '../../src/utils/logger.js'
+import { logger } from '../../src/utils/logger.js'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -142,7 +142,7 @@ afterAll(() => {
     if (savedDbEncKey !== undefined) process.env['DB_ENCRYPTION_KEY'] = savedDbEncKey
     if (savedLogLevel !== undefined) process.env['LOG_LEVEL'] = savedLogLevel
     else delete process.env['LOG_LEVEL']
-    logger.setLevel((savedLogLevel ?? 'info') as LogLevel)
+    logger.setLevel(savedLogLevel === 'debug' || savedLogLevel === 'info' || savedLogLevel === 'warning' || savedLogLevel === 'error' ? savedLogLevel : 'info')
 })
 
 let benchSink = 0
@@ -265,13 +265,15 @@ test('calculateImportance', async ({ bench }) => {
     if (benchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
+let createBenchCursor = 0
+
 test('createEntry', async ({ bench }) => {
     await bench('createEntry', () => {
         for (let i = 0; i < 10; i++) {
             const entry = writeDb.createEntry({
                 workspaceId: 'default',
                 projectNumber: 1,
-                content: 'Benchmark test entry content that represents a typical journal entry size.',
+                content: `Benchmark test entry content that represents a typical journal entry size #${String(++createBenchCursor)}.`,
                 entryType: 'project_decision',
                 tags: ['benchmark', 'test'],
             })

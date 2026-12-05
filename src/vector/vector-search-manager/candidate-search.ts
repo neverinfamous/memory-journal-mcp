@@ -212,7 +212,7 @@ export function resolveCandidates(
     }
 
     const entriesMap =
-        typeof (dbAdapter as { getEntriesByIds?: unknown }).getEntriesByIds === 'function'
+        typeof dbAdapter.getEntriesByIds === 'function'
             ? dbAdapter.getEntriesByIds(
                   candidates.map((c) => c.entryId),
                   targetWs

@@ -18,16 +18,16 @@ interface ZodDefLike {
     getter?: () => unknown
 }
 
-interface ZodLike {
-    shape?: Record<string, unknown>
-    _def?: ZodDefLike
-    def?: ZodDefLike
-    _zod?: { def?: ZodDefLike }
-    in?: unknown
-    out?: unknown
-    options?: unknown[]
-    innerType?: () => unknown
-    unwrap?: () => unknown
+type ZeroArgMethod = (this: Record<string, unknown>) => unknown
+
+function callZeroArgMethod(
+    obj: Record<string, unknown>,
+    method: 'innerType' | 'unwrap'
+): unknown {
+    const fn = obj[method]
+    const isZeroArg = (candidate: unknown): candidate is ZeroArgMethod =>
+        typeof candidate === 'function'
+    return isZeroArg(fn) ? fn.call(obj) : undefined
 }
 
 const WRAPPER_DEF_TYPES = new Set([
@@ -52,16 +52,27 @@ const WRAPPER_DEF_TYPES = new Set([
     'transform',
 ])
 
+function asZodDefRecord(val: unknown): ZodDefLike | undefined {
+    if (!isRecord(val)) return undefined
+    return val
+}
+
+function readZodDef(schema: Record<string, unknown>): ZodDefLike | undefined {
+    const zObj = schema['_zod']
+    if (isRecord(zObj) && isRecord(zObj['def'])) return asZodDefRecord(zObj['def'])
+    return asZodDefRecord(schema['def']) ?? asZodDefRecord(schema['_def'])
+}
+
 function checkDefAcceptsKey(
-    s: ZodLike,
+    s: Record<string, unknown>,
     def: ZodDefLike,
     key: string,
     visited: Set<unknown>
 ): boolean {
     if (isRecord(def.shape) && Object.hasOwn(def.shape, key)) return true
     const typeName = def.typeName ?? def.type
-    if ((typeName === 'ZodObject' || typeName === 'object') && isRecord(s.shape)) {
-        return Object.hasOwn(s.shape, key)
+    if ((typeName === 'ZodObject' || typeName === 'object') && isRecord(s['shape'])) {
+        return Object.hasOwn(s['shape'], key)
     }
     if (typeName === 'ZodIntersection' || typeName === 'intersection') {
         return (
@@ -74,40 +85,38 @@ function checkDefAcceptsKey(
         typeName === 'ZodDiscriminatedUnion' ||
         typeName === 'union'
     ) {
-        const opts = Array.isArray(def.options) ? def.options : Array.isArray(s.options) ? s.options : []
+        const opts = Array.isArray(def.options)
+            ? def.options
+            : Array.isArray(s['options'])
+              ? s['options']
+              : []
         return opts.some((opt) => checkSchemaAcceptsKey(opt, key, visited))
     }
     if (typeName === 'ZodLazy' || typeName === 'lazy') {
         const getter = def.getter
         const next =
-            typeof getter === 'function'
-                ? getter()
-                : typeof s.unwrap === 'function'
-                  ? s.unwrap()
-                  : undefined
+            typeof getter === 'function' ? getter() : callZeroArgMethod(s, 'unwrap')
         return next !== undefined ? checkSchemaAcceptsKey(next, key, visited) : false
     }
     if (typeName === 'ZodPipe' || typeName === 'pipe' || typeName === 'ZodPipeline') {
-        const inSchema = def.in ?? s.in
-        const inDef = isRecord(inSchema)
-            ? ((inSchema as ZodLike)._zod?.def ?? (inSchema as ZodLike).def ?? (inSchema as ZodLike)._def)
-            : undefined
+        const inSchema = def.in ?? s['in']
+        const inDef = isRecord(inSchema) ? readZodDef(inSchema) : undefined
         const inType = inDef?.typeName ?? inDef?.type
         if (inType !== 'ZodTransform' && inType !== 'transform') {
             if (checkSchemaAcceptsKey(inSchema, key, visited)) return true
         }
-        return checkSchemaAcceptsKey(def.out ?? s.out, key, visited)
+        return checkSchemaAcceptsKey(def.out ?? s['out'], key, visited)
     }
     if (typeName !== undefined && WRAPPER_DEF_TYPES.has(typeName)) {
         const innerCandidates = [
             def.in,
-            s.in,
+            s['in'],
             def.schema,
             def.innerType,
             def.out,
-            s.out,
-            typeof s.innerType === 'function' ? s.innerType() : undefined,
-            typeof s.unwrap === 'function' ? s.unwrap() : undefined,
+            s['out'],
+            callZeroArgMethod(s, 'innerType'),
+            callZeroArgMethod(s, 'unwrap'),
         ]
         if (innerCandidates.some((child) => checkSchemaAcceptsKey(child, key, visited))) {
             return true
@@ -145,19 +154,19 @@ function computeSchemaAcceptsKey(
             }
         }
 
-        const s = schema as ZodLike
-        if (isRecord(s.shape) && Object.hasOwn(s.shape, key)) return true
+        if (isRecord(schema) && isRecord(schema['shape']) && Object.hasOwn(schema['shape'], key)) return true
 
-        const def = s._zod?.def ?? s.def ?? s._def
-        if (def !== undefined && def !== null && checkDefAcceptsKey(s, def, key, visited)) {
+        const def = readZodDef(schema)
+        if (def !== undefined && checkDefAcceptsKey(schema, def, key, visited)) {
             return true
         }
-        if (Array.isArray(s.options) && s.options.some((opt) => computeSchemaAcceptsKey(opt, key, visited))) {
+        const directOpts = schema['options']
+        if (Array.isArray(directOpts) && directOpts.some((opt) => computeSchemaAcceptsKey(opt, key, visited))) {
             return true
         }
         return (
-            computeSchemaAcceptsKey(s.in, key, visited) ||
-            computeSchemaAcceptsKey(s.out, key, visited)
+            computeSchemaAcceptsKey(schema['in'], key, visited) ||
+            computeSchemaAcceptsKey(schema['out'], key, visited)
         )
     } finally {
         visited.delete(schema)

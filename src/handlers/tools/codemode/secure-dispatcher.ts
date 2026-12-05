@@ -5,6 +5,7 @@
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import { isUseTestDbKey } from '../../../utils/use-test-db-key.js'
+import { markFreshNormalizedRecord } from '../../../codemode/api/key-normalizer.js'
 import { injectProjectNames } from '../index.js'
 import { VERSION_AWARE_TOOL_NAMES } from './schemas.js'
 import { wrapWithMetrics } from '../../../observability/index.js'
@@ -20,6 +21,7 @@ import { getRequestContext, requestContextStorage } from '../../../utils/request
 import {
     exceedsMaxToolInputElements,
     getValidatedToolInputMax,
+    markValidatedToolInput,
     resolveEffectiveMaxToolInputElements,
 } from '../../../utils/tool-input-bounds.js'
 import { normalizeDispatchParams } from './dispatch-scope.js'
@@ -106,6 +108,9 @@ function extractTestDbOverride(toolParams: unknown):
     for (const key in toolParams) {
         if (Object.hasOwn(toolParams, key) && !isUseTestDbKey(key)) cloned[key] = toolParams[key]
     }
+    const validatedMax = getValidatedToolInputMax(toolParams)
+    if (validatedMax !== undefined) markValidatedToolInput(cloned, validatedMax)
+    markFreshNormalizedRecord(cloned)
     return { cleanToolParams: cloned, callUseTestDb: seenBool === true }
 }
 

@@ -40,7 +40,8 @@ export function resolveScopedTeamRole(
     author: string,
     defaultRole: TeamRole | 'denied',
     workspaceId?: string,
-    rbacKnownActive?: boolean
+    rbacKnownActive?: boolean,
+    directMemberKnownMissing?: boolean
 ): TeamRole | null {
     if (!teamDb || typeof teamDb.resolveTeamRole !== 'function') {
         return defaultRole === 'denied' ? null : defaultRole
@@ -53,9 +54,11 @@ export function resolveScopedTeamRole(
         ) {
             return 'admin'
         }
-        const directMember = teamDb.getTeamMember(author)
-        if (directMember !== null && directMember !== undefined) {
-            return normalizeResolvedRole(directMember.role)
+        if (directMemberKnownMissing !== true) {
+            const directMember = teamDb.getTeamMember(author)
+            if (directMember !== null && directMember !== undefined) {
+                return normalizeResolvedRole(directMember.role)
+            }
         }
         const canonical = canonicalizeTeamAuthor(teamDb, author, workspaceId)
         if (canonical !== author) {
@@ -268,6 +271,13 @@ export function enforceTeamToolRbac(
             assertRoleAuthorized(author, normalizeResolvedRole(directMember.role), requiredRole)
             return
         }
+        const defaultRole = config?.teamDefaultRole ?? 'denied'
+        for (const ws of workspaces) {
+            const targetWs = resolveTargetWorkspace(ws, config)
+            const role = resolveScopedTeamRole(teamDb, author, defaultRole, targetWs, true, true)
+            assertRoleAuthorized(author, role, requiredRole)
+        }
+        return
     }
     for (const ws of workspaces) {
         enforceTeamRbac(context, author, requiredRole, ws)

@@ -133,6 +133,10 @@ const DEDUP_ACCOMPLISHED_RE = /^#+\s+Accomplished/gim
 const DEDUP_UNFINISHED_RE = /^#+\s+Unfinished \/ Blocked/gim
 const DEDUP_CONTEXT_RE = /^#+\s+Context for Next Session/gim
 const DEDUP_COMMITS_RE = /^#+\s+Commits/gim
+const HAS_ACCOMPLISHED_HEADING_RE = /^#+\s+Accomplished/im
+const HAS_UNFINISHED_HEADING_RE = /^#+\s+Unfinished \/ Blocked/im
+const HAS_CONTEXT_HEADING_RE = /^#+\s+Context for Next Session/im
+const HAS_COMMITS_HEADING_RE = /^#+\s+Commits/im
 
 const CANONICAL_LEVEL_ONLY_MAP = new Map<string, string>([
     ['accomplished', '## Accomplished'],
@@ -233,10 +237,10 @@ export function healSessionSummaryContent(
     if (hasAllFourSingle && !ANY_COLLAPSE_NONE_RE.test(healed)) {
         const trimmed = healed.trim()
         if (
-            DEDUP_ACCOMPLISHED_RE.test(trimmed) &&
-            DEDUP_UNFINISHED_RE.test(trimmed) &&
-            DEDUP_CONTEXT_RE.test(trimmed) &&
-            DEDUP_COMMITS_RE.test(trimmed)
+            HAS_ACCOMPLISHED_HEADING_RE.test(trimmed) &&
+            HAS_UNFINISHED_HEADING_RE.test(trimmed) &&
+            HAS_CONTEXT_HEADING_RE.test(trimmed) &&
+            HAS_COMMITS_HEADING_RE.test(trimmed)
         ) {
             return trimmed
         }

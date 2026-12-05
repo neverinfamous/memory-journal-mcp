@@ -190,13 +190,13 @@ export function buildUniversalHighlights(
 
 /** Apply `compact` field stripping and/or surrogate-safe `max_content_chars` truncation. */
 export function applyCompactAndTruncation(
-    entries: readonly EntryWithSource[],
+    entries: EntryWithSource[],
     options: { compact?: boolean | undefined; maxContentChars?: number | undefined }
 ): EntryWithSource[] {
     const isCompact = options.compact === true
     const maxChars =
         options.maxContentChars ?? (isCompact ? DEFAULT_COMPACT_MAX_CHARS : undefined)
-    if (!isCompact && maxChars === undefined) return [...entries]
+    if (!isCompact && maxChars === undefined) return entries
 
     return entries.map((entry) => {
         let next: EntryWithSource

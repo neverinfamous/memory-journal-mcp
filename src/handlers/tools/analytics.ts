@@ -9,6 +9,7 @@ import type { ErrorResponse } from '../../types/error-types.js'
 import type { ToolDefinition, ToolContext } from '../../types/index.js'
 import { ValidationError } from '../../types/errors.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
+import { isRecord } from '../../utils/type-guards.js'
 import { resolveWorkspaceId } from '../../utils/workspace-resolver.js'
 import { activeProjectRegistry, alignedProjectFilter } from '../../utils/write-scope.js'
 import {
@@ -367,7 +368,7 @@ function executeGetStatistics(
             wsId,
             ...(effectiveProjectFilter !== undefined ? [effectiveProjectFilter] : [])
         )
-        return { success: true, ...(stats as object), groupBy: group_by }
+        return { success: true, ...(isRecord(stats) ? stats : {}), groupBy: group_by }
     } catch (err) {
         return formatHandlerError(err)
     }

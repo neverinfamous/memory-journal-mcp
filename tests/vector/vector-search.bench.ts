@@ -5,7 +5,7 @@ import {
 } from '../../src/vector/vector-search-manager/chunk-pooling.js'
 import { VectorSearchManager } from '../../src/vector/vector-search-manager/index.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
-import { logger, type LogLevel } from '../../src/utils/logger.js'
+import { logger } from '../../src/utils/logger.js'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -144,7 +144,7 @@ afterAll(async () => {
     if (savedDbEncKey !== undefined) process.env['DB_ENCRYPTION_KEY'] = savedDbEncKey
     if (savedLogLevel !== undefined) process.env['LOG_LEVEL'] = savedLogLevel
     else delete process.env['LOG_LEVEL']
-    logger.setLevel((savedLogLevel ?? 'info') as LogLevel)
+    logger.setLevel(savedLogLevel === 'debug' || savedLogLevel === 'info' || savedLogLevel === 'warning' || savedLogLevel === 'error' ? savedLogLevel : 'info')
 })
 
 let vectorBenchSink = 0

@@ -14,6 +14,7 @@ import { HELP_CONTENT } from '../../constants/server-instructions.js'
 import { ASSISTANT_FOCUSED, withCacheHints } from '../../utils/resource-annotations.js'
 import { logger } from '../../utils/logger.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
+import { isRecord } from '../../utils/type-guards.js'
 import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
 import { getAllToolNames, getToolGroup, isToolVisibleForFilter } from '../../filtering/tool-filter.js'
 import {
@@ -335,14 +336,15 @@ async function getAllToolDefinitionsAsync(context: ResourceContext): Promise<Min
         return tools
             .filter((t) => CANONICAL_TOOL_NAMES.has(t.name))
             .map((t) => {
-                const regWithGroup = t as typeof t & { group?: string }
+                const tObj: unknown = t
+                const rawGroup = isRecord(tObj) ? tObj['group'] : undefined
                 return {
                     name: t.name,
                     title: t.title ?? t.name,
                     description: t.description,
                     group:
-                        typeof regWithGroup.group === 'string' && regWithGroup.group.length > 0
-                            ? regWithGroup.group
+                        typeof rawGroup === 'string' && rawGroup.length > 0
+                            ? rawGroup
                             : inferGroupFromName(t.name),
                     inputSchema: t.inputSchema,
                     outputSchema: t.outputSchema,

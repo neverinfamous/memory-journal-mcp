@@ -3,6 +3,7 @@ import { ValidationError } from '../../types/errors.js'
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
 import { relaxedNumber, StrictProjectNumberSchema, StrictWorkspaceIdSchema } from './schemas.js'
 import { parseCanonicalPositiveInt, parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
+import { isRecord } from '../../utils/type-guards.js'
 
 function coerceRelaxed(v: number | string | undefined): number | undefined {
     if (v === undefined) return undefined
@@ -53,16 +54,104 @@ function checkMaxCountConflicts(
     d: { maxCount?: number | string | undefined; max_count?: number | string | undefined; limit?: number | string | undefined },
     ctx: z.RefinementCtx
 ): void {
-    const defined = [d.maxCount, d.max_count, d.limit]
-        .filter((v): v is number | string => v !== undefined)
-        .map((v) => coerceRelaxed(v))
-    if (defined.length > 1 && defined.some((v) => !Object.is(v, defined[0]))) {
+    const definedCount =
+        (d.maxCount !== undefined ? 1 : 0) +
+        (d.max_count !== undefined ? 1 : 0) +
+        (d.limit !== undefined ? 1 : 0)
+    if (definedCount < 2) return
+    const defined: (number | undefined)[] = []
+    if (d.maxCount !== undefined) defined.push(coerceRelaxed(d.maxCount))
+    if (d.max_count !== undefined) defined.push(coerceRelaxed(d.max_count))
+    if (d.limit !== undefined) defined.push(coerceRelaxed(d.limit))
+    if (defined.some((v) => !Object.is(v, defined[0]))) {
         ctx.addIssue({
             code: 'custom',
             path: ['maxCount'],
             message: "Conflicting values provided for 'maxCount', 'max_count', or 'limit'.",
         })
     }
+}
+
+function coerceGitCountValue(val: unknown): unknown {
+    if (typeof val === 'number' || typeof val === 'string') return coerceRelaxed(val)
+    return val
+}
+
+function normalizeGitHistoryOrSearchInput(raw: unknown): unknown {
+    if (!isRecord(raw)) return raw
+    const rawMaxCount = raw['maxCount']
+    const rawMaxUnderscore = raw['max_count']
+    const rawLimit = raw['limit']
+    const countFields =
+        (rawMaxCount !== undefined ? 1 : 0) +
+        (rawMaxUnderscore !== undefined ? 1 : 0) +
+        (rawLimit !== undefined ? 1 : 0)
+    if (countFields >= 2) {
+        const coerced: unknown[] = []
+        if (rawMaxCount !== undefined) coerced.push(coerceGitCountValue(rawMaxCount))
+        if (rawMaxUnderscore !== undefined) coerced.push(coerceGitCountValue(rawMaxUnderscore))
+        if (rawLimit !== undefined) coerced.push(coerceGitCountValue(rawLimit))
+        if (coerced.some((v) => !Object.is(v, coerced[0]))) {
+            throw new ValidationError("Conflicting values provided for 'maxCount', 'max_count', or 'limit'.")
+        }
+    }
+    if (raw['sortBy'] !== undefined && raw['sort_by'] !== undefined && raw['sortBy'] !== raw['sort_by']) {
+        throw new ValidationError("Conflicting values provided for 'sortBy' and 'sort_by'.")
+    }
+    if (
+        raw['techDebtAudit'] !== undefined &&
+        raw['tech_debt_audit'] !== undefined &&
+        raw['techDebtAudit'] !== raw['tech_debt_audit']
+    ) {
+        throw new ValidationError("Conflicting values provided for 'techDebtAudit' and 'tech_debt_audit'.")
+    }
+
+    const needsMaxCountCoerce = typeof rawMaxCount === 'string'
+    const needsProjCoerce = typeof raw['project_number'] === 'string'
+    if (
+        rawMaxUnderscore === undefined &&
+        rawLimit === undefined &&
+        raw['sort_by'] === undefined &&
+        raw['tech_debt_audit'] === undefined &&
+        !needsMaxCountCoerce &&
+        !needsProjCoerce
+    ) {
+        return raw
+    }
+
+    const out: Record<string, unknown> = { ...raw }
+    const effectiveMax = rawMaxCount ?? rawMaxUnderscore ?? rawLimit
+    if (rawMaxUnderscore !== undefined) Reflect.deleteProperty(out, 'max_count')
+    if (rawLimit !== undefined) Reflect.deleteProperty(out, 'limit')
+    if (effectiveMax !== undefined && (needsMaxCountCoerce || rawMaxCount === undefined)) {
+        out['maxCount'] = coerceGitCountValue(effectiveMax)
+    }
+    if (raw['sort_by'] !== undefined) {
+        out['sortBy'] ??= raw['sort_by']
+        Reflect.deleteProperty(out, 'sort_by')
+    }
+    if (raw['tech_debt_audit'] !== undefined) {
+        out['techDebtAudit'] ??= raw['tech_debt_audit']
+        Reflect.deleteProperty(out, 'tech_debt_audit')
+    }
+    if (typeof raw['project_number'] === 'string') {
+        out['project_number'] = coerceCanonicalProject(raw['project_number'])
+    }
+    return out
+}
+
+export function normalizeGitHistoryInput(raw: unknown): unknown {
+    return normalizeGitHistoryOrSearchInput(raw)
+}
+
+export function normalizeGitSearchInput(raw: unknown): unknown {
+    return normalizeGitHistoryOrSearchInput(raw)
+}
+
+export function normalizeGitReleaseInfoInput(raw: unknown): unknown {
+    if (!isRecord(raw)) return raw
+    if (typeof raw['project_number'] !== 'string') return raw
+    return { ...raw, project_number: coerceCanonicalProject(raw['project_number']) }
 }
 
 function checkHistoryAndSearchConflicts(

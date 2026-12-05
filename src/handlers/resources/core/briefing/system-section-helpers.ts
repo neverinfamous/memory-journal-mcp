@@ -53,6 +53,31 @@ export function resolveProjectRoot(startPath?: string): string {
     )
 }
 
+async function findPackageJsonRootAsync(startDir: string): Promise<string | undefined> {
+    let current = path.resolve(startDir)
+    while (current !== path.dirname(current)) {
+        // eslint-disable-next-line no-await-in-loop
+        const exists = await fsPromises.access(path.join(current, 'package.json')).then(
+            () => true,
+            () => false
+        )
+        if (exists) return current
+        current = path.dirname(current)
+    }
+    return undefined
+}
+
+/** Async non-blocking variant of `resolveProjectRoot`. */
+export async function resolveProjectRootAsync(startPath?: string): Promise<string> {
+    const cwdTarget =
+        startPath !== undefined && startPath !== '' ? startPath : process.cwd()
+    return (
+        (await findPackageJsonRootAsync(cwdTarget)) ??
+        (await findPackageJsonRootAsync(path.dirname(fileURLToPath(import.meta.url)))) ??
+        process.cwd()
+    )
+}
+
 function parseCommitImpactTrailer(raw: string | undefined): number | undefined {
     if (raw === undefined) return undefined
     const first = raw.split(',')[0]?.trim() ?? ''

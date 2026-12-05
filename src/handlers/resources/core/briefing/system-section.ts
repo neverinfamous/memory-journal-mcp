@@ -29,7 +29,7 @@ import {
     parseGitCommitLines,
     readCodeMapPathAsync,
     readLocalCheckAsync,
-    resolveProjectRoot,
+    resolveProjectRootAsync,
 } from './system-section-helpers.js'
 
 export { parseGitCommitLines }
@@ -193,7 +193,7 @@ async function loadCachedGitHistoryAsync(
     targetPath?: string | null
 ): Promise<GitHistorySummary | null> {
     if (commitCount <= 0 || targetPath === null) return null
-    const root = targetPath || resolveProjectRoot()
+    const root = targetPath || (await resolveProjectRootAsync())
     const cacheKey = `${normalizeCacheRoot(root)}::${String(commitCount)}`
     const cached = getCached(cachedGitHistory, cacheKey)
     if (cached.hit) return cached.value
@@ -227,7 +227,7 @@ async function readReadmeBadgeChunkAsync(root: string): Promise<string> {
 
 async function loadCachedTestHealthAsync(targetPath?: string | null): Promise<TestHealth | null> {
     if (targetPath === null) return null
-    const root = targetPath || resolveProjectRoot()
+    const root = targetPath || (await resolveProjectRootAsync())
     const cacheKey = normalizeCacheRoot(root)
     const cached = getCached(cachedTestHealth, cacheKey)
     if (cached.hit) return cached.value
@@ -264,7 +264,7 @@ async function loadCachedLastReleaseDaysAgoAsync(
     targetPath?: string | null
 ): Promise<number | null> {
     if (targetPath === null) return null
-    const root = targetPath || resolveProjectRoot()
+    const root = targetPath || (await resolveProjectRootAsync())
     const cacheKey = normalizeCacheRoot(root)
     const cached = getCached(cachedLastReleaseDaysAgo, cacheKey)
     if (cached.hit) return cached.value
@@ -281,7 +281,7 @@ async function loadCachedLastReleaseDaysAgoAsync(
 
 async function loadCachedCodeMapPathAsync(targetPath?: string | null): Promise<string | null> {
     if (targetPath === null) return null
-    const root = targetPath || resolveProjectRoot()
+    const root = targetPath || (await resolveProjectRootAsync())
     const cacheKey = normalizeCacheRoot(root)
     const cached = getCached(cachedCodeMapPath, cacheKey)
     if (cached.hit) return cached.value
@@ -303,11 +303,17 @@ export async function buildBriefingSystemSummary(
     const isReadonly = filterConfig ? isFilterEffectivelyReadOnly(filterConfig) : false
     const ioRootCount = config?.allowedIoRoots?.length ?? 0
     const hasLocalRepo = targetRepoPath !== null
+    const root =
+        targetRepoPath === null
+            ? null
+            : targetRepoPath !== undefined && targetRepoPath !== ''
+              ? targetRepoPath
+              : await resolveProjectRootAsync()
     if (options?.lite === true) {
         // [INTENT] Skip localTime/toolCount/filterSummary in lite briefing mode: never rendered.
         const [gitHistory, codeMapPath] = await Promise.all([
-            loadCachedGitHistoryAsync(config?.commitCount ?? 3, targetRepoPath),
-            loadCachedCodeMapPathAsync(targetRepoPath),
+            loadCachedGitHistoryAsync(config?.commitCount ?? 3, root),
+            loadCachedCodeMapPathAsync(root),
         ])
         return {
             version: VERSION,
@@ -337,13 +343,12 @@ export async function buildBriefingSystemSummary(
             filterSummary = `${filterConfig.raw} (${String(enabled)}/${String(totalTools)})`
         }
     }
-    const root = targetRepoPath === null ? null : (targetRepoPath || resolveProjectRoot())
     const [codeMapPath, localCheck, gitHistory, testHealth, lastReleaseDaysAgo] = await Promise.all([
-        loadCachedCodeMapPathAsync(targetRepoPath),
+        loadCachedCodeMapPathAsync(root),
         readLocalCheckAsync(root),
-        loadCachedGitHistoryAsync(config?.commitCount ?? 3, targetRepoPath),
-        loadCachedTestHealthAsync(targetRepoPath),
-        loadCachedLastReleaseDaysAgoAsync(targetRepoPath),
+        loadCachedGitHistoryAsync(config?.commitCount ?? 3, root),
+        loadCachedTestHealthAsync(root),
+        loadCachedLastReleaseDaysAgoAsync(root),
     ])
     return {
         version: VERSION,

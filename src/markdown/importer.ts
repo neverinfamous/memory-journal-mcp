@@ -6,8 +6,7 @@
  * relationship linking, and dry-run mode.
  */
 
-import { opendir } from 'node:fs/promises'
-import { realpathSync } from 'node:fs'
+import { opendir, realpath } from 'node:fs/promises'
 import type { IDatabaseAdapter } from '../database/core/interfaces.js'
 import type { VectorSearchManager } from '../vector/vector-search-manager/index.js'
 import type { JournalEntry, ToolHandlerConfig } from '../types/index.js'
@@ -19,7 +18,7 @@ import {
 import { type FrontmatterAnchor } from './frontmatter.js'
 import { readAndParseMarkdownFile } from './import-file-reader.js'
 import {
-    assertSafeDirectoryPath,
+    assertSafeDirectoryPathAsync,
     sanitizeAuthor,
 } from '../utils/security-utils.js'
 import {
@@ -108,9 +107,9 @@ export async function importMarkdownEntries(
 ): Promise<ImportResult> {
     const { dry_run = false, limit = 100 } = options
 
-    assertSafeDirectoryPath(sourceDir, allowedRoots)
-    const pinnedSourceDir = realpathSync.native(sourceDir)
-    assertSafeDirectoryPath(pinnedSourceDir, allowedRoots)
+    await assertSafeDirectoryPathAsync(sourceDir, allowedRoots)
+    const pinnedSourceDir = await realpath(sourceDir)
+    await assertSafeDirectoryPathAsync(pinnedSourceDir, allowedRoots)
 
     const allMdFiles: string[] = []
     const MAX_IMPORT_DIR_ENTRIES = 10_000
@@ -143,9 +142,8 @@ export async function importMarkdownEntries(
         dry_run,
     }
 
-    const verifyPinnedSourceDir = (): void => {
-        assertSafeDirectoryPath(pinnedSourceDir, allowedRoots)
-        if (realpathSync.native(pinnedSourceDir) !== pinnedSourceDir) {
+    const verifyPinnedSourceDir = async (): Promise<void> => {
+        if ((await realpath(pinnedSourceDir)) !== pinnedSourceDir) {
             throw new Error(`Import directory symlink changed during batch: ${pinnedSourceDir}`)
         }
     }
@@ -230,12 +228,13 @@ function upsertParsedFile(
     options: ImportOptions,
     result: ImportResult,
     prefetchedById?: ReturnType<typeof prefetchImportedEntriesById>,
-    batchAuthorCache?: ImportBatchAuthorCache
+    batchAuthorCache?: ImportBatchAuthorCache,
+    preValidated?: ReturnType<typeof validateImportedFileEntry>
 ): { entry: JournalEntry; entryId: number; workspaceId: string | undefined; projectNumber: number | undefined } {
     const { body, metadata } = file
     const { author } = options
     const { effectiveWsId, effectiveProjNum, rawEntryType, significanceType, existing } =
-        validateImportedFileEntry(file, db, options, prefetchedById, batchAuthorCache)
+        preValidated ?? validateImportedFileEntry(file, db, options, prefetchedById, batchAuthorCache)
     const mappedAnchors = mapImportedAnchors(metadata.anchors)
 
     if (existing && metadata.mj_id !== undefined) {
@@ -311,9 +310,9 @@ function runImportWriteTransaction(
 
     for (const file of files) {
         const { filename, metadata } = file
-        if (
-            canBatchUpdates &&
-            tryQueueBatchImportUpdate(
+        let preValidated: ReturnType<typeof validateImportedFileEntry> | undefined
+        if (canBatchUpdates) {
+            const queueResult = tryQueueBatchImportUpdate(
                 file,
                 db,
                 options,
@@ -321,8 +320,8 @@ function runImportWriteTransaction(
                 batchAuthorCache,
                 pendingBatchUpdates
             )
-        ) {
-            continue
+            if (queueResult.queued) continue
+            preValidated = queueResult.validated
         }
         const outcome = upsertParsedFile(
             file,
@@ -330,7 +329,8 @@ function runImportWriteTransaction(
             options,
             result,
             prefetchedById,
-            batchAuthorCache
+            batchAuthorCache,
+            preValidated
         )
         if (metadata.mj_id !== undefined) {
             idRemap.set(metadata.mj_id, outcome.entryId)

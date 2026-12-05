@@ -43,16 +43,19 @@ export const MAX_COMBINED_INLINE_TAGS_BUDGET = 180
 
 export interface ImportanceSeedExtraOptions {
     tags?: string[] | undefined
+    excludeTags?: string[] | undefined
     entryType?: EntryType | undefined
     isPersonal?: boolean | undefined
     issueNumber?: number | undefined
     prNumber?: number | undefined
+    prStatus?: string | undefined
     workflowRunId?: number | undefined
     sessionId?: string | undefined
     validationStatus?: 'passed' | 'none' | 'failed' | undefined
     minTrustScore?: number | undefined
     startDate?: string | undefined
     endDate?: string | undefined
+    excludeInvalidatedAnchors?: boolean | undefined
 }
 
 /**
@@ -61,7 +64,8 @@ export interface ImportanceSeedExtraOptions {
  */
 export function buildPositiveTagSeedCondition(
     tags: readonly string[] | undefined,
-    idExpr = 'id'
+    idExpr = 'id',
+    maxInline = MAX_INLINE_POSITIVE_TAG_SEED
 ): { sql: string; params: unknown[] } | null {
     if (tags === undefined || tags.length === 0) return null
     const expandedTags = expandTagFilterValues(tags)
@@ -71,33 +75,20 @@ export function buildPositiveTagSeedCondition(
         (placeholders) =>
             `${idExpr} IN (SELECT et.entry_id FROM tags t JOIN entry_tags et ON et.tag_id = t.id WHERE LOWER(t.name) IN (${placeholders}))`,
         'OR',
-        MAX_INLINE_POSITIVE_TAG_SEED
+        maxInline
     )
 }
 
 /**
  * [INTENT] Build seed predicates for `ws_entries` (`tableAlias = ''`) or `fts_hits` (`tableAlias = 'mj'`)
- * so structural/tag/date filters restrict `rel_stats`/`anchor_stats` upfront without re-evaluation in `top_ids`.
+ * so structural/tag/exclusion/date filters restrict `rel_stats`/`anchor_stats` and `fts_hits` `LIMIT` upfront.
  */
-export function buildImportanceSeedExtras(
+function appendImportanceScalarExtras(
+    conds: string[],
+    params: unknown[],
     options: ImportanceSeedExtraOptions | undefined,
-    hasAnchorSeed: boolean,
-    tableAlias = ''
-): {
-    conds: string[]
-    params: unknown[]
-} {
-    const prefix = tableAlias !== '' ? `${tableAlias}.` : ''
-    const conds: string[] = []
-    const params: unknown[] = []
-    if (hasAnchorSeed) {
-        conds.push(`${prefix}id IN (SELECT entry_id FROM anchor_hits)`)
-    }
-    const tagSeed = buildPositiveTagSeedCondition(options?.tags, `${prefix}id`)
-    if (tagSeed !== null) {
-        conds.push(tagSeed.sql)
-        params.push(...tagSeed.params)
-    }
+    prefix: string
+): void {
     if (options?.entryType !== undefined) {
         conds.push(`${prefix}entry_type = ?`)
         params.push(options.entryType)
@@ -113,6 +104,10 @@ export function buildImportanceSeedExtras(
     if (options?.prNumber !== undefined) {
         conds.push(`${prefix}pr_number = ?`)
         params.push(options.prNumber)
+    }
+    if (options?.prStatus !== undefined) {
+        conds.push(`${prefix}pr_status = ?`)
+        params.push(options.prStatus)
     }
     if (options?.workflowRunId !== undefined) {
         conds.push(`${prefix}workflow_run_id = ?`)
@@ -145,6 +140,45 @@ export function buildImportanceSeedExtras(
         conds.push(`${prefix}timestamp <= ?`)
         params.push(normalizeDateRangeEnd(options.endDate))
     }
+    if (options?.excludeInvalidatedAnchors === true) {
+        conds.push(
+            `NOT EXISTS (SELECT 1 FROM entry_anchors ea WHERE ea.entry_id = ${prefix}id AND ea.status = 'invalidated')`
+        )
+    }
+}
+
+export function buildImportanceSeedExtras(
+    options: ImportanceSeedExtraOptions | undefined,
+    hasAnchorSeed: boolean,
+    tableAlias = ''
+): {
+    conds: string[]
+    params: unknown[]
+} {
+    const prefix = tableAlias !== '' ? `${tableAlias}.` : ''
+    const conds: string[] = []
+    const params: unknown[] = []
+    if (hasAnchorSeed) {
+        conds.push(`${prefix}id IN (SELECT entry_id FROM anchor_hits)`)
+    }
+    const expandedTagsLen =
+        options?.tags !== undefined && options.tags.length > 0 ? expandTagFilterValues(options.tags).length : 0
+    const expandedExcludedLen =
+        options?.excludeTags !== undefined && options.excludeTags.length > 0
+            ? expandTagFilterValues(options.excludeTags).length
+            : 0
+    const tagMaxInline =
+        expandedTagsLen + expandedExcludedLen > MAX_COMBINED_INLINE_TAGS_BUDGET
+            ? 0
+            : MAX_INLINE_POSITIVE_TAG_SEED
+
+    const tagSeed = buildPositiveTagSeedCondition(options?.tags, `${prefix}id`, tagMaxInline)
+    if (tagSeed !== null) {
+        conds.push(tagSeed.sql)
+        params.push(...tagSeed.params)
+    }
+    appendExcludedTagFilters(conds, params, options?.excludeTags, tagMaxInline, tableAlias)
+    appendImportanceScalarExtras(conds, params, options, prefix)
     return { conds, params }
 }
 
@@ -155,15 +189,17 @@ export function appendExcludedTagFilters(
     conditions: string[],
     params: unknown[],
     excludeTags: string[] | undefined,
-    maxInline = 240
+    maxInline = 240,
+    tableAlias = 'e'
 ): void {
     if (excludeTags === undefined || excludeTags.length === 0) return
+    const idExpr = tableAlias !== '' ? `${tableAlias}.id` : 'id'
     const expandedExcluded = expandTagFilterValues(excludeTags)
     if (expandedExcluded.length > 0) {
         const membership = chunkedInPredicate(
             expandedExcluded,
             (placeholders) =>
-                `NOT EXISTS (SELECT 1 FROM entry_tags et_ex JOIN tags t_ex ON et_ex.tag_id = t_ex.id WHERE et_ex.entry_id = e.id AND LOWER(t_ex.name) IN (${placeholders}))`,
+                `NOT EXISTS (SELECT 1 FROM entry_tags et_ex JOIN tags t_ex ON et_ex.tag_id = t_ex.id WHERE et_ex.entry_id = ${idExpr} AND LOWER(t_ex.name) IN (${placeholders}))`,
             'AND',
             maxInline
         )
@@ -172,7 +208,7 @@ export function appendExcludedTagFilters(
     }
     // [INVARIANT] M1 read-side fallback: untagged legacy session-commits rows are also excluded.
     if (excludesCommitNarrative(expandedExcluded)) {
-        conditions.push(legacyCommitExclusionSql('e'))
+        conditions.push(legacyCommitExclusionSql(tableAlias))
     }
 }
 

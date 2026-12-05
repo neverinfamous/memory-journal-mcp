@@ -147,14 +147,15 @@ export class RepositoryManager {
         if (cached !== null) return cached
 
         try {
+            const perPage = Math.min(Math.max(1, limit), 100)
             const response = await this.client.octokit.rest.actions.listWorkflowRunsForRepo({
                 owner,
                 repo,
-                per_page: limit,
+                per_page: perPage,
                 request: { signal: abortSignal },
             })
 
-            const result = response.data.workflow_runs.map((run) => ({
+            const result = response.data.workflow_runs.slice(0, perPage).map((run) => ({
                 id: run.id,
                 name: run.name ?? 'Unknown Workflow',
                 status: normalizeWorkflowStatus(run.status),
@@ -166,7 +167,11 @@ export class RepositoryManager {
                 updatedAt: run.updated_at,
             }))
 
-            this.client.setCache(cacheKey, { requestedLimit: limit, items: result })
+            this.client.setCache(cacheKey, {
+                requestedLimit: perPage,
+                items: result,
+                exhaustive: response.data.workflow_runs.length < perPage,
+            })
             return result
         } catch (error) {
             logger.error('Failed to get workflow runs', {

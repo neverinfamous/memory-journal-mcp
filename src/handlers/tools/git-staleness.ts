@@ -32,6 +32,7 @@ import {
 
 export { stalenessFailure, type PrefetchedCommitFiles, type StalenessCheckRow } from './git-staleness-prefetch.js'
 export { resolveGitWorkingDir, type GitWorkingDirInput } from './git-workdir.js'
+export { resolveGitWorkingDirAsync } from './git-workdir-async.js'
 import { getSanitizedGitEnv } from './git-workdir.js'
 
 function stderrText(err: unknown): string {

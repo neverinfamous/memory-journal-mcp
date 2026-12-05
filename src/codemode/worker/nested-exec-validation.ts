@@ -34,8 +34,8 @@ export function findRegistryKey(
         if (!Object.hasOwn(registry, key)) continue
         const keyLower = key.toLowerCase()
         if (keyLower === lower) return key
-        slug ??= lower.replace(/_/g, '-')
-        if (!slugAmbiguous && keyLower.replace(/_/g, '-') === slug) {
+        slug ??= lower.includes('_') ? lower.replace(/_/g, '-') : lower
+        if (!slugAmbiguous && (keyLower.includes('_') ? keyLower.replace(/_/g, '-') : keyLower) === slug) {
             if (slugMatch !== undefined) slugAmbiguous = true
             else slugMatch = key
         }

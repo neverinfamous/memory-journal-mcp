@@ -16,44 +16,9 @@ import {
 import {
     appendDateRangeFilters,
     appendExcludedTagFilters,
-    buildPositiveTagSeedCondition,
+    buildImportanceSeedExtras,
     decodeDateRangeCursor,
 } from './date-range-filters.js'
-import { chunkedInPredicate } from '../../row-helpers.js'
-import { expandTagFilterValues } from '../../tags.js'
-import {
-    excludesCommitNarrative,
-    legacyCommitExclusionSql,
-} from '../../../../utils/legacy-commit-narrative.js'
-
-function buildRecentExcludeTagsFilter(
-    excludeTags: string[] | undefined,
-    tableAlias: string
-): { sql: string; params: unknown[] } {
-    if (excludeTags === undefined || excludeTags.length === 0) {
-        return { sql: '', params: [] }
-    }
-    const expandedExcluded = expandTagFilterValues(excludeTags)
-    const parts: string[] = []
-    const params: unknown[] = []
-    if (expandedExcluded.length > 0) {
-        const membership = chunkedInPredicate(
-            expandedExcluded,
-            (placeholders) =>
-                `NOT EXISTS (SELECT 1 FROM entry_tags et_ex JOIN tags t_ex ON et_ex.tag_id = t_ex.id WHERE et_ex.entry_id = ${tableAlias}.id AND LOWER(t_ex.name) IN (${placeholders}))`,
-            'AND'
-        )
-        parts.push(membership.sql)
-        params.push(...membership.params)
-    }
-    if (excludesCommitNarrative(expandedExcluded)) {
-        parts.push(legacyCommitExclusionSql(tableAlias))
-    }
-    return {
-        sql: parts.length > 0 ? ` AND ${parts.join(' AND ')}` : '',
-        params,
-    }
-}
 
 /** Importance-ranked page of recent entries (offset-paginated). */
 function getRecentEntriesByImportance(
@@ -85,31 +50,25 @@ function getRecentEntriesByImportance(
     const importanceExpr = buildImportanceSqlExpression()
     const scoped = workspaceId !== '*'
     const hasProject = projectNumber !== undefined
-    const hasWsCte = scoped || hasProject || !includeArchived
+    const extraConds: string[] = []
+    const extraParams: unknown[] = []
+    appendExcludedTagFilters(extraConds, extraParams, excludeTags, 240, '')
+    const hasWsCte = scoped || hasProject || !includeArchived || extraConds.length > 0
     const cte = buildImportanceCte(scoped, {
         projectNumber: hasProject,
         includeArchived,
+        extraConds,
     })
-    const excludeFilter = buildRecentExcludeTagsFilter(excludeTags, 'e')
 
     const params: unknown[] = []
     if (scoped) params.push(workspaceId)
     if (hasProject) params.push(projectNumber)
-    if (!hasWsCte) {
-        if (scoped) params.push(workspaceId)
-        if (hasProject) params.push(projectNumber)
-    }
-    params.push(...excludeFilter.params)
-    params.push(limit, actualOffset)
+    params.push(...extraParams, limit, actualOffset)
 
     const topFromClause = hasWsCte
         ? `FROM ws_entries w CROSS JOIN memory_journal e ON e.id = w.id LEFT JOIN rel_stats rs ON e.id = rs.entry_id LEFT JOIN anchor_stats ans ON e.id = ans.entry_id`
         : `FROM memory_journal e LEFT JOIN rel_stats rs ON e.id = rs.entry_id LEFT JOIN anchor_stats ans ON e.id = ans.entry_id`
-    const topWhereSql = hasWsCte
-        ? excludeFilter.sql !== ''
-            ? `WHERE ${excludeFilter.sql.slice(5)}`
-            : ''
-        : `WHERE e.deleted_at IS NULL ${!includeArchived ? 'AND e.is_archived = 0' : ''} ${scoped ? 'AND e.workspace_id = ?' : ''} ${hasProject ? 'AND e.project_number = ?' : ''}${excludeFilter.sql}`
+    const topWhereSql = hasWsCte ? '' : 'WHERE e.deleted_at IS NULL'
 
     const stmt = db.prepare(`
             WITH ${cte},
@@ -122,7 +81,7 @@ function getRecentEntriesByImportance(
             )
             SELECT ${ALIASED_ENTRY_COLUMNS}, top.importanceScore
             FROM top_ids top
-            JOIN memory_journal e ON e.id = top.id
+            CROSS JOIN memory_journal e ON e.id = top.id
             ORDER BY top.importanceScore DESC, e.timestamp DESC, e.id DESC
         `)
     const rows = stmt.all(params)
@@ -200,13 +159,14 @@ export function getRecentEntries(
     )
     params.push(...cursorParams)
 
-    const excludeFilter = buildRecentExcludeTagsFilter(excludeTags, 'memory_journal')
-    params.push(...excludeFilter.params)
+    const excludeConds: string[] = []
+    appendExcludedTagFilters(excludeConds, params, excludeTags, 240, 'memory_journal')
+    const excludeSql = excludeConds.length > 0 ? ` AND ${excludeConds.join(' AND ')}` : ''
 
     const offsetClause = cursorCondition === '' && effectiveOffset > 0 ? ' OFFSET ?' : ''
     const stmt = db.prepare(`
         SELECT ${ENTRY_COLUMNS} FROM memory_journal 
-        WHERE deleted_at IS NULL ${!includeArchived ? 'AND is_archived = 0' : ''} ${scopeId !== '*' ? 'AND workspace_id = ?' : ''} ${projectCondition} ${cursorCondition}${excludeFilter.sql}
+        WHERE deleted_at IS NULL ${!includeArchived ? 'AND is_archived = 0' : ''} ${scopeId !== '*' ? 'AND workspace_id = ?' : ''} ${projectCondition} ${cursorCondition}${excludeSql}
         ORDER BY timestamp DESC, id DESC LIMIT ?${offsetClause}
     `)
     params.push(limit)
@@ -279,49 +239,6 @@ interface DateRangeQueryOptions {
     workspaceId?: string
 }
 
-function buildDateRangeCteExtras(
-    startDate: string,
-    endDate: string,
-    options: DateRangeQueryOptions | undefined
-): { extraConds: string[]; extraParams: unknown[] } {
-    const extraConds: string[] = []
-    const extraParams: unknown[] = []
-    if (startDate.length > 0) {
-        extraConds.push('timestamp >= ?')
-        extraParams.push(normalizeDateRangeStart(startDate))
-    }
-    if (endDate.length > 0) {
-        extraConds.push('timestamp <= ?')
-        extraParams.push(normalizeDateRangeEnd(endDate))
-    }
-    if (options?.entryType !== undefined) {
-        extraConds.push('entry_type = ?')
-        extraParams.push(options.entryType)
-    }
-    if (options?.isPersonal !== undefined) {
-        extraConds.push('is_personal = ?')
-        extraParams.push(options.isPersonal ? 1 : 0)
-    }
-    if (options?.issueNumber !== undefined) {
-        extraConds.push('issue_number = ?')
-        extraParams.push(options.issueNumber)
-    }
-    if (options?.prNumber !== undefined) {
-        extraConds.push('pr_number = ?')
-        extraParams.push(options.prNumber)
-    }
-    if (options?.workflowRunId !== undefined) {
-        extraConds.push('workflow_run_id = ?')
-        extraParams.push(options.workflowRunId)
-    }
-    const tagSeed = buildPositiveTagSeedCondition(options?.tags)
-    if (tagSeed !== null) {
-        extraConds.push(tagSeed.sql)
-        extraParams.push(...tagSeed.params)
-    }
-    return { extraConds, extraParams }
-}
-
 function buildDateRangeQuery(
     startDate: string,
     endDate: string,
@@ -348,15 +265,17 @@ function buildDateRangeQuery(
     if (useImportance) {
         if (scopedCte) params.push(targetWs)
         if (hasProject) params.push(options.projectNumber)
-        const extras = buildDateRangeCteExtras(startDate, endDate, options)
-        cteExtraConds = extras.extraConds
-        params.push(...extras.extraParams)
+        const extras = buildImportanceSeedExtras(
+            { ...options, startDate, endDate },
+            false,
+            ''
+        )
+        cteExtraConds = extras.conds
+        params.push(...extras.params)
         hasWsCte = scopedCte || hasProject || !includeArchived || cteExtraConds.length > 0
     }
 
-    if (hasWsCte) {
-        appendExcludedTagFilters(conditions, params, options?.excludeTags)
-    } else {
+    if (!hasWsCte) {
         conditions.push('e.deleted_at IS NULL')
         if (startDate.length > 0) {
             conditions.push('e.timestamp >= ?')
@@ -437,7 +356,7 @@ function formatDateRangeSql(
         )
         SELECT ${ALIASED_ENTRY_COLUMNS}, top.importanceScore
         FROM top_ids top
-        JOIN memory_journal e ON e.id = top.id
+        CROSS JOIN memory_journal e ON e.id = top.id
         ORDER BY top.importanceScore DESC, e.timestamp DESC, e.id DESC
     `
 }

@@ -2,7 +2,7 @@
  * Shared Zod preprocessors for batch create, update, and delete tool schemas.
  */
 
-import { isRecord } from '../../../../utils/type-guards.js'
+import { isRecord, isUnknownArray } from '../../../../utils/type-guards.js'
 import { getRequestContext } from '../../../../utils/request-context.js'
 import { parseCanonicalPositiveInt } from '../../../../utils/safe-positive-int.js'
 
@@ -313,8 +313,8 @@ function parseBatchIdItem(item: unknown): unknown {
 
 export function preprocessBatchDeleteIds(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
-    if (Array.isArray(val)) {
-        return { entry_ids: (val as unknown[]).map(parseBatchIdItem) }
+    if (isUnknownArray(val)) {
+        return { entry_ids: val.map(parseBatchIdItem) }
     }
     if (!isRecord(val)) return val
 
@@ -337,22 +337,25 @@ export function preprocessBatchDeleteIds(val: unknown): unknown {
     }
     if (aliasFound !== undefined) {
         const obj = getRoot()
-        obj['entry_ids'] = Array.isArray(rawIds) ? rawIds : [rawIds]
+        obj['entry_ids'] = isUnknownArray(rawIds) ? rawIds : [rawIds]
         Reflect.deleteProperty(obj, aliasFound)
     }
     const currentIds = (rootClone ?? val)['entry_ids']
-    if (Array.isArray(currentIds)) {
-        let changed = false
-        for (const item of currentIds) {
+    if (isUnknownArray(currentIds)) {
+        let nextIds: unknown[] | undefined
+        for (let i = 0; i < currentIds.length; i++) {
+            const item = currentIds[i]
             const parsed = parseBatchIdItem(item)
             if (parsed !== item) {
-                changed = true
-                break
+                nextIds ??= currentIds.slice(0, i)
+                nextIds.push(parsed)
+            } else if (nextIds !== undefined) {
+                nextIds.push(item)
             }
         }
-        if (changed) {
+        if (nextIds !== undefined) {
             const obj = getRoot()
-            obj['entry_ids'] = (currentIds as unknown[]).map(parseBatchIdItem)
+            obj['entry_ids'] = nextIds
         }
     }
     return rootClone ?? val

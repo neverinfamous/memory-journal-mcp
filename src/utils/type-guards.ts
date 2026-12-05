@@ -11,6 +11,13 @@ export function isRecord(val: unknown): val is Record<string, unknown> {
 }
 
 /**
+ * Type guard for read-only arrays without `val as unknown[]` assertions.
+ */
+export function isUnknownArray(val: unknown): val is unknown[] {
+    return Array.isArray(val)
+}
+
+/**
  * Safely extract a string POSIX/Node `code` (e.g. `'ENOENT'`) from an unknown error value.
  */
 export function getErrnoCode(err: unknown): string | undefined {
