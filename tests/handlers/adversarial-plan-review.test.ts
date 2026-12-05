@@ -44,6 +44,8 @@ describe('adversarial-plan-review prompt', () => {
         expect(text).toContain('Max weighted score: 30 (6 total weight × 5 max)')
         expect(text).not.toContain('Query plans & indexes')
         expect(text).not.toContain('File-size & complexity budget')
+        expect(text).not.toContain('Comment, JSDoc & AOC hygiene')
+        expect(text).not.toContain('Public/vendored path-neutrality & upstream SSoT')
         expect(text).not.toContain('Deep review extensions')
         expect(text).not.toContain('generalPurpose')
     })
@@ -65,6 +67,9 @@ describe('adversarial-plan-review prompt', () => {
             expect(text).toContain('N+1 & async I/O')
             expect(text).toContain('>= 470')
             expect(text).toContain('500')
+            expect(text).toContain('Comment, JSDoc & AOC hygiene')
+            expect(text).toContain('[INTENT]')
+            expect(text).toContain('Public/vendored path-neutrality & upstream SSoT')
             expect(text).toContain('Severity & Blocking Criteria')
             expect(text).toContain('any scored dimension `< 4`')
             expect(text).toContain('Agent B must re-score each dimension')
@@ -83,6 +88,8 @@ describe('adversarial-plan-review prompt', () => {
         const text = res.messages[0]?.content.text ?? ''
 
         expect(text).toContain('**Depth**: deep')
+        expect(text).toContain('Comment, JSDoc & AOC hygiene')
+        expect(text).toContain('Public/vendored path-neutrality & upstream SSoT')
         expect(text).toContain('Deep review extensions:')
         expect(text).toContain('generalPurpose')
         expect(text).toContain('Subagent & Verification Protocol')

@@ -113,6 +113,8 @@ function buildShiftLeftDesignGates(depth: ReviewDepth): string {
   - *Hot paths, caches & bundles*: Hoist schemas/regexes/collators, preserve \`WeakMap\`/\`WeakSet\` object identity across normalizers/clones, avoid hot-path \`delete\` and duplicate \`JSON.stringify\`, and check transitive imports so lightweight CLI/worker entrypoints do not pull heavy modules.
 - **Maintainability & Completeness**:
   - *File-size & complexity budget*: Check line counts of touched files up front; if any file is \`>= 470\` lines (or edits risk crossing \`500\` lines), include a cohesive helper extraction in the plan (keep functions \`<= 80\` lines and nesting \`<= 4\`).
+  - *Comment, JSDoc & AOC hygiene*: When changing behavior, limits, defaults, or invariants, update or prune stale adjacent comments/JSDoc (no dead commented-out code or unjustified lint/type suppressions) and add concise canonical AOC tags (\`[INTENT]\`, \`[INVARIANT]\`, \`[SIDE-EFFECT]\`, \`[BOUNDARY]\`, \`[AGENT-HINT]\`) only where types and naming cannot express a non-obvious constraint.
+  - *Public/vendored path-neutrality & upstream SSoT*: Keep comments and docs in public or vendored files free of machine-local paths, private repo names, or internal-only links; route fixes for vendored/synced copies to their upstream SSoT rather than hand-editing downstream copies.
   - *Verification & rollback*: Specify targeted unit/regression tests, query-plan or \`--no-file-parallelism\` benchmark verification for hot paths, docs/codegen sync, and rollback steps.`
 
     if (depth === 'deep') {
