@@ -6,6 +6,11 @@
  * stripping, CMS-04 heading skipping and home-path redaction. Callers fence the result.
  */
 
+import {
+    skipYamlFrontmatter,
+    stripBoldAndSummaryPrefix,
+} from './preview-markdown-helpers.js'
+
 const PREVIEW_FENCE_OPEN_RE = /^<untrusted_remote_content>\r?\n?/i
 const PREVIEW_FENCE_CLOSE_RE = /\r?\n?<\/untrusted_remote_content>$/i
 const CLOSING_FENCE_TAG_RE = /<\/untrusted_remote_content>/i
@@ -121,80 +126,19 @@ function stripLeadingMarkers(line: string): string {
     return out
 }
 
-const PAIRED_BOLD_RE =
-    /(?<![A-Za-z0-9/\\)])\*\*(?!\s|[/\\])([^*\r\n]+?)(?<!\s|[/\\])\*\*(?![A-Za-z0-9/\\(])/g
-const SESSION_SUMMARY_PREFIX_RE = /^Session Summary:\s*/i
-
-function maskBacktickSpans(text: string): string {
-    let masked = ''
-    let i = 0
-    let segStart = 0
-    while (i < text.length) {
-        if (text[i] !== '`') {
-            i++
-            continue
-        }
-        let run = 1
-        while (i + run < text.length && text[i + run] === '`') run++
-        const tickSeq = '`'.repeat(run)
-        let searchFrom = i + run
-        let closeEnd = -1
-        while (searchFrom < text.length) {
-            const closeIdx = text.indexOf(tickSeq, searchFrom)
-            if (closeIdx === -1) break
-            let end = closeIdx + run
-            while (end < text.length && text[end] === '`') end++
-            if (end - closeIdx === run) {
-                closeEnd = end
-                break
-            }
-            searchFrom = end
-        }
-        if (closeEnd === -1) {
-            i += run
-            continue
-        }
-        masked += text.slice(segStart, i) + '\0'.repeat(closeEnd - i)
-        i = closeEnd
-        segStart = i
-    }
-    return segStart === 0 ? text : masked + text.slice(segStart)
-}
-
-function stripBoldOutsideBackticks(text: string): string {
-    if (!text.includes('**')) return text
-    if (!text.includes('`')) return text.replace(PAIRED_BOLD_RE, '$1')
-    const masked = maskBacktickSpans(text)
-    let out = ''
-    let cursor = 0
-    PAIRED_BOLD_RE.lastIndex = 0
-    let match: RegExpExecArray | null
-    while ((match = PAIRED_BOLD_RE.exec(masked)) !== null) {
-        const start = match.index
-        const end = start + match[0].length
-        out += text.slice(cursor, start) + text.slice(start + 2, end - 2)
-        cursor = end
-    }
-    return cursor === 0 ? text : out + text.slice(cursor)
-}
-
-function stripBoldAndSummaryPrefix(stripped: string): string {
-    // [INVARIANT] Strip paired `**bold**` outside backtick spans without mangling globs (`**/src`, `dist/**`) or `(a+b)**(c+d)`.
-    return stripBoldOutsideBackticks(stripped)
-        .replace(SESSION_SUMMARY_PREFIX_RE, '')
-        .trim()
-}
-
-/** Meaningful content lines: markers stripped, CMS-04 headings, code fences, HRs and trailers dropped. */
+/** Meaningful content lines: markers stripped, YAML frontmatter, CMS-04 headings, code fences, HRs and trailers dropped. */
 export function previewLines(
     content: string | null | undefined,
     options: { skipHeadings?: boolean } = {}
 ): string[] {
     if (content === null || content === undefined || content === '') return []
+    const rawLines = redactHomePaths(unwrapFence(content)).split(/\r\n|\r|\n/)
+    const startIdx = skipYamlFrontmatter(rawLines)
     const lines: string[] = []
     let openFenceChar: string | null = null
     let openFenceLen = 0
-    for (const raw of redactHomePaths(unwrapFence(content)).split(/\r\n|\r|\n/)) {
+    for (let idx = startIdx; idx < rawLines.length; idx++) {
+        const raw = rawLines[idx] ?? ''
         const lineNoCr = raw.replace(/\r$/, '')
         if (openFenceChar === null) {
             const openMatch = CODE_FENCE_OPEN_RE.exec(lineNoCr)

@@ -311,4 +311,34 @@ describe('extractPreview firstLineOnly terse heading fallback', () => {
             '#123 issue ref stays visible'
         )
     })
+
+    it('unwraps inline Markdown links outside backticks without touching code spans, identifier calls, or non-URL prose parens, and skips YAML frontmatter (Round 18 P1-2)', () => {
+        expect(
+            extractPreview(
+                'Guide for authoring, auditing, and trigger-tuning portable, token-efficient agent skills aligned with the 2026 [Agent Skills Specification](https://agentskills.io/specification).',
+                160,
+                { firstLineOnly: true, skipHeadings: true }
+            )
+        ).toBe(
+            'Guide for authoring, auditing, and trigger-tuning portable, token-efficient agent skills aligned with the 2026 Agent Skills Specification.'
+        )
+        expect(
+            extractPreview(
+                'See [`quick-reference.md`](references/quick-reference.md) and [Foo (bar)](https://en.wikipedia.org/wiki/Foo_(bar) "Title") while keeping `[literal](https://example.com)`, `fn[k](x)`, fn[k](x), \\[escaped](https://example.com), and [note](see section above).',
+                260
+            )
+        ).toBe(
+            'See `quick-reference.md` and Foo (bar) while keeping `[literal](https://example.com)`, `fn[k](x)`, fn[k](x), \\[escaped](https://example.com), and [note](see section above).'
+        )
+        expect(
+            extractPreview(
+                '---\ntype: "retrospective"\ntags: ["session-summary", "audit"]\nimpact: 0.8\n---\n## Accomplished\n- Fixed frontmatter leak in previews.',
+                120,
+                { firstLineOnly: true }
+            )
+        ).toBe('Fixed frontmatter leak in previews.')
+        expect(extractPreview('---\nCallout between two horizontal rules\n---', 120)).toBe(
+            'Callout between two horizontal rules'
+        )
+    })
 })

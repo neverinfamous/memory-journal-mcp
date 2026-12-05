@@ -136,7 +136,7 @@ describe('utilities coverage', () => {
                     'echo ignored',
                     '```',
                     '> [!CAUTION]',
-                    '> **CRITICAL GATE**: Stop and ask for confirmation before running `wrangler deploy`.',
+                    '> **CRITICAL GATE**: Stop and ask for confirmation before running `wrangler deploy` per [Agent Skills Specification](https://agentskills.io/specification).',
                 ].join('\n'),
                 'utf8'
             )
@@ -158,7 +158,7 @@ describe('utilities coverage', () => {
             const alertSkill = res.data.skills.find((s) => s.name === 'alert-skill')
             const backtickSkill = res.data.skills.find((s) => s.name === 'backtick-skill')
             expect(alertSkill?.excerpt).toBe(
-                '<untrusted_remote_content>CRITICAL GATE: Stop and ask for confirmation before running `wrangler deploy`.</untrusted_remote_content>'
+                '<untrusted_remote_content>CRITICAL GATE: Stop and ask for confirmation before running `wrangler deploy` per Agent Skills Specification.</untrusted_remote_content>'
             )
             expect(backtickSkill?.excerpt).toBeDefined()
             expect(backtickSkill!.excerpt).not.toContain('&gt;')

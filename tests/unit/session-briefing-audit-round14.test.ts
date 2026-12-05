@@ -16,7 +16,10 @@ import BetterSqlite3 from 'better-sqlite3'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { MigrationManager } from '../../src/database/migrations/migration-manager.js'
-import { notSessionSummarySql } from '../../src/database/sqlite-adapter/graph-pivots-signals.js'
+import {
+    buildAnchoredEntriesForPathsSql,
+    notSessionSummarySql,
+} from '../../src/database/sqlite-adapter/graph-pivots-signals.js'
 import { readResource } from '../../src/handlers/resources/index.js'
 import {
     DEFAULT_BRIEFING_CONFIG,
@@ -221,6 +224,91 @@ describe('Session Briefing Audit — Round 14', () => {
                 .join('\n')
 
             expect(plan).toMatch(/SEARCH et USING .*INDEX.*\(entry_id=\?\)/i)
+            expect(plan).not.toMatch(/SCAN et\b/i)
+        } finally {
+            rawDb.close()
+        }
+    })
+
+    it('excludes session-summary, maintenance, and commit-narrative entries from getAnchoredEntriesForPaths (Dirty touches) with indexed EXPLAIN QUERY PLAN', () => {
+        const sharedAnchors = [
+            { anchorPath: 'src/database/sqlite-adapter/graph-pivots.ts', anchorType: 'file' },
+        ]
+        const decision = db.createEntry({
+            content: 'Decision: harden graph pivot queries.',
+            entryType: 'project_decision',
+            workspaceId: 'test-ws',
+            projectNumber: 5,
+            impactScore: 0.85,
+            anchors: sharedAnchors,
+        })
+        const highNote = db.createEntry({
+            content: 'High-impact technical note on graph pivots.',
+            entryType: 'technical_note',
+            workspaceId: 'test-ws',
+            projectNumber: 5,
+            impactScore: 0.8,
+            anchors: sharedAnchors,
+        })
+        db.createEntry({
+            content: '## Accomplished\nAuto-anchored session summary recap.',
+            entryType: 'retrospective',
+            tags: ['session-summary'],
+            workspaceId: 'test-ws',
+            projectNumber: 5,
+            impactScore: 0.9,
+            significanceType: 'milestone',
+            anchors: sharedAnchors,
+        })
+        db.createEntry({
+            content: '## Accomplished\nCase-insensitive session summary recap.',
+            entryType: 'retrospective',
+            tags: ['Session-Summary'],
+            workspaceId: 'test-ws',
+            projectNumber: 5,
+            impactScore: 0.9,
+            anchors: sharedAnchors,
+        })
+        db.createEntry({
+            content: '[CMS-08] Routine maintenance breadcrumb.',
+            entryType: 'maintenance',
+            workspaceId: 'test-ws',
+            projectNumber: 5,
+            impactScore: 0.8,
+            anchors: sharedAnchors,
+        })
+        db.createEntry({
+            content: 'fix(briefing): commit narrative.',
+            entryType: 'technical_note',
+            tags: ['commit-narrative'],
+            workspaceId: 'test-ws',
+            projectNumber: 5,
+            impactScore: 0.85,
+            anchors: sharedAnchors,
+        })
+
+        const touched = db.getAnchoredEntriesForPaths(
+            ['src/database/sqlite-adapter/graph-pivots.ts'],
+            5,
+            'test-ws'
+        )
+        expect(touched).toEqual([decision.id, highNote.id])
+
+        const rawDb = new BetterSqlite3(':memory:')
+        try {
+            MigrationManager.runMigrations(rawDb, false)
+            const plan = rawDb
+                .prepare<unknown[], { detail: string }>(
+                    `EXPLAIN QUERY PLAN ${buildAnchoredEntriesForPathsSql(true)}`
+                )
+                .all(JSON.stringify(['src/a.ts']), 'test-ws', 3)
+                .map((r) => r.detail)
+                .join('\n')
+
+            expect(plan).toMatch(/SEARCH ea USING .*INDEX idx_entry_anchors_path/i)
+            expect(plan).toMatch(/SEARCH et USING .*INDEX.*\(entry_id=\?\)/i)
+            expect(plan).not.toMatch(/SCAN memory_journal\b/i)
+            expect(plan).not.toMatch(/SCAN entry_anchors\b/i)
             expect(plan).not.toMatch(/SCAN et\b/i)
         } finally {
             rawDb.close()

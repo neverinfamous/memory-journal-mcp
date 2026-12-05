@@ -18,7 +18,6 @@ import { sliceUntrustedInline, withResourceTokenMeta } from '../shared.js'
 import { extractPreview } from './briefing/preview-helpers.js'
 
 const SKILL_EXCERPT_LENGTH = 160
-const SKILL_FRONTMATTER_RE = /^\uFEFF?---(?:\r\n|\r|\n)[\s\S]*?(?:\r\n|\r|\n)---(?:\r\n|\r|\n)?/
 
 /** Linearly strip HTML comments (`<!-- ... -->`) without regex backtracking. */
 function stripHtmlComments(text: string): string {
@@ -193,9 +192,10 @@ async function readSingleSkillEntry(
         } finally {
             await Promise.resolve(handle.close()).catch(() => undefined)
         }
-        const bodyContent = stripHtmlComments(content.replace(SKILL_FRONTMATTER_RE, ''))
-        // [INVARIANT] Route skill excerpts through `extractPreview` (`skipHeadings: true`) so GFM
-        // alert headers (`> [!NOTE]`), fenced blocks, HRs, and unclosed backticks never leak raw.
+        const bodyContent = stripHtmlComments(content)
+        // [INVARIANT] Route skill excerpts through `extractPreview` (`skipHeadings: true`) so YAML
+        // frontmatter, GFM alert headers (`> [!NOTE]`), inline link URLs, fenced blocks, HRs, and
+        // unclosed backticks never leak raw.
         const preview = extractPreview(bodyContent, SKILL_EXCERPT_LENGTH, {
             firstLineOnly: true,
             skipHeadings: true,

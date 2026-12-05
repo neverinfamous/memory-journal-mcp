@@ -58,12 +58,16 @@ export function notSessionSummarySql(alias: string): string {
 /**
  * [INVARIANT] Single shared high-signal predicate over alias `m` (`memory_journal`) used by both the
  * stale-anchor summary and the dirty-path pivot so the two briefing signals cannot drift apart.
- * Commit-narrative entries are auto-anchored to hot files and flip to `stale` after any later commit,
- * so they are excluded as noise.
+ * Automated `commit-narrative` entries, routine `maintenance` logs, and `session-summary` recaps
+ * (auto-anchored via `auto_context.commits` and already surfaced in `Summary:`) are excluded as noise.
  */
 const HIGH_SIGNAL_ENTRY_SQL = `(m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR COALESCE(m.impact_score, 0) >= 0.7)`
 const NOT_COMMIT_NARRATIVE_SQL = notCommitNarrativeSql('m')
 const NOT_SESSION_SUMMARY_SQL = notSessionSummarySql('m')
+const HIGH_SIGNAL_BRIEFING_ENTRY_SQL = `m.entry_type != 'maintenance'
+                   AND ${HIGH_SIGNAL_ENTRY_SQL}
+                   AND ${NOT_COMMIT_NARRATIVE_SQL}
+                   AND ${NOT_SESSION_SUMMARY_SQL}`
 
 function scopeOf(workspaceId: string | undefined): { scoped: boolean; id: string } {
     const id = effectiveWorkspace(workspaceId)
@@ -130,12 +134,9 @@ export function buildStaleAnchorSummarySql(scoped: boolean): string {
                  FROM entry_anchors ea
                  CROSS JOIN memory_journal m ON m.id = ea.entry_id AND m.deleted_at IS NULL AND m.is_archived = 0${wsClause}
                  WHERE ea.status = 'stale'
-                   AND m.entry_type != 'maintenance'
                    AND MAX(m.timestamp, COALESCE(ea.reviewed_at, '')) >= ?
                    AND MAX(julianday(m.timestamp), COALESCE(julianday(ea.reviewed_at), -1.0)) >= julianday(?)
-                   AND ${HIGH_SIGNAL_ENTRY_SQL}
-                   AND ${NOT_COMMIT_NARRATIVE_SQL}
-                   AND ${NOT_SESSION_SUMMARY_SQL}
+                   AND ${HIGH_SIGNAL_BRIEFING_ENTRY_SQL}
              ) sub
              ORDER BY sub.prio ASC, sub.entry_id DESC
              LIMIT ?`
@@ -174,29 +175,11 @@ function normalizeDirtyPath(raw: string): string {
 }
 
 /**
- * Indexed lookup of high-signal entries (`project_decision`, significant, or high-impact;
- * excluding case-insensitive `commit-narrative`) anchored to any of `dirtyPaths` (matching both
- * exact file anchors `path` and SARGable symbol anchors `path#symbol`).
+ * SQL for {@link queryAnchoredEntriesForPaths}; exported so query-plan tests verify index probes.
  */
-export function queryAnchoredEntriesForPaths(
-    db: Database,
-    dirtyPaths: readonly string[],
-    limit: number,
-    workspaceId?: string
-): number[] {
-    if (limit <= 0 || dirtyPaths.length === 0) return []
-    const normalized = [...new Set(dirtyPaths.map(normalizeDirtyPath).filter(Boolean))].slice(
-        0,
-        MAX_DIRTY_PATH_LOOKUP
-    )
-    if (normalized.length === 0) return []
-
-    const { scoped, id: ws } = scopeOf(workspaceId)
+export function buildAnchoredEntriesForPathsSql(scoped: boolean): string {
     const wsClause = scoped ? ' AND m.workspace_id = ?' : ''
-    const params: unknown[] = [JSON.stringify(normalized), ...(scoped ? [ws] : []), limit]
-    const rows = db
-        .prepare<unknown[], { entry_id: number }>(
-            `WITH paths(p) AS MATERIALIZED (SELECT CAST(value AS TEXT) FROM json_each(?)),
+    return `WITH paths(p) AS MATERIALIZED (SELECT CAST(value AS TEXT) FROM json_each(?)),
              matched_entries(entry_id) AS (
                  SELECT ea.entry_id
                  FROM paths
@@ -216,11 +199,33 @@ export function queryAnchoredEntriesForPaths(
                     CASE WHEN m.entry_type = 'project_decision' THEN 0 ELSE 1 END AS prio
              FROM matched_entries me
              CROSS JOIN memory_journal m ON m.id = me.entry_id AND m.deleted_at IS NULL AND m.is_archived = 0${wsClause}
-             WHERE ${HIGH_SIGNAL_ENTRY_SQL}
-                AND ${NOT_COMMIT_NARRATIVE_SQL}
+             WHERE ${HIGH_SIGNAL_BRIEFING_ENTRY_SQL}
              ORDER BY prio ASC, m.id DESC
              LIMIT ?`
-        )
+}
+
+/**
+ * Indexed lookup of high-signal entries (`project_decision`, significant, or high-impact;
+ * excluding `maintenance`, `session-summary`, and `commit-narrative`) anchored to any of
+ * `dirtyPaths` (matching exact file `path`, `#symbol`, and `:line` anchors).
+ */
+export function queryAnchoredEntriesForPaths(
+    db: Database,
+    dirtyPaths: readonly string[],
+    limit: number,
+    workspaceId?: string
+): number[] {
+    if (limit <= 0 || dirtyPaths.length === 0) return []
+    const normalized = [...new Set(dirtyPaths.map(normalizeDirtyPath).filter(Boolean))].slice(
+        0,
+        MAX_DIRTY_PATH_LOOKUP
+    )
+    if (normalized.length === 0) return []
+
+    const { scoped, id: ws } = scopeOf(workspaceId)
+    const params: unknown[] = [JSON.stringify(normalized), ...(scoped ? [ws] : []), limit]
+    const rows = db
+        .prepare<unknown[], { entry_id: number }>(buildAnchoredEntriesForPathsSql(scoped))
         .all(...params)
     return rows.map((r) => r.entry_id)
 }
