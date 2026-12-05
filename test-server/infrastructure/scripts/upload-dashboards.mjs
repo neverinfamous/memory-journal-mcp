@@ -9,12 +9,18 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const configDir = join(__dirname, '..', 'config');
 
-// Dashboard IDs default to the maintainer's Datadog org; override with DD_DASHBOARD_ID_OVERVIEW and
-// DD_DASHBOARD_ID_AI to target your own dashboards (create them first, then update by ID).
+// Require target Datadog dashboard IDs via environment variables so personal IDs are never
+// committed to the public repository (create dashboards first, then update by ID).
 const DASHBOARDS = [
-    { id: process.env.DD_DASHBOARD_ID_OVERVIEW?.trim() || 'my6-q9k-682', file: 'datadog-dashboard.json' },
-    { id: process.env.DD_DASHBOARD_ID_AI?.trim() || '79q-b3r-jhu', file: 'datadog-ai-dashboard.json' },
+    { envVar: 'DD_DASHBOARD_ID_OVERVIEW', id: process.env.DD_DASHBOARD_ID_OVERVIEW?.trim() ?? '', file: 'datadog-dashboard.json' },
+    { envVar: 'DD_DASHBOARD_ID_AI', id: process.env.DD_DASHBOARD_ID_AI?.trim() ?? '', file: 'datadog-ai-dashboard.json' },
 ];
+
+const missingEnvVars = DASHBOARDS.filter((d) => !d.id).map((d) => d.envVar);
+if (missingEnvVars.length > 0) {
+    console.error(`Error: Missing required dashboard ID environment variable(s): ${missingEnvVars.join(', ')}`);
+    process.exit(1);
+}
 
 for (const dashboard of DASHBOARDS) {
     const sourceFile = join(configDir, dashboard.file);

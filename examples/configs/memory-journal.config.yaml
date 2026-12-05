@@ -6,7 +6,7 @@
 # Inspect the merged configuration (with secrets redacted) via:
 #   memory-journal-mcp --dump-config
 
-# Databases (keep SQLCipher DB_ENCRYPTION_KEY / GITHUB_TOKEN / MCP_AUTH_TOKEN in env or secrets.env)
+# Databases (keep SQLCipher MJ_DB_ENCRYPTION_KEY / GITHUB_TOKEN / MCP_AUTH_TOKEN in env or secrets.env)
 dbPath: /path/to/data/memory_journal.db
 teamDbPath: /path/to/data/memory_journal_team.db
 additionalTeamDbs:
