@@ -45,6 +45,7 @@ const UPDATE_CONFIG_NOISE_KEYS = [
     'entryType',
     'category',
     'metadata',
+    'context',
 ] as const
 
 function parseConfigProjectNumberString(raw: string): number | undefined {

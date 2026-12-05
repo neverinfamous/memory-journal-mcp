@@ -14,6 +14,7 @@ import {
     type BriefingConfigurableKey,
     type ConfigCliEnvBaseline,
     type DynamicConfig,
+    type LastFileScopeAndFilterValues,
     type MutatedConfigFields,
     type UpdateConfigOptions,
 } from './config-manager-helpers.js'
@@ -22,10 +23,13 @@ import {
     resolveReloadedCodemode,
     resolveReloadedToolFilter,
     type ConfigProvenanceState,
+    type ReloadedBriefingScopeResult,
 } from './config-manager-reload.js'
 import {
+    commitReloadNonBriefingValues,
     restoreProvenance,
     snapshotProvenance,
+    syncPersistedLastFileValues,
     type ProvenanceSnapshot,
 } from './config-manager-provenance.js'
 import {
@@ -64,6 +68,7 @@ export class ConfigManager extends EventEmitter {
     private defaultProjectNumberFromFile = false
     private readonly briefingKeysFromFile: Set<BriefingConfigurableKey>
     private readonly lastFileBriefingValues: Map<BriefingConfigurableKey, number | boolean>
+    private readonly lastFileNonBriefing: LastFileScopeAndFilterValues
 
     constructor(
         initialConfig: DynamicConfig,
@@ -91,6 +96,7 @@ export class ConfigManager extends EventEmitter {
         this.initialBriefingBaseline = baselines.initialBriefingBaseline
         this.briefingKeysFromFile = new Set(baselines.briefingKeysFromFile)
         this.lastFileBriefingValues = new Map(baselines.lastFileBriefingValues)
+        this.lastFileNonBriefing = { ...baselines.lastFileNonBriefing }
         this.codemodeFromFile = baselines.codemodeFromFile
         this.defaultWorkspaceIdFromFile = baselines.defaultWorkspaceIdFromFile
         this.defaultProjectNumberFromFile = baselines.defaultProjectNumberFromFile
@@ -221,12 +227,12 @@ export class ConfigManager extends EventEmitter {
             restoreProvenance(provenance, prevProvenance)
             this.applyProvenanceFlags(provenance)
         } else if (persist && this.configFilePath && persistError === undefined) {
-            for (const key of this.briefingKeysFromFile) {
-                const persistedVal = nextConfig.briefingConfig[key]
-                if (persistedVal !== undefined) {
-                    this.lastFileBriefingValues.set(key, persistedVal)
-                }
-            }
+            syncPersistedLastFileValues(
+                nextConfig,
+                this.provenanceView(),
+                this.lastFileBriefingValues,
+                this.lastFileNonBriefing
+            )
         }
 
         this.emit('changed', this.config)
@@ -359,10 +365,11 @@ export class ConfigManager extends EventEmitter {
 
     private commitReloadProvenance(
         toolFilterFromFile: boolean,
+        nextLastFileToolFilter: string | undefined,
         codemodeFromFile: boolean,
         nextBriefingKeysFromFile: ReadonlySet<BriefingConfigurableKey>,
         nextLastFileBriefingValues: ReadonlyMap<BriefingConfigurableKey, number | boolean>,
-        scopeOutcome: { scopeAccepted: boolean; defaultWorkspaceIdFromFile: boolean; defaultProjectNumberFromFile: boolean }
+        scopeOutcome: ReloadedBriefingScopeResult
     ): void {
         this.toolFilterFromFile = toolFilterFromFile
         this.codemodeFromFile = codemodeFromFile
@@ -370,6 +377,7 @@ export class ConfigManager extends EventEmitter {
         for (const key of nextBriefingKeysFromFile) this.briefingKeysFromFile.add(key)
         this.lastFileBriefingValues.clear()
         for (const [k, v] of nextLastFileBriefingValues) this.lastFileBriefingValues.set(k, v)
+        commitReloadNonBriefingValues(this.lastFileNonBriefing, nextLastFileToolFilter, scopeOutcome)
         if (scopeOutcome.scopeAccepted) {
             this.defaultWorkspaceIdFromFile = scopeOutcome.defaultWorkspaceIdFromFile
             this.defaultProjectNumberFromFile = scopeOutcome.defaultProjectNumberFromFile
@@ -402,7 +410,9 @@ export class ConfigManager extends EventEmitter {
                 parsed,
                 this.config.rawToolFilter,
                 this.cliEnvBaseline.rawToolFilter,
-                this.toolFilterFromFile
+                this.toolFilterFromFile,
+                this.lastFileNonBriefing.toolFilter,
+                true
             )
             if (filterRes.hasUpdate) updates.rawToolFilter = filterRes.nextRawToolFilter
 
@@ -424,7 +434,16 @@ export class ConfigManager extends EventEmitter {
                 nextBriefingKeysFromFile,
                 nextLastFileBriefingValues
             )
-            const scopeOutcome = applyReloadedBriefingScope(parsed, bc, this.cliEnvBaseline)
+            const scopeOutcome = applyReloadedBriefingScope(
+                parsed,
+                bc,
+                this.cliEnvBaseline,
+                {
+                    defaultWorkspaceIdFromFile: this.defaultWorkspaceIdFromFile,
+                    defaultProjectNumberFromFile: this.defaultProjectNumberFromFile,
+                },
+                this.lastFileNonBriefing
+            )
 
             if (bcKeyChanged || scopeOutcome.changed) {
                 updates.briefingConfig = bc
@@ -439,6 +458,7 @@ export class ConfigManager extends EventEmitter {
             // rejected reloads never wedge briefing keys or filter provenance.
             this.commitReloadProvenance(
                 filterRes.nextToolFilterFromFile,
+                filterRes.nextLastFileToolFilter,
                 codemodeRes.nextCodemodeFromFile,
                 nextBriefingKeysFromFile,
                 nextLastFileBriefingValues,

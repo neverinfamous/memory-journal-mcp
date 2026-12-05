@@ -39,19 +39,28 @@ const DEFAULT_ANCHOR_ROW_LIMIT = 500
 const MAX_ANCHOR_ROW_LIMIT = 1000
 const MAX_RECENT_IDS_PER_PATH = 3
 
+const ANCHOR_LINE_SUFFIX_RE = /:L?\d+(?:[-:]L?\d+)?$/i
+const WIN32_RESERVED_SEGMENT_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i
+
 /**
- * Strip `#symbol` suffixes, normalize separators to POSIX `/`, and reject traversal segments.
+ * Strip `#symbol` and `:line`/`:line-range` suffixes, normalize separators to POSIX `/`,
+ * and reject traversal, UNC, Win32 drive/ADS (`:`), and reserved device segments.
  */
 export function normalizeAnchorFilePath(raw: string): string | null {
     const hashIdx = raw.indexOf('#')
     const withoutSymbol = (hashIdx === -1 ? raw : raw.slice(0, hashIdx)).trim()
-    const base = withoutSymbol.replace(/:\d+(?::\d+)?$/, '').trim()
-    if (base === '') return null
-    const posix = base.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+|\/+$/g, '')
+    if (withoutSymbol.startsWith('//') || withoutSymbol.startsWith('\\\\')) return null
+    const base = withoutSymbol.replace(ANCHOR_LINE_SUFFIX_RE, '').trim()
+    if (base === '' || base.includes(':')) return null
+    const slashNormalized = base.replace(/\\/g, '/')
+    if (slashNormalized.startsWith('//')) return null
+    const posix = slashNormalized.replace(/^\.\//, '').replace(/^\/+|\/+$/g, '')
     if (posix === '') return null
     const segments = posix.split('/')
     for (const seg of segments) {
-        if (seg === '' || seg === '.' || seg === '..') return null
+        if (seg === '' || seg === '.' || seg === '..' || WIN32_RESERVED_SEGMENT_RE.test(seg)) {
+            return null
+        }
     }
     return posix
 }

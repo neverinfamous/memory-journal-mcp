@@ -75,6 +75,15 @@ function buildSingleTeamUpdateItem(
             projectNumber,
             context.config
         ),
+        ...(u.anchors !== undefined
+            ? {
+                  anchors: u.anchors.map((a) => ({
+                      anchorPath: a.anchor_path,
+                      anchorType: a.anchor_type,
+                      status: a.status,
+                  })),
+              }
+            : {}),
     }
 }
 

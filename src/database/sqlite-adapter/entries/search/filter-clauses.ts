@@ -3,12 +3,14 @@ import { ValidationError } from '../../../../types/errors.js'
 const CONTROL_CHARS_RE = /[\p{Cc}\u2028\u2029]/u
 const ENCODED_TRAVERSAL_RE = /%(?:2f|5c|2e|00)/i
 const WIN32_RESERVED_SEGMENT_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i
+const ANCHOR_LINE_SUFFIX_RE = /(:L?\d+(?:[-:]L?\d+)?)$/i
 const MAX_ANCHOR_PATH_LEN = 500
 
 /**
  * Normalize and validate an `anchor_path` search filter fail-closed.
  * Rejects control chars, percent-encoded traversal/nulls, absolute/UNC/drive/ADS paths,
- * `..`/`.`/empty/Win32-reserved segments, and multiple `#` symbols.
+ * `..`/`.`/empty/Win32-reserved segments, and multiple `#` symbols, while allowing canonical
+ * `:line`/`:line-range` suffixes (e.g. `src/core.ts:42`, `src/core.ts:L42-L58`).
  */
 export function normalizeSearchAnchorPath(raw: string): string {
     const trimmed = raw.trim()
@@ -21,7 +23,7 @@ export function normalizeSearchAnchorPath(raw: string): string {
     if (ENCODED_TRAVERSAL_RE.test(trimmed)) {
         throw new ValidationError('anchor_path must not contain percent-encoded path separators or dots.')
     }
-    if (trimmed.startsWith('/') || trimmed.startsWith('\\') || trimmed.includes(':')) {
+    if (trimmed.startsWith('/') || trimmed.startsWith('\\')) {
         throw new ValidationError('anchor_path must be a relative repository path without drive letters or schemes.')
     }
 
@@ -35,7 +37,13 @@ export function normalizeSearchAnchorPath(raw: string): string {
         throw new ValidationError('anchor_path may contain at most one #symbol suffix.')
     }
 
-    let filePart = hashParts[0] ?? ''
+    const fileAndLine = hashParts[0] ?? ''
+    const lineMatch = ANCHOR_LINE_SUFFIX_RE.exec(fileAndLine)
+    const lineSuffix = lineMatch?.[1] ?? ''
+    let filePart = lineSuffix !== '' ? fileAndLine.slice(0, -lineSuffix.length) : fileAndLine
+    if (filePart.includes(':') || (hashParts[1]?.includes(':') ?? false)) {
+        throw new ValidationError('anchor_path must be a relative repository path without drive letters or schemes.')
+    }
     if (filePart.endsWith('/')) {
         filePart = filePart.slice(0, -1)
     }
@@ -56,46 +64,49 @@ export function normalizeSearchAnchorPath(raw: string): string {
         if (cleanSymbol.length === 0 || cleanSymbol.includes('/') || cleanSymbol.includes('\\')) {
             throw new ValidationError('anchor_path #symbol suffix must be non-empty and contain no path separators.')
         }
-        return `${filePart}#${cleanSymbol}`
+        return `${filePart}${lineSuffix}#${cleanSymbol}`
     }
 
-    return filePart
+    return `${filePart}${lineSuffix}`
 }
 
 /**
  * Build a SARGable BINARY range predicate for `entry_anchors.anchor_path` (zero `LIKE`).
- * Exact match when `#symbol` is present; exact file OR `#symbol` OR directory prefix otherwise.
+ * Exact match when `#symbol` or `:line` is present; exact file OR `#symbol` OR `:line` OR directory prefix otherwise.
  */
 export function buildAnchorPathPredicate(
     normalizedAnchorPath: string,
     alias = 'ea'
 ): { sql: string; params: string[] } {
     const col = alias !== '' ? `${alias}.anchor_path` : 'anchor_path'
-    if (normalizedAnchorPath.includes('#')) {
+    if (normalizedAnchorPath.includes('#') || normalizedAnchorPath.includes(':')) {
         return { sql: `${col} = ?`, params: [normalizedAnchorPath] }
     }
-    // ASCII order: '#' (35) < '$' (36), '/' (47) < '0' (48)
+    // ASCII order: '#' (35) < '$' (36), '/' (47) < '0' (48), ':' (58) < ';' (59)
     return {
-        sql: `(${col} = ? OR (${col} >= ? AND ${col} < ?) OR (${col} >= ? AND ${col} < ?))`,
+        sql: `(${col} = ? OR (${col} >= ? AND ${col} < ?) OR (${col} >= ? AND ${col} < ?) OR (${col} >= ? AND ${col} < ?))`,
         params: [
             normalizedAnchorPath,
             `${normalizedAnchorPath}#`,
             `${normalizedAnchorPath}$`,
             `${normalizedAnchorPath}/`,
             `${normalizedAnchorPath}0`,
+            `${normalizedAnchorPath}:`,
+            `${normalizedAnchorPath};`,
         ],
     }
 }
 
 /** In-memory equivalent of `buildAnchorPathPredicate` for vector/hybrid post-filtering. */
 export function matchesAnchorPath(anchorPath: string, normalizedFilter: string): boolean {
-    if (normalizedFilter.includes('#')) {
+    if (normalizedFilter.includes('#') || normalizedFilter.includes(':')) {
         return anchorPath === normalizedFilter
     }
     return (
         anchorPath === normalizedFilter ||
         anchorPath.startsWith(`${normalizedFilter}#`) ||
-        anchorPath.startsWith(`${normalizedFilter}/`)
+        anchorPath.startsWith(`${normalizedFilter}/`) ||
+        anchorPath.startsWith(`${normalizedFilter}:`)
     )
 }
 
@@ -104,7 +115,7 @@ export function buildAnchorSeedCte(normalizedAnchorPath: string): {
     cteSql: string
     params: string[]
 } {
-    if (normalizedAnchorPath.includes('#')) {
+    if (normalizedAnchorPath.includes('#') || normalizedAnchorPath.includes(':')) {
         return {
             cteSql: `anchor_hits AS MATERIALIZED (SELECT DISTINCT entry_id FROM entry_anchors WHERE anchor_path = ?)`,
             params: [normalizedAnchorPath],
@@ -112,9 +123,9 @@ export function buildAnchorSeedCte(normalizedAnchorPath: string): {
     }
     const pred = buildAnchorPathPredicate(normalizedAnchorPath, '')
     // [INVARIANT] Wrap UNION ALL in SELECT DISTINCT rather than bare UNION:
-    // bare UNION forces SQLite to seek/sort each branch by entry_id, causing branch 3 to flip to a full index scan post-ANALYZE.
+    // bare UNION forces SQLite to seek/sort each branch by entry_id, causing branch 3+ to flip to a full index scan post-ANALYZE.
     return {
-        cteSql: `anchor_hits AS MATERIALIZED (SELECT DISTINCT entry_id FROM (SELECT entry_id FROM entry_anchors WHERE anchor_path = ? UNION ALL SELECT entry_id FROM entry_anchors WHERE anchor_path >= ? AND anchor_path < ? UNION ALL SELECT entry_id FROM entry_anchors WHERE anchor_path >= ? AND anchor_path < ?))`,
+        cteSql: `anchor_hits AS MATERIALIZED (SELECT DISTINCT entry_id FROM (SELECT entry_id FROM entry_anchors WHERE anchor_path = ? UNION ALL SELECT entry_id FROM entry_anchors WHERE anchor_path >= ? AND anchor_path < ? UNION ALL SELECT entry_id FROM entry_anchors WHERE anchor_path >= ? AND anchor_path < ? UNION ALL SELECT entry_id FROM entry_anchors WHERE anchor_path >= ? AND anchor_path < ?))`,
         params: pred.params,
     }
 }

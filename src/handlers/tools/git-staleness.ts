@@ -25,6 +25,7 @@ import {
     isOutsideRoot,
     resolveCompanionWikiRoot,
     resolvePrefetchedLookup,
+    resolveSafeStalenessAnchorFile,
     stalenessFailure,
     type CompanionWikiFallback,
     type PrefetchedCommitFiles,
@@ -123,17 +124,10 @@ export async function evaluateAnchorStaleness(
 ): Promise<StalenessCheckRow> {
     try {
         const resolvedRoot = path.resolve(workspaceRoot)
-        const normalizedRaw = anchor.anchorPath.replace(/\\/g, '/')
-        const hashIdx = normalizedRaw.indexOf('#')
-        const withoutSymbol = (hashIdx >= 0 ? normalizedRaw.slice(0, hashIdx) : normalizedRaw).trim()
-        const relAnchorFile = withoutSymbol.replace(/:(\d+)(?::\d+)?$/, '').trim()
-        if (relAnchorFile === '') {
-            throw new Error(`Path traversal detected: ${anchor.anchorPath}`)
-        }
-        const fullPath = path.resolve(resolvedRoot, relAnchorFile)
-        if (isOutsideRoot(resolvedRoot, fullPath)) {
-            throw new Error(`Path traversal detected: ${anchor.anchorPath}`)
-        }
+        const { relAnchorFile, fullPath } = resolveSafeStalenessAnchorFile(
+            anchor.anchorPath,
+            resolvedRoot
+        )
 
         const { isDeleted, activeCountCommits } = await resolveAnchorExistenceWithWikiFallback(
             resolvedRoot,

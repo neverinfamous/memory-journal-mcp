@@ -10,6 +10,7 @@ import {
     MAX_CONTENT_LENGTH,
     BatchResultOutputSchema,
     StrictProjectNumberSchema,
+    StrictTagNameSchema,
     StrictWorkspaceIdSchema,
     healAgentHallucinations,
 } from '../../schemas.js'
@@ -61,13 +62,16 @@ export const UpdateEntrySchema = z.preprocess(
                 .string()
                 .min(1)
                 .max(MAX_CONTENT_LENGTH)
+                .refine((val) => val.trim().length > 0, {
+                    message: 'content cannot be empty or whitespace.',
+                })
                 .optional()
                 .refine(
                     (val) => {
                         if (val === undefined) return true
                         const trimmed = val.trim()
                         const startsWithSection =
-                            /^##\s+(Context for Next Session|Unfinished \/ Blocked|Accomplished)/i.test(
+                            /^##\s+(Context for Next Session|Unfinished \/ Blocked|Accomplished|Commits)/i.test(
                                 trimmed
                             )
                         const hasAccomplished = /#+\s+Accomplished/i.test(val)
@@ -80,7 +84,7 @@ export const UpdateEntrySchema = z.preprocess(
                 ),
             entry_type: z.enum(ENTRY_TYPES).optional(),
             is_personal: z.boolean().optional(),
-            tags: z.array(z.string().max(100)).max(100).optional(),
+            tags: z.array(StrictTagNameSchema).max(100).optional(),
             significance_type: z.enum(SIGNIFICANCE_TYPES).nullable().optional(),
             project_number: z.preprocess(coerceIntString, z.number().int().positive()).nullable().optional(),
             project_owner: z.string().max(255).nullable().optional(),

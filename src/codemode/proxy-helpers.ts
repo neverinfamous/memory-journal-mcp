@@ -68,7 +68,7 @@ export function createGetConfigInterceptor(): () => Promise<unknown> {
             Promise.resolve(
                 wrapResult({
                     success: false,
-                    error: 'Code Mode cannot directly read configuration via getConfig(). Use mj.core.listProjects() to discover active projects, or updateConfiguration() to change settings.',
+                    error: 'Code Mode cannot directly read configuration via getConfig(). Use mj.admin.listProjects() to discover active projects, or update_configuration via direct MCP to change settings.',
                     code: 'VALIDATION_ERROR',
                     category: 'validation',
                     recoverable: true,

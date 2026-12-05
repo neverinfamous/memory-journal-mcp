@@ -4,9 +4,12 @@ import { autoIndexEntry } from '../../../utils/vector-index-helpers.js'
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import { activeProjectRegistry } from '../../../utils/write-scope.js'
 import { findCanonicalRegistryKey } from '../../../utils/workspace-registry-match.js'
+import { getRequestContext } from '../../../utils/request-context.js'
+import { isRecord } from '../../../utils/type-guards.js'
 import {
     coerceSignificanceAlias,
     healExistingSessionSummaryUpdateContent,
+    normalizeSignificanceValue,
     shouldLookupEntryForSessionSummaryHealing,
 } from '../schemas.js'
 import {
@@ -97,8 +100,18 @@ async function executeUpdateEntry(
     context: ToolContext
 ): Promise<Record<string, unknown>> {
     const { db, vectorManager } = context
-    coerceSignificanceAlias(params)
-    const input = UpdateEntrySchema.parse(params)
+    let paramsToParse: unknown = params
+    if (
+        getRequestContext()?.agentHealing !== false &&
+        isRecord(params) &&
+        typeof params['significance_type'] === 'string' &&
+        normalizeSignificanceValue(params['significance_type']) !== params['significance_type']
+    ) {
+        const cloned = { ...params }
+        coerceSignificanceAlias(cloned)
+        paramsToParse = cloned
+    }
+    const input = UpdateEntrySchema.parse(paramsToParse)
     const targetWorkspaceId = canonicalTargetWorkspace(input.target_workspace_id, context.config)
     const scope = resolveUpdateScope(input, targetWorkspaceId, db, context.config)
     if ('errorResponse' in scope) {

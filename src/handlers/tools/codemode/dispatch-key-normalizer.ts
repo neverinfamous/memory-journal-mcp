@@ -15,11 +15,12 @@ function isConflictingRootScopeAlias(
     canonicalVal: unknown,
     aliasVal: unknown
 ): boolean {
+    const scopeKind = snakeKey === 'project_id' ? 'project_number' : snakeKey
     return (
-        depth === 0 &&
-        (snakeKey === 'workspace_id' || snakeKey === 'project_number') &&
+        depth <= 1 &&
+        (scopeKind === 'workspace_id' || scopeKind === 'project_number') &&
         aliasVal !== undefined &&
-        !sameScopeFieldValue(snakeKey, canonicalVal, aliasVal)
+        !sameScopeFieldValue(scopeKind, canonicalVal, aliasVal)
     )
 }
 

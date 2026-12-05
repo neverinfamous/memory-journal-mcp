@@ -14,6 +14,7 @@ import {
 } from './generic-field-aliases.js'
 import { synthesizeEntryMutationFields } from './entry-mutation-synthesis.js'
 import { DUMMY_SQL_EXECUTION_TOOL_NAMES } from '../../handlers/tools/core/dummy-healing/alias-catalog.js'
+import { CONFIG_METHODS } from './domain-tool-method-sets.js'
 import { PROJECT_REGISTRY_METHOD_NAMES } from './project-alias-helpers.js'
 
 const EXECUTE_METHODS = new Set([
@@ -214,6 +215,7 @@ function normalizePostGenericFields(methodName: string, obj: Record<string, unkn
 
     for (const [src, dst] of GENERIC_CONTEXT_KEY_REMAPS) {
         if (src === 'category' && AUDIT_LOG_METHODS.has(methodName)) continue
+        if (src === 'metadata' && CONFIG_METHODS.has(methodName)) continue
         if (obj[src] !== undefined && obj[dst] === undefined) {
             obj[dst] = obj[src]
             Reflect.deleteProperty(obj, src)
@@ -464,7 +466,7 @@ export function applyGenericInterceptions(
 
     cleanSdkMetadataKeys(obj)
     normalizeSearchGrepAliases(methodName, obj)
-    if (!EXECUTE_METHODS.has(methodName)) {
+    if (!EXECUTE_METHODS.has(methodName) && !CONFIG_METHODS.has(methodName)) {
         const allowWorkspaceHoist =
             !GIT_METHODS.has(methodName) &&
             !GITHUB_METHOD_RE.test(methodName) &&

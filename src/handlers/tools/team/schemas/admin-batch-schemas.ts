@@ -45,6 +45,7 @@ export function hasNonProjectTeamUpdateFields(data: {
     trust_score?: unknown
     validation_status?: unknown
     session_id?: unknown
+    anchors?: unknown
 }): boolean {
     return (
         data.content !== undefined ||
@@ -65,7 +66,8 @@ export function hasNonProjectTeamUpdateFields(data: {
         data.impact_score !== undefined ||
         data.trust_score !== undefined ||
         data.validation_status !== undefined ||
-        data.session_id !== undefined
+        data.session_id !== undefined ||
+        data.anchors !== undefined
     )
 }
 
@@ -120,6 +122,21 @@ export const TeamUpdateEntrySchema = z.preprocess(
             trust_score: z.preprocess(coerceFiniteNumberString, z.number().min(0).max(1)).optional(),
             validation_status: z.enum(['passed', 'none', 'failed']).optional(),
             session_id: z.string().max(255).nullable().optional(),
+            anchors: z
+                .array(
+                    z
+                        .object({
+                            anchor_path: z.string().max(500),
+                            anchor_type: z.string().max(64),
+                            status: z
+                                .enum(['pending', 'valid', 'stale', 'invalidated', 'unresolvable'])
+                                .optional()
+                                .default('pending'),
+                        })
+                        .strict()
+                )
+                .max(100)
+                .optional(),
         })
         .strict()
         .refine((data) => data.project_number !== undefined || hasNonProjectTeamUpdateFields(data), {
@@ -184,6 +201,16 @@ export const TeamUpdateEntrySchemaMcp = z.preprocess(
                 .nullable()
                 .optional()
                 .describe('Agent session ID for thread isolation (usually conversation ID).'),
+            anchors: z
+                .array(
+                    z.object({
+                        anchor_path: z.string(),
+                        anchor_type: z.string(),
+                        status: z.string().optional(),
+                    })
+                )
+                .optional()
+                .describe('Replace team entry code anchors (triggers vector re-embedding).'),
         })
         .strict()
 )

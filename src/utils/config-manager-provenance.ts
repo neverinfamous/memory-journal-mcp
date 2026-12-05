@@ -3,8 +3,15 @@
  * and mutation-provenance helpers for `ConfigManager` transactional file persistence.
  */
 
-import type { BriefingConfigurableKey } from './config-manager-helpers.js'
-import type { ConfigProvenanceState } from './config-manager-reload.js'
+import type {
+    BriefingConfigurableKey,
+    DynamicConfig,
+    LastFileScopeAndFilterValues,
+} from './config-manager-helpers.js'
+import type {
+    ConfigProvenanceState,
+    ReloadedBriefingScopeResult,
+} from './config-manager-reload.js'
 
 export interface ProvenanceSnapshot {
     toolFilterFromFile: boolean
@@ -37,5 +44,44 @@ export function restoreProvenance(
     target.briefingKeysFromFile.clear()
     for (const key of snapshot.briefingKeysFromFile) {
         target.briefingKeysFromFile.add(key)
+    }
+}
+
+/** Sync `lastFile*` tracking snapshots after a successful `persistToFile()` write. */
+export function syncPersistedLastFileValues(
+    nextConfig: DynamicConfig,
+    provenance: ConfigProvenanceState,
+    lastFileBriefingValues: Map<BriefingConfigurableKey, number | boolean>,
+    lastFileNonBriefing: LastFileScopeAndFilterValues
+): void {
+    for (const key of provenance.briefingKeysFromFile) {
+        const persistedVal = nextConfig.briefingConfig[key]
+        if (persistedVal !== undefined) {
+            lastFileBriefingValues.set(key, persistedVal)
+        }
+    }
+    if (provenance.toolFilterFromFile) {
+        lastFileNonBriefing.toolFilter = nextConfig.rawToolFilter
+    }
+    if (provenance.defaultWorkspaceIdFromFile) {
+        lastFileNonBriefing.defaultWorkspaceId = nextConfig.briefingConfig.defaultWorkspaceId
+    }
+    if (provenance.defaultProjectNumberFromFile) {
+        lastFileNonBriefing.defaultProjectNumber = nextConfig.briefingConfig.defaultProjectNumber
+    }
+}
+
+/** Commit reloaded `lastFileNonBriefing` snapshots after `reloadFromFile` succeeds. */
+export function commitReloadNonBriefingValues(
+    lastFileNonBriefing: LastFileScopeAndFilterValues,
+    nextLastFileToolFilter: string | undefined,
+    scopeOutcome: ReloadedBriefingScopeResult
+): void {
+    lastFileNonBriefing.toolFilter = nextLastFileToolFilter
+    if (scopeOutcome.scopeAccepted) {
+        lastFileNonBriefing.defaultWorkspaceId = scopeOutcome.nextLastFileDefaultWorkspaceId
+        lastFileNonBriefing.defaultProjectNumber = scopeOutcome.nextLastFileDefaultProjectNumber
+        lastFileNonBriefing.projectRegistryJson = scopeOutcome.nextLastFileProjectRegistryJson
+        lastFileNonBriefing.projectRegistryFromFile = scopeOutcome.nextProjectRegistryFromFile
     }
 }

@@ -35,7 +35,13 @@ export const CreateEntrySchema = z.preprocess(
     (val: unknown) => healAgentHallucinations(val),
     z.object({
         entry_type: z.enum(ENTRY_TYPES).optional().default('personal_reflection'),
-        content: z.string().min(1).max(MAX_CONTENT_LENGTH),
+        content: z
+            .string()
+            .min(1)
+            .max(MAX_CONTENT_LENGTH)
+            .refine((val) => val.trim().length > 0, {
+                message: 'content cannot be empty or whitespace.',
+            }),
         tags: z.array(StrictTagNameSchema).max(100).optional(),
         is_personal: z.boolean().optional().default(true),
         significance_type: z.enum(SIGNIFICANCE_TYPES).optional(),

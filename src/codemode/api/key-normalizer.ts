@@ -191,10 +191,11 @@ export function convertKeysToSnakeCase(obj: Record<string, unknown>, methodName?
             continue
         }
         if (key !== snakeKey && Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined) {
+            const scopeKind = snakeKey === 'project_id' ? 'project_number' : snakeKey
             if (
-                (snakeKey === 'workspace_id' || snakeKey === 'project_number') &&
+                (scopeKind === 'workspace_id' || scopeKind === 'project_number') &&
                 value !== undefined &&
-                !sameScopeFieldValue(snakeKey, obj[snakeKey], value)
+                !sameScopeFieldValue(scopeKind, obj[snakeKey], value)
             ) {
                 result[key] = value
             }

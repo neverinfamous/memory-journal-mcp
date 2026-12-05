@@ -39,7 +39,12 @@ async function indexUpdatedTeamBatchEntries(
 ): ReturnType<typeof indexBatchEntries> {
     const vectorUpdatedIds = new Set<number>()
     for (const u of input.updates) {
-        if (u.content !== undefined || u.tags !== undefined || u.entry_type !== undefined) {
+        if (
+            u.content !== undefined ||
+            u.tags !== undefined ||
+            u.entry_type !== undefined ||
+            u.anchors !== undefined
+        ) {
             vectorUpdatedIds.add(u.entry_id)
         }
     }

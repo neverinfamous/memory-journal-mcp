@@ -9,6 +9,7 @@ import {
     findCanonicalRegistryKey,
     loadProjectRegistryFromConfig,
 } from '../../utils/workspace-resolver.js'
+import { sameWorkspaceScope } from '../../utils/workspace-registry-match.js'
 
 export interface GitWorkingDirInput {
     cwd?: string | undefined
@@ -272,7 +273,7 @@ function normalizeGitTargetIdentity(
         const slugMatched = findCanonicalRegistryKey(slug, registry)
         if (slugMatched !== undefined) return slugMatched.toLowerCase()
     }
-    return slug.toLowerCase()
+    return slug
 }
 
 export function assertNoConflictingGitTargets(
@@ -281,12 +282,22 @@ export function assertNoConflictingGitTargets(
 ): void {
     const repoVal = input.repo?.trim()
     const repoNameVal = input.repo_name?.trim()
-    if (repoVal !== undefined && repoNameVal !== undefined && repoVal.toLowerCase() !== repoNameVal.toLowerCase()) {
+    if (
+        repoVal !== undefined &&
+        repoNameVal !== undefined &&
+        normalizeGitTargetIdentity(repoVal, registry) !==
+            normalizeGitTargetIdentity(repoNameVal, registry)
+    ) {
         throw new ValidationError("Conflicting values provided for 'repo' and 'repo_name'.")
     }
     const wsVal = input.workspace_id?.trim()
     const wsAliasVal = input.workspaceId?.trim()
-    if (wsVal !== undefined && wsAliasVal !== undefined && wsVal.toLowerCase() !== wsAliasVal.toLowerCase()) {
+    if (
+        wsVal !== undefined &&
+        wsAliasVal !== undefined &&
+        !(wsVal === '*' && wsAliasVal === '*') &&
+        (wsVal === '*' || wsAliasVal === '*' || !sameWorkspaceScope(wsVal, wsAliasVal, registry))
+    ) {
         throw new ValidationError("Conflicting values provided for 'workspace_id' and 'workspaceId'.")
     }
     let firstIdentity: string | undefined

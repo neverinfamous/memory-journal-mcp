@@ -388,12 +388,14 @@ const EFFECTIVE_READONLY_CACHE = new WeakMap<
  */
 export function isFilterEffectivelyReadOnly(filterConfig: ToolFilterConfig): boolean {
     const cached = EFFECTIVE_READONLY_CACHE.get(filterConfig)
-    if (
-        cached?.raw === filterConfig.raw &&
-        cached.rules === filterConfig.rules &&
-        cached.enabledSize === filterConfig.enabledTools.size
-    ) {
-        return cached.result
+    if (cached !== undefined) {
+        if (
+            cached.raw === filterConfig.raw &&
+            cached.rules === filterConfig.rules &&
+            cached.enabledSize === filterConfig.enabledTools.size
+        ) {
+            return cached.result
+        }
     }
     const cacheAndReturn = (result: boolean): boolean => {
         EFFECTIVE_READONLY_CACHE.set(filterConfig, {

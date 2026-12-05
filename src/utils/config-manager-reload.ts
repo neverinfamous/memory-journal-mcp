@@ -5,9 +5,11 @@ import { isForbiddenProjectKey } from './project-registry-guards.js'
 import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
 import {
     BRIEFING_CONFIG_KEY_MAP,
+    parseFileDefaultProjectNumber,
     type BriefingConfigurableKey,
     type ConfigCliEnvBaseline,
     type DynamicConfig,
+    type LastFileScopeAndFilterValues,
     type UpdateConfigOptions,
 } from './config-manager-helpers.js'
 
@@ -70,8 +72,16 @@ export function applyMutatedProvenance(
 function parseReloadedProjectRegistry(
     parsed: Record<string, unknown>,
     bc: BriefingConfig,
-    cliEnvBaseline: ConfigCliEnvBaseline
-): { nextRegistry: BriefingConfig['projectRegistry'] | undefined; changed: boolean } {
+    cliEnvBaseline: ConfigCliEnvBaseline,
+    lastFile: LastFileScopeAndFilterValues | undefined
+): {
+    nextRegistry: BriefingConfig['projectRegistry'] | undefined
+    changed: boolean
+    nextRegistryJson: string | undefined
+    nextRegistryFromFile: boolean
+} {
+    const prevRegJson = lastFile?.projectRegistryJson
+    const prevRegFromFile = lastFile?.projectRegistryFromFile ?? true
     if (
         'projectRegistry' in parsed &&
         parsed['projectRegistry'] !== undefined &&
@@ -79,12 +89,30 @@ function parseReloadedProjectRegistry(
     ) {
         try {
             const validated = validateProjectRegistryObject(parsed['projectRegistry'])
-            if (
-                validated !== undefined &&
-                JSON.stringify(bc.projectRegistry) !== JSON.stringify(validated)
-            ) {
-                bc.projectRegistry = validated
-                return { nextRegistry: validated, changed: true }
+            if (validated === undefined) {
+                return {
+                    nextRegistry: bc.projectRegistry,
+                    changed: false,
+                    nextRegistryJson: prevRegJson,
+                    nextRegistryFromFile: prevRegFromFile,
+                }
+            }
+            const validatedJson = JSON.stringify(validated)
+            if (validatedJson === prevRegJson) {
+                return {
+                    nextRegistry: bc.projectRegistry,
+                    changed: false,
+                    nextRegistryJson: validatedJson,
+                    nextRegistryFromFile: prevRegFromFile,
+                }
+            }
+            const changed = JSON.stringify(bc.projectRegistry) !== validatedJson
+            if (changed) bc.projectRegistry = validated
+            return {
+                nextRegistry: bc.projectRegistry,
+                changed,
+                nextRegistryJson: validatedJson,
+                nextRegistryFromFile: true,
             }
         } catch (err: unknown) {
             logger.warning('Ignoring invalid projectRegistry in reloaded config file', {
@@ -92,13 +120,28 @@ function parseReloadedProjectRegistry(
                 error: err instanceof Error ? err.message : String(err),
             })
         }
-        return { nextRegistry: bc.projectRegistry, changed: false }
+        return {
+            nextRegistry: bc.projectRegistry,
+            changed: false,
+            nextRegistryJson: prevRegJson,
+            nextRegistryFromFile: prevRegFromFile,
+        }
     }
-    if (JSON.stringify(bc.projectRegistry) !== JSON.stringify(cliEnvBaseline.projectRegistry)) {
+    if (prevRegFromFile && JSON.stringify(bc.projectRegistry) !== JSON.stringify(cliEnvBaseline.projectRegistry)) {
         bc.projectRegistry = cliEnvBaseline.projectRegistry
-        return { nextRegistry: bc.projectRegistry, changed: true }
+        return {
+            nextRegistry: bc.projectRegistry,
+            changed: true,
+            nextRegistryJson: undefined,
+            nextRegistryFromFile: false,
+        }
     }
-    return { nextRegistry: bc.projectRegistry, changed: false }
+    return {
+        nextRegistry: bc.projectRegistry,
+        changed: false,
+        nextRegistryJson: undefined,
+        nextRegistryFromFile: false,
+    }
 }
 
 export interface ReloadedBriefingScopeResult {
@@ -106,77 +149,200 @@ export interface ReloadedBriefingScopeResult {
     scopeAccepted: boolean
     defaultWorkspaceIdFromFile: boolean
     defaultProjectNumberFromFile: boolean
+    nextLastFileDefaultWorkspaceId: string | undefined
+    nextLastFileDefaultProjectNumber: number | undefined
+    nextLastFileProjectRegistryJson: string | undefined
+    nextProjectRegistryFromFile: boolean
 }
 
 function extractFileScopeInputs(parsed: Record<string, unknown>): {
-    rawProjNum: unknown
-    hasFileProjNum: boolean
+    parsedProjNum: number | undefined
+    projState: 'valid' | 'absent' | 'invalid'
     trimmedWs: string
-    hasFileWsId: boolean
+    wsState: 'valid' | 'absent' | 'invalid'
 } {
     const rawProjNum = parsed['defaultProjectNumber']
-    const hasFileProjNum =
-        'defaultProjectNumber' in parsed &&
-        typeof rawProjNum === 'number' &&
-        Number.isSafeInteger(rawProjNum) &&
-        rawProjNum > 0
-    if (
-        'defaultProjectNumber' in parsed &&
-        rawProjNum !== undefined &&
-        rawProjNum !== null &&
-        !hasFileProjNum
-    ) {
-        logger.warning('Ignoring invalid defaultProjectNumber in reloaded config file', {
-            module: 'ConfigManager',
-        })
+    const parsedProjNum = parseFileDefaultProjectNumber(rawProjNum)
+    let projState: 'valid' | 'absent' | 'invalid' = 'absent'
+    if ('defaultProjectNumber' in parsed && rawProjNum !== undefined && rawProjNum !== null) {
+        if (parsedProjNum !== undefined) {
+            projState = 'valid'
+        } else {
+            projState = 'invalid'
+            logger.warning('Ignoring invalid defaultProjectNumber in reloaded config file', {
+                module: 'ConfigManager',
+            })
+        }
     }
 
     const rawWsId = parsed['defaultWorkspaceId']
     const trimmedWs = typeof rawWsId === 'string' ? rawWsId.trim() : ''
-    let hasFileWsId = false
+    let wsState: 'valid' | 'absent' | 'invalid' = 'absent'
     if ('defaultWorkspaceId' in parsed && rawWsId !== undefined && rawWsId !== null) {
-        if (trimmedWs === '*') {
+        if (typeof rawWsId !== 'string') {
+            wsState = 'invalid'
+            logger.warning('Ignoring non-string defaultWorkspaceId in reloaded config file', {
+                module: 'ConfigManager',
+            })
+        } else if (trimmedWs === '*') {
+            wsState = 'invalid'
             logger.warning("Ignoring wildcard defaultWorkspaceId '*' in reloaded config file", {
                 module: 'ConfigManager',
             })
-        } else if (isForbiddenProjectKey(trimmedWs)) {
+        } else if (trimmedWs !== '' && isForbiddenProjectKey(trimmedWs)) {
+            wsState = 'invalid'
             logger.warning('Ignoring forbidden defaultWorkspaceId key in reloaded config file', {
                 module: 'ConfigManager',
             })
         } else if (trimmedWs !== '') {
-            hasFileWsId = true
+            wsState = 'valid'
         }
     }
-    return { rawProjNum, hasFileProjNum, trimmedWs, hasFileWsId }
+    return { parsedProjNum, projState, trimmedWs, wsState }
+}
+
+function reconcileCrossScopeBleed(params: {
+    candidateWs: string | undefined
+    candidateProj: number | undefined
+    wsActivelyChanged: boolean
+    projActivelyChanged: boolean
+    wsState: 'valid' | 'absent' | 'invalid'
+    projState: 'valid' | 'absent' | 'invalid'
+    projFromFile: boolean
+    regChanged: boolean
+    bc: BriefingConfig
+    cliEnvBaseline: ConfigCliEnvBaseline
+}): { candidateWs: string | undefined; candidateProj: number | undefined } {
+    let { candidateWs, candidateProj } = params
+    const { wsActivelyChanged, projActivelyChanged, wsState, projState, projFromFile, regChanged, bc, cliEnvBaseline } = params
+    if (wsActivelyChanged && !projActivelyChanged && projState === 'absent') {
+        if (candidateWs === undefined || bc.defaultWorkspaceId?.trim().toLowerCase() !== candidateWs.toLowerCase()) {
+            candidateProj =
+                candidateWs !== undefined && cliEnvBaseline.defaultWorkspaceId?.trim().toLowerCase() === candidateWs.toLowerCase()
+                    ? cliEnvBaseline.defaultProjectNumber
+                    : undefined
+        }
+    }
+    if (projActivelyChanged && !wsActivelyChanged && wsState === 'absent') {
+        if (candidateProj === undefined || bc.defaultProjectNumber !== candidateProj) {
+            candidateWs =
+                candidateProj !== undefined && cliEnvBaseline.defaultProjectNumber === candidateProj
+                    ? cliEnvBaseline.defaultWorkspaceId
+                    : undefined
+        }
+    }
+    if (regChanged && !projActivelyChanged && projState === 'absent' && !projFromFile && cliEnvBaseline.defaultProjectNumber === undefined) {
+        candidateProj = undefined
+    }
+    return { candidateWs, candidateProj }
+}
+
+function resolveReloadedScopeCandidates(
+    inputs: ReturnType<typeof extractFileScopeInputs>,
+    bc: BriefingConfig,
+    cliEnvBaseline: ConfigCliEnvBaseline,
+    wsFromFile: boolean,
+    projFromFile: boolean,
+    regChanged: boolean,
+    lastFile: LastFileScopeAndFilterValues | undefined
+): {
+    candidateWs: string | undefined
+    candidateProj: number | undefined
+    nextWsFromFile: boolean
+    nextProjFromFile: boolean
+    nextLastFileWs: string | undefined
+    nextLastFileProj: number | undefined
+} {
+    const { parsedProjNum, projState, trimmedWs, wsState } = inputs
+    const wsFileChanged = wsState === 'valid' && trimmedWs !== lastFile?.defaultWorkspaceId
+    const projFileChanged =
+        projState === 'valid' && parsedProjNum !== undefined && parsedProjNum !== lastFile?.defaultProjectNumber
+
+    let rawCandidateWs = bc.defaultWorkspaceId
+    let nextWsFromFile = wsFromFile
+    let wsActivelyChanged = false
+    if (wsState === 'valid' && wsFileChanged) {
+        rawCandidateWs = trimmedWs
+        nextWsFromFile = true
+        wsActivelyChanged = true
+    } else if (wsState === 'absent') {
+        if (wsFromFile) {
+            rawCandidateWs = cliEnvBaseline.defaultWorkspaceId
+            wsActivelyChanged = true
+        }
+        nextWsFromFile = false
+    }
+
+    let rawCandidateProj = bc.defaultProjectNumber
+    let nextProjFromFile = projFromFile
+    let projActivelyChanged = false
+    if (projState === 'valid' && parsedProjNum !== undefined && projFileChanged) {
+        rawCandidateProj = parsedProjNum
+        nextProjFromFile = true
+        projActivelyChanged = true
+    } else if (projState === 'absent') {
+        if (projFromFile) {
+            rawCandidateProj = cliEnvBaseline.defaultProjectNumber
+            projActivelyChanged = true
+        }
+        nextProjFromFile = false
+    }
+
+    const { candidateWs, candidateProj } = reconcileCrossScopeBleed({
+        candidateWs: rawCandidateWs,
+        candidateProj: rawCandidateProj,
+        wsActivelyChanged,
+        projActivelyChanged,
+        wsState,
+        projState,
+        projFromFile,
+        regChanged,
+        bc,
+        cliEnvBaseline,
+    })
+
+    return {
+        candidateWs,
+        candidateProj,
+        nextWsFromFile,
+        nextProjFromFile,
+        nextLastFileWs: wsState === 'valid' ? trimmedWs : wsState === 'invalid' ? lastFile?.defaultWorkspaceId : undefined,
+        nextLastFileProj: projState === 'valid' ? parsedProjNum : projState === 'invalid' ? lastFile?.defaultProjectNumber : undefined,
+    }
 }
 
 /**
  * Reload `defaultWorkspaceId`, `defaultProjectNumber`, and `projectRegistry` without
- * cross-workspace CLI/file bleed, validating against `pairStoredScope`.
+ * cross-workspace CLI/file bleed or clobbering CLI/env/in-memory overrides when file keys are unchanged.
  */
 export function applyReloadedBriefingScope(
     parsed: Record<string, unknown>,
     bc: BriefingConfig,
-    cliEnvBaseline: ConfigCliEnvBaseline
+    cliEnvBaseline: ConfigCliEnvBaseline,
+    provenance?: Pick<ConfigProvenanceState, 'defaultWorkspaceIdFromFile' | 'defaultProjectNumberFromFile'>,
+    lastFile?: LastFileScopeAndFilterValues
 ): ReloadedBriefingScopeResult {
     const prevRegistry = bc.projectRegistry
-    const regOutcome = parseReloadedProjectRegistry(parsed, bc, cliEnvBaseline)
+    const wsFromFile = provenance?.defaultWorkspaceIdFromFile ?? true
+    const projFromFile = provenance?.defaultProjectNumberFromFile ?? true
+    const regOutcome = parseReloadedProjectRegistry(parsed, bc, cliEnvBaseline, lastFile)
     let changed = regOutcome.changed
-    const { rawProjNum, hasFileProjNum, trimmedWs, hasFileWsId } = extractFileScopeInputs(parsed)
-
-    const candidateWs = hasFileWsId
-        ? trimmedWs
-        : !hasFileProjNum || cliEnvBaseline.defaultProjectNumber === rawProjNum
-          ? cliEnvBaseline.defaultWorkspaceId
-          : undefined
-    const candidateProj =
-        hasFileProjNum && typeof rawProjNum === 'number'
-            ? rawProjNum
-            : !hasFileWsId ||
-                cliEnvBaseline.defaultWorkspaceId?.trim().toLowerCase() ===
-                    trimmedWs.toLowerCase()
-              ? cliEnvBaseline.defaultProjectNumber
-              : undefined
+    const {
+        candidateWs,
+        candidateProj,
+        nextWsFromFile,
+        nextProjFromFile,
+        nextLastFileWs,
+        nextLastFileProj,
+    } = resolveReloadedScopeCandidates(
+        extractFileScopeInputs(parsed),
+        bc,
+        cliEnvBaseline,
+        wsFromFile,
+        projFromFile,
+        regOutcome.changed,
+        lastFile
+    )
 
     try {
         const paired = pairStoredScope(
@@ -198,8 +364,12 @@ export function applyReloadedBriefingScope(
         return {
             changed,
             scopeAccepted: true,
-            defaultWorkspaceIdFromFile: hasFileWsId,
-            defaultProjectNumberFromFile: hasFileProjNum,
+            defaultWorkspaceIdFromFile: nextWsFromFile,
+            defaultProjectNumberFromFile: nextProjFromFile,
+            nextLastFileDefaultWorkspaceId: nextLastFileWs,
+            nextLastFileDefaultProjectNumber: nextLastFileProj,
+            nextLastFileProjectRegistryJson: regOutcome.nextRegistryJson,
+            nextProjectRegistryFromFile: regOutcome.nextRegistryFromFile,
         }
     } catch (err: unknown) {
         bc.projectRegistry = prevRegistry
@@ -210,8 +380,12 @@ export function applyReloadedBriefingScope(
         return {
             changed: false,
             scopeAccepted: false,
-            defaultWorkspaceIdFromFile: false,
-            defaultProjectNumberFromFile: false,
+            defaultWorkspaceIdFromFile: wsFromFile,
+            defaultProjectNumberFromFile: projFromFile,
+            nextLastFileDefaultWorkspaceId: lastFile?.defaultWorkspaceId,
+            nextLastFileDefaultProjectNumber: lastFile?.defaultProjectNumber,
+            nextLastFileProjectRegistryJson: lastFile?.projectRegistryJson,
+            nextProjectRegistryFromFile: lastFile?.projectRegistryFromFile ?? false,
         }
     }
 }
@@ -220,36 +394,53 @@ export function resolveReloadedToolFilter(
     parsed: Record<string, unknown>,
     currentRawToolFilter: string | undefined,
     cliEnvRawToolFilter: string | undefined,
-    toolFilterFromFile: boolean
-): { nextToolFilterFromFile: boolean; nextRawToolFilter?: string | undefined; hasUpdate: boolean } {
-    if ('toolFilter' in parsed) {
+    toolFilterFromFile: boolean,
+    lastFileToolFilter?: string,
+    hasLastFileTracking = false
+): {
+    nextToolFilterFromFile: boolean
+    nextRawToolFilter?: string | undefined
+    nextLastFileToolFilter: string | undefined
+    hasUpdate: boolean
+} {
+    if ('toolFilter' in parsed && parsed['toolFilter'] !== null && parsed['toolFilter'] !== undefined) {
         const rawFilter = parsed['toolFilter']
         const fileFilter =
             typeof rawFilter === 'string' && rawFilter.trim() !== '' ? rawFilter : undefined
         if (fileFilter !== undefined) {
+            if (hasLastFileTracking && fileFilter === lastFileToolFilter) {
+                return {
+                    nextToolFilterFromFile: toolFilterFromFile,
+                    nextLastFileToolFilter: fileFilter,
+                    hasUpdate: false,
+                }
+            }
             return {
                 nextToolFilterFromFile: true,
+                nextLastFileToolFilter: fileFilter,
                 hasUpdate: fileFilter !== currentRawToolFilter,
                 ...(fileFilter !== currentRawToolFilter ? { nextRawToolFilter: fileFilter } : {}),
             }
         }
-        if (toolFilterFromFile) {
-            return {
-                nextToolFilterFromFile: false,
-                nextRawToolFilter: cliEnvRawToolFilter,
-                hasUpdate: true,
-            }
+        return {
+            nextToolFilterFromFile: toolFilterFromFile,
+            nextLastFileToolFilter: lastFileToolFilter,
+            hasUpdate: false,
         }
-        return { nextToolFilterFromFile: toolFilterFromFile, hasUpdate: false }
     }
     if (toolFilterFromFile) {
         return {
             nextToolFilterFromFile: false,
             nextRawToolFilter: cliEnvRawToolFilter,
-            hasUpdate: true,
+            nextLastFileToolFilter: undefined,
+            hasUpdate: currentRawToolFilter !== cliEnvRawToolFilter,
         }
     }
-    return { nextToolFilterFromFile: toolFilterFromFile, hasUpdate: false }
+    return {
+        nextToolFilterFromFile: toolFilterFromFile,
+        nextLastFileToolFilter: undefined,
+        hasUpdate: false,
+    }
 }
 
 export function resolveReloadedCodemode(

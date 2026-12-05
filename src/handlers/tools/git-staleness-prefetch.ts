@@ -27,6 +27,42 @@ export function isOutsideRoot(rootPath: string, candidatePath: string): boolean 
     return relPath === '..' || relPath.startsWith('..' + path.sep) || path.isAbsolute(relPath)
 }
 
+const STALENESS_LINE_SUFFIX_RE = /:L?\d+(?:[-:]L?\d+)?$/i
+const STALENESS_WIN32_RESERVED_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i
+
+export function resolveSafeStalenessAnchorFile(
+    rawAnchorPath: string,
+    resolvedRoot: string
+): { relAnchorFile: string; fullPath: string } {
+    const normalizedRaw = rawAnchorPath.replace(/\\/g, '/')
+    const hashIdx = normalizedRaw.indexOf('#')
+    const withoutSymbol = (hashIdx >= 0 ? normalizedRaw.slice(0, hashIdx) : normalizedRaw).trim()
+    const candidatePath = withoutSymbol.replace(STALENESS_LINE_SUFFIX_RE, '').trim()
+    const hasWinDrivePrefix = process.platform === 'win32' && /^[A-Za-z]:\//.test(candidatePath)
+    const pathBody = hasWinDrivePrefix ? candidatePath.slice(3) : candidatePath
+    if (
+        candidatePath === '' ||
+        pathBody === '' ||
+        candidatePath.startsWith('//') ||
+        pathBody.includes(':') ||
+        pathBody.split('/').some((seg) => STALENESS_WIN32_RESERVED_RE.test(seg))
+    ) {
+        throw new Error(`Path traversal detected: ${rawAnchorPath}`)
+    }
+    const fullPath = path.resolve(resolvedRoot, candidatePath)
+    if (isOutsideRoot(resolvedRoot, fullPath)) {
+        throw new Error(`Path traversal detected: ${rawAnchorPath}`)
+    }
+    const alignedRoot =
+        hasWinDrivePrefix && /^[A-Za-z]:/.test(resolvedRoot) && /^[A-Za-z]:/.test(fullPath)
+            ? fullPath.charAt(0) + resolvedRoot.slice(1)
+            : resolvedRoot
+    const relAnchorFile = hasWinDrivePrefix
+        ? path.relative(alignedRoot, fullPath).replace(/\\/g, '/')
+        : candidatePath
+    return { relAnchorFile, fullPath }
+}
+
 export async function assertAnchorWithinRealWorkspaceRoot(
     resolvedRoot: string,
     fullPath: string,
