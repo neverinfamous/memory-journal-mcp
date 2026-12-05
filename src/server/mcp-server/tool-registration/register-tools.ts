@@ -8,6 +8,7 @@ import {
     type Icon,
 } from '@modelcontextprotocol/server'
 import { callTool } from '../../../handlers/tools/index.js'
+import { DUMMY_SQL_EXECUTION_TOOL_NAMES } from '../../../handlers/tools/core/dummy-healing/alias-catalog.js'
 import { validateResourceSubscription } from '../../../handlers/resources/index.js'
 import { ResourceNotFoundError } from '../../../types/errors.js'
 import type { BriefingConfig } from '../../../handlers/resources/shared.js'
@@ -145,6 +146,11 @@ function extractProgressToken(extra: unknown): string | number | undefined {
     return typeof token === 'string' || typeof token === 'number' ? token : undefined
 }
 
+const CODE_MODE_DELEGATING_TOOLS = new Set<string>([
+    'mj_execute_code',
+    ...DUMMY_SQL_EXECUTION_TOOL_NAMES,
+])
+
 function formatRegisteredToolResponse(
     tool: ToolRegistration,
     result: unknown,
@@ -154,9 +160,9 @@ function formatRegisteredToolResponse(
 ): CallToolResult {
     const isSuccess = isRecord(result) && result['success'] === true
 
-    if (isSuccess && tool.name !== 'mj_execute_code') {
+    if (isSuccess && !CODE_MODE_DELEGATING_TOOLS.has(tool.name)) {
         // [INTENT] Any direct tool that declares `readOnlyHint: false` notifies subscribers;
-        // `mj_execute_code` notifies per mutating inner call inside `secure-dispatcher.ts`.
+        // `mj_execute_code` and its SQL/exec fallback shims notify per mutating inner call inside `secure-dispatcher.ts`.
         const isMutation =
             MUTATING_TOOLS.has(tool.name) ||
             readOnlyHintOf(tool) === false ||

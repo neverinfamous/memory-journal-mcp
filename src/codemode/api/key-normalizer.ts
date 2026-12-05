@@ -9,13 +9,15 @@ import {
     PARAM_ALIASES,
     TAG_ALIASES,
 } from '../normalizers/shared-utils.js'
-import { isUseTestDbKey } from '../../utils/use-test-db-key.js'
+import { classifyControlFlagAlias, isUseTestDbKey } from '../../utils/use-test-db-key.js'
+import { sameScopeFieldValue } from '../normalizers/project-alias-helpers.js'
 import { hasMethodToken, methodTokens } from '../method-tokens.js'
 import {
     coerceNumericValue,
     postProcessNormalizedKeys,
     preserveUseTestDbAlias,
     toSnakeCaseKey,
+    unwrapNestedEntryOrFilterRecord,
 } from './key-normalizer-postprocess.js'
 export { toSnakeCaseKey }
 
@@ -181,32 +183,8 @@ export function convertKeysToSnakeCase(obj: Record<string, unknown>, methodName?
     if (isCleanCanonicalSnakeRecord(obj, methodName)) {
         return obj
     }
-    const unwrapNestedRecord = (container: Record<string, unknown>, containerKey: 'entry' | 'filter'): Record<string, unknown> => {
-        const nested = container[containerKey]
-        if (!isRecord(nested)) return container
-        const cloned = { ...container }
-        Reflect.deleteProperty(cloned, containerKey)
-        const outerSnakeKeys = new Set<string>()
-        for (const [existingKey, existingVal] of Object.entries(cloned)) {
-            if (existingVal !== undefined) outerSnakeKeys.add(toSnakeCaseKey(existingKey))
-        }
-        for (const [k, v] of Object.entries(nested)) {
-            if (FORBIDDEN_KEYS.has(k) || v === undefined) continue
-            const snakeK = toSnakeCaseKey(k)
-            if (snakeK.replace(/_/g, '').toLowerCase() === 'usetestdb') {
-                preserveUseTestDbAlias(cloned, v)
-                continue
-            }
-            if (outerSnakeKeys.has(snakeK)) continue
-            if (k !== snakeK && Object.hasOwn(nested, snakeK) && nested[snakeK] !== undefined) continue
-            if (!Object.hasOwn(cloned, k) || cloned[k] === undefined) {
-                cloned[k] = v
-            }
-        }
-        return cloned
-    }
-    if (isRecord(obj['entry'])) obj = unwrapNestedRecord(obj, 'entry')
-    if (isRecord(obj['filter'])) obj = unwrapNestedRecord(obj, 'filter')
+    if (isRecord(obj['entry'])) obj = unwrapNestedEntryOrFilterRecord(obj, 'entry')
+    if (isRecord(obj['filter'])) obj = unwrapNestedEntryOrFilterRecord(obj, 'filter')
 
     const methodLower = methodName?.toLowerCase()
     const isLinkMethod = methodName !== undefined && hasMethodToken(methodName, 'link')
@@ -217,7 +195,19 @@ export function convertKeysToSnakeCase(obj: Record<string, unknown>, methodName?
     const result = ctx.result
     for (const [key, value] of Object.entries(obj)) {
         if (FORBIDDEN_KEYS.has(key)) continue
-        let snakeKey = resolveBaseSnakeKey(key, ctx)
+        const rawFlag = classifyControlFlagAlias(key)
+        if (rawFlag === 'overpadded') {
+            if (value !== undefined) result[key] = value
+            continue
+        }
+        if (rawFlag !== 'none' && rawFlag.kind === 'usetestdb') {
+            preserveUseTestDbAlias(result, value)
+            continue
+        }
+        let snakeKey =
+            rawFlag !== 'none' && toSnakeCaseKey(key).length > 64
+                ? rawFlag.canonical
+                : resolveBaseSnakeKey(key, ctx)
 
         snakeKey = resolveAliasedKey(snakeKey, value, ctx)
         snakeKey = resolveContentLikeKey(snakeKey, ctx)
@@ -228,6 +218,13 @@ export function convertKeysToSnakeCase(obj: Record<string, unknown>, methodName?
             continue
         }
         if (key !== snakeKey && Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined) {
+            if (
+                (snakeKey === 'workspace_id' || snakeKey === 'project_number') &&
+                value !== undefined &&
+                !sameScopeFieldValue(snakeKey, obj[snakeKey], value)
+            ) {
+                result[key] = value
+            }
             continue
         }
         if (value === undefined && Object.hasOwn(result, snakeKey) && result[snakeKey] !== undefined) {

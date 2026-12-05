@@ -190,10 +190,10 @@ async function executeTeamImportMarkdown(
         )
     }
 
+    await sendProgress(context.progress, 2, 2, 'Team import complete')
     if (!input.dry_run && (result.created > 0 || result.updated > 0)) {
         triggerTeamNotifications(context)
     }
-    await sendProgress(context.progress, 2, 2, 'Team import complete')
     return result
 }
 
@@ -266,10 +266,10 @@ async function executeTeamImportExternal(
         )
     }
 
+    await sendProgress(progress, 3, 3, 'Team import complete')
     if (!input.dry_run && (result.created > 0 || result.updated > 0)) {
         triggerTeamNotifications(context)
     }
-    await sendProgress(progress, 3, 3, 'Team import complete')
     return result
 }
 

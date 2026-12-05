@@ -387,6 +387,7 @@ src/
     │   │   ├── project-tools.ts          # Project registry CRUD handlers
     │   │   ├── misc-tools.ts             # Misc admin tools (merge_tags, search_audit_log)
     │   │   ├── vector-tools.ts           # Vector admin tools (rebuild_vector_index, add_to_vector_index)
+    │   │   ├── update-configuration-preprocess.ts # Per-layer config unwrap & alias normalization for update_configuration
     │   │   └── update_configuration.ts   # Runtime config update tool (update_configuration)
     │   ├── backup.ts                     # Backup tool group
     │   ├── codemode/                     # Code Mode tool group

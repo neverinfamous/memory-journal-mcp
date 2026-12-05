@@ -1,7 +1,12 @@
 import type { ProjectRegistryEntry } from '../../types/index.js'
 import { ICON_PROMPT } from '../../constants/icons.js'
 import type { InternalPromptDef, PromptMessage } from './index.js'
-import { resourceWorkspace, type BriefingConfig } from '../resources/shared.js'
+import {
+    resolveOwnedDefaultProjectNumber,
+    resourceProjectNumber,
+    resourceWorkspace,
+    type BriefingConfig,
+} from '../resources/shared.js'
 import {
     findCanonicalRegistryKey,
     loadProjectRegistryFromConfig,
@@ -145,15 +150,18 @@ function resolveActiveBriefingLabel(
     briefingConfig?: BriefingConfig,
     runtime?: object | null
 ): string {
-    const resolvedWs = resourceWorkspace({
+    const scopeCtx = {
         briefingConfig: {
             ...briefingConfig,
             projectRegistry: registry,
         },
         ...(runtime !== undefined ? { runtime } : {}),
-    })
+    }
+    const resolvedWs = resourceWorkspace(scopeCtx)
     if (resolvedWs !== '' && (resolvedWs !== 'default' || Object.hasOwn(registry, resolvedWs))) {
-        const projNum = getProjectNumber(registry[resolvedWs])
+        const projNum =
+            getProjectNumber(registry[resolvedWs]) ??
+            resourceProjectNumber(scopeCtx, resolvedWs)
         return projNum !== undefined ? `${resolvedWs} (#${String(projNum)})` : resolvedWs
     }
     const defaultWs = briefingConfig?.defaultWorkspaceId?.trim()
@@ -252,7 +260,9 @@ function handleLoadBriefingPrompt(
     if (firstResolvedUri?.startsWith('memory://briefing/')) {
         const primaryKey = firstResolvedUri.slice('memory://briefing/'.length)
         if (primaryKey.length > 0) {
-            const primaryProjNum = getProjectNumber(registry[primaryKey])
+            const primaryProjNum =
+                getProjectNumber(registry[primaryKey]) ??
+                resolveOwnedDefaultProjectNumber(briefingConfig, primaryKey, registry)
             // [INTENT] `null` clears a stale project number on unnumbered repos.
             setActiveSessionProject(primaryKey, primaryProjNum ?? null, runtime)
         }

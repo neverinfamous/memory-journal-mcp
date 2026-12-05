@@ -319,7 +319,7 @@ function buildTeamEntryTool(context: ToolContext): ToolDefinition {
             'structure content as: ## Accomplished, ## Unfinished / Blocked, ## Context for Next Session, ## Commits. ' +
             'REQUIRED: You MUST include project_number. ' +
             'REQUIRED: You MUST include impact_score, trust_score, and validation_status. ' +
-            'REQUIRED: You MUST use related_to to anchor the entry to a session summary or nearby context. ' +
+            'REQUIRED: Pass relationships: [{ targetId, relationType }] to link the entry to a session summary or related entry. ' +
             'Requires TEAM_DB_PATH.',
         group: 'team',
         inputSchema: TeamCreateEntrySchemaMcp,

@@ -57,7 +57,14 @@ export function notifyMutationSubscribers(
 ): void {
     const argsRecord = isRecord(toolArgs) ? toolArgs : {}
     const resultRecord = isRecord(result) ? result : {}
-    if (argsRecord['dry_run'] === true || resultRecord['simulated'] === true) return
+    if (
+        argsRecord['dry_run'] === true ||
+        resultRecord['simulated'] === true ||
+        resultRecord['dryRun'] === true ||
+        resultRecord['dry_run'] === true
+    ) {
+        return
+    }
 
     const subMgr = subscriptionManager ?? globalSubscriptionManager
     const logSubErr = (err: unknown): void => {
@@ -66,16 +73,22 @@ export function notifyMutationSubscribers(
     void subMgr.notifyResourceUpdated('memory://briefing').catch(logSubErr)
     void subMgr.notifyResourceUpdated('memory://recent').catch(logSubErr)
 
+    const teamWriteSkipped =
+        resultRecord['sharedWithTeam'] === false ||
+        typeof resultRecord['teamSkippedReason'] === 'string'
     const touchesTeamStore =
         toolName.startsWith('team_') ||
-        argsRecord['share_with_team'] === true ||
-        argsRecord['target'] === 'team' ||
-        argsRecord['target'] === 'both' ||
-        resultRecord['sharedWithTeam'] === true ||
-        (typeof resultRecord['sharedWithTeamCount'] === 'number' &&
-            resultRecord['sharedWithTeamCount'] > 0) ||
-        (Array.isArray(argsRecord['entries']) &&
-            argsRecord['entries'].some((e) => isRecord(e) && e['share_with_team'] === true))
+        (!teamWriteSkipped &&
+            (argsRecord['share_with_team'] === true ||
+                argsRecord['target'] === 'team' ||
+                argsRecord['target'] === 'both' ||
+                resultRecord['sharedWithTeam'] === true ||
+                (typeof resultRecord['sharedWithTeamCount'] === 'number' &&
+                    resultRecord['sharedWithTeamCount'] > 0) ||
+                (Array.isArray(argsRecord['entries']) &&
+                    argsRecord['entries'].some(
+                        (e) => isRecord(e) && e['share_with_team'] === true
+                    ))))
     if (touchesTeamStore) {
         void subMgr.notifyResourceUpdated('memory://team/recent').catch(logSubErr)
         void subMgr.notifyResourceUpdated('memory://team/statistics').catch(logSubErr)

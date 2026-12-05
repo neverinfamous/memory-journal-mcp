@@ -9,7 +9,11 @@ import {
     ASSISTANT_FOCUSED,
 } from '../../../utils/resource-annotations.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
-import { resourceWorkspace, withResourceTokenMeta } from '../shared.js'
+import {
+    resourceProjectNumber,
+    resourceWorkspace,
+    withResourceTokenMeta,
+} from '../shared.js'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
@@ -36,7 +40,17 @@ export const recentResource: InternalResourceDef = {
     icons: [ICON_CLOCK],
     annotations: withPriority(0.8, ASSISTANT_FOCUSED),
     handler: (_uri: string, context: ResourceContext): ResourceResult => {
-        const { entries } = context.db.getRecentEntries(10, undefined, 'timestamp', undefined, false, resourceWorkspace(context))
+        const wsId = resourceWorkspace(context)
+        const projNum = resourceProjectNumber(context, wsId)
+        const { entries } = context.db.getRecentEntries(
+            10,
+            undefined,
+            'timestamp',
+            undefined,
+            false,
+            wsId,
+            projNum
+        )
         const lastModified = entries[0]?.timestamp ?? new Date().toISOString()
         const payloadData = { entries, count: entries.length }
         return {
@@ -59,7 +73,8 @@ export const significantResource: InternalResourceDef = {
     handler: (_uri: string, context: ResourceContext) => {
         // Importance weights mirror importance.ts constants (significance 0.3, relationships 0.35, causal 0.2, recency 0.15)
         const wsId = resourceWorkspace(context)
-        const entries = context.db.getSignificantEntries(100, undefined, wsId)
+        const projNum = resourceProjectNumber(context, wsId)
+        const entries = context.db.getSignificantEntries(100, projNum, wsId)
 
         const now = Date.now()
         const MS_PER_DAY = 86_400_000

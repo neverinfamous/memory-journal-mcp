@@ -99,7 +99,7 @@ async function linkBatchEntries(
     prepared: Awaited<ReturnType<typeof prepareBatchCreateInputs>>,
     results: ReturnType<ToolContext['db']['createEntries']>['created'],
     createdIndexes: number[]
-): Promise<string[]> {
+): Promise<{ warnings: string[]; sharedCount: number }> {
     const { db } = context
     // [INVARIANT] Map prepared index -> created personal ID so team mirrors carry origin_personal_id.
     const personalIdsByIndex = new Map<number, number>()
@@ -107,10 +107,13 @@ async function linkBatchEntries(
         const sourceIndex = createdIndexes[i]
         if (sourceIndex !== undefined) personalIdsByIndex.set(sourceIndex, created.id)
     })
-    const relationshipWarnings = [
-        ...(await shareBatchEntriesWithTeam(context, prepared, createdIndexes, personalIdsByIndex))
-            .warnings,
-    ]
+    const teamShare = await shareBatchEntriesWithTeam(
+        context,
+        prepared,
+        createdIndexes,
+        personalIdsByIndex
+    )
+    const relationshipWarnings = [...teamShare.warnings]
 
     const idsByWs = new Map<string | undefined, Set<number>>()
     for (let i = 0; i < results.length; i++) {
@@ -165,7 +168,7 @@ async function linkBatchEntries(
     } else {
         runLinkLoop()
     }
-    return relationshipWarnings
+    return { warnings: relationshipWarnings, sharedCount: teamShare.sharedCount }
 }
 
 async function executeBatchCreateEntries(
@@ -198,13 +201,8 @@ async function executeBatchCreateEntries(
     for (let i = 0; i < input.entries.length; i++) {
         if (!failedIndexes.has(i)) createdIndexes.push(i)
     }
-    const relationshipWarnings = await linkBatchEntries(
-        context,
-        input,
-        prepared,
-        results,
-        createdIndexes
-    )
+    const { warnings: relationshipWarnings, sharedCount: sharedWithTeamCount } =
+        await linkBatchEntries(context, input, prepared, results, createdIndexes)
 
     await sendProgress(progress, 1, 2, `Created ${String(results.length)} entries...`)
 
@@ -243,6 +241,7 @@ async function executeBatchCreateEntries(
         count: results.length,
         entries: results,
         indexStatuses,
+        ...(sharedWithTeamCount > 0 ? { sharedWithTeamCount } : {}),
         ...(relationshipWarnings.length > 0 ? { relationshipWarnings } : {}),
         ...(topWarnings.length > 0 ? { warning: topWarnings.join('; ') } : {}),
     }
@@ -254,7 +253,7 @@ export function getBatchTools(context: ToolContext): ToolDefinition[] {
         {
             name: 'batch_create_entries',
             title: 'Batch Create Entries',
-            description: 'Create multiple journal entries at once. Max 50 per batch. Use this for imports or bulk creation. Select the most accurate entry_type for each. REQUIRED: You MUST include project_number. Extract this by querying memory://agent-context/<repo>. REQUIRED: You MUST include impact_score, trust_score, and validation_status. REQUIRED: You MUST use relationships (or related_to) to anchor entries to previous context.',
+            description: 'Create multiple journal entries at once. Max 50 per batch. Use this for imports or bulk creation. Select the most accurate entry_type for each. REQUIRED: You MUST include project_number. Extract this by querying memory://agent-context/{+repo}. REQUIRED: You MUST include impact_score, trust_score, and validation_status. REQUIRED: Pass relationships: [{ targetId, relationType }] per entry to link entries to previous context.',
             group: 'admin',
             inputSchema: BatchCreateEntriesSchemaMcp,
             outputSchema: BatchCreateEntriesOutputSchema,

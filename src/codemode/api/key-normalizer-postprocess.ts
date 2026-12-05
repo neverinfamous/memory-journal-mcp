@@ -16,7 +16,7 @@ import {
     RELATIONSHIP_TYPE_KEYS,
     pickRecordField,
 } from '../../handlers/tools/schemas/entry-constants.js'
-import { isUseTestDbKey } from '../../utils/use-test-db-key.js'
+import { classifyUseTestDbKey, isUseTestDbKey } from '../../utils/use-test-db-key.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { READ_ONLY_PROJECT_FILTER_METHODS } from '../normalizers/generic-field-aliases.js'
 
@@ -360,4 +360,37 @@ export function postProcessNormalizedKeys(result: Record<string, unknown>, metho
         propagateBatchProjectNumber(result)
     }
     healSessionAndCommitMetadata(result)
+}
+
+export function unwrapNestedEntryOrFilterRecord(
+    container: Record<string, unknown>,
+    containerKey: 'entry' | 'filter'
+): Record<string, unknown> {
+    const nested = container[containerKey]
+    if (!isRecord(nested)) return container
+    const cloned = { ...container }
+    Reflect.deleteProperty(cloned, containerKey)
+    const outerSnakeKeys = new Set<string>()
+    for (const [existingKey, existingVal] of Object.entries(cloned)) {
+        if (existingVal !== undefined) outerSnakeKeys.add(toSnakeCaseKey(existingKey))
+    }
+    for (const [k, v] of Object.entries(nested)) {
+        if (FORBIDDEN_DYNAMIC_KEYS.has(k) || v === undefined) continue
+        const rawTestDb = classifyUseTestDbKey(k)
+        if (rawTestDb === 'match') {
+            preserveUseTestDbAlias(cloned, v)
+            continue
+        }
+        if (rawTestDb === 'overpadded') {
+            cloned[k] = v
+            continue
+        }
+        const snakeK = toSnakeCaseKey(k)
+        if (outerSnakeKeys.has(snakeK)) continue
+        if (k !== snakeK && Object.hasOwn(nested, snakeK) && nested[snakeK] !== undefined) continue
+        if (!Object.hasOwn(cloned, k) || cloned[k] === undefined) {
+            cloned[k] = v
+        }
+    }
+    return cloned
 }

@@ -3,6 +3,8 @@
  * preserving colliding boolean/scope aliases for fail-closed downstream validation.
  */
 
+import { classifyControlFlagAlias } from '../../../utils/use-test-db-key.js'
+
 export const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const UPPERCASE_RE = /[A-Z]/
 export const OPAQUE_ANY_DEPTH_KEYS = new Set(['auto_context', 'prompt'])
@@ -44,44 +46,44 @@ function needsSnakeCaseNormalization(
     return false
 }
 
-const BOOLEAN_CONFLICT_SLOTS = new Map<string, readonly [string, string]>([
-    ['readonly', ['readonly', 'read_only']],
-    ['dryrun', ['dry_run', 'dryRun']],
-    ['usetestdb', ['use_test_db', 'useTestDb']],
-])
-
-function isBooleanConflictCandidateKey(key: string): boolean {
-    if (key.length < 6) return false
-    const c = key.charCodeAt(0)
-    return c === 114 || c === 100 || c === 117 || c === 82 || c === 68 || c === 85 || c === 95
-}
-
-function preserveBooleanFlagAliasConflict(
+function handleControlFlagKey(
     obj: Record<string, unknown>,
     newObj: Record<string, unknown>,
     k: string,
-    snakeKey: string,
     v: unknown
 ): boolean {
-    if (v === undefined || !isBooleanConflictCandidateKey(snakeKey)) return false
-    const norm = snakeKey.includes('_') ? snakeKey.replace(/_/g, '') : snakeKey
-    const slot = BOOLEAN_CONFLICT_SLOTS.get(norm)
-    if (slot === undefined) return false
+    const flagInfo = classifyControlFlagAlias(k)
+    if (flagInfo === 'none') return false
+    if (flagInfo === 'overpadded') {
+        if (v !== undefined) newObj[k] = v
+        return true
+    }
+    if (v === undefined) return false
     let hasConflict = false
     for (const rk in obj) {
-        if (!Object.hasOwn(obj, rk) || rk === k || !isBooleanConflictCandidateKey(rk)) continue
-        if (rk.replace(/_/g, '').toLowerCase() !== norm) continue
+        if (!Object.hasOwn(obj, rk) || rk === k) continue
+        const otherInfo = classifyControlFlagAlias(rk)
+        if (otherInfo === 'none' || otherInfo === 'overpadded' || otherInfo.kind !== flagInfo.kind) {
+            continue
+        }
         const rv = obj[rk]
         if (rv !== undefined && (typeof v !== 'boolean' || typeof rv !== 'boolean' || rv !== v)) {
             hasConflict = true
             break
         }
     }
-    if (!hasConflict) return false
-    const [primary, secondary] = slot
-    if (newObj[primary] === undefined) newObj[primary] = v
-    else if (typeof v !== 'boolean' || newObj[primary] !== v) newObj[secondary] = v
-    return true
+    if (hasConflict) {
+        const { canonical, secondary } = flagInfo
+        if (newObj[canonical] === undefined) newObj[canonical] = v
+        else if (typeof v !== 'boolean' || newObj[canonical] !== v) newObj[secondary] = v
+        return true
+    }
+    const snakeKey = toSnakeKey(k)
+    if (snakeKey.length > 64) {
+        if (newObj[flagInfo.canonical] === undefined) newObj[flagInfo.canonical] = v
+        return true
+    }
+    return false
 }
 
 const ALIAS_CONFLICT_SLOTS: ReadonlyMap<string, readonly [string, string]> = new Map([
@@ -157,11 +159,11 @@ export function deepCamelToSnake(
     const newObj: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(obj)) {
         if (FORBIDDEN_KEYS.has(k)) continue
-        const snakeKey = toSnakeKey(k)
-        if (FORBIDDEN_KEYS.has(snakeKey)) continue
-        if (depth <= 2 && preserveBooleanFlagAliasConflict(obj, newObj, k, snakeKey, v)) {
+        if (depth <= 2 && handleControlFlagKey(obj, newObj, k, v)) {
             continue
         }
+        const snakeKey = toSnakeKey(k)
+        if (FORBIDDEN_KEYS.has(snakeKey)) continue
         if (depth <= 2 && preserveCamelSnakeAliasConflict(obj, newObj, k, snakeKey, v, depth)) {
             continue
         }

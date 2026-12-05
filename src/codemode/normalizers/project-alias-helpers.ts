@@ -192,7 +192,38 @@ function reconcileWorkspaceAliases(
     return undefined
 }
 
-function reconcileProjectNumberAliases(obj: Record<string, unknown>): void {
+export function sameScopeFieldValue(
+    snakeKey: string,
+    canonicalVal: unknown,
+    aliasVal: unknown
+): boolean {
+    if (canonicalVal === undefined || aliasVal === undefined || Object.is(canonicalVal, aliasVal)) {
+        return true
+    }
+    if (snakeKey === 'workspace_id') {
+        return (
+            typeof canonicalVal === 'string' &&
+            typeof aliasVal === 'string' &&
+            (canonicalVal.trim() === '' ||
+                aliasVal.trim() === '' ||
+                canonicalVal.trim() === aliasVal.trim())
+        )
+    }
+    if (snakeKey === 'project_number') {
+        return (
+            (typeof canonicalVal === 'string' || typeof canonicalVal === 'number') &&
+            (typeof aliasVal === 'string' || typeof aliasVal === 'number') &&
+            (String(canonicalVal).trim() === '' ||
+                String(aliasVal).trim() === '' ||
+                String(canonicalVal).trim() === String(aliasVal).trim())
+        )
+    }
+    return true
+}
+
+function reconcileProjectNumberAliases(
+    obj: Record<string, unknown>
+): { error: Record<string, unknown> } | undefined {
     for (const projKey of ['projectNumber', 'project_id', 'projectId'] as const) {
         const aliasVal = obj[projKey]
         if (aliasVal === undefined) continue
@@ -205,13 +236,16 @@ function reconcileProjectNumberAliases(obj: Record<string, unknown>): void {
             continue
         }
         if (aliasBlank && !canonicalBlank) continue
-        const matchesCanonical =
-            Object.is(canonicalVal, aliasVal) ||
-            ((typeof canonicalVal === 'string' || typeof canonicalVal === 'number') &&
-                (typeof aliasVal === 'string' || typeof aliasVal === 'number') &&
-                String(canonicalVal).trim() === String(aliasVal).trim())
-        if (matchesCanonical) Reflect.deleteProperty(obj, projKey)
+        const matchesCanonical = sameScopeFieldValue('project_number', canonicalVal, aliasVal)
+        if (matchesCanonical) {
+            Reflect.deleteProperty(obj, projKey)
+        } else {
+            return aliasValidationError(
+                "Conflicting values provided for 'project_number', 'projectNumber', 'project_id', or 'projectId'."
+            )
+        }
     }
+    return undefined
 }
 
 export function normalizeProjectAliases(
@@ -220,7 +254,8 @@ export function normalizeProjectAliases(
 ): { error: Record<string, unknown> } | undefined {
     const wsErr = reconcileWorkspaceAliases(obj)
     if (wsErr !== undefined) return wsErr
-    reconcileProjectNumberAliases(obj)
+    const projErr = reconcileProjectNumberAliases(obj)
+    if (projErr !== undefined) return projErr
     if (!allowProjectAlias) return undefined
     for (const projAlias of ['project_name', 'projectName', 'project'] as const) {
         if (obj[projAlias] === undefined) continue

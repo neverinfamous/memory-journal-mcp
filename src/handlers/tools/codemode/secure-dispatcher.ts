@@ -44,7 +44,14 @@ function notifySubscriptionsIfMutated(
     sessionContext: ToolContext
 ): void {
     if (!isRecord(result) || result['success'] !== true) return
-    if (argsRecord['dry_run'] === true || result['simulated'] === true) return
+    if (
+        argsRecord['dry_run'] === true ||
+        result['simulated'] === true ||
+        result['dryRun'] === true ||
+        result['dry_run'] === true
+    ) {
+        return
+    }
     const isMutation =
         tool.annotations?.readOnlyHint === false ||
         MUTATING_TOOL_NAMES.has(tool.name) ||
@@ -58,15 +65,21 @@ function notifySubscriptionsIfMutated(
     void subMgr.notifyResourceUpdated('memory://briefing').catch(logSubErr)
     void subMgr.notifyResourceUpdated('memory://recent').catch(logSubErr)
 
+    const teamWriteSkipped =
+        result['sharedWithTeam'] === false || typeof result['teamSkippedReason'] === 'string'
     const touchesTeamStore =
         tool.group === 'team' ||
-        argsRecord['share_with_team'] === true ||
-        argsRecord['target'] === 'team' ||
-        argsRecord['target'] === 'both' ||
-        result['sharedWithTeam'] === true ||
-        (typeof result['sharedWithTeamCount'] === 'number' && result['sharedWithTeamCount'] > 0) ||
-        (Array.isArray(argsRecord['entries']) &&
-            argsRecord['entries'].some((e) => isRecord(e) && e['share_with_team'] === true))
+        (!teamWriteSkipped &&
+            (argsRecord['share_with_team'] === true ||
+                argsRecord['target'] === 'team' ||
+                argsRecord['target'] === 'both' ||
+                result['sharedWithTeam'] === true ||
+                (typeof result['sharedWithTeamCount'] === 'number' &&
+                    result['sharedWithTeamCount'] > 0) ||
+                (Array.isArray(argsRecord['entries']) &&
+                    argsRecord['entries'].some(
+                        (e) => isRecord(e) && e['share_with_team'] === true
+                    ))))
     if (touchesTeamStore) {
         void subMgr.notifyResourceUpdated('memory://team/recent').catch(logSubErr)
         void subMgr.notifyResourceUpdated('memory://team/statistics').catch(logSubErr)

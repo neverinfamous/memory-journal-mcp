@@ -354,6 +354,7 @@ export const BatchDeleteEntriesSchemaMcp = z.preprocess(
 export const BatchCreateEntriesOutputSchema = BatchResultOutputSchema.extend({
     entries: z.array(EntryOutputSchema).optional(),
     indexStatuses: z.array(z.string()).optional(),
+    sharedWithTeamCount: z.number().optional(),
     relationshipWarnings: z.array(z.string()).optional(),
     warning: z.string().optional(),
 })

@@ -218,10 +218,15 @@ function buildBriefingGraphSection(
                   healthyDirtyPaths
               )
             : undefined
-    const graphStats = buildGraphContext(context, journal.workspaceId, journal.totalEntries, {
-        includeHubs: graphPivots === undefined || graphPivots.activeThreads.length === 0,
-        includeOrphanRatio: graphPivots === undefined,
-    })
+    const graphStats = buildGraphContext(
+        context,
+        journal.workspaceId,
+        journal.projectScoped === true ? undefined : journal.totalEntries,
+        {
+            includeHubs: graphPivots === undefined || graphPivots.activeThreads.length === 0,
+            includeOrphanRatio: graphPivots === undefined,
+        }
+    )
     return { graphPivots, graphStats }
 }
 

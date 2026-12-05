@@ -1,3 +1,4 @@
+import { classifyUseTestDbKey } from '../../utils/use-test-db-key.js'
 import { isRecord, healSessionSummaryContent, hasAccomplishedLikeHeader } from './shared-utils.js'
 
 const CREATE_METHODS = new Set([
@@ -213,9 +214,14 @@ function unwrapNestedEntryObject(obj: Record<string, unknown>): void {
     delete obj['entry']
     for (const [k, v] of Object.entries(nested)) {
         if (v === undefined) continue
-        if (k.replace(/_/g, '').toLowerCase() === 'usetestdb') {
+        const testDbKind = classifyUseTestDbKey(k)
+        if (testDbKind === 'overpadded') {
+            obj[k] = v
+            continue
+        }
+        if (testDbKind === 'match') {
             const existingKey = Object.keys(obj).find(
-                (ok) => ok.replace(/_/g, '').toLowerCase() === 'usetestdb' && obj[ok] !== undefined
+                (ok) => classifyUseTestDbKey(ok) === 'match' && obj[ok] !== undefined
             )
             if (existingKey === undefined) {
                 obj['use_test_db'] = v

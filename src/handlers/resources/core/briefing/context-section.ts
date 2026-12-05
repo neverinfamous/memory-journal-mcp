@@ -37,6 +37,7 @@ export interface JournalContext {
     sessionSummaries?: { id: number; timestamp: string; type: string; preview: string }[] | undefined
     lastModified: string
     workspaceId?: string | undefined
+    projectScoped?: boolean | undefined
     mirrorCandidates?: MirrorCandidate[] | undefined
 }
 
@@ -340,6 +341,7 @@ export function buildJournalContext(
             finalSummaryEntries[0]?.timestamp ??
             new Date().toISOString(),
         workspaceId: targetWs,
+        ...(scopedProject !== undefined ? { projectScoped: true } : {}),
         mirrorCandidates: collectMirrorCandidates(
             config.includeTeam,
             finalSummaryEntries,

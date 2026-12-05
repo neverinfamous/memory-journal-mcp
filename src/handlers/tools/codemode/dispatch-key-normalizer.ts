@@ -3,8 +3,23 @@
  * extracted from `dispatch-scope.ts`.
  */
 
+import { sameScopeFieldValue } from '../../../codemode/normalizers/project-alias-helpers.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import { toSnakeCaseKey } from '../../../codemode/api/key-normalizer.js'
+
+function isConflictingRootScopeAlias(
+    depth: number,
+    snakeKey: string,
+    canonicalVal: unknown,
+    aliasVal: unknown
+): boolean {
+    return (
+        depth === 0 &&
+        (snakeKey === 'workspace_id' || snakeKey === 'project_number') &&
+        aliasVal !== undefined &&
+        !sameScopeFieldValue(snakeKey, canonicalVal, aliasVal)
+    )
+}
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
@@ -225,6 +240,7 @@ export function deepCamelToSnake(
             continue
         }
         if (k !== snakeKey && Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined) {
+            if (isConflictingRootScopeAlias(depth, snakeKey, obj[snakeKey], v)) newObj[k] = v
             continue
         }
         if (v === undefined && Object.hasOwn(newObj, snakeKey) && newObj[snakeKey] !== undefined) {

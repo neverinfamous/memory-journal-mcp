@@ -4,6 +4,7 @@
 
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { ValidationError } from '../../../types/errors.js'
+import { sameScopeFieldValue } from '../../../codemode/normalizers/project-alias-helpers.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import { activeProjectRegistry, pairStoredScope } from '../../../utils/write-scope.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
@@ -84,17 +85,16 @@ function coerceProjectNumberField(
 }
 
 function normalizeWorkspaceStringField(paramsObj: Record<string, unknown>): void {
-    if (paramsObj['workspaceId'] !== undefined) {
-        if (paramsObj['workspace_id'] === undefined) {
-            paramsObj['workspace_id'] = paramsObj['workspaceId']
+    for (const aliasKey of ['workspaceId', 'workspace'] as const) {
+        const aliasVal = paramsObj[aliasKey]
+        if (aliasVal === undefined) continue
+        const curWs = paramsObj['workspace_id']
+        if (curWs === undefined) {
+            paramsObj['workspace_id'] = aliasVal
+            Reflect.deleteProperty(paramsObj, aliasKey)
+        } else if (sameScopeFieldValue('workspace_id', curWs, aliasVal)) {
+            Reflect.deleteProperty(paramsObj, aliasKey)
         }
-        delete paramsObj['workspaceId']
-    }
-    if (paramsObj['workspace'] !== undefined) {
-        if (paramsObj['workspace_id'] === undefined) {
-            paramsObj['workspace_id'] = paramsObj['workspace']
-        }
-        delete paramsObj['workspace']
     }
     if (typeof paramsObj['workspace_id'] === 'number') {
         paramsObj['workspace_id'] = String(paramsObj['workspace_id'])

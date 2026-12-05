@@ -6,6 +6,7 @@
 
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
+import { classifyUseTestDbKey } from '../../utils/use-test-db-key.js'
 import { wrapResult } from '../worker-result-proxy.js'
 import { wrapPromise } from '../proxy-helpers.js'
 import { IMMUTABLE_PROXY_TRAPS, isCallable } from './result-proxy-aliases.js'
@@ -371,7 +372,7 @@ function firstValidProjectNumber(record: Record<string, unknown>): number | stri
 
 function mergeUseTestDbKey(target: Record<string, unknown>, val: unknown): void {
     const existingKey = Object.keys(target).find(
-        (k) => k.replace(/_/g, '').toLowerCase() === 'usetestdb' && target[k] !== undefined
+        (k) => classifyUseTestDbKey(k) === 'match' && target[k] !== undefined
     )
     if (existingKey === undefined) {
         target['use_test_db'] = val
@@ -387,7 +388,7 @@ function mergeAppendMetadata(
     const merged: Record<string, unknown> = { ...first }
     for (const [key, val] of Object.entries(second)) {
         if (val === undefined) continue
-        if (key.replace(/_/g, '').toLowerCase() === 'usetestdb') {
+        if (classifyUseTestDbKey(key) === 'match') {
             mergeUseTestDbKey(merged, val)
             continue
         }
@@ -433,8 +434,12 @@ export function createAppendInterceptor(
                 payload[field] = val
             }
             for (const [k, val] of Object.entries(metadata)) {
-                if (val !== undefined && k.replace(/_/g, '').toLowerCase() === 'usetestdb') {
+                if (val === undefined) continue
+                const testDbKind = classifyUseTestDbKey(k)
+                if (testDbKind === 'match') {
                     mergeUseTestDbKey(payload, val)
+                } else if (testDbKind === 'overpadded') {
+                    payload[k] = val
                 }
             }
         }

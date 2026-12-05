@@ -1,4 +1,6 @@
 import { healIncludeArchivedField } from '../../handlers/tools/schemas/hallucination-healer-fields.js'
+import { unwrapAndNormalizeConfigLayers } from '../../handlers/tools/admin/update-configuration-preprocess.js'
+import { normalizeProjectAliases } from './project-alias-helpers.js'
 import { isRecord } from './shared-utils.js'
 import { applyStalenessRepoInterception } from './staleness-repo-interceptions.js'
 import { applyGithubAndBackupInterceptions } from './github-and-backup-interceptions.js'
@@ -46,14 +48,26 @@ function hasAnyKey(obj: Record<string, unknown>, keys: readonly string[]): boole
 function applyConfigInterceptions(
     rawObj: Record<string, unknown>
 ): { obj: Record<string, unknown> } | { error: Record<string, unknown> } {
-    let obj = rawObj
     if (isRecord(rawObj['config'])) {
-        const merged: Record<string, unknown> = { ...rawObj['config'] }
-        for (const [k, v] of Object.entries(rawObj)) {
-            if (k !== 'config' && v !== undefined) merged[k] = v
+        const hasTopWs = rawObj['workspace_id'] !== undefined || rawObj['workspaceId'] !== undefined
+        const hasTopProj =
+            rawObj['project_number'] !== undefined || rawObj['projectNumber'] !== undefined
+        const nestedClone = { ...rawObj['config'] }
+        if (hasTopWs) {
+            Reflect.deleteProperty(nestedClone, 'workspace_id')
+            Reflect.deleteProperty(nestedClone, 'workspaceId')
+            Reflect.deleteProperty(nestedClone, 'workspace')
         }
-        obj = merged
+        if (hasTopProj) {
+            Reflect.deleteProperty(nestedClone, 'project_number')
+            Reflect.deleteProperty(nestedClone, 'projectNumber')
+            Reflect.deleteProperty(nestedClone, 'project_id')
+            Reflect.deleteProperty(nestedClone, 'projectId')
+        }
+        const nestedProjErr = normalizeProjectAliases(nestedClone, false)
+        if (nestedProjErr !== undefined) return nestedProjErr
     }
+    const obj = unwrapAndNormalizeConfigLayers(rawObj)
 
     if (
         obj['update_notes'] !== undefined ||

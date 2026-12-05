@@ -131,7 +131,6 @@ async function executeCreateEntry(
         projectNumber
     )
     const vectorWarning = await indexCreatedEntry(context, progress, createdEntry)
-    notifyRecentEntriesSubscription(context)
 
     // [INVARIANT] Stamp the team mirror with its personal origin (team-only column, migration 020).
     const teamShare = input.share_with_team
@@ -145,6 +144,7 @@ async function executeCreateEntry(
     const suggestedLinks = await resolveAndApplyCreateLinks({
         context, createdEntry, input, wsId, projectNumber, hasAnchors, relationshipWarnings,
     })
+    notifyRecentEntriesSubscription(context)
     const allWarnings = [
         ...(vectorWarning !== undefined ? [vectorWarning] : []),
         ...relationshipWarnings,

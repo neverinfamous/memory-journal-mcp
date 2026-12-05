@@ -1,5 +1,6 @@
 import { hasMethodToken } from '../method-tokens.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
+import { classifyControlFlagAlias } from '../../utils/use-test-db-key.js'
 import { isRecord } from './shared-utils.js'
 import {
     PROJECT_REGISTRY_METHOD_NAMES,
@@ -123,6 +124,9 @@ export function cleanSdkMetadataKeys(obj: Record<string, unknown>): void {
         if (key === '_url') {
             if (obj['url'] === undefined && obj['Url'] === undefined) obj['url'] = obj[key]
             Reflect.deleteProperty(obj, key)
+            continue
+        }
+        if (classifyControlFlagAlias(key) === 'overpadded' || key.length > 64) {
             continue
         }
         const strippedKey = key.replace(/^_+/, '')
