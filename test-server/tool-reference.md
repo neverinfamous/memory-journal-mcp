@@ -62,7 +62,7 @@ Full-text, date-range, and semantic/vector search.
 | `search_entries`         | Search journal entries. Use `mode` (`auto`, `fts`, `semantic`, `hybrid`). Supports `workspace_id`, trigram/relaxed cascade (`matchStrategy`), structural filters (`anchor_path`, `exclude_invalidated_anchors`, `min_trust_score`, `validation_status`, `session_id`), `compact`/`max_content_chars`, `include_neighbors`, `sort_by`, cursor pagination, facets, and universal highlights. |
 | `search_by_date_range`   | Search journal entries within a date range with optional filters, `workspace_id`, `sort_by`, and cursor pagination.                                                                                                |
 | `semantic_search`        | Perform semantic/vector search on journal entries using AI embeddings (chunk-pooled with anchor paths).                                                                                                              |
-| `get_vector_index_stats` | Get statistics about the semantic search vector index (item count, model, dimensions, `formatVersionStale`).                                                                                                         |
+| `get_vector_index_stats` | Get statistics about the semantic search vector index (item count, model, dimensions, `formatVersionStale`, `rebuildInProgress`, `rebuildProgress`).                                                                                   |
 | `list_deleted_entries`   | List recently soft-deleted entries that can be restored.                                                                                                                                                 |
 | `cross_team_search`      | Search across multiple configured team databases simultaneously (supports structural filters, `compact`, `max_content_chars`, `include_neighbors`, `matchStrategy`). Returns results with `team_db` labels. Read-only and degrades gracefully. |
 
@@ -115,14 +115,14 @@ Entry mutations, vector index management, tag maintenance, and audit log search.
 | `delete_project`       | Remove a project from the global registry.                                                                                                                             |
 | `get_project`          | Get details of a specific registered project.                                                                                                                          |
 | `list_projects`        | List all registered projects.                                                                                                                                          |
-| `update_entry`         | Update an existing journal entry (content, type, tags, and metadata fields including `trust_score`, `impact_score`, `significance_type`, `issue_number`, `pr_number`, and `workflow_run_id`; `workspace_id` scopes lookup while `target_workspace_id` with `workspace_id: '*'` migrates workspace). Pass `expected_version` for optimistic locking. Pass `null` to clear a field. |
+| `update_entry`         | Update an existing journal entry (content, type, tags, `anchors` replacement with vector re-indexing, and metadata fields including `trust_score`, `impact_score`, `significance_type`, `issue_number`, `pr_number`, and `workflow_run_id`; `workspace_id` scopes lookup while `target_workspace_id` with `workspace_id: '*'` migrates workspace). Pass `expected_version` for optimistic locking. Pass `null` to clear a field. |
 | `delete_entry`         | Delete a journal entry (soft delete with timestamp).                                                                                                                   |
 | `restore_entry`        | Restore a soft-deleted journal entry.                                                                                                                                  |
 | `merge_tags`           | Merge one tag into another to consolidate similar tags (e.g., merge "phase-2" into "phase2"). The source tag is deleted after merge.                                   |
-| `rebuild_vector_index` | Rebuild the semantic search vector index from all existing entries.                                                                                                    |
+| `rebuild_vector_index` | Rebuild the semantic search vector index from all existing entries (accepts `workspace_id: '*'` and `background: true` for single-flight async host rebuilds).        |
 | `add_to_vector_index`  | Add a specific entry to the semantic search vector index.                                                                                                              |
 | `batch_create_entries` | Create multiple journal entries at once (Max 50 per batch). Ideal for data imports or bulk processing.                                                                  |
-| `batch_update_entries` | Update multiple existing journal entries in a single transaction (Max 50 per batch). Pass `expected_version` per entry for optimistic locking.                                                                                    |
+| `batch_update_entries` | Update multiple existing journal entries in a single transaction (Max 50 per batch; supports per-item `anchors` replacement with vector re-indexing). Pass `expected_version` per entry for optimistic locking. |
 | `batch_delete_entries` | Delete multiple existing journal entries in a single transaction (Max 50 per batch).                                                                                    |
 | `run_auto_prune`       | Manually trigger the auto-prune background job to soft-delete or hard-delete stale entries based on importance thresholds and configured intervals (`target`: `'personal'` \| `'team'` \| `'both'`). |
 | `optimize_database`    | Run physical SQLite integrity/foreign-key checks, prune dead zero-usage tags, clean stale vectors, compact FTS5 indexes, refresh query planner stats, checkpoint WAL, and conditionally `VACUUM`. |
@@ -211,12 +211,12 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 
 | Tool                | Description                                                                                                                                               |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `team_update_entry` | Update a team entry (content, type, tags, and metadata fields including `trust_score`, `impact_score`, `significance_type`, `issue_number`, `pr_number`, and `workflow_run_id`; `workspace_id` scopes lookup and is immutable). Pass `expected_version` for optimistic locking. Pass `null` to clear a field. |
+| `team_update_entry` | Update a team entry (content, type, tags, `anchors` replacement with vector re-indexing, and metadata fields including `trust_score`, `impact_score`, `significance_type`, `issue_number`, `pr_number`, and `workflow_run_id`; `workspace_id` scopes lookup and is immutable). Pass `expected_version` for optimistic locking. Pass `null` to clear a field. |
 | `team_delete_entry` | Soft-delete a team entry (marks as deleted, preservable).                                                                                                 |
 | `team_restore_entry`| Restore a soft-deleted team entry. Requires TEAM_DB_PATH.                                                                                                 |
 | `team_merge_tags`   | Merge a source tag into a target tag in the team database.                                                                                                |
 | `team_batch_create_entries` | Create multiple team journal entries at once (Max 50 per batch). Ideal for data imports or bulk processing.                                                                  |
-| `team_batch_update_entries` | Update multiple existing team journal entries in a single transaction (Max 50 per batch). Pass `expected_version` per entry for optimistic locking.                                                                                    |
+| `team_batch_update_entries` | Update multiple existing team journal entries in a single transaction (Max 50 per batch; supports per-item `anchors` replacement with vector re-indexing). Pass `expected_version` per entry for optimistic locking. |
 | `team_batch_delete_entries` | Delete multiple existing team journal entries in a single transaction (Max 50 per batch).                                                                                    |
 
 ### Analytics
@@ -255,8 +255,8 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 | Tool                          | Description                                                                                               |
 | ----------------------------- | --------------------------------------------------------------------------------------------------------- |
 | `team_semantic_search`        | Perform semantic/vector search on team entries using AI embeddings. Requires TEAM_DB_PATH.                |
-| `team_get_vector_index_stats` | Get statistics about the team vector search index (item count, model, dimensions, `formatVersionStale`). Requires TEAM_DB_PATH. |
-| `team_rebuild_vector_index`   | Rebuild the team semantic search vector index from all existing team entries. Requires TEAM_DB_PATH.      |
+| `team_get_vector_index_stats` | Get statistics about the team vector search index (item count, model, dimensions, `formatVersionStale`, `rebuildInProgress`, `rebuildProgress`). Requires TEAM_DB_PATH. |
+| `team_rebuild_vector_index`   | Rebuild the team semantic search vector index from all existing team entries (accepts `workspace_id: '*'` and `background: true` for single-flight async host rebuilds). Requires TEAM_DB_PATH. |
 | `team_add_to_vector_index`    | Add a specific team entry to the semantic search vector index. Requires TEAM_DB_PATH.                     |
 
 
