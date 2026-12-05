@@ -204,6 +204,18 @@ export function safeBuildJournalContext(
     }
 }
 
+function maintenanceTagSetKey(tags: readonly string[] | undefined): string | undefined {
+    if (tags === undefined || tags.length === 0) return undefined
+    const normalized = new Set<string>()
+    for (const tag of tags) {
+        if (typeof tag !== 'string') continue
+        const clean = tag.trim().toLowerCase()
+        if (clean.length > 0) normalized.add(clean)
+    }
+    if (normalized.size === 0) return undefined
+    return [...normalized].sort().join('\u0000')
+}
+
 function selectLatestBriefingEntries(
     rawRecentEntries: readonly JournalEntry[],
     summaryIds: ReadonlySet<number>,
@@ -233,11 +245,19 @@ function selectLatestBriefingEntries(
     }
     const primary: JournalEntry[] = []
     const maintenance: JournalEntry[] = []
+    const seenMaintenanceTagKeys = new Set<string>()
     const commits: JournalEntry[] = []
     for (const e of candidates) {
         if (hasEntryTag(e, 'commit-narrative')) {
             commits.push(e)
         } else if (e.entryType === 'maintenance') {
+            // [INTENT] Collapse repeated scheduled CMS/maintenance logs that share an identical
+            // normalized tag set so one series never crowds out other maintenance or decision rows.
+            const tagKey = maintenanceTagSetKey(e.tags)
+            if (tagKey !== undefined) {
+                if (seenMaintenanceTagKeys.has(tagKey)) continue
+                seenMaintenanceTagKeys.add(tagKey)
+            }
             maintenance.push(e)
         } else {
             primary.push(e)
@@ -259,14 +279,96 @@ function fetchRawRecentBriefingEntries(
         importanceThreshold > 0
             ? Math.max(100, config.entryCount * 10, mirrorFloor)
             : Math.max(config.entryCount + (config.summaryCount ?? 1), mirrorFloor, 10)
+    // [INTENT] Commit-narrative rows saturate the recency window in busy repos (e.g., 83/100 in
+    // adamic) and would starve older `project_decision` entries before tiering; when commits are
+    // enabled, fetch non-commit rows first and backfill via `fetchCommitNarrativeBackfill` only if
+    // post-filter selection still has fewer than `entryCount` entries.
     return extractEntries(
         context.db.searchEntries('', {
             limit: recentLimit,
             workspaceId: targetWs,
             ...(typeof projectNumber === 'number' ? { projectNumber } : {}),
+            ...(config.commitCount > 0 ? { excludeTags: ['commit-narrative'] } : {}),
             sortBy: 'timestamp',
         })
     )
+}
+
+function fetchCommitNarrativeBackfill(
+    context: ResourceContext,
+    config: BriefingConfig,
+    targetWs: string,
+    projectNumber: number | null | undefined,
+    existing: readonly JournalEntry[]
+): JournalEntry[] {
+    const backfill = extractEntries(
+        context.db.searchEntries('', {
+            limit: config.entryCount,
+            workspaceId: targetWs,
+            ...(typeof projectNumber === 'number' ? { projectNumber } : {}),
+            tags: ['commit-narrative'],
+            sortBy: 'timestamp',
+        })
+    )
+    if (backfill.length === 0) return [...existing]
+    const seenIds = new Set(existing.map((e) => e.id))
+    const merged = [...existing]
+    for (const entry of backfill) {
+        if (!seenIds.has(entry.id)) {
+            seenIds.add(entry.id)
+            merged.push(entry)
+        }
+    }
+    return merged
+}
+
+function selectRecentWithBackfill(
+    context: ResourceContext,
+    config: BriefingConfig,
+    targetWs: string,
+    projectNumber: number | null | undefined,
+    importanceThreshold: number,
+    summaryIds: ReadonlySet<number>,
+    filterImportant: (entries: JournalEntry[]) => JournalEntry[]
+): { rawRecentEntries: JournalEntry[]; dedupedRecent: JournalEntry[] } {
+    let rawRecentEntries = fetchRawRecentBriefingEntries(
+        context,
+        config,
+        targetWs,
+        projectNumber,
+        importanceThreshold
+    )
+    const preferNonCommit = config.commitCount > 0
+    const deprioritizeSummaries = (config.summaryCount ?? 1) > 0
+    let dedupedRecent = selectLatestBriefingEntries(
+        rawRecentEntries,
+        summaryIds,
+        filterImportant,
+        config.entryCount,
+        preferNonCommit,
+        deprioritizeSummaries
+    )
+    if (preferNonCommit && config.entryCount > 0 && dedupedRecent.length < config.entryCount) {
+        const withBackfill = fetchCommitNarrativeBackfill(
+            context,
+            config,
+            targetWs,
+            projectNumber,
+            rawRecentEntries
+        )
+        if (withBackfill.length > rawRecentEntries.length) {
+            rawRecentEntries = withBackfill
+            dedupedRecent = selectLatestBriefingEntries(
+                rawRecentEntries,
+                summaryIds,
+                filterImportant,
+                config.entryCount,
+                true,
+                deprioritizeSummaries
+            )
+        }
+    }
+    return { rawRecentEntries, dedupedRecent }
 }
 
 export function buildJournalContext(
@@ -305,22 +407,15 @@ export function buildJournalContext(
     )
     const sessionSummaries =
         finalSummaryEntries.length > 0 ? formatSummaryEntries(finalSummaryEntries) : undefined
-    const rawRecentEntries = fetchRawRecentBriefingEntries(
+    const summaryIds = new Set(finalSummaryEntries.map((e: JournalEntry) => e.id))
+    const { rawRecentEntries, dedupedRecent } = selectRecentWithBackfill(
         context,
         config,
         targetWs,
         projectNumber,
-        importanceThreshold
-    )
-
-    const summaryIds = new Set(finalSummaryEntries.map((e: JournalEntry) => e.id))
-    const dedupedRecent = selectLatestBriefingEntries(
-        rawRecentEntries,
+        importanceThreshold,
         summaryIds,
-        filterImportant,
-        config.entryCount,
-        config.commitCount > 0,
-        (config.summaryCount ?? 1) > 0
+        filterImportant
     )
 
     const latestEntries = dedupedRecent.map((e: JournalEntry) => ({

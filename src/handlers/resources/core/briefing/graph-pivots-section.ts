@@ -175,20 +175,24 @@ function safeLoadOpenBlockers(
     }
 }
 
+/**
+ * Load stale-anchor summary counts and sample IDs, preferring entries not already shown in
+ * `Latest:`, `Summary:`, or `Active threads` (`excludeIds`).
+ */
 function safeLoadStaleAnchors(
     db: NonNullable<ResourceContext['db']>,
     ws: string,
-    shownIds: ReadonlySet<number>
+    excludeIds: ReadonlySet<number>
 ): StaleAnchorSummary | undefined {
     if (typeof db.getStaleAnchorSummary !== 'function') return undefined
     try {
-        const stale = db.getStaleAnchorSummary(STALE_ANCHOR_ID_LIMIT + shownIds.size, ws)
+        const stale = db.getStaleAnchorSummary(STALE_ANCHOR_ID_LIMIT + excludeIds.size, ws)
         if (stale.totalStaleEntries <= 0) return undefined
-        const distinct = stale.entryIds.filter((id) => !shownIds.has(id))
+        const distinct = stale.entryIds.filter((id) => !excludeIds.has(id))
         const entryIds =
             distinct.length >= STALE_ANCHOR_ID_LIMIT
                 ? distinct.slice(0, STALE_ANCHOR_ID_LIMIT)
-                : [...distinct, ...stale.entryIds.filter((id) => shownIds.has(id))].slice(
+                : [...distinct, ...stale.entryIds.filter((id) => excludeIds.has(id))].slice(
                       0,
                       STALE_ANCHOR_ID_LIMIT
                   )
@@ -284,7 +288,8 @@ export function buildGraphPivots(
 
     if ((!degreesAttempted || !degreesOk) && !threadsOk && !statsOk) return undefined
     const openBlockers = safeLoadOpenBlockers(db, ws)
-    const staleAnchors = safeLoadStaleAnchors(db, ws, shownIds)
+    const staleExcludeIds = new Set([...shownIds, ...activeThreads.map((t) => t.id)])
+    const staleAnchors = safeLoadStaleAnchors(db, ws, staleExcludeIds)
     const dirtyTouchedDecisions = safeLoadDirtyTouchedDecisions(db, dirtyPaths, ws)
     return {
         windowDays: GRAPH_PIVOT_WINDOW_DAYS,
