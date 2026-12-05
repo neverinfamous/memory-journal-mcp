@@ -274,4 +274,22 @@ describe('extractPreview firstLineOnly terse heading fallback', () => {
         expect(fenced).toContain('❌ [CodeQL](https://github.com/o/r/actions/runs/2)')
         expect(fenced).toContain('runs/3')
     })
+
+    it('skips spaced HRs, setext underlines, GFM table rows/separators, and HTML comment lines (P2-2)', () => {
+        expect(extractPreview('Title\n- - -\n* * *\n_ _ _\nBody content here', 120)).toBe(
+            'Title; Body content here'
+        )
+        expect(
+            extractPreview('Release Notes\n=============\nActual summary line.', 120, {
+                firstLineOnly: true,
+            })
+        ).toBe('Release Notes — Actual summary line.')
+        expect(
+            extractPreview(
+                'Findings\n| ID | Sev |\n|---|---|\n| P1 | high |\nKey takeaway line.',
+                120
+            )
+        ).toBe('Findings; Key takeaway line.')
+        expect(extractPreview('<!-- auto-generated -->\nReal content', 120)).toBe('Real content')
+    })
 })

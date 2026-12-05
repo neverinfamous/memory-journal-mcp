@@ -215,6 +215,10 @@ function handleAgentContextResource(uri: string, context: ResourceContext): Reso
 
 /** Maximum session entries listed by `?session_id=`. */
 const SESSION_ENTRY_LIMIT = 10
+/** Maximum byte/character length accepted for `?session_id=` before querying SQLite. */
+const MAX_SESSION_ID_LENGTH = 128
+// eslint-disable-next-line no-control-regex -- explicit C0/C1 control-character validation on untrusted query param
+const SESSION_ID_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f]/
 
 /**
  * [INTENT] After context compaction an agent loses the ids of entries it already wrote, so it
@@ -233,6 +237,9 @@ function buildSessionEntryLines(uri: string, context: ResourceContext, workspace
         typeof db.getEntriesBySession !== 'function'
     ) {
         return []
+    }
+    if (sessionId.length > MAX_SESSION_ID_LENGTH || SESSION_ID_CONTROL_CHAR_RE.test(sessionId)) {
+        return ['Session Entries: invalid session_id']
     }
     try {
         const entries = db.getEntriesBySession(sessionId, SESSION_ENTRY_LIMIT, workspaceId)

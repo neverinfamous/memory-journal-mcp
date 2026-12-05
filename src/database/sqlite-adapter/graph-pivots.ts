@@ -131,6 +131,7 @@ const ACTIVE_THREAD_OUTBOUND_CAP = '1.5'
 const ACTIVE_THREAD_NARRATIVE_INBOUND_WEIGHT = '0.35'
 const ACTIVE_THREAD_PRIORITY_MULT = '1.25'
 const ACTIVE_THREAD_MAINTENANCE_MULT = '0.25'
+const ACTIVE_THREAD_MIN_PEER_WEIGHT = '0.2'
 
 function buildActiveThreadsSql(fromWs: string, toWs: string): string {
     return `WITH recent_edges AS MATERIALIZED (
@@ -182,7 +183,7 @@ function buildActiveThreadsSql(fromWs: string, toWs: string): string {
                  FROM dedup_peers dp
                  CROSS JOIN memory_journal mh ON mh.id = dp.hub
                  GROUP BY dp.hub
-                 HAVING COUNT(*) >= 2
+                 HAVING SUM(CASE WHEN dp.peer_weight >= ${ACTIVE_THREAD_MIN_PEER_WEIGHT} THEN 1 ELSE 0 END) >= 2
                  ORDER BY activity_score DESC, recent_links DESC, dp.hub DESC
                  LIMIT ?
              )

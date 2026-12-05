@@ -21,7 +21,11 @@ const CMS_INLINE_HEADING_RE =
 const COMMIT_TRAILER_RE = /^(?:\*\*)?Commit:?(?:\*\*)?:?\s*`?[0-9a-f]{7,40}`?\s*$/i
 /** CommonMark code fence openers (` ``` ` with no backticks in info string, or `~~~`) and horizontal rules. */
 const CODE_FENCE_OPEN_RE = /^[ ]{0,3}(?:(`{3,})[^`]*$|(~{3,}))/
-const HORIZONTAL_RULE_RE = /^[-*_]{3,}\s*$/
+const HORIZONTAL_RULE_RE = /^(?:[-*_][ \t]*){3,}$/
+const SETEXT_UNDERLINE_RE = /^=+\s*$/
+const TABLE_SEPARATOR_RE = /^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?$/
+const TABLE_ROW_RE = /^\|.+\|$/
+const HTML_COMMENT_LINE_RE = /^<!--[\s\S]*-->$/
 
 const LEADING_MARKER_RES: readonly RegExp[] = [
     /^#{1,6}\s+/,
@@ -206,6 +210,10 @@ export function previewLines(content: string | null | undefined): string[] {
         if (
             trimmed === '' ||
             HORIZONTAL_RULE_RE.test(trimmed) ||
+            SETEXT_UNDERLINE_RE.test(trimmed) ||
+            TABLE_SEPARATOR_RE.test(trimmed) ||
+            TABLE_ROW_RE.test(trimmed) ||
+            HTML_COMMENT_LINE_RE.test(trimmed) ||
             CMS_HEADING_RE.test(trimmed) ||
             COMMIT_TRAILER_RE.test(trimmed)
         ) {

@@ -133,6 +133,10 @@ const CACHE_MAX_ENTRIES = 32
 const cachedGitHistory = new Map<string, TtlCacheEntry<GitHistorySummary | null>>()
 const cachedTestHealth = new Map<string, TtlCacheEntry<TestHealth | null>>()
 const cachedCodeMapPath = new Map<string, TtlCacheEntry<string | null>>()
+const inflightGitHistory = new Map<string, Promise<GitHistorySummary | null>>()
+const inflightTestHealth = new Map<string, Promise<TestHealth | null>>()
+const inflightCodeMapPath = new Map<string, Promise<string | null>>()
+const inflightLastReleaseDaysAgo = new Map<string, Promise<number | null>>()
 
 function normalizeCacheRoot(root: string): string {
     const resolved = path.resolve(root)
@@ -169,6 +173,25 @@ function setCached<T>(map: Map<string, TtlCacheEntry<T>>, key: string, value: T)
     return value
 }
 
+function loadWithTtlAndInFlight<T>(
+    cache: Map<string, TtlCacheEntry<T>>,
+    inflight: Map<string, Promise<T>>,
+    key: string,
+    loader: () => Promise<T>
+): Promise<T> {
+    const cached = getCached(cache, key)
+    if (cached.hit) return Promise.resolve(cached.value)
+    const pending = inflight.get(key)
+    if (pending !== undefined) return pending
+    const promise = loader()
+        .then((value) => setCached(cache, key, value))
+        .finally(() => {
+            inflight.delete(key)
+        })
+    inflight.set(key, promise)
+    return promise
+}
+
 // ============================================================================
 // Last Release Age (from CHANGELOG.md)
 // ============================================================================
@@ -195,23 +218,19 @@ async function loadCachedGitHistoryAsync(
     if (commitCount <= 0 || targetPath === null) return null
     const root = targetPath || (await resolveProjectRootAsync())
     const cacheKey = `${normalizeCacheRoot(root)}::${String(commitCount)}`
-    const cached = getCached(cachedGitHistory, cacheKey)
-    if (cached.hit) return cached.value
-    try {
-        if (process.env['VITEST']) return setCached(cachedGitHistory, cacheKey, null)
-        return setCached(
-            cachedGitHistory,
-            cacheKey,
-            await fetchGitHistoryFromRepoAsync(root, commitCount)
-        )
-    } catch (err: unknown) {
-        logger.debug('Failed to get git history via child_process (non-critical)', {
-            module: 'BRIEFING',
-            operation: 'git-history',
-            error: err instanceof Error ? err.message : String(err),
-        })
-        return setCached(cachedGitHistory, cacheKey, null)
-    }
+    return loadWithTtlAndInFlight(cachedGitHistory, inflightGitHistory, cacheKey, async () => {
+        try {
+            if (process.env['VITEST']) return null
+            return await fetchGitHistoryFromRepoAsync(root, commitCount)
+        } catch (err: unknown) {
+            logger.debug('Failed to get git history via child_process (non-critical)', {
+                module: 'BRIEFING',
+                operation: 'git-history',
+                error: err instanceof Error ? err.message : String(err),
+            })
+            return null
+        }
+    })
 }
 
 async function readReadmeBadgeChunkAsync(root: string): Promise<string> {
@@ -229,42 +248,42 @@ async function loadCachedTestHealthAsync(targetPath?: string | null): Promise<Te
     if (targetPath === null) return null
     const root = targetPath || (await resolveProjectRootAsync())
     const cacheKey = normalizeCacheRoot(root)
-    const cached = getCached(cachedTestHealth, cacheKey)
-    if (cached.hit) return cached.value
-    try {
-        const raw = await fsPromises
-            .readFile(path.join(root, '.test-output', 'coverage', 'coverage-summary.json'), 'utf-8')
-            .catch(() => null)
-        if (raw !== null) {
-            const summary: unknown = JSON.parse(raw)
-            const total = isRecord(summary) ? summary['total'] : undefined
-            const lines = isRecord(total) ? total['lines'] : undefined
-            const pct = isRecord(lines) ? lines['pct'] : undefined
-            const coverage = typeof pct === 'number' ? pct : 0
-            let unitTests = 0
-            let e2eTests = 0
-            try {
-                const badge = await readReadmeBadgeChunkAsync(root)
-                const unitMatch = UNIT_TESTS_BADGE_RE.exec(badge)
-                const e2eMatch = E2E_TESTS_BADGE_RE.exec(badge)
-                unitTests = unitMatch?.[1] ? parseInt(unitMatch[1], 10) : 0
-                e2eTests = e2eMatch?.[1] ? parseInt(e2eMatch[1], 10) : 0
-            } catch (error: unknown) {
-                logger.debug('Failed to read README badges during test-health check', {
-                    module: 'BRIEFING',
-                    error: error instanceof Error ? error.message : String(error),
-                })
+    return loadWithTtlAndInFlight(cachedTestHealth, inflightTestHealth, cacheKey, async () => {
+        try {
+            const raw = await fsPromises
+                .readFile(path.join(root, '.test-output', 'coverage', 'coverage-summary.json'), 'utf-8')
+                .catch(() => null)
+            if (raw !== null) {
+                const summary: unknown = JSON.parse(raw)
+                const total = isRecord(summary) ? summary['total'] : undefined
+                const lines = isRecord(total) ? total['lines'] : undefined
+                const pct = isRecord(lines) ? lines['pct'] : undefined
+                const coverage = typeof pct === 'number' ? pct : 0
+                let unitTests = 0
+                let e2eTests = 0
+                try {
+                    const badge = await readReadmeBadgeChunkAsync(root)
+                    const unitMatch = UNIT_TESTS_BADGE_RE.exec(badge)
+                    const e2eMatch = E2E_TESTS_BADGE_RE.exec(badge)
+                    unitTests = unitMatch?.[1] ? parseInt(unitMatch[1], 10) : 0
+                    e2eTests = e2eMatch?.[1] ? parseInt(e2eMatch[1], 10) : 0
+                } catch (error: unknown) {
+                    logger.debug('Failed to read README badges during test-health check', {
+                        module: 'BRIEFING',
+                        error: error instanceof Error ? error.message : String(error),
+                    })
+                }
+                return { unitTests, e2eTests, coverage }
             }
-            return setCached(cachedTestHealth, cacheKey, { unitTests, e2eTests, coverage })
+            return parseTestHealth(await readReadmeBadgeChunkAsync(root))
+        } catch (error: unknown) {
+            logger.debug('Failed to load briefing test health summary', {
+                module: 'BRIEFING',
+                error: error instanceof Error ? error.message : String(error),
+            })
+            return null
         }
-        return setCached(cachedTestHealth, cacheKey, parseTestHealth(await readReadmeBadgeChunkAsync(root)))
-    } catch (error: unknown) {
-        logger.debug('Failed to load briefing test health summary', {
-            module: 'BRIEFING',
-            error: error instanceof Error ? error.message : String(error),
-        })
-        return setCached(cachedTestHealth, cacheKey, null)
-    }
+    })
 }
 
 async function loadCachedLastReleaseDaysAgoAsync(
@@ -273,27 +292,30 @@ async function loadCachedLastReleaseDaysAgoAsync(
     if (targetPath === null) return null
     const root = targetPath || (await resolveProjectRootAsync())
     const cacheKey = normalizeCacheRoot(root)
-    const cached = getCached(cachedLastReleaseDaysAgo, cacheKey)
-    if (cached.hit) return cached.value
-    try {
-        const content = await fsPromises
-            .readFile(path.join(root, 'CHANGELOG.md'), 'utf-8')
-            .catch(() => null)
-        const age = content !== null ? parseLastReleaseAge(content) : null
-        return setCached(cachedLastReleaseDaysAgo, cacheKey, age)
-    } catch {
-        return setCached(cachedLastReleaseDaysAgo, cacheKey, null)
-    }
+    return loadWithTtlAndInFlight(
+        cachedLastReleaseDaysAgo,
+        inflightLastReleaseDaysAgo,
+        cacheKey,
+        async () => {
+            try {
+                const content = await fsPromises
+                    .readFile(path.join(root, 'CHANGELOG.md'), 'utf-8')
+                    .catch(() => null)
+                return content !== null ? parseLastReleaseAge(content) : null
+            } catch {
+                return null
+            }
+        }
+    )
 }
 
 async function loadCachedCodeMapPathAsync(targetPath?: string | null): Promise<string | null> {
     if (targetPath === null) return null
     const root = targetPath || (await resolveProjectRootAsync())
     const cacheKey = normalizeCacheRoot(root)
-    const cached = getCached(cachedCodeMapPath, cacheKey)
-    if (cached.hit) return cached.value
-    const found = await readCodeMapPathAsync(root).catch(() => null)
-    return setCached(cachedCodeMapPath, cacheKey, found)
+    return loadWithTtlAndInFlight(cachedCodeMapPath, inflightCodeMapPath, cacheKey, () =>
+        readCodeMapPathAsync(root).catch(() => null)
+    )
 }
 
 /**

@@ -293,4 +293,72 @@ describe('buildBriefingSystemSummary', () => {
             fs.rmSync(tmpRoot, { recursive: true, force: true })
         }
     })
+
+    it('parseGitCommitLines filters badge-noise chores from Recent while preserving Velocity window and linked docs commits (P1-4)', () => {
+        const out = [
+            '11111111\x1fdocs(cms-06): align instructions and bundled skill\x1f0.5',
+            '22222222\x1fchore(docs): update test badges\x1f0.1',
+            '33333333\x1ffeat(briefing): overlap github fanout\x1f0.8',
+            '44444444\x1fchore(badges): refresh coverage badge\x1f0.1',
+            '55555555\x1ffix(graph): clamp weak active-thread peers\x1f0.7',
+            '66666666\x1frefactor(pivots): simplify stale summary\x1f0.6',
+            '77777777\x1ftest(briefing): add round 10 regressions\x1f0.4',
+        ].join('\n')
+
+        const summary = parseGitCommitLines(out, 5)
+        expect(summary.stats).toEqual({
+            total: 5,
+            highImpact: 2,
+            lowImpact: 3,
+            avgConfidence: 1.0,
+        })
+        expect(summary.commits.map((c) => c.hash)).toEqual([
+            '11111111',
+            '33333333',
+            '55555555',
+            '66666666',
+            '77777777',
+        ])
+    })
+
+    it('deduplicates concurrent in-flight git history fetches for the same repo root (P2-4)', async () => {
+        const prevVitest = process.env['VITEST']
+        delete process.env['VITEST']
+        const uniqueRoot = path.join(os.tmpdir(), `mj-inflight-${crypto.randomUUID()}`)
+        let resolveFetch: ((value: systemSectionHelpers.GitHistorySummary) => void) | undefined
+        const pending = new Promise<systemSectionHelpers.GitHistorySummary>((resolve) => {
+            resolveFetch = resolve
+        })
+        const fetchSpy = vi
+            .spyOn(systemSectionHelpers, 'fetchGitHistoryFromRepoAsync')
+            .mockReturnValue(pending)
+        try {
+            const cfg = {
+                commitCount: 3,
+                entryCount: 3,
+                includeTeam: false,
+                issueCount: 0,
+                prCount: 0,
+                prStatusBreakdown: false,
+                workflowCount: 0,
+                workflowStatusBreakdown: false,
+                copilotReviews: false,
+            }
+            const p1 = buildBriefingSystemSummary(cfg, null, uniqueRoot, 0, 'ws', { lite: true })
+            const p2 = buildBriefingSystemSummary(cfg, null, uniqueRoot, 0, 'ws', { lite: true })
+            resolveFetch?.({
+                stats: { total: 1, highImpact: 1, lowImpact: 0, avgConfidence: 1.0 },
+                commits: [{ hash: 'abc12345', type: 'feat', isBreaking: false, message: 'feat: test' }],
+            })
+            const [r1, r2] = await Promise.all([p1, p2])
+            expect(fetchSpy).toHaveBeenCalledTimes(1)
+            expect(r1.gitHistory?.commits[0]?.hash).toBe('abc12345')
+            expect(r2.gitHistory?.commits[0]?.hash).toBe('abc12345')
+        } finally {
+            fetchSpy.mockRestore()
+            if (prevVitest !== undefined) {
+                process.env['VITEST'] = prevVitest
+            }
+        }
+    })
 })

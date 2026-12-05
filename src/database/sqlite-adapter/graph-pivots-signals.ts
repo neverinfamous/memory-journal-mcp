@@ -27,16 +27,23 @@ const MAX_DIRTY_PATH_LOOKUP = 20
 export const STALE_ANCHOR_WINDOW_DAYS = 14
 
 /**
+ * [INVARIANT] Shared case-insensitive tag exclusion predicate (`tagName` must be a compile-time lowercase literal).
+ */
+function notTaggedSql(alias: string, tagName: string): string {
+    return `NOT EXISTS (
+                    SELECT 1 FROM entry_tags et
+                    CROSS JOIN tags t ON t.id = et.tag_id
+                    WHERE et.entry_id = ${alias}.id AND LOWER(t.name) = '${tagName}'
+                )`
+}
+
+/**
  * [INVARIANT] Shared `commit-narrative` exclusion predicate used by the stale-anchor summary,
  * dirty-path pivot, and active-threads hub/peer filtering so automated commit narratives never
  * drown out high-signal notes/decisions.
  */
 export function notCommitNarrativeSql(alias: string): string {
-    return `NOT EXISTS (
-                    SELECT 1 FROM entry_tags et
-                    CROSS JOIN tags t ON t.id = et.tag_id
-                    WHERE et.entry_id = ${alias}.id AND LOWER(t.name) = 'commit-narrative'
-                )`
+    return notTaggedSql(alias, 'commit-narrative')
 }
 
 /**
@@ -47,6 +54,7 @@ export function notCommitNarrativeSql(alias: string): string {
  */
 const HIGH_SIGNAL_ENTRY_SQL = `(m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR COALESCE(m.impact_score, 0) >= 0.7)`
 const NOT_COMMIT_NARRATIVE_SQL = notCommitNarrativeSql('m')
+const NOT_SESSION_SUMMARY_SQL = notTaggedSql('m', 'session-summary')
 
 function scopeOf(workspaceId: string | undefined): { scoped: boolean; id: string } {
     const id = effectiveWorkspace(workspaceId)
@@ -113,10 +121,12 @@ export function buildStaleAnchorSummarySql(scoped: boolean): string {
                  FROM entry_anchors ea
                  CROSS JOIN memory_journal m ON m.id = ea.entry_id AND m.deleted_at IS NULL AND m.is_archived = 0${wsClause}
                  WHERE ea.status = 'stale'
+                   AND m.entry_type != 'maintenance'
                    AND MAX(m.timestamp, COALESCE(ea.reviewed_at, '')) >= ?
                    AND MAX(julianday(m.timestamp), COALESCE(julianday(ea.reviewed_at), -1.0)) >= julianday(?)
                    AND ${HIGH_SIGNAL_ENTRY_SQL}
                    AND ${NOT_COMMIT_NARRATIVE_SQL}
+                   AND ${NOT_SESSION_SUMMARY_SQL}
              ) sub
              ORDER BY sub.prio ASC, sub.entry_id DESC
              LIMIT ?`

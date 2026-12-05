@@ -23,6 +23,15 @@ import { CODE_MAP_CANDIDATES } from '../../repo-map/types.js'
 import type { GitHistorySummary } from './system-section.js'
 
 const MAX_COMMIT_SUBJECT_LEN = 120
+const BADGE_NOISE_FETCH_BUFFER = 5
+const CHORE_BADGES_SUBJECT_RE = /^chore\(badges\):/i
+const CHORE_DOCS_BADGES_SUBJECT_RE = /^chore\(docs\):\s*(?:update|bump)\b.*\bbadges\b/i
+
+/** True for automated badge-refresh chores (`chore(badges): …` or `chore(docs): update … badges`) that crowd out signal in Recent. */
+export function isBadgeNoiseCommitSubject(subject: string): boolean {
+    const trimmed = subject.trim()
+    return CHORE_BADGES_SUBJECT_RE.test(trimmed) || CHORE_DOCS_BADGES_SUBJECT_RE.test(trimmed)
+}
 
 /** Walk upward from `startDir` looking for a directory containing `package.json`. */
 function findPackageJsonRoot(startDir: string): string | undefined {
@@ -92,10 +101,14 @@ export function parseGitCommitLines(out: string, commitCount: number): GitHistor
         .map((l) => l.trim())
         .filter(Boolean)
 
+    const cap = Math.max(1, commitCount)
+    const velocityWindow = Math.min(lines.length, cap)
     let highImpact = 0
     let lowImpact = 0
 
-    const commits: GitHistorySummary['commits'] = lines.map((line) => {
+    const filteredCommits: GitHistorySummary['commits'] = []
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i] ?? ''
         const usesUs = line.includes('\x1f')
         const parts = usesUs ? line.split('\x1f') : line.split('|')
         const hash = fenceNonCanonicalRefOrKey((parts[0] ?? '').trim())
@@ -114,34 +127,38 @@ export function parseGitCommitLines(out: string, commitCount: number): GitHistor
         const typeMatch = /^([a-zA-Z]+)(?:\([^)]+\))?(!)?:/i.exec(subject)
         const commitType = typeMatch?.[1]?.toLowerCase()
         const isBreaking = Boolean(typeMatch?.[2])
-        const isHigh =
-            impactTrailer !== undefined
-                ? impactTrailer >= 0.7 || isBreaking
-                : commitType === 'feat' || commitType === 'fix' || isBreaking
-        if (isHigh) {
-            highImpact++
-        } else {
-            lowImpact++
+        if (i < velocityWindow) {
+            const isHigh =
+                impactTrailer !== undefined
+                    ? impactTrailer >= 0.7 || isBreaking
+                    : commitType === 'feat' || commitType === 'fix' || isBreaking
+            if (isHigh) {
+                highImpact++
+            } else {
+                lowImpact++
+            }
         }
-        return {
-            hash,
-            ...(commitType !== undefined ? { type: commitType } : {}),
-            isBreaking,
-            message: sliceUntrustedInline(
-                clipPreview(subject, MAX_COMMIT_SUBJECT_LEN),
-                MAX_COMMIT_SUBJECT_LEN + 1
-            ),
+        if (filteredCommits.length < cap && !isBadgeNoiseCommitSubject(subject)) {
+            filteredCommits.push({
+                hash,
+                ...(commitType !== undefined ? { type: commitType } : {}),
+                isBreaking,
+                message: sliceUntrustedInline(
+                    clipPreview(subject, MAX_COMMIT_SUBJECT_LEN),
+                    MAX_COMMIT_SUBJECT_LEN + 1
+                ),
+            })
         }
-    })
+    }
 
     return {
         stats: {
-            total: commits.length,
+            total: velocityWindow,
             highImpact,
             lowImpact,
             avgConfidence: 1.0,
         },
-        commits: commits.slice(0, Math.max(1, commitCount)),
+        commits: filteredCommits,
     }
 }
 
@@ -175,7 +192,7 @@ export async function fetchGitHistoryFromRepoAsync(
     root: string,
     commitCount: number
 ): Promise<GitHistorySummary> {
-    const fetchLimit = Math.max(1, commitCount)
+    const fetchLimit = Math.max(1, commitCount) + BADGE_NOISE_FETCH_BUFFER
     const { stdout } = await execFileAsync(
         'git',
         [

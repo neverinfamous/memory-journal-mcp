@@ -14,7 +14,13 @@ import {
 import { activeProjectRegistry, exactRegistryKey, pairStoredScope } from '../../../utils/write-scope.js'
 import { ValidationError } from '../../../types/errors.js'
 import { isForbiddenProjectKey } from '../../../utils/project-registry-guards.js'
-import { coerceFiniteNumberString, coerceIntString, relaxedNumber } from '../schemas.js'
+import {
+    coerceBoolString,
+    coerceFiniteNumberString,
+    coerceIntString,
+    relaxedBoolean,
+    relaxedNumber,
+} from '../schemas.js'
 import { sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import { MAX_BRIEFING_COUNT } from '../../../handlers/resources/briefing-config.js'
 import { preprocessUpdateConfig } from './update-configuration-preprocess.js'
@@ -36,20 +42,20 @@ export const updateConfigurationSchema = z.preprocess(
                 .preprocess(coerceFiniteNumberString, z.number().min(0).max(1))
                 .optional(),
             briefing_insights: z
-                .boolean()
+                .preprocess(coerceBoolString, z.boolean())
                 .optional()
                 .describe('Show the Insights row (GitHub repo stats/traffic + analytics digest); false skips those calls'),
             briefing_summaries: z.preprocess(coerceIntString, z.number().int().min(0).max(MAX_BRIEFING_COUNT)).optional(),
-            briefing_include_team: z.boolean().optional(),
+            briefing_include_team: z.preprocess(coerceBoolString, z.boolean()).optional(),
             briefing_issues: z.preprocess(coerceIntString, z.number().int().min(0).max(MAX_BRIEFING_COUNT)).optional(),
             briefing_prs: z.preprocess(coerceIntString, z.number().int().min(0).max(MAX_BRIEFING_COUNT)).optional(),
-            briefing_pr_status: z.boolean().optional(),
+            briefing_pr_status: z.preprocess(coerceBoolString, z.boolean()).optional(),
             briefing_milestones: z.preprocess(coerceIntString, z.number().int().min(0).max(MAX_BRIEFING_COUNT)).optional(),
             briefing_workflows: z.preprocess(coerceIntString, z.number().int().min(0).max(MAX_BRIEFING_COUNT)).optional(),
-            briefing_workflow_status: z.boolean().optional(),
-            briefing_copilot: z.boolean().optional(),
+            briefing_workflow_status: z.preprocess(coerceBoolString, z.boolean()).optional(),
+            briefing_copilot: z.preprocess(coerceBoolString, z.boolean()).optional(),
             briefing_graph: z
-                .boolean()
+                .preprocess(coerceBoolString, z.boolean())
                 .optional()
                 .describe('Show graph/git pivots (entry link degree, commit→entry refs, active threads) in the briefing'),
             project_number: z.preprocess(coerceIntString, z.number().int().positive()).optional(),
@@ -74,21 +80,19 @@ export const updateConfigurationSchemaMcp = z.preprocess(
             briefing_entries: relaxedNumber().optional(),
             briefing_commits: relaxedNumber().optional(),
             briefing_importance_threshold: relaxedNumber().optional(),
-            briefing_insights: z
-                .boolean()
+            briefing_insights: relaxedBoolean()
                 .optional()
                 .describe('Show the Insights row (GitHub repo stats/traffic + analytics digest); false skips those calls'),
             briefing_summaries: relaxedNumber().optional(),
-            briefing_include_team: z.boolean().optional(),
+            briefing_include_team: relaxedBoolean().optional(),
             briefing_issues: relaxedNumber().optional(),
             briefing_prs: relaxedNumber().optional(),
-            briefing_pr_status: z.boolean().optional(),
+            briefing_pr_status: relaxedBoolean().optional(),
             briefing_milestones: relaxedNumber().optional(),
             briefing_workflows: relaxedNumber().optional(),
-            briefing_workflow_status: z.boolean().optional(),
-            briefing_copilot: z.boolean().optional(),
-            briefing_graph: z
-                .boolean()
+            briefing_workflow_status: relaxedBoolean().optional(),
+            briefing_copilot: relaxedBoolean().optional(),
+            briefing_graph: relaxedBoolean()
                 .optional()
                 .describe('Show graph/git pivots (entry link degree, commit→entry refs, active threads) in the briefing'),
             project_number: relaxedNumber().optional(),

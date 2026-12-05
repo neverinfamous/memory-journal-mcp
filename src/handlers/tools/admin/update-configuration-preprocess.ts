@@ -1,6 +1,38 @@
 import { sameScopeFieldValue } from '../../../codemode/normalizers/project-alias-helpers.js'
 import { getRequestContext } from '../../../utils/request-context.js'
 import { isRecord } from '../../../utils/type-guards.js'
+import {
+    coerceBoolString,
+    coerceFiniteNumberString,
+    coerceIntString,
+} from '../schemas/constants-and-primitives.js'
+
+const BRIEFING_BOOLEAN_SNAKE_KEYS = new Set([
+    'briefing_insights',
+    'briefing_include_team',
+    'briefing_pr_status',
+    'briefing_workflow_status',
+    'briefing_copilot',
+    'briefing_graph',
+])
+
+function sameNormalizedConfigAliasValue(
+    snakeKey: string,
+    snakeVal: unknown,
+    camelVal: unknown
+): boolean {
+    if (Object.is(snakeVal, camelVal)) return true
+    if (snakeKey === 'tool_filter') {
+        return typeof snakeVal === 'string' && typeof camelVal === 'string' && snakeVal.trim() === camelVal.trim()
+    }
+    if (snakeKey === 'briefing_importance_threshold') {
+        return Object.is(coerceFiniteNumberString(snakeVal), coerceFiniteNumberString(camelVal))
+    }
+    if (BRIEFING_BOOLEAN_SNAKE_KEYS.has(snakeKey)) {
+        return Object.is(coerceBoolString(snakeVal), coerceBoolString(camelVal))
+    }
+    return Object.is(coerceIntString(snakeVal), coerceIntString(camelVal))
+}
 
 const UPDATE_CONFIG_CAMEL_KEY_MAP: readonly (readonly [string, string])[] = [
     ['toolFilter', 'tool_filter'],
@@ -90,10 +122,17 @@ export function normalizeSingleConfigLayer(layer: Record<string, unknown>): Reco
     const obj: Record<string, unknown> = { ...layer }
     for (const [camelKey, snakeKey] of UPDATE_CONFIG_CAMEL_KEY_MAP) {
         if (!Object.hasOwn(obj, camelKey)) continue
-        if (obj[snakeKey] === undefined && obj[camelKey] !== undefined) {
-            obj[snakeKey] = obj[camelKey]
+        const camelVal = obj[camelKey]
+        const snakeVal = obj[snakeKey]
+        if (snakeVal === undefined) {
+            if (camelVal !== undefined) obj[snakeKey] = camelVal
+            Reflect.deleteProperty(obj, camelKey)
+        } else if (
+            camelVal === undefined ||
+            sameNormalizedConfigAliasValue(snakeKey, snakeVal, camelVal)
+        ) {
+            Reflect.deleteProperty(obj, camelKey)
         }
-        Reflect.deleteProperty(obj, camelKey)
     }
 
     for (const [aliasScope, snakeScope] of [

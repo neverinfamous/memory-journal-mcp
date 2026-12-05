@@ -177,12 +177,22 @@ function safeLoadOpenBlockers(
 
 function safeLoadStaleAnchors(
     db: NonNullable<ResourceContext['db']>,
-    ws: string
+    ws: string,
+    shownIds: ReadonlySet<number>
 ): StaleAnchorSummary | undefined {
     if (typeof db.getStaleAnchorSummary !== 'function') return undefined
     try {
-        const stale = db.getStaleAnchorSummary(STALE_ANCHOR_ID_LIMIT, ws)
-        return stale.totalStaleEntries > 0 ? stale : undefined
+        const stale = db.getStaleAnchorSummary(STALE_ANCHOR_ID_LIMIT + shownIds.size, ws)
+        if (stale.totalStaleEntries <= 0) return undefined
+        const distinct = stale.entryIds.filter((id) => !shownIds.has(id))
+        const entryIds =
+            distinct.length >= STALE_ANCHOR_ID_LIMIT
+                ? distinct.slice(0, STALE_ANCHOR_ID_LIMIT)
+                : [...distinct, ...stale.entryIds.filter((id) => shownIds.has(id))].slice(
+                      0,
+                      STALE_ANCHOR_ID_LIMIT
+                  )
+        return { totalStaleEntries: stale.totalStaleEntries, entryIds }
     } catch (error) {
         logPivotSubqueryError('graph-pivots-stale-anchors', error)
         return undefined
@@ -238,11 +248,11 @@ export function buildGraphPivots(
     const since = isoDaysAgo(GRAPH_PIVOT_WINDOW_DAYS, now)
     const { degrees, ok: degreesOk, attempted: degreesAttempted } = safeLoadDegrees(db, entryIds, ws)
     const commitRefs = safeLoadCommitRefs(db, commitHashes, ws)
+    const shownIds = new Set(entryIds)
 
     let activeThreads: BriefingActiveThread[] = []
     let threadsOk = false
     try {
-        const shownIds = new Set(entryIds)
         const rawThreads = db.getActiveThreads(since, ACTIVE_THREAD_LIMIT + shownIds.size, ws)
         const distinct = rawThreads.filter((t) => !shownIds.has(t.entryId))
         const selected =
@@ -274,7 +284,7 @@ export function buildGraphPivots(
 
     if ((!degreesAttempted || !degreesOk) && !threadsOk && !statsOk) return undefined
     const openBlockers = safeLoadOpenBlockers(db, ws)
-    const staleAnchors = safeLoadStaleAnchors(db, ws)
+    const staleAnchors = safeLoadStaleAnchors(db, ws, shownIds)
     const dirtyTouchedDecisions = safeLoadDirtyTouchedDecisions(db, dirtyPaths, ws)
     return {
         windowDays: GRAPH_PIVOT_WINDOW_DAYS,

@@ -385,7 +385,14 @@ function resolveSystemRepoPath(
     return activeRepoPath ?? (suppressSystemCwd ? null : undefined)
 }
 
-export async function buildBriefingData(
+export /** Yield one macrotask so `buildGitHubSection` resolves its repo and starts REST/git fan-out before sync SQLite queries. */
+function yieldForAsyncFanOut(): Promise<void> {
+    return new Promise<void>((resolve) => {
+        setImmediate(resolve)
+    })
+}
+
+async function buildBriefingData(
     context: ResourceContext,
     targetRepo?: string,
     options?: { pinSession?: boolean }
@@ -425,6 +432,7 @@ export async function buildBriefingData(
             { lite: true }
         ),
     ])
+    await yieldForAsyncFanOut()
     const journal = safeBuildJournalContext(context, config, activeProjectNumber, activeWorkspaceId)
     const team = config.includeTeam
         ? buildTeamContext(
