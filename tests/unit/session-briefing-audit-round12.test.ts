@@ -98,5 +98,107 @@ describe('Session Briefing Audit — Round 12', () => {
             expect(getActiveThreads).toHaveBeenCalledWith(expect.any(String), 8, 'ws-r12-threads')
             expect(pivots?.activeThreads.map((t) => t.id)).toEqual([101, 102, 104])
         })
+
+        it('collapses series hubs differing by short hex commit SHAs while keeping distinct [a-f] English words separate', () => {
+            const getActiveThreads = vi.fn().mockReturnValue([
+                {
+                    entryId: 201,
+                    entryType: 'project_decision',
+                    content: '# Pass 128 Code-Quality Audit Remediation (`191eafa`)',
+                    recentLinks: 3,
+                },
+                {
+                    entryId: 202,
+                    entryType: 'project_decision',
+                    content: '# Pass 127 Code-Quality Audit Remediation (`372ebca`)',
+                    recentLinks: 3,
+                },
+                {
+                    entryId: 203,
+                    entryType: 'project_decision',
+                    content: '# Pass 126 Code-Quality Audit Remediation (`abcdefa`)',
+                    recentLinks: 3,
+                },
+                {
+                    entryId: 204,
+                    entryType: 'project_decision',
+                    content: '# Pass 136 Performance Audit Remediation (112930e)',
+                    recentLinks: 3,
+                },
+                {
+                    entryId: 205,
+                    entryType: 'project_decision',
+                    content: '# Pass 133 Performance Audit Remediation (f5dcfa0)',
+                    recentLinks: 3,
+                },
+                {
+                    entryId: 206,
+                    entryType: 'bug_fix',
+                    content: 'Guard defaced input payload handling',
+                    recentLinks: 2,
+                },
+            ])
+
+            const mockDb = {
+                getRelationshipDegrees: vi.fn().mockReturnValue(new Map()),
+                getActiveThreads,
+                getRecentLinkageStats: vi
+                    .fn()
+                    .mockReturnValue({ recentEntries: 10, unlinkedEntries: 0 }),
+            } as unknown as NonNullable<ResourceContext['db']>
+
+            const pivots = buildGraphPivots({ db: mockDb }, 'ws-r19-sha-threads', [], [])
+            expect(pivots?.activeThreads.map((t) => t.id)).toEqual([201, 204, 206])
+
+            // Clipped mid-SHA inside backticks (`191ea…` vs `372eb…`) also collapses cleanly
+            const clippedShaDb = {
+                getRelationshipDegrees: vi.fn().mockReturnValue(new Map()),
+                getActiveThreads: vi.fn().mockReturnValue([
+                    {
+                        entryId: 210,
+                        entryType: 'project_decision',
+                        content:
+                            '# Pass 129 Code-Quality Audit Subsystem Remediation (`191eafa`)',
+                        recentLinks: 3,
+                    },
+                    {
+                        entryId: 211,
+                        entryType: 'project_decision',
+                        content:
+                            '# Pass 130 Code-Quality Audit Subsystem Remediation (`372ebca`)',
+                        recentLinks: 3,
+                    },
+                ]),
+                getRecentLinkageStats: vi
+                    .fn()
+                    .mockReturnValue({ recentEntries: 10, unlinkedEntries: 0 }),
+            } as unknown as NonNullable<ResourceContext['db']>
+            const clippedPivots = buildGraphPivots({ db: clippedShaDb }, 'ws-r19-clipped', [], [])
+            expect(clippedPivots?.activeThreads.map((t) => t.id)).toEqual([210])
+
+            // Verify `defaced` vs `effaced` do NOT collapse into `#` when they are top candidates
+            const wordDb = {
+                getRelationshipDegrees: vi.fn().mockReturnValue(new Map()),
+                getActiveThreads: vi.fn().mockReturnValue([
+                    {
+                        entryId: 301,
+                        entryType: 'bug_fix',
+                        content: 'Guard defaced input payload handling',
+                        recentLinks: 2,
+                    },
+                    {
+                        entryId: 302,
+                        entryType: 'bug_fix',
+                        content: 'Guard effaced input payload handling',
+                        recentLinks: 2,
+                    },
+                ]),
+                getRecentLinkageStats: vi
+                    .fn()
+                    .mockReturnValue({ recentEntries: 10, unlinkedEntries: 0 }),
+            } as unknown as NonNullable<ResourceContext['db']>
+            const wordPivots = buildGraphPivots({ db: wordDb }, 'ws-r19-words', [], [])
+            expect(wordPivots?.activeThreads.map((t) => t.id)).toEqual([301, 302])
+        })
     })
 })

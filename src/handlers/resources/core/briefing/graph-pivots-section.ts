@@ -111,10 +111,29 @@ export function previewLabel(content: string): string {
     return sliceUntrustedInline(previewLabelText(content), THREAD_PREVIEW_LENGTH + 1)
 }
 
+const BACKTICK_HEX_SHA_RE = /`([0-9a-f]{4,40})(…?)`/g
+const WORD_HEX_TOKEN_RE = /\b[0-9a-f]{7,40}\b/g
+const ASCII_DIGIT_RE = /\d/
+
+function normalizeActiveThreadDedupKey(content: string): string {
+    return previewLabelText(content)
+        .toLowerCase()
+        .replace(BACKTICK_HEX_SHA_RE, (full, hex: string, ellipsis: string) =>
+            hex.length >= 7 || (ellipsis === '…' && ASCII_DIGIT_RE.test(hex))
+                ? `\`#${ellipsis}\``
+                : full
+        )
+        .replace(WORD_HEX_TOKEN_RE, (token) => (ASCII_DIGIT_RE.test(token) ? '#' : token))
+        .replace(/\d+/g, '#')
+        .replace(/\s+/g, ' ')
+        .trim()
+}
+
 /**
  * Pick up to `ACTIVE_THREAD_LIMIT` active threads, preferring hubs not already shown in
- * `Latest:`/`Summary:` and collapsing hubs whose normalized previews match after digit runs are
- * masked (e.g. `Pass 137 …` / `Pass 138 …`, `Round N`, `[CMS-0N]` series) to the first-ordered one.
+ * `Latest:`/`Summary:` and collapsing hubs whose normalized previews match after hex commit SHAs
+ * and digit runs are masked (e.g. `Pass 128 … (\`191eafa\`)` / `Pass 127 … (\`372ebca\`)`,
+ * `Round N`, `[CMS-0N]` series) to the first-ordered one.
  */
 function selectActiveThreads(
     rawThreads: readonly ActiveThreadRow[],
@@ -127,11 +146,7 @@ function selectActiveThreads(
     const seenPreviews = new Set<string>()
     const selected: ActiveThreadRow[] = []
     for (const thread of ordered) {
-        const key = previewLabelText(thread.content)
-            .toLowerCase()
-            .replace(/\d+/g, '#')
-            .replace(/\s+/g, ' ')
-            .trim()
+        const key = normalizeActiveThreadDedupKey(thread.content)
         if (key.length > 0) {
             if (seenPreviews.has(key)) continue
             seenPreviews.add(key)
