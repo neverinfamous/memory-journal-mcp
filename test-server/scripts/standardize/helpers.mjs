@@ -14,7 +14,7 @@ const PREREQUISITES_BLOCK_RE = /\*\*Prerequisites:\*\*[\s\S]*?(?=\r?\n---)/;
 
 export function buildReverseMap() {
   const toolMapData = JSON.parse(fs.readFileSync(toolMapPath, 'utf8'));
-  const reverseMap = {};
+  const reverseMap = Object.create(null);
   for (const [tool, files] of Object.entries(toolMapData.toolMap)) {
     if (tool === 'mj_execute_code') {
       if (!reverseMap['test-usability-codemode.md']) {
@@ -36,28 +36,33 @@ export function buildReverseMap() {
 }
 
 export function createStandardizeContext(isCheckMode) {
+  if (!fs.existsSync(templatePath)) {
+    throw new Error(`Missing required prompt template: ${templatePath}`);
+  }
   return {
     isCheckMode,
     driftedFiles: [],
     missingHeaderFiles: [],
     updated: 0,
     reverseMap: buildReverseMap(),
+    templateRaw: fs.readFileSync(templatePath, 'utf8'),
   };
 }
 
 export function injectPromptBoilerplate(ctx, text, filePath, toolExecutionInstruction) {
-  if (!fs.existsSync(templatePath)) return text;
   if (!PREREQUISITES_BLOCK_RE.test(text)) {
     const rel = path.relative(testServerDir, filePath);
     ctx.missingHeaderFiles.push(rel);
     ctx.driftedFiles.push(`${rel} (missing **Prerequisites:** ... --- header)`);
     return text;
   }
-  const templateContent = fs
-    .readFileSync(templatePath, 'utf8')
-    .replace('{{TOOL_EXECUTION_INSTRUCTION}}', toolExecutionInstruction);
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const templateContent = ctx.templateRaw
+    .replace('{{TOOL_EXECUTION_INSTRUCTION}}', () => toolExecutionInstruction)
+    .trim()
+    .replace(/\r?\n/g, eol);
   return text
-    .replace(PREREQUISITES_BLOCK_RE, templateContent.trim())
+    .replace(PREREQUISITES_BLOCK_RE, () => templateContent)
     .replace(/\r?\n- Agent reports (?:the )?Total Token Estimate[^\r\n]*/g, '');
 }
 
@@ -71,7 +76,7 @@ export function writeIfChanged(ctx, filePath, oldContent, newContent) {
   return true;
 }
 
-const hallucinationFixes = {
+const HALLUCINATION_FIX_RULES = Object.entries({
   'github_create_issue': 'create_github_issue_with_entry',
   'github_close_issue': 'close_github_issue_with_entry',
   'repo_insights': 'get_repo_insights',
@@ -81,15 +86,31 @@ const hallucinationFixes = {
   'list_author_aliases': 'team_list_author_aliases',
   'resolve_author': 'team_resolve_author',
   'consolidate_authors': 'team_consolidate_authors'
-};
+}).map(([bad, good]) => [new RegExp('\\b' + bad + '\\b', 'g'), good]);
 
 export function fixHallucinations(text) {
   let fixed = text;
-  for (const [bad, good] of Object.entries(hallucinationFixes)) {
+  for (const [pattern, replacement] of HALLUCINATION_FIX_RULES) {
     // [INTENT] Tool names are word chars only, so \b prevents substring matches.
-    fixed = fixed.replace(new RegExp('\\b' + bad + '\\b', 'g'), good);
+    fixed = fixed.replace(pattern, replacement);
   }
   return fixed;
+}
+
+export function applySharedProjectParamFixes(text) {
+  return text
+    .replace(/project_number: <new_project_number>/g, 'name: "test-proj"')
+    .replace(/project_name: "updated-proj", is_active: false/g, 'new_name: "updated-proj", is_active: false')
+    .replace(/project_number: 999999, project_name: "ghost"/g, 'name: "ghost"')
+    .replace(/project_name: "test-proj"/g, 'name: "test-proj"')
+    .replace(/project_name: "ghost"/g, 'name: "ghost"');
+}
+
+export function stripLegacyUseTestDbCallouts(text) {
+  return text
+    .replace(/\r?\n>\s*\r?\n> \*\*CRITICAL:\*\* You MUST pass `use_test_db: true`[\s\S]*?instead of production\./g, '')
+    .replace(/- \*\*CRITICAL:\*\* You MUST pass `use_test_db: true`[\s\S]*?instead of production\.\r?\n/g, '')
+    .replace(/\r?\n> \*\*CRITICAL:\*\* You MUST pass `use_test_db: true`[\s\S]*?instead of production\./g, '');
 }
 
 export function normalizeLatencyPercentileKeys(text) {
@@ -101,7 +122,7 @@ export function normalizeLatencyPercentileKeys(text) {
 export function fixFormatting(text) {
   let fixed = text;
   fixed = fixed.replace(/> workspace_id: "test-ws", >\s*content:/g, '>   workspace_id: "test-ws",\n>   content:');
-  fixed = fixed.replace(/workspace_id:\s*"test-ws",([^}]+?),\s*workspace_id:\s*"test-ws"/g, 'workspace_id: "test-ws",$1');
+  fixed = fixed.replace(/workspace_id:\s*"test-ws",([^}\r\n)]+?),\s*workspace_id:\s*"test-ws"/g, 'workspace_id: "test-ws",$1');
   fixed = fixed.replace(/workspace_id:\s*"test-ws",\s*workspace_id:\s*"test-ws"/g, 'workspace_id: "test-ws"');
 
   // Fix backslash paths and rewrite legacy .agents/scripts/commit.ts calls to scripts/commit.ts
@@ -110,14 +131,15 @@ export function fixFormatting(text) {
   fixed = fixed.replace(/`bun \.\/\.agents\/scripts\/commit\.ts/g, '`pnpm exec tsx scripts/commit.ts');
 
   // Strip control characters (excluding newline/carriage return/tab) that corrupted files
+  // eslint-disable-next-line no-control-regex -- intentionally strips legacy control-character corruption from prompt files
   fixed = fixed.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]+/g, '');
 
   // Fix specific typos caused by previous corruption (idempotent)
-  fixed = fixed.replace(/\b(?:f+)?uzzy_match\b/g, 'fuzzy_match');
-  fixed = fixed.replace(/\b(?:e+)?xact_match\b/g, 'exact_match');
-  fixed = fixed.replace(/\b(?:e+)?ntry_type\b/g, 'entry_type');
-  fixed = fixed.replace(/\b(?:e+)?nd_date\b/g, 'end_date');
-  fixed = fixed.replace(/\(\s*(?:e+)?ntry_id\)/g, '(entry_id)');
+  fixed = fixed.replace(/\bf*uzzy_match\b/g, 'fuzzy_match');
+  fixed = fixed.replace(/\be*xact_match\b/g, 'exact_match');
+  fixed = fixed.replace(/\be*ntry_type\b/g, 'entry_type');
+  fixed = fixed.replace(/\be*nd_date\b/g, 'end_date');
+  fixed = fixed.replace(/\(\s*e*ntry_id\)/g, '(entry_id)');
   fixed = fixed.replace(/\butoContext\b/g, 'autoContext');
 
   // Use the repo typecheck script (pnpm-only policy) and explicit staging instead of `npx tsc` / `--add .`

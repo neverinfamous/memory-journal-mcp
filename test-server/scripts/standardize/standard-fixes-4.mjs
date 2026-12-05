@@ -1,14 +1,9 @@
-import { fixFormatting } from './helpers.mjs';
-
 export function applyStandardFixes4(file, fixedContent) {
   // Fix legacy hallucinated note in admin tests (add to standardDir loop)
-  fixedContent = fixedContent.replace(/> \*\*Note:\*\* `?registerProject`? is an Admin method but is intentionally exposed exclusively via Code Mode API[^\n]*\n(?:> [^\n]*\n)*/g, '');
+  fixedContent = fixedContent.replace(/> \*\*Note:\*\* `?registerProject`? is an Admin method but is intentionally exposed exclusively via Code Mode API[^\r\n]*\r?\n(?:> [^\r\n]*\r?\n)*/g, '');
 
-  fixedContent = fixFormatting(fixedContent);
-  
-  // Fix double workspace_id in test-workspace-isolation.md
-  fixedContent = fixedContent.replace(/team_create_entry\(workspace_id: "alpha", content: "Team alpha plan", workspace_id: "test-ws"\)/g, 'team_create_entry(workspace_id: "alpha", content: "Team alpha plan")');
   if (file === 'test-workspace-isolation.md') {
+    fixedContent = fixedContent.replace(/team_create_entry\(workspace_id: "alpha", content: "Team alpha plan", workspace_id: "test-ws"\)/g, 'team_create_entry(workspace_id: "alpha", content: "Team alpha plan")');
     if (!fixedContent.includes('unregistered workspaces, pass `project_number: 999`')) {
       fixedContent = fixedContent.replace(
         /## Phase 17: Workspace Isolation\r?\n\r?\n### 17\.1 Workspace Initialization/,
@@ -159,7 +154,7 @@ export function applyStandardFixes4(file, fixedContent) {
       '- `merge_tags` rejects same-tag (including case-insensitive), blank/control-character tags, blank `workspace_id`, unknown `.strict()` keys (`VALIDATION_ERROR`), and nonexistent source tags (`RESOURCE_NOT_FOUND`: `"Tag not found: ..."`)',
       '- `search_audit_log` returns filtered audit logs (`tool_name`, `category`, `status`, `workspace_id`/`project_number`, `date_range`) and rejects inverted date ranges, blank `workspace_id`, out-of-range `limit`, and unknown `.strict()` keys (`VALIDATION_ERROR`)',
     ].join('\n');
-    fixedContent = fixedContent.replace(/## Phase 7: Admin & Backup Tools[\s\S]*$/, systemBody);
+    fixedContent = fixedContent.replace(/## Phase (?:7: Admin & Backup Tools|5: Admin System[^\n]*)[\s\S]*$/, systemBody);
   }
   if (file === 'test-core-project-admin.md') {
     const projectAdminBody = [

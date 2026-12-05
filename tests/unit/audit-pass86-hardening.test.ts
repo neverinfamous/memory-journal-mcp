@@ -365,7 +365,7 @@ describe('Pass 86 Audit — High, Moderate & Low Regressions', () => {
     })
 
     it('bumps AUDIT_PROMPT_REVISION to Pass 86', () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-04-audit-pass141')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass142')
         expect(getCodeQualityAuditPromptDefinition().name).toBe('adversarial-audit-code-quality')
     })
 })

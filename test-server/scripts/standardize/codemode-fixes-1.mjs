@@ -29,7 +29,7 @@ export function applyCodemodeFixes1(file, fixedContent) {
   if (file === 'test-cm-kanban-lifecycle.md' && !fixedContent.includes('createGithubProject')) {
     fixedContent = fixedContent.replace(
       /\*\*Scope:\*\* [^\n]+/,
-      '**Scope:** Phase 25.1 — Automates the testing of `mj.github` Kanban integrations (`addProjectItem`, `moveProjectItem`, `deleteProjectItem`, `getProjectKanban`, plus `createGithubProject` schema/boundary checks) natively via sandbox.'
+      '**Scope:** Phase 25.1 — Automates the testing of `mj.github` Kanban integrations (`addKanbanItem`, `moveKanbanItem`, `deleteKanbanItem`, `getKanbanBoard`, plus `createGithubProject` schema/boundary checks) natively via sandbox.'
     );
     fixedContent = fixedContent.replace(
       /## Success Criteria/,

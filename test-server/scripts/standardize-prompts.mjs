@@ -3,7 +3,13 @@ import { standardizeUsabilityPrompts } from './standardize/usability.mjs';
 import { standardizeStandardPrompts } from './standardize/standard.mjs';
 import { standardizeCodemodePrompts } from './standardize/codemode.mjs';
 
-const isCheckMode = process.argv.includes('--check');
+const cliArgs = process.argv.slice(2);
+const unknownArgs = cliArgs.filter((arg) => arg !== '--check');
+if (unknownArgs.length > 0) {
+  console.error(`Unknown argument(s): ${unknownArgs.join(', ')}. Usage: node test-server/scripts/standardize-prompts.mjs [--check]`);
+  process.exit(1);
+}
+const isCheckMode = cliArgs.includes('--check');
 const ctx = createStandardizeContext(isCheckMode);
 
 standardizeUsabilityPrompts(ctx);

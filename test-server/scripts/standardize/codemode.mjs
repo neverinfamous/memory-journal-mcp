@@ -2,8 +2,10 @@ import fs from 'fs';
 import path from 'path';
 import {
   testServerDir,
+  applySharedProjectParamFixes,
   fixFormatting,
   injectPromptBoilerplate,
+  stripLegacyUseTestDbCallouts,
   writeIfChanged,
 } from './helpers.mjs';
 import { applyCodemodeFixes1 } from './codemode-fixes-1.mjs';
@@ -41,6 +43,11 @@ const codemodeHallucinationFixes = {
   'mj.team.updateEntry': 'mj.team.teamUpdateEntry',
 };
 
+const CODEMODE_HALLUCINATION_RULES = Object.entries(codemodeHallucinationFixes).map(([bad, good]) => [
+  new RegExp('\\b' + bad.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&') + '\\b', 'g'),
+  good,
+]);
+
 const HALLUCINATION_TEST_ALLOWLIST = new Set([
   'test-cm-admin-batch.md',
   'test-cm-api-discovery.md',
@@ -60,8 +67,8 @@ export function standardizeCodemodePrompts(ctx) {
     let fixedContent = content;
 
     if (!HALLUCINATION_TEST_ALLOWLIST.has(file)) {
-      for (const [bad, good] of Object.entries(codemodeHallucinationFixes)) {
-        fixedContent = fixedContent.replace(new RegExp('\\b' + bad.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&') + '\\b', 'g'), good);
+      for (const [pattern, replacement] of CODEMODE_HALLUCINATION_RULES) {
+        fixedContent = fixedContent.replace(pattern, replacement);
       }
     }
 
@@ -78,16 +85,10 @@ export function standardizeCodemodePrompts(ctx) {
     fixedContent = fixedContent.replace(/repo_name: 'test-codemode-project',/g, "name: 'test-codemode-project',");
     fixedContent = fixedContent.replace(/metadata: \{ framework: 'react' \}/g, "absolute_path: '/tmp/test-codemode-project'");
     fixedContent = fixedContent.replace(/metadata: \{ framework: 'nextjs' \}/g, "new_name: 'test-codemode-project-updated'");
-    fixedContent = fixedContent.replace(/project_number: <new_project_number>/g, 'name: "test-proj"');
-    fixedContent = fixedContent.replace(/project_name: "updated-proj", is_active: false/g, 'new_name: "updated-proj"');
-    fixedContent = fixedContent.replace(/project_number: 999999, project_name: "ghost"/g, 'name: "ghost"');
-    fixedContent = fixedContent.replace(/project_name: "test-proj"/g, 'name: "test-proj"');
-    fixedContent = fixedContent.replace(/project_name: "ghost"/g, 'name: "ghost"');
+    fixedContent = applySharedProjectParamFixes(fixedContent);
     fixedContent = fixedContent.replace(/All (?:16|18) GitHub tools callable/g, 'All 19 GitHub tools callable');
 
-    fixedContent = fixedContent.replace(/\n>\s*\n> \*\*CRITICAL:\*\* You MUST pass `use_test_db: true`[\s\S]*?instead of production\./g, '');
-    fixedContent = fixedContent.replace(/- \*\*CRITICAL:\*\* You MUST pass `use_test_db: true`[\s\S]*?instead of production\.\r?\n/g, '');
-    fixedContent = fixedContent.replace(/\n> \*\*CRITICAL:\*\* You MUST pass `use_test_db: true`[\s\S]*?instead of production\./g, '');
+    fixedContent = stripLegacyUseTestDbCallouts(fixedContent);
     fixedContent = fixedContent.replace(/project_number: pNum/g, 'name: pNum');
 
     fixedContent = applyCodemodeFixes1(file, fixedContent);

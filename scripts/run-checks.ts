@@ -44,6 +44,7 @@ const SKIP_DIRS = new Set([
 const WALK_TARGETS: readonly { dir: string; includeMarkdown: boolean; isSrc: boolean }[] = [
     { dir: 'src', includeMarkdown: false, isSrc: true },
     { dir: 'scripts', includeMarkdown: false, isSrc: false },
+    { dir: join('test-server', 'scripts'), includeMarkdown: false, isSrc: false },
     { dir: 'tests', includeMarkdown: false, isSrc: false },
     { dir: join('skills', 'memory-journal-mcp'), includeMarkdown: true, isSrc: false },
     { dir: join('skills', 'opentelemetry'), includeMarkdown: true, isSrc: false },
@@ -266,7 +267,13 @@ function runFullSuiteFollowupChecks(): { codeMapOk: boolean; unassignedOk: boole
 
 function runLintGate(noCache: boolean): boolean {
     console.log('Running lint...')
-    const lintDirs = ['src/', 'tests/', 'scripts/', ...(hasLintableSkillFiles() ? ['skills/'] : [])]
+    const lintDirs = [
+        'src/',
+        'tests/',
+        'scripts/',
+        'test-server/scripts/',
+        ...(hasLintableSkillFiles() ? ['skills/'] : []),
+    ]
     const eslintArgs = noCache
         ? ['--concurrency', 'auto', '--no-cache', ...lintDirs]
         : ['--concurrency', 'auto', '--cache', '--cache-location', 'node_modules/.cache/eslintcache', ...lintDirs]

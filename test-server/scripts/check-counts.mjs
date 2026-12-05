@@ -1,21 +1,11 @@
 import fs from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
+import { buildReverseMap } from './standardize/helpers.mjs';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const usabilityDir = join(scriptDir, '..', 'usability');
-const toolMap = JSON.parse(fs.readFileSync(new URL('./tool-map.json', import.meta.url), 'utf8'));
-
-const reverseMap = {};
-
-for (const [tool, files] of Object.entries(toolMap.toolMap)) {
-    for (const file of files) {
-        if (!reverseMap[file]) {
-            reverseMap[file] = [];
-        }
-        reverseMap[file].push(tool);
-    }
-}
+const reverseMap = buildReverseMap();
 
 const usabilityFiles = Object.keys(reverseMap).filter(f => f.startsWith('test-usability-'));
 
@@ -24,8 +14,8 @@ const counts = usabilityFiles.map(f => ({ file: f, count: reverseMap[f].length }
 console.log("Usability file tool counts:");
 let hasViolations = false;
 for (const {file, count} of counts) {
-    if (count > 5) {
-        console.log(`${file}: ${count} tools`);
+    if (count === 0 || count > 5) {
+        console.log(`${file}: ${count} tools (expected 1..5)`);
         hasViolations = true;
     }
 }
@@ -36,6 +26,10 @@ const TOOL_HEADERS = [
 ];
 const onDiskUsability = fs.readdirSync(usabilityDir).filter(f => f.startsWith('test-') && f.endsWith('.md'));
 for (const file of onDiskUsability) {
+    if (!Object.hasOwn(reverseMap, file)) {
+        console.error(`${file}: missing from tool-map.json`);
+        hasViolations = true;
+    }
     const lines = fs.readFileSync(join(usabilityDir, file), 'utf8').split(/\r?\n/);
     const headerIdx = lines.findIndex(line => TOOL_HEADERS.some(h => line.includes(h)));
     if (headerIdx === -1) {

@@ -49,7 +49,7 @@ export function applyCodemodeFixes2(file, fixedContent) {
       'const tsRecent = await mj.core.getRecentEntries({ workspace_id: "test-ws", project_number: 999, limit: 5 })'
     );
     fixedContent = fixedContent.replace(
-      /(\n  \{\s*workspace_id:\s*"test-ws",|\{\r?\n  workspace_id:\s*"test-ws",)(?!\s*project_number:)/g,
+      /(\r?\n  \{\s*workspace_id:\s*"test-ws",|\{\r?\n  workspace_id:\s*"test-ws",)(?!\s*project_number:)/g,
       '$1\n  project_number: 999,'
     );
     fixedContent = fixedContent.replace(
@@ -98,11 +98,6 @@ export function applyCodemodeFixes2(file, fixedContent) {
     );
   }
 
-  // Fix Codemode admin projects hallucinated properties and returns
-  fixedContent = fixedContent.replace(/repo_name:\s*'test-codemode-project',\s*metadata:\s*\{\s*framework:\s*'react'\s*\}/g, "name: 'test-codemode-project',\n  absolute_path: '/tmp/test-codemode-project'");
-  fixedContent = fixedContent.replace(/metadata:\s*\{\s*framework:\s*'nextjs'\s*\}/g, "absolute_path: '/tmp/test-codemode-project-v2'");
-  fixedContent = fixedContent.replace(/const pNum = register\.projectNumber/g, "const pNum = register.project?.name");
-
   if (file === 'test-cm-io.md') {
     fixedContent = fixedContent.replace(
       /\/\/ Test code:\r?\nconst MOCK_DIR = '\/workspace\/memory-journal-mcp\/test-server\/codemode\/cm_test_export'\r?\n\r?\n\/\/ Export 5 entries to temporary directory\r?\nconst exportResult = await mj\.io\.exportMarkdown\(\{\r?\n  output_dir: MOCK_DIR,\r?\n  limit: 5,\r?\n\}\)\r?\n\r?\n\/\/ Run dry-run import on the sandbox folder\r?\nconst importResult = await mj\.io\.importMarkdown\(\{\r?\n  source_dir: MOCK_DIR,\r?\n  dry_run: true,\r?\n\}\)\r?\n\r?\n\/\/ Path Traversal Security\r?\nconst traversal = await mj\.io\.exportMarkdown\(\{\r?\n  output_dir: '\.\.\/\.\.\/\.\.\/etc\/shadow',\r?\n  limit: 1,\r?\n\}\)/,
@@ -118,6 +113,7 @@ export function applyCodemodeFixes2(file, fixedContent) {
     );
   }
   if (file === 'test-cm-admin-projects.md') {
+    fixedContent = fixedContent.replace(/const pNum = register\.projectNumber/g, "const pNum = register.project?.name");
     fixedContent = fixedContent.replace(
       /\/\/ Test code:\r?\n\/\/ 1\. Register project\r?\nconst register = await mj\.admin\.registerProject\(\{\r?\n  name: 'test-codemode-project',\r?\n  absolute_path: '\/tmp\/test-codemode-project'\r?\n\}\)\r?\nconst pNum = register\.project\?\.name/,
       "// Test code (if ALLOWED_IO_ROOTS excludes /tmp, substitute a throwaway path inside an active ALLOWED_IO_ROOTS root):\n// 1. Register project\nconst register = await mj.admin.registerProject({\n  name: 'test-codemode-project',\n  absolute_path: '/tmp/test-codemode-project',\n  project_number: 99991\n})\nconst pNum = register.project?.name"

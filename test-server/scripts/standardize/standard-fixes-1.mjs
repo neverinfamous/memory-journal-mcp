@@ -1,5 +1,3 @@
-import { normalizeLatencyPercentileKeys } from './helpers.mjs';
-
 export function applyStandardFixes1(file, fixedContent) {
   if (file === 'test-github-read.md') {
     fixedContent = fixedContent.replace(
@@ -71,10 +69,10 @@ export function applyStandardFixes1(file, fixedContent) {
       '- `get_copilot_reviews` executes live and returns review `state` and fenced inline Copilot `comments` on reviewed PRs (matching both `copilot-pull-request-reviewer[bot]` and `Copilot`), `state: "none"` on unreviewed PRs, `RESOURCE_NOT_FOUND` on `#999999`, and `CONFIGURATION_ERROR` when target repo is omitted or `GITHUB_TOKEN` is absent.',
       '- Strict schema, scope, alias-conflict, and boundary checks reject blank fields, invalid enums/bounds/types, unknown `.strict()` keys, and missing required IDs with structured `VALIDATION_ERROR` and zero raw `-32602` leakage.',
     ].join('\n');
-    fixedContent = fixedContent.replace(/## Phase 13: GitHub Integration[\s\S]*$/, githubReadBody);
+    fixedContent = fixedContent.replace(/## Phase 13: (?:GitHub Integration|GitHub Read-Only Tools[^\n]*)[\s\S]*$/, githubReadBody);
   }
 
-  if (file === 'test-github-issue-cycle.md' || file === 'test-github-kanban.md' || file === 'test-github-milestones.md') {
+  if (file === 'test-github-issue-cycle.md') {
     fixedContent = fixedContent.replace(/\bDEFAULT_WORKSPACE_ID\b/g, 'DEFAULT_PROJECT_NUMBER');
     fixedContent = fixedContent.replace(/error:\s*"workspace_id required when move_to_done is true"/g, 'error: "project_number required when move_to_done is true"');
   }
@@ -222,15 +220,6 @@ export function applyStandardFixes1(file, fixedContent) {
       '- All disposable `[TEST]` milestones are deleted after testing, leaving baseline milestones intact.',
     ].join('\n');
     fixedContent = fixedContent.replace(/### 13\.4 Milestone Tools[\s\S]*$/, milestonesBody);
-  }
-  if (file === 'test-tool-group-search-part1.md' || file === 'test-tool-group-search-part2.md') {
-    fixedContent = fixedContent.replace(
-      /\r?\n- Agent reports the Total Token Estimate in the final summary \(using the `memory:\/\/metrics\/tokens` and `memory:\/\/metrics\/summary` server resources, DO NOT use scripts to parse filesystem responses\)\. The tokens tracked should only count the estimated tokens that actually entered the context window\./g,
-      ''
-    );
-  }
-  if (file === 'test-core-infra.md' || file === 'test-resources-template.md') {
-    fixedContent = normalizeLatencyPercentileKeys(fixedContent);
   }
   if (file === 'test-resources-static.md') {
     const resourcesStaticBody = [

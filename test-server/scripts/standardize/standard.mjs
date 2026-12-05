@@ -2,8 +2,11 @@ import fs from 'fs';
 import path from 'path';
 import {
   testServerDir,
+  applySharedProjectParamFixes,
+  fixFormatting,
   fixHallucinations,
   injectPromptBoilerplate,
+  stripLegacyUseTestDbCallouts,
   writeIfChanged,
 } from './helpers.mjs';
 import { applyStandardFixes1 } from './standard-fixes-1.mjs';
@@ -28,6 +31,52 @@ const PROJECT_5_KEEP_STANDARD = new Set([
   'test-tool-group-github-part2.md',
 ]);
 
+const TOOL_ROW_RE = /^\|\s*`([^`]+)`\s*\|/;
+const SCOPE_RE = /\*\*Scope:\*\* Deterministic verification of (.*?) \((.*?)\) against (?:the )?strict error handling (?:matrix|constraints)\./;
+
+function syncToolGroupMatrix(content, assignedTools, eol) {
+  const toolsString = assignedTools.map(t => `\`${t}\``).join(', ');
+  let fixedContent = SCOPE_RE.test(content)
+    ? content.replace(SCOPE_RE, `**Scope:** Deterministic verification of $1 (${toolsString}) against strict error handling constraints.`)
+    : content;
+
+  const lines = fixedContent.split(/\r?\n/);
+  const resultLines = [];
+  const foundTools = new Set();
+  let inToolMatrix = true;
+
+  for (const line of lines) {
+    if (
+      line.startsWith('### Specific Domain Checks') ||
+      line.startsWith('## 2.') ||
+      line.startsWith('## Success Criteria')
+    ) {
+      inToolMatrix = false;
+    }
+    if (inToolMatrix) {
+      const match = TOOL_ROW_RE.exec(line.trim());
+      if (match) {
+        if (!assignedTools.includes(match[1])) continue;
+        foundTools.add(match[1]);
+      }
+    }
+    resultLines.push(line);
+  }
+
+  const missingTools = assignedTools.filter(t => !foundTools.has(t));
+  if (missingTools.length > 0) {
+    let insertIndex = resultLines.findIndex(l => l.startsWith('### Specific Domain Checks'));
+    if (insertIndex === -1) insertIndex = resultLines.findIndex(l => l.startsWith('## 2.'));
+    if (insertIndex === -1) insertIndex = resultLines.findIndex(l => l.startsWith('## Success Criteria'));
+    if (insertIndex === -1) insertIndex = resultLines.length;
+    while (insertIndex > 0 && resultLines[insertIndex - 1].trim() === '') insertIndex--;
+    const addedLines = missingTools.map(t => `| \`${t}\` | Happy path | Domain check | ⚠️ Should return validation error | \`param: "abc"\` |`);
+    resultLines.splice(insertIndex, 0, ...addedLines);
+  }
+
+  return resultLines.join(eol);
+}
+
 export function standardizeStandardPrompts(ctx) {
   const standardDir = path.join(testServerDir, 'standard');
   const standardFiles = fs
@@ -37,30 +86,22 @@ export function standardizeStandardPrompts(ctx) {
   for (const file of standardFiles) {
     const filePath = path.join(standardDir, file);
     const content = fs.readFileSync(filePath, 'utf8');
-    const assignedTools = ctx.reverseMap[file] || [];
+    const eol = content.includes('\r\n') ? '\r\n' : '\n';
+    const assignedTools = (Object.hasOwn(ctx.reverseMap, file) ? ctx.reverseMap[file] : undefined) ?? [];
 
     let fixedContent = fixHallucinations(content);
     if (file === 'test-tool-group-io-part2.md') {
       fixedContent = fixedContent.replace(/\| `export_entries` \| [^\n]+\n/g, '');
-    }
-    if (file === 'test-tool-group-analytics-part2.md') {
+    } else if (file === 'test-tool-group-analytics-part2.md') {
       fixedContent = fixedContent.replace(/get_statistics/g, 'get_cross_project_insights');
-    }
-    if (file === 'test-tool-group-relationships-part2.md') {
+    } else if (file === 'test-tool-group-relationships-part2.md') {
       fixedContent = fixedContent.replace(/\| `link_entries` \| [^\n]+\n/g, '');
     }
 
     fixedContent = fixedContent.replace(/name: "test-proj", default_owner: "dev", github_repo: "user\/test-proj"/g, 'name: "test-proj", absolute_path: "/tmp/test-proj"');
     fixedContent = fixedContent.replace(/name: "test-proj", default_owner: "dev"/g, 'name: "test-proj", absolute_path: "/tmp/test-proj"');
-    fixedContent = fixedContent.replace(/project_number: <new_project_number>/g, 'name: "test-proj"');
-    fixedContent = fixedContent.replace(/project_name: "updated-proj", is_active: false/g, 'new_name: "updated-proj", is_active: false');
-    fixedContent = fixedContent.replace(/project_number: 999999, project_name: "ghost"/g, 'name: "ghost"');
-    fixedContent = fixedContent.replace(/project_name: "test-proj"/g, 'name: "test-proj"');
-    fixedContent = fixedContent.replace(/project_name: "ghost"/g, 'name: "ghost"');
-
-    fixedContent = fixedContent.replace(/\n>\s*\n> \*\*CRITICAL:\*\* You MUST pass `use_test_db: true`[\s\S]*?instead of production\./g, '');
-    fixedContent = fixedContent.replace(/- \*\*CRITICAL:\*\* You MUST pass `use_test_db: true`[\s\S]*?instead of production\.\r?\n/g, '');
-    fixedContent = fixedContent.replace(/> \*\*CRITICAL:\*\* You MUST pass `use_test_db: true`[\s\S]*?instead of production\./g, '');
+    fixedContent = applySharedProjectParamFixes(fixedContent);
+    fixedContent = stripLegacyUseTestDbCallouts(fixedContent);
 
     if (!PROJECT_5_KEEP_STANDARD.has(file)) {
       fixedContent = fixedContent.replace(/project #5/gi, 'workspace test-ws');
@@ -82,46 +123,10 @@ export function standardizeStandardPrompts(ctx) {
     );
 
     if (assignedTools.length > 0 && file.startsWith('test-tool-group-')) {
-      const toolsString = assignedTools.map(t => `\`${t}\``).join(', ');
-      const regex = /\*\*Scope:\*\* Deterministic verification of (.*?) \((.*?)\) against (?:the )?strict error handling (?:matrix|constraints)\./;
-      if (regex.test(fixedContent)) {
-        fixedContent = fixedContent.replace(regex, `**Scope:** Deterministic verification of $1 (${toolsString}) against strict error handling constraints.`);
-      }
-
-      const lines = fixedContent.split('\n');
-      const resultLines = [];
-      const foundTools = new Set();
-      let inToolMatrix = true;
-      for (const line of lines) {
-        if (
-          line.startsWith('### Specific Domain Checks') ||
-          line.startsWith('## 2.') ||
-          line.startsWith('## Success Criteria')
-        ) {
-          inToolMatrix = false;
-        }
-        if (inToolMatrix) {
-          const match = /^\|\s*`([^`]+)`\s*\|/.exec(line.trim());
-          if (match) {
-            if (!assignedTools.includes(match[1])) {
-              continue;
-            }
-            foundTools.add(match[1]);
-          }
-        }
-        resultLines.push(line);
-      }
-      const missingTools = assignedTools.filter(t => !foundTools.has(t));
-      if (missingTools.length > 0) {
-        let insertIndex = resultLines.findIndex(l => l.startsWith('### Specific Domain Checks'));
-        if (insertIndex === -1) insertIndex = resultLines.findIndex(l => l.startsWith('## Success Criteria'));
-        if (insertIndex === -1) insertIndex = resultLines.length;
-        while (insertIndex > 0 && resultLines[insertIndex - 1].trim() === '') insertIndex--;
-        const addedLines = missingTools.map(t => `| \`${t}\` | Happy path | Domain check | ⚠️ Should return validation error | \`param: "abc"\` |`);
-        resultLines.splice(insertIndex, 0, ...addedLines);
-      }
-      fixedContent = resultLines.join('\n');
+      fixedContent = syncToolGroupMatrix(fixedContent, assignedTools, eol);
     }
+
+    fixedContent = fixFormatting(fixedContent);
 
     if (writeIfChanged(ctx, filePath, content, fixedContent)) {
       ctx.updated++;

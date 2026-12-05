@@ -56,7 +56,11 @@
 | Bounds & enums                    | `search_entries` with `query` > 250 chars, `limit: 0` / `501` / `"abc"`, `project_number: 0` / `"abc"`, `fts_weight: 101`, invalid `mode`/`sort_by`/`entry_type`/`pr_status`, `cursor: "bad-cursor"`; `search_by_date_range` with `limit: 501`/`"abc"`, `sort_by: "blended"`, `start_date: "2026-02-30"`, inverted dates | Every invalid call returns structured `VALIDATION_ERROR` (never raw `-32602`; non-string JSON schema mismatches like `query: 123` verified in `tests/e2e/stdio-transport.spec.ts`)              |
 
 ---
+
 ## Success Criteria
+
+> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
+
 - `search_entries` with `mode: 'auto'` routes questions to `semantic (auto)` and 3+ word non-question multi-term queries to `hybrid (auto)` via Reciprocal Rank Fusion.
 - `search_entries` `mode: 'fts'` phrase, prefix, and boolean operators work correctly, and `sanitizeFtsQuery` handles special characters (`'`, `%`) without FTS5 syntax errors.
 - `search_entries` gracefully falls back to `LIKE` (`degraded: true`) for 0-hit FTS5 queries (e.g., mid-word substrings) and punctuation-only queries.

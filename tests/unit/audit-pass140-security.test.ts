@@ -217,7 +217,7 @@ describe('Security Audit Pass 140 Regressions', () => {
     })
 
     it('AP1-AP3: bumps AUDIT_PROMPT_REVISION to Pass 140 and embeds AP1-AP3 gates', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-04-audit-pass141')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass142')
         const def = getSecurityAuditPromptDefinition()
         const mockDb: Parameters<typeof def.handler>[1] = Object.assign(
             Object.create(null) as object,
@@ -237,7 +237,7 @@ describe('Security Audit Pass 140 Regressions', () => {
         ) {
             text = firstMsg.content.text
         }
-        expect(text).toContain('Prompt revision: 2026-12-04-audit-pass141')
+        expect(text).toContain('Prompt revision: 2026-12-05-audit-pass142')
         expect(text).toContain('createEgressReplacer')
         expect(text).toContain('assertOperatorPathNotSymlinkEscapeAsync')
         expect(text).toContain('ident.word !== raw')

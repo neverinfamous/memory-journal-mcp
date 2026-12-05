@@ -16,6 +16,13 @@ export function applyStandardFixes5(file, fixedContent) {
       '| Strict & boundary limits   | Pass `workspace_id: ""` / `"   "`, `project_number: 0` / `"01"` / `"abc"`, `unknown_key_xyz: 123`, `name: "foo\\nbar"` / `>255` chars / `"../escape"` / `"CON"` / `"%2e%2e"`, and `team_list_backups` `limit: 5` / `q: "x"` | Returns structured `VALIDATION_ERROR` or `PATH_TRAVERSAL` (`category: "validation"`; never `BACKUP_FAILED` or raw `-32602`), and `team_list_backups` names `team_list_backups` in interception errors |',
       '',
       '---',
+      '',
+      '## Success Criteria',
+      '',
+      '> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.',
+      '',
+      '- `team_backup` creates named and auto-named backups in `testDb` (`use_test_db: true`) and rejects traversal/reserved names (`PATH_TRAVERSAL` / `VALIDATION_ERROR`).',
+      '- `team_list_backups` returns backup metadata with `total` and `backupsDirectory`, and both tools emit `scopeNote` when workspace/project scope hints are passed.',
     ].join('\n');
     fixedContent = fixedContent.replace(/### 14\.13 Team Backup[\s\S]*$/, teamBackupBody);
   }

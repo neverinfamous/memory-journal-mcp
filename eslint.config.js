@@ -200,7 +200,7 @@ export default tseslint.config(
     },
     // Scripts configuration (strict unused/any rules while permitting CLI console output)
     {
-        files: ['scripts/**/*.ts', 'scripts/**/*.mjs'],
+        files: ['scripts/**/*.ts', 'scripts/**/*.mjs', 'test-server/scripts/**/*.mjs'],
         extends: [js.configs.recommended, ...tseslint.configs.recommended],
         languageOptions: {
             ecmaVersion: 2022,
