@@ -159,4 +159,32 @@ describe('adversarial-plan-review prompt', () => {
         expect(text).not.toContain('invoke_subagent')
         expect(text).not.toContain('src/handlers/prompts')
     })
+
+    it('standardizes closed-loop AP*/SP* self-improvement across all 4 adversarial prompts', async () => {
+        const promptNames = [
+            'adversarial-plan-review',
+            'adversarial-audit-code-quality',
+            'adversarial-audit-performance',
+            'adversarial-audit-security',
+        ] as const
+
+        for (const name of promptNames) {
+            const args =
+                name === 'adversarial-plan-review'
+                    ? { topic: 'closed-loop-check' }
+                    : { target: 'closed-loop-check' }
+            const res = await getPrompt(name, args, db)
+            const text = res.messages[0]?.content.text ?? ''
+
+            expect(text).toContain('Closed-Loop Self-Improvement')
+            expect(text).toContain('Prompt Self-Improvement Proposals')
+            expect(text).toContain('AP1')
+            expect(text).toContain('Starter Prompt Proposals')
+            expect(text).toContain('SP1')
+            expect(text).toContain('None needed')
+            expect(text).toContain('apply any user-approved `AP*`/`SP*` self-improvements')
+            expect(text).toContain('companion skill')
+            expect(text).toContain(`\`${name}\``)
+        }
+    })
 })

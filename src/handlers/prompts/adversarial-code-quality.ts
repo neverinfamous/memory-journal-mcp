@@ -8,6 +8,8 @@ import type { InternalPromptDef } from './index.js'
 import {
     AUDIT_PROMPT_REVISION,
     buildAuditPromptDefinition,
+    buildClosedLoopApplySentence,
+    buildClosedLoopProposalGuidance,
     buildSharedAuditPreamble,
 } from './adversarial-audit-factory.js'
 
@@ -92,8 +94,8 @@ ${SCAN_METHOD_2}
 
 3. Group findings by category and severity (**Critical**, **High**, **Moderate**, **Low**).
 4. **External Validation (Copilot — Opt-In)**: ${copilotInstruction}
-5. Present a summary table to the user (incorporating Copilot findings if applicable) and await approval. Whenever a planned fix touches a watch-list file already \`>= 470\` lines, include extracting a cohesive helper module in the fix plan so no edit pushes a file over 500 lines. Diagnostic scans in step 2, and read-only lint or typecheck when the target defines them, are part of the audit. **CRITICAL**: Do not edit project files, apply fixes, or commit until the user explicitly approves the implementation plan. Present the plan as markdown in the chat. Do not add an audit plan file to the repository. The plan must be readable in Cursor and in Antigravity.
-6. After approval, fix critical issues first, replace brittle multi-token CLI/shell/syntax/URL/path regexes with stateful lexers/IRs, declarative \`argv[]\` scanners, or standard/AST parsers rather than compounding regex lookaheads and alternations, update or prune adjacent comments/JSDoc (and add concise \`[INTENT]\`/\`[INVARIANT]\`/\`[BOUNDARY]\`/\`[SIDE-EFFECT]\` AOC notes when introducing non-obvious constraints, keeping public/vendored files path-neutral and every source file \`<= 500\` lines), then run the target's lint and typecheck and the tests that cover the change. In multi-pass audits, run only targeted tests covering changed code between passes, and defer full unit/E2E test suites until after two consecutive clean passes.
+5. Present a summary table to the user (incorporating Copilot findings if applicable) alongside ${buildClosedLoopProposalGuidance('adversarial-audit-code-quality')} and await approval. Whenever a planned fix touches a watch-list file already \`>= 470\` lines, include extracting a cohesive helper module in the fix plan so no edit pushes a file over 500 lines. Diagnostic scans in step 2, and read-only lint or typecheck when the target defines them, are part of the audit. **CRITICAL**: Do not edit project files, apply fixes, or commit until the user explicitly approves the implementation plan. Present the plan as markdown in the chat. Do not add an audit plan file to the repository. The plan must be readable in Cursor and in Antigravity.
+6. After approval, fix critical issues first, replace brittle multi-token CLI/shell/syntax/URL/path regexes with stateful lexers/IRs, declarative \`argv[]\` scanners, or standard/AST parsers rather than compounding regex lookaheads and alternations, update or prune adjacent comments/JSDoc (and add concise \`[INTENT]\`/\`[INVARIANT]\`/\`[BOUNDARY]\`/\`[SIDE-EFFECT]\` AOC notes when introducing non-obvious constraints, keeping public/vendored files path-neutral and every source file \`<= 500\` lines), then run the target's lint and typecheck and the tests that cover the change. In multi-pass audits, run only targeted tests covering changed code between passes, and defer full unit/E2E test suites until after two consecutive clean passes. ${buildClosedLoopApplySentence()}
 7. Commit with the target repository's own commit helper when one exists. Discover that helper. Do not invent a script path. Do not add an audit plan file to the repository.
 **Rule**: If you don't make changes, do not commit.
 

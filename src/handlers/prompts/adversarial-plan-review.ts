@@ -8,7 +8,12 @@ import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { ICON_PROMPT } from '../../constants/icons.js'
 import type { InternalPromptDef, PromptMessage } from './index.js'
 import type { BriefingConfig } from '../resources/shared.js'
-import { AUDIT_PROMPT_REVISION, buildSharedAuditPreamble } from './adversarial-audit-factory.js'
+import {
+    AUDIT_PROMPT_REVISION,
+    buildClosedLoopApplySentence,
+    buildClosedLoopProposalGuidance,
+    buildSharedAuditPreamble,
+} from './adversarial-audit-factory.js'
 import {
     planReviewArgsSchema,
     PLAN_REVIEW_ARGUMENTS,
@@ -195,9 +200,13 @@ ${copilotInstruction}
 
 ### Phase 5: Present to User & HITL Approval
 
-Present the refined plan as markdown in the chat with the initial vs. final score, all disposition decisions, Copilot feedback (if enabled), and an optional concise **Prompt Self-Improvement (\`AP1\`–\`APn\` or \`None needed\`)** note.
+Present the refined plan as markdown in the chat with the initial vs. final score, all disposition decisions, and Copilot feedback (if enabled).
+
+${buildClosedLoopProposalGuidance('adversarial-plan-review')}
 
 **HITL Approval Gate**: Do not edit project files, write plan files inside the repository, or commit until the user explicitly approves the plan.
+
+**Post-Approval Closed-Loop Step**: ${buildClosedLoopApplySentence()}
 
 ${priorContextSection}`
 }

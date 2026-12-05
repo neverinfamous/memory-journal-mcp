@@ -124,3 +124,11 @@ export function buildStandardAuditClosing(copilotInstruction: string, priorAudit
 
 ${priorAuditSection}`
 }
+
+export function buildClosedLoopProposalGuidance(promptName: string): string {
+    return `**Closed-Loop Self-Improvement (\`AP1\`–\`APn\` & \`SP1\`–\`SPn\`)**: Reflect on concrete blind spots, false-positive traps, or workflow/diagnostic friction noticed during this run and include a concise **Prompt Self-Improvement Proposals (\`AP1\`–\`APn\`)** table (or explicitly state \`None needed\` when clean) for portable refinements to \`${promptName}\` (no machine-local paths or host-specific tool names; note \`AUDIT_PROMPT_REVISION\` and prompt-test updates when applied). When invoked from a workspace starter prompt, companion skill, or scheduled automation, also emit paired **Starter Prompt Proposals (\`SP1\`–\`SPn\`)** keeping portable rules in this MCP prompt and repo/harness-specific recipes in the invoking starter prompt or skill.`
+}
+
+export function buildClosedLoopApplySentence(): string {
+    return 'At the end of the run, apply any user-approved `AP*`/`SP*` self-improvements to the canonical prompt (updating `AUDIT_PROMPT_REVISION` and prompt tests, then rebuilding/restarting the targeted MCP server if prompt handlers changed) and to any approved invoking starter prompt, companion skill, or automation.'
+}
