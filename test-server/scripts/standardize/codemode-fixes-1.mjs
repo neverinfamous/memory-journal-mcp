@@ -66,7 +66,7 @@ export function applyCodemodeFixes1(file, fixedContent) {
       'const issueNum = issues.issues?.[0]?.number ?? closedIssues.issues?.[0]?.number\n'
     );
     fixedContent = fixedContent.replace(
-      /  issueMilestoneField: typeof issues\.issues\?\.\[0\]\?\.milestone,/,
+      / {2}issueMilestoneField: typeof issues\.issues\?\.\[0\]\?\.milestone,/,
       '  issueMilestoneField: typeof (issues.issues?.[0] ?? closedIssues.issues?.[0])?.milestone,'
     );
     fixedContent = fixedContent.replace(
@@ -87,11 +87,11 @@ export function applyCodemodeFixes1(file, fixedContent) {
       'await mj.admin.deleteEntry({ entry_id: createResult.id, permanent: true })'
     );
     fixedContent = fixedContent.replace(
-      /  \/\/ 4\. readResource URI handler\r?\n  let uriError = false\r?\n  try \{\r?\n    await readResource\('memory:\/\/recent'\)\r?\n  \} catch \(e\) \{\r?\n    uriError = e\.message\.includes\('mj\.core\.getRecentEntries'\)\r?\n  \}/,
+      / {2}\/\/ 4\. readResource URI handler\r?\n {2}let uriError = false\r?\n {2}try \{\r?\n {4}await readResource\('memory:\/\/recent'\)\r?\n {2}\} catch \(e\) \{\r?\n {4}uriError = e\.message\.includes\('mj\.core\.getRecentEntries'\)\r?\n {2}\}/,
       "  // 4. readResource URI handler (known top-level URI delegates; mj.core.readResource & unmapped URIs return structured guidance errors)\n  const delegatedResource = await readResource('memory://recent')\n  const coreResource = await mj.core.readResource('memory://recent')\n  const unmappedResource = await readResource('memory://significant')\n  const uriError =\n    delegatedResource.success === true &&\n    Array.isArray(delegatedResource.entries) &&\n    coreResource.success === false &&\n    coreResource.error.includes('mj.core.getRecentEntries') &&\n    unmappedResource.success === false &&\n    unmappedResource.error.includes('mj.search.searchEntries')"
     );
     fixedContent = fixedContent.replace(
-      /    arrayProxiesHardened = typeof len === 'number' && Array\.isArray\(mapRes\) && Array\.isArray\(filRes\)/,
+      / {4}arrayProxiesHardened = typeof len === 'number' && Array\.isArray\(mapRes\) && Array\.isArray\(filRes\)/,
       '    arrayProxiesHardened = typeof len === \'number\' && len > 0 && item != null && idx === 0 && inc === true && Array.isArray(mapRes) && Array.isArray(filRes)'
     );
     fixedContent = fixedContent.replace(
@@ -126,7 +126,7 @@ export function applyCodemodeFixes1(file, fixedContent) {
       '| Empty code      | `code: ""`                          | `{ success: true, result: { status: "active", ... }, _healing_note: "..." }` (auto-healed status; `VALIDATION_ERROR` when `--no-agent-healing` is set) |'
     );
     fixedContent = fixedContent.replace(
-      /\| Whitespace only \| `code: "   "` \(if treated as empty\) \| Structured error or executes with `undefined` result[ \t]*\|/,
+      /\| Whitespace only \| `code: " {3}"` \(if treated as empty\) \| Structured error or executes with `undefined` result[ \t]*\|/,
       '| Whitespace only | `code: "   "` (if treated as empty) | `{ success: true, result: { status: "active", ... }, _healing_note: "..." }` (auto-healed status; `VALIDATION_ERROR` when `--no-agent-healing` is set) |'
     );
     fixedContent = fixedContent.replace(
@@ -152,7 +152,7 @@ export function applyCodemodeFixes1(file, fixedContent) {
   }
   if (file === 'test-cm-crud-part-1a.md') {
     fixedContent = fixedContent.replace(
-      /const entry = await mj\.core\.createEntry\(\{\r?\n  workspace_id: "test-ws",\r?\n  content: 'CM3 full-params test entry',/,
+      /const entry = await mj\.core\.createEntry\(\{\r?\n {2}workspace_id: "test-ws",\r?\n {2}content: 'CM3 full-params test entry',/,
       'const entry = await mj.core.createEntry({\n  workspace_id: "test-ws",\n  project_number: 999,\n  content: \'CM3 full-params test entry\','
     );
     fixedContent = fixedContent.replace(
@@ -160,11 +160,11 @@ export function applyCodemodeFixes1(file, fixedContent) {
       '| `projectNumber`  | `999`              |'
     );
     fixedContent = fixedContent.replace(
-      /const entry = await mj\.core\.createEntry\(\{\r?\n  workspace_id: "test-ws",\r?\n  content: 'CM3 shared entry for team verification',/,
+      /const entry = await mj\.core\.createEntry\(\{\r?\n {2}workspace_id: "test-ws",\r?\n {2}content: 'CM3 shared entry for team verification',/,
       'const entry = await mj.core.createEntry({\n  workspace_id: "test-ws",\n  project_number: 999,\n  content: \'CM3 shared entry for team verification\','
     );
     fixedContent = fixedContent.replace(
-      /const entryA = await mj\.core\.createEntry\(\{\r?\n  content: 'CM3 workspace-a entry',\r?\n  workspace_id: 'ws-a'\r?\n\}\)/,
+      /const entryA = await mj\.core\.createEntry\(\{\r?\n {2}content: 'CM3 workspace-a entry',\r?\n {2}workspace_id: 'ws-a'\r?\n\}\)/,
       'const entryA = await mj.core.createEntry({\n  content: \'CM3 workspace-a entry\',\n  workspace_id: \'ws-a\',\n  project_number: 999\n})'
     );
     fixedContent = fixedContent.replace(

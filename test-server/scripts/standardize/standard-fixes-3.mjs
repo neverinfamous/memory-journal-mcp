@@ -430,18 +430,18 @@ export function applyStandardFixes3(file, fixedContent) {
       );
     }
     fixedContent = fixedContent.replace(
-      /\| \*\*core\*\*   \| `create_entry`\s*\| `entry_type: "invalid"`\s*\| `success:false`, `code:"VALIDATION_ERROR"`, `category:"validation"`, enum in error \|/,
+      /\| \*\*core\*\* {3}\| `create_entry`\s*\| `entry_type: "invalid"`\s*\| `success:false`, `code:"VALIDATION_ERROR"`, `category:"validation"`, enum in error \|/,
       [
         '| **core**   | `create_entry`                               | `workspace_id: "test-ws", project_number: 999, content: ""`                 | `success:false`, `code:"VALIDATION_ERROR"`, `category:"validation"` |',
         '| **core**   | `create_entry`                               | `workspace_id: "test-ws", project_number: 999, content: "x", entry_type: "invalid"` | `{ success: true, entry: { entryType: "other", tags: ["invalid"] } }` (auto-healed under default `agentHealing`; `VALIDATION_ERROR` listing valid types when `--no-agent-healing` is set) |',
       ].join('\n')
     );
     fixedContent = fixedContent.replace(
-      /\| \*\*admin\*\*  \| `update_entry`\s*\| `entry_id: 999999, content: "x"`\s*\| `success:false`, `code:"RESOURCE_NOT_FOUND"`, `recoverable:true`\s*\|/,
+      /\| \*\*admin\*\* {2}\| `update_entry`\s*\| `entry_id: 999999, content: "x"`\s*\| `success:false`, `code:"RESOURCE_NOT_FOUND"`, `recoverable:true`\s*\|/,
       '| **admin**  | `update_entry`                         | `workspace_id: "test-ws", entry_id: 999999, content: "x"` | `success:false`, `code:"RESOURCE_NOT_FOUND"`, `recoverable:true`                   |'
     );
     fixedContent = fixedContent.replace(
-      /\| \*\*admin\*\*  \| `batch_update_entries`\s*\| `updates: \[\{ entry_id: 999999, content: "x" \}\]`\s*\| `success:false`, `code:"AGGREGATE_ERROR"`, `aggregatedErrors` array returned\s*\|/,
+      /\| \*\*admin\*\* {2}\| `batch_update_entries`\s*\| `updates: \[\{ entry_id: 999999, content: "x" \}\]`\s*\| `success:false`, `code:"AGGREGATE_ERROR"`, `aggregatedErrors` array returned\s*\|/,
       '| **admin**  | `batch_update_entries`                       | `workspace_id: "test-ws", project_number: 999, updates: [{ entry_id: 999999, content: "x" }]` | `success:false`, `code:"AGGREGATE_ERROR"`, `aggregated_errors` array returned |'
     );
     fixedContent = fixedContent.replace(
@@ -453,7 +453,7 @@ export function applyStandardFixes3(file, fixedContent) {
       '| **github** | `get_github_issue`                           | `repo: "memory-journal-mcp", issue_number: 999999`                          | `success:false`, `code:"RESOURCE_NOT_FOUND"`, `category:"resource"` |'
     );
     fixedContent = fixedContent.replace(
-      /\| \*\*team\*\*   \| `team_create_entry\(workspace_id: "test-ws"\)` \| `entry_type: "invalid"`\s*\| `success:false`, `code:"VALIDATION_ERROR"`, enum listed in error\s*\|/,
+      /\| \*\*team\*\* {3}\| `team_create_entry\(workspace_id: "test-ws"\)` \| `entry_type: "invalid"`\s*\| `success:false`, `code:"VALIDATION_ERROR"`, enum listed in error\s*\|/,
       [
         '| **team**   | `team_create_entry(workspace_id: "test-ws")` | `project_number: 999, content: ""`                                          | `success:false`, `code:"VALIDATION_ERROR"`, `category:"validation"` |',
         '| **team**   | `team_create_entry(workspace_id: "test-ws")` | `project_number: 999, content: "x", entry_type: "invalid"`                  | `{ success: true, entry: { entryType: "other", tags: ["invalid"] } }` (auto-healed under default `agentHealing`; `VALIDATION_ERROR` listing valid types when `--no-agent-healing` is set) |',

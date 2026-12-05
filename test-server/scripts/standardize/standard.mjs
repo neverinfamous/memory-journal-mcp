@@ -36,7 +36,7 @@ const SCOPE_RE = /\*\*Scope:\*\* Deterministic verification of (.*?) \((.*?)\) a
 
 function syncToolGroupMatrix(content, assignedTools, eol) {
   const toolsString = assignedTools.map(t => `\`${t}\``).join(', ');
-  let fixedContent = SCOPE_RE.test(content)
+  const fixedContent = SCOPE_RE.test(content)
     ? content.replace(SCOPE_RE, `**Scope:** Deterministic verification of $1 (${toolsString}) against strict error handling constraints.`)
     : content;
 
