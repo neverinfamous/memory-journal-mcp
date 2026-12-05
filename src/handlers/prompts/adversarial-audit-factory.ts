@@ -18,7 +18,7 @@ import {
     validateAdversarialPromptScope,
 } from './adversarial-helpers.js'
 
-export const AUDIT_PROMPT_REVISION = '2026-12-05-audit-pass144'
+export const AUDIT_PROMPT_REVISION = '2026-12-05-audit-pass145'
 
 export interface SharedAuditPreambleOptions {
     label?: 'Target' | 'Topic'
@@ -118,7 +118,7 @@ export function buildAuditPromptDefinition(spec: AuditPromptSpec): InternalPromp
 export function buildStandardAuditClosing(copilotInstruction: string, priorAuditSection: string): string {
     return `2. **External Validation (Copilot — Opt-In)**: ${copilotInstruction}
 3. Present findings table (incorporating Copilot findings if applicable).
-4. Await approval before applying fixes. Diagnostic scans are part of the audit. Do not edit project files until the user approves the plan.
+4. Await approval before applying fixes. Diagnostic scans are part of the audit; do NOT run read-only \`lint\`, \`typecheck\`, \`test\`, or \`build\` during audit passes (run validation only after changes). Do not edit project files until the user approves the plan.
 5. Commit with the target repository's own commit helper when one exists. Discover that helper. Do not invent a script path. Do not add an audit plan file to the repository.
 **Rule**: If you don't make changes, do not commit.
 
