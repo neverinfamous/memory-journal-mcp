@@ -201,8 +201,8 @@ src/
 │   ├── core/
 │   │   ├── interfaces.ts                 # IDatabaseAdapter interface (database contract)
 │   │   └── DatabaseAdapterProxy.ts       # Adapter instrumentation/scoping proxy
-│   ├── migrations/                       # Versioned database migrations (001-033)
-│   │   ├── 001-init.ts ... 033-add-unscoped-workflow-and-significant-indexes.ts
+│   ├── migrations/                       # Versioned database migrations (001-034)
+│   │   ├── 001-init.ts ... 034-add-anchor-reviewed-at.ts
 │   │   ├── legacy-commit-normalization.ts # Legacy commit hash normalization helper
 │   │   ├── migration.ts                  # Migration interface contract
 │   │   ├── migration-list.ts             # Sequential migration chain array registry

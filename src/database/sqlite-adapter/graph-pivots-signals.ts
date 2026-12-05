@@ -23,6 +23,9 @@ export interface StaleAnchorSummary {
 
 const MAX_DIRTY_PATH_LOOKUP = 20
 
+/** Recency window (days) applied to the briefing `Stale anchors:` entry-creation timestamp. */
+export const STALE_ANCHOR_WINDOW_DAYS = 14
+
 /**
  * [INVARIANT] Shared `commit-narrative` exclusion predicate used by the stale-anchor summary,
  * dirty-path pivot, and active-threads hub/peer filtering so automated commit narratives never
@@ -110,6 +113,7 @@ export function buildStaleAnchorSummarySql(scoped: boolean): string {
                  FROM entry_anchors ea
                  CROSS JOIN memory_journal m ON m.id = ea.entry_id AND m.deleted_at IS NULL${wsClause}
                  WHERE ea.status = 'stale'
+                   AND m.timestamp >= ? AND julianday(m.timestamp) >= julianday(?)
                    AND ${HIGH_SIGNAL_ENTRY_SQL}
                    AND ${NOT_COMMIT_NARRATIVE_SQL}
              ) sub
@@ -118,18 +122,22 @@ export function buildStaleAnchorSummarySql(scoped: boolean): string {
 }
 
 /**
- * Count distinct live in-scope high-signal entries (non-`commit-narrative`) carrying persisted
- * `status = 'stale'` anchors via partial index `idx_entry_anchors_stale`. `project_decision` rows
- * sort first, with a deterministic `id DESC` tie-breaker.
+ * Count distinct live in-scope high-signal entries (non-`commit-narrative`) created within the last
+ * {@link STALE_ANCHOR_WINDOW_DAYS} days that carry persisted `status = 'stale'` anchors via partial
+ * index `idx_entry_anchors_stale`. `project_decision` rows sort first, with a deterministic `id DESC`
+ * tie-breaker. [INTENT] Windowing keeps the signal actionable: anchors on older entries stay stale in
+ * storage (and in `memory://repo-map`) but no longer ratchet the briefing count upward forever.
  */
 export function queryStaleAnchorSummary(
     db: Database,
     limit: number,
-    workspaceId?: string
+    workspaceId?: string,
+    nowMs: number = Date.now()
 ): StaleAnchorSummary {
     if (limit <= 0) return { totalStaleEntries: 0, entryIds: [] }
     const { scoped, id: ws } = scopeOf(workspaceId)
-    const params: unknown[] = [...(scoped ? [ws] : []), limit]
+    const sinceIso = new Date(nowMs - STALE_ANCHOR_WINDOW_DAYS * 86_400_000).toISOString()
+    const params: unknown[] = [...(scoped ? [ws] : []), sinceIso.slice(0, 10), sinceIso, limit]
     const rows = db
         .prepare<unknown[], { entry_id: number; total_cnt: number }>(buildStaleAnchorSummarySql(scoped))
         .all(...params)

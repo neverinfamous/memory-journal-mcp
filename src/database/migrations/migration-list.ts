@@ -31,6 +31,7 @@ import { Migration030OptimizeFtsTrigramDetailNone } from './030-optimize-fts-tri
 import { Migration031AddWsDeletedAndAutocontextIndexes } from './031-add-ws-deleted-and-autocontext-indexes.js'
 import { Migration032AddValidationRecentIndex } from './032-add-validation-recent-index.js'
 import { Migration033AddUnscopedWorkflowAndSignificantIndexes } from './033-add-unscoped-workflow-and-significant-indexes.js'
+import { Migration034AddAnchorReviewedAt } from './034-add-anchor-reviewed-at.js'
 import type { Migration } from './migration.js'
 
 export const MIGRATIONS: Migration[] = [
@@ -67,4 +68,5 @@ export const MIGRATIONS: Migration[] = [
     Migration031AddWsDeletedAndAutocontextIndexes,
     Migration032AddValidationRecentIndex,
     Migration033AddUnscopedWorkflowAndSignificantIndexes,
+    Migration034AddAnchorReviewedAt,
 ]

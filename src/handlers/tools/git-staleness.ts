@@ -17,6 +17,7 @@ import {
     assertNoStalenessAliasConflicts,
     CheckEntryStalenessParseSchema,
 } from './git-schemas.js'
+import { resolveStalenessBaseline } from './git-staleness-noise.js'
 import {
     assertAnchorWithinRealWorkspaceRoot,
     flushPendingAnchorUpdates,
@@ -378,7 +379,10 @@ export async function evaluateWorkspaceAnchors(options: {
         const anchors = anchorsByEntry !== undefined ? (anchorsByEntry.get(target.id) ?? []) : db.getAnchorsByEntryId(target.id, wsId)
         for (const anchor of anchors) {
             if (!includeInvalidated && anchor.status === 'invalidated') continue
-            anchorJobs.push({ anchor, entryTimestamp: target.timestamp })
+            anchorJobs.push({
+                anchor,
+                entryTimestamp: resolveStalenessBaseline(target.timestamp, anchor.reviewedAt),
+            })
         }
     }
 

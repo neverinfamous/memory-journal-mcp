@@ -20,7 +20,7 @@ describe('Database Migration Framework', () => {
             name: string
         }[]
 
-        expect(applied.length).toBe(31) // 1 to 6, plus 8 through 19, 21 through 33 (7 and 20 are team-only)
+        expect(applied.length).toBe(32) // 1 to 6, plus 8 through 19, 21 through 34 (7 and 20 are team-only)
         expect(applied[0].version).toBe(1)
         expect(applied[0].name).toBe('001-init')
         expect(applied[12].version).toBe(14)
@@ -44,7 +44,7 @@ describe('Database Migration Framework', () => {
         expect(applied[28].name).toBe('031-add-ws-deleted-and-autocontext-indexes')
         expect(applied[29].version).toBe(32)
         expect(applied[29].name).toBe('032-add-validation-recent-index')
-        expect(applied[30].version).toBe(33)
+        expect(applied[31].version).toBe(34)
         expect(applied[30].name).toBe('033-add-unscoped-workflow-and-significant-indexes')
 
         const indexes = db
@@ -102,7 +102,7 @@ describe('Database Migration Framework', () => {
             name: string
         }[]
 
-        expect(applied.length).toBe(33)
+        expect(applied.length).toBe(34)
         expect(applied[6].version).toBe(7)
         expect(applied[6].name).toBe('007-add-team-author')
         expect(applied[19].name).toBe('020-add-team-origin-personal-id')
@@ -209,7 +209,7 @@ describe('Database Migration Framework', () => {
             name: string
         }[]
 
-        expect(applied.length).toBe(31)
+        expect(applied.length).toBe(32)
         expect(applied[0].version).toBe(1)
         expect(applied[1].version).toBe(2)
         expect(applied[2].version).toBe(3) // applied in run
@@ -248,8 +248,8 @@ describe('Database Migration Framework', () => {
             c: number
         }).c
 
-        expect(count1).toBe(31)
-        expect(count2).toBe(31)
+        expect(count1).toBe(32)
+        expect(count2).toBe(32)
 
         // Verify Migration 028 partial covering indexes are selected by SQLite query planner
         const blockerPlan = db
@@ -269,7 +269,7 @@ describe('Database Migration Framework', () => {
         for (const scoped of [true, false]) {
             const stalePlan = db
                 .prepare(`EXPLAIN QUERY PLAN ${buildStaleAnchorSummarySql(scoped)}`)
-                .all(...(scoped ? ['ws', 3] : [3])) as { detail: string }[]
+                .all(...(scoped ? ['ws', '2026-01-01', '2026-01-01T00:00:00.000Z', 3] : ['2026-01-01', '2026-01-01T00:00:00.000Z', 3])) as { detail: string }[]
             const details = stalePlan.map((p) => p.detail)
             expect(details.some((d) => d.includes('idx_entry_anchors_stale'))).toBe(true)
             expect(details.some((d) => /SCAN (ea|entry_anchors)(?!.*idx_entry_anchors_stale)/.test(d))).toBe(false)

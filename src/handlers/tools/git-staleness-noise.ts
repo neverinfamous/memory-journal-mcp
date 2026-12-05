@@ -6,6 +6,21 @@
  * prevents noisy false-positive `stale` anchor ratcheting in `check_entry_staleness`.
  */
 
+/**
+ * Effective commit-counting baseline for an anchor: the later of the entry timestamp and the anchor's
+ * `reviewedAt` stamp. Unparsable or absent review stamps fall back to the entry timestamp.
+ */
+export function resolveStalenessBaseline(
+    entryTimestamp: string,
+    reviewedAt: string | null | undefined
+): string {
+    if (reviewedAt === undefined || reviewedAt === null) return entryTimestamp
+    const reviewedMs = Date.parse(reviewedAt)
+    if (!Number.isFinite(reviewedMs)) return entryTimestamp
+    const entryMs = Date.parse(entryTimestamp)
+    return !Number.isFinite(entryMs) || reviewedMs > entryMs ? reviewedAt : entryTimestamp
+}
+
 const NON_SEMANTIC_TYPES: ReadonlySet<string> = new Set(['docs', 'style'])
 const NON_SEMANTIC_CHORE_SCOPES: ReadonlySet<string> = new Set(['docs', 'badges'])
 

@@ -17,7 +17,8 @@ export function getAnchorsByEntryIds(
     for (const { placeholders, params } of bucketInParams(entryIds, SCOPED_IN_PARAM_BUCKETS)) {
         const stmt = db.prepare<unknown[], Anchor>(
             `SELECT ea.id, ea.entry_id as entryId, ea.anchor_path as anchorPath,
-                    ea.anchor_type as anchorType, ea.status, ea.last_checked_at as lastCheckedAt
+                    ea.anchor_type as anchorType, ea.status, ea.last_checked_at as lastCheckedAt,
+                    ea.reviewed_at as reviewedAt
              FROM entry_anchors ea
              INNER JOIN memory_journal mj ON mj.id = ea.entry_id
              WHERE ea.entry_id IN (${placeholders}) AND mj.deleted_at IS NULL${wsClause}`
@@ -69,7 +70,7 @@ export function getAnchorsByEntryId(
     const scopeId = effectiveWorkspace(workspaceId)
     if (scopeId !== '*') {
         const stmt = db.prepare<unknown[], Anchor>(`
-            SELECT ea.id, ea.entry_id as entryId, ea.anchor_path as anchorPath, ea.anchor_type as anchorType, ea.status, ea.last_checked_at as lastCheckedAt
+            SELECT ea.id, ea.entry_id as entryId, ea.anchor_path as anchorPath, ea.anchor_type as anchorType, ea.status, ea.last_checked_at as lastCheckedAt, ea.reviewed_at as reviewedAt
             FROM entry_anchors ea
             INNER JOIN memory_journal mj ON mj.id = ea.entry_id
             WHERE ea.entry_id = ? AND mj.workspace_id = ? AND mj.deleted_at IS NULL
@@ -77,7 +78,7 @@ export function getAnchorsByEntryId(
         return stmt.all(entryId, scopeId)
     }
     const stmt = db.prepare<unknown[], Anchor>(`
-        SELECT ea.id, ea.entry_id as entryId, ea.anchor_path as anchorPath, ea.anchor_type as anchorType, ea.status, ea.last_checked_at as lastCheckedAt
+        SELECT ea.id, ea.entry_id as entryId, ea.anchor_path as anchorPath, ea.anchor_type as anchorType, ea.status, ea.last_checked_at as lastCheckedAt, ea.reviewed_at as reviewedAt
         FROM entry_anchors ea
         INNER JOIN memory_journal mj ON mj.id = ea.entry_id
         WHERE ea.entry_id = ? AND mj.deleted_at IS NULL
@@ -112,11 +113,15 @@ export function updateAnchorStatus(
         conditions.push('project_number = ?')
         params.push(projectNumber)
     }
+    // [INVARIANT] Only a `valid` transition stamps the ISO review baseline; other statuses leave it untouched
+    // so a later staleness check counts commits since the last explicit/implicit review.
+    const reviewStamp =
+        status === 'valid' ? ", reviewed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')" : ''
     const result = db
         .prepare(
             `
         UPDATE entry_anchors
-        SET status = ?, last_checked_at = CURRENT_TIMESTAMP
+        SET status = ?, last_checked_at = CURRENT_TIMESTAMP${reviewStamp}
         WHERE id = ?
           AND EXISTS (
               SELECT 1 FROM memory_journal mj
