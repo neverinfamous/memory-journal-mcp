@@ -52,7 +52,7 @@ function getRecentEntriesByImportance(
     const hasProject = projectNumber !== undefined
     const extraConds: string[] = []
     const extraParams: unknown[] = []
-    appendExcludedTagFilters(extraConds, extraParams, excludeTags, 240, '')
+    appendExcludedTagFilters(extraConds, extraParams, excludeTags, 240, 'memory_journal')
     const hasWsCte = scoped || hasProject || !includeArchived || extraConds.length > 0
     const cte = buildImportanceCte(scoped, {
         projectNumber: hasProject,
@@ -268,7 +268,7 @@ function buildDateRangeQuery(
         const extras = buildImportanceSeedExtras(
             { ...options, startDate, endDate },
             false,
-            ''
+            'memory_journal'
         )
         cteExtraConds = extras.conds
         params.push(...extras.params)

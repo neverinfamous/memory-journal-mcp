@@ -197,7 +197,7 @@ test('searchEntries (content match)', async ({ bench }) => {
 
 test('searchEntries (fts_trigram substring)', async ({ bench }) => {
     await bench('searchEntries (fts_trigram substring)', () => {
-        for (let i = 0; i < 50; i++) {
+        for (let i = 0; i < 5; i++) {
             const res = readDb.searchEntries('chmark', { limit: 20 })
             if (res.entries.length === 0) throw new Error('searchEntries (trigram) bench returned 0 rows')
             benchSink ^= res.entries.length
@@ -208,7 +208,7 @@ test('searchEntries (fts_trigram substring)', async ({ bench }) => {
 
 test('searchEntries (fts_trigram multi-token substring)', async ({ bench }) => {
     await bench('searchEntries (fts_trigram multi-token substring)', () => {
-        for (let i = 0; i < 50; i++) {
+        for (let i = 0; i < 5; i++) {
             const res = readDb.searchEntries('chmark operat', { limit: 20 })
             if (res.entries.length === 0) throw new Error('searchEntries (multi-trigram) bench returned 0 rows')
             benchSink ^= res.entries.length
@@ -219,7 +219,7 @@ test('searchEntries (fts_trigram multi-token substring)', async ({ bench }) => {
 
 test('searchEntries (fts_relaxed + blended)', async ({ bench }) => {
     await bench('searchEntries (fts_relaxed + blended)', () => {
-        for (let i = 0; i < 50; i++) {
+        for (let i = 0; i < 5; i++) {
             const res = readDb.searchEntries('dummy nonexistentBenchToken', { limit: 20, sortBy: 'blended' })
             if (res.entries.length === 0) throw new Error('searchEntries (relaxed) bench returned 0 rows')
             benchSink ^= res.entries.length

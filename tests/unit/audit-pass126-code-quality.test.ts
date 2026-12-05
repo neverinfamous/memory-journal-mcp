@@ -2,6 +2,23 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
+
+const realpathHook = vi.hoisted(() => ({
+    override: undefined as
+        | ((p: fs.PathLike, orig: (target: fs.PathLike) => Promise<string>) => Promise<string>)
+        | undefined,
+}))
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('node:fs/promises')>()
+    return {
+        ...actual,
+        realpath: ((p: fs.PathLike, ...rest: unknown[]) =>
+            realpathHook.override !== undefined
+                ? realpathHook.override(p, (target) => actual.realpath(target, ...(rest as [])))
+                : actual.realpath(p, ...(rest as []))) as typeof actual.realpath,
+    }
+})
 import * as path from 'node:path'
 import type { Database } from 'better-sqlite3'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/database-adapter.js'
@@ -117,26 +134,30 @@ describe('Pass 126 Code-Quality Audit Regressions', () => {
         const db = new DatabaseAdapter(path.join(baseDir, 'test.db'))
         await db.initialize()
         try {
-            const origNative = fs.realpathSync.native
-            const realPinned = origNative(sourceDir)
-            const realSwapped = origNative(swappedDir)
+            const realPinned = fs.realpathSync.native(sourceDir)
+            const realSwapped = fs.realpathSync.native(swappedDir)
             let swapHits = 0
-            vi.spyOn(fs.realpathSync, 'native').mockImplementation((p: fs.PathLike) => {
-                const resolved = origNative(p)
+            realpathHook.override = async (p, orig) => {
+                const resolved = await orig(p)
                 if (resolved === realPinned) {
                     swapHits += 1
                     if (swapHits >= 4) return realSwapped
                 }
                 return resolved
-            })
-            const res = await callTool(
-                'import_external',
-                { source_dir: sourceDir, source_format: 'obsidian', dry_run: true },
-                db,
-                undefined,
-                undefined,
-                { allowedIoRoots: [baseDir], runtime: new ServerRuntime() }
-            )
+            }
+            let res: unknown
+            try {
+                res = await callTool(
+                    'import_external',
+                    { source_dir: sourceDir, source_format: 'obsidian', dry_run: true },
+                    db,
+                    undefined,
+                    undefined,
+                    { allowedIoRoots: [baseDir], runtime: new ServerRuntime() }
+                )
+            } finally {
+                realpathHook.override = undefined
+            }
             expect(res).toMatchObject({
                 success: false,
             })

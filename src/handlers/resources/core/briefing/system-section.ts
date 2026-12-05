@@ -217,7 +217,7 @@ async function loadCachedGitHistoryAsync(
 async function readReadmeBadgeChunkAsync(root: string): Promise<string> {
     const handle = await fsPromises.open(path.join(root, 'README.md'), 'r')
     try {
-        const buf = Buffer.alloc(2048)
+        const buf = Buffer.allocUnsafe(2048)
         const { bytesRead } = await handle.read(buf, 0, 2048, 0)
         return buf.toString('utf-8', 0, bytesRead)
     } finally {

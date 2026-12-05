@@ -6,7 +6,7 @@
  * relationship linking, and dry-run mode.
  */
 
-import { opendir, realpath } from 'node:fs/promises'
+import * as fsPromises from 'node:fs/promises'
 import type { IDatabaseAdapter } from '../database/core/interfaces.js'
 import type { VectorSearchManager } from '../vector/vector-search-manager/index.js'
 import type { JournalEntry, ToolHandlerConfig } from '../types/index.js'
@@ -108,13 +108,13 @@ export async function importMarkdownEntries(
     const { dry_run = false, limit = 100 } = options
 
     await assertSafeDirectoryPathAsync(sourceDir, allowedRoots)
-    const pinnedSourceDir = await realpath(sourceDir)
+    const pinnedSourceDir = await fsPromises.realpath(sourceDir)
     await assertSafeDirectoryPathAsync(pinnedSourceDir, allowedRoots)
 
     const allMdFiles: string[] = []
     const MAX_IMPORT_DIR_ENTRIES = 10_000
     let scannedEntries = 0
-    const dir = await opendir(pinnedSourceDir)
+    const dir = await fsPromises.opendir(pinnedSourceDir)
     try {
         for await (const dirent of dir) {
             if (++scannedEntries > MAX_IMPORT_DIR_ENTRIES) break
@@ -143,7 +143,7 @@ export async function importMarkdownEntries(
     }
 
     const verifyPinnedSourceDir = async (): Promise<void> => {
-        if ((await realpath(pinnedSourceDir)) !== pinnedSourceDir) {
+        if ((await fsPromises.realpath(pinnedSourceDir)) !== pinnedSourceDir) {
             throw new Error(`Import directory symlink changed during batch: ${pinnedSourceDir}`)
         }
     }

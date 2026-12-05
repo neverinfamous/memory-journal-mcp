@@ -1,6 +1,23 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
+
+const realpathHook = vi.hoisted(() => ({
+    override: undefined as
+        | ((p: fs.PathLike, orig: (target: fs.PathLike) => Promise<string>) => Promise<string>)
+        | undefined,
+}))
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('node:fs/promises')>()
+    return {
+        ...actual,
+        realpath: ((p: fs.PathLike, ...rest: unknown[]) =>
+            realpathHook.override !== undefined
+                ? realpathHook.override(p, (target) => actual.realpath(target, ...(rest as [])))
+                : actual.realpath(p, ...(rest as []))) as typeof actual.realpath,
+    }
+})
 import * as path from 'node:path'
 import { Command } from 'commander'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
@@ -289,23 +306,27 @@ describe('Pass 80 Audit — Code Mode, ReDoS, Authz Ordering, Importer & CLI', (
         const impDb = new DatabaseAdapter(':memory:')
         await impDb.initialize()
         try {
-            const realOrig = fs.realpathSync.native
-            const realImpDir = realOrig(impDir)
+            const realImpDir = fs.realpathSync.native(impDir)
             const impRes = await importMarkdownEntries(impDir, impDb, { workspaceId: 'ws-a' }, undefined, [impParent])
             expect(impRes.success).toBe(true)
 
             let swapHits = 0
-            vi.spyOn(fs.realpathSync, 'native').mockImplementation(((p: fs.PathLike) => {
-                const resolved = realOrig(p)
+            const realSwappedDir = fs.realpathSync.native(swappedDir)
+            realpathHook.override = async (p, orig) => {
+                const resolved = await orig(p)
                 if (resolved === realImpDir) {
                     swapHits++
-                    if (swapHits >= 4) return realOrig(swappedDir)
+                    if (swapHits >= 4) return realSwappedDir
                 }
                 return resolved
-            }) as typeof fs.realpathSync.native)
-            await expect(
-                importMarkdownEntries(impDir, impDb, { dry_run: true, workspaceId: 'ws-a' }, undefined, [impParent])
-            ).rejects.toThrow(/symlink changed during batch/i)
+            }
+            try {
+                await expect(
+                    importMarkdownEntries(impDir, impDb, { dry_run: true, workspaceId: 'ws-a' }, undefined, [impParent])
+                ).rejects.toThrow(/symlink changed during batch/i)
+            } finally {
+                realpathHook.override = undefined
+            }
         } finally {
             impDb.close()
         }

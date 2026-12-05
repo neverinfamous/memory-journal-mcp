@@ -5,7 +5,7 @@
  * Deterministic filenames allow re-export to overwrite identically.
  */
 
-import { lstat, mkdir, open, realpath } from 'node:fs/promises'
+import * as fsPromises from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { constants } from 'node:fs'
@@ -138,7 +138,7 @@ async function writeExportFile(
 ): Promise<'written' | { error: string }> {
     const filepath = join(resolvedOutputDir, filename)
     try {
-        const preStat = await lstat(filepath)
+        const preStat = await fsPromises.lstat(filepath)
         if (
             preStat.isSymbolicLink() ||
             (typeof preStat.isFile === 'function' && !preStat.isFile())
@@ -157,9 +157,9 @@ async function writeExportFile(
             return { error: errMessage }
         }
     }
-    let handle: Awaited<ReturnType<typeof open>> | undefined
+    let handle: Awaited<ReturnType<typeof fsPromises.open>> | undefined
     try {
-        handle = await open(
+        handle = await fsPromises.open(
             filepath,
             constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0),
             0o600
@@ -289,7 +289,7 @@ async function prepareSafeExportDir(
     const resolvedTmpDir = resolve(tmpdir())
     let realTmpDir = resolvedTmpDir
     try {
-        realTmpDir = await realpath(resolvedTmpDir)
+        realTmpDir = await fsPromises.realpath(resolvedTmpDir)
     } catch {
         // Use resolvedTmpDir when realpath lookup fails
     }
@@ -314,7 +314,7 @@ async function prepareSafeExportDir(
         while (true) {
             try {
                 // eslint-disable-next-line no-await-in-loop
-                return await realpath(cur)
+                return await fsPromises.realpath(cur)
             } catch {
                 const parent = resolve(cur, '..')
                 if (parent === cur) return cur
@@ -329,8 +329,8 @@ async function prepareSafeExportDir(
         throw new Error('Refusing to export markdown files into the OS temporary directory')
     }
 
-    await mkdir(resolvedOutputDir, { recursive: true, mode: 0o700 })
-    const postMkdirReal = await realpath(resolvedOutputDir)
+    await fsPromises.mkdir(resolvedOutputDir, { recursive: true, mode: 0o700 })
+    const postMkdirReal = await fsPromises.realpath(resolvedOutputDir)
     await assertSafeDirectoryPathAsync(postMkdirReal, allowedRoots)
     if (isInsideTmp(postMkdirReal)) {
         throw new Error('Refusing to export markdown files into the OS temporary directory')
@@ -348,7 +348,7 @@ async function exportVerifiedChunk(
     files: string[],
     errors: { file: string; error: string }[]
 ): Promise<number> {
-    const preChunkRealpath = await realpath(resolvedOutputDir)
+    const preChunkRealpath = await fsPromises.realpath(resolvedOutputDir)
     if (preChunkRealpath !== pinnedRealDir) {
         throw new Error(
             'Directory swapped during export operation! Aborting to prevent path traversal.'
@@ -373,7 +373,7 @@ async function exportVerifiedChunk(
         })
     )
 
-    const postChunkRealpath = await realpath(resolvedOutputDir)
+    const postChunkRealpath = await fsPromises.realpath(resolvedOutputDir)
     if (preChunkRealpath !== postChunkRealpath) {
         throw new Error(
             'Directory swapped during export operation! Aborting to prevent path traversal.'

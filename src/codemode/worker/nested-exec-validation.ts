@@ -442,7 +442,7 @@ export function uniqueWorkspaceForProjectNum(
 
 /** Zero-alloc case-insensitive key comparator ignoring `_` delimiters for mode flags. */
 export function matchesNormalizedModeFlagKey(key: string, normalizedLower: string): boolean {
-    if (key.length < normalizedLower.length || key.length > normalizedLower.length + 2) return false
+    if (key.length < normalizedLower.length || key.length > 64) return false
     let ni = 0
     for (let i = 0; i < key.length; i++) {
         let code = key.charCodeAt(i)

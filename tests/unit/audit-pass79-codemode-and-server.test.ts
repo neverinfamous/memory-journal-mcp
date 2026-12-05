@@ -1,6 +1,23 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
+
+const realpathHook = vi.hoisted(() => ({
+    override: undefined as
+        | ((p: fs.PathLike, orig: (target: fs.PathLike) => Promise<string>) => Promise<string>)
+        | undefined,
+}))
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('node:fs/promises')>()
+    return {
+        ...actual,
+        realpath: ((p: fs.PathLike, ...rest: unknown[]) =>
+            realpathHook.override !== undefined
+                ? realpathHook.override(p, (target) => actual.realpath(target, ...(rest as [])))
+                : actual.realpath(p, ...(rest as []))) as typeof actual.realpath,
+    }
+})
 import * as path from 'node:path'
 import { Command } from 'commander'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
@@ -318,24 +335,27 @@ describe('Pass 79 Audit — Code Mode, Scope, Converters, CLI & Prompts', () => 
         const db = new DatabaseAdapter(path.join(dir, 'db.sqlite'))
         await db.initialize()
         try {
-            const realNativeOrig = fs.realpathSync.native
             let swapCalls = 0
-            vi.spyOn(fs.realpathSync, 'native').mockImplementation(((p: fs.PathLike) => {
-                const resolved = realNativeOrig(p)
+            realpathHook.override = async (p, orig) => {
+                const resolved = await orig(p)
                 if (resolved.endsWith('export-out')) {
                     swapCalls++
                     if (swapCalls >= 2) return path.join(projectExportRoot, 'swapped-out')
                 }
                 return resolved
-            }) as typeof fs.realpathSync.native)
-            await expect(
-                exportEntriesToMarkdown(
-                    [{ id: 1, content: 'hello', entry_type: 'technical_note', timestamp: '2026-11-24T00:00:00Z', tags: [], is_personal: true }],
-                    exportDir,
-                    db,
-                    [projectExportRoot]
-                )
-            ).rejects.toThrow(/Directory swapped/i)
+            }
+            try {
+                await expect(
+                    exportEntriesToMarkdown(
+                        [{ id: 1, content: 'hello', entry_type: 'technical_note', timestamp: '2026-11-24T00:00:00Z', tags: [], is_personal: true }],
+                        exportDir,
+                        db,
+                        [projectExportRoot]
+                    )
+                ).rejects.toThrow(/Directory swapped/i)
+            } finally {
+                realpathHook.override = undefined
+            }
 
             const pragmaRows = db.connection.exec('PRAGMA  integrity_check')
             expect(pragmaRows.length).toBeGreaterThan(0)

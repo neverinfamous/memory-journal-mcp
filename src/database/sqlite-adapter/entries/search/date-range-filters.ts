@@ -148,8 +148,9 @@ function appendImportanceScalarExtras(
         params.push(normalizeDateRangeEnd(options.endDate))
     }
     if (options?.excludeInvalidatedAnchors === true) {
+        const anchorEntryId = prefix !== '' ? `${prefix}id` : 'memory_journal.id'
         conds.push(
-            `NOT EXISTS (SELECT 1 FROM entry_anchors ea WHERE ea.entry_id = ${prefix}id AND ea.status = 'invalidated')`
+            `NOT EXISTS (SELECT 1 FROM entry_anchors ea WHERE ea.entry_id = ${anchorEntryId} AND ea.status = 'invalidated')`
         )
     }
 }
@@ -157,7 +158,7 @@ function appendImportanceScalarExtras(
 export function buildImportanceSeedExtras(
     options: ImportanceSeedExtraOptions | undefined,
     hasAnchorSeed: boolean,
-    tableAlias = ''
+    tableAlias = 'memory_journal'
 ): {
     conds: string[]
     params: unknown[]
@@ -199,7 +200,7 @@ function appendExcludedTagFiltersFromExpanded(
     tableAlias: string
 ): void {
     if (expandedExcluded.length === 0) return
-    const idExpr = tableAlias !== '' ? `${tableAlias}.id` : 'id'
+    const idExpr = tableAlias !== '' ? `${tableAlias}.id` : 'memory_journal.id'
     const membership = chunkedInPredicate(
         expandedExcluded,
         (placeholders) =>
