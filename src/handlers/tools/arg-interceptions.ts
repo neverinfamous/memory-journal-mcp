@@ -1,7 +1,7 @@
 /**
  * Tool Argument Interception, Normalization & Instrumentation Helpers
  *
- * Extracted from src/handlers/tools/index.ts to keep module sizes modular (< 420 lines).
+ * Extracted from src/handlers/tools/index.ts to keep modules under the 500-line ceiling.
  */
 
 import { z } from 'zod'

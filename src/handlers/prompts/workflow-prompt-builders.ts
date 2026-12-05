@@ -1,7 +1,7 @@
 /**
  * Memory Journal MCP Server - Workflow Prompt Text & Context Builders
  *
- * Extracted from `workflow-helpers.ts` to keep that module under the 450-line ceiling
+ * Extracted from `workflow-helpers.ts` to keep that module under the 500-line ceiling
  * and keep every generator function <= 80 lines.
  */
 
