@@ -381,7 +381,8 @@ async function exportVerifiedChunk(
  *
  * @param entries - Entries to export
  * @param outputDir - Target directory for `.md` files
- * @param db - Database adapter for relationship lookups
+ * @param db - Database adapter for relationship and anchor lookups
+ * @param allowedRoots - Allowed root directories for output path validation
  * @returns Export result with file list and counts
  */
 export async function exportEntriesToMarkdown(

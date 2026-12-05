@@ -27,7 +27,6 @@ import {
 
 const AUDIT_SEARCH_CHUNK_BYTES = 65_536
 
-/** Extract `err.code` when `err` is an error-like object with a string `code`. */
 export { getErrnoCode as nodeErrorCode }
 
 /**

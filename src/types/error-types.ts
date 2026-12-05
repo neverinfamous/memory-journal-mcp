@@ -5,10 +5,6 @@
  * across all MCP servers (db-mcp, postgres-mcp, mysql-mcp, memory-journal-mcp).
  */
 
-// =============================================================================
-// Error Category
-// =============================================================================
-
 /**
  * Categorization of error types for structured error responses.
  * Enables agents to make programmatic decisions based on error category.
@@ -24,10 +20,6 @@ export type ErrorCategory =
     | 'authorization'
     | 'internal'
     | 'conflict'
-
-// =============================================================================
-// Error Response
-// =============================================================================
 
 /**
  * Structured error response returned by tools.
@@ -58,10 +50,6 @@ export interface ErrorResponse {
     /** Additional structured context */
     details?: Record<string, unknown> | undefined
 }
-
-// =============================================================================
-// Error Context
-// =============================================================================
 
 /**
  * Context information for error reporting and diagnostics.

@@ -137,7 +137,7 @@ export function markFreshNormalizedRecord(record: unknown): void {
     }
 }
 
-/** Returns true once when `record` was freshly created by `convertKeysToSnakeCase`. */
+/** Returns true once when `record` was freshly created by `convertKeysToSnakeCase` or marked via `markFreshNormalizedRecord`. */
 export function consumeFreshNormalizedRecord(record: unknown): boolean {
     return isRecord(record) && FRESH_NORMALIZED_RECORDS.delete(record)
 }

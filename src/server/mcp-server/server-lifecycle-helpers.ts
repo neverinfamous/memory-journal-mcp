@@ -71,7 +71,7 @@ export async function executeGracefulShutdown(params: GracefulShutdownParams): P
         await flushAgentIssues().catch(() => undefined)
         await teardownVectorManagers(runtime)
         closeDatabases()
-        // [INTENT] Preserve any non-zero exit code set earlier instead of forcing 0 (L6).
+        // [INTENT] Preserve any non-zero exit code set earlier instead of forcing 0.
         const code = typeof process.exitCode === 'number' ? process.exitCode : 0
         process.exit(code)
     }
@@ -91,7 +91,7 @@ export function registerConfigChangeListener(params: {
         baseConfig.briefingConfig = nextBriefing
         customToolHandlerConfig.filterConfig = newConfig.toolFilterConfig
         customToolHandlerConfig.briefingConfig = nextBriefing
-        // [INVARIANT] Mirror the reloaded config exactly, clearing removed fields without POJO delete (C1/H3/L7).
+        // [INVARIANT] Mirror the reloaded config exactly, clearing removed fields without POJO delete.
         for (const target of [baseConfig, customToolHandlerConfig]) {
             target.defaultProjectNumber = nextBriefing.defaultProjectNumber
             target.defaultWorkspaceId = nextBriefing.defaultWorkspaceId
@@ -148,7 +148,7 @@ function wireStdioTransportCloseAndSignals(
     }
 
     // [INVARIANT] Bind `stdioTransport.onclose` BEFORE `server.connect(stdioTransport)` so
-    // Protocol.connect wraps and preserves graceful shutdown on stdin EOF (M6).
+    // Protocol.connect wraps and preserves graceful shutdown on stdin EOF.
     const previousOnClose = stdioTransport.onclose
     stdioTransport.onclose = (): void => {
         previousOnClose?.()

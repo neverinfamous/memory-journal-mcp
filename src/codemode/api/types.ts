@@ -9,7 +9,7 @@ export type ProjectInfo = Record<string, unknown> & { project_number?: number | 
 export type ProjectArrayItem = ProjectInfo & { name: string; projectNumber?: number | null }
 
 /**
- * Dispatcher function signature for SEC-1.1 Code Mode dispatch gate.
+ * Dispatcher function signature for Code Mode dispatch gate.
  * When provided, sandbox tool calls are routed through callTool() instead
  * of calling raw tool handlers, ensuring scope/maintenance/audit apply.
  */

@@ -8,10 +8,6 @@ import { WorkerSandbox, WorkerSandboxPool } from './worker-sandbox.js'
 import type { SandboxOptions, PoolOptions, SandboxResult } from './types.js'
 import { ConfigurationError } from '../types/errors.js'
 
-// =============================================================================
-// Types
-// =============================================================================
-
 /** Available sandbox modes */
 export type SandboxMode = 'worker'
 
@@ -65,40 +61,24 @@ export interface SandboxModeInfo {
     isolation: string
 }
 
-// =============================================================================
-// Default Mode
-// =============================================================================
-
 let defaultMode: SandboxMode = 'worker'
 
-/**
- * Set the default sandbox mode for new sandbox instances.
- */
+/** Set the default sandbox mode for new sandbox instances. */
 export function setDefaultSandboxMode(mode: SandboxMode): void {
     defaultMode = mode
 }
 
-/**
- * Get the current default sandbox mode.
- */
+/** Get the current default sandbox mode. */
 export function getDefaultSandboxMode(): SandboxMode {
     return defaultMode
 }
 
-/**
- * Get all available sandbox modes.
- */
+/** Get all available sandbox modes. */
 export function getAvailableSandboxModes(): SandboxMode[] {
     return ['worker']
 }
 
-// =============================================================================
-// Factory Functions
-// =============================================================================
-
-/**
- * Create a sandbox instance for the specified mode.
- */
+/** Create a sandbox instance for the specified mode. */
 export function createSandbox(mode?: SandboxMode, options?: SandboxOptions): ISandbox {
     const resolvedMode = mode ?? defaultMode
 
@@ -110,9 +90,7 @@ export function createSandbox(mode?: SandboxMode, options?: SandboxOptions): ISa
     }
 }
 
-/**
- * Create a sandbox pool for the specified mode.
- */
+/** Create a sandbox pool for the specified mode. */
 export function createSandboxPool(
     mode?: SandboxMode,
     sandboxOptions?: SandboxOptions,
@@ -128,13 +106,7 @@ export function createSandboxPool(
     }
 }
 
-// =============================================================================
-// Mode Info
-// =============================================================================
-
-/**
- * Get information about a sandbox mode.
- */
+/** Get information about a sandbox mode. */
 export function getSandboxModeInfo(mode?: SandboxMode): SandboxModeInfo {
     const resolvedMode = mode ?? defaultMode
 

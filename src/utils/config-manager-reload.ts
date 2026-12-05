@@ -262,6 +262,8 @@ export function resolveReloadedCodemode(
     if ('codemodeInternalFullAccess' in parsed && rawVal !== null && rawVal !== undefined) {
         const requested = typeof rawVal === 'boolean' ? rawVal : undefined
         const nextCodemodeFromFile = requested !== undefined
+        // [INVARIANT] Hot-reload may downgrade `codemodeInternalFullAccess` to false (or restore
+        // startup `true`), never escalate runtime access from false -> true.
         const allowed =
             (requested === false || (requested === true && initialCodemodeFullAccess)) &&
             requested !== currentCodemode

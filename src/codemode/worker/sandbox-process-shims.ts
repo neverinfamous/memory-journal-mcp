@@ -196,6 +196,7 @@ export function createDisabledSpawnShim(
     })
 }
 
+// [INVARIANT] Pooled-worker singleton: every nested function/object must stay frozen to prevent cross-execution leaks.
 const FROZEN_CHILD_PROCESS_SHIMS: Record<string, unknown> = Object.freeze({
     execSync: Object.freeze((..._args: unknown[]) => {
         const err = new Error('VALIDATION_ERROR: child_process.execSync is disabled inside Code Mode.')
@@ -252,6 +253,7 @@ const FROZEN_FETCH_SHIM = Object.freeze((..._args: unknown[]): Promise<Record<st
     })
 )
 
+// [INVARIANT] Pooled-worker singleton: every nested function/object must stay frozen to prevent cross-execution leaks.
 const FROZEN_SANDBOX_PROCESS_OBJECT: Record<string, unknown> = Object.freeze({
     exit: Object.freeze((code?: number) => ({
         success: false,

@@ -134,8 +134,9 @@ function invokeGroupToolMethod(
  *
  * @param groupName - Tool group name (e.g., 'core', 'search')
  * @param tools - Tool definitions for this group
- * @param dispatcher - Optional SEC-1.1 dispatch gate; when provided, calls go
+ * @param dispatcher - Optional dispatch gate; when provided, calls go
  *   through callTool() rather than tool.handler() for full middleware enforcement.
+ * @param healingEnabled - Whether agent-healing method aliases and error hints are enabled.
  */
 export function createGroupApi(
     groupName: string,

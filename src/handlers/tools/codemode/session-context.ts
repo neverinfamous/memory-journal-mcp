@@ -133,6 +133,8 @@ function withInjectedGithubContext(context: ToolContext, injectedGithub: NonNull
     }
     let derived = byGithub.get(injectedGithub)
     if (derived === undefined) {
+        // [INVARIANT] Preserve dynamic `progress` and `auth` AsyncLocalStorage getters from
+        // `createCachedToolContext`; object spread would freeze stale values onto cached context.
         const descriptors = Object.getOwnPropertyDescriptors(context)
         descriptors.github = { value: injectedGithub, enumerable: true, writable: true, configurable: true }
         const baseTarget: ToolContext = {

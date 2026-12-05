@@ -154,7 +154,7 @@ function formatRegisteredToolResponse(
 
     if (isSuccess) {
         // [INTENT] Any tool that declares `readOnlyHint: false` (merge, link,
-        // import, Code Mode, ...) notifies subscribers, not just a fixed list (L5).
+        // import, Code Mode, ...) notifies subscribers, not just a fixed list.
         const isMutation =
             MUTATING_TOOLS.has(tool.name) ||
             readOnlyHintOf(tool) === false ||

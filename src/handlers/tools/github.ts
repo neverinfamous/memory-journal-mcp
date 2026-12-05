@@ -24,10 +24,6 @@ export {
     GitHubMilestoneOutputSchema,
 } from './github/schemas.js'
 
-// ============================================================================
-// Tool Definitions
-// ============================================================================
-
 export function getGitHubTools(context: ToolContext): ToolDefinition[] {
     return [
         ...getGitHubReadTools(context),

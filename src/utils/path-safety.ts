@@ -334,7 +334,7 @@ export function assertSafeDirectoryPath(dirPath: string, providedRoots: string[]
     }
     const allowedRoots = resolveAllowedRoots(providedRoots)
 
-    // 4. Verify BOTH raw and decoded paths are structurally inside at least one allowed root
+    // [BOUNDARY] Verify BOTH raw and decoded paths are structurally inside at least one allowed root
     // (blocks symlink escapes via literal percent-encoded names like `%41` that decode differently).
     const rawTarget = resolveRealTargetPath(dirPath)
     if (!isWithinAllowedRoots(rawTarget, allowedRoots)) {

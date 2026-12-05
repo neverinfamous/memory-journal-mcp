@@ -175,8 +175,6 @@ export async function importMarkdownEntries(
     return result
 }
 
-/* Author ownership, validation, and prefetched lookup helpers imported from ./importer-scope.ts */
-
 function runDryRunImportValidation(
     files: ParsedFile[],
     db: IDatabaseAdapter,

@@ -84,7 +84,7 @@ function scopeToCategory(scope: string): AuditCategory {
 
 /**
  * Generate a short request ID for audit correlation.
- * Format: "aud-<timestamp-hex>-<random>". The suffix is cryptographic so
+ * Format: "aud-<timestamp-base36>-<random-hex>". The suffix is cryptographic so
  * audit ids are not predictable from Math.random().
  */
 function generateRequestId(): string {

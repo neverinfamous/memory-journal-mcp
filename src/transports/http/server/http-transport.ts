@@ -182,7 +182,7 @@ export class HttpTransport {
 
         try {
             // [INVARIANT] Rate limiting and authentication run before body parsing so
-            // rate-limited (429) and unauthenticated (401) requests never parse JSON bodies (M4).
+            // rate-limited (429) and unauthenticated (401) requests never parse JSON bodies.
             this.installRateLimiting()
             this.app.use((req: Request, res: Response, next: () => void) => {
                 if (req.method === 'OPTIONS') {

@@ -124,9 +124,6 @@ export const ENTRY_TYPE_ALIASES: Record<string, string> = createNullProtoRecord<
     'task': 'technical_note',
 })
 
-/**
- * Common hallucinated tags -> canonical tags (canonical definition in `src/types/entities.ts`).
- */
 export { TAG_ALIASES } from '../../types/entities.js'
 
 const DEDUP_ACCOMPLISHED_RE = /^#+\s+Accomplished/gim

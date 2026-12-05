@@ -295,6 +295,8 @@ async function executeDispatcherCall(
             ...(explicitProject !== undefined ? { explicitProject } : {}),
             ...(scopeRes.effectiveSessionId !== undefined ? { sessionId: scopeRes.effectiveSessionId } : {}),
             ...(rpcOverrides?.projectNumber !== undefined ? { rpcPinnedProject: true } : {}),
+            // [INVARIANT] Defer DB probes/side effects to `postRbacCheck()` so they execute only
+            // after `validateRpcOverrideBounds` and `enforceTeamToolRbac` authorize the caller.
             deferSideEffects: true,
         })
         if ('errorResult' in normalized) return normalized.errorResult

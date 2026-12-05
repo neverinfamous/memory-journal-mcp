@@ -104,9 +104,7 @@ export class MetricsAccumulator {
         this.latencyTracker = new LatencyTracker(maxLatencySamplesPerTool)
     }
 
-    /**
-     * Record a deprecation warning to be surfaced in the briefing.
-     */
+    /** Record a deprecation warning to be surfaced in the briefing. */
     recordDeprecationWarning(warning: string): void {
         if (
             this.deprecationWarnings.size >= MAX_DEPRECATION_WARNINGS &&
@@ -117,9 +115,7 @@ export class MetricsAccumulator {
         this.deprecationWarnings.add(warning)
     }
 
-    /**
-     * Retrieve active deprecation warnings.
-     */
+    /** Retrieve active deprecation warnings. */
     getDeprecationWarnings(): string[] {
         return Array.from(this.deprecationWarnings)
     }
@@ -165,9 +161,7 @@ export class MetricsAccumulator {
         this.latencyTracker.record(metricKey, opts.durationMs)
     }
 
-    /**
-     * Record a single resource read.
-     */
+    /** Record a single resource read. */
     recordResourceRead(uri: string, isError = false): void {
         const normalizedUri = normalizeResourceUri(uri)
         if (FORBIDDEN_KEYS.has(normalizedUri)) return
@@ -233,9 +227,7 @@ export class MetricsAccumulator {
         this.userCounts.forEach((count, user) => cb(user, count))
     }
 
-    /**
-     * Aggregate summary across all recorded tools and resources.
-     */
+    /** Aggregate summary across all recorded tools and resources. */
     getSummary(): MetricsSummary {
         const totals = this.getAggregateTotals()
         let totalResourceReads = 0
@@ -321,9 +313,7 @@ export class MetricsAccumulator {
         this.userCounts.set(user, (this.userCounts.get(user) ?? 0) + 1)
     }
 
-    /**
-     * System-level metrics snapshot.
-     */
+    /** System-level metrics snapshot. */
     getSystemMetrics(): SystemMetrics {
         const mem = process.memoryUsage()
         return {
@@ -346,9 +336,7 @@ export class MetricsAccumulator {
         this.latencyTracker.reset()
     }
 
-    /**
-     * Export the current metrics state as a JSON string.
-     */
+    /** Export the current metrics state as a JSON string. */
     exportState(): string {
         return JSON.stringify({
             toolData: Array.from(this.toolData.entries()),
@@ -402,9 +390,7 @@ export class MetricsAccumulator {
         }
     }
 
-    /**
-     * Import metrics state from a JSON string, merging with current state.
-     */
+    /** Import metrics state from a JSON string, merging with current state. */
     importState(jsonState: string): void {
         try {
             const rawParsed: unknown = JSON.parse(jsonState)
@@ -436,9 +422,7 @@ export class MetricsAccumulator {
         }
     }
 
-    /**
-     * Load metrics from a file asynchronously.
-     */
+    /** Load metrics from a file asynchronously. */
     async loadFromFile(path: string): Promise<void> {
         try {
             const data = await readMetricsSnapshotFile(path)

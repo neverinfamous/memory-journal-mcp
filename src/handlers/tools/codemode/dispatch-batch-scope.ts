@@ -450,6 +450,7 @@ export function prepareBatchDispatch(
     }
     const effectiveBatchSessionId = trimmedStringField(paramsObj, 'session_id') ?? baseCtx.sessionId
     const batchCtx: BatchScopeHelpersContext = {
+        // [INVARIANT] Defer wildcard DB probes into `postRbacCheck` so they run after team RBAC.
         ...baseCtx, sessionId: effectiveBatchSessionId, toolName: tool.name, deferWildcardCheck: true,
     }
     const batchError = normalizeBatchDispatchItems(batchArrayKey, paramsObj, reg, batchCtx)

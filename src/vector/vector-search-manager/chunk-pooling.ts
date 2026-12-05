@@ -1,10 +1,10 @@
 /**
- * Anchor-enriched chunk-pooled embedding helpers (Phase 3).
+ * Anchor-enriched chunk-pooled embedding helpers.
  *
  * Splits long entries (> 850 chars) on paragraph/line/word boundaries into bounded
  * overlapping chunks, sorts flattened chunks by length to reduce ONNX padding waste,
  * executes ONNX inference in sub-batches of `MAX_ONNX_CHUNK_BATCH = 32` (~180 MB peak RSS),
- * and mean-pools + L2-normalizes each entry back into a single 384-dim `Float32Array`.
+ * and mean-pools + L2-normalizes each entry back into a single `Float32Array`.
  */
 
 export const EMBEDDING_FORMAT_VERSION = '2'

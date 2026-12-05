@@ -27,17 +27,12 @@ async function loadJose(): Promise<JoseNamespace> {
     return joseModulePromise
 }
 
-// =============================================================================
-// Token Validator
-// =============================================================================
-
 /**
  * JWT Token Validator
  *
  * Validates OAuth 2.0 access tokens using JWKS for signature verification.
  */
 export class TokenValidator {
-    /** Resolved configuration with all defaults applied */
     private readonly jwksUri: string
     private readonly jwksUrl: URL
     private readonly jwksHost: string
@@ -212,7 +207,6 @@ export class TokenValidator {
                 }
                 return pinnedFetch(input, init)
             }
-            // Create JWKS remote key set with SSRF-pinned custom fetch
             this.jwks = jose.createRemoteJWKSet(this.jwksUrl, {
                 cooldownDuration: 30000, // 30 seconds between retries
                 cacheMaxAge: this.jwksCacheTtl * 1000,
@@ -446,10 +440,6 @@ export class TokenValidator {
         }
     }
 }
-
-// =============================================================================
-// Factory Function
-// =============================================================================
 
 /**
  * Create a Token Validator instance

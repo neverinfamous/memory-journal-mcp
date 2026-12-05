@@ -63,6 +63,7 @@ export interface GitHubRepoResolved {
  * @param github - The default GitHub integration instance
  * @param config - The briefing configuration containing project registry
  * @param targetRepo - Optional target repository name to dynamically resolve
+ * @param runtime - Optional server runtime for per-instance GitHub integration caching
  * @returns Resolved repo info, or a ResourceResult error to return directly
  */
 export async function resolveGitHubRepo(

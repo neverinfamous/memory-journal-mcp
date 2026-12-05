@@ -37,8 +37,8 @@ import { logger } from '../../utils/logger.js'
 
 /**
  * Factory method for creating a GitHubIntegration instance.
- * Pools instances by working directory on the ServerRuntime to prevent state bleed
- * and cross-project coupling, as identified in the Copilot Security Audit.
+ * Pools instances by normalized working directory and a 12-char SHA-256 prefix
+ * of `effectiveToken` on ServerRuntime to prevent state bleed and cross-project coupling.
  */
 export function getGitHubIntegration(
     workingDir = '.',

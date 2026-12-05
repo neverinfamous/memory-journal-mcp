@@ -275,7 +275,7 @@ export function extractAuditScopeFromArgs(
     return applyActiveSessionScopeFallback(baseScope, reqCtx, explicitWildcardWorkspace, runtime, explicitZeroProject)
 }
 
-/** Extract optional workspace_id / project_number query params or URI path repo from a memory:// URI. */
+/** Extract the repository path segment from a scoped `memory://` resource URL. */
 function extractRepoPathFromResourceUrl(parsed: URL): string | undefined {
     const host = parsed.hostname.toLowerCase()
     const stripped = parsed.pathname.replace(/^\/+/, '').trim()
@@ -346,6 +346,7 @@ export interface UriAuditScopeDetails {
     rawProjectParam?: string
 }
 
+/** Extract optional workspace_id / project_number query params or URI path scope from a memory:// URI. */
 export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetails {
     let workspaceId: string | undefined
     let projectNumber: number | undefined

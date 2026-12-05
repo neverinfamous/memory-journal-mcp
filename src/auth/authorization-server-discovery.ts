@@ -124,9 +124,6 @@ export class AuthorizationServerDiscovery {
         }
     }
 
-    /**
-     * Validate required metadata fields per RFC 8414
-     */
     private assertSafeHttpsMetadataEndpoint(rawUrl: string, fieldName: string): void {
         let parsed: URL
         try {
@@ -155,6 +152,7 @@ export class AuthorizationServerDiscovery {
         }
     }
 
+    /** Validate required metadata fields per RFC 8414. */
     private validateMetadata(metadata: AuthorizationServerMetadata): void {
         if (!metadata.issuer) {
             throw new ConfigurationError('Missing required field: issuer')

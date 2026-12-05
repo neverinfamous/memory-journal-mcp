@@ -113,7 +113,7 @@ export async function initConfigAndStartupJobs(params: {
     runtime.configManager = configManager
 
     // [INVARIANT] Auto-prune runs only after `--config` is loaded so it is scoped to the
-    // effective default workspace/project (H3).
+    // effective default workspace/project.
     const loadedBriefing = configManager.getConfig().briefingConfig
     await runStartupAutoPrune(db, options, {
         ...(loadedBriefing.defaultWorkspaceId !== undefined

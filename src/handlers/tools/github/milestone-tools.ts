@@ -136,10 +136,6 @@ const MilestoneDeleteSchema = z.object({
     ...githubOwnerRepoParseFields,
 }).strict()
 
-// ============================================================================
-// Tool Definitions
-// ============================================================================
-
 async function executeGetGitHubMilestones(
     context: ToolContext,
     params: unknown

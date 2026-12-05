@@ -136,7 +136,8 @@ export function buildScopedFtsImportanceCte(
 
 /**
  * Build an inline SQL expression that computes importance score per row.
- * Expects the entry table aliased as `e` and a LEFT JOIN on `rel_stats` aliased as `rs`.
+ * Expects the entry table aliased as `e`, a LEFT JOIN on `rel_stats` aliased as `rs`,
+ * and a LEFT JOIN on `anchor_stats` aliased as `ans`.
  */
 export function buildImportanceSqlExpression(): string {
     const w = IMPORTANCE_WEIGHTS

@@ -302,6 +302,7 @@ export function performUpdateEntry(
             writeInput,
             registry
         )
+        // [INVARIANT] Enforce CAS against `existing.version` even when `expectedVersion` is omitted so revision/tag/anchor side effects never run on 0 changes.
         const expectedVersion = input.expectedVersion ?? existing.version
         const query = `UPDATE memory_journal SET ${updates.join(', ')} WHERE id = ? AND deleted_at IS NULL AND version = ?${scopeUpdate ? ` AND workspace_id = ?${collateSql}` : ''}`
         const stmt = db.prepare(query)

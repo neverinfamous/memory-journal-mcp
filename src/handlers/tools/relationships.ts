@@ -30,10 +30,6 @@ import {
     VisualizationOutputSchema,
 } from './relationship-schemas.js'
 
-// ============================================================================
-// Tool Definitions
-// ============================================================================
-
 type LinkEntriesInput = ReturnType<typeof LinkEntriesSchema.parse>
 
 function validateLinkTargets(
@@ -387,7 +383,7 @@ function executeVisualizeRelationships(params: unknown, context: ToolContext): R
         relationship_count: results.edges.length,
         root_entry: input.entry_id ?? null,
         depth: input.depth,
-        // [INTENT] Mermaid labels come from full content, so build the diagram before compaction.
+        // [INTENT] `compactNodeContent` is non-mutating, so `buildRelationshipMermaid` reads uncompacted `results`.
         ...(format !== 'edges' ? { mermaid: buildRelationshipMermaid(results) } : {}),
         ...(format !== 'mermaid' ? { nodes, edges: results.edges } : {}),
     }

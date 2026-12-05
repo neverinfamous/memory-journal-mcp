@@ -192,6 +192,7 @@ function buildSearchSqlParts(
         orderExpr = `fts.rank, e.timestamp DESC, e.id DESC`
         outerOrderExpr = `top.fts_rank, e.timestamp DESC, e.id DESC`
     } else if (useUnscopedEntityOrder) {
+        // [INVARIANT] Unary `+` stops SQLite from preferring timestamp index over selective entity index on `*` queries.
         orderExpr = '+e.timestamp DESC, +e.id DESC'
     }
 

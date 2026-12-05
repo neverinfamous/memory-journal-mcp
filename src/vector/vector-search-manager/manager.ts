@@ -75,6 +75,7 @@ export class VectorSearchManager {
 
     /** Record concurrent entry deletions so in-flight writes do not resurrect stale vectors. */
     public markRemoved(entryIds: number | readonly number[]): void {
+        // [INVARIANT] Idle no-op bounds `pendingRemovedIds`; relies on enqueueMutation/rebuildIndex incrementing counters synchronously before any `await`.
         if (this.disposed || (this.pendingMutationCount === 0 && this.rebuildActiveCount === 0)) {
             return
         }

@@ -141,7 +141,7 @@ function resolveProjectNumberFromHint(
     projectRegistry: ServerOptions['projectRegistry']
 ): void {
     // [INVARIANT] A `repo`/`project` string is only a lookup hint: `project_number` is assigned
-    // solely after it resolves to a valid positive integer (H3). Unresolved hints never leak
+    // solely after it resolves to a valid positive integer. Unresolved hints never leak
     // into `project_number` as raw strings.
     let repoHint: string | undefined
     if (toolArgs['project_number'] === undefined) {

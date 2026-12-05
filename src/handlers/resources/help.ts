@@ -289,11 +289,11 @@ interface MinimalToolDef {
     }
 }
 
+import { getRuntimeWrapperConfig } from '../tools/tool-cache-helpers.js'
+
 /**
  * Cached reference to handlers/tools/index.js to avoid per-import overhead.
  */
-import { getRuntimeWrapperConfig } from '../tools/tool-cache-helpers.js'
-
 let toolIndexModule: { getTools: typeof getTools } | null = null
 
 /** Detect stale hashed ESM chunk import failures after an out-of-process dist/ rebuild. */

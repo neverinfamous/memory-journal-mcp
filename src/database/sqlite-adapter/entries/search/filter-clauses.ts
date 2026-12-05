@@ -99,7 +99,7 @@ export function matchesAnchorPath(anchorPath: string, normalizedFilter: string):
     )
 }
 
-/** Build a materialized seed CTE for filter-only (`!useFts`) `anchor_path` queries. */
+/** Build a materialized seed CTE for `anchor_path` queries (filter-only and materialized FTS outer). */
 export function buildAnchorSeedCte(normalizedAnchorPath: string): {
     cteSql: string
     params: string[]
@@ -128,7 +128,7 @@ export interface StructuralFilterOptions {
 }
 
 /**
- * Append Phase 2 structural SQL predicates onto `conditions`/`params`.
+ * Append structural SQL predicates onto `conditions`/`params`.
  * When `useAnchorSeedCte` is true, `anchorPath` is already satisfied by `anchor_hits`.
  */
 export function appendStructuralFilterConditions(
