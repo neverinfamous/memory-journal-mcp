@@ -262,7 +262,9 @@ describe('Pass 31 Quality, Config, Prompt & Tooling Regressions (M1-M12, L1-L8, 
         expect(customSkill?.excerpt).not.toContain('hidden frontmatter')
 
         const eslintConfig = fs.readFileSync(path.join(process.cwd(), 'eslint.config.js'), 'utf-8')
-        expect(eslintConfig).toContain("files: ['scripts/**/*.ts', 'scripts/**/*.mjs']")
+        expect(eslintConfig).toContain(
+            "files: ['scripts/**/*.ts', 'scripts/**/*.mjs', 'test-server/scripts/**/*.mjs']"
+        )
         const pkgJson = fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf-8')
         expect(pkgJson).toContain('eslint src/ tests/ scripts/ --fix')
         const vitestCfg = fs.readFileSync(path.join(process.cwd(), 'vitest.config.ts'), 'utf-8')
