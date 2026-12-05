@@ -239,7 +239,6 @@ function normalizeIsoDateField(obj: Record<string, unknown>, key: 'start_date' |
     return true
 }
 
-/** Read-safe preprocessor for search schemas: normalizes search filters without synthesizing `content` or write `tags`. */
 const NO_REGISTRY_SENTINEL = Symbol('no-registry')
 const UNMODIFIED_SEARCH_HEAL_CACHE = new WeakMap<object, unknown>()
 const CANONICAL_SEARCH_KEYS = new Set([
@@ -323,6 +322,7 @@ function isCanonicalDirectSearchRecord(obj: Record<string, unknown>): boolean {
     return true
 }
 
+/** Read-safe preprocessor for search schemas: normalizes search filters without synthesizing `content` or write `tags`. */
 export function healSearchPayload(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val

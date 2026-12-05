@@ -287,7 +287,7 @@ export class MetricsAccumulator {
     }
 
     /**
-     * Per-user call counts, sourced from a user tag injected by the interceptor.
+     * Per-user call counts, recorded by the observability interceptor from `getAuthContext()?.claims?.sub`.
      * When no user tracking is configured this returns an empty breakdown.
      */
     getUserBreakdown(): Record<string, number> {

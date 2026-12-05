@@ -254,12 +254,10 @@ function remapAgentKeyAliases(obj: Record<string, unknown>): boolean {
     return modified
 }
 
-/**
- * Shared preprocessor to heal common LLM hallucinations in payloads before Zod validation.
- */
 const NO_AGENT_REGISTRY = Symbol('no-agent-registry')
 const UNMODIFIED_AGENT_HEAL_CACHE = new WeakMap<object, unknown>()
 
+/** Shared preprocessor to heal common LLM hallucinations in payloads before Zod validation. */
 export function healAgentHallucinations(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val

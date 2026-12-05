@@ -4,7 +4,7 @@
  * Normalizes Logseq markdown exports.
  * Features:
  * - Parses YAML frontmatter
- * - Flattens block hierarchy (`- ` bullets) to paragraph-style with indent context
+ * - Preserves block hierarchy (`- ` bullets) while stripping property lines
  * - Strips `[[page refs]]` to plain text
  * - Extracts `#tags` and `key:: value` inline properties
  * - Normalizes task markers (`TODO`, `DONE`)

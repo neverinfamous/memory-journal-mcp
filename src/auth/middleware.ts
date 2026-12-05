@@ -64,7 +64,7 @@ export interface AuthMiddlewareConfig {
  * Supports:
  * - Exact matches: '/health' matches '/health'
  * - Wildcard suffix: '/api/*' matches '/api/users', '/api/posts/1'
- * - Well-known paths are always public
+ * - Exact OAuth discovery and JWKS `/.well-known/*` paths are always public
  */
 function isPublicPath(path: string, publicPaths: string[]): boolean {
     // Exact OAuth discovery & JWKS endpoints are public

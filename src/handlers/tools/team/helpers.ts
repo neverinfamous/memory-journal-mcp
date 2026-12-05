@@ -28,7 +28,7 @@ import { TeamGetEntryByIdSchema } from './schemas.js'
 export const TEAM_DB_NOT_CONFIGURED =
     'Team database not configured. Set TEAM_DB_PATH environment variable to enable team collaboration.'
 
-/** Structured error response for unconfigured team DB — reused by all 20 team tools. */
+/** Structured error response for unconfigured team DB — reused across team tools when TEAM_DB_PATH is unset. */
 export const TEAM_DB_ERROR_RESPONSE = {
     success: false as const,
     error: TEAM_DB_NOT_CONFIGURED,

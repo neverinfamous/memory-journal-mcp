@@ -228,8 +228,8 @@ function appendArrayItemWorkspaces(
 }
 
 /**
- * Extracts the primary target workspace ID for RBAC evaluation across shallow-cloned
- * and project-normalized root and nested containers (`filters`, `filter`, `entry`, `metadata`, `context`).
+ * Collect extra, nested, and batch-item workspace candidates into `out` (deduplicated via `seen`)
+ * across project-normalized root and nested containers (`filters`, `filter`, `entry`, `metadata`, `context`).
  */
 function appendExtraWorkspaces(
     params: Record<string, unknown>,

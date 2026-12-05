@@ -34,9 +34,7 @@ import {
 
 export { resolveMcpCreateWorkspaceScope }
 
-/**
- * Pure helpers for the call-tool interceptor (payload formatting, validation responses, name matching).
- */
+// Helpers for the call-tool interceptor (payload formatting, validation responses, name matching).
 
 export const ALL_KNOWN_GROUP_TOOLS = new Set(Object.values(TOOL_GROUPS).flat())
 

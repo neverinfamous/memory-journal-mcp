@@ -43,7 +43,7 @@ function stderrText(err: unknown): string {
     return ''
 }
 
-/** `git describe` with no tags. Other describe failures must propagate. */
+/** Read the latest git tag, returning `null` when `git describe` finds no tags; other errors propagate. */
 export async function readLatestGitTag(cwd: string): Promise<string | null> {
     try {
         const { stdout } = await execFileAsync('git', ['describe', '--tags', '--abbrev=0'], {

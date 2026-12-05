@@ -314,9 +314,8 @@ export class TagsManager {
     }
 
     /**
-     * Remove the source tag from the merged entries (all entries when unscoped), then delete
-     * the source tag if no links remain. Returns whether the source tag was deleted.
-     * A positive project number keeps the detach inside that project, including when workspace is '*'.
+     * Remove `sourceTagId` from the pre-filtered `entryIds`, then delete the source tag if no
+     * links remain. Returns whether the source tag was deleted.
      */
     private detachSourceTag(sourceTagId: number, entryIds: number[]): boolean {
         const db = this.db
