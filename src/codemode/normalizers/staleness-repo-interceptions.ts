@@ -1,6 +1,7 @@
 import {
     findBestMatchingPathEntry,
     findCanonicalRegistryKey,
+    sameWorkspaceScope,
 } from '../../utils/workspace-registry-match.js'
 import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
 import { getActiveProjectRegistry } from './generic-field-aliases.js'
@@ -75,7 +76,7 @@ function normalizeStalenessRepoKey(
             )
         }
         const candidateWs = pathOrSlugMatch ?? trimmed
-        if (resolvedWs !== undefined && resolvedWs.toLowerCase() !== candidateWs.toLowerCase()) {
+        if (resolvedWs !== undefined && !sameWorkspaceScope(resolvedWs, candidateWs, registry)) {
             return stalenessRepoErr(
                 'Conflicting repository target aliases were provided.',
                 "Pass a single 'workspace_id' value."
@@ -95,7 +96,7 @@ function normalizeStalenessRepoKey(
         const trimmedWs = existingWsRaw.trim()
         const canonicalExisting =
             trimmedWs === '*' ? '*' : (findCanonicalRegistryKey(trimmedWs, registry) ?? trimmedWs)
-        if (canonicalExisting !== '*' && canonicalExisting.toLowerCase() === resolvedWs.toLowerCase()) {
+        if (canonicalExisting !== '*' && sameWorkspaceScope(canonicalExisting, resolvedWs, registry)) {
             for (const key of STALENESS_REPO_KEYS) Reflect.deleteProperty(obj, key)
             return undefined
         }

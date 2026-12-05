@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { relaxedNumber } from '../schemas.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { getRequestContext } from '../../../utils/request-context.js'
+import { classifyControlFlagAlias } from '../../../utils/use-test-db-key.js'
 
 /**
  * [INVARIANT] Null/empty/non-numeric/non-positive timeouts resolve to `undefined` (server default)
@@ -30,20 +31,21 @@ export const VERSION_AWARE_TOOL_NAMES = new Set([
     'delete_entry',
 ])
 
-function isDryRunControlAliasKey(k: string): boolean {
-    if (k === 'dryRun' || k === 'dryrun' || k === 'dry_run') return true
-    if (k.length < 6 || k.length > 10 || (k.charCodeAt(0) | 32) !== 0x64) return false
-    return k.replace(/_/g, '').toLowerCase() === 'dryrun'
-}
-
 export const ExecuteCodeSchema = z.preprocess((val) => {
     if (isRecord(val) && val['dry_run'] === undefined) {
         let matchedDryVal: boolean | undefined
         let validDryAlias = true
         for (const k in val) {
-            if (!Object.hasOwn(val, k) || !isDryRunControlAliasKey(k)) continue
+            if (!Object.hasOwn(val, k)) continue
+            const flagInfo = classifyControlFlagAlias(k)
+            if (flagInfo === 'none') continue
             const v = val[k]
             if (v === undefined) continue
+            if (flagInfo === 'overpadded') {
+                validDryAlias = false
+                break
+            }
+            if (flagInfo.kind !== 'dryrun') continue
             if (typeof v !== 'boolean' || (matchedDryVal !== undefined && v !== matchedDryVal)) {
                 validDryAlias = false
                 break
@@ -159,7 +161,7 @@ export const ExecuteCodeSchemaMcp = z.object({
         .describe(
             'Numeric project ID to bind to all tool calls in this sandbox. ' +
             'Repo name strings (e.g., "mysql-mcp") are auto-resolved via the project registry. ' +
-            'Falls back to DEFAULT_PROJECT_NUMBER if unspecified. Find it by querying memory://agent-context/<repo>.'
+            'Falls back to DEFAULT_PROJECT_NUMBER if unspecified. Find it by querying memory://agent-context/{+repo}.'
         ),
     workspace_id: z
         .string()

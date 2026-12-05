@@ -9,13 +9,14 @@ import {
     PARAM_ALIASES,
     TAG_ALIASES,
 } from '../normalizers/shared-utils.js'
-import { classifyControlFlagAlias, isUseTestDbKey } from '../../utils/use-test-db-key.js'
+import { classifyControlFlagAlias } from '../../utils/use-test-db-key.js'
 import { sameScopeFieldValue } from '../normalizers/project-alias-helpers.js'
 import { hasMethodToken, methodTokens } from '../method-tokens.js'
 import {
     coerceNumericValue,
+    healArchitectureAndDecisionType,
     postProcessNormalizedKeys,
-    preserveUseTestDbAlias,
+    preserveControlFlagAlias,
     toSnakeCaseKey,
     unwrapNestedEntryOrFilterRecord,
 } from './key-normalizer-postprocess.js'
@@ -109,7 +110,13 @@ function isCleanCanonicalSnakeRecord(
         if (isLinkMethod && LINK_ALIAS_KEYS.has(key)) return false
         if (CONTENT_LIKE_KEYS.has(key) && (key !== 'content' || isGithubTool)) return false
         const val = obj[key]
-        if (isUseTestDbKey(key) && (key !== 'use_test_db' || val === undefined)) return false
+        const flagInfo = classifyControlFlagAlias(key)
+        if (
+            flagInfo !== 'none' &&
+            (flagInfo === 'overpadded' || key !== flagInfo.canonical || val === undefined)
+        ) {
+            return false
+        }
         if (key === 'content' && typeof val === 'string' && /#+\s+Accomplished/i.test(val)) return false
         if ((key === 'tags' || key === 'exclude_tags') && !isCleanTagArray(val, key === 'tags')) return false
         if (
@@ -144,38 +151,6 @@ export function consumeFreshNormalizedRecord(record: unknown): boolean {
     return isRecord(record) && FRESH_NORMALIZED_RECORDS.delete(record)
 }
 
-function healArchitectureAndDecisionType(
-    rawObj: Record<string, unknown>,
-    result: Record<string, unknown>
-): void {
-    if (!('entry_type' in result)) return
-    const rawEntryType =
-        rawObj['entry_type'] ?? rawObj['entryType'] ?? rawObj['type'] ?? rawObj['kind']
-    const etLower = typeof rawEntryType === 'string' ? rawEntryType.trim().toLowerCase() : ''
-    const isMutation =
-        'content' in result || 'title' in result || 'content' in rawObj || 'title' in rawObj
-    const hasExplicitSig =
-        result['significance_type'] !== undefined ||
-        rawObj['significance'] !== undefined ||
-        rawObj['significanceType'] !== undefined ||
-        rawObj['significance_type'] !== undefined
-    if (
-        etLower === 'architecture' ||
-        etLower === 'architecture_decision' ||
-        etLower === 'architecture-decision' ||
-        etLower === 'architectural_decision' ||
-        etLower === 'architectural-decision' ||
-        etLower === 'adr'
-    ) {
-        result['entry_type'] = 'project_decision'
-        if (isMutation && !hasExplicitSig) {
-            result['significance_type'] = 'architecture'
-        }
-    } else if (etLower === 'decision' && isMutation && !hasExplicitSig) {
-        result['significance_type'] = 'decision'
-    }
-}
-
 /**
  * Convert camelCase object keys to snake_case and apply context-aware alias mapping.
  */
@@ -200,21 +175,19 @@ export function convertKeysToSnakeCase(obj: Record<string, unknown>, methodName?
             if (value !== undefined) result[key] = value
             continue
         }
-        if (rawFlag !== 'none' && rawFlag.kind === 'usetestdb') {
-            preserveUseTestDbAlias(result, value)
+        if (rawFlag !== 'none') {
+            preserveControlFlagAlias(result, rawFlag, value)
             continue
         }
-        let snakeKey =
-            rawFlag !== 'none' && toSnakeCaseKey(key).length > 64
-                ? rawFlag.canonical
-                : resolveBaseSnakeKey(key, ctx)
+        let snakeKey = resolveBaseSnakeKey(key, ctx)
 
         snakeKey = resolveAliasedKey(snakeKey, value, ctx)
         snakeKey = resolveContentLikeKey(snakeKey, ctx)
         if (FORBIDDEN_KEYS.has(snakeKey)) continue
 
-        if (isUseTestDbKey(snakeKey)) {
-            preserveUseTestDbAlias(result, value)
+        const aliasedFlag = classifyControlFlagAlias(snakeKey)
+        if (aliasedFlag !== 'none' && aliasedFlag !== 'overpadded') {
+            preserveControlFlagAlias(result, aliasedFlag, value)
             continue
         }
         if (key !== snakeKey && Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined) {

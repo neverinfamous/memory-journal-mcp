@@ -47,15 +47,42 @@ const UPDATE_CONFIG_NOISE_KEYS = [
     'metadata',
 ] as const
 
+function parseConfigProjectNumberString(raw: string): number | undefined {
+    const pMatch = /^(?:#|p-?)?([1-9]\d*)$/i.exec(raw.trim())
+    if (pMatch?.[1] === undefined) return undefined
+    const parsed = Number(pMatch[1])
+    return Number.isSafeInteger(parsed) ? parsed : undefined
+}
+
 function normalizeConfigProjectNumber(obj: Record<string, unknown>): void {
     const raw = obj['project_number']
     if (typeof raw !== 'string') return
-    const pMatch = /^(?:#|p-?)?([1-9]\d*)$/i.exec(raw.trim())
-    if (pMatch?.[1] === undefined) return
-    const parsed = Number(pMatch[1])
-    if (Number.isSafeInteger(parsed)) {
+    const parsed = parseConfigProjectNumberString(raw)
+    if (parsed !== undefined) {
         obj['project_number'] = parsed
     }
+}
+
+function sameConfigScopeValue(
+    snakeScope: 'workspace_id' | 'project_number',
+    snakeVal: unknown,
+    aliasVal: unknown
+): boolean {
+    if (sameScopeFieldValue(snakeScope, snakeVal, aliasVal)) return true
+    if (snakeScope !== 'project_number') return false
+    const leftNum =
+        typeof snakeVal === 'number'
+            ? snakeVal
+            : typeof snakeVal === 'string'
+              ? parseConfigProjectNumberString(snakeVal)
+              : undefined
+    const rightNum =
+        typeof aliasVal === 'number'
+            ? aliasVal
+            : typeof aliasVal === 'string'
+              ? parseConfigProjectNumberString(aliasVal)
+              : undefined
+    return leftNum !== undefined && leftNum === rightNum
 }
 
 export function normalizeSingleConfigLayer(layer: Record<string, unknown>): Record<string, unknown> {
@@ -68,18 +95,23 @@ export function normalizeSingleConfigLayer(layer: Record<string, unknown>): Reco
         Reflect.deleteProperty(obj, camelKey)
     }
 
-    for (const [camelScope, snakeScope] of [
+    for (const [aliasScope, snakeScope] of [
         ['workspaceId', 'workspace_id'],
+        ['workspace', 'workspace_id'],
         ['projectNumber', 'project_number'],
+        ['project_id', 'project_number'],
+        ['projectId', 'project_number'],
     ] as const) {
-        if (!Object.hasOwn(obj, camelScope)) continue
-        const camelVal = obj[camelScope]
+        if (!Object.hasOwn(obj, aliasScope)) continue
+        const aliasVal = obj[aliasScope]
         const snakeVal = obj[snakeScope]
-        if (snakeVal === undefined) {
-            if (camelVal !== undefined) obj[snakeScope] = camelVal
-            Reflect.deleteProperty(obj, camelScope)
-        } else if (camelVal === undefined || sameScopeFieldValue(snakeScope, snakeVal, camelVal)) {
-            Reflect.deleteProperty(obj, camelScope)
+        const snakeBlank = typeof snakeVal === 'string' && snakeVal.trim() === ''
+        const aliasBlank = typeof aliasVal === 'string' && aliasVal.trim() === ''
+        if (snakeVal === undefined || (snakeBlank && aliasVal !== undefined && !aliasBlank)) {
+            if (aliasVal !== undefined) obj[snakeScope] = aliasVal
+            Reflect.deleteProperty(obj, aliasScope)
+        } else if (aliasVal === undefined || sameConfigScopeValue(snakeScope, snakeVal, aliasVal)) {
+            Reflect.deleteProperty(obj, aliasScope)
         }
     }
 
@@ -115,7 +147,7 @@ export function normalizeSingleConfigLayer(layer: Record<string, unknown>): Reco
 /**
  * Unwraps nested `config: { ... }` by normalizing the nested layer and top-level layer
  * independently first so explicit top-level keys (in any alias spelling) always win over
- * nested `config` keys while intra-layer conflicts still fail closed.
+ * nested `config` keys while intra-layer conflicts inside either layer remain intact and fail closed.
  */
 export function unwrapAndNormalizeConfigLayers(rawObj: Record<string, unknown>): Record<string, unknown> {
     if (!isRecord(rawObj['config'])) {
@@ -127,15 +159,6 @@ export function unwrapAndNormalizeConfigLayers(rawObj: Record<string, unknown>):
     const normalizedTop = normalizeSingleConfigLayer(topWithoutConfig)
 
     const merged: Record<string, unknown> = { ...normalizedNested }
-    if (normalizedTop['tool_filter'] !== undefined && !Object.hasOwn(normalizedTop, 'filter')) {
-        Reflect.deleteProperty(merged, 'filter')
-    }
-    if (normalizedTop['workspace_id'] !== undefined && !Object.hasOwn(normalizedTop, 'workspaceId')) {
-        Reflect.deleteProperty(merged, 'workspaceId')
-    }
-    if (normalizedTop['project_number'] !== undefined && !Object.hasOwn(normalizedTop, 'projectNumber')) {
-        Reflect.deleteProperty(merged, 'projectNumber')
-    }
     for (const [k, v] of Object.entries(normalizedTop)) {
         if (v !== undefined) merged[k] = v
     }

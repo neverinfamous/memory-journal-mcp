@@ -426,12 +426,12 @@ export async function runCheckEntryStaleness(
 ): Promise<unknown> {
     try {
         const parsed = CheckEntryStalenessParseSchema.parse(params ?? {})
-        assertNoStalenessAliasConflicts(parsed)
+        const registry = context.config?.projectRegistry ?? loadProjectRegistryFromConfig()
+        assertNoStalenessAliasConflicts(parsed, registry)
         const resolvedEntryId = parsed.entry_id ?? parsed.entryId
         const rawWs = (parsed.workspace_id ?? parsed.workspaceId)?.trim()
         const rawProj = parsed.project_number ?? parsed.projectNumber
         const includeInvalidated = parsed.include_invalidated ?? parsed.includeInvalidated ?? false
-        const registry = context.config?.projectRegistry ?? loadProjectRegistryFromConfig()
         const targetWorkspaces = resolveStalenessTargetWorkspaces(context.db, rawWs, rawProj, resolvedEntryId, registry, context.config)
 
         const defaultMaxRecentEntries = targetWorkspaces.length > 1 ? 8 : 20

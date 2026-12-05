@@ -48,26 +48,14 @@ function hasAnyKey(obj: Record<string, unknown>, keys: readonly string[]): boole
 function applyConfigInterceptions(
     rawObj: Record<string, unknown>
 ): { obj: Record<string, unknown> } | { error: Record<string, unknown> } {
+    let inputObj = rawObj
     if (isRecord(rawObj['config'])) {
-        const hasTopWs = rawObj['workspace_id'] !== undefined || rawObj['workspaceId'] !== undefined
-        const hasTopProj =
-            rawObj['project_number'] !== undefined || rawObj['projectNumber'] !== undefined
         const nestedClone = { ...rawObj['config'] }
-        if (hasTopWs) {
-            Reflect.deleteProperty(nestedClone, 'workspace_id')
-            Reflect.deleteProperty(nestedClone, 'workspaceId')
-            Reflect.deleteProperty(nestedClone, 'workspace')
-        }
-        if (hasTopProj) {
-            Reflect.deleteProperty(nestedClone, 'project_number')
-            Reflect.deleteProperty(nestedClone, 'projectNumber')
-            Reflect.deleteProperty(nestedClone, 'project_id')
-            Reflect.deleteProperty(nestedClone, 'projectId')
-        }
         const nestedProjErr = normalizeProjectAliases(nestedClone, false)
         if (nestedProjErr !== undefined) return nestedProjErr
+        inputObj = { ...rawObj, config: nestedClone }
     }
-    const obj = unwrapAndNormalizeConfigLayers(rawObj)
+    const obj = unwrapAndNormalizeConfigLayers(inputObj)
 
     if (
         obj['update_notes'] !== undefined ||

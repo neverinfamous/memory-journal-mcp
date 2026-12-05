@@ -135,7 +135,8 @@ export function queryRepoMapAnchors(
         safeLimit,
     ]
 
-    // [INVARIANT] Drive from memory_journal so scoped/unscoped recency indexes satisfy ORDER BY without TEMP B-TREE.
+    // [INVARIANT] Drive from memory_journal so scoped/unscoped recency indexes satisfy ORDER BY without TEMP B-TREE,
+    // and exclude invalidated/unresolvable anchors via covering index idx_entry_anchors_entry_status_path.
     const rows = db
         .prepare<unknown[], AnchorRow>(
             `SELECT ea.anchor_path AS anchor_path,
@@ -143,6 +144,7 @@ export function queryRepoMapAnchors(
                     ea.status AS status
              FROM memory_journal m
              CROSS JOIN entry_anchors ea ON ea.entry_id = m.id
+               AND ea.status NOT IN ('invalidated', 'unresolvable')
              WHERE m.deleted_at IS NULL AND m.is_archived = 0${wsClause}${projClause}
              ORDER BY m.timestamp DESC, m.id DESC
              LIMIT ?`
@@ -155,6 +157,7 @@ export function queryRepoMapAnchors(
     let totalStale = 0
 
     for (const row of rows) {
+        if (row.status === 'invalidated' || row.status === 'unresolvable') continue
         const filePath = normalizeAnchorFilePath(row.anchor_path)
         if (filePath === null) continue
         const isStale = row.status === 'stale'

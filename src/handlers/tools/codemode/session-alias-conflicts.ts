@@ -1,6 +1,7 @@
 import { ValidationError } from '../../../types/errors.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
+import { classifyControlFlagAlias } from '../../../utils/use-test-db-key.js'
 import { findCanonicalRegistryKey } from '../../../utils/workspace-resolver.js'
 import type { ToolContext } from '../../../types/index.js'
 import type { ExecuteCodeInput } from './payload-synthesizer.js'
@@ -114,47 +115,11 @@ const CONTROL_FLAG_CONFLICT_MESSAGES: Record<ControlFlagKind, string> = {
     usetestdb: "Conflicting values provided for 'use_test_db' and 'useTestDb'.",
 }
 
-const MAX_CONTROL_FLAG_KEY_LEN = 64
-
-function matchUnderscoreInsensitiveFlag(
-    key: string,
-    targetLower: ControlFlagKind
-): 'match' | 'overpadded' | 'none' {
-    let ni = 0
-    for (let i = 0; i < key.length; i++) {
-        let code = key.charCodeAt(i)
-        if (code === 0x5f) continue
-        if (code >= 0x41 && code <= 0x5a) code += 32
-        if (ni >= targetLower.length || code !== targetLower.charCodeAt(ni)) return 'none'
-        ni++
-    }
-    if (ni !== targetLower.length) return 'none'
-    return key.length <= MAX_CONTROL_FLAG_KEY_LEN ? 'match' : 'overpadded'
-}
-
 function classifyControlFlagKey(k: string): ControlFlagKind | 'overpadded' | undefined {
-    if (k === 'readonly' || k === 'readOnly' || k === 'read_only') return 'readonly'
-    if (k === 'dry_run' || k === 'dryRun' || k === 'dryrun') return 'dryrun'
-    if (k === 'use_test_db' || k === 'useTestDb' || k === 'useTestDB' || k === 'usetestdb') {
-        return 'usetestdb'
-    }
-    if (k.length < 6) return undefined
-    const firstCode = k.charCodeAt(0)
-    const firstLower = firstCode | 32
-    if (
-        firstCode !== 0x5f &&
-        firstLower !== 0x72 &&
-        firstLower !== 0x64 &&
-        firstLower !== 0x75
-    ) {
-        return undefined
-    }
-    for (const target of ['readonly', 'dryrun', 'usetestdb'] as const) {
-        const res = matchUnderscoreInsensitiveFlag(k, target)
-        if (res === 'overpadded') return 'overpadded'
-        if (res === 'match') return target
-    }
-    return undefined
+    const res = classifyControlFlagAlias(k)
+    if (res === 'none') return undefined
+    if (res === 'overpadded') return 'overpadded'
+    return res.kind
 }
 
 export function collectAndValidateCodeModeControlFlags(

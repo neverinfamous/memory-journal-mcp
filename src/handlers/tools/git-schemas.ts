@@ -4,6 +4,7 @@ import { ErrorFieldsMixin } from './error-fields-mixin.js'
 import { relaxedNumber, StrictProjectNumberSchema, StrictWorkspaceIdSchema } from './schemas.js'
 import { parseCanonicalPositiveInt, parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
 import { isRecord } from '../../utils/type-guards.js'
+import { sameWorkspaceScope, type RegistryEntry } from '../../utils/workspace-registry-match.js'
 
 function coerceRelaxed(v: number | string | undefined): number | undefined {
     if (v === undefined) return undefined
@@ -412,7 +413,10 @@ export const CheckEntryStalenessParseSchema = z
     })
     .strict()
 
-export function assertNoStalenessAliasConflicts(parsed: z.infer<typeof CheckEntryStalenessParseSchema>): void {
+export function assertNoStalenessAliasConflicts(
+    parsed: z.infer<typeof CheckEntryStalenessParseSchema>,
+    registry?: Record<string, RegistryEntry | undefined>
+): void {
     if (parsed.entry_id !== undefined && parsed.entryId !== undefined && parsed.entry_id !== parsed.entryId) {
         throw new ValidationError("Conflicting values provided for 'entry_id' and 'entryId'.")
     }
@@ -432,7 +436,12 @@ export function assertNoStalenessAliasConflicts(parsed: z.infer<typeof CheckEntr
     }
     const wsA = parsed.workspace_id?.trim()
     const wsB = parsed.workspaceId?.trim()
-    if (wsA !== undefined && wsB !== undefined && wsA.toLowerCase() !== wsB.toLowerCase()) {
+    if (
+        wsA !== undefined &&
+        wsB !== undefined &&
+        !(wsA === '*' && wsB === '*') &&
+        (wsA === '*' || wsB === '*' || !sameWorkspaceScope(wsA, wsB, registry))
+    ) {
         throw new ValidationError("Conflicting values provided for 'workspace_id' and 'workspaceId'.")
     }
 }

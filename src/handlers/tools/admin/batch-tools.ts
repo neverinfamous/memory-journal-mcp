@@ -274,7 +274,7 @@ export function getBatchTools(context: ToolContext): ToolDefinition[] {
         {
             name: 'batch_update_entries',
             title: 'Batch Update Entries',
-            description: 'Update multiple existing journal entries in a single transaction. Max 50 per batch. REQUIRED: You MUST include project_number. Extract this by querying memory://agent-context/<repo>.',
+            description: 'Update multiple existing journal entries in a single transaction. Max 50 per batch. Pass expected_version per item for optimistic locking; project_number is optional (extract via memory://agent-context/{+repo} when scoping to a project, or omit with workspace_id: "*" for cross-project batches).',
             group: 'admin',
             inputSchema: BatchUpdateEntriesSchemaMcp,
             outputSchema: BatchUpdateEntriesOutputSchema,

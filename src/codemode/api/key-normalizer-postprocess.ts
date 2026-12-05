@@ -16,7 +16,10 @@ import {
     RELATIONSHIP_TYPE_KEYS,
     pickRecordField,
 } from '../../handlers/tools/schemas/entry-constants.js'
-import { classifyUseTestDbKey, isUseTestDbKey } from '../../utils/use-test-db-key.js'
+import {
+    classifyControlFlagAlias,
+    type ControlFlagAliasInfo,
+} from '../../utils/use-test-db-key.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { READ_ONLY_PROJECT_FILTER_METHODS } from '../normalizers/generic-field-aliases.js'
 
@@ -265,21 +268,71 @@ function healSessionAndCommitMetadata(result: Record<string, unknown>): void {
     healAutoContext(result)
 }
 
+const USE_TEST_DB_FLAG_INFO: ControlFlagAliasInfo = {
+    kind: 'usetestdb',
+    canonical: 'use_test_db',
+    secondary: 'useTestDb',
+}
+
 /**
- * Preserve non-boolean or conflicting `use_test_db` alias values across merges/unwraps
- * so downstream `extractTestDbOverride` / `extractSafeUseTestDb` fail closed.
+ * Preserve non-boolean or conflicting control-flag (`readonly`, `dry_run`, `use_test_db`)
+ * alias values across merges/unwraps so downstream validation fails closed.
  */
-export function preserveUseTestDbAlias(result: Record<string, unknown>, value: unknown): boolean {
+export function preserveControlFlagAlias(
+    result: Record<string, unknown>,
+    flagInfo: ControlFlagAliasInfo,
+    value: unknown
+): boolean {
     if (value === undefined) return true
-    const existing = result['use_test_db']
+    const { canonical, secondary } = flagInfo
+    const existing = result[canonical]
     if (existing === undefined) {
-        result['use_test_db'] = value
+        result[canonical] = value
         return true
     }
-    if (typeof value !== 'boolean' || existing !== value) {
-        result['useTestDb'] = value
+    if (
+        result[secondary] === undefined &&
+        (typeof existing !== 'boolean' || typeof value !== 'boolean' || existing !== value)
+    ) {
+        result[secondary] = value
     }
     return true
+}
+
+export function preserveUseTestDbAlias(result: Record<string, unknown>, value: unknown): boolean {
+    return preserveControlFlagAlias(result, USE_TEST_DB_FLAG_INFO, value)
+}
+
+export function healArchitectureAndDecisionType(
+    rawObj: Record<string, unknown>,
+    result: Record<string, unknown>
+): void {
+    if (!('entry_type' in result)) return
+    const rawEntryType =
+        rawObj['entry_type'] ?? rawObj['entryType'] ?? rawObj['type'] ?? rawObj['kind']
+    const etLower = typeof rawEntryType === 'string' ? rawEntryType.trim().toLowerCase() : ''
+    const isMutation =
+        'content' in result || 'title' in result || 'content' in rawObj || 'title' in rawObj
+    const hasExplicitSig =
+        result['significance_type'] !== undefined ||
+        rawObj['significance'] !== undefined ||
+        rawObj['significanceType'] !== undefined ||
+        rawObj['significance_type'] !== undefined
+    if (
+        etLower === 'architecture' ||
+        etLower === 'architecture_decision' ||
+        etLower === 'architecture-decision' ||
+        etLower === 'architectural_decision' ||
+        etLower === 'architectural-decision' ||
+        etLower === 'adr'
+    ) {
+        result['entry_type'] = 'project_decision'
+        if (isMutation && !hasExplicitSig) {
+            result['significance_type'] = 'architecture'
+        }
+    } else if (etLower === 'decision' && isMutation && !hasExplicitSig) {
+        result['significance_type'] = 'decision'
+    }
 }
 
 function flattenFilterObject(result: Record<string, unknown>): void {
@@ -288,6 +341,15 @@ function flattenFilterObject(result: Record<string, unknown>): void {
     for (const k in filterObj) {
         if (!Object.hasOwn(filterObj, k) || FORBIDDEN_DYNAMIC_KEYS.has(k)) continue
         const v = filterObj[k]
+        const rawFlag = classifyControlFlagAlias(k)
+        if (rawFlag === 'overpadded') {
+            if (v !== undefined) result[k] = v
+            continue
+        }
+        if (rawFlag !== 'none') {
+            preserveControlFlagAlias(result, rawFlag, v)
+            continue
+        }
         let snakeK = toSnakeCaseKey(k)
         if (snakeK === 'id' && filterObj['entry_id'] === undefined && filterObj['entryId'] === undefined) {
             snakeK = 'entry_id'
@@ -296,10 +358,6 @@ function flattenFilterObject(result: Record<string, unknown>): void {
             snakeK = 'project_number'
         }
         if (FORBIDDEN_DYNAMIC_KEYS.has(snakeK)) continue
-        if (isUseTestDbKey(snakeK)) {
-            preserveUseTestDbAlias(result, v)
-            continue
-        }
         if (k !== snakeK && Object.hasOwn(filterObj, snakeK) && filterObj[snakeK] !== undefined) {
             continue
         }
@@ -376,13 +434,13 @@ export function unwrapNestedEntryOrFilterRecord(
     }
     for (const [k, v] of Object.entries(nested)) {
         if (FORBIDDEN_DYNAMIC_KEYS.has(k) || v === undefined) continue
-        const rawTestDb = classifyUseTestDbKey(k)
-        if (rawTestDb === 'match') {
-            preserveUseTestDbAlias(cloned, v)
+        const rawFlag = classifyControlFlagAlias(k)
+        if (rawFlag === 'overpadded') {
+            cloned[k] = v
             continue
         }
-        if (rawTestDb === 'overpadded') {
-            cloned[k] = v
+        if (rawFlag !== 'none') {
+            preserveControlFlagAlias(cloned, rawFlag, v)
             continue
         }
         const snakeK = toSnakeCaseKey(k)

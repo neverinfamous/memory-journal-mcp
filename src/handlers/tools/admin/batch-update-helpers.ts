@@ -146,6 +146,15 @@ export function mapBatchUpdateInputItem(
         targetWorkspaceId,
         sessionId: u.session_id,
         workspaceId: resolvedWs,
+        ...(u.anchors !== undefined
+            ? {
+                  anchors: u.anchors.map((a) => ({
+                      anchorPath: a.anchor_path,
+                      anchorType: a.anchor_type,
+                      status: a.status,
+                  })),
+              }
+            : {}),
     }
 }
 
@@ -179,7 +188,8 @@ function collectBatchReindexIds(
             u.content !== undefined ||
             u.target_workspace_id !== undefined ||
             u.tags !== undefined ||
-            u.entry_type !== undefined
+            u.entry_type !== undefined ||
+            u.anchors !== undefined
         ) {
             ids.add(u.entry_id)
         }
@@ -224,7 +234,7 @@ export async function executeBatchUpdateEntries(
     const { updated, notFound, errors } = db.updateEntries(updates)
     await sendProgress(progress, 1, 2, `Updated ${String(updated.length)} entries...`)
 
-    // Re-index if content, workspace, tags, or entry_type changed so vector search reflects current metadata
+    // Re-index if content, workspace, tags, entry_type, or anchors changed so vector search reflects current metadata
     const reindexIds = collectBatchReindexIds(input.updates)
     const { indexStatuses, indexErrors } = await indexBatchEntries({
         progress,

@@ -7,10 +7,10 @@
  */
 
 import { POSITIONAL_PARAM_MAP } from '../api-constants.js'
-import { classifyUseTestDbKey } from '../../utils/use-test-db-key.js'
+import { classifyControlFlagAlias } from '../../utils/use-test-db-key.js'
 import { isRecord } from '../normalizers/shared-utils.js'
 import { convertKeysToSnakeCase } from './key-normalizer.js'
-import { preserveUseTestDbAlias } from './key-normalizer-postprocess.js'
+import { preserveControlFlagAlias } from './key-normalizer-postprocess.js'
 
 export { convertKeysToSnakeCase }
 
@@ -120,8 +120,13 @@ function mapPrimitiveArg(methodName: string, arg: string | number | boolean): un
 function assignDefined(target: Record<string, unknown>, source: Record<string, unknown>): void {
     for (const [key, value] of Object.entries(source)) {
         if (value === undefined) continue
-        if (classifyUseTestDbKey(key) === 'match') {
-            preserveUseTestDbAlias(target, value)
+        const flagInfo = classifyControlFlagAlias(key)
+        if (flagInfo === 'overpadded') {
+            target[key] = value
+            continue
+        }
+        if (flagInfo !== 'none') {
+            preserveControlFlagAlias(target, flagInfo, value)
             continue
         }
         target[key] = value

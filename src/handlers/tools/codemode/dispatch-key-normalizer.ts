@@ -6,6 +6,8 @@
 import { sameScopeFieldValue } from '../../../codemode/normalizers/project-alias-helpers.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import { toSnakeCaseKey } from '../../../codemode/api/key-normalizer.js'
+import { preserveControlFlagAlias } from '../../../codemode/api/key-normalizer-postprocess.js'
+import { classifyControlFlagAlias } from '../../../utils/use-test-db-key.js'
 
 function isConflictingRootScopeAlias(
     depth: number,
@@ -103,6 +105,14 @@ function isCanonicalRecordValue(
             nonCanonical?.add(obj)
             return false
         }
+        const flagInfo = classifyControlFlagAlias(k)
+        if (
+            flagInfo !== 'none' &&
+            (flagInfo === 'overpadded' || k !== flagInfo.canonical || obj[k] === undefined)
+        ) {
+            nonCanonical?.add(obj)
+            return false
+        }
         const snakeKey = toSnakeCaseKey(k)
         if (snakeKey !== k) {
             nonCanonical?.add(obj)
@@ -171,6 +181,41 @@ function deepCamelToSnakeArray(
     return mapped
 }
 
+function handleDispatchSpecialKey(
+    obj: Record<string, unknown>,
+    newObj: Record<string, unknown>,
+    k: string,
+    v: unknown,
+    depth: number,
+    acceptsKey: ((key: string) => boolean) | undefined,
+    recurse: (val: unknown) => unknown
+): boolean {
+    if (OPAQUE_VALUE_KEYS.has(k)) {
+        const opaqueKey = toSnakeCaseKey(k)
+        const shouldWrite =
+            k === opaqueKey
+                ? v !== undefined || !Object.hasOwn(newObj, opaqueKey)
+                : !Object.hasOwn(obj, opaqueKey) || obj[opaqueKey] === undefined
+        if (!FORBIDDEN_KEYS.has(opaqueKey) && shouldWrite) newObj[opaqueKey] = v
+        return true
+    }
+    const rawFlag = classifyControlFlagAlias(k)
+    if (rawFlag === 'overpadded') {
+        if (v !== undefined) newObj[k] = v
+        return true
+    }
+    if (rawFlag !== 'none') {
+        preserveControlFlagAlias(newObj, rawFlag, v)
+        return true
+    }
+    if (depth === 0 && !CANONICAL_SNAKE_SCOPE_KEYS.has(k) && (acceptsKey?.(k) ?? false)) {
+        if (v === undefined && Object.hasOwn(newObj, k) && newObj[k] !== undefined) return true
+        newObj[k] = recurse(v)
+        return true
+    }
+    return false
+}
+
 /**
  * Recursively converts camelCase keys to snake_case.
  * [INVARIANT] `id -> entry_id` / `ids -> entry_ids` aliasing applies only to top-level keys
@@ -201,41 +246,30 @@ export function deepCamelToSnake(
     const newObj: Record<string, unknown> = {}
     if (activeMemo !== undefined) activeMemo.set(obj, newObj)
     const canAlias = (alias: string): boolean => depth === 0 && !(acceptsKey?.(alias) ?? false)
+    const recurse = (val: unknown): unknown =>
+        typeof val === 'object' && val !== null
+            ? deepCamelToSnake(val, depth + 1, undefined, activeMemo, nc, canon)
+            : val
 
     for (const k in obj) {
         if (!Object.hasOwn(obj, k)) continue
         const v = obj[k]
         if (FORBIDDEN_KEYS.has(k)) continue
-        if (OPAQUE_VALUE_KEYS.has(k)) {
-            const opaqueKey = toSnakeCaseKey(k)
-            const shouldWrite =
-                k === opaqueKey
-                    ? v !== undefined || !Object.hasOwn(newObj, opaqueKey)
-                    : !Object.hasOwn(obj, opaqueKey) || obj[opaqueKey] === undefined
-            if (!FORBIDDEN_KEYS.has(opaqueKey) && shouldWrite) {
-                newObj[opaqueKey] = v
-            }
-            continue
-        }
-        if (depth === 0 && !CANONICAL_SNAKE_SCOPE_KEYS.has(k) && (acceptsKey?.(k) ?? false)) {
-            if (v === undefined && Object.hasOwn(newObj, k) && newObj[k] !== undefined) continue
-            newObj[k] = typeof v === 'object' && v !== null ? deepCamelToSnake(v, depth + 1, undefined, activeMemo, nc, canon) : v
-            continue
-        }
+        if (handleDispatchSpecialKey(obj, newObj, k, v, depth, acceptsKey, recurse)) continue
         const snakeKey = toSnakeCaseKey(k)
         if (FORBIDDEN_KEYS.has(snakeKey)) continue
         if (snakeKey === 'id' && !hasDefinedKey(obj, ['entry_id', 'entryId']) && canAlias('id')) {
             if (v === undefined && Object.hasOwn(newObj, 'entry_id') && newObj['entry_id'] !== undefined) {
                 continue
             }
-            newObj['entry_id'] = typeof v === 'object' && v !== null ? deepCamelToSnake(v, depth + 1, undefined, activeMemo, nc, canon) : v
+            newObj['entry_id'] = recurse(v)
             continue
         }
         if (snakeKey === 'ids' && !hasDefinedKey(obj, ['entry_ids', 'entryIds']) && canAlias('ids')) {
             if (v === undefined && Object.hasOwn(newObj, 'entry_ids') && newObj['entry_ids'] !== undefined) {
                 continue
             }
-            const vSnake = typeof v === 'object' && v !== null ? deepCamelToSnake(v, depth + 1, undefined, activeMemo, nc, canon) : v
+            const vSnake = recurse(v)
             newObj['entry_ids'] = Array.isArray(vSnake) ? vSnake : [vSnake]
             continue
         }
@@ -246,7 +280,7 @@ export function deepCamelToSnake(
         if (v === undefined && Object.hasOwn(newObj, snakeKey) && newObj[snakeKey] !== undefined) {
             continue
         }
-        newObj[snakeKey] = typeof v === 'object' && v !== null ? deepCamelToSnake(v, depth + 1, undefined, activeMemo, nc, canon) : v
+        newObj[snakeKey] = recurse(v)
     }
     return newObj
 }
