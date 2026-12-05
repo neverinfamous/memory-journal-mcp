@@ -1,6 +1,6 @@
 /**
  * Natural-language / flat entry payload synthesis for Code Mode.
- * Split out of `payload-synthesizer.ts` to keep each module cohesive and < 400 lines.
+ * Split out of `payload-synthesizer.ts` to keep each module cohesive.
  */
 
 import type { z } from 'zod'

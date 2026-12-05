@@ -35,13 +35,6 @@ export function getClientIp(req: Request): string {
 // Rate Limiting
 // =============================================================================
 
-/**
- * Rate-limit key. The limiter runs before authentication, so this hashes the
- * raw Bearer token when one is present and otherwise hashes the client IP.
- * It does not read JWT claims. NOTE: `checkRateLimit` deliberately passes no
- * authorization header, so buckets are keyed on client IP only (an unauthenticated
- * caller could otherwise mint unlimited buckets by rotating fake tokens).
- */
 const BEARER_PREFIX_RE = /^Bearer\s+(\S+)/i
 const MAX_IP_DIGEST_CACHE = 1024
 const IP_DIGEST_CACHE = new Map<string, string>()
@@ -76,6 +69,13 @@ function getCachedIpDigest(clientIp: string): string {
     return digest
 }
 
+/**
+ * Rate-limit key. The limiter runs before authentication, so this hashes the
+ * raw Bearer token when one is present and otherwise hashes the client IP.
+ * It does not read JWT claims. NOTE: `checkRateLimit` deliberately passes no
+ * authorization header, so buckets are keyed on client IP only (an unauthenticated
+ * caller could otherwise mint unlimited buckets by rotating fake tokens).
+ */
 export function rateLimitIdentity(authorization: string | undefined, clientIp: string): string {
     if (authorization !== undefined) {
         const match = BEARER_PREFIX_RE.exec(authorization.trim())
@@ -195,17 +195,6 @@ export function formatHostForUrl(host: string): string {
     return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
 }
 
-/**
- * Set CORS headers based on configuration.
- *
- * Uses the `origin in whitelist` pattern from CodeQL's documented safe example
- * for js/cors-misconfiguration-for-credentials. CodeQL only recognizes specific
- * sanitizer expressions (object property lookup via `in`, `Set.has()`, etc.) —
- * `Array.some()` with a callback is NOT recognized as a sanitizer.
- *
- * Wildcard subdomain patterns (`*.example.com`) are not supported when
- * `corsAllowCredentials` is true. For credentialed CORS, list explicit origins.
- */
 interface CachedCorsPolicy {
     originsRef: readonly string[] | undefined
     originsLen: number
@@ -257,6 +246,17 @@ function getCachedCorsPolicy(config: HttpTransportConfig): CachedCorsPolicy {
     return next
 }
 
+/**
+ * Set CORS headers based on configuration.
+ *
+ * Uses the `origin in whitelist` pattern from CodeQL's documented safe example
+ * for js/cors-misconfiguration-for-credentials. CodeQL only recognizes specific
+ * sanitizer expressions (object property lookup via `in`, `Set.has()`, etc.) —
+ * `Array.some()` with a callback is NOT recognized as a sanitizer.
+ *
+ * Wildcard subdomain patterns (`*.example.com`) are not supported when
+ * `corsAllowCredentials` is true. For credentialed CORS, list explicit origins.
+ */
 export function setCorsHeaders(req: Request, res: Response, config: HttpTransportConfig): boolean {
     const policy = getCachedCorsPolicy(config)
     const { isWildcard, whitelist } = policy

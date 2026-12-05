@@ -131,7 +131,7 @@ function createFailedResultProxy(result: object): object {
             if (prop === 'error' && typeof errVal === 'string' && typeof codeVal === 'string') {
                 return `[${codeVal}] ${errVal}`
             }
-            // [H7] Collection properties on failed results must throw before `prop in target`
+            // [INVARIANT] Collection properties on failed results must throw before `prop in target`
             // so `{ success: false, entries: [] }` cannot read as an empty success.
             if (
                 prop === Symbol.iterator ||

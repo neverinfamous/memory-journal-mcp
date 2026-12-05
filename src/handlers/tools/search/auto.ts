@@ -27,26 +27,21 @@ const QUOTED_PHRASE_PATTERN = /"[^"]+"/
 export function classifyQuery(query: string): Exclude<SearchMode, 'auto'> {
     const trimmed = query.trim()
 
-    // Empty or whitespace-only → FTS5 (will return recent entries or empty)
     if (trimmed.length === 0) {
         return 'fts'
     }
 
-    // Rule 1: Quoted phrases → FTS5 (exact match intent)
     if (QUOTED_PHRASE_PATTERN.test(trimmed)) {
         return 'fts'
     }
 
-    // Count words (split on whitespace)
     const words = trimmed.split(/\s+/)
     const wordCount = words.length
 
-    // Rule 2: 1-2 words → FTS5 (keyword match is more precise)
     if (wordCount <= 2) {
         return 'fts'
     }
 
-    // Rule 3: 3+ words without quotes → Hybrid RRF
     return 'hybrid'
 }
 

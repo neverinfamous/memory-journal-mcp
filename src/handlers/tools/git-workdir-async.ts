@@ -33,7 +33,7 @@ async function pathExistsAsync(targetPath: string): Promise<boolean> {
 async function hasGitAncestorAsync(dir: string): Promise<boolean> {
     let current = path.resolve(dir)
     for (let depth = 0; depth < 10; depth++) {
-        // eslint-disable-next-line no-await-in-loop
+        // eslint-disable-next-line no-await-in-loop -- sequential ancestor walk short-circuits at first .git
         if (await pathExistsAsync(path.join(current, '.git'))) return true
         const parent = path.dirname(current)
         if (parent === current) break
@@ -297,7 +297,7 @@ async function resolveFallbackGitCwdAsync(
     if (await hasGitAncestorAsync(currentCwd)) return currentCwd
     for (const entry of Object.values(registry ?? {})) {
         if (entry.path !== '' && cwdMatchesRegistryPath(entry.path, currentCwd)) {
-            // eslint-disable-next-line no-await-in-loop
+            // eslint-disable-next-line no-await-in-loop -- sequential probe short-circuits on first existing registry path
             if (await pathExistsAsync(entry.path)) return entry.path
         }
     }

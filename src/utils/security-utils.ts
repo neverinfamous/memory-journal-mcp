@@ -46,7 +46,7 @@ const ALLOWED_DATE_FORMATS: Record<string, string> = {
 /**
  * Validates and returns a safe strftime format pattern.
  *
- * @param groupBy - The grouping period ('day', 'week', or 'month')
+ * @param groupBy - The grouping period ('day', 'week', 'month', or 'year')
  * @returns The validated strftime format pattern
  * @throws InvalidDateFormatError if the groupBy value is invalid
  *
@@ -109,13 +109,13 @@ export function assertNoPathTraversal(filename: string): void {
 // Error Message Sanitization
 // ============================================================================
 
+export const SENSITIVE_KEY_RE =
+    /(?:token|secret|password|passwd|passphrase|authorization|auth[-_]?header|api[-_]?key|apikey|encryption[-_]?key|webhook(?:[-_]?(?:auth|url))?|private[-_]?key|client[-_]?secret|credential|cookie|bearer|^key$)/i
+
 /**
  * Patterns that may contain sensitive tokens in error messages.
  * Used to scrub error output before logging.
  */
-export const SENSITIVE_KEY_RE =
-    /(?:token|secret|password|passwd|passphrase|authorization|auth[-_]?header|api[-_]?key|apikey|encryption[-_]?key|webhook(?:[-_]?(?:auth|url))?|private[-_]?key|client[-_]?secret|credential|cookie|bearer|^key$)/i
-
 const TOKEN_PATTERNS: readonly { pattern: RegExp; replacement: string }[] = [
     // GitHub personal access tokens (classic and fine-grained)
     { pattern: /gh[pousr]_[A-Za-z0-9_]{36,}/g, replacement: '[REDACTED]' },
@@ -370,11 +370,6 @@ export function sanitizeAuthor(raw: string): string {
 // Author Resolution
 // ============================================================================
 
-/**
- * Resolve the author name strictly from the authenticated context.
- * Prioritizes authenticated claims over TEAM_AUTHOR environment variables.
- * Uses sanitizeAuthor() to strip control characters and cap length.
- */
 export function nonEmptyAuthClaim(value: unknown): string | undefined {
     if (typeof value !== 'string') return undefined
     const trimmed = value.trim()
@@ -385,6 +380,11 @@ export function resolveExplicitTeamAuthor(): string | undefined {
     return sanitizeValidAuthor(process.env['TEAM_AUTHOR']?.trim().replace(/"/g, ''))
 }
 
+/**
+ * Resolve the author name strictly from the authenticated context.
+ * Prioritizes authenticated claims over TEAM_AUTHOR environment variables.
+ * Uses sanitizeAuthor() to strip control characters and cap length.
+ */
 export function resolveAuthenticatedAuthor(): string {
     const authCtx = getAuthContext()
     if (authCtx?.authenticated) {

@@ -18,7 +18,7 @@ function applyReservedScopeKeys(
     pinnedWs: string | undefined,
     pinnedProject: number | undefined
 ): void {
-    // [SECURITY] Unconditionally overwrite or strip reserved __mj_* keys so untrusted
+    // [INVARIANT] Unconditionally overwrite or strip reserved __mj_* keys so untrusted
     // input.context payloads cannot spoof pinned scope or registry overrides.
     if (pinnedWs !== undefined) {
         userContext['__mj_workspace_id'] = pinnedWs

@@ -150,11 +150,7 @@ export function createProcessOperationFn(shimMj: Record<string, unknown>): (...a
     }
 }
 
-/**
- * Shared spawn-disabled shim factory reused across sandbox process shims
- * and mj shim proxy mocks so blocked spawn/spawnSync/fork calls log consistently.
- */
-// eslint-disable-next-line no-control-regex
+// eslint-disable-next-line no-control-regex -- Intentionally matches C0/C1 control chars and Unicode line separators to sanitize sandbox callback errors before writing to stderr.
 const CONTROL_CHAR_SEP_RE = /[\u0000-\u001F\u007F-\u009F\u2028\u2029]+/g
 const SHIM_NOOP = Object.freeze((): void => {
     /* no-op */
@@ -165,6 +161,10 @@ function formatSandboxCallbackError(callbackError: unknown): string {
     return msg.replace(CONTROL_CHAR_SEP_RE, ' ').slice(0, 512)
 }
 
+/**
+ * Shared spawn-disabled shim factory reused across sandbox process shims
+ * and mj shim proxy mocks so blocked spawn/spawnSync/fork calls log consistently.
+ */
 export function createDisabledSpawnShim(
     label = 'spawn'
 ): (_cmd?: unknown, cbOrOptions?: unknown, maybeCb?: unknown) => Record<string, unknown> {

@@ -8,7 +8,6 @@
  */
 
 import { ICON_GITHUB, ICON_RELATIONSHIPS } from '../../constants/icons.js'
-// removed ENTRY_COLUMNS
 import { ASSISTANT_FOCUSED, withCacheHints, withPriority } from '../../utils/resource-annotations.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from './shared.js'
 import {

@@ -36,9 +36,6 @@ const TOKEN_SENTINEL_TAIL = `"${TOKEN_ESTIMATE_SENTINEL}"}}`
 // Core Estimator
 // ============================================================================
 
-/**
- * Detect the content type of a string to apply the most accurate token heuristic.
- */
 const CODE_INDICATORS = ['function', 'const', 'let', 'class', 'import', 'export', '=>', ';'] as const
 
 function isAsciiWhitespaceCode(code: number): boolean {

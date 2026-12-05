@@ -278,7 +278,6 @@ export class NativeConnectionManager implements IDatabaseConnection {
         const stmt = db.prepare<unknown[], Record<string, unknown>>(sql)
 
         if (isMutation || !stmt.reader) {
-            // It's a mutation, don't try to read rows back
             if (params && params.length > 0) {
                 stmt.run(...params)
             } else {
@@ -287,7 +286,6 @@ export class NativeConnectionManager implements IDatabaseConnection {
             return []
         }
 
-        // It's a SELECT/PRAGMA with a reader
         const rows = params && params.length > 0 ? stmt.all(...params) : stmt.all()
 
         const firstRow = rows[0]

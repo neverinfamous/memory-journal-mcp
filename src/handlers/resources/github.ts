@@ -1,7 +1,7 @@
 /**
  * Memory Journal MCP Server - GitHub Resource Definitions
  *
- * Resources: github/status, github/insights, github/milestones, milestones/{number}
+ * Resources: github/status, github/milestones, milestones/{number}
  */
 
 import { ICON_GITHUB } from '../../constants/icons.js'

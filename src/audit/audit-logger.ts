@@ -10,7 +10,7 @@
  *   - Async buffered: 50-entry high-water mark + 100ms auto-flush
  *   - Rotation: configurable max size, keep 5 historical archives (.1–.5)
  *   - Graceful close: flushes remaining entries and stops the timer
- *   - Streaming tail-read: recent() reads only last 64KB for O(1) memory
+ *   - Backward chunked read: recent() reads backward in 64KB chunks (`AUDIT_SEARCH_CHUNK_BYTES`) until `count` entries are collected
  *   - stderr mode: `--audit-log stderr` routes to process.stderr
  *
  * Non-throwing by design: telemetry failures log to stderr but never
@@ -246,8 +246,8 @@ export class AuditLogger {
 
     /**
      * Read the most recent audit entries from the log file.
-     * Uses a streaming tail-read: only the last TAIL_READ_BYTES (64 KB) are
-     * read from disk, preventing O(n) memory spikes for large audit logs.
+     * Delegates to `searchAuditFileBackward`, reading backward in 64 KB chunks
+     * (`AUDIT_SEARCH_CHUNK_BYTES`) until `count` entries are collected.
      * Used by the `memory://audit` resource.
      *
      * @param count Maximum number of entries to return (default 50)

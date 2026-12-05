@@ -68,13 +68,13 @@ export class OAuthError extends MemoryJournalMcpError {
 // Authentication Errors (401)
 // =============================================================================
 
-/**
- * Token is missing from the request
- */
 function sanitizeHeaderParam(value: string): string {
     return value.replace(/[\r\n"\\]/g, '')
 }
 
+/**
+ * Token is missing from the request
+ */
 export class TokenMissingError extends OAuthError {
     constructor(realm = 'memory-journal-mcp') {
         super(

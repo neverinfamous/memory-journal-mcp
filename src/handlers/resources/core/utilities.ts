@@ -4,7 +4,6 @@ import {
     ICON_STAR,
     ICON_BRIEFING,
 } from '../../../constants/icons.js'
-// removed ENTRY_COLUMNS
 import {
     withPriority,
     ASSISTANT_FOCUSED,

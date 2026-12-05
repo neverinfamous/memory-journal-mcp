@@ -128,7 +128,7 @@ function resolveGetConfigFn(
 ): (...args: unknown[]) => Promise<unknown> {
     if (!hasDispatcher) return createGetConfigFn(registryProvider)
     if (typeof existingListProjects !== 'function') return disabledToolStub('list_projects')
-    // [M3] Route through listProjectsFn so --tool-filter, OAuth scopes, and AuditInterceptor apply identically.
+    // [INVARIANT] Route through listProjectsFn so --tool-filter, OAuth scopes, and AuditInterceptor apply identically.
     return async (): Promise<unknown> => {
         const res = await listProjectsFn({})
         if (isRecord(res) && res['success'] === false) return res

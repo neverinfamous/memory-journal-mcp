@@ -193,10 +193,10 @@ export async function readMarkdownFilesParallel<T>(
     const errors: { file: string; error: string }[] = []
     const CONCURRENCY = 16
     for (let index = 0; index < filenames.length; index += CONCURRENCY) {
-        // eslint-disable-next-line no-await-in-loop
+        // eslint-disable-next-line no-await-in-loop -- run pre-chunk directory-pin check sequentially before each 16-file batch
         await beforeChunk?.(index)
         const chunk = filenames.slice(index, index + CONCURRENCY)
-        // eslint-disable-next-line no-await-in-loop
+        // eslint-disable-next-line no-await-in-loop -- bound concurrent file reads to 16 per chunk and preserve sorted order
         const outcomes = await Promise.all(
             chunk.map(async (filename) => {
                 try {
@@ -209,7 +209,7 @@ export async function readMarkdownFilesParallel<T>(
                 }
             })
         )
-        // eslint-disable-next-line no-await-in-loop
+        // eslint-disable-next-line no-await-in-loop -- run post-chunk directory-pin check sequentially after each 16-file batch
         await afterChunk?.(index)
         for (const item of outcomes) {
             if ('error' in item && item.error !== undefined) {

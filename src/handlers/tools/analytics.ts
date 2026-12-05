@@ -22,7 +22,6 @@ import {
 } from './schemas.js'
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
 
-// Named constants (magic value extraction)
 const INACTIVE_THRESHOLD_DAYS = 7
 
 const PROJECT_NUMBER_ERROR =
@@ -95,10 +94,6 @@ function formatCrossProjectInsightsResponse(
         time_distribution: distribution,
     }
 }
-
-// ============================================================================
-// Output Schemas
-// ============================================================================
 
 const StatisticsOutputSchema = z
     .object({
@@ -205,10 +200,6 @@ const CrossProjectInsightsOutputSchema = z
         error: z.string().optional(),
     })
     .extend(ErrorFieldsMixin.shape)
-
-// ============================================================================
-// Input Schemas
-// ============================================================================
 
 /** Strict schema — used inside handler for structured Zod errors */
 const GetStatisticsSchema = z.object({
@@ -323,10 +314,6 @@ const CrossProjectInsightsInputSchemaMcp = z.object({
     query: z.unknown().optional().describe('Anti-Hallucination Hint: get_cross_project_insights does not take a query. It analyzes all entries.'),
     limit: z.unknown().optional().describe('Anti-Hallucination Hint: get_cross_project_insights does not take a limit.'),
 })
-
-// ============================================================================
-// Tool Definitions
-// ============================================================================
 
 function executeGetStatistics(
     params: unknown,

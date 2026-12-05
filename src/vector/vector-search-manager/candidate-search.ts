@@ -85,7 +85,7 @@ export async function embedTextsSequentiallySettled(
     for (let i = startIndex; i < texts.length; i++) {
         const text = texts[i]
         if (text !== undefined) {
-            // eslint-disable-next-line no-await-in-loop
+            // eslint-disable-next-line no-await-in-loop -- sequential single-text fallback bounds peak memory and preserves order
             results.push(await embedSingleSettled(text, fallbackSingle))
         }
     }

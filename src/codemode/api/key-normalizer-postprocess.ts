@@ -29,7 +29,7 @@ const UPPER_LETTER_RE = /[A-Z]/g
 const SNAKE_KEY_CACHE = new Map<string, string>()
 const MAX_SNAKE_KEY_CACHE = 512
 
-/** Convert camelCase object keys to snake_case using a bounded LRU cache. */
+/** Convert camelCase object keys to snake_case using a fixed-size bounded Map cache. */
 export function toSnakeCaseKey(key: string): string {
     if (!HAS_UPPER_RE.test(key)) return key
     const cached = SNAKE_KEY_CACHE.get(key)
@@ -129,7 +129,7 @@ function propagateBatchProjectNumber(result: Record<string, unknown>): void {
                 item['project'] ??
                 item['project_name'] ??
                 item['projectName']
-            // [C5] Never pair the batch root project_number with an item naming another workspace.
+            // [INVARIANT] Never pair the batch root project_number with an item naming another workspace.
             const namesOtherWs =
                 (itemWs !== undefined &&
                     itemWs !== '' &&

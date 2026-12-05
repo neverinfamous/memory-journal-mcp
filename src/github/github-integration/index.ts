@@ -30,18 +30,16 @@ import type { CreateProjectResult } from './project-create.js'
 
 export type { RepoInfo, IssueDetails, PullRequestDetails }
 
-// Removed global cache pool
+import { createHash } from 'node:crypto'
+import * as path from 'node:path'
+import type { ServerRuntime } from '../../utils/maintenance-lock.js'
+import { logger } from '../../utils/logger.js'
 
 /**
  * Factory method for creating a GitHubIntegration instance.
  * Pools instances by working directory on the ServerRuntime to prevent state bleed
  * and cross-project coupling, as identified in the Copilot Security Audit.
  */
-import { createHash } from 'node:crypto'
-import * as path from 'node:path'
-import type { ServerRuntime } from '../../utils/maintenance-lock.js'
-import { logger } from '../../utils/logger.js'
-
 export function getGitHubIntegration(
     workingDir = '.',
     runtime?: ServerRuntime,

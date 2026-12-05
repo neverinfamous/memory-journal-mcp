@@ -2,7 +2,8 @@
  * Memory Journal MCP Server - GitHub Prompt Definitions
  *
  * Prompts: project-status-summary, pr-summary, code-review-prep,
- * pr-retrospective, actions-failure-digest, project-milestone-tracker
+ * pr-retrospective, actions-failure-digest, project-milestone-tracker,
+ * issue-commander, pr-commander
  */
 
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'

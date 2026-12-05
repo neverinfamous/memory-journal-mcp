@@ -190,10 +190,6 @@ export const teamCollaborationResource: InternalResourceDef = {
     },
 }
 
-// ============================================================================
-
-// Removed computeTeamCollaborationMatrix (migrated to SQLite adapter)
-
 /**
  * Get all insight resource definitions
  */

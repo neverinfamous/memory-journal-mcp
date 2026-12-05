@@ -254,7 +254,6 @@ function executeTeamDeleteEntry(
         context.config
     )
 
-    // Verify entry exists and belongs to project (if projectNumber is specified)
     if (
         !existing ||
         (existing.projectNumber !== projectNumber &&
@@ -307,10 +306,6 @@ function executeTeamDeleteEntry(
     }
 }
 
-// ============================================================================
-// Tool Definitions
-// ============================================================================
-
 function teamRestoreNotFoundResponse(
     entryId: number,
     error: string,
@@ -352,7 +347,6 @@ async function executeTeamRestoreEntry(
         context.config
     )
 
-    // Verify entry exists and belongs to project (if projectNumber is specified)
     if (
         !existing ||
         (existing.projectNumber !== projectNumber &&

@@ -1,10 +1,8 @@
 /**
  * Memory Journal MCP Server - Workflow Prompt Definitions
  *
- * Prompts: find-related, prepare-standup, prepare-retro, weekly-digest,
- * analyze-period, goal-tracker, get-context-bundle, get-recent-entries, confirm-briefing,
- * session-summary, team-session-summary, create-entry, create-team-entry,
- * update-entry, update-team-entry
+ * Prompts: session-summary, team-session-summary, create-entry, create-team-entry,
+ * update-entry, update-team-entry, project-setup
  */
 
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'

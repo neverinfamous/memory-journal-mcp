@@ -207,8 +207,9 @@ const RESOURCE_URI_ALIASES: Record<string, string> = {
 
 /**
  * Generate alias resource definitions for common hallucinated URIs.
- * Each alias clones the canonical resource but with the alias URI,
- * delegating to the canonical handler with the canonical URI.
+ * Each alias clones the canonical resource with the alias URI and
+ * forwards the caller's URI to the canonical handler so bare aliases
+ * resolve context without forcing `/default`.
  */
 function generateResourceAliases(resources: InternalResourceDef[]): InternalResourceDef[] {
     const aliases: InternalResourceDef[] = []

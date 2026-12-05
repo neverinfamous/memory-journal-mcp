@@ -306,7 +306,7 @@ export class BackupManager {
 
         const stagedTempPath = `${this.ctx.getDbPath()}.restore_tmp_${randomUUID()}`
         try {
-            // [TOCTOU] Copy with O_NOFOLLOW inside the restore lock and validate the staged
+            // [INVARIANT] Copy with O_NOFOLLOW inside the restore lock and validate the staged
             // copy directly before closing or touching the live database.
             await copyRegularFileNoFollow(backupPath, stagedTempPath)
             await assertIncomingBackupIntact(stagedTempPath)

@@ -5,7 +5,7 @@ import { isRecord } from '../../../utils/type-guards.js'
 import { getRequestContext } from '../../../utils/request-context.js'
 
 /**
- * [M10] Null/empty/non-numeric/non-positive timeouts resolve to `undefined` (server default)
+ * [INVARIANT] Null/empty/non-numeric/non-positive timeouts resolve to `undefined` (server default)
  * instead of `z.coerce.number()` turning `null`/`""` into a 0ms timeout.
  */
 const POSITIVE_TIMEOUT = z.preprocess((val) => {
@@ -20,11 +20,6 @@ const POSITIVE_TIMEOUT = z.preprocess((val) => {
     return Number.isFinite(num) && num > 0 ? Math.max(1, Math.ceil(num)) : undefined
 }, z.number().int().positive().optional())
 
-// ============================================================================
-// Tool Classification Sets
-// ============================================================================
-
-
 /**
  * Tools that require version awareness (expected_version logic)
  */
@@ -34,10 +29,6 @@ export const VERSION_AWARE_TOOL_NAMES = new Set([
     'update_entry',
     'delete_entry',
 ])
-
-// ============================================================================
-// Execution Schemas
-// ============================================================================
 
 function isDryRunControlAliasKey(k: string): boolean {
     if (k === 'dryRun' || k === 'dryrun' || k === 'dry_run') return true

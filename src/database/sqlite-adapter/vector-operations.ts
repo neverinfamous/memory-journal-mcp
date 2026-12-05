@@ -28,6 +28,7 @@ export class VectorOperations {
     }
 
     upsertVector(entryId: number, embedding: Float32Array): void {
+        // [INVARIANT] sqlite-vec vec0 requires BigInt binds for INTEGER PRIMARY KEY (entry_id).
         const bigId = BigInt(entryId)
         const db = this.connection.getNativeDb()
         const deleteStmt = db.prepare('DELETE FROM vec_embeddings WHERE entry_id = ?')

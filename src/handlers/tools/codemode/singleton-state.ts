@@ -134,11 +134,6 @@ function buildFilteredTools(
     return { tools, allEnabledTools, isSandboxReadonly }
 }
 
-/**
- * Retrieve or build a memoized JournalApi, sandbox bindings, and schema map per
- * session context and active filter/readonly configuration so WorkerSandbox RPC
- * method metadata and schema caches remain warm across invocations.
- */
 function toProjectRegistryMap(raw: Record<string, unknown>): Record<string, ProjectRegistryEntry> {
     const out: Record<string, ProjectRegistryEntry> = {}
     for (const [key, val] of Object.entries(raw)) {
@@ -178,6 +173,11 @@ function buildRegistryOpsConfig(context: ToolContext): RegistryOpsConfig {
     }
 }
 
+/**
+ * Retrieve or build a memoized JournalApi, sandbox bindings, and schema map per
+ * session context and active filter/readonly configuration so WorkerSandbox RPC
+ * method metadata and schema caches remain warm across invocations.
+ */
 export function getOrCreateCodemodeBundle(
     sessionContext: ToolContext,
     context: ToolContext,

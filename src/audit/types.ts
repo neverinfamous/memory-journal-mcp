@@ -49,7 +49,7 @@ export interface AuditEntry {
     /** Tool input arguments (omitted in redact mode) */
     args?: Record<string, unknown> | undefined
 
-    /** Estimated token count of the tool response (~4 bytes per token) */
+    /** Estimated token count of the tool response (~2.8 bytes per token via estimatePayloadTokens) */
     tokenEstimate?: number | undefined
 
     /** Optional workspace ID associated with the audited operation */

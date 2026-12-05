@@ -1,7 +1,7 @@
 /**
- * Team Search Tools - 2 tools
+ * Team Search Tools - 3 tools
  *
- * Tools: team_search, team_search_by_date_range
+ * Tools: team_search, team_search_by_date_range, team_list_deleted_entries
  */
 
 import type { JournalEntry, ToolDefinition, ToolContext } from '../../../types/index.js'

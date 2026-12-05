@@ -14,7 +14,6 @@
  *   memory://metrics/latency   — LOW_PRIORITY    — per-tool p50/p95/p99 latency percentiles
  */
 
-// Removed globalMetrics import
 import {
     withPriority,
     ASSISTANT_FOCUSED,

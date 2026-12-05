@@ -16,10 +16,6 @@ import { logger } from '../utils/logger.js'
 
 import { assertSafeDirectoryPathAsync } from '../utils/security-utils.js'
 
-// ============================================================================
-// Types
-// ============================================================================
-
 /** Entry shape from database query results */
 export interface ExportableEntry {
     id: number
@@ -42,10 +38,6 @@ export interface ExportResult {
     skipped: number
     errors?: { file: string; error: string }[]
 }
-
-// ============================================================================
-// Slug Generation
-// ============================================================================
 
 /**
  * Generate a URL-safe slug from content text.
@@ -72,10 +64,6 @@ export function generateSlug(content: string): string {
 export function generateFilename(id: number, content: string): string {
     return `${String(id)}-${generateSlug(content)}.md`
 }
-
-// ============================================================================
-// Exporter
-// ============================================================================
 
 interface ExportRelationshipRef {
     relationshipType: string
@@ -313,7 +301,7 @@ async function prepareSafeExportDir(
         let cur = target
         while (true) {
             try {
-                // eslint-disable-next-line no-await-in-loop
+                // eslint-disable-next-line no-await-in-loop -- walks ancestor directories sequentially until nearest existing path
                 return await fsPromises.realpath(cur)
             } catch {
                 const parent = resolve(cur, '..')
@@ -418,7 +406,7 @@ export async function exportEntriesToMarkdown(
     for (let index = 0; index < validEntries.length; index += CHUNK_SIZE) {
         const chunk = validEntries.slice(index, index + CHUNK_SIZE)
         // [INVARIANT] Re-verify directory pin sequentially before/after each write chunk.
-        // eslint-disable-next-line no-await-in-loop
+        // eslint-disable-next-line no-await-in-loop -- re-verify directory pin sequentially around each write chunk
         skipped += await exportVerifiedChunk(
             chunk,
             resolvedOutputDir,

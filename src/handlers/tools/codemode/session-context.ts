@@ -202,7 +202,7 @@ function injectProjectGithub(
     if (registryEntry?.path === undefined || registryEntry.path === '') return sessionContext
     const isSameAsCwd = cwdMatchesRegistryPath(registryEntry.path, process.cwd())
     if (!fullAccess && !isSameAsCwd) return sessionContext
-    // [M11] Keep the context identity when the CWD GitHub integration already applies, so the
+    // [INTENT] Keep the context identity when the CWD GitHub integration already applies, so the
     // per-context tool cache in singleton-state is not thrashed on every execution.
     if (isSameAsCwd && sessionContext.github !== undefined) return sessionContext
     try {
@@ -389,7 +389,7 @@ function resolveSessionWorkspaceAndProjectPair(
 
     const isWildcardWorkspace = validated.rawWsTrimmed === '*'
     let numericProjectId = typeof projectId === 'number' ? projectId : undefined
-    // [C3] Session scope is never guessed from keywords inside the submitted code.
+    // [INVARIANT] Session scope is never guessed from keywords inside the submitted code.
     const fallbackRepoWs =
         validated.repoRegistryKey ??
         (validated.repoLeaf !== undefined && validated.repoLeaf !== '' ? validated.repoLeaf : undefined)

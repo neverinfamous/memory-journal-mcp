@@ -124,11 +124,6 @@ function scanIdentifierWord(
 
 export { scanIdentifierWord }
 
-/**
- * Single-pass lexical scanner that strips JS comments and string literal contents
- * in a single left-to-right pass while preserving `${...}` interpolations,
- * sensitive prototype property strings, and regex literal boundaries.
- */
 function isTwoCharStripperOperator(code: string, i: number, ch: string, next: string): boolean {
     return (
         (ch === '+' && next === '+') ||
@@ -289,6 +284,11 @@ function advanceNonLiteralToken(
     return { next: i + 1, lastToken, lineReset: false }
 }
 
+/**
+ * Single-pass lexical scanner that strips JS comments and string literal contents
+ * in a single left-to-right pass while preserving `${...}` interpolations,
+ * sensitive prototype property strings, and regex literal boundaries.
+ */
 export function stripCommentsAndStrings(code: string): string {
     const len = code.length
     let out = ''

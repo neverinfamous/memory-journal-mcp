@@ -19,15 +19,15 @@ export const DEFAULT_QUERY_LIMIT = 100
 // Coercion Functions
 // =============================================================================
 
+const CANONICAL_DECIMAL_NUMBER_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/
+const CANONICAL_NON_NEG_INT_RE = /^(?:0|[1-9]\d*)$/
+
 /**
  * Coerce a value to a number. Returns `undefined` for non-numeric input
  * so Zod treats it as "not provided" instead of producing NaN.
  *
  * Usage: `z.preprocess(coerceNumber, z.number().optional())`
  */
-const CANONICAL_DECIMAL_NUMBER_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/
-const CANONICAL_NON_NEG_INT_RE = /^(?:0|[1-9]\d*)$/
-
 export function coerceNumber(val: unknown): unknown {
     if (typeof val === 'number') return Number.isFinite(val) ? val : undefined
     if (typeof val === 'string') {

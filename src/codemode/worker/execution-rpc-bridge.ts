@@ -44,6 +44,7 @@ export function createExecutionRpcBridge(
     const sendRpcRequest = (payload: Omit<RpcRequest, 'id'>): Promise<unknown> =>
         new Promise((resolve, reject) => {
             if (closed || executionLifecycle?.ended === true) {
+                // [INVARIANT] Flag postCloseActivity so worker-script marks RESULT fatal and WorkerSandbox evicts tainted workers.
                 if (executionLifecycle !== undefined) {
                     executionLifecycle.postCloseActivity = true
                 }

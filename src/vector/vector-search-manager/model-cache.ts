@@ -41,7 +41,7 @@ export function asNumberArrayLike(val: unknown): ArrayLike<number> | undefined {
 }
 
 export async function loadTransformersModule(): Promise<TransformersPipelineModule> {
-    // [PERF]: Keep dynamic specifier non-literal so tsc/eslint skip 429 @huggingface/transformers .d.ts files
+    // [INTENT] Keep dynamic specifier non-literal so tsc/eslint skip @huggingface/transformers .d.ts files
     const transformersModuleName = '@huggingface/transformers'
     const mod: unknown = await import(transformersModuleName)
     if (!isRecord(mod) || !isCallable(mod['pipeline']) || !isRecord(mod['env'])) {

@@ -125,10 +125,8 @@ export class TokenValidator {
             jose = await loadJose()
             this.joseModule = jose
 
-            // Get or refresh JWKS
             const jwks = this.getJwks(jose)
 
-            // Verify the token
             const { payload, protectedHeader } = await jose.jwtVerify(token, jwks, {
                 issuer: this.issuer,
                 audience: this.audience,
@@ -154,7 +152,6 @@ export class TokenValidator {
                 }
             }
 
-            // Extract and normalize claims
             const claims = this.extractClaims(payload, jose)
 
             if (logger.isLevelEnabled('debug')) {
@@ -178,7 +175,6 @@ export class TokenValidator {
      * Get or refresh the JWKS
      */
     private getJwks(jose: JoseNamespace): JoseModule.JWTVerifyGetKey {
-        // Check if JWKS is cached and valid
         if (this.jwks && Date.now() < this.jwksExpiry) {
             return this.jwks
         }
@@ -305,7 +301,6 @@ export class TokenValidator {
         error: unknown,
         jose: JoseNamespace | undefined
     ): TokenValidationResult {
-        // Handle jose-specific errors
         if (jose !== undefined && error instanceof jose.errors.JWTExpired) {
             logger.warning('Token has expired', {
                 module: 'AUTH',
@@ -358,7 +353,6 @@ export class TokenValidator {
             }
         }
 
-        // Handle other errors
         const message = error instanceof Error ? error.message : String(error)
 
         logger.error(`Token validation failed: ${message}`, {

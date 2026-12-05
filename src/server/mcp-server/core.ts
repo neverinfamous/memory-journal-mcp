@@ -147,6 +147,7 @@ function loadAndValidateTools(
         teamVectorManager ?? undefined
     )
     const allToolNames = new Set(allTools.map((t) => t.name))
+    // [INVARIANT] Fail fast at startup if any registered tool lacks an explicit OAuth scope mapping.
     for (const toolName of allToolNames) getRequiredScope(toolName)
     return { allTools, allToolNames }
 }

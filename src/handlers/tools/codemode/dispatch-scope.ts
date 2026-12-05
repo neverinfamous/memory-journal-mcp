@@ -316,7 +316,7 @@ function applyRootSessionInheritance(
     ) {
         paramsObj['project_number'] = projectId
     }
-    // [H2] Wildcard `'*'` only propagates automatically to read-only tools.
+    // [INVARIANT] Wildcard `'*'` only propagates automatically to read-only tools.
     const canInheritSessionWorkspace = workspaceId !== '*' || tool.annotations?.readOnlyHint === true
     if (
         !flags.callerPassedProjectOnly &&

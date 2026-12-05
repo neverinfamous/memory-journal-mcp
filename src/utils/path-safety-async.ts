@@ -33,11 +33,11 @@ async function resolveRealTargetPathAsync(targetInput: string): Promise<string> 
 
     while (currentDir !== root) {
         try {
-            // eslint-disable-next-line no-await-in-loop
+            // eslint-disable-next-line no-await-in-loop -- Sequential ancestor walk stops at first existing directory
             existingRealPath = await fsPromises.realpath(currentDir)
             break
         } catch (err: unknown) {
-            // eslint-disable-next-line no-await-in-loop
+            // eslint-disable-next-line no-await-in-loop -- Inspects failing ancestor sequentially to reject dangling symlinks
             const stat = await fsPromises.lstat(currentDir).catch(() => undefined)
             if (stat?.isSymbolicLink()) {
                 throw new PathTraversalError(

@@ -114,14 +114,6 @@ function compactOversizedObject(
     return compactedObj
 }
 
-/**
- * Automatically compacts oversized structured result payloads (objects and collections)
- * so that queries returning large datasets (e.g. 50 entries with markdown content)
- * do not fail outright when exceeding the egress limit.
- *
- * Primitive strings and numbers are deliberately left uncompacted so that raw
- * string contract tests reject properly with structured aggregation guidance.
- */
 function unboxPrimitiveSafely(
     val: object
 ): { isSymbol: true } | { isSymbol: false; prim: string | number | boolean | bigint } | undefined {
@@ -133,6 +125,14 @@ function unboxPrimitiveSafely(
     return undefined
 }
 
+/**
+ * Automatically compacts oversized structured result payloads (objects and collections)
+ * so that queries returning large datasets (e.g. 50 entries with markdown content)
+ * do not fail outright when exceeding the egress limit.
+ *
+ * Primitive strings and numbers are deliberately left uncompacted so that raw
+ * string contract tests reject properly with structured aggregation guidance.
+ */
 export function compactOversizedResult(
     rawVal: unknown,
     limitBytes: number,
@@ -407,7 +407,7 @@ export function serializeAndEnforceEgress(
             if (byteLength > egressLimit) {
                 throw new Error(`EgressLimitExceeded:${byteLength}`)
             }
-            // [SECURITY H5] Always round-trip through JSON.parse so VM objects with custom
+            // [BOUNDARY] Always round-trip through JSON.parse so VM objects with custom
             // toJSON(), stateful getters, or ArrayBuffer/Map values cannot smuggle unmeasured
             // multi-MB payloads over parentPort.postMessage structured clone.
             result.result = JSON.parse(resultJson) as unknown

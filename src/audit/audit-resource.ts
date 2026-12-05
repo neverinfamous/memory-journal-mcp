@@ -10,9 +10,9 @@
  * When telemetry logging is not configured, returns a brief informational
  * message with a setup hint.
  *
- * Uses the AuditLogger.recent() streaming tail-read (64KB window)
- * instead of loading the entire file — O(1) memory regardless of
- * telemetry log size.
+ * Uses backward 64KB chunked reads via `AuditLogger.recent()` (unscoped)
+ * and `AuditLogger.search()` across active and rotated logs (scoped),
+ * avoiding loading entire telemetry logs into memory.
  */
 
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../handlers/resources/shared.js'

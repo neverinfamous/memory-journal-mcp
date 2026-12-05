@@ -53,7 +53,7 @@ function spillConflictingReadonlyAlias(
     const existingBools = slots
         .map((s) => obj[s])
         .filter((x): x is boolean => typeof x === 'boolean')
-    // [SECURITY] Preserve an already-recorded conflict across the canonical slots untouched.
+    // [INVARIANT] Preserve an already-recorded conflict across the canonical slots untouched.
     if (existingBools.length > 1 && existingBools.some((x) => x !== existingBools[0])) {
         return
     }
@@ -68,7 +68,7 @@ function spillConflictingReadonlyAlias(
             return
         }
     }
-    // [SECURITY] All 3 readonly slots hold `!val`; overwrite a non-canonical slot so
+    // [INVARIANT] All 3 readonly slots hold `!val`; overwrite a non-canonical slot so
     // downstream `validateReadonlyAliasConflicts` still fails closed.
     obj['readOnly'] = val
 }
@@ -398,7 +398,6 @@ export function normalizeGenericFieldAliases(
 function renameSimpleFieldAliases(obj: Record<string, unknown>, methodName?: string): void {
     const isAuditLog = methodName !== undefined && AUDIT_LOG_USER_METHODS.has(methodName)
     const isGitSort = methodName !== undefined && GIT_SORT_BY_METHODS.has(methodName)
-    // High H-2 fixed: delete obj['msg'] (not obj['message'])
     for (const [src, dst] of [
         ['user', 'target_user'],
         ['severity', 'flag_type'],

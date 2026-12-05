@@ -5,7 +5,7 @@
  * invocations. Write/admin tools are always logged; read-scoped
  * tools are logged only when `--audit-reads` is enabled.
  *
- * Each entry includes a `tokenEstimate` (~4 bytes per token)
+ * Each entry includes a `tokenEstimate` (~2.8 bytes per token via `estimatePayloadTokens`)
  * computed from the serialized result size.
  *
  * The interceptor is injected into the tool handler cache

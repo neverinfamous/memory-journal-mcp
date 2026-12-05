@@ -1,8 +1,7 @@
 /**
  * memory-journal-mcp - Sandbox Factory
  *
- * Mode selection factory for choosing between VM and Worker sandboxes.
- * Allows runtime configuration of the sandbox mode.
+ * Worker sandbox factory and pool creation helpers.
  */
 
 import { WorkerSandbox, WorkerSandboxPool } from './worker-sandbox.js'

@@ -84,16 +84,6 @@ const STMT_START_PREV_TOKENS = new Set([
     '', ';', ':label', '{', '}block', ')ctrl', 'else', 'do', 'try', 'finally', 'export', 'break', 'continue', 'debugger',
 ])
 
-/**
- * Transform user code so the last expression statement gets an
- * implicit `return`, enabling the IIFE wrapper to propagate the value.
- *
- * Examples:
- *   `mj.help()`                       → `return mj.help()`
- *   `const r = await foo(); r`        → `const r = await foo(); return r`
- *   `return 42`                       → `return 42`          (no change)
- *   `for (const x of xs) { ... }`    → unchanged             (control flow)
- */
 function scanStringStep(
     trimmed: string,
     i: number,
@@ -308,6 +298,16 @@ function findLastStatementBoundary(trimmed: string): number {
     return s.lastBoundary
 }
 
+/**
+ * Transform user code so the last expression statement gets an
+ * implicit `return`, enabling the IIFE wrapper to propagate the value.
+ *
+ * Examples:
+ *   `mj.help()`                       → `return mj.help()`
+ *   `const r = await foo(); r`        → `const r = await foo(); return r`
+ *   `return 42`                       → `return 42`          (no change)
+ *   `for (const x of xs) { ... }`    → unchanged             (control flow)
+ */
 export function transformAutoReturn(code: string): string {
     let trimmed = code.trimEnd()
     if (!trimmed) return code

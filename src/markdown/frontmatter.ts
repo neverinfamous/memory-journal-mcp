@@ -1,13 +1,8 @@
 /**
  * memory-journal-mcp — Frontmatter Parser & Serializer
  *
- * Hand-rolled YAML frontmatter parser (~100 lines) for zero-dependency
- * markdown interoperability. Supports scalar values, string arrays,
- * and object arrays (for relationships).
- *
- * Design rationale: Avoids adding a YAML parsing dependency (js-yaml,
- * yaml, etc.) to keep supply-chain surface minimal. The subset of YAML
- * used by MJ frontmatter is simple enough to parse with line splitting.
+ * Strict JSON frontmatter parser and serializer with Zod schema validation.
+ * Supports scalar values, string arrays, anchors, and relationship objects.
  */
 
 import { z } from 'zod'
@@ -144,16 +139,6 @@ export function serializeFrontmatter(data: FrontmatterData | null | undefined): 
 // Parser
 // ============================================================================
 
-/**
- * Parse a markdown file with YAML frontmatter.
- *
- * - First line must be `---`
- * - Frontmatter ends at the next `---` line
- * - Supports: scalar values, string arrays (`- item`), relationship objects
- * - Returns validated metadata + body content
- *
- * @throws Error if frontmatter is malformed or fails validation
- */
 const MAX_FM_HEADER_SCAN_CHARS = 200_005
 
 function findFrontmatterClosingFence(
@@ -185,6 +170,15 @@ function findFrontmatterClosingFence(
     throw new Error('Invalid frontmatter: Found opening --- fence but no closing --- fence')
 }
 
+/**
+ * Parse a markdown file with strict JSON frontmatter.
+ *
+ * - First line must be `---`, closing at the next `---` line
+ * - Content between fences must be a strict JSON object (`{ ... }`)
+ * - Returns Zod-validated metadata + body content
+ *
+ * @throws Error if frontmatter is malformed or fails validation
+ */
 export function parseFrontmatter(content: string): ParseResult {
     const withoutBom = content.charCodeAt(0) === 0xfeff ? content.slice(1) : content
     const firstNl = withoutBom.indexOf('\n')

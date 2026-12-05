@@ -44,7 +44,7 @@ export const READ_NOFOLLOW_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NOFOL
 async function hasSymlinkAncestorAsync(currentPath: string, root: string): Promise<boolean> {
     let current = currentPath
     for (;;) {
-        // eslint-disable-next-line no-await-in-loop
+        // eslint-disable-next-line no-await-in-loop -- sequential ancestor walk short-circuits on first symlink
         const st = await fs.promises.lstat(current).catch(() => null)
         if (st?.isSymbolicLink() === true) return true
         if (current === root) return false
@@ -149,14 +149,14 @@ async function getShippedSkillsDirAsync(): Promise<string | undefined> {
         const thisFile = fileURLToPath(import.meta.url)
         let dir = path.dirname(thisFile)
         for (;;) {
-            // eslint-disable-next-line no-await-in-loop
+            // eslint-disable-next-line no-await-in-loop -- sequential ancestor walk terminates at nearest package.json
             const hasPkg = await fs.promises.access(path.join(dir, 'package.json')).then(
                 () => true,
                 () => false
             )
             if (hasPkg) {
                 const shipped = path.join(dir, 'skills')
-                // eslint-disable-next-line no-await-in-loop
+                // eslint-disable-next-line no-await-in-loop -- terminal probe inside ancestor walk; returns immediately
                 const hasShipped = await fs.promises.access(shipped).then(
                     () => true,
                     () => false

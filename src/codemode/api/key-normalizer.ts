@@ -469,7 +469,7 @@ function resolveContentLikeKey(startKey: string, ctx: KeyContext): string {
         } else if (isUpdateEntry && (snakeKey === 'name' || snakeKey === 'heading' || snakeKey === 'subject')) {
             if (!hasDefinedKey(obj, 'title') && !hasDefinedKey(result, 'title')) snakeKey = 'title'
         } else if (isCreateEntry || isUpdateEntry) {
-            // [H6] Only entry mutations redirect message/description/... into `content`; project,
+            // [INVARIANT] Only entry mutations redirect message/description/... into `content`; project,
             // milestone, member, or config mutations keep their own `name`/`description` keys.
             if (!hasDefinedKey(obj, 'content') && !hasDefinedKey(result, 'content')) {
                 snakeKey = 'content'

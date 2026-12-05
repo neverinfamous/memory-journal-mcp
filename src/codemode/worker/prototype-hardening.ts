@@ -234,14 +234,6 @@ function collectIntlSegmentPrototypes(): [object | null, object | null] {
     }
 }
 
-/**
- * Neuters `.constructor` on all outer function prototypes so untrusted scripts
- * inside `vm` cannot traverse `fn['con'+'structor']` to reach the outer realm's
- * Function/AsyncFunction/GeneratorFunction constructors.
- *
- * Returns the labels of hardening steps that failed (empty when all succeeded).
- * A single warning is written to stderr because the worker has no logger.
- */
 function collectGeneratorAndIteratorPrototypes(): (object | null)[] {
     const AsyncFnProto = Reflect.getPrototypeOf(async function () {
         /* noop */
@@ -290,6 +282,14 @@ function collectGeneratorAndIteratorPrototypes(): (object | null)[] {
     ]
 }
 
+/**
+ * Neuters `.constructor` on all outer function prototypes so untrusted scripts
+ * inside `vm` cannot traverse `fn['con'+'structor']` to reach the outer realm's
+ * Function/AsyncFunction/GeneratorFunction constructors.
+ *
+ * Returns the labels of hardening steps that failed (empty when all succeeded).
+ * A single warning is written to stderr because the worker has no logger.
+ */
 export function hardenOuterFunctionPrototypes(): string[] {
     const failures: string[] = []
     const noopConstructor = Object.freeze((): never => {

@@ -131,11 +131,6 @@ function parsePreparedStatementArgs(rawArgs: string): unknown[] | null {
     return parsed
 }
 
-/**
- * Auto-heals prepared statement execution patterns (db.prepare(...).run(...), stmt.run(...))
- * into corresponding canonical mj.* API calls. Requires both `.prepare(` and `.run/.get/.all(`
- * outside string literals/comments so prose/literals inside valid `mj.*` calls are never rewritten.
- */
 const REAL_MJ_API_CALL_RE =
     /\bmj\s*\.\s*(?:core|search|admin|team|analytics|relationships|io|git|backup|github|executeCode|help|readResource|getContext|createEntry|searchEntries|getRecentEntries|getEntryById|updateEntry|deleteEntry|listTags)\b/
 
@@ -296,6 +291,11 @@ function extractPreparedSqlAndRunArgs(
 
 const MAX_PREPARED_RECOVERY_LENGTH = 32_768
 
+/**
+ * Auto-heals prepared statement execution patterns (db.prepare(...).run(...), stmt.run(...))
+ * into corresponding canonical mj.* API calls. Requires both `.prepare(` and `.run/.get/.all(`
+ * outside string literals/comments so prose/literals inside valid `mj.*` calls are never rewritten.
+ */
 export function extractAndRecoverPreparedStatementCode(code: string): string | null {
     if (
         !code ||

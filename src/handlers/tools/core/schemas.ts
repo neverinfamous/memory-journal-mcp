@@ -28,14 +28,7 @@ import {
     relationshipTypeEnumError,
 } from '../schemas.js'
 
-// ============================================================================
-// Shared Constants
-// ============================================================================
 const MAX_SEARCH_LIMIT = 500
-
-// ============================================================================
-// Core Schemas
-// ============================================================================
 
 export const CreateEntrySchema = z.preprocess(
     (val: unknown) => healAgentHallucinations(val),
@@ -366,10 +359,6 @@ export const GetRecentEntriesSchemaMcp = z.preprocess(
     })
 )
 
-// ============================================================================
-// History Schemas
-// ============================================================================
-
 export const GetEntryHistorySchema = z
     .object({
         entry_id: z.preprocess(coerceIntString, z.number().int().positive()),
@@ -404,10 +393,6 @@ export const GetEntryHistoryOutputSchema = z
         error: z.string().optional(),
     })
     .extend(ErrorFieldsMixin.shape)
-
-// ============================================================================
-// Testing/Misc Schemas
-// ============================================================================
 
 export const TagsListOutputSchema = z
     .object({

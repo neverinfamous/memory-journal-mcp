@@ -228,12 +228,12 @@ function isNestedPlainRecord(val: unknown): val is Record<string, unknown> {
     return typeof val === 'object' && val !== null && !Array.isArray(val)
 }
 
+const MAX_NESTED_CONTEXT_BYTES = 128 * 1024
+
 /**
  * Extracts and normalizes a `context` payload from nested `executeCode` arguments,
  * wrapping strings and arrays safely to match top-level `buildSandboxUserContext`.
  */
-const MAX_NESTED_CONTEXT_BYTES = 128 * 1024
-
 export function extractNestedContextRecord(
     argRec: Record<string, unknown> | undefined,
     preParsedContext?: Record<string, unknown>

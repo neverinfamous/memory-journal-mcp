@@ -71,7 +71,7 @@ function resolveCoreGroupRedirect(
     if (resolvedKey === 'projects' || resolvedKey === 'project' || key === 'projects' || key === 'project') {
         return { matched: true, value: api['projects'] }
     }
-    // [M7] semantic_search / get_vector_index_stats / list_deleted_entries are `search`-group tools.
+    // [INTENT] semantic_search / get_vector_index_stats / list_deleted_entries are `search`-group tools.
     if (resolvedKey === 'semanticSearch' || key === 'semantic_search') {
         return { matched: true, value: getPropOrSnake(api['search'], 'semantic_search', 'semanticSearch') }
     }

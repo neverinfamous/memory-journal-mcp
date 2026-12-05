@@ -2,8 +2,7 @@
  * Metrics Accumulator
  *
  * In-memory, Map-based accumulator for tool call telemetry.
- * No external dependencies. Exposes a singleton `globalMetrics` instance
- * that the interceptor and resource handlers share.
+ * Managed per server instance via `ServerRuntime.metrics`.
  *
  * Per-tool data collected:
  *   - callCount      — total invocations
@@ -46,10 +45,6 @@ const MetricsStateSchema = z
     })
     .loose()
 
-// ============================================================================
-// Types
-// ============================================================================
-
 export interface ToolMetrics {
     callCount: number
     errorCount: number
@@ -84,10 +79,6 @@ export interface SystemMetrics {
     nodeVersion: string
     platform: string
 }
-
-// ============================================================================
-// Accumulator
-// ============================================================================
 
 const MAX_METRIC_KEYS = 1000
 const MAX_DEPRECATION_WARNINGS = 500
@@ -171,7 +162,6 @@ export class MetricsAccumulator {
         if (opts.isError) m.errorCount++
         m.lastCalledAt = new Date().toISOString()
 
-        // Feed latency tracker for percentile computation
         this.latencyTracker.record(metricKey, opts.durationMs)
     }
 
@@ -464,9 +454,3 @@ export class MetricsAccumulator {
         }
     }
 }
-
-// ============================================================================
-// Singleton
-// ============================================================================
-
-// REMOVED: globalMetrics singleton. Use ServerRuntime.metrics instead.

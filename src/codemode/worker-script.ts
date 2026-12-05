@@ -41,7 +41,7 @@ import {
 } from './worker/script-and-metadata-cache.js'
 import { hasUnbalancedClosingDelimiter, stripCommentsAndStrings } from './security-stripper.js'
 
-// [L4] Hardening failures are fatal: refuse to execute any user code in a half-hardened realm.
+// [INVARIANT] Hardening failures are fatal: refuse to execute any user code in a half-hardened realm.
 const hardeningFailures = hardenOuterFunctionPrototypes()
 const hardeningError =
     hardeningFailures.length > 0
@@ -64,7 +64,7 @@ function postExecutionFailure(reason: unknown): void {
         metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
         ...(formatted.stack !== undefined ? { stack: formatted.stack } : {}),
     }
-    // [H1] Mark async-error failures fatal so WorkerSandbox evicts any still-running background timers/microtasks.
+    // [INVARIANT] Mark async-error failures fatal so WorkerSandbox evicts any still-running background timers/microtasks.
     try {
         parentPort?.postMessage({ type: 'RESULT', id, result, fatal: true })
     } catch {
@@ -280,7 +280,7 @@ async function executeCode(
         }
         return { success: true, result, metrics }
     } catch (err) {
-        // [L2] Close lifecycle, timers, and RPC bridge BEFORE formatVmErrorResult invokes
+        // [INVARIANT] Close lifecycle, timers, and RPC bridge BEFORE formatVmErrorResult invokes
         // untrusted [Symbol.toPrimitive]/toString() hooks on thrown sandbox values.
         teardownSandboxExecution(executionLifecycle, activeTimers)
         bridge.closeBridge('Sandbox execution failed')
@@ -388,7 +388,7 @@ async function handleExecuteMessage(msg: ExecuteWorkerMessage): Promise<void> {
                 healingEnabled: msg.healingEnabled,
             }
         )
-        // [M11] Close the RPC bridge strictly BEFORE serializeAndEnforceEgress invokes
+        // [INVARIANT] Close the RPC bridge strictly BEFORE serializeAndEnforceEgress invokes
         // untrusted toJSON()/getters so egress hooks cannot dispatch live Host RPCs.
         teardownExecutionLifecycle(executionLifecycle, activeTimers, bridge, 'Sandbox execution ended')
         // Serialize and run toJSON()/getters BEFORE draining V8 microtasks via hostSetImmediate

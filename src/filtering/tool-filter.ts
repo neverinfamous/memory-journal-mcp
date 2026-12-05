@@ -157,16 +157,6 @@ function applyExclude(enabledTools: Set<string>, name: string): void {
     }
 }
 
-/**
- * Parse a tool filter string into configuration
- *
- * Syntax:
- * - `starter` - Use starter preset (whitelist mode)
- * - `core,search` - Enable specific groups (whitelist mode)
- * - `full,-admin` - All tools except admin group
- * - `starter,-delete_entry` - Starter without specific tool
- * - `+semantic_search` - Add specific tool to current set
- */
 function warnUnknownFilterTokens(unknownTokens: readonly string[]): void {
     if (unknownTokens.length === 1) {
         logger.warning(`Tool filter references unknown tool or group '${unknownTokens[0] ?? ''}'`, {
@@ -183,6 +173,16 @@ function warnUnknownFilterTokens(unknownTokens: readonly string[]): void {
     }
 }
 
+/**
+ * Parse a tool filter string into configuration
+ *
+ * Syntax:
+ * - `starter` - Use starter preset (whitelist mode)
+ * - `core,search` - Enable specific groups (whitelist mode)
+ * - `full,-admin` - All tools except admin group
+ * - `starter,-delete_entry` - Starter without specific tool
+ * - `+semantic_search` - Add specific tool to current set
+ */
 export function parseToolFilter(filterString: string): ToolFilterConfig {
     if (filterString.length > MAX_TOOL_FILTER_LENGTH) {
         throw new ValidationError(

@@ -177,7 +177,7 @@ function appendTeamShimGroup(targets: string[], ...candidates: (string | undefin
         : targets
 }
 
-/** [M7] Enforce read-only filters, mutating target activation, and explicit `-tool`/`-group` exclusions on dummy aliases. */
+/** [INVARIANT] Enforce read-only filters, mutating target activation, and explicit `-tool`/`-group` exclusions on dummy aliases. */
 export function isDummyToolAllowedByFilter(
     name: string,
     filterConfig: ToolFilterConfig,
@@ -216,7 +216,7 @@ export function isDummyToolAllowedByFilter(
     return true
 }
 
-/** [M7] Check whether an autonomous unknown-tool shim call is blocked by active filter rules or read-only mode. */
+/** [INTENT] Check whether an autonomous unknown-tool shim call is blocked by active filter rules or read-only mode. */
 export function isAutonomousShimBlockedByFilter(
     requestedTool: string,
     matchingPromptName: string | undefined,

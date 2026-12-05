@@ -181,14 +181,6 @@ function scopeToDenialCategory(requiredScope: string): AuditCategory {
     return 'read'
 }
 
-/**
- * Enforces unified access boundaries for tools, resources, prompts, and protocol list methods.
- *
- * 1. Team Boundary Check (Fail-closed):
- *    Requires either a TEAM_AUTHOR environment variable or an active, valid OAuth session.
- * 2. Scope Validation:
- *    Ensures the active session possesses the required scope for the target operation.
- */
 function isTeamAccessTarget(
     targetName: string,
     targetType: 'resource' | 'tool' | 'prompt' | 'protocol',
@@ -212,6 +204,14 @@ function isTeamAccessTarget(
     return isTeamToolOrPromptName(targetName.trim())
 }
 
+/**
+ * Enforces unified access boundaries for tools, resources, prompts, and protocol list methods.
+ *
+ * 1. Team Boundary Check (Fail-closed):
+ *    Requires either a TEAM_AUTHOR environment variable or an active, valid OAuth session.
+ * 2. Scope Validation:
+ *    Ensures the active session possesses the required scope for the target operation.
+ */
 export function enforceAccessBoundary(
     targetName: string,
     targetType: 'resource' | 'tool' | 'prompt' | 'protocol',

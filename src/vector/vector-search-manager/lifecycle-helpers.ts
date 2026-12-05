@@ -390,7 +390,7 @@ export async function disposePipelineHandle(pipeline: unknown): Promise<void> {
 }
 
 /**
- * Verify `vec_journal_entries` exists and matches model dimensions; recreate on mismatch.
+ * Verify `vec_embeddings` exists and matches model dimensions; recreate on mismatch.
  */
 export function verifyVecTableSchema(
     dbAdapter: IDatabaseAdapter,
@@ -443,7 +443,7 @@ export function verifyVecTableSchema(
                 dbAdapter.setVectorMetadata('dimensions', dimensions.toString())
                 dbAdapter.setVectorMetadata('embedding_format_version', EMBEDDING_FORMAT_VERSION)
             })
-            logger.info(`Created new vec_journal_entries table with ${dimensions} dimensions`)
+            logger.info(`Created new vec_embeddings table with ${dimensions} dimensions`)
         } catch (err) {
             logger.error('Failed to recreate vector table', { error: err })
             throw err

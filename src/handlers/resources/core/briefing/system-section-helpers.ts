@@ -56,7 +56,7 @@ export function resolveProjectRoot(startPath?: string): string {
 async function findPackageJsonRootAsync(startDir: string): Promise<string | undefined> {
     let current = path.resolve(startDir)
     while (current !== path.dirname(current)) {
-        // eslint-disable-next-line no-await-in-loop
+        // eslint-disable-next-line no-await-in-loop -- sequential ancestor walk terminates at first package.json
         const exists = await fsPromises.access(path.join(current, 'package.json')).then(
             () => true,
             () => false

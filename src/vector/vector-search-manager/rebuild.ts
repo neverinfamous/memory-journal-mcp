@@ -261,7 +261,7 @@ async function processPageBatchesSequentially(
     for (let batchOffset = 0; batchOffset < toEmbed.length; batchOffset += ctx.batchSize) {
         if (isManagerDisposed(ctx.manager)) break
         const batch = toEmbed.slice(batchOffset, batchOffset + ctx.batchSize)
-        // eslint-disable-next-line no-await-in-loop
+        // eslint-disable-next-line no-await-in-loop -- sequential batches bound peak heap and honor mid-loop disposal
         const didEmbed = await processBatch(ctx.manager, ctx.dbAdapter, batch, ctx.stats, pageAnchorPaths)
         if (didEmbed) anyEmbedded = true
         if (isManagerDisposed(ctx.manager)) break
@@ -272,7 +272,7 @@ async function processPageBatchesSequentially(
                 typeof ctx.manager.registerDisposeWakeup === 'function'
                     ? (fn: () => void): (() => void) => ctx.manager.registerDisposeWakeup(fn)
                     : undefined
-            // eslint-disable-next-line no-await-in-loop
+            // eslint-disable-next-line no-await-in-loop -- inter-batch pacing delay yields event loop between sequential batches
             await sleepCancelableDelay(yieldMs, registerWakeup, setTimeoutFn)
         }
         if (isManagerDisposed(ctx.manager)) break
@@ -285,7 +285,7 @@ async function processPageBatchesSequentially(
             failed: ctx.stats.errorsCount,
         })
         if (ctx.progress !== undefined || getRequestContext()?.progress !== undefined) {
-            // eslint-disable-next-line no-await-in-loop
+            // eslint-disable-next-line no-await-in-loop -- emit ordered progress notifications after each completed batch
             await sendProgress(
                 ctx.progress,
                 processedTotal,
@@ -322,24 +322,24 @@ async function runRebuildPagesSequentially(
                 failed: ctx.stats.errorsCount,
             })
             if (ctx.progress !== undefined || getRequestContext()?.progress !== undefined) {
-                // eslint-disable-next-line no-await-in-loop
+                // eslint-disable-next-line no-await-in-loop -- emit ordered progress notification for fully-skipped page
                 await sendProgress(ctx.progress, processedTotal, ctx.totalEntries, `Indexing... (${ctx.stats.indexed} indexed, ${ctx.stats.skipped} skipped)`)
             }
         } else {
-            // Batch-prefetch anchors once per 200-entry page (zero N+1)
+            // Batch-prefetch anchors once per page (zero N+1)
             const pageAnchorPaths = prefetchAnchorPathsMap(
                 ctx.dbAdapter,
                 toEmbed.map((e) => e.id),
                 ctx.wsScope
             )
-            // eslint-disable-next-line no-await-in-loop
+            // eslint-disable-next-line no-await-in-loop -- process pages sequentially to preserve keyset cursor order and bound RSS
             pageEmbedded = await processPageBatchesSequentially(ctx, toEmbed, entries.length, offset, pageAnchorPaths)
         }
         if (isManagerDisposed(ctx.manager)) break
         if (pageEmbedded) {
             ctx.lastYieldMs = performance.now()
         } else if (performance.now() - ctx.lastYieldMs >= 16) {
-            // eslint-disable-next-line no-await-in-loop
+            // eslint-disable-next-line no-await-in-loop -- cooperative event-loop yield when skipped pages exceed 16ms budget
             await new Promise((resolve) => setTimeoutFn(resolve, 0))
             ctx.lastYieldMs = performance.now()
         }

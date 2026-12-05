@@ -315,10 +315,6 @@ export function executeTeamVisualizeRelationships(
     }
 }
 
-// ============================================================================
-// Helpers
-// ============================================================================
-
 function isInScopedGraphPartition(
     entry: { workspaceId?: string; projectNumber?: number | null } | null | undefined,
     wsId: string,

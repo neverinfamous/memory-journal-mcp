@@ -83,7 +83,7 @@ export function createEntriesDomainProxy(target: Record<string, unknown>): unkno
         get(targetFn, p, receiver): unknown {
             if (p in targetFn) return Reflect.get(targetFn, p, receiver) as unknown
             if (typeof p === 'string') {
-                // [M7] Exact aliases are checked before the fuzzy group-namespace fallback.
+                // [INVARIANT] Exact aliases are checked before the fuzzy group-namespace fallback.
                 if (ENTRY_SEARCH_ALIASES.has(p) && typeof searchFn === 'function') return searchFn
                 if (ENTRY_CREATE_ALIASES.has(p) && typeof createFn === 'function') return createFn
                 if (ENTRY_GET_ALIASES.has(p) && typeof getFn === 'function') return getFn

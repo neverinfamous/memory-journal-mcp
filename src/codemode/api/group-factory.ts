@@ -52,15 +52,6 @@ export function toolNameToMethodName(toolName: string, groupName: string): strin
     return name.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())
 }
 
-/**
- * Create a group API from tool definitions.
- * Each tool becomes a method on the group object.
- *
- * @param groupName - Tool group name (e.g., 'core', 'search')
- * @param tools - Tool definitions for this group
- * @param dispatcher - Optional SEC-1.1 dispatch gate; when provided, calls go
- *   through callTool() rather than tool.handler() for full middleware enforcement.
- */
 function invokeGroupToolMethod(
     tool: ToolDefinition,
     methodName: string,
@@ -137,6 +128,15 @@ function invokeGroupToolMethod(
     }
 }
 
+/**
+ * Create a group API from tool definitions.
+ * Each tool becomes a method on the group object.
+ *
+ * @param groupName - Tool group name (e.g., 'core', 'search')
+ * @param tools - Tool definitions for this group
+ * @param dispatcher - Optional SEC-1.1 dispatch gate; when provided, calls go
+ *   through callTool() rather than tool.handler() for full middleware enforcement.
+ */
 export function createGroupApi(
     groupName: string,
     tools: ToolDefinition[],

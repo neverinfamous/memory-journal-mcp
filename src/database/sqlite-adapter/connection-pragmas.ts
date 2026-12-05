@@ -60,6 +60,7 @@ export function applyNativePragmas(db: Database): void {
     db.pragma('trusted_schema = OFF')
     db.pragma('temp_store = MEMORY')
     db.pragma('cache_size = -64000')
+    // [INVARIANT] Skip mmap_size when SQLCipher is active: SQLite mmap bypasses page-level cipher hooks.
     if (!hasSqlCipherKey()) {
         db.pragma('mmap_size = 268435456')
     }

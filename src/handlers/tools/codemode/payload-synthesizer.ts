@@ -40,7 +40,7 @@ export const CODE_ALIAS_KEYS = [
     'script_content', 'js_code', 'code_string', 'instruction', 'instructions',
 ] as const
 
-/** [M10] Scope/metadata keys never mistaken for executable code. */
+/** [INVARIANT] Scope/metadata keys never mistaken for executable code. */
 export const NON_CODE_PARAM_KEYS = new Set([
     'repo', 'repo_name', 'repoName', 'repository', 'workspace_id', 'workspaceId', 'workspace',
     'target_workspace_id', 'targetWorkspaceId', 'entry_id', 'entryId', 'id', 'expected_version',
@@ -358,7 +358,7 @@ function transformInitialExecutionCode(
               }
             : validationFailure(UNRECOVERABLE_PAYLOAD_MSG)
     }
-    // [C4] Recovered JS is final; never re-synthesize it into an entry mutation.
+    // [INVARIANT] Recovered JS is final; never re-synthesize it into an entry mutation.
     const beforeNl = healed
     const alreadySynthesized = jsonRecovered || healRes.synthesized
     if (!alreadySynthesized) healed = synthesizeNaturalLanguageOrEntryPayload(healed, input, params)
@@ -402,7 +402,7 @@ function recoverMissingExecutionCode(
         }
     }
 
-    // [H7] A non-empty payload/entry that cannot be recovered must fail, not report sandbox status.
+    // [INVARIANT] A non-empty payload/entry that cannot be recovered must fail, not report sandbox status.
     if (candidate !== undefined && Object.keys(candidate).length > 0) {
         return validationFailure(UNRECOVERABLE_PAYLOAD_MSG)
     }

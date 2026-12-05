@@ -32,7 +32,6 @@ export class PathTraversalError extends SecurityError {
  * @throws PathTraversalError on any traversal indicator
  */
 export function decodeSafeDirPath(dirPath: string, skipRawDotCheck = false): string {
-    // 1. Reject encoded path separators/dots/nulls and raw null bytes before decoding
     if (/%2f|%5c|%2e|%00/i.test(dirPath) || dirPath.includes('\0')) {
         throw new PathTraversalError(dirPath)
     }
@@ -68,8 +67,6 @@ function resolveRealTargetPath(targetInput: string): string {
     const normalizedInput = pathMod === path.win32 ? targetInput.replace(/\//g, '\\') : targetInput
     const resolved = pathMod.resolve(normalizedInput)
 
-    // 2. Resolve realpath iteratively by stepping up the tree until an existing directory is found.
-    // This prevents symlink traversal bypasses where the final node does not exist but a parent is a symlink pointing outside.
     const root = pathMod.parse(resolved).root
     let currentDir = resolved
     let existingRealPath = ''
@@ -115,7 +112,6 @@ const ALLOWED_ROOTS_CACHE_TTL_MS = 2_000
 const ALLOWED_ROOTS_CACHE_MAX = 128
 const allowedRootsCache = new Map<string, { expiresAt: number; roots: string[] }>()
 
-/** Resolve configured IO roots to real paths (cached 2s per rawRoots tuple; falls back on missing). */
 export function buildAllowedRootsCacheKey(rawRoots: readonly string[]): string {
     const hasRelative = rawRoots.some((r) => !selectPathModule(r).isAbsolute(r))
     return hasRelative ? `${process.cwd()}\0${rawRoots.join('\0')}` : rawRoots.join('\0')
@@ -148,8 +144,8 @@ export function setCachedAllowedRoots(cacheKey: string, roots: string[], now = D
     allowedRootsCache.set(cacheKey, { expiresAt: now + ALLOWED_ROOTS_CACHE_TTL_MS, roots })
 }
 
+/** Resolve configured IO roots to real paths (cached 2s per rawRoots tuple; fails closed if empty or unresolvable). */
 function resolveAllowedRoots(rawRoots: string[]): string[] {
-    // 3. Define safe boundaries
     if (rawRoots.length === 0) {
         throw new PathTraversalError(
             'No allowed input/output roots configured for sandbox boundary. Please configure ALLOWED_IO_ROOTS env variable or pass --allowed-io-roots with absolute paths (e.g. C:\\my\\path) to enable filesystem operations.'
@@ -266,16 +262,6 @@ export function hasWinReservedDeviceSegment(targetPath: string): boolean {
     return false
 }
 
-/**
- * Validates that a directory path is strictly bounded within the active memory journal context.
- *
- * This enforces strict file-system isolation. The target path MUST reside within:
- * 1. The current working directory (where the server was started)
- * 2. OR any explicitly configured path inside the PROJECT_REGISTRY map.
- *
- * @param dirPath - The directory path to validate
- * @throws PathTraversalError if the path escapes the sandboxed boundaries
- */
 const UNC_OR_WIN_DEVICE_PREFIX_RE = /^[\\/]{2}/
 
 function extractUncShareRoot(rawPath: string): { hostShare: string; segments: string[] } | null {
@@ -319,6 +305,14 @@ export function hasUncOrWinDevicePrefix(targetPath: string, providedRoots: reado
     return !isWithinLogicalUncRoot(trimmed, providedRoots)
 }
 
+/**
+ * Validates that a directory path is structurally safe and resolves within `providedRoots`.
+ * Fails closed if `providedRoots` is empty or cannot be resolved.
+ *
+ * @param dirPath - The directory path to validate
+ * @param providedRoots - Explicit allowed IO root paths
+ * @throws PathTraversalError if the path escapes the sandboxed boundaries
+ */
 export function assertSafeDirectoryPath(dirPath: string, providedRoots: string[]): void {
     if (
         dirPath.trim() === '' ||

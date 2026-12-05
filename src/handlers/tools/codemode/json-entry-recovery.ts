@@ -129,7 +129,7 @@ function extractRecoveredEntryContentAndTitle(
     const extractedContent = extractContentField(code)
     if (extractedContent === null || extractedContent.content === '') return null
 
-    // [C4] Field regexes scan the code with content and title match spans removed by exact index,
+    // [INVARIANT] Field regexes scan the code with content and title match spans removed by exact index,
     // so `content: 'default', workspace_id: 'default'` never erases `workspace_id`.
     const scanWithTitle = removeSpan(code, extractedContent.span)
     const titleCandidates = scanWithTitle.match(/\btitle\s*:/gi)

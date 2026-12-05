@@ -180,10 +180,6 @@ export function normalizeNfkcIfNonAscii(value: string): string {
     return value
 }
 
-/**
- * Scans a quoted string literal starting just after the opening quote.
- * Returns the unescaped content and the index after the closing quote.
- */
 const MAX_SENSITIVE_SCAN_CHARS = 65
 
 interface BoundedLiteralState {
@@ -266,6 +262,7 @@ function feedPlainSpanToLiteralState(
 
 /**
  * Scans a quoted string literal starting just after its opening `quote` character.
+ * Returns the unescaped content, the index after the closing quote, and sensitivity flag.
  */
 export function scanQuotedLiteral(
     code: string,

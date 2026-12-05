@@ -73,7 +73,7 @@ async function verifyPrefixSegmentsAsync(
     let currentPath = startPath
     for (const seg of segments) {
         currentPath = path.join(currentPath, seg)
-        // eslint-disable-next-line no-await-in-loop
+        // eslint-disable-next-line no-await-in-loop -- sequential prefix walk rejects symlinked/non-dir segments before descent
         const segStat = await fs.promises.lstat(currentPath)
         if (segStat.isSymbolicLink() || !segStat.isDirectory()) return false
     }
@@ -237,7 +237,7 @@ async function drainCountDirBatchAsync(
     while (offset < queue.length && budget.visited < MAX_WALK_ENTRIES) {
         const nextOffset = Math.min(offset + SUBDIR_SCAN_CONCURRENCY, queue.length)
         const batch = queue.slice(offset, nextOffset)
-        // eslint-disable-next-line no-await-in-loop
+        // eslint-disable-next-line no-await-in-loop -- bounded concurrency batches enforce MAX_WALK_ENTRIES budget between waves
         const lists = await Promise.all(
             batch.map(async (item) => {
                 try {
@@ -296,7 +296,7 @@ async function runWalkChildBatchAsync(
     let total = 0
     for (let offset = 0; offset < tasks.length; offset += SUBDIR_SCAN_CONCURRENCY) {
         const slice = tasks.slice(offset, offset + SUBDIR_SCAN_CONCURRENCY)
-        // eslint-disable-next-line no-await-in-loop
+        // eslint-disable-next-line no-await-in-loop -- bounded concurrency batches throttle readdir fan-out and enforce walk budget
         const totals = await Promise.all(
             slice.map(async (task) => {
                 if (budget.visited >= MAX_WALK_ENTRIES) {

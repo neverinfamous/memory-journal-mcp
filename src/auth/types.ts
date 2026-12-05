@@ -268,7 +268,7 @@ export interface TokenValidatorConfig {
     /** JWKS cache TTL in seconds (default: 3600) */
     jwksCacheTtl?: number | undefined
 
-    /** Supported algorithms (default: ['RS256', 'RS384', 'RS512', 'ES256', 'ES384', 'ES512']) */
+    /** Supported algorithms (default: ['RS256', 'RS384', 'RS512', 'ES256', 'ES384', 'ES512', 'EdDSA']) */
     algorithms?: string[] | undefined
 }
 

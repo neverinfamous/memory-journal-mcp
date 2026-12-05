@@ -359,6 +359,7 @@ export async function callTool(
     const tool = postRewriteUri !== undefined || preTool === undefined ? mapToUse.get(name) : preTool
     if (!tool) throwToolNotFoundError(name)
 
+    // [BOUNDARY] Re-run filter and access checks whenever healing/URI-rewrite changes the dispatched tool.
     const needsPostChecks = preTool === undefined || postRewriteUri !== undefined
     if (needsPostChecks && config?.filterConfig) {
         const disabled = assertToolFilterAllowsCall(

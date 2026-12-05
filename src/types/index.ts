@@ -177,13 +177,13 @@ export interface ProjectRegistryEntry {
     project_number?: number | undefined
 }
 
-/**
- * Tool handler configuration options
- */
 import type { ServerRuntime } from '../utils/maintenance-lock.js'
 import type { SubscriptionManager } from '../server/subscription-manager.js'
 import type { BriefingConfig } from '../handlers/resources/shared.js'
 
+/**
+ * Tool handler configuration options
+ */
 export interface ToolHandlerConfig {
     /** Default GitHub Project number for auto-assignment */
     defaultProjectNumber?: number | undefined
@@ -209,9 +209,6 @@ export interface ToolHandlerConfig {
      * ensuring operators' --tool-filter restrictions are enforced inside the sandbox.
      */
     filterConfig?: ToolFilterConfig | null | undefined
-    /**
-     * Server runtime context for tracking instance-bound globals (Audit logger, Maintenance Lock).
-     */
     /** Server auth configuration passed down for strict security gates */
     authEnabled?: boolean | undefined
     oauthEnabled?: boolean | undefined

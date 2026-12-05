@@ -34,13 +34,6 @@ import { registerMcpProtocolRoutes } from './protocol-handlers.js'
 import { assertHttpBindIsSafe } from './protocol-route-handlers.js'
 import { createPropagateContextMiddleware } from './context-middleware.js'
 
-/**
- * HTTP Transport for Memory Journal MCP Server
- *
- * Supports two transport protocols simultaneously:
- * 1. Streamable HTTP (MCP 2025-03-26) via `/mcp` — preferred for modern clients
- * 2. Legacy SSE (MCP 2024-11-05) via `/sse` + `/messages` — backward compatibility
- */
 export { buildAllowedHostHeaders } from '../security.js'
 
 function isWildcardBindHost(host: string): boolean {
@@ -99,6 +92,13 @@ function createWildcardHostValidationMiddleware(): RequestHandler {
     }
 }
 
+/**
+ * HTTP Transport for Memory Journal MCP Server
+ *
+ * Supports two transport protocols simultaneously:
+ * 1. Streamable HTTP (MCP 2025-03-26) via `/mcp` — preferred for modern clients
+ * 2. Legacy SSE (MCP 2024-11-05) via `/sse` + `/messages` — backward compatibility
+ */
 export class HttpTransport {
     private readonly app: Express
     private readonly config: HttpTransportConfig
@@ -133,6 +133,7 @@ export class HttpTransport {
         const isAuthenticatedWildcard =
             isWildcardBindHost(host) && hasAuth && !hasCustomPublicOrigin
 
+        // [BOUNDARY] Validate Host header syntax unconditionally so authenticated wildcard binds still reject malformed/userinfo Host headers.
         this.app.use(createWildcardHostValidationMiddleware())
         if (!isAuthenticatedWildcard) {
             this.app.use(
