@@ -293,14 +293,15 @@ Control which tools are exposed via `MEMORY_JOURNAL_MCP_TOOL_FILTER` (or CLI: `-
 | `starter`            | Core + search + codemode         |
 | `essential`          | Minimal footprint                |
 | `readonly`           | `core`, `search`, `analytics`, `relationships`, `io`, `git`, `codemode` filtered to `readOnlyHint: true` (plus `update_configuration` & `mj_execute_code`) |
+| `-write` / `+write`  | Exclude or re-enable all mutating tools (`readOnlyHint: false`) |
 | `-github`            | Exclude a group                  |
 | `-github,-analytics` | Exclude multiple groups          |
 
-**Filter Syntax:** `shortcut` or `group` or `tool_name` (whitelist mode) · `-group` (disable group) · `-tool` (disable tool) · `+tool` (re-enable after group disable)
+**Filter Syntax:** `shortcut` or `group` or `tool_name` (whitelist mode) · `-group` (disable group) · `-write`/`+write` (disable/re-enable mutating tools) · `-tool` (disable tool) · `+tool` (re-enable after group disable)
 
 **Custom Selection:** List individual tool names to create your own whitelist: `--tool-filter "create_entry,search_entries,semantic_search"`
 
-**Groups:** `core`, `search`, `analytics`, `relationships`, `io`, `admin`, `github`, `git`, `backup`, `team`, `codemode`
+**Groups:** `core`, `search`, `analytics`, `relationships`, `io` (legacy alias: `export`), `admin`, `github`, `git`, `backup`, `team`, `codemode`
 
 > **Note**: Both `update_configuration` and `mj_execute_code` are **always enabled** regardless of your filter to ensure you can never lock yourself out of the configuration system or Code Mode.
 
